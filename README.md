@@ -2,8 +2,8 @@
 
 Custom firmware for the HiBy AP80.
 
-Status at `132be58` (2026-10-10): the firmware pipeline repacks stock v2.3 and passes its checks. Nothing has been
-flashed or run on a device yet.
+Status at `b571faa` (2026-10-11): `funeos-adb.upt` is installed on the AP80 and gives a root ADB shell in dock
+mode; the flash is backed up and the benchmark has run. See docs/DEVICE.md and docs/BENCH.md.
 
 ## Layout
 

@@ -716,7 +716,7 @@ static int run_render(Fb& fb, const std::string& test, double secs, bool capped,
     }
     bool audio_ok = audio && au.err == 0 && au.frames > 0;
     printf("RESULT %s %s%s: %d frames in %.2f s = %.1f fps, frame budget %.2f ms, frames over budget x1.25: %d, "
-           "process cpu %.0f%%, rss %ld kB, pan %s, vsync wait %s\n",
+           "process cpu %.0f%%, rss %ld kB, pan %s, vsync ioctl %s\n",
            test.c_str(), capped ? "capped" : "uncapped", audio ? (audio_ok ? " +audio" : " +audio FAILED") : "", frames,
            wall, frames / wall, budget * 1000, missed, 100 * cpu / wall, rss_kb(),
            fb.pan ? (fb.pan_blocks ? "blocks" : "async") : "none", fb.vsync ? "yes" : "no");

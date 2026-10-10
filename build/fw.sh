@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-work=${FUNEOS_WORK:-$HOME/funeos-work}
+work=${FUNEOS_WORK:-$repo/work}
 image=funeos-fw
 
 variants() {
@@ -17,7 +17,7 @@ usage: fw.sh image
        fw.sh pack VARIANT
        fw.sh verify VARIANT
        fw.sh all
-Work tree: \$FUNEOS_WORK (default ~/funeos-work). Variants: $(variants | tr '\n' ' ')
+Work tree: \$FUNEOS_WORK (default work/ in the repo). Variants: $(variants | tr '\n' ' ')
 EOF
     exit 2
 }

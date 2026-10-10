@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-work=${FUNEOS_WORK:-$HOME/funeos-work}
+work=${FUNEOS_WORK:-$repo/work}
 image=funeos-fw
 out=$work/kverify
 owned='^(nandsim|ubifs|ubi|mtd|nand|nandcore|nand_ecc|nand_bch|bch|mtd_blkdevs|mtdblock)$'

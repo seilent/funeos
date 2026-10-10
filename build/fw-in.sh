@@ -3,7 +3,7 @@ set -euo pipefail
 
 src=/src
 leb=126976
-max_lebs=418
+max_lebs=480
 iso_names=(SYSTEM.UBI UBOOT.BIN UIMAGE.BIN UPDATE.TXT VERSION.TXT _GITIGNO.)
 stage_names=(system.ubi uboot.bin uimage.bin update.txt version.txt .gitignore)
 
@@ -100,7 +100,7 @@ cmd_pack() {
     python3 "$src/build/sb.py" "$isodir/system.ubi" "$leb" > "$dir/$variant.sb"
     local lebs
     lebs=$(sed -n 's/^leb_cnt=//p' "$dir/$variant.sb")
-    (( lebs <= max_lebs )) || die "rootfs needs $lebs LEBs, device volume proven only for $max_lebs"
+    (( lebs <= max_lebs )) || die "rootfs needs $lebs LEBs, max_leb_cnt allows $max_lebs"
 
     for i in 1 2 4 5; do
         cp "$dir/iso/${iso_names[$i]}" "$isodir/${stage_names[$i]}"

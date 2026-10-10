@@ -35,5 +35,5 @@ restart_player() {
     [ "$player_stopped" = 1 ] || return 0
     player_stopped=0
     echo "== restarting stock player"
-    setsid /etc/init.d/S92_03_start_music_player start < /dev/null > /dev/null 2>&1 &
+    nohup setsid /etc/init.d/S92_03_start_music_player start < /dev/null > /dev/null 2>&1 &
 }

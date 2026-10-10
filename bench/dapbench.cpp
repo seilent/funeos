@@ -136,7 +136,7 @@ struct Fb {
     uint8_t* mem = nullptr;
     size_t len = 0;
     int w = 0, h = 0, bpp = 0, stride = 0, page = 0;
-    bool pan = false, vsync = false, pan_blocks = false, direct = false;
+    bool pan = false, vsync = false, pan_blocks = false, direct = false, rotate = false, kick = false;
     std::vector<uint8_t> heap;
 
     bool open_mem(const char* spec)
@@ -233,6 +233,30 @@ struct Fb {
         return true;
     }
 
+    void present_cw(uint8_t* dst, const void* buf)
+    {
+        int mw = h, mh = w, bypp = bpp / 8;
+        const int T = 16;
+        for (int my0 = 0; my0 < mh; my0 += T)
+            for (int mx0 = 0; mx0 < mw; mx0 += T) {
+                int my1 = std::min(my0 + T, mh), mx1 = std::min(mx0 + T, mw);
+                for (int my = my0; my < my1; my++) {
+                    int px = w - 1 - my;
+                    if (bypp == 4) {
+                        uint32_t* d = (uint32_t*)(dst + (size_t)my * mw * 4);
+                        const uint32_t* sp = (const uint32_t*)buf + px;
+                        for (int mx = mx0; mx < mx1; mx++)
+                            d[mx] = sp[(size_t)mx * w];
+                    } else {
+                        uint16_t* d = (uint16_t*)(dst + (size_t)my * mw * 2);
+                        const uint16_t* sp = (const uint16_t*)buf + px;
+                        for (int mx = mx0; mx < mx1; mx++)
+                            d[mx] = sp[(size_t)mx * w];
+                    }
+                }
+            }
+    }
+
     void present(const void* buf, bool wait)
     {
         int target = pan ? (page ^ 1) : 0;
@@ -240,6 +264,8 @@ struct Fb {
         size_t row = (size_t)w * bpp / 8;
         if (direct)
             ;
+        else if (rotate)
+            present_cw(dst, buf);
         else if ((int)row == stride)
             memcpy(dst, buf, row * h);
         else
@@ -249,6 +275,9 @@ struct Fb {
             var.yoffset = target * h;
             ioctl(fd, FBIOPAN_DISPLAY, &var);
             page = target;
+        } else if (kick) {
+            var.yoffset = 0;
+            ioctl(fd, FBIOPAN_DISPLAY, &var);
         }
         if (vsync && wait && !pan_blocks) {
             uint32_t z = 0;
@@ -649,7 +678,20 @@ static int run_render(Fb& fb, const std::string& test, double secs, bool capped,
         fb.page = 0;
         fb.pan_blocks = (now() - t0) / 7 >= budget * 0.7;
     }
-    fb.direct = getenv("DB_DIRECT") && !fb.pan && fb.stride == fb.w * (int)sizeof(P);
+    fb.rotate = getenv("DB_ROTATE") && fb.fd >= 0 && !fb.pan;
+    fb.kick = getenv("DB_KICK") && fb.fd >= 0 && !fb.pan;
+    if (fb.kick) {
+        fb.var.yoffset = 0;
+        double t0 = now();
+        int rc = ioctl(fb.fd, FBIOPAN_DISPLAY, &fb.var);
+        int err = rc ? errno : 0;
+        double t1 = now();
+        for (int i = 0; i < 10; i++)
+            ioctl(fb.fd, FBIOPAN_DISPLAY, &fb.var);
+        printf("pan kick: rc %d errno %d, first %.3f ms, next 10 avg %.3f ms\n", rc, err, (t1 - t0) * 1000,
+               (now() - t1) * 100);
+    }
+    fb.direct = !fb.rotate && getenv("DB_DIRECT") && !fb.pan && fb.stride == fb.w * (int)sizeof(P);
     Canvas<P> back = fb.direct ? Canvas<P>(fb.w, fb.h, (P*)fb.mem) : Canvas<P>(fb.w, fb.h);
     Canvas<P> pageA(fb.w, fb.h), pageB(fb.w, fb.h);
     Scene<P> sc;
@@ -728,11 +770,11 @@ static int run_render(Fb& fb, const std::string& test, double secs, bool capped,
     }
     bool audio_ok = audio && au.err == 0 && au.frames > 0;
     printf("RESULT %s %s%s: %d frames in %.2f s = %.1f fps, frame budget %.2f ms, frames over budget x1.25: %d, "
-           "process cpu %.0f%%, rss %ld kB, pan %s, vsync ioctl %s%s\n",
+           "process cpu %.0f%%, rss %ld kB, pan %s, vsync ioctl %s%s%s\n",
            test.c_str(), capped ? "capped" : "uncapped", audio ? (audio_ok ? " +audio" : " +audio FAILED") : "", frames,
            wall, frames / wall, budget * 1000, missed, 100 * cpu / wall, rss_kb(),
            fb.pan ? (fb.pan_blocks ? "blocks" : "async") : "none", fb.vsync ? "yes" : "no",
-           fb.direct ? ", drawn in place" : "");
+           fb.direct ? ", drawn in place" : fb.rotate ? ", rotated copy" : "", fb.kick ? ", pan kick" : "");
     render.print("render");
     present.print("present");
     frame.print("frame");

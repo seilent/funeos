@@ -1,0 +1,7 @@
+FROM docker.io/library/debian:bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        mtd-utils attr genisoimage python3 python3-venv ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+RUN python3 -m venv /opt/ubi && /opt/ubi/bin/pip install --no-cache-dir ubi_reader==0.8.10
+ENV PATH=/opt/ubi/bin:$PATH
+WORKDIR /work

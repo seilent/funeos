@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+src=/src
+leb=126976
+max_lebs=418
+iso_names=(SYSTEM.UBI UBOOT.BIN UIMAGE.BIN UPDATE.TXT VERSION.TXT _GITIGNO.)
+stage_names=(system.ubi uboot.bin uimage.bin update.txt version.txt .gitignore)
+
+die() {
+    echo "fw: $*" >&2
+    exit 1
+}
+
+iso_list() {
+    isoinfo -l -i "$1" | awk '/;1 *$/ {print $(NF-7), $(NF-2), $NF}' | sort -n -k2 | awk '{print $3, $1}'
+}
+
+update_md5() {
+    awk -v want="$1" '/^[[:space:]]*name=/ {sub(/^[[:space:]]*name=/, ""); cur = $0}
+        /^[[:space:]]*md5=/ && cur == want {sub(/^[[:space:]]*md5=/, ""); print}' "$2"
+}
+
+mkfs_args() {
+    local sb=$1
+    get() { sed -n "s/^$1=//p" "$sb"; }
+    [[ $(get flags) == 0 ]] || die "stock superblock flags $(get flags), expected 0"
+    [[ $(get default_compr) == 1 ]] || die "stock compression $(get default_compr), expected 1 (lzo)"
+    [[ $(get key_hash) == 0 ]] || die "stock key hash $(get key_hash), expected 0 (r5)"
+    echo -m "$(get min_io_size)" -e "$(get leb_size)" -c "$(get max_leb_cnt)" -x lzo -k r5 \
+        -f "$(get fanout)" -l "$(get log_lebs)" -p "$(get orph_lebs)" -j "$(get max_bud_bytes)" -R "$(get rp_size)"
+}
+
+cmd_unpack() {
+    local upt=$1 dir=$2
+    rm -rf "$dir"
+    mkdir -p "$dir/iso"
+    iso_list "$upt" > "$dir/iso.list"
+    local listed
+    listed=$(awk '{print $1}' "$dir/iso.list" | sed 's/;1$//' | sort | tr '\n' ' ')
+    [[ $listed == "$(printf '%s\n' "${iso_names[@]}" | sort | tr '\n' ' ')" ]] || die "unexpected iso files: $listed"
+    for n in "${iso_names[@]}"; do
+        isoinfo -i "$upt" -x "/$n;1" > "$dir/iso/$n"
+    done
+    isoinfo -d -i "$upt" > "$dir/iso.desc"
+    python3 "$src/build/sb.py" "$dir/iso/SYSTEM.UBI" "$leb" > "$dir/stock.sb"
+    ubireader_extract_files -k -o "$dir/rootfs" "$dir/iso/SYSTEM.UBI" > "$dir/extract.log" 2>&1
+    ! grep -qiE 'error|warn|fail' "$dir/extract.log" || die "ubireader reported problems, see $dir/extract.log"
+    echo "fw: unpacked $upt to $dir"
+}
+
+cmd_pack() {
+    local dir=$1 variant=$2 out=$3
+    local stage=$dir/stage-$variant isodir=$dir/iso-$variant
+    rm -rf "$stage" "$isodir"
+    cp -a "$dir/rootfs" "$stage"
+    chmod "$(sed -n 's/^root_mode=//p' "$dir/stock.sb")" "$stage"
+    : > "$dir/$variant.overlay"
+    if [[ $variant != stock ]]; then
+        [[ -d $src/overlay/$variant ]] || die "no overlay/$variant"
+        local p d part parts
+        while IFS= read -r p; do
+            p=${p#./}
+            d=$stage
+            IFS=/ read -ra parts <<< "$(dirname "$p")"
+            for part in "${parts[@]}"; do
+                [[ $part == . ]] && continue
+                d=$d/$part
+                [[ ! -L $d ]] || die "overlay path $p crosses symlink ${d#"$stage"}"
+                if [[ ! -d $d ]]; then
+                    mkdir "$d"
+                    chmod 775 "$d"
+                    echo ".${d#"$stage"} d 775" >> "$dir/$variant.overlay"
+                fi
+            done
+            [[ ! -L $stage/$p && ! -d $stage/$p ]] || die "overlay path $p replaces a symlink or directory"
+            rm -f "$stage/$p"
+            cp -P "$src/overlay/$variant/$p" "$stage/$p"
+            if [[ -L $stage/$p ]]; then
+                echo "./$p l 777" >> "$dir/$variant.overlay"
+            elif [[ -x $src/overlay/$variant/$p ]]; then
+                chmod 775 "$stage/$p"
+                echo "./$p f 775" >> "$dir/$variant.overlay"
+            else
+                chmod 664 "$stage/$p"
+                echo "./$p f 664" >> "$dir/$variant.overlay"
+            fi
+        done < <(cd "$src/overlay/$variant" && find . \( -type f -o -type l \) | LC_ALL=C sort)
+    fi
+    chown -R -h 1001:1001 "$stage"
+    local xattrs
+    xattrs=$(getfattr -R -h -d -m - "$stage" 2>/dev/null | head -c 200 || true)
+    [[ -z $xattrs ]] || die "xattrs in staging tree: $xattrs"
+
+    mkdir -p "$isodir"
+    local args
+    args=$(mkfs_args "$dir/stock.sb")
+    read -ra args <<< "$args"
+    mkfs.ubifs "${args[@]}" -r "$stage" -o "$isodir/system.ubi"
+    python3 "$src/build/sb.py" "$isodir/system.ubi" "$leb" > "$dir/$variant.sb"
+    local lebs
+    lebs=$(sed -n 's/^leb_cnt=//p' "$dir/$variant.sb")
+    (( lebs <= max_lebs )) || die "rootfs needs $lebs LEBs, device volume proven only for $max_lebs"
+
+    for i in 1 2 4 5; do
+        cp "$dir/iso/${iso_names[$i]}" "$isodir/${stage_names[$i]}"
+    done
+    local old new
+    old=$(md5sum < "$dir/iso/SYSTEM.UBI" | cut -c1-32)
+    new=$(md5sum < "$isodir/system.ubi" | cut -c1-32)
+    [[ $(update_md5 rootfs "$dir/iso/UPDATE.TXT") == "$old" ]] || die "stock rootfs md5 not in the rootfs block"
+    grep -c "md5=$old" "$dir/iso/UPDATE.TXT" | grep -qx 1 || die "stock rootfs md5 not found once in UPDATE.TXT"
+    sed "s/md5=$old/md5=$new/" "$dir/iso/UPDATE.TXT" > "$isodir/update.txt"
+
+    rm -f "$out"
+    genisoimage -quiet -V CDROM -sysid LINUX -o "$out" "$isodir"
+    echo "fw: $out ($variant, $lebs LEBs)"
+}
+
+cmd_verify() {
+    local dir=$1 variant=$2 out=$3
+    local tmp
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' RETURN
+
+    iso_list "$out" > "$tmp/iso.list"
+    diff <(awk '{print $1}' "$dir/iso.list") <(awk '{print $1}' "$tmp/iso.list") \
+        || die "iso file names or extent order differ from stock"
+    isoinfo -d -i "$out" > "$tmp/iso.desc"
+    diff <(grep -vE '^Volume size' "$dir/iso.desc") <(grep -vE '^Volume size' "$tmp/iso.desc") \
+        || die "iso descriptor differs from stock"
+
+    mkdir -p "$tmp/iso"
+    for n in "${iso_names[@]}"; do
+        isoinfo -i "$out" -x "/$n;1" > "$tmp/iso/$n"
+    done
+    for n in UBOOT.BIN UIMAGE.BIN VERSION.TXT _GITIGNO.; do
+        cmp -s "$dir/iso/$n" "$tmp/iso/$n" || die "$n differs from stock"
+    done
+
+    local k r
+    k=$(md5sum < "$tmp/iso/UIMAGE.BIN" | cut -c1-32)
+    r=$(md5sum < "$tmp/iso/SYSTEM.UBI" | cut -c1-32)
+    [[ $(update_md5 kernel "$tmp/iso/UPDATE.TXT") == "$k" ]] || die "UPDATE.TXT kernel md5 mismatch"
+    [[ $(update_md5 rootfs "$tmp/iso/UPDATE.TXT") == "$r" ]] || die "UPDATE.TXT rootfs md5 mismatch"
+    diff <(sed -E 's/md5=[0-9a-f]{32}/md5=X/' "$dir/iso/UPDATE.TXT") \
+        <(sed -E 's/md5=[0-9a-f]{32}/md5=X/' "$tmp/iso/UPDATE.TXT") > /dev/null \
+        || die "UPDATE.TXT differs from stock beyond md5 values"
+    [[ $(wc -c < "$dir/iso/UPDATE.TXT") == $(wc -c < "$tmp/iso/UPDATE.TXT") ]] || die "UPDATE.TXT size changed"
+
+    python3 "$src/build/sb.py" "$tmp/iso/SYSTEM.UBI" "$leb" > "$tmp/new.sb"
+    diff <(grep -v '^leb_cnt=' "$dir/stock.sb") <(grep -v '^leb_cnt=' "$tmp/new.sb") \
+        || die "superblock differs from stock"
+    local lebs
+    lebs=$(sed -n 's/^leb_cnt=//p' "$tmp/new.sb")
+    (( lebs <= max_lebs )) || die "rootfs needs $lebs LEBs"
+    if [[ $variant == stock ]]; then
+        [[ $(wc -c < "$tmp/iso/SYSTEM.UBI") == $(wc -c < "$dir/iso/SYSTEM.UBI") ]] || die "stock rootfs size changed"
+    fi
+    echo "fw: verify ok $out ($variant, $lebs LEBs, rootfs md5 $r)"
+}
+
+case ${1:-} in
+    unpack) cmd_unpack "$2" "$3" ;;
+    pack) cmd_pack "$2" "$3" "$4" ;;
+    verify) cmd_verify "$2" "$3" "$4" ;;
+    *) die "usage: fw-in.sh unpack UPT DIR | pack DIR VARIANT OUT | verify DIR VARIANT OUT" ;;
+esac

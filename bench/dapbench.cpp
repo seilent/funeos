@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <vector>
 #include <dirent.h>
@@ -135,7 +136,7 @@ struct Fb {
     uint8_t* mem = nullptr;
     size_t len = 0;
     int w = 0, h = 0, bpp = 0, stride = 0, page = 0;
-    bool pan = false, vsync = false, pan_blocks = false;
+    bool pan = false, vsync = false, pan_blocks = false, direct = false;
     std::vector<uint8_t> heap;
 
     bool open_mem(const char* spec)
@@ -237,7 +238,9 @@ struct Fb {
         int target = pan ? (page ^ 1) : 0;
         uint8_t* dst = mem + (size_t)target * h * stride;
         size_t row = (size_t)w * bpp / 8;
-        if ((int)row == stride)
+        if (direct)
+            ;
+        else if ((int)row == stride)
             memcpy(dst, buf, row * h);
         else
             for (int y = 0; y < h; y++)
@@ -318,10 +321,17 @@ template <> inline uint32_t blend(uint32_t d, uint32_t s, int a)
 
 template <typename P> struct Canvas {
     int w, h;
-    std::vector<P> px;
-    Canvas(int w_, int h_) : w(w_), h(h_), px((size_t)w_ * h_) {}
-    P* row(int y) { return &px[(size_t)y * w]; }
-    void fill(P c) { std::fill(px.begin(), px.end(), c); }
+    std::vector<P> own;
+    P* base;
+    Canvas(int w_, int h_) : w(w_), h(h_), own((size_t)w_ * h_), base(own.data()) {}
+    Canvas(int w_, int h_, P* ext) : w(w_), h(h_), base(ext) {}
+    Canvas(const Canvas&) = delete;
+    Canvas& operator=(const Canvas&) = delete;
+    P* data() { return base; }
+    const P* data() const { return base; }
+    size_t size() const { return (size_t)w * h; }
+    P* row(int y) { return base + (size_t)y * w; }
+    void fill(P c) { std::fill(base, base + size(), c); }
     void rect(int x, int y, int rw, int rh, P c)
     {
         int x0 = std::max(x, 0), y0 = std::max(y, 0), x1 = std::min(x + rw, w), y1 = std::min(y + rh, h);
@@ -521,7 +531,7 @@ template <typename P> struct Turnstile {
                     continue;
                 int sy = (base[x] + y * kfp[x]) >> 16;
                 if ((unsigned)sy < (unsigned)H)
-                    dr[x] = src.px[(size_t)sy * W + u];
+                    dr[x] = src.data()[(size_t)sy * W + u];
             }
         }
     }
@@ -639,7 +649,9 @@ static int run_render(Fb& fb, const std::string& test, double secs, bool capped,
         fb.page = 0;
         fb.pan_blocks = (now() - t0) / 7 >= budget * 0.7;
     }
-    Canvas<P> back(fb.w, fb.h), pageA(fb.w, fb.h), pageB(fb.w, fb.h);
+    fb.direct = getenv("DB_DIRECT") && !fb.pan && fb.stride == fb.w * (int)sizeof(P);
+    Canvas<P> back = fb.direct ? Canvas<P>(fb.w, fb.h, (P*)fb.mem) : Canvas<P>(fb.w, fb.h);
+    Canvas<P> pageA(fb.w, fb.h), pageB(fb.w, fb.h);
     Scene<P> sc;
     sc.init(fb.w, fb.h, fontdir, art);
     sc.list(pageA, 0, 0);
@@ -681,15 +693,15 @@ static int run_render(Fb& fb, const std::string& test, double secs, bool capped,
         } else if (test == "fade") {
             double ph = fmod(t * 1000, 300) / 300;
             int a = (int)(ph * 256);
-            P* d = back.px.data();
-            const P* x = pageA.px.data();
-            const P* y = pageB.px.data();
-            size_t n = back.px.size();
+            P* d = back.data();
+            const P* x = pageA.data();
+            const P* y = pageB.data();
+            size_t n = back.size();
             for (size_t i = 0; i < n; i++)
                 d[i] = blend<P>(x[i], y[i], a);
         }
         double t1 = now();
-        fb.present(back.px.data(), capped);
+        fb.present(back.data(), capped);
         double t2 = now();
         render.add((t1 - t0) * 1000);
         present.add((t2 - t1) * 1000);
@@ -716,10 +728,11 @@ static int run_render(Fb& fb, const std::string& test, double secs, bool capped,
     }
     bool audio_ok = audio && au.err == 0 && au.frames > 0;
     printf("RESULT %s %s%s: %d frames in %.2f s = %.1f fps, frame budget %.2f ms, frames over budget x1.25: %d, "
-           "process cpu %.0f%%, rss %ld kB, pan %s, vsync ioctl %s\n",
+           "process cpu %.0f%%, rss %ld kB, pan %s, vsync ioctl %s%s\n",
            test.c_str(), capped ? "capped" : "uncapped", audio ? (audio_ok ? " +audio" : " +audio FAILED") : "", frames,
            wall, frames / wall, budget * 1000, missed, 100 * cpu / wall, rss_kb(),
-           fb.pan ? (fb.pan_blocks ? "blocks" : "async") : "none", fb.vsync ? "yes" : "no");
+           fb.pan ? (fb.pan_blocks ? "blocks" : "async") : "none", fb.vsync ? "yes" : "no",
+           fb.direct ? ", drawn in place" : "");
     render.print("render");
     present.print("present");
     frame.print("frame");
@@ -869,6 +882,104 @@ static int cmd_touch(double secs)
     return 0;
 }
 
+static double time_ms(int iters, const std::function<void()>& fn)
+{
+    fn();
+    double t0 = now();
+    for (int i = 0; i < iters; i++)
+        fn();
+    return (now() - t0) * 1000 / iters;
+}
+
+static void fb_copy_tests(int fd, const char* label)
+{
+    fb_var_screeninfo var{};
+    fb_fix_screeninfo fix{};
+    ioctl(fd, FBIOGET_VSCREENINFO, &var);
+    ioctl(fd, FBIOGET_FSCREENINFO, &fix);
+    size_t frame = (size_t)fix.line_length * var.yres;
+    uint8_t* mem = (uint8_t*)mmap(nullptr, fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (mem == MAP_FAILED) {
+        printf("  %s: mmap failed errno %d\n", label, errno);
+        return;
+    }
+    std::vector<uint32_t> srcw(frame / 4), dstw(frame / 4);
+    for (size_t i = 0; i < srcw.size(); i++)
+        srcw[i] = (uint32_t)(i * 2654435761u);
+    uint8_t* src = (uint8_t*)srcw.data();
+    uint8_t* dst = (uint8_t*)dstw.data();
+    uint8_t* fbp = mem + (size_t)var.yoffset * fix.line_length;
+    size_t band = (size_t)fix.line_length * 64;
+    printf("  %s: %ux%u bpp %u stride %u frame %zu bytes\n", label, var.xres, var.yres, var.bits_per_pixel,
+           fix.line_length, frame);
+    printf("    ram to ram memcpy    %6.2f ms\n", time_ms(20, [&] { memcpy(dst, src, frame); }));
+    printf("    ram to fb memcpy     %6.2f ms\n", time_ms(20, [&] { memcpy(fbp, src, frame); }));
+    printf("    ram to fb words      %6.2f ms\n", time_ms(20, [&] {
+               volatile uint32_t* d = (volatile uint32_t*)fbp;
+               const uint32_t* s = srcw.data();
+               for (size_t i = 0; i < frame / 4; i++)
+                   d[i] = s[i];
+           }));
+    printf("    fb memset            %6.2f ms\n", time_ms(20, [&] { memset(fbp, 0, frame); }));
+    printf("    fb to ram memcpy     %6.2f ms\n", time_ms(5, [&] { memcpy(dst, fbp, frame); }));
+    printf("    64 rows ram to fb    %6.2f ms\n", time_ms(50, [&] { memcpy(fbp, src, band); }));
+    munmap(mem, fix.smem_len);
+}
+
+static int cmd_fbtest()
+{
+    Fb fb;
+    fb.fd = ::open("/dev/fb0", O_RDWR);
+    if (fb.fd < 0) {
+        perror("/dev/fb0");
+        return 1;
+    }
+    ioctl(fb.fd, FBIOGET_VSCREENINFO, &fb.orig);
+    g_fb = &fb;
+    fb_copy_tests(fb.fd, "native");
+
+    fb_var_screeninfo v = fb.orig;
+    unsigned want = v.yres * 2;
+    v.yres_virtual = want;
+    int rc = ioctl(fb.fd, FBIOPUT_VSCREENINFO, &v);
+    int err = rc ? errno : 0;
+    fb_var_screeninfo got{};
+    ioctl(fb.fd, FBIOGET_VSCREENINFO, &got);
+    printf("  yres_virtual %u: put rc %d errno %d, now virtual %ux%u\n", want, rc, err, got.xres_virtual,
+           got.yres_virtual);
+    if (got.yres_virtual >= got.yres * 2) {
+        got.yoffset = got.yres;
+        double t0 = now();
+        rc = ioctl(fb.fd, FBIOPAN_DISPLAY, &got);
+        err = rc ? errno : 0;
+        printf("  pan to %u: rc %d errno %d in %.3f ms\n", got.yoffset, rc, err, (now() - t0) * 1000);
+        got.yoffset = 0;
+        ioctl(fb.fd, FBIOPAN_DISPLAY, &got);
+    }
+    fb.restore();
+
+    v = fb.orig;
+    v.bits_per_pixel = 16;
+    v.red = {11, 5, 0};
+    v.green = {5, 6, 0};
+    v.blue = {0, 5, 0};
+    v.transp = {0, 0, 0};
+    rc = ioctl(fb.fd, FBIOPUT_VSCREENINFO, &v);
+    err = rc ? errno : 0;
+    ioctl(fb.fd, FBIOGET_VSCREENINFO, &got);
+    printf("  bpp 16: put rc %d errno %d, now bpp %u r%u/%u g%u/%u b%u/%u\n", rc, err, got.bits_per_pixel,
+           got.red.offset, got.red.length, got.green.offset, got.green.length, got.blue.offset, got.blue.length);
+    if (rc == 0 && got.bits_per_pixel == 16)
+        fb_copy_tests(fb.fd, "16 bpp");
+    fb.restore();
+    ioctl(fb.fd, FBIOGET_VSCREENINFO, &got);
+    printf("  restored: bpp %u virtual %ux%u yoffset %u\n", got.bits_per_pixel, got.xres_virtual, got.yres_virtual,
+           got.yoffset);
+    ::close(fb.fd);
+    g_fb = nullptr;
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
     signal(SIGPIPE, SIG_IGN);
@@ -877,13 +988,15 @@ int main(int argc, char** argv)
     signal(SIGHUP, on_signal);
     setvbuf(stdout, nullptr, _IOLBF, 0);
     if (argc < 2) {
-        printf("usage: dapbench info | decode F.flac | jpeg F.jpg | touch SECS |"
+        printf("usage: dapbench info | fbtest | decode F.flac | jpeg F.jpg | touch SECS |"
                " render fill|list|turnstile|fade SECS CAPPED [FIFO F.flac]\n");
         return 2;
     }
     std::string cmd = argv[1];
     if (cmd == "info")
         return cmd_info();
+    if (cmd == "fbtest")
+        return cmd_fbtest();
     if (cmd == "decode" && argc > 2)
         return cmd_decode(argv[2]);
     if (cmd == "jpeg" && argc > 2)

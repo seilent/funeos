@@ -14,6 +14,7 @@ ps | grep -i hiby | grep -v grep
 grep -E 'MemTotal|MemFree|MemAvailable|Cached' /proc/meminfo
 
 $B info
+$B fbtest
 $B decode a44.flac
 $B decode a96.flac
 $B jpeg art600.jpg
@@ -28,6 +29,9 @@ done
 for t in list turnstile fade; do
     DB_FB=mem:360x480x16 $B render $t 6 0
 done
+for t in fill list turnstile fade; do
+    DB_DIRECT=1 $B render $t 6 1
+done
 
 for f in a44 a96; do
     case $f in
@@ -35,7 +39,7 @@ for f in a44 a96; do
         a96) fmt="-f S32_LE -r 96000" ;;
     esac
     for t in list turnstile; do
-        for rt in 0 1; do
+        for rt in 0 1 d; do
             rm -f $fifo
             if ! mkfifo $fifo; then
                 echo "mkfifo $fifo failed, skipping audio runs"
@@ -47,6 +51,11 @@ for f in a44 a96; do
                 chrt -f 10 aplay -t raw -c 2 $fmt $fifo > $log 2>&1 &
                 pid=$!
                 DB_AUDIO_RT=1 $B render $t 10 1 $fifo $f.flac
+            elif [ $rt = d ]; then
+                echo "== $f $t default priority, drawn in place"
+                aplay -t raw -c 2 $fmt $fifo > $log 2>&1 &
+                pid=$!
+                DB_DIRECT=1 $B render $t 10 1 $fifo $f.flac
             else
                 echo "== $f $t default priority"
                 aplay -t raw -c 2 $fmt $fifo > $log 2>&1 &

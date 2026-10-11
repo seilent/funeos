@@ -132,14 +132,22 @@ on_term() {
 }
 
 stock() {
+    local off=0 gone=0
     put "$lock/mode" stock
     say stock
-    while [ -n "$(cat "$lun" 2>/dev/null)" ] && [ "$(cat "$usb" 2>/dev/null)" != 0 ]; do
+    while [ -n "$(cat "$lun" 2>/dev/null)" ] && [ $off -lt 3 ] && [ $gone -lt 3 ]; do
         poll
+        off=$((off + 1))
+        [ "$(cat "$usb" 2>/dev/null)" = 0 ] || off=0
+        gone=$((gone + 1))
+        [ "$(cat "$g/state" 2>/dev/null)" = DISCONNECTED ] || gone=0
     done
     if [ -n "$(cat "$lun" 2>/dev/null)" ]; then
         echo > "$lun"
         say "lun cleared"
+    fi
+    if [ -d "$r/mnt/sd_0" ] && ! grep -q " /mnt/sd_0 " "$r/proc/mounts" 2>/dev/null; then
+        rmdir "$r/mnt/sd_0" 2>/dev/null && say "stray /mnt/sd_0 removed"
     fi
     exec 3>&-
     exec "$r/usr/bin/hiby_player.sh"
@@ -210,7 +218,8 @@ launch() {
         if [ $n = 2 ] || [ $c -ge 5 ]; then
             mode=safe
         fi
-        rm -f "$t/funeos.stop" "$t/funeos.restart" "$t/funeos.healthy" "$t/funeos.n0" "$t/funeos.hb"
+        rm -f "$t/funeos.stop" "$t/funeos.restart" "$t/funeos.healthy" "$t/funeos.n0" "$t/funeos.poweroff" \
+            "$t/funeos.hb"
         seen_h=0
         seen_s=0
         put_n $((n + 1))
@@ -224,7 +233,7 @@ launch() {
         [ $mode = safe ] && arg=--safe
         p=$(wc -c 2> /dev/null < "$log")
         [ "${p:-0}" -gt 262144 ] && mv -f "$log" "$log.1"
-        "$bin" $arg 3>&- < /dev/null >> "$log" 2>&1 &
+        FUNEOS_SYS=1 "$bin" $arg 3>&- < /dev/null >> "$log" 2>&1 &
         child=$!
         put "$lock/child" "$child"
         say "start $child $bin $arg n $((n + 1)) c $c"
@@ -234,6 +243,13 @@ launch() {
         if [ -e "$t/funeos.restart" ]; then
             say "exit $status, restart"
             continue
+        fi
+        if [ -e "$t/funeos.poweroff" ]; then
+            put_n 0
+            say "exit $status, poweroff"
+            rm -rf "$lock"
+            "$r/sbin/poweroff"
+            exit 0
         fi
         if [ -e "$t/funeos.stop" ]; then
             say "exit $status, stopped"

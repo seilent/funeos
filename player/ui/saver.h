@@ -1,0 +1,44 @@
+#pragma once
+#include <cstdint>
+#include <string>
+
+#include "../core/tween.h"
+#include "../gfx/canvas.h"
+#include "../gfx/font.h"
+#include "tiles.h"
+
+namespace fd {
+
+class Saver {
+public:
+    Saver(Fonts& f, TileCache& t) : fonts_(f), tiles_(t) {}
+    void show(int64_t now);
+    void hide(int64_t now);
+    void land();
+    bool shown() const { return shown_; }
+    bool visible(int64_t now) const { return shown_ || !fade_.done(now); }
+    bool moving(int64_t now) const { return !fade_.done(now); }
+    fx progress(int64_t now) const { return fade_.at(now); }
+    void set_track(uint32_t album, const std::string& title, const std::string& artist, const std::string& album_title);
+    void set_clock(const std::string& c);
+    void render(Canvas& c, int64_t now);
+    bool stale(int64_t now) const;
+    int64_t wake_at(int64_t now) const;
+    void invalidate() { drawn_drift_ = 1 << 30; }
+
+private:
+    fx drift(int64_t now) const;
+    fx dim(int64_t now) const;
+
+    Fonts& fonts_;
+    TileCache& tiles_;
+    bool shown_ = false;
+    Tween fade_;
+    int64_t shown_at_ = 0;
+    uint32_t album_ = 0xFFFFFFFFu;
+    std::string title_, artist_, album_title_, clock_;
+    int drawn_drift_ = 1 << 30, drawn_dim_ = -1;
+    bool text_dirty_ = true, retry_ = false;
+};
+
+}

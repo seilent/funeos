@@ -1,0 +1,137 @@
+#include "saver.h"
+
+#include "roles.h"
+
+namespace fd {
+
+namespace {
+
+constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+constexpr int ms(fx t) { return t >> kFxBits; }
+
+}
+
+void Saver::show(int64_t now)
+{
+    if (shown_)
+        return;
+    shown_ = true;
+    shown_at_ = now;
+    fade_.run(now, fade_.at(now), kOne, ms(tok::motion_saver), Curve::Decel);
+    invalidate();
+}
+
+void Saver::hide(int64_t now)
+{
+    if (!shown_)
+        return;
+    shown_ = false;
+    fade_.run(now, fade_.at(now), 0, ms(tok::motion_saver), Curve::Decel);
+}
+
+void Saver::land()
+{
+    shown_ = false;
+    fade_.set(0);
+}
+
+void Saver::set_track(uint32_t album, const std::string& title, const std::string& artist, const std::string& album_title)
+{
+    if (album == album_ && title == title_ && artist == artist_ && album_title == album_title_)
+        return;
+    album_ = album;
+    title_ = title;
+    artist_ = artist;
+    album_title_ = album_title;
+    text_dirty_ = true;
+}
+
+void Saver::set_clock(const std::string& c)
+{
+    if (c == clock_)
+        return;
+    clock_ = c;
+    text_dirty_ = true;
+}
+
+fx Saver::drift(int64_t now) const
+{
+    int half = ms(tok::motion_saverDrift);
+    int64_t t = (now - shown_at_) % (2 * (int64_t)half);
+    if (t < 0)
+        t += 2 * (int64_t)half;
+    if (t >= half)
+        t = 2 * (int64_t)half - t;
+    return fx_lerp(tok::motion_saverDriftFrom, tok::motion_saverDriftTo, (fx)(t * kOne / half));
+}
+
+fx Saver::dim(int64_t now) const
+{
+    int64_t start = shown_at_ + ms(tok::motion_saver) + ms(tok::motion_dimDelay);
+    int d = ms(tok::motion_dim);
+    int64_t e = now - start;
+    if (e <= 0)
+        return 0;
+    if (e >= d)
+        return tok::motion_dimAlpha;
+    return fx_mul(tok::motion_dimAlpha, curve(Curve::Decel, (fx)(e * kOne / d)));
+}
+
+bool Saver::stale(int64_t now) const
+{
+    return text_dirty_ || retry_ || px(drift(now)) != drawn_drift_ || alpha256(dim(now)) != drawn_dim_;
+}
+
+int64_t Saver::wake_at(int64_t now) const
+{
+    int span = px(tok::motion_saverDriftFrom) - px(tok::motion_saverDriftTo);
+    int64_t step = span > 0 ? ms(tok::motion_saverDrift) / (2 * span) : 1000;
+    int64_t w = now + (step > 0 ? step : 1);
+    int64_t dim_end = shown_at_ + ms(tok::motion_saver) + ms(tok::motion_dimDelay) + ms(tok::motion_dim);
+    int64_t dim_start = dim_end - ms(tok::motion_dim);
+    if (now < dim_start && dim_start < w)
+        w = dim_start;
+    return w;
+}
+
+void Saver::render(Canvas& c, int64_t now)
+{
+    retry_ = false;
+    c.set_clip(kScreen);
+    c.fill(kScreen, tok::color_bg);
+    TextStyle cs = role::saverClock.style();
+    int right64 = to64(tok::canvasW - tok::edge);
+    if (!clock_.empty() &&
+        !fonts_.draw(c, cs, clock_.c_str(), right64 - fonts_.width64(cs, clock_.c_str()), px(tok::saverClockBaseline),
+                     kWhite, alpha256(role::saverClock.alpha)))
+        retry_ = true;
+    int side = px(tok::saverArt), ax = px(tok::edge), ay = px(tok::saverArtY);
+    const Image* img = album_ != 0xFFFFFFFFu ? tiles_.get(album_, side) : nullptr;
+    if (img && img->w == side)
+        c.blit(*img, ax, ay);
+    else
+        c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);
+    fx dy = drift(now);
+    Rect clip{px(tok::saverTextX), 0, px(tok::canvasW - tok::edge), kPortraitH};
+    Rect keep = c.clip();
+    c.set_clip(clip);
+    int x64 = to64(tok::saverTextX);
+    fx title = tok::saverArtY + tok::saverTitleDrop + dy;
+    fx artist = title + tok::saverArtistPitch, album = artist + tok::saverAlbumPitch;
+    bool ok = fonts_.draw(c, role::saverTitle.style(), title_.c_str(), x64, px(title), kWhite, alpha256(role::saverTitle.alpha));
+    ok = fonts_.draw(c, role::saverArtist.style(), artist_.c_str(), x64, px(artist), kWhite,
+                     alpha256(role::saverArtist.alpha)) && ok;
+    ok = fonts_.draw(c, role::saverAlbum.style(), album_title_.c_str(), x64, px(album), kWhite,
+                     alpha256(role::saverAlbum.alpha)) && ok;
+    c.set_clip(keep);
+    if (!ok)
+        retry_ = true;
+    int da = alpha256(dim(now));
+    if (da > 0)
+        c.blend(kScreen, tok::color_black, da);
+    drawn_drift_ = px(dy);
+    drawn_dim_ = da;
+    text_dirty_ = false;
+}
+
+}

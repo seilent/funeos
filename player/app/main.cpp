@@ -583,6 +583,21 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at = knob(at, num(2, 0));
         }
         end = at + num(1, 500);
+    } else if (kind == "saver") {
+        int at = now_playing(1, 1) + (int)(tok::settings_saverDefault >> kFxBits) * 1000;
+        std::string how = f.size() > 2 ? f[2] : "";
+        end = at + num(1, 500);
+        if (how == "dim")
+            end += (int)((tok::motion_saver + tok::motion_dimDelay) >> kFxBits);
+        if (how == "toast" || how == "dialog") {
+            app.set_sys(&shot_sys);
+            int ev = at + 1000;
+            if (how == "toast")
+                acts.push_back({ev, [&app](int t) { app.sys_event({SysEvent::Toast, SdNote::Busy}, t); }});
+            else
+                acts.push_back({ev, [&app](int t) { app.sys_event({SysEvent::UsbDialog}, t); }});
+            end = ev + num(1, 500);
+        }
     } else if (kind == "eq") {
         int at = knob(1000, 4) + 120;
         key(at, Ev::KnobSelect);
@@ -770,7 +785,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N]], "
                         "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW|accent|folders|about|clock|bottom|update|updated|updatefail:N], "
-                        "playlists:MS[:N|sheet|none], history:MS[:N|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|t5], added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
+                        "playlists:MS[:N|sheet|none], history:MS[:N|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|t5], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|qp|qplong], hold:MS, "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "

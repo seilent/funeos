@@ -53,7 +53,7 @@ App::App(Fonts& fonts, TileCache& tiles)
     : fonts_(fonts), tiles_(tiles), hub_(fonts, tiles), rows_(kMemH), cols_(kMemW), np_(fonts, tiles, glyphs_),
       artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), settings_(fonts),
       playlists_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
-      qp_(fonts, tiles)
+      saver_(fonts, tiles), qp_(fonts, tiles)
 {
     items_ = {
         {"music", "artists albums songs genres playlists"},
@@ -67,6 +67,7 @@ App::App(Fonts& fonts, TileCache& tiles)
 void App::start(int64_t now)
 {
     now_ = now;
+    last_input_ = now;
     fonts_.begin_frame(-1);
     TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style();
     for (Item& it : items_) {
@@ -711,6 +712,11 @@ void App::snapshot_page(int64_t now, bool hide_focus)
         ensure_sprites(now);
     fonts_.begin_frame(-1);
     Canvas c(layer_[0].surface());
+    if (saver_.shown()) {
+        saver_.render(c, now);
+        saver_.invalidate();
+        return;
+    }
     if (storage_) {
         render_storage(c, hide_focus);
         return;
@@ -744,6 +750,8 @@ void App::begin_overlay(Over k, int64_t now)
 
 void App::open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now)
 {
+    saver_.land();
+    saver_touch_ = false;
     dialog_ = k;
     dialog_items_ = std::move(items);
     menu_.open(Menu::Dialog, title, dialog_items_, now);
@@ -892,6 +900,111 @@ void App::apply_lists(int64_t now)
     full_ = true;
     if (in_stack(PageId::Playlists))
         playlists_.set_playlists(lists_, now);
+}
+
+bool App::saver_armed() const
+{
+    return player_ && player_->playing() && prefs().saver_s > 0 && !off_ && over_ == Over::None && page_settled() &&
+           !storage_ && !saver_.visible(now_);
+}
+
+void App::saver_text()
+{
+    std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+    uint32_t t = player_ ? player_->track() : kNone;
+    if (lib && t < lib->tracks()) {
+        const LibTrack& tr = lib->track(t);
+        saver_.set_track(tr.album < lib->albums() ? tr.album : kNone, lib->str(tr.title), lib->str(tr.artist),
+                         tr.album < lib->albums() ? lib->str(lib->album(tr.album).title) : "");
+    } else {
+        saver_.set_track(kNone, "", "", "");
+    }
+    std::tm w{};
+    time_t s = (time_t)(wall_ ? wall_() : (int64_t)time(nullptr));
+    localtime_r(&s, &w);
+    saver_.set_clock(std::to_string(w.tm_hour) + ":" + (w.tm_min < 10 ? "0" : "") + std::to_string(w.tm_min));
+}
+
+void App::show_saver(int64_t now)
+{
+    cancel_touch();
+    snapshot_page(now, false);
+    fonts_.begin_frame(kGlyphCap);
+    saver_text();
+    saver_.show(now);
+}
+
+void App::hide_saver(int64_t now)
+{
+    if (!saver_.shown())
+        return;
+    saver_.hide(now);
+    snapshot_page(now, false);
+    fonts_.begin_frame(kGlyphCap);
+}
+
+bool App::saver_event(const Event& e, int64_t now)
+{
+    if (saver_touch_ && (e.kind == Ev::TouchMove || e.kind == Ev::TouchUp)) {
+        if (e.kind == Ev::TouchUp)
+            saver_touch_ = false;
+        return true;
+    }
+    if (!saver_.shown() || over_ != Over::None)
+        return false;
+    switch (e.kind) {
+    case Ev::TouchDown:
+        saver_touch_ = true;
+        hide_saver(now);
+        return true;
+    case Ev::KnobCw:
+    case Ev::KnobCcw:
+        if (player_)
+            player_->step_volume(e.kind == Ev::KnobCcw ? 1 : -1, now);
+        open_volume(now);
+        return true;
+    case Ev::Play:
+    case Ev::Prev:
+    case Ev::Next:
+    case Ev::KnobHoldEnd:
+    case Ev::KnobHoldLong:
+        hide_saver(now);
+        return false;
+    default:
+        hide_saver(now);
+        return true;
+    }
+}
+
+void App::draw_saver(int64_t now, Presenter& p)
+{
+    if (saver_.moving(now)) {
+        fonts_.begin_frame(-1);
+        Canvas lc(layer_[1].surface());
+        saver_.render(lc, now);
+        fonts_.begin_frame(kGlyphCap);
+        Surface dst = p.draw_target();
+        scrim(layer_[0].surface(), dst, tok::color_bg, 0);
+        blend_shifted(layer_[1].surface(), dst, kScreen, 0, alpha256(saver_.progress(now)));
+        toast_drawn_ = toast_.visible(now);
+        if (toast_drawn_) {
+            Canvas c(dst);
+            toast_.draw(c, fonts_, now);
+        }
+        p.present(kScreen);
+        if (!saver_.shown() && !saver_.moving(now))
+            full_redraw();
+        return;
+    }
+    bool toast = toast_.moving(now) || toast_drawn_ != toast_.visible(now);
+    if (!saver_.stale(now) && !toast)
+        return;
+    Canvas c(p.draw_target());
+    saver_.render(c, now);
+    toast_drawn_ = toast_.visible(now);
+    if (toast_drawn_)
+        toast_.draw(c, fonts_, now);
+    p.present(kScreen);
 }
 
 void App::set_prefs(PrefStore* p)
@@ -1451,6 +1564,7 @@ void App::hub_play(int64_t now)
 void App::event(const Event& e, int64_t now)
 {
     now_ = now;
+    last_input_ = now;
     if (off_) {
         switch (e.kind) {
         case Ev::KnobCw:
@@ -1477,6 +1591,8 @@ void App::event(const Event& e, int64_t now)
         }
         return;
     }
+    if (saver_event(e, now))
+        return;
     if ((e.kind == Ev::Prev || e.kind == Ev::Next) && phase_ == Phase::Page && top() == PageId::Eq &&
         over_ == Over::None && eq_.coarse(e.kind == Ev::Next ? 1 : -1, now)) {
         eq_changed(now);
@@ -1724,6 +1840,13 @@ void App::tick(int64_t now)
     }
     if (eqs_.poll())
         apply_eq();
+    if (saver_armed() && now - last_input_ >= (int64_t)prefs().saver_s * 1000)
+        show_saver(now);
+    if (saver_.shown())
+        saver_text();
+    int64_t off_ms = (int64_t)prefs().screen_off_s * 1000;
+    if (!off_ && off_ms > 0 && now - last_input_ >= off_ms)
+        screen_off(now);
     if (phase_ == Phase::Page && top() == PageId::Settings)
         settings_.set_info(settings_info(), now);
     if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))
@@ -1741,6 +1864,14 @@ int64_t App::wake_at() const
         take(now_ + ms(tok::motion_progress));
     if (seek_dir_)
         take(seek_next_);
+    if (!off_ && prefs().screen_off_s > 0)
+        take(last_input_ + (int64_t)prefs().screen_off_s * 1000);
+    if (saver_armed())
+        take(last_input_ + (int64_t)prefs().saver_s * 1000);
+    if (saver_.shown() && !off_) {
+        take(saver_.wake_at(now_));
+        take(now_ + 1000);
+    }
     if (prefs_)
         take(prefs_->due());
     take(eqs_.due());
@@ -1832,13 +1963,24 @@ void App::open_volume(int64_t now)
 
 void App::screen_off(int64_t now)
 {
-    if (off_ || !page_settled() || (over_ != Over::None && over_ != Over::Volume))
+    if (off_ || !page_settled())
         return;
-    vol_.dismiss();
-    over_ = Over::None;
+    if (over_ == Over::Volume) {
+        vol_.dismiss();
+        over_ = Over::None;
+    } else if (over_ != Over::None) {
+        if (over_moving_ && over_closing_) {
+            over_ = Over::None;
+            over_closing_ = false;
+        }
+        over_moving_ = false;
+        over_dirty_ = true;
+    }
     toast_.hide();
     toast_drawn_ = false;
     cancel_touch();
+    saver_.land();
+    saver_touch_ = false;
     settings_.confirm(now);
     eq_.confirm();
     seek_dir_ = 0;
@@ -1855,8 +1997,11 @@ void App::wake(int64_t now)
         return;
     off_ = false;
     black_pending_ = false;
+    last_input_ = now;
     np_.sync(now);
     full_redraw();
+    if (over_ != Over::None)
+        over_dirty_ = true;
     printf("funeos: screen on at %lld\n", (long long)now);
 }
 
@@ -1877,6 +2022,9 @@ bool App::animating() const
         return true;
     if ((usb_pending_ || update_pending_) && page_settled())
         return true;
+    if (saver_.visible(now_))
+        return saver_.moving(now_) || saver_.stale(now_) || toast_.moving(now_) ||
+               toast_drawn_ != toast_.visible(now_);
     if (storage_ && page_settled())
         return page_full_;
     if (phase_ == Phase::NpEnter || phase_ == Phase::NpExit)
@@ -2209,6 +2357,7 @@ void App::frame(int64_t now, Presenter& p)
         rebuild_quickplay();
     bool exported = sys_ && sys_->exported();
     if (exported != storage_ && page_settled()) {
+        saver_.land();
         storage_ = exported;
         storage_down_ = false;
         cancel_touch();
@@ -2235,6 +2384,10 @@ void App::frame(int64_t now, Presenter& p)
         history_.refresh(marks_, newest_, now);
     if (over_ != Over::None) {
         draw_overlay(now, p);
+        return;
+    }
+    if (saver_.visible(now)) {
+        draw_saver(now, p);
         return;
     }
     if (phase_ == Phase::HomeExit && now >= phase_end_) {

@@ -24,6 +24,7 @@
 #include "player.h"
 #include "prefs.h"
 #include "quickplay.h"
+#include "saver.h"
 #include "settings.h"
 #include "syslink.h"
 #include "tiles.h"
@@ -70,6 +71,7 @@ public:
         np_.invalidate();
         artist_.invalidate();
         album_.invalidate();
+        saver_.invalidate();
         qp_dirty();
     }
     Hub& hub() { return hub_; }
@@ -98,6 +100,7 @@ public:
     bool confirm_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Leave; }
     bool update_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Update; }
     bool quickplay_front() const { return qp_front_; }
+    bool saver_shown() const { return saver_.shown(); }
     void show_quickplay(bool front, int64_t now);
 
     void open_power(int64_t now);
@@ -181,6 +184,12 @@ private:
     void apply_eq();
     bool card_mounted() const { return !sys_ || sys_->mounted(); }
     void land_pages();
+    bool saver_armed() const;
+    void show_saver(int64_t now);
+    void hide_saver(int64_t now);
+    void saver_text();
+    bool saver_event(const Event& e, int64_t now);
+    void draw_saver(int64_t now, Presenter& p);
     bool sheet_target(SheetTarget& t);
     bool library_sheet(Kind k, uint32_t index, SheetTarget& t) const;
     void run_sheet_verb(const std::string& verb, int64_t now);
@@ -269,6 +278,9 @@ private:
     EqStore eqs_;
     bool eq_sent_ = false, eq_sent_on_ = false, eq_card_ = false;
     EqProfileI eq_sent_p_;
+    Saver saver_;
+    int64_t last_input_ = 0;
+    bool saver_touch_ = false;
     std::shared_ptr<const PlaylistSet> lists_, pending_lists_;
     std::string lists_sub_;
     SheetTarget sheet_;

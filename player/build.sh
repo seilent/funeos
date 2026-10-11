@@ -91,7 +91,7 @@ lib=(bt/bt.cpp bt/core.cpp bt/dbus.cpp bt/spawn.cpp core/curves.cpp core/input.c
     lib/tags.cpp lib/util.cpp sys/battery.cpp sys/sd.cpp sys/sys.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp
     ui/accent.cpp ui/app.cpp ui/detail.cpp ui/eqpage.cpp ui/eqstore.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp
     ui/marks.cpp ui/nowplaying.cpp ui/overlay.cpp ui/pages.cpp ui/player.cpp ui/prefs.cpp ui/quickplay.cpp
-    ui/rows.cpp ui/settings.cpp ui/tiles.cpp)
+    ui/rows.cpp ui/saver.cpp ui/settings.cpp ui/tiles.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
@@ -242,7 +242,8 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     settings:500:update settings:500:updated settings:500:updatefail:0 settings:500:updatefail:1
     settings:500:updatefail:2 playlists:500 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
     history:500 history:500:3 history:150:t5 history:500:new history:500:sheet eq:500 eq:500:custom eq:500:band
-    eq:500:edit eq:500:file eq:150:t5)
+    eq:500:edit eq:500:file eq:150:t5 saver:200 saver:500 saver:200:dim saver:500:dim saver:500:toast
+    saver:500:dialog)
 
 shot() {
     local bin=$1 file=$2 screen=$3

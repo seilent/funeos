@@ -23,7 +23,9 @@ public:
     bool restore();
     void set_library(std::shared_ptr<const Snapshot> s);
 
-    bool play(const std::vector<uint32_t>& tracks, uint32_t start);
+    bool play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuffle = false);
+    bool play_source(const std::vector<uint32_t>& tracks, bool shuffle);
+    int add(const std::vector<uint32_t>& tracks, bool next);
     void toggle();
     void pause();
     void next();
@@ -48,6 +50,7 @@ public:
 
 private:
     uint32_t track_of_row(uint32_t row) const;
+    void paths_of(const std::vector<uint32_t>& tracks, std::vector<std::string>& paths, std::vector<uint32_t>& rows) const;
     uint32_t resolve(uint32_t row) const;
     uint32_t current_key() const;
     void save_state();
@@ -63,6 +66,7 @@ private:
     fa::Session::Status shown_ = fa::Session::Status::Stopped;
     int vol_ = fa::kSafeVolume;
     uint32_t rate_ = 0, rate_key_ = 0, last_key_ = 0;
+    uint32_t rng_ = 1;
     uint32_t saved_rev_ = 0;
     bool queue_saved_ = false;
     int64_t now_ = 0, last_save_ = 0, vol_changed_ = -1;

@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -12,6 +13,7 @@
 #include "../gfx/warp.h"
 #include "../gfx/glyph.h"
 #include "hub.h"
+#include "detail.h"
 #include "hud.h"
 #include "nowplaying.h"
 #include "overlay.h"
@@ -22,7 +24,8 @@
 
 namespace fd {
 
-enum class Phase { HomeEnter, Home, HomeExit, HubEnter, Hub, HubExit, NpEnter, Np, NpExit };
+enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
+enum class PageId : uint8_t { Hub, Artist, Album, Np };
 enum class Over { None, Sheet, Dialog, Jump, Volume };
 
 const char* phase_name(Phase p);
@@ -36,6 +39,11 @@ public:
     void frame(int64_t now, Presenter& p);
     bool animating() const;
     Phase phase() const { return phase_; }
+    PageId top() const { return stack_.empty() ? PageId::Hub : stack_.back(); }
+    const char* page_name() const;
+    size_t depth() const { return stack_.size(); }
+    ArtistPage& artist_page() { return artist_; }
+    AlbumPage& album_page() { return album_; }
     Over overlay() const { return over_; }
     bool overlay_moving() const { return over_ != Over::None && over_moving_; }
     int focus() const { return focus_; }
@@ -47,6 +55,8 @@ public:
     {
         hub_.invalidate();
         np_.invalidate();
+        artist_.invalidate();
+        album_.invalidate();
         qp_dirty();
     }
     Hub& hub() { return hub_; }
@@ -91,7 +101,19 @@ private:
                      int watermark_a);
     Rect draw_home(int64_t now, Presenter& p);
     void draw_warp(int64_t now, Presenter& p);
-    Rect draw_hub(int64_t now, Presenter& p);
+    Rect draw_page(int64_t now, Presenter& p);
+    void render_page(PageId id, Canvas& c, int64_t now, fx fly, bool hide_focus);
+    Rect update_page(PageId id, Canvas& c, int64_t now);
+    bool page_animating(PageId id, int64_t now) const;
+    bool page_idle(PageId id, int64_t now) const;
+    void push_page(PageId id, int64_t now);
+    void pop_page(int64_t now);
+    enum class Turn { In80, In50, Out50, Out80 };
+    void begin_enter(Turn t, int64_t now);
+    void settle_phase();
+    void hub_select(int64_t now);
+    void detail_act(DetailPage& pg, DetailPage::Act a, int64_t now);
+    void add_tracks(const std::vector<uint32_t>& tracks, bool next, const std::string& source, int64_t now);
     void draw_np_move(int64_t now, Presenter& p);
     void transport(const Event& e, int64_t now);
     void hub_play(int64_t now);
@@ -108,9 +130,10 @@ private:
     Rect item_rect(const Item& it, int x64, int base) const;
     bool page_settled() const
     {
-        return (phase_ == Phase::Home && !pan_moving_) || phase_ == Phase::Hub || phase_ == Phase::Np;
+        return (phase_ == Phase::Home && !pan_moving_) || phase_ == Phase::Page || phase_ == Phase::Np;
     }
     void qp_dirty();
+    bool in_stack(PageId id) const { return std::find(stack_.begin(), stack_.end(), id) != stack_.end(); }
     void ensure_sprites(int64_t now);
     void render_menu_layer(int64_t now, int watermark_a);
     fx peek_alpha(int64_t now) const;
@@ -132,7 +155,11 @@ private:
     int64_t phase_end_ = 0;
     int64_t now_ = 0;
     bool full_ = true;
-    bool hub_full_ = true;
+    bool page_full_ = true;
+    std::vector<PageId> stack_;
+    PageId pending_page_ = PageId::Hub;
+    bool popping_ = false;
+    Turn turn_ = Turn::In80;
     std::vector<Rec> drawn_;
     Rec bar_drawn_;
     Buffer layer_[2];
@@ -155,10 +182,10 @@ private:
     Player* player_ = nullptr;
     GlyphCache glyphs_;
     NowPlaying np_;
+    ArtistPage artist_;
+    AlbumPage album_;
     VolumeHud vol_;
     Toast toast_;
-    Phase np_from_ = Phase::Home;
-    bool np_full_ = true;
     bool off_ = false, black_pending_ = false;
     bool toast_drawn_ = false;
 

@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "../core/curves.h"
+#include "detail.h"
 #include "roles.h"
 
 namespace fd {
@@ -163,14 +164,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus)
     dirty_ = false;
     c.set_clip(kScreen);
     c.fill(kScreen, tok::color_bg);
-    Rect back{0, 0, px(tok::backRingX + tok::backRing), px(tok::backRingY + tok::backRing)};
-    c.set_clip(back);
-    int bcx = px(tok::backRingX + tok::backRing / 2), bcy = px(tok::backRingY + tok::backRing / 2);
-    int ba = alpha256(hide_focus ? tok::alpha_mid : tok::alpha_full);
-    draw_centered(c, glyphs_.ring(px(tok::backRing), px(hide_focus ? tok::ringStrokeIdle : tok::backRingStroke)), bcx, bcy,
-                  kWhite, ba);
-    draw_centered(c, glyphs_.glyph("back", px(tok::backRing) / 2), bcx, bcy, kWhite, ba);
-    c.set_clip(kScreen);
+    draw_back_ring(c, glyphs_, hide_focus);
     Rect text_clip{px(tok::npTextX), 0, px(tok::canvasW - tok::edge), kPortraitH};
     draw_text(c, role::npArtist.style(), shown_.artist, to64(tok::npTextX), px(tok::npTextTop),
               alpha256(role::npArtist.alpha), text_clip);
@@ -272,7 +266,7 @@ NowPlaying::Act NowPlaying::event(const Event& e, int64_t now)
         if (dx * dx + dy * dy > slop * slop)
             return Act::None;
         fx x = touch_x_, y = touch_y_;
-        if (x < tok::backRingX + tok::backRing && y < tok::backRingY + tok::backRing)
+        if (back_ring_hit(x, y))
             return Act::Back;
         fx half_w = (tok::npRingX1 - tok::npRingX0) / 2, half_h = tok::npRingY - (tok::npTitleY + tok::npNextPitch);
         for (int i = 0; i < 3; i++)

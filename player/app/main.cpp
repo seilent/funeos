@@ -165,8 +165,10 @@ std::string stats_label(App& app)
     }
     if (app.toast_visible())
         return "toast";
-    if (app.phase() == Phase::Hub)
+    if (app.phase() == Phase::Page && app.top() == PageId::Hub)
         return app.hub().pane().moving() ? "list" : "hub";
+    if (app.phase() == Phase::Page)
+        return app.page_name();
     return phase_name(app.phase());
 }
 
@@ -232,7 +234,7 @@ void apply_step(const Step& st, int64_t ms, Input& in, App& app, std::vector<Eve
             app.back(ms);
         break;
     case SPivot:
-        if (app.phase() == Phase::Hub)
+        if (app.phase() == Phase::Page && app.top() == PageId::Hub)
             app.hub().set_pivot(st.arg);
         break;
     case SDown:
@@ -369,12 +371,46 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         }
     };
     fx peek_x = fx_int(32), peek_y = fx_int(178);
+    auto pick = [&](int at, const std::string& who) {
+        if (who.empty() || who[0] != '@')
+            return knob(at, atoi(who.c_str()));
+        std::string want = who.substr(1);
+        std::replace(want.begin(), want.end(), '_', ' ');
+        acts.push_back({at, [&app, &snap, name = want](int t) {
+                            const SectionModel* m = app.hub().model();
+                            for (int r = 0; m && snap && r < m->count(); r++)
+                                for (int c = 0; c < m->cells(r); c++) {
+                                    Kind k;
+                                    uint32_t i;
+                                    if (!m->item(r, c, k, i))
+                                        continue;
+                                    const char* s = k == Kind::Artist ? snap->str(snap->artist(i).name)
+                                                    : k == Kind::Album ? snap->str(snap->album(i).title)
+                                                                       : snap->str(snap->track(i).title);
+                                    if (name == s) {
+                                        ListView& pane = app.hub().pane();
+                                        pane.set_focus(r, c, t, false);
+                                        pane.scroll().set(std::min<pos64>((pos64)r * pane.pitch(), pane.scroll().limit()));
+                                        app.hub().invalidate();
+                                        return;
+                                    }
+                                }
+                        }});
+        return at + 120;
+    };
+    auto detail = [&](int pivot, const std::string& who) {
+        enter_hub(pivot);
+        int at = pick(2600, who);
+        key(at + 200, Ev::KnobSelect);
+        return at + 200;
+    };
     auto now_playing = [&](int pivot, int detents) {
         enter_hub(pivot);
         int at = knob(2600, detents);
         key(at + 200, Ev::KnobSelect);
-        key(at + 400, Ev::PlayHold);
-        return at + 400;
+        key(at + 1200, Ev::KnobSelect);
+        key(at + 1400, Ev::PlayHold);
+        return at + 1400;
     };
     if (kind == "home") {
         seed(f.size() > 1 ? f[1] : "");
@@ -389,6 +425,26 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             tap(1800, fx_int(228), fx_int(160));
             end = 1850 + num(1, 1000);
         }
+    } else if (kind == "artist" || kind == "album" || kind == "artistx" || kind == "albumx") {
+        bool art = kind[1] == 'r';
+        int at = detail(art ? 0 : 1, f.size() > 2 ? f[2] : "1");
+        end = at + num(1, 1000);
+        if (kind.back() == 'x') {
+            fx bx = art ? fx_int(40) : fx_int(10), by = art ? fx_int(40) : fx_int(10);
+            tap(at + 1200, bx, by);
+            end = at + 1250 + num(1, 0);
+        } else {
+            if (f.size() > 4 && f[4] == "songs")
+                acts.push_back({at + 1000, [&](int) { app.artist_page().set_pivot(1); }});
+            int k = knob(at + 1100, num(3, 0));
+            if (f.size() > 4 && f[4] == "play")
+                key(k + 100, Ev::KnobSelect);
+        }
+    } else if (kind == "added") {
+        int at = detail(0, "1") + 1200;
+        knob(at, 1);
+        key(at + 200, Ev::KnobSelect);
+        end = at + 200 + num(1, 500);
     } else if (kind == "hub") {
         int pivot = f.size() > 1 ? pivot_of(f[1]) : 0;
         if (pivot < 0) {
@@ -458,6 +514,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         end = at + 200 + num(1, 0);
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N]], "
+                        "added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], toast:MS\n");

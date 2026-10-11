@@ -37,7 +37,7 @@ int volume_step(int control, int detents)
     return std::clamp(v, 0, fa::kMaxVolume);
 }
 
-Player::Player(fa::Engine* eng) : eng_(eng), q_((uint32_t)time(nullptr)), session_(eng, &q_) {}
+Player::Player(fa::Engine* eng) : eng_(eng), q_((uint32_t)time(nullptr)), session_(eng, &q_), rng_((uint32_t)time(nullptr) | 1) {}
 
 void Player::attach(Persist* persist, const std::string& data_dir, const std::string& root)
 {
@@ -80,20 +80,72 @@ void Player::set_library(std::shared_ptr<const Snapshot> s)
     std::fill(rows_.begin(), rows_.end(), kUnresolved);
 }
 
-bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start)
+void Player::paths_of(const std::vector<uint32_t>& tracks, std::vector<std::string>& paths,
+                      std::vector<uint32_t>& rows) const
+{
+    paths.reserve(tracks.size());
+    PathRec rec;
+    for (uint32_t t : tracks) {
+        bool ok = t < snap_->tracks() && snap_->path(t, rec);
+        paths.push_back(ok ? root_ + "/" + rec.path : std::string());
+        rows.push_back(ok ? t : kNone);
+    }
+}
+
+bool Player::play_source(const std::vector<uint32_t>& tracks, bool shuffle)
+{
+    if (tracks.empty())
+        return false;
+    uint32_t start = 0;
+    if (shuffle || q_.shuffle()) {
+        rng_ ^= rng_ << 13;
+        rng_ ^= rng_ >> 17;
+        rng_ ^= rng_ << 5;
+        start = rng_ % (uint32_t)tracks.size();
+    }
+    return play(tracks, start, shuffle);
+}
+
+int Player::add(const std::vector<uint32_t>& tracks, bool next)
+{
+    if (!snap_ || tracks.empty())
+        return 0;
+    std::vector<std::string> paths;
+    std::vector<uint32_t> rows;
+    paths_of(tracks, paths, rows);
+    bool stopped = (eng_ ? session_.status() : shown_) == fa::Session::Status::Stopped;
+    if (q_.empty() || stopped) {
+        rows_ = rows;
+        q_.set(paths, 0, q_.shuffle());
+        if (eng_)
+            session_.play_slot(q_.current_slot(), 0, true);
+        else
+            shown_ = fa::Session::Status::Paused;
+    } else {
+        uint32_t at = next ? q_.current_row() + 1 : q_.count();
+        if (rows_.size() < q_.count())
+            rows_.resize(q_.count(), kUnresolved);
+        rows_.insert(rows_.begin() + at, rows.begin(), rows.end());
+        if (next)
+            q_.play_next(paths);
+        else
+            q_.enqueue(paths);
+        if (eng_)
+            session_.requeue();
+    }
+    save_queue();
+    save_state();
+    return (int)tracks.size();
+}
+
+bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuffle)
 {
     if (!snap_ || tracks.empty() || start >= tracks.size())
         return false;
     std::vector<std::string> paths;
-    paths.reserve(tracks.size());
-    PathRec rec;
     rows_.clear();
-    for (uint32_t t : tracks) {
-        bool ok = t < snap_->tracks() && snap_->path(t, rec);
-        paths.push_back(ok ? root_ + "/" + rec.path : std::string());
-        rows_.push_back(ok ? t : kNone);
-    }
-    q_.set(paths, (int)start, q_.shuffle());
+    paths_of(tracks, paths, rows_);
+    q_.set(paths, (int)start, shuffle || q_.shuffle());
     if (eng_)
         session_.play_slot(q_.current_slot(), 0, false);
     else

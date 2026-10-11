@@ -38,6 +38,16 @@ public:
     void save_now();
 
     bool empty() const { return q_.empty(); }
+    uint32_t slots() const { return q_.count(); }
+    uint32_t slot() const { return q_.current_slot(); }
+    uint32_t track_at(uint32_t slot) const { return slot < q_.count() ? track_of_row(q_.row_at(slot)) : kNone; }
+    uint32_t key_at(uint32_t slot) const { return slot < q_.count() ? q_.key(q_.row_at(slot)) : 0; }
+    int slot_of_key(uint32_t key) const;
+    uint32_t queue_rev() const { return q_.rev(); }
+    void play_at(uint32_t slot);
+    bool remove_at(uint32_t slot);
+    bool move_at(uint32_t slot, int dir);
+    bool play_next_at(uint32_t slot);
     bool playing() const;
     bool shuffle() const { return q_.shuffle(); }
     fa::Repeat repeat() const { return q_.repeat(); }
@@ -51,6 +61,7 @@ public:
 private:
     uint32_t track_of_row(uint32_t row) const;
     void paths_of(const std::vector<uint32_t>& tracks, std::vector<std::string>& paths, std::vector<uint32_t>& rows) const;
+    bool move_one(uint32_t slot, int dir);
     uint32_t resolve(uint32_t row) const;
     uint32_t current_key() const;
     void save_state();

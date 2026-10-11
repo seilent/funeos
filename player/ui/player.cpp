@@ -243,6 +243,79 @@ void Player::step_volume(int detents, int64_t now)
     vol_changed_ = now;
 }
 
+int Player::slot_of_key(uint32_t key) const
+{
+    int row = q_.row_of_key(key);
+    return row < 0 ? -1 : (int)q_.slot_of((uint32_t)row);
+}
+
+void Player::play_at(uint32_t slot)
+{
+    if (slot >= q_.count())
+        return;
+    if (eng_) {
+        session_.play_slot(slot, 0, false);
+    } else {
+        q_.select_slot(slot);
+        shown_ = fa::Session::Status::Playing;
+    }
+    save_state();
+}
+
+bool Player::remove_at(uint32_t slot)
+{
+    if (slot >= q_.count())
+        return false;
+    uint32_t row = q_.row_at(slot);
+    if (!q_.remove_slot(slot))
+        return false;
+    if (row < rows_.size())
+        rows_.erase(rows_.begin() + row);
+    if (eng_)
+        session_.requeue();
+    else if (q_.empty())
+        shown_ = fa::Session::Status::Stopped;
+    save_queue();
+    save_state();
+    return true;
+}
+
+bool Player::move_one(uint32_t slot, int dir)
+{
+    bool list = !q_.shuffle();
+    uint32_t to = (uint32_t)((int64_t)slot + dir);
+    if (!q_.move_slot(slot, dir))
+        return false;
+    if (list && slot < rows_.size() && to < rows_.size())
+        std::swap(rows_[slot], rows_[to]);
+    return true;
+}
+
+bool Player::move_at(uint32_t slot, int dir)
+{
+    if (!move_one(slot, dir))
+        return false;
+    if (eng_)
+        session_.requeue();
+    save_queue();
+    return true;
+}
+
+bool Player::play_next_at(uint32_t slot)
+{
+    uint32_t cur = q_.current_slot();
+    if (slot >= q_.count() || slot == cur || slot == cur + 1)
+        return false;
+    uint32_t to = slot < cur ? cur : cur + 1;
+    int dir = to > slot ? 1 : -1;
+    for (uint32_t s = slot; s != to; s += dir)
+        move_one(s, dir);
+    if (eng_)
+        session_.requeue();
+    save_queue();
+    return true;
+}
+
 uint32_t Player::current_key() const { return q_.empty() ? 0 : q_.key(q_.current_row()); }
 
 bool Player::tick(int64_t now)

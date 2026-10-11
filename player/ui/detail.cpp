@@ -635,4 +635,195 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
     }
 }
 
+void QueueRows::fill(int row, Row& out) const
+{
+    out.kind = Row::Item;
+    out.number = std::to_string(row + 1);
+    uint32_t t = player->track_at((uint32_t)row);
+    if (s && t < s->tracks()) {
+        out.primary = s->str(s->track(t).title);
+        out.secondary = s->str(s->track(t).artist);
+    }
+    out.accent = (uint32_t)row == player->slot();
+}
+
+bool QueueRows::find(uint64_t k, int& row, int& col) const
+{
+    int s = player ? player->slot_of_key((uint32_t)k) : -1;
+    if (s < 0)
+        return false;
+    row = s;
+    col = 0;
+    return true;
+}
+
+int QueuePage::swap_ms() { return tok::motion_valueChange >> kFxBits; }
+
+void QueuePage::start()
+{
+    chrome_.measure(fonts_, "queue", {});
+    list_.attach(&rows_, tok::rowHeight, tok::queueRowsTop, tok::canvasH);
+}
+
+std::string QueuePage::count_text() const
+{
+    uint32_t n = rows_.player ? rows_.player->slots() : 0;
+    return std::to_string(n ? rows_.player->slot() + 1 : 0) + " of " + std::to_string(n);
+}
+
+void QueuePage::open(std::shared_ptr<const Snapshot> s, const Player* p, int64_t now)
+{
+    snap_ = s;
+    rows_.s = std::move(s);
+    rows_.player = p;
+    list_.reset_model(&rows_, now, 0);
+    if (p && p->slots()) {
+        list_.set_focus((int)p->slot(), 0, now, false);
+        pos64 want = (pos64)p->slot() * list_.pitch();
+        list_.scroll().set(std::min<pos64>(want, list_.scroll().limit()));
+    }
+    rev_ = p ? p->queue_rev() : 0;
+    slot_ = p ? p->slot() : 0;
+    slots_ = p ? p->slots() : 0;
+    shown_count_ = count_text();
+    count_at_ = -1;
+    dirty_ = true;
+}
+
+void QueuePage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
+{
+    snap_ = s;
+    rows_.s = std::move(s);
+    list_.reset_model(&rows_, now);
+    dirty_ = true;
+}
+
+void QueuePage::sync(int64_t now)
+{
+    const Player* p = rows_.player;
+    if (!stale())
+        return;
+    rev_ = p->queue_rev();
+    slot_ = p->slot();
+    slots_ = p->slots();
+    list_.reset_model(&rows_, now);
+    std::string c = count_text();
+    if (c != shown_count_ && c != next_count_) {
+        next_count_ = c;
+        count_at_ = now;
+    }
+    dirty_ = true;
+}
+
+Rect QueuePage::content_rect() const { return {0, px(tok::queueRowsTop), kPortraitW, kPortraitH}; }
+
+void QueuePage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+{
+    c.vgradient(content_rect(), tok::color_bg, tok::accent_default, alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    int n = rows_.count();
+    if (n == 0)
+        return;
+    if (!hide_focus)
+        draw_focus_bar(c, px64((pos64)list_.top() + list_.bar_top(now) - list_.offset()), list_.pitch());
+    for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
+        int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
+        fx a = list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
+        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a))
+            retry_ = true;
+    }
+}
+
+void QueuePage::draw_count(Canvas& c, int64_t now)
+{
+    fx a = kOne;
+    if (count_at_ >= 0) {
+        int64_t e = now - count_at_;
+        int d = swap_ms();
+        if (e >= d && !next_count_.empty()) {
+            shown_count_ = next_count_;
+            next_count_.clear();
+        }
+        if (e < d)
+            a = fx_lerp(kOne, tok::motion_valueDip, (fx)(e * kOne / d));
+        else if (e < 2 * d)
+            a = fx_lerp(tok::motion_valueDip, kOne, (fx)((e - d) * kOne / d));
+        else
+            count_at_ = -1;
+    }
+    if (!fonts_.draw(c, role::listCount.style(), shown_count_.c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline),
+                     kWhite, alpha256(fx_mul(a, role::listCount.alpha))))
+        retry_ = true;
+}
+
+void QueuePage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+{
+    retry_ = false;
+    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
+    c.set_clip(band);
+    c.vgradient(band, tok::color_bg, tok::accent_default, alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    if (!chrome_.draw(c, fonts_, fly))
+        retry_ = true;
+    draw_count(c, now);
+    if (!fly) {
+        c.set_clip(content_rect());
+        draw_content(c, now, hide_focus);
+        c.set_clip(kScreen);
+        drawn_off_ = list_.offset();
+    }
+    c.set_clip(kScreen);
+    drawn_at_ = now;
+    dirty_ = retry_ || count_at_ >= 0;
+}
+
+bool QueuePage::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
+{
+    tracks.clear();
+    start = (uint32_t)list_.focus_row();
+    return rows_.count() > 0;
+}
+
+DetailPage::Act QueuePage::event(const Event& e, int64_t now)
+{
+    switch (e.kind) {
+    case Ev::KnobCw:
+    case Ev::KnobCcw:
+        list_.move(e.kind == Ev::KnobCw ? 1 : -1, now);
+        return Act::None;
+    case Ev::KnobSelect:
+        return rows_.count() ? Act::Play : Act::None;
+    case Ev::TouchDown:
+        touch_down_ = true;
+        touch_x_ = e.x;
+        touch_y_ = e.y;
+        touch_list_ = e.y >= tok::queueRowsTop;
+        if (touch_list_) {
+            int row;
+            list_touch(e, now, row);
+        }
+        return Act::None;
+    case Ev::TouchMove:
+        if (touch_list_) {
+            int row;
+            list_touch(e, now, row);
+        }
+        return Act::None;
+    case Ev::TouchUp: {
+        if (!touch_down_)
+            return Act::None;
+        touch_down_ = false;
+        if (touch_list_) {
+            touch_list_ = false;
+            int row;
+            list_touch(e, now, row);
+            return row >= 0 ? Act::Play : Act::None;
+        }
+        if (touch_tap(touch_x_, touch_y_, e.x, e.y) && chrome_.header_hit(touch_x_, touch_y_))
+            return Act::Back;
+        return Act::None;
+    }
+    default:
+        return Act::None;
+    }
+}
+
 }

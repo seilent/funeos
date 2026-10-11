@@ -502,6 +502,20 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             key(at + 1000, kind == "t8" ? Ev::PlayHold : Ev::Next);
             end = at + 1000 + num(1, 0);
         }
+    } else if (kind == "queue" || kind == "queuex" || kind == "queuesheet") {
+        int at = now_playing(1, 2) + 1000;
+        tap(at, fx_int(60), fx_int(240));
+        end = at + 50 + num(1, 1000);
+        if (kind == "queuex") {
+            tap(at + 1200, fx_int(40), fx_int(30));
+            end = at + 1250 + num(1, 0);
+        } else {
+            int k = knob(at + 1000, num(2, 0));
+            if (kind == "queuesheet") {
+                acts.push_back({k + 200, [&](int t) { app.open_sheet(t); }});
+                end = k + 200 + num(1, 0);
+            }
+        }
     } else if (kind == "vol") {
         int at = f.size() > 2 && f[2] == "home" ? 1000 : now_playing(1, 1) + 1000;
         key(at, Ev::KnobDouble);
@@ -515,6 +529,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N]], "
                         "added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
+                        "queue:MS[:N], queuex:MS, queuesheet:MS[:N], "
                         "t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], toast:MS\n");

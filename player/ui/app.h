@@ -25,7 +25,7 @@
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class PageId : uint8_t { Hub, Artist, Album, Np };
+enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue };
 enum class Over { None, Sheet, Dialog, Jump, Volume };
 
 const char* phase_name(Phase p);
@@ -44,6 +44,7 @@ public:
     size_t depth() const { return stack_.size(); }
     ArtistPage& artist_page() { return artist_; }
     AlbumPage& album_page() { return album_; }
+    QueuePage& queue_page() { return queue_; }
     Over overlay() const { return over_; }
     bool overlay_moving() const { return over_ != Over::None && over_moving_; }
     int focus() const { return focus_; }
@@ -113,6 +114,8 @@ private:
     void settle_phase();
     void hub_select(int64_t now);
     void detail_act(DetailPage& pg, DetailPage::Act a, int64_t now);
+    void open_queue(int64_t now);
+    void run_queue_verb(const std::string& verb, uint32_t slot, int64_t now);
     void add_tracks(const std::vector<uint32_t>& tracks, bool next, const std::string& source, int64_t now);
     void draw_np_move(int64_t now, Presenter& p);
     void transport(const Event& e, int64_t now);
@@ -184,6 +187,10 @@ private:
     NowPlaying np_;
     ArtistPage artist_;
     AlbumPage album_;
+    QueuePage queue_;
+    std::vector<std::string> sheet_verbs_;
+    bool sheet_queue_ = false;
+    uint32_t sheet_slot_ = 0;
     VolumeHud vol_;
     Toast toast_;
     bool off_ = false, black_pending_ = false;

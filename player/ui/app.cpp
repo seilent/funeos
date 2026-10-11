@@ -51,7 +51,7 @@ const char* phase_name(Phase p)
 
 App::App(Fonts& fonts, TileCache& tiles)
     : fonts_(fonts), tiles_(tiles), hub_(fonts, tiles), rows_(kMemH), cols_(kMemW), np_(fonts, tiles, glyphs_),
-      artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), qp_(fonts, tiles)
+      artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), qp_(fonts, tiles)
 {
     items_ = {
         {"music", "artists albums songs genres playlists"},
@@ -80,6 +80,7 @@ void App::start(int64_t now)
     hub_.start();
     artist_.start();
     album_.start();
+    queue_.start();
     rebuild_quickplay();
     for (size_t i = 0; i < items_.size(); i++)
         items_[i].alpha.set(i == (size_t)focus_ ? tok::type_homeItem_alpha : tok::type_homeItem_alphaDim);
@@ -367,6 +368,8 @@ const char* App::page_name() const
         return "album";
     case PageId::Np:
         return "nowplaying";
+    case PageId::Queue:
+        return "queue";
     }
     return "?";
 }
@@ -386,6 +389,9 @@ void App::render_page(PageId id, Canvas& c, int64_t now, fx fly, bool hide_focus
     case PageId::Np:
         np_.render(c, now, hide_focus);
         break;
+    case PageId::Queue:
+        queue_.render(c, now, fly, hide_focus);
+        break;
     }
 }
 
@@ -403,6 +409,9 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
         return album_.update(c, now);
     case PageId::Np:
         return np_.update(c, now);
+    case PageId::Queue:
+        queue_.step(now);
+        return queue_.update(c, now);
     }
     return {};
 }
@@ -418,6 +427,8 @@ bool App::page_animating(PageId id, int64_t now) const
         return album_.animating(now);
     case PageId::Np:
         return np_.animating(now);
+    case PageId::Queue:
+        return queue_.animating(now);
     }
     return false;
 }
@@ -433,6 +444,8 @@ bool App::page_idle(PageId id, int64_t now) const
         return album_.idle(now);
     case PageId::Np:
         return true;
+    case PageId::Queue:
+        return queue_.idle(now);
     }
     return true;
 }
@@ -515,6 +528,35 @@ void App::add_tracks(const std::vector<uint32_t>& tracks, bool next, const std::
     toast_.show(now, "added " + std::to_string(n) + (n == 1 ? " song" : " songs"), source);
 }
 
+void App::open_queue(int64_t now)
+{
+    if (phase_ != Phase::Np || over_ != Over::None || !player_)
+        return;
+    queue_.open(hub_.library(), player_, now);
+    push_page(PageId::Queue, now);
+}
+
+void App::run_queue_verb(const std::string& verb, uint32_t slot, int64_t now)
+{
+    if (!player_)
+        return;
+    ListView& l = queue_.pane();
+    if (verb == "remove") {
+        player_->remove_at(slot);
+    } else if (verb == "play next") {
+        uint32_t cur = player_->slot();
+        if (player_->play_next_at(slot))
+            l.set_focus((int)(slot < cur ? cur : cur + 1), 0, now, true);
+    } else if (verb == "move up" || verb == "move down") {
+        int d = verb == "move up" ? -1 : 1;
+        if (player_->move_at(slot, d))
+            l.set_focus((int)slot + d, 0, now, true);
+    }
+    queue_.sync(now);
+    l.ensure_visible(now);
+    poll_player(now);
+}
+
 void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
 {
     std::shared_ptr<const Snapshot> lib = hub_.library();
@@ -535,6 +577,12 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
     case DetailPage::Act::Play: {
         if (!player_ || !pg.selection(tracks, start))
             return;
+        if (&pg == &queue_) {
+            player_->play_at(start);
+            poll_player(now);
+            queue_.sync(now);
+            return;
+        }
         bool rings = &pg == &artist_ && artist_.on_rings();
         if (!(rings ? player_->play_source(tracks, false) : player_->play(tracks, start)))
             fprintf(stderr, "funeos: nothing to play\n");
@@ -610,16 +658,38 @@ void App::open_power(int64_t now)
 
 void App::open_sheet(int64_t now)
 {
-    if (phase_ != Phase::Page || top() != PageId::Hub || over_ != Over::None)
+    if (phase_ != Phase::Page || over_ != Over::None)
         return;
     std::string title;
-    ListView& pane = hub_.pane();
-    const SectionModel* m = hub_.model();
-    if (m && m->count() && !m->is_letter(pane.focus_row(), pane.focus_col())) {
-        Row& r = pane.slot(pane.focus_row());
-        title = r.kind == Row::Grid ? r.cells[pane.focus_col()].title : r.primary;
+    sheet_queue_ = false;
+    if (top() == PageId::Queue) {
+        int n = player_ ? (int)player_->slots() : 0;
+        int i = queue_.pane().focus_row();
+        if (i < 0 || i >= n)
+            return;
+        int cur = (int)player_->slot();
+        sheet_verbs_ = {"remove"};
+        if (i != cur && i != cur + 1)
+            sheet_verbs_.push_back("play next");
+        if (i > 0)
+            sheet_verbs_.push_back("move up");
+        if (i < n - 1)
+            sheet_verbs_.push_back("move down");
+        title = queue_.pane().slot(i).primary;
+        sheet_queue_ = true;
+        sheet_slot_ = (uint32_t)i;
+    } else if (top() == PageId::Hub) {
+        ListView& pane = hub_.pane();
+        const SectionModel* m = hub_.model();
+        if (m && m->count() && !m->is_letter(pane.focus_row(), pane.focus_col())) {
+            Row& r = pane.slot(pane.focus_row());
+            title = r.kind == Row::Grid ? r.cells[pane.focus_col()].title : r.primary;
+        }
+        sheet_verbs_ = kQueueVerbs;
+    } else {
+        return;
     }
-    menu_.open(Menu::Sheet, title, kQueueVerbs, now);
+    menu_.open(Menu::Sheet, title, sheet_verbs_, now);
     begin_overlay(Over::Sheet, now);
 }
 
@@ -652,6 +722,11 @@ void App::accept_menu(int64_t now)
         full_redraw();
         screen_off(now);
         return;
+    }
+    int i = menu_.focus();
+    if (over_ == Over::Sheet && sheet_queue_ && i >= 0 && i < (int)sheet_verbs_.size()) {
+        run_queue_verb(sheet_verbs_[(size_t)i], sheet_slot_, now);
+        snapshot_page(now, false);
     }
     close_overlay(now);
 }
@@ -798,6 +873,8 @@ void App::event(const Event& e, int64_t now)
         if (over_ == Over::None) {
             if (phase_ == Phase::Np)
                 close_now_playing(now);
+            else if (phase_ == Phase::Page && top() == PageId::Queue)
+                pop_page(now);
             else
                 open_now_playing(now);
         }
@@ -838,7 +915,7 @@ void App::event(const Event& e, int64_t now)
             close_now_playing(now);
             break;
         case NowPlaying::Act::Queue:
-            fprintf(stderr, "funeos: queue has no page yet\n");
+            open_queue(now);
             break;
         case NowPlaying::Act::None:
             break;
@@ -867,6 +944,10 @@ void App::event(const Event& e, int64_t now)
     }
     if (phase_ == Phase::Page && top() == PageId::Album) {
         detail_act(album_, album_.event(e, now), now);
+        return;
+    }
+    if (phase_ == Phase::Page && top() == PageId::Queue) {
+        detail_act(queue_, queue_.event(e, now), now);
         return;
     }
     if (phase_ != Phase::Home && phase_ != Phase::HomeEnter)
@@ -923,6 +1004,7 @@ void App::full_redraw()
     np_.invalidate();
     artist_.invalidate();
     album_.invalidate();
+    queue_.invalidate();
 }
 
 void App::poll_player(int64_t now)
@@ -1071,6 +1153,8 @@ bool App::animating() const
         return true;
     if (phase_ == Phase::NpEnter || phase_ == Phase::NpExit)
         return true;
+    if (phase_ == Phase::Page && top() == PageId::Queue && queue_.stale())
+        return true;
     if (phase_ == Phase::Page || phase_ == Phase::Np)
         return page_full_ || page_animating(top(), now_);
     if (phase_ != Phase::Home || full_ || retry_ || pan_moving_)
@@ -1209,7 +1293,7 @@ void App::draw_warp(int64_t now, Presenter& p)
         fx to = turn_ == Turn::Out50 ? tok::motion_turnstileOutAngle : tok::motion_turnstileInAngle;
         angle = fx_lerp(0, to, curve(Curve::ExpIn6, t));
         a = e < ms(tok::motion_turnstileOutHold) ? 256 : 0;
-        if (turn_ == Turn::Out80 && (top() == PageId::Hub || top() == PageId::Artist)) {
+        if (turn_ == Turn::Out80 && (top() == PageId::Hub || top() == PageId::Artist || top() == PageId::Queue)) {
             fx fly = curve(Curve::ExpOut6, progress(e, ms(tok::motion_headerOut)));
             Canvas lc(layer_[0].surface());
             if (fly)
@@ -1362,6 +1446,7 @@ void App::frame(int64_t now, Presenter& p)
             album_.set_library(pending_, now);
         else
             album_.release(now);
+        queue_.set_library(pending_, now);
         tiles_.set_library(pending_);
         if (player_)
             player_->set_library(pending_);
@@ -1376,6 +1461,8 @@ void App::frame(int64_t now, Presenter& p)
     if (marks_ && marks_->rev() != qp_.built_rev() && over_ == Over::None && !pan_moving_ &&
         (phase_ != Phase::Home || !qp_.pressed()))
         rebuild_quickplay();
+    if (phase_ == Phase::Page && top() == PageId::Queue)
+        queue_.sync(now);
     if (over_ != Over::None) {
         draw_overlay(now, p);
         return;

@@ -31,21 +31,35 @@ constexpr CrcTable make_crc()
 
 constexpr CrcTable kCrc = make_crc();
 
-}
-
-uint64_t hash64(std::string_view s, uint64_t salt)
+uint64_t fnv(uint64_t h, std::string_view s)
 {
-    uint64_t h = 0xcbf29ce484222325ull ^ (salt * 0x9E3779B97F4A7C15ull);
     for (unsigned char c : s) {
         h ^= c;
         h *= 0x100000001b3ull;
     }
+    return h;
+}
+
+uint64_t mix(uint64_t h)
+{
     h ^= h >> 33;
     h *= 0xff51afd7ed558ccdull;
     h ^= h >> 33;
     h *= 0xc4ceb9fe1a85ec53ull;
     h ^= h >> 33;
     return h;
+}
+
+}
+
+uint64_t hash64(std::string_view s, uint64_t salt)
+{
+    return mix(fnv(0xcbf29ce484222325ull ^ (salt * 0x9E3779B97F4A7C15ull), s));
+}
+
+uint64_t hash64_join(std::string_view a, char sep, std::string_view b)
+{
+    return mix(fnv(fnv(fnv(0xcbf29ce484222325ull, a), std::string_view(&sep, 1)), b));
 }
 
 uint32_t crc32(const void* data, size_t n, uint32_t crc)

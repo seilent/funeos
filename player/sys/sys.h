@@ -6,6 +6,7 @@
 #include "battery.h"
 #include "sd.h"
 #include "uevent.h"
+#include "update.h"
 #include "usb.h"
 
 namespace fd {
@@ -19,10 +20,13 @@ public:
     virtual void pause_at(SdStep s) = 0;
 };
 
+enum class UpdateNote { Missing, Bad, Battery };
+
 struct SysEvent {
-    enum Type { Toast, LowBattery, UsbDialog, UsbDialogClose, ConfirmClose } type;
+    enum Type { Toast, LowBattery, UsbDialog, UsbDialogClose, ConfirmClose, UpdateReady, UpdateFailed } type;
     SdNote note = SdNote::CardError;
     int capacity = 0;
+    UpdateNote update = UpdateNote::Missing;
 };
 
 enum class PowerOff { Started, NeedConfirm, Refused };
@@ -45,20 +49,30 @@ public:
     bool usb_dialog() const { return usb_.dialog(); }
     UsbMode usb_mode() const { return usb_.mode(); }
     UsbMode usb_row() const { return usb_.row(); }
+    bool usb_dock_file() const { return usb_.dock_file(); }
     void keep_playing() { usb_.keep_playing(); }
     bool usb_storage(bool from_dialog);
-    bool set_usb_mode(UsbMode m) { return usb_.set_row(m); }
+    bool set_usb_mode(UsbMode m);
     bool needs_confirm() const { return sd_.state() == SdState::Exported; }
-    bool leave_storage(UsbLeave why) { return usb_.leave(why); }
+    bool leave_storage(UsbLeave why);
     void retry() { sd_.retry(); }
     PowerOff power_off(bool confirmed);
     bool poweroff_wanted() const { return poweroff_; }
+    bool update_check();
+    bool update_checking() const { return upt_.running(); }
+    bool update_run();
+    bool recovery_wanted() const { return recovery_; }
     int battery_capacity() const { return batt_.capacity(); }
     bool charging() const { return batt_.charging(); }
     bool external_power() const { return batt_.external(); }
 
 private:
-    void quiesce() override { r_.quiesce(); }
+    void quiesce() override
+    {
+        upt_.cancel();
+        upt_ok_ = false;
+        r_.quiesce();
+    }
     void resume() override { r_.resume(); }
     void rescan() override { r_.rescan(); }
     void drain() override;
@@ -67,6 +81,9 @@ private:
     void push(const SysEvent& e);
     void dispatch(const Uevent& e);
     void collect();
+    void poll_update();
+    bool battery_ok() const;
+    void update_note(UpdateNote n, const char* why);
 
     SysReaders& r_;
     SdMachine sd_;
@@ -77,7 +94,11 @@ private:
     std::deque<SysEvent> ev_;
     int64_t next_ = 0;
     int polls_ = 0;
-    bool poweroff_ = false;
+    bool poweroff_ = false, recovery_ = false;
+    std::string upt_path_;
+    UptChecker upt_;
+    UptStamp upt_stamp_;
+    bool upt_ok_ = false;
 };
 
 }

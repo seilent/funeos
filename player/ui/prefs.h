@@ -1,0 +1,60 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "../sys/usb.h"
+#include "tokens.h"
+
+namespace fd {
+
+class Persist;
+
+enum class OutputPref : uint8_t { Auto, Headphones, Bluetooth };
+
+struct Prefs {
+    OutputPref output = OutputPref::Auto;
+    int volume_step = (int)(tok::volume_stepDefault >> 16);
+    int accent_hue = (int)(tok::accent_hueDefault >> 16);
+    int saver_s = (int)(tok::settings_saverDefault >> 16);
+    int screen_off_s = (int)(tok::settings_screenOffDefault >> 16);
+    int suspend_min = (int)(tok::settings_suspendDefault >> 16);
+    UsbMode usb_mode = UsbMode::Storage;
+    std::string eq[2] = {"off", "off"};
+
+    bool operator==(const Prefs& o) const
+    {
+        return output == o.output && volume_step == o.volume_step && accent_hue == o.accent_hue && saver_s == o.saver_s &&
+               screen_off_s == o.screen_off_s && suspend_min == o.suspend_min && usb_mode == o.usb_mode &&
+               eq[0] == o.eq[0] && eq[1] == o.eq[1];
+    }
+    bool operator!=(const Prefs& o) const { return !(*this == o); }
+};
+
+std::vector<int> token_steps(const char* list);
+int step_in(const std::vector<int>& steps, int value, int delta);
+std::string prefs_text(const Prefs& p);
+Prefs parse_prefs(const std::string& text);
+
+class PrefStore {
+public:
+    void attach(Persist* p, const std::string& dir);
+    void load();
+    const Prefs& get() const { return p_; }
+    void set(const Prefs& p, int64_t now);
+    bool tick(int64_t now);
+    void flush();
+    int64_t due() const { return dirty_ ? changed_ + delay() : -1; }
+    std::string path() const { return dir_ + "/settings.ini"; }
+
+private:
+    static int64_t delay();
+
+    Persist* persist_ = nullptr;
+    std::string dir_;
+    Prefs p_;
+    bool dirty_ = false;
+    int64_t changed_ = 0;
+};
+
+}

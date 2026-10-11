@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "../lib/util.h"
+#include "accent.h"
 #include "marks.h"
 #include "nowplaying.h"
 #include "roles.h"
@@ -818,7 +819,7 @@ Rect QueuePage::content_rect() const { return {0, px(tok::queueRowsTop), kPortra
 
 void QueuePage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
-    c.vgradient(content_rect(), tok::color_bg, tok::accent_default, alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    c.vgradient(content_rect(), tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
     int n = rows_.count();
     if (n == 0)
         return;
@@ -859,7 +860,7 @@ void QueuePage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     retry_ = false;
     Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
     c.set_clip(band);
-    c.vgradient(band, tok::color_bg, tok::accent_default, alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
     if (!chrome_.draw(c, fonts_, fly, now))
         retry_ = true;
     draw_count(c, now);

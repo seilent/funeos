@@ -62,7 +62,7 @@ private:
     bool in_ready_ = false;
 };
 
-bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx primary_alpha);
+bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx primary_alpha, bool focused = false);
 void draw_focus_bar(Canvas& c, int y, fx pitch);
 bool touch_tap(fx x0, fx y0, fx x1, fx y1);
 

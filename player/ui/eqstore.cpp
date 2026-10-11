@@ -1,0 +1,583 @@
+#include "eqstore.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <dirent.h>
+
+#include "../lib/persist.h"
+#include "../lib/util.h"
+#include "tokens.h"
+
+namespace fd {
+
+namespace {
+
+constexpr int kPreampMin = (tok::eq_preampMin * 10) >> 16, kPreampMax = (tok::eq_preampMax * 10) >> 16;
+constexpr int kGainMin = (tok::eq_gainMin * 10) >> 16, kGainMax = (tok::eq_gainMax * 10) >> 16;
+constexpr int kQMin = (tok::eq_qMin * 100 + 32768) >> 16, kQMax = (tok::eq_qMax * 100) >> 16;
+constexpr int64_t kDelay = tok::settings_writeDelay >> 16;
+const char* kOutNames[kEqOutputs] = {"headphones", "bluetooth"};
+const fa::BandType kTypes[] = {fa::BandType::Off, fa::BandType::Peak, fa::BandType::LowShelf, fa::BandType::HighShelf};
+const char* kTypeKeys[] = {"off", "peak", "lowshelf", "highshelf"};
+
+std::string lower(std::string s)
+{
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z')
+            c = (char)(c - 'A' + 'a');
+    return s;
+}
+
+int type_index(fa::BandType t)
+{
+    for (int i = 0; i < 4; i++)
+        if (kTypes[i] == t)
+            return i;
+    return 0;
+}
+
+int snap(int v, int step, int delta)
+{
+    int base = v >= 0 ? v / step : -((-v + step - 1) / step);
+    if (delta > 0)
+        return (base + 1) * step;
+    int up = v >= 0 ? (v + step - 1) / step : -((-v) / step);
+    return (up - 1) * step;
+}
+
+bool parse_fixed(const std::string& s, int digits, int64_t& out)
+{
+    size_t i = 0;
+    bool neg = false;
+    if (i < s.size() && (s[i] == '-' || s[i] == '+'))
+        neg = s[i++] == '-';
+    int64_t v = 0;
+    int frac = -1;
+    bool any = false;
+    for (; i < s.size(); i++) {
+        char c = s[i];
+        if (c == '.' && frac < 0) {
+            frac = 0;
+            continue;
+        }
+        if (c < '0' || c > '9')
+            return false;
+        any = true;
+        if (frac >= digits) {
+            if (frac == digits && c >= '5')
+                v++;
+            frac++;
+            continue;
+        }
+        v = v * 10 + (c - '0');
+        if (frac >= 0)
+            frac++;
+    }
+    if (!any || v > (int64_t)1 << 40)
+        return false;
+    for (int k = frac < 0 ? 0 : std::min(frac, digits); k < digits; k++)
+        v *= 10;
+    out = neg ? -v : v;
+    return true;
+}
+
+std::string fixed_text(int64_t v, int digits)
+{
+    bool neg = v < 0;
+    int64_t a = neg ? -v : v;
+    int64_t div = 1;
+    for (int i = 0; i < digits; i++)
+        div *= 10;
+    std::string f = std::to_string(a % div);
+    while ((int)f.size() < digits)
+        f = "0" + f;
+    return (neg ? "-" : "") + std::to_string(a / div) + (digits ? "." + f : "");
+}
+
+int grid_near(int32_t milli_hz, int delta)
+{
+    if (delta > 0) {
+        for (int g = 0; g < kEqGrid; g++)
+            if (eq_grid_milli_hz(g) > milli_hz)
+                return g;
+        return kEqGrid - 1;
+    }
+    for (int g = kEqGrid - 1; g >= 0; g--)
+        if (eq_grid_milli_hz(g) < milli_hz)
+            return g;
+    return 0;
+}
+
+}
+
+int32_t eq_grid_milli_hz(int index)
+{
+    static const int64_t kSixth[6] = {65536, 73562, 82570, 92682, 104032, 116772};
+    if (index <= 0)
+        return (int32_t)((int64_t)tok::eq_freqMin * 1000 >> 16);
+    if (index >= kEqGrid - 1)
+        return (int32_t)((int64_t)tok::eq_freqMax * 1000 >> 16);
+    int k = index - 34;
+    int oct = k >= 0 ? k / 6 : -((-k + 5) / 6);
+    int64_t v = 1000000LL * kSixth[k - oct * 6];
+    v = oct >= 0 ? v << oct : (v + ((int64_t)1 << (-oct - 1))) >> -oct;
+    return (int32_t)((v + 32768) >> 16);
+}
+
+bool EqProfileI::operator==(const EqProfileI& o) const
+{
+    if (preamp10 != o.preamp10)
+        return false;
+    for (int i = 0; i < fa::kEqBands; i++) {
+        const EqBandI &x = bands[i], &y = o.bands[i];
+        if (x.type != y.type || x.grid != y.grid || x.milli_hz != y.milli_hz || x.gain10 != y.gain10 || x.q100 != y.q100)
+            return false;
+    }
+    return true;
+}
+
+EqProfileI eq_flat()
+{
+    EqProfileI p;
+    for (int i = 0; i < fa::kEqBands; i++) {
+        p.bands[i].type = fa::BandType::Peak;
+        p.bands[i].grid = 4 + 6 * i;
+        p.bands[i].milli_hz = eq_grid_milli_hz(p.bands[i].grid);
+        p.bands[i].gain10 = 0;
+        p.bands[i].q100 = 140;
+    }
+    return p;
+}
+
+EqProfileI eq_from(const fa::EqProfile& p)
+{
+    EqProfileI out;
+    auto r = [](double v, double k) { return (int)(v * k + (v < 0 ? -0.5 : 0.5)); };
+    out.preamp10 = std::clamp(r(p.preamp, 10), kPreampMin, kPreampMax);
+    for (int i = 0; i < fa::kEqBands; i++) {
+        const fa::EqBand& b = p.bands[i];
+        EqBandI& o = out.bands[i];
+        o.type = b.type;
+        o.grid = -1;
+        o.milli_hz = (int32_t)std::clamp<int64_t>((int64_t)(b.freq * 1000 + 0.5), eq_grid_milli_hz(0),
+                                                    eq_grid_milli_hz(kEqGrid - 1));
+        o.gain10 = std::clamp(r(b.gain, 10), kGainMin, kGainMax);
+        o.q100 = std::clamp(r(b.q, 100), kQMin, kQMax);
+    }
+    return out;
+}
+
+fa::EqProfile eq_to(const EqProfileI& p)
+{
+    fa::EqProfile out;
+    out.preamp = p.preamp10 / 10.0;
+    for (int i = 0; i < fa::kEqBands; i++) {
+        const EqBandI& b = p.bands[i];
+        out.bands[i].type = b.type;
+        out.bands[i].freq = b.milli_hz / 1000.0;
+        out.bands[i].gain = b.gain10 / 10.0;
+        out.bands[i].q = b.q100 / 100.0;
+    }
+    return out;
+}
+
+std::string eq_custom_text(const EqProfileI& p)
+{
+    std::string s = "[General]\npreamp=" + fixed_text(p.preamp10, 1) + "\n";
+    for (int i = 0; i < fa::kEqBands; i++) {
+        const EqBandI& b = p.bands[i];
+        s += "[band" + std::to_string(i + 1) + "]\ntype=" + kTypeKeys[type_index(b.type)] + "\n";
+        s += b.grid >= 0 ? "freqIndex=" + std::to_string(b.grid) + "\n" : "freq=" + fixed_text(b.milli_hz, 3) + "\n";
+        s += "gain=" + fixed_text(b.gain10, 1) + "\nq=" + fixed_text(b.q100, 2) + "\n";
+    }
+    return s;
+}
+
+bool eq_parse_custom(const std::string& text, EqProfileI& out)
+{
+    EqProfileI p = eq_flat();
+    int band = -2;
+    bool any = false;
+    size_t a = 0;
+    while (a < text.size()) {
+        size_t b = text.find('\n', a);
+        std::string line = trim(std::string_view(text).substr(a, b == std::string::npos ? std::string::npos : b - a));
+        a = b == std::string::npos ? text.size() : b + 1;
+        if (line.empty())
+            continue;
+        if (line[0] == '[') {
+            std::string sec = lower(line);
+            band = sec == "[general]" ? -1 : -2;
+            if (sec.compare(0, 5, "[band") == 0) {
+                int n = atoi(sec.c_str() + 5);
+                band = n >= 1 && n <= fa::kEqBands ? n - 1 : -2;
+            }
+            continue;
+        }
+        size_t eq = line.find('=');
+        if (eq == std::string::npos || band == -2)
+            continue;
+        std::string k = lower(trim(std::string_view(line).substr(0, eq))), v = trim(std::string_view(line).substr(eq + 1));
+        int64_t n;
+        if (band == -1) {
+            if (k == "preamp" && parse_fixed(v, 1, n)) {
+                p.preamp10 = (int)std::clamp<int64_t>(n, kPreampMin, kPreampMax);
+                any = true;
+            }
+            continue;
+        }
+        EqBandI& bd = p.bands[band];
+        if (k == "type") {
+            for (int i = 0; i < 4; i++)
+                if (lower(v) == kTypeKeys[i])
+                    bd.type = kTypes[i];
+        } else if (k == "freqindex" && parse_fixed(v, 0, n) && n >= 0 && n < kEqGrid) {
+            bd.grid = (int)n;
+            bd.milli_hz = eq_grid_milli_hz(bd.grid);
+        } else if (k == "freq" && parse_fixed(v, 3, n)) {
+            bd.grid = -1;
+            bd.milli_hz = (int32_t)std::clamp<int64_t>(n, eq_grid_milli_hz(0), eq_grid_milli_hz(kEqGrid - 1));
+        } else if (k == "gain" && parse_fixed(v, 1, n)) {
+            bd.gain10 = (int)std::clamp<int64_t>(n, kGainMin, kGainMax);
+        } else if (k == "q" && parse_fixed(v, 2, n)) {
+            bd.q100 = (int)std::clamp<int64_t>(n, kQMin, kQMax);
+        } else {
+            continue;
+        }
+        any = true;
+    }
+    if (!any)
+        return false;
+    out = p;
+    return true;
+}
+
+std::string eq_freq_text(int32_t milli_hz)
+{
+    int64_t hz = ((int64_t)milli_hz + 500) / 1000;
+    if (hz < 1000)
+        return std::to_string(hz) + " hz";
+    int64_t d = ((int64_t)milli_hz + 50000) / 100000;
+    return std::to_string(d / 10) + (d % 10 ? "." + std::to_string(d % 10) : "") + " khz";
+}
+
+std::string eq_gain_text(int gain10, bool plus) { return (plus && gain10 > 0 ? "+" : "") + fixed_text(gain10, 1) + " db"; }
+
+std::string eq_q_text(int q100) { return fixed_text(q100, 2); }
+
+std::string eq_type_text(fa::BandType t, bool shortform)
+{
+    static const char* kShort[] = {"off", "pk", "ls", "hs"};
+    static const char* kLong[] = {"off", "peak", "low shelf", "high shelf"};
+    return (shortform ? kShort : kLong)[type_index(t)];
+}
+
+std::string eq_band_text(const EqBandI& b)
+{
+    if (b.type == fa::BandType::Off)
+        return "off";
+    return eq_type_text(b.type, true) + " " + eq_freq_text(b.milli_hz) + " " + eq_gain_text(b.gain10, true) + " q " +
+           eq_q_text(b.q100);
+}
+
+std::string eq_source_name(const std::string& path)
+{
+    std::string n = base_of(path);
+    if (n.size() > 4 && lower(n.substr(n.size() - 4)) == ".txt")
+        n.resize(n.size() - 4);
+    const std::string tail = " ParametricEQ";
+    if (n.size() > tail.size() && n.compare(n.size() - tail.size(), tail.size(), tail) == 0)
+        n.resize(n.size() - tail.size());
+    return n;
+}
+
+void EqStore::attach(Persist* p, const std::string& data_dir, const std::string& root)
+{
+    persist_ = p;
+    dir_ = data_dir;
+    root_ = root;
+}
+
+std::string EqStore::store_path(int out) const { return dir_ + "/eq-" + kOutNames[out] + ".ini"; }
+
+void EqStore::load(const std::string keys[kEqOutputs])
+{
+    for (int o = 0; o < kEqOutputs; o++) {
+        keys_[o] = keys[o].empty() ? "off" : keys[o];
+        std::vector<uint8_t> in;
+        if (!read_file(store_path(o), in, 1u << 16) || !eq_parse_custom(std::string(in.begin(), in.end()), custom_[o]))
+            custom_[o] = eq_flat();
+        dirty_[o] = false;
+    }
+}
+
+std::vector<EqSource> eq_list(const std::string& data_dir, const std::string& root, bool card)
+{
+    std::vector<EqSource> out;
+    size_t cap = (size_t)(tok::eq_profilesMax >> 16), bytes = (size_t)(tok::eq_fileMaxKib >> 16) << 10;
+    std::vector<std::string> dirs{data_dir + "/eq"};
+    if (card)
+        dirs.push_back(root + "/EQ");
+    for (const std::string& d : dirs) {
+        std::vector<std::string> names;
+        if (DIR* dp = opendir(d.c_str())) {
+            while (dirent* e = readdir(dp)) {
+                std::string n = e->d_name;
+                if (n[0] != '.' && n.size() > 4 && lower(n.substr(n.size() - 4)) == ".txt")
+                    names.push_back(n);
+            }
+            closedir(dp);
+        }
+        std::sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) {
+            std::string x = lower(a), y = lower(b);
+            return x != y ? x < y : a < b;
+        });
+        for (const std::string& n : names) {
+            if (out.size() >= cap)
+                return out;
+            std::string path = d + "/" + n;
+            std::vector<uint8_t> raw;
+            fa::EqProfile p;
+            if (!read_file(path, raw, bytes) || !fa::parse_autoeq(std::string(raw.begin(), raw.end()), p, nullptr))
+                continue;
+            out.push_back({path, eq_source_name(path), eq_from(p)});
+        }
+    }
+    return out;
+}
+
+EqStore::~EqStore()
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        quit_ = true;
+    }
+    cv_.notify_all();
+    if (th_.joinable())
+        th_.join();
+}
+
+void EqStore::relist(bool card)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        want_ = true;
+        card_ = card;
+    }
+    if (!th_.joinable())
+        th_ = std::thread([this] { run(); });
+    cv_.notify_all();
+}
+
+void EqStore::run()
+{
+    lower_priority(10, true);
+    std::unique_lock<std::mutex> l(mu_);
+    for (;;) {
+        cv_.wait(l, [this] { return quit_ || want_; });
+        if (quit_)
+            return;
+        want_ = false;
+        busy_ = true;
+        bool card = card_;
+        l.unlock();
+        std::vector<EqSource> list = eq_list(dir_, root_, card);
+        l.lock();
+        ready_ = std::move(list);
+        have_ = true;
+        busy_ = false;
+    }
+}
+
+bool EqStore::listing() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return want_ || busy_ || have_;
+}
+
+bool EqStore::poll()
+{
+    std::vector<EqSource> list;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (!have_)
+            return false;
+        have_ = false;
+        list = std::move(ready_);
+    }
+    set_sources(std::move(list));
+    return true;
+}
+
+void EqStore::set_sources(std::vector<EqSource> list)
+{
+    sources_ = std::move(list);
+    rev_++;
+}
+
+const EqSource* EqStore::source(const std::string& path) const
+{
+    for (const EqSource& s : sources_)
+        if (s.path == path)
+            return &s;
+    return nullptr;
+}
+
+bool EqStore::missing(int out) const { return keys_[out] != "off" && keys_[out] != "custom" && !source(keys_[out]); }
+
+bool EqStore::listed(int out) const { return keys_[out] != "off" && !missing(out); }
+
+std::string EqStore::profile_text(int out) const
+{
+    const std::string& k = keys_[out];
+    if (k == "off" || k == "custom")
+        return k;
+    const EqSource* s = source(k);
+    return s ? s->name : eq_source_name(k) + " (missing)";
+}
+
+const EqProfileI* EqStore::active(int out) const
+{
+    if (keys_[out] == "custom")
+        return &custom_[out];
+    const EqSource* s = source(keys_[out]);
+    return s ? &s->profile : nullptr;
+}
+
+const EqProfileI& EqStore::shown(int out) const
+{
+    const EqProfileI* p = active(out);
+    return p ? *p : custom_[out];
+}
+
+void EqStore::changed(int out, bool store, int64_t now)
+{
+    rev_++;
+    if (store) {
+        dirty_[out] = true;
+        changed_[out] = now;
+    }
+}
+
+bool EqStore::cycle_profile(int out, int delta, int64_t now)
+{
+    std::vector<std::string> cycle{"off"};
+    for (const EqSource& s : sources_)
+        cycle.push_back(s.path);
+    cycle.push_back("custom");
+    int n = (int)cycle.size();
+    int at = -1;
+    for (int i = 0; i < n; i++)
+        if (cycle[(size_t)i] == keys_[out])
+            at = i;
+    int next = at < 0 ? (delta > 0 ? 0 : n - 1) : ((at + delta) % n + n) % n;
+    if (cycle[(size_t)next] == keys_[out])
+        return false;
+    keys_[out] = cycle[(size_t)next];
+    changed(out, false, now);
+    return true;
+}
+
+EqProfileI& EqStore::editable(int out, int64_t now)
+{
+    if (keys_[out] != "custom") {
+        if (const EqSource* s = source(keys_[out]))
+            custom_[out] = s->profile;
+        keys_[out] = "custom";
+        changed(out, true, now);
+    }
+    return custom_[out];
+}
+
+bool EqStore::step_preamp(int out, int delta, bool coarse, int64_t now)
+{
+    if (!listed(out))
+        return false;
+    int was = shown(out).preamp10;
+    int v = std::clamp(snap(was, coarse ? 10 : 1, delta), kPreampMin, kPreampMax);
+    if (v == was)
+        return false;
+    editable(out, now).preamp10 = v;
+    changed(out, true, now);
+    return true;
+}
+
+bool EqStore::step_band(int out, int band, EqField f, int delta, bool coarse, int64_t now)
+{
+    if (!listed(out) || band < 0 || band >= fa::kEqBands)
+        return false;
+    EqBandI b = shown(out).bands[band];
+    switch (f) {
+    case EqField::Type:
+        b.type = kTypes[((type_index(b.type) + delta) % 4 + 4) % 4];
+        break;
+    case EqField::Freq: {
+        int n = coarse ? 6 : 1;
+        int g = b.grid;
+        if (g < 0) {
+            g = grid_near(b.milli_hz, delta);
+            n--;
+        }
+        g = std::clamp(g + (delta > 0 ? n : -n), 0, kEqGrid - 1);
+        b.grid = g;
+        b.milli_hz = eq_grid_milli_hz(g);
+        break;
+    }
+    case EqField::Gain:
+        b.gain10 = std::clamp(snap(b.gain10, coarse ? 10 : 1, delta), kGainMin, kGainMax);
+        break;
+    case EqField::Q:
+        b.q100 = std::clamp(snap(b.q100, coarse ? 100 : 10, delta), kQMin, kQMax);
+        break;
+    }
+    const EqBandI& was = shown(out).bands[band];
+    if (b.type == was.type && b.grid == was.grid && b.milli_hz == was.milli_hz && b.gain10 == was.gain10 &&
+        b.q100 == was.q100)
+        return false;
+    editable(out, now).bands[band] = b;
+    changed(out, true, now);
+    return true;
+}
+
+void EqStore::restore(int out, const std::string& key, const EqProfileI& custom, int64_t now)
+{
+    keys_[out] = key;
+    custom_[out] = custom;
+    changed(out, true, now);
+}
+
+int64_t EqStore::due() const
+{
+    int64_t d = -1;
+    for (int o = 0; o < kEqOutputs; o++)
+        if (dirty_[o] && (d < 0 || changed_[o] + kDelay < d))
+            d = changed_[o] + kDelay;
+    return d;
+}
+
+bool EqStore::tick(int64_t now)
+{
+    bool wrote = false;
+    for (int o = 0; o < kEqOutputs; o++)
+        if (dirty_[o] && now - changed_[o] >= kDelay) {
+            dirty_[o] = false;
+            wrote = true;
+            if (persist_) {
+                std::string s = eq_custom_text(custom_[o]);
+                persist_->write(store_path(o), std::vector<uint8_t>(s.begin(), s.end()));
+            }
+        }
+    return wrote;
+}
+
+void EqStore::flush()
+{
+    for (int o = 0; o < kEqOutputs; o++)
+        if (dirty_[o])
+            changed_[o] = INT64_MIN / 2;
+    tick(0);
+}
+
+}

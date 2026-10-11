@@ -26,6 +26,7 @@ public:
     bool configured() const { return state_ == "CONFIGURED"; }
     UsbMode mode() const { return dock_file_ ? UsbMode::Dock : row_; }
     UsbMode row() const { return row_; }
+    bool dock_file() const { return dock_file_; }
     bool set_row(UsbMode m);
     bool offered() const;
     bool dialog() const { return dialog_; }

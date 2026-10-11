@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "../lib/util.h"
+#include "accent.h"
 #include "roles.h"
 
 namespace fd {
@@ -393,7 +394,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
     Rect area{0, px(tok::contentTop), kPortraitW, kPortraitH};
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
-    c.vgradient(area, tok::color_bg, tok::accent_default, alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
     if (scan_shown()) {
         Row r;
         r.bold = true;
@@ -477,7 +478,7 @@ void Hub::draw_motion(Canvas& c, int64_t now)
     }
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
-    c.vgradient(area, tok::color_bg, tok::accent_default, alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
     const ListView& pane = panes_[motion_.entering(now) ? pivot_ : from_pivot_];
     if (pane.model() && pane.model()->count())
         motion_.compose(scratch_, c, area, tok::contentTop, pane.pitch(), pane.offset(), pane.first_visible(),
@@ -490,7 +491,7 @@ void Hub::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     retry_ = false;
     Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
     c.set_clip(band);
-    c.vgradient(band, tok::color_bg, tok::accent_default, alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
     if (!chrome_.draw(c, fonts_, fly, now))
         retry_ = true;
     c.set_clip(kScreen);

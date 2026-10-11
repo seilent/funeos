@@ -18,17 +18,15 @@ constexpr uint32_t kUnresolved = 0xFFFFFFFEu;
 constexpr int64_t kRestartMs = 3000;
 constexpr int64_t kSaveEveryMs = 60000;
 constexpr int64_t kVolumeSaveMs = 500;
-constexpr int kStepPct = (int)(tok::volume_stepDefault >> kFxBits);
-
 std::vector<uint8_t> bytes(const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); }
 
 }
 
 int volume_percent(int control) { return (std::clamp(control, 0, fa::kMaxVolume) * 100 + fa::kMaxVolume / 2) / fa::kMaxVolume; }
 
-int volume_step(int control, int detents)
+int volume_step(int control, int detents, int pct)
 {
-    int p = std::clamp(volume_percent(control) + detents * kStepPct, 0, 100);
+    int p = std::clamp(volume_percent(control) + detents * pct, 0, 100);
     int v = (p * fa::kMaxVolume + 50) / 100;
     if (detents > 0 && v <= control)
         v = control + 1;
@@ -38,6 +36,54 @@ int volume_step(int control, int detents)
 }
 
 Player::Player(fa::Engine* eng) : eng_(eng), q_((uint32_t)time(nullptr)), session_(eng, &q_), rng_((uint32_t)time(nullptr) | 1) {}
+
+Player::~Player()
+{
+    {
+        std::lock_guard<std::mutex> l(eq_mu_);
+        eq_quit_ = true;
+    }
+    eq_cv_.notify_all();
+    if (eq_th_.joinable())
+        eq_th_.join();
+    delete eq_ready_;
+}
+
+void Player::set_eq(const EqProfileI* p)
+{
+    if (!eng_)
+        return;
+    {
+        std::lock_guard<std::mutex> l(eq_mu_);
+        eq_on_ = p != nullptr;
+        if (p)
+            eq_next_ = *p;
+        eq_want_ = true;
+    }
+    eq_busy_ = true;
+    if (!eq_th_.joinable())
+        eq_th_ = std::thread([this] { eq_run(); });
+    eq_cv_.notify_all();
+}
+
+void Player::eq_run()
+{
+    std::unique_lock<std::mutex> l(eq_mu_);
+    for (;;) {
+        eq_cv_.wait(l, [this] { return eq_quit_ || eq_want_; });
+        if (eq_quit_)
+            return;
+        eq_want_ = false;
+        bool on = eq_on_;
+        EqProfileI p = eq_next_;
+        l.unlock();
+        fa::EqProfile prof = eq_to(p);
+        fa::EqSet* set = fa::build_eq_set(on ? &prof : nullptr);
+        l.lock();
+        delete eq_ready_;
+        eq_ready_ = set;
+    }
+}
 
 void Player::attach(Persist* persist, const std::string& data_dir, const std::string& root)
 {
@@ -234,7 +280,7 @@ void Player::cycle_repeat()
 
 void Player::step_volume(int detents, int64_t now)
 {
-    int v = volume_step(vol_, detents);
+    int v = volume_step(vol_, detents, step_pct_);
     if (v == vol_)
         return;
     vol_ = v;
@@ -334,18 +380,39 @@ void Player::seek_ms(int64_t ms)
         session_.seek((uint64_t)std::max<int64_t>(0, ms) * rate / 1000);
 }
 
+bool Player::output(uint32_t& rate, fa::OutFormat& format) const
+{
+    if (!rate_ || rate_key_ != current_key())
+        return false;
+    rate = rate_;
+    format = out_format_;
+    return true;
+}
+
 uint32_t Player::current_key() const { return q_.empty() ? 0 : q_.key(q_.current_row()); }
 
 bool Player::tick(int64_t now)
 {
     now_ = now;
     if (eng_) {
+        fa::EqSet* set = nullptr;
+        {
+            std::lock_guard<std::mutex> l(eq_mu_);
+            std::swap(set, eq_ready_);
+            if (set && !eq_want_)
+                eq_busy_ = false;
+        }
+        if (set) {
+            eng_->set_eq(set);
+            eq_applied_++;
+        }
         fa::EngineEvent ev;
         while (eng_->poll(ev)) {
             session_.handle(ev);
             if (ev.type == fa::EngineEvent::Started) {
                 rate_ = ev.fmt.rate;
                 rate_key_ = ev.track;
+                out_format_ = ev.sink.format;
             } else if (ev.type == fa::EngineEvent::DecodeFailed || ev.type == fa::EngineEvent::ReadFailed) {
                 int row = q_.row_of_key(ev.track);
                 fprintf(stderr, "funeos: %s failed: %s\n", ev.type == fa::EngineEvent::ReadFailed ? "read" : "decode",

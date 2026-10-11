@@ -92,10 +92,21 @@ SdPaths SdPaths::at(const std::string& root)
 
 std::string read_small(const std::string& path)
 {
-    std::vector<uint8_t> b;
-    if (!read_file(path, b, 1 << 16))
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
         return "";
-    return std::string(b.begin(), b.end());
+    std::string s;
+    char buf[4096];
+    while (s.size() < (1u << 16)) {
+        ssize_t n = read(fd, buf, sizeof buf);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        s.append(buf, (size_t)n);
+    }
+    ::close(fd);
+    return s;
 }
 
 bool find_mount(const std::string& text, const std::string& dst, MountLine* out)

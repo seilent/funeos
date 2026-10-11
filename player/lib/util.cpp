@@ -189,9 +189,9 @@ bool fsync_dir(const std::string& dir)
     return ok;
 }
 
-bool write_atomic(const std::string& path, const void* data, size_t n)
+bool write_atomic(const std::string& path, const void* data, size_t n, const std::string& tmp_path)
 {
-    std::string tmp = path + ".tmp";
+    std::string tmp = tmp_path.empty() ? path + ".tmp" : tmp_path;
     int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     if (fd < 0)
         return false;

@@ -14,6 +14,18 @@ stb_url=https://raw.githubusercontent.com/nothings/stb/6e9f34d5429cf16790ec43c9b
 stb_sha=ecd30b05e0dd4fea3a13c26810dd9e1992dc379049482c393d5a19e6b5090aab
 font_url=https://github.com/microsoft/Selawik/releases/download/1.01/Selawik_Release.zip
 font_sha=3f62c51e05e3b5a1e6241cf92a371f0be2ea1183aa87b30718bbd40832a8d423
+jpeg_ver=2.1.5.1
+jpeg_url=https://github.com/libjpeg-turbo/libjpeg-turbo/archive/refs/tags/${jpeg_ver}.tar.gz
+jpeg_sha=61846251941e5791005fb7face196eec24541fce04f12570c308557529e92c75
+spng_ver=0.7.4
+spng_url=https://github.com/randy408/libspng/archive/refs/tags/v${spng_ver}.tar.gz
+spng_sha=47ec02be6c0a6323044600a9221b049f63e1953faf816903e7383d4dc4234487
+zlib_ver=1.3.1
+zlib_url=https://github.com/madler/zlib/releases/download/v${zlib_ver}/zlib-${zlib_ver}.tar.gz
+zlib_sha=9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
+jpeg_dir=$cache/src/libjpeg-turbo-$jpeg_ver
+spng_dir=$cache/src/libspng-$spng_ver
+zlib_dir=$cache/src/zlib-$zlib_ver
 
 fetch() {
     local url=$1 dst=$2 sha=$3
@@ -25,9 +37,36 @@ fetch() {
     mv "$dst.part" "$dst"
 }
 
+unpack() {
+    local url=$1 sha=$2 dir=$3 name
+    name=$(basename "$dir").tar.gz
+    fetch "$url" "$cache/$name" "$sha"
+    if [[ ! -d $dir ]]; then
+        rm -rf "$dir.part"
+        mkdir -p "$dir.part"
+        tar -C "$dir.part" --strip-components=1 -xzf "$cache/$name"
+        mv "$dir.part" "$dir"
+    fi
+}
+
+jpeg_config() {
+    sed -e "s/@JPEG_LIB_VERSION@/62/" -e "s/@VERSION@/$jpeg_ver/" -e "s/@LIBJPEG_TURBO_VERSION_NUMBER@/2001005/" \
+        -e "s/@BITS_IN_JSAMPLE@/8/" -e "s/#cmakedefine D_ARITH_CODING_SUPPORTED 1/#define D_ARITH_CODING_SUPPORTED 1/" \
+        -e "/#cmakedefine/d" "$jpeg_dir/jconfig.h.in" > "$jpeg_dir/jconfig.h"
+    sed -e "s/@BUILD@/funeos/" -e "s/@INLINE@/__inline__ __attribute__((always_inline))/" \
+        -e "s/@THREAD_LOCAL@/__thread/" -e "s/@CMAKE_PROJECT_NAME@/libjpeg-turbo/" -e "s/@VERSION@/$jpeg_ver/" \
+        -e "s/@SIZE_T@/__SIZEOF_SIZE_T__/" -e "s/#cmakedefine HAVE_BUILTIN_CTZL/#define HAVE_BUILTIN_CTZL/" \
+        -e "/#cmakedefine/d" "$jpeg_dir/jconfigint.h.in" > "$jpeg_dir/jconfigint.h"
+    sed -e "s/@COPYRIGHT_YEAR@/2023/" "$jpeg_dir/jversion.h.in" > "$jpeg_dir/jversion.h"
+}
+
 deps() {
-    mkdir -p "$cache/inc"
+    mkdir -p "$cache/inc" "$cache/src"
     fetch "$stb_url" "$cache/inc/stb_truetype.h" "$stb_sha"
+    unpack "$jpeg_url" "$jpeg_sha" "$jpeg_dir"
+    unpack "$spng_url" "$spng_sha" "$spng_dir"
+    unpack "$zlib_url" "$zlib_sha" "$zlib_dir"
+    jpeg_config
     fetch "$font_url" "$cache/Selawik_Release.zip" "$font_sha"
     mkdir -p "$out/fonts"
     unzip -o -q -j "$cache/Selawik_Release.zip" selawkl.ttf selawk.ttf selawkb.ttf -d "$out/fonts"
@@ -45,15 +84,34 @@ toolchain() {
 }
 
 lib=(core/curves.cpp core/input.cpp core/markers.cpp core/scroll.cpp gfx/canvas.cpp gfx/font.cpp gfx/png.cpp gfx/present.cpp
-    gfx/warp.cpp lib/index.cpp lib/library.cpp lib/persist.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp ui/app.cpp)
+    gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/index.cpp lib/library.cpp lib/persist.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp ui/app.cpp)
 tests=(tests/test.cpp tests/lib_test.cpp)
-flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc")
+jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
+    jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
+    jutils)
+zlib_c=(adler32 compress crc32 deflate inffast inflate inftrees trees zutil)
+img_inc=(-I"$jpeg_dir" -I"$spng_dir/spng" -I"$zlib_dir" -I"$here/lib")
+flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc" "${img_inc[@]}" -DSPNG_STATIC)
+cflags=(-O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
 
 compile() {
     local cxx=$1 dir=$2
     shift 2
+    local cc=${cxx%g++}gcc
     mkdir -p "$dir/obj"
     local objs=()
+    local c
+    for c in "${jpeg_c[@]}"; do
+        "$cc" "${cflags[@]}" "$@" -c "$jpeg_dir/$c.c" -o "$dir/obj/jpeg_$c.o"
+        objs+=("$dir/obj/jpeg_$c.o")
+    done
+    for c in "${zlib_c[@]}"; do
+        "$cc" "${cflags[@]}" "$@" -c "$zlib_dir/$c.c" -o "$dir/obj/zlib_$c.o"
+        objs+=("$dir/obj/zlib_$c.o")
+    done
+    "$cc" "${cflags[@]}" "$@" -c "$spng_dir/spng/spng.c" -o "$dir/obj/spng.o"
+    "$cc" -O2 -Wall -Wno-unused-parameter "${img_inc[@]}" "$@" -c "$here/lib/jmemarena.c" -o "$dir/obj/jmemarena.o"
+    objs+=("$dir/obj/spng.o" "$dir/obj/jmemarena.o")
     for s in "${lib[@]}" gfx/stb.cpp app/main.cpp "${tests[@]}"; do
         local o=$dir/obj/${s//\//_}.o
         local extra=()
@@ -94,7 +152,8 @@ run_tests() {
     fixtures
     "$out/host/funeos-test" "$repo/docs/DESIGN.md" "$out/fonts" "$fall" "$out/fixtures"
     if [[ -x $out/mips/funeos-test ]] && command -v qemu-mipsel-static > /dev/null; then
-        qemu-mipsel-static "$out/mips/funeos-test" "$repo/docs/DESIGN.md" "$out/fonts" "$fall" "$out/fixtures"
+        FUNEOS_TEST_NO_RSS=1 qemu-mipsel-static "$out/mips/funeos-test" "$repo/docs/DESIGN.md" "$out/fonts" "$fall" \
+            "$out/fixtures"
     fi
 }
 

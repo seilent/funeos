@@ -44,10 +44,11 @@ void Persist::push(Job j)
     cv_.notify_one();
 }
 
-void Persist::write(const std::string& path, std::vector<uint8_t> data)
+void Persist::write(const std::string& path, std::vector<uint8_t> data, const std::string& tmp)
 {
     Job j;
     j.path = path;
+    j.tmp = tmp;
     j.data = std::move(data);
     j.p = j.data.data();
     j.n = j.data.size();
@@ -82,7 +83,7 @@ void Persist::run()
         q_.pop_front();
         busy_ = true;
         l.unlock();
-        bool ok = mkdirs(dir_of(j.path)) && write_atomic(j.path, j.p, j.n);
+        bool ok = mkdirs(dir_of(j.path)) && write_atomic(j.path, j.p, j.n, j.tmp);
         if (!ok)
             fprintf(stderr, "funeos: persist %s failed\n", j.path.c_str());
         l.lock();

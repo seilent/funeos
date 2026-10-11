@@ -16,7 +16,7 @@ std::string utf16_to_utf8(const uint8_t* s, size_t n, bool big_endian);
 bool utf8_valid(const char* s, size_t n);
 std::string trim(std::string_view s);
 
-bool write_atomic(const std::string& path, const void* data, size_t n);
+bool write_atomic(const std::string& path, const void* data, size_t n, const std::string& tmp = "");
 bool fsync_dir(const std::string& path);
 bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap);
 std::string dir_of(const std::string& path);

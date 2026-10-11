@@ -15,14 +15,14 @@ public:
     ~Persist();
     void start();
     void stop();
-    void write(const std::string& path, std::vector<uint8_t> data);
+    void write(const std::string& path, std::vector<uint8_t> data, const std::string& tmp = "");
     void write(const std::string& path, std::shared_ptr<const void> owner, const void* p, size_t n);
     void wait_idle();
     int failures() const { return failures_; }
 
 private:
     struct Job {
-        std::string path;
+        std::string path, tmp;
         std::vector<uint8_t> data;
         std::shared_ptr<const void> owner;
         const void* p = nullptr;

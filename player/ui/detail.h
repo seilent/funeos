@@ -1,0 +1,225 @@
+#pragma once
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "../core/input.h"
+#include "../gfx/canvas.h"
+#include "../gfx/font.h"
+#include "../gfx/glyph.h"
+#include "../lib/index.h"
+#include "list.h"
+#include "marks.h"
+#include "player.h"
+#include "rows.h"
+#include "tiles.h"
+
+namespace fd {
+
+class TrackRows : public ListModel {
+public:
+    std::shared_ptr<const Snapshot> s;
+    std::vector<uint32_t> tracks;
+    bool album = false;
+    const Player* player = nullptr;
+    int count() const override { return (int)tracks.size(); }
+    void fill(int row, Row& out) const override;
+    uint64_t key(int row, int) const override { return s->track(tracks[row]).id >> 1; }
+    bool find(uint64_t key, int& row, int& col) const override;
+};
+
+class AlbumRows : public ListModel {
+public:
+    std::shared_ptr<const Snapshot> s;
+    std::vector<uint32_t> albums;
+    int count() const override { return (int)albums.size(); }
+    void fill(int row, Row& out) const override;
+    uint64_t key(int row, int) const override;
+    bool find(uint64_t key, int& row, int& col) const override;
+};
+
+class DetailPage {
+public:
+    enum class Act { None, Back, Open, Play, Add, Shuffle };
+
+    DetailPage(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g) {}
+    virtual ~DetailPage() = default;
+    virtual void render(Canvas& c, int64_t now, fx fly, bool hide_focus) = 0;
+    virtual void set_library(std::shared_ptr<const Snapshot> s, int64_t now) = 0;
+    virtual void release(int64_t now) { (void)now; }
+    virtual Act event(const Event& e, int64_t now) = 0;
+    virtual bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const = 0;
+    virtual ListView& pane() = 0;
+    virtual const ListView& pane() const = 0;
+    Rect update(Canvas& c, int64_t now);
+    bool step(int64_t now) { return pane().step(now); }
+    bool animating(int64_t now) const;
+    virtual bool idle(int64_t now) const;
+    void invalidate() { dirty_ = true; }
+    uint32_t target() const { return target_; }
+    virtual bool pressed_item() const { return touch_list_ && pane().pressed_row() >= 0; }
+    virtual void cancel_touch()
+    {
+        touch_list_ = touch_down_ = false;
+        pane().cancel();
+    }
+
+protected:
+    virtual void draw_content(Canvas& c, int64_t now, bool hide_focus) = 0;
+    virtual Rect content_rect() const = 0;
+    void draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused, int64_t swap_e = 1 << 30);
+    Act list_touch(const Event& e, int64_t now, int& row);
+
+    Fonts& fonts_;
+    TileCache& tiles_;
+    GlyphCache& glyphs_;
+    std::shared_ptr<const Snapshot> snap_;
+    bool dirty_ = true, retry_ = false;
+    int64_t drawn_at_ = -1;
+    pos64 drawn_off_ = 0;
+    bool touch_list_ = false, touch_down_ = false;
+    fx touch_x_ = 0, touch_y_ = 0;
+    uint32_t target_ = kNone;
+};
+
+class ArtistPage : public DetailPage {
+public:
+    ArtistPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
+    void start();
+    void open(std::shared_ptr<const Snapshot> s, uint32_t artist, int64_t now);
+    void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
+    void release(int64_t now) override;
+    void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
+    Act event(const Event& e, int64_t now) override;
+    bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
+    ListView& pane() override { return panes_[pivot_]; }
+    const ListView& pane() const override { return panes_[pivot_]; }
+    int pivot() const { return pivot_; }
+    void set_pivot(int p);
+    void switch_pivot(int p, int64_t now);
+    void land();
+    void set_scratch(Surface s) { scratch_ = s; }
+    bool idle(int64_t now) const override { return DetailPage::idle(now) && !motion_.active(now) && !chrome_.moving(now); }
+    bool on_rings() const { return on_rings_; }
+    int ring() const { return ring_; }
+    uint32_t artist() const { return artist_; }
+    bool all_tracks(std::vector<uint32_t>& out) const;
+    bool pressed_item() const override { return touch_ring_ >= 0 || DetailPage::pressed_item(); }
+    void cancel_touch() override
+    {
+        touch_ring_ = -1;
+        DetailPage::cancel_touch();
+    }
+    bool row_target(Kind& k, uint32_t& index) const;
+
+protected:
+    void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
+    Rect content_rect() const override;
+
+private:
+    void load(uint32_t artist);
+    void draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused);
+    Act activate();
+    void draw_motion(Canvas& c, int64_t now);
+
+    Chrome chrome_;
+    PivotMotion motion_;
+    Surface scratch_;
+    int from_pivot_ = 0;
+    uint32_t artist_ = kNone;
+    uint64_t key_ = 0;
+    AlbumRows albums_;
+    TrackRows songs_;
+    ListView panes_[2];
+    int pivot_ = 0;
+    bool on_rings_ = true;
+    int ring_ = 0;
+    int touch_ring_ = -1;
+    int64_t swap_at_[3] = {-1000000, -1000000, -1000000};
+    int64_t now_ = 0;
+};
+
+class AlbumPage : public DetailPage {
+public:
+    AlbumPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
+    void start() { list_.attach(&rows_, tok::rowHeight, tok::albumRowsTop, tok::canvasH); }
+    void open(std::shared_ptr<const Snapshot> s, uint32_t album, const Player* p, int64_t now);
+    void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
+    void release(int64_t now) override;
+    void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
+    Act event(const Event& e, int64_t now) override;
+    bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
+    ListView& pane() override { return list_; }
+    const ListView& pane() const override { return list_; }
+    uint32_t album() const { return album_; }
+    void playing_changed() { list_.invalidate(); dirty_ = true; }
+    void set_battery(const int* b) { battery_ = b; }
+    bool status_stale() const { return battery_ && *battery_ != battery_drawn_; }
+
+protected:
+    void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
+    Rect content_rect() const override;
+
+private:
+    void load(uint32_t album);
+
+    uint32_t album_ = kNone;
+    uint64_t key_ = 0;
+    const int* battery_ = nullptr;
+    int battery_drawn_ = -2;
+    TrackRows rows_;
+    ListView list_;
+    bool touch_back_ = false;
+};
+
+class QueueRows : public ListModel {
+public:
+    std::shared_ptr<const Snapshot> s;
+    const Player* player = nullptr;
+    int count() const override { return player ? (int)player->slots() : 0; }
+    void fill(int row, Row& out) const override;
+    uint64_t key(int row, int) const override { return player->key_at((uint32_t)row); }
+    bool find(uint64_t key, int& row, int& col) const override;
+};
+
+class QueuePage : public DetailPage {
+public:
+    QueuePage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
+    void start();
+    void open(std::shared_ptr<const Snapshot> s, const Player* p, int64_t now);
+    void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
+    void sync(int64_t now);
+    bool stale() const
+    {
+        const Player* p = rows_.player;
+        return p && (p->queue_rev() != rev_ || p->slot() != slot_ || p->slots() != slots_);
+    }
+    void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
+    Act event(const Event& e, int64_t now) override;
+    bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
+    ListView& pane() override { return list_; }
+    const ListView& pane() const override { return list_; }
+    bool animating_count(int64_t now) const { return count_at_ >= 0 && now - count_at_ < 2 * swap_ms(); }
+
+protected:
+    void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
+    Rect content_rect() const override;
+
+private:
+    static int swap_ms();
+    std::string count_text() const;
+    void draw_count(Canvas& c, int64_t now);
+
+    Chrome chrome_;
+    QueueRows rows_;
+    ListView list_;
+    uint32_t rev_ = 0, slot_ = 0, slots_ = 0;
+    std::string shown_count_, next_count_;
+    int64_t count_at_ = -1;
+};
+
+void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus);
+bool back_ring_hit(fx x, fx y);
+std::vector<std::string> wrap_lines(Fonts& f, const TextStyle& st, const std::string& s, int width64, size_t max_lines);
+
+}

@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "../core/curves.h"
+#include "detail.h"
 #include "roles.h"
 
 namespace fd {
@@ -143,17 +144,36 @@ void NowPlaying::draw_times(Canvas& c, const Look& l, int64_t now)
     next_tick_ = now + kTickMs;
 }
 
-void NowPlaying::draw_rings(Canvas& c, bool hide_focus)
+bool NowPlaying::swapping(int64_t now) const
+{
+    for (int64_t at : swap_at_)
+        if (now - at < ms(tok::motion_toggle))
+            return true;
+    return false;
+}
+
+void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus)
 {
     int size = px(tok::npRing), cy = px(tok::npRingY);
     bool on[3] = {player_ && player_->shuffle(), player_ && player_->repeat() != fa::Repeat::Off, false};
     const char* names[3] = {"shuffle", player_ && player_->repeat() == fa::Repeat::One ? "repeatOne" : "repeat", "heart"};
+    fx idle = idle_alpha(now);
     for (int i = 0; i < 3; i++) {
-        bool focused = !hide_focus && ring_ == i;
-        int a = alpha256(on[i] ? tok::alpha_full : tok::alpha_mid);
+        if (!glyph_shown_[i].empty() && glyph_shown_[i] != names[i])
+            swap_at_[i] = now;
+        glyph_shown_[i] = names[i];
+        bool focused = !hide_focus && !title_focus_ && ring_ == i;
+        fx ra = fx_mul(on[i] ? tok::alpha_full : tok::alpha_mid, focused ? kOne : idle);
         int cx = px(kRingX[i]);
-        draw_centered(c, glyphs_.ring(size, px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle)), cx, cy, kWhite, a);
-        draw_centered(c, glyphs_.glyph(names[i], size / 2), cx, cy, kWhite, a);
+        draw_centered(c, glyphs_.ring(size, px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle)), cx, cy, kWhite,
+                      alpha256(ra));
+        int64_t e = now - swap_at_[i];
+        fx scale = kOne, ga = kOne;
+        if (e < ms(tok::motion_toggle)) {
+            scale = fx_lerp(tok::motion_toggleScale, kOne, curve(Curve::BezierPop, progress(e, ms(tok::motion_toggle))));
+            ga = progress(e, ms(tok::motion_toggleSwap));
+        }
+        draw_centered(c, glyphs_.glyph(names[i], fx_round((size / 2) * scale)), cx, cy, kWhite, alpha256(fx_mul(ra, ga)));
     }
 }
 
@@ -163,14 +183,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus)
     dirty_ = false;
     c.set_clip(kScreen);
     c.fill(kScreen, tok::color_bg);
-    Rect back{0, 0, px(tok::backRingX + tok::backRing), px(tok::backRingY + tok::backRing)};
-    c.set_clip(back);
-    int bcx = px(tok::backRingX + tok::backRing / 2), bcy = px(tok::backRingY + tok::backRing / 2);
-    int ba = alpha256(hide_focus ? tok::alpha_mid : tok::alpha_full);
-    draw_centered(c, glyphs_.ring(px(tok::backRing), px(hide_focus ? tok::ringStrokeIdle : tok::backRingStroke)), bcx, bcy,
-                  kWhite, ba);
-    draw_centered(c, glyphs_.glyph("back", px(tok::backRing) / 2), bcx, bcy, kWhite, ba);
-    c.set_clip(kScreen);
+    draw_back_ring(c, glyphs_, hide_focus);
     Rect text_clip{px(tok::npTextX), 0, px(tok::canvasW - tok::edge), kPortraitH};
     draw_text(c, role::npArtist.style(), shown_.artist, to64(tok::npTextX), px(tok::npTextTop),
               alpha256(role::npArtist.alpha), text_clip);
@@ -199,13 +212,29 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus)
     draw_text(c, role::npTitle.style(), shown_.title, to64(tok::npTextX + l.shift), px(tok::npTitleY), a, group_clip);
     draw_text(c, role::npNext.style(), shown_.next, to64(tok::npTextX + tok::npNextIndent + l.shift),
               px(tok::npTitleY + tok::npNextPitch), alpha256(fx_mul(l.alpha, role::npNext.alpha)), group_clip);
-    draw_rings(c, hide_focus);
-    if (anim_at_ >= 0)
+    if (title_focus_ && !hide_focus) {
+        fx cap = fx_mul(tok::capHeight, tok::type_npTitle_size);
+        int bx = px(tok::npTextX - tok::focus_barOffset) + dx, by = px(tok::npTitleY - cap);
+        c.blend({bx, by, bx + px(tok::focus_barWidth), by + px(cap)}, kWhite, alpha256(l.alpha));
+    }
+    draw_rings(c, now, hide_focus);
+    PlayState ps = !player_ || player_->empty() ? PlayState::None : player_->playing() ? PlayState::Playing : PlayState::Paused;
+    int bat = battery_ ? *battery_ : -1;
+    draw_status(c, glyphs_, bat, ps, alpha256(idle_alpha(now)));
+    battery_drawn_ = bat;
+    if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now))
         dirty_ = true;
 }
 
 Rect NowPlaying::update(Canvas& c, int64_t now)
 {
+    if (!idle_ && now - input_at_ >= ms(tok::motion_idle)) {
+        idle_ = true;
+        idle_fade_.run(now, idle_alpha(now), tok::motion_idleAlpha, ms(tok::motion_idleFade), Curve::Decel);
+        dirty_ = true;
+    }
+    if (battery_ && *battery_ != battery_drawn_)
+        dirty_ = true;
     if (dirty_ || anim_at_ >= 0) {
         render(c, now, false);
         return kScreen;
@@ -223,46 +252,104 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
 
 bool NowPlaying::animating(int64_t now) const
 {
-    return dirty_ || anim_at_ >= 0 || (player_ && player_->playing() && now >= next_tick_);
+    return dirty_ || anim_at_ >= 0 || (player_ && player_->playing() && now >= next_tick_) ||
+           (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || (battery_ && *battery_ != battery_drawn_);
 }
 
-int64_t NowPlaying::wake_at() const { return player_ && player_->playing() ? next_tick_ : -1; }
+int64_t NowPlaying::wake_at() const
+{
+    int64_t idle = idle_ ? -1 : input_at_ + ms(tok::motion_idle);
+    int64_t tick = player_ && player_->playing() ? next_tick_ : -1;
+    return tick < 0 ? idle : idle < 0 ? tick : std::min(tick, idle);
+}
 
-void NowPlaying::toggle_ring(int i)
+void NowPlaying::touched(int64_t now)
+{
+    input_at_ = now;
+    if (idle_) {
+        idle_ = false;
+        idle_fade_.run(now, idle_alpha(now), kOne, ms(tok::motion_idleFade), Curve::Decel);
+        dirty_ = true;
+    }
+}
+
+void NowPlaying::reset_focus(int64_t now)
+{
+    ring_ = 0;
+    title_focus_ = false;
+    idle_ = false;
+    idle_fade_.set(kOne);
+    input_at_ = now;
+    dirty_ = true;
+}
+
+void NowPlaying::toggle_ring(int i, int64_t now)
 {
     if (!player_)
         return;
+    swap_at_[i] = now;
     if (i == 0)
         player_->toggle_shuffle();
     else if (i == 1)
         player_->cycle_repeat();
     else
         fprintf(stderr, "funeos: rate has no ratings in this build\n");
+    glyph_shown_[i].clear();
     shown_.next = current().next;
     dirty_ = true;
 }
 
 NowPlaying::Act NowPlaying::event(const Event& e, int64_t now)
 {
-    (void)now;
+    if (e.kind == Ev::TouchDown) {
+        swallow_ = idle_;
+        touched(now);
+        if (swallow_)
+            return Act::None;
+    } else if (e.kind == Ev::TouchMove || e.kind == Ev::TouchUp) {
+        if (swallow_) {
+            swallow_ = e.kind != Ev::TouchUp;
+            return Act::None;
+        }
+    } else {
+        touched(now);
+    }
     switch (e.kind) {
     case Ev::KnobCw:
-    case Ev::KnobCcw: {
-        int to = std::clamp(ring_ + (e.kind == Ev::KnobCw ? 1 : -1), 0, 2);
-        if (to != ring_) {
-            ring_ = to;
+        if (title_focus_)
+            title_focus_ = false;
+        else if (ring_ < 2)
+            ring_++;
+        else
+            return Act::None;
+        dirty_ = true;
+        return Act::None;
+    case Ev::KnobCcw:
+        if (!title_focus_ && ring_ == 0)
+            title_focus_ = true;
+        else if (!title_focus_)
+            ring_--;
+        else
+            return Act::None;
+        dirty_ = true;
+        return Act::None;
+    case Ev::KnobSelect:
+        if (title_focus_)
+            return Act::Queue;
+        toggle_ring(ring_, now);
+        return Act::None;
+    case Ev::TouchDown: {
+        touch_down_ = true;
+        touch_x_ = e.x;
+        touch_y_ = e.y;
+        fx title_top = tok::npTitleY - fx_mul(tok::capHeight, tok::type_npTitle_size);
+        if (e.x >= tok::npTextX && e.x < tok::canvasW - tok::edge && e.y >= title_top &&
+            e.y < tok::npTitleY + tok::npNextPitch && !title_focus_) {
+            title_focus_ = true;
             dirty_ = true;
         }
         return Act::None;
     }
-    case Ev::KnobSelect:
-        toggle_ring(ring_);
-        return Act::None;
-    case Ev::TouchDown:
-        touch_down_ = true;
-        touch_x_ = e.x;
-        touch_y_ = e.y;
-        return Act::None;
     case Ev::TouchUp: {
         if (!touch_down_)
             return Act::None;
@@ -272,13 +359,14 @@ NowPlaying::Act NowPlaying::event(const Event& e, int64_t now)
         if (dx * dx + dy * dy > slop * slop)
             return Act::None;
         fx x = touch_x_, y = touch_y_;
-        if (x < tok::backRingX + tok::backRing && y < tok::backRingY + tok::backRing)
+        if (back_ring_hit(x, y))
             return Act::Back;
         fx half_w = (tok::npRingX1 - tok::npRingX0) / 2, half_h = tok::npRingY - (tok::npTitleY + tok::npNextPitch);
         for (int i = 0; i < 3; i++)
             if (x >= kRingX[i] - half_w && x < kRingX[i] + half_w && y >= tok::npRingY - half_h && y < tok::npRingY + half_h) {
                 ring_ = i;
-                toggle_ring(i);
+                title_focus_ = false;
+                toggle_ring(i, now);
                 return Act::None;
             }
         fx title_top = tok::npTitleY - fx_mul(tok::capHeight, tok::type_npTitle_size);

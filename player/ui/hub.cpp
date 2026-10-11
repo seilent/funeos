@@ -92,6 +92,14 @@ public:
         uint32_t v = rows_[row];
         return v & kDiv ? (int)(v & ~kDiv) : s_->artist(v).section;
     }
+    bool item(int row, int, Kind& k, uint32_t& index) const override
+    {
+        if (row < 0 || row >= count() || (rows_[row] & kDiv))
+            return false;
+        k = Kind::Artist;
+        index = rows_[row];
+        return true;
+    }
 };
 
 class SongModel : public Sectioned {
@@ -125,6 +133,14 @@ public:
     {
         uint32_t v = rows_[row];
         return v & kDiv ? (int)(v & ~kDiv) : s_->track(s_->song_order(v)).section;
+    }
+    bool item(int row, int, Kind& k, uint32_t& index) const override
+    {
+        if (row < 0 || row >= count() || (rows_[row] & kDiv))
+            return false;
+        k = Kind::Song;
+        index = s_->song_order(rows_[row]);
+        return true;
     }
     bool tracks(int row, int, std::vector<uint32_t>& out, uint32_t& start) const override
     {
@@ -210,6 +226,15 @@ public:
         size_t i = (size_t)row * kCols + col;
         return i < cells_.size() && (cells_[i] & kDiv);
     }
+    bool item(int row, int col, Kind& k, uint32_t& index) const override
+    {
+        size_t i = (size_t)row * kCols + col;
+        if (row < 0 || col < 0 || i >= cells_.size() || (cells_[i] & kDiv))
+            return false;
+        k = Kind::Album;
+        index = cells_[i];
+        return true;
+    }
     bool tracks(int row, int col, std::vector<uint32_t>& out, uint32_t& start) const override
     {
         size_t i = (size_t)row * kCols + col;
@@ -250,11 +275,8 @@ Hub::~Hub() = default;
 
 void Hub::start()
 {
-    header_w64_ = fonts_.width64(role::hubHeader.style(), "music");
-    for (int i = 0; i < kPivots; i++) {
-        label_w64_[i][0] = fonts_.width64(role::pivotInactive.style(), kPivotNames[i]);
-        label_w64_[i][1] = fonts_.width64(role::pivotActive.style(), kPivotNames[i]);
-    }
+    chrome_.measure(fonts_, "music", std::vector<const char*>(kPivotNames, kPivotNames + kPivots));
+    chrome_.set_active(pivot_);
     if (!snap_)
         set_library(Snapshot::empty(), 0);
 }
@@ -285,66 +307,21 @@ void Hub::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
     dirty_ = true;
 }
 
-int Hub::pivot_x64(int i) const
-{
-    auto at = [this](int n) {
-        int x = 0;
-        for (int k = 0; k < n; k++)
-            x += label_w64_[k][k == pivot_] + to64(k == pivot_ - 1 ? tok::pivotLeadGap : tok::pivotGap);
-        return x;
-    };
-    return to64(tok::hubEdge) + at(i) - at(pivot_);
-}
-
 void Hub::set_pivot(int p)
 {
     p = std::clamp(p, 0, kPivots - 1);
     if (p == pivot_)
         return;
+    motion_.end();
     pivot_ = p;
+    chrome_.set_active(p);
     dirty_ = true;
 }
 
 void Hub::draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip)
 {
-    Rect keep = c.clip();
-    c.set_clip(clip.intersect(keep));
-    if (!c.clip().empty() && !fonts_.draw(c, st, s.c_str(), x64, base, kWhite, a))
+    if (!draw_clipped(c, fonts_, st, s, x64, base, a, clip))
         retry_ = true;
-    c.set_clip(keep);
-}
-
-void Hub::draw_row(Canvas& c, const Row& r, int top, int64_t now, int row)
-{
-    int h = px(tok::rowHeight);
-    int right = px(tok::canvasW - tok::hubEdge);
-    Rect band{0, top, kPortraitW, top + h};
-    if (r.kind == Row::Divider) {
-        TextStyle st = role::letterGlyph.style();
-        draw_text(c, st, r.primary, to64(tok::hubEdge), top + h - px(tok::letterInsetBaseline),
-                  alpha256(role::letterGlyph.alpha), band);
-        return;
-    }
-    TextStyle ps = role::listPrimary.style();
-    const Role& sr = r.count_line ? role::listCount : role::listSecondary;
-    TextStyle ss = sr.style();
-    int base;
-    if (!r.secondary.empty())
-        base = top + px(tok::rowTextInset) + fonts_.ascent(ps.px);
-    else
-        base = top + (h - fonts_.ascent(ps.px) - fonts_.descent(ps.px)) / 2 + fonts_.ascent(ps.px);
-    fx x = tok::hubEdge;
-    if (!r.number.empty()) {
-        draw_text(c, role::listCount.style(), r.number, to64(tok::hubEdge), base, alpha256(role::listCount.alpha), band);
-        x += tok::songIndent;
-    }
-    fx a = panes_[pivot_].row_alpha(row, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-    Rect clip{px(x), top, right, top + h};
-    draw_text(c, ps, r.primary, to64(x), base, alpha256(a), clip);
-    if (!r.secondary.empty()) {
-        int sb = top + h - px(tok::rowTextInset) - fonts_.descent(ss.px);
-        draw_text(c, ss, r.secondary, to64(x), sb, alpha256(sr.alpha), clip);
-    }
 }
 
 void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus)
@@ -391,12 +368,42 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
     }
 }
 
+bool Hub::scan_shown() const { return scanning_ && snap_ && snap_->tracks() == 0; }
+
+void Hub::set_scan(bool scanning, int found)
+{
+    if (scanning != scanning_)
+        dirty_ = true;
+    scanning_ = scanning;
+    found_ = found;
+}
+
+bool Hub::scan_stale(int64_t now) const
+{
+    return scan_shown() && found_ != found_drawn_ && now - scan_at_ >= (tok::motion_progress >> kFxBits);
+}
+
+int64_t Hub::scan_wake() const
+{
+    return scan_shown() && found_ != found_drawn_ ? scan_at_ + (tok::motion_progress >> kFxBits) : -1;
+}
+
 void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     Rect area{0, px(tok::contentTop), kPortraitW, kPortraitH};
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
     c.vgradient(area, tok::color_bg, tok::accent_default, alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    if (scan_shown()) {
+        Row r;
+        r.bold = true;
+        r.primary = "scanning";
+        r.secondary = count_label((uint32_t)found_, "song", "songs");
+        if (!draw_list_row(c, fonts_, nullptr, r, px(tok::contentTop), tok::type_listPlaylist_alpha))
+            retry_ = true;
+        found_drawn_ = found_;
+        scan_at_ = now;
+    }
     ListView& pane = panes_[pivot_];
     int n = pane.model() ? pane.model()->count() : 0;
     if (n > 0) {
@@ -414,10 +421,67 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
             Row& row = pane.slot(r);
             if (grid)
                 draw_grid_row(c, row, px64(top), r, hide_focus);
-            else
-                draw_row(c, row, px64(top), now, r);
+            else if (!draw_list_row(c, fonts_, nullptr, row, px64(top),
+                                    pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim)))
+                retry_ = true;
         }
     }
+    c.set_clip(keep);
+}
+
+void Hub::switch_pivot(int p, int64_t now)
+{
+    p = std::clamp(p, 0, kPivots - 1);
+    if (p == pivot_)
+        return;
+    if (!scratch_.px) {
+        set_pivot(p);
+        return;
+    }
+    land();
+    Canvas sc(scratch_);
+    Rect area{0, px(tok::contentTop), kPortraitW, kPortraitH};
+    sc.set_clip(area);
+    fonts_.begin_frame(-1);
+    draw_content(sc, now, false);
+    fonts_.begin_frame(kGlyphCap);
+    from_pivot_ = pivot_;
+    int dir = p > pivot_ ? 1 : -1;
+    pivot_ = p;
+    chrome_.switch_to(p, now);
+    motion_.begin(now, dir);
+    dirty_ = true;
+}
+
+void Hub::land()
+{
+    motion_.end();
+    chrome_.land();
+    dirty_ = true;
+}
+
+void Hub::draw_motion(Canvas& c, int64_t now)
+{
+    Rect area{0, px(tok::contentTop), kPortraitW, kPortraitH};
+    if (motion_.needs_in(now)) {
+        Canvas sc(scratch_);
+        sc.set_clip(area);
+        bool keep = retry_;
+        retry_ = false;
+        fonts_.begin_frame(-1);
+        draw_content(sc, now, false);
+        fonts_.begin_frame(kGlyphCap);
+        if (!retry_)
+            motion_.set_in_ready();
+        retry_ = keep || retry_;
+    }
+    Rect keep = c.clip();
+    c.set_clip(area.intersect(keep));
+    c.vgradient(area, tok::color_bg, tok::accent_default, alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    const ListView& pane = panes_[motion_.entering(now) ? pivot_ : from_pivot_];
+    if (pane.model() && pane.model()->count())
+        motion_.compose(scratch_, c, area, tok::contentTop, pane.pitch(), pane.offset(), pane.first_visible(),
+                        pane.last_visible(), now);
     c.set_clip(keep);
 }
 
@@ -427,32 +491,26 @@ void Hub::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
     c.set_clip(band);
     c.vgradient(band, tok::color_bg, tok::accent_default, alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
-    int fy = fx_round(to_px(fx_mul(fly, tok::motion_headerOutDistance)));
-    int keep = alpha256(kOne - fly);
-    c.set_clip(Rect{0, fy, kPortraitW, fy + px(tok::headerBand)}.intersect(band));
-    if (!fonts_.draw(c, role::hubHeader.style(), "music", to64(tok::hubEdge), px(tok::headerXHeightBottom) + fy, kWhite,
-                     alpha256(role::hubHeader.alpha) * keep >> 8))
+    if (!chrome_.draw(c, fonts_, fly, now))
         retry_ = true;
-    c.set_clip(band);
-    for (int i = 0; i < kPivots; i++) {
-        const Role& r = i == pivot_ ? role::pivotActive : role::pivotInactive;
-        if (!fonts_.draw(c, r.style(), kPivotNames[i], pivot_x64(i), px(tok::pivotBaseline) + fy, kWhite,
-                         alpha256(r.alpha) * keep >> 8))
-            retry_ = true;
-    }
     c.set_clip(kScreen);
+    bool moving = !fly && (motion_.active(now) || chrome_.moving(now));
     if (!fly) {
-        draw_content(c, now, hide_focus);
+        if (motion_.active(now))
+            draw_motion(c, now);
+        else
+            draw_content(c, now, hide_focus);
         drawn_off_ = panes_[pivot_].offset();
     }
     drawn_at_ = now;
-    dirty_ = retry_;
+    dirty_ = retry_ || moving;
 }
 
 Rect Hub::update(Canvas& c, int64_t now)
 {
     ListView& pane = panes_[pivot_];
-    bool content = pane.animating(now) || pane.animating(drawn_at_) || retry_ || pane.offset() != drawn_off_;
+    bool content = pane.animating(now) || pane.animating(drawn_at_) || retry_ || pane.offset() != drawn_off_ ||
+                   scan_stale(now);
     if (dirty_) {
         render(c, now, 0, false);
         return kScreen;
@@ -471,13 +529,14 @@ bool Hub::step(int64_t now) { return panes_[pivot_].step(now); }
 bool Hub::animating(int64_t now) const
 {
     const ListView& pane = panes_[pivot_];
-    return dirty_ || retry_ || pane.animating(now) || pane.animating(drawn_at_) || pane.dragging();
+    return dirty_ || retry_ || motion_.active(now) || chrome_.moving(now) || pane.animating(now) || pane.animating(drawn_at_) || pane.dragging();
 }
 
 bool Hub::idle(int64_t now) const
 {
     const ListView& pane = panes_[pivot_];
-    return !pane.moving() && !pane.animating(now) && !pane.pressed() && !touch_content_;
+    return !pane.moving() && !pane.animating(now) && !pane.pressed() && !touch_content_ && !motion_.active(now) &&
+           !chrome_.moving(now);
 }
 
 void Hub::sections(bool avail[kSectionCount]) const
@@ -502,6 +561,20 @@ bool Hub::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
     return m && m->count() && m->tracks(pane.focus_row(), pane.focus_col(), tracks, start);
 }
 
+bool Hub::pressed_item() const
+{
+    const ListView& pane = panes_[pivot_];
+    const SectionModel* m = models_[pivot_].get();
+    return touch_content_ && pane.pressed_row() >= 0 && m && !m->is_letter(pane.focus_row(), pane.focus_col());
+}
+
+bool Hub::target(Kind& k, uint32_t& index) const
+{
+    const ListView& pane = panes_[pivot_];
+    const SectionModel* m = models_[pivot_].get();
+    return m && m->count() && m->item(pane.focus_row(), pane.focus_col(), k, index);
+}
+
 void Hub::jump(int section, int64_t now)
 {
     SectionModel* m = models_[pivot_].get();
@@ -519,6 +592,11 @@ void Hub::jump(int section, int64_t now)
 
 Hub::Act Hub::event(const Event& e, int64_t now)
 {
+    if (motion_.active(now)) {
+        touch_content_ = false;
+        touch_x_ = touch_y_ = INT32_MIN / 2;
+        return Act::None;
+    }
     ListView& pane = panes_[pivot_];
     const SectionModel* m = models_[pivot_].get();
     switch (e.kind) {
@@ -553,18 +631,12 @@ Hub::Act Hub::event(const Event& e, int64_t now)
         int64_t slop = tok::touchSlop;
         if (dx * dx + dy * dy > slop * slop)
             return Act::None;
-        if (touch_y_ >= tok::pivotTop && touch_y_ < tok::pivotBottom) {
-            int64_t x64 = (int64_t)to_px(touch_x_) >> 10;
-            for (int i = 0; i < kPivots; i++) {
-                int x0 = pivot_x64(i), x1 = x0 + label_w64_[i][i == pivot_];
-                if (x64 >= x0 && x64 < x1) {
-                    set_pivot(i);
-                    return Act::None;
-                }
-            }
+        int pv = chrome_.pivot_hit(touch_x_, touch_y_);
+        if (pv >= 0) {
+            switch_pivot(pv, now);
+            return Act::None;
         }
-        if (touch_y_ < tok::headerBand && touch_x_ >= tok::hubEdge &&
-            to_px(touch_x_ - tok::hubEdge) < (int64_t)header_w64_ << 10)
+        if (chrome_.header_hit(touch_x_, touch_y_))
             return Act::Back;
         return Act::None;
     }

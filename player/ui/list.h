@@ -19,8 +19,8 @@ struct Row {
     int index = -1;
     uint32_t gen = 0;
     Kind kind = Item;
-    std::string primary, secondary, number;
-    bool count_line = false;
+    std::string primary, secondary, number, trailing;
+    bool count_line = false, dot = false, accent = false, bold = false;
     int ncells = 0;
     Cell cells[3];
 };
@@ -38,7 +38,9 @@ public:
 class ListView {
 public:
     void attach(const ListModel* m, fx pitch, fx top, fx bottom);
-    void reset_model(const ListModel* m, int64_t now);
+    void reset_model(const ListModel* m, int64_t now) { reset_model(m, now, focus_key()); }
+    void reset_model(const ListModel* m, int64_t now, uint64_t key);
+    uint64_t focus_key() const { return m_ && row_ < m_->count() ? m_->key(row_, col_) : 0; }
     const ListModel* model() const { return m_; }
 
     int focus_row() const { return row_; }
@@ -52,6 +54,12 @@ public:
     bool release(fx x, fx y, int64_t now, int& tap_row, int& tap_col);
     bool dragging() const { return drag_; }
     bool pressed() const { return down_; }
+    int pressed_row() const { return down_ && !drag_ ? down_row_ : -1; }
+    void cancel()
+    {
+        down_ = drag_ = false;
+        down_row_ = -1;
+    }
 
     bool step(int64_t now);
     bool moving() const { return scroll_.moving() || drag_; }

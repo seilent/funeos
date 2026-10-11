@@ -12,7 +12,6 @@ namespace {
 
 constexpr int ms(fx t) { return t >> kFxBits; }
 constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
-constexpr int kRasterCap = 24;
 constexpr int64_t kSettled = 1 << 30;
 
 fx item_baseline(int i) { return tok::homeFirstBaseline + i * tok::homePitch; }
@@ -20,7 +19,6 @@ fx item_baseline(int i) { return tok::homeFirstBaseline + i * tok::homePitch; }
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 
 const std::vector<std::string> kPowerItems = {"screen off", "suspend", "power off"};
-const std::vector<std::string> kQueueVerbs = {"remove", "play next", "move up", "move down"};
 
 }
 
@@ -33,11 +31,11 @@ const char* phase_name(Phase p)
         return "home";
     case Phase::HomeExit:
         return "home-exit";
-    case Phase::HubEnter:
+    case Phase::PageEnter:
         return "turnstile-in";
-    case Phase::Hub:
-        return "hub";
-    case Phase::HubExit:
+    case Phase::Page:
+        return "page";
+    case Phase::PageExit:
         return "turnstile-out";
     case Phase::NpEnter:
         return "nowplaying-in";
@@ -50,7 +48,8 @@ const char* phase_name(Phase p)
 }
 
 App::App(Fonts& fonts, TileCache& tiles)
-    : fonts_(fonts), tiles_(tiles), hub_(fonts, tiles), rows_(kMemH), cols_(kMemW), np_(fonts, tiles, glyphs_)
+    : fonts_(fonts), tiles_(tiles), hub_(fonts, tiles), rows_(kMemH), cols_(kMemW), np_(fonts, tiles, glyphs_),
+      artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), qp_(fonts, tiles)
 {
     items_ = {
         {"music", "artists albums songs genres playlists"},
@@ -77,13 +76,228 @@ void App::start(int64_t now)
     }
     fonts_.draw(warm, role::watermark.style(), "funeos", 0, 100, kWhite, 256);
     hub_.start();
+    hub_.set_scratch(layer_[0].surface());
+    artist_.set_scratch(layer_[0].surface());
+    np_.set_battery(&battery_);
+    album_.set_battery(&battery_);
+    artist_.start();
+    album_.start();
+    queue_.start();
+    rebuild_quickplay();
     for (size_t i = 0; i < items_.size(); i++)
         items_[i].alpha.set(i == (size_t)focus_ ? tok::type_homeItem_alpha : tok::type_homeItem_alphaDim);
     bar_y_.set(item_baseline(focus_) - tok::homeBarTop);
     begin_home_enter(now, ms(tok::motion_homeEnterStagger));
 }
 
-void App::set_library(std::shared_ptr<const Snapshot> s) { pending_ = std::move(s); }
+void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest)
+{
+    pending_ = std::move(s);
+    pending_newest_ = std::move(newest);
+}
+
+void App::rebuild_quickplay()
+{
+    qp_.build(hub_.library(), marks_, newest_);
+    qp_dirty();
+}
+
+void App::qp_dirty()
+{
+    peek_stale_ = true;
+    front_dirty_ = true;
+    peek_drawn_ = -1;
+}
+
+fx App::peek_alpha(int64_t now) const
+{
+    return fx_mul(fx_mul(tok::qpPeekAlpha, peek_enter_.at(now)), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
+}
+
+namespace {
+
+Projection qp_projection(fx p)
+{
+    Projection pr;
+    pr.y = to_px(fx_mul(kOne - p, tok::qpPeekY));
+    pr.scale = tok::qpPeekScale + fx_mul(kOne - tok::qpPeekScale, p);
+    return pr;
+}
+
+Projection menu_projection(fx p)
+{
+    Projection pr;
+    pr.x = to_px(fx_mul(p, tok::motion_quickplayMenuX));
+    pr.y = to_px(fx_mul(p, tok::motion_quickplayMenuY));
+    pr.scale = kOne + fx_mul(p, tok::motion_quickplayScale - kOne);
+    pr.angle = fx_mul(p, tok::motion_quickplayAngle);
+    pr.hinge = fx_floor(kPortraitW * pr.scale);
+    pr.d = px(tok::motion_perspective);
+    return pr;
+}
+
+}
+
+void App::render_menu_layer(int64_t now, int watermark_a)
+{
+    Canvas c(layer_[1].surface());
+    c.set_clip(kScreen);
+    std::vector<Rec> recs;
+    Rec bar;
+    home_recs(now, recs, bar);
+    render_home(c, now, recs, bar, true, false, watermark_a);
+}
+
+void App::ensure_sprites(int64_t now)
+{
+    if (over_ != Over::None || pan_moving_ || (!peek_stale_ && !menu_stale_))
+        return;
+    fonts_.begin_frame(-1);
+    if (qp_front_ && menu_stale_) {
+        render_menu_layer(now, 0);
+        project_sprite(layer_[1].surface(), kScreen, menu_projection(kOne), tok::color_bg, menu_sprite_);
+        menu_stale_ = false;
+    } else if (!qp_front_ && peek_stale_) {
+        Canvas c(layer_[1].surface());
+        c.set_clip(kScreen);
+        c.fill(kScreen, tok::color_bg);
+        qp_.render(c, now, false, false);
+        project_sprite(layer_[1].surface(), qp_.panel(), qp_projection(0), tok::color_bg, peek_sprite_);
+        peek_stale_ = false;
+    }
+    fonts_.begin_frame(kGlyphCap);
+}
+
+void App::render_front(Canvas& c, int64_t now, bool hide_focus)
+{
+    c.set_clip(kScreen);
+    c.fill(kScreen, tok::color_bg);
+    qp_.render(c, now, true, hide_focus);
+    draw_sprite(c, menu_sprite_, alpha256(tok::motion_quickplayAlpha));
+}
+
+void App::show_quickplay(bool front, int64_t now)
+{
+    if (phase_ != Phase::Home || over_ != Over::None || pan_moving_ || front == qp_front_)
+        return;
+    toast_.hide();
+    if (front)
+        qp_.ensure_visible(now, 0);
+    fonts_.begin_frame(-1);
+    render_menu_layer(now, alpha256(front ? role::watermark.alpha : 0));
+    Canvas c(layer_[0].surface());
+    c.set_clip(kScreen);
+    c.fill(kScreen, tok::color_bg);
+    qp_.render(c, now, front, false);
+    fonts_.begin_frame(kGlyphCap);
+    qp_front_ = front;
+    pan_moving_ = true;
+    pan_.run(now, front ? 0 : kOne, front ? kOne : 0, ms(tok::motion_quickplay), Curve::Decel);
+}
+
+void App::draw_pan(int64_t now, Presenter& p)
+{
+    fx t = pan_.at(now);
+    Canvas lc(layer_[1].surface());
+    TextStyle ws = role::watermark.style();
+    int wx = px(tok::homeTextX), wb = px(tok::homeWatermarkBaseline);
+    Rect wr{wx, wb - fonts_.ascent(ws.px), wx + (fonts_.width64(ws, "funeos") >> 6) + 2, wb + fonts_.descent(ws.px)};
+    lc.set_clip(wr);
+    lc.fill(wr, tok::color_bg);
+    fonts_.draw(lc, ws, "funeos", to64(tok::homeTextX), wb, kWhite, alpha256(fx_mul(role::watermark.alpha, kOne - t)));
+    Canvas c(p.draw_target());
+    c.set_clip(kScreen);
+    c.fill(kScreen, tok::color_bg);
+    fx peek = fx_mul(peek_enter_.at(now), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
+    project(layer_[0].surface(), qp_.panel(), c.surface(), kScreen, qp_projection(t), tok::color_bg,
+            alpha256(fx_mul(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t), peek)));
+    project(layer_[1].surface(), kScreen, c.surface(), kScreen, menu_projection(t), tok::color_bg,
+            alpha256(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne)));
+    p.present(kScreen);
+    if (now < pan_.end())
+        return;
+    pan_moving_ = false;
+    front_dirty_ = true;
+    if (qp_front_) {
+        project_sprite(layer_[1].surface(), kScreen, menu_projection(kOne), tok::color_bg, menu_sprite_);
+        menu_stale_ = false;
+    } else {
+        peek_stale_ = true;
+        full_ = true;
+        peek_drawn_ = -1;
+    }
+}
+
+void App::play_tile(int64_t now)
+{
+    const QpTile* t = qp_.focused();
+    std::vector<uint32_t> tracks;
+    if (!player_ || !t || !qp_.tracks(*t, tracks))
+        return;
+    if (!player_->play(tracks, 0))
+        fprintf(stderr, "funeos: nothing to play\n");
+    poll_player(now);
+    front_dirty_ = true;
+}
+
+void App::quickplay_event(const Event& e, int64_t now)
+{
+    switch (e.kind) {
+    case Ev::KnobCw:
+    case Ev::KnobCcw:
+        qp_.move(e.kind == Ev::KnobCw ? 1 : -1, now);
+        front_dirty_ = true;
+        return;
+    case Ev::KnobSelect:
+        play_tile(now);
+        return;
+    case Ev::TouchDown: {
+        fx menu_bottom = tok::motion_quickplayMenuY + fx_mul(tok::canvasH, tok::motion_quickplayScale);
+        touch_menu_ = e.x >= tok::motion_quickplayMenuX && e.y >= tok::motion_quickplayMenuY && e.y < menu_bottom;
+        touch_x_ = e.x;
+        touch_y_ = e.y;
+        if (!touch_menu_)
+            qp_.event(e, now);
+        front_dirty_ = true;
+        return;
+    }
+    case Ev::TouchMove:
+        if (!touch_menu_)
+            qp_.event(e, now);
+        return;
+    case Ev::TouchUp: {
+        front_dirty_ = true;
+        if (touch_menu_) {
+            touch_menu_ = false;
+            int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
+            int64_t slop = tok::touchSlop;
+            if (dx * dx + dy * dy <= slop * slop && touch_x_ >= tok::qpW)
+                show_quickplay(false, now);
+            return;
+        }
+        if (qp_.event(e, now) == Quickplay::Act::Play)
+            play_tile(now);
+        return;
+    }
+    default:
+        return;
+    }
+}
+
+void App::record_play()
+{
+    if (!marks_ || !player_ || !player_->playing())
+        return;
+    std::shared_ptr<const Snapshot> lib = player_->library();
+    uint32_t t = player_->track();
+    if (!lib || t >= lib->tracks())
+        return;
+    uint64_t id = lib->track(t).id;
+    if (id == last_played_)
+        return;
+    last_played_ = id;
+    marks_->played(id);
+}
 
 void App::begin_home_enter(int64_t now, int stagger)
 {
@@ -95,6 +309,10 @@ void App::begin_home_enter(int64_t now, int stagger)
         items_[i].enter.run(now, 0, kOne, ms(tok::motion_homeEnter), Curve::Decel, (int)i * stagger);
         end = std::max(end, (int)i * stagger + ms(tok::motion_homeEnter));
     }
+    peek_enter_.run(now, 0, kOne, ms(tok::motion_homeEnterPeek), Curve::Decel);
+    peek_exit_.set(0);
+    qp_front_ = pan_moving_ = false;
+    pan_.set(0);
     phase_end_ = now + end;
     full_ = true;
 }
@@ -106,6 +324,7 @@ void App::move_focus(int to, int64_t now)
     to = std::clamp(to, 0, (int)items_.size() - 1);
     if (to == focus_)
         return;
+    menu_stale_ = true;
     items_[focus_].alpha.retarget(now, tok::type_homeItem_alphaDim, ms(tok::motion_focusAlpha), Curve::Linear);
     items_[to].alpha.retarget(now, tok::type_homeItem_alpha, ms(tok::motion_focusAlpha), Curve::Linear);
     bar_y_.retarget(now, item_baseline(to) - tok::homeBarTop, ms(tok::motion_focusCursor), Curve::Sine);
@@ -123,6 +342,8 @@ void App::select(int64_t now)
     for (size_t i = 0; i < items_.size(); i++)
         items_[i].exit.run(now, 0, kOne, ms(tok::motion_homeOut), Curve::Linear,
                            std::abs((int)i - focus_) * ms(tok::motion_homeOutStagger));
+    peek_exit_.run(now, 0, kOne, ms(tok::motion_homeOut), Curve::Linear);
+    pending_page_ = PageId::Hub;
     phase_ = Phase::HomeExit;
     phase_start_ = now;
     phase_end_ = now + ms(tok::motion_homeOut) + ms(tok::motion_homeOutStagger) * exit_span();
@@ -130,15 +351,271 @@ void App::select(int64_t now)
 
 void App::back(int64_t now)
 {
-    if (phase_ != Phase::Hub || over_ != Over::None)
+    if (phase_ == Phase::Np)
+        close_now_playing(now);
+    else if (phase_ == Phase::Page && over_ == Over::None)
+        pop_page(now);
+}
+
+const char* App::page_name() const
+{
+    if (stack_.empty())
+        return "home";
+    switch (top()) {
+    case PageId::Hub:
+        return "hub";
+    case PageId::Artist:
+        return "artist";
+    case PageId::Album:
+        return "album";
+    case PageId::Np:
+        return "nowplaying";
+    case PageId::Queue:
+        return "queue";
+    }
+    return "?";
+}
+
+void App::render_page(PageId id, Canvas& c, int64_t now, fx fly, bool hide_focus)
+{
+    switch (id) {
+    case PageId::Hub:
+        hub_.render(c, now, fly, hide_focus);
+        break;
+    case PageId::Artist:
+        artist_.render(c, now, fly, hide_focus);
+        break;
+    case PageId::Album:
+        album_.render(c, now, fly, hide_focus);
+        break;
+    case PageId::Np:
+        np_.render(c, now, hide_focus);
+        break;
+    case PageId::Queue:
+        queue_.render(c, now, fly, hide_focus);
+        break;
+    }
+}
+
+Rect App::update_page(PageId id, Canvas& c, int64_t now)
+{
+    switch (id) {
+    case PageId::Hub:
+        hub_.step(now);
+        return hub_.update(c, now);
+    case PageId::Artist:
+        artist_.step(now);
+        return artist_.update(c, now);
+    case PageId::Album:
+        album_.step(now);
+        return album_.update(c, now);
+    case PageId::Np:
+        return np_.update(c, now);
+    case PageId::Queue:
+        queue_.step(now);
+        return queue_.update(c, now);
+    }
+    return {};
+}
+
+bool App::page_animating(PageId id, int64_t now) const
+{
+    switch (id) {
+    case PageId::Hub:
+        return hub_.animating(now);
+    case PageId::Artist:
+        return artist_.animating(now);
+    case PageId::Album:
+        return album_.animating(now);
+    case PageId::Np:
+        return np_.animating(now);
+    case PageId::Queue:
+        return queue_.animating(now);
+    }
+    return false;
+}
+
+bool App::page_idle(PageId id, int64_t now) const
+{
+    switch (id) {
+    case PageId::Hub:
+        return hub_.idle(now);
+    case PageId::Artist:
+        return artist_.idle(now);
+    case PageId::Album:
+        return album_.idle(now);
+    case PageId::Np:
+        return true;
+    case PageId::Queue:
+        return queue_.idle(now);
+    }
+    return true;
+}
+
+void App::push_page(PageId id, int64_t now)
+{
+    if ((phase_ != Phase::Page && phase_ != Phase::Np) || over_ != Over::None)
         return;
-    phase_ = Phase::HubExit;
+    cancel_touch();
+    toast_.hide();
+    hub_.land();
+    artist_.land();
+    fonts_.begin_frame(-1);
+    Canvas c(layer_[0].surface());
+    render_page(top(), c, now, 0, false);
+    fonts_.begin_frame(kGlyphCap);
+    pending_page_ = id;
+    popping_ = false;
+    turn_ = Turn::Out50;
+    phase_ = Phase::PageExit;
     phase_start_ = now;
     phase_end_ = now + ms(tok::motion_turnstileOut);
 }
 
+void App::pop_page(int64_t now)
+{
+    if (stack_.empty())
+        return;
+    cancel_touch();
+    toast_.hide();
+    hub_.land();
+    artist_.land();
+    fonts_.begin_frame(-1);
+    Canvas c(layer_[0].surface());
+    render_page(top(), c, now, 0, false);
+    fonts_.begin_frame(kGlyphCap);
+    popping_ = true;
+    turn_ = Turn::Out80;
+    phase_ = Phase::PageExit;
+    phase_start_ = now;
+    phase_end_ = now + ms(tok::motion_turnstileOut);
+}
+
+void App::begin_enter(Turn t, int64_t now)
+{
+    fonts_.begin_frame(-1);
+    Canvas c(layer_[0].surface());
+    render_page(top(), c, now, 0, false);
+    fonts_.begin_frame(kGlyphCap);
+    turn_ = t;
+    phase_ = Phase::PageEnter;
+    phase_start_ = now;
+    phase_end_ = now + ms(tok::motion_turnstileIn);
+}
+
+void App::settle_phase()
+{
+    phase_ = stack_.empty() ? Phase::Home : top() == PageId::Np ? Phase::Np : Phase::Page;
+    if (phase_ == Phase::Np)
+        np_.touched(now_);
+    full_redraw();
+}
+
+void App::hub_select(int64_t now)
+{
+    Kind k;
+    uint32_t idx;
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    if (!hub_.target(k, idx) || !lib)
+        return;
+    if (k == Kind::Song) {
+        hub_play(now);
+    } else if (k == Kind::Artist) {
+        artist_.open(lib, idx, now);
+        push_page(PageId::Artist, now);
+    } else {
+        album_.open(lib, idx, player_, now);
+        push_page(PageId::Album, now);
+    }
+}
+
+void App::add_tracks(const std::vector<uint32_t>& tracks, bool next, const std::string& source, int64_t now)
+{
+    int n = player_ ? player_->add(tracks, next) : 0;
+    if (n <= 0)
+        return;
+    poll_player(now);
+    toast_.show(now, "added " + std::to_string(n) + (n == 1 ? " song" : " songs"), source);
+}
+
+void App::open_queue(int64_t now)
+{
+    if (phase_ != Phase::Np || over_ != Over::None || !player_)
+        return;
+    queue_.open(hub_.library(), player_, now);
+    push_page(PageId::Queue, now);
+}
+
+void App::run_queue_verb(const std::string& verb, uint32_t slot, int64_t now)
+{
+    if (!player_)
+        return;
+    ListView& l = queue_.pane();
+    if (verb == "remove") {
+        player_->remove_at(slot);
+    } else if (verb == "play next") {
+        uint32_t cur = player_->slot();
+        if (player_->play_next_at(slot))
+            l.set_focus((int)(slot < cur ? cur : cur + 1), 0, now, true);
+    } else if (verb == "move up" || verb == "move down") {
+        int d = verb == "move up" ? -1 : 1;
+        if (player_->move_at(slot, d))
+            l.set_focus((int)slot + d, 0, now, true);
+    }
+    queue_.sync(now);
+    l.ensure_visible(now);
+    poll_player(now);
+}
+
+void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    std::vector<uint32_t> tracks;
+    uint32_t start = 0;
+    switch (a) {
+    case DetailPage::Act::None:
+        return;
+    case DetailPage::Act::Back:
+        pop_page(now);
+        return;
+    case DetailPage::Act::Open:
+        if (lib && pg.target() < lib->albums()) {
+            album_.open(lib, pg.target(), player_, now);
+            push_page(PageId::Album, now);
+        }
+        return;
+    case DetailPage::Act::Play: {
+        if (!player_ || !pg.selection(tracks, start))
+            return;
+        if (&pg == &queue_) {
+            player_->play_at(start);
+            poll_player(now);
+            queue_.sync(now);
+            return;
+        }
+        bool rings = &pg == &artist_ && artist_.on_rings();
+        if (!(rings ? player_->play_source(tracks, false) : player_->play(tracks, start)))
+            fprintf(stderr, "funeos: nothing to play\n");
+        poll_player(now);
+        return;
+    }
+    case DetailPage::Act::Shuffle:
+        if (player_ && pg.selection(tracks, start))
+            player_->play_source(tracks, true);
+        poll_player(now);
+        return;
+    case DetailPage::Act::Add:
+        if (artist_.all_tracks(tracks) && lib && artist_.artist() < lib->artists())
+            add_tracks(tracks, false, lib->str(lib->artist(artist_.artist()).name), now);
+        return;
+    }
+}
+
 int App::home_hit(fx x, fx y) const
 {
+    fx peek_bottom = tok::qpPeekY + fx_mul(tok::canvasH, tok::qpPeekScale);
+    if (x < fx_mul(tok::qpW, tok::qpPeekScale) && y >= tok::qpPeekY && y < peek_bottom)
+        return -2;
     if (x < tok::homeBarX)
         return -1;
     for (size_t i = 0; i < items_.size(); i++) {
@@ -151,25 +628,31 @@ int App::home_hit(fx x, fx y) const
 
 void App::snapshot_page(int64_t now, bool hide_focus)
 {
+    hub_.land();
+    artist_.land();
+    if (stack_.empty())
+        ensure_sprites(now);
     fonts_.begin_frame(-1);
     Canvas c(layer_[0].surface());
-    if (phase_ == Phase::Hub) {
-        hub_.render(c, now, 0, hide_focus);
+    if (!stack_.empty()) {
+        render_page(top(), c, now, 0, hide_focus);
         return;
     }
-    if (phase_ == Phase::Np) {
-        np_.render(c, now, hide_focus);
+    if (qp_front_) {
+        render_front(c, now, hide_focus);
         return;
     }
     std::vector<Rec> recs;
     Rec bar;
     home_recs(now, recs, bar);
     c.set_clip(kScreen);
-    render_home(c, recs, bar, !hide_focus);
+    render_home(c, now, recs, bar, !hide_focus, true, alpha256(role::watermark.alpha));
 }
 
 void App::begin_overlay(Over k, int64_t now)
 {
+    cancel_touch();
+    ensure_sprites(now);
     over_ = k;
     over_closing_ = false;
     over_moving_ = true;
@@ -186,24 +669,210 @@ void App::open_power(int64_t now)
     begin_overlay(Over::Dialog, now);
 }
 
+bool App::library_sheet(Kind k, uint32_t index, SheetTarget& t) const
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    if (!lib)
+        return false;
+    t.kind = k;
+    t.index = index;
+    t.tracks.clear();
+    if (k == Kind::Song) {
+        if (index >= lib->tracks())
+            return false;
+        t.tracks.push_back(index);
+        t.title = lib->str(lib->track(index).title);
+    } else if (k == Kind::Album) {
+        if (index >= lib->albums())
+            return false;
+        const LibAlbum& a = lib->album(index);
+        for (uint32_t i = 0; i < a.count; i++)
+            t.tracks.push_back(lib->album_track(a.first + i));
+        t.title = lib->str(a.title);
+    } else {
+        if (index >= lib->artists())
+            return false;
+        const LibArtist& a = lib->artist(index);
+        for (uint32_t i = 0; i < a.count; i++)
+            t.tracks.push_back(lib->artist_track(a.first + i));
+        t.title = lib->str(a.name);
+    }
+    return true;
+}
+
+bool App::sheet_target(SheetTarget& t)
+{
+    t = SheetTarget{};
+    sheet_verbs_.clear();
+    if (phase_ == Phase::Home && qp_front_) {
+        const QpTile* q = qp_.focused();
+        if (!q || !marks_ || !library_sheet(q->kind, q->index, t))
+            return false;
+        t.qp = true;
+        sheet_verbs_ = {q->section == 0 ? "unpin" : "pin to quickplay"};
+        return true;
+    }
+    if (phase_ != Phase::Page)
+        return false;
+    if (top() == PageId::Queue) {
+        int n = player_ ? (int)player_->slots() : 0;
+        int i = queue_.pane().focus_row();
+        if (i < 0 || i >= n)
+            return false;
+        int cur = (int)player_->slot();
+        sheet_verbs_ = {"remove"};
+        if (i != cur && i != cur + 1)
+            sheet_verbs_.push_back("play next");
+        if (i > 0)
+            sheet_verbs_.push_back("move up");
+        if (i < n - 1)
+            sheet_verbs_.push_back("move down");
+        t.title = queue_.pane().slot(i).primary;
+        t.queue = true;
+        t.slot = (uint32_t)i;
+        return true;
+    }
+    Kind k;
+    uint32_t idx;
+    if (top() == PageId::Hub) {
+        if (!hub_.target(k, idx) || !library_sheet(k, idx, t))
+            return false;
+        if (k == Kind::Song) {
+            uint32_t start = 0;
+            t.startable = hub_.selection(t.tracks, start);
+            t.start = start;
+        }
+    } else if (top() == PageId::Artist) {
+        if (artist_.row_target(k, idx)) {
+            if (!library_sheet(k, idx, t))
+                return false;
+            if (k == Kind::Song) {
+                artist_.selection(t.tracks, t.start);
+                t.startable = true;
+            }
+        } else if (!library_sheet(Kind::Artist, artist_.artist(), t)) {
+            return false;
+        }
+    } else if (top() == PageId::Album) {
+        std::vector<uint32_t> rows;
+        uint32_t start = 0;
+        if (!album_.selection(rows, start) || !library_sheet(Kind::Song, rows[start], t))
+            return false;
+        t.tracks = rows;
+        t.start = start;
+        t.startable = true;
+    } else {
+        return false;
+    }
+    bool pinned = marks_ && marks_->pinned(t.kind, mark_key(*hub_.library(), t.kind, t.index));
+    sheet_verbs_ = {"play", "play next", "add to queue"};
+    if (t.kind != Kind::Song)
+        sheet_verbs_.push_back("shuffle");
+    if (marks_)
+        sheet_verbs_.push_back(pinned ? "unpin from quickplay" : "pin to quickplay");
+    return true;
+}
+
 void App::open_sheet(int64_t now)
 {
-    if (phase_ != Phase::Hub || over_ != Over::None)
+    if (!page_settled() || over_ != Over::None || !sheet_target(sheet_))
         return;
-    std::string title;
-    ListView& pane = hub_.pane();
-    const SectionModel* m = hub_.model();
-    if (m && m->count() && !m->is_letter(pane.focus_row(), pane.focus_col())) {
-        Row& r = pane.slot(pane.focus_row());
-        title = r.kind == Row::Grid ? r.cells[pane.focus_col()].title : r.primary;
-    }
-    menu_.open(Menu::Sheet, title, kQueueVerbs, now);
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now);
     begin_overlay(Over::Sheet, now);
+}
+
+void App::run_sheet_verb(const std::string& verb, int64_t now)
+{
+    if (sheet_.queue) {
+        run_queue_verb(verb, sheet_.slot, now);
+        return;
+    }
+    std::vector<uint32_t> one = sheet_.tracks;
+    if (sheet_.startable && sheet_.kind == Kind::Song && sheet_.start < one.size())
+        one = {one[sheet_.start]};
+    if (verb == "play") {
+        if (player_ && (sheet_.startable ? player_->play(sheet_.tracks, sheet_.start)
+                                         : player_->play_source(sheet_.tracks, false)))
+            poll_player(now);
+    } else if (verb == "play next" || verb == "add to queue") {
+        add_tracks(one, verb == "play next", sheet_.title, now);
+    } else if (verb == "shuffle") {
+        if (player_ && player_->play_source(sheet_.tracks, true))
+            poll_player(now);
+    } else if (marks_ && hub_.library()) {
+        marks_->pin(sheet_.kind, mark_key(*hub_.library(), sheet_.kind, sheet_.index), verb == "pin to quickplay");
+    }
+}
+
+bool App::pressed_item() const
+{
+    if (phase_ == Phase::Home)
+        return qp_front_ && !touch_menu_ && qp_.pressed_tile();
+    if (phase_ != Phase::Page)
+        return false;
+    switch (top()) {
+    case PageId::Hub:
+        return hub_.pressed_item();
+    case PageId::Artist:
+        return artist_.pressed_item();
+    case PageId::Album:
+        return album_.pressed_item();
+    case PageId::Queue:
+        return queue_.pressed_item();
+    case PageId::Np:
+        return false;
+    }
+    return false;
+}
+
+void App::cancel_touch()
+{
+    qp_.cancel();
+    hub_.cancel_touch();
+    artist_.cancel_touch();
+    album_.cancel_touch();
+    queue_.cancel_touch();
+    np_.cancel_touch();
+    touch_down_ = touch_menu_ = lp_armed_ = false;
+    touch_item_ = -1;
+}
+
+void App::seek_tick(int64_t now)
+{
+    if (seek_dir_ && (!player_ || player_->track() != seek_track_))
+        seek_dir_ = 0;
+    while (seek_dir_ && now >= seek_next_) {
+        int64_t from = seek_pos_, dur = player_->duration_ms();
+        if (seek_dir_ > 0 && dur <= 0) {
+            seek_dir_ = 0;
+            break;
+        }
+        int64_t to = std::max<int64_t>(0, from + seek_dir_ * ms(tok::seekTickStepMs));
+        if (seek_dir_ > 0 && dur > 0)
+            to = std::max(from, std::min(dur - ms(tok::seekEndMarginMs), to));
+        if (to != from)
+            player_->seek_ms(to);
+        seek_pos_ = to;
+        seek_next_ += ms(tok::seekTickMs);
+        np_.invalidate();
+    }
+}
+
+void App::long_press(int64_t now)
+{
+    lp_armed_ = false;
+    if (off_ || over_ != Over::None || !pressed_item())
+        return;
+    SheetTarget t;
+    if (!sheet_target(t))
+        return;
+    cancel_touch();
+    open_sheet(now);
 }
 
 void App::open_jump(int64_t now)
 {
-    if (phase_ != Phase::Hub || over_ != Over::None)
+    if (phase_ != Phase::Page || top() != PageId::Hub || over_ != Over::None)
         return;
     bool avail[kSectionCount];
     hub_.sections(avail);
@@ -230,6 +899,11 @@ void App::accept_menu(int64_t now)
         full_redraw();
         screen_off(now);
         return;
+    }
+    int i = menu_.focus();
+    if (over_ == Over::Sheet && i >= 0 && i < (int)sheet_verbs_.size()) {
+        run_sheet_verb(sheet_verbs_[(size_t)i], now);
+        snapshot_page(now, false);
     }
     close_overlay(now);
 }
@@ -361,6 +1035,10 @@ void App::event(const Event& e, int64_t now)
         case Ev::Next:
             transport(e, now);
             break;
+        case Ev::PrevHoldEnd:
+        case Ev::NextHoldEnd:
+            seek_dir_ = 0;
+            break;
         default:
             break;
         }
@@ -376,13 +1054,27 @@ void App::event(const Event& e, int64_t now)
         if (over_ == Over::None) {
             if (phase_ == Phase::Np)
                 close_now_playing(now);
+            else if (phase_ == Phase::Page && top() == PageId::Queue)
+                pop_page(now);
             else
                 open_now_playing(now);
         }
         return;
     case Ev::KnobHold:
+        return;
     case Ev::PrevHold:
     case Ev::NextHold:
+        if (player_ && !player_->empty()) {
+            seek_dir_ = e.kind == Ev::NextHold ? 1 : -1;
+            seek_track_ = player_->track();
+            seek_pos_ = player_->position_ms();
+            seek_next_ = e.ms;
+            seek_tick(now);
+        }
+        return;
+    case Ev::PrevHoldEnd:
+    case Ev::NextHoldEnd:
+        seek_dir_ = 0;
         return;
     case Ev::KnobHoldEnd:
         if (over_ == Over::None || over_ == Over::Volume)
@@ -399,9 +1091,23 @@ void App::event(const Event& e, int64_t now)
         overlay_event(e, now);
         return;
     }
+    if (e.kind == Ev::TouchDown) {
+        lp_armed_ = true;
+        lp_at_ = now;
+        lp_x_ = e.x;
+        lp_y_ = e.y;
+    } else if (e.kind == Ev::TouchUp || (e.kind == Ev::TouchMove && !touch_tap(lp_x_, lp_y_, e.x, e.y))) {
+        lp_armed_ = false;
+    }
     bool home = phase_ == Phase::Home || phase_ == Phase::HomeEnter;
     if (e.kind == Ev::KnobHoldLong) {
         open_power(now);
+        return;
+    }
+    if (phase_ == Phase::Home && pan_moving_)
+        return;
+    if (phase_ == Phase::Home && qp_front_) {
+        quickplay_event(e, now);
         return;
     }
     if (phase_ == Phase::Np) {
@@ -410,14 +1116,14 @@ void App::event(const Event& e, int64_t now)
             close_now_playing(now);
             break;
         case NowPlaying::Act::Queue:
-            fprintf(stderr, "funeos: queue has no page yet\n");
+            open_queue(now);
             break;
         case NowPlaying::Act::None:
             break;
         }
         return;
     }
-    if (phase_ == Phase::Hub) {
+    if (phase_ == Phase::Page && top() == PageId::Hub) {
         switch (hub_.event(e, now)) {
         case Hub::Act::Back:
             back(now);
@@ -426,13 +1132,27 @@ void App::event(const Event& e, int64_t now)
             open_jump(now);
             break;
         case Hub::Act::Select:
-            hub_play(now);
+            hub_select(now);
             break;
         case Hub::Act::None:
             break;
         }
         return;
     }
+    if (phase_ == Phase::Page && top() == PageId::Artist) {
+        detail_act(artist_, artist_.event(e, now), now);
+        return;
+    }
+    if (phase_ == Phase::Page && top() == PageId::Album) {
+        detail_act(album_, album_.event(e, now), now);
+        return;
+    }
+    if (phase_ == Phase::Page && top() == PageId::Queue) {
+        detail_act(queue_, queue_.event(e, now), now);
+        return;
+    }
+    if (phase_ != Phase::Home && phase_ != Phase::HomeEnter)
+        return;
     switch (e.kind) {
     case Ev::KnobCw:
     case Ev::KnobCcw:
@@ -462,6 +1182,8 @@ void App::event(const Event& e, int64_t now)
             break;
         if (home && touch_item_ >= 0 && home_hit(e.x, e.y) == touch_item_)
             select(now);
+        else if (phase_ == Phase::Home && touch_item_ == -2 && home_hit(e.x, e.y) == -2)
+            show_quickplay(true, now);
         break;
     }
     default:
@@ -478,15 +1200,19 @@ void App::set_player(Player* p)
 
 void App::full_redraw()
 {
-    full_ = hub_full_ = np_full_ = true;
+    full_ = page_full_ = front_dirty_ = true;
     hub_.invalidate();
     np_.invalidate();
+    artist_.invalidate();
+    album_.invalidate();
+    queue_.invalidate();
 }
 
 void App::poll_player(int64_t now)
 {
     if (!player_ || !player_->tick(now))
         return;
+    album_.playing_changed();
     if (phase_ == Phase::Np) {
         np_.track_changed(now);
         return;
@@ -494,7 +1220,7 @@ void App::poll_player(int64_t now)
     np_.sync(now);
     std::shared_ptr<const Snapshot> lib = player_->library();
     uint32_t i = player_->track();
-    if (off_ || (phase_ != Phase::Home && phase_ != Phase::Hub) || !lib || i >= lib->tracks())
+    if (off_ || (phase_ != Phase::Home && phase_ != Phase::Page) || !lib || i >= lib->tracks())
         return;
     const LibTrack& t = lib->track(i);
     toast_.show(now, lib->str(t.artist), lib->str(t.title));
@@ -504,6 +1230,16 @@ void App::tick(int64_t now)
 {
     now_ = now;
     poll_player(now);
+    record_play();
+    int st = !player_ || player_->empty() ? 0 : player_->playing() ? 1 : 2;
+    if (st != play_state_) {
+        play_state_ = st;
+        np_.invalidate();
+        album_.invalidate();
+    }
+    seek_tick(now);
+    if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))
+        long_press(lp_at_ + ms(tok::input_keyHoldMs));
 }
 
 int64_t App::wake_at() const
@@ -515,29 +1251,39 @@ int64_t App::wake_at() const
     };
     if (player_ && player_->playing())
         take(now_ + ms(tok::motion_progress));
+    if (seek_dir_)
+        take(seek_next_);
     if (off_)
         return w;
+    if (lp_armed_)
+        take(lp_at_ + ms(tok::input_keyHoldMs));
+    if (phase_ == Phase::Page && top() == PageId::Hub)
+        take(hub_.scan_wake());
+    if (status_shown())
+        take(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs);
     if (over_ == Over::Volume)
         take(vol_.wake_at());
     if (phase_ == Phase::Np && over_ == Over::None)
         take(np_.wake_at());
-    if (phase_ == Phase::Home || phase_ == Phase::Hub)
+    if (phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np)
         take(toast_.wake_at(now_));
     return w;
 }
 
 void App::open_now_playing(int64_t now)
 {
-    if (!player_ || player_->empty() || over_ != Over::None || (phase_ != Phase::Home && phase_ != Phase::Hub))
+    if (!player_ || player_->empty() || over_ != Over::None || (phase_ != Phase::Home && phase_ != Phase::Page) ||
+        (phase_ == Phase::Home && pan_moving_))
         return;
     toast_.hide();
+    cancel_touch();
     snapshot_page(now, false);
-    np_from_ = phase_;
     np_.sync(now);
+    np_.reset_focus(now);
     fonts_.begin_frame(-1);
     Canvas c(layer_[1].surface());
     np_.render(c, now, false);
-    fonts_.begin_frame(kRasterCap);
+    fonts_.begin_frame(kGlyphCap);
     phase_ = Phase::NpEnter;
     phase_start_ = now;
     phase_end_ = now + std::max(ms(tok::motion_nowPlayingIn), ms(tok::motion_nowPlayingFade));
@@ -547,12 +1293,11 @@ void App::close_now_playing(int64_t now)
 {
     if (phase_ != Phase::Np || over_ != Over::None)
         return;
-    fonts_.begin_frame(-1);
+    stack_.pop_back();
+    snapshot_page(now, false);
     Canvas c(layer_[1].surface());
     np_.render(c, now, false);
-    phase_ = np_from_;
-    snapshot_page(now, false);
-    fonts_.begin_frame(kRasterCap);
+    fonts_.begin_frame(kGlyphCap);
     phase_ = Phase::NpExit;
     phase_start_ = now;
     phase_end_ = now + std::max(ms(tok::motion_nowPlayingOut), ms(tok::motion_nowPlayingFade));
@@ -575,6 +1320,8 @@ void App::open_volume(int64_t now)
     std::string artist, title;
     track_text(artist, title);
     if (over_ == Over::None) {
+        cancel_touch();
+        ensure_sprites(now);
         vol_.invalidate();
         toast_drawn_ = false;
         over_ = Over::Volume;
@@ -594,6 +1341,8 @@ void App::screen_off(int64_t now)
     over_ = Over::None;
     toast_.hide();
     toast_drawn_ = false;
+    cancel_touch();
+    seek_dir_ = 0;
     off_ = true;
     black_pending_ = true;
     if (player_)
@@ -622,16 +1371,26 @@ bool App::animating() const
         return over_moving_ || over_dirty_ || (over_ != Over::Jump && menu_.animating(now_));
     if (pending_ && page_settled())
         return true;
-    bool page = phase_ == Phase::Home || phase_ == Phase::Hub;
+    bool page = phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np;
     if (page && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_)))
         return true;
     if (phase_ == Phase::NpEnter || phase_ == Phase::NpExit)
         return true;
-    if (phase_ == Phase::Np)
-        return np_full_ || np_.animating(now_);
-    if (phase_ == Phase::Hub)
-        return hub_full_ || hub_.animating(now_);
-    if (phase_ != Phase::Home || full_ || retry_)
+    if (phase_ == Phase::Page && top() == PageId::Queue && queue_.stale())
+        return true;
+    if (phase_ == Phase::Page && top() == PageId::Album && album_.status_stale())
+        return true;
+    if (phase_ == Phase::Page && top() == PageId::Hub && hub_.scan_stale(now_))
+        return true;
+    if (phase_ == Phase::Page || phase_ == Phase::Np)
+        return page_full_ || page_animating(top(), now_);
+    if (phase_ != Phase::Home || full_ || retry_ || pan_moving_)
+        return true;
+    if (qp_front_)
+        return front_dirty_ || qp_.animating(now_);
+    if (alpha256(peek_alpha(now_)) != peek_drawn_)
+        return true;
+    if (marks_ && marks_->rev() != qp_.built_rev())
         return true;
     if (bar_y_.end() > drawn_at_)
         return true;
@@ -673,12 +1432,15 @@ void App::home_recs(int64_t now, std::vector<Rec>& recs, Rec& bar)
     bar.r = Rect{px(tok::homeBarX), bar.base, px(tok::homeBarX + tok::focus_barWidth), bar.base + px(tok::homeBarH)};
 }
 
-void App::render_home(Canvas& c, const std::vector<Rec>& recs, const Rec& bar, bool show_bar)
+void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, const Rec& bar, bool show_bar, bool peek,
+                      int watermark_a)
 {
     Rect dmg = c.clip();
     c.fill(dmg, tok::color_bg);
+    if (peek)
+        draw_sprite(c, peek_sprite_, alpha256(peek_alpha(now)));
     fonts_.draw(c, role::watermark.style(), "funeos", to64(tok::homeTextX), px(tok::homeWatermarkBaseline), kWhite,
-                alpha256(role::watermark.alpha));
+                watermark_a);
     if (show_bar && bar.a > 0)
         c.blend(bar.r, kWhite, bar.a);
     TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style();
@@ -697,6 +1459,18 @@ void App::render_home(Canvas& c, const std::vector<Rec>& recs, const Rec& bar, b
 Rect App::draw_home(int64_t now, Presenter& p)
 {
     drawn_at_ = now;
+    if (qp_front_) {
+        bool moved = qp_.step(now);
+        if (!front_dirty_ && !moved && !qp_.animating(now))
+            return {};
+        ensure_sprites(now);
+        Canvas c(p.draw_target());
+        render_front(c, now, false);
+        front_dirty_ = qp_.animating(now);
+        return kScreen;
+    }
+    ensure_sprites(now);
+    int pa = alpha256(peek_alpha(now));
     std::vector<Rec> recs;
     Rec bar;
     home_recs(now, recs, bar);
@@ -709,6 +1483,8 @@ Rect App::draw_home(int64_t now, Presenter& p)
                 dmg = dmg.unite(recs[i].r).unite(drawn_[i].r);
         if (!(bar == bar_drawn_))
             dmg = dmg.unite(bar.r).unite(bar_drawn_.r);
+        if (pa != peek_drawn_)
+            dmg = dmg.unite(projected_bounds(qp_.panel(), qp_projection(0)));
     }
     if (toast_.visible(now) && !dmg.intersect(toast_.rect()).empty())
         dmg = dmg.unite(toast_.rect());
@@ -718,7 +1494,8 @@ Rect App::draw_home(int64_t now, Presenter& p)
         return dmg;
     Canvas c(p.draw_target());
     c.set_clip(dmg);
-    render_home(c, recs, bar, true);
+    render_home(c, now, recs, bar, true, true, alpha256(role::watermark.alpha));
+    peek_drawn_ = pa;
     if (retry_)
         for (Rec& r : recs)
             r.a = -1;
@@ -732,36 +1509,40 @@ void App::draw_warp(int64_t now, Presenter& p)
 {
     int64_t e = now - phase_start_;
     fx angle;
-    int a;
-    if (phase_ == Phase::HubEnter) {
+    int a = 256;
+    if (turn_ == Turn::In80 || turn_ == Turn::In50) {
         fx t = progress(e, ms(tok::motion_turnstileIn));
-        angle = fx_lerp(tok::motion_turnstileInAngle, 0, curve(Curve::ExpOut6, t));
+        fx from = turn_ == Turn::In80 ? tok::motion_turnstileInAngle : tok::motion_turnstileOutAngle;
+        angle = fx_lerp(from, 0, curve(Curve::ExpOut6, t));
         a = e >= ms(tok::motion_turnstileInFade) ? 256 : (int)(e * 256 / ms(tok::motion_turnstileInFade));
     } else {
         fx t = progress(e, ms(tok::motion_turnstileOut));
-        angle = fx_lerp(0, tok::motion_turnstileInAngle, curve(Curve::ExpIn6, t));
+        fx to = turn_ == Turn::Out50 ? tok::motion_turnstileOutAngle : tok::motion_turnstileInAngle;
+        angle = fx_lerp(0, to, curve(Curve::ExpIn6, t));
         a = e < ms(tok::motion_turnstileOutHold) ? 256 : 0;
-        fx fly = curve(Curve::ExpOut6, progress(e, ms(tok::motion_headerOut)));
-        Canvas hub(layer_[0].surface());
-        hub_.render(hub, now, fly, false);
+        if (turn_ == Turn::Out80 && (top() == PageId::Hub || top() == PageId::Artist || top() == PageId::Queue)) {
+            fx fly = curve(Curve::ExpOut6, progress(e, ms(tok::motion_headerOut)));
+            Canvas lc(layer_[0].surface());
+            if (fly)
+                render_page(top(), lc, now, fly, false);
+        }
     }
     turnstile_rows(angle, 0, px(tok::motion_perspective), rows_.data());
     warp(layer_[0].surface(), p.warp_target(), rows_.data(), tok::color_bg, a);
     p.present_warp();
     full_ = true;
-    hub_full_ = true;
+    page_full_ = true;
 }
 
-Rect App::draw_hub(int64_t now, Presenter& p)
+Rect App::draw_page(int64_t now, Presenter& p)
 {
-    hub_.step(now);
     Canvas c(p.draw_target());
-    if (hub_full_) {
-        hub_.render(c, now, 0, false);
-        hub_full_ = false;
+    if (page_full_) {
+        render_page(top(), c, now, 0, false);
+        page_full_ = false;
         return kScreen;
     }
-    return hub_.update(c, now);
+    return update_page(top(), c, now);
 }
 
 void App::draw_np_move(int64_t now, Presenter& p)
@@ -788,7 +1569,7 @@ void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done
         fonts_.begin_frame(-1);
         Canvas lc(layer);
         layer_bounds_ = over_ == Over::Jump ? jump_.render(lc, fonts_) : menu_.render(lc, fonts_, now);
-        fonts_.begin_frame(kRasterCap);
+        fonts_.begin_frame(kGlyphCap);
         over_dirty_ = false;
     }
     done = false;
@@ -836,7 +1617,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
         if (over_dirty_ || vol_.moving(now)) {
             fonts_.begin_frame(-1);
             vol_.compose(fonts_, glyphs_, layer_[0].surface(), layer_[1].surface(), p.draw_target(), now);
-            fonts_.begin_frame(kRasterCap);
+            fonts_.begin_frame(kGlyphCap);
             p.present(kScreen);
             over_dirty_ = false;
         }
@@ -856,8 +1637,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
         if (over_closing_) {
             over_ = Over::None;
             over_closing_ = false;
-            full_ = true;
-            hub_full_ = true;
+            full_ = page_full_ = front_dirty_ = true;
             return;
         }
         over_dirty_ = true;
@@ -871,7 +1651,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
 void App::frame(int64_t now, Presenter& p)
 {
     now_ = now;
-    fonts_.begin_frame(kRasterCap);
+    fonts_.begin_frame(kGlyphCap);
     if (off_) {
         if (black_pending_) {
             Canvas c(p.draw_target());
@@ -882,77 +1662,95 @@ void App::frame(int64_t now, Presenter& p)
         return;
     }
     if (pending_ && over_ == Over::None &&
-        (phase_ == Phase::Home || phase_ == Phase::Np || (phase_ == Phase::Hub && hub_.idle(now)))) {
+        ((phase_ == Phase::Home && !pan_moving_) || phase_ == Phase::Np ||
+         (phase_ == Phase::Page && page_idle(top(), now)))) {
         hub_.set_library(pending_, now);
+        if (in_stack(PageId::Artist))
+            artist_.set_library(pending_, now);
+        else
+            artist_.release(now);
+        if (in_stack(PageId::Album))
+            album_.set_library(pending_, now);
+        else
+            album_.release(now);
+        queue_.set_library(pending_, now);
         tiles_.set_library(pending_);
         if (player_)
             player_->set_library(pending_);
         pending_.reset();
-        hub_full_ = true;
-        np_full_ = true;
+        newest_ = std::move(pending_newest_);
+        rebuild_quickplay();
+        if (marks_ && hub_.library()->tracks() > 0)
+            for (Pin pin : std::vector<Pin>(qp_.unresolved()))
+                marks_->pin(pin.kind, pin.key, false);
+        page_full_ = true;
     }
+    if (marks_ && marks_->rev() != qp_.built_rev() && over_ == Over::None && !pan_moving_ &&
+        (phase_ != Phase::Home || !qp_.pressed()))
+        rebuild_quickplay();
+    if (phase_ == Phase::Page && top() == PageId::Queue)
+        queue_.sync(now);
+    if (phase_ == Phase::Page && top() == PageId::Album && album_.status_stale())
+        album_.invalidate();
     if (over_ != Over::None) {
         draw_overlay(now, p);
         return;
     }
     if (phase_ == Phase::HomeExit && now >= phase_end_) {
         retry_ = false;
-        phase_start_ = phase_end_;
-        phase_ = Phase::HubEnter;
-        phase_end_ = phase_start_ + ms(tok::motion_turnstileIn);
-        fonts_.begin_frame(-1);
-        Canvas hub(layer_[0].surface());
-        hub_.render(hub, now, 0, false);
-        fonts_.begin_frame(kRasterCap);
+        stack_.assign(1, pending_page_);
+        begin_enter(Turn::In80, phase_end_);
     }
-    if (phase_ == Phase::HubExit && now >= phase_end_)
-        begin_home_enter(phase_end_, 0);
+    if (phase_ == Phase::PageExit && now >= phase_end_) {
+        if (popping_)
+            stack_.pop_back();
+        else
+            stack_.push_back(pending_page_);
+        if (stack_.empty())
+            begin_home_enter(phase_end_, 0);
+        else
+            begin_enter(popping_ ? Turn::In50 : Turn::In80, phase_end_);
+    }
     if ((phase_ == Phase::NpEnter || phase_ == Phase::NpExit) && now >= phase_end_) {
-        phase_ = phase_ == Phase::NpEnter ? Phase::Np : np_from_;
-        full_redraw();
+        if (phase_ == Phase::NpEnter)
+            stack_.push_back(PageId::Np);
+        settle_phase();
     }
-    bool page = phase_ == Phase::Home || phase_ == Phase::Hub;
+    bool page = phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np;
     if (page && (toast_.moving(now) || toast_drawn_ != toast_.visible(now))) {
         full_ = true;
-        hub_full_ = true;
+        page_full_ = true;
+        front_dirty_ = true;
     }
     Rect d;
     switch (phase_) {
     case Phase::HomeEnter:
     case Phase::Home:
     case Phase::HomeExit:
+        if (pan_moving_) {
+            draw_pan(now, p);
+            return;
+        }
         d = draw_home(now, p);
         if (phase_ == Phase::HomeEnter && now >= phase_end_)
             phase_ = Phase::Home;
         break;
-    case Phase::HubEnter:
+    case Phase::PageEnter:
         draw_warp(now, p);
-        if (now >= phase_end_) {
-            phase_ = Phase::Hub;
-            hub_full_ = true;
-        }
+        if (now >= phase_end_)
+            settle_phase();
         return;
-    case Phase::HubExit:
+    case Phase::PageExit:
         draw_warp(now, p);
         return;
-    case Phase::Hub:
-        d = draw_hub(now, p);
+    case Phase::Page:
+    case Phase::Np:
+        d = draw_page(now, p);
         break;
     case Phase::NpEnter:
     case Phase::NpExit:
         draw_np_move(now, p);
         return;
-    case Phase::Np: {
-        Canvas c(p.draw_target());
-        if (np_full_) {
-            np_.render(c, now, false);
-            np_full_ = false;
-            d = kScreen;
-        } else {
-            d = np_.update(c, now);
-        }
-        break;
-    }
     }
     toast_drawn_ = false;
     if (page && toast_.visible(now)) {

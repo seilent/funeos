@@ -55,9 +55,8 @@ void ListView::invalidate()
         r.index = -1;
 }
 
-void ListView::reset_model(const ListModel* m, int64_t now)
+void ListView::reset_model(const ListModel* m, int64_t now, uint64_t key)
 {
-    uint64_t key = m_ && m_->count() ? m_->key(row_, col_) : 0;
     pos64 screen = (pos64)row_ * pitch_ - scroll_.pos();
     m_ = m;
     sync_limit();
@@ -309,10 +308,11 @@ Row& ListView::slot(int row)
     pick->index = row;
     pick->gen = gen_;
     pick->ncells = 0;
-    pick->count_line = false;
+    pick->count_line = pick->dot = pick->accent = pick->bold = false;
     pick->primary.clear();
     pick->secondary.clear();
     pick->number.clear();
+    pick->trailing.clear();
     m_->fill(row, *pick);
     fills_++;
     return *pick;

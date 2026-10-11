@@ -23,7 +23,9 @@ public:
     bool restore();
     void set_library(std::shared_ptr<const Snapshot> s);
 
-    bool play(const std::vector<uint32_t>& tracks, uint32_t start);
+    bool play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuffle = false);
+    bool play_source(const std::vector<uint32_t>& tracks, bool shuffle);
+    int add(const std::vector<uint32_t>& tracks, bool next);
     void toggle();
     void pause();
     void next();
@@ -31,11 +33,23 @@ public:
     void toggle_shuffle();
     void cycle_repeat();
     void step_volume(int detents, int64_t now);
+    void seek_ms(int64_t ms);
+    int64_t duration_ms() const;
 
     bool tick(int64_t now);
     void save_now();
 
     bool empty() const { return q_.empty(); }
+    uint32_t slots() const { return q_.count(); }
+    uint32_t slot() const { return q_.current_slot(); }
+    uint32_t track_at(uint32_t slot) const { return slot < q_.count() ? track_of_row(q_.row_at(slot)) : kNone; }
+    uint32_t key_at(uint32_t slot) const { return slot < q_.count() ? q_.key(q_.row_at(slot)) : 0; }
+    int slot_of_key(uint32_t key) const;
+    uint32_t queue_rev() const { return q_.rev(); }
+    void play_at(uint32_t slot);
+    bool remove_at(uint32_t slot);
+    bool move_at(uint32_t slot, int dir);
+    bool play_next_at(uint32_t slot);
     bool playing() const;
     bool shuffle() const { return q_.shuffle(); }
     fa::Repeat repeat() const { return q_.repeat(); }
@@ -48,6 +62,8 @@ public:
 
 private:
     uint32_t track_of_row(uint32_t row) const;
+    void paths_of(const std::vector<uint32_t>& tracks, std::vector<std::string>& paths, std::vector<uint32_t>& rows) const;
+    bool move_one(uint32_t slot, int dir);
     uint32_t resolve(uint32_t row) const;
     uint32_t current_key() const;
     void save_state();
@@ -63,6 +79,7 @@ private:
     fa::Session::Status shown_ = fa::Session::Status::Stopped;
     int vol_ = fa::kSafeVolume;
     uint32_t rate_ = 0, rate_key_ = 0, last_key_ = 0;
+    uint32_t rng_ = 1;
     uint32_t saved_rev_ = 0;
     bool queue_saved_ = false;
     int64_t now_ = 0, last_save_ = 0, vol_changed_ = -1;

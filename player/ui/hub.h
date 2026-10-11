@@ -8,6 +8,8 @@
 #include "../lib/index.h"
 #include "../lib/section.h"
 #include "list.h"
+#include "marks.h"
+#include "rows.h"
 #include "tiles.h"
 
 namespace fd {
@@ -18,6 +20,14 @@ public:
     virtual int row_of(int section) const = 0;
     virtual int section_at(int row, int col) const = 0;
     virtual bool is_letter(int row, int col) const = 0;
+    virtual bool item(int row, int col, Kind& k, uint32_t& index) const
+    {
+        (void)row;
+        (void)col;
+        (void)k;
+        (void)index;
+        return false;
+    }
     virtual bool tracks(int row, int col, std::vector<uint32_t>& out, uint32_t& start) const
     {
         (void)row;
@@ -41,6 +51,13 @@ public:
     std::shared_ptr<const Snapshot> library() const { return snap_; }
 
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
+    void set_scratch(Surface s) { scratch_ = s; }
+    void switch_pivot(int p, int64_t now);
+    void land();
+    bool switching(int64_t now) const { return motion_.active(now); }
+    void set_scan(bool scanning, int found);
+    bool scan_stale(int64_t now) const;
+    int64_t scan_wake() const;
     Rect update(Canvas& c, int64_t now);
     void invalidate() { dirty_ = true; }
     bool step(int64_t now);
@@ -48,23 +65,28 @@ public:
     bool idle(int64_t now) const;
 
     Act event(const Event& e, int64_t now);
+    bool pressed_item() const;
+    void cancel_touch()
+    {
+        touch_content_ = false;
+        panes_[pivot_].cancel();
+    }
     int pivot() const { return pivot_; }
     void set_pivot(int p);
     ListView& pane() { return panes_[pivot_]; }
     const SectionModel* model() const { return models_[pivot_].get(); }
-    int header_w64() const { return header_w64_; }
 
     void sections(bool avail[kSectionCount]) const;
     int focus_section() const;
     void jump(int section, int64_t now);
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const;
+    bool target(Kind& k, uint32_t& index) const;
 
 private:
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
-    void draw_row(Canvas& c, const Row& r, int top, int64_t now, int row);
+    void draw_motion(Canvas& c, int64_t now);
     void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus);
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
-    int pivot_x64(int i) const;
 
     Fonts& fonts_;
     TileCache& tiles_;
@@ -72,8 +94,15 @@ private:
     std::unique_ptr<SectionModel> models_[kPivots];
     ListView panes_[kPivots];
     int pivot_ = 0;
-    int header_w64_ = 0;
-    int label_w64_[kPivots][2] = {};
+    bool scan_shown() const;
+
+    Chrome chrome_;
+    PivotMotion motion_;
+    bool scanning_ = false;
+    int found_ = 0, found_drawn_ = -1;
+    int64_t scan_at_ = -1000000;
+    Surface scratch_;
+    int from_pivot_ = 0;
     bool dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;

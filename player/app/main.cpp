@@ -39,6 +39,7 @@ namespace {
 constexpr int64_t kFrameNs = 16666667;
 constexpr int64_t kLightDelayMs = 100;
 constexpr int kStep = 16;
+constexpr size_t kNewest = (size_t)(tok::history_rows >> kFxBits);
 
 int64_t now_ns()
 {
@@ -84,6 +85,18 @@ long rss_kb()
             break;
     fclose(f);
     return kb;
+}
+
+int read_battery(const std::string& path)
+{
+    FILE* f = fopen(path.c_str(), "r");
+    if (!f)
+        return -1;
+    int v = -1;
+    if (fscanf(f, "%d", &v) != 1)
+        v = -1;
+    fclose(f);
+    return v < 0 ? -1 : std::min(v, 100);
 }
 
 struct PhaseStats {
@@ -164,8 +177,10 @@ std::string stats_label(App& app)
     }
     if (app.toast_visible())
         return "toast";
-    if (app.phase() == Phase::Hub)
+    if (app.phase() == Phase::Page && app.top() == PageId::Hub)
         return app.hub().pane().moving() ? "list" : "hub";
+    if (app.phase() == Phase::Page)
+        return app.page_name();
     return phase_name(app.phase());
 }
 
@@ -231,7 +246,7 @@ void apply_step(const Step& st, int64_t ms, Input& in, App& app, std::vector<Eve
             app.back(ms);
         break;
     case SPivot:
-        if (app.phase() == Phase::Hub)
+        if (app.phase() == Phase::Page && app.top() == PageId::Hub)
             app.hub().set_pivot(st.arg);
         break;
     case SDown:
@@ -250,6 +265,9 @@ void apply_step(const Step& st, int64_t ms, Input& in, App& app, std::vector<Eve
         app.open_power(ms);
         break;
     case SSheet:
+        if (app.hub().model() && app.hub().model()->count() &&
+            app.hub().model()->is_letter(app.hub().pane().focus_row(), app.hub().pane().focus_col()))
+            app.event({Ev::KnobCw, ms}, ms);
         app.open_sheet(ms);
         break;
     }
@@ -305,14 +323,19 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     App app(fonts, tiles);
     Player player(nullptr);
     player.attach(nullptr, dirs.data, dirs.root);
+    std::string battery = env("FUNEOS_BATTERY", "");
+    Marks marks;
+    marks.attach(nullptr, dirs.data);
+    marks.load();
     app.set_player(&player);
+    app.set_marks(&marks);
     app.start(0);
     std::string err;
-    std::shared_ptr<const Snapshot> snap = Snapshot::load(dirs.data, &err);
-    if (snap)
-        app.set_library(snap);
     std::vector<std::string> f = split(screen);
     std::string kind = f[0];
+    std::shared_ptr<const Snapshot> snap = kind == "scan" ? nullptr : Snapshot::load(dirs.data, &err);
+    if (snap)
+        app.set_library(snap, newest_albums(*snap, dirs.data, kNewest));
     auto num = [&](size_t i, int def) { return f.size() > i && !f[i].empty() ? atoi(f[i].c_str()) : def; };
     std::vector<std::pair<int, std::function<void(int)>>> acts;
     int end = 1000;
@@ -327,14 +350,117 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         return at + n * 120;
     };
     auto key = [&](int at, Ev k) { acts.push_back({at, [&app, k](int t) { app.event({k, t}, t); }}); };
+    auto tap = [&](int at, fx x, fx y) {
+        acts.push_back({at, [&app, x, y](int t) { app.event({Ev::TouchDown, t, x, y}, t); }});
+        acts.push_back({at + 50, [&app, x, y](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
+    };
+    auto seed = [&](const std::string& how) {
+        if (!snap || how.empty() || how == "empty")
+            return;
+        if (how == "long") {
+            for (uint32_t i = 0; i < snap->artists(); i++)
+                if (strlen(snap->str(snap->artist(i).name)) > 40)
+                    marks.pin(Kind::Artist, artist_key(*snap, i), true);
+            for (uint32_t i = 0; i < snap->tracks(); i++)
+                if (strlen(snap->str(snap->track(i).title)) > 40)
+                    marks.pin(Kind::Song, snap->track(i).id, true);
+            return;
+        }
+        int pins = how == "full" ? 3 : how == "many" ? 9 : how == "pins" ? 3 : 0;
+        for (int i = 0; i < pins && snap->albums() > 0; i++) {
+            Kind k = i % 3 == 0 ? Kind::Album : i % 3 == 1 ? Kind::Artist : Kind::Song;
+            uint32_t a = (uint32_t)(i * 5 + 2) % snap->albums();
+            uint32_t idx = k == Kind::Album ? a : k == Kind::Artist ? (uint32_t)(i * 3 + 1) % snap->artists()
+                                                                    : snap->album_track(snap->album(a).first);
+            marks.pin(k, mark_key(*snap, k, idx), true);
+        }
+        for (uint32_t a = 0; how == "full" && a < snap->albums(); a++)
+            if (!snap->album(a).art_kind) {
+                marks.pin(Kind::Album, album_key(*snap, a), true);
+                break;
+            }
+        if (how == "pins")
+            return;
+        for (int i = 9; i >= 0 && snap->albums() > 0; i--) {
+            const LibAlbum& a = snap->album((uint32_t)(i * 7 + 3) % snap->albums());
+            marks.played(snap->track(snap->album_track(a.first + (uint32_t)i % a.count)).id);
+        }
+    };
+    fx peek_x = fx_int(32), peek_y = fx_int(178);
+    auto pick = [&](int at, const std::string& who) {
+        if (who.empty() || who[0] != '@')
+            return knob(at, atoi(who.c_str()));
+        std::string want = who.substr(1);
+        std::replace(want.begin(), want.end(), '_', ' ');
+        acts.push_back({at, [&app, &snap, name = want](int t) {
+                            const SectionModel* m = app.hub().model();
+                            for (int r = 0; m && snap && r < m->count(); r++)
+                                for (int c = 0; c < m->cells(r); c++) {
+                                    Kind k;
+                                    uint32_t i;
+                                    if (!m->item(r, c, k, i))
+                                        continue;
+                                    const char* s = k == Kind::Artist ? snap->str(snap->artist(i).name)
+                                                    : k == Kind::Album ? snap->str(snap->album(i).title)
+                                                                       : snap->str(snap->track(i).title);
+                                    if (name == s) {
+                                        ListView& pane = app.hub().pane();
+                                        pane.set_focus(r, c, t, false);
+                                        pane.scroll().set(std::min<pos64>((pos64)r * pane.pitch(), pane.scroll().limit()));
+                                        app.hub().invalidate();
+                                        return;
+                                    }
+                                }
+                        }});
+        return at + 120;
+    };
+    auto detail = [&](int pivot, const std::string& who) {
+        enter_hub(pivot);
+        int at = pick(2600, who);
+        key(at + 200, Ev::KnobSelect);
+        return at + 200;
+    };
     auto now_playing = [&](int pivot, int detents) {
         enter_hub(pivot);
         int at = knob(2600, detents);
         key(at + 200, Ev::KnobSelect);
-        key(at + 400, Ev::PlayHold);
-        return at + 400;
+        key(at + 1200, Ev::KnobSelect);
+        key(at + 1400, Ev::PlayHold);
+        return at + 1400;
     };
     if (kind == "home") {
+        seed(f.size() > 1 ? f[1] : "");
+    } else if (kind == "qp" || kind == "qpx") {
+        seed(f.size() > 2 ? f[2] : "full");
+        tap(1000, peek_x, peek_y);
+        end = 1050 + num(1, 1000);
+        if (kind == "qp") {
+            if (num(3, 0) > 0)
+                end = knob(1600, num(3, 0)) + num(1, 1000);
+        } else {
+            tap(1800, fx_int(228), fx_int(160));
+            end = 1850 + num(1, 1000);
+        }
+    } else if (kind == "artist" || kind == "album" || kind == "artistx" || kind == "albumx") {
+        bool art = kind[1] == 'r';
+        int at = detail(art ? 0 : 1, f.size() > 2 ? f[2] : "1");
+        end = at + num(1, 1000);
+        if (kind.back() == 'x') {
+            fx bx = art ? fx_int(40) : fx_int(10), by = art ? fx_int(40) : fx_int(10);
+            tap(at + 1200, bx, by);
+            end = at + 1250 + num(1, 0);
+        } else {
+            if (f.size() > 4 && f[4] == "songs")
+                acts.push_back({at + 1000, [&](int) { app.artist_page().set_pivot(1); }});
+            int k = knob(at + 1100, num(3, 0));
+            if (f.size() > 4 && f[4] == "play")
+                key(k + 100, Ev::KnobSelect);
+        }
+    } else if (kind == "added") {
+        int at = detail(0, "1") + 1200;
+        knob(at, 1);
+        key(at + 200, Ev::KnobSelect);
+        end = at + 200 + num(1, 500);
     } else if (kind == "hub") {
         int pivot = f.size() > 1 ? pivot_of(f[1]) : 0;
         if (pivot < 0) {
@@ -392,6 +518,70 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             key(at + 1000, kind == "t8" ? Ev::PlayHold : Ev::Next);
             end = at + 1000 + num(1, 0);
         }
+    } else if (kind == "queue" || kind == "queuex" || kind == "queuesheet") {
+        int at = now_playing(1, 2) + 1000;
+        tap(at, fx_int(60), fx_int(240));
+        end = at + 50 + num(1, 1000);
+        if (kind == "queuex") {
+            tap(at + 1200, fx_int(40), fx_int(30));
+            end = at + 1250 + num(1, 0);
+        } else {
+            int k = knob(at + 1000, num(2, 0));
+            if (kind == "queuesheet") {
+                acts.push_back({k + 200, [&](int t) { app.open_sheet(t); }});
+                end = k + 200 + num(1, 0);
+            }
+        }
+    } else if (kind == "scan") {
+        int pivot = f.size() > 2 ? pivot_of(f[2]) : 0;
+        enter_hub(pivot < 0 ? 0 : pivot);
+        int n = num(1, 0);
+        acts.push_back({0, [&app, n](int) { app.set_scan(true, n); }});
+        end = 3000;
+    } else if (kind == "t5" || kind == "t5artist") {
+        int to = f.size() > 2 ? pivot_of(f[2]) : 1;
+        int at = 2800;
+        if (kind == "t5") {
+            enter_hub(0);
+            acts.push_back({at, [&app, to](int t) { app.hub().switch_pivot(to < 0 ? 1 : to, t); }});
+        } else {
+            at = detail(0, "1") + 1200;
+            acts.push_back({at, [&app](int t) { app.artist_page().switch_pivot(1, t); }});
+        }
+        end = at + num(1, 0);
+    } else if (kind == "sheet") {
+        std::string where = f.size() > 2 ? f[2] : "artist";
+        int at = 0;
+        if (where == "qp" || where == "qplong") {
+            seed(where == "qp" ? "full" : "long");
+            tap(1000, peek_x, peek_y);
+            at = 1800;
+        } else if (where == "albums" || where == "songs") {
+            enter_hub(where == "albums" ? 1 : 2);
+            at = knob(2600, where == "albums" ? 2 : 3) + 200;
+        } else {
+            at = detail(where == "artist" ? 0 : 1, "1") + 1200;
+            if (where == "album")
+                knob(at - 400, 2);
+        }
+        acts.push_back({at, [&](int t) { app.open_sheet(t); }});
+        end = at + num(1, 500);
+    } else if (kind == "hold") {
+        enter_hub(2);
+        fx hx = fx_int(120), hy = fx_int(98 + 40 * 2 + 20);
+        acts.push_back({2800, [&app, hx, hy](int t) { app.event({Ev::TouchDown, t, hx, hy}, t); }});
+        end = 2800 + num(1, 500);
+    } else if (kind == "nptitle" || kind == "npswap") {
+        int at = now_playing(1, 1) + 1000;
+        if (kind == "nptitle") {
+            key(at, Ev::KnobCcw);
+            end = at + num(1, 1000);
+        } else {
+            key(at, Ev::KnobCw);
+            key(at + 200, Ev::KnobSelect);
+            key(at + 800, Ev::KnobSelect);
+            end = at + 800 + num(1, 0);
+        }
     } else if (kind == "vol") {
         int at = f.size() > 2 && f[2] == "home" ? 1000 : now_playing(1, 1) + 1000;
         key(at, Ev::KnobDouble);
@@ -403,7 +593,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         key(at + 200, Ev::KnobSelect);
         end = at + 200 + num(1, 0);
     } else {
-        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home, hub[:PIVOT[:N]], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
+        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N]], "
+                        "added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
+                        "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|qp|qplong], hold:MS, "
+                        "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
+                        "nptitle:MS, npswap:MS, t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], toast:MS\n");
         return 2;
@@ -418,6 +612,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         if (tiles.pump())
             app.art_ready();
         app.tick(t);
+        if (app.battery_due(t))
+            app.set_battery(read_battery(battery), t);
         if (app.animating())
             app.frame(t, p);
         if (t >= end)
@@ -710,6 +906,9 @@ int main(int argc, char** argv)
     rd.engine = engine.get();
     if (sys)
         rd.hold_engine();
+    Marks marks;
+    marks.attach(&persist, dirs.data);
+    marks.load();
     fa::Headset headset;
     bool jack = headset.open(env("FUNEOS_JACK", "/sys/class/switch/headset/state"));
     if (headset.fd() >= 0)
@@ -719,6 +918,7 @@ int main(int argc, char** argv)
         player.restore();
     Backlight light;
     light.open(env("FUNEOS_BACKLIGHT", "/sys/class/backlight/pwm-backlight.0/brightness"));
+    std::string battery = env("FUNEOS_BATTERY", "/sys/class/power_supply/battery/capacity");
     p.sleep(false);
     light.set(light.level);
     bool lit = true;
@@ -730,6 +930,7 @@ int main(int argc, char** argv)
     int64_t start_ms = t0 / 1000000;
     App app(fonts, tiles);
     app.set_player(&player);
+    app.set_marks(&marks);
     app.start(start_ms);
     printf("funeos: present %s, fonts %s, library %s, healthy after %d s%s\n", p.describe().c_str(), font_dir.c_str(),
            dirs.root.c_str(), mk.healthy_s(), safe ? ", safe" : "");
@@ -825,10 +1026,11 @@ int main(int argc, char** argv)
                 if (headset.handle() && headset.state() == 0)
                     player.pause();
             } else if (fd == library.event_fd()) {
-                if (std::shared_ptr<const Snapshot> snap = library.take()) {
+                std::vector<uint32_t> newest;
+                if (std::shared_ptr<const Snapshot> snap = library.take(&newest)) {
                     printf("funeos: library snapshot %u tracks %u albums %u artists\n", snap->tracks(), snap->albums(),
                            snap->artists());
-                    app.set_library(snap);
+                    app.set_library(snap, std::move(newest));
                 }
             } else if (fd == art.event_fd()) {
                 if (tiles.pump())
@@ -845,6 +1047,7 @@ int main(int argc, char** argv)
             next_step++;
         }
         hold = library.scanning();
+        app.set_scan(library.scanning(), library.found());
         for (const Event& e : evs)
             app.event(e, nms);
         evs.clear();
@@ -856,6 +1059,8 @@ int main(int argc, char** argv)
                 running = false;
             }
         }
+        if (app.battery_due(nms))
+            app.set_battery(read_battery(battery), nms);
         if (cycles > 0 && next_step == script.size() && nms >= start_ms + script.back().at + 1500)
             running = false;
         if (secs > 0 && nms >= start_ms + secs * 1000)

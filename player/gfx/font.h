@@ -11,6 +11,8 @@ struct stbtt_fontinfo;
 
 namespace fd {
 
+constexpr int kGlyphCap = 24;
+
 enum class Weight { Light, Regular, Bold };
 enum class Case { Lower, Upper, Mixed };
 

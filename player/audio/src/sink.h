@@ -1,0 +1,43 @@
+#pragma once
+#include <cstdint>
+#include <ctime>
+#include "format.h"
+
+namespace fa {
+
+enum class OutFormat : uint8_t { S16, S24, S32 };
+
+struct SinkInfo {
+    OutFormat format = OutFormat::S16;
+    uint32_t channels = 2;
+    uint32_t period = 0;
+    uint32_t buffer = 0;
+};
+
+class Sink {
+public:
+    virtual ~Sink() {}
+    virtual bool open(const PcmFormat& in, SinkInfo& info) = 0;
+    virtual int write(const void* data, uint32_t frames) = 0;
+    virtual bool position(uint32_t& delay, timespec& ts) = 0;
+    virtual void flush() = 0;
+    virtual void drain() = 0;
+    virtual void close() = 0;
+    virtual uint32_t xruns() const = 0;
+};
+
+class Mixer {
+public:
+    virtual ~Mixer() {}
+    virtual bool get_volume(int& left, int& right) = 0;
+    virtual bool set_volume(int value) = 0;
+    virtual bool get_mute(bool& on) = 0;
+    virtual bool set_mute(bool on) = 0;
+};
+
+inline uint32_t out_bytes(OutFormat f)
+{
+    return f == OutFormat::S16 ? 2 : 4;
+}
+
+}

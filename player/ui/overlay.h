@@ -1,0 +1,66 @@
+#pragma once
+#include <string>
+#include <vector>
+
+#include "../gfx/canvas.h"
+#include "../gfx/font.h"
+#include "../lib/section.h"
+#include "list.h"
+
+namespace fd {
+
+class ItemsModel : public ListModel {
+public:
+    std::vector<std::string> items;
+    int count() const override { return (int)items.size(); }
+    void fill(int row, Row& out) const override { out.primary = items[row]; }
+    uint64_t key(int row, int) const override { return (uint64_t)row + 1; }
+    bool find(uint64_t key, int& row, int& col) const override
+    {
+        row = (int)key - 1;
+        col = 0;
+        return row >= 0 && row < count();
+    }
+};
+
+class Menu {
+public:
+    enum Form { Sheet, Dialog };
+    void open(Form f, const std::string& title, const std::vector<std::string>& items, int64_t now);
+    Form form() const { return form_; }
+    ListView& list() { return list_; }
+    int focus() const { return list_.focus_row(); }
+    Rect render(Canvas& c, Fonts& f, int64_t now);
+    int panel_h() const { return panel_h_; }
+    int hit(fx y) const;
+    bool title_hit(fx x, fx y) const;
+    bool animating(int64_t now) const { return list_.animating(now); }
+
+private:
+    Form form_ = Dialog;
+    std::string title_;
+    ItemsModel model_;
+    ListView list_;
+    int panel_h_ = 0;
+    fx items_top_ = 0;
+    Rect title_rect_;
+};
+
+class JumpGrid {
+public:
+    void open(const bool avail[kSectionCount], int section);
+    int focus() const { return focus_; }
+    bool step(int delta);
+    Rect render(Canvas& c, Fonts& f);
+    int hit(fx x, fx y) const;
+    bool has(int i) const { return i >= 0 && i < kSectionCount && avail_[i]; }
+
+private:
+    fx cell_x(int slot) const;
+    fx cell_y(int slot) const;
+
+    bool avail_[kSectionCount] = {};
+    int focus_ = -1;
+};
+
+}

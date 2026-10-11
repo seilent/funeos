@@ -1,0 +1,102 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "../core/scroll.h"
+#include "../core/tween.h"
+
+namespace fd {
+
+struct Cell {
+    bool letter = false;
+    std::string title, sub;
+    uint32_t album = 0xFFFFFFFFu;
+};
+
+struct Row {
+    enum Kind { Item, Divider, Grid };
+    int index = -1;
+    uint32_t gen = 0;
+    Kind kind = Item;
+    std::string primary, secondary, number;
+    bool count_line = false;
+    int ncells = 0;
+    Cell cells[3];
+};
+
+class ListModel {
+public:
+    virtual ~ListModel() = default;
+    virtual int count() const = 0;
+    virtual int cells(int row) const { (void)row; return 1; }
+    virtual void fill(int row, Row& out) const = 0;
+    virtual uint64_t key(int row, int col) const = 0;
+    virtual bool find(uint64_t key, int& row, int& col) const = 0;
+};
+
+class ListView {
+public:
+    void attach(const ListModel* m, fx pitch, fx top, fx bottom);
+    void reset_model(const ListModel* m, int64_t now);
+    const ListModel* model() const { return m_; }
+
+    int focus_row() const { return row_; }
+    int focus_col() const { return col_; }
+    void set_focus(int row, int col, int64_t now, bool animate);
+    bool move(int delta, int64_t now);
+    void ensure_visible(int64_t now);
+
+    void press(fx x, fx y, int64_t now);
+    void move_touch(fx x, fx y, int64_t now);
+    bool release(fx x, fx y, int64_t now, int& tap_row, int& tap_col);
+    bool dragging() const { return drag_; }
+    bool pressed() const { return down_; }
+
+    bool step(int64_t now);
+    bool moving() const { return scroll_.moving() || drag_; }
+    bool animating(int64_t now) const;
+    pos64 offset() const { return scroll_.pos(); }
+    Scroll& scroll() { return scroll_; }
+
+    fx pitch() const { return pitch_; }
+    fx top() const { return top_; }
+    fx bottom() const { return bottom_; }
+    int first_visible() const;
+    int last_visible() const;
+    pos64 bar_top(int64_t now) const;
+    fx row_alpha(int row, int64_t now, fx focused, fx other) const;
+
+    Row& slot(int row);
+    void invalidate();
+    size_t slot_count() const { return slots_.size(); }
+    int fills() const { return fills_; }
+
+    int col_at(fx x) const;
+    std::vector<int> cell_x;
+    fx cell_h = 0;
+
+private:
+    void clamp_focus();
+    void sync_limit();
+    void focus_after_scroll(int64_t now);
+    void scroll_into(pos64 top, pos64 extent, int64_t now);
+
+    const ListModel* m_ = nullptr;
+    fx pitch_ = 0, top_ = 0, bottom_ = 0;
+    Scroll scroll_;
+    int row_ = 0, col_ = 0;
+    int prev_row_ = -1;
+    pos64 bar_from_ = 0, bar_to_ = 0;
+    int64_t bar_start_ = -1000000;
+    Tween alpha_in_, alpha_out_;
+    bool down_ = false, drag_ = false;
+    fx down_x_ = 0, down_y_ = 0;
+    int down_row_ = -1, down_col_ = 0;
+    Velocity vel_;
+    std::vector<Row> slots_;
+    uint32_t gen_ = 1;
+    int fills_ = 0;
+};
+
+}

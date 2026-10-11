@@ -12,7 +12,7 @@ stop_player || exit 1
 secs=${SECS:-20}
 for mode in ${MODES:-copy+kick warp+kick direct+kick copy}; do
     echo "== $mode"
-    FD_PRESENT=$mode FUNEOS_FONTS=./fonts FUNEOS_AUTO=${CYCLES:-3} FUNEOS_SECS=$secs ./funeos &
+    FD_PRESENT=$mode FUNEOS_FONTS=./fonts FUNEOS_NO_SCAN=1 FUNEOS_AUTO=${CYCLES:-3} FUNEOS_SECS=$secs ./funeos &
     pid=$!
     ( sleep $((secs + 5)); kill -9 $pid 2>/dev/null ) &
     guard=$!

@@ -1,0 +1,546 @@
+#include "hub.h"
+
+#include <algorithm>
+
+#include "../lib/util.h"
+#include "roles.h"
+
+namespace fd {
+
+namespace {
+
+constexpr uint32_t kDiv = 0x80000000u;
+constexpr uint64_t kLetterKey = 1ull << 63;
+
+const char* kPivotNames[kPivots] = {"artists", "albums", "songs", "genres", "playlists"};
+
+constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+
+int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
+
+std::string count_label(uint32_t n, const char* one, const char* many)
+{
+    return std::to_string(n) + " " + (n == 1 ? one : many);
+}
+
+class Sectioned : public SectionModel {
+public:
+    explicit Sectioned(std::shared_ptr<const Snapshot> s) : s_(std::move(s)) { std::fill(first_, first_ + kSectionCount, -1); }
+    int count() const override { return (int)rows_.size(); }
+    bool has(int sec) const override { return sec >= 0 && sec < kSectionCount && first_[sec] >= 0; }
+    int row_of(int sec) const override { return has(sec) ? first_[sec] : -1; }
+    bool is_letter(int row, int) const override { return row >= 0 && row < count() && (rows_[row] & kDiv); }
+    bool find(uint64_t key, int& row, int& col) const override
+    {
+        for (int r = 0; r < count(); r++)
+            if (this->key(r, 0) == key) {
+                row = r;
+                col = 0;
+                return true;
+            }
+        return false;
+    }
+
+protected:
+    void push(int sec, uint32_t v, int& prev)
+    {
+        if (sec != prev) {
+            if (first_[sec] < 0)
+                first_[sec] = (int)rows_.size();
+            rows_.push_back(kDiv | (uint32_t)sec);
+            prev = sec;
+        }
+        rows_.push_back(v);
+    }
+
+    std::shared_ptr<const Snapshot> s_;
+    std::vector<uint32_t> rows_;
+    int first_[kSectionCount];
+};
+
+class ArtistModel : public Sectioned {
+public:
+    explicit ArtistModel(std::shared_ptr<const Snapshot> s) : Sectioned(std::move(s))
+    {
+        int prev = -1;
+        for (uint32_t i = 0; i < s_->artists(); i++) {
+            uint32_t a = s_->artist_order(i);
+            push(s_->artist(a).section, a, prev);
+        }
+    }
+    void fill(int row, Row& out) const override
+    {
+        uint32_t v = rows_[row];
+        if (v & kDiv) {
+            out.kind = Row::Divider;
+            out.primary = section_letter((int)(v & ~kDiv));
+            return;
+        }
+        const LibArtist& a = s_->artist(v);
+        out.kind = Row::Item;
+        out.primary = s_->str(a.name);
+        out.secondary = count_label(a.albums, "album", "albums") + ", " + count_label(a.count, "song", "songs");
+        out.count_line = true;
+    }
+    uint64_t key(int row, int) const override
+    {
+        uint32_t v = rows_[row];
+        return v & kDiv ? kLetterKey | (v & ~kDiv) : hash64(s_->str(s_->artist(v).name)) >> 1;
+    }
+    int section_at(int row, int) const override
+    {
+        uint32_t v = rows_[row];
+        return v & kDiv ? (int)(v & ~kDiv) : s_->artist(v).section;
+    }
+};
+
+class SongModel : public Sectioned {
+public:
+    explicit SongModel(std::shared_ptr<const Snapshot> s) : Sectioned(std::move(s))
+    {
+        int prev = -1;
+        for (uint32_t i = 0; i < s_->tracks(); i++)
+            push(s_->track(s_->song_order(i)).section, i, prev);
+    }
+    void fill(int row, Row& out) const override
+    {
+        uint32_t v = rows_[row];
+        if (v & kDiv) {
+            out.kind = Row::Divider;
+            out.primary = section_letter((int)(v & ~kDiv));
+            return;
+        }
+        const LibTrack& t = s_->track(s_->song_order(v));
+        out.kind = Row::Item;
+        out.number = std::to_string(v + 1);
+        out.primary = s_->str(t.title);
+        out.secondary = s_->str(t.artist);
+    }
+    uint64_t key(int row, int) const override
+    {
+        uint32_t v = rows_[row];
+        return v & kDiv ? kLetterKey | (v & ~kDiv) : s_->track(s_->song_order(v)).id >> 1;
+    }
+    int section_at(int row, int) const override
+    {
+        uint32_t v = rows_[row];
+        return v & kDiv ? (int)(v & ~kDiv) : s_->track(s_->song_order(v)).section;
+    }
+};
+
+class AlbumModel : public SectionModel {
+public:
+    explicit AlbumModel(std::shared_ptr<const Snapshot> s) : s_(std::move(s))
+    {
+        std::fill(first_, first_ + kSectionCount, -1);
+        int prev = -1;
+        for (uint32_t i = 0; i < s_->albums(); i++) {
+            uint32_t a = s_->album_order(i);
+            int sec = s_->album(a).section;
+            if (sec != prev) {
+                if (first_[sec] < 0)
+                    first_[sec] = (int)cells_.size();
+                cells_.push_back(kDiv | (uint32_t)sec);
+                prev = sec;
+            }
+            cells_.push_back(a);
+        }
+    }
+    int count() const override { return ((int)cells_.size() + kCols - 1) / kCols; }
+    int cells(int row) const override { return std::min(kCols, (int)cells_.size() - row * kCols); }
+    void fill(int row, Row& out) const override
+    {
+        out.kind = Row::Grid;
+        out.ncells = cells(row);
+        for (int c = 0; c < out.ncells; c++) {
+            uint32_t v = cells_[(size_t)row * kCols + c];
+            Cell& cell = out.cells[c];
+            cell.letter = (v & kDiv) != 0;
+            if (cell.letter) {
+                cell.title = section_letter((int)(v & ~kDiv));
+                cell.sub.clear();
+                cell.album = kNone;
+            } else {
+                const LibAlbum& a = s_->album(v);
+                cell.title = s_->str(a.title);
+                cell.sub = s_->str(a.artist);
+                cell.album = v;
+            }
+        }
+    }
+    uint64_t key(int row, int col) const override
+    {
+        uint32_t v = cells_[(size_t)row * kCols + col];
+        if (v & kDiv)
+            return kLetterKey | (v & ~kDiv);
+        const LibAlbum& a = s_->album(v);
+        return hash64(std::string(s_->str(a.title)) + "\n" + s_->str(a.artist)) >> 1;
+    }
+    bool find(uint64_t key, int& row, int& col) const override
+    {
+        for (int r = 0; r < count(); r++)
+            for (int c = 0; c < cells(r); c++)
+                if (this->key(r, c) == key) {
+                    row = r;
+                    col = c;
+                    return true;
+                }
+        return false;
+    }
+    bool has(int sec) const override { return sec >= 0 && sec < kSectionCount && first_[sec] >= 0; }
+    int row_of(int sec) const override { return has(sec) ? first_[sec] / kCols : -1; }
+    int col_of(int sec) const { return has(sec) ? first_[sec] % kCols : 0; }
+    int section_at(int row, int col) const override
+    {
+        uint32_t v = cells_[(size_t)row * kCols + col];
+        return v & kDiv ? (int)(v & ~kDiv) : s_->album(v).section;
+    }
+    bool is_letter(int row, int col) const override
+    {
+        size_t i = (size_t)row * kCols + col;
+        return i < cells_.size() && (cells_[i] & kDiv);
+    }
+
+private:
+    static constexpr int kCols = 3;
+    std::shared_ptr<const Snapshot> s_;
+    std::vector<uint32_t> cells_;
+    int first_[kSectionCount];
+};
+
+class EmptyModel : public SectionModel {
+public:
+    int count() const override { return 0; }
+    void fill(int, Row&) const override {}
+    uint64_t key(int, int) const override { return 0; }
+    bool find(uint64_t, int&, int&) const override { return false; }
+    bool has(int) const override { return false; }
+    int row_of(int) const override { return -1; }
+    int section_at(int, int) const override { return 0; }
+    bool is_letter(int, int) const override { return false; }
+};
+
+}
+
+Hub::Hub(Fonts& f, TileCache& t) : fonts_(f), tiles_(t) {}
+
+Hub::~Hub() = default;
+
+void Hub::start()
+{
+    header_w64_ = fonts_.width64(role::hubHeader.style(), "music");
+    for (int i = 0; i < kPivots; i++) {
+        label_w64_[i][0] = fonts_.width64(role::pivotInactive.style(), kPivotNames[i]);
+        label_w64_[i][1] = fonts_.width64(role::pivotActive.style(), kPivotNames[i]);
+    }
+    if (!snap_)
+        set_library(Snapshot::empty(), 0);
+}
+
+void Hub::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
+{
+    snap_ = std::move(s);
+    std::unique_ptr<SectionModel> next[kPivots];
+    next[0] = std::make_unique<ArtistModel>(snap_);
+    next[1] = std::make_unique<AlbumModel>(snap_);
+    next[2] = std::make_unique<SongModel>(snap_);
+    next[3] = std::make_unique<EmptyModel>();
+    next[4] = std::make_unique<EmptyModel>();
+    for (int i = 0; i < kPivots; i++) {
+        bool grid = i == 1;
+        if (!models_[i]) {
+            panes_[i].attach(next[i].get(), grid ? tok::tileRowPitch : tok::rowHeight, tok::contentTop, tok::canvasH);
+            if (grid) {
+                panes_[i].cell_h = tok::tileCellH;
+                panes_[i].cell_x = {tok::hubEdge, tok::hubEdge + tok::tileS + tok::gutter,
+                                    tok::hubEdge + 2 * (tok::tileS + tok::gutter)};
+            }
+        } else {
+            panes_[i].reset_model(next[i].get(), now);
+        }
+        models_[i] = std::move(next[i]);
+    }
+    dirty_ = true;
+}
+
+int Hub::pivot_x64(int i) const
+{
+    auto at = [this](int n) {
+        int x = 0;
+        for (int k = 0; k < n; k++)
+            x += label_w64_[k][k == pivot_] + to64(k == pivot_ - 1 ? tok::pivotLeadGap : tok::pivotGap);
+        return x;
+    };
+    return to64(tok::hubEdge) + at(i) - at(pivot_);
+}
+
+void Hub::set_pivot(int p)
+{
+    p = std::clamp(p, 0, kPivots - 1);
+    if (p == pivot_)
+        return;
+    pivot_ = p;
+    dirty_ = true;
+}
+
+void Hub::draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip)
+{
+    Rect keep = c.clip();
+    c.set_clip(clip.intersect(keep));
+    if (!c.clip().empty() && !fonts_.draw(c, st, s.c_str(), x64, base, kWhite, a))
+        retry_ = true;
+    c.set_clip(keep);
+}
+
+void Hub::draw_row(Canvas& c, const Row& r, int top, int64_t now, int row)
+{
+    int h = px(tok::rowHeight);
+    int right = px(tok::canvasW - tok::hubEdge);
+    Rect band{0, top, kPortraitW, top + h};
+    if (r.kind == Row::Divider) {
+        TextStyle st = role::letterGlyph.style();
+        draw_text(c, st, r.primary, to64(tok::hubEdge), top + h - px(tok::letterInsetBaseline),
+                  alpha256(role::letterGlyph.alpha), band);
+        return;
+    }
+    TextStyle ps = role::listPrimary.style();
+    const Role& sr = r.count_line ? role::listCount : role::listSecondary;
+    TextStyle ss = sr.style();
+    int base;
+    if (!r.secondary.empty())
+        base = top + px(tok::rowTextInset) + fonts_.ascent(ps.px);
+    else
+        base = top + (h - fonts_.ascent(ps.px) - fonts_.descent(ps.px)) / 2 + fonts_.ascent(ps.px);
+    fx x = tok::hubEdge;
+    if (!r.number.empty()) {
+        draw_text(c, role::listCount.style(), r.number, to64(tok::hubEdge), base, alpha256(role::listCount.alpha), band);
+        x += tok::songIndent;
+    }
+    fx a = panes_[pivot_].row_alpha(row, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
+    Rect clip{px(x), top, right, top + h};
+    draw_text(c, ps, r.primary, to64(x), base, alpha256(a), clip);
+    if (!r.secondary.empty()) {
+        int sb = top + h - px(tok::rowTextInset) - fonts_.descent(ss.px);
+        draw_text(c, ss, r.secondary, to64(x), sb, alpha256(sr.alpha), clip);
+    }
+}
+
+void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus)
+{
+    const ListView& pane = panes_[pivot_];
+    int tile = px(tok::tileS);
+    TextStyle cs = role::gridCaption.style();
+    for (int i = 0; i < r.ncells; i++) {
+        const Cell& cell = r.cells[i];
+        int x = px(pane.cell_x[i]);
+        bool focused = !hide_focus && row == pane.focus_row() && i == pane.focus_col();
+        Rect t{x, top, x + tile, top + tile};
+        if (cell.letter) {
+            int bw = px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder);
+            int ba = alpha256(focused ? tok::alpha_full : tok::letterTileBorderAlpha);
+            c.fill(t, tok::color_bg);
+            c.blend({t.x0, t.y0, t.x1, t.y0 + bw}, kWhite, ba);
+            c.blend({t.x0, t.y1 - bw, t.x1, t.y1}, kWhite, ba);
+            c.blend({t.x0, t.y0 + bw, t.x0 + bw, t.y1 - bw}, kWhite, ba);
+            c.blend({t.x1 - bw, t.y0 + bw, t.x1, t.y1 - bw}, kWhite, ba);
+            TextStyle ls = role::letterGlyph.style();
+            int w = fonts_.width64(ls, cell.title.c_str());
+            draw_text(c, ls, cell.title, (x + tile - px(tok::letterInsetX)) * 64 - w, top + tile - px(tok::letterInsetBaseline),
+                      alpha256(role::letterGlyph.alpha), t);
+            continue;
+        }
+        const Image* img = cell.album != kNone ? tiles_.get(cell.album, tile) : nullptr;
+        if (img && img->w == tile)
+            c.blit(*img, x, top);
+        else
+            c.fill(t, tok::color_tile);
+        if (focused) {
+            int b = px(tok::focus_border);
+            c.fill({x - b, top - b, x + tile + b, top}, kWhite);
+            c.fill({x - b, top + tile, x + tile + b, top + tile + b}, kWhite);
+            c.fill({x - b, top, x, top + tile}, kWhite);
+            c.fill({x + tile, top, x + tile + b, top + tile}, kWhite);
+        }
+        Rect cap{x, top + tile, x + tile, top + tile + px(tok::tileCaptionBand)};
+        int ta = alpha256(focused ? tok::alpha_full : role::gridCaption.alpha);
+        draw_text(c, cs, cell.title, x * 64, top + tile + px(tok::tileCaptionDrop), ta, cap);
+        draw_text(c, cs, cell.sub, x * 64, top + tile + px(tok::tileCaptionDrop + tok::tileCaptionPitch),
+                  alpha256(role::gridCaption.alpha), cap);
+    }
+}
+
+void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
+{
+    Rect area{0, px(tok::contentTop), kPortraitW, kPortraitH};
+    Rect keep = c.clip();
+    c.set_clip(area.intersect(keep));
+    c.vgradient(area, tok::color_bg, tok::accent_default, alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    ListView& pane = panes_[pivot_];
+    int n = pane.model() ? pane.model()->count() : 0;
+    if (n > 0) {
+        int first = pane.first_visible(), last = pane.last_visible();
+        bool grid = pivot_ == 1;
+        if (!grid && !hide_focus) {
+            pos64 bar = (pos64)tok::contentTop + pane.bar_top(now) - pane.offset();
+            int by = px64(bar);
+            c.fill({px(tok::hubEdge - tok::focus_barOffset), by, px(tok::hubEdge - tok::focus_barOffset + tok::focus_barWidth),
+                    by + px(tok::rowHeight)},
+                   kWhite);
+        }
+        for (int r = first; r <= last; r++) {
+            pos64 top = (pos64)tok::contentTop + (pos64)r * pane.pitch() - pane.offset();
+            Row& row = pane.slot(r);
+            if (grid)
+                draw_grid_row(c, row, px64(top), r, hide_focus);
+            else
+                draw_row(c, row, px64(top), now, r);
+        }
+    }
+    c.set_clip(keep);
+}
+
+void Hub::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+{
+    retry_ = false;
+    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
+    c.set_clip(band);
+    c.vgradient(band, tok::color_bg, tok::accent_default, alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    int fy = fx_round(to_px(fx_mul(fly, tok::motion_headerOutDistance)));
+    int keep = alpha256(kOne - fly);
+    c.set_clip(Rect{0, fy, kPortraitW, fy + px(tok::headerBand)}.intersect(band));
+    if (!fonts_.draw(c, role::hubHeader.style(), "music", to64(tok::hubEdge), px(tok::headerXHeightBottom) + fy, kWhite,
+                     alpha256(role::hubHeader.alpha) * keep >> 8))
+        retry_ = true;
+    c.set_clip(band);
+    for (int i = 0; i < kPivots; i++) {
+        const Role& r = i == pivot_ ? role::pivotActive : role::pivotInactive;
+        if (!fonts_.draw(c, r.style(), kPivotNames[i], pivot_x64(i), px(tok::pivotBaseline) + fy, kWhite,
+                         alpha256(r.alpha) * keep >> 8))
+            retry_ = true;
+    }
+    c.set_clip(kScreen);
+    if (!fly)
+        draw_content(c, now, hide_focus);
+    drawn_at_ = now;
+    dirty_ = retry_;
+}
+
+Rect Hub::update(Canvas& c, int64_t now)
+{
+    ListView& pane = panes_[pivot_];
+    bool content = pane.animating(now) || pane.animating(drawn_at_) || retry_;
+    if (dirty_) {
+        render(c, now, 0, false);
+        return kScreen;
+    }
+    if (!content)
+        return {};
+    retry_ = false;
+    draw_content(c, now, false);
+    drawn_at_ = now;
+    return {0, px(tok::contentTop), kPortraitW, kPortraitH};
+}
+
+bool Hub::step(int64_t now) { return panes_[pivot_].step(now); }
+
+bool Hub::animating(int64_t now) const
+{
+    const ListView& pane = panes_[pivot_];
+    return dirty_ || retry_ || pane.animating(now) || pane.animating(drawn_at_) || pane.dragging();
+}
+
+bool Hub::idle(int64_t now) const
+{
+    const ListView& pane = panes_[pivot_];
+    return !pane.moving() && !pane.animating(now) && !pane.pressed() && !touch_content_;
+}
+
+void Hub::sections(bool avail[kSectionCount]) const
+{
+    for (int i = 0; i < kSectionCount; i++)
+        avail[i] = models_[pivot_] && models_[pivot_]->has(i);
+}
+
+int Hub::focus_section() const
+{
+    const ListView& pane = panes_[pivot_];
+    const SectionModel* m = models_[pivot_].get();
+    if (!m || m->count() == 0)
+        return -1;
+    return m->section_at(pane.focus_row(), pane.focus_col());
+}
+
+void Hub::jump(int section, int64_t now)
+{
+    SectionModel* m = models_[pivot_].get();
+    ListView& pane = panes_[pivot_];
+    int row = m ? m->row_of(section) : -1;
+    if (row < 0)
+        return;
+    int col = 0;
+    if (pivot_ == 1)
+        col = static_cast<AlbumModel*>(m)->col_of(section);
+    pane.set_focus(row, col, now, false);
+    pane.scroll().set((pos64)row * pane.pitch());
+    dirty_ = true;
+}
+
+Hub::Act Hub::event(const Event& e, int64_t now)
+{
+    ListView& pane = panes_[pivot_];
+    const SectionModel* m = models_[pivot_].get();
+    switch (e.kind) {
+    case Ev::KnobCw:
+    case Ev::KnobCcw:
+        pane.move(e.kind == Ev::KnobCw ? 1 : -1, now);
+        return Act::None;
+    case Ev::KnobSelect:
+        if (m && m->count() && m->is_letter(pane.focus_row(), pane.focus_col()))
+            return Act::Jump;
+        return m && m->count() ? Act::Select : Act::None;
+    case Ev::Prev:
+        return Act::Back;
+    case Ev::TouchDown:
+        touch_x_ = e.x;
+        touch_y_ = e.y;
+        touch_content_ = e.y >= tok::contentTop;
+        if (touch_content_)
+            pane.press(e.x, e.y, now);
+        return Act::None;
+    case Ev::TouchMove:
+        if (touch_content_)
+            pane.move_touch(e.x, e.y, now);
+        return Act::None;
+    case Ev::TouchUp: {
+        if (touch_content_) {
+            touch_content_ = false;
+            int r = -1, c = 0;
+            if (!pane.release(e.x, e.y, now, r, c) || !m)
+                return Act::None;
+            return m->is_letter(r, c) ? Act::Jump : Act::Select;
+        }
+        int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
+        int64_t slop = tok::touchSlop;
+        if (dx * dx + dy * dy > slop * slop)
+            return Act::None;
+        if (touch_y_ >= tok::pivotTop && touch_y_ < tok::pivotBottom) {
+            int64_t x64 = (int64_t)to_px(touch_x_) >> 10;
+            for (int i = 0; i < kPivots; i++) {
+                int x0 = pivot_x64(i), x1 = x0 + label_w64_[i][i == pivot_];
+                if (x64 >= x0 && x64 < x1) {
+                    set_pivot(i);
+                    return Act::None;
+                }
+            }
+        }
+        if (touch_y_ < tok::headerBand && touch_x_ >= tok::hubEdge &&
+            to_px(touch_x_ - tok::hubEdge) < (int64_t)header_w64_ << 10)
+            return Act::Back;
+        return Act::None;
+    }
+    default:
+        return Act::None;
+    }
+}
+
+}

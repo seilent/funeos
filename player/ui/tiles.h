@@ -1,0 +1,45 @@
+#pragma once
+#include <cstdint>
+#include <list>
+#include <memory>
+#include <string>
+#include <unordered_map>
+
+#include "../gfx/canvas.h"
+#include "../lib/art.h"
+#include "../lib/index.h"
+
+namespace fd {
+
+class TileCache {
+public:
+    void set_service(ArtService* s, const std::string& root)
+    {
+        svc_ = s;
+        root_ = root;
+    }
+    void set_library(std::shared_ptr<const Snapshot> s);
+    const Image* get(uint32_t album, int px);
+    bool pump();
+    size_t bytes() const { return bytes_; }
+
+private:
+    struct Entry {
+        Image img;
+        bool ok = false;
+        std::list<uint64_t>::iterator lru;
+    };
+    bool source(uint32_t album, ArtSource& out);
+    uint64_t key(const ArtSource& s, int px) const;
+
+    ArtService* svc_ = nullptr;
+    std::shared_ptr<const Snapshot> snap_;
+    std::string root_;
+    std::unordered_map<uint32_t, ArtSource> sources_;
+    std::unordered_map<uint64_t, Entry> map_;
+    std::unordered_map<uint64_t, ArtSource> pending_;
+    std::list<uint64_t> lru_;
+    size_t bytes_ = 0;
+};
+
+}

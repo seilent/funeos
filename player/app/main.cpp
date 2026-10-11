@@ -747,21 +747,17 @@ int main(int argc, char** argv)
         }
         if (!app.screen_on() && lit && !app.animating()) {
             light.set(0);
-            p.blank(true);
             lit = false;
         } else if (app.screen_on() && !lit) {
             app.frame(now_ns() / 1000000, p);
-            p.blank(false);
             light.set(light.level);
             lit = true;
         }
         if (app.animating())
             arm(now_ns());
     }
-    if (!lit) {
-        p.blank(false);
+    if (!lit)
         light.set(light.level);
-    }
     st.print(p);
     player.save_now();
     if (engine)

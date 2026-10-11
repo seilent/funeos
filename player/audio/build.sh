@@ -20,6 +20,10 @@ tarballs=(
     "libmad-0.15.1b https://deb.debian.org/debian/pool/main/libm/libmad/libmad_0.15.1b.orig.tar.gz bbfac3ed6bfbc2823d3775ebb931087371e142bb0e9bb1bee51a76a6e0078690"
     "fdk-aac-2.0.3 https://github.com/mstorsjo/fdk-aac/archive/refs/tags/v2.0.3.tar.gz e25671cd96b10bad896aa42ab91a695a9e573395262baed4e4a2ff178d6a3a78"
     "alac-c38887c5c5e64a4b31108733bd79ca9b2496d987 https://github.com/macosforge/alac/archive/c38887c5c5e64a4b31108733bd79ca9b2496d987.tar.gz 98635ece42fb1c3fceb75eaa4b5164d866e09f0195b3e7ec4085f1123c5e272f"
+    "libogg-1.3.5 https://downloads.xiph.org/releases/ogg/libogg-1.3.5.tar.gz 0eb4b4b9420a0f51db142ba3f9c64b333f826532dc0f48c6410ae51f4799b664"
+    "tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad https://gitlab.xiph.org/xiph/tremor/-/archive/820fb3237ea81af44c9cc468c8b4e20128e3e5ad/tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad.tar.gz 3974455fe776a41615f60e05c85733c1bb78bff310794cbb0236f8af4b44f583"
+    "opus-1.5.2 https://downloads.xiph.org/releases/opus/opus-1.5.2.tar.gz 65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1"
+    "opusfile-0.12 https://downloads.xiph.org/releases/opus/opusfile-0.12.tar.gz 118d8601c12dd6a44f52423e68ca9083cc9f2bfe72da7a8c1acb22a80ae3550b"
 )
 
 fetch() {
@@ -57,6 +61,14 @@ tinyalsa=$cache/src/tinyalsa-2.0.0
 mad=$cache/src/libmad-0.15.1b
 fdk=$cache/src/fdk-aac-2.0.3
 alac=$cache/src/alac-c38887c5c5e64a4b31108733bd79ca9b2496d987/codec
+ogg=$cache/src/libogg-1.3.5
+tremor=$cache/src/tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad
+opus=$cache/src/opus-1.5.2
+opusfile=$cache/src/opusfile-0.12
+
+mk_list() {
+    sed -n "/^$2 = /,/^\$/p" "$1" | grep -o '[A-Za-z0-9_/]*\.c'
+}
 
 fdk_libs=(libAACdec libArithCoding libDRCdec libFDK libMpegTPDec libPCMutils libSACdec libSBRdec libSYS)
 fdk_inc=()
@@ -101,8 +113,31 @@ build() {
         [[ $s == *.cpp ]] && c=$cxx
         list+=("$c|$alac/$s|$obj/alac/$s.o|-w -DTARGET_RT_LITTLE_ENDIAN=1 -I$alac")
     done
-    local inc="-I$here/src -I$cache/inc -I$mad -I$alac ${fdk_inc[*]}"
-    for s in eq source decoder dec_dr dec_mp3 dec_mp4 alac mp4 engine output queue session state jack; do
+    local ogen=$out/$target/gen/ogg
+    mkdir -p "$ogen/ogg"
+    sed -e 's/@INCLUDE_INTTYPES_H@/0/; s/@INCLUDE_STDINT_H@/1/; s/@INCLUDE_SYS_TYPES_H@/1/' \
+        -e 's/@SIZE16@/short/; s/@USIZE16@/unsigned short/; s/@SIZE32@/int/; s/@USIZE32@/unsigned int/' \
+        -e 's/@SIZE64@/long long/; s/@USIZE64@/unsigned long long/' \
+        "$ogg/include/ogg/config_types.h.in" > "$ogen/ogg/config_types.h.tmp"
+    cmp -s "$ogen/ogg/config_types.h.tmp" "$ogen/ogg/config_types.h" 2>/dev/null && rm "$ogen/ogg/config_types.h.tmp" ||
+        mv "$ogen/ogg/config_types.h.tmp" "$ogen/ogg/config_types.h"
+    local ogginc="-I$ogen -I$ogg/include"
+    for s in bitwise framing; do
+        list+=("$cc|$ogg/src/$s.c|$obj/ogg/$s.o|-w $ogginc")
+    done
+    for s in mdct block window synthesis info floor1 floor0 vorbisfile res012 mapping0 registry codebook sharedbook; do
+        list+=("$cc|$tremor/$s.c|$obj/tremor/$s.o|-w -I$tremor $ogginc")
+    done
+    local oflags="-w -DOPUS_BUILD -DFIXED_POINT -DDISABLE_FLOAT_API -DVAR_ARRAYS -DHAVE_LRINT -DHAVE_LRINTF -I$opus/include -I$opus/celt -I$opus/silk -I$opus/silk/fixed"
+    for s in $(mk_list "$opus/opus_sources.mk" OPUS_SOURCES) $(mk_list "$opus/silk_sources.mk" SILK_SOURCES) \
+        $(mk_list "$opus/silk_sources.mk" SILK_SOURCES_FIXED) $(mk_list "$opus/celt_sources.mk" CELT_SOURCES); do
+        list+=("$cc|$opus/$s|$obj/opus/${s%.c}.o|$oflags")
+    done
+    for s in info internal opusfile stream; do
+        list+=("$cc|$opusfile/src/$s.c|$obj/opusfile/$s.o|-w -DOP_FIXED_POINT -DOP_DISABLE_FLOAT_API -DOP_DISABLE_HTTP -DOP_HAVE_LRINTF -I$opusfile/include -I$opus/include $ogginc")
+    done
+    local inc="-I$here/src -I$cache/inc -I$mad -I$alac ${fdk_inc[*]} -I$tremor -I$opusfile/include -I$opus/include $ogginc"
+    for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg alac mp4 engine output queue session state jack; do
         list+=("$cxx|$here/src/$s.cpp|$obj/fa/$s.o|-std=c++17 -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc")
     done
     list+=("$cxx|$here/tests/audio_tests.cpp|$obj/tests/audio_tests.o|-std=c++17 -Wextra -Wno-unused-parameter $inc -I$here/tests")
@@ -149,9 +184,9 @@ build() {
     done
 
     local libobjs fa_objs
-    mapfile -t libobjs < <(find "$obj/fdk" "$obj/mad" "$obj/alac" -name '*.o' | sort)
+    mapfile -t libobjs < <(find "$obj/fdk" "$obj/mad" "$obj/alac" "$obj/ogg" "$obj/tremor" "$obj/opus" "$obj/opusfile" -name '*.o' | sort)
     fa_objs=()
-    for s in eq source decoder dec_dr dec_mp3 dec_mp4 alac mp4 engine output queue session state jack; do
+    for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg alac mp4 engine output queue session state jack; do
         fa_objs+=("$obj/fa/$s.o")
     done
     local ldflags=(-Wl,--gc-sections -lpthread)

@@ -15,7 +15,7 @@
 namespace fd {
 
 struct SettingsInfo {
-    bool usb_offered = false, dock_file = false, card_out = false, jack_out = false;
+    bool usb_offered = false, dock_file = false, card_out = false, jack_out = false, updating = false, sys = false;
     int songs = 0;
     bool scanning = false;
     uint32_t file_rate = 0, pcm_rate = 0;
@@ -26,7 +26,7 @@ struct SettingsInfo {
     bool operator==(const SettingsInfo& o) const
     {
         return usb_offered == o.usb_offered && dock_file == o.dock_file && card_out == o.card_out &&
-               jack_out == o.jack_out && songs == o.songs && scanning == o.scanning && file_rate == o.file_rate &&
+               jack_out == o.jack_out && updating == o.updating && sys == o.sys && songs == o.songs && scanning == o.scanning && file_rate == o.file_rate &&
                pcm_rate == o.pcm_rate && file_bits == o.file_bits && pcm_format == o.pcm_format &&
                version == o.version && binary == o.binary && root == o.root && wall / 60 == o.wall / 60;
     }
@@ -35,7 +35,7 @@ struct SettingsInfo {
 
 class SettingsPage {
 public:
-    enum class Act { None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock };
+    enum class Act { None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update };
     enum class Key : uint8_t {
         None,
         Output,
@@ -62,6 +62,7 @@ public:
         Binary,
         Track,
         Pcm,
+        Update,
         Count
     };
 

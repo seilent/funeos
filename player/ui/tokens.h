@@ -563,9 +563,10 @@ inline constexpr Token kTokens[] = {
     {"settings.writeDelay", "500", "ms", "SRC", "D4:440", 32768000},
     {"settings.yearMin", "2000", "year", "D", "DATE/TIME", 131072000},
     {"settings.yearMax", "2099", "year", "D", "DATE/TIME", 137560064},
+    {"update.batteryMin", "50", "pct", "D", "PLAN:Boot", 3276800},
     {"volume.percentDbDivisor", "60", "db", "SRC", "D15:74", 3932160},
 };
-inline constexpr int kTokenCount = 551;
+inline constexpr int kTokenCount = 552;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -1117,6 +1118,7 @@ inline constexpr int32_t settings_suspendDefault = (int32_t)kTokens[546].num;
 inline constexpr int32_t settings_writeDelay = (int32_t)kTokens[547].num;
 inline constexpr int32_t settings_yearMin = (int32_t)kTokens[548].num;
 inline constexpr int32_t settings_yearMax = (int32_t)kTokens[549].num;
-inline constexpr int32_t volume_percentDbDivisor = (int32_t)kTokens[550].num;
+inline constexpr int32_t update_batteryMin = (int32_t)kTokens[550].num;
+inline constexpr int32_t volume_percentDbDivisor = (int32_t)kTokens[551].num;
 
 }

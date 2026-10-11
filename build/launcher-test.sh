@@ -60,6 +60,7 @@ while (($#)); do
         segv) rm -f "$r/ev/pid.$$"; kill -SEGV $$ ;;
         exit) rm -f "$r/ev/pid.$$"; exit "$2" ;;
         pwcrash) : > "$t/funeos.poweroff"; rm -f "$r/ev/pid.$$"; kill -SEGV $$ ;;
+        recovery) : > "$t/funeos.recovery"; : > "$t/funeos.stop"; rm -f "$r/ev/pid.$$"; exit 0 ;;
         poweroff)
             : > "$t/funeos.poweroff"
             : > "$t/funeos.stop"
@@ -183,6 +184,15 @@ cut -d' ' -f1 /proc/uptime >> "$r/ev/poweroff"
 EOF
 }
 
+fake_reboot() {
+    cat <<'EOF'
+#!/bin/bash
+r=$(readlink -f "$0")
+r=${r%/sbin/reboot}
+echo "$(cat "$r/proc/jz/reset/reset" 2>/dev/null)" >> "$r/ev/reboot"
+EOF
+}
+
 fake_stock() {
     cat <<'EOF'
 #!/bin/bash
@@ -196,7 +206,7 @@ EOF
 mkroot() {
     root=$base/$1
     rm -rf "$root"
-    mkdir -p "$root"/{tmp,data/funeos,usr/bin,sbin,ev,etc/init.d,proc,mnt}
+    mkdir -p "$root"/{tmp,data/funeos,usr/bin,sbin,ev,etc/init.d,proc/jz/reset,mnt}
     local gd=$root/sys/class/android_usb/android0
     mkdir -p "$gd/f_mass_storage/lun" "$root/sys/class/power_supply/usb"
     echo mass_storage,adb > "$gd/functions"
@@ -208,7 +218,8 @@ mkroot() {
     fake_player > "$root/usr/bin/funeos"
     fake_stock > "$root/usr/bin/hiby_player.sh"
     fake_poweroff > "$root/sbin/poweroff"
-    chmod 755 "$root/usr/bin/funeos" "$root/usr/bin/hiby_player.sh" "$root/sbin/poweroff"
+    fake_reboot > "$root/sbin/reboot"
+    chmod 755 "$root/usr/bin/funeos" "$root/usr/bin/hiby_player.sh" "$root/sbin/poweroff" "$root/sbin/reboot"
     sed "s|/usr/bin/funeos.sh|sh $launcher|" "$s92" > "$root/etc/init.d/S92"
     printf '%s\n' "${2:-run}" > "$root/plan"
     bt_root
@@ -440,6 +451,21 @@ t_row_poweroff() {
     sleep 3
     expect "no new start" eq "$(starts)" 1
     finish row_poweroff
+}
+
+t_row_recovery() {
+    mkroot row_recovery "wait 2 recovery"
+    setn 1
+    launch
+    expect "started" until_true 8 starts_ge 1
+    expect "launcher ended" until_true 12 no_lock
+    expect "n 0" eq "$(runs)" 0
+    expect "reboot run" until_true 4 test -s "$root/ev/reboot"
+    expect "reboot run once into recovery" eq "$(cat "$root/ev/reboot" 2>/dev/null)" recovery
+    expect "no poweroff" test ! -e "$root/ev/poweroff"
+    sleep 3
+    expect "no new start" eq "$(starts)" 1
+    finish row_recovery
 }
 
 t_poweroff_crash() {

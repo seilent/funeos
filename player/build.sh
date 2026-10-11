@@ -88,9 +88,9 @@ toolchain() {
 lib=(bt/bt.cpp bt/core.cpp bt/dbus.cpp bt/spawn.cpp core/curves.cpp core/input.cpp core/markers.cpp core/scroll.cpp
     gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp gfx/warp.cpp lib/arena.cpp
     lib/art.cpp lib/index.cpp lib/library.cpp lib/persist.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp
-    sys/battery.cpp sys/sd.cpp sys/sys.cpp sys/uevent.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/detail.cpp
-    ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp ui/overlay.cpp ui/player.cpp ui/prefs.cpp
-    ui/quickplay.cpp ui/rows.cpp ui/settings.cpp ui/tiles.cpp)
+    sys/battery.cpp sys/sd.cpp sys/sys.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp
+    ui/detail.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp ui/overlay.cpp ui/player.cpp
+    ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp ui/settings.cpp ui/tiles.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
@@ -229,7 +229,9 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     note:500:4 lowbatt:500 powerusb:500 toast:150 toast:2000 settings:500 settings:500:6 settings:500:bottom
     settings:120:edit settings:500:edit settings:500:edit:2 settings:500:accent settings:500:editkey:volume
     settings:500:editkey:usbmode settings:500:editkey:saver settings:500:editkey:screenoff
-    settings:500:editkey:suspend settings:110:folders settings:500:folders settings:500:about settings:500:clock)
+    settings:500:editkey:suspend settings:110:folders settings:500:folders settings:500:about settings:500:clock
+    settings:500:update settings:500:updated settings:500:updatefail:0 settings:500:updatefail:1
+    settings:500:updatefail:2)
 
 shot() {
     local bin=$1 file=$2 screen=$3

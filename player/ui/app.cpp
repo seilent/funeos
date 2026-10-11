@@ -745,6 +745,9 @@ void App::dialog_accept(int64_t now)
     } else if (item == "usb storage") {
         if (sys_)
             sys_->usb_storage(dialog_ == DialogKind::Usb);
+    } else if (item == "update firmware") {
+        if (sys_ && !sys_->update_run())
+            fprintf(stderr, "funeos: update refused\n");
     } else if (item == "keep playing") {
         if (sys_)
             sys_->keep_playing();
@@ -795,6 +798,18 @@ void App::sys_event(const SysEvent& e, int64_t now)
         if (confirm_open())
             close_overlay(now);
         break;
+    case SysEvent::UpdateReady:
+        update_pending_ = true;
+        break;
+    case SysEvent::UpdateFailed: {
+        if (e.update == UpdateNote::Missing)
+            toast_.show(now, "no update", "put update.upt on the card");
+        else if (e.update == UpdateNote::Bad)
+            toast_.show(now, "update failed", "update.upt did not check");
+        else
+            toast_.show(now, "battery under " + std::to_string(update_battery_min()) + "%", "charge or plug in first");
+        break;
+    }
     }
 }
 
@@ -842,9 +857,11 @@ SettingsInfo App::settings_info() const
 {
     SettingsInfo i;
     if (sys_) {
+        i.sys = true;
         i.usb_offered = sys_->usb_offered();
         i.dock_file = sys_->dock_file();
         i.card_out = sys_->card_out();
+        i.updating = sys_->update_checking();
     }
     i.jack_out = jack_out_;
     std::shared_ptr<const Snapshot> lib = hub_.library();
@@ -888,6 +905,11 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         return;
     case SettingsPage::Act::UsbMode:
         usb_mode_to(settings_.usb_draft(), now);
+        return;
+    case SettingsPage::Act::Update:
+        if (sys_)
+            sys_->update_check();
+        settings_.set_info(settings_info(), now);
         return;
     case SettingsPage::Act::Clock: {
         std::tm t = settings_.clock_apply(wall_ ? wall_() : (int64_t)time(nullptr));
@@ -1671,7 +1693,7 @@ bool App::animating() const
         return true;
     if (sys_ && sys_->exported() != storage_ && page_settled())
         return true;
-    if (usb_pending_ && page_settled())
+    if ((usb_pending_ || update_pending_) && page_settled())
         return true;
     if (storage_ && page_settled())
         return page_full_;
@@ -2000,6 +2022,10 @@ void App::frame(int64_t now, Presenter& p)
     if (usb_pending_ && over_ == Over::None && page_settled()) {
         usb_pending_ = false;
         open_dialog(DialogKind::Usb, "usb", {"usb storage", "keep playing"}, player_ && player_->playing() ? 1 : 0, now);
+    }
+    if (update_pending_ && over_ == Over::None && page_settled()) {
+        update_pending_ = false;
+        open_dialog(DialogKind::Update, "update", {"update firmware", "keep firmware"}, 1, now);
     }
     if (phase_ == Phase::Page && top() == PageId::Queue)
         queue_.sync(now);

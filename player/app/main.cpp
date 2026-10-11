@@ -292,6 +292,10 @@ struct ShotSys : SysLink {
     bool set_usb_mode(UsbMode) override { return true; }
     PowerOff power_off(bool confirmed) override { return confirmed || !exp ? PowerOff::Started : PowerOff::NeedConfirm; }
     int battery() const override { return 72; }
+    bool update_check() override { return checking = true; }
+    bool update_checking() const override { return checking; }
+    bool update_run() override { return true; }
+    bool checking = false;
 };
 
 struct Paths {
@@ -547,6 +551,24 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 key(at + 1000, Ev::KnobCw);
                 at += 1000;
             }
+        } else if (how == "update" || how == "updated" || how == "updatefail") {
+            app.set_sys(&shot_sys);
+            open(at, K::About);
+            acts.push_back({at + 300, [&app](int t) { app.settings_page().focus_on(K::Update, t); }});
+            at += 300;
+            if (how == "update") {
+                key(at + 300, Ev::KnobSelect);
+            } else if (how == "updated") {
+                acts.push_back({at + 300, [&app](int t) { app.sys_event({SysEvent::UpdateReady}, t); }});
+            } else {
+                int n = num(3, 0);
+                acts.push_back({at + 300, [&app, n](int t) {
+                                    SysEvent e{SysEvent::UpdateFailed};
+                                    e.update = (UpdateNote)n;
+                                    app.sys_event(e, t);
+                                }});
+            }
+            at += 300;
         } else if (how == "bottom") {
             at = knob(at, 30);
         } else {
@@ -692,7 +714,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N]], "
                         "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
-                        "settings:MS[:N|edit[:N]|editkey:ROW|accent|folders|about|clock|bottom], added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
+                        "settings:MS[:N|edit[:N]|editkey:ROW|accent|folders|about|clock|bottom|update|updated|updatefail:N], added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|qp|qplong], hold:MS, "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
@@ -1078,7 +1100,10 @@ int main(int argc, char** argv)
         library.stop();
         prefs.flush();
         persist.stop();
-        mk.poweroff();
+        if (sys->recovery_wanted())
+            mk.recovery();
+        else
+            mk.poweroff();
         rd.pause_at(SdStep::Poweroff);
         mk.stop();
         sync();

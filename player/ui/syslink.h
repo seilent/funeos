@@ -17,6 +17,9 @@ public:
     virtual bool set_usb_mode(UsbMode m) = 0;
     virtual PowerOff power_off(bool confirmed) = 0;
     virtual int battery() const = 0;
+    virtual bool update_check() = 0;
+    virtual bool update_checking() const = 0;
+    virtual bool update_run() = 0;
 };
 
 class SysAdapter : public SysLink {
@@ -33,6 +36,9 @@ public:
     bool set_usb_mode(UsbMode m) override { return s_.set_usb_mode(m); }
     PowerOff power_off(bool confirmed) override { return s_.power_off(confirmed); }
     int battery() const override { return s_.battery_capacity(); }
+    bool update_check() override { return s_.update_check(); }
+    bool update_checking() const override { return s_.update_checking(); }
+    bool update_run() override { return s_.update_run(); }
 
 private:
     Sys& s_;

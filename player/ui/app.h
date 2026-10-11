@@ -89,6 +89,7 @@ public:
     bool storage_shown() const { return storage_; }
     bool usb_dialog_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Usb; }
     bool confirm_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Leave; }
+    bool update_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Update; }
     bool quickplay_front() const { return qp_front_; }
     void show_quickplay(bool front, int64_t now);
 
@@ -116,7 +117,7 @@ public:
     static constexpr int kBatteryMs = 1000;
 
 private:
-    enum class DialogKind { Power, Usb, Leave };
+    enum class DialogKind { Power, Usb, Leave, Update };
     struct SheetTarget {
         bool queue = false, startable = false, qp = false;
         Kind kind = Kind::Song;
@@ -277,7 +278,7 @@ private:
     DialogKind dialog_ = DialogKind::Power;
     std::vector<std::string> dialog_items_;
     UsbLeave leave_why_ = UsbLeave::Manual;
-    bool usb_pending_ = false, storage_ = false, storage_down_ = false;
+    bool usb_pending_ = false, update_pending_ = false, storage_ = false, storage_down_ = false;
     PrefStore* prefs_ = nullptr;
     Prefs local_prefs_;
     std::string version_, binary_, root_;

@@ -238,6 +238,8 @@ void SettingsPage::build(int64_t now)
                      (info_.file_bits > 0 ? " " + std::to_string(info_.file_bits) + " bit" : ""));
         if (info_.pcm_rate && !info_.pcm_format.empty())
             info(Key::Pcm, "output", std::to_string(info_.pcm_rate) + " " + info_.pcm_format);
+        if (info_.sys)
+            sub(Key::Update, "UPDATE FIRMWARE", info_.updating ? "checking" : "", true);
     }
 
     for (SRow& r : out) {
@@ -557,6 +559,8 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         return info_.scanning ? Act::None : Act::Rescan;
     if (r.key == Key::UsbStorage)
         return Act::UsbStorage;
+    if (r.key == Key::Update)
+        return info_.updating ? Act::None : Act::Update;
     return Act::None;
 }
 

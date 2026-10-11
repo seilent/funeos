@@ -27,7 +27,7 @@ const char* note_name(SdNote n)
 
 Sys::Sys(const std::string& root, const std::string& run_dir, const std::string& dev_dir, SysOps& ops, SysReaders& r)
     : r_(r), sd_(SdPaths::at(root), ops, *this), usb_(UsbPaths::at(root, run_dir, dev_dir), sd_, ops),
-      batt_(BatteryPaths::at(root, dev_dir))
+      batt_(BatteryPaths::at(root, dev_dir)), upt_path_(root + "/mnt/sd_0/update.upt")
 {
 }
 
@@ -113,8 +113,71 @@ void Sys::collect()
     }
 }
 
+bool Sys::battery_ok() const
+{
+    return batt_.capacity() >= update_battery_min() || batt_.charging() || batt_.external();
+}
+
+void Sys::update_note(UpdateNote n, const char* why)
+{
+    fprintf(stderr, "funeos: update %s\n", why);
+    SysEvent e{SysEvent::UpdateFailed};
+    e.update = n;
+    push(e);
+}
+
+void Sys::poll_update()
+{
+    UptCheck r;
+    UptStamp stamp;
+    if (!upt_.take(r, stamp))
+        return;
+    if (r == UptCheck::Cancelled) {
+        fprintf(stderr, "funeos: update check cancelled\n");
+        return;
+    }
+    if (r != UptCheck::Ok) {
+        bool gone = r == UptCheck::Missing;
+        update_note(gone ? UpdateNote::Missing : UpdateNote::Bad, gone ? "no file" : "bad file");
+        return;
+    }
+    if (!battery_ok()) {
+        update_note(UpdateNote::Battery, "battery low");
+        return;
+    }
+    fprintf(stderr, "funeos: update check ok\n");
+    upt_ok_ = true;
+    upt_stamp_ = stamp;
+    push({SysEvent::UpdateReady});
+}
+
+bool Sys::update_check()
+{
+    upt_ok_ = false;
+    return upt_.start(upt_path_);
+}
+
+bool Sys::update_run()
+{
+    if (sd_.state() == SdState::Exported || poweroff_)
+        return false;
+    UptStamp now;
+    if (!upt_ok_ || !upt_stamp(upt_path_, now) || !(now == upt_stamp_)) {
+        upt_ok_ = false;
+        update_note(upt_stamp(upt_path_, now) ? UpdateNote::Bad : UpdateNote::Missing, "file changed since the check");
+        return false;
+    }
+    if (!battery_ok()) {
+        update_note(UpdateNote::Battery, "battery low at confirm");
+        return false;
+    }
+    recovery_ = poweroff_ = true;
+    return true;
+}
+
 void Sys::tick(int64_t now)
 {
+    poll_update();
     if (now < next_ || poweroff_)
         return;
     next_ = now + 1000;

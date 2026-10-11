@@ -1,0 +1,38 @@
+#pragma once
+#include <cstdint>
+#include <deque>
+#include <string>
+
+namespace fd {
+
+struct BatteryPaths {
+    std::string capacity, status, ac, usb, dev_capacity, dev_onbatt, dev_lowbatt;
+    static BatteryPaths at(const std::string& root, const std::string& dev_dir);
+};
+
+struct BatteryEvent {
+    enum Type { Low, PowerOff } type;
+    int capacity = 0;
+};
+
+class Battery {
+public:
+    explicit Battery(const BatteryPaths& p) : p_(p) {}
+    void start(int64_t now_ms) { start_ = now_ms; }
+    void read();
+    void poll(int64_t now_ms);
+    int capacity() const { return cap_; }
+    bool charging() const { return status_ == "Charging" || status_ == "Full"; }
+    bool external() const { return ext_; }
+    bool take(BatteryEvent& e);
+
+private:
+    BatteryPaths p_;
+    std::deque<BatteryEvent> ev_;
+    std::string status_;
+    int64_t start_ = 0;
+    int cap_ = -1, flags_ = 0, low_n_ = 0;
+    bool ext_ = false, fired_ = false;
+};
+
+}

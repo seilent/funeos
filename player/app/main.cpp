@@ -1148,6 +1148,11 @@ int main(int argc, char** argv)
     App app(fonts, tiles);
     app.set_player(&player);
     app.set_marks(&marks);
+    std::unique_ptr<SysAdapter> link;
+    if (sys) {
+        link = std::make_unique<SysAdapter>(*sys);
+        app.set_sys(link.get());
+    }
     app.eq_store().attach(&persist, dirs.data, dirs.root);
     rd.eq = &app.eq_store();
     if (rd.held)
@@ -1161,11 +1166,6 @@ int main(int argc, char** argv)
                       timespec ts{(time_t)s, 0};
                       return clock_settime(CLOCK_REALTIME, &ts) == 0;
                   });
-    std::unique_ptr<SysAdapter> link;
-    if (sys) {
-        link = std::make_unique<SysAdapter>(*sys);
-        app.set_sys(link.get());
-    }
     app.start(start_ms);
     printf("funeos: present %s, fonts %s, library %s, healthy after %d s%s\n", p.describe().c_str(), font_dir.c_str(),
            dirs.root.c_str(), mk.healthy_s(), safe ? ", safe" : "");

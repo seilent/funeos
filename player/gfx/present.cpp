@@ -106,10 +106,13 @@ void Presenter::present(Rect dirty)
     pan();
 }
 
-void Presenter::blank(bool off)
+void Presenter::sleep(bool on)
 {
-    if (fd_ >= 0 && ioctl(fd_, FBIOBLANK, off ? FB_BLANK_POWERDOWN : FB_BLANK_UNBLANK))
-        perror("funeos: FBIOBLANK");
+    int v = on ? 1 : 0;
+    if (fd_ >= 0 && ioctl(fd_, kFbSleep, &v))
+        perror("funeos: fb sleep");
+    if (!on)
+        pan();
 }
 
 void Presenter::present_warp()

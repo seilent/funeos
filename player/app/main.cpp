@@ -36,6 +36,7 @@ using namespace fd;
 namespace {
 
 constexpr int64_t kFrameNs = 16666667;
+constexpr int64_t kLightDelayMs = 100;
 constexpr int kStep = 16;
 
 int64_t now_ns()
@@ -629,9 +630,10 @@ int main(int argc, char** argv)
         player.restore();
     Backlight light;
     light.open(env("FUNEOS_BACKLIGHT", "/sys/class/backlight/pwm-backlight.0/brightness"));
-    p.blank(false);
+    p.sleep(false);
     light.set(light.level);
     bool lit = true;
+    int64_t light_at = -1;
 
     int64_t t0 = now_ns();
     int64_t start_ms = t0 / 1000000;
@@ -675,6 +677,8 @@ int main(int argc, char** argv)
             limit(start_ms + secs * 1000);
         if (app.wake_at() >= 0)
             limit(app.wake_at());
+        if (light_at >= 0)
+            limit(light_at);
         epoll_event ev[8];
         int n = epoll_wait(ep, ev, 8, timeout);
         now = now_ns();
@@ -747,16 +751,25 @@ int main(int argc, char** argv)
         }
         if (!app.screen_on() && lit && !app.animating()) {
             light.set(0);
+            light_at = -1;
+            p.sleep(true);
             lit = false;
         } else if (app.screen_on() && !lit) {
+            p.sleep(false);
             app.frame(now_ns() / 1000000, p);
-            light.set(light.level);
+            light_at = now_ns() / 1000000 + kLightDelayMs;
             lit = true;
+        }
+        if (light_at >= 0 && now_ns() / 1000000 >= light_at) {
+            light.set(light.level);
+            light_at = -1;
         }
         if (app.animating())
             arm(now_ns());
     }
     if (!lit)
+        p.sleep(false);
+    if (!lit || light_at >= 0)
         light.set(light.level);
     st.print(p);
     player.save_now();

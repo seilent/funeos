@@ -176,8 +176,8 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         return draw_clipped(c, f, st, r.primary, to64(tok::hubEdge), top + h - px(tok::letterInsetBaseline),
                             alpha256(role::letterGlyph.alpha), band);
     }
-    TextStyle ps = role::listPrimary.style();
-    const Role& sr = r.count_line ? role::listCount : role::listSecondary;
+    TextStyle ps = r.bold ? role::listPlaylist.style() : role::listPrimary.style();
+    const Role& sr = r.count_line || r.bold ? role::listCount : role::listSecondary;
     TextStyle ss = sr.style();
     int base;
     if (!r.secondary.empty())

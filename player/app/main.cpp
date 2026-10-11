@@ -331,11 +331,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     app.set_marks(&marks);
     app.start(0);
     std::string err;
-    std::shared_ptr<const Snapshot> snap = Snapshot::load(dirs.data, &err);
-    if (snap)
-        app.set_library(snap, newest_albums(*snap, dirs.data, kNewest));
     std::vector<std::string> f = split(screen);
     std::string kind = f[0];
+    std::shared_ptr<const Snapshot> snap = kind == "scan" ? nullptr : Snapshot::load(dirs.data, &err);
+    if (snap)
+        app.set_library(snap, newest_albums(*snap, dirs.data, kNewest));
     auto num = [&](size_t i, int def) { return f.size() > i && !f[i].empty() ? atoi(f[i].c_str()) : def; };
     std::vector<std::pair<int, std::function<void(int)>>> acts;
     int end = 1000;
@@ -532,6 +532,12 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 end = k + 200 + num(1, 0);
             }
         }
+    } else if (kind == "scan") {
+        int pivot = f.size() > 2 ? pivot_of(f[2]) : 0;
+        enter_hub(pivot < 0 ? 0 : pivot);
+        int n = num(1, 0);
+        acts.push_back({0, [&app, n](int) { app.set_scan(true, n); }});
+        end = 3000;
     } else if (kind == "t5" || kind == "t5artist") {
         int to = f.size() > 2 ? pivot_of(f[2]) : 1;
         int at = 2800;
@@ -590,7 +596,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N]], "
                         "added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|qp|qplong], hold:MS, "
-                        "t5:MS[:PIVOT], t5artist:MS, "
+                        "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], toast:MS\n");
@@ -1041,6 +1047,7 @@ int main(int argc, char** argv)
             next_step++;
         }
         hold = library.scanning();
+        app.set_scan(library.scanning(), library.found());
         for (const Event& e : evs)
             app.event(e, nms);
         evs.clear();

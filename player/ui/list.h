@@ -20,7 +20,7 @@ struct Row {
     uint32_t gen = 0;
     Kind kind = Item;
     std::string primary, secondary, number, trailing;
-    bool count_line = false, dot = false, accent = false;
+    bool count_line = false, dot = false, accent = false, bold = false;
     int ncells = 0;
     Cell cells[3];
 };

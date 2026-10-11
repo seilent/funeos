@@ -55,6 +55,9 @@ public:
     void switch_pivot(int p, int64_t now);
     void land();
     bool switching(int64_t now) const { return motion_.active(now); }
+    void set_scan(bool scanning, int found);
+    bool scan_stale(int64_t now) const;
+    int64_t scan_wake() const;
     Rect update(Canvas& c, int64_t now);
     void invalidate() { dirty_ = true; }
     bool step(int64_t now);
@@ -91,8 +94,13 @@ private:
     std::unique_ptr<SectionModel> models_[kPivots];
     ListView panes_[kPivots];
     int pivot_ = 0;
+    bool scan_shown() const;
+
     Chrome chrome_;
     PivotMotion motion_;
+    bool scanning_ = false;
+    int found_ = 0, found_drawn_ = -1;
+    int64_t scan_at_ = -1000000;
     Surface scratch_;
     int from_pivot_ = 0;
     bool dirty_ = true, retry_ = false;

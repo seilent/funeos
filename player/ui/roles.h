@@ -37,6 +37,7 @@ inline constexpr Role detailSub = FD_ROLE(detailSub, tok::tracking);
 inline constexpr Role listPrimary = FD_ROLE(listPrimary, tok::tracking);
 inline constexpr Role listSecondary = FD_ROLE(listSecondary, tok::tracking);
 inline constexpr Role listCount = FD_ROLE(listCount, tok::tracking);
+inline constexpr Role listPlaylist = FD_ROLE(listPlaylist, tok::tracking);
 inline constexpr Role letterGlyph = FD_ROLE(letterGlyph, tok::tracking);
 inline constexpr Role gridCaption = FD_ROLE(gridCaption, tok::tracking);
 inline constexpr Role dialogTitle = FD_ROLE(dialogTitle, tok::tracking);

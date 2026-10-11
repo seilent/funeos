@@ -1257,6 +1257,8 @@ int64_t App::wake_at() const
         return w;
     if (lp_armed_)
         take(lp_at_ + ms(tok::input_keyHoldMs));
+    if (phase_ == Phase::Page && top() == PageId::Hub)
+        take(hub_.scan_wake());
     if (status_shown())
         take(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs);
     if (over_ == Over::Volume)
@@ -1377,6 +1379,8 @@ bool App::animating() const
     if (phase_ == Phase::Page && top() == PageId::Queue && queue_.stale())
         return true;
     if (phase_ == Phase::Page && top() == PageId::Album && album_.status_stale())
+        return true;
+    if (phase_ == Phase::Page && top() == PageId::Hub && hub_.scan_stale(now_))
         return true;
     if (phase_ == Phase::Page || phase_ == Phase::Np)
         return page_full_ || page_animating(top(), now_);

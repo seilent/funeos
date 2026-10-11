@@ -308,7 +308,7 @@ Row& ListView::slot(int row)
     pick->index = row;
     pick->gen = gen_;
     pick->ncells = 0;
-    pick->count_line = pick->dot = pick->accent = false;
+    pick->count_line = pick->dot = pick->accent = pick->bold = false;
     pick->primary.clear();
     pick->secondary.clear();
     pick->number.clear();

@@ -368,12 +368,42 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
     }
 }
 
+bool Hub::scan_shown() const { return scanning_ && snap_ && snap_->tracks() == 0; }
+
+void Hub::set_scan(bool scanning, int found)
+{
+    if (scanning != scanning_)
+        dirty_ = true;
+    scanning_ = scanning;
+    found_ = found;
+}
+
+bool Hub::scan_stale(int64_t now) const
+{
+    return scan_shown() && found_ != found_drawn_ && now - scan_at_ >= (tok::motion_progress >> kFxBits);
+}
+
+int64_t Hub::scan_wake() const
+{
+    return scan_shown() && found_ != found_drawn_ ? scan_at_ + (tok::motion_progress >> kFxBits) : -1;
+}
+
 void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     Rect area{0, px(tok::contentTop), kPortraitW, kPortraitH};
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
     c.vgradient(area, tok::color_bg, tok::accent_default, alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    if (scan_shown()) {
+        Row r;
+        r.bold = true;
+        r.primary = "scanning";
+        r.secondary = count_label((uint32_t)found_, "song", "songs");
+        if (!draw_list_row(c, fonts_, nullptr, r, px(tok::contentTop), tok::type_listPlaylist_alpha))
+            retry_ = true;
+        found_drawn_ = found_;
+        scan_at_ = now;
+    }
     ListView& pane = panes_[pivot_];
     int n = pane.model() ? pane.model()->count() : 0;
     if (n > 0) {
@@ -479,7 +509,8 @@ void Hub::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
 Rect Hub::update(Canvas& c, int64_t now)
 {
     ListView& pane = panes_[pivot_];
-    bool content = pane.animating(now) || pane.animating(drawn_at_) || retry_ || pane.offset() != drawn_off_;
+    bool content = pane.animating(now) || pane.animating(drawn_at_) || retry_ || pane.offset() != drawn_off_ ||
+                   scan_stale(now);
     if (dirty_) {
         render(c, now, 0, false);
         return kScreen;

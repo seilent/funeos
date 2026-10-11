@@ -63,6 +63,7 @@ public:
     Hub& hub() { return hub_; }
     Quickplay& quickplay() { return qp_; }
     void set_marks(Marks* m) { marks_ = m; }
+    void set_scan(bool scanning, int found) { hub_.set_scan(scanning, found); }
     bool quickplay_front() const { return qp_front_; }
     void show_quickplay(bool front, int64_t now);
 

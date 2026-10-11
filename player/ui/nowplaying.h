@@ -1,0 +1,64 @@
+#pragma once
+#include <string>
+
+#include "../core/input.h"
+#include "../gfx/canvas.h"
+#include "../gfx/font.h"
+#include "../gfx/glyph.h"
+#include "player.h"
+#include "tiles.h"
+
+namespace fd {
+
+std::string format_time(int64_t ms);
+
+class NowPlaying {
+public:
+    enum class Act { None, Back, Queue };
+
+    NowPlaying(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g) {}
+    void set_player(Player* p) { player_ = p; }
+    void sync(int64_t now);
+    void track_changed(int64_t now);
+    void invalidate() { dirty_ = true; }
+
+    void render(Canvas& c, int64_t now, bool hide_focus);
+    Rect update(Canvas& c, int64_t now);
+    bool animating(int64_t now) const;
+    int64_t wake_at() const;
+    Act event(const Event& e, int64_t now);
+    int ring_focus() const { return ring_; }
+
+private:
+    struct Shown {
+        uint32_t track = 0xFFFFFFFFu;
+        uint32_t album = 0xFFFFFFFFu;
+        uint32_t dur = 0;
+        std::string artist, album_title, title, next;
+    };
+    struct Look {
+        fx shift = 0, alpha = kOne, art_alpha = kOne, art_scale = kOne;
+    };
+    Shown current() const;
+    Look look(int64_t now);
+    void draw_times(Canvas& c, const Look& l, int64_t now);
+    void draw_rings(Canvas& c, bool hide_focus);
+    void toggle_ring(int i);
+    void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
+
+    Fonts& fonts_;
+    TileCache& tiles_;
+    GlyphCache& glyphs_;
+    Player* player_ = nullptr;
+    Shown shown_, pending_;
+    bool has_pending_ = false;
+    int64_t anim_at_ = -1;
+    Look from_;
+    int ring_ = 0;
+    bool dirty_ = true;
+    int64_t next_tick_ = -1;
+    bool touch_down_ = false;
+    fx touch_x_ = 0, touch_y_ = 0;
+};
+
+}

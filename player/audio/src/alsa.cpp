@@ -1,4 +1,5 @@
 #include "alsa.h"
+#include "engine.h"
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -217,17 +218,22 @@ bool AlsaMixer::get_volume(int& left, int& right)
 {
     if (!left_ || !right_)
         return false;
-    left = mixer_ctl_get_value(left_, 0);
-    right = mixer_ctl_get_value(right_, 0);
-    return left >= 0 && right >= 0;
+    int l = mixer_ctl_get_value(left_, 0);
+    int r = mixer_ctl_get_value(right_, 0);
+    if (l < 0 || r < 0)
+        return false;
+    left = kMaxVolume - l;
+    right = kMaxVolume - r;
+    return true;
 }
 
 bool AlsaMixer::set_volume(int value)
 {
     if (!left_ || !right_)
         return false;
-    bool a = mixer_ctl_set_value(left_, 0, value) == 0;
-    bool b = mixer_ctl_set_value(right_, 0, value) == 0;
+    int raw = kMaxVolume - std::clamp(value, 0, kMaxVolume);
+    bool a = mixer_ctl_set_value(left_, 0, raw) == 0;
+    bool b = mixer_ctl_set_value(right_, 0, raw) == 0;
     return a && b;
 }
 

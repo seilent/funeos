@@ -106,6 +106,15 @@ void Presenter::present(Rect dirty)
     pan();
 }
 
+void Presenter::sleep(bool on)
+{
+    int v = on ? 1 : 0;
+    if (fd_ >= 0 && ioctl(fd_, kFbSleep, &v))
+        perror("funeos: fb sleep");
+    if (!on)
+        pan();
+}
+
 void Presenter::present_warp()
 {
     if (mode_ == PresentMode::Copy)

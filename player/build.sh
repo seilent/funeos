@@ -86,20 +86,41 @@ toolchain() {
 }
 
 lib=(core/curves.cpp core/input.cpp core/markers.cpp core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp
-    gfx/png.cpp gfx/present.cpp gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/index.cpp lib/library.cpp lib/persist.cpp
-    lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp ui/app.cpp ui/hub.cpp ui/list.cpp ui/overlay.cpp ui/tiles.cpp)
-tests=(tests/test.cpp tests/lib_test.cpp)
+    gfx/glyph.cpp gfx/png.cpp gfx/present.cpp gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/index.cpp lib/library.cpp
+    lib/persist.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp ui/app.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp
+    ui/nowplaying.cpp ui/overlay.cpp ui/player.cpp ui/tiles.cpp)
+tests=(tests/test.cpp tests/lib_test.cpp tests/player_test.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
     jutils)
 zlib_c=(adler32 compress crc32 deflate inffast inflate inftrees trees zutil)
 img_inc=(-I"$jpeg_dir" -I"$spng_dir/spng" -I"$zlib_dir" -I"$here/lib")
-flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc" "${img_inc[@]}" -DSPNG_STATIC)
+flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc" -I"$here/audio/src" -I"$here/audio/tests" "${img_inc[@]}"
+    -DSPNG_STATIC)
 cflags=(-O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
 
+audio() {
+    local target=$1 a=$out/audio/$1/obj s
+    "$here/audio/build.sh" "$target" "$out/audio" > "$out/audio-$target.log" 2>&1 ||
+        { tail -n 20 "$out/audio-$target.log" >&2; exit 1; }
+    aobjs=()
+    for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg alac mp4 engine output queue session state jack; do
+        aobjs+=("$a/fa/$s.o")
+    done
+    [[ $target == mips ]] && aobjs+=("$a/fa/alsa.o")
+    local more
+    mapfile -t more < <(find "$a/fdk" "$a/mad" "$a/alac" "$a/ogg" "$a/tremor" "$a/opus" "$a/opusfile" -name '*.o' | sort)
+    aobjs+=("${more[@]}")
+    if [[ $target == mips ]]; then
+        mapfile -t more < <(find "$a/tinyalsa" -name '*.o' | sort)
+        aobjs+=("${more[@]}")
+    fi
+    atest=("$a/tests/memsink.o")
+}
+
 compile() {
-    local cxx=$1 dir=$2
-    shift 2
+    local cxx=$1 dir=$2 link=$3
+    shift 3
     local cc=${cxx%g++}gcc
     mkdir -p "$dir/obj"
     local objs=()
@@ -123,20 +144,25 @@ compile() {
         objs+=("$o")
     done
     local n=${#objs[@]} t=${#tests[@]}
-    "$cxx" "$@" -o "$dir/funeos" "${objs[@]:0:n-t}" -lpthread
-    "$cxx" "$@" -o "$dir/funeos-test" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" -lpthread
+    local ld=(-Wl,--gc-sections -lpthread)
+    "$cxx" "$@" -o "$dir/funeos" "${objs[@]:0:n-t}" "${aobjs[@]}" "${ld[@]}" $link
+    "$cxx" "$@" -o "$dir/funeos-test" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${aobjs[@]}" "${atest[@]}" "${ld[@]}"
     "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-gen" "$here/tools/gen.cpp"
 }
 
 build_host() {
-    compile g++ "$out/host"
+    audio host
+    compile g++ "$out/host" ""
     echo "build.sh: $out/host/funeos"
 }
 
 build_mips() {
     toolchain
     local bin=$cache/$tc_name/bin
-    compile "$bin/mipsel-linux-g++" "$out/mips" -march=mips32r2 -static
+    audio mips
+    compile "$bin/mipsel-linux-g++" "$out/mips" "-Wl,-T,$here/audio/src/rt.ld -Wl,-Map,$out/mips/funeos.map" \
+        -march=mips32r2 -static -DFD_ALSA
+    python3 "$here/audio/tests/rtcheck.py" "$out/audio/mips/rt-probe.map" "$out/mips/funeos.map"
     "$bin/mipsel-linux-strip" "$out/mips/funeos" "$out/mips/funeos-test" "$out/mips/funeos-gen"
     echo "build.sh: $out/mips/funeos $(stat -c %s "$out/mips/funeos") bytes"
 }
@@ -171,7 +197,8 @@ demo() {
 
 shot_list=(home hub hub:albums hub:songs hub:songs:9 hub:albums:5 fling:songs:150 fling:songs:900 t2:100 t2:300
     t2:450 t2:600 t4:100 t4:200 t4:400 t12:150 t12:500 t13:120 t13:400 t13x:80 t14:150:albums t14:500:albums
-    t14:500:songs t14x:120:albums)
+    t14:500:songs t14x:120:albums np np:1000:4 t8:150:4 t9:250:4 t9:700:4 vol:300 vol:3000 vol:300:home toast:150
+    toast:2000)
 
 shot() {
     local bin=$1 file=$2 screen=$3

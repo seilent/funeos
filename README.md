@@ -2,8 +2,9 @@
 
 Custom firmware for the HiBy AP80.
 
-Status at `b571faa` (2026-10-11): `funeos-adb.upt` is installed on the AP80 and gives a root ADB shell in dock
-mode; the flash is backed up and the benchmark has run. See docs/DEVICE.md and docs/BENCH.md.
+Status at `afc5a45` (2026-10-11): the AP80 runs `funeos-player.upt`, flashed through recovery. ADB comes from the
+K90adb gadget (`mass_storage,adb`, serial `0123456789ABCDEF`). The flash is backed up and the benchmark has run. See
+docs/DEVICE.md and docs/BENCH.md.
 
 ## Layout
 
@@ -13,7 +14,7 @@ mode; the flash is backed up and the benchmark has run. See docs/DEVICE.md and d
 | `overlay/<variant>/` | Files added to the rootfs for a variant. |
 | `device/` | Scripts run on the AP80: partition backup, stock player stop and restart. |
 | `bench/` | Display, decode and audio benchmark for the AP80. |
-| `player/` | `funeos`, the native player: render core, library scanner and art cache, a home to hub demo on the scanned library. |
+| `player/` | `funeos`, the native player: render core, library scanner and art cache, the audio engine, home, the music hub, now playing, volume overlay, track toast, screen off. |
 | `docs/` | Hardware, firmware format, pipeline, benchmark and device procedure. |
 | `work/` | Firmware work tree (not tracked). |
 
@@ -56,8 +57,11 @@ variant and restarts it.
 
 ## Docs
 
-- docs/AP80.md: hardware, boot, init, USB and update format of stock v2.3
+- docs/AP80.md: hardware, boot, init, USB and update format of stock v2.3, and facts observed on the
+  device
 - docs/FIRMWARE.md: what `fw.sh` and `kverify.sh` do and check
 - docs/BENCH.md: benchmark tests and output
-- docs/PLAYER.md: `funeos` build, rendering, input, demo and device runs
+- docs/DESIGN.md:  design adapted to the AP80, parity matrix and input map
+- docs/PLAYER.md: `funeos` build, rendering, input, playback, screens and device runs
+- docs/AUDIO.md: audio engine, decoders, DAC sequence, volume, queue, state and `funeos-play`
 - docs/DEVICE.md: device procedure, backup, flashing, launcher, dev loop and way back

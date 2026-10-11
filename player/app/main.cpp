@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <memory>
 #include <string>
 #include <sys/epoll.h>
 #include <sys/signalfd.h>
@@ -13,6 +14,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../audio/src/jack.h"
 #include "../core/input.h"
 #include "../core/markers.h"
 #include "../gfx/font.h"
@@ -23,13 +25,18 @@
 #include "../lib/persist.h"
 #include "../lib/util.h"
 #include "../ui/app.h"
+#include "../ui/player.h"
 #include "../ui/tiles.h"
+#ifdef FD_ALSA
+#include "../audio/src/alsa.h"
+#endif
 
 using namespace fd;
 
 namespace {
 
 constexpr int64_t kFrameNs = 16666667;
+constexpr int64_t kLightDelayMs = 100;
 constexpr int kStep = 16;
 
 int64_t now_ns()
@@ -148,10 +155,14 @@ struct Stats {
 
 std::string stats_label(App& app)
 {
+    if (app.overlay() == Over::Volume)
+        return "vol";
     if (app.overlay() != Over::None) {
         std::string k = app.overlay() == Over::Sheet ? "t12" : app.overlay() == Over::Dialog ? "t13" : "t14";
         return app.overlay_moving() ? k : k + "-settled";
     }
+    if (app.toast_visible())
+        return "toast";
     if (app.phase() == Phase::Hub)
         return app.hub().pane().moving() ? "list" : "hub";
     return phase_name(app.phase());
@@ -163,7 +174,7 @@ struct Step {
     int arg;
 };
 
-enum { SCw, SCcw, SPress, SRelease, SPrev, SPivot, SDown, SMove, SUp, SJump, SPower, SSheet };
+enum { SCw, SCcw, SPress, SRelease, SBack, SPivot, SDown, SMove, SUp, SJump, SPower, SSheet };
 
 constexpr int kCycleMs = 12600;
 
@@ -186,12 +197,12 @@ std::vector<Step> auto_script(int cycles)
             s.push_back({b + 4800 + i * 10, SMove, 300 - 20 * i});
         s.push_back({b + 4880, SUp, 140});
         s.push_back({b + 6600, SJump, 0});
-        s.push_back({b + 7400, SPrev, 0});
+        s.push_back({b + 7400, SBack, 0});
         s.push_back({b + 8000, SPower, 0});
-        s.push_back({b + 8800, SPrev, 0});
+        s.push_back({b + 8800, SBack, 0});
         s.push_back({b + 9400, SSheet, 0});
-        s.push_back({b + 10200, SPrev, 0});
-        s.push_back({b + 11000, SPrev, 0});
+        s.push_back({b + 10200, SBack, 0});
+        s.push_back({b + 11000, SBack, 0});
     }
     return s;
 }
@@ -212,8 +223,11 @@ void apply_step(const Step& st, int64_t ms, Input& in, App& app, std::vector<Eve
     case SRelease:
         in.knob().release(ms, out);
         break;
-    case SPrev:
-        out.push_back({Ev::Prev, ms});
+    case SBack:
+        if (app.overlay() != Over::None)
+            app.close_overlay(ms);
+        else
+            app.back(ms);
         break;
     case SPivot:
         if (app.phase() == Phase::Hub)
@@ -288,6 +302,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     if (art.start_sync(dirs.art, dirs.data))
         tiles.set_service(&art, dirs.root);
     App app(fonts, tiles);
+    Player player(nullptr);
+    player.attach(nullptr, dirs.data, dirs.root);
+    app.set_player(&player);
     app.start(0);
     std::string err;
     std::shared_ptr<const Snapshot> snap = Snapshot::load(dirs.data, &err);
@@ -307,6 +324,14 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         for (int i = 0; i < n; i++)
             acts.push_back({at + i * 120, [&](int t) { app.event({Ev::KnobCw, t}, t); }});
         return at + n * 120;
+    };
+    auto key = [&](int at, Ev k) { acts.push_back({at, [&app, k](int t) { app.event({k, t}, t); }}); };
+    auto now_playing = [&](int pivot, int detents) {
+        enter_hub(pivot);
+        int at = knob(2600, detents);
+        key(at + 200, Ev::KnobSelect);
+        key(at + 400, Ev::PlayHold);
+        return at + 400;
     };
     if (kind == "home") {
     } else if (kind == "hub") {
@@ -358,9 +383,28 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             acts.push_back({3200, [&](int t) { app.close_overlay(t); }});
             end = 3200 + num(1, 0);
         }
+    } else if (kind == "np" || kind == "t8" || kind == "t9") {
+        int at = now_playing(1, num(2, 1));
+        if (kind == "np") {
+            end = at + num(1, 1000);
+        } else {
+            key(at + 1000, kind == "t8" ? Ev::PlayHold : Ev::Next);
+            end = at + 1000 + num(1, 0);
+        }
+    } else if (kind == "vol") {
+        int at = f.size() > 2 && f[2] == "home" ? 1000 : now_playing(1, 1) + 1000;
+        key(at, Ev::KnobDouble);
+        knob(at + 200, 2);
+        end = at + 200 + num(1, 0);
+    } else if (kind == "toast") {
+        enter_hub(2);
+        int at = knob(2600, 3);
+        key(at + 200, Ev::KnobSelect);
+        end = at + 200 + num(1, 0);
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home, hub[:PIVOT[:N]], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
-                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT]\n");
+                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], t8:MS[:N], t9:MS[:N], "
+                        "vol:MS[:home], toast:MS\n");
         return 2;
     }
     std::stable_sort(acts.begin(), acts.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -372,6 +416,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         }
         if (tiles.pump())
             app.art_ready();
+        app.tick(t);
         if (app.animating())
             app.frame(t, p);
         if (t >= end)
@@ -385,6 +430,33 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
            (int)app.overlay(), app.focus(), snap ? snap->tracks() : 0, path.c_str());
     return 0;
 }
+
+struct Backlight {
+    std::string path;
+    int level = 0;
+
+    void open(const std::string& p)
+    {
+        path = p;
+        FILE* f = fopen(p.c_str(), "r");
+        if (f) {
+            if (fscanf(f, "%d", &level) != 1)
+                level = 0;
+            fclose(f);
+        }
+        if (level <= 0)
+            level = 134;
+    }
+
+    void set(int v) const
+    {
+        FILE* f = fopen(path.c_str(), "w");
+        if (!f)
+            return;
+        fprintf(f, "%d\n", v);
+        fclose(f);
+    }
+};
 
 long hwm_kb()
 {
@@ -527,9 +599,46 @@ int main(int argc, char** argv)
         watch(art.event_fd());
     }
 
+#ifdef FD_ALSA
+    std::unique_ptr<fa::AlsaSink> sink;
+    std::unique_ptr<fa::AlsaMixer> mixer;
+#endif
+    std::unique_ptr<fa::Engine> engine;
+#ifdef FD_ALSA
+    if (env("FUNEOS_NO_AUDIO", "0") == "0" && access((env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/noaudio").c_str(), F_OK) != 0) {
+        sink = std::make_unique<fa::AlsaSink>(0, 0);
+        mixer = std::make_unique<fa::AlsaMixer>(0);
+        engine = std::make_unique<fa::Engine>(sink.get(), mixer->ok() ? mixer.get() : nullptr);
+        if (!engine->start(10)) {
+            fprintf(stderr, "funeos: audio engine start failed\n");
+            engine.reset();
+        } else {
+            printf("funeos: audio output %s, locked %zu KiB, rt %zu KiB, mixer %s\n",
+                   engine->rt() ? "SCHED_FIFO 10" : "SCHED_OTHER", engine->locked_bytes() >> 10,
+                   engine->rt_bytes() >> 10, mixer->ok() ? "yes" : "no");
+        }
+    }
+#endif
+    Player player(engine.get());
+    player.attach(&persist, dirs.data, dirs.root);
+    fa::Headset headset;
+    bool jack = headset.open(env("FUNEOS_JACK", "/sys/class/switch/headset/state"));
+    if (headset.fd() >= 0)
+        watch(headset.fd());
+    player.start_volume(jack && headset.state() == 1);
+    if (!safe)
+        player.restore();
+    Backlight light;
+    light.open(env("FUNEOS_BACKLIGHT", "/sys/class/backlight/pwm-backlight.0/brightness"));
+    p.sleep(false);
+    light.set(light.level);
+    bool lit = true;
+    int64_t light_at = -1;
+
     int64_t t0 = now_ns();
     int64_t start_ms = t0 / 1000000;
     App app(fonts, tiles);
+    app.set_player(&player);
     app.start(start_ms);
     printf("funeos: present %s, fonts %s, library %s, healthy after %d s%s\n", p.describe().c_str(), font_dir.c_str(),
            dirs.root.c_str(), mk.healthy_s(), safe ? ", safe" : "");
@@ -566,6 +675,10 @@ int main(int argc, char** argv)
             limit(start_ms + script.back().at + 1500);
         if (secs > 0)
             limit(start_ms + secs * 1000);
+        if (app.wake_at() >= 0)
+            limit(app.wake_at());
+        if (light_at >= 0)
+            limit(light_at);
         epoll_event ev[8];
         int n = epoll_wait(ep, ev, 8, timeout);
         now = now_ns();
@@ -593,6 +706,11 @@ int main(int argc, char** argv)
                 uint64_t x;
                 if (read(hfd, &x, sizeof x) > 0)
                     mk.heartbeat(nms);
+                if (jack && headset.reread() && headset.state() == 0)
+                    player.pause();
+            } else if (fd == headset.fd()) {
+                if (headset.handle() && headset.state() == 0)
+                    player.pause();
             } else if (fd == library.event_fd()) {
                 if (std::shared_ptr<const Snapshot> snap = library.take()) {
                     printf("funeos: library snapshot %u tracks %u albums %u artists\n", snap->tracks(), snap->albums(),
@@ -615,6 +733,7 @@ int main(int argc, char** argv)
         for (const Event& e : evs)
             app.event(e, nms);
         evs.clear();
+        app.tick(nms);
         if (cycles > 0 && next_step == script.size() && nms >= start_ms + script.back().at + 1500)
             running = false;
         if (secs > 0 && nms >= start_ms + secs * 1000)
@@ -630,10 +749,32 @@ int main(int argc, char** argv)
                 first = false;
             }
         }
+        if (!app.screen_on() && lit && !app.animating()) {
+            light.set(0);
+            light_at = -1;
+            p.sleep(true);
+            lit = false;
+        } else if (app.screen_on() && !lit) {
+            p.sleep(false);
+            app.frame(now_ns() / 1000000, p);
+            light_at = now_ns() / 1000000 + kLightDelayMs;
+            lit = true;
+        }
+        if (light_at >= 0 && now_ns() / 1000000 >= light_at) {
+            light.set(light.level);
+            light_at = -1;
+        }
         if (app.animating())
             arm(now_ns());
     }
+    if (!lit)
+        p.sleep(false);
+    if (!lit || light_at >= 0)
+        light.set(light.level);
     st.print(p);
+    player.save_now();
+    if (engine)
+        engine->stop();
     art.stop();
     library.stop();
     persist.stop();

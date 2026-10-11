@@ -1,0 +1,69 @@
+#pragma once
+#include <string>
+
+#include "../core/fx.h"
+#include "../gfx/canvas.h"
+#include "../gfx/font.h"
+#include "../gfx/glyph.h"
+
+namespace fd {
+
+class VolumeHud {
+public:
+    void show(int64_t now, int percent, bool playing, const std::string& artist, const std::string& title);
+    void dismiss() { fade_at_ = -1; shown_ = false; }
+    void invalidate() { num_dirty_ = true; }
+    void set_track(bool playing, const std::string& artist, const std::string& title)
+    {
+        playing_ = playing;
+        artist_ = artist;
+        title_ = title;
+    }
+    void hide(int64_t now)
+    {
+        if (fade_at_ > now)
+            fade_at_ = now;
+    }
+    bool visible(int64_t now) const { return shown_ && (fade_at_ < 0 || now < fade_at_ + fade_ms()); }
+    bool moving(int64_t now) const;
+    int64_t wake_at() const { return fade_at_; }
+    fx opacity(int64_t now) const;
+    void compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& layer, const Surface& dst, int64_t now);
+
+private:
+    static int fade_ms();
+    bool shown_ = false;
+    int percent_ = 0;
+    bool playing_ = false;
+    std::string artist_, title_;
+    int64_t in_at_ = 0, pop_at_ = 0, fade_at_ = -1;
+    fx in_from_ = 0;
+    bool num_dirty_ = true;
+    Rect num_rect_;
+};
+
+class Toast {
+public:
+    void show(int64_t now, const std::string& artist, const std::string& title);
+    void hide() { phase_ = Hidden; }
+    bool visible(int64_t now) const { return phase(now) != Hidden; }
+    bool moving(int64_t now) const;
+    int64_t wake_at(int64_t now) const;
+    Rect rect() const;
+    void draw(Canvas& c, Fonts& f, int64_t now);
+
+private:
+    enum Phase { Hidden, In, Hold, Out };
+    Phase phase(int64_t now) const;
+    fx eased(int64_t now) const;
+    fx text_alpha(int64_t now) const;
+
+    Phase phase_ = Hidden;
+    int64_t in_at_ = 0;
+    fx in_from_ = 0;
+    int64_t hold_at_ = 0;
+    int64_t swap_at_ = -1;
+    std::string artist_, title_, next_artist_, next_title_;
+};
+
+}

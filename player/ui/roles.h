@@ -36,6 +36,15 @@ inline constexpr Role gridCaption = FD_ROLE(gridCaption, tok::tracking);
 inline constexpr Role dialogTitle = FD_ROLE(dialogTitle, tok::tracking);
 inline constexpr Role dialogItem = FD_ROLE(dialogItem, tok::tracking);
 inline constexpr Role overlayLabel = FD_ROLE(overlayLabel, tok::tracking);
+inline constexpr Role npArtist = FD_ROLE(npArtist, tok::tracking);
+inline constexpr Role npAlbum = FD_ROLE(npAlbum, tok::tracking);
+inline constexpr Role npTitle = FD_ROLE(npTitle, tok::tracking);
+inline constexpr Role npNext = FD_ROLE(npNext, tok::tracking);
+inline constexpr Role time = FD_ROLE(time, tok::tracking);
+inline constexpr Role toastArtist = FD_ROLE(toastArtist, tok::tracking);
+inline constexpr Role toastTitle = FD_ROLE(toastTitle, tok::tracking);
+inline constexpr Role overlayNumber{tok::type_overlayNumber_size, weight_of(tok::type_overlayNumber_style), Case::Mixed,
+                                    tok::overlayLit, tok::tracking};
 }
 
 #undef FD_ROLE

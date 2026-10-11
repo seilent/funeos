@@ -77,6 +77,34 @@ void coverage_scaled(const Surface& layer, const Surface& dst, Rect p, fx scale,
     }
 }
 
+void blend_scaled(const Surface& layer, const Surface& dst, fx scale, int cx, int cy, uint32_t bg, int a)
+{
+    if (a <= 0 || scale <= 0)
+        return;
+    int64_t inv = ((int64_t)kOne << kFxBits) / scale;
+    int src_col[kMemW];
+    for (int y = 0; y < kMemW; y++) {
+        int sy = cy + (int)(((int64_t)(y - cy) * inv + kHalf) >> kFxBits);
+        src_col[y] = sy >= 0 && sy < kPortraitH ? sy : -1;
+    }
+    for (int x = 0; x < kPortraitW; x++) {
+        int sx = cx + (int)(((int64_t)(x - cx) * inv + kHalf) >> kFxBits);
+        if (sx < 0 || sx >= kPortraitW)
+            continue;
+        const uint32_t* s = layer.mem_row(kMemH - 1 - sx);
+        uint32_t* row = dst.mem_row(kMemH - 1 - x);
+        for (int y = 0; y < kMemW; y++) {
+            int sc = src_col[y];
+            if (sc < 0)
+                continue;
+            uint32_t v = s[sc];
+            if (v == bg)
+                continue;
+            row[y] = a >= 256 ? v : blend_px(row[y], v, a);
+        }
+    }
+}
+
 void swivel_cols(fx angle, int hinge, int d, SwivelCol* cols)
 {
     fx c = cos_deg(angle), sn = sin_deg(angle);

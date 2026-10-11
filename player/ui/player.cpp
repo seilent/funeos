@@ -1,0 +1,317 @@
+#include "player.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <ctime>
+
+#include "../audio/src/state.h"
+#include "../core/fx.h"
+#include "../lib/persist.h"
+#include "../lib/util.h"
+#include "tokens.h"
+
+namespace fd {
+
+namespace {
+
+constexpr uint32_t kUnresolved = 0xFFFFFFFEu;
+constexpr int64_t kRestartMs = 3000;
+constexpr int64_t kSaveEveryMs = 60000;
+constexpr int64_t kVolumeSaveMs = 500;
+constexpr int kStepPct = (int)(tok::volume_stepDefault >> kFxBits);
+
+std::vector<uint8_t> bytes(const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); }
+
+}
+
+int volume_percent(int control) { return (std::clamp(control, 0, fa::kMaxVolume) * 100 + fa::kMaxVolume / 2) / fa::kMaxVolume; }
+
+int volume_step(int control, int detents)
+{
+    int p = std::clamp(volume_percent(control) + detents * kStepPct, 0, 100);
+    int v = (p * fa::kMaxVolume + 50) / 100;
+    if (detents > 0 && v <= control)
+        v = control + 1;
+    if (detents < 0 && v >= control)
+        v = control - 1;
+    return std::clamp(v, 0, fa::kMaxVolume);
+}
+
+Player::Player(fa::Engine* eng) : eng_(eng), q_((uint32_t)time(nullptr)), session_(eng, &q_) {}
+
+void Player::attach(Persist* persist, const std::string& data_dir, const std::string& root)
+{
+    persist_ = persist;
+    dir_ = data_dir;
+    root_ = root;
+}
+
+void Player::start_volume(bool headphones)
+{
+    int v = -1;
+    bool saved = fa::load_volume(dir_, v);
+    if (!saved)
+        v = fa::kSafeVolume;
+    bool known = saved && headphones;
+    vol_ = known ? v : std::min(v, fa::kSafeVolume);
+    if (eng_)
+        eng_->set_volume(vol_, true);
+    printf("funeos: volume %d (%s%s)\n", vol_, saved ? "saved" : "stock", known ? "" : ", clamped to 120");
+}
+
+bool Player::restore()
+{
+    fa::PlayState st;
+    if (!eng_ || !fa::load_state(dir_, st))
+        return false;
+    session_.restore(st, true);
+    rows_.assign(q_.count(), kUnresolved);
+    saved_rev_ = q_.rev();
+    queue_saved_ = true;
+    last_key_ = current_key();
+    printf("funeos: restored %u tracks at %u, %llu frames, paused\n", q_.count(), q_.current_row(),
+           (unsigned long long)st.position);
+    return true;
+}
+
+void Player::set_library(std::shared_ptr<const Snapshot> s)
+{
+    snap_ = std::move(s);
+    std::fill(rows_.begin(), rows_.end(), kUnresolved);
+}
+
+bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start)
+{
+    if (!snap_ || tracks.empty() || start >= tracks.size())
+        return false;
+    std::vector<std::string> paths;
+    paths.reserve(tracks.size());
+    PathRec rec;
+    rows_.clear();
+    for (uint32_t t : tracks) {
+        bool ok = t < snap_->tracks() && snap_->path(t, rec);
+        paths.push_back(ok ? root_ + "/" + rec.path : std::string());
+        rows_.push_back(ok ? t : kNone);
+    }
+    q_.set(paths, (int)start, q_.shuffle());
+    if (eng_)
+        session_.play_slot(q_.current_slot(), 0, false);
+    else
+        shown_ = fa::Session::Status::Playing;
+    rate_key_ = 0;
+    save_queue();
+    save_state();
+    return true;
+}
+
+bool Player::playing() const
+{
+    return (eng_ ? session_.status() : shown_) == fa::Session::Status::Playing;
+}
+
+void Player::toggle()
+{
+    if (q_.empty())
+        return;
+    if (eng_)
+        session_.toggle();
+    else
+        shown_ = playing() ? fa::Session::Status::Paused : fa::Session::Status::Playing;
+    save_state();
+}
+
+void Player::pause()
+{
+    if (!playing())
+        return;
+    if (eng_)
+        session_.pause();
+    else
+        shown_ = fa::Session::Status::Paused;
+    save_state();
+}
+
+void Player::next()
+{
+    if (q_.empty())
+        return;
+    if (eng_) {
+        session_.next();
+    } else {
+        int s = q_.next_slot();
+        if (s >= 0)
+            q_.select_slot((uint32_t)s);
+    }
+}
+
+void Player::prev()
+{
+    if (q_.empty())
+        return;
+    if (eng_) {
+        if (session_.status() != fa::Session::Status::Stopped && position_ms() >= kRestartMs)
+            session_.seek(0);
+        else
+            session_.prev();
+        return;
+    }
+    int s = q_.prev_slot();
+    if (s >= 0)
+        q_.select_slot((uint32_t)s);
+}
+
+void Player::toggle_shuffle()
+{
+    if (q_.empty())
+        return;
+    q_.set_shuffle(!q_.shuffle());
+    if (eng_)
+        session_.requeue();
+    save_queue();
+    save_state();
+}
+
+void Player::cycle_repeat()
+{
+    fa::Repeat r = q_.repeat();
+    q_.set_repeat(r == fa::Repeat::Off ? fa::Repeat::All : r == fa::Repeat::All ? fa::Repeat::One : fa::Repeat::Off);
+    if (eng_ && !q_.empty())
+        session_.requeue();
+    save_state();
+}
+
+void Player::step_volume(int detents, int64_t now)
+{
+    int v = volume_step(vol_, detents);
+    if (v == vol_)
+        return;
+    vol_ = v;
+    if (eng_)
+        eng_->set_volume(vol_, true);
+    vol_changed_ = now;
+}
+
+uint32_t Player::current_key() const { return q_.empty() ? 0 : q_.key(q_.current_row()); }
+
+bool Player::tick(int64_t now)
+{
+    now_ = now;
+    if (eng_) {
+        fa::EngineEvent ev;
+        while (eng_->poll(ev)) {
+            session_.handle(ev);
+            if (ev.type == fa::EngineEvent::Started) {
+                rate_ = ev.fmt.rate;
+                rate_key_ = ev.track;
+            } else if (ev.type == fa::EngineEvent::DecodeFailed || ev.type == fa::EngineEvent::ReadFailed) {
+                int row = q_.row_of_key(ev.track);
+                fprintf(stderr, "funeos: %s failed: %s\n", ev.type == fa::EngineEvent::ReadFailed ? "read" : "decode",
+                        row < 0 ? "?" : q_.path((uint32_t)row).c_str());
+            }
+        }
+    }
+    uint32_t key = current_key();
+    bool changed = key != last_key_;
+    last_key_ = key;
+    fa::Session::Status st = eng_ ? session_.status() : shown_;
+    if (changed && !q_.empty())
+        printf("funeos: track %u of %u: %s\n", q_.current_slot() + 1, q_.count(), q_.path(q_.current_row()).c_str());
+    if (st != last_status_)
+        printf("funeos: %s\n", st == fa::Session::Status::Playing ? "playing" : st == fa::Session::Status::Paused ? "paused" : "stopped");
+    if (changed || st != last_status_) {
+        last_status_ = st;
+        save_state();
+    } else if (st == fa::Session::Status::Playing && now - last_save_ >= kSaveEveryMs) {
+        save_state();
+    } else if (vol_changed_ >= 0 && now - vol_changed_ >= kVolumeSaveMs) {
+        save_state();
+    }
+    return changed;
+}
+
+void Player::save_now()
+{
+    save_queue();
+    save_state();
+}
+
+void Player::save_queue()
+{
+    if (!persist_ || !eng_ || q_.empty())
+        return;
+    if (queue_saved_ && q_.rev() == saved_rev_)
+        return;
+    persist_->write(dir_ + "/queue.bin", bytes(fa::encode_queue(session_.snapshot())));
+    saved_rev_ = q_.rev();
+    queue_saved_ = true;
+}
+
+void Player::save_state()
+{
+    last_save_ = now_;
+    vol_changed_ = -1;
+    if (!persist_ || !eng_)
+        return;
+    fa::PlayState st;
+    st.index = q_.empty() ? 0 : q_.current_row();
+    st.position = session_.status() == fa::Session::Status::Stopped ? 0 : session_.position();
+    st.shuffle = q_.shuffle();
+    st.repeat = q_.repeat();
+    st.playing = session_.status() == fa::Session::Status::Playing;
+    st.rev = q_.rev();
+    st.volume = vol_;
+    persist_->write(dir_ + "/state.json", bytes(fa::encode_state(st)));
+}
+
+uint32_t Player::resolve(uint32_t row) const
+{
+    if (!snap_)
+        return kNone;
+    const std::string& p = q_.path(row);
+    if (p.size() <= root_.size() + 1 || p.compare(0, root_.size(), root_) || p[root_.size()] != '/')
+        return kNone;
+    std::string rel = p.substr(root_.size() + 1);
+    uint64_t ids[4];
+    for (int s = 0; s < 4; s++)
+        ids[s] = hash64(rel, (uint64_t)s);
+    PathRec rec;
+    for (uint32_t i = 0; i < snap_->tracks(); i++) {
+        uint64_t id = snap_->track(i).id;
+        for (uint64_t h : ids)
+            if (id == h && snap_->path(i, rec) && rec.path == rel)
+                return i;
+    }
+    return kNone;
+}
+
+uint32_t Player::track_of_row(uint32_t row) const
+{
+    if (row >= rows_.size())
+        return kNone;
+    if (rows_[row] == kUnresolved)
+        rows_[row] = resolve(row);
+    return rows_[row];
+}
+
+uint32_t Player::track() const { return q_.empty() ? kNone : track_of_row(q_.current_row()); }
+
+uint32_t Player::next_track() const
+{
+    if (q_.empty())
+        return kNone;
+    std::vector<uint32_t> up = q_.upcoming(1);
+    return up.empty() ? kNone : track_of_row(q_.row_at(up[0]));
+}
+
+int64_t Player::position_ms() const
+{
+    if (!eng_ || q_.empty())
+        return 0;
+    uint32_t rate = rate_key_ == current_key() ? rate_ : 0;
+    uint32_t t = track();
+    if (!rate && t != kNone && snap_)
+        rate = snap_->track(t).rate;
+    return rate ? (int64_t)(session_.position() * 1000 / rate) : 0;
+}
+
+}

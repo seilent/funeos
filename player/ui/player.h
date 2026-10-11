@@ -1,0 +1,72 @@
+#pragma once
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "../audio/src/engine.h"
+#include "../audio/src/queue.h"
+#include "../audio/src/session.h"
+#include "../lib/index.h"
+
+namespace fd {
+
+class Persist;
+
+int volume_percent(int control);
+int volume_step(int control, int detents);
+
+class Player {
+public:
+    explicit Player(fa::Engine* eng);
+    void attach(Persist* persist, const std::string& data_dir, const std::string& root);
+    void start_volume(bool headphones);
+    bool restore();
+    void set_library(std::shared_ptr<const Snapshot> s);
+
+    bool play(const std::vector<uint32_t>& tracks, uint32_t start);
+    void toggle();
+    void pause();
+    void next();
+    void prev();
+    void toggle_shuffle();
+    void cycle_repeat();
+    void step_volume(int detents, int64_t now);
+
+    bool tick(int64_t now);
+    void save_now();
+
+    bool empty() const { return q_.empty(); }
+    bool playing() const;
+    bool shuffle() const { return q_.shuffle(); }
+    fa::Repeat repeat() const { return q_.repeat(); }
+    int volume() const { return vol_; }
+    int percent() const { return volume_percent(vol_); }
+    uint32_t track() const;
+    uint32_t next_track() const;
+    int64_t position_ms() const;
+    std::shared_ptr<const Snapshot> library() const { return snap_; }
+
+private:
+    uint32_t track_of_row(uint32_t row) const;
+    uint32_t resolve(uint32_t row) const;
+    uint32_t current_key() const;
+    void save_state();
+    void save_queue();
+
+    fa::Engine* eng_ = nullptr;
+    Persist* persist_ = nullptr;
+    std::string dir_, root_;
+    fa::PlayQueue q_;
+    fa::Session session_;
+    std::shared_ptr<const Snapshot> snap_;
+    mutable std::vector<uint32_t> rows_;
+    fa::Session::Status shown_ = fa::Session::Status::Stopped;
+    int vol_ = fa::kSafeVolume;
+    uint32_t rate_ = 0, rate_key_ = 0, last_key_ = 0;
+    uint32_t saved_rev_ = 0;
+    bool queue_saved_ = false;
+    int64_t now_ = 0, last_save_ = 0, vol_changed_ = -1;
+    fa::Session::Status last_status_ = fa::Session::Status::Stopped;
+};
+
+}

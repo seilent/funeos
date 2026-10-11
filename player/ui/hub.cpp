@@ -126,6 +126,16 @@ public:
         uint32_t v = rows_[row];
         return v & kDiv ? (int)(v & ~kDiv) : s_->track(s_->song_order(v)).section;
     }
+    bool tracks(int row, int, std::vector<uint32_t>& out, uint32_t& start) const override
+    {
+        if (row < 0 || row >= count() || (rows_[row] & kDiv))
+            return false;
+        out.resize(s_->tracks());
+        for (uint32_t i = 0; i < s_->tracks(); i++)
+            out[i] = s_->song_order(i);
+        start = rows_[row];
+        return true;
+    }
 };
 
 class AlbumModel : public SectionModel {
@@ -199,6 +209,18 @@ public:
     {
         size_t i = (size_t)row * kCols + col;
         return i < cells_.size() && (cells_[i] & kDiv);
+    }
+    bool tracks(int row, int col, std::vector<uint32_t>& out, uint32_t& start) const override
+    {
+        size_t i = (size_t)row * kCols + col;
+        if (row < 0 || col < 0 || i >= cells_.size() || (cells_[i] & kDiv))
+            return false;
+        const LibAlbum& a = s_->album(cells_[i]);
+        out.clear();
+        for (uint32_t k = 0; k < a.count; k++)
+            out.push_back(s_->album_track(a.first + k));
+        start = 0;
+        return !out.empty();
     }
 
 private:
@@ -473,6 +495,13 @@ int Hub::focus_section() const
     return m->section_at(pane.focus_row(), pane.focus_col());
 }
 
+bool Hub::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
+{
+    const ListView& pane = panes_[pivot_];
+    const SectionModel* m = models_[pivot_].get();
+    return m && m->count() && m->tracks(pane.focus_row(), pane.focus_col(), tracks, start);
+}
+
 void Hub::jump(int section, int64_t now)
 {
     SectionModel* m = models_[pivot_].get();
@@ -501,8 +530,6 @@ Hub::Act Hub::event(const Event& e, int64_t now)
         if (m && m->count() && m->is_letter(pane.focus_row(), pane.focus_col()))
             return Act::Jump;
         return m && m->count() ? Act::Select : Act::None;
-    case Ev::Prev:
-        return Act::Back;
     case Ev::TouchDown:
         touch_x_ = e.x;
         touch_y_ = e.y;

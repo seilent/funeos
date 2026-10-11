@@ -9,6 +9,8 @@ namespace fd {
 
 enum class PresentMode { Direct, Copy, Warp };
 
+constexpr unsigned long kFbSleep = 0x80044620;
+
 class Presenter {
 public:
     ~Presenter();
@@ -24,6 +26,7 @@ public:
 
     void present(Rect portrait_dirty);
     void present_warp();
+    void sleep(bool on);
 
 private:
     void copy_rows(Rect mem);

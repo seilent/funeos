@@ -1,0 +1,296 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+t=$r/tmp
+run=$t/funeos-bt
+lock=$t/funeos-bt.lock
+ok=$t/funeos-bt.ok
+stockboot=$t/funeos-bt.stockboot
+hand=$t/funeos-bt.handoff
+log=$t/funeos-bt.log
+bin=${FUNEOS_BT_BIN:-$r/usr/libexec/funeos-bt}
+etc=${FUNEOS_BT_ETC:-$r/etc/funeos-bt}
+sock=$r/var/run/dbus/system_bus_socket
+rfkill=$r/sys/class/rfkill/rfkill0/state
+hci=$r/sys/class/bluetooth/hci0
+off=${FUNEOS_BT_OFF:-0.5}
+wait=${FUNEOS_BT_WAIT:-20}
+own=0
+
+rotate() {
+    local n
+    n=$(wc -c < "$1" 2> /dev/null)
+    [ "${n:-0}" -gt 262144 ] && mv -f "$1" "$1.1"
+}
+
+say() {
+    local up x
+    read up x < /proc/uptime
+    echo "$up funeos-bt[$$] $*" >> "$log"
+}
+
+running() {
+    local s x
+    [ -n "$1" ] && [ -r "/proc/$1/stat" ] || return 1
+    read -r x x s x < "/proc/$1/stat" || return 1
+    [ "$s" != Z ]
+}
+
+named() {
+    running "$1" || return 1
+    case $(tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null) in
+        *"$2"*) return 0 ;;
+    esac
+    return 1
+}
+
+pid_of() {
+    local p c
+    [ -r "$run/$1.pid" ] || return 1
+    read -r p c < "$run/$1.pid"
+    named "$p" "$c" || return 1
+    echo "$p"
+}
+
+start() {
+    local name=$1 out=$run/$1.log
+    shift
+    [ "$name" = bluealsad ] && out=/dev/null
+    [ "$out" = /dev/null ] || rotate "$out"
+    "$@" 3>&- < /dev/null >> "$out" 2>&1 &
+    echo "$! $*" > "$run/$name.pid"
+    say "start $name $! $*"
+}
+
+unlock() {
+    [ $own = 1 ] && [ "$(cat "$lock/pid" 2>/dev/null)" = $$ ] && rm -rf "$lock"
+    own=0
+}
+
+cs() {
+    local u x
+    read u x < /proc/uptime
+    echo "${u%.*}${u#*.}"
+}
+
+take() {
+    local limit=$(($1 * 100)) t0 empty=0 p s
+    t0=$(cs)
+    while ! mkdir "$lock" 2> /dev/null; do
+        p=$(cat "$lock/pid" 2>/dev/null)
+        if [ -z "$p" ]; then
+            empty=$((empty + 1))
+        else
+            empty=0
+        fi
+        if { [ -n "$p" ] && ! named "$p" funeos-bt; } || [ $empty -ge 10 ]; then
+            s=$lock.stale.$$
+            mv "$lock" "$s" 2> /dev/null && rm -rf "$s" && say "stale lock of ${p:-none} taken over"
+            continue
+        fi
+        if [ $(($(cs) - t0)) -ge $limit ]; then
+            [ "$2" = kill ] || { say "lock held by $p, timed out"; return 1; }
+            if named "$p" funeos-bt; then
+                local g me x
+                read -r x x x x g x < "/proc/$p/stat"
+                read -r x x x x me x < "/proc/$$/stat"
+                if [ "$g" = "$p" ] && [ "$g" != "$me" ]; then
+                    kill -9 -"$p" && say "lock holder group $p killed"
+                else
+                    kill -9 "$p" && say "lock holder $p killed"
+                fi
+            fi
+            s=$lock.stale.$$
+            mv "$lock" "$s" 2> /dev/null && rm -rf "$s"
+            t0=$(cs)
+            continue
+        fi
+        sleep 0.2
+    done
+    echo $$ > "$lock/pid"
+    own=1
+    trap unlock EXIT
+    trap 'exit 1' TERM INT
+}
+
+reap() {
+    local n p left= i
+    for n in "$@"; do
+        p=$(pid_of "$n") || continue
+        kill -TERM "$p" 2> /dev/null
+        say "term $n $p"
+        left="$left $n:$p"
+    done
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        [ -n "$left" ] || break
+        local still=
+        for n in $left; do
+            named "${n#*:}" "$(cut -d' ' -f2- "$run/${n%%:*}.pid" 2>/dev/null)" && still="$still $n"
+        done
+        left=$still
+        [ -n "$left" ] && sleep 0.2
+    done
+    for n in $left; do
+        p=${n#*:}
+        named "$p" "$(cut -d' ' -f2- "$run/${n%%:*}.pid" 2>/dev/null)" && kill -9 "$p" 2> /dev/null && say "kill ${n%%:*} $p"
+    done
+    for n in "$@"; do
+        rm -f "$run/$n.pid"
+    done
+}
+
+wait_for() {
+    local limit=$(($1 * 10)) i=0
+    shift
+    while ! "$@"; do
+        i=$((i + 1))
+        [ $i -ge $limit ] && return 1
+        sleep 0.1
+    done
+    return 0
+}
+
+stop_body() {
+    reap bluealsad bluetoothd hciattach bus
+    rm -f "$run/bluealsad.role" "$sock"
+    echo 0 > "$rfkill" 2>/dev/null
+    say "rfkill 0"
+    rm -f "$ok"
+}
+
+hexname() {
+    awk '
+        function hx(s,  i, v) {
+            v = 0
+            for (i = 1; i <= length(s); i++) v = v * 16 + index("0123456789abcdef", tolower(substr(s, i, 1))) - 1
+            return v
+        }
+        /^&0108 = / {
+            for (i = 3; i <= NF; i++) {
+                a = hx(substr($i, 3, 2)); b = hx(substr($i, 1, 2))
+                if (a) printf "%c", a
+                if (b) printf "%c", b
+            }
+        }' "$1"
+}
+
+psr() {
+    local src=$r/etc/csr8811.psr dst=$run/csr8811.psr a n
+    a=$("$r/usr/bin/sa_config" bt_addr 2>/dev/null | awk '{split($0, d, ":"); print "00" d[4], d[5] d[6], "00" d[3], d[1] d[2]}')
+    n=
+    [ -f "$r/usr/resource/bt_name" ] && n=$("$r/usr/bin/sa_config" bt_csr_name 2>/dev/null)
+    awk -v a="$a" -v n="$n" '
+        /^&0001 = / && a != "" { print "&0001 = " a; next }
+        /^&0108 = / && n != "" { print "&0108 = " n; next }
+        { print }' "$src" > "$dst"
+    FUNEOS_BT_NAME=$(hexname "$dst") awk '{
+        i = index($0, "@NAME@")
+        if (i) $0 = substr($0, 1, i - 1) ENVIRON["FUNEOS_BT_NAME"] substr($0, i + 6)
+        print
+    }' "$etc/main.conf.in" > "$run/main.conf"
+}
+
+failed() {
+    say "init failed: $*"
+    stop_body
+    exit 1
+}
+
+bus_up() { [ -S "$sock" ]; }
+hci_up() { [ -d "$hci" ]; }
+
+cmd_init() {
+    take "$wait" || exit 1
+    if [ -e "$stockboot" ]; then
+        say "init refused, stock owns the controller this boot"
+        exit 1
+    fi
+    if [ -e "$ok" ] && pid_of bluetoothd > /dev/null; then
+        say "init: stack already up"
+        exit 0
+    fi
+    : > "$ok"
+    mkdir -p "$run" "$(dirname "$sock")"
+    reap bluealsad bluetoothd hciattach bus
+    rm -f "$run/bluealsad.role"
+    echo 0 > "$rfkill"
+    sleep "$off"
+    echo 1 > "$rfkill"
+    say "rfkill cycled"
+    rm -f "$sock"
+    start bus "$r/usr/bin/dbus-daemon" --config-file="$etc/system.conf" --nofork --nopidfile
+    wait_for 2 bus_up || failed "no bus socket"
+    say "bus socket up"
+    psr
+    "$r/usr/bin/bccmd" -t bcsp -d "$r/dev/ttyS0" -b 115200 psload -r "$run/csr8811.psr" >> "$run/bccmd.log" 2>&1 ||
+        failed "bccmd psload"
+    start hciattach "$r/usr/bin/hciattach" -n -s 115200 ttyS0 any 3000000
+    wait_for 10 hci_up || failed "no hci0"
+    say "hci0 up"
+    start bluetoothd "$bin/bluetoothd" -n -f "$run/main.conf" -P hostname,battery,deviceinfo,scanparam,gap,rap
+    sleep 0.2
+    pid_of bluetoothd > /dev/null || failed "bluetoothd exited"
+    say "init done"
+    exit 0
+}
+
+cmd_stop() {
+    take "$wait" kill
+    stop_body
+    say "stopped"
+    exit 0
+}
+
+cmd_role() {
+    local role=$1
+    shift
+    case $role in
+        sink|source|none) ;;
+        --query)
+            take "$wait" || exit 1
+            pid_of bluealsad > /dev/null && [ -r "$run/bluealsad.role" ] || exit 1
+            cat "$run/bluealsad.role"
+            exit 0
+            ;;
+        *) echo "usage: funeos-bt role sink|source|none [ARGS] | --query" >&2; exit 2 ;;
+    esac
+    take "$wait" || exit 1
+    reap bluealsad
+    rm -f "$run/bluealsad.role"
+    [ $role = none ] && exit 0
+    [ -e "$ok" ] && pid_of bluetoothd > /dev/null || { say "role $role refused, no stack"; exit 1; }
+    start bluealsad "$bin/bluealsad" -p a2dp-$role "$@"
+    sleep 0.2
+    pid_of bluealsad > /dev/null || { say "bluealsad exited"; rm -f "$run/bluealsad.pid"; exit 1; }
+    echo "$role $*" > "$run/bluealsad.role"
+    exit 0
+}
+
+cmd_handoff() {
+    echo $$ > "$hand"
+    take "$wait" kill
+    if [ -e "$stockboot" ]; then
+        say "handoff: stock already up"
+    else
+        if [ -e "$ok" ]; then
+            stop_body
+            sleep "$off"
+        fi
+        : > "$stockboot"
+        say "handoff: bt_init"
+        "$r/usr/bin/bt_init" 3>&- < /dev/null > /dev/null 2>&1
+        say "handoff: bt_init returned"
+    fi
+    rm -f "$hand"
+    exit 0
+}
+
+mkdir -p "$t"
+rotate "$log"
+case ${1:-} in
+    init) cmd_init ;;
+    stop) cmd_stop ;;
+    role) shift; cmd_role "$@" ;;
+    handoff) cmd_handoff ;;
+    *) echo "usage: funeos-bt init|stop|role ROLE [ARGS]|role --query|handoff" >&2; exit 2 ;;
+esac

@@ -8,6 +8,8 @@ qemu=$(command -v qemu-mipsel-static) || { echo "launcher-test: qemu-mipsel-stat
 base=$(realpath -m "$work/launcher")
 launcher=$repo/overlay/player/usr/bin/funeos.sh
 s92=$repo/overlay/player/etc/init.d/S92_03_start_music_player
+s40=$repo/overlay/player/etc/init.d/S40bt_init
+fbt=$repo/overlay/player/usr/libexec/funeos-bt/funeos-bt
 [[ -x $rootfs/bin/busybox ]] || { echo "launcher-test: no stock rootfs, run fw.sh unpack" >&2; exit 1; }
 
 bb() {
@@ -32,6 +34,10 @@ echo "$n $self args=[$*] runs=$(cat "$r/data/funeos/runs" 2>/dev/null) c=$(cat "
 echo $$ > "$r/ev/pid.$$"
 echo "${FUNEOS_SYS:-}" > "$r/ev/sys.$n"
 echo $n > "$r/ev/starts"
+if [[ " $* " == *" --safe "* && -e $r/usr/libexec/funeos-bt/funeos-bt ]]; then
+    "$QEMU_LD_PREFIX/bin/busybox" sh "$r/usr/libexec/funeos-bt/funeos-bt" stop
+    echo "$(cut -d' ' -f1 /proc/uptime) funeos $n safe stop rc $?" >> "$r/ev/bt.log"
+fi
 trap 'echo "$n term $(up)" >> "$r/ev/events"; : > "$t/funeos.stop"; : > "$r/data/funeos/clean"; rm -f "$r/ev/pid.$$"; exit 0' TERM
 seq=0
 hb=1
@@ -72,6 +78,102 @@ rm -f "$r/ev/pid.$$"
 EOF
 }
 
+fake_bt() {
+    cat <<'EOF'
+#!/bin/bash
+PATH=/usr/bin:/bin
+self=$(readlink -f "$0")
+name=${self##*/}
+r=${self%/usr/bin/$name}
+r=${r%/usr/libexec/funeos-bt/$name}
+log() { echo "$(cut -d' ' -f1 /proc/uptime) $name $*" >> "$r/ev/bt.log"; }
+rf() { cat "$r/sys/class/rfkill/rfkill0/state"; }
+delay() { [[ -r $r/ev/delay.$name ]] && sleep "$(cat "$r/ev/delay.$name")"; }
+case $name in
+    bt_init)
+        log "run rfkill $(rf)"
+        delay
+        echo 1 > "$r/sys/class/rfkill/rfkill0/state"
+        : > "$r/tmp/bt_init_ok"
+        log done
+        exit 0
+        ;;
+    bt_done|bt_aptx_init)
+        log run
+        exit 0
+        ;;
+    sa_config)
+        [[ $1 == bt_addr ]] && echo 02:11:22:33:44:55
+        [[ $1 == bt_csr_name ]] && echo 6948 6964 737a 4120 3850 0030
+        exit 0
+        ;;
+    bccmd)
+        log "psload rfkill $(rf)"
+        delay
+        exit "$(cat "$r/ev/rc.bccmd" 2>/dev/null || echo 0)"
+        ;;
+esac
+log "start $$ $*"
+trap 'log "term $$"; [[ $name == hciattach ]] && rmdir "$r/sys/class/bluetooth/hci0" 2>/dev/null; exit 0' TERM
+delay
+case $name in
+    dbus-daemon)
+        mkdir -p "$r/var/run/dbus"
+        (cd "$r/var/run/dbus" && python3 -c 'import socket; socket.socket(socket.AF_UNIX).bind("system_bus_socket")')
+        ;;
+    hciattach)
+        mkdir -p "$r/sys/class/bluetooth/hci0"
+        ;;
+esac
+while :; do sleep 1 & wait $!; done
+EOF
+}
+
+bt_root() {
+    local f
+    mkdir -p "$root"/usr/libexec/funeos-bt "$root"/usr/share/funeos "$root"/etc/funeos-bt \
+        "$root"/sys/class/rfkill/rfkill0 "$root"/sys/class/bluetooth "$root"/var/run "$root"/usr/resource "$root"/dev
+    cp "$fbt" "$root/usr/libexec/funeos-bt/funeos-bt"
+    cp "$repo/overlay/player/usr/share/funeos/stockrule.sh" "$root/usr/share/funeos/"
+    cp "$repo/overlay/player/etc/funeos-bt/main.conf.in" "$repo/overlay/player/etc/funeos-bt/system.conf" \
+        "$root/etc/funeos-bt/"
+    cp "$s40" "$root/etc/init.d/S40"
+    cp "$rootfs/etc/csr8811.psr" "$root/etc/csr8811.psr"
+    : > "$root/usr/resource/bt_name"
+    echo 0 > "$root/sys/class/rfkill/rfkill0/state"
+    for f in usr/bin/dbus-daemon usr/bin/bccmd usr/bin/hciattach usr/bin/bt_init usr/bin/bt_done usr/bin/bt_aptx_init \
+        usr/bin/sa_config usr/libexec/funeos-bt/bluetoothd usr/libexec/funeos-bt/bluealsad; do
+        fake_bt > "$root/$f"
+        chmod 755 "$root/$f"
+    done
+}
+
+fbt_run() {
+    bb "$root/usr/libexec/funeos-bt/funeos-bt" "$@"
+}
+
+btlog() { cat "$root/ev/bt.log" 2>/dev/null; }
+btcount() { btlog | grep -c -- "$1"; }
+rfk() { cat "$root/sys/class/rfkill/rfkill0/state"; }
+btpid() { cut -d' ' -f1 "$root/tmp/funeos-bt/$1.pid" 2>/dev/null; }
+bt_up() { [[ -e $root/tmp/funeos-bt.ok ]] && alive "$(btpid bluetoothd)"; }
+bt_down() {
+    local n
+    for n in bus hciattach bluetoothd bluealsad; do
+        [[ -e $root/tmp/funeos-bt/$n.pid ]] && return 1
+    done
+    [[ ! -e $root/tmp/funeos-bt.ok && $(rfk) == 0 && ! -e $root/var/run/dbus/system_bus_socket ]]
+}
+bt_fakes() { pgrep -f "$root/usr/(bin/(dbus-daemon|hciattach)|libexec/funeos-bt/(bluetoothd|bluealsad))" | wc -l; }
+order() { btlog | awk -v a="$1" -v b="$2" 'index($0, a) && !x {x = NR} index($0, b) {y = NR} END {exit !(x && y && x < y)}'; }
+holder() {
+    bash -c 'exec -a funeos-bt-holder sleep 100' &
+    holder_pid=$!
+    mkdir -p "$root/tmp/funeos-bt.lock"
+    echo $holder_pid > "$root/tmp/funeos-bt.lock/pid"
+}
+
+
 fake_poweroff() {
     cat <<'EOF'
 #!/bin/bash
@@ -109,6 +211,7 @@ mkroot() {
     chmod 755 "$root/usr/bin/funeos" "$root/usr/bin/hiby_player.sh" "$root/sbin/poweroff"
     sed "s|/usr/bin/funeos.sh|sh $launcher|" "$s92" > "$root/etc/init.d/S92"
     printf '%s\n' "${2:-run}" > "$root/plan"
+    bt_root
     fails=()
 }
 
@@ -332,6 +435,7 @@ t_row_poweroff() {
     expect "launcher ended" until_true 12 no_lock
     expect "n0 seen before poweroff, n 0" grep -q "poweroff n0=1 runs=0" "$root/ev/events"
     expect "n 0" eq "$(runs)" 0
+    until_true 3 test -s "$root/ev/poweroff"
     expect "poweroff run once" eq "$(wc -l < "$root/ev/poweroff" 2>/dev/null)" 1
     sleep 3
     expect "no new start" eq "$(starts)" 1
@@ -851,6 +955,341 @@ t_garbage_runs() {
     expect "unparsable n reads 0" eq "$(runs)" 1
     expect "unparsable c reads 0" eq "$(started_with 1 | cut -d' ' -f3)" "args=[]"
     finish garbage_runs
+}
+
+t_bt_s40_stock() {
+    mkroot bt_s40_stock
+    : > "$root/data/funeos/stock"
+    bb "$root/etc/init.d/S40" start
+    expect "S40 start rc 0" eq $? 0
+    expect "stockboot" test -e "$root/tmp/funeos-bt.stockboot"
+    expect "bt_init ran" until_true 5 test -e "$root/tmp/bt_init_ok"
+    sleep 1
+    expect "bt_init once" eq "$(btcount 'bt_init run')" 1
+    expect "no funeos-bt init" test ! -e "$root/tmp/funeos-bt.ok"
+    rm -f "$root/data/funeos/stock" "$root/tmp/funeos-bt.stockboot" "$root/tmp/bt_init_ok"
+    setn 3
+    bb "$root/etc/init.d/S40" start
+    expect "n 3 stockboot" test -e "$root/tmp/funeos-bt.stockboot"
+    expect "n 3 bt_init" until_true 5 test -e "$root/tmp/bt_init_ok"
+    finish bt_s40_stock
+}
+
+t_bt_s40_funeos() {
+    local t0 t1
+    mkroot bt_s40_funeos
+    setn 2
+    t0=$(date +%s.%N)
+    bb "$root/etc/init.d/S40" start
+    expect "S40 start rc 0" eq $? 0
+    t1=$(date +%s.%N)
+    expect "S40 start returns at once" awk -v a="$t0" -v b="$t1" 'BEGIN {exit !(b - a < 2)}'
+    expect "stack up" until_true 10 bt_up
+    expect "no stockboot" test ! -e "$root/tmp/funeos-bt.stockboot"
+    expect "rfkill 1" eq "$(rfk)" 1
+    expect "psload after rfkill 1" eq "$(btcount 'psload rfkill 1')" 1
+    expect "bus before hciattach" order "dbus-daemon start" "hciattach start"
+    expect "hciattach before bluetoothd" order "hciattach start" "bluetoothd start"
+    expect "hciattach -n" btlog_has "hciattach start [0-9]* -n -s 115200 ttyS0 any 3000000"
+    expect "bus nofork nopidfile" btlog_has "dbus-daemon start [0-9]* --config-file=$root/etc/funeos-bt/system.conf --nofork --nopidfile"
+    expect "main.conf name" grep -qx "Name = Hidizs AP80" "$root/tmp/funeos-bt/main.conf"
+    expect "psr name" grep -qx "&0108 = 6948 6964 737a 4120 3850 0030" "$root/tmp/funeos-bt/csr8811.psr"
+    expect "psr address" grep -qx "&0001 = 0033 4455 0022 0211" "$root/tmp/funeos-bt/csr8811.psr"
+    expect "rootfs psr untouched" cmp -s "$rootfs/etc/csr8811.psr" "$root/etc/csr8811.psr"
+    expect "3 daemons" eq "$(bt_fakes)" 3
+    fbt_run init
+    expect "second init rc 0" eq $? 0
+    expect "second init starts nothing" eq "$(btcount 'bluetoothd start')" 1
+    finish bt_s40_funeos
+}
+
+btlog_has() { btlog | grep -q -- "$1"; }
+
+t_bt_s40_stop() {
+    mkroot bt_s40_stop
+    fbt_run init
+    expect "init rc 0" eq $? 0
+    expect "stack up" bt_up
+    fbt_run role sink -c aptx
+    bb "$root/etc/init.d/S40" stop
+    expect "S40 stop rc 0" eq $? 0
+    expect "stack down" bt_down
+    expect "no daemons" eq "$(bt_fakes)" 0
+    expect "bluealsad termed first" order "bluealsad term" "bluetoothd term"
+    expect "bluetoothd before hciattach" order "bluetoothd term" "hciattach term"
+    expect "hciattach before bus" order "hciattach term" "dbus-daemon term"
+    expect "no bt_done" eq "$(btcount 'bt_done run')" 0
+    bb "$root/etc/init.d/S40" stop
+    expect "without the marker bt_done" eq "$(btcount 'bt_done run')" 1
+    finish bt_s40_stop
+}
+
+t_bt_s40_stop_handoff() {
+    mkroot bt_s40_stop_handoff
+    fbt_run init
+    echo 3 > "$root/ev/delay.bt_init"
+    (bb "$root/usr/libexec/funeos-bt/funeos-bt" handoff &)
+    expect "handoff running" until_true 5 test -e "$root/tmp/funeos-bt.handoff"
+    expect "bt_init started" until_true 5 btlog_has "bt_init run"
+    bb "$root/etc/init.d/S40" stop
+    expect "S40 stop waited for bt_init" btlog_has "bt_init done"
+    expect "bt_done after the handoff" order "bt_init done" "bt_done run"
+    expect "handoff file gone" test ! -e "$root/tmp/funeos-bt.handoff"
+    finish bt_s40_stop_handoff
+}
+
+t_bt_handoff() {
+    mkroot bt_handoff
+    fbt_run init
+    fbt_run role sink
+    fbt_run handoff
+    expect "handoff rc 0" eq $? 0
+    expect "stack stopped" eq "$(bt_fakes)" 0
+    expect "rfkill 0 at bt_init" btlog_has "bt_init run rfkill 0"
+    expect "stop before bt_init" order "bluetoothd term" "bt_init run"
+    expect "stockboot" test -e "$root/tmp/funeos-bt.stockboot"
+    expect "marker gone" test ! -e "$root/tmp/funeos-bt.ok"
+    fbt_run handoff
+    expect "second handoff runs nothing" eq "$(btcount 'bt_init run')" 1
+    fbt_run init
+    expect "init refused with stockboot" eq $? 1
+    expect "init started nothing" eq "$(bt_fakes)" 0
+    rm -f "$root/tmp/funeos-bt.stockboot" "$root/ev/bt.log"
+    fbt_run handoff
+    expect "no marker: bt_init only" eq "$(btcount 'bt_init run')" 1
+    expect "no marker: no term" eq "$(btcount term)" 0
+    finish bt_handoff
+}
+
+t_bt_safe_then_stock() {
+    mkroot bt_safe_then_stock "exit 1"
+    fbt_run init
+    launch
+    expect "stock reached" until_true 30 stocked
+    sleep 2
+    expect "3 starts" eq "$(starts)" 3
+    expect "safe start ran stop" btlog_has "funeos 3 safe stop rc 0"
+    expect "stopped at the safe start" order "bluetoothd term" "funeos 3 safe stop"
+    expect "bt_init once" eq "$(btcount 'bt_init run')" 1
+    expect "no stop at the handoff" eq "$(btcount 'bluetoothd term')" 1
+    expect "stockboot" test -e "$root/tmp/funeos-bt.stockboot"
+    expect "no BlueZ 5 daemons" eq "$(bt_fakes)" 0
+    finish bt_safe_then_stock
+}
+
+t_bt_term_handoff() {
+    local lp t0 t1
+    mkroot bt_term_handoff
+    fbt_run init
+    echo 6 > "$root/ev/delay.bt_init"
+    : > "$root/data/funeos/stock"
+    launch
+    expect "handoff in bt_init" until_true 10 btlog_has "bt_init run"
+    lp=$(lockpid)
+    t0=$(date +%s.%N)
+    kill -TERM "$lp"
+    until_true 3 not_alive "$lp"
+    t1=$(date +%s.%N)
+    expect "launcher ends within 1 s" awk -v a="$t0" -v b="$t1" 'BEGIN {exit !(b - a < 1)}'
+    expect "handoff finishes" until_true 10 btlog_has "bt_init done"
+    finish bt_term_handoff
+}
+
+t_bt_handoff_during_init() {
+    mkroot bt_handoff_during_init
+    echo 3 > "$root/ev/delay.bccmd"
+    (bb "$root/usr/libexec/funeos-bt/funeos-bt" init &)
+    expect "init in psload" until_true 5 btlog_has "psload"
+    fbt_run handoff
+    expect "init finished first" order "bluetoothd start" "bluetoothd term"
+    expect "then bt_init" order "bluetoothd term" "bt_init run"
+    expect "stack stopped" eq "$(bt_fakes)" 0
+    finish bt_handoff_during_init
+}
+
+t_bt_stale_lock() {
+    mkroot bt_stale_lock
+    mkdir -p "$root/tmp/funeos-bt.lock"
+    bash -c 'exit 0' &
+    wait $!
+    echo $! > "$root/tmp/funeos-bt.lock/pid"
+    fbt_run init
+    expect "init rc 0 over a dead holder" eq $? 0
+    expect "stack up" bt_up
+    expect "lock released" test ! -e "$root/tmp/funeos-bt.lock"
+    finish bt_stale_lock
+}
+
+t_bt_lock_timeout() {
+    local t0 t1 rc
+    mkroot bt_lock_timeout
+    holder
+    t0=$(date +%s)
+    fbt_run role sink
+    rc=$?
+    t1=$(date +%s)
+    expect "role exits 1" eq $rc 1
+    expect "after about 20 s (got $((t1 - t0)))" awk -v d=$((t1 - t0)) 'BEGIN {exit !(d >= 19 && d <= 26)}'
+    expect "holder untouched" alive "$holder_pid"
+    t0=$(date +%s)
+    fbt_run stop
+    rc=$?
+    t1=$(date +%s)
+    expect "stop rc 0" eq $rc 0
+    expect "stop killed the holder after about 20 s (got $((t1 - t0)))" awk -v d=$((t1 - t0)) 'BEGIN {exit !(d >= 19 && d <= 27)}'
+    expect "holder dead" until_true 2 not_alive "$holder_pid"
+    kill -9 "$holder_pid" 2>/dev/null
+    finish bt_lock_timeout
+}
+
+t_bt_reused_pid() {
+    local s
+    mkroot bt_reused_pid
+    fbt_run init
+    sleep 100 &
+    s=$!
+    kill -TERM "$(btpid hciattach)"
+    echo "$s $root/usr/bin/hciattach -n -s 115200 ttyS0 any 3000000" > "$root/tmp/funeos-bt/hciattach.pid"
+    fbt_run stop
+    expect "unrelated pid alive" alive "$s"
+    expect "rest stopped" eq "$(bt_fakes)" 0
+    kill -9 "$s"
+    finish bt_reused_pid
+}
+
+t_bt_role() {
+    local p
+    mkroot bt_role
+    fbt_run role sink
+    expect "role without a stack exits 1" eq $? 1
+    fbt_run init
+    fbt_run role sink -c aptx -c aptx-hd --initial-volume=50
+    expect "role rc 0" eq $? 0
+    expect "query" eq "$(fbt_run role --query)" "sink -c aptx -c aptx-hd --initial-volume=50"
+    expect "sink args" btlog_has "bluealsad start [0-9]* -p a2dp-sink -c aptx -c aptx-hd --initial-volume=50"
+    p=$(btpid bluealsad)
+    fbt_run role source -c ldac
+    expect "old bluealsad gone" until_true 3 not_alive "$p"
+    expect "query source" eq "$(fbt_run role --query)" "source -c ldac"
+    expect "one bluealsad" eq "$(pgrep -f "$root/usr/libexec/funeos-bt/bluealsad" | wc -l)" 1
+    fbt_run role none
+    fbt_run role --query
+    expect "query fails with none" eq $? 1
+    expect "no bluealsad" eq "$(pgrep -f "$root/usr/libexec/funeos-bt/bluealsad" | wc -l)" 0
+    finish bt_role
+}
+
+t_bt_init_fail() {
+    mkroot bt_init_fail
+    echo 1 > "$root/ev/rc.bccmd"
+    fbt_run init
+    expect "init exits 1" eq $? 1
+    expect "stack stopped" bt_down
+    expect "no daemons" eq "$(bt_fakes)" 0
+    finish bt_init_fail
+}
+
+t_bt_restart_stock_marker() {
+    mkroot bt_restart_stock_marker
+    fbt_run init
+    launch
+    expect "started" until_true 8 starts_ge 1
+    : > "$root/data/funeos/stock"
+    bb "$launcher" restart
+    expect "stock" until_true 10 stocked
+    expect "handoff ran bt_init" until_true 10 btlog_has "bt_init done"
+    expect "BlueZ 5 stopped first" order "bluetoothd term" "bt_init run"
+    expect "rfkill 0 at bt_init" btlog_has "bt_init run rfkill 0"
+    finish bt_restart_stock_marker
+}
+
+t_bt_no_stockrule() {
+    mkroot bt_no_stockrule
+    rm -f "$root/usr/share/funeos/stockrule.sh"
+    bb "$root/etc/init.d/S40" start
+    expect "S40 start rc 0 without stockrule.sh" eq $? 0
+    expect "stock branch" test -e "$root/tmp/funeos-bt.stockboot"
+    expect "bt_init ran" until_true 5 test -e "$root/tmp/bt_init_ok"
+    expect "no funeos-bt init" test ! -e "$root/tmp/funeos-bt.ok"
+    launch
+    expect "launcher goes stock" until_true 8 stocked
+    expect "no funeos start" eq "$(starts)" 0
+    finish bt_no_stockrule
+}
+
+t_bt_init_after_handoff() {
+    mkroot bt_init_after_handoff
+    echo 3 > "$root/ev/delay.bt_init"
+    (bb "$root/usr/libexec/funeos-bt/funeos-bt" handoff &)
+    expect "handoff holds the lock" until_true 5 btlog_has "bt_init run"
+    fbt_run init
+    expect "init after the handoff exits 1" eq $? 1
+    expect "bt_init done before init returned" btlog_has "bt_init done"
+    expect "no BlueZ 5 started" eq "$(btcount 'bluetoothd start')" 0
+    expect "no bus started" eq "$(btcount "dbus-daemon start")" 0
+    expect "no marker" test ! -e "$root/tmp/funeos-bt.ok"
+    finish bt_init_after_handoff
+}
+
+group_holder() {
+    setsid bash -c 'exec -a funeos-bt-holder bash -c "sleep 200 & echo \$! > '"$root"'/ev/holder.child; wait"' &
+    holder_pid=$!
+    until_true 3 test -s "$root/ev/holder.child"
+    mkdir -p "$root/tmp/funeos-bt.lock"
+    echo $holder_pid > "$root/tmp/funeos-bt.lock/pid"
+}
+
+t_bt_stop_kills_group() {
+    local child t0 t1
+    mkroot bt_stop_kills_group
+    fbt_run init
+    group_holder
+    child=$(cat "$root/ev/holder.child")
+    expect "holder leads its group" eq "$(awk '{print $5}' "/proc/$holder_pid/stat")" "$holder_pid"
+    t0=$(date +%s.%N)
+    bb -c "FUNEOS_BT_WAIT=1 exec sh $root/usr/libexec/funeos-bt/funeos-bt stop"
+    t1=$(date +%s.%N)
+    expect "stop with a 1 s lock wait under 5 s" awk -v a="$t0" -v b="$t1" 'BEGIN {exit !(b - a < 5)}'
+    expect "holder killed" until_true 2 not_alive "$holder_pid"
+    expect "holder's child killed with the group" until_true 2 not_alive "$child"
+    expect "stack stopped" bt_down
+    kill -9 "$child" "$holder_pid" 2>/dev/null
+    finish bt_stop_kills_group
+}
+
+t_bt_s40_stop_bound() {
+    local child t0 t1
+    mkroot bt_s40_stop_bound
+    fbt_run init
+    group_holder
+    child=$(cat "$root/ev/holder.child")
+    echo "$holder_pid" > "$root/tmp/funeos-bt.handoff"
+    t0=$(date +%s.%N)
+    bb "$root/etc/init.d/S40" stop
+    t1=$(date +%s.%N)
+    expect "S40 stop with a stuck handoff and lock under 10 s" awk -v a="$t0" -v b="$t1" 'BEGIN {exit !(b - a < 10)}'
+    expect "stack stopped" bt_down
+    expect "holder group gone" until_true 2 not_alive "$child"
+    kill -9 "$child" "$holder_pid" 2>/dev/null
+    finish bt_s40_stop_bound
+}
+
+t_bt_name_escapes() {
+    mkroot bt_name_escapes
+    printf '#!/bin/bash\n[[ $1 == bt_csr_name ]] && echo 5c61 6226\nexit 0\n' > "$root/usr/bin/sa_config"
+    fbt_run init
+    expect "name with a backslash and an ampersand kept" grep -qxF 'Name = a\&b' "$root/tmp/funeos-bt/main.conf"
+    finish bt_name_escapes
+}
+
+t_bt_log_rotate() {
+    mkroot bt_log_rotate
+    mkdir -p "$root/tmp"
+    head -c 300000 /dev/zero > "$root/tmp/funeos-bt.log"
+    fbt_run role --query
+    expect "big log rotated" test -e "$root/tmp/funeos-bt.log.1"
+    expect "fresh log small" awk -v n="$(wc -c < "$root/tmp/funeos-bt.log")" 'BEGIN {exit !(n < 1000)}'
+    finish bt_log_rotate
 }
 
 tests=$(declare -F | awk '{print $3}' | grep '^t_' | sed 's/^t_//')

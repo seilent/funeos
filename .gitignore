@@ -2,4 +2,7 @@ bench/out/
 work/
 player/out/
 overlay/player/usr/bin/funeos
-overlay/player/usr/share/
+overlay/player/usr/share/funeos/fonts/
+player/bt/out/
+overlay/player/usr/libexec/funeos-bt/bluetoothd
+overlay/player/usr/libexec/funeos-bt/bluealsad

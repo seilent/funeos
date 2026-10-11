@@ -83,6 +83,25 @@ apply_overlay() {
     done < <(cd "$src/overlay/$from" && find . \( -type f -o -type l \) | LC_ALL=C sort)
 }
 
+delete_paths() {
+    local stage=$1 list=$2 manifest=$3 out=$4 p d part parts
+    while IFS= read -r p; do
+        [[ -n $p ]] || continue
+        [[ $p != /* && /$p/ != */../* && /$p/ != */./* ]] || die "delete path $p is not a plain relative path"
+        d=$stage
+        IFS=/ read -ra parts <<< "$(dirname "$p")"
+        for part in "${parts[@]}"; do
+            [[ $part == . ]] && continue
+            d=$d/$part
+            [[ -d $d && ! -L $d ]] || die "delete path $p crosses ${d#"$stage"}, not a directory"
+        done
+        [[ -e $stage/$p || -L $stage/$p ]] || die "delete path $p is not in the stock rootfs"
+        awk -v p="./$p" '$1 == p || index($1, p "/") == 1 {exit 1}' "$manifest" || die "delete path $p is in an overlay"
+        (cd "$stage" && find "./$p" -printf '%p %y\n') >> "$out"
+        rm -rf "${stage:?}/$p"
+    done < "$list"
+}
+
 cmd_pack() {
     local dir=$1 variant=$2 out=$3
     local stage=$dir/stage-$variant isodir=$dir/iso-$variant
@@ -98,6 +117,10 @@ cmd_pack() {
             done
         fi
         apply_overlay "$stage" "$variant" "$dir/$variant.overlay"
+    fi
+    : > "$dir/$variant.deleted"
+    if [[ $variant != stock && -f $src/overlay/$variant.delete ]]; then
+        delete_paths "$stage" "$src/overlay/$variant.delete" "$dir/$variant.overlay" "$dir/$variant.deleted"
     fi
     chown -R -h 1001:1001 "$stage"
     local xattrs

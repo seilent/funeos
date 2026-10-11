@@ -1,0 +1,255 @@
+#include "bt.h"
+
+#include <algorithm>
+#include <poll.h>
+#include <sys/eventfd.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "spawn.h"
+
+namespace fd {
+
+namespace {
+
+void kick(int fd)
+{
+    uint64_t one = 1;
+    ssize_t r = write(fd, &one, sizeof one);
+    (void)r;
+}
+
+void drain(int fd)
+{
+    uint64_t v;
+    ssize_t r = read(fd, &v, sizeof v);
+    (void)r;
+}
+
+}
+
+int64_t bt_now_ms()
+{
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+Bt::Bt(const BtOptions& o) : o_(o), dbus_(o.address), core_(*this, o.settings) {}
+
+bool Bt::start()
+{
+    spawn_limit();
+    efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    wake_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (efd_ < 0 || wake_ < 0)
+        return false;
+    th_ = std::thread([this] { loop(); });
+    return true;
+}
+
+void Bt::stop()
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        quit_ = true;
+    }
+    if (wake_ >= 0)
+        kick(wake_);
+    if (th_.joinable())
+        th_.join();
+    dbus_.close();
+    for (int* f : {&efd_, &wake_})
+        if (*f >= 0) {
+            ::close(*f);
+            *f = -1;
+        }
+}
+
+void Bt::post(const BtCommand& c)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        cmds_.push_back(c);
+    }
+    kick(wake_);
+}
+
+bool Bt::take(BtModel& m)
+{
+    drain(efd_);
+    std::lock_guard<std::mutex> l(mu_);
+    if (!fresh_)
+        return false;
+    m = model_;
+    fresh_ = false;
+    return true;
+}
+
+bool Bt::take(BtEvent& e)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (out_.empty())
+        return false;
+    e = out_.front();
+    out_.pop_front();
+    return true;
+}
+
+bool Bt::marked() { return access(o_.marker.c_str(), F_OK) == 0; }
+
+int Bt::run(const std::vector<std::string>& args, std::string* out)
+{
+    std::vector<std::string> argv = {o_.shell, o_.tool};
+    argv.insert(argv.end(), args.begin(), args.end());
+    return spawn_wait(argv, out);
+}
+
+void Bt::deliver(int64_t now)
+{
+    BtInput in;
+    while (dbus_.take(in)) {
+        switch (in.type) {
+        case BtInput::Name:
+            core_.on_name(in.name, in.owner, now);
+            break;
+        case BtInput::Added:
+            core_.on_added(in.path, in.iface, in.props, now);
+            break;
+        case BtInput::Removed:
+            core_.on_removed(in.path, in.iface, now);
+            break;
+        case BtInput::Changed:
+            core_.on_changed(in.path, in.iface, in.props, now);
+            break;
+        case BtInput::Reply:
+            core_.on_reply(in.id, in.reply, now);
+            break;
+        case BtInput::Agent:
+            core_.on_agent(in.id, in.name, in.device, in.uuid);
+            break;
+        case BtInput::Lost:
+            core_.on_bus_lost(now);
+            return;
+        }
+    }
+}
+
+void Bt::command(const BtCommand& c, int64_t now)
+{
+    switch (c.type) {
+    case BtCommand::Role:
+        core_.set_role(c.role, c.path, now);
+        break;
+    case BtCommand::Connect:
+        core_.connect(c.path, now);
+        break;
+    case BtCommand::Disconnect:
+        core_.disconnect(c.path);
+        break;
+    case BtCommand::Forget:
+        core_.forget(c.path);
+        break;
+    case BtCommand::Pairing:
+        core_.open_pairing(now);
+        break;
+    case BtCommand::Search:
+        core_.search(now);
+        break;
+    case BtCommand::Pair:
+        core_.pair(c.path, now);
+        break;
+    case BtCommand::CloseWindow:
+        core_.close_window();
+        break;
+    case BtCommand::Volume:
+        core_.set_volume(c.n, now);
+        break;
+    case BtCommand::Codec:
+        core_.set_codec(c.role, c.codec, now);
+        break;
+    case BtCommand::Page:
+        core_.page_action(now);
+        break;
+    case BtCommand::Player:
+        core_.player(c.value);
+        break;
+    case BtCommand::PlayerSet:
+        core_.player_set(c.path, c.value);
+        break;
+    case BtCommand::Suspend: {
+        BtEvent e;
+        e.type = BtEvent::Suspended;
+        e.volume = core_.suspend() ? 1 : 0;
+        std::lock_guard<std::mutex> l(mu_);
+        out_.push_back(e);
+        break;
+    }
+    case BtCommand::Resume: {
+        core_.resume(now);
+        BtEvent e;
+        e.type = BtEvent::Resumed;
+        std::lock_guard<std::mutex> l(mu_);
+        out_.push_back(e);
+        break;
+    }
+    }
+}
+
+void Bt::publish()
+{
+    bool any = false;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        BtEvent e;
+        while (core_.take(e)) {
+            out_.push_back(e);
+            any = true;
+        }
+        if (core_.dirty()) {
+            model_ = core_.model();
+            fresh_ = true;
+            core_.clean();
+            any = true;
+        }
+        if (!out_.empty())
+            any = true;
+    }
+    blocks_ = core_.blocks_suspend();
+    playing_ = core_.playing();
+    transport_ = core_.transport_active();
+    if (any)
+        kick(efd_);
+}
+
+void Bt::loop()
+{
+    core_.start(o_.safe, bt_now_ms());
+    publish();
+    for (;;) {
+        pollfd p[2] = {{wake_, POLLIN, 0}, {dbus_.fd(), POLLIN, 0}};
+        int n = p[1].fd >= 0 ? 2 : 1;
+        int64_t now = bt_now_ms(), at = core_.next_at();
+        int timeout = at < 0 ? -1 : (int)std::max<int64_t>(0, std::min<int64_t>(at - now, 60000));
+        poll(p, n, timeout);
+        drain(wake_);
+        std::deque<BtCommand> cmds;
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            if (quit_)
+                return;
+            cmds.swap(cmds_);
+        }
+        now = bt_now_ms();
+        dbus_.pump();
+        deliver(now);
+        for (auto& c : cmds)
+            command(c, bt_now_ms());
+        core_.tick(bt_now_ms());
+        dbus_.pump();
+        deliver(bt_now_ms());
+        publish();
+    }
+}
+
+}

@@ -1,0 +1,11 @@
+[General]
+Name = @NAME@
+Class = 0x00043C
+ControllerMode = bredr
+DiscoverableTimeout = 120
+PairableTimeout = 120
+FastConnectable = true
+
+[Policy]
+AutoEnable = false
+ReconnectAttempts = 0

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "../audio/src/jack.h"
+#include "../bt/bt.h"
 #include "../core/input.h"
 #include "../core/markers.h"
 #include "../gfx/font.h"
@@ -870,6 +871,17 @@ int main(int argc, char** argv)
             watch(sys->fd());
         rd.quiesce();
     }
+    std::unique_ptr<Bt> bt;
+    BtOptions bo;
+    if (sys_on && access(bo.tool.c_str(), F_OK) == 0) {
+        bo.safe = safe;
+        bt = std::make_unique<Bt>(bo);
+        if (bt->start())
+            watch(bt->event_fd());
+        else
+            bt.reset();
+    }
+    bool bt_up = false, bt_off = false;
     ScanOptions so{dirs.root, dirs.data, dirs.run, env("FUNEOS_REQUIRE_MOUNT", "1") != "0", ~0ull};
     bool scan_now = env("FUNEOS_NO_SCAN", "0") == "0";
     if (library.start(so, &persist, scan_now))
@@ -1037,6 +1049,17 @@ int main(int argc, char** argv)
                     app.art_ready();
             } else if (sys && fd == sys->fd()) {
                 sys->on_uevent();
+            } else if (bt && fd == bt->event_fd()) {
+                BtModel m;
+                if (bt->take(m) && (m.up != bt_up || m.off != bt_off)) {
+                    bt_up = m.up;
+                    bt_off = m.off;
+                    printf("funeos: bluetooth %s, role %s\n", m.off ? "off" : m.up ? "up" : "down",
+                           m.role == BtRole::Receiver ? "receiver" : "headphones");
+                }
+                BtEvent be;
+                while (bt->take(be)) {
+                }
             } else if (!in.read(fd, evs)) {
                 epoll_ctl(ep, EPOLL_CTL_DEL, fd, nullptr);
             }

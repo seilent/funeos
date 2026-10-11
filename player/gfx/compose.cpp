@@ -101,20 +101,26 @@ void swivel_cols(fx angle, int hinge, int d, SwivelCol* cols)
 void swivel(const Surface& page, const Surface& layer, const Surface& dst, const SwivelCol* cols, uint32_t bg,
             int base_a, int a)
 {
+    int comb = 256 - ((256 - base_a) * (256 - a) >> 8);
     for (int r = 0; r < kMemH; r++) {
         int xs = kMemH - 1 - r;
         const uint32_t* s = page.mem_row(r);
         uint32_t* d = dst.mem_row(r);
         for (int j = 0; j < kMemW; j++) {
-            uint32_t base = base_a >= 256 ? bg : base_a <= 0 ? s[j] : blend_px(s[j], bg, base_a);
             const SwivelCol& k = cols[j];
+            uint32_t v = bg;
+            bool in = false;
             if (k.src >= 0 && a > 0) {
                 int sx = (int)(((int64_t)xs * k.w + kHalf) >> kFxBits);
                 if (sx < kPortraitW) {
-                    uint32_t v = layer.mem_row(kMemH - 1 - sx)[k.src];
-                    base = a >= 256 ? v : blend_px(base, v, a);
+                    v = layer.mem_row(kMemH - 1 - sx)[k.src];
+                    in = true;
                 }
             }
+            int ba = in && v == bg ? comb : base_a;
+            uint32_t base = ba >= 256 ? bg : ba <= 0 ? s[j] : blend_px(s[j], bg, ba);
+            if (in && v != bg)
+                base = a >= 256 ? v : blend_px(base, v, a);
             d[j] = base;
         }
     }

@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -19,14 +20,16 @@
 #include "overlay.h"
 #include "marks.h"
 #include "player.h"
+#include "prefs.h"
 #include "quickplay.h"
+#include "settings.h"
 #include "syslink.h"
 #include "tiles.h"
 
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue };
+enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings };
 enum class Over { None, Sheet, Dialog, Jump, Volume };
 
 const char* phase_name(Phase p);
@@ -46,6 +49,7 @@ public:
     ArtistPage& artist_page() { return artist_; }
     AlbumPage& album_page() { return album_; }
     QueuePage& queue_page() { return queue_; }
+    SettingsPage& settings_page() { return settings_; }
     Over overlay() const { return over_; }
     bool overlay_moving() const { return over_ != Over::None && over_moving_; }
     int focus() const { return focus_; }
@@ -66,6 +70,21 @@ public:
     void set_marks(Marks* m) { marks_ = m; }
     void set_scan(bool scanning, int found) { hub_.set_scan(scanning, found); }
     void set_sys(SysLink* s) { sys_ = s; }
+    void set_prefs(PrefStore* p);
+    const Prefs& prefs() const { return prefs_ ? prefs_->get() : local_prefs_; }
+    void set_about(std::string version, std::string binary, std::string root)
+    {
+        version_ = std::move(version);
+        binary_ = std::move(binary);
+        root_ = std::move(root);
+    }
+    void set_jack(bool out) { jack_out_ = out; }
+    void set_clock(std::function<int64_t()> wall, std::function<bool(int64_t)> set)
+    {
+        wall_ = std::move(wall);
+        set_clock_ = std::move(set);
+    }
+    void set_rescan(std::function<void()> f) { rescan_ = std::move(f); }
     void sys_event(const SysEvent& e, int64_t now);
     bool storage_shown() const { return storage_; }
     bool usb_dialog_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Usb; }
@@ -140,11 +159,15 @@ private:
     void open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now);
     void dialog_accept(int64_t now);
     void dialog_dismiss(int64_t now);
-    void open_leave(bool power, int64_t now);
+    void open_leave(UsbLeave why, int64_t now);
     void show_note(SdNote n, int64_t now);
     void render_storage(Canvas& c, bool hide_focus);
     void storage_event(const Event& e, int64_t now);
     void power_off_item(int64_t now);
+    void settings_act(SettingsPage::Act a, int64_t now);
+    void apply_prefs(const Prefs& p, int64_t now);
+    void usb_mode_to(UsbMode m, int64_t now);
+    SettingsInfo settings_info() const;
     bool sheet_target(SheetTarget& t);
     bool library_sheet(Kind k, uint32_t index, SheetTarget& t) const;
     void run_sheet_verb(const std::string& verb, int64_t now);
@@ -226,6 +249,7 @@ private:
     ArtistPage artist_;
     AlbumPage album_;
     QueuePage queue_;
+    SettingsPage settings_;
     SheetTarget sheet_;
     std::vector<std::string> sheet_verbs_;
     int64_t lp_at_ = -1;
@@ -252,7 +276,15 @@ private:
     SysLink* sys_ = nullptr;
     DialogKind dialog_ = DialogKind::Power;
     std::vector<std::string> dialog_items_;
-    bool leave_power_ = false, usb_pending_ = false, storage_ = false, storage_down_ = false;
+    UsbLeave leave_why_ = UsbLeave::Manual;
+    bool usb_pending_ = false, storage_ = false, storage_down_ = false;
+    PrefStore* prefs_ = nullptr;
+    Prefs local_prefs_;
+    std::string version_, binary_, root_;
+    bool jack_out_ = false;
+    std::function<int64_t()> wall_;
+    std::function<bool(int64_t)> set_clock_;
+    std::function<void()> rescan_;
     int seek_dir_ = 0;
     uint32_t seek_track_ = kNone;
     int64_t seek_pos_ = 0, seek_next_ = -1;

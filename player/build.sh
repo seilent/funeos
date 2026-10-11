@@ -88,18 +88,18 @@ toolchain() {
 lib=(bt/bt.cpp bt/core.cpp bt/dbus.cpp bt/spawn.cpp core/curves.cpp core/input.cpp core/markers.cpp core/scroll.cpp
     gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp gfx/warp.cpp lib/arena.cpp
     lib/art.cpp lib/index.cpp lib/library.cpp lib/persist.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp
-    sys/battery.cpp sys/sd.cpp sys/sys.cpp sys/uevent.cpp sys/usb.cpp ui/app.cpp ui/detail.cpp ui/hub.cpp ui/hud.cpp
-    ui/list.cpp ui/marks.cpp ui/nowplaying.cpp ui/overlay.cpp ui/player.cpp ui/quickplay.cpp ui/rows.cpp
-    ui/tiles.cpp)
+    sys/battery.cpp sys/sd.cpp sys/sys.cpp sys/uevent.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/detail.cpp
+    ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp ui/overlay.cpp ui/player.cpp ui/prefs.cpp
+    ui/quickplay.cpp ui/rows.cpp ui/settings.cpp ui/tiles.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
-    tests/sys_test.cpp tests/sysui_test.cpp)
+    tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
     jutils)
 zlib_c=(adler32 compress crc32 deflate inffast inflate inftrees trees zutil)
 img_inc=(-I"$jpeg_dir" -I"$spng_dir/spng" -I"$zlib_dir" -I"$here/lib")
 flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc" -I"$here/audio/src" -I"$here/audio/tests" "${img_inc[@]}"
-    -DSPNG_STATIC)
+    -DSPNG_STATIC "-DFUNEOS_VERSION=\"${FUNEOS_VERSION:-dev}\"")
 cflags=(-O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
 
 audio() {
@@ -226,7 +226,10 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     npswap:250 np:1000:1:low queue:150 queue:1500 queue:2500:7 queuex:150 queuex:500 queuesheet:500:3
     queuesheet:500:0 queuesheet:500:1 t8:150:4 t9:250:4 t9:700:4 vol:300 vol:3000 vol:300:home usbdialog:150
     usbdialog:500 storage:500 storage:500:leave storage:500:poweroff note:500:0 note:500:1 note:500:2 note:500:3
-    note:500:4 lowbatt:500 powerusb:500 toast:150 toast:2000)
+    note:500:4 lowbatt:500 powerusb:500 toast:150 toast:2000 settings:500 settings:500:6 settings:500:bottom
+    settings:120:edit settings:500:edit settings:500:edit:2 settings:500:accent settings:500:editkey:volume
+    settings:500:editkey:usbmode settings:500:editkey:saver settings:500:editkey:screenoff
+    settings:500:editkey:suspend settings:110:folders settings:500:folders settings:500:about settings:500:clock)
 
 shot() {
     local bin=$1 file=$2 screen=$3

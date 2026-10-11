@@ -18,17 +18,15 @@ constexpr uint32_t kUnresolved = 0xFFFFFFFEu;
 constexpr int64_t kRestartMs = 3000;
 constexpr int64_t kSaveEveryMs = 60000;
 constexpr int64_t kVolumeSaveMs = 500;
-constexpr int kStepPct = (int)(tok::volume_stepDefault >> kFxBits);
-
 std::vector<uint8_t> bytes(const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); }
 
 }
 
 int volume_percent(int control) { return (std::clamp(control, 0, fa::kMaxVolume) * 100 + fa::kMaxVolume / 2) / fa::kMaxVolume; }
 
-int volume_step(int control, int detents)
+int volume_step(int control, int detents, int pct)
 {
-    int p = std::clamp(volume_percent(control) + detents * kStepPct, 0, 100);
+    int p = std::clamp(volume_percent(control) + detents * pct, 0, 100);
     int v = (p * fa::kMaxVolume + 50) / 100;
     if (detents > 0 && v <= control)
         v = control + 1;
@@ -234,7 +232,7 @@ void Player::cycle_repeat()
 
 void Player::step_volume(int detents, int64_t now)
 {
-    int v = volume_step(vol_, detents);
+    int v = volume_step(vol_, detents, step_pct_);
     if (v == vol_)
         return;
     vol_ = v;
@@ -334,6 +332,15 @@ void Player::seek_ms(int64_t ms)
         session_.seek((uint64_t)std::max<int64_t>(0, ms) * rate / 1000);
 }
 
+bool Player::output(uint32_t& rate, fa::OutFormat& format) const
+{
+    if (!rate_ || rate_key_ != current_key())
+        return false;
+    rate = rate_;
+    format = out_format_;
+    return true;
+}
+
 uint32_t Player::current_key() const { return q_.empty() ? 0 : q_.key(q_.current_row()); }
 
 bool Player::tick(int64_t now)
@@ -346,6 +353,7 @@ bool Player::tick(int64_t now)
             if (ev.type == fa::EngineEvent::Started) {
                 rate_ = ev.fmt.rate;
                 rate_key_ = ev.track;
+                out_format_ = ev.sink.format;
             } else if (ev.type == fa::EngineEvent::DecodeFailed || ev.type == fa::EngineEvent::ReadFailed) {
                 int row = q_.row_of_key(ev.track);
                 fprintf(stderr, "funeos: %s failed: %s\n", ev.type == fa::EngineEvent::ReadFailed ? "read" : "decode",

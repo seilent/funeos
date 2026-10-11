@@ -6,14 +6,16 @@
 #include "../audio/src/engine.h"
 #include "../audio/src/queue.h"
 #include "../audio/src/session.h"
+#include "../core/fx.h"
 #include "../lib/index.h"
+#include "tokens.h"
 
 namespace fd {
 
 class Persist;
 
 int volume_percent(int control);
-int volume_step(int control, int detents);
+int volume_step(int control, int detents, int pct);
 
 class Player {
 public:
@@ -33,8 +35,10 @@ public:
     void toggle_shuffle();
     void cycle_repeat();
     void step_volume(int detents, int64_t now);
+    void set_volume_step(int pct) { step_pct_ = pct; }
     void seek_ms(int64_t ms);
     int64_t duration_ms() const;
+    bool output(uint32_t& rate, fa::OutFormat& format) const;
 
     bool tick(int64_t now);
     void save_now();
@@ -78,7 +82,9 @@ private:
     mutable std::vector<uint32_t> rows_;
     fa::Session::Status shown_ = fa::Session::Status::Stopped;
     int vol_ = fa::kSafeVolume;
+    int step_pct_ = (int)(tok::volume_stepDefault >> kFxBits);
     uint32_t rate_ = 0, rate_key_ = 0, last_key_ = 0;
+    fa::OutFormat out_format_ = fa::OutFormat::S16;
     uint32_t rng_ = 1;
     uint32_t saved_rev_ = 0;
     bool queue_saved_ = false;

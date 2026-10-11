@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <ctime>
 
+#include "accent.h"
 #include "roles.h"
 
 namespace fd {
@@ -48,7 +51,8 @@ const char* phase_name(Phase p)
 
 App::App(Fonts& fonts, TileCache& tiles)
     : fonts_(fonts), tiles_(tiles), hub_(fonts, tiles), rows_(kMemH), cols_(kMemW), np_(fonts, tiles, glyphs_),
-      artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), qp_(fonts, tiles)
+      artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), settings_(fonts),
+      qp_(fonts, tiles)
 {
     items_ = {
         {"music", "artists albums songs genres playlists"},
@@ -82,6 +86,7 @@ void App::start(int64_t now)
     artist_.start();
     album_.start();
     queue_.start();
+    settings_.start();
     rebuild_quickplay();
     for (size_t i = 0; i < items_.size(); i++)
         items_[i].alpha.set(i == (size_t)focus_ ? tok::type_homeItem_alpha : tok::type_homeItem_alphaDim);
@@ -334,7 +339,11 @@ void App::select(int64_t now)
 {
     if (phase_ != Phase::Home && phase_ != Phase::HomeEnter)
         return;
-    if (focus_ != 0) {
+    PageId id = PageId::Hub;
+    if (strcmp(items_[focus_].name, "settings") == 0) {
+        id = PageId::Settings;
+        settings_.open(prefs(), settings_info(), now);
+    } else if (focus_ != 0) {
         fprintf(stderr, "funeos: %s has no page yet\n", items_[focus_].name);
         return;
     }
@@ -342,7 +351,7 @@ void App::select(int64_t now)
         items_[i].exit.run(now, 0, kOne, ms(tok::motion_homeOut), Curve::Linear,
                            std::abs((int)i - focus_) * ms(tok::motion_homeOutStagger));
     peek_exit_.run(now, 0, kOne, ms(tok::motion_homeOut), Curve::Linear);
-    pending_page_ = PageId::Hub;
+    pending_page_ = id;
     phase_ = Phase::HomeExit;
     phase_start_ = now;
     phase_end_ = now + ms(tok::motion_homeOut) + ms(tok::motion_homeOutStagger) * exit_span();
@@ -371,6 +380,8 @@ const char* App::page_name() const
         return "nowplaying";
     case PageId::Queue:
         return "queue";
+    case PageId::Settings:
+        return "settings";
     }
     return "?";
 }
@@ -393,6 +404,9 @@ void App::render_page(PageId id, Canvas& c, int64_t now, fx fly, bool hide_focus
     case PageId::Queue:
         queue_.render(c, now, fly, hide_focus);
         break;
+    case PageId::Settings:
+        settings_.render(c, now, fly, hide_focus);
+        break;
     }
 }
 
@@ -413,6 +427,9 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
     case PageId::Queue:
         queue_.step(now);
         return queue_.update(c, now);
+    case PageId::Settings:
+        settings_.step(now);
+        return settings_.update(c, now);
     }
     return {};
 }
@@ -430,6 +447,8 @@ bool App::page_animating(PageId id, int64_t now) const
         return np_.animating(now);
     case PageId::Queue:
         return queue_.animating(now);
+    case PageId::Settings:
+        return settings_.animating(now);
     }
     return false;
 }
@@ -447,6 +466,8 @@ bool App::page_idle(PageId id, int64_t now) const
         return true;
     case PageId::Queue:
         return queue_.idle(now);
+    case PageId::Settings:
+        return settings_.idle(now);
     }
     return true;
 }
@@ -475,6 +496,8 @@ void App::pop_page(int64_t now)
 {
     if (stack_.empty())
         return;
+    if (top() == PageId::Settings)
+        settings_.confirm(now);
     cancel_touch();
     toast_.hide();
     hub_.land();
@@ -683,11 +706,11 @@ void App::open_power(int64_t now)
     open_dialog(DialogKind::Power, "power", items, 0, now);
 }
 
-void App::open_leave(bool power, int64_t now)
+void App::open_leave(UsbLeave why, int64_t now)
 {
     if (!page_settled() || over_ != Over::None)
         return;
-    leave_power_ = power;
+    leave_why_ = why;
     open_dialog(DialogKind::Leave, "storage", {"leave storage", "keep storage"}, 1, now);
 }
 
@@ -698,7 +721,7 @@ void App::power_off_item(int64_t now)
         return;
     }
     if (sys_->power_off(false) == PowerOff::NeedConfirm)
-        open_leave(true, now);
+        open_leave(UsbLeave::PowerOff, now);
 }
 
 void App::dialog_dismiss(int64_t now)
@@ -727,10 +750,14 @@ void App::dialog_accept(int64_t now)
             sys_->keep_playing();
     } else if (item == "leave storage") {
         if (sys_) {
-            if (leave_power_)
+            if (leave_why_ == UsbLeave::PowerOff) {
                 sys_->power_off(true);
-            else
-                sys_->leave_storage();
+            } else if (sys_->leave_storage(leave_why_) && leave_why_ == UsbLeave::Dock) {
+                Prefs p = prefs();
+                p.usb_mode = UsbMode::Dock;
+                apply_prefs(p, now);
+                settings_.set_prefs(p, now);
+            }
         }
     }
 }
@@ -771,10 +798,112 @@ void App::sys_event(const SysEvent& e, int64_t now)
     }
 }
 
+void App::set_prefs(PrefStore* p)
+{
+    prefs_ = p;
+    if (player_)
+        player_->set_volume_step(prefs().volume_step);
+    set_accent_hue(prefs().accent_hue);
+}
+
+void App::apply_prefs(const Prefs& p, int64_t now)
+{
+    if (prefs_)
+        prefs_->set(p, now);
+    else
+        local_prefs_ = p;
+    if (player_)
+        player_->set_volume_step(p.volume_step);
+    if (p.accent_hue != accent_hue()) {
+        set_accent_hue(p.accent_hue);
+        menu_stale_ = true;
+        qp_dirty();
+        full_redraw();
+    }
+}
+
+void App::usb_mode_to(UsbMode m, int64_t now)
+{
+    Prefs p = prefs();
+    if (m == p.usb_mode)
+        return;
+    if (sys_ && m == UsbMode::Dock && sys_->exported()) {
+        open_leave(UsbLeave::Dock, now);
+        return;
+    }
+    if (sys_ && !sys_->set_usb_mode(m))
+        return;
+    p.usb_mode = m;
+    apply_prefs(p, now);
+    settings_.set_prefs(p, now);
+}
+
+SettingsInfo App::settings_info() const
+{
+    SettingsInfo i;
+    if (sys_) {
+        i.usb_offered = sys_->usb_offered();
+        i.dock_file = sys_->dock_file();
+        i.card_out = sys_->card_out();
+    }
+    i.jack_out = jack_out_;
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    i.songs = lib ? (int)lib->tracks() : 0;
+    i.scanning = hub_.scanning();
+    if (player_) {
+        uint32_t t = player_->track();
+        if (lib && t < lib->tracks()) {
+            i.file_rate = lib->track(t).rate;
+            i.file_bits = lib->track(t).depth;
+        }
+        fa::OutFormat f;
+        if (player_->output(i.pcm_rate, f))
+            i.pcm_format = f == fa::OutFormat::S16 ? "S16_LE" : f == fa::OutFormat::S24 ? "S24_LE" : "S32_LE";
+    }
+    i.version = version_;
+    i.binary = binary_;
+    i.root = root_;
+    i.wall = wall_ ? wall_() : (int64_t)time(nullptr);
+    return i;
+}
+
+void App::settings_act(SettingsPage::Act a, int64_t now)
+{
+    switch (a) {
+    case SettingsPage::Act::None:
+        return;
+    case SettingsPage::Act::Back:
+        pop_page(now);
+        return;
+    case SettingsPage::Act::Changed:
+        apply_prefs(settings_.prefs(), now);
+        return;
+    case SettingsPage::Act::Rescan:
+        if (rescan_)
+            rescan_();
+        return;
+    case SettingsPage::Act::UsbStorage:
+        if (sys_)
+            sys_->usb_storage(false);
+        return;
+    case SettingsPage::Act::UsbMode:
+        usb_mode_to(settings_.usb_draft(), now);
+        return;
+    case SettingsPage::Act::Clock: {
+        std::tm t = settings_.clock_apply(wall_ ? wall_() : (int64_t)time(nullptr));
+        time_t s = mktime(&t);
+        if (s != (time_t)-1 && set_clock_ && !set_clock_((int64_t)s))
+            fprintf(stderr, "funeos: set clock failed\n");
+        settings_.set_info(settings_info(), now);
+        return;
+    }
+    }
+}
+
 void App::render_storage(Canvas& c, bool hide_focus)
 {
     c.set_clip(kScreen);
-    c.vgradient(kScreen, tok::color_bg, tok::accent_default, alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    c.vgradient(kScreen, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
     Rect band{0, 0, kPortraitW, px(tok::headerBand)};
     c.set_clip(band);
     fonts_.draw(c, role::hubHeader.style(), "usb", to64(tok::hubEdge), px(tok::headerXHeightBottom), kWhite,
@@ -795,7 +924,7 @@ void App::storage_event(const Event& e, int64_t now)
     fx top = tok::contentTop, bottom = tok::contentTop + tok::settingsPitch;
     switch (e.kind) {
     case Ev::KnobSelect:
-        open_leave(false, now);
+        open_leave(UsbLeave::Manual, now);
         return;
     case Ev::TouchDown:
         storage_down_ = e.y >= top && e.y < bottom;
@@ -804,7 +933,7 @@ void App::storage_event(const Event& e, int64_t now)
         return;
     case Ev::TouchUp:
         if (storage_down_ && touch_tap(touch_x_, touch_y_, e.x, e.y))
-            open_leave(false, now);
+            open_leave(UsbLeave::Manual, now);
         storage_down_ = false;
         return;
     default:
@@ -962,6 +1091,8 @@ bool App::pressed_item() const
         return album_.pressed_item();
     case PageId::Queue:
         return queue_.pressed_item();
+    case PageId::Settings:
+        return settings_.pressed_item();
     case PageId::Np:
         return false;
     }
@@ -975,6 +1106,7 @@ void App::cancel_touch()
     artist_.cancel_touch();
     album_.cancel_touch();
     queue_.cancel_touch();
+    settings_.cancel_touch();
     np_.cancel_touch();
     touch_down_ = touch_menu_ = lp_armed_ = false;
     touch_item_ = -1;
@@ -1298,6 +1430,10 @@ void App::event(const Event& e, int64_t now)
         detail_act(queue_, queue_.event(e, now), now);
         return;
     }
+    if (phase_ == Phase::Page && top() == PageId::Settings) {
+        settings_act(settings_.event(e, now), now);
+        return;
+    }
     if (phase_ != Phase::Home && phase_ != Phase::HomeEnter)
         return;
     switch (e.kind) {
@@ -1343,6 +1479,8 @@ void App::set_player(Player* p)
 {
     player_ = p;
     np_.set_player(p);
+    if (p)
+        p->set_volume_step(prefs().volume_step);
 }
 
 void App::full_redraw()
@@ -1353,6 +1491,7 @@ void App::full_redraw()
     artist_.invalidate();
     album_.invalidate();
     queue_.invalidate();
+    settings_.invalidate();
 }
 
 void App::poll_player(int64_t now)
@@ -1385,6 +1524,10 @@ void App::tick(int64_t now)
         album_.invalidate();
     }
     seek_tick(now);
+    if (prefs_)
+        prefs_->tick(now);
+    if (phase_ == Phase::Page && top() == PageId::Settings)
+        settings_.set_info(settings_info(), now);
     if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))
         long_press(lp_at_ + ms(tok::input_keyHoldMs));
 }
@@ -1400,12 +1543,16 @@ int64_t App::wake_at() const
         take(now_ + ms(tok::motion_progress));
     if (seek_dir_)
         take(seek_next_);
+    if (prefs_)
+        take(prefs_->due());
     if (off_)
         return w;
     if (lp_armed_)
         take(lp_at_ + ms(tok::input_keyHoldMs));
     if (phase_ == Phase::Page && top() == PageId::Hub)
         take(hub_.scan_wake());
+    if (phase_ == Phase::Page && top() == PageId::Settings && wall_)
+        take(now_ + (60 - wall_() % 60) * 1000);
     if (status_shown())
         take(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs);
     if (over_ == Over::Volume)
@@ -1489,6 +1636,7 @@ void App::screen_off(int64_t now)
     toast_.hide();
     toast_drawn_ = false;
     cancel_touch();
+    settings_.confirm(now);
     seek_dir_ = 0;
     off_ = true;
     black_pending_ = true;
@@ -1673,7 +1821,8 @@ void App::draw_warp(int64_t now, Presenter& p)
         fx to = turn_ == Turn::Out50 ? tok::motion_turnstileOutAngle : tok::motion_turnstileInAngle;
         angle = fx_lerp(0, to, curve(Curve::ExpIn6, t));
         a = e < ms(tok::motion_turnstileOutHold) ? 256 : 0;
-        if (turn_ == Turn::Out80 && (top() == PageId::Hub || top() == PageId::Artist || top() == PageId::Queue)) {
+        if (turn_ == Turn::Out80 && (top() == PageId::Hub || top() == PageId::Artist || top() == PageId::Queue ||
+                                     top() == PageId::Settings)) {
             fx fly = curve(Curve::ExpOut6, progress(e, ms(tok::motion_headerOut)));
             Canvas lc(layer_[0].surface());
             if (fly)

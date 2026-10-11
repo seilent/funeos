@@ -1,0 +1,788 @@
+#include "settings.h"
+
+#include <algorithm>
+#include <cstdio>
+
+#include "accent.h"
+#include "roles.h"
+
+namespace fd {
+
+namespace {
+
+constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+constexpr int ms_of(fx t) { return t >> kFxBits; }
+int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
+
+const char* kOutputNames[] = {"auto", "headphones", "bluetooth"};
+const char* kUsbNames[] = {"storage", "dock"};
+
+std::string minutes(int s) { return s < 60 ? std::to_string(s) + " s" : std::to_string((s + 30) / 60) + " min"; }
+
+std::string off_or(int v, const char* unit) { return v <= 0 ? "off" : std::to_string(v) + " " + unit; }
+
+std::string two(int v)
+{
+    char b[16];
+    snprintf(b, sizeof b, "%02d", v);
+    return b;
+}
+
+int days_in(int year, int mon)
+{
+    static const int kDays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    return mon == 1 && leap ? 29 : kDays[mon];
+}
+
+int wrap(int v, int lo, int hi) { return v < lo ? hi : v > hi ? lo : v; }
+
+std::tm local_of(int64_t wall)
+{
+    std::tm t{};
+    time_t s = (time_t)wall;
+    localtime_r(&s, &t);
+    return t;
+}
+
+}
+
+void SettingsPage::start() { chrome_.measure(fonts_, "settings", {}); }
+
+pos64 SettingsPage::view() const { return (pos64)tok::canvasH - tok::contentTop; }
+
+Rect SettingsPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, kPortraitH}; }
+
+fx SettingsPage::row_height(int i) const
+{
+    return rows_[(size_t)i].kind == SRow::Label ? tok::rowHeight : tok::settingsPitch;
+}
+
+int SettingsPage::row_of(Key k) const
+{
+    for (size_t i = 0; i < rows_.size(); i++)
+        if (rows_[i].key == k)
+            return (int)i;
+    return -1;
+}
+
+const std::string& SettingsPage::value_of(Key k) const
+{
+    static const std::string kEmpty;
+    int i = row_of(k);
+    return i < 0 ? kEmpty : rows_[(size_t)i].value;
+}
+
+void SettingsPage::open(const Prefs& p, const SettingsInfo& info, int64_t now)
+{
+    prefs_ = p;
+    info_ = info;
+    folders_open_ = about_open_ = clock_open_ = false;
+    editing_ = false;
+    edit_key_ = Key::None;
+    for (Swap& s : swaps_)
+        s = Swap{};
+    enter_at_ = -1;
+    rows_.clear();
+    build(now);
+    scroll_.set(0);
+    focus_ = nearest(0, 1);
+    prev_focus_ = -1;
+    bar_from_ = bar_to_ = tops_.empty() ? 0 : tops_[(size_t)focus_];
+    bar_start_ = now - 1000000;
+    alpha_in_.set(kOne);
+    alpha_out_.set(0);
+    cancel_touch();
+    dirty_ = true;
+}
+
+void SettingsPage::set_info(const SettingsInfo& info, int64_t now)
+{
+    if (info == info_)
+        return;
+    info_ = info;
+    build(now);
+}
+
+void SettingsPage::set_prefs(const Prefs& p, int64_t now)
+{
+    if (p == prefs_)
+        return;
+    prefs_ = p;
+    build(now);
+}
+
+bool SettingsPage::editable(const SRow& r) const
+{
+    if (r.read_only)
+        return false;
+    switch (r.key) {
+    case Key::Output:
+    case Key::VolumeStep:
+    case Key::Accent:
+    case Key::Saver:
+    case Key::ScreenOff:
+    case Key::Suspend:
+    case Key::UsbMode:
+    case Key::Year:
+    case Key::Month:
+    case Key::Day:
+    case Key::Hour:
+    case Key::Minute:
+        return true;
+    default:
+        return false;
+    }
+}
+
+std::string SettingsPage::clock_value(Key k) const
+{
+    std::tm t = editing_ && edit_key_ >= Key::Year && edit_key_ <= Key::Minute ? clock_ : local_of(info_.wall);
+    switch (k) {
+    case Key::Year:
+        return std::to_string(t.tm_year + 1900);
+    case Key::Month:
+        return two(t.tm_mon + 1);
+    case Key::Day:
+        return two(t.tm_mday);
+    case Key::Hour:
+        return two(t.tm_hour);
+    case Key::Minute:
+        return two(t.tm_min);
+    default:
+        return "";
+    }
+}
+
+void SettingsPage::clock_step(Key k, int d)
+{
+    std::tm& t = clock_;
+    switch (k) {
+    case Key::Year:
+        t.tm_year = wrap(t.tm_year + 1900 + d, tok::settings_yearMin >> kFxBits, tok::settings_yearMax >> kFxBits) - 1900;
+        break;
+    case Key::Month:
+        t.tm_mon = wrap(t.tm_mon + d, 0, 11);
+        break;
+    case Key::Day:
+        t.tm_mday = wrap(t.tm_mday + d, 1, days_in(t.tm_year + 1900, t.tm_mon));
+        break;
+    case Key::Hour:
+        t.tm_hour = wrap(t.tm_hour + d, 0, 23);
+        break;
+    case Key::Minute:
+        t.tm_min = wrap(t.tm_min + d, 0, 59);
+        break;
+    default:
+        break;
+    }
+    t.tm_mday = std::min(t.tm_mday, days_in(t.tm_year + 1900, t.tm_mon));
+}
+
+void SettingsPage::build(int64_t now)
+{
+    Key keep = focus_key();
+    std::vector<SRow> out;
+    auto label = [&](const char* t) { out.push_back({SRow::Label, Key::None, t, "", true}); };
+    auto row = [&](Key k, const char* t, std::string v, bool ro) { out.push_back({SRow::Value, k, t, std::move(v), ro}); };
+    auto sub = [&](Key k, std::string t, std::string v, bool ro) { out.push_back({SRow::Sub, k, std::move(t), std::move(v), ro}); };
+    auto info = [&](Key k, const char* t, std::string v) { out.push_back({SRow::Info, k, t, std::move(v), true}); };
+
+    label("output");
+    std::string ov = kOutputNames[(int)prefs_.output];
+    if (prefs_.output == OutputPref::Headphones && info_.jack_out)
+        ov = "no jack";
+    else if (prefs_.output == OutputPref::Bluetooth)
+        ov = "bluetooth (not present)";
+    row(Key::Output, "output", ov, false);
+    row(Key::VolumeStep, "volume step", std::to_string(prefs_.volume_step) + "%", false);
+    row(Key::SampleRate, "sample rate", info_.pcm_rate ? "auto " + std::to_string(info_.pcm_rate) : "auto", true);
+    row(Key::Replaygain, "replaygain", "off", true);
+    label("library");
+    row(Key::Folders, "library folders", "1 on", true);
+    if (folders_open_)
+        sub(Key::Folder, info_.card_out ? info_.root + " (not present)" : info_.root, "on", true);
+    row(Key::Rescan, "rescan library",
+        info_.scanning ? "scanning" : std::to_string(info_.songs) + (info_.songs == 1 ? " song" : " songs"), true);
+    label("display");
+    row(Key::Accent, "accent", "", false);
+    out.back().swatch = true;
+    row(Key::Scale, "scale", "1.5", true);
+    row(Key::Saver, "saver", minutes(prefs_.saver_s), false);
+    label("power");
+    row(Key::ScreenOff, "screen off after", off_or((prefs_.screen_off_s + 30) / 60, "min"), false);
+    row(Key::Suspend, "suspend after", off_or(prefs_.suspend_min, "min"), false);
+    label("usb");
+    UsbMode um = editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : prefs_.usb_mode;
+    row(Key::UsbMode, "usb mode", info_.dock_file ? "dock" : kUsbNames[(int)um], info_.dock_file);
+    if (info_.usb_offered)
+        row(Key::UsbStorage, "usb storage", "", true);
+    label("date/time");
+    std::tm w = local_of(info_.wall);
+    char dt[64];
+    snprintf(dt, sizeof dt, "%04d-%02d-%02d %02d:%02d", w.tm_year + 1900, w.tm_mon + 1, w.tm_mday, w.tm_hour, w.tm_min);
+    row(Key::DateTime, "date/time", dt, true);
+    if (clock_open_) {
+        const char* names[] = {"YEAR", "MONTH", "DAY", "HOUR", "MINUTE"};
+        for (int i = 0; i < 5; i++) {
+            Key k = (Key)((int)Key::Year + i);
+            sub(k, names[i], clock_value(k), false);
+        }
+    }
+    row(Key::About, "about", info_.version, true);
+    if (about_open_) {
+        sub(Key::Binary, info_.binary, "", true);
+        if (info_.file_rate)
+            info(Key::Track, "track",
+                 std::to_string(info_.file_rate) + " hz" +
+                     (info_.file_bits > 0 ? " " + std::to_string(info_.file_bits) + " bit" : ""));
+        if (info_.pcm_rate && !info_.pcm_format.empty())
+            info(Key::Pcm, "output", std::to_string(info_.pcm_rate) + " " + info_.pcm_format);
+    }
+
+    for (SRow& r : out) {
+        if (r.kind == SRow::Label || r.swatch)
+            continue;
+        Swap& s = swaps_[(int)r.key];
+        if (s.at < 0 && s.shown.empty() && s.next.empty()) {
+            s.shown = r.value;
+        } else if (s.at >= 0) {
+            s.next = r.value;
+        } else if (s.shown != r.value) {
+            s.next = r.value;
+            s.at = now;
+        }
+    }
+    rows_ = std::move(out);
+    tops_.assign(rows_.size(), 0);
+    fx y = 0;
+    for (size_t i = 0; i < rows_.size(); i++) {
+        tops_[i] = y;
+        y += row_height((int)i);
+    }
+    content_h_ = y;
+    scroll_.set_limit((pos64)content_h_ - view());
+    int k = keep == Key::None ? -1 : row_of(keep);
+    if (k >= 0 && k != focus_) {
+        focus_ = k;
+        prev_focus_ = -1;
+    } else if (k < 0 && !focusable(focus_)) {
+        int f = nearest(std::min(focus_, (int)rows_.size() - 1), 1);
+        focus_ = f < 0 ? nearest((int)rows_.size() - 1, -1) : f;
+        prev_focus_ = -1;
+    }
+    if (bar_to_ != tops_[(size_t)focus_]) {
+        bar_from_ = bar_to_ = tops_[(size_t)focus_];
+        bar_start_ = now - 1000000;
+    }
+    if (editing_ && focus_key() != edit_key_)
+        end_edit(false, now);
+    dirty_ = true;
+}
+
+int SettingsPage::nearest(int from, int dir) const
+{
+    for (int i = from; i >= 0 && i < (int)rows_.size(); i += dir >= 0 ? 1 : -1)
+        if (focusable(i))
+            return i;
+    return -1;
+}
+
+void SettingsPage::set_focus(int i, int64_t now, bool animate)
+{
+    if (i < 0 || i == focus_)
+        return;
+    int a = ms_of(tok::motion_focusAlpha);
+    fx was = alpha_in_.at(now);
+    prev_focus_ = focus_;
+    alpha_out_.run(now, was, 0, animate ? a : 0, Curve::Linear);
+    alpha_in_.run(now, 0, kOne, animate ? a : 0, Curve::Linear);
+    bar_from_ = animate ? bar_top(now) : (pos64)tops_[(size_t)i];
+    bar_to_ = tops_[(size_t)i];
+    bar_start_ = animate ? now : now - 1000000;
+    focus_ = i;
+}
+
+bool SettingsPage::focus_on(Key k, int64_t now)
+{
+    int i = row_of(k);
+    if (!focusable(i))
+        return false;
+    set_focus(i, now, false);
+    ensure_visible(now);
+    return true;
+}
+
+pos64 SettingsPage::bar_top(int64_t now) const
+{
+    int d = ms_of(tok::motion_focusCursor);
+    int64_t e = now - bar_start_;
+    if (e >= d)
+        return bar_to_;
+    if (e <= 0)
+        return bar_from_;
+    fx t = curve(Curve::Sine, (fx)(e * kOne / d));
+    return bar_from_ + (((bar_to_ - bar_from_) * t) >> kFxBits);
+}
+
+fx SettingsPage::focus_mix(int row, int64_t now) const
+{
+    if (row == focus_)
+        return alpha_in_.at(now);
+    if (row == prev_focus_)
+        return alpha_out_.at(now);
+    return 0;
+}
+
+void SettingsPage::move(int delta, int64_t now)
+{
+    int t = nearest(focus_ + delta, delta);
+    if (t < 0 || t == focus_)
+        return;
+    set_focus(t, now, true);
+    ensure_visible(now);
+}
+
+void SettingsPage::ensure_visible(int64_t now)
+{
+    if (rows_.empty())
+        return;
+    pos64 top = tops_[(size_t)focus_], h = row_height(focus_);
+    pos64 off = scroll_.target(), want = off;
+    if (top < off)
+        want = top;
+    else if (top + h > off + view())
+        want = top + h - view();
+    want = std::clamp<pos64>(want, 0, scroll_.limit());
+    if (want != off)
+        scroll_.animate(now, want, ms_of(tok::motion_scroll), Curve::EaseIn);
+}
+
+int SettingsPage::row_at(pos64 y) const
+{
+    int idx = -1;
+    for (size_t i = 0; i < tops_.size(); i++)
+        if (tops_[i] <= y)
+            idx = (int)i;
+    return y < content_h_ ? idx : -1;
+}
+
+void SettingsPage::clamp_focus_to_view(int64_t now)
+{
+    if (rows_.empty())
+        return;
+    pos64 top = scroll_.pos(), bottom = top + view();
+    pos64 rt = tops_[(size_t)focus_];
+    if (rt >= top && rt + row_height(focus_) <= bottom)
+        return;
+    int t = -1;
+    if (rt < top) {
+        int i = std::max(0, row_at(top));
+        if (tops_[(size_t)i] < top)
+            i++;
+        t = nearest(i, 1);
+    } else {
+        int i = row_at(bottom);
+        if (i < 0)
+            i = (int)rows_.size() - 1;
+        if ((pos64)tops_[(size_t)i] + row_height(i) > bottom)
+            i--;
+        t = nearest(i, -1);
+    }
+    if (t >= 0)
+        set_focus(t, now, false);
+}
+
+void SettingsPage::begin_edit(int64_t now)
+{
+    original_ = prefs_;
+    usb_draft_ = prefs_.usb_mode;
+    edit_key_ = focus_key();
+    if (edit_key_ >= Key::Year && edit_key_ <= Key::Minute)
+        clock_ = local_of(info_.wall);
+    editing_ = true;
+    build(now);
+}
+
+void SettingsPage::end_edit(bool revert, int64_t now)
+{
+    if (!editing_)
+        return;
+    editing_ = false;
+    if (revert)
+        prefs_ = original_;
+    edit_key_ = Key::None;
+    build(now);
+}
+
+void SettingsPage::confirm(int64_t now)
+{
+    cancel_touch();
+    end_edit(false, now);
+}
+
+bool SettingsPage::step_value(int d, int64_t now)
+{
+    Prefs p = prefs_;
+    switch (edit_key_) {
+    case Key::Output:
+        p.output = (OutputPref)std::clamp((int)p.output + d, 0, 2);
+        break;
+    case Key::VolumeStep:
+        p.volume_step = step_in(token_steps(tok::settings_volumeSteps), p.volume_step, d);
+        break;
+    case Key::Accent:
+        p.accent_hue = step_hue(p.accent_hue, d);
+        break;
+    case Key::Saver:
+        p.saver_s = step_in(token_steps(tok::settings_saverSteps), p.saver_s, d);
+        break;
+    case Key::ScreenOff:
+        p.screen_off_s = step_in(token_steps(tok::settings_screenOffSteps), p.screen_off_s, d);
+        break;
+    case Key::Suspend:
+        p.suspend_min = step_in(token_steps(tok::settings_suspendSteps), p.suspend_min, d);
+        break;
+    case Key::UsbMode: {
+        UsbMode m = (UsbMode)std::clamp((int)usb_draft_ + d, 0, 1);
+        if (m == usb_draft_)
+            return false;
+        usb_draft_ = m;
+        build(now);
+        return false;
+    }
+    case Key::Year:
+    case Key::Month:
+    case Key::Day:
+    case Key::Hour:
+    case Key::Minute:
+        clock_step(edit_key_, d);
+        build(now);
+        return false;
+    default:
+        return false;
+    }
+    if (p == prefs_)
+        return false;
+    prefs_ = p;
+    build(now);
+    return true;
+}
+
+SettingsPage::Act SettingsPage::apply_edit(int64_t now)
+{
+    Key k = edit_key_;
+    end_edit(false, now);
+    if (k == Key::UsbMode)
+        return Act::UsbMode;
+    if (k >= Key::Year && k <= Key::Minute) {
+        clock_key_ = k;
+        return Act::Clock;
+    }
+    return Act::None;
+}
+
+std::tm SettingsPage::clock_apply(int64_t wall) const
+{
+    std::tm t = local_of(wall);
+    switch (clock_key_) {
+    case Key::Year:
+        t.tm_year = clock_.tm_year;
+        break;
+    case Key::Month:
+        t.tm_mon = clock_.tm_mon;
+        break;
+    case Key::Day:
+        t.tm_mday = clock_.tm_mday;
+        break;
+    case Key::Hour:
+        t.tm_hour = clock_.tm_hour;
+        break;
+    case Key::Minute:
+        t.tm_min = clock_.tm_min;
+        break;
+    default:
+        break;
+    }
+    t.tm_mday = std::min(t.tm_mday, days_in(t.tm_year + 1900, t.tm_mon));
+    t.tm_isdst = -1;
+    return t;
+}
+
+void SettingsPage::open_sub(int from, int64_t now)
+{
+    enter_at_ = now;
+    enter_from_ = from;
+    enter_to_ = from;
+    while (enter_to_ + 1 < (int)rows_.size() && rows_[(size_t)enter_to_ + 1].kind != SRow::Value &&
+           rows_[(size_t)enter_to_ + 1].kind != SRow::Label)
+        enter_to_++;
+}
+
+fx SettingsPage::enter_of(int row, int64_t now) const
+{
+    if (enter_at_ < 0 || row < enter_from_ || row > enter_to_)
+        return kOne;
+    int64_t e = now - enter_at_ - (int64_t)std::min(row - enter_from_, ms_of(tok::motion_listChangeCap)) *
+                                      ms_of(tok::motion_listChangeStagger);
+    int d = ms_of(tok::motion_listChange);
+    if (e <= 0)
+        return 0;
+    if (e >= d)
+        return kOne;
+    return curve(Curve::Decel, (fx)(e * kOne / d));
+}
+
+SettingsPage::Act SettingsPage::activate(int64_t now)
+{
+    if (!focusable(focus_))
+        return Act::None;
+    const SRow& r = rows_[(size_t)focus_];
+    if (editable(r)) {
+        begin_edit(now);
+        return Act::None;
+    }
+    bool* open = r.key == Key::Folders ? &folders_open_ : r.key == Key::About ? &about_open_
+                 : r.key == Key::DateTime                 ? &clock_open_
+                                                          : nullptr;
+    if (open) {
+        *open = !*open;
+        int at = focus_ + 1;
+        build(now);
+        if (*open && at < (int)rows_.size() && rows_[(size_t)at].kind != SRow::Value)
+            open_sub(at, now);
+        return Act::None;
+    }
+    if (r.key == Key::Rescan)
+        return info_.scanning ? Act::None : Act::Rescan;
+    if (r.key == Key::UsbStorage)
+        return Act::UsbStorage;
+    return Act::None;
+}
+
+void SettingsPage::cancel_touch()
+{
+    down_ = drag_ = touch_header_ = false;
+    down_row_ = -1;
+}
+
+SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
+{
+    switch (e.kind) {
+    case Ev::KnobCw:
+    case Ev::KnobCcw: {
+        int d = e.kind == Ev::KnobCw ? 1 : -1;
+        if (editing_)
+            return step_value(d, now) ? Act::Changed : Act::None;
+        move(d, now);
+        return Act::None;
+    }
+    case Ev::KnobSelect:
+        return editing_ ? apply_edit(now) : activate(now);
+    case Ev::TouchDown:
+        scroll_.stop();
+        down_ = true;
+        drag_ = false;
+        down_x_ = e.x;
+        down_y_ = e.y;
+        vel_.clear();
+        vel_.add(now, e.y);
+        touch_header_ = chrome_.header_hit(e.x, e.y);
+        down_row_ = e.y >= tok::contentTop ? row_at((pos64)(e.y - tok::contentTop) + scroll_.pos()) : -1;
+        if (!editing_ && focusable(down_row_))
+            set_focus(down_row_, now, true);
+        return Act::None;
+    case Ev::TouchMove:
+        if (!down_)
+            return Act::None;
+        vel_.add(now, e.y);
+        if (drag_) {
+            scroll_.drag(e.y);
+            clamp_focus_to_view(now);
+        } else if (!touch_tap(down_x_, down_y_, e.x, e.y)) {
+            int64_t dx = (int64_t)e.x - down_x_, dy = (int64_t)e.y - down_y_;
+            if (editing_ || (dy < 0 ? -dy : dy) < (dx < 0 ? -dx : dx)) {
+                down_ = false;
+                return Act::None;
+            }
+            drag_ = true;
+            scroll_.begin(e.y);
+        }
+        return Act::None;
+    case Ev::TouchUp: {
+        if (!down_)
+            return Act::None;
+        down_ = false;
+        vel_.add(now, e.y);
+        if (drag_) {
+            drag_ = false;
+            scroll_.release(now, vel_.per_s());
+            return Act::None;
+        }
+        if (!touch_tap(down_x_, down_y_, e.x, e.y))
+            return Act::None;
+        if (touch_header_) {
+            if (!editing_)
+                return Act::Back;
+            bool live = edit_key_ != Key::UsbMode && (edit_key_ < Key::Year || edit_key_ > Key::Minute);
+            end_edit(true, now);
+            return live ? Act::Changed : Act::None;
+        }
+        if (editing_) {
+            if (down_row_ == focus_)
+                return step_value(down_x_ < tok::canvasW / 2 ? -1 : 1, now) ? Act::Changed : Act::None;
+            return apply_edit(now);
+        }
+        if (!focusable(down_row_))
+            return Act::None;
+        ensure_visible(now);
+        return activate(now);
+    }
+    default:
+        return Act::None;
+    }
+}
+
+bool SettingsPage::step(int64_t now)
+{
+    bool fl = scroll_.flinging();
+    bool moved = scroll_.step(now);
+    if (fl)
+        clamp_focus_to_view(now);
+    return moved;
+}
+
+fx SettingsPage::swap_alpha(Key k, int64_t now) const
+{
+    const Swap& s = swaps_[(int)k];
+    if (s.at < 0)
+        return kOne;
+    int d = ms_of(tok::motion_valueChange);
+    int64_t e = now - s.at;
+    if (e < d)
+        return fx_lerp(kOne, tok::motion_valueDip, (fx)(e * kOne / d));
+    if (e < 2 * d)
+        return fx_lerp(tok::motion_valueDip, kOne, (fx)((e - d) * kOne / d));
+    return kOne;
+}
+
+bool SettingsPage::animating(int64_t now) const
+{
+    if (dirty_ || retry_ || scroll_.moving() || drag_)
+        return true;
+    if (now - bar_start_ < ms_of(tok::motion_focusCursor) || !alpha_in_.done(now) || !alpha_out_.done(now))
+        return true;
+    for (const Swap& s : swaps_)
+        if (s.at >= 0)
+            return true;
+    return enter_at_ >= 0;
+}
+
+bool SettingsPage::idle(int64_t now) const { return !scroll_.moving() && !down_ && !animating(now); }
+
+bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
+{
+    const SRow& r = rows_[(size_t)i];
+    fx enter = enter_of(i, now);
+    int shift = enter < kOne ? to64(fx_mul(kOne - enter, tok::motion_listChangeShift)) : 0;
+    int h = px(row_height(i));
+    int x64 = to64(tok::hubEdge) + shift;
+    if (r.kind == SRow::Label)
+        return fonts_.draw(c, role::sectionLabel.style(), r.title.c_str(), x64,
+                           top + h - px(tok::settingsLabelBaselineInset), kWhite,
+                           alpha256(fx_mul(role::sectionLabel.alpha, enter)));
+    fx mix = focus_mix(i, now);
+    bool sub = r.kind == SRow::Sub;
+    const Role& tr = sub ? role::settingsSub : r.kind == SRow::Info ? role::settingsValue : role::settingsItem;
+    TextStyle ts = tr.style();
+    fx ta = sub ? fx_lerp(tok::type_settingsSub_alphaDim, tok::type_settingsSub_alpha, mix)
+                : fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix);
+    fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, mix);
+    int asc = fonts_.ascent(ts.px);
+    int base = top + (h - asc - fonts_.descent(ts.px)) / 2 + asc;
+    int right64 = to64(tok::canvasW - tok::hubEdge) + shift;
+    int clip_x = right64 >> 6;
+    bool ok = true;
+    if (r.swatch) {
+        int s = px(tok::settingsSwatch);
+        int sx = (right64 >> 6) - s, sy = top + (h - s) / 2;
+        c.blend({sx, sy, sx + s, sy + s}, accent(), alpha256(fx_mul(fx_div(va, tok::settingsValueFocused), enter)));
+        clip_x = sx - px(tok::gutter);
+    } else {
+        const Swap& sw = swaps_[(int)r.key];
+        const std::string& v = sw.at >= 0 ? sw.shown : r.value;
+        if (!v.empty()) {
+            TextStyle vs = role::settingsValue.style();
+            int vx64 = right64 - fonts_.width64(vs, v.c_str());
+            bool edit = editing_ && r.key == edit_key_;
+            fx a = fx_mul(fx_mul(edit ? kOne : va, swap_alpha(r.key, now)), enter);
+            ok = fonts_.draw(c, vs, v.c_str(), vx64, base, edit ? accent() : kWhite, alpha256(a)) && ok;
+            clip_x = (vx64 >> 6) - px(tok::gutter);
+        }
+    }
+    return draw_clipped(c, fonts_, ts, r.title, x64, base, alpha256(fx_mul(ta, enter)), {0, top, clip_x, top + h}) && ok;
+}
+
+void SettingsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+{
+    c.vgradient(content_rect(), tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    for (Swap& s : swaps_)
+        if (s.at >= 0 && now - s.at >= ms_of(tok::motion_valueChange)) {
+            s.shown = s.next;
+            if (now - s.at >= 2 * ms_of(tok::motion_valueChange))
+                s.at = -1;
+        }
+    if (enter_at_ >= 0 && enter_of(enter_to_, now) >= kOne)
+        enter_at_ = -1;
+    if (rows_.empty())
+        return;
+    pos64 off = scroll_.pos();
+    if (!hide_focus)
+        draw_focus_bar(c, px64((pos64)tok::contentTop + bar_top(now) - off), row_height(focus_));
+    for (int i = 0; i < (int)rows_.size(); i++) {
+        pos64 y = (pos64)tops_[(size_t)i] - off;
+        if (y + row_height(i) <= 0 || y >= view())
+            continue;
+        if (!draw_row(c, i, px64((pos64)tok::contentTop + y), now))
+            retry_ = true;
+    }
+}
+
+void SettingsPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+{
+    retry_ = false;
+    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
+    c.set_clip(band);
+    c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    if (!chrome_.draw(c, fonts_, fly, now))
+        retry_ = true;
+    if (!fly) {
+        c.set_clip(content_rect());
+        draw_content(c, now, hide_focus);
+        drawn_off_ = scroll_.pos();
+    }
+    c.set_clip(kScreen);
+    drawn_at_ = now;
+    dirty_ = retry_;
+}
+
+Rect SettingsPage::update(Canvas& c, int64_t now)
+{
+    if (dirty_) {
+        render(c, now, 0, false);
+        return kScreen;
+    }
+    if (!animating(now) && !animating(drawn_at_) && scroll_.pos() == drawn_off_)
+        return {};
+    retry_ = false;
+    Rect area = content_rect();
+    Rect keep = c.clip();
+    c.set_clip(area);
+    draw_content(c, now, false);
+    c.set_clip(keep);
+    drawn_at_ = now;
+    drawn_off_ = scroll_.pos();
+    return area;
+}
+
+}

@@ -30,11 +30,13 @@ build/kverify.sh
 Images land in `work/out/funeos-<variant>.upt`. Variants:
 - `stock`: the stock rootfs repacked unchanged.
 - `adb`: adds `/etc/init.d/S95_funeos_adb`, which starts ADB at boot.
-- `player`: `adb` plus `funeos`, its fonts and launcher `funeos.sh`, started by S92 in place of the stock player.
+- `player`: `adb` plus `funeos`, its fonts and launcher `funeos.sh`, started by S92 in place of the stock player;
+  unused stock files are deleted (`overlay/player.delete`).
   Needs `player/build.sh mips` and `player/bt/build.sh` first. Crash fallback to stock; see docs/DEVICE.md.
   Bluetooth boots BlueZ 5 (`funeos-bt`) and hands over to stock BlueZ 4 on the stock path.
 
-`kverify.sh` needs passwordless `sudo -n` and the `nandsim` module. `build/launcher-test.sh` checks `funeos.sh`
+`kverify.sh` needs passwordless `sudo -n`, the `nandsim` module and host `readelf` (`build/stockset.py` checks the
+stock fallback files in each image). `build/launcher-test.sh` checks `funeos.sh`
 with the stock busybox under `qemu-mipsel-static`.
 
 ## Benchmark

@@ -1,0 +1,272 @@
+#include "input.h"
+
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <sys/ioctl.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "../gfx/canvas.h"
+
+namespace fd {
+
+namespace {
+
+constexpr int kDoubleMs = (int)(tok::input_knobDoubleMs >> kFxBits);
+constexpr int kHoldMs = (int)(tok::input_knobHoldMs >> kFxBits);
+constexpr int kHoldLongMs = (int)(tok::input_knobHoldLongMs >> kFxBits);
+constexpr int kKeyHoldMs = (int)(tok::input_keyHoldMs >> kFxBits);
+
+enum { DevOther, DevTouch, DevKeys, DevRing };
+
+static_assert(sizeof(input_event) == 2 * sizeof(long) + 8, "input_event must match the kernel layout");
+
+}
+
+void touch_to_u(const TouchCal& c, int rx, int ry, fx& x, fx& y)
+{
+    int a = c.swap ? ry : rx, b = c.swap ? rx : ry;
+    int64_t px = (int64_t)(a - c.rx0) * (kPortraitW - 1) * kOne / (c.rx1 == c.rx0 ? 1 : c.rx1 - c.rx0);
+    int64_t py = (int64_t)(b - c.ry0) * (kPortraitH - 1) * kOne / (c.ry1 == c.ry0 ? 1 : c.ry1 - c.ry0);
+    x = fx_div((fx)px, tok::u);
+    y = fx_div((fx)py, tok::u);
+}
+
+void Knob::press(int64_t ms, std::vector<Event>& out)
+{
+    if (pending_ >= 0 && ms - pending_ > kDoubleMs) {
+        out.push_back({Ev::KnobSelect, pending_ + kDoubleMs});
+        pending_ = -1;
+    }
+    down_ = true;
+    down_at_ = ms;
+    held_fired_ = 0;
+    second_ = pending_ >= 0 && ms - pending_ <= kDoubleMs;
+    if (second_)
+        pending_ = -1;
+}
+
+void Knob::release(int64_t ms, std::vector<Event>& out)
+{
+    if (!down_)
+        return;
+    down_ = false;
+    if (!held_fired_ && ms - down_at_ >= kHoldMs) {
+        out.push_back({Ev::KnobHold, down_at_ + kHoldMs});
+        held_fired_ = 1;
+    }
+    if (held_fired_ == 1 && ms - down_at_ >= kHoldLongMs) {
+        out.push_back({Ev::KnobHoldLong, down_at_ + kHoldLongMs});
+        held_fired_ = 2;
+    }
+    if (held_fired_)
+        pending_ = -1;
+    else if (second_)
+        out.push_back({Ev::KnobDouble, ms});
+    else
+        pending_ = ms;
+    second_ = false;
+}
+
+void Knob::tick(int64_t now, std::vector<Event>& out)
+{
+    if (down_ && held_fired_ == 0 && now - down_at_ >= kHoldMs) {
+        out.push_back({Ev::KnobHold, down_at_ + kHoldMs});
+        held_fired_ = 1;
+    }
+    if (down_ && held_fired_ == 1 && now - down_at_ >= kHoldLongMs) {
+        out.push_back({Ev::KnobHoldLong, down_at_ + kHoldLongMs});
+        held_fired_ = 2;
+    }
+    if (pending_ >= 0 && now - pending_ > kDoubleMs) {
+        out.push_back({Ev::KnobSelect, pending_ + kDoubleMs});
+        pending_ = -1;
+    }
+}
+
+int64_t Knob::deadline() const
+{
+    int64_t d = -1;
+    auto take = [&](int64_t t) {
+        if (d < 0 || t < d)
+            d = t;
+    };
+    if (pending_ >= 0)
+        take(pending_ + kDoubleMs + 1);
+    if (down_ && held_fired_ == 0)
+        take(down_at_ + kHoldMs);
+    if (down_ && held_fired_ == 1)
+        take(down_at_ + kHoldLongMs);
+    return d;
+}
+
+Input::~Input()
+{
+    for (const Dev& d : devs_)
+        ::close(d.fd);
+}
+
+void Input::open_all(bool log_touch)
+{
+    log_touch_ = log_touch;
+    DIR* dir = opendir("/dev/input");
+    if (!dir)
+        return;
+    while (dirent* e = readdir(dir)) {
+        if (strncmp(e->d_name, "event", 5))
+            continue;
+        std::string p = std::string("/dev/input/") + e->d_name;
+        int fd = ::open(p.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0)
+            continue;
+        char name[128] = "";
+        ioctl(fd, EVIOCGNAME(sizeof name - 1), name);
+        int kind = DevOther;
+        if (strstr(name, "GT9XX"))
+            kind = DevTouch;
+        else if (!strcmp(name, "gpio-keys"))
+            kind = DevKeys;
+        else if (!strcmp(name, "sa-ring-keys"))
+            kind = DevRing;
+        if (kind == DevOther) {
+            ::close(fd);
+            continue;
+        }
+        int clk = CLOCK_MONOTONIC;
+        bool mono = ioctl(fd, EVIOCSCLOCKID, &clk) == 0;
+        fprintf(stderr, "funeos: input %s '%s' monotonic %s\n", p.c_str(), name, mono ? "yes" : "no");
+        if (kind == DevTouch) {
+            input_absinfo ax{}, ay{};
+            bool mt = ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &ax) == 0 && ax.maximum > 0;
+            if (mt)
+                ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &ay);
+            else {
+                ioctl(fd, EVIOCGABS(ABS_X), &ax);
+                ioctl(fd, EVIOCGABS(ABS_Y), &ay);
+            }
+            fprintf(stderr, "funeos: touch raw %s x %d..%d y %d..%d\n", mt ? "mt" : "st", ax.minimum, ax.maximum,
+                    ay.minimum, ay.maximum);
+            if (ax.maximum > ax.minimum && ay.maximum > ay.minimum)
+                cal_ = {ax.minimum, ax.maximum, ay.minimum, ay.maximum, false};
+            if (const char* c = getenv("FUNEOS_TOUCHCAL")) {
+                int s = 0;
+                if (sscanf(c, "%d,%d,%d,%d,%d", &cal_.rx0, &cal_.rx1, &cal_.ry0, &cal_.ry1, &s) >= 4)
+                    cal_.swap = s != 0;
+            }
+            fprintf(stderr, "funeos: touch cal x %d..%d y %d..%d swap %d\n", cal_.rx0, cal_.rx1, cal_.ry0, cal_.ry1,
+                    cal_.swap);
+        }
+        devs_.push_back({fd, kind, mono, name});
+        fds_.push_back(fd);
+    }
+    closedir(dir);
+}
+
+void Input::key(int code, int value, int64_t ms, std::vector<Event>& out)
+{
+    if (value == 2)
+        return;
+    switch (code) {
+    case KEY_RIGHT:
+        if (value)
+            out.push_back({Ev::KnobCw, ms});
+        return;
+    case KEY_LEFT:
+        if (value)
+            out.push_back({Ev::KnobCcw, ms});
+        return;
+    case KEY_POWER:
+        if (value)
+            knob_.press(ms, out);
+        else
+            knob_.release(ms, out);
+        return;
+    }
+    int k = code == KEY_PREVIOUSSONG ? 0 : code == KEY_PLAYPAUSE ? 1 : code == KEY_NEXTSONG ? 2 : -1;
+    if (k < 0)
+        return;
+    if (value) {
+        key_down_[k] = ms;
+        return;
+    }
+    if (key_down_[k] < 0)
+        return;
+    bool hold = ms - key_down_[k] >= kKeyHoldMs;
+    key_down_[k] = -1;
+    static const Ev tap[3] = {Ev::Prev, Ev::Play, Ev::Next};
+    static const Ev held[3] = {Ev::PrevHold, Ev::PlayHold, Ev::NextHold};
+    out.push_back({hold ? held[k] : tap[k], ms});
+}
+
+void Input::touch_sync(int64_t ms, std::vector<Event>& out)
+{
+    if (touching_ || was_touching_) {
+        Event e{touching_ ? (was_touching_ ? Ev::TouchMove : Ev::TouchDown) : Ev::TouchUp, ms};
+        touch_to_u(cal_, raw_x_, raw_y_, e.x, e.y);
+        if (e.kind != Ev::TouchMove || moved_)
+            out.push_back(e);
+        if (log_touch_ && e.kind != Ev::TouchMove)
+            fprintf(stderr, "funeos: touch %s raw %d %d u %d %d\n", e.kind == Ev::TouchDown ? "down" : "up", raw_x_,
+                    raw_y_, fx_round(e.x), fx_round(e.y));
+    }
+    was_touching_ = touching_;
+    moved_ = false;
+}
+
+bool Input::read(int fd, std::vector<Event>& out)
+{
+    const Dev* dev = nullptr;
+    for (const Dev& d : devs_)
+        if (d.fd == fd)
+            dev = &d;
+    if (!dev)
+        return false;
+    input_event ev[32];
+    ssize_t n;
+    while ((n = ::read(fd, ev, sizeof ev)) > 0) {
+        timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        int64_t read_ms = (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+        for (int i = 0; i < (int)(n / (ssize_t)sizeof *ev); i++) {
+            const input_event& e = ev[i];
+            int64_t ms = dev->mono ? (int64_t)e.input_event_sec * 1000 + e.input_event_usec / 1000 : read_ms;
+            if (dev->kind != DevTouch) {
+                if (e.type == EV_KEY)
+                    key(e.code, e.value, ms, out);
+                continue;
+            }
+            if (log_touch_ && e.type != EV_SYN)
+                fprintf(stderr, "funeos: touch ev type %d code %d value %d\n", e.type, e.code, e.value);
+            if (e.type == EV_ABS) {
+                if (e.code == ABS_MT_SLOT)
+                    slot_ = e.value;
+                else if (slot_ != 0)
+                    continue;
+                else if (e.code == ABS_MT_POSITION_X || e.code == ABS_X) {
+                    raw_x_ = e.value;
+                    moved_ = true;
+                } else if (e.code == ABS_MT_POSITION_Y || e.code == ABS_Y) {
+                    raw_y_ = e.value;
+                    moved_ = true;
+                } else if (e.code == ABS_MT_TRACKING_ID)
+                    touching_ = e.value >= 0;
+            } else if (e.type == EV_KEY && e.code == BTN_TOUCH) {
+                touching_ = e.value != 0;
+            } else if (e.type == EV_SYN && e.code == SYN_REPORT) {
+                touch_sync(ms, out);
+            }
+        }
+    }
+    if (n < 0 && errno != EAGAIN && errno != EINTR) {
+        fprintf(stderr, "funeos: input %s: %s, dropped\n", dev->name.c_str(), strerror(errno));
+        return false;
+    }
+    return true;
+}
+
+}

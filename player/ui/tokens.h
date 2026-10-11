@@ -1,0 +1,1022 @@
+#pragma once
+#include <cstdint>
+
+namespace fd::tok {
+
+struct Token {
+    const char* name;
+    const char* value;
+    const char* unit;
+    const char* tag;
+    const char* source;
+    int64_t num;
+};
+
+inline constexpr Token kTokens[] = {
+    {"u", "1.5", "px_per_u", "D", "user:2026-10-11", 98304},
+    {"canvasW", "240", "u", "D", "UI:37", 15728640},
+    {"canvasH", "320", "u", "D", "UI:38", 20971520},
+    {"minTextPx", "12", "px", "SRC", "UI:48", 786432},
+    {"capHeight", "0.70", "em", "SRC", "UI:401", 45875},
+    {"xHeight", "0.476", "em", "SRC", "UI:402", 31195},
+    {"tracking", "-0.5", "u", "SRC", "UI:71", -32768},
+    {"trackingHeader", "-1.0", "u", "SRC", "UI:72", -65536},
+    {"type.hubHeader.size", "128", "u", "SRC", "UI:74", 8388608},
+    {"type.hubHeader.style", "Light", "style", "SRC", "UI:74", 0},
+    {"type.hubHeader.case", "lower", "case", "SRC", "UI:74", 0},
+    {"type.hubHeader.alpha", "0.4", "alpha", "SRC", "UI:74", 26214},
+    {"type.homeItem.size", "34", "u", "SRC", "UI:75", 2228224},
+    {"type.homeItem.style", "Light", "style", "SRC", "UI:75", 0},
+    {"type.homeItem.case", "lower", "case", "SRC", "UI:75", 0},
+    {"type.homeItem.alpha", "1.0", "alpha", "SRC", "UI:75", 65536},
+    {"type.homeItem.alphaDim", "0.6", "alpha", "SRC", "UI:75", 39322},
+    {"type.homeSubtitle.size", "8", "u", "SRC", "UI:76", 524288},
+    {"type.homeSubtitle.style", "Regular", "style", "SRC", "UI:76", 0},
+    {"type.homeSubtitle.case", "upper", "case", "SRC", "UI:76", 0},
+    {"type.homeSubtitle.alpha", "0.6", "alpha", "SRC", "UI:76", 39322},
+    {"type.quickplayHeader.size", "34", "u", "SRC", "UI:77", 2228224},
+    {"type.quickplayHeader.style", "Light", "style", "SRC", "UI:77", 0},
+    {"type.quickplayHeader.case", "mixed", "case", "SRC", "UI:77", 0},
+    {"type.quickplayHeader.alpha", "0.6", "alpha", "SRC", "UI:77", 39322},
+    {"type.quickplayHint.size", "11", "u", "SRC", "UI:78", 720896},
+    {"type.quickplayHint.style", "Bold", "style", "SRC", "UI:78", 0},
+    {"type.quickplayHint.case", "upper", "case", "SRC", "UI:78", 0},
+    {"type.quickplayHint.alpha", "1.0", "alpha", "SRC", "UI:78", 65536},
+    {"type.pivotActive.size", "22", "u", "SRC", "UI:79", 1441792},
+    {"type.pivotActive.style", "Bold", "style", "SRC", "UI:79", 0},
+    {"type.pivotActive.case", "upper", "case", "SRC", "UI:79", 0},
+    {"type.pivotActive.alpha", "1.0", "alpha", "SRC", "UI:79", 65536},
+    {"type.pivotInactive.size", "22", "u", "SRC", "UI:80", 1441792},
+    {"type.pivotInactive.style", "Light", "style", "SRC", "UI:80", 0},
+    {"type.pivotInactive.case", "upper", "case", "SRC", "UI:80", 0},
+    {"type.pivotInactive.alpha", "0.4", "alpha", "SRC", "UI:80", 26214},
+    {"type.sectionLabel.size", "8", "u", "SRC", "UI:81", 524288},
+    {"type.sectionLabel.style", "Regular", "style", "SRC", "UI:81", 0},
+    {"type.sectionLabel.case", "upper", "case", "SRC", "UI:81", 0},
+    {"type.sectionLabel.alpha", "0.6", "alpha", "SRC", "UI:81", 39322},
+    {"type.listPrimary.size", "14", "u", "SRC", "UI:82", 917504},
+    {"type.listPrimary.style", "Regular", "style", "SRC", "UI:82", 0},
+    {"type.listPrimary.case", "mixed", "case", "SRC", "UI:82", 0},
+    {"type.listPrimary.alpha", "1.0", "alpha", "SRC", "UI:82", 65536},
+    {"type.listPrimary.alphaDim", "0.85", "alpha", "SRC", "UI:82", 55706},
+    {"type.listPlaylist.size", "14", "u", "SRC", "UI:83", 917504},
+    {"type.listPlaylist.style", "Bold", "style", "SRC", "UI:83", 0},
+    {"type.listPlaylist.case", "upper", "case", "SRC", "UI:83", 0},
+    {"type.listPlaylist.alpha", "1.0", "alpha", "SRC", "UI:83", 65536},
+    {"type.listPlaylist.alphaDim", "0.85", "alpha", "SRC", "UI:83", 55706},
+    {"type.listSecondary.size", "11", "u", "SRC", "UI:84", 720896},
+    {"type.listSecondary.style", "Light", "style", "SRC", "UI:84", 0},
+    {"type.listSecondary.case", "mixed", "case", "SRC", "UI:84", 0},
+    {"type.listSecondary.alpha", "0.6", "alpha", "SRC", "UI:84", 39322},
+    {"type.listCount.size", "11", "u", "SRC", "UI:85", 720896},
+    {"type.listCount.style", "Light", "style", "SRC", "UI:85", 0},
+    {"type.listCount.case", "upper", "case", "SRC", "UI:85", 0},
+    {"type.listCount.alpha", "0.6", "alpha", "SRC", "UI:85", 39322},
+    {"type.detailName.size", "11", "u", "SRC", "UI:86", 720896},
+    {"type.detailName.style", "Bold", "style", "SRC", "UI:86", 0},
+    {"type.detailName.case", "upper", "case", "SRC", "UI:86", 0},
+    {"type.detailName.alpha", "1.0", "alpha", "SRC", "UI:86", 65536},
+    {"type.detailTitle.size", "13", "u", "SRC", "UI:87", 851968},
+    {"type.detailTitle.style", "Bold", "style", "SRC", "UI:87", 0},
+    {"type.detailTitle.case", "upper", "case", "SRC", "UI:87", 0},
+    {"type.detailTitle.alpha", "1.0", "alpha", "SRC", "UI:87", 65536},
+    {"type.detailSub.size", "9", "u", "SRC", "UI:88", 589824},
+    {"type.detailSub.style", "Light", "style", "SRC", "UI:88", 0},
+    {"type.detailSub.case", "upper", "case", "SRC", "UI:88", 0},
+    {"type.detailSub.alpha", "0.6", "alpha", "SRC", "UI:88", 39322},
+    {"type.gridCaption.size", "9", "u", "SRC", "UI:89", 589824},
+    {"type.gridCaption.style", "Regular", "style", "SRC", "UI:89", 0},
+    {"type.gridCaption.case", "upper", "case", "SRC", "UI:89", 0},
+    {"type.gridCaption.alpha", "0.6", "alpha", "SRC", "UI:89", 39322},
+    {"type.letterGlyph.size", "20", "u", "SRC", "UI:90", 1310720},
+    {"type.letterGlyph.style", "Regular", "style", "SRC", "UI:90", 0},
+    {"type.letterGlyph.case", "lower", "case", "SRC", "UI:90", 0},
+    {"type.letterGlyph.alpha", "1.0", "alpha", "SRC", "UI:90", 65536},
+    {"type.settingsItem.size", "17", "u", "SRC", "UI:91", 1114112},
+    {"type.settingsItem.style", "Bold", "style", "SRC", "UI:91", 0},
+    {"type.settingsItem.case", "upper", "case", "SRC", "UI:91", 0},
+    {"type.settingsItem.alpha", "1.0", "alpha", "SRC", "UI:91", 65536},
+    {"type.settingsItem.alphaDim", "0.6", "alpha", "SRC", "UI:91", 39322},
+    {"type.settingsValue.size", "11", "u", "SRC", "UI:92", 720896},
+    {"type.settingsValue.style", "Light", "style", "SRC", "UI:92", 0},
+    {"type.settingsValue.case", "upper", "case", "SRC", "UI:92", 0},
+    {"type.settingsValue.alpha", "0.6", "alpha", "SRC", "UI:92", 39322},
+    {"type.settingsSub.size", "11", "u", "SRC", "UI:93", 720896},
+    {"type.settingsSub.style", "Light", "style", "SRC", "UI:93", 0},
+    {"type.settingsSub.case", "mixed", "case", "SRC", "UI:93", 0},
+    {"type.settingsSub.alpha", "1.0", "alpha", "SRC", "UI:93", 65536},
+    {"type.settingsSub.alphaDim", "0.6", "alpha", "SRC", "UI:93", 39322},
+    {"type.npArtist.size", "20", "u", "SRC", "UI:94", 1310720},
+    {"type.npArtist.style", "Bold", "style", "SRC", "UI:94", 0},
+    {"type.npArtist.case", "upper", "case", "SRC", "UI:94", 0},
+    {"type.npArtist.alpha", "1.0", "alpha", "SRC", "UI:94", 65536},
+    {"type.npAlbum.size", "20", "u", "SRC", "UI:95", 1310720},
+    {"type.npAlbum.style", "Light", "style", "SRC", "UI:95", 0},
+    {"type.npAlbum.case", "upper", "case", "SRC", "UI:95", 0},
+    {"type.npAlbum.alpha", "0.85", "alpha", "SRC", "UI:95", 55706},
+    {"type.npTitle.size", "26", "u", "SRC", "UI:96", 1703936},
+    {"type.npTitle.style", "Light", "style", "SRC", "UI:96", 0},
+    {"type.npTitle.case", "mixed", "case", "SRC", "UI:96", 0},
+    {"type.npTitle.alpha", "1.0", "alpha", "SRC", "UI:96", 65536},
+    {"type.npNext.size", "13", "u", "SRC", "UI:97", 851968},
+    {"type.npNext.style", "Light", "style", "SRC", "UI:97", 0},
+    {"type.npNext.case", "mixed", "case", "SRC", "UI:97", 0},
+    {"type.npNext.alpha", "0.6", "alpha", "SRC", "UI:97", 39322},
+    {"type.npCount.size", "13", "u", "SRC", "UI:98", 851968},
+    {"type.npCount.style", "Light", "style", "SRC", "UI:98", 0},
+    {"type.npCount.case", "upper", "case", "SRC", "UI:98", 0},
+    {"type.npCount.alpha", "0.6", "alpha", "SRC", "UI:98", 39322},
+    {"type.time.size", "13", "u", "SRC", "UI:99", 851968},
+    {"type.time.style", "Regular", "style", "SRC", "UI:99", 0},
+    {"type.time.case", "mixed", "case", "SRC", "UI:99", 0},
+    {"type.time.alpha", "0.85", "alpha", "SRC", "UI:99", 55706},
+    {"type.overlayNumber.size", "48", "u", "SRC", "UI:100", 3145728},
+    {"type.overlayNumber.style", "Light", "style", "SRC", "UI:100", 0},
+    {"type.overlayNumber.alpha", "0.6", "alpha", "SRC", "UI:100", 39322},
+    {"type.overlayLabel.size", "7", "u", "SRC", "UI:101", 458752},
+    {"type.overlayLabel.style", "Bold", "style", "SRC", "UI:101", 0},
+    {"type.overlayLabel.case", "upper", "case", "SRC", "UI:101", 0},
+    {"type.overlayLabel.alpha", "0.6", "alpha", "SRC", "UI:101", 39322},
+    {"type.toastArtist.size", "10", "u", "SRC", "UI:102", 655360},
+    {"type.toastArtist.style", "Bold", "style", "SRC", "UI:102", 0},
+    {"type.toastArtist.case", "upper", "case", "SRC", "UI:102", 0},
+    {"type.toastArtist.alpha", "1.0", "alpha", "SRC", "UI:102", 65536},
+    {"type.toastTitle.size", "14", "u", "SRC", "UI:103", 917504},
+    {"type.toastTitle.style", "Light", "style", "SRC", "UI:103", 0},
+    {"type.toastTitle.case", "mixed", "case", "SRC", "UI:103", 0},
+    {"type.toastTitle.alpha", "1.0", "alpha", "SRC", "UI:103", 65536},
+    {"type.saverClock.size", "50", "u", "SRC", "UI:104", 3276800},
+    {"type.saverClock.style", "Light", "style", "SRC", "UI:104", 0},
+    {"type.saverClock.alpha", "1.0", "alpha", "SRC", "UI:104", 65536},
+    {"type.saverTitle.size", "32", "u", "SRC", "UI:105", 2097152},
+    {"type.saverTitle.style", "Light", "style", "SRC", "UI:105", 0},
+    {"type.saverTitle.alpha", "1.0", "alpha", "SRC", "UI:105", 65536},
+    {"type.saverArtist.size", "20", "u", "SRC", "UI:106", 1310720},
+    {"type.saverArtist.style", "Light", "style", "SRC", "UI:106", 0},
+    {"type.saverArtist.alpha", "0.85", "alpha", "SRC", "UI:106", 55706},
+    {"type.saverAlbum.size", "16", "u", "SRC", "UI:107", 1048576},
+    {"type.saverAlbum.style", "Light", "style", "SRC", "UI:107", 0},
+    {"type.saverAlbum.alpha", "0.6", "alpha", "SRC", "UI:107", 39322},
+    {"type.jumpLetter.size", "120", "u", "SRC", "UI:108", 7864320},
+    {"type.jumpLetter.style", "Light", "style", "SRC", "UI:108", 0},
+    {"type.jumpLetter.case", "lower", "case", "SRC", "UI:108", 0},
+    {"type.jumpLetter.alpha", "1.0", "alpha", "SRC", "UI:108", 65536},
+    {"type.dialogTitle.size", "22", "u", "SRC", "UI:109", 1441792},
+    {"type.dialogTitle.style", "Light", "style", "SRC", "UI:109", 0},
+    {"type.dialogTitle.case", "lower", "case", "SRC", "UI:109", 0},
+    {"type.dialogTitle.alpha", "1.0", "alpha", "SRC", "UI:109", 65536},
+    {"type.dialogItem.size", "17", "u", "SRC", "UI:110", 1114112},
+    {"type.dialogItem.style", "Bold", "style", "SRC", "UI:110", 0},
+    {"type.dialogItem.case", "upper", "case", "SRC", "UI:110", 0},
+    {"type.dialogItem.alpha", "1.0", "alpha", "SRC", "UI:110", 65536},
+    {"type.dialogItem.alphaDim", "0.6", "alpha", "SRC", "UI:110", 39322},
+    {"type.watermark.size", "14", "u", "SRC", "UI:111", 917504},
+    {"type.watermark.style", "Light", "style", "SRC", "UI:111", 0},
+    {"type.watermark.case", "lower", "case", "SRC", "UI:111", 0},
+    {"type.watermark.alpha", "0.08", "alpha", "SRC", "UI:111", 5243},
+    {"color.bg", "#111111", "rgb", "SRC", "UI:136", 0x111111},
+    {"color.bgElevated", "#181818", "rgb", "SRC", "UI:137", 0x181818},
+    {"color.tile", "#202020", "rgb", "SRC", "UI:138", 0x202020},
+    {"color.tilePressed", "#2A2A2A", "rgb", "SRC", "UI:139", 0x2A2A2A},
+    {"color.border", "#2C2C2C", "rgb", "SRC", "UI:140", 0x2C2C2C},
+    {"alpha.full", "1.0", "alpha", "SRC", "UI:141", 65536},
+    {"alpha.high", "0.85", "alpha", "SRC", "UI:142", 55706},
+    {"alpha.mid", "0.6", "alpha", "SRC", "UI:143", 39322},
+    {"alpha.low", "0.4", "alpha", "SRC", "UI:144", 26214},
+    {"alpha.faint", "0.08", "alpha", "SRC", "UI:145", 5243},
+    {"scrim.sheet.alpha", "0.55", "alpha", "SRC", "UI:151", 36045},
+    {"scrim.overlay.alpha", "0.8", "alpha", "SRC", "UI:152", 52429},
+    {"color.black", "#000000", "rgb", "SRC", "UI:153", 0x000000},
+    {"dim.alpha", "0.6", "alpha", "SRC", "UI:154", 39322},
+    {"backdrop.stop0.pos", "0.0", "ratio", "SRC", "UI:155", 0},
+    {"backdrop.stop0.alpha", "0.15", "alpha", "SRC", "UI:155", 9830},
+    {"backdrop.stop1.pos", "0.55", "ratio", "SRC", "UI:155", 36045},
+    {"backdrop.stop1.alpha", "0.35", "alpha", "SRC", "UI:155", 22938},
+    {"backdrop.stop2.pos", "1.0", "ratio", "SRC", "UI:155", 65536},
+    {"backdrop.stop2.alpha", "0.75", "alpha", "SRC", "UI:155", 49152},
+    {"pageSurface.alphaTop", "0.15", "alpha", "SRC", "D1:108", 9830},
+    {"accent.hueDefault", "350", "deg", "SRC", "UI:156", 22937600},
+    {"accent.hueStep", "10", "deg", "SRC", "UI:157", 655360},
+    {"accent.hueCount", "36", "count", "SRC", "UI:158", 2359296},
+    {"accent.value", "0.98", "ratio", "SRC", "UI:159", 64225},
+    {"accent.satMax", "83", "pct", "SRC", "UI:160", 5439488},
+    {"accent.satMin", "40", "pct", "SRC", "UI:161", 2621440},
+    {"accent.lumFloor", "0.149", "ratio", "SRC", "UI:162", 9765},
+    {"accent.brightSat", "0.84", "ratio", "SRC", "UI:163", 55050},
+    {"accent.default", "#FA2A4D", "rgb", "SRC", "D4:423", 0xFA2A4D},
+    {"accent.brightDefault", "#FF4D6B", "rgb", "SRC", "D4:424", 0xFF4D6B},
+    {"focus.border", "2", "u", "SRC", "UI:218", 131072},
+    {"focus.barWidth", "2", "u", "SRC", "UI:219", 131072},
+    {"focus.barOffset", "8", "u", "SRC", "UI:220", 524288},
+    {"edge", "16", "u", "SRC", "UI:230", 1048576},
+    {"hubEdge", "20", "u", "SRC", "UI:231", 1310720},
+    {"homeTextX", "70", "u", "SRC", "UI:232", 4587520},
+    {"homePitch", "55", "u", "SRC", "UI:233", 3604480},
+    {"homeFirstBaseline", "48", "u", "SRC", "UI:234", 3145728},
+    {"homeSubtitleX", "10", "u", "SRC", "UI:235", 655360},
+    {"homeSubtitleDrop", "8", "u", "SRC", "UI:236", 524288},
+    {"homeWatermarkBaseline", "304", "u", "H", "D1:188", 19922944},
+    {"qpPeekScale", "0.30", "ratio", "SRC", "UI:238", 19661},
+    {"qpPeekY", "130", "u", "SRC", "UI:239", 8519680},
+    {"qpPeekAlpha", "0.4", "alpha", "SRC", "UI:240", 26214},
+    {"headerBand", "70", "u", "SRC", "UI:242", 4587520},
+    {"headerXHeightBottom", "66", "u", "SRC", "UI:243", 4325376},
+    {"pivotTop", "58", "u", "V", "UI:244", 3801088},
+    {"pivotBottom", "86", "u", "V", "UI:245", 5636096},
+    {"pivotBaseline", "79", "u", "V", "UI:246", 5177344},
+    {"pivotGap", "16", "u", "SRC", "UI:247", 1048576},
+    {"pivotLeadGap", "22", "u", "SRC", "UI:248", 1441792},
+    {"contentTop", "98", "u", "V", "UI:249", 6422528},
+    {"tileS", "53", "u", "W", "UI:250", 3473408},
+    {"gutter", "12", "u", "SRC", "UI:251", 786432},
+    {"gridCols", "3", "count", "SRC", "UI:254", 196608},
+    {"tileCaptionDrop", "11", "u", "SRC", "UI:255", 720896},
+    {"tileCaptionPitch", "11", "u", "SRC", "UI:256", 720896},
+    {"tileCaptionBand", "24", "u", "SRC", "UI:257", 1572864},
+    {"tileCellH", "77", "u", "W", "UI:258", 5046272},
+    {"tileRowPitch", "89", "u", "W", "D1:130", 5832704},
+    {"tileL", "116", "u", "SRC", "UI:259", 7602176},
+    {"tileLGutter", "8", "u", "SRC", "UI:260", 524288},
+    {"letterTileBorder", "1", "u", "SRC", "UI:261", 65536},
+    {"letterTileBorderAlpha", "0.4", "alpha", "SRC", "D1:138", 26214},
+    {"letterTileBorderFocused", "2", "u", "SRC", "D1:551", 131072},
+    {"letterInsetX", "6", "u", "SRC", "UI:262", 393216},
+    {"letterInsetBaseline", "8", "u", "SRC", "UI:263", 524288},
+    {"rowHeight", "40", "u", "SRC", "UI:264", 2621440},
+    {"rowTextInset", "4", "u", "SRC", "UI:265", 262144},
+    {"rowRing", "20", "u", "SRC", "UI:266", 1310720},
+    {"songIndent", "24", "u", "SRC", "UI:267", 1572864},
+    {"playingDot", "4", "u", "SRC", "UI:268", 262144},
+    {"playingDotOffset", "6", "u", "SRC", "UI:269", 393216},
+    {"detailRow", "124", "u", "SRC", "UI:270", 8126464},
+    {"detailNameDrop", "15", "u", "SRC", "UI:271", 983040},
+    {"detailNameBaseline", "94", "u", "V", "UI:272", 6160384},
+    {"detailRingTop", "134", "u", "V", "UI:273", 8781824},
+    {"detailRing", "32", "u", "SRC", "UI:274", 2097152},
+    {"detailRingGap", "24", "u", "SRC", "UI:275", 1572864},
+    {"detailRingCount", "3", "count", "SRC", "UI:276", 196608},
+    {"detailRingInset", "8", "u", "SRC", "UI:277", 524288},
+    {"detailLabelDrop", "12", "u", "SRC", "UI:278", 786432},
+    {"detailLabelBaseline", "184", "u", "V", "UI:279", 12058624},
+    {"detailRowsTop", "196", "u", "V", "UI:280", 12845056},
+    {"detailTextX", "144", "u", "SRC", "UI:284", 9437184},
+    {"detailTitleDrop", "28", "u", "SRC", "UI:285", 1835008},
+    {"detailTitlePitch", "15", "u", "SRC", "UI:286", 983040},
+    {"detailTitleLines", "2", "count", "SRC", "UI:287", 131072},
+    {"detailSubPitch", "13", "u", "SRC", "UI:288", 851968},
+    {"detailRingX0", "20", "u", "SRC", "UI:295", 1310720},
+    {"detailRingX1", "76", "u", "SRC", "UI:295", 4980736},
+    {"detailRingX2", "132", "u", "SRC", "UI:295", 8650752},
+    {"albumArtX", "16", "u", "SRC", "UI:289", 1048576},
+    {"albumArtTop", "124", "u", "V", "UI:290", 8126464},
+    {"albumRowsGap", "12", "u", "SRC", "UI:291", 786432},
+    {"albumRowsTop", "252", "u", "V", "UI:292", 16515072},
+    {"settingsPitch", "43", "u", "SRC", "UI:297", 2818048},
+    {"settingsLabelBaselineInset", "8", "u", "SRC", "UI:298", 524288},
+    {"settingsSwatch", "12", "u", "SRC", "UI:299", 786432},
+    {"settingsSwatchGap", "4", "u", "SRC", "D1:149", 262144},
+    {"settingsValueFocused", "0.85", "alpha", "SRC", "UI:300", 55706},
+    {"settingsValueDim", "0.4", "alpha", "SRC", "UI:301", 26214},
+    {"eqValueGap", "8", "u", "SRC", "UI:302", 524288},
+    {"queueCountBaseline", "79", "u", "V", "UI:303", 5177344},
+    {"queueRowsTop", "98", "u", "V", "UI:304", 6422528},
+    {"backRing", "64", "u", "SRC", "UI:305", 4194304},
+    {"backRingStroke", "4", "u", "SRC", "UI:306", 262144},
+    {"backRingX", "0", "u", "SRC", "UI:307", 0},
+    {"backRingY", "-15", "u", "SRC", "UI:308", -983040},
+    {"touchSlop", "25", "u", "SRC", "UI:309", 1638400},
+    {"flingCap", "2000", "u_per_s", "SRC", "UI:310", 131072000},
+    {"flingStop", "1", "u_per_s", "SRC", "UI:311", 65536},
+    {"flingMin", "50", "u_per_s", "SRC", "UI:312", 3276800},
+    {"npTextTop", "86", "u", "V", "UI:313", 5636096},
+    {"npAlbumBaseline", "110", "u", "V", "UI:314", 7208960},
+    {"npArtTop", "124", "u", "V", "UI:317", 8126464},
+    {"npArt", "76", "u", "V", "UI:320", 4980736},
+    {"npProgressY", "200", "u", "V", "UI:329", 13107200},
+    {"npProgressThick", "2", "u", "SRC", "UI:330", 131072},
+    {"npTimeDrop", "14", "u", "SRC", "UI:331", 917504},
+    {"npTitleY", "238", "u", "V", "UI:332", 15597568},
+    {"npTextX", "16", "u", "SRC", "src:80", 1048576},
+    {"npNextIndent", "40", "u", "SRC", "UI:333", 2621440},
+    {"npNextPitch", "18", "u", "SRC", "UI:334", 1179648},
+    {"npNextCount", "1", "count", "X", "D2:219", 65536},
+    {"npRing", "32", "u", "SRC", "UI:336", 2097152},
+    {"npRingStroke", "3", "u", "SRC", "UI:337", 196608},
+    {"npRingY", "280", "u", "H", "UI:338", 18350080},
+    {"npRingX0", "31.2", "u", "W", "UI:339", 2044723},
+    {"npRingX1", "120", "u", "W", "UI:339", 7864320},
+    {"npRingX2", "208.8", "u", "W", "UI:339", 13683917},
+    {"seekStepMs", "10000", "ms", "SRC", "UI:341", 655360000},
+    {"seekHoldMs", "400", "ms", "SRC", "UI:342", 26214400},
+    {"seekTickMs", "250", "ms", "SRC", "UI:343", 16384000},
+    {"seekTickStepMs", "1000", "ms", "SRC", "UI:344", 65536000},
+    {"seekEndMarginMs", "1000", "ms", "SRC", "UI:345", 65536000},
+    {"statusHeight", "12", "u", "SRC", "UI:352", 786432},
+    {"statusTop", "10", "u", "SRC", "UI:353", 655360},
+    {"statusGap", "8", "u", "SRC", "UI:354", 524288},
+    {"saverArt", "56", "u", "SRC", "UI:356", 3670016},
+    {"saverBottomMargin", "24", "u", "SRC", "UI:357", 1572864},
+    {"saverArtY", "240", "u", "H", "UI:358", 15728640},
+    {"saverTextX", "80", "u", "SRC", "UI:359", 5242880},
+    {"saverTitleDrop", "22.4", "u", "SRC", "UI:360", 1468006},
+    {"saverArtistPitch", "20", "u", "SRC", "UI:361", 1310720},
+    {"saverAlbumPitch", "16", "u", "SRC", "UI:362", 1048576},
+    {"saverClockBaseline", "51", "u", "SRC", "UI:363", 3342336},
+    {"overlayRing", "64", "u", "SRC", "UI:364", 4194304},
+    {"overlayGlyph", "20", "u", "SRC", "UI:365", 1310720},
+    {"overlayGlyphOffset", "80", "u", "SRC", "UI:366", 5242880},
+    {"toastHeight", "40", "u", "SRC", "UI:367", 2621440},
+    {"toastArtistBaseline", "16", "u", "SRC", "UI:368", 1048576},
+    {"toastTitleBaseline", "34", "u", "SRC", "UI:369", 2228224},
+    {"jumpCols", "5", "count", "SRC", "UI:370", 327680},
+    {"jumpGap", "8", "u", "SRC", "UI:371", 524288},
+    {"jumpTile", "29", "u", "W", "UI:372", 1900544},
+    {"jumpExitCells", "2", "count", "SRC", "UI:375", 131072},
+    {"jumpCells", "38", "count", "SRC", "UI:376", 2490368},
+    {"jumpRows", "8", "count", "SRC", "UI:377", 524288},
+    {"jumpGridH", "288", "u", "W", "UI:378", 18874368},
+    {"jumpTop", "16", "u", "W", "UI:379", 1048576},
+    {"glyphBox", "32", "u", "SRC", "UI:383", 2097152},
+    {"glyphStroke", "4", "u", "SRC", "UI:384", 262144},
+    {"ringStrokeFocused", "4", "u", "SRC", "UI:385", 262144},
+    {"ringStrokeIdle", "3", "u", "SRC", "UI:386", 196608},
+    {"ringArcStart", "-90", "deg", "SRC", "UI:387", -5898240},
+    {"overlayPlusY", "72", "u", "SRC", "UI:389", 4718592},
+    {"overlayNumberBaseline", "106.67", "u", "V", "UI:390", 6990725},
+    {"overlayAnchorH", "480", "u", "SRC", "UI:391", 31457280},
+    {"overlayAnchorScale", "0.6667", "ratio", "V", "UI:392", 43693},
+    {"overlayRingY", "144", "u", "V", "UI:393", 9437184},
+    {"overlayMinusY", "248", "u", "V", "UI:394", 16252928},
+    {"overlayBottomMargin", "24", "u", "SRC", "UI:395", 1572864},
+    {"overlayTextPitch", "18", "u", "SRC", "UI:396", 1179648},
+    {"overlayTitleBottom", "296", "u", "H", "src:134", 19398656},
+    {"overlayLit", "1.0", "alpha", "SRC", "UI:397", 65536},
+    {"overlayDim", "0.4", "alpha", "SRC", "UI:398", 26214},
+    {"batteryLowPercent", "10", "pct", "SRC", "UI:399", 655360},
+    {"qpEdge", "60", "u", "SRC", "UI:403", 3932160},
+    {"qpTile", "77", "u", "SRC", "UI:404", 5046272},
+    {"qpGutter", "2", "u", "SRC", "UI:405", 131072},
+    {"qpW", "216", "u", "SRC", "UI:406", 14155776},
+    {"qpFirstBaseline", "35", "u", "SRC", "UI:407", 2293760},
+    {"qpContentDrop", "5", "u", "SRC", "UI:408", 327680},
+    {"qpSectionGap", "70", "u", "SRC", "UI:409", 4587520},
+    {"qpHintDrop", "16", "u", "SRC", "UI:410", 1048576},
+    {"qpHintPitch", "11", "u", "SRC", "UI:411", 720896},
+    {"qpHintW", "140", "u", "SRC", "UI:412", 9175040},
+    {"qpTilePad", "5", "u", "SRC", "UI:413", 327680},
+    {"homeBarX", "62", "u", "SRC", "UI:415", 4063232},
+    {"homeBarTop", "23.8", "u", "SRC", "UI:416", 1559757},
+    {"homeBarH", "37.4", "u", "SRC", "UI:417", 2451046},
+    {"focusBandBottom", "280", "u", "H", "D1:560", 18350080},
+    {"motion.perspectiveRatio", "2.3", "ratio", "SRC", "MO:65", 150733},
+    {"motion.perspective", "552", "u", "W", "MO:68", 36175872},
+    {"motion.turnstileOut", "250", "ms", "SRC", "MO:71", 16384000},
+    {"motion.turnstileOutHold", "240", "ms", "SRC", "MO:72", 15728640},
+    {"motion.turnstileIn", "350", "ms", "SRC", "MO:73", 22937600},
+    {"motion.turnstileInFade", "10", "ms", "SRC", "MO:74", 655360},
+    {"motion.turnstileOutAngle", "50", "deg", "SRC", "MO:75", 3276800},
+    {"motion.turnstileInAngle", "-80", "deg", "SRC", "MO:76", -5242880},
+    {"motion.headerOut", "250", "ms", "SRC", "MO:77", 16384000},
+    {"motion.headerOutShift", "-0.25", "ratio_h", "SRC", "MO:78", -16384},
+    {"motion.headerOutDistance", "-80", "u", "W", "MO:78", -5242880},
+    {"motion.homeEnter", "220", "ms", "SRC", "MO:82", 14417920},
+    {"motion.homeEnterPeek", "420", "ms", "SRC", "MO:83", 27525120},
+    {"motion.homeEnterStagger", "20", "ms", "SRC", "MO:84", 1310720},
+    {"motion.homeEnterShift", "24", "u", "SRC", "MO:85", 1572864},
+    {"motion.homeOut", "250", "ms", "SRC", "MO:87", 16384000},
+    {"motion.homeOutStagger", "28", "ms", "SRC", "MO:88", 1835008},
+    {"motion.homeOutShift", "-0.25", "ratio_h", "SRC", "MO:89", -16384},
+    {"motion.homeOutDistance", "-80", "u", "W", "MO:89", -5242880},
+    {"motion.pivotOut", "300", "ms", "SRC", "MO:91", 19660800},
+    {"motion.pivotStrip", "380", "ms", "SRC", "MO:92", 24903680},
+    {"motion.pivotLabel", "200", "ms", "SRC", "MO:93", 13107200},
+    {"motion.pivotRows", "380", "ms", "SRC", "MO:94", 24903680},
+    {"motion.pivotShift", "34", "u", "SRC", "MO:95", 2228224},
+    {"motion.pivotRowStagger", "22", "ms", "SRC", "MO:96", 1441792},
+    {"motion.pivotRowCap", "10", "count", "SRC", "MO:97", 655360},
+    {"motion.pivotHeaderParallax", "0.2", "ratio", "SRC", "MO:98", 13107},
+    {"motion.quickplay", "420", "ms", "SRC", "MO:100", 27525120},
+    {"motion.quickplayAngle", "-12", "deg", "SRC", "MO:101", -786432},
+    {"motion.quickplayScale", "0.44", "ratio", "SRC", "MO:102", 28836},
+    {"motion.quickplayAlpha", "0.6", "alpha", "SRC", "MO:103", 39322},
+    {"motion.quickplayMenuInset", "84", "u", "SRC", "MO:104", 5505024},
+    {"motion.quickplayMenuX", "156", "u", "W", "MO:104", 10223616},
+    {"motion.quickplayMenuY", "94", "u", "SRC", "MO:105", 6160384},
+    {"motion.nowPlayingIn", "300", "ms", "SRC", "MO:107", 19660800},
+    {"motion.nowPlayingScale", "0.9", "ratio", "SRC", "MO:108", 58982},
+    {"motion.nowPlayingOriginX", "0.4", "ratio", "SRC", "MO:109", 26214},
+    {"motion.nowPlayingOriginY", "0.5", "ratio", "SRC", "MO:110", 32768},
+    {"motion.nowPlayingOut", "250", "ms", "SRC", "MO:111", 16384000},
+    {"motion.nowPlayingFade", "300", "ms", "SRC", "MO:112", 19660800},
+    {"motion.trackHide", "500", "ms", "SRC", "MO:114", 32768000},
+    {"motion.trackShow", "400", "ms", "SRC", "MO:115", 26214400},
+    {"motion.trackArtScale", "0.8", "ratio", "SRC", "MO:116", 52429},
+    {"motion.trackArtOriginX", "0.2", "ratio", "SRC", "MO:117", 13107},
+    {"motion.trackArtOriginY", "0.5", "ratio", "SRC", "MO:118", 32768},
+    {"motion.trackShiftOut", "50", "u", "SRC", "MO:119", 3276800},
+    {"motion.trackShiftIn", "-20", "u", "SRC", "MO:120", -1310720},
+    {"motion.variantFade", "380", "ms", "SRC", "MO:123", 24903680},
+    {"motion.sheet", "380", "ms", "SRC", "MO:125", 24903680},
+    {"motion.sheetScrim", "0.55", "alpha", "SRC", "MO:126", 36045},
+    {"motion.dialog", "300", "ms", "SRC", "MO:128", 19660800},
+    {"motion.dialogHide", "150", "ms", "SRC", "MO:129", 9830400},
+    {"motion.dialogScale", "0.9", "ratio", "SRC", "MO:130", 58982},
+    {"motion.dialogScrim", "0.8", "alpha", "SRC", "MO:131", 52429},
+    {"motion.swivelIn", "350", "ms", "SRC", "MO:133", 22937600},
+    {"motion.swivelOut", "250", "ms", "SRC", "MO:134", 16384000},
+    {"motion.swivelAngle", "30", "deg", "SRC", "MO:135", 1966080},
+    {"motion.swivelDim", "0.4", "alpha", "SRC", "MO:136", 26214},
+    {"motion.swivelHingeY", "160", "u", "W", "D2:43", 10485760},
+    {"motion.jumpHold", "350", "ms", "SRC", "MO:138", 22937600},
+    {"motion.jumpFade", "380", "ms", "SRC", "MO:139", 24903680},
+    {"motion.saver", "380", "ms", "SRC", "MO:141", 24903680},
+    {"motion.dim", "380", "ms", "SRC", "MO:142", 24903680},
+    {"motion.dimDelay", "7000", "ms", "SRC", "MO:143", 458752000},
+    {"motion.dimAlpha", "0.6", "alpha", "SRC", "MO:144", 39322},
+    {"motion.focusCursor", "100", "ms", "SRC", "MO:146", 6553600},
+    {"motion.focusAlpha", "200", "ms", "SRC", "MO:147", 13107200},
+    {"motion.scroll", "100", "ms", "SRC", "MO:148", 6553600},
+    {"motion.page", "500", "ms", "SRC", "MO:149", 32768000},
+    {"motion.press", "100", "ms", "SRC", "MO:150", 6553600},
+    {"motion.pressScale", "0.96", "ratio", "SRC", "MO:151", 62915},
+    {"motion.touchReturnDelay", "200", "ms", "SRC", "MO:152", 13107200},
+    {"motion.flingRetention", "0.95", "ratio", "SRC", "MO:153", 62259},
+    {"motion.flingTick", "16", "ms", "SRC", "MO:154", 1048576},
+    {"motion.flingWindow", "100", "ms", "SRC", "MO:155", 6553600},
+    {"motion.flingMaxStep", "33", "ms", "SRC", "MO:156", 2162688},
+    {"motion.toggle", "400", "ms", "SRC", "MO:157", 26214400},
+    {"motion.toggleScale", "0.7", "ratio", "SRC", "MO:158", 45875},
+    {"motion.toggleSwap", "200", "ms", "SRC", "MO:159", 13107200},
+    {"motion.idle", "5000", "ms", "SRC", "MO:160", 327680000},
+    {"motion.idleFade", "380", "ms", "SRC", "MO:161", 24903680},
+    {"motion.idleAlpha", "0.4", "alpha", "SRC", "MO:162", 26214},
+    {"motion.progress", "250", "ms", "SRC", "MO:163", 16384000},
+    {"motion.elapsedTick", "1000", "ms", "SRC", "MO:164", 65536000},
+    {"motion.valueChange", "200", "ms", "SRC", "MO:165", 13107200},
+    {"motion.valueDip", "0.2", "alpha", "SRC", "MO:166", 13107},
+    {"motion.pulse.t1", "200", "ms", "SRC", "MO:167", 13107200},
+    {"motion.pulse.s1", "1", "ratio", "SRC", "MO:167", 65536},
+    {"motion.pulse.t2", "400", "ms", "SRC", "MO:167", 26214400},
+    {"motion.pulse.s2", "1.4", "ratio", "SRC", "MO:167", 91750},
+    {"motion.pulse.t3", "600", "ms", "SRC", "MO:167", 39321600},
+    {"motion.pulse.s3", "0.8", "ratio", "SRC", "MO:167", 52429},
+    {"motion.pulse.t4", "800", "ms", "SRC", "MO:167", 52428800},
+    {"motion.pulse.s4", "1", "ratio", "SRC", "MO:167", 65536},
+    {"motion.volumeShow", "200", "ms", "SRC", "MO:168", 13107200},
+    {"motion.volumePop", "400", "ms", "SRC", "MO:169", 26214400},
+    {"motion.volumeHide", "1500", "ms", "SRC", "MO:170", 98304000},
+    {"motion.volumeFade", "380", "ms", "SRC", "MO:171", 24903680},
+    {"motion.toastIn", "350", "ms", "SRC", "MO:172", 22937600},
+    {"motion.toastHold", "3500", "ms", "SRC", "MO:173", 229376000},
+    {"motion.toastOut", "250", "ms", "SRC", "MO:174", 16384000},
+    {"motion.toastTravel", "40", "u", "SRC", "MO:175", 2621440},
+    {"motion.listChange", "220", "ms", "SRC", "MO:176", 14417920},
+    {"motion.listChangeStagger", "50", "ms", "SRC", "MO:177", 3276800},
+    {"motion.listChangeCap", "10", "count", "SRC", "MO:178", 655360},
+    {"motion.listChangeShift", "-5", "u", "SRC", "MO:179", -327680},
+    {"motion.saverDrift", "18000", "ms", "SRC", "MO:185", 1179648000},
+    {"motion.saverDriftFrom", "8", "u", "SRC", "MO:186", 524288},
+    {"motion.saverDriftTo", "-27", "u", "SRC", "MO:187", -1769472},
+    {"motion.decel.x1", "0.1", "ratio", "SRC", "MO:55", 6554},
+    {"motion.decel.y1", "0.9", "ratio", "SRC", "MO:55", 58982},
+    {"motion.decel.x2", "0.2", "ratio", "SRC", "MO:55", 13107},
+    {"motion.decel.y2", "1.0", "ratio", "SRC", "MO:55", 65536},
+    {"motion.strip.x1", "0.2", "ratio", "SRC", "MO:56", 13107},
+    {"motion.strip.y1", "0.8", "ratio", "SRC", "MO:56", 52429},
+    {"motion.strip.x2", "0.2", "ratio", "SRC", "MO:56", 13107},
+    {"motion.strip.y2", "1", "ratio", "SRC", "MO:56", 65536},
+    {"input.keyHoldMs", "400", "ms", "D", "UI:342", 26214400},
+    {"input.powerLongMs", "1000", "ms", "SRC", "D4:71", 65536000},
+    {"input.powerDebounceMs", "2000", "ms", "SRC", "D4:73", 131072000},
+    {"input.volumeHoldMs", "400", "ms", "SRC", "D12:31", 26214400},
+    {"input.volumeRepeatMs", "100", "ms", "SRC", "D12:31", 6553600},
+    {"input.remoteDoubleMs", "350", "ms", "D", "D4:42", 22937600},
+    {"input.remoteHoldMs", "500", "ms", "D", "D4:42", 32768000},
+    {"input.knobDoubleMs", "350", "ms", "D", "D13", 22937600},
+    {"input.knobHoldMs", "500", "ms", "D", "D13", 32768000},
+    {"input.knobHoldLongMs", "2000", "ms", "D", "KN2", 131072000},
+    {"power.screenOffDefaultS", "300", "s", "SRC", "D4:269", 19660800},
+    {"power.suspendDefaultMin", "10", "min", "SRC", "D4:270", 655360},
+    {"power.saverDefaultS", "30", "s", "SRC", "D1:466", 1966080},
+    {"history.rows", "100", "count", "SRC", "D7:28", 6553600},
+    {"history.tableCap", "2000", "count", "SRC", "D7:28", 131072000},
+    {"quickplay.tiles", "8", "count", "SRC", "D7:27", 524288},
+    {"bt.discoverS", "120", "s", "D", "D2:184", 7864320},
+    {"eq.preampMin", "-24", "db", "SRC", "D5:277", -1572864},
+    {"eq.preampMax", "0", "db", "SRC", "D5:277", 0},
+    {"eq.gainMin", "-24", "db", "SRC", "D5:277", -1572864},
+    {"eq.gainMax", "12", "db", "SRC", "D5:277", 786432},
+    {"eq.qMin", "0.1", "ratio", "SRC", "D5:277", 6554},
+    {"eq.qMax", "10", "ratio", "SRC", "D5:277", 655360},
+    {"eq.freqMin", "20", "hz", "SRC", "D5:277", 1310720},
+    {"eq.freqMax", "20000", "hz", "SRC", "D5:277", 1310720000},
+    {"eq.freqPoints", "61", "count", "SRC", "D1:515", 3997696},
+    {"eq.bands", "10", "count", "SRC", "D5:276", 655360},
+    {"volume.stepDefault", "5", "pct", "SRC", "D5:81", 327680},
+    {"volume.percentDbDivisor", "60", "db", "SRC", "D15:74", 3932160},
+};
+inline constexpr int kTokenCount = 501;
+
+inline constexpr int32_t u = (int32_t)kTokens[0].num;
+inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
+inline constexpr int32_t canvasH = (int32_t)kTokens[2].num;
+inline constexpr int32_t minTextPx = (int32_t)kTokens[3].num;
+inline constexpr int32_t capHeight = (int32_t)kTokens[4].num;
+inline constexpr int32_t xHeight = (int32_t)kTokens[5].num;
+inline constexpr int32_t tracking = (int32_t)kTokens[6].num;
+inline constexpr int32_t trackingHeader = (int32_t)kTokens[7].num;
+inline constexpr int32_t type_hubHeader_size = (int32_t)kTokens[8].num;
+inline constexpr const char* type_hubHeader_style = kTokens[9].value;
+inline constexpr const char* type_hubHeader_case = kTokens[10].value;
+inline constexpr int32_t type_hubHeader_alpha = (int32_t)kTokens[11].num;
+inline constexpr int32_t type_homeItem_size = (int32_t)kTokens[12].num;
+inline constexpr const char* type_homeItem_style = kTokens[13].value;
+inline constexpr const char* type_homeItem_case = kTokens[14].value;
+inline constexpr int32_t type_homeItem_alpha = (int32_t)kTokens[15].num;
+inline constexpr int32_t type_homeItem_alphaDim = (int32_t)kTokens[16].num;
+inline constexpr int32_t type_homeSubtitle_size = (int32_t)kTokens[17].num;
+inline constexpr const char* type_homeSubtitle_style = kTokens[18].value;
+inline constexpr const char* type_homeSubtitle_case = kTokens[19].value;
+inline constexpr int32_t type_homeSubtitle_alpha = (int32_t)kTokens[20].num;
+inline constexpr int32_t type_quickplayHeader_size = (int32_t)kTokens[21].num;
+inline constexpr const char* type_quickplayHeader_style = kTokens[22].value;
+inline constexpr const char* type_quickplayHeader_case = kTokens[23].value;
+inline constexpr int32_t type_quickplayHeader_alpha = (int32_t)kTokens[24].num;
+inline constexpr int32_t type_quickplayHint_size = (int32_t)kTokens[25].num;
+inline constexpr const char* type_quickplayHint_style = kTokens[26].value;
+inline constexpr const char* type_quickplayHint_case = kTokens[27].value;
+inline constexpr int32_t type_quickplayHint_alpha = (int32_t)kTokens[28].num;
+inline constexpr int32_t type_pivotActive_size = (int32_t)kTokens[29].num;
+inline constexpr const char* type_pivotActive_style = kTokens[30].value;
+inline constexpr const char* type_pivotActive_case = kTokens[31].value;
+inline constexpr int32_t type_pivotActive_alpha = (int32_t)kTokens[32].num;
+inline constexpr int32_t type_pivotInactive_size = (int32_t)kTokens[33].num;
+inline constexpr const char* type_pivotInactive_style = kTokens[34].value;
+inline constexpr const char* type_pivotInactive_case = kTokens[35].value;
+inline constexpr int32_t type_pivotInactive_alpha = (int32_t)kTokens[36].num;
+inline constexpr int32_t type_sectionLabel_size = (int32_t)kTokens[37].num;
+inline constexpr const char* type_sectionLabel_style = kTokens[38].value;
+inline constexpr const char* type_sectionLabel_case = kTokens[39].value;
+inline constexpr int32_t type_sectionLabel_alpha = (int32_t)kTokens[40].num;
+inline constexpr int32_t type_listPrimary_size = (int32_t)kTokens[41].num;
+inline constexpr const char* type_listPrimary_style = kTokens[42].value;
+inline constexpr const char* type_listPrimary_case = kTokens[43].value;
+inline constexpr int32_t type_listPrimary_alpha = (int32_t)kTokens[44].num;
+inline constexpr int32_t type_listPrimary_alphaDim = (int32_t)kTokens[45].num;
+inline constexpr int32_t type_listPlaylist_size = (int32_t)kTokens[46].num;
+inline constexpr const char* type_listPlaylist_style = kTokens[47].value;
+inline constexpr const char* type_listPlaylist_case = kTokens[48].value;
+inline constexpr int32_t type_listPlaylist_alpha = (int32_t)kTokens[49].num;
+inline constexpr int32_t type_listPlaylist_alphaDim = (int32_t)kTokens[50].num;
+inline constexpr int32_t type_listSecondary_size = (int32_t)kTokens[51].num;
+inline constexpr const char* type_listSecondary_style = kTokens[52].value;
+inline constexpr const char* type_listSecondary_case = kTokens[53].value;
+inline constexpr int32_t type_listSecondary_alpha = (int32_t)kTokens[54].num;
+inline constexpr int32_t type_listCount_size = (int32_t)kTokens[55].num;
+inline constexpr const char* type_listCount_style = kTokens[56].value;
+inline constexpr const char* type_listCount_case = kTokens[57].value;
+inline constexpr int32_t type_listCount_alpha = (int32_t)kTokens[58].num;
+inline constexpr int32_t type_detailName_size = (int32_t)kTokens[59].num;
+inline constexpr const char* type_detailName_style = kTokens[60].value;
+inline constexpr const char* type_detailName_case = kTokens[61].value;
+inline constexpr int32_t type_detailName_alpha = (int32_t)kTokens[62].num;
+inline constexpr int32_t type_detailTitle_size = (int32_t)kTokens[63].num;
+inline constexpr const char* type_detailTitle_style = kTokens[64].value;
+inline constexpr const char* type_detailTitle_case = kTokens[65].value;
+inline constexpr int32_t type_detailTitle_alpha = (int32_t)kTokens[66].num;
+inline constexpr int32_t type_detailSub_size = (int32_t)kTokens[67].num;
+inline constexpr const char* type_detailSub_style = kTokens[68].value;
+inline constexpr const char* type_detailSub_case = kTokens[69].value;
+inline constexpr int32_t type_detailSub_alpha = (int32_t)kTokens[70].num;
+inline constexpr int32_t type_gridCaption_size = (int32_t)kTokens[71].num;
+inline constexpr const char* type_gridCaption_style = kTokens[72].value;
+inline constexpr const char* type_gridCaption_case = kTokens[73].value;
+inline constexpr int32_t type_gridCaption_alpha = (int32_t)kTokens[74].num;
+inline constexpr int32_t type_letterGlyph_size = (int32_t)kTokens[75].num;
+inline constexpr const char* type_letterGlyph_style = kTokens[76].value;
+inline constexpr const char* type_letterGlyph_case = kTokens[77].value;
+inline constexpr int32_t type_letterGlyph_alpha = (int32_t)kTokens[78].num;
+inline constexpr int32_t type_settingsItem_size = (int32_t)kTokens[79].num;
+inline constexpr const char* type_settingsItem_style = kTokens[80].value;
+inline constexpr const char* type_settingsItem_case = kTokens[81].value;
+inline constexpr int32_t type_settingsItem_alpha = (int32_t)kTokens[82].num;
+inline constexpr int32_t type_settingsItem_alphaDim = (int32_t)kTokens[83].num;
+inline constexpr int32_t type_settingsValue_size = (int32_t)kTokens[84].num;
+inline constexpr const char* type_settingsValue_style = kTokens[85].value;
+inline constexpr const char* type_settingsValue_case = kTokens[86].value;
+inline constexpr int32_t type_settingsValue_alpha = (int32_t)kTokens[87].num;
+inline constexpr int32_t type_settingsSub_size = (int32_t)kTokens[88].num;
+inline constexpr const char* type_settingsSub_style = kTokens[89].value;
+inline constexpr const char* type_settingsSub_case = kTokens[90].value;
+inline constexpr int32_t type_settingsSub_alpha = (int32_t)kTokens[91].num;
+inline constexpr int32_t type_settingsSub_alphaDim = (int32_t)kTokens[92].num;
+inline constexpr int32_t type_npArtist_size = (int32_t)kTokens[93].num;
+inline constexpr const char* type_npArtist_style = kTokens[94].value;
+inline constexpr const char* type_npArtist_case = kTokens[95].value;
+inline constexpr int32_t type_npArtist_alpha = (int32_t)kTokens[96].num;
+inline constexpr int32_t type_npAlbum_size = (int32_t)kTokens[97].num;
+inline constexpr const char* type_npAlbum_style = kTokens[98].value;
+inline constexpr const char* type_npAlbum_case = kTokens[99].value;
+inline constexpr int32_t type_npAlbum_alpha = (int32_t)kTokens[100].num;
+inline constexpr int32_t type_npTitle_size = (int32_t)kTokens[101].num;
+inline constexpr const char* type_npTitle_style = kTokens[102].value;
+inline constexpr const char* type_npTitle_case = kTokens[103].value;
+inline constexpr int32_t type_npTitle_alpha = (int32_t)kTokens[104].num;
+inline constexpr int32_t type_npNext_size = (int32_t)kTokens[105].num;
+inline constexpr const char* type_npNext_style = kTokens[106].value;
+inline constexpr const char* type_npNext_case = kTokens[107].value;
+inline constexpr int32_t type_npNext_alpha = (int32_t)kTokens[108].num;
+inline constexpr int32_t type_npCount_size = (int32_t)kTokens[109].num;
+inline constexpr const char* type_npCount_style = kTokens[110].value;
+inline constexpr const char* type_npCount_case = kTokens[111].value;
+inline constexpr int32_t type_npCount_alpha = (int32_t)kTokens[112].num;
+inline constexpr int32_t type_time_size = (int32_t)kTokens[113].num;
+inline constexpr const char* type_time_style = kTokens[114].value;
+inline constexpr const char* type_time_case = kTokens[115].value;
+inline constexpr int32_t type_time_alpha = (int32_t)kTokens[116].num;
+inline constexpr int32_t type_overlayNumber_size = (int32_t)kTokens[117].num;
+inline constexpr const char* type_overlayNumber_style = kTokens[118].value;
+inline constexpr int32_t type_overlayNumber_alpha = (int32_t)kTokens[119].num;
+inline constexpr int32_t type_overlayLabel_size = (int32_t)kTokens[120].num;
+inline constexpr const char* type_overlayLabel_style = kTokens[121].value;
+inline constexpr const char* type_overlayLabel_case = kTokens[122].value;
+inline constexpr int32_t type_overlayLabel_alpha = (int32_t)kTokens[123].num;
+inline constexpr int32_t type_toastArtist_size = (int32_t)kTokens[124].num;
+inline constexpr const char* type_toastArtist_style = kTokens[125].value;
+inline constexpr const char* type_toastArtist_case = kTokens[126].value;
+inline constexpr int32_t type_toastArtist_alpha = (int32_t)kTokens[127].num;
+inline constexpr int32_t type_toastTitle_size = (int32_t)kTokens[128].num;
+inline constexpr const char* type_toastTitle_style = kTokens[129].value;
+inline constexpr const char* type_toastTitle_case = kTokens[130].value;
+inline constexpr int32_t type_toastTitle_alpha = (int32_t)kTokens[131].num;
+inline constexpr int32_t type_saverClock_size = (int32_t)kTokens[132].num;
+inline constexpr const char* type_saverClock_style = kTokens[133].value;
+inline constexpr int32_t type_saverClock_alpha = (int32_t)kTokens[134].num;
+inline constexpr int32_t type_saverTitle_size = (int32_t)kTokens[135].num;
+inline constexpr const char* type_saverTitle_style = kTokens[136].value;
+inline constexpr int32_t type_saverTitle_alpha = (int32_t)kTokens[137].num;
+inline constexpr int32_t type_saverArtist_size = (int32_t)kTokens[138].num;
+inline constexpr const char* type_saverArtist_style = kTokens[139].value;
+inline constexpr int32_t type_saverArtist_alpha = (int32_t)kTokens[140].num;
+inline constexpr int32_t type_saverAlbum_size = (int32_t)kTokens[141].num;
+inline constexpr const char* type_saverAlbum_style = kTokens[142].value;
+inline constexpr int32_t type_saverAlbum_alpha = (int32_t)kTokens[143].num;
+inline constexpr int32_t type_jumpLetter_size = (int32_t)kTokens[144].num;
+inline constexpr const char* type_jumpLetter_style = kTokens[145].value;
+inline constexpr const char* type_jumpLetter_case = kTokens[146].value;
+inline constexpr int32_t type_jumpLetter_alpha = (int32_t)kTokens[147].num;
+inline constexpr int32_t type_dialogTitle_size = (int32_t)kTokens[148].num;
+inline constexpr const char* type_dialogTitle_style = kTokens[149].value;
+inline constexpr const char* type_dialogTitle_case = kTokens[150].value;
+inline constexpr int32_t type_dialogTitle_alpha = (int32_t)kTokens[151].num;
+inline constexpr int32_t type_dialogItem_size = (int32_t)kTokens[152].num;
+inline constexpr const char* type_dialogItem_style = kTokens[153].value;
+inline constexpr const char* type_dialogItem_case = kTokens[154].value;
+inline constexpr int32_t type_dialogItem_alpha = (int32_t)kTokens[155].num;
+inline constexpr int32_t type_dialogItem_alphaDim = (int32_t)kTokens[156].num;
+inline constexpr int32_t type_watermark_size = (int32_t)kTokens[157].num;
+inline constexpr const char* type_watermark_style = kTokens[158].value;
+inline constexpr const char* type_watermark_case = kTokens[159].value;
+inline constexpr int32_t type_watermark_alpha = (int32_t)kTokens[160].num;
+inline constexpr uint32_t color_bg = (uint32_t)kTokens[161].num;
+inline constexpr uint32_t color_bgElevated = (uint32_t)kTokens[162].num;
+inline constexpr uint32_t color_tile = (uint32_t)kTokens[163].num;
+inline constexpr uint32_t color_tilePressed = (uint32_t)kTokens[164].num;
+inline constexpr uint32_t color_border = (uint32_t)kTokens[165].num;
+inline constexpr int32_t alpha_full = (int32_t)kTokens[166].num;
+inline constexpr int32_t alpha_high = (int32_t)kTokens[167].num;
+inline constexpr int32_t alpha_mid = (int32_t)kTokens[168].num;
+inline constexpr int32_t alpha_low = (int32_t)kTokens[169].num;
+inline constexpr int32_t alpha_faint = (int32_t)kTokens[170].num;
+inline constexpr int32_t scrim_sheet_alpha = (int32_t)kTokens[171].num;
+inline constexpr int32_t scrim_overlay_alpha = (int32_t)kTokens[172].num;
+inline constexpr uint32_t color_black = (uint32_t)kTokens[173].num;
+inline constexpr int32_t dim_alpha = (int32_t)kTokens[174].num;
+inline constexpr int32_t backdrop_stop0_pos = (int32_t)kTokens[175].num;
+inline constexpr int32_t backdrop_stop0_alpha = (int32_t)kTokens[176].num;
+inline constexpr int32_t backdrop_stop1_pos = (int32_t)kTokens[177].num;
+inline constexpr int32_t backdrop_stop1_alpha = (int32_t)kTokens[178].num;
+inline constexpr int32_t backdrop_stop2_pos = (int32_t)kTokens[179].num;
+inline constexpr int32_t backdrop_stop2_alpha = (int32_t)kTokens[180].num;
+inline constexpr int32_t pageSurface_alphaTop = (int32_t)kTokens[181].num;
+inline constexpr int32_t accent_hueDefault = (int32_t)kTokens[182].num;
+inline constexpr int32_t accent_hueStep = (int32_t)kTokens[183].num;
+inline constexpr int32_t accent_hueCount = (int32_t)kTokens[184].num;
+inline constexpr int32_t accent_value = (int32_t)kTokens[185].num;
+inline constexpr int32_t accent_satMax = (int32_t)kTokens[186].num;
+inline constexpr int32_t accent_satMin = (int32_t)kTokens[187].num;
+inline constexpr int32_t accent_lumFloor = (int32_t)kTokens[188].num;
+inline constexpr int32_t accent_brightSat = (int32_t)kTokens[189].num;
+inline constexpr uint32_t accent_default = (uint32_t)kTokens[190].num;
+inline constexpr uint32_t accent_brightDefault = (uint32_t)kTokens[191].num;
+inline constexpr int32_t focus_border = (int32_t)kTokens[192].num;
+inline constexpr int32_t focus_barWidth = (int32_t)kTokens[193].num;
+inline constexpr int32_t focus_barOffset = (int32_t)kTokens[194].num;
+inline constexpr int32_t edge = (int32_t)kTokens[195].num;
+inline constexpr int32_t hubEdge = (int32_t)kTokens[196].num;
+inline constexpr int32_t homeTextX = (int32_t)kTokens[197].num;
+inline constexpr int32_t homePitch = (int32_t)kTokens[198].num;
+inline constexpr int32_t homeFirstBaseline = (int32_t)kTokens[199].num;
+inline constexpr int32_t homeSubtitleX = (int32_t)kTokens[200].num;
+inline constexpr int32_t homeSubtitleDrop = (int32_t)kTokens[201].num;
+inline constexpr int32_t homeWatermarkBaseline = (int32_t)kTokens[202].num;
+inline constexpr int32_t qpPeekScale = (int32_t)kTokens[203].num;
+inline constexpr int32_t qpPeekY = (int32_t)kTokens[204].num;
+inline constexpr int32_t qpPeekAlpha = (int32_t)kTokens[205].num;
+inline constexpr int32_t headerBand = (int32_t)kTokens[206].num;
+inline constexpr int32_t headerXHeightBottom = (int32_t)kTokens[207].num;
+inline constexpr int32_t pivotTop = (int32_t)kTokens[208].num;
+inline constexpr int32_t pivotBottom = (int32_t)kTokens[209].num;
+inline constexpr int32_t pivotBaseline = (int32_t)kTokens[210].num;
+inline constexpr int32_t pivotGap = (int32_t)kTokens[211].num;
+inline constexpr int32_t pivotLeadGap = (int32_t)kTokens[212].num;
+inline constexpr int32_t contentTop = (int32_t)kTokens[213].num;
+inline constexpr int32_t tileS = (int32_t)kTokens[214].num;
+inline constexpr int32_t gutter = (int32_t)kTokens[215].num;
+inline constexpr int32_t gridCols = (int32_t)kTokens[216].num;
+inline constexpr int32_t tileCaptionDrop = (int32_t)kTokens[217].num;
+inline constexpr int32_t tileCaptionPitch = (int32_t)kTokens[218].num;
+inline constexpr int32_t tileCaptionBand = (int32_t)kTokens[219].num;
+inline constexpr int32_t tileCellH = (int32_t)kTokens[220].num;
+inline constexpr int32_t tileRowPitch = (int32_t)kTokens[221].num;
+inline constexpr int32_t tileL = (int32_t)kTokens[222].num;
+inline constexpr int32_t tileLGutter = (int32_t)kTokens[223].num;
+inline constexpr int32_t letterTileBorder = (int32_t)kTokens[224].num;
+inline constexpr int32_t letterTileBorderAlpha = (int32_t)kTokens[225].num;
+inline constexpr int32_t letterTileBorderFocused = (int32_t)kTokens[226].num;
+inline constexpr int32_t letterInsetX = (int32_t)kTokens[227].num;
+inline constexpr int32_t letterInsetBaseline = (int32_t)kTokens[228].num;
+inline constexpr int32_t rowHeight = (int32_t)kTokens[229].num;
+inline constexpr int32_t rowTextInset = (int32_t)kTokens[230].num;
+inline constexpr int32_t rowRing = (int32_t)kTokens[231].num;
+inline constexpr int32_t songIndent = (int32_t)kTokens[232].num;
+inline constexpr int32_t playingDot = (int32_t)kTokens[233].num;
+inline constexpr int32_t playingDotOffset = (int32_t)kTokens[234].num;
+inline constexpr int32_t detailRow = (int32_t)kTokens[235].num;
+inline constexpr int32_t detailNameDrop = (int32_t)kTokens[236].num;
+inline constexpr int32_t detailNameBaseline = (int32_t)kTokens[237].num;
+inline constexpr int32_t detailRingTop = (int32_t)kTokens[238].num;
+inline constexpr int32_t detailRing = (int32_t)kTokens[239].num;
+inline constexpr int32_t detailRingGap = (int32_t)kTokens[240].num;
+inline constexpr int32_t detailRingCount = (int32_t)kTokens[241].num;
+inline constexpr int32_t detailRingInset = (int32_t)kTokens[242].num;
+inline constexpr int32_t detailLabelDrop = (int32_t)kTokens[243].num;
+inline constexpr int32_t detailLabelBaseline = (int32_t)kTokens[244].num;
+inline constexpr int32_t detailRowsTop = (int32_t)kTokens[245].num;
+inline constexpr int32_t detailTextX = (int32_t)kTokens[246].num;
+inline constexpr int32_t detailTitleDrop = (int32_t)kTokens[247].num;
+inline constexpr int32_t detailTitlePitch = (int32_t)kTokens[248].num;
+inline constexpr int32_t detailTitleLines = (int32_t)kTokens[249].num;
+inline constexpr int32_t detailSubPitch = (int32_t)kTokens[250].num;
+inline constexpr int32_t detailRingX0 = (int32_t)kTokens[251].num;
+inline constexpr int32_t detailRingX1 = (int32_t)kTokens[252].num;
+inline constexpr int32_t detailRingX2 = (int32_t)kTokens[253].num;
+inline constexpr int32_t albumArtX = (int32_t)kTokens[254].num;
+inline constexpr int32_t albumArtTop = (int32_t)kTokens[255].num;
+inline constexpr int32_t albumRowsGap = (int32_t)kTokens[256].num;
+inline constexpr int32_t albumRowsTop = (int32_t)kTokens[257].num;
+inline constexpr int32_t settingsPitch = (int32_t)kTokens[258].num;
+inline constexpr int32_t settingsLabelBaselineInset = (int32_t)kTokens[259].num;
+inline constexpr int32_t settingsSwatch = (int32_t)kTokens[260].num;
+inline constexpr int32_t settingsSwatchGap = (int32_t)kTokens[261].num;
+inline constexpr int32_t settingsValueFocused = (int32_t)kTokens[262].num;
+inline constexpr int32_t settingsValueDim = (int32_t)kTokens[263].num;
+inline constexpr int32_t eqValueGap = (int32_t)kTokens[264].num;
+inline constexpr int32_t queueCountBaseline = (int32_t)kTokens[265].num;
+inline constexpr int32_t queueRowsTop = (int32_t)kTokens[266].num;
+inline constexpr int32_t backRing = (int32_t)kTokens[267].num;
+inline constexpr int32_t backRingStroke = (int32_t)kTokens[268].num;
+inline constexpr int32_t backRingX = (int32_t)kTokens[269].num;
+inline constexpr int32_t backRingY = (int32_t)kTokens[270].num;
+inline constexpr int32_t touchSlop = (int32_t)kTokens[271].num;
+inline constexpr int32_t flingCap = (int32_t)kTokens[272].num;
+inline constexpr int32_t flingStop = (int32_t)kTokens[273].num;
+inline constexpr int32_t flingMin = (int32_t)kTokens[274].num;
+inline constexpr int32_t npTextTop = (int32_t)kTokens[275].num;
+inline constexpr int32_t npAlbumBaseline = (int32_t)kTokens[276].num;
+inline constexpr int32_t npArtTop = (int32_t)kTokens[277].num;
+inline constexpr int32_t npArt = (int32_t)kTokens[278].num;
+inline constexpr int32_t npProgressY = (int32_t)kTokens[279].num;
+inline constexpr int32_t npProgressThick = (int32_t)kTokens[280].num;
+inline constexpr int32_t npTimeDrop = (int32_t)kTokens[281].num;
+inline constexpr int32_t npTitleY = (int32_t)kTokens[282].num;
+inline constexpr int32_t npTextX = (int32_t)kTokens[283].num;
+inline constexpr int32_t npNextIndent = (int32_t)kTokens[284].num;
+inline constexpr int32_t npNextPitch = (int32_t)kTokens[285].num;
+inline constexpr int32_t npNextCount = (int32_t)kTokens[286].num;
+inline constexpr int32_t npRing = (int32_t)kTokens[287].num;
+inline constexpr int32_t npRingStroke = (int32_t)kTokens[288].num;
+inline constexpr int32_t npRingY = (int32_t)kTokens[289].num;
+inline constexpr int32_t npRingX0 = (int32_t)kTokens[290].num;
+inline constexpr int32_t npRingX1 = (int32_t)kTokens[291].num;
+inline constexpr int32_t npRingX2 = (int32_t)kTokens[292].num;
+inline constexpr int32_t seekStepMs = (int32_t)kTokens[293].num;
+inline constexpr int32_t seekHoldMs = (int32_t)kTokens[294].num;
+inline constexpr int32_t seekTickMs = (int32_t)kTokens[295].num;
+inline constexpr int32_t seekTickStepMs = (int32_t)kTokens[296].num;
+inline constexpr int32_t seekEndMarginMs = (int32_t)kTokens[297].num;
+inline constexpr int32_t statusHeight = (int32_t)kTokens[298].num;
+inline constexpr int32_t statusTop = (int32_t)kTokens[299].num;
+inline constexpr int32_t statusGap = (int32_t)kTokens[300].num;
+inline constexpr int32_t saverArt = (int32_t)kTokens[301].num;
+inline constexpr int32_t saverBottomMargin = (int32_t)kTokens[302].num;
+inline constexpr int32_t saverArtY = (int32_t)kTokens[303].num;
+inline constexpr int32_t saverTextX = (int32_t)kTokens[304].num;
+inline constexpr int32_t saverTitleDrop = (int32_t)kTokens[305].num;
+inline constexpr int32_t saverArtistPitch = (int32_t)kTokens[306].num;
+inline constexpr int32_t saverAlbumPitch = (int32_t)kTokens[307].num;
+inline constexpr int32_t saverClockBaseline = (int32_t)kTokens[308].num;
+inline constexpr int32_t overlayRing = (int32_t)kTokens[309].num;
+inline constexpr int32_t overlayGlyph = (int32_t)kTokens[310].num;
+inline constexpr int32_t overlayGlyphOffset = (int32_t)kTokens[311].num;
+inline constexpr int32_t toastHeight = (int32_t)kTokens[312].num;
+inline constexpr int32_t toastArtistBaseline = (int32_t)kTokens[313].num;
+inline constexpr int32_t toastTitleBaseline = (int32_t)kTokens[314].num;
+inline constexpr int32_t jumpCols = (int32_t)kTokens[315].num;
+inline constexpr int32_t jumpGap = (int32_t)kTokens[316].num;
+inline constexpr int32_t jumpTile = (int32_t)kTokens[317].num;
+inline constexpr int32_t jumpExitCells = (int32_t)kTokens[318].num;
+inline constexpr int32_t jumpCells = (int32_t)kTokens[319].num;
+inline constexpr int32_t jumpRows = (int32_t)kTokens[320].num;
+inline constexpr int32_t jumpGridH = (int32_t)kTokens[321].num;
+inline constexpr int32_t jumpTop = (int32_t)kTokens[322].num;
+inline constexpr int32_t glyphBox = (int32_t)kTokens[323].num;
+inline constexpr int32_t glyphStroke = (int32_t)kTokens[324].num;
+inline constexpr int32_t ringStrokeFocused = (int32_t)kTokens[325].num;
+inline constexpr int32_t ringStrokeIdle = (int32_t)kTokens[326].num;
+inline constexpr int32_t ringArcStart = (int32_t)kTokens[327].num;
+inline constexpr int32_t overlayPlusY = (int32_t)kTokens[328].num;
+inline constexpr int32_t overlayNumberBaseline = (int32_t)kTokens[329].num;
+inline constexpr int32_t overlayAnchorH = (int32_t)kTokens[330].num;
+inline constexpr int32_t overlayAnchorScale = (int32_t)kTokens[331].num;
+inline constexpr int32_t overlayRingY = (int32_t)kTokens[332].num;
+inline constexpr int32_t overlayMinusY = (int32_t)kTokens[333].num;
+inline constexpr int32_t overlayBottomMargin = (int32_t)kTokens[334].num;
+inline constexpr int32_t overlayTextPitch = (int32_t)kTokens[335].num;
+inline constexpr int32_t overlayTitleBottom = (int32_t)kTokens[336].num;
+inline constexpr int32_t overlayLit = (int32_t)kTokens[337].num;
+inline constexpr int32_t overlayDim = (int32_t)kTokens[338].num;
+inline constexpr int32_t batteryLowPercent = (int32_t)kTokens[339].num;
+inline constexpr int32_t qpEdge = (int32_t)kTokens[340].num;
+inline constexpr int32_t qpTile = (int32_t)kTokens[341].num;
+inline constexpr int32_t qpGutter = (int32_t)kTokens[342].num;
+inline constexpr int32_t qpW = (int32_t)kTokens[343].num;
+inline constexpr int32_t qpFirstBaseline = (int32_t)kTokens[344].num;
+inline constexpr int32_t qpContentDrop = (int32_t)kTokens[345].num;
+inline constexpr int32_t qpSectionGap = (int32_t)kTokens[346].num;
+inline constexpr int32_t qpHintDrop = (int32_t)kTokens[347].num;
+inline constexpr int32_t qpHintPitch = (int32_t)kTokens[348].num;
+inline constexpr int32_t qpHintW = (int32_t)kTokens[349].num;
+inline constexpr int32_t qpTilePad = (int32_t)kTokens[350].num;
+inline constexpr int32_t homeBarX = (int32_t)kTokens[351].num;
+inline constexpr int32_t homeBarTop = (int32_t)kTokens[352].num;
+inline constexpr int32_t homeBarH = (int32_t)kTokens[353].num;
+inline constexpr int32_t focusBandBottom = (int32_t)kTokens[354].num;
+inline constexpr int32_t motion_perspectiveRatio = (int32_t)kTokens[355].num;
+inline constexpr int32_t motion_perspective = (int32_t)kTokens[356].num;
+inline constexpr int32_t motion_turnstileOut = (int32_t)kTokens[357].num;
+inline constexpr int32_t motion_turnstileOutHold = (int32_t)kTokens[358].num;
+inline constexpr int32_t motion_turnstileIn = (int32_t)kTokens[359].num;
+inline constexpr int32_t motion_turnstileInFade = (int32_t)kTokens[360].num;
+inline constexpr int32_t motion_turnstileOutAngle = (int32_t)kTokens[361].num;
+inline constexpr int32_t motion_turnstileInAngle = (int32_t)kTokens[362].num;
+inline constexpr int32_t motion_headerOut = (int32_t)kTokens[363].num;
+inline constexpr int32_t motion_headerOutShift = (int32_t)kTokens[364].num;
+inline constexpr int32_t motion_headerOutDistance = (int32_t)kTokens[365].num;
+inline constexpr int32_t motion_homeEnter = (int32_t)kTokens[366].num;
+inline constexpr int32_t motion_homeEnterPeek = (int32_t)kTokens[367].num;
+inline constexpr int32_t motion_homeEnterStagger = (int32_t)kTokens[368].num;
+inline constexpr int32_t motion_homeEnterShift = (int32_t)kTokens[369].num;
+inline constexpr int32_t motion_homeOut = (int32_t)kTokens[370].num;
+inline constexpr int32_t motion_homeOutStagger = (int32_t)kTokens[371].num;
+inline constexpr int32_t motion_homeOutShift = (int32_t)kTokens[372].num;
+inline constexpr int32_t motion_homeOutDistance = (int32_t)kTokens[373].num;
+inline constexpr int32_t motion_pivotOut = (int32_t)kTokens[374].num;
+inline constexpr int32_t motion_pivotStrip = (int32_t)kTokens[375].num;
+inline constexpr int32_t motion_pivotLabel = (int32_t)kTokens[376].num;
+inline constexpr int32_t motion_pivotRows = (int32_t)kTokens[377].num;
+inline constexpr int32_t motion_pivotShift = (int32_t)kTokens[378].num;
+inline constexpr int32_t motion_pivotRowStagger = (int32_t)kTokens[379].num;
+inline constexpr int32_t motion_pivotRowCap = (int32_t)kTokens[380].num;
+inline constexpr int32_t motion_pivotHeaderParallax = (int32_t)kTokens[381].num;
+inline constexpr int32_t motion_quickplay = (int32_t)kTokens[382].num;
+inline constexpr int32_t motion_quickplayAngle = (int32_t)kTokens[383].num;
+inline constexpr int32_t motion_quickplayScale = (int32_t)kTokens[384].num;
+inline constexpr int32_t motion_quickplayAlpha = (int32_t)kTokens[385].num;
+inline constexpr int32_t motion_quickplayMenuInset = (int32_t)kTokens[386].num;
+inline constexpr int32_t motion_quickplayMenuX = (int32_t)kTokens[387].num;
+inline constexpr int32_t motion_quickplayMenuY = (int32_t)kTokens[388].num;
+inline constexpr int32_t motion_nowPlayingIn = (int32_t)kTokens[389].num;
+inline constexpr int32_t motion_nowPlayingScale = (int32_t)kTokens[390].num;
+inline constexpr int32_t motion_nowPlayingOriginX = (int32_t)kTokens[391].num;
+inline constexpr int32_t motion_nowPlayingOriginY = (int32_t)kTokens[392].num;
+inline constexpr int32_t motion_nowPlayingOut = (int32_t)kTokens[393].num;
+inline constexpr int32_t motion_nowPlayingFade = (int32_t)kTokens[394].num;
+inline constexpr int32_t motion_trackHide = (int32_t)kTokens[395].num;
+inline constexpr int32_t motion_trackShow = (int32_t)kTokens[396].num;
+inline constexpr int32_t motion_trackArtScale = (int32_t)kTokens[397].num;
+inline constexpr int32_t motion_trackArtOriginX = (int32_t)kTokens[398].num;
+inline constexpr int32_t motion_trackArtOriginY = (int32_t)kTokens[399].num;
+inline constexpr int32_t motion_trackShiftOut = (int32_t)kTokens[400].num;
+inline constexpr int32_t motion_trackShiftIn = (int32_t)kTokens[401].num;
+inline constexpr int32_t motion_variantFade = (int32_t)kTokens[402].num;
+inline constexpr int32_t motion_sheet = (int32_t)kTokens[403].num;
+inline constexpr int32_t motion_sheetScrim = (int32_t)kTokens[404].num;
+inline constexpr int32_t motion_dialog = (int32_t)kTokens[405].num;
+inline constexpr int32_t motion_dialogHide = (int32_t)kTokens[406].num;
+inline constexpr int32_t motion_dialogScale = (int32_t)kTokens[407].num;
+inline constexpr int32_t motion_dialogScrim = (int32_t)kTokens[408].num;
+inline constexpr int32_t motion_swivelIn = (int32_t)kTokens[409].num;
+inline constexpr int32_t motion_swivelOut = (int32_t)kTokens[410].num;
+inline constexpr int32_t motion_swivelAngle = (int32_t)kTokens[411].num;
+inline constexpr int32_t motion_swivelDim = (int32_t)kTokens[412].num;
+inline constexpr int32_t motion_swivelHingeY = (int32_t)kTokens[413].num;
+inline constexpr int32_t motion_jumpHold = (int32_t)kTokens[414].num;
+inline constexpr int32_t motion_jumpFade = (int32_t)kTokens[415].num;
+inline constexpr int32_t motion_saver = (int32_t)kTokens[416].num;
+inline constexpr int32_t motion_dim = (int32_t)kTokens[417].num;
+inline constexpr int32_t motion_dimDelay = (int32_t)kTokens[418].num;
+inline constexpr int32_t motion_dimAlpha = (int32_t)kTokens[419].num;
+inline constexpr int32_t motion_focusCursor = (int32_t)kTokens[420].num;
+inline constexpr int32_t motion_focusAlpha = (int32_t)kTokens[421].num;
+inline constexpr int32_t motion_scroll = (int32_t)kTokens[422].num;
+inline constexpr int32_t motion_page = (int32_t)kTokens[423].num;
+inline constexpr int32_t motion_press = (int32_t)kTokens[424].num;
+inline constexpr int32_t motion_pressScale = (int32_t)kTokens[425].num;
+inline constexpr int32_t motion_touchReturnDelay = (int32_t)kTokens[426].num;
+inline constexpr int32_t motion_flingRetention = (int32_t)kTokens[427].num;
+inline constexpr int32_t motion_flingTick = (int32_t)kTokens[428].num;
+inline constexpr int32_t motion_flingWindow = (int32_t)kTokens[429].num;
+inline constexpr int32_t motion_flingMaxStep = (int32_t)kTokens[430].num;
+inline constexpr int32_t motion_toggle = (int32_t)kTokens[431].num;
+inline constexpr int32_t motion_toggleScale = (int32_t)kTokens[432].num;
+inline constexpr int32_t motion_toggleSwap = (int32_t)kTokens[433].num;
+inline constexpr int32_t motion_idle = (int32_t)kTokens[434].num;
+inline constexpr int32_t motion_idleFade = (int32_t)kTokens[435].num;
+inline constexpr int32_t motion_idleAlpha = (int32_t)kTokens[436].num;
+inline constexpr int32_t motion_progress = (int32_t)kTokens[437].num;
+inline constexpr int32_t motion_elapsedTick = (int32_t)kTokens[438].num;
+inline constexpr int32_t motion_valueChange = (int32_t)kTokens[439].num;
+inline constexpr int32_t motion_valueDip = (int32_t)kTokens[440].num;
+inline constexpr int32_t motion_pulse_t1 = (int32_t)kTokens[441].num;
+inline constexpr int32_t motion_pulse_s1 = (int32_t)kTokens[442].num;
+inline constexpr int32_t motion_pulse_t2 = (int32_t)kTokens[443].num;
+inline constexpr int32_t motion_pulse_s2 = (int32_t)kTokens[444].num;
+inline constexpr int32_t motion_pulse_t3 = (int32_t)kTokens[445].num;
+inline constexpr int32_t motion_pulse_s3 = (int32_t)kTokens[446].num;
+inline constexpr int32_t motion_pulse_t4 = (int32_t)kTokens[447].num;
+inline constexpr int32_t motion_pulse_s4 = (int32_t)kTokens[448].num;
+inline constexpr int32_t motion_volumeShow = (int32_t)kTokens[449].num;
+inline constexpr int32_t motion_volumePop = (int32_t)kTokens[450].num;
+inline constexpr int32_t motion_volumeHide = (int32_t)kTokens[451].num;
+inline constexpr int32_t motion_volumeFade = (int32_t)kTokens[452].num;
+inline constexpr int32_t motion_toastIn = (int32_t)kTokens[453].num;
+inline constexpr int32_t motion_toastHold = (int32_t)kTokens[454].num;
+inline constexpr int32_t motion_toastOut = (int32_t)kTokens[455].num;
+inline constexpr int32_t motion_toastTravel = (int32_t)kTokens[456].num;
+inline constexpr int32_t motion_listChange = (int32_t)kTokens[457].num;
+inline constexpr int32_t motion_listChangeStagger = (int32_t)kTokens[458].num;
+inline constexpr int32_t motion_listChangeCap = (int32_t)kTokens[459].num;
+inline constexpr int32_t motion_listChangeShift = (int32_t)kTokens[460].num;
+inline constexpr int32_t motion_saverDrift = (int32_t)kTokens[461].num;
+inline constexpr int32_t motion_saverDriftFrom = (int32_t)kTokens[462].num;
+inline constexpr int32_t motion_saverDriftTo = (int32_t)kTokens[463].num;
+inline constexpr int32_t motion_decel_x1 = (int32_t)kTokens[464].num;
+inline constexpr int32_t motion_decel_y1 = (int32_t)kTokens[465].num;
+inline constexpr int32_t motion_decel_x2 = (int32_t)kTokens[466].num;
+inline constexpr int32_t motion_decel_y2 = (int32_t)kTokens[467].num;
+inline constexpr int32_t motion_strip_x1 = (int32_t)kTokens[468].num;
+inline constexpr int32_t motion_strip_y1 = (int32_t)kTokens[469].num;
+inline constexpr int32_t motion_strip_x2 = (int32_t)kTokens[470].num;
+inline constexpr int32_t motion_strip_y2 = (int32_t)kTokens[471].num;
+inline constexpr int32_t input_keyHoldMs = (int32_t)kTokens[472].num;
+inline constexpr int32_t input_powerLongMs = (int32_t)kTokens[473].num;
+inline constexpr int32_t input_powerDebounceMs = (int32_t)kTokens[474].num;
+inline constexpr int32_t input_volumeHoldMs = (int32_t)kTokens[475].num;
+inline constexpr int32_t input_volumeRepeatMs = (int32_t)kTokens[476].num;
+inline constexpr int32_t input_remoteDoubleMs = (int32_t)kTokens[477].num;
+inline constexpr int32_t input_remoteHoldMs = (int32_t)kTokens[478].num;
+inline constexpr int32_t input_knobDoubleMs = (int32_t)kTokens[479].num;
+inline constexpr int32_t input_knobHoldMs = (int32_t)kTokens[480].num;
+inline constexpr int32_t input_knobHoldLongMs = (int32_t)kTokens[481].num;
+inline constexpr int32_t power_screenOffDefaultS = (int32_t)kTokens[482].num;
+inline constexpr int32_t power_suspendDefaultMin = (int32_t)kTokens[483].num;
+inline constexpr int32_t power_saverDefaultS = (int32_t)kTokens[484].num;
+inline constexpr int32_t history_rows = (int32_t)kTokens[485].num;
+inline constexpr int32_t history_tableCap = (int32_t)kTokens[486].num;
+inline constexpr int32_t quickplay_tiles = (int32_t)kTokens[487].num;
+inline constexpr int32_t bt_discoverS = (int32_t)kTokens[488].num;
+inline constexpr int32_t eq_preampMin = (int32_t)kTokens[489].num;
+inline constexpr int32_t eq_preampMax = (int32_t)kTokens[490].num;
+inline constexpr int32_t eq_gainMin = (int32_t)kTokens[491].num;
+inline constexpr int32_t eq_gainMax = (int32_t)kTokens[492].num;
+inline constexpr int32_t eq_qMin = (int32_t)kTokens[493].num;
+inline constexpr int32_t eq_qMax = (int32_t)kTokens[494].num;
+inline constexpr int32_t eq_freqMin = (int32_t)kTokens[495].num;
+inline constexpr int32_t eq_freqMax = (int32_t)kTokens[496].num;
+inline constexpr int32_t eq_freqPoints = (int32_t)kTokens[497].num;
+inline constexpr int32_t eq_bands = (int32_t)kTokens[498].num;
+inline constexpr int32_t volume_stepDefault = (int32_t)kTokens[499].num;
+inline constexpr int32_t volume_percentDbDivisor = (int32_t)kTokens[500].num;
+
+}

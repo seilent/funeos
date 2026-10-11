@@ -1974,12 +1974,13 @@ Rect App::draw_home(int64_t now, Presenter& p)
     drawn_at_ = now;
     if (qp_front_) {
         bool moved = qp_.step(now);
-        if (!front_dirty_ && !moved && !qp_.animating(now))
+        if (!front_dirty_ && !full_ && !moved && !qp_.animating(now))
             return {};
         ensure_sprites(now);
         Canvas c(p.draw_target());
         render_front(c, now, false);
         front_dirty_ = qp_.animating(now);
+        full_ = false;
         return kScreen;
     }
     ensure_sprites(now);

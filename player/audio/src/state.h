@@ -15,6 +15,7 @@ struct PlayState {
     Repeat repeat = Repeat::Off;
     bool playing = false;
     uint32_t rev = 0;
+    int volume = -1;
 };
 
 uint32_t crc32(const void* data, size_t n);
@@ -27,5 +28,6 @@ bool decode_state(const std::string& text, PlayState& st, uint32_t& queue_rev);
 bool save_queue(const std::string& dir, const PlayState& st);
 bool save_state(const std::string& dir, const PlayState& st);
 bool load_state(const std::string& dir, PlayState& st);
+bool load_volume(const std::string& dir, int& volume);
 
 }

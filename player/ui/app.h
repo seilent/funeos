@@ -15,7 +15,9 @@
 #include "hud.h"
 #include "nowplaying.h"
 #include "overlay.h"
+#include "marks.h"
 #include "player.h"
+#include "quickplay.h"
 #include "tiles.h"
 
 namespace fd {
@@ -39,14 +41,19 @@ public:
     int focus() const { return focus_; }
     void select(int64_t now);
     void back(int64_t now);
-    void set_library(std::shared_ptr<const Snapshot> s);
+    void set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest = {});
     bool library_pending() const { return pending_ != nullptr; }
     void art_ready()
     {
         hub_.invalidate();
         np_.invalidate();
+        qp_dirty();
     }
     Hub& hub() { return hub_; }
+    Quickplay& quickplay() { return qp_; }
+    void set_marks(Marks* m) { marks_ = m; }
+    bool quickplay_front() const { return qp_front_; }
+    void show_quickplay(bool front, int64_t now);
 
     void open_power(int64_t now);
     void open_sheet(int64_t now);
@@ -80,7 +87,8 @@ private:
     void begin_home_enter(int64_t now, int stagger);
     int exit_span() const;
     void home_recs(int64_t now, std::vector<Rec>& recs, Rec& bar);
-    void render_home(Canvas& c, const std::vector<Rec>& recs, const Rec& bar, bool show_bar);
+    void render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, const Rec& bar, bool show_bar, bool peek,
+                     int watermark_a);
     Rect draw_home(int64_t now, Presenter& p);
     void draw_warp(int64_t now, Presenter& p);
     Rect draw_hub(int64_t now, Presenter& p);
@@ -98,7 +106,20 @@ private:
     void accept_menu(int64_t now);
     int home_hit(fx x, fx y) const;
     Rect item_rect(const Item& it, int x64, int base) const;
-    bool page_settled() const { return phase_ == Phase::Home || phase_ == Phase::Hub || phase_ == Phase::Np; }
+    bool page_settled() const
+    {
+        return (phase_ == Phase::Home && !pan_moving_) || phase_ == Phase::Hub || phase_ == Phase::Np;
+    }
+    void qp_dirty();
+    void ensure_sprites(int64_t now);
+    void render_menu_layer(int64_t now, int watermark_a);
+    fx peek_alpha(int64_t now) const;
+    void render_front(Canvas& c, int64_t now, bool hide_focus);
+    void draw_pan(int64_t now, Presenter& p);
+    void quickplay_event(const Event& e, int64_t now);
+    void play_tile(int64_t now);
+    void record_play();
+    void rebuild_quickplay();
 
     Fonts& fonts_;
     TileCache& tiles_;
@@ -140,6 +161,17 @@ private:
     bool np_full_ = true;
     bool off_ = false, black_pending_ = false;
     bool toast_drawn_ = false;
+
+    Quickplay qp_;
+    Marks* marks_ = nullptr;
+    std::vector<uint32_t> newest_, pending_newest_;
+    uint64_t last_played_ = 0;
+    bool qp_front_ = false, pan_moving_ = false, front_dirty_ = true;
+    Tween pan_, peek_enter_, peek_exit_;
+    int peek_drawn_ = -1;
+    Sprite peek_sprite_, menu_sprite_;
+    bool peek_stale_ = true, menu_stale_ = true;
+    bool touch_menu_ = false;
 };
 
 }

@@ -105,6 +105,128 @@ void blend_scaled(const Surface& layer, const Surface& dst, fx scale, int cx, in
     }
 }
 
+Rect projected_bounds(Rect s, const Projection& pr)
+{
+    fx c = cos_deg(pr.angle), sn = sin_deg(pr.angle);
+    Rect out{kPortraitW, kPortraitH, 0, 0};
+    for (int x : {s.x0, s.x1})
+        for (int y : {s.y0, s.y1}) {
+            int64_t X0 = x - pr.hinge;
+            int64_t w = kOne + X0 * sn / pr.d;
+            if (w <= 0)
+                return kScreen;
+            int64_t lx = ((int64_t)pr.hinge << kFxBits) + ((X0 * c) << kFxBits) / w;
+            int64_t ly = ((int64_t)y << (2 * kFxBits)) / w;
+            int dx = (int)((pr.x + (lx * pr.scale >> kFxBits)) >> kFxBits);
+            int dy = (int)((pr.y + (ly * pr.scale >> kFxBits)) >> kFxBits);
+            out = {std::min(out.x0, dx), std::min(out.y0, dy), std::max(out.x1, dx), std::max(out.y1, dy)};
+        }
+    return out.grow(2);
+}
+
+namespace {
+
+template <class Out> void project_core(const Surface& src, Rect s, Rect d, const Projection& pr, uint32_t bg, Out out)
+{
+    if (d.empty() || pr.scale <= 0)
+        return;
+    int n = std::clamp((int)((kOne + pr.scale - 1) / pr.scale), 1, 4);
+    int total = n * n;
+    fx c = cos_deg(pr.angle), sn = sin_deg(pr.angle);
+    int64_t inv = ((int64_t)kOne << kFxBits) / pr.scale;
+    int64_t sub[4];
+    for (int i = 0; i < n; i++)
+        sub[i] = ((int64_t)(2 * i + 1) << kFxBits) / (2 * n);
+    for (int x = d.x0; x < d.x1; x++) {
+        int sx[4];
+        int64_t step[4];
+        int live = 0;
+        for (int i = 0; i < n; i++) {
+            sx[i] = -1;
+            int64_t xl = ((((int64_t)x << kFxBits) + sub[i] - pr.x) * inv) >> kFxBits;
+            int64_t xp = xl - ((int64_t)pr.hinge << kFxBits);
+            int64_t den = c - ((xp * sn) >> kFxBits) / pr.d;
+            if (den <= 0)
+                continue;
+            int v = pr.hinge + (int)(((xp << kFxBits) / den) >> kFxBits);
+            if (v < s.x0 || v >= s.x1)
+                continue;
+            sx[i] = v;
+            step[i] = ((((int64_t)c << kFxBits) / den) * inv) >> kFxBits;
+            live++;
+        }
+        if (!live)
+            continue;
+        for (int y = d.y0; y < d.y1; y++) {
+            uint32_t r = 0, g = 0, b = 0;
+            int k = 0;
+            for (int j = 0; j < n; j++) {
+                int64_t Y = ((int64_t)y << kFxBits) + sub[j] - pr.y;
+                for (int i = 0; i < n; i++) {
+                    if (sx[i] < 0)
+                        continue;
+                    int sy = (int)((Y * step[i]) >> (2 * kFxBits));
+                    if (sy < s.y0 || sy >= s.y1)
+                        continue;
+                    uint32_t v = src.mem_row(kMemH - 1 - sx[i])[sy];
+                    if (v == bg)
+                        continue;
+                    r += v >> 16 & 0xFF;
+                    g += v >> 8 & 0xFF;
+                    b += v & 0xFF;
+                    k++;
+                }
+            }
+            if (k)
+                out(x, y, (r / k) << 16 | (g / k) << 8 | b / k, k * 256 / total);
+        }
+    }
+}
+
+}
+
+void project(const Surface& src, Rect s, const Surface& dst, Rect clip, const Projection& pr, uint32_t bg, int a)
+{
+    if (a <= 0)
+        return;
+    project_core(src, s, projected_bounds(s, pr).intersect(clip), pr, bg, [&](int x, int y, uint32_t v, int cov) {
+        uint32_t& o = dst.mem_row(kMemH - 1 - x)[y];
+        int aa = a * cov >> 8;
+        o = aa >= 256 ? v : blend_px(o, v, aa);
+    });
+}
+
+void project_sprite(const Surface& src, Rect s, const Projection& pr, uint32_t bg, Sprite& out)
+{
+    out.r = projected_bounds(s, pr).intersect(kScreen);
+    int h = out.r.y1 - out.r.y0;
+    out.px.assign(out.r.empty() ? 0 : (size_t)(out.r.x1 - out.r.x0) * h, 0);
+    project_core(src, s, out.r, pr, bg, [&](int x, int y, uint32_t v, int cov) {
+        out.px[(size_t)(x - out.r.x0) * h + (y - out.r.y0)] = (uint32_t)std::min(cov, 255) << 24 | v;
+    });
+}
+
+void draw_sprite(Canvas& c, const Sprite& s, int a)
+{
+    Rect d = s.r.intersect(c.clip());
+    if (d.empty() || a <= 0)
+        return;
+    int h = s.r.y1 - s.r.y0;
+    Surface dst = c.surface();
+    for (int x = d.x0; x < d.x1; x++) {
+        const uint32_t* col = s.px.data() + (size_t)(x - s.r.x0) * h + (d.y0 - s.r.y0);
+        uint32_t* row = dst.mem_row(kMemH - 1 - x);
+        for (int y = d.y0; y < d.y1; y++) {
+            uint32_t v = col[y - d.y0];
+            int cov = v >> 24;
+            if (!cov)
+                continue;
+            int aa = a * (cov + 1) >> 8;
+            row[y] = aa >= 256 ? (v & 0xFFFFFF) : blend_px(row[y], v & 0xFFFFFF, aa);
+        }
+    }
+}
+
 void swivel_cols(fx angle, int hinge, int d, SwivelCol* cols)
 {
     fx c = cos_deg(angle), sn = sin_deg(angle);

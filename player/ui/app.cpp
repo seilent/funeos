@@ -835,9 +835,9 @@ void App::draw_overlay(int64_t now, Presenter& p)
         }
         if (over_dirty_ || vol_.moving(now)) {
             fonts_.begin_frame(-1);
-            vol_.compose(fonts_, glyphs_, layer_[0].surface(), layer_[1].surface(), p.warp_target(), now);
+            vol_.compose(fonts_, glyphs_, layer_[0].surface(), layer_[1].surface(), p.draw_target(), now);
             fonts_.begin_frame(kRasterCap);
-            p.present_warp();
+            p.present(kScreen);
             over_dirty_ = false;
         }
         return;

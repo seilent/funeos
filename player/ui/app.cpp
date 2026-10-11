@@ -238,7 +238,7 @@ void App::overlay_event(const Event& e, int64_t now)
 {
     if (over_ == Over::Volume) {
         if (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw) {
-            player_->step_volume(e.kind == Ev::KnobCw ? 1 : -1, now);
+            player_->step_volume(e.kind == Ev::KnobCcw ? 1 : -1, now);
             open_volume(now);
         } else if (e.kind == Ev::KnobSelect) {
             vol_.hide(now);
@@ -349,7 +349,7 @@ void App::event(const Event& e, int64_t now)
         case Ev::KnobCw:
         case Ev::KnobCcw:
             if (player_)
-                player_->step_volume(e.kind == Ev::KnobCw ? 1 : -1, now);
+                player_->step_volume(e.kind == Ev::KnobCcw ? 1 : -1, now);
             break;
         case Ev::KnobSelect:
         case Ev::KnobDouble:

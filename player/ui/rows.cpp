@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "../gfx/compose.h"
+#include "accent.h"
 #include "roles.h"
 
 namespace fd {
@@ -165,7 +166,7 @@ void PivotMotion::compose(const Surface& layer, Canvas& c, Rect area, pos64 top,
     }
 }
 
-bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx alpha)
+bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx alpha, bool focused)
 {
     bool ok = true;
     int h = px(tok::rowHeight);
@@ -185,6 +186,16 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     else
         base = top + (h - f.ascent(ps.px) - f.descent(ps.px)) / 2 + f.ascent(ps.px);
     fx x = tok::hubEdge;
+    if (r.ring && g) {
+        int d = px(tok::rowRing), cx = px(tok::hubEdge) + d / 2, cy = top + h / 2;
+        int a = alpha256(focused ? tok::alpha_full : tok::alpha_mid);
+        Rect keep = c.clip();
+        c.set_clip(band.intersect(keep));
+        draw_centered(c, g->ring(d, px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle)), cx, cy, kWhite, a);
+        draw_centered(c, g->glyph("play", d / 2), cx, cy, kWhite, a);
+        c.set_clip(keep);
+        x += tok::songIndent;
+    }
     if (!r.number.empty()) {
         ok = draw_clipped(c, f, role::listCount.style(), r.number, to64(tok::hubEdge), base, alpha256(role::listCount.alpha),
                           band) && ok;
@@ -202,14 +213,14 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         int x0 = px(tok::hubEdge - tok::playingDotOffset);
         Rect keep = c.clip();
         c.set_clip(band.intersect(keep));
-        draw_centered(c, g->ring(d, d / 2 + 1), x0 + d / 2, base - d + d / 2, tok::accent_default, 256);
+        draw_centered(c, g->ring(d, d / 2 + 1), x0 + d / 2, base - d + d / 2, accent(), 256);
         c.set_clip(keep);
     }
     Rect clip{px(x), top, primary_right, top + h};
     Rect keep = c.clip();
     c.set_clip(clip.intersect(keep));
     if (!c.clip().empty())
-        ok = f.draw(c, ps, r.primary.c_str(), to64(x), base, r.accent ? tok::accent_default : kWhite,
+        ok = f.draw(c, ps, r.primary.c_str(), to64(x), base, r.accent ? accent() : kWhite,
                     r.accent ? 256 : alpha256(alpha)) && ok;
     c.set_clip(keep);
     if (!r.secondary.empty()) {
@@ -237,7 +248,7 @@ void draw_status(Canvas& c, GlyphCache& g, int battery, PlayState st, int a)
     if (battery >= 0) {
         int x0 = right - size;
         bool low = battery < (tok::batteryLowPercent >> kFxBits);
-        uint32_t rgb = low ? tok::accent_default : kWhite;
+        uint32_t rgb = low ? accent() : kWhite;
         draw_centered(c, g.glyph("battery", size), x0 + size / 2, top + size / 2, rgb, a);
         int box = fx_round(tok::glyphBox);
         int bx = fx_round(tok::statusBatteryX), by = fx_round(tok::statusBatteryY);

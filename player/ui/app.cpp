@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <ctime>
 
+#include "accent.h"
 #include "roles.h"
 
 namespace fd {
@@ -18,7 +21,6 @@ fx item_baseline(int i) { return tok::homeFirstBaseline + i * tok::homePitch; }
 
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 
-const std::vector<std::string> kPowerItems = {"screen off", "suspend", "power off"};
 
 }
 
@@ -49,7 +51,9 @@ const char* phase_name(Phase p)
 
 App::App(Fonts& fonts, TileCache& tiles)
     : fonts_(fonts), tiles_(tiles), hub_(fonts, tiles), rows_(kMemH), cols_(kMemW), np_(fonts, tiles, glyphs_),
-      artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), qp_(fonts, tiles)
+      artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), settings_(fonts),
+      playlists_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
+      saver_(fonts, tiles), qp_(fonts, tiles)
 {
     items_ = {
         {"music", "artists albums songs genres playlists"},
@@ -63,6 +67,7 @@ App::App(Fonts& fonts, TileCache& tiles)
 void App::start(int64_t now)
 {
     now_ = now;
+    last_input_ = now;
     fonts_.begin_frame(-1);
     TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style();
     for (Item& it : items_) {
@@ -78,11 +83,17 @@ void App::start(int64_t now)
     hub_.start();
     hub_.set_scratch(layer_[0].surface());
     artist_.set_scratch(layer_[0].surface());
+    history_.set_scratch(layer_[0].surface());
+    eq_.set_scratch(layer_[0].surface());
     np_.set_battery(&battery_);
     album_.set_battery(&battery_);
     artist_.start();
     album_.start();
     queue_.start();
+    settings_.start();
+    playlists_.start();
+    history_.start();
+    eq_.start();
     rebuild_quickplay();
     for (size_t i = 0; i < items_.size(); i++)
         items_[i].alpha.set(i == (size_t)focus_ ? tok::type_homeItem_alpha : tok::type_homeItem_alphaDim);
@@ -335,7 +346,18 @@ void App::select(int64_t now)
 {
     if (phase_ != Phase::Home && phase_ != Phase::HomeEnter)
         return;
-    if (focus_ != 0) {
+    PageId id = PageId::Hub;
+    const char* name = items_[focus_].name;
+    if (strcmp(name, "settings") == 0) {
+        id = PageId::Settings;
+        settings_.open(prefs(), settings_info(), now);
+    } else if (strcmp(name, "playlists") == 0) {
+        id = PageId::Playlists;
+        playlists_.open(hub_.library(), lists_, player_, now);
+    } else if (strcmp(name, "history") == 0) {
+        id = PageId::History;
+        history_.open(hub_.library(), marks_, newest_, now);
+    } else if (focus_ != 0) {
         fprintf(stderr, "funeos: %s has no page yet\n", items_[focus_].name);
         return;
     }
@@ -343,7 +365,7 @@ void App::select(int64_t now)
         items_[i].exit.run(now, 0, kOne, ms(tok::motion_homeOut), Curve::Linear,
                            std::abs((int)i - focus_) * ms(tok::motion_homeOutStagger));
     peek_exit_.run(now, 0, kOne, ms(tok::motion_homeOut), Curve::Linear);
-    pending_page_ = PageId::Hub;
+    pending_page_ = id;
     phase_ = Phase::HomeExit;
     phase_start_ = now;
     phase_end_ = now + ms(tok::motion_homeOut) + ms(tok::motion_homeOutStagger) * exit_span();
@@ -372,6 +394,14 @@ const char* App::page_name() const
         return "nowplaying";
     case PageId::Queue:
         return "queue";
+    case PageId::Settings:
+        return "settings";
+    case PageId::Playlists:
+        return "playlists";
+    case PageId::History:
+        return "history";
+    case PageId::Eq:
+        return "eq";
     }
     return "?";
 }
@@ -394,6 +424,18 @@ void App::render_page(PageId id, Canvas& c, int64_t now, fx fly, bool hide_focus
     case PageId::Queue:
         queue_.render(c, now, fly, hide_focus);
         break;
+    case PageId::Settings:
+        settings_.render(c, now, fly, hide_focus);
+        break;
+    case PageId::Playlists:
+        playlists_.render(c, now, fly, hide_focus);
+        break;
+    case PageId::History:
+        history_.render(c, now, fly, hide_focus);
+        break;
+    case PageId::Eq:
+        eq_.render(c, now, fly, hide_focus);
+        break;
     }
 }
 
@@ -414,6 +456,18 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
     case PageId::Queue:
         queue_.step(now);
         return queue_.update(c, now);
+    case PageId::Settings:
+        settings_.step(now);
+        return settings_.update(c, now);
+    case PageId::Playlists:
+        playlists_.step(now);
+        return playlists_.update(c, now);
+    case PageId::History:
+        history_.step(now);
+        return history_.update(c, now);
+    case PageId::Eq:
+        eq_.step(now);
+        return eq_.update(c, now);
     }
     return {};
 }
@@ -431,6 +485,14 @@ bool App::page_animating(PageId id, int64_t now) const
         return np_.animating(now);
     case PageId::Queue:
         return queue_.animating(now);
+    case PageId::Settings:
+        return settings_.animating(now);
+    case PageId::Playlists:
+        return playlists_.animating(now);
+    case PageId::History:
+        return history_.animating(now);
+    case PageId::Eq:
+        return eq_.animating(now);
     }
     return false;
 }
@@ -448,6 +510,14 @@ bool App::page_idle(PageId id, int64_t now) const
         return true;
     case PageId::Queue:
         return queue_.idle(now);
+    case PageId::Settings:
+        return settings_.idle(now);
+    case PageId::Playlists:
+        return playlists_.idle(now);
+    case PageId::History:
+        return history_.idle(now);
+    case PageId::Eq:
+        return eq_.idle(now);
     }
     return true;
 }
@@ -458,8 +528,7 @@ void App::push_page(PageId id, int64_t now)
         return;
     cancel_touch();
     toast_.hide();
-    hub_.land();
-    artist_.land();
+    land_pages();
     fonts_.begin_frame(-1);
     Canvas c(layer_[0].surface());
     render_page(top(), c, now, 0, false);
@@ -476,10 +545,12 @@ void App::pop_page(int64_t now)
 {
     if (stack_.empty())
         return;
+    if (top() == PageId::Settings)
+        settings_.confirm(now);
+    eq_.confirm();
     cancel_touch();
     toast_.hide();
-    hub_.land();
-    artist_.land();
+    land_pages();
     fonts_.begin_frame(-1);
     Canvas c(layer_[0].surface());
     render_page(top(), c, now, 0, false);
@@ -489,6 +560,14 @@ void App::pop_page(int64_t now)
     phase_ = Phase::PageExit;
     phase_start_ = now;
     phase_end_ = now + ms(tok::motion_turnstileOut);
+}
+
+void App::land_pages()
+{
+    hub_.land();
+    artist_.land();
+    history_.land();
+    eq_.land();
 }
 
 void App::begin_enter(Turn t, int64_t now)
@@ -628,12 +707,20 @@ int App::home_hit(fx x, fx y) const
 
 void App::snapshot_page(int64_t now, bool hide_focus)
 {
-    hub_.land();
-    artist_.land();
+    land_pages();
     if (stack_.empty())
         ensure_sprites(now);
     fonts_.begin_frame(-1);
     Canvas c(layer_[0].surface());
+    if (saver_.shown()) {
+        saver_.render(c, now);
+        saver_.invalidate();
+        return;
+    }
+    if (storage_) {
+        render_storage(c, hide_focus);
+        return;
+    }
     if (!stack_.empty()) {
         render_page(top(), c, now, 0, hide_focus);
         return;
@@ -661,12 +748,450 @@ void App::begin_overlay(Over k, int64_t now)
     snapshot_page(now, k == Over::Dialog);
 }
 
+void App::open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now)
+{
+    saver_.land();
+    saver_touch_ = false;
+    dialog_ = k;
+    dialog_items_ = std::move(items);
+    menu_.open(Menu::Dialog, title, dialog_items_, now);
+    menu_.list().set_focus(focus, 0, now, false);
+    begin_overlay(Over::Dialog, now);
+}
+
 void App::open_power(int64_t now)
 {
     if (!page_settled() || over_ != Over::None)
         return;
-    menu_.open(Menu::Dialog, "power", kPowerItems, now);
-    begin_overlay(Over::Dialog, now);
+    std::vector<std::string> items = {"screen off", "suspend", "power off"};
+    if (sys_ && sys_->usb_offered())
+        items.push_back("usb storage");
+    open_dialog(DialogKind::Power, "power", items, 0, now);
+}
+
+void App::open_leave(UsbLeave why, int64_t now)
+{
+    if (!page_settled() || over_ != Over::None)
+        return;
+    leave_why_ = why;
+    open_dialog(DialogKind::Leave, "storage", {"leave storage", "keep storage"}, 1, now);
+}
+
+void App::power_off_item(int64_t now)
+{
+    if (!sys_) {
+        fprintf(stderr, "funeos: power off needs the sys layer\n");
+        return;
+    }
+    if (sys_->power_off(false) == PowerOff::NeedConfirm)
+        open_leave(UsbLeave::PowerOff, now);
+}
+
+void App::dialog_dismiss(int64_t now)
+{
+    if (dialog_ == DialogKind::Usb && sys_)
+        sys_->keep_playing();
+    close_overlay(now);
+}
+
+void App::dialog_accept(int64_t now)
+{
+    int i = menu_.focus();
+    std::string item = i >= 0 && i < (int)dialog_items_.size() ? dialog_items_[(size_t)i] : "";
+    over_ = Over::None;
+    over_moving_ = over_closing_ = false;
+    full_redraw();
+    if (item == "screen off") {
+        screen_off(now);
+    } else if (item == "power off") {
+        power_off_item(now);
+    } else if (item == "usb storage") {
+        if (sys_)
+            sys_->usb_storage(dialog_ == DialogKind::Usb);
+    } else if (item == "update firmware") {
+        if (sys_ && !sys_->update_run())
+            fprintf(stderr, "funeos: update refused\n");
+    } else if (item == "keep playing") {
+        if (sys_)
+            sys_->keep_playing();
+    } else if (item == "leave storage") {
+        if (sys_) {
+            if (leave_why_ == UsbLeave::PowerOff) {
+                sys_->power_off(true);
+            } else if (sys_->leave_storage(leave_why_) && leave_why_ == UsbLeave::Dock) {
+                Prefs p = prefs();
+                p.usb_mode = UsbMode::Dock;
+                apply_prefs(p, now);
+                settings_.set_prefs(p, now);
+            }
+        }
+    }
+}
+
+void App::show_note(SdNote n, int64_t now)
+{
+    static const char* kNote[][2] = {{"storage busy", "close what uses the card"},
+                                     {"no card", "insert an sd card"},
+                                     {"card error", "the card did not mount"},
+                                     {"eject on the host first", "the card stays in storage"},
+                                     {"storage failed", "the card stays on the player"}};
+    int k = (int)n;
+    toast_.show(now, kNote[k][0], kNote[k][1]);
+}
+
+void App::sys_event(const SysEvent& e, int64_t now)
+{
+    now_ = now;
+    switch (e.type) {
+    case SysEvent::Toast:
+        show_note(e.note, now);
+        break;
+    case SysEvent::LowBattery:
+        toast_.show(now, "low battery", std::to_string(e.capacity) + "%");
+        break;
+    case SysEvent::UsbDialog:
+        usb_pending_ = true;
+        break;
+    case SysEvent::UsbDialogClose:
+        usb_pending_ = false;
+        if (usb_dialog_open())
+            close_overlay(now);
+        break;
+    case SysEvent::ConfirmClose:
+        if (confirm_open())
+            close_overlay(now);
+        break;
+    case SysEvent::UpdateReady:
+        update_pending_ = true;
+        break;
+    case SysEvent::UpdateFailed: {
+        if (e.update == UpdateNote::Missing)
+            toast_.show(now, "no update", "put update.upt on the card");
+        else if (e.update == UpdateNote::Bad)
+            toast_.show(now, "update failed", "update.upt did not check");
+        else
+            toast_.show(now, "battery under " + std::to_string(update_battery_min()) + "%", "charge or plug in first");
+        break;
+    }
+    }
+}
+
+void App::apply_lists(int64_t now)
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    if (lists_ && (!lib || lists_->stamp != lib->head().paths_stamp)) {
+        lists_.reset();
+        playlists_.set_playlists(nullptr, now);
+    }
+    if (!pending_lists_ || pending_ || !page_settled())
+        return;
+    std::shared_ptr<const PlaylistSet> p = std::move(pending_lists_);
+    if (!lib || p->stamp != lib->head().paths_stamp)
+        return;
+    lists_ = std::move(p);
+    size_t n = lists_->lists.size();
+    lists_sub_ = n ? std::to_string(n) + (n == 1 ? " playlist" : " playlists") : "now playing saved";
+    for (Item& it : items_)
+        if (strcmp(it.name, "playlists") == 0) {
+            it.sub = lists_sub_.c_str();
+            it.sub_w64 = fonts_.width64(role::homeSubtitle.style(), it.sub);
+        }
+    menu_stale_ = true;
+    full_ = true;
+    if (in_stack(PageId::Playlists))
+        playlists_.set_playlists(lists_, now);
+}
+
+bool App::saver_armed() const
+{
+    return player_ && player_->playing() && prefs().saver_s > 0 && !off_ && over_ == Over::None && page_settled() &&
+           !storage_ && !saver_.visible(now_);
+}
+
+void App::saver_text()
+{
+    std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+    uint32_t t = player_ ? player_->track() : kNone;
+    if (lib && t < lib->tracks()) {
+        const LibTrack& tr = lib->track(t);
+        saver_.set_track(tr.album < lib->albums() ? tr.album : kNone, lib->str(tr.title), lib->str(tr.artist),
+                         tr.album < lib->albums() ? lib->str(lib->album(tr.album).title) : "");
+    } else {
+        saver_.set_track(kNone, "", "", "");
+    }
+    std::tm w{};
+    time_t s = (time_t)(wall_ ? wall_() : (int64_t)time(nullptr));
+    localtime_r(&s, &w);
+    saver_.set_clock(std::to_string(w.tm_hour) + ":" + (w.tm_min < 10 ? "0" : "") + std::to_string(w.tm_min));
+}
+
+void App::show_saver(int64_t now)
+{
+    cancel_touch();
+    snapshot_page(now, false);
+    fonts_.begin_frame(kGlyphCap);
+    saver_text();
+    saver_.show(now);
+}
+
+void App::hide_saver(int64_t now)
+{
+    if (!saver_.shown())
+        return;
+    saver_.hide(now);
+    snapshot_page(now, false);
+    fonts_.begin_frame(kGlyphCap);
+}
+
+bool App::saver_event(const Event& e, int64_t now)
+{
+    if (saver_touch_ && (e.kind == Ev::TouchMove || e.kind == Ev::TouchUp)) {
+        if (e.kind == Ev::TouchUp)
+            saver_touch_ = false;
+        return true;
+    }
+    if (!saver_.shown() || over_ != Over::None)
+        return false;
+    switch (e.kind) {
+    case Ev::TouchDown:
+        saver_touch_ = true;
+        hide_saver(now);
+        return true;
+    case Ev::KnobCw:
+    case Ev::KnobCcw:
+        if (player_)
+            player_->step_volume(e.kind == Ev::KnobCcw ? 1 : -1, now);
+        open_volume(now);
+        return true;
+    case Ev::Play:
+    case Ev::Prev:
+    case Ev::Next:
+    case Ev::KnobHoldEnd:
+    case Ev::KnobHoldLong:
+        hide_saver(now);
+        return false;
+    default:
+        hide_saver(now);
+        return true;
+    }
+}
+
+void App::draw_saver(int64_t now, Presenter& p)
+{
+    if (saver_.moving(now)) {
+        fonts_.begin_frame(-1);
+        Canvas lc(layer_[1].surface());
+        saver_.render(lc, now);
+        fonts_.begin_frame(kGlyphCap);
+        Surface dst = p.draw_target();
+        scrim(layer_[0].surface(), dst, tok::color_bg, 0);
+        blend_shifted(layer_[1].surface(), dst, kScreen, 0, alpha256(saver_.progress(now)));
+        toast_drawn_ = toast_.visible(now);
+        if (toast_drawn_) {
+            Canvas c(dst);
+            toast_.draw(c, fonts_, now);
+        }
+        p.present(kScreen);
+        if (!saver_.shown() && !saver_.moving(now))
+            full_redraw();
+        return;
+    }
+    bool toast = toast_.moving(now) || toast_drawn_ != toast_.visible(now);
+    if (!saver_.stale(now) && !toast)
+        return;
+    Canvas c(p.draw_target());
+    saver_.render(c, now);
+    toast_drawn_ = toast_.visible(now);
+    if (toast_drawn_)
+        toast_.draw(c, fonts_, now);
+    p.present(kScreen);
+}
+
+void App::set_prefs(PrefStore* p)
+{
+    prefs_ = p;
+    if (player_)
+        player_->set_volume_step(prefs().volume_step);
+    set_accent_hue(prefs().accent_hue);
+    eqs_.load(prefs().eq);
+    eq_card_ = card_mounted();
+    eqs_.relist(eq_card_);
+    apply_eq();
+}
+
+void App::apply_eq()
+{
+    const std::string& key = eqs_.key(0);
+    if (key != "off" && key != "custom" && !eqs_.listed_once())
+        return;
+    const EqProfileI* p = eqs_.active(0);
+    if (!player_ || (eq_sent_ && eq_sent_on_ == (p != nullptr) && (!p || *p == eq_sent_p_)))
+        return;
+    eq_sent_ = true;
+    eq_sent_on_ = p != nullptr;
+    if (p)
+        eq_sent_p_ = *p;
+    player_->set_eq(p);
+}
+
+void App::eq_changed(int64_t now)
+{
+    Prefs p = prefs();
+    for (int o = 0; o < kEqOutputs; o++)
+        p.eq[o] = eqs_.key(o);
+    if (p != prefs()) {
+        apply_prefs(p, now);
+        settings_.set_prefs(p, now);
+    }
+    apply_eq();
+}
+
+void App::apply_prefs(const Prefs& p, int64_t now)
+{
+    if (prefs_)
+        prefs_->set(p, now);
+    else
+        local_prefs_ = p;
+    if (player_)
+        player_->set_volume_step(p.volume_step);
+    if (p.accent_hue != accent_hue()) {
+        set_accent_hue(p.accent_hue);
+        menu_stale_ = true;
+        qp_dirty();
+        full_redraw();
+    }
+}
+
+void App::usb_mode_to(UsbMode m, int64_t now)
+{
+    Prefs p = prefs();
+    if (m == p.usb_mode)
+        return;
+    if (sys_ && m == UsbMode::Dock && sys_->exported()) {
+        open_leave(UsbLeave::Dock, now);
+        return;
+    }
+    if (sys_ && !sys_->set_usb_mode(m))
+        return;
+    p.usb_mode = m;
+    apply_prefs(p, now);
+    settings_.set_prefs(p, now);
+}
+
+SettingsInfo App::settings_info() const
+{
+    SettingsInfo i;
+    if (sys_) {
+        i.sys = true;
+        i.usb_offered = sys_->usb_offered();
+        i.dock_file = sys_->dock_file();
+        i.card_out = sys_->card_out();
+        i.updating = sys_->update_checking();
+    }
+    i.jack_out = jack_out_;
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    i.songs = lib ? (int)lib->tracks() : 0;
+    i.scanning = hub_.scanning();
+    if (player_) {
+        uint32_t t = player_->track();
+        if (lib && t < lib->tracks()) {
+            i.file_rate = lib->track(t).rate;
+            i.file_bits = lib->track(t).depth;
+        }
+        fa::OutFormat f;
+        if (player_->output(i.pcm_rate, f))
+            i.pcm_format = f == fa::OutFormat::S16 ? "S16_LE" : f == fa::OutFormat::S24 ? "S24_LE" : "S32_LE";
+    }
+    i.eq = eqs_.profile_text(0);
+    i.version = version_;
+    i.binary = binary_;
+    i.root = root_;
+    i.wall = wall_ ? wall_() : (int64_t)time(nullptr);
+    return i;
+}
+
+void App::settings_act(SettingsPage::Act a, int64_t now)
+{
+    switch (a) {
+    case SettingsPage::Act::None:
+        return;
+    case SettingsPage::Act::Back:
+        pop_page(now);
+        return;
+    case SettingsPage::Act::Changed:
+        apply_prefs(settings_.prefs(), now);
+        return;
+    case SettingsPage::Act::Rescan:
+        if (rescan_)
+            rescan_();
+        return;
+    case SettingsPage::Act::UsbStorage:
+        if (sys_)
+            sys_->usb_storage(false);
+        return;
+    case SettingsPage::Act::UsbMode:
+        usb_mode_to(settings_.usb_draft(), now);
+        return;
+    case SettingsPage::Act::Eq:
+        eqs_.relist(card_mounted());
+        eq_.open(&eqs_, 0, now);
+        push_page(PageId::Eq, now);
+        return;
+    case SettingsPage::Act::Update:
+        if (sys_)
+            sys_->update_check();
+        settings_.set_info(settings_info(), now);
+        return;
+    case SettingsPage::Act::Clock: {
+        std::tm t = settings_.clock_apply(wall_ ? wall_() : (int64_t)time(nullptr));
+        time_t s = mktime(&t);
+        if (s != (time_t)-1 && set_clock_ && !set_clock_((int64_t)s))
+            fprintf(stderr, "funeos: set clock failed\n");
+        settings_.set_info(settings_info(), now);
+        return;
+    }
+    }
+}
+
+void App::render_storage(Canvas& c, bool hide_focus)
+{
+    c.set_clip(kScreen);
+    c.vgradient(kScreen, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    Rect band{0, 0, kPortraitW, px(tok::headerBand)};
+    c.set_clip(band);
+    fonts_.draw(c, role::hubHeader.style(), "usb", to64(tok::hubEdge), px(tok::headerXHeightBottom), kWhite,
+                alpha256(role::hubHeader.alpha));
+    c.set_clip(kScreen);
+    fonts_.draw(c, role::listCount.style(), "the host has the card", to64(tok::hubEdge), px(tok::queueCountBaseline),
+                kWhite, alpha256(role::listCount.alpha));
+    TextStyle is = role::settingsItem.style();
+    int top = px(tok::contentTop), pitch = px(tok::settingsPitch);
+    int base = top + (pitch - fonts_.ascent(is.px) - fonts_.descent(is.px)) / 2 + fonts_.ascent(is.px);
+    fonts_.draw(c, is, "leave storage", to64(tok::hubEdge), base, kWhite, alpha256(role::settingsItem.alpha));
+    if (!hide_focus)
+        draw_focus_bar(c, top, tok::settingsPitch);
+}
+
+void App::storage_event(const Event& e, int64_t now)
+{
+    fx top = tok::contentTop, bottom = tok::contentTop + tok::settingsPitch;
+    switch (e.kind) {
+    case Ev::KnobSelect:
+        open_leave(UsbLeave::Manual, now);
+        return;
+    case Ev::TouchDown:
+        storage_down_ = e.y >= top && e.y < bottom;
+        touch_x_ = e.x;
+        touch_y_ = e.y;
+        return;
+    case Ev::TouchUp:
+        if (storage_down_ && touch_tap(touch_x_, touch_y_, e.x, e.y))
+            open_leave(UsbLeave::Manual, now);
+        storage_down_ = false;
+        return;
+    default:
+        return;
+    }
 }
 
 bool App::library_sheet(Kind k, uint32_t index, SheetTarget& t) const
@@ -753,6 +1278,18 @@ bool App::sheet_target(SheetTarget& t)
         } else if (!library_sheet(Kind::Artist, artist_.artist(), t)) {
             return false;
         }
+    } else if (top() == PageId::Playlists) {
+        const Playlist* pl = playlists_.focused();
+        if (!pl || pl->tracks.empty())
+            return false;
+        t.kind = Kind::Album;
+        t.tracks = pl->tracks;
+        t.title = pl->name;
+        sheet_verbs_ = {"play", "play next", "add to queue", "shuffle"};
+        return true;
+    } else if (top() == PageId::History) {
+        if (!history_.row_target(k, idx) || !library_sheet(k, idx, t))
+            return false;
     } else if (top() == PageId::Album) {
         std::vector<uint32_t> rows;
         uint32_t start = 0;
@@ -819,6 +1356,14 @@ bool App::pressed_item() const
         return album_.pressed_item();
     case PageId::Queue:
         return queue_.pressed_item();
+    case PageId::Settings:
+        return settings_.pressed_item();
+    case PageId::Playlists:
+        return playlists_.pressed_item();
+    case PageId::History:
+        return history_.pressed_item();
+    case PageId::Eq:
+        return eq_.pressed_item();
     case PageId::Np:
         return false;
     }
@@ -832,6 +1377,10 @@ void App::cancel_touch()
     artist_.cancel_touch();
     album_.cancel_touch();
     queue_.cancel_touch();
+    settings_.cancel_touch();
+    playlists_.cancel_touch();
+    history_.cancel_touch();
+    eq_.cancel_touch();
     np_.cancel_touch();
     touch_down_ = touch_menu_ = lp_armed_ = false;
     touch_item_ = -1;
@@ -850,11 +1399,12 @@ void App::seek_tick(int64_t now)
         int64_t to = std::max<int64_t>(0, from + seek_dir_ * ms(tok::seekTickStepMs));
         if (seek_dir_ > 0 && dur > 0)
             to = std::max(from, std::min(dur - ms(tok::seekEndMarginMs), to));
-        if (to != from)
+        if (to != from) {
             player_->seek_ms(to);
+            np_.invalidate();
+        }
         seek_pos_ = to;
         seek_next_ += ms(tok::seekTickMs);
-        np_.invalidate();
     }
 }
 
@@ -893,11 +1443,8 @@ void App::close_overlay(int64_t now)
 
 void App::accept_menu(int64_t now)
 {
-    if (over_ == Over::Dialog && menu_.focus() == 0) {
-        over_ = Over::None;
-        over_moving_ = over_closing_ = false;
-        full_redraw();
-        screen_off(now);
+    if (over_ == Over::Dialog) {
+        dialog_accept(now);
         return;
     }
     int i = menu_.focus();
@@ -975,7 +1522,10 @@ void App::overlay_event(const Event& e, int64_t now)
             accept_menu(now);
         } else if (menu_.form() == Menu::Dialog ? !menu_.title_hit(touch_x_, touch_y_)
                                                  : touch_y_ < fx_div(fx_int(kPortraitH - menu_.panel_h()), tok::u)) {
-            close_overlay(now);
+            if (menu_.form() == Menu::Dialog)
+                dialog_dismiss(now);
+            else
+                close_overlay(now);
         }
         break;
     }
@@ -1018,6 +1568,7 @@ void App::hub_play(int64_t now)
 void App::event(const Event& e, int64_t now)
 {
     now_ = now;
+    last_input_ = now;
     if (off_) {
         switch (e.kind) {
         case Ev::KnobCw:
@@ -1044,6 +1595,13 @@ void App::event(const Event& e, int64_t now)
         }
         return;
     }
+    if (saver_event(e, now))
+        return;
+    if ((e.kind == Ev::Prev || e.kind == Ev::Next) && phase_ == Phase::Page && top() == PageId::Eq &&
+        over_ == Over::None && eq_.coarse(e.kind == Ev::Next ? 1 : -1, now)) {
+        eq_changed(now);
+        return;
+    }
     switch (e.kind) {
     case Ev::Play:
     case Ev::Prev:
@@ -1051,7 +1609,7 @@ void App::event(const Event& e, int64_t now)
         transport(e, now);
         return;
     case Ev::PlayHold:
-        if (over_ == Over::None) {
+        if (over_ == Over::None && !storage_) {
             if (phase_ == Phase::Np)
                 close_now_playing(now);
             else if (phase_ == Phase::Page && top() == PageId::Queue)
@@ -1104,6 +1662,10 @@ void App::event(const Event& e, int64_t now)
         open_power(now);
         return;
     }
+    if (storage_) {
+        storage_event(e, now);
+        return;
+    }
     if (phase_ == Phase::Home && pan_moving_)
         return;
     if (phase_ == Phase::Home && qp_front_) {
@@ -1151,6 +1713,35 @@ void App::event(const Event& e, int64_t now)
         detail_act(queue_, queue_.event(e, now), now);
         return;
     }
+    if (phase_ == Phase::Page && top() == PageId::Settings) {
+        settings_act(settings_.event(e, now), now);
+        return;
+    }
+    if (phase_ == Phase::Page && top() == PageId::Playlists) {
+        DetailPage::Act a = playlists_.event(e, now);
+        if (a == DetailPage::Act::Play && playlists_.on_now_playing())
+            open_now_playing(now);
+        else
+            detail_act(playlists_, a, now);
+        return;
+    }
+    if (phase_ == Phase::Page && top() == PageId::History) {
+        detail_act(history_, history_.event(e, now), now);
+        return;
+    }
+    if (phase_ == Phase::Page && top() == PageId::Eq) {
+        switch (eq_.event(e, now)) {
+        case EqPage::Act::Back:
+            pop_page(now);
+            break;
+        case EqPage::Act::Changed:
+            eq_changed(now);
+            break;
+        case EqPage::Act::None:
+            break;
+        }
+        return;
+    }
     if (phase_ != Phase::Home && phase_ != Phase::HomeEnter)
         return;
     switch (e.kind) {
@@ -1196,6 +1787,8 @@ void App::set_player(Player* p)
 {
     player_ = p;
     np_.set_player(p);
+    if (p)
+        p->set_volume_step(prefs().volume_step);
 }
 
 void App::full_redraw()
@@ -1206,6 +1799,10 @@ void App::full_redraw()
     artist_.invalidate();
     album_.invalidate();
     queue_.invalidate();
+    settings_.invalidate();
+    playlists_.invalidate();
+    history_.invalidate();
+    eq_.invalidate();
 }
 
 void App::poll_player(int64_t now)
@@ -1238,6 +1835,24 @@ void App::tick(int64_t now)
         album_.invalidate();
     }
     seek_tick(now);
+    if (prefs_)
+        prefs_->tick(now);
+    eqs_.tick(now);
+    if (card_mounted() != eq_card_) {
+        eq_card_ = card_mounted();
+        eqs_.relist(eq_card_);
+    }
+    if (eqs_.poll())
+        apply_eq();
+    if (saver_armed() && now - last_input_ >= (int64_t)prefs().saver_s * 1000)
+        show_saver(now);
+    if (saver_.shown())
+        saver_text();
+    int64_t off_ms = (int64_t)prefs().screen_off_s * 1000;
+    if (!off_ && off_ms > 0 && now - last_input_ >= off_ms)
+        screen_off(now);
+    if (phase_ == Phase::Page && top() == PageId::Settings)
+        settings_.set_info(settings_info(), now);
     if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))
         long_press(lp_at_ + ms(tok::input_keyHoldMs));
 }
@@ -1253,12 +1868,29 @@ int64_t App::wake_at() const
         take(now_ + ms(tok::motion_progress));
     if (seek_dir_)
         take(seek_next_);
+    if (!off_ && prefs().screen_off_s > 0)
+        take(last_input_ + (int64_t)prefs().screen_off_s * 1000);
+    if (saver_armed())
+        take(last_input_ + (int64_t)prefs().saver_s * 1000);
+    if (saver_.shown() && !off_) {
+        take(saver_.wake_at(now_));
+        take(now_ + 1000);
+    }
+    if (prefs_)
+        take(prefs_->due());
+    take(eqs_.due());
+    if (eqs_.listing())
+        take(now_ + 50);
+    if (player_ && player_->eq_busy())
+        take(now_ + 16);
     if (off_)
         return w;
     if (lp_armed_)
         take(lp_at_ + ms(tok::input_keyHoldMs));
     if (phase_ == Phase::Page && top() == PageId::Hub)
         take(hub_.scan_wake());
+    if (phase_ == Phase::Page && top() == PageId::Settings && wall_)
+        take(now_ + (60 - wall_() % 60) * 1000);
     if (status_shown())
         take(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs);
     if (over_ == Over::Volume)
@@ -1335,13 +1967,26 @@ void App::open_volume(int64_t now)
 
 void App::screen_off(int64_t now)
 {
-    if (off_ || !page_settled() || (over_ != Over::None && over_ != Over::Volume))
+    if (off_ || !page_settled())
         return;
-    vol_.dismiss();
-    over_ = Over::None;
+    if (over_ == Over::Volume) {
+        vol_.dismiss();
+        over_ = Over::None;
+    } else if (over_ != Over::None) {
+        if (over_moving_ && over_closing_) {
+            over_ = Over::None;
+            over_closing_ = false;
+        }
+        over_moving_ = false;
+        over_dirty_ = true;
+    }
     toast_.hide();
     toast_drawn_ = false;
     cancel_touch();
+    saver_.land();
+    saver_touch_ = false;
+    settings_.confirm(now);
+    eq_.confirm();
     seek_dir_ = 0;
     off_ = true;
     black_pending_ = true;
@@ -1356,8 +2001,11 @@ void App::wake(int64_t now)
         return;
     off_ = false;
     black_pending_ = false;
+    last_input_ = now;
     np_.sync(now);
     full_redraw();
+    if (over_ != Over::None)
+        over_dirty_ = true;
     printf("funeos: screen on at %lld\n", (long long)now);
 }
 
@@ -1374,9 +2022,26 @@ bool App::animating() const
     bool page = phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np;
     if (page && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_)))
         return true;
+    if (sys_ && sys_->exported() != storage_ && page_settled())
+        return true;
+    if ((usb_pending_ || update_pending_) && page_settled())
+        return true;
+    if (saver_.visible(now_))
+        return saver_.moving(now_) || saver_.stale(now_) || toast_.moving(now_) ||
+               toast_drawn_ != toast_.visible(now_);
+    if (storage_ && page_settled())
+        return page_full_;
     if (phase_ == Phase::NpEnter || phase_ == Phase::NpExit)
         return true;
     if (phase_ == Phase::Page && top() == PageId::Queue && queue_.stale())
+        return true;
+    if (pending_lists_ && !pending_ && page_settled())
+        return true;
+    if (lists_ && hub_.library() && lists_->stamp != hub_.library()->head().paths_stamp && page_settled())
+        return true;
+    if (phase_ == Phase::Page && top() == PageId::Playlists && playlists_.stale())
+        return true;
+    if (phase_ == Phase::Page && top() == PageId::History && history_.stale(marks_))
         return true;
     if (phase_ == Phase::Page && top() == PageId::Album && album_.status_stale())
         return true;
@@ -1461,12 +2126,13 @@ Rect App::draw_home(int64_t now, Presenter& p)
     drawn_at_ = now;
     if (qp_front_) {
         bool moved = qp_.step(now);
-        if (!front_dirty_ && !moved && !qp_.animating(now))
+        if (!front_dirty_ && !full_ && !moved && !qp_.animating(now))
             return {};
         ensure_sprites(now);
         Canvas c(p.draw_target());
         render_front(c, now, false);
         front_dirty_ = qp_.animating(now);
+        full_ = false;
         return kScreen;
     }
     ensure_sprites(now);
@@ -1520,7 +2186,9 @@ void App::draw_warp(int64_t now, Presenter& p)
         fx to = turn_ == Turn::Out50 ? tok::motion_turnstileOutAngle : tok::motion_turnstileInAngle;
         angle = fx_lerp(0, to, curve(Curve::ExpIn6, t));
         a = e < ms(tok::motion_turnstileOutHold) ? 256 : 0;
-        if (turn_ == Turn::Out80 && (top() == PageId::Hub || top() == PageId::Artist || top() == PageId::Queue)) {
+        if (turn_ == Turn::Out80 && (top() == PageId::Hub || top() == PageId::Artist || top() == PageId::Queue ||
+                                     top() == PageId::Settings || top() == PageId::Playlists || top() == PageId::History ||
+                                     top() == PageId::Eq)) {
             fx fly = curve(Curve::ExpOut6, progress(e, ms(tok::motion_headerOut)));
             Canvas lc(layer_[0].surface());
             if (fly)
@@ -1674,11 +2342,14 @@ void App::frame(int64_t now, Presenter& p)
         else
             album_.release(now);
         queue_.set_library(pending_, now);
+        playlists_.set_library(pending_, now);
+        history_.set_library(pending_, now);
         tiles_.set_library(pending_);
         if (player_)
             player_->set_library(pending_);
         pending_.reset();
         newest_ = std::move(pending_newest_);
+        history_.refresh(marks_, newest_, now);
         rebuild_quickplay();
         if (marks_ && hub_.library()->tracks() > 0)
             for (Pin pin : std::vector<Pin>(qp_.unresolved()))
@@ -1688,12 +2359,39 @@ void App::frame(int64_t now, Presenter& p)
     if (marks_ && marks_->rev() != qp_.built_rev() && over_ == Over::None && !pan_moving_ &&
         (phase_ != Phase::Home || !qp_.pressed()))
         rebuild_quickplay();
+    bool exported = sys_ && sys_->exported();
+    if (exported != storage_ && page_settled()) {
+        saver_.land();
+        storage_ = exported;
+        storage_down_ = false;
+        cancel_touch();
+        full_redraw();
+    }
+    if (usb_pending_ && over_ == Over::None && page_settled()) {
+        usb_pending_ = false;
+        open_dialog(DialogKind::Usb, "usb", {"usb storage", "keep playing"}, player_ && player_->playing() ? 1 : 0, now);
+    }
+    if (update_pending_ && over_ == Over::None && page_settled()) {
+        update_pending_ = false;
+        open_dialog(DialogKind::Update, "update", {"update firmware", "keep firmware"}, 1, now);
+    }
     if (phase_ == Phase::Page && top() == PageId::Queue)
         queue_.sync(now);
     if (phase_ == Phase::Page && top() == PageId::Album && album_.status_stale())
         album_.invalidate();
+    apply_lists(now);
+    if (phase_ == Phase::Page && top() == PageId::Playlists)
+        playlists_.sync(now);
+    if (phase_ == Phase::Page && top() == PageId::Eq)
+        eq_.sync(now);
+    if (phase_ == Phase::Page && top() == PageId::History && history_.stale(marks_) && history_.idle(now))
+        history_.refresh(marks_, newest_, now);
     if (over_ != Over::None) {
         draw_overlay(now, p);
+        return;
+    }
+    if (saver_.visible(now)) {
+        draw_saver(now, p);
         return;
     }
     if (phase_ == Phase::HomeExit && now >= phase_end_) {
@@ -1723,34 +2421,44 @@ void App::frame(int64_t now, Presenter& p)
         front_dirty_ = true;
     }
     Rect d;
-    switch (phase_) {
-    case Phase::HomeEnter:
-    case Phase::Home:
-    case Phase::HomeExit:
-        if (pan_moving_) {
-            draw_pan(now, p);
+    if (storage_) {
+        if (page_full_) {
+            Canvas c(p.draw_target());
+            render_storage(c, false);
+            page_full_ = false;
+            d = kScreen;
+        }
+        page = true;
+    } else {
+        switch (phase_) {
+        case Phase::HomeEnter:
+        case Phase::Home:
+        case Phase::HomeExit:
+            if (pan_moving_) {
+                draw_pan(now, p);
+                return;
+            }
+            d = draw_home(now, p);
+            if (phase_ == Phase::HomeEnter && now >= phase_end_)
+                phase_ = Phase::Home;
+            break;
+        case Phase::PageEnter:
+            draw_warp(now, p);
+            if (now >= phase_end_)
+                settle_phase();
+            return;
+        case Phase::PageExit:
+            draw_warp(now, p);
+            return;
+        case Phase::Page:
+        case Phase::Np:
+            d = draw_page(now, p);
+            break;
+        case Phase::NpEnter:
+        case Phase::NpExit:
+            draw_np_move(now, p);
             return;
         }
-        d = draw_home(now, p);
-        if (phase_ == Phase::HomeEnter && now >= phase_end_)
-            phase_ = Phase::Home;
-        break;
-    case Phase::PageEnter:
-        draw_warp(now, p);
-        if (now >= phase_end_)
-            settle_phase();
-        return;
-    case Phase::PageExit:
-        draw_warp(now, p);
-        return;
-    case Phase::Page:
-    case Phase::Np:
-        d = draw_page(now, p);
-        break;
-    case Phase::NpEnter:
-    case Phase::NpExit:
-        draw_np_move(now, p);
-        return;
     }
     toast_drawn_ = false;
     if (page && toast_.visible(now)) {

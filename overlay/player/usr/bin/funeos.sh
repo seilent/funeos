@@ -225,7 +225,7 @@ launch() {
             mode=safe
         fi
         rm -f "$t/funeos.stop" "$t/funeos.restart" "$t/funeos.healthy" "$t/funeos.n0" "$t/funeos.poweroff" \
-            "$t/funeos.hb"
+            "$t/funeos.recovery" "$t/funeos.hb"
         seen_h=0
         seen_s=0
         put_n $((n + 1))
@@ -249,6 +249,14 @@ launch() {
         if [ -e "$t/funeos.restart" ]; then
             say "exit $status, restart"
             continue
+        fi
+        if [ -e "$t/funeos.recovery" ]; then
+            put_n 0
+            say "exit $status, recovery"
+            rm -rf "$lock"
+            echo recovery > "$r/proc/jz/reset/reset"
+            "$r/sbin/reboot"
+            exit 0
         fi
         if [ -e "$t/funeos.poweroff" ]; then
             put_n 0

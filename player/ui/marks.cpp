@@ -50,7 +50,7 @@ bool unframe(const std::vector<uint8_t>& in, const char* magic, size_t rec, uint
 uint64_t album_key(const Snapshot& s, uint32_t album)
 {
     const LibAlbum& a = s.album(album);
-    return hash64(std::string(s.str(a.title)) + "\n" + s.str(a.artist));
+    return hash64_join(s.str(a.title), '\n', s.str(a.artist));
 }
 
 uint64_t artist_key(const Snapshot& s, uint32_t artist) { return hash64(s.str(s.artist(artist).name)); }

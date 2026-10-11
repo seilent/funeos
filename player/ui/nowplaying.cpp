@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "../core/curves.h"
+#include "accent.h"
 #include "detail.h"
 #include "roles.h"
 
@@ -130,7 +131,7 @@ void NowPlaying::draw_times(Canvas& c, const Look& l, int64_t now)
     int y0 = px(tok::npProgressY), h = px(tok::npProgressThick);
     c.blend({x0, y0, x0 + w, y0 + h}, kWhite, alpha256(fx_mul(l.alpha, tok::alpha_low)));
     int fill = dur > 0 ? (int)(std::clamp<int64_t>(pos, 0, dur) * w / dur) : 0;
-    c.blend({x0, y0, x0 + fill, y0 + h}, tok::accent_default, alpha256(l.alpha));
+    c.blend({x0, y0, x0 + fill, y0 + h}, accent(), alpha256(l.alpha));
     TextStyle ts = role::time.style();
     int a = alpha256(fx_mul(l.alpha, role::time.alpha));
     int base = px(tok::npProgressY + tok::npTimeDrop);

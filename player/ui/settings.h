@@ -1,0 +1,169 @@
+#pragma once
+#include <cstdint>
+#include <ctime>
+#include <string>
+#include <vector>
+
+#include "../core/input.h"
+#include "../core/scroll.h"
+#include "../core/tween.h"
+#include "../gfx/canvas.h"
+#include "../gfx/font.h"
+#include "prefs.h"
+#include "rows.h"
+
+namespace fd {
+
+struct SettingsInfo {
+    bool usb_offered = false, dock_file = false, card_out = false, jack_out = false, updating = false, sys = false;
+    int songs = 0;
+    bool scanning = false;
+    uint32_t file_rate = 0, pcm_rate = 0;
+    int file_bits = 0;
+    std::string pcm_format, version, binary, root, eq;
+    int64_t wall = 0;
+
+    bool operator==(const SettingsInfo& o) const
+    {
+        return usb_offered == o.usb_offered && dock_file == o.dock_file && card_out == o.card_out &&
+               jack_out == o.jack_out && updating == o.updating && sys == o.sys && songs == o.songs && scanning == o.scanning && file_rate == o.file_rate &&
+               pcm_rate == o.pcm_rate && file_bits == o.file_bits && pcm_format == o.pcm_format &&
+               version == o.version && binary == o.binary && root == o.root && eq == o.eq && wall / 60 == o.wall / 60;
+    }
+    bool operator!=(const SettingsInfo& o) const { return !(*this == o); }
+};
+
+class SettingsPage {
+public:
+    enum class Act { None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq };
+    enum class Key : uint8_t {
+        None,
+        Output,
+        VolumeStep,
+        SampleRate,
+        Replaygain,
+        Eq,
+        Folders,
+        Folder,
+        Rescan,
+        Accent,
+        Scale,
+        Saver,
+        ScreenOff,
+        Suspend,
+        UsbMode,
+        UsbStorage,
+        DateTime,
+        Year,
+        Month,
+        Day,
+        Hour,
+        Minute,
+        About,
+        Binary,
+        Track,
+        Pcm,
+        Update,
+        Count
+    };
+
+    explicit SettingsPage(Fonts& f) : fonts_(f) {}
+    void start();
+    void open(const Prefs& p, const SettingsInfo& info, int64_t now);
+    void set_info(const SettingsInfo& info, int64_t now);
+    void set_prefs(const Prefs& p, int64_t now);
+    const Prefs& prefs() const { return prefs_; }
+    UsbMode usb_draft() const { return usb_draft_; }
+    const std::tm& clock_draft() const { return clock_; }
+    std::tm clock_apply(int64_t wall) const;
+    void confirm(int64_t now);
+    Act event(const Event& e, int64_t now);
+    void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
+    Rect update(Canvas& c, int64_t now);
+    bool step(int64_t now);
+    bool animating(int64_t now) const;
+    bool idle(int64_t now) const;
+    bool pressed_item() const { return down_ && !drag_ && down_row_ >= 0; }
+    void cancel_touch();
+    void invalidate() { dirty_ = true; }
+    bool editing() const { return editing_; }
+    Key focus_key() const { return focus_ < (int)rows_.size() ? rows_[(size_t)focus_].key : Key::None; }
+    bool focus_on(Key k, int64_t now);
+    int row_count() const { return (int)rows_.size(); }
+    int row_of(Key k) const;
+    fx row_top(int i) const { return tops_[(size_t)i]; }
+    fx row_height(int i) const;
+    const std::string& value_of(Key k) const;
+    pos64 offset() const { return scroll_.pos(); }
+
+private:
+    struct SRow {
+        enum Kind { Label, Value, Sub, Info } kind = Value;
+        Key key = Key::None;
+        std::string title, value;
+        bool read_only = false;
+        bool swatch = false;
+        int sub = -1;
+    };
+    struct Swap {
+        std::string shown, next;
+        int64_t at = -1;
+    };
+
+    void build(int64_t now);
+    void begin_edit(int64_t now);
+    void end_edit(bool revert, int64_t now);
+    Act apply_edit(int64_t now);
+    Act activate(int64_t now);
+    bool step_value(int delta, int64_t now);
+    bool editable(const SRow& r) const;
+    bool focusable(int i) const { return i >= 0 && i < (int)rows_.size() && rows_[(size_t)i].kind != SRow::Label; }
+    int nearest(int from, int dir) const;
+    void set_focus(int i, int64_t now, bool animate);
+    void move(int delta, int64_t now);
+    void ensure_visible(int64_t now);
+    void clamp_focus_to_view(int64_t now);
+    int row_at(pos64 y) const;
+    pos64 bar_top(int64_t now) const;
+    fx focus_mix(int row, int64_t now) const;
+    fx swap_alpha(Key k, int64_t now) const;
+    void open_sub(int from, int64_t now);
+    fx enter_of(int row, int64_t now) const;
+    void draw_content(Canvas& c, int64_t now, bool hide_focus);
+    bool draw_row(Canvas& c, int i, int top, int64_t now);
+    std::string clock_value(Key k) const;
+    void clock_step(Key k, int delta);
+    Rect content_rect() const;
+    pos64 view() const;
+
+    Fonts& fonts_;
+    Chrome chrome_;
+    Prefs prefs_, original_;
+    SettingsInfo info_;
+    std::vector<SRow> rows_;
+    std::vector<fx> tops_;
+    fx content_h_ = 0;
+    bool folders_open_ = false, about_open_ = false, clock_open_ = false;
+    bool editing_ = false;
+    Key edit_key_ = Key::None;
+    UsbMode usb_draft_ = UsbMode::Storage;
+    std::tm clock_{};
+    Key clock_key_ = Key::None;
+    Swap swaps_[(int)Key::Count];
+    int64_t enter_at_ = -1;
+    int enter_from_ = -1, enter_to_ = -1;
+    Scroll scroll_;
+    Velocity vel_;
+    int focus_ = 0, prev_focus_ = -1;
+    pos64 bar_from_ = 0, bar_to_ = 0;
+    int64_t bar_start_ = -1000000;
+    Tween alpha_in_, alpha_out_;
+    bool down_ = false, drag_ = false, touch_header_ = false;
+    fx down_x_ = 0, down_y_ = 0;
+    int down_row_ = -1;
+    bool dirty_ = true, retry_ = false;
+    int64_t drawn_at_ = -1;
+    pos64 drawn_off_ = 0;
+};
+
+}

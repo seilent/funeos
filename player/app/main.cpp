@@ -41,6 +41,7 @@ constexpr int64_t kFrameNs = 16666667;
 constexpr int64_t kLightDelayMs = 100;
 constexpr int kStep = 16;
 constexpr size_t kNewest = (size_t)(tok::history_rows >> kFxBits);
+constexpr int64_t kShotWall = 1791726660;
 
 int64_t now_ns()
 {
@@ -61,17 +62,21 @@ bool is_dir(const std::string& p)
     return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 }
 
-std::string exe_dir()
+std::string exe_path()
 {
     char buf[512];
     ssize_t n = readlink("/proc/self/exe", buf, sizeof buf - 1);
     if (n <= 0)
-        return ".";
+        return "";
     buf[n] = 0;
-    char* s = strrchr(buf, '/');
-    if (s)
-        *s = 0;
     return buf;
+}
+
+std::string exe_dir()
+{
+    std::string p = exe_path();
+    size_t s = p.rfind('/');
+    return s == std::string::npos ? "." : p.substr(0, s);
 }
 
 long rss_kb()
@@ -274,6 +279,26 @@ void apply_step(const Step& st, int64_t ms, Input& in, App& app, std::vector<Eve
     }
 }
 
+struct ShotSys : SysLink {
+    bool exp = false, offered = false;
+    bool exported() const override { return exp; }
+    bool card_out() const override { return false; }
+    bool mounted() const override { return !exp; }
+    bool usb_offered() const override { return offered; }
+    bool usb_storage(bool) override { return true; }
+    void keep_playing() override {}
+    bool leave_storage(UsbLeave) override { return true; }
+    UsbMode usb_row() const override { return UsbMode::Storage; }
+    bool dock_file() const override { return false; }
+    bool set_usb_mode(UsbMode) override { return true; }
+    PowerOff power_off(bool confirmed) override { return confirmed || !exp ? PowerOff::Started : PowerOff::NeedConfirm; }
+    int battery() const override { return 72; }
+    bool update_check() override { return checking = true; }
+    bool update_checking() const override { return checking; }
+    bool update_run() override { return true; }
+    bool checking = false;
+};
+
 struct Paths {
     std::string root, data, art, run;
 };
@@ -328,15 +353,27 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     Marks marks;
     marks.attach(nullptr, dirs.data);
     marks.load();
+    ShotSys shot_sys;
     app.set_player(&player);
     app.set_marks(&marks);
+    setenv("TZ", "UTC0", 1);
+    tzset();
+    app.set_about(FUNEOS_VERSION, "/usr/bin/funeos", dirs.root);
+    app.set_clock([] { return (int64_t)kShotWall; }, [](int64_t) { return true; });
+    app.eq_store().attach(nullptr, dirs.data, dirs.root);
+    app.set_prefs(nullptr);
     app.start(0);
     std::string err;
     std::vector<std::string> f = split(screen);
     std::string kind = f[0];
     std::shared_ptr<const Snapshot> snap = kind == "scan" ? nullptr : Snapshot::load(dirs.data, &err);
-    if (snap)
+    if (snap) {
         app.set_library(snap, newest_albums(*snap, dirs.data, kNewest));
+        PlaylistSet lists;
+        bool none = kind == "playlists" && f.size() > 2 && f[2] == "none";
+        if (!none && load_playlists(dirs.data, snap->head().paths_stamp, lists))
+            app.set_playlists(std::make_shared<const PlaylistSet>(std::move(lists)));
+    }
     auto num = [&](size_t i, int def) { return f.size() > i && !f[i].empty() ? atoi(f[i].c_str()) : def; };
     std::vector<std::pair<int, std::function<void(int)>>> acts;
     int end = 1000;
@@ -457,6 +494,157 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             if (f.size() > 4 && f[4] == "play")
                 key(k + 100, Ev::KnobSelect);
         }
+    } else if (kind == "usbdialog" || kind == "storage" || kind == "note" || kind == "lowbatt" || kind == "powerusb") {
+        app.set_sys(&shot_sys);
+        int ms = num(1, 500);
+        if (kind == "usbdialog") {
+            acts.push_back({1000, [&](int t) { app.sys_event({SysEvent::UsbDialog}, t); }});
+            end = 1000 + ms;
+        } else if (kind == "storage") {
+            acts.push_back({1000, [&](int) { shot_sys.exp = true; }});
+            end = 1000 + ms;
+            if (f.size() > 2 && f[2] == "leave") {
+                key(1800, Ev::KnobSelect);
+                end = 1800 + ms;
+            } else if (f.size() > 2 && f[2] == "poweroff") {
+                key(1800, Ev::KnobHoldLong);
+                int at = knob(2400, 2);
+                key(at, Ev::KnobSelect);
+                end = at + ms;
+            }
+        } else if (kind == "note") {
+            int n = num(2, 0);
+            acts.push_back({1000, [&app, n](int t) { app.sys_event({SysEvent::Toast, (SdNote)n}, t); }});
+            end = 1000 + ms;
+        } else if (kind == "lowbatt") {
+            acts.push_back({1000, [&](int t) { app.sys_event({SysEvent::LowBattery, SdNote::CardError, 5}, t); }});
+            end = 1000 + ms;
+        } else {
+            shot_sys.offered = true;
+            key(1000, Ev::KnobHoldLong);
+            end = 1000 + ms;
+        }
+    } else if (kind == "settings") {
+        int at = knob(1000, 4) + 120;
+        key(at, Ev::KnobSelect);
+        at += 1800;
+        std::string how = f.size() > 2 ? f[2] : "";
+        using K = SettingsPage::Key;
+        auto open = [&](int when, K k) {
+            acts.push_back({when, [&app, k](int t) { app.settings_page().focus_on(k, t); }});
+            key(when + 20, Ev::KnobSelect);
+        };
+        if (how == "edit") {
+            key(at, Ev::KnobSelect);
+            at = knob(at + 300, num(3, 1)) - 120;
+        } else if (how == "accent") {
+            open(at, K::Accent);
+            key(at + 300, Ev::KnobCw);
+            at += 300;
+        } else if (how == "editkey") {
+            std::string which = f.size() > 3 ? f[3] : "";
+            K k = which == "usbmode" ? K::UsbMode : which == "saver" ? K::Saver : which == "screenoff" ? K::ScreenOff
+                  : which == "suspend" ? K::Suspend : K::VolumeStep;
+            open(at, k);
+            key(at + 300, Ev::KnobCw);
+            at += 300;
+        } else if (how == "folders" || how == "about" || how == "clock") {
+            open(at, how == "folders" ? K::Folders : how == "about" ? K::About : K::DateTime);
+            at += 20;
+            if (how != "clock")
+                at = knob(at + 20, how == "about" ? 3 : 1) - 120;
+            if (how == "clock") {
+                key(at + 600, Ev::KnobCw);
+                key(at + 720, Ev::KnobSelect);
+                key(at + 1000, Ev::KnobCw);
+                at += 1000;
+            }
+        } else if (how == "update" || how == "updated" || how == "updatefail") {
+            app.set_sys(&shot_sys);
+            open(at, K::About);
+            acts.push_back({at + 300, [&app](int t) { app.settings_page().focus_on(K::Update, t); }});
+            at += 300;
+            if (how == "update") {
+                key(at + 300, Ev::KnobSelect);
+            } else if (how == "updated") {
+                acts.push_back({at + 300, [&app](int t) { app.sys_event({SysEvent::UpdateReady}, t); }});
+            } else {
+                int n = num(3, 0);
+                acts.push_back({at + 300, [&app, n](int t) {
+                                    SysEvent e{SysEvent::UpdateFailed};
+                                    e.update = (UpdateNote)n;
+                                    app.sys_event(e, t);
+                                }});
+            }
+            at += 300;
+        } else if (how == "bottom") {
+            at = knob(at, 30);
+        } else {
+            at = knob(at, num(2, 0));
+        }
+        end = at + num(1, 500);
+    } else if (kind == "saver") {
+        int at = now_playing(1, 1) + (int)(tok::settings_saverDefault >> kFxBits) * 1000;
+        std::string how = f.size() > 2 ? f[2] : "";
+        end = at + num(1, 500);
+        if (how == "dim")
+            end += (int)((tok::motion_saver + tok::motion_dimDelay) >> kFxBits);
+        if (how == "toast" || how == "dialog") {
+            app.set_sys(&shot_sys);
+            int ev = at + 1000;
+            if (how == "toast")
+                acts.push_back({ev, [&app](int t) { app.sys_event({SysEvent::Toast, SdNote::Busy}, t); }});
+            else
+                acts.push_back({ev, [&app](int t) { app.sys_event({SysEvent::UsbDialog}, t); }});
+            end = ev + num(1, 500);
+        }
+    } else if (kind == "eq") {
+        int at = knob(1000, 4) + 120;
+        key(at, Ev::KnobSelect);
+        at += 1800;
+        acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::Eq, t); }});
+        key(at + 20, Ev::KnobSelect);
+        at += 1800;
+        std::string how = f.size() > 2 ? f[2] : "";
+        if (how == "custom" || how == "band" || how == "edit" || how == "file") {
+            key(at, Ev::KnobSelect);
+            key(at + 120, how == "file" ? Ev::KnobCw : Ev::KnobCcw);
+            key(at + 240, Ev::KnobSelect);
+            at += 240;
+        }
+        if (how == "band" || how == "edit") {
+            at = knob(at + 600, 2);
+            key(at, Ev::KnobSelect);
+        }
+        if (how == "edit") {
+            at = knob(at + 600, 3);
+            key(at, Ev::KnobSelect);
+            key(at + 120, Ev::KnobCw);
+            key(at + 240, Ev::Next);
+            at += 240;
+        }
+        if (how == "t5")
+            acts.push_back({at, [&app](int t) { app.eq_page().switch_pivot(1, t); }});
+        end = at + num(1, 500);
+    } else if (kind == "playlists" || kind == "history") {
+        bool hist = kind == "history";
+        if (hist && !(f.size() > 2 && f[2] == "empty"))
+            seed("full");
+        int at = knob(1000, hist ? 3 : 2) + 120;
+        key(at, Ev::KnobSelect);
+        at += 1800;
+        std::string how = f.size() > 2 ? f[2] : "";
+        if (how == "new" || how == "t5") {
+            acts.push_back({at, [&app](int t) { app.history_page().switch_pivot(1, t); }});
+            if (how == "new")
+                at += 1000;
+        } else if (how == "sheet") {
+            at = knob(at, 1);
+            acts.push_back({at, [&](int t) { app.open_sheet(t); }});
+        } else {
+            at = knob(at, num(2, 0));
+        }
+        end = at + num(1, 500);
     } else if (kind == "added") {
         int at = detail(0, "1") + 1200;
         knob(at, 1);
@@ -595,7 +783,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         end = at + 200 + num(1, 0);
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N]], "
-                        "added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
+                        "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
+                        "settings:MS[:N|edit[:N]|editkey:ROW|accent|folders|about|clock|bottom|update|updated|updatefail:N], "
+                        "playlists:MS[:N|sheet|none], history:MS[:N|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|t5], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|qp|qplong], hold:MS, "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
@@ -662,6 +852,7 @@ struct Readers : SysReaders {
     Library* library = nullptr;
     ArtService* art = nullptr;
     Persist* persist = nullptr;
+    EqStore* eq = nullptr;
     Markers* mk = nullptr;
     std::string prefix, pause_file;
     bool safe = false, held = false, stopped = false;
@@ -685,6 +876,8 @@ struct Readers : SysReaders {
             player->pause();
         library->hold(true);
         art->hold(true);
+        if (eq)
+            eq->hold(true);
         persist->hold(prefix);
         hold_engine();
         held = true;
@@ -698,6 +891,8 @@ struct Readers : SysReaders {
         if (engine)
             engine->reopen();
         persist->hold("");
+        if (eq)
+            eq->hold(false);
         art->hold(false);
         library->hold(false);
         held = false;
@@ -771,6 +966,11 @@ int run_scan(int argc, char** argv)
                file_kb(o.data_dir + "/" + kPathsFile), st.error.empty() ? "" : ", ", st.error.c_str());
         if (!s)
             return 1;
+        PlaylistSet set = build_playlists(*s, o.data_dir, o.root, st.playlists);
+        std::vector<uint8_t> b = playlists_bytes(set);
+        if (!write_atomic(o.data_dir + "/" + kPlaylistsFile, b.data(), b.size()))
+            return 1;
+        printf("SCAN pass %d: %zu playlists\n", pass + 1, set.lists.size());
         old = s;
     }
     return 0;
@@ -921,6 +1121,9 @@ int main(int argc, char** argv)
     Marks marks;
     marks.attach(&persist, dirs.data);
     marks.load();
+    PrefStore prefs;
+    prefs.attach(&persist, dirs.data);
+    prefs.load();
     fa::Headset headset;
     bool jack = headset.open(env("FUNEOS_JACK", "/sys/class/switch/headset/state"));
     if (headset.fd() >= 0)
@@ -935,14 +1138,34 @@ int main(int argc, char** argv)
     light.set(light.level);
     bool lit = true;
     int64_t light_at = -1;
-    if (sys)
+    if (sys) {
         sys->start(now_ns() / 1000000);
+        sys->set_usb_mode(prefs.get().usb_mode);
+    }
 
     int64_t t0 = now_ns();
     int64_t start_ms = t0 / 1000000;
     App app(fonts, tiles);
     app.set_player(&player);
     app.set_marks(&marks);
+    std::unique_ptr<SysAdapter> link;
+    if (sys) {
+        link = std::make_unique<SysAdapter>(*sys);
+        app.set_sys(link.get());
+    }
+    app.eq_store().attach(&persist, dirs.data, dirs.root);
+    rd.eq = &app.eq_store();
+    if (rd.held)
+        app.eq_store().hold(true);
+    app.set_prefs(&prefs);
+    app.set_about(FUNEOS_VERSION, exe_path(), dirs.root);
+    app.set_jack(jack && headset.state() == 0);
+    app.set_rescan([&library] { library.rescan(); });
+    app.set_clock([] { return (int64_t)time(nullptr); },
+                  [](int64_t s) {
+                      timespec ts{(time_t)s, 0};
+                      return clock_settime(CLOCK_REALTIME, &ts) == 0;
+                  });
     app.start(start_ms);
     printf("funeos: present %s, fonts %s, library %s, healthy after %d s%s\n", p.describe().c_str(), font_dir.c_str(),
            dirs.root.c_str(), mk.healthy_s(), safe ? ", safe" : "");
@@ -960,8 +1183,13 @@ int main(int argc, char** argv)
             engine->stop();
         art.stop();
         library.stop();
+        prefs.flush();
+        app.eq_store().flush();
         persist.stop();
-        mk.poweroff();
+        if (sys->recovery_wanted())
+            mk.recovery();
+        else
+            mk.poweroff();
         rd.pause_at(SdStep::Poweroff);
         mk.stop();
         sync();
@@ -1034,15 +1262,21 @@ int main(int argc, char** argv)
                     mk.heartbeat(nms);
                 if (jack && headset.reread() && headset.state() == 0)
                     player.pause();
+                app.set_jack(jack && headset.state() == 0);
             } else if (fd == headset.fd()) {
                 if (headset.handle() && headset.state() == 0)
                     player.pause();
+                app.set_jack(jack && headset.state() == 0);
             } else if (fd == library.event_fd()) {
                 std::vector<uint32_t> newest;
                 if (std::shared_ptr<const Snapshot> snap = library.take(&newest)) {
                     printf("funeos: library snapshot %u tracks %u albums %u artists\n", snap->tracks(), snap->albums(),
                            snap->artists());
                     app.set_library(snap, std::move(newest));
+                }
+                if (std::shared_ptr<const PlaylistSet> pl = library.take_playlists()) {
+                    printf("funeos: %zu playlists\n", pl->lists.size());
+                    app.set_playlists(pl);
                 }
             } else if (fd == art.event_fd()) {
                 if (tiles.pump())
@@ -1077,13 +1311,16 @@ int main(int argc, char** argv)
         app.tick(nms);
         if (sys) {
             sys->tick(nms);
+            SysEvent se;
+            while (sys->take(se))
+                app.sys_event(se, nms);
             if (sys->poweroff_wanted()) {
                 power_off();
                 running = false;
             }
         }
         if (app.battery_due(nms))
-            app.set_battery(read_battery(battery), nms);
+            app.set_battery(sys ? sys->battery_capacity() : read_battery(battery), nms);
         if (cycles > 0 && next_step == script.size() && nms >= start_ms + script.back().at + 1500)
             running = false;
         if (secs > 0 && nms >= start_ms + secs * 1000)
@@ -1128,6 +1365,8 @@ int main(int argc, char** argv)
             engine->stop();
         art.stop();
         library.stop();
+        prefs.flush();
+        app.eq_store().flush();
         persist.stop();
     }
     printf("funeos: exit, heartbeat %u, art decoded %u, art peak anon %ld kB\n", mk.seq(), art.decoded(),

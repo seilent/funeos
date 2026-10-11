@@ -1,0 +1,24 @@
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/lib.sh"
+set -u; T=$here/../../out/tmp; mkdir -p $T
+date -Is
+D "/usr/bin/funeos.sh restart"; sleep 6
+st; D "grep 'sd start' /tmp/funeos.log | tail -1"
+gad || exit 1
+P=/mnt/m8r-gadget
+sudo -n mkdir -p $P && sudo -n mount -o uid=$(id -u),gid=$(id -g) ${G}1 $P || exit 1
+grep " $P " /proc/mounts
+rm -rf $P/m8rtest; mkdir -p $P/m8rtest
+for i in $(seq 1 10); do head -c 1048576 /dev/urandom > $P/m8rtest/a$i.bin; done; sync
+old=$(D "pidof funeos"); echo "kill -9 $old"
+D "kill -9 $old"
+for i in $(seq 1 20); do sleep 1; new=$(D "pidof funeos"); [ -n "$new" ] && [ "$new" != "$old" ] && break; done
+sleep 4; echo "new pid $new"; st; D "grep 'sd start' /tmp/funeos.log | tail -1"
+for i in $(seq 1 10); do head -c 1048576 /dev/urandom > $P/m8rtest/b$i.bin; done
+rm $P/m8rtest/a3.bin; sync
+(cd $P/m8rtest && md5sum * | sort -k2) > $T/m8r-host.md5; wc -l < $T/m8r-host.md5
+sudo -n umount $P && sudo -n fsck.fat -n ${G}1; echo fsck rc $?
+mark; sudo -n eject $G; echo eject rc $?
+sleep 8; since | grep -E "sd |eject|scan"; st
+D "cd /mnt/sd_0/m8rtest && md5sum * | sort -k2" > $T/m8r-dev.md5
+diff $T/m8r-host.md5 $T/m8r-dev.md5 && echo "md5 lists match: $(wc -l < $T/m8r-dev.md5) files"

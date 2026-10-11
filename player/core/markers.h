@@ -11,6 +11,7 @@ public:
     void heartbeat(int64_t now_ms);
     void stop();
     void poweroff();
+    void recovery();
     int healthy_s() const { return healthy_s_; }
     uint32_t seq() const { return seq_; }
 

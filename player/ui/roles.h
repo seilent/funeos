@@ -31,6 +31,9 @@ inline constexpr Role watermark = FD_ROLE(watermark, tok::tracking);
 inline constexpr Role quickplayHeader = FD_ROLE(quickplayHeader, tok::tracking);
 inline constexpr Role quickplayHint = FD_ROLE(quickplayHint, tok::tracking);
 inline constexpr Role sectionLabel = FD_ROLE(sectionLabel, tok::tracking);
+inline constexpr Role settingsItem = FD_ROLE(settingsItem, tok::tracking);
+inline constexpr Role settingsValue = FD_ROLE(settingsValue, tok::tracking);
+inline constexpr Role settingsSub = FD_ROLE(settingsSub, tok::tracking);
 inline constexpr Role detailName = FD_ROLE(detailName, tok::tracking);
 inline constexpr Role detailTitle = FD_ROLE(detailTitle, tok::tracking);
 inline constexpr Role detailSub = FD_ROLE(detailSub, tok::tracking);
@@ -50,6 +53,13 @@ inline constexpr Role npNext = FD_ROLE(npNext, tok::tracking);
 inline constexpr Role time = FD_ROLE(time, tok::tracking);
 inline constexpr Role toastArtist = FD_ROLE(toastArtist, tok::tracking);
 inline constexpr Role toastTitle = FD_ROLE(toastTitle, tok::tracking);
+#define FD_ROLE_MIXED(n) \
+    Role { tok::type_##n##_size, weight_of(tok::type_##n##_style), Case::Mixed, tok::type_##n##_alpha, tok::tracking }
+inline constexpr Role saverClock = FD_ROLE_MIXED(saverClock);
+inline constexpr Role saverTitle = FD_ROLE_MIXED(saverTitle);
+inline constexpr Role saverArtist = FD_ROLE_MIXED(saverArtist);
+inline constexpr Role saverAlbum = FD_ROLE_MIXED(saverAlbum);
+#undef FD_ROLE_MIXED
 inline constexpr Role overlayNumber{tok::type_overlayNumber_size, weight_of(tok::type_overlayNumber_style), Case::Mixed,
                                     tok::overlayLit, tok::tracking};
 }

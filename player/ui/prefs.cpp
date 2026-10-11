@@ -1,0 +1,172 @@
+#include "prefs.h"
+
+#include <cstdlib>
+
+#include "../lib/persist.h"
+#include "../lib/util.h"
+#include "accent.h"
+
+namespace fd {
+
+namespace {
+
+const char* kOutputs[] = {"auto", "headphones", "bluetooth"};
+const char* kUsbModes[] = {"storage", "dock"};
+
+bool parse_int(const std::string& s, int& out)
+{
+    if (s.empty() || s.size() > 9)
+        return false;
+    char* end = nullptr;
+    long v = strtol(s.c_str(), &end, 10);
+    if (*end)
+        return false;
+    out = (int)v;
+    return true;
+}
+
+int nearest(const std::vector<int>& steps, int v)
+{
+    int best = steps.empty() ? v : steps[0];
+    for (int s : steps)
+        if (std::abs(s - v) < std::abs(best - v))
+            best = s;
+    return best;
+}
+
+}
+
+std::vector<int> token_steps(const char* list)
+{
+    std::vector<int> out;
+    const char* p = list;
+    while (*p) {
+        out.push_back(atoi(p));
+        while (*p && *p != ',')
+            p++;
+        if (*p)
+            p++;
+    }
+    return out;
+}
+
+int step_in(const std::vector<int>& steps, int value, int delta)
+{
+    int n = (int)steps.size();
+    if (n == 0)
+        return value;
+    int i = -1;
+    for (int k = 0; k < n; k++)
+        if (steps[(size_t)k] == value)
+            i = k;
+    if (i < 0) {
+        int v = nearest(steps, value);
+        for (int k = 0; k < n; k++)
+            if (steps[(size_t)k] == v)
+                i = k;
+    }
+    i += delta;
+    return steps[(size_t)(i < 0 ? 0 : i >= n ? n - 1 : i)];
+}
+
+std::string prefs_text(const Prefs& p)
+{
+    std::string o;
+    auto kv = [&](const char* k, const std::string& v) { o += std::string(k) + "=" + v + "\n"; };
+    kv("output", kOutputs[(int)p.output]);
+    kv("volumeStep", std::to_string(p.volume_step));
+    kv("accentHue", std::to_string(p.accent_hue));
+    kv("saverSeconds", std::to_string(p.saver_s));
+    kv("screenOffSeconds", std::to_string(p.screen_off_s));
+    kv("suspendMinutes", std::to_string(p.suspend_min));
+    kv("usbMode", kUsbModes[(int)p.usb_mode]);
+    kv("eqHeadphones", p.eq[0]);
+    kv("eqBluetooth", p.eq[1]);
+    return o;
+}
+
+Prefs parse_prefs(const std::string& text)
+{
+    Prefs p;
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t nl = text.find('\n', at);
+        std::string line = text.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+        at = nl == std::string::npos ? text.size() : nl + 1;
+        size_t eq = line.find('=');
+        if (eq == std::string::npos)
+            continue;
+        std::string k = trim(std::string_view(line).substr(0, eq)), v = trim(std::string_view(line).substr(eq + 1));
+        int n;
+        if (k == "output") {
+            for (int i = 0; i < 3; i++)
+                if (v == kOutputs[i])
+                    p.output = (OutputPref)i;
+        } else if (k == "eqHeadphones" || k == "eqBluetooth") {
+            if (!v.empty() && v.find('\n') == std::string::npos)
+                p.eq[k == "eqBluetooth"] = v;
+        } else if (k == "usbMode") {
+            for (int i = 0; i < 2; i++)
+                if (v == kUsbModes[i])
+                    p.usb_mode = (UsbMode)i;
+        } else if (!parse_int(v, n)) {
+            continue;
+        } else if (k == "volumeStep") {
+            p.volume_step = nearest(token_steps(tok::settings_volumeSteps), n);
+        } else if (k == "accentHue") {
+            p.accent_hue = hue_on_grid(n);
+        } else if (k == "saverSeconds") {
+            p.saver_s = nearest(token_steps(tok::settings_saverSteps), n);
+        } else if (k == "screenOffSeconds") {
+            p.screen_off_s = nearest(token_steps(tok::settings_screenOffSteps), n);
+        } else if (k == "suspendMinutes") {
+            p.suspend_min = nearest(token_steps(tok::settings_suspendSteps), n);
+        }
+    }
+    return p;
+}
+
+void PrefStore::attach(Persist* p, const std::string& dir)
+{
+    persist_ = p;
+    dir_ = dir;
+}
+
+void PrefStore::load()
+{
+    std::vector<uint8_t> in;
+    p_ = read_file(path(), in, 1u << 16) ? parse_prefs(std::string(in.begin(), in.end())) : Prefs{};
+    dirty_ = false;
+}
+
+int64_t PrefStore::delay() { return tok::settings_writeDelay >> 16; }
+
+void PrefStore::set(const Prefs& p, int64_t now)
+{
+    if (p == p_)
+        return;
+    p_ = p;
+    dirty_ = true;
+    changed_ = now;
+}
+
+bool PrefStore::tick(int64_t now)
+{
+    if (!dirty_ || now - changed_ < delay())
+        return false;
+    flush();
+    return true;
+}
+
+void PrefStore::flush()
+{
+    if (!dirty_)
+        return;
+    dirty_ = false;
+    if (!persist_)
+        return;
+    std::string s = prefs_text(p_);
+    persist_->write(path(), std::vector<uint8_t>(s.begin(), s.end()));
+}
+
+}

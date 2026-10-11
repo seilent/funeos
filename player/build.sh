@@ -85,19 +85,22 @@ toolchain() {
     fi
 }
 
-lib=(core/curves.cpp core/input.cpp core/markers.cpp core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp
-    gfx/glyph.cpp gfx/png.cpp gfx/present.cpp gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/index.cpp lib/library.cpp
-    lib/persist.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp sys/battery.cpp sys/sd.cpp sys/sys.cpp
-    sys/uevent.cpp sys/usb.cpp bt/bt.cpp bt/core.cpp bt/dbus.cpp bt/spawn.cpp ui/app.cpp ui/detail.cpp ui/hub.cpp
-    ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp ui/overlay.cpp ui/player.cpp ui/quickplay.cpp ui/rows.cpp ui/tiles.cpp)
-tests=(tests/test.cpp tests/lib_test.cpp tests/player_test.cpp tests/sys_test.cpp tests/screens_test.cpp tests/bt_test.cpp)
+lib=(bt/bt.cpp bt/core.cpp bt/dbus.cpp bt/spawn.cpp core/curves.cpp core/input.cpp core/markers.cpp core/scroll.cpp
+    gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp gfx/warp.cpp lib/arena.cpp
+    lib/art.cpp lib/index.cpp lib/library.cpp lib/persist.cpp lib/playlists.cpp lib/scan.cpp lib/section.cpp
+    lib/tags.cpp lib/util.cpp sys/battery.cpp sys/sd.cpp sys/sys.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp
+    ui/accent.cpp ui/app.cpp ui/detail.cpp ui/eqpage.cpp ui/eqstore.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp
+    ui/marks.cpp ui/nowplaying.cpp ui/overlay.cpp ui/pages.cpp ui/player.cpp ui/prefs.cpp ui/quickplay.cpp
+    ui/rows.cpp ui/saver.cpp ui/settings.cpp ui/tiles.cpp)
+tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
+    tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
     jutils)
 zlib_c=(adler32 compress crc32 deflate inffast inflate inftrees trees zutil)
 img_inc=(-I"$jpeg_dir" -I"$spng_dir/spng" -I"$zlib_dir" -I"$here/lib")
 flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc" -I"$here/audio/src" -I"$here/audio/tests" "${img_inc[@]}"
-    -DSPNG_STATIC)
+    -DSPNG_STATIC "-DFUNEOS_VERSION=\"${FUNEOS_VERSION:-dev}\"")
 cflags=(-O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
 
 audio() {
@@ -208,6 +211,14 @@ demo() {
     mkdir -p "$out/demo"
     "$out/host/funeos-gen" "$out/demo/root" 40 4 8 "$out/fixtures/img/cover600.jpg" > /dev/null
     cp -a "$out/fixtures/lib/." "$out/demo/root/"
+    local r=$out/demo/root
+    (cd "$r" && find . -name '*.flac' | sort | sed -n 1,12p | sed 's|^\./||') > "$r/Road Trip.m3u8"
+    { printf '#EXTM3U\n'; (cd "$r" && find . -name '*.mp3' | sort | sed -n 1,3p | sed "s|^\./|$r/|"); printf 'gone/track.flac\n'; } \
+        > "$r/A Playlist Name Long Enough To Clip At The Edge.m3u"
+    (cd "$r" && find . -name '*.mp3' | sort | sed -n 4,6p | sed 's|^\./||') > "$r/旅の歌.m3u8"
+    mkdir -p "$r/EQ"
+    printf 'Preamp: -6.4 dB\nFilter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.70\nFilter 2: ON PK Fc 2400 Hz Gain -3.2 dB Q 1.41\nFilter 3: ON HSC Fc 10000 Hz Gain 2.0 dB Q 0.70\n' \
+        > "$r/EQ/Demo Headphone ParametricEQ.txt"
     "$out/host/funeos" --scan "$out/demo/root" "$out/demo/data" "$out/demo" > /dev/null
     echo 72 > "$out/demo/battery"
     echo 8 > "$out/demo/battery-low"
@@ -222,7 +233,17 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     sheet:500:album sheet:500:albums sheet:500:qp sheet:500:qplong sheet:500:songs hold:300 hold:600 t13:120 t13:400
     t13x:80 t14:150:albums t14:500:albums t14:500:songs t14x:120:albums np np:1000:4 np:7000 nptitle:1000 npswap:100
     npswap:250 np:1000:1:low queue:150 queue:1500 queue:2500:7 queuex:150 queuex:500 queuesheet:500:3
-    queuesheet:500:0 queuesheet:500:1 t8:150:4 t9:250:4 t9:700:4 vol:300 vol:3000 vol:300:home toast:150 toast:2000)
+    queuesheet:500:0 queuesheet:500:1 t8:150:4 t9:250:4 t9:700:4 vol:300 vol:3000 vol:300:home usbdialog:150
+    usbdialog:500 storage:500 storage:500:leave storage:500:poweroff note:500:0 note:500:1 note:500:2 note:500:3
+    note:500:4 lowbatt:500 powerusb:500 toast:150 toast:2000 settings:500 settings:500:6 settings:500:bottom
+    settings:120:edit settings:500:edit settings:500:edit:2 settings:500:accent settings:500:editkey:volume
+    settings:500:editkey:usbmode settings:500:editkey:saver settings:500:editkey:screenoff
+    settings:500:editkey:suspend settings:110:folders settings:500:folders settings:500:about settings:500:clock
+    settings:500:update settings:500:updated settings:500:updatefail:0 settings:500:updatefail:1
+    settings:500:updatefail:2 playlists:500 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
+    history:500 history:500:3 history:500:empty history:150:t5 history:500:new history:500:sheet eq:500
+    eq:500:custom eq:500:band eq:500:edit eq:500:file eq:150:t5 saver:200 saver:500 saver:200:dim saver:500:dim
+    saver:500:toast saver:500:dialog)
 
 shot() {
     local bin=$1 file=$2 screen=$3

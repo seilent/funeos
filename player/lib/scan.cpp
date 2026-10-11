@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "persist.h"
+#include "playlists.h"
 #include "section.h"
 #include "tags.h"
 #include "util.h"
@@ -600,6 +601,8 @@ bool Scan::walk()
                 }
                 if (format_of(n.c_str()) != Format::None)
                     files.push_back({n, sb});
+                else if (is_playlist(n.c_str()))
+                    st_.playlists.push_back(rel.empty() ? n : rel + "/" + n);
             }
         }
         closedir(d);

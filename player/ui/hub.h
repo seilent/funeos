@@ -56,6 +56,7 @@ public:
     void land();
     bool switching(int64_t now) const { return motion_.active(now); }
     void set_scan(bool scanning, int found);
+    bool scanning() const { return scanning_; }
     bool scan_stale(int64_t now) const;
     int64_t scan_wake() const;
     Rect update(Canvas& c, int64_t now);

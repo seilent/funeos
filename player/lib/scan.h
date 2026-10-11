@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "index.h"
 
@@ -28,6 +29,7 @@ struct ScanStats {
     int64_t ms = 0;
     long peak_anon_kb = 0;
     std::string error;
+    std::vector<std::string> playlists;
 };
 
 std::shared_ptr<const Snapshot> scan_library(const ScanOptions& o, const std::shared_ptr<const Snapshot>& old,

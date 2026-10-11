@@ -45,7 +45,8 @@ toolchain() {
 }
 
 lib=(core/curves.cpp core/input.cpp core/markers.cpp core/scroll.cpp gfx/canvas.cpp gfx/font.cpp gfx/png.cpp gfx/present.cpp
-    gfx/warp.cpp ui/app.cpp)
+    gfx/warp.cpp lib/index.cpp lib/library.cpp lib/persist.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp ui/app.cpp)
+tests=(tests/test.cpp tests/lib_test.cpp)
 flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc")
 
 compile() {
@@ -53,16 +54,16 @@ compile() {
     shift 2
     mkdir -p "$dir/obj"
     local objs=()
-    for s in "${lib[@]}" gfx/stb.cpp app/main.cpp tests/test.cpp; do
+    for s in "${lib[@]}" gfx/stb.cpp app/main.cpp "${tests[@]}"; do
         local o=$dir/obj/${s//\//_}.o
         local extra=()
         [[ $s == gfx/stb.cpp ]] && extra=(-w)
         "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s" -o "$o"
         objs+=("$o")
     done
-    local n=${#objs[@]}
-    "$cxx" "$@" -o "$dir/funeos" "${objs[@]:0:n-1}" -lpthread
-    "$cxx" "$@" -o "$dir/funeos-test" "${objs[@]:0:n-2}" "${objs[n-1]}" -lpthread
+    local n=${#objs[@]} t=${#tests[@]}
+    "$cxx" "$@" -o "$dir/funeos" "${objs[@]:0:n-t}" -lpthread
+    "$cxx" "$@" -o "$dir/funeos-test" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" -lpthread
 }
 
 build_host() {
@@ -80,10 +81,20 @@ build_mips() {
 
 fall=${FUNEOS_FALLBACK_DIR:-$repo/work/stock/rootfs/usr/resource/fonts}
 
+fixtures() {
+    local stamp
+    stamp=$(sha256sum "$here/tests/fixtures.sh" | cut -c1-16)
+    if [[ ! -f $out/fixtures/.stamp || $(cat "$out/fixtures/.stamp") != "$stamp" ]]; then
+        "$here/tests/fixtures.sh" "$out/fixtures"
+        echo "$stamp" > "$out/fixtures/.stamp"
+    fi
+}
+
 run_tests() {
-    "$out/host/funeos-test" "$repo/docs/DESIGN.md" "$out/fonts" "$fall"
+    fixtures
+    "$out/host/funeos-test" "$repo/docs/DESIGN.md" "$out/fonts" "$fall" "$out/fixtures"
     if [[ -x $out/mips/funeos-test ]] && command -v qemu-mipsel-static > /dev/null; then
-        qemu-mipsel-static "$out/mips/funeos-test" "$repo/docs/DESIGN.md" "$out/fonts" "$fall"
+        qemu-mipsel-static "$out/mips/funeos-test" "$repo/docs/DESIGN.md" "$out/fonts" "$fall" "$out/fixtures"
     fi
 }
 

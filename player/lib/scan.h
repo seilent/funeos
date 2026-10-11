@@ -1,0 +1,34 @@
+#pragma once
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <string>
+
+#include "index.h"
+
+namespace fd {
+
+class Persist;
+
+struct ScanOptions {
+    std::string root;
+    std::string data_dir;
+    std::string run_dir;
+    bool require_mount = false;
+    uint64_t id_mask = ~0ull;
+};
+
+enum class ScanStatus { Done, CardOut, Failed };
+
+struct ScanStats {
+    ScanStatus status = ScanStatus::Failed;
+    uint32_t tracks = 0, parsed = 0, reused = 0, removed = 0, skipped = 0, dirs = 0;
+    int64_t ms = 0;
+    long peak_anon_kb = 0;
+    std::string error;
+};
+
+std::shared_ptr<const Snapshot> scan_library(const ScanOptions& o, const std::shared_ptr<const Snapshot>& old,
+                                             Persist* persist, std::atomic<int>* found, ScanStats& st);
+
+}

@@ -1,5 +1,6 @@
 #include "persist.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
@@ -30,10 +31,27 @@ void Persist::stop()
         th_.join();
 }
 
+bool Persist::held(const std::string& path) const
+{
+    return !held_.empty() && path.compare(0, held_.size(), held_) == 0;
+}
+
+void Persist::hold(const std::string& prefix)
+{
+    std::unique_lock<std::mutex> l(mu_);
+    held_ = prefix;
+    if (prefix.empty())
+        return;
+    q_.erase(std::remove_if(q_.begin(), q_.end(), [this](const Job& j) { return held(j.path); }), q_.end());
+    cv_.wait(l, [this] { return !held(busy_); });
+}
+
 void Persist::push(Job j)
 {
     {
         std::lock_guard<std::mutex> l(mu_);
+        if (held(j.path))
+            return;
         for (Job& q : q_)
             if (q.path == j.path) {
                 q = std::move(j);
@@ -73,11 +91,14 @@ void Persist::run()
             break;
         Job j = std::move(q_.front());
         q_.pop_front();
+        busy_ = j.path;
         l.unlock();
         bool ok = mkdirs(dir_of(j.path)) && write_atomic(j.path, j.segs, j.tmp);
         if (!ok)
             fprintf(stderr, "funeos: persist %s failed\n", j.path.c_str());
         l.lock();
+        busy_.clear();
+        cv_.notify_all();
     }
 }
 

@@ -16,6 +16,7 @@ struct ScanOptions {
     std::string run_dir;
     bool require_mount = false;
     uint64_t id_mask = ~0ull;
+    const std::atomic<bool>* cancel = nullptr;
 };
 
 enum class ScanStatus { Done, CardOut, Failed };

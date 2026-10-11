@@ -584,6 +584,15 @@ void ArtService::clear_requests()
     jobs_.clear();
 }
 
+void ArtService::hold(bool on)
+{
+    std::unique_lock<std::mutex> l(mu_);
+    held_ = on;
+    cv_.notify_all();
+    if (on)
+        cv_.wait(l, [this] { return !busy_; });
+}
+
 bool ArtService::take(ArtResult& r)
 {
     std::lock_guard<std::mutex> l(mu_);
@@ -727,12 +736,21 @@ void ArtService::work(const Job& j)
 void ArtService::run()
 {
     lower_priority(10, true);
+    {
+        std::unique_lock<std::mutex> l(mu_);
+        cv_.wait(l, [this] { return quit_ || !held_; });
+        if (quit_)
+            return;
+        busy_ = true;
+    }
     recover();
     for (;;) {
         Job j;
         {
             std::unique_lock<std::mutex> l(mu_);
-            cv_.wait(l, [this] { return quit_ || !jobs_.empty(); });
+            busy_ = false;
+            cv_.notify_all();
+            cv_.wait(l, [this] { return quit_ || (!jobs_.empty() && !held_); });
             if (quit_)
                 return;
             if (hold_ && hold_->load()) {
@@ -741,6 +759,7 @@ void ArtService::run()
             }
             j = std::move(jobs_.back());
             jobs_.pop_back();
+            busy_ = true;
         }
         work(j);
     }

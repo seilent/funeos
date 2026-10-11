@@ -1,0 +1,156 @@
+#include "sys.h"
+
+#include <cstdio>
+
+namespace fd {
+
+namespace {
+
+const char* note_name(SdNote n)
+{
+    switch (n) {
+    case SdNote::Busy:
+        return "storage busy";
+    case SdNote::CardOut:
+        return "card out";
+    case SdNote::CardError:
+        return "card error";
+    case SdNote::EjectFirst:
+        return "eject on the host first";
+    case SdNote::ExportFailed:
+        return "export failed";
+    }
+    return "?";
+}
+
+}
+
+Sys::Sys(const std::string& root, const std::string& run_dir, const std::string& dev_dir, SysOps& ops, SysReaders& r)
+    : r_(r), sd_(SdPaths::at(root), ops, *this), usb_(UsbPaths::at(root, run_dir, dev_dir), sd_, ops),
+      batt_(BatteryPaths::at(root, dev_dir))
+{
+}
+
+bool Sys::open() { return sock_.open(); }
+
+void Sys::start(int64_t now)
+{
+    batt_.start(now);
+    sd_.reconcile();
+    if (sd_.state() == SdState::Mounted)
+        r_.resume();
+    fprintf(stderr, "funeos: sd start %s, disk %s\n", sd_state_name(sd_.state()), sd_.disk().c_str());
+    tick(now);
+}
+
+void Sys::push(const SysEvent& e)
+{
+    if (ev_.size() >= 32)
+        ev_.pop_front();
+    ev_.push_back(e);
+}
+
+void Sys::note(SdNote n)
+{
+    fprintf(stderr, "funeos: toast %s\n", note_name(n));
+    push({SysEvent::Toast, n});
+}
+
+void Sys::drain()
+{
+    Uevent e;
+    while (sock_.next(e))
+        if (e.subsystem != "block")
+            pending_.push_back(e);
+}
+
+void Sys::dispatch(const Uevent& e)
+{
+    if (e.subsystem == "block")
+        sd_.uevent(e);
+    else if (e.subsystem == "power_supply")
+        batt_.read();
+}
+
+void Sys::on_uevent()
+{
+    Uevent e;
+    while (sock_.next(e))
+        dispatch(e);
+    while (!pending_.empty()) {
+        e = pending_.front();
+        pending_.pop_front();
+        dispatch(e);
+    }
+}
+
+void Sys::collect()
+{
+    UsbEvent u;
+    while (usb_.take(u)) {
+        if (u.type == UsbEvent::Note) {
+            note(u.note);
+            continue;
+        }
+        SysEvent::Type t = u.type == UsbEvent::Dialog        ? SysEvent::UsbDialog
+                           : u.type == UsbEvent::DialogClose ? SysEvent::UsbDialogClose
+                                                             : SysEvent::ConfirmClose;
+        fprintf(stderr, "funeos: usb %s\n",
+                t == SysEvent::UsbDialog        ? "dialog"
+                : t == SysEvent::UsbDialogClose ? "dialog closed"
+                                                : "confirm closed");
+        push({t});
+    }
+    BatteryEvent b;
+    while (batt_.take(b)) {
+        if (b.type == BatteryEvent::Low) {
+            push({SysEvent::LowBattery, SdNote::CardError, b.capacity});
+            continue;
+        }
+        if (sd_.state() == SdState::Exported)
+            sd_.unexport(false, true);
+        poweroff_ = true;
+    }
+}
+
+void Sys::tick(int64_t now)
+{
+    if (now < next_ || poweroff_)
+        return;
+    next_ = now + 1000;
+    sd_.check();
+    usb_.poll();
+    if (polls_++ % 5 == 0)
+        batt_.poll(now);
+    collect();
+}
+
+bool Sys::usb_storage(bool from_dialog)
+{
+    bool ok = usb_.storage(from_dialog);
+    collect();
+    return ok;
+}
+
+PowerOff Sys::power_off(bool confirmed)
+{
+    if (sd_.state() == SdState::Exported) {
+        if (!confirmed)
+            return PowerOff::NeedConfirm;
+        if (!usb_.leave(UsbLeave::PowerOff))
+            return PowerOff::Refused;
+    }
+    poweroff_ = true;
+    return PowerOff::Started;
+}
+
+bool Sys::take(SysEvent& e)
+{
+    if (ev_.empty())
+        return false;
+    e = ev_.front();
+    ev_.pop_front();
+    return true;
+}
+
+}

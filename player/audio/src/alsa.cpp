@@ -1,0 +1,225 @@
+#include "alsa.h"
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
+#include <time.h>
+#include <tinyalsa/asoundlib.h>
+
+namespace fa {
+
+namespace {
+
+uint32_t pick(uint32_t want, uint32_t lo, uint32_t hi)
+{
+    if (hi && want > hi)
+        want = hi;
+    if (want < lo)
+        want = lo;
+    return want;
+}
+
+uint32_t pow2_near(uint32_t v)
+{
+    uint32_t p = 1;
+    while (p * 2 <= v)
+        p *= 2;
+    return (v - p > p * 2 - v) ? p * 2 : p;
+}
+
+}
+
+bool AlsaSink::open(const PcmFormat& in, SinkInfo& info)
+{
+    close();
+    error_.clear();
+    struct pcm_params* pp = pcm_params_get(card_, device_, PCM_OUT);
+    uint32_t pmin = 0, pmax = 0, cmin = 2, cmax = 0, chmin = 1, chmax = 2;
+    if (pp) {
+        pmin = pcm_params_get_min(pp, PCM_PARAM_PERIOD_SIZE);
+        pmax = pcm_params_get_max(pp, PCM_PARAM_PERIOD_SIZE);
+        cmin = pcm_params_get_min(pp, PCM_PARAM_PERIODS);
+        cmax = pcm_params_get_max(pp, PCM_PARAM_PERIODS);
+        chmin = pcm_params_get_min(pp, PCM_PARAM_CHANNELS);
+        chmax = pcm_params_get_max(pp, PCM_PARAM_CHANNELS);
+    }
+    uint32_t channels = in.channels;
+    if (channels < chmin)
+        channels = 2;
+    if (chmax && channels > chmax) {
+        if (pp)
+            pcm_params_free(pp);
+        error_ = "channels not supported";
+        return false;
+    }
+    struct Cand {
+        enum pcm_format f;
+        OutFormat o;
+    };
+    Cand c16[] = {{PCM_FORMAT_S16_LE, OutFormat::S16}, {PCM_FORMAT_S32_LE, OutFormat::S32},
+                  {PCM_FORMAT_S24_LE, OutFormat::S24}};
+    Cand c32[] = {{PCM_FORMAT_S32_LE, OutFormat::S32}, {PCM_FORMAT_S24_LE, OutFormat::S24}};
+    Cand* cands = in.bytes == 2 ? c16 : c32;
+    int ncand = in.bytes == 2 ? 3 : 2;
+    uint32_t period = pick(pow2_near(std::max(256u, in.rate / 43)), pmin, pmax);
+    uint32_t count = pick(4, cmin, cmax);
+    for (int i = 0; i < ncand && !pcm_; i++) {
+        if (pp && !pcm_params_format_test(pp, cands[i].f))
+            continue;
+        struct pcm_config cfg{};
+        cfg.channels = channels;
+        cfg.rate = in.rate;
+        cfg.period_size = period;
+        cfg.period_count = count;
+        cfg.format = cands[i].f;
+        struct pcm* p = pcm_open(card_, device_, PCM_OUT | PCM_MONOTONIC | PCM_NORESTART, &cfg);
+        if (p && pcm_is_ready(p)) {
+            if (pcm_get_rate(p) != in.rate) {
+                error_ = "rate refined away";
+                pcm_close(p);
+                continue;
+            }
+            pcm_ = p;
+            info_.format = cands[i].o;
+            info_.channels = channels;
+            info_.period = pcm_get_config(p)->period_size;
+            info_.buffer = pcm_get_buffer_size(p);
+        } else {
+            error_ = p ? pcm_get_error(p) : "pcm_open failed";
+            if (p)
+                pcm_close(p);
+        }
+    }
+    if (pp)
+        pcm_params_free(pp);
+    if (!pcm_)
+        return false;
+    rate_ = in.rate;
+    info = info_;
+    return true;
+}
+
+int AlsaSink::write(const void* data, uint32_t frames)
+{
+    if (!pcm_)
+        return -1;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        int r = pcm_writei(pcm_, data, frames);
+        if (r >= 0)
+            return r;
+        if (errno == EPIPE || errno == ESTRPIPE) {
+            xruns_++;
+            pcm_prepare(pcm_);
+            continue;
+        }
+        error_ = pcm_get_error(pcm_);
+        return -1;
+    }
+    return -1;
+}
+
+bool AlsaSink::position(uint32_t& delay, timespec& ts)
+{
+    if (!pcm_)
+        return false;
+    unsigned int avail = 0;
+    if (pcm_get_htimestamp(pcm_, &avail, &ts) != 0)
+        return false;
+    delay = avail >= info_.buffer ? 0 : info_.buffer - avail;
+    return true;
+}
+
+void AlsaSink::flush()
+{
+    if (!pcm_)
+        return;
+    pcm_stop(pcm_);
+    pcm_prepare(pcm_);
+}
+
+void AlsaSink::drain()
+{
+    if (!pcm_)
+        return;
+    uint32_t delay = 0;
+    timespec ts{};
+    if (position(delay, ts) && delay > 0)
+        pcm_start(pcm_);
+    long period_us = long(1000000.0 * info_.period / rate_);
+    long limit_us = long(2000000.0 * info_.buffer / rate_) + 200000;
+    for (long waited = 0; waited < limit_us; waited += period_us / 2 + 1) {
+        if (!position(delay, ts) || delay == 0)
+            break;
+        timespec s{0, (period_us / 2 + 1) * 1000};
+        nanosleep(&s, nullptr);
+    }
+    pcm_stop(pcm_);
+}
+
+void AlsaSink::close()
+{
+    if (pcm_) {
+        pcm_close(pcm_);
+        pcm_ = nullptr;
+    }
+}
+
+std::string AlsaSink::params() const
+{
+    struct pcm_params* pp = pcm_params_get(card_, device_, PCM_OUT);
+    if (!pp)
+        return "pcm_params_get failed";
+    char buf[4096];
+    pcm_params_to_string(pp, buf, sizeof buf);
+    pcm_params_free(pp);
+    return buf;
+}
+
+AlsaMixer::AlsaMixer(unsigned card)
+{
+    mixer_ = mixer_open(card);
+    if (!mixer_)
+        return;
+    left_ = mixer_get_ctl_by_name(mixer_, "Left Playback Volume");
+    right_ = mixer_get_ctl_by_name(mixer_, "Right Playback Volume");
+    mute_ = mixer_get_ctl_by_name(mixer_, "Hardware Mute");
+}
+
+AlsaMixer::~AlsaMixer()
+{
+    if (mixer_)
+        mixer_close(mixer_);
+}
+
+bool AlsaMixer::get_volume(int& left, int& right)
+{
+    if (!left_ || !right_)
+        return false;
+    left = mixer_ctl_get_value(left_, 0);
+    right = mixer_ctl_get_value(right_, 0);
+    return left >= 0 && right >= 0;
+}
+
+bool AlsaMixer::set_volume(int value)
+{
+    if (!left_ || !right_)
+        return false;
+    bool a = mixer_ctl_set_value(left_, 0, value) == 0;
+    bool b = mixer_ctl_set_value(right_, 0, value) == 0;
+    return a && b;
+}
+
+bool AlsaMixer::get_mute(bool& on)
+{
+    if (!mute_)
+        return false;
+    int v = mixer_ctl_get_value(mute_, 0);
+    on = v > 0;
+    return v >= 0;
+}
+
+bool AlsaMixer::set_mute(bool on)
+{
+    return mute_ && mixer_ctl_set_value(mute_, 0, on ? 1 : 0) == 0;
+}
+
+}

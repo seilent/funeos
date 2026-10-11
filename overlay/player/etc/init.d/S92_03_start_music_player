@@ -1,0 +1,12 @@
+#!/bin/sh
+
+case "$1" in
+  start)
+    ( setsid /usr/bin/funeos.sh < /dev/null > /dev/null 2>&1 & )
+    ;;
+  stop)
+    /usr/bin/funeos.sh shutdown < /dev/null > /dev/null 2>&1
+    ;;
+esac
+
+exit 0

@@ -444,6 +444,7 @@ int run_scan(int argc, char** argv)
 
 int main(int argc, char** argv)
 {
+    bool safe = argc > 1 && strcmp(argv[1], "--safe") == 0;
     signal(SIGPIPE, SIG_IGN);
     setvbuf(stdout, nullptr, _IOLBF, 0);
     if (argc > 1 && strcmp(argv[1], "--scan") == 0)
@@ -475,7 +476,8 @@ int main(int argc, char** argv)
     Input in;
     in.open_all(getenv("FUNEOS_TOUCHLOG") != nullptr);
     Markers mk;
-    mk.start(env("FUNEOS_RUN_DIR", "/tmp"), env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/healthy_s");
+    mk.start(env("FUNEOS_RUN_DIR", "/tmp"), env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/healthy_s",
+             env("FUNEOS_DATA_DIR", "/data/funeos") + "/clean");
 
     int cycles = atoi(env("FUNEOS_AUTO", "0").c_str());
     int secs = atoi(env("FUNEOS_SECS", "0").c_str());
@@ -528,8 +530,8 @@ int main(int argc, char** argv)
     int64_t start_ms = t0 / 1000000;
     App app(fonts, tiles);
     app.start(start_ms);
-    printf("funeos: present %s, fonts %s, library %s, healthy after %d s\n", p.describe().c_str(), font_dir.c_str(),
-           dirs.root.c_str(), mk.healthy_s());
+    printf("funeos: present %s, fonts %s, library %s, healthy after %d s%s\n", p.describe().c_str(), font_dir.c_str(),
+           dirs.root.c_str(), mk.healthy_s(), safe ? ", safe" : "");
 
     int64_t frame_target = 0;
     bool armed = false, first = true, running = true;

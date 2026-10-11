@@ -6,7 +6,7 @@ namespace fd {
 
 class Markers {
 public:
-    void start(const std::string& run_dir, const std::string& healthy_file);
+    void start(const std::string& run_dir, const std::string& healthy_file, const std::string& clean_file);
     void first_frame(int64_t now_ms);
     void heartbeat(int64_t now_ms);
     void stop();
@@ -15,6 +15,7 @@ public:
 
 private:
     std::string dir_;
+    std::string clean_;
     int healthy_s_ = 600;
     int64_t first_ = -1;
     bool healthy_ = false;

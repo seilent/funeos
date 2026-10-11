@@ -5,6 +5,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include "../lib/util.h"
+
 namespace fd {
 
 namespace {
@@ -22,9 +24,12 @@ bool put(const std::string& path, const std::string& body)
 
 }
 
-void Markers::start(const std::string& run_dir, const std::string& healthy_file)
+void Markers::start(const std::string& run_dir, const std::string& healthy_file, const std::string& clean_file)
 {
     dir_ = run_dir;
+    clean_ = clean_file;
+    unlink(clean_.c_str());
+    fsync_dir(dir_of(clean_));
     if (FILE* f = fopen(healthy_file.c_str(), "r")) {
         int s = 0;
         if (fscanf(f, "%d", &s) == 1 && s > 0)
@@ -50,6 +55,10 @@ void Markers::heartbeat(int64_t now)
     }
 }
 
-void Markers::stop() { put(dir_ + "/funeos.stop", ""); }
+void Markers::stop()
+{
+    write_atomic(clean_, "", 0);
+    put(dir_ + "/funeos.stop", "");
+}
 
 }

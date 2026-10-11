@@ -14,7 +14,7 @@ docs/DEVICE.md and docs/BENCH.md.
 | `overlay/<variant>/` | Files added to the rootfs for a variant. |
 | `device/` | Scripts run on the AP80: partition backup, stock player stop and restart. |
 | `bench/` | Display, decode and audio benchmark for the AP80. |
-| `player/` | `funeos`, the native player: render core, library scanner and art cache, the audio engine, home with Quickplay, the music hub, artist and album detail, now playing, the queue, volume overlay, track toast, screen off. |
+| `player/` | `funeos`, the native player: render core, library scanner and art cache, the audio engine, home with Quickplay, the music hub, artist and album detail, now playing, the queue, volume overlay, track toast, screen off. `player/bt/` builds the BlueZ 5 and bluez-alsa daemons. |
 | `docs/` | Hardware, firmware format, pipeline, benchmark and device procedure. |
 | `work/` | Firmware work tree (not tracked). |
 
@@ -31,7 +31,7 @@ Images land in `work/out/funeos-<variant>.upt`. Variants:
 - `stock`: the stock rootfs repacked unchanged.
 - `adb`: adds `/etc/init.d/S95_funeos_adb`, which starts ADB at boot.
 - `player`: `adb` plus `funeos`, its fonts and launcher `funeos.sh`, started by S92 in place of the stock player.
-  Needs `player/build.sh mips` first. Crash fallback to stock; see docs/DEVICE.md.
+  Needs `player/build.sh mips` and `player/bt/build.sh` first. Crash fallback to stock; see docs/DEVICE.md.
 
 `kverify.sh` needs passwordless `sudo -n` and the `nandsim` module. `build/launcher-test.sh` checks `funeos.sh`
 with the stock busybox under `qemu-mipsel-static`.

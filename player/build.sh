@@ -44,7 +44,7 @@ toolchain() {
     fi
 }
 
-lib=(core/curves.cpp core/input.cpp core/markers.cpp gfx/canvas.cpp gfx/font.cpp gfx/png.cpp gfx/present.cpp
+lib=(core/curves.cpp core/input.cpp core/markers.cpp core/scroll.cpp gfx/canvas.cpp gfx/font.cpp gfx/png.cpp gfx/present.cpp
     gfx/warp.cpp ui/app.cpp)
 flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc")
 

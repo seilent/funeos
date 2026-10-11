@@ -1,0 +1,227 @@
+#include "hud.h"
+
+#include <algorithm>
+
+#include "../core/curves.h"
+#include "../gfx/compose.h"
+#include "roles.h"
+
+namespace fd {
+
+namespace {
+
+constexpr int ms(fx t) { return t >> kFxBits; }
+constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+
+fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
+
+int mul_a(fx a, fx b) { return alpha256(fx_mul(a, b)); }
+
+void text(Canvas& c, Fonts& f, const Role& r, const std::string& s, int x64, int base, int a, Rect clip)
+{
+    Rect keep = c.clip();
+    c.set_clip(clip.intersect(keep));
+    if (!c.clip().empty())
+        f.draw(c, r.style(), s.c_str(), x64, base, kWhite, a);
+    c.set_clip(keep);
+}
+
+fx exp_out6_inverse(fx e)
+{
+    fx lo = 0, hi = kOne;
+    for (int i = 0; i < 17; i++) {
+        fx mid = (lo + hi) / 2;
+        if (curve(Curve::ExpOut6, mid) < e)
+            lo = mid;
+        else
+            hi = mid;
+    }
+    return hi;
+}
+
+}
+
+int VolumeHud::fade_ms() { return ms(tok::motion_volumeFade); }
+
+void VolumeHud::show(int64_t now, int percent, bool playing, const std::string& artist, const std::string& title)
+{
+    if (!visible(now)) {
+        in_from_ = 0;
+        in_at_ = now;
+    } else if (fade_at_ >= 0 && now >= fade_at_) {
+        in_from_ = opacity(now);
+        in_at_ = now;
+    }
+    num_dirty_ = num_dirty_ || percent != percent_ || !shown_;
+    shown_ = true;
+    percent_ = percent;
+    playing_ = playing;
+    artist_ = artist;
+    title_ = title;
+    pop_at_ = now;
+    fade_at_ = now + ms(tok::motion_volumeHide);
+}
+
+fx VolumeHud::opacity(int64_t now) const
+{
+    if (!shown_)
+        return 0;
+    if (fade_at_ >= 0 && now >= fade_at_)
+        return kOne - curve(Curve::Decel, progress(now - fade_at_, fade_ms()));
+    return fx_lerp(in_from_, kOne, progress(now - in_at_, ms(tok::motion_volumeShow)));
+}
+
+bool VolumeHud::moving(int64_t now) const
+{
+    if (!shown_)
+        return false;
+    return now < in_at_ + ms(tok::motion_volumeShow) || now < pop_at_ + ms(tok::motion_volumePop) ||
+           (fade_at_ >= 0 && now >= fade_at_ && now < fade_at_ + fade_ms());
+}
+
+void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& layer, const Surface& dst,
+                        int64_t now)
+{
+    fx o = opacity(now);
+    std::string num = std::to_string(percent_);
+    TextStyle ns = role::overlayNumber.style();
+    int base = px(tok::overlayNumberBaseline);
+    if (num_dirty_) {
+        Canvas lc(layer);
+        lc.set_clip(kScreen);
+        if (!num_rect_.empty())
+            lc.fill(num_rect_, tok::color_black);
+        int w = (f.width64(ns, num.c_str()) + 63) >> 6;
+        num_rect_ = Rect{px(tok::edge), base - f.ascent(ns.px), px(tok::edge) + w + 1, base + f.descent(ns.px)}.intersect(kScreen);
+        lc.fill(num_rect_, tok::color_black);
+        f.draw(lc, ns, num.c_str(), to64(tok::edge), base, kWhite, 256);
+        num_dirty_ = false;
+    }
+    scrim(page, dst, tok::color_black, mul_a(o, tok::scrim_overlay_alpha));
+    Canvas c(dst);
+    c.set_clip(kScreen);
+    int cx = kPortraitW / 2;
+    int lit = mul_a(o, tok::overlayLit), dim = mul_a(o, tok::overlayDim);
+    int gpx = px(tok::overlayGlyph);
+    draw_centered(c, g.glyph("plus", gpx), cx, px(tok::overlayPlusY), kWhite, lit);
+    draw_centered(c, g.glyph("minus", gpx), cx, px(tok::overlayMinusY), kWhite, lit);
+    int ry = px(tok::overlayRingY);
+    draw_centered(c, g.glyph("previous", gpx), cx - px(tok::overlayGlyphOffset), ry, kWhite, dim);
+    draw_centered(c, g.glyph("next", gpx), cx + px(tok::overlayGlyphOffset), ry, kWhite, dim);
+    draw_centered(c, g.ring(px(tok::overlayRing), px(tok::ringStrokeFocused)), cx, ry, kWhite, dim);
+    draw_centered(c, g.glyph(playing_ ? "pause" : "play", px(tok::overlayRing) / 2), cx, ry, kWhite, dim);
+    TextStyle ls = role::overlayLabel.style();
+    text(c, f, role::overlayLabel, "exit", to64(tok::edge), px(tok::edge) + f.ascent(ls.px), dim, kScreen);
+    int vw = f.width64(ls, "volume");
+    int vtop = px(tok::overlayMinusY + tok::overlayGlyph / 2);
+    text(c, f, role::overlayLabel, "volume", cx * 64 - vw / 2, vtop + f.ascent(ls.px), dim, kScreen);
+    TextStyle ts = role::toastTitle.style();
+    int tb = px(tok::overlayTitleBottom) - f.descent(ts.px);
+    Rect clip{px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH};
+    text(c, f, role::toastTitle, title_, to64(tok::edge), tb, mul_a(fx_mul(o, tok::overlayDim), role::toastTitle.alpha), clip);
+    text(c, f, role::toastArtist, artist_, to64(tok::edge), tb - px(tok::overlayTextPitch),
+         mul_a(fx_mul(o, tok::overlayDim), role::toastArtist.alpha), clip);
+    fx s = fx_lerp(tok::motion_toggleScale, kOne,
+                   curve(Curve::BezierPop, progress(now - pop_at_, ms(tok::motion_volumePop))));
+    int ncx = (num_rect_.x0 + num_rect_.x1) / 2, ncy = (num_rect_.y0 + num_rect_.y1) / 2;
+    coverage_scaled(layer, dst, num_rect_, s, ncx, ncy, kWhite, lit);
+}
+
+void Toast::show(int64_t now, const std::string& artist, const std::string& title)
+{
+    Phase p = phase(now);
+    if (p == In || p == Hold) {
+        next_artist_ = artist;
+        next_title_ = title;
+        swap_at_ = now;
+        if (p == Hold)
+            hold_at_ = now;
+        return;
+    }
+    in_from_ = p == Out ? exp_out6_inverse(eased(now)) : 0;
+    in_at_ = now;
+    hold_at_ = now + ms(tok::motion_toastIn) * (int64_t)(kOne - in_from_) / kOne;
+    swap_at_ = -1;
+    artist_ = artist;
+    title_ = title;
+    phase_ = In;
+}
+
+Toast::Phase Toast::phase(int64_t now) const
+{
+    if (phase_ == Hidden)
+        return Hidden;
+    int64_t hold_end = hold_at_ + ms(tok::motion_toastHold);
+    if (now < hold_at_)
+        return In;
+    if (now < hold_end)
+        return Hold;
+    if (now < hold_end + ms(tok::motion_toastOut))
+        return Out;
+    return Hidden;
+}
+
+fx Toast::eased(int64_t now) const
+{
+    switch (phase(now)) {
+    case In:
+        return curve(Curve::ExpOut6, std::min<fx>(kOne, in_from_ + progress(now - in_at_, ms(tok::motion_toastIn))));
+    case Hold:
+        return kOne;
+    case Out:
+        return kOne - curve(Curve::ExpOut6,
+                            progress(now - hold_at_ - ms(tok::motion_toastHold), ms(tok::motion_toastOut)));
+    default:
+        return 0;
+    }
+}
+
+fx Toast::text_alpha(int64_t now) const
+{
+    if (swap_at_ < 0)
+        return kOne;
+    int64_t e = now - swap_at_;
+    int d = ms(tok::motion_valueChange);
+    if (e < d)
+        return fx_lerp(kOne, tok::motion_valueDip, progress(e, d));
+    return fx_lerp(tok::motion_valueDip, kOne, progress(e - d, d));
+}
+
+bool Toast::moving(int64_t now) const
+{
+    Phase p = phase(now);
+    return p == In || p == Out || (swap_at_ >= 0 && now < swap_at_ + 2 * ms(tok::motion_valueChange));
+}
+
+int64_t Toast::wake_at(int64_t now) const
+{
+    Phase p = phase(now);
+    return p == Hold ? hold_at_ + ms(tok::motion_toastHold) : -1;
+}
+
+Rect Toast::rect() const { return {0, 0, kPortraitW, px(tok::toastHeight)}; }
+
+void Toast::draw(Canvas& c, Fonts& f, int64_t now)
+{
+    if (swap_at_ >= 0 && now >= swap_at_ + ms(tok::motion_valueChange)) {
+        artist_ = next_artist_;
+        title_ = next_title_;
+    }
+    fx ta = text_alpha(now);
+    if (swap_at_ >= 0 && now >= swap_at_ + 2 * ms(tok::motion_valueChange))
+        swap_at_ = -1;
+    fx e = eased(now);
+    if (e <= 0)
+        return;
+    int y = fx_round(to_px(fx_mul(-tok::motion_toastTravel, kOne - e)));
+    Rect strip{0, y, kPortraitW, y + px(tok::toastHeight)};
+    Rect keep = c.clip();
+    c.blend(strip, tok::color_black, mul_a(e, tok::scrim_overlay_alpha));
+    Rect clip = Rect{px(tok::edge), y, px(tok::canvasW - tok::edge), strip.y1};
+    fx a = fx_mul(e, ta);
+    text(c, f, role::toastArtist, artist_, to64(tok::edge), y + px(tok::toastArtistBaseline), mul_a(a, role::toastArtist.alpha), clip);
+    text(c, f, role::toastTitle, title_, to64(tok::edge), y + px(tok::toastTitleBaseline), mul_a(a, role::toastTitle.alpha), clip);
+    c.set_clip(keep);
+}
+
+}

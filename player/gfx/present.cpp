@@ -106,6 +106,12 @@ void Presenter::present(Rect dirty)
     pan();
 }
 
+void Presenter::blank(bool off)
+{
+    if (fd_ >= 0 && ioctl(fd_, FBIOBLANK, off ? FB_BLANK_POWERDOWN : FB_BLANK_UNBLANK))
+        perror("funeos: FBIOBLANK");
+}
+
 void Presenter::present_warp()
 {
     if (mode_ == PresentMode::Copy)

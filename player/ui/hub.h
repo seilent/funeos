@@ -18,6 +18,14 @@ public:
     virtual int row_of(int section) const = 0;
     virtual int section_at(int row, int col) const = 0;
     virtual bool is_letter(int row, int col) const = 0;
+    virtual bool tracks(int row, int col, std::vector<uint32_t>& out, uint32_t& start) const
+    {
+        (void)row;
+        (void)col;
+        (void)out;
+        (void)start;
+        return false;
+    }
 };
 
 constexpr int kPivots = 5;
@@ -49,6 +57,7 @@ public:
     void sections(bool avail[kSectionCount]) const;
     int focus_section() const;
     void jump(int section, int64_t now);
+    bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const;
 
 private:
     void draw_content(Canvas& c, int64_t now, bool hide_focus);

@@ -24,6 +24,7 @@ public:
 
     void present(Rect portrait_dirty);
     void present_warp();
+    void blank(bool off);
 
 private:
     void copy_rows(Rect mem);

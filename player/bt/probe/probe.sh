@@ -349,6 +349,21 @@ p_timing() {
     c sh $FB stop
 }
 
+p_handoff() {
+    say "handoff from a running BlueZ 5 stack"
+    c sh $FB init
+    c sh $FB role sink
+    c sh $FB handoff
+    tail -n 8 /tmp/funeos-bt.log
+    bt_ps
+    ls -l /tmp/bt_init_ok /tmp/funeos-bt.stockboot /tmp/funeos-bt.ok 2>&1
+    c sh $FB init
+    c sh $FB handoff
+    tail -n 3 /tmp/funeos-bt.log
+    stock_off
+    rm -f /tmp/bt_init_ok /tmp/funeos-bt.stockboot
+}
+
 p_restore() {
     say "stock restore without a reboot"
     c sh $FB stop

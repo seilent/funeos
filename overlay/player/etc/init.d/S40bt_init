@@ -1,0 +1,45 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+fb=$r/usr/libexec/funeos-bt/funeos-bt
+if [ -r "$r/usr/share/funeos/stockrule.sh" ]; then
+    . "$r/usr/share/funeos/stockrule.sh"
+else
+    stock_rule() { return 0; }
+fi
+
+handoff_wait() {
+    local i p
+    for i in $(seq 1 20); do
+        p=$(cat "$r/tmp/funeos-bt.handoff" 2>/dev/null)
+        [ -n "$p" ] && [ -r "/proc/$p/cmdline" ] || return 0
+        case $(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null) in
+            *funeos-bt*) ;;
+            *) return 0 ;;
+        esac
+        sleep 0.2
+    done
+}
+
+case "$1" in
+    start)
+        mkdir -p "$r/tmp"
+        if stock_rule; then
+            : > "$r/tmp/funeos-bt.stockboot"
+            "$r/usr/bin/bt_aptx_init" 2>/dev/null
+            "$r/usr/bin/bt_init" &
+        else
+            ( setsid sh "$fb" init < /dev/null > /dev/null 2>&1 & )
+        fi
+        ;;
+    stop)
+        handoff_wait
+        if [ -e "$r/tmp/funeos-bt.ok" ]; then
+            FUNEOS_BT_WAIT=1 sh "$fb" stop < /dev/null > /dev/null 2>&1
+        else
+            "$r/usr/bin/bt_done"
+        fi
+        ;;
+esac
+
+exit 0

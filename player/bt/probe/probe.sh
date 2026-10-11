@@ -364,6 +364,22 @@ p_handoff() {
     rm -f /tmp/bt_init_ok /tmp/funeos-bt.stockboot
 }
 
+p_btcheck() {
+    say "bt thread on the live stack: 4 role switches, then kill -9 of bluealsad"
+    sh $FB stop
+    $P/funeos-btcheck $FB 45 4 > $L/btcheck.txt 2>&1 &
+    local b=$!
+    sleep 30
+    pids
+    kill -9 "$(cut -d' ' -f1 $run/bluealsad.pid)"
+    echo "killed bluealsad at $(up)"
+    wait $b
+    cat $L/btcheck.txt
+    bt_ps
+    grep -E 'start|term|kill|init done|failed' /tmp/funeos-bt.log | tail -n 30
+    c sh $FB stop
+}
+
 p_restore() {
     say "stock restore without a reboot"
     c sh $FB stop

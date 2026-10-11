@@ -24,6 +24,7 @@
 #include "../lib/library.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
+#include "../sys/sys.h"
 #include "../ui/app.h"
 #include "../ui/player.h"
 #include "../ui/tiles.h"
@@ -458,6 +459,72 @@ struct Backlight {
     }
 };
 
+struct Readers : SysReaders {
+    Player* player = nullptr;
+    fa::Engine* engine = nullptr;
+    Library* library = nullptr;
+    ArtService* art = nullptr;
+    Persist* persist = nullptr;
+    Markers* mk = nullptr;
+    std::string prefix, pause_file;
+    bool safe = false, held = false, stopped = false;
+
+    void hold_engine()
+    {
+        if (!engine)
+            return;
+        engine->hold();
+        for (int i = 0; i < 600 && !engine->held(); i++)
+            usleep(5000);
+        if (!engine->held())
+            fprintf(stderr, "funeos: engine hold not acknowledged\n");
+    }
+
+    void quiesce() override
+    {
+        if (held || stopped)
+            return;
+        if (player)
+            player->pause();
+        library->hold(true);
+        art->hold(true);
+        persist->hold(prefix);
+        hold_engine();
+        held = true;
+        printf("funeos: sd readers held\n");
+    }
+
+    void resume() override
+    {
+        if (!held || stopped)
+            return;
+        if (engine)
+            engine->reopen();
+        persist->hold("");
+        art->hold(false);
+        library->hold(false);
+        held = false;
+        printf("funeos: sd readers resumed\n");
+    }
+
+    void rescan() override
+    {
+        if (!safe && !stopped)
+            library->rescan();
+    }
+
+    void pause_at(SdStep s) override
+    {
+        if (trim(read_small(pause_file)) != sd_step_name(s))
+            return;
+        printf("funeos: sd_pause at %s, 30 s\n", sd_step_name(s));
+        for (int i = 0; i < 15; i++) {
+            sleep(2);
+            mk->heartbeat(now_ns() / 1000000);
+        }
+    }
+};
+
 long hwm_kb()
 {
     FILE* f = fopen("/proc/self/status", "r");
@@ -589,6 +656,24 @@ int main(int argc, char** argv)
     Library library;
     ArtService art;
     TileCache tiles;
+    std::string dev_dir = env("FUNEOS_DEV_DIR", "/data/funeos/dev");
+    bool sys_on = env("FUNEOS_SYS", "0") == "1";
+    Readers rd;
+    rd.library = &library;
+    rd.art = &art;
+    rd.persist = &persist;
+    rd.mk = &mk;
+    rd.prefix = dirs.root + "/";
+    rd.pause_file = dev_dir + "/sd_pause";
+    rd.safe = safe;
+    RealOps ops;
+    std::unique_ptr<Sys> sys;
+    if (sys_on) {
+        sys = std::make_unique<Sys>(env("FUNEOS_SYS_ROOT", ""), dirs.run, dev_dir, ops, rd);
+        if (sys->open())
+            watch(sys->fd());
+        rd.quiesce();
+    }
     ScanOptions so{dirs.root, dirs.data, dirs.run, env("FUNEOS_REQUIRE_MOUNT", "1") != "0", ~0ull};
     bool scan_now = env("FUNEOS_NO_SCAN", "0") == "0";
     if (library.start(so, &persist, scan_now))
@@ -621,6 +706,10 @@ int main(int argc, char** argv)
 #endif
     Player player(engine.get());
     player.attach(&persist, dirs.data, dirs.root);
+    rd.player = &player;
+    rd.engine = engine.get();
+    if (sys)
+        rd.hold_engine();
     fa::Headset headset;
     bool jack = headset.open(env("FUNEOS_JACK", "/sys/class/switch/headset/state"));
     if (headset.fd() >= 0)
@@ -634,6 +723,8 @@ int main(int argc, char** argv)
     light.set(light.level);
     bool lit = true;
     int64_t light_at = -1;
+    if (sys)
+        sys->start(now_ns() / 1000000);
 
     int64_t t0 = now_ns();
     int64_t start_ms = t0 / 1000000;
@@ -646,6 +737,26 @@ int main(int argc, char** argv)
     int64_t frame_target = 0;
     bool armed = false, first = true, running = true;
     std::vector<Event> evs;
+    bool powered_off = false;
+    auto power_off = [&]() {
+        printf("funeos: power off\n");
+        player.pause();
+        player.save_now();
+        rd.stopped = true;
+        if (engine)
+            engine->stop();
+        art.stop();
+        library.stop();
+        persist.stop();
+        mk.poweroff();
+        rd.pause_at(SdStep::Poweroff);
+        mk.stop();
+        sync();
+        if (sys->sd_state() == SdState::Mounted)
+            sys->sd().release(true);
+        sys->sd().park();
+        powered_off = true;
+    };
     auto arm = [&](int64_t now) {
         if (armed)
             return;
@@ -679,6 +790,8 @@ int main(int argc, char** argv)
             limit(app.wake_at());
         if (light_at >= 0)
             limit(light_at);
+        if (sys)
+            limit(sys->next_at());
         epoll_event ev[8];
         int n = epoll_wait(ep, ev, 8, timeout);
         now = now_ns();
@@ -720,6 +833,8 @@ int main(int argc, char** argv)
             } else if (fd == art.event_fd()) {
                 if (tiles.pump())
                     app.art_ready();
+            } else if (sys && fd == sys->fd()) {
+                sys->on_uevent();
             } else if (!in.read(fd, evs)) {
                 epoll_ctl(ep, EPOLL_CTL_DEL, fd, nullptr);
             }
@@ -734,6 +849,13 @@ int main(int argc, char** argv)
             app.event(e, nms);
         evs.clear();
         app.tick(nms);
+        if (sys) {
+            sys->tick(nms);
+            if (sys->poweroff_wanted()) {
+                power_off();
+                running = false;
+            }
+        }
         if (cycles > 0 && next_step == script.size() && nms >= start_ms + script.back().at + 1500)
             running = false;
         if (secs > 0 && nms >= start_ms + secs * 1000)
@@ -772,12 +894,14 @@ int main(int argc, char** argv)
     if (!lit || light_at >= 0)
         light.set(light.level);
     st.print(p);
-    player.save_now();
-    if (engine)
-        engine->stop();
-    art.stop();
-    library.stop();
-    persist.stop();
+    if (!powered_off) {
+        player.save_now();
+        if (engine)
+            engine->stop();
+        art.stop();
+        library.stop();
+        persist.stop();
+    }
     printf("funeos: exit, heartbeat %u, art decoded %u, art peak anon %ld kB\n", mk.seq(), art.decoded(),
            art.peak_anon_kb());
     return 0;

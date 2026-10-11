@@ -10,6 +10,7 @@ public:
     void first_frame(int64_t now_ms);
     void heartbeat(int64_t now_ms);
     void stop();
+    void poweroff();
     int healthy_s() const { return healthy_s_; }
     uint32_t seq() const { return seq_; }
 

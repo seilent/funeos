@@ -103,19 +103,23 @@ void Library::run()
         ScanStats st;
         std::shared_ptr<const Snapshot> next = scan_library(o_, cur, persist_, &found_, st);
         fprintf(stderr, "funeos: scan %s: %u tracks, %u parsed, %u reused, %u removed in %lld ms, peak anon %ld kB%s%s\n",
-                st.status == ScanStatus::Done ? "done" : st.status == ScanStatus::CardOut ? "card out" : "failed",
+                st.status != ScanStatus::Done ? (st.status == ScanStatus::CardOut ? "card out" : "failed")
+                : st.unchanged                ? "unchanged"
+                                              : "done",
                 st.tracks, st.parsed, st.reused, st.removed, (long long)st.ms, st.peak_anon_kb,
                 st.error.empty() ? "" : ", ", st.error.c_str());
         scanning_ = false;
+        bool fresh = next && next != cur;
         {
             std::lock_guard<std::mutex> l(mu_);
             last_ = st;
-            if (next)
+            if (fresh)
                 ready_ = next;
         }
-        if (next)
+        if (fresh) {
             cur = next;
-        signal_fd(efd_);
+            signal_fd(efd_);
+        }
     }
 }
 

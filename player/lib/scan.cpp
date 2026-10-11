@@ -285,6 +285,8 @@ private:
     uint32_t artist_of(uint32_t name);
     LibParts serialize();
     void sample();
+    bool unchanged() const;
+    bool start_paths(uint32_t upto);
     bool io_failed(int err) { return err == EIO || err == ENODEV || err == ENXIO || err == ESTALE; }
 
     const ScanOptions& o_;
@@ -295,7 +297,8 @@ private:
     Pool pool_;
     OldTable oldt_;
     IdSet ids_;
-    bool ids_ready_ = false, write_failed_ = false;
+    bool ids_ready_ = false, write_failed_ = false, writing_ = false;
+    std::string paths_path_;
     std::vector<std::pair<uint32_t, uint32_t>> reused_links_;
     std::vector<std::string> skip_;
     PathsWriter paths_;
@@ -513,10 +516,15 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
         if (std::find(links_.begin() + track_link_first_.back(), links_.end(), a) == links_.end())
             links_.push_back(a);
     }
-    PathRec pr{t.id, (int64_t)sb.st_mtime, (int64_t)sb.st_size, rel};
-    if (!paths_.add(pr, t.path)) {
-        write_failed_ = true;
+    bool same_slot = reuse && old->track == idx;
+    if (!writing_ && !same_slot && !start_paths(idx))
         return false;
+    if (writing_) {
+        PathRec pr{t.id, (int64_t)sb.st_mtime, (int64_t)sb.st_size, rel};
+        if (!paths_.add(pr, t.path)) {
+            write_failed_ = true;
+            return false;
+        }
     }
     tracks_.push_back(t);
     if (found_)
@@ -742,6 +750,47 @@ LibParts Scan::serialize()
     return q;
 }
 
+bool Scan::start_paths(uint32_t upto)
+{
+    writing_ = true;
+    if (!paths_.open(paths_path_, stamp_)) {
+        write_failed_ = true;
+        st_.error = paths_path_ + ": cannot write";
+        return false;
+    }
+    PathRec r;
+    for (uint32_t i = 0; i < upto; i++) {
+        if (!read_path_rec(old_->paths_fd(), old_->track(i).path, r) || !paths_.add(r, tracks_[i].path)) {
+            write_failed_ = true;
+            st_.error = paths_path_ + ": copy failed";
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Scan::unchanged() const
+{
+    if (!old_ || st_.parsed || st_.skipped || st_.removed || tracks_.size() != old_->tracks() ||
+        albums_.size() != old_->albums() || oldt_.new_of.size() != tracks_.size())
+        return false;
+    for (uint32_t i = 0; i < oldt_.new_of.size(); i++)
+        if (oldt_.new_of[i] != i)
+            return false;
+    for (uint32_t i = 0; i < albums_.size(); i++) {
+        const LibAlbum& o = old_->album(i);
+        const AlbumBuild& n = albums_[i];
+        const LibAlbum& r = n.rec;
+        bool name = (r.art_name == kNone) == (o.art_name == kNone) &&
+                    (r.art_name == kNone || strcmp(pool_.at(r.art_name), old_->str(o.art_name)) == 0);
+        if (!name || n.year != o.year || r.art_kind != o.art_kind || r.art_off != o.art_off || r.art_len != o.art_len ||
+            r.art_mtime != o.art_mtime || r.art_size != o.art_size || r.art_track != o.art_track ||
+            strcmp(pool_.at(n.title), old_->str(o.title)) != 0 || strcmp(pool_.at(n.artist), old_->str(o.artist)) != 0)
+            return false;
+    }
+    return true;
+}
+
 void Scan::sample()
 {
     long a = anon_kb();
@@ -777,12 +826,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     if (!load_old())
         fprintf(stderr, "funeos: scan: old paths.bin unusable, parsing every file\n");
     stamp_ = new_stamp();
-    std::string paths_path = o_.data_dir + "/" + kPathsFile;
-    if (!paths_.open(paths_path, stamp_)) {
-        st_.error = paths_path + ": cannot write";
-        done(ScanStatus::Failed);
-        return nullptr;
-    }
+    paths_path_ = o_.data_dir + "/" + kPathsFile;
     if (old_) {
         tracks_.reserve(old_->tracks() + 256);
         pool_.data.reserve(old_->head().n_pool + 4096);
@@ -801,6 +845,16 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
             st_.removed++;
     if (old_ && oldt_.recs.empty())
         st_.removed = old_->tracks() > st_.reused ? old_->tracks() - st_.reused : 0;
+    if (!writing_ && unchanged()) {
+        st_.unchanged = true;
+        done(ScanStatus::Done);
+        return old_;
+    }
+    if (!writing_ && !start_paths((uint32_t)tracks_.size())) {
+        paths_.abort();
+        done(ScanStatus::Failed);
+        return nullptr;
+    }
     std::vector<OldRec>().swap(oldt_.recs);
     std::vector<uint32_t>().swap(oldt_.slots);
     for (uint32_t a = 0; old_ && !oldt_.new_of.empty() && a < old_->artists(); a++) {
@@ -821,12 +875,12 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     std::vector<AlbumBuild>().swap(albums_);
     sample();
     if (!paths_.finish()) {
-        st_.error = paths_path + ": write failed";
+        st_.error = paths_path_ + ": write failed";
         done(ScanStatus::Failed);
         return nullptr;
     }
     std::string lib_path = o_.data_dir + "/" + kLibFile;
-    int fd = ::open(paths_path.c_str(), O_RDONLY | O_CLOEXEC);
+    int fd = ::open(paths_path_.c_str(), O_RDONLY | O_CLOEXEC);
     std::shared_ptr<const Snapshot> snap = Snapshot::build(std::move(parts), stamp_, fd);
     if (persist)
         persist->write(lib_path, snap, snap->segments());

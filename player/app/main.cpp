@@ -369,7 +369,10 @@ int run_scan(int argc, char** argv)
         std::shared_ptr<const Snapshot> s = scan_library(o, old, nullptr, &found, st);
         printf("SCAN pass %d: %s, %u tracks, %u albums, %u artists, parsed %u, reused %u, removed %u, skipped %u, "
                "dirs %u, %lld ms, peak anon %ld kB, VmHWM %ld kB, library.bin %ld kB, paths.bin %ld kB%s%s\n",
-               pass + 1, st.status == ScanStatus::Done ? "done" : st.status == ScanStatus::CardOut ? "card out" : "failed",
+               pass + 1,
+               st.status != ScanStatus::Done ? (st.status == ScanStatus::CardOut ? "card out" : "failed")
+               : st.unchanged                ? "unchanged"
+                                             : "done",
                st.tracks, s ? s->albums() : 0, s ? s->artists() : 0, st.parsed, st.reused, st.removed, st.skipped,
                st.dirs, (long long)st.ms, st.peak_anon_kb, hwm_kb(), file_kb(o.data_dir + "/" + kLibFile),
                file_kb(o.data_dir + "/" + kPathsFile), st.error.empty() ? "" : ", ", st.error.c_str());

@@ -14,7 +14,14 @@ mkdir -p /tmp/funeos-bench
 secs=${SECS:-30}
 grab() {
     usleep $(($1 * 1000))
-    cat /dev/fb0 > "fb-$2-$3.raw"
+    rm -f /tmp/funeos-bench/funeos.fb
+    kill -USR1 $pid
+    n=0
+    while [ ! -e /tmp/funeos-bench/funeos.fb ] && [ $n -lt 40 ]; do
+        usleep 50000
+        n=$((n + 1))
+    done
+    mv /tmp/funeos-bench/funeos.fb "fb-$2-$3.raw"
 }
 for mode in ${MODES:-warp+kick copy+kick direct+kick}; do
     echo "== $mode"

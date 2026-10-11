@@ -180,7 +180,7 @@ void apply_step(int what, int64_t ms, Input& in, std::vector<Event>& out)
 int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
 {
     Presenter p;
-    if (!p.open(env("FD_PRESENT", "copy+kick"), false))
+    if (!p.open(env("FD_PRESENT", "warp+kick"), false))
         return 1;
     App app(fonts);
     app.start(0);
@@ -251,7 +251,7 @@ int main()
     int sfd = signalfd(-1, &mask, SFD_CLOEXEC);
 
     Presenter p;
-    if (!p.open(env("FD_PRESENT", "copy+kick"), env("FD_FB", "") != "mem"))
+    if (!p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
         return 1;
     Input in;
     in.open_all(getenv("FUNEOS_TOUCHLOG") != nullptr);

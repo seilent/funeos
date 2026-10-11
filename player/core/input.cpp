@@ -172,11 +172,11 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out)
     if (value == 2)
         return;
     switch (code) {
-    case KEY_RIGHT:
+    case KEY_LEFT:
         if (value)
             out.push_back({Ev::KnobCw, ms});
         return;
-    case KEY_LEFT:
+    case KEY_RIGHT:
         if (value)
             out.push_back({Ev::KnobCcw, ms});
         return;

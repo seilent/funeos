@@ -102,6 +102,29 @@ void Canvas::blit(const Image& img, int x, int y, int a)
     }
 }
 
+void Canvas::blit_scaled(const Image& img, int x, int y, int scale, int ox, int oy, int a)
+{
+    if (a <= 0 || scale <= 0 || img.w <= 0)
+        return;
+    auto fwd = [&](int v, int o) { return o + (int)(((int64_t)(v - o) * scale) >> 16); };
+    int cx = x + ox, cy = y + oy;
+    Rect d = Rect{fwd(x, cx) - 1, fwd(y, cy) - 1, fwd(x + img.w, cx) + 1, fwd(y + img.h, cy) + 1}.intersect(clip_);
+    int64_t inv = ((int64_t)1 << 32) / scale;
+    for (int py = d.y0; py < d.y1; py++) {
+        int sy = cy + (int)(((int64_t)(py - cy) * inv + (1 << 15)) >> 16) - y;
+        if (sy < 0 || sy >= img.h)
+            continue;
+        for (int px = d.x0; px < d.x1; px++) {
+            int sx = cx + (int)(((int64_t)(px - cx) * inv + (1 << 15)) >> 16) - x;
+            if (sx < 0 || sx >= img.w)
+                continue;
+            uint32_t v = img.mem[(size_t)(img.w - 1 - sx) * img.h + sy];
+            uint32_t& o = s_.at(px, py);
+            o = a >= 256 ? v : blend_px(o, v, a);
+        }
+    }
+}
+
 void Canvas::coverage(const uint8_t* rot, int w, int h, int x, int y, uint32_t rgb, int a)
 {
     Rect pr = Rect{x, y, x + w, y + h}.intersect(clip_);

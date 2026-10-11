@@ -86,8 +86,9 @@ toolchain() {
 }
 
 lib=(core/curves.cpp core/input.cpp core/markers.cpp core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp
-    gfx/png.cpp gfx/present.cpp gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/index.cpp lib/library.cpp lib/persist.cpp
-    lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp ui/app.cpp ui/hub.cpp ui/list.cpp ui/overlay.cpp ui/tiles.cpp)
+    gfx/glyph.cpp gfx/png.cpp gfx/present.cpp gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/index.cpp lib/library.cpp
+    lib/persist.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp ui/app.cpp ui/hub.cpp ui/list.cpp
+    ui/overlay.cpp ui/tiles.cpp)
 tests=(tests/test.cpp tests/lib_test.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none

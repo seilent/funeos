@@ -2,8 +2,9 @@
 
 Custom firmware for the HiBy AP80.
 
-Status at `b571faa` (2026-10-11): `funeos-adb.upt` is installed on the AP80 and gives a root ADB shell in dock
-mode; the flash is backed up and the benchmark has run. See docs/DEVICE.md and docs/BENCH.md.
+Status at `afc5a45` (2026-10-11): the AP80 runs `funeos-player.upt`, flashed through recovery. ADB comes from the
+K90adb gadget (`mass_storage,adb`, serial `0123456789ABCDEF`). The flash is backed up and the benchmark has run. See
+docs/DEVICE.md and docs/BENCH.md.
 
 ## Layout
 
@@ -56,9 +57,11 @@ variant and restarts it.
 
 ## Docs
 
-- docs/AP80.md: hardware, boot, init, USB and update format of stock v2.3
+- docs/AP80.md: hardware, boot, init, USB and update format of stock v2.3, and facts observed on the
+  device
 - docs/FIRMWARE.md: what `fw.sh` and `kverify.sh` do and check
 - docs/BENCH.md: benchmark tests and output
+- docs/DESIGN.md:  design adapted to the AP80, parity matrix and input map
 - docs/PLAYER.md: `funeos` build, rendering, input, playback, screens and device runs
 - docs/AUDIO.md: audio engine, decoders, DAC sequence, volume, queue, state and `funeos-play`
 - docs/DEVICE.md: device procedure, backup, flashing, launcher, dev loop and way back

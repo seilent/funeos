@@ -214,6 +214,8 @@ void Engine::output_loop()
     uint32_t hist_count = 0;
     uint64_t stat_frames = 0;
 
+    bool live = false, live_wait = false;
+
     int vol_target = -1;
     int vol_cur = -1;
     int vol_step = 1;
@@ -310,7 +312,8 @@ void Engine::output_loop()
             ev.track = playing.track;
             ev.fmt = playing.fmt;
             ev.sink = info;
-            post(ev);
+            if (playing.track != kLiveTrack)
+                post(ev);
         }
         if (have_playing && hw >= playing.pos)
             publish_pos(playing.start_frame + (hw - playing.pos));
@@ -465,6 +468,7 @@ void Engine::output_loop()
         nb = 0;
         last_gen = 0;
         row = nullptr;
+        live = false;
     };
 
     auto open_stream = [&](const RecHeader* r) {
@@ -489,6 +493,12 @@ void Engine::output_loop()
         begin_stat();
         eq_reset(eqst);
         open = true;
+        live = (r->fmt.pad & kLiveFlag) != 0;
+        if (live) {
+            live_rs_.setup_servo(fmt.rate);
+            servo_.start(fmt.rate, LiveParams{live_p_ms_.load(), live_b_ms_.load()});
+            live_wait = true;
+        }
         select_row();
         ramp_step();
         EngineEvent ev;
@@ -497,11 +507,13 @@ void Engine::output_loop()
         ev.track = r->track;
         ev.fmt = fmt;
         ev.sink = info;
-        post(ev);
+        if (!live)
+            post(ev);
         return true;
     };
 
     auto forget_stream = [&]() {
+        live = false;
         written = 0;
         fill = 0;
         replay = 0;
@@ -543,7 +555,8 @@ void Engine::output_loop()
         if (ok && (si.format != info.format || si.channels != info.channels)) {
             mix_sync(MixMute, 1);
             sink_->close();
-            ok = false;
+            forget_stream();
+            return;
         }
         if (!ok) {
             EngineEvent ev;
@@ -612,9 +625,44 @@ void Engine::output_loop()
         }
     };
 
+    auto sink_lost = [&]() {
+        do_pause();
+        paused_ = true;
+        EngineEvent ev;
+        ev.type = EngineEvent::SinkLost;
+        post(ev);
+    };
+
+    auto silence = [&]() {
+        uint32_t b = block - fill;
+        memset(work_ + size_t(fill) * info.channels, 0, size_t(b) * info.channels * sizeof(int32_t));
+        fill = 0;
+        write_block(block, false);
+    };
+
     while (!quit_) {
         OutputCmd oc;
         while (ui_out_.pop(oc)) {
+            if (oc.type == OutputCmd::Reroute) {
+                if (open && !live) {
+                    if (fill)
+                        write_block(fill, blk_bypass);
+                    fill = 0;
+                    do_pause();
+                    do_resume();
+                } else if (open) {
+                    if (fill)
+                        write_block(fill, blk_bypass);
+                    fill = 0;
+                    dac_close(false);
+                    nb = 0;
+                    last_gen = 0;
+                    live = false;
+                    have_playing = false;
+                    anchored = false;
+                }
+                continue;
+            }
             if (oc.type == OutputCmd::Volume) {
                 vol_target = oc.value;
                 ramp_step();
@@ -622,7 +670,7 @@ void Engine::output_loop()
                 if (!paused)
                     do_pause();
             } else if (oc.type == OutputCmd::Resume) {
-                if (paused)
+                if (paused && !out_hold_.load() && !paused_.load())
                     do_resume();
             }
         }
@@ -655,6 +703,13 @@ void Engine::output_loop()
             continue;
         }
         if (!r) {
+            if (open && live && !live_eof_.load()) {
+                if (!live_wait)
+                    live_under_.fetch_add(1);
+                live_wait = true;
+                silence();
+                continue;
+            }
             sleep_us(open ? 1000 : 5000);
             continue;
         }
@@ -671,11 +726,29 @@ void Engine::output_loop()
             drain_close();
             ring_.release();
             consumed = 0;
-            post(ev);
+            if (r->track != kLiveTrack)
+                post(ev);
             continue;
         }
-        if (open && !joinable(fmt, r->fmt))
+        bool want_live = (r->fmt.pad & kLiveFlag) != 0;
+        if (open && want_live == live && !live && !joinable(fmt, r->fmt)) {
+            SinkInfo si;
+            if (fill)
+                write_block(fill, blk_bypass);
+            fill = 0;
+            if (sink_->retune(r->fmt, si)) {
+                fmt = r->fmt;
+                info = si;
+                block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
+                eq_reset(eqst);
+                select_row();
+                ramp_step();
+            } else {
+                drain_close();
+            }
+        } else if (open && (want_live != live || !joinable(fmt, r->fmt))) {
             drain_close();
+        }
         if (!open && !open_stream(r)) {
             add_drop(r->gen, r->gen + 1);
             continue;
@@ -692,6 +765,47 @@ void Engine::output_loop()
         uint32_t n = std::min(block - fill, r->frames - consumed);
         uint32_t ch = info.channels;
         const uint8_t* src = rec_payload(r) + size_t(consumed) * frame_bytes(r->fmt);
+        if (live) {
+            uint32_t ring_frames = ring_.used_bytes() / frame_bytes(r->fmt);
+            ring_frames = ring_frames > consumed ? ring_frames - consumed : 0;
+            if (live_wait) {
+                if (ring_frames < servo_.prebuffer() && !live_eof_.load()) {
+                    if (written)
+                        silence();
+                    else
+                        sleep_us(2000);
+                    continue;
+                }
+                live_wait = false;
+                while (written < info.buffer)
+                    silence();
+            }
+            copy_work(src, r->fmt, n, live_in_, ch);
+            uint32_t used = 0;
+            fill += live_rs_.run(live_in_, n, work_ + size_t(fill) * ch, block - fill, &used);
+            consumed += used;
+            if (consumed >= r->frames) {
+                ring_.release();
+                consumed = 0;
+            }
+            if (fill == block) {
+                fill = 0;
+                write_block(block, false);
+                if (sink_->stalled()) {
+                    sink_lost();
+                    continue;
+                }
+                int32_t e = servo_.update(ring_frames, block);
+                live_rs_.set_drift(e);
+                live_drift_ = e;
+                live_fill_ = ring_frames;
+                uint32_t delay = 0;
+                timespec ts{};
+                sink_->position(delay, ts);
+                live_delay_ = ring_frames + delay + live_rs_.buffered();
+            }
+            continue;
+        }
         if (fill == 0)
             blk_bypass = row == nullptr;
         if (blk_bypass)
@@ -708,6 +822,8 @@ void Engine::output_loop()
             uint32_t b = fill;
             fill = 0;
             write_block(b, blk_bypass);
+            if (sink_->stalled())
+                sink_lost();
         }
     }
 

@@ -108,7 +108,8 @@ audio() {
     "$here/audio/build.sh" "$target" "$out/audio" > "$out/audio-$target.log" 2>&1 ||
         { tail -n 20 "$out/audio-$target.log" >&2; exit 1; }
     aobjs=()
-    for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg alac mp4 engine output queue session state jack; do
+    for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg alac mp4 engine output queue session state jack resample \
+        pipesink; do
         aobjs+=("$a/fa/$s.o")
     done
     [[ $target == mips ]] && aobjs+=("$a/fa/alsa.o")

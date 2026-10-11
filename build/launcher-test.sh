@@ -30,6 +30,7 @@ plan=$(sed -n "${n}p" "$r/plan")
 up() { cut -d' ' -f1 /proc/uptime; }
 echo "$n $self args=[$*] runs=$(cat "$r/data/funeos/runs" 2>/dev/null) c=$(cat "$t/funeos.crashes" 2>/dev/null) $plan" >> "$r/ev/starts.log"
 echo $$ > "$r/ev/pid.$$"
+echo "${FUNEOS_SYS:-}" > "$r/ev/sys.$n"
 echo $n > "$r/ev/starts"
 trap 'echo "$n term $(up)" >> "$r/ev/events"; : > "$t/funeos.stop"; : > "$r/data/funeos/clean"; rm -f "$r/ev/pid.$$"; exit 0' TERM
 seq=0
@@ -52,7 +53,9 @@ while (($#)); do
         ignoreterm) trap '' TERM ;;
         segv) rm -f "$r/ev/pid.$$"; kill -SEGV $$ ;;
         exit) rm -f "$r/ev/pid.$$"; exit "$2" ;;
+        pwcrash) : > "$t/funeos.poweroff"; rm -f "$r/ev/pid.$$"; kill -SEGV $$ ;;
         poweroff)
+            : > "$t/funeos.poweroff"
             : > "$t/funeos.stop"
             for ((i = 0; i < 30; i++)); do
                 [[ -e $t/funeos.n0 ]] && break
@@ -69,12 +72,21 @@ rm -f "$r/ev/pid.$$"
 EOF
 }
 
+fake_poweroff() {
+    cat <<'EOF'
+#!/bin/bash
+r=$(readlink -f "$0")
+r=${r%/sbin/poweroff}
+cut -d' ' -f1 /proc/uptime >> "$r/ev/poweroff"
+EOF
+}
+
 fake_stock() {
     cat <<'EOF'
 #!/bin/bash
 r=$(readlink -f "$0")
 r=${r%/usr/bin/hiby_player.sh}
-echo "$$ lun=[$(cat "$r/sys/class/android_usb/android0/f_mass_storage/lun/file")]" >> "$r/ev/stock.log"
+echo "$$ lun=[$(cat "$r/sys/class/android_usb/android0/f_mass_storage/lun/file")] sd0=$([[ -d $r/mnt/sd_0 ]] && echo 1 || echo 0)" >> "$r/ev/stock.log"
 exec sleep 600
 EOF
 }
@@ -82,16 +94,19 @@ EOF
 mkroot() {
     root=$base/$1
     rm -rf "$root"
-    mkdir -p "$root"/{tmp,data/funeos,usr/bin,ev,etc/init.d}
+    mkdir -p "$root"/{tmp,data/funeos,usr/bin,sbin,ev,etc/init.d,proc,mnt}
     local gd=$root/sys/class/android_usb/android0
     mkdir -p "$gd/f_mass_storage/lun" "$root/sys/class/power_supply/usb"
     echo mass_storage,adb > "$gd/functions"
     echo 1 > "$gd/enable"
+    echo CONFIGURED > "$gd/state"
+    : > "$root/proc/mounts"
     : > "$gd/f_mass_storage/lun/file"
     echo 1 > "$root/sys/class/power_supply/usb/online"
     fake_player > "$root/usr/bin/funeos"
     fake_stock > "$root/usr/bin/hiby_player.sh"
-    chmod 755 "$root/usr/bin/funeos" "$root/usr/bin/hiby_player.sh"
+    fake_poweroff > "$root/sbin/poweroff"
+    chmod 755 "$root/usr/bin/funeos" "$root/usr/bin/hiby_player.sh" "$root/sbin/poweroff"
     sed "s|/usr/bin/funeos.sh|sh $launcher|" "$s92" > "$root/etc/init.d/S92"
     printf '%s\n' "${2:-run}" > "$root/plan"
     fails=()
@@ -317,9 +332,43 @@ t_row_poweroff() {
     expect "launcher ended" until_true 12 no_lock
     expect "n0 seen before poweroff, n 0" grep -q "poweroff n0=1 runs=0" "$root/ev/events"
     expect "n 0" eq "$(runs)" 0
+    expect "poweroff run once" eq "$(wc -l < "$root/ev/poweroff" 2>/dev/null)" 1
     sleep 3
     expect "no new start" eq "$(starts)" 1
     finish row_poweroff
+}
+
+t_poweroff_crash() {
+    mkroot poweroff_crash "wait 2 pwcrash"
+    setn 1
+    launch
+    expect "started" until_true 8 starts_ge 1
+    expect "poweroff after a crash past the marker" until_true 12 test -s "$root/ev/poweroff"
+    expect "launcher ended" until_true 4 no_lock
+    expect "n 0" eq "$(runs)" 0
+    expect "c not raised" eq "$(crashes)" 0
+    sleep 3
+    expect "no new start" eq "$(starts)" 1
+    finish poweroff_crash
+}
+
+t_poweroff_stale() {
+    mkroot poweroff_stale
+    plan "wait 1 segv" "run"
+    : > "$root/tmp/funeos.poweroff"
+    launch
+    expect "second start" until_true 10 starts_ge 2
+    expect "a marker from before the start is deleted" test ! -e "$root/ev/poweroff"
+    expect "c 1" eq "$(crashes)" 1
+    finish poweroff_stale
+}
+
+t_sys_env() {
+    mkroot sys_env
+    launch
+    expect "started" until_true 8 starts_ge 1
+    expect "FUNEOS_SYS=1" eq "$(cat "$root/ev/sys.1")" 1
+    finish sys_env
 }
 
 t_row_stop_cmd() {
@@ -554,10 +603,81 @@ t_walk_stock_lun_wait() {
     sleep 3
     expect "still waiting" test ! -e "$root/ev/stock.log"
     echo 0 > "$root/sys/class/power_supply/usb/online"
-    expect "stock after unplug" until_true 6 stocked
+    expect "stock after unplug" until_true 10 stocked
     expect "lun cleared before stock" grep -q "lun=\[\]" "$root/ev/stock.log"
     expect "n 3" eq "$(runs)" 3
     finish walk_stock_lun_wait
+}
+
+stock_wait() {
+    mkroot "$1"
+    setn 3
+    echo /dev/mmcblk0 > "$root/sys/class/android_usb/android0/f_mass_storage/lun/file"
+    launch
+    until_true 8 test -e "$root/tmp/funeos.launcher.lock/mode"
+}
+
+t_stock_wait_online() {
+    local t0 t1
+    stock_wait stock_wait_online
+    echo 0 > "$root/sys/class/power_supply/usb/online"
+    sleep 3
+    echo 1 > "$root/sys/class/power_supply/usb/online"
+    sleep 5
+    expect "online 0 under 3 polls keeps waiting" test ! -e "$root/ev/stock.log"
+    t0=$(date +%s.%N)
+    echo 0 > "$root/sys/class/power_supply/usb/online"
+    expect "online 0 on 3 polls: stock" until_true 12 stocked
+    t1=$(date +%s.%N)
+    expect "after 4 to 8 s" awk -v a="$t0" -v b="$t1" 'BEGIN {d = b - a; exit !(d >= 4 && d <= 8)}'
+    expect "lun cleared" grep -q "lun=\[\]" "$root/ev/stock.log"
+    finish stock_wait_online
+}
+
+t_stock_wait_disconnected() {
+    stock_wait stock_wait_disconnected
+    echo DISCONNECTED > "$root/sys/class/android_usb/android0/state"
+    sleep 3
+    echo CONFIGURED > "$root/sys/class/android_usb/android0/state"
+    sleep 5
+    expect "DISCONNECTED under 3 polls keeps waiting" test ! -e "$root/ev/stock.log"
+    echo DISCONNECTED > "$root/sys/class/android_usb/android0/state"
+    expect "DISCONNECTED on 3 polls with online 1: stock" until_true 12 stocked
+    expect "lun cleared" grep -q "lun=\[\]" "$root/ev/stock.log"
+    finish stock_wait_disconnected
+}
+
+t_stock_wait_eject() {
+    stock_wait stock_wait_eject
+    sleep 3
+    expect "still waiting" test ! -e "$root/ev/stock.log"
+    : > "$root/sys/class/android_usb/android0/f_mass_storage/lun/file"
+    expect "empty lun on one poll: stock" until_true 4 stocked
+    finish stock_wait_eject
+}
+
+t_stock_stray() {
+    mkroot stock_stray
+    setn 3
+    mkdir "$root/mnt/sd_0"
+    launch
+    expect "stock" until_true 8 stocked
+    expect "empty stray /mnt/sd_0 removed before stock" grep -q "sd0=0" "$root/ev/stock.log"
+    new_boot
+    rm -f "$root/ev/stock.log"
+    mkdir -p "$root/mnt/sd_0"
+    echo "/dev/mmcblk0p1 /mnt/sd_0 vfat rw 0 0" > "$root/proc/mounts"
+    launch
+    expect "stock again" until_true 8 stocked
+    expect "a mounted /mnt/sd_0 is kept" grep -q "sd0=1" "$root/ev/stock.log"
+    : > "$root/proc/mounts"
+    new_boot
+    rm -f "$root/ev/stock.log"
+    echo x > "$root/mnt/sd_0/f"
+    launch
+    expect "stock with a non empty one" until_true 8 stocked
+    expect "a non empty one is left" test -e "$root/mnt/sd_0/f"
+    finish stock_stray
 }
 
 t_stale_lock() {

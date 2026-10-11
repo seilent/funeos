@@ -17,6 +17,7 @@ public:
     bool start(const ScanOptions& o, Persist* persist, bool scan_now);
     void stop();
     void rescan();
+    void hold(bool on);
     int event_fd() const { return efd_; }
     std::shared_ptr<const Snapshot> take();
     bool scanning() const { return scanning_.load(); }
@@ -33,7 +34,8 @@ private:
     std::condition_variable cv_;
     std::shared_ptr<const Snapshot> ready_;
     ScanStats last_;
-    bool quit_ = false, want_ = false;
+    bool quit_ = false, want_ = false, held_ = false;
+    std::atomic<bool> cancel_{false};
     std::atomic<bool> scanning_{false};
     std::atomic<int> found_{0};
     int efd_ = -1;

@@ -1,0 +1,83 @@
+#pragma once
+#include <cstdint>
+#include <deque>
+#include <string>
+
+#include "battery.h"
+#include "sd.h"
+#include "uevent.h"
+#include "usb.h"
+
+namespace fd {
+
+class SysReaders {
+public:
+    virtual ~SysReaders() {}
+    virtual void quiesce() = 0;
+    virtual void resume() = 0;
+    virtual void rescan() = 0;
+    virtual void pause_at(SdStep s) = 0;
+};
+
+struct SysEvent {
+    enum Type { Toast, LowBattery, UsbDialog, UsbDialogClose, ConfirmClose } type;
+    SdNote note = SdNote::CardError;
+    int capacity = 0;
+};
+
+enum class PowerOff { Started, NeedConfirm, Refused };
+
+class Sys : private SdHooks {
+public:
+    Sys(const std::string& root, const std::string& run_dir, const std::string& dev_dir, SysOps& ops, SysReaders& r);
+    bool open();
+    int fd() const { return sock_.fd(); }
+    void start(int64_t now_ms);
+    void on_uevent();
+    void tick(int64_t now_ms);
+    int64_t next_at() const { return next_; }
+    bool take(SysEvent& e);
+
+    SdState sd_state() const { return sd_.state(); }
+    SdMachine& sd() { return sd_; }
+    bool usb_configured() const { return usb_.configured(); }
+    bool usb_offered() const { return usb_.offered(); }
+    bool usb_dialog() const { return usb_.dialog(); }
+    UsbMode usb_mode() const { return usb_.mode(); }
+    UsbMode usb_row() const { return usb_.row(); }
+    void keep_playing() { usb_.keep_playing(); }
+    bool usb_storage(bool from_dialog);
+    bool set_usb_mode(UsbMode m) { return usb_.set_row(m); }
+    bool needs_confirm() const { return sd_.state() == SdState::Exported; }
+    bool leave_storage(UsbLeave why) { return usb_.leave(why); }
+    void retry() { sd_.retry(); }
+    PowerOff power_off(bool confirmed);
+    bool poweroff_wanted() const { return poweroff_; }
+    int battery_capacity() const { return batt_.capacity(); }
+    bool charging() const { return batt_.charging(); }
+    bool external_power() const { return batt_.external(); }
+
+private:
+    void quiesce() override { r_.quiesce(); }
+    void resume() override { r_.resume(); }
+    void rescan() override { r_.rescan(); }
+    void drain() override;
+    void step(SdStep s) override { r_.pause_at(s); }
+    void note(SdNote n) override;
+    void push(const SysEvent& e);
+    void dispatch(const Uevent& e);
+    void collect();
+
+    SysReaders& r_;
+    SdMachine sd_;
+    Usb usb_;
+    Battery batt_;
+    UeventSocket sock_;
+    std::deque<Uevent> pending_;
+    std::deque<SysEvent> ev_;
+    int64_t next_ = 0;
+    int polls_ = 0;
+    bool poweroff_ = false;
+};
+
+}

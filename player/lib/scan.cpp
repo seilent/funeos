@@ -288,6 +288,13 @@ private:
     bool unchanged() const;
     bool start_paths(uint32_t upto);
     bool io_failed(int err) { return err == EIO || err == ENODEV || err == ENXIO || err == ESTALE; }
+    bool cancelled()
+    {
+        if (!o_.cancel || !o_.cancel->load())
+            return false;
+        st_.error = "cancelled";
+        return true;
+    }
 
     const ScanOptions& o_;
     std::shared_ptr<const Snapshot> old_;
@@ -538,6 +545,8 @@ bool Scan::walk()
     std::vector<std::pair<std::string, struct stat>> files;
     std::vector<std::string> names, subdirs;
     while (!stack.empty()) {
+        if (cancelled())
+            return false;
         std::string rel = stack.back();
         stack.pop_back();
         std::string abs = rel.empty() ? o_.root : o_.root + "/" + rel;
@@ -596,12 +605,15 @@ bool Scan::walk()
         closedir(d);
         for (auto it = subdirs.rbegin(); it != subdirs.rend(); ++it)
             stack.push_back(*it);
-        for (auto& f : files)
+        for (auto& f : files) {
+            if (cancelled())
+                return false;
             if (!file(rel.empty() ? f.first : rel + "/" + f.first, f.first.c_str(), f.second, art)) {
                 if (st_.error.empty())
                     st_.error = rel + "/" + f.first + ": read failed";
                 return false;
             }
+        }
     }
     return true;
 }

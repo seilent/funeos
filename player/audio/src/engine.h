@@ -40,7 +40,7 @@ struct StreamStat {
 };
 
 struct DecodeCmd {
-    enum Type : uint8_t { Play, Edit, Seek, Extend } type;
+    enum Type : uint8_t { Play, Edit, Seek, Extend, Hold, Reopen } type;
     std::vector<std::string>* queue;
     std::vector<uint32_t>* keys;
     uint32_t index;
@@ -76,10 +76,13 @@ public:
     void resume();
     void set_volume(int value, bool known);
     void set_eq(EqSet* set);
+    void hold();
+    void reopen();
     bool poll(EngineEvent& ev);
 
     bool rt() const { return rt_; }
     bool paused() const { return paused_.load(); }
+    bool held() const { return held_ack_.load() == hold_req_ && held_.load(); }
     int output_tid() const { return out_tid_.load(); }
     int decode_tid() const { return dec_tid_.load(); }
     uint32_t xruns() const { return xruns_.load(); }
@@ -149,6 +152,9 @@ private:
     size_t locked_bytes_ = 0;
     std::atomic<bool> quit_{false};
     std::atomic<bool> paused_{false};
+    std::atomic<bool> held_{false};
+    std::atomic<uint32_t> held_ack_{0};
+    uint32_t hold_req_ = 0;
     std::atomic<int> out_tid_{0};
     std::atomic<int> dec_tid_{0};
     std::atomic<uint32_t> xruns_{0};

@@ -55,6 +55,8 @@ void Markers::heartbeat(int64_t now)
     }
 }
 
+void Markers::poweroff() { put(dir_ + "/funeos.poweroff", ""); }
+
 void Markers::stop()
 {
     write_atomic(clean_, "", 0);

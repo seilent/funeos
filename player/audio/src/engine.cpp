@@ -214,6 +214,16 @@ void Engine::seek_key(uint64_t frame, uint32_t key)
     push_cmd(DecodeCmd{DecodeCmd::Seek, nullptr, nullptr, 0, frame, key, true});
 }
 
+void Engine::hold()
+{
+    push_cmd(DecodeCmd{DecodeCmd::Hold, nullptr, nullptr, ++hold_req_, 0, 0, false});
+}
+
+void Engine::reopen()
+{
+    push_cmd(DecodeCmd{DecodeCmd::Reopen, nullptr, nullptr, 0, 0, 0, false});
+}
+
 void Engine::push_out(const OutputCmd& c)
 {
     while (!ui_out_.push(c))
@@ -342,8 +352,13 @@ void Engine::decode_loop()
     uint32_t done = 0;
     struct Hist {
         uint32_t gen, track, key;
+        uint64_t at;
     } hist[32] = {};
     uint32_t hn = 0;
+    bool held = false;
+    uint32_t held_track = 0;
+    uint64_t held_frame = 0;
+    bool held_moved = false;
 
     auto key_of = [&](uint32_t i) { return i < keys.size() ? keys[i] : i; };
     auto take = [&](DecodeCmd& c) {
@@ -421,7 +436,7 @@ void Engine::decode_loop()
             }
             cur = i;
             gen = next_gen++;
-            hist[hn++ % 32] = Hist{gen, cur, key_of(cur)};
+            hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at};
             frame = at;
             if (announce)
                 event(EngineEvent::Decoding, key_of(i));
@@ -436,7 +451,54 @@ void Engine::decode_loop()
         while (dec_cmds_.pop(c)) {
             done++;
             last_end_ = 0;
-            if (c.type == DecodeCmd::Play) {
+            if (c.type == DecodeCmd::Hold) {
+                if (!held) {
+                    uint32_t pg = play_gen_.load();
+                    Hist* h = pg >= floor_gen ? find_hist(pg) : nullptr;
+                    Hist* g = find_hist(gen);
+                    held_track = h ? h->track : cur;
+                    held_frame = h ? position() : dec && g ? g->at : 0;
+                    dec.reset();
+                    flush_all();
+                    ra_.close_all();
+                    next_path.clear();
+                    held = true;
+                    held_moved = false;
+                }
+                held_ = true;
+                held_ack_ = c.index;
+            } else if (c.type == DecodeCmd::Reopen) {
+                if (held) {
+                    held = false;
+                    held_ = false;
+                    if (held_track < queue.size())
+                        open_track(held_track, held_frame, held_moved);
+                }
+            } else if (held) {
+                if (c.type == DecodeCmd::Play || c.type == DecodeCmd::Edit) {
+                    take(c);
+                    flush_all();
+                    held_track = c.index;
+                    held_frame = c.type == DecodeCmd::Play ? c.frame : 0;
+                    held_moved = true;
+                } else if (c.type == DecodeCmd::Extend) {
+                    if (keys.empty() && c.keys)
+                        for (uint32_t i = 0; i < queue.size(); i++)
+                            keys.push_back(i);
+                    queue.insert(queue.end(), c.queue->begin(), c.queue->end());
+                    if (c.keys)
+                        keys.insert(keys.end(), c.keys->begin(), c.keys->end());
+                    delete c.queue;
+                    delete c.keys;
+                } else {
+                    held_frame = c.frame;
+                    for (uint32_t i = 0; c.has_key && i < queue.size(); i++)
+                        if (key_of(i) == c.key) {
+                            held_track = i;
+                            break;
+                        }
+                }
+            } else if (c.type == DecodeCmd::Play) {
                 take(c);
                 dec.reset();
                 flush_all();
@@ -499,7 +561,7 @@ void Engine::decode_loop()
                 flush_all();
                 if (dec && target && gen == target && dec->seek(c.frame)) {
                     gen = next_gen++;
-                    hist[hn++ % 32] = Hist{gen, cur, key_of(cur)};
+                    hist[hn++ % 32] = Hist{gen, cur, key_of(cur), c.frame};
                     frame = c.frame;
                 } else {
                     open_track(t, c.frame, false);

@@ -1021,6 +1021,9 @@ void App::set_prefs(PrefStore* p)
 
 void App::apply_eq()
 {
+    const std::string& key = eqs_.key(0);
+    if (key != "off" && key != "custom" && !eqs_.listed_once())
+        return;
     const EqProfileI* p = eqs_.active(0);
     if (!player_ || (eq_sent_ && eq_sent_on_ == (p != nullptr) && (!p || *p == eq_sent_p_)))
         return;

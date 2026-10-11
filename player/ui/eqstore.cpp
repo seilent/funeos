@@ -436,6 +436,7 @@ bool EqStore::poll()
 
 void EqStore::set_sources(std::vector<EqSource> list)
 {
+    listed_once_ = true;
     sources_ = std::move(list);
     rev_++;
 }

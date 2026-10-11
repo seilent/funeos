@@ -75,6 +75,7 @@ public:
     const EqProfileI& custom(int out) const { return custom_[out]; }
     const std::vector<EqSource>& sources() const { return sources_; }
     uint32_t rev() const { return rev_; }
+    bool listed_once() const { return listed_once_; }
     bool tick(int64_t now);
     void flush();
     int64_t due() const;
@@ -94,6 +95,7 @@ private:
     bool dirty_[kEqOutputs] = {false, false};
     int64_t changed_[kEqOutputs] = {0, 0};
     uint32_t rev_ = 1;
+    bool listed_once_ = false;
     std::thread th_;
     mutable std::mutex mu_;
     std::condition_variable cv_;

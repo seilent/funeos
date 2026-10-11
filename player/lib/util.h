@@ -9,6 +9,7 @@
 namespace fd {
 
 uint64_t hash64(std::string_view s, uint64_t salt = 0);
+uint64_t hash64_join(std::string_view a, char sep, std::string_view b);
 uint32_t crc32(const void* data, size_t n, uint32_t crc = 0);
 
 uint32_t utf8_next(const char*& s, const char* end);

@@ -1396,11 +1396,12 @@ void App::seek_tick(int64_t now)
         int64_t to = std::max<int64_t>(0, from + seek_dir_ * ms(tok::seekTickStepMs));
         if (seek_dir_ > 0 && dur > 0)
             to = std::max(from, std::min(dur - ms(tok::seekEndMarginMs), to));
-        if (to != from)
+        if (to != from) {
             player_->seek_ms(to);
+            np_.invalidate();
+        }
         seek_pos_ = to;
         seek_next_ += ms(tok::seekTickMs);
-        np_.invalidate();
     }
 }
 

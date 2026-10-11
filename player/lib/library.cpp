@@ -24,6 +24,7 @@ Library::~Library() { stop(); }
 bool Library::start(const ScanOptions& o, Persist* persist, bool scan_now)
 {
     o_ = o;
+    o_.cancel = &cancel_;
     persist_ = persist;
     efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (efd_ < 0)
@@ -38,6 +39,7 @@ void Library::stop()
     {
         std::lock_guard<std::mutex> l(mu_);
         quit_ = true;
+        cancel_ = true;
     }
     cv_.notify_all();
     if (th_.joinable())
@@ -55,6 +57,16 @@ void Library::rescan()
         want_ = true;
     }
     cv_.notify_all();
+}
+
+void Library::hold(bool on)
+{
+    std::unique_lock<std::mutex> l(mu_);
+    held_ = on;
+    cancel_ = on;
+    cv_.notify_all();
+    if (on)
+        cv_.wait(l, [this] { return !scanning_.load(); });
 }
 
 std::shared_ptr<const Snapshot> Library::take()
@@ -93,12 +105,12 @@ void Library::run()
     for (;;) {
         {
             std::unique_lock<std::mutex> l(mu_);
-            cv_.wait(l, [this] { return quit_ || want_; });
+            cv_.wait(l, [this] { return quit_ || (want_ && !held_); });
             if (quit_)
                 return;
             want_ = false;
+            scanning_ = true;
         }
-        scanning_ = true;
         found_ = 0;
         ScanStats st;
         std::shared_ptr<const Snapshot> next = scan_library(o_, cur, persist_, &found_, st);
@@ -108,14 +120,17 @@ void Library::run()
                                               : "done",
                 st.tracks, st.parsed, st.reused, st.removed, (long long)st.ms, st.peak_anon_kb,
                 st.error.empty() ? "" : ", ", st.error.c_str());
-        scanning_ = false;
         bool fresh = next && next != cur;
         {
             std::lock_guard<std::mutex> l(mu_);
             last_ = st;
             if (fresh)
                 ready_ = next;
+            if (st.error == "cancelled")
+                want_ = true;
+            scanning_ = false;
         }
+        cv_.notify_all();
         if (fresh) {
             cur = next;
             signal_fd(efd_);

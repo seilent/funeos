@@ -63,6 +63,7 @@ public:
     void stop();
     void request(const ArtSource& s, int px);
     void clear_requests();
+    void hold(bool on);
     int event_fd() const { return efd_; }
     bool take(ArtResult& r);
     uint32_t decoded() const { return decoded_.load(); }
@@ -96,7 +97,7 @@ private:
     std::deque<Job> jobs_;
     std::deque<ArtResult> done_;
     std::vector<Bad> bad_;
-    bool quit_ = false, sync_ = false;
+    bool quit_ = false, sync_ = false, held_ = false, busy_ = false;
     int efd_ = -1;
     std::atomic<uint32_t> decoded_{0};
     std::atomic<long> peak_anon_{0};

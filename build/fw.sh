@@ -22,6 +22,15 @@ EOF
     exit 2
 }
 
+player_files() {
+    local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} dst=$repo/overlay/player
+    local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf")
+    [[ -f $o/mips/funeos && -f ${fonts[0]} && -f ${fonts[1]} && -f ${fonts[2]} ]] \
+        || { echo "fw: no player build in $o, run player/build.sh mips" >&2; exit 1; }
+    install -D -m 775 "$o/mips/funeos" "$dst/usr/bin/funeos"
+    install -D -m 664 -t "$dst/usr/share/funeos/fonts" "${fonts[@]}"
+}
+
 run() {
     podman run --rm -v "$repo:/src:ro" -v "$work:/work" "$image" bash /src/build/fw-in.sh "$@"
 }
@@ -39,6 +48,7 @@ case ${1:-} in
         ;;
     pack)
         [[ -n ${2:-} ]] || usage
+        [[ $2 != player ]] || player_files
         run pack /work/stock "$2" "/work/out/funeos-$2.upt"
         ;;
     verify)
@@ -46,6 +56,7 @@ case ${1:-} in
         run verify /work/stock "$2" "/work/out/funeos-$2.upt"
         ;;
     all)
+        player_files
         for v in $(variants); do
             run pack /work/stock "$v" "/work/out/funeos-$v.upt"
             run verify /work/stock "$v" "/work/out/funeos-$v.upt"

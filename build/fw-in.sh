@@ -49,6 +49,40 @@ cmd_unpack() {
     echo "fw: unpacked $upt to $dir"
 }
 
+apply_overlay() {
+    local stage=$1 from=$2 manifest=$3
+    [[ -d $src/overlay/$from ]] || die "no overlay/$from"
+    local p d part parts
+    while IFS= read -r p; do
+        p=${p#./}
+        awk -v p="./$p" '$1 == p {exit 1}' "$manifest" || die "overlay path $p is in more than one overlay"
+        d=$stage
+        IFS=/ read -ra parts <<< "$(dirname "$p")"
+        for part in "${parts[@]}"; do
+            [[ $part == . ]] && continue
+            d=$d/$part
+            [[ ! -L $d ]] || die "overlay path $p crosses symlink ${d#"$stage"}"
+            if [[ ! -d $d ]]; then
+                mkdir "$d"
+                chmod 775 "$d"
+                echo ".${d#"$stage"} d 775 $from" >> "$manifest"
+            fi
+        done
+        [[ ! -L $stage/$p && ! -d $stage/$p ]] || die "overlay path $p replaces a symlink or directory"
+        rm -f "$stage/$p"
+        cp -P "$src/overlay/$from/$p" "$stage/$p"
+        if [[ -L $stage/$p ]]; then
+            echo "./$p l 777 $from" >> "$manifest"
+        elif [[ -x $src/overlay/$from/$p ]]; then
+            chmod 775 "$stage/$p"
+            echo "./$p f 775 $from" >> "$manifest"
+        else
+            chmod 664 "$stage/$p"
+            echo "./$p f 664 $from" >> "$manifest"
+        fi
+    done < <(cd "$src/overlay/$from" && find . \( -type f -o -type l \) | LC_ALL=C sort)
+}
+
 cmd_pack() {
     local dir=$1 variant=$2 out=$3
     local stage=$dir/stage-$variant isodir=$dir/iso-$variant
@@ -57,35 +91,13 @@ cmd_pack() {
     chmod "$(sed -n 's/^root_mode=//p' "$dir/stock.sb")" "$stage"
     : > "$dir/$variant.overlay"
     if [[ $variant != stock ]]; then
-        [[ -d $src/overlay/$variant ]] || die "no overlay/$variant"
-        local p d part parts
-        while IFS= read -r p; do
-            p=${p#./}
-            d=$stage
-            IFS=/ read -ra parts <<< "$(dirname "$p")"
-            for part in "${parts[@]}"; do
-                [[ $part == . ]] && continue
-                d=$d/$part
-                [[ ! -L $d ]] || die "overlay path $p crosses symlink ${d#"$stage"}"
-                if [[ ! -d $d ]]; then
-                    mkdir "$d"
-                    chmod 775 "$d"
-                    echo ".${d#"$stage"} d 775" >> "$dir/$variant.overlay"
-                fi
+        local b
+        if [[ -f $src/overlay/$variant.base ]]; then
+            for b in $(cat "$src/overlay/$variant.base"); do
+                apply_overlay "$stage" "$b" "$dir/$variant.overlay"
             done
-            [[ ! -L $stage/$p && ! -d $stage/$p ]] || die "overlay path $p replaces a symlink or directory"
-            rm -f "$stage/$p"
-            cp -P "$src/overlay/$variant/$p" "$stage/$p"
-            if [[ -L $stage/$p ]]; then
-                echo "./$p l 777" >> "$dir/$variant.overlay"
-            elif [[ -x $src/overlay/$variant/$p ]]; then
-                chmod 775 "$stage/$p"
-                echo "./$p f 775" >> "$dir/$variant.overlay"
-            else
-                chmod 664 "$stage/$p"
-                echo "./$p f 664" >> "$dir/$variant.overlay"
-            fi
-        done < <(cd "$src/overlay/$variant" && find . \( -type f -o -type l \) | LC_ALL=C sort)
+        fi
+        apply_overlay "$stage" "$variant" "$dir/$variant.overlay"
     fi
     chown -R -h 1001:1001 "$stage"
     local xattrs

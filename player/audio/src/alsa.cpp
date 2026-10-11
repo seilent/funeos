@@ -1,6 +1,7 @@
 #include "alsa.h"
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <time.h>
 #include <tinyalsa/asoundlib.h>
@@ -39,10 +40,15 @@ struct mixer_ctl* find_ctl(struct mixer* m, const char* name, unsigned numid)
 
 }
 
+void AlsaSink::set_error(const char* e)
+{
+    snprintf(error_, sizeof error_, "%s", e ? e : "");
+}
+
 bool AlsaSink::open(const PcmFormat& in, SinkInfo& info)
 {
     close();
-    error_.clear();
+    error_[0] = 0;
     struct pcm_params* pp = pcm_params_get(card_, device_, PCM_OUT);
     uint32_t pmin = 0, pmax = 0, cmin = 2, cmax = 0, chmin = 1, chmax = 2;
     if (pp) {
@@ -59,7 +65,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info)
     if (chmax && channels > chmax) {
         if (pp)
             pcm_params_free(pp);
-        error_ = "channels not supported";
+        set_error("channels not supported");
         return false;
     }
     struct Cand {
@@ -85,7 +91,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info)
         struct pcm* p = pcm_open(card_, device_, PCM_OUT | PCM_MONOTONIC | PCM_NORESTART, &cfg);
         if (p && pcm_is_ready(p)) {
             if (pcm_get_rate(p) != in.rate) {
-                error_ = "rate refined away";
+                set_error("rate refined away");
                 pcm_close(p);
                 continue;
             }
@@ -95,7 +101,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info)
             info_.period = pcm_get_config(p)->period_size;
             info_.buffer = pcm_get_buffer_size(p);
         } else {
-            error_ = p ? pcm_get_error(p) : "pcm_open failed";
+            set_error(p ? pcm_get_error(p) : "pcm_open failed");
             if (p)
                 pcm_close(p);
         }
@@ -127,7 +133,7 @@ int AlsaSink::write(const void* data, uint32_t frames)
             pcm_prepare(pcm_);
             continue;
         }
-        error_ = pcm_get_error(pcm_);
+        set_error(pcm_get_error(pcm_));
         return -1;
     }
     return -1;

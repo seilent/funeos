@@ -239,7 +239,7 @@ int main(int argc, char** argv)
                 break;
             case EngineEvent::OpenFailed:
                 printf("rejected rate %u in %u bit %u ch: %s\n", ev.fmt.rate, ev.fmt.bits, ev.fmt.channels,
-                       sink.error().c_str());
+                       sink.error());
                 break;
             case EngineEvent::Started:
                 cur_rate = ev.fmt.rate;

@@ -84,7 +84,7 @@ compile() {
     if [[ $obj -nt $src ]]; then
         local stale=0 h
         if [[ $own == 1 ]]; then
-            for h in "$here"/src/*.h "$here"/tests/*.h; do
+            for h in "$here"/src/*.h "$here"/tests/*.h "$here/build.sh"; do
                 [[ $h -nt $obj ]] && stale=1
             done
         fi
@@ -138,7 +138,10 @@ build() {
     done
     local inc="-I$here/src -I$cache/inc -I$mad -I$alac ${fdk_inc[*]} -I$tremor -I$opusfile/include -I$opus/include $ogginc"
     for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg alac mp4 engine output queue session state jack; do
-        list+=("$cxx|$here/src/$s.cpp|$obj/fa/$s.o|-std=c++17 -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc")
+        local x=""
+        [[ $s == output ]] && x="-fno-exceptions -fno-rtti"
+        [[ $s == eq ]] && x=-fno-exceptions
+        list+=("$cxx|$here/src/$s.cpp|$obj/fa/$s.o|-std=c++17 $x -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc")
     done
     list+=("$cxx|$here/tests/audio_tests.cpp|$obj/tests/audio_tests.o|-std=c++17 -Wextra -Wno-unused-parameter $inc -I$here/tests")
     list+=("$cxx|$here/tests/memsink.cpp|$obj/tests/memsink.o|-std=c++17 -Wextra -Wno-unused-parameter $inc")
@@ -161,9 +164,8 @@ build() {
         for s in pcm_hw mixer mixer_hw limits snd_card_plugin; do
             list+=("$cc|$tinyalsa/src/$s.c|$obj/tinyalsa/$s.o|-w $tinc")
         done
-        for s in alsa play; do
-            list+=("$cxx|$here/src/$s.cpp|$obj/fa/$s.o|-std=c++17 -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
-        done
+        list+=("$cxx|$here/src/alsa.cpp|$obj/fa/alsa.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
+        list+=("$cxx|$here/src/play.cpp|$obj/fa/play.o|-std=c++17 -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
     fi
 
     local pids=() item c src o flags own
@@ -190,14 +192,24 @@ build() {
         fa_objs+=("$obj/fa/$s.o")
     done
     local ldflags=(-Wl,--gc-sections -lpthread)
-    [[ $target == mips ]] && ldflags=(-static "${ldflags[@]}")
+    [[ $target == mips ]] && ldflags=(-static -Wl,-T,"$here/src/rt.ld" "${ldflags[@]}")
     "$cxx" $arch_flags -o "$out/$target/audio-tests" "$obj/tests/audio_tests.o" "$obj/tests/memsink.o" \
         "${fa_objs[@]}" "${libobjs[@]}" "${ldflags[@]}"
     if [[ $target == mips ]]; then
         local tobjs
         mapfile -t tobjs < <(find "$obj/tinyalsa" -name '*.o' | sort)
-        "$cxx" $arch_flags -o "$out/$target/funeos-play" "$obj/fa/play.o" "$obj/fa/alsa.o" \
-            "${fa_objs[@]}" "${libobjs[@]}" "${tobjs[@]}" "${ldflags[@]}"
+        local play_objs=("$obj/fa/play.o" "$obj/fa/alsa.o" "${fa_objs[@]}" "${libobjs[@]}" "${tobjs[@]}")
+        "$cxx" $arch_flags -o "$out/$target/funeos-play" "${play_objs[@]}" "${ldflags[@]}" \
+            -Wl,-Map,"$out/$target/funeos-play.map"
+        local roots=() sym
+        while read -r sym; do
+            roots+=("-Wl,-u,$sym")
+        done < <("${strip%strip}objdump" -r "$obj/fa/alsa.o" |
+            awk '/^RELOCATION RECORDS FOR/ {v = /_ZTVN2fa8AlsaSinkE/} v && /R_MIPS_32/ {print $3}' | grep -vE 'D[012]Ev')
+        "$cxx" $arch_flags -static -nostdlib -o "$out/$target/rt-probe" -Wl,--gc-sections \
+            -Wl,-e,_ZN2fa6Engine11output_mainEPv "${roots[@]}" "${play_objs[@]}" \
+            -Wl,--start-group -lc -lgcc -Wl,--end-group -Wl,-Map,"$out/$target/rt-probe.map"
+        python3 "$here/tests/rtcheck.py" "$out/$target/rt-probe.map" "$out/$target/funeos-play.map" || exit 1
         "$strip" "$out/$target/funeos-play" "$out/$target/audio-tests"
         cp "$here/tests/device.sh" "$out/$target/"
         cp "$here/../../device/player.sh" "$out/$target/"

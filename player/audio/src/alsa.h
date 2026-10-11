@@ -20,7 +20,7 @@ public:
     void drain() override;
     void close() override;
     uint32_t xruns() const override { return xruns_; }
-    const std::string& error() const { return error_; }
+    const char* error() const { return error_; }
     std::string params() const;
 
 private:
@@ -29,7 +29,8 @@ private:
     SinkInfo info_;
     uint32_t rate_ = 0;
     uint32_t xruns_ = 0;
-    std::string error_;
+    char error_[160] = {};
+    void set_error(const char* e);
 };
 
 class AlsaMixer : public Mixer {

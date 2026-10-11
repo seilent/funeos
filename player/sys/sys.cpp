@@ -132,6 +132,20 @@ bool Sys::usb_storage(bool from_dialog)
     return ok;
 }
 
+bool Sys::set_usb_mode(UsbMode m)
+{
+    bool ok = usb_.set_row(m);
+    collect();
+    return ok;
+}
+
+bool Sys::leave_storage(UsbLeave why)
+{
+    bool ok = usb_.leave(why);
+    collect();
+    return ok;
+}
+
 PowerOff Sys::power_off(bool confirmed)
 {
     if (sd_.state() == SdState::Exported) {

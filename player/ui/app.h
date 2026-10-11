@@ -20,6 +20,7 @@
 #include "marks.h"
 #include "player.h"
 #include "quickplay.h"
+#include "syslink.h"
 #include "tiles.h"
 
 namespace fd {
@@ -64,6 +65,11 @@ public:
     Quickplay& quickplay() { return qp_; }
     void set_marks(Marks* m) { marks_ = m; }
     void set_scan(bool scanning, int found) { hub_.set_scan(scanning, found); }
+    void set_sys(SysLink* s) { sys_ = s; }
+    void sys_event(const SysEvent& e, int64_t now);
+    bool storage_shown() const { return storage_; }
+    bool usb_dialog_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Usb; }
+    bool confirm_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Leave; }
     bool quickplay_front() const { return qp_front_; }
     void show_quickplay(bool front, int64_t now);
 
@@ -91,6 +97,7 @@ public:
     static constexpr int kBatteryMs = 1000;
 
 private:
+    enum class DialogKind { Power, Usb, Leave };
     struct SheetTarget {
         bool queue = false, startable = false, qp = false;
         Kind kind = Kind::Song;
@@ -130,6 +137,14 @@ private:
     void hub_select(int64_t now);
     void detail_act(DetailPage& pg, DetailPage::Act a, int64_t now);
     void open_queue(int64_t now);
+    void open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now);
+    void dialog_accept(int64_t now);
+    void dialog_dismiss(int64_t now);
+    void open_leave(bool power, int64_t now);
+    void show_note(SdNote n, int64_t now);
+    void render_storage(Canvas& c, bool hide_focus);
+    void storage_event(const Event& e, int64_t now);
+    void power_off_item(int64_t now);
     bool sheet_target(SheetTarget& t);
     bool library_sheet(Kind k, uint32_t index, SheetTarget& t) const;
     void run_sheet_verb(const std::string& verb, int64_t now);
@@ -234,6 +249,10 @@ private:
     int battery_ = -1;
     int64_t battery_at_ = -1;
     int play_state_ = -1;
+    SysLink* sys_ = nullptr;
+    DialogKind dialog_ = DialogKind::Power;
+    std::vector<std::string> dialog_items_;
+    bool leave_power_ = false, usb_pending_ = false, storage_ = false, storage_down_ = false;
     int seek_dir_ = 0;
     uint32_t seek_track_ = kNone;
     int64_t seek_pos_ = 0, seek_next_ = -1;

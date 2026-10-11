@@ -85,12 +85,14 @@ toolchain() {
     fi
 }
 
-lib=(core/curves.cpp core/input.cpp core/markers.cpp core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp
-    gfx/glyph.cpp gfx/png.cpp gfx/present.cpp gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/index.cpp lib/library.cpp
-    lib/persist.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp sys/battery.cpp sys/sd.cpp sys/sys.cpp
-    sys/uevent.cpp sys/usb.cpp bt/bt.cpp bt/core.cpp bt/dbus.cpp bt/spawn.cpp ui/app.cpp ui/detail.cpp ui/hub.cpp
-    ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp ui/overlay.cpp ui/player.cpp ui/quickplay.cpp ui/rows.cpp ui/tiles.cpp)
-tests=(tests/test.cpp tests/lib_test.cpp tests/player_test.cpp tests/sys_test.cpp tests/screens_test.cpp tests/bt_test.cpp)
+lib=(bt/bt.cpp bt/core.cpp bt/dbus.cpp bt/spawn.cpp core/curves.cpp core/input.cpp core/markers.cpp core/scroll.cpp
+    gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp gfx/warp.cpp lib/arena.cpp
+    lib/art.cpp lib/index.cpp lib/library.cpp lib/persist.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp
+    sys/battery.cpp sys/sd.cpp sys/sys.cpp sys/uevent.cpp sys/usb.cpp ui/app.cpp ui/detail.cpp ui/hub.cpp ui/hud.cpp
+    ui/list.cpp ui/marks.cpp ui/nowplaying.cpp ui/overlay.cpp ui/player.cpp ui/quickplay.cpp ui/rows.cpp
+    ui/tiles.cpp)
+tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
+    tests/sys_test.cpp tests/sysui_test.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
     jutils)
@@ -222,7 +224,9 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     sheet:500:album sheet:500:albums sheet:500:qp sheet:500:qplong sheet:500:songs hold:300 hold:600 t13:120 t13:400
     t13x:80 t14:150:albums t14:500:albums t14:500:songs t14x:120:albums np np:1000:4 np:7000 nptitle:1000 npswap:100
     npswap:250 np:1000:1:low queue:150 queue:1500 queue:2500:7 queuex:150 queuex:500 queuesheet:500:3
-    queuesheet:500:0 queuesheet:500:1 t8:150:4 t9:250:4 t9:700:4 vol:300 vol:3000 vol:300:home toast:150 toast:2000)
+    queuesheet:500:0 queuesheet:500:1 t8:150:4 t9:250:4 t9:700:4 vol:300 vol:3000 vol:300:home usbdialog:150
+    usbdialog:500 storage:500 storage:500:leave storage:500:poweroff note:500:0 note:500:1 note:500:2 note:500:3
+    note:500:4 lowbatt:500 powerusb:500 toast:150 toast:2000)
 
 shot() {
     local bin=$1 file=$2 screen=$3

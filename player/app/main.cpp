@@ -274,6 +274,17 @@ void apply_step(const Step& st, int64_t ms, Input& in, App& app, std::vector<Eve
     }
 }
 
+struct ShotSys : SysLink {
+    bool exp = false, offered = false;
+    bool exported() const override { return exp; }
+    bool usb_offered() const override { return offered; }
+    bool usb_storage(bool) override { return true; }
+    void keep_playing() override {}
+    bool leave_storage() override { return true; }
+    PowerOff power_off(bool confirmed) override { return confirmed || !exp ? PowerOff::Started : PowerOff::NeedConfirm; }
+    int battery() const override { return 72; }
+};
+
 struct Paths {
     std::string root, data, art, run;
 };
@@ -328,6 +339,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     Marks marks;
     marks.attach(nullptr, dirs.data);
     marks.load();
+    ShotSys shot_sys;
     app.set_player(&player);
     app.set_marks(&marks);
     app.start(0);
@@ -456,6 +468,36 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             int k = knob(at + 1100, num(3, 0));
             if (f.size() > 4 && f[4] == "play")
                 key(k + 100, Ev::KnobSelect);
+        }
+    } else if (kind == "usbdialog" || kind == "storage" || kind == "note" || kind == "lowbatt" || kind == "powerusb") {
+        app.set_sys(&shot_sys);
+        int ms = num(1, 500);
+        if (kind == "usbdialog") {
+            acts.push_back({1000, [&](int t) { app.sys_event({SysEvent::UsbDialog}, t); }});
+            end = 1000 + ms;
+        } else if (kind == "storage") {
+            acts.push_back({1000, [&](int) { shot_sys.exp = true; }});
+            end = 1000 + ms;
+            if (f.size() > 2 && f[2] == "leave") {
+                key(1800, Ev::KnobSelect);
+                end = 1800 + ms;
+            } else if (f.size() > 2 && f[2] == "poweroff") {
+                key(1800, Ev::KnobHoldLong);
+                int at = knob(2400, 2);
+                key(at, Ev::KnobSelect);
+                end = at + ms;
+            }
+        } else if (kind == "note") {
+            int n = num(2, 0);
+            acts.push_back({1000, [&app, n](int t) { app.sys_event({SysEvent::Toast, (SdNote)n}, t); }});
+            end = 1000 + ms;
+        } else if (kind == "lowbatt") {
+            acts.push_back({1000, [&](int t) { app.sys_event({SysEvent::LowBattery, SdNote::CardError, 5}, t); }});
+            end = 1000 + ms;
+        } else {
+            shot_sys.offered = true;
+            key(1000, Ev::KnobHoldLong);
+            end = 1000 + ms;
         }
     } else if (kind == "added") {
         int at = detail(0, "1") + 1200;
@@ -595,7 +637,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         end = at + 200 + num(1, 0);
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N]], "
-                        "added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
+                        "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|qp|qplong], hold:MS, "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
@@ -943,6 +985,11 @@ int main(int argc, char** argv)
     App app(fonts, tiles);
     app.set_player(&player);
     app.set_marks(&marks);
+    std::unique_ptr<SysAdapter> link;
+    if (sys) {
+        link = std::make_unique<SysAdapter>(*sys);
+        app.set_sys(link.get());
+    }
     app.start(start_ms);
     printf("funeos: present %s, fonts %s, library %s, healthy after %d s%s\n", p.describe().c_str(), font_dir.c_str(),
            dirs.root.c_str(), mk.healthy_s(), safe ? ", safe" : "");
@@ -1077,13 +1124,16 @@ int main(int argc, char** argv)
         app.tick(nms);
         if (sys) {
             sys->tick(nms);
+            SysEvent se;
+            while (sys->take(se))
+                app.sys_event(se, nms);
             if (sys->poweroff_wanted()) {
                 power_off();
                 running = false;
             }
         }
         if (app.battery_due(nms))
-            app.set_battery(read_battery(battery), nms);
+            app.set_battery(sys ? sys->battery_capacity() : read_battery(battery), nms);
         if (cycles > 0 && next_step == script.size() && nms >= start_ms + script.back().at + 1500)
             running = false;
         if (secs > 0 && nms >= start_ms + secs * 1000)

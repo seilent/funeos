@@ -47,9 +47,9 @@ public:
     UsbMode usb_row() const { return usb_.row(); }
     void keep_playing() { usb_.keep_playing(); }
     bool usb_storage(bool from_dialog);
-    bool set_usb_mode(UsbMode m) { return usb_.set_row(m); }
+    bool set_usb_mode(UsbMode m);
     bool needs_confirm() const { return sd_.state() == SdState::Exported; }
-    bool leave_storage(UsbLeave why) { return usb_.leave(why); }
+    bool leave_storage(UsbLeave why);
     void retry() { sd_.retry(); }
     PowerOff power_off(bool confirmed);
     bool poweroff_wanted() const { return poweroff_; }

@@ -31,6 +31,7 @@ inline constexpr Role watermark = FD_ROLE(watermark, tok::tracking);
 inline constexpr Role quickplayHeader = FD_ROLE(quickplayHeader, tok::tracking);
 inline constexpr Role quickplayHint = FD_ROLE(quickplayHint, tok::tracking);
 inline constexpr Role sectionLabel = FD_ROLE(sectionLabel, tok::tracking);
+inline constexpr Role settingsItem = FD_ROLE(settingsItem, tok::tracking);
 inline constexpr Role detailName = FD_ROLE(detailName, tok::tracking);
 inline constexpr Role detailTitle = FD_ROLE(detailTitle, tok::tracking);
 inline constexpr Role detailSub = FD_ROLE(detailSub, tok::tracking);

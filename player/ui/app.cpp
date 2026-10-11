@@ -18,7 +18,6 @@ fx item_baseline(int i) { return tok::homeFirstBaseline + i * tok::homePitch; }
 
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 
-const std::vector<std::string> kPowerItems = {"screen off", "suspend", "power off"};
 
 }
 
@@ -634,6 +633,10 @@ void App::snapshot_page(int64_t now, bool hide_focus)
         ensure_sprites(now);
     fonts_.begin_frame(-1);
     Canvas c(layer_[0].surface());
+    if (storage_) {
+        render_storage(c, hide_focus);
+        return;
+    }
     if (!stack_.empty()) {
         render_page(top(), c, now, 0, hide_focus);
         return;
@@ -661,12 +664,152 @@ void App::begin_overlay(Over k, int64_t now)
     snapshot_page(now, k == Over::Dialog);
 }
 
+void App::open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now)
+{
+    dialog_ = k;
+    dialog_items_ = std::move(items);
+    menu_.open(Menu::Dialog, title, dialog_items_, now);
+    menu_.list().set_focus(focus, 0, now, false);
+    begin_overlay(Over::Dialog, now);
+}
+
 void App::open_power(int64_t now)
 {
     if (!page_settled() || over_ != Over::None)
         return;
-    menu_.open(Menu::Dialog, "power", kPowerItems, now);
-    begin_overlay(Over::Dialog, now);
+    std::vector<std::string> items = {"screen off", "suspend", "power off"};
+    if (sys_ && sys_->usb_offered())
+        items.push_back("usb storage");
+    open_dialog(DialogKind::Power, "power", items, 0, now);
+}
+
+void App::open_leave(bool power, int64_t now)
+{
+    if (!page_settled() || over_ != Over::None)
+        return;
+    leave_power_ = power;
+    open_dialog(DialogKind::Leave, "storage", {"leave storage", "keep storage"}, 1, now);
+}
+
+void App::power_off_item(int64_t now)
+{
+    if (!sys_) {
+        fprintf(stderr, "funeos: power off needs the sys layer\n");
+        return;
+    }
+    if (sys_->power_off(false) == PowerOff::NeedConfirm)
+        open_leave(true, now);
+}
+
+void App::dialog_dismiss(int64_t now)
+{
+    if (dialog_ == DialogKind::Usb && sys_)
+        sys_->keep_playing();
+    close_overlay(now);
+}
+
+void App::dialog_accept(int64_t now)
+{
+    int i = menu_.focus();
+    std::string item = i >= 0 && i < (int)dialog_items_.size() ? dialog_items_[(size_t)i] : "";
+    over_ = Over::None;
+    over_moving_ = over_closing_ = false;
+    full_redraw();
+    if (item == "screen off") {
+        screen_off(now);
+    } else if (item == "power off") {
+        power_off_item(now);
+    } else if (item == "usb storage") {
+        if (sys_)
+            sys_->usb_storage(dialog_ == DialogKind::Usb);
+    } else if (item == "keep playing") {
+        if (sys_)
+            sys_->keep_playing();
+    } else if (item == "leave storage") {
+        if (sys_) {
+            if (leave_power_)
+                sys_->power_off(true);
+            else
+                sys_->leave_storage();
+        }
+    }
+}
+
+void App::show_note(SdNote n, int64_t now)
+{
+    static const char* kNote[][2] = {{"storage busy", "close what uses the card"},
+                                     {"no card", "insert an sd card"},
+                                     {"card error", "the card did not mount"},
+                                     {"eject on the host first", "the card stays in storage"},
+                                     {"storage failed", "the card stays on the player"}};
+    int k = (int)n;
+    toast_.show(now, kNote[k][0], kNote[k][1]);
+}
+
+void App::sys_event(const SysEvent& e, int64_t now)
+{
+    now_ = now;
+    switch (e.type) {
+    case SysEvent::Toast:
+        show_note(e.note, now);
+        break;
+    case SysEvent::LowBattery:
+        toast_.show(now, "low battery", std::to_string(e.capacity) + "%");
+        break;
+    case SysEvent::UsbDialog:
+        usb_pending_ = true;
+        break;
+    case SysEvent::UsbDialogClose:
+        usb_pending_ = false;
+        if (usb_dialog_open())
+            close_overlay(now);
+        break;
+    case SysEvent::ConfirmClose:
+        if (confirm_open())
+            close_overlay(now);
+        break;
+    }
+}
+
+void App::render_storage(Canvas& c, bool hide_focus)
+{
+    c.set_clip(kScreen);
+    c.vgradient(kScreen, tok::color_bg, tok::accent_default, alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    Rect band{0, 0, kPortraitW, px(tok::headerBand)};
+    c.set_clip(band);
+    fonts_.draw(c, role::hubHeader.style(), "usb", to64(tok::hubEdge), px(tok::headerXHeightBottom), kWhite,
+                alpha256(role::hubHeader.alpha));
+    c.set_clip(kScreen);
+    fonts_.draw(c, role::listCount.style(), "the host has the card", to64(tok::hubEdge), px(tok::queueCountBaseline),
+                kWhite, alpha256(role::listCount.alpha));
+    TextStyle is = role::settingsItem.style();
+    int top = px(tok::contentTop), pitch = px(tok::settingsPitch);
+    int base = top + (pitch - fonts_.ascent(is.px) - fonts_.descent(is.px)) / 2 + fonts_.ascent(is.px);
+    fonts_.draw(c, is, "leave storage", to64(tok::hubEdge), base, kWhite, alpha256(role::settingsItem.alpha));
+    if (!hide_focus)
+        draw_focus_bar(c, top, tok::settingsPitch);
+}
+
+void App::storage_event(const Event& e, int64_t now)
+{
+    fx top = tok::contentTop, bottom = tok::contentTop + tok::settingsPitch;
+    switch (e.kind) {
+    case Ev::KnobSelect:
+        open_leave(false, now);
+        return;
+    case Ev::TouchDown:
+        storage_down_ = e.y >= top && e.y < bottom;
+        touch_x_ = e.x;
+        touch_y_ = e.y;
+        return;
+    case Ev::TouchUp:
+        if (storage_down_ && touch_tap(touch_x_, touch_y_, e.x, e.y))
+            open_leave(false, now);
+        storage_down_ = false;
+        return;
+    default:
+        return;
+    }
 }
 
 bool App::library_sheet(Kind k, uint32_t index, SheetTarget& t) const
@@ -893,11 +1036,8 @@ void App::close_overlay(int64_t now)
 
 void App::accept_menu(int64_t now)
 {
-    if (over_ == Over::Dialog && menu_.focus() == 0) {
-        over_ = Over::None;
-        over_moving_ = over_closing_ = false;
-        full_redraw();
-        screen_off(now);
+    if (over_ == Over::Dialog) {
+        dialog_accept(now);
         return;
     }
     int i = menu_.focus();
@@ -975,7 +1115,10 @@ void App::overlay_event(const Event& e, int64_t now)
             accept_menu(now);
         } else if (menu_.form() == Menu::Dialog ? !menu_.title_hit(touch_x_, touch_y_)
                                                  : touch_y_ < fx_div(fx_int(kPortraitH - menu_.panel_h()), tok::u)) {
-            close_overlay(now);
+            if (menu_.form() == Menu::Dialog)
+                dialog_dismiss(now);
+            else
+                close_overlay(now);
         }
         break;
     }
@@ -1051,7 +1194,7 @@ void App::event(const Event& e, int64_t now)
         transport(e, now);
         return;
     case Ev::PlayHold:
-        if (over_ == Over::None) {
+        if (over_ == Over::None && !storage_) {
             if (phase_ == Phase::Np)
                 close_now_playing(now);
             else if (phase_ == Phase::Page && top() == PageId::Queue)
@@ -1102,6 +1245,10 @@ void App::event(const Event& e, int64_t now)
     bool home = phase_ == Phase::Home || phase_ == Phase::HomeEnter;
     if (e.kind == Ev::KnobHoldLong) {
         open_power(now);
+        return;
+    }
+    if (storage_) {
+        storage_event(e, now);
         return;
     }
     if (phase_ == Phase::Home && pan_moving_)
@@ -1374,6 +1521,12 @@ bool App::animating() const
     bool page = phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np;
     if (page && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_)))
         return true;
+    if (sys_ && sys_->exported() != storage_ && page_settled())
+        return true;
+    if (usb_pending_ && page_settled())
+        return true;
+    if (storage_ && page_settled())
+        return page_full_;
     if (phase_ == Phase::NpEnter || phase_ == Phase::NpExit)
         return true;
     if (phase_ == Phase::Page && top() == PageId::Queue && queue_.stale())
@@ -1688,6 +1841,17 @@ void App::frame(int64_t now, Presenter& p)
     if (marks_ && marks_->rev() != qp_.built_rev() && over_ == Over::None && !pan_moving_ &&
         (phase_ != Phase::Home || !qp_.pressed()))
         rebuild_quickplay();
+    bool exported = sys_ && sys_->exported();
+    if (exported != storage_ && page_settled()) {
+        storage_ = exported;
+        storage_down_ = false;
+        cancel_touch();
+        full_redraw();
+    }
+    if (usb_pending_ && over_ == Over::None && page_settled()) {
+        usb_pending_ = false;
+        open_dialog(DialogKind::Usb, "usb", {"usb storage", "keep playing"}, player_ && player_->playing() ? 1 : 0, now);
+    }
     if (phase_ == Phase::Page && top() == PageId::Queue)
         queue_.sync(now);
     if (phase_ == Phase::Page && top() == PageId::Album && album_.status_stale())
@@ -1723,34 +1887,44 @@ void App::frame(int64_t now, Presenter& p)
         front_dirty_ = true;
     }
     Rect d;
-    switch (phase_) {
-    case Phase::HomeEnter:
-    case Phase::Home:
-    case Phase::HomeExit:
-        if (pan_moving_) {
-            draw_pan(now, p);
+    if (storage_) {
+        if (page_full_) {
+            Canvas c(p.draw_target());
+            render_storage(c, false);
+            page_full_ = false;
+            d = kScreen;
+        }
+        page = true;
+    } else {
+        switch (phase_) {
+        case Phase::HomeEnter:
+        case Phase::Home:
+        case Phase::HomeExit:
+            if (pan_moving_) {
+                draw_pan(now, p);
+                return;
+            }
+            d = draw_home(now, p);
+            if (phase_ == Phase::HomeEnter && now >= phase_end_)
+                phase_ = Phase::Home;
+            break;
+        case Phase::PageEnter:
+            draw_warp(now, p);
+            if (now >= phase_end_)
+                settle_phase();
+            return;
+        case Phase::PageExit:
+            draw_warp(now, p);
+            return;
+        case Phase::Page:
+        case Phase::Np:
+            d = draw_page(now, p);
+            break;
+        case Phase::NpEnter:
+        case Phase::NpExit:
+            draw_np_move(now, p);
             return;
         }
-        d = draw_home(now, p);
-        if (phase_ == Phase::HomeEnter && now >= phase_end_)
-            phase_ = Phase::Home;
-        break;
-    case Phase::PageEnter:
-        draw_warp(now, p);
-        if (now >= phase_end_)
-            settle_phase();
-        return;
-    case Phase::PageExit:
-        draw_warp(now, p);
-        return;
-    case Phase::Page:
-    case Phase::Np:
-        d = draw_page(now, p);
-        break;
-    case Phase::NpEnter:
-    case Phase::NpExit:
-        draw_np_move(now, p);
-        return;
     }
     toast_drawn_ = false;
     if (page && toast_.visible(now)) {

@@ -844,8 +844,12 @@ void App::draw_overlay(int64_t now, Presenter& p)
     }
     bool done = false;
     if (over_moving_) {
-        compose_overlay(now, now - over_start_, p.warp_target(), done);
-        p.present_warp();
+        bool layered = over_ == Over::Sheet || over_ == Over::Dialog;
+        compose_overlay(now, now - over_start_, layered ? p.draw_target() : p.warp_target(), done);
+        if (layered)
+            p.present(kScreen);
+        else
+            p.present_warp();
         if (!done)
             return;
         over_moving_ = false;

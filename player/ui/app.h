@@ -15,6 +15,7 @@
 #include "../gfx/glyph.h"
 #include "hub.h"
 #include "detail.h"
+#include "eqpage.h"
 #include "hud.h"
 #include "nowplaying.h"
 #include "overlay.h"
@@ -30,7 +31,7 @@
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History };
+enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq };
 enum class Over { None, Sheet, Dialog, Jump, Volume };
 
 const char* phase_name(Phase p);
@@ -53,6 +54,8 @@ public:
     SettingsPage& settings_page() { return settings_; }
     PlaylistsPage& playlists_page() { return playlists_; }
     HistoryPage& history_page() { return history_; }
+    EqPage& eq_page() { return eq_; }
+    EqStore& eq_store() { return eqs_; }
     void set_playlists(std::shared_ptr<const PlaylistSet> p) { pending_lists_ = std::move(p); }
     Over overlay() const { return over_; }
     bool overlay_moving() const { return over_ != Over::None && over_moving_; }
@@ -174,6 +177,9 @@ private:
     void usb_mode_to(UsbMode m, int64_t now);
     SettingsInfo settings_info() const;
     void apply_lists(int64_t now);
+    void eq_changed(int64_t now);
+    void apply_eq();
+    bool card_mounted() const { return !sys_ || sys_->mounted(); }
     void land_pages();
     bool sheet_target(SheetTarget& t);
     bool library_sheet(Kind k, uint32_t index, SheetTarget& t) const;
@@ -259,6 +265,10 @@ private:
     SettingsPage settings_;
     PlaylistsPage playlists_;
     HistoryPage history_;
+    EqPage eq_;
+    EqStore eqs_;
+    bool eq_sent_ = false, eq_sent_on_ = false, eq_card_ = false;
+    EqProfileI eq_sent_p_;
     std::shared_ptr<const PlaylistSet> lists_, pending_lists_;
     std::string lists_sub_;
     SheetTarget sheet_;

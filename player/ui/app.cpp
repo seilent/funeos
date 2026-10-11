@@ -52,7 +52,8 @@ const char* phase_name(Phase p)
 App::App(Fonts& fonts, TileCache& tiles)
     : fonts_(fonts), tiles_(tiles), hub_(fonts, tiles), rows_(kMemH), cols_(kMemW), np_(fonts, tiles, glyphs_),
       artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), settings_(fonts),
-      playlists_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), qp_(fonts, tiles)
+      playlists_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
+      qp_(fonts, tiles)
 {
     items_ = {
         {"music", "artists albums songs genres playlists"},
@@ -82,6 +83,7 @@ void App::start(int64_t now)
     hub_.set_scratch(layer_[0].surface());
     artist_.set_scratch(layer_[0].surface());
     history_.set_scratch(layer_[0].surface());
+    eq_.set_scratch(layer_[0].surface());
     np_.set_battery(&battery_);
     album_.set_battery(&battery_);
     artist_.start();
@@ -90,6 +92,7 @@ void App::start(int64_t now)
     settings_.start();
     playlists_.start();
     history_.start();
+    eq_.start();
     rebuild_quickplay();
     for (size_t i = 0; i < items_.size(); i++)
         items_[i].alpha.set(i == (size_t)focus_ ? tok::type_homeItem_alpha : tok::type_homeItem_alphaDim);
@@ -396,6 +399,8 @@ const char* App::page_name() const
         return "playlists";
     case PageId::History:
         return "history";
+    case PageId::Eq:
+        return "eq";
     }
     return "?";
 }
@@ -427,6 +432,9 @@ void App::render_page(PageId id, Canvas& c, int64_t now, fx fly, bool hide_focus
     case PageId::History:
         history_.render(c, now, fly, hide_focus);
         break;
+    case PageId::Eq:
+        eq_.render(c, now, fly, hide_focus);
+        break;
     }
 }
 
@@ -456,6 +464,9 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
     case PageId::History:
         history_.step(now);
         return history_.update(c, now);
+    case PageId::Eq:
+        eq_.step(now);
+        return eq_.update(c, now);
     }
     return {};
 }
@@ -479,6 +490,8 @@ bool App::page_animating(PageId id, int64_t now) const
         return playlists_.animating(now);
     case PageId::History:
         return history_.animating(now);
+    case PageId::Eq:
+        return eq_.animating(now);
     }
     return false;
 }
@@ -502,6 +515,8 @@ bool App::page_idle(PageId id, int64_t now) const
         return playlists_.idle(now);
     case PageId::History:
         return history_.idle(now);
+    case PageId::Eq:
+        return eq_.idle(now);
     }
     return true;
 }
@@ -531,6 +546,7 @@ void App::pop_page(int64_t now)
         return;
     if (top() == PageId::Settings)
         settings_.confirm(now);
+    eq_.confirm();
     cancel_touch();
     toast_.hide();
     land_pages();
@@ -550,6 +566,7 @@ void App::land_pages()
     hub_.land();
     artist_.land();
     history_.land();
+    eq_.land();
 }
 
 void App::begin_enter(Turn t, int64_t now)
@@ -883,6 +900,34 @@ void App::set_prefs(PrefStore* p)
     if (player_)
         player_->set_volume_step(prefs().volume_step);
     set_accent_hue(prefs().accent_hue);
+    eqs_.load(prefs().eq);
+    eq_card_ = card_mounted();
+    eqs_.relist(eq_card_);
+    apply_eq();
+}
+
+void App::apply_eq()
+{
+    const EqProfileI* p = eqs_.active(0);
+    if (!player_ || (eq_sent_ && eq_sent_on_ == (p != nullptr) && (!p || *p == eq_sent_p_)))
+        return;
+    eq_sent_ = true;
+    eq_sent_on_ = p != nullptr;
+    if (p)
+        eq_sent_p_ = *p;
+    player_->set_eq(p);
+}
+
+void App::eq_changed(int64_t now)
+{
+    Prefs p = prefs();
+    for (int o = 0; o < kEqOutputs; o++)
+        p.eq[o] = eqs_.key(o);
+    if (p != prefs()) {
+        apply_prefs(p, now);
+        settings_.set_prefs(p, now);
+    }
+    apply_eq();
 }
 
 void App::apply_prefs(const Prefs& p, int64_t now)
@@ -941,6 +986,7 @@ SettingsInfo App::settings_info() const
         if (player_->output(i.pcm_rate, f))
             i.pcm_format = f == fa::OutFormat::S16 ? "S16_LE" : f == fa::OutFormat::S24 ? "S24_LE" : "S32_LE";
     }
+    i.eq = eqs_.profile_text(0);
     i.version = version_;
     i.binary = binary_;
     i.root = root_;
@@ -969,6 +1015,11 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         return;
     case SettingsPage::Act::UsbMode:
         usb_mode_to(settings_.usb_draft(), now);
+        return;
+    case SettingsPage::Act::Eq:
+        eqs_.relist(card_mounted());
+        eq_.open(&eqs_, 0, now);
+        push_page(PageId::Eq, now);
         return;
     case SettingsPage::Act::Update:
         if (sys_)
@@ -1195,6 +1246,8 @@ bool App::pressed_item() const
         return playlists_.pressed_item();
     case PageId::History:
         return history_.pressed_item();
+    case PageId::Eq:
+        return eq_.pressed_item();
     case PageId::Np:
         return false;
     }
@@ -1211,6 +1264,7 @@ void App::cancel_touch()
     settings_.cancel_touch();
     playlists_.cancel_touch();
     history_.cancel_touch();
+    eq_.cancel_touch();
     np_.cancel_touch();
     touch_down_ = touch_menu_ = lp_armed_ = false;
     touch_item_ = -1;
@@ -1423,6 +1477,11 @@ void App::event(const Event& e, int64_t now)
         }
         return;
     }
+    if ((e.kind == Ev::Prev || e.kind == Ev::Next) && phase_ == Phase::Page && top() == PageId::Eq &&
+        over_ == Over::None && eq_.coarse(e.kind == Ev::Next ? 1 : -1, now)) {
+        eq_changed(now);
+        return;
+    }
     switch (e.kind) {
     case Ev::Play:
     case Ev::Prev:
@@ -1550,6 +1609,19 @@ void App::event(const Event& e, int64_t now)
         detail_act(history_, history_.event(e, now), now);
         return;
     }
+    if (phase_ == Phase::Page && top() == PageId::Eq) {
+        switch (eq_.event(e, now)) {
+        case EqPage::Act::Back:
+            pop_page(now);
+            break;
+        case EqPage::Act::Changed:
+            eq_changed(now);
+            break;
+        case EqPage::Act::None:
+            break;
+        }
+        return;
+    }
     if (phase_ != Phase::Home && phase_ != Phase::HomeEnter)
         return;
     switch (e.kind) {
@@ -1610,6 +1682,7 @@ void App::full_redraw()
     settings_.invalidate();
     playlists_.invalidate();
     history_.invalidate();
+    eq_.invalidate();
 }
 
 void App::poll_player(int64_t now)
@@ -1644,6 +1717,13 @@ void App::tick(int64_t now)
     seek_tick(now);
     if (prefs_)
         prefs_->tick(now);
+    eqs_.tick(now);
+    if (card_mounted() != eq_card_) {
+        eq_card_ = card_mounted();
+        eqs_.relist(eq_card_);
+    }
+    if (eqs_.poll())
+        apply_eq();
     if (phase_ == Phase::Page && top() == PageId::Settings)
         settings_.set_info(settings_info(), now);
     if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))
@@ -1663,6 +1743,11 @@ int64_t App::wake_at() const
         take(seek_next_);
     if (prefs_)
         take(prefs_->due());
+    take(eqs_.due());
+    if (eqs_.listing())
+        take(now_ + 50);
+    if (player_ && player_->eq_busy())
+        take(now_ + 16);
     if (off_)
         return w;
     if (lp_armed_)
@@ -1755,6 +1840,7 @@ void App::screen_off(int64_t now)
     toast_drawn_ = false;
     cancel_touch();
     settings_.confirm(now);
+    eq_.confirm();
     seek_dir_ = 0;
     off_ = true;
     black_pending_ = true;
@@ -1948,7 +2034,8 @@ void App::draw_warp(int64_t now, Presenter& p)
         angle = fx_lerp(0, to, curve(Curve::ExpIn6, t));
         a = e < ms(tok::motion_turnstileOutHold) ? 256 : 0;
         if (turn_ == Turn::Out80 && (top() == PageId::Hub || top() == PageId::Artist || top() == PageId::Queue ||
-                                     top() == PageId::Settings || top() == PageId::Playlists || top() == PageId::History)) {
+                                     top() == PageId::Settings || top() == PageId::Playlists || top() == PageId::History ||
+                                     top() == PageId::Eq)) {
             fx fly = curve(Curve::ExpOut6, progress(e, ms(tok::motion_headerOut)));
             Canvas lc(layer_[0].surface());
             if (fly)
@@ -2141,6 +2228,8 @@ void App::frame(int64_t now, Presenter& p)
     apply_lists(now);
     if (phase_ == Phase::Page && top() == PageId::Playlists)
         playlists_.sync(now);
+    if (phase_ == Phase::Page && top() == PageId::Eq)
+        eq_.sync(now);
     if (phase_ == Phase::Page && top() == PageId::History && history_.stale(marks_) && history_.idle(now))
         history_.refresh(marks_, newest_, now);
     if (over_ != Over::None) {

@@ -552,6 +552,8 @@ inline constexpr Token kTokens[] = {
     {"eq.freqMax", "20000", "hz", "SRC", "D5:277", 1310720000},
     {"eq.freqPoints", "61", "count", "SRC", "D1:515", 3997696},
     {"eq.bands", "10", "count", "SRC", "D5:276", 655360},
+    {"eq.profilesMax", "200", "count", "D", "EQ", 13107200},
+    {"eq.fileMaxKib", "64", "kib", "D", "EQ", 4194304},
     {"volume.stepDefault", "5", "pct", "SRC", "D5:81", 327680},
     {"settings.volumeSteps", "2,5,10", "pct", "SRC", "src:46", 0},
     {"settings.saverSteps", "10,15,30,60,120,300", "s", "SRC", "src:48", 0},
@@ -566,7 +568,7 @@ inline constexpr Token kTokens[] = {
     {"update.batteryMin", "50", "pct", "D", "PLAN:Boot", 3276800},
     {"volume.percentDbDivisor", "60", "db", "SRC", "D15:74", 3932160},
 };
-inline constexpr int kTokenCount = 552;
+inline constexpr int kTokenCount = 554;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -1107,18 +1109,20 @@ inline constexpr int32_t eq_freqMin = (int32_t)kTokens[535].num;
 inline constexpr int32_t eq_freqMax = (int32_t)kTokens[536].num;
 inline constexpr int32_t eq_freqPoints = (int32_t)kTokens[537].num;
 inline constexpr int32_t eq_bands = (int32_t)kTokens[538].num;
-inline constexpr int32_t volume_stepDefault = (int32_t)kTokens[539].num;
-inline constexpr const char* settings_volumeSteps = kTokens[540].value;
-inline constexpr const char* settings_saverSteps = kTokens[541].value;
-inline constexpr const char* settings_screenOffSteps = kTokens[542].value;
-inline constexpr const char* settings_suspendSteps = kTokens[543].value;
-inline constexpr int32_t settings_saverDefault = (int32_t)kTokens[544].num;
-inline constexpr int32_t settings_screenOffDefault = (int32_t)kTokens[545].num;
-inline constexpr int32_t settings_suspendDefault = (int32_t)kTokens[546].num;
-inline constexpr int32_t settings_writeDelay = (int32_t)kTokens[547].num;
-inline constexpr int32_t settings_yearMin = (int32_t)kTokens[548].num;
-inline constexpr int32_t settings_yearMax = (int32_t)kTokens[549].num;
-inline constexpr int32_t update_batteryMin = (int32_t)kTokens[550].num;
-inline constexpr int32_t volume_percentDbDivisor = (int32_t)kTokens[551].num;
+inline constexpr int32_t eq_profilesMax = (int32_t)kTokens[539].num;
+inline constexpr int32_t eq_fileMaxKib = (int32_t)kTokens[540].num;
+inline constexpr int32_t volume_stepDefault = (int32_t)kTokens[541].num;
+inline constexpr const char* settings_volumeSteps = kTokens[542].value;
+inline constexpr const char* settings_saverSteps = kTokens[543].value;
+inline constexpr const char* settings_screenOffSteps = kTokens[544].value;
+inline constexpr const char* settings_suspendSteps = kTokens[545].value;
+inline constexpr int32_t settings_saverDefault = (int32_t)kTokens[546].num;
+inline constexpr int32_t settings_screenOffDefault = (int32_t)kTokens[547].num;
+inline constexpr int32_t settings_suspendDefault = (int32_t)kTokens[548].num;
+inline constexpr int32_t settings_writeDelay = (int32_t)kTokens[549].num;
+inline constexpr int32_t settings_yearMin = (int32_t)kTokens[550].num;
+inline constexpr int32_t settings_yearMax = (int32_t)kTokens[551].num;
+inline constexpr int32_t update_batteryMin = (int32_t)kTokens[552].num;
+inline constexpr int32_t volume_percentDbDivisor = (int32_t)kTokens[553].num;
 
 }

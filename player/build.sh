@@ -89,10 +89,11 @@ lib=(bt/bt.cpp bt/core.cpp bt/dbus.cpp bt/spawn.cpp core/curves.cpp core/input.c
     gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp gfx/warp.cpp lib/arena.cpp
     lib/art.cpp lib/index.cpp lib/library.cpp lib/persist.cpp lib/playlists.cpp lib/scan.cpp lib/section.cpp
     lib/tags.cpp lib/util.cpp sys/battery.cpp sys/sd.cpp sys/sys.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp
-    ui/accent.cpp ui/app.cpp ui/detail.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp
-    ui/overlay.cpp ui/pages.cpp ui/player.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp ui/settings.cpp ui/tiles.cpp)
+    ui/accent.cpp ui/app.cpp ui/detail.cpp ui/eqpage.cpp ui/eqstore.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp
+    ui/marks.cpp ui/nowplaying.cpp ui/overlay.cpp ui/pages.cpp ui/player.cpp ui/prefs.cpp ui/quickplay.cpp
+    ui/rows.cpp ui/settings.cpp ui/tiles.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
-    tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp)
+    tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
     jutils)
@@ -215,6 +216,9 @@ demo() {
     { printf '#EXTM3U\n'; (cd "$r" && find . -name '*.mp3' | sort | sed -n 1,3p | sed "s|^\./|$r/|"); printf 'gone/track.flac\n'; } \
         > "$r/A Playlist Name Long Enough To Clip At The Edge.m3u"
     (cd "$r" && find . -name '*.mp3' | sort | sed -n 4,6p | sed 's|^\./||') > "$r/旅の歌.m3u8"
+    mkdir -p "$r/EQ"
+    printf 'Preamp: -6.4 dB\nFilter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.70\nFilter 2: ON PK Fc 2400 Hz Gain -3.2 dB Q 1.41\nFilter 3: ON HSC Fc 10000 Hz Gain 2.0 dB Q 0.70\n' \
+        > "$r/EQ/Demo Headphone ParametricEQ.txt"
     "$out/host/funeos" --scan "$out/demo/root" "$out/demo/data" "$out/demo" > /dev/null
     echo 72 > "$out/demo/battery"
     echo 8 > "$out/demo/battery-low"
@@ -237,7 +241,8 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     settings:500:editkey:suspend settings:110:folders settings:500:folders settings:500:about settings:500:clock
     settings:500:update settings:500:updated settings:500:updatefail:0 settings:500:updatefail:1
     settings:500:updatefail:2 playlists:500 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
-    history:500 history:500:3 history:150:t5 history:500:new history:500:sheet)
+    history:500 history:500:3 history:150:t5 history:500:new history:500:sheet eq:500 eq:500:custom eq:500:band
+    eq:500:edit eq:500:file eq:150:t5)
 
 shot() {
     local bin=$1 file=$2 screen=$3

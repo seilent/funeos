@@ -80,6 +80,8 @@ std::string prefs_text(const Prefs& p)
     kv("screenOffSeconds", std::to_string(p.screen_off_s));
     kv("suspendMinutes", std::to_string(p.suspend_min));
     kv("usbMode", kUsbModes[(int)p.usb_mode]);
+    kv("eqHeadphones", p.eq[0]);
+    kv("eqBluetooth", p.eq[1]);
     return o;
 }
 
@@ -100,6 +102,9 @@ Prefs parse_prefs(const std::string& text)
             for (int i = 0; i < 3; i++)
                 if (v == kOutputs[i])
                     p.output = (OutputPref)i;
+        } else if (k == "eqHeadphones" || k == "eqBluetooth") {
+            if (!v.empty() && v.find('\n') == std::string::npos)
+                p.eq[k == "eqBluetooth"] = v;
         } else if (k == "usbMode") {
             for (int i = 0; i < 2; i++)
                 if (v == kUsbModes[i])

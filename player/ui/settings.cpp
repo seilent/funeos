@@ -198,6 +198,7 @@ void SettingsPage::build(int64_t now)
     row(Key::VolumeStep, "volume step", std::to_string(prefs_.volume_step) + "%", false);
     row(Key::SampleRate, "sample rate", info_.pcm_rate ? "auto " + std::to_string(info_.pcm_rate) : "auto", true);
     row(Key::Replaygain, "replaygain", "off", true);
+    row(Key::Eq, "eq", info_.eq.empty() ? "off" : info_.eq, true);
     label("library");
     row(Key::Folders, "library folders", "1 on", true);
     if (folders_open_)
@@ -555,6 +556,8 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
             open_sub(at, now);
         return Act::None;
     }
+    if (r.key == Key::Eq)
+        return Act::Eq;
     if (r.key == Key::Rescan)
         return info_.scanning ? Act::None : Act::Rescan;
     if (r.key == Key::UsbStorage)

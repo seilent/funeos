@@ -37,6 +37,54 @@ int volume_step(int control, int detents, int pct)
 
 Player::Player(fa::Engine* eng) : eng_(eng), q_((uint32_t)time(nullptr)), session_(eng, &q_), rng_((uint32_t)time(nullptr) | 1) {}
 
+Player::~Player()
+{
+    {
+        std::lock_guard<std::mutex> l(eq_mu_);
+        eq_quit_ = true;
+    }
+    eq_cv_.notify_all();
+    if (eq_th_.joinable())
+        eq_th_.join();
+    delete eq_ready_;
+}
+
+void Player::set_eq(const EqProfileI* p)
+{
+    if (!eng_)
+        return;
+    {
+        std::lock_guard<std::mutex> l(eq_mu_);
+        eq_on_ = p != nullptr;
+        if (p)
+            eq_next_ = *p;
+        eq_want_ = true;
+    }
+    eq_busy_ = true;
+    if (!eq_th_.joinable())
+        eq_th_ = std::thread([this] { eq_run(); });
+    eq_cv_.notify_all();
+}
+
+void Player::eq_run()
+{
+    std::unique_lock<std::mutex> l(eq_mu_);
+    for (;;) {
+        eq_cv_.wait(l, [this] { return eq_quit_ || eq_want_; });
+        if (eq_quit_)
+            return;
+        eq_want_ = false;
+        bool on = eq_on_;
+        EqProfileI p = eq_next_;
+        l.unlock();
+        fa::EqProfile prof = eq_to(p);
+        fa::EqSet* set = fa::build_eq_set(on ? &prof : nullptr);
+        l.lock();
+        delete eq_ready_;
+        eq_ready_ = set;
+    }
+}
+
 void Player::attach(Persist* persist, const std::string& data_dir, const std::string& root)
 {
     persist_ = persist;
@@ -347,6 +395,17 @@ bool Player::tick(int64_t now)
 {
     now_ = now;
     if (eng_) {
+        fa::EqSet* set = nullptr;
+        {
+            std::lock_guard<std::mutex> l(eq_mu_);
+            std::swap(set, eq_ready_);
+            if (set && !eq_want_)
+                eq_busy_ = false;
+        }
+        if (set) {
+            eng_->set_eq(set);
+            eq_applied_++;
+        }
         fa::EngineEvent ev;
         while (eng_->poll(ev)) {
             session_.handle(ev);

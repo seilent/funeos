@@ -20,7 +20,7 @@ struct SettingsInfo {
     bool scanning = false;
     uint32_t file_rate = 0, pcm_rate = 0;
     int file_bits = 0;
-    std::string pcm_format, version, binary, root;
+    std::string pcm_format, version, binary, root, eq;
     int64_t wall = 0;
 
     bool operator==(const SettingsInfo& o) const
@@ -28,20 +28,21 @@ struct SettingsInfo {
         return usb_offered == o.usb_offered && dock_file == o.dock_file && card_out == o.card_out &&
                jack_out == o.jack_out && updating == o.updating && sys == o.sys && songs == o.songs && scanning == o.scanning && file_rate == o.file_rate &&
                pcm_rate == o.pcm_rate && file_bits == o.file_bits && pcm_format == o.pcm_format &&
-               version == o.version && binary == o.binary && root == o.root && wall / 60 == o.wall / 60;
+               version == o.version && binary == o.binary && root == o.root && eq == o.eq && wall / 60 == o.wall / 60;
     }
     bool operator!=(const SettingsInfo& o) const { return !(*this == o); }
 };
 
 class SettingsPage {
 public:
-    enum class Act { None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update };
+    enum class Act { None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq };
     enum class Key : uint8_t {
         None,
         Output,
         VolumeStep,
         SampleRate,
         Replaygain,
+        Eq,
         Folders,
         Folder,
         Rescan,

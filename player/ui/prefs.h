@@ -20,11 +20,13 @@ struct Prefs {
     int screen_off_s = (int)(tok::settings_screenOffDefault >> 16);
     int suspend_min = (int)(tok::settings_suspendDefault >> 16);
     UsbMode usb_mode = UsbMode::Storage;
+    std::string eq[2] = {"off", "off"};
 
     bool operator==(const Prefs& o) const
     {
         return output == o.output && volume_step == o.volume_step && accent_hue == o.accent_hue && saver_s == o.saver_s &&
-               screen_off_s == o.screen_off_s && suspend_min == o.suspend_min && usb_mode == o.usb_mode;
+               screen_off_s == o.screen_off_s && suspend_min == o.suspend_min && usb_mode == o.usb_mode &&
+               eq[0] == o.eq[0] && eq[1] == o.eq[1];
     }
     bool operator!=(const Prefs& o) const { return !(*this == o); }
 };

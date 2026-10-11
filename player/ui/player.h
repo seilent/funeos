@@ -1,6 +1,10 @@
 #pragma once
+#include <atomic>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../audio/src/engine.h"
@@ -8,6 +12,7 @@
 #include "../audio/src/session.h"
 #include "../core/fx.h"
 #include "../lib/index.h"
+#include "eqstore.h"
 #include "tokens.h"
 
 namespace fd {
@@ -20,6 +25,7 @@ int volume_step(int control, int detents, int pct);
 class Player {
 public:
     explicit Player(fa::Engine* eng);
+    ~Player();
     void attach(Persist* persist, const std::string& data_dir, const std::string& root);
     void start_volume(bool headphones);
     bool restore();
@@ -36,6 +42,9 @@ public:
     void cycle_repeat();
     void step_volume(int detents, int64_t now);
     void set_volume_step(int pct) { step_pct_ = pct; }
+    void set_eq(const EqProfileI* p);
+    uint32_t eq_applied() const { return eq_applied_; }
+    bool eq_busy() const { return eq_busy_.load(); }
     void seek_ms(int64_t ms);
     int64_t duration_ms() const;
     bool output(uint32_t& rate, fa::OutFormat& format) const;
@@ -72,6 +81,7 @@ private:
     uint32_t current_key() const;
     void save_state();
     void save_queue();
+    void eq_run();
 
     fa::Engine* eng_ = nullptr;
     Persist* persist_ = nullptr;
@@ -83,6 +93,14 @@ private:
     fa::Session::Status shown_ = fa::Session::Status::Stopped;
     int vol_ = fa::kSafeVolume;
     int step_pct_ = (int)(tok::volume_stepDefault >> kFxBits);
+    std::thread eq_th_;
+    std::mutex eq_mu_;
+    std::condition_variable eq_cv_;
+    bool eq_want_ = false, eq_quit_ = false, eq_on_ = false;
+    EqProfileI eq_next_;
+    fa::EqSet* eq_ready_ = nullptr;
+    uint32_t eq_applied_ = 0;
+    std::atomic<bool> eq_busy_{false};
     uint32_t rate_ = 0, rate_key_ = 0, last_key_ = 0;
     fa::OutFormat out_format_ = fa::OutFormat::S16;
     uint32_t rng_ = 1;

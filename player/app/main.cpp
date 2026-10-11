@@ -283,6 +283,7 @@ struct ShotSys : SysLink {
     bool exp = false, offered = false;
     bool exported() const override { return exp; }
     bool card_out() const override { return false; }
+    bool mounted() const override { return !exp; }
     bool usb_offered() const override { return offered; }
     bool usb_storage(bool) override { return true; }
     void keep_playing() override {}
@@ -359,6 +360,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     tzset();
     app.set_about(FUNEOS_VERSION, "/usr/bin/funeos", dirs.root);
     app.set_clock([] { return (int64_t)kShotWall; }, [](int64_t) { return true; });
+    app.eq_store().attach(nullptr, dirs.data, dirs.root);
+    app.set_prefs(nullptr);
     app.start(0);
     std::string err;
     std::vector<std::string> f = split(screen);
@@ -580,6 +583,34 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at = knob(at, num(2, 0));
         }
         end = at + num(1, 500);
+    } else if (kind == "eq") {
+        int at = knob(1000, 4) + 120;
+        key(at, Ev::KnobSelect);
+        at += 1800;
+        acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::Eq, t); }});
+        key(at + 20, Ev::KnobSelect);
+        at += 1800;
+        std::string how = f.size() > 2 ? f[2] : "";
+        if (how == "custom" || how == "band" || how == "edit" || how == "file") {
+            key(at, Ev::KnobSelect);
+            key(at + 120, how == "file" ? Ev::KnobCw : Ev::KnobCcw);
+            key(at + 240, Ev::KnobSelect);
+            at += 240;
+        }
+        if (how == "band" || how == "edit") {
+            at = knob(at + 600, 2);
+            key(at, Ev::KnobSelect);
+        }
+        if (how == "edit") {
+            at = knob(at + 600, 3);
+            key(at, Ev::KnobSelect);
+            key(at + 120, Ev::KnobCw);
+            key(at + 240, Ev::Next);
+            at += 240;
+        }
+        if (how == "t5")
+            acts.push_back({at, [&app](int t) { app.eq_page().switch_pivot(1, t); }});
+        end = at + num(1, 500);
     } else if (kind == "playlists" || kind == "history") {
         bool hist = kind == "history";
         if (hist && !(f.size() > 2 && f[2] == "empty"))
@@ -739,7 +770,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N]], "
                         "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW|accent|folders|about|clock|bottom|update|updated|updatefail:N], "
-                        "playlists:MS[:N|sheet|none], history:MS[:N|new|t5|sheet|empty], added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
+                        "playlists:MS[:N|sheet|none], history:MS[:N|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|t5], added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|qp|qplong], hold:MS, "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
@@ -1097,6 +1128,7 @@ int main(int argc, char** argv)
     App app(fonts, tiles);
     app.set_player(&player);
     app.set_marks(&marks);
+    app.eq_store().attach(&persist, dirs.data, dirs.root);
     app.set_prefs(&prefs);
     app.set_about(FUNEOS_VERSION, exe_path(), dirs.root);
     app.set_jack(jack && headset.state() == 0);
@@ -1129,6 +1161,7 @@ int main(int argc, char** argv)
         art.stop();
         library.stop();
         prefs.flush();
+        app.eq_store().flush();
         persist.stop();
         if (sys->recovery_wanted())
             mk.recovery();
@@ -1310,6 +1343,7 @@ int main(int argc, char** argv)
         art.stop();
         library.stop();
         prefs.flush();
+        app.eq_store().flush();
         persist.stop();
     }
     printf("funeos: exit, heartbeat %u, art decoded %u, art peak anon %ld kB\n", mk.seq(), art.decoded(),

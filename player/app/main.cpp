@@ -86,22 +86,31 @@ struct PhaseStats {
 
 struct Stats {
     bool on = false;
-    PhaseStats ph[6];
+    std::vector<std::pair<std::string, PhaseStats>> ph;
     int64_t last_end = -1;
-    Phase last_phase = Phase::Home;
+    std::string last;
 
-    void add(Phase p, int64_t t0, int64_t t1)
+    PhaseStats& at(const std::string& k)
+    {
+        for (auto& e : ph)
+            if (e.first == k)
+                return e.second;
+        ph.push_back({k, PhaseStats{}});
+        return ph.back().second;
+    }
+
+    void add(const std::string& k, int64_t t0, int64_t t1)
     {
         if (!on)
             return;
-        PhaseStats& s = ph[(int)p];
+        PhaseStats& s = at(k);
         s.work_us.push_back((int)((t1 - t0) / 1000));
-        if (last_end >= 0 && last_phase == p && t1 - last_end < 100000000) {
+        if (last_end >= 0 && last == k && t1 - last_end < 100000000) {
             s.gap_us.push_back((int)((t1 - last_end) / 1000));
             s.span_ns += t1 - last_end;
         }
         last_end = t1;
-        last_phase = p;
+        last = k;
     }
 
     static void line(const char* what, std::vector<int> v)
@@ -121,50 +130,76 @@ struct Stats {
     {
         if (!on)
             return;
-        printf("RESULT present %s rss %ld kB\n", p.describe().c_str(), rss_kb());
-        for (int i = 0; i < 6; i++) {
-            PhaseStats& s = ph[i];
-            if (s.work_us.empty())
-                continue;
+        printf("RESULT present %s rss %ld kB anon %ld kB\n", p.describe().c_str(), rss_kb(), anon_kb());
+        for (auto& e : ph) {
+            PhaseStats& s = e.second;
             long long fps10 = s.span_ns > 0 ? (long long)s.gap_us.size() * 10000000000LL / s.span_ns : 0;
             int late = 0;
             for (int g : s.gap_us)
                 if (g > 20833)
                     late++;
-            printf("RESULT %s: %zu frames, %lld.%lld fps, %d late\n", phase_name((Phase)i), s.work_us.size(),
-                   fps10 / 10, fps10 % 10, late);
+            printf("RESULT %s: %zu frames, %lld.%lld fps, %d late\n", e.first.c_str(), s.work_us.size(), fps10 / 10,
+                   fps10 % 10, late);
             line("work", s.work_us);
             line("frame", s.gap_us);
         }
     }
 };
 
+std::string stats_label(App& app)
+{
+    if (app.overlay() != Over::None) {
+        std::string k = app.overlay() == Over::Sheet ? "t12" : app.overlay() == Over::Dialog ? "t13" : "t14";
+        return app.overlay_moving() ? k : k + "-settled";
+    }
+    if (app.phase() == Phase::Hub)
+        return app.hub().pane().moving() ? "list" : "hub";
+    return phase_name(app.phase());
+}
+
 struct Step {
     int at;
     int what;
+    int arg;
 };
 
-enum { SCw, SCcw, SPress, SRelease, SPrev };
+enum { SCw, SCcw, SPress, SRelease, SPrev, SPivot, SDown, SMove, SUp, SJump, SPower, SSheet };
+
+constexpr int kCycleMs = 12600;
 
 std::vector<Step> auto_script(int cycles)
 {
     std::vector<Step> s;
     for (int k = 0; k < cycles; k++) {
-        int b = 1500 + k * 4200;
-        s.push_back({b, SCw});
-        s.push_back({b + 400, SCw});
-        s.push_back({b + 800, SCcw});
-        s.push_back({b + 1200, SCcw});
-        s.push_back({b + 1600, SPress});
-        s.push_back({b + 1680, SRelease});
-        s.push_back({b + 3400, SPrev});
+        int b = 1500 + k * kCycleMs;
+        s.push_back({b, SCw, 0});
+        s.push_back({b + 400, SCw, 0});
+        s.push_back({b + 800, SCcw, 0});
+        s.push_back({b + 1200, SCcw, 0});
+        s.push_back({b + 1600, SPress, 0});
+        s.push_back({b + 1680, SRelease, 0});
+        s.push_back({b + 3200, SPivot, 2});
+        for (int i = 0; i < 8; i++)
+            s.push_back({b + 3400 + i * 120, SCw, 0});
+        s.push_back({b + 4800, SDown, 300});
+        for (int i = 1; i <= 8; i++)
+            s.push_back({b + 4800 + i * 10, SMove, 300 - 20 * i});
+        s.push_back({b + 4880, SUp, 140});
+        s.push_back({b + 6600, SJump, 0});
+        s.push_back({b + 7400, SPrev, 0});
+        s.push_back({b + 8000, SPower, 0});
+        s.push_back({b + 8800, SPrev, 0});
+        s.push_back({b + 9400, SSheet, 0});
+        s.push_back({b + 10200, SPrev, 0});
+        s.push_back({b + 11000, SPrev, 0});
     }
     return s;
 }
 
-void apply_step(int what, int64_t ms, Input& in, std::vector<Event>& out)
+void apply_step(const Step& st, int64_t ms, Input& in, App& app, std::vector<Event>& out)
 {
-    switch (what) {
+    fx x = fx_int(120), y = fx_int(st.arg);
+    switch (st.what) {
     case SCw:
         out.push_back({Ev::KnobCw, ms});
         break;
@@ -179,6 +214,28 @@ void apply_step(int what, int64_t ms, Input& in, std::vector<Event>& out)
         break;
     case SPrev:
         out.push_back({Ev::Prev, ms});
+        break;
+    case SPivot:
+        if (app.phase() == Phase::Hub)
+            app.hub().set_pivot(st.arg);
+        break;
+    case SDown:
+        out.push_back({Ev::TouchDown, ms, x, y});
+        break;
+    case SMove:
+        out.push_back({Ev::TouchMove, ms, x, y});
+        break;
+    case SUp:
+        out.push_back({Ev::TouchUp, ms, x, y});
+        break;
+    case SJump:
+        app.open_jump(ms);
+        break;
+    case SPower:
+        app.open_power(ms);
+        break;
+    case SSheet:
+        app.open_sheet(ms);
         break;
     }
 }
@@ -544,7 +601,7 @@ int main(int argc, char** argv)
         }
         in.tick(nms, evs);
         while (next_step < script.size() && nms >= start_ms + script[next_step].at) {
-            apply_step(script[next_step].what, nms, in, evs);
+            apply_step(script[next_step], nms, in, app, evs);
             next_step++;
         }
         hold = library.scanning();
@@ -556,7 +613,7 @@ int main(int argc, char** argv)
         if (secs > 0 && nms >= start_ms + secs * 1000)
             running = false;
         if (frame && app.animating()) {
-            Phase ph = app.phase();
+            std::string ph = stats_label(app);
             int64_t a = now_ns();
             app.frame(a / 1000000, p);
             int64_t b = now_ns();

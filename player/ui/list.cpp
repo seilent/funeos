@@ -1,0 +1,321 @@
+#include "list.h"
+
+#include <algorithm>
+
+namespace fd {
+
+namespace {
+
+constexpr int ms_of(fx t) { return t >> kFxBits; }
+
+int64_t abs64(int64_t v) { return v < 0 ? -v : v; }
+
+}
+
+void ListView::attach(const ListModel* m, fx pitch, fx top, fx bottom)
+{
+    m_ = m;
+    pitch_ = pitch;
+    top_ = top;
+    bottom_ = bottom;
+    int n = (int)((bottom - top + pitch - 1) / pitch) + 2;
+    slots_.assign((size_t)n, Row{});
+    row_ = col_ = 0;
+    prev_row_ = -1;
+    scroll_.set(0);
+    sync_limit();
+    clamp_focus();
+    bar_from_ = bar_to_ = (pos64)row_ * pitch_;
+    alpha_in_.set(kOne);
+    alpha_out_.set(0);
+    invalidate();
+}
+
+void ListView::sync_limit()
+{
+    int n = m_ ? m_->count() : 0;
+    scroll_.set_limit((pos64)n * pitch_ - (bottom_ - top_));
+}
+
+void ListView::clamp_focus()
+{
+    int n = m_ ? m_->count() : 0;
+    if (n == 0) {
+        row_ = col_ = 0;
+        return;
+    }
+    row_ = std::clamp(row_, 0, n - 1);
+    col_ = std::clamp(col_, 0, std::max(0, m_->cells(row_) - 1));
+}
+
+void ListView::invalidate()
+{
+    gen_++;
+    for (Row& r : slots_)
+        r.index = -1;
+}
+
+void ListView::reset_model(const ListModel* m, int64_t now)
+{
+    uint64_t key = m_ && m_->count() ? m_->key(row_, col_) : 0;
+    pos64 screen = (pos64)row_ * pitch_ - scroll_.pos();
+    m_ = m;
+    sync_limit();
+    int r = 0, c = 0;
+    if (key && m_->find(key, r, c)) {
+        row_ = r;
+        col_ = c;
+        scroll_.set((pos64)row_ * pitch_ - screen);
+    } else {
+        clamp_focus();
+        scroll_.set(scroll_.pos());
+    }
+    prev_row_ = -1;
+    down_row_ = -1;
+    bar_from_ = bar_to_ = (pos64)row_ * pitch_;
+    bar_start_ = now - 1000000;
+    invalidate();
+}
+
+int ListView::first_visible() const
+{
+    return (int)std::max<pos64>(0, scroll_.pos() / pitch_);
+}
+
+int ListView::last_visible() const
+{
+    int n = m_ ? m_->count() : 0;
+    pos64 end = scroll_.pos() + (bottom_ - top_);
+    return std::min(n - 1, (int)((end - 1) / pitch_));
+}
+
+pos64 ListView::bar_top(int64_t now) const
+{
+    int d = ms_of(tok::motion_focusCursor);
+    int64_t e = now - bar_start_;
+    if (e >= d)
+        return bar_to_;
+    if (e <= 0)
+        return bar_from_;
+    fx t = curve(Curve::Sine, (fx)(e * kOne / d));
+    return bar_from_ + (((bar_to_ - bar_from_) * t) >> kFxBits);
+}
+
+fx ListView::row_alpha(int row, int64_t now, fx focused, fx other) const
+{
+    if (row == row_)
+        return fx_lerp(other, focused, alpha_in_.at(now));
+    if (row == prev_row_)
+        return fx_lerp(other, focused, alpha_out_.at(now));
+    return other;
+}
+
+void ListView::set_focus(int row, int col, int64_t now, bool animate)
+{
+    int n = m_ ? m_->count() : 0;
+    if (n == 0)
+        return;
+    row = std::clamp(row, 0, n - 1);
+    col = std::clamp(col, 0, std::max(0, m_->cells(row) - 1));
+    if (row == row_ && col == col_)
+        return;
+    int a = ms_of(tok::motion_focusAlpha);
+    if (row != row_) {
+        fx was = alpha_in_.at(now);
+        prev_row_ = row_;
+        alpha_out_.run(now, was, 0, animate ? a : 0, Curve::Linear);
+        alpha_in_.run(now, 0, kOne, animate ? a : 0, Curve::Linear);
+    }
+    bar_from_ = animate ? bar_top(now) : (pos64)row * pitch_;
+    bar_to_ = (pos64)row * pitch_;
+    bar_start_ = animate ? now : now - 1000000;
+    row_ = row;
+    col_ = col;
+}
+
+bool ListView::move(int delta, int64_t now)
+{
+    int n = m_ ? m_->count() : 0;
+    if (n == 0)
+        return false;
+    int r = row_, c = col_;
+    if (delta > 0) {
+        if (c + 1 < m_->cells(r))
+            c++;
+        else if (r + 1 < n) {
+            r++;
+            c = 0;
+        } else
+            return false;
+    } else {
+        if (c > 0)
+            c--;
+        else if (r > 0) {
+            r--;
+            c = std::max(0, m_->cells(r) - 1);
+        } else
+            return false;
+    }
+    set_focus(r, c, now, true);
+    ensure_visible(now);
+    return true;
+}
+
+void ListView::ensure_visible(int64_t now) { scroll_into((pos64)row_ * pitch_, pitch_, now); }
+
+void ListView::focus_after_scroll(int64_t now)
+{
+    int n = m_ ? m_->count() : 0;
+    if (n == 0)
+        return;
+    pos64 off = scroll_.pos();
+    pos64 view = bottom_ - top_;
+    pos64 top = (pos64)row_ * pitch_;
+    if (top >= off && top + pitch_ <= off + view)
+        return;
+    int first = (int)((off + pitch_ - 1) / pitch_);
+    int last = (int)((off + view) / pitch_) - 1;
+    if (last < first)
+        last = first;
+    int r = std::clamp(top < off ? first : last, 0, n - 1);
+    set_focus(r, std::min(col_, std::max(0, m_->cells(r) - 1)), now, false);
+}
+
+int ListView::col_at(fx x) const
+{
+    if (cell_x.empty())
+        return 0;
+    for (size_t i = 0; i < cell_x.size(); i++)
+        if (x >= cell_x[i] && x < cell_x[i] + tok::tileS)
+            return (int)i;
+    return -1;
+}
+
+void ListView::press(fx x, fx y, int64_t now)
+{
+    scroll_.stop();
+    down_ = true;
+    drag_ = false;
+    down_x_ = x;
+    down_y_ = y;
+    vel_.clear();
+    vel_.add(now, y);
+    down_row_ = -1;
+    int n = m_ ? m_->count() : 0;
+    if (y < top_ || y >= bottom_ || n == 0)
+        return;
+    pos64 c = (pos64)(y - top_) + scroll_.pos();
+    int r = (int)(c / pitch_);
+    int col = col_at(x);
+    if (r >= n || col < 0 || col >= m_->cells(r) || (cell_h && c - (pos64)r * pitch_ >= cell_h))
+        return;
+    down_row_ = r;
+    down_col_ = col;
+    set_focus(r, col, now, true);
+}
+
+void ListView::move_touch(fx x, fx y, int64_t now)
+{
+    if (!down_)
+        return;
+    vel_.add(now, y);
+    if (drag_) {
+        scroll_.drag(y);
+        focus_after_scroll(now);
+        return;
+    }
+    int64_t dx = (int64_t)x - down_x_, dy = (int64_t)y - down_y_;
+    int64_t slop = tok::touchSlop;
+    if (dx * dx + dy * dy <= slop * slop)
+        return;
+    if (abs64(dy) < abs64(dx)) {
+        down_ = false;
+        return;
+    }
+    drag_ = true;
+    scroll_.begin(y);
+}
+
+bool ListView::release(fx x, fx y, int64_t now, int& tap_row, int& tap_col)
+{
+    if (!down_)
+        return false;
+    down_ = false;
+    vel_.add(now, y);
+    if (drag_) {
+        drag_ = false;
+        scroll_.release(now, vel_.per_s());
+        return false;
+    }
+    int64_t dx = (int64_t)x - down_x_, dy = (int64_t)y - down_y_;
+    int64_t slop = tok::touchSlop;
+    if (dx * dx + dy * dy > slop * slop || down_row_ < 0)
+        return false;
+    tap_row = down_row_;
+    tap_col = down_col_;
+    scroll_into((pos64)tap_row * pitch_, pitch_, now);
+    return true;
+}
+
+void ListView::scroll_into(pos64 top, pos64 extent, int64_t now)
+{
+    pos64 view = bottom_ - top_;
+    pos64 off = scroll_.target();
+    pos64 want = off;
+    if (top < off)
+        want = top;
+    else if (top + extent > off + view)
+        want = top + extent - view;
+    if (want != off)
+        scroll_.animate(now, want, ms_of(tok::motion_scroll), Curve::EaseIn);
+}
+
+bool ListView::step(int64_t now)
+{
+    bool fl = scroll_.flinging();
+    bool moved = scroll_.step(now);
+    if (fl)
+        focus_after_scroll(now);
+    return moved;
+}
+
+bool ListView::animating(int64_t now) const
+{
+    return scroll_.moving() || now - bar_start_ < ms_of(tok::motion_focusCursor) || !alpha_in_.done(now) ||
+           !alpha_out_.done(now);
+}
+
+Row& ListView::slot(int row)
+{
+    for (Row& r : slots_)
+        if (r.index == row && r.gen == gen_)
+            return r;
+    int lo = first_visible(), hi = last_visible();
+    Row* pick = nullptr;
+    int far = -1;
+    for (Row& r : slots_) {
+        if (r.gen != gen_ || r.index < 0) {
+            pick = &r;
+            break;
+        }
+        int d = r.index < lo ? lo - r.index : r.index > hi ? r.index - hi : -1;
+        if (d > far) {
+            far = d;
+            pick = &r;
+        }
+    }
+    if (!pick)
+        pick = &slots_[0];
+    pick->index = row;
+    pick->gen = gen_;
+    pick->ncells = 0;
+    pick->count_line = false;
+    pick->primary.clear();
+    pick->secondary.clear();
+    pick->number.clear();
+    m_->fill(row, *pick);
+    fills_++;
+    return *pick;
+}
+
+}

@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <sys/epoll.h>
 #include <sys/signalfd.h>
@@ -17,7 +18,12 @@
 #include "../gfx/font.h"
 #include "../gfx/png.h"
 #include "../gfx/present.h"
+#include "../lib/art.h"
+#include "../lib/library.h"
+#include "../lib/persist.h"
+#include "../lib/util.h"
 #include "../ui/app.h"
+#include "../ui/tiles.h"
 
 using namespace fd;
 
@@ -80,22 +86,31 @@ struct PhaseStats {
 
 struct Stats {
     bool on = false;
-    PhaseStats ph[6];
+    std::vector<std::pair<std::string, PhaseStats>> ph;
     int64_t last_end = -1;
-    Phase last_phase = Phase::Home;
+    std::string last;
 
-    void add(Phase p, int64_t t0, int64_t t1)
+    PhaseStats& at(const std::string& k)
+    {
+        for (auto& e : ph)
+            if (e.first == k)
+                return e.second;
+        ph.push_back({k, PhaseStats{}});
+        return ph.back().second;
+    }
+
+    void add(const std::string& k, int64_t t0, int64_t t1)
     {
         if (!on)
             return;
-        PhaseStats& s = ph[(int)p];
+        PhaseStats& s = at(k);
         s.work_us.push_back((int)((t1 - t0) / 1000));
-        if (last_end >= 0 && last_phase == p && t1 - last_end < 100000000) {
+        if (last_end >= 0 && last == k && t1 - last_end < 100000000) {
             s.gap_us.push_back((int)((t1 - last_end) / 1000));
             s.span_ns += t1 - last_end;
         }
         last_end = t1;
-        last_phase = p;
+        last = k;
     }
 
     static void line(const char* what, std::vector<int> v)
@@ -115,50 +130,76 @@ struct Stats {
     {
         if (!on)
             return;
-        printf("RESULT present %s rss %ld kB\n", p.describe().c_str(), rss_kb());
-        for (int i = 0; i < 6; i++) {
-            PhaseStats& s = ph[i];
-            if (s.work_us.empty())
-                continue;
+        printf("RESULT present %s rss %ld kB anon %ld kB\n", p.describe().c_str(), rss_kb(), anon_kb());
+        for (auto& e : ph) {
+            PhaseStats& s = e.second;
             long long fps10 = s.span_ns > 0 ? (long long)s.gap_us.size() * 10000000000LL / s.span_ns : 0;
             int late = 0;
             for (int g : s.gap_us)
                 if (g > 20833)
                     late++;
-            printf("RESULT %s: %zu frames, %lld.%lld fps, %d late\n", phase_name((Phase)i), s.work_us.size(),
-                   fps10 / 10, fps10 % 10, late);
+            printf("RESULT %s: %zu frames, %lld.%lld fps, %d late\n", e.first.c_str(), s.work_us.size(), fps10 / 10,
+                   fps10 % 10, late);
             line("work", s.work_us);
             line("frame", s.gap_us);
         }
     }
 };
 
+std::string stats_label(App& app)
+{
+    if (app.overlay() != Over::None) {
+        std::string k = app.overlay() == Over::Sheet ? "t12" : app.overlay() == Over::Dialog ? "t13" : "t14";
+        return app.overlay_moving() ? k : k + "-settled";
+    }
+    if (app.phase() == Phase::Hub)
+        return app.hub().pane().moving() ? "list" : "hub";
+    return phase_name(app.phase());
+}
+
 struct Step {
     int at;
     int what;
+    int arg;
 };
 
-enum { SCw, SCcw, SPress, SRelease, SPrev };
+enum { SCw, SCcw, SPress, SRelease, SPrev, SPivot, SDown, SMove, SUp, SJump, SPower, SSheet };
+
+constexpr int kCycleMs = 12600;
 
 std::vector<Step> auto_script(int cycles)
 {
     std::vector<Step> s;
     for (int k = 0; k < cycles; k++) {
-        int b = 1500 + k * 4200;
-        s.push_back({b, SCw});
-        s.push_back({b + 400, SCw});
-        s.push_back({b + 800, SCcw});
-        s.push_back({b + 1200, SCcw});
-        s.push_back({b + 1600, SPress});
-        s.push_back({b + 1680, SRelease});
-        s.push_back({b + 3400, SPrev});
+        int b = 1500 + k * kCycleMs;
+        s.push_back({b, SCw, 0});
+        s.push_back({b + 400, SCw, 0});
+        s.push_back({b + 800, SCcw, 0});
+        s.push_back({b + 1200, SCcw, 0});
+        s.push_back({b + 1600, SPress, 0});
+        s.push_back({b + 1680, SRelease, 0});
+        s.push_back({b + 3200, SPivot, 2});
+        for (int i = 0; i < 8; i++)
+            s.push_back({b + 3400 + i * 120, SCw, 0});
+        s.push_back({b + 4800, SDown, 300});
+        for (int i = 1; i <= 8; i++)
+            s.push_back({b + 4800 + i * 10, SMove, 300 - 20 * i});
+        s.push_back({b + 4880, SUp, 140});
+        s.push_back({b + 6600, SJump, 0});
+        s.push_back({b + 7400, SPrev, 0});
+        s.push_back({b + 8000, SPower, 0});
+        s.push_back({b + 8800, SPrev, 0});
+        s.push_back({b + 9400, SSheet, 0});
+        s.push_back({b + 10200, SPrev, 0});
+        s.push_back({b + 11000, SPrev, 0});
     }
     return s;
 }
 
-void apply_step(int what, int64_t ms, Input& in, std::vector<Event>& out)
+void apply_step(const Step& st, int64_t ms, Input& in, App& app, std::vector<Event>& out)
 {
-    switch (what) {
+    fx x = fx_int(120), y = fx_int(st.arg);
+    switch (st.what) {
     case SCw:
         out.push_back({Ev::KnobCw, ms});
         break;
@@ -174,7 +215,66 @@ void apply_step(int what, int64_t ms, Input& in, std::vector<Event>& out)
     case SPrev:
         out.push_back({Ev::Prev, ms});
         break;
+    case SPivot:
+        if (app.phase() == Phase::Hub)
+            app.hub().set_pivot(st.arg);
+        break;
+    case SDown:
+        out.push_back({Ev::TouchDown, ms, x, y});
+        break;
+    case SMove:
+        out.push_back({Ev::TouchMove, ms, x, y});
+        break;
+    case SUp:
+        out.push_back({Ev::TouchUp, ms, x, y});
+        break;
+    case SJump:
+        app.open_jump(ms);
+        break;
+    case SPower:
+        app.open_power(ms);
+        break;
+    case SSheet:
+        app.open_sheet(ms);
+        break;
     }
+}
+
+struct Paths {
+    std::string root, data, art, run;
+};
+
+Paths paths()
+{
+    Paths p;
+    p.root = env("FUNEOS_LIBRARY_ROOT", "/mnt/sd_0");
+    p.data = env("FUNEOS_DATA_DIR", "/data/funeos");
+    p.art = env("FUNEOS_ART_DIR", (p.root + "/.funeos/art").c_str());
+    p.run = env("FUNEOS_RUN_DIR", "/tmp");
+    return p;
+}
+
+int pivot_of(const std::string& name)
+{
+    const char* names[] = {"artists", "albums", "songs", "genres", "playlists"};
+    for (int i = 0; i < 5; i++)
+        if (name == names[i])
+            return i;
+    return -1;
+}
+
+std::vector<std::string> split(const std::string& s)
+{
+    std::vector<std::string> out;
+    size_t a = 0;
+    while (a <= s.size()) {
+        size_t b = s.find(':', a);
+        if (b == std::string::npos)
+            b = s.size();
+        out.push_back(s.substr(a, b - a));
+        a = b + 1;
+    }
+    return out;
 }
 
 int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
@@ -182,34 +282,96 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     Presenter p;
     if (!p.open(env("FD_PRESENT", "warp+kick"), false))
         return 1;
-    App app(fonts);
+    Paths dirs = paths();
+    ArtService art;
+    TileCache tiles;
+    if (art.start_sync(dirs.art, dirs.data))
+        tiles.set_service(&art, dirs.root);
+    App app(fonts, tiles);
     app.start(0);
-    int sel = -1, back = -1, end = 1000;
-    std::string kind = screen.substr(0, screen.find(':'));
-    int at = screen.find(':') == std::string::npos ? 0 : atoi(screen.c_str() + screen.find(':') + 1);
-    if (kind == "hub") {
-        sel = 1000;
-        end = 3000;
+    std::string err;
+    std::shared_ptr<const Snapshot> snap = Snapshot::load(dirs.data, &err);
+    if (snap)
+        app.set_library(snap);
+    std::vector<std::string> f = split(screen);
+    std::string kind = f[0];
+    auto num = [&](size_t i, int def) { return f.size() > i && !f[i].empty() ? atoi(f[i].c_str()) : def; };
+    std::vector<std::pair<int, std::function<void(int)>>> acts;
+    int end = 1000;
+    auto enter_hub = [&](int pivot) {
+        acts.push_back({1000, [&](int t) { app.select(t); }});
+        if (pivot > 0)
+            acts.push_back({2400, [&app, pivot](int) { app.hub().set_pivot(pivot); }});
+    };
+    auto knob = [&](int at, int n) {
+        for (int i = 0; i < n; i++)
+            acts.push_back({at + i * 120, [&](int t) { app.event({Ev::KnobCw, t}, t); }});
+        return at + n * 120;
+    };
+    if (kind == "home") {
+    } else if (kind == "hub") {
+        int pivot = f.size() > 1 ? pivot_of(f[1]) : 0;
+        if (pivot < 0) {
+            fprintf(stderr, "funeos: hub pivot %s unknown\n", f[1].c_str());
+            return 2;
+        }
+        enter_hub(pivot);
+        end = knob(2600, num(2, 0)) + 1000;
     } else if (kind == "t2") {
-        sel = 1000;
-        end = 1000 + at;
+        acts.push_back({1000, [&](int t) { app.select(t); }});
+        end = 1000 + num(1, 0);
     } else if (kind == "t4") {
-        sel = 1000;
-        back = 3000;
-        end = 3000 + at;
-    } else if (kind != "home") {
-        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home, hub, t2:MS or t4:MS\n");
+        acts.push_back({1000, [&](int t) { app.select(t); }});
+        acts.push_back({3000, [&](int t) { app.back(t); }});
+        end = 3000 + num(1, 0);
+    } else if (kind == "fling") {
+        int pivot = f.size() > 1 ? pivot_of(f[1]) : 2;
+        enter_hub(pivot < 0 ? 2 : pivot);
+        int t0 = 2800;
+        fx x = fx_int(120), y = fx_int(300);
+        acts.push_back({t0, [&app, x, y](int t) { app.event({Ev::TouchDown, t, x, y}, t); }});
+        for (int i = 1; i <= 8; i++) {
+            fx yi = y - fx_int(20 * i);
+            acts.push_back({t0 + i * 10, [&app, x, yi](int t) { app.event({Ev::TouchMove, t, x, yi}, t); }});
+        }
+        fx yu = y - fx_int(160);
+        acts.push_back({t0 + 80, [&app, x, yu](int t) { app.event({Ev::TouchUp, t, x, yu}, t); }});
+        end = t0 + 80 + num(2, 0);
+    } else if (kind == "t12") {
+        enter_hub(2);
+        int at = knob(2600, 3);
+        acts.push_back({at + 400, [&](int t) { app.open_sheet(t); }});
+        end = at + 400 + num(1, 0);
+    } else if (kind == "t13" || kind == "t13x") {
+        acts.push_back({1000, [&](int t) { app.open_power(t); }});
+        end = 1000 + num(1, 0);
+        if (kind == "t13x") {
+            acts.push_back({1600, [&](int t) { app.close_overlay(t); }});
+            end = 1600 + num(1, 0);
+        }
+    } else if (kind == "t14" || kind == "t14x") {
+        int pivot = f.size() > 2 ? pivot_of(f[2]) : 1;
+        enter_hub(pivot < 0 ? 1 : pivot);
+        acts.push_back({2600, [&](int t) { app.open_jump(t); }});
+        end = 2600 + num(1, 0);
+        if (kind == "t14x") {
+            acts.push_back({3200, [&](int t) { app.close_overlay(t); }});
+            end = 3200 + num(1, 0);
+        }
+    } else {
+        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home, hub[:PIVOT[:N]], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
+                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT]\n");
         return 2;
     }
+    std::stable_sort(acts.begin(), acts.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    size_t next = 0;
     for (int t = 0;; t = std::min(t + kStep, end)) {
-        if (sel >= 0 && t >= sel) {
-            app.select(sel);
-            sel = -1;
+        while (next < acts.size() && t >= acts[next].first) {
+            acts[next].second(acts[next].first);
+            next++;
         }
-        if (back >= 0 && t >= back) {
-            app.back(back);
-            back = -1;
-        }
+        if (tiles.pump())
+            app.art_ready();
         if (app.animating())
             app.frame(t, p);
         if (t >= end)
@@ -219,16 +381,73 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         fprintf(stderr, "funeos: cannot write %s\n", path.c_str());
         return 1;
     }
-    printf("funeos: %s phase %s focus %d -> %s\n", screen.c_str(), phase_name(app.phase()), app.focus(), path.c_str());
+    printf("funeos: %s phase %s overlay %d focus %d tracks %u -> %s\n", screen.c_str(), phase_name(app.phase()),
+           (int)app.overlay(), app.focus(), snap ? snap->tracks() : 0, path.c_str());
+    return 0;
+}
+
+long hwm_kb()
+{
+    FILE* f = fopen("/proc/self/status", "r");
+    if (!f)
+        return -1;
+    char line[256];
+    long kb = -1;
+    while (fgets(line, sizeof line, f))
+        if (sscanf(line, "VmHWM: %ld", &kb) == 1)
+            break;
+    fclose(f);
+    return kb;
+}
+
+long file_kb(const std::string& p)
+{
+    struct stat st;
+    return stat(p.c_str(), &st) == 0 ? (long)(st.st_size / 1024) : -1;
+}
+
+int run_scan(int argc, char** argv)
+{
+    if (argc < 4) {
+        fprintf(stderr, "usage: funeos --scan ROOT DATA_DIR [RUN_DIR] [--mount]\n");
+        return 2;
+    }
+    ScanOptions o{argv[2], argv[3], argc > 4 && argv[4][0] != '-' ? argv[4] : "/tmp", false, ~0ull};
+    for (int i = 4; i < argc; i++)
+        if (strcmp(argv[i], "--mount") == 0)
+            o.require_mount = true;
+    std::string err;
+    std::shared_ptr<const Snapshot> old = Snapshot::load(o.data_dir, &err);
+    printf("SCAN old library %s, anon %ld kB before scanning\n",
+           old ? (std::to_string(old->tracks()) + " tracks").c_str() : err.c_str(), anon_kb());
+    for (int pass = 0; pass < 2; pass++) {
+        ScanStats st;
+        std::atomic<int> found{0};
+        std::shared_ptr<const Snapshot> s = scan_library(o, old, nullptr, &found, st);
+        printf("SCAN pass %d: %s, %u tracks, %u albums, %u artists, parsed %u, reused %u, removed %u, skipped %u, "
+               "dirs %u, %lld ms, peak anon %ld kB, VmHWM %ld kB, library.bin %ld kB, paths.bin %ld kB%s%s\n",
+               pass + 1,
+               st.status != ScanStatus::Done ? (st.status == ScanStatus::CardOut ? "card out" : "failed")
+               : st.unchanged                ? "unchanged"
+                                             : "done",
+               st.tracks, s ? s->albums() : 0, s ? s->artists() : 0, st.parsed, st.reused, st.removed, st.skipped,
+               st.dirs, (long long)st.ms, st.peak_anon_kb, hwm_kb(), file_kb(o.data_dir + "/" + kLibFile),
+               file_kb(o.data_dir + "/" + kPathsFile), st.error.empty() ? "" : ", ", st.error.c_str());
+        if (!s)
+            return 1;
+        old = s;
+    }
     return 0;
 }
 
 }
 
-int main()
+int main(int argc, char** argv)
 {
     signal(SIGPIPE, SIG_IGN);
     setvbuf(stdout, nullptr, _IOLBF, 0);
+    if (argc > 1 && strcmp(argv[1], "--scan") == 0)
+        return run_scan(argc, argv);
 
     std::string font_dir = env("FUNEOS_FONTS", "/usr/share/funeos/fonts");
     if (!getenv("FUNEOS_FONTS") && !is_dir(font_dir))
@@ -288,12 +507,29 @@ int main()
     hb.it_interval.tv_sec = 2;
     timerfd_settime(hfd, 0, &hb, nullptr);
 
+    Paths dirs = paths();
+    remove_tmp(dirs.data);
+    Persist persist;
+    persist.start();
+    Library library;
+    ArtService art;
+    TileCache tiles;
+    ScanOptions so{dirs.root, dirs.data, dirs.run, env("FUNEOS_REQUIRE_MOUNT", "1") != "0", ~0ull};
+    bool scan_now = env("FUNEOS_NO_SCAN", "0") == "0";
+    if (library.start(so, &persist, scan_now))
+        watch(library.event_fd());
+    std::atomic<bool> hold{false};
+    if (art.start(dirs.art, dirs.data, &persist, &hold)) {
+        tiles.set_service(&art, dirs.root);
+        watch(art.event_fd());
+    }
+
     int64_t t0 = now_ns();
     int64_t start_ms = t0 / 1000000;
-    App app(fonts);
+    App app(fonts, tiles);
     app.start(start_ms);
-    printf("funeos: present %s, fonts %s, healthy after %d s\n", p.describe().c_str(), font_dir.c_str(),
-           mk.healthy_s());
+    printf("funeos: present %s, fonts %s, library %s, healthy after %d s\n", p.describe().c_str(), font_dir.c_str(),
+           dirs.root.c_str(), mk.healthy_s());
 
     int64_t frame_target = 0;
     bool armed = false, first = true, running = true;
@@ -350,15 +586,25 @@ int main()
                 uint64_t x;
                 if (read(hfd, &x, sizeof x) > 0)
                     mk.heartbeat(nms);
+            } else if (fd == library.event_fd()) {
+                if (std::shared_ptr<const Snapshot> snap = library.take()) {
+                    printf("funeos: library snapshot %u tracks %u albums %u artists\n", snap->tracks(), snap->albums(),
+                           snap->artists());
+                    app.set_library(snap);
+                }
+            } else if (fd == art.event_fd()) {
+                if (tiles.pump())
+                    app.art_ready();
             } else if (!in.read(fd, evs)) {
                 epoll_ctl(ep, EPOLL_CTL_DEL, fd, nullptr);
             }
         }
         in.tick(nms, evs);
         while (next_step < script.size() && nms >= start_ms + script[next_step].at) {
-            apply_step(script[next_step].what, nms, in, evs);
+            apply_step(script[next_step], nms, in, app, evs);
             next_step++;
         }
+        hold = library.scanning();
         for (const Event& e : evs)
             app.event(e, nms);
         evs.clear();
@@ -367,7 +613,7 @@ int main()
         if (secs > 0 && nms >= start_ms + secs * 1000)
             running = false;
         if (frame && app.animating()) {
-            Phase ph = app.phase();
+            std::string ph = stats_label(app);
             int64_t a = now_ns();
             app.frame(a / 1000000, p);
             int64_t b = now_ns();
@@ -381,6 +627,10 @@ int main()
             arm(now_ns());
     }
     st.print(p);
-    printf("funeos: exit, heartbeat %u\n", mk.seq());
+    art.stop();
+    library.stop();
+    persist.stop();
+    printf("funeos: exit, heartbeat %u, art decoded %u, art peak anon %ld kB\n", mk.seq(), art.decoded(),
+           art.peak_anon_kb());
     return 0;
 }

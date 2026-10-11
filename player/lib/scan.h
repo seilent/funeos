@@ -23,6 +23,7 @@ enum class ScanStatus { Done, CardOut, Failed };
 struct ScanStats {
     ScanStatus status = ScanStatus::Failed;
     uint32_t tracks = 0, parsed = 0, reused = 0, removed = 0, skipped = 0, dirs = 0;
+    bool unchanged = false;
     int64_t ms = 0;
     long peak_anon_kb = 0;
     std::string error;

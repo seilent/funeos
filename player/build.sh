@@ -6,6 +6,8 @@ repo=$(cd "$here/.." && pwd)
 cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 out=${FUNEOS_PLAYER_OUT:-$here/out}
 what=${1:-all}
+mkdir -p "$out/tmp"
+export TMPDIR=$out/tmp
 
 tc_name=mips32el--musl--stable-2026.08-1
 tc_url=https://toolchains.bootlin.com/downloads/releases/toolchains/mips32el/tarballs/${tc_name}.tar.xz
@@ -83,8 +85,9 @@ toolchain() {
     fi
 }
 
-lib=(core/curves.cpp core/input.cpp core/markers.cpp core/scroll.cpp gfx/canvas.cpp gfx/font.cpp gfx/png.cpp gfx/present.cpp
-    gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/index.cpp lib/library.cpp lib/persist.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp ui/app.cpp)
+lib=(core/curves.cpp core/input.cpp core/markers.cpp core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp
+    gfx/png.cpp gfx/present.cpp gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/index.cpp lib/library.cpp lib/persist.cpp
+    lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp ui/app.cpp ui/hub.cpp ui/list.cpp ui/overlay.cpp ui/tiles.cpp)
 tests=(tests/test.cpp tests/lib_test.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
@@ -122,6 +125,7 @@ compile() {
     local n=${#objs[@]} t=${#tests[@]}
     "$cxx" "$@" -o "$dir/funeos" "${objs[@]:0:n-t}" -lpthread
     "$cxx" "$@" -o "$dir/funeos-test" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" -lpthread
+    "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-gen" "$here/tools/gen.cpp"
 }
 
 build_host() {
@@ -133,7 +137,7 @@ build_mips() {
     toolchain
     local bin=$cache/$tc_name/bin
     compile "$bin/mipsel-linux-g++" "$out/mips" -march=mips32r2 -static
-    "$bin/mipsel-linux-strip" "$out/mips/funeos" "$out/mips/funeos-test"
+    "$bin/mipsel-linux-strip" "$out/mips/funeos" "$out/mips/funeos-test" "$out/mips/funeos-gen"
     echo "build.sh: $out/mips/funeos $(stat -c %s "$out/mips/funeos") bytes"
 }
 
@@ -157,11 +161,32 @@ run_tests() {
     fi
 }
 
+demo() {
+    rm -rf "$out/demo"
+    mkdir -p "$out/demo"
+    "$out/host/funeos-gen" "$out/demo/root" 40 4 8 "$out/fixtures/img/cover600.jpg" > /dev/null
+    cp -a "$out/fixtures/lib/." "$out/demo/root/"
+    "$out/host/funeos" --scan "$out/demo/root" "$out/demo/data" "$out/demo" > /dev/null
+}
+
+shot_list=(home hub hub:albums hub:songs hub:songs:9 hub:albums:5 fling:songs:150 fling:songs:900 t2:100 t2:300
+    t2:450 t2:600 t4:100 t4:200 t4:400 t12:150 t12:500 t13:120 t13:400 t13x:80 t14:150:albums t14:500:albums
+    t14:500:songs t14x:120:albums)
+
+shot() {
+    local bin=$1 file=$2 screen=$3
+    FUNEOS_FONTS=$out/fonts FUNEOS_FALLBACK_DIR=$fall FUNEOS_LIBRARY_ROOT=$out/demo/root \
+        FUNEOS_DATA_DIR=$out/demo/data FUNEOS_ART_DIR=$out/demo/art FUNEOS_SHOT=$file FUNEOS_SHOT_SCREEN=$screen \
+        $bin
+}
+
 shots() {
+    fixtures
+    demo
+    rm -rf "$out/shots"
     mkdir -p "$out/shots"
-    for s in home hub t2:100 t2:300 t2:450 t2:600 t4:100 t4:200 t4:400; do
-        FUNEOS_FONTS=$out/fonts FUNEOS_FALLBACK_DIR=$fall FUNEOS_SHOT=$out/shots/${s/:/-}.png \
-            FUNEOS_SHOT_SCREEN=$s "$out/host/funeos"
+    for s in "${shot_list[@]}"; do
+        shot "$out/host/funeos" "$out/shots/${s//:/-}.png" "$s"
     done
 }
 

@@ -40,8 +40,10 @@ bool Arena::init(size_t bytes)
 
 void* Arena::alloc(size_t n)
 {
+    if (!base_ || n > cap_)
+        return nullptr;
     size_t need = (n + kAlign + kAlign - 1) & ~(kAlign - 1);
-    if (!base_ || need > cap_ - used_)
+    if (need > cap_ - used_)
         return nullptr;
     unsigned char* p = base_ + used_;
     memcpy(p, &n, sizeof n);

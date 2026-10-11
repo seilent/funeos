@@ -1,0 +1,74 @@
+#pragma once
+#include <memory>
+#include <vector>
+
+#include "../core/input.h"
+#include "../gfx/canvas.h"
+#include "../gfx/font.h"
+#include "../lib/index.h"
+#include "../lib/section.h"
+#include "list.h"
+#include "tiles.h"
+
+namespace fd {
+
+class SectionModel : public ListModel {
+public:
+    virtual bool has(int section) const = 0;
+    virtual int row_of(int section) const = 0;
+    virtual int section_at(int row, int col) const = 0;
+    virtual bool is_letter(int row, int col) const = 0;
+};
+
+constexpr int kPivots = 5;
+
+class Hub {
+public:
+    enum class Act { None, Back, Jump, Select };
+
+    Hub(Fonts& f, TileCache& t);
+    ~Hub();
+    void start();
+    void set_library(std::shared_ptr<const Snapshot> s, int64_t now);
+    std::shared_ptr<const Snapshot> library() const { return snap_; }
+
+    void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
+    Rect update(Canvas& c, int64_t now);
+    void invalidate() { dirty_ = true; }
+    bool step(int64_t now);
+    bool animating(int64_t now) const;
+    bool idle(int64_t now) const;
+
+    Act event(const Event& e, int64_t now);
+    int pivot() const { return pivot_; }
+    void set_pivot(int p);
+    ListView& pane() { return panes_[pivot_]; }
+    const SectionModel* model() const { return models_[pivot_].get(); }
+    int header_w64() const { return header_w64_; }
+
+    void sections(bool avail[kSectionCount]) const;
+    int focus_section() const;
+    void jump(int section, int64_t now);
+
+private:
+    void draw_content(Canvas& c, int64_t now, bool hide_focus);
+    void draw_row(Canvas& c, const Row& r, int top, int64_t now, int row);
+    void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus);
+    void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
+    int pivot_x64(int i) const;
+
+    Fonts& fonts_;
+    TileCache& tiles_;
+    std::shared_ptr<const Snapshot> snap_;
+    std::unique_ptr<SectionModel> models_[kPivots];
+    ListView panes_[kPivots];
+    int pivot_ = 0;
+    int header_w64_ = 0;
+    int label_w64_[kPivots][2] = {};
+    bool dirty_ = true, retry_ = false;
+    int64_t drawn_at_ = -1;
+    bool touch_content_ = false;
+    fx touch_x_ = 0, touch_y_ = 0;
+};
+
+}

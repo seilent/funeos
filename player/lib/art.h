@@ -59,6 +59,7 @@ public:
     ~ArtService();
     bool start(const std::string& cache_root, const std::string& data_dir, Persist* persist,
                const std::atomic<bool>* hold);
+    bool start_sync(const std::string& cache_root, const std::string& data_dir);
     void stop();
     void request(const ArtSource& s, int px);
     void clear_requests();
@@ -95,7 +96,7 @@ private:
     std::deque<Job> jobs_;
     std::deque<ArtResult> done_;
     std::vector<Bad> bad_;
-    bool quit_ = false;
+    bool quit_ = false, sync_ = false;
     int efd_ = -1;
     std::atomic<uint32_t> decoded_{0};
     std::atomic<long> peak_anon_{0};

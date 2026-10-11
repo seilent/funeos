@@ -13,7 +13,7 @@ mode; the flash is backed up and the benchmark has run. See docs/DEVICE.md and d
 | `overlay/<variant>/` | Files added to the rootfs for a variant. |
 | `device/` | Scripts run on the AP80: partition backup, stock player stop and restart. |
 | `bench/` | Display, decode and audio benchmark for the AP80. |
-| `player/` | `funeos`, the native player: render core and a home to hub demo. |
+| `player/` | `funeos`, the native player: render core, library scanner and art cache, a home to hub demo on the scanned library. |
 | `docs/` | Hardware, firmware format, pipeline, benchmark and device procedure. |
 | `work/` | Firmware work tree (not tracked). |
 
@@ -47,7 +47,8 @@ Copy `bench/out/` to the SD card and run `run.sh` there over ADB.
 player/build.sh
 ```
 
-Builds host and MIPS `funeos`, runs the host and qemu tests and writes screenshots to `player/out/shots/`. See
+Builds host and MIPS `funeos`, runs the host and qemu tests and writes screenshots of a generated demo library to
+`player/out/shots/`. See
 docs/PLAYER.md.
 
 ## Docs

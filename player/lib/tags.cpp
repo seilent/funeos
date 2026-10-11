@@ -306,8 +306,6 @@ uint64_t parse_id3v2(const Reader& r, uint64_t base, Fields& f, Tags& t, int& be
             int type = ph[p++];
             size_t used = 0;
             id3_text(ph + p, n - p, enc, &used);
-            if (used == 0 && p < n)
-                continue;
             p += used;
             if (p >= n)
                 continue;
@@ -396,7 +394,7 @@ bool flac(const Reader& r, uint64_t start, Tags& t)
             if (n >= 4) {
                 uint32_t vl = le32(p);
                 q = 4 + (size_t)vl;
-                if (q + 4 <= n) {
+                if (vl <= n - 4 && q + 4 <= n) {
                     uint32_t count = le32(p + q);
                     q += 4;
                     for (uint32_t i = 0; i < count && q + 4 <= n; i++) {
@@ -532,7 +530,7 @@ struct Mp4 {
         } else if (size == 0) {
             size = end - pos;
         }
-        if (size < body - pos || pos + size > end)
+        if (size < body - pos || size > end - pos)
             return false;
         next = pos + size;
         return true;
@@ -542,7 +540,8 @@ struct Mp4 {
     {
         uint64_t b, next;
         char dt[5];
-        for (uint64_t p = body; atom(p, end, b, next, dt); p = next) {
+        int guard = 0;
+        for (uint64_t p = body; guard < 64 && atom(p, end, b, next, dt); p = next, guard++) {
             if (strcmp(dt, "data") != 0 || next - b < 8)
                 continue;
             uint8_t h[8];
@@ -622,7 +621,8 @@ struct Mp4 {
             } else if (strcmp(ty, "ilst") == 0) {
                 uint64_t ib, inext;
                 char it[5];
-                for (uint64_t p = b; atom(p, next, ib, inext, it); p = inext)
+                int items = 0;
+                for (uint64_t p = b; items < 4096 && atom(p, next, ib, inext, it); p = inext, items++)
                     item(it, ib, inext);
             } else if (strcmp(ty, "mvhd") == 0) {
                 uint8_t h[32];
@@ -687,7 +687,7 @@ bool wav(const Reader& r, Tags& t)
                 if (sl > buf.size() - q - 8)
                     break;
                 std::string id((const char*)&buf[q], 4);
-                std::string v = text8((const char*)&buf[q + 8], sl);
+                std::string v = text8((const char*)buf.data() + q + 8, sl);
                 if (id == "INAM")
                     set_if_empty(f.title, v);
                 else if (id == "IART" && f.artist.empty() && !v.empty())

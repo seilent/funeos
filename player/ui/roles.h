@@ -28,6 +28,14 @@ inline constexpr Role homeSubtitle = FD_ROLE(homeSubtitle, tok::tracking);
 inline constexpr Role pivotActive = FD_ROLE(pivotActive, tok::tracking);
 inline constexpr Role pivotInactive = FD_ROLE(pivotInactive, tok::tracking);
 inline constexpr Role watermark = FD_ROLE(watermark, tok::tracking);
+inline constexpr Role listPrimary = FD_ROLE(listPrimary, tok::tracking);
+inline constexpr Role listSecondary = FD_ROLE(listSecondary, tok::tracking);
+inline constexpr Role listCount = FD_ROLE(listCount, tok::tracking);
+inline constexpr Role letterGlyph = FD_ROLE(letterGlyph, tok::tracking);
+inline constexpr Role gridCaption = FD_ROLE(gridCaption, tok::tracking);
+inline constexpr Role dialogTitle = FD_ROLE(dialogTitle, tok::tracking);
+inline constexpr Role dialogItem = FD_ROLE(dialogItem, tok::tracking);
+inline constexpr Role overlayLabel = FD_ROLE(overlayLabel, tok::tracking);
 }
 
 #undef FD_ROLE

@@ -31,7 +31,7 @@ private:
     std::thread th_;
     mutable std::mutex mu_;
     std::condition_variable cv_;
-    std::shared_ptr<const Snapshot> ready_, current_;
+    std::shared_ptr<const Snapshot> ready_;
     ScanStats last_;
     bool quit_ = false, want_ = false;
     std::atomic<bool> scanning_{false};

@@ -1,0 +1,173 @@
+#include "overlay.h"
+
+#include <algorithm>
+
+#include "roles.h"
+
+namespace fd {
+
+namespace {
+
+constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+constexpr int kSlots = tok::jumpCols >> kFxBits;
+constexpr int kExitCells = tok::jumpExitCells >> kFxBits;
+
+int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
+
+void border(Canvas& c, Rect t, int bw, uint32_t rgb, int a)
+{
+    c.blend({t.x0, t.y0, t.x1, t.y0 + bw}, rgb, a);
+    c.blend({t.x0, t.y1 - bw, t.x1, t.y1}, rgb, a);
+    c.blend({t.x0, t.y0 + bw, t.x0 + bw, t.y1 - bw}, rgb, a);
+    c.blend({t.x1 - bw, t.y0 + bw, t.x1, t.y1 - bw}, rgb, a);
+}
+
+}
+
+void Menu::open(Form f, const std::string& title, const std::vector<std::string>& items, int64_t now)
+{
+    form_ = f;
+    title_ = title;
+    model_.items = items;
+    list_.attach(&model_, tok::settingsPitch, 0, tok::settingsPitch * (int)items.size());
+    list_.set_focus(0, 0, now, false);
+}
+
+Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
+{
+    TextStyle ts = role::dialogTitle.style(), is = role::dialogItem.style();
+    int pitch = px(tok::settingsPitch), edge = px(tok::edge);
+    int n = model_.count();
+    int title_h = title_.empty() ? 0 : f.ascent(ts.px) + f.descent(ts.px);
+    int top, title_base;
+    Rect bounds;
+    if (form_ == Sheet) {
+        panel_h_ = edge + title_h + n * pitch + edge;
+        int y0 = kPortraitH - panel_h_;
+        c.set_clip(kScreen);
+        c.fill({0, y0, kPortraitW, kPortraitH}, tok::color_bgElevated);
+        title_base = y0 + edge + f.ascent(ts.px);
+        top = y0 + edge + title_h;
+        bounds = {0, y0, kPortraitW, kPortraitH};
+    } else {
+        c.set_clip(kScreen);
+        c.fill(kScreen, tok::color_black);
+        title_base = px(tok::pivotBaseline);
+        top = px(tok::contentTop);
+        bounds = {0, title_base - f.ascent(ts.px), kPortraitW, top + n * pitch};
+    }
+    items_top_ = fx_div(fx_int(top), tok::u);
+    title_rect_ = {};
+    if (!title_.empty()) {
+        f.draw(c, ts, title_.c_str(), to64(tok::edge), title_base, kWhite, alpha256(role::dialogTitle.alpha));
+        int x0 = px(tok::edge);
+        title_rect_ = {x0, title_base - f.ascent(ts.px), x0 + (f.width64(ts, title_.c_str()) >> 6),
+                       title_base + f.descent(ts.px)};
+    }
+    for (int i = 0; i < n; i++) {
+        int rt = top + i * pitch;
+        int base = rt + (pitch - f.ascent(is.px) - f.descent(is.px)) / 2 + f.ascent(is.px);
+        fx a = list_.row_alpha(i, now, tok::type_dialogItem_alpha, tok::type_dialogItem_alphaDim);
+        f.draw(c, is, model_.items[i].c_str(), to64(tok::edge), base, kWhite, alpha256(a));
+    }
+    if (n > 0) {
+        int by = top + px64(list_.bar_top(now));
+        int bx = px(tok::edge - tok::focus_barOffset);
+        c.fill({bx, by, bx + px(tok::focus_barWidth), by + pitch}, kWhite);
+    }
+    return bounds;
+}
+
+bool Menu::title_hit(fx x, fx y) const
+{
+    int px_x = fx_round(to_px(x)), px_y = fx_round(to_px(y));
+    return px_x >= title_rect_.x0 && px_x < title_rect_.x1 && px_y >= title_rect_.y0 && px_y < title_rect_.y1;
+}
+
+int Menu::hit(fx y) const
+{
+    if (y < items_top_)
+        return -1;
+    int i = (int)((y - items_top_) / tok::settingsPitch);
+    return i < model_.count() ? i : -1;
+}
+
+void JumpGrid::open(const bool avail[kSectionCount], int section)
+{
+    std::copy(avail, avail + kSectionCount, avail_);
+    focus_ = has(section) ? section : -1;
+    if (focus_ < 0)
+        for (int i = 0; i < kSectionCount; i++)
+            if (avail_[i]) {
+                focus_ = i;
+                break;
+            }
+}
+
+bool JumpGrid::step(int delta)
+{
+    for (int i = focus_ + delta; i >= 0 && i < kSectionCount; i += delta)
+        if (avail_[i]) {
+            focus_ = i;
+            return true;
+        }
+    if (delta < 0 && focus_ != -1) {
+        focus_ = -1;
+        return true;
+    }
+    return false;
+}
+
+fx JumpGrid::cell_x(int slot) const { return tok::edge + (slot % kSlots) * (tok::jumpTile + tok::jumpGap); }
+
+fx JumpGrid::cell_y(int slot) const { return tok::jumpTop + (slot / kSlots) * (tok::jumpTile + tok::jumpGap); }
+
+Rect JumpGrid::render(Canvas& c, Fonts& f)
+{
+    c.set_clip(kScreen);
+    c.fill(kScreen, tok::color_bg);
+    int tile = px(tok::jumpTile);
+    TextStyle es = role::overlayLabel.style();
+    int ey = px(tok::jumpTop);
+    int ebase = ey + (tile - f.ascent(es.px) - f.descent(es.px)) / 2 + f.ascent(es.px);
+    f.draw(c, es, "exit", to64(tok::edge), ebase, kWhite, alpha256(focus_ == -1 ? tok::alpha_full : role::overlayLabel.alpha));
+    if (focus_ == -1) {
+        int bx = px(tok::edge - tok::focus_barOffset);
+        c.fill({bx, ey, bx + px(tok::focus_barWidth), ey + tile}, kWhite);
+    }
+    TextStyle ls = role::letterGlyph.style();
+    for (int i = 0; i < kSectionCount; i++) {
+        int slot = i + kExitCells;
+        int x = px(cell_x(slot)), y = px(cell_y(slot));
+        Rect t{x, y, x + tile, y + tile};
+        bool focused = focus_ == i;
+        border(c, t, px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder), kWhite,
+               alpha256(focused ? tok::alpha_full : tok::alpha_low));
+        const char* l = section_letter(i);
+        int w = f.width64(ls, l);
+        Rect keep = c.clip();
+        c.set_clip(t);
+        f.draw(c, ls, l, (x + tile - px(tok::letterInsetX)) * 64 - w, y + tile - px(tok::letterInsetBaseline), kWhite,
+               alpha256(avail_[i] ? role::letterGlyph.alpha : tok::alpha_low));
+        c.set_clip(keep);
+    }
+    return kScreen;
+}
+
+int JumpGrid::hit(fx x, fx y) const
+{
+    for (int slot = 0; slot < kSectionCount + kExitCells; slot++) {
+        if (slot > 0 && slot < kExitCells)
+            continue;
+        fx x0 = cell_x(slot), y0 = cell_y(slot);
+        if (x >= x0 && x < x0 + tok::jumpTile && y >= y0 && y < y0 + tok::jumpTile) {
+            if (slot == 0)
+                return -1;
+            int i = slot - kExitCells;
+            return avail_[i] ? i : -2;
+        }
+    }
+    return -2;
+}
+
+}

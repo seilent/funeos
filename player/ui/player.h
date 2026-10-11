@@ -41,6 +41,9 @@ public:
     void toggle_shuffle();
     void cycle_repeat();
     void step_volume(int detents, int64_t now);
+    void set_volume(int v, int64_t now);
+    void set_cap(int cap);
+    int cap() const { return cap_; }
     void set_volume_step(int pct) { step_pct_ = pct; }
     void set_eq(const EqProfileI* p);
     uint32_t eq_applied() const { return eq_applied_; }
@@ -67,7 +70,7 @@ public:
     bool shuffle() const { return q_.shuffle(); }
     fa::Repeat repeat() const { return q_.repeat(); }
     int volume() const { return vol_; }
-    int percent() const { return volume_percent(vol_); }
+    int percent() const { return cap_ > 0 ? (vol_ * 100 + cap_ / 2) / cap_ : volume_percent(vol_); }
     uint32_t track() const;
     uint32_t next_track() const;
     int64_t position_ms() const;
@@ -92,6 +95,7 @@ private:
     mutable std::vector<uint32_t> rows_;
     fa::Session::Status shown_ = fa::Session::Status::Stopped;
     int vol_ = fa::kSafeVolume;
+    int cap_ = -1;
     int step_pct_ = (int)(tok::volume_stepDefault >> kFxBits);
     std::thread eq_th_;
     std::mutex eq_mu_;

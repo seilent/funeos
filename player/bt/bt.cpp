@@ -128,6 +128,9 @@ void Bt::deliver(int64_t now)
         case BtInput::Agent:
             core_.on_agent(in.id, in.name, in.device, in.uuid);
             break;
+        case BtInput::Remote:
+            core_.on_remote(in.name);
+            break;
         case BtInput::Lost:
             core_.on_bus_lost(now);
             return;
@@ -176,6 +179,18 @@ void Bt::command(const BtCommand& c, int64_t now)
         break;
     case BtCommand::PlayerSet:
         core_.player_set(c.path, c.value);
+        break;
+    case BtCommand::Open:
+        core_.open_pcm(c.path);
+        break;
+    case BtCommand::Release:
+        core_.release_pcm(c.path);
+        break;
+    case BtCommand::ClientDelay:
+        core_.client_delay(c.path, uint32_t(std::max(0, c.n)));
+        break;
+    case BtCommand::Track:
+        core_.track(c.track);
         break;
     case BtCommand::Suspend: {
         BtEvent e;

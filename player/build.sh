@@ -85,8 +85,8 @@ toolchain() {
     fi
 }
 
-lib=(bt/bt.cpp bt/core.cpp bt/dbus.cpp bt/spawn.cpp core/curves.cpp core/input.cpp core/markers.cpp core/scroll.cpp
-    gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp gfx/warp.cpp lib/arena.cpp
+lib=(bt/bt.cpp bt/core.cpp bt/dbus.cpp bt/link.cpp bt/spawn.cpp core/curves.cpp core/input.cpp core/markers.cpp
+    core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp gfx/warp.cpp lib/arena.cpp
     lib/art.cpp lib/index.cpp lib/library.cpp lib/persist.cpp lib/playlists.cpp lib/scan.cpp lib/section.cpp
     lib/tags.cpp lib/util.cpp sys/battery.cpp sys/sd.cpp sys/sys.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp
     ui/accent.cpp ui/app.cpp ui/detail.cpp ui/eqpage.cpp ui/eqstore.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp
@@ -154,7 +154,8 @@ compile() {
     "$cxx" "$@" -o "$dir/funeos" "${objs[@]:0:n-t}" "${aobjs[@]}" "${ld[@]}" $link
     "$cxx" "$@" -o "$dir/funeos-test" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${aobjs[@]}" "${atest[@]}" "${ld[@]}"
     "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-gen" "$here/tools/gen.cpp"
-    "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-btcheck" "$here/tools/btcheck.cpp" "$dir"/obj/bt_*.o "${ld[@]}"
+    "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-btcheck" "$here/tools/btcheck.cpp" \
+        "$dir"/obj/bt_{bt,core,dbus,spawn}.cpp.o "${ld[@]}"
 }
 
 bt_out=${FUNEOS_BT_OUT:-$here/bt/out}

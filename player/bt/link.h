@@ -1,0 +1,66 @@
+#pragma once
+#include <cstdint>
+#include <set>
+#include <string>
+
+#include "../audio/src/engine.h"
+#include "../audio/src/pipesink.h"
+#include "core.h"
+
+namespace fd {
+
+class BtSend;
+class Input;
+class Player;
+
+constexpr int64_t kBtReattachMs = 2000;
+constexpr uint32_t kBtDelayStep = 50;
+constexpr int64_t kBtAbsHoldMs = 1000;
+
+class BtLink {
+public:
+    BtLink(BtSend* bt, fa::Engine* engine, Player* player, fa::RouteSink* route, fa::PipeSink* pipe, Input* in)
+        : bt_(bt), engine_(engine), player_(player), route_(route), pipe_(pipe), in_(in)
+    {
+    }
+
+    void on_model(const BtModel& m, int64_t now);
+    void on_event(BtEvent& e, int64_t now);
+    void poll(int64_t now);
+    int tick();
+    void dropped(int fd);
+
+    bool receiving() const { return !live_path_.empty(); }
+    bool sending() const { return !src_path_.empty(); }
+
+    static fa::PcmFormat pcm_format(uint32_t code, uint32_t rate, uint32_t channels);
+    static bool pipe_format(uint32_t code, fa::PipeFormat& out);
+    static int32_t gain_q29(int n);
+
+private:
+    void hold_output(int64_t now);
+    void route_back();
+    void end_live(bool pause_phone);
+    bool headset_absolute() const;
+    int32_t gain(int64_t now) const;
+
+    BtSend* bt_;
+    fa::Engine* engine_;
+    Player* player_;
+    fa::RouteSink* route_;
+    fa::PipeSink* pipe_;
+    Input* in_;
+    BtModel m_;
+    std::set<std::string> connected_;
+    std::string live_path_, src_path_, reattach_path_;
+    int64_t reattach_until_ = -1, abs_hold_until_ = -1;
+    bool abs_pending_ = false, held_ = false;
+    uint32_t abs_frames_ = 0;
+    uint32_t live_rate_ = 0, sent_delay_ = UINT32_MAX, pcm_delay_ = 0;
+    int live_ctl_ = -1;
+    int avrcp_fd_ = -1;
+    int last_volume_ = -1;
+    bool last_playing_ = false, last_absolute_ = false, live_seen_ = false;
+};
+
+}

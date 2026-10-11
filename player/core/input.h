@@ -26,6 +26,8 @@ enum class Ev {
     TouchDown,
     TouchMove,
     TouchUp,
+    MediaPlay,
+    MediaPause,
 };
 
 struct Event {
@@ -58,6 +60,8 @@ class Input {
 public:
     ~Input();
     void open_all(bool log_touch);
+    int open_avrcp();
+    void drop(int fd);
     const std::vector<int>& fds() const { return fds_; }
     bool read(int fd, std::vector<Event>& out);
     void tick(int64_t now, std::vector<Event>& out);
@@ -70,7 +74,7 @@ private:
         int fd;
         int kind;
         bool mono;
-        std::string name;
+        std::string name, path;
     };
     void touch_sync(int64_t ms, std::vector<Event>& out);
 

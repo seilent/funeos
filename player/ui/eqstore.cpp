@@ -313,7 +313,8 @@ void EqStore::load(const std::string keys[kEqOutputs])
     }
 }
 
-std::vector<EqSource> eq_list(const std::string& data_dir, const std::string& root, bool card)
+std::vector<EqSource> eq_list(const std::string& data_dir, const std::string& root, bool card,
+                              const std::atomic<bool>* cancel)
 {
     std::vector<EqSource> out;
     size_t cap = (size_t)(tok::eq_profilesMax >> 16), bytes = (size_t)(tok::eq_fileMaxKib >> 16) << 10;
@@ -335,7 +336,7 @@ std::vector<EqSource> eq_list(const std::string& data_dir, const std::string& ro
             return x != y ? x < y : a < b;
         });
         for (const std::string& n : names) {
-            if (out.size() >= cap)
+            if (out.size() >= cap || (cancel && cancel->load()))
                 return out;
             std::string path = d + "/" + n;
             std::vector<uint8_t> raw;
@@ -381,14 +382,36 @@ void EqStore::run()
             return;
         want_ = false;
         busy_ = true;
-        bool card = card_;
+        bool card = card_ && !held_;
         l.unlock();
-        std::vector<EqSource> list = eq_list(dir_, root_, card);
+        std::vector<EqSource> list = eq_list(dir_, root_, card, &cancel_);
         l.lock();
-        ready_ = std::move(list);
-        have_ = true;
         busy_ = false;
+        if (cancel_.load()) {
+            again_ = true;
+        } else {
+            ready_ = std::move(list);
+            have_ = true;
+        }
+        cv_.notify_all();
     }
+}
+
+void EqStore::hold(bool on)
+{
+    std::unique_lock<std::mutex> l(mu_);
+    held_ = on;
+    if (!on) {
+        if (again_) {
+            again_ = false;
+            want_ = true;
+            cv_.notify_all();
+        }
+        return;
+    }
+    cancel_ = true;
+    cv_.wait(l, [this] { return !busy_; });
+    cancel_ = false;
 }
 
 bool EqStore::listing() const

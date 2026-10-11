@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
@@ -48,7 +49,8 @@ std::string eq_q_text(int q100);
 std::string eq_type_text(fa::BandType t, bool shortform);
 std::string eq_band_text(const EqBandI& b);
 std::string eq_source_name(const std::string& path);
-std::vector<EqSource> eq_list(const std::string& data_dir, const std::string& root, bool card);
+std::vector<EqSource> eq_list(const std::string& data_dir, const std::string& root, bool card,
+                              const std::atomic<bool>* cancel = nullptr);
 
 class EqStore {
 public:
@@ -56,6 +58,7 @@ public:
     void attach(Persist* p, const std::string& data_dir, const std::string& root);
     void load(const std::string keys[kEqOutputs]);
     void relist(bool card);
+    void hold(bool on);
     bool poll();
     bool listing() const;
     void set_sources(std::vector<EqSource> list);
@@ -94,7 +97,8 @@ private:
     std::thread th_;
     mutable std::mutex mu_;
     std::condition_variable cv_;
-    bool want_ = false, quit_ = false, card_ = false, have_ = false, busy_ = false;
+    bool want_ = false, quit_ = false, card_ = false, have_ = false, busy_ = false, held_ = false, again_ = false;
+    std::atomic<bool> cancel_{false};
     std::vector<EqSource> ready_;
 };
 

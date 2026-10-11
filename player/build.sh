@@ -241,9 +241,9 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     settings:500:editkey:suspend settings:110:folders settings:500:folders settings:500:about settings:500:clock
     settings:500:update settings:500:updated settings:500:updatefail:0 settings:500:updatefail:1
     settings:500:updatefail:2 playlists:500 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
-    history:500 history:500:3 history:150:t5 history:500:new history:500:sheet eq:500 eq:500:custom eq:500:band
-    eq:500:edit eq:500:file eq:150:t5 saver:200 saver:500 saver:200:dim saver:500:dim saver:500:toast
-    saver:500:dialog)
+    history:500 history:500:3 history:500:empty history:150:t5 history:500:new history:500:sheet eq:500
+    eq:500:custom eq:500:band eq:500:edit eq:500:file eq:150:t5 saver:200 saver:500 saver:200:dim saver:500:dim
+    saver:500:toast saver:500:dialog)
 
 shot() {
     local bin=$1 file=$2 screen=$3

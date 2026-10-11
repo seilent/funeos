@@ -1,7 +1,7 @@
 #pragma once
 #include <memory>
 #include <string>
-#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "../lib/playlists.h"
@@ -104,7 +104,7 @@ private:
     int pivot_ = 0, from_pivot_ = 0;
     uint32_t rev_ = 0;
     std::vector<uint32_t> newest_;
-    std::unordered_map<uint64_t, uint32_t> ids_;
+    std::vector<std::pair<uint64_t, uint32_t>> ids_;
     const Snapshot* ids_for_ = nullptr;
 };
 

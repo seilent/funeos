@@ -852,6 +852,7 @@ struct Readers : SysReaders {
     Library* library = nullptr;
     ArtService* art = nullptr;
     Persist* persist = nullptr;
+    EqStore* eq = nullptr;
     Markers* mk = nullptr;
     std::string prefix, pause_file;
     bool safe = false, held = false, stopped = false;
@@ -875,6 +876,8 @@ struct Readers : SysReaders {
             player->pause();
         library->hold(true);
         art->hold(true);
+        if (eq)
+            eq->hold(true);
         persist->hold(prefix);
         hold_engine();
         held = true;
@@ -888,6 +891,8 @@ struct Readers : SysReaders {
         if (engine)
             engine->reopen();
         persist->hold("");
+        if (eq)
+            eq->hold(false);
         art->hold(false);
         library->hold(false);
         held = false;
@@ -1143,7 +1148,15 @@ int main(int argc, char** argv)
     App app(fonts, tiles);
     app.set_player(&player);
     app.set_marks(&marks);
+    std::unique_ptr<SysAdapter> link;
+    if (sys) {
+        link = std::make_unique<SysAdapter>(*sys);
+        app.set_sys(link.get());
+    }
     app.eq_store().attach(&persist, dirs.data, dirs.root);
+    rd.eq = &app.eq_store();
+    if (rd.held)
+        app.eq_store().hold(true);
     app.set_prefs(&prefs);
     app.set_about(FUNEOS_VERSION, exe_path(), dirs.root);
     app.set_jack(jack && headset.state() == 0);
@@ -1153,11 +1166,6 @@ int main(int argc, char** argv)
                       timespec ts{(time_t)s, 0};
                       return clock_settime(CLOCK_REALTIME, &ts) == 0;
                   });
-    std::unique_ptr<SysAdapter> link;
-    if (sys) {
-        link = std::make_unique<SysAdapter>(*sys);
-        app.set_sys(link.get());
-    }
     app.start(start_ms);
     printf("funeos: present %s, fonts %s, library %s, healthy after %d s%s\n", p.describe().c_str(), font_dir.c_str(),
            dirs.root.c_str(), mk.healthy_s(), safe ? ", safe" : "");

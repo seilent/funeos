@@ -69,7 +69,7 @@ public:
 private:
     void quiesce() override
     {
-        upt_.cancel();
+        upt_.stop();
         upt_ok_ = false;
         r_.quiesce();
     }

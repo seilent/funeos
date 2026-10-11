@@ -22,7 +22,7 @@ class UptChecker {
 public:
     ~UptChecker();
     bool start(const std::string& path);
-    void cancel() { cancel_ = true; }
+    void stop();
     bool running() const { return th_.joinable() && !done_.load(); }
     bool take(UptCheck& out, UptStamp& stamp);
 

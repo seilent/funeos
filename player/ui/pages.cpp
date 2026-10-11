@@ -1,7 +1,6 @@
 #include "pages.h"
 
 #include <algorithm>
-#include <unordered_map>
 
 #include "../lib/util.h"
 #include "accent.h"
@@ -272,17 +271,17 @@ void HistoryPage::load(const Marks* m, const std::vector<uint32_t>& newest)
         return;
     if (m && !m->history().empty()) {
         if (ids_for_ != snap_.get()) {
-            ids_.clear();
-            ids_.reserve(snap_->tracks());
+            ids_.resize(snap_->tracks());
             for (uint32_t i = 0; i < snap_->tracks(); i++)
-                ids_.emplace(snap_->track(i).id, i);
+                ids_[i] = {snap_->track(i).id, i};
+            std::sort(ids_.begin(), ids_.end());
             ids_for_ = snap_.get();
         }
         for (uint64_t id : m->history()) {
             if (rows_[0].items.size() >= kRows)
                 break;
-            auto it = ids_.find(id);
-            if (it != ids_.end())
+            auto it = std::lower_bound(ids_.begin(), ids_.end(), std::make_pair(id, 0u));
+            if (it != ids_.end() && it->first == id)
                 rows_[0].items.push_back(it->second);
         }
     }

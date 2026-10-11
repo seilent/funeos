@@ -283,7 +283,9 @@ UptCheck check_upt(const std::string& path, const std::atomic<bool>* cancel, Upt
     return r;
 }
 
-UptChecker::~UptChecker()
+UptChecker::~UptChecker() { stop(); }
+
+void UptChecker::stop()
 {
     cancel_ = true;
     if (th_.joinable())

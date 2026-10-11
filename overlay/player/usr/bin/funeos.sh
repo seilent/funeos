@@ -15,6 +15,11 @@ child=
 seen_h=0
 seen_s=0
 fifo=0
+if [ -r "$r/usr/share/funeos/stockrule.sh" ]; then
+    . "$r/usr/share/funeos/stockrule.sh"
+else
+    stock_rule() { return 0; }
+fi
 
 say() {
     local up x
@@ -135,6 +140,7 @@ stock() {
     local off=0 gone=0
     put "$lock/mode" stock
     say stock
+    setsid sh "$r/usr/libexec/funeos-bt/funeos-bt" handoff 3>&- < /dev/null > /dev/null 2>&1 &
     while [ -n "$(cat "$lun" 2>/dev/null)" ] && [ $off -lt 3 ] && [ $gone -lt 3 ]; do
         poll
         off=$((off + 1))
@@ -210,7 +216,7 @@ launch() {
         fi
         n=$(num "$runs")
         c=$(num "$crashes")
-        if [ $n -ge 3 ] || [ $c -ge 8 ]; then
+        if stock_rule || [ $c -ge 8 ]; then
             say "n $n c $c"
             stock
         fi

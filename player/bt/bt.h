@@ -1,0 +1,75 @@
+#pragma once
+#include <atomic>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "core.h"
+#include "dbus.h"
+
+namespace fd {
+
+struct BtCommand {
+    enum Type {
+        Role, Connect, Disconnect, Forget, Pairing, Search, Pair, CloseWindow, Volume, Codec, Page, Player, PlayerSet,
+        Suspend, Resume
+    } type = Page;
+    BtRole role = BtRole::Receiver;
+    BtCodec codec = BtCodec::Auto;
+    std::string path, value;
+    int n = 0;
+};
+
+struct BtOptions {
+    std::string address = "unix:path=/var/run/dbus/system_bus_socket";
+    std::string tool = "/usr/libexec/funeos-bt/funeos-bt";
+    std::string shell = "/bin/sh";
+    std::string marker = "/tmp/funeos-bt.ok";
+    bool safe = false;
+    BtSettings settings;
+};
+
+class Bt : private BtPort {
+public:
+    explicit Bt(const BtOptions& o);
+    ~Bt() { stop(); }
+    bool start();
+    void stop();
+    int event_fd() const { return efd_; }
+    void post(const BtCommand& c);
+    bool take(BtModel& m);
+    bool take(BtEvent& e);
+    bool blocks_suspend() const { return blocks_.load(); }
+    bool playing() const { return playing_.load(); }
+    bool transport_active() const { return transport_.load(); }
+
+private:
+    bool marked() override;
+    int run(const std::vector<std::string>& args, std::string* out) override;
+    bool connect() override { return dbus_.connect(); }
+    void close() override { dbus_.close(); }
+    uint32_t call(const BtCall& c) override { return dbus_.call(c); }
+    void agent_reply(uint32_t token, bool ok, const std::string& pin) override { dbus_.agent_reply(token, ok, pin); }
+    void loop();
+    void deliver(int64_t now);
+    void command(const BtCommand& c, int64_t now);
+    void publish();
+
+    BtOptions o_;
+    BtDbus dbus_;
+    BtCore core_;
+    std::thread th_;
+    std::mutex mu_;
+    std::deque<BtCommand> cmds_;
+    std::deque<BtEvent> out_;
+    BtModel model_;
+    bool fresh_ = false, quit_ = false;
+    int efd_ = -1, wake_ = -1;
+    std::atomic<bool> blocks_{false}, playing_{false}, transport_{false};
+};
+
+int64_t bt_now_ms();
+
+}

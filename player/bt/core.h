@@ -1,0 +1,202 @@
+#pragma once
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "value.h"
+
+namespace fd {
+
+enum class BtRole { Receiver, Headphones };
+enum class BtCodec { Auto, Ldac, Aptx, Aac, Sbc };
+enum class BtWindow { None, Receiver, Source };
+enum class BtRow { Bluealsad, Bluetoothd, Bus, Hci, Init };
+
+constexpr int kBtVmax = 120;
+constexpr int64_t kBtWindowMs = 120000;
+constexpr int64_t kBtSettleMs = 300;
+constexpr int64_t kBtSwitchMs = 5000;
+constexpr int64_t kBtResolveMs = 10000;
+constexpr int64_t kBtAdapterMs = 10000;
+constexpr int64_t kBtConnectWindowMs = 3000;
+constexpr int64_t kBtVolumeGapMs = 100;
+constexpr int64_t kBtPositionMs = 1000;
+
+extern const char* const kBtSinkUuid;
+extern const char* const kBtSourceUuid;
+
+struct BtDevice {
+    std::string path, address, alias;
+    uint32_t cls = 0;
+    bool paired = false, trusted = false, connected = false, resolved = false, avrcp = false;
+    std::vector<std::string> uuids;
+    int64_t connected_at = -1, paired_at = -1, avrcp_at = -1;
+    bool window_paired = false, checked = false;
+};
+
+struct BtPcm {
+    std::string path, device, transport, codec;
+    bool running = false;
+    uint32_t format = 0, rate = 0, channels = 0;
+    bool supported = false;
+    int64_t appeared_at = 0;
+};
+
+struct BtPlayer {
+    std::string path, device, title, artist, album, status, shuffle, repeat;
+    uint32_t track = 0, tracks = 0, duration = 0, position = 0;
+    int64_t position_at = 0;
+};
+
+struct BtModel {
+    bool safe = false, up = false, off = false, switching = false, codec_pending = false;
+    BtRole role = BtRole::Receiver;
+    BtCodec receiver_codec = BtCodec::Auto, headphones_codec = BtCodec::Auto;
+    std::string adapter, address, alias;
+    bool powered = false, discoverable = false, pairable = false, discovering = false;
+    std::vector<std::string> uuids;
+    BtWindow window = BtWindow::None;
+    int64_t window_end = 0;
+    std::string pair_target;
+    std::vector<BtDevice> devices;
+    std::vector<BtPcm> pcms;
+    std::vector<BtPlayer> players;
+    int volume = 0;
+    std::string last_phone, last_headset;
+};
+
+struct BtEvent {
+    enum Type { Volume, Paired, Unsupported, Lost, Suspended, Resumed } type = Volume;
+    int volume = 0;
+    std::string path;
+};
+
+struct BtSettings {
+    BtRole role = BtRole::Receiver;
+    BtCodec receiver_codec = BtCodec::Auto, headphones_codec = BtCodec::Auto;
+    std::string last_phone, last_headset;
+    int volume = 0;
+};
+
+class BtPort {
+public:
+    virtual ~BtPort() {}
+    virtual bool marked() = 0;
+    virtual int run(const std::vector<std::string>& args, std::string* out) = 0;
+    virtual bool connect() = 0;
+    virtual void close() = 0;
+    virtual uint32_t call(const BtCall& c) = 0;
+    virtual void agent_reply(uint32_t token, bool ok, const std::string& pin) = 0;
+};
+
+class BtCore {
+public:
+    BtCore(BtPort& port, const BtSettings& s);
+
+    void start(bool safe, int64_t now);
+    void on_bus_lost(int64_t now);
+    void on_name(const std::string& name, const std::string& owner, int64_t now);
+    void on_added(const std::string& path, const std::string& iface, const BtProps& p, int64_t now);
+    void on_removed(const std::string& path, const std::string& iface, int64_t now);
+    void on_changed(const std::string& path, const std::string& iface, const BtProps& p, int64_t now);
+    void on_reply(uint32_t id, const BtReply& r, int64_t now);
+    void on_agent(uint32_t token, const std::string& method, const std::string& device, const std::string& uuid);
+    void tick(int64_t now);
+    int64_t next_at() const;
+
+    void set_role(BtRole r, const std::string& target, int64_t now);
+    void connect(const std::string& dev, int64_t now);
+    void disconnect(const std::string& dev);
+    void forget(const std::string& dev);
+    void open_pairing(int64_t now);
+    void search(int64_t now);
+    void pair(const std::string& dev, int64_t now);
+    void close_window();
+    void set_volume(int n, int64_t now);
+    void set_codec(BtRole r, BtCodec c, int64_t now);
+    void page_action(int64_t now);
+    void player(const std::string& method);
+    void player_set(const std::string& prop, const std::string& value);
+    bool suspend();
+    void resume(int64_t now);
+
+    const BtModel& model() const { return m_; }
+    bool dirty() const { return dirty_; }
+    void clean() { dirty_ = false; }
+    bool take(BtEvent& e);
+    bool blocks_suspend() const;
+    bool playing() const;
+    bool transport_active() const;
+    std::vector<std::string> role_args(BtRole r) const;
+    static int to_n(int v) { return (v * kBtVmax + 63) / 127; }
+    static int to_v(int n) { return (n * 127 + kBtVmax / 2) / kBtVmax; }
+
+private:
+    struct Switch {
+        bool active = false;
+        int phase = 0;
+        BtRole role = BtRole::Receiver;
+        std::string target;
+        bool boot = false;
+        int64_t deadline = 0, settle_at = 0;
+        uint32_t get = 0;
+    };
+    struct Write {
+        uint32_t id = 0;
+        int64_t at = -1000000;
+        int pending = -1;
+        std::vector<uint8_t> last;
+    };
+
+    BtDevice* dev(const std::string& path);
+    BtPcm* pcm(const std::string& path);
+    BtPlayer* player_at(const std::string& path);
+    const char* role_uuid(BtRole r) const { return r == BtRole::Receiver ? kBtSinkUuid : kBtSourceUuid; }
+    const char* peer_uuid(BtRole r) const { return r == BtRole::Receiver ? kBtSourceUuid : kBtSinkUuid; }
+    bool has(const std::vector<std::string>& u, const char* id) const;
+    bool any_connected() const;
+    void post(BtEvent::Type t, const std::string& path, int volume = 0);
+    uint32_t call(const std::string& dest, const std::string& path, const std::string& iface, const std::string& method,
+                  std::vector<BtArg> args = {});
+    uint32_t set(const std::string& dest, const std::string& path, const std::string& iface, const std::string& name,
+                 const BtArg& v);
+    void adapter_set(const char* name, bool v);
+    void bring_up(int64_t now);
+    void role_setup(int64_t now);
+    bool query_matches(const std::string& out) const;
+    void begin_switch(BtRole r, const std::string& target, bool boot, int64_t now);
+    void switch_uuids(int64_t now);
+    void switch_done(int64_t now);
+    void reconnect_boot(int64_t now);
+    void fail(BtRow row, int64_t now);
+    void redo(int64_t now);
+    void drop_stack();
+    void apply_device(BtDevice& d, const BtProps& p, int64_t now);
+    void apply_pcm(BtPcm& c, const BtProps& p, int64_t now);
+    void apply_player(BtPlayer& pl, const BtProps& p, int64_t now);
+    void check_device(BtDevice& d, int64_t now);
+    void peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now);
+    void write_volume(int64_t now);
+    std::vector<uint8_t> volume_bytes(const BtPcm& c, int n) const;
+    int64_t window_end(const BtPcm& c) const;
+    void transport_ended(int64_t now);
+
+    BtPort& port_;
+    BtModel m_;
+    bool dirty_ = true, connected_ = false, bluez_ = false, ready_ = false, adapter_seen_ = false;
+    std::string bluealsa_owner_;
+    Switch sw_;
+    std::map<std::string, Write> writes_;
+    std::deque<BtEvent> ev_;
+    std::deque<int64_t> restarts_;
+    BtRow row_ = BtRow::Init;
+    int fails_ = 0;
+    int64_t redo_at_ = -1, adapter_deadline_ = -1, poll_at_ = -1;
+    std::vector<int64_t> reconnect_at_;
+    std::string reconnect_dev_, allowed_headset_;
+    std::map<uint32_t, std::string> connects_, polls_;
+};
+
+}

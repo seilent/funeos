@@ -88,9 +88,9 @@ toolchain() {
 lib=(core/curves.cpp core/input.cpp core/markers.cpp core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp
     gfx/glyph.cpp gfx/png.cpp gfx/present.cpp gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/index.cpp lib/library.cpp
     lib/persist.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp sys/battery.cpp sys/sd.cpp sys/sys.cpp
-    sys/uevent.cpp sys/usb.cpp ui/app.cpp ui/detail.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp
-    ui/nowplaying.cpp ui/overlay.cpp ui/player.cpp ui/quickplay.cpp ui/rows.cpp ui/tiles.cpp)
-tests=(tests/test.cpp tests/lib_test.cpp tests/player_test.cpp tests/sys_test.cpp tests/screens_test.cpp)
+    sys/uevent.cpp sys/usb.cpp bt/bt.cpp bt/core.cpp bt/dbus.cpp bt/spawn.cpp ui/app.cpp ui/detail.cpp ui/hub.cpp
+    ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp ui/overlay.cpp ui/player.cpp ui/quickplay.cpp ui/rows.cpp ui/tiles.cpp)
+tests=(tests/test.cpp tests/lib_test.cpp tests/player_test.cpp tests/sys_test.cpp tests/screens_test.cpp tests/bt_test.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
     jutils)
@@ -141,19 +141,31 @@ compile() {
         local o=$dir/obj/${s//\//_}.o
         local extra=()
         [[ $s == gfx/stb.cpp ]] && extra=(-w)
+        [[ $s == bt/* ]] && extra=(-Os)
         "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s" -o "$o"
         objs+=("$o")
     done
     local n=${#objs[@]} t=${#tests[@]}
-    local ld=(-Wl,--gc-sections -lpthread)
+    local ld=(-Wl,--gc-sections -L"$dbus_dir/lib" -ldbus-1 -lpthread)
     "$cxx" "$@" -o "$dir/funeos" "${objs[@]:0:n-t}" "${aobjs[@]}" "${ld[@]}" $link
     "$cxx" "$@" -o "$dir/funeos-test" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${aobjs[@]}" "${atest[@]}" "${ld[@]}"
     "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-gen" "$here/tools/gen.cpp"
+    "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-btcheck" "$here/tools/btcheck.cpp" "$dir"/obj/bt_*.o "${ld[@]}"
+}
+
+bt_out=${FUNEOS_BT_OUT:-$here/bt/out}
+
+dbus_for() {
+    dbus_dir=$1
+    [[ -f $dbus_dir/lib/libdbus-1.a ]] ||
+        { echo "build.sh: no libdbus in $dbus_dir, run player/bt/build.sh" >&2; exit 1; }
+    dbus_inc=(-I"$dbus_dir/include/dbus-1.0" -I"$dbus_dir/lib/dbus-1.0/include")
 }
 
 build_host() {
     audio host
-    compile g++ "$out/host" ""
+    dbus_for "$bt_out/host"
+    compile g++ "$out/host" "" "${dbus_inc[@]}"
     echo "build.sh: $out/host/funeos"
 }
 
@@ -161,10 +173,12 @@ build_mips() {
     toolchain
     local bin=$cache/$tc_name/bin
     audio mips
+    dbus_for "$bt_out/sysroot"
     compile "$bin/mipsel-linux-g++" "$out/mips" "-Wl,-T,$here/audio/src/rt.ld -Wl,-Map,$out/mips/funeos.map" \
-        -march=mips32r2 -static -DFD_ALSA
+        -march=mips32r2 -static -DFD_ALSA "${dbus_inc[@]}"
     python3 "$here/audio/tests/rtcheck.py" "$out/audio/mips/rt-probe.map" "$out/mips/funeos.map"
-    "$bin/mipsel-linux-strip" "$out/mips/funeos" "$out/mips/funeos-test" "$out/mips/funeos-gen"
+    "$bin/mipsel-linux-strip" "$out/mips/funeos" "$out/mips/funeos-test" "$out/mips/funeos-gen" \
+        "$out/mips/funeos-btcheck"
     echo "build.sh: $out/mips/funeos $(stat -c %s "$out/mips/funeos") bytes"
 }
 
@@ -181,10 +195,11 @@ fixtures() {
 
 run_tests() {
     fixtures
-    "$out/host/funeos-test" "$repo/docs/DESIGN.md" "$out/fonts" "$fall" "$out/fixtures"
+    FUNEOS_TEST_DBUS=$bt_out/host/bin/dbus-daemon "$out/host/funeos-test" "$repo/docs/DESIGN.md" "$out/fonts" "$fall" \
+        "$out/fixtures"
     if [[ -x $out/mips/funeos-test ]] && command -v qemu-mipsel-static > /dev/null; then
-        FUNEOS_TEST_NO_RSS=1 qemu-mipsel-static "$out/mips/funeos-test" "$repo/docs/DESIGN.md" "$out/fonts" "$fall" \
-            "$out/fixtures"
+        FUNEOS_TEST_DBUS=$bt_out/sd/dbus-daemon FUNEOS_TEST_NO_RSS=1 qemu-mipsel-static "$out/mips/funeos-test" \
+            "$repo/docs/DESIGN.md" "$out/fonts" "$fall" "$out/fixtures"
     fi
 }
 

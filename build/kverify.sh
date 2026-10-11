@@ -62,7 +62,9 @@ lines() {
 fail=0
 for v in "${variants[@]}"; do
     manifest=$work/stock/$v.overlay
-    awk '{print $1}' "$manifest" > "$out/$v.files"
+    deleted=$work/stock/$v.deleted
+    [[ -f $deleted ]] || die "no delete manifest for $v, run fw.sh all first"
+    awk '{print $1}' "$manifest" "$deleted" > "$out/$v.files"
     while IFS= read -r p; do
         d=$p
         while [[ $d != . ]]; do
@@ -95,6 +97,11 @@ for v in "${variants[@]}"; do
                 [[ $have == "$want" ]] || echo "overlay $p: image sha256 '$have', source '$want'"
             fi
         done < "$manifest"
+        while read -r p type; do
+            awk -F'\t' -v p="$p" -v t="$type" '$1 == p && $2 == t {f = 1} END {exit !f}' "$out/orig.list" ||
+                echo "deleted $p: not a $type in stock"
+            ! awk -F'\t' -v p="$p" '$1 == p {f = 1} END {exit !f}' "$out/$v.list" || echo "deleted $p: still in the image"
+        done < "$deleted"
     )
     if [[ -n $bad ]]; then
         echo "kverify: $v differs from stock beyond its overlay:" >&2
@@ -102,7 +109,11 @@ for v in "${variants[@]}"; do
         fail=1
     fi
     changed=$(lines "$out/orig.list" "$out/$v.list" | { grep -c '^>' || true; })
-    echo "kverify: $v vs stock: $(wc -l < "$out/$v.list") entries, $changed lines changed or added, $(wc -l < "$manifest") overlay files present"
+    echo "kverify: $v vs stock: $(wc -l < "$out/$v.list") entries, $changed lines changed or added," \
+        "$(wc -l < "$manifest") overlay files present, $(wc -l < "$deleted") deleted"
+    if [[ $v != stock ]]; then
+        python3 "$repo/build/stockset.py" "$work/stock/rootfs" "$out" "$v" "$deleted" "$manifest" || fail=1
+    fi
 done
 ((fail == 0)) || die "mismatch"
 echo "kverify: ok"

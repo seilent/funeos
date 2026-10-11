@@ -29,6 +29,9 @@ player_files() {
         || { echo "fw: no player build in $o, run player/build.sh mips" >&2; exit 1; }
     install -D -m 775 "$o/mips/funeos" "$dst/usr/bin/funeos"
     install -D -m 664 -t "$dst/usr/share/funeos/fonts" "${fonts[@]}"
+    local bt=${FUNEOS_BT_OUT:-$repo/player/bt/out}/bin
+    [[ -f $bt/bluetoothd && -f $bt/bluealsad ]] || { echo "fw: no Bluetooth build in $bt, run player/bt/build.sh" >&2; exit 1; }
+    install -D -m 775 -t "$dst/usr/libexec/funeos-bt" "$bt/bluetoothd" "$bt/bluealsad"
 }
 
 run() {

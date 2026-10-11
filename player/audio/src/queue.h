@@ -1,0 +1,65 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace fa {
+
+enum class Repeat : uint8_t { Off, All, One };
+
+class PlayQueue {
+public:
+    explicit PlayQueue(uint32_t seed = 1) : rng_(seed ? seed : 1) {}
+
+    void set(const std::vector<std::string>& paths, int start, bool shuffle);
+    void set_shuffle(bool on);
+    void set_repeat(Repeat r) { repeat_ = r; }
+    bool set_order(const std::vector<uint32_t>& order);
+    uint32_t enqueue(const std::vector<std::string>& paths);
+    uint32_t play_next(const std::vector<std::string>& paths);
+    bool remove_slot(uint32_t slot);
+    bool move_slot(uint32_t slot, int dir);
+    bool select_slot(uint32_t slot);
+    bool select_key(uint32_t key);
+
+    int next_slot() const;
+    int prev_slot() const;
+    std::vector<uint32_t> follow(uint32_t slot, uint32_t n) const;
+    std::vector<uint32_t> upcoming(uint32_t n) const;
+
+    uint32_t count() const { return uint32_t(entries_.size()); }
+    bool empty() const { return entries_.empty(); }
+    bool shuffle() const { return shuffle_; }
+    Repeat repeat() const { return repeat_; }
+    uint32_t current_slot() const { return slot_; }
+    uint32_t current_row() const { return empty() ? 0 : order_[slot_]; }
+    uint32_t row_at(uint32_t slot) const { return order_[slot]; }
+    uint32_t slot_of(uint32_t row) const;
+    int row_of_key(uint32_t key) const;
+    const std::string& path(uint32_t row) const { return entries_[row].path; }
+    uint32_t key(uint32_t row) const { return entries_[row].key; }
+    const std::vector<uint32_t>& order() const { return order_; }
+    uint32_t rev() const { return rev_; }
+    void set_rev(uint32_t r) { rev_ = r; }
+
+private:
+    struct Entry {
+        std::string path;
+        uint32_t key;
+    };
+    uint32_t random(uint32_t n);
+    void identity();
+    void shuffle_after(uint32_t first);
+    Entry make(const std::string& p) { return Entry{p, next_key_++}; }
+
+    std::vector<Entry> entries_;
+    std::vector<uint32_t> order_;
+    uint32_t slot_ = 0;
+    bool shuffle_ = false;
+    Repeat repeat_ = Repeat::Off;
+    uint32_t rng_;
+    uint32_t next_key_ = 1;
+    uint32_t rev_ = 0;
+};
+
+}

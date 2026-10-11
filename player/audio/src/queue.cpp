@@ -1,0 +1,256 @@
+#include "queue.h"
+#include <algorithm>
+
+namespace fa {
+
+uint32_t PlayQueue::random(uint32_t n)
+{
+    rng_ ^= rng_ << 13;
+    rng_ ^= rng_ >> 17;
+    rng_ ^= rng_ << 5;
+    return n ? rng_ % n : 0;
+}
+
+void PlayQueue::identity()
+{
+    order_.resize(entries_.size());
+    for (uint32_t i = 0; i < order_.size(); i++)
+        order_[i] = i;
+}
+
+void PlayQueue::shuffle_after(uint32_t first)
+{
+    for (uint32_t i = uint32_t(order_.size()); i > first + 1; i--)
+        std::swap(order_[i - 1], order_[first + random(i - first)]);
+}
+
+uint32_t PlayQueue::slot_of(uint32_t row) const
+{
+    if (!shuffle_)
+        return row;
+    for (uint32_t s = 0; s < order_.size(); s++)
+        if (order_[s] == row)
+            return s;
+    return 0;
+}
+
+int PlayQueue::row_of_key(uint32_t key) const
+{
+    for (uint32_t r = 0; r < entries_.size(); r++)
+        if (entries_[r].key == key)
+            return int(r);
+    return -1;
+}
+
+void PlayQueue::set(const std::vector<std::string>& paths, int start, bool shuffle)
+{
+    entries_.clear();
+    for (const std::string& p : paths)
+        entries_.push_back(make(p));
+    shuffle_ = shuffle;
+    identity();
+    slot_ = 0;
+    if (shuffle && !entries_.empty()) {
+        if (start >= 0 && uint32_t(start) < entries_.size()) {
+            std::swap(order_[0], order_[uint32_t(start)]);
+            std::sort(order_.begin() + 1, order_.end());
+            shuffle_after(1);
+        } else {
+            shuffle_after(0);
+        }
+    } else if (start > 0 && uint32_t(start) < entries_.size()) {
+        slot_ = uint32_t(start);
+    }
+    rev_++;
+}
+
+void PlayQueue::set_shuffle(bool on)
+{
+    if (on == shuffle_)
+        return;
+    uint32_t row = current_row();
+    shuffle_ = on;
+    identity();
+    if (on && !entries_.empty()) {
+        std::swap(order_[0], order_[row]);
+        std::sort(order_.begin() + 1, order_.end());
+        shuffle_after(1);
+        slot_ = 0;
+    } else {
+        slot_ = row;
+    }
+    rev_++;
+}
+
+bool PlayQueue::set_order(const std::vector<uint32_t>& order)
+{
+    if (!shuffle_ || order.size() != entries_.size())
+        return false;
+    std::vector<bool> seen(order.size(), false);
+    for (uint32_t v : order) {
+        if (v >= order.size() || seen[v])
+            return false;
+        seen[v] = true;
+    }
+    uint32_t row = current_row();
+    order_ = order;
+    slot_ = slot_of(row);
+    rev_++;
+    return true;
+}
+
+uint32_t PlayQueue::enqueue(const std::vector<std::string>& paths)
+{
+    if (paths.empty())
+        return 0;
+    bool was_empty = entries_.empty();
+    uint32_t first = uint32_t(entries_.size());
+    for (const std::string& p : paths)
+        entries_.push_back(make(p));
+    if (!shuffle_) {
+        identity();
+    } else if (was_empty) {
+        identity();
+        slot_ = 0;
+        shuffle_after(0);
+    } else {
+        for (uint32_t r = first; r < entries_.size(); r++) {
+            uint32_t at = slot_ + 1 + random(uint32_t(order_.size()) - slot_);
+            order_.insert(order_.begin() + at, r);
+        }
+    }
+    rev_++;
+    return uint32_t(paths.size());
+}
+
+uint32_t PlayQueue::play_next(const std::vector<std::string>& paths)
+{
+    if (entries_.empty())
+        return enqueue(paths);
+    if (paths.empty())
+        return 0;
+    uint32_t k = uint32_t(paths.size());
+    uint32_t at = current_row() + 1;
+    std::vector<Entry> add;
+    for (const std::string& p : paths)
+        add.push_back(make(p));
+    entries_.insert(entries_.begin() + at, add.begin(), add.end());
+    if (!shuffle_) {
+        identity();
+    } else {
+        for (uint32_t& v : order_)
+            if (v >= at)
+                v += k;
+        for (uint32_t i = 0; i < k; i++)
+            order_.insert(order_.begin() + slot_ + 1 + i, at + i);
+    }
+    rev_++;
+    return k;
+}
+
+bool PlayQueue::remove_slot(uint32_t slot)
+{
+    if (slot >= entries_.size())
+        return false;
+    uint32_t row = order_[slot];
+    entries_.erase(entries_.begin() + row);
+    order_.erase(order_.begin() + slot);
+    for (uint32_t& v : order_)
+        if (v > row)
+            v--;
+    if (slot < slot_)
+        slot_--;
+    if (slot_ >= entries_.size())
+        slot_ = entries_.empty() ? 0 : uint32_t(entries_.size()) - 1;
+    rev_++;
+    return true;
+}
+
+bool PlayQueue::move_slot(uint32_t slot, int dir)
+{
+    int64_t t = int64_t(slot) + dir;
+    if (slot >= entries_.size() || t < 0 || t >= int64_t(entries_.size()) || dir == 0)
+        return false;
+    uint32_t to = uint32_t(t);
+    if (shuffle_)
+        std::swap(order_[slot], order_[to]);
+    else
+        std::swap(entries_[slot], entries_[to]);
+    if (slot_ == slot)
+        slot_ = to;
+    else if (slot_ == to)
+        slot_ = slot;
+    rev_++;
+    return true;
+}
+
+bool PlayQueue::select_slot(uint32_t slot)
+{
+    if (slot >= entries_.size())
+        return false;
+    slot_ = slot;
+    return true;
+}
+
+bool PlayQueue::select_key(uint32_t key)
+{
+    int r = row_of_key(key);
+    if (r < 0)
+        return false;
+    slot_ = slot_of(uint32_t(r));
+    return true;
+}
+
+int PlayQueue::next_slot() const
+{
+    if (entries_.empty())
+        return -1;
+    if (slot_ + 1 < entries_.size())
+        return int(slot_ + 1);
+    return repeat_ == Repeat::All ? 0 : -1;
+}
+
+int PlayQueue::prev_slot() const
+{
+    if (entries_.empty())
+        return -1;
+    if (slot_ > 0)
+        return int(slot_ - 1);
+    return repeat_ == Repeat::All ? int(entries_.size()) - 1 : -1;
+}
+
+std::vector<uint32_t> PlayQueue::follow(uint32_t slot, uint32_t n) const
+{
+    std::vector<uint32_t> out;
+    uint32_t c = count();
+    if (!c)
+        return out;
+    for (uint32_t i = 1; out.size() < n; i++) {
+        if (repeat_ == Repeat::One)
+            out.push_back(slot);
+        else if (repeat_ == Repeat::All)
+            out.push_back((slot + i) % c);
+        else if (slot + i < c)
+            out.push_back(slot + i);
+        else
+            break;
+    }
+    return out;
+}
+
+std::vector<uint32_t> PlayQueue::upcoming(uint32_t n) const
+{
+    std::vector<uint32_t> out;
+    uint32_t c = count();
+    for (uint32_t i = 1; i < c && out.size() < n; i++) {
+        if (slot_ + i < c)
+            out.push_back(slot_ + i);
+        else if (repeat_ == Repeat::All)
+            out.push_back((slot_ + i) % c);
+        else
+            break;
+    }
+    return out;
+}
+
+}

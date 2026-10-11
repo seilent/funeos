@@ -51,6 +51,10 @@ public:
     std::shared_ptr<const Snapshot> library() const { return snap_; }
 
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
+    void set_scratch(Surface s) { scratch_ = s; }
+    void switch_pivot(int p, int64_t now);
+    void land();
+    bool switching(int64_t now) const { return motion_.active(now); }
     Rect update(Canvas& c, int64_t now);
     void invalidate() { dirty_ = true; }
     bool step(int64_t now);
@@ -77,6 +81,7 @@ public:
 
 private:
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
+    void draw_motion(Canvas& c, int64_t now);
     void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus);
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
 
@@ -87,6 +92,9 @@ private:
     ListView panes_[kPivots];
     int pivot_ = 0;
     Chrome chrome_;
+    PivotMotion motion_;
+    Surface scratch_;
+    int from_pivot_ = 0;
     bool dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;

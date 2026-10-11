@@ -199,7 +199,8 @@ demo() {
 }
 
 shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many:20 qpx:200 qpx:1000 hub hub:albums hub:songs
-    hub:songs:9 hub:albums:5 artist:150 artist:450 artist:2500 artist:2500:1:4 artist:2500:1:5:songs
+    hub:songs:9 hub:albums:5 t5:100 t5:250 t5:450 t5:700 t5:1500 t5:300:songs t5artist:150 t5artist:500 artist:150
+    artist:450 artist:2500 artist:2500:1:4 artist:2500:1:5:songs
     artist:2500:@An_Artist_Name_Long_Enough_To_Clip_At_The_Right_Edge artistx:150 added:500 artistx:500 album:2500
     album:2500:2:7 album:2500:2:2:play album:2500:@テスト盤 album:2500:@Chunks albumx:500 fling:songs:150
     fling:songs:900 t2:100 t2:300 t2:450 t2:600 t4:100 t4:200 t4:400 t12:150 t12:500 sheet:500:artist

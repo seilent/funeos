@@ -12,7 +12,6 @@ namespace {
 
 constexpr int ms(fx t) { return t >> kFxBits; }
 constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
-constexpr int kRasterCap = 24;
 constexpr int64_t kSettled = 1 << 30;
 
 fx item_baseline(int i) { return tok::homeFirstBaseline + i * tok::homePitch; }
@@ -77,6 +76,8 @@ void App::start(int64_t now)
     }
     fonts_.draw(warm, role::watermark.style(), "funeos", 0, 100, kWhite, 256);
     hub_.start();
+    hub_.set_scratch(layer_[0].surface());
+    artist_.set_scratch(layer_[0].surface());
     np_.set_battery(&battery_);
     album_.set_battery(&battery_);
     artist_.start();
@@ -164,7 +165,7 @@ void App::ensure_sprites(int64_t now)
         project_sprite(layer_[1].surface(), qp_.panel(), qp_projection(0), tok::color_bg, peek_sprite_);
         peek_stale_ = false;
     }
-    fonts_.begin_frame(kRasterCap);
+    fonts_.begin_frame(kGlyphCap);
 }
 
 void App::render_front(Canvas& c, int64_t now, bool hide_focus)
@@ -188,7 +189,7 @@ void App::show_quickplay(bool front, int64_t now)
     c.set_clip(kScreen);
     c.fill(kScreen, tok::color_bg);
     qp_.render(c, now, front, false);
-    fonts_.begin_frame(kRasterCap);
+    fonts_.begin_frame(kGlyphCap);
     qp_front_ = front;
     pan_moving_ = true;
     pan_.run(now, front ? 0 : kOne, front ? kOne : 0, ms(tok::motion_quickplay), Curve::Decel);
@@ -457,10 +458,12 @@ void App::push_page(PageId id, int64_t now)
         return;
     cancel_touch();
     toast_.hide();
+    hub_.land();
+    artist_.land();
     fonts_.begin_frame(-1);
     Canvas c(layer_[0].surface());
     render_page(top(), c, now, 0, false);
-    fonts_.begin_frame(kRasterCap);
+    fonts_.begin_frame(kGlyphCap);
     pending_page_ = id;
     popping_ = false;
     turn_ = Turn::Out50;
@@ -475,10 +478,12 @@ void App::pop_page(int64_t now)
         return;
     cancel_touch();
     toast_.hide();
+    hub_.land();
+    artist_.land();
     fonts_.begin_frame(-1);
     Canvas c(layer_[0].surface());
     render_page(top(), c, now, 0, false);
-    fonts_.begin_frame(kRasterCap);
+    fonts_.begin_frame(kGlyphCap);
     popping_ = true;
     turn_ = Turn::Out80;
     phase_ = Phase::PageExit;
@@ -491,7 +496,7 @@ void App::begin_enter(Turn t, int64_t now)
     fonts_.begin_frame(-1);
     Canvas c(layer_[0].surface());
     render_page(top(), c, now, 0, false);
-    fonts_.begin_frame(kRasterCap);
+    fonts_.begin_frame(kGlyphCap);
     turn_ = t;
     phase_ = Phase::PageEnter;
     phase_start_ = now;
@@ -623,6 +628,8 @@ int App::home_hit(fx x, fx y) const
 
 void App::snapshot_page(int64_t now, bool hide_focus)
 {
+    hub_.land();
+    artist_.land();
     if (stack_.empty())
         ensure_sprites(now);
     fonts_.begin_frame(-1);
@@ -1274,7 +1281,7 @@ void App::open_now_playing(int64_t now)
     fonts_.begin_frame(-1);
     Canvas c(layer_[1].surface());
     np_.render(c, now, false);
-    fonts_.begin_frame(kRasterCap);
+    fonts_.begin_frame(kGlyphCap);
     phase_ = Phase::NpEnter;
     phase_start_ = now;
     phase_end_ = now + std::max(ms(tok::motion_nowPlayingIn), ms(tok::motion_nowPlayingFade));
@@ -1288,7 +1295,7 @@ void App::close_now_playing(int64_t now)
     snapshot_page(now, false);
     Canvas c(layer_[1].surface());
     np_.render(c, now, false);
-    fonts_.begin_frame(kRasterCap);
+    fonts_.begin_frame(kGlyphCap);
     phase_ = Phase::NpExit;
     phase_start_ = now;
     phase_end_ = now + std::max(ms(tok::motion_nowPlayingOut), ms(tok::motion_nowPlayingFade));
@@ -1558,7 +1565,7 @@ void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done
         fonts_.begin_frame(-1);
         Canvas lc(layer);
         layer_bounds_ = over_ == Over::Jump ? jump_.render(lc, fonts_) : menu_.render(lc, fonts_, now);
-        fonts_.begin_frame(kRasterCap);
+        fonts_.begin_frame(kGlyphCap);
         over_dirty_ = false;
     }
     done = false;
@@ -1606,7 +1613,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
         if (over_dirty_ || vol_.moving(now)) {
             fonts_.begin_frame(-1);
             vol_.compose(fonts_, glyphs_, layer_[0].surface(), layer_[1].surface(), p.draw_target(), now);
-            fonts_.begin_frame(kRasterCap);
+            fonts_.begin_frame(kGlyphCap);
             p.present(kScreen);
             over_dirty_ = false;
         }
@@ -1640,7 +1647,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
 void App::frame(int64_t now, Presenter& p)
 {
     now_ = now;
-    fonts_.begin_frame(kRasterCap);
+    fonts_.begin_frame(kGlyphCap);
     if (off_) {
         if (black_pending_) {
             Canvas c(p.draw_target());

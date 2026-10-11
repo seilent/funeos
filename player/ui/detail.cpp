@@ -228,6 +228,7 @@ void ArtistPage::open(std::shared_ptr<const Snapshot> s, uint32_t artist, int64_
         panes_[i].scroll().set(0);
     }
     pivot_ = 0;
+    motion_.end();
     chrome_.set_active(0);
     on_rings_ = true;
     ring_ = 0;
@@ -265,11 +266,71 @@ void ArtistPage::release(int64_t now)
         panes_[i].reset_model(i ? (const ListModel*)&songs_ : &albums_, now, 0);
 }
 
+void ArtistPage::switch_pivot(int p, int64_t now)
+{
+    p = std::clamp(p, 0, 1);
+    if (p == pivot_)
+        return;
+    if (!scratch_.px) {
+        set_pivot(p);
+        return;
+    }
+    land();
+    Canvas sc(scratch_);
+    Rect area = content_rect();
+    sc.set_clip(area);
+    sc.fill(area, tok::color_bg);
+    fonts_.begin_frame(-1);
+    draw_content(sc, now, false);
+    fonts_.begin_frame(kGlyphCap);
+    from_pivot_ = pivot_;
+    int dir = p > pivot_ ? 1 : -1;
+    pivot_ = p;
+    chrome_.switch_to(p, now);
+    motion_.begin(now, dir);
+    if (pane().model()->count() == 0)
+        on_rings_ = true;
+    dirty_ = true;
+}
+
+void ArtistPage::land()
+{
+    motion_.end();
+    chrome_.land();
+    dirty_ = true;
+}
+
+void ArtistPage::draw_motion(Canvas& c, int64_t now)
+{
+    Rect area = content_rect();
+    if (motion_.needs_in(now)) {
+        Canvas sc(scratch_);
+        sc.set_clip(area);
+        sc.fill(area, tok::color_bg);
+        bool keep = retry_;
+        retry_ = false;
+        fonts_.begin_frame(-1);
+        draw_content(sc, now, false);
+        fonts_.begin_frame(kGlyphCap);
+        if (!retry_)
+            motion_.set_in_ready();
+        retry_ = keep || retry_;
+    }
+    Rect keep = c.clip();
+    c.set_clip(area.intersect(keep));
+    c.fill(area, tok::color_bg);
+    const ListView& p = panes_[motion_.entering(now) ? pivot_ : from_pivot_];
+    if (p.model() && p.model()->count())
+        motion_.compose(scratch_, c, area, p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), now);
+    c.set_clip(keep);
+}
+
 void ArtistPage::set_pivot(int p)
 {
     p = std::clamp(p, 0, 1);
     if (p == pivot_)
         return;
+    motion_.end();
     pivot_ = p;
     chrome_.set_active(p);
     if (pane().model()->count() == 0)
@@ -339,9 +400,10 @@ void ArtistPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
     c.set_clip(band);
     c.fill(band, tok::color_bg);
-    if (!chrome_.draw(c, fonts_, fly))
+    if (!chrome_.draw(c, fonts_, fly, now))
         retry_ = true;
     c.set_clip(kScreen);
+    bool moving = !fly && (motion_.active(now) || chrome_.moving(now));
     if (!fly) {
         std::string name = snap_ && artist_ < snap_->artists() ? snap_->str(snap_->artist(artist_).name) : "";
         if (!draw_clipped(c, fonts_, role::detailName.style(), name, to64(tok::hubEdge), px(tok::detailNameBaseline),
@@ -359,12 +421,15 @@ void ArtistPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
             retry_ = true;
         Rect area = content_rect();
         c.set_clip(area);
-        draw_content(c, now, hide_focus);
+        if (motion_.active(now))
+            draw_motion(c, now);
+        else
+            draw_content(c, now, hide_focus);
         c.set_clip(kScreen);
         drawn_off_ = pane().offset();
     }
     drawn_at_ = now;
-    dirty_ = retry_;
+    dirty_ = retry_ || moving;
 }
 
 DetailPage::Act ArtistPage::activate()
@@ -411,6 +476,12 @@ bool ArtistPage::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
 DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
 {
     now_ = now;
+    if (motion_.active(now)) {
+        touch_list_ = touch_down_ = false;
+        touch_ring_ = -1;
+        touch_x_ = touch_y_ = INT32_MIN / 2;
+        return Act::None;
+    }
     ListView& p = pane();
     int n = p.model()->count();
     switch (e.kind) {
@@ -495,7 +566,7 @@ DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
             return activate();
         int pv = chrome_.pivot_hit(touch_x_, touch_y_);
         if (pv >= 0) {
-            set_pivot(pv);
+            switch_pivot(pv, now);
             return Act::None;
         }
         return chrome_.header_hit(touch_x_, touch_y_) ? Act::Back : Act::None;
@@ -789,7 +860,7 @@ void QueuePage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
     c.set_clip(band);
     c.vgradient(band, tok::color_bg, tok::accent_default, alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
-    if (!chrome_.draw(c, fonts_, fly))
+    if (!chrome_.draw(c, fonts_, fly, now))
         retry_ = true;
     draw_count(c, now);
     if (!fly) {

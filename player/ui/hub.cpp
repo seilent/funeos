@@ -312,6 +312,7 @@ void Hub::set_pivot(int p)
     p = std::clamp(p, 0, kPivots - 1);
     if (p == pivot_)
         return;
+    motion_.end();
     pivot_ = p;
     chrome_.set_active(p);
     dirty_ = true;
@@ -398,21 +399,81 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
     c.set_clip(keep);
 }
 
+void Hub::switch_pivot(int p, int64_t now)
+{
+    p = std::clamp(p, 0, kPivots - 1);
+    if (p == pivot_)
+        return;
+    if (!scratch_.px) {
+        set_pivot(p);
+        return;
+    }
+    land();
+    Canvas sc(scratch_);
+    Rect area{0, px(tok::contentTop), kPortraitW, kPortraitH};
+    sc.set_clip(area);
+    fonts_.begin_frame(-1);
+    draw_content(sc, now, false);
+    fonts_.begin_frame(kGlyphCap);
+    from_pivot_ = pivot_;
+    int dir = p > pivot_ ? 1 : -1;
+    pivot_ = p;
+    chrome_.switch_to(p, now);
+    motion_.begin(now, dir);
+    dirty_ = true;
+}
+
+void Hub::land()
+{
+    motion_.end();
+    chrome_.land();
+    dirty_ = true;
+}
+
+void Hub::draw_motion(Canvas& c, int64_t now)
+{
+    Rect area{0, px(tok::contentTop), kPortraitW, kPortraitH};
+    if (motion_.needs_in(now)) {
+        Canvas sc(scratch_);
+        sc.set_clip(area);
+        bool keep = retry_;
+        retry_ = false;
+        fonts_.begin_frame(-1);
+        draw_content(sc, now, false);
+        fonts_.begin_frame(kGlyphCap);
+        if (!retry_)
+            motion_.set_in_ready();
+        retry_ = keep || retry_;
+    }
+    Rect keep = c.clip();
+    c.set_clip(area.intersect(keep));
+    c.vgradient(area, tok::color_bg, tok::accent_default, alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    const ListView& pane = panes_[motion_.entering(now) ? pivot_ : from_pivot_];
+    if (pane.model() && pane.model()->count())
+        motion_.compose(scratch_, c, area, tok::contentTop, pane.pitch(), pane.offset(), pane.first_visible(),
+                        pane.last_visible(), now);
+    c.set_clip(keep);
+}
+
 void Hub::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
 {
     retry_ = false;
     Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
     c.set_clip(band);
     c.vgradient(band, tok::color_bg, tok::accent_default, alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
-    if (!chrome_.draw(c, fonts_, fly))
+    if (!chrome_.draw(c, fonts_, fly, now))
         retry_ = true;
     c.set_clip(kScreen);
+    bool moving = !fly && (motion_.active(now) || chrome_.moving(now));
     if (!fly) {
-        draw_content(c, now, hide_focus);
+        if (motion_.active(now))
+            draw_motion(c, now);
+        else
+            draw_content(c, now, hide_focus);
         drawn_off_ = panes_[pivot_].offset();
     }
     drawn_at_ = now;
-    dirty_ = retry_;
+    dirty_ = retry_ || moving;
 }
 
 Rect Hub::update(Canvas& c, int64_t now)
@@ -437,13 +498,14 @@ bool Hub::step(int64_t now) { return panes_[pivot_].step(now); }
 bool Hub::animating(int64_t now) const
 {
     const ListView& pane = panes_[pivot_];
-    return dirty_ || retry_ || pane.animating(now) || pane.animating(drawn_at_) || pane.dragging();
+    return dirty_ || retry_ || motion_.active(now) || chrome_.moving(now) || pane.animating(now) || pane.animating(drawn_at_) || pane.dragging();
 }
 
 bool Hub::idle(int64_t now) const
 {
     const ListView& pane = panes_[pivot_];
-    return !pane.moving() && !pane.animating(now) && !pane.pressed() && !touch_content_;
+    return !pane.moving() && !pane.animating(now) && !pane.pressed() && !touch_content_ && !motion_.active(now) &&
+           !chrome_.moving(now);
 }
 
 void Hub::sections(bool avail[kSectionCount]) const
@@ -499,6 +561,11 @@ void Hub::jump(int section, int64_t now)
 
 Hub::Act Hub::event(const Event& e, int64_t now)
 {
+    if (motion_.active(now)) {
+        touch_content_ = false;
+        touch_x_ = touch_y_ = INT32_MIN / 2;
+        return Act::None;
+    }
     ListView& pane = panes_[pivot_];
     const SectionModel* m = models_[pivot_].get();
     switch (e.kind) {
@@ -535,7 +602,7 @@ Hub::Act Hub::event(const Event& e, int64_t now)
             return Act::None;
         int pv = chrome_.pivot_hit(touch_x_, touch_y_);
         if (pv >= 0) {
-            set_pivot(pv);
+            switch_pivot(pv, now);
             return Act::None;
         }
         if (chrome_.header_hit(touch_x_, touch_y_))

@@ -54,7 +54,7 @@ public:
     Rect update(Canvas& c, int64_t now);
     bool step(int64_t now) { return pane().step(now); }
     bool animating(int64_t now) const;
-    bool idle(int64_t now) const;
+    virtual bool idle(int64_t now) const;
     void invalidate() { dirty_ = true; }
     uint32_t target() const { return target_; }
     virtual bool pressed_item() const { return touch_list_ && pane().pressed_row() >= 0; }
@@ -96,6 +96,10 @@ public:
     const ListView& pane() const override { return panes_[pivot_]; }
     int pivot() const { return pivot_; }
     void set_pivot(int p);
+    void switch_pivot(int p, int64_t now);
+    void land();
+    void set_scratch(Surface s) { scratch_ = s; }
+    bool idle(int64_t now) const override { return DetailPage::idle(now) && !motion_.active(now) && !chrome_.moving(now); }
     bool on_rings() const { return on_rings_; }
     int ring() const { return ring_; }
     uint32_t artist() const { return artist_; }
@@ -116,8 +120,12 @@ private:
     void load(uint32_t artist);
     void draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused);
     Act activate();
+    void draw_motion(Canvas& c, int64_t now);
 
     Chrome chrome_;
+    PivotMotion motion_;
+    Surface scratch_;
+    int from_pivot_ = 0;
     uint32_t artist_ = kNone;
     uint64_t key_ = 0;
     AlbumRows albums_;

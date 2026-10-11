@@ -32,6 +32,7 @@ void blend_scaled(const Surface& layer, const Surface& dst, fx scale, int cx, in
 Rect projected_bounds(Rect src, const Projection& pr);
 void project(const Surface& src, Rect src_rect, const Surface& dst, Rect clip, const Projection& pr, uint32_t bg,
              int a256);
+void blend_band(const Surface& layer, const Surface& dst, Rect band, int dx, int a256);
 void project_sprite(const Surface& src, Rect src_rect, const Projection& pr, uint32_t bg, Sprite& out);
 void draw_sprite(Canvas& c, const Sprite& s, int a256);
 void swivel_cols(fx angle_deg, int hinge_px, int d_px, SwivelCol* cols);

@@ -196,6 +196,26 @@ void project(const Surface& src, Rect s, const Surface& dst, Rect clip, const Pr
     });
 }
 
+void blend_band(const Surface& layer, const Surface& dst, Rect b, int dx, int a)
+{
+    b = b.intersect(kScreen);
+    if (b.empty() || a <= 0)
+        return;
+    for (int x = b.x0; x < b.x1; x++) {
+        int sx = x - dx;
+        if (sx < 0 || sx >= kPortraitW)
+            continue;
+        const uint32_t* s = layer.mem_row(kMemH - 1 - sx);
+        uint32_t* d = dst.mem_row(kMemH - 1 - x);
+        if (a >= 256) {
+            copy_px(d + b.y0, s + b.y0, b.y1 - b.y0);
+            continue;
+        }
+        for (int y = b.y0; y < b.y1; y++)
+            d[y] = blend_px(d[y], s[y], a);
+    }
+}
+
 void project_sprite(const Surface& src, Rect s, const Projection& pr, uint32_t bg, Sprite& out)
 {
     out.r = projected_bounds(s, pr).intersect(kScreen);

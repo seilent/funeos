@@ -532,6 +532,17 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 end = k + 200 + num(1, 0);
             }
         }
+    } else if (kind == "t5" || kind == "t5artist") {
+        int to = f.size() > 2 ? pivot_of(f[2]) : 1;
+        int at = 2800;
+        if (kind == "t5") {
+            enter_hub(0);
+            acts.push_back({at, [&app, to](int t) { app.hub().switch_pivot(to < 0 ? 1 : to, t); }});
+        } else {
+            at = detail(0, "1") + 1200;
+            acts.push_back({at, [&app](int t) { app.artist_page().switch_pivot(1, t); }});
+        }
+        end = at + num(1, 0);
     } else if (kind == "sheet") {
         std::string where = f.size() > 2 ? f[2] : "artist";
         int at = 0;
@@ -579,6 +590,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N]], "
                         "added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|qp|qplong], hold:MS, "
+                        "t5:MS[:PIVOT], t5artist:MS, "
                         "nptitle:MS, npswap:MS, t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], toast:MS\n");

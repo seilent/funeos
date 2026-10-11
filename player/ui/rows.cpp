@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "../gfx/compose.h"
 #include "roles.h"
 
 namespace fd {
@@ -35,30 +36,68 @@ void Chrome::measure(Fonts& f, const char* word, std::vector<const char*> pivots
     active_ = 0;
 }
 
-int Chrome::pivot_x64(int i) const
+int Chrome::pos64(int i) const
 {
-    auto at = [this](int n) {
-        int x = 0;
-        for (int k = 0; k < n; k++)
-            x += w64_[k == active_][k] + to64(k == active_ - 1 ? tok::pivotLeadGap : tok::pivotGap);
-        return x;
-    };
-    return to64(tok::hubEdge) + at(i) - at(active_);
+    int x = 0;
+    for (int k = 0; k < i; k++)
+        x += w64_[k == active_][k] + to64(k == active_ - 1 ? tok::pivotLeadGap : tok::pivotGap);
+    return x;
 }
 
-bool Chrome::draw(Canvas& c, Fonts& f, fx fly) const
+int Chrome::rest_row64() const { return to64(tok::hubEdge) - pos64(active_); }
+
+int Chrome::pivot_x64(int i) const { return rest_row64() + pos64(i); }
+
+bool Chrome::moving(int64_t now) const { return now - at_ < (tok::motion_pivotStrip >> kFxBits); }
+
+int Chrome::row64(int64_t now) const
+{
+    int dur = tok::motion_pivotStrip >> kFxBits;
+    int64_t e = now - at_;
+    if (e >= dur || e < 0)
+        return rest_row64();
+    fx p = curve(Curve::Strip, (fx)(e * kOne / dur));
+    return from_row_ + (int)(((int64_t)(rest_row64() - from_row_) * p) >> kFxBits);
+}
+
+int Chrome::header_x64(int row) const
+{
+    int edge = to64(tok::hubEdge);
+    return edge + (int)(((int64_t)(row - edge) * tok::motion_pivotHeaderParallax) >> kFxBits);
+}
+
+void Chrome::switch_to(int i, int64_t now)
+{
+    if (i == active_)
+        return;
+    from_row_ = row64(now);
+    from_active_ = active_;
+    active_ = i;
+    at_ = now;
+}
+
+bool Chrome::draw(Canvas& c, Fonts& f, fx fly, int64_t now) const
 {
     bool ok = true;
     Rect keep = c.clip();
     int fy = fx_round(to_px(fx_mul(fly, tok::motion_headerOutDistance)));
     int a = alpha256(kOne - fly);
+    int row = row64(now);
     c.set_clip(Rect{0, fy, kPortraitW, fy + px(tok::headerBand)}.intersect(keep));
-    ok = f.draw(c, role::hubHeader.style(), word_, to64(tok::hubEdge), px(tok::headerXHeightBottom) + fy, kWhite,
+    ok = f.draw(c, role::hubHeader.style(), word_, header_x64(row), px(tok::headerXHeightBottom) + fy, kWhite,
                 alpha256(role::hubHeader.alpha) * a >> 8) && ok;
     c.set_clip(keep);
+    int label = tok::motion_pivotLabel >> kFxBits;
+    int64_t e = now - at_;
+    fx lp = e >= label || e < 0 ? kOne : (fx)(e * kOne / label);
     for (int i = 0; i < pivots(); i++) {
         const Role& r = i == active_ ? role::pivotActive : role::pivotInactive;
-        ok = f.draw(c, r.style(), names_[i], pivot_x64(i), px(tok::pivotBaseline) + fy, kWhite, alpha256(r.alpha) * a >> 8) &&
+        fx la = r.alpha;
+        if (i == active_ && i != from_active_)
+            la = fx_lerp(role::pivotInactive.alpha, role::pivotActive.alpha, lp);
+        else if (i == from_active_ && i != active_)
+            la = fx_lerp(role::pivotActive.alpha, role::pivotInactive.alpha, lp);
+        ok = f.draw(c, r.style(), names_[i], row + pos64(i), px(tok::pivotBaseline) + fy, kWhite, alpha256(la) * a >> 8) &&
              ok;
     }
     return ok;
@@ -79,7 +118,51 @@ int Chrome::pivot_hit(fx x, fx y) const
 
 bool Chrome::header_hit(fx x, fx y) const
 {
-    return y < tok::headerBand && x >= tok::hubEdge && to_px(x - tok::hubEdge) < (int64_t)header_w64_ << 10;
+    int64_t x64 = (int64_t)to_px(x) >> 10;
+    int hx = header_x64(rest_row64());
+    return y < tok::headerBand && x64 >= hx && x64 < hx + header_w64_;
+}
+
+void PivotMotion::begin(int64_t now, int dir)
+{
+    at_ = now;
+    dir_ = dir;
+    in_ready_ = false;
+}
+
+bool PivotMotion::active(int64_t now) const
+{
+    int total = ((tok::motion_pivotOut + tok::motion_pivotRows) >> kFxBits) +
+                (tok::motion_pivotRowCap >> kFxBits) * (tok::motion_pivotRowStagger >> kFxBits);
+    return at_ >= 0 && now - at_ < total;
+}
+
+bool PivotMotion::entering(int64_t now) const { return active(now) && now - at_ >= (tok::motion_pivotOut >> kFxBits); }
+
+void PivotMotion::compose(const Surface& layer, Canvas& c, Rect area, pos64 top, fx pitch, pos64 off, int first, int last,
+                          int64_t now) const
+{
+    int out = tok::motion_pivotOut >> kFxBits, rows = tok::motion_pivotRows >> kFxBits;
+    int stagger = tok::motion_pivotRowStagger >> kFxBits, cap = tok::motion_pivotRowCap >> kFxBits;
+    int64_t e = now - at_;
+    Rect clip = area.intersect(c.clip());
+    for (int r = first; r <= last; r++) {
+        pos64 y = top + (pos64)r * pitch - off;
+        int y0 = (int)((((y * tok::u) >> kFxBits) + kHalf) >> kFxBits);
+        int y1 = (int)(((((y + pitch) * tok::u) >> kFxBits) + kHalf) >> kFxBits);
+        fx p;
+        int dx;
+        if (e < out) {
+            p = curve(Curve::Strip, (fx)(e * kOne / out));
+            dx = -dir_ * fx_round(to_px(fx_mul(tok::motion_pivotShift, p)));
+            p = kOne - p;
+        } else {
+            int64_t k = e - out - (int64_t)std::min(r - first, cap) * stagger;
+            p = k <= 0 ? 0 : k >= rows ? kOne : curve(Curve::Strip, (fx)(k * kOne / rows));
+            dx = dir_ * fx_round(to_px(fx_mul(tok::motion_pivotShift, kOne - p)));
+        }
+        blend_band(layer, c.surface(), Rect{0, y0, kPortraitW, y1}.intersect(clip), dx, alpha256(p));
+    }
 }
 
 bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx alpha)

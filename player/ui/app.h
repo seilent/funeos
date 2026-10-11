@@ -83,6 +83,13 @@ public:
     bool toast_visible() const { return toast_.visible(now_); }
 
 private:
+    struct SheetTarget {
+        bool queue = false, startable = false, qp = false;
+        Kind kind = Kind::Song;
+        uint32_t index = kNone, slot = 0, start = 0;
+        std::vector<uint32_t> tracks;
+        std::string title;
+    };
     struct Item {
         const char* name;
         const char* sub;
@@ -115,6 +122,12 @@ private:
     void hub_select(int64_t now);
     void detail_act(DetailPage& pg, DetailPage::Act a, int64_t now);
     void open_queue(int64_t now);
+    bool sheet_target(SheetTarget& t);
+    bool library_sheet(Kind k, uint32_t index, SheetTarget& t) const;
+    void run_sheet_verb(const std::string& verb, int64_t now);
+    void long_press(int64_t now);
+    bool pressed_item() const;
+    void cancel_touch();
     void run_queue_verb(const std::string& verb, uint32_t slot, int64_t now);
     void add_tracks(const std::vector<uint32_t>& tracks, bool next, const std::string& source, int64_t now);
     void draw_np_move(int64_t now, Presenter& p);
@@ -188,9 +201,11 @@ private:
     ArtistPage artist_;
     AlbumPage album_;
     QueuePage queue_;
+    SheetTarget sheet_;
     std::vector<std::string> sheet_verbs_;
-    bool sheet_queue_ = false;
-    uint32_t sheet_slot_ = 0;
+    int64_t lp_at_ = -1;
+    fx lp_x_ = 0, lp_y_ = 0;
+    bool lp_armed_ = false;
     VolumeHud vol_;
     Toast toast_;
     bool off_ = false, black_pending_ = false;

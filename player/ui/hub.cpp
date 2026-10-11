@@ -468,6 +468,13 @@ bool Hub::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
     return m && m->count() && m->tracks(pane.focus_row(), pane.focus_col(), tracks, start);
 }
 
+bool Hub::pressed_item() const
+{
+    const ListView& pane = panes_[pivot_];
+    const SectionModel* m = models_[pivot_].get();
+    return touch_content_ && pane.pressed_row() >= 0 && m && !m->is_letter(pane.focus_row(), pane.focus_col());
+}
+
 bool Hub::target(Kind& k, uint32_t& index) const
 {
     const ListView& pane = panes_[pivot_];

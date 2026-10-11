@@ -20,7 +20,6 @@ fx item_baseline(int i) { return tok::homeFirstBaseline + i * tok::homePitch; }
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 
 const std::vector<std::string> kPowerItems = {"screen off", "suspend", "power off"};
-const std::vector<std::string> kQueueVerbs = {"remove", "play next", "move up", "move down"};
 
 }
 
@@ -454,6 +453,7 @@ void App::push_page(PageId id, int64_t now)
 {
     if ((phase_ != Phase::Page && phase_ != Phase::Np) || over_ != Over::None)
         return;
+    cancel_touch();
     toast_.hide();
     fonts_.begin_frame(-1);
     Canvas c(layer_[0].surface());
@@ -471,6 +471,7 @@ void App::pop_page(int64_t now)
 {
     if (stack_.empty())
         return;
+    cancel_touch();
     toast_.hide();
     fonts_.begin_frame(-1);
     Canvas c(layer_[0].surface());
@@ -639,6 +640,7 @@ void App::snapshot_page(int64_t now, bool hide_focus)
 
 void App::begin_overlay(Over k, int64_t now)
 {
+    cancel_touch();
     ensure_sprites(now);
     over_ = k;
     over_closing_ = false;
@@ -656,17 +658,56 @@ void App::open_power(int64_t now)
     begin_overlay(Over::Dialog, now);
 }
 
-void App::open_sheet(int64_t now)
+bool App::library_sheet(Kind k, uint32_t index, SheetTarget& t) const
 {
-    if (phase_ != Phase::Page || over_ != Over::None)
-        return;
-    std::string title;
-    sheet_queue_ = false;
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    if (!lib)
+        return false;
+    t.kind = k;
+    t.index = index;
+    t.tracks.clear();
+    if (k == Kind::Song) {
+        if (index >= lib->tracks())
+            return false;
+        t.tracks.push_back(index);
+        t.title = lib->str(lib->track(index).title);
+    } else if (k == Kind::Album) {
+        if (index >= lib->albums())
+            return false;
+        const LibAlbum& a = lib->album(index);
+        for (uint32_t i = 0; i < a.count; i++)
+            t.tracks.push_back(lib->album_track(a.first + i));
+        t.title = lib->str(a.title);
+    } else {
+        if (index >= lib->artists())
+            return false;
+        const LibArtist& a = lib->artist(index);
+        for (uint32_t i = 0; i < a.count; i++)
+            t.tracks.push_back(lib->artist_track(a.first + i));
+        t.title = lib->str(a.name);
+    }
+    return true;
+}
+
+bool App::sheet_target(SheetTarget& t)
+{
+    t = SheetTarget{};
+    sheet_verbs_.clear();
+    if (phase_ == Phase::Home && qp_front_) {
+        const QpTile* q = qp_.focused();
+        if (!q || !marks_ || !library_sheet(q->kind, q->index, t))
+            return false;
+        t.qp = true;
+        sheet_verbs_ = {q->section == 0 ? "unpin" : "pin to quickplay"};
+        return true;
+    }
+    if (phase_ != Phase::Page)
+        return false;
     if (top() == PageId::Queue) {
         int n = player_ ? (int)player_->slots() : 0;
         int i = queue_.pane().focus_row();
         if (i < 0 || i >= n)
-            return;
+            return false;
         int cur = (int)player_->slot();
         sheet_verbs_ = {"remove"};
         if (i != cur && i != cur + 1)
@@ -675,22 +716,126 @@ void App::open_sheet(int64_t now)
             sheet_verbs_.push_back("move up");
         if (i < n - 1)
             sheet_verbs_.push_back("move down");
-        title = queue_.pane().slot(i).primary;
-        sheet_queue_ = true;
-        sheet_slot_ = (uint32_t)i;
-    } else if (top() == PageId::Hub) {
-        ListView& pane = hub_.pane();
-        const SectionModel* m = hub_.model();
-        if (m && m->count() && !m->is_letter(pane.focus_row(), pane.focus_col())) {
-            Row& r = pane.slot(pane.focus_row());
-            title = r.kind == Row::Grid ? r.cells[pane.focus_col()].title : r.primary;
+        t.title = queue_.pane().slot(i).primary;
+        t.queue = true;
+        t.slot = (uint32_t)i;
+        return true;
+    }
+    Kind k;
+    uint32_t idx;
+    if (top() == PageId::Hub) {
+        if (!hub_.target(k, idx) || !library_sheet(k, idx, t))
+            return false;
+        if (k == Kind::Song) {
+            uint32_t start = 0;
+            t.startable = hub_.selection(t.tracks, start);
+            t.start = start;
         }
-        sheet_verbs_ = kQueueVerbs;
+    } else if (top() == PageId::Artist) {
+        if (artist_.row_target(k, idx)) {
+            if (!library_sheet(k, idx, t))
+                return false;
+            if (k == Kind::Song) {
+                artist_.selection(t.tracks, t.start);
+                t.startable = true;
+            }
+        } else if (!library_sheet(Kind::Artist, artist_.artist(), t)) {
+            return false;
+        }
+    } else if (top() == PageId::Album) {
+        std::vector<uint32_t> rows;
+        uint32_t start = 0;
+        if (!album_.selection(rows, start) || !library_sheet(Kind::Song, rows[start], t))
+            return false;
+        t.tracks = rows;
+        t.start = start;
+        t.startable = true;
     } else {
+        return false;
+    }
+    bool pinned = marks_ && marks_->pinned(t.kind, mark_key(*hub_.library(), t.kind, t.index));
+    sheet_verbs_ = {"play", "play next", "add to queue"};
+    if (t.kind != Kind::Song)
+        sheet_verbs_.push_back("shuffle");
+    if (marks_)
+        sheet_verbs_.push_back(pinned ? "unpin from quickplay" : "pin to quickplay");
+    return true;
+}
+
+void App::open_sheet(int64_t now)
+{
+    if (!page_settled() || over_ != Over::None || !sheet_target(sheet_))
+        return;
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now);
+    begin_overlay(Over::Sheet, now);
+}
+
+void App::run_sheet_verb(const std::string& verb, int64_t now)
+{
+    if (sheet_.queue) {
+        run_queue_verb(verb, sheet_.slot, now);
         return;
     }
-    menu_.open(Menu::Sheet, title, sheet_verbs_, now);
-    begin_overlay(Over::Sheet, now);
+    std::vector<uint32_t> one = sheet_.tracks;
+    if (sheet_.startable && sheet_.kind == Kind::Song && sheet_.start < one.size())
+        one = {one[sheet_.start]};
+    if (verb == "play") {
+        if (player_ && (sheet_.startable ? player_->play(sheet_.tracks, sheet_.start)
+                                         : player_->play_source(sheet_.tracks, false)))
+            poll_player(now);
+    } else if (verb == "play next" || verb == "add to queue") {
+        add_tracks(one, verb == "play next", sheet_.title, now);
+    } else if (verb == "shuffle") {
+        if (player_ && player_->play_source(sheet_.tracks, true))
+            poll_player(now);
+    } else if (marks_ && hub_.library()) {
+        marks_->pin(sheet_.kind, mark_key(*hub_.library(), sheet_.kind, sheet_.index), verb == "pin to quickplay");
+    }
+}
+
+bool App::pressed_item() const
+{
+    if (phase_ == Phase::Home)
+        return qp_front_ && !touch_menu_ && qp_.pressed_tile();
+    if (phase_ != Phase::Page)
+        return false;
+    switch (top()) {
+    case PageId::Hub:
+        return hub_.pressed_item();
+    case PageId::Artist:
+        return artist_.pressed_item();
+    case PageId::Album:
+        return album_.pressed_item();
+    case PageId::Queue:
+        return queue_.pressed_item();
+    case PageId::Np:
+        return false;
+    }
+    return false;
+}
+
+void App::cancel_touch()
+{
+    qp_.cancel();
+    hub_.cancel_touch();
+    artist_.cancel_touch();
+    album_.cancel_touch();
+    queue_.cancel_touch();
+    np_.cancel_touch();
+    touch_down_ = touch_menu_ = lp_armed_ = false;
+    touch_item_ = -1;
+}
+
+void App::long_press(int64_t now)
+{
+    lp_armed_ = false;
+    if (off_ || over_ != Over::None || !pressed_item())
+        return;
+    SheetTarget t;
+    if (!sheet_target(t))
+        return;
+    cancel_touch();
+    open_sheet(now);
 }
 
 void App::open_jump(int64_t now)
@@ -724,8 +869,8 @@ void App::accept_menu(int64_t now)
         return;
     }
     int i = menu_.focus();
-    if (over_ == Over::Sheet && sheet_queue_ && i >= 0 && i < (int)sheet_verbs_.size()) {
-        run_queue_verb(sheet_verbs_[(size_t)i], sheet_slot_, now);
+    if (over_ == Over::Sheet && i >= 0 && i < (int)sheet_verbs_.size()) {
+        run_sheet_verb(sheet_verbs_[(size_t)i], now);
         snapshot_page(now, false);
     }
     close_overlay(now);
@@ -898,6 +1043,14 @@ void App::event(const Event& e, int64_t now)
         overlay_event(e, now);
         return;
     }
+    if (e.kind == Ev::TouchDown) {
+        lp_armed_ = true;
+        lp_at_ = now;
+        lp_x_ = e.x;
+        lp_y_ = e.y;
+    } else if (e.kind == Ev::TouchUp || (e.kind == Ev::TouchMove && !touch_tap(lp_x_, lp_y_, e.x, e.y))) {
+        lp_armed_ = false;
+    }
     bool home = phase_ == Phase::Home || phase_ == Phase::HomeEnter;
     if (e.kind == Ev::KnobHoldLong) {
         open_power(now);
@@ -1030,6 +1183,8 @@ void App::tick(int64_t now)
     now_ = now;
     poll_player(now);
     record_play();
+    if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))
+        long_press(lp_at_ + ms(tok::input_keyHoldMs));
 }
 
 int64_t App::wake_at() const
@@ -1043,6 +1198,8 @@ int64_t App::wake_at() const
         take(now_ + ms(tok::motion_progress));
     if (off_)
         return w;
+    if (lp_armed_)
+        take(lp_at_ + ms(tok::input_keyHoldMs));
     if (over_ == Over::Volume)
         take(vol_.wake_at());
     if (phase_ == Phase::Np && over_ == Over::None)
@@ -1100,6 +1257,7 @@ void App::open_volume(int64_t now)
     std::string artist, title;
     track_text(artist, title);
     if (over_ == Over::None) {
+        cancel_touch();
         ensure_sprites(now);
         vol_.invalidate();
         toast_drawn_ = false;

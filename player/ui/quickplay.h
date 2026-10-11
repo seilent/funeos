@@ -33,6 +33,12 @@ public:
     bool step(int64_t now);
     bool animating(int64_t now) const;
     bool pressed() const { return down_; }
+    bool pressed_tile() const { return down_ && !drag_ && down_tile_ >= 0; }
+    void cancel()
+    {
+        down_ = drag_ = false;
+        down_tile_ = -1;
+    }
 
     void move(int delta, int64_t now);
     Act event(const Event& e, int64_t now);

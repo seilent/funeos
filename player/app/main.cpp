@@ -253,6 +253,9 @@ void apply_step(const Step& st, int64_t ms, Input& in, App& app, std::vector<Eve
         app.open_power(ms);
         break;
     case SSheet:
+        if (app.hub().model() && app.hub().model()->count() &&
+            app.hub().model()->is_letter(app.hub().pane().focus_row(), app.hub().pane().focus_col()))
+            app.event({Ev::KnobCw, ms}, ms);
         app.open_sheet(ms);
         break;
     }
@@ -516,6 +519,28 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 end = k + 200 + num(1, 0);
             }
         }
+    } else if (kind == "sheet") {
+        std::string where = f.size() > 2 ? f[2] : "artist";
+        int at = 0;
+        if (where == "qp" || where == "qplong") {
+            seed(where == "qp" ? "full" : "long");
+            tap(1000, peek_x, peek_y);
+            at = 1800;
+        } else if (where == "albums" || where == "songs") {
+            enter_hub(where == "albums" ? 1 : 2);
+            at = knob(2600, where == "albums" ? 2 : 3) + 200;
+        } else {
+            at = detail(where == "artist" ? 0 : 1, "1") + 1200;
+            if (where == "album")
+                knob(at - 400, 2);
+        }
+        acts.push_back({at, [&](int t) { app.open_sheet(t); }});
+        end = at + num(1, 500);
+    } else if (kind == "hold") {
+        enter_hub(2);
+        fx hx = fx_int(120), hy = fx_int(98 + 40 * 2 + 20);
+        acts.push_back({2800, [&app, hx, hy](int t) { app.event({Ev::TouchDown, t, hx, hy}, t); }});
+        end = 2800 + num(1, 500);
     } else if (kind == "vol") {
         int at = f.size() > 2 && f[2] == "home" ? 1000 : now_playing(1, 1) + 1000;
         key(at, Ev::KnobDouble);
@@ -529,7 +554,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N]], "
                         "added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
-                        "queue:MS[:N], queuex:MS, queuesheet:MS[:N], "
+                        "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|qp|qplong], hold:MS, "
                         "t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], toast:MS\n");

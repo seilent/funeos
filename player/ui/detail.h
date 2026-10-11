@@ -9,6 +9,7 @@
 #include "../gfx/glyph.h"
 #include "../lib/index.h"
 #include "list.h"
+#include "marks.h"
 #include "player.h"
 #include "rows.h"
 #include "tiles.h"
@@ -56,6 +57,12 @@ public:
     bool idle(int64_t now) const;
     void invalidate() { dirty_ = true; }
     uint32_t target() const { return target_; }
+    virtual bool pressed_item() const { return touch_list_ && pane().pressed_row() >= 0; }
+    virtual void cancel_touch()
+    {
+        touch_list_ = touch_down_ = false;
+        pane().cancel();
+    }
 
 protected:
     virtual void draw_content(Canvas& c, int64_t now, bool hide_focus) = 0;
@@ -93,6 +100,13 @@ public:
     int ring() const { return ring_; }
     uint32_t artist() const { return artist_; }
     bool all_tracks(std::vector<uint32_t>& out) const;
+    bool pressed_item() const override { return touch_ring_ >= 0 || DetailPage::pressed_item(); }
+    void cancel_touch() override
+    {
+        touch_ring_ = -1;
+        DetailPage::cancel_touch();
+    }
+    bool row_target(Kind& k, uint32_t& index) const;
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus) override;

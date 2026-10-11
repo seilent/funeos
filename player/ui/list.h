@@ -54,6 +54,12 @@ public:
     bool release(fx x, fx y, int64_t now, int& tap_row, int& tap_col);
     bool dragging() const { return drag_; }
     bool pressed() const { return down_; }
+    int pressed_row() const { return down_ && !drag_ ? down_row_ : -1; }
+    void cancel()
+    {
+        down_ = drag_ = false;
+        down_row_ = -1;
+    }
 
     bool step(int64_t now);
     bool moving() const { return scroll_.moving() || drag_; }

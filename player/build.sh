@@ -200,10 +200,11 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     hub:songs:9 hub:albums:5 artist:150 artist:450 artist:2500 artist:2500:1:4 artist:2500:1:5:songs
     artist:2500:@An_Artist_Name_Long_Enough_To_Clip_At_The_Right_Edge artistx:150 added:500 artistx:500 album:2500
     album:2500:2:7 album:2500:2:2:play album:2500:@テスト盤 album:2500:@Chunks albumx:500 fling:songs:150
-    fling:songs:900 t2:100 t2:300 t2:450 t2:600 t4:100 t4:200 t4:400 t12:150 t12:500 t13:120 t13:400 t13x:80
-    t14:150:albums t14:500:albums t14:500:songs t14x:120:albums np np:1000:4 queue:150 queue:1500 queue:2500:7
-    queuex:150 queuex:500 queuesheet:500:0 queuesheet:500:3 queuesheet:500:1 t8:150:4 t9:250:4 t9:700:4 vol:300 vol:3000 vol:300:home
-    toast:150 toast:2000)
+    fling:songs:900 t2:100 t2:300 t2:450 t2:600 t4:100 t4:200 t4:400 t12:150 t12:500 sheet:500:artist
+    sheet:500:album sheet:500:albums sheet:500:qp sheet:500:qplong sheet:500:songs hold:300 hold:600 t13:120 t13:400 t13x:80 t14:150:albums
+    t14:500:albums t14:500:songs t14x:120:albums np np:1000:4 queue:150 queue:1500 queue:2500:7 queuex:150
+    queuex:500 queuesheet:500:3 queuesheet:500:0 queuesheet:500:1 t8:150:4 t9:250:4 t9:700:4 vol:300 vol:3000 vol:300:home toast:150
+    toast:2000)
 
 shot() {
     local bin=$1 file=$2 screen=$3

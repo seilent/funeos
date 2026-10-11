@@ -28,6 +28,7 @@ public:
     int64_t wake_at() const;
     Act event(const Event& e, int64_t now);
     int ring_focus() const { return ring_; }
+    void cancel_touch() { touch_down_ = false; }
 
 private:
     struct Shown {

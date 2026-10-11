@@ -58,6 +58,12 @@ public:
     bool idle(int64_t now) const;
 
     Act event(const Event& e, int64_t now);
+    bool pressed_item() const;
+    void cancel_touch()
+    {
+        touch_content_ = false;
+        panes_[pivot_].cancel();
+    }
     int pivot() const { return pivot_; }
     void set_pivot(int p);
     ListView& pane() { return panes_[pivot_]; }

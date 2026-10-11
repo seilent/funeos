@@ -370,6 +370,16 @@ DetailPage::Act ArtistPage::activate()
     return Act::Play;
 }
 
+bool ArtistPage::row_target(Kind& k, uint32_t& index) const
+{
+    const ListView& p = panes_[pivot_];
+    if (on_rings_ || p.model()->count() == 0)
+        return false;
+    k = pivot_ == 0 ? Kind::Album : Kind::Song;
+    index = pivot_ == 0 ? albums_.albums[p.focus_row()] : songs_.tracks[p.focus_row()];
+    return true;
+}
+
 bool ArtistPage::all_tracks(std::vector<uint32_t>& out) const
 {
     out = songs_.tracks;

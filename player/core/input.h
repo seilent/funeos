@@ -14,6 +14,7 @@ enum class Ev {
     KnobDouble,
     KnobHold,
     KnobHoldLong,
+    KnobHoldEnd,
     Prev,
     PrevHold,
     Play,

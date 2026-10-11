@@ -64,6 +64,8 @@ void Knob::release(int64_t ms, std::vector<Event>& out)
         out.push_back({Ev::KnobHoldLong, down_at_ + kHoldLongMs});
         held_fired_ = 2;
     }
+    if (held_fired_ == 1)
+        out.push_back({Ev::KnobHoldEnd, ms});
     if (held_fired_)
         pending_ = -1;
     else if (second_)

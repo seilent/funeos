@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -12,15 +13,19 @@
 #include "../gfx/warp.h"
 #include "../gfx/glyph.h"
 #include "hub.h"
+#include "detail.h"
 #include "hud.h"
 #include "nowplaying.h"
 #include "overlay.h"
+#include "marks.h"
 #include "player.h"
+#include "quickplay.h"
 #include "tiles.h"
 
 namespace fd {
 
-enum class Phase { HomeEnter, Home, HomeExit, HubEnter, Hub, HubExit, NpEnter, Np, NpExit };
+enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
+enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue };
 enum class Over { None, Sheet, Dialog, Jump, Volume };
 
 const char* phase_name(Phase p);
@@ -34,19 +39,33 @@ public:
     void frame(int64_t now, Presenter& p);
     bool animating() const;
     Phase phase() const { return phase_; }
+    PageId top() const { return stack_.empty() ? PageId::Hub : stack_.back(); }
+    const char* page_name() const;
+    size_t depth() const { return stack_.size(); }
+    ArtistPage& artist_page() { return artist_; }
+    AlbumPage& album_page() { return album_; }
+    QueuePage& queue_page() { return queue_; }
     Over overlay() const { return over_; }
     bool overlay_moving() const { return over_ != Over::None && over_moving_; }
     int focus() const { return focus_; }
     void select(int64_t now);
     void back(int64_t now);
-    void set_library(std::shared_ptr<const Snapshot> s);
+    void set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest = {});
     bool library_pending() const { return pending_ != nullptr; }
     void art_ready()
     {
         hub_.invalidate();
         np_.invalidate();
+        artist_.invalidate();
+        album_.invalidate();
+        qp_dirty();
     }
     Hub& hub() { return hub_; }
+    Quickplay& quickplay() { return qp_; }
+    void set_marks(Marks* m) { marks_ = m; }
+    void set_scan(bool scanning, int found) { hub_.set_scan(scanning, found); }
+    bool quickplay_front() const { return qp_front_; }
+    void show_quickplay(bool front, int64_t now);
 
     void open_power(int64_t now);
     void open_sheet(int64_t now);
@@ -63,8 +82,22 @@ public:
     void screen_off(int64_t now);
     void wake(int64_t now);
     bool toast_visible() const { return toast_.visible(now_); }
+    bool battery_due(int64_t now) const { return status_shown() && (battery_at_ < 0 || now - battery_at_ >= kBatteryMs); }
+    void set_battery(int percent, int64_t now)
+    {
+        battery_at_ = now;
+        battery_ = percent;
+    }
+    static constexpr int kBatteryMs = 1000;
 
 private:
+    struct SheetTarget {
+        bool queue = false, startable = false, qp = false;
+        Kind kind = Kind::Song;
+        uint32_t index = kNone, slot = 0, start = 0;
+        std::vector<uint32_t> tracks;
+        std::string title;
+    };
     struct Item {
         const char* name;
         const char* sub;
@@ -80,10 +113,32 @@ private:
     void begin_home_enter(int64_t now, int stagger);
     int exit_span() const;
     void home_recs(int64_t now, std::vector<Rec>& recs, Rec& bar);
-    void render_home(Canvas& c, const std::vector<Rec>& recs, const Rec& bar, bool show_bar);
+    void render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, const Rec& bar, bool show_bar, bool peek,
+                     int watermark_a);
     Rect draw_home(int64_t now, Presenter& p);
     void draw_warp(int64_t now, Presenter& p);
-    Rect draw_hub(int64_t now, Presenter& p);
+    Rect draw_page(int64_t now, Presenter& p);
+    void render_page(PageId id, Canvas& c, int64_t now, fx fly, bool hide_focus);
+    Rect update_page(PageId id, Canvas& c, int64_t now);
+    bool page_animating(PageId id, int64_t now) const;
+    bool page_idle(PageId id, int64_t now) const;
+    void push_page(PageId id, int64_t now);
+    void pop_page(int64_t now);
+    enum class Turn { In80, In50, Out50, Out80 };
+    void begin_enter(Turn t, int64_t now);
+    void settle_phase();
+    void hub_select(int64_t now);
+    void detail_act(DetailPage& pg, DetailPage::Act a, int64_t now);
+    void open_queue(int64_t now);
+    bool sheet_target(SheetTarget& t);
+    bool library_sheet(Kind k, uint32_t index, SheetTarget& t) const;
+    void run_sheet_verb(const std::string& verb, int64_t now);
+    void long_press(int64_t now);
+    void seek_tick(int64_t now);
+    bool pressed_item() const;
+    void cancel_touch();
+    void run_queue_verb(const std::string& verb, uint32_t slot, int64_t now);
+    void add_tracks(const std::vector<uint32_t>& tracks, bool next, const std::string& source, int64_t now);
     void draw_np_move(int64_t now, Presenter& p);
     void transport(const Event& e, int64_t now);
     void hub_play(int64_t now);
@@ -98,7 +153,22 @@ private:
     void accept_menu(int64_t now);
     int home_hit(fx x, fx y) const;
     Rect item_rect(const Item& it, int x64, int base) const;
-    bool page_settled() const { return phase_ == Phase::Home || phase_ == Phase::Hub || phase_ == Phase::Np; }
+    bool page_settled() const
+    {
+        return (phase_ == Phase::Home && !pan_moving_) || phase_ == Phase::Page || phase_ == Phase::Np;
+    }
+    void qp_dirty();
+    bool in_stack(PageId id) const { return std::find(stack_.begin(), stack_.end(), id) != stack_.end(); }
+    bool status_shown() const { return phase_ == Phase::Np || (phase_ == Phase::Page && top() == PageId::Album); }
+    void ensure_sprites(int64_t now);
+    void render_menu_layer(int64_t now, int watermark_a);
+    fx peek_alpha(int64_t now) const;
+    void render_front(Canvas& c, int64_t now, bool hide_focus);
+    void draw_pan(int64_t now, Presenter& p);
+    void quickplay_event(const Event& e, int64_t now);
+    void play_tile(int64_t now);
+    void record_play();
+    void rebuild_quickplay();
 
     Fonts& fonts_;
     TileCache& tiles_;
@@ -111,7 +181,11 @@ private:
     int64_t phase_end_ = 0;
     int64_t now_ = 0;
     bool full_ = true;
-    bool hub_full_ = true;
+    bool page_full_ = true;
+    std::vector<PageId> stack_;
+    PageId pending_page_ = PageId::Hub;
+    bool popping_ = false;
+    Turn turn_ = Turn::In80;
     std::vector<Rec> drawn_;
     Rec bar_drawn_;
     Buffer layer_[2];
@@ -134,12 +208,35 @@ private:
     Player* player_ = nullptr;
     GlyphCache glyphs_;
     NowPlaying np_;
+    ArtistPage artist_;
+    AlbumPage album_;
+    QueuePage queue_;
+    SheetTarget sheet_;
+    std::vector<std::string> sheet_verbs_;
+    int64_t lp_at_ = -1;
+    fx lp_x_ = 0, lp_y_ = 0;
+    bool lp_armed_ = false;
     VolumeHud vol_;
     Toast toast_;
-    Phase np_from_ = Phase::Home;
-    bool np_full_ = true;
     bool off_ = false, black_pending_ = false;
     bool toast_drawn_ = false;
+
+    Quickplay qp_;
+    Marks* marks_ = nullptr;
+    std::vector<uint32_t> newest_, pending_newest_;
+    uint64_t last_played_ = 0;
+    bool qp_front_ = false, pan_moving_ = false, front_dirty_ = true;
+    Tween pan_, peek_enter_, peek_exit_;
+    int peek_drawn_ = -1;
+    Sprite peek_sprite_, menu_sprite_;
+    bool peek_stale_ = true, menu_stale_ = true;
+    bool touch_menu_ = false;
+    int battery_ = -1;
+    int64_t battery_at_ = -1;
+    int play_state_ = -1;
+    int seek_dir_ = 0;
+    uint32_t seek_track_ = kNone;
+    int64_t seek_pos_ = 0, seek_next_ = -1;
 };
 
 }

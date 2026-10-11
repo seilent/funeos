@@ -1,0 +1,928 @@
+#include "detail.h"
+
+#include <algorithm>
+
+#include "../lib/util.h"
+#include "marks.h"
+#include "nowplaying.h"
+#include "roles.h"
+
+namespace fd {
+
+namespace {
+
+constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+const char* kRingGlyphs[3] = {"play", "plus", "shuffle"};
+const fx kRingX[3] = {tok::detailRingX0, tok::detailRingX1, tok::detailRingX2};
+
+int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
+
+}
+
+std::vector<std::string> wrap_lines(Fonts& f, const TextStyle& st, const std::string& s, int width64, size_t max_lines)
+{
+    std::vector<std::string> out;
+    std::string line;
+    size_t i = 0;
+    while (i < s.size() && out.size() < max_lines) {
+        size_t sp = s.find(' ', i);
+        std::string word = s.substr(i, sp == std::string::npos ? std::string::npos : sp - i);
+        i = sp == std::string::npos ? s.size() : sp + 1;
+        std::string next = line.empty() ? word : line + " " + word;
+        if (f.width64(st, next.c_str()) <= width64) {
+            line = next;
+            continue;
+        }
+        if (!line.empty()) {
+            out.push_back(line);
+            line.clear();
+            if (out.size() >= max_lines)
+                break;
+        }
+        const char* p = word.c_str();
+        const char* end = p + word.size();
+        std::string part;
+        while (p < end) {
+            const char* q = p;
+            uint32_t cp = utf8_next(q, end);
+            (void)cp;
+            std::string more = part + std::string(p, q);
+            if (!part.empty() && f.width64(st, more.c_str()) > width64) {
+                out.push_back(part);
+                part.clear();
+                if (out.size() >= max_lines)
+                    break;
+                continue;
+            }
+            part = more;
+            p = q;
+        }
+        line = part;
+    }
+    if (!line.empty() && out.size() < max_lines)
+        out.push_back(line);
+    return out;
+}
+
+void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus)
+{
+    Rect keep = c.clip();
+    Rect back{0, 0, px(tok::backRingX + tok::backRing), px(tok::backRingY + tok::backRing)};
+    c.set_clip(back.intersect(keep));
+    int bcx = px(tok::backRingX + tok::backRing / 2), bcy = px(tok::backRingY + tok::backRing / 2);
+    int ba = alpha256(hide_focus ? tok::alpha_mid : tok::alpha_full);
+    draw_centered(c, g.ring(px(tok::backRing), px(hide_focus ? tok::ringStrokeIdle : tok::backRingStroke)), bcx, bcy, kWhite,
+                  ba);
+    draw_centered(c, g.glyph("back", px(tok::backRing) / 2), bcx, bcy, kWhite, ba);
+    c.set_clip(keep);
+}
+
+bool back_ring_hit(fx x, fx y) { return x < tok::backRingX + tok::backRing && y < tok::backRingY + tok::backRing; }
+
+void TrackRows::fill(int row, Row& out) const
+{
+    const LibTrack& t = s->track(tracks[row]);
+    out.kind = Row::Item;
+    out.number = std::to_string(row + 1);
+    out.primary = s->str(t.title);
+    if (album) {
+        if (t.dur_ms > 0)
+            out.trailing = format_time(t.dur_ms);
+        out.dot = player && player->track() == tracks[row];
+    } else {
+        out.secondary = s->str(t.artist);
+    }
+}
+
+bool TrackRows::find(uint64_t k, int& row, int& col) const
+{
+    for (int r = 0; r < count(); r++)
+        if (key(r, 0) == k) {
+            row = r;
+            col = 0;
+            return true;
+        }
+    return false;
+}
+
+void AlbumRows::fill(int row, Row& out) const
+{
+    const LibAlbum& a = s->album(albums[row]);
+    out.kind = Row::Item;
+    out.primary = s->str(a.title);
+    out.secondary = a.year ? std::to_string(a.year) : "";
+}
+
+uint64_t AlbumRows::key(int row, int) const { return album_key(*s, albums[row]) >> 1; }
+
+bool AlbumRows::find(uint64_t k, int& row, int& col) const
+{
+    for (int r = 0; r < count(); r++)
+        if (key(r, 0) == k) {
+            row = r;
+            col = 0;
+            return true;
+        }
+    return false;
+}
+
+Rect DetailPage::update(Canvas& c, int64_t now)
+{
+    ListView& p = pane();
+    bool content = p.animating(now) || p.animating(drawn_at_) || retry_ || p.offset() != drawn_off_;
+    if (dirty_) {
+        render(c, now, 0, false);
+        return kScreen;
+    }
+    if (!content)
+        return {};
+    retry_ = false;
+    Rect area = content_rect();
+    Rect keep = c.clip();
+    c.set_clip(area);
+    c.fill(area, tok::color_bg);
+    draw_content(c, now, false);
+    c.set_clip(keep);
+    drawn_at_ = now;
+    drawn_off_ = p.offset();
+    return area;
+}
+
+bool DetailPage::animating(int64_t now) const
+{
+    const ListView& p = pane();
+    return dirty_ || retry_ || p.animating(now) || p.animating(drawn_at_) || p.dragging();
+}
+
+bool DetailPage::idle(int64_t now) const
+{
+    const ListView& p = pane();
+    return !p.moving() && !p.animating(now) && !p.pressed() && !touch_down_;
+}
+
+void DetailPage::draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused, int64_t e)
+{
+    fx a = focused ? tok::alpha_full : tok::alpha_mid;
+    draw_centered(c, glyphs_.ring(size, px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle)), cx, cy, kWhite,
+                  alpha256(a));
+    int dur = tok::motion_toggle >> kFxBits, fade = tok::motion_toggleSwap >> kFxBits;
+    fx scale = kOne, ga = kOne;
+    if (e >= 0 && e < dur) {
+        scale = fx_lerp(tok::motion_toggleScale, kOne, curve(Curve::BezierPop, (fx)(e * kOne / dur)));
+        ga = e < fade ? (fx)(e * kOne / fade) : kOne;
+    }
+    draw_centered(c, glyphs_.glyph(glyph, fx_round((size / 2) * scale)), cx, cy, kWhite, alpha256(fx_mul(a, ga)));
+}
+
+DetailPage::Act DetailPage::list_touch(const Event& e, int64_t now, int& row)
+{
+    ListView& p = pane();
+    row = -1;
+    if (e.kind == Ev::TouchDown) {
+        p.press(e.x, e.y, now);
+        return Act::None;
+    }
+    if (e.kind == Ev::TouchMove) {
+        p.move_touch(e.x, e.y, now);
+        return Act::None;
+    }
+    int r = -1, col = 0;
+    if (p.release(e.x, e.y, now, r, col))
+        row = r;
+    return Act::None;
+}
+
+void ArtistPage::start()
+{
+    chrome_.measure(fonts_, "artist", {"albums", "songs"});
+    panes_[0].attach(&albums_, tok::detailRow, tok::detailRowsTop, tok::canvasH);
+    panes_[1].attach(&songs_, tok::rowHeight, tok::detailRowsTop, tok::canvasH);
+}
+
+void ArtistPage::load(uint32_t artist)
+{
+    artist_ = artist;
+    albums_.s = songs_.s = snap_;
+    albums_.albums.clear();
+    songs_.tracks.clear();
+    if (snap_ && artist < snap_->artists()) {
+        const LibArtist& a = snap_->artist(artist);
+        for (uint32_t k = 0; k < a.count; k++) {
+            uint32_t t = snap_->artist_track(a.first + k);
+            songs_.tracks.push_back(t);
+            uint32_t al = snap_->track(t).album;
+            if (al < snap_->albums() && std::find(albums_.albums.begin(), albums_.albums.end(), al) == albums_.albums.end())
+                albums_.albums.push_back(al);
+        }
+        key_ = artist_key(*snap_, artist);
+    }
+}
+
+void ArtistPage::open(std::shared_ptr<const Snapshot> s, uint32_t artist, int64_t now)
+{
+    snap_ = std::move(s);
+    load(artist);
+    for (int i = 0; i < 2; i++) {
+        panes_[i].reset_model(i ? (const ListModel*)&songs_ : &albums_, now, 0);
+        panes_[i].set_focus(0, 0, now, false);
+        panes_[i].scroll().set(0);
+    }
+    pivot_ = 0;
+    motion_.end();
+    chrome_.set_active(0);
+    on_rings_ = true;
+    ring_ = 0;
+    touch_ring_ = -1;
+    touch_down_ = touch_list_ = false;
+    dirty_ = true;
+}
+
+void ArtistPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
+{
+    uint64_t keys[2] = {panes_[0].focus_key(), panes_[1].focus_key()};
+    snap_ = std::move(s);
+    uint32_t found = kNone;
+    for (uint32_t i = 0; snap_ && i < snap_->artists(); i++)
+        if (artist_key(*snap_, i) == key_) {
+            found = i;
+            break;
+        }
+    load(found);
+    for (int i = 0; i < 2; i++)
+        panes_[i].reset_model(i ? (const ListModel*)&songs_ : &albums_, now, keys[i]);
+    if (pane().model()->count() == 0)
+        on_rings_ = true;
+    dirty_ = true;
+}
+
+void ArtistPage::release(int64_t now)
+{
+    snap_.reset();
+    load(kNone);
+    albums_.s.reset();
+    songs_.s.reset();
+    key_ = 0;
+    for (int i = 0; i < 2; i++)
+        panes_[i].reset_model(i ? (const ListModel*)&songs_ : &albums_, now, 0);
+}
+
+void ArtistPage::switch_pivot(int p, int64_t now)
+{
+    p = std::clamp(p, 0, 1);
+    if (p == pivot_)
+        return;
+    if (!scratch_.px) {
+        set_pivot(p);
+        return;
+    }
+    land();
+    Canvas sc(scratch_);
+    Rect area = content_rect();
+    sc.set_clip(area);
+    sc.fill(area, tok::color_bg);
+    fonts_.begin_frame(-1);
+    draw_content(sc, now, false);
+    fonts_.begin_frame(kGlyphCap);
+    from_pivot_ = pivot_;
+    int dir = p > pivot_ ? 1 : -1;
+    pivot_ = p;
+    chrome_.switch_to(p, now);
+    motion_.begin(now, dir);
+    if (pane().model()->count() == 0)
+        on_rings_ = true;
+    dirty_ = true;
+}
+
+void ArtistPage::land()
+{
+    motion_.end();
+    chrome_.land();
+    dirty_ = true;
+}
+
+void ArtistPage::draw_motion(Canvas& c, int64_t now)
+{
+    Rect area = content_rect();
+    if (motion_.needs_in(now)) {
+        Canvas sc(scratch_);
+        sc.set_clip(area);
+        sc.fill(area, tok::color_bg);
+        bool keep = retry_;
+        retry_ = false;
+        fonts_.begin_frame(-1);
+        draw_content(sc, now, false);
+        fonts_.begin_frame(kGlyphCap);
+        if (!retry_)
+            motion_.set_in_ready();
+        retry_ = keep || retry_;
+    }
+    Rect keep = c.clip();
+    c.set_clip(area.intersect(keep));
+    c.fill(area, tok::color_bg);
+    const ListView& p = panes_[motion_.entering(now) ? pivot_ : from_pivot_];
+    if (p.model() && p.model()->count())
+        motion_.compose(scratch_, c, area, p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), now);
+    c.set_clip(keep);
+}
+
+void ArtistPage::set_pivot(int p)
+{
+    p = std::clamp(p, 0, 1);
+    if (p == pivot_)
+        return;
+    motion_.end();
+    pivot_ = p;
+    chrome_.set_active(p);
+    if (pane().model()->count() == 0)
+        on_rings_ = true;
+    dirty_ = true;
+}
+
+Rect ArtistPage::content_rect() const { return {0, px(tok::detailRowsTop), kPortraitW, kPortraitH}; }
+
+void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused)
+{
+    int side = px(tok::tileL), x = px(tok::hubEdge);
+    const Image* img = tiles_.get(album, side);
+    if (img && img->w == side)
+        c.blit(*img, x, top);
+    else
+        c.fill({x, top, x + side, top + side}, tok::color_tile);
+    int ring = px(tok::detailRing);
+    draw_ring(c, "play", x + side - px(tok::detailRingInset) - ring / 2, top + px(tok::detailRingInset) + ring / 2, ring,
+              focused);
+    const LibAlbum& a = snap_->album(album);
+    TextStyle ts = role::detailTitle.style();
+    int tx = px(tok::detailTextX);
+    std::vector<std::string> lines = wrap_lines(fonts_, ts, snap_->str(a.title), (kPortraitW - tx) * 64,
+                                                (size_t)(tok::detailTitleLines >> kFxBits));
+    fx al = on_rings_ ? tok::alpha_high : pane().row_alpha(row, now, tok::alpha_full, tok::alpha_high);
+    Rect clip{tx, top, kPortraitW, top + px(tok::detailRow)};
+    for (size_t i = 0; i < lines.size(); i++)
+        if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, top + px(tok::detailTitleDrop + (fx)i * tok::detailTitlePitch),
+                          alpha256(al), clip))
+            retry_ = true;
+    if (a.year) {
+        int n = std::max<int>(1, (int)lines.size());
+        int base = top + px(tok::detailTitleDrop + (n - 1) * tok::detailTitlePitch + tok::detailSubPitch);
+        if (!draw_clipped(c, fonts_, role::detailSub.style(), std::to_string(a.year), tx * 64, base, alpha256(role::detailSub.alpha),
+                          {tx, top, px(tok::canvasW - tok::hubEdge), top + px(tok::detailRow)}))
+            retry_ = true;
+    }
+}
+
+void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+{
+    ListView& p = pane();
+    int n = p.model() ? p.model()->count() : 0;
+    if (n == 0)
+        return;
+    bool bar = !on_rings_ && !hide_focus;
+    if (bar)
+        draw_focus_bar(c, px64((pos64)p.top() + p.bar_top(now) - p.offset()), p.pitch());
+    for (int r = p.first_visible(); r <= p.last_visible(); r++) {
+        int top = px64((pos64)p.top() + (pos64)r * p.pitch() - p.offset());
+        if (pivot_ == 0) {
+            draw_album_row(c, albums_.albums[r], top, r, now, bar && r == p.focus_row());
+        } else {
+            Row& row = p.slot(r);
+            fx a = on_rings_ ? tok::type_listPrimary_alphaDim
+                             : p.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
+            if (!draw_list_row(c, fonts_, &glyphs_, row, top, a))
+                retry_ = true;
+        }
+    }
+}
+
+void ArtistPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+{
+    retry_ = false;
+    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
+    c.set_clip(band);
+    c.fill(band, tok::color_bg);
+    if (!chrome_.draw(c, fonts_, fly, now))
+        retry_ = true;
+    c.set_clip(kScreen);
+    bool moving = !fly && (motion_.active(now) || chrome_.moving(now));
+    if (!fly) {
+        std::string name = snap_ && artist_ < snap_->artists() ? snap_->str(snap_->artist(artist_).name) : "";
+        if (!draw_clipped(c, fonts_, role::detailName.style(), name, to64(tok::hubEdge), px(tok::detailNameBaseline),
+                          alpha256(role::detailName.alpha), {px(tok::hubEdge), 0, kPortraitW, kPortraitH}))
+            retry_ = true;
+        int ring = px(tok::detailRing);
+        for (int i = 0; i < 3; i++)
+            draw_ring(c, kRingGlyphs[i], px(kRingX[i]) + ring / 2, px(tok::detailRingTop) + ring / 2, ring,
+                      on_rings_ && ring_ == i && !hide_focus, now - swap_at_[i]);
+        for (int64_t at : swap_at_)
+            if (now - at < (tok::motion_toggle >> kFxBits))
+                retry_ = true;
+        if (!fonts_.draw(c, role::sectionLabel.style(), "in collection", to64(tok::hubEdge), px(tok::detailLabelBaseline), kWhite,
+                         alpha256(role::sectionLabel.alpha)))
+            retry_ = true;
+        Rect area = content_rect();
+        c.set_clip(area);
+        if (motion_.active(now))
+            draw_motion(c, now);
+        else
+            draw_content(c, now, hide_focus);
+        c.set_clip(kScreen);
+        drawn_off_ = pane().offset();
+    }
+    drawn_at_ = now;
+    dirty_ = retry_ || moving;
+}
+
+DetailPage::Act ArtistPage::activate()
+{
+    if (on_rings_) {
+        swap_at_[ring_] = now_;
+        dirty_ = true;
+        return ring_ == 0 ? Act::Play : ring_ == 1 ? Act::Add : Act::Shuffle;
+    }
+    if (pane().model()->count() == 0)
+        return Act::None;
+    if (pivot_ == 0) {
+        target_ = albums_.albums[pane().focus_row()];
+        return Act::Open;
+    }
+    return Act::Play;
+}
+
+bool ArtistPage::row_target(Kind& k, uint32_t& index) const
+{
+    const ListView& p = panes_[pivot_];
+    if (on_rings_ || p.model()->count() == 0)
+        return false;
+    k = pivot_ == 0 ? Kind::Album : Kind::Song;
+    index = pivot_ == 0 ? albums_.albums[p.focus_row()] : songs_.tracks[p.focus_row()];
+    return true;
+}
+
+bool ArtistPage::all_tracks(std::vector<uint32_t>& out) const
+{
+    out = songs_.tracks;
+    return !out.empty();
+}
+
+bool ArtistPage::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
+{
+    tracks = songs_.tracks;
+    start = 0;
+    if (!on_rings_ && pivot_ == 1)
+        start = (uint32_t)pane().focus_row();
+    return !tracks.empty();
+}
+
+DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
+{
+    now_ = now;
+    if (motion_.active(now)) {
+        touch_list_ = touch_down_ = false;
+        touch_ring_ = -1;
+        touch_x_ = touch_y_ = INT32_MIN / 2;
+        return Act::None;
+    }
+    ListView& p = pane();
+    int n = p.model()->count();
+    switch (e.kind) {
+    case Ev::KnobCw:
+        if (on_rings_ && ring_ < 2) {
+            ring_++;
+        } else if (on_rings_ && n > 0) {
+            on_rings_ = false;
+            p.ensure_visible(now);
+        } else if (!on_rings_) {
+            p.move(1, now);
+            return Act::None;
+        } else {
+            return Act::None;
+        }
+        dirty_ = true;
+        return Act::None;
+    case Ev::KnobCcw:
+        if (!on_rings_ && p.focus_row() == 0) {
+            on_rings_ = true;
+            ring_ = 2;
+        } else if (!on_rings_) {
+            p.move(-1, now);
+            return Act::None;
+        } else if (ring_ > 0) {
+            ring_--;
+        } else {
+            return Act::None;
+        }
+        dirty_ = true;
+        return Act::None;
+    case Ev::KnobSelect:
+        return activate();
+    case Ev::TouchDown: {
+        touch_down_ = true;
+        touch_x_ = e.x;
+        touch_y_ = e.y;
+        touch_list_ = e.y >= tok::detailRowsTop;
+        touch_ring_ = -1;
+        fx half = (tok::detailRing + tok::detailRingGap) / 2;
+        fx cy = tok::detailRingTop + tok::detailRing / 2;
+        for (int i = 0; i < 3; i++) {
+            fx cx = kRingX[i] + tok::detailRing / 2;
+            if (e.x >= cx - half && e.x < cx + half && e.y >= cy - half && e.y < cy + half)
+                touch_ring_ = i;
+        }
+        if (touch_ring_ >= 0) {
+            on_rings_ = true;
+            ring_ = touch_ring_;
+            dirty_ = true;
+        } else if (touch_list_) {
+            int row;
+            list_touch(e, now, row);
+            if (p.pressed() && on_rings_) {
+                on_rings_ = false;
+                dirty_ = true;
+            }
+        }
+        return Act::None;
+    }
+    case Ev::TouchMove:
+        if (touch_list_) {
+            int row;
+            list_touch(e, now, row);
+        }
+        return Act::None;
+    case Ev::TouchUp: {
+        if (!touch_down_)
+            return Act::None;
+        touch_down_ = false;
+        int ring = touch_ring_;
+        touch_ring_ = -1;
+        if (touch_list_) {
+            touch_list_ = false;
+            int row;
+            list_touch(e, now, row);
+            return row >= 0 ? activate() : Act::None;
+        }
+        if (!touch_tap(touch_x_, touch_y_, e.x, e.y))
+            return Act::None;
+        if (ring >= 0)
+            return activate();
+        int pv = chrome_.pivot_hit(touch_x_, touch_y_);
+        if (pv >= 0) {
+            switch_pivot(pv, now);
+            return Act::None;
+        }
+        return chrome_.header_hit(touch_x_, touch_y_) ? Act::Back : Act::None;
+    }
+    default:
+        return Act::None;
+    }
+}
+
+void AlbumPage::load(uint32_t album)
+{
+    album_ = album;
+    rows_.s = snap_;
+    rows_.album = true;
+    rows_.tracks.clear();
+    if (snap_ && album < snap_->albums()) {
+        const LibAlbum& a = snap_->album(album);
+        for (uint32_t k = 0; k < a.count; k++)
+            rows_.tracks.push_back(snap_->album_track(a.first + k));
+        key_ = album_key(*snap_, album);
+    }
+}
+
+void AlbumPage::open(std::shared_ptr<const Snapshot> s, uint32_t album, const Player* p, int64_t now)
+{
+    snap_ = std::move(s);
+    rows_.player = p;
+    load(album);
+    touch_back_ = touch_down_ = touch_list_ = false;
+    list_.reset_model(&rows_, now, 0);
+    list_.set_focus(0, 0, now, false);
+    list_.scroll().set(0);
+    dirty_ = true;
+}
+
+void AlbumPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
+{
+    uint64_t key = list_.focus_key();
+    snap_ = std::move(s);
+    uint32_t found = kNone;
+    for (uint32_t i = 0; snap_ && i < snap_->albums(); i++)
+        if (album_key(*snap_, i) == key_) {
+            found = i;
+            break;
+        }
+    load(found);
+    list_.reset_model(&rows_, now, key);
+    dirty_ = true;
+}
+
+void AlbumPage::release(int64_t now)
+{
+    snap_.reset();
+    load(kNone);
+    rows_.s.reset();
+    key_ = 0;
+    list_.reset_model(&rows_, now, 0);
+}
+
+Rect AlbumPage::content_rect() const { return {0, px(tok::albumRowsTop), kPortraitW, kPortraitH}; }
+
+void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+{
+    int n = rows_.count();
+    if (n == 0)
+        return;
+    if (!hide_focus)
+        draw_focus_bar(c, px64((pos64)list_.top() + list_.bar_top(now) - list_.offset()), list_.pitch());
+    for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
+        int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
+        fx a = list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
+        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a))
+            retry_ = true;
+    }
+}
+
+void AlbumPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+{
+    (void)fly;
+    retry_ = false;
+    c.set_clip(kScreen);
+    c.fill(kScreen, tok::color_bg);
+    draw_back_ring(c, glyphs_, hide_focus);
+    const Player* pl = rows_.player;
+    PlayState ps = !pl || pl->empty() ? PlayState::None : pl->playing() ? PlayState::Playing : PlayState::Paused;
+    battery_drawn_ = battery_ ? *battery_ : -1;
+    draw_status(c, glyphs_, battery_drawn_, ps, 256);
+    bool ok = snap_ && album_ < snap_->albums();
+    Rect clip{px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH};
+    if (ok) {
+        const LibAlbum& a = snap_->album(album_);
+        if (!draw_clipped(c, fonts_, role::npArtist.style(), snap_->str(a.artist), to64(tok::edge), px(tok::npTextTop),
+                          alpha256(role::npArtist.alpha), clip) ||
+            !draw_clipped(c, fonts_, role::npAlbum.style(), snap_->str(a.title), to64(tok::edge), px(tok::npAlbumBaseline),
+                          alpha256(role::npAlbum.alpha), clip))
+            retry_ = true;
+    }
+    int side = px(tok::tileL), ax = px(tok::albumArtX), ay = px(tok::albumArtTop);
+    const Image* img = ok ? tiles_.get(album_, side) : nullptr;
+    if (img && img->w == side)
+        c.blit(*img, ax, ay);
+    else
+        c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);
+    Rect area = content_rect();
+    c.set_clip(area);
+    draw_content(c, now, hide_focus);
+    c.set_clip(kScreen);
+    drawn_off_ = list_.offset();
+    drawn_at_ = now;
+    dirty_ = retry_;
+}
+
+bool AlbumPage::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
+{
+    tracks = rows_.tracks;
+    start = (uint32_t)list_.focus_row();
+    return !tracks.empty();
+}
+
+DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
+{
+    switch (e.kind) {
+    case Ev::KnobCw:
+    case Ev::KnobCcw:
+        list_.move(e.kind == Ev::KnobCw ? 1 : -1, now);
+        return Act::None;
+    case Ev::KnobSelect:
+        return rows_.count() ? Act::Play : Act::None;
+    case Ev::TouchDown: {
+        touch_down_ = true;
+        touch_x_ = e.x;
+        touch_y_ = e.y;
+        touch_back_ = back_ring_hit(e.x, e.y);
+        touch_list_ = !touch_back_ && e.y >= tok::albumRowsTop;
+        if (touch_list_) {
+            int row;
+            list_touch(e, now, row);
+        }
+        return Act::None;
+    }
+    case Ev::TouchMove:
+        if (touch_list_) {
+            int row;
+            list_touch(e, now, row);
+        }
+        return Act::None;
+    case Ev::TouchUp: {
+        if (!touch_down_)
+            return Act::None;
+        touch_down_ = false;
+        bool back = touch_back_;
+        touch_back_ = false;
+        if (touch_list_) {
+            touch_list_ = false;
+            int row;
+            list_touch(e, now, row);
+            return row >= 0 ? Act::Play : Act::None;
+        }
+        if (back && touch_tap(touch_x_, touch_y_, e.x, e.y) && back_ring_hit(e.x, e.y))
+            return Act::Back;
+        return Act::None;
+    }
+    default:
+        return Act::None;
+    }
+}
+
+void QueueRows::fill(int row, Row& out) const
+{
+    out.kind = Row::Item;
+    out.number = std::to_string(row + 1);
+    uint32_t t = player->track_at((uint32_t)row);
+    if (s && t < s->tracks()) {
+        out.primary = s->str(s->track(t).title);
+        out.secondary = s->str(s->track(t).artist);
+    }
+    out.accent = (uint32_t)row == player->slot();
+}
+
+bool QueueRows::find(uint64_t k, int& row, int& col) const
+{
+    int s = player ? player->slot_of_key((uint32_t)k) : -1;
+    if (s < 0)
+        return false;
+    row = s;
+    col = 0;
+    return true;
+}
+
+int QueuePage::swap_ms() { return tok::motion_valueChange >> kFxBits; }
+
+void QueuePage::start()
+{
+    chrome_.measure(fonts_, "queue", {});
+    list_.attach(&rows_, tok::rowHeight, tok::queueRowsTop, tok::canvasH);
+}
+
+std::string QueuePage::count_text() const
+{
+    uint32_t n = rows_.player ? rows_.player->slots() : 0;
+    return std::to_string(n ? rows_.player->slot() + 1 : 0) + " of " + std::to_string(n);
+}
+
+void QueuePage::open(std::shared_ptr<const Snapshot> s, const Player* p, int64_t now)
+{
+    snap_ = s;
+    rows_.s = std::move(s);
+    rows_.player = p;
+    list_.reset_model(&rows_, now, 0);
+    if (p && p->slots()) {
+        list_.set_focus((int)p->slot(), 0, now, false);
+        pos64 want = (pos64)p->slot() * list_.pitch();
+        list_.scroll().set(std::min<pos64>(want, list_.scroll().limit()));
+    }
+    rev_ = p ? p->queue_rev() : 0;
+    slot_ = p ? p->slot() : 0;
+    slots_ = p ? p->slots() : 0;
+    shown_count_ = count_text();
+    count_at_ = -1;
+    dirty_ = true;
+}
+
+void QueuePage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
+{
+    snap_ = s;
+    rows_.s = std::move(s);
+    list_.reset_model(&rows_, now);
+    dirty_ = true;
+}
+
+void QueuePage::sync(int64_t now)
+{
+    const Player* p = rows_.player;
+    if (!stale())
+        return;
+    rev_ = p->queue_rev();
+    slot_ = p->slot();
+    slots_ = p->slots();
+    list_.reset_model(&rows_, now);
+    std::string c = count_text();
+    if (c != shown_count_ && c != next_count_) {
+        next_count_ = c;
+        count_at_ = now;
+    }
+    dirty_ = true;
+}
+
+Rect QueuePage::content_rect() const { return {0, px(tok::queueRowsTop), kPortraitW, kPortraitH}; }
+
+void QueuePage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+{
+    c.vgradient(content_rect(), tok::color_bg, tok::accent_default, alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    int n = rows_.count();
+    if (n == 0)
+        return;
+    if (!hide_focus)
+        draw_focus_bar(c, px64((pos64)list_.top() + list_.bar_top(now) - list_.offset()), list_.pitch());
+    for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
+        int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
+        fx a = list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
+        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a))
+            retry_ = true;
+    }
+}
+
+void QueuePage::draw_count(Canvas& c, int64_t now)
+{
+    fx a = kOne;
+    if (count_at_ >= 0) {
+        int64_t e = now - count_at_;
+        int d = swap_ms();
+        if (e >= d && !next_count_.empty()) {
+            shown_count_ = next_count_;
+            next_count_.clear();
+        }
+        if (e < d)
+            a = fx_lerp(kOne, tok::motion_valueDip, (fx)(e * kOne / d));
+        else if (e < 2 * d)
+            a = fx_lerp(tok::motion_valueDip, kOne, (fx)((e - d) * kOne / d));
+        else
+            count_at_ = -1;
+    }
+    if (!fonts_.draw(c, role::listCount.style(), shown_count_.c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline),
+                     kWhite, alpha256(fx_mul(a, role::listCount.alpha))))
+        retry_ = true;
+}
+
+void QueuePage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+{
+    retry_ = false;
+    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
+    c.set_clip(band);
+    c.vgradient(band, tok::color_bg, tok::accent_default, alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    if (!chrome_.draw(c, fonts_, fly, now))
+        retry_ = true;
+    draw_count(c, now);
+    if (!fly) {
+        c.set_clip(content_rect());
+        draw_content(c, now, hide_focus);
+        c.set_clip(kScreen);
+        drawn_off_ = list_.offset();
+    }
+    c.set_clip(kScreen);
+    drawn_at_ = now;
+    dirty_ = retry_ || count_at_ >= 0;
+}
+
+bool QueuePage::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
+{
+    tracks.clear();
+    start = (uint32_t)list_.focus_row();
+    return rows_.count() > 0;
+}
+
+DetailPage::Act QueuePage::event(const Event& e, int64_t now)
+{
+    switch (e.kind) {
+    case Ev::KnobCw:
+    case Ev::KnobCcw:
+        list_.move(e.kind == Ev::KnobCw ? 1 : -1, now);
+        return Act::None;
+    case Ev::KnobSelect:
+        return rows_.count() ? Act::Play : Act::None;
+    case Ev::TouchDown:
+        touch_down_ = true;
+        touch_x_ = e.x;
+        touch_y_ = e.y;
+        touch_list_ = e.y >= tok::queueRowsTop;
+        if (touch_list_) {
+            int row;
+            list_touch(e, now, row);
+        }
+        return Act::None;
+    case Ev::TouchMove:
+        if (touch_list_) {
+            int row;
+            list_touch(e, now, row);
+        }
+        return Act::None;
+    case Ev::TouchUp: {
+        if (!touch_down_)
+            return Act::None;
+        touch_down_ = false;
+        if (touch_list_) {
+            touch_list_ = false;
+            int row;
+            list_touch(e, now, row);
+            return row >= 0 ? Act::Play : Act::None;
+        }
+        if (touch_tap(touch_x_, touch_y_, e.x, e.y) && chrome_.header_hit(touch_x_, touch_y_))
+            return Act::Back;
+        return Act::None;
+    }
+    default:
+        return Act::None;
+    }
+}
+
+}

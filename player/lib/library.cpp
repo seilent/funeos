@@ -1,14 +1,19 @@
 #include "library.h"
 
+#include <algorithm>
+#include <climits>
 #include <cstdio>
 #include <sys/eventfd.h>
 #include <unistd.h>
 
+#include "../ui/tokens.h"
 #include "util.h"
 
 namespace fd {
 
 namespace {
+
+constexpr size_t kNewest = (size_t)(tok::history_rows >> 16);
 
 void signal_fd(int fd)
 {
@@ -69,7 +74,7 @@ void Library::hold(bool on)
         cv_.wait(l, [this] { return !scanning_.load(); });
 }
 
-std::shared_ptr<const Snapshot> Library::take()
+std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest)
 {
     uint64_t v;
     if (efd_ >= 0) {
@@ -79,6 +84,8 @@ std::shared_ptr<const Snapshot> Library::take()
     std::lock_guard<std::mutex> l(mu_);
     std::shared_ptr<const Snapshot> s;
     s.swap(ready_);
+    if (newest)
+        newest->swap(newest_);
     return s;
 }
 
@@ -95,8 +102,10 @@ void Library::run()
     std::shared_ptr<const Snapshot> cur = Snapshot::load(o_.data_dir, &err);
     if (cur) {
         fprintf(stderr, "funeos: library %u tracks from %s\n", cur->tracks(), o_.data_dir.c_str());
+        std::vector<uint32_t> nw = newest_albums(*cur, o_.data_dir, kNewest);
         std::lock_guard<std::mutex> l(mu_);
         ready_ = cur;
+        newest_.swap(nw);
     } else {
         fprintf(stderr, "funeos: library.bin %s, scanning from scratch\n", err.c_str());
     }
@@ -121,11 +130,16 @@ void Library::run()
                 st.tracks, st.parsed, st.reused, st.removed, (long long)st.ms, st.peak_anon_kb,
                 st.error.empty() ? "" : ", ", st.error.c_str());
         bool fresh = next && next != cur;
+        std::vector<uint32_t> nw;
+        if (fresh)
+            nw = newest_albums(*next, o_.data_dir, kNewest);
         {
             std::lock_guard<std::mutex> l(mu_);
             last_ = st;
-            if (fresh)
+            if (fresh) {
                 ready_ = next;
+                newest_.swap(nw);
+            }
             if (st.error == "cancelled")
                 want_ = true;
             scanning_ = false;
@@ -136,6 +150,37 @@ void Library::run()
             signal_fd(efd_);
         }
     }
+}
+
+std::vector<uint32_t> newest_albums(const Snapshot& s, const std::string& dir, size_t n)
+{
+    std::vector<std::pair<uint32_t, uint32_t>> at(s.tracks());
+    for (uint32_t i = 0; i < s.tracks(); i++)
+        at[i] = {s.track(i).path, i};
+    std::sort(at.begin(), at.end());
+    std::vector<int64_t> newest(s.albums(), INT64_MIN);
+    PathsReader r;
+    PathRec rec;
+    uint32_t off;
+    if (r.open(dir + "/" + kPathsFile, s.head().paths_stamp))
+        while (r.next(rec, off)) {
+            auto it = std::lower_bound(at.begin(), at.end(), std::make_pair(off, 0u));
+            if (it == at.end() || it->first != off)
+                continue;
+            const LibTrack& t = s.track(it->second);
+            if (t.id == rec.id && t.album < s.albums())
+                newest[t.album] = std::max(newest[t.album], rec.mtime);
+        }
+    std::vector<uint32_t> order;
+    for (uint32_t a = 0; a < s.albums(); a++)
+        if (s.album(a).count)
+            order.push_back(a);
+    std::stable_sort(order.begin(), order.end(), [&](uint32_t x, uint32_t y) {
+        return newest[x] != newest[y] ? newest[x] > newest[y] : x > y;
+    });
+    if (order.size() > n)
+        order.resize(n);
+    return order;
 }
 
 }

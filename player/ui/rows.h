@@ -1,0 +1,73 @@
+#pragma once
+#include <string>
+#include <vector>
+
+#include "../core/fx.h"
+#include "../gfx/canvas.h"
+#include "../gfx/font.h"
+#include "../gfx/glyph.h"
+#include "list.h"
+
+namespace fd {
+
+bool draw_clipped(Canvas& c, Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
+
+class Chrome {
+public:
+    void measure(Fonts& f, const char* word, std::vector<const char*> pivots);
+    int pivots() const { return (int)names_.size(); }
+    int active() const { return active_; }
+    void set_active(int i)
+    {
+        active_ = from_active_ = i;
+        at_ = -1000000;
+    }
+    void switch_to(int i, int64_t now);
+    bool moving(int64_t now) const;
+    void land() { at_ = -1000000; }
+    int header_w64() const { return header_w64_; }
+    int pivot_x64(int i) const;
+    bool draw(Canvas& c, Fonts& f, fx fly, int64_t now) const;
+    int pivot_hit(fx x, fx y) const;
+    bool header_hit(fx x, fx y) const;
+
+private:
+    const char* word_ = "";
+    std::vector<const char*> names_;
+    std::vector<int> w64_[2];
+    int pos64(int i) const;
+    int rest_row64() const;
+    int row64(int64_t now) const;
+    int header_x64(int row) const;
+
+    int header_w64_ = 0;
+    int active_ = 0, from_active_ = 0, from_row_ = 0;
+    int64_t at_ = -1000000;
+};
+
+class PivotMotion {
+public:
+    void begin(int64_t now, int dir);
+    void end() { at_ = -1; }
+    bool active(int64_t now) const;
+    bool entering(int64_t now) const;
+    bool needs_in(int64_t now) const { return entering(now) && !in_ready_; }
+    void set_in_ready() { in_ready_ = true; }
+    void compose(const Surface& layer, Canvas& c, Rect area, pos64 top, fx pitch, pos64 off, int first, int last,
+                 int64_t now) const;
+
+private:
+    int64_t at_ = -1;
+    int dir_ = 1;
+    bool in_ready_ = false;
+};
+
+bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx primary_alpha);
+void draw_focus_bar(Canvas& c, int y, fx pitch);
+bool touch_tap(fx x0, fx y0, fx x1, fx y1);
+
+enum class PlayState { None, Playing, Paused };
+Rect status_rect();
+void draw_status(Canvas& c, GlyphCache& g, int battery, PlayState st, int a256);
+
+}

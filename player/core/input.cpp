@@ -192,17 +192,49 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out)
     int k = code == KEY_PREVIOUSSONG ? 0 : code == KEY_PLAYPAUSE ? 1 : code == KEY_NEXTSONG ? 2 : -1;
     if (k < 0)
         return;
+    static const Ev tap[3] = {Ev::Prev, Ev::Play, Ev::Next};
+    static const Ev held[3] = {Ev::PrevHold, Ev::PlayHold, Ev::NextHold};
+    static const Ev end[3] = {Ev::PrevHoldEnd, Ev::PlayHold, Ev::NextHoldEnd};
     if (value) {
-        key_down_[k] = ms;
+        if (key_down_[k] < 0) {
+            key_down_[k] = ms;
+            key_held_[k] = false;
+        }
         return;
     }
     if (key_down_[k] < 0)
         return;
     bool hold = ms - key_down_[k] >= kKeyHoldMs;
+    int64_t at = key_down_[k] + kKeyHoldMs;
     key_down_[k] = -1;
-    static const Ev tap[3] = {Ev::Prev, Ev::Play, Ev::Next};
+    if (k == 1) {
+        out.push_back({hold ? held[k] : tap[k], ms});
+        return;
+    }
+    if (!key_held_[k] && hold)
+        out.push_back({held[k], at});
+    out.push_back({key_held_[k] || hold ? end[k] : tap[k], ms});
+    key_held_[k] = false;
+}
+
+void Input::tick(int64_t now, std::vector<Event>& out)
+{
+    knob_.tick(now, out);
     static const Ev held[3] = {Ev::PrevHold, Ev::PlayHold, Ev::NextHold};
-    out.push_back({hold ? held[k] : tap[k], ms});
+    for (int k : {0, 2})
+        if (key_down_[k] >= 0 && !key_held_[k] && now - key_down_[k] >= kKeyHoldMs) {
+            key_held_[k] = true;
+            out.push_back({held[k], key_down_[k] + kKeyHoldMs});
+        }
+}
+
+int64_t Input::deadline() const
+{
+    int64_t d = knob_.deadline();
+    for (int k : {0, 2})
+        if (key_down_[k] >= 0 && !key_held_[k] && (d < 0 || key_down_[k] + kKeyHoldMs < d))
+            d = key_down_[k] + kKeyHoldMs;
+    return d;
 }
 
 void Input::touch_sync(int64_t ms, std::vector<Event>& out)

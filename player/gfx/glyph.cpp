@@ -33,6 +33,8 @@ const Def kGlyphs[] = {
     {"heart", true, "M 16 28 L 5.5 17 A 7 7 0 0 1 16 9 A 7 7 0 0 1 26.5 17 Z"},
     {"plus", false, "M 16 4 V 28 M 4 16 H 28"},
     {"minus", false, "M 4 16 H 28"},
+    {"bluetooth", false, "M 8 10 L 24 22 L 16 29 V 3 L 24 10 L 8 22"},
+    {"battery", false, "M 3 9 H 25 V 23 H 3 Z M 27 13 V 19"},
 };
 
 struct Pt {

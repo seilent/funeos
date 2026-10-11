@@ -4,12 +4,15 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 #include "index.h"
 #include "persist.h"
 #include "scan.h"
 
 namespace fd {
+
+std::vector<uint32_t> newest_albums(const Snapshot& s, const std::string& dir, size_t n);
 
 class Library {
 public:
@@ -19,7 +22,7 @@ public:
     void rescan();
     void hold(bool on);
     int event_fd() const { return efd_; }
-    std::shared_ptr<const Snapshot> take();
+    std::shared_ptr<const Snapshot> take(std::vector<uint32_t>* newest = nullptr);
     bool scanning() const { return scanning_.load(); }
     int found() const { return found_.load(); }
     ScanStats last() const;
@@ -33,6 +36,7 @@ private:
     mutable std::mutex mu_;
     std::condition_variable cv_;
     std::shared_ptr<const Snapshot> ready_;
+    std::vector<uint32_t> newest_;
     ScanStats last_;
     bool quit_ = false, want_ = false, held_ = false;
     std::atomic<bool> cancel_{false};

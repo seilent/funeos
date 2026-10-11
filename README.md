@@ -2,8 +2,8 @@
 
 Custom firmware for the HiBy AP80.
 
-Status at `afc5a45` (2026-10-11): the AP80 runs `funeos-player.upt`, flashed through recovery. ADB comes from the
-K90adb gadget (`mass_storage,adb`, serial `0123456789ABCDEF`). The flash is backed up and the benchmark has run. See
+Status at `4f5470c` (2026-10-11): the AP80 runs `funeos-player.upt` (built at `afc5a45`, flashed through recovery) and a dev
+build of `funeos`. ADB comes from the K90adb gadget (`mass_storage,adb`, serial `0123456789ABCDEF`). The flash is backed up and the benchmark has run. See
 docs/DEVICE.md and docs/BENCH.md.
 
 ## Layout
@@ -14,7 +14,7 @@ docs/DEVICE.md and docs/BENCH.md.
 | `overlay/<variant>/` | Files added to the rootfs for a variant. |
 | `device/` | Scripts run on the AP80: partition backup, stock player stop and restart. |
 | `bench/` | Display, decode and audio benchmark for the AP80. |
-| `player/` | `funeos`, the native player: render core, library scanner and art cache, the audio engine, home, the music hub, now playing, volume overlay, track toast, screen off. |
+| `player/` | `funeos`, the native player: render core, library scanner and art cache, the audio engine, home with Quickplay, the music hub, artist and album detail, now playing, the queue, volume overlay, track toast, screen off. |
 | `docs/` | Hardware, firmware format, pipeline, benchmark and device procedure. |
 | `work/` | Firmware work tree (not tracked). |
 

@@ -88,9 +88,9 @@ toolchain() {
 lib=(core/curves.cpp core/input.cpp core/markers.cpp core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp
     gfx/glyph.cpp gfx/png.cpp gfx/present.cpp gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/index.cpp lib/library.cpp
     lib/persist.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp sys/battery.cpp sys/sd.cpp sys/sys.cpp
-    sys/uevent.cpp sys/usb.cpp ui/app.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/nowplaying.cpp ui/overlay.cpp
-    ui/player.cpp ui/tiles.cpp)
-tests=(tests/test.cpp tests/lib_test.cpp tests/player_test.cpp tests/sys_test.cpp)
+    sys/uevent.cpp sys/usb.cpp ui/app.cpp ui/detail.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp
+    ui/nowplaying.cpp ui/overlay.cpp ui/player.cpp ui/quickplay.cpp ui/rows.cpp ui/tiles.cpp)
+tests=(tests/test.cpp tests/lib_test.cpp tests/player_test.cpp tests/sys_test.cpp tests/screens_test.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
     jutils)
@@ -194,18 +194,28 @@ demo() {
     "$out/host/funeos-gen" "$out/demo/root" 40 4 8 "$out/fixtures/img/cover600.jpg" > /dev/null
     cp -a "$out/fixtures/lib/." "$out/demo/root/"
     "$out/host/funeos" --scan "$out/demo/root" "$out/demo/data" "$out/demo" > /dev/null
+    echo 72 > "$out/demo/battery"
+    echo 8 > "$out/demo/battery-low"
 }
 
-shot_list=(home hub hub:albums hub:songs hub:songs:9 hub:albums:5 fling:songs:150 fling:songs:900 t2:100 t2:300
-    t2:450 t2:600 t4:100 t4:200 t4:400 t12:150 t12:500 t13:120 t13:400 t13x:80 t14:150:albums t14:500:albums
-    t14:500:songs t14x:120:albums np np:1000:4 t8:150:4 t9:250:4 t9:700:4 vol:300 vol:3000 vol:300:home toast:150
-    toast:2000)
+shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many:20 qpx:200 qpx:1000 hub hub:albums
+    hub:songs hub:songs:9 hub:albums:5 scan:0 scan:1 scan:12873:albums t5:100 t5:250 t5:450 t5:700 t5:1500
+    t5:300:songs t5artist:150 t5artist:500 artist:150 artist:450 artist:2500 artist:2500:1:4 artist:2500:1:5:songs
+    artist:2500:@An_Artist_Name_Long_Enough_To_Clip_At_The_Right_Edge artistx:150 added:500 artistx:500 album:2500
+    album:2500:2:7 album:2500:2:2:play album:2500:@テスト盤 album:2500:@Chunks albumx:500 fling:songs:150
+    fling:songs:900 t2:100 t2:300 t2:450 t2:600 t4:100 t4:200 t4:400 t12:150 t12:500 sheet:500:artist
+    sheet:500:album sheet:500:albums sheet:500:qp sheet:500:qplong sheet:500:songs hold:300 hold:600 t13:120 t13:400
+    t13x:80 t14:150:albums t14:500:albums t14:500:songs t14x:120:albums np np:1000:4 np:7000 nptitle:1000 npswap:100
+    npswap:250 np:1000:1:low queue:150 queue:1500 queue:2500:7 queuex:150 queuex:500 queuesheet:500:3
+    queuesheet:500:0 queuesheet:500:1 t8:150:4 t9:250:4 t9:700:4 vol:300 vol:3000 vol:300:home toast:150 toast:2000)
 
 shot() {
     local bin=$1 file=$2 screen=$3
+    local bat=$out/demo/battery
+    [[ $screen == *:low ]] && bat=$out/demo/battery-low
     FUNEOS_FONTS=$out/fonts FUNEOS_FALLBACK_DIR=$fall FUNEOS_LIBRARY_ROOT=$out/demo/root \
         FUNEOS_DATA_DIR=$out/demo/data FUNEOS_ART_DIR=$out/demo/art FUNEOS_SHOT=$file FUNEOS_SHOT_SCREEN=$screen \
-        $bin
+        FUNEOS_BATTERY=$bat $bin
 }
 
 shots() {

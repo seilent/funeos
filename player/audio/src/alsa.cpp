@@ -1,6 +1,7 @@
 #include "alsa.h"
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <time.h>
 #include <tinyalsa/asoundlib.h>
@@ -26,12 +27,28 @@ uint32_t pow2_near(uint32_t v)
     return (v - p > p * 2 - v) ? p * 2 : p;
 }
 
+struct mixer_ctl* find_ctl(struct mixer* m, const char* name, unsigned numid)
+{
+    struct mixer_ctl* c = mixer_get_ctl_by_name(m, name);
+    if (!c && numid) {
+        c = mixer_get_ctl(m, numid - 1);
+        if (c && mixer_ctl_get_id(c) != numid - 1)
+            c = nullptr;
+    }
+    return c;
+}
+
+}
+
+void AlsaSink::set_error(const char* e)
+{
+    snprintf(error_, sizeof error_, "%s", e ? e : "");
 }
 
 bool AlsaSink::open(const PcmFormat& in, SinkInfo& info)
 {
     close();
-    error_.clear();
+    error_[0] = 0;
     struct pcm_params* pp = pcm_params_get(card_, device_, PCM_OUT);
     uint32_t pmin = 0, pmax = 0, cmin = 2, cmax = 0, chmin = 1, chmax = 2;
     if (pp) {
@@ -48,7 +65,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info)
     if (chmax && channels > chmax) {
         if (pp)
             pcm_params_free(pp);
-        error_ = "channels not supported";
+        set_error("channels not supported");
         return false;
     }
     struct Cand {
@@ -74,7 +91,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info)
         struct pcm* p = pcm_open(card_, device_, PCM_OUT | PCM_MONOTONIC | PCM_NORESTART, &cfg);
         if (p && pcm_is_ready(p)) {
             if (pcm_get_rate(p) != in.rate) {
-                error_ = "rate refined away";
+                set_error("rate refined away");
                 pcm_close(p);
                 continue;
             }
@@ -84,7 +101,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info)
             info_.period = pcm_get_config(p)->period_size;
             info_.buffer = pcm_get_buffer_size(p);
         } else {
-            error_ = p ? pcm_get_error(p) : "pcm_open failed";
+            set_error(p ? pcm_get_error(p) : "pcm_open failed");
             if (p)
                 pcm_close(p);
         }
@@ -96,6 +113,11 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info)
     rate_ = in.rate;
     info = info_;
     return true;
+}
+
+bool AlsaSink::prepare()
+{
+    return pcm_ && pcm_prepare(pcm_) == 0;
 }
 
 int AlsaSink::write(const void* data, uint32_t frames)
@@ -111,7 +133,7 @@ int AlsaSink::write(const void* data, uint32_t frames)
             pcm_prepare(pcm_);
             continue;
         }
-        error_ = pcm_get_error(pcm_);
+        set_error(pcm_get_error(pcm_));
         return -1;
     }
     return -1;
@@ -179,9 +201,10 @@ AlsaMixer::AlsaMixer(unsigned card)
     mixer_ = mixer_open(card);
     if (!mixer_)
         return;
-    left_ = mixer_get_ctl_by_name(mixer_, "Left Playback Volume");
-    right_ = mixer_get_ctl_by_name(mixer_, "Right Playback Volume");
-    mute_ = mixer_get_ctl_by_name(mixer_, "Hardware Mute");
+    left_ = find_ctl(mixer_, "Left Playback Volume", 0);
+    right_ = find_ctl(mixer_, "Right Playback Volume", 0);
+    mute_ = find_ctl(mixer_, "Hardware Mute", 4);
+    port_ = find_ctl(mixer_, "Output Port Switch", 5);
 }
 
 AlsaMixer::~AlsaMixer()
@@ -220,6 +243,11 @@ bool AlsaMixer::get_mute(bool& on)
 bool AlsaMixer::set_mute(bool on)
 {
     return mute_ && mixer_ctl_set_value(mute_, 0, on ? 1 : 0) == 0;
+}
+
+bool AlsaMixer::set_port(int value)
+{
+    return port_ && mixer_ctl_set_value(port_, 0, value) == 0;
 }
 
 }

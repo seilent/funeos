@@ -67,6 +67,7 @@ private:
     int label_w64_[kPivots][2] = {};
     bool dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;
+    pos64 drawn_off_ = 0;
     bool touch_content_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
 };

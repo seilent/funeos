@@ -1,0 +1,31 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+#include "queue.h"
+
+namespace fa {
+
+struct PlayState {
+    std::vector<std::string> paths;
+    std::vector<uint32_t> order;
+    uint32_t index = 0;
+    uint64_t position = 0;
+    bool shuffle = false;
+    Repeat repeat = Repeat::Off;
+    bool playing = false;
+    uint32_t rev = 0;
+};
+
+uint32_t crc32(const void* data, size_t n);
+bool write_atomic(const std::string& path, const std::string& data);
+void clean_tmp(const std::string& dir);
+std::string encode_queue(const PlayState& st);
+bool decode_queue(const std::string& data, PlayState& st);
+std::string encode_state(const PlayState& st);
+bool decode_state(const std::string& text, PlayState& st, uint32_t& queue_rev);
+bool save_queue(const std::string& dir, const PlayState& st);
+bool save_state(const std::string& dir, const PlayState& st);
+bool load_state(const std::string& dir, PlayState& st);
+
+}

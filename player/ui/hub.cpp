@@ -419,8 +419,10 @@ void Hub::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
             retry_ = true;
     }
     c.set_clip(kScreen);
-    if (!fly)
+    if (!fly) {
         draw_content(c, now, hide_focus);
+        drawn_off_ = panes_[pivot_].offset();
+    }
     drawn_at_ = now;
     dirty_ = retry_;
 }
@@ -428,7 +430,7 @@ void Hub::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
 Rect Hub::update(Canvas& c, int64_t now)
 {
     ListView& pane = panes_[pivot_];
-    bool content = pane.animating(now) || pane.animating(drawn_at_) || retry_;
+    bool content = pane.animating(now) || pane.animating(drawn_at_) || retry_ || pane.offset() != drawn_off_;
     if (dirty_) {
         render(c, now, 0, false);
         return kScreen;
@@ -438,6 +440,7 @@ Rect Hub::update(Canvas& c, int64_t now)
     retry_ = false;
     draw_content(c, now, false);
     drawn_at_ = now;
+    drawn_off_ = pane.offset();
     return {0, px(tok::contentTop), kPortraitW, kPortraitH};
 }
 

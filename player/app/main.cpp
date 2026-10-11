@@ -467,6 +467,7 @@ int main(int argc, char** argv)
     sigaddset(&mask, SIGTERM);
     sigaddset(&mask, SIGINT);
     sigaddset(&mask, SIGHUP);
+    sigaddset(&mask, SIGUSR1);
     sigprocmask(SIG_BLOCK, &mask, nullptr);
     int sfd = signalfd(-1, &mask, SFD_CLOEXEC);
 
@@ -575,9 +576,13 @@ int main(int argc, char** argv)
             if (fd == sfd) {
                 signalfd_siginfo si;
                 if (read(sfd, &si, sizeof si) == sizeof si) {
-                    if (si.ssi_signo == SIGTERM)
-                        mk.stop();
-                    running = false;
+                    if (si.ssi_signo == SIGUSR1) {
+                        write_atomic(dirs.run + "/funeos.fb", p.screen().px, (size_t)kMemW * kMemH * 4);
+                    } else {
+                        if (si.ssi_signo == SIGTERM)
+                            mk.stop();
+                        running = false;
+                    }
                 }
             } else if (fd == tfd) {
                 uint64_t x;

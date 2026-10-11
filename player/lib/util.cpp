@@ -286,7 +286,17 @@ long anon_kb()
         if (sscanf(line, "RssAnon: %ld", &kb) == 1)
             break;
     fclose(f);
-    return kb;
+    if (kb >= 0)
+        return kb;
+    f = fopen("/proc/self/smaps", "r");
+    if (!f)
+        return -1;
+    long sum = 0, v;
+    while (fgets(line, sizeof line, f))
+        if (sscanf(line, "Anonymous: %ld", &v) == 1)
+            sum += v;
+    fclose(f);
+    return sum;
 }
 
 }

@@ -1,0 +1,815 @@
+#include "tags.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
+#include <strings.h>
+#include <unistd.h>
+
+#include "util.h"
+
+namespace fd {
+
+namespace {
+
+constexpr size_t kTextCap = 256 * 1024;
+constexpr uint64_t kSyncScan = 64 * 1024;
+
+const char* kGenres[] = {"Blues", "Classic Rock", "Country", "Dance", "Disco", "Funk", "Grunge", "Hip-Hop", "Jazz",
+    "Metal", "New Age", "Oldies", "Other", "Pop", "R&B", "Rap", "Reggae", "Rock", "Techno", "Industrial", "Alternative",
+    "Ska", "Death Metal", "Pranks", "Soundtrack", "Euro-Techno", "Ambient", "Trip-Hop", "Vocal", "Jazz+Funk", "Fusion",
+    "Trance", "Classical", "Instrumental", "Acid", "House", "Game", "Sound Clip", "Gospel", "Noise", "AlternRock",
+    "Bass", "Soul", "Punk", "Space", "Meditative", "Instrumental Pop", "Instrumental Rock", "Ethnic", "Gothic",
+    "Darkwave", "Techno-Industrial", "Electronic", "Pop-Folk", "Eurodance", "Dream", "Southern Rock", "Comedy", "Cult",
+    "Gangsta", "Top 40", "Christian Rap", "Pop/Funk", "Jungle", "Native American", "Cabaret", "New Wave",
+    "Psychadelic", "Rave", "Showtunes", "Trailer", "Lo-Fi", "Tribal", "Acid Punk", "Acid Jazz", "Polka", "Retro",
+    "Musical", "Rock & Roll", "Hard Rock"};
+constexpr int kGenreCount = (int)(sizeof kGenres / sizeof kGenres[0]);
+
+struct Reader {
+    int fd;
+    uint64_t size;
+
+    bool get(uint64_t off, void* buf, size_t n) const
+    {
+        if (off > size || n > size - off)
+            return false;
+        uint8_t* p = (uint8_t*)buf;
+        while (n > 0) {
+            ssize_t r = pread(fd, p, n, (off_t)off);
+            if (r < 0 && errno == EINTR)
+                continue;
+            if (r <= 0)
+                return false;
+            p += r;
+            off += (uint64_t)r;
+            n -= (size_t)r;
+        }
+        return true;
+    }
+
+    bool block(uint64_t off, size_t n, std::vector<uint8_t>& out) const
+    {
+        if (n > kTextCap)
+            return false;
+        out.resize(n);
+        return n == 0 || get(off, out.data(), n);
+    }
+};
+
+uint32_t be32(const uint8_t* p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
+uint32_t be24(const uint8_t* p) { return (uint32_t)p[0] << 16 | p[1] << 8 | p[2]; }
+uint16_t be16(const uint8_t* p) { return (uint16_t)(p[0] << 8 | p[1]); }
+uint32_t le32(const uint8_t* p) { return (uint32_t)p[3] << 24 | p[2] << 16 | p[1] << 8 | p[0]; }
+uint16_t le16(const uint8_t* p) { return (uint16_t)(p[1] << 8 | p[0]); }
+uint64_t be64(const uint8_t* p) { return (uint64_t)be32(p) << 32 | be32(p + 4); }
+uint32_t syncsafe(const uint8_t* p) { return (uint32_t)(p[0] & 0x7F) << 21 | (p[1] & 0x7F) << 14 | (p[2] & 0x7F) << 7 | (p[3] & 0x7F); }
+
+int leading_int(const std::string& s)
+{
+    int v = 0;
+    size_t i = 0;
+    while (i < s.size() && s[i] == ' ')
+        i++;
+    bool any = false;
+    for (; i < s.size() && s[i] >= '0' && s[i] <= '9' && v < 100000; i++) {
+        v = v * 10 + (s[i] - '0');
+        any = true;
+    }
+    return any ? v : 0;
+}
+
+int year_of(const std::string& s)
+{
+    for (size_t i = 0; i + 4 <= s.size(); i++) {
+        bool ok = true;
+        for (size_t k = 0; k < 4; k++)
+            ok = ok && s[i + k] >= '0' && s[i + k] <= '9';
+        if (ok && (i + 4 == s.size() || s[i + 4] < '0' || s[i + 4] > '9'))
+            return leading_int(s.substr(i, 4));
+    }
+    return 0;
+}
+
+std::string text8(const char* s, size_t n)
+{
+    size_t len = strnlen(s, n);
+    if (utf8_valid(s, len))
+        return trim(std::string_view(s, len));
+    return trim(latin1_to_utf8(s, len));
+}
+
+void set_if_empty(std::string& dst, const std::string& v)
+{
+    if (dst.empty() && !v.empty())
+        dst = v;
+}
+
+std::string genre_name(const std::string& g)
+{
+    std::string s = trim(g);
+    if (s.empty())
+        return s;
+    if (s[0] == '(') {
+        size_t close = s.find(')');
+        if (close != std::string::npos) {
+            std::string rest = trim(s.substr(close + 1));
+            if (!rest.empty())
+                return rest;
+            s = s.substr(1, close - 1);
+        }
+    }
+    bool digits = !s.empty() && std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; });
+    if (digits) {
+        int n = leading_int(s);
+        return n < kGenreCount ? kGenres[n] : "";
+    }
+    if (s == "RX")
+        return "Remix";
+    if (s == "CR")
+        return "Cover";
+    return s;
+}
+
+struct Fields {
+    std::string title, album, album_artist, genre, track, disc, date;
+    std::vector<std::string> artist, artists;
+};
+
+void comment(Fields& f, const std::string& kv)
+{
+    size_t eq = kv.find('=');
+    if (eq == std::string::npos)
+        return;
+    std::string k = kv.substr(0, eq), v = trim(std::string_view(kv).substr(eq + 1));
+    for (char& c : k)
+        if (c >= 'a' && c <= 'z')
+            c -= 32;
+    if (v.empty())
+        return;
+    if (k == "TITLE")
+        set_if_empty(f.title, v);
+    else if (k == "ARTIST")
+        f.artist.push_back(v);
+    else if (k == "ARTISTS")
+        f.artists.push_back(v);
+    else if (k == "ALBUMARTIST" || k == "ALBUM ARTIST")
+        set_if_empty(f.album_artist, v);
+    else if (k == "ALBUM")
+        set_if_empty(f.album, v);
+    else if (k == "GENRE")
+        set_if_empty(f.genre, v);
+    else if (k == "TRACKNUMBER")
+        set_if_empty(f.track, v);
+    else if (k == "DISCNUMBER")
+        set_if_empty(f.disc, v);
+    else if (k == "DATE" || k == "YEAR")
+        set_if_empty(f.date, v);
+}
+
+void finish(Fields& f, Tags& t)
+{
+    t.title = f.title;
+    t.album = f.album;
+    t.album_artist = f.album_artist;
+    t.genre = f.genre;
+    t.artists = split_artists(f.artists.empty() ? f.artist : f.artists, f.album_artist);
+    t.track = leading_int(f.track);
+    t.disc = leading_int(f.disc);
+    t.year = year_of(f.date);
+}
+
+void picture(Tags& t, ArtKind k, uint64_t off, uint64_t len, int type, int& best)
+{
+    if (k == ArtKind::None || len == 0 || len > 0xFFFFFFFFu)
+        return;
+    int score = type == 3 ? 2 : 1;
+    if (score <= best)
+        return;
+    best = score;
+    t.art = {k, off, (uint32_t)len};
+}
+
+ArtKind sniff(const Reader& r, uint64_t off)
+{
+    uint8_t h[8];
+    if (!r.get(off, h, sizeof h))
+        return ArtKind::None;
+    return art_kind_of(h, sizeof h);
+}
+
+std::string id3_text(const uint8_t* p, size_t n, int enc, size_t* used = nullptr)
+{
+    size_t end = n;
+    if (enc == 1 || enc == 2) {
+        for (size_t i = 0; i + 1 < n; i += 2)
+            if (!p[i] && !p[i + 1]) {
+                end = i;
+                break;
+            }
+        if (used)
+            *used = std::min(n, end + 2);
+        if (enc == 1) {
+            if (end >= 2 && p[0] == 0xFE && p[1] == 0xFF)
+                return trim(utf16_to_utf8(p + 2, end - 2, true));
+            if (end >= 2 && p[0] == 0xFF && p[1] == 0xFE)
+                return trim(utf16_to_utf8(p + 2, end - 2, false));
+            return trim(utf16_to_utf8(p, end, false));
+        }
+        return trim(utf16_to_utf8(p, end, true));
+    }
+    for (size_t i = 0; i < n; i++)
+        if (!p[i]) {
+            end = i;
+            break;
+        }
+    if (used)
+        *used = std::min(n, end + 1);
+    if (enc == 3)
+        return trim(std::string((const char*)p, end));
+    return text8((const char*)p, end);
+}
+
+std::vector<std::string> id3_values(const uint8_t* p, size_t n)
+{
+    std::vector<std::string> out;
+    if (n < 1)
+        return out;
+    int enc = p[0];
+    size_t pos = 1;
+    while (pos < n) {
+        size_t used = 0;
+        std::string v = id3_text(p + pos, n - pos, enc, &used);
+        if (!v.empty())
+            out.push_back(v);
+        if (used == 0)
+            break;
+        pos += used;
+    }
+    return out;
+}
+
+uint64_t parse_id3v2(const Reader& r, uint64_t base, Fields& f, Tags& t, int& best)
+{
+    uint8_t h[10];
+    if (!r.get(base, h, 10) || memcmp(h, "ID3", 3) != 0 || h[3] < 2 || h[3] > 4)
+        return 0;
+    int ver = h[3];
+    uint32_t size = syncsafe(h + 6);
+    uint64_t total = 10 + (uint64_t)size + (h[5] & 0x10 ? 10 : 0);
+    bool unsync_all = (h[5] & 0x80) && ver < 4;
+    uint64_t pos = base + 10, end = base + 10 + size;
+    if (end > r.size)
+        end = r.size;
+    if ((h[5] & 0x40) && ver >= 3) {
+        uint8_t e[4];
+        if (!r.get(pos, e, 4))
+            return total;
+        pos += ver == 4 ? syncsafe(e) : 4 + be32(e);
+    }
+    std::vector<uint8_t> buf;
+    int hdr = ver == 2 ? 6 : 10;
+    while (pos + hdr <= end) {
+        uint8_t fh[10];
+        if (!r.get(pos, fh, (size_t)hdr))
+            break;
+        if (fh[0] == 0)
+            break;
+        std::string id((const char*)fh, ver == 2 ? 3 : 4);
+        uint32_t len = ver == 2 ? be24(fh + 3) : ver == 4 ? syncsafe(fh + 4) : be32(fh + 4);
+        uint16_t flags = ver == 2 ? 0 : be16(fh + 8);
+        uint64_t data = pos + hdr;
+        if (len == 0 || data + len > end)
+            break;
+        pos = data + len;
+        bool compressed = ver == 3 ? (flags & 0xC0) != 0 : ver == 4 ? (flags & 0x0C) != 0 : false;
+        bool unsync = unsync_all || (ver == 4 && (flags & 0x02));
+        if (compressed)
+            continue;
+        bool pic = id == "APIC" || id == "PIC";
+        if (pic) {
+            uint8_t ph[512];
+            size_t n = std::min<size_t>(sizeof ph, len);
+            if (!r.get(data, ph, n) || n < 4 || unsync)
+                continue;
+            int enc = ph[0];
+            size_t p = 1;
+            if (ver == 2) {
+                p = 4;
+            } else {
+                while (p < n && ph[p])
+                    p++;
+                p++;
+            }
+            if (p >= n)
+                continue;
+            int type = ph[p++];
+            size_t used = 0;
+            id3_text(ph + p, n - p, enc, &used);
+            if (used == 0 && p < n)
+                continue;
+            p += used;
+            if (p >= n)
+                continue;
+            picture(t, sniff(r, data + p), data + p, len - p, type, best);
+            continue;
+        }
+        bool text = id[0] == 'T' && id != "TXXX" && id != "TXX";
+        if (!text || len > kTextCap || unsync)
+            continue;
+        if (!r.block(data, len, buf))
+            break;
+        std::vector<std::string> v = id3_values(buf.data(), buf.size());
+        if (v.empty())
+            continue;
+        if (id == "TIT2" || id == "TT2")
+            set_if_empty(f.title, v[0]);
+        else if (id == "TPE1" || id == "TP1") {
+            if (f.artist.empty())
+                f.artist = v;
+        } else if (id == "TPE2" || id == "TP2")
+            set_if_empty(f.album_artist, v[0]);
+        else if (id == "TALB" || id == "TAL")
+            set_if_empty(f.album, v[0]);
+        else if (id == "TCON" || id == "TCO")
+            set_if_empty(f.genre, genre_name(v[0]));
+        else if (id == "TRCK" || id == "TRK")
+            set_if_empty(f.track, v[0]);
+        else if (id == "TPOS" || id == "TPA")
+            set_if_empty(f.disc, v[0]);
+        else if (id == "TYER" || id == "TYE" || id == "TDRC" || id == "TDOR")
+            set_if_empty(f.date, v[0]);
+    }
+    return total;
+}
+
+void parse_id3v1(const Reader& r, Fields& f)
+{
+    if (r.size < 128)
+        return;
+    uint8_t b[128];
+    if (!r.get(r.size - 128, b, 128) || memcmp(b, "TAG", 3) != 0)
+        return;
+    set_if_empty(f.title, text8((const char*)b + 3, 30));
+    std::string a = text8((const char*)b + 33, 30);
+    if (f.artist.empty() && !a.empty())
+        f.artist.push_back(a);
+    set_if_empty(f.album, text8((const char*)b + 63, 30));
+    set_if_empty(f.date, text8((const char*)b + 93, 4));
+    if (b[125] == 0 && b[126] != 0 && f.track.empty())
+        f.track = std::to_string(b[126]);
+    if (b[127] < kGenreCount)
+        set_if_empty(f.genre, kGenres[b[127]]);
+}
+
+bool flac(const Reader& r, uint64_t start, Tags& t)
+{
+    uint8_t h[4];
+    if (!r.get(start, h, 4) || memcmp(h, "fLaC", 4) != 0)
+        return false;
+    Fields f;
+    int best = 0;
+    uint64_t pos = start + 4;
+    std::vector<uint8_t> buf;
+    for (int guard = 0; guard < 4096; guard++) {
+        uint8_t bh[4];
+        if (!r.get(pos, bh, 4))
+            break;
+        bool last = bh[0] & 0x80;
+        int type = bh[0] & 0x7F;
+        uint32_t len = be24(bh + 1);
+        uint64_t data = pos + 4;
+        if (type == 0 && len >= 18) {
+            uint8_t s[18];
+            if (r.get(data, s, 18)) {
+                uint32_t rate = (uint32_t)s[10] << 12 | s[11] << 4 | s[12] >> 4;
+                int bps = ((s[12] & 1) << 4 | s[13] >> 4) + 1;
+                uint64_t total = (uint64_t)(s[13] & 0x0F) << 32 | be32(s + 14);
+                t.rate = rate;
+                t.depth = (uint8_t)bps;
+                if (rate)
+                    t.dur_ms = (uint32_t)(total * 1000 / rate);
+            }
+        } else if (type == 4 && r.block(data, len, buf)) {
+            const uint8_t* p = buf.data();
+            size_t n = buf.size(), q = 0;
+            if (n >= 4) {
+                uint32_t vl = le32(p);
+                q = 4 + (size_t)vl;
+                if (q + 4 <= n) {
+                    uint32_t count = le32(p + q);
+                    q += 4;
+                    for (uint32_t i = 0; i < count && q + 4 <= n; i++) {
+                        uint32_t cl = le32(p + q);
+                        q += 4;
+                        if (cl > n - q)
+                            break;
+                        std::string kv((const char*)p + q, cl);
+                        q += cl;
+                        if (utf8_valid(kv.data(), kv.size()))
+                            comment(f, kv);
+                    }
+                }
+            }
+        } else if (type == 6 && len >= 32) {
+            uint8_t ph[8];
+            if (r.get(data, ph, 8)) {
+                int ptype = (int)be32(ph);
+                uint32_t ml = be32(ph + 4);
+                if (ml < 256) {
+                    uint8_t dl[4];
+                    uint64_t q = data + 8 + ml;
+                    if (r.get(q, dl, 4)) {
+                        q += 4 + be32(dl) + 16;
+                        uint8_t ll[4];
+                        if (q + 4 <= data + len && r.get(q, ll, 4)) {
+                            uint32_t plen = be32(ll);
+                            q += 4;
+                            if (q + plen <= data + len)
+                                picture(t, sniff(r, q), q, plen, ptype, best);
+                        }
+                    }
+                }
+            }
+        }
+        pos = data + len;
+        if (last)
+            break;
+    }
+    finish(f, t);
+    return true;
+}
+
+const int kBitrates[2][3][16] = {
+    {{0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448, 0},
+        {0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 0},
+        {0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0}},
+    {{0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256, 0},
+        {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0},
+        {0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0}}};
+const int kRates[3] = {44100, 48000, 32000};
+
+void mpeg_duration(const Reader& r, uint64_t start, uint64_t end, Tags& t)
+{
+    std::vector<uint8_t> buf;
+    uint64_t scan = std::min<uint64_t>(kSyncScan, end > start ? end - start : 0);
+    if (scan < 4 || !r.block(start, (size_t)scan, buf))
+        return;
+    for (size_t i = 0; i + 4 <= buf.size(); i++) {
+        const uint8_t* p = buf.data() + i;
+        if (p[0] != 0xFF || (p[1] & 0xE0) != 0xE0)
+            continue;
+        int vid = p[1] >> 3 & 3, layer = p[1] >> 1 & 3, bri = p[2] >> 4, sri = p[2] >> 2 & 3;
+        if (vid == 1 || layer == 0 || bri == 0 || bri == 15 || sri == 3)
+            continue;
+        bool v1 = vid == 3;
+        int rate = kRates[sri] >> (vid == 3 ? 0 : vid == 2 ? 1 : 2);
+        int lay = 3 - layer;
+        int kbps = kBitrates[v1 ? 0 : 1][lay][bri];
+        int spf = lay == 0 ? 384 : lay == 1 ? 1152 : v1 ? 1152 : 576;
+        bool mono = (p[3] >> 6) == 3;
+        size_t side = lay == 2 ? (v1 ? (mono ? 17 : 32) : (mono ? 9 : 17)) : 0;
+        t.rate = (uint32_t)rate;
+        size_t x = i + 4 + side;
+        uint32_t frames = 0;
+        if (x + 12 <= buf.size() && (memcmp(&buf[x], "Xing", 4) == 0 || memcmp(&buf[x], "Info", 4) == 0)) {
+            if (be32(&buf[x + 4]) & 1)
+                frames = be32(&buf[x + 8]);
+        } else if (i + 4 + 32 + 18 <= buf.size() && memcmp(&buf[i + 36], "VBRI", 4) == 0) {
+            frames = be32(&buf[i + 36 + 14]);
+        }
+        if (frames)
+            t.dur_ms = (uint32_t)((uint64_t)frames * spf * 1000 / rate);
+        else if (kbps)
+            t.dur_ms = (uint32_t)((end - (start + i)) * 8 / (uint64_t)kbps);
+        return;
+    }
+}
+
+bool mp3(const Reader& r, Tags& t)
+{
+    Fields f;
+    int best = 0;
+    uint64_t start = 0;
+    for (int k = 0; k < 4; k++) {
+        uint64_t n = parse_id3v2(r, start, f, t, best);
+        if (!n)
+            break;
+        start += n;
+    }
+    parse_id3v1(r, f);
+    uint64_t end = r.size;
+    uint8_t tail[3];
+    if (r.size >= 128 && r.get(r.size - 128, tail, 3) && memcmp(tail, "TAG", 3) == 0)
+        end -= 128;
+    mpeg_duration(r, start, end, t);
+    finish(f, t);
+    return true;
+}
+
+struct Mp4 {
+    const Reader& r;
+    Fields f;
+    Tags& t;
+    int best = 0;
+    uint32_t timescale = 0;
+    uint64_t duration = 0;
+
+    bool atom(uint64_t pos, uint64_t end, uint64_t& body, uint64_t& next, char type[5]) const
+    {
+        uint8_t h[16];
+        if (pos + 8 > end || !r.get(pos, h, 8))
+            return false;
+        uint64_t size = be32(h);
+        memcpy(type, h + 4, 4);
+        type[4] = 0;
+        body = pos + 8;
+        if (size == 1) {
+            if (!r.get(pos + 8, h + 8, 8))
+                return false;
+            size = be64(h + 8);
+            body = pos + 16;
+        } else if (size == 0) {
+            size = end - pos;
+        }
+        if (size < body - pos || pos + size > end)
+            return false;
+        next = pos + size;
+        return true;
+    }
+
+    void item(const char* type, uint64_t body, uint64_t end)
+    {
+        uint64_t b, next;
+        char dt[5];
+        for (uint64_t p = body; atom(p, end, b, next, dt); p = next) {
+            if (strcmp(dt, "data") != 0 || next - b < 8)
+                continue;
+            uint8_t h[8];
+            if (!r.get(b, h, 8))
+                return;
+            uint32_t kind = be32(h) & 0xFFFFFF;
+            uint64_t v = b + 8, n = next - v;
+            if (strcmp(type, "covr") == 0) {
+                picture(t, sniff(r, v), v, n, 3, best);
+                return;
+            }
+            if ((strcmp(type, "trkn") == 0 || strcmp(type, "disk") == 0) && n >= 4) {
+                uint8_t d[4];
+                if (r.get(v, d, 4)) {
+                    std::string s = std::to_string(be16(d + 2));
+                    set_if_empty(strcmp(type, "trkn") == 0 ? f.track : f.disc, s);
+                }
+                return;
+            }
+            if (strcmp(type, "gnre") == 0 && n >= 2) {
+                uint8_t d[2];
+                if (r.get(v, d, 2) && be16(d) >= 1 && be16(d) <= kGenreCount)
+                    set_if_empty(f.genre, kGenres[be16(d) - 1]);
+                return;
+            }
+            std::vector<uint8_t> buf;
+            if (kind != 1 || !r.block(v, (size_t)n, buf))
+                return;
+            std::string s = trim(std::string(buf.begin(), buf.end()));
+            if (!utf8_valid(s.data(), s.size()))
+                return;
+            if (strcmp(type, "\xA9nam") == 0)
+                set_if_empty(f.title, s);
+            else if (strcmp(type, "\xA9" "ART") == 0) {
+                if (f.artist.empty())
+                    f.artist.push_back(s);
+            } else if (strcmp(type, "aART") == 0)
+                set_if_empty(f.album_artist, s);
+            else if (strcmp(type, "\xA9" "alb") == 0)
+                set_if_empty(f.album, s);
+            else if (strcmp(type, "\xA9gen") == 0)
+                set_if_empty(f.genre, s);
+            else if (strcmp(type, "\xA9" "day") == 0)
+                set_if_empty(f.date, s);
+            return;
+        }
+    }
+
+    void stsd(uint64_t body, uint64_t end)
+    {
+        uint64_t b, next;
+        char ty[5];
+        if (atom(body + 8, end, b, next, ty) && (strcmp(ty, "mp4a") == 0 || strcmp(ty, "alac") == 0) &&
+            next - b >= 28) {
+            uint8_t e[28];
+            if (r.get(b, e, 28)) {
+                if (!t.depth)
+                    t.depth = (uint8_t)be16(e + 18);
+                if (!t.rate)
+                    t.rate = be32(e + 24) >> 16;
+            }
+        }
+    }
+
+    void walk(uint64_t pos, uint64_t end, int depth)
+    {
+        uint64_t b, next;
+        char ty[5];
+        for (int guard = 0; guard < 4096 && atom(pos, end, b, next, ty); guard++, pos = next) {
+            if (depth > 8)
+                return;
+            if (strcmp(ty, "moov") == 0 || strcmp(ty, "udta") == 0 || strcmp(ty, "trak") == 0 ||
+                strcmp(ty, "mdia") == 0 || strcmp(ty, "minf") == 0 || strcmp(ty, "stbl") == 0) {
+                walk(b, next, depth + 1);
+            } else if (strcmp(ty, "meta") == 0) {
+                walk(b + 4, next, depth + 1);
+            } else if (strcmp(ty, "ilst") == 0) {
+                uint64_t ib, inext;
+                char it[5];
+                for (uint64_t p = b; atom(p, next, ib, inext, it); p = inext)
+                    item(it, ib, inext);
+            } else if (strcmp(ty, "mvhd") == 0) {
+                uint8_t h[32];
+                if (r.get(b, h, 32)) {
+                    if (h[0] == 1) {
+                        timescale = be32(h + 20);
+                        duration = be64(h + 24);
+                    } else {
+                        timescale = be32(h + 12);
+                        duration = be32(h + 16);
+                    }
+                }
+            } else if (strcmp(ty, "stsd") == 0) {
+                stsd(b, next);
+            }
+        }
+    }
+};
+
+bool mp4(const Reader& r, Tags& t)
+{
+    uint8_t h[8];
+    if (!r.get(4, h, 4) || memcmp(h, "ftyp", 4) != 0)
+        return false;
+    Mp4 m{r, {}, t};
+    m.walk(0, r.size, 0);
+    if (m.timescale)
+        t.dur_ms = (uint32_t)(m.duration * 1000 / m.timescale);
+    finish(m.f, t);
+    return true;
+}
+
+bool wav(const Reader& r, Tags& t)
+{
+    uint8_t h[12];
+    if (!r.get(0, h, 12) || memcmp(h, "RIFF", 4) != 0 || memcmp(h + 8, "WAVE", 4) != 0)
+        return false;
+    Fields f;
+    int best = 0;
+    uint64_t pos = 12, data_len = 0;
+    uint32_t byte_rate = 0;
+    std::vector<uint8_t> buf;
+    for (int guard = 0; guard < 1024 && pos + 8 <= r.size; guard++) {
+        uint8_t c[8];
+        if (!r.get(pos, c, 8))
+            break;
+        uint32_t len = le32(c + 4);
+        uint64_t body = pos + 8;
+        if (memcmp(c, "fmt ", 4) == 0 && len >= 16) {
+            uint8_t fm[16];
+            if (r.get(body, fm, 16)) {
+                t.rate = le32(fm + 4);
+                byte_rate = le32(fm + 8);
+                t.depth = (uint8_t)le16(fm + 14);
+            }
+        } else if (memcmp(c, "data", 4) == 0) {
+            data_len = std::min<uint64_t>(len, r.size - body);
+        } else if (memcmp(c, "LIST", 4) == 0 && len >= 4 && r.block(body, len, buf) && memcmp(buf.data(), "INFO", 4) == 0) {
+            size_t q = 4;
+            while (q + 8 <= buf.size()) {
+                uint32_t sl = le32(&buf[q + 4]);
+                if (sl > buf.size() - q - 8)
+                    break;
+                std::string id((const char*)&buf[q], 4);
+                std::string v = text8((const char*)&buf[q + 8], sl);
+                if (id == "INAM")
+                    set_if_empty(f.title, v);
+                else if (id == "IART" && f.artist.empty() && !v.empty())
+                    f.artist.push_back(v);
+                else if (id == "IPRD")
+                    set_if_empty(f.album, v);
+                else if (id == "IGNR")
+                    set_if_empty(f.genre, v);
+                else if (id == "ICRD")
+                    set_if_empty(f.date, v);
+                else if (id == "ITRK" || id == "IPRT")
+                    set_if_empty(f.track, v);
+                q += 8 + sl + (sl & 1);
+            }
+        } else if (memcmp(c, "id3 ", 4) == 0 || memcmp(c, "ID3 ", 4) == 0) {
+            parse_id3v2(r, body, f, t, best);
+        }
+        pos = body + len + (len & 1);
+    }
+    if (byte_rate)
+        t.dur_ms = (uint32_t)(data_len * 1000 / byte_rate);
+    finish(f, t);
+    return true;
+}
+
+}
+
+Format format_of(const char* name)
+{
+    const char* dot = strrchr(name, '.');
+    if (!dot)
+        return Format::None;
+    dot++;
+    if (strcasecmp(dot, "flac") == 0)
+        return Format::Flac;
+    if (strcasecmp(dot, "mp3") == 0)
+        return Format::Mp3;
+    if (strcasecmp(dot, "m4a") == 0 || strcasecmp(dot, "mp4") == 0)
+        return Format::Mp4;
+    if (strcasecmp(dot, "wav") == 0)
+        return Format::Wav;
+    return Format::None;
+}
+
+ArtKind art_kind_of(const uint8_t* h, size_t n)
+{
+    if (n >= 3 && h[0] == 0xFF && h[1] == 0xD8 && h[2] == 0xFF)
+        return ArtKind::Jpeg;
+    if (n >= 8 && memcmp(h, "\x89PNG\r\n\x1a\n", 8) == 0)
+        return ArtKind::Png;
+    return ArtKind::None;
+}
+
+std::vector<std::string> split_artists(const std::vector<std::string>& values, const std::string& album_artist)
+{
+    std::vector<std::string> names;
+    for (const std::string& raw : values) {
+        std::string text = trim(raw);
+        if (text.empty())
+            continue;
+        std::vector<std::string> parts;
+        if (!album_artist.empty() && strcasecmp(text.c_str(), album_artist.c_str()) == 0) {
+            parts.push_back(text);
+        } else {
+            std::string s;
+            for (size_t i = 0; i < text.size(); i++) {
+                if (text.compare(i, 3, " / ") == 0) {
+                    s += "; ";
+                    i += 2;
+                } else if (text.compare(i, 2, ", ") == 0) {
+                    s += "; ";
+                    i += 1;
+                } else {
+                    s += text[i];
+                }
+            }
+            size_t a = 0;
+            while (a <= s.size()) {
+                size_t b = s.find("; ", a);
+                if (b == std::string::npos)
+                    b = s.size();
+                if (b > a)
+                    parts.push_back(s.substr(a, b - a));
+                a = b + 2;
+            }
+        }
+        for (const std::string& p : parts) {
+            std::string name = trim(p);
+            if (!name.empty() && std::find(names.begin(), names.end(), name) == names.end())
+                names.push_back(name);
+        }
+    }
+    return names;
+}
+
+bool read_tags(int fd, uint64_t size, Format fmt, Tags& t)
+{
+    Reader r{fd, size};
+    switch (fmt) {
+    case Format::Flac: {
+        uint64_t start = 0;
+        Fields f;
+        int best = 0;
+        Tags skip;
+        for (int k = 0; k < 4; k++) {
+            uint64_t n = parse_id3v2(r, start, f, skip, best);
+            if (!n)
+                break;
+            start += n;
+        }
+        return flac(r, start, t);
+    }
+    case Format::Mp3:
+        return mp3(r, t);
+    case Format::Mp4:
+        return mp4(r, t);
+    case Format::Wav:
+        return wav(r, t);
+    case Format::None:
+        break;
+    }
+    return false;
+}
+
+}

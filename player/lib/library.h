@@ -1,0 +1,42 @@
+#pragma once
+#include <atomic>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <thread>
+
+#include "index.h"
+#include "persist.h"
+#include "scan.h"
+
+namespace fd {
+
+class Library {
+public:
+    ~Library();
+    bool start(const ScanOptions& o, Persist* persist, bool scan_now);
+    void stop();
+    void rescan();
+    int event_fd() const { return efd_; }
+    std::shared_ptr<const Snapshot> take();
+    bool scanning() const { return scanning_.load(); }
+    int found() const { return found_.load(); }
+    ScanStats last() const;
+
+private:
+    void run();
+
+    ScanOptions o_;
+    Persist* persist_ = nullptr;
+    std::thread th_;
+    mutable std::mutex mu_;
+    std::condition_variable cv_;
+    std::shared_ptr<const Snapshot> ready_, current_;
+    ScanStats last_;
+    bool quit_ = false, want_ = false;
+    std::atomic<bool> scanning_{false};
+    std::atomic<int> found_{0};
+    int efd_ = -1;
+};
+
+}

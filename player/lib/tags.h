@@ -1,0 +1,31 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace fd {
+
+enum class Format { None, Flac, Mp3, Mp4, Wav };
+enum class ArtKind : uint8_t { None, Jpeg, Png };
+
+struct ArtRef {
+    ArtKind kind = ArtKind::None;
+    uint64_t off = 0;
+    uint32_t len = 0;
+};
+
+struct Tags {
+    std::string title, album, album_artist, genre;
+    std::vector<std::string> artists;
+    int track = 0, disc = 0, year = 0;
+    uint32_t dur_ms = 0, rate = 0;
+    uint8_t depth = 0;
+    ArtRef art;
+};
+
+Format format_of(const char* name);
+ArtKind art_kind_of(const uint8_t* head, size_t n);
+bool read_tags(int fd, uint64_t size, Format f, Tags& out);
+std::vector<std::string> split_artists(const std::vector<std::string>& values, const std::string& album_artist);
+
+}

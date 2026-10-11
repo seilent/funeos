@@ -1,0 +1,145 @@
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace fd {
+
+constexpr uint32_t kLibVersion = 1;
+constexpr uint32_t kNone = 0xFFFFFFFFu;
+
+struct LibTrack {
+    uint64_t id;
+    uint32_t title, artist, genre;
+    uint32_t album;
+    uint32_t path;
+    uint32_t dur_ms, rate;
+    uint32_t art_off, art_len;
+    uint16_t track_no, disc_no, year;
+    uint8_t depth, section, art_kind;
+    uint8_t pad[3];
+};
+
+struct LibAlbum {
+    uint32_t title, artist;
+    uint32_t first, count;
+    uint32_t art_track, art_name;
+    uint32_t art_off, art_len;
+    int64_t art_mtime, art_size;
+    uint16_t year;
+    uint8_t art_kind, section;
+    uint8_t pad[4];
+};
+
+struct LibArtist {
+    uint32_t name, first, count, albums;
+    uint8_t section;
+    uint8_t pad[3];
+};
+
+struct LibHeader {
+    char magic[8];
+    uint32_t version, header_bytes;
+    uint64_t paths_stamp;
+    uint32_t crc, body_bytes;
+    uint32_t n_tracks, n_albums, n_artists, n_links, n_pool;
+    uint32_t off_pool, off_tracks, off_albums, off_artists;
+    uint32_t off_album_tracks, off_artist_tracks;
+    uint32_t off_song_order, off_album_order, off_artist_order;
+    uint32_t pad;
+};
+
+struct PathRec {
+    uint64_t id;
+    int64_t mtime, size;
+    std::string path;
+};
+
+class Snapshot {
+public:
+    ~Snapshot();
+    Snapshot(const Snapshot&) = delete;
+    Snapshot& operator=(const Snapshot&) = delete;
+
+    static std::shared_ptr<const Snapshot> from(std::vector<uint8_t> bytes, int paths_fd, std::string* err);
+    static std::shared_ptr<const Snapshot> load(const std::string& dir, std::string* err);
+    static std::shared_ptr<const Snapshot> empty();
+
+    const LibHeader& head() const { return *(const LibHeader*)bytes_.data(); }
+    uint32_t tracks() const { return head().n_tracks; }
+    uint32_t albums() const { return head().n_albums; }
+    uint32_t artists() const { return head().n_artists; }
+    const LibTrack& track(uint32_t i) const { return tracks_[i]; }
+    const LibAlbum& album(uint32_t i) const { return albums_[i]; }
+    const LibArtist& artist(uint32_t i) const { return artists_[i]; }
+    const char* str(uint32_t off) const { return off < head().n_pool ? pool_ + off : ""; }
+    uint32_t song_order(uint32_t i) const { return songs_[i]; }
+    uint32_t album_order(uint32_t i) const { return album_ord_[i]; }
+    uint32_t artist_order(uint32_t i) const { return artist_ord_[i]; }
+    uint32_t album_track(uint32_t i) const { return album_tracks_[i]; }
+    uint32_t artist_track(uint32_t i) const { return artist_tracks_[i]; }
+    size_t bytes() const { return bytes_.size(); }
+    const std::vector<uint8_t>& raw() const { return bytes_; }
+
+    bool path(uint32_t track, PathRec& out) const;
+    int paths_fd() const { return paths_fd_; }
+
+private:
+    Snapshot() = default;
+
+    std::vector<uint8_t> bytes_;
+    int paths_fd_ = -1;
+    const char* pool_ = nullptr;
+    const LibTrack* tracks_ = nullptr;
+    const LibAlbum* albums_ = nullptr;
+    const LibArtist* artists_ = nullptr;
+    const uint32_t* album_tracks_ = nullptr;
+    const uint32_t* artist_tracks_ = nullptr;
+    const uint32_t* songs_ = nullptr;
+    const uint32_t* album_ord_ = nullptr;
+    const uint32_t* artist_ord_ = nullptr;
+};
+
+class PathsWriter {
+public:
+    ~PathsWriter();
+    bool open(const std::string& path, uint64_t stamp);
+    bool add(const PathRec& r, uint32_t& off);
+    bool finish();
+    void abort();
+
+private:
+    bool flush();
+
+    std::string path_;
+    int fd_ = -1;
+    std::vector<uint8_t> buf_;
+    uint64_t pos_ = 0;
+    uint32_t crc_ = 0, count_ = 0;
+    bool ok_ = true;
+};
+
+class PathsReader {
+public:
+    ~PathsReader();
+    bool open(const std::string& path, uint64_t stamp);
+    bool next(PathRec& r, uint32_t& off);
+    bool verified() const { return done_ && ok_; }
+
+private:
+    bool fill(size_t n);
+
+    int fd_ = -1;
+    std::vector<uint8_t> buf_;
+    size_t head_ = 0;
+    uint64_t file_pos_ = 0, size_ = 0;
+    uint32_t crc_ = 0, want_crc_ = 0, count_ = 0, want_ = 0;
+    bool ok_ = true, done_ = false;
+};
+
+bool read_path_rec(int fd, uint32_t off, PathRec& out);
+constexpr const char* kLibFile = "library.bin";
+constexpr const char* kPathsFile = "paths.bin";
+
+}

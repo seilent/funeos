@@ -1,140 +1,57 @@
 #include "engine.h"
 #include <algorithm>
 #include <cstring>
+#include <link.h>
 #include <memory>
 #include <sched.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
-#include <sys/syscall.h>
-#include <time.h>
-#include <unistd.h>
 #include "decoder.h"
+#include "thread.h"
+
+extern "C" {
+extern char __rt_start[] __attribute__((weak));
+extern char __rt_end[] __attribute__((weak));
+}
 
 namespace fa {
 
 namespace {
 
 constexpr uint32_t kChunkBytes = 32 * 1024;
-constexpr uint32_t kMaxBlock = 8192;
-constexpr uint32_t kMaxDrops = 16;
-constexpr uint32_t kMaxBounds = 32;
-constexpr uint32_t kMaxStreams = 256;
-constexpr int kRampMs = 300;
 
-int thread_id()
+size_t lock_range(const void* lo, const void* hi)
 {
-    return int(syscall(SYS_gettid));
+    uintptr_t page = uintptr_t(sysconf(_SC_PAGESIZE));
+    uintptr_t a = uintptr_t(lo) & ~(page - 1);
+    uintptr_t b = (uintptr_t(hi) + page - 1) & ~(page - 1);
+    if (b <= a || mlock(reinterpret_cast<void*>(a), b - a) != 0)
+        return 0;
+    return b - a;
 }
 
-__attribute__((noinline)) void lock_stack()
+int lock_writable(dl_phdr_info* info, size_t, void* data)
 {
-    volatile uint8_t touch[64 * 1024];
-    for (size_t i = 0; i < sizeof touch; i += 1024)
-        touch[i] = 0;
-    mlock(const_cast<uint8_t*>(touch), sizeof touch);
-}
-
-void sleep_us(long us)
-{
-    timespec ts{us / 1000000, (us % 1000000) * 1000};
-    nanosleep(&ts, nullptr);
-}
-
-double ts_sec(const timespec& t)
-{
-    return double(t.tv_sec) + double(t.tv_nsec) * 1e-9;
-}
-
-struct Fit {
-    double n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
-    void add(double x, double y)
-    {
-        n++;
-        sx += x;
-        sy += y;
-        sxx += x * x;
-        sxy += x * y;
+    size_t* total = static_cast<size_t*>(data);
+    for (int i = 0; i < info->dlpi_phnum; i++) {
+        const ElfW(Phdr)& p = info->dlpi_phdr[i];
+        if (p.p_type != PT_LOAD || !(p.p_flags & PF_W))
+            continue;
+        const char* lo = reinterpret_cast<const char*>(info->dlpi_addr + p.p_vaddr);
+        *total += lock_range(lo, lo + p.p_memsz);
     }
-    double slope() const
-    {
-        double d = n * sxx - sx * sx;
-        return d > 0 ? (n * sxy - sx * sy) / d : 0;
-    }
-};
-
-int32_t sat(int64_t v, int64_t lo, int64_t hi)
-{
-    return int32_t(v < lo ? lo : v > hi ? hi : v);
-}
-
-void copy_work(const uint8_t* src, const PcmFormat& f, uint32_t n, int32_t* w, uint32_t ch)
-{
-    if (f.bytes == 2) {
-        const int16_t* s = reinterpret_cast<const int16_t*>(src);
-        if (f.channels == ch) {
-            for (uint32_t i = 0; i < n * ch; i++)
-                w[i] = int32_t(s[i]) * (1 << 11);
-        } else {
-            for (uint32_t i = 0; i < n; i++)
-                w[2 * i] = w[2 * i + 1] = int32_t(s[i]) * (1 << 11);
-        }
-    } else {
-        const int32_t* s = reinterpret_cast<const int32_t*>(src);
-        if (f.channels == ch) {
-            for (uint32_t i = 0; i < n * ch; i++)
-                w[i] = s[i] >> 4;
-        } else {
-            for (uint32_t i = 0; i < n; i++)
-                w[2 * i] = w[2 * i + 1] = s[i] >> 4;
-        }
-    }
-}
-
-template <typename O, typename F>
-void copy_map(const uint8_t* src, const PcmFormat& f, uint32_t n, O* o, uint32_t ch, F map)
-{
-    if (f.bytes == 2) {
-        const int16_t* s = reinterpret_cast<const int16_t*>(src);
-        if (f.channels == ch) {
-            for (uint32_t i = 0; i < n * ch; i++)
-                o[i] = map(int32_t(s[i]) * 65536);
-        } else {
-            for (uint32_t i = 0; i < n; i++)
-                o[2 * i] = o[2 * i + 1] = map(int32_t(s[i]) * 65536);
-        }
-    } else {
-        const int32_t* s = reinterpret_cast<const int32_t*>(src);
-        if (f.channels == ch) {
-            for (uint32_t i = 0; i < n * ch; i++)
-                o[i] = map(s[i]);
-        } else {
-            for (uint32_t i = 0; i < n; i++)
-                o[2 * i] = o[2 * i + 1] = map(s[i]);
-        }
-    }
-}
-
-void copy_out(const uint8_t* src, const PcmFormat& f, uint32_t n, uint8_t* out, OutFormat of, uint32_t ch)
-{
-    if (of == OutFormat::S16) {
-        if (f.bytes == 2 && f.channels == ch) {
-            memcpy(out, src, size_t(n) * ch * 2);
-            return;
-        }
-        copy_map(src, f, n, reinterpret_cast<int16_t*>(out), ch,
-                 [](int32_t v) { return int16_t(sat((int64_t(v) + 0x8000) >> 16, -32768, 32767)); });
-    } else if (of == OutFormat::S24) {
-        copy_map(src, f, n, reinterpret_cast<int32_t*>(out), ch, [](int32_t v) { return v >> 8; });
-    } else {
-        copy_map(src, f, n, reinterpret_cast<int32_t*>(out), ch, [](int32_t v) { return v; });
-    }
+    return 1;
 }
 
 }
 
 Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
 {
-    streams_.reserve(kMaxStreams);
+    work_ = new int32_t[kMaxBlock * 2];
+    outbuf_ = new uint8_t[kMaxBlock * 2 * 4];
+    hist_ = new uint8_t[kHistFrames * 2 * 4];
+    stats_ = new StreamStat[kMaxStreams];
+    sem_init(&mix_sem_, 0, 0);
 }
 
 Engine::~Engine()
@@ -147,24 +64,54 @@ Engine::~Engine()
     delete eq_out_;
     eq_out_ = nullptr;
     DecodeCmd c;
-    while (dec_cmds_.pop(c))
+    while (dec_cmds_.pop(c)) {
         delete c.queue;
+        delete c.keys;
+    }
+    sem_destroy(&mix_sem_);
+    delete[] work_;
+    delete[] outbuf_;
+    delete[] hist_;
+    delete[] stats_;
+}
+
+void Engine::lock_image()
+{
+    locked_bytes_ = 0;
+    rt_bytes_ = 0;
+    if (__rt_start && uintptr_t(__rt_end) > uintptr_t(__rt_start)) {
+        rt_bytes_ = lock_range(__rt_start, __rt_end);
+        locked_bytes_ += rt_bytes_;
+    }
+    dl_iterate_phdr(lock_writable, &locked_bytes_);
+    locked_bytes_ += lock_range(ring_.data(), ring_.data() + ring_.capacity());
+    locked_bytes_ += lock_range(work_, work_ + kMaxBlock * 2);
+    locked_bytes_ += lock_range(outbuf_, outbuf_ + kMaxBlock * 2 * 4);
+    locked_bytes_ += lock_range(hist_, hist_ + kHistFrames * 2 * 4);
+    locked_bytes_ += lock_range(stats_, stats_ + kMaxStreams);
 }
 
 bool Engine::start(int rt_priority)
 {
     if (started_)
         return true;
-    mlock(ring_.data(), ring_.capacity());
+    lock_image();
     quit_ = false;
+    mix_quit_ = false;
     if (mixer_) {
         int r = -1;
         mixer_->get_volume(orig_volume_, r);
-        have_mute_ = mixer_->get_mute(orig_mute_);
         mix_started_ = pthread_create(&mix_thread_, nullptr, mixer_main, this) == 0;
     }
-    if (pthread_create(&dec_thread_, nullptr, decode_main, this) != 0)
+    if (pthread_create(&dec_thread_, nullptr, decode_main, this) != 0) {
+        mix_quit_ = true;
+        if (mix_started_) {
+            sem_post(&mix_sem_);
+            pthread_join(mix_thread_, nullptr);
+        }
+        mix_started_ = false;
         return false;
+    }
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setstacksize(&attr, 256 * 1024);
@@ -185,8 +132,11 @@ bool Engine::start(int rt_priority)
             pthread_attr_destroy(&attr);
             quit_ = true;
             pthread_join(dec_thread_, nullptr);
-            if (mix_started_)
+            mix_quit_ = true;
+            if (mix_started_) {
+                sem_post(&mix_sem_);
                 pthread_join(mix_thread_, nullptr);
+            }
             mix_started_ = false;
             return false;
         }
@@ -203,47 +153,91 @@ void Engine::stop()
     quit_ = true;
     pthread_join(dec_thread_, nullptr);
     pthread_join(out_thread_, nullptr);
-    if (mix_started_)
+    mix_quit_ = true;
+    if (mix_started_) {
+        sem_post(&mix_sem_);
         pthread_join(mix_thread_, nullptr);
-    mix_started_ = false;
-    if (mixer_) {
-        if (orig_volume_ >= 0)
-            mixer_->set_volume(std::min(orig_volume_, kSafeVolume));
-        if (have_mute_)
-            mixer_->set_mute(orig_mute_);
     }
+    mix_started_ = false;
+    if (mixer_ && orig_volume_ >= 0)
+        mixer_->set_volume(std::min(orig_volume_, kSafeVolume));
     started_ = false;
 }
 
-static void push_cmd(SpscQueue<DecodeCmd, 32>& q, const DecodeCmd& c)
+void Engine::push_cmd(const DecodeCmd& c)
 {
-    while (!q.push(c))
+    cmd_seq_++;
+    while (!dec_cmds_.push(c))
         sleep_us(1000);
 }
 
-void Engine::play(const std::vector<std::string>& queue, uint32_t index)
+bool Engine::final_end(uint32_t gen) const
 {
-    push_cmd(dec_cmds_, DecodeCmd{DecodeCmd::Play, new std::vector<std::string>(queue), index, 0});
+    return cmd_done_.load(std::memory_order_acquire) == cmd_seq_ && last_end_.load() == gen;
 }
 
-void Engine::edit(const std::vector<std::string>& queue, uint32_t current)
+uint32_t Engine::queued_ahead() const
 {
-    push_cmd(dec_cmds_, DecodeCmd{DecodeCmd::Edit, new std::vector<std::string>(queue), current, 0});
+    if (cmd_done_.load(std::memory_order_acquire) != cmd_seq_)
+        return UINT32_MAX;
+    return ahead_.load();
+}
+
+static std::vector<uint32_t>* copy_keys(const std::vector<uint32_t>* keys)
+{
+    return keys ? new std::vector<uint32_t>(*keys) : nullptr;
+}
+
+void Engine::play(const std::vector<std::string>& queue, uint32_t index, uint64_t frame,
+                  const std::vector<uint32_t>* keys)
+{
+    push_cmd(DecodeCmd{DecodeCmd::Play, new std::vector<std::string>(queue), copy_keys(keys), index, frame, 0, false});
+}
+
+void Engine::edit(const std::vector<std::string>& queue, uint32_t current, const std::vector<uint32_t>* keys)
+{
+    push_cmd(DecodeCmd{DecodeCmd::Edit, new std::vector<std::string>(queue), copy_keys(keys), current, 0, 0, false});
+}
+
+void Engine::extend(const std::vector<std::string>& more, const std::vector<uint32_t>* keys)
+{
+    push_cmd(DecodeCmd{DecodeCmd::Extend, new std::vector<std::string>(more), copy_keys(keys), 0, 0, 0, false});
 }
 
 void Engine::seek(uint64_t frame)
 {
-    push_cmd(dec_cmds_, DecodeCmd{DecodeCmd::Seek, nullptr, 0, frame});
+    push_cmd(DecodeCmd{DecodeCmd::Seek, nullptr, nullptr, 0, frame, 0, false});
+}
+
+void Engine::seek_key(uint64_t frame, uint32_t key)
+{
+    push_cmd(DecodeCmd{DecodeCmd::Seek, nullptr, nullptr, 0, frame, key, true});
+}
+
+void Engine::push_out(const OutputCmd& c)
+{
+    while (!ui_out_.push(c))
+        sleep_us(1000);
+}
+
+void Engine::pause()
+{
+    paused_ = true;
+    push_out(OutputCmd{OutputCmd::Pause, 0, 0, false, 0});
+}
+
+void Engine::resume()
+{
+    paused_ = false;
+    push_out(OutputCmd{OutputCmd::Resume, 0, 0, false, 0});
 }
 
 void Engine::set_volume(int value, bool known)
 {
-    int v = std::max(0, std::min(255, value));
+    int v = std::max(0, std::min(kMaxVolume, value));
     if (!known)
         v = std::min(v, kSafeVolume);
-    OutputCmd c{OutputCmd::Volume, 0, 0, false, v};
-    while (!ui_out_.push(c))
-        sleep_us(1000);
+    push_out(OutputCmd{OutputCmd::Volume, 0, 0, false, v});
 }
 
 void Engine::free_retired()
@@ -278,15 +272,14 @@ uint64_t Engine::position() const
     }
 }
 
+std::vector<StreamStat> Engine::streams() const
+{
+    return std::vector<StreamStat>(stats_, stats_ + nstats_.load());
+}
+
 void* Engine::decode_main(void* self)
 {
     static_cast<Engine*>(self)->decode_loop();
-    return nullptr;
-}
-
-void* Engine::output_main(void* self)
-{
-    static_cast<Engine*>(self)->output_loop();
     return nullptr;
 }
 
@@ -299,13 +292,35 @@ void* Engine::mixer_main(void* self)
 void Engine::mixer_loop()
 {
     int last = -1;
-    while (!quit_) {
+    while (!mix_quit_) {
+        timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_nsec += 5000000;
+        if (ts.tv_nsec >= 1000000000) {
+            ts.tv_sec++;
+            ts.tv_nsec -= 1000000000;
+        }
+        sem_timedwait(&mix_sem_, &ts);
+        uint32_t req = mix_req_.load(std::memory_order_acquire);
+        if (req != mix_done_.load(std::memory_order_relaxed)) {
+            int cmd = mix_cmd_.load();
+            int op = cmd >> 16;
+            int arg = cmd & 0xffff;
+            if (op == MixMute) {
+                mixer_->set_mute(arg != 0);
+            } else if (op == MixPort) {
+                mixer_->set_port(arg);
+            } else {
+                mixer_->set_volume(arg);
+                last = arg;
+            }
+            mix_done_.store(req, std::memory_order_release);
+        }
         int v = mix_want_.load();
         if (v >= 0 && v != last) {
             mixer_->set_volume(v);
             last = v;
         }
-        sleep_us(5000);
     }
 }
 
@@ -314,22 +329,46 @@ void Engine::decode_loop()
     dec_tid_ = thread_id();
     setpriority(PRIO_PROCESS, id_t(dec_tid_.load()), -5);
     std::vector<std::string> queue;
+    std::vector<uint32_t> keys;
     std::unique_ptr<Decoder> dec;
     uint32_t cur = 0;
     uint32_t gen = 0;
     uint32_t next_gen = 1;
+    uint32_t end_gen = 0;
     uint64_t frame = 0;
     std::string next_path;
     bool end_pending = false;
+    uint32_t floor_gen = 1;
+    uint32_t done = 0;
     struct Hist {
-        uint32_t gen, track;
+        uint32_t gen, track, key;
     } hist[32] = {};
     uint32_t hn = 0;
 
+    auto key_of = [&](uint32_t i) { return i < keys.size() ? keys[i] : i; };
+    auto take = [&](DecodeCmd& c) {
+        queue = std::move(*c.queue);
+        delete c.queue;
+        keys.clear();
+        if (c.keys) {
+            keys = std::move(*c.keys);
+            delete c.keys;
+        }
+    };
     auto drop = [&](uint32_t lo, uint32_t hi, bool flush) {
         OutputCmd c{OutputCmd::Drop, lo, hi, flush, 0};
         while (!dec_out_.push(c) && !quit_)
             sleep_us(1000);
+    };
+    auto flush_all = [&]() {
+        drop(0, next_gen, true);
+        floor_gen = next_gen;
+        end_pending = false;
+        end_gen = 0;
+    };
+    auto written = [&]() {
+        uint32_t w = written_gen_.load();
+        return w >= floor_gen ? w : 0;
     };
     auto event = [&](EngineEvent::Type t, uint32_t track) {
         EngineEvent ev;
@@ -337,15 +376,25 @@ void Engine::decode_loop()
         ev.track = track;
         events_dec_.push(ev);
     };
-    auto track_of = [&](uint32_t g, uint32_t& t) {
-        for (uint32_t i = 0; i < 32; i++)
-            if (hist[i].gen == g && g) {
-                t = hist[i].track;
-                return true;
-            }
-        return false;
+    auto find_hist = [&](uint32_t g) -> Hist* {
+        for (Hist& h : hist)
+            if (h.gen == g && g)
+                return &h;
+        return nullptr;
     };
-    auto open_track = [&](uint32_t i, uint64_t at) {
+    auto latest_with_key = [&](uint32_t key, uint32_t upto) {
+        uint32_t best = 0;
+        for (const Hist& h : hist)
+            if (h.gen >= floor_gen && h.gen <= upto && h.key == key && h.gen > best)
+                best = h.gen;
+        return best;
+    };
+    auto preload_next = [&]() {
+        next_path.clear();
+        if (cur + 1 < queue.size() && ra_.open_next(queue[cur + 1]))
+            next_path = queue[cur + 1];
+    };
+    auto open_track = [&](uint32_t i, uint64_t at, bool announce) {
         dec.reset();
         while (i < queue.size()) {
             const std::string& p = queue[i];
@@ -354,8 +403,9 @@ void Engine::decode_loop()
             if (i + 1 < queue.size() && ra_.open_next(queue[i + 1]))
                 next_path = queue[i + 1];
             if (!ok) {
-                event(EngineEvent::ReadFailed, i);
+                event(EngineEvent::ReadFailed, key_of(i));
                 i++;
+                announce = true;
                 continue;
             }
             std::string err;
@@ -363,15 +413,18 @@ void Engine::decode_loop()
             if (dec && at && !dec->seek(at))
                 dec.reset();
             if (!dec) {
-                event(EngineEvent::DecodeFailed, i);
+                event(EngineEvent::DecodeFailed, key_of(i));
                 i++;
                 at = 0;
+                announce = true;
                 continue;
             }
             cur = i;
             gen = next_gen++;
-            hist[hn++ % 32] = Hist{gen, cur};
+            hist[hn++ % 32] = Hist{gen, cur, key_of(cur)};
             frame = at;
+            if (announce)
+                event(EngineEvent::Decoding, key_of(i));
             return;
         }
         cur = i;
@@ -381,50 +434,80 @@ void Engine::decode_loop()
     while (!quit_) {
         DecodeCmd c;
         while (dec_cmds_.pop(c)) {
+            done++;
+            last_end_ = 0;
             if (c.type == DecodeCmd::Play) {
-                queue = std::move(*c.queue);
-                delete c.queue;
+                take(c);
                 dec.reset();
-                end_pending = false;
-                drop(0, next_gen, true);
-                open_track(c.index, 0);
+                flush_all();
+                open_track(c.index, c.frame, true);
             } else if (c.type == DecodeCmd::Edit) {
-                uint32_t keep = written_gen_.load();
-                queue = std::move(*c.queue);
-                delete c.queue;
+                uint32_t w = written();
+                take(c);
+                uint32_t keep = w;
+                if (w && !keys.empty() && c.index < keys.size())
+                    keep = latest_with_key(keys[c.index], w);
+                end_gen = 0;
+                end_pending = false;
                 if (!keep) {
                     dec.reset();
-                    end_pending = false;
-                    drop(0, next_gen, true);
-                    open_track(c.index, 0);
+                    flush_all();
+                    open_track(c.index, 0, true);
                     continue;
                 }
-                end_pending = false;
                 drop(keep + 1, next_gen, false);
+                if (Hist* h = find_hist(keep))
+                    h->track = c.index;
                 if (dec && gen == keep) {
                     cur = c.index;
-                    next_path.clear();
-                    if (cur + 1 < queue.size() && ra_.open_next(queue[cur + 1]))
-                        next_path = queue[cur + 1];
+                    preload_next();
                 } else {
-                    open_track(c.index + 1, 0);
+                    open_track(c.index + 1, 0, true);
+                }
+            } else if (c.type == DecodeCmd::Extend) {
+                if (keys.empty() && c.keys)
+                    for (uint32_t i = 0; i < queue.size(); i++)
+                        keys.push_back(i);
+                queue.insert(queue.end(), c.queue->begin(), c.queue->end());
+                if (c.keys)
+                    keys.insert(keys.end(), c.keys->begin(), c.keys->end());
+                delete c.queue;
+                delete c.keys;
+                if (dec) {
+                    if (next_path.empty())
+                        preload_next();
+                } else {
+                    if (end_gen)
+                        drop(end_gen, end_gen + 1, false);
+                    end_gen = 0;
+                    end_pending = false;
+                    open_track(cur, 0, true);
                 }
             } else if (c.type == DecodeCmd::Seek) {
-                uint32_t keep = written_gen_.load();
+                uint32_t w = written();
+                uint32_t target = c.has_key ? latest_with_key(c.key, w ? w : UINT32_MAX) : w;
                 uint32_t t = cur;
-                if (!track_of(keep, t))
-                    t = cur;
-                end_pending = false;
-                drop(0, next_gen, true);
-                if (dec && gen == keep && dec->seek(c.frame)) {
+                if (Hist* h = find_hist(target)) {
+                    t = h->track;
+                } else if (c.has_key) {
+                    for (uint32_t i = 0; i < queue.size(); i++)
+                        if (key_of(i) == c.key) {
+                            t = i;
+                            break;
+                        }
+                }
+                flush_all();
+                if (dec && target && gen == target && dec->seek(c.frame)) {
                     gen = next_gen++;
-                    hist[hn++ % 32] = Hist{gen, cur};
+                    hist[hn++ % 32] = Hist{gen, cur, key_of(cur)};
                     frame = c.frame;
                 } else {
-                    open_track(t, c.frame);
+                    open_track(t, c.frame, false);
                 }
             }
         }
+        ahead_.store(cur + 1 < queue.size() ? uint32_t(queue.size() - cur - 1) : 0);
+        cmd_done_.store(done, std::memory_order_release);
         read_kib_ = uint32_t(ra_.bytes_read() >> 10);
         read_calls_ = uint32_t(ra_.reads());
         if (end_pending) {
@@ -434,8 +517,9 @@ void Engine::decode_loop()
                 continue;
             }
             r->kind = REC_END;
-            r->gen = next_gen++;
-            r->track = cur;
+            r->gen = end_gen = next_gen++;
+            last_end_ = end_gen;
+            r->track = key_of(cur);
             r->fmt = PcmFormat{};
             r->frames = 0;
             r->start_frame = 0;
@@ -460,13 +544,13 @@ void Engine::decode_loop()
         int64_t n = dec->read(rec_payload(r), frames);
         if (n <= 0) {
             if (n < 0 || (dec->length() && frame < dec->length()))
-                event(EngineEvent::DecodeFailed, cur);
-            open_track(cur + 1, 0);
+                event(EngineEvent::DecodeFailed, key_of(cur));
+            open_track(cur + 1, 0, true);
             continue;
         }
         r->kind = REC_DATA;
         r->gen = gen;
-        r->track = cur;
+        r->track = key_of(cur);
         r->fmt = f;
         r->frames = uint32_t(n);
         r->start_frame = frame;
@@ -474,437 +558,6 @@ void Engine::decode_loop()
         frame += uint64_t(n);
     }
     ra_.close_all();
-}
-
-void Engine::post(const EngineEvent& ev)
-{
-    events_out_.push(ev);
-}
-
-void Engine::output_loop()
-{
-    out_tid_ = thread_id();
-    lock_stack();
-
-    std::unique_ptr<int32_t[]> work(new int32_t[kMaxBlock * 2]);
-    std::unique_ptr<uint8_t[]> outbuf(new uint8_t[kMaxBlock * 2 * 4]);
-    mlock(work.get(), kMaxBlock * 2 * sizeof(int32_t));
-    mlock(outbuf.get(), kMaxBlock * 2 * 4);
-
-    struct Range {
-        uint32_t lo, hi;
-    } drops[kMaxDrops];
-    uint32_t ndrops = 0;
-    auto dead = [&](uint32_t g) {
-        for (uint32_t i = 0; i < ndrops; i++)
-            if (g >= drops[i].lo && g < drops[i].hi)
-                return true;
-        return false;
-    };
-    auto add_drop = [&](uint32_t lo, uint32_t hi) {
-        if (lo >= hi)
-            return;
-        if (ndrops == kMaxDrops) {
-            drops[0].lo = std::min(drops[0].lo, drops[1].lo);
-            drops[0].hi = std::max(drops[0].hi, drops[1].hi);
-            memmove(&drops[1], &drops[2], sizeof(Range) * (kMaxDrops - 2));
-            ndrops--;
-        }
-        drops[ndrops++] = Range{lo, hi};
-    };
-
-    struct Bound {
-        uint64_t pos;
-        uint64_t start_frame;
-        uint32_t gen, track;
-        PcmFormat fmt;
-    } bounds[kMaxBounds];
-    uint32_t nb = 0;
-    Bound playing{};
-    bool have_playing = false;
-
-    bool open = false;
-    PcmFormat fmt{};
-    SinkInfo info{};
-    uint32_t block = 0;
-    uint32_t fill = 0;
-    uint64_t written = 0;
-    uint32_t last_gen = 0;
-    uint32_t consumed = 0;
-    uint32_t xr_base = 0;
-    bool blk_bypass = true;
-
-    const bool orig_mute = orig_mute_;
-    const bool have_mute = have_mute_;
-    int vol_target = -1;
-    int vol_cur = -1;
-    int vol_step = 1;
-    bool unmute_pending = false;
-
-    EqSet* eq = nullptr;
-    const EqRateRow* row = nullptr;
-    EqState eqst;
-    eq_reset(eqst);
-    EqSet* retire_pending = nullptr;
-
-    bool anchored = false;
-    uint64_t a_pos = 0, l_hw = 0;
-    double a_sec = 0, l_sec = 0, lag_sum = 0;
-    Fit fit_ts, fit_wall;
-    uint32_t step_min = 0, step_max = 0;
-    StreamStat cur_stat;
-
-    auto publish_pos = [&](uint64_t v) {
-        uint32_t s = pos_seq_.load(std::memory_order_relaxed);
-        pos_seq_.store(s + 1, std::memory_order_relaxed);
-        std::atomic_thread_fence(std::memory_order_release);
-        pos_lo_.store(uint32_t(v), std::memory_order_relaxed);
-        pos_hi_.store(uint32_t(v >> 32), std::memory_order_relaxed);
-        pos_seq_.store(s + 2, std::memory_order_release);
-    };
-
-    auto select_row = [&]() {
-        row = (eq && eq->active && open) ? eq_row(eq, fmt.rate) : nullptr;
-        if (row && row->count == 0 && eq->preamp_q == (1 << kCoefFrac))
-            row = nullptr;
-    };
-
-    auto close_stat = [&]() {
-        if (!open)
-            return;
-        cur_stat.frames = written;
-        cur_stat.xruns = sink_->xruns() - xr_base;
-        if (anchored && l_sec > 1.0 && fit_ts.n > 16) {
-            cur_stat.seconds = l_sec;
-            cur_stat.ppm = (fit_ts.slope() / double(fmt.rate) - 1.0) * 1e6;
-            cur_stat.wall_ppm = (fit_wall.slope() / double(fmt.rate) - 1.0) * 1e6;
-            cur_stat.tstamp_lag_ms = lag_sum / fit_ts.n * 1e3;
-            cur_stat.hw_step_min = step_min;
-            cur_stat.hw_step_max = step_max;
-            cur_stat.measured = true;
-        }
-        if (streams_.size() < kMaxStreams)
-            streams_.push_back(cur_stat);
-    };
-
-    auto ramp_step = [&]() {
-        double block_ms = open ? 1000.0 * block / fmt.rate : 20.0;
-        int steps = std::max(1, int(kRampMs / std::max(1.0, block_ms)));
-        int span = std::abs(vol_target - std::max(0, vol_cur));
-        vol_step = std::max(1, (span + steps - 1) / steps);
-    };
-
-    auto apply_volume = [&]() {
-        if (!mixer_ || vol_target < 0 || vol_cur == vol_target)
-            return;
-        if (vol_cur < 0)
-            vol_cur = 0;
-        if (vol_cur < vol_target)
-            vol_cur = std::min(vol_target, vol_cur + vol_step);
-        else
-            vol_cur = std::max(vol_target, vol_cur - vol_step);
-        mix_want_ = vol_cur;
-    };
-
-    auto update_position = [&]() {
-        uint32_t delay = 0;
-        timespec ts{};
-        if (!sink_->position(delay, ts))
-            return;
-        uint64_t hw = written > delay ? written - delay : 0;
-        while (nb && hw >= bounds[0].pos) {
-            playing = bounds[0];
-            have_playing = true;
-            memmove(&bounds[0], &bounds[1], sizeof(Bound) * (nb - 1));
-            nb--;
-            play_gen_ = playing.gen;
-            play_track_ = playing.track;
-            EngineEvent ev;
-            ev.type = EngineEvent::Started;
-            ev.gen = playing.gen;
-            ev.track = playing.track;
-            ev.fmt = playing.fmt;
-            ev.sink = info;
-            post(ev);
-        }
-        if (have_playing && hw >= playing.pos)
-            publish_pos(playing.start_frame + (hw - playing.pos));
-        if (ts.tv_sec || ts.tv_nsec) {
-            timespec wall;
-            clock_gettime(CLOCK_MONOTONIC, &wall);
-            if (!anchored && written >= uint64_t(info.buffer) * 4 && hw > 0) {
-                anchored = true;
-                a_pos = l_hw = hw;
-                a_sec = ts_sec(wall);
-                fit_ts = Fit{};
-                fit_wall = Fit{};
-                lag_sum = 0;
-                step_min = step_max = 0;
-            }
-            if (anchored && hw != l_hw) {
-                uint32_t step = uint32_t(hw - l_hw);
-                step_min = step_min ? std::min(step_min, step) : step;
-                step_max = std::max(step_max, step);
-                l_hw = hw;
-                double y = double(hw - a_pos);
-                l_sec = ts_sec(wall) - a_sec;
-                fit_wall.add(l_sec, y);
-                fit_ts.add(ts_sec(ts) - a_sec, y);
-                lag_sum += ts_sec(wall) - ts_sec(ts);
-            }
-        }
-        xruns_ = sink_->xruns();
-    };
-
-    auto write_block = [&](uint32_t frames, bool bypass) {
-        if (!frames)
-            return;
-        uint32_t ch = info.channels;
-        uint32_t samples = frames * ch;
-        int32_t* w = work.get();
-        if (!bypass) {
-            if (row) {
-                if (eq->preamp_q != (1 << kCoefFrac))
-                    gain_run(eq->preamp_q, w, samples);
-                eq_run(*row, eqst, w, frames, ch);
-            }
-            if (info.format == OutFormat::S16) {
-                int16_t* o = reinterpret_cast<int16_t*>(outbuf.get());
-                for (uint32_t i = 0; i < samples; i++)
-                    o[i] = int16_t(sat((int64_t(w[i]) + (1 << 10)) >> 11, -32768, 32767));
-            } else if (info.format == OutFormat::S24) {
-                int32_t* o = reinterpret_cast<int32_t*>(outbuf.get());
-                for (uint32_t i = 0; i < samples; i++)
-                    o[i] = sat((int64_t(w[i]) + 8) >> 4, -(1 << 23), (1 << 23) - 1);
-            } else {
-                int32_t* o = reinterpret_cast<int32_t*>(outbuf.get());
-                for (uint32_t i = 0; i < samples; i++)
-                    o[i] = int32_t(uint32_t(sat(w[i], -(1 << 27), (1 << 27) - 1)) << 4);
-            }
-        }
-        if (silent_)
-            memset(outbuf.get(), 0, size_t(samples) * out_bytes(info.format));
-        apply_volume();
-        sink_->write(outbuf.get(), frames);
-        written += frames;
-        if (unmute_pending) {
-            mixer_->set_mute(orig_mute);
-            unmute_pending = false;
-        }
-        update_position();
-    };
-
-    auto drain_close = [&](bool mute_around) {
-        if (!open)
-            return;
-        if (fill) {
-            write_block(fill, blk_bypass);
-            fill = 0;
-        }
-        sink_->drain();
-        update_position();
-        close_stat();
-        if (mute_around && mixer_ && have_mute)
-            mixer_->set_mute(true);
-        sink_->close();
-        open = false;
-        nb = 0;
-        last_gen = 0;
-        row = nullptr;
-    };
-
-    auto open_stream = [&](const RecHeader* r, bool after_mute) {
-        SinkInfo si;
-        if (!sink_->open(r->fmt, si)) {
-            if (after_mute && mixer_ && have_mute)
-                mixer_->set_mute(orig_mute);
-            EngineEvent ev;
-            ev.type = EngineEvent::OpenFailed;
-            ev.gen = r->gen;
-            ev.track = r->track;
-            ev.fmt = r->fmt;
-            post(ev);
-            return false;
-        }
-        info = si;
-        fmt = r->fmt;
-        block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
-        fill = 0;
-        written = 0;
-        nb = 0;
-        last_gen = 0;
-        anchored = false;
-        xr_base = sink_->xruns();
-        cur_stat = StreamStat{};
-        cur_stat.fmt = fmt;
-        cur_stat.sink = info;
-        eq_reset(eqst);
-        open = true;
-        select_row();
-        unmute_pending = after_mute && mixer_ && have_mute;
-        if (mixer_ && vol_cur < 0 && vol_target >= 0) {
-            vol_cur = 0;
-            mix_want_ = 0;
-            mixer_->set_volume(0);
-            ramp_step();
-        }
-        EngineEvent ev;
-        ev.type = EngineEvent::Opened;
-        ev.gen = r->gen;
-        ev.track = r->track;
-        ev.fmt = fmt;
-        ev.sink = info;
-        post(ev);
-        return true;
-    };
-
-    auto handle_drop = [&](const OutputCmd& c) {
-        add_drop(c.lo, c.hi);
-        if (c.flush) {
-            if (open) {
-                sink_->flush();
-                written = 0;
-                fill = 0;
-                nb = 0;
-                last_gen = 0;
-                have_playing = false;
-                anchored = false;
-                eq_reset(eqst);
-            }
-            return;
-        }
-        if (!open)
-            return;
-        for (uint32_t i = 0; i < nb; i++) {
-            if (!dead(bounds[i].gen))
-                continue;
-            if (bounds[i].pos >= written) {
-                fill = uint32_t(bounds[i].pos - written);
-            } else {
-                uint32_t delay = 0;
-                timespec ts{};
-                uint64_t hw = sink_->position(delay, ts) && written > delay ? written - delay : 0;
-                if (bounds[i].pos > hw) {
-                    sink_->flush();
-                    for (uint32_t j = 0; j < i; j++)
-                        bounds[j].pos = bounds[j].pos > written ? bounds[j].pos - written : 0;
-                    written = 0;
-                    anchored = false;
-                }
-            }
-            nb = i;
-            if (last_gen && dead(last_gen))
-                last_gen = nb ? bounds[nb - 1].gen : (have_playing ? playing.gen : 0);
-            break;
-        }
-    };
-
-    while (!quit_) {
-        OutputCmd oc;
-        while (ui_out_.pop(oc)) {
-            if (oc.type == OutputCmd::Volume) {
-                vol_target = oc.value;
-                ramp_step();
-            }
-        }
-        if (EqSet* n = eq_next_.exchange(nullptr)) {
-            if (retire_pending) {
-                if (retired_.push(retire_pending))
-                    retire_pending = nullptr;
-            }
-            if (eq) {
-                if (!retired_.push(eq))
-                    retire_pending = eq;
-            }
-            eq = n;
-            eq_out_ = n;
-            select_row();
-        } else if (retire_pending && retired_.push(retire_pending)) {
-            retire_pending = nullptr;
-        }
-
-        const RecHeader* r = ring_.peek();
-        bool got_cmd = false;
-        while (dec_out_.pop(oc)) {
-            handle_drop(oc);
-            got_cmd = true;
-        }
-        if (got_cmd)
-            r = ring_.peek();
-        if (!r) {
-            sleep_us(open ? 1000 : 5000);
-            continue;
-        }
-        if (dead(r->gen)) {
-            ring_.release();
-            consumed = 0;
-            continue;
-        }
-        if (r->kind == REC_END) {
-            EngineEvent ev;
-            ev.type = EngineEvent::Ended;
-            ev.gen = r->gen;
-            drain_close(false);
-            ring_.release();
-            consumed = 0;
-            post(ev);
-            continue;
-        }
-        if (open && !joinable(fmt, r->fmt)) {
-            drain_close(true);
-            if (!open_stream(r, true)) {
-                add_drop(r->gen, r->gen + 1);
-                continue;
-            }
-        } else if (!open) {
-            if (!open_stream(r, false)) {
-                add_drop(r->gen, r->gen + 1);
-                continue;
-            }
-        }
-        if (r->gen != last_gen) {
-            if (nb == kMaxBounds) {
-                memmove(&bounds[0], &bounds[1], sizeof(Bound) * (kMaxBounds - 1));
-                nb--;
-            }
-            bounds[nb++] = Bound{written + fill, r->start_frame + consumed, r->gen, r->track, r->fmt};
-            last_gen = r->gen;
-            written_gen_ = r->gen;
-        }
-        uint32_t n = std::min(block - fill, r->frames - consumed);
-        uint32_t ch = info.channels;
-        const uint8_t* src = rec_payload(r) + size_t(consumed) * frame_bytes(r->fmt);
-        if (fill == 0)
-            blk_bypass = row == nullptr;
-        if (blk_bypass)
-            copy_out(src, r->fmt, n, outbuf.get() + size_t(fill) * ch * out_bytes(info.format), info.format, ch);
-        else
-            copy_work(src, r->fmt, n, work.get() + size_t(fill) * ch, ch);
-        fill += n;
-        consumed += n;
-        if (consumed >= r->frames) {
-            ring_.release();
-            consumed = 0;
-        }
-        if (fill == block) {
-            uint32_t b = fill;
-            fill = 0;
-            write_block(b, blk_bypass);
-        }
-    }
-
-    if (open) {
-        if (mixer_) {
-            mix_want_ = 0;
-            mixer_->set_volume(0);
-        }
-        close_stat();
-        sink_->flush();
-        sink_->close();
-        open = false;
-    }
-    if (retire_pending)
-        retired_.push(retire_pending);
 }
 
 }

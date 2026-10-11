@@ -1,0 +1,48 @@
+#pragma once
+#include <cstdint>
+#include "engine.h"
+#include "queue.h"
+#include "state.h"
+
+namespace fa {
+
+class Session {
+public:
+    enum class Status : uint8_t { Stopped, Playing, Paused };
+
+    Session(Engine* eng, PlayQueue* q) : eng_(eng), q_(q) {}
+
+    void play_slot(uint32_t slot, uint64_t frame, bool paused);
+    void toggle();
+    void pause();
+    void resume();
+    bool next();
+    void prev();
+    void seek(uint64_t frame);
+    void requeue();
+    void handle(const EngineEvent& ev);
+    void restore(const PlayState& st, bool paused);
+    PlayState snapshot() const;
+
+    Status status() const { return status_; }
+    uint64_t position() const;
+    uint32_t current_key() const { return cur_key_; }
+
+private:
+    void feed(bool fresh, uint64_t frame);
+    void top_up();
+    void stop_all();
+
+    Engine* eng_;
+    PlayQueue* q_;
+    Status status_ = Status::Stopped;
+    uint32_t cur_key_ = 0;
+    uint32_t last_slot_ = 0;
+    bool expecting_ = false;
+    bool pos_valid_ = false;
+    uint64_t start_pos_ = 0;
+    uint32_t fails_ = 0;
+    uint32_t first_fail_ = 0;
+};
+
+}

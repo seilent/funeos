@@ -10,7 +10,7 @@ static bool is_mp3_sync(const uint8_t* b)
 
 std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err)
 {
-    uint8_t h[12] = {};
+    uint8_t h[64] = {};
     if (src->pread(h, sizeof h, 0) < 4) {
         err = "short file";
         return nullptr;
@@ -22,6 +22,13 @@ std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err)
         d = make_wav();
     else if (!memcmp(h + 4, "ftyp", 4))
         d = make_mp4();
+    else if (!memcmp(h, "OggS", 4) && 27u + h[26] + 8 <= sizeof h) {
+        const uint8_t* p = h + 27 + h[26];
+        if (!memcmp(p, "\x01vorbis", 7))
+            d = make_vorbis();
+        else if (!memcmp(p, "OpusHead", 8))
+            d = make_opus();
+    }
     else if (!memcmp(h, "ID3", 3) || is_mp3_sync(h))
         d = make_mp3();
     if (!d) {

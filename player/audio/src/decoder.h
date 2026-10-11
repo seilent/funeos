@@ -27,5 +27,7 @@ std::unique_ptr<Decoder> make_flac();
 std::unique_ptr<Decoder> make_wav();
 std::unique_ptr<Decoder> make_mp3();
 std::unique_ptr<Decoder> make_mp4();
+std::unique_ptr<Decoder> make_vorbis();
+std::unique_ptr<Decoder> make_opus();
 
 }

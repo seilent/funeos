@@ -1,0 +1,257 @@
+#include "state.h"
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+namespace fa {
+
+namespace {
+
+const char kQueueMagic[4] = {'F', 'D', 'Q', '1'};
+
+void put32(std::string& s, uint32_t v)
+{
+    s.append(reinterpret_cast<const char*>(&v), 4);
+}
+
+bool get32(const std::string& s, size_t& at, uint32_t& v)
+{
+    if (s.size() < 4 || at > s.size() - 4)
+        return false;
+    memcpy(&v, s.data() + at, 4);
+    at += 4;
+    return true;
+}
+
+bool read_all(const std::string& path, std::string& out)
+{
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    out.clear();
+    char buf[16384];
+    for (;;) {
+        ssize_t n = ::read(fd, buf, sizeof buf);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0) {
+            ::close(fd);
+            return n == 0;
+        }
+        out.append(buf, size_t(n));
+    }
+}
+
+bool find_number(const std::string& t, const char* key, uint64_t& v)
+{
+    std::string k = std::string("\"") + key + "\":";
+    size_t p = t.find(k);
+    if (p == std::string::npos)
+        return false;
+    const char* s = t.c_str() + p + k.size();
+    char* end = nullptr;
+    v = strtoull(s, &end, 10);
+    return end != s;
+}
+
+bool find_word(const std::string& t, const char* key, std::string& v)
+{
+    std::string k = std::string("\"") + key + "\":";
+    size_t p = t.find(k);
+    if (p == std::string::npos)
+        return false;
+    p += k.size();
+    if (p < t.size() && t[p] == '"') {
+        size_t e = t.find('"', p + 1);
+        if (e == std::string::npos)
+            return false;
+        v = t.substr(p + 1, e - p - 1);
+        return true;
+    }
+    size_t e = t.find_first_of(",}", p);
+    if (e == std::string::npos)
+        return false;
+    v = t.substr(p, e - p);
+    return true;
+}
+
+const char* repeat_name(Repeat r)
+{
+    return r == Repeat::All ? "all" : r == Repeat::One ? "one" : "off";
+}
+
+}
+
+uint32_t crc32(const void* data, size_t n)
+{
+    const uint8_t* p = static_cast<const uint8_t*>(data);
+    uint32_t c = 0xffffffffu;
+    for (size_t i = 0; i < n; i++) {
+        c ^= p[i];
+        for (int k = 0; k < 8; k++)
+            c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1)));
+    }
+    return ~c;
+}
+
+bool write_atomic(const std::string& path, const std::string& data)
+{
+    std::string tmp = path + ".tmp";
+    int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0)
+        return false;
+    size_t done = 0;
+    bool ok = true;
+    while (done < data.size()) {
+        ssize_t n = ::write(fd, data.data() + done, data.size() - done);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0) {
+            ok = false;
+            break;
+        }
+        done += size_t(n);
+    }
+    ok = ok && fsync(fd) == 0;
+    ok = ::close(fd) == 0 && ok;
+    if (!ok || rename(tmp.c_str(), path.c_str()) != 0) {
+        unlink(tmp.c_str());
+        return false;
+    }
+    size_t slash = path.rfind('/');
+    std::string dir = slash == std::string::npos ? "." : slash == 0 ? "/" : path.substr(0, slash);
+    int dfd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dfd < 0)
+        return false;
+    bool synced = fsync(dfd) == 0;
+    ::close(dfd);
+    return synced;
+}
+
+void clean_tmp(const std::string& dir)
+{
+    DIR* d = opendir(dir.c_str());
+    if (!d)
+        return;
+    while (dirent* e = readdir(d)) {
+        size_t n = strlen(e->d_name);
+        if (n > 4 && !strcmp(e->d_name + n - 4, ".tmp"))
+            unlink((dir + "/" + e->d_name).c_str());
+    }
+    closedir(d);
+}
+
+std::string encode_queue(const PlayState& st)
+{
+    std::string s(kQueueMagic, 4);
+    put32(s, st.rev);
+    put32(s, st.index);
+    put32(s, uint32_t(st.paths.size()));
+    for (const std::string& p : st.paths) {
+        put32(s, uint32_t(p.size()));
+        s += p;
+    }
+    put32(s, uint32_t(st.order.size()));
+    for (uint32_t v : st.order)
+        put32(s, v);
+    put32(s, crc32(s.data(), s.size()));
+    return s;
+}
+
+bool decode_queue(const std::string& d, PlayState& st)
+{
+    if (d.size() < 24 || memcmp(d.data(), kQueueMagic, 4))
+        return false;
+    uint32_t crc;
+    memcpy(&crc, d.data() + d.size() - 4, 4);
+    if (crc != crc32(d.data(), d.size() - 4))
+        return false;
+    std::string body = d.substr(0, d.size() - 4);
+    size_t at = 4;
+    uint32_t count, n;
+    if (!get32(body, at, st.rev) || !get32(body, at, st.index) || !get32(body, at, count))
+        return false;
+    st.paths.clear();
+    for (uint32_t i = 0; i < count; i++) {
+        if (!get32(body, at, n) || n > body.size() - at)
+            return false;
+        st.paths.push_back(body.substr(at, n));
+        at += n;
+    }
+    if (!get32(body, at, n) || (body.size() - at) % 4 || n != (body.size() - at) / 4)
+        return false;
+    st.order.resize(n);
+    for (uint32_t i = 0; i < n; i++)
+        get32(body, at, st.order[i]);
+    if (st.index >= count)
+        st.index = 0;
+    return true;
+}
+
+std::string encode_state(const PlayState& st)
+{
+    char buf[256];
+    snprintf(buf, sizeof buf,
+             "{\"index\":%u,\"position\":%llu,\"shuffle\":%s,\"repeat\":\"%s\",\"status\":\"%s\",\"queueRev\":%u}\n",
+             st.index, (unsigned long long)st.position, st.shuffle ? "true" : "false", repeat_name(st.repeat),
+             st.playing ? "playing" : "paused", st.rev);
+    return buf;
+}
+
+bool decode_state(const std::string& t, PlayState& st, uint32_t& queue_rev)
+{
+    uint64_t index, position, rev;
+    std::string shuffle, repeat, status;
+    if (!find_number(t, "index", index) || !find_number(t, "position", position) || !find_number(t, "queueRev", rev) ||
+        !find_word(t, "shuffle", shuffle) || !find_word(t, "repeat", repeat) || !find_word(t, "status", status))
+        return false;
+    st.index = uint32_t(index);
+    st.position = position;
+    st.shuffle = shuffle == "true";
+    st.repeat = repeat == "all" ? Repeat::All : repeat == "one" ? Repeat::One : Repeat::Off;
+    st.playing = status == "playing";
+    queue_rev = uint32_t(rev);
+    return true;
+}
+
+bool save_queue(const std::string& dir, const PlayState& st)
+{
+    return write_atomic(dir + "/queue.bin", encode_queue(st));
+}
+
+bool save_state(const std::string& dir, const PlayState& st)
+{
+    return write_atomic(dir + "/state.json", encode_state(st));
+}
+
+bool load_state(const std::string& dir, PlayState& st)
+{
+    std::string q, s;
+    PlayState fromq;
+    if (!read_all(dir + "/queue.bin", q) || !decode_queue(q, fromq) || fromq.paths.empty())
+        return false;
+    PlayState fs;
+    uint32_t qrev = 0;
+    bool have_state = read_all(dir + "/state.json", s) && decode_state(s, fs, qrev);
+    st = fromq;
+    st.shuffle = !fromq.order.empty();
+    st.repeat = Repeat::Off;
+    st.position = 0;
+    st.playing = false;
+    if (!have_state)
+        return true;
+    st.shuffle = fs.shuffle;
+    st.repeat = fs.repeat;
+    if (qrev != fromq.rev || fs.index >= fromq.paths.size())
+        return true;
+    st.index = fs.index;
+    st.position = fs.position;
+    st.playing = fs.playing;
+    return true;
+}
+
+}

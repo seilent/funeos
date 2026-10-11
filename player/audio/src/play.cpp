@@ -3,21 +3,32 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <poll.h>
 #include <time.h>
 #include <unistd.h>
 #include <vector>
 #include "alsa.h"
 #include "engine.h"
+#include "jack.h"
+#include "queue.h"
+#include "session.h"
+#include "state.h"
 
 using namespace fa;
 
 namespace {
 
 volatile sig_atomic_t g_stop = 0;
+volatile sig_atomic_t g_toggle = 0;
 
 void on_signal(int)
 {
     g_stop = 1;
+}
+
+void on_toggle(int)
+{
+    g_toggle = 1;
 }
 
 double now_sec()
@@ -69,7 +80,8 @@ const char* out_name(OutFormat f)
 
 void usage()
 {
-    fprintf(stderr, "usage: funeos-play FILE... [--vol N] [--eq FILE] [--seconds S] [--silent] [--params]\n");
+    fprintf(stderr, "usage: funeos-play FILE... [--vol N] [--eq FILE] [--seconds S] [--silent] [--params] [--shuffle]\n"
+                    "       [--repeat off|all|one] [--seed N] [--state DIR] [--jack PATH]\n");
 }
 
 }
@@ -79,9 +91,14 @@ int main(int argc, char** argv)
     std::vector<std::string> files;
     int vol = -1;
     const char* eqfile = nullptr;
+    const char* statedir = nullptr;
+    const char* jack = "/sys/class/switch/headset/state";
     double seconds = 0;
     bool params = false;
     bool silent = false;
+    bool shuffle = false;
+    Repeat repeat = Repeat::Off;
+    uint32_t seed = uint32_t(time(nullptr));
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--vol") && i + 1 < argc)
             vol = atoi(argv[++i]);
@@ -89,6 +106,17 @@ int main(int argc, char** argv)
             eqfile = argv[++i];
         else if (!strcmp(argv[i], "--seconds") && i + 1 < argc)
             seconds = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--state") && i + 1 < argc)
+            statedir = argv[++i];
+        else if (!strcmp(argv[i], "--jack") && i + 1 < argc)
+            jack = argv[++i];
+        else if (!strcmp(argv[i], "--seed") && i + 1 < argc)
+            seed = uint32_t(strtoul(argv[++i], nullptr, 10));
+        else if (!strcmp(argv[i], "--repeat") && i + 1 < argc) {
+            const char* m = argv[++i];
+            repeat = !strcmp(m, "all") ? Repeat::All : !strcmp(m, "one") ? Repeat::One : Repeat::Off;
+        } else if (!strcmp(argv[i], "--shuffle"))
+            shuffle = true;
         else if (!strcmp(argv[i], "--params"))
             params = true;
         else if (!strcmp(argv[i], "--silent"))
@@ -102,10 +130,19 @@ int main(int argc, char** argv)
     AlsaSink sink(0, 0);
     if (params) {
         printf("%s\n", sink.params().c_str());
-        if (files.empty())
+        if (files.empty() && !statedir)
             return 0;
     }
-    if (files.empty()) {
+    PlayState restored;
+    bool have_state = false;
+    if (statedir) {
+        clean_tmp(statedir);
+        have_state = files.empty() && load_state(statedir, restored);
+        if (have_state)
+            printf("state: %zu tracks, index %u, position %llu\n", restored.paths.size(), restored.index,
+                   (unsigned long long)restored.position);
+    }
+    if (files.empty() && !have_state) {
         usage();
         return 2;
     }
@@ -113,6 +150,7 @@ int main(int argc, char** argv)
     signal(SIGTERM, on_signal);
     signal(SIGHUP, on_signal);
     signal(SIGPIPE, SIG_IGN);
+    signal(SIGUSR1, on_toggle);
 
     AlsaMixer mixer(0);
     Mixer* mx = mixer.ok() ? &mixer : nullptr;
@@ -125,6 +163,11 @@ int main(int argc, char** argv)
     } else {
         printf("mixer unavailable\n");
     }
+
+    Headset headset;
+    bool have_jack = headset.open(jack);
+    if (have_jack)
+        printf("headset %d, %s\n", headset.state(), headset.fd() >= 0 ? "uevents" : "polled");
 
     Engine eng(&sink, mx);
     eng.set_silent(silent);
@@ -151,18 +194,43 @@ int main(int argc, char** argv)
         fprintf(stderr, "engine start failed\n");
         return 1;
     }
-    printf("output thread %s\n", eng.rt() ? "SCHED_FIFO 10" : "SCHED_OTHER (no rt permission)");
+    printf("output thread %s, locked %zu KiB, rt section %zu KiB\n", eng.rt() ? "SCHED_FIFO 10" : "SCHED_OTHER (no rt permission)",
+           eng.locked_bytes() >> 10, eng.rt_bytes() >> 10);
     TaskStat p0;
     read_stat("/proc/self/stat", p0);
     double t0 = now_sec();
-    eng.play(files, 0);
+    PlayQueue queue(seed);
+    Session session(&eng, &queue);
+    if (have_state) {
+        session.restore(restored, false);
+    } else {
+        queue.set(files, 0, shuffle);
+        queue.set_repeat(repeat);
+        session.play_slot(0, 0, false);
+    }
 
-    double last_print = t0;
-    bool ended = false;
+    uint32_t saved_rev = queue.rev() - 1;
+    double last_print = t0, last_save = t0, last_jack = t0;
     uint32_t cur_rate = 0;
-    while (!g_stop && !ended) {
+    auto save = [&]() {
+        if (!statedir)
+            return;
+        PlayState st = session.snapshot();
+        if (st.rev != saved_rev && save_queue(statedir, st))
+            saved_rev = st.rev;
+        if (!save_state(statedir, st))
+            printf("state: write failed\n");
+        last_save = now_sec();
+    };
+    auto path_of = [&](uint32_t key) -> std::string {
+        int row = queue.row_of_key(key);
+        return row < 0 ? "?" : queue.path(uint32_t(row));
+    };
+    save();
+    while (!g_stop && session.status() != Session::Status::Stopped) {
         EngineEvent ev;
         while (eng.poll(ev)) {
+            session.handle(ev);
             switch (ev.type) {
             case EngineEvent::Opened:
                 cur_rate = ev.fmt.rate;
@@ -171,32 +239,62 @@ int main(int argc, char** argv)
                 break;
             case EngineEvent::OpenFailed:
                 printf("rejected rate %u in %u bit %u ch: %s\n", ev.fmt.rate, ev.fmt.bits, ev.fmt.channels,
-                       sink.error().c_str());
+                       sink.error());
                 break;
             case EngineEvent::Started:
-                printf("track %u %s at %.3f s\n", ev.track, files[ev.track].c_str(), now_sec() - t0);
+                cur_rate = ev.fmt.rate;
+                printf("track %u %s at %.3f s\n", queue.current_slot(), path_of(ev.track).c_str(), now_sec() - t0);
+                save();
                 break;
             case EngineEvent::Ended:
-                ended = true;
+            case EngineEvent::Decoding:
                 break;
             case EngineEvent::DecodeFailed:
-                printf("decode failed: %s\n", files[ev.track].c_str());
+                printf("decode failed: %s\n", path_of(ev.track).c_str());
                 break;
             case EngineEvent::ReadFailed:
-                printf("read failed: %s\n", files[ev.track].c_str());
+                printf("read failed: %s\n", path_of(ev.track).c_str());
                 break;
             }
         }
+        if (g_toggle) {
+            g_toggle = 0;
+            session.toggle();
+            printf("%s at %.3f s\n", eng.paused() ? "paused" : "resumed", now_sec() - t0);
+            save();
+        }
         double t = now_sec();
+        bool jack_changed = false;
+        if (have_jack && headset.fd() >= 0) {
+            pollfd pfd{headset.fd(), POLLIN, 0};
+            if (poll(&pfd, 1, 20) > 0)
+                jack_changed = headset.handle();
+        } else {
+            usleep(20000);
+        }
+        if (have_jack && t - last_jack >= 1) {
+            last_jack = t;
+            jack_changed |= headset.reread();
+        }
+        if (jack_changed) {
+            printf("headset %d at %.3f s\n", headset.state(), now_sec() - t0);
+            if (headset.state() == 0 && session.status() == Session::Status::Playing) {
+                session.pause();
+                printf("paused on unplug\n");
+                save();
+            }
+        }
         if (seconds > 0 && t - t0 >= seconds)
             break;
+        if (session.status() == Session::Status::Playing && t - last_save >= 60)
+            save();
         if (t - last_print >= 5) {
             last_print = t;
-            printf("t %.0f s track %u pos %.2f s xruns %u\n", t - t0, eng.playing_track(),
-                   cur_rate ? double(eng.position()) / cur_rate : 0.0, eng.xruns());
+            printf("t %.0f s track %u pos %.2f s xruns %u\n", t - t0, queue.current_slot(),
+                   cur_rate ? double(session.position()) / cur_rate : 0.0, eng.xruns());
         }
-        usleep(20000);
     }
+    save();
     double wall = now_sec() - t0;
     TaskStat dec{}, out{};
     task_stat(eng.decode_tid(), dec);

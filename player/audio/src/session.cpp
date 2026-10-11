@@ -1,0 +1,221 @@
+#include "session.h"
+
+namespace fa {
+
+namespace {
+
+constexpr uint32_t kAhead = 16;
+
+}
+
+void Session::feed(bool fresh, uint64_t frame)
+{
+    if (q_->empty())
+        return;
+    std::vector<std::string> paths;
+    std::vector<uint32_t> keys;
+    uint32_t slot = q_->current_slot();
+    uint32_t row = q_->row_at(slot);
+    paths.push_back(q_->path(row));
+    keys.push_back(q_->key(row));
+    last_slot_ = slot;
+    for (uint32_t s : q_->follow(slot, kAhead)) {
+        uint32_t r = q_->row_at(s);
+        paths.push_back(q_->path(r));
+        keys.push_back(q_->key(r));
+        last_slot_ = s;
+    }
+    cur_key_ = keys[0];
+    if (fresh) {
+        eng_->play(paths, 0, frame, &keys);
+        expecting_ = true;
+        pos_valid_ = false;
+        start_pos_ = frame;
+    } else {
+        eng_->edit(paths, 0, &keys);
+    }
+}
+
+void Session::top_up()
+{
+    if (status_ == Status::Stopped || q_->empty())
+        return;
+    uint32_t ahead = eng_->queued_ahead();
+    if (ahead >= kAhead / 2)
+        return;
+    std::vector<std::string> paths;
+    std::vector<uint32_t> keys;
+    for (uint32_t s : q_->follow(last_slot_, kAhead - ahead)) {
+        uint32_t r = q_->row_at(s);
+        paths.push_back(q_->path(r));
+        keys.push_back(q_->key(r));
+        last_slot_ = s;
+    }
+    if (!paths.empty())
+        eng_->extend(paths, &keys);
+}
+
+void Session::play_slot(uint32_t slot, uint64_t frame, bool paused)
+{
+    if (!q_->select_slot(slot))
+        return;
+    fails_ = 0;
+    if (paused && !eng_->paused())
+        eng_->pause();
+    status_ = paused ? Status::Paused : Status::Playing;
+    feed(true, frame);
+    if (!paused && eng_->paused())
+        eng_->resume();
+}
+
+void Session::pause()
+{
+    if (status_ != Status::Playing)
+        return;
+    eng_->pause();
+    status_ = Status::Paused;
+}
+
+void Session::resume()
+{
+    if (status_ == Status::Paused) {
+        eng_->resume();
+        status_ = Status::Playing;
+    } else if (status_ == Status::Stopped && !q_->empty()) {
+        play_slot(q_->current_slot(), 0, false);
+    }
+}
+
+void Session::toggle()
+{
+    if (status_ == Status::Playing)
+        pause();
+    else
+        resume();
+}
+
+bool Session::next()
+{
+    int s = q_->next_slot();
+    if (s < 0)
+        return false;
+    play_slot(uint32_t(s), 0, status_ == Status::Paused);
+    return true;
+}
+
+void Session::prev()
+{
+    int s = q_->prev_slot();
+    if (s < 0)
+        seek(0);
+    else
+        play_slot(uint32_t(s), 0, status_ == Status::Paused);
+}
+
+void Session::seek(uint64_t frame)
+{
+    if (status_ == Status::Stopped)
+        return;
+    eng_->seek_key(frame, cur_key_);
+    pos_valid_ = false;
+    start_pos_ = frame;
+}
+
+void Session::requeue()
+{
+    if (status_ == Status::Stopped)
+        return;
+    if (q_->empty()) {
+        stop_all();
+        return;
+    }
+    if (q_->row_of_key(cur_key_) < 0)
+        play_slot(q_->current_slot(), 0, status_ == Status::Paused);
+    else
+        feed(false, 0);
+}
+
+void Session::stop_all()
+{
+    eng_->play({}, 0);
+    status_ = Status::Stopped;
+    expecting_ = false;
+    pos_valid_ = false;
+    start_pos_ = 0;
+}
+
+void Session::handle(const EngineEvent& ev)
+{
+    if (status_ == Status::Stopped)
+        return;
+    if (ev.type == EngineEvent::Started) {
+        if (expecting_ && ev.track != cur_key_)
+            return;
+        expecting_ = false;
+        pos_valid_ = true;
+        if (q_->select_key(ev.track))
+            cur_key_ = ev.track;
+        top_up();
+    } else if (ev.type == EngineEvent::Decoding) {
+        fails_ = 0;
+        top_up();
+    } else if (ev.type == EngineEvent::DecodeFailed || ev.type == EngineEvent::ReadFailed) {
+        if (!fails_++)
+            first_fail_ = ev.track;
+        if (expecting_ && ev.track == cur_key_)
+            expecting_ = false;
+        if (fails_ >= q_->count()) {
+            q_->select_key(first_fail_);
+            cur_key_ = first_fail_;
+            stop_all();
+        } else {
+            top_up();
+        }
+    } else if (ev.type == EngineEvent::Ended) {
+        if (!eng_->final_end(ev.gen))
+            return;
+        if (q_->follow(last_slot_, 1).empty()) {
+            status_ = Status::Stopped;
+            pos_valid_ = false;
+            start_pos_ = 0;
+        } else {
+            top_up();
+        }
+    }
+}
+
+uint64_t Session::position() const
+{
+    return pos_valid_ ? eng_->position() : start_pos_;
+}
+
+void Session::restore(const PlayState& st, bool paused)
+{
+    q_->set(st.paths, int(st.index), false);
+    q_->set_repeat(st.repeat);
+    if (st.shuffle) {
+        q_->set_shuffle(true);
+        q_->set_order(st.order);
+    }
+    q_->set_rev(st.rev);
+    if (!q_->empty())
+        play_slot(q_->current_slot(), st.position, paused);
+}
+
+PlayState Session::snapshot() const
+{
+    PlayState st;
+    for (uint32_t r = 0; r < q_->count(); r++)
+        st.paths.push_back(q_->path(r));
+    if (q_->shuffle())
+        st.order = q_->order();
+    st.index = q_->current_row();
+    st.position = status_ == Status::Stopped ? 0 : position();
+    st.shuffle = q_->shuffle();
+    st.repeat = q_->repeat();
+    st.playing = status_ == Status::Playing;
+    st.rev = q_->rev();
+    return st;
+}
+
+}

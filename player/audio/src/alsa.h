@@ -13,13 +13,14 @@ public:
     AlsaSink(unsigned card, unsigned device) : card_(card), device_(device) {}
     ~AlsaSink() override { close(); }
     bool open(const PcmFormat& in, SinkInfo& info) override;
+    bool prepare() override;
     int write(const void* data, uint32_t frames) override;
     bool position(uint32_t& delay, timespec& ts) override;
     void flush() override;
     void drain() override;
     void close() override;
     uint32_t xruns() const override { return xruns_; }
-    const std::string& error() const { return error_; }
+    const char* error() const { return error_; }
     std::string params() const;
 
 private:
@@ -28,7 +29,8 @@ private:
     SinkInfo info_;
     uint32_t rate_ = 0;
     uint32_t xruns_ = 0;
-    std::string error_;
+    char error_[160] = {};
+    void set_error(const char* e);
 };
 
 class AlsaMixer : public Mixer {
@@ -40,12 +42,14 @@ public:
     bool set_volume(int value) override;
     bool get_mute(bool& on) override;
     bool set_mute(bool on) override;
+    bool set_port(int value) override;
 
 private:
     struct mixer* mixer_ = nullptr;
     struct mixer_ctl* left_ = nullptr;
     struct mixer_ctl* right_ = nullptr;
     struct mixer_ctl* mute_ = nullptr;
+    struct mixer_ctl* port_ = nullptr;
 };
 
 }

@@ -166,7 +166,7 @@ void PivotMotion::compose(const Surface& layer, Canvas& c, Rect area, pos64 top,
     }
 }
 
-bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx alpha)
+bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx alpha, bool focused)
 {
     bool ok = true;
     int h = px(tok::rowHeight);
@@ -186,6 +186,16 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     else
         base = top + (h - f.ascent(ps.px) - f.descent(ps.px)) / 2 + f.ascent(ps.px);
     fx x = tok::hubEdge;
+    if (r.ring && g) {
+        int d = px(tok::rowRing), cx = px(tok::hubEdge) + d / 2, cy = top + h / 2;
+        int a = alpha256(focused ? tok::alpha_full : tok::alpha_mid);
+        Rect keep = c.clip();
+        c.set_clip(band.intersect(keep));
+        draw_centered(c, g->ring(d, px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle)), cx, cy, kWhite, a);
+        draw_centered(c, g->glyph("play", d / 2), cx, cy, kWhite, a);
+        c.set_clip(keep);
+        x += tok::songIndent;
+    }
     if (!r.number.empty()) {
         ok = draw_clipped(c, f, role::listCount.style(), r.number, to64(tok::hubEdge), base, alpha256(role::listCount.alpha),
                           band) && ok;

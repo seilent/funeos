@@ -1,0 +1,111 @@
+#pragma once
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "../lib/playlists.h"
+#include "detail.h"
+
+namespace fd {
+
+std::string songs_label(size_t n);
+
+class PlaylistRows : public ListModel {
+public:
+    std::shared_ptr<const PlaylistSet> set;
+    const Player* player = nullptr;
+    int count() const override { return 1 + (set ? (int)set->lists.size() : 0); }
+    void fill(int row, Row& out) const override;
+    uint64_t key(int row, int) const override;
+    bool find(uint64_t key, int& row, int& col) const override;
+};
+
+class PlaylistsPage : public DetailPage {
+public:
+    PlaylistsPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
+    void start();
+    void open(std::shared_ptr<const Snapshot> s, std::shared_ptr<const PlaylistSet> p, const Player* pl, int64_t now);
+    void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
+    void set_playlists(std::shared_ptr<const PlaylistSet> p, int64_t now);
+    void sync(int64_t now);
+    bool stale() const { return rows_.player && rows_.player->slots() != slots_; }
+    void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
+    Act event(const Event& e, int64_t now) override;
+    bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
+    ListView& pane() override { return list_; }
+    const ListView& pane() const override { return list_; }
+    bool animating(int64_t now) const { return DetailPage::animating(now) || (count_at_ >= 0 && now - count_at_ < 2 * swap_ms()); }
+    bool on_now_playing() const { return list_.focus_row() == 0; }
+    const Playlist* focused() const;
+
+protected:
+    void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
+    Rect content_rect() const override;
+
+private:
+    static int swap_ms();
+    std::string count_text() const;
+    void draw_count(Canvas& c, int64_t now);
+
+    Chrome chrome_;
+    PlaylistRows rows_;
+    ListView list_;
+    uint32_t slots_ = 0;
+    std::string shown_count_, next_count_;
+    int64_t count_at_ = -1;
+};
+
+class HistoryRows : public ListModel {
+public:
+    std::shared_ptr<const Snapshot> s;
+    std::vector<uint32_t> items;
+    bool albums = false;
+    int count() const override { return (int)items.size(); }
+    void fill(int row, Row& out) const override;
+    uint64_t key(int row, int) const override;
+    bool find(uint64_t key, int& row, int& col) const override;
+};
+
+class HistoryPage : public DetailPage {
+public:
+    HistoryPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
+    void start();
+    void open(std::shared_ptr<const Snapshot> s, const Marks* m, const std::vector<uint32_t>& newest, int64_t now);
+    void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
+    void refresh(const Marks* m, const std::vector<uint32_t>& newest, int64_t now);
+    bool stale(const Marks* m) const { return m && m->rev() != rev_; }
+    void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
+    Act event(const Event& e, int64_t now) override;
+    bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
+    ListView& pane() override { return panes_[pivot_]; }
+    const ListView& pane() const override { return panes_[pivot_]; }
+    bool idle(int64_t now) const override { return DetailPage::idle(now) && !motion_.active(now) && !chrome_.moving(now); }
+    int pivot() const { return pivot_; }
+    void set_pivot(int p);
+    void switch_pivot(int p, int64_t now);
+    void land();
+    void set_scratch(Surface s) { scratch_ = s; }
+    bool row_target(Kind& k, uint32_t& index) const;
+
+protected:
+    void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
+    Rect content_rect() const override;
+
+private:
+    void load(const Marks* m, const std::vector<uint32_t>& newest);
+    void draw_motion(Canvas& c, int64_t now);
+
+    Chrome chrome_;
+    PivotMotion motion_;
+    Surface scratch_;
+    HistoryRows rows_[2];
+    ListView panes_[2];
+    int pivot_ = 0, from_pivot_ = 0;
+    uint32_t rev_ = 0;
+    std::vector<uint32_t> newest_;
+    std::unordered_map<uint64_t, uint32_t> ids_;
+    const Snapshot* ids_for_ = nullptr;
+};
+
+}

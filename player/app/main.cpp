@@ -364,8 +364,13 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     std::vector<std::string> f = split(screen);
     std::string kind = f[0];
     std::shared_ptr<const Snapshot> snap = kind == "scan" ? nullptr : Snapshot::load(dirs.data, &err);
-    if (snap)
+    if (snap) {
         app.set_library(snap, newest_albums(*snap, dirs.data, kNewest));
+        PlaylistSet lists;
+        bool none = kind == "playlists" && f.size() > 2 && f[2] == "none";
+        if (!none && load_playlists(dirs.data, snap->head().paths_stamp, lists))
+            app.set_playlists(std::make_shared<const PlaylistSet>(std::move(lists)));
+    }
     auto num = [&](size_t i, int def) { return f.size() > i && !f[i].empty() ? atoi(f[i].c_str()) : def; };
     std::vector<std::pair<int, std::function<void(int)>>> acts;
     int end = 1000;
@@ -575,6 +580,25 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at = knob(at, num(2, 0));
         }
         end = at + num(1, 500);
+    } else if (kind == "playlists" || kind == "history") {
+        bool hist = kind == "history";
+        if (hist && !(f.size() > 2 && f[2] == "empty"))
+            seed("full");
+        int at = knob(1000, hist ? 3 : 2) + 120;
+        key(at, Ev::KnobSelect);
+        at += 1800;
+        std::string how = f.size() > 2 ? f[2] : "";
+        if (how == "new" || how == "t5") {
+            acts.push_back({at, [&app](int t) { app.history_page().switch_pivot(1, t); }});
+            if (how == "new")
+                at += 1000;
+        } else if (how == "sheet") {
+            at = knob(at, 1);
+            acts.push_back({at, [&](int t) { app.open_sheet(t); }});
+        } else {
+            at = knob(at, num(2, 0));
+        }
+        end = at + num(1, 500);
     } else if (kind == "added") {
         int at = detail(0, "1") + 1200;
         knob(at, 1);
@@ -714,7 +738,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N]], "
                         "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
-                        "settings:MS[:N|edit[:N]|editkey:ROW|accent|folders|about|clock|bottom|update|updated|updatefail:N], added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
+                        "settings:MS[:N|edit[:N]|editkey:ROW|accent|folders|about|clock|bottom|update|updated|updatefail:N], "
+                        "playlists:MS[:N|sheet|none], history:MS[:N|new|t5|sheet|empty], added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|qp|qplong], hold:MS, "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
@@ -890,6 +915,11 @@ int run_scan(int argc, char** argv)
                file_kb(o.data_dir + "/" + kPathsFile), st.error.empty() ? "" : ", ", st.error.c_str());
         if (!s)
             return 1;
+        PlaylistSet set = build_playlists(*s, o.data_dir, o.root, st.playlists);
+        std::vector<uint8_t> b = playlists_bytes(set);
+        if (!write_atomic(o.data_dir + "/" + kPlaylistsFile, b.data(), b.size()))
+            return 1;
+        printf("SCAN pass %d: %zu playlists\n", pass + 1, set.lists.size());
         old = s;
     }
     return 0;
@@ -1187,6 +1217,10 @@ int main(int argc, char** argv)
                     printf("funeos: library snapshot %u tracks %u albums %u artists\n", snap->tracks(), snap->albums(),
                            snap->artists());
                     app.set_library(snap, std::move(newest));
+                }
+                if (std::shared_ptr<const PlaylistSet> pl = library.take_playlists()) {
+                    printf("funeos: %zu playlists\n", pl->lists.size());
+                    app.set_playlists(pl);
                 }
             } else if (fd == art.event_fd()) {
                 if (tiles.pump())

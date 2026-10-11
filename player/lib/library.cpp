@@ -89,6 +89,26 @@ std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest)
     return s;
 }
 
+std::shared_ptr<const PlaylistSet> Library::take_playlists()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    std::shared_ptr<const PlaylistSet> p;
+    p.swap(lists_);
+    return p;
+}
+
+void Library::publish_lists(PlaylistSet set)
+{
+    std::vector<uint8_t> b = playlists_bytes(set);
+    std::string path = o_.data_dir + "/" + kPlaylistsFile;
+    if (persist_)
+        persist_->write(path, std::move(b));
+    else
+        write_atomic(path, b.data(), b.size());
+    std::lock_guard<std::mutex> l(mu_);
+    lists_ = std::make_shared<const PlaylistSet>(std::move(set));
+}
+
 ScanStats Library::last() const
 {
     std::lock_guard<std::mutex> l(mu_);
@@ -103,9 +123,13 @@ void Library::run()
     if (cur) {
         fprintf(stderr, "funeos: library %u tracks from %s\n", cur->tracks(), o_.data_dir.c_str());
         std::vector<uint32_t> nw = newest_albums(*cur, o_.data_dir, kNewest);
+        PlaylistSet set;
+        bool lists = load_playlists(o_.data_dir, cur->head().paths_stamp, set);
         std::lock_guard<std::mutex> l(mu_);
         ready_ = cur;
         newest_.swap(nw);
+        if (lists)
+            lists_ = std::make_shared<const PlaylistSet>(std::move(set));
     } else {
         fprintf(stderr, "funeos: library.bin %s, scanning from scratch\n", err.c_str());
     }
@@ -133,6 +157,8 @@ void Library::run()
         std::vector<uint32_t> nw;
         if (fresh)
             nw = newest_albums(*next, o_.data_dir, kNewest);
+        if (next && st.status == ScanStatus::Done)
+            publish_lists(build_playlists(*next, o_.data_dir, o_.root, st.playlists));
         {
             std::lock_guard<std::mutex> l(mu_);
             last_ = st;
@@ -145,10 +171,10 @@ void Library::run()
             scanning_ = false;
         }
         cv_.notify_all();
-        if (fresh) {
+        if (fresh)
             cur = next;
+        if (fresh || (next && st.status == ScanStatus::Done))
             signal_fd(efd_);
-        }
     }
 }
 

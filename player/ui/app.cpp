@@ -52,7 +52,7 @@ const char* phase_name(Phase p)
 App::App(Fonts& fonts, TileCache& tiles)
     : fonts_(fonts), tiles_(tiles), hub_(fonts, tiles), rows_(kMemH), cols_(kMemW), np_(fonts, tiles, glyphs_),
       artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), settings_(fonts),
-      qp_(fonts, tiles)
+      playlists_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), qp_(fonts, tiles)
 {
     items_ = {
         {"music", "artists albums songs genres playlists"},
@@ -81,12 +81,15 @@ void App::start(int64_t now)
     hub_.start();
     hub_.set_scratch(layer_[0].surface());
     artist_.set_scratch(layer_[0].surface());
+    history_.set_scratch(layer_[0].surface());
     np_.set_battery(&battery_);
     album_.set_battery(&battery_);
     artist_.start();
     album_.start();
     queue_.start();
     settings_.start();
+    playlists_.start();
+    history_.start();
     rebuild_quickplay();
     for (size_t i = 0; i < items_.size(); i++)
         items_[i].alpha.set(i == (size_t)focus_ ? tok::type_homeItem_alpha : tok::type_homeItem_alphaDim);
@@ -340,9 +343,16 @@ void App::select(int64_t now)
     if (phase_ != Phase::Home && phase_ != Phase::HomeEnter)
         return;
     PageId id = PageId::Hub;
-    if (strcmp(items_[focus_].name, "settings") == 0) {
+    const char* name = items_[focus_].name;
+    if (strcmp(name, "settings") == 0) {
         id = PageId::Settings;
         settings_.open(prefs(), settings_info(), now);
+    } else if (strcmp(name, "playlists") == 0) {
+        id = PageId::Playlists;
+        playlists_.open(hub_.library(), lists_, player_, now);
+    } else if (strcmp(name, "history") == 0) {
+        id = PageId::History;
+        history_.open(hub_.library(), marks_, newest_, now);
     } else if (focus_ != 0) {
         fprintf(stderr, "funeos: %s has no page yet\n", items_[focus_].name);
         return;
@@ -382,6 +392,10 @@ const char* App::page_name() const
         return "queue";
     case PageId::Settings:
         return "settings";
+    case PageId::Playlists:
+        return "playlists";
+    case PageId::History:
+        return "history";
     }
     return "?";
 }
@@ -407,6 +421,12 @@ void App::render_page(PageId id, Canvas& c, int64_t now, fx fly, bool hide_focus
     case PageId::Settings:
         settings_.render(c, now, fly, hide_focus);
         break;
+    case PageId::Playlists:
+        playlists_.render(c, now, fly, hide_focus);
+        break;
+    case PageId::History:
+        history_.render(c, now, fly, hide_focus);
+        break;
     }
 }
 
@@ -430,6 +450,12 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
     case PageId::Settings:
         settings_.step(now);
         return settings_.update(c, now);
+    case PageId::Playlists:
+        playlists_.step(now);
+        return playlists_.update(c, now);
+    case PageId::History:
+        history_.step(now);
+        return history_.update(c, now);
     }
     return {};
 }
@@ -449,6 +475,10 @@ bool App::page_animating(PageId id, int64_t now) const
         return queue_.animating(now);
     case PageId::Settings:
         return settings_.animating(now);
+    case PageId::Playlists:
+        return playlists_.animating(now);
+    case PageId::History:
+        return history_.animating(now);
     }
     return false;
 }
@@ -468,6 +498,10 @@ bool App::page_idle(PageId id, int64_t now) const
         return queue_.idle(now);
     case PageId::Settings:
         return settings_.idle(now);
+    case PageId::Playlists:
+        return playlists_.idle(now);
+    case PageId::History:
+        return history_.idle(now);
     }
     return true;
 }
@@ -478,8 +512,7 @@ void App::push_page(PageId id, int64_t now)
         return;
     cancel_touch();
     toast_.hide();
-    hub_.land();
-    artist_.land();
+    land_pages();
     fonts_.begin_frame(-1);
     Canvas c(layer_[0].surface());
     render_page(top(), c, now, 0, false);
@@ -500,8 +533,7 @@ void App::pop_page(int64_t now)
         settings_.confirm(now);
     cancel_touch();
     toast_.hide();
-    hub_.land();
-    artist_.land();
+    land_pages();
     fonts_.begin_frame(-1);
     Canvas c(layer_[0].surface());
     render_page(top(), c, now, 0, false);
@@ -511,6 +543,13 @@ void App::pop_page(int64_t now)
     phase_ = Phase::PageExit;
     phase_start_ = now;
     phase_end_ = now + ms(tok::motion_turnstileOut);
+}
+
+void App::land_pages()
+{
+    hub_.land();
+    artist_.land();
+    history_.land();
 }
 
 void App::begin_enter(Turn t, int64_t now)
@@ -650,8 +689,7 @@ int App::home_hit(fx x, fx y) const
 
 void App::snapshot_page(int64_t now, bool hide_focus)
 {
-    hub_.land();
-    artist_.land();
+    land_pages();
     if (stack_.empty())
         ensure_sprites(now);
     fonts_.begin_frame(-1);
@@ -811,6 +849,32 @@ void App::sys_event(const SysEvent& e, int64_t now)
         break;
     }
     }
+}
+
+void App::apply_lists(int64_t now)
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    if (lists_ && (!lib || lists_->stamp != lib->head().paths_stamp)) {
+        lists_.reset();
+        playlists_.set_playlists(nullptr, now);
+    }
+    if (!pending_lists_ || pending_ || !page_settled())
+        return;
+    std::shared_ptr<const PlaylistSet> p = std::move(pending_lists_);
+    if (!lib || p->stamp != lib->head().paths_stamp)
+        return;
+    lists_ = std::move(p);
+    size_t n = lists_->lists.size();
+    lists_sub_ = n ? std::to_string(n) + (n == 1 ? " playlist" : " playlists") : "now playing saved";
+    for (Item& it : items_)
+        if (strcmp(it.name, "playlists") == 0) {
+            it.sub = lists_sub_.c_str();
+            it.sub_w64 = fonts_.width64(role::homeSubtitle.style(), it.sub);
+        }
+    menu_stale_ = true;
+    full_ = true;
+    if (in_stack(PageId::Playlists))
+        playlists_.set_playlists(lists_, now);
 }
 
 void App::set_prefs(PrefStore* p)
@@ -1047,6 +1111,18 @@ bool App::sheet_target(SheetTarget& t)
         } else if (!library_sheet(Kind::Artist, artist_.artist(), t)) {
             return false;
         }
+    } else if (top() == PageId::Playlists) {
+        const Playlist* pl = playlists_.focused();
+        if (!pl || pl->tracks.empty())
+            return false;
+        t.kind = Kind::Album;
+        t.tracks = pl->tracks;
+        t.title = pl->name;
+        sheet_verbs_ = {"play", "play next", "add to queue", "shuffle"};
+        return true;
+    } else if (top() == PageId::History) {
+        if (!history_.row_target(k, idx) || !library_sheet(k, idx, t))
+            return false;
     } else if (top() == PageId::Album) {
         std::vector<uint32_t> rows;
         uint32_t start = 0;
@@ -1115,6 +1191,10 @@ bool App::pressed_item() const
         return queue_.pressed_item();
     case PageId::Settings:
         return settings_.pressed_item();
+    case PageId::Playlists:
+        return playlists_.pressed_item();
+    case PageId::History:
+        return history_.pressed_item();
     case PageId::Np:
         return false;
     }
@@ -1129,6 +1209,8 @@ void App::cancel_touch()
     album_.cancel_touch();
     queue_.cancel_touch();
     settings_.cancel_touch();
+    playlists_.cancel_touch();
+    history_.cancel_touch();
     np_.cancel_touch();
     touch_down_ = touch_menu_ = lp_armed_ = false;
     touch_item_ = -1;
@@ -1456,6 +1538,18 @@ void App::event(const Event& e, int64_t now)
         settings_act(settings_.event(e, now), now);
         return;
     }
+    if (phase_ == Phase::Page && top() == PageId::Playlists) {
+        DetailPage::Act a = playlists_.event(e, now);
+        if (a == DetailPage::Act::Play && playlists_.on_now_playing())
+            open_now_playing(now);
+        else
+            detail_act(playlists_, a, now);
+        return;
+    }
+    if (phase_ == Phase::Page && top() == PageId::History) {
+        detail_act(history_, history_.event(e, now), now);
+        return;
+    }
     if (phase_ != Phase::Home && phase_ != Phase::HomeEnter)
         return;
     switch (e.kind) {
@@ -1514,6 +1608,8 @@ void App::full_redraw()
     album_.invalidate();
     queue_.invalidate();
     settings_.invalidate();
+    playlists_.invalidate();
+    history_.invalidate();
 }
 
 void App::poll_player(int64_t now)
@@ -1701,6 +1797,14 @@ bool App::animating() const
         return true;
     if (phase_ == Phase::Page && top() == PageId::Queue && queue_.stale())
         return true;
+    if (pending_lists_ && !pending_ && page_settled())
+        return true;
+    if (lists_ && hub_.library() && lists_->stamp != hub_.library()->head().paths_stamp && page_settled())
+        return true;
+    if (phase_ == Phase::Page && top() == PageId::Playlists && playlists_.stale())
+        return true;
+    if (phase_ == Phase::Page && top() == PageId::History && history_.stale(marks_))
+        return true;
     if (phase_ == Phase::Page && top() == PageId::Album && album_.status_stale())
         return true;
     if (phase_ == Phase::Page && top() == PageId::Hub && hub_.scan_stale(now_))
@@ -1844,7 +1948,7 @@ void App::draw_warp(int64_t now, Presenter& p)
         angle = fx_lerp(0, to, curve(Curve::ExpIn6, t));
         a = e < ms(tok::motion_turnstileOutHold) ? 256 : 0;
         if (turn_ == Turn::Out80 && (top() == PageId::Hub || top() == PageId::Artist || top() == PageId::Queue ||
-                                     top() == PageId::Settings)) {
+                                     top() == PageId::Settings || top() == PageId::Playlists || top() == PageId::History)) {
             fx fly = curve(Curve::ExpOut6, progress(e, ms(tok::motion_headerOut)));
             Canvas lc(layer_[0].surface());
             if (fly)
@@ -1998,11 +2102,14 @@ void App::frame(int64_t now, Presenter& p)
         else
             album_.release(now);
         queue_.set_library(pending_, now);
+        playlists_.set_library(pending_, now);
+        history_.set_library(pending_, now);
         tiles_.set_library(pending_);
         if (player_)
             player_->set_library(pending_);
         pending_.reset();
         newest_ = std::move(pending_newest_);
+        history_.refresh(marks_, newest_, now);
         rebuild_quickplay();
         if (marks_ && hub_.library()->tracks() > 0)
             for (Pin pin : std::vector<Pin>(qp_.unresolved()))
@@ -2031,6 +2138,11 @@ void App::frame(int64_t now, Presenter& p)
         queue_.sync(now);
     if (phase_ == Phase::Page && top() == PageId::Album && album_.status_stale())
         album_.invalidate();
+    apply_lists(now);
+    if (phase_ == Phase::Page && top() == PageId::Playlists)
+        playlists_.sync(now);
+    if (phase_ == Phase::Page && top() == PageId::History && history_.stale(marks_) && history_.idle(now))
+        history_.refresh(marks_, newest_, now);
     if (over_ != Over::None) {
         draw_overlay(now, p);
         return;

@@ -18,6 +18,7 @@
 #include "hud.h"
 #include "nowplaying.h"
 #include "overlay.h"
+#include "pages.h"
 #include "marks.h"
 #include "player.h"
 #include "prefs.h"
@@ -29,7 +30,7 @@
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings };
+enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History };
 enum class Over { None, Sheet, Dialog, Jump, Volume };
 
 const char* phase_name(Phase p);
@@ -50,6 +51,9 @@ public:
     AlbumPage& album_page() { return album_; }
     QueuePage& queue_page() { return queue_; }
     SettingsPage& settings_page() { return settings_; }
+    PlaylistsPage& playlists_page() { return playlists_; }
+    HistoryPage& history_page() { return history_; }
+    void set_playlists(std::shared_ptr<const PlaylistSet> p) { pending_lists_ = std::move(p); }
     Over overlay() const { return over_; }
     bool overlay_moving() const { return over_ != Over::None && over_moving_; }
     int focus() const { return focus_; }
@@ -169,6 +173,8 @@ private:
     void apply_prefs(const Prefs& p, int64_t now);
     void usb_mode_to(UsbMode m, int64_t now);
     SettingsInfo settings_info() const;
+    void apply_lists(int64_t now);
+    void land_pages();
     bool sheet_target(SheetTarget& t);
     bool library_sheet(Kind k, uint32_t index, SheetTarget& t) const;
     void run_sheet_verb(const std::string& verb, int64_t now);
@@ -251,6 +257,10 @@ private:
     AlbumPage album_;
     QueuePage queue_;
     SettingsPage settings_;
+    PlaylistsPage playlists_;
+    HistoryPage history_;
+    std::shared_ptr<const PlaylistSet> lists_, pending_lists_;
+    std::string lists_sub_;
     SheetTarget sheet_;
     std::vector<std::string> sheet_verbs_;
     int64_t lp_at_ = -1;

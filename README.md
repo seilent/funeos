@@ -29,8 +29,11 @@ build/kverify.sh
 Images land in `work/out/funeos-<variant>.upt`. Variants:
 - `stock`: the stock rootfs repacked unchanged.
 - `adb`: adds `/etc/init.d/S95_funeos_adb`, which starts ADB at boot.
+- `player`: `adb` plus `funeos`, its fonts and launcher `funeos.sh`, started by S92 in place of the stock player.
+  Needs `player/build.sh mips` first. Crash fallback to stock; see docs/DEVICE.md.
 
-`kverify.sh` needs passwordless `sudo -n` and the `nandsim` module.
+`kverify.sh` needs passwordless `sudo -n` and the `nandsim` module. `build/launcher-test.sh` checks `funeos.sh`
+with the stock busybox under `qemu-mipsel-static`.
 
 ## Benchmark
 
@@ -48,8 +51,8 @@ player/build.sh
 ```
 
 Builds host and MIPS `funeos`, runs the host and qemu tests and writes screenshots of a generated demo library to
-`player/out/shots/`. See
-docs/PLAYER.md.
+`player/out/shots/`. See docs/PLAYER.md. `player/dev.sh` pushes a build to an AP80 on the `player`
+variant and restarts it.
 
 ## Docs
 
@@ -57,4 +60,4 @@ docs/PLAYER.md.
 - docs/FIRMWARE.md: what `fw.sh` and `kverify.sh` do and check
 - docs/BENCH.md: benchmark tests and output
 - docs/PLAYER.md: `funeos` build, rendering, input, demo and device runs
-- docs/DEVICE.md: device procedure, backup and flashing
+- docs/DEVICE.md: device procedure, backup, flashing, launcher, dev loop and way back

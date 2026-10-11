@@ -86,11 +86,11 @@ for v in "${variants[@]}"; do
         unexpected "$out/orig.sha" "$out/$v.sha" sha
         lines "$out/orig.links" "$out/$v.links"
         lines "$out/orig.xattr" "$out/$v.xattr"
-        while read -r p type mode; do
+        while read -r p type mode from; do
             got=$(awk -F'\t' -v p="$p" '$1 == p {print $2, $3, $4, $5}' "$out/$v.list")
             [[ $got == "$type $mode 1001 1001" ]] || echo "overlay $p: image has '$got', expected '$type $mode 1001 1001'"
             if [[ $type == f ]]; then
-                want=$(sha256sum < "$repo/overlay/$v/${p#./}" | cut -c1-64)
+                want=$(sha256sum < "$repo/overlay/$from/${p#./}" | cut -c1-64)
                 have=$(awk -v p="$p" '$2 == p {print $1}' "$out/$v.sha")
                 [[ $have == "$want" ]] || echo "overlay $p: image sha256 '$have', source '$want'"
             fi

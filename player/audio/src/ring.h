@@ -1,0 +1,145 @@
+#pragma once
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include "format.h"
+
+namespace fa {
+
+template <typename T, uint32_t N>
+class SpscQueue {
+public:
+    bool push(const T& v)
+    {
+        uint32_t h = head_.load(std::memory_order_relaxed);
+        if (h - tail_.load(std::memory_order_acquire) == N)
+            return false;
+        items_[h % N] = v;
+        head_.store(h + 1, std::memory_order_release);
+        return true;
+    }
+    bool pop(T& v)
+    {
+        uint32_t t = tail_.load(std::memory_order_relaxed);
+        if (t == head_.load(std::memory_order_acquire))
+            return false;
+        v = items_[t % N];
+        tail_.store(t + 1, std::memory_order_release);
+        return true;
+    }
+
+private:
+    T items_[N];
+    std::atomic<uint32_t> head_{0};
+    std::atomic<uint32_t> tail_{0};
+};
+
+enum RecKind : uint32_t { REC_DATA = 1, REC_END = 2, REC_PAD = 3 };
+
+struct RecHeader {
+    uint32_t kind;
+    uint32_t size;
+    uint32_t gen;
+    uint32_t track;
+    PcmFormat fmt;
+    uint32_t frames;
+    uint64_t start_frame;
+};
+
+static_assert(sizeof(RecHeader) <= 64, "record header fits the record alignment");
+
+class PcmRing {
+public:
+    explicit PcmRing(uint32_t capacity = 1u << 20) : cap_(capacity)
+    {
+        buf_ = static_cast<uint8_t*>(aligned_alloc(64, cap_));
+        memset(buf_, 0, cap_);
+    }
+    ~PcmRing() { free(buf_); }
+    PcmRing(const PcmRing&) = delete;
+    PcmRing& operator=(const PcmRing&) = delete;
+
+    uint8_t* data() { return buf_; }
+    uint32_t capacity() const { return cap_; }
+
+    static uint32_t record_size(uint32_t payload) { return (sizeof(RecHeader) + payload + 63u) & ~63u; }
+
+    RecHeader* reserve(uint32_t payload)
+    {
+        uint32_t need = record_size(payload);
+        if (need + sizeof(RecHeader) > cap_ / 2)
+            return nullptr;
+        uint32_t h = head_.load(std::memory_order_relaxed);
+        uint32_t t = tail_.load(std::memory_order_acquire);
+        uint32_t used = h - t;
+        uint32_t off = h % cap_;
+        uint32_t contig = cap_ - off;
+        if (contig < need) {
+            if (cap_ - used < contig + need)
+                return nullptr;
+            RecHeader* pad = reinterpret_cast<RecHeader*>(buf_ + off);
+            pad->kind = REC_PAD;
+            pad->size = contig;
+            head_.store(h + contig, std::memory_order_release);
+            h += contig;
+            off = 0;
+            used += contig;
+        }
+        if (cap_ - used < need)
+            return nullptr;
+        RecHeader* r = reinterpret_cast<RecHeader*>(buf_ + off);
+        r->size = need;
+        return r;
+    }
+
+    void commit(RecHeader* r)
+    {
+        uint32_t h = head_.load(std::memory_order_relaxed);
+        head_.store(h + r->size, std::memory_order_release);
+    }
+
+    uint32_t used_bytes() const
+    {
+        return head_.load(std::memory_order_acquire) - tail_.load(std::memory_order_relaxed);
+    }
+
+    const RecHeader* peek()
+    {
+        for (;;) {
+            uint32_t t = tail_.load(std::memory_order_relaxed);
+            if (t == head_.load(std::memory_order_acquire))
+                return nullptr;
+            const RecHeader* r = reinterpret_cast<const RecHeader*>(buf_ + t % cap_);
+            if (r->kind != REC_PAD)
+                return r;
+            tail_.store(t + r->size, std::memory_order_release);
+        }
+    }
+
+    void release()
+    {
+        uint32_t t = tail_.load(std::memory_order_relaxed);
+        const RecHeader* r = reinterpret_cast<const RecHeader*>(buf_ + t % cap_);
+        tail_.store(t + r->size, std::memory_order_release);
+    }
+
+private:
+    uint8_t* buf_;
+    uint32_t cap_;
+    alignas(64) std::atomic<uint32_t> head_{0};
+    alignas(64) std::atomic<uint32_t> tail_{0};
+};
+
+inline const uint8_t* rec_payload(const RecHeader* r)
+{
+    return reinterpret_cast<const uint8_t*>(r) + sizeof(RecHeader);
+}
+
+inline uint8_t* rec_payload(RecHeader* r)
+{
+    return reinterpret_cast<uint8_t*>(r) + sizeof(RecHeader);
+}
+
+}

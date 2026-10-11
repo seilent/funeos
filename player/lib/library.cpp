@@ -79,7 +79,6 @@ ScanStats Library::last() const
 void Library::run()
 {
     lower_priority(19, true);
-    remove_tmp(o_.data_dir);
     std::string err;
     std::shared_ptr<const Snapshot> cur = Snapshot::load(o_.data_dir, &err);
     if (cur) {

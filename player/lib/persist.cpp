@@ -50,25 +50,17 @@ void Persist::write(const std::string& path, std::vector<uint8_t> data, const st
     j.path = path;
     j.tmp = tmp;
     j.data = std::move(data);
-    j.p = j.data.data();
-    j.n = j.data.size();
+    j.segs = {{j.data.data(), j.data.size()}};
     push(std::move(j));
 }
 
-void Persist::write(const std::string& path, std::shared_ptr<const void> owner, const void* p, size_t n)
+void Persist::write(const std::string& path, std::shared_ptr<const void> owner, std::vector<Segment> segs)
 {
     Job j;
     j.path = path;
     j.owner = std::move(owner);
-    j.p = p;
-    j.n = n;
+    j.segs = std::move(segs);
     push(std::move(j));
-}
-
-void Persist::wait_idle()
-{
-    std::unique_lock<std::mutex> l(mu_);
-    idle_.wait(l, [this] { return q_.empty() && !busy_; });
 }
 
 void Persist::run()
@@ -81,19 +73,12 @@ void Persist::run()
             break;
         Job j = std::move(q_.front());
         q_.pop_front();
-        busy_ = true;
         l.unlock();
-        bool ok = mkdirs(dir_of(j.path)) && write_atomic(j.path, j.p, j.n, j.tmp);
+        bool ok = mkdirs(dir_of(j.path)) && write_atomic(j.path, j.segs, j.tmp);
         if (!ok)
             fprintf(stderr, "funeos: persist %s failed\n", j.path.c_str());
         l.lock();
-        busy_ = false;
-        if (!ok)
-            failures_++;
-        if (q_.empty())
-            idle_.notify_all();
     }
-    idle_.notify_all();
 }
 
 void remove_tmp(const std::string& dir)

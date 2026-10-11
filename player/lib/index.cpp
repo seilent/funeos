@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include "section.h"
 #include "util.h"
 
 namespace fd {
@@ -90,44 +91,157 @@ std::shared_ptr<const Snapshot> Snapshot::from(std::vector<uint8_t> bytes, int p
         !range(h.off_artists, h.n_artists, sizeof(LibArtist), total) ||
         !range(h.off_album_tracks, h.n_tracks, 4, total) || !range(h.off_artist_tracks, h.n_links, 4, total) ||
         !range(h.off_song_order, h.n_tracks, 4, total) || !range(h.off_album_order, h.n_albums, 4, total) ||
-        !range(h.off_artist_order, h.n_artists, 4, total) || (h.off_tracks | h.off_albums) % 8 != 0)
+        !range(h.off_artist_order, h.n_artists, 4, total) || (h.off_tracks | h.off_albums) % 8 != 0 ||
+        (h.off_artists | h.off_album_tracks | h.off_artist_tracks | h.off_song_order | h.off_album_order |
+         h.off_artist_order) % 4 != 0)
         return fail("layout");
     if (h.n_pool == 0 || bytes[h.off_pool + h.n_pool - 1] != 0)
         return fail("pool");
     std::shared_ptr<Snapshot> s(new Snapshot);
     s->bytes_ = std::move(bytes);
     s->paths_fd_ = paths_fd;
-    const uint8_t* b = s->bytes_.data();
-    s->pool_ = (const char*)b + h.off_pool;
-    s->tracks_ = (const LibTrack*)(b + h.off_tracks);
-    s->albums_ = (const LibAlbum*)(b + h.off_albums);
-    s->artists_ = (const LibArtist*)(b + h.off_artists);
-    s->album_tracks_ = (const uint32_t*)(b + h.off_album_tracks);
-    s->artist_tracks_ = (const uint32_t*)(b + h.off_artist_tracks);
-    s->songs_ = (const uint32_t*)(b + h.off_song_order);
-    s->album_ord_ = (const uint32_t*)(b + h.off_album_order);
-    s->artist_ord_ = (const uint32_t*)(b + h.off_artist_order);
+    s->head_ = h;
+    s->point();
     for (uint32_t i = 0; i < h.n_tracks; i++) {
         const LibTrack& t = s->tracks_[i];
         if (t.album >= h.n_albums || t.title >= h.n_pool || t.artist >= h.n_pool || t.genre >= h.n_pool ||
+            t.section >= kSectionCount ||
             s->songs_[i] >= h.n_tracks || s->album_tracks_[i] >= h.n_tracks)
             return fail("track");
     }
     for (uint32_t i = 0; i < h.n_albums; i++) {
         const LibAlbum& a = s->albums_[i];
         if (a.title >= h.n_pool || a.artist >= h.n_pool || (uint64_t)a.first + a.count > h.n_tracks ||
+            a.section >= kSectionCount ||
             (a.art_track != kNone && a.art_track >= h.n_tracks) || (a.art_name != kNone && a.art_name >= h.n_pool) ||
             s->album_ord_[i] >= h.n_albums)
             return fail("album");
     }
     for (uint32_t i = 0; i < h.n_artists; i++) {
         const LibArtist& a = s->artists_[i];
-        if (a.name >= h.n_pool || (uint64_t)a.first + a.count > h.n_links || s->artist_ord_[i] >= h.n_artists)
+        if (a.name >= h.n_pool || (uint64_t)a.first + a.count > h.n_links || a.section >= kSectionCount ||
+            s->artist_ord_[i] >= h.n_artists)
             return fail("artist");
     }
     for (uint32_t i = 0; i < h.n_links; i++)
         if (s->artist_tracks_[i] >= h.n_tracks)
             return fail("link");
+    return s;
+}
+
+void Snapshot::point()
+{
+    const LibHeader& h = head_;
+    if (parts_) {
+        pool_ = parts_->pool.data();
+        tracks_ = parts_->tracks.data();
+        albums_ = parts_->albums.data();
+        artists_ = parts_->artists.data();
+        album_tracks_ = parts_->album_tracks.data();
+        artist_tracks_ = parts_->artist_tracks.data();
+        songs_ = parts_->songs.data();
+        album_ord_ = parts_->album_order.data();
+        artist_ord_ = parts_->artist_order.data();
+        return;
+    }
+    const uint8_t* b = bytes_.data();
+    pool_ = (const char*)b + h.off_pool;
+    tracks_ = (const LibTrack*)(b + h.off_tracks);
+    albums_ = (const LibAlbum*)(b + h.off_albums);
+    artists_ = (const LibArtist*)(b + h.off_artists);
+    album_tracks_ = (const uint32_t*)(b + h.off_album_tracks);
+    artist_tracks_ = (const uint32_t*)(b + h.off_artist_tracks);
+    songs_ = (const uint32_t*)(b + h.off_song_order);
+    album_ord_ = (const uint32_t*)(b + h.off_album_order);
+    artist_ord_ = (const uint32_t*)(b + h.off_artist_order);
+}
+
+std::vector<Segment> Snapshot::segments() const
+{
+    static const uint8_t zeros[8] = {};
+    std::vector<Segment> v;
+    v.push_back({&head_, sizeof head_});
+    if (!parts_) {
+        v.push_back({bytes_.data() + sizeof head_, bytes_.size() - sizeof head_});
+        return v;
+    }
+    size_t at = sizeof head_;
+    auto add = [&](const void* p, size_t n) {
+        if (n)
+            v.push_back({p, n});
+        at += n;
+    };
+    auto pad = [&]() { add(zeros, ((at + 7) & ~(size_t)7) - at); };
+    const LibParts& q = *parts_;
+    add(q.pool.data(), q.pool.size());
+    pad();
+    add(q.tracks.data(), q.tracks.size() * sizeof(LibTrack));
+    add(q.albums.data(), q.albums.size() * sizeof(LibAlbum));
+    add(q.artists.data(), q.artists.size() * sizeof(LibArtist));
+    pad();
+    add(q.album_tracks.data(), q.album_tracks.size() * 4);
+    add(q.artist_tracks.data(), q.artist_tracks.size() * 4);
+    add(q.songs.data(), q.songs.size() * 4);
+    add(q.album_order.data(), q.album_order.size() * 4);
+    add(q.artist_order.data(), q.artist_order.size() * 4);
+    pad();
+    return v;
+}
+
+std::vector<uint8_t> Snapshot::serialize() const
+{
+    std::vector<uint8_t> out;
+    for (const Segment& g : segments())
+        out.insert(out.end(), (const uint8_t*)g.p, (const uint8_t*)g.p + g.n);
+    return out;
+}
+
+std::shared_ptr<const Snapshot> Snapshot::build(LibParts parts, uint64_t stamp, int paths_fd)
+{
+    std::shared_ptr<Snapshot> s(new Snapshot);
+    s->parts_ = std::make_unique<LibParts>(std::move(parts));
+    s->paths_fd_ = paths_fd;
+    const LibParts& q = *s->parts_;
+    LibHeader& h = s->head_;
+    memcpy(h.magic, kLibMagic, 8);
+    h.version = kLibVersion;
+    h.header_bytes = sizeof h;
+    h.paths_stamp = stamp;
+    h.n_tracks = (uint32_t)q.tracks.size();
+    h.n_albums = (uint32_t)q.albums.size();
+    h.n_artists = (uint32_t)q.artists.size();
+    h.n_links = (uint32_t)q.artist_tracks.size();
+    h.n_pool = (uint32_t)q.pool.size();
+    uint32_t at = sizeof h;
+    auto pad = [&]() { at = (at + 7) & ~7u; };
+    h.off_pool = at;
+    at += h.n_pool;
+    pad();
+    h.off_tracks = at;
+    at += h.n_tracks * (uint32_t)sizeof(LibTrack);
+    h.off_albums = at;
+    at += h.n_albums * (uint32_t)sizeof(LibAlbum);
+    h.off_artists = at;
+    at += h.n_artists * (uint32_t)sizeof(LibArtist);
+    pad();
+    h.off_album_tracks = at;
+    at += h.n_tracks * 4;
+    h.off_artist_tracks = at;
+    at += h.n_links * 4;
+    h.off_song_order = at;
+    at += h.n_tracks * 4;
+    h.off_album_order = at;
+    at += h.n_albums * 4;
+    h.off_artist_order = at;
+    at += h.n_artists * 4;
+    pad();
+    h.body_bytes = at - (uint32_t)sizeof h;
+    uint32_t crc = 0;
+    std::vector<Segment> segs = s->segments();
+    for (size_t i = 1; i < segs.size(); i++)
+        crc = crc32(segs[i].p, segs[i].n, crc);
+    h.crc = crc;
+    s->point();
     return s;
 }
 

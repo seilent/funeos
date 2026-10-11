@@ -8,6 +8,8 @@
 #include <thread>
 #include <vector>
 
+#include "index.h"
+
 namespace fd {
 
 class Persist {
@@ -16,27 +18,23 @@ public:
     void start();
     void stop();
     void write(const std::string& path, std::vector<uint8_t> data, const std::string& tmp = "");
-    void write(const std::string& path, std::shared_ptr<const void> owner, const void* p, size_t n);
-    void wait_idle();
-    int failures() const { return failures_; }
+    void write(const std::string& path, std::shared_ptr<const void> owner, std::vector<Segment> segs);
 
 private:
     struct Job {
         std::string path, tmp;
         std::vector<uint8_t> data;
         std::shared_ptr<const void> owner;
-        const void* p = nullptr;
-        size_t n = 0;
+        std::vector<Segment> segs;
     };
     void push(Job j);
     void run();
 
     std::thread th_;
     std::mutex mu_;
-    std::condition_variable cv_, idle_;
+    std::condition_variable cv_;
     std::deque<Job> q_;
-    bool quit_ = false, busy_ = false;
-    int failures_ = 0;
+    bool quit_ = false;
 };
 
 void remove_tmp(const std::string& dir);

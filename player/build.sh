@@ -6,6 +6,8 @@ repo=$(cd "$here/.." && pwd)
 cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 out=${FUNEOS_PLAYER_OUT:-$here/out}
 what=${1:-all}
+mkdir -p "$out/tmp"
+export TMPDIR=$out/tmp
 
 tc_name=mips32el--musl--stable-2026.08-1
 tc_url=https://toolchains.bootlin.com/downloads/releases/toolchains/mips32el/tarballs/${tc_name}.tar.xz

@@ -535,6 +535,18 @@ bool ArtService::start(const std::string& cache_root, const std::string& data_di
     return true;
 }
 
+bool ArtService::start_sync(const std::string& cache_root, const std::string& data_dir)
+{
+    root_ = cache_root;
+    data_ = data_dir;
+    efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (efd_ < 0 || !arena_.init(kArtArena))
+        return false;
+    sync_ = true;
+    recover();
+    return true;
+}
+
 void ArtService::stop()
 {
     {
@@ -552,6 +564,10 @@ void ArtService::stop()
 
 void ArtService::request(const ArtSource& s, int px)
 {
+    if (sync_) {
+        work({s, px});
+        return;
+    }
     {
         std::lock_guard<std::mutex> l(mu_);
         for (const Job& j : jobs_)
@@ -646,7 +662,6 @@ void ArtService::recover()
         write_atomic(data_ + "/art.bad", all.data(), all.size());
     }
     clear_inflight();
-    remove_tmp(data_);
     remove_tmp(root_ + "/tmp");
 }
 

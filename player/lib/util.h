@@ -4,6 +4,8 @@
 #include <string_view>
 #include <vector>
 
+#include "index.h"
+
 namespace fd {
 
 uint64_t hash64(std::string_view s, uint64_t salt = 0);
@@ -17,6 +19,7 @@ bool utf8_valid(const char* s, size_t n);
 std::string trim(std::string_view s);
 
 bool write_atomic(const std::string& path, const void* data, size_t n, const std::string& tmp = "");
+bool write_atomic(const std::string& path, const std::vector<Segment>& segs, const std::string& tmp = "");
 bool fsync_dir(const std::string& path);
 bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap);
 std::string dir_of(const std::string& path);

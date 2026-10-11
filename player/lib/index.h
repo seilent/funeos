@@ -50,6 +50,19 @@ struct LibHeader {
     uint32_t pad;
 };
 
+struct Segment {
+    const void* p;
+    size_t n;
+};
+
+struct LibParts {
+    std::vector<char> pool;
+    std::vector<LibTrack> tracks;
+    std::vector<LibAlbum> albums;
+    std::vector<LibArtist> artists;
+    std::vector<uint32_t> album_tracks, artist_tracks, songs, album_order, artist_order;
+};
+
 struct PathRec {
     uint64_t id;
     int64_t mtime, size;
@@ -63,10 +76,11 @@ public:
     Snapshot& operator=(const Snapshot&) = delete;
 
     static std::shared_ptr<const Snapshot> from(std::vector<uint8_t> bytes, int paths_fd, std::string* err);
+    static std::shared_ptr<const Snapshot> build(LibParts parts, uint64_t paths_stamp, int paths_fd);
     static std::shared_ptr<const Snapshot> load(const std::string& dir, std::string* err);
     static std::shared_ptr<const Snapshot> empty();
 
-    const LibHeader& head() const { return *(const LibHeader*)bytes_.data(); }
+    const LibHeader& head() const { return head_; }
     uint32_t tracks() const { return head().n_tracks; }
     uint32_t albums() const { return head().n_albums; }
     uint32_t artists() const { return head().n_artists; }
@@ -79,16 +93,19 @@ public:
     uint32_t artist_order(uint32_t i) const { return artist_ord_[i]; }
     uint32_t album_track(uint32_t i) const { return album_tracks_[i]; }
     uint32_t artist_track(uint32_t i) const { return artist_tracks_[i]; }
-    size_t bytes() const { return bytes_.size(); }
-    const std::vector<uint8_t>& raw() const { return bytes_; }
+    std::vector<Segment> segments() const;
+    std::vector<uint8_t> serialize() const;
 
     bool path(uint32_t track, PathRec& out) const;
     int paths_fd() const { return paths_fd_; }
 
 private:
     Snapshot() = default;
+    void point();
 
+    LibHeader head_{};
     std::vector<uint8_t> bytes_;
+    std::unique_ptr<LibParts> parts_;
     int paths_fd_ = -1;
     const char* pool_ = nullptr;
     const LibTrack* tracks_ = nullptr;

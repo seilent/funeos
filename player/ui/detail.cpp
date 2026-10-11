@@ -160,11 +160,18 @@ bool DetailPage::idle(int64_t now) const
     return !p.moving() && !p.animating(now) && !p.pressed() && !touch_down_;
 }
 
-void DetailPage::draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused)
+void DetailPage::draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused, int64_t e)
 {
-    int a = alpha256(focused ? tok::alpha_full : tok::alpha_mid);
-    draw_centered(c, glyphs_.ring(size, px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle)), cx, cy, kWhite, a);
-    draw_centered(c, glyphs_.glyph(glyph, size / 2), cx, cy, kWhite, a);
+    fx a = focused ? tok::alpha_full : tok::alpha_mid;
+    draw_centered(c, glyphs_.ring(size, px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle)), cx, cy, kWhite,
+                  alpha256(a));
+    int dur = tok::motion_toggle >> kFxBits, fade = tok::motion_toggleSwap >> kFxBits;
+    fx scale = kOne, ga = kOne;
+    if (e >= 0 && e < dur) {
+        scale = fx_lerp(tok::motion_toggleScale, kOne, curve(Curve::BezierPop, (fx)(e * kOne / dur)));
+        ga = e < fade ? (fx)(e * kOne / fade) : kOne;
+    }
+    draw_centered(c, glyphs_.glyph(glyph, fx_round((size / 2) * scale)), cx, cy, kWhite, alpha256(fx_mul(a, ga)));
 }
 
 DetailPage::Act DetailPage::list_touch(const Event& e, int64_t now, int& row)
@@ -343,7 +350,10 @@ void ArtistPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
         int ring = px(tok::detailRing);
         for (int i = 0; i < 3; i++)
             draw_ring(c, kRingGlyphs[i], px(kRingX[i]) + ring / 2, px(tok::detailRingTop) + ring / 2, ring,
-                      on_rings_ && ring_ == i && !hide_focus);
+                      on_rings_ && ring_ == i && !hide_focus, now - swap_at_[i]);
+        for (int64_t at : swap_at_)
+            if (now - at < (tok::motion_toggle >> kFxBits))
+                retry_ = true;
         if (!fonts_.draw(c, role::sectionLabel.style(), "in collection", to64(tok::hubEdge), px(tok::detailLabelBaseline), kWhite,
                          alpha256(role::sectionLabel.alpha)))
             retry_ = true;
@@ -359,8 +369,11 @@ void ArtistPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
 
 DetailPage::Act ArtistPage::activate()
 {
-    if (on_rings_)
+    if (on_rings_) {
+        swap_at_[ring_] = now_;
+        dirty_ = true;
         return ring_ == 0 ? Act::Play : ring_ == 1 ? Act::Add : Act::Shuffle;
+    }
     if (pane().model()->count() == 0)
         return Act::None;
     if (pivot_ == 0) {
@@ -397,6 +410,7 @@ bool ArtistPage::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
 
 DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
 {
+    now_ = now;
     ListView& p = pane();
     int n = p.model()->count();
     switch (e.kind) {
@@ -565,6 +579,10 @@ void AlbumPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     c.set_clip(kScreen);
     c.fill(kScreen, tok::color_bg);
     draw_back_ring(c, glyphs_, hide_focus);
+    const Player* pl = rows_.player;
+    PlayState ps = !pl || pl->empty() ? PlayState::None : pl->playing() ? PlayState::Playing : PlayState::Paused;
+    battery_drawn_ = battery_ ? *battery_ : -1;
+    draw_status(c, glyphs_, battery_drawn_, ps, 256);
     bool ok = snap_ && album_ < snap_->albums();
     Rect clip{px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH};
     if (ok) {

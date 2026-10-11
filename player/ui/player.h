@@ -33,6 +33,8 @@ public:
     void toggle_shuffle();
     void cycle_repeat();
     void step_volume(int detents, int64_t now);
+    void seek_ms(int64_t ms);
+    int64_t duration_ms() const;
 
     bool tick(int64_t now);
     void save_now();

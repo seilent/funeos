@@ -87,6 +87,18 @@ long rss_kb()
     return kb;
 }
 
+int read_battery(const std::string& path)
+{
+    FILE* f = fopen(path.c_str(), "r");
+    if (!f)
+        return -1;
+    int v = -1;
+    if (fscanf(f, "%d", &v) != 1)
+        v = -1;
+    fclose(f);
+    return v < 0 ? -1 : std::min(v, 100);
+}
+
 struct PhaseStats {
     std::vector<int> work_us;
     std::vector<int> gap_us;
@@ -311,6 +323,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     App app(fonts, tiles);
     Player player(nullptr);
     player.attach(nullptr, dirs.data, dirs.root);
+    std::string battery = env("FUNEOS_BATTERY", "");
     Marks marks;
     marks.attach(nullptr, dirs.data);
     marks.load();
@@ -541,6 +554,17 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         fx hx = fx_int(120), hy = fx_int(98 + 40 * 2 + 20);
         acts.push_back({2800, [&app, hx, hy](int t) { app.event({Ev::TouchDown, t, hx, hy}, t); }});
         end = 2800 + num(1, 500);
+    } else if (kind == "nptitle" || kind == "npswap") {
+        int at = now_playing(1, 1) + 1000;
+        if (kind == "nptitle") {
+            key(at, Ev::KnobCcw);
+            end = at + num(1, 1000);
+        } else {
+            key(at, Ev::KnobCw);
+            key(at + 200, Ev::KnobSelect);
+            key(at + 800, Ev::KnobSelect);
+            end = at + 800 + num(1, 0);
+        }
     } else if (kind == "vol") {
         int at = f.size() > 2 && f[2] == "home" ? 1000 : now_playing(1, 1) + 1000;
         key(at, Ev::KnobDouble);
@@ -555,7 +579,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N]], "
                         "added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|qp|qplong], hold:MS, "
-                        "t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
+                        "nptitle:MS, npswap:MS, t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], toast:MS\n");
         return 2;
@@ -570,6 +594,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         if (tiles.pump())
             app.art_ready();
         app.tick(t);
+        if (app.battery_due(t))
+            app.set_battery(read_battery(battery), t);
         if (app.animating())
             app.frame(t, p);
         if (t >= end)
@@ -874,6 +900,7 @@ int main(int argc, char** argv)
         player.restore();
     Backlight light;
     light.open(env("FUNEOS_BACKLIGHT", "/sys/class/backlight/pwm-backlight.0/brightness"));
+    std::string battery = env("FUNEOS_BATTERY", "/sys/class/power_supply/battery/capacity");
     p.sleep(false);
     light.set(light.level);
     bool lit = true;
@@ -1013,6 +1040,8 @@ int main(int argc, char** argv)
                 running = false;
             }
         }
+        if (app.battery_due(nms))
+            app.set_battery(read_battery(battery), nms);
         if (cycles > 0 && next_step == script.size() && nms >= start_ms + script.back().at + 1500)
             running = false;
         if (secs > 0 && nms >= start_ms + secs * 1000)

@@ -194,6 +194,8 @@ demo() {
     "$out/host/funeos-gen" "$out/demo/root" 40 4 8 "$out/fixtures/img/cover600.jpg" > /dev/null
     cp -a "$out/fixtures/lib/." "$out/demo/root/"
     "$out/host/funeos" --scan "$out/demo/root" "$out/demo/data" "$out/demo" > /dev/null
+    echo 72 > "$out/demo/battery"
+    echo 8 > "$out/demo/battery-low"
 }
 
 shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many:20 qpx:200 qpx:1000 hub hub:albums hub:songs
@@ -202,15 +204,17 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     album:2500:2:7 album:2500:2:2:play album:2500:@テスト盤 album:2500:@Chunks albumx:500 fling:songs:150
     fling:songs:900 t2:100 t2:300 t2:450 t2:600 t4:100 t4:200 t4:400 t12:150 t12:500 sheet:500:artist
     sheet:500:album sheet:500:albums sheet:500:qp sheet:500:qplong sheet:500:songs hold:300 hold:600 t13:120 t13:400 t13x:80 t14:150:albums
-    t14:500:albums t14:500:songs t14x:120:albums np np:1000:4 queue:150 queue:1500 queue:2500:7 queuex:150
-    queuex:500 queuesheet:500:3 queuesheet:500:0 queuesheet:500:1 t8:150:4 t9:250:4 t9:700:4 vol:300 vol:3000 vol:300:home toast:150
-    toast:2000)
+    t14:500:albums t14:500:songs t14x:120:albums np np:1000:4 np:7000 nptitle:1000 npswap:100 npswap:250 np:1000:1:low queue:150 queue:1500
+    queue:2500:7 queuex:150 queuex:500 queuesheet:500:3 queuesheet:500:0 queuesheet:500:1 t8:150:4 t9:250:4 t9:700:4 vol:300 vol:3000
+    vol:300:home toast:150 toast:2000)
 
 shot() {
     local bin=$1 file=$2 screen=$3
+    local bat=$out/demo/battery
+    [[ $screen == *:low ]] && bat=$out/demo/battery-low
     FUNEOS_FONTS=$out/fonts FUNEOS_FALLBACK_DIR=$fall FUNEOS_LIBRARY_ROOT=$out/demo/root \
         FUNEOS_DATA_DIR=$out/demo/data FUNEOS_ART_DIR=$out/demo/art FUNEOS_SHOT=$file FUNEOS_SHOT_SCREEN=$screen \
-        $bin
+        FUNEOS_BATTERY=$bat $bin
 }
 
 shots() {

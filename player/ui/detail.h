@@ -67,7 +67,7 @@ public:
 protected:
     virtual void draw_content(Canvas& c, int64_t now, bool hide_focus) = 0;
     virtual Rect content_rect() const = 0;
-    void draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused);
+    void draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused, int64_t swap_e = 1 << 30);
     Act list_touch(const Event& e, int64_t now, int& row);
 
     Fonts& fonts_;
@@ -127,6 +127,8 @@ private:
     bool on_rings_ = true;
     int ring_ = 0;
     int touch_ring_ = -1;
+    int64_t swap_at_[3] = {-1000000, -1000000, -1000000};
+    int64_t now_ = 0;
 };
 
 class AlbumPage : public DetailPage {
@@ -143,6 +145,8 @@ public:
     const ListView& pane() const override { return list_; }
     uint32_t album() const { return album_; }
     void playing_changed() { list_.invalidate(); dirty_ = true; }
+    void set_battery(const int* b) { battery_ = b; }
+    bool status_stale() const { return battery_ && *battery_ != battery_drawn_; }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
@@ -153,6 +157,8 @@ private:
 
     uint32_t album_ = kNone;
     uint64_t key_ = 0;
+    const int* battery_ = nullptr;
+    int battery_drawn_ = -2;
     TrackRows rows_;
     ListView list_;
     bool touch_back_ = false;

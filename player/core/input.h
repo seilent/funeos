@@ -21,6 +21,8 @@ enum class Ev {
     PlayHold,
     Next,
     NextHold,
+    PrevHoldEnd,
+    NextHoldEnd,
     TouchDown,
     TouchMove,
     TouchUp,
@@ -58,8 +60,9 @@ public:
     void open_all(bool log_touch);
     const std::vector<int>& fds() const { return fds_; }
     bool read(int fd, std::vector<Event>& out);
-    void tick(int64_t now, std::vector<Event>& out) { knob_.tick(now, out); }
-    int64_t deadline() const { return knob_.deadline(); }
+    void tick(int64_t now, std::vector<Event>& out);
+    int64_t deadline() const;
+    void key(int code, int value, int64_t ms, std::vector<Event>& out);
     Knob& knob() { return knob_; }
 
 private:
@@ -69,7 +72,6 @@ private:
         bool mono;
         std::string name;
     };
-    void key(int code, int value, int64_t ms, std::vector<Event>& out);
     void touch_sync(int64_t ms, std::vector<Event>& out);
 
     std::vector<Dev> devs_;
@@ -80,6 +82,7 @@ private:
     int raw_x_ = 0, raw_y_ = 0, slot_ = 0;
     bool touching_ = false, was_touching_ = false, moved_ = false;
     int64_t key_down_[3] = {-1, -1, -1};
+    bool key_held_[3] = {};
 };
 
 void touch_to_u(const TouchCal& cal, int rx, int ry, fx& x, fx& y);

@@ -81,6 +81,13 @@ public:
     void screen_off(int64_t now);
     void wake(int64_t now);
     bool toast_visible() const { return toast_.visible(now_); }
+    bool battery_due(int64_t now) const { return status_shown() && (battery_at_ < 0 || now - battery_at_ >= kBatteryMs); }
+    void set_battery(int percent, int64_t now)
+    {
+        battery_at_ = now;
+        battery_ = percent;
+    }
+    static constexpr int kBatteryMs = 1000;
 
 private:
     struct SheetTarget {
@@ -126,6 +133,7 @@ private:
     bool library_sheet(Kind k, uint32_t index, SheetTarget& t) const;
     void run_sheet_verb(const std::string& verb, int64_t now);
     void long_press(int64_t now);
+    void seek_tick(int64_t now);
     bool pressed_item() const;
     void cancel_touch();
     void run_queue_verb(const std::string& verb, uint32_t slot, int64_t now);
@@ -150,6 +158,7 @@ private:
     }
     void qp_dirty();
     bool in_stack(PageId id) const { return std::find(stack_.begin(), stack_.end(), id) != stack_.end(); }
+    bool status_shown() const { return phase_ == Phase::Np || (phase_ == Phase::Page && top() == PageId::Album); }
     void ensure_sprites(int64_t now);
     void render_menu_layer(int64_t now, int watermark_a);
     fx peek_alpha(int64_t now) const;
@@ -221,6 +230,12 @@ private:
     Sprite peek_sprite_, menu_sprite_;
     bool peek_stale_ = true, menu_stale_ = true;
     bool touch_menu_ = false;
+    int battery_ = -1;
+    int64_t battery_at_ = -1;
+    int play_state_ = -1;
+    int seek_dir_ = 0;
+    uint32_t seek_track_ = kNone;
+    int64_t seek_pos_ = 0, seek_next_ = -1;
 };
 
 }

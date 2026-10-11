@@ -77,6 +77,8 @@ void App::start(int64_t now)
     }
     fonts_.draw(warm, role::watermark.style(), "funeos", 0, 100, kWhite, 256);
     hub_.start();
+    np_.set_battery(&battery_);
+    album_.set_battery(&battery_);
     artist_.start();
     album_.start();
     queue_.start();
@@ -499,6 +501,8 @@ void App::begin_enter(Turn t, int64_t now)
 void App::settle_phase()
 {
     phase_ = stack_.empty() ? Phase::Home : top() == PageId::Np ? Phase::Np : Phase::Page;
+    if (phase_ == Phase::Np)
+        np_.touched(now_);
     full_redraw();
 }
 
@@ -826,6 +830,27 @@ void App::cancel_touch()
     touch_item_ = -1;
 }
 
+void App::seek_tick(int64_t now)
+{
+    if (seek_dir_ && (!player_ || player_->track() != seek_track_))
+        seek_dir_ = 0;
+    while (seek_dir_ && now >= seek_next_) {
+        int64_t from = seek_pos_, dur = player_->duration_ms();
+        if (seek_dir_ > 0 && dur <= 0) {
+            seek_dir_ = 0;
+            break;
+        }
+        int64_t to = std::max<int64_t>(0, from + seek_dir_ * ms(tok::seekTickStepMs));
+        if (seek_dir_ > 0 && dur > 0)
+            to = std::max(from, std::min(dur - ms(tok::seekEndMarginMs), to));
+        if (to != from)
+            player_->seek_ms(to);
+        seek_pos_ = to;
+        seek_next_ += ms(tok::seekTickMs);
+        np_.invalidate();
+    }
+}
+
 void App::long_press(int64_t now)
 {
     lp_armed_ = false;
@@ -1003,6 +1028,10 @@ void App::event(const Event& e, int64_t now)
         case Ev::Next:
             transport(e, now);
             break;
+        case Ev::PrevHoldEnd:
+        case Ev::NextHoldEnd:
+            seek_dir_ = 0;
+            break;
         default:
             break;
         }
@@ -1025,8 +1054,20 @@ void App::event(const Event& e, int64_t now)
         }
         return;
     case Ev::KnobHold:
+        return;
     case Ev::PrevHold:
     case Ev::NextHold:
+        if (player_ && !player_->empty()) {
+            seek_dir_ = e.kind == Ev::NextHold ? 1 : -1;
+            seek_track_ = player_->track();
+            seek_pos_ = player_->position_ms();
+            seek_next_ = e.ms;
+            seek_tick(now);
+        }
+        return;
+    case Ev::PrevHoldEnd:
+    case Ev::NextHoldEnd:
+        seek_dir_ = 0;
         return;
     case Ev::KnobHoldEnd:
         if (over_ == Over::None || over_ == Over::Volume)
@@ -1183,6 +1224,13 @@ void App::tick(int64_t now)
     now_ = now;
     poll_player(now);
     record_play();
+    int st = !player_ || player_->empty() ? 0 : player_->playing() ? 1 : 2;
+    if (st != play_state_) {
+        play_state_ = st;
+        np_.invalidate();
+        album_.invalidate();
+    }
+    seek_tick(now);
     if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))
         long_press(lp_at_ + ms(tok::input_keyHoldMs));
 }
@@ -1196,10 +1244,14 @@ int64_t App::wake_at() const
     };
     if (player_ && player_->playing())
         take(now_ + ms(tok::motion_progress));
+    if (seek_dir_)
+        take(seek_next_);
     if (off_)
         return w;
     if (lp_armed_)
         take(lp_at_ + ms(tok::input_keyHoldMs));
+    if (status_shown())
+        take(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs);
     if (over_ == Over::Volume)
         take(vol_.wake_at());
     if (phase_ == Phase::Np && over_ == Over::None)
@@ -1215,8 +1267,10 @@ void App::open_now_playing(int64_t now)
         (phase_ == Phase::Home && pan_moving_))
         return;
     toast_.hide();
+    cancel_touch();
     snapshot_page(now, false);
     np_.sync(now);
+    np_.reset_focus(now);
     fonts_.begin_frame(-1);
     Canvas c(layer_[1].surface());
     np_.render(c, now, false);
@@ -1278,6 +1332,8 @@ void App::screen_off(int64_t now)
     over_ = Over::None;
     toast_.hide();
     toast_drawn_ = false;
+    cancel_touch();
+    seek_dir_ = 0;
     off_ = true;
     black_pending_ = true;
     if (player_)
@@ -1312,6 +1368,8 @@ bool App::animating() const
     if (phase_ == Phase::NpEnter || phase_ == Phase::NpExit)
         return true;
     if (phase_ == Phase::Page && top() == PageId::Queue && queue_.stale())
+        return true;
+    if (phase_ == Phase::Page && top() == PageId::Album && album_.status_stale())
         return true;
     if (phase_ == Phase::Page || phase_ == Phase::Np)
         return page_full_ || page_animating(top(), now_);
@@ -1621,6 +1679,8 @@ void App::frame(int64_t now, Presenter& p)
         rebuild_quickplay();
     if (phase_ == Phase::Page && top() == PageId::Queue)
         queue_.sync(now);
+    if (phase_ == Phase::Page && top() == PageId::Album && album_.status_stale())
+        album_.invalidate();
     if (over_ != Over::None) {
         draw_overlay(now, p);
         return;

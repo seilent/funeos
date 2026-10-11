@@ -1,5 +1,7 @@
 #include "rows.h"
 
+#include <algorithm>
+
 #include "roles.h"
 
 namespace fd {
@@ -138,6 +140,32 @@ void draw_focus_bar(Canvas& c, int y, fx pitch)
 {
     int x = px(tok::hubEdge - tok::focus_barOffset);
     c.fill({x, y, x + px(tok::focus_barWidth), y + px(pitch)}, kWhite);
+}
+
+Rect status_rect()
+{
+    return {0, px(tok::statusTop), kPortraitW, px(tok::statusTop + tok::statusHeight)};
+}
+
+void draw_status(Canvas& c, GlyphCache& g, int battery, PlayState st, int a)
+{
+    int size = px(tok::statusHeight), top = px(tok::statusTop), gap = px(tok::statusGap);
+    int right = px(tok::canvasW - tok::edge);
+    if (battery >= 0) {
+        int x0 = right - size;
+        bool low = battery < (tok::batteryLowPercent >> kFxBits);
+        uint32_t rgb = low ? tok::accent_default : kWhite;
+        draw_centered(c, g.glyph("battery", size), x0 + size / 2, top + size / 2, rgb, a);
+        int box = fx_round(tok::glyphBox);
+        int bx = fx_round(tok::statusBatteryX), by = fx_round(tok::statusBatteryY);
+        int bw = fx_round(tok::statusBatteryW), bh = fx_round(tok::statusBatteryH);
+        int lx = x0 + bx * size / box, lw = bw * size * std::min(battery, 100) / (box * 100);
+        c.blend({lx, top + by * size / box, lx + lw, top + (by + bh) * size / box}, rgb, a);
+        right = x0 - gap;
+    }
+    if (st != PlayState::None)
+        draw_centered(c, g.glyph(st == PlayState::Playing ? "play" : "pause", size), right - size / 2, top + size / 2,
+                      kWhite, a);
 }
 
 bool touch_tap(fx x0, fx y0, fx x1, fx y1)

@@ -2,6 +2,7 @@
 #include <string>
 
 #include "../core/input.h"
+#include "../core/tween.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
@@ -27,8 +28,12 @@ public:
     bool animating(int64_t now) const;
     int64_t wake_at() const;
     Act event(const Event& e, int64_t now);
-    int ring_focus() const { return ring_; }
-    void cancel_touch() { touch_down_ = false; }
+    int ring_focus() const { return title_focus_ ? -1 : ring_; }
+    bool idle() const { return idle_; }
+    void cancel_touch() { touch_down_ = swallow_ = false; }
+    void touched(int64_t now);
+    void set_battery(const int* battery) { battery_ = battery; }
+    void reset_focus(int64_t now);
 
 private:
     struct Shown {
@@ -43,8 +48,10 @@ private:
     Shown current() const;
     Look look(int64_t now);
     void draw_times(Canvas& c, const Look& l, int64_t now);
-    void draw_rings(Canvas& c, bool hide_focus);
-    void toggle_ring(int i);
+    void draw_rings(Canvas& c, int64_t now, bool hide_focus);
+    void toggle_ring(int i, int64_t now);
+    fx idle_alpha(int64_t now) const { return idle_fade_.at(now); }
+    bool swapping(int64_t now) const;
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
 
     Fonts& fonts_;
@@ -56,6 +63,14 @@ private:
     int64_t anim_at_ = -1;
     Look from_;
     int ring_ = 0;
+    bool title_focus_ = false;
+    bool idle_ = false, swallow_ = false;
+    int64_t input_at_ = 0;
+    Tween idle_fade_;
+    int64_t swap_at_[3] = {-1000000, -1000000, -1000000};
+    std::string glyph_shown_[3];
+    const int* battery_ = nullptr;
+    int battery_drawn_ = -2;
     bool dirty_ = true;
     int64_t next_tick_ = -1;
     bool touch_down_ = false;

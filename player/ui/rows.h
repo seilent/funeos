@@ -36,4 +36,8 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
 void draw_focus_bar(Canvas& c, int y, fx pitch);
 bool touch_tap(fx x0, fx y0, fx x1, fx y1);
 
+enum class PlayState { None, Playing, Paused };
+Rect status_rect();
+void draw_status(Canvas& c, GlyphCache& g, int battery, PlayState st, int a256);
+
 }

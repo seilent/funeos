@@ -316,6 +316,24 @@ bool Player::play_next_at(uint32_t slot)
     return true;
 }
 
+int64_t Player::duration_ms() const
+{
+    uint32_t t = track();
+    return snap_ && t < snap_->tracks() ? snap_->track(t).dur_ms : 0;
+}
+
+void Player::seek_ms(int64_t ms)
+{
+    if (!eng_ || q_.empty() || session_.status() == fa::Session::Status::Stopped)
+        return;
+    uint32_t rate = rate_key_ == current_key() ? rate_ : 0;
+    uint32_t t = track();
+    if (!rate && t != kNone && snap_)
+        rate = snap_->track(t).rate;
+    if (rate)
+        session_.seek((uint64_t)std::max<int64_t>(0, ms) * rate / 1000);
+}
+
 uint32_t Player::current_key() const { return q_.empty() ? 0 : q_.key(q_.current_row()); }
 
 bool Player::tick(int64_t now)

@@ -13,6 +13,7 @@ public:
     AlsaSink(unsigned card, unsigned device) : card_(card), device_(device) {}
     ~AlsaSink() override { close(); }
     bool open(const PcmFormat& in, SinkInfo& info) override;
+    bool prepare() override;
     int write(const void* data, uint32_t frames) override;
     bool position(uint32_t& delay, timespec& ts) override;
     void flush() override;
@@ -40,12 +41,14 @@ public:
     bool set_volume(int value) override;
     bool get_mute(bool& on) override;
     bool set_mute(bool on) override;
+    bool set_port(int value) override;
 
 private:
     struct mixer* mixer_ = nullptr;
     struct mixer_ctl* left_ = nullptr;
     struct mixer_ctl* right_ = nullptr;
     struct mixer_ctl* mute_ = nullptr;
+    struct mixer_ctl* port_ = nullptr;
 };
 
 }

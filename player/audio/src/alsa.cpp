@@ -26,6 +26,17 @@ uint32_t pow2_near(uint32_t v)
     return (v - p > p * 2 - v) ? p * 2 : p;
 }
 
+struct mixer_ctl* find_ctl(struct mixer* m, const char* name, unsigned numid)
+{
+    struct mixer_ctl* c = mixer_get_ctl_by_name(m, name);
+    if (!c && numid) {
+        c = mixer_get_ctl(m, numid - 1);
+        if (c && mixer_ctl_get_id(c) != numid - 1)
+            c = nullptr;
+    }
+    return c;
+}
+
 }
 
 bool AlsaSink::open(const PcmFormat& in, SinkInfo& info)
@@ -96,6 +107,11 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info)
     rate_ = in.rate;
     info = info_;
     return true;
+}
+
+bool AlsaSink::prepare()
+{
+    return pcm_ && pcm_prepare(pcm_) == 0;
 }
 
 int AlsaSink::write(const void* data, uint32_t frames)
@@ -179,9 +195,10 @@ AlsaMixer::AlsaMixer(unsigned card)
     mixer_ = mixer_open(card);
     if (!mixer_)
         return;
-    left_ = mixer_get_ctl_by_name(mixer_, "Left Playback Volume");
-    right_ = mixer_get_ctl_by_name(mixer_, "Right Playback Volume");
-    mute_ = mixer_get_ctl_by_name(mixer_, "Hardware Mute");
+    left_ = find_ctl(mixer_, "Left Playback Volume", 0);
+    right_ = find_ctl(mixer_, "Right Playback Volume", 0);
+    mute_ = find_ctl(mixer_, "Hardware Mute", 4);
+    port_ = find_ctl(mixer_, "Output Port Switch", 5);
 }
 
 AlsaMixer::~AlsaMixer()
@@ -220,6 +237,11 @@ bool AlsaMixer::get_mute(bool& on)
 bool AlsaMixer::set_mute(bool on)
 {
     return mute_ && mixer_ctl_set_value(mute_, 0, on ? 1 : 0) == 0;
+}
+
+bool AlsaMixer::set_port(int value)
+{
+    return port_ && mixer_ctl_set_value(port_, 0, value) == 0;
 }
 
 }

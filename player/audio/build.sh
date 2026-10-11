@@ -102,7 +102,7 @@ build() {
         list+=("$c|$alac/$s|$obj/alac/$s.o|-w -DTARGET_RT_LITTLE_ENDIAN=1 -I$alac")
     done
     local inc="-I$here/src -I$cache/inc -I$mad -I$alac ${fdk_inc[*]}"
-    for s in eq source decoder dec_dr dec_mp3 dec_mp4 alac mp4 engine; do
+    for s in eq source decoder dec_dr dec_mp3 dec_mp4 alac mp4 engine output; do
         list+=("$cxx|$here/src/$s.cpp|$obj/fa/$s.o|-std=c++17 -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc")
     done
     list+=("$cxx|$here/tests/audio_tests.cpp|$obj/tests/audio_tests.o|-std=c++17 -Wextra -Wno-unused-parameter $inc -I$here/tests")
@@ -151,7 +151,7 @@ build() {
     local libobjs fa_objs
     mapfile -t libobjs < <(find "$obj/fdk" "$obj/mad" "$obj/alac" -name '*.o' | sort)
     fa_objs=()
-    for s in eq source decoder dec_dr dec_mp3 dec_mp4 alac mp4 engine; do
+    for s in eq source decoder dec_dr dec_mp3 dec_mp4 alac mp4 engine output; do
         fa_objs+=("$obj/fa/$s.o")
     done
     local ldflags=(-Wl,--gc-sections -lpthread)

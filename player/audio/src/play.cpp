@@ -14,10 +14,16 @@ using namespace fa;
 namespace {
 
 volatile sig_atomic_t g_stop = 0;
+volatile sig_atomic_t g_toggle = 0;
 
 void on_signal(int)
 {
     g_stop = 1;
+}
+
+void on_toggle(int)
+{
+    g_toggle = 1;
 }
 
 double now_sec()
@@ -113,6 +119,7 @@ int main(int argc, char** argv)
     signal(SIGTERM, on_signal);
     signal(SIGHUP, on_signal);
     signal(SIGPIPE, SIG_IGN);
+    signal(SIGUSR1, on_toggle);
 
     AlsaMixer mixer(0);
     Mixer* mx = mixer.ok() ? &mixer : nullptr;
@@ -179,6 +186,8 @@ int main(int argc, char** argv)
             case EngineEvent::Ended:
                 ended = true;
                 break;
+            case EngineEvent::Decoding:
+                break;
             case EngineEvent::DecodeFailed:
                 printf("decode failed: %s\n", files[ev.track].c_str());
                 break;
@@ -186,6 +195,14 @@ int main(int argc, char** argv)
                 printf("read failed: %s\n", files[ev.track].c_str());
                 break;
             }
+        }
+        if (g_toggle) {
+            g_toggle = 0;
+            if (eng.paused())
+                eng.resume();
+            else
+                eng.pause();
+            printf("%s at %.3f s\n", eng.paused() ? "paused" : "resumed", now_sec() - t0);
         }
         double t = now_sec();
         if (seconds > 0 && t - t0 >= seconds)

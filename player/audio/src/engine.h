@@ -2,6 +2,7 @@
 #include <atomic>
 #include <cstdint>
 #include <pthread.h>
+#include <semaphore.h>
 #include <string>
 #include <vector>
 #include "eq.h"
@@ -12,10 +13,12 @@
 
 namespace fa {
 
-constexpr int kSafeVolume = 114;
+constexpr int kSafeVolume = 120;
+constexpr int kMaxVolume = 255;
+constexpr int kOutputPort = 2;
 
 struct EngineEvent {
-    enum Type : uint8_t { Opened, OpenFailed, Started, Ended, DecodeFailed, ReadFailed } type;
+    enum Type : uint8_t { Opened, OpenFailed, Started, Ended, Decoding, DecodeFailed, ReadFailed } type;
     uint32_t gen = 0;
     uint32_t track = 0;
     PcmFormat fmt;
@@ -37,14 +40,17 @@ struct StreamStat {
 };
 
 struct DecodeCmd {
-    enum Type : uint8_t { Play, Edit, Seek } type;
+    enum Type : uint8_t { Play, Edit, Seek, Extend } type;
     std::vector<std::string>* queue;
+    std::vector<uint32_t>* keys;
     uint32_t index;
     uint64_t frame;
+    uint32_t key;
+    bool has_key;
 };
 
 struct OutputCmd {
-    enum Type : uint8_t { Drop, Volume } type;
+    enum Type : uint8_t { Drop, Volume, Pause, Resume } type;
     uint32_t lo;
     uint32_t hi;
     bool flush;
@@ -60,14 +66,20 @@ public:
     bool start(int rt_priority);
     void stop();
 
-    void play(const std::vector<std::string>& queue, uint32_t index);
-    void edit(const std::vector<std::string>& queue, uint32_t current);
+    void play(const std::vector<std::string>& queue, uint32_t index, uint64_t frame = 0,
+              const std::vector<uint32_t>* keys = nullptr);
+    void edit(const std::vector<std::string>& queue, uint32_t current, const std::vector<uint32_t>* keys = nullptr);
+    void extend(const std::vector<std::string>& more, const std::vector<uint32_t>* keys = nullptr);
     void seek(uint64_t frame);
+    void seek_key(uint64_t frame, uint32_t key);
+    void pause();
+    void resume();
     void set_volume(int value, bool known);
     void set_eq(EqSet* set);
     bool poll(EngineEvent& ev);
 
     bool rt() const { return rt_; }
+    bool paused() const { return paused_.load(); }
     int output_tid() const { return out_tid_.load(); }
     int decode_tid() const { return dec_tid_.load(); }
     uint32_t xruns() const { return xruns_.load(); }
@@ -75,20 +87,30 @@ public:
     uint32_t playing_track() const { return play_track_.load(); }
     uint64_t position() const;
     uint32_t written_gen() const { return written_gen_.load(); }
-    const std::vector<StreamStat>& streams() const { return streams_; }
+    std::vector<StreamStat> streams() const;
     uint32_t read_kib() const { return read_kib_.load(); }
     uint32_t read_calls() const { return read_calls_.load(); }
+    uint32_t queued_ahead() const;
+    bool final_end(uint32_t gen) const;
+    size_t rt_bytes() const { return rt_bytes_; }
+    size_t locked_bytes() const { return locked_bytes_; }
 
 private:
+    enum MixOp : int { MixMute, MixPort, MixVolume };
+
     static void* decode_main(void* self);
     static void* output_main(void* self);
     static void* mixer_main(void* self);
     void decode_loop();
     void output_loop();
     void mixer_loop();
+    void mix_sync(MixOp op, int arg);
+    void push_out(const OutputCmd& c);
+    void push_cmd(const DecodeCmd& c);
 
     void post(const EngineEvent& ev);
     void free_retired();
+    void lock_image();
 
     Sink* sink_;
     Mixer* mixer_;
@@ -103,18 +125,30 @@ private:
     std::atomic<EqSet*> eq_next_{nullptr};
     EqSet* eq_out_ = nullptr;
 
+    int32_t* work_ = nullptr;
+    uint8_t* outbuf_ = nullptr;
+    uint8_t* hist_ = nullptr;
+    StreamStat* stats_ = nullptr;
+    std::atomic<uint32_t> nstats_{0};
+
     pthread_t dec_thread_{};
     pthread_t out_thread_{};
     pthread_t mix_thread_{};
     bool mix_started_ = false;
+    sem_t mix_sem_;
     std::atomic<int> mix_want_{-1};
+    std::atomic<int> mix_cmd_{0};
+    std::atomic<uint32_t> mix_req_{0};
+    std::atomic<uint32_t> mix_done_{0};
+    std::atomic<bool> mix_quit_{false};
     int orig_volume_ = -1;
-    bool orig_mute_ = false;
-    bool have_mute_ = false;
     bool started_ = false;
     bool rt_ = false;
     bool silent_ = false;
+    size_t rt_bytes_ = 0;
+    size_t locked_bytes_ = 0;
     std::atomic<bool> quit_{false};
+    std::atomic<bool> paused_{false};
     std::atomic<int> out_tid_{0};
     std::atomic<int> dec_tid_{0};
     std::atomic<uint32_t> xruns_{0};
@@ -126,7 +160,10 @@ private:
     std::atomic<uint32_t> written_gen_{0};
     std::atomic<uint32_t> read_kib_{0};
     std::atomic<uint32_t> read_calls_{0};
-    std::vector<StreamStat> streams_;
+    std::atomic<uint32_t> ahead_{0};
+    std::atomic<uint32_t> last_end_{0};
+    std::atomic<uint32_t> cmd_done_{0};
+    uint32_t cmd_seq_ = 0;
 };
 
 }

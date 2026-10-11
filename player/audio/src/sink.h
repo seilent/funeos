@@ -18,6 +18,7 @@ class Sink {
 public:
     virtual ~Sink() {}
     virtual bool open(const PcmFormat& in, SinkInfo& info) = 0;
+    virtual bool prepare() = 0;
     virtual int write(const void* data, uint32_t frames) = 0;
     virtual bool position(uint32_t& delay, timespec& ts) = 0;
     virtual void flush() = 0;
@@ -33,6 +34,7 @@ public:
     virtual bool set_volume(int value) = 0;
     virtual bool get_mute(bool& on) = 0;
     virtual bool set_mute(bool on) = 0;
+    virtual bool set_port(int value) = 0;
 };
 
 inline uint32_t out_bytes(OutFormat f)

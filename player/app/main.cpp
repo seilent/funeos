@@ -605,7 +605,7 @@ int main(int argc, char** argv)
 #endif
     std::unique_ptr<fa::Engine> engine;
 #ifdef FD_ALSA
-    if (env("FUNEOS_NO_AUDIO", "0") == "0") {
+    if (env("FUNEOS_NO_AUDIO", "0") == "0" && access((env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/noaudio").c_str(), F_OK) != 0) {
         sink = std::make_unique<fa::AlsaSink>(0, 0);
         mixer = std::make_unique<fa::AlsaMixer>(0);
         engine = std::make_unique<fa::Engine>(sink.get(), mixer->ok() ? mixer.get() : nullptr);

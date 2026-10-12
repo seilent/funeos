@@ -1,6 +1,7 @@
 #include "engine.h"
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <link.h>
@@ -566,9 +567,12 @@ void Engine::decode_loop()
             }
             std::string err;
             dec = make_decoder(ra_.current(), err);
-            if (dec && at && !dec->seek(at))
+            if (dec && at && !dec->seek(at)) {
                 dec.reset();
+                err = "seek failed";
+            }
             if (!dec) {
+                fprintf(stderr, "funeos: decode %s: %s\n", p.c_str(), err.c_str());
                 event(EngineEvent::DecodeFailed, key_of(i));
                 i++;
                 at = 0;
@@ -788,9 +792,14 @@ void Engine::decode_loop()
             continue;
         }
         int64_t n = dec->read(rec_payload(r), frames);
+        if (n == kReadAgain)
+            continue;
         if (n <= 0) {
-            if (n < 0 || (dec->length() && frame < dec->length()))
+            if (n < 0 || (dec->length() && frame < dec->length())) {
+                fprintf(stderr, "funeos: decode %s: %s at frame %llu\n", queue[cur].c_str(),
+                        dec->error().empty() ? "read failed" : dec->error().c_str(), (unsigned long long)frame);
                 event(EngineEvent::DecodeFailed, key_of(cur));
+            }
             open_track(cur + 1, 0, true);
             continue;
         }

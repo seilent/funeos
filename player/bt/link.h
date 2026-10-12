@@ -24,7 +24,7 @@ public:
     {
     }
 
-    void on_model(const BtModel& m, int64_t now);
+    void on_model(const BtModel& m, int64_t);
     void on_event(BtEvent& e, int64_t now);
     void poll(int64_t now);
     int tick();
@@ -45,6 +45,12 @@ private:
     void end_live(bool pause_phone);
     bool headset_absolute() const;
     int32_t gain(int64_t now) const;
+    void update_cap(int64_t now);
+    bool bt_audio() const;
+    std::string clamp_key(const std::string& path) const;
+    void first_audio(const std::string& path, int64_t now);
+    void send_volume();
+    int peer_volume() const;
 
     BtSend* bt_;
     fa::Engine* engine_;
@@ -61,7 +67,10 @@ private:
     uint32_t live_rate_ = 0, sent_delay_ = UINT32_MAX, pcm_delay_ = 0;
     int live_ctl_ = -1;
     int avrcp_fd_ = -1;
-    int last_volume_ = -1;
+    int last_volume_ = -1, last_sent_ = -1;
+    std::string clamped_;
+    int bt_n_ = -1;
+    bool bt_prev_ = false;
     bool last_playing_ = false, last_absolute_ = false, live_seen_ = false, wired_ = false;
     uint32_t live_token_ = 0;
     uint32_t last_track_ = UINT32_MAX;

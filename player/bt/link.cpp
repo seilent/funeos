@@ -121,7 +121,7 @@ void BtLink::on_model(const BtModel& m, int64_t now)
     connected_ = conn;
     if (player_) {
         player_->set_cap(conn.empty() ? -1 : kBtVmax);
-        if (fresh && player_->volume() > kBtFirstVolume)
+        if (fresh && !wired_ && player_->volume() > kBtFirstVolume)
             player_->set_volume(kBtFirstVolume, now);
         if (fresh) {
             last_volume_ = player_->volume();
@@ -155,6 +155,10 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             break;
         if (e.sink && player_)
             player_->pause();
+        if (!e.sink && wired_) {
+            skipped_path_ = e.path;
+            break;
+        }
         c.type = BtCommand::Open;
         c.path = e.path;
         bt_->post(c);
@@ -170,6 +174,15 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             engine_->live(e.pcm_fd, pcm_format(e.format, e.rate, e.channels), fa::LiveParams{});
             last_volume_ = -1;
             printf("funeos: bluetooth receive %s, format 0x%04x, %u Hz\n", e.path.c_str(), e.format, e.rate);
+            break;
+        }
+        if (!e.sink && wired_) {
+            c.type = BtCommand::Release;
+            c.path = e.path;
+            bt_->post(c);
+            skipped_path_ = e.path;
+            ::close(e.pcm_fd);
+            ::close(e.ctl_fd);
             break;
         }
         if (!e.sink && engine_ && route_ && pipe_) {
@@ -211,6 +224,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         }
         break;
     case BtEvent::Volume:
+        if (e.value == "clamp" && wired_)
+            break;
         if (player_) {
             player_->set_volume(e.volume, now);
             last_volume_ = player_->volume();
@@ -218,6 +233,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         break;
     case BtEvent::Remote:
         if (!player_)
+            break;
+        if ((e.value == "Play" || e.value == "PlayPause") && phone_active())
             break;
         if (e.value == "Play" && !player_->playing())
             player_->toggle();
@@ -261,11 +278,23 @@ void BtLink::poll(int64_t now)
     if (!player_)
         return;
     bool playing = player_->playing();
-    if (playing != last_playing_) {
+    uint32_t track = player_->track();
+    if (playing != last_playing_ || track != last_track_) {
         last_playing_ = playing;
+        last_track_ = track;
         BtCommand c;
         c.type = BtCommand::Track;
         c.track.status = playing ? "Playing" : "Paused";
+        std::shared_ptr<const Snapshot> lib = player_->library();
+        if (lib && track < lib->tracks()) {
+            const LibTrack& t = lib->track(track);
+            c.track.title = lib->str(t.title);
+            c.track.artist = lib->str(t.artist);
+            if (t.album < lib->albums())
+                c.track.album = lib->str(lib->album(t.album).title);
+            c.track.length_us = uint64_t(t.dur_ms) * 1000;
+        }
+        c.track.position_us = uint64_t(std::max<int64_t>(0, player_->position_ms())) * 1000;
         bt_->post(c);
     }
     if (connected_.empty())
@@ -303,6 +332,54 @@ int BtLink::tick()
         return -1;
     avrcp_fd_ = in_->open_avrcp();
     return avrcp_fd_;
+}
+
+void BtLink::set_wired(bool wired, int64_t now)
+{
+    if (wired == wired_)
+        return;
+    wired_ = wired;
+    BtCommand c;
+    if (wired && !src_path_.empty()) {
+        c.type = BtCommand::Release;
+        c.path = src_path_;
+        bt_->post(c);
+        skipped_path_ = src_path_;
+        src_path_.clear();
+        if (route_ && engine_) {
+            route_->use_alt(false);
+            engine_->reroute();
+        }
+        if (pipe_)
+            pipe_->detach();
+        printf("funeos: bluetooth send off, output headphones\n");
+        return;
+    }
+    if (wired || skipped_path_.empty())
+        return;
+    for (auto& p : m_.pcms)
+        if (p.path == skipped_path_) {
+            if (player_ && player_->volume() > kBtFirstVolume)
+                player_->set_volume(kBtFirstVolume, now);
+            if (player_) {
+                last_volume_ = player_->volume();
+                c.type = BtCommand::Volume;
+                c.n = last_volume_;
+                bt_->post(c);
+            }
+            c.type = BtCommand::Open;
+            c.path = skipped_path_;
+            bt_->post(c);
+        }
+    skipped_path_.clear();
+}
+
+bool BtLink::phone_active() const
+{
+    for (auto& c : m_.pcms)
+        if (c.transport == "A2DP-sink" && c.running)
+            return true;
+    return false;
 }
 
 void BtLink::dropped(int fd)

@@ -29,6 +29,8 @@ public:
     void poll(int64_t now);
     int tick();
     void dropped(int fd);
+    void set_wired(bool wired, int64_t now);
+    bool phone_active() const;
 
     bool receiving() const { return !live_path_.empty(); }
     bool sending() const { return !src_path_.empty(); }
@@ -52,7 +54,7 @@ private:
     Input* in_;
     BtModel m_;
     std::set<std::string> connected_;
-    std::string live_path_, src_path_, reattach_path_;
+    std::string live_path_, src_path_, reattach_path_, skipped_path_;
     int64_t reattach_until_ = -1, abs_hold_until_ = -1;
     bool abs_pending_ = false, held_ = false;
     uint32_t abs_frames_ = 0;
@@ -60,7 +62,8 @@ private:
     int live_ctl_ = -1;
     int avrcp_fd_ = -1;
     int last_volume_ = -1;
-    bool last_playing_ = false, last_absolute_ = false, live_seen_ = false;
+    bool last_playing_ = false, last_absolute_ = false, live_seen_ = false, wired_ = false;
+    uint32_t last_track_ = UINT32_MAX;
 };
 
 }

@@ -59,6 +59,7 @@ void Session::play_slot(uint32_t slot, uint64_t frame, bool paused)
 {
     if (!q_->select_slot(slot))
         return;
+    yielded_ = false;
     fails_ = 0;
     if (paused && !eng_->paused())
         eng_->pause();
@@ -76,8 +77,25 @@ void Session::pause()
     status_ = Status::Paused;
 }
 
+void Session::yield()
+{
+    if (status_ == Status::Stopped || yielded_)
+        return;
+    start_pos_ = position();
+    pos_valid_ = false;
+    expecting_ = false;
+    status_ = Status::Paused;
+    yielded_ = true;
+}
+
 void Session::resume()
 {
+    if (yielded_) {
+        play_slot(q_->current_slot(), start_pos_, false);
+        if (yielded_)
+            stop_all();
+        return;
+    }
     if (status_ == Status::Paused) {
         eng_->resume();
         status_ = Status::Playing;
@@ -99,6 +117,11 @@ bool Session::next()
     int s = q_->next_slot();
     if (s < 0)
         return false;
+    if (yielded_) {
+        q_->select_slot(uint32_t(s));
+        start_pos_ = 0;
+        return true;
+    }
     play_slot(uint32_t(s), 0, status_ == Status::Paused);
     return true;
 }
@@ -106,16 +129,24 @@ bool Session::next()
 void Session::prev()
 {
     int s = q_->prev_slot();
-    if (s < 0)
+    if (s < 0) {
         seek(0);
-    else
+    } else if (yielded_) {
+        q_->select_slot(uint32_t(s));
+        start_pos_ = 0;
+    } else {
         play_slot(uint32_t(s), 0, status_ == Status::Paused);
+    }
 }
 
 void Session::seek(uint64_t frame)
 {
     if (status_ == Status::Stopped)
         return;
+    if (yielded_) {
+        start_pos_ = frame;
+        return;
+    }
     eng_->seek_key(frame, cur_key_);
     pos_valid_ = false;
     start_pos_ = frame;
@@ -123,7 +154,7 @@ void Session::seek(uint64_t frame)
 
 void Session::requeue()
 {
-    if (status_ == Status::Stopped)
+    if (status_ == Status::Stopped || yielded_)
         return;
     if (q_->empty()) {
         stop_all();
@@ -139,6 +170,7 @@ void Session::stop_all()
 {
     eng_->play({}, 0);
     status_ = Status::Stopped;
+    yielded_ = false;
     expecting_ = false;
     pos_valid_ = false;
     start_pos_ = 0;
@@ -146,7 +178,7 @@ void Session::stop_all()
 
 void Session::handle(const EngineEvent& ev)
 {
-    if (status_ == Status::Stopped)
+    if (status_ == Status::Stopped || yielded_)
         return;
     if (ev.type == EngineEvent::Started) {
         if (expecting_ && ev.track != cur_key_)

@@ -331,4 +331,90 @@ bool RouteSink::stalled() const { return cur_->stalled(); }
 
 bool RouteSink::retune(const PcmFormat& in, SinkInfo& info) { return cur_->retune(in, info); }
 
+namespace {
+
+constexpr uint32_t kNullBuffer = 4096;
+
+int64_t now_ns()
+{
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return int64_t(t.tv_sec) * 1000000000 + t.tv_nsec;
+}
+
+}
+
+bool NullSink::open(const PcmFormat& in, SinkInfo& info)
+{
+    info.format = OutFormat::S32;
+    info.channels = 2;
+    info.period = 1024;
+    info.buffer = kNullBuffer;
+    rate_ = in.rate;
+    t0_ = now_ns();
+    written_ = base_ = 0;
+    return true;
+}
+
+uint64_t NullSink::played(int64_t now) const
+{
+    uint64_t p = base_ + uint64_t(now - t0_) * rate_.load() / 1000000000;
+    return std::min(p, written_);
+}
+
+int NullSink::write(const void* data, uint32_t frames)
+{
+    if (frames > kNullBuffer) {
+        const int32_t* s = static_cast<const int32_t*>(data);
+        uint32_t done = 0;
+        while (done < frames) {
+            uint32_t n = std::min(kNullBuffer, frames - done);
+            write(s + size_t(done) * 2, n);
+            done += n;
+        }
+        return int(frames);
+    }
+    while (written_ + frames > played(now_ns()) + kNullBuffer)
+        sleep_us(1000);
+    int64_t now = now_ns();
+    uint64_t p = played(now);
+    if (written_ == p) {
+        t0_ = now;
+        base_ = p;
+    } else if (now - t0_ >= 1000000000 && rate_.load()) {
+        t0_ += int64_t((p - base_) * 1000000000 / rate_.load());
+        base_ = p;
+    }
+    const int32_t* s = static_cast<const int32_t*>(data);
+    int32_t peak = 0;
+    for (uint32_t i = 0; i < frames * 2; i++) {
+        int32_t v = s[i] == INT32_MIN ? INT32_MAX : s[i] < 0 ? -s[i] : s[i];
+        peak = std::max(peak, v);
+    }
+    if (peak > peak_.load())
+        peak_ = peak;
+    written_ += frames;
+    frames_ += frames;
+    return int(frames);
+}
+
+bool NullSink::position(uint32_t& delay, timespec& ts)
+{
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    int64_t now = int64_t(ts.tv_sec) * 1000000000 + ts.tv_nsec;
+    delay = uint32_t(written_ - played(now));
+    return true;
+}
+
+void NullSink::flush()
+{
+    written_ = played(now_ns());
+}
+
+void NullSink::drain()
+{
+    while (played(now_ns()) < written_)
+        sleep_us(1000);
+}
+
 }

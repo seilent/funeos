@@ -49,6 +49,7 @@ public:
     bool usb_dialog() const { return usb_.dialog(); }
     UsbMode usb_mode() const { return usb_.mode(); }
     UsbMode usb_row() const { return usb_.row(); }
+    bool usb_audio() const { return usb_.audio_up(); }
     bool usb_dock_file() const { return usb_.dock_file(); }
     void keep_playing() { usb_.keep_playing(); }
     bool usb_storage(bool from_dialog);

@@ -281,12 +281,35 @@ void Player::cycle_repeat()
 void Player::step_volume(int detents, int64_t now)
 {
     int v = volume_step(vol_, detents, step_pct_);
+    if (cap_ >= 0)
+        v = std::min(v, cap_);
     if (v == vol_)
         return;
     vol_ = v;
     if (eng_)
         eng_->set_volume(vol_, true);
     vol_changed_ = now;
+}
+
+void Player::set_volume(int v, int64_t now)
+{
+    v = std::max(0, std::min(v, cap_ >= 0 ? cap_ : fa::kMaxVolume));
+    if (v == vol_)
+        return;
+    vol_ = v;
+    if (eng_)
+        eng_->set_volume(vol_, true);
+    vol_changed_ = now;
+}
+
+void Player::set_cap(int cap)
+{
+    cap_ = cap;
+    if (cap_ >= 0 && vol_ > cap_) {
+        vol_ = cap_;
+        if (eng_)
+            eng_->set_volume(vol_, true);
+    }
 }
 
 int Player::slot_of_key(uint32_t key) const

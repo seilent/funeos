@@ -247,6 +247,8 @@ int main(int argc, char** argv)
                 save();
                 break;
             case EngineEvent::Ended:
+            case EngineEvent::LiveEnded:
+            case EngineEvent::SinkLost:
             case EngineEvent::Decoding:
                 break;
             case EngineEvent::DecodeFailed:

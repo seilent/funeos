@@ -54,9 +54,10 @@ struct BtValue {
 using BtProps = std::map<std::string, BtValue>;
 
 struct BtArg {
-    enum Type { Str, Path, VarBool, VarBytes, VarStr } type = Str;
+    enum Type { Str, Path, VarBool, VarBytes, VarStr, VarI16, EmptyDict } type = Str;
     std::string s;
     bool b = false;
+    int32_t i = 0;
     std::vector<uint8_t> bytes;
 
     static BtArg str(const std::string& v)
@@ -86,6 +87,19 @@ struct BtArg {
         a.bytes = v;
         return a;
     }
+    static BtArg var_i16(int16_t v)
+    {
+        BtArg a;
+        a.type = VarI16;
+        a.i = v;
+        return a;
+    }
+    static BtArg empty_dict()
+    {
+        BtArg a;
+        a.type = EmptyDict;
+        return a;
+    }
     static BtArg var_str(const std::string& v)
     {
         BtArg a;
@@ -98,6 +112,11 @@ struct BtArg {
 struct BtCall {
     std::string dest, path, iface, method;
     std::vector<BtArg> args;
+};
+
+struct BtTrack {
+    std::string status = "Stopped", title, artist, album;
+    uint64_t length_us = 0, position_us = 0;
 };
 
 struct BtReply {

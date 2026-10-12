@@ -137,9 +137,10 @@ build() {
         list+=("$cc|$opusfile/src/$s.c|$obj/opusfile/$s.o|-w -DOP_FIXED_POINT -DOP_DISABLE_FLOAT_API -DOP_DISABLE_HTTP -DOP_HAVE_LRINTF -I$opusfile/include -I$opus/include $ogginc")
     done
     local inc="-I$here/src -I$cache/inc -I$mad -I$alac ${fdk_inc[*]} -I$tremor -I$opusfile/include -I$opus/include $ogginc"
-    for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg alac mp4 engine output queue session state jack; do
+    for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg alac mp4 engine output queue session state jack resample \
+        pipesink; do
         local x=""
-        [[ $s == output ]] && x="-fno-exceptions -fno-rtti"
+        [[ $s == output || $s == pipesink || $s == resample ]] && x="-fno-exceptions -fno-rtti"
         [[ $s == eq ]] && x=-fno-exceptions
         list+=("$cxx|$here/src/$s.cpp|$obj/fa/$s.o|-std=c++17 $x -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc")
     done
@@ -188,7 +189,8 @@ build() {
     local libobjs fa_objs
     mapfile -t libobjs < <(find "$obj/fdk" "$obj/mad" "$obj/alac" "$obj/ogg" "$obj/tremor" "$obj/opus" "$obj/opusfile" -name '*.o' | sort)
     fa_objs=()
-    for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg alac mp4 engine output queue session state jack; do
+    for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg alac mp4 engine output queue session state jack resample \
+        pipesink; do
         fa_objs+=("$obj/fa/$s.o")
     done
     local ldflags=(-Wl,--gc-sections -lpthread)
@@ -204,8 +206,9 @@ build() {
         local roots=() sym
         while read -r sym; do
             roots+=("-Wl,-u,$sym")
-        done < <("${strip%strip}objdump" -r "$obj/fa/alsa.o" |
-            awk '/^RELOCATION RECORDS FOR/ {v = /_ZTVN2fa8AlsaSinkE/} v && /R_MIPS_32/ {print $3}' | grep -vE 'D[012]Ev')
+        done < <("${strip%strip}objdump" -r "$obj/fa/alsa.o" "$obj/fa/pipesink.o" |
+            awk '/^RELOCATION RECORDS FOR/ {v = /_ZTVN2fa(8AlsaSink|8PipeSink|9RouteSink)E/} v && /R_MIPS_32/ {print $3}' |
+            grep -vE 'D[012]Ev')
         "$cxx" $arch_flags -static -nostdlib -o "$out/$target/rt-probe" -Wl,--gc-sections \
             -Wl,-e,_ZN2fa6Engine11output_mainEPv "${roots[@]}" "${play_objs[@]}" \
             -Wl,--start-group -lc -lgcc -Wl,--end-group -Wl,-Map,"$out/$target/rt-probe.map"

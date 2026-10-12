@@ -25,6 +25,13 @@ public:
     virtual void drain() = 0;
     virtual void close() = 0;
     virtual uint32_t xruns() const = 0;
+    virtual bool stalled() const { return false; }
+    virtual bool retune(const PcmFormat& in, SinkInfo& info)
+    {
+        (void)in;
+        (void)info;
+        return false;
+    }
 };
 
 class Mixer {

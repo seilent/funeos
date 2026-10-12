@@ -16,6 +16,7 @@
 
 #include "../audio/src/jack.h"
 #include "../bt/bt.h"
+#include "../bt/link.h"
 #include "../core/input.h"
 #include "../core/markers.h"
 #include "../gfx/font.h"
@@ -336,6 +337,136 @@ std::vector<std::string> split(const std::string& s)
     return out;
 }
 
+struct ShotBt : BtSend {
+    std::vector<BtCommand> sent;
+    void post(const BtCommand& c) override { sent.push_back(c); }
+};
+
+BtModel shot_bt(const std::vector<std::string>& flags, int t)
+{
+    auto has = [&](const char* f) { return std::find(flags.begin(), flags.end(), f) != flags.end(); };
+    BtModel m;
+    m.up = true;
+    m.adapter = "/org/bluez/hci0";
+    m.powered = true;
+    m.role = has("headphones") ? BtRole::Headphones : BtRole::Receiver;
+    auto dev = [&](const char* addr, const char* alias, bool headset, bool connected) {
+        BtDevice d;
+        d.address = addr;
+        d.path = bt_path(addr);
+        d.alias = alias;
+        d.paired = d.trusted = true;
+        d.connected = connected;
+        d.uuids = {headset ? kBtSinkUuid : kBtSourceUuid, "0000110e-0000-1000-8000-00805f9b34fb"};
+        m.devices.push_back(d);
+        return d.path;
+    };
+    if (!has("none")) {
+        bool phone = m.role == BtRole::Receiver && !has("last");
+        std::string ph = dev("AA:BB:CC:00:00:01", has("long") ? "An Extremely Long Phone Name That Clips" : "Pixel 8", false,
+                             phone);
+        m.last_phone = ph;
+        if (has("active") && phone) {
+            BtPcm c;
+            c.path = "/org/bluealsa/hci0/dev_AA_BB_CC_00_00_01/a2dpsnk/source";
+            c.device = ph;
+            c.transport = "A2DP-sink";
+            c.running = true;
+            m.pcms.push_back(c);
+        }
+        if (phone) {
+            BtPlayer pl;
+            pl.path = ph + "/player0";
+            pl.device = ph;
+            pl.title = has("long") ? "A Song Title Long Enough To Clip At The Right Edge Of The Screen" : "Wildfire Bend";
+            pl.artist = has("long") ? "An Artist Name Long Enough To Clip At The Right Edge" : "FW7";
+            pl.album = "Swing On, We're Fumbling";
+            pl.status = has("paused") ? "paused" : "playing";
+            pl.shuffle = has("shuffle") ? "alltracks" : "off";
+            pl.repeat = has("repeat") ? "alltracks" : has("one") ? "singletrack" : "off";
+            if (!has("nodur")) {
+                pl.track = 4;
+                pl.tracks = 11;
+                pl.duration = 243000;
+            }
+            pl.position = 65000;
+            pl.position_at = t;
+            m.players.push_back(pl);
+        }
+    }
+    if (m.role == BtRole::Headphones && !has("empty")) {
+        int n = has("many") ? 7 : 2;
+        const char* names[] = {"WH-1000XM5", "Galaxy Buds Pro", "AirPods Pro", "Jabra Elite 85t", "Sony WF-1000XM4",
+                               "Bose QC Earbuds", "Pixel Buds Pro"};
+        for (int i = 0; i < n; i++) {
+            char a[32];
+            snprintf(a, sizeof a, "BB:BB:BB:00:00:%02d", i + 1);
+            std::string hp = dev(a, names[i], true, i == 0 && !has("idle"));
+            if (i == 0 && !has("idle")) {
+                m.last_headset = hp;
+                if (has("active")) {
+                    BtPcm c;
+                    c.path = "/org/bluealsa/hci0/dev_BB_BB_BB_00_00_01/a2dpsrc/sink";
+                    c.device = hp;
+                    c.transport = "A2DP-source";
+                    c.opened = true;
+                    m.pcms.push_back(c);
+                }
+            }
+        }
+    }
+    if (has("found") || has("foundmany")) {
+        const char* names[] = {"JBL Tune 510BT", "Marshall Major IV", "Sennheiser Momentum 4 Wireless Headphones",
+                               "Beats Studio Pro", "Anker Soundcore Life Q30", "Audio-Technica ATH-M50xBT2",
+                               "Skullcandy Crusher Evo"};
+        int n = has("foundmany") ? 7 : 3;
+        for (int i = 0; i < n; i++) {
+            BtDevice d;
+            char a[32];
+            snprintf(a, sizeof a, "CE:CC:CC:00:00:%02d", i + 1);
+            d.address = a;
+            d.path = bt_path(a);
+            d.alias = has("long") && i == 0 ? "An Extremely Long Headphone Name That Clips At The Edge" : names[i];
+            d.cls = 0x240404;
+            m.devices.push_back(d);
+        }
+        BtDevice ph;
+        ph.address = "DE:DD:DD:00:00:01";
+        ph.path = bt_path(ph.address);
+        ph.alias = "Someone's Phone";
+        ph.cls = 0x5a020c;
+        m.devices.push_back(ph);
+        if (has("pairing"))
+            m.pair_target = bt_path("CE:CC:CC:00:00:01");
+        if (has("failed"))
+            m.pair_failed = bt_path("CE:CC:CC:00:00:01");
+    }
+    if (has("open")) {
+        m.window = m.role == BtRole::Receiver ? BtWindow::Receiver : BtWindow::Source;
+        m.window_end = t + 87000;
+        if (m.role == BtRole::Receiver)
+            for (BtDevice& d : m.devices)
+                d.connected = false;
+    }
+    if (has("switch")) {
+        m.up = false;
+        m.switching = true;
+        for (BtDevice& d : m.devices)
+            d.connected = false;
+        m.pcms.clear();
+    }
+    if (has("off")) {
+        m.off = true;
+        m.up = false;
+        m.devices.clear();
+        m.pcms.clear();
+        m.players.clear();
+    }
+    if (has("pending"))
+        m.codec_pending = true;
+    return m;
+}
+
 int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
 {
     Presenter p;
@@ -354,6 +485,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     marks.attach(nullptr, dirs.data);
     marks.load();
     ShotSys shot_sys;
+    ShotBt shot_bt_send;
     app.set_player(&player);
     app.set_marks(&marks);
     setenv("TZ", "UTC0", 1);
@@ -771,6 +903,119 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             key(at + 800, Ev::KnobSelect);
             end = at + 800 + num(1, 0);
         }
+    } else if (kind.rfind("bt", 0) == 0) {
+        app.set_bt(&shot_bt_send);
+        int ms = num(1, 500);
+        auto model = [&](int at, std::vector<std::string> fl) {
+            acts.push_back({at, [&app, fl](int t) { app.bt_model(shot_bt(fl, t), t); }});
+        };
+        auto rest = [&](size_t from) { return std::vector<std::string>(f.size() > from ? f.begin() + (long)from : f.end(), f.end()); };
+        auto has = [&](const std::vector<std::string>& v, const char* x) { return std::find(v.begin(), v.end(), x) != v.end(); };
+        if (kind == "bt" || kind == "btsheet") {
+            std::string pv = f.size() > 2 ? f[2] : "phone";
+            int pivot = pv == "pairing" ? 1 : pv == "headphones" ? 2 : 0;
+            std::vector<std::string> fl = rest(3);
+            if (kind == "btsheet") {
+                pivot = 2;
+                fl = {"headphones"};
+            }
+            model(0, has(fl, "pulse") ? std::vector<std::string>{"none"} : fl);
+            key(900, Ev::KnobCw);
+            key(1000, Ev::KnobSelect);
+            if (has(fl, "t5")) {
+                acts.push_back({2400, [&app](int t) { app.bt_page().open(0, t); }});
+                acts.push_back({2600, [&app, pivot](int t) { app.bt_page().switch_pivot(pivot, t); }});
+                end = 2600 + ms;
+            } else {
+                acts.push_back({2400, [&app, pivot](int t) { app.bt_page().open(pivot, t); }});
+                end = 2400 + ms;
+            }
+            if (has(fl, "pulse")) {
+                std::vector<std::string> on = fl;
+                on.erase(std::remove(on.begin(), on.end(), std::string("pulse")), on.end());
+                model(2600, on);
+                end = 2600 + ms;
+            }
+            if (has(fl, "row")) {
+                knob(2600, 1);
+                end = 2720 + ms;
+            }
+            if (has(fl, "ccw")) {
+                key(2600, Ev::KnobCcw);
+                end = 2600 + ms;
+            }
+            if (kind == "btsheet") {
+                fx hx = fx_int(120), hy = fx_int(98 + 40 + 20);
+                acts.push_back({2600, [&app, hx, hy](int t) { app.event({Ev::TouchDown, t, hx, hy}, t); }});
+                end = 2600 + (int)(tok::input_keyHoldMs >> kFxBits) + ms;
+            }
+        } else if (kind == "btnp") {
+            std::vector<std::string> fl = rest(2);
+            fl.push_back("active");
+            model(0, fl);
+            key(1000, Ev::PlayHold);
+            end = 1000 + ms;
+        } else if (kind == "btvar") {
+            bool in = !(f.size() > 2 && f[2] == "out");
+            if (!in)
+                model(0, {"active"});
+            int at = now_playing(1, 1) + 1000;
+            model(at, in ? std::vector<std::string>{"active"} : std::vector<std::string>{});
+            end = at + ms;
+        } else if (kind == "bttoast") {
+            model(500, {});
+            model(1000, {"active"});
+            end = 1000 + ms;
+        } else if (kind == "btwrong") {
+            model(500, {"headphones"});
+            acts.push_back({1000, [&app](int t) {
+                                BtEvent e;
+                                e.type = BtEvent::WrongRole;
+                                e.path = bt_path("AA:BB:CC:00:00:01");
+                                app.bt_event(e, t);
+                            }});
+            end = 1000 + ms;
+        } else if (kind == "btqp") {
+            std::vector<std::string> fl = rest(2);
+            seed(has(fl, "pins") ? "pins" : "");
+            model(0, fl);
+            tap(1000, peek_x, peek_y);
+            end = 1050 + ms;
+        } else if (kind == "bthome") {
+            model(500, rest(2));
+            end = 1000 + ms;
+        } else if (kind == "btvol") {
+            player.set_cap(kBtVmax);
+            model(0, {"active"});
+            acts.push_back({1000, [&app](int t) {
+                                BtEvent e;
+                                e.type = BtEvent::Volume;
+                                app.bt_event(e, t);
+                            }});
+            end = 1000 + ms;
+        } else if (kind == "btset") {
+            std::vector<std::string> fl = rest(2);
+            model(0, fl);
+            int at = knob(1000, 4) + 120;
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            using K = SettingsPage::Key;
+            K k = has(fl, "output") ? K::Output : has(fl, "pair") ? K::PairPhone : K::BtCodec;
+            acts.push_back({at, [&app, k](int t) { app.settings_page().focus_on(k, t); }});
+            if (has(fl, "edit")) {
+                key(at + 20, Ev::KnobSelect);
+                key(at + 140, Ev::KnobCw);
+                at += 140;
+            }
+            if (has(fl, "pair")) {
+                key(at + 20, Ev::KnobSelect);
+                at += 1800;
+            }
+            end = at + ms;
+        } else {
+            fprintf(stderr, "funeos: bluetooth shot %s unknown\n", kind.c_str());
+            return 2;
+        }
     } else if (kind == "vol") {
         int at = f.size() > 2 && f[2] == "home" ? 1000 : now_playing(1, 1) + 1000;
         key(at, Ev::KnobDouble);
@@ -1071,17 +1316,6 @@ int main(int argc, char** argv)
             watch(sys->fd());
         rd.quiesce();
     }
-    std::unique_ptr<Bt> bt;
-    BtOptions bo;
-    if (sys_on && access(bo.tool.c_str(), F_OK) == 0) {
-        bo.safe = safe;
-        bt = std::make_unique<Bt>(bo);
-        if (bt->start())
-            watch(bt->event_fd());
-        else
-            bt.reset();
-    }
-    bool bt_up = false, bt_off = false;
     ScanOptions so{dirs.root, dirs.data, dirs.run, env("FUNEOS_REQUIRE_MOUNT", "1") != "0", ~0ull};
     bool scan_now = env("FUNEOS_NO_SCAN", "0") == "0";
     if (library.start(so, &persist, scan_now))
@@ -1096,12 +1330,15 @@ int main(int argc, char** argv)
     std::unique_ptr<fa::AlsaSink> sink;
     std::unique_ptr<fa::AlsaMixer> mixer;
 #endif
+    fa::PipeSink bt_pipe;
+    std::unique_ptr<fa::RouteSink> route;
     std::unique_ptr<fa::Engine> engine;
 #ifdef FD_ALSA
     if (env("FUNEOS_NO_AUDIO", "0") == "0" && access((env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/noaudio").c_str(), F_OK) != 0) {
         sink = std::make_unique<fa::AlsaSink>(0, 0);
+        route = std::make_unique<fa::RouteSink>(sink.get(), &bt_pipe);
         mixer = std::make_unique<fa::AlsaMixer>(0);
-        engine = std::make_unique<fa::Engine>(sink.get(), mixer->ok() ? mixer.get() : nullptr);
+        engine = std::make_unique<fa::Engine>(route.get(), mixer->ok() ? mixer.get() : nullptr);
         if (!engine->start(10)) {
             fprintf(stderr, "funeos: audio engine start failed\n");
             engine.reset();
@@ -1131,6 +1368,25 @@ int main(int argc, char** argv)
     player.start_volume(jack && headset.state() == 1);
     if (!safe)
         player.restore();
+    std::unique_ptr<Bt> bt;
+    BtOptions bo;
+    if (sys_on && access(bo.tool.c_str(), F_OK) == 0) {
+        bo.safe = safe;
+        const Prefs& pp = prefs.get();
+        bo.settings.role = pp.bt_role;
+        bo.settings.receiver_codec = pp.bt_codec;
+        bo.settings.headphones_codec = pp.bt_codec_headphones;
+        bo.settings.last_phone = bt_path(pp.bt_last_phone);
+        bo.settings.last_headset = bt_path(pp.bt_last_headset);
+        bo.settings.volume = player.volume();
+        bt = std::make_unique<Bt>(bo);
+        if (bt->start())
+            watch(bt->event_fd());
+        else
+            bt.reset();
+    }
+    bool bt_up = false, bt_off = false;
+    BtLink bt_link(bt.get(), engine.get(), &player, route.get(), &bt_pipe, &in);
     Backlight light;
     light.open(env("FUNEOS_BACKLIGHT", "/sys/class/backlight/pwm-backlight.0/brightness"));
     std::string battery = env("FUNEOS_BATTERY", "/sys/class/power_supply/battery/capacity");
@@ -1158,6 +1414,7 @@ int main(int argc, char** argv)
     if (rd.held)
         app.eq_store().hold(true);
     app.set_prefs(&prefs);
+    app.set_bt(bt.get());
     app.set_about(FUNEOS_VERSION, exe_path(), dirs.root);
     app.set_jack(jack && headset.state() == 0);
     app.set_rescan([&library] { library.rescan(); });
@@ -1260,6 +1517,11 @@ int main(int argc, char** argv)
                 uint64_t x;
                 if (read(hfd, &x, sizeof x) > 0)
                     mk.heartbeat(nms);
+                if (bt) {
+                    int afd = bt_link.tick();
+                    if (afd >= 0)
+                        watch(afd);
+                }
                 if (jack && headset.reread() && headset.state() == 0)
                     player.pause();
                 app.set_jack(jack && headset.state() == 0);
@@ -1285,18 +1547,31 @@ int main(int argc, char** argv)
                 sys->on_uevent();
             } else if (bt && fd == bt->event_fd()) {
                 BtModel m;
-                if (bt->take(m) && (m.up != bt_up || m.off != bt_off)) {
-                    bt_up = m.up;
-                    bt_off = m.off;
-                    printf("funeos: bluetooth %s, role %s\n", m.off ? "off" : m.up ? "up" : "down",
-                           m.role == BtRole::Receiver ? "receiver" : "headphones");
+                if (bt->take(m)) {
+                    bt_link.on_model(m, nms);
+                    app.bt_model(m, nms);
+                    if (m.up != bt_up || m.off != bt_off) {
+                        bt_up = m.up;
+                        bt_off = m.off;
+                        printf("funeos: bluetooth %s, role %s\n", m.off ? "off" : m.up ? "up" : "down",
+                               m.role == BtRole::Receiver ? "receiver" : "headphones");
+                    }
                 }
                 BtEvent be;
                 while (bt->take(be)) {
+                    bt_link.on_event(be, nms);
+                    app.bt_event(be, nms);
                 }
             } else if (!in.read(fd, evs)) {
                 epoll_ctl(ep, EPOLL_CTL_DEL, fd, nullptr);
+                in.drop(fd);
+                bt_link.dropped(fd);
             }
+        }
+        if (bt) {
+            bt_link.set_wired(app.prefs().output == OutputPref::Headphones, nms);
+            bt_link.poll(nms);
+            app.set_bt_sending(bt_link.sending());
         }
         in.tick(nms, evs);
         while (next_step < script.size() && nms >= start_ms + script[next_step].at) {
@@ -1305,8 +1580,16 @@ int main(int argc, char** argv)
         }
         hold = library.scanning();
         app.set_scan(library.scanning(), library.found());
-        for (const Event& e : evs)
-            app.event(e, nms);
+        for (const Event& e : evs) {
+            if (e.kind == Ev::MediaPlay) {
+                if (!player.playing())
+                    player.toggle();
+            } else if (e.kind == Ev::MediaPause) {
+                player.pause();
+            } else {
+                app.event(e, nms);
+            }
+        }
         evs.clear();
         app.tick(nms);
         if (sys) {

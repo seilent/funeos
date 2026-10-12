@@ -34,6 +34,21 @@ std::string format_time(int64_t t)
 NowPlaying::Shown NowPlaying::current() const
 {
     Shown s;
+    if (variant_ && phone_) {
+        uint32_t h = 2166136261u;
+        for (const std::string* t : {&phone_->title, &phone_->artist, &phone_->album})
+            for (unsigned char ch : *t + "\n")
+                h = (h ^ ch) * 16777619u;
+        s.track = h & 0x7FFFFFFFu;
+        s.dur = phone_->duration;
+        s.artist = phone_->artist;
+        s.album_title = phone_->album;
+        s.title = phone_->title;
+        if (phone_->track > 0 && phone_->tracks > 0)
+            s.next = std::to_string(phone_->track) + " of " + std::to_string(phone_->tracks);
+        s.from = "from " + phone_->name;
+        return s;
+    }
     if (!player_)
         return s;
     std::shared_ptr<const Snapshot> lib = player_->library();
@@ -122,10 +137,26 @@ void NowPlaying::draw_text(Canvas& c, const TextStyle& st, const std::string& s,
     c.set_clip(keep);
 }
 
+void NowPlaying::set_variant(bool v, int64_t now)
+{
+    if (v == variant_)
+        return;
+    variant_ = v;
+    for (int i = 0; i < 3; i++) {
+        glyph_shown_[i].clear();
+        swap_at_[i] = -1000000;
+    }
+    sync(now);
+}
+
 void NowPlaying::draw_times(Canvas& c, const Look& l, int64_t now)
 {
-    int64_t pos = player_ ? player_->position_ms() : 0;
+    int64_t pos = variant_ && phone_ ? phone_->position_ms(now) : player_ ? player_->position_ms() : 0;
     int64_t dur = shown_.dur;
+    if (variant_ && dur <= 0) {
+        next_tick_ = now + kTickMs;
+        return;
+    }
     int dx = fx_round(to_px(l.shift));
     int x0 = px(tok::npTextX) + dx, w = px(tok::npArt);
     int y0 = px(tok::npProgressY), h = px(tok::npProgressThick);
@@ -158,13 +189,22 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus)
     int size = px(tok::npRing), cy = px(tok::npRingY);
     bool on[3] = {player_ && player_->shuffle(), player_ && player_->repeat() != fa::Repeat::Off, false};
     const char* names[3] = {"shuffle", player_ && player_->repeat() == fa::Repeat::One ? "repeatOne" : "repeat", "heart"};
+    if (variant_ && phone_) {
+        on[0] = false;
+        on[1] = phone_->shuffle != "off";
+        on[2] = phone_->repeat != "off";
+        names[0] = phone_->playing() ? "pause" : "play";
+        names[1] = "shuffle";
+        names[2] = phone_->repeat == "singletrack" ? "repeatOne" : "repeat";
+    }
     fx idle = idle_alpha(now);
     for (int i = 0; i < 3; i++) {
         if (!glyph_shown_[i].empty() && glyph_shown_[i] != names[i])
             swap_at_[i] = now;
         glyph_shown_[i] = names[i];
         bool focused = !hide_focus && !title_focus_ && ring_ == i;
-        fx ra = fx_mul(on[i] ? tok::alpha_full : tok::alpha_mid, focused ? kOne : idle);
+        bool lit = variant_ && i == 0 ? focused : on[i];
+        fx ra = fx_mul(lit ? tok::alpha_full : tok::alpha_mid, focused ? kOne : idle);
         int cx = px(kRingX[i]);
         draw_centered(c, glyphs_.ring(size, px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle)), cx, cy, kWhite,
                       alpha256(ra));
@@ -186,13 +226,19 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus)
     c.fill(kScreen, tok::color_bg);
     draw_back_ring(c, glyphs_, hide_focus);
     Rect text_clip{px(tok::npTextX), 0, px(tok::canvasW - tok::edge), kPortraitH};
+    if (variant_)
+        draw_text(c, role::sectionLabel.style(), shown_.from, to64(tok::npTextX), px(tok::npFromBaseline),
+                  alpha256(role::sectionLabel.alpha), text_clip);
     draw_text(c, role::npArtist.style(), shown_.artist, to64(tok::npTextX), px(tok::npTextTop),
               alpha256(role::npArtist.alpha), text_clip);
     draw_text(c, role::npAlbum.style(), shown_.album_title, to64(tok::npTextX), px(tok::npAlbumBaseline),
               alpha256(role::npAlbum.alpha), text_clip);
     int side = px(tok::npArt), ax = px(tok::npTextX), ay = px(tok::npArtTop);
     int aa = alpha256(l.art_alpha);
-    if (aa > 0) {
+    if (variant_ && aa > 0) {
+        int gs = fx_round(px(tok::npBtGlyph) * l.art_scale);
+        draw_centered(c, glyphs_.glyph("bluetooth", gs), ax + side / 2, ay + side / 2, kWhite, aa);
+    } else if (aa > 0) {
         int ox = (side * tok::motion_trackArtOriginX) >> kFxBits, oy = (side * tok::motion_trackArtOriginY) >> kFxBits;
         const Image* img = shown_.album != kNone ? tiles_.get(shown_.album, side) : nullptr;
         if (img && img->w == side) {
@@ -211,8 +257,9 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus)
     int dx = fx_round(to_px(l.shift));
     Rect group_clip{text_clip.x0 + dx, 0, text_clip.x1 + dx, kPortraitH};
     draw_text(c, role::npTitle.style(), shown_.title, to64(tok::npTextX + l.shift), px(tok::npTitleY), a, group_clip);
-    draw_text(c, role::npNext.style(), shown_.next, to64(tok::npTextX + tok::npNextIndent + l.shift),
-              px(tok::npTitleY + tok::npNextPitch), alpha256(fx_mul(l.alpha, role::npNext.alpha)), group_clip);
+    const Role& nr = variant_ ? role::npCount : role::npNext;
+    draw_text(c, nr.style(), shown_.next, to64(tok::npTextX + tok::npNextIndent + l.shift),
+              px(tok::npTitleY + tok::npNextPitch), alpha256(fx_mul(l.alpha, nr.alpha)), group_clip);
     if (title_focus_ && !hide_focus) {
         fx cap = fx_mul(tok::capHeight, tok::type_npTitle_size);
         int bx = px(tok::npTextX - tok::focus_barOffset) + dx, by = px(tok::npTitleY - cap);
@@ -220,9 +267,13 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus)
     }
     draw_rings(c, now, hide_focus);
     PlayState ps = !player_ || player_->empty() ? PlayState::None : player_->playing() ? PlayState::Playing : PlayState::Paused;
+    if (variant_ && phone_)
+        ps = phone_->playing() ? PlayState::Playing : phone_->status == "paused" ? PlayState::Paused : PlayState::None;
     int bat = battery_ ? *battery_ : -1;
-    draw_status(c, glyphs_, bat, ps, alpha256(idle_alpha(now)));
+    bool bt = bt_glyph_ && *bt_glyph_;
+    draw_status(c, glyphs_, bat, ps, alpha256(idle_alpha(now)), bt);
     battery_drawn_ = bat;
+    bt_drawn_ = bt;
     if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now))
         dirty_ = true;
 }
@@ -234,13 +285,13 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
         idle_fade_.run(now, idle_alpha(now), tok::motion_idleAlpha, ms(tok::motion_idleFade), Curve::Decel);
         dirty_ = true;
     }
-    if (battery_ && *battery_ != battery_drawn_)
+    if ((battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_))
         dirty_ = true;
     if (dirty_ || anim_at_ >= 0) {
         render(c, now, false);
         return kScreen;
     }
-    if (!player_ || !player_->playing() || now < next_tick_)
+    if (!ticking() || now < next_tick_)
         return {};
     TextStyle ts = role::time.style();
     Rect band{0, px(tok::npProgressY), kPortraitW, px(tok::npProgressY + tok::npTimeDrop) + fonts_.descent(ts.px) + 1};
@@ -251,16 +302,24 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
     return band;
 }
 
+bool NowPlaying::ticking() const
+{
+    if (variant_)
+        return phone_ && phone_->playing() && phone_->duration > 0;
+    return player_ && player_->playing();
+}
+
 bool NowPlaying::animating(int64_t now) const
 {
-    return dirty_ || anim_at_ >= 0 || (player_ && player_->playing() && now >= next_tick_) ||
-           (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || (battery_ && *battery_ != battery_drawn_);
+    return dirty_ || anim_at_ >= 0 || (ticking() && now >= next_tick_) ||
+           (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || (battery_ && *battery_ != battery_drawn_) ||
+           (bt_glyph_ && *bt_glyph_ != bt_drawn_);
 }
 
 int64_t NowPlaying::wake_at() const
 {
     int64_t idle = idle_ ? -1 : input_at_ + ms(tok::motion_idle);
-    int64_t tick = player_ && player_->playing() ? next_tick_ : -1;
+    int64_t tick = ticking() ? next_tick_ : -1;
     return tick < 0 ? idle : idle < 0 ? tick : std::min(tick, idle);
 }
 
@@ -286,6 +345,23 @@ void NowPlaying::reset_focus(int64_t now)
 
 void NowPlaying::toggle_ring(int i, int64_t now)
 {
+    if (variant_ && phone_) {
+        if (!send_)
+            return;
+        BtCommand c;
+        if (i == 0) {
+            c.type = BtCommand::Player;
+            c.value = phone_->playing() ? "Pause" : "Play";
+        } else {
+            c.type = BtCommand::PlayerSet;
+            c.path = i == 1 ? "Shuffle" : "Repeat";
+            c.value = (i == 1 ? phone_->shuffle : phone_->repeat) == "off" ? "alltracks" : "off";
+        }
+        send_->post(c);
+        swap_at_[i] = now;
+        dirty_ = true;
+        return;
+    }
     if (!player_)
         return;
     swap_at_[i] = now;

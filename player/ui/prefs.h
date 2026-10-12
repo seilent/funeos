@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "../bt/core.h"
 #include "../sys/usb.h"
 #include "tokens.h"
 
@@ -21,12 +22,17 @@ struct Prefs {
     int suspend_min = (int)(tok::settings_suspendDefault >> 16);
     UsbMode usb_mode = UsbMode::Storage;
     std::string eq[2] = {"off", "off"};
+    BtRole bt_role = BtRole::Receiver;
+    BtCodec bt_codec = BtCodec::Auto, bt_codec_headphones = BtCodec::Auto;
+    std::string bt_last_phone, bt_last_headset;
 
     bool operator==(const Prefs& o) const
     {
         return output == o.output && volume_step == o.volume_step && accent_hue == o.accent_hue && saver_s == o.saver_s &&
                screen_off_s == o.screen_off_s && suspend_min == o.suspend_min && usb_mode == o.usb_mode &&
-               eq[0] == o.eq[0] && eq[1] == o.eq[1];
+               eq[0] == o.eq[0] && eq[1] == o.eq[1] && bt_role == o.bt_role && bt_codec == o.bt_codec &&
+               bt_codec_headphones == o.bt_codec_headphones && bt_last_phone == o.bt_last_phone &&
+               bt_last_headset == o.bt_last_headset;
     }
     bool operator!=(const Prefs& o) const { return !(*this == o); }
 };
@@ -34,6 +40,8 @@ struct Prefs {
 std::vector<int> token_steps(const char* list);
 int step_in(const std::vector<int>& steps, int value, int delta);
 std::string prefs_text(const Prefs& p);
+const char* codec_word(BtCodec c);
+std::vector<BtCodec> codec_steps(BtRole r);
 Prefs parse_prefs(const std::string& text);
 
 class PrefStore {

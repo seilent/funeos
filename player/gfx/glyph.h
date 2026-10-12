@@ -15,11 +15,14 @@ struct Coverage {
 
 bool glyph_coverage(const char* name, int px, Coverage& out);
 void ring_coverage(int px, int stroke_px, Coverage& out);
+void arc_coverage(int px, int stroke_px, int start_deg, int sweep_deg, Coverage& out);
+void scale_coverage(const Coverage& src, int px, Coverage& out);
 
 class GlyphCache {
 public:
     const Coverage& glyph(const char* name, int px);
     const Coverage& ring(int px, int stroke_px);
+    const Coverage& arc(int px, int stroke_px, int start_deg, int sweep_deg);
 
 private:
     std::unordered_map<std::string, Coverage> map_;

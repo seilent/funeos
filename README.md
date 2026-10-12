@@ -14,7 +14,7 @@ docs/DEVICE.md and docs/BENCH.md.
 | `overlay/<variant>/` | Files added to the rootfs for a variant. |
 | `device/` | Scripts run on the AP80: partition backup, stock player stop and restart. |
 | `bench/` | Display, decode and audio benchmark for the AP80. |
-| `player/` | `funeos`, the native player: render core, library scanner and art cache, the audio engine, home with Quickplay, the music hub, artist and album detail, now playing, the queue, playlists, history, settings, volume overlay, track toast, screen off, the USB dialog and storage screen. |
+| `player/` | `funeos`, the native player: render core, library scanner and art cache, the audio engine, home with Quickplay, the music hub, artist and album detail, now playing, the queue, playlists, history, settings, volume overlay, track toast, screen off, the USB dialog and storage screen, the Bluetooth page and the phone now playing variant. `player/bt/`: the Bluetooth backend, phone receive and headset send through the audio engine, and the BlueZ 5 and bluez-alsa build. |
 | `docs/` | Hardware, firmware format, pipeline, benchmark and device procedure. |
 | `work/` | Firmware work tree (not tracked). |
 

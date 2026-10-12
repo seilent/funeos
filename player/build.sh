@@ -85,15 +85,16 @@ toolchain() {
     fi
 }
 
-lib=(bt/bt.cpp bt/core.cpp bt/dbus.cpp bt/spawn.cpp core/curves.cpp core/input.cpp core/markers.cpp core/scroll.cpp
-    gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp gfx/warp.cpp lib/arena.cpp
+lib=(bt/bt.cpp bt/core.cpp bt/dbus.cpp bt/link.cpp bt/spawn.cpp core/curves.cpp core/input.cpp core/markers.cpp
+    core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp gfx/warp.cpp lib/arena.cpp
     lib/art.cpp lib/index.cpp lib/library.cpp lib/persist.cpp lib/playlists.cpp lib/scan.cpp lib/section.cpp
     lib/tags.cpp lib/util.cpp sys/battery.cpp sys/sd.cpp sys/sys.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp
-    ui/accent.cpp ui/app.cpp ui/detail.cpp ui/eqpage.cpp ui/eqstore.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp
+    ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp ui/detail.cpp ui/eqpage.cpp ui/eqstore.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp
     ui/marks.cpp ui/nowplaying.cpp ui/overlay.cpp ui/pages.cpp ui/player.cpp ui/prefs.cpp ui/quickplay.cpp
     ui/rows.cpp ui/saver.cpp ui/settings.cpp ui/tiles.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
-    tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp)
+    tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
+    tests/btui_test.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
     jutils)
@@ -108,7 +109,8 @@ audio() {
     "$here/audio/build.sh" "$target" "$out/audio" > "$out/audio-$target.log" 2>&1 ||
         { tail -n 20 "$out/audio-$target.log" >&2; exit 1; }
     aobjs=()
-    for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg alac mp4 engine output queue session state jack; do
+    for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg alac mp4 engine output queue session state jack resample \
+        pipesink; do
         aobjs+=("$a/fa/$s.o")
     done
     [[ $target == mips ]] && aobjs+=("$a/fa/alsa.o")
@@ -153,7 +155,8 @@ compile() {
     "$cxx" "$@" -o "$dir/funeos" "${objs[@]:0:n-t}" "${aobjs[@]}" "${ld[@]}" $link
     "$cxx" "$@" -o "$dir/funeos-test" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${aobjs[@]}" "${atest[@]}" "${ld[@]}"
     "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-gen" "$here/tools/gen.cpp"
-    "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-btcheck" "$here/tools/btcheck.cpp" "$dir"/obj/bt_*.o "${ld[@]}"
+    "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-btcheck" "$here/tools/btcheck.cpp" \
+        "$dir"/obj/bt_{bt,core,dbus,spawn}.cpp.o "${ld[@]}"
 }
 
 bt_out=${FUNEOS_BT_OUT:-$here/bt/out}
@@ -235,7 +238,7 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     npswap:250 np:1000:1:low queue:150 queue:1500 queue:2500:7 queuex:150 queuex:500 queuesheet:500:3
     queuesheet:500:0 queuesheet:500:1 t8:150:4 t9:250:4 t9:700:4 vol:300 vol:3000 vol:300:home usbdialog:150
     usbdialog:500 storage:500 storage:500:leave storage:500:poweroff note:500:0 note:500:1 note:500:2 note:500:3
-    note:500:4 lowbatt:500 powerusb:500 toast:150 toast:2000 settings:500 settings:500:6 settings:500:bottom
+    note:500:4 lowbatt:500 powerusb:500 toast:150 toast:2000 settings:500 settings:500:8 settings:500:bottom
     settings:120:edit settings:500:edit settings:500:edit:2 settings:500:accent settings:500:editkey:volume
     settings:500:editkey:usbmode settings:500:editkey:saver settings:500:editkey:screenoff
     settings:500:editkey:suspend settings:110:folders settings:500:folders settings:500:about settings:500:clock
@@ -243,7 +246,18 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     settings:500:updatefail:2 playlists:500 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
     history:500 history:500:3 history:500:empty history:150:t5 history:500:new history:500:sheet eq:500
     eq:500:custom eq:500:band eq:500:edit eq:500:file eq:150:t5 saver:200 saver:500 saver:200:dim saver:500:dim
-    saver:500:toast saver:500:dialog)
+    saver:500:toast saver:500:dialog bt:500:phone bt:500:phone:active bt:500:phone:active:ccw bt:500:phone:long:active
+    bt:500:phone:last bt:500:phone:none bt:500:phone:headphones bt:500:phone:off bt:500:phone:switch bt:500:pairing:none
+    bt:500:pairing:open bt:500:pairing:off bt:400:pairing:pulse bt:500:headphones:headphones
+    bt:500:headphones:headphones:active bt:500:headphones:headphones:open bt:500:headphones:headphones:many
+    bt:500:headphones:headphones:empty bt:500:headphones:headphones:row bt:500:headphones:headphones:open:found
+    bt:500:headphones:headphones:open:foundmany bt:500:headphones:headphones:open:found:long
+    bt:500:headphones:headphones:open:found:pairing bt:500:headphones:headphones:open:found:failed
+    bt:500:headphones:headphones:open:empty bt:500:headphones:off bt:150:headphones:t5
+    bt:450:pairing:t5 btsheet:500 btnp:1000 btnp:1000:nodur btnp:1000:long btnp:1000:paused:shuffle:one btvar:150:in
+    btvar:450:in btvar:200:out btvar:600:out bttoast:150 bttoast:2000 btwrong:1000 btqp:1000 btqp:1000:long
+    btqp:1000:pins bthome:500 bthome:500:open bthome:500:headphones:open:idle bthome:500:off bthome:500:long btvol:300
+    btset:500 btset:500:edit btset:500:pending btset:500:headphones:edit btset:500:pair)
 
 shot() {
     local bin=$1 file=$2 screen=$3

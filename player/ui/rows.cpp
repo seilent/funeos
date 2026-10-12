@@ -188,11 +188,24 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     fx x = tok::hubEdge;
     if (r.ring && g) {
         int d = px(tok::rowRing), cx = px(tok::hubEdge) + d / 2, cy = top + h / 2;
-        int a = alpha256(focused ? tok::alpha_full : tok::alpha_mid);
+        bool lit = r.ring_toggle ? r.ring_on : focused;
+        int a = alpha256(lit ? tok::alpha_full : tok::alpha_mid);
+        int stroke = px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle);
         Rect keep = c.clip();
         c.set_clip(band.intersect(keep));
-        draw_centered(c, g->ring(d, px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle)), cx, cy, kWhite, a);
-        draw_centered(c, g->glyph("play", d / 2), cx, cy, kWhite, a);
+        if (r.ring_scale != kOne) {
+            Coverage rc, gc;
+            int sd = fx_round(d * r.ring_scale);
+            scale_coverage(g->ring(d, stroke), sd, rc);
+            scale_coverage(g->glyph(r.glyph, d / 2), sd / 2, gc);
+            draw_centered(c, rc, cx, cy, kWhite, a);
+            draw_centered(c, gc, cx, cy, kWhite, a);
+        } else {
+            draw_centered(c, g->ring(d, stroke), cx, cy, kWhite, a);
+            draw_centered(c, g->glyph(r.glyph, d / 2), cx, cy, kWhite, a);
+        }
+        if (r.arc > 0)
+            draw_centered(c, g->arc(d, stroke, tok::ringArcStart >> kFxBits, r.arc), cx, cy, accent(), 256);
         c.set_clip(keep);
         x += tok::songIndent;
     }
@@ -241,7 +254,7 @@ Rect status_rect()
     return {0, px(tok::statusTop), kPortraitW, px(tok::statusTop + tok::statusHeight)};
 }
 
-void draw_status(Canvas& c, GlyphCache& g, int battery, PlayState st, int a)
+void draw_status(Canvas& c, GlyphCache& g, int battery, PlayState st, int a, bool bluetooth)
 {
     int size = px(tok::statusHeight), top = px(tok::statusTop), gap = px(tok::statusGap);
     int right = px(tok::canvasW - tok::edge);
@@ -256,6 +269,10 @@ void draw_status(Canvas& c, GlyphCache& g, int battery, PlayState st, int a)
         int lx = x0 + bx * size / box, lw = bw * size * std::min(battery, 100) / (box * 100);
         c.blend({lx, top + by * size / box, lx + lw, top + (by + bh) * size / box}, rgb, a);
         right = x0 - gap;
+    }
+    if (bluetooth) {
+        draw_centered(c, g.glyph("bluetooth", size), right - size / 2, top + size / 2, kWhite, a);
+        right -= size + gap;
     }
     if (st != PlayState::None)
         draw_centered(c, g.glyph(st == PlayState::Playing ? "play" : "pause", size), right - size / 2, top + size / 2,

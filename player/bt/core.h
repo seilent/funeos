@@ -15,6 +15,7 @@ enum class BtWindow { None, Receiver, Source };
 enum class BtRow { Bluealsad, Bluetoothd, Bus, Hci, Init };
 
 constexpr int kBtVmax = 120;
+constexpr int kBtFirstVolume = 60;
 constexpr int64_t kBtWindowMs = 120000;
 constexpr int64_t kBtSettleMs = 300;
 constexpr int64_t kBtSwitchMs = 5000;
@@ -34,6 +35,7 @@ struct BtDevice {
     std::vector<std::string> uuids;
     int64_t connected_at = -1, paired_at = -1, avrcp_at = -1;
     bool window_paired = false, checked = false;
+    bool absolute = false;
 };
 
 struct BtPcm {
@@ -42,6 +44,8 @@ struct BtPcm {
     uint32_t format = 0, rate = 0, channels = 0;
     bool supported = false;
     int64_t appeared_at = 0;
+    bool selected = false, opened = false, released = false;
+    uint32_t ready_format = 0, ready_rate = 0, delay = 0;
 };
 
 struct BtPlayer {
@@ -57,9 +61,9 @@ struct BtModel {
     std::string adapter, address, alias;
     bool powered = false, discoverable = false, pairable = false, discovering = false;
     std::vector<std::string> uuids;
-    BtWindow window = BtWindow::None;
+    BtWindow window = BtWindow::None, pending = BtWindow::None;
     int64_t window_end = 0;
-    std::string pair_target;
+    std::string pair_target, pair_failed;
     std::vector<BtDevice> devices;
     std::vector<BtPcm> pcms;
     std::vector<BtPlayer> players;
@@ -68,9 +72,13 @@ struct BtModel {
 };
 
 struct BtEvent {
-    enum Type { Volume, Paired, Unsupported, Lost, Suspended, Resumed } type = Volume;
+    enum Type { Volume, Paired, Unsupported, Lost, Suspended, Resumed, Ready, Opened, OpenFailed, Closed, Remote, WrongRole };
+    Type type = Volume;
     int volume = 0;
-    std::string path;
+    std::string path, value;
+    int pcm_fd = -1, ctl_fd = -1;
+    uint32_t format = 0, rate = 0, channels = 0;
+    bool sink = false;
 };
 
 struct BtSettings {
@@ -89,6 +97,8 @@ public:
     virtual void close() = 0;
     virtual uint32_t call(const BtCall& c) = 0;
     virtual void agent_reply(uint32_t token, bool ok, const std::string& pin) = 0;
+    virtual void player_state(const BtTrack& t) = 0;
+    virtual uint32_t register_player(const std::string& adapter) = 0;
 };
 
 class BtCore {
@@ -119,6 +129,11 @@ public:
     void page_action(int64_t now);
     void player(const std::string& method);
     void player_set(const std::string& prop, const std::string& value);
+    void open_pcm(const std::string& path);
+    void release_pcm(const std::string& path);
+    void client_delay(const std::string& path, uint32_t tenth_ms);
+    void track(const BtTrack& t);
+    void on_remote(const std::string& method);
     bool suspend();
     void resume(int64_t now);
 
@@ -140,6 +155,8 @@ private:
         BtRole role = BtRole::Receiver;
         std::string target;
         bool boot = false;
+        BtWindow window = BtWindow::None;
+        std::string pair;
         int64_t deadline = 0, settle_at = 0;
         uint32_t get = 0;
     };
@@ -182,6 +199,8 @@ private:
     std::vector<uint8_t> volume_bytes(const BtPcm& c, int n) const;
     int64_t window_end(const BtPcm& c) const;
     void transport_ended(int64_t now);
+    void pcm_ready(BtPcm& c);
+    static const char* codec_name(BtCodec c);
 
     BtPort& port_;
     BtModel m_;
@@ -196,7 +215,10 @@ private:
     int64_t redo_at_ = -1, adapter_deadline_ = -1, poll_at_ = -1;
     std::vector<int64_t> reconnect_at_;
     std::string reconnect_dev_, allowed_headset_;
-    std::map<uint32_t, std::string> connects_, polls_;
+    std::map<uint32_t, std::string> connects_, polls_, opens_, selects_, pairs_;
+    std::map<std::string, std::string> transports_;
+    BtTrack track_;
+    bool player_up_ = false;
 };
 
 }

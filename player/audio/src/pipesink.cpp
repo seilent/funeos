@@ -1,0 +1,334 @@
+#include "pipesink.h"
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+#include "thread.h"
+
+namespace fa {
+
+namespace {
+
+constexpr uint32_t kStep = 1024;
+constexpr uint32_t kOutCap = kStep * 6 + 64;
+constexpr int kPushMs = 1000;
+constexpr int kGainRampMs = 300;
+
+int32_t sat(int64_t v, int64_t lo, int64_t hi)
+{
+    return int32_t(v < lo ? lo : v > hi ? hi : v);
+}
+
+int64_t now_ms()
+{
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return int64_t(t.tv_sec) * 1000 + t.tv_nsec / 1000000;
+}
+
+void close_target(PipeTarget& t)
+{
+    if (t.pcm >= 0)
+        ::close(t.pcm);
+    if (t.ctl >= 0)
+        ::close(t.ctl);
+    t = PipeTarget{};
+}
+
+}
+
+PipeSink::PipeSink()
+{
+    q27_ = new int32_t[kMaxBlock * 2];
+    res_ = new int32_t[kOutCap * 2];
+    bytes_ = new uint8_t[kOutCap * 8];
+    mlock(q27_, kMaxBlock * 2 * sizeof(int32_t));
+    mlock(res_, kOutCap * 2 * sizeof(int32_t));
+    mlock(bytes_, kOutCap * 8);
+    rs_.lock();
+}
+
+PipeSink::~PipeSink()
+{
+    close_target(cur_);
+    if (seq_.load() != applied_)
+        close_target(next_);
+    delete[] q27_;
+    delete[] res_;
+    delete[] bytes_;
+}
+
+void PipeSink::attach(const PipeTarget& t)
+{
+    if (t.pcm >= 0)
+        fcntl(t.pcm, F_SETFL, fcntl(t.pcm, F_GETFL) | O_NONBLOCK);
+    if (t.ctl >= 0)
+        fcntl(t.ctl, F_SETFL, fcntl(t.ctl, F_GETFL) | O_NONBLOCK);
+    std::lock_guard<std::mutex> l(mu_);
+    if (seq_.load() != applied_)
+        close_target(next_);
+    next_ = t;
+    attached_ = t.pcm >= 0;
+    seq_.fetch_add(1, std::memory_order_release);
+}
+
+void PipeSink::detach()
+{
+    attach(PipeTarget{});
+}
+
+void PipeSink::take()
+{
+    if (seq_.load(std::memory_order_acquire) == applied_ || !mu_.try_lock())
+        return;
+    if (open_ && cur_.pcm >= 0) {
+        held_ = pipe_delay();
+        holding_ = true;
+    }
+    close_target(cur_);
+    uint32_t was = cur_.rate;
+    cur_ = next_;
+    next_ = PipeTarget{};
+    applied_ = seq_.load();
+    mu_.unlock();
+    lost_ = false;
+    if (cur_.pcm >= 0) {
+        gain_now_ = 0;
+        holding_ = false;
+        unsent_ = 0;
+    }
+    if (open_ && cur_.pcm >= 0 && cur_.rate != was)
+        rs_.setup(in_.rate, cur_.rate);
+}
+
+void PipeSink::command(const char* c)
+{
+    if (cur_.ctl < 0)
+        return;
+    char buf[64];
+    while (::recv(cur_.ctl, buf, sizeof buf, MSG_DONTWAIT) > 0) {
+    }
+    ::send(cur_.ctl, c, strlen(c), MSG_DONTWAIT | MSG_NOSIGNAL);
+}
+
+bool PipeSink::open(const PcmFormat& in, SinkInfo& info)
+{
+    take();
+    if (cur_.pcm < 0 || !cur_.rate || uint64_t(cur_.rate) * kStep > uint64_t(in.rate) * (kOutCap - 64))
+        return false;
+    if (!rs_.setup(in.rate, cur_.rate))
+        return false;
+    in_ = in;
+    of_ = in.bytes == 2 ? OutFormat::S16 : OutFormat::S32;
+    info.format = of_;
+    info.channels = 2;
+    info.period = kStep;
+    info.buffer = kStep * 4;
+    open_ = true;
+    drained_ = false;
+    return true;
+}
+
+uint32_t PipeSink::convert(const int32_t* q27, uint32_t frames, PipeFormat f, int32_t gain, uint8_t* out)
+{
+    uint32_t n = frames * 2;
+    bool unity = gain == (1 << 29);
+    if (f == PipeFormat::S16) {
+        int16_t* o = reinterpret_cast<int16_t*>(out);
+        for (uint32_t i = 0; i < n; i++) {
+            int64_t v = unity ? q27[i] : (int64_t(q27[i]) * gain) >> 29;
+            o[i] = int16_t(sat((v + (1 << 11)) >> 12, -32768, 32767));
+        }
+        return n * 2;
+    }
+    int32_t* o = reinterpret_cast<int32_t*>(out);
+    for (uint32_t i = 0; i < n; i++) {
+        int64_t v = unity ? q27[i] : (int64_t(q27[i]) * gain) >> 29;
+        if (f == PipeFormat::S24_4)
+            o[i] = sat((v + 8) >> 4, -(1 << 23), (1 << 23) - 1);
+        else
+            o[i] = int32_t(uint32_t(sat(v, -(1 << 27), (1 << 27) - 1)) << 4);
+    }
+    return n * 4;
+}
+
+bool PipeSink::push(const uint8_t* p, size_t n)
+{
+    int64_t until = now_ms() + kPushMs;
+    while (n) {
+        ssize_t w = ::write(cur_.pcm, p, n);
+        if (w > 0) {
+            p += w;
+            n -= size_t(w);
+            continue;
+        }
+        if (w < 0 && errno != EAGAIN && errno != EINTR) {
+            lost_ = true;
+            left_ = n;
+            return false;
+        }
+        int64_t left = until - now_ms();
+        if (left <= 0) {
+            xruns_++;
+            left_ = n;
+            return false;
+        }
+        pollfd q{cur_.pcm, POLLOUT, 0};
+        poll(&q, 1, int(left < 100 ? left : 100));
+    }
+    return true;
+}
+
+bool PipeSink::retune(const PcmFormat& in, SinkInfo& info)
+{
+    take();
+    if (!open_ || cur_.pcm < 0 || lost_.load() ||
+        uint64_t(cur_.rate) * kStep > uint64_t(in.rate) * (kOutCap - 64))
+        return false;
+    uint32_t m = rs_.flush(res_, kOutCap);
+    if (m)
+        push(bytes_, convert(res_, m, cur_.format, gain_now_, bytes_));
+    if (!rs_.setup(in.rate, cur_.rate))
+        return false;
+    in_ = in;
+    of_ = in.bytes == 2 ? OutFormat::S16 : OutFormat::S32;
+    info.format = of_;
+    info.channels = 2;
+    info.period = kStep;
+    info.buffer = kStep * 4;
+    return true;
+}
+
+int PipeSink::write(const void* data, uint32_t frames)
+{
+    take();
+    if (!open_ || cur_.pcm < 0 || lost_.load()) {
+        if (open_ && cur_.pcm < 0 && holding_)
+            held_ += frames;
+        if (in_.rate)
+            sleep_us(long(uint64_t(frames) * 1000000 / in_.rate));
+        return -1;
+    }
+    uint32_t done = 0;
+    unsent_ = 0;
+    int64_t target = gain_.load();
+    int64_t step = std::max<int64_t>(1, (int64_t(1) << 29) * frames / (int64_t(in_.rate) * kGainRampMs / 1000));
+    gain_now_ = int32_t(gain_now_ < target ? std::min(target, gain_now_ + step) : std::max(target, gain_now_ - step));
+    int32_t gain = gain_now_;
+    while (done < frames) {
+        uint32_t n = frames - done < kStep ? frames - done : kStep;
+        if (of_ == OutFormat::S16) {
+            const int16_t* s = static_cast<const int16_t*>(data) + size_t(done) * 2;
+            for (uint32_t i = 0; i < n * 2; i++)
+                q27_[i] = int32_t(s[i]) * (1 << 12);
+        } else {
+            const int32_t* s = static_cast<const int32_t*>(data) + size_t(done) * 2;
+            for (uint32_t i = 0; i < n * 2; i++)
+                q27_[i] = s[i] >> 4;
+        }
+        uint32_t at = 0;
+        while (at < n) {
+            uint32_t used = 0;
+            uint32_t m = rs_.run(q27_ + size_t(at) * 2, n - at, res_, kOutCap, &used);
+            at += used;
+            if (m && !push(bytes_, convert(res_, m, cur_.format, gain, bytes_))) {
+                uint64_t out = left_ / frame_bytes(cur_.format);
+                unsent_ = uint32_t(out * in_.rate / cur_.rate) + (frames - done - at);
+                return -1;
+            }
+            if (!used && !m)
+                break;
+        }
+        done += n;
+    }
+    frames_.fetch_add(frames, std::memory_order_relaxed);
+    return int(frames);
+}
+
+bool PipeSink::position(uint32_t& delay, timespec& ts)
+{
+    take();
+    ts = timespec{};
+    if (open_ && cur_.pcm < 0 && holding_) {
+        delay = held_;
+        return true;
+    }
+    if (!open_ || cur_.pcm < 0)
+        return false;
+    delay = pipe_delay();
+    return true;
+}
+
+uint32_t PipeSink::pipe_delay()
+{
+    int queued = 0;
+    if (ioctl(cur_.pcm, FIONREAD, &queued) != 0)
+        queued = 0;
+    uint64_t out = uint64_t(queued) / frame_bytes(cur_.format) + uint64_t(pcm_delay_.load()) * cur_.rate / 10000;
+    return uint32_t(out * in_.rate / cur_.rate) + rs_.buffered() + unsent_;
+}
+
+void PipeSink::flush()
+{
+    command("Drop");
+    rs_.reset();
+    unsent_ = 0;
+}
+
+void PipeSink::drain()
+{
+    if (open_ && cur_.pcm >= 0 && !lost_.load()) {
+        uint32_t m = rs_.flush(res_, kOutCap);
+        if (m)
+            push(bytes_, convert(res_, m, cur_.format, gain_now_, bytes_));
+    }
+    int64_t until = now_ms() + 3000;
+    int queued = 1;
+    while (cur_.pcm >= 0 && now_ms() < until && ioctl(cur_.pcm, FIONREAD, &queued) == 0 && queued > 0)
+        sleep_us(10000);
+    drained_ = true;
+}
+
+void PipeSink::close()
+{
+    if (open_ && !drained_)
+        command("Drop");
+    open_ = false;
+    drained_ = false;
+    holding_ = false;
+    unsent_ = 0;
+    rs_.reset();
+    take();
+}
+
+bool RouteSink::open(const PcmFormat& in, SinkInfo& info)
+{
+    cur_ = want_alt_.load() ? b_ : a_;
+    return cur_->open(in, info);
+}
+
+bool RouteSink::prepare() { return cur_->prepare(); }
+
+int RouteSink::write(const void* data, uint32_t frames) { return cur_->write(data, frames); }
+
+bool RouteSink::position(uint32_t& delay, timespec& ts) { return cur_->position(delay, ts); }
+
+void RouteSink::flush() { cur_->flush(); }
+
+void RouteSink::drain() { cur_->drain(); }
+
+void RouteSink::close() { cur_->close(); }
+
+uint32_t RouteSink::xruns() const { return a_->xruns() + b_->xruns(); }
+
+bool RouteSink::stalled() const { return cur_->stalled(); }
+
+bool RouteSink::retune(const PcmFormat& in, SinkInfo& info) { return cur_->retune(in, info); }
+
+}

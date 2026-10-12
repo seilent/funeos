@@ -1,0 +1,57 @@
+#pragma once
+#include <cstddef>
+#include <cstdint>
+
+namespace fa {
+
+constexpr uint32_t kRsTaps = 32;
+constexpr uint32_t kRsMaxTaps = 288;
+constexpr uint32_t kRsServoTaps = 16;
+constexpr uint32_t kRsMaxPhases = 1024;
+constexpr uint32_t kRsServoPhases = 1024;
+constexpr uint32_t kRsServoShift = 14;
+constexpr uint32_t kRsCoefCap = 48 * 1024;
+constexpr uint32_t kRsServoScale = 1u << 24;
+constexpr uint32_t kRsChunk = 8192;
+
+class Resampler {
+public:
+    explicit Resampler(uint32_t coef_cap = kRsCoefCap);
+    ~Resampler();
+    Resampler(const Resampler&) = delete;
+    Resampler& operator=(const Resampler&) = delete;
+
+    bool setup(uint32_t in_rate, uint32_t out_rate);
+    bool setup_servo(uint32_t rate);
+    void set_drift(int32_t ppb);
+    void reset();
+    size_t lock();
+    uint32_t run(const int32_t* in, uint32_t frames, int32_t* out, uint32_t cap, uint32_t* used = nullptr);
+    uint32_t flush(int32_t* out, uint32_t cap);
+
+    bool active() const { return active_; }
+    bool servo() const { return servo_; }
+    uint32_t in_rate() const { return in_rate_; }
+    uint32_t out_rate() const { return out_rate_; }
+    uint32_t taps() const { return taps_; }
+    uint32_t buffered() const { return have_ > pos_ ? have_ - pos_ : 0; }
+    int32_t drift() const { return drift_; }
+
+private:
+    void design(uint32_t phases, uint32_t taps, uint32_t rows, double fc);
+    void compact();
+    uint32_t produce(int32_t* out, uint32_t cap, uint32_t end);
+
+    int32_t* coef_ = nullptr;
+    int32_t* buf_ = nullptr;
+    int32_t mix_[kRsMaxTaps];
+    uint32_t phases_ = 0, taps_ = 0;
+    uint32_t in_rate_ = 0, out_rate_ = 0;
+    uint32_t step_q_ = 0, step_r_ = 0, den_ = 1;
+    uint32_t frac_ = 0, pos_ = 0, have_ = 0;
+    int32_t drift_ = 0;
+    uint32_t cap_ = 0;
+    bool active_ = false, servo_ = false;
+};
+
+}

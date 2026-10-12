@@ -7,6 +7,7 @@
 #include <link.h>
 #include <poll.h>
 #include <memory>
+#include <pthread.h>
 #include <sched.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
@@ -112,6 +113,8 @@ bool Engine::start(int rt_priority)
         int r = -1;
         mixer_->get_volume(orig_volume_, r);
         mix_started_ = pthread_create(&mix_thread_, nullptr, mixer_main, this) == 0;
+        if (mix_started_)
+            pthread_setname_np(mix_thread_, "fd-mixer");
     }
     if (pthread_create(&dec_thread_, nullptr, decode_main, this) != 0) {
         mix_quit_ = true;
@@ -122,6 +125,7 @@ bool Engine::start(int rt_priority)
         mix_started_ = false;
         return false;
     }
+    pthread_setname_np(dec_thread_, "fd-decode");
     pthread_attr_t attr;
     pthread_attr_init(&attr);
     pthread_attr_setstacksize(&attr, 256 * 1024);
@@ -152,6 +156,7 @@ bool Engine::start(int rt_priority)
         }
     }
     pthread_attr_destroy(&attr);
+    pthread_setname_np(out_thread_, "fd-output");
     started_ = true;
     return true;
 }

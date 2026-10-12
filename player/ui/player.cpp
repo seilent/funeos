@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <ctime>
+#include <pthread.h>
 
 #include "../audio/src/dsdrate.h"
 #include "../audio/src/state.h"
@@ -62,8 +63,10 @@ void Player::set_eq(const EqProfileI* p)
         eq_want_ = true;
     }
     eq_busy_ = true;
-    if (!eq_th_.joinable())
+    if (!eq_th_.joinable()) {
         eq_th_ = std::thread([this] { eq_run(); });
+        pthread_setname_np(eq_th_.native_handle(), "fd-eq");
+    }
     eq_cv_.notify_all();
 }
 

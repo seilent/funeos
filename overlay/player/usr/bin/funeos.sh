@@ -155,6 +155,7 @@ stock() {
     if [ -d "$r/mnt/sd_0" ] && ! grep -q " /mnt/sd_0 " "$r/proc/mounts" 2>/dev/null; then
         rmdir "$r/mnt/sd_0" 2>/dev/null && say "stray /mnt/sd_0 removed"
     fi
+    gadget
     exec 3>&-
     exec "$r/usr/bin/hiby_player.sh"
 }
@@ -162,12 +163,16 @@ stock() {
 gadget() {
     [ -w "$g/functions" ] || return 0
     case $(cat "$g/functions") in
-        *adb*) return 0 ;;
+        *uac_sa*) ;;
+        *adb*) [ "$(cat "$g/enable" 2>/dev/null)" = 0 ] || return 0 ;;
     esac
     echo 0 > "$g/enable"
     echo 18d1 > "$g/idVendor"
     echo d002 > "$g/idProduct"
     echo mass_storage,adb > "$g/functions"
+    echo 0 > "$g/bDeviceClass"
+    echo 0 > "$g/bDeviceSubClass"
+    echo 0 > "$g/bDeviceProtocol"
     echo 1 > "$g/enable"
     say "gadget restored"
 }

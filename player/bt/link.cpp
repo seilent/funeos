@@ -108,8 +108,12 @@ void BtLink::end_live(bool pause_phone)
     sent_delay_ = UINT32_MAX;
 }
 
-void BtLink::on_model(const BtModel& m, int64_t now)
+void BtLink::on_model(const BtModel& m, int64_t)
 {
+    if (m.role != m_.role) {
+        clamped_.clear();
+        bt_n_ = -1;
+    }
     m_ = m;
     std::set<std::string> conn;
     for (auto& d : m_.devices)
@@ -119,22 +123,23 @@ void BtLink::on_model(const BtModel& m, int64_t now)
     for (auto& p : conn)
         fresh = fresh || !connected_.count(p);
     connected_ = conn;
-    if (player_) {
-        player_->set_cap(conn.empty() ? -1 : kBtVmax);
-        if (fresh && !wired_ && player_->volume() > kBtFirstVolume)
-            player_->set_volume(kBtFirstVolume, now);
-        if (fresh) {
-            last_volume_ = player_->volume();
-            BtCommand c;
-            c.type = BtCommand::Volume;
-            c.n = last_volume_;
-            bt_->post(c);
+    if (!clamped_.empty() && !conn.count(clamped_)) {
+        bool pcm = false;
+        for (auto& c : m_.pcms)
+            pcm = pcm || c.path == clamped_;
+        if (!pcm) {
+            clamped_.clear();
+            bt_n_ = -1;
         }
+    }
+    if (player_ && fresh) {
+        last_volume_ = player_->volume();
+        send_volume();
     }
     bool abs = headset_absolute();
     if (abs != last_absolute_) {
         last_absolute_ = abs;
-        last_volume_ = -1;
+        last_volume_ = last_sent_ = -1;
         abs_hold_until_ = -1;
         abs_pending_ = abs;
         abs_frames_ = pipe_ ? pipe_->frames() : 0;
@@ -159,6 +164,11 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             skipped_path_ = e.path;
             break;
         }
+        if (player_) {
+            first_audio(e.path, now);
+            last_volume_ = player_->volume();
+            send_volume();
+        }
         c.type = BtCommand::Open;
         c.path = e.path;
         bt_->post(c);
@@ -171,8 +181,9 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             live_path_ = e.path;
             live_rate_ = e.rate;
             live_seen_ = false;
+            update_cap(now);
             live_token_ = engine_->live(e.pcm_fd, pcm_format(e.format, e.rate, e.channels), fa::LiveParams{});
-            last_volume_ = -1;
+            last_volume_ = last_sent_ = -1;
             printf("funeos: bluetooth receive %s, format 0x%04x, %u Hz\n", e.path.c_str(), e.format, e.rate);
             break;
         }
@@ -192,6 +203,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 src_path_ = e.path;
                 reattach_path_.clear();
                 reattach_until_ = -1;
+                update_cap(now);
                 pipe_->set_gain(gain(now));
                 pipe_->set_delay(pcm_delay_ = 0);
                 pipe_->attach(fa::PipeTarget{e.pcm_fd, e.ctl_fd, e.rate, f});
@@ -205,7 +217,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                     if (player_ && player_->playing())
                         engine_->resume();
                 }
-                last_volume_ = -1;
+                last_volume_ = last_sent_ = -1;
                 printf("funeos: bluetooth send %s, format 0x%04x, %u Hz%s\n", e.path.c_str(), e.format, e.rate,
                        again ? ", reattached" : "");
                 break;
@@ -224,11 +236,13 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         }
         break;
     case BtEvent::Volume:
-        if (e.value == "clamp" && wired_)
+        if (!bt_audio())
             break;
         if (player_) {
             player_->set_volume(e.volume, now);
-            last_volume_ = player_->volume();
+            last_volume_ = last_sent_ = player_->volume();
+            if (!clamped_.empty())
+                bt_n_ = last_volume_;
         }
         break;
     case BtEvent::Remote:
@@ -250,6 +264,59 @@ void BtLink::on_event(BtEvent& e, int64_t now)
     default:
         break;
     }
+}
+
+bool BtLink::bt_audio() const { return receiving() || sending() || reattach_until_ >= 0; }
+
+std::string BtLink::clamp_key(const std::string& path) const
+{
+    for (auto& c : m_.pcms)
+        if (c.path == path && !c.device.empty())
+            return c.device;
+    return path;
+}
+
+void BtLink::first_audio(const std::string& path, int64_t now)
+{
+    if (!player_)
+        return;
+    std::string key = clamp_key(path);
+    int limit = kBtFirstVolume;
+    if (key == clamped_ || path == clamped_) {
+        if (bt_n_ < 0)
+            return;
+        limit = bt_n_;
+    }
+    clamped_ = key;
+    if (player_->volume() > limit)
+        player_->set_volume(limit, now);
+    bt_n_ = player_->volume();
+}
+
+int BtLink::peer_volume() const
+{
+    int v = player_->volume();
+    return bt_audio() ? v : std::min(v, bt_n_ >= 0 && !clamped_.empty() ? bt_n_ : kBtFirstVolume);
+}
+
+void BtLink::send_volume()
+{
+    last_sent_ = peer_volume();
+    BtCommand c;
+    c.type = BtCommand::Volume;
+    c.n = last_sent_;
+    bt_->post(c);
+}
+
+void BtLink::update_cap(int64_t now)
+{
+    if (!player_)
+        return;
+    bool bt = bt_audio();
+    player_->set_cap(bt ? kBtVmax : -1);
+    if (bt && !bt_prev_)
+        first_audio(!live_path_.empty() ? live_path_ : !src_path_.empty() ? src_path_ : reattach_path_, now);
+    bt_prev_ = bt;
 }
 
 void BtLink::poll(int64_t now)
@@ -275,6 +342,7 @@ void BtLink::poll(int64_t now)
         else if (live_seen_)
             end_live(true);
     }
+    update_cap(now);
     if (!player_)
         return;
     bool playing = player_->playing();
@@ -300,15 +368,15 @@ void BtLink::poll(int64_t now)
     if (connected_.empty())
         return;
     int v = player_->volume();
-    if (v == last_volume_)
-        return;
-    last_volume_ = v;
-    if (!src_path_.empty() && pipe_)
-        pipe_->set_gain(gain(now));
-    BtCommand c;
-    c.type = BtCommand::Volume;
-    c.n = v;
-    bt_->post(c);
+    if (bt_audio() && !clamped_.empty())
+        bt_n_ = v;
+    if (v != last_volume_) {
+        last_volume_ = v;
+        if (!src_path_.empty() && pipe_)
+            pipe_->set_gain(gain(now));
+    }
+    if (peer_volume() != last_sent_)
+        send_volume();
 }
 
 int BtLink::tick()
@@ -359,13 +427,10 @@ void BtLink::set_wired(bool wired, int64_t now)
         return;
     for (auto& p : m_.pcms)
         if (p.path == skipped_path_) {
-            if (player_ && player_->volume() > kBtFirstVolume)
-                player_->set_volume(kBtFirstVolume, now);
             if (player_) {
+                first_audio(skipped_path_, now);
                 last_volume_ = player_->volume();
-                c.type = BtCommand::Volume;
-                c.n = last_volume_;
-                bt_->post(c);
+                send_volume();
             }
             c.type = BtCommand::Open;
             c.path = skipped_path_;

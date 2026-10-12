@@ -15,7 +15,7 @@ constexpr int ms_of(fx t) { return t >> kFxBits; }
 int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
 
 const char* kOutputNames[] = {"auto", "headphones", "bluetooth"};
-const char* kUsbNames[] = {"storage", "dock"};
+const char* kUsbNames[] = {"storage", "dock", "audio"};
 
 std::string minutes(int s) { return s < 60 ? std::to_string(s) + " s" : std::to_string((s + 30) / 60) + " min"; }
 
@@ -486,7 +486,7 @@ bool SettingsPage::step_value(int d, int64_t now)
         p.suspend_min = step_in(token_steps(tok::settings_suspendSteps), p.suspend_min, d);
         break;
     case Key::UsbMode: {
-        UsbMode m = (UsbMode)std::clamp((int)usb_draft_ + d, 0, 1);
+        UsbMode m = (UsbMode)std::clamp((int)usb_draft_ + d, 0, 2);
         if (m == usb_draft_)
             return false;
         usb_draft_ = m;

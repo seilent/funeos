@@ -36,6 +36,7 @@ public:
     int add(const std::vector<uint32_t>& tracks, bool next);
     void toggle();
     void pause();
+    void yield_to_live();
     void next();
     void prev();
     void toggle_shuffle();

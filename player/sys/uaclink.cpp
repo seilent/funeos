@@ -1,0 +1,68 @@
+#include "uaclink.h"
+
+#include <cstdio>
+#include <unistd.h>
+
+#include "../audio/src/engine.h"
+#include "../ui/player.h"
+
+namespace fd {
+
+void UacLink::clamp(int64_t now)
+{
+    if (player_ && player_->volume() > kUsbFirstVolume)
+        player_->set_volume(kUsbFirstVolume, now);
+}
+
+void UacLink::tick(bool audio, bool configured, int64_t now)
+{
+    if (audio && !was_audio_) {
+        clamp(now);
+        clamp_ = true;
+    }
+    if (configured && !was_conf_)
+        clamp_ = true;
+    was_audio_ = audio;
+    was_conf_ = configured;
+    relay_.set_host(configured);
+    if (audio && eng_ && !relay_.running()) {
+        if (relay_.start())
+            printf("funeos: usb audio relay on\n");
+    } else if (!audio && relay_.running()) {
+        relay_.stop();
+        if (live_)
+            eng_->live_end(token_);
+        live_ = false;
+        printf("funeos: usb audio relay off\n");
+    }
+}
+
+void UacLink::on_event(int64_t now)
+{
+    UacEvent u;
+    while (relay_.take(u)) {
+        if (u.type == UacEvent::End) {
+            live_ = false;
+            continue;
+        }
+        uint32_t owner = eng_ ? eng_->live_owner() : 0;
+        bool other = owner && owner != token_;
+        if (!relay_.running() || !eng_ || other) {
+            if (other)
+                printf("funeos: usb audio stream deferred, another live stream plays\n");
+            ::close(u.fd);
+            continue;
+        }
+        if (clamp_) {
+            clamp(now);
+            clamp_ = false;
+        }
+        if (player_)
+            player_->yield_to_live();
+        token_ = eng_->live(u.fd, fa::PcmFormat{u.rate, 2, 4, 32, 0}, fa::LiveParams{100, 30, true});
+        live_ = true;
+        printf("funeos: usb audio live %u Hz\n", u.rate);
+    }
+}
+
+}

@@ -63,6 +63,7 @@ private:
     int avrcp_fd_ = -1;
     int last_volume_ = -1;
     bool last_playing_ = false, last_absolute_ = false, live_seen_ = false, wired_ = false;
+    uint32_t live_token_ = 0;
     uint32_t last_track_ = UINT32_MAX;
 };
 

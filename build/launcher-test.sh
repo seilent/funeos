@@ -925,7 +925,40 @@ t_gadget() {
     expect "second start" until_true 8 starts_ge 2
     expect "lun kept while adb" eq "$(cat "$gd/f_mass_storage/lun/file")" /dev/mmcblk0p1
     expect "gadget untouched" test ! -e "$gd/idVendor"
+    reap
+    echo uac_sa,adb > "$gd/functions"
+    echo 239 > "$gd/bDeviceClass"
+    echo 0 > "$gd/enable"
+    setn 0
+    launch
+    expect "third start" until_true 8 starts_ge 3
+    expect "disabled gadget restored" eq "$(cat "$gd/functions") $(cat "$gd/enable")" "mass_storage,adb 1"
+    expect "class reset" eq "$(cat "$gd/bDeviceClass")/$(cat "$gd/bDeviceSubClass")/$(cat "$gd/bDeviceProtocol")" 0/0/0
+    reap
+    echo uac_sa,adb > "$gd/functions"
+    echo 1 > "$gd/enable"
+    echo 239 > "$gd/bDeviceClass"
+    setn 0
+    launch
+    expect "fourth start" until_true 8 starts_ge 4
+    expect "an enabled audio gadget is restored too" eq "$(cat "$gd/functions") $(cat "$gd/bDeviceClass")" "mass_storage,adb 0"
     finish gadget
+}
+
+t_stock_gadget() {
+    local gd
+    mkroot stock_gadget
+    gd=$root/sys/class/android_usb/android0
+    setn 3
+    echo uac_sa,adb > "$gd/functions"
+    echo 239 > "$gd/bDeviceClass"
+    echo 2 > "$gd/bDeviceSubClass"
+    echo 1 > "$gd/bDeviceProtocol"
+    launch
+    expect "stock" until_true 8 stocked
+    expect "stock never inherits AUDIO" eq "$(cat "$gd/functions") $(cat "$gd/enable")" "mass_storage,adb 1"
+    expect "class 0/0/0 for stock" eq "$(cat "$gd/bDeviceClass")/$(cat "$gd/bDeviceSubClass")/$(cat "$gd/bDeviceProtocol")" 0/0/0
+    finish stock_gadget
 }
 
 t_shutdown_after_crash() {

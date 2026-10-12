@@ -218,6 +218,14 @@ void Player::toggle()
     save_state();
 }
 
+void Player::yield_to_live()
+{
+    if (!eng_)
+        return;
+    session_.yield();
+    save_state();
+}
+
 void Player::pause()
 {
     if (!playing())

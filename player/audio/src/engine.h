@@ -84,8 +84,9 @@ public:
     void set_eq(EqSet* set);
     void hold();
     void reopen();
-    void live(int fd, const PcmFormat& f, const LiveParams& p);
-    void live_end();
+    uint32_t live(int fd, const PcmFormat& f, const LiveParams& p);
+    void live_end(uint32_t token);
+    uint32_t live_owner() const;
     void reroute();
     bool poll(EngineEvent& ev);
 
@@ -194,6 +195,8 @@ private:
     std::atomic<uint32_t> live_p_ms_{200};
     std::atomic<uint32_t> live_b_ms_{60};
     std::atomic<bool> live_on_{false};
+    std::atomic<uint32_t> live_pend_{0}, live_cur_{0};
+    uint32_t live_seq_ = 0;
     std::atomic<bool> live_eof_{false};
     std::atomic<uint32_t> live_drops_{0};
     std::atomic<uint32_t> live_under_{0};

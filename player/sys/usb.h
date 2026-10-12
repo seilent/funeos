@@ -6,8 +6,8 @@
 
 namespace fd {
 
-enum class UsbMode { Storage, Dock };
-enum class UsbLeave { Manual, Dock, PowerOff, Other };
+enum class UsbMode { Storage, Dock, Audio };
+enum class UsbLeave { Manual, Dock, PowerOff, Other, Audio };
 
 struct UsbPaths {
     std::string gadget, online, session, dock, start_ok;
@@ -35,11 +35,13 @@ public:
     bool storage(bool from_dialog);
     bool leave(UsbLeave why);
     bool take(UsbEvent& e);
+    bool audio_up() const { return current_ == UsbMode::Audio; }
 
 private:
     void apply();
     bool gadget_ready() const;
-    void gadget(const char* functions);
+    void gadget(UsbMode to, bool cls);
+    int write_set(const char* functions, bool cls, bool audio);
 
     UsbPaths p_;
     SdMachine& sd_;
@@ -47,8 +49,9 @@ private:
     UsbMode row_ = UsbMode::Storage;
     std::string state_;
     int gone_ = 0;
-    bool dialog_ = false, dock_file_ = false, unplug_error_ = false, tried_ = false;
-    UsbMode tried_mode_ = UsbMode::Storage;
+    bool dialog_ = false, dock_file_ = false, unplug_error_ = false;
+    int tries_ = 0;
+    UsbMode tried_mode_ = UsbMode::Storage, current_ = UsbMode::Storage;
     std::deque<UsbEvent> ev_;
 };
 

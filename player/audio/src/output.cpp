@@ -214,7 +214,7 @@ void Engine::output_loop()
     uint32_t hist_count = 0;
     uint64_t stat_frames = 0;
 
-    bool live = false, live_wait = false;
+    bool live = false, live_wait = false, live_paced = false;
 
     int vol_target = -1;
     int vol_cur = -1;
@@ -494,12 +494,17 @@ void Engine::output_loop()
         eq_reset(eqst);
         open = true;
         live = (r->fmt.pad & kLiveFlag) != 0;
+        live_paced = (r->fmt.pad & kLivePaced) != 0;
         if (live) {
             live_rs_.setup_servo(fmt.rate);
             servo_.start(fmt.rate, LiveParams{live_p_ms_.load(), live_b_ms_.load()});
             live_wait = true;
         }
         select_row();
+        if (live && mixer_ && vol_target > 0) {
+            mix_sync(MixVolume, 0);
+            vol_cur = 0;
+        }
         ramp_step();
         EngineEvent ev;
         ev.type = EngineEvent::Opened;
@@ -693,6 +698,11 @@ void Engine::output_loop()
         const RecHeader* r = ring_.peek();
         bool got_cmd = false;
         while (dec_out_.pop(oc)) {
+            if (oc.type == OutputCmd::Resume) {
+                if (!out_hold_.load())
+                    paused = false;
+                continue;
+            }
             handle_drop(oc);
             got_cmd = true;
         }
@@ -795,7 +805,7 @@ void Engine::output_loop()
                     sink_lost();
                     continue;
                 }
-                int32_t e = servo_.update(ring_frames, block);
+                int32_t e = live_paced ? 0 : servo_.update(ring_frames, block);
                 live_rs_.set_drift(e);
                 live_drift_ = e;
                 live_fill_ = ring_frames;

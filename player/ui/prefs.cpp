@@ -12,7 +12,7 @@ namespace fd {
 namespace {
 
 const char* kOutputs[] = {"auto", "headphones", "bluetooth"};
-const char* kUsbModes[] = {"storage", "dock"};
+const char* kUsbModes[] = {"storage", "dock", "audio"};
 const char* kCodecs[] = {"auto", "ldac", "aptx", "aac", "sbc"};
 
 bool parse_codec(const std::string& v, BtRole r, BtCodec& out)
@@ -154,7 +154,7 @@ Prefs parse_prefs(const std::string& text)
             if (address(v))
                 (k == "btLastPhone" ? p.bt_last_phone : p.bt_last_headset) = v;
         } else if (k == "usbMode") {
-            for (int i = 0; i < 2; i++)
+            for (int i = 0; i < 3; i++)
                 if (v == kUsbModes[i])
                     p.usb_mode = (UsbMode)i;
         } else if (!parse_int(v, n)) {

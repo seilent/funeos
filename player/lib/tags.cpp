@@ -713,6 +713,185 @@ bool wav(const Reader& r, Tags& t)
     return true;
 }
 
+void parse_apev2(const Reader& r, uint64_t end, Fields& f, Tags& t, int& best)
+{
+    uint8_t ft[32];
+    if (end < 32 || !r.get(end - 32, ft, 32) || memcmp(ft, "APETAGEX", 8) != 0)
+        return;
+    uint32_t size = le32(ft + 12), count = le32(ft + 16);
+    if (size < 32 || size > end)
+        return;
+    uint64_t pos = end - size;
+    for (uint32_t i = 0; i < count && i < 256; i++) {
+        uint8_t ih[8];
+        if (pos + 8 >= end - 32 || !r.get(pos, ih, 8))
+            break;
+        uint32_t vlen = le32(ih), flags = le32(ih + 4);
+        uint8_t kb[256];
+        size_t kn = (size_t)std::min<uint64_t>(sizeof kb, end - 32 - (pos + 8));
+        if (!kn || !r.get(pos + 8, kb, kn))
+            break;
+        const uint8_t* nul = (const uint8_t*)memchr(kb, 0, kn);
+        if (!nul)
+            break;
+        std::string key((const char*)kb, (size_t)(nul - kb));
+        uint64_t vpos = pos + 8 + key.size() + 1;
+        if (vpos + vlen > end - 32)
+            break;
+        std::string up = key;
+        for (char& c : up)
+            if (c >= 'a' && c <= 'z')
+                c -= 32;
+        if (((flags >> 1) & 3) == 1 && up == "COVER ART (FRONT)" && vlen > 1) {
+            uint8_t nb[256];
+            size_t nn = (size_t)std::min<uint64_t>(sizeof nb, vlen);
+            const uint8_t* z = r.get(vpos, nb, nn) ? (const uint8_t*)memchr(nb, 0, nn) : nullptr;
+            uint64_t at = z ? vpos + (uint64_t)(z - nb) + 1 : vpos + vlen;
+            if (at < vpos + vlen)
+                picture(t, sniff(r, at), at, vpos + vlen - at, 3, best);
+        } else if (((flags >> 1) & 3) == 0 && vlen <= kTextCap) {
+            std::vector<uint8_t> v;
+            if (r.block(vpos, vlen, v)) {
+                if (up == "TRACK")
+                    up = "TRACKNUMBER";
+                else if (up == "DISC")
+                    up = "DISCNUMBER";
+                size_t a = 0;
+                for (size_t b = 0; b <= v.size(); b++)
+                    if (b == v.size() || v[b] == 0) {
+                        comment(f, up + "=" + std::string((const char*)v.data() + a, b - a));
+                        a = b + 1;
+                    }
+            }
+        }
+        pos = vpos + vlen;
+    }
+}
+
+bool ape(const Reader& r, Tags& t)
+{
+    Fields f;
+    int best = 0;
+    uint64_t start = 0;
+    for (int k = 0; k < 4; k++) {
+        uint64_t n = parse_id3v2(r, start, f, t, best);
+        if (!n)
+            break;
+        start += n;
+    }
+    uint8_t h[76];
+    if (!r.get(start, h, sizeof h) || memcmp(h, "MAC ", 4) != 0)
+        return false;
+    uint16_t ver = le16(h + 4);
+    uint32_t bpf = 0, final = 0, frames = 0;
+    if (ver >= 3980) {
+        uint32_t desc = le32(h + 8);
+        uint8_t hd[24];
+        if (!r.get(start + desc, hd, 24))
+            return false;
+        bpf = le32(hd + 4);
+        final = le32(hd + 8);
+        frames = le32(hd + 12);
+        t.depth = (uint8_t)le16(hd + 16);
+        t.rate = le32(hd + 20);
+    } else {
+        uint16_t comp = le16(h + 6), flags = le16(h + 8);
+        t.rate = le32(h + 12);
+        frames = le32(h + 24);
+        final = le32(h + 28);
+        t.depth = flags & 1 ? 8 : flags & 8 ? 24 : 16;
+        bpf = ver >= 3950 ? 73728 * 4 : ver >= 3900 || (ver >= 3800 && comp >= 4000) ? 73728 : 9216;
+    }
+    if (frames && t.rate)
+        t.dur_ms = (uint32_t)(((uint64_t)(frames - 1) * bpf + final) * 1000 / t.rate);
+    uint64_t end = r.size;
+    uint8_t tail[3];
+    if (r.size >= 128 && r.get(r.size - 128, tail, 3) && memcmp(tail, "TAG", 3) == 0)
+        end -= 128;
+    parse_apev2(r, end, f, t, best);
+    parse_id3v1(r, f);
+    finish(f, t);
+    return true;
+}
+
+bool dsf(const Reader& r, Tags& t)
+{
+    uint8_t h[80];
+    if (!r.get(0, h, sizeof h) || memcmp(h, "DSD ", 4) != 0 || memcmp(h + 28, "fmt ", 4) != 0)
+        return false;
+    Fields f;
+    int best = 0;
+    t.rate = le32(h + 56);
+    t.depth = 1;
+    uint64_t samples = (uint64_t)le32(h + 64) | (uint64_t)le32(h + 68) << 32;
+    if (t.rate)
+        t.dur_ms = (uint32_t)(samples * 1000 / t.rate);
+    uint64_t meta = (uint64_t)le32(h + 20) | (uint64_t)le32(h + 24) << 32;
+    if (meta)
+        parse_id3v2(r, meta, f, t, best);
+    finish(f, t);
+    return true;
+}
+
+bool dff(const Reader& r, Tags& t)
+{
+    uint8_t h[16];
+    if (!r.get(0, h, 16) || memcmp(h, "FRM8", 4) != 0 || memcmp(h + 12, "DSD ", 4) != 0)
+        return false;
+    Fields f;
+    int best = 0;
+    uint64_t end = std::min<uint64_t>(12 + be64(h + 4), r.size), pos = 16, data = 0;
+    uint32_t channels = 0;
+    t.depth = 1;
+    for (int guard = 0; guard < 256 && pos + 12 <= end; guard++) {
+        uint8_t c[12];
+        if (!r.get(pos, c, 12))
+            break;
+        uint64_t len = be64(c + 4), body = pos + 12;
+        if (memcmp(c, "PROP", 4) == 0) {
+            uint64_t q = body + 4, qe = std::min(end, body + len);
+            for (int g = 0; g < 64 && q + 12 <= qe; g++) {
+                uint8_t s[16];
+                if (!r.get(q, s, 16))
+                    break;
+                uint64_t sl = be64(s + 4);
+                if (memcmp(s, "FS  ", 4) == 0)
+                    t.rate = be32(s + 12);
+                else if (memcmp(s, "CHNL", 4) == 0)
+                    channels = be16(s + 12);
+                q += 12 + sl + (sl & 1);
+            }
+        } else if (memcmp(c, "DSD ", 4) == 0 || memcmp(c, "DST ", 4) == 0) {
+            data = memcmp(c, "DSD ", 4) == 0 ? len : 0;
+        } else if (memcmp(c, "ID3 ", 4) == 0) {
+            parse_id3v2(r, body, f, t, best);
+        } else if (memcmp(c, "DIIN", 4) == 0) {
+            uint64_t q = body, qe = std::min(end, body + len);
+            for (int g = 0; g < 64 && q + 16 <= qe; g++) {
+                uint8_t s[16];
+                if (!r.get(q, s, 16))
+                    break;
+                uint64_t sl = be64(s + 4);
+                uint32_t n = be32(s + 12);
+                std::vector<uint8_t> v;
+                if ((memcmp(s, "DITI", 4) == 0 || memcmp(s, "DIAR", 4) == 0) && n <= sl - 4 && r.block(q + 16, n, v)) {
+                    std::string text = text8((const char*)v.data(), v.size());
+                    if (memcmp(s, "DITI", 4) == 0)
+                        set_if_empty(f.title, text);
+                    else if (f.artist.empty() && !text.empty())
+                        f.artist.push_back(text);
+                }
+                q += 12 + sl + (sl & 1);
+            }
+        }
+        pos = body + len + (len & 1);
+    }
+    if (data && channels && t.rate)
+        t.dur_ms = (uint32_t)(data / channels * 8 * 1000 / t.rate);
+    finish(f, t);
+    return true;
+}
+
 }
 
 Format format_of(const char* name)
@@ -729,6 +908,12 @@ Format format_of(const char* name)
         return Format::Mp4;
     if (strcasecmp(dot, "wav") == 0)
         return Format::Wav;
+    if (strcasecmp(dot, "ape") == 0)
+        return Format::Ape;
+    if (strcasecmp(dot, "dsf") == 0)
+        return Format::Dsf;
+    if (strcasecmp(dot, "dff") == 0)
+        return Format::Dff;
     return Format::None;
 }
 
@@ -806,6 +991,12 @@ bool read_tags(int fd, uint64_t size, Format fmt, Tags& t)
         return mp4(r, t);
     case Format::Wav:
         return wav(r, t);
+    case Format::Ape:
+        return ape(r, t);
+    case Format::Dsf:
+        return dsf(r, t);
+    case Format::Dff:
+        return dff(r, t);
     case Format::None:
         break;
     }

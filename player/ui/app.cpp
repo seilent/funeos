@@ -866,9 +866,10 @@ void App::dialog_accept(int64_t now)
         if (sys_) {
             if (leave_why_ == UsbLeave::PowerOff) {
                 sys_->power_off(true);
-            } else if (sys_->leave_storage(leave_why_) && leave_why_ == UsbLeave::Dock) {
+            } else if (sys_->leave_storage(leave_why_) &&
+                       (leave_why_ == UsbLeave::Dock || leave_why_ == UsbLeave::Audio)) {
                 Prefs p = prefs();
-                p.usb_mode = UsbMode::Dock;
+                p.usb_mode = leave_why_ == UsbLeave::Dock ? UsbMode::Dock : UsbMode::Audio;
                 apply_prefs(p, now);
                 settings_.set_prefs(p, now);
             }
@@ -1116,8 +1117,8 @@ void App::usb_mode_to(UsbMode m, int64_t now)
     Prefs p = prefs();
     if (m == p.usb_mode)
         return;
-    if (sys_ && m == UsbMode::Dock && sys_->exported()) {
-        open_leave(UsbLeave::Dock, now);
+    if (sys_ && m != UsbMode::Storage && sys_->exported()) {
+        open_leave(m == UsbMode::Dock ? UsbLeave::Dock : UsbLeave::Audio, now);
         return;
     }
     if (sys_ && !sys_->set_usb_mode(m))

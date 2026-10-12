@@ -27,6 +27,8 @@
 #include "../lib/persist.h"
 #include "../lib/util.h"
 #include "../sys/sys.h"
+#include "../sys/uac.h"
+#include "../sys/uaclink.h"
 #include "../ui/app.h"
 #include "../ui/player.h"
 #include "../ui/tiles.h"
@@ -1333,6 +1335,7 @@ int main(int argc, char** argv)
     fa::PipeSink bt_pipe;
     std::unique_ptr<fa::RouteSink> route;
     std::unique_ptr<fa::Engine> engine;
+    std::unique_ptr<fa::NullSink> null_sink;
 #ifdef FD_ALSA
     if (env("FUNEOS_NO_AUDIO", "0") == "0" && access((env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/noaudio").c_str(), F_OK) != 0) {
         sink = std::make_unique<fa::AlsaSink>(0, 0);
@@ -1349,6 +1352,15 @@ int main(int argc, char** argv)
         }
     }
 #endif
+    if (!engine && access((dev_dir + "/noaudio").c_str(), F_OK) == 0 &&
+        access((dev_dir + "/nullsink").c_str(), F_OK) == 0) {
+        null_sink = std::make_unique<fa::NullSink>();
+        engine = std::make_unique<fa::Engine>(null_sink.get(), nullptr);
+        if (engine->start(10))
+            printf("funeos: audio output null sink (dev/nullsink)\n");
+        else
+            engine.reset();
+    }
     Player player(engine.get());
     player.attach(&persist, dirs.data, dirs.root);
     rd.player = &player;
@@ -1387,6 +1399,13 @@ int main(int argc, char** argv)
     }
     bool bt_up = false, bt_off = false;
     BtLink bt_link(bt.get(), engine.get(), &player, route.get(), &bt_pipe, &in);
+    std::string uac_path = env("FUNEOS_SYS_ROOT", "") + "/dev/uac_sa";
+    RealUacDev uac_dev(uac_path);
+    UacRelay relay(uac_dev);
+    UacLink uac(relay, engine.get(), &player);
+    bool relay_watched = false;
+    int64_t relay_log = 0;
+    uint32_t relay_frames = 0, null_frames = 0;
     Backlight light;
     light.open(env("FUNEOS_BACKLIGHT", "/sys/class/backlight/pwm-backlight.0/brightness"));
     std::string battery = env("FUNEOS_BATTERY", "/sys/class/power_supply/battery/capacity");
@@ -1436,6 +1455,7 @@ int main(int argc, char** argv)
         player.pause();
         player.save_now();
         rd.stopped = true;
+        relay.stop();
         if (engine)
             engine->stop();
         art.stop();
@@ -1545,6 +1565,8 @@ int main(int argc, char** argv)
                     app.art_ready();
             } else if (sys && fd == sys->fd()) {
                 sys->on_uevent();
+            } else if (relay_watched && fd == relay.event_fd()) {
+                uac.on_event(nms);
             } else if (bt && fd == bt->event_fd()) {
                 BtModel m;
                 if (bt->take(m)) {
@@ -1592,6 +1614,24 @@ int main(int argc, char** argv)
         }
         evs.clear();
         app.tick(nms);
+        if (sys && engine) {
+            uac.tick(sys->usb_audio() && access(uac_path.c_str(), F_OK) == 0, sys->usb_configured(), nms);
+            if (!relay_watched && relay.event_fd() >= 0) {
+                watch(relay.event_fd());
+                relay_watched = true;
+            }
+            if (relay.running() && nms >= relay_log) {
+                if (relay_log)
+                    printf("funeos: usb audio %u frames relayed, sink %u frames peak %d, live drops %u underruns %u "
+                           "fill %u\n",
+                           relay.frames() - relay_frames, null_sink ? null_sink->frames() - null_frames : 0,
+                           null_sink ? null_sink->take_peak() : 0, engine->live_drops(), engine->live_underruns(),
+                           engine->live_fill());
+                relay_frames = relay.frames();
+                null_frames = null_sink ? null_sink->frames() : 0;
+                relay_log = nms + 10000;
+            }
+        }
         if (sys) {
             sys->tick(nms);
             SysEvent se;

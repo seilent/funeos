@@ -154,7 +154,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         if (!engine_)
             break;
         if (e.sink && player_)
-            player_->pause();
+            player_->yield_to_live();
         if (!e.sink && wired_) {
             skipped_path_ = e.path;
             break;
@@ -171,7 +171,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             live_path_ = e.path;
             live_rate_ = e.rate;
             live_seen_ = false;
-            engine_->live(e.pcm_fd, pcm_format(e.format, e.rate, e.channels), fa::LiveParams{});
+            live_token_ = engine_->live(e.pcm_fd, pcm_format(e.format, e.rate, e.channels), fa::LiveParams{});
             last_volume_ = -1;
             printf("funeos: bluetooth receive %s, format 0x%04x, %u Hz\n", e.path.c_str(), e.format, e.rate);
             break;
@@ -217,7 +217,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
     case BtEvent::Closed:
         if (e.path == live_path_) {
             if (engine_)
-                engine_->live_end();
+                engine_->live_end(live_token_);
             end_live(false);
         } else if (e.path == src_path_) {
             hold_output(now);
@@ -270,7 +270,7 @@ void BtLink::poll(int64_t now)
             pipe_->set_gain(gain(now));
     }
     if (!live_path_.empty() && engine_) {
-        if (engine_->live_active())
+        if (engine_->live_owner() == live_token_)
             live_seen_ = true;
         else if (live_seen_)
             end_live(true);

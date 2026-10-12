@@ -86,12 +86,13 @@ toolchain() {
 }
 
 lib=(bt/bt.cpp bt/core.cpp bt/dbus.cpp bt/link.cpp bt/spawn.cpp core/curves.cpp core/input.cpp core/markers.cpp
-    core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp gfx/warp.cpp lib/arena.cpp
-    lib/art.cpp lib/index.cpp lib/library.cpp lib/persist.cpp lib/playlists.cpp lib/scan.cpp lib/section.cpp
-    lib/tags.cpp lib/util.cpp sys/battery.cpp sys/sd.cpp sys/sys.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp
-    ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp ui/detail.cpp ui/eqpage.cpp ui/eqstore.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp
-    ui/marks.cpp ui/nowplaying.cpp ui/overlay.cpp ui/pages.cpp ui/player.cpp ui/prefs.cpp ui/quickplay.cpp
-    ui/rows.cpp ui/saver.cpp ui/settings.cpp ui/tiles.cpp)
+    core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp
+    gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/index.cpp lib/library.cpp lib/persist.cpp lib/playlists.cpp
+    lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp sys/battery.cpp sys/sd.cpp sys/sys.cpp sys/uac.cpp
+    sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
+    ui/detail.cpp ui/eqpage.cpp ui/eqstore.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp
+    ui/overlay.cpp ui/pages.cpp ui/player.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp ui/saver.cpp ui/settings.cpp
+    ui/tiles.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
     tests/btui_test.cpp)

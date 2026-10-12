@@ -90,7 +90,7 @@ bool Usb::storage(bool from_dialog)
 
 bool Usb::set_row(UsbMode m)
 {
-    if (m == UsbMode::Dock && sd_.state() == SdState::Exported)
+    if (m != UsbMode::Storage && sd_.state() == SdState::Exported)
         return false;
     row_ = m;
     apply();
@@ -101,36 +101,58 @@ bool Usb::leave(UsbLeave why)
 {
     if (sd_.state() == SdState::Exported && !sd_.unexport(why != UsbLeave::PowerOff, false))
         return false;
-    if (why == UsbLeave::Dock) {
-        row_ = UsbMode::Dock;
+    if (why == UsbLeave::Dock || why == UsbLeave::Audio) {
+        row_ = why == UsbLeave::Dock ? UsbMode::Dock : UsbMode::Audio;
         apply();
     }
     return true;
 }
 
-void Usb::gadget(const char* functions)
+int Usb::write_set(const char* functions, bool cls, bool audio)
 {
     int e = ops_.put(p_.gadget + "/enable", "0");
     e = e ? e : ops_.put(p_.gadget + "/functions", functions);
+    if (!e && cls) {
+        e = ops_.put(p_.gadget + "/bDeviceClass", audio ? "239" : "0");
+        e = e ? e : ops_.put(p_.gadget + "/bDeviceSubClass", audio ? "2" : "0");
+        e = e ? e : ops_.put(p_.gadget + "/bDeviceProtocol", audio ? "1" : "0");
+    }
     int f = ops_.put(p_.gadget + "/enable", "1");
     fprintf(stderr, "funeos: usb functions %s%s\n", functions, e || f ? ", write failed" : "");
+    return e ? e : f;
+}
+
+void Usb::gadget(UsbMode to, bool cls)
+{
+    const char* functions = to == UsbMode::Audio ? "uac_sa,adb" : to == UsbMode::Dock ? "adb" : "mass_storage,adb";
+    if (write_set(functions, cls, to == UsbMode::Audio)) {
+        fprintf(stderr, "funeos: usb switch failed, falling back to adb\n");
+        write_set("adb", true, false);
+    }
 }
 
 void Usb::apply()
 {
     if (!gadget_ready())
         return;
-    bool storage = trim(read_small(p_.gadget + "/functions")).find("mass_storage") != std::string::npos;
-    bool change = mode() == UsbMode::Dock ? storage && sd_.lun_empty() : !storage;
+    std::string f = trim(read_small(p_.gadget + "/functions"));
+    current_ = f.find("uac_sa") != std::string::npos         ? UsbMode::Audio
+               : f.find("mass_storage") != std::string::npos ? UsbMode::Storage
+                                                             : UsbMode::Dock;
+    std::string c = trim(read_small(p_.gadget + "/bDeviceClass"));
+    bool cls_ok = (c.empty() ? "0" : c) == (mode() == UsbMode::Audio ? "239" : "0");
+    bool change = (current_ != mode() || !cls_ok) && (current_ != UsbMode::Storage || sd_.lun_empty());
     if (!change) {
-        tried_ = false;
+        tries_ = 0;
         return;
     }
-    if (tried_ && tried_mode_ == mode())
+    if (tried_mode_ != mode())
+        tries_ = 0;
+    if (tries_ >= 2)
         return;
-    tried_ = true;
+    tries_++;
     tried_mode_ = mode();
-    gadget(mode() == UsbMode::Dock ? "adb" : "mass_storage,adb");
+    gadget(mode(), current_ == UsbMode::Audio || mode() == UsbMode::Audio || !cls_ok);
 }
 
 bool Usb::take(UsbEvent& e)

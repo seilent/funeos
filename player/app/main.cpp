@@ -464,6 +464,15 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
         m.pcms.clear();
         m.players.clear();
     }
+    if (has("start")) {
+        m.up = false;
+        m.adapter.clear();
+        m.powered = false;
+        m.devices.clear();
+        m.pcms.clear();
+        m.players.clear();
+        m.last_phone_name = has("long") ? "An Extremely Long Phone Name That Clips" : "Pixel 8";
+    }
     if (has("pending"))
         m.codec_pending = true;
     return m;
@@ -723,6 +732,14 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         end = at + num(1, 500);
         if (how == "dim")
             end += (int)((tok::motion_saver + tok::motion_dimDelay) >> kFxBits);
+        if (how == "phone") {
+            app.force_bt_scope(true);
+            app.set_bt(&shot_bt_send);
+            std::vector<std::string> fl = {"active"};
+            if (f.size() > 3 && f[3] == "long")
+                fl.push_back("long");
+            acts.push_back({0, [&app, fl](int t) { app.bt_model(shot_bt(fl, t), t); }});
+        }
         if (how == "toast" || how == "dialog") {
             app.set_sys(&shot_sys);
             int ev = at + 1000;
@@ -897,13 +914,12 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     } else if (kind == "nptitle" || kind == "npswap") {
         int at = now_playing(1, 1) + 1000;
         if (kind == "nptitle") {
-            key(at, Ev::KnobCcw);
+            acts.push_back({at, [&app](int t) { app.event({Ev::TouchDown, t, fx_int(120), fx_int(230)}, t); }});
             end = at + num(1, 1000);
         } else {
-            key(at, Ev::KnobCw);
-            key(at + 200, Ev::KnobSelect);
-            key(at + 800, Ev::KnobSelect);
-            end = at + 800 + num(1, 0);
+            tap(at, fx_int(120), fx_int(280));
+            tap(at + 600, fx_int(120), fx_int(280));
+            end = at + 650 + num(1, 0);
         }
     } else if (kind.rfind("bt", 0) == 0) {
         app.set_bt(&shot_bt_send);
@@ -955,9 +971,12 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             std::vector<std::string> fl = rest(2);
             fl.push_back("active");
             model(0, fl);
-            key(1000, Ev::PlayHold);
-            end = 1000 + ms;
+            key(900, Ev::KnobCw);
+            key(1000, Ev::KnobSelect);
+            key(2600, Ev::PlayHold);
+            end = 2600 + ms;
         } else if (kind == "btvar") {
+            app.force_bt_scope(true);
             bool in = !(f.size() > 2 && f[2] == "out");
             if (!in)
                 model(0, {"active"});
@@ -965,6 +984,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             model(at, in ? std::vector<std::string>{"active"} : std::vector<std::string>{});
             end = at + ms;
         } else if (kind == "bttoast") {
+            app.force_bt_scope(true);
             model(500, {});
             model(1000, {"active"});
             end = 1000 + ms;
@@ -977,17 +997,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                 app.bt_event(e, t);
                             }});
             end = 1000 + ms;
-        } else if (kind == "btqp") {
-            std::vector<std::string> fl = rest(2);
-            seed(has(fl, "pins") ? "pins" : "");
-            model(0, fl);
-            tap(1000, peek_x, peek_y);
-            end = 1050 + ms;
         } else if (kind == "bthome") {
             model(500, rest(2));
             end = 1000 + ms;
         } else if (kind == "btvol") {
-            player.set_cap(kBtVmax);
             model(0, {"active"});
             acts.push_back({1000, [&app](int t) {
                                 BtEvent e;
@@ -1019,8 +1032,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             return 2;
         }
     } else if (kind == "vol") {
-        int at = f.size() > 2 && f[2] == "home" ? 1000 : now_playing(1, 1) + 1000;
-        key(at, Ev::KnobDouble);
+        bool home = f.size() > 2 && f[2] == "home";
+        int at = home ? 1000 : now_playing(1, 1) + 1000;
+        if (home)
+            key(at, Ev::KnobDouble);
         knob(at + 200, 2);
         end = at + 200 + num(1, 0);
     } else if (kind == "toast") {
@@ -1264,6 +1279,7 @@ int main(int argc, char** argv)
              env("FUNEOS_DATA_DIR", "/data/funeos") + "/clean");
 
     int cycles = atoi(env("FUNEOS_AUTO", "0").c_str());
+    bool bt_scope = env("FUNEOS_BT_SCOPE", "0") == "1";
     int secs = atoi(env("FUNEOS_SECS", "0").c_str());
     std::vector<Step> script = auto_script(cycles, env("FUNEOS_AUTO_ALBUMS", "0") == "1");
     size_t next_step = 0;
@@ -1395,6 +1411,8 @@ int main(int argc, char** argv)
         bo.settings.receiver_codec = pp.bt_codec;
         bo.settings.headphones_codec = pp.bt_codec_headphones;
         bo.settings.last_phone = bt_path(pp.bt_last_phone);
+        bo.settings.last_phone_name = pp.bt_last_phone_name;
+        bo.settings.live = bt_scope;
         bo.settings.last_headset = bt_path(pp.bt_last_headset);
         bo.settings.volume = player.volume();
         bt = std::make_unique<Bt>(bo);
@@ -1439,6 +1457,7 @@ int main(int argc, char** argv)
     if (rd.held)
         app.eq_store().hold(true);
     app.set_prefs(&prefs);
+    app.force_bt_scope(bt_scope);
     app.set_bt(bt.get());
     app.set_about(FUNEOS_VERSION, exe_path(), dirs.root);
     app.set_jack(jack && headset.state() == 0);
@@ -1598,7 +1617,8 @@ int main(int argc, char** argv)
                 BtEvent be;
                 while (bt->take(be)) {
                     bt_link.on_event(be, nms);
-                    app.bt_event(be, nms);
+                    if (be.type != BtEvent::Volume || bt_link.bt_audio())
+                        app.bt_event(be, nms);
                 }
             } else if (!in.read(fd, evs)) {
                 epoll_ctl(ep, EPOLL_CTL_DEL, fd, nullptr);

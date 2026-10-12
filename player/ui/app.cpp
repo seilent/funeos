@@ -61,14 +61,14 @@ App::App(Fonts& fonts, TileCache& tiles)
     : fonts_(fonts), tiles_(tiles), hub_(fonts, tiles), rows_(kMemH), cols_(kMemW), np_(fonts, tiles, glyphs_),
       artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), settings_(fonts),
       playlists_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
-      saver_(fonts, tiles), qp_(fonts, tiles), bt_page_(fonts, glyphs_)
+      saver_(fonts, tiles, glyphs_), qp_(fonts, tiles), bt_page_(fonts, glyphs_)
 {
     items_ = {
         {"music", "artists albums songs genres playlists"},
         {"bluetooth", "not connected"},
         {"playlists", "now playing saved"},
         {"history", "recent new"},
-        {"settings", "output library display power usb date/time"},
+        {"settings", "output library display power"},
     };
 }
 
@@ -124,7 +124,6 @@ void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> n
 
 void App::rebuild_quickplay()
 {
-    qp_.set_phone(phone_.connected ? phone_.name : "");
     qp_.build(hub_.library(), marks_, newest_);
     qp_dirty();
 }
@@ -258,10 +257,6 @@ void App::draw_pan(int64_t now, Presenter& p)
 void App::play_tile(int64_t now)
 {
     const QpTile* t = qp_.focused();
-    if (t && t->phone) {
-        open_now_playing(now);
-        return;
-    }
     std::vector<uint32_t> tracks;
     if (!player_ || !t || !qp_.tracks(*t, tracks))
         return;
@@ -391,6 +386,7 @@ void App::select(int64_t now)
                            std::abs((int)i - focus_) * ms(tok::motion_homeOutStagger));
     peek_exit_.run(now, 0, kOne, ms(tok::motion_homeOut), Curve::Linear);
     pending_page_ = id;
+    pending_home_ = 0;
     phase_ = Phase::HomeExit;
     phase_start_ = now;
     phase_end_ = now + ms(tok::motion_homeOut) + ms(tok::motion_homeOutStagger) * exit_span();
@@ -626,6 +622,10 @@ void App::settle_phase()
     if (phase_ == Phase::Np)
         np_.touched(now_);
     full_redraw();
+    int d = pending_pivot_;
+    pending_pivot_ = 0;
+    if (d && phase_ == Phase::Page && pivot_page(top()))
+        switch_pivot_of(top(), d, now_);
 }
 
 void App::hub_select(int64_t now)
@@ -961,7 +961,9 @@ void App::saver_text()
 {
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
     uint32_t t = player_ ? player_->track() : kNone;
-    if (lib && t < lib->tracks()) {
+    if (phone_.active) {
+        saver_.set_track(kNone, phone_.title, phone_.artist, "from " + phone_.name, true);
+    } else if (lib && t < lib->tracks()) {
         const LibTrack& tr = lib->track(t);
         saver_.set_track(tr.album < lib->albums() ? tr.album : kNone, lib->str(tr.title), lib->str(tr.artist),
                          tr.album < lib->albums() ? lib->str(lib->album(tr.album).title) : "");
@@ -1012,9 +1014,17 @@ bool App::saver_event(const Event& e, int64_t now)
             player_->step_volume(e.kind == Ev::KnobCcw ? 1 : -1, now);
         open_volume(now);
         return true;
-    case Ev::Play:
     case Ev::Prev:
     case Ev::Next:
+        if ((phase_ == Phase::Page && pivot_page(top())) || phase_ == Phase::Home) {
+            if (!phone_key(e))
+                transport(e, now);
+            return true;
+        }
+        hide_saver(now);
+        return false;
+    case Ev::Play:
+    case Ev::PlayHold:
     case Ev::KnobHoldEnd:
     case Ev::KnobHoldLong:
         hide_saver(now);
@@ -1668,6 +1678,12 @@ void App::hub_play(int64_t now)
 
 void App::event(const Event& e, int64_t now)
 {
+    handle(e, now);
+    bt_scope_edge(now);
+}
+
+void App::handle(const Event& e, int64_t now)
+{
     now_ = now;
     last_input_ = now;
     if (off_) {
@@ -1705,7 +1721,7 @@ void App::event(const Event& e, int64_t now)
         eq_changed(now);
         return;
     }
-    if (phone_key(e))
+    if (pivot_key(e, now) || phone_key(e))
         return;
     switch (e.kind) {
     case Ev::Play:
@@ -1744,7 +1760,9 @@ void App::event(const Event& e, int64_t now)
             screen_off(now);
         return;
     case Ev::KnobDouble:
-        if (over_ == Over::None)
+        if (over_ == Over::None && phase_ == Phase::Np)
+            close_now_playing(now);
+        else if (over_ == Over::None)
             open_volume(now);
         return;
     default:
@@ -1777,6 +1795,17 @@ void App::event(const Event& e, int64_t now)
         quickplay_event(e, now);
         return;
     }
+    if (phase_ == Phase::Np && (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw)) {
+        np_.touched(now);
+        np_.cancel_touch();
+        np_.clear_title_focus();
+        if (player_)
+            player_->step_volume(e.kind == Ev::KnobCcw ? 1 : -1, now);
+        open_volume(now);
+        return;
+    }
+    if (phase_ == Phase::Np && e.kind == Ev::KnobSelect)
+        return;
     if (phase_ == Phase::Np) {
         switch (np_.event(e, now)) {
         case NowPlaying::Act::Back:
@@ -1944,6 +1973,13 @@ void App::poll_player(int64_t now)
 
 void App::tick(int64_t now)
 {
+    if (pending_home_ && (over_ != Over::None || off_ || storage_))
+        pending_home_ = 0;
+    if (pending_home_ && phase_ == Phase::Home && !pan_moving_) {
+        int d = pending_home_;
+        pending_home_ = 0;
+        home_pan(d, now);
+    }
     now_ = now;
     poll_player(now);
     record_play();
@@ -1981,6 +2017,7 @@ void App::tick(int64_t now)
     }
     if (bt_.window != BtWindow::None)
         refresh_bt_sub(now);
+    bt_scope_edge(now);
 }
 
 int64_t App::wake_at() const
@@ -2153,6 +2190,8 @@ bool App::animating() const
 {
     if (off_)
         return black_pending_;
+    if (pending_home_ && phase_ == Phase::Home && !pan_moving_ && over_ == Over::None && !storage_)
+        return true;
     if (over_ == Over::Volume)
         return over_dirty_ || vol_.moving(now_) || !vol_.visible(now_);
     if (over_ != Over::None)
@@ -2554,6 +2593,7 @@ void App::frame(int64_t now, Presenter& p)
             stack_.push_back(PageId::Np);
         settle_phase();
     }
+    bt_scope_edge(now);
     bool page = phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np;
     if (page && (toast_.moving(now) || toast_drawn_ != toast_.visible(now))) {
         full_ = true;
@@ -2624,6 +2664,31 @@ void App::set_bt(BtSend* s)
     np_.set_phone(&phone_, s);
     bt_page_.set_model(bt_, bt_present_, bt_lost_, now_);
     refresh_bt_sub(now_);
+    scope_sent_ = !bt_scope();
+    bt_scope_edge(now_);
+}
+
+bool App::bt_scope() const
+{
+    if (force_scope_ || std::find(stack_.begin(), stack_.end(), PageId::Bt) != stack_.end())
+        return true;
+    if (phase_ == Phase::HomeExit && pending_page_ == PageId::Bt)
+        return true;
+    return phase_ == Phase::PageExit && !popping_ && pending_page_ == PageId::Bt;
+}
+
+void App::bt_scope_edge(int64_t now)
+{
+    bool s = bt_scope();
+    if (s == scope_sent_ || !bt_send_)
+        return;
+    scope_sent_ = s;
+    printf("funeos: bluetooth scope %s posted\n", s ? "in" : "out");
+    BtCommand c;
+    c.type = BtCommand::Scope;
+    c.n = s ? 1 : 0;
+    bt_send_->post(c);
+    bt_model(bt_, now);
 }
 
 void App::bt_post(BtCommand::Type t, const std::string& path, const std::string& value)
@@ -2656,6 +2721,100 @@ void App::local_play(std::function<void(int64_t)> f, int64_t now)
     held_play_ = std::move(f);
 }
 
+bool App::pivot_page(PageId id) const
+{
+    return id == PageId::Hub || id == PageId::Artist || id == PageId::History || id == PageId::Eq || id == PageId::Bt;
+}
+
+bool App::turn_target(PageId& id) const
+{
+    switch (phase_) {
+    case Phase::HomeExit:
+        id = pending_page_;
+        return true;
+    case Phase::PageEnter:
+    case Phase::NpExit:
+        id = top();
+        return !stack_.empty();
+    case Phase::PageExit:
+        if (!popping_) {
+            id = pending_page_;
+            return true;
+        }
+        if (stack_.size() < 2)
+            return false;
+        id = stack_[stack_.size() - 2];
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool App::switch_pivot_of(PageId id, int d, int64_t now)
+{
+    if (id == PageId::Bt && (bt_page_.switching() || bt_page_.starting()))
+        return true;
+    cancel_touch();
+    switch (id) {
+    case PageId::Hub:
+        hub_.switch_pivot(hub_.pivot() + d, now);
+        break;
+    case PageId::Artist:
+        artist_.switch_pivot(artist_.pivot() + d, now);
+        break;
+    case PageId::History:
+        history_.switch_pivot(history_.pivot() + d, now);
+        break;
+    case PageId::Eq:
+        eq_.switch_pivot(eq_.pivot() + d, now);
+        break;
+    case PageId::Bt:
+        bt_page_.switch_pivot(bt_page_.pivot() + d, now);
+        break;
+    default:
+        return false;
+    }
+    return true;
+}
+
+bool App::pivot_key(const Event& e, int64_t now)
+{
+    if ((e.kind != Ev::Prev && e.kind != Ev::Next) || over_ != Over::None || storage_)
+        return false;
+    int d = e.kind == Ev::Next ? 1 : -1;
+    if (phase_ == Phase::Home && !pan_moving_) {
+        pending_home_ = 0;
+        home_pan(d, now);
+        return true;
+    }
+    bool to_home = (phase_ == Phase::Home && pan_moving_) || phase_ == Phase::HomeEnter ||
+                   (phase_ == Phase::PageExit && popping_ && stack_.size() == 1) ||
+                   (phase_ == Phase::NpExit && stack_.empty());
+    if (to_home) {
+        pending_home_ = d;
+        return true;
+    }
+    PageId id;
+    if (phase_ != Phase::Page) {
+        if (!turn_target(id) || !pivot_page(id))
+            return false;
+        pending_pivot_ += d;
+        return true;
+    }
+    return pivot_page(top()) && switch_pivot_of(top(), d, now);
+}
+
+void App::home_pan(int d, int64_t now)
+{
+    if (d < 0 && !qp_front_) {
+        cancel_touch();
+        show_quickplay(true, now);
+    } else if (d > 0 && qp_front_) {
+        cancel_touch();
+        show_quickplay(false, now);
+    }
+}
+
 bool App::phone_key(const Event& e)
 {
     switch (e.kind) {
@@ -2682,7 +2841,7 @@ bool App::phone_key(const Event& e)
 
 void App::refresh_bt_sub(int64_t now)
 {
-    std::string sub = bt_home_sub(bt_, bt_present_, bt_lost_, now);
+    std::string sub = bt_home_sub(bt_, bt_present_, bt_lost_, now, bt_scope());
     if (sub == bt_sub_)
         return;
     bt_sub_ = sub;
@@ -2700,6 +2859,7 @@ void App::apply_bt_prefs(int64_t now)
     Prefs p = prefs();
     p.bt_role = bt_.role;
     p.bt_last_phone = bt_address(bt_.last_phone);
+    p.bt_last_phone_name = bt_.last_phone_name;
     p.bt_last_headset = bt_address(bt_.last_headset);
     if (p == prefs())
         return;
@@ -2715,14 +2875,12 @@ void App::bt_model(const BtModel& m, int64_t now)
     bt_ = m;
     if (bt_.up)
         bt_lost_ = false;
-    phone_ = bt_phone(bt_);
-    bt_glyph_ = bt_connected(bt_) != nullptr;
+    phone_ = bt_phone(bt_, bt_scope());
+    bt_glyph_ = bt_connected(bt_, bt_scope()) != nullptr;
     bt_page_.set_visible(phase_ == Phase::Page && top() == PageId::Bt && over_ == Over::None);
     bt_page_.set_model(bt_, bt_present_, bt_lost_, now);
     refresh_bt_sub(now);
     apply_bt_prefs(now);
-    if (phone_.connected != was.connected || phone_.name != was.name)
-        rebuild_quickplay();
     bool page = phase_ == Phase::Home || (phase_ == Phase::Page && top() != PageId::Bt);
     if (phone_.active && (!was.active || phone_.title != was.title) && !off_ && page)
         toast_.show(now, "from " + phone_.name, phone_.title);
@@ -2770,7 +2928,7 @@ void App::bt_event(const BtEvent& e, int64_t now)
         return;
     }
     if (e.type == BtEvent::Volume) {
-        if (!off_ && e.value != "clamp")
+        if (!off_)
             open_volume(now);
         return;
     }

@@ -32,20 +32,22 @@ bool bt_headset(const BtDevice& d) { return std::find(d.uuids.begin(), d.uuids.e
 
 bool bt_audio_sink(const BtDevice& d) { return bt_headset(d) || ((d.cls >> 8) & 0x1F) == 0x04; }
 
-const BtDevice* bt_connected(const BtModel& m)
+const BtDevice* bt_connected(const BtModel& m, bool scope)
 {
+    if (m.role == BtRole::Receiver && (!scope || (!m.up && !m.switching)))
+        return nullptr;
     for (const BtDevice& d : m.devices)
         if (d.connected && bt_headset(d) == (m.role == BtRole::Headphones))
             return &d;
     return nullptr;
 }
 
-BtPhone bt_phone(const BtModel& m)
+BtPhone bt_phone(const BtModel& m, bool scope)
 {
     BtPhone p;
     if (m.role != BtRole::Receiver)
         return p;
-    const BtDevice* d = bt_connected(m);
+    const BtDevice* d = bt_connected(m, scope);
     if (!d)
         return p;
     p.connected = true;
@@ -76,7 +78,7 @@ BtPhone bt_phone(const BtModel& m)
 
 bool bt_down(const BtModel& m, bool present, bool lost)
 {
-    return !present || m.safe || m.off || (lost && !m.up && !m.switching);
+    return !present || m.safe || m.off || (lost && !m.up && !m.switching && !m.stopped);
 }
 
 bool bt_blocks_suspend(const BtModel& m) { return bt_connected(m) != nullptr; }
@@ -88,9 +90,9 @@ int bt_seconds(const BtModel& m, int64_t now)
     return (int)std::max<int64_t>(0, (m.window_end - now + 999) / 1000);
 }
 
-std::string bt_home_sub(const BtModel& m, bool present, bool lost, int64_t now)
+std::string bt_home_sub(const BtModel& m, bool present, bool lost, int64_t now, bool scope)
 {
-    if (!present)
+    if (!present || (!scope && m.role == BtRole::Receiver))
         return "not connected";
     if (bt_down(m, present, lost))
         return "unavailable";

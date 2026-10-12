@@ -16,6 +16,7 @@ class Player;
 constexpr int64_t kBtReattachMs = 2000;
 constexpr uint32_t kBtDelayStep = 50;
 constexpr int64_t kBtAbsHoldMs = 1000;
+constexpr int kBtAbsHoldSteps = 24;
 
 class BtLink {
 public:
@@ -24,7 +25,7 @@ public:
     {
     }
 
-    void on_model(const BtModel& m, int64_t now);
+    void on_model(const BtModel& m, int64_t);
     void on_event(BtEvent& e, int64_t now);
     void poll(int64_t now);
     int tick();
@@ -34,6 +35,7 @@ public:
 
     bool receiving() const { return !live_path_.empty(); }
     bool sending() const { return !src_path_.empty(); }
+    bool bt_audio() const;
 
     static fa::PcmFormat pcm_format(uint32_t code, uint32_t rate, uint32_t channels);
     static bool pipe_format(uint32_t code, fa::PipeFormat& out);
@@ -45,6 +47,11 @@ private:
     void end_live(bool pause_phone);
     bool headset_absolute() const;
     int32_t gain(int64_t now) const;
+    void update_audio(int64_t now);
+    std::string clamp_key(const std::string& path) const;
+    void first_audio(const std::string& path, int64_t now);
+    void send_volume();
+    int peer_volume() const;
 
     BtSend* bt_;
     fa::Engine* engine_;
@@ -61,7 +68,10 @@ private:
     uint32_t live_rate_ = 0, sent_delay_ = UINT32_MAX, pcm_delay_ = 0;
     int live_ctl_ = -1;
     int avrcp_fd_ = -1;
-    int last_volume_ = -1;
+    int last_volume_ = -1, last_sent_ = -1;
+    std::string clamped_;
+    int bt_n_ = -1;
+    bool bt_prev_ = false;
     bool last_playing_ = false, last_absolute_ = false, live_seen_ = false, wired_ = false;
     uint32_t live_token_ = 0;
     uint32_t last_track_ = UINT32_MAX;

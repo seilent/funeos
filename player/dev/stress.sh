@@ -59,11 +59,22 @@ case $mode in
     none) set -- "$@" FUNEOS_NO_AUDIO=1 ;;
     dac) set -- "$@" FUNEOS_PLAY="$flac" ;;
     ldac) set -- "$@" FUNEOS_SYS=1 FUNEOS_PLAY="$flac" ;;
-    phone) set -- "$@" FUNEOS_SYS=1 ;;
+    phone) set -- "$@" FUNEOS_SYS=1 FUNEOS_BT_SCOPE=1 ;;
 esac
 echo "stress $mode $lib, $secs s, $cycles cycles, $bin" > "$out.txt"
 env "$@" "$bin" > "$out.log" 2>&1 &
 pid=$!
+if [ "$mode" = phone ]; then
+    i=0
+    while ! grep -q 'funeos: bluetooth receive' "$out.log"; do
+        i=$((i + 1))
+        if [ $i -gt 60 ]; then
+            echo "no phone stream" | tee -a "$out.txt"
+            exit 1
+        fi
+        sleep 1
+    done
+fi
 : > "$out.samples"
 t0=$(cut -d' ' -f1 /proc/uptime)
 scan=

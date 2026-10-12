@@ -26,13 +26,6 @@ void Quickplay::build(std::shared_ptr<const Snapshot> s, const Marks* m, const s
     tiles_v_.clear();
     std::fill(counts_, counts_ + 3, 0);
     unresolved_.clear();
-    if (!phone_.empty()) {
-        QpTile t;
-        t.phone = true;
-        t.title = phone_;
-        tiles_v_.push_back(t);
-        counts_[0]++;
-    }
     if (snap_ && m) {
         std::unordered_map<uint64_t, uint32_t> songs, albums, artists;
         for (const Pin& p : m->pins())
@@ -197,8 +190,6 @@ void Quickplay::render(Canvas& c, int64_t now, bool active, bool hide_focus)
             c.blit(*img, x, y);
         else
             c.fill({x, y, x + side, y + side}, tok::color_tile);
-        if (t.phone)
-            draw_phone(c, t, x, y, active && i == focus_);
         if (active && !hide_focus && i == focus_) {
             c.fill({x - b, y - b, x + side + b, y}, kWhite);
             c.fill({x - b, y + side, x + side + b, y + side + b}, kWhite);
@@ -363,49 +354,10 @@ Quickplay::Act Quickplay::event(const Event& e, int64_t now)
     }
 }
 
-void Quickplay::draw_phone(Canvas& c, const QpTile& t, int x, int y, bool focused)
-{
-    int side = px(tok::qpTile), pad = px(tok::qpTilePad);
-    Rect tile{x, y, x + side, y + side};
-    Rect keep = c.clip();
-    c.set_clip(tile.intersect(keep));
-    TextStyle ls = role::sectionLabel.style();
-    fonts_.draw(c, ls, "phone", (x + pad) * 64, y + pad + fonts_.ascent(ls.px), kWhite, alpha256(role::sectionLabel.alpha));
-    TextStyle ns = role::listPlaylist.style();
-    int limit = (side - 2 * pad) * 64;
-    std::vector<std::string> lines;
-    std::string line, word;
-    for (size_t i = 0; i <= t.title.size(); i++) {
-        if (i < t.title.size() && t.title[i] != ' ') {
-            word += t.title[i];
-            continue;
-        }
-        std::string next = line.empty() ? word : line + " " + word;
-        if (!line.empty() && fonts_.width64(ns, next.c_str()) > limit) {
-            lines.push_back(line);
-            line = word;
-        } else {
-            line = next;
-        }
-        word.clear();
-    }
-    if (!line.empty())
-        lines.push_back(line);
-    if (lines.size() > 3)
-        lines.resize(3);
-    int asc = fonts_.ascent(ns.px), desc = fonts_.descent(ns.px), pitch = asc + desc;
-    int base = y + side - pad - desc - (int)(lines.size() - 1) * pitch;
-    fx a = focused ? role::listPlaylist.alpha : tok::type_listPlaylist_alphaDim;
-    c.set_clip(Rect{x + pad, y, x + side - pad, y + side}.intersect(keep));
-    for (size_t i = 0; i < lines.size(); i++)
-        fonts_.draw(c, ns, lines[i].c_str(), (x + pad) * 64, base + (int)i * pitch, kWhite, alpha256(a));
-    c.set_clip(keep);
-}
-
 bool Quickplay::tracks(const QpTile& t, std::vector<uint32_t>& out) const
 {
     out.clear();
-    if (!snap_ || t.phone)
+    if (!snap_)
         return false;
     if (t.kind == Kind::Song) {
         out.push_back(t.index);

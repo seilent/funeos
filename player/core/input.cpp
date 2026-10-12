@@ -221,6 +221,11 @@ void Input::drop(int fd)
             break;
         }
     fds_.erase(std::remove(fds_.begin(), fds_.end(), fd), fds_.end());
+    for (int k = 0; k < 3; k++)
+        if (key_down_[k] >= 0 && key_fd_[k] == fd) {
+            key_down_[k] = -1;
+            key_held_[k] = false;
+        }
 }
 
 void Input::key(int code, int value, int64_t ms, std::vector<Event>& out)
@@ -264,6 +269,7 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out)
         if (key_down_[k] < 0) {
             key_down_[k] = ms;
             key_held_[k] = false;
+            key_fd_[k] = read_fd_;
         }
         return;
     }
@@ -273,7 +279,9 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out)
     int64_t at = key_down_[k] + kKeyHoldMs;
     key_down_[k] = -1;
     if (k == 1) {
-        out.push_back({hold ? held[k] : tap[k], ms});
+        if (!key_held_[k])
+            out.push_back({hold ? held[k] : tap[k], hold ? at : ms});
+        key_held_[k] = false;
         return;
     }
     if (!key_held_[k] && hold)
@@ -286,7 +294,7 @@ void Input::tick(int64_t now, std::vector<Event>& out)
 {
     knob_.tick(now, out);
     static const Ev held[3] = {Ev::PrevHold, Ev::PlayHold, Ev::NextHold};
-    for (int k : {0, 2})
+    for (int k : {0, 1, 2})
         if (key_down_[k] >= 0 && !key_held_[k] && now - key_down_[k] >= kKeyHoldMs) {
             key_held_[k] = true;
             out.push_back({held[k], key_down_[k] + kKeyHoldMs});
@@ -296,7 +304,7 @@ void Input::tick(int64_t now, std::vector<Event>& out)
 int64_t Input::deadline() const
 {
     int64_t d = knob_.deadline();
-    for (int k : {0, 2})
+    for (int k : {0, 1, 2})
         if (key_down_[k] >= 0 && !key_held_[k] && (d < 0 || key_down_[k] + kKeyHoldMs < d))
             d = key_down_[k] + kKeyHoldMs;
     return d;
@@ -335,8 +343,11 @@ bool Input::read(int fd, std::vector<Event>& out)
             const input_event& e = ev[i];
             int64_t ms = dev->mono ? (int64_t)e.input_event_sec * 1000 + e.input_event_usec / 1000 : read_ms;
             if (dev->kind != DevTouch) {
-                if (e.type == EV_KEY)
+                if (e.type == EV_KEY) {
+                    read_fd_ = fd;
                     key(e.code, e.value, ms, out);
+                    read_fd_ = -1;
+                }
                 continue;
             }
             if (log_touch_ && e.type != EV_SYN)

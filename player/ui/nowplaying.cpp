@@ -333,6 +333,14 @@ void NowPlaying::touched(int64_t now)
     }
 }
 
+void NowPlaying::clear_title_focus()
+{
+    if (!title_focus_)
+        return;
+    title_focus_ = false;
+    dirty_ = true;
+}
+
 void NowPlaying::reset_focus(int64_t now)
 {
     ring_ = 0;
@@ -392,29 +400,6 @@ NowPlaying::Act NowPlaying::event(const Event& e, int64_t now)
         touched(now);
     }
     switch (e.kind) {
-    case Ev::KnobCw:
-        if (title_focus_)
-            title_focus_ = false;
-        else if (ring_ < 2)
-            ring_++;
-        else
-            return Act::None;
-        dirty_ = true;
-        return Act::None;
-    case Ev::KnobCcw:
-        if (!title_focus_ && ring_ == 0)
-            title_focus_ = true;
-        else if (!title_focus_)
-            ring_--;
-        else
-            return Act::None;
-        dirty_ = true;
-        return Act::None;
-    case Ev::KnobSelect:
-        if (title_focus_)
-            return Act::Queue;
-        toggle_ring(ring_, now);
-        return Act::None;
     case Ev::TouchDown: {
         touch_down_ = true;
         touch_x_ = e.x;
@@ -433,8 +418,10 @@ NowPlaying::Act NowPlaying::event(const Event& e, int64_t now)
         touch_down_ = false;
         int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
         int64_t slop = tok::touchSlop;
-        if (dx * dx + dy * dy > slop * slop)
+        if (dx * dx + dy * dy > slop * slop) {
+            clear_title_focus();
             return Act::None;
+        }
         fx x = touch_x_, y = touch_y_;
         if (back_ring_hit(x, y))
             return Act::Back;

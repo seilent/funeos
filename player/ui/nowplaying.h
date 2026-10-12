@@ -45,6 +45,8 @@ public:
     bool variant() const { return variant_; }
     void set_variant(bool v, int64_t now);
     void reset_focus(int64_t now);
+    void clear_title_focus();
+    bool title_focused() const { return title_focus_; }
 
 private:
     struct Shown {

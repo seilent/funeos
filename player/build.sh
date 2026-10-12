@@ -248,7 +248,7 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     settings:500:updatefail:2 playlists:500 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
     history:500 history:500:3 history:500:empty history:150:t5 history:500:new history:500:sheet eq:500
     eq:500:custom eq:500:band eq:500:edit eq:500:file eq:150:t5 saver:200 saver:500 saver:200:dim saver:500:dim
-    saver:500:toast saver:500:dialog bt:500:phone bt:500:phone:active bt:500:phone:active:ccw bt:500:phone:long:active
+    saver:500:toast saver:500:dialog saver:500:phone saver:500:phone:long bt:500:phone bt:500:phone:active bt:500:phone:active:ccw bt:500:phone:long:active
     bt:500:phone:last bt:500:phone:none bt:500:phone:headphones bt:500:phone:off bt:500:phone:switch bt:500:pairing:none
     bt:500:pairing:open bt:500:pairing:off bt:400:pairing:pulse bt:500:headphones:headphones
     bt:500:headphones:headphones:active bt:500:headphones:headphones:open bt:500:headphones:headphones:many
@@ -256,9 +256,10 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     bt:500:headphones:headphones:open:foundmany bt:500:headphones:headphones:open:found:long
     bt:500:headphones:headphones:open:found:pairing bt:500:headphones:headphones:open:found:failed
     bt:500:headphones:headphones:open:empty bt:500:headphones:off bt:150:headphones:t5
-    bt:450:pairing:t5 btsheet:500 btnp:1000 btnp:1000:nodur btnp:1000:long btnp:1000:paused:shuffle:one btvar:150:in
-    btvar:450:in btvar:200:out btvar:600:out bttoast:150 bttoast:2000 btwrong:1000 btqp:1000 btqp:1000:long
-    btqp:1000:pins bthome:500 bthome:500:open bthome:500:headphones:open:idle bthome:500:off bthome:500:long btvol:300
+    bt:450:pairing:t5 bt:500:phone:start bt:500:phone:start:long btsheet:500 btnp:1000 btnp:1000:nodur
+    btnp:1000:long btnp:1000:paused:shuffle:one btvar:150:in btvar:450:in btvar:200:out btvar:600:out bttoast:150
+    bttoast:2000 btwrong:1000
+    bthome:500 bthome:500:open bthome:500:headphones:open:idle bthome:500:off bthome:500:long btvol:300
     btset:500 btset:500:edit btset:500:pending btset:500:headphones:edit btset:500:pair)
 
 shot() {

@@ -14,8 +14,6 @@ enum class BtCodec { Auto, Ldac, Aptx, Aac, Sbc };
 enum class BtWindow { None, Receiver, Source };
 enum class BtRow { Bluealsad, Bluetoothd, Bus, Hci, Init };
 
-constexpr int kBtVmax = 120;
-constexpr int kBtFirstVolume = 60;
 constexpr int64_t kBtWindowMs = 120000;
 constexpr int64_t kBtSettleMs = 300;
 constexpr int64_t kBtSwitchMs = 5000;
@@ -23,7 +21,10 @@ constexpr int64_t kBtResolveMs = 10000;
 constexpr int64_t kBtAdapterMs = 10000;
 constexpr int64_t kBtConnectWindowMs = 3000;
 constexpr int64_t kBtVolumeGapMs = 100;
+constexpr int64_t kBtVolumeSettleMs = 1000;
+constexpr int kBtSettleV = 8;
 constexpr int64_t kBtPositionMs = 1000;
+constexpr int64_t kBtDisconnectMs = 2500;
 
 extern const char* const kBtSinkUuid;
 extern const char* const kBtSourceUuid;
@@ -46,6 +47,7 @@ struct BtPcm {
     int64_t appeared_at = 0;
     bool selected = false, opened = false, released = false;
     uint32_t ready_format = 0, ready_rate = 0, delay = 0;
+    bool volume_ready = false;
 };
 
 struct BtPlayer {
@@ -56,6 +58,7 @@ struct BtPlayer {
 
 struct BtModel {
     bool safe = false, up = false, off = false, switching = false, codec_pending = false;
+    bool live = false, stopped = false;
     BtRole role = BtRole::Receiver;
     BtCodec receiver_codec = BtCodec::Auto, headphones_codec = BtCodec::Auto;
     std::string adapter, address, alias;
@@ -68,7 +71,7 @@ struct BtModel {
     std::vector<BtPcm> pcms;
     std::vector<BtPlayer> players;
     int volume = 0;
-    std::string last_phone, last_headset;
+    std::string last_phone, last_headset, last_phone_name;
 };
 
 struct BtEvent {
@@ -84,8 +87,9 @@ struct BtEvent {
 struct BtSettings {
     BtRole role = BtRole::Receiver;
     BtCodec receiver_codec = BtCodec::Auto, headphones_codec = BtCodec::Auto;
-    std::string last_phone, last_headset;
+    std::string last_phone, last_headset, last_phone_name;
     int volume = 0;
+    bool live = false;
 };
 
 class BtPort {
@@ -99,6 +103,7 @@ public:
     virtual void agent_reply(uint32_t token, bool ok, const std::string& pin) = 0;
     virtual void player_state(const BtTrack& t) = 0;
     virtual uint32_t register_player(const std::string& adapter) = 0;
+    virtual bool queued_scope(int& n) = 0;
 };
 
 class BtCore {
@@ -136,6 +141,12 @@ public:
     void on_remote(const std::string& method);
     bool suspend();
     void resume(int64_t now);
+    void scope(bool live);
+    void converge(int64_t now);
+    bool stop_due() const { return stop_due_; }
+    void finish_exit();
+    bool take_ready(int64_t& since);
+    bool enabled() const { return !m_.safe && (m_.role == BtRole::Headphones || m_.live); }
 
     const BtModel& model() const { return m_; }
     bool dirty() const { return dirty_; }
@@ -145,8 +156,10 @@ public:
     bool playing() const;
     bool transport_active() const;
     std::vector<std::string> role_args(BtRole r) const;
-    static int to_n(int v) { return (v * kBtVmax + 63) / 127; }
-    static int to_v(int n) { return (n * 127 + kBtVmax / 2) / kBtVmax; }
+    static int to_n(int v) { return (v * 255 + 63) / 127; }
+    static int to_v(int n) { return (n * 127 + 127) / 255; }
+    static int db_n(int v);
+    static int db_v(int n);
 
 private:
     struct Switch {
@@ -163,11 +176,13 @@ private:
     struct Write {
         uint32_t id = 0;
         int64_t at = -1000000;
-        int pending = -1;
+        int pending = -1, sent = -1;
+        bool settle = false, arm = false, retry = false, retried = false;
         std::vector<uint8_t> last;
     };
 
     BtDevice* dev(const std::string& path);
+    void set_absolute(BtDevice& d, bool on, int64_t now);
     BtPcm* pcm(const std::string& path);
     BtPlayer* player_at(const std::string& path);
     const char* role_uuid(BtRole r) const { return r == BtRole::Receiver ? kBtSinkUuid : kBtSourceUuid; }
@@ -189,7 +204,16 @@ private:
     void reconnect_boot(int64_t now);
     void fail(BtRow row, int64_t now);
     void redo(int64_t now);
-    void drop_stack();
+    void drop_stack(bool lost = true);
+    bool gated() const { return !enabled() || exiting_; }
+    bool refused(const char* what) const;
+    bool wanted(int64_t now);
+    void start_stack(int64_t now);
+    void begin_exit(int64_t now);
+    void close_sinks();
+    void teardown();
+    void ready();
+    void set_last_phone(const BtDevice& d);
     void apply_device(BtDevice& d, const BtProps& p, int64_t now);
     void apply_pcm(BtPcm& c, const BtProps& p, int64_t now);
     void apply_player(BtPlayer& pl, const BtProps& p, int64_t now);
@@ -219,6 +243,8 @@ private:
     std::map<std::string, std::string> transports_;
     BtTrack track_;
     bool player_up_ = false;
+    bool starting_ = false, exiting_ = false, stop_due_ = false, ready_due_ = false;
+    int64_t start_at_ = 0, exit_at_ = 0, disconnect_until_ = -1;
 };
 
 }

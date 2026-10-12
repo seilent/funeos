@@ -66,6 +66,8 @@ public:
     void set_bt_sending(bool sending);
     const BtPhone& phone() const { return phone_; }
     bool bt_variant() const { return np_.variant(); }
+    bool bt_scope() const;
+    void force_bt_scope(bool on) { force_scope_ = on; }
     bool play_held() const { return (bool)held_play_; }
     EqStore& eq_store() { return eqs_; }
     void set_playlists(std::shared_ptr<const PlaylistSet> p) { pending_lists_ = std::move(p); }
@@ -112,6 +114,7 @@ public:
     bool update_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Update; }
     bool quickplay_front() const { return qp_front_; }
     bool saver_shown() const { return saver_.shown(); }
+    const Saver& saver() const { return saver_; }
     void show_quickplay(bool front, int64_t now);
 
     void open_power(int64_t now);
@@ -243,7 +246,14 @@ private:
     void local_play(std::function<void(int64_t)> f, int64_t now);
     void bt_post(BtCommand::Type t, const std::string& path = "", const std::string& value = "");
     bool phone_key(const Event& e);
+    bool pivot_key(const Event& e, int64_t now);
+    bool pivot_page(PageId id) const;
+    bool turn_target(PageId& id) const;
+    bool switch_pivot_of(PageId id, int d, int64_t now);
+    void home_pan(int d, int64_t now);
     void refresh_bt_sub(int64_t now);
+    void bt_scope_edge(int64_t now);
+    void handle(const Event& e, int64_t now);
     void apply_bt_prefs(int64_t now);
     void draw_np_variant(int64_t now, Presenter& p);
     int eq_output() const { return bt_sending_ ? 1 : 0; }
@@ -340,6 +350,7 @@ private:
     BtSend* bt_send_ = nullptr;
     BtModel bt_;
     bool bt_present_ = false, bt_sending_ = false, bt_glyph_ = false, bt_lost_ = false;
+    bool force_scope_ = false, scope_sent_ = false;
     BtPhone phone_;
     PlayGuard guard_;
     std::function<void(int64_t)> held_play_;
@@ -347,6 +358,7 @@ private:
     int64_t var_at_ = -1;
     bool var_in_ = false;
     std::string sheet_bt_path_;
+    int pending_pivot_ = 0, pending_home_ = 0;
     int seek_dir_ = 0;
     uint32_t seek_track_ = kNone;
     int64_t seek_pos_ = 0, seek_next_ = -1;

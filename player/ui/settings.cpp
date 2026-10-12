@@ -429,6 +429,7 @@ void SettingsPage::end_edit(bool revert, int64_t now)
         prefs_.bt_codec = keep.bt_codec;
         prefs_.bt_codec_headphones = keep.bt_codec_headphones;
         prefs_.bt_last_phone = keep.bt_last_phone;
+        prefs_.bt_last_phone_name = keep.bt_last_phone_name;
         prefs_.bt_last_headset = keep.bt_last_headset;
     }
     edit_key_ = Key::None;

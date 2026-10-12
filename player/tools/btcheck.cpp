@@ -32,6 +32,7 @@ int main(int argc, char** argv)
     setvbuf(stdout, nullptr, _IOLBF, 0);
     BtOptions o;
     o.tool = argv[1];
+    o.settings.live = true;
     int secs = atoi(argv[2]), switches = argc > 3 ? atoi(argv[3]) : 0;
     Bt bt(o);
     if (!bt.start())

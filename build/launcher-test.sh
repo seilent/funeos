@@ -1341,6 +1341,33 @@ t_bt_name_escapes() {
     finish bt_name_escapes
 }
 
+t_bt_rfkill_off() {
+    mkroot bt_rfkill_off
+    echo 0 > "$root/sys/class/rfkill/rfkill0/state"
+    touch -d @1000 "$root/sys/class/rfkill/rfkill0/state"
+    fbt_run stop
+    expect "stop rc 0" eq $? 0
+    expect "rfkill already 0: not written" eq "$(stat -c %Y "$root/sys/class/rfkill/rfkill0/state")" 1000
+    fbt_run init
+    expect "init from rfkill 0" bt_up
+    expect "rfkill 1 after init" eq "$(rfk)" 1
+    expect "psload after rfkill 1" eq "$(btcount 'psload rfkill 1')" 1
+    fbt_run stop
+    expect "rfkill 0 after stop" eq "$(rfk)" 0
+    expect "stack down" bt_down
+    finish bt_rfkill_off
+}
+
+t_bt_stop_stockboot() {
+    mkroot bt_stop_stockboot
+    echo 1 > "$root/sys/class/rfkill/rfkill0/state"
+    : > "$root/tmp/funeos-bt.stockboot"
+    fbt_run stop
+    expect "stop rc 0" eq $? 0
+    expect "stop under stockboot leaves rfkill" eq "$(rfk)" 1
+    finish bt_stop_stockboot
+}
+
 t_bt_log_rotate() {
     mkroot bt_log_rotate
     mkdir -p "$root/tmp"

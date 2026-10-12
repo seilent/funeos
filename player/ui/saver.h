@@ -5,13 +5,14 @@
 #include "../core/tween.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
+#include "../gfx/glyph.h"
 #include "tiles.h"
 
 namespace fd {
 
 class Saver {
 public:
-    Saver(Fonts& f, TileCache& t) : fonts_(f), tiles_(t) {}
+    Saver(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g) {}
     void show(int64_t now);
     void hide(int64_t now);
     void land();
@@ -19,7 +20,12 @@ public:
     bool visible(int64_t now) const { return shown_ || !fade_.done(now); }
     bool moving(int64_t now) const { return !fade_.done(now); }
     fx progress(int64_t now) const { return fade_.at(now); }
-    void set_track(uint32_t album, const std::string& title, const std::string& artist, const std::string& album_title);
+    void set_track(uint32_t album, const std::string& title, const std::string& artist, const std::string& album_title,
+                   bool bluetooth = false);
+    bool bluetooth() const { return bluetooth_; }
+    const std::string& title() const { return title_; }
+    const std::string& artist() const { return artist_; }
+    const std::string& album_title() const { return album_title_; }
     void set_clock(const std::string& c);
     void render(Canvas& c, int64_t now);
     bool stale(int64_t now) const;
@@ -32,7 +38,8 @@ private:
 
     Fonts& fonts_;
     TileCache& tiles_;
-    bool shown_ = false;
+    GlyphCache& glyphs_;
+    bool shown_ = false, bluetooth_ = false;
     Tween fade_;
     int64_t shown_at_ = 0;
     uint32_t album_ = 0xFFFFFFFFu;

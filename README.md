@@ -2,9 +2,9 @@
 
 Custom firmware for the HiBy AP80.
 
-Status at `6cc0200` (2026-10-12): the player is built; the AP80 runs `funeos-player.upt` from
-`6cc0200`, flashed through recovery. ADB comes from the K90adb gadget (`mass_storage,adb`, serial `0123456789ABCDEF`). The flash is backed up and the benchmark has run. See
-docs/DEVICE.md and docs/BENCH.md.
+Status at `e2fc83f` (v0.1.0, 2026-10-12): the player is built. The release attaches
+`funeos-player.upt`, flashed through recovery. ADB comes from the K90adb gadget (`mass_storage,adb`, serial
+`0123456789ABCDEF`). See docs/DEVICE.md and docs/BENCH.md.
 
 ## Layout
 
@@ -33,7 +33,8 @@ Images land in `work/out/funeos-<variant>.upt`. Variants:
 - `player`: `adb` plus `funeos`, its fonts and launcher `funeos.sh`, started by S92 in place of the stock player;
   unused stock files are deleted (`overlay/player.delete`).
   Needs `player/build.sh mips` and `player/bt/build.sh` first. Crash fallback to stock; see docs/DEVICE.md.
-  Bluetooth boots BlueZ 5 (`funeos-bt`) and hands over to stock BlueZ 4 on the stock path.
+  Bluetooth boots BlueZ 5 (`funeos-bt`) and hands over to stock BlueZ 4 on the stock path. As a receiver the stack
+  runs only on the Bluetooth page.
 
 `kverify.sh` needs passwordless `sudo -n`, the `nandsim` module and host `readelf` (`build/stockset.py` checks the
 stock fallback files in each image). `build/launcher-test.sh` checks `funeos.sh`

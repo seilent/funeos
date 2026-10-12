@@ -35,10 +35,12 @@ void Saver::land()
     fade_.set(0);
 }
 
-void Saver::set_track(uint32_t album, const std::string& title, const std::string& artist, const std::string& album_title)
+void Saver::set_track(uint32_t album, const std::string& title, const std::string& artist, const std::string& album_title,
+                      bool bluetooth)
 {
-    if (album == album_ && title == title_ && artist == artist_ && album_title == album_title_)
+    if (album == album_ && title == title_ && artist == artist_ && album_title == album_title_ && bluetooth == bluetooth_)
         return;
+    bluetooth_ = bluetooth;
     album_ = album;
     title_ = title;
     artist_ = artist;
@@ -106,8 +108,11 @@ void Saver::render(Canvas& c, int64_t now)
                      kWhite, alpha256(role::saverClock.alpha)))
         retry_ = true;
     int side = px(tok::saverArt), ax = px(tok::edge), ay = px(tok::saverArtY);
-    const Image* img = album_ != 0xFFFFFFFFu ? tiles_.get(album_, side) : nullptr;
-    if (img && img->w == side)
+    const Image* img = album_ != 0xFFFFFFFFu && !bluetooth_ ? tiles_.get(album_, side) : nullptr;
+    if (bluetooth_)
+        draw_centered(c, glyphs_.glyph("bluetooth", (int)((int64_t)side * tok::npBtGlyph / tok::npArt)), ax + side / 2,
+                      ay + side / 2, kWhite, 256);
+    else if (img && img->w == side)
         c.blit(*img, ax, ay);
     else
         c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);

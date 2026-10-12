@@ -24,7 +24,7 @@ struct Prefs {
     std::string eq[2] = {"off", "off"};
     BtRole bt_role = BtRole::Receiver;
     BtCodec bt_codec = BtCodec::Auto, bt_codec_headphones = BtCodec::Auto;
-    std::string bt_last_phone, bt_last_headset;
+    std::string bt_last_phone, bt_last_headset, bt_last_phone_name;
 
     bool operator==(const Prefs& o) const
     {
@@ -32,7 +32,7 @@ struct Prefs {
                screen_off_s == o.screen_off_s && suspend_min == o.suspend_min && usb_mode == o.usb_mode &&
                eq[0] == o.eq[0] && eq[1] == o.eq[1] && bt_role == o.bt_role && bt_codec == o.bt_codec &&
                bt_codec_headphones == o.bt_codec_headphones && bt_last_phone == o.bt_last_phone &&
-               bt_last_headset == o.bt_last_headset;
+               bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name;
     }
     bool operator!=(const Prefs& o) const { return !(*this == o); }
 };

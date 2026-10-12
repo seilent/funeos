@@ -86,6 +86,8 @@ private:
     int raw_x_ = 0, raw_y_ = 0, slot_ = 0;
     bool touching_ = false, was_touching_ = false, moved_ = false;
     int64_t key_down_[3] = {-1, -1, -1};
+    int key_fd_[3] = {-1, -1, -1};
+    int read_fd_ = -1;
     bool key_held_[3] = {};
 };
 

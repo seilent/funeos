@@ -118,6 +118,8 @@ std::string prefs_text(const Prefs& p)
     kv("btCodecHeadphones", kCodecs[(int)p.bt_codec_headphones]);
     if (!p.bt_last_phone.empty())
         kv("btLastPhone", p.bt_last_phone);
+    if (!p.bt_last_phone_name.empty())
+        kv("btLastPhoneName", p.bt_last_phone_name);
     if (!p.bt_last_headset.empty())
         kv("btLastHeadset", p.bt_last_headset);
     return o;
@@ -153,6 +155,8 @@ Prefs parse_prefs(const std::string& text)
         } else if (k == "btLastPhone" || k == "btLastHeadset") {
             if (address(v))
                 (k == "btLastPhone" ? p.bt_last_phone : p.bt_last_headset) = v;
+        } else if (k == "btLastPhoneName") {
+            p.bt_last_phone_name = v;
         } else if (k == "usbMode") {
             for (int i = 0; i < 3; i++)
                 if (v == kUsbModes[i])

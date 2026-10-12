@@ -164,6 +164,9 @@ void BtPage::build(int64_t now)
     } else if (const BtDevice* d = bt_device(m_, m_.last_phone)) {
         name_ = d->alias.empty() ? d->address : d->alias;
         path_ = d->path;
+    } else if (!m_.last_phone.empty() && !m_.last_phone_name.empty()) {
+        name_ = m_.last_phone_name;
+        path_ = m_.last_phone;
     } else {
         name_.clear();
         path_.clear();
@@ -379,7 +382,7 @@ BtPage::Act BtPage::header_action()
 
 bool BtPage::play_key()
 {
-    if (pivot_ != Phone || !phone_.connected || phone_.active || m_.switching)
+    if (pivot_ != Phone || !phone_.connected || phone_.active || m_.switching || starting())
         return false;
     post(BtCommand::Player, "", phone_.playing() ? "Pause" : "Play");
     return true;
@@ -670,7 +673,7 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
         touch_list_ = touch_down_ = false;
         return Act::None;
     }
-    bool blocked = m_.switching;
+    bool blocked = m_.switching || starting();
     switch (e.kind) {
     case Ev::KnobCw:
     case Ev::KnobCcw: {

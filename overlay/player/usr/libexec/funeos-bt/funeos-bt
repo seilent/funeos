@@ -150,10 +150,14 @@ wait_for() {
     return 0
 }
 
+rf_off() {
+    [ "$(cat "$rfkill" 2>/dev/null)" = 0 ] || echo 0 > "$rfkill" 2>/dev/null
+}
+
 stop_body() {
     reap bluealsad bluetoothd hciattach bus
     rm -f "$run/bluealsad.role" "$sock"
-    echo 0 > "$rfkill" 2>/dev/null
+    rf_off
     say "rfkill 0"
     rm -f "$ok"
 }
@@ -213,7 +217,7 @@ cmd_init() {
     mkdir -p "$run" "$(dirname "$sock")"
     reap bluealsad bluetoothd hciattach bus
     rm -f "$run/bluealsad.role"
-    echo 0 > "$rfkill"
+    rf_off
     sleep "$off"
     echo 1 > "$rfkill"
     say "rfkill cycled"
@@ -236,6 +240,10 @@ cmd_init() {
 
 cmd_stop() {
     take "$wait" kill
+    if [ -e "$stockboot" ]; then
+        say "stop: stock owns the controller this boot"
+        exit 0
+    fi
     stop_body
     say "stopped"
     exit 0

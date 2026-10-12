@@ -1,6 +1,7 @@
 #include "bt.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <poll.h>
 #include <pthread.h>
 #include <sys/eventfd.h>
@@ -100,6 +101,17 @@ bool Bt::take(BtEvent& e)
 
 bool Bt::marked() { return access(o_.marker.c_str(), F_OK) == 0; }
 
+bool Bt::queued_scope(int& n)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    for (auto it = cmds_.rbegin(); it != cmds_.rend(); ++it)
+        if (it->type == BtCommand::Scope) {
+            n = it->n;
+            return true;
+        }
+    return false;
+}
+
 int Bt::run(const std::vector<std::string>& args, std::string* out)
 {
     std::vector<std::string> argv = {o_.shell, o_.tool};
@@ -194,6 +206,9 @@ void Bt::command(const BtCommand& c, int64_t now)
     case BtCommand::Track:
         core_.track(c.track);
         break;
+    case BtCommand::Scope:
+        core_.scope(c.n != 0);
+        break;
     case BtCommand::Suspend: {
         BtEvent e;
         e.type = BtEvent::Suspended;
@@ -232,6 +247,9 @@ void Bt::publish()
         if (!out_.empty())
             any = true;
     }
+    int64_t since = 0;
+    if (core_.take_ready(since))
+        printf("funeos: bluetooth ready after %lld ms\n", (long long)(bt_now_ms() - since));
     blocks_ = core_.blocks_suspend();
     playing_ = core_.playing();
     transport_ = core_.transport_active();
@@ -262,10 +280,18 @@ void Bt::loop()
         deliver(now);
         for (auto& c : cmds)
             command(c, bt_now_ms());
+        core_.converge(bt_now_ms());
         core_.tick(bt_now_ms());
         dbus_.pump();
         deliver(bt_now_ms());
         publish();
+        if (core_.stop_due()) {
+            int64_t t0 = bt_now_ms();
+            core_.finish_exit();
+            printf("funeos: bluetooth stopped in %lld ms\n", (long long)(bt_now_ms() - t0));
+            core_.converge(bt_now_ms());
+            publish();
+        }
     }
 }
 

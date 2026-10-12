@@ -654,7 +654,8 @@ void AlbumPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     const Player* pl = rows_.player;
     PlayState ps = !pl || pl->empty() ? PlayState::None : pl->playing() ? PlayState::Playing : PlayState::Paused;
     battery_drawn_ = battery_ ? *battery_ : -1;
-    draw_status(c, glyphs_, battery_drawn_, ps, 256);
+    bt_drawn_ = bt_glyph_ && *bt_glyph_;
+    draw_status(c, glyphs_, battery_drawn_, ps, 256, bt_drawn_);
     bool ok = snap_ && album_ < snap_->albums();
     Rect clip{px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH};
     if (ok) {

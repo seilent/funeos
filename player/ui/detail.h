@@ -154,7 +154,11 @@ public:
     uint32_t album() const { return album_; }
     void playing_changed() { list_.invalidate(); dirty_ = true; }
     void set_battery(const int* b) { battery_ = b; }
-    bool status_stale() const { return battery_ && *battery_ != battery_drawn_; }
+    void set_bluetooth(const bool* b) { bt_glyph_ = b; }
+    bool status_stale() const
+    {
+        return (battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_);
+    }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
@@ -167,6 +171,8 @@ private:
     uint64_t key_ = 0;
     const int* battery_ = nullptr;
     int battery_drawn_ = -2;
+    const bool* bt_glyph_ = nullptr;
+    bool bt_drawn_ = false;
     TrackRows rows_;
     ListView list_;
     bool touch_back_ = false;

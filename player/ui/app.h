@@ -13,6 +13,9 @@
 #include "../gfx/present.h"
 #include "../gfx/warp.h"
 #include "../gfx/glyph.h"
+#include "../bt/guard.h"
+#include "btpage.h"
+#include "btstate.h"
 #include "hub.h"
 #include "detail.h"
 #include "eqpage.h"
@@ -32,7 +35,7 @@
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq };
+enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt };
 enum class Over { None, Sheet, Dialog, Jump, Volume };
 
 const char* phase_name(Phase p);
@@ -56,6 +59,14 @@ public:
     PlaylistsPage& playlists_page() { return playlists_; }
     HistoryPage& history_page() { return history_; }
     EqPage& eq_page() { return eq_; }
+    BtPage& bt_page() { return bt_page_; }
+    void set_bt(BtSend* s);
+    void bt_model(const BtModel& m, int64_t now);
+    void bt_event(const BtEvent& e, int64_t now);
+    void set_bt_sending(bool sending);
+    const BtPhone& phone() const { return phone_; }
+    bool bt_variant() const { return np_.variant(); }
+    bool play_held() const { return (bool)held_play_; }
     EqStore& eq_store() { return eqs_; }
     void set_playlists(std::shared_ptr<const PlaylistSet> p) { pending_lists_ = std::move(p); }
     Over overlay() const { return over_; }
@@ -229,6 +240,13 @@ private:
     void play_tile(int64_t now);
     void record_play();
     void rebuild_quickplay();
+    void local_play(std::function<void(int64_t)> f, int64_t now);
+    void bt_post(BtCommand::Type t, const std::string& path = "", const std::string& value = "");
+    bool phone_key(const Event& e);
+    void refresh_bt_sub(int64_t now);
+    void apply_bt_prefs(int64_t now);
+    void draw_np_variant(int64_t now, Presenter& p);
+    int eq_output() const { return bt_sending_ ? 1 : 0; }
 
     Fonts& fonts_;
     TileCache& tiles_;
@@ -318,6 +336,17 @@ private:
     std::function<int64_t()> wall_;
     std::function<bool(int64_t)> set_clock_;
     std::function<void()> rescan_;
+    BtPage bt_page_;
+    BtSend* bt_send_ = nullptr;
+    BtModel bt_;
+    bool bt_present_ = false, bt_sending_ = false, bt_glyph_ = false, bt_lost_ = false;
+    BtPhone phone_;
+    PlayGuard guard_;
+    std::function<void(int64_t)> held_play_;
+    std::string bt_sub_;
+    int64_t var_at_ = -1;
+    bool var_in_ = false;
+    std::string sheet_bt_path_;
     int seek_dir_ = 0;
     uint32_t seek_track_ = kNone;
     int64_t seek_pos_ = 0, seek_next_ = -1;

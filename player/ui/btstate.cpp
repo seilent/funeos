@@ -1,0 +1,125 @@
+#include "btstate.h"
+
+#include <algorithm>
+
+namespace fd {
+
+int64_t BtPhone::position_ms(int64_t now) const
+{
+    int64_t p = position;
+    if (playing() && position_at > 0 && now > position_at)
+        p += now - position_at;
+    return duration ? std::min<int64_t>(p, duration) : p;
+}
+
+bool BtPhone::operator==(const BtPhone& o) const
+{
+    return connected == o.connected && active == o.active && path == o.path && name == o.name && title == o.title &&
+           artist == o.artist && album == o.album && status == o.status && shuffle == o.shuffle &&
+           repeat == o.repeat && track == o.track && tracks == o.tracks && duration == o.duration &&
+           position == o.position && position_at == o.position_at;
+}
+
+const BtDevice* bt_device(const BtModel& m, const std::string& path)
+{
+    for (const BtDevice& d : m.devices)
+        if (d.path == path)
+            return &d;
+    return nullptr;
+}
+
+bool bt_headset(const BtDevice& d) { return std::find(d.uuids.begin(), d.uuids.end(), kBtSinkUuid) != d.uuids.end(); }
+
+bool bt_audio_sink(const BtDevice& d) { return bt_headset(d) || ((d.cls >> 8) & 0x1F) == 0x04; }
+
+const BtDevice* bt_connected(const BtModel& m)
+{
+    for (const BtDevice& d : m.devices)
+        if (d.connected && bt_headset(d) == (m.role == BtRole::Headphones))
+            return &d;
+    return nullptr;
+}
+
+BtPhone bt_phone(const BtModel& m)
+{
+    BtPhone p;
+    if (m.role != BtRole::Receiver)
+        return p;
+    const BtDevice* d = bt_connected(m);
+    if (!d)
+        return p;
+    p.connected = true;
+    p.path = d->path;
+    p.name = d->alias.empty() ? d->address : d->alias;
+    for (const BtPcm& c : m.pcms)
+        if (c.transport == "A2DP-sink" && c.running && c.device == d->path)
+            p.active = true;
+    for (const BtPlayer& pl : m.players)
+        if (pl.device == d->path) {
+            p.title = pl.title;
+            p.artist = pl.artist;
+            p.album = pl.album;
+            p.status = pl.status;
+            if (!pl.shuffle.empty())
+                p.shuffle = pl.shuffle;
+            if (!pl.repeat.empty())
+                p.repeat = pl.repeat;
+            p.track = pl.track;
+            p.tracks = pl.tracks;
+            p.duration = pl.duration;
+            p.position = pl.position;
+            p.position_at = pl.position_at;
+            break;
+        }
+    return p;
+}
+
+bool bt_down(const BtModel& m, bool present, bool lost)
+{
+    return !present || m.safe || m.off || (lost && !m.up && !m.switching);
+}
+
+bool bt_blocks_suspend(const BtModel& m) { return bt_connected(m) != nullptr; }
+
+int bt_seconds(const BtModel& m, int64_t now)
+{
+    if (m.window == BtWindow::None)
+        return 0;
+    return (int)std::max<int64_t>(0, (m.window_end - now + 999) / 1000);
+}
+
+std::string bt_home_sub(const BtModel& m, bool present, bool lost, int64_t now)
+{
+    if (!present)
+        return "not connected";
+    if (bt_down(m, present, lost))
+        return "unavailable";
+    if (const BtDevice* d = bt_connected(m))
+        return d->alias.empty() ? d->address : d->alias;
+    if (m.window == BtWindow::Receiver)
+        return "pairing " + std::to_string(bt_seconds(m, now));
+    if (m.window == BtWindow::Source)
+        return "searching " + std::to_string(bt_seconds(m, now));
+    return "not connected";
+}
+
+std::string bt_address(const std::string& path)
+{
+    size_t at = path.rfind("/dev_");
+    if (at == std::string::npos || path.size() - at - 5 != 17)
+        return "";
+    std::string a = path.substr(at + 5);
+    std::replace(a.begin(), a.end(), '_', ':');
+    return a;
+}
+
+std::string bt_path(const std::string& address)
+{
+    if (address.empty())
+        return "";
+    std::string a = address;
+    std::replace(a.begin(), a.end(), ':', '_');
+    return "/org/bluez/hci0/dev_" + a;
+}
+
+}

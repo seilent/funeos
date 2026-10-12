@@ -1,5 +1,6 @@
 #include "prefs.h"
 
+#include <cctype>
 #include <cstdlib>
 
 #include "../lib/persist.h"
@@ -12,6 +13,27 @@ namespace {
 
 const char* kOutputs[] = {"auto", "headphones", "bluetooth"};
 const char* kUsbModes[] = {"storage", "dock"};
+const char* kCodecs[] = {"auto", "ldac", "aptx", "aac", "sbc"};
+
+bool parse_codec(const std::string& v, BtRole r, BtCodec& out)
+{
+    for (BtCodec c : codec_steps(r))
+        if (v == kCodecs[(int)c]) {
+            out = c;
+            return true;
+        }
+    return false;
+}
+
+bool address(const std::string& v)
+{
+    if (v.size() != 17)
+        return false;
+    for (size_t i = 0; i < v.size(); i++)
+        if (i % 3 == 2 ? v[i] != ':' : !isxdigit((unsigned char)v[i]))
+            return false;
+    return true;
+}
 
 bool parse_int(const std::string& s, int& out)
 {
@@ -69,6 +91,15 @@ int step_in(const std::vector<int>& steps, int value, int delta)
     return steps[(size_t)(i < 0 ? 0 : i >= n ? n - 1 : i)];
 }
 
+const char* codec_word(BtCodec c) { return kCodecs[(int)c]; }
+
+std::vector<BtCodec> codec_steps(BtRole r)
+{
+    if (r == BtRole::Receiver)
+        return {BtCodec::Auto, BtCodec::Aptx, BtCodec::Aac, BtCodec::Sbc};
+    return {BtCodec::Auto, BtCodec::Ldac, BtCodec::Aptx, BtCodec::Aac, BtCodec::Sbc};
+}
+
 std::string prefs_text(const Prefs& p)
 {
     std::string o;
@@ -82,6 +113,13 @@ std::string prefs_text(const Prefs& p)
     kv("usbMode", kUsbModes[(int)p.usb_mode]);
     kv("eqHeadphones", p.eq[0]);
     kv("eqBluetooth", p.eq[1]);
+    kv("btRole", p.bt_role == BtRole::Receiver ? "receiver" : "headphones");
+    kv("btCodec", kCodecs[(int)p.bt_codec]);
+    kv("btCodecHeadphones", kCodecs[(int)p.bt_codec_headphones]);
+    if (!p.bt_last_phone.empty())
+        kv("btLastPhone", p.bt_last_phone);
+    if (!p.bt_last_headset.empty())
+        kv("btLastHeadset", p.bt_last_headset);
     return o;
 }
 
@@ -105,6 +143,16 @@ Prefs parse_prefs(const std::string& text)
         } else if (k == "eqHeadphones" || k == "eqBluetooth") {
             if (!v.empty() && v.find('\n') == std::string::npos)
                 p.eq[k == "eqBluetooth"] = v;
+        } else if (k == "btRole") {
+            if (v == "receiver" || v == "headphones")
+                p.bt_role = v == "receiver" ? BtRole::Receiver : BtRole::Headphones;
+        } else if (k == "btCodec") {
+            parse_codec(v, BtRole::Receiver, p.bt_codec);
+        } else if (k == "btCodecHeadphones") {
+            parse_codec(v, BtRole::Headphones, p.bt_codec_headphones);
+        } else if (k == "btLastPhone" || k == "btLastHeadset") {
+            if (address(v))
+                (k == "btLastPhone" ? p.bt_last_phone : p.bt_last_headset) = v;
         } else if (k == "usbMode") {
             for (int i = 0; i < 2; i++)
                 if (v == kUsbModes[i])

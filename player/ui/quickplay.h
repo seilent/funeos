@@ -17,6 +17,7 @@ struct QpTile {
     uint32_t index = kNone;
     uint32_t album = kNone;
     int section = 0;
+    bool phone = false;
     std::string title;
 };
 
@@ -27,6 +28,8 @@ public:
     Quickplay(Fonts& f, TileCache& t) : fonts_(f), tiles_(t) {}
     void build(std::shared_ptr<const Snapshot> s, const Marks* m, const std::vector<uint32_t>& newest);
     uint32_t built_rev() const { return rev_; }
+    void set_phone(const std::string& name) { phone_ = name; }
+    const std::string& phone() const { return phone_; }
 
     void render(Canvas& c, int64_t now, bool active, bool hide_focus);
     Rect panel() const;
@@ -61,6 +64,7 @@ private:
     void layout();
     void clamp_focus_to_view();
     void wrap_hint();
+    void draw_phone(Canvas& c, const QpTile& t, int x, int y, bool focused);
 
     Fonts& fonts_;
     TileCache& tiles_;
@@ -68,6 +72,7 @@ private:
     std::vector<QpTile> tiles_v_;
     int counts_[3] = {};
     std::vector<std::string> hint_;
+    std::string phone_;
     std::vector<Pin> unresolved_;
     uint32_t rev_ = 0;
     int focus_ = 0;

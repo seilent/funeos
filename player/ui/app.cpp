@@ -1,6 +1,7 @@
 #include "app.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -16,6 +17,13 @@ namespace {
 constexpr int ms(fx t) { return t >> kFxBits; }
 constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int64_t kSettled = 1 << 30;
+
+std::string lower(std::string s)
+{
+    for (char& ch : s)
+        ch = (char)std::tolower((unsigned char)ch);
+    return s;
+}
 
 fx item_baseline(int i) { return tok::homeFirstBaseline + i * tok::homePitch; }
 
@@ -53,7 +61,7 @@ App::App(Fonts& fonts, TileCache& tiles)
     : fonts_(fonts), tiles_(tiles), hub_(fonts, tiles), rows_(kMemH), cols_(kMemW), np_(fonts, tiles, glyphs_),
       artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), settings_(fonts),
       playlists_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
-      saver_(fonts, tiles), qp_(fonts, tiles)
+      saver_(fonts, tiles), qp_(fonts, tiles), bt_page_(fonts, glyphs_)
 {
     items_ = {
         {"music", "artists albums songs genres playlists"},
@@ -85,8 +93,12 @@ void App::start(int64_t now)
     artist_.set_scratch(layer_[0].surface());
     history_.set_scratch(layer_[0].surface());
     eq_.set_scratch(layer_[0].surface());
+    bt_page_.set_scratch(layer_[0].surface());
     np_.set_battery(&battery_);
     album_.set_battery(&battery_);
+    np_.set_bluetooth(&bt_glyph_);
+    album_.set_bluetooth(&bt_glyph_);
+    np_.set_phone(&phone_, bt_send_);
     artist_.start();
     album_.start();
     queue_.start();
@@ -94,6 +106,9 @@ void App::start(int64_t now)
     playlists_.start();
     history_.start();
     eq_.start();
+    bt_page_.start();
+    bt_page_.set_model(bt_, bt_present_, bt_lost_, now);
+    refresh_bt_sub(now);
     rebuild_quickplay();
     for (size_t i = 0; i < items_.size(); i++)
         items_[i].alpha.set(i == (size_t)focus_ ? tok::type_homeItem_alpha : tok::type_homeItem_alphaDim);
@@ -109,6 +124,7 @@ void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> n
 
 void App::rebuild_quickplay()
 {
+    qp_.set_phone(phone_.connected ? phone_.name : "");
     qp_.build(hub_.library(), marks_, newest_);
     qp_dirty();
 }
@@ -242,13 +258,19 @@ void App::draw_pan(int64_t now, Presenter& p)
 void App::play_tile(int64_t now)
 {
     const QpTile* t = qp_.focused();
+    if (t && t->phone) {
+        open_now_playing(now);
+        return;
+    }
     std::vector<uint32_t> tracks;
     if (!player_ || !t || !qp_.tracks(*t, tracks))
         return;
-    if (!player_->play(tracks, 0))
-        fprintf(stderr, "funeos: nothing to play\n");
-    poll_player(now);
-    front_dirty_ = true;
+    local_play([this, tracks](int64_t at) {
+        if (!player_->play(tracks, 0))
+            fprintf(stderr, "funeos: nothing to play\n");
+        poll_player(at);
+        front_dirty_ = true;
+    }, now);
 }
 
 void App::quickplay_event(const Event& e, int64_t now)
@@ -357,6 +379,9 @@ void App::select(int64_t now)
     } else if (strcmp(name, "history") == 0) {
         id = PageId::History;
         history_.open(hub_.library(), marks_, newest_, now);
+    } else if (strcmp(name, "bluetooth") == 0) {
+        id = PageId::Bt;
+        bt_page_.open(bt_.role == BtRole::Headphones ? BtPage::Headphones : BtPage::Phone, now);
     } else if (focus_ != 0) {
         fprintf(stderr, "funeos: %s has no page yet\n", items_[focus_].name);
         return;
@@ -402,6 +427,8 @@ const char* App::page_name() const
         return "history";
     case PageId::Eq:
         return "eq";
+    case PageId::Bt:
+        return "bluetooth";
     }
     return "?";
 }
@@ -436,6 +463,9 @@ void App::render_page(PageId id, Canvas& c, int64_t now, fx fly, bool hide_focus
     case PageId::Eq:
         eq_.render(c, now, fly, hide_focus);
         break;
+    case PageId::Bt:
+        bt_page_.render(c, now, fly, hide_focus);
+        break;
     }
 }
 
@@ -468,6 +498,9 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
     case PageId::Eq:
         eq_.step(now);
         return eq_.update(c, now);
+    case PageId::Bt:
+        bt_page_.step(now);
+        return bt_page_.update(c, now);
     }
     return {};
 }
@@ -493,6 +526,8 @@ bool App::page_animating(PageId id, int64_t now) const
         return history_.animating(now);
     case PageId::Eq:
         return eq_.animating(now);
+    case PageId::Bt:
+        return bt_page_.animating(now);
     }
     return false;
 }
@@ -518,6 +553,8 @@ bool App::page_idle(PageId id, int64_t now) const
         return history_.idle(now);
     case PageId::Eq:
         return eq_.idle(now);
+    case PageId::Bt:
+        return bt_page_.idle(now);
     }
     return true;
 }
@@ -568,6 +605,7 @@ void App::land_pages()
     artist_.land();
     history_.land();
     eq_.land();
+    bt_page_.land();
 }
 
 void App::begin_enter(Turn t, int64_t now)
@@ -667,21 +705,27 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
         if (!player_ || !pg.selection(tracks, start))
             return;
         if (&pg == &queue_) {
-            player_->play_at(start);
-            poll_player(now);
-            queue_.sync(now);
+            local_play([this, start](int64_t at) {
+                player_->play_at(start);
+                poll_player(at);
+                queue_.sync(at);
+            }, now);
             return;
         }
         bool rings = &pg == &artist_ && artist_.on_rings();
-        if (!(rings ? player_->play_source(tracks, false) : player_->play(tracks, start)))
-            fprintf(stderr, "funeos: nothing to play\n");
-        poll_player(now);
+        local_play([this, rings, tracks, start](int64_t at) {
+            if (!(rings ? player_->play_source(tracks, false) : player_->play(tracks, start)))
+                fprintf(stderr, "funeos: nothing to play\n");
+            poll_player(at);
+        }, now);
         return;
     }
     case DetailPage::Act::Shuffle:
         if (player_ && pg.selection(tracks, start))
-            player_->play_source(tracks, true);
-        poll_player(now);
+            local_play([this, tracks](int64_t at) {
+                player_->play_source(tracks, true);
+                poll_player(at);
+            }, now);
         return;
     case DetailPage::Act::Add:
         if (artist_.all_tracks(tracks) && lib && artist_.artist() < lib->artists())
@@ -738,6 +782,7 @@ void App::snapshot_page(int64_t now, bool hide_focus)
 
 void App::begin_overlay(Over k, int64_t now)
 {
+    var_at_ = -1;
     cancel_touch();
     ensure_sprites(now);
     over_ = k;
@@ -803,6 +848,9 @@ void App::dialog_accept(int64_t now)
     full_redraw();
     if (item == "screen off") {
         screen_off(now);
+    } else if (item == "suspend") {
+        if (bt_blocks_suspend(bt_))
+            toast_.show(now, "bluetooth connected", "disconnect to suspend");
     } else if (item == "power off") {
         power_off_item(now);
     } else if (item == "usb storage") {
@@ -904,7 +952,7 @@ void App::apply_lists(int64_t now)
 
 bool App::saver_armed() const
 {
-    return player_ && player_->playing() && prefs().saver_s > 0 && !off_ && over_ == Over::None && page_settled() &&
+    return player_ && (player_->playing() || phone_.active) && prefs().saver_s > 0 && !off_ && over_ == Over::None && page_settled() &&
            !storage_ && !saver_.visible(now_);
 }
 
@@ -1010,6 +1058,7 @@ void App::draw_saver(int64_t now, Presenter& p)
 void App::set_prefs(PrefStore* p)
 {
     prefs_ = p;
+    bt_.role = prefs().bt_role;
     if (player_)
         player_->set_volume_step(prefs().volume_step);
     set_accent_hue(prefs().accent_hue);
@@ -1021,10 +1070,10 @@ void App::set_prefs(PrefStore* p)
 
 void App::apply_eq()
 {
-    const std::string& key = eqs_.key(0);
+    const std::string& key = eqs_.key(eq_output());
     if (key != "off" && key != "custom" && !eqs_.listed_once())
         return;
-    const EqProfileI* p = eqs_.active(0);
+    const EqProfileI* p = eqs_.active(eq_output());
     if (!player_ || (eq_sent_ && eq_sent_on_ == (p != nullptr) && (!p || *p == eq_sent_p_)))
         return;
     eq_sent_ = true;
@@ -1102,7 +1151,17 @@ SettingsInfo App::settings_info() const
         if (player_->output(i.pcm_rate, f))
             i.pcm_format = f == fa::OutFormat::S16 ? "S16_LE" : f == fa::OutFormat::S24 ? "S24_LE" : "S32_LE";
     }
-    i.eq = eqs_.profile_text(0);
+    i.eq = eqs_.profile_text(eq_output());
+    i.bt_role = bt_.role;
+    const BtDevice* d = bt_connected(bt_);
+    i.headset = d && bt_.role == BtRole::Headphones;
+    i.codec_pending = bt_.role == BtRole::Receiver && bt_.codec_pending;
+    if (bt_.role == BtRole::Headphones && prefs().bt_codec_headphones != BtCodec::Auto) {
+        std::string want = lower(codec_word(prefs().bt_codec_headphones));
+        for (const BtPcm& c : bt_.pcms)
+            if (c.transport == "A2DP-source" && c.opened && lower(c.codec).rfind(want, 0) != 0)
+                i.codec_pending = true;
+    }
     i.version = version_;
     i.binary = binary_;
     i.root = root_;
@@ -1134,8 +1193,25 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         return;
     case SettingsPage::Act::Eq:
         eqs_.relist(card_mounted());
-        eq_.open(&eqs_, 0, now);
+        eq_.open(&eqs_, eq_output(), now);
         push_page(PageId::Eq, now);
+        return;
+    case SettingsPage::Act::Codec: {
+        Prefs p = prefs();
+        BtCommand c;
+        c.type = BtCommand::Codec;
+        c.role = bt_.role;
+        c.codec = settings_.codec_draft();
+        (c.role == BtRole::Receiver ? p.bt_codec : p.bt_codec_headphones) = c.codec;
+        apply_prefs(p, now);
+        settings_.set_prefs(p, now);
+        if (bt_send_)
+            bt_send_->post(c);
+        return;
+    }
+    case SettingsPage::Act::PairPhone:
+        bt_page_.open(BtPage::Pairing, now);
+        push_page(PageId::Bt, now);
         return;
     case SettingsPage::Act::Update:
         if (sys_)
@@ -1239,6 +1315,14 @@ bool App::sheet_target(SheetTarget& t)
     }
     if (phase_ != Phase::Page)
         return false;
+    if (top() == PageId::Bt) {
+        std::string name;
+        if (!bt_page_.headset_target(sheet_bt_path_, name))
+            return false;
+        t.title = name;
+        sheet_verbs_ = {"forget"};
+        return true;
+    }
     if (top() == PageId::Queue) {
         int n = player_ ? (int)player_->slots() : 0;
         int i = queue_.pane().focus_row();
@@ -1320,6 +1404,10 @@ void App::open_sheet(int64_t now)
 
 void App::run_sheet_verb(const std::string& verb, int64_t now)
 {
+    if (verb == "forget") {
+        bt_post(BtCommand::Forget, sheet_bt_path_);
+        return;
+    }
     if (sheet_.queue) {
         run_queue_verb(verb, sheet_.slot, now);
         return;
@@ -1328,14 +1416,21 @@ void App::run_sheet_verb(const std::string& verb, int64_t now)
     if (sheet_.startable && sheet_.kind == Kind::Song && sheet_.start < one.size())
         one = {one[sheet_.start]};
     if (verb == "play") {
-        if (player_ && (sheet_.startable ? player_->play(sheet_.tracks, sheet_.start)
-                                         : player_->play_source(sheet_.tracks, false)))
-            poll_player(now);
+        SheetTarget t = sheet_;
+        if (player_)
+            local_play([this, t](int64_t at) {
+                if (t.startable ? player_->play(t.tracks, t.start) : player_->play_source(t.tracks, false))
+                    poll_player(at);
+            }, now);
     } else if (verb == "play next" || verb == "add to queue") {
         add_tracks(one, verb == "play next", sheet_.title, now);
     } else if (verb == "shuffle") {
-        if (player_ && player_->play_source(sheet_.tracks, true))
-            poll_player(now);
+        std::vector<uint32_t> tracks = sheet_.tracks;
+        if (player_)
+            local_play([this, tracks](int64_t at) {
+                if (player_->play_source(tracks, true))
+                    poll_player(at);
+            }, now);
     } else if (marks_ && hub_.library()) {
         marks_->pin(sheet_.kind, mark_key(*hub_.library(), sheet_.kind, sheet_.index), verb == "pin to quickplay");
     }
@@ -1364,6 +1459,8 @@ bool App::pressed_item() const
         return history_.pressed_item();
     case PageId::Eq:
         return eq_.pressed_item();
+    case PageId::Bt:
+        return bt_page_.pressed_item();
     case PageId::Np:
         return false;
     }
@@ -1381,6 +1478,7 @@ void App::cancel_touch()
     playlists_.cancel_touch();
     history_.cancel_touch();
     eq_.cancel_touch();
+    bt_page_.cancel_touch();
     np_.cancel_touch();
     touch_down_ = touch_menu_ = lp_armed_ = false;
     touch_item_ = -1;
@@ -1549,7 +1647,7 @@ void App::transport(const Event& e, int64_t now)
     if (over_ == Over::Volume) {
         std::string artist, title;
         track_text(artist, title);
-        vol_.set_track(player_->playing(), artist, title);
+        vol_.set_track(phone_.active ? phone_.playing() : player_->playing(), artist, title);
         over_dirty_ = true;
     }
 }
@@ -1560,9 +1658,11 @@ void App::hub_play(int64_t now)
     uint32_t start = 0;
     if (!player_ || !hub_.selection(tracks, start))
         return;
-    if (!player_->play(tracks, start))
-        fprintf(stderr, "funeos: nothing to play\n");
-    poll_player(now);
+    local_play([this, tracks, start](int64_t at) {
+        if (!player_->play(tracks, start))
+            fprintf(stderr, "funeos: nothing to play\n");
+        poll_player(at);
+    }, now);
 }
 
 void App::event(const Event& e, int64_t now)
@@ -1570,6 +1670,8 @@ void App::event(const Event& e, int64_t now)
     now_ = now;
     last_input_ = now;
     if (off_) {
+        if (phone_key(e))
+            return;
         switch (e.kind) {
         case Ev::KnobCw:
         case Ev::KnobCcw:
@@ -1602,6 +1704,8 @@ void App::event(const Event& e, int64_t now)
         eq_changed(now);
         return;
     }
+    if (phone_key(e))
+        return;
     switch (e.kind) {
     case Ev::Play:
     case Ev::Prev:
@@ -1729,6 +1833,19 @@ void App::event(const Event& e, int64_t now)
         detail_act(history_, history_.event(e, now), now);
         return;
     }
+    if (phase_ == Phase::Page && top() == PageId::Bt) {
+        switch (bt_page_.event(e, now)) {
+        case BtPage::Act::Back:
+            pop_page(now);
+            break;
+        case BtPage::Act::NowPlaying:
+            open_now_playing(now);
+            break;
+        case BtPage::Act::None:
+            break;
+        }
+        return;
+    }
     if (phase_ == Phase::Page && top() == PageId::Eq) {
         switch (eq_.event(e, now)) {
         case EqPage::Act::Back:
@@ -1803,6 +1920,7 @@ void App::full_redraw()
     playlists_.invalidate();
     history_.invalidate();
     eq_.invalidate();
+    bt_page_.invalidate();
 }
 
 void App::poll_player(int64_t now)
@@ -1855,6 +1973,13 @@ void App::tick(int64_t now)
         settings_.set_info(settings_info(), now);
     if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))
         long_press(lp_at_ + ms(tok::input_keyHoldMs));
+    if (held_play_ && guard_.due(phone_.active, now)) {
+        std::function<void(int64_t)> f = std::move(held_play_);
+        held_play_ = nullptr;
+        f(now);
+    }
+    if (bt_.window != BtWindow::None)
+        refresh_bt_sub(now);
 }
 
 int64_t App::wake_at() const
@@ -1878,6 +2003,10 @@ int64_t App::wake_at() const
     }
     if (prefs_)
         take(prefs_->due());
+    if (held_play_)
+        take(guard_.deadline());
+    if (bt_.window != BtWindow::None)
+        take(bt_page_.wake_at(now_));
     take(eqs_.due());
     if (eqs_.listing())
         take(now_ + 50);
@@ -1904,12 +2033,14 @@ int64_t App::wake_at() const
 
 void App::open_now_playing(int64_t now)
 {
-    if (!player_ || player_->empty() || over_ != Over::None || (phase_ != Phase::Home && phase_ != Phase::Page) ||
-        (phase_ == Phase::Home && pan_moving_))
+    if ((!player_ || player_->empty()) && !phone_.active)
+        return;
+    if (over_ != Over::None || (phase_ != Phase::Home && phase_ != Phase::Page) || (phase_ == Phase::Home && pan_moving_))
         return;
     toast_.hide();
     cancel_touch();
     snapshot_page(now, false);
+    np_.set_variant(phone_.active, now);
     np_.sync(now);
     np_.reset_focus(now);
     fonts_.begin_frame(-1);
@@ -1925,6 +2056,7 @@ void App::close_now_playing(int64_t now)
 {
     if (phase_ != Phase::Np || over_ != Over::None)
         return;
+    var_at_ = -1;
     stack_.pop_back();
     snapshot_page(now, false);
     Canvas c(layer_[1].surface());
@@ -1937,6 +2069,11 @@ void App::close_now_playing(int64_t now)
 
 void App::track_text(std::string& artist, std::string& title) const
 {
+    if (phone_.active) {
+        artist = "from " + phone_.name;
+        title = phone_.title;
+        return;
+    }
     std::shared_ptr<const Snapshot> lib = player_->library();
     uint32_t t = player_->track();
     if (lib && t < lib->tracks()) {
@@ -1952,6 +2089,7 @@ void App::open_volume(int64_t now)
     std::string artist, title;
     track_text(artist, title);
     if (over_ == Over::None) {
+        var_at_ = -1;
         cancel_touch();
         ensure_sprites(now);
         vol_.invalidate();
@@ -1961,7 +2099,7 @@ void App::open_volume(int64_t now)
         over_start_ = now;
         snapshot_page(now, false);
     }
-    vol_.show(now, player_->percent(), player_->playing(), artist, title);
+    vol_.show(now, player_->percent(), phone_.active ? phone_.playing() : player_->playing(), artist, title);
     over_dirty_ = true;
 }
 
@@ -1969,6 +2107,7 @@ void App::screen_off(int64_t now)
 {
     if (off_ || !page_settled())
         return;
+    var_at_ = -1;
     if (over_ == Over::Volume) {
         vol_.dismiss();
         over_ = Over::None;
@@ -2031,7 +2170,7 @@ bool App::animating() const
                toast_drawn_ != toast_.visible(now_);
     if (storage_ && page_settled())
         return page_full_;
-    if (phase_ == Phase::NpEnter || phase_ == Phase::NpExit)
+    if (phase_ == Phase::NpEnter || phase_ == Phase::NpExit || (phase_ == Phase::Np && var_at_ >= 0))
         return true;
     if (phase_ == Phase::Page && top() == PageId::Queue && queue_.stale())
         return true;
@@ -2452,6 +2591,10 @@ void App::frame(int64_t now, Presenter& p)
             return;
         case Phase::Page:
         case Phase::Np:
+            if (phase_ == Phase::Np && var_at_ >= 0) {
+                draw_np_variant(now, p);
+                return;
+            }
             d = draw_page(now, p);
             break;
         case Phase::NpEnter:
@@ -2470,6 +2613,206 @@ void App::frame(int64_t now, Presenter& p)
     }
     if (!d.empty())
         p.present(d);
+}
+
+void App::set_bt(BtSend* s)
+{
+    bt_send_ = s;
+    bt_present_ = s != nullptr;
+    bt_page_.set_send(s);
+    np_.set_phone(&phone_, s);
+    bt_page_.set_model(bt_, bt_present_, bt_lost_, now_);
+    refresh_bt_sub(now_);
+}
+
+void App::bt_post(BtCommand::Type t, const std::string& path, const std::string& value)
+{
+    if (!bt_send_)
+        return;
+    BtCommand c;
+    c.type = t;
+    c.path = path;
+    c.value = value;
+    bt_send_->post(c);
+}
+
+void App::set_bt_sending(bool sending)
+{
+    if (sending == bt_sending_)
+        return;
+    bt_sending_ = sending;
+    apply_eq();
+}
+
+void App::local_play(std::function<void(int64_t)> f, int64_t now)
+{
+    if (guard_.request(phone_.active, now)) {
+        held_play_ = nullptr;
+        f(now);
+        return;
+    }
+    bt_post(BtCommand::Player, "", "Pause");
+    held_play_ = std::move(f);
+}
+
+bool App::phone_key(const Event& e)
+{
+    switch (e.kind) {
+    case Ev::Play:
+    case Ev::Prev:
+    case Ev::Next:
+    case Ev::PrevHold:
+    case Ev::NextHold:
+    case Ev::PrevHoldEnd:
+    case Ev::NextHoldEnd:
+        break;
+    default:
+        return false;
+    }
+    if (!phone_.active) {
+        if (e.kind == Ev::Play && !off_ && phase_ == Phase::Page && top() == PageId::Bt && over_ == Over::None)
+            return bt_page_.play_key();
+        return false;
+    }
+    if (const char* m = phone_method(e.kind, phone_.playing()))
+        bt_post(BtCommand::Player, "", m);
+    return true;
+}
+
+void App::refresh_bt_sub(int64_t now)
+{
+    std::string sub = bt_home_sub(bt_, bt_present_, bt_lost_, now);
+    if (sub == bt_sub_)
+        return;
+    bt_sub_ = sub;
+    for (Item& it : items_)
+        if (strcmp(it.name, "bluetooth") == 0) {
+            it.sub = bt_sub_.c_str();
+            it.sub_w64 = fonts_.width64(role::homeSubtitle.style(), it.sub);
+        }
+    menu_stale_ = true;
+    full_ = true;
+}
+
+void App::apply_bt_prefs(int64_t now)
+{
+    Prefs p = prefs();
+    p.bt_role = bt_.role;
+    p.bt_last_phone = bt_address(bt_.last_phone);
+    p.bt_last_headset = bt_address(bt_.last_headset);
+    if (p == prefs())
+        return;
+    apply_prefs(p, now);
+    settings_.set_prefs(p, now);
+}
+
+void App::bt_model(const BtModel& m, int64_t now)
+{
+    now_ = now;
+    BtPhone was = phone_;
+    bool had_glyph = bt_glyph_;
+    bt_ = m;
+    if (bt_.up)
+        bt_lost_ = false;
+    phone_ = bt_phone(bt_);
+    bt_glyph_ = bt_connected(bt_) != nullptr;
+    bt_page_.set_visible(phase_ == Phase::Page && top() == PageId::Bt && over_ == Over::None);
+    bt_page_.set_model(bt_, bt_present_, bt_lost_, now);
+    refresh_bt_sub(now);
+    apply_bt_prefs(now);
+    if (phone_.connected != was.connected || phone_.name != was.name)
+        rebuild_quickplay();
+    bool page = phase_ == Phase::Home || (phase_ == Phase::Page && top() != PageId::Bt);
+    if (phone_.active && (!was.active || phone_.title != was.title) && !off_ && page)
+        toast_.show(now, "from " + phone_.name, phone_.title);
+    if (np_.want_variant() != np_.variant()) {
+        if (phase_ == Phase::Np && over_ == Over::None && !off_) {
+            fonts_.begin_frame(-1);
+            Canvas a(layer_[0].surface());
+            np_.render(a, now, false);
+            np_.set_variant(np_.want_variant(), now);
+            Canvas b(layer_[1].surface());
+            np_.render(b, now, false);
+            fonts_.begin_frame(kGlyphCap);
+            var_in_ = np_.variant();
+            var_at_ = now;
+        } else {
+            np_.set_variant(np_.want_variant(), now);
+        }
+    } else if (np_.variant() && phone_ != was) {
+        if (phone_.title != was.title || phone_.artist != was.artist || phone_.album != was.album)
+            np_.track_changed(now);
+        else
+            np_.invalidate();
+    }
+    if (bt_glyph_ != had_glyph) {
+        np_.invalidate();
+        album_.invalidate();
+    }
+    if (over_ == Over::Volume && phone_.active) {
+        std::string artist, title;
+        track_text(artist, title);
+        vol_.set_track(phone_.playing(), artist, title);
+        over_dirty_ = true;
+    }
+    if (phase_ == Phase::Page && top() == PageId::Settings)
+        settings_.set_info(settings_info(), now);
+}
+
+void App::bt_event(const BtEvent& e, int64_t now)
+{
+    if (e.type == BtEvent::Lost) {
+        bt_lost_ = true;
+        bt_page_.set_visible(phase_ == Phase::Page && top() == PageId::Bt && over_ == Over::None);
+        bt_page_.set_model(bt_, bt_present_, bt_lost_, now);
+        refresh_bt_sub(now);
+        return;
+    }
+    if (e.type == BtEvent::Volume) {
+        if (!off_ && e.value != "clamp")
+            open_volume(now);
+        return;
+    }
+    if (e.type != BtEvent::WrongRole || off_)
+        return;
+    const BtDevice* d = bt_device(bt_, e.path);
+    std::string name = d ? (d->alias.empty() ? d->address : d->alias) : bt_address(e.path);
+    toast_.show(now, name, bt_.role == BtRole::Receiver ? "use the headphones pivot" : "use the phone pivot");
+}
+
+void App::draw_np_variant(int64_t now, Presenter& p)
+{
+    int64_t e = now - var_at_;
+    Surface dst = p.warp_target();
+    int cx = fx_round(kPortraitW * tok::motion_nowPlayingOriginX), cy = fx_round(kPortraitH * tok::motion_nowPlayingOriginY);
+    bool done;
+    if (var_in_) {
+        int out = ms(tok::motion_nowPlayingFade), in = ms(tok::motion_nowPlayingIn);
+        if (e < out) {
+            scrim(layer_[0].surface(), dst, tok::color_bg, alpha256(curve(Curve::Pop, progress(e, out))));
+        } else {
+            fx t = curve(Curve::EaseIn, progress(e - out, in));
+            scrim(layer_[0].surface(), dst, tok::color_bg, 256);
+            blend_scaled(layer_[1].surface(), dst, fx_lerp(tok::motion_nowPlayingScale, kOne, t), cx, cy, tok::color_bg,
+                         alpha256(t));
+        }
+        done = e >= out + in;
+    } else {
+        int d = ms(tok::motion_variantFade);
+        if (e < d) {
+            scrim(layer_[0].surface(), dst, tok::color_bg, alpha256(curve(Curve::Decel, progress(e, d))));
+        } else {
+            scrim(layer_[0].surface(), dst, tok::color_bg, 256);
+            blend_scaled(layer_[1].surface(), dst, kOne, cx, cy, tok::color_bg,
+                         alpha256(curve(Curve::Decel, progress(e - d, d))));
+        }
+        done = e >= 2 * d;
+    }
+    p.present_warp();
+    if (done) {
+        var_at_ = -1;
+        full_redraw();
+    }
 }
 
 }

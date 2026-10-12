@@ -283,6 +283,72 @@ void ring_coverage(int px, int stroke_px, Coverage& out)
         }
 }
 
+void arc_coverage(int px, int stroke_px, int start_deg, int sweep_deg, Coverage& out)
+{
+    ring_coverage(px, stroke_px, out);
+    if (sweep_deg >= 360)
+        return;
+    const double rad = 3.14159265358979323846 / 180.0;
+    int64_t sx = std::llround(std::cos(start_deg * rad) * 65536), sy = std::llround(std::sin(start_deg * rad) * 65536);
+    int64_t ex = std::llround(std::cos((start_deg + sweep_deg) * rad) * 65536);
+    int64_t ey = std::llround(std::sin((start_deg + sweep_deg) * rad) * 65536);
+    for (int y = 0; y < px; y++)
+        for (int x = 0; x < px; x++) {
+            int64_t dx = 2 * x + 1 - px, dy = 2 * y + 1 - px;
+            int64_t cs = sx * dy - sy * dx, pe = dx * ey - dy * ex;
+            bool in = sweep_deg <= 180 ? cs >= 0 && pe > 0 : !(pe <= 0 && cs < 0);
+            if (!in)
+                store(out, x, y, 0);
+        }
+}
+
+void scale_coverage(const Coverage& src, int px, Coverage& out)
+{
+    out.w = out.h = px;
+    out.rot.assign((size_t)px * px, 0);
+    if (src.w <= 0 || px <= 0)
+        return;
+    auto at = [&](int x, int y) -> int {
+        if (x < 0 || y < 0 || x >= src.w || y >= src.h)
+            return 0;
+        return src.rot[(size_t)(src.w - 1 - x) * src.h + y];
+    };
+    int64_t step = ((int64_t)src.w << 16) / px;
+    for (int y = 0; y < px; y++) {
+        int64_t sy = (((int64_t)y << 16) + (1 << 15)) * src.h / px - (1 << 15);
+        int y0 = (int)(sy >> 16);
+        int fy = (int)(sy & 0xFFFF);
+        if (sy < 0) {
+            y0 = -1;
+            fy = (int)(sy + 65536);
+        }
+        for (int x = 0; x < px; x++) {
+            int64_t sx = ((int64_t)x * step) + (step >> 1) - (1 << 15);
+            int x0 = (int)(sx >> 16);
+            int fx = (int)(sx & 0xFFFF);
+            if (sx < 0) {
+                x0 = -1;
+                fx = (int)(sx + 65536);
+            }
+            int64_t top = (int64_t)at(x0, y0) * (65536 - fx) + (int64_t)at(x0 + 1, y0) * fx;
+            int64_t bot = (int64_t)at(x0, y0 + 1) * (65536 - fx) + (int64_t)at(x0 + 1, y0 + 1) * fx;
+            store(out, x, y, (int)((top * (65536 - fy) + bot * fy) >> 32));
+        }
+    }
+}
+
+const Coverage& GlyphCache::arc(int px, int stroke_px, int start_deg, int sweep_deg)
+{
+    std::string k = "arc:" + std::to_string(px) + ":" + std::to_string(stroke_px) + ":" + std::to_string(start_deg) + ":" +
+                    std::to_string(sweep_deg);
+    auto it = map_.find(k);
+    if (it != map_.end())
+        return it->second;
+    Coverage& cv = map_[k];
+    arc_coverage(px, stroke_px, start_deg, sweep_deg, cv);
+    return cv;
+}
+
 const Coverage& GlyphCache::glyph(const char* name, int px)
 {
     std::string k = std::string(name) + ":" + std::to_string(px);

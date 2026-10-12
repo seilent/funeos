@@ -203,7 +203,7 @@ enum { SCw, SCcw, SPress, SRelease, SBack, SPivot, SDown, SMove, SUp, SJump, SPo
 
 constexpr int kCycleMs = 12600;
 
-std::vector<Step> auto_script(int cycles)
+std::vector<Step> auto_script(int cycles, bool albums)
 {
     std::vector<Step> s;
     for (int k = 0; k < cycles; k++) {
@@ -214,7 +214,7 @@ std::vector<Step> auto_script(int cycles)
         s.push_back({b + 1200, SCcw, 0});
         s.push_back({b + 1600, SPress, 0});
         s.push_back({b + 1680, SRelease, 0});
-        s.push_back({b + 3200, SPivot, 2});
+        s.push_back({b + 3200, SPivot, albums && (k & 1) ? 1 : 2});
         for (int i = 0; i < 8; i++)
             s.push_back({b + 3400 + i * 120, SCw, 0});
         s.push_back({b + 4800, SDown, 300});
@@ -1265,7 +1265,7 @@ int main(int argc, char** argv)
 
     int cycles = atoi(env("FUNEOS_AUTO", "0").c_str());
     int secs = atoi(env("FUNEOS_SECS", "0").c_str());
-    std::vector<Step> script = auto_script(cycles);
+    std::vector<Step> script = auto_script(cycles, env("FUNEOS_AUTO_ALBUMS", "0") == "1");
     size_t next_step = 0;
     Stats st;
     st.on = cycles > 0 || getenv("FUNEOS_STATS");
@@ -1378,8 +1378,14 @@ int main(int argc, char** argv)
     if (headset.fd() >= 0)
         watch(headset.fd());
     player.start_volume(jack && headset.state() == 1);
-    if (!safe)
+    std::string dev_play = env("FUNEOS_PLAY", "");
+    if (engine && !dev_play.empty()) {
+        player.set_volume(std::min(player.volume(), 60), 0);
+        engine->play(std::vector<std::string>(500, dev_play), 0);
+        printf("funeos: dev play %s, volume %d\n", dev_play.c_str(), player.volume());
+    } else if (!safe) {
         player.restore();
+    }
     std::unique_ptr<Bt> bt;
     BtOptions bo;
     if (sys_on && access(bo.tool.c_str(), F_OK) == 0) {
@@ -1488,6 +1494,8 @@ int main(int argc, char** argv)
     };
     arm(t0);
 
+    uint32_t xruns_seen = 0;
+    int volume_seen = -1;
     while (running) {
         int64_t now = now_ns();
         int64_t nms = now / 1000000;
@@ -1545,6 +1553,14 @@ int main(int argc, char** argv)
                 if (jack && headset.reread() && headset.state() == 0)
                     player.pause();
                 app.set_jack(jack && headset.state() == 0);
+                if (engine && engine->xruns() != xruns_seen) {
+                    xruns_seen = engine->xruns();
+                    printf("funeos: xruns %u\n", xruns_seen);
+                }
+                if (player.volume() != volume_seen) {
+                    volume_seen = player.volume();
+                    printf("funeos: volume %d\n", volume_seen);
+                }
             } else if (fd == headset.fd()) {
                 if (headset.handle() && headset.state() == 0)
                     player.pause();

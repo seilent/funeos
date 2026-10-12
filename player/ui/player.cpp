@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <ctime>
+#include <pthread.h>
 
+#include "../audio/src/dsdrate.h"
 #include "../audio/src/state.h"
 #include "../core/fx.h"
 #include "../lib/persist.h"
@@ -61,8 +63,10 @@ void Player::set_eq(const EqProfileI* p)
         eq_want_ = true;
     }
     eq_busy_ = true;
-    if (!eq_th_.joinable())
+    if (!eq_th_.joinable()) {
         eq_th_ = std::thread([this] { eq_run(); });
+        pthread_setname_np(eq_th_.native_handle(), "fd-eq");
+    }
     eq_cv_.notify_all();
 }
 
@@ -406,7 +410,7 @@ void Player::seek_ms(int64_t ms)
     uint32_t rate = rate_key_ == current_key() ? rate_ : 0;
     uint32_t t = track();
     if (!rate && t != kNone && snap_)
-        rate = snap_->track(t).rate;
+        rate = snap_->track(t).depth == 1 ? fa::dsd_pcm_rate(snap_->track(t).rate) : snap_->track(t).rate;
     if (rate)
         session_.seek((uint64_t)std::max<int64_t>(0, ms) * rate / 1000);
 }
@@ -551,7 +555,7 @@ int64_t Player::position_ms() const
     uint32_t rate = rate_key_ == current_key() ? rate_ : 0;
     uint32_t t = track();
     if (!rate && t != kNone && snap_)
-        rate = snap_->track(t).rate;
+        rate = snap_->track(t).depth == 1 ? fa::dsd_pcm_rate(snap_->track(t).rate) : snap_->track(t).rate;
     return rate ? (int64_t)(session_.position() * 1000 / rate) : 0;
 }
 

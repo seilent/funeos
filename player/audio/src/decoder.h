@@ -2,10 +2,13 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include "dsdrate.h"
 #include "format.h"
 #include "source.h"
 
 namespace fa {
+
+constexpr int64_t kReadAgain = -2;
 
 class Decoder {
 public:
@@ -15,10 +18,12 @@ public:
     virtual bool seek(uint64_t frame) = 0;
     const PcmFormat& format() const { return fmt_; }
     uint64_t length() const { return length_; }
+    const std::string& error() const { return err_; }
 
 protected:
     PcmFormat fmt_;
     uint64_t length_ = 0;
+    std::string err_;
 };
 
 std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err);
@@ -29,5 +34,8 @@ std::unique_ptr<Decoder> make_mp3();
 std::unique_ptr<Decoder> make_mp4();
 std::unique_ptr<Decoder> make_vorbis();
 std::unique_ptr<Decoder> make_opus();
+std::unique_ptr<Decoder> make_ape(bool any_level = false);
+std::unique_ptr<Decoder> make_dsd();
+
 
 }

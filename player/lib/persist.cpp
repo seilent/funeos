@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
+#include <pthread.h>
 #include <unistd.h>
 
 #include "util.h"
@@ -18,6 +19,7 @@ void Persist::start()
         return;
     quit_ = false;
     th_ = std::thread([this] { run(); });
+    pthread_setname_np(th_.native_handle(), "fd-persist");
 }
 
 void Persist::stop()

@@ -16,7 +16,21 @@ std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err)
         return nullptr;
     }
     std::unique_ptr<Decoder> d;
-    if (!memcmp(h, "fLaC", 4))
+    uint8_t after[10] = {};
+    memcpy(after, h, sizeof after);
+    int64_t at = 0;
+    for (int k = 0; k < 8 && !memcmp(after, "ID3", 3); k++) {
+        at += int64_t(after[6] & 0x7f) << 21 | int64_t(after[7] & 0x7f) << 14 | int64_t(after[8] & 0x7f) << 7 |
+              (after[9] & 0x7f);
+        at += 10 + ((after[5] & 0x10) ? 10 : 0);
+        if (src->pread(after, sizeof after, at) != int64_t(sizeof after))
+            break;
+    }
+    if (!memcmp(h, "MAC ", 4) || !memcmp(after, "MAC ", 4))
+        d = make_ape();
+    else if (!memcmp(h, "DSD ", 4) || (!memcmp(h, "FRM8", 4) && !memcmp(h + 12, "DSD ", 4)))
+        d = make_dsd();
+    else if (!memcmp(h, "fLaC", 4))
         d = make_flac();
     else if ((!memcmp(h, "RIFF", 4) || !memcmp(h, "RF64", 4)) && !memcmp(h + 8, "WAVE", 4))
         d = make_wav();

@@ -2,8 +2,8 @@
 
 Custom firmware for the HiBy AP80.
 
-Status at `4f5470c` (2026-10-11): the AP80 runs `funeos-player.upt` (built at `afc5a45`, flashed through recovery) and a dev
-build of `funeos`. ADB comes from the K90adb gadget (`mass_storage,adb`, serial `0123456789ABCDEF`). The flash is backed up and the benchmark has run. See
+Status at `6cc0200` (2026-10-12): the player is built; the AP80 runs `funeos-player.upt` from
+`6cc0200`, flashed through recovery. ADB comes from the K90adb gadget (`mass_storage,adb`, serial `0123456789ABCDEF`). The flash is backed up and the benchmark has run. See
 docs/DEVICE.md and docs/BENCH.md.
 
 ## Layout

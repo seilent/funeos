@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <climits>
 #include <cstdio>
+#include <pthread.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
 
@@ -36,6 +37,7 @@ bool Library::start(const ScanOptions& o, Persist* persist, bool scan_now)
         return false;
     want_ = scan_now;
     th_ = std::thread([this] { run(); });
+    pthread_setname_np(th_.native_handle(), "fd-library");
     return true;
 }
 

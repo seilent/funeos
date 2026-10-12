@@ -1,0 +1,110 @@
+#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+mode=${MODE:-none}
+lib=${LIB:-10k}
+secs=${SECS:-1800}
+every=${EVERY:-10}
+tree=/mnt/sd_0/.funeos-stress
+art=/mnt/sd_0/.funeos-stress-art
+data=/data/funeos-stress
+run=/tmp/funeos-stress
+flac=${FLAC:-$PWD/a96.flac}
+eq=${EQ:-$PWD/eq10.txt}
+cover=${COVER:-$PWD/cover.jpg}
+bin=${BIN:-$PWD/funeos}
+[ -x "$bin" ] || bin=/usr/bin/funeos
+case $mode in
+    none | dac | ldac | phone) ;;
+    *) echo "MODE is none, dac, ldac or phone"; exit 2 ;;
+esac
+case $lib in
+    10k) artists=100 ;;
+    50k) artists=500 ;;
+    *) echo "LIB is 10k or 50k"; exit 2 ;;
+esac
+if [ "$mode" != none ] && [ -e /data/funeos/dev/noaudio ]; then
+    echo "MODE=$mode plays audio: remove /data/funeos/dev/noaudio first"
+    exit 2
+fi
+if [ "$mode" = dac ] || [ "$mode" = ldac ]; then
+    [ -r "$flac" ] && [ -r "$eq" ] || { echo "need $flac and $eq"; exit 2; }
+fi
+[ -r "$cover" ] || { echo "need $cover"; exit 2; }
+[ -r stress-sum.awk ] || { echo "need stress-sum.awk"; exit 2; }
+if ! mkdir /tmp/funeos-devlock 2>/dev/null; then
+    echo "device busy: $(cat /tmp/funeos-devlock/owner 2>/dev/null)"
+    exit 75
+fi
+pid=
+trap '[ -n "$pid" ] && kill $pid 2>/dev/null; rm -rf "$tree" "$art" "$data" "$run"; /usr/bin/funeos.sh restart; rm -rf /tmp/funeos-devlock' EXIT
+trap 'exit 1' HUP INT TERM
+echo "player-stress $mode $lib" > /tmp/funeos-devlock/owner
+/usr/bin/funeos.sh stop
+rm -rf "$tree" "$art" "$data" "$run"
+mkdir -p "$data/eq" "$run"
+./funeos-gen "$tree" $artists 10 10 "$cover" || exit 1
+[ -r /data/funeos/settings.ini ] && grep '^bt' /data/funeos/settings.ini > "$data/settings.ini"
+if [ "$mode" = dac ] || [ "$mode" = ldac ]; then
+    cp "$eq" "$data/eq/stress.txt"
+    echo "eqHeadphones=$data/eq/stress.txt" >> "$data/settings.ini"
+    echo "eqBluetooth=$data/eq/stress.txt" >> "$data/settings.ini"
+fi
+sync
+echo 3 > /proc/sys/vm/drop_caches
+out=stress-$mode-$lib
+cycles=$((secs * 10 / 126 + 1))
+set -- FUNEOS_LIBRARY_ROOT="$tree" FUNEOS_DATA_DIR="$data" FUNEOS_ART_DIR="$art" FUNEOS_RUN_DIR="$run" \
+    FUNEOS_REQUIRE_MOUNT=0 FUNEOS_AUTO=$cycles FUNEOS_AUTO_ALBUMS=1 FUNEOS_SECS=$secs
+case $mode in
+    none) set -- "$@" FUNEOS_NO_AUDIO=1 ;;
+    dac) set -- "$@" FUNEOS_PLAY="$flac" ;;
+    ldac) set -- "$@" FUNEOS_SYS=1 FUNEOS_PLAY="$flac" ;;
+    phone) set -- "$@" FUNEOS_SYS=1 ;;
+esac
+echo "stress $mode $lib, $secs s, $cycles cycles, $bin" > "$out.txt"
+env "$@" "$bin" > "$out.log" 2>&1 &
+pid=$!
+: > "$out.samples"
+t0=$(cut -d' ' -f1 /proc/uptime)
+scan=
+while [ -d /proc/$pid ] && [ "$(cut -d' ' -f3 /proc/$pid/stat)" != Z ]; do
+    up=$(cut -d' ' -f1 /proc/uptime)
+    if [ -z "$scan" ] && grep -q 'funeos: library snapshot' "$out.log"; then
+        scan=$(awk -v a="$t0" -v b="$up" 'BEGIN {printf "%.0f", b - a}')
+        echo "first scan done within $scan s" >> "$out.txt"
+    fi
+    {
+        echo "U $up"
+        head -n 1 /proc/stat
+        grep '^MemFree:' /proc/meminfo
+        for t in /proc/$pid/task/*; do
+            echo "T $(cat "$t/stat" 2>/dev/null)"
+        done
+        echo "A funeos $(awk '/^Anonymous:/ {s += $2} END {print s + 0}' /proc/$pid/smaps 2>/dev/null)"
+        for n in bluetoothd bluealsad dbus-daemon hciattach; do
+            for p in $(pidof $n); do
+                echo "P $n $p $(cut -d' ' -f14,15,12 /proc/$p/stat 2>/dev/null)"
+                echo "A $n $(awk '/^Anonymous:/ {s += $2} END {print s + 0}' /proc/$p/smaps 2>/dev/null)"
+            done
+        done
+        [ "$mode" = dac ] && echo "V $(amixer cget name='Left Playback Volume' 2>/dev/null | sed -n 's/.*: values=//p')"
+    } >> "$out.samples"
+    sleep "$every"
+done
+wait $pid
+echo "exit $?" >> "$out.txt"
+awk -v mode="$mode" -v lib="$lib" -v t0="$t0" -v hz=100 -f stress-sum.awk "$out.samples" >> "$out.txt"
+x=$(grep 'funeos: xruns ' "$out.log" | tail -n 1 | awk '{print $3}')
+if [ "$mode" = none ]; then
+    echo "xruns: no audio" >> "$out.txt"
+else
+    echo "gate 0 xruns: ${x:-0} $([ "${x:-0}" = 0 ] && echo pass || echo FAIL)" >> "$out.txt"
+fi
+vols=$(grep 'funeos: volume ' "$out.log" | awk '{print $3}' | sort -u | tr '\n' ' ')
+if [ "$mode" != none ]; then
+    echo "gate volume unchanged by the walk: ${vols:-none logged} $([ "$(echo $vols | wc -w)" = 1 ] && echo pass || echo FAIL)" >> "$out.txt"
+fi
+grep -c 'funeos: library snapshot' "$out.log" | sed 's/^/library snapshots: /' >> "$out.txt"
+grep 'funeos: library snapshot' "$out.log" | head -n 1 >> "$out.txt"
+grep 'funeos: exit' "$out.log" | tail -n 1 >> "$out.txt"
+cat "$out.txt"

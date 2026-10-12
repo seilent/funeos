@@ -5,12 +5,14 @@
 namespace fa {
 
 constexpr uint8_t kLiveFlag = 1;
+constexpr uint8_t kLivePaced = 2;
 constexpr uint32_t kLiveTrack = 0xffffffffu;
 constexpr int32_t kLiveClampPpb = 1000000;
 
 struct LiveParams {
     uint32_t prebuffer_ms = 200;
     uint32_t band_ms = 60;
+    bool paced = false;
 };
 
 inline void live_to_ring(const uint8_t* in, uint32_t samples, uint8_t bytes, uint8_t bits, uint8_t* out)

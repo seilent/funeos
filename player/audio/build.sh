@@ -207,7 +207,7 @@ build() {
         while read -r sym; do
             roots+=("-Wl,-u,$sym")
         done < <("${strip%strip}objdump" -r "$obj/fa/alsa.o" "$obj/fa/pipesink.o" |
-            awk '/^RELOCATION RECORDS FOR/ {v = /_ZTVN2fa(8AlsaSink|8PipeSink|9RouteSink)E/} v && /R_MIPS_32/ {print $3}' |
+            awk '/^RELOCATION RECORDS FOR/ {v = /_ZTVN2fa(8AlsaSink|8PipeSink|8NullSink|9RouteSink)E/} v && /R_MIPS_32/ {print $3}' |
             grep -vE 'D[012]Ev')
         "$cxx" $arch_flags -static -nostdlib -o "$out/$target/rt-probe" -Wl,--gc-sections \
             -Wl,-e,_ZN2fa6Engine11output_mainEPv "${roots[@]}" "${play_objs[@]}" \

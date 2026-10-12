@@ -72,6 +72,30 @@ private:
     uint32_t xruns_ = 0;
 };
 
+class NullSink : public Sink {
+public:
+    bool open(const PcmFormat& in, SinkInfo& info) override;
+    bool prepare() override { return true; }
+    int write(const void* data, uint32_t frames) override;
+    bool position(uint32_t& delay, timespec& ts) override;
+    void flush() override;
+    void drain() override;
+    void close() override {}
+    uint32_t xruns() const override { return 0; }
+    uint32_t frames() const { return frames_.load(); }
+    uint32_t rate() const { return rate_.load(); }
+    int32_t take_peak() { return peak_.exchange(0); }
+
+private:
+    uint64_t played(int64_t now) const;
+
+    std::atomic<uint32_t> frames_{0};
+    std::atomic<uint32_t> rate_{0};
+    std::atomic<int32_t> peak_{0};
+    int64_t t0_ = 0;
+    uint64_t written_ = 0, base_ = 0;
+};
+
 class RouteSink : public Sink {
 public:
     RouteSink(Sink* primary, Sink* alt) : a_(primary), b_(alt) {}

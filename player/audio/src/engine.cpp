@@ -233,18 +233,31 @@ void Engine::reopen()
     push_cmd(DecodeCmd{DecodeCmd::Reopen, nullptr, nullptr, 0, 0, 0, false});
 }
 
-void Engine::live(int fd, const PcmFormat& f, const LiveParams& p)
+uint32_t Engine::live(int fd, const PcmFormat& f, const LiveParams& p)
 {
     live_p_ms_ = p.prebuffer_ms;
     live_b_ms_ = p.band_ms;
-    DecodeCmd c{DecodeCmd::Live, nullptr, nullptr, uint32_t(fd), 0, 0, false};
+    if (!++live_seq_)
+        ++live_seq_;
+    live_pend_ = live_seq_;
+    DecodeCmd c{DecodeCmd::Live, nullptr, nullptr, uint32_t(fd), 0, live_seq_, false};
     c.fmt = f;
+    c.fmt.pad = p.paced ? kLivePaced : 0;
     push_cmd(c);
+    return live_seq_;
 }
 
-void Engine::live_end()
+void Engine::live_end(uint32_t token)
 {
-    push_cmd(DecodeCmd{DecodeCmd::LiveEnd, nullptr, nullptr, 0, 0, 0, false});
+    push_cmd(DecodeCmd{DecodeCmd::LiveEnd, nullptr, nullptr, 0, 0, token, false});
+}
+
+uint32_t Engine::live_owner() const
+{
+    uint32_t p = live_pend_.load();
+    if (p)
+        return p;
+    return live_on_.load() ? live_cur_.load() : 0;
 }
 
 void Engine::reroute()
@@ -396,7 +409,8 @@ void Engine::decode_loop()
     bool held_moved = false;
     int live_fd = -1;
     PcmFormat live_fmt{};
-    uint32_t live_carry = 0, live_cap = 0;
+    uint32_t live_carry = 0, live_cap = 0, live_target = 0;
+    bool live_pace = false;
     bool live_end_pending = false;
 
     auto key_of = [&](uint32_t i) { return i < keys.size() ? keys[i] : i; };
@@ -449,6 +463,7 @@ void Engine::decode_loop()
         ::close(live_fd);
         live_fd = -1;
         live_on_ = false;
+        live_cur_ = 0;
         live_eof_ = true;
     };
     auto start_live = [&](DecodeCmd& c) {
@@ -464,17 +479,40 @@ void Engine::decode_loop()
         LiveParams lp{live_p_ms_.load(), live_b_ms_.load()};
         sv.start(live_fmt.rate, lp);
         live_cap = sv.cap();
+        live_target = sv.prebuffer() + sv.band();
+        live_pace = (c.fmt.pad & kLivePaced) != 0;
+        live_fmt.pad = 0;
+        paused_ = false;
+        OutputCmd go{OutputCmd::Resume, 0, 0, false, 0};
+        while (!dec_out_.push(go) && !quit_)
+            sleep_us(1000);
         gen = next_gen++;
         hist[hn++ % 32] = Hist{gen, kLiveTrack, kLiveTrack, 0};
         frame = 0;
         live_eof_ = false;
+        live_cur_ = c.key;
         live_on_ = true;
+        uint32_t pend = c.key;
+        live_pend_.compare_exchange_strong(pend, 0);
     };
     auto live_pump = [&]() {
         uint32_t in_fb = uint32_t(live_fmt.channels) * live_fmt.bytes;
         uint32_t ring_bytes = live_fmt.bytes == 2 ? 2 : 4;
         uint32_t ring_fb = uint32_t(live_fmt.channels) * ring_bytes;
         uint32_t room = (kChunkBytes / ring_fb) * in_fb;
+        if (live_pace) {
+            uint32_t have = ring_.used_bytes() / ring_fb;
+            if (have >= live_target) {
+                uint64_t us = uint64_t(have - live_target + 1) * 1000000 / std::max(1u, live_fmt.rate);
+                sleep_us(long(std::min<uint64_t>(std::max<uint64_t>(us, 1000), 20000)));
+                return;
+            }
+            room = std::min(room, (live_cap - have) * in_fb);
+            if (room <= live_carry) {
+                sleep_us(2000);
+                return;
+            }
+        }
         pollfd p{live_fd, POLLIN, 0};
         if (::poll(&p, 1, 10) <= 0)
             return;
@@ -498,7 +536,8 @@ void Engine::decode_loop()
             r->kind = REC_DATA;
             r->gen = gen;
             r->track = kLiveTrack;
-            r->fmt = PcmFormat{live_fmt.rate, live_fmt.channels, uint8_t(ring_bytes), live_fmt.bits, kLiveFlag};
+            r->fmt = PcmFormat{live_fmt.rate, live_fmt.channels, uint8_t(ring_bytes), live_fmt.bits,
+                               uint8_t(kLiveFlag | (live_pace ? kLivePaced : 0))};
             r->frames = whole;
             r->start_frame = frame;
             ring_.commit(r);
@@ -558,7 +597,7 @@ void Engine::decode_loop()
                 continue;
             }
             if (c.type == DecodeCmd::LiveEnd) {
-                if (live_fd >= 0) {
+                if (live_fd >= 0 && c.key == live_cur_.load()) {
                     end_live();
                     live_end_pending = true;
                 }

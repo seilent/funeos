@@ -20,6 +20,8 @@ public:
     void prev();
     void seek(uint64_t frame);
     void requeue();
+    void yield();
+    bool yielded() const { return yielded_; }
     void handle(const EngineEvent& ev);
     void restore(const PlayState& st, bool paused);
     PlayState snapshot() const;
@@ -40,6 +42,7 @@ private:
     uint32_t last_slot_ = 0;
     bool expecting_ = false;
     bool pos_valid_ = false;
+    bool yielded_ = false;
     uint64_t start_pos_ = 0;
     uint32_t fails_ = 0;
     uint32_t first_fail_ = 0;

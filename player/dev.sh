@@ -3,10 +3,16 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 out=${FUNEOS_PLAYER_OUT:-$here/out}
-serial=${ANDROID_SERIAL:-Hidizs AP80}
+serial=${ANDROID_SERIAL:-0123456789ABCDEF}
 dev=/data/funeos/dev
 
 a() { adb -s "$serial" "$@"; }
+
+held=$(a shell "[ -d /tmp/funeos-devlock ] && cat /tmp/funeos-devlock/owner 2>/dev/null || echo free" | tr -d '\r')
+if [[ $held != free && $held != "${FUNEOS_DEVLOCK_OWNER:-}" ]]; then
+    echo "dev.sh: device lock held by '$held'" >&2
+    exit 75
+fi
 
 "$here/build.sh" mips
 want=$(md5sum < "$out/mips/funeos" | cut -c1-32)

@@ -1,5 +1,6 @@
 #include "input.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -23,6 +24,12 @@ constexpr int kHoldLongMs = (int)(tok::input_knobHoldLongMs >> kFxBits);
 constexpr int kKeyHoldMs = (int)(tok::input_keyHoldMs >> kFxBits);
 
 enum { DevOther, DevTouch, DevKeys, DevRing };
+
+bool avrcp_name(const char* name)
+{
+    size_t n = strlen(name);
+    return n > 8 && !strcmp(name + n - 8, " (AVRCP)");
+}
 
 static_assert(sizeof(input_event) == 2 * sizeof(long) + 8, "input_event must match the kernel layout");
 
@@ -163,10 +170,57 @@ void Input::open_all(bool log_touch)
             fprintf(stderr, "funeos: touch cal x %d..%d y %d..%d swap %d\n", cal_.rx0, cal_.rx1, cal_.ry0, cal_.ry1,
                     cal_.swap);
         }
-        devs_.push_back({fd, kind, mono, name});
+        devs_.push_back({fd, kind, mono, name, p});
         fds_.push_back(fd);
     }
     closedir(dir);
+}
+
+int Input::open_avrcp()
+{
+    DIR* dir = opendir("/dev/input");
+    if (!dir)
+        return -1;
+    int got = -1;
+    while (dirent* e = readdir(dir)) {
+        if (strncmp(e->d_name, "event", 5))
+            continue;
+        std::string p = std::string("/dev/input/") + e->d_name;
+        bool known = false;
+        for (const Dev& d : devs_)
+            known = known || d.path == p;
+        if (known)
+            continue;
+        int fd = ::open(p.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0)
+            continue;
+        char name[128] = "";
+        ioctl(fd, EVIOCGNAME(sizeof name - 1), name);
+        if (!avrcp_name(name)) {
+            ::close(fd);
+            continue;
+        }
+        int clk = CLOCK_MONOTONIC;
+        bool mono = ioctl(fd, EVIOCSCLOCKID, &clk) == 0;
+        fprintf(stderr, "funeos: input %s '%s' monotonic %s\n", p.c_str(), name, mono ? "yes" : "no");
+        devs_.push_back({fd, DevKeys, mono, name, p});
+        fds_.push_back(fd);
+        got = fd;
+        break;
+    }
+    closedir(dir);
+    return got;
+}
+
+void Input::drop(int fd)
+{
+    for (size_t i = 0; i < devs_.size(); i++)
+        if (devs_[i].fd == fd) {
+            ::close(fd);
+            devs_.erase(devs_.begin() + long(i));
+            break;
+        }
+    fds_.erase(std::remove(fds_.begin(), fds_.end(), fd), fds_.end());
 }
 
 void Input::key(int code, int value, int64_t ms, std::vector<Event>& out)
@@ -189,7 +243,18 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out)
             knob_.release(ms, out);
         return;
     }
-    int k = code == KEY_PREVIOUSSONG ? 0 : code == KEY_PLAYPAUSE ? 1 : code == KEY_NEXTSONG ? 2 : -1;
+    if (code == KEY_PLAYCD || code == KEY_PAUSECD) {
+        if (value)
+            out.push_back({code == KEY_PLAYCD ? Ev::MediaPlay : Ev::MediaPause, ms});
+        return;
+    }
+    int k = -1;
+    if (code == KEY_PREVIOUSSONG)
+        k = 0;
+    else if (code == KEY_PLAYPAUSE)
+        k = 1;
+    else if (code == KEY_NEXTSONG)
+        k = 2;
     if (k < 0)
         return;
     static const Ev tap[3] = {Ev::Prev, Ev::Play, Ev::Next};

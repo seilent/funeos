@@ -1,0 +1,314 @@
+#include "link.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <unistd.h>
+
+#include "../core/input.h"
+#include "../ui/player.h"
+#include "bt.h"
+
+namespace fd {
+
+fa::PcmFormat BtLink::pcm_format(uint32_t code, uint32_t rate, uint32_t channels)
+{
+    return fa::PcmFormat{rate, uint8_t(channels ? channels : 2), uint8_t((code >> 8) & 0x3f), uint8_t(code & 0xff), 0};
+}
+
+bool BtLink::pipe_format(uint32_t code, fa::PipeFormat& out)
+{
+    if (code == 0x8210)
+        out = fa::PipeFormat::S16;
+    else if (code == 0x8418)
+        out = fa::PipeFormat::S24_4;
+    else if (code == 0x8420)
+        out = fa::PipeFormat::S32_4;
+    else
+        return false;
+    return true;
+}
+
+int32_t BtLink::gain_q29(int n)
+{
+    int64_t v = std::max(0, std::min(n, kBtVmax));
+    return int32_t((v * v << 29) / (int64_t(kBtVmax) * kBtVmax));
+}
+
+bool BtLink::headset_absolute() const
+{
+    std::string path = src_path_.empty() ? reattach_path_ : src_path_;
+    for (auto& c : m_.pcms)
+        if (c.path == path)
+            for (auto& d : m_.devices)
+                if (d.path == c.device)
+                    return d.absolute;
+    for (auto& d : m_.devices)
+        if (d.connected && m_.role == BtRole::Headphones)
+            return d.absolute;
+    return false;
+}
+
+int32_t BtLink::gain(int64_t now) const
+{
+    bool held = abs_pending_ || (abs_hold_until_ >= 0 && now < abs_hold_until_);
+    return headset_absolute() && !held ? (1 << 29) : gain_q29(player_ ? player_->volume() : 0);
+}
+
+void BtLink::hold_output(int64_t now)
+{
+    reattach_path_ = src_path_;
+    src_path_.clear();
+    reattach_until_ = now + kBtReattachMs;
+    held_ = true;
+    if (engine_)
+        engine_->hold_output(true);
+    if (pipe_)
+        pipe_->detach();
+}
+
+void BtLink::route_back()
+{
+    reattach_path_.clear();
+    reattach_until_ = -1;
+    if (src_path_.empty())
+        return;
+    src_path_.clear();
+    if (player_)
+        player_->pause();
+    held_ = false;
+    if (engine_)
+        engine_->hold_output(false);
+    if (route_ && engine_) {
+        route_->use_alt(false);
+        engine_->reroute();
+    }
+    if (pipe_)
+        pipe_->detach();
+    printf("funeos: bluetooth sink lost, output back to headphones\n");
+}
+
+void BtLink::end_live(bool pause_phone)
+{
+    if (live_path_.empty())
+        return;
+    BtCommand c;
+    if (pause_phone) {
+        c.type = BtCommand::Player;
+        c.value = "Pause";
+        bt_->post(c);
+    }
+    c.type = BtCommand::Release;
+    c.path = live_path_;
+    bt_->post(c);
+    if (live_ctl_ >= 0)
+        ::close(live_ctl_);
+    live_ctl_ = -1;
+    live_path_.clear();
+    sent_delay_ = UINT32_MAX;
+}
+
+void BtLink::on_model(const BtModel& m, int64_t now)
+{
+    m_ = m;
+    std::set<std::string> conn;
+    for (auto& d : m_.devices)
+        if (d.connected)
+            conn.insert(d.path);
+    bool fresh = false;
+    for (auto& p : conn)
+        fresh = fresh || !connected_.count(p);
+    connected_ = conn;
+    if (player_) {
+        player_->set_cap(conn.empty() ? -1 : kBtVmax);
+        if (fresh && player_->volume() > kBtFirstVolume)
+            player_->set_volume(kBtFirstVolume, now);
+        if (fresh) {
+            last_volume_ = player_->volume();
+            BtCommand c;
+            c.type = BtCommand::Volume;
+            c.n = last_volume_;
+            bt_->post(c);
+        }
+    }
+    bool abs = headset_absolute();
+    if (abs != last_absolute_) {
+        last_absolute_ = abs;
+        last_volume_ = -1;
+        abs_hold_until_ = -1;
+        abs_pending_ = abs;
+        abs_frames_ = pipe_ ? pipe_->frames() : 0;
+    }
+    for (auto& c : m_.pcms)
+        if (c.path == src_path_ && c.delay != pcm_delay_ && pipe_) {
+            pcm_delay_ = c.delay;
+            pipe_->set_delay(c.delay);
+        }
+}
+
+void BtLink::on_event(BtEvent& e, int64_t now)
+{
+    BtCommand c;
+    switch (e.type) {
+    case BtEvent::Ready:
+        if (!engine_)
+            break;
+        if (e.sink && player_)
+            player_->pause();
+        c.type = BtCommand::Open;
+        c.path = e.path;
+        bt_->post(c);
+        break;
+    case BtEvent::Opened:
+        if (e.sink && engine_) {
+            if (live_ctl_ >= 0)
+                ::close(live_ctl_);
+            live_ctl_ = e.ctl_fd;
+            live_path_ = e.path;
+            live_rate_ = e.rate;
+            live_seen_ = false;
+            engine_->live(e.pcm_fd, pcm_format(e.format, e.rate, e.channels), fa::LiveParams{});
+            last_volume_ = -1;
+            printf("funeos: bluetooth receive %s, format 0x%04x, %u Hz\n", e.path.c_str(), e.format, e.rate);
+            break;
+        }
+        if (!e.sink && engine_ && route_ && pipe_) {
+            fa::PipeFormat f;
+            if (pipe_format(e.format, f)) {
+                bool again = e.path == reattach_path_;
+                src_path_ = e.path;
+                reattach_path_.clear();
+                reattach_until_ = -1;
+                pipe_->set_gain(gain(now));
+                pipe_->set_delay(pcm_delay_ = 0);
+                pipe_->attach(fa::PipeTarget{e.pcm_fd, e.ctl_fd, e.rate, f});
+                if (!again) {
+                    route_->use_alt(true);
+                    engine_->reroute();
+                }
+                if (held_) {
+                    held_ = false;
+                    engine_->hold_output(false);
+                    if (player_ && player_->playing())
+                        engine_->resume();
+                }
+                last_volume_ = -1;
+                printf("funeos: bluetooth send %s, format 0x%04x, %u Hz%s\n", e.path.c_str(), e.format, e.rate,
+                       again ? ", reattached" : "");
+                break;
+            }
+        }
+        ::close(e.pcm_fd);
+        ::close(e.ctl_fd);
+        break;
+    case BtEvent::Closed:
+        if (e.path == live_path_) {
+            if (engine_)
+                engine_->live_end();
+            end_live(false);
+        } else if (e.path == src_path_) {
+            hold_output(now);
+        }
+        break;
+    case BtEvent::Volume:
+        if (player_) {
+            player_->set_volume(e.volume, now);
+            last_volume_ = player_->volume();
+        }
+        break;
+    case BtEvent::Remote:
+        if (!player_)
+            break;
+        if (e.value == "Play" && !player_->playing())
+            player_->toggle();
+        else if (e.value == "Pause" || e.value == "Stop")
+            player_->pause();
+        else if (e.value == "PlayPause")
+            player_->toggle();
+        else if (e.value == "Next")
+            player_->next();
+        else if (e.value == "Previous")
+            player_->prev();
+        break;
+    default:
+        break;
+    }
+}
+
+void BtLink::poll(int64_t now)
+{
+    if (!src_path_.empty() && pipe_ && pipe_->lost())
+        hold_output(now);
+    if (reattach_until_ >= 0 && now >= reattach_until_) {
+        src_path_ = reattach_path_;
+        route_back();
+    }
+    if (abs_pending_ && !src_path_.empty() && pipe_ && pipe_->frames() != abs_frames_) {
+        abs_pending_ = false;
+        abs_hold_until_ = now + kBtAbsHoldMs;
+    }
+    if (abs_hold_until_ >= 0 && now >= abs_hold_until_) {
+        abs_hold_until_ = -1;
+        if (!src_path_.empty() && pipe_)
+            pipe_->set_gain(gain(now));
+    }
+    if (!live_path_.empty() && engine_) {
+        if (engine_->live_active())
+            live_seen_ = true;
+        else if (live_seen_)
+            end_live(true);
+    }
+    if (!player_)
+        return;
+    bool playing = player_->playing();
+    if (playing != last_playing_) {
+        last_playing_ = playing;
+        BtCommand c;
+        c.type = BtCommand::Track;
+        c.track.status = playing ? "Playing" : "Paused";
+        bt_->post(c);
+    }
+    if (connected_.empty())
+        return;
+    int v = player_->volume();
+    if (v == last_volume_)
+        return;
+    last_volume_ = v;
+    if (!src_path_.empty() && pipe_)
+        pipe_->set_gain(gain(now));
+    BtCommand c;
+    c.type = BtCommand::Volume;
+    c.n = v;
+    bt_->post(c);
+}
+
+int BtLink::tick()
+{
+    if (!live_path_.empty() && engine_ && live_rate_) {
+        uint32_t d = uint32_t(uint64_t(engine_->live_delay()) * 10000 / live_rate_);
+        if (sent_delay_ == UINT32_MAX || uint32_t(std::abs(int64_t(d) - int64_t(sent_delay_))) >= kBtDelayStep) {
+            sent_delay_ = d;
+            BtCommand c;
+            c.type = BtCommand::ClientDelay;
+            c.path = live_path_;
+            c.n = int(d);
+            bt_->post(c);
+        }
+    }
+    bool headset = false;
+    if (m_.role == BtRole::Headphones)
+        for (auto& d : m_.devices)
+            headset = headset || d.connected;
+    if (!headset || avrcp_fd_ >= 0 || !in_)
+        return -1;
+    avrcp_fd_ = in_->open_avrcp();
+    return avrcp_fd_;
+}
+
+void BtLink::dropped(int fd)
+{
+    if (fd == avrcp_fd_)
+        avrcp_fd_ = -1;
+}
+
+}

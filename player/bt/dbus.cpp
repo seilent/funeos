@@ -9,6 +9,8 @@ namespace fd {
 namespace {
 
 const char* const kAgentPath = "/funeos/agent";
+const char* const kPlayerPath = "/funeos/player";
+const char* const kMpris = "org.mpris.MediaPlayer2.Player";
 const char* const kOm = "org.freedesktop.DBus.ObjectManager";
 const char* const kProps = "org.freedesktop.DBus.Properties";
 const int kTimeoutMs = 30000;
@@ -149,6 +151,17 @@ void append(DBusMessageIter* it, const BtArg& a)
         dbus_message_iter_open_container(it, DBUS_TYPE_VARIANT, "s", &v);
         dbus_message_iter_append_basic(&v, DBUS_TYPE_STRING, &s);
         dbus_message_iter_close_container(it, &v);
+        break;
+    case BtArg::VarI16: {
+        dbus_int16_t n = dbus_int16_t(a.i);
+        dbus_message_iter_open_container(it, DBUS_TYPE_VARIANT, "n", &v);
+        dbus_message_iter_append_basic(&v, DBUS_TYPE_INT16, &n);
+        dbus_message_iter_close_container(it, &v);
+        break;
+    }
+    case BtArg::EmptyDict:
+        dbus_message_iter_open_container(it, DBUS_TYPE_ARRAY, "{sv}", &arr);
+        dbus_message_iter_close_container(it, &arr);
         break;
     case BtArg::VarBytes: {
         dbus_message_iter_open_container(it, DBUS_TYPE_VARIANT, "ay", &v);
@@ -377,6 +390,10 @@ bool BtDbus::handle(DBusMessage* m)
         on_signal(m);
         return false;
     }
+    if (t == DBUS_MESSAGE_TYPE_METHOD_CALL && dbus_message_has_path(m, kPlayerPath)) {
+        on_player(m);
+        return true;
+    }
     if (t == DBUS_MESSAGE_TYPE_METHOD_CALL && dbus_message_has_path(m, kAgentPath)) {
         on_method(m);
         return true;
@@ -511,6 +528,162 @@ void BtDbus::agent_reply(uint32_t token, bool ok, const std::string& pin)
     if (r)
         dbus_message_unref(r);
     dbus_message_unref(m);
+}
+
+namespace {
+
+void entry_str(DBusMessageIter* d, const char* key, const char* sig, const void* val)
+{
+    DBusMessageIter e, v;
+    dbus_message_iter_open_container(d, DBUS_TYPE_DICT_ENTRY, nullptr, &e);
+    dbus_message_iter_append_basic(&e, DBUS_TYPE_STRING, &key);
+    dbus_message_iter_open_container(&e, DBUS_TYPE_VARIANT, sig, &v);
+    dbus_message_iter_append_basic(&v, sig[0], val);
+    dbus_message_iter_close_container(&e, &v);
+    dbus_message_iter_close_container(d, &e);
+}
+
+void metadata(DBusMessageIter* v, const BtTrack& t)
+{
+    DBusMessageIter m, e, var, arr;
+    dbus_message_iter_open_container(v, DBUS_TYPE_ARRAY, "{sv}", &m);
+    const char* id = "/funeos/track/0";
+    entry_str(&m, "mpris:trackid", "o", &id);
+    const char* title = t.title.c_str();
+    entry_str(&m, "xesam:title", "s", &title);
+    const char* album = t.album.c_str();
+    entry_str(&m, "xesam:album", "s", &album);
+    dbus_int64_t len = dbus_int64_t(t.length_us);
+    entry_str(&m, "mpris:length", "x", &len);
+    const char* key = "xesam:artist";
+    const char* artist = t.artist.c_str();
+    dbus_message_iter_open_container(&m, DBUS_TYPE_DICT_ENTRY, nullptr, &e);
+    dbus_message_iter_append_basic(&e, DBUS_TYPE_STRING, &key);
+    dbus_message_iter_open_container(&e, DBUS_TYPE_VARIANT, "as", &var);
+    dbus_message_iter_open_container(&var, DBUS_TYPE_ARRAY, "s", &arr);
+    dbus_message_iter_append_basic(&arr, DBUS_TYPE_STRING, &artist);
+    dbus_message_iter_close_container(&var, &arr);
+    dbus_message_iter_close_container(&e, &var);
+    dbus_message_iter_close_container(&m, &e);
+    dbus_message_iter_close_container(v, &m);
+}
+
+}
+
+void BtDbus::player_props(void* iter, bool all)
+{
+    DBusMessageIter* d = static_cast<DBusMessageIter*>(iter);
+    const char* status = track_.status.c_str();
+    entry_str(d, "PlaybackStatus", "s", &status);
+    dbus_int64_t pos = dbus_int64_t(track_.position_us);
+    entry_str(d, "Position", "x", &pos);
+    DBusMessageIter e, v;
+    const char* key = "Metadata";
+    dbus_message_iter_open_container(d, DBUS_TYPE_DICT_ENTRY, nullptr, &e);
+    dbus_message_iter_append_basic(&e, DBUS_TYPE_STRING, &key);
+    dbus_message_iter_open_container(&e, DBUS_TYPE_VARIANT, "a{sv}", &v);
+    metadata(&v, track_);
+    dbus_message_iter_close_container(&e, &v);
+    dbus_message_iter_close_container(d, &e);
+    if (!all)
+        return;
+    dbus_bool_t yes = TRUE;
+    for (const char* k : {"CanPlay", "CanPause", "CanGoNext", "CanGoPrevious", "CanControl"})
+        entry_str(d, k, "b", &yes);
+}
+
+void BtDbus::on_player(DBusMessage* m)
+{
+    DBusMessage* r = nullptr;
+    const char* member = dbus_message_get_member(m);
+    if (dbus_message_is_method_call(m, "org.freedesktop.DBus.Properties", "GetAll")) {
+        r = dbus_message_new_method_return(m);
+        DBusMessageIter it, d;
+        dbus_message_iter_init_append(r, &it);
+        dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &d);
+        player_props(&d, true);
+        dbus_message_iter_close_container(&it, &d);
+    } else if (dbus_message_is_method_call(m, "org.freedesktop.DBus.Properties", "Get")) {
+        const char *iface = nullptr, *name = nullptr;
+        static const char* const known[] = {"PlaybackStatus", "Position", "Metadata", "CanPlay", "CanPause",
+                                            "CanGoNext", "CanGoPrevious", "CanControl"};
+        bool ok = dbus_message_get_args(m, nullptr, DBUS_TYPE_STRING, &iface, DBUS_TYPE_STRING, &name,
+                                        DBUS_TYPE_INVALID) &&
+                  !strcmp(iface, kMpris);
+        bool have = false;
+        for (const char* k : known)
+            have = have || (ok && !strcmp(name, k));
+        if (!have) {
+            r = dbus_message_new_error(m, DBUS_ERROR_UNKNOWN_PROPERTY, "unknown property");
+        } else {
+            r = dbus_message_new_method_return(m);
+            DBusMessageIter it, v;
+            dbus_message_iter_init_append(r, &it);
+            std::string n = name;
+            if (n == "PlaybackStatus") {
+                const char* s = track_.status.c_str();
+                dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "s", &v);
+                dbus_message_iter_append_basic(&v, DBUS_TYPE_STRING, &s);
+            } else if (n == "Position") {
+                dbus_int64_t p = dbus_int64_t(track_.position_us);
+                dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "x", &v);
+                dbus_message_iter_append_basic(&v, DBUS_TYPE_INT64, &p);
+            } else if (n == "Metadata") {
+                dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "a{sv}", &v);
+                metadata(&v, track_);
+            } else {
+                dbus_bool_t yes = TRUE;
+                dbus_message_iter_open_container(&it, DBUS_TYPE_VARIANT, "b", &v);
+                dbus_message_iter_append_basic(&v, DBUS_TYPE_BOOLEAN, &yes);
+            }
+            dbus_message_iter_close_container(&it, &v);
+        }
+    } else if (dbus_message_has_interface(m, kMpris)) {
+        r = dbus_message_new_method_return(m);
+        BtInput in;
+        in.type = BtInput::Remote;
+        in.name = member ? member : "";
+        in_.push_back(in);
+    }
+    if (!r)
+        r = dbus_message_new_error(m, DBUS_ERROR_UNKNOWN_METHOD, "unknown");
+    if (conn_ && !dbus_message_get_no_reply(m))
+        dbus_connection_send(conn_, r, nullptr);
+    dbus_message_unref(r);
+}
+
+void BtDbus::player_state(const BtTrack& t)
+{
+    track_ = t;
+    if (!conn_)
+        return;
+    DBusMessage* m = dbus_message_new_signal(kPlayerPath, kProps, "PropertiesChanged");
+    DBusMessageIter it, d, a;
+    dbus_message_iter_init_append(m, &it);
+    const char* iface = kMpris;
+    dbus_message_iter_append_basic(&it, DBUS_TYPE_STRING, &iface);
+    dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &d);
+    player_props(&d, false);
+    dbus_message_iter_close_container(&it, &d);
+    dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "s", &a);
+    dbus_message_iter_close_container(&it, &a);
+    dbus_connection_send(conn_, m, nullptr);
+    dbus_message_unref(m);
+}
+
+uint32_t BtDbus::register_player(const std::string& adapter)
+{
+    DBusMessage* m = dbus_message_new_method_call("org.bluez", adapter.c_str(), "org.bluez.Media1", "RegisterPlayer");
+    if (!m)
+        return 0;
+    DBusMessageIter it, d;
+    dbus_message_iter_init_append(m, &it);
+    const char* path = kPlayerPath;
+    dbus_message_iter_append_basic(&it, DBUS_TYPE_OBJECT_PATH, &path);
+    dbus_message_iter_open_container(&it, DBUS_TYPE_ARRAY, "{sv}", &d);
+    player_props(&d, true);
+    dbus_message_iter_close_container(&it, &d);
+    return send(m, User, "");
 }
 
 }

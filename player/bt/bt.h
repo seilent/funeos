@@ -14,12 +14,13 @@ namespace fd {
 struct BtCommand {
     enum Type {
         Role, Connect, Disconnect, Forget, Pairing, Search, Pair, CloseWindow, Volume, Codec, Page, Player, PlayerSet,
-        Suspend, Resume
+        Suspend, Resume, Open, Release, ClientDelay, Track
     } type = Page;
     BtRole role = BtRole::Receiver;
     BtCodec codec = BtCodec::Auto;
     std::string path, value;
     int n = 0;
+    BtTrack track;
 };
 
 struct BtOptions {
@@ -31,14 +32,20 @@ struct BtOptions {
     BtSettings settings;
 };
 
-class Bt : private BtPort {
+class BtSend {
+public:
+    virtual ~BtSend() {}
+    virtual void post(const BtCommand& c) = 0;
+};
+
+class Bt : public BtSend, private BtPort {
 public:
     explicit Bt(const BtOptions& o);
     ~Bt() { stop(); }
     bool start();
     void stop();
     int event_fd() const { return efd_; }
-    void post(const BtCommand& c);
+    void post(const BtCommand& c) override;
     bool take(BtModel& m);
     bool take(BtEvent& e);
     bool blocks_suspend() const { return blocks_.load(); }
@@ -52,6 +59,8 @@ private:
     void close() override { dbus_.close(); }
     uint32_t call(const BtCall& c) override { return dbus_.call(c); }
     void agent_reply(uint32_t token, bool ok, const std::string& pin) override { dbus_.agent_reply(token, ok, pin); }
+    void player_state(const BtTrack& t) override { dbus_.player_state(t); }
+    uint32_t register_player(const std::string& adapter) override { return dbus_.register_player(adapter); }
     void loop();
     void deliver(int64_t now);
     void command(const BtCommand& c, int64_t now);

@@ -7,6 +7,8 @@
 #include <vector>
 #include "eq.h"
 #include "format.h"
+#include "live.h"
+#include "resample.h"
 #include "ring.h"
 #include "sink.h"
 #include "source.h"
@@ -18,7 +20,9 @@ constexpr int kMaxVolume = 255;
 constexpr int kOutputPort = 2;
 
 struct EngineEvent {
-    enum Type : uint8_t { Opened, OpenFailed, Started, Ended, Decoding, DecodeFailed, ReadFailed } type;
+    enum Type : uint8_t {
+        Opened, OpenFailed, Started, Ended, Decoding, DecodeFailed, ReadFailed, LiveEnded, SinkLost
+    } type;
     uint32_t gen = 0;
     uint32_t track = 0;
     PcmFormat fmt;
@@ -40,17 +44,18 @@ struct StreamStat {
 };
 
 struct DecodeCmd {
-    enum Type : uint8_t { Play, Edit, Seek, Extend, Hold, Reopen } type;
+    enum Type : uint8_t { Play, Edit, Seek, Extend, Hold, Reopen, Live, LiveEnd } type;
     std::vector<std::string>* queue;
     std::vector<uint32_t>* keys;
     uint32_t index;
     uint64_t frame;
     uint32_t key;
     bool has_key;
+    PcmFormat fmt{};
 };
 
 struct OutputCmd {
-    enum Type : uint8_t { Drop, Volume, Pause, Resume } type;
+    enum Type : uint8_t { Drop, Volume, Pause, Resume, Reroute } type;
     uint32_t lo;
     uint32_t hi;
     bool flush;
@@ -74,14 +79,19 @@ public:
     void seek_key(uint64_t frame, uint32_t key);
     void pause();
     void resume();
+    void hold_output(bool on);
     void set_volume(int value, bool known);
     void set_eq(EqSet* set);
     void hold();
     void reopen();
+    void live(int fd, const PcmFormat& f, const LiveParams& p);
+    void live_end();
+    void reroute();
     bool poll(EngineEvent& ev);
 
     bool rt() const { return rt_; }
     bool paused() const { return paused_.load(); }
+    bool output_held() const { return out_hold_.load(); }
     bool held() const { return held_ack_.load() == hold_req_ && held_.load(); }
     int output_tid() const { return out_tid_.load(); }
     int decode_tid() const { return dec_tid_.load(); }
@@ -95,6 +105,12 @@ public:
     uint32_t read_calls() const { return read_calls_.load(); }
     uint32_t queued_ahead() const;
     bool final_end(uint32_t gen) const;
+    bool live_active() const { return live_on_.load(); }
+    uint32_t live_drops() const { return live_drops_.load(); }
+    uint32_t live_underruns() const { return live_under_.load(); }
+    int32_t live_drift() const { return live_drift_.load(); }
+    uint32_t live_fill() const { return live_fill_.load(); }
+    uint32_t live_delay() const { return live_delay_.load(); }
     size_t rt_bytes() const { return rt_bytes_; }
     size_t locked_bytes() const { return locked_bytes_; }
 
@@ -152,6 +168,7 @@ private:
     size_t locked_bytes_ = 0;
     std::atomic<bool> quit_{false};
     std::atomic<bool> paused_{false};
+    std::atomic<bool> out_hold_{false};
     std::atomic<bool> held_{false};
     std::atomic<uint32_t> held_ack_{0};
     uint32_t hold_req_ = 0;
@@ -170,6 +187,19 @@ private:
     std::atomic<uint32_t> last_end_{0};
     std::atomic<uint32_t> cmd_done_{0};
     uint32_t cmd_seq_ = 0;
+    Resampler live_rs_{(kRsServoPhases + 1) * kRsServoTaps};
+    LiveServo servo_;
+    int32_t* live_in_ = nullptr;
+    uint8_t* live_buf_ = nullptr;
+    std::atomic<uint32_t> live_p_ms_{200};
+    std::atomic<uint32_t> live_b_ms_{60};
+    std::atomic<bool> live_on_{false};
+    std::atomic<bool> live_eof_{false};
+    std::atomic<uint32_t> live_drops_{0};
+    std::atomic<uint32_t> live_under_{0};
+    std::atomic<int32_t> live_drift_{0};
+    std::atomic<uint32_t> live_fill_{0};
+    std::atomic<uint32_t> live_delay_{0};
 };
 
 }

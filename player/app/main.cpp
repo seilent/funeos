@@ -16,6 +16,7 @@
 
 #include "../audio/src/jack.h"
 #include "../bt/bt.h"
+#include "../bt/link.h"
 #include "../core/input.h"
 #include "../core/markers.h"
 #include "../gfx/font.h"
@@ -1096,12 +1097,15 @@ int main(int argc, char** argv)
     std::unique_ptr<fa::AlsaSink> sink;
     std::unique_ptr<fa::AlsaMixer> mixer;
 #endif
+    fa::PipeSink bt_pipe;
+    std::unique_ptr<fa::RouteSink> route;
     std::unique_ptr<fa::Engine> engine;
 #ifdef FD_ALSA
     if (env("FUNEOS_NO_AUDIO", "0") == "0" && access((env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/noaudio").c_str(), F_OK) != 0) {
         sink = std::make_unique<fa::AlsaSink>(0, 0);
+        route = std::make_unique<fa::RouteSink>(sink.get(), &bt_pipe);
         mixer = std::make_unique<fa::AlsaMixer>(0);
-        engine = std::make_unique<fa::Engine>(sink.get(), mixer->ok() ? mixer.get() : nullptr);
+        engine = std::make_unique<fa::Engine>(route.get(), mixer->ok() ? mixer.get() : nullptr);
         if (!engine->start(10)) {
             fprintf(stderr, "funeos: audio engine start failed\n");
             engine.reset();
@@ -1114,6 +1118,7 @@ int main(int argc, char** argv)
 #endif
     Player player(engine.get());
     player.attach(&persist, dirs.data, dirs.root);
+    BtLink bt_link(bt.get(), engine.get(), &player, route.get(), &bt_pipe, &in);
     rd.player = &player;
     rd.engine = engine.get();
     if (sys)
@@ -1260,6 +1265,11 @@ int main(int argc, char** argv)
                 uint64_t x;
                 if (read(hfd, &x, sizeof x) > 0)
                     mk.heartbeat(nms);
+                if (bt) {
+                    int afd = bt_link.tick();
+                    if (afd >= 0)
+                        watch(afd);
+                }
                 if (jack && headset.reread() && headset.state() == 0)
                     player.pause();
                 app.set_jack(jack && headset.state() == 0);
@@ -1285,19 +1295,26 @@ int main(int argc, char** argv)
                 sys->on_uevent();
             } else if (bt && fd == bt->event_fd()) {
                 BtModel m;
-                if (bt->take(m) && (m.up != bt_up || m.off != bt_off)) {
-                    bt_up = m.up;
-                    bt_off = m.off;
-                    printf("funeos: bluetooth %s, role %s\n", m.off ? "off" : m.up ? "up" : "down",
-                           m.role == BtRole::Receiver ? "receiver" : "headphones");
+                if (bt->take(m)) {
+                    bt_link.on_model(m, nms);
+                    if (m.up != bt_up || m.off != bt_off) {
+                        bt_up = m.up;
+                        bt_off = m.off;
+                        printf("funeos: bluetooth %s, role %s\n", m.off ? "off" : m.up ? "up" : "down",
+                               m.role == BtRole::Receiver ? "receiver" : "headphones");
+                    }
                 }
                 BtEvent be;
-                while (bt->take(be)) {
-                }
+                while (bt->take(be))
+                    bt_link.on_event(be, nms);
             } else if (!in.read(fd, evs)) {
                 epoll_ctl(ep, EPOLL_CTL_DEL, fd, nullptr);
+                in.drop(fd);
+                bt_link.dropped(fd);
             }
         }
+        if (bt)
+            bt_link.poll(nms);
         in.tick(nms, evs);
         while (next_step < script.size() && nms >= start_ms + script[next_step].at) {
             apply_step(script[next_step], nms, in, app, evs);
@@ -1305,8 +1322,16 @@ int main(int argc, char** argv)
         }
         hold = library.scanning();
         app.set_scan(library.scanning(), library.found());
-        for (const Event& e : evs)
-            app.event(e, nms);
+        for (const Event& e : evs) {
+            if (e.kind == Ev::MediaPlay) {
+                if (!player.playing())
+                    player.toggle();
+            } else if (e.kind == Ev::MediaPause) {
+                player.pause();
+            } else {
+                app.event(e, nms);
+            }
+        }
         evs.clear();
         app.tick(nms);
         if (sys) {

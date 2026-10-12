@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <pthread.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
 
@@ -532,6 +533,7 @@ bool ArtService::start(const std::string& cache_root, const std::string& data_di
     if (efd_ < 0 || !arena_.init(kArtArena))
         return false;
     th_ = std::thread([this] { run(); });
+    pthread_setname_np(th_.native_handle(), "fd-art");
     return true;
 }
 

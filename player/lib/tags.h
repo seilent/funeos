@@ -5,7 +5,7 @@
 
 namespace fd {
 
-enum class Format { None, Flac, Mp3, Mp4, Wav };
+enum class Format { None, Flac, Mp3, Mp4, Wav, Ape, Dsf, Dff };
 enum class ArtKind : uint8_t { None, Jpeg, Png };
 
 struct ArtRef {

@@ -15,6 +15,30 @@ headers=(
     "dr_flac.h https://raw.githubusercontent.com/mackron/dr_libs/$dr_rev/dr_flac.h 111144e778f55738db6851cb226015c419e00d04b916a09506d4856d9cff945c"
     "dr_wav.h https://raw.githubusercontent.com/mackron/dr_libs/$dr_rev/dr_wav.h 03e70c1a2d9787cd7ed3e966c075bea7bac6373f759db9cd7ca9ccdfc4ec4493"
 )
+demac_rev=a6b7321d9f8b2ec4d4b810391d5eb377b25d850d
+demac_url=https://raw.githubusercontent.com/Rockbox/rockbox/$demac_rev/lib/rbcodec/codecs/demac/libdemac
+demac_files=(
+    "crc.c b99e43635d495aba13484df7b7cff59186d0167d873ffa0db9506488036ce413"
+    "decoder.c 623cd16fbada395dfecc04b3c6fa7059809bd9bb1de8b00e0808ac06b30127dd"
+    "decoder.h f2cb503e4e34abd57bc7f2054517a82626fc09c57e8c8262a70eaf7b9d3fea7e"
+    "demac.h d8024e950fd369a822a984bbf1c269d98da66746fa309b5f853d5c14f479120d"
+    "demac_config.h 546e04dff692b405f41cd0f0b05c584d730f427de3bd9a9186d51cde97fe4bac"
+    "entropy.c 0ce2927d0e1105a9418c830f156013d181bea46fe5b4900d9940367e8399fabb"
+    "entropy.h 6ea8f2bd66601f7d280db908d52a0102360b69e71e22d4144f5702025892827d"
+    "filter.c f80a0b918d249be23b2a7a36d70f4386e076c088b8cd43c8937c55e4e048c5b5"
+    "filter.h fc204b87ee16bae05d23e2bbef25f6f955df7e29073de2e2ec1c1fd4d8ce7863"
+    "filter_1280_15.c 98f8197bb3d26b0c3aa23767430b43a27441495ac28942e5477a4665e5fa975f"
+    "filter_16_11.c 78a4fe10db045d4f7d368be9c11cc952bbce9b01dd461476703b99c1432d2dfb"
+    "filter_256_13.c f813ea4f0d9b26b510e65694ac997806587e406e3d1c609b38a551ef3db195e5"
+    "filter_32_10.c fd53bb236d3e0dd910276037251cc067bb7b6b1cd82b5c047bb2151d05dbc685"
+    "filter_64_11.c 241d1856e34710944f8fae59daba1dde2a17d28ed396bd003664793bfc40e68b"
+    "parser.c 9f37090809e24e0effc0daf0e9c802b5bc3a3f9ae3b2b16c0f7c0a80c829c5b6"
+    "parser.h e905d68ed38b75825fd6fdc38dbc5450738d5d853181e3a3dd03128db4dd039c"
+    "predictor.c 608eb4b773dfd9ffbfb9ee52a5daa858ea47f50bbf05b46c9c9c4a73ea285cab"
+    "predictor.h 09055c5e93ae3fc93ba7dc2b88a985529d035e4800a5ad6d22dcd00c10cc97f4"
+    "vector_math_generic.h f09c4b5ed34db0dafb59a3c3e1aa6022d719c52956a9f272d9af457a63432562"
+    "vector_math16_mmx.h e084a1b81bcbaca2bc48b948dd4e7b1f86b59395f9e6f6d1626eac162f604504"
+)
 tarballs=(
     "tinyalsa-2.0.0 https://github.com/tinyalsa/tinyalsa/archive/refs/tags/v2.0.0.tar.gz 573ae0b2d3480851c1d2a12503ead2beea27f92d44ed47b74b553ba947994ef1"
     "libmad-0.15.1b https://deb.debian.org/debian/pool/main/libm/libmad/libmad_0.15.1b.orig.tar.gz bbfac3ed6bfbc2823d3775ebb931087371e142bb0e9bb1bee51a76a6e0078690"
@@ -50,6 +74,12 @@ mkdir -p "$cache/inc" "$cache/src" "$out"
 for d in "${headers[@]}"; do
     read -r name url sha <<<"$d"
     fetch "$url" "$cache/inc/$name" "$sha"
+done
+demac=$cache/src/demac-$demac_rev
+mkdir -p "$demac"
+for d in "${demac_files[@]}"; do
+    read -r name sha <<<"$d"
+    fetch "$demac_url/$name" "$demac/$name" "$sha"
 done
 for d in "${tarballs[@]}"; do
     read -r name url sha <<<"$d"
@@ -113,6 +143,19 @@ build() {
         [[ $s == *.cpp ]] && c=$cxx
         list+=("$c|$alac/$s|$obj/alac/$s.o|-w -DTARGET_RT_LITTLE_ENDIAN=1 -I$alac")
     done
+    local dgen=$out/$target/gen/demac
+    mkdir -p "$dgen"
+    sed -e 's/for (symbol = 0; (uint32_t)counts\[symbol+1\] \* rc->help <= rc->low;/for (symbol = 0; symbol < MODEL_ELEMENTS - 1 \&\& (uint32_t)counts[symbol+1] * rc->help <= rc->low;/' \
+        -e 's/uint32_t lim = 1 << (rice->k + 4);/uint32_t lim = rice->k < 28 ? 1u << (rice->k + 4) : 0x80000000u;/' \
+        "$demac/entropy.c" > "$dgen/entropy.c.tmp"
+    grep -q 'symbol < MODEL_ELEMENTS - 1 && (uint32_t)counts\[symbol+1\]' "$dgen/entropy.c.tmp" &&
+        grep -q 'uint32_t lim = rice->k < 28 ? 1u << (rice->k + 4) : 0x80000000u;' "$dgen/entropy.c.tmp" ||
+        { echo "build.sh: entropy.c patch failed" >&2; exit 1; }
+    cmp -s "$dgen/entropy.c.tmp" "$dgen/entropy.c" 2>/dev/null && rm "$dgen/entropy.c.tmp" || mv "$dgen/entropy.c.tmp" "$dgen/entropy.c"
+    list+=("$cc|$dgen/entropy.c|$obj/demac/entropy.o|-w -fwrapv -I$demac")
+    for s in crc decoder filter_1280_15 filter_16_11 filter_256_13 filter_32_10 filter_64_11 parser predictor; do
+        list+=("$cc|$demac/$s.c|$obj/demac/$s.o|-w -fwrapv -I$demac")
+    done
     local ogen=$out/$target/gen/ogg
     mkdir -p "$ogen/ogg"
     sed -e 's/@INCLUDE_INTTYPES_H@/0/; s/@INCLUDE_STDINT_H@/1/; s/@INCLUDE_SYS_TYPES_H@/1/' \
@@ -136,9 +179,9 @@ build() {
     for s in info internal opusfile stream; do
         list+=("$cc|$opusfile/src/$s.c|$obj/opusfile/$s.o|-w -DOP_FIXED_POINT -DOP_DISABLE_FLOAT_API -DOP_DISABLE_HTTP -DOP_HAVE_LRINTF -I$opusfile/include -I$opus/include $ogginc")
     done
-    local inc="-I$here/src -I$cache/inc -I$mad -I$alac ${fdk_inc[*]} -I$tremor -I$opusfile/include -I$opus/include $ogginc"
-    for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg alac mp4 engine output queue session state jack resample \
-        pipesink; do
+    local inc="-I$here/src -I$cache/inc -I$demac -I$mad -I$alac ${fdk_inc[*]} -I$tremor -I$opusfile/include -I$opus/include $ogginc"
+    for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg dec_ape dec_dsd alac mp4 engine output queue session state \
+        jack resample pipesink; do
         local x=""
         [[ $s == output || $s == pipesink || $s == resample ]] && x="-fno-exceptions -fno-rtti"
         [[ $s == eq ]] && x=-fno-exceptions
@@ -187,10 +230,11 @@ build() {
     done
 
     local libobjs fa_objs
-    mapfile -t libobjs < <(find "$obj/fdk" "$obj/mad" "$obj/alac" "$obj/ogg" "$obj/tremor" "$obj/opus" "$obj/opusfile" -name '*.o' | sort)
+    mapfile -t libobjs < <(find "$obj/fdk" "$obj/mad" "$obj/alac" "$obj/ogg" "$obj/tremor" "$obj/opus" "$obj/opusfile" \
+        "$obj/demac" -name '*.o' | sort)
     fa_objs=()
-    for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg alac mp4 engine output queue session state jack resample \
-        pipesink; do
+    for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg dec_ape dec_dsd alac mp4 engine output queue session state \
+        jack resample pipesink; do
         fa_objs+=("$obj/fa/$s.o")
     done
     local ldflags=(-Wl,--gc-sections -lpthread)

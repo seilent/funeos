@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <poll.h>
+#include <pthread.h>
 #include <sys/eventfd.h>
 #include <time.h>
 #include <unistd.h>
@@ -45,6 +46,7 @@ bool Bt::start()
     if (efd_ < 0 || wake_ < 0)
         return false;
     th_ = std::thread([this] { loop(); });
+    pthread_setname_np(th_.native_handle(), "fd-bt");
     return true;
 }
 

@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
+#include <pthread.h>
 
 #include "../lib/persist.h"
 #include "../lib/util.h"
@@ -367,8 +368,10 @@ void EqStore::relist(bool card)
         want_ = true;
         card_ = card;
     }
-    if (!th_.joinable())
+    if (!th_.joinable()) {
         th_ = std::thread([this] { run(); });
+        pthread_setname_np(th_.native_handle(), "fd-eqstore");
+    }
     cv_.notify_all();
 }
 

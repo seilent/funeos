@@ -235,6 +235,7 @@ void BtCore::drop_stack()
     writes_.clear();
     reconnect_at_.clear();
     connects_.clear();
+    pairs_.clear();
     polls_.clear();
     opens_.clear();
     selects_.clear();
@@ -246,8 +247,9 @@ void BtCore::drop_stack()
     m_.adapter.clear();
     m_.powered = m_.discoverable = m_.pairable = m_.discovering = false;
     m_.uuids.clear();
-    m_.window = BtWindow::None;
+    m_.window = m_.pending = BtWindow::None;
     m_.pair_target.clear();
+    m_.pair_failed.clear();
     m_.devices.clear();
     m_.pcms.clear();
     m_.players.clear();
@@ -569,6 +571,18 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
             return;
         }
     connects_.erase(id);
+    auto pr = pairs_.find(id);
+    if (pr != pairs_.end()) {
+        std::string path = pr->second;
+        pairs_.erase(pr);
+        if (!r.ok) {
+            if (m_.pair_target == path)
+                m_.pair_target.clear();
+            m_.pair_failed = path;
+            dirty_ = true;
+        }
+        return;
+    }
     auto sel = selects_.find(id);
     if (sel != selects_.end()) {
         std::string path = sel->second;
@@ -661,6 +675,7 @@ void BtCore::begin_switch(BtRole r, const std::string& target, bool boot, int64_
     if (port_.run(role_args(r), nullptr) != 0) {
         sw_ = Switch();
         m_.switching = false;
+        m_.pending = BtWindow::None;
         fail(BtRow::Bluealsad, now);
         return;
     }
@@ -689,6 +704,13 @@ void BtCore::switch_done(int64_t now)
     m_.switching = false;
     fails_ = 0;
     dirty_ = true;
+    m_.pending = BtWindow::None;
+    if (s.window == BtWindow::Receiver)
+        open_pairing(now);
+    else if (s.window == BtWindow::Source)
+        search(now);
+    if (!s.pair.empty())
+        pair(s.pair, now);
     if (s.boot) {
         reconnect_boot(now);
         return;
@@ -738,8 +760,12 @@ void BtCore::connect(const std::string& path, int64_t now)
     }
     if (d->connected)
         return;
-    if (want == BtRole::Headphones)
+    if (want == BtRole::Headphones) {
+        for (auto& o : m_.devices)
+            if (o.connected && o.path != path && has(o.uuids, kBtSinkUuid))
+                call(kBluez, o.path, "org.bluez.Device1", "Disconnect");
         allowed_headset_ = path;
+    }
     connects_[call(kBluez, path, "org.bluez.Device1", "Connect")] = path;
 }
 
@@ -753,12 +779,24 @@ void BtCore::forget(const std::string& path)
 {
     if (dev(path) && !m_.adapter.empty())
         call(kBluez, m_.adapter, "org.bluez.Adapter1", "RemoveDevice", {BtArg::path(path)});
+    if (m_.last_phone == path)
+        m_.last_phone.clear();
+    if (m_.last_headset == path)
+        m_.last_headset.clear();
+    if (allowed_headset_ == path)
+        allowed_headset_.clear();
+    dirty_ = true;
 }
 
 void BtCore::open_pairing(int64_t now)
 {
     if (m_.role != BtRole::Receiver)
         set_role(BtRole::Receiver, "", now);
+    if (sw_.active) {
+        sw_.window = m_.pending = BtWindow::Receiver;
+        dirty_ = true;
+        return;
+    }
     m_.window = BtWindow::Receiver;
     m_.window_end = now + kBtWindowMs;
     m_.pair_target.clear();
@@ -771,8 +809,14 @@ void BtCore::search(int64_t now)
 {
     if (m_.role != BtRole::Headphones)
         set_role(BtRole::Headphones, "", now);
+    if (sw_.active) {
+        sw_.window = m_.pending = BtWindow::Source;
+        dirty_ = true;
+        return;
+    }
     m_.window = BtWindow::Source;
     m_.window_end = now + kBtWindowMs;
+    m_.pair_failed.clear();
     adapter_set("Pairable", true);
     if (!m_.adapter.empty())
         call(kBluez, m_.adapter, "org.bluez.Adapter1", "StartDiscovery");
@@ -786,12 +830,24 @@ void BtCore::pair(const std::string& path, int64_t now)
     if (!dev(path))
         return;
     m_.pair_target = path;
-    call(kBluez, path, "org.bluez.Device1", "Pair");
+    m_.pair_failed.clear();
+    dirty_ = true;
+    if (sw_.active) {
+        sw_.pair = path;
+        return;
+    }
+    pairs_[call(kBluez, path, "org.bluez.Device1", "Pair")] = path;
     dirty_ = true;
 }
 
 void BtCore::close_window()
 {
+    if (sw_.active && sw_.window != BtWindow::None) {
+        sw_.window = m_.pending = BtWindow::None;
+        sw_.pair.clear();
+        m_.pair_target.clear();
+        dirty_ = true;
+    }
     if (m_.window == BtWindow::None)
         return;
     if (m_.window == BtWindow::Source && !m_.adapter.empty())
@@ -848,6 +904,7 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now)
         if (m_.volume > kBtFirstVolume) {
             m_.volume = kBtFirstVolume;
             post(BtEvent::Volume, d.path, m_.volume);
+            ev_.back().value = "clamp";
         }
     }
     if (!d.connected) {
@@ -897,6 +954,8 @@ void BtCore::check_device(BtDevice& d, int64_t now)
     if (m_.role == BtRole::Headphones && fits && !allowed_headset_.empty() && d.path != allowed_headset_)
         fits = false;
     if (!fits) {
+        if (!has(d.uuids, want) && has(d.uuids, role_uuid(m_.role)))
+            post(BtEvent::WrongRole, d.path);
         disconnect(d.path);
         return;
     }
@@ -1219,6 +1278,7 @@ void BtCore::tick(int64_t now)
         else if (sw_.deadline && now >= sw_.deadline) {
             sw_ = Switch();
             m_.switching = false;
+            m_.pending = BtWindow::None;
             fail(BtRow::Bluealsad, now);
             return;
         }

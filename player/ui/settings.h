@@ -22,27 +22,32 @@ struct SettingsInfo {
     int file_bits = 0;
     std::string pcm_format, version, binary, root, eq;
     int64_t wall = 0;
+    BtRole bt_role = BtRole::Receiver;
+    bool headset = false, codec_pending = false;
 
     bool operator==(const SettingsInfo& o) const
     {
         return usb_offered == o.usb_offered && dock_file == o.dock_file && card_out == o.card_out &&
                jack_out == o.jack_out && updating == o.updating && sys == o.sys && songs == o.songs && scanning == o.scanning && file_rate == o.file_rate &&
                pcm_rate == o.pcm_rate && file_bits == o.file_bits && pcm_format == o.pcm_format &&
-               version == o.version && binary == o.binary && root == o.root && eq == o.eq && wall / 60 == o.wall / 60;
+               version == o.version && binary == o.binary && root == o.root && eq == o.eq && wall / 60 == o.wall / 60 &&
+               bt_role == o.bt_role && headset == o.headset && codec_pending == o.codec_pending;
     }
     bool operator!=(const SettingsInfo& o) const { return !(*this == o); }
 };
 
 class SettingsPage {
 public:
-    enum class Act { None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq };
+    enum class Act { None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, Codec, PairPhone };
     enum class Key : uint8_t {
         None,
         Output,
         VolumeStep,
+        BtCodec,
         SampleRate,
         Replaygain,
         Eq,
+        PairPhone,
         Folders,
         Folder,
         Rescan,
@@ -74,6 +79,7 @@ public:
     void set_prefs(const Prefs& p, int64_t now);
     const Prefs& prefs() const { return prefs_; }
     UsbMode usb_draft() const { return usb_draft_; }
+    BtCodec codec_draft() const { return codec_draft_; }
     const std::tm& clock_draft() const { return clock_; }
     std::tm clock_apply(int64_t wall) const;
     void confirm(int64_t now);
@@ -132,6 +138,10 @@ private:
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
     bool draw_row(Canvas& c, int i, int top, int64_t now);
     std::string clock_value(Key k) const;
+    BtCodec active_codec() const
+    {
+        return info_.bt_role == BtRole::Receiver ? prefs_.bt_codec : prefs_.bt_codec_headphones;
+    }
     void clock_step(Key k, int delta);
     Rect content_rect() const;
     pos64 view() const;
@@ -147,6 +157,7 @@ private:
     bool editing_ = false;
     Key edit_key_ = Key::None;
     UsbMode usb_draft_ = UsbMode::Storage;
+    BtCodec codec_draft_ = BtCodec::Auto;
     std::tm clock_{};
     Key clock_key_ = Key::None;
     Swap swaps_[(int)Key::Count];

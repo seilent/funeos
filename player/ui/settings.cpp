@@ -100,6 +100,8 @@ void SettingsPage::set_info(const SettingsInfo& info, int64_t now)
 {
     if (info == info_)
         return;
+    if (editing_ && edit_key_ == Key::BtCodec && info.bt_role != info_.bt_role)
+        end_edit(true, now);
     info_ = info;
     build(now);
 }
@@ -119,6 +121,7 @@ bool SettingsPage::editable(const SRow& r) const
     switch (r.key) {
     case Key::Output:
     case Key::VolumeStep:
+    case Key::BtCodec:
     case Key::Accent:
     case Key::Saver:
     case Key::ScreenOff:
@@ -194,11 +197,16 @@ void SettingsPage::build(int64_t now)
         ov = "no jack";
     else if (prefs_.output == OutputPref::Bluetooth)
         ov = "bluetooth (not present)";
+    if (prefs_.output == OutputPref::Bluetooth && info_.headset)
+        ov = "bluetooth";
     row(Key::Output, "output", ov, false);
     row(Key::VolumeStep, "volume step", std::to_string(prefs_.volume_step) + "%", false);
+    BtCodec cv = editing_ && edit_key_ == Key::BtCodec ? codec_draft_ : active_codec();
+    row(Key::BtCodec, "bluetooth codec", std::string(codec_word(cv)) + (info_.codec_pending ? " (pending)" : ""), false);
     row(Key::SampleRate, "sample rate", info_.pcm_rate ? "auto " + std::to_string(info_.pcm_rate) : "auto", true);
     row(Key::Replaygain, "replaygain", "off", true);
     row(Key::Eq, "eq", info_.eq.empty() ? "off" : info_.eq, true);
+    row(Key::PairPhone, "pair a phone", "", true);
     label("library");
     row(Key::Folders, "library folders", "1 on", true);
     if (folders_open_)
@@ -313,6 +321,7 @@ bool SettingsPage::focus_on(Key k, int64_t now)
         return false;
     set_focus(i, now, false);
     ensure_visible(now);
+    dirty_ = true;
     return true;
 }
 
@@ -400,6 +409,7 @@ void SettingsPage::begin_edit(int64_t now)
 {
     original_ = prefs_;
     usb_draft_ = prefs_.usb_mode;
+    codec_draft_ = active_codec();
     edit_key_ = focus_key();
     if (edit_key_ >= Key::Year && edit_key_ <= Key::Minute)
         clock_ = local_of(info_.wall);
@@ -412,8 +422,15 @@ void SettingsPage::end_edit(bool revert, int64_t now)
     if (!editing_)
         return;
     editing_ = false;
-    if (revert)
+    if (revert) {
+        Prefs keep = prefs_;
         prefs_ = original_;
+        prefs_.bt_role = keep.bt_role;
+        prefs_.bt_codec = keep.bt_codec;
+        prefs_.bt_codec_headphones = keep.bt_codec_headphones;
+        prefs_.bt_last_phone = keep.bt_last_phone;
+        prefs_.bt_last_headset = keep.bt_last_headset;
+    }
     edit_key_ = Key::None;
     build(now);
 }
@@ -428,9 +445,31 @@ bool SettingsPage::step_value(int d, int64_t now)
 {
     Prefs p = prefs_;
     switch (edit_key_) {
-    case Key::Output:
-        p.output = (OutputPref)std::clamp((int)p.output + d, 0, 2);
+    case Key::Output: {
+        std::vector<OutputPref> list = {OutputPref::Auto, OutputPref::Headphones};
+        if (info_.headset)
+            list.push_back(OutputPref::Bluetooth);
+        auto it = std::find(list.begin(), list.end(), p.output);
+        if (it == list.end()) {
+            if (d > 0)
+                return false;
+            p.output = list.back();
+        } else {
+            p.output = list[(size_t)std::clamp((int)(it - list.begin()) + d, 0, (int)list.size() - 1)];
+        }
         break;
+    }
+    case Key::BtCodec: {
+        std::vector<BtCodec> list = codec_steps(info_.bt_role);
+        auto it = std::find(list.begin(), list.end(), codec_draft_);
+        int i = it == list.end() ? 0 : (int)(it - list.begin());
+        BtCodec c = list[(size_t)std::clamp(i + d, 0, (int)list.size() - 1)];
+        if (c == codec_draft_)
+            return false;
+        codec_draft_ = c;
+        build(now);
+        return false;
+    }
     case Key::VolumeStep:
         p.volume_step = step_in(token_steps(tok::settings_volumeSteps), p.volume_step, d);
         break;
@@ -478,6 +517,8 @@ SettingsPage::Act SettingsPage::apply_edit(int64_t now)
     end_edit(false, now);
     if (k == Key::UsbMode)
         return Act::UsbMode;
+    if (k == Key::BtCodec)
+        return codec_draft_ == active_codec() ? Act::None : Act::Codec;
     if (k >= Key::Year && k <= Key::Minute) {
         clock_key_ = k;
         return Act::Clock;
@@ -562,6 +603,8 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         return info_.scanning ? Act::None : Act::Rescan;
     if (r.key == Key::UsbStorage)
         return Act::UsbStorage;
+    if (r.key == Key::PairPhone)
+        return Act::PairPhone;
     if (r.key == Key::Update)
         return info_.updating ? Act::None : Act::Update;
     return Act::None;

@@ -6,6 +6,8 @@
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
+#include "../bt/bt.h"
+#include "btstate.h"
 #include "player.h"
 #include "tiles.h"
 
@@ -33,6 +35,15 @@ public:
     void cancel_touch() { touch_down_ = swallow_ = false; }
     void touched(int64_t now);
     void set_battery(const int* battery) { battery_ = battery; }
+    void set_bluetooth(const bool* glyph) { bt_glyph_ = glyph; }
+    void set_phone(const BtPhone* p, BtSend* send)
+    {
+        phone_ = p;
+        send_ = send;
+    }
+    bool want_variant() const { return phone_ && phone_->active; }
+    bool variant() const { return variant_; }
+    void set_variant(bool v, int64_t now);
     void reset_focus(int64_t now);
 
 private:
@@ -40,7 +51,7 @@ private:
         uint32_t track = 0xFFFFFFFFu;
         uint32_t album = 0xFFFFFFFFu;
         uint32_t dur = 0;
-        std::string artist, album_title, title, next;
+        std::string artist, album_title, title, next, from;
     };
     struct Look {
         fx shift = 0, alpha = kOne, art_alpha = kOne, art_scale = kOne;
@@ -52,6 +63,7 @@ private:
     void toggle_ring(int i, int64_t now);
     fx idle_alpha(int64_t now) const { return idle_fade_.at(now); }
     bool swapping(int64_t now) const;
+    bool ticking() const;
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
 
     Fonts& fonts_;
@@ -71,6 +83,11 @@ private:
     std::string glyph_shown_[3];
     const int* battery_ = nullptr;
     int battery_drawn_ = -2;
+    const bool* bt_glyph_ = nullptr;
+    bool bt_drawn_ = false;
+    const BtPhone* phone_ = nullptr;
+    BtSend* send_ = nullptr;
+    bool variant_ = false;
     bool dirty_ = true;
     int64_t next_tick_ = -1;
     bool touch_down_ = false;

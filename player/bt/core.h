@@ -61,9 +61,9 @@ struct BtModel {
     std::string adapter, address, alias;
     bool powered = false, discoverable = false, pairable = false, discovering = false;
     std::vector<std::string> uuids;
-    BtWindow window = BtWindow::None;
+    BtWindow window = BtWindow::None, pending = BtWindow::None;
     int64_t window_end = 0;
-    std::string pair_target;
+    std::string pair_target, pair_failed;
     std::vector<BtDevice> devices;
     std::vector<BtPcm> pcms;
     std::vector<BtPlayer> players;
@@ -72,7 +72,7 @@ struct BtModel {
 };
 
 struct BtEvent {
-    enum Type { Volume, Paired, Unsupported, Lost, Suspended, Resumed, Ready, Opened, OpenFailed, Closed, Remote };
+    enum Type { Volume, Paired, Unsupported, Lost, Suspended, Resumed, Ready, Opened, OpenFailed, Closed, Remote, WrongRole };
     Type type = Volume;
     int volume = 0;
     std::string path, value;
@@ -155,6 +155,8 @@ private:
         BtRole role = BtRole::Receiver;
         std::string target;
         bool boot = false;
+        BtWindow window = BtWindow::None;
+        std::string pair;
         int64_t deadline = 0, settle_at = 0;
         uint32_t get = 0;
     };
@@ -213,7 +215,7 @@ private:
     int64_t redo_at_ = -1, adapter_deadline_ = -1, poll_at_ = -1;
     std::vector<int64_t> reconnect_at_;
     std::string reconnect_dev_, allowed_headset_;
-    std::map<uint32_t, std::string> connects_, polls_, opens_, selects_;
+    std::map<uint32_t, std::string> connects_, polls_, opens_, selects_, pairs_;
     std::map<std::string, std::string> transports_;
     BtTrack track_;
     bool player_up_ = false;

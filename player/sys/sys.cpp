@@ -109,9 +109,7 @@ void Sys::collect()
             push({SysEvent::LowBattery, SdNote::CardError, b.capacity});
             continue;
         }
-        if (sd_.state() == SdState::Exported)
-            sd_.unexport(false, true);
-        poweroff_ = true;
+        power_off_now();
     }
 }
 
@@ -221,6 +219,13 @@ PowerOff Sys::power_off(bool confirmed)
     }
     poweroff_ = true;
     return PowerOff::Started;
+}
+
+void Sys::power_off_now()
+{
+    if (sd_.state() == SdState::Exported)
+        sd_.unexport(false, true);
+    poweroff_ = true;
 }
 
 bool Sys::take(SysEvent& e)

@@ -134,6 +134,10 @@ public:
     void tick(int64_t now);
     int64_t wake_at() const;
     bool screen_on() const { return !off_; }
+    void set_idle_hold(bool on) { idle_hold_ = on; }
+    int64_t sleep_at() const { return sleep_at_; }
+    void idle_warning(int64_t now);
+    bool off_key(Ev k) const;
     void open_now_playing(int64_t now);
     void close_now_playing(int64_t now);
     void open_volume(int64_t now);
@@ -197,6 +201,10 @@ private:
     void render_storage(Canvas& c, bool hide_focus);
     void storage_event(const Event& e, int64_t now);
     void power_off_item(int64_t now);
+    void power_tick(int64_t now);
+    void auto_power_off(const char* why);
+    int64_t idle_start() const { return std::max(idle_from_, last_input_); }
+    static int hold_bit(Ev k);
     void settings_act(SettingsPage::Act a, int64_t now);
     void apply_prefs(const Prefs& p, int64_t now);
     void usb_mode_to(UsbMode m, int64_t now);
@@ -322,6 +330,9 @@ private:
     EqProfileI eq_sent_p_;
     Saver saver_;
     int64_t last_input_ = 0;
+    int64_t sleep_at_ = -1, sleep_off_at_ = -1, idle_from_ = 0, idle_warned_ = -1;
+    bool idle_hold_ = false;
+    int holds_ = 0;
     bool saver_touch_ = false;
     std::shared_ptr<const PlaylistSet> lists_, pending_lists_;
     std::string lists_sub_;

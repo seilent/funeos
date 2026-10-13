@@ -58,6 +58,7 @@ public:
     bool leave_storage(UsbLeave why);
     void retry() { sd_.retry(); }
     PowerOff power_off(bool confirmed);
+    void power_off_now();
     bool poweroff_wanted() const { return poweroff_; }
     bool update_check();
     bool update_checking() const { return upt_.running(); }

@@ -24,6 +24,7 @@ struct SettingsInfo {
     int64_t wall = 0;
     BtRole bt_role = BtRole::Receiver;
     bool headset = false, codec_pending = false;
+    int sleep_left = 0;
 
     bool operator==(const SettingsInfo& o) const
     {
@@ -31,14 +32,15 @@ struct SettingsInfo {
                jack_out == o.jack_out && updating == o.updating && sys == o.sys && songs == o.songs && scanning == o.scanning && file_rate == o.file_rate &&
                pcm_rate == o.pcm_rate && file_bits == o.file_bits && pcm_format == o.pcm_format &&
                version == o.version && binary == o.binary && root == o.root && eq == o.eq && wall / 60 == o.wall / 60 &&
-               bt_role == o.bt_role && headset == o.headset && codec_pending == o.codec_pending;
+               bt_role == o.bt_role && headset == o.headset && codec_pending == o.codec_pending &&
+               sleep_left == o.sleep_left;
     }
     bool operator!=(const SettingsInfo& o) const { return !(*this == o); }
 };
 
 class SettingsPage {
 public:
-    enum class Act { None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, Codec, PairPhone };
+    enum class Act { None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, Codec, PairPhone, Sleep };
     enum class Key : uint8_t {
         None,
         Output,
@@ -55,7 +57,7 @@ public:
         Scale,
         Saver,
         ScreenOff,
-        Suspend,
+        Idle,
         UsbMode,
         UsbStorage,
         DateTime,
@@ -69,6 +71,10 @@ public:
         Track,
         Pcm,
         Update,
+        Sleep,
+        LockKnob,
+        OffKeys,
+        Remote,
         Count
     };
 
@@ -80,6 +86,7 @@ public:
     const Prefs& prefs() const { return prefs_; }
     UsbMode usb_draft() const { return usb_draft_; }
     BtCodec codec_draft() const { return codec_draft_; }
+    int sleep_draft() const { return sleep_draft_; }
     const std::tm& clock_draft() const { return clock_; }
     std::tm clock_apply(int64_t wall) const;
     void confirm(int64_t now);
@@ -158,6 +165,8 @@ private:
     Key edit_key_ = Key::None;
     UsbMode usb_draft_ = UsbMode::Storage;
     BtCodec codec_draft_ = BtCodec::Auto;
+    int sleep_draft_ = 0;
+    bool sleep_stepped_ = false;
     std::tm clock_{};
     Key clock_key_ = Key::None;
     Swap swaps_[(int)Key::Count];

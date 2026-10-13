@@ -24,12 +24,13 @@ Captured on the AP80.
 - Bluetooth in: phone audio with track info and cover art
 - Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC
 - USB storage, USB DAC
+- Sleep timer, idle shutdown
 
 ## Controls
 
 | Input | Action |
 |---|---|
-| Knob turn | Move focus. Volume on now playing and with the screen off |
+| Knob turn | Move focus. Volume on now playing and with the screen off (Settings > Power > Lock knob) |
 | Knob press | Select |
 | Knob double press | Volume, except on now playing |
 | Knob hold | Screen off |
@@ -41,6 +42,7 @@ Captured on the AP80.
 | Previous / next hold | Seek. Next hold on now playing adds or removes the favorite |
 | Heart on now playing | Add or remove the favorite |
 | Long press on a row or tile | Menu: play next, add to queue, pin to Quickplay |
+| In-line remote | Previous, play/pause, next. Rewind and fast forward seek |
 | Page title tap | Back |
 
 ## To Do

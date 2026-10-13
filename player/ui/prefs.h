@@ -12,6 +12,7 @@ namespace fd {
 class Persist;
 
 enum class OutputPref : uint8_t { Auto, Headphones, Bluetooth };
+enum class OffKeys : uint8_t { All, PlayOnly, None };
 
 struct Prefs {
     OutputPref output = OutputPref::Auto;
@@ -19,7 +20,10 @@ struct Prefs {
     int accent_hue = (int)(tok::accent_hueDefault >> 16);
     int saver_s = (int)(tok::settings_saverDefault >> 16);
     int screen_off_s = (int)(tok::settings_screenOffDefault >> 16);
-    int suspend_min = (int)(tok::settings_suspendDefault >> 16);
+    int idle_min = (int)(tok::settings_idleDefault >> 16);
+    bool lock_knob = false;
+    OffKeys off_keys = OffKeys::All;
+    bool remote = true;
     UsbMode usb_mode = UsbMode::Storage;
     std::string eq[2] = {"off", "off"};
     BtRole bt_role = BtRole::Receiver;
@@ -29,7 +33,8 @@ struct Prefs {
     bool operator==(const Prefs& o) const
     {
         return output == o.output && volume_step == o.volume_step && accent_hue == o.accent_hue && saver_s == o.saver_s &&
-               screen_off_s == o.screen_off_s && suspend_min == o.suspend_min && usb_mode == o.usb_mode &&
+               screen_off_s == o.screen_off_s && idle_min == o.idle_min && lock_knob == o.lock_knob &&
+               off_keys == o.off_keys && remote == o.remote && usb_mode == o.usb_mode &&
                eq[0] == o.eq[0] && eq[1] == o.eq[1] && bt_role == o.bt_role && bt_codec == o.bt_codec &&
                bt_codec_headphones == o.bt_codec_headphones && bt_last_phone == o.bt_last_phone &&
                bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name;

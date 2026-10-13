@@ -18,6 +18,8 @@ namespace {
 constexpr int ms(fx t) { return t >> kFxBits; }
 constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int64_t kSettled = 1 << 30;
+constexpr int64_t kSleepFadeMs = 500;
+constexpr int64_t kIdleWarnMs = 60000;
 
 std::string lower(std::string s)
 {
@@ -1060,6 +1062,12 @@ bool App::saver_event(const Event& e, int64_t now)
     case Ev::PlayDouble:
     case Ev::KnobHoldEnd:
     case Ev::KnobHoldLong:
+    case Ev::PrevHoldEnd:
+    case Ev::NextHoldEnd:
+    case Ev::RemoteRew:
+    case Ev::RemoteFf:
+    case Ev::RemoteRewEnd:
+    case Ev::RemoteFfEnd:
         hide_saver(now);
         return false;
     default:
@@ -1210,6 +1218,7 @@ SettingsInfo App::settings_info() const
     i.binary = binary_;
     i.root = root_;
     i.wall = wall_ ? wall_() : (int64_t)time(nullptr);
+    i.sleep_left = sleep_at_ > now_ ? (int)((sleep_at_ - now_ + 59999) / 60000) : 0;
     return i;
 }
 
@@ -1251,6 +1260,13 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         settings_.set_prefs(p, now);
         if (bt_send_)
             bt_send_->post(c);
+        return;
+    }
+    case SettingsPage::Act::Sleep: {
+        int m = settings_.sleep_draft();
+        sleep_at_ = m > 0 ? now + (int64_t)m * 60000 : -1;
+        sleep_off_at_ = -1;
+        settings_.set_info(settings_info(), now);
         return;
     }
     case SettingsPage::Act::PairPhone:
@@ -1696,6 +1712,83 @@ void App::transport(const Event& e, int64_t now)
     }
 }
 
+int App::hold_bit(Ev k)
+{
+    switch (k) {
+    case Ev::PrevHold:
+    case Ev::PrevHoldEnd:
+        return 1;
+    case Ev::NextHold:
+    case Ev::NextHoldEnd:
+        return 2;
+    case Ev::RemoteRew:
+    case Ev::RemoteRewEnd:
+        return 4;
+    case Ev::RemoteFf:
+    case Ev::RemoteFfEnd:
+        return 8;
+    default:
+        return 0;
+    }
+}
+
+bool App::off_key(Ev k) const
+{
+    switch (k) {
+    case Ev::Play:
+    case Ev::MediaPlay:
+    case Ev::MediaPause:
+        return prefs().off_keys != OffKeys::None;
+    case Ev::Prev:
+    case Ev::Next:
+    case Ev::PrevHold:
+    case Ev::NextHold:
+    case Ev::RemoteRew:
+    case Ev::RemoteFf:
+        return prefs().off_keys == OffKeys::All;
+    default:
+        return true;
+    }
+}
+
+void App::idle_warning(int64_t now) { toast_.show(now, "idle shutdown", "powering off in 1 min"); }
+
+void App::power_tick(int64_t now)
+{
+    if (sleep_off_at_ >= 0 && now >= sleep_off_at_ && !(sys_ && sys_->exported())) {
+        sleep_off_at_ = -1;
+        auto_power_off("sleep timer");
+    }
+    if (sleep_at_ >= 0 && now >= sleep_at_) {
+        sleep_at_ = -1;
+        if (player_)
+            player_->pause();
+        sleep_off_at_ = now + kSleepFadeMs;
+    }
+    if ((player_ && player_->playing()) || phone_.active || idle_hold_ || hub_.scanning())
+        idle_from_ = now;
+    int64_t idle_ms = (int64_t)prefs().idle_min * 60000;
+    if (idle_ms <= 0 || sleep_off_at_ >= 0)
+        return;
+    int64_t start = idle_start();
+    if (now - start >= idle_ms) {
+        idle_from_ = now;
+        auto_power_off("idle shutdown");
+    } else if (now - start >= idle_ms - kIdleWarnMs && idle_warned_ != start) {
+        idle_warned_ = start;
+        idle_warning(now);
+    }
+}
+
+void App::auto_power_off(const char* why)
+{
+    log_info("funeos: %s, power off\n", why);
+    if (sys_)
+        sys_->power_off_now();
+    else
+        fprintf(stderr, "funeos: power off needs the sys layer\n");
+}
+
 void App::hub_play(int64_t now)
 {
     std::vector<uint32_t> tracks;
@@ -1718,14 +1811,26 @@ void App::event(const Event& e, int64_t now)
 void App::handle(const Event& e, int64_t now)
 {
     now_ = now;
-    last_input_ = now;
+    int hb = hold_bit(e.kind);
+    bool hold_end = e.kind == Ev::PrevHoldEnd || e.kind == Ev::NextHoldEnd || e.kind == Ev::RemoteRewEnd ||
+                    e.kind == Ev::RemoteFfEnd;
+    if ((off_ && !off_key(e.kind)) || (hold_end && !(holds_ & hb)))
+        return;
+    if (hb)
+        holds_ = hold_end ? holds_ & ~hb : holds_ | hb;
+    bool locked = off_ && (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw) && prefs().lock_knob;
+    bool touch = e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp;
+    if (!locked && !(off_ && touch)) {
+        last_input_ = now;
+        sleep_off_at_ = -1;
+    }
     if (off_) {
         if (phone_key(e))
             return;
         switch (e.kind) {
         case Ev::KnobCw:
         case Ev::KnobCcw:
-            if (player_)
+            if (player_ && !locked)
                 player_->step_volume(e.kind == Ev::KnobCcw ? 1 : -1, now);
             break;
         case Ev::KnobSelect:
@@ -1740,6 +1845,8 @@ void App::handle(const Event& e, int64_t now)
             break;
         case Ev::PrevHoldEnd:
         case Ev::NextHoldEnd:
+        case Ev::RemoteRewEnd:
+        case Ev::RemoteFfEnd:
             seek_dir_ = 0;
             break;
         default:
@@ -1747,8 +1854,11 @@ void App::handle(const Event& e, int64_t now)
         }
         return;
     }
-    if (saver_event(e, now))
+    if (saver_event(e, now)) {
+        if (hb && !hold_end)
+            holds_ &= ~hb;
         return;
+    }
     if ((e.kind == Ev::Prev || e.kind == Ev::Next) && phase_ == Phase::Page && top() == PageId::Eq &&
         over_ == Over::None && eq_.coarse(e.kind == Ev::Next ? 1 : -1, now)) {
         eq_changed(now);
@@ -1794,8 +1904,11 @@ void App::handle(const Event& e, int64_t now)
             toggle_favorite(now);
             return;
         }
+        [[fallthrough]];
+    case Ev::RemoteRew:
+    case Ev::RemoteFf:
         if (player_ && !player_->empty()) {
-            seek_dir_ = e.kind == Ev::NextHold ? 1 : -1;
+            seek_dir_ = e.kind == Ev::NextHold || e.kind == Ev::RemoteFf ? 1 : -1;
             seek_track_ = player_->track();
             seek_pos_ = player_->position_ms();
             seek_next_ = e.ms;
@@ -1804,6 +1917,8 @@ void App::handle(const Event& e, int64_t now)
         return;
     case Ev::PrevHoldEnd:
     case Ev::NextHoldEnd:
+    case Ev::RemoteRewEnd:
+    case Ev::RemoteFfEnd:
         seek_dir_ = 0;
         return;
     case Ev::KnobHoldEnd:
@@ -2062,6 +2177,7 @@ void App::tick(int64_t now)
         screen_off(now);
     if (phase_ == Phase::Page && top() == PageId::Settings)
         settings_.set_info(settings_info(), now);
+    power_tick(now);
     if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))
         long_press(lp_at_ + ms(tok::input_keyHoldMs));
     if (held_play_ && guard_.due(phone_.active, now)) {
@@ -2115,6 +2231,13 @@ int64_t App::wake_at() const
         take(now_ + 50);
     if (player_ && player_->eq_busy())
         take(now_ + 16);
+    take(sleep_at_);
+    take(sleep_off_at_);
+    if (prefs().idle_min > 0) {
+        int64_t end = idle_start() + (int64_t)prefs().idle_min * 60000;
+        take(end - kIdleWarnMs);
+        take(end);
+    }
     if (off_)
         return w;
     if (lp_armed_)
@@ -2123,6 +2246,8 @@ int64_t App::wake_at() const
         take(hub_.scan_wake());
     if (phase_ == Phase::Page && top() == PageId::Settings && wall_)
         take(now_ + (60 - wall_() % 60) * 1000);
+    if (phase_ == Phase::Page && top() == PageId::Settings && sleep_at_ > now_)
+        take(sleep_at_ - (sleep_at_ - now_ - 1) / 60000 * 60000);
     if (status_shown())
         take(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs);
     if (over_ == Over::Volume)
@@ -2924,6 +3049,10 @@ bool App::phone_key(const Event& e)
     case Ev::NextHold:
     case Ev::PrevHoldEnd:
     case Ev::NextHoldEnd:
+    case Ev::RemoteRew:
+    case Ev::RemoteFf:
+    case Ev::RemoteRewEnd:
+    case Ev::RemoteFfEnd:
         break;
     default:
         return false;

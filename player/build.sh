@@ -264,7 +264,9 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     note:500:4 lowbatt:500 powerusb:500 toast:150 toast:2000 settings:500 settings:500:8 settings:500:bottom
     settings:120:edit settings:500:edit settings:500:edit:2 settings:500:accent settings:500:editkey:volume
     settings:500:editkey:usbmode settings:500:editkey:saver settings:500:editkey:screenoff
-    settings:500:editkey:suspend settings:110:folders settings:500:folders settings:500:about settings:500:clock
+    settings:500:editkey:idle settings:500:editkey:sleep settings:500:editkey:lockknob settings:500:editkey:offkeys
+    settings:500:editkey:remote settings:500:sleep settings:500:idle settings:500:offkeys settings:110:folders
+    settings:500:folders settings:500:about settings:500:clock
     settings:500:update settings:500:updated settings:500:updatefail:0 settings:500:updatefail:1
     settings:500:updatefail:2 playlists:500 playlists:500:1 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
     history:500 history:500:3 history:500:empty history:150:t5 history:500:new history:500:sheet eq:500

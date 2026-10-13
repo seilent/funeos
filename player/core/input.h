@@ -29,6 +29,10 @@ enum class Ev {
     TouchUp,
     MediaPlay,
     MediaPause,
+    RemoteRew,
+    RemoteFf,
+    RemoteRewEnd,
+    RemoteFfEnd,
 };
 
 struct Event {
@@ -68,6 +72,8 @@ public:
     void tick(int64_t now, std::vector<Event>& out);
     int64_t deadline() const;
     void key(int code, int value, int64_t ms, std::vector<Event>& out);
+    void remote_key(int code, int value, int64_t ms, std::vector<Event>& out);
+    void set_remote(bool on) { remote_on_ = on; }
     Knob& knob() { return knob_; }
 
 private:
@@ -93,6 +99,7 @@ private:
     bool key_held_[3] = {};
     int64_t play_pending_ = -1;
     int64_t play_first_ = -1;
+    bool remote_on_ = true, rew_down_ = false, ff_down_ = false, rew_end_ = false, ff_end_ = false;
 };
 
 void touch_to_u(const TouchCal& cal, int rx, int ry, fx& x, fx& y);

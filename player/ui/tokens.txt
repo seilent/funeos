@@ -523,7 +523,6 @@ input.knobDoubleMs 350 ms
 input.knobHoldMs 500 ms
 input.knobHoldLongMs 2000 ms
 power.screenOffDefaultS 300 s
-power.suspendDefaultMin 10 min
 power.saverDefaultS 30 s
 history.rows 100 count
 history.tableCap 2000 count
@@ -550,10 +549,11 @@ volume.stepDefault 5 pct
 settings.volumeSteps 2,5,10 pct
 settings.saverSteps 10,15,30,60,120,300 s
 settings.screenOffSteps 0,60,120,300,600,1800 s
-settings.suspendSteps 0,5,10,30,60 min
+settings.sleepSteps 0,15,30,45,60,90,120 min
+settings.idleSteps 0,5,10,30,60 min
 settings.saverDefault 30 s
 settings.screenOffDefault 300 s
-settings.suspendDefault 10 min
+settings.idleDefault 0 min
 settings.writeDelay 500 ms
 settings.yearMin 2000 year
 settings.yearMax 2099 year

@@ -298,6 +298,7 @@ struct ShotSys : SysLink {
     bool dock_file() const override { return false; }
     bool set_usb_mode(UsbMode) override { return true; }
     PowerOff power_off(bool confirmed) override { return confirmed || !exp ? PowerOff::Started : PowerOff::NeedConfirm; }
+    void power_off_now() override {}
     int battery() const override { return 72; }
     bool update_check() override { return checking = true; }
     bool update_checking() const override { return checking; }
@@ -743,10 +744,31 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         } else if (how == "editkey") {
             std::string which = f.size() > 3 ? f[3] : "";
             K k = which == "usbmode" ? K::UsbMode : which == "saver" ? K::Saver : which == "screenoff" ? K::ScreenOff
-                  : which == "suspend" ? K::Suspend : K::VolumeStep;
+                  : which == "idle"     ? K::Idle
+                  : which == "sleep"    ? K::Sleep
+                  : which == "lockknob" ? K::LockKnob
+                  : which == "offkeys"  ? K::OffKeys
+                  : which == "remote"   ? K::Remote
+                                        : K::VolumeStep;
             open(at, k);
             key(at + 300, Ev::KnobCw);
             at += 300;
+        } else if (how == "sleep") {
+            open(at, K::Sleep);
+            key(at + 300, Ev::KnobCcw);
+            key(at + 400, Ev::KnobSelect);
+            at += 400;
+        } else if (how == "idle") {
+            open(at, K::Idle);
+            key(at + 300, Ev::KnobCcw);
+            key(at + 400, Ev::KnobSelect);
+            acts.push_back({at + 800, [&app](int t) { app.idle_warning(t); }});
+            at += 800;
+        } else if (how == "offkeys") {
+            open(at, K::OffKeys);
+            key(at + 300, Ev::KnobCcw);
+            key(at + 400, Ev::KnobSelect);
+            at += 400;
         } else if (how == "folders" || how == "about" || how == "clock") {
             open(at, how == "folders" ? K::Folders : how == "about" ? K::About : K::DateTime);
             at += 20;
@@ -1734,6 +1756,8 @@ int main(int argc, char** argv)
             app.set_bt_sending(bt_link.sending());
             app.set_phone_paused(bt_link.paused_at());
         }
+        app.set_idle_hold(uac.live() || (sys && sys->external_power()));
+        in.set_remote(app.prefs().remote);
         in.tick(nms, evs);
         while (next_step < script.size() && nms >= start_ms + script[next_step].at) {
             apply_step(script[next_step], nms, in, app, evs);
@@ -1742,7 +1766,9 @@ int main(int argc, char** argv)
         hold = library.scanning();
         app.set_scan(library.scanning(), library.found());
         for (const Event& e : evs) {
-            if (e.kind == Ev::MediaPlay) {
+            if ((e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause) && !app.screen_on() && !app.off_key(e.kind)) {
+                continue;
+            } else if (e.kind == Ev::MediaPlay) {
                 if (!player.playing())
                     player.toggle();
             } else if (e.kind == Ev::MediaPause) {

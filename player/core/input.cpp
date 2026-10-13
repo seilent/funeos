@@ -24,7 +24,7 @@ constexpr int kHoldMs = (int)(tok::input_knobHoldMs >> kFxBits);
 constexpr int kHoldLongMs = (int)(tok::input_knobHoldLongMs >> kFxBits);
 constexpr int kKeyHoldMs = (int)(tok::input_keyHoldMs >> kFxBits);
 
-enum { DevOther, DevTouch, DevKeys, DevRing };
+enum { DevOther, DevTouch, DevKeys, DevRing, DevRemote };
 
 bool avrcp_name(const char* name)
 {
@@ -143,6 +143,8 @@ void Input::open_all(bool log_touch)
             kind = DevKeys;
         else if (!strcmp(name, "sa-ring-keys"))
             kind = DevRing;
+        else if (!strcmp(name, "earpods_adc"))
+            kind = DevRemote;
         if (kind == DevOther) {
             ::close(fd);
             continue;
@@ -217,6 +219,11 @@ void Input::drop(int fd)
 {
     for (size_t i = 0; i < devs_.size(); i++)
         if (devs_[i].fd == fd) {
+            if (devs_[i].kind == DevRemote) {
+                rew_end_ = rew_down_;
+                ff_end_ = ff_down_;
+                rew_down_ = ff_down_ = false;
+            }
             ::close(fd);
             devs_.erase(devs_.begin() + long(i));
             break;
@@ -308,6 +315,30 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out)
     key_held_[k] = false;
 }
 
+void Input::remote_key(int code, int value, int64_t ms, std::vector<Event>& out)
+{
+    if (value == 2)
+        return;
+    if (code == KEY_REWIND || code == KEY_FASTFORWARD) {
+        bool ff = code == KEY_FASTFORWARD;
+        bool& down = ff ? ff_down_ : rew_down_;
+        if (value && !down && remote_on_)
+            out.push_back({ff ? Ev::RemoteFf : Ev::RemoteRew, ms});
+        else if (!value && down)
+            out.push_back({ff ? Ev::RemoteFfEnd : Ev::RemoteRewEnd, ms});
+        down = value && (down || remote_on_);
+        return;
+    }
+    if (!value || !remote_on_)
+        return;
+    if (code == KEY_PREVIOUSSONG)
+        out.push_back({Ev::Prev, ms});
+    else if (code == KEY_PLAYPAUSE)
+        out.push_back({Ev::Play, ms});
+    else if (code == KEY_NEXTSONG)
+        out.push_back({Ev::Next, ms});
+}
+
 void Input::play_hold(int64_t at, std::vector<Event>& out)
 {
     if (play_first_ >= 0)
@@ -319,6 +350,11 @@ void Input::play_hold(int64_t at, std::vector<Event>& out)
 void Input::tick(int64_t now, std::vector<Event>& out)
 {
     knob_.tick(now, out);
+    if (rew_end_)
+        out.push_back({Ev::RemoteRewEnd, now});
+    if (ff_end_)
+        out.push_back({Ev::RemoteFfEnd, now});
+    rew_end_ = ff_end_ = false;
     static const Ev held[3] = {Ev::PrevHold, Ev::PlayHold, Ev::NextHold};
     for (int k : {0, 1, 2})
         if (key_down_[k] >= 0 && !key_held_[k] && now - key_down_[k] >= kKeyHoldMs) {
@@ -336,6 +372,8 @@ void Input::tick(int64_t now, std::vector<Event>& out)
 
 int64_t Input::deadline() const
 {
+    if (rew_end_ || ff_end_)
+        return 0;
     int64_t d = knob_.deadline();
     if (play_pending_ >= 0 && (d < 0 || play_pending_ + kDoubleMs + 1 < d))
         d = play_pending_ + kDoubleMs + 1;
@@ -377,6 +415,11 @@ bool Input::read(int fd, std::vector<Event>& out)
         for (int i = 0; i < (int)(n / (ssize_t)sizeof *ev); i++) {
             const input_event& e = ev[i];
             int64_t ms = dev->mono ? (int64_t)e.input_event_sec * 1000 + e.input_event_usec / 1000 : read_ms;
+            if (dev->kind == DevRemote) {
+                if (e.type == EV_KEY)
+                    remote_key(e.code, e.value, ms, out);
+                continue;
+            }
             if (dev->kind != DevTouch) {
                 if (e.type == EV_KEY) {
                     read_fd_ = fd;

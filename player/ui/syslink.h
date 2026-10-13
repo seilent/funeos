@@ -17,6 +17,7 @@ public:
     virtual bool dock_file() const = 0;
     virtual bool set_usb_mode(UsbMode m) = 0;
     virtual PowerOff power_off(bool confirmed) = 0;
+    virtual void power_off_now() = 0;
     virtual int battery() const = 0;
     virtual bool update_check() = 0;
     virtual bool update_checking() const = 0;
@@ -37,6 +38,7 @@ public:
     bool dock_file() const override { return s_.usb_dock_file(); }
     bool set_usb_mode(UsbMode m) override { return s_.set_usb_mode(m); }
     PowerOff power_off(bool confirmed) override { return s_.power_off(confirmed); }
+    void power_off_now() override { s_.power_off_now(); }
     int battery() const override { return s_.battery_capacity(); }
     bool update_check() override { return s_.update_check(); }
     bool update_checking() const override { return s_.update_checking(); }

@@ -14,6 +14,7 @@ namespace {
 const char* kOutputs[] = {"auto", "headphones", "bluetooth"};
 const char* kUsbModes[] = {"storage", "dock", "audio"};
 const char* kCodecs[] = {"auto", "ldac", "aptx", "aac", "sbc"};
+const char* kOffKeys[] = {"all", "play", "none"};
 
 bool parse_codec(const std::string& v, BtRole r, BtCodec& out)
 {
@@ -109,7 +110,10 @@ std::string prefs_text(const Prefs& p)
     kv("accentHue", std::to_string(p.accent_hue));
     kv("saverSeconds", std::to_string(p.saver_s));
     kv("screenOffSeconds", std::to_string(p.screen_off_s));
-    kv("suspendMinutes", std::to_string(p.suspend_min));
+    kv("idleShutdownMinutes", std::to_string(p.idle_min));
+    kv("lockKnob", p.lock_knob ? "on" : "off");
+    kv("screenOffKeys", kOffKeys[(int)p.off_keys]);
+    kv("inlineRemote", p.remote ? "on" : "off");
     kv("usbMode", kUsbModes[(int)p.usb_mode]);
     kv("eqHeadphones", p.eq[0]);
     kv("eqBluetooth", p.eq[1]);
@@ -157,6 +161,13 @@ Prefs parse_prefs(const std::string& text)
                 (k == "btLastPhone" ? p.bt_last_phone : p.bt_last_headset) = v;
         } else if (k == "btLastPhoneName") {
             p.bt_last_phone_name = v;
+        } else if (k == "lockKnob" || k == "inlineRemote") {
+            if (v == "on" || v == "off")
+                (k == "lockKnob" ? p.lock_knob : p.remote) = v == "on";
+        } else if (k == "screenOffKeys") {
+            for (int i = 0; i < 3; i++)
+                if (v == kOffKeys[i])
+                    p.off_keys = (OffKeys)i;
         } else if (k == "usbMode") {
             for (int i = 0; i < 3; i++)
                 if (v == kUsbModes[i])
@@ -171,8 +182,8 @@ Prefs parse_prefs(const std::string& text)
             p.saver_s = nearest(token_steps(tok::settings_saverSteps), n);
         } else if (k == "screenOffSeconds") {
             p.screen_off_s = nearest(token_steps(tok::settings_screenOffSteps), n);
-        } else if (k == "suspendMinutes") {
-            p.suspend_min = nearest(token_steps(tok::settings_suspendSteps), n);
+        } else if (k == "idleShutdownMinutes") {
+            p.idle_min = nearest(token_steps(tok::settings_idleSteps), n);
         }
     }
     return p;

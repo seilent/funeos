@@ -16,6 +16,7 @@ int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits)
 
 const char* kOutputNames[] = {"auto", "headphones", "bluetooth"};
 const char* kUsbNames[] = {"storage", "dock", "audio"};
+const char* kOffKeyNames[] = {"all", "play only", "none"};
 
 std::string minutes(int s) { return s < 60 ? std::to_string(s) + " s" : std::to_string((s + 30) / 60) + " min"; }
 
@@ -125,7 +126,11 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Accent:
     case Key::Saver:
     case Key::ScreenOff:
-    case Key::Suspend:
+    case Key::Sleep:
+    case Key::Idle:
+    case Key::LockKnob:
+    case Key::OffKeys:
+    case Key::Remote:
     case Key::UsbMode:
     case Key::Year:
     case Key::Month:
@@ -220,7 +225,12 @@ void SettingsPage::build(int64_t now)
     row(Key::Saver, "saver", minutes(prefs_.saver_s), false);
     label("power");
     row(Key::ScreenOff, "screen off after", off_or((prefs_.screen_off_s + 30) / 60, "min"), false);
-    row(Key::Suspend, "suspend after", off_or(prefs_.suspend_min, "min"), false);
+    std::string sv = info_.sleep_left > 0 ? std::to_string(info_.sleep_left) + " min left" : "off";
+    row(Key::Sleep, "sleep timer", editing_ && edit_key_ == Key::Sleep ? off_or(sleep_draft_, "min") : sv, false);
+    row(Key::Idle, "idle shutdown", off_or(prefs_.idle_min, "min"), false);
+    row(Key::LockKnob, "lock knob", prefs_.lock_knob ? "on" : "off", false);
+    row(Key::OffKeys, "screen off keys", kOffKeyNames[(int)prefs_.off_keys], false);
+    row(Key::Remote, "in-line remote", prefs_.remote ? "on" : "off", false);
     label("usb");
     UsbMode um = editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : prefs_.usb_mode;
     row(Key::UsbMode, "usb mode", info_.dock_file ? "dock" : kUsbNames[(int)um], info_.dock_file);
@@ -410,6 +420,8 @@ void SettingsPage::begin_edit(int64_t now)
     original_ = prefs_;
     usb_draft_ = prefs_.usb_mode;
     codec_draft_ = active_codec();
+    sleep_draft_ = step_in(token_steps(tok::settings_sleepSteps), info_.sleep_left, 0);
+    sleep_stepped_ = false;
     edit_key_ = focus_key();
     if (edit_key_ >= Key::Year && edit_key_ <= Key::Minute)
         clock_ = local_of(info_.wall);
@@ -483,9 +495,27 @@ bool SettingsPage::step_value(int d, int64_t now)
     case Key::ScreenOff:
         p.screen_off_s = step_in(token_steps(tok::settings_screenOffSteps), p.screen_off_s, d);
         break;
-    case Key::Suspend:
-        p.suspend_min = step_in(token_steps(tok::settings_suspendSteps), p.suspend_min, d);
+    case Key::Idle:
+        p.idle_min = step_in(token_steps(tok::settings_idleSteps), p.idle_min, d);
         break;
+    case Key::LockKnob:
+        p.lock_knob = d > 0;
+        break;
+    case Key::Remote:
+        p.remote = d < 0;
+        break;
+    case Key::OffKeys:
+        p.off_keys = (OffKeys)std::clamp((int)p.off_keys + d, 0, 2);
+        break;
+    case Key::Sleep: {
+        int m = step_in(token_steps(tok::settings_sleepSteps), sleep_draft_, d);
+        if (m == sleep_draft_)
+            return false;
+        sleep_draft_ = m;
+        sleep_stepped_ = true;
+        build(now);
+        return false;
+    }
     case Key::UsbMode: {
         UsbMode m = (UsbMode)std::clamp((int)usb_draft_ + d, 0, 2);
         if (m == usb_draft_)
@@ -520,6 +550,8 @@ SettingsPage::Act SettingsPage::apply_edit(int64_t now)
         return Act::UsbMode;
     if (k == Key::BtCodec)
         return codec_draft_ == active_codec() ? Act::None : Act::Codec;
+    if (k == Key::Sleep)
+        return sleep_stepped_ ? Act::Sleep : Act::None;
     if (k >= Key::Year && k <= Key::Minute) {
         clock_key_ = k;
         return Act::Clock;

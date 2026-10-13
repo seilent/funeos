@@ -47,11 +47,15 @@ inline const char* phone_method(Ev e, bool playing)
     case Ev::Prev:
         return "Previous";
     case Ev::NextHold:
+    case Ev::RemoteFf:
         return "FastForward";
     case Ev::PrevHold:
+    case Ev::RemoteRew:
         return "Rewind";
     case Ev::NextHoldEnd:
     case Ev::PrevHoldEnd:
+    case Ev::RemoteFfEnd:
+    case Ev::RemoteRewEnd:
         return "Play";
     default:
         return nullptr;

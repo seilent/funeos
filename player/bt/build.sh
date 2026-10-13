@@ -397,6 +397,7 @@ collect() {
         "$st" -o "$sd/$f" "$P/bin/$f"
     done
     local lic=$out/licenses
+    rm -rf "$lic"
     mkdir -p "$lic"
     cp "$S/bluez-5.87/COPYING" "$lic/bluez.txt"
     cp "$S/bluez-5.87/COPYING.LIB" "$lic/bluez-lgpl.txt"

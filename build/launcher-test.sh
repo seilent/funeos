@@ -30,7 +30,7 @@ n=$(( $(cat "$r/ev/starts" 2>/dev/null || echo 0) + 1 ))
 plan=$(sed -n "${n}p" "$r/plan")
 [[ -n $plan ]] || plan=$(tail -n 1 "$r/plan")
 up() { cut -d' ' -f1 /proc/uptime; }
-echo "$n $self args=[$*] runs=$(cat "$r/data/funeos/runs" 2>/dev/null) c=$(cat "$t/funeos.crashes" 2>/dev/null) $plan" >> "$r/ev/starts.log"
+echo "$n $self args=[$*] runs=$(cat "$r/data/funeos/runs" 2>/dev/null) c=$(cat "$t/funeos.crashes" 2>/dev/null) at=$(cut -d' ' -f1 /proc/uptime) $plan" >> "$r/ev/starts.log"
 echo $$ > "$r/ev/pid.$$"
 echo "${FUNEOS_SYS:-}" > "$r/ev/sys.$n"
 echo $n > "$r/ev/starts"
@@ -99,7 +99,7 @@ case $name in
         log done
         exit 0
         ;;
-    bt_done|bt_aptx_init)
+    bt_done)
         log run
         exit 0
         ;;
@@ -135,14 +135,13 @@ bt_root() {
     mkdir -p "$root"/usr/libexec/funeos-bt "$root"/usr/share/funeos "$root"/etc/funeos-bt \
         "$root"/sys/class/rfkill/rfkill0 "$root"/sys/class/bluetooth "$root"/var/run "$root"/usr/resource "$root"/dev
     cp "$fbt" "$root/usr/libexec/funeos-bt/funeos-bt"
-    cp "$repo/overlay/player/usr/share/funeos/stockrule.sh" "$root/usr/share/funeos/"
     cp "$repo/overlay/player/etc/funeos-bt/main.conf.in" "$repo/overlay/player/etc/funeos-bt/system.conf" \
         "$root/etc/funeos-bt/"
     cp "$s40" "$root/etc/init.d/S40"
     cp "$rootfs/etc/csr8811.psr" "$root/etc/csr8811.psr"
     : > "$root/usr/resource/bt_name"
     echo 0 > "$root/sys/class/rfkill/rfkill0/state"
-    for f in usr/bin/dbus-daemon usr/bin/bccmd usr/bin/hciattach usr/bin/bt_init usr/bin/bt_done usr/bin/bt_aptx_init \
+    for f in usr/bin/dbus-daemon usr/bin/bccmd usr/bin/hciattach usr/bin/bt_init usr/bin/bt_done \
         usr/bin/sa_config usr/libexec/funeos-bt/bluetoothd usr/libexec/funeos-bt/bluealsad; do
         fake_bt > "$root/$f"
         chmod 755 "$root/$f"
@@ -193,16 +192,6 @@ echo "$(cat "$r/proc/jz/reset/reset" 2>/dev/null)" >> "$r/ev/reboot"
 EOF
 }
 
-fake_stock() {
-    cat <<'EOF'
-#!/bin/bash
-r=$(readlink -f "$0")
-r=${r%/usr/bin/hiby_player.sh}
-echo "$$ lun=[$(cat "$r/sys/class/android_usb/android0/f_mass_storage/lun/file")] sd0=$([[ -d $r/mnt/sd_0 ]] && echo 1 || echo 0)" >> "$r/ev/stock.log"
-exec sleep 600
-EOF
-}
-
 mkroot() {
     root=$base/$1
     rm -rf "$root"
@@ -216,10 +205,9 @@ mkroot() {
     : > "$gd/f_mass_storage/lun/file"
     echo 1 > "$root/sys/class/power_supply/usb/online"
     fake_player > "$root/usr/bin/funeos"
-    fake_stock > "$root/usr/bin/hiby_player.sh"
     fake_poweroff > "$root/sbin/poweroff"
     fake_reboot > "$root/sbin/reboot"
-    chmod 755 "$root/usr/bin/funeos" "$root/usr/bin/hiby_player.sh" "$root/sbin/poweroff" "$root/sbin/reboot"
+    chmod 755 "$root/usr/bin/funeos" "$root/sbin/poweroff" "$root/sbin/reboot"
     sed "s|/usr/bin/funeos.sh|sh $launcher|" "$s92" > "$root/etc/init.d/S92"
     printf '%s\n' "${2:-run}" > "$root/plan"
     bt_root
@@ -241,7 +229,7 @@ fakes() {
     done
     echo $n
 }
-stocked() { [[ -s $root/ev/stock.log ]]; }
+rebooted() { [[ -s $root/ev/reboot ]]; }
 uptime_now() { cut -d' ' -f1 /proc/uptime; }
 
 launch() {
@@ -301,21 +289,6 @@ finish() {
     fi
 }
 
-t_row_stock_marker() {
-    mkroot row_stock_marker
-    setn 1
-    setc 2
-    : > "$root/data/funeos/stock"
-    launch
-    expect "stock started" until_true 8 stocked
-    expect "no funeos start" eq "$(starts)" 0
-    expect "n 1" eq "$(runs)" 1
-    expect "c 2" eq "$(crashes)" 2
-    expect "lock mode stock" eq "$(cat "$root/tmp/funeos.launcher.lock/mode")" stock
-    expect "lock pid is stock" eq "$(lockpid)" "$(cut -d' ' -f1 "$root/ev/stock.log")"
-    finish row_stock_marker
-}
-
 t_row_normal() {
     mkroot row_normal
     setn 1
@@ -352,36 +325,6 @@ t_row_safe_c() {
         expect "c $c n 1" eq "$(runs)" 1
     done
     finish row_safe_c
-}
-
-t_row_stock_n3() {
-    mkroot row_stock_n3
-    setn 3
-    launch
-    expect "stock" until_true 8 stocked
-    expect "n 3" eq "$(runs)" 3
-    new_boot
-    rm -f "$root/ev/stock.log"
-    launch
-    expect "stock next boot" until_true 8 stocked
-    expect "no start" eq "$(starts)" 0
-    expect "n 3 next boot" eq "$(runs)" 3
-    finish row_stock_n3
-}
-
-t_row_stock_c8() {
-    mkroot row_stock_c8
-    setn 0
-    setc 8
-    launch
-    expect "stock" until_true 8 stocked
-    expect "n 0" eq "$(runs)" 0
-    expect "c 8" eq "$(crashes)" 8
-    new_boot
-    launch
-    expect "next boot starts funeos" until_true 8 starts_ge 1
-    expect "next boot normal" eq "$(started_with 1 | cut -d' ' -f3)" "args=[]"
-    finish row_stock_c8
 }
 
 t_row_healthy() {
@@ -532,25 +475,6 @@ t_row_term_running() {
     finish row_term_running
 }
 
-t_row_term_stockwait() {
-    local p t0 t1
-    mkroot row_term_stockwait
-    setn 3
-    echo /dev/mmcblk0p1 > "$root/sys/class/android_usb/android0/f_mass_storage/lun/file"
-    launch
-    expect "stock wait" until_true 8 test -e "$root/tmp/funeos.launcher.lock/mode"
-    sleep 1
-    p=$(lockpid)
-    t0=$(date +%s.%N)
-    kill -TERM "$p"
-    until_true 3 not_alive "$p"
-    t1=$(date +%s.%N)
-    expect "launcher ends within 1 s" awk -v a="$t0" -v b="$t1" 'BEGIN {exit !(b - a < 1)}'
-    expect "n 3" eq "$(runs)" 3
-    expect "stock not started" test ! -e "$root/ev/stock.log"
-    finish row_term_stockwait
-}
-
 t_row_restart() {
     mkroot row_restart
     setn 1
@@ -608,78 +532,6 @@ t_row_hard_cut() {
     finish row_hard_cut
 }
 
-t_row_rm() {
-    mkroot row_rm
-    setn 5
-    launch
-    expect "sticky stock" until_true 8 stocked
-    new_boot
-    rm -f "$root/data/funeos/runs"
-    launch
-    expect "rm runs: funeos" until_true 8 starts_ge 1
-    expect "rm runs: n 1" eq "$(runs)" 1
-    new_boot
-    : > "$root/data/funeos/stock"
-    rm -f "$root/ev/stock.log"
-    launch
-    expect "stock marker: stock" until_true 8 stocked
-    new_boot
-    rm -f "$root/data/funeos/stock"
-    launch
-    expect "rm stock: funeos" until_true 8 starts_ge 2
-    finish row_rm
-}
-
-t_walk_crash_5s() {
-    mkroot walk_crash_5s "wait 1 segv"
-    launch
-    expect "stock on 4th start" until_true 30 stocked
-    expect "3 funeos starts" eq "$(starts)" 3
-    expect "start 1 normal n 1" eq "$(started_with 1 | cut -d' ' -f3,4)" "args=[] runs=1"
-    expect "start 2 normal n 2" eq "$(started_with 2 | cut -d' ' -f3,4)" "args=[] runs=2"
-    expect "start 3 safe n 3" eq "$(started_with 3 | cut -d' ' -f3,4)" "args=[--safe] runs=3"
-    expect "n 3" eq "$(runs)" 3
-    finish walk_crash_5s
-}
-
-t_walk_reboot_loop() {
-    local b
-    mkroot walk_reboot_loop
-    for b in 1 2 3; do
-        new_boot
-        launch
-        expect "boot $b start" until_true 8 starts_ge $b
-        sleep 1
-    done
-    new_boot
-    launch
-    expect "boot 4 stock" until_true 8 stocked
-    expect "boot 3 safe" eq "$(started_with 3 | cut -d' ' -f3)" "args=[--safe]"
-    expect "n 3" eq "$(runs)" 3
-    finish walk_reboot_loop
-}
-
-t_walk_crash_after_healthy() {
-    local i
-    mkroot walk_crash_after_healthy "healthy wait 1 segv"
-    launch
-    expect "stock on 9th start" until_true 60 stocked
-    expect "8 funeos starts" eq "$(starts)" 8
-    for i in 1 2 3 4 5; do
-        expect "start $i normal n 1" eq "$(started_with $i | cut -d' ' -f3,4)" "args=[] runs=1"
-    done
-    for i in 6 7 8; do
-        expect "start $i safe n 1" eq "$(started_with $i | cut -d' ' -f3,4)" "args=[--safe] runs=1"
-    done
-    expect "c 8" eq "$(crashes)" 8
-    new_boot
-    plan run
-    launch
-    expect "next boot normal" until_true 8 starts_ge 9
-    expect "next boot normal args" eq "$(started_with 9 | cut -d' ' -f3)" "args=[]"
-    finish walk_crash_after_healthy
-}
-
 t_walk_poweroff_20s() {
     mkroot walk_poweroff_20s "wait 20 poweroff"
     launch
@@ -707,107 +559,196 @@ t_walk_three_shutdowns() {
     finish walk_three_shutdowns
 }
 
-t_walk_stock_restart() {
-    mkroot walk_stock_restart
+t_row_rec_n3() {
+    mkroot row_rec_n3
+    setn 3
+    setc 2
+    launch
+    expect "reboot" until_true 8 rebooted
+    expect "into recovery once" eq "$(cat "$root/ev/reboot")" recovery
+    expect "no funeos start" eq "$(starts)" 0
+    expect "n 0 before the reboot" eq "$(runs)" 0
+    expect "launcher ended" until_true 4 no_lock
+    expect "logged" grep -q "n 3, recovery" "$root/tmp/funeos.log"
+    new_boot
+    rm -f "$root/ev/reboot"
+    setn 7
+    launch
+    expect "every time, any n from 3" until_true 8 rebooted
+    finish row_rec_n3
+}
+
+t_row_rec_dev() {
+    mkroot row_rec_dev
+    setn 3
+    mkdir -p "$root/data/funeos/dev"
+    cp "$root/usr/bin/funeos" "$root/data/funeos/dev/funeos"
     launch
     expect "started" until_true 8 starts_ge 1
-    : > "$root/data/funeos/stock"
+    expect "dev binary --safe, n 4" eq "$(started_with 1 | cut -d' ' -f2-4)" "$root/data/funeos/dev/funeos args=[--safe] runs=4"
+    expect "no recovery with a dev binary" test ! -e "$root/ev/reboot"
+    expect "logged" grep -q "n 3, dev binary, no recovery" "$root/tmp/funeos.log"
+    finish row_rec_dev
+}
+
+t_row_rec_nowrite() {
+    mkroot row_rec_nowrite
+    setn 3
+    chmod 555 "$root/data/funeos"
+    launch
+    expect "started" until_true 8 starts_ge 1
+    expect "--safe" eq "$(started_with 1 | cut -d' ' -f3)" "args=[--safe]"
+    expect "no recovery when n 0 is not written" test ! -e "$root/ev/reboot"
+    expect "n still 3" eq "$(runs)" 3
+    expect "logged" grep -q "n 3, runs not written, no recovery" "$root/tmp/funeos.log"
+    chmod 755 "$root/data/funeos"
+    finish row_rec_nowrite
+}
+
+t_row_c8() {
+    mkroot row_c8
+    setn 0
+    setc 8
+    launch
+    expect "started" until_true 8 starts_ge 1
+    expect "c 8: safe start" eq "$(started_with 1 | cut -d' ' -f3,4)" "args=[--safe] runs=1"
+    expect "c 8: no recovery" test ! -e "$root/ev/reboot"
+    finish row_c8
+}
+
+t_row_rm() {
+    mkroot row_rm
+    setn 5
+    launch
+    expect "sticky n: recovery" until_true 8 rebooted
+    new_boot
+    rm -f "$root/data/funeos/runs" "$root/ev/reboot"
+    launch
+    expect "rm runs: funeos" until_true 8 starts_ge 1
+    expect "rm runs: n 1" eq "$(runs)" 1
+    finish row_rm
+}
+
+t_walk_crash_5s() {
+    mkroot walk_crash_5s "wait 1 segv"
+    launch
+    expect "recovery after the 3rd start" until_true 30 rebooted
+    expect "3 funeos starts" eq "$(starts)" 3
+    expect "start 1 normal n 1" eq "$(started_with 1 | cut -d' ' -f3,4)" "args=[] runs=1"
+    expect "start 2 normal n 2" eq "$(started_with 2 | cut -d' ' -f3,4)" "args=[] runs=2"
+    expect "start 3 safe n 3" eq "$(started_with 3 | cut -d' ' -f3,4)" "args=[--safe] runs=3"
+    expect "n 0 at the reboot" eq "$(runs)" 0
+    expect "one reboot" eq "$(wc -l < "$root/ev/reboot")" 1
+    finish walk_crash_5s
+}
+
+t_walk_reboot_loop() {
+    local b
+    mkroot walk_reboot_loop
+    for b in 1 2 3; do
+        new_boot
+        launch
+        expect "boot $b start" until_true 8 starts_ge $b
+        sleep 1
+    done
+    new_boot
+    launch
+    expect "boot 4 recovery" until_true 8 rebooted
+    expect "boot 3 safe" eq "$(started_with 3 | cut -d' ' -f3)" "args=[--safe]"
+    expect "no 4th start" eq "$(starts)" 3
+    new_boot
+    rm -f "$root/ev/reboot"
+    launch
+    expect "the boot after recovery starts funeos, n 1" until_true 8 starts_ge 4
+    expect "normal" eq "$(started_with 4 | cut -d' ' -f3,4)" "args=[] runs=1"
+    finish walk_reboot_loop
+}
+
+t_walk_crash_after_healthy() {
+    local i
+    mkroot walk_crash_after_healthy "healthy wait 1 segv"
+    launch
+    expect "10 starts" until_true 60 starts_ge 10
+    for i in 1 2 3 4 5; do
+        expect "start $i normal n 1" eq "$(started_with $i | cut -d' ' -f3,4)" "args=[] runs=1"
+    done
+    for i in 6 7 8 9 10; do
+        expect "start $i safe n 1" eq "$(started_with $i | cut -d' ' -f3,4)" "args=[--safe] runs=1"
+    done
+    expect "no recovery for crashes after healthy" test ! -e "$root/ev/reboot"
+    finish walk_crash_after_healthy
+}
+
+t_stop_during_restart() {
+    mkroot stop_during_restart
+    plan "ignoreterm wait 4 exit 0" "run"
+    launch
+    expect "started" until_true 8 starts_ge 1
     bb "$launcher" restart
-    expect "stock" until_true 10 stocked
-    expect "no second start" eq "$(starts)" 1
-    finish walk_stock_restart
-}
-
-t_walk_stock_lun_wait() {
-    local out
-    mkroot walk_stock_lun_wait
-    setn 3
-    local lunf=$root/sys/class/android_usb/android0/f_mass_storage/lun/file
-    echo /dev/mmcblk0p1 > "$lunf"
-    launch
-    expect "stock wait" until_true 8 test -e "$root/tmp/funeos.launcher.lock/mode"
-    bb "$root/etc/init.d/S92" stop
-    expect "shutdown leaves n 3" eq "$(runs)" 3
-    out=$(bb "$launcher" restart 2>&1)
-    expect "restart refused" eq "$out" "funeos.sh: stock mode, restart refused"
+    sleep 0.5
+    bb "$launcher" stop
+    expect "launcher ended after the child" until_true 10 no_lock
     sleep 3
-    expect "still waiting" test ! -e "$root/ev/stock.log"
-    echo 0 > "$root/sys/class/power_supply/usb/online"
-    expect "stock after unplug" until_true 10 stocked
-    expect "lun cleared before stock" grep -q "lun=\[\]" "$root/ev/stock.log"
-    expect "n 3" eq "$(runs)" 3
-    finish walk_stock_lun_wait
+    expect "stop ends the restart" eq "$(starts)" 1
+    expect "stopped logged" grep -q "exit 0, stopped" "$root/tmp/funeos.log"
+    expect "no funeos left" eq "$(fakes)" 0
+    finish stop_during_restart
 }
 
-stock_wait() {
-    mkroot "$1"
-    setn 3
-    echo /dev/mmcblk0 > "$root/sys/class/android_usb/android0/f_mass_storage/lun/file"
+t_stop_race_exit() {
+    local i d n0 n1
+    mkroot stop_race_exit
+    for i in 1 2 3 4 5; do
+        new_boot
+        rm -f "$root/ev/starts" "$root/ev/starts.log"
+        plan "wait 1 exit 0"
+        setn 0
+        launch
+        until_true 8 starts_ge 1
+        d=$(awk -v i=$i 'BEGIN {print 0.6 + i * 0.25}')
+        sleep "$d"
+        n0=$(starts)
+        bb "$launcher" stop
+        expect "round $i: launcher ended" until_true 8 no_lock
+        n1=$(starts)
+        sleep 3
+        expect "round $i: no start after the launcher ended" eq "$(starts)" "$n1"
+        expect "round $i: at most one start after the stop call ($n0 to $n1)" awk -v a="$n0" -v b="$n1" 'BEGIN {exit !(b <= a + 1)}'
+        expect "round $i: no funeos left" eq "$(fakes)" 0
+    done
+    finish stop_race_exit
+}
+
+t_stop_then_restart() {
+    mkroot stop_then_restart
     launch
-    until_true 8 test -e "$root/tmp/funeos.launcher.lock/mode"
-}
-
-t_stock_wait_online() {
-    local t0 t1
-    stock_wait stock_wait_online
-    echo 0 > "$root/sys/class/power_supply/usb/online"
+    expect "started" until_true 8 starts_ge 1
+    bb "$launcher" stop
+    bb "$launcher" restart
+    expect "restart rc 0" eq $? 0
+    expect "a new start after the stop" until_true 10 starts_ge 2
     sleep 3
-    echo 1 > "$root/sys/class/power_supply/usb/online"
-    sleep 5
-    expect "online 0 under 3 polls keeps waiting" test ! -e "$root/ev/stock.log"
-    t0=$(date +%s.%N)
-    echo 0 > "$root/sys/class/power_supply/usb/online"
-    expect "online 0 on 3 polls: stock" until_true 12 stocked
-    t1=$(date +%s.%N)
-    expect "after 4 to 8 s" awk -v a="$t0" -v b="$t1" 'BEGIN {d = b - a; exit !(d >= 4 && d <= 8)}'
-    expect "lun cleared" grep -q "lun=\[\]" "$root/ev/stock.log"
-    finish stock_wait_online
+    expect "one funeos runs" eq "$(fakes)" 1
+    expect "launcher live" alive "$(lockpid)"
+    finish stop_then_restart
 }
 
-t_stock_wait_disconnected() {
-    stock_wait stock_wait_disconnected
-    echo DISCONNECTED > "$root/sys/class/android_usb/android0/state"
+t_restart_race() {
+    local i
+    mkroot restart_race
+    plan "wait 1 exit 0" "run"
+    launch
+    until_true 8 starts_ge 1
+    sleep 0.9
+    bb "$launcher" restart
+    sleep 6
+    expect "one funeos runs" eq "$(fakes)" 1
+    expect "at most one restart on top of the crash restart" awk -v n="$(starts)" 'BEGIN {exit !(n <= 3)}'
+    i=$(starts)
     sleep 3
-    echo CONFIGURED > "$root/sys/class/android_usb/android0/state"
-    sleep 5
-    expect "DISCONNECTED under 3 polls keeps waiting" test ! -e "$root/ev/stock.log"
-    echo DISCONNECTED > "$root/sys/class/android_usb/android0/state"
-    expect "DISCONNECTED on 3 polls with online 1: stock" until_true 12 stocked
-    expect "lun cleared" grep -q "lun=\[\]" "$root/ev/stock.log"
-    finish stock_wait_disconnected
-}
-
-t_stock_wait_eject() {
-    stock_wait stock_wait_eject
-    sleep 3
-    expect "still waiting" test ! -e "$root/ev/stock.log"
-    : > "$root/sys/class/android_usb/android0/f_mass_storage/lun/file"
-    expect "empty lun on one poll: stock" until_true 4 stocked
-    finish stock_wait_eject
-}
-
-t_stock_stray() {
-    mkroot stock_stray
-    setn 3
-    mkdir "$root/mnt/sd_0"
-    launch
-    expect "stock" until_true 8 stocked
-    expect "empty stray /mnt/sd_0 removed before stock" grep -q "sd0=0" "$root/ev/stock.log"
-    new_boot
-    rm -f "$root/ev/stock.log"
-    mkdir -p "$root/mnt/sd_0"
-    echo "/dev/mmcblk0p1 /mnt/sd_0 vfat rw 0 0" > "$root/proc/mounts"
-    launch
-    expect "stock again" until_true 8 stocked
-    expect "a mounted /mnt/sd_0 is kept" grep -q "sd0=1" "$root/ev/stock.log"
-    : > "$root/proc/mounts"
-    new_boot
-    rm -f "$root/ev/stock.log"
-    echo x > "$root/mnt/sd_0/f"
-    launch
-    expect "stock with a non empty one" until_true 8 stocked
-    expect "a non empty one is left" test -e "$root/mnt/sd_0/f"
-    finish stock_stray
+    expect "the running child is left alone" eq "$(starts)" "$i"
+    expect "no term after the restart settled" eq "$(cat "$root/ev/events" 2>/dev/null | grep -c "^$i term")" 0
+    finish restart_race
 }
 
 t_stale_lock() {
@@ -945,22 +886,6 @@ t_gadget() {
     finish gadget
 }
 
-t_stock_gadget() {
-    local gd
-    mkroot stock_gadget
-    gd=$root/sys/class/android_usb/android0
-    setn 3
-    echo uac_sa,adb > "$gd/functions"
-    echo 239 > "$gd/bDeviceClass"
-    echo 2 > "$gd/bDeviceSubClass"
-    echo 1 > "$gd/bDeviceProtocol"
-    launch
-    expect "stock" until_true 8 stocked
-    expect "stock never inherits AUDIO" eq "$(cat "$gd/functions") $(cat "$gd/enable")" "mass_storage,adb 1"
-    expect "class 0/0/0 for stock" eq "$(cat "$gd/bDeviceClass")/$(cat "$gd/bDeviceSubClass")/$(cat "$gd/bDeviceProtocol")" 0/0/0
-    finish stock_gadget
-}
-
 t_shutdown_after_crash() {
     local lp
     mkroot shutdown_after_crash
@@ -1016,35 +941,17 @@ t_garbage_runs() {
     finish garbage_runs
 }
 
-t_bt_s40_stock() {
-    mkroot bt_s40_stock
-    : > "$root/data/funeos/stock"
-    bb "$root/etc/init.d/S40" start
-    expect "S40 start rc 0" eq $? 0
-    expect "stockboot" test -e "$root/tmp/funeos-bt.stockboot"
-    expect "bt_init ran" until_true 5 test -e "$root/tmp/bt_init_ok"
-    sleep 1
-    expect "bt_init once" eq "$(btcount 'bt_init run')" 1
-    expect "no funeos-bt init" test ! -e "$root/tmp/funeos-bt.ok"
-    rm -f "$root/data/funeos/stock" "$root/tmp/funeos-bt.stockboot" "$root/tmp/bt_init_ok"
-    setn 3
-    bb "$root/etc/init.d/S40" start
-    expect "n 3 stockboot" test -e "$root/tmp/funeos-bt.stockboot"
-    expect "n 3 bt_init" until_true 5 test -e "$root/tmp/bt_init_ok"
-    finish bt_s40_stock
-}
-
 t_bt_s40_funeos() {
     local t0 t1
     mkroot bt_s40_funeos
-    setn 2
+    setn 3
+    : > "$root/data/funeos/stock"
     t0=$(date +%s.%N)
     bb "$root/etc/init.d/S40" start
     expect "S40 start rc 0" eq $? 0
     t1=$(date +%s.%N)
     expect "S40 start returns at once" awk -v a="$t0" -v b="$t1" 'BEGIN {exit !(b - a < 2)}'
     expect "stack up" until_true 10 bt_up
-    expect "no stockboot" test ! -e "$root/tmp/funeos-bt.stockboot"
     expect "rfkill 1" eq "$(rfk)" 1
     expect "psload after rfkill 1" eq "$(btcount 'psload rfkill 1')" 1
     expect "bus before hciattach" order "dbus-daemon start" "hciattach start"
@@ -1059,6 +966,7 @@ t_bt_s40_funeos() {
     fbt_run init
     expect "second init rc 0" eq $? 0
     expect "second init starts nothing" eq "$(btcount 'bluetoothd start')" 1
+    expect "no bt_init at n 3 with a stock file" eq "$(btcount 'bt_init run')" 0
     finish bt_s40_funeos
 }
 
@@ -1077,93 +985,11 @@ t_bt_s40_stop() {
     expect "bluealsad termed first" order "bluealsad term" "bluetoothd term"
     expect "bluetoothd before hciattach" order "bluetoothd term" "hciattach term"
     expect "hciattach before bus" order "hciattach term" "dbus-daemon term"
+    bb "$root/etc/init.d/S40" stop
+    expect "S40 stop without the marker rc 0" eq $? 0
     expect "no bt_done" eq "$(btcount 'bt_done run')" 0
-    bb "$root/etc/init.d/S40" stop
-    expect "without the marker bt_done" eq "$(btcount 'bt_done run')" 1
+    expect "no bt_init" eq "$(btcount 'bt_init run')" 0
     finish bt_s40_stop
-}
-
-t_bt_s40_stop_handoff() {
-    mkroot bt_s40_stop_handoff
-    fbt_run init
-    echo 3 > "$root/ev/delay.bt_init"
-    (bb "$root/usr/libexec/funeos-bt/funeos-bt" handoff &)
-    expect "handoff running" until_true 5 test -e "$root/tmp/funeos-bt.handoff"
-    expect "bt_init started" until_true 5 btlog_has "bt_init run"
-    bb "$root/etc/init.d/S40" stop
-    expect "S40 stop waited for bt_init" btlog_has "bt_init done"
-    expect "bt_done after the handoff" order "bt_init done" "bt_done run"
-    expect "handoff file gone" test ! -e "$root/tmp/funeos-bt.handoff"
-    finish bt_s40_stop_handoff
-}
-
-t_bt_handoff() {
-    mkroot bt_handoff
-    fbt_run init
-    fbt_run role sink
-    fbt_run handoff
-    expect "handoff rc 0" eq $? 0
-    expect "stack stopped" eq "$(bt_fakes)" 0
-    expect "rfkill 0 at bt_init" btlog_has "bt_init run rfkill 0"
-    expect "stop before bt_init" order "bluetoothd term" "bt_init run"
-    expect "stockboot" test -e "$root/tmp/funeos-bt.stockboot"
-    expect "marker gone" test ! -e "$root/tmp/funeos-bt.ok"
-    fbt_run handoff
-    expect "second handoff runs nothing" eq "$(btcount 'bt_init run')" 1
-    fbt_run init
-    expect "init refused with stockboot" eq $? 1
-    expect "init started nothing" eq "$(bt_fakes)" 0
-    rm -f "$root/tmp/funeos-bt.stockboot" "$root/ev/bt.log"
-    fbt_run handoff
-    expect "no marker: bt_init only" eq "$(btcount 'bt_init run')" 1
-    expect "no marker: no term" eq "$(btcount term)" 0
-    finish bt_handoff
-}
-
-t_bt_safe_then_stock() {
-    mkroot bt_safe_then_stock "exit 1"
-    fbt_run init
-    launch
-    expect "stock reached" until_true 30 stocked
-    sleep 2
-    expect "3 starts" eq "$(starts)" 3
-    expect "safe start ran stop" btlog_has "funeos 3 safe stop rc 0"
-    expect "stopped at the safe start" order "bluetoothd term" "funeos 3 safe stop"
-    expect "bt_init once" eq "$(btcount 'bt_init run')" 1
-    expect "no stop at the handoff" eq "$(btcount 'bluetoothd term')" 1
-    expect "stockboot" test -e "$root/tmp/funeos-bt.stockboot"
-    expect "no BlueZ 5 daemons" eq "$(bt_fakes)" 0
-    finish bt_safe_then_stock
-}
-
-t_bt_term_handoff() {
-    local lp t0 t1
-    mkroot bt_term_handoff
-    fbt_run init
-    echo 6 > "$root/ev/delay.bt_init"
-    : > "$root/data/funeos/stock"
-    launch
-    expect "handoff in bt_init" until_true 10 btlog_has "bt_init run"
-    lp=$(lockpid)
-    t0=$(date +%s.%N)
-    kill -TERM "$lp"
-    until_true 3 not_alive "$lp"
-    t1=$(date +%s.%N)
-    expect "launcher ends within 1 s" awk -v a="$t0" -v b="$t1" 'BEGIN {exit !(b - a < 1)}'
-    expect "handoff finishes" until_true 10 btlog_has "bt_init done"
-    finish bt_term_handoff
-}
-
-t_bt_handoff_during_init() {
-    mkroot bt_handoff_during_init
-    echo 3 > "$root/ev/delay.bccmd"
-    (bb "$root/usr/libexec/funeos-bt/funeos-bt" init &)
-    expect "init in psload" until_true 5 btlog_has "psload"
-    fbt_run handoff
-    expect "init finished first" order "bluetoothd start" "bluetoothd term"
-    expect "then bt_init" order "bluetoothd term" "bt_init run"
-    expect "stack stopped" eq "$(bt_fakes)" 0
-    finish bt_handoff_during_init
 }
 
 t_bt_stale_lock() {
@@ -1248,48 +1074,6 @@ t_bt_init_fail() {
     finish bt_init_fail
 }
 
-t_bt_restart_stock_marker() {
-    mkroot bt_restart_stock_marker
-    fbt_run init
-    launch
-    expect "started" until_true 8 starts_ge 1
-    : > "$root/data/funeos/stock"
-    bb "$launcher" restart
-    expect "stock" until_true 10 stocked
-    expect "handoff ran bt_init" until_true 10 btlog_has "bt_init done"
-    expect "BlueZ 5 stopped first" order "bluetoothd term" "bt_init run"
-    expect "rfkill 0 at bt_init" btlog_has "bt_init run rfkill 0"
-    finish bt_restart_stock_marker
-}
-
-t_bt_no_stockrule() {
-    mkroot bt_no_stockrule
-    rm -f "$root/usr/share/funeos/stockrule.sh"
-    bb "$root/etc/init.d/S40" start
-    expect "S40 start rc 0 without stockrule.sh" eq $? 0
-    expect "stock branch" test -e "$root/tmp/funeos-bt.stockboot"
-    expect "bt_init ran" until_true 5 test -e "$root/tmp/bt_init_ok"
-    expect "no funeos-bt init" test ! -e "$root/tmp/funeos-bt.ok"
-    launch
-    expect "launcher goes stock" until_true 8 stocked
-    expect "no funeos start" eq "$(starts)" 0
-    finish bt_no_stockrule
-}
-
-t_bt_init_after_handoff() {
-    mkroot bt_init_after_handoff
-    echo 3 > "$root/ev/delay.bt_init"
-    (bb "$root/usr/libexec/funeos-bt/funeos-bt" handoff &)
-    expect "handoff holds the lock" until_true 5 btlog_has "bt_init run"
-    fbt_run init
-    expect "init after the handoff exits 1" eq $? 1
-    expect "bt_init done before init returned" btlog_has "bt_init done"
-    expect "no BlueZ 5 started" eq "$(btcount 'bluetoothd start')" 0
-    expect "no bus started" eq "$(btcount "dbus-daemon start")" 0
-    expect "no marker" test ! -e "$root/tmp/funeos-bt.ok"
-    finish bt_init_after_handoff
-}
-
 group_holder() {
     setsid bash -c 'exec -a funeos-bt-holder bash -c "sleep 200 & echo \$! > '"$root"'/ev/holder.child; wait"' &
     holder_pid=$!
@@ -1316,23 +1100,6 @@ t_bt_stop_kills_group() {
     finish bt_stop_kills_group
 }
 
-t_bt_s40_stop_bound() {
-    local child t0 t1
-    mkroot bt_s40_stop_bound
-    fbt_run init
-    group_holder
-    child=$(cat "$root/ev/holder.child")
-    echo "$holder_pid" > "$root/tmp/funeos-bt.handoff"
-    t0=$(date +%s.%N)
-    bb "$root/etc/init.d/S40" stop
-    t1=$(date +%s.%N)
-    expect "S40 stop with a stuck handoff and lock under 10 s" awk -v a="$t0" -v b="$t1" 'BEGIN {exit !(b - a < 10)}'
-    expect "stack stopped" bt_down
-    expect "holder group gone" until_true 2 not_alive "$child"
-    kill -9 "$child" "$holder_pid" 2>/dev/null
-    finish bt_s40_stop_bound
-}
-
 t_bt_name_escapes() {
     mkroot bt_name_escapes
     printf '#!/bin/bash\n[[ $1 == bt_csr_name ]] && echo 5c61 6226\nexit 0\n' > "$root/usr/bin/sa_config"
@@ -1356,16 +1123,6 @@ t_bt_rfkill_off() {
     expect "rfkill 0 after stop" eq "$(rfk)" 0
     expect "stack down" bt_down
     finish bt_rfkill_off
-}
-
-t_bt_stop_stockboot() {
-    mkroot bt_stop_stockboot
-    echo 1 > "$root/sys/class/rfkill/rfkill0/state"
-    : > "$root/tmp/funeos-bt.stockboot"
-    fbt_run stop
-    expect "stop rc 0" eq $? 0
-    expect "stop under stockboot leaves rfkill" eq "$(rfk)" 1
-    finish bt_stop_stockboot
 }
 
 t_bt_log_rotate() {

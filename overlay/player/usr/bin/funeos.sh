@@ -9,17 +9,11 @@ log=$t/funeos.log
 runs=$d/runs
 crashes=$t/funeos.crashes
 g=$r/sys/class/android_usb/android0
-lun=$g/f_mass_storage/lun/file
-usb=$r/sys/class/power_supply/usb/online
 child=
+asked=0
 seen_h=0
 seen_s=0
 fifo=0
-if [ -r "$r/usr/share/funeos/stockrule.sh" ]; then
-    . "$r/usr/share/funeos/stockrule.sh"
-else
-    stock_rule() { return 0; }
-fi
 
 say() {
     local up x
@@ -61,17 +55,6 @@ live_launcher() {
     local p
     p=$(cat "$lock/pid" 2>/dev/null)
     [ -n "$p" ] && kill -0 "$p" 2>/dev/null
-}
-
-launcher_child() {
-    local i
-    for i in 1 2 3 4 5 6 7 8 9 10; do
-        q=$(cat "$lock/child" 2>/dev/null)
-        alive "$q" && return 0
-        live_launcher || return 1
-        sleep 0.2
-    done
-    return 1
 }
 
 poll() {
@@ -127,6 +110,19 @@ marks() {
     fi
 }
 
+on_req() {
+    [ -e "$lock/stop" ] || [ -e "$lock/restart" ] || return 0
+    alive "$child" || return 0
+    kill -TERM "$child"
+    asked=1
+}
+
+quit() {
+    say "$1"
+    rm -rf "$lock"
+    exit 0
+}
+
 on_term() {
     if alive "$child"; then
         : > "$t/funeos.stop"
@@ -136,28 +132,11 @@ on_term() {
     exit 0
 }
 
-stock() {
-    local off=0 gone=0
-    put "$lock/mode" stock
-    say stock
-    setsid sh "$r/usr/libexec/funeos-bt/funeos-bt" handoff 3>&- < /dev/null > /dev/null 2>&1 &
-    while [ -n "$(cat "$lun" 2>/dev/null)" ] && [ $off -lt 3 ] && [ $gone -lt 3 ]; do
-        poll
-        off=$((off + 1))
-        [ "$(cat "$usb" 2>/dev/null)" = 0 ] || off=0
-        gone=$((gone + 1))
-        [ "$(cat "$g/state" 2>/dev/null)" = DISCONNECTED ] || gone=0
-    done
-    if [ -n "$(cat "$lun" 2>/dev/null)" ]; then
-        echo > "$lun"
-        say "lun cleared"
-    fi
-    if [ -d "$r/mnt/sd_0" ] && ! grep -q " /mnt/sd_0 " "$r/proc/mounts" 2>/dev/null; then
-        rmdir "$r/mnt/sd_0" 2>/dev/null && say "stray /mnt/sd_0 removed"
-    fi
-    gadget
-    exec 3>&-
-    exec "$r/usr/bin/hiby_player.sh"
+recovery() {
+    rm -rf "$lock"
+    echo recovery > "$r/proc/jz/reset/reset"
+    "$r/sbin/reboot"
+    exit 0
 }
 
 gadget() {
@@ -183,6 +162,7 @@ watch() {
         poll
         rc=$?
         marks
+        [ $asked = 1 ] || on_req
         [ $rc = 1 ] || continue
         seq=
         [ -r "$t/funeos.hb" ] && read -r seq < "$t/funeos.hb"
@@ -207,29 +187,38 @@ launch() {
     local n c mode bin arg p
     cd /
     mkdir -p "$t" "$d"
+    trap '' USR1
     lock_take || exit 0
     trap on_term TERM
+    trap on_req USR1
     rm -f "$tick"
     mkfifo "$tick"
     [ -p "$tick" ] && exec 3<> "$tick" && fifo=1
     [ -e "$t/funeos.booted" ] || : > "$t/funeos.booted"
     while :; do
-        [ -e "$d/stock" ] && stock
-        if [ -e "$t/funeos.restart" ]; then
+        [ -e "$lock/stop" ] && quit stopped
+        if [ -e "$lock/restart" ] || [ -e "$t/funeos.restart" ]; then
+            rm -f "$lock/restart" "$t/funeos.restart"
             put_n 0
             put "$crashes" 0
         fi
         n=$(num "$runs")
         c=$(num "$crashes")
-        if stock_rule || [ $c -ge 8 ]; then
-            say "n $n c $c"
-            stock
+        if [ $n -ge 3 ]; then
+            if [ -x "$d/dev/funeos" ]; then
+                say "n $n, dev binary, no recovery"
+            elif put_n 0; then
+                say "n $n, recovery"
+                recovery
+            else
+                say "n $n, runs not written, no recovery"
+            fi
         fi
         mode=normal
-        if [ $n = 2 ] || [ $c -ge 5 ]; then
+        if [ $n -ge 2 ] || [ $c -ge 5 ]; then
             mode=safe
         fi
-        rm -f "$t/funeos.stop" "$t/funeos.restart" "$t/funeos.healthy" "$t/funeos.n0" "$t/funeos.poweroff" \
+        rm -f "$t/funeos.stop" "$t/funeos.healthy" "$t/funeos.n0" "$t/funeos.poweroff" \
             "$t/funeos.recovery" "$t/funeos.hb"
         seen_h=0
         seen_s=0
@@ -246,22 +235,17 @@ launch() {
         [ "${p:-0}" -gt 262144 ] && mv -f "$log" "$log.1"
         FUNEOS_SYS=1 "$bin" $arg 3>&- < /dev/null >> "$log" 2>&1 &
         child=$!
+        asked=0
         put "$lock/child" "$child"
         say "start $child $bin $arg n $((n + 1)) c $c"
         watch
         rm -f "$lock/child"
         child=
-        if [ -e "$t/funeos.restart" ]; then
-            say "exit $status, restart"
-            continue
-        fi
+        [ -e "$lock/stop" ] && quit "exit $status, stopped"
         if [ -e "$t/funeos.recovery" ]; then
             put_n 0
             say "exit $status, recovery"
-            rm -rf "$lock"
-            echo recovery > "$r/proc/jz/reset/reset"
-            "$r/sbin/reboot"
-            exit 0
+            recovery
         fi
         if [ -e "$t/funeos.poweroff" ]; then
             put_n 0
@@ -269,6 +253,10 @@ launch() {
             rm -rf "$lock"
             "$r/sbin/poweroff"
             exit 0
+        fi
+        if [ -e "$lock/restart" ]; then
+            say "exit $status, restart"
+            continue
         fi
         if [ -e "$t/funeos.stop" ]; then
             say "exit $status, stopped"
@@ -281,19 +269,37 @@ launch() {
     done
 }
 
+ask() {
+    : > "$lock/$1"
+    kill -USR1 "$(cat "$lock/pid" 2>/dev/null)" 2>/dev/null
+}
+
+cs() {
+    local u x
+    read u x < /proc/uptime
+    echo "${u%.*}${u#*.}"
+}
+
+launcher_gone() {
+    local p t0
+    p=$(cat "$lock/pid" 2>/dev/null)
+    t0=$(cs)
+    while [ -n "$p" ] && kill -0 "$p" 2>/dev/null; do
+        [ $(($(cs) - t0)) -lt $(($1 * 100)) ] || return 1
+        sleep 0.2
+    done
+    return 0
+}
+
 cmd_restart() {
-    local i q
+    local i
     mkdir -p "$t"
     if live_launcher; then
-        if [ "$(cat "$lock/mode" 2>/dev/null)" = stock ]; then
-            echo "funeos.sh: stock mode, restart refused" >&2
-            exit 1
+        if [ ! -e "$lock/stop" ]; then
+            ask restart
+            exit 0
         fi
-        : > "$t/funeos.restart"
-        launcher_child || exit 0
-        : > "$t/funeos.restart"
-        kill -TERM "$q"
-        exit 0
+        launcher_gone 5 || { echo "funeos.sh: launcher still stopping" >&2; exit 1; }
     fi
     : > "$t/funeos.restart"
     nohup setsid sh "$0" > /dev/null 2>&1 < /dev/null &
@@ -306,31 +312,21 @@ cmd_restart() {
 }
 
 cmd_stop() {
-    local q
-    : > "$t/funeos.stop"
-    launcher_child || exit 0
-    : > "$t/funeos.stop"
-    kill -TERM "$q"
+    live_launcher || exit 0
+    ask stop
     exit 0
 }
 
 cmd_shutdown() {
-    local i q
-    [ "$(cat "$lock/mode" 2>/dev/null)" = stock ] && exit 0
-    : > "$t/funeos.stop"
-    launcher_child || exit 0
+    local q
+    live_launcher || exit 0
     put_n 0
-    : > "$t/funeos.stop"
-    kill -TERM "$q"
-    for i in 1 2 3 4 5 6 7 8 9 10; do
-        alive "$q" || exit 0
-        sleep 0.5
-    done
-    kill -9 "$q"
-    for i in 1 2 3 4 5; do
-        alive "$q" || exit 0
-        sleep 0.2
-    done
+    ask stop
+    launcher_gone 5 && { put_n 0; exit 0; }
+    q=$(cat "$lock/child" 2>/dev/null)
+    alive "$q" && kill -9 "$q"
+    launcher_gone 1
+    put_n 0
     exit 0
 }
 

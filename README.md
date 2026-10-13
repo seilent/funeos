@@ -39,12 +39,10 @@ to the SD card root as `update.upt` (remove any `ap80.upt` there), then Settings
 
 From ADB: `echo recovery > /proc/jz/reset/reset; reboot` with the image on the card.
 
-Stock player for one boot: `touch /data/funeos/stock; funeos.sh restart`. Back: `rm /data/funeos/stock`, reboot.
-
 ## Crash Loop
 
-Three crashes in a row before funeos has run 10 minutes: the AP80 boots the stock player. Back to funeos:
-`rm /data/funeos/runs`, reboot.
+Three crashes in a row before funeos has run 10 minutes: the AP80 reboots into recovery, which flashes the
+`update.upt` on the SD card. With no image there it reboots and tries again, so put the stock image on the card.
 
 ## Build
 

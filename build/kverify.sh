@@ -112,7 +112,7 @@ for v in "${variants[@]}"; do
     echo "kverify: $v vs stock: $(wc -l < "$out/$v.list") entries, $changed lines changed or added," \
         "$(wc -l < "$manifest") overlay files present, $(wc -l < "$deleted") deleted"
     if [[ $v != stock ]]; then
-        python3 "$repo/build/stockset.py" "$work/stock/rootfs" "$out" "$v" "$deleted" "$manifest" || fail=1
+        python3 "$repo/build/rootset.py" "$work/stock/rootfs" "$out" "$v" "$deleted" "$manifest" || fail=1
     fi
 done
 ((fail == 0)) || die "mismatch"

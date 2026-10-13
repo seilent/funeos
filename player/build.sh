@@ -79,6 +79,7 @@ deps() {
     fetch "$ofl_url" "$cache/Selawik-LICENSE.txt" "$ofl_sha"
     cp "$cache/Selawik-LICENSE.txt" "$out/fonts/OFL.txt"
     fetch "$musl_url" "$cache/musl-1.2.6-COPYRIGHT" "$musl_sha"
+    rm -rf "$out/licenses"
     mkdir -p "$out/licenses"
     cp "$cache/musl-1.2.6-COPYRIGHT" "$out/licenses/musl.txt"
     cp "$jpeg_dir/LICENSE.md" "$out/licenses/libjpeg-turbo.txt"

@@ -119,6 +119,7 @@ opus=$cache/src/opus-1.5.2
 opusfile=$cache/src/opusfile-0.12
 
 lic=$out/licenses
+rm -rf "$lic"
 mkdir -p "$lic"
 cp "$mad/COPYING" "$lic/libmad.txt"
 cp "$demac/COPYING" "$lic/libdemac.txt"

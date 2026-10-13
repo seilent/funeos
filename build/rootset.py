@@ -1,0 +1,203 @@
+import os
+import re
+import subprocess
+import sys
+
+rootfs, out, variant, deleted_file, manifest = sys.argv[1:6]
+orphans = sys.argv[6:] == ["--orphans"]
+
+ROOTS = {
+    "adb": [
+        "usr/bin/hiby_player", "usr/bin/hiby_player.sh", "usr/bin/sys_server", "usr/bin/early_mount",
+        "bin/ntfs-3g", "bin/mount.exfat-fuse", "lib/libfuse.so.2.9.4",
+        "sbin/wpa_supplicant", "sbin/wpa_cli", "sbin/airkiss", "sbin/akiss", "sbin/wifi_on.sh", "sbin/wifi_off.sh",
+        "bin/iw",
+        "usr/bin/bt_init", "usr/bin/bt_done", "usr/bin/bt_enable", "usr/bin/bt_disable", "usr/bin/bt_codec",
+        "usr/bin/bt_ldac", "usr/bin/bt_deamon", "usr/bin/bt_suspend", "usr/bin/bt_resume", "usr/sbin/bluetoothd",
+        "usr/bin/bt-agent", "usr/bin/bt-monitor", "usr/bin/bt-media", "usr/bin/bt-adapter", "usr/bin/bt-device",
+        "usr/bin/bccmd", "usr/bin/hciattach", "usr/sbin/hciconfig", "usr/bin/sa_config", "usr/bin/dbus-daemon",
+        "usr/bin/dbus-uuidgen", "etc/csr8811.psr",
+        "sbin/adbd", "sbin/adbserver.sh", "sbin/kill_adbserver.sh", "bin/busybox", "linuxrc", "etc/inittab",
+        "usr/bin/recovery_all.sh", "usr/sbin/ubimkvol",
+    ],
+    "player": [
+        "bin/busybox", "linuxrc", "etc/inittab", "sbin/adbd", "sbin/adbserver.sh", "sbin/kill_adbserver.sh",
+        "usr/bin/dbus-daemon", "usr/bin/bccmd", "usr/bin/hciattach", "usr/bin/sa_config", "etc/csr8811.psr",
+        "usr/resource/bt_name", "usr/resource/fonts/default.otf", "usr/resource/fonts/Korean.ttf",
+        "usr/bin/sys_server", "usr/bin/early_mount", "bin/ntfs-3g", "bin/mount.exfat-fuse", "lib/libfuse.so.2.9.4",
+        "sbin/wpa_supplicant", "sbin/wpa_cli", "sbin/airkiss", "sbin/akiss", "sbin/wifi_on.sh", "sbin/wifi_off.sh",
+        "bin/iw", "usr/bin/recovery_all.sh", "usr/sbin/ubimkvol", "usr/bin/amixer", "usr/bin/aplay",
+        "etc/asound.conf",
+    ],
+}
+DIRS = {
+    "adb": ["usr/resource/fonts", "usr/resource/litegui", "usr/resource/str", "usr/resource/layout",
+            "usr/lib/alsa-lib", "etc/dbus-1", "etc/bluetooth"],
+    "player": ["firmware"],
+}
+NAMED_OK = {
+    "player": {
+        "usr/bin/sys_server": {"usr/bin/bt-adapter", "usr/bin/bt-connect", "usr/bin/bt-control", "usr/bin/bt-device",
+                               "usr/bin/bt_deamon", "usr/bin/bt_disable", "usr/bin/bt_enable"},
+    },
+}
+if variant not in ROOTS:
+    print(f"rootset: no runtime set for variant {variant}")
+    sys.exit(1)
+LIBDIRS = ["lib", "usr/lib", "usr/lib/alsa-lib"]
+DLOPEN = re.compile(rb"lib[A-Za-z0-9_+\-.]*\.so(?:\.[0-9]+)*")
+
+
+def full(p):
+    return os.path.join(rootfs, p)
+
+
+def is_elf(p):
+    try:
+        with open(full(p), "rb") as f:
+            return f.read(4) == b"\x7fELF"
+    except OSError:
+        return False
+
+
+def needed(p):
+    r = subprocess.run(["readelf", "-d", full(p)], capture_output=True, text=True)
+    return re.findall(r"Shared library: \[([^\]]+)\]", r.stdout)
+
+
+def resolve(name):
+    found = []
+    for d in LIBDIRS:
+        p = os.path.join(d, name)
+        while os.path.lexists(full(p)):
+            found.append(p)
+            if not os.path.islink(full(p)):
+                return found
+            t = os.readlink(full(p))
+            p = os.path.normpath(os.path.join(os.path.dirname(p), t)) if not t.startswith("/") else t.lstrip("/")
+    return found
+
+
+overlay = set()
+sources = {}
+with open(manifest) as f:
+    for line in f:
+        c = line.split()
+        overlay.add(c[0][2:])
+        sources[c[0][2:]] = c[3]
+scripts = sorted(os.path.join(d, n) for d in ("etc/init.d", "sbin") for n in os.listdir(full(d))
+                 if d == "etc/init.d" or n.endswith(".sh"))
+
+deleted = {}
+with open(deleted_file) as f:
+    for line in f:
+        p, t = line.split()
+        deleted[p[2:]] = t
+required = set()
+todo = [p for p in scripts if p not in overlay and os.path.isfile(full(p))]
+for r in ROOTS[variant]:
+    if not os.path.lexists(full(r)):
+        print(f"rootset: root {r} not in the stock rootfs")
+        sys.exit(1)
+    todo.append(r)
+for d in DIRS[variant]:
+    for base, dirs, files in os.walk(full(d)):
+        for n in files:
+            todo.append(os.path.relpath(os.path.join(base, n), rootfs))
+while todo:
+    p = todo.pop()
+    if p in required:
+        continue
+    required.add(p)
+    if os.path.islink(full(p)):
+        t = os.readlink(full(p))
+        todo.append(os.path.normpath(os.path.join(os.path.dirname(p), t)) if not t.startswith("/") else t.lstrip("/"))
+        continue
+    if not is_elf(p):
+        continue
+    names = set(needed(p))
+    if p in ("usr/bin/hiby_player", "usr/bin/sys_server") or p.startswith("usr/lib/alsa-lib"):
+        with open(full(p), "rb") as f:
+            names |= {m.decode() for m in DLOPEN.findall(f.read())}
+    for n in names:
+        todo.extend(resolve(n))
+
+if orphans:
+    rows = []
+    for base, dirs, files in os.walk(rootfs):
+        for n in files:
+            p = os.path.relpath(os.path.join(base, n), rootfs)
+            if p not in required and p not in overlay and p not in deleted and \
+                    not any(p.startswith(d + "/") for d, t in deleted.items() if t == "d"):
+                rows.append((os.lstat(full(p)).st_size, p))
+    for size, p in sorted(rows, reverse=True):
+        print(f"{size}\t{p}")
+    sys.exit(0)
+
+
+def listing(name):
+    rows = {}
+    with open(os.path.join(out, name + ".list")) as f:
+        for line in f:
+            c = line.rstrip("\n").split("\t")
+            rows[c[0][2:]] = c
+    sums = {}
+    with open(os.path.join(out, name + ".sha")) as f:
+        for line in f:
+            s, p = line.rstrip("\n").split("  ", 1)
+            sums[p[2:]] = s
+    return rows, sums
+
+
+orig, orig_sha = listing("orig")
+image, image_sha = listing(variant)
+bad = []
+for p in sorted(required):
+    if p in deleted:
+        bad.append(f"{p}: deleted")
+    elif p in overlay:
+        bad.append(f"{p}: replaced by an overlay")
+    elif p not in image:
+        bad.append(f"{p}: missing from the image")
+    elif image[p][1:3] != orig[p][1:3] or image_sha.get(p) != orig_sha.get(p):
+        bad.append(f"{p}: differs from stock")
+
+texts = {}
+for p in sorted(required | {q for q in scripts if q not in overlay}):
+    if os.path.isfile(full(p)) and not os.path.islink(full(p)):
+        with open(full(p), "rb") as f:
+            texts[p] = re.findall(rb"[\x20-\x7e]{4,}", f.read())
+own = {os.path.basename(p) for p in sources}
+repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+for p, src in sorted(sources.items()):
+    q = os.path.join(repo, "overlay", src, p)
+    if os.path.isfile(q) and not os.path.islink(q):
+        with open(q, "rb") as f:
+            body = f.read()
+        if body.startswith(b"#!"):
+            texts["overlay " + p] = re.findall(rb"[\x20-\x7e]{4,}", body)
+
+
+def names(run, b):
+    return run == b or run.endswith(b"/" + b) or run.startswith(b + b" ") or b"/" + b + b" " in run or \
+        b" " + b + b" " in run
+
+
+for p, t in sorted(deleted.items()):
+    if t == "d":
+        continue
+    b = os.path.basename(p).encode()
+    for q, runs in texts.items():
+        if p in NAMED_OK.get(variant, {}).get(q, ()):
+            continue
+        if q.startswith("overlay ") and b.decode() in own:
+            continue
+        if any(names(r, b) for r in runs):
+            bad.append(f"{p}: deleted but named by {q}")
+
+if bad:
+    print(f"rootset: {variant}: runtime set broken:")
+    for b in bad[:20]:
+        print(f"  {b}")
+    sys.exit(1)
+print(f"rootset: {variant}: {len(required)} runtime paths intact, {len(deleted)} deleted paths named by none")

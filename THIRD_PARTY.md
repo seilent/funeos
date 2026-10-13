@@ -130,7 +130,8 @@ license where AAC patents apply.
 ## Known License Conflicts
 
 The release ships as built:
-- The `.upt` carries the Hidizs AP80's stock HiBy OS kernel and rootfs, fonts included, unchanged.
+- The `.upt` carries the Hidizs AP80's stock HiBy OS kernel unchanged and the part of its rootfs a funeos boot runs, the
+  fonts `default.otf` and `Korean.ttf` included.
 - `funeos` links libmad and libdemac (GPL-2.0-or-later) together with FDK AAC.
 - `bluealsad` links libbluetooth (GPL-2.0-or-later) and libopenaptx (GPL-3.0-or-later) together with FDK AAC.
 - libopenaptx's README adds use restrictions beyond GPL-3.0-or-later; `bluealsad` ships with it as built.

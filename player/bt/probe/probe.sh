@@ -40,7 +40,7 @@ lock() {
 }
 
 bt_ps() {
-    ps | grep -E 'dbus-daemon|hciattach|bluetoothd|bluealsad|bt-agent|bt-monitor|bt-media|btmon|fdprobe' | grep -v grep
+    ps | grep -E 'dbus-daemon|hciattach|bluetoothd|bluealsad|btmon|fdprobe' | grep -v grep
 }
 
 pids() {
@@ -56,28 +56,10 @@ uuids() {
     "$SD/bluetoothctl" show 2>&1 | grep -E 'UUID|Powered|Discoverable|Pairable'
 }
 
-stock_off() {
-    say "stock stack off"
-    c /usr/bin/bt_done
-    killall bt-agent bt-monitor bt-media 2>/dev/null
-    sleep 1
-    bt_ps
-    echo "rfkill $(cat /sys/class/rfkill/rfkill0/state)"
-}
-
-stock_on() {
-    say "stock bt_init"
-    c /usr/bin/bt_init
-    sleep 2
-    bt_ps
-    ls -l /tmp/bt_init_ok
-    echo "rfkill $(cat /sys/class/rfkill/rfkill0/state)"
-}
-
 mem() {
     local p n a s tot=0 pss=0
     grep -E 'MemFree|^Cached' /proc/meminfo
-    for p in $(pidof dbus-daemon hciattach bluetoothd bluealsad bt-agent bt-monitor bt-media); do
+    for p in $(pidof dbus-daemon hciattach bluetoothd bluealsad); do
         n=$(tr '\0' ' ' < /proc/$p/cmdline | cut -c1-60)
         a=$(awk '/^Anonymous:/ {s += $2} END {print s + 0}' /proc/$p/smaps)
         s=$(awk '/^Pss:/ {s += $2} END {print s + 0}' /proc/$p/smaps)
@@ -102,15 +84,6 @@ cpu() {
         echo "pid $p ticks $((b - ${a:-0})) in $1 s [$n]"
     done
     rm -f $L/cpu.0
-}
-
-p_off() {
-    stock_off
-    rm -f /tmp/bt_init_ok
-}
-
-p_stock4() {
-    p_load "bluez 4 (stock, as booted)"
 }
 
 p_aac() {
@@ -349,21 +322,6 @@ p_timing() {
     c sh $FB stop
 }
 
-p_handoff() {
-    say "handoff from a running BlueZ 5 stack"
-    c sh $FB init
-    c sh $FB role sink
-    c sh $FB handoff
-    tail -n 8 /tmp/funeos-bt.log
-    bt_ps
-    ls -l /tmp/bt_init_ok /tmp/funeos-bt.stockboot /tmp/funeos-bt.ok 2>&1
-    c sh $FB init
-    c sh $FB handoff
-    tail -n 3 /tmp/funeos-bt.log
-    stock_off
-    rm -f /tmp/bt_init_ok /tmp/funeos-bt.stockboot
-}
-
 p_btcheck() {
     say "bt thread on the live stack: 4 role switches, then kill -9 of bluealsad"
     sh $FB stop
@@ -378,18 +336,6 @@ p_btcheck() {
     bt_ps
     grep -E 'start|term|kill|init done|failed' /tmp/funeos-bt.log | tail -n 30
     c sh $FB stop
-}
-
-p_restore() {
-    say "stock restore without a reboot"
-    c sh $FB stop
-    sleep 0.5
-    stock_on
-    "$SD/dbus-send" --system --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.ListNames 2>&1 | grep string
-    ps | grep bluetoothd | grep -v grep
-    /usr/sbin/hciconfig -a 2>&1 | head -8
-    stock_off
-    rm -f /tmp/bt_init_ok
 }
 
 [ -e /data/funeos/dev/noaudio ] || { echo "no /data/funeos/dev/noaudio, refusing"; echo "PROBE END"; exit 1; }

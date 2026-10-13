@@ -5,8 +5,6 @@ t=$r/tmp
 run=$t/funeos-bt
 lock=$t/funeos-bt.lock
 ok=$t/funeos-bt.ok
-stockboot=$t/funeos-bt.stockboot
-hand=$t/funeos-bt.handoff
 log=$t/funeos-bt.log
 bin=${FUNEOS_BT_BIN:-$r/usr/libexec/funeos-bt}
 etc=${FUNEOS_BT_ETC:-$r/etc/funeos-bt}
@@ -205,10 +203,6 @@ hci_up() { [ -d "$hci" ]; }
 
 cmd_init() {
     take "$wait" || exit 1
-    if [ -e "$stockboot" ]; then
-        say "init refused, stock owns the controller this boot"
-        exit 1
-    fi
     if [ -e "$ok" ] && pid_of bluetoothd > /dev/null; then
         say "init: stack already up"
         exit 0
@@ -240,10 +234,6 @@ cmd_init() {
 
 cmd_stop() {
     take "$wait" kill
-    if [ -e "$stockboot" ]; then
-        say "stop: stock owns the controller this boot"
-        exit 0
-    fi
     stop_body
     say "stopped"
     exit 0
@@ -274,31 +264,11 @@ cmd_role() {
     exit 0
 }
 
-cmd_handoff() {
-    echo $$ > "$hand"
-    take "$wait" kill
-    if [ -e "$stockboot" ]; then
-        say "handoff: stock already up"
-    else
-        if [ -e "$ok" ]; then
-            stop_body
-            sleep "$off"
-        fi
-        : > "$stockboot"
-        say "handoff: bt_init"
-        "$r/usr/bin/bt_init" 3>&- < /dev/null > /dev/null 2>&1
-        say "handoff: bt_init returned"
-    fi
-    rm -f "$hand"
-    exit 0
-}
-
 mkdir -p "$t"
 rotate "$log"
 case ${1:-} in
     init) cmd_init ;;
     stop) cmd_stop ;;
     role) shift; cmd_role "$@" ;;
-    handoff) cmd_handoff ;;
-    *) echo "usage: funeos-bt init|stop|role ROLE [ARGS]|role --query|handoff" >&2; exit 2 ;;
+    *) echo "usage: funeos-bt init|stop|role ROLE [ARGS]|role --query" >&2; exit 2 ;;
 esac

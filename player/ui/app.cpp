@@ -61,7 +61,7 @@ const char* phase_name(Phase p)
 }
 
 App::App(Fonts& fonts, TileCache& tiles)
-    : fonts_(fonts), tiles_(tiles), hub_(fonts, tiles), rows_(kMemH), cols_(kMemW), np_(fonts, tiles, glyphs_),
+    : fonts_(fonts), tiles_(tiles), hub_(fonts, tiles, glyphs_), rows_(kMemH), cols_(kMemW), np_(fonts, tiles, glyphs_),
       artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), settings_(fonts),
       playlists_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
       saver_(fonts, tiles, glyphs_), qp_(fonts, tiles), bt_page_(fonts, glyphs_)
@@ -386,6 +386,8 @@ void App::select(int64_t now)
         log_info("funeos: %s has no page yet\n", items_[focus_].name);
         return;
     }
+    if (id == PageId::Hub && hub_.lists_stale(player_))
+        hub_.sync_lists(player_);
     for (size_t i = 0; i < items_.size(); i++)
         items_[i].exit.run(now, 0, kOne, ms(tok::motion_homeOut), Curve::Linear,
                            std::abs((int)i - focus_) * ms(tok::motion_homeOutStagger));
@@ -638,8 +640,15 @@ void App::hub_select(int64_t now)
     Kind k;
     uint32_t idx;
     std::shared_ptr<const Snapshot> lib = hub_.library();
-    if (!hub_.target(k, idx) || !lib)
+    if (!lib)
         return;
+    if (!hub_.target(k, idx)) {
+        if (hub_.on_now_playing())
+            open_now_playing(now);
+        else
+            hub_play(now);
+        return;
+    }
     if (k == Kind::Song) {
         hub_play(now);
     } else if (k == Kind::Artist) {
@@ -656,6 +665,7 @@ void App::set_favorites(Favorites* f)
     favs_ = f;
     np_.set_favorites(f);
     playlists_.set_favorites(f);
+    hub_.set_favorites(f, now_);
     if (f && hub_.library())
         f->set_library(hub_.library());
 }
@@ -965,6 +975,7 @@ void App::apply_lists(int64_t now)
     if (lists_ && (!lib || lists_->stamp != lib->head().paths_stamp)) {
         lists_.reset();
         playlists_.set_playlists(nullptr, now);
+        hub_.set_playlists(nullptr, now);
     }
     if (!pending_lists_ || pending_ || !page_settled())
         return;
@@ -981,6 +992,7 @@ void App::apply_lists(int64_t now)
         }
     menu_stale_ = true;
     full_ = true;
+    hub_.set_playlists(lists_, now);
     if (in_stack(PageId::Playlists))
         playlists_.set_playlists(lists_, now);
 }
@@ -1403,6 +1415,18 @@ bool App::sheet_target(SheetTarget& t)
     }
     Kind k;
     uint32_t idx;
+    if (top() == PageId::Hub && (hub_.pivot() == kGenrePivot || hub_.pivot() == kListPivot)) {
+        uint32_t start = 0;
+        if (!hub_.selection(t.tracks, start))
+            return false;
+        t.kind = Kind::Album;
+        t.title = hub_.pane().slot(hub_.pane().focus_row()).primary;
+        if (hub_.pivot() == kGenrePivot)
+            sheet_verbs_ = {"play", "add to queue"};
+        else
+            sheet_verbs_ = {"play", "play next", "add to queue", "shuffle"};
+        return true;
+    }
     if (top() == PageId::Hub) {
         if (!hub_.target(k, idx) || !library_sheet(k, idx, t))
             return false;
@@ -2412,6 +2436,8 @@ bool App::animating() const
         return true;
     if (favs_ && favs_->rev() != favs_rev_ && page_settled())
         return true;
+    if (phase_ == Phase::Page && top() == PageId::Hub && hub_.lists_stale(player_))
+        return true;
     if (phase_ == Phase::Page && top() == PageId::History && history_.stale(marks_))
         return true;
     if (phase_ == Phase::Page && top() == PageId::Album && album_.status_stale())
@@ -2759,6 +2785,8 @@ void App::frame(int64_t now, Presenter& p)
     }
     if (phase_ == Phase::Page && top() == PageId::Playlists)
         playlists_.sync(now);
+    if (phase_ == Phase::Page && top() == PageId::Hub && hub_.lists_stale(player_))
+        hub_.sync_lists(player_);
     if (phase_ == Phase::Page && top() == PageId::Eq)
         eq_.sync(now);
     if (phase_ == Phase::Page && top() == PageId::History && history_.stale(marks_) && history_.idle(now))

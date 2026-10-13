@@ -2,8 +2,10 @@
 
 #include <algorithm>
 
+#include "../lib/library.h"
 #include "../lib/util.h"
 #include "accent.h"
+#include "pages.h"
 #include "roles.h"
 
 namespace fd {
@@ -256,21 +258,75 @@ private:
     int first_[kSectionCount];
 };
 
-class EmptyModel : public SectionModel {
+class GenreModel : public Sectioned {
 public:
-    int count() const override { return 0; }
-    void fill(int, Row&) const override {}
-    uint64_t key(int, int) const override { return 0; }
-    bool find(uint64_t, int&, int&) const override { return false; }
+    explicit GenreModel(std::shared_ptr<const Snapshot> s) : Sectioned(std::move(s)), genres_(genres(*s_))
+    {
+        int prev = -1;
+        for (uint32_t i = 0; i < genres_.size(); i++)
+            push(genres_[i].section, i, prev);
+    }
+    void fill(int row, Row& out) const override
+    {
+        uint32_t v = rows_[row];
+        if (v & kDiv) {
+            out.kind = Row::Divider;
+            out.primary = section_letter((int)(v & ~kDiv));
+            return;
+        }
+        out.kind = Row::Item;
+        out.bold = true;
+        out.primary = s_->str(genres_[v].name);
+        out.secondary = count_label(genres_[v].count, "song", "songs");
+    }
+    uint64_t key(int row, int) const override
+    {
+        uint32_t v = rows_[row];
+        return v & kDiv ? kLetterKey | (v & ~kDiv) : hash64(s_->str(genres_[v].name)) >> 1;
+    }
+    int section_at(int row, int) const override
+    {
+        uint32_t v = rows_[row];
+        return v & kDiv ? (int)(v & ~kDiv) : genres_[v].section;
+    }
+    bool tracks(int row, int, std::vector<uint32_t>& out, uint32_t& start) const override
+    {
+        if (row < 0 || row >= count() || (rows_[row] & kDiv))
+            return false;
+        out = genre_tracks(*s_, genres_[rows_[row]].name);
+        start = 0;
+        return !out.empty();
+    }
+
+private:
+    std::vector<Genre> genres_;
+};
+
+class ListsModel : public SectionModel {
+public:
+    PlaylistRows rows;
+    int count() const override { return rows.count(); }
+    void fill(int row, Row& out) const override { rows.fill(row, out); }
+    uint64_t key(int row, int col) const override { return rows.key(row, col); }
+    bool find(uint64_t key, int& row, int& col) const override { return rows.find(key, row, col); }
     bool has(int) const override { return false; }
     int row_of(int) const override { return -1; }
     int section_at(int, int) const override { return 0; }
     bool is_letter(int, int) const override { return false; }
+    bool tracks(int row, int, std::vector<uint32_t>& out, uint32_t& start) const override
+    {
+        const Playlist* p = rows.list(row);
+        if (!p)
+            return false;
+        out = p->tracks;
+        start = 0;
+        return !out.empty();
+    }
 };
 
 }
 
-Hub::Hub(Fonts& f, TileCache& t) : fonts_(f), tiles_(t) {}
+Hub::Hub(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g) {}
 
 Hub::~Hub() = default;
 
@@ -289,8 +345,12 @@ void Hub::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
     next[0] = std::make_unique<ArtistModel>(snap_);
     next[1] = std::make_unique<AlbumModel>(snap_);
     next[2] = std::make_unique<SongModel>(snap_);
-    next[3] = std::make_unique<EmptyModel>();
-    next[4] = std::make_unique<EmptyModel>();
+    next[kGenrePivot] = std::make_unique<GenreModel>(snap_);
+    auto lists = std::make_unique<ListsModel>();
+    lists->rows.set = lists_;
+    lists->rows.player = player_;
+    lists->rows.favs = favs_;
+    next[kListPivot] = std::move(lists);
     for (int i = 0; i < kPivots; i++) {
         bool grid = i == 1;
         if (!models_[i]) {
@@ -306,6 +366,50 @@ void Hub::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
         models_[i] = std::move(next[i]);
     }
     dirty_ = true;
+}
+
+void Hub::set_playlists(std::shared_ptr<const PlaylistSet> p, int64_t now)
+{
+    lists_ = std::move(p);
+    auto* m = static_cast<ListsModel*>(models_[kListPivot].get());
+    if (!m)
+        return;
+    m->rows.replace(panes_[kListPivot], m, lists_, now);
+    if (pivot_ == kListPivot)
+        dirty_ = true;
+}
+
+void Hub::set_favorites(const Favorites* f, int64_t now)
+{
+    favs_ = f;
+    fav_rev_ = f ? f->rev() : 0;
+    auto* m = static_cast<ListsModel*>(models_[kListPivot].get());
+    if (!m)
+        return;
+    uint64_t key = panes_[kListPivot].focus_key();
+    m->rows.favs = f;
+    panes_[kListPivot].reset_model(m, now, key);
+    if (pivot_ == kListPivot)
+        dirty_ = true;
+}
+
+bool Hub::lists_stale(const Player* pl) const
+{
+    return pl != player_ || (pl && pl->slots() != slots_) || (favs_ && favs_->rev() != fav_rev_);
+}
+
+void Hub::sync_lists(const Player* pl)
+{
+    player_ = pl;
+    slots_ = pl ? pl->slots() : 0;
+    fav_rev_ = favs_ ? favs_->rev() : 0;
+    auto* m = static_cast<ListsModel*>(models_[kListPivot].get());
+    if (!m)
+        return;
+    m->rows.player = pl;
+    panes_[kListPivot].invalidate();
+    if (pivot_ == kListPivot)
+        dirty_ = true;
 }
 
 void Hub::set_pivot(int p)
@@ -406,7 +510,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
         scan_at_ = now;
     }
     ListView& pane = panes_[pivot_];
-    int n = pane.model() ? pane.model()->count() : 0;
+    int n = pane.model() && !scan_shown() ? pane.model()->count() : 0;
     if (n > 0) {
         int first = pane.first_visible(), last = pane.last_visible();
         bool grid = pivot_ == 1;
@@ -422,8 +526,10 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
             Row& row = pane.slot(r);
             if (grid)
                 draw_grid_row(c, row, px64(top), r, hide_focus);
-            else if (!draw_list_row(c, fonts_, nullptr, row, px64(top),
-                                    pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim)))
+            else if (!draw_list_row(c, fonts_, &glyphs_, row, px64(top),
+                                    row.bold ? pane.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim)
+                                             : pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim),
+                                    !hide_focus && r == pane.focus_row()))
                 retry_ = true;
         }
     }
@@ -566,7 +672,7 @@ bool Hub::pressed_item() const
 {
     const ListView& pane = panes_[pivot_];
     const SectionModel* m = models_[pivot_].get();
-    return touch_content_ && pane.pressed_row() >= 0 && m && !m->is_letter(pane.focus_row(), pane.focus_col());
+    return touch_content_ && !scan_shown() && pane.pressed_row() >= 0 && m && !m->is_letter(pane.focus_row(), pane.focus_col());
 }
 
 bool Hub::target(Kind& k, uint32_t& index) const
@@ -599,7 +705,7 @@ Hub::Act Hub::event(const Event& e, int64_t now)
         return Act::None;
     }
     ListView& pane = panes_[pivot_];
-    const SectionModel* m = models_[pivot_].get();
+    const SectionModel* m = scan_shown() ? nullptr : models_[pivot_].get();
     switch (e.kind) {
     case Ev::KnobCw:
     case Ev::KnobCcw:

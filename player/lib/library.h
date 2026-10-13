@@ -15,6 +15,14 @@ namespace fd {
 
 std::vector<uint32_t> newest_albums(const Snapshot& s, const std::string& dir, size_t n);
 
+struct Genre {
+    uint32_t name, count;
+    uint8_t section;
+};
+
+std::vector<Genre> genres(const Snapshot& s);
+std::vector<uint32_t> genre_tracks(const Snapshot& s, uint32_t name);
+
 class Library {
 public:
     ~Library();

@@ -987,9 +987,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             seed(where == "qp" ? "full" : "long");
             tap(1000, peek_x, peek_y);
             at = 1800;
-        } else if (where == "albums" || where == "songs") {
-            enter_hub(where == "albums" ? 1 : 2);
-            at = knob(2600, where == "albums" ? 2 : 3) + 200;
+        } else if (where == "albums" || where == "songs" || where == "genres" || where == "playlists") {
+            enter_hub(pivot_of(where));
+            at = knob(2600, where == "albums" ? 2 : where == "songs" ? 3 : 1) + 200;
         } else {
             at = detail(where == "artist" ? 0 : 1, "1") + 1200;
             if (where == "album")
@@ -1139,7 +1139,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW|accent|folders|about|clock|bottom|update|updated|updatefail:N], "
                         "playlists:MS[:N|sheet|none], history:MS[:N|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|t5], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
-                        "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|qp|qplong], hold:MS, "
+                        "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|qp|qplong], hold:MS, "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "

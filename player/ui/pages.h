@@ -22,6 +22,11 @@ public:
     void fill(int row, Row& out) const override;
     uint64_t key(int row, int) const override;
     bool find(uint64_t key, int& row, int& col) const override;
+    void replace(ListView& v, const ListModel* m, std::shared_ptr<const PlaylistSet> p, int64_t now);
+    void forget() { held_ = gap_ = 0; }
+
+private:
+    uint64_t held_ = 0, gap_ = 0;
 };
 
 class PlaylistsPage : public DetailPage {

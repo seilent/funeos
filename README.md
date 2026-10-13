@@ -17,7 +17,7 @@ Captured on the AP80.
 
 ## Features
 
-- Home with Quickplay, music hub, artist and album pages, now playing, queue, playlists, history
+- Home with Quickplay, music hub (artists, albums, songs, genres, playlists), artist and album pages, now playing, queue, playlists, history
 - Favorites in `Playlists/favorites.m3u8` on the SD card
 - FLAC, ALAC, MP3, AAC, Vorbis, Opus, WAV, APE, DSF, DFF. Gapless.
 - 10 band parametric EQ, AutoEQ profiles from the SD card

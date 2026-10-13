@@ -58,6 +58,7 @@ public:
     QueuePage& queue_page() { return queue_; }
     SettingsPage& settings_page() { return settings_; }
     PlaylistsPage& playlists_page() { return playlists_; }
+    const std::vector<std::string>& sheet_verbs() const { return sheet_verbs_; }
     HistoryPage& history_page() { return history_; }
     EqPage& eq_page() { return eq_; }
     BtPage& bt_page() { return bt_page_; }

@@ -5,7 +5,9 @@
 #include "../core/input.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
+#include "../gfx/glyph.h"
 #include "../lib/index.h"
+#include "../lib/playlists.h"
 #include "../lib/section.h"
 #include "list.h"
 #include "marks.h"
@@ -39,16 +41,26 @@ public:
 };
 
 constexpr int kPivots = 5;
+constexpr int kGenrePivot = 3;
+constexpr int kListPivot = 4;
+
+class Favorites;
+class Player;
 
 class Hub {
 public:
     enum class Act { None, Back, Jump, Select };
 
-    Hub(Fonts& f, TileCache& t);
+    Hub(Fonts& f, TileCache& t, GlyphCache& g);
     ~Hub();
     void start();
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now);
     std::shared_ptr<const Snapshot> library() const { return snap_; }
+    void set_playlists(std::shared_ptr<const PlaylistSet> p, int64_t now);
+    void set_favorites(const Favorites* f, int64_t now);
+    bool lists_stale(const Player* pl) const;
+    void sync_lists(const Player* pl);
+    bool on_now_playing() const { return pivot_ == kListPivot && panes_[pivot_].focus_row() == 0; }
 
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
     void set_scratch(Surface s) { scratch_ = s; }
@@ -91,7 +103,12 @@ private:
 
     Fonts& fonts_;
     TileCache& tiles_;
+    GlyphCache& glyphs_;
     std::shared_ptr<const Snapshot> snap_;
+    std::shared_ptr<const PlaylistSet> lists_;
+    const Player* player_ = nullptr;
+    const Favorites* favs_ = nullptr;
+    uint32_t slots_ = 0, fav_rev_ = 0;
     std::unique_ptr<SectionModel> models_[kPivots];
     ListView panes_[kPivots];
     int pivot_ = 0;

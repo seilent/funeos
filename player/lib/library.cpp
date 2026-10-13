@@ -3,12 +3,14 @@
 #include <algorithm>
 #include <climits>
 #include <cstdio>
+#include <cstring>
 #include <pthread.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
 
 #include "../core/log.h"
 #include "../ui/tokens.h"
+#include "section.h"
 #include "util.h"
 
 namespace fd {
@@ -210,6 +212,54 @@ std::vector<uint32_t> newest_albums(const Snapshot& s, const std::string& dir, s
     if (order.size() > n)
         order.resize(n);
     return order;
+}
+
+std::vector<Genre> genres(const Snapshot& s)
+{
+    std::vector<uint32_t> names;
+    names.reserve(s.tracks());
+    for (uint32_t i = 0; i < s.tracks(); i++)
+        if (s.track(i).genre)
+            names.push_back(s.track(i).genre);
+    std::sort(names.begin(), names.end());
+    std::vector<Genre> out;
+    std::vector<std::string> keys;
+    for (size_t i = 0; i < names.size(); i++) {
+        if (i && names[i] == names[i - 1]) {
+            out.back().count++;
+            continue;
+        }
+        SectionKey k = section_key(s.str(names[i]), false);
+        out.push_back({names[i], 1, (uint8_t)k.letter});
+        keys.push_back(std::move(k.sort));
+    }
+    std::vector<uint32_t> order(out.size());
+    for (uint32_t i = 0; i < order.size(); i++)
+        order[i] = i;
+    std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
+        int c = keys[a].compare(keys[b]);
+        if (c == 0)
+            c = strcmp(s.str(out[a].name), s.str(out[b].name));
+        return c != 0 ? c < 0 : a < b;
+    });
+    std::vector<Genre> sorted;
+    sorted.reserve(out.size());
+    for (uint32_t i : order)
+        sorted.push_back(out[i]);
+    return sorted;
+}
+
+std::vector<uint32_t> genre_tracks(const Snapshot& s, uint32_t name)
+{
+    std::vector<uint32_t> out;
+    if (name == 0)
+        return out;
+    for (uint32_t i = 0; i < s.tracks(); i++) {
+        uint32_t t = s.song_order(i);
+        if (s.track(t).genre == name)
+            out.push_back(t);
+    }
+    return out;
 }
 
 }

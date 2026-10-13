@@ -43,6 +43,17 @@ const Playlist* PlaylistRows::list(int row) const
     return set && i < set->lists.size() ? &set->lists[i] : nullptr;
 }
 
+void PlaylistRows::replace(ListView& v, const ListModel* m, std::shared_ptr<const PlaylistSet> p, int64_t now)
+{
+    uint64_t key = v.focus_key();
+    if (p && held_ && key == gap_)
+        key = held_;
+    held_ = p ? 0 : set ? key : held_;
+    set = std::move(p);
+    v.reset_model(m, now, key);
+    gap_ = v.focus_key();
+}
+
 uint64_t PlaylistRows::key(int row, int) const
 {
     if (row == 0)
@@ -83,6 +94,7 @@ void PlaylistsPage::open(std::shared_ptr<const Snapshot> s, std::shared_ptr<cons
 {
     snap_ = std::move(s);
     rows_.set = std::move(p);
+    rows_.forget();
     rows_.player = pl;
     slots_ = pl ? pl->slots() : 0;
     fav_rev_ = rows_.favs ? rows_.favs->rev() : 0;
@@ -104,8 +116,7 @@ void PlaylistsPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
 
 void PlaylistsPage::set_playlists(std::shared_ptr<const PlaylistSet> p, int64_t now)
 {
-    rows_.set = std::move(p);
-    list_.reset_model(&rows_, now);
+    rows_.replace(list_, &rows_, std::move(p), now);
     std::string c = count_text();
     if (c != shown_count_ && c != next_count_) {
         next_count_ = c;

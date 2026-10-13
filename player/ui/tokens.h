@@ -13,7 +13,7 @@ struct Token {
 };
 
 inline constexpr Token kTokens[] = {
-    {"u", "1.5", "px_per_u", "D", "user:2026-10-11", 98304},
+    {"u", "1.5", "px_per_u", "D", "D", 98304},
     {"canvasW", "240", "u", "D", "UI:37", 15728640},
     {"canvasH", "320", "u", "D", "UI:38", 20971520},
     {"minTextPx", "12", "px", "SRC", "UI:48", 786432},

@@ -41,6 +41,10 @@ demac_files=(
     "vector_math_generic.h f09c4b5ed34db0dafb59a3c3e1aa6022d719c52956a9f272d9af457a63432562"
     "vector_math16_mmx.h e084a1b81bcbaca2bc48b948dd4e7b1f86b59395f9e6f6d1626eac162f604504"
 )
+mad_deb=libmad_0.15.1b-11.debian.tar.xz
+mad_deb_url=https://deb.debian.org/debian/pool/main/libm/libmad/$mad_deb
+mad_deb_sha=be94f0bcce7efddef02c876d9a49d47004f1f78c5428fb020c8ab491ddc881f3
+mad_patches=(md_size.diff length-check.patch)
 tarballs=(
     "tinyalsa-2.0.0 https://github.com/tinyalsa/tinyalsa/archive/refs/tags/v2.0.0.tar.gz 573ae0b2d3480851c1d2a12503ead2beea27f92d44ed47b74b553ba947994ef1"
     "libmad-0.15.1b https://deb.debian.org/debian/pool/main/libm/libmad/libmad_0.15.1b.orig.tar.gz bbfac3ed6bfbc2823d3775ebb931087371e142bb0e9bb1bee51a76a6e0078690"
@@ -90,8 +94,23 @@ for d in "${tarballs[@]}"; do
     unpack "$name" "$cache/src/$name.tar.gz"
 done
 
+fetch "$mad_deb_url" "$cache/src/$mad_deb" "$mad_deb_sha"
+mad_key=$(echo "$mad_deb_sha ${mad_patches[*]}" | sha256sum | cut -c1-12)
+mad=$cache/src/libmad-0.15.1b-$mad_key
+if [[ ! -d $mad ]]; then
+    rm -rf "$mad.part"
+    cp -a "$cache/src/libmad-0.15.1b" "$mad.part"
+    mkdir "$mad.part/debian.part"
+    tar -C "$mad.part/debian.part" -xJf "$cache/src/$mad_deb"
+    for p in "${mad_patches[@]}"; do
+        patch -d "$mad.part" -p1 --fuzz=0 --batch --forward --no-backup-if-mismatch -s < "$mad.part/debian.part/debian/patches/$p" ||
+            { echo "build.sh: libmad $p does not apply" >&2; exit 1; }
+    done
+    rm -rf "$mad.part/debian.part"
+    mv "$mad.part" "$mad"
+fi
+
 tinyalsa=$cache/src/tinyalsa-2.0.0
-mad=$cache/src/libmad-0.15.1b
 fdk=$cache/src/fdk-aac-2.0.3
 alac=$cache/src/alac-c38887c5c5e64a4b31108733bd79ca9b2496d987/codec
 ogg=$cache/src/libogg-1.3.5
@@ -147,6 +166,11 @@ build() {
     local list=()
     local s
     mkdir -p "$obj"
+    if [[ $(cat "$obj/mad/key" 2>/dev/null) != "$mad_key" ]]; then
+        rm -rf "$obj/mad"
+        mkdir -p "$obj/mad"
+        echo "$mad_key" > "$obj/mad/key"
+    fi
 
     for s in "$fdk"/{libAACdec,libArithCoding,libDRCdec,libFDK,libMpegTPDec,libPCMutils,libSACdec,libSBRdec,libSYS}/src/*.cpp; do
         list+=("$cxx|$s|$obj/fdk/${s#$fdk/}.o|-w ${fdk_inc[*]}")
@@ -203,7 +227,7 @@ build() {
         [[ $s == eq ]] && x=-fno-exceptions
         list+=("$cxx|$here/src/$s.cpp|$obj/fa/$s.o|-std=c++17 $x -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc")
     done
-    list+=("$cxx|$here/tests/audio_tests.cpp|$obj/tests/audio_tests.o|-std=c++17 -Wextra -Wno-unused-parameter $inc -I$here/tests")
+    list+=("$cxx|$here/tests/audio_tests.cpp|$obj/tests/audio_tests.o|-std=c++17 -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc -I$here/tests")
     list+=("$cxx|$here/tests/memsink.cpp|$obj/tests/memsink.o|-std=c++17 -Wextra -Wno-unused-parameter $inc")
 
     if [[ $target == mips ]]; then
@@ -294,4 +318,7 @@ if [[ $what == mips || $what == all ]]; then
 fi
 if [[ $what == host || $what == all ]]; then
     build host gcc g++ strip "" 8
+fi
+if [[ $what == asan ]]; then
+    build asan gcc g++ strip "-fsanitize=address,undefined -fno-sanitize=vptr -fno-sanitize-recover=all -fno-omit-frame-pointer -g" 8
 fi

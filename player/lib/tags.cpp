@@ -6,6 +6,7 @@
 #include <strings.h>
 #include <unistd.h>
 
+#include "ogg.h"
 #include "util.h"
 
 namespace fd {
@@ -360,6 +361,29 @@ void parse_id3v1(const Reader& r, Fields& f)
         set_if_empty(f.genre, kGenres[b[127]]);
 }
 
+template <class Get>
+bool picture_block(Get& get, uint64_t data, uint64_t len, int& type, uint64_t& at, uint64_t& n)
+{
+    uint8_t ph[8];
+    if (len < 32 || !get(data, ph, 8))
+        return false;
+    type = (int)be32(ph);
+    uint32_t ml = be32(ph + 4);
+    if (ml >= 256)
+        return false;
+    uint8_t dl[4];
+    uint64_t q = data + 8 + ml;
+    if (!get(q, dl, 4))
+        return false;
+    q += 4 + be32(dl) + 16;
+    uint8_t ll[4];
+    if (q + 4 > data + len || !get(q, ll, 4))
+        return false;
+    n = be32(ll);
+    at = q + 4;
+    return at + n <= data + len;
+}
+
 bool flac(const Reader& r, uint64_t start, Tags& t)
 {
     uint8_t h[4];
@@ -409,30 +433,169 @@ bool flac(const Reader& r, uint64_t start, Tags& t)
                     }
                 }
             }
-        } else if (type == 6 && len >= 32) {
-            uint8_t ph[8];
-            if (r.get(data, ph, 8)) {
-                int ptype = (int)be32(ph);
-                uint32_t ml = be32(ph + 4);
-                if (ml < 256) {
-                    uint8_t dl[4];
-                    uint64_t q = data + 8 + ml;
-                    if (r.get(q, dl, 4)) {
-                        q += 4 + be32(dl) + 16;
-                        uint8_t ll[4];
-                        if (q + 4 <= data + len && r.get(q, ll, 4)) {
-                            uint32_t plen = be32(ll);
-                            q += 4;
-                            if (q + plen <= data + len)
-                                picture(t, sniff(r, q), q, plen, ptype, best);
-                        }
-                    }
-                }
-            }
+        } else if (type == 6) {
+            int ptype;
+            uint64_t at, plen;
+            auto get = [&r](uint64_t o, void* b, size_t k) { return r.get(o, b, k); };
+            if (picture_block(get, data, len, ptype, at, plen))
+                picture(t, sniff(r, at), at, plen, ptype, best);
         }
         pos = data + len;
         if (last)
             break;
+    }
+    finish(f, t);
+    return true;
+}
+
+constexpr size_t kOggArtCap = 8u << 20;
+constexpr char kPictureKey[] = "METADATA_BLOCK_PICTURE=";
+constexpr size_t kPictureKeyLen = sizeof kPictureKey - 1;
+
+int b64_value(uint8_t c)
+{
+    if (c >= 'A' && c <= 'Z')
+        return c - 'A';
+    if (c >= 'a' && c <= 'z')
+        return c - 'a' + 26;
+    if (c >= '0' && c <= '9')
+        return c - '0' + 52;
+    if (c == '+')
+        return 62;
+    if (c == '/')
+        return 63;
+    return -1;
+}
+
+struct Base64 {
+    OggPackets& p;
+    uint64_t left;
+    uint64_t pos = 0;
+    uint8_t out[3] = {};
+    int have = 0, used = 0;
+    bool done = false;
+
+    bool quantum()
+    {
+        uint8_t in[4];
+        if (done || left < 4 || p.read(in, 4) != 4)
+            return false;
+        left -= 4;
+        uint32_t w = 0;
+        int pad = 0;
+        for (int i = 0; i < 4; i++) {
+            int v = in[i] == '=' && i >= 2 ? 0 : pad ? -1 : b64_value(in[i]);
+            if (v < 0)
+                return false;
+            if (in[i] == '=')
+                pad++;
+            w = w << 6 | (uint32_t)v;
+        }
+        out[0] = (uint8_t)(w >> 16);
+        out[1] = (uint8_t)(w >> 8);
+        out[2] = (uint8_t)w;
+        have = 3 - pad;
+        used = 0;
+        done = pad > 0;
+        return true;
+    }
+
+    bool get(uint64_t off, void* dst, size_t n)
+    {
+        uint8_t* d = (uint8_t*)dst;
+        if (off < pos)
+            return false;
+        while (pos < off + n) {
+            if (used == have && !quantum())
+                return false;
+            if (pos >= off)
+                d[pos - off] = out[used];
+            used++;
+            pos++;
+        }
+        return true;
+    }
+};
+
+void ogg_picture_value(OggPackets& p, uint64_t chars, uint64_t at, Tags& t, int& best, uint64_t target,
+                       std::vector<uint8_t>* image)
+{
+    Base64 b{p, chars};
+    auto get = [&b](uint64_t o, void* d, size_t k) { return b.get(o, d, k); };
+    int type;
+    uint64_t data, n;
+    if ((!image || at == target) && picture_block(get, 0, chars / 4 * 3, type, data, n) && n >= 8 &&
+        n <= kOggArtCap) {
+        if (image) {
+            image->resize((size_t)n);
+            if (!b.get(data, image->data(), image->size()) || art_kind_of(image->data(), image->size()) == ArtKind::None)
+                image->clear();
+        } else {
+            uint8_t head[8];
+            if ((type == 3 ? 2 : 1) > best && at && b.get(data, head, sizeof head) &&
+                art_kind_of(head, sizeof head) != ArtKind::None)
+                picture(t, ArtKind::Ogg, at, chars, type, best);
+        }
+    }
+    p.skip(b.left);
+}
+
+bool ogg(const Reader& r, Tags& t, uint64_t target, std::vector<uint8_t>* image)
+{
+    OggPackets p(r.fd, r.size);
+    uint8_t h[19];
+    if (!p.open())
+        return false;
+    size_t hn = p.read(h, sizeof h);
+    bool opus = hn >= 19 && memcmp(h, "OpusHead", 8) == 0 && (h[8] >> 4) == 0;
+    if (!opus && (hn < 16 || memcmp(h, "\x01vorbis", 7) != 0))
+        return false;
+    uint32_t rate = opus ? 48000 : le32(h + 12);
+    if (rate < 1 || rate > 768000)
+        rate = 0;
+    uint32_t preskip = opus ? le16(h + 10) : 0;
+    Fields f;
+    int best = 0;
+    const char* magic = opus ? "OpusTags" : "\x03vorbis";
+    size_t ml = opus ? 8 : 7;
+    uint8_t m[8], w[4];
+    if (p.next() && p.read(m, ml) == ml && memcmp(m, magic, ml) == 0 && p.read(w, 4) == 4 && p.skip(le32(w)) &&
+        p.read(w, 4) == 4) {
+        uint32_t count = le32(w);
+        std::string kv;
+        for (uint32_t i = 0; i < count && !p.bad(); i++) {
+            if (p.read(w, 4) != 4)
+                break;
+            uint32_t len = le32(w);
+            uint64_t at = p.tell();
+            char key[kPictureKeyLen];
+            size_t kn = std::min<size_t>(len, kPictureKeyLen);
+            if (p.read(key, kn) != kn)
+                break;
+            if (kn == kPictureKeyLen && strncasecmp(key, kPictureKey, kn) == 0) {
+                ogg_picture_value(p, len - kn, at, t, best, target, image);
+                if (image && at == target)
+                    return true;
+            } else if (image || len > kTextCap) {
+                if (!p.skip(len - kn))
+                    break;
+            } else {
+                kv.assign(key, kn);
+                kv.resize(len);
+                if (p.read(&kv[kn], len - kn) != len - kn)
+                    break;
+                if (utf8_valid(kv.data(), kv.size()))
+                    comment(f, kv);
+            }
+        }
+    }
+    if (image)
+        return true;
+    t.rate = rate;
+    uint64_t g;
+    if (rate && ogg_last_granule(r.fd, r.size, p.serial(), g) && g < (1ull << 48)) {
+        g = opus ? (g > preskip ? g - preskip : 0) : g;
+        t.dur_ms = (uint32_t)std::min<uint64_t>(g * 1000 / rate, 0xFFFFFFFFu);
     }
     finish(f, t);
     return true;
@@ -914,6 +1077,8 @@ Format format_of(const char* name)
         return Format::Dsf;
     if (strcasecmp(dot, "dff") == 0)
         return Format::Dff;
+    if (strcasecmp(dot, "ogg") == 0 || strcasecmp(dot, "oga") == 0 || strcasecmp(dot, "opus") == 0)
+        return Format::Ogg;
     return Format::None;
 }
 
@@ -997,10 +1162,23 @@ bool read_tags(int fd, uint64_t size, Format fmt, Tags& t)
         return dsf(r, t);
     case Format::Dff:
         return dff(r, t);
+    case Format::Ogg:
+        return ogg(r, t, 0, nullptr);
     case Format::None:
         break;
     }
     return false;
+}
+
+bool ogg_picture(int fd, uint64_t size, std::vector<uint8_t>& out)
+{
+    Reader r{fd, size};
+    Tags t;
+    out.clear();
+    if (!ogg(r, t, 0, nullptr) || t.art.kind != ArtKind::Ogg)
+        return false;
+    Tags skip;
+    return ogg(r, skip, t.art.off, &out) && !out.empty();
 }
 
 }

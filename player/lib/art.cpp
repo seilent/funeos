@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <sys/eventfd.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 extern "C" {
@@ -485,6 +486,16 @@ ArtStatus decode(Stream& s, ArtKind kind, Arena& arena, Thumbs& out, std::string
 
 ArtStatus decode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, Arena& arena, Thumbs& out, std::string* why)
 {
+    if (kind == ArtKind::Ogg) {
+        struct stat st;
+        std::vector<uint8_t> img;
+        if (fstat(fd, &st) != 0 || !ogg_picture(fd, (uint64_t)st.st_size, img)) {
+            if (why)
+                *why = "no ogg picture";
+            return ArtStatus::Failed;
+        }
+        return decode_art_mem(img.data(), img.size(), arena, out, why);
+    }
     Stream s{fd, off, len, 0};
     return decode(s, kind, arena, out, why);
 }

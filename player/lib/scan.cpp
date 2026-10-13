@@ -430,6 +430,7 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
         st_.reused++;
     } else {
         Tags tags;
+        bool ok = false;
         bool skip = std::find(skip_.begin(), skip_.end(), rel) != skip_.end();
         if (skip) {
             st_.skipped++;
@@ -441,13 +442,15 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
                     return false;
             } else {
                 errno = 0;
-                read_tags(fd, (uint64_t)sb.st_size, fmt, tags);
+                ok = read_tags(fd, (uint64_t)sb.st_size, fmt, tags);
                 int err = errno;
                 posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
                 ::close(fd);
                 if (io_failed(err))
                     return false;
             }
+            if (fmt == Format::Ogg && !ok)
+                return true;
             st_.parsed++;
         }
         title = tags.title.empty() ? stem(name) : tags.title;

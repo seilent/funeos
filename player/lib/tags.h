@@ -5,8 +5,8 @@
 
 namespace fd {
 
-enum class Format { None, Flac, Mp3, Mp4, Wav, Ape, Dsf, Dff };
-enum class ArtKind : uint8_t { None, Jpeg, Png };
+enum class Format { None, Flac, Mp3, Mp4, Wav, Ape, Dsf, Dff, Ogg };
+enum class ArtKind : uint8_t { None, Jpeg, Png, Ogg };
 
 struct ArtRef {
     ArtKind kind = ArtKind::None;
@@ -26,6 +26,7 @@ struct Tags {
 Format format_of(const char* name);
 ArtKind art_kind_of(const uint8_t* head, size_t n);
 bool read_tags(int fd, uint64_t size, Format f, Tags& out);
+bool ogg_picture(int fd, uint64_t size, std::vector<uint8_t>& out);
 std::vector<std::string> split_artists(const std::vector<std::string>& values, const std::string& album_artist);
 
 }

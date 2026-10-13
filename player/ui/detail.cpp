@@ -627,13 +627,45 @@ void AlbumPage::release(int64_t now)
     list_.reset_model(&rows_, now, 0);
 }
 
-Rect AlbumPage::content_rect() const { return {0, px(tok::albumRowsTop), kPortraitW, kPortraitH}; }
+Rect AlbumPage::content_rect() const
+{
+    int top = px64(art_side()) != art_drawn_ ? px(tok::albumArtTop) : px64(rows_top());
+    return {0, top, kPortraitW, kPortraitH};
+}
+
+void AlbumPage::draw_art(Canvas& c)
+{
+    int side = px64(art_side()), ax = px(tok::albumArtX), ay = px(tok::albumArtTop);
+    art_drawn_ = side;
+    bool ok = snap_ && album_ < snap_->albums();
+    int small = px(tok::tileS), large = px(tok::tileL);
+    const Image* img = ok && side <= small ? tiles_.get(album_, small) : nullptr;
+    if (img && img->w != small)
+        img = nullptr;
+    if (!img && ok) {
+        img = tiles_.get(album_, large);
+        if (img && img->w != large)
+            img = nullptr;
+    }
+    Rect keep = c.clip();
+    c.set_clip(Rect{ax, ay, ax + side, ay + side}.intersect(keep));
+    if (!img)
+        c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);
+    else if (img->w == side)
+        c.blit(*img, ax, ay);
+    else
+        c.blit_scaled(*img, ax, ay, (int)(((int64_t)side << 16) / img->w), 0, 0, 256);
+    c.set_clip(keep);
+}
 
 void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
+    draw_art(c);
     int n = rows_.count();
     if (n == 0)
         return;
+    Rect keep = c.clip();
+    c.set_clip(Rect{0, px64(rows_top()), kPortraitW, kPortraitH}.intersect(keep));
     if (!hide_focus)
         draw_focus_bar(c, px64((pos64)list_.top() + list_.bar_top(now) - list_.offset()), list_.pitch());
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
@@ -642,6 +674,7 @@ void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
         if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a))
             retry_ = true;
     }
+    c.set_clip(keep);
 }
 
 void AlbumPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
@@ -666,14 +699,7 @@ void AlbumPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
                           alpha256(role::npAlbum.alpha), clip))
             retry_ = true;
     }
-    int side = px(tok::tileL), ax = px(tok::albumArtX), ay = px(tok::albumArtTop);
-    const Image* img = ok ? tiles_.get(album_, side) : nullptr;
-    if (img && img->w == side)
-        c.blit(*img, ax, ay);
-    else
-        c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);
-    Rect area = content_rect();
-    c.set_clip(area);
+    c.set_clip({0, px(tok::albumArtTop), kPortraitW, kPortraitH});
     draw_content(c, now, hide_focus);
     c.set_clip(kScreen);
     drawn_off_ = list_.offset();
@@ -702,7 +728,7 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
         touch_x_ = e.x;
         touch_y_ = e.y;
         touch_back_ = back_ring_hit(e.x, e.y);
-        touch_list_ = !touch_back_ && e.y >= tok::albumRowsTop;
+        touch_list_ = !touch_back_ && (pos64)e.y >= rows_top();
         if (touch_list_) {
             int row;
             list_touch(e, now, row);

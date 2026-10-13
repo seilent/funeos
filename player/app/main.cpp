@@ -683,6 +683,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             int k = knob(at + 1100, num(3, 0));
             if (f.size() > 4 && f[4] == "play")
                 key(k + 100, Ev::KnobSelect);
+            if (!art && f.size() > 5)
+                acts.push_back({k + 400, [&app, off = pos_int(num(5, 0))](int) {
+                                    app.album_page().pane().scroll().set(off);
+                                    app.album_page().invalidate();
+                                }});
         }
     } else if (kind == "usbdialog" || kind == "storage" || kind == "note" || kind == "lowbatt" || kind == "powerusb") {
         app.set_sys(&shot_sys);

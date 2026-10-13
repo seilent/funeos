@@ -12,13 +12,14 @@ int64_t abs64(int64_t v) { return v < 0 ? -v : v; }
 
 }
 
-void ListView::attach(const ListModel* m, fx pitch, fx top, fx bottom)
+void ListView::attach(const ListModel* m, fx pitch, fx top, fx bottom, fx collapse)
 {
     m_ = m;
     pitch_ = pitch;
     top_ = top;
     bottom_ = bottom;
-    int n = (int)((bottom - top + pitch - 1) / pitch) + 2;
+    collapse_ = collapse;
+    int n = (int)((bottom - top + collapse + pitch - 1) / pitch) + 2;
     slots_.assign((size_t)n, Row{});
     row_ = col_ = 0;
     prev_row_ = -1;
@@ -78,7 +79,7 @@ void ListView::reset_model(const ListModel* m, int64_t now, uint64_t key)
 
 int ListView::first_visible() const
 {
-    return (int)std::max<pos64>(0, scroll_.pos() / pitch_);
+    return (int)std::max<pos64>(0, (scroll_.pos() - lift()) / pitch_);
 }
 
 int ListView::last_visible() const
@@ -152,6 +153,9 @@ bool ListView::move(int delta, int64_t now)
         else if (r > 0) {
             r--;
             c = std::max(0, m_->cells(r) - 1);
+        } else if (scroll_.target() > 0) {
+            ensure_visible(now);
+            return true;
         } else
             return false;
     }
@@ -170,13 +174,14 @@ void ListView::focus_after_scroll(int64_t now)
     pos64 off = scroll_.pos();
     pos64 view = bottom_ - top_;
     pos64 top = (pos64)row_ * pitch_;
-    if (top >= off && top + pitch_ <= off + view)
+    pos64 band = off - lift_at(off);
+    if (top >= band && top + pitch_ <= off + view)
         return;
-    int first = (int)((off + pitch_ - 1) / pitch_);
+    int first = (int)((band + pitch_ - 1) / pitch_);
     int last = (int)((off + view) / pitch_) - 1;
     if (last < first)
         last = first;
-    int r = std::clamp(top < off ? first : last, 0, n - 1);
+    int r = std::clamp(top < band ? first : last, 0, n - 1);
     set_focus(r, std::min(col_, std::max(0, m_->cells(r) - 1)), now, false);
 }
 
@@ -201,7 +206,7 @@ void ListView::press(fx x, fx y, int64_t now)
     vel_.add(now, y);
     down_row_ = -1;
     int n = m_ ? m_->count() : 0;
-    if (y < top_ || y >= bottom_ || n == 0)
+    if ((pos64)y < (pos64)top_ - lift() || y >= bottom_ || n == 0)
         return;
     pos64 c = (pos64)(y - top_) + scroll_.pos();
     int r = (int)(c / pitch_);
@@ -261,8 +266,8 @@ void ListView::scroll_into(pos64 top, pos64 extent, int64_t now)
     pos64 view = bottom_ - top_;
     pos64 off = scroll_.target();
     pos64 want = off;
-    if (top < off)
-        want = top;
+    if (top < off - lift_at(off) || (top == 0 && off > 0))
+        want = top ? top + collapse_ : 0;
     else if (top + extent > off + view)
         want = top + extent - view;
     if (want != off)

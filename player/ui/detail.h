@@ -142,7 +142,7 @@ private:
 class AlbumPage : public DetailPage {
 public:
     AlbumPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
-    void start() { list_.attach(&rows_, tok::rowHeight, tok::albumRowsTop, tok::canvasH); }
+    void start() { list_.attach(&rows_, tok::rowHeight, tok::albumRowsTop, tok::canvasH, tok::tileL - tok::tileS); }
     void open(std::shared_ptr<const Snapshot> s, uint32_t album, const Player* p, int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void release(int64_t now) override;
@@ -159,6 +159,8 @@ public:
     {
         return (battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_);
     }
+    pos64 art_side() const { return (pos64)tok::tileL - list_.lift(); }
+    pos64 rows_top() const { return (pos64)tok::albumArtTop + art_side() + tok::albumRowsGap; }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
@@ -166,8 +168,10 @@ protected:
 
 private:
     void load(uint32_t album);
+    void draw_art(Canvas& c);
 
     uint32_t album_ = kNone;
+    int art_drawn_ = -1;
     uint64_t key_ = 0;
     const int* battery_ = nullptr;
     int battery_drawn_ = -2;

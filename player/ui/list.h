@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -41,7 +42,7 @@ public:
 
 class ListView {
 public:
-    void attach(const ListModel* m, fx pitch, fx top, fx bottom);
+    void attach(const ListModel* m, fx pitch, fx top, fx bottom, fx collapse = 0);
     void reset_model(const ListModel* m, int64_t now) { reset_model(m, now, focus_key()); }
     void reset_model(const ListModel* m, int64_t now, uint64_t key);
     uint64_t focus_key() const { return m_ && row_ < m_->count() ? m_->key(row_, col_) : 0; }
@@ -69,6 +70,7 @@ public:
     bool moving() const { return scroll_.moving() || drag_; }
     bool animating(int64_t now) const;
     pos64 offset() const { return scroll_.pos(); }
+    pos64 lift() const { return lift_at(scroll_.pos()); }
     Scroll& scroll() { return scroll_; }
 
     fx pitch() const { return pitch_; }
@@ -89,13 +91,14 @@ public:
     fx cell_h = 0;
 
 private:
+    pos64 lift_at(pos64 off) const { return std::clamp<pos64>(off, 0, collapse_); }
     void clamp_focus();
     void sync_limit();
     void focus_after_scroll(int64_t now);
     void scroll_into(pos64 top, pos64 extent, int64_t now);
 
     const ListModel* m_ = nullptr;
-    fx pitch_ = 0, top_ = 0, bottom_ = 0;
+    fx pitch_ = 0, top_ = 0, bottom_ = 0, collapse_ = 0;
     Scroll scroll_;
     int row_ = 0, col_ = 0;
     int prev_row_ = -1;

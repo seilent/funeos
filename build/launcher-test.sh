@@ -4,18 +4,16 @@ set -uo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=${FUNEOS_WORK:-$repo/work}
 rootfs=$(realpath "$work/stock/rootfs")
-qemu=$(command -v qemu-mipsel-static) || { echo "launcher-test: qemu-mipsel-static missing" >&2; exit 1; }
 base=$(realpath -m "$work/launcher")
 launcher=$repo/overlay/player/usr/bin/funeos.sh
 s92=$repo/overlay/player/etc/init.d/S92_03_start_music_player
 s40=$repo/overlay/player/etc/init.d/S40bt_init
 fbt=$repo/overlay/player/usr/libexec/funeos-bt/funeos-bt
 [[ -x $rootfs/bin/busybox ]] || { echo "launcher-test: no stock rootfs, run fw.sh unpack" >&2; exit 1; }
+bbdir=$("$repo/build/busybox.sh") || exit 1
 
 bb() {
-    env -i HOME=/ FUNEOS_ROOT="$root" QEMU_LD_PREFIX="$rootfs" \
-        PATH="$rootfs/bin:$rootfs/sbin:$rootfs/usr/bin:$rootfs/usr/sbin" \
-        "$qemu" -L "$rootfs" "$rootfs/bin/busybox" sh "$@"
+    env -i HOME=/ FUNEOS_ROOT="$root" FUNEOS_TEST_BUSYBOX="$bbdir/busybox" PATH="$bbdir" "$bbdir/busybox" sh "$@"
 }
 
 fake_player() {
@@ -35,7 +33,7 @@ echo $$ > "$r/ev/pid.$$"
 echo "${FUNEOS_SYS:-}" > "$r/ev/sys.$n"
 echo $n > "$r/ev/starts"
 if [[ " $* " == *" --safe "* && -e $r/usr/libexec/funeos-bt/funeos-bt ]]; then
-    "$QEMU_LD_PREFIX/bin/busybox" sh "$r/usr/libexec/funeos-bt/funeos-bt" stop
+    "$FUNEOS_TEST_BUSYBOX" sh "$r/usr/libexec/funeos-bt/funeos-bt" stop
     echo "$(cut -d' ' -f1 /proc/uptime) funeos $n safe stop rc $?" >> "$r/ev/bt.log"
 fi
 trap 'echo "$n term $(up)" >> "$r/ev/events"; : > "$t/funeos.stop"; : > "$r/data/funeos/clean"; rm -f "$r/ev/pid.$$"; exit 0' TERM
@@ -342,9 +340,8 @@ t_row_shutdown() {
     local t0 t1 p
     mkroot row_shutdown
     setn 1
-    timeout 3 env -i HOME=/ FUNEOS_ROOT="$root" QEMU_LD_PREFIX="$rootfs" \
-        PATH="$rootfs/bin:$rootfs/sbin:$rootfs/usr/bin:$rootfs/usr/sbin" \
-        "$qemu" -L "$rootfs" "$rootfs/bin/busybox" sh "$root/etc/init.d/S92" start
+    timeout 3 env -i HOME=/ FUNEOS_ROOT="$root" FUNEOS_TEST_BUSYBOX="$bbdir/busybox" PATH="$bbdir" \
+        "$bbdir/busybox" sh "$root/etc/init.d/S92" start
     expect "S92 start exits 0 within 3 s" eq $? 0
     expect "started" until_true 8 starts_ge 1
     expect "n 2 at start" eq "$(runs)" 2

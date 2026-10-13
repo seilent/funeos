@@ -224,10 +224,6 @@ run_tests() {
     fixtures
     FUNEOS_TEST_DBUS=$bt_out/host/bin/dbus-daemon "$out/host/funeos-test" "$here/ui/tokens.txt" "$out/fonts" "$fall" \
         "$out/fixtures"
-    if [[ -x $out/mips/funeos-test ]] && command -v qemu-mipsel-static > /dev/null; then
-        FUNEOS_TEST_DBUS=$bt_out/sd/dbus-daemon FUNEOS_TEST_NO_RSS=1 qemu-mipsel-static "$out/mips/funeos-test" \
-            "$here/ui/tokens.txt" "$out/fonts" "$fall" "$out/fixtures"
-    fi
 }
 
 demo() {

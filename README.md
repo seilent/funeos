@@ -69,7 +69,7 @@ Three crashes in a row before funeos has run 10 minutes: the AP80 reboots into r
 
 ## Build
 
-On x86 Linux with podman, `qemu-user-static` and the stock firmware `update.upt`:
+On x86 Linux with podman and the stock firmware `update.upt`:
 
 ```bash
 build/fw.sh image
@@ -80,8 +80,8 @@ build/fw.sh all
 ```
 
 The scripts fetch the Bootlin musl toolchain and every source by pinned sha256 into `$FUNEOS_CACHE` (default
-`~/.cache/funeos`). `player/build.sh` builds the host and MIPS `funeos`, runs the tests on the host and under
-`qemu-mipsel-static` and writes screenshots to `player/out/shots/`. `build/fw.sh all` writes
+`~/.cache/funeos`). `player/build.sh` builds the host and MIPS `funeos`, runs the tests on the host and writes screenshots to
+`player/out/shots/`. `player/dev/device-test.sh` runs the MIPS tests on the AP80 over ADB. `build/fw.sh all` writes
 `work/out/funeos-player.upt`. `build/kverify.sh` (passwordless `sudo -n`, the `nandsim` module) mounts each image
 and checks it against stock.
 

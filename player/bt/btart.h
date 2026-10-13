@@ -12,13 +12,13 @@
 namespace fd {
 
 struct BtArtTarget {
-    std::string address, handle;
+    std::string address, handle, track;
     uint16_t psm = 0;
 
     bool empty() const { return address.empty() || !psm; }
     bool operator==(const BtArtTarget& o) const
     {
-        return address == o.address && handle == o.handle && psm == o.psm;
+        return address == o.address && handle == o.handle && psm == o.psm && track == o.track;
     }
     bool operator!=(const BtArtTarget& o) const { return !(*this == o); }
 };
@@ -36,6 +36,7 @@ public:
     virtual ~BtArtPort() {}
     virtual bool acl(const std::string& address) = 0;
     virtual int connect(const std::string& address, uint16_t psm, L2capInfo& info) = 0;
+    virtual uint16_t obex_psm(const std::string& address, std::string& why) = 0;
     virtual void close(int fd) = 0;
 };
 
@@ -45,6 +46,7 @@ struct BtArtOptions {
     int retry_ms[3] = {2000, 5000, 15000};
     int acl_ms = 1000;
     int steady_ms = 30000;
+    int rearm_ms = 30000;
     int close_ms = 1000;
     int stop_ms = 500;
 };

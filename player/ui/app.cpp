@@ -3004,7 +3004,10 @@ BtArtTarget App::art_target()
     if (phone_.connected && phone_.psm && !phone_.address.empty()) {
         t.address = phone_.address;
         t.psm = uint16_t(phone_.psm);
-        if (!art_gated(now_))
+        bool gated = art_gated(now_);
+        if (!gated && !phone_.title.empty())
+            t.track = phone_.title + "\n" + phone_.artist + "\n" + phone_.album;
+        if (!gated)
             t.handle = phone_.img;
         else if (art_busy_)
             t.handle = art_handle_;

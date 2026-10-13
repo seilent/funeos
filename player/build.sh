@@ -101,7 +101,7 @@ toolchain() {
     fi
 }
 
-lib=(bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/link.cpp bt/spawn.cpp core/curves.cpp core/input.cpp
+lib=(bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/link.cpp bt/sdp.cpp bt/spawn.cpp core/curves.cpp core/input.cpp
     core/log.cpp core/markers.cpp
     core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp
     gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/index.cpp lib/library.cpp lib/persist.cpp lib/playlists.cpp
@@ -177,7 +177,7 @@ compile() {
     "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-btcheck" "$here/tools/btcheck.cpp" \
         "$dir"/obj/bt_{bt,core,dbus,spawn}.cpp.o "$dir"/obj/core_log.cpp.o "${ld[@]}"
     "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-bipcheck" "$here/tools/bipcheck.cpp" \
-        "$dir"/obj/bt_{bip,dbus,l2cap}.cpp.o "${ld[@]}"
+        "$dir"/obj/bt_{bip,dbus,l2cap,sdp}.cpp.o "${ld[@]}"
 }
 
 bt_out=${FUNEOS_BT_OUT:-$here/bt/out}

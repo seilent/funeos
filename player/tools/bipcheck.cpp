@@ -18,6 +18,7 @@
 #include "../bt/bip.h"
 #include "../bt/dbus.h"
 #include "../bt/l2cap.h"
+#include "../bt/sdp.h"
 
 using namespace fd;
 
@@ -586,69 +587,12 @@ int drop(const std::string& addr, uint16_t psm, std::string h)
     return 0;
 }
 
-struct De {
-    uint8_t type = 0;
-    uint64_t u = 0;
-    std::string text;
-    std::vector<De> seq;
-};
-
-bool de_parse(const uint8_t*& p, const uint8_t* end, De& out, int depth)
-{
-    if (p >= end || depth > 8)
-        return false;
-    uint8_t h = *p++;
-    out.type = h >> 3;
-    int si = h & 7;
-    size_t len = 0;
-    if (out.type == 0) {
-        len = 0;
-    } else if (si < 5) {
-        len = size_t(1) << si;
-    } else {
-        size_t k = size_t(1) << (si - 5);
-        if (size_t(end - p) < k)
-            return false;
-        for (size_t i = 0; i < k; i++)
-            len = len << 8 | *p++;
-    }
-    if (size_t(end - p) < len)
-        return false;
-    const uint8_t* e = p + len;
-    if (out.type == 6 || out.type == 7) {
-        while (p < e) {
-            De c;
-            if (!de_parse(p, e, c, depth + 1))
-                return false;
-            out.seq.push_back(c);
-        }
-        return true;
-    }
-    if (out.type == 4 || out.type == 8)
-        out.text.assign((const char*)p, len);
-    else if (out.type == 3 && len == 16)
-        out.u = uint64_t(p[2]) << 8 | p[3];
-    else
-        for (size_t i = 0; i < len && i < 8; i++)
-            out.u = out.u << 8 | p[i];
-    p = e;
-    return true;
-}
-
-std::map<uint16_t, De> attrs(const De& rec)
-{
-    std::map<uint16_t, De> m;
-    for (size_t i = 0; i + 1 < rec.seq.size(); i += 2)
-        m[uint16_t(rec.seq[i].u)] = rec.seq[i + 1];
-    return m;
-}
-
-void show_record(const char* what, std::map<uint16_t, De>& a, uint16_t& psm)
+void show_record(const char* what, std::map<uint16_t, SdpDe>& a, uint16_t& psm)
 {
     uint64_t version = 0, features = a.count(0x0311) ? a[0x0311].u : 0;
     if (a.count(0x0009) && !a[0x0009].seq.empty() && a[0x0009].seq[0].seq.size() > 1)
         version = a[0x0009].seq[0].seq[1].u;
-    psm = 0;
+    psm = sdp_obex_psm(a);
     std::string lists;
     if (a.count(0x000D))
         for (auto& stack : a[0x000D].seq) {
@@ -665,22 +609,9 @@ void show_record(const char* what, std::map<uint16_t, De>& a, uint16_t& psm)
                 }
             }
             lists += " [" + s + "]";
-            if (stack.seq.size() > 1 && stack.seq[0].seq.size() > 1 && stack.seq[0].seq[0].u == 0x0100 &&
-                !stack.seq[1].seq.empty() && stack.seq[1].seq[0].u == 0x0008)
-                psm = uint16_t(stack.seq[0].seq[1].u);
         }
     say("%s version 0x%04llx features 0x%04llx additional%s obex psm 0x%04x", what, (unsigned long long)version,
         (unsigned long long)features, lists.c_str(), psm);
-}
-
-bool is_tg(std::map<uint16_t, De>& a)
-{
-    if (!a.count(0x0001))
-        return false;
-    for (auto& u : a[0x0001].seq)
-        if (u.u == 0x110C)
-            return true;
-    return false;
 }
 
 std::vector<std::vector<uint8_t>> stored_records(const std::string& dev, std::string& err)
@@ -736,44 +667,18 @@ int sdp(const std::string& addr)
         int fd = bt_l2cap_connect(addr, 1, false, 5000, li);
         say("sdp connect %lld ms error [%s] imtu %u omtu %u", (long long)(now_ms() - c0),
             li.error ? strerror(li.error) : "", li.imtu, li.omtu);
-        std::vector<uint8_t> all, cont = {0};
-        bool ok = fd >= 0;
-        for (int round = 0; ok && round < 32; round++) {
-            std::vector<uint8_t> q = {0x06, 0x00, uint8_t(round + 1), 0, 0, 0x35, 0x03, 0x19, 0x11, 0x0C, 0xFF, 0xFF,
-                                      0x35, 0x09, 0x09, 0x00, 0x09, 0x09, 0x00, 0x0D, 0x09, 0x03, 0x11};
-            q.insert(q.end(), cont.begin(), cont.end());
-            q[3] = uint8_t((q.size() - 5) >> 8);
-            q[4] = uint8_t(q.size() - 5);
-            if (send(fd, q.data(), q.size(), MSG_NOSIGNAL) != ssize_t(q.size())) {
-                ok = false;
-                break;
-            }
-            pollfd pf = {fd, POLLIN, 0};
-            uint8_t buf[4096];
-            ssize_t n = poll(&pf, 1, 5000) == 1 ? recv(fd, buf, sizeof buf, 0) : -1;
-            if (n < 7 || buf[0] != 0x07) {
-                say("sdp reply %zd bytes pdu 0x%02x", n, n > 0 ? buf[0] : 0);
-                ok = false;
-                break;
-            }
-            size_t count = size_t(buf[5] << 8 | buf[6]);
-            if (7 + count + 1 > size_t(n) || 7 + count + 1 + buf[7 + count] > size_t(n)) {
-                ok = false;
-                break;
-            }
-            all.insert(all.end(), buf + 7, buf + 7 + count);
-            uint8_t cl = buf[7 + count];
-            cont.assign(buf + 7 + count, buf + 7 + count + 1 + cl);
-            if (!cl)
-                break;
-        }
+        std::vector<uint8_t> all;
+        std::string why;
+        bool ok = fd >= 0 && sdp_tg_query(fd, 5000, all, why);
+        if (!why.empty())
+            say("sdp %s", why.c_str());
         if (fd >= 0)
             close(fd);
         const uint8_t* p = all.data();
-        De top;
-        if (ok && de_parse(p, all.data() + all.size(), top, 0)) {
+        SdpDe top;
+        if (ok && sdp_parse(p, all.data() + all.size(), top)) {
             for (auto& rec : top.seq) {
-                auto a = attrs(rec);
+                auto a = sdp_attrs(rec);
                 uint16_t psm = 0;
                 show_record("live", a, psm);
                 records++;
@@ -789,11 +694,11 @@ int sdp(const std::string& addr)
     say("stored records %zu error [%s]", recs.size(), err.c_str());
     for (auto& r : recs) {
         const uint8_t* p = r.data();
-        De rec;
-        if (!de_parse(p, r.data() + r.size(), rec, 0))
+        SdpDe rec;
+        if (!sdp_parse(p, r.data() + r.size(), rec))
             continue;
-        auto a = attrs(rec);
-        if (!is_tg(a))
+        auto a = sdp_attrs(rec);
+        if (!sdp_is_tg(a))
             continue;
         uint16_t psm = 0;
         show_record("stored", a, psm);

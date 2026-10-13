@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -21,6 +22,7 @@
 #include "../lib/arena.h"
 #include "../lib/art.h"
 #include "../lib/util.h"
+#include "sdp.h"
 
 #ifndef sigev_notify_thread_id
 #define sigev_notify_thread_id _sigev_un._tid
@@ -33,6 +35,7 @@ namespace {
 const size_t kArtArenaBytes = 1u << 20;
 const size_t kCacheSize = 4;
 const int kConnectMs = 5000;
+const int kSdpMs = 5000;
 
 int64_t now_ms()
 {
@@ -62,6 +65,10 @@ public:
     int connect(const std::string& address, uint16_t psm, L2capInfo& info) override
     {
         return bt_l2cap_connect(address, psm, true, kConnectMs, info);
+    }
+    uint16_t obex_psm(const std::string& address, std::string& why) override
+    {
+        return bt_sdp_obex_psm(address, kSdpMs, why);
     }
     void close(int fd) override
     {
@@ -153,8 +160,10 @@ struct BtArt::State {
     std::set<std::string> none;
     std::string posted;
     int tries = 0;
-    int64_t retry_at = 0, opened_at = 0;
-    std::string retry_key;
+    int64_t retry_at = 0, opened_at = 0, rearm_at = -1;
+    std::string retry_key, seen_track, live_addr;
+    uint16_t live = 0;
+    bool queried = false, rearmed = false;
     Arena arena;
 
     ~State()
@@ -239,6 +248,16 @@ struct BtArt::State {
         schedule();
     }
 
+    void report(const char* fmt, ...) __attribute__((format(printf, 2, 3)))
+    {
+        if (rearmed && !log_info_on())
+            return;
+        va_list a;
+        va_start(a, fmt);
+        vprintf(fmt, a);
+        va_end(a);
+    }
+
     void schedule()
     {
         if (tries < 3) {
@@ -246,45 +265,102 @@ struct BtArt::State {
             log_info("funeos: btart retry %d in %d ms\n", tries + 1, o.retry_ms[tries]);
         } else {
             retry_at = -1;
-            printf("funeos: btart gave up\n");
+            report("funeos: btart gave up\n");
         }
         tries++;
     }
 
-    void open(const BtArtTarget& t)
+    void forget()
+    {
+        live = 0;
+        queried = false;
+        live_addr.clear();
+    }
+
+    bool still(const BtArtTarget& t)
+    {
+        bool q = false;
+        BtArtTarget n = snapshot(q);
+        return !q && !n.empty() && n.address == t.address && n.psm == t.psm && o.port->acl(t.address);
+    }
+
+    uint16_t query(const BtArtTarget& t, uint16_t failed = 0)
+    {
+        std::string why;
+        uint16_t got = o.port->obex_psm(t.address, why);
+        if (!got)
+            log_info("funeos: btart sdp failed: %s, ObexPort 0x%04x\n", why.c_str(), t.psm);
+        if (got || live == failed)
+            live = got;
+        queried = true;
+        live_addr = t.address;
+        if (live && live != t.psm)
+            log_info("funeos: btart live psm 0x%04x (ObexPort 0x%04x)\n", live, t.psm);
+        return live ? live : t.psm;
+    }
+
+    enum Try { Up, Refused, Down };
+
+    Try attempt(const BtArtTarget& t, uint16_t psm)
     {
         int64_t t0 = now_ms();
         L2capInfo li;
-        int f = o.port->connect(t.address, t.psm, li);
+        int f = o.port->connect(t.address, psm, li);
         if (f < 0) {
-            if (li.error == ECONNREFUSED)
-                printf("funeos: btart connect refused psm 0x%04x\n", t.psm);
-            else
-                printf("funeos: btart connect psm 0x%04x failed: %s\n", t.psm, strerror(li.error));
-            schedule();
-            return;
+            if (li.error == ECONNREFUSED) {
+                report("funeos: btart connect refused psm 0x%04x\n", psm);
+                return Refused;
+            }
+            report("funeos: btart connect psm 0x%04x failed: %s\n", psm, strerror(li.error));
+            return Down;
         }
         fd = f;
         if (!arena.cap() && !arena.init(kArtArenaBytes)) {
             close_fd();
-            schedule();
-            return;
+            return Down;
         }
         bip.reset(new BipSession(fd, li.imtu ? li.imtu : kBipBuffer - 1, o.times));
         if (!bip->connect()) {
-            printf("funeos: btart obex connect failed code 0x%02x: %s\n", bip->code(), bip->error().c_str());
+            report("funeos: btart obex connect psm 0x%04x failed code 0x%02x: %s\n", psm, bip->code(),
+                   bip->error().c_str());
             bip.reset();
             close_fd();
-            schedule();
-            return;
+            return Refused;
         }
         serial++;
         opened_at = now_ms();
+        rearmed = false;
         cur = t;
         cur.handle.clear();
-        log_info("funeos: btart open serial %u psm 0x%04x imtu %u omtu %u max %u in %lld ms\n", serial, t.psm, li.imtu,
+        log_info("funeos: btart open serial %u psm 0x%04x imtu %u omtu %u max %u in %lld ms\n", serial, psm, li.imtu,
                li.omtu, bip->peer_max(), (long long)(now_ms() - t0));
         post_simple(BtArtEvent::Opened);
+        return Up;
+    }
+
+    void open(const BtArtTarget& t)
+    {
+        uint16_t psm = live ? live : t.psm;
+        if (!queried || live_addr != t.address) {
+            if (!still(t))
+                return;
+            psm = query(t);
+        }
+        if (!still(t))
+            return;
+        Try r = attempt(t, psm);
+        if (r == Refused) {
+            if (!still(t))
+                return;
+            uint16_t again = query(t, psm);
+            if (again != psm) {
+                if (!still(t))
+                    return;
+                r = attempt(t, again);
+            }
+        }
+        if (r != Up)
+            schedule();
     }
 
     const Cached* cached(const std::string& h) const
@@ -410,6 +486,19 @@ struct BtArt::State {
                 retry_key = key;
                 tries = 0;
                 retry_at = 0;
+                rearmed = false;
+                forget();
+            }
+            if (!t.track.empty() && t.track != seen_track) {
+                seen_track = t.track;
+                int64_t now = now_ms();
+                if (retry_at < 0 && !t.empty() && (rearm_at < 0 || now - rearm_at >= o.rearm_ms)) {
+                    rearm_at = now;
+                    retry_at = 0;
+                    rearmed = true;
+                    forget();
+                    log_info("funeos: btart new track after the give up, one more try\n");
+                }
             }
             if (bip && (t.empty() || t.address != cur.address || t.psm != cur.psm))
                 end_session(true, t.empty() ? "target empty" : "target moved");
@@ -417,10 +506,12 @@ struct BtArt::State {
                 failed("channel closed");
             int64_t now = now_ms();
             if (!bip && !t.empty() && retry_at >= 0 && now >= retry_at && now >= acl_at) {
-                if (o.port->acl(t.address))
+                if (o.port->acl(t.address)) {
                     open(t);
-                else
+                } else {
                     acl_at = now + o.acl_ms;
+                    forget();
+                }
             }
             if (bip && bip_handle_ok(t.handle) && t.handle != posted) {
                 if (const Cached* c = cached(t.handle))

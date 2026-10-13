@@ -24,6 +24,12 @@ Captured on the AP80.
 - Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC
 - USB storage, USB DAC
 
+## To Do
+
+- Digital filter selection
+- Native DSD
+- Tempotec V1 support
+
 ## Install
 
 1. Download `update.upt` from the [releases](https://github.com/seilent/funeos/releases).

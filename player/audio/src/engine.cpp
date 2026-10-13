@@ -1,6 +1,7 @@
 #include "engine.h"
 #include <algorithm>
 #include <cerrno>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
@@ -24,6 +25,9 @@ namespace fa {
 namespace {
 
 constexpr uint32_t kChunkBytes = 32 * 1024;
+constexpr double kFadeMs = 30;
+constexpr long kFadeStepUs = 1000;
+constexpr int kMixPriority = 5;
 
 size_t lock_range(const void* lo, const void* hi)
 {
@@ -115,6 +119,11 @@ bool Engine::start(int rt_priority)
         mix_started_ = pthread_create(&mix_thread_, nullptr, mixer_main, this) == 0;
         if (mix_started_)
             pthread_setname_np(mix_thread_, "fd-mixer");
+        if (mix_started_ && rt_priority > kMixPriority) {
+            sched_param sp{};
+            sp.sched_priority = kMixPriority;
+            pthread_setschedparam(mix_thread_, SCHED_FIFO, &sp);
+        }
     }
     if (pthread_create(&dec_thread_, nullptr, decode_main, this) != 0) {
         mix_quit_ = true;
@@ -175,7 +184,7 @@ void Engine::stop()
     }
     mix_started_ = false;
     if (mixer_ && orig_volume_ >= 0)
-        mixer_->set_volume(std::min(orig_volume_, kSafeVolume));
+        mixer_->set_volume(orig_volume_ > 0 ? std::min(orig_volume_, kSafeVolume) : kSafeVolume);
     started_ = false;
 }
 
@@ -356,6 +365,64 @@ void* Engine::mixer_main(void* self)
 void Engine::mixer_loop()
 {
     int last = -1;
+    bool gated = false;
+    auto backlog = [&]() { return mix_req_.load(std::memory_order_acquire) - mix_done_.load() > 1; };
+    auto closing = [&]() {
+        int c = mix_last_.load(std::memory_order_relaxed);
+        return backlog() && c >> 16 == MixFade && (c & 0xffff) != FadeIn;
+    };
+    auto fade = [&](int top, bool up) {
+        timespec t0;
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        for (;;) {
+            timespec t;
+            clock_gettime(CLOCK_MONOTONIC, &t);
+            double ms = double(t.tv_sec - t0.tv_sec) * 1e3 + double(t.tv_nsec - t0.tv_nsec) * 1e-6;
+            bool cut = mix_quit_ || backlog();
+            if (cut)
+                ms = kFadeMs;
+            double g = std::min(1.0, ms / kFadeMs);
+            if (!up || (cut && closing()))
+                g = 1.0 - g;
+            int v = g > 0 ? std::max(0, top - int(std::lround(-40.0 * std::log10(g)))) : 0;
+            if (v != last) {
+                mixer_->set_volume(v);
+                last = v;
+            }
+            if (ms >= kFadeMs)
+                return;
+            sleep_us(kFadeStepUs);
+        }
+    };
+    auto run = [&](int cmd) {
+        int op = cmd >> 16;
+        int arg = cmd & 0xffff;
+        if (op == MixMute) {
+            mixer_->set_mute(arg != 0);
+        } else if (op == MixPort) {
+            mixer_->set_port(arg);
+        } else if (op == MixFade && arg == FadeIn) {
+            int v = mix_want_.load();
+            if (v < 0)
+                v = orig_volume_;
+            if (gated && v > 0 && !closing())
+                fade(v, true);
+            gated = false;
+        } else if (op == MixFade) {
+            if (!gated && last > 0 && arg == FadeOut) {
+                fade(last, false);
+            } else if (!gated && last != 0) {
+                mixer_->set_volume(0);
+                last = 0;
+            }
+            gated = true;
+        } else if (!gated) {
+            mixer_->set_volume(arg);
+            last = arg;
+        }
+        mix_done_.store(mix_done_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+    };
+    int cmd = 0;
     while (!mix_quit_) {
         timespec ts;
         clock_gettime(CLOCK_REALTIME, &ts);
@@ -365,27 +432,16 @@ void Engine::mixer_loop()
             ts.tv_nsec -= 1000000000;
         }
         sem_timedwait(&mix_sem_, &ts);
-        uint32_t req = mix_req_.load(std::memory_order_acquire);
-        if (req != mix_done_.load(std::memory_order_relaxed)) {
-            int cmd = mix_cmd_.load();
-            int op = cmd >> 16;
-            int arg = cmd & 0xffff;
-            if (op == MixMute) {
-                mixer_->set_mute(arg != 0);
-            } else if (op == MixPort) {
-                mixer_->set_port(arg);
-            } else {
-                mixer_->set_volume(arg);
-                last = arg;
-            }
-            mix_done_.store(req, std::memory_order_release);
-        }
+        while (mix_q_.pop(cmd))
+            run(cmd);
         int v = mix_want_.load();
-        if (v >= 0 && v != last) {
+        if (!gated && v >= 0 && v != last) {
             mixer_->set_volume(v);
             last = v;
         }
     }
+    while (mix_q_.pop(cmd))
+        run(cmd);
 }
 
 void Engine::decode_loop()

@@ -116,7 +116,8 @@ public:
     size_t locked_bytes() const { return locked_bytes_; }
 
 private:
-    enum MixOp : int { MixMute, MixPort, MixVolume };
+    enum MixOp : int { MixMute, MixPort, MixVolume, MixFade };
+    enum FadeArg : int { FadeOut, FadeIn, FadeHold };
 
     static void* decode_main(void* self);
     static void* output_main(void* self);
@@ -157,7 +158,8 @@ private:
     bool mix_started_ = false;
     sem_t mix_sem_;
     std::atomic<int> mix_want_{-1};
-    std::atomic<int> mix_cmd_{0};
+    SpscQueue<int, 32> mix_q_;
+    std::atomic<int> mix_last_{0};
     std::atomic<uint32_t> mix_req_{0};
     std::atomic<uint32_t> mix_done_{0};
     std::atomic<bool> mix_quit_{false};

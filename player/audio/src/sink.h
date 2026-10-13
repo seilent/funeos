@@ -26,6 +26,7 @@ public:
     virtual void close() = 0;
     virtual uint32_t xruns() const = 0;
     virtual bool stalled() const { return false; }
+    virtual bool dac() const { return true; }
     virtual bool retune(const PcmFormat& in, SinkInfo& info)
     {
         (void)in;

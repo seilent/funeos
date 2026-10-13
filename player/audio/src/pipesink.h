@@ -29,6 +29,7 @@ public:
     uint32_t frames() const { return frames_.load(); }
     bool lost() const { return lost_.load(); }
     bool stalled() const override { return lost_.load(); }
+    bool dac() const override { return false; }
     bool retune(const PcmFormat& in, SinkInfo& info) override;
     bool attached() const { return attached_.load(); }
 
@@ -112,6 +113,7 @@ public:
     uint32_t xruns() const override;
     bool stalled() const override;
     bool retune(const PcmFormat& in, SinkInfo& info) override;
+    bool dac() const override { return cur_->dac(); }
 
 private:
     Sink* a_;

@@ -131,11 +131,16 @@ void Engine::mix_sync(MixOp op, int arg)
         return;
     if (op == MixVolume)
         mix_want_ = arg;
-    mix_cmd_ = int(op) << 16 | (arg & 0xffff);
     uint32_t seq = mix_req_.load(std::memory_order_relaxed) + 1;
+    mix_last_.store(int(op) << 16 | (arg & 0xffff), std::memory_order_relaxed);
     mix_req_.store(seq, std::memory_order_release);
+    if (!mix_q_.push(int(op) << 16 | (arg & 0xffff))) {
+        mix_req_.store(seq - 1, std::memory_order_release);
+        return;
+    }
     sem_post(&mix_sem_);
-    for (int waited = 0; waited < kMixWaitUs && mix_done_.load(std::memory_order_acquire) != seq; waited += 100)
+    for (int waited = 0; waited < kMixWaitUs && int32_t(mix_done_.load(std::memory_order_acquire) - seq) < 0;
+         waited += 100)
         sleep_us(100);
 }
 
@@ -219,6 +224,7 @@ void Engine::output_loop()
     int vol_target = -1;
     int vol_cur = -1;
     int vol_step = 1;
+    uint64_t fade_at = 0;
 
     EqSet* eq = nullptr;
     const EqRateRow* row = nullptr;
@@ -366,6 +372,23 @@ void Engine::output_loop()
         hist_count = std::min(kHistFrames, hist_count + frames);
     };
 
+    auto arm_fade = [&]() {
+        fade_at = sink_->dac() ? written + std::max(1u, info.buffer) : 0;
+    };
+
+    auto fade_in = [&]() {
+        if (fade_at && written >= fade_at) {
+            fade_at = 0;
+            mix_sync(MixFade, FadeIn);
+        }
+    };
+
+    auto fade_out = [&]() {
+        fade_at = 0;
+        if (sink_->dac())
+            mix_sync(MixFade, FadeOut);
+    };
+
     auto write_block = [&](uint32_t frames, bool bypass) {
         if (!frames)
             return;
@@ -394,11 +417,13 @@ void Engine::output_loop()
         }
         if (silent_)
             memset(outbuf_, 0, size_t(samples) * out_bytes(info.format));
-        apply_volume();
+        if (!fade_at)
+            apply_volume();
         sink_->write(outbuf_, frames);
         keep_history(outbuf_, frames);
         written += frames;
         stat_frames += frames;
+        fade_in();
         update_position();
     };
 
@@ -412,6 +437,7 @@ void Engine::output_loop()
             stat_frames += m;
             n -= m;
             at = (at + m) % kHistFrames;
+            fade_in();
         }
         update_position();
     };
@@ -427,20 +453,28 @@ void Engine::output_loop()
         if (!sink_->open(f, si))
             return false;
         mix_sync(MixPort, kOutputPort);
+        mix_sync(MixFade, FadeHold);
         if (!silent_)
             mix_sync(MixMute, 0);
         if (vol_cur < 0 && vol_target >= 0)
             vol_cur = 0;
         if (vol_cur >= 0)
-            mix_sync(MixVolume, vol_cur);
+            mix_want_ = vol_cur;
         sink_->prepare();
         return true;
     };
 
     auto dac_close = [&](bool drain) {
         if (drain) {
+            if (fade_at && written) {
+                fade_at = 0;
+                mix_sync(MixFade, FadeIn);
+            }
             sink_->drain();
             update_position();
+            mix_sync(MixFade, FadeHold);
+        } else {
+            fade_out();
         }
         mix_sync(MixMute, 1);
         close_stat();
@@ -490,6 +524,7 @@ void Engine::output_loop()
         nb = 0;
         last_gen = 0;
         hist_head = hist_count = 0;
+        arm_fade();
         begin_stat();
         eq_reset(eqst);
         open = true;
@@ -528,6 +563,7 @@ void Engine::output_loop()
         anchored = false;
         have_resume = false;
         hist_head = hist_count = 0;
+        fade_at = 0;
         eq_reset(eqst);
     };
 
@@ -535,6 +571,7 @@ void Engine::output_loop()
         paused = true;
         if (!open)
             return;
+        fade_out();
         uint32_t delay = 0;
         timespec ts{};
         if (!sink_->position(delay, ts))
@@ -578,16 +615,21 @@ void Engine::output_loop()
         select_row();
         uint32_t n = replay;
         replay = 0;
+        arm_fade();
         rewrite(n);
     };
 
     auto handle_drop = [&](const OutputCmd& c) {
         add_drop(c.lo, c.hi);
         if (c.flush) {
-            if (open)
+            if (open) {
+                fade_out();
                 sink_->flush();
+            }
             if (open || have_resume)
                 forget_stream();
+            if (open)
+                arm_fade();
             return;
         }
         if (!open && !have_resume)
@@ -612,14 +654,18 @@ void Engine::output_loop()
                         cut_history(uint32_t(written - pos));
                         written = hw;
                         anchored = false;
+                        if (fade_at)
+                            arm_fade();
                         rewrite(uint32_t(pos - hw));
                     } else if (pos > hw) {
+                        fade_out();
                         sink_->flush();
                         for (uint32_t j = 0; j < i; j++)
                             bounds[j].pos = bounds[j].pos > written ? bounds[j].pos - written : 0;
                         written = 0;
                         anchored = false;
                         hist_head = hist_count = 0;
+                        arm_fade();
                     }
                 }
             }
@@ -670,6 +716,11 @@ void Engine::output_loop()
             }
             if (oc.type == OutputCmd::Volume) {
                 vol_target = oc.value;
+                if (vol_cur >= 0 && (fade_at || !open) && !live) {
+                    vol_cur = vol_target;
+                    if (fade_at)
+                        mix_want_ = vol_cur;
+                }
                 ramp_step();
             } else if (oc.type == OutputCmd::Pause) {
                 if (!paused)

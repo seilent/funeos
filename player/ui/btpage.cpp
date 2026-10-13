@@ -340,7 +340,7 @@ void BtPage::block_action()
         return;
     if (phone_.connected)
         post(BtCommand::Player, "", phone_.playing() ? "Pause" : "Play");
-    else
+    else if (m_.role != BtRole::Receiver)
         post(BtCommand::Connect, path_);
 }
 

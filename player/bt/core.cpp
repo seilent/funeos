@@ -921,9 +921,8 @@ void BtCore::switch_done(int64_t now)
         reconnect_boot(now);
         return;
     }
-    if (!s.target.empty()) {
-        if (s.role == BtRole::Headphones)
-            allowed_headset_ = s.target;
+    if (!s.target.empty() && s.role == BtRole::Headphones) {
+        allowed_headset_ = s.target;
         connects_[call(kBluez, s.target, "org.bluez.Device1", "Connect")] = s.target;
     }
 }
@@ -931,9 +930,10 @@ void BtCore::switch_done(int64_t now)
 void BtCore::reconnect_boot(int64_t now)
 {
     reconnect_at_.clear();
-    reconnect_dev_ = m_.role == BtRole::Receiver ? m_.last_phone : m_.last_headset;
-    if (m_.role == BtRole::Headphones)
-        allowed_headset_ = reconnect_dev_;
+    reconnect_dev_.clear();
+    if (m_.role != BtRole::Headphones)
+        return;
+    reconnect_dev_ = allowed_headset_ = m_.last_headset;
     if (reconnect_dev_.empty())
         return;
     reconnect_at_ = {now, now + 5000, now + 15000};
@@ -960,18 +960,18 @@ void BtCore::connect(const std::string& path, int64_t now)
         return;
     bool headset = has(d->uuids, kBtSinkUuid);
     BtRole want = headset ? BtRole::Headphones : BtRole::Receiver;
+    if (!headset && m_.role == BtRole::Receiver)
+        return;
     if (want != m_.role || !ready_) {
-        set_role(want, path, now);
+        set_role(want, headset ? path : "", now);
         return;
     }
     if (d->connected)
         return;
-    if (want == BtRole::Headphones) {
-        for (auto& o : m_.devices)
-            if (o.connected && o.path != path && has(o.uuids, kBtSinkUuid))
-                call(kBluez, o.path, "org.bluez.Device1", "Disconnect");
-        allowed_headset_ = path;
-    }
+    for (auto& o : m_.devices)
+        if (o.connected && o.path != path && has(o.uuids, kBtSinkUuid))
+            call(kBluez, o.path, "org.bluez.Device1", "Disconnect");
+    allowed_headset_ = path;
     connects_[call(kBluez, path, "org.bluez.Device1", "Connect")] = path;
 }
 
@@ -1387,7 +1387,7 @@ void BtCore::transport_ended(int64_t now)
     if (!m_.codec_pending || transport_active() || gated())
         return;
     m_.codec_pending = false;
-    begin_switch(m_.role, m_.last_phone, false, now);
+    begin_switch(m_.role, "", false, now);
 }
 
 void BtCore::player(const std::string& method)

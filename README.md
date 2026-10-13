@@ -1,10 +1,23 @@
 # funeos
 
-Custom firmware for the HiBy AP80.
+Custom firmware for the Hidizs AP80.
 
 Status at `e2fc83f` (v0.1.0, 2026-10-12): the player is built. The release attaches
 `funeos-player.upt`, flashed through recovery. ADB comes from the K90adb gadget (`mass_storage,adb`, serial
 `0123456789ABCDEF`). See docs/DEVICE.md and docs/BENCH.md.
+
+## Screenshots
+
+Captured on the AP80.
+
+<table>
+<tr><td align="center"><img src="docs/media/turnstile.gif" width="180"><br>Turnstile</td><td align="center"><img src="docs/media/pivots.gif" width="180"><br>Pivots</td><td align="center"><img src="docs/media/nowplaying.gif" width="180"><br>Now playing</td><td align="center"><img src="docs/media/volume.gif" width="180"><br>Volume</td></tr>
+</table>
+
+<table>
+<tr><td align="center"><img src="docs/media/home.png" width="140"><br>Home</td><td align="center"><img src="docs/media/hub-albums.png" width="140"><br>Albums</td><td align="center"><img src="docs/media/album.png" width="140"><br>Album</td><td align="center"><img src="docs/media/artist.png" width="140"><br>Artist</td><td align="center"><img src="docs/media/nowplaying.png" width="140"><br>Now playing</td></tr>
+<tr><td align="center"><img src="docs/media/queue.png" width="140"><br>Queue</td><td align="center"><img src="docs/media/settings.png" width="140"><br>Settings</td><td align="center"><img src="docs/media/eq.png" width="140"><br>EQ</td><td align="center"><img src="docs/media/bt-art.png" width="140"><br>Phone</td><td align="center"><img src="docs/media/saver-phone.png" width="140"><br>Saver</td></tr>
+</table>
 
 ## Layout
 
@@ -15,7 +28,7 @@ Status at `e2fc83f` (v0.1.0, 2026-10-12): the player is built. The release attac
 | `device/` | Scripts run on the AP80: partition backup, stock player stop and restart. |
 | `bench/` | Display, decode and audio benchmark for the AP80. |
 | `player/` | `funeos`, the native player: render core, library scanner and art cache, the audio engine, home with Quickplay, the music hub, artist and album detail, now playing, the queue, playlists, history, settings, volume overlay, track toast, screen off, the USB dialog and storage screen, USB AUDIO (the player as a USB DAC through the `uac_sa` gadget), the Bluetooth page and the phone now playing variant with the phone's cover art. `player/bt/`: the Bluetooth backend, phone receive and headset send through the audio engine, and the BlueZ 5 and bluez-alsa build. |
-| `docs/` | Hardware, firmware format, pipeline, benchmark and device procedure. |
+| `docs/` | Hardware, firmware format, pipeline, benchmark and device procedure; screenshots in `docs/media/`. |
 | `work/` | Firmware work tree (not tracked). |
 
 ## Firmware

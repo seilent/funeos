@@ -1,561 +1,561 @@
-u 1.5 px_per_u D D
-canvasW 240 u D UI:37
-canvasH 320 u D UI:38
-minTextPx 12 px SRC UI:48
-capHeight 0.70 em SRC UI:401
-xHeight 0.476 em SRC UI:402
-tracking -0.5 u SRC UI:71
-trackingHeader -1.0 u SRC UI:72
-type.hubHeader.size 128 u SRC UI:74
-type.hubHeader.style Light style SRC UI:74
-type.hubHeader.case lower case SRC UI:74
-type.hubHeader.alpha 0.4 alpha SRC UI:74
-type.homeItem.size 34 u SRC UI:75
-type.homeItem.style Light style SRC UI:75
-type.homeItem.case lower case SRC UI:75
-type.homeItem.alpha 1.0 alpha SRC UI:75
-type.homeItem.alphaDim 0.6 alpha SRC UI:75
-type.homeSubtitle.size 8 u SRC UI:76
-type.homeSubtitle.style Regular style SRC UI:76
-type.homeSubtitle.case upper case SRC UI:76
-type.homeSubtitle.alpha 0.6 alpha SRC UI:76
-type.quickplayHeader.size 34 u SRC UI:77
-type.quickplayHeader.style Light style SRC UI:77
-type.quickplayHeader.case mixed case SRC UI:77
-type.quickplayHeader.alpha 0.6 alpha SRC UI:77
-type.quickplayHint.size 11 u SRC UI:78
-type.quickplayHint.style Bold style SRC UI:78
-type.quickplayHint.case upper case SRC UI:78
-type.quickplayHint.alpha 1.0 alpha SRC UI:78
-type.pivotActive.size 22 u SRC UI:79
-type.pivotActive.style Bold style SRC UI:79
-type.pivotActive.case upper case SRC UI:79
-type.pivotActive.alpha 1.0 alpha SRC UI:79
-type.pivotInactive.size 22 u SRC UI:80
-type.pivotInactive.style Light style SRC UI:80
-type.pivotInactive.case upper case SRC UI:80
-type.pivotInactive.alpha 0.4 alpha SRC UI:80
-type.sectionLabel.size 8 u SRC UI:81
-type.sectionLabel.style Regular style SRC UI:81
-type.sectionLabel.case upper case SRC UI:81
-type.sectionLabel.alpha 0.6 alpha SRC UI:81
-type.listPrimary.size 14 u SRC UI:82
-type.listPrimary.style Regular style SRC UI:82
-type.listPrimary.case mixed case SRC UI:82
-type.listPrimary.alpha 1.0 alpha SRC UI:82
-type.listPrimary.alphaDim 0.85 alpha SRC UI:82
-type.listPlaylist.size 14 u SRC UI:83
-type.listPlaylist.style Bold style SRC UI:83
-type.listPlaylist.case upper case SRC UI:83
-type.listPlaylist.alpha 1.0 alpha SRC UI:83
-type.listPlaylist.alphaDim 0.85 alpha SRC UI:83
-type.listSecondary.size 11 u SRC UI:84
-type.listSecondary.style Light style SRC UI:84
-type.listSecondary.case mixed case SRC UI:84
-type.listSecondary.alpha 0.6 alpha SRC UI:84
-type.listCount.size 11 u SRC UI:85
-type.listCount.style Light style SRC UI:85
-type.listCount.case upper case SRC UI:85
-type.listCount.alpha 0.6 alpha SRC UI:85
-type.detailName.size 11 u SRC UI:86
-type.detailName.style Bold style SRC UI:86
-type.detailName.case upper case SRC UI:86
-type.detailName.alpha 1.0 alpha SRC UI:86
-type.detailTitle.size 13 u SRC UI:87
-type.detailTitle.style Bold style SRC UI:87
-type.detailTitle.case upper case SRC UI:87
-type.detailTitle.alpha 1.0 alpha SRC UI:87
-type.detailSub.size 9 u SRC UI:88
-type.detailSub.style Light style SRC UI:88
-type.detailSub.case upper case SRC UI:88
-type.detailSub.alpha 0.6 alpha SRC UI:88
-type.gridCaption.size 9 u SRC UI:89
-type.gridCaption.style Regular style SRC UI:89
-type.gridCaption.case upper case SRC UI:89
-type.gridCaption.alpha 0.6 alpha SRC UI:89
-type.letterGlyph.size 20 u SRC UI:90
-type.letterGlyph.style Regular style SRC UI:90
-type.letterGlyph.case lower case SRC UI:90
-type.letterGlyph.alpha 1.0 alpha SRC UI:90
-type.settingsItem.size 17 u SRC UI:91
-type.settingsItem.style Bold style SRC UI:91
-type.settingsItem.case upper case SRC UI:91
-type.settingsItem.alpha 1.0 alpha SRC UI:91
-type.settingsItem.alphaDim 0.6 alpha SRC UI:91
-type.settingsValue.size 11 u SRC UI:92
-type.settingsValue.style Light style SRC UI:92
-type.settingsValue.case upper case SRC UI:92
-type.settingsValue.alpha 0.6 alpha SRC UI:92
-type.settingsSub.size 11 u SRC UI:93
-type.settingsSub.style Light style SRC UI:93
-type.settingsSub.case mixed case SRC UI:93
-type.settingsSub.alpha 1.0 alpha SRC UI:93
-type.settingsSub.alphaDim 0.6 alpha SRC UI:93
-type.npArtist.size 20 u SRC UI:94
-type.npArtist.style Bold style SRC UI:94
-type.npArtist.case upper case SRC UI:94
-type.npArtist.alpha 1.0 alpha SRC UI:94
-type.npAlbum.size 20 u SRC UI:95
-type.npAlbum.style Light style SRC UI:95
-type.npAlbum.case upper case SRC UI:95
-type.npAlbum.alpha 0.85 alpha SRC UI:95
-type.npTitle.size 26 u SRC UI:96
-type.npTitle.style Light style SRC UI:96
-type.npTitle.case mixed case SRC UI:96
-type.npTitle.alpha 1.0 alpha SRC UI:96
-type.npNext.size 13 u SRC UI:97
-type.npNext.style Light style SRC UI:97
-type.npNext.case mixed case SRC UI:97
-type.npNext.alpha 0.6 alpha SRC UI:97
-type.npCount.size 13 u SRC UI:98
-type.npCount.style Light style SRC UI:98
-type.npCount.case upper case SRC UI:98
-type.npCount.alpha 0.6 alpha SRC UI:98
-type.time.size 13 u SRC UI:99
-type.time.style Regular style SRC UI:99
-type.time.case mixed case SRC UI:99
-type.time.alpha 0.85 alpha SRC UI:99
-type.overlayNumber.size 48 u SRC UI:100
-type.overlayNumber.style Light style SRC UI:100
-type.overlayNumber.alpha 0.6 alpha SRC UI:100
-type.overlayLabel.size 7 u SRC UI:101
-type.overlayLabel.style Bold style SRC UI:101
-type.overlayLabel.case upper case SRC UI:101
-type.overlayLabel.alpha 0.6 alpha SRC UI:101
-type.toastArtist.size 10 u SRC UI:102
-type.toastArtist.style Bold style SRC UI:102
-type.toastArtist.case upper case SRC UI:102
-type.toastArtist.alpha 1.0 alpha SRC UI:102
-type.toastTitle.size 14 u SRC UI:103
-type.toastTitle.style Light style SRC UI:103
-type.toastTitle.case mixed case SRC UI:103
-type.toastTitle.alpha 1.0 alpha SRC UI:103
-type.saverClock.size 50 u SRC UI:104
-type.saverClock.style Light style SRC UI:104
-type.saverClock.alpha 1.0 alpha SRC UI:104
-type.saverTitle.size 32 u SRC UI:105
-type.saverTitle.style Light style SRC UI:105
-type.saverTitle.alpha 1.0 alpha SRC UI:105
-type.saverArtist.size 20 u SRC UI:106
-type.saverArtist.style Light style SRC UI:106
-type.saverArtist.alpha 0.85 alpha SRC UI:106
-type.saverAlbum.size 16 u SRC UI:107
-type.saverAlbum.style Light style SRC UI:107
-type.saverAlbum.alpha 0.6 alpha SRC UI:107
-type.jumpLetter.size 120 u SRC UI:108
-type.jumpLetter.style Light style SRC UI:108
-type.jumpLetter.case lower case SRC UI:108
-type.jumpLetter.alpha 1.0 alpha SRC UI:108
-type.dialogTitle.size 22 u SRC UI:109
-type.dialogTitle.style Light style SRC UI:109
-type.dialogTitle.case lower case SRC UI:109
-type.dialogTitle.alpha 1.0 alpha SRC UI:109
-type.dialogItem.size 17 u SRC UI:110
-type.dialogItem.style Bold style SRC UI:110
-type.dialogItem.case upper case SRC UI:110
-type.dialogItem.alpha 1.0 alpha SRC UI:110
-type.dialogItem.alphaDim 0.6 alpha SRC UI:110
-type.watermark.size 14 u SRC UI:111
-type.watermark.style Light style SRC UI:111
-type.watermark.case lower case SRC UI:111
-type.watermark.alpha 0.08 alpha SRC UI:111
-color.bg #111111 rgb SRC UI:136
-color.bgElevated #181818 rgb SRC UI:137
-color.tile #202020 rgb SRC UI:138
-color.tilePressed #2A2A2A rgb SRC UI:139
-color.border #2C2C2C rgb SRC UI:140
-alpha.full 1.0 alpha SRC UI:141
-alpha.high 0.85 alpha SRC UI:142
-alpha.mid 0.6 alpha SRC UI:143
-alpha.low 0.4 alpha SRC UI:144
-alpha.faint 0.08 alpha SRC UI:145
-scrim.sheet.alpha 0.55 alpha SRC UI:151
-scrim.overlay.alpha 0.8 alpha SRC UI:152
-color.black #000000 rgb SRC UI:153
-dim.alpha 0.6 alpha SRC UI:154
-backdrop.stop0.pos 0.0 ratio SRC UI:155
-backdrop.stop0.alpha 0.15 alpha SRC UI:155
-backdrop.stop1.pos 0.55 ratio SRC UI:155
-backdrop.stop1.alpha 0.35 alpha SRC UI:155
-backdrop.stop2.pos 1.0 ratio SRC UI:155
-backdrop.stop2.alpha 0.75 alpha SRC UI:155
-pageSurface.alphaTop 0.15 alpha SRC D1:108
-accent.hueDefault 350 deg SRC UI:156
-accent.hueStep 10 deg SRC UI:157
-accent.hueCount 36 count SRC UI:158
-accent.value 0.98 ratio SRC UI:159
-accent.satMax 83 pct SRC UI:160
-accent.satMin 40 pct SRC UI:161
-accent.lumFloor 0.149 ratio SRC UI:162
-accent.brightSat 0.84 ratio SRC UI:163
-accent.default #FA2A4D rgb SRC D4:423
-accent.brightDefault #FF4D6B rgb SRC D4:424
-accent.h0 #FA2A2A rgb SRC UI:209
-accent.h10 #FA4D2A rgb SRC UI:209
-accent.h20 #FA702A rgb SRC UI:209
-accent.h30 #FA922A rgb SRC UI:209
-accent.h40 #FAB52A rgb SRC UI:209
-accent.h50 #FAD72A rgb SRC UI:209
-accent.h60 #FAFA2A rgb SRC UI:209
-accent.h70 #D7FA2A rgb SRC UI:209
-accent.h80 #B5FA2A rgb SRC UI:209
-accent.h90 #92FA2A rgb SRC UI:209
-accent.h100 #70FA2A rgb SRC UI:209
-accent.h110 #4DFA2A rgb SRC UI:209
-accent.h120 #2AFA2A rgb SRC UI:209
-accent.h130 #2AFA4D rgb SRC UI:209
-accent.h140 #2AFA70 rgb SRC UI:209
-accent.h150 #2AFA92 rgb SRC UI:209
-accent.h160 #2AFAB5 rgb SRC UI:209
-accent.h170 #2AFAD7 rgb SRC UI:209
-accent.h180 #2AFAFA rgb SRC UI:209
-accent.h190 #2AD7FA rgb SRC UI:209
-accent.h200 #2AB5FA rgb SRC UI:209
-accent.h210 #2A92FA rgb SRC UI:209
-accent.h220 #2A70FA rgb SRC UI:209
-accent.h230 #395AFA rgb SRC UI:209
-accent.h240 #5555FA rgb SRC UI:209
-accent.h250 #6A4DFA rgb SRC UI:209
-accent.h260 #7F41FA rgb SRC UI:209
-accent.h270 #932DFA rgb SRC UI:209
-accent.h280 #B52AFA rgb SRC UI:209
-accent.h290 #D72AFA rgb SRC UI:209
-accent.h300 #FA2AFA rgb SRC UI:209
-accent.h310 #FA2AD7 rgb SRC UI:209
-accent.h320 #FA2AB5 rgb SRC UI:209
-accent.h330 #FA2A92 rgb SRC UI:209
-accent.h340 #FA2A70 rgb SRC UI:209
-accent.h350 #FA2A4D rgb SRC UI:209
-focus.border 2 u SRC UI:218
-focus.barWidth 2 u SRC UI:219
-focus.barOffset 8 u SRC UI:220
-edge 16 u SRC UI:230
-hubEdge 20 u SRC UI:231
-homeTextX 70 u SRC UI:232
-homePitch 55 u SRC UI:233
-homeFirstBaseline 48 u SRC UI:234
-homeSubtitleX 10 u SRC UI:235
-homeSubtitleDrop 8 u SRC UI:236
-homeWatermarkBaseline 304 u H D1:188
-qpPeekScale 0.30 ratio SRC UI:238
-qpPeekY 130 u SRC UI:239
-qpPeekAlpha 0.4 alpha SRC UI:240
-headerBand 70 u SRC UI:242
-headerXHeightBottom 66 u SRC UI:243
-pivotTop 58 u V UI:244
-pivotBottom 86 u V UI:245
-pivotBaseline 79 u V UI:246
-pivotGap 16 u SRC UI:247
-pivotLeadGap 22 u SRC UI:248
-contentTop 98 u V UI:249
-tileS 53 u W UI:250
-gutter 12 u SRC UI:251
-gridCols 3 count SRC UI:254
-tileCaptionDrop 11 u SRC UI:255
-tileCaptionPitch 11 u SRC UI:256
-tileCaptionBand 24 u SRC UI:257
-tileCellH 77 u W UI:258
-tileRowPitch 89 u W D1:130
-tileL 116 u SRC UI:259
-tileLGutter 8 u SRC UI:260
-letterTileBorder 1 u SRC UI:261
-letterTileBorderAlpha 0.4 alpha SRC D1:138
-letterTileBorderFocused 2 u SRC D1:551
-letterInsetX 6 u SRC UI:262
-letterInsetBaseline 8 u SRC UI:263
-rowHeight 40 u SRC UI:264
-rowTextInset 4 u SRC UI:265
-rowRing 20 u SRC UI:266
-songIndent 24 u SRC UI:267
-playingDot 4 u SRC UI:268
-playingDotOffset 6 u SRC UI:269
-detailRow 124 u SRC UI:270
-detailNameDrop 15 u SRC UI:271
-detailNameBaseline 94 u V UI:272
-detailRingTop 134 u V UI:273
-detailRing 32 u SRC UI:274
-detailRingGap 24 u SRC UI:275
-detailRingCount 3 count SRC UI:276
-detailRingInset 8 u SRC UI:277
-detailLabelDrop 12 u SRC UI:278
-detailLabelBaseline 184 u V UI:279
-detailRowsTop 196 u V UI:280
-detailTextX 144 u SRC UI:284
-detailTitleDrop 28 u SRC UI:285
-detailTitlePitch 15 u SRC UI:286
-detailTitleLines 2 count SRC UI:287
-detailSubPitch 13 u SRC UI:288
-detailRingX0 20 u SRC UI:295
-detailRingX1 76 u SRC UI:295
-detailRingX2 132 u SRC UI:295
-albumArtX 16 u SRC UI:289
-albumArtTop 124 u V UI:290
-albumRowsGap 12 u SRC UI:291
-albumRowsTop 252 u V UI:292
-settingsPitch 43 u SRC UI:297
-settingsLabelBaselineInset 8 u SRC UI:298
-settingsSwatch 12 u SRC UI:299
-settingsSwatchGap 4 u SRC D1:149
-settingsValueFocused 0.85 alpha SRC UI:300
-settingsValueDim 0.4 alpha SRC UI:301
-eqValueGap 8 u SRC UI:302
-queueCountBaseline 79 u V UI:303
-queueRowsTop 98 u V UI:304
-backRing 64 u SRC UI:305
-backRingStroke 4 u SRC UI:306
-backRingX 0 u SRC UI:307
-backRingY -15 u SRC UI:308
-touchSlop 25 u SRC UI:309
-flingCap 2000 u_per_s SRC UI:310
-flingStop 1 u_per_s SRC UI:311
-flingMin 50 u_per_s SRC UI:312
-npTextTop 86 u V UI:313
-npAlbumBaseline 110 u V UI:314
-npFromBaseline 66 u V D1:324
-npArtTop 124 u V UI:317
-npArt 76 u V UI:320
-npProgressY 200 u V UI:329
-npProgressThick 2 u SRC UI:330
-npTimeDrop 14 u SRC UI:331
-npTitleY 238 u V UI:332
-npTextX 16 u SRC src:80
-npNextIndent 40 u SRC UI:333
-npNextPitch 18 u SRC UI:334
-npNextCount 1 count X D2:219
-npRing 32 u SRC UI:336
-npRingStroke 3 u SRC UI:337
-npRingY 280 u H UI:338
-npRingX0 31.2 u W UI:339
-npRingX1 120 u W UI:339
-npRingX2 208.8 u W UI:339
-npBtGlyph 64 u SRC UI:340
-seekStepMs 10000 ms SRC UI:341
-seekHoldMs 400 ms SRC UI:342
-seekTickMs 250 ms SRC UI:343
-seekTickStepMs 1000 ms SRC UI:344
-seekEndMarginMs 1000 ms SRC UI:345
-statusHeight 12 u SRC UI:352
-statusTop 10 u SRC UI:353
-statusGap 8 u SRC UI:354
-statusBatteryX 6 box SRC src:24
-statusBatteryY 12 box SRC src:24
-statusBatteryW 16 box SRC src:24
-statusBatteryH 8 box SRC src:24
-saverArt 56 u SRC UI:356
-saverBottomMargin 24 u SRC UI:357
-saverArtY 240 u H UI:358
-saverTextX 80 u SRC UI:359
-saverTitleDrop 22.4 u SRC UI:360
-saverArtistPitch 20 u SRC UI:361
-saverAlbumPitch 16 u SRC UI:362
-saverClockBaseline 51 u SRC UI:363
-overlayRing 64 u SRC UI:364
-overlayGlyph 20 u SRC UI:365
-overlayGlyphOffset 80 u SRC UI:366
-toastHeight 40 u SRC UI:367
-toastArtistBaseline 16 u SRC UI:368
-toastTitleBaseline 34 u SRC UI:369
-jumpCols 5 count SRC UI:370
-jumpGap 8 u SRC UI:371
-jumpTile 29 u W UI:372
-jumpExitCells 2 count SRC UI:375
-jumpCells 38 count SRC UI:376
-jumpRows 8 count SRC UI:377
-jumpGridH 288 u W UI:378
-jumpTop 16 u W UI:379
-glyphBox 32 u SRC UI:383
-glyphStroke 4 u SRC UI:384
-ringStrokeFocused 4 u SRC UI:385
-ringStrokeIdle 3 u SRC UI:386
-ringArcStart -90 deg SRC UI:387
-overlayPlusY 72 u SRC UI:389
-overlayNumberBaseline 106.67 u V UI:390
-overlayAnchorH 480 u SRC UI:391
-overlayAnchorScale 0.6667 ratio V UI:392
-overlayRingY 144 u V UI:393
-overlayMinusY 248 u V UI:394
-overlayBottomMargin 24 u SRC UI:395
-overlayTextPitch 18 u SRC UI:396
-overlayTitleBottom 296 u H src:134
-overlayLit 1.0 alpha SRC UI:397
-overlayDim 0.4 alpha SRC UI:398
-batteryLowPercent 10 pct SRC UI:399
-qpEdge 60 u SRC UI:403
-qpTile 77 u SRC UI:404
-qpGutter 2 u SRC UI:405
-qpW 216 u SRC UI:406
-qpFirstBaseline 35 u SRC UI:407
-qpContentDrop 5 u SRC UI:408
-qpSectionGap 70 u SRC UI:409
-qpHintDrop 16 u SRC UI:410
-qpHintPitch 11 u SRC UI:411
-qpHintW 140 u SRC UI:412
-qpTilePad 5 u SRC UI:413
-homeBarX 62 u SRC UI:415
-homeBarTop 23.8 u SRC UI:416
-homeBarH 37.4 u SRC UI:417
-focusBandBottom 280 u H D1:560
-motion.perspectiveRatio 2.3 ratio SRC MO:65
-motion.perspective 552 u W MO:68
-motion.turnstileOut 250 ms SRC MO:71
-motion.turnstileOutHold 240 ms SRC MO:72
-motion.turnstileIn 350 ms SRC MO:73
-motion.turnstileInFade 10 ms SRC MO:74
-motion.turnstileOutAngle 50 deg SRC MO:75
-motion.turnstileInAngle -80 deg SRC MO:76
-motion.headerOut 250 ms SRC MO:77
-motion.headerOutShift -0.25 ratio_h SRC MO:78
-motion.headerOutDistance -80 u W MO:78
-motion.homeEnter 220 ms SRC MO:82
-motion.homeEnterPeek 420 ms SRC MO:83
-motion.homeEnterStagger 20 ms SRC MO:84
-motion.homeEnterShift 24 u SRC MO:85
-motion.homeOut 250 ms SRC MO:87
-motion.homeOutStagger 28 ms SRC MO:88
-motion.homeOutShift -0.25 ratio_h SRC MO:89
-motion.homeOutDistance -80 u W MO:89
-motion.pivotOut 300 ms SRC MO:91
-motion.pivotStrip 380 ms SRC MO:92
-motion.pivotLabel 200 ms SRC MO:93
-motion.pivotRows 380 ms SRC MO:94
-motion.pivotShift 34 u SRC MO:95
-motion.pivotRowStagger 22 ms SRC MO:96
-motion.pivotRowCap 10 count SRC MO:97
-motion.pivotHeaderParallax 0.2 ratio SRC MO:98
-motion.quickplay 420 ms SRC MO:100
-motion.quickplayAngle -12 deg SRC MO:101
-motion.quickplayScale 0.44 ratio SRC MO:102
-motion.quickplayAlpha 0.6 alpha SRC MO:103
-motion.quickplayMenuInset 84 u SRC MO:104
-motion.quickplayMenuX 156 u W MO:104
-motion.quickplayMenuY 94 u SRC MO:105
-motion.nowPlayingIn 300 ms SRC MO:107
-motion.nowPlayingScale 0.9 ratio SRC MO:108
-motion.nowPlayingOriginX 0.4 ratio SRC MO:109
-motion.nowPlayingOriginY 0.5 ratio SRC MO:110
-motion.nowPlayingOut 250 ms SRC MO:111
-motion.nowPlayingFade 300 ms SRC MO:112
-motion.trackHide 500 ms SRC MO:114
-motion.trackShow 400 ms SRC MO:115
-motion.trackArtScale 0.8 ratio SRC MO:116
-motion.trackArtOriginX 0.2 ratio SRC MO:117
-motion.trackArtOriginY 0.5 ratio SRC MO:118
-motion.trackShiftOut 50 u SRC MO:119
-motion.trackShiftIn -20 u SRC MO:120
-motion.variantFade 380 ms SRC MO:123
-motion.sheet 380 ms SRC MO:125
-motion.sheetScrim 0.55 alpha SRC MO:126
-motion.dialog 300 ms SRC MO:128
-motion.dialogHide 150 ms SRC MO:129
-motion.dialogScale 0.9 ratio SRC MO:130
-motion.dialogScrim 0.8 alpha SRC MO:131
-motion.swivelIn 350 ms SRC MO:133
-motion.swivelOut 250 ms SRC MO:134
-motion.swivelAngle 30 deg SRC MO:135
-motion.swivelDim 0.4 alpha SRC MO:136
-motion.swivelHingeY 160 u W D2:43
-motion.jumpHold 350 ms SRC MO:138
-motion.jumpFade 380 ms SRC MO:139
-motion.saver 380 ms SRC MO:141
-motion.dim 380 ms SRC MO:142
-motion.dimDelay 7000 ms SRC MO:143
-motion.dimAlpha 0.6 alpha SRC MO:144
-motion.focusCursor 100 ms SRC MO:146
-motion.focusAlpha 200 ms SRC MO:147
-motion.scroll 100 ms SRC MO:148
-motion.page 500 ms SRC MO:149
-motion.press 100 ms SRC MO:150
-motion.pressScale 0.96 ratio SRC MO:151
-motion.touchReturnDelay 200 ms SRC MO:152
-motion.flingRetention 0.95 ratio SRC MO:153
-motion.flingTick 16 ms SRC MO:154
-motion.flingWindow 100 ms SRC MO:155
-motion.flingMaxStep 33 ms SRC MO:156
-motion.toggle 400 ms SRC MO:157
-motion.toggleScale 0.7 ratio SRC MO:158
-motion.toggleSwap 200 ms SRC MO:159
-motion.idle 5000 ms SRC MO:160
-motion.idleFade 380 ms SRC MO:161
-motion.idleAlpha 0.4 alpha SRC MO:162
-motion.progress 250 ms SRC MO:163
-motion.elapsedTick 1000 ms SRC MO:164
-motion.valueChange 200 ms SRC MO:165
-motion.valueDip 0.2 alpha SRC MO:166
-motion.pulse.t1 200 ms SRC MO:167
-motion.pulse.s1 1 ratio SRC MO:167
-motion.pulse.t2 400 ms SRC MO:167
-motion.pulse.s2 1.4 ratio SRC MO:167
-motion.pulse.t3 600 ms SRC MO:167
-motion.pulse.s3 0.8 ratio SRC MO:167
-motion.pulse.t4 800 ms SRC MO:167
-motion.pulse.s4 1 ratio SRC MO:167
-motion.volumeShow 200 ms SRC MO:168
-motion.volumePop 400 ms SRC MO:169
-motion.volumeHide 1500 ms SRC MO:170
-motion.volumeFade 380 ms SRC MO:171
-motion.toastIn 350 ms SRC MO:172
-motion.toastHold 3500 ms SRC MO:173
-motion.toastOut 250 ms SRC MO:174
-motion.toastTravel 40 u SRC MO:175
-motion.listChange 220 ms SRC MO:176
-motion.listChangeStagger 50 ms SRC MO:177
-motion.listChangeCap 10 count SRC MO:178
-motion.listChangeShift -5 u SRC MO:179
-motion.saverDrift 18000 ms SRC MO:185
-motion.saverDriftFrom 8 u SRC MO:186
-motion.saverDriftTo -27 u SRC MO:187
-motion.decel.x1 0.1 ratio SRC MO:55
-motion.decel.y1 0.9 ratio SRC MO:55
-motion.decel.x2 0.2 ratio SRC MO:55
-motion.decel.y2 1.0 ratio SRC MO:55
-motion.strip.x1 0.2 ratio SRC MO:56
-motion.strip.y1 0.8 ratio SRC MO:56
-motion.strip.x2 0.2 ratio SRC MO:56
-motion.strip.y2 1 ratio SRC MO:56
-input.keyHoldMs 400 ms D UI:342
-input.powerLongMs 1000 ms SRC D4:71
-input.powerDebounceMs 2000 ms SRC D4:73
-input.volumeHoldMs 400 ms SRC D12:31
-input.volumeRepeatMs 100 ms SRC D12:31
-input.remoteDoubleMs 350 ms D D4:42
-input.remoteHoldMs 500 ms D D4:42
-input.knobDoubleMs 350 ms D D13
-input.knobHoldMs 500 ms D D13
-input.knobHoldLongMs 2000 ms D KN2
-power.screenOffDefaultS 300 s SRC D4:269
-power.suspendDefaultMin 10 min SRC D4:270
-power.saverDefaultS 30 s SRC D1:466
-history.rows 100 count SRC D7:28
-history.tableCap 2000 count SRC D7:28
-quickplay.tiles 8 count SRC D7:27
-bt.pairingS 120 s SRC D2:184
-bt.discoverS 120 s D PLAN:Bluetooth
-btNameDrop 16 u SRC src:34
-btStateDrop 36 u SRC src:35
-btRowDrop 60 u SRC src:38
-btRingDrop 90 u SRC src:39
-eq.preampMin -24 db SRC D5:277
-eq.preampMax 0 db SRC D5:277
-eq.gainMin -24 db SRC D5:277
-eq.gainMax 12 db SRC D5:277
-eq.qMin 0.1 ratio SRC D5:277
-eq.qMax 10 ratio SRC D5:277
-eq.freqMin 20 hz SRC D5:277
-eq.freqMax 20000 hz SRC D5:277
-eq.freqPoints 61 count SRC D1:515
-eq.bands 10 count SRC D5:276
-eq.profilesMax 200 count D EQ
-eq.fileMaxKib 64 kib D EQ
-volume.stepDefault 5 pct SRC D5:81
-settings.volumeSteps 2,5,10 pct SRC src:46
-settings.saverSteps 10,15,30,60,120,300 s SRC src:48
-settings.screenOffSteps 0,60,120,300,600,1800 s SRC src:49
-settings.suspendSteps 0,5,10,30,60 min SRC src:50
-settings.saverDefault 30 s SRC src:115
-settings.screenOffDefault 300 s SRC src:116
-settings.suspendDefault 10 min SRC src:117
-settings.writeDelay 500 ms SRC D4:440
-settings.yearMin 2000 year D DATE/TIME
-settings.yearMax 2099 year D DATE/TIME
-update.batteryMin 50 pct D PLAN:Boot
-volume.percentDbDivisor 60 db SRC D15:74
+u 1.5 px_per_u
+canvasW 240 u
+canvasH 320 u
+minTextPx 12 px
+capHeight 0.70 em
+xHeight 0.476 em
+tracking -0.5 u
+trackingHeader -1.0 u
+type.hubHeader.size 128 u
+type.hubHeader.style Light style
+type.hubHeader.case lower case
+type.hubHeader.alpha 0.4 alpha
+type.homeItem.size 34 u
+type.homeItem.style Light style
+type.homeItem.case lower case
+type.homeItem.alpha 1.0 alpha
+type.homeItem.alphaDim 0.6 alpha
+type.homeSubtitle.size 8 u
+type.homeSubtitle.style Regular style
+type.homeSubtitle.case upper case
+type.homeSubtitle.alpha 0.6 alpha
+type.quickplayHeader.size 34 u
+type.quickplayHeader.style Light style
+type.quickplayHeader.case mixed case
+type.quickplayHeader.alpha 0.6 alpha
+type.quickplayHint.size 11 u
+type.quickplayHint.style Bold style
+type.quickplayHint.case upper case
+type.quickplayHint.alpha 1.0 alpha
+type.pivotActive.size 22 u
+type.pivotActive.style Bold style
+type.pivotActive.case upper case
+type.pivotActive.alpha 1.0 alpha
+type.pivotInactive.size 22 u
+type.pivotInactive.style Light style
+type.pivotInactive.case upper case
+type.pivotInactive.alpha 0.4 alpha
+type.sectionLabel.size 8 u
+type.sectionLabel.style Regular style
+type.sectionLabel.case upper case
+type.sectionLabel.alpha 0.6 alpha
+type.listPrimary.size 14 u
+type.listPrimary.style Regular style
+type.listPrimary.case mixed case
+type.listPrimary.alpha 1.0 alpha
+type.listPrimary.alphaDim 0.85 alpha
+type.listPlaylist.size 14 u
+type.listPlaylist.style Bold style
+type.listPlaylist.case upper case
+type.listPlaylist.alpha 1.0 alpha
+type.listPlaylist.alphaDim 0.85 alpha
+type.listSecondary.size 11 u
+type.listSecondary.style Light style
+type.listSecondary.case mixed case
+type.listSecondary.alpha 0.6 alpha
+type.listCount.size 11 u
+type.listCount.style Light style
+type.listCount.case upper case
+type.listCount.alpha 0.6 alpha
+type.detailName.size 11 u
+type.detailName.style Bold style
+type.detailName.case upper case
+type.detailName.alpha 1.0 alpha
+type.detailTitle.size 13 u
+type.detailTitle.style Bold style
+type.detailTitle.case upper case
+type.detailTitle.alpha 1.0 alpha
+type.detailSub.size 9 u
+type.detailSub.style Light style
+type.detailSub.case upper case
+type.detailSub.alpha 0.6 alpha
+type.gridCaption.size 9 u
+type.gridCaption.style Regular style
+type.gridCaption.case upper case
+type.gridCaption.alpha 0.6 alpha
+type.letterGlyph.size 20 u
+type.letterGlyph.style Regular style
+type.letterGlyph.case lower case
+type.letterGlyph.alpha 1.0 alpha
+type.settingsItem.size 17 u
+type.settingsItem.style Bold style
+type.settingsItem.case upper case
+type.settingsItem.alpha 1.0 alpha
+type.settingsItem.alphaDim 0.6 alpha
+type.settingsValue.size 11 u
+type.settingsValue.style Light style
+type.settingsValue.case upper case
+type.settingsValue.alpha 0.6 alpha
+type.settingsSub.size 11 u
+type.settingsSub.style Light style
+type.settingsSub.case mixed case
+type.settingsSub.alpha 1.0 alpha
+type.settingsSub.alphaDim 0.6 alpha
+type.npArtist.size 20 u
+type.npArtist.style Bold style
+type.npArtist.case upper case
+type.npArtist.alpha 1.0 alpha
+type.npAlbum.size 20 u
+type.npAlbum.style Light style
+type.npAlbum.case upper case
+type.npAlbum.alpha 0.85 alpha
+type.npTitle.size 26 u
+type.npTitle.style Light style
+type.npTitle.case mixed case
+type.npTitle.alpha 1.0 alpha
+type.npNext.size 13 u
+type.npNext.style Light style
+type.npNext.case mixed case
+type.npNext.alpha 0.6 alpha
+type.npCount.size 13 u
+type.npCount.style Light style
+type.npCount.case upper case
+type.npCount.alpha 0.6 alpha
+type.time.size 13 u
+type.time.style Regular style
+type.time.case mixed case
+type.time.alpha 0.85 alpha
+type.overlayNumber.size 48 u
+type.overlayNumber.style Light style
+type.overlayNumber.alpha 0.6 alpha
+type.overlayLabel.size 7 u
+type.overlayLabel.style Bold style
+type.overlayLabel.case upper case
+type.overlayLabel.alpha 0.6 alpha
+type.toastArtist.size 10 u
+type.toastArtist.style Bold style
+type.toastArtist.case upper case
+type.toastArtist.alpha 1.0 alpha
+type.toastTitle.size 14 u
+type.toastTitle.style Light style
+type.toastTitle.case mixed case
+type.toastTitle.alpha 1.0 alpha
+type.saverClock.size 50 u
+type.saverClock.style Light style
+type.saverClock.alpha 1.0 alpha
+type.saverTitle.size 32 u
+type.saverTitle.style Light style
+type.saverTitle.alpha 1.0 alpha
+type.saverArtist.size 20 u
+type.saverArtist.style Light style
+type.saverArtist.alpha 0.85 alpha
+type.saverAlbum.size 16 u
+type.saverAlbum.style Light style
+type.saverAlbum.alpha 0.6 alpha
+type.jumpLetter.size 120 u
+type.jumpLetter.style Light style
+type.jumpLetter.case lower case
+type.jumpLetter.alpha 1.0 alpha
+type.dialogTitle.size 22 u
+type.dialogTitle.style Light style
+type.dialogTitle.case lower case
+type.dialogTitle.alpha 1.0 alpha
+type.dialogItem.size 17 u
+type.dialogItem.style Bold style
+type.dialogItem.case upper case
+type.dialogItem.alpha 1.0 alpha
+type.dialogItem.alphaDim 0.6 alpha
+type.watermark.size 14 u
+type.watermark.style Light style
+type.watermark.case lower case
+type.watermark.alpha 0.08 alpha
+color.bg #111111 rgb
+color.bgElevated #181818 rgb
+color.tile #202020 rgb
+color.tilePressed #2A2A2A rgb
+color.border #2C2C2C rgb
+alpha.full 1.0 alpha
+alpha.high 0.85 alpha
+alpha.mid 0.6 alpha
+alpha.low 0.4 alpha
+alpha.faint 0.08 alpha
+scrim.sheet.alpha 0.55 alpha
+scrim.overlay.alpha 0.8 alpha
+color.black #000000 rgb
+dim.alpha 0.6 alpha
+backdrop.stop0.pos 0.0 ratio
+backdrop.stop0.alpha 0.15 alpha
+backdrop.stop1.pos 0.55 ratio
+backdrop.stop1.alpha 0.35 alpha
+backdrop.stop2.pos 1.0 ratio
+backdrop.stop2.alpha 0.75 alpha
+pageSurface.alphaTop 0.15 alpha
+accent.hueDefault 350 deg
+accent.hueStep 10 deg
+accent.hueCount 36 count
+accent.value 0.98 ratio
+accent.satMax 83 pct
+accent.satMin 40 pct
+accent.lumFloor 0.149 ratio
+accent.brightSat 0.84 ratio
+accent.default #FA2A4D rgb
+accent.brightDefault #FF4D6B rgb
+accent.h0 #FA2A2A rgb
+accent.h10 #FA4D2A rgb
+accent.h20 #FA702A rgb
+accent.h30 #FA922A rgb
+accent.h40 #FAB52A rgb
+accent.h50 #FAD72A rgb
+accent.h60 #FAFA2A rgb
+accent.h70 #D7FA2A rgb
+accent.h80 #B5FA2A rgb
+accent.h90 #92FA2A rgb
+accent.h100 #70FA2A rgb
+accent.h110 #4DFA2A rgb
+accent.h120 #2AFA2A rgb
+accent.h130 #2AFA4D rgb
+accent.h140 #2AFA70 rgb
+accent.h150 #2AFA92 rgb
+accent.h160 #2AFAB5 rgb
+accent.h170 #2AFAD7 rgb
+accent.h180 #2AFAFA rgb
+accent.h190 #2AD7FA rgb
+accent.h200 #2AB5FA rgb
+accent.h210 #2A92FA rgb
+accent.h220 #2A70FA rgb
+accent.h230 #395AFA rgb
+accent.h240 #5555FA rgb
+accent.h250 #6A4DFA rgb
+accent.h260 #7F41FA rgb
+accent.h270 #932DFA rgb
+accent.h280 #B52AFA rgb
+accent.h290 #D72AFA rgb
+accent.h300 #FA2AFA rgb
+accent.h310 #FA2AD7 rgb
+accent.h320 #FA2AB5 rgb
+accent.h330 #FA2A92 rgb
+accent.h340 #FA2A70 rgb
+accent.h350 #FA2A4D rgb
+focus.border 2 u
+focus.barWidth 2 u
+focus.barOffset 8 u
+edge 16 u
+hubEdge 20 u
+homeTextX 70 u
+homePitch 55 u
+homeFirstBaseline 48 u
+homeSubtitleX 10 u
+homeSubtitleDrop 8 u
+homeWatermarkBaseline 304 u
+qpPeekScale 0.30 ratio
+qpPeekY 130 u
+qpPeekAlpha 0.4 alpha
+headerBand 70 u
+headerXHeightBottom 66 u
+pivotTop 58 u
+pivotBottom 86 u
+pivotBaseline 79 u
+pivotGap 16 u
+pivotLeadGap 22 u
+contentTop 98 u
+tileS 53 u
+gutter 12 u
+gridCols 3 count
+tileCaptionDrop 11 u
+tileCaptionPitch 11 u
+tileCaptionBand 24 u
+tileCellH 77 u
+tileRowPitch 89 u
+tileL 116 u
+tileLGutter 8 u
+letterTileBorder 1 u
+letterTileBorderAlpha 0.4 alpha
+letterTileBorderFocused 2 u
+letterInsetX 6 u
+letterInsetBaseline 8 u
+rowHeight 40 u
+rowTextInset 4 u
+rowRing 20 u
+songIndent 24 u
+playingDot 4 u
+playingDotOffset 6 u
+detailRow 124 u
+detailNameDrop 15 u
+detailNameBaseline 94 u
+detailRingTop 134 u
+detailRing 32 u
+detailRingGap 24 u
+detailRingCount 3 count
+detailRingInset 8 u
+detailLabelDrop 12 u
+detailLabelBaseline 184 u
+detailRowsTop 196 u
+detailTextX 144 u
+detailTitleDrop 28 u
+detailTitlePitch 15 u
+detailTitleLines 2 count
+detailSubPitch 13 u
+detailRingX0 20 u
+detailRingX1 76 u
+detailRingX2 132 u
+albumArtX 16 u
+albumArtTop 124 u
+albumRowsGap 12 u
+albumRowsTop 252 u
+settingsPitch 43 u
+settingsLabelBaselineInset 8 u
+settingsSwatch 12 u
+settingsSwatchGap 4 u
+settingsValueFocused 0.85 alpha
+settingsValueDim 0.4 alpha
+eqValueGap 8 u
+queueCountBaseline 79 u
+queueRowsTop 98 u
+backRing 64 u
+backRingStroke 4 u
+backRingX 0 u
+backRingY -15 u
+touchSlop 25 u
+flingCap 2000 u_per_s
+flingStop 1 u_per_s
+flingMin 50 u_per_s
+npTextTop 86 u
+npAlbumBaseline 110 u
+npFromBaseline 66 u
+npArtTop 124 u
+npArt 76 u
+npProgressY 200 u
+npProgressThick 2 u
+npTimeDrop 14 u
+npTitleY 238 u
+npTextX 16 u
+npNextIndent 40 u
+npNextPitch 18 u
+npNextCount 1 count
+npRing 32 u
+npRingStroke 3 u
+npRingY 280 u
+npRingX0 31.2 u
+npRingX1 120 u
+npRingX2 208.8 u
+npBtGlyph 64 u
+seekStepMs 10000 ms
+seekHoldMs 400 ms
+seekTickMs 250 ms
+seekTickStepMs 1000 ms
+seekEndMarginMs 1000 ms
+statusHeight 12 u
+statusTop 10 u
+statusGap 8 u
+statusBatteryX 6 box
+statusBatteryY 12 box
+statusBatteryW 16 box
+statusBatteryH 8 box
+saverArt 56 u
+saverBottomMargin 24 u
+saverArtY 240 u
+saverTextX 80 u
+saverTitleDrop 22.4 u
+saverArtistPitch 20 u
+saverAlbumPitch 16 u
+saverClockBaseline 51 u
+overlayRing 64 u
+overlayGlyph 20 u
+overlayGlyphOffset 80 u
+toastHeight 40 u
+toastArtistBaseline 16 u
+toastTitleBaseline 34 u
+jumpCols 5 count
+jumpGap 8 u
+jumpTile 29 u
+jumpExitCells 2 count
+jumpCells 38 count
+jumpRows 8 count
+jumpGridH 288 u
+jumpTop 16 u
+glyphBox 32 u
+glyphStroke 4 u
+ringStrokeFocused 4 u
+ringStrokeIdle 3 u
+ringArcStart -90 deg
+overlayPlusY 72 u
+overlayNumberBaseline 106.67 u
+overlayAnchorH 480 u
+overlayAnchorScale 0.6667 ratio
+overlayRingY 144 u
+overlayMinusY 248 u
+overlayBottomMargin 24 u
+overlayTextPitch 18 u
+overlayTitleBottom 296 u
+overlayLit 1.0 alpha
+overlayDim 0.4 alpha
+batteryLowPercent 10 pct
+qpEdge 60 u
+qpTile 77 u
+qpGutter 2 u
+qpW 216 u
+qpFirstBaseline 35 u
+qpContentDrop 5 u
+qpSectionGap 70 u
+qpHintDrop 16 u
+qpHintPitch 11 u
+qpHintW 140 u
+qpTilePad 5 u
+homeBarX 62 u
+homeBarTop 23.8 u
+homeBarH 37.4 u
+focusBandBottom 280 u
+motion.perspectiveRatio 2.3 ratio
+motion.perspective 552 u
+motion.turnstileOut 250 ms
+motion.turnstileOutHold 240 ms
+motion.turnstileIn 350 ms
+motion.turnstileInFade 10 ms
+motion.turnstileOutAngle 50 deg
+motion.turnstileInAngle -80 deg
+motion.headerOut 250 ms
+motion.headerOutShift -0.25 ratio_h
+motion.headerOutDistance -80 u
+motion.homeEnter 220 ms
+motion.homeEnterPeek 420 ms
+motion.homeEnterStagger 20 ms
+motion.homeEnterShift 24 u
+motion.homeOut 250 ms
+motion.homeOutStagger 28 ms
+motion.homeOutShift -0.25 ratio_h
+motion.homeOutDistance -80 u
+motion.pivotOut 300 ms
+motion.pivotStrip 380 ms
+motion.pivotLabel 200 ms
+motion.pivotRows 380 ms
+motion.pivotShift 34 u
+motion.pivotRowStagger 22 ms
+motion.pivotRowCap 10 count
+motion.pivotHeaderParallax 0.2 ratio
+motion.quickplay 420 ms
+motion.quickplayAngle -12 deg
+motion.quickplayScale 0.44 ratio
+motion.quickplayAlpha 0.6 alpha
+motion.quickplayMenuInset 84 u
+motion.quickplayMenuX 156 u
+motion.quickplayMenuY 94 u
+motion.nowPlayingIn 300 ms
+motion.nowPlayingScale 0.9 ratio
+motion.nowPlayingOriginX 0.4 ratio
+motion.nowPlayingOriginY 0.5 ratio
+motion.nowPlayingOut 250 ms
+motion.nowPlayingFade 300 ms
+motion.trackHide 500 ms
+motion.trackShow 400 ms
+motion.trackArtScale 0.8 ratio
+motion.trackArtOriginX 0.2 ratio
+motion.trackArtOriginY 0.5 ratio
+motion.trackShiftOut 50 u
+motion.trackShiftIn -20 u
+motion.variantFade 380 ms
+motion.sheet 380 ms
+motion.sheetScrim 0.55 alpha
+motion.dialog 300 ms
+motion.dialogHide 150 ms
+motion.dialogScale 0.9 ratio
+motion.dialogScrim 0.8 alpha
+motion.swivelIn 350 ms
+motion.swivelOut 250 ms
+motion.swivelAngle 30 deg
+motion.swivelDim 0.4 alpha
+motion.swivelHingeY 160 u
+motion.jumpHold 350 ms
+motion.jumpFade 380 ms
+motion.saver 380 ms
+motion.dim 380 ms
+motion.dimDelay 7000 ms
+motion.dimAlpha 0.6 alpha
+motion.focusCursor 100 ms
+motion.focusAlpha 200 ms
+motion.scroll 100 ms
+motion.page 500 ms
+motion.press 100 ms
+motion.pressScale 0.96 ratio
+motion.touchReturnDelay 200 ms
+motion.flingRetention 0.95 ratio
+motion.flingTick 16 ms
+motion.flingWindow 100 ms
+motion.flingMaxStep 33 ms
+motion.toggle 400 ms
+motion.toggleScale 0.7 ratio
+motion.toggleSwap 200 ms
+motion.idle 5000 ms
+motion.idleFade 380 ms
+motion.idleAlpha 0.4 alpha
+motion.progress 250 ms
+motion.elapsedTick 1000 ms
+motion.valueChange 200 ms
+motion.valueDip 0.2 alpha
+motion.pulse.t1 200 ms
+motion.pulse.s1 1 ratio
+motion.pulse.t2 400 ms
+motion.pulse.s2 1.4 ratio
+motion.pulse.t3 600 ms
+motion.pulse.s3 0.8 ratio
+motion.pulse.t4 800 ms
+motion.pulse.s4 1 ratio
+motion.volumeShow 200 ms
+motion.volumePop 400 ms
+motion.volumeHide 1500 ms
+motion.volumeFade 380 ms
+motion.toastIn 350 ms
+motion.toastHold 3500 ms
+motion.toastOut 250 ms
+motion.toastTravel 40 u
+motion.listChange 220 ms
+motion.listChangeStagger 50 ms
+motion.listChangeCap 10 count
+motion.listChangeShift -5 u
+motion.saverDrift 18000 ms
+motion.saverDriftFrom 8 u
+motion.saverDriftTo -27 u
+motion.decel.x1 0.1 ratio
+motion.decel.y1 0.9 ratio
+motion.decel.x2 0.2 ratio
+motion.decel.y2 1.0 ratio
+motion.strip.x1 0.2 ratio
+motion.strip.y1 0.8 ratio
+motion.strip.x2 0.2 ratio
+motion.strip.y2 1 ratio
+input.keyHoldMs 400 ms
+input.powerLongMs 1000 ms
+input.powerDebounceMs 2000 ms
+input.volumeHoldMs 400 ms
+input.volumeRepeatMs 100 ms
+input.remoteDoubleMs 350 ms
+input.remoteHoldMs 500 ms
+input.knobDoubleMs 350 ms
+input.knobHoldMs 500 ms
+input.knobHoldLongMs 2000 ms
+power.screenOffDefaultS 300 s
+power.suspendDefaultMin 10 min
+power.saverDefaultS 30 s
+history.rows 100 count
+history.tableCap 2000 count
+quickplay.tiles 8 count
+bt.pairingS 120 s
+bt.discoverS 120 s
+btNameDrop 16 u
+btStateDrop 36 u
+btRowDrop 60 u
+btRingDrop 90 u
+eq.preampMin -24 db
+eq.preampMax 0 db
+eq.gainMin -24 db
+eq.gainMax 12 db
+eq.qMin 0.1 ratio
+eq.qMax 10 ratio
+eq.freqMin 20 hz
+eq.freqMax 20000 hz
+eq.freqPoints 61 count
+eq.bands 10 count
+eq.profilesMax 200 count
+eq.fileMaxKib 64 kib
+volume.stepDefault 5 pct
+settings.volumeSteps 2,5,10 pct
+settings.saverSteps 10,15,30,60,120,300 s
+settings.screenOffSteps 0,60,120,300,600,1800 s
+settings.suspendSteps 0,5,10,30,60 min
+settings.saverDefault 30 s
+settings.screenOffDefault 300 s
+settings.suspendDefault 10 min
+settings.writeDelay 500 ms
+settings.yearMin 2000 year
+settings.yearMax 2099 year
+update.batteryMin 50 pct
+volume.percentDbDivisor 60 db

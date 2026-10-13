@@ -35,7 +35,7 @@ lock() {
         echo "PROBE END"
         exit 75
     fi
-    echo "m9a bt probe $$" > /tmp/funeos-devlock/owner
+    echo "bt probe $$" > /tmp/funeos-devlock/owner
     trap 'rm -rf /tmp/funeos-devlock; echo "PROBE END"' EXIT
 }
 

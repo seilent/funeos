@@ -8,9 +8,9 @@ out=${2:-$here/../ui/tokens.h}
 LC_ALL=C awk '
 BEGIN { n = 0 }
 NF == 0 { next }
-NF != 5 { printf "tokens.sh: bad line %s\n", $0 > "/dev/stderr"; bad = 1; exit 1 }
+NF != 3 { printf "tokens.sh: bad line %s\n", $0 > "/dev/stderr"; bad = 1; exit 1 }
 {
-    name[n] = $1; value[n] = $2; unit[n] = $3; tag[n] = $4; src[n] = $5
+    name[n] = $1; value[n] = $2; unit[n] = $3
     if ($2 ~ /^-?[0-9]+(\.[0-9]+)?$/) {
         v = $2 * 65536
         num[n] = v < 0 ? int(v - 0.5) : int(v + 0.5)
@@ -35,14 +35,12 @@ END {
     print "    const char* name;"
     print "    const char* value;"
     print "    const char* unit;"
-    print "    const char* tag;"
-    print "    const char* source;"
     print "    int64_t num;"
     print "};"
     print ""
     print "inline constexpr Token kTokens[] = {"
     for (i = 0; i < n; i++)
-        printf "    {\"%s\", \"%s\", \"%s\", \"%s\", \"%s\", %s},\n", name[i], value[i], unit[i], tag[i], src[i], num[i]
+        printf "    {\"%s\", \"%s\", \"%s\", %s},\n", name[i], value[i], unit[i], num[i]
     print "};"
     printf "inline constexpr int kTokenCount = %d;\n", n
     print ""

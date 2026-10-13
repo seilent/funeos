@@ -1,6 +1,6 @@
 #!/bin/sh
 
-o=${O:-/mnt/sd_0/funeos/btscope-probe}
+o=${O:-/mnt/sd_0/funeos/bt-probe}
 b=/mnt/sd_0/funeos/bt
 fb=${FB:-/usr/libexec/funeos-bt/funeos-bt}
 run=/tmp/funeos-bt

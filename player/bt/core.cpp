@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <unistd.h>
 
+#include "../core/log.h"
+
 namespace fd {
 
 const char* const kBtSinkUuid = "0000110b-0000-1000-8000-00805f9b34fb";
@@ -223,7 +225,7 @@ void BtCore::start(bool safe, int64_t now)
     if (!enabled()) {
         m_.stopped = true;
         port_.run({"stop"}, nullptr);
-        printf("funeos: bluetooth stopped at start, receiver out of scope\n");
+        log_info("funeos: bluetooth stopped at start, receiver out of scope\n");
         return;
     }
     if (!port_.marked() && port_.run({"init"}, nullptr) != 0) {
@@ -342,7 +344,7 @@ bool BtCore::refused(const char* what) const
 {
     if (m_.role != BtRole::Receiver || (!gated() && !starting_))
         return false;
-    printf("funeos: bluetooth %s dropped, receiver not up\n", what);
+    log_info("funeos: bluetooth %s dropped, receiver not up\n", what);
     return true;
 }
 
@@ -352,7 +354,7 @@ void BtCore::scope(bool live)
         return;
     m_.live = live;
     dirty_ = true;
-    printf("funeos: bluetooth scope %d\n", live ? 1 : 0);
+    log_info("funeos: bluetooth scope %d\n", live ? 1 : 0);
 }
 
 bool BtCore::wanted(int64_t now)
@@ -389,7 +391,7 @@ void BtCore::start_stack(int64_t now)
     starting_ = true;
     start_at_ = now;
     dirty_ = true;
-    printf("funeos: bluetooth start\n");
+    log_info("funeos: bluetooth start\n");
     if (port_.run({"init"}, nullptr) != 0) {
         fail(BtRow::Init, now);
         return;
@@ -410,7 +412,7 @@ void BtCore::begin_exit(int64_t now)
     exiting_ = true;
     starting_ = false;
     exit_at_ = now;
-    printf("funeos: bluetooth exit\n");
+    log_info("funeos: bluetooth exit\n");
     m_.up = m_.switching = false;
     m_.window = m_.pending = BtWindow::None;
     m_.pair_target.clear();
@@ -424,7 +426,7 @@ void BtCore::begin_exit(int64_t now)
     reconnect_at_.clear();
     redo_at_ = adapter_deadline_ = -1;
     dirty_ = true;
-    close_sinks();
+    close_sinks("scope exit");
     bool any = false;
     for (auto& d : m_.devices)
         if (d.connected) {
@@ -437,7 +439,7 @@ void BtCore::begin_exit(int64_t now)
         teardown();
 }
 
-void BtCore::close_sinks()
+void BtCore::close_sinks(const char* why)
 {
     for (auto& c : m_.pcms)
         if (c.opened && c.transport == "A2DP-sink") {
@@ -445,6 +447,7 @@ void BtCore::close_sinks()
             BtEvent e;
             e.type = BtEvent::Closed;
             e.path = c.path;
+            e.value = why;
             e.sink = true;
             ev_.push_back(e);
         }
@@ -453,7 +456,7 @@ void BtCore::close_sinks()
 void BtCore::teardown()
 {
     disconnect_until_ = -1;
-    close_sinks();
+    close_sinks("stack stop");
     drop_stack(false);
     m_.stopped = true;
     stop_due_ = true;
@@ -547,6 +550,7 @@ void BtCore::on_added(const std::string& path, const std::string& iface, const B
         std::string device;
         str(p, "Device", device);
         transports_[path] = device;
+        transport_state(path, p, now);
         if (BtDevice* d = dev(device))
             set_absolute(*d, p.count("Volume") != 0, now);
         return;
@@ -614,6 +618,7 @@ void BtCore::on_removed(const std::string& path, const std::string& iface, int64
                 set_absolute(*d, false, now);
             transports_.erase(it);
         }
+        states_.erase(path);
         return;
     }
     if (iface == "org.bluez.MediaPlayer1") {
@@ -631,6 +636,7 @@ void BtCore::on_removed(const std::string& path, const std::string& iface, int64
             BtEvent e;
             e.type = BtEvent::Closed;
             e.path = path;
+            e.value = "pcm removed";
             e.sink = was;
             ev_.push_back(e);
         }
@@ -684,6 +690,8 @@ void BtCore::on_changed(const std::string& path, const std::string& iface, const
             return;
         bool was = c->running;
         apply_pcm(*c, p, now);
+        if (was != c->running && c->transport == "A2DP-sink")
+            log_info("funeos: bluetooth sink pcm %s at %lld ms\n", c->running ? "running" : "stopped", (long long)now);
         auto it = p.find("Volume");
         if (it != p.end() && it->second.type == BtValue::Bytes)
             peer_volume(*c, it->second.bytes, now);
@@ -693,6 +701,7 @@ void BtCore::on_changed(const std::string& path, const std::string& iface, const
                 BtEvent e;
                 e.type = BtEvent::Closed;
                 e.path = c->path;
+                e.value = "pcm stopped";
                 e.sink = true;
                 ev_.push_back(e);
             }
@@ -703,6 +712,7 @@ void BtCore::on_changed(const std::string& path, const std::string& iface, const
         return;
     }
     if (iface == "org.bluez.MediaTransport1") {
+        transport_state(path, p, now);
         auto t = transports_.find(path);
         if (t != transports_.end() && p.count("Volume"))
             if (BtDevice* d = dev(t->second))
@@ -1180,15 +1190,34 @@ void BtCore::set_last_phone(const BtDevice& d)
         m_.last_phone_name = name;
 }
 
+void BtCore::transport_state(const std::string& path, const BtProps& p, int64_t now)
+{
+    std::string s;
+    if (!str(p, "State", s) || states_[path] == s)
+        return;
+    states_[path] = s;
+    log_info("funeos: bluetooth transport %s %s at %lld ms\n", path.substr(path.rfind('/') + 1).c_str(), s.c_str(),
+           (long long)now);
+}
+
 void BtCore::apply_player(BtPlayer& pl, const BtProps& p, int64_t now)
 {
+    std::string was = pl.status;
+    for (auto& kv : p)
+        if (kv.first.compare(0, 6, "Track.") == 0) {
+            pl.img.clear();
+            str(p, "Track.ImgHandle", pl.img);
+            break;
+        }
+    num(p, "ObexPort", pl.obex_port);
     str(p, "Track.Title", pl.title);
     str(p, "Track.Artist", pl.artist);
     str(p, "Track.Album", pl.album);
     num(p, "Track.TrackNumber", pl.track);
     num(p, "Track.NumberOfTracks", pl.tracks);
     num(p, "Track.Duration", pl.duration);
-    str(p, "Status", pl.status);
+    if (str(p, "Status", pl.status) && pl.status != was)
+        log_info("funeos: bluetooth player %s at %lld ms\n", pl.status.c_str(), (long long)now);
     str(p, "Shuffle", pl.shuffle);
     str(p, "Repeat", pl.repeat);
     if (num(p, "Position", pl.position))
@@ -1419,6 +1448,7 @@ void BtCore::pcm_ready(BtPcm& c)
         BtEvent e;
         e.type = BtEvent::Closed;
         e.path = c.path;
+        e.value = "format change";
         e.sink = sink;
         ev_.push_back(e);
     }
@@ -1536,8 +1566,10 @@ void BtCore::resume(int64_t now)
 void BtCore::tick(int64_t now)
 {
     if (disconnect_until_ >= 0 && (now >= disconnect_until_ || !any_connected())) {
-        printf("funeos: bluetooth disconnect wait %s after %lld ms\n", any_connected() ? "timed out" : "done",
-               (long long)(now - exit_at_));
+        if (any_connected())
+            printf("funeos: bluetooth disconnect wait timed out after %lld ms\n", (long long)(now - exit_at_));
+        else
+            log_info("funeos: bluetooth disconnect wait done after %lld ms\n", (long long)(now - exit_at_));
         teardown();
         return;
     }

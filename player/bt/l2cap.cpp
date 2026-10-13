@@ -1,0 +1,185 @@
+#include "l2cap.h"
+
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <endian.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+namespace fd {
+
+namespace {
+
+const int kAfBluetooth = 31;
+const int kProtoL2cap = 0;
+const int kProtoHci = 1;
+const int kSolBluetooth = 274;
+const int kBtSecurity = 4;
+const uint8_t kSecurityLow = 1;
+const int kSolL2cap = 6;
+const int kL2capOptions = 1;
+const uint8_t kModeErtm = 3;
+const uint16_t kMtu = 32767;
+const uint16_t kChannelRaw = 0;
+const uint8_t kAclLink = 1;
+const uint16_t kConnected = 1;
+const unsigned long kGetConnInfo = _IOR('H', 213, int);
+
+struct __attribute__((packed)) Bdaddr {
+    uint8_t b[6];
+};
+
+struct SockaddrL2 {
+    sa_family_t family;
+    unsigned short psm;
+    Bdaddr bdaddr;
+    unsigned short cid;
+    uint8_t type;
+};
+
+struct SockaddrHci {
+    sa_family_t family;
+    unsigned short dev;
+    unsigned short channel;
+};
+
+struct Security {
+    uint8_t level;
+    uint8_t key_size;
+};
+
+struct Options {
+    uint16_t omtu;
+    uint16_t imtu;
+    uint16_t flush_to;
+    uint8_t mode;
+    uint8_t fcs;
+    uint8_t max_tx;
+    uint16_t txwin_size;
+};
+
+struct ConnInfo {
+    uint16_t handle;
+    Bdaddr bdaddr;
+    uint8_t type;
+    uint8_t out;
+    uint16_t state;
+    uint32_t link_mode;
+};
+
+struct ConnInfoReq {
+    Bdaddr bdaddr;
+    uint8_t type;
+    ConnInfo info[1];
+    uint8_t spare[256];
+};
+
+int fail(int s, L2capInfo& info, int e)
+{
+    info.error = e;
+    if (s >= 0)
+        close(s);
+    return -1;
+}
+
+}
+
+bool bt_bdaddr(const std::string& s, uint8_t out[6])
+{
+    unsigned v[6];
+    char tail;
+    if (s.size() != 17 || sscanf(s.c_str(), "%2x:%2x:%2x:%2x:%2x:%2x%c", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5],
+                                 &tail) != 6)
+        return false;
+    for (int i = 0; i < 6; i++)
+        out[i] = uint8_t(v[5 - i]);
+    return true;
+}
+
+bool bt_acl_up(const std::string& address)
+{
+    ConnInfoReq req = {};
+    if (!bt_bdaddr(address, req.bdaddr.b))
+        return false;
+    req.type = kAclLink;
+    int s = socket(kAfBluetooth, SOCK_RAW | SOCK_CLOEXEC, kProtoHci);
+    if (s < 0)
+        return false;
+    SockaddrHci a = {};
+    a.family = kAfBluetooth;
+    a.dev = 0;
+    a.channel = kChannelRaw;
+    bool up = bind(s, (sockaddr*)&a, sizeof a) == 0 && ioctl(s, kGetConnInfo, &req) == 0;
+    close(s);
+    return up && !memcmp(req.info[0].bdaddr.b, req.bdaddr.b, 6) && req.info[0].type == kAclLink &&
+           req.info[0].state == kConnected;
+}
+
+int bt_l2cap_connect(const std::string& address, uint16_t psm, bool ertm, int timeout_ms, L2capInfo& info)
+{
+    info = L2capInfo();
+    SockaddrL2 dst = {};
+    if (!bt_bdaddr(address, dst.bdaddr.b))
+        return fail(-1, info, EINVAL);
+    int s = socket(kAfBluetooth, SOCK_SEQPACKET | SOCK_CLOEXEC, kProtoL2cap);
+    if (s < 0)
+        return fail(-1, info, errno);
+    SockaddrL2 src = {};
+    src.family = kAfBluetooth;
+    if (bind(s, (sockaddr*)&src, sizeof src) < 0)
+        return fail(s, info, errno);
+    Security sec = {kSecurityLow, 0};
+    if (setsockopt(s, kSolBluetooth, kBtSecurity, &sec, sizeof sec) < 0)
+        return fail(s, info, errno);
+    Options o = {};
+    socklen_t ol = sizeof o;
+    if (ertm) {
+        if (getsockopt(s, kSolL2cap, kL2capOptions, &o, &ol) < 0)
+            return fail(s, info, errno);
+        o.mode = kModeErtm;
+        o.imtu = kMtu;
+        o.omtu = kMtu;
+        if (setsockopt(s, kSolL2cap, kL2capOptions, &o, sizeof o) < 0)
+            return fail(s, info, errno);
+    }
+    fcntl(s, F_SETFL, fcntl(s, F_GETFL) | O_NONBLOCK);
+    dst.family = kAfBluetooth;
+    dst.psm = htole16(psm);
+    if (connect(s, (sockaddr*)&dst, sizeof dst) < 0) {
+        if (errno != EINPROGRESS && errno != EAGAIN)
+            return fail(s, info, errno);
+        pollfd p = {s, POLLOUT, 0};
+        timespec t0;
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        int r, left = timeout_ms;
+        while ((r = poll(&p, 1, left)) < 0 && errno == EINTR) {
+            timespec t;
+            clock_gettime(CLOCK_MONOTONIC, &t);
+            left = timeout_ms - int((t.tv_sec - t0.tv_sec) * 1000 + (t.tv_nsec - t0.tv_nsec) / 1000000);
+            if (left < 0)
+                left = 0;
+        }
+        if (r <= 0)
+            return fail(s, info, r == 0 ? ETIMEDOUT : errno);
+        int e = 0;
+        socklen_t el = sizeof e;
+        if (getsockopt(s, SOL_SOCKET, SO_ERROR, &e, &el) < 0)
+            e = errno;
+        if (e)
+            return fail(s, info, e);
+    }
+    ol = sizeof o;
+    if (getsockopt(s, kSolL2cap, kL2capOptions, &o, &ol) == 0) {
+        info.imtu = o.imtu;
+        info.omtu = o.omtu;
+        info.mode = o.mode;
+    }
+    return s;
+}
+
+}

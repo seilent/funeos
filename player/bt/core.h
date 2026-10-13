@@ -51,8 +51,8 @@ struct BtPcm {
 };
 
 struct BtPlayer {
-    std::string path, device, title, artist, album, status, shuffle, repeat;
-    uint32_t track = 0, tracks = 0, duration = 0, position = 0;
+    std::string path, device, title, artist, album, status, shuffle, repeat, img;
+    uint32_t track = 0, tracks = 0, duration = 0, position = 0, obex_port = 0;
     int64_t position_at = 0;
 };
 
@@ -210,7 +210,8 @@ private:
     bool wanted(int64_t now);
     void start_stack(int64_t now);
     void begin_exit(int64_t now);
-    void close_sinks();
+    void close_sinks(const char* why);
+    void transport_state(const std::string& path, const BtProps& p, int64_t now);
     void teardown();
     void ready();
     void set_last_phone(const BtDevice& d);
@@ -240,7 +241,7 @@ private:
     std::vector<int64_t> reconnect_at_;
     std::string reconnect_dev_, allowed_headset_;
     std::map<uint32_t, std::string> connects_, polls_, opens_, selects_, pairs_;
-    std::map<std::string, std::string> transports_;
+    std::map<std::string, std::string> transports_, states_;
     BtTrack track_;
     bool player_up_ = false;
     bool starting_ = false, exiting_ = false, stop_due_ = false, ready_due_ = false;

@@ -109,7 +109,9 @@ void Saver::render(Canvas& c, int64_t now)
         retry_ = true;
     int side = px(tok::saverArt), ax = px(tok::edge), ay = px(tok::saverArtY);
     const Image* img = album_ != 0xFFFFFFFFu && !bluetooth_ ? tiles_.get(album_, side) : nullptr;
-    if (bluetooth_)
+    if (bluetooth_ && art_ && phone_ && art_->matches(*phone_) && art_->saver.w == side)
+        c.blit(art_->saver, ax, ay);
+    else if (bluetooth_)
         draw_centered(c, glyphs_.glyph("bluetooth", (int)((int64_t)side * tok::npBtGlyph / tok::npArt)), ax + side / 2,
                       ay + side / 2, kWhite, 256);
     else if (img && img->w == side)

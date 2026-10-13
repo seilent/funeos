@@ -6,6 +6,7 @@
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
+#include "btstate.h"
 #include "tiles.h"
 
 namespace fd {
@@ -23,6 +24,11 @@ public:
     void set_track(uint32_t album, const std::string& title, const std::string& artist, const std::string& album_title,
                    bool bluetooth = false);
     bool bluetooth() const { return bluetooth_; }
+    void set_phone_art(const PhoneArt* a, const BtPhone* p)
+    {
+        art_ = a;
+        phone_ = p;
+    }
     const std::string& title() const { return title_; }
     const std::string& artist() const { return artist_; }
     const std::string& album_title() const { return album_title_; }
@@ -40,6 +46,8 @@ private:
     TileCache& tiles_;
     GlyphCache& glyphs_;
     bool shown_ = false, bluetooth_ = false;
+    const PhoneArt* art_ = nullptr;
+    const BtPhone* phone_ = nullptr;
     Tween fade_;
     int64_t shown_at_ = 0;
     uint32_t album_ = 0xFFFFFFFFu;

@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "../gfx/canvas.h"
+#include "log.h"
 
 namespace fd {
 
@@ -148,7 +149,7 @@ void Input::open_all(bool log_touch)
         }
         int clk = CLOCK_MONOTONIC;
         bool mono = ioctl(fd, EVIOCSCLOCKID, &clk) == 0;
-        fprintf(stderr, "funeos: input %s '%s' monotonic %s\n", p.c_str(), name, mono ? "yes" : "no");
+        log_info("funeos: input %s '%s' monotonic %s\n", p.c_str(), name, mono ? "yes" : "no");
         if (kind == DevTouch) {
             input_absinfo ax{}, ay{};
             bool mt = ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &ax) == 0 && ax.maximum > 0;
@@ -158,7 +159,7 @@ void Input::open_all(bool log_touch)
                 ioctl(fd, EVIOCGABS(ABS_X), &ax);
                 ioctl(fd, EVIOCGABS(ABS_Y), &ay);
             }
-            fprintf(stderr, "funeos: touch raw %s x %d..%d y %d..%d\n", mt ? "mt" : "st", ax.minimum, ax.maximum,
+            log_info("funeos: touch raw %s x %d..%d y %d..%d\n", mt ? "mt" : "st", ax.minimum, ax.maximum,
                     ay.minimum, ay.maximum);
             if (ax.maximum > ax.minimum && ay.maximum > ay.minimum)
                 cal_ = {ax.minimum, ax.maximum, ay.minimum, ay.maximum, false};
@@ -167,7 +168,7 @@ void Input::open_all(bool log_touch)
                 if (sscanf(c, "%d,%d,%d,%d,%d", &cal_.rx0, &cal_.rx1, &cal_.ry0, &cal_.ry1, &s) >= 4)
                     cal_.swap = s != 0;
             }
-            fprintf(stderr, "funeos: touch cal x %d..%d y %d..%d swap %d\n", cal_.rx0, cal_.rx1, cal_.ry0, cal_.ry1,
+            log_info("funeos: touch cal x %d..%d y %d..%d swap %d\n", cal_.rx0, cal_.rx1, cal_.ry0, cal_.ry1,
                     cal_.swap);
         }
         devs_.push_back({fd, kind, mono, name, p});
@@ -202,7 +203,7 @@ int Input::open_avrcp()
         }
         int clk = CLOCK_MONOTONIC;
         bool mono = ioctl(fd, EVIOCSCLOCKID, &clk) == 0;
-        fprintf(stderr, "funeos: input %s '%s' monotonic %s\n", p.c_str(), name, mono ? "yes" : "no");
+        log_info("funeos: input %s '%s' monotonic %s\n", p.c_str(), name, mono ? "yes" : "no");
         devs_.push_back({fd, DevKeys, mono, name, p});
         fds_.push_back(fd);
         got = fd;
@@ -318,7 +319,7 @@ void Input::touch_sync(int64_t ms, std::vector<Event>& out)
         if (e.kind != Ev::TouchMove || moved_)
             out.push_back(e);
         if (log_touch_ && e.kind != Ev::TouchMove)
-            fprintf(stderr, "funeos: touch %s raw %d %d u %d %d\n", e.kind == Ev::TouchDown ? "down" : "up", raw_x_,
+            log_info("funeos: touch %s raw %d %d u %d %d\n", e.kind == Ev::TouchDown ? "down" : "up", raw_x_,
                     raw_y_, fx_round(e.x), fx_round(e.y));
     }
     was_touching_ = touching_;
@@ -351,7 +352,7 @@ bool Input::read(int fd, std::vector<Event>& out)
                 continue;
             }
             if (log_touch_ && e.type != EV_SYN)
-                fprintf(stderr, "funeos: touch ev type %d code %d value %d\n", e.type, e.code, e.value);
+                log_info("funeos: touch ev type %d code %d value %d\n", e.type, e.code, e.value);
             if (e.type == EV_ABS) {
                 if (e.code == ABS_MT_SLOT)
                     slot_ = e.value;

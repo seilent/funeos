@@ -44,7 +44,7 @@ public:
 private:
     void hold_output(int64_t now);
     void route_back();
-    void end_live(bool pause_phone);
+    void end_live(bool pause_phone, const char* why, int64_t now);
     bool headset_absolute() const;
     int32_t gain(int64_t now) const;
     void update_audio(int64_t now);

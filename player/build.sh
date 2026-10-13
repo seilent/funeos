@@ -85,7 +85,8 @@ toolchain() {
     fi
 }
 
-lib=(bt/bt.cpp bt/core.cpp bt/dbus.cpp bt/link.cpp bt/spawn.cpp core/curves.cpp core/input.cpp core/markers.cpp
+lib=(bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/link.cpp bt/spawn.cpp core/curves.cpp core/input.cpp
+    core/log.cpp core/markers.cpp
     core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp
     gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/index.cpp lib/library.cpp lib/persist.cpp lib/playlists.cpp
     lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp sys/battery.cpp sys/sd.cpp sys/sys.cpp sys/uac.cpp
@@ -95,7 +96,7 @@ lib=(bt/bt.cpp bt/core.cpp bt/dbus.cpp bt/link.cpp bt/spawn.cpp core/curves.cpp 
     ui/tiles.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
-    tests/btui_test.cpp)
+    tests/btui_test.cpp tests/bip_test.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
     jutils)
@@ -158,7 +159,9 @@ compile() {
     "$cxx" "$@" -o "$dir/funeos-test" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${aobjs[@]}" "${atest[@]}" "${ld[@]}"
     "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-gen" "$here/tools/gen.cpp"
     "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-btcheck" "$here/tools/btcheck.cpp" \
-        "$dir"/obj/bt_{bt,core,dbus,spawn}.cpp.o "${ld[@]}"
+        "$dir"/obj/bt_{bt,core,dbus,spawn}.cpp.o "$dir"/obj/core_log.cpp.o "${ld[@]}"
+    "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-bipcheck" "$here/tools/bipcheck.cpp" \
+        "$dir"/obj/bt_{bip,dbus,l2cap}.cpp.o "${ld[@]}"
 }
 
 bt_out=${FUNEOS_BT_OUT:-$here/bt/out}
@@ -186,7 +189,7 @@ build_mips() {
         -march=mips32r2 -static -DFD_ALSA "${dbus_inc[@]}"
     python3 "$here/audio/tests/rtcheck.py" "$out/audio/mips/rt-probe.map" "$out/mips/funeos.map"
     "$bin/mipsel-linux-strip" "$out/mips/funeos" "$out/mips/funeos-test" "$out/mips/funeos-gen" \
-        "$out/mips/funeos-btcheck"
+        "$out/mips/funeos-btcheck" "$out/mips/funeos-bipcheck"
     echo "build.sh: $out/mips/funeos $(stat -c %s "$out/mips/funeos") bytes"
 }
 
@@ -248,7 +251,7 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     settings:500:updatefail:2 playlists:500 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
     history:500 history:500:3 history:500:empty history:150:t5 history:500:new history:500:sheet eq:500
     eq:500:custom eq:500:band eq:500:edit eq:500:file eq:150:t5 saver:200 saver:500 saver:200:dim saver:500:dim
-    saver:500:toast saver:500:dialog saver:500:phone saver:500:phone:long bt:500:phone bt:500:phone:active bt:500:phone:active:ccw bt:500:phone:long:active
+    saver:500:toast saver:500:dialog saver:500:phone saver:500:phone:long saver:500:phone:art bt:500:phone bt:500:phone:active bt:500:phone:active:ccw bt:500:phone:long:active
     bt:500:phone:last bt:500:phone:none bt:500:phone:headphones bt:500:phone:off bt:500:phone:switch bt:500:pairing:none
     bt:500:pairing:open bt:500:pairing:off bt:400:pairing:pulse bt:500:headphones:headphones
     bt:500:headphones:headphones:active bt:500:headphones:headphones:open bt:500:headphones:headphones:many
@@ -256,7 +259,7 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     bt:500:headphones:headphones:open:foundmany bt:500:headphones:headphones:open:found:long
     bt:500:headphones:headphones:open:found:pairing bt:500:headphones:headphones:open:found:failed
     bt:500:headphones:headphones:open:empty bt:500:headphones:off bt:150:headphones:t5
-    bt:450:pairing:t5 bt:500:phone:start bt:500:phone:start:long btsheet:500 btnp:1000 btnp:1000:nodur
+    bt:450:pairing:t5 bt:500:phone:start bt:500:phone:start:long btsheet:500 btnp:1000 btnp:1000:nodur btnp:1000:art btnp:1000:artother
     btnp:1000:long btnp:1000:paused:shuffle:one btvar:150:in btvar:450:in btvar:200:out btvar:600:out bttoast:150
     bttoast:2000 btwrong:1000
     bthome:500 bthome:500:open bthome:500:headphones:open:idle bthome:500:off bthome:500:long btvol:300
@@ -268,7 +271,7 @@ shot() {
     [[ $screen == *:low ]] && bat=$out/demo/battery-low
     FUNEOS_FONTS=$out/fonts FUNEOS_FALLBACK_DIR=$fall FUNEOS_LIBRARY_ROOT=$out/demo/root \
         FUNEOS_DATA_DIR=$out/demo/data FUNEOS_ART_DIR=$out/demo/art FUNEOS_SHOT=$file FUNEOS_SHOT_SCREEN=$screen \
-        FUNEOS_BATTERY=$bat $bin
+        FUNEOS_BATTERY=$bat FUNEOS_SHOT_PHONE_ART=$out/fixtures/img/cover200.jpg $bin
 }
 
 shots() {

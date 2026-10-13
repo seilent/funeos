@@ -53,8 +53,8 @@ sync
 echo 3 > /proc/sys/vm/drop_caches
 out=stress-$mode-$lib
 cycles=$((secs * 10 / 126 + 1))
-set -- FUNEOS_LIBRARY_ROOT="$tree" FUNEOS_DATA_DIR="$data" FUNEOS_ART_DIR="$art" FUNEOS_RUN_DIR="$run" \
-    FUNEOS_REQUIRE_MOUNT=0 FUNEOS_AUTO=$cycles FUNEOS_AUTO_ALBUMS=1 FUNEOS_SECS=$secs
+set -- FUNEOS_LOG_INFO=1 FUNEOS_LIBRARY_ROOT="$tree" FUNEOS_DATA_DIR="$data" FUNEOS_ART_DIR="$art" \
+    FUNEOS_RUN_DIR="$run" FUNEOS_REQUIRE_MOUNT=0 FUNEOS_AUTO=$cycles FUNEOS_AUTO_ALBUMS=1 FUNEOS_SECS=$secs
 case $mode in
     none) set -- "$@" FUNEOS_NO_AUDIO=1 ;;
     dac) set -- "$@" FUNEOS_PLAY="$flac" ;;

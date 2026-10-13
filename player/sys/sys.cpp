@@ -2,6 +2,8 @@
 
 #include <cstdio>
 
+#include "../core/log.h"
+
 namespace fd {
 
 namespace {
@@ -39,7 +41,7 @@ void Sys::start(int64_t now)
     sd_.reconcile();
     if (sd_.state() == SdState::Mounted)
         r_.resume();
-    fprintf(stderr, "funeos: sd start %s, disk %s\n", sd_state_name(sd_.state()), sd_.disk().c_str());
+    log_info("funeos: sd start %s, disk %s\n", sd_state_name(sd_.state()), sd_.disk().c_str());
     tick(now);
 }
 
@@ -52,7 +54,7 @@ void Sys::push(const SysEvent& e)
 
 void Sys::note(SdNote n)
 {
-    fprintf(stderr, "funeos: toast %s\n", note_name(n));
+    log_info("funeos: toast %s\n", note_name(n));
     push({SysEvent::Toast, n});
 }
 
@@ -95,7 +97,7 @@ void Sys::collect()
         SysEvent::Type t = u.type == UsbEvent::Dialog        ? SysEvent::UsbDialog
                            : u.type == UsbEvent::DialogClose ? SysEvent::UsbDialogClose
                                                              : SysEvent::ConfirmClose;
-        fprintf(stderr, "funeos: usb %s\n",
+        log_info("funeos: usb %s\n",
                 t == SysEvent::UsbDialog        ? "dialog"
                 : t == SysEvent::UsbDialogClose ? "dialog closed"
                                                 : "confirm closed");
@@ -133,7 +135,7 @@ void Sys::poll_update()
     if (!upt_.take(r, stamp))
         return;
     if (r == UptCheck::Cancelled) {
-        fprintf(stderr, "funeos: update check cancelled\n");
+        log_info("funeos: update check cancelled\n");
         return;
     }
     if (r != UptCheck::Ok) {
@@ -145,7 +147,7 @@ void Sys::poll_update()
         update_note(UpdateNote::Battery, "battery low");
         return;
     }
-    fprintf(stderr, "funeos: update check ok\n");
+    log_info("funeos: update check ok\n");
     upt_ok_ = true;
     upt_stamp_ = stamp;
     push({SysEvent::UpdateReady});

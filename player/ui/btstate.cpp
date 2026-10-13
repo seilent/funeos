@@ -14,10 +14,10 @@ int64_t BtPhone::position_ms(int64_t now) const
 
 bool BtPhone::operator==(const BtPhone& o) const
 {
-    return connected == o.connected && active == o.active && path == o.path && name == o.name && title == o.title &&
-           artist == o.artist && album == o.album && status == o.status && shuffle == o.shuffle &&
-           repeat == o.repeat && track == o.track && tracks == o.tracks && duration == o.duration &&
-           position == o.position && position_at == o.position_at;
+    return connected == o.connected && active == o.active && path == o.path && address == o.address &&
+           name == o.name && title == o.title && artist == o.artist && album == o.album && status == o.status &&
+           shuffle == o.shuffle && repeat == o.repeat && img == o.img && track == o.track && tracks == o.tracks &&
+           duration == o.duration && position == o.position && psm == o.psm && position_at == o.position_at;
 }
 
 const BtDevice* bt_device(const BtModel& m, const std::string& path)
@@ -52,6 +52,7 @@ BtPhone bt_phone(const BtModel& m, bool scope)
         return p;
     p.connected = true;
     p.path = d->path;
+    p.address = d->address;
     p.name = d->alias.empty() ? d->address : d->alias;
     for (const BtPcm& c : m.pcms)
         if (c.transport == "A2DP-sink" && c.running && c.device == d->path)
@@ -62,6 +63,8 @@ BtPhone bt_phone(const BtModel& m, bool scope)
             p.artist = pl.artist;
             p.album = pl.album;
             p.status = pl.status;
+            p.img = pl.img;
+            p.psm = pl.obex_port;
             if (!pl.shuffle.empty())
                 p.shuffle = pl.shuffle;
             if (!pl.repeat.empty())

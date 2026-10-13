@@ -3,19 +3,32 @@
 #include <string>
 
 #include "../bt/core.h"
+#include "../gfx/canvas.h"
 
 namespace fd {
 
 struct BtPhone {
     bool connected = false, active = false;
-    std::string path, name, title, artist, album, status, shuffle = "off", repeat = "off";
-    uint32_t track = 0, tracks = 0, duration = 0, position = 0;
+    std::string path, address, name, title, artist, album, status, shuffle = "off", repeat = "off", img;
+    uint32_t track = 0, tracks = 0, duration = 0, position = 0, psm = 0;
     int64_t position_at = 0;
 
     bool playing() const { return status == "playing"; }
     int64_t position_ms(int64_t now) const;
     bool operator==(const BtPhone& o) const;
     bool operator!=(const BtPhone& o) const { return !(*this == o); }
+};
+
+struct PhoneArt {
+    uint32_t serial = 0;
+    std::string address, handle;
+    Image np, saver;
+
+    bool matches(const std::string& addr, const std::string& img) const
+    {
+        return serial && !np.mem.empty() && address == addr && handle == img;
+    }
+    bool matches(const BtPhone& p) const { return matches(p.address, p.img); }
 };
 
 const BtDevice* bt_device(const BtModel& m, const std::string& path);

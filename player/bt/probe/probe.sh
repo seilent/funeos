@@ -314,7 +314,7 @@ p_reregister() {
     uuids | grep 0000110b
     kill -9 "$(cut -d' ' -f1 $run/bluetoothd.pid)"
     sleep 1
-    "$P/bin/bluetoothd" -n -f $run/main.conf -P hostname,battery,deviceinfo,scanparam,gap,rap > $L/btd2.txt 2>&1 &
+    "$P/bin/bluetoothd" -n -E -f $run/main.conf -P hostname,battery,deviceinfo,scanparam,gap,rap > $L/btd2.txt 2>&1 &
     local b=$!
     for i in 1 2 3 4 5 6 7 8 9 10; do
         sleep 1

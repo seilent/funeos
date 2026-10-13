@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "../core/curves.h"
+#include "../core/log.h"
 #include "accent.h"
 #include "detail.h"
 #include "roles.h"
@@ -47,6 +48,7 @@ NowPlaying::Shown NowPlaying::current() const
         if (phone_->track > 0 && phone_->tracks > 0)
             s.next = std::to_string(phone_->track) + " of " + std::to_string(phone_->tracks);
         s.from = "from " + phone_->name;
+        s.img = phone_->img;
         return s;
     }
     if (!player_)
@@ -235,12 +237,15 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus)
               alpha256(role::npAlbum.alpha), text_clip);
     int side = px(tok::npArt), ax = px(tok::npTextX), ay = px(tok::npArtTop);
     int aa = alpha256(l.art_alpha);
-    if (variant_ && aa > 0) {
+    const Image* phone_art =
+        variant_ && art_ && phone_ && art_->matches(phone_->address, shown_.img) && art_->np.w == side ? &art_->np
+                                                                                                        : nullptr;
+    if (variant_ && !phone_art && aa > 0) {
         int gs = fx_round(px(tok::npBtGlyph) * l.art_scale);
         draw_centered(c, glyphs_.glyph("bluetooth", gs), ax + side / 2, ay + side / 2, kWhite, aa);
     } else if (aa > 0) {
         int ox = (side * tok::motion_trackArtOriginX) >> kFxBits, oy = (side * tok::motion_trackArtOriginY) >> kFxBits;
-        const Image* img = shown_.album != kNone ? tiles_.get(shown_.album, side) : nullptr;
+        const Image* img = variant_ ? phone_art : shown_.album != kNone ? tiles_.get(shown_.album, side) : nullptr;
         if (img && img->w == side) {
             if (l.art_scale == kOne && aa >= 256)
                 c.blit(*img, ax, ay);
@@ -378,7 +383,7 @@ void NowPlaying::toggle_ring(int i, int64_t now)
     else if (i == 1)
         player_->cycle_repeat();
     else
-        fprintf(stderr, "funeos: rate has no ratings in this build\n");
+        log_info("funeos: rate has no ratings in this build\n");
     glyph_shown_[i].clear();
     shown_.next = current().next;
     dirty_ = true;

@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "../core/input.h"
+#include "../core/log.h"
 #include "../ui/player.h"
 #include "bt.h"
 
@@ -96,10 +97,11 @@ void BtLink::route_back()
     printf("funeos: bluetooth sink lost, output back to headphones\n");
 }
 
-void BtLink::end_live(bool pause_phone)
+void BtLink::end_live(bool pause_phone, const char* why, int64_t now)
 {
     if (live_path_.empty())
         return;
+    log_info("funeos: bluetooth receive end at %lld ms, %s\n", (long long)now, why);
     BtCommand c;
     if (pause_phone) {
         c.type = BtCommand::Player;
@@ -192,7 +194,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             update_audio(now);
             live_token_ = engine_->live(e.pcm_fd, pcm_format(e.format, e.rate, e.channels), fa::LiveParams{});
             last_volume_ = last_sent_ = -1;
-            printf("funeos: bluetooth receive %s, format 0x%04x, %u Hz\n", e.path.c_str(), e.format, e.rate);
+            log_info("funeos: bluetooth receive %s, format 0x%04x, %u Hz at %lld ms\n", e.path.c_str(), e.format, e.rate,
+                   (long long)now);
             break;
         }
         if (!e.sink && wired_) {
@@ -226,7 +229,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                         engine_->resume();
                 }
                 last_volume_ = last_sent_ = -1;
-                printf("funeos: bluetooth send %s, format 0x%04x, %u Hz%s\n", e.path.c_str(), e.format, e.rate,
+                log_info("funeos: bluetooth send %s, format 0x%04x, %u Hz%s\n", e.path.c_str(), e.format, e.rate,
                        again ? ", reattached" : "");
                 break;
             }
@@ -234,11 +237,14 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         ::close(e.pcm_fd);
         ::close(e.ctl_fd);
         break;
+    case BtEvent::OpenFailed:
+        printf("funeos: bluetooth open failed at %lld ms, %s: %s\n", (long long)now, e.path.c_str(), e.value.c_str());
+        break;
     case BtEvent::Closed:
         if (e.path == live_path_) {
             if (engine_)
                 engine_->live_end(live_token_);
-            end_live(false);
+            end_live(false, e.value.empty() ? "closed" : e.value.c_str(), now);
         } else if (e.path == src_path_) {
             hold_output(now);
         }
@@ -344,7 +350,7 @@ void BtLink::poll(int64_t now)
         if (engine_->live_owner() == live_token_)
             live_seen_ = true;
         else if (live_seen_)
-            end_live(true);
+            end_live(true, "engine ended the stream (eof or another source)", now);
     }
     update_audio(now);
     if (!player_)
@@ -427,7 +433,7 @@ void BtLink::set_wired(bool wired, int64_t now)
         }
         if (pipe_)
             pipe_->detach();
-        printf("funeos: bluetooth send off, output headphones\n");
+        log_info("funeos: bluetooth send off, output headphones\n");
         return;
     }
     if (wired || skipped_path_.empty())

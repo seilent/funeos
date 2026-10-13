@@ -34,6 +34,7 @@ struct ArtSource {
 };
 
 struct Thumbs {
+    uint32_t want = ~0u;
     int px[kThumbCount] = {};
     std::vector<uint32_t> mem[kThumbCount];
     long anon_kb = 0;
@@ -41,6 +42,7 @@ struct Thumbs {
 };
 
 ArtStatus decode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, Arena& arena, Thumbs& out, std::string* why);
+ArtStatus decode_art_mem(const uint8_t* p, size_t n, Arena& arena, Thumbs& out, std::string* why);
 
 std::string thumb_path(const std::string& root, int px, uint64_t id);
 std::vector<uint8_t> thumb_encode(const ArtSource& s, int px, const std::vector<uint32_t>& mem);

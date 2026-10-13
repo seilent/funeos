@@ -8,6 +8,7 @@
 #include "../audio/src/dsdrate.h"
 #include "../audio/src/state.h"
 #include "../core/fx.h"
+#include "../core/log.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
 #include "tokens.h"
@@ -106,7 +107,7 @@ void Player::start_volume(bool headphones)
     vol_ = known ? v : std::min(v, fa::kSafeVolume);
     if (eng_)
         eng_->set_volume(vol_, true);
-    printf("funeos: volume %d (%s%s)\n", vol_, saved ? "saved" : "stock", known ? "" : ", clamped to 120");
+    log_info("funeos: volume %d (%s%s)\n", vol_, saved ? "saved" : "stock", known ? "" : ", clamped to 120");
 }
 
 bool Player::restore()
@@ -119,7 +120,7 @@ bool Player::restore()
     saved_rev_ = q_.rev();
     queue_saved_ = true;
     last_key_ = current_key();
-    printf("funeos: restored %u tracks at %u, %llu frames, paused\n", q_.count(), q_.current_row(),
+    log_info("funeos: restored %u tracks at %u, %llu frames, paused\n", q_.count(), q_.current_row(),
            (unsigned long long)st.position);
     return true;
 }
@@ -448,9 +449,9 @@ bool Player::tick(int64_t now)
     last_key_ = key;
     fa::Session::Status st = eng_ ? session_.status() : shown_;
     if (changed && !q_.empty())
-        printf("funeos: track %u of %u: %s\n", q_.current_slot() + 1, q_.count(), q_.path(q_.current_row()).c_str());
+        log_info("funeos: track %u of %u: %s\n", q_.current_slot() + 1, q_.count(), q_.path(q_.current_row()).c_str());
     if (st != last_status_)
-        printf("funeos: %s\n", st == fa::Session::Status::Playing ? "playing" : st == fa::Session::Status::Paused ? "paused" : "stopped");
+        log_info("funeos: %s\n", st == fa::Session::Status::Playing ? "playing" : st == fa::Session::Status::Paused ? "paused" : "stopped");
     if (changed || st != last_status_) {
         last_status_ = st;
         save_state();

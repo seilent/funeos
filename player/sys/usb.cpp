@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <unistd.h>
 
+#include "../core/log.h"
 #include "../lib/util.h"
 
 namespace fd {
@@ -44,7 +45,7 @@ void Usb::poll()
     }
     if (gone_ == 3) {
         unlink(p_.session.c_str());
-        fprintf(stderr, "funeos: usb disconnected, plug session ends\n");
+        log_info("funeos: usb disconnected, plug session ends\n");
         if (sd_.state() == SdState::Exported)
             ev_.push_back({UsbEvent::ConfirmClose});
     }
@@ -118,7 +119,10 @@ int Usb::write_set(const char* functions, bool cls, bool audio)
         e = e ? e : ops_.put(p_.gadget + "/bDeviceProtocol", audio ? "1" : "0");
     }
     int f = ops_.put(p_.gadget + "/enable", "1");
-    fprintf(stderr, "funeos: usb functions %s%s\n", functions, e || f ? ", write failed" : "");
+    if (e || f)
+        fprintf(stderr, "funeos: usb functions %s, write failed\n", functions);
+    else
+        log_info("funeos: usb functions %s\n", functions);
     return e ? e : f;
 }
 

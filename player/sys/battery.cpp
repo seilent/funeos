@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <unistd.h>
 
+#include "../core/log.h"
 #include "../lib/util.h"
 #include "sd.h"
 
@@ -58,7 +59,7 @@ void Battery::poll(int64_t now)
     if (band && !(flags_ & band)) {
         flags_ |= band;
         ev_.push_back({BatteryEvent::Low, cap_});
-        fprintf(stderr, "funeos: battery low %d %%\n", cap_);
+        log_info("funeos: battery low %d %%\n", cap_);
     }
     if (cap_ > number(p_.dev_lowbatt, 0)) {
         low_n_ = 0;

@@ -5,6 +5,7 @@
 #include <cstring>
 #include <unordered_map>
 
+#include "../core/log.h"
 #include "util.h"
 
 namespace fd {
@@ -210,7 +211,7 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
                 pl.skipped++;
         }
         if (pl.skipped)
-            fprintf(stderr, "funeos: playlist %s: %u entries not in the library\n", pl.name.c_str(), pl.skipped);
+            log_info("funeos: playlist %s: %u entries not in the library\n", pl.name.c_str(), pl.skipped);
         set.lists.push_back(std::move(pl));
     }
     std::sort(set.lists.begin(), set.lists.end(), [](const Playlist& x, const Playlist& y) {

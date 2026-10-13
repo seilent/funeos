@@ -4,6 +4,7 @@
 #include <string>
 
 #include "../bt/bt.h"
+#include "../core/log.h"
 
 using namespace fd;
 
@@ -30,6 +31,7 @@ int main(int argc, char** argv)
         return 2;
     }
     setvbuf(stdout, nullptr, _IOLBF, 0);
+    log_info_set(true);
     BtOptions o;
     o.tool = argv[1];
     o.settings.live = true;

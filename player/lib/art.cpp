@@ -32,12 +32,18 @@ static_assert(kThumbSizes[0] == 174 && kThumbSizes[4] == 80, "DESIGN.md Image Si
 struct Stream {
     int fd;
     uint64_t off, len, pos;
+    const uint8_t* mem = nullptr;
 
     size_t read(void* dst, size_t n)
     {
         if (pos >= len)
             return 0;
         n = (size_t)std::min<uint64_t>(n, len - pos);
+        if (mem) {
+            memcpy(dst, mem + pos, n);
+            pos += n;
+            return n;
+        }
         for (;;) {
             ssize_t r = pread(fd, dst, n, (off_t)(off + pos));
             if (r < 0 && errno == EINTR)
@@ -162,7 +168,7 @@ bool build_sizes(Arena& arena, const Accum& acc, Thumbs& out)
     const uint32_t* big = acc.finish(arena);
     int most = 0;
     for (int i = 0; i < kThumbCount; i++)
-        if (kThumbSizes[i] != acc.S)
+        if (kThumbSizes[i] != acc.S && (out.want >> i & 1))
             most = std::max(most, kThumbSizes[i]);
     uint32_t* sacc = (uint32_t*)arena.alloc((size_t)most * most * 12);
     uint32_t* sout = (uint32_t*)arena.alloc((size_t)most * most * 4);
@@ -171,6 +177,8 @@ bool build_sizes(Arena& arena, const Accum& acc, Thumbs& out)
     if (!big || !sacc || !sout || !cx || !cy)
         return false;
     for (int i = 0; i < kThumbCount; i++) {
+        if (!(out.want >> i & 1))
+            continue;
         out.px[i] = kThumbSizes[i];
         if (kThumbSizes[i] == acc.S) {
             rotate(big, acc.S, out.mem[i]);
@@ -450,11 +458,8 @@ ArtStatus png(Stream& s, Arena& arena, Thumbs& out, std::string* why)
 void put32(uint8_t* p, uint32_t v) { memcpy(p, &v, 4); }
 void put64(uint8_t* p, int64_t v) { memcpy(p, &v, 8); }
 
-}
-
-ArtStatus decode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, Arena& arena, Thumbs& out, std::string* why)
+ArtStatus decode(Stream& s, ArtKind kind, Arena& arena, Thumbs& out, std::string* why)
 {
-    Stream s{fd, off, len, 0};
     uint8_t head[8];
     size_t n = s.read(head, sizeof head);
     s.pos = 0;
@@ -474,6 +479,20 @@ ArtStatus decode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, Arena& ar
     out.arena_peak = arena.peak();
     arena.reset();
     return st;
+}
+
+}
+
+ArtStatus decode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, Arena& arena, Thumbs& out, std::string* why)
+{
+    Stream s{fd, off, len, 0};
+    return decode(s, kind, arena, out, why);
+}
+
+ArtStatus decode_art_mem(const uint8_t* p, size_t n, Arena& arena, Thumbs& out, std::string* why)
+{
+    Stream s{-1, 0, n, 0, p};
+    return decode(s, ArtKind::None, arena, out, why);
 }
 
 uint64_t art_id(const std::string& path, uint32_t off) { return hash64(path + "|" + std::to_string(off)); }

@@ -25,10 +25,12 @@ cat > "$tmp/etc/system.d/fdprobe.conf" <<'X'
 </busconfig>
 X
 cp "$out"/bin/* "$tmp/bin/"
-po=${FUNEOS_PLAYER_OUT:-$repo/player/out}/mips/funeos-btcheck
-[[ -f $po ]] && cp "$po" "$tmp/"
-cp "$ov/usr/libexec/funeos-bt/funeos-bt" "$here/probe.sh" "$ov/var/lib/dbus/machine-id" "$tmp/"
+for po in funeos-btcheck funeos-bipcheck; do
+    po=${FUNEOS_PLAYER_OUT:-$repo/player/out}/mips/$po
+    [[ -f $po ]] && cp "$po" "$tmp/"
+done
+cp "$ov/usr/libexec/funeos-bt/funeos-bt" "$here/probe.sh" "$here/art.sh" "$ov/var/lib/dbus/machine-id" "$tmp/"
 "${a[@]}" shell "rm -rf $P && mkdir -p $P"
 "${a[@]}" push "$tmp/." "$P/" > /dev/null
-"${a[@]}" shell "chmod 755 $P/bin/* $P/funeos-bt $P/probe.sh $P/funeos-btcheck 2>/dev/null; ls -lR $P | head -30"
+"${a[@]}" shell "chmod 755 $P/bin/* $P/funeos-bt $P/probe.sh $P/art.sh $P/funeos-btcheck $P/funeos-bipcheck 2>/dev/null; ls -lR $P | head -30"
 [[ ${1:-} == nosd ]] || "$repo/player/bt/build.sh" sd

@@ -231,7 +231,7 @@ cmd_init() {
     start hciattach "$r/usr/bin/hciattach" -n -s 115200 ttyS0 any 3000000
     wait_for 10 hci_up || failed "no hci0"
     say "hci0 up"
-    start bluetoothd "$bin/bluetoothd" -n -f "$run/main.conf" -P hostname,battery,deviceinfo,scanparam,gap,rap
+    start bluetoothd "$bin/bluetoothd" -n -E -f "$run/main.conf" -P hostname,battery,deviceinfo,scanparam,gap,rap
     sleep 0.2
     pid_of bluetoothd > /dev/null || failed "bluetoothd exited"
     say "init done"

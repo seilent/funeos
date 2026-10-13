@@ -1,8 +1,8 @@
 #!/bin/sh
 
-o=/mnt/sd_0/funeos/btscope-probe
+o=${O:-/mnt/sd_0/funeos/btscope-probe}
 b=/mnt/sd_0/funeos/bt
-fb=/usr/libexec/funeos-bt/funeos-bt
+fb=${FB:-/usr/libexec/funeos-bt/funeos-bt}
 run=/tmp/funeos-bt
 log=$o/probe.log
 n=${N:-50}

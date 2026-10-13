@@ -16,8 +16,10 @@
 
 #include "../audio/src/jack.h"
 #include "../bt/bt.h"
+#include "../bt/btart.h"
 #include "../bt/link.h"
 #include "../core/input.h"
+#include "../core/log.h"
 #include "../core/markers.h"
 #include "../gfx/font.h"
 #include "../gfx/png.h"
@@ -43,6 +45,7 @@ namespace {
 constexpr int64_t kFrameNs = 16666667;
 constexpr int64_t kLightDelayMs = 100;
 constexpr int kStep = 16;
+constexpr size_t kLogCap = 256 * 1024;
 constexpr size_t kNewest = (size_t)(tok::history_rows >> kFxBits);
 constexpr int64_t kShotWall = 1791726660;
 
@@ -393,6 +396,10 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
             }
             pl.position = 65000;
             pl.position_at = t;
+            if (has("art") || has("artother")) {
+                pl.img = has("art") ? "0000001" : "0000002";
+                pl.obex_port = 0x1001;
+            }
             m.players.push_back(pl);
         }
     }
@@ -476,6 +483,46 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
     if (has("pending"))
         m.codec_pending = true;
     return m;
+}
+
+void shot_phone_art(App& app)
+{
+    std::string path = env("FUNEOS_SHOT_PHONE_ART", ""), why;
+    std::vector<uint8_t> b;
+    Arena a;
+    Thumbs th;
+    th.want = 0;
+    for (int i = 0; i < kThumbCount; i++)
+        if (kThumbSizes[i] == px(tok::npArt) || kThumbSizes[i] == px(tok::saverArt))
+            th.want |= 1u << i;
+    if (path.empty() || !read_file(path, b, 1 << 20) || !a.init(1 << 20) ||
+        decode_art_mem(b.data(), b.size(), a, th, &why) != ArtStatus::Ok) {
+        fprintf(stderr, "funeos: shot phone art %s: %s\n", path.c_str(), why.c_str());
+        return;
+    }
+    BtArtEvent e;
+    e.type = BtArtEvent::Opened;
+    e.serial = 1;
+    e.address = "AA:BB:CC:00:00:01";
+    app.phone_art(e);
+    e.type = BtArtEvent::Art;
+    e.handle = "0000001";
+    e.ok = true;
+    for (int i = 0; i < kThumbCount; i++) {
+        Image* img = th.px[i] == px(tok::npArt) ? &e.np : th.px[i] == px(tok::saverArt) ? &e.saver : nullptr;
+        if (img) {
+            img->w = img->h = th.px[i];
+            img->mem = th.mem[i];
+        }
+    }
+    app.phone_art(e);
+}
+
+void shot_model(App& app, const std::vector<std::string>& fl, int t)
+{
+    app.bt_model(shot_bt(fl, t), t);
+    if (std::find(fl.begin(), fl.end(), "art") != fl.end() || std::find(fl.begin(), fl.end(), "artother") != fl.end())
+        shot_phone_art(app);
 }
 
 int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
@@ -736,9 +783,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             app.force_bt_scope(true);
             app.set_bt(&shot_bt_send);
             std::vector<std::string> fl = {"active"};
-            if (f.size() > 3 && f[3] == "long")
-                fl.push_back("long");
-            acts.push_back({0, [&app, fl](int t) { app.bt_model(shot_bt(fl, t), t); }});
+            fl.insert(fl.end(), f.size() > 3 ? f.begin() + 3 : f.end(), f.end());
+            acts.push_back({0, [&app, fl](int t) { shot_model(app, fl, t); }});
         }
         if (how == "toast" || how == "dialog") {
             app.set_sys(&shot_sys);
@@ -925,7 +971,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         app.set_bt(&shot_bt_send);
         int ms = num(1, 500);
         auto model = [&](int at, std::vector<std::string> fl) {
-            acts.push_back({at, [&app, fl](int t) { app.bt_model(shot_bt(fl, t), t); }});
+            acts.push_back({at, [&app, fl](int t) { shot_model(app, fl, t); }});
         };
         auto rest = [&](size_t from) { return std::vector<std::string>(f.size() > from ? f.begin() + (long)from : f.end(), f.end()); };
         auto has = [&](const std::vector<std::string>& v, const char* x) { return std::find(v.begin(), v.end(), x) != v.end(); };
@@ -1143,7 +1189,7 @@ struct Readers : SysReaders {
         persist->hold(prefix);
         hold_engine();
         held = true;
-        printf("funeos: sd readers held\n");
+        log_info("funeos: sd readers held\n");
     }
 
     void resume() override
@@ -1158,7 +1204,7 @@ struct Readers : SysReaders {
         art->hold(false);
         library->hold(false);
         held = false;
-        printf("funeos: sd readers resumed\n");
+        log_info("funeos: sd readers resumed\n");
     }
 
     void rescan() override
@@ -1171,7 +1217,7 @@ struct Readers : SysReaders {
     {
         if (trim(read_small(pause_file)) != sd_step_name(s))
             return;
-        printf("funeos: sd_pause at %s, 30 s\n", sd_step_name(s));
+        log_info("funeos: sd_pause at %s, 30 s\n", sd_step_name(s));
         for (int i = 0; i < 15; i++) {
             sleep(2);
             mk->heartbeat(now_ns() / 1000000);
@@ -1245,6 +1291,11 @@ int main(int argc, char** argv)
     bool safe = argc > 1 && strcmp(argv[1], "--safe") == 0;
     signal(SIGPIPE, SIG_IGN);
     setvbuf(stdout, nullptr, _IOLBF, 0);
+    auto debug_log = [] {
+        log_info_set(env("FUNEOS_LOG_INFO", "0") == "1" ||
+                     access((env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/log").c_str(), F_OK) == 0);
+    };
+    debug_log();
     if (argc > 1 && strcmp(argv[1], "--scan") == 0)
         return run_scan(argc, argv);
 
@@ -1362,7 +1413,7 @@ int main(int argc, char** argv)
             fprintf(stderr, "funeos: audio engine start failed\n");
             engine.reset();
         } else {
-            printf("funeos: audio output %s, locked %zu KiB, rt %zu KiB, mixer %s\n",
+            log_info("funeos: audio output %s, locked %zu KiB, rt %zu KiB, mixer %s\n",
                    engine->rt() ? "SCHED_FIFO 10" : "SCHED_OTHER", engine->locked_bytes() >> 10,
                    engine->rt_bytes() >> 10, mixer->ok() ? "yes" : "no");
         }
@@ -1373,7 +1424,7 @@ int main(int argc, char** argv)
         null_sink = std::make_unique<fa::NullSink>();
         engine = std::make_unique<fa::Engine>(null_sink.get(), nullptr);
         if (engine->start(10))
-            printf("funeos: audio output null sink (dev/nullsink)\n");
+            log_info("funeos: audio output null sink (dev/nullsink)\n");
         else
             engine.reset();
     }
@@ -1398,7 +1449,7 @@ int main(int argc, char** argv)
     if (engine && !dev_play.empty()) {
         player.set_volume(std::min(player.volume(), 60), 0);
         engine->play(std::vector<std::string>(500, dev_play), 0);
-        printf("funeos: dev play %s, volume %d\n", dev_play.c_str(), player.volume());
+        log_info("funeos: dev play %s, volume %d\n", dev_play.c_str(), player.volume());
     } else if (!safe) {
         player.restore();
     }
@@ -1421,6 +1472,14 @@ int main(int argc, char** argv)
         else
             bt.reset();
     }
+    std::unique_ptr<BtArt> bt_art;
+    if (bt) {
+        bt_art = std::make_unique<BtArt>();
+        if (bt_art->start())
+            watch(bt_art->event_fd());
+        else
+            bt_art.reset();
+    }
     bool bt_up = false, bt_off = false;
     BtLink bt_link(bt.get(), engine.get(), &player, route.get(), &bt_pipe, &in);
     std::string uac_path = env("FUNEOS_SYS_ROOT", "") + "/dev/uac_sa";
@@ -1436,7 +1495,7 @@ int main(int argc, char** argv)
     p.sleep(false);
     light.set(light.level);
     bool lit = true;
-    int64_t light_at = -1;
+    int64_t light_at = -1, log_at = 0;
     if (sys) {
         sys->start(now_ns() / 1000000);
         sys->set_usb_mode(prefs.get().usb_mode);
@@ -1468,8 +1527,9 @@ int main(int argc, char** argv)
                       return clock_settime(CLOCK_REALTIME, &ts) == 0;
                   });
     app.start(start_ms);
-    printf("funeos: present %s, fonts %s, library %s, healthy after %d s%s\n", p.describe().c_str(), font_dir.c_str(),
-           dirs.root.c_str(), mk.healthy_s(), safe ? ", safe" : "");
+    printf("funeos: start %s%s, debug log %s\n", FUNEOS_VERSION, safe ? ", safe" : "", log_info_on() ? "on" : "off");
+    log_info("funeos: present %s, fonts %s, library %s, healthy after %d s\n", p.describe().c_str(), font_dir.c_str(),
+             dirs.root.c_str(), mk.healthy_s());
 
     int64_t frame_target = 0;
     bool armed = false, first = true, running = true;
@@ -1549,6 +1609,9 @@ int main(int argc, char** argv)
                 if (read(sfd, &si, sizeof si) == sizeof si) {
                     if (si.ssi_signo == SIGUSR1) {
                         write_atomic(dirs.run + "/funeos.fb", p.screen().px, (size_t)kMemW * kMemH * 4);
+                    } else if (si.ssi_signo == SIGHUP) {
+                        debug_log();
+                        printf("funeos: debug log %s\n", log_info_on() ? "on" : "off");
                     } else {
                         if (si.ssi_signo == SIGTERM)
                             mk.stop();
@@ -1578,7 +1641,7 @@ int main(int argc, char** argv)
                 }
                 if (player.volume() != volume_seen) {
                     volume_seen = player.volume();
-                    printf("funeos: volume %d\n", volume_seen);
+                    log_info("funeos: volume %d\n", volume_seen);
                 }
             } else if (fd == headset.fd()) {
                 if (headset.handle() && headset.state() == 0)
@@ -1587,12 +1650,12 @@ int main(int argc, char** argv)
             } else if (fd == library.event_fd()) {
                 std::vector<uint32_t> newest;
                 if (std::shared_ptr<const Snapshot> snap = library.take(&newest)) {
-                    printf("funeos: library snapshot %u tracks %u albums %u artists\n", snap->tracks(), snap->albums(),
+                    log_info("funeos: library snapshot %u tracks %u albums %u artists\n", snap->tracks(), snap->albums(),
                            snap->artists());
                     app.set_library(snap, std::move(newest));
                 }
                 if (std::shared_ptr<const PlaylistSet> pl = library.take_playlists()) {
-                    printf("funeos: %zu playlists\n", pl->lists.size());
+                    log_info("funeos: %zu playlists\n", pl->lists.size());
                     app.set_playlists(pl);
                 }
             } else if (fd == art.event_fd()) {
@@ -1610,7 +1673,7 @@ int main(int argc, char** argv)
                     if (m.up != bt_up || m.off != bt_off) {
                         bt_up = m.up;
                         bt_off = m.off;
-                        printf("funeos: bluetooth %s, role %s\n", m.off ? "off" : m.up ? "up" : "down",
+                        log_info("funeos: bluetooth %s, role %s\n", m.off ? "off" : m.up ? "up" : "down",
                                m.role == BtRole::Receiver ? "receiver" : "headphones");
                     }
                 }
@@ -1620,6 +1683,10 @@ int main(int argc, char** argv)
                     if (be.type != BtEvent::Volume || bt_link.bt_audio())
                         app.bt_event(be, nms);
                 }
+            } else if (bt_art && fd == bt_art->event_fd()) {
+                BtArtEvent ae;
+                while (bt_art->take(ae))
+                    app.phone_art(std::move(ae));
             } else if (!in.read(fd, evs)) {
                 epoll_ctl(ep, EPOLL_CTL_DEL, fd, nullptr);
                 in.drop(fd);
@@ -1650,6 +1717,12 @@ int main(int argc, char** argv)
         }
         evs.clear();
         app.tick(nms);
+        if (nms >= log_at) {
+            log_rotate(kLogCap);
+            log_at = nms + 5000;
+        }
+        if (bt_art)
+            bt_art->want(app.art_target());
         if (sys && engine) {
             uac.tick(sys->usb_audio() && access(uac_path.c_str(), F_OK) == 0, sys->usb_configured(), nms);
             if (!relay_watched && relay.event_fd() >= 0) {
@@ -1658,7 +1731,7 @@ int main(int argc, char** argv)
             }
             if (relay.running() && nms >= relay_log) {
                 if (relay_log)
-                    printf("funeos: usb audio %u frames relayed, sink %u frames peak %d, live drops %u underruns %u "
+                    log_info("funeos: usb audio %u frames relayed, sink %u frames peak %d, live drops %u underruns %u "
                            "fill %u\n",
                            relay.frames() - relay_frames, null_sink ? null_sink->frames() - null_frames : 0,
                            null_sink ? null_sink->take_peak() : 0, engine->live_drops(), engine->live_underruns(),

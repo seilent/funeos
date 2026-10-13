@@ -7,6 +7,7 @@
 #include <sys/eventfd.h>
 #include <unistd.h>
 
+#include "../core/log.h"
 #include "../ui/tokens.h"
 #include "util.h"
 
@@ -123,7 +124,7 @@ void Library::run()
     std::string err;
     std::shared_ptr<const Snapshot> cur = Snapshot::load(o_.data_dir, &err);
     if (cur) {
-        fprintf(stderr, "funeos: library %u tracks from %s\n", cur->tracks(), o_.data_dir.c_str());
+        log_info("funeos: library %u tracks from %s\n", cur->tracks(), o_.data_dir.c_str());
         std::vector<uint32_t> nw = newest_albums(*cur, o_.data_dir, kNewest);
         PlaylistSet set;
         bool lists = load_playlists(o_.data_dir, cur->head().paths_stamp, set);
@@ -149,7 +150,7 @@ void Library::run()
         found_ = 0;
         ScanStats st;
         std::shared_ptr<const Snapshot> next = scan_library(o_, cur, persist_, &found_, st);
-        fprintf(stderr, "funeos: scan %s: %u tracks, %u parsed, %u reused, %u removed in %lld ms, peak anon %ld kB%s%s\n",
+        log_info("funeos: scan %s: %u tracks, %u parsed, %u reused, %u removed in %lld ms, peak anon %ld kB%s%s\n",
                 st.status != ScanStatus::Done ? (st.status == ScanStatus::CardOut ? "card out" : "failed")
                 : st.unchanged                ? "unchanged"
                                               : "done",

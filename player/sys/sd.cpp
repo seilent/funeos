@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../core/log.h"
 #include "../lib/util.h"
 
 namespace fd {
@@ -204,7 +205,7 @@ SdMachine::SdMachine(const SdPaths& p, SysOps& ops, SdHooks& hooks) : p_(p), ops
 void SdMachine::set(SdState s)
 {
     if (s != state_)
-        fprintf(stderr, "funeos: sd %s -> %s\n", sd_state_name(state_), sd_state_name(s));
+        log_info("funeos: sd %s -> %s\n", sd_state_name(state_), sd_state_name(s));
     state_ = s;
 }
 
@@ -313,7 +314,7 @@ bool SdMachine::try_mount(const std::string& src)
     for (const auto& t : tries) {
         int e = ops_.mount(src, p_.mnt, t.first, t.second.flags, t.second.data);
         if (e == 0) {
-            fprintf(stderr, "funeos: sd mounted %s %s%s%s\n", src.c_str(), t.first.c_str(),
+            log_info("funeos: sd mounted %s %s%s%s\n", src.c_str(), t.first.c_str(),
                     t.second.data.empty() ? "" : " ", t.second.data.c_str());
             return true;
         }
@@ -336,7 +337,7 @@ bool SdMachine::part_ready(const std::string& d)
     }
     if (!exists(sys) || !maj || ops_.mknod(node, maj, min) != 0)
         return false;
-    fprintf(stderr, "funeos: sd created %s %u:%u\n", node.c_str(), maj, min);
+    log_info("funeos: sd created %s %u:%u\n", node.c_str(), maj, min);
     return true;
 }
 
@@ -533,7 +534,7 @@ void SdMachine::check()
     switch (state_) {
     case SdState::Exported:
         if (lun_empty()) {
-            fprintf(stderr, "funeos: sd lun empty, host eject\n");
+            log_info("funeos: sd lun empty, host eject\n");
             set(SdState::Unmounted);
             mount();
         }

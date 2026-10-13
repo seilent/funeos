@@ -1,0 +1,530 @@
+#include "btart.h"
+
+#include <cerrno>
+#include <chrono>
+#include <condition_variable>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <poll.h>
+#include <pthread.h>
+#include <set>
+#include <signal.h>
+#include <sys/syscall.h>
+#include <sys/eventfd.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "../core/log.h"
+#include "../lib/arena.h"
+#include "../lib/art.h"
+#include "../lib/util.h"
+
+#ifndef sigev_notify_thread_id
+#define sigev_notify_thread_id _sigev_un._tid
+#endif
+
+namespace fd {
+
+namespace {
+
+const size_t kArtArenaBytes = 1u << 20;
+const size_t kCacheSize = 4;
+const int kConnectMs = 5000;
+
+int64_t now_ms()
+{
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+void kick(int fd)
+{
+    uint64_t one = 1;
+    ssize_t r = write(fd, &one, sizeof one);
+    (void)r;
+}
+
+void drain(int fd)
+{
+    uint64_t v;
+    ssize_t r = read(fd, &v, sizeof v);
+    (void)r;
+}
+
+class RealPort : public BtArtPort {
+public:
+    explicit RealPort(int close_ms) : close_ms_(close_ms) {}
+    bool acl(const std::string& address) override { return bt_acl_up(address); }
+    int connect(const std::string& address, uint16_t psm, L2capInfo& info) override
+    {
+        return bt_l2cap_connect(address, psm, true, kConnectMs, info);
+    }
+    void close(int fd) override
+    {
+        if (!bt_bounded(close_ms_, [fd] { ::close(fd); }))
+            printf("funeos: btart close unbounded: %s\n", strerror(errno));
+    }
+
+private:
+    int close_ms_;
+};
+
+int thumb_index(int px)
+{
+    for (int i = 0; i < kThumbCount; i++)
+        if (kThumbSizes[i] == px)
+            return i;
+    return -1;
+}
+
+void woken(int) {}
+
+int arm_signal()
+{
+    static int sig = [] {
+        int s = SIGRTMIN + 4;
+        struct sigaction sa = {};
+        sa.sa_handler = woken;
+        sigemptyset(&sa.sa_mask);
+        sigaction(s, &sa, nullptr);
+        return s;
+    }();
+    return sig;
+}
+
+}
+
+bool bt_bounded(int ms, const std::function<void()>& f)
+{
+    int sig = arm_signal();
+    sigset_t m;
+    sigemptyset(&m);
+    sigaddset(&m, sig);
+    pthread_sigmask(SIG_UNBLOCK, &m, nullptr);
+    sigevent ev = {};
+    ev.sigev_notify = SIGEV_THREAD_ID;
+    ev.sigev_signo = sig;
+    ev.sigev_notify_thread_id = (pid_t)syscall(SYS_gettid);
+    timer_t t;
+    bool armed = timer_create(CLOCK_MONOTONIC, &ev, &t) == 0;
+    if (armed) {
+        itimerspec its = {};
+        its.it_value.tv_sec = ms / 1000;
+        its.it_value.tv_nsec = (ms % 1000) * 1000000L;
+        its.it_interval.tv_nsec = 200 * 1000000L;
+        if (timer_settime(t, 0, &its, nullptr) != 0) {
+            int e = errno;
+            timer_delete(t);
+            armed = false;
+            errno = e;
+        }
+    }
+    int e = errno;
+    f();
+    if (armed)
+        timer_delete(t);
+    errno = e;
+    return armed;
+}
+
+struct BtArt::State {
+    BtArtOptions o;
+    std::mutex mu;
+    std::condition_variable cv;
+    BtArtTarget target;
+    std::deque<BtArtEvent> out;
+    bool quit = false, done = false, cleared = false;
+    int wake = -1, efd = -1;
+
+    struct Cached {
+        std::string handle;
+        Image np, saver;
+    };
+
+    int fd = -1;
+    std::unique_ptr<BipSession> bip;
+    BtArtTarget cur;
+    uint32_t serial = 0;
+    std::deque<Cached> cache;
+    std::set<std::string> none;
+    std::string posted;
+    int tries = 0;
+    int64_t retry_at = 0, opened_at = 0;
+    std::string retry_key;
+    Arena arena;
+
+    ~State()
+    {
+        if (wake >= 0)
+            ::close(wake);
+        if (efd >= 0)
+            ::close(efd);
+    }
+
+    bool quitting()
+    {
+        std::lock_guard<std::mutex> l(mu);
+        return quit;
+    }
+
+    BtArtTarget snapshot(bool& q, bool* was_cleared = nullptr)
+    {
+        std::lock_guard<std::mutex> l(mu);
+        q = quit;
+        if (was_cleared) {
+            *was_cleared = cleared;
+            cleared = false;
+        }
+        return target;
+    }
+
+    void post(BtArtEvent e)
+    {
+        {
+            std::lock_guard<std::mutex> l(mu);
+            if (quit)
+                return;
+            out.push_back(std::move(e));
+        }
+        kick(efd);
+    }
+
+    void post_simple(BtArtEvent::Type t)
+    {
+        BtArtEvent e;
+        e.type = t;
+        e.serial = serial;
+        e.address = cur.address;
+        post(std::move(e));
+    }
+
+    void close_fd()
+    {
+        if (fd < 0)
+            return;
+        int64_t t0 = now_ms();
+        o.port->close(fd);
+        fd = -1;
+        log_info("funeos: btart close serial %u in %lld ms\n", serial, (long long)(now_ms() - t0));
+    }
+
+    void end_session(bool orderly, const char* why)
+    {
+        if (orderly && bip && bip->alive()) {
+            if (bip->busy() && !bip->outstanding())
+                bip->abort();
+            bip->disconnect();
+        }
+        log_info("funeos: btart end serial %u %s\n", serial, why);
+        bip.reset();
+        close_fd();
+        cache.clear();
+        none.clear();
+        posted.clear();
+        arena.reset();
+        if (!quitting())
+            post_simple(BtArtEvent::Closed);
+        cur = BtArtTarget();
+    }
+
+    void failed(const char* why)
+    {
+        if (now_ms() - opened_at >= o.steady_ms)
+            tries = 0;
+        end_session(false, why);
+        schedule();
+    }
+
+    void schedule()
+    {
+        if (tries < 3) {
+            retry_at = now_ms() + o.retry_ms[tries];
+            log_info("funeos: btart retry %d in %d ms\n", tries + 1, o.retry_ms[tries]);
+        } else {
+            retry_at = -1;
+            printf("funeos: btart gave up\n");
+        }
+        tries++;
+    }
+
+    void open(const BtArtTarget& t)
+    {
+        int64_t t0 = now_ms();
+        L2capInfo li;
+        int f = o.port->connect(t.address, t.psm, li);
+        if (f < 0) {
+            if (li.error == ECONNREFUSED)
+                printf("funeos: btart connect refused psm 0x%04x\n", t.psm);
+            else
+                printf("funeos: btart connect psm 0x%04x failed: %s\n", t.psm, strerror(li.error));
+            schedule();
+            return;
+        }
+        fd = f;
+        if (!arena.cap() && !arena.init(kArtArenaBytes)) {
+            close_fd();
+            schedule();
+            return;
+        }
+        bip.reset(new BipSession(fd, li.imtu ? li.imtu : kBipBuffer - 1, o.times));
+        if (!bip->connect()) {
+            printf("funeos: btart obex connect failed code 0x%02x: %s\n", bip->code(), bip->error().c_str());
+            bip.reset();
+            close_fd();
+            schedule();
+            return;
+        }
+        serial++;
+        opened_at = now_ms();
+        cur = t;
+        cur.handle.clear();
+        log_info("funeos: btart open serial %u psm 0x%04x imtu %u omtu %u max %u in %lld ms\n", serial, t.psm, li.imtu,
+               li.omtu, bip->peer_max(), (long long)(now_ms() - t0));
+        post_simple(BtArtEvent::Opened);
+    }
+
+    const Cached* cached(const std::string& h) const
+    {
+        for (auto& c : cache)
+            if (c.handle == h)
+                return &c;
+        return nullptr;
+    }
+
+    void post_art(const std::string& h, const Cached* c)
+    {
+        BtArtEvent e;
+        e.type = BtArtEvent::Art;
+        e.serial = serial;
+        e.address = cur.address;
+        e.handle = h;
+        e.ok = c != nullptr;
+        if (c) {
+            e.np = c->np;
+            e.saver = c->saver;
+        }
+        posted = h;
+        post(std::move(e));
+    }
+
+    void decoded(const std::string& h)
+    {
+        Thumbs th;
+        std::string why;
+        int a = thumb_index(px(tok::npArt)), b = thumb_index(px(tok::saverArt));
+        if (a >= 0 && b >= 0)
+            th.want = 1u << a | 1u << b;
+        ArtStatus st = decode_art_mem(bip->body().data(), bip->body().size(), arena, th, &why);
+        if (st != ArtStatus::Ok || a < 0 || b < 0) {
+            printf("funeos: btart decode %s: %s\n", h.c_str(), why.c_str());
+            none.insert(h);
+            post_art(h, nullptr);
+            return;
+        }
+        Cached c;
+        c.handle = h;
+        c.np.w = c.np.h = th.px[a];
+        c.np.mem = std::move(th.mem[a]);
+        c.saver.w = c.saver.h = th.px[b];
+        c.saver.mem = std::move(th.mem[b]);
+        if (cache.size() >= kCacheSize)
+            cache.pop_front();
+        cache.push_back(std::move(c));
+        post_art(h, &cache.back());
+    }
+
+    bool fetch(const std::string& h)
+    {
+        int64_t t0 = now_ms();
+        if (!bip->start(h)) {
+            printf("funeos: btart get %s not sent: %s\n", h.c_str(), bip->error().c_str());
+            failed("send");
+            return true;
+        }
+        bool stale = false;
+        for (;;) {
+            BipSession::Step st = bip->step(stale ? -1 : wake);
+            if (st == BipSession::Woken) {
+                drain(wake);
+                bool q = false;
+                BtArtTarget t = snapshot(q);
+                if (q)
+                    return false;
+                stale = t.empty() || t.address != cur.address || t.psm != cur.psm || t.handle != h;
+                continue;
+            }
+            if (st == BipSession::Fail) {
+                printf("funeos: btart get %s failed after %lld ms: %s\n", h.c_str(), (long long)(now_ms() - t0),
+                       bip->error().c_str());
+                failed("channel error");
+                return true;
+            }
+            if (st == BipSession::More) {
+                if (stale) {
+                    bool ok = bip->abort();
+                    log_info("funeos: btart get %s aborted after %lld ms\n", h.c_str(), (long long)(now_ms() - t0));
+                    if (!ok)
+                        failed("abort");
+                    return true;
+                }
+                if (!bip->next()) {
+                    failed("send");
+                    return true;
+                }
+                continue;
+            }
+            break;
+        }
+        log_info("funeos: btart get %s code 0x%02x %zu bytes in %lld ms%s\n", h.c_str(), bip->code(),
+               bip->body().size(), (long long)(now_ms() - t0), bip->oversize() ? " oversize" : "");
+        if (bip->code() == kObexOk && !bip->oversize() && !bip->body().empty()) {
+            decoded(h);
+        } else {
+            none.insert(h);
+            post_art(h, nullptr);
+        }
+        return true;
+    }
+
+    bool idle_broken()
+    {
+        pollfd q = {fd, POLLIN, 0};
+        return poll(&q, 1, 0) > 0;
+    }
+
+    void run()
+    {
+        lower_priority(10, true);
+        int64_t acl_at = 0;
+        for (;;) {
+            bool q = false, was_cleared = false;
+            BtArtTarget t = snapshot(q, &was_cleared);
+            if (q)
+                break;
+            std::string key = t.empty() ? "" : t.address + "|" + std::to_string(t.psm);
+            if (key != retry_key || was_cleared) {
+                retry_key = key;
+                tries = 0;
+                retry_at = 0;
+            }
+            if (bip && (t.empty() || t.address != cur.address || t.psm != cur.psm))
+                end_session(true, t.empty() ? "target empty" : "target moved");
+            if (bip && idle_broken())
+                failed("channel closed");
+            int64_t now = now_ms();
+            if (!bip && !t.empty() && retry_at >= 0 && now >= retry_at && now >= acl_at) {
+                if (o.port->acl(t.address))
+                    open(t);
+                else
+                    acl_at = now + o.acl_ms;
+            }
+            if (bip && bip_handle_ok(t.handle) && t.handle != posted) {
+                if (const Cached* c = cached(t.handle))
+                    post_art(t.handle, c);
+                else if (none.count(t.handle))
+                    posted = t.handle;
+                else if (!fetch(t.handle))
+                    break;
+                continue;
+            }
+            int timeout = -1;
+            now = now_ms();
+            if (!bip && !t.empty() && retry_at >= 0)
+                timeout = (int)std::max<int64_t>(0, std::max(retry_at, acl_at) - now);
+            pollfd p[2] = {{wake, POLLIN, 0}, {bip ? fd : -1, POLLIN, 0}};
+            poll(p, 2, timeout);
+            if (p[0].revents)
+                drain(wake);
+        }
+        bip.reset();
+        if (fd >= 0) {
+            o.port->close(fd);
+            fd = -1;
+        }
+    }
+};
+
+BtArt::BtArt(const BtArtOptions& o) : s_(std::make_shared<State>())
+{
+    s_->o = o;
+    if (!s_->o.port)
+        s_->o.port = std::make_shared<RealPort>(s_->o.close_ms);
+}
+
+bool BtArt::start()
+{
+    s_->wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    s_->efd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (s_->wake < 0 || s_->efd < 0)
+        return false;
+    std::shared_ptr<State> s = s_;
+    th_ = std::thread([s] {
+        s->run();
+        std::lock_guard<std::mutex> l(s->mu);
+        s->done = true;
+        s->cv.notify_all();
+    });
+    pthread_setname_np(th_.native_handle(), "fd-btart");
+    return true;
+}
+
+void BtArt::stop()
+{
+    if (!s_)
+        return;
+    if (th_.joinable()) {
+        bool done;
+        {
+            std::unique_lock<std::mutex> l(s_->mu);
+            s_->quit = true;
+            if (s_->wake >= 0)
+                kick(s_->wake);
+            done = s_->cv.wait_for(l, std::chrono::milliseconds(s_->o.stop_ms), [this] { return s_->done; });
+        }
+        if (done) {
+            th_.join();
+        } else {
+            printf("funeos: btart stop detached the worker\n");
+            th_.detach();
+            detached_ = true;
+        }
+    }
+    s_.reset();
+}
+
+int BtArt::event_fd() const { return s_ ? s_->efd : -1; }
+
+void BtArt::want(const BtArtTarget& t)
+{
+    if (!s_)
+        return;
+    {
+        std::lock_guard<std::mutex> l(s_->mu);
+        if (s_->target == t)
+            return;
+        s_->target = t;
+        if (t.empty())
+            s_->cleared = true;
+    }
+    kick(s_->wake);
+}
+
+bool BtArt::take(BtArtEvent& e)
+{
+    if (!s_)
+        return false;
+    std::lock_guard<std::mutex> l(s_->mu);
+    if (s_->out.empty()) {
+        drain(s_->efd);
+        return false;
+    }
+    e = std::move(s_->out.front());
+    s_->out.pop_front();
+    return true;
+}
+
+}

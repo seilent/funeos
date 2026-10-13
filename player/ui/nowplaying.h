@@ -24,6 +24,7 @@ public:
     void sync(int64_t now);
     void track_changed(int64_t now);
     void invalidate() { dirty_ = true; }
+    bool dirty() const { return dirty_; }
 
     void render(Canvas& c, int64_t now, bool hide_focus);
     Rect update(Canvas& c, int64_t now);
@@ -36,6 +37,7 @@ public:
     void touched(int64_t now);
     void set_battery(const int* battery) { battery_ = battery; }
     void set_bluetooth(const bool* glyph) { bt_glyph_ = glyph; }
+    void set_art(const PhoneArt* a) { art_ = a; }
     void set_phone(const BtPhone* p, BtSend* send)
     {
         phone_ = p;
@@ -53,7 +55,7 @@ private:
         uint32_t track = 0xFFFFFFFFu;
         uint32_t album = 0xFFFFFFFFu;
         uint32_t dur = 0;
-        std::string artist, album_title, title, next, from;
+        std::string artist, album_title, title, next, from, img;
     };
     struct Look {
         fx shift = 0, alpha = kOne, art_alpha = kOne, art_scale = kOne;
@@ -88,6 +90,7 @@ private:
     const bool* bt_glyph_ = nullptr;
     bool bt_drawn_ = false;
     const BtPhone* phone_ = nullptr;
+    const PhoneArt* art_ = nullptr;
     BtSend* send_ = nullptr;
     bool variant_ = false;
     bool dirty_ = true;

@@ -13,6 +13,8 @@ lock() {
         echo "device lock held by $(D "cat /tmp/funeos-devlock/owner")"
         exit 75
     }
-    trap 'D "rm -rf /tmp/funeos-devlock"' EXIT
+    hup='p=$(pidof funeos); [ -n "$p" ] && grep -q "debug log" /proc/$p/exe && kill -HUP $p'
+    D "touch /data/funeos/dev/log; $hup"
+    trap 'D "rm -f /data/funeos/dev/log; $hup; rm -rf /tmp/funeos-devlock"' EXIT
 }
 lock

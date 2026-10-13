@@ -13,6 +13,7 @@
 #include "../gfx/present.h"
 #include "../gfx/warp.h"
 #include "../gfx/glyph.h"
+#include "../bt/btart.h"
 #include "../bt/guard.h"
 #include "btpage.h"
 #include "btstate.h"
@@ -65,7 +66,12 @@ public:
     void bt_event(const BtEvent& e, int64_t now);
     void set_bt_sending(bool sending);
     const BtPhone& phone() const { return phone_; }
+    BtArtTarget art_target();
+    void phone_art(BtArtEvent e);
+    void nudge(int64_t now);
+    const PhoneArt* shown_art() const { return art_.matches(phone_) ? &art_ : nullptr; }
     bool bt_variant() const { return np_.variant(); }
+    const NowPlaying& now_playing() const { return np_; }
     bool bt_scope() const;
     void force_bt_scope(bool on) { force_scope_ = on; }
     bool play_held() const { return (bool)held_play_; }
@@ -352,6 +358,12 @@ private:
     bool bt_present_ = false, bt_sending_ = false, bt_glyph_ = false, bt_lost_ = false;
     bool force_scope_ = false, scope_sent_ = false;
     BtPhone phone_;
+    PhoneArt art_;
+    enum class Nudge { Idle, Next, Back, Settle } nudge_ = Nudge::Idle;
+    bool nudged_ = false;
+    std::string nudge_title_, nudge_img_;
+    uint32_t nudge_track_ = 0;
+    int64_t nudge_at_ = 0;
     PlayGuard guard_;
     std::function<void(int64_t)> held_play_;
     std::string bt_sub_;

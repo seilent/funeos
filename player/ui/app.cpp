@@ -7,6 +7,7 @@
 #include <cstring>
 #include <ctime>
 
+#include "../core/log.h"
 #include "accent.h"
 #include "roles.h"
 
@@ -99,6 +100,8 @@ void App::start(int64_t now)
     np_.set_bluetooth(&bt_glyph_);
     album_.set_bluetooth(&bt_glyph_);
     np_.set_phone(&phone_, bt_send_);
+    np_.set_art(&art_);
+    saver_.set_phone_art(&art_, &phone_);
     artist_.start();
     album_.start();
     queue_.start();
@@ -262,7 +265,7 @@ void App::play_tile(int64_t now)
         return;
     local_play([this, tracks](int64_t at) {
         if (!player_->play(tracks, 0))
-            fprintf(stderr, "funeos: nothing to play\n");
+            log_info("funeos: nothing to play\n");
         poll_player(at);
         front_dirty_ = true;
     }, now);
@@ -378,7 +381,7 @@ void App::select(int64_t now)
         id = PageId::Bt;
         bt_page_.open(bt_.role == BtRole::Headphones ? BtPage::Headphones : BtPage::Phone, now);
     } else if (focus_ != 0) {
-        fprintf(stderr, "funeos: %s has no page yet\n", items_[focus_].name);
+        log_info("funeos: %s has no page yet\n", items_[focus_].name);
         return;
     }
     for (size_t i = 0; i < items_.size(); i++)
@@ -715,7 +718,7 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
         bool rings = &pg == &artist_ && artist_.on_rings();
         local_play([this, rings, tracks, start](int64_t at) {
             if (!(rings ? player_->play_source(tracks, false) : player_->play(tracks, start)))
-                fprintf(stderr, "funeos: nothing to play\n");
+                log_info("funeos: nothing to play\n");
             poll_player(at);
         }, now);
         return;
@@ -1671,7 +1674,7 @@ void App::hub_play(int64_t now)
         return;
     local_play([this, tracks, start](int64_t at) {
         if (!player_->play(tracks, start))
-            fprintf(stderr, "funeos: nothing to play\n");
+            log_info("funeos: nothing to play\n");
         poll_player(at);
     }, now);
 }
@@ -1925,7 +1928,7 @@ void App::handle(const Event& e, int64_t now)
         break;
     }
     default:
-        fprintf(stderr, "funeos: event %d at %lld unmapped in this build\n", (int)e.kind, (long long)e.ms);
+        log_info("funeos: event %d at %lld unmapped in this build\n", (int)e.kind, (long long)e.ms);
         break;
     }
 }
@@ -1981,6 +1984,8 @@ void App::tick(int64_t now)
         home_pan(d, now);
     }
     now_ = now;
+    if (nudge_ != Nudge::Idle)
+        nudge(now);
     poll_player(now);
     record_play();
     int st = !player_ || player_->empty() ? 0 : player_->playing() ? 1 : 2;
@@ -2169,7 +2174,7 @@ void App::screen_off(int64_t now)
     black_pending_ = true;
     if (player_)
         player_->save_now();
-    printf("funeos: screen off at %lld\n", (long long)now);
+    log_info("funeos: screen off at %lld\n", (long long)now);
 }
 
 void App::wake(int64_t now)
@@ -2183,7 +2188,7 @@ void App::wake(int64_t now)
     full_redraw();
     if (over_ != Over::None)
         over_dirty_ = true;
-    printf("funeos: screen on at %lld\n", (long long)now);
+    log_info("funeos: screen on at %lld\n", (long long)now);
 }
 
 bool App::animating() const
@@ -2683,7 +2688,7 @@ void App::bt_scope_edge(int64_t now)
     if (s == scope_sent_ || !bt_send_)
         return;
     scope_sent_ = s;
-    printf("funeos: bluetooth scope %s posted\n", s ? "in" : "out");
+    log_info("funeos: bluetooth scope %s posted\n", s ? "in" : "out");
     BtCommand c;
     c.type = BtCommand::Scope;
     c.n = s ? 1 : 0;
@@ -2876,6 +2881,7 @@ void App::bt_model(const BtModel& m, int64_t now)
     if (bt_.up)
         bt_lost_ = false;
     phone_ = bt_phone(bt_, bt_scope());
+    nudge(now);
     bt_glyph_ = bt_connected(bt_, bt_scope()) != nullptr;
     bt_page_.set_visible(phase_ == Phase::Page && top() == PageId::Bt && over_ == Over::None);
     bt_page_.set_model(bt_, bt_present_, bt_lost_, now);
@@ -2899,7 +2905,8 @@ void App::bt_model(const BtModel& m, int64_t now)
             np_.set_variant(np_.want_variant(), now);
         }
     } else if (np_.variant() && phone_ != was) {
-        if (phone_.title != was.title || phone_.artist != was.artist || phone_.album != was.album)
+        if (phone_.title != was.title || phone_.artist != was.artist || phone_.album != was.album ||
+            phone_.img != was.img)
             np_.track_changed(now);
         else
             np_.invalidate();
@@ -2908,6 +2915,8 @@ void App::bt_model(const BtModel& m, int64_t now)
         np_.invalidate();
         album_.invalidate();
     }
+    if (phone_.img != was.img)
+        saver_.invalidate();
     if (over_ == Over::Volume && phone_.active) {
         std::string artist, title;
         track_text(artist, title);
@@ -2916,6 +2925,84 @@ void App::bt_model(const BtModel& m, int64_t now)
     }
     if (phase_ == Phase::Page && top() == PageId::Settings)
         settings_.set_info(settings_info(), now);
+}
+
+BtArtTarget App::art_target()
+{
+    BtArtTarget t;
+    if (phone_.connected && phone_.psm && !phone_.address.empty()) {
+        t.address = phone_.address;
+        t.psm = uint16_t(phone_.psm);
+        t.handle = phone_.img;
+    } else if (art_.serial) {
+        art_ = PhoneArt();
+        np_.invalidate();
+        saver_.invalidate();
+    }
+    return t;
+}
+
+void App::nudge(int64_t now)
+{
+    if (!phone_.connected) {
+        nudged_ = false;
+        nudge_ = Nudge::Idle;
+        return;
+    }
+    bool home = phone_.title == nudge_title_ && phone_.track == nudge_track_;
+    bool moved = !phone_.title.empty() && (!home || (!phone_.track && !phone_.img.empty()));
+    if (nudge_ == Nudge::Next && moved) {
+        nudge_ = Nudge::Back;
+        nudge_at_ = now;
+        nudge_img_ = phone_.img;
+        bt_post(BtCommand::Player, "", "Previous");
+    } else if (nudge_ == Nudge::Back && home && phone_.img != nudge_img_) {
+        nudge_ = Nudge::Settle;
+        nudge_at_ = now;
+        log_info("funeos: btart back on the paused track, handle [%s]\n", phone_.img.c_str());
+    }
+    if (nudge_ == Nudge::Settle && phone_.playing()) {
+        nudge_ = Nudge::Idle;
+        bt_post(BtCommand::Player, "", "Pause");
+    } else if (nudge_ == Nudge::Settle && now - nudge_at_ > 2000) {
+        nudge_ = Nudge::Idle;
+    } else if (nudge_ != Nudge::Idle && nudge_ != Nudge::Settle && now - nudge_at_ > 3000) {
+        log_info("funeos: btart next and back gave up on [%s]\n", phone_.title.c_str());
+        nudge_ = Nudge::Idle;
+        if (phone_.playing())
+            bt_post(BtCommand::Player, "", "Pause");
+    }
+}
+
+void App::phone_art(BtArtEvent e)
+{
+    if (e.type == BtArtEvent::Opened) {
+        art_ = PhoneArt();
+        art_.serial = e.serial;
+        art_.address = e.address;
+        if (!nudged_ && phone_.connected && phone_.status == "paused" && phone_.img.empty() && !phone_.title.empty()) {
+            nudged_ = true;
+            nudge_ = Nudge::Next;
+            nudge_title_ = phone_.title;
+            nudge_track_ = phone_.track;
+            nudge_img_.clear();
+            nudge_at_ = now_;
+            log_info("funeos: btart next and back for the paused track's art\n");
+            bt_post(BtCommand::Player, "", "Next");
+        }
+    } else if (e.type == BtArtEvent::Closed) {
+        if (e.serial != art_.serial)
+            return;
+        art_ = PhoneArt();
+    } else {
+        if (e.serial != art_.serial || !e.ok)
+            return;
+        art_.handle = e.handle;
+        art_.np = std::move(e.np);
+        art_.saver = std::move(e.saver);
+    }
+    np_.invalidate();
+    saver_.invalidate();
 }
 
 void App::bt_event(const BtEvent& e, int64_t now)

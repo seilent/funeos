@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include "../lib/util.h"
+#include "log.h"
 
 namespace fd {
 
@@ -51,7 +52,7 @@ void Markers::heartbeat(int64_t now)
     if (!healthy_ && first_ >= 0 && now - first_ >= (int64_t)healthy_s_ * 1000) {
         healthy_ = put(dir_ + "/funeos.healthy", "");
         if (healthy_)
-            fprintf(stderr, "funeos: healthy after %d s\n", healthy_s_);
+            log_info("funeos: healthy after %d s\n", healthy_s_);
     }
 }
 

@@ -5,6 +5,7 @@
 #include <cstring>
 #include <dirent.h>
 #include <pthread.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "util.h"
@@ -83,6 +84,15 @@ void Persist::write(const std::string& path, std::shared_ptr<const void> owner, 
     push(std::move(j));
 }
 
+void Persist::remove(const std::string& path, const std::string& keep)
+{
+    Job j;
+    j.path = path;
+    j.keep = keep;
+    j.unlink = true;
+    push(std::move(j));
+}
+
 void Persist::run()
 {
     lower_priority(5, false);
@@ -95,9 +105,13 @@ void Persist::run()
         q_.pop_front();
         busy_ = j.path;
         l.unlock();
-        bool ok = mkdirs(dir_of(j.path)) && write_atomic(j.path, j.segs, j.tmp);
-        if (!ok)
+        struct stat st;
+        if (j.unlink) {
+            if (stat(j.keep.c_str(), &st) == 0 && ::unlink(j.path.c_str()) == 0)
+                fsync_dir(dir_of(j.path));
+        } else if (!(mkdirs(dir_of(j.path)) && write_atomic(j.path, j.segs, j.tmp))) {
             fprintf(stderr, "funeos: persist %s failed\n", j.path.c_str());
+        }
         l.lock();
         busy_.clear();
         cv_.notify_all();

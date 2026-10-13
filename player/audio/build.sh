@@ -150,7 +150,7 @@ compile() {
     if [[ $obj -nt $src ]]; then
         local stale=0 h
         if [[ $own == 1 ]]; then
-            for h in "$here"/src/*.h "$here"/tests/*.h "$here/build.sh"; do
+            for h in "$here"/src/*.h "$here"/tests/*.h "$here/../lib/m3u.h" "$here/build.sh"; do
                 [[ $h -nt $obj ]] && stale=1
             done
         fi
@@ -230,6 +230,7 @@ build() {
     done
     list+=("$cxx|$here/tests/audio_tests.cpp|$obj/tests/audio_tests.o|-std=c++17 -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc -I$here/tests")
     list+=("$cxx|$here/tests/memsink.cpp|$obj/tests/memsink.o|-std=c++17 -Wextra -Wno-unused-parameter $inc")
+    list+=("$cxx|$here/../lib/m3u.cpp|$obj/tests/m3u.o|-std=c++17 -Wextra -Wno-unused-parameter")
 
     if [[ $target == mips ]]; then
         local gen=$out/$target/gen
@@ -280,7 +281,7 @@ build() {
     done
     local ldflags=(-Wl,--gc-sections -lpthread)
     [[ $target == mips ]] && ldflags=(-static -Wl,-T,"$here/src/rt.ld" "${ldflags[@]}")
-    "$cxx" $arch_flags -o "$out/$target/audio-tests" "$obj/tests/audio_tests.o" "$obj/tests/memsink.o" \
+    "$cxx" $arch_flags -o "$out/$target/audio-tests" "$obj/tests/audio_tests.o" "$obj/tests/memsink.o" "$obj/tests/m3u.o" \
         "${fa_objs[@]}" "${libobjs[@]}" "${ldflags[@]}"
     if [[ $target == mips ]]; then
         local tobjs

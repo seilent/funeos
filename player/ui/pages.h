@@ -6,6 +6,7 @@
 
 #include "../lib/playlists.h"
 #include "detail.h"
+#include "favorites.h"
 
 namespace fd {
 
@@ -15,7 +16,9 @@ class PlaylistRows : public ListModel {
 public:
     std::shared_ptr<const PlaylistSet> set;
     const Player* player = nullptr;
-    int count() const override { return 1 + (set ? (int)set->lists.size() : 0); }
+    const Favorites* favs = nullptr;
+    int count() const override { return 1 + (favs ? 1 : 0) + (set ? (int)set->lists.size() : 0); }
+    const Playlist* list(int row) const;
     void fill(int row, Row& out) const override;
     uint64_t key(int row, int) const override;
     bool find(uint64_t key, int& row, int& col) const override;
@@ -28,8 +31,12 @@ public:
     void open(std::shared_ptr<const Snapshot> s, std::shared_ptr<const PlaylistSet> p, const Player* pl, int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void set_playlists(std::shared_ptr<const PlaylistSet> p, int64_t now);
+    void set_favorites(const Favorites* f) { rows_.favs = f; }
     void sync(int64_t now);
-    bool stale() const { return rows_.player && rows_.player->slots() != slots_; }
+    bool stale() const
+    {
+        return (rows_.player && rows_.player->slots() != slots_) || (rows_.favs && rows_.favs->rev() != fav_rev_);
+    }
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
@@ -51,7 +58,7 @@ private:
     Chrome chrome_;
     PlaylistRows rows_;
     ListView list_;
-    uint32_t slots_ = 0;
+    uint32_t slots_ = 0, fav_rev_ = 0;
     std::string shown_count_, next_count_;
     int64_t count_at_ = -1;
 };

@@ -1,0 +1,28 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace fd {
+
+struct M3uItem {
+    std::string text, rel;
+    bool entry = false;
+    uint32_t ref = 0xFFFFFFFFu;
+};
+
+struct M3u {
+    std::string bom, eol = "\n";
+    std::vector<M3uItem> items;
+};
+
+std::string m3u_fold(std::string s);
+std::string clean_rel(const std::string& path);
+std::string m3u_rel(std::string line, const std::string& dir, const std::string& root);
+M3u m3u_parse(const std::vector<uint8_t>& raw, const std::string& dir, const std::string& root);
+std::vector<uint8_t> m3u_bytes(const M3u& m);
+std::string m3u_relative(const std::string& rel, const std::string& dir);
+size_t m3u_insert(M3u& m, size_t before, const std::string& rel, const std::string& dir);
+size_t m3u_remove(M3u& m, const std::string& rel);
+
+}

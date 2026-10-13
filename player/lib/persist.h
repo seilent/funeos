@@ -19,11 +19,13 @@ public:
     void stop();
     void write(const std::string& path, std::vector<uint8_t> data, const std::string& tmp = "");
     void write(const std::string& path, std::shared_ptr<const void> owner, std::vector<Segment> segs);
+    void remove(const std::string& path, const std::string& keep);
     void hold(const std::string& prefix);
 
 private:
     struct Job {
-        std::string path, tmp;
+        std::string path, tmp, keep;
+        bool unlink = false;
         std::vector<uint8_t> data;
         std::shared_ptr<const void> owner;
         std::vector<Segment> segs;

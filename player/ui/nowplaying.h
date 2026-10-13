@@ -8,6 +8,7 @@
 #include "../gfx/glyph.h"
 #include "../bt/bt.h"
 #include "btstate.h"
+#include "favorites.h"
 #include "player.h"
 #include "tiles.h"
 
@@ -17,7 +18,7 @@ std::string format_time(int64_t ms);
 
 class NowPlaying {
 public:
-    enum class Act { None, Back, Queue };
+    enum class Act { None, Back, Queue, Favorite };
 
     NowPlaying(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g) {}
     void set_player(Player* p) { player_ = p; }
@@ -38,6 +39,13 @@ public:
     void set_battery(const int* battery) { battery_ = battery; }
     void set_bluetooth(const bool* glyph) { bt_glyph_ = glyph; }
     void set_art(const PhoneArt* a) { art_ = a; }
+    void set_favorites(const Favorites* f) { favs_ = f; }
+    uint32_t shown_track() const { return variant_ ? kNone : shown_.track; }
+    void favorite_changed(int64_t now)
+    {
+        swap_at_[2] = now;
+        dirty_ = true;
+    }
     void set_phone(const BtPhone* p, BtSend* send)
     {
         phone_ = p;
@@ -67,6 +75,7 @@ private:
     void toggle_ring(int i, int64_t now);
     fx idle_alpha(int64_t now) const { return idle_fade_.at(now); }
     bool swapping(int64_t now) const;
+    bool heart_shown() const { return variant_ || shown_.track != kNone; }
     bool ticking() const;
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
 
@@ -91,6 +100,7 @@ private:
     bool bt_drawn_ = false;
     const BtPhone* phone_ = nullptr;
     const PhoneArt* art_ = nullptr;
+    const Favorites* favs_ = nullptr;
     BtSend* send_ = nullptr;
     bool variant_ = false;
     bool dirty_ = true;

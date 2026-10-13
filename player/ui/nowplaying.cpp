@@ -4,7 +4,6 @@
 #include <cstdio>
 
 #include "../core/curves.h"
-#include "../core/log.h"
 #include "accent.h"
 #include "detail.h"
 #include "roles.h"
@@ -189,7 +188,8 @@ bool NowPlaying::swapping(int64_t now) const
 void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus)
 {
     int size = px(tok::npRing), cy = px(tok::npRingY);
-    bool on[3] = {player_ && player_->shuffle(), player_ && player_->repeat() != fa::Repeat::Off, false};
+    bool on[3] = {player_ && player_->shuffle(), player_ && player_->repeat() != fa::Repeat::Off,
+                  favs_ && favs_->has(shown_.track)};
     const char* names[3] = {"shuffle", player_ && player_->repeat() == fa::Repeat::One ? "repeatOne" : "repeat", "heart"};
     if (variant_ && phone_) {
         on[0] = false;
@@ -200,7 +200,7 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus)
         names[2] = phone_->repeat == "singletrack" ? "repeatOne" : "repeat";
     }
     fx idle = idle_alpha(now);
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < (heart_shown() ? 3 : 2); i++) {
         if (!glyph_shown_[i].empty() && glyph_shown_[i] != names[i])
             swap_at_[i] = now;
         glyph_shown_[i] = names[i];
@@ -380,10 +380,8 @@ void NowPlaying::toggle_ring(int i, int64_t now)
     swap_at_[i] = now;
     if (i == 0)
         player_->toggle_shuffle();
-    else if (i == 1)
-        player_->cycle_repeat();
     else
-        log_info("funeos: rate has no ratings in this build\n");
+        player_->cycle_repeat();
     glyph_shown_[i].clear();
     shown_.next = current().next;
     dirty_ = true;
@@ -431,10 +429,14 @@ NowPlaying::Act NowPlaying::event(const Event& e, int64_t now)
         if (back_ring_hit(x, y))
             return Act::Back;
         fx half_w = (tok::npRingX1 - tok::npRingX0) / 2, half_h = tok::npRingY - (tok::npTitleY + tok::npNextPitch);
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < (heart_shown() ? 3 : 2); i++)
             if (x >= kRingX[i] - half_w && x < kRingX[i] + half_w && y >= tok::npRingY - half_h && y < tok::npRingY + half_h) {
                 ring_ = i;
                 title_focus_ = false;
+                if (i == 2 && !variant_) {
+                    dirty_ = true;
+                    return Act::Favorite;
+                }
                 toggle_ring(i, now);
                 return Act::None;
             }

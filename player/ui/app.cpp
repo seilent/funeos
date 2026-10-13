@@ -649,6 +649,35 @@ void App::hub_select(int64_t now)
     }
 }
 
+void App::set_favorites(Favorites* f)
+{
+    favs_ = f;
+    np_.set_favorites(f);
+    playlists_.set_favorites(f);
+    if (f && hub_.library())
+        f->set_library(hub_.library());
+}
+
+void App::toggle_favorite(int64_t now)
+{
+    std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+    uint32_t t = np_.shown_track();
+    if (!favs_ || !lib || t >= lib->tracks())
+        return;
+    bool on = false;
+    if (!storage_ && (!sys_ || sys_->mounted()) && favs_->failed()) {
+        toast_.show(now, "favorites not readable", "");
+        favs_->retry();
+        return;
+    }
+    if (storage_ || (sys_ && !sys_->mounted()) || !favs_->toggle(t, on)) {
+        toast_.show(now, "card not available", "");
+        return;
+    }
+    np_.favorite_changed(now);
+    toast_.show(now, on ? "added to favorites" : "removed from favorites", lib->str(lib->track(t).title));
+}
+
 void App::add_tracks(const std::vector<uint32_t>& tracks, bool next, const std::string& source, int64_t now)
 {
     int n = player_ ? player_->add(tracks, next) : 0;
@@ -1761,6 +1790,10 @@ void App::handle(const Event& e, int64_t now)
         return;
     case Ev::PrevHold:
     case Ev::NextHold:
+        if (e.kind == Ev::NextHold && (phase_ == Phase::Np || phase_ == Phase::NpEnter) && !np_.variant()) {
+            toggle_favorite(now);
+            return;
+        }
         if (player_ && !player_->empty()) {
             seek_dir_ = e.kind == Ev::NextHold ? 1 : -1;
             seek_track_ = player_->track();
@@ -1829,6 +1862,9 @@ void App::handle(const Event& e, int64_t now)
             break;
         case NowPlaying::Act::Queue:
             open_queue(now);
+            break;
+        case NowPlaying::Act::Favorite:
+            toggle_favorite(now);
             break;
         case NowPlaying::Act::None:
             break;
@@ -2249,6 +2285,8 @@ bool App::animating() const
         return true;
     if (phase_ == Phase::Page && top() == PageId::Playlists && playlists_.stale())
         return true;
+    if (favs_ && favs_->rev() != favs_rev_ && page_settled())
+        return true;
     if (phase_ == Phase::Page && top() == PageId::History && history_.stale(marks_))
         return true;
     if (phase_ == Phase::Page && top() == PageId::Album && album_.status_stale())
@@ -2555,6 +2593,8 @@ void App::frame(int64_t now, Presenter& p)
         tiles_.set_library(pending_);
         if (player_)
             player_->set_library(pending_);
+        if (favs_)
+            favs_->set_library(pending_);
         pending_.reset();
         newest_ = std::move(pending_newest_);
         history_.refresh(marks_, newest_, now);
@@ -2588,6 +2628,10 @@ void App::frame(int64_t now, Presenter& p)
     if (phase_ == Phase::Page && top() == PageId::Album && album_.status_stale())
         album_.invalidate();
     apply_lists(now);
+    if (favs_ && favs_->rev() != favs_rev_) {
+        favs_rev_ = favs_->rev();
+        np_.invalidate();
+    }
     if (phase_ == Phase::Page && top() == PageId::Playlists)
         playlists_.sync(now);
     if (phase_ == Phase::Page && top() == PageId::Eq)

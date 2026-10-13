@@ -268,6 +268,25 @@ bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap)
     return true;
 }
 
+int read_or_tmp(const std::string& path, std::vector<uint8_t>& out, size_t cap)
+{
+    out.clear();
+    struct stat st;
+    int found = 1;
+    for (const std::string& p : {path, path + ".tmp"}) {
+        if (stat(p.c_str(), &st) == 0) {
+            if (st.st_size < 0 || (size_t)st.st_size > cap)
+                return -EFBIG;
+            errno = 0;
+            return read_file(p, out, cap) ? found : -(errno ? errno : EIO);
+        }
+        if (errno != ENOENT && errno != ENOTDIR)
+            return -errno;
+        found++;
+    }
+    return 0;
+}
+
 bool mkdirs(const std::string& path)
 {
     if (path.empty())

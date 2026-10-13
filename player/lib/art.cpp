@@ -639,6 +639,25 @@ bool ArtService::take(ArtResult& r)
     return true;
 }
 
+void ArtService::fetch(const std::string& path)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        reads_.push_back(path);
+    }
+    cv_.notify_one();
+}
+
+bool ArtService::take_file(FileRead& out)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (read_done_.empty())
+        return false;
+    out = std::move(read_done_.front());
+    read_done_.pop_front();
+    return true;
+}
+
 void ArtService::post(ArtResult r)
 {
     {
@@ -778,22 +797,40 @@ void ArtService::run()
     recover();
     for (;;) {
         Job j;
+        FileRead fr;
+        bool read = false;
         {
             std::unique_lock<std::mutex> l(mu_);
             busy_ = false;
             cv_.notify_all();
-            cv_.wait(l, [this] { return quit_ || (!jobs_.empty() && !held_); });
+            cv_.wait(l, [this] { return quit_ || ((!jobs_.empty() || !reads_.empty()) && !held_); });
             if (quit_)
                 return;
-            if (hold_ && hold_->load()) {
+            if (!reads_.empty()) {
+                fr.path = std::move(reads_.front());
+                reads_.pop_front();
+                read = true;
+            } else if (hold_ && hold_->load()) {
                 cv_.wait_for(l, std::chrono::milliseconds(200));
                 continue;
+            } else {
+                j = std::move(jobs_.back());
+                jobs_.pop_back();
             }
-            j = std::move(jobs_.back());
-            jobs_.pop_back();
             busy_ = true;
         }
-        work(j);
+        if (!read) {
+            work(j);
+            continue;
+        }
+        fr.status = read_or_tmp(fr.path, fr.bytes, 1u << 20);
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            read_done_.push_back(std::move(fr));
+        }
+        uint64_t one = 1;
+        ssize_t n = write(efd_, &one, sizeof one);
+        (void)n;
     }
 }
 

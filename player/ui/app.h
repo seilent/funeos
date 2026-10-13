@@ -97,6 +97,7 @@ public:
     Hub& hub() { return hub_; }
     Quickplay& quickplay() { return qp_; }
     void set_marks(Marks* m) { marks_ = m; }
+    void set_favorites(Favorites* f);
     void set_scan(bool scanning, int found) { hub_.set_scan(scanning, found); }
     void set_sys(SysLink* s) { sys_ = s; }
     void set_prefs(PrefStore* p);
@@ -220,6 +221,7 @@ private:
     void cancel_touch();
     void run_queue_verb(const std::string& verb, uint32_t slot, int64_t now);
     void add_tracks(const std::vector<uint32_t>& tracks, bool next, const std::string& source, int64_t now);
+    void toggle_favorite(int64_t now);
     void draw_np_move(int64_t now, Presenter& p);
     void transport(const Event& e, int64_t now);
     void hub_play(int64_t now);
@@ -335,6 +337,8 @@ private:
 
     Quickplay qp_;
     Marks* marks_ = nullptr;
+    Favorites* favs_ = nullptr;
+    uint32_t favs_rev_ = 0;
     std::vector<uint32_t> newest_, pending_newest_;
     uint64_t last_played_ = 0;
     bool qp_front_ = false, pan_moving_ = false, front_dirty_ = true;

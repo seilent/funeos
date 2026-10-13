@@ -546,6 +546,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     ShotBt shot_bt_send;
     app.set_player(&player);
     app.set_marks(&marks);
+    Favorites favs;
+    favs.attach(nullptr, dirs.root, dirs.data);
+    favs.reread(nullptr);
+    app.set_favorites(&favs);
     setenv("TZ", "UTC0", 1);
     tzset();
     app.set_about(FUNEOS_VERSION, "/usr/bin/funeos", dirs.root);
@@ -909,6 +913,20 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             key(at + 1000, kind == "t8" ? Ev::PlayDouble : Ev::Next);
             end = at + 1000 + num(1, 0);
         }
+    } else if (kind == "fav") {
+        int at = now_playing(1, 1) + 1000;
+        std::string how = f.size() > 2 ? f[2] : "";
+        if (how == "card")
+            acts.push_back({at - 10, [&favs](int) { favs.reload(); }});
+        if (how == "tap")
+            tap(at, tok::npRingX2, tok::npRingY);
+        else
+            key(at, Ev::NextHold);
+        if (how == "off") {
+            at += 4000;
+            key(at, Ev::NextHold);
+        }
+        end = at + num(1, 500);
     } else if (kind == "queue" || kind == "queuex" || kind == "queuesheet") {
         int at = now_playing(1, 2) + 1000;
         tap(at, fx_int(60), fx_int(240));
@@ -1102,7 +1120,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|qp|qplong], hold:MS, "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
-                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], t8:MS[:N], t9:MS[:N], "
+                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], toast:MS\n");
         return 2;
     }
@@ -1166,6 +1184,7 @@ struct Readers : SysReaders {
     ArtService* art = nullptr;
     Persist* persist = nullptr;
     EqStore* eq = nullptr;
+    Favorites* favs = nullptr;
     Markers* mk = nullptr;
     std::string prefix, pause_file;
     bool safe = false, held = false, stopped = false;
@@ -1207,6 +1226,8 @@ struct Readers : SysReaders {
         if (eq)
             eq->hold(false);
         art->hold(false);
+        if (favs)
+            favs->reread(art);
         library->hold(false);
         held = false;
         log_info("funeos: sd readers resumed\n");
@@ -1511,6 +1532,11 @@ int main(int argc, char** argv)
     App app(fonts, tiles);
     app.set_player(&player);
     app.set_marks(&marks);
+    Favorites favs;
+    favs.attach(&persist, dirs.root, dirs.data);
+    app.set_favorites(&favs);
+    rd.favs = &favs;
+    favs.reread(&art);
     std::unique_ptr<SysAdapter> link;
     if (sys) {
         link = std::make_unique<SysAdapter>(*sys);
@@ -1666,6 +1692,10 @@ int main(int argc, char** argv)
             } else if (fd == art.event_fd()) {
                 if (tiles.pump())
                     app.art_ready();
+                FileRead fr;
+                while (art.take_file(fr))
+                    if (fr.path == favs.file())
+                        favs.loaded(fr.status, fr.bytes);
             } else if (sys && fd == sys->fd()) {
                 sys->on_uevent();
             } else if (relay_watched && fd == relay.event_fd()) {

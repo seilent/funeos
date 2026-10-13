@@ -56,6 +56,12 @@ struct ArtResult {
     Image img;
 };
 
+struct FileRead {
+    std::string path;
+    int status = 0;
+    std::vector<uint8_t> bytes;
+};
+
 class ArtService {
 public:
     ~ArtService();
@@ -68,6 +74,9 @@ public:
     void hold(bool on);
     int event_fd() const { return efd_; }
     bool take(ArtResult& r);
+    void fetch(const std::string& path);
+    bool running() const { return th_.joinable(); }
+    bool take_file(FileRead& out);
     uint32_t decoded() const { return decoded_.load(); }
     long peak_anon_kb() const { return peak_anon_.load(); }
 
@@ -98,6 +107,8 @@ private:
     std::condition_variable cv_;
     std::deque<Job> jobs_;
     std::deque<ArtResult> done_;
+    std::deque<std::string> reads_;
+    std::deque<FileRead> read_done_;
     std::vector<Bad> bad_;
     bool quit_ = false, sync_ = false, held_ = false, busy_ = false;
     int efd_ = -1;

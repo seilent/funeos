@@ -1,0 +1,55 @@
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+#include "../lib/m3u.h"
+#include "../lib/playlists.h"
+
+namespace fd {
+
+class ArtService;
+class Persist;
+
+class Favorites {
+public:
+    void attach(Persist* p, const std::string& root, const std::string& data_dir);
+    std::string file() const { return root_ + "/" + kFavoritesFile; }
+    void reread(ArtService* art);
+    void retry() { reread(art_); }
+    uint32_t fold_passes() const { return fold_passes_; }
+    void reload();
+    void loaded(int status, const std::vector<uint8_t>& raw);
+    void set_library(std::shared_ptr<const Snapshot> s);
+    bool ready() const { return ready_ && waiting_ == 0; }
+    bool failed() const { return failed_ && waiting_ == 0; }
+    bool has(uint32_t track) const;
+    bool toggle(uint32_t track, bool& on);
+    const Playlist& list() const { return list_; }
+    uint32_t rev() const { return rev_; }
+
+private:
+    void resolve();
+    void index();
+    void save();
+
+    Persist* persist_ = nullptr;
+    ArtService* art_ = nullptr;
+    std::string root_, data_, dir_;
+    std::shared_ptr<const Snapshot> snap_;
+    M3u doc_;
+    Playlist list_;
+    std::vector<uint32_t> sorted_;
+    std::unordered_map<std::string, std::string> alias_;
+    std::unordered_set<std::string> tried_;
+    uint64_t fold_stamp_ = 0;
+    uint32_t fold_passes_ = 0;
+    bool ready_ = false, failed_ = false, adopted_ = false;
+    int waiting_ = 0;
+    uint32_t rev_ = 1;
+};
+
+}

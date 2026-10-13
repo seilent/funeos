@@ -1,0 +1,199 @@
+#include "m3u.h"
+
+#include <algorithm>
+#include <string_view>
+
+namespace fd {
+
+namespace {
+
+std::string lead(const std::string& s) { return !s.empty() && (s[0] == '#' || (unsigned char)s[0] <= ' ') ? "./" + s : s; }
+
+std::string trim(std::string_view s)
+{
+    size_t a = 0, b = s.size();
+    while (a < b && (unsigned char)s[a] <= ' ')
+        a++;
+    while (b > a && (unsigned char)s[b - 1] <= ' ')
+        b--;
+    return std::string(s.substr(a, b - a));
+}
+
+bool extinf(const std::string& line) { return m3u_fold(line.substr(0, 7)) == "#extinf"; }
+
+int hex(char c)
+{
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+
+std::string uri_path(const std::string& s)
+{
+    std::string rest = s.substr(7);
+    if (rest.compare(0, 9, "localhost") == 0)
+        rest = rest.substr(9);
+    std::string out;
+    for (size_t i = 0; i < rest.size(); i++) {
+        int h, l;
+        if (rest[i] == '%' && i + 2 < rest.size() && (h = hex(rest[i + 1])) >= 0 && (l = hex(rest[i + 2])) >= 0) {
+            out += (char)(h * 16 + l);
+            i += 2;
+        } else {
+            out += rest[i];
+        }
+    }
+    return out;
+}
+
+}
+
+std::string m3u_fold(std::string s)
+{
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z')
+            c = (char)(c - 'A' + 'a');
+    return s;
+}
+
+std::string clean_rel(const std::string& path)
+{
+    std::vector<std::string> parts;
+    size_t a = 0;
+    while (a <= path.size()) {
+        size_t b = path.find('/', a);
+        if (b == std::string::npos)
+            b = path.size();
+        std::string seg = path.substr(a, b - a);
+        a = b + 1;
+        if (seg.empty() || seg == ".")
+            continue;
+        if (seg == "..") {
+            if (parts.empty())
+                return "";
+            parts.pop_back();
+            continue;
+        }
+        parts.push_back(seg);
+    }
+    std::string out;
+    for (const std::string& s : parts)
+        out += (out.empty() ? "" : "/") + s;
+    return out;
+}
+
+std::string m3u_rel(std::string line, const std::string& dir, const std::string& root)
+{
+    if (line.size() > 7 && m3u_fold(line.substr(0, 7)) == "file://")
+        line = uri_path(line);
+    std::replace(line.begin(), line.end(), '\\', '/');
+    if (line.empty())
+        return "";
+    if (line[0] == '/') {
+        std::string r = root + "/";
+        return line.compare(0, r.size(), r) == 0 ? clean_rel(line.substr(r.size())) : "";
+    }
+    return clean_rel(dir.empty() ? line : dir + "/" + line);
+}
+
+M3u m3u_parse(const std::vector<uint8_t>& raw, const std::string& dir, const std::string& root)
+{
+    M3u m;
+    size_t skip = raw.size() >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF ? 3 : 0;
+    m.bom.assign((const char*)raw.data(), skip);
+    std::string text((const char*)raw.data() + skip, raw.size() - skip);
+    size_t nl = text.find('\n');
+    if (nl != std::string::npos && nl > 0 && text[nl - 1] == '\r')
+        m.eol = "\r\n";
+    std::string group;
+    auto flush = [&] {
+        size_t a = 0;
+        while (a < group.size()) {
+            size_t b = group.find('\n', a);
+            b = b == std::string::npos ? group.size() : b + 1;
+            m.items.push_back({group.substr(a, b - a), "", false, 0xFFFFFFFFu});
+            a = b;
+        }
+        group.clear();
+    };
+    size_t a = 0;
+    while (a < text.size()) {
+        size_t b = text.find('\n', a);
+        b = b == std::string::npos ? text.size() : b + 1;
+        std::string raw_line = text.substr(a, b - a);
+        a = b;
+        std::string line = trim(raw_line);
+        if (line.empty()) {
+            flush();
+            m.items.push_back({raw_line, "", false, 0xFFFFFFFFu});
+        } else if (line[0] == '#') {
+            if (extinf(line))
+                flush();
+            if (!group.empty() || extinf(line))
+                group += raw_line;
+            else
+                m.items.push_back({raw_line, "", false, 0xFFFFFFFFu});
+        } else {
+            m.items.push_back({group + raw_line, m3u_rel(line, dir, root), true, 0xFFFFFFFFu});
+            group.clear();
+        }
+    }
+    flush();
+    return m;
+}
+
+std::vector<uint8_t> m3u_bytes(const M3u& m)
+{
+    std::vector<uint8_t> out(m.bom.begin(), m.bom.end());
+    for (const M3uItem& it : m.items)
+        out.insert(out.end(), it.text.begin(), it.text.end());
+    return out;
+}
+
+std::string m3u_relative(const std::string& rel, const std::string& dir)
+{
+    std::string d = clean_rel(dir), up;
+    while (!d.empty()) {
+        std::string head = d + "/";
+        if (rel.compare(0, head.size(), head) == 0)
+            return lead(up + rel.substr(head.size()));
+        size_t k = d.rfind('/');
+        d = k == std::string::npos ? "" : d.substr(0, k);
+        up += "../";
+    }
+    return lead(up + rel);
+}
+
+size_t m3u_insert(M3u& m, size_t before, const std::string& rel, const std::string& dir)
+{
+    if (m.items.empty() && m.bom.empty())
+        m.items.push_back({"#EXTM3U" + m.eol, "", false, 0xFFFFFFFFu});
+    size_t at = m.items.size(), n = 0;
+    for (size_t i = 0; i < m.items.size(); i++)
+        if (m.items[i].entry && n++ == before) {
+            at = i;
+            break;
+        }
+    if (at == m.items.size() && at > 0) {
+        std::string& last = m.items[at - 1].text;
+        if (!last.empty() && last.back() != '\n')
+            last += m.eol;
+    }
+    M3uItem it;
+    it.text = m3u_relative(rel, dir) + m.eol;
+    it.rel = rel;
+    it.entry = true;
+    m.items.insert(m.items.begin() + (long)at, it);
+    return at;
+}
+
+size_t m3u_remove(M3u& m, const std::string& rel)
+{
+    size_t n = 0;
+    for (size_t i = m.items.size(); i-- > 0;)
+        if (m.items[i].entry && m.items[i].rel == rel) {
+            m.items.erase(m.items.begin() + (long)i);
+            n++;
+        }
+    return n;
+}
+
+}

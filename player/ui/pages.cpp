@@ -28,12 +28,30 @@ void PlaylistRows::fill(int row, Row& out) const
         out.secondary = songs_label(player ? player->slots() : 0);
         return;
     }
-    const Playlist& p = set->lists[(size_t)row - 1];
-    out.primary = p.name;
-    out.secondary = songs_label(p.tracks.size());
+    const Playlist* p = list(row);
+    out.primary = p ? p->name : "";
+    out.secondary = songs_label(p ? p->tracks.size() : 0);
 }
 
-uint64_t PlaylistRows::key(int row, int) const { return row == 0 ? 1 : hash64(set->lists[(size_t)row - 1].source) | 2; }
+const Playlist* PlaylistRows::list(int row) const
+{
+    if (row <= 0)
+        return nullptr;
+    if (favs && row == 1)
+        return &favs->list();
+    size_t i = (size_t)row - (favs ? 2 : 1);
+    return set && i < set->lists.size() ? &set->lists[i] : nullptr;
+}
+
+uint64_t PlaylistRows::key(int row, int) const
+{
+    if (row == 0)
+        return 1;
+    if (favs && row == 1)
+        return 4;
+    const Playlist* p = list(row);
+    return p ? hash64(p->source) | 2 : 0;
+}
 
 bool PlaylistRows::find(uint64_t k, int& row, int& col) const
 {
@@ -67,6 +85,7 @@ void PlaylistsPage::open(std::shared_ptr<const Snapshot> s, std::shared_ptr<cons
     rows_.set = std::move(p);
     rows_.player = pl;
     slots_ = pl ? pl->slots() : 0;
+    fav_rev_ = rows_.favs ? rows_.favs->rev() : 0;
     list_.reset_model(&rows_, now, 0);
     list_.set_focus(0, 0, now, false);
     list_.scroll().set(0);
@@ -99,15 +118,15 @@ void PlaylistsPage::sync(int64_t now)
 {
     if (!stale())
         return;
-    slots_ = rows_.player->slots();
+    slots_ = rows_.player ? rows_.player->slots() : 0;
+    fav_rev_ = rows_.favs ? rows_.favs->rev() : 0;
     list_.reset_model(&rows_, now);
     dirty_ = true;
 }
 
 const Playlist* PlaylistsPage::focused() const
 {
-    int r = list_.focus_row();
-    return r > 0 && rows_.set && (size_t)r - 1 < rows_.set->lists.size() ? &rows_.set->lists[(size_t)r - 1] : nullptr;
+    return rows_.list(list_.focus_row());
 }
 
 Rect PlaylistsPage::content_rect() const { return {0, px(tok::queueRowsTop), kPortraitW, kPortraitH}; }

@@ -624,7 +624,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
     case Ev::KnobCcw: {
         int d = e.kind == Ev::KnobCw ? 1 : -1;
         if (editing_)
-            return step_value(d, now) ? Act::Changed : Act::None;
+            return step_value(-d, now) ? Act::Changed : Act::None;
         move(d, now);
         return Act::None;
     }

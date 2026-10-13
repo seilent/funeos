@@ -443,7 +443,7 @@ EqPage::Act EqPage::event(const Event& e, int64_t now)
     case Ev::KnobCcw: {
         int d = e.kind == Ev::KnobCw ? 1 : -1;
         if (editing_)
-            return step_value(d, false, now) ? Act::Changed : Act::None;
+            return step_value(-d, false, now) ? Act::Changed : Act::None;
         l.move(d, now);
         return Act::None;
     }

@@ -72,6 +72,7 @@ struct BtModel {
     std::vector<BtPlayer> players;
     int volume = 0;
     std::string last_phone, last_headset, last_phone_name;
+    uint32_t phone_forgets = 0;
 };
 
 struct BtEvent {
@@ -124,7 +125,7 @@ public:
     void set_role(BtRole r, const std::string& target, int64_t now);
     void connect(const std::string& dev, int64_t now);
     void disconnect(const std::string& dev);
-    void forget(const std::string& dev);
+    void forget(const std::string& dev, const char* why = "sheet");
     void open_pairing(int64_t now);
     void search(int64_t now);
     void pair(const std::string& dev, int64_t now);

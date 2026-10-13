@@ -419,7 +419,7 @@ void BtCore::begin_exit(int64_t now)
     for (auto& d : m_.devices)
         if (d.window_paired) {
             d.window_paired = false;
-            if (!m_.adapter.empty())
+            if (!m_.adapter.empty() && d.path != m_.last_phone)
                 call(kBluez, m_.adapter, "org.bluez.Adapter1", "RemoveDevice", {BtArg::path(d.path)});
         }
     sw_ = Switch();
@@ -981,15 +981,18 @@ void BtCore::disconnect(const std::string& path)
         call(kBluez, path, "org.bluez.Device1", "Disconnect");
 }
 
-void BtCore::forget(const std::string& path)
+void BtCore::forget(const std::string& path, const char* why)
 {
     if (refused("forget"))
         return;
+    const BtDevice* f = dev(path);
+    printf("funeos: bluetooth forget %s (%s)\n", f && !f->address.empty() ? f->address.c_str() : path.c_str(), why);
     if (dev(path) && !m_.adapter.empty())
         call(kBluez, m_.adapter, "org.bluez.Adapter1", "RemoveDevice", {BtArg::path(path)});
     if (m_.last_phone == path) {
         m_.last_phone.clear();
         m_.last_phone_name.clear();
+        m_.phone_forgets++;
     }
     if (m_.last_headset == path)
         m_.last_headset.clear();
@@ -1148,7 +1151,8 @@ void BtCore::check_device(BtDevice& d, int64_t now)
             return;
         d.window_paired = false;
         if (!fits) {
-            forget(d.path);
+            if (d.path != m_.last_phone)
+                forget(d.path, "window no source");
             return;
         }
         BtWindow w = m_.window;
@@ -1608,8 +1612,10 @@ void BtCore::tick(int64_t now)
     for (auto& d : m_.devices) {
         if (d.window_paired && d.uuids.empty() && d.paired_at >= 0 && now - d.paired_at >= kBtResolveMs) {
             d.window_paired = false;
-            forget(d.path);
-            continue;
+            if (d.path != m_.last_phone) {
+                forget(d.path, "window no uuids");
+                continue;
+            }
         }
         if (d.connected && d.paired && !d.resolved && !d.checked && !d.uuids.empty() && d.connected_at >= 0 &&
             now - d.connected_at >= kBtResolveMs)

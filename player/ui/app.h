@@ -261,6 +261,7 @@ private:
     void bt_scope_edge(int64_t now);
     void handle(const Event& e, int64_t now);
     void apply_bt_prefs(int64_t now);
+    void take_bt(const BtModel& m, int64_t now);
     void draw_np_variant(int64_t now, Presenter& p);
     int eq_output() const { return bt_sending_ ? 1 : 0; }
 
@@ -358,6 +359,8 @@ private:
     bool bt_present_ = false, bt_sending_ = false, bt_glyph_ = false, bt_lost_ = false;
     bool force_scope_ = false, scope_sent_ = false;
     BtPhone phone_;
+    uint32_t phone_forgets_ = 0;
+    bool bt_core_seen_ = false;
     PhoneArt art_;
     enum class Nudge { Idle, Next, Back, Settle } nudge_ = Nudge::Idle;
     bool nudged_ = false;

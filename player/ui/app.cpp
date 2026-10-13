@@ -2693,7 +2693,7 @@ void App::bt_scope_edge(int64_t now)
     c.type = BtCommand::Scope;
     c.n = s ? 1 : 0;
     bt_send_->post(c);
-    bt_model(bt_, now);
+    take_bt(bt_, now);
 }
 
 void App::bt_post(BtCommand::Type t, const std::string& path, const std::string& value)
@@ -2861,18 +2861,36 @@ void App::refresh_bt_sub(int64_t now)
 
 void App::apply_bt_prefs(int64_t now)
 {
+    if (!bt_core_seen_)
+        return;
     Prefs p = prefs();
     p.bt_role = bt_.role;
-    p.bt_last_phone = bt_address(bt_.last_phone);
-    p.bt_last_phone_name = bt_.last_phone_name;
+    bool forgot = bt_.phone_forgets != phone_forgets_;
+    phone_forgets_ = bt_.phone_forgets;
+    std::string phone = bt_address(bt_.last_phone);
+    if (forgot || !phone.empty()) {
+        if (forgot || phone != p.bt_last_phone || !bt_.last_phone_name.empty())
+            p.bt_last_phone_name = bt_.last_phone_name;
+        p.bt_last_phone = phone;
+    }
     p.bt_last_headset = bt_address(bt_.last_headset);
     if (p == prefs())
         return;
+    const std::string& was = prefs().bt_last_phone;
+    if (p.bt_last_phone != was)
+        printf("funeos: settings btLastPhone %s -> %s\n", was.empty() ? "none" : was.c_str(),
+               p.bt_last_phone.empty() ? "none" : p.bt_last_phone.c_str());
     apply_prefs(p, now);
     settings_.set_prefs(p, now);
 }
 
 void App::bt_model(const BtModel& m, int64_t now)
+{
+    bt_core_seen_ = true;
+    take_bt(m, now);
+}
+
+void App::take_bt(const BtModel& m, int64_t now)
 {
     now_ = now;
     BtPhone was = phone_;

@@ -106,7 +106,7 @@ License texts in `/usr/share/doc/funeos/licenses/`:
 | `zlib.txt` | zlib `LICENSE` |
 | `stb_truetype.txt`, `dr_libs.txt` | the license section at the end of `stb_truetype.h` and `dr_flac.h` |
 | `libmad.txt` | libmad `COPYING` (GPL-2.0) |
-| `libdemac.txt` | Rockbox `docs/COPYING` (GPL-2.0) |
+| `libdemac.txt` | Rockbox `COPYING` (GPL-2.0) |
 | `fdk-aac.txt` | FDK AAC `NOTICE` |
 | `alac.txt` | ALAC `LICENSE` (Apache-2.0) |
 | `libogg.txt`, `tremor.txt`, `opus.txt`, `opusfile.txt` | their `COPYING` |

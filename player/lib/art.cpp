@@ -27,7 +27,7 @@ constexpr char kThumbMagic[8] = {'F', 'D', 'T', 'H', 'U', 'M', 'B', '1'};
 constexpr size_t kThumbHead = 40;
 constexpr size_t kSrcBuf = 16 * 1024;
 constexpr uint32_t kTileBg = tok::color_tile;
-static_assert(kThumbSizes[0] == 174 && kThumbSizes[4] == 80, "DESIGN.md Image Sizes");
+static_assert(kThumbSizes[0] == 174 && kThumbSizes[4] == 80, "thumbnail sizes");
 
 struct Stream {
     int fd;

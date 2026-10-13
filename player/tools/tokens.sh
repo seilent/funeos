@@ -2,14 +2,12 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-design=${1:-$here/../../docs/DESIGN.md}
+src=${1:-$here/../ui/tokens.txt}
 out=${2:-$here/../ui/tokens.h}
 
 LC_ALL=C awk '
 BEGIN { n = 0 }
-/^```tokens$/ { on = 1; next }
-on && /^```$/ { on = 0; next }
-!on || NF == 0 { next }
+NF == 0 { next }
 NF != 5 { printf "tokens.sh: bad line %s\n", $0 > "/dev/stderr"; bad = 1; exit 1 }
 {
     name[n] = $1; value[n] = $2; unit[n] = $3; tag[n] = $4; src[n] = $5
@@ -61,6 +59,6 @@ END {
     print ""
     print "}"
 }
-' "$design" > "$out.tmp"
+' "$src" > "$out.tmp"
 mv "$out.tmp" "$out"
 echo "tokens.sh: $out"

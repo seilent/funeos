@@ -82,3 +82,8 @@ variant and restarts it.
 - docs/PLAYER.md: `funeos` build, rendering, input, playback, screens and device runs
 - docs/AUDIO.md: audio engine, decoders, DAC sequence, volume, queue, state and `funeos-play`
 - docs/DEVICE.md: device procedure, backup, flashing, launcher, dev loop and way back
+
+## License
+
+GPL-3.0-or-later with an additional permission for linking with fdk-aac and libdbus, see [LICENSE](LICENSE).
+Third party components and their licenses: [THIRD_PARTY.md](THIRD_PARTY.md).

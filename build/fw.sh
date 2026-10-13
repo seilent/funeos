@@ -24,14 +24,22 @@ EOF
 
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} dst=$repo/overlay/player
-    local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf")
-    [[ -f $o/mips/funeos && -f ${fonts[0]} && -f ${fonts[1]} && -f ${fonts[2]} ]] \
+    local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/OFL.txt")
+    [[ -f $o/mips/funeos && -f ${fonts[0]} && -f ${fonts[1]} && -f ${fonts[2]} && -f ${fonts[3]} ]] \
         || { echo "fw: no player build in $o, run player/build.sh mips" >&2; exit 1; }
     install -D -m 775 "$o/mips/funeos" "$dst/usr/bin/funeos"
     install -D -m 664 -t "$dst/usr/share/funeos/fonts" "${fonts[@]}"
-    local bt=${FUNEOS_BT_OUT:-$repo/player/bt/out}/bin
-    [[ -f $bt/bluetoothd && -f $bt/bluealsad ]] || { echo "fw: no Bluetooth build in $bt, run player/bt/build.sh" >&2; exit 1; }
-    install -D -m 775 -t "$dst/usr/libexec/funeos-bt" "$bt/bluetoothd" "$bt/bluealsad"
+    install -D -m 664 -t "$dst/usr/share/doc/funeos" "$repo/LICENSE" "$repo/THIRD_PARTY.md"
+    local bt=${FUNEOS_BT_OUT:-$repo/player/bt/out}
+    [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad ]] ||
+        { echo "fw: no Bluetooth build in $bt/bin, run player/bt/build.sh" >&2; exit 1; }
+    install -D -m 775 -t "$dst/usr/libexec/funeos-bt" "$bt/bin/bluetoothd" "$bt/bin/bluealsad"
+    local lic=("$o/licenses" "$o/audio/licenses" "$bt/licenses") d
+    rm -rf "$dst/usr/share/doc/funeos/licenses"
+    for d in "${lic[@]}"; do
+        compgen -G "$d/*.txt" > /dev/null || { echo "fw: no license texts in $d" >&2; exit 1; }
+        install -D -m 664 -t "$dst/usr/share/doc/funeos/licenses" "$d"/*.txt
+    done
 }
 
 run() {

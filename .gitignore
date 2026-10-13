@@ -6,3 +6,4 @@ overlay/player/usr/share/funeos/fonts/
 player/bt/out/
 overlay/player/usr/libexec/funeos-bt/bluetoothd
 overlay/player/usr/libexec/funeos-bt/bluealsad
+overlay/player/usr/share/doc/funeos/

@@ -307,6 +307,9 @@ st_bluez() {
         --disable-btpclient --disable-lsan --disable-ubsan --with-dbusconfdir=/etc/funeos-bt \
         --with-dbussystembusdir=/usr/share/dbus-1/system-services LIBS=-lncursesw
     make -j"$J" LDFLAGS="$LDFLAGS -all-static"
+    mkdir -p "$out/map"
+    rm -f src/bluetoothd
+    make src/bluetoothd LDFLAGS="$LDFLAGS -all-static -Wl,-Map,$out/map/bluetoothd.map"
     make install DESTDIR="$out/stage/bluez"
     rm -rf "$P/include/bluetooth"
     cp -r "$out/stage/bluez/usr/include/bluetooth" "$P/include/"
@@ -325,6 +328,9 @@ st_bluealsa() {
         --with-dbusconfdir=/etc/funeos-bt/system.d --with-alsaplugindir=/usr/lib/alsa-lib \
         --with-alsaconfdir=/usr/share/alsa/alsa.conf.d GDBUS_CODEGEN="$P/bin/gdbus-codegen"
     make -j"$J" LDFLAGS="$LDFLAGS -all-static"
+    mkdir -p "$out/map"
+    rm -f src/bluealsad
+    make -C src bluealsad LDFLAGS="$LDFLAGS -all-static -Wl,-Map,$out/map/bluealsad.map"
     make install DESTDIR="$out/stage/bluealsa"
 }
 
@@ -390,6 +396,23 @@ collect() {
     for f in dbus-daemon dbus-send dbus-monitor; do
         "$st" -o "$sd/$f" "$P/bin/$f"
     done
+    local lic=$out/licenses
+    mkdir -p "$lic"
+    cp "$S/bluez-5.87/COPYING" "$lic/bluez.txt"
+    cp "$S/bluez-5.87/COPYING.LIB" "$lic/bluez-lgpl.txt"
+    cp "$S/bluez-alsa-5.0.0/LICENSE" "$lic/bluez-alsa.txt"
+    cp "$S/dbus-1.16.2/COPYING" "$lic/dbus.txt"
+    cp "$S/glib-2.88.4/COPYING" "$lic/glib.txt"
+    cp "$S/pcre2-10.49/LICENCE.md" "$lic/pcre2.txt"
+    cp "$S/libffi-3.8.0/LICENSE" "$lic/libffi.txt"
+    cp "$S/sbc-2.2/COPYING.LIB" "$lic/sbc.txt"
+    cp "$S/libopenaptx-0.2.1/COPYING" "$lic/libopenaptx.txt"
+    cp "$S/libopenaptx-0.2.1/README" "$lic/libopenaptx-readme.txt"
+    cp "$S/ldacBT/LICENSE" "$lic/ldacBT.txt"
+    cp "$S/ldacBT/libldac/LICENSE" "$lic/libldac.txt"
+    cp "$S/ldacBT/libldac/NOTICE" "$lic/libldac-notice.txt"
+    cp "$S/fdk-aac-2.0.3/NOTICE" "$lic/fdk-aac.txt"
+    cp "$S/zlib-1.3.1/LICENSE" "$lic/zlib.txt"
     strings "$bin/bluealsad" | grep -x /data/funeos/bt/lib/bluealsa > /dev/null ||
         { echo "bt/build.sh: bluealsad storage dir is not /data/funeos/bt/lib/bluealsa" >&2; exit 1; }
     strings "$bin/bluetoothd" | grep -x /data/funeos/bt/lib/bluetooth > /dev/null ||

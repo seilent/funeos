@@ -17,6 +17,8 @@ headers=(
 )
 demac_rev=a6b7321d9f8b2ec4d4b810391d5eb377b25d850d
 demac_url=https://raw.githubusercontent.com/Rockbox/rockbox/$demac_rev/lib/rbcodec/codecs/demac/libdemac
+demac_copying_url=https://raw.githubusercontent.com/Rockbox/rockbox/$demac_rev/docs/COPYING
+demac_copying_sha=a45932c79317d15116eadbf1c9c6fc59117ec3c4621db3a876066defa723963b
 demac_files=(
     "crc.c b99e43635d495aba13484df7b7cff59186d0167d873ffa0db9506488036ce413"
     "decoder.c 623cd16fbada395dfecc04b3c6fa7059809bd9bb1de8b00e0808ac06b30127dd"
@@ -81,6 +83,7 @@ for d in "${demac_files[@]}"; do
     read -r name sha <<<"$d"
     fetch "$demac_url/$name" "$demac/$name" "$sha"
 done
+fetch "$demac_copying_url" "$demac/COPYING" "$demac_copying_sha"
 for d in "${tarballs[@]}"; do
     read -r name url sha <<<"$d"
     fetch "$url" "$cache/src/$name.tar.gz" "$sha"
@@ -95,6 +98,19 @@ ogg=$cache/src/libogg-1.3.5
 tremor=$cache/src/tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad
 opus=$cache/src/opus-1.5.2
 opusfile=$cache/src/opusfile-0.12
+
+lic=$out/licenses
+mkdir -p "$lic"
+cp "$mad/COPYING" "$lic/libmad.txt"
+cp "$demac/COPYING" "$lic/libdemac.txt"
+cp "$fdk/NOTICE" "$lic/fdk-aac.txt"
+cp "$alac/../LICENSE" "$lic/alac.txt"
+cp "$ogg/COPYING" "$lic/libogg.txt"
+cp "$tremor/COPYING" "$lic/tremor.txt"
+cp "$opus/COPYING" "$lic/opus.txt"
+cp "$opusfile/COPYING" "$lic/opusfile.txt"
+cp "$tinyalsa/NOTICE" "$lic/tinyalsa.txt"
+sed -n '/^This software is available as a choice/,$p' "$cache/inc/dr_flac.h" | sed '$d' > "$lic/dr_libs.txt"
 
 mk_list() {
     sed -n "/^$2 = /,/^\$/p" "$1" | grep -o '[A-Za-z0-9_/]*\.c'

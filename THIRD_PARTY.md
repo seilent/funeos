@@ -1,0 +1,138 @@
+# Third Party Components
+
+funeos's own code is GPL-3.0-or-later with the additional permission in [LICENSE](LICENSE). The `player` image and
+its binaries contain the components below, taken from the link maps of `funeos`, `bluetoothd` and `bluealsad`.
+Each release attaches the source asset named in the tables; `player/build.sh`, `player/audio/build.sh` and
+`player/bt/build.sh` fetch the same files and check them by sha256. The image carries the license text of each
+component in `/usr/share/doc/funeos/licenses/`, copied from these sources.
+
+## funeos (`/usr/bin/funeos`)
+
+| Component | Version | License | Upstream | Source asset |
+|---|---|---|---|---|
+| libmad | 0.15.1b | GPL-2.0-or-later | https://deb.debian.org/debian/pool/main/libm/libmad/ | `libmad-0.15.1b.tar.gz` (Debian `libmad_0.15.1b.orig.tar.gz`) |
+| libdemac (Rockbox) | `a6b7321d` | GPL-2.0-or-later | https://github.com/Rockbox/rockbox/tree/a6b7321d9f8b2ec4d4b810391d5eb377b25d850d/lib/rbcodec/codecs/demac/libdemac | `libdemac-a6b7321d.tar.gz` (the 20 files `player/audio/build.sh` pins) |
+| FDK AAC | 2.0.3 | Software License for The Fraunhofer FDK AAC Codec Library for Android | https://github.com/mstorsjo/fdk-aac | `fdk-aac-2.0.3.tar.gz` |
+| ALAC | `c38887c5` | Apache-2.0 | https://github.com/macosforge/alac | `alac-c38887c5c5e64a4b31108733bd79ca9b2496d987.tar.gz` |
+| libogg | 1.3.5 | BSD-3-Clause | https://xiph.org/ogg/ | `libogg-1.3.5.tar.gz` |
+| Tremor | `820fb323` | BSD-3-Clause | https://gitlab.xiph.org/xiph/tremor | `tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad.tar.gz` |
+| Opus | 1.5.2 | BSD-3-Clause | https://opus-codec.org/ | `opus-1.5.2.tar.gz` |
+| opusfile | 0.12 | BSD-3-Clause | https://opus-codec.org/ | `opusfile-0.12.tar.gz` |
+| tinyalsa | 2.0.0 | BSD-3-Clause | https://github.com/tinyalsa/tinyalsa | `tinyalsa-2.0.0.tar.gz` |
+| libjpeg-turbo | 2.1.5.1 | IJG and BSD-3-Clause | https://github.com/libjpeg-turbo/libjpeg-turbo | `libjpeg-turbo-2.1.5.1.tar.gz` |
+| libspng | 0.7.4 | BSD-2-Clause | https://github.com/randy408/libspng | `libspng-0.7.4.tar.gz` |
+| zlib | 1.3.1 | Zlib | https://zlib.net/ | `zlib-1.3.1.tar.gz` |
+| dr_flac, dr_wav (dr_libs) | `dfe83776` | Unlicense or MIT-0 | https://github.com/mackron/dr_libs | `dr_flac.h`, `dr_wav.h` |
+| stb_truetype | `6e9f34d5` | MIT or Unlicense | https://github.com/nothings/stb | `stb_truetype.h` |
+| libdbus | 1.16.2 | AFL-2.1 or GPL-2.0-or-later | https://dbus.freedesktop.org/ | `dbus-1.16.2.tar.xz` |
+| musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
+| libstdc++, libgcc, libgcc_eh | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached (the exception covers the linked runtime) |
+
+## bluetoothd (`/usr/libexec/funeos-bt/bluetoothd`)
+
+| Component | Version | License | Upstream | Source asset |
+|---|---|---|---|---|
+| BlueZ (daemon, `libbluetooth-internal`, `libshared-glib`, `libgdbus-internal`) | 5.87 | GPL-2.0-or-later and LGPL-2.1-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` |
+| GLib | 2.88.4 | LGPL-2.1-or-later | https://gitlab.gnome.org/GNOME/glib | `glib-2.88.4.tar.xz` |
+| libdbus | 1.16.2 | AFL-2.1 or GPL-2.0-or-later | https://dbus.freedesktop.org/ | `dbus-1.16.2.tar.xz` |
+| musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
+| libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
+
+## bluealsad (`/usr/libexec/funeos-bt/bluealsad`)
+
+| Component | Version | License | Upstream | Source asset |
+|---|---|---|---|---|
+| bluez-alsa | 5.0.0 | MIT | https://github.com/arkq/bluez-alsa | `bluez-alsa-5.0.0.tar.gz` |
+| libbluetooth (BlueZ) | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` |
+| GLib (glib, gio, gobject, gmodule) | 2.88.4 | LGPL-2.1-or-later | https://gitlab.gnome.org/GNOME/glib | `glib-2.88.4.tar.xz` |
+| PCRE2 | 10.49 | BSD-3-Clause with the PCRE2 exception | https://github.com/PCRE2Project/pcre2 | `pcre2-10.49.tar.bz2` |
+| libffi | 3.8.0 | MIT | https://github.com/libffi/libffi | `libffi-3.8.0.tar.gz` |
+| SBC | 2.2 | LGPL-2.1-or-later | https://www.kernel.org/pub/linux/bluetooth/ | `sbc-2.2.tar.xz` |
+| libopenaptx | 0.2.1 | GPL-3.0-or-later | https://github.com/pali/libopenaptx | `libopenaptx-0.2.1.tar.gz` |
+| ldacBT | `6579bd58` | Apache-2.0 | https://github.com/EHfive/ldacBT | `ldacBT-6579bd58.tar.gz` (`git archive`, `gzip -n`, sha256 `167adbc52c0f6df4f70133861fa5e487a4416f00e8fae5934a1b2911af8bb116`) |
+| libldac | `82b6a1ab` | Apache-2.0 | https://android.googlesource.com/platform/external/libldac | `libldac-82b6a1ab.tar.gz` (`git archive`, `gzip -n`, sha256 `e27e0b593f40a74a3c42f68ed6109cc09c958c8f52c6628c4623cf2bdbe1fbf8`) |
+| FDK AAC | 2.0.3 | Software License for The Fraunhofer FDK AAC Codec Library for Android | https://github.com/mstorsjo/fdk-aac | `fdk-aac-2.0.3.tar.gz` |
+| zlib | 1.3.1 | Zlib | https://zlib.net/ | `zlib-1.3.1.tar.gz` |
+| musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
+| libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
+
+## Overlay Files
+
+| File | Derived from | License |
+|---|---|---|
+| `/etc/funeos-bt/system.conf` | dbus 1.16.2 `bus/system.conf.in` | AFL-2.1 or GPL-2.0-or-later |
+| `/etc/funeos-bt/system.d/bluetooth.conf` | BlueZ 5.87 `src/bluetooth.conf` | GPL-2.0-or-later |
+| `/etc/funeos-bt/main.conf.in` | BlueZ 5.87 `src/main.conf` | GPL-2.0-or-later |
+| `/etc/funeos-bt/system.d/org.bluealsa.conf` | bluez-alsa 5.0.0 `src/bluealsa.conf.in` | MIT |
+
+## Fonts
+
+| Font | Version | License | Upstream | Source asset |
+|---|---|---|---|---|
+| Selawik (`/usr/share/funeos/fonts`) | 1.01 | OFL-1.1 | https://github.com/microsoft/Selawik | `OFL.txt` installed next to the faces |
+
+Copyright 2015, Microsoft Corporation (www.microsoft.com), with Reserved Font Name Selawik.
+
+## Copyright Notices
+
+- ALAC: Copyright (c) 2011 Apple Inc. All rights reserved.
+- libogg, Tremor: Copyright (c) 2002, Xiph.org Foundation.
+- Opus: Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic, Jean-Marc Valin, Timothy B. Terriberry, CSIRO, Gregory
+  Maxwell, Mark Borgerding, Erik de Castro Lopo, Mozilla, Amazon.
+- opusfile: Copyright (c) 1994-2013 Xiph.Org Foundation and contributors.
+- tinyalsa: Copyright 2011, The Android Open Source Project.
+- libjpeg-turbo: Copyright (C)2009-2023 D. R. Commander. All Rights Reserved. Copyright (C)2015 Viktor Szathmáry.
+  All Rights Reserved. This software is based in part on the work of the Independent JPEG Group (copyright (C)
+  1991-2020, Thomas G. Lane, Guido Vollbeding).
+- libspng: Copyright (c) 2018-2023, Randy <randy408@protonmail.com>. All rights reserved.
+- zlib: (C) 1995-2024 Jean-loup Gailly and Mark Adler.
+- dr_libs: Copyright 2023 David Reid.
+- stb_truetype: Copyright (c) 2017 Sean Barrett.
+- musl: Copyright © 2005-2020 Rich Felker, et al.
+- bluez-alsa: Copyright (c) 2016-2025 BlueALSA developers.
+- PCRE2: Copyright (c) 1997-2007 University of Cambridge, Copyright (c) 2007-2024 Philip Hazel, Copyright (c)
+  2010-2024 Zoltan Herczeg, Copyright (c) 2009-2024 Zoltan Herczeg (SLJIT).
+- libffi: Copyright (c) 1996-2026 Anthony Green, Red Hat, Inc and others.
+- libldac: Copyright (C) 2003 - 2017 Sony Corporation.
+- ldacBT: Copyright 2018-2019 Huang-Huang Bao.
+
+License texts in `/usr/share/doc/funeos/licenses/`:
+
+| File | Component |
+|---|---|
+| `musl.txt` | musl `COPYRIGHT` |
+| `libjpeg-turbo.txt`, `libjpeg-turbo-ijg.txt` | libjpeg-turbo `LICENSE.md`, `README.ijg` |
+| `libspng.txt` | libspng `LICENSE` |
+| `zlib.txt` | zlib `LICENSE` |
+| `stb_truetype.txt`, `dr_libs.txt` | the license section at the end of `stb_truetype.h` and `dr_flac.h` |
+| `libmad.txt` | libmad `COPYING` (GPL-2.0) |
+| `libdemac.txt` | Rockbox `docs/COPYING` (GPL-2.0) |
+| `fdk-aac.txt` | FDK AAC `NOTICE` |
+| `alac.txt` | ALAC `LICENSE` (Apache-2.0) |
+| `libogg.txt`, `tremor.txt`, `opus.txt`, `opusfile.txt` | their `COPYING` |
+| `tinyalsa.txt` | tinyalsa `NOTICE` |
+| `bluez.txt`, `bluez-lgpl.txt` | BlueZ `COPYING` (GPL-2.0), `COPYING.LIB` (LGPL-2.1) |
+| `bluez-alsa.txt` | bluez-alsa `LICENSE` |
+| `dbus.txt` | dbus `COPYING` (AFL-2.1 and GPL-2.0) |
+| `glib.txt` | GLib `COPYING` (LGPL-2.1) |
+| `pcre2.txt` | PCRE2 `LICENCE.md` |
+| `libffi.txt` | libffi `LICENSE` |
+| `sbc.txt` | SBC `COPYING.LIB` (LGPL-2.1) |
+| `libopenaptx.txt`, `libopenaptx-readme.txt` | libopenaptx `COPYING` (GPL-3.0), `README` |
+| `ldacBT.txt` | ldacBT `LICENSE` (Apache-2.0) |
+| `libldac.txt`, `libldac-notice.txt` | libldac `LICENSE` (Apache-2.0), `NOTICE` |
+
+## Patents
+
+The FDK AAC license grants no patent rights. AAC decoding in `funeos` and AAC in `bluealsad` may need a patent
+license where AAC patents apply.
+
+## Known License Conflicts
+
+The release ships as built:
+- The `.upt` carries the Hidizs AP80's stock HiBy OS kernel and rootfs, fonts included, unchanged.
+- `funeos` links libmad and libdemac (GPL-2.0-or-later) together with FDK AAC.
+- `bluealsad` links libbluetooth (GPL-2.0-or-later) and libopenaptx (GPL-3.0-or-later) together with FDK AAC.
+- libopenaptx's README adds use restrictions beyond GPL-3.0-or-later; `bluealsad` ships with it as built.
+
+The permission in LICENSE covers only funeos's own code.

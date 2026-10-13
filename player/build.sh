@@ -16,6 +16,10 @@ stb_url=https://raw.githubusercontent.com/nothings/stb/6e9f34d5429cf16790ec43c9b
 stb_sha=ecd30b05e0dd4fea3a13c26810dd9e1992dc379049482c393d5a19e6b5090aab
 font_url=https://github.com/microsoft/Selawik/releases/download/1.01/Selawik_Release.zip
 font_sha=3f62c51e05e3b5a1e6241cf92a371f0be2ea1183aa87b30718bbd40832a8d423
+ofl_url=https://raw.githubusercontent.com/microsoft/Selawik/89362e84731d1f5777fa078fd4d5ebbd339e4378/LICENSE.txt
+ofl_sha=77b7c2506d4efb22e09c8ccf10159f4956eab3ef7c007fef95de136bcf45300c
+musl_url="https://git.musl-libc.org/cgit/musl/plain/COPYRIGHT?h=v1.2.6"
+musl_sha=b870108ec5e7790e9f9919064f1b9421d62d5f9b0e6c230c6adf7ea2da62e97b
 jpeg_ver=2.1.5.1
 jpeg_url=https://github.com/libjpeg-turbo/libjpeg-turbo/archive/refs/tags/${jpeg_ver}.tar.gz
 jpeg_sha=61846251941e5791005fb7face196eec24541fce04f12570c308557529e92c75
@@ -72,6 +76,17 @@ deps() {
     fetch "$font_url" "$cache/Selawik_Release.zip" "$font_sha"
     mkdir -p "$out/fonts"
     unzip -o -q -j "$cache/Selawik_Release.zip" selawkl.ttf selawk.ttf selawkb.ttf -d "$out/fonts"
+    fetch "$ofl_url" "$cache/Selawik-LICENSE.txt" "$ofl_sha"
+    cp "$cache/Selawik-LICENSE.txt" "$out/fonts/OFL.txt"
+    fetch "$musl_url" "$cache/musl-1.2.6-COPYRIGHT" "$musl_sha"
+    mkdir -p "$out/licenses"
+    cp "$cache/musl-1.2.6-COPYRIGHT" "$out/licenses/musl.txt"
+    cp "$jpeg_dir/LICENSE.md" "$out/licenses/libjpeg-turbo.txt"
+    cp "$jpeg_dir/README.ijg" "$out/licenses/libjpeg-turbo-ijg.txt"
+    cp "$spng_dir/LICENSE" "$out/licenses/libspng.txt"
+    cp "$zlib_dir/LICENSE" "$out/licenses/zlib.txt"
+    sed -n '/^This software is available under 2 licenses/,$p' "$cache/inc/stb_truetype.h" | sed '$d' \
+        > "$out/licenses/stb_truetype.txt"
 }
 
 toolchain() {

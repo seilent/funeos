@@ -32,6 +32,8 @@ bool log_info_on() { return g_on.load(); }
 
 bool log_rotate(size_t cap)
 {
+    fflush(stdout);
+    fflush(stderr);
     struct stat out, err;
     if (fstat(1, &out) != 0 || !S_ISREG(out.st_mode) || (size_t)out.st_size < cap)
         return false;
@@ -44,8 +46,6 @@ bool log_rotate(size_t cap)
     if (path.empty() || path[0] != '/' || path.find(" (deleted)") != std::string::npos)
         return false;
     bool both = fstat(2, &err) == 0 && err.st_dev == out.st_dev && err.st_ino == out.st_ino;
-    fflush(stdout);
-    fflush(stderr);
     if (rename(path.c_str(), (path + ".1").c_str()) != 0)
         return false;
     int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);

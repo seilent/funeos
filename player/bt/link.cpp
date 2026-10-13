@@ -107,6 +107,7 @@ void BtLink::end_live(bool pause_phone, const char* why, int64_t now)
         c.type = BtCommand::Player;
         c.value = "Pause";
         bt_->post(c);
+        paused_at_ = now;
     }
     c.type = BtCommand::Release;
     c.path = live_path_;

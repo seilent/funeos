@@ -25,6 +25,10 @@ constexpr int64_t kBtVolumeSettleMs = 1000;
 constexpr int kBtSettleV = 8;
 constexpr int64_t kBtPositionMs = 1000;
 constexpr int64_t kBtDisconnectMs = 2500;
+constexpr int64_t kBtArtGateMs = 1000;
+constexpr int64_t kBtStallMs = 2000;
+constexpr int64_t kBtStallPlayMs = 500;
+constexpr int64_t kBtStallGapMs = 10000;
 
 extern const char* const kBtSinkUuid;
 extern const char* const kBtSourceUuid;

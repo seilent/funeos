@@ -36,6 +36,7 @@ public:
     bool receiving() const { return !live_path_.empty(); }
     bool sending() const { return !src_path_.empty(); }
     bool bt_audio() const;
+    int64_t paused_at() const { return paused_at_; }
 
     static fa::PcmFormat pcm_format(uint32_t code, uint32_t rate, uint32_t channels);
     static bool pipe_format(uint32_t code, fa::PipeFormat& out);
@@ -62,7 +63,7 @@ private:
     BtModel m_;
     std::set<std::string> connected_;
     std::string live_path_, src_path_, reattach_path_, skipped_path_;
-    int64_t reattach_until_ = -1, abs_hold_until_ = -1;
+    int64_t reattach_until_ = -1, abs_hold_until_ = -1, paused_at_ = -1;
     bool abs_pending_ = false, held_ = false;
     uint32_t abs_frames_ = 0;
     uint32_t live_rate_ = 0, sent_delay_ = UINT32_MAX, pcm_delay_ = 0;

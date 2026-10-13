@@ -2033,6 +2033,7 @@ void App::tick(int64_t now)
         held_play_ = nullptr;
         f(now);
     }
+    bt_stall(now);
     if (bt_.window != BtWindow::None)
         refresh_bt_sub(now);
     bt_scope_edge(now);
@@ -2063,6 +2064,16 @@ int64_t App::wake_at() const
         take(guard_.deadline());
     if (bt_.window != BtWindow::None)
         take(bt_page_.wake_at(now_));
+    if (phone_.active)
+        take(phone_active_at_ + kBtArtGateMs);
+    if (stall_play_ >= 0)
+        take(stall_play_);
+    if (stall_echo_ && stall_echo_end_ >= 0)
+        take(stall_echo_end_);
+    if (pause_at_ >= 0)
+        take(pause_at_ + kBtStallMs);
+    if (stall_at_ >= 0 && stall_armed_)
+        take(std::max(stall_at_ + kBtStallMs, stall_last_ >= 0 ? stall_last_ + kBtStallGapMs : 0));
     take(eqs_.due());
     if (eqs_.listing())
         take(now_ + 50);
@@ -2677,9 +2688,10 @@ void App::frame(int64_t now, Presenter& p)
 void App::set_bt(BtSend* s)
 {
     bt_send_ = s;
+    tap_.app = this;
     bt_present_ = s != nullptr;
-    bt_page_.set_send(s);
-    np_.set_phone(&phone_, s);
+    bt_page_.set_send(s ? &tap_ : nullptr);
+    np_.set_phone(&phone_, s ? &tap_ : nullptr);
     bt_page_.set_model(bt_, bt_present_, bt_lost_, now_);
     refresh_bt_sub(now_);
     scope_sent_ = !bt_scope();
@@ -2717,7 +2729,32 @@ void App::bt_post(BtCommand::Type t, const std::string& path, const std::string&
     c.type = t;
     c.path = path;
     c.value = value;
-    bt_send_->post(c);
+    tap_.post(c);
+}
+
+void App::BtTap::post(const BtCommand& c)
+{
+    app->phone_sent(c);
+    app->bt_send_->post(c);
+}
+
+void App::phone_sent(const BtCommand& c)
+{
+    if (c.type != BtCommand::Player)
+        return;
+    if (stall_play_ >= 0)
+        stall_drop();
+    if (c.value == "Pause")
+        pause_at_ = now_;
+}
+
+void App::set_phone_paused(int64_t at)
+{
+    if (at <= pause_at_)
+        return;
+    pause_at_ = at;
+    if (stall_play_ >= 0)
+        stall_drop();
 }
 
 void App::set_bt_sending(bool sending)
@@ -2912,7 +2949,10 @@ void App::take_bt(const BtModel& m, int64_t now)
     if (bt_.up)
         bt_lost_ = false;
     phone_ = bt_phone(bt_, bt_scope());
+    if (phone_.active && !was.active)
+        phone_active_at_ = now;
     nudge(now);
+    bt_stall(now);
     bt_glyph_ = bt_connected(bt_, bt_scope()) != nullptr;
     bt_page_.set_visible(phase_ == Phase::Page && top() == PageId::Bt && over_ == Over::None);
     bt_page_.set_model(bt_, bt_present_, bt_lost_, now);
@@ -2964,13 +3004,81 @@ BtArtTarget App::art_target()
     if (phone_.connected && phone_.psm && !phone_.address.empty()) {
         t.address = phone_.address;
         t.psm = uint16_t(phone_.psm);
-        t.handle = phone_.img;
-    } else if (art_.serial) {
+        if (!art_gated(now_))
+            t.handle = phone_.img;
+        else if (art_busy_)
+            t.handle = art_handle_;
+        if (t.handle != art_handle_)
+            art_busy_ = !t.handle.empty();
+        art_handle_ = t.handle;
+        return t;
+    }
+    art_handle_.clear();
+    art_busy_ = false;
+    if (art_.serial) {
         art_ = PhoneArt();
         np_.invalidate();
         saver_.invalidate();
     }
     return t;
+}
+
+bool App::art_gated(int64_t now) const
+{
+    return stall_echo_ || (phone_.playing() && (!phone_.active || now - phone_active_at_ < kBtArtGateMs));
+}
+
+void App::stall_drop()
+{
+    stall_play_ = -1;
+    stall_echo_ = false;
+}
+
+void App::bt_stall(int64_t now)
+{
+    auto send = [&](const char* m) {
+        if (!bt_send_)
+            return;
+        BtCommand c;
+        c.type = BtCommand::Player;
+        c.value = m;
+        bt_send_->post(c);
+    };
+    bool here = bt_scope() && phone_.connected;
+    bool local = held_play_ || (player_ && player_->playing());
+    bool turned = phone_.playing() && stall_status_ != phone_.status;
+    stall_status_ = phone_.status;
+    if (!here || (stall_play_ >= 0 && (nudge_ != Nudge::Idle || local)))
+        stall_drop();
+    if (stall_play_ >= 0 && now >= stall_play_) {
+        stall_play_ = -1;
+        stall_echo_end_ = now + kBtStallMs;
+        send("Play");
+    }
+    if (stall_echo_ && stall_play_ < 0 && (turned || phone_.active || now >= stall_echo_end_))
+        stall_echo_ = false;
+    bool steady = phone_.active && now - phone_active_at_ >= kBtArtGateMs;
+    if (steady || !phone_.connected ||
+        (!stall_echo_ && (phone_.status == "paused" || phone_.status == "stopped")))
+        stall_armed_ = true;
+    if (local)
+        stall_armed_ = false;
+    bool held = pause_at_ >= 0 && now - pause_at_ < kBtStallMs;
+    if (!here || !phone_.playing() || phone_.active || nudge_ != Nudge::Idle || local || held) {
+        stall_at_ = -1;
+        return;
+    }
+    if (stall_at_ < 0)
+        stall_at_ = now;
+    if (!stall_armed_ || now - stall_at_ < kBtStallMs || (stall_last_ >= 0 && now - stall_last_ < kBtStallGapMs))
+        return;
+    stall_armed_ = false;
+    stall_last_ = now;
+    stall_play_ = now + kBtStallPlayMs;
+    stall_echo_ = true;
+    stall_echo_end_ = -1;
+    log_info("funeos: bluetooth phone playing without a stream, pause and play\n");
+    send("Pause");
 }
 
 void App::nudge(int64_t now)
@@ -3011,6 +3119,8 @@ void App::phone_art(BtArtEvent e)
         art_ = PhoneArt();
         art_.serial = e.serial;
         art_.address = e.address;
+        art_handle_.clear();
+        art_busy_ = false;
         if (!nudged_ && phone_.connected && phone_.status == "paused" && phone_.img.empty() && !phone_.title.empty()) {
             nudged_ = true;
             nudge_ = Nudge::Next;
@@ -3025,8 +3135,14 @@ void App::phone_art(BtArtEvent e)
         if (e.serial != art_.serial)
             return;
         art_ = PhoneArt();
+        art_handle_.clear();
+        art_busy_ = false;
     } else {
-        if (e.serial != art_.serial || !e.ok)
+        if (e.serial != art_.serial)
+            return;
+        if (e.handle == art_handle_)
+            art_busy_ = false;
+        if (!e.ok)
             return;
         art_.handle = e.handle;
         art_.np = std::move(e.np);

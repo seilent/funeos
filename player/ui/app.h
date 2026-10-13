@@ -65,6 +65,7 @@ public:
     void bt_model(const BtModel& m, int64_t now);
     void bt_event(const BtEvent& e, int64_t now);
     void set_bt_sending(bool sending);
+    void set_phone_paused(int64_t at);
     const BtPhone& phone() const { return phone_; }
     BtArtTarget art_target();
     void phone_art(BtArtEvent e);
@@ -259,6 +260,10 @@ private:
     void home_pan(int d, int64_t now);
     void refresh_bt_sub(int64_t now);
     void bt_scope_edge(int64_t now);
+    bool art_gated(int64_t now) const;
+    void bt_stall(int64_t now);
+    void stall_drop();
+    void phone_sent(const BtCommand& c);
     void handle(const Event& e, int64_t now);
     void apply_bt_prefs(int64_t now);
     void take_bt(const BtModel& m, int64_t now);
@@ -354,7 +359,12 @@ private:
     std::function<bool(int64_t)> set_clock_;
     std::function<void()> rescan_;
     BtPage bt_page_;
+    struct BtTap : BtSend {
+        App* app = nullptr;
+        void post(const BtCommand& c) override;
+    };
     BtSend* bt_send_ = nullptr;
+    BtTap tap_;
     BtModel bt_;
     bool bt_present_ = false, bt_sending_ = false, bt_glyph_ = false, bt_lost_ = false;
     bool force_scope_ = false, scope_sent_ = false;
@@ -362,6 +372,13 @@ private:
     uint32_t phone_forgets_ = 0;
     bool bt_core_seen_ = false;
     PhoneArt art_;
+    std::string art_handle_;
+    bool art_busy_ = false;
+    int64_t phone_active_at_ = 0;
+    bool stall_armed_ = true;
+    bool stall_echo_ = false;
+    int64_t stall_at_ = -1, stall_last_ = -1, stall_play_ = -1, stall_echo_end_ = -1, pause_at_ = -1;
+    std::string stall_status_;
     enum class Nudge { Idle, Next, Back, Settle } nudge_ = Nudge::Idle;
     bool nudged_ = false;
     std::string nudge_title_, nudge_img_;

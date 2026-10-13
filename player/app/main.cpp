@@ -1697,6 +1697,7 @@ int main(int argc, char** argv)
             bt_link.set_wired(app.prefs().output == OutputPref::Headphones, nms);
             bt_link.poll(nms);
             app.set_bt_sending(bt_link.sending());
+            app.set_phone_paused(bt_link.paused_at());
         }
         in.tick(nms, evs);
         while (next_step < script.size() && nms >= start_ms + script[next_step].at) {

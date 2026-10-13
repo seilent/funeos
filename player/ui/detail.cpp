@@ -627,16 +627,50 @@ void AlbumPage::release(int64_t now)
     list_.reset_model(&rows_, now, 0);
 }
 
+pos64 AlbumPage::text_rise() const
+{
+    fx descent = fx_div(fx_int(fonts_.descent(role::npAlbum.style().px)), tok::u);
+    return std::max<pos64>(1, (pos64)tok::albumArtTop - tok::npAlbumBaseline - descent);
+}
+
+pos64 AlbumPage::text_x() const
+{
+    pos64 end = text_rise();
+    return (pos64)tok::edge + (pos64)(tok::albumArtX + tok::tileS + tok::tileLGutter - tok::edge) * std::min(dock(), end) / end;
+}
+
+int AlbumPage::art_side_px() const { return px64(art_top() + art_side()) - px64(art_top()); }
+
 Rect AlbumPage::content_rect() const
 {
-    int top = px64(art_side()) != art_drawn_ ? px(tok::albumArtTop) : px64(rows_top());
+    int top = px64(rows_top()), art = std::min(px64(art_top()), art_top_drawn_);
+    if (to64((fx)text_x()) != text_drawn_)
+        top = std::min(art, px(std::max(tok::backRingY + tok::backRing, tok::statusTop + tok::statusHeight)));
+    else if (art_side_px() != art_drawn_ || px64(art_top()) != art_top_drawn_)
+        top = art;
     return {0, top, kPortraitW, kPortraitH};
+}
+
+void AlbumPage::draw_header(Canvas& c)
+{
+    int x64 = to64((fx)text_x());
+    text_drawn_ = x64;
+    if (!snap_ || album_ >= snap_->albums() || c.clip().y0 >= px(tok::npAlbumBaseline) + fonts_.descent(role::npAlbum.style().px))
+        return;
+    const LibAlbum& a = snap_->album(album_);
+    Rect clip{px64(text_x()), 0, px(tok::canvasW - tok::edge), kPortraitH};
+    if (!draw_clipped(c, fonts_, role::npArtist.style(), snap_->str(a.artist), x64, px(tok::npTextTop),
+                      alpha256(role::npArtist.alpha), clip) ||
+        !draw_clipped(c, fonts_, role::npAlbum.style(), snap_->str(a.title), x64, px(tok::npAlbumBaseline),
+                      alpha256(role::npAlbum.alpha), clip))
+        retry_ = true;
 }
 
 void AlbumPage::draw_art(Canvas& c)
 {
-    int side = px64(art_side()), ax = px(tok::albumArtX), ay = px(tok::albumArtTop);
+    int side = art_side_px(), ax = px(tok::albumArtX), ay = px64(art_top());
     art_drawn_ = side;
+    art_top_drawn_ = ay;
     bool ok = snap_ && album_ < snap_->albums();
     int small = px(tok::tileS), large = px(tok::tileL);
     const Image* img = ok && side <= small ? tiles_.get(album_, small) : nullptr;
@@ -660,6 +694,7 @@ void AlbumPage::draw_art(Canvas& c)
 
 void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
+    draw_header(c);
     draw_art(c);
     int n = rows_.count();
     if (n == 0)
@@ -689,17 +724,6 @@ void AlbumPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     battery_drawn_ = battery_ ? *battery_ : -1;
     bt_drawn_ = bt_glyph_ && *bt_glyph_;
     draw_status(c, glyphs_, battery_drawn_, ps, 256, bt_drawn_);
-    bool ok = snap_ && album_ < snap_->albums();
-    Rect clip{px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH};
-    if (ok) {
-        const LibAlbum& a = snap_->album(album_);
-        if (!draw_clipped(c, fonts_, role::npArtist.style(), snap_->str(a.artist), to64(tok::edge), px(tok::npTextTop),
-                          alpha256(role::npArtist.alpha), clip) ||
-            !draw_clipped(c, fonts_, role::npAlbum.style(), snap_->str(a.title), to64(tok::edge), px(tok::npAlbumBaseline),
-                          alpha256(role::npAlbum.alpha), clip))
-            retry_ = true;
-    }
-    c.set_clip({0, px(tok::albumArtTop), kPortraitW, kPortraitH});
     draw_content(c, now, hide_focus);
     c.set_clip(kScreen);
     drawn_off_ = list_.offset();

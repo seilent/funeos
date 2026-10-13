@@ -142,7 +142,9 @@ private:
 class AlbumPage : public DetailPage {
 public:
     AlbumPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
-    void start() { list_.attach(&rows_, tok::rowHeight, tok::albumRowsTop, tok::canvasH, tok::tileL - tok::tileS); }
+    static constexpr fx kShrink = tok::tileL - tok::tileS;
+    static constexpr fx kDock = tok::albumArtTop - tok::npTextTop + fx_mul(tok::capHeight, tok::type_npArtist_size);
+    void start() { list_.attach(&rows_, tok::rowHeight, tok::albumRowsTop, tok::canvasH, kShrink + kDock); }
     void open(std::shared_ptr<const Snapshot> s, uint32_t album, const Player* p, int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void release(int64_t now) override;
@@ -159,8 +161,12 @@ public:
     {
         return (battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_);
     }
-    pos64 art_side() const { return (pos64)tok::tileL - list_.lift(); }
-    pos64 rows_top() const { return (pos64)tok::albumArtTop + art_side() + tok::albumRowsGap; }
+    pos64 dock() const { return std::max<pos64>(0, list_.lift() - kShrink); }
+    pos64 art_side() const { return (pos64)tok::tileL - std::min<pos64>(list_.lift(), kShrink); }
+    pos64 art_top() const { return (pos64)tok::albumArtTop - dock(); }
+    pos64 text_rise() const;
+    pos64 text_x() const;
+    pos64 rows_top() const { return art_top() + art_side() + tok::albumRowsGap; }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
@@ -169,9 +175,11 @@ protected:
 private:
     void load(uint32_t album);
     void draw_art(Canvas& c);
+    void draw_header(Canvas& c);
+    int art_side_px() const;
 
     uint32_t album_ = kNone;
-    int art_drawn_ = -1;
+    int art_drawn_ = -1, art_top_drawn_ = -1, text_drawn_ = -1;
     uint64_t key_ = 0;
     const int* battery_ = nullptr;
     int battery_drawn_ = -2;

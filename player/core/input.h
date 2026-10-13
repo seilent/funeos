@@ -19,6 +19,7 @@ enum class Ev {
     PrevHold,
     Play,
     PlayHold,
+    PlayDouble,
     Next,
     NextHold,
     PrevHoldEnd,
@@ -77,6 +78,7 @@ private:
         std::string name, path;
     };
     void touch_sync(int64_t ms, std::vector<Event>& out);
+    void play_hold(int64_t at, std::vector<Event>& out);
 
     std::vector<Dev> devs_;
     std::vector<int> fds_;
@@ -89,6 +91,8 @@ private:
     int key_fd_[3] = {-1, -1, -1};
     int read_fd_ = -1;
     bool key_held_[3] = {};
+    int64_t play_pending_ = -1;
+    int64_t play_first_ = -1;
 };
 
 void touch_to_u(const TouchCal& cal, int rx, int ry, fx& x, fx& y);

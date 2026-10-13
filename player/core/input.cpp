@@ -226,6 +226,10 @@ void Input::drop(int fd)
         if (key_down_[k] >= 0 && key_fd_[k] == fd) {
             key_down_[k] = -1;
             key_held_[k] = false;
+            if (k == 1) {
+                play_pending_ = play_first_;
+                play_first_ = -1;
+            }
         }
 }
 
@@ -268,6 +272,14 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out)
     static const Ev end[3] = {Ev::PrevHoldEnd, Ev::PlayHold, Ev::NextHoldEnd};
     if (value) {
         if (key_down_[k] < 0) {
+            if (k == 1) {
+                if (play_pending_ >= 0 && ms - play_pending_ > kDoubleMs) {
+                    out.push_back({Ev::Play, play_pending_ + kDoubleMs});
+                    play_pending_ = -1;
+                }
+                play_first_ = play_pending_;
+                play_pending_ = -1;
+            }
             key_down_[k] = ms;
             key_held_[k] = false;
             key_fd_[k] = read_fd_;
@@ -280,8 +292,13 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out)
     int64_t at = key_down_[k] + kKeyHoldMs;
     key_down_[k] = -1;
     if (k == 1) {
-        if (!key_held_[k])
-            out.push_back({hold ? held[k] : tap[k], hold ? at : ms});
+        if (!key_held_[k] && hold)
+            play_hold(at, out);
+        else if (!key_held_[k] && play_first_ >= 0)
+            out.push_back({Ev::PlayDouble, ms});
+        else if (!key_held_[k])
+            play_pending_ = ms;
+        play_first_ = -1;
         key_held_[k] = false;
         return;
     }
@@ -291,6 +308,14 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out)
     key_held_[k] = false;
 }
 
+void Input::play_hold(int64_t at, std::vector<Event>& out)
+{
+    if (play_first_ >= 0)
+        out.push_back({Ev::Play, play_first_ + kDoubleMs});
+    play_first_ = -1;
+    out.push_back({Ev::PlayHold, at});
+}
+
 void Input::tick(int64_t now, std::vector<Event>& out)
 {
     knob_.tick(now, out);
@@ -298,13 +323,22 @@ void Input::tick(int64_t now, std::vector<Event>& out)
     for (int k : {0, 1, 2})
         if (key_down_[k] >= 0 && !key_held_[k] && now - key_down_[k] >= kKeyHoldMs) {
             key_held_[k] = true;
-            out.push_back({held[k], key_down_[k] + kKeyHoldMs});
+            if (k == 1)
+                play_hold(key_down_[k] + kKeyHoldMs, out);
+            else
+                out.push_back({held[k], key_down_[k] + kKeyHoldMs});
         }
+    if (play_pending_ >= 0 && now - play_pending_ > kDoubleMs) {
+        out.push_back({Ev::Play, play_pending_ + kDoubleMs});
+        play_pending_ = -1;
+    }
 }
 
 int64_t Input::deadline() const
 {
     int64_t d = knob_.deadline();
+    if (play_pending_ >= 0 && (d < 0 || play_pending_ + kDoubleMs + 1 < d))
+        d = play_pending_ + kDoubleMs + 1;
     for (int k : {0, 1, 2})
         if (key_down_[k] >= 0 && !key_held_[k] && (d < 0 || key_down_[k] + kKeyHoldMs < d))
             d = key_down_[k] + kKeyHoldMs;

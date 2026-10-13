@@ -1028,6 +1028,7 @@ bool App::saver_event(const Event& e, int64_t now)
         return false;
     case Ev::Play:
     case Ev::PlayHold:
+    case Ev::PlayDouble:
     case Ev::KnobHoldEnd:
     case Ev::KnobHoldLong:
         hide_saver(now);
@@ -1733,6 +1734,20 @@ void App::handle(const Event& e, int64_t now)
         transport(e, now);
         return;
     case Ev::PlayHold:
+        if (over_ == Over::None && !storage_ && player_) {
+            std::shared_ptr<const Snapshot> lib = hub_.library();
+            if (!lib || !lib->tracks())
+                return;
+            std::vector<uint32_t> tracks(lib->tracks());
+            for (uint32_t i = 0; i < lib->tracks(); i++)
+                tracks[i] = lib->song_order(i);
+            local_play([this, tracks](int64_t at) {
+                if (player_->play_source(tracks, true))
+                    poll_player(at);
+            }, now);
+        }
+        return;
+    case Ev::PlayDouble:
         if (over_ == Over::None && !storage_) {
             if (phase_ == Phase::Np)
                 close_now_playing(now);
@@ -1763,9 +1778,7 @@ void App::handle(const Event& e, int64_t now)
             screen_off(now);
         return;
     case Ev::KnobDouble:
-        if (over_ == Over::None && phase_ == Phase::Np)
-            close_now_playing(now);
-        else if (over_ == Over::None)
+        if (over_ == Over::None && phase_ != Phase::Np)
             open_volume(now);
         return;
     default:

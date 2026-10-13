@@ -24,6 +24,23 @@ Captured on the AP80.
 - Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC
 - USB storage, USB DAC
 
+## Controls
+
+| Input | Action |
+|---|---|
+| Knob turn | Move focus. Volume on now playing and with the screen off |
+| Knob press | Select |
+| Knob double press | Volume, except on now playing |
+| Knob hold | Screen off |
+| Knob hold 2 s | Power menu |
+| Play | Play/pause |
+| Play double press | Now playing, and back |
+| Play hold | Shuffle the library |
+| Previous / next | Previous or next track. Switch pivots on pages with pivots and on home |
+| Previous / next hold | Seek |
+| Long press on a row or tile | Menu: play next, add to queue, pin to Quickplay |
+| Page title tap | Back |
+
 ## To Do
 
 - Digital filter selection

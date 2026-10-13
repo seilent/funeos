@@ -653,7 +653,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         int at = knob(2600, detents);
         key(at + 200, Ev::KnobSelect);
         key(at + 1200, Ev::KnobSelect);
-        key(at + 1400, Ev::PlayHold);
+        key(at + 1400, Ev::PlayDouble);
         return at + 1400;
     };
     if (kind == "home") {
@@ -901,7 +901,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         if (kind == "np") {
             end = at + num(1, 1000);
         } else {
-            key(at + 1000, kind == "t8" ? Ev::PlayHold : Ev::Next);
+            key(at + 1000, kind == "t8" ? Ev::PlayDouble : Ev::Next);
             end = at + 1000 + num(1, 0);
         }
     } else if (kind == "queue" || kind == "queuex" || kind == "queuesheet") {
@@ -1019,7 +1019,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             model(0, fl);
             key(900, Ev::KnobCw);
             key(1000, Ev::KnobSelect);
-            key(2600, Ev::PlayHold);
+            key(2600, Ev::PlayDouble);
             end = 2600 + ms;
         } else if (kind == "btvar") {
             app.force_bt_scope(true);

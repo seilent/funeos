@@ -105,7 +105,7 @@ lib=(bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/l
     core/log.cpp core/markers.cpp
     core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp
     gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/index.cpp lib/library.cpp lib/m3u.cpp lib/persist.cpp lib/playlists.cpp
-    lib/ogg.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp sys/battery.cpp sys/sd.cpp sys/sys.cpp sys/uac.cpp
+    lib/ogg.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp sys/battery.cpp sys/rtc.cpp sys/sd.cpp sys/sys.cpp sys/uac.cpp
     sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
     ui/detail.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp
     ui/overlay.cpp ui/pages.cpp ui/player.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp ui/saver.cpp ui/settings.cpp
@@ -271,7 +271,10 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     settings:500:editkey:balance settings:500:editkey:balance:7 settings:500:editkey:balance:20
     settings:500:editkey:filter:1 settings:500:editkey:filter:2 settings:500:editkey:filter:3
     settings:500:editkey:filter:4 settings:500:editkey:filter:5 settings:500:editkey:filter:6
-    settings:500:editkey:filter:7 settings:500:sleep settings:500:idle settings:500:offkeys settings:110:folders
+    settings:500:editkey:filter:7 settings:500:editkey:clock:1 settings:500:editkey:percent:1
+    clock:1000 clock:1000:12h clock:1000:percent clock:1000:12h:percent clock:1000:off:percent clock:1000:old
+    clock:1000:album clock:500:saver clock:500:saver:12h clock:500:saver:old settings:500:sleep settings:500:idle
+    settings:500:offkeys settings:110:folders
     settings:500:folders settings:500:about settings:500:clock
     settings:500:update settings:500:updated settings:500:updatefail:0 settings:500:updatefail:1
     settings:500:updatefail:2 playlists:500 playlists:500:1 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet

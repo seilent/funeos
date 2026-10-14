@@ -28,6 +28,7 @@
 #include "../lib/library.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
+#include "../sys/rtc.h"
 #include "../sys/sys.h"
 #include "../sys/uac.h"
 #include "../sys/uaclink.h"
@@ -48,6 +49,7 @@ constexpr int kStep = 16;
 constexpr size_t kLogCap = 256 * 1024;
 constexpr size_t kNewest = (size_t)(tok::history_rows >> kFxBits);
 constexpr int64_t kShotWall = 1791726660;
+constexpr int64_t kShotOldWall = 1530590760;
 
 int64_t now_ns()
 {
@@ -554,7 +556,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     setenv("TZ", "UTC0", 1);
     tzset();
     app.set_about(FUNEOS_VERSION, "/usr/bin/funeos", dirs.root);
-    app.set_clock([] { return (int64_t)kShotWall; }, [](int64_t) { return true; });
+    int64_t shot_wall = kShotWall;
+    PrefStore shot_prefs;
+    app.set_clock([&shot_wall] { return shot_wall; }, [](int64_t) { return true; });
     app.eq_store().attach(nullptr, dirs.data, dirs.root);
     app.set_prefs(nullptr);
     app.start(0);
@@ -753,6 +757,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                   : which == "poweron"    ? K::PowerOnVolume
                   : which == "balance"    ? K::Balance
                   : which == "filter"     ? K::Filter
+                  : which == "clock"      ? K::ClockFormat
+                  : which == "percent"    ? K::BatteryPercent
                                           : K::VolumeStep;
             open(at, k);
             int turns = num(4, 0);
@@ -837,6 +843,20 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 acts.push_back({ev, [&app](int t) { app.sys_event({SysEvent::UsbDialog}, t); }});
             end = ev + num(1, 500);
         }
+    } else if (kind == "clock") {
+        std::vector<std::string> fl(f.size() > 2 ? f.begin() + 2 : f.end(), f.end());
+        auto has = [&fl](const char* w) { return std::find(fl.begin(), fl.end(), w) != fl.end(); };
+        Prefs pr;
+        pr.clock = has("12h") ? ClockMode::H12 : has("off") ? ClockMode::Off : ClockMode::H24;
+        pr.battery_percent = has("percent");
+        shot_prefs.set(pr, 0);
+        app.set_prefs(&shot_prefs);
+        if (has("old"))
+            shot_wall = kShotOldWall;
+        int at = has("album") ? detail(1, "1") : now_playing(1, 1);
+        if (has("saver"))
+            at += (int)(tok::settings_saverDefault >> kFxBits) * 1000;
+        end = at + num(1, 1000);
     } else if (kind == "eq") {
         int at = knob(1000, 4) + 120;
         key(at, Ev::KnobSelect);
@@ -1596,10 +1616,7 @@ int main(int argc, char** argv)
     app.set_jack(jack && headset.state() == 0);
     app.set_rescan([&library] { library.rescan(); });
     app.set_clock([] { return (int64_t)time(nullptr); },
-                  [](int64_t s) {
-                      timespec ts{(time_t)s, 0};
-                      return clock_settime(CLOCK_REALTIME, &ts) == 0;
-                  });
+                  [](int64_t s) { return set_wall(s, "/dev/rtc0", clock_settime, rtc_ioctl); });
     app.start(start_ms);
     printf("funeos: start %s%s, debug log %s\n", FUNEOS_VERSION, safe ? ", safe" : "", log_info_on() ? "on" : "off");
     log_info("funeos: present %s, fonts %s, library %s, healthy after %d s\n", p.describe().c_str(), font_dir.c_str(),

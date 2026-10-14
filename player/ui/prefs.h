@@ -14,6 +14,7 @@ class Persist;
 
 enum class OutputPref : uint8_t { Auto, Headphones, Bluetooth };
 enum class OffKeys : uint8_t { All, PlayOnly, None };
+enum class ClockMode : uint8_t { H24, H12, Off };
 
 struct Prefs {
     OutputPref output = OutputPref::Auto;
@@ -25,6 +26,8 @@ struct Prefs {
     bool lock_knob = false;
     OffKeys off_keys = OffKeys::All;
     bool remote = true;
+    ClockMode clock = ClockMode::H24;
+    bool battery_percent = false;
     UsbMode usb_mode = UsbMode::Storage;
     std::string eq[2] = {"off", "off"};
     BtRole bt_role = BtRole::Receiver;
@@ -39,7 +42,8 @@ struct Prefs {
     {
         return output == o.output && volume_step == o.volume_step && accent_hue == o.accent_hue && saver_s == o.saver_s &&
                screen_off_s == o.screen_off_s && idle_min == o.idle_min && lock_knob == o.lock_knob &&
-               off_keys == o.off_keys && remote == o.remote && usb_mode == o.usb_mode &&
+               off_keys == o.off_keys && remote == o.remote && clock == o.clock &&
+               battery_percent == o.battery_percent && usb_mode == o.usb_mode &&
                eq[0] == o.eq[0] && eq[1] == o.eq[1] && bt_role == o.bt_role && bt_codec == o.bt_codec &&
                bt_codec_headphones == o.bt_codec_headphones && bt_last_phone == o.bt_last_phone &&
                bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name && filter == o.filter &&

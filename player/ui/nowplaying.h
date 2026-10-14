@@ -47,6 +47,11 @@ public:
     void touched(int64_t now);
     void set_battery(const int* battery) { battery_ = battery; }
     void set_bluetooth(const bool* glyph) { bt_glyph_ = glyph; }
+    void set_clock(const std::string* clock, const bool* percent)
+    {
+        clock_ = clock;
+        percent_ = percent;
+    }
     void set_art(const PhoneArt* a) { art_ = a; }
     void set_favorites(const Favorites* f) { favs_ = f; }
     uint32_t shown_track() const { return variant_ ? kNone : shown_.track; }
@@ -107,6 +112,15 @@ private:
     int battery_drawn_ = -2;
     const bool* bt_glyph_ = nullptr;
     bool bt_drawn_ = false;
+    const std::string* clock_ = nullptr;
+    const bool* percent_ = nullptr;
+    std::string clock_drawn_;
+    bool percent_drawn_ = false;
+    bool status_stale() const
+    {
+        return (battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_) ||
+               (clock_ && *clock_ != clock_drawn_) || (percent_ && *percent_ != percent_drawn_);
+    }
     const BtPhone* phone_ = nullptr;
     const PhoneArt* art_ = nullptr;
     const Favorites* favs_ = nullptr;

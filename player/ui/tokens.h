@@ -570,6 +570,7 @@ inline constexpr Token kTokens[] = {
     {"settings.writeDelay", "500", "ms", 32768000},
     {"settings.yearMin", "2000", "year", 131072000},
     {"settings.yearMax", "2099", "year", 137560064},
+    {"settings.clockYearMin", "2025", "year", 132710400},
     {"update.batteryMin", "50", "pct", 3276800},
     {"volume.percentDbDivisor", "60", "db", 3932160},
     {"settings.filterCount", "8", "count", 524288},
@@ -585,7 +586,7 @@ inline constexpr Token kTokens[] = {
     {"npSeekBandX1", "100", "u", 6553600},
     {"npSeekBandBottom", "219.8", "u", 14404813},
 };
-inline constexpr int kTokenCount = 573;
+inline constexpr int kTokenCount = 574;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -1146,19 +1147,20 @@ inline constexpr int32_t settings_idleDefault = (int32_t)kTokens[555].num;
 inline constexpr int32_t settings_writeDelay = (int32_t)kTokens[556].num;
 inline constexpr int32_t settings_yearMin = (int32_t)kTokens[557].num;
 inline constexpr int32_t settings_yearMax = (int32_t)kTokens[558].num;
-inline constexpr int32_t update_batteryMin = (int32_t)kTokens[559].num;
-inline constexpr int32_t volume_percentDbDivisor = (int32_t)kTokens[560].num;
-inline constexpr int32_t settings_filterCount = (int32_t)kTokens[561].num;
-inline constexpr int32_t settings_balanceMax = (int32_t)kTokens[562].num;
-inline constexpr int32_t settings_balanceStep = (int32_t)kTokens[563].num;
-inline constexpr const char* settings_maxVolumeSteps = kTokens[564].value;
-inline constexpr int32_t settings_maxVolumeDefault = (int32_t)kTokens[565].num;
-inline constexpr const char* settings_powerOnSteps = kTokens[566].value;
-inline constexpr int32_t homeRingX = (int32_t)kTokens[567].num;
-inline constexpr int32_t homeRingY = (int32_t)kTokens[568].num;
-inline constexpr int32_t homeRingHitBottom = (int32_t)kTokens[569].num;
-inline constexpr int32_t npSeekBandX0 = (int32_t)kTokens[570].num;
-inline constexpr int32_t npSeekBandX1 = (int32_t)kTokens[571].num;
-inline constexpr int32_t npSeekBandBottom = (int32_t)kTokens[572].num;
+inline constexpr int32_t settings_clockYearMin = (int32_t)kTokens[559].num;
+inline constexpr int32_t update_batteryMin = (int32_t)kTokens[560].num;
+inline constexpr int32_t volume_percentDbDivisor = (int32_t)kTokens[561].num;
+inline constexpr int32_t settings_filterCount = (int32_t)kTokens[562].num;
+inline constexpr int32_t settings_balanceMax = (int32_t)kTokens[563].num;
+inline constexpr int32_t settings_balanceStep = (int32_t)kTokens[564].num;
+inline constexpr const char* settings_maxVolumeSteps = kTokens[565].value;
+inline constexpr int32_t settings_maxVolumeDefault = (int32_t)kTokens[566].num;
+inline constexpr const char* settings_powerOnSteps = kTokens[567].value;
+inline constexpr int32_t homeRingX = (int32_t)kTokens[568].num;
+inline constexpr int32_t homeRingY = (int32_t)kTokens[569].num;
+inline constexpr int32_t homeRingHitBottom = (int32_t)kTokens[570].num;
+inline constexpr int32_t npSeekBandX0 = (int32_t)kTokens[571].num;
+inline constexpr int32_t npSeekBandX1 = (int32_t)kTokens[572].num;
+inline constexpr int32_t npSeekBandBottom = (int32_t)kTokens[573].num;
 
 }

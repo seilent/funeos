@@ -280,7 +280,10 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus)
         ps = phone_->playing() ? PlayState::Playing : phone_->status == "paused" ? PlayState::Paused : PlayState::None;
     int bat = battery_ ? *battery_ : -1;
     bool bt = bt_glyph_ && *bt_glyph_;
-    draw_status(c, glyphs_, bat, ps, alpha256(idle_alpha(now)), bt);
+    clock_drawn_ = clock_ ? *clock_ : "";
+    percent_drawn_ = percent_ && *percent_;
+    if (!draw_status(c, fonts_, glyphs_, bat, ps, alpha256(idle_alpha(now)), bt, clock_drawn_, percent_drawn_))
+        dirty_ = true;
     battery_drawn_ = bat;
     bt_drawn_ = bt;
     if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now))
@@ -294,7 +297,7 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
         idle_fade_.run(now, idle_alpha(now), tok::motion_idleAlpha, ms(tok::motion_idleFade), Curve::Decel);
         dirty_ = true;
     }
-    if ((battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_))
+    if (status_stale())
         dirty_ = true;
     if (dirty_ || anim_at_ >= 0) {
         render(c, now, false);
@@ -322,8 +325,7 @@ bool NowPlaying::ticking() const
 bool NowPlaying::animating(int64_t now) const
 {
     return dirty_ || seek_dirty_ || anim_at_ >= 0 || (ticking() && now >= next_tick_) ||
-           (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || (battery_ && *battery_ != battery_drawn_) ||
-           (bt_glyph_ && *bt_glyph_ != bt_drawn_);
+           (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || status_stale();
 }
 
 int64_t NowPlaying::wake_at() const

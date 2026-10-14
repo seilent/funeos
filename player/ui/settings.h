@@ -79,6 +79,8 @@ public:
         PowerOnVolume,
         Balance,
         Filter,
+        ClockFormat,
+        BatteryPercent,
         Count
     };
 

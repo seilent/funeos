@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -153,6 +154,8 @@ public:
         battery_ = percent;
     }
     static constexpr int kBatteryMs = 1000;
+    std::string clock_text() const;
+    const std::string& status_clock() const { return status_clock_; }
 
 private:
     enum class DialogKind { Power, Usb, Leave, Update };
@@ -366,6 +369,10 @@ private:
     bool peek_stale_ = true, menu_stale_ = true;
     bool touch_menu_ = false;
     int battery_ = -1;
+    std::string status_clock_;
+    int64_t status_minute_ = INT64_MIN;
+    ClockMode status_mode_ = ClockMode::H24;
+    bool status_percent_ = false;
     int64_t battery_at_ = -1;
     int play_state_ = -1;
     SysLink* sys_ = nullptr;

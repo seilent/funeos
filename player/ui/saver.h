@@ -33,6 +33,7 @@ public:
     const std::string& artist() const { return artist_; }
     const std::string& album_title() const { return album_title_; }
     void set_clock(const std::string& c);
+    const std::string& clock() const { return clock_; }
     void render(Canvas& c, int64_t now);
     bool stale(int64_t now) const;
     int64_t wake_at(int64_t now) const;

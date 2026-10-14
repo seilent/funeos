@@ -157,9 +157,15 @@ public:
     void playing_changed() { list_.invalidate(); dirty_ = true; }
     void set_battery(const int* b) { battery_ = b; }
     void set_bluetooth(const bool* b) { bt_glyph_ = b; }
+    void set_clock(const std::string* clock, const bool* percent)
+    {
+        clock_ = clock;
+        percent_ = percent;
+    }
     bool status_stale() const
     {
-        return (battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_);
+        return (battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_) ||
+               (clock_ && *clock_ != clock_drawn_) || (percent_ && *percent_ != percent_drawn_);
     }
     pos64 dock() const { return std::max<pos64>(0, list_.lift() - kShrink); }
     pos64 art_side() const { return (pos64)tok::tileL - std::min<pos64>(list_.lift(), kShrink); }
@@ -185,6 +191,10 @@ private:
     int battery_drawn_ = -2;
     const bool* bt_glyph_ = nullptr;
     bool bt_drawn_ = false;
+    const std::string* clock_ = nullptr;
+    const bool* percent_ = nullptr;
+    std::string clock_drawn_;
+    bool percent_drawn_ = false;
     TrackRows rows_;
     ListView list_;
     bool touch_back_ = false;

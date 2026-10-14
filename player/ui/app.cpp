@@ -101,6 +101,8 @@ void App::start(int64_t now)
     album_.set_battery(&battery_);
     np_.set_bluetooth(&bt_glyph_);
     album_.set_bluetooth(&bt_glyph_);
+    np_.set_clock(&status_clock_, &status_percent_);
+    album_.set_clock(&status_clock_, &status_percent_);
     np_.set_phone(&phone_, bt_send_);
     np_.set_art(&art_);
     saver_.set_phone_art(&art_, &phone_);
@@ -1024,10 +1026,18 @@ void App::saver_text()
     } else {
         saver_.set_track(kNone, "", "", "");
     }
+    saver_.set_clock(clock_text());
+}
+
+std::string App::clock_text() const
+{
     std::tm w{};
     time_t s = (time_t)(wall_ ? wall_() : (int64_t)time(nullptr));
     localtime_r(&s, &w);
-    saver_.set_clock(std::to_string(w.tm_hour) + ":" + (w.tm_min < 10 ? "0" : "") + std::to_string(w.tm_min));
+    if (prefs().clock == ClockMode::Off || w.tm_year + 1900 < (tok::settings_clockYearMin >> kFxBits))
+        return "";
+    int h = prefs().clock == ClockMode::H12 ? (w.tm_hour + 11) % 12 + 1 : w.tm_hour;
+    return std::to_string(h) + ":" + (w.tm_min < 10 ? "0" : "") + std::to_string(w.tm_min);
 }
 
 void App::show_saver(int64_t now)
@@ -2287,6 +2297,15 @@ void App::tick(int64_t now)
         show_saver(now);
     if (saver_.shown())
         saver_text();
+    if (status_shown()) {
+        int64_t minute = (wall_ ? wall_() : (int64_t)time(nullptr)) / 60;
+        if (minute != status_minute_ || prefs().clock != status_mode_) {
+            status_minute_ = minute;
+            status_mode_ = prefs().clock;
+            status_clock_ = clock_text();
+        }
+        status_percent_ = prefs().battery_percent;
+    }
     int64_t off_ms = (int64_t)prefs().screen_off_s * 1000;
     if (!off_ && off_ms > 0 && now - last_input_ >= off_ms)
         screen_off(now);

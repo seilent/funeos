@@ -1,0 +1,57 @@
+#include "rtc.h"
+
+#include <cstdio>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+
+namespace fd {
+
+bool time_fits(int64_t s, int bits)
+{
+    return bits >= 64 || (s >= -(INT64_C(1) << (bits - 1)) && s < (INT64_C(1) << (bits - 1)));
+}
+
+rtc_time rtc_of(int64_t s)
+{
+    std::tm u{};
+    time_t t = (time_t)s;
+    gmtime_r(&t, &u);
+    rtc_time r{};
+    r.tm_sec = u.tm_sec;
+    r.tm_min = u.tm_min;
+    r.tm_hour = u.tm_hour;
+    r.tm_mday = u.tm_mday;
+    r.tm_mon = u.tm_mon;
+    r.tm_year = u.tm_year;
+    r.tm_wday = u.tm_wday;
+    r.tm_yday = u.tm_yday;
+    return r;
+}
+
+int rtc_ioctl(int fd, unsigned long req, rtc_time* t) { return ioctl(fd, req, t); }
+
+bool write_rtc(const char* dev, int64_t s, RtcIo io)
+{
+    int fd = open(dev, O_RDWR | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    rtc_time r = rtc_of(s);
+    bool ok = io(fd, RTC_SET_TIME, &r) == 0;
+    close(fd);
+    return ok;
+}
+
+bool set_wall(int64_t s, const char* dev, ClockSet set, RtcIo io)
+{
+    if (!time_fits(s, (int)sizeof(time_t) * 8))
+        return false;
+    timespec ts{(time_t)s, 0};
+    if (set(CLOCK_REALTIME, &ts) != 0)
+        return false;
+    if (!write_rtc(dev, s, io))
+        fprintf(stderr, "funeos: rtc write to %s failed\n", dev);
+    return true;
+}
+
+}

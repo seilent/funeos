@@ -254,10 +254,15 @@ Rect status_rect()
     return {0, px(tok::statusTop), kPortraitW, px(tok::statusTop + tok::statusHeight)};
 }
 
-void draw_status(Canvas& c, GlyphCache& g, int battery, PlayState st, int a, bool bluetooth)
+bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, int a, bool bluetooth,
+                 const std::string& clock, bool percent)
 {
     int size = px(tok::statusHeight), top = px(tok::statusTop), gap = px(tok::statusGap);
     int right = px(tok::canvasW - tok::edge);
+    TextStyle ts = role::time.style();
+    int base = top + (size - f.ascent(ts.px) - f.descent(ts.px)) / 2 + f.ascent(ts.px);
+    int ta = alpha256(role::time.alpha) * a >> 8;
+    bool ok = true;
     if (battery >= 0) {
         int x0 = right - size;
         bool low = battery < (tok::batteryLowPercent >> kFxBits);
@@ -269,14 +274,25 @@ void draw_status(Canvas& c, GlyphCache& g, int battery, PlayState st, int a, boo
         int lx = x0 + bx * size / box, lw = bw * size * std::min(battery, 100) / (box * 100);
         c.blend({lx, top + by * size / box, lx + lw, top + (by + bh) * size / box}, rgb, a);
         right = x0 - gap;
+        if (percent) {
+            std::string n = std::to_string(std::min(battery, 100)) + "%";
+            int w64 = f.width64(ts, n.c_str());
+            ok = f.draw(c, ts, n.c_str(), right * 64 - w64, base, kWhite, ta) && ok;
+            right -= (w64 + 63) / 64 + gap;
+        }
     }
     if (bluetooth) {
         draw_centered(c, g.glyph("bluetooth", size), right - size / 2, top + size / 2, kWhite, a);
         right -= size + gap;
     }
-    if (st != PlayState::None)
+    if (st != PlayState::None) {
         draw_centered(c, g.glyph(st == PlayState::Playing ? "play" : "pause", size), right - size / 2, top + size / 2,
                       kWhite, a);
+        right -= size + gap;
+    }
+    if (!clock.empty())
+        ok = f.draw(c, ts, clock.c_str(), right * 64 - f.width64(ts, clock.c_str()), base, kWhite, ta) && ok;
+    return ok;
 }
 
 bool touch_tap(fx x0, fx y0, fx x1, fx y1)

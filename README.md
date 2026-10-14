@@ -26,6 +26,7 @@ Captured on the AP80.
 - Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC
 - USB storage, USB DAC
 - Sleep timer, idle shutdown
+- Status clock, 24 or 12 hour, and battery percent. Settings > Display
 
 ## Controls
 

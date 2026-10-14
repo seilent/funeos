@@ -17,6 +17,7 @@ int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits)
 const char* kOutputNames[] = {"auto", "headphones", "bluetooth"};
 const char* kUsbNames[] = {"storage", "dock", "audio"};
 const char* kOffKeyNames[] = {"all", "play only", "none"};
+const char* kClockNames[] = {"24h", "12h", "off"};
 const char* kFilterNames[] = {"linear fast", "linear slow", "min fast",    "min slow",
                               "apod fast",   "apod slow",   "hybrid fast", "brick wall"};
 
@@ -145,6 +146,8 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::LockKnob:
     case Key::OffKeys:
     case Key::Remote:
+    case Key::ClockFormat:
+    case Key::BatteryPercent:
     case Key::UsbMode:
     case Key::Year:
     case Key::Month:
@@ -242,6 +245,8 @@ void SettingsPage::build(int64_t now)
     out.back().swatch = true;
     row(Key::Scale, "scale", "1.5", true);
     row(Key::Saver, "saver", minutes(prefs_.saver_s), false);
+    row(Key::ClockFormat, "clock", kClockNames[(int)prefs_.clock], false);
+    row(Key::BatteryPercent, "battery percent", prefs_.battery_percent ? "on" : "off", false);
     label("power");
     row(Key::ScreenOff, "screen off after", off_or((prefs_.screen_off_s + 30) / 60, "min"), false);
     std::string sv = info_.sleep_left > 0 ? std::to_string(info_.sleep_left) + " min left" : "off";
@@ -537,6 +542,12 @@ bool SettingsPage::step_value(int d, int64_t now)
         break;
     case Key::OffKeys:
         p.off_keys = (OffKeys)std::clamp((int)p.off_keys + d, 0, 2);
+        break;
+    case Key::ClockFormat:
+        p.clock = (ClockMode)std::clamp((int)p.clock + d, 0, 2);
+        break;
+    case Key::BatteryPercent:
+        p.battery_percent = d > 0;
         break;
     case Key::Sleep: {
         int m = step_in(token_steps(tok::settings_sleepSteps), sleep_draft_, d);

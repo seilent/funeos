@@ -68,6 +68,7 @@ bool touch_tap(fx x0, fx y0, fx x1, fx y1);
 
 enum class PlayState { None, Playing, Paused };
 Rect status_rect();
-void draw_status(Canvas& c, GlyphCache& g, int battery, PlayState st, int a256, bool bluetooth = false);
+bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, int a256, bool bluetooth = false,
+                 const std::string& clock = "", bool percent = false);
 
 }

@@ -557,6 +557,7 @@ settings.idleDefault 0 min
 settings.writeDelay 500 ms
 settings.yearMin 2000 year
 settings.yearMax 2099 year
+settings.clockYearMin 2025 year
 update.batteryMin 50 pct
 volume.percentDbDivisor 60 db
 settings.filterCount 8 count

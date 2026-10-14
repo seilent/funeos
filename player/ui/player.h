@@ -33,7 +33,7 @@ public:
     ~Player();
     void attach(Persist* persist, const std::string& data_dir, const std::string& root);
     void start_volume(bool headphones, int power_on_pct = 0, int max_pct = 100);
-    bool restore();
+    bool restore(Resume mode = Resume::Position);
     void set_library(std::shared_ptr<const Snapshot> s);
     void set_folders(std::shared_ptr<const Folders> f) { folders_ = std::move(f); }
     void set_play_through(PlayThrough m);

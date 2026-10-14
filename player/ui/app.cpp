@@ -817,19 +817,27 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
             return;
         }
         bool whole = (&pg == &artist_ && artist_.on_rings()) || &pg == &playlists_ || &pg == &history_;
-        local_play([this, whole, tracks, start](int64_t at) {
-            if (!(whole ? player_->play_source(tracks, false) : player_->play(tracks, start)))
+        PageId from = top();
+        size_t deep = depth();
+        local_play([this, whole, tracks, start, from, deep](int64_t at) {
+            bool ok = whole ? player_->play_source(tracks, false) : player_->play(tracks, start);
+            if (!ok)
                 log_info("funeos: nothing to play\n");
             poll_player(at);
+            auto_now_playing(ok, from, deep, at);
         }, now);
         return;
     }
     case DetailPage::Act::Shuffle:
-        if (player_ && pg.selection(tracks, start))
-            local_play([this, tracks](int64_t at) {
-                player_->play_source(tracks, true);
+        if (player_ && pg.selection(tracks, start)) {
+            PageId from = top();
+            size_t deep = depth();
+            local_play([this, tracks, from, deep](int64_t at) {
+                bool ok = player_->play_source(tracks, true);
                 poll_player(at);
+                auto_now_playing(ok, from, deep, at);
             }, now);
+        }
         return;
     case DetailPage::Act::Add:
         if (artist_.all_tracks(tracks) && lib && artist_.artist() < lib->artists())
@@ -2193,11 +2201,22 @@ void App::hub_play(int64_t now)
     Kind k;
     uint32_t idx;
     bool whole = !hub_.target(k, idx);
-    local_play([this, whole, tracks, start](int64_t at) {
-        if (!(whole ? player_->play_source(tracks, false) : player_->play(tracks, start)))
+    PageId from = top();
+    size_t deep = depth();
+    local_play([this, whole, tracks, start, from, deep](int64_t at) {
+        bool ok = whole ? player_->play_source(tracks, false) : player_->play(tracks, start);
+        if (!ok)
             log_info("funeos: nothing to play\n");
         poll_player(at);
+        auto_now_playing(ok, from, deep, at);
     }, now);
+}
+
+void App::auto_now_playing(bool played, PageId page, size_t depth, int64_t now)
+{
+    if (played && prefs().auto_np && phase_ == Phase::Page && over_ == Over::None && !off_ && !storage_ &&
+        top() == page && stack_.size() == depth)
+        open_now_playing(now);
 }
 
 void App::shuffle_library(int64_t now)

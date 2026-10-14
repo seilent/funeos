@@ -217,11 +217,18 @@ bool Player::continues(uint32_t prev, uint32_t row) const
     return x.album < snap_->albums() && album_continues(x, y, snap_->str(snap_->album(x.album).title));
 }
 
-bool Player::restore()
+bool Player::restore(Resume mode)
 {
     fa::PlayState st;
     if (!eng_ || !fa::load_state(dir_, st))
         return false;
+    if (mode == Resume::Off) {
+        q_.set_repeat(st.repeat);
+        q_.set_shuffle(st.shuffle);
+        return false;
+    }
+    if (mode == Resume::Track)
+        st.position = 0;
     rows_.assign(st.paths.size(), kUnresolved);
     session_.restore(st, true);
     saved_rev_ = q_.rev();

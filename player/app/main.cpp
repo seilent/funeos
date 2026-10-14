@@ -822,6 +822,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                   : which == "replaygain" ? K::Replaygain
                   : which == "crossfade"  ? K::Crossfade
                   : which == "playthrough" ? K::PlayThrough
+                  : which == "resume"     ? K::Resume
+                  : which == "autonp"     ? K::AutoNp
                                           : K::VolumeStep;
             open(at, k);
             int turns = num(4, 0);
@@ -1774,7 +1776,7 @@ int main(int argc, char** argv)
         engine->play(std::vector<fa::QueueEntry>(500, fa::QueueEntry(dev_play)), 0);
         log_info("funeos: dev play %s, volume %d\n", dev_play.c_str(), player.volume());
     } else if (!safe) {
-        player.restore();
+        player.restore(prefs.get().resume);
     }
     std::unique_ptr<Bt> bt;
     BtOptions bo;

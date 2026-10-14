@@ -86,6 +86,8 @@ public:
         BatteryPercent,
         Quickplay,
         PlayThrough,
+        Resume,
+        AutoNp,
         Format,
         Count
     };

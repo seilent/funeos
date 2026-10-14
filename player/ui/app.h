@@ -298,6 +298,7 @@ private:
     void record_play();
     void rebuild_quickplay();
     void local_play(std::function<void(int64_t)> f, int64_t now);
+    void auto_now_playing(bool played, PageId page, size_t depth, int64_t now);
     void bt_post(BtCommand::Type t, const std::string& path = "", const std::string& value = "");
     bool phone_key(const Event& e);
     bool pivot_key(const Event& e, int64_t now);

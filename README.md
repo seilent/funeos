@@ -19,6 +19,8 @@ Captured on the AP80.
 
 - Home with Quickplay, music hub (artists, albums, songs, genres, playlists, folders), artist and album pages, now playing, queue, playlists, history
 - Play through: at the end of the queue the next folder or album plays. Settings > Output > Play through
+- Resume from the last track and position, the last track or nothing. Settings > Output > Resume
+- Open now playing when a song starts from a list. Settings > Output > Auto now playing
 - Favorites in `Playlists/favorites.m3u8` on the SD card
 - Synced lyrics on now playing from an `.lrc` file beside the track
 - Playlist editing for `.m3u8`, `.m3u` read only. New playlists go to `Playlists/`

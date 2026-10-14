@@ -19,6 +19,7 @@ const char* kOffKeys[] = {"all", "play", "none"};
 const char* kClocks[] = {"24h", "12h", "off"};
 const char* kReplayGains[] = {"off", "track", "album"};
 const char* kPlayThrough[] = {"off", "folders", "albums"};
+const char* kResumes[] = {"off", "track", "position"};
 
 bool parse_codec(const std::string& v, BtRole r, BtCodec& out)
 {
@@ -102,6 +103,8 @@ const char* codec_word(BtCodec c) { return kCodecs[(int)c]; }
 
 const char* play_through_word(PlayThrough m) { return kPlayThrough[(int)m]; }
 
+const char* resume_word(Resume m) { return kResumes[(int)m]; }
+
 std::vector<BtCodec> codec_steps(BtRole r)
 {
     if (r == BtRole::Receiver)
@@ -126,6 +129,8 @@ std::string prefs_text(const Prefs& p)
     kv("batteryPercent", p.battery_percent ? "on" : "off");
     kv("quickplay", p.quickplay ? "on" : "off");
     kv("playThrough", kPlayThrough[(int)p.play_through]);
+    kv("resume", kResumes[(int)p.resume]);
+    kv("autoNowPlaying", p.auto_np ? "on" : "off");
     kv("usbMode", kUsbModes[(int)p.usb_mode]);
     kv("eqHeadphones", p.eq[0]);
     kv("eqBluetooth", p.eq[1]);
@@ -195,6 +200,9 @@ Prefs parse_prefs(const std::string& text)
         } else if (k == "batteryPercent" || k == "quickplay") {
             if (v == "on" || v == "off")
                 (k == "quickplay" ? p.quickplay : p.battery_percent) = v == "on";
+        } else if (k == "autoNowPlaying") {
+            if (v == "on" || v == "off")
+                p.auto_np = v == "on";
         } else if (k == "clock") {
             for (int i = 0; i < 3; i++)
                 if (v == kClocks[i])
@@ -211,6 +219,10 @@ Prefs parse_prefs(const std::string& text)
             for (int i = 0; i < 3; i++)
                 if (v == kPlayThrough[i])
                     p.play_through = (PlayThrough)i;
+        } else if (k == "resume") {
+            for (int i = 0; i < 3; i++)
+                if (v == kResumes[i])
+                    p.resume = (Resume)i;
         } else if (k == "usbMode") {
             for (int i = 0; i < 3; i++)
                 if (v == kUsbModes[i])

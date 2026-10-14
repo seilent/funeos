@@ -160,6 +160,8 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::BatteryPercent:
     case Key::Quickplay:
     case Key::PlayThrough:
+    case Key::Resume:
+    case Key::AutoNp:
     case Key::UsbMode:
     case Key::Year:
     case Key::Month:
@@ -245,6 +247,8 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::Crossfade, "crossfade", off_or(prefs_.crossfade_s, "s"), false);
     row(Key::Eq, "eq", info_.eq.empty() ? "off" : info_.eq, true);
     row(Key::PlayThrough, "play through", play_through_word(prefs_.play_through), false);
+    row(Key::Resume, "resume", resume_word(prefs_.resume), false);
+    row(Key::AutoNp, "auto now playing", prefs_.auto_np ? "on" : "off", false);
     row(Key::PairPhone, "pair a phone", "", true);
     pv = Pivot::Library;
     row(Key::Folders, "library folders", "1 on", true);
@@ -638,6 +642,12 @@ bool SettingsPage::step_value(int d, int64_t now)
         break;
     case Key::PlayThrough:
         p.play_through = (PlayThrough)std::clamp((int)p.play_through + d, 0, 2);
+        break;
+    case Key::Resume:
+        p.resume = (Resume)std::clamp((int)p.resume + d, 0, 2);
+        break;
+    case Key::AutoNp:
+        p.auto_np = d > 0;
         break;
     case Key::Sleep: {
         int m = step_in(token_steps(tok::settings_sleepSteps), sleep_draft_, d);

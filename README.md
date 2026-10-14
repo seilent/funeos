@@ -69,6 +69,14 @@ Captured on the AP80.
 
 ADB is on at boot: `adb -s 0123456789ABCDEF shell`.
 
+### TempoTec V1
+
+1. Download `v1.upt` from the releases.
+2. Copy it to the root of the SD card. Keep no `update.upt` on a card used in the V1, its recovery flashes that file too.
+3. Run the firmware update in the stock player.
+
+ADB is on at boot, the serial starts with `ingenic_`.
+
 ## Back to Stock
 
 Download "AP80 V2.3 Firmware" from the [Hidizs download center](https://www.hidizs.net/pages/download-center), copy it
@@ -76,10 +84,18 @@ to the SD card root as `update.upt` (remove any `ap80.upt` there), then Settings
 
 From ADB: `echo recovery > /proc/jz/reset/reset; reboot` with the image on the card.
 
+TempoTec V1: download V1.2 from the [TempoTec firmware page](https://www.tempotec.net/pages/firmware-download) (the
+V1.2 "Click here" folder holds `v1.upt`), copy `v1.upt` to the SD card root and start recovery with the hardware
+buttons. From ADB: `bootmode.sh Recovery; reboot` with the image on the card.
+
 ## Crash Loop
 
 Three crashes in a row before funeos has run 10 minutes: the AP80 reboots into recovery, which flashes the
 `update.upt` on the SD card. With no image there it reboots and tries again, so put the stock image on the card.
+
+TempoTec V1: three crashes in a row reboot into recovery once, which flashes the `v1.upt` on the SD card. If the same
+build crashes three more times, funeos stays off, ADB stays up and the screen asks for the stock `v1.upt` and the
+button recovery.
 
 ## Build
 
@@ -98,6 +114,9 @@ The scripts fetch the Bootlin musl toolchain and every source by pinned sha256 i
 `player/out/shots/`. `player/dev/device-test.sh` runs the MIPS tests on the AP80 over ADB. `build/fw.sh all` writes
 `work/out/funeos-player.upt`. `build/kverify.sh` (passwordless `sudo -n`, the `nandsim` module) mounts each image
 and checks it against stock.
+
+TempoTec V1: `BOARD=v1 player/build.sh`, then `build/fw-v1.sh all` (passwordless `sudo -n`) writes `work/out/v1.upt`
+from the stock `work/tempotec-v1/v1.upt` and checks it against stock.
 
 ## License
 

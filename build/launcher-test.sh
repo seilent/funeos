@@ -3,13 +3,15 @@ set -uo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=${FUNEOS_WORK:-$repo/work}
+board=${BOARD:-ap80}
 rootfs=$(realpath "$work/stock/rootfs")
+[[ $board == v1 ]] && rootfs=$(realpath "$work/tempotec-v1/rootfs")
 base=$(realpath -m "$work/launcher")
 launcher=$repo/overlay/player/usr/bin/funeos.sh
 s92=$repo/overlay/player/etc/init.d/S92_03_start_music_player
 s40=$repo/overlay/player/etc/init.d/S40bt_init
 fbt=$repo/overlay/player/usr/libexec/funeos-bt/funeos-bt
-[[ -x $rootfs/bin/busybox ]] || { echo "launcher-test: no stock rootfs, run fw.sh unpack" >&2; exit 1; }
+[[ -x $rootfs/bin/busybox ]] || { echo "launcher-test: no stock rootfs in $rootfs" >&2; exit 1; }
 bbdir=$("$repo/build/busybox.sh") || exit 1
 
 bb() {
@@ -28,7 +30,7 @@ n=$(( $(cat "$r/ev/starts" 2>/dev/null || echo 0) + 1 ))
 plan=$(sed -n "${n}p" "$r/plan")
 [[ -n $plan ]] || plan=$(tail -n 1 "$r/plan")
 up() { cut -d' ' -f1 /proc/uptime; }
-echo "$n $self args=[$*] runs=$(cat "$r/data/funeos/runs" 2>/dev/null) c=$(cat "$t/funeos.crashes" 2>/dev/null) at=$(cut -d' ' -f1 /proc/uptime) $plan" >> "$r/ev/starts.log"
+echo "$n $self args=[$*] runs=$(cut -d' ' -f1 "$r/data/funeos/runs" 2>/dev/null) c=$(cat "$t/funeos.crashes" 2>/dev/null) at=$(cut -d' ' -f1 /proc/uptime) $plan" >> "$r/ev/starts.log"
 echo $$ > "$r/ev/pid.$$"
 echo "${FUNEOS_SYS:-}" > "$r/ev/sys.$n"
 echo $n > "$r/ev/starts"
@@ -181,6 +183,16 @@ cut -d' ' -f1 /proc/uptime >> "$r/ev/poweroff"
 EOF
 }
 
+fake_v1() {
+    cat <<'EOF'
+#!/bin/bash
+r=$(readlink -f "$0")
+name=${r##*/}
+r=${r%/usr/bin/$name}
+echo "$(cut -d' ' -f1 /proc/uptime) $*" >> "$r/ev/$name"
+EOF
+}
+
 fake_reboot() {
     cat <<'EOF'
 #!/bin/bash
@@ -208,14 +220,47 @@ mkroot() {
     chmod 755 "$root/usr/bin/funeos" "$root/sbin/poweroff" "$root/sbin/reboot"
     sed "s|/usr/bin/funeos.sh|sh $launcher|" "$s92" > "$root/etc/init.d/S92"
     printf '%s\n' "${2:-run}" > "$root/plan"
-    bt_root
+    if [[ $board == v1 ]]; then
+        v1_root
+    else
+        bt_root
+    fi
     fails=()
 }
 
+v1_root() {
+    local f
+    rm -rf "$root/sys/class/android_usb"
+    mkdir -p "$root/etc/funeos" "$root/sys/class/backlight/backlight_pwm0"
+    echo v1 > "$root/etc/funeos/board"
+    for f in usr/bin/bootmode.sh usr/bin/adbon usr/bin/funeos-fbmsg; do
+        fake_v1 > "$root/$f"
+        chmod 755 "$root/$f"
+    done
+    mkdir -p "$root/bin" "$root/dev"
+    cat > "$root/bin/mount" <<'EOF'
+#!/bin/bash
+r=$(readlink -f "$0")
+r=${r%/bin/mount}
+n=$(( $(wc -l < "$r/ev/mount" 2>/dev/null || echo 0) + 1 ))
+echo "$*" >> "$r/ev/mount"
+rc=$(sed -n "${n}p" "$r/ev/rc.mount" 2>/dev/null)
+[[ $rc == hang ]] && exec sleep 61.7
+exit "${rc:-0}"
+EOF
+    chmod 755 "$root/bin/mount"
+}
+
 plan() { printf '%s\n' "$@" > "$root/plan"; }
-setn() { echo "$1" > "$root/data/funeos/runs"; }
+setn() {
+    if [[ $board == v1 ]]; then
+        echo "$1 $(v1_id)" > "$root/data/funeos/runs"
+    else
+        echo "$1" > "$root/data/funeos/runs"
+    fi
+}
 setc() { echo "$1" > "$root/tmp/funeos.crashes"; }
-runs() { cat "$root/data/funeos/runs" 2>/dev/null || echo missing; }
+runs() { cut -d' ' -f1 "$root/data/funeos/runs" 2>/dev/null || echo missing; }
 crashes() { cat "$root/tmp/funeos.crashes" 2>/dev/null || echo 0; }
 starts() { cat "$root/ev/starts" 2>/dev/null || echo 0; }
 lockpid() { cat "$root/tmp/funeos.launcher.lock/pid" 2>/dev/null; }
@@ -1132,7 +1177,260 @@ t_bt_log_rotate() {
     finish bt_log_rotate
 }
 
-tests=$(declare -F | awk '{print $3}' | grep '^t_' | sed 's/^t_//')
+v1_lines() { wc -l 2>/dev/null < "$root/ev/$1" || echo 0; }
+v1_id() { md5sum < "$root/usr/bin/funeos" | cut -c1-32; }
+v1_net() { cat "$root/data/funeos/crashnet" 2>/dev/null; }
+v1_at() { started_with "$1" | sed 's/.* at=\([0-9.]*\) .*/\1/'; }
+
+t_v1_adb_first() {
+    mkroot v1_adb_first
+    launch
+    expect "started" until_true 8 starts_ge 1
+    expect "adbon once" eq "$(v1_lines adbon)" 1
+    expect "adbon done before the funeos start" awk -v a="$(cut -d' ' -f1 "$root/ev/adbon")" -v b="$(v1_at 1)" \
+        'BEGIN {exit !(a <= b)}'
+    expect "FUNEOS_SYS 0" eq "$(cat "$root/ev/sys.1")" 0
+    expect "image binary, no --safe" eq "$(started_with 1 | cut -d' ' -f2,3)" "$root/usr/bin/funeos args=[]"
+    new_boot
+    mkdir -p "$root/sys/kernel/config/usb_gadget/adb_demo"
+    echo 13500000.otg_new > "$root/sys/kernel/config/usb_gadget/adb_demo/UDC"
+    launch
+    expect "second launch started" until_true 8 starts_ge 2
+    expect "no adbon while the adb gadget is bound" eq "$(v1_lines adbon)" 1
+    finish v1_adb_first
+}
+
+t_v1_crashnet() {
+    mkroot v1_crashnet "wait 1 segv"
+    launch
+    expect "recovery after 3 crashes" until_true 30 rebooted
+    expect "3 starts" eq "$(starts)" 3
+    expect "start 3 safe n 3" eq "$(started_with 3 | cut -d' ' -f3,4)" "args=[--safe] runs=3"
+    expect "bootmode Recovery once" eq "$(cut -d' ' -f2- "$root/ev/bootmode.sh")" Recovery
+    expect "one reboot" eq "$(wc -l < "$root/ev/reboot")" 1
+    expect "streak recorded" eq "$(v1_net)" "$(v1_id) 3"
+    expect "n 0 at the reboot" eq "$(runs)" 0
+    expect "no message" test ! -e "$root/ev/funeos-fbmsg"
+    new_boot
+    rm -f "$root/ev/reboot"
+    launch
+    expect "3 more starts, launcher ended" until_true 30 no_lock_after 6
+    expect "6 starts" eq "$(starts)" 6
+    expect "mtd5 not written again" eq "$(v1_lines bootmode.sh)" 1
+    expect "no reboot" test ! -e "$root/ev/reboot"
+    expect "message shown" eq "$(v1_lines funeos-fbmsg)" 1
+    expect "message font and text" grep -qF "$root/usr/share/funeos/fonts/selawk.ttf funeos does not start. Put the stock v1.upt on the card and flash it with the button recovery." "$root/ev/funeos-fbmsg"
+    expect "backlight on" eq "$(cat "$root/sys/class/backlight/backlight_pwm0/brightness" 2>/dev/null)" 35
+    expect "logged" grep -q "crashed again after recovery, no funeos" "$root/tmp/funeos.log"
+    expect "record kept" eq "$(v1_net)" "$(v1_id) 3"
+    new_boot
+    launch
+    expect "next boot: message" until_true 8 v1_lines_are funeos-fbmsg 2
+    expect "next boot: launcher ended" until_true 8 no_lock
+    expect "next boot: message again" eq "$(v1_lines funeos-fbmsg)" 2
+    expect "next boot: no funeos start" eq "$(starts)" 6
+    expect "next boot: mtd5 not written" eq "$(v1_lines bootmode.sh)" 1
+    finish v1_crashnet
+}
+
+no_lock_after() { (($(starts) >= $1)) && no_lock; }
+v1_lines_are() { [[ $(v1_lines "$1") == "$2" ]]; }
+
+t_v1_new_build() {
+    local old
+    mkroot v1_new_build "wait 1 segv"
+    echo "3 0123456789abcdef0123456789abcdef" > "$root/data/funeos/runs"
+    echo "0123456789abcdef0123456789abcdef 3" > "$root/data/funeos/crashnet"
+    launch
+    expect "another build: recovery after its own 3 starts" until_true 30 rebooted
+    expect "3 starts" eq "$(starts)" 3
+    expect "start 1 n 1, normal" eq "$(started_with 1 | cut -d' ' -f3,4)" "args=[] runs=1"
+    expect "bootmode Recovery" eq "$(cut -d' ' -f2- "$root/ev/bootmode.sh")" Recovery
+    expect "record of this build" eq "$(v1_net)" "$(v1_id) 3"
+    new_boot
+    rm -f "$root/ev/reboot"
+    setn 3
+    old=$(v1_id)
+    echo : >> "$root/usr/bin/funeos"
+    launch
+    expect "a reflashed build with a stale n 3: recovery after its own 3 starts" until_true 30 rebooted
+    expect "6 starts" eq "$(starts)" 6
+    expect "start 4 n 1, normal" eq "$(started_with 4 | cut -d' ' -f3,4)" "args=[] runs=1"
+    expect "two mtd5 writes, one per build" eq "$(v1_lines bootmode.sh)" 2
+    expect "record of the new build" eq "$(v1_net)" "$(v1_id) 3"
+    expect "the record changed" test "$old" != "$(v1_id)"
+    expect "runs names the build" eq "$(cut -d' ' -f2 "$root/data/funeos/runs")" "$(v1_id)"
+    finish v1_new_build
+}
+
+t_v1_no_board() {
+    mkroot v1_no_board
+    rm -f "$root/etc/funeos/board"
+    setn 3
+    launch
+    expect "no board file, bootmode.sh present: recovery as v1" until_true 8 rebooted
+    expect "bootmode Recovery" eq "$(cut -d' ' -f2- "$root/ev/bootmode.sh")" Recovery
+    expect "adbon run" eq "$(v1_lines adbon)" 1
+    new_boot
+    rm -f "$root/ev/reboot" "$root/data/funeos/crashnet"
+    setn 0
+    launch
+    expect "started" until_true 8 starts_ge 1
+    expect "FUNEOS_SYS 0" eq "$(cat "$root/ev/sys.1")" 0
+    finish v1_no_board
+}
+
+card_case() {
+    new_boot
+    rm -f "$root/ev/mount" "$root/ev/rc.mount" "$root/ev/starts" "$root/ev/starts.log" "$root/dev/mmcblk0" "$root/dev/mmcblk0p1"
+    : > "$root/proc/mounts"
+    setn 0
+}
+
+t_v1_card() {
+    local t0 sd vf="-t vfat -o codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro"
+    mkroot v1_card
+    sd=$root/usr/data/mnt/sd_0
+    card_case
+    : > "$root/dev/mmcblk0"
+    : > "$root/dev/mmcblk0p1"
+    launch
+    expect "p1: started" until_true 8 starts_ge 1
+    expect "p1: vfat mount" eq "$(cat "$root/ev/mount")" "$vf $root/dev/mmcblk0p1 $sd"
+    expect "mount point made" test -d "$sd"
+    card_case
+    : > "$root/dev/mmcblk0p1"
+    echo 1 > "$root/ev/rc.mount"
+    launch
+    expect "vfat fails: started" until_true 8 starts_ge 1
+    expect "vfat fails: exfat next" eq "$(sed -n 2p "$root/ev/mount")" "-t exfat $root/dev/mmcblk0p1 $sd"
+    card_case
+    : > "$root/dev/mmcblk0p1"
+    printf '1\n1\n' > "$root/ev/rc.mount"
+    launch
+    expect "both fail: funeos still starts" until_true 8 starts_ge 1
+    expect "both fail: two tries" eq "$(v1_lines mount)" 2
+    expect "both fail: logged" grep -q "card $root/dev/mmcblk0p1 not mounted" "$root/tmp/funeos.log"
+    card_case
+    : > "$root/dev/mmcblk0"
+    launch
+    expect "no partition: started" until_true 8 starts_ge 1
+    expect "no partition: whole card" eq "$(cat "$root/ev/mount")" "$vf $root/dev/mmcblk0 $sd"
+    card_case
+    : > "$root/dev/mmcblk0p1"
+    echo "/dev/mmcblk0p1 $sd vfat rw 0 0" > "$root/proc/mounts"
+    launch
+    expect "mounted: started" until_true 8 starts_ge 1
+    expect "mounted: no mount call" test ! -e "$root/ev/mount"
+    card_case
+    : > "$root/dev/mmcblk0p1"
+    echo hang > "$root/ev/rc.mount"
+    t0=$(uptime_now)
+    launch
+    expect "hung vfat: started without the card" until_true 16 starts_ge 1
+    expect "hung vfat: no exfat try" eq "$(v1_lines mount)" 1
+    expect "hung vfat: start about 10 s later" awk -v a="$(v1_at 1)" -v b="$t0" 'BEGIN {exit !(a - b >= 9.5 && a - b < 14)}'
+    expect "hung vfat: logged" grep -q "still running after 10 s, left running" "$root/tmp/funeos.log"
+    expect "hung vfat: mount left running" pgrep -fx "sleep 61.7"
+    pkill -fx "sleep 61.7"
+    card_case
+    launch
+    expect "no card: started" until_true 8 starts_ge 1
+    expect "no card: no mount call" test ! -e "$root/ev/mount"
+    finish v1_card
+}
+
+t_v1_same_build() {
+    mkroot v1_same_build
+    setn 4
+    echo "$(v1_id) 3" > "$root/data/funeos/crashnet"
+    launch
+    expect "message" until_true 8 v1_lines_are funeos-fbmsg 1
+    expect "launcher ended" until_true 8 no_lock
+    expect "no funeos start" eq "$(starts)" 0
+    expect "no mtd5 write" test ! -e "$root/ev/bootmode.sh"
+    expect "no reboot" test ! -e "$root/ev/reboot"
+    expect "n kept" eq "$(runs)" 4
+    bb "$launcher" restart
+    expect "restart runs funeos" until_true 8 starts_ge 1
+    expect "restart: n 1, normal" eq "$(started_with 1 | cut -d' ' -f3,4)" "args=[] runs=1"
+    finish v1_same_build
+}
+
+t_v1_healthy_clear() {
+    mkroot v1_healthy_clear "wait 1 healthy run"
+    setn 1
+    echo "$(v1_id) 3" > "$root/data/funeos/crashnet"
+    launch
+    expect "started" until_true 8 starts_ge 1
+    expect "n0 marker" until_true 8 test -e "$root/tmp/funeos.n0"
+    expect "record cleared after healthy" test ! -e "$root/data/funeos/crashnet"
+    expect "n 0" eq "$(runs)" 0
+    finish v1_healthy_clear
+}
+
+t_v1_dev_override() {
+    mkroot v1_dev_override
+    mkdir -p "$root/data/funeos/dev"
+    cp "$root/usr/bin/funeos" "$root/data/funeos/dev/funeos"
+    launch
+    expect "started" until_true 8 starts_ge 1
+    expect "dev binary" eq "$(started_with 1 | cut -d' ' -f2)" "$root/data/funeos/dev/funeos"
+    new_boot
+    setn 3
+    launch
+    expect "n 3 with a dev binary: started" until_true 8 starts_ge 2
+    expect "image binary, n 1, normal" eq "$(started_with 2 | cut -d' ' -f2-4)" "$root/usr/bin/funeos args=[] runs=1"
+    expect "no mtd5 write" test ! -e "$root/ev/bootmode.sh"
+    expect "logged" grep -q "n 3, dev binary off until the next boot" "$root/tmp/funeos.log"
+    finish v1_dev_override
+}
+
+t_v1_dev_streak() {
+    local i
+    mkroot v1_dev_streak "wait 1 segv"
+    mkdir -p "$root/data/funeos/dev"
+    cp "$root/usr/bin/funeos" "$root/data/funeos/dev/funeos"
+    launch
+    expect "recovery after 3 dev and 3 image crashes" until_true 60 rebooted
+    expect "6 starts" eq "$(starts)" 6
+    for i in 1 2 3; do
+        expect "start $i dev" eq "$(started_with $i | cut -d' ' -f2)" "$root/data/funeos/dev/funeos"
+    done
+    for i in 4 5 6; do
+        expect "start $i image" eq "$(started_with $i | cut -d' ' -f2)" "$root/usr/bin/funeos"
+    done
+    expect "record of the image build" eq "$(v1_net)" "$(v1_id) 3"
+    finish v1_dev_streak
+}
+
+t_v1_nowrite() {
+    mkroot v1_nowrite
+    setn 3
+    chmod 555 "$root/data/funeos"
+    launch
+    expect "started" until_true 8 starts_ge 1
+    expect "--safe" eq "$(started_with 1 | cut -d' ' -f3)" "args=[--safe]"
+    expect "no mtd5 write" test ! -e "$root/ev/bootmode.sh"
+    expect "logged" grep -q "n 3, crash net not written, no recovery" "$root/tmp/funeos.log"
+    chmod 755 "$root/data/funeos"
+    finish v1_nowrite
+}
+
+t_v1_update() {
+    mkroot v1_update "wait 2 recovery"
+    setn 1
+    launch
+    expect "started" until_true 8 starts_ge 1
+    expect "launcher ended" until_true 12 no_lock
+    expect "reboot" until_true 4 rebooted
+    expect "bootmode Recovery" eq "$(cut -d' ' -f2- "$root/ev/bootmode.sh")" Recovery
+    expect "n 0" eq "$(runs)" 0
+    expect "no record for an update" test ! -e "$root/data/funeos/crashnet"
+    finish v1_update
+}
+
+tests=$(declare -F | awk '{print $3}' | grep '^t_' | sed 's/^t_//' | if [[ $board == v1 ]]; then grep '^v1_'; else grep -v '^v1_'; fi)
 [[ $# -gt 0 ]] && tests="$*"
 pkill -9 -f "$base/" 2>/dev/null
 rm -rf "$base"

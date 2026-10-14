@@ -7,9 +7,21 @@ lock=$t/funeos.launcher.lock
 tick=$t/funeos.tick
 log=$t/funeos.log
 runs=$d/runs
+net=$d/crashnet
 crashes=$t/funeos.crashes
 g=$r/sys/class/android_usb/android0
+sd=$r/usr/data/mnt/sd_0
+board=$(cat "$r/etc/funeos/board" 2>/dev/null)
+[ -z "$board" ] && [ -e "$r/usr/bin/bootmode.sh" ] && board=v1
+[ "$board" = v1 ] || board=ap80
+build=
+if [ $board = v1 ]; then
+    build=$(md5sum 2>/dev/null < "$r/usr/bin/funeos")
+    build=${build%% *}
+fi
 child=
+nodev=0
+hung=0
 asked=0
 seen_h=0
 seen_s=0
@@ -22,8 +34,9 @@ say() {
 }
 
 num() {
-    local v=
-    [ -r "$1" ] && read -r v < "$1"
+    local v= x=
+    [ -r "$1" ] && read -r v x < "$1"
+    [ -z "$build" ] || [ "$1" != "$runs" ] || [ "$x" = "$build" ] || v=0
     case $v in
         ''|*[!0-9]*|0?*) v=0 ;;
         ??????????*) v=999999999 ;;
@@ -37,7 +50,7 @@ put() {
 
 put_n() {
     [ "$(num "$runs")" = "$1" ] && [ -e "$runs" ] && return 0
-    echo "$1" > "$runs.$$.tmp" && sync && mv -f "$runs.$$.tmp" "$runs" && sync
+    echo "$1${build:+ $build}" > "$runs.$$.tmp" && sync && mv -f "$runs.$$.tmp" "$runs" && sync
 }
 
 alive() {
@@ -99,6 +112,7 @@ marks() {
     if [ $seen_h = 0 ] && [ -e "$t/funeos.healthy" ]; then
         seen_h=1
         put_n 0
+        rm -f "$net"
         : > "$t/funeos.n0"
         say healthy
     fi
@@ -134,9 +148,69 @@ on_term() {
 
 recovery() {
     rm -rf "$lock"
-    echo recovery > "$r/proc/jz/reset/reset"
+    if [ $board = v1 ]; then
+        "$r/usr/bin/bootmode.sh" Recovery >> "$log" 2>&1
+    else
+        echo recovery > "$r/proc/jz/reset/reset"
+    fi
     "$r/sbin/reboot"
     exit 0
+}
+
+crashnet() {
+    local x
+    if [ $nodev = 0 ] && [ -x "$d/dev/funeos" ]; then
+        nodev=1
+        put_n 0
+        say "n $1, dev binary off until the next boot"
+        return
+    fi
+    read -r x 2>/dev/null < "$net"
+    x=${x%% *}
+    if [ -n "$build" ] && [ "$x" != "$build" ]; then
+        if put "$net" "$build $1" && sync && put_n 0; then
+            say "n $1, crash net, recovery for $build"
+            recovery
+        fi
+        say "n $1, crash net not written, no recovery"
+        return
+    fi
+    say "n $1, crash net, $build crashed again after recovery, no funeos"
+    echo 35 2> /dev/null > "$r/sys/class/backlight/backlight_pwm0/brightness"
+    "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." \
+        "Put the stock v1.upt on the card" "and flash it with the button recovery." < /dev/null >> "$log" 2>&1
+    quit "crash net"
+}
+
+card() {
+    local dev m x
+    while read -r x m x; do
+        [ "$m" = "$sd" ] && return 0
+    done < "$r/proc/mounts"
+    dev=$r/dev/mmcblk0p1
+    [ -e "$dev" ] || dev=$r/dev/mmcblk0
+    [ -e "$dev" ] || return 0
+    [ $hung = 0 ] || return 0
+    mkdir -p "$sd"
+    bounded -t vfat -o codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro "$dev" "$sd" && return 0
+    [ $hung = 0 ] && bounded -t exfat "$dev" "$sd" && return 0
+    say "card $dev not mounted"
+}
+
+bounded() {
+    local p i=0 a b st x
+    "$r/bin/mount" "$@" < /dev/null >> "$log" 2>&1 &
+    p=$!
+    while read -r a b st x 2>/dev/null < "/proc/$p/stat" && [ "$st" != Z ]; do
+        if [ $i -ge 50 ]; then
+            hung=1
+            say "mount $* still running after 10 s, left running"
+            return 1
+        fi
+        sleep 0.2
+        i=$((i + 1))
+    done
+    wait "$p"
 }
 
 gadget() {
@@ -184,10 +258,14 @@ watch() {
 }
 
 launch() {
-    local n c mode bin arg p
+    local n c mode bin arg p sys u
     cd /
     mkdir -p "$t" "$d"
     trap '' USR1
+    if [ -x "$r/usr/bin/adbon" ]; then
+        read -r u 2>/dev/null < "$r/sys/kernel/config/usb_gadget/adb_demo/UDC"
+        [ -n "$u" ] || "$r/usr/bin/adbon" < /dev/null > /dev/null 2>&1
+    fi
     lock_take || exit 0
     trap on_term TERM
     trap on_req USR1
@@ -204,7 +282,10 @@ launch() {
         fi
         n=$(num "$runs")
         c=$(num "$crashes")
-        if [ $n -ge 3 ]; then
+        if [ $n -ge 3 ] && [ $board = v1 ]; then
+            crashnet $n
+            n=$(num "$runs")
+        elif [ $n -ge 3 ]; then
             if [ -x "$d/dev/funeos" ]; then
                 say "n $n, dev binary, no recovery"
             elif put_n 0; then
@@ -224,16 +305,19 @@ launch() {
         seen_s=0
         put_n $((n + 1))
         gadget
+        [ $board = v1 ] && card
         for p in $(pidof adbd sys_server); do
             echo -1000 2> /dev/null > "/proc/$p/oom_score_adj"
         done
         bin=$r/usr/bin/funeos
-        [ -x "$d/dev/funeos" ] && bin=$d/dev/funeos
+        [ $nodev = 0 ] && [ -x "$d/dev/funeos" ] && bin=$d/dev/funeos
+        sys=1
+        [ $board = v1 ] && sys=0
         arg=
         [ $mode = safe ] && arg=--safe
         p=$(wc -c 2> /dev/null < "$log")
         [ "${p:-0}" -gt 262144 ] && mv -f "$log" "$log.1"
-        FUNEOS_SYS=1 "$bin" $arg 3>&- < /dev/null >> "$log" 2>&1 &
+        FUNEOS_SYS=$sys "$bin" $arg 3>&- < /dev/null >> "$log" 2>&1 &
         child=$!
         asked=0
         put "$lock/child" "$child"

@@ -29,12 +29,24 @@ ROOTS = {
         "bin/iw", "usr/bin/recovery_all.sh", "usr/sbin/ubimkvol", "usr/bin/amixer", "usr/bin/aplay",
         "etc/asound.conf", "bin/mkfs.fat", "bin/mkfs.vfat",
     ],
+    "v1": [
+        "bin/busybox", "linuxrc", "etc/inittab", "etc/profile", "etc/init.d/adb/S440adb", "sbin/adbserver.sh",
+        "usr/bin/adbd", "usr/bin/adbon", "usr/bin/adboff", "usr/bin/usb_dev_mass_storage.sh", "usr/bin/bootmode.sh",
+        "usr/bin/recovery_all.sh", "usr/sbin/flash_erase", "usr/sbin/nandwrite", "usr/bin/mount_ubifs.sh",
+        "usr/sbin/ubiattach", "usr/sbin/ubimkvol", "usr/bin/brcm_patchram_plus", "usr/sbin/wpa_supplicant",
+        "usr/sbin/wpa_cli", "etc/wpa_supplicant.conf", "usr/bin/dbus-daemon", "usr/bin/cmd_jpeg_display",
+        "usr/bin/amixer", "usr/sbin/alsactl", "sbin/mkdosfs", "usr/bin/md5sum", "lib/libgcc_s.so.1",
+        "usr/bin/uac_device_config.sh", "usr/resource/fonts/default.otf", "usr/resource/fonts/Korean.ttf",
+        "usr/resource/fonts/Thai.ttf",
+    ],
 }
 DIRS = {
     "adb": ["usr/resource/fonts", "usr/resource/litegui", "usr/resource/str", "usr/resource/layout",
             "usr/lib/alsa-lib", "etc/dbus-1", "etc/bluetooth"],
     "player": ["firmware"],
+    "v1": ["module_driver", "etc/ota_bin", "lib/firmware/bt_bcm", "lib/firmware/wifi_bcm", "etc/dbus-1"],
 }
+OVERLAYS = {"v1": "overlay-v1"}
 NAMED_OK = {
     "player": {
         "usr/bin/sys_server": {"usr/bin/bt-adapter", "usr/bin/bt-connect", "usr/bin/bt-control", "usr/bin/bt-device",
@@ -94,7 +106,7 @@ with open(deleted_file) as f:
         p, t = line.split()
         deleted[p[2:]] = t
 required = set()
-todo = [p for p in scripts if p not in overlay and os.path.isfile(full(p))]
+todo = [p for p in scripts if p not in overlay and p not in deleted and os.path.isfile(full(p))]
 for r in ROOTS[variant]:
     if not os.path.lexists(full(r)):
         print(f"rootset: root {r} not in the stock rootfs")
@@ -163,14 +175,14 @@ for p in sorted(required):
         bad.append(f"{p}: differs from stock")
 
 texts = {}
-for p in sorted(required | {q for q in scripts if q not in overlay}):
+for p in sorted(required | {q for q in scripts if q not in overlay and q not in deleted}):
     if os.path.isfile(full(p)) and not os.path.islink(full(p)):
         with open(full(p), "rb") as f:
             texts[p] = re.findall(rb"[\x20-\x7e]{4,}", f.read())
 own = {os.path.basename(p) for p in sources}
 repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 for p, src in sorted(sources.items()):
-    q = os.path.join(repo, "overlay", src, p)
+    q = os.path.join(repo, OVERLAYS.get(src, os.path.join("overlay", src)), p)
     if os.path.isfile(q) and not os.path.islink(q):
         with open(q, "rb") as f:
             body = f.read()
@@ -183,8 +195,20 @@ def names(run, b):
         b" " + b + b" " in run
 
 
+def named(runs):
+    out = set()
+    for r in runs:
+        parts = r.split(b" ")
+        out.add(r)
+        out.add(r.rsplit(b"/", 1)[-1])
+        out.update(parts[1:-1])
+        out.update(x.rsplit(b"/", 1)[-1] for x in parts[:-1])
+    return out
+
+
+words = {q: named(runs) for q, runs in texts.items()}
 for p, t in sorted(deleted.items()):
-    if t == "d":
+    if t == "d" or variant == "v1" and os.path.dirname(p) in deleted:
         continue
     b = os.path.basename(p).encode()
     for q, runs in texts.items():
@@ -192,7 +216,7 @@ for p, t in sorted(deleted.items()):
             continue
         if q.startswith("overlay ") and b.decode() in own:
             continue
-        if any(names(r, b) for r in runs):
+        if (b in words[q] if b" " not in b and b"/" not in b else any(names(r, b) for r in runs)):
             bad.append(f"{p}: deleted but named by {q}")
 
 if bad:

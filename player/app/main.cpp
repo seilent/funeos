@@ -817,6 +817,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at += 300;
         } else if (how == "bottom") {
             at = knob(at, 30);
+        } else if (how == "pivot") {
+            int n = num(3, 1);
+            for (int i = 0; i < n; i++)
+                key(at + i * 1000, Ev::Next);
+            at += (n - 1) * 1000;
         } else {
             at = knob(at, num(2, 0));
         }
@@ -1178,7 +1183,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N]], "
                         "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
-                        "settings:MS[:N|edit[:N]|editkey:ROW[:N]|accent|folders|about|clock|bottom|update|updated|updatefail:N], "
+                        "settings:MS[:N|edit[:N]|editkey:ROW[:N]|accent|folders|about|clock|bottom|pivot:N|update|updated|updatefail:N], "
                         "playlists:MS[:N|sheet|none], history:MS[:N|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|t5], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|qp|qplong], hold:MS, "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "

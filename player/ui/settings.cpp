@@ -14,6 +14,7 @@ constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms_of(fx t) { return t >> kFxBits; }
 int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
 
+const char* kPivotNames[] = {"output", "library", "display", "power", "system"};
 const char* kOutputNames[] = {"auto", "headphones", "bluetooth"};
 const char* kUsbNames[] = {"storage", "dock", "audio"};
 const char* kOffKeyNames[] = {"all", "play only", "none"};
@@ -59,16 +60,14 @@ std::tm local_of(int64_t wall)
 
 }
 
-void SettingsPage::start() { chrome_.measure(fonts_, "settings", {}); }
+void SettingsPage::start()
+{
+    chrome_.measure(fonts_, "settings", std::vector<const char*>(kPivotNames, kPivotNames + (int)Pivot::Count));
+}
 
 pos64 SettingsPage::view() const { return (pos64)tok::canvasH - tok::contentTop; }
 
 Rect SettingsPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, kPortraitH}; }
-
-fx SettingsPage::row_height(int i) const
-{
-    return rows_[(size_t)i].kind == SRow::Label ? tok::rowHeight : tok::settingsPitch;
-}
 
 int SettingsPage::row_of(Key k) const
 {
@@ -81,8 +80,10 @@ int SettingsPage::row_of(Key k) const
 const std::string& SettingsPage::value_of(Key k) const
 {
     static const std::string kEmpty;
-    int i = row_of(k);
-    return i < 0 ? kEmpty : rows_[(size_t)i].value;
+    for (const SRow& r : all_)
+        if (r.key == k)
+            return r.value;
+    return kEmpty;
 }
 
 void SettingsPage::open(const Prefs& p, const SettingsInfo& info, int64_t now)
@@ -95,6 +96,11 @@ void SettingsPage::open(const Prefs& p, const SettingsInfo& info, int64_t now)
     for (Swap& s : swaps_)
         s = Swap{};
     enter_at_ = -1;
+    motion_.end();
+    pivot_ = 0;
+    chrome_.set_active(0);
+    for (Spot& s : spots_)
+        s = Spot{};
     rows_.clear();
     build(now);
     scroll_.set(0);
@@ -204,16 +210,14 @@ void SettingsPage::clock_step(Key k, int d)
     t.tm_mday = std::min(t.tm_mday, days_in(t.tm_year + 1900, t.tm_mon));
 }
 
-void SettingsPage::build(int64_t now)
+void SettingsPage::build(int64_t now, Key keep)
 {
-    Key keep = focus_key();
     std::vector<SRow> out;
-    auto label = [&](const char* t) { out.push_back({SRow::Label, Key::None, t, "", true}); };
-    auto row = [&](Key k, const char* t, std::string v, bool ro) { out.push_back({SRow::Value, k, t, std::move(v), ro}); };
-    auto sub = [&](Key k, std::string t, std::string v, bool ro) { out.push_back({SRow::Sub, k, std::move(t), std::move(v), ro}); };
-    auto info = [&](Key k, const char* t, std::string v) { out.push_back({SRow::Info, k, t, std::move(v), true}); };
+    Pivot pv = Pivot::Output;
+    auto row = [&](Key k, const char* t, std::string v, bool ro) { out.push_back({SRow::Value, pv, k, t, std::move(v), ro}); };
+    auto sub = [&](Key k, std::string t, std::string v, bool ro) { out.push_back({SRow::Sub, pv, k, std::move(t), std::move(v), ro}); };
+    auto info = [&](Key k, const char* t, std::string v) { out.push_back({SRow::Info, pv, k, t, std::move(v), true}); };
 
-    label("output");
     std::string ov = kOutputNames[(int)prefs_.output];
     if (prefs_.output == OutputPref::Headphones && info_.jack_out)
         ov = "no jack";
@@ -234,20 +238,20 @@ void SettingsPage::build(int64_t now)
     row(Key::Replaygain, "replaygain", "off", true);
     row(Key::Eq, "eq", info_.eq.empty() ? "off" : info_.eq, true);
     row(Key::PairPhone, "pair a phone", "", true);
-    label("library");
+    pv = Pivot::Library;
     row(Key::Folders, "library folders", "1 on", true);
     if (folders_open_)
         sub(Key::Folder, info_.card_out ? info_.root + " (not present)" : info_.root, "on", true);
     row(Key::Rescan, "rescan library",
         info_.scanning ? "scanning" : std::to_string(info_.songs) + (info_.songs == 1 ? " song" : " songs"), true);
-    label("display");
+    pv = Pivot::Display;
     row(Key::Accent, "accent", "", false);
     out.back().swatch = true;
     row(Key::Scale, "scale", "1.5", true);
     row(Key::Saver, "saver", minutes(prefs_.saver_s), false);
     row(Key::ClockFormat, "clock", kClockNames[(int)prefs_.clock], false);
     row(Key::BatteryPercent, "battery percent", prefs_.battery_percent ? "on" : "off", false);
-    label("power");
+    pv = Pivot::Power;
     row(Key::ScreenOff, "screen off after", off_or((prefs_.screen_off_s + 30) / 60, "min"), false);
     std::string sv = info_.sleep_left > 0 ? std::to_string(info_.sleep_left) + " min left" : "off";
     row(Key::Sleep, "sleep timer", editing_ && edit_key_ == Key::Sleep ? off_or(sleep_draft_, "min") : sv, false);
@@ -255,12 +259,11 @@ void SettingsPage::build(int64_t now)
     row(Key::LockKnob, "lock knob", prefs_.lock_knob ? "on" : "off", false);
     row(Key::OffKeys, "screen off keys", kOffKeyNames[(int)prefs_.off_keys], false);
     row(Key::Remote, "in-line remote", prefs_.remote ? "on" : "off", false);
-    label("usb");
+    pv = Pivot::System;
     UsbMode um = editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : prefs_.usb_mode;
     row(Key::UsbMode, "usb mode", info_.dock_file ? "dock" : kUsbNames[(int)um], info_.dock_file);
     if (info_.usb_offered)
         row(Key::UsbStorage, "usb storage", "", true);
-    label("date/time");
     std::tm w = local_of(info_.wall);
     char dt[64];
     snprintf(dt, sizeof dt, "%04d-%02d-%02d %02d:%02d", w.tm_year + 1900, w.tm_mon + 1, w.tm_mday, w.tm_hour, w.tm_min);
@@ -286,7 +289,7 @@ void SettingsPage::build(int64_t now)
     }
 
     for (SRow& r : out) {
-        if (r.kind == SRow::Label || r.swatch)
+        if (r.swatch)
             continue;
         Swap& s = swaps_[(int)r.key];
         if (s.at < 0 && s.shown.empty() && s.next.empty()) {
@@ -298,12 +301,16 @@ void SettingsPage::build(int64_t now)
             s.at = now;
         }
     }
-    rows_ = std::move(out);
+    all_ = std::move(out);
+    rows_.clear();
+    for (const SRow& r : all_)
+        if ((int)r.pivot == pivot_)
+            rows_.push_back(r);
     tops_.assign(rows_.size(), 0);
     fx y = 0;
     for (size_t i = 0; i < rows_.size(); i++) {
         tops_[i] = y;
-        y += row_height((int)i);
+        y += tok::settingsPitch;
     }
     content_h_ = y;
     scroll_.set_limit((pos64)content_h_ - view());
@@ -348,8 +355,68 @@ void SettingsPage::set_focus(int i, int64_t now, bool animate)
     focus_ = i;
 }
 
+void SettingsPage::show_pivot(int p, int64_t now)
+{
+    spots_[pivot_] = {focus_key(), focus_, scroll_.target()};
+    pivot_ = p;
+    Spot s = spots_[p];
+    scroll_.stop();
+    focus_ = s.row;
+    enter_at_ = -1;
+    build(now, s.key);
+    pos64 top = tops_[(size_t)focus_];
+    scroll_.set(std::clamp<pos64>(std::clamp<pos64>(s.off, top + tok::settingsPitch - view(), top), 0, scroll_.limit()));
+    prev_focus_ = -1;
+    bar_from_ = bar_to_ = tops_[(size_t)focus_];
+    bar_start_ = now - 1000000;
+    alpha_in_.set(kOne);
+    alpha_out_.set(0);
+    dirty_ = true;
+}
+
+void SettingsPage::land()
+{
+    motion_.end();
+    chrome_.land();
+    dirty_ = true;
+}
+
+void SettingsPage::switch_pivot(int p, int64_t now)
+{
+    p = std::clamp(p, 0, (int)Pivot::Count - 1);
+    if (p == pivot_)
+        return;
+    cancel_touch();
+    if (!scratch_.px) {
+        motion_.end();
+        show_pivot(p, now);
+        chrome_.set_active(p);
+        return;
+    }
+    land();
+    Canvas sc(scratch_);
+    sc.set_clip(content_rect());
+    fonts_.begin_frame(-1);
+    draw_content(sc, now, false);
+    fonts_.begin_frame(kGlyphCap);
+    from_off_ = scroll_.pos();
+    from_rows_ = (int)rows_.size();
+    int dir = p > pivot_ ? 1 : -1;
+    show_pivot(p, now);
+    chrome_.switch_to(p, now);
+    motion_.begin(now, dir);
+}
+
 bool SettingsPage::focus_on(Key k, int64_t now)
 {
+    for (const SRow& r : all_)
+        if (r.key == k && (int)r.pivot != pivot_) {
+            end_edit(true, now);
+            motion_.end();
+            show_pivot((int)r.pivot, now);
+            chrome_.set_active(pivot_);
+            break;
+        }
     int i = row_of(k);
     if (!focusable(i))
         return false;
@@ -393,7 +460,7 @@ void SettingsPage::ensure_visible(int64_t now)
 {
     if (rows_.empty())
         return;
-    pos64 top = tops_[(size_t)focus_], h = row_height(focus_);
+    pos64 top = tops_[(size_t)focus_], h = tok::settingsPitch;
     pos64 off = scroll_.target(), want = off;
     if (top < off)
         want = top;
@@ -419,7 +486,7 @@ void SettingsPage::clamp_focus_to_view(int64_t now)
         return;
     pos64 top = scroll_.pos(), bottom = top + view();
     pos64 rt = tops_[(size_t)focus_];
-    if (rt >= top && rt + row_height(focus_) <= bottom)
+    if (rt >= top && rt + tok::settingsPitch <= bottom)
         return;
     int t = -1;
     if (rt < top) {
@@ -431,7 +498,7 @@ void SettingsPage::clamp_focus_to_view(int64_t now)
         int i = row_at(bottom);
         if (i < 0)
             i = (int)rows_.size() - 1;
-        if ((pos64)tops_[(size_t)i] + row_height(i) > bottom)
+        if ((pos64)tops_[(size_t)i] + tok::settingsPitch > bottom)
             i--;
         t = nearest(i, -1);
     }
@@ -633,8 +700,7 @@ void SettingsPage::open_sub(int from, int64_t now)
     enter_at_ = now;
     enter_from_ = from;
     enter_to_ = from;
-    while (enter_to_ + 1 < (int)rows_.size() && rows_[(size_t)enter_to_ + 1].kind != SRow::Value &&
-           rows_[(size_t)enter_to_ + 1].kind != SRow::Label)
+    while (enter_to_ + 1 < (int)rows_.size() && rows_[(size_t)enter_to_ + 1].kind != SRow::Value)
         enter_to_++;
 }
 
@@ -693,6 +759,10 @@ void SettingsPage::cancel_touch()
 
 SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
 {
+    if (motion_.active(now)) {
+        cancel_touch();
+        return Act::None;
+    }
     switch (e.kind) {
     case Ev::KnobCw:
     case Ev::KnobCcw: {
@@ -746,11 +816,15 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         }
         if (!touch_tap(down_x_, down_y_, e.x, e.y))
             return Act::None;
-        if (touch_header_) {
-            if (!editing_)
-                return Act::Back;
-            bool live = edit_key_ != Key::UsbMode && (edit_key_ < Key::Year || edit_key_ > Key::Minute);
+        int pv = chrome_.pivot_hit(down_x_, down_y_);
+        if (touch_header_ && pv < 0 && !editing_)
+            return Act::Back;
+        if (touch_header_ || pv >= 0) {
+            bool live = editing_ && edit_key_ != Key::UsbMode && edit_key_ != Key::BtCodec && edit_key_ != Key::Sleep &&
+                        (edit_key_ < Key::Year || edit_key_ > Key::Minute);
             end_edit(true, now);
+            if (pv >= 0)
+                switch_pivot(pv, now);
             return live ? Act::Changed : Act::None;
         }
         if (editing_) {
@@ -793,7 +867,7 @@ fx SettingsPage::swap_alpha(Key k, int64_t now) const
 
 bool SettingsPage::animating(int64_t now) const
 {
-    if (dirty_ || retry_ || scroll_.moving() || drag_)
+    if (dirty_ || retry_ || scroll_.moving() || drag_ || motion_.active(now) || chrome_.moving(now))
         return true;
     if (now - bar_start_ < ms_of(tok::motion_focusCursor) || !alpha_in_.done(now) || !alpha_out_.done(now))
         return true;
@@ -810,12 +884,8 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
     const SRow& r = rows_[(size_t)i];
     fx enter = enter_of(i, now);
     int shift = enter < kOne ? to64(fx_mul(kOne - enter, tok::motion_listChangeShift)) : 0;
-    int h = px(row_height(i));
+    int h = px(tok::settingsPitch);
     int x64 = to64(tok::hubEdge) + shift;
-    if (r.kind == SRow::Label)
-        return fonts_.draw(c, role::sectionLabel.style(), r.title.c_str(), x64,
-                           top + h - px(tok::settingsLabelBaselineInset), kWhite,
-                           alpha256(fx_mul(role::sectionLabel.alpha, enter)));
     fx mix = focus_mix(i, now);
     bool sub = r.kind == SRow::Sub;
     const Role& tr = sub ? role::settingsSub : r.kind == SRow::Info ? role::settingsValue : role::settingsItem;
@@ -863,14 +933,42 @@ void SettingsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
         return;
     pos64 off = scroll_.pos();
     if (!hide_focus)
-        draw_focus_bar(c, px64((pos64)tok::contentTop + bar_top(now) - off), row_height(focus_));
+        draw_focus_bar(c, px64((pos64)tok::contentTop + bar_top(now) - off), tok::settingsPitch);
     for (int i = 0; i < (int)rows_.size(); i++) {
         pos64 y = (pos64)tops_[(size_t)i] - off;
-        if (y + row_height(i) <= 0 || y >= view())
+        if (y + tok::settingsPitch <= 0 || y >= view())
             continue;
         if (!draw_row(c, i, px64((pos64)tok::contentTop + y), now))
             retry_ = true;
     }
+}
+
+void SettingsPage::draw_motion(Canvas& c, int64_t now)
+{
+    Rect area = content_rect();
+    if (motion_.needs_in(now)) {
+        Canvas sc(scratch_);
+        sc.set_clip(area);
+        bool keep = retry_;
+        retry_ = false;
+        fonts_.begin_frame(-1);
+        draw_content(sc, now, false);
+        fonts_.begin_frame(kGlyphCap);
+        if (!retry_)
+            motion_.set_in_ready();
+        retry_ = keep || retry_;
+    }
+    Rect keep = c.clip();
+    c.set_clip(area.intersect(keep));
+    c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    bool in = motion_.entering(now);
+    pos64 off = in ? scroll_.pos() : from_off_;
+    int n = in ? (int)rows_.size() : from_rows_;
+    pos64 pitch = tok::settingsPitch;
+    if (n > 0)
+        motion_.compose(scratch_, c, area, tok::contentTop, tok::settingsPitch, off, (int)(off / pitch),
+                        std::min(n - 1, (int)((off + view() - 1) / pitch)), now);
+    c.set_clip(keep);
 }
 
 void SettingsPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
@@ -881,14 +979,18 @@ void SettingsPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
     if (!chrome_.draw(c, fonts_, fly, now))
         retry_ = true;
+    bool moving = !fly && (motion_.active(now) || chrome_.moving(now));
     if (!fly) {
         c.set_clip(content_rect());
-        draw_content(c, now, hide_focus);
+        if (motion_.active(now))
+            draw_motion(c, now);
+        else
+            draw_content(c, now, hide_focus);
         drawn_off_ = scroll_.pos();
     }
     c.set_clip(kScreen);
     drawn_at_ = now;
-    dirty_ = retry_;
+    dirty_ = retry_ || moving;
 }
 
 Rect SettingsPage::update(Canvas& c, int64_t now)

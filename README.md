@@ -40,7 +40,7 @@ Captured on the AP80.
 | Play | Play/pause |
 | Play double press | Now playing, and back |
 | Play hold | Volume. Repeat on now playing |
-| Previous / next | Previous or next track. Switch pivots on pages with pivots and on home |
+| Previous / next | Previous or next track. Switch pivots on home and on pages with pivots, settings included except during an edit |
 | Previous / next hold | Seek. On now playing previous hold is shuffle, next hold adds or removes the favorite |
 | Progress line on now playing | Tap or drag to seek |
 | Play ring on home | Shuffle the library |
@@ -65,7 +65,7 @@ ADB is on at boot: `adb -s 0123456789ABCDEF shell`.
 ## Back to Stock
 
 Download "AP80 V2.3 Firmware" from the [Hidizs download center](https://www.hidizs.net/pages/download-center), copy it
-to the SD card root as `update.upt` (remove any `ap80.upt` there), then Settings > ABOUT > UPDATE FIRMWARE.
+to the SD card root as `update.upt` (remove any `ap80.upt` there), then Settings > System > About > Update firmware.
 
 From ADB: `echo recovery > /proc/jz/reset/reset; reboot` with the image on the card.
 

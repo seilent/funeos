@@ -83,12 +83,17 @@ public:
         BatteryPercent,
         Count
     };
+    enum class Pivot : uint8_t { Output, Library, Display, Power, System, Count };
 
     explicit SettingsPage(Fonts& f) : fonts_(f) {}
     void start();
     void open(const Prefs& p, const SettingsInfo& info, int64_t now);
     void set_info(const SettingsInfo& info, int64_t now);
     void set_prefs(const Prefs& p, int64_t now);
+    void set_scratch(Surface s) { scratch_ = s; }
+    int pivot() const { return pivot_; }
+    void switch_pivot(int p, int64_t now);
+    void land();
     const Prefs& prefs() const { return prefs_; }
     UsbMode usb_draft() const { return usb_draft_; }
     BtCodec codec_draft() const { return codec_draft_; }
@@ -111,13 +116,13 @@ public:
     int row_count() const { return (int)rows_.size(); }
     int row_of(Key k) const;
     fx row_top(int i) const { return tops_[(size_t)i]; }
-    fx row_height(int i) const;
     const std::string& value_of(Key k) const;
     pos64 offset() const { return scroll_.pos(); }
 
 private:
     struct SRow {
-        enum Kind { Label, Value, Sub, Info } kind = Value;
+        enum Kind { Value, Sub, Info } kind = Value;
+        Pivot pivot = Pivot::Output;
         Key key = Key::None;
         std::string title, value;
         bool read_only = false;
@@ -128,15 +133,23 @@ private:
         std::string shown, next;
         int64_t at = -1;
     };
+    struct Spot {
+        Key key = Key::None;
+        int row = 0;
+        pos64 off = 0;
+    };
 
-    void build(int64_t now);
+    void build(int64_t now) { build(now, focus_key()); }
+    void build(int64_t now, Key keep);
+    void show_pivot(int p, int64_t now);
+    void draw_motion(Canvas& c, int64_t now);
     void begin_edit(int64_t now);
     void end_edit(bool revert, int64_t now);
     Act apply_edit(int64_t now);
     Act activate(int64_t now);
     bool step_value(int delta, int64_t now);
     bool editable(const SRow& r) const;
-    bool focusable(int i) const { return i >= 0 && i < (int)rows_.size() && rows_[(size_t)i].kind != SRow::Label; }
+    bool focusable(int i) const { return i >= 0 && i < (int)rows_.size(); }
     int nearest(int from, int dir) const;
     void set_focus(int i, int64_t now, bool animate);
     void move(int delta, int64_t now);
@@ -161,9 +174,15 @@ private:
 
     Fonts& fonts_;
     Chrome chrome_;
+    PivotMotion motion_;
+    Surface scratch_;
+    int pivot_ = 0;
+    Spot spots_[(int)Pivot::Count];
+    pos64 from_off_ = 0;
+    int from_rows_ = 0;
     Prefs prefs_, original_;
     SettingsInfo info_;
-    std::vector<SRow> rows_;
+    std::vector<SRow> all_, rows_;
     std::vector<fx> tops_;
     fx content_h_ = 0;
     bool folders_open_ = false, about_open_ = false, clock_open_ = false;

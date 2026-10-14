@@ -97,6 +97,7 @@ void App::start(int64_t now)
     history_.set_scratch(layer_[0].surface());
     eq_.set_scratch(layer_[0].surface());
     bt_page_.set_scratch(layer_[0].surface());
+    settings_.set_scratch(layer_[0].surface());
     np_.set_battery(&battery_);
     album_.set_battery(&battery_);
     np_.set_bluetooth(&bt_glyph_);
@@ -617,6 +618,7 @@ void App::land_pages()
     history_.land();
     eq_.land();
     bt_page_.land();
+    settings_.land();
 }
 
 void App::begin_enter(Turn t, int64_t now)
@@ -3092,7 +3094,8 @@ void App::local_play(std::function<void(int64_t)> f, int64_t now)
 
 bool App::pivot_page(PageId id) const
 {
-    return id == PageId::Hub || id == PageId::Artist || id == PageId::History || id == PageId::Eq || id == PageId::Bt;
+    return id == PageId::Hub || id == PageId::Artist || id == PageId::History || id == PageId::Eq || id == PageId::Bt ||
+           (id == PageId::Settings && !settings_.editing());
 }
 
 bool App::turn_target(PageId& id) const
@@ -3139,6 +3142,9 @@ bool App::switch_pivot_of(PageId id, int d, int64_t now)
         break;
     case PageId::Bt:
         bt_page_.switch_pivot(bt_page_.pivot() + d, now);
+        break;
+    case PageId::Settings:
+        settings_.switch_pivot(settings_.pivot() + d, now);
         break;
     default:
         return false;

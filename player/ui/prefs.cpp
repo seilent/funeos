@@ -124,6 +124,7 @@ std::string prefs_text(const Prefs& p)
     kv("inlineRemote", p.remote ? "on" : "off");
     kv("clock", kClocks[(int)p.clock]);
     kv("batteryPercent", p.battery_percent ? "on" : "off");
+    kv("quickplay", p.quickplay ? "on" : "off");
     kv("playThrough", kPlayThrough[(int)p.play_through]);
     kv("usbMode", kUsbModes[(int)p.usb_mode]);
     kv("eqHeadphones", p.eq[0]);
@@ -180,9 +181,9 @@ Prefs parse_prefs(const std::string& text)
         } else if (k == "lockKnob" || k == "inlineRemote") {
             if (v == "on" || v == "off")
                 (k == "lockKnob" ? p.lock_knob : p.remote) = v == "on";
-        } else if (k == "batteryPercent") {
+        } else if (k == "batteryPercent" || k == "quickplay") {
             if (v == "on" || v == "off")
-                p.battery_percent = v == "on";
+                (k == "quickplay" ? p.quickplay : p.battery_percent) = v == "on";
         } else if (k == "clock") {
             for (int i = 0; i < 3; i++)
                 if (v == kClocks[i])

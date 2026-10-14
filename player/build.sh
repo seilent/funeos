@@ -274,7 +274,7 @@ demo_props() {
     "$out/host/funeos" --scan "$out/demo-props/root" "$out/demo-props/data" "$out/demo-props" > /dev/null
 }
 
-shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many:20 qpx:200 qpx:1000 hub hub:albums
+shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many:20 qpx:200 qpx:1000 hub hub:albums
     hub:songs hub:songs:9 hub:albums:5 hub:genres hub:genres:2 hub:playlists hub:playlists:1 hub:folders hub:folders:3
     folders:500:flac folders:500:flac:2 folders:500:flac+live folders:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus
     t5:300:folders sheet:500:folders scan:0 scan:1
@@ -303,12 +303,13 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     settings:500:editkey:filter:1 settings:500:editkey:filter:2 settings:500:editkey:filter:3
     settings:500:editkey:filter:4 settings:500:editkey:filter:5 settings:500:editkey:filter:6
     settings:500:editkey:filter:7 settings:500:editkey:replaygain settings:500:editkey:replaygain:1
-    settings:500:editkey:replaygain:2 settings:500:editkey:clock:1 settings:500:editkey:percent:1
+    settings:500:editkey:replaygain:2 settings:500:editkey:clock:1 settings:500:editkey:percent:1 settings:500:editkey:quickplay:1
     clock:1000 clock:1000:12h clock:1000:percent clock:1000:12h:percent clock:1000:off:percent clock:1000:old
     clock:1000:album clock:500:saver clock:500:saver:12h clock:500:saver:old settings:500:sleep settings:500:idle
     settings:500:format settings:500:format:confirm settings:500:format:unread settings:500:format:screen
     settings:500:format:done settings:500:format:fail
     settings:500:offkeys settings:110:folders
+    home:full:slide:50 home:full:slideup:50
     settings:500:folders settings:500:about settings:500:clock
     settings:500:update settings:500:updated settings:500:updatefail:0 settings:500:updatefail:1
     settings:500:updatefail:2 settings:1200:pivot:1 settings:1200:pivot:2 settings:1200:pivot:3 settings:1200:pivot:4

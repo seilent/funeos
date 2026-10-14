@@ -33,6 +33,7 @@ Captured on the AP80.
 - Format the SD card as FAT32. Settings > Library > Format card
 - Sleep timer, idle shutdown
 - Status clock, 24 or 12 hour, and battery percent. Settings > Display
+- Quickplay panel on or off. Settings > Display > Quickplay
 
 ## Controls
 

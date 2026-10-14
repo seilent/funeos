@@ -30,6 +30,7 @@ struct Prefs {
     bool remote = true;
     ClockMode clock = ClockMode::H24;
     bool battery_percent = false;
+    bool quickplay = true;
     PlayThrough play_through = PlayThrough::Off;
     UsbMode usb_mode = UsbMode::Storage;
     std::string eq[2] = {"off", "off"};
@@ -47,7 +48,7 @@ struct Prefs {
         return output == o.output && volume_step == o.volume_step && accent_hue == o.accent_hue && saver_s == o.saver_s &&
                screen_off_s == o.screen_off_s && idle_min == o.idle_min && lock_knob == o.lock_knob &&
                off_keys == o.off_keys && remote == o.remote && play_through == o.play_through && clock == o.clock &&
-               battery_percent == o.battery_percent && usb_mode == o.usb_mode &&
+               battery_percent == o.battery_percent && quickplay == o.quickplay && usb_mode == o.usb_mode &&
                eq[0] == o.eq[0] && eq[1] == o.eq[1] && bt_role == o.bt_role && bt_codec == o.bt_codec &&
                bt_codec_headphones == o.bt_codec_headphones && bt_last_phone == o.bt_last_phone &&
                bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name && filter == o.filter &&

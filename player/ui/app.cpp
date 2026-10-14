@@ -166,7 +166,7 @@ Projection qp_projection(fx p)
 
 Rect home_ring_rect()
 {
-    int r = px(tok::npRing) / 2 + 1, cx = px(tok::homeRingX), cy = px(tok::homeRingY);
+    int r = px(tok::homeRingSize) / 2 + 1, cx = px(tok::homeRingX), cy = px(tok::homeRingY);
     return Rect{cx - r, cy - r, cx + r, cy + r};
 }
 
@@ -203,7 +203,7 @@ void App::ensure_sprites(int64_t now)
         render_menu_layer(now, 0);
         project_sprite(layer_[1].surface(), kScreen, menu_projection(kOne), tok::color_bg, menu_sprite_);
         menu_stale_ = false;
-    } else if (!qp_front_ && peek_stale_) {
+    } else if (!qp_front_ && peek_stale_ && prefs().quickplay) {
         Canvas c(layer_[1].surface());
         c.set_clip(kScreen);
         c.fill(kScreen, tok::color_bg);
@@ -224,7 +224,8 @@ void App::render_front(Canvas& c, int64_t now, bool hide_focus)
 
 void App::show_quickplay(bool front, int64_t now)
 {
-    if (phase_ != Phase::Home || over_ != Over::None || pan_moving_ || front == qp_front_)
+    if (phase_ != Phase::Home || over_ != Over::None || pan_moving_ || front == qp_front_ ||
+        (front && !prefs().quickplay))
         return;
     toast_.hide();
     if (front)
@@ -842,7 +843,7 @@ int App::home_hit(fx x, fx y) const
     fx peek_bottom = tok::qpPeekY + fx_mul(tok::canvasH, tok::qpPeekScale);
     if (x < fx_mul(tok::qpW, tok::qpPeekScale) && y >= tok::qpPeekY && y < peek_bottom)
         return -2;
-    if (x < tok::homeBarX && y < tok::homeRingHitBottom)
+    if (x < std::min(tok::homeBarX, tok::homeRingX + tok::homeRingSize / 2) && y < tok::homeRingHitBottom)
         return -3;
     if (x < tok::homeBarX)
         return -1;
@@ -2988,8 +2989,10 @@ void App::home_recs(int64_t now, std::vector<Rec>& recs, Rec& bar)
     }
     fx enter = items_[0].enter.at(now);
     fx exitc = curve(Curve::ExpOut6, items_[focus_].exit.at(now));
-    bar.base = fx_round(to_px(bar_y_.at(now)));
-    bar.a = alpha256(fx_mul(enter, kOne - exitc));
+    fx bar_y = bar_y_.at(now);
+    fx off_music = fx_clamp(fx_div(bar_y - (item_baseline(0) - tok::homeBarTop), tok::homePitch), 0, kOne);
+    bar.base = fx_round(to_px(bar_y));
+    bar.a = alpha256(fx_mul(off_music, fx_mul(enter, kOne - exitc)));
     bar.r = Rect{px(tok::homeBarX), bar.base, px(tok::homeBarX + tok::focus_barWidth), bar.base + px(tok::homeBarH)};
 }
 
@@ -2998,7 +3001,7 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, cons
 {
     Rect dmg = c.clip();
     c.fill(dmg, tok::color_bg);
-    if (peek)
+    if (peek && prefs().quickplay)
         draw_sprite(c, peek_sprite_, alpha256(peek_alpha(now)));
     fonts_.draw(c, role::watermark.style(), "funeos", to64(tok::homeTextX), px(tok::homeWatermarkBaseline), kWhite,
                 watermark_a);
@@ -3006,7 +3009,7 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, cons
         c.blend(bar.r, kWhite, bar.a);
     if (peek && !home_ring_rect().intersect(dmg).empty()) {
         fx shown = fx_mul(peek_enter_.at(now), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
-        int a = alpha256(fx_mul(tok::alpha_mid, shown)), size = px(tok::npRing);
+        int a = alpha256(fx_mul(tok::alpha_mid, shown)), size = px(tok::homeRingSize);
         int cx = px(tok::homeRingX), cy = px(tok::homeRingY);
         draw_centered(c, glyphs_.ring(size, px(tok::ringStrokeIdle)), cx, cy, kWhite, a);
         draw_centered(c, glyphs_.glyph("play", size / 2), cx, cy, kWhite, a);
@@ -3576,6 +3579,8 @@ bool App::pivot_key(const Event& e, int64_t now)
 
 void App::home_pan(int d, int64_t now)
 {
+    if (d < 0 && !prefs().quickplay)
+        return;
     if (d < 0 && !qp_front_) {
         cancel_touch();
         show_quickplay(true, now);

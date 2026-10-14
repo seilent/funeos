@@ -83,6 +83,7 @@ public:
         Filter,
         ClockFormat,
         BatteryPercent,
+        Quickplay,
         PlayThrough,
         Format,
         Count

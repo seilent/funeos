@@ -713,6 +713,19 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     };
     if (kind == "home") {
         seed(f.size() > 1 ? f[1] : "");
+        if (f.size() > 2 && f[2] == "off") {
+            Prefs pr;
+            pr.quickplay = false;
+            shot_prefs.set(pr, 0);
+            app.set_prefs(&shot_prefs);
+        } else if (f.size() > 2 && (f[2] == "slide" || f[2] == "slideup")) {
+            key(1000, Ev::KnobCw);
+            end = 1000 + num(3, 1000);
+            if (f[2] == "slideup") {
+                key(1500, Ev::KnobCcw);
+                end = 1500 + num(3, 1000);
+            }
+        }
     } else if (kind == "qp" || kind == "qpx") {
         seed(f.size() > 2 ? f[2] : "full");
         tap(1000, peek_x, peek_y);
@@ -805,6 +818,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                   : which == "filter"     ? K::Filter
                   : which == "clock"      ? K::ClockFormat
                   : which == "percent"    ? K::BatteryPercent
+                  : which == "quickplay"  ? K::Quickplay
                   : which == "replaygain" ? K::Replaygain
                   : which == "playthrough" ? K::PlayThrough
                                           : K::VolumeStep;

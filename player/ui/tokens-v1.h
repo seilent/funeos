@@ -579,14 +579,15 @@ inline constexpr Token kTokens[] = {
     {"settings.maxVolumeSteps", "50,55,60,65,70,75,80,85,90,95,100", "pct", 0},
     {"settings.maxVolumeDefault", "100", "pct", 6553600},
     {"settings.powerOnSteps", "0,10,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100", "pct", 0},
-    {"homeRingX", "38", "u", 2490368},
-    {"homeRingY", "36.1", "u", 2365850},
+    {"homeRingX", "50", "u", 3276800},
+    {"homeRingY", "42.9", "u", 2811494},
+    {"homeRingSize", "28.6", "u", 1874330},
     {"homeRingHitBottom", "64", "u", 4194304},
     {"npSeekBandX0", "8", "u", 524288},
     {"npSeekBandX1", "100", "u", 6553600},
     {"npSeekBandBottom", "219.8", "u", 14404813},
 };
-inline constexpr int kTokenCount = 574;
+inline constexpr int kTokenCount = 575;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -1158,9 +1159,10 @@ inline constexpr int32_t settings_maxVolumeDefault = (int32_t)kTokens[566].num;
 inline constexpr const char* settings_powerOnSteps = kTokens[567].value;
 inline constexpr int32_t homeRingX = (int32_t)kTokens[568].num;
 inline constexpr int32_t homeRingY = (int32_t)kTokens[569].num;
-inline constexpr int32_t homeRingHitBottom = (int32_t)kTokens[570].num;
-inline constexpr int32_t npSeekBandX0 = (int32_t)kTokens[571].num;
-inline constexpr int32_t npSeekBandX1 = (int32_t)kTokens[572].num;
-inline constexpr int32_t npSeekBandBottom = (int32_t)kTokens[573].num;
+inline constexpr int32_t homeRingSize = (int32_t)kTokens[570].num;
+inline constexpr int32_t homeRingHitBottom = (int32_t)kTokens[571].num;
+inline constexpr int32_t npSeekBandX0 = (int32_t)kTokens[572].num;
+inline constexpr int32_t npSeekBandX1 = (int32_t)kTokens[573].num;
+inline constexpr int32_t npSeekBandBottom = (int32_t)kTokens[574].num;
 
 }

@@ -23,6 +23,7 @@ public:
     void requeue();
     void regain();
     void set_gain(std::function<int32_t(uint32_t)> f) { gain_ = std::move(f); }
+    void set_gapless(std::function<bool(uint32_t, uint32_t)> f) { gapless_ = std::move(f); }
     void yield();
     bool yielded() const { return yielded_; }
     void handle(const EngineEvent& ev);
@@ -37,17 +38,19 @@ private:
     void feed(bool fresh, uint64_t frame);
     void top_up();
     void stop_all();
-    QueueEntry entry(uint32_t row) const
+    QueueEntry entry(uint32_t row, int64_t prev = -1) const
     {
         QueueEntry e(q_->path(row), gain_ ? gain_(row) : 0);
         e.begin_ms = q_->span(row).begin_ms;
         e.end_ms = q_->span(row).end_ms;
+        e.gapless = prev >= 0 && gapless_ && gapless_(uint32_t(prev), row);
         return e;
     }
 
     Engine* eng_;
     PlayQueue* q_;
     std::function<int32_t(uint32_t)> gain_;
+    std::function<bool(uint32_t, uint32_t)> gapless_;
     Status status_ = Status::Stopped;
     uint32_t cur_key_ = 0;
     uint32_t last_slot_ = 0;

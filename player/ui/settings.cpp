@@ -146,6 +146,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Balance:
     case Key::Filter:
     case Key::Replaygain:
+    case Key::Crossfade:
     case Key::BtCodec:
     case Key::Accent:
     case Key::Saver:
@@ -241,6 +242,7 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::BtCodec, "bluetooth codec", std::string(codec_word(cv)) + (info_.codec_pending ? " (pending)" : ""), false);
     row(Key::SampleRate, "sample rate", info_.pcm_rate ? "auto " + std::to_string(info_.pcm_rate) : "auto", true);
     row(Key::Replaygain, "replaygain", kReplayGainNames[(int)prefs_.replaygain], false);
+    row(Key::Crossfade, "crossfade", off_or(prefs_.crossfade_s, "s"), false);
     row(Key::Eq, "eq", info_.eq.empty() ? "off" : info_.eq, true);
     row(Key::PlayThrough, "play through", play_through_word(prefs_.play_through), false);
     row(Key::PairPhone, "pair a phone", "", true);
@@ -630,6 +632,9 @@ bool SettingsPage::step_value(int d, int64_t now)
         break;
     case Key::Replaygain:
         p.replaygain = (ReplayGain)std::clamp((int)p.replaygain + d, 0, 2);
+        break;
+    case Key::Crossfade:
+        p.crossfade_s = step_in(token_steps(tok::settings_crossfadeSteps), p.crossfade_s, d);
         break;
     case Key::PlayThrough:
         p.play_through = (PlayThrough)std::clamp((int)p.play_through + d, 0, 2);

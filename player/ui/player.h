@@ -25,6 +25,7 @@ int volume_percent(int control);
 int volume_step(int control, int detents, int pct);
 int percent_volume(int pct);
 int replay_gain(const LibTrack& t, ReplayGain mode);
+bool album_continues(const LibTrack& a, const LibTrack& b, const char* title);
 
 class Player {
 public:
@@ -55,6 +56,8 @@ public:
     void set_filter(int value);
     void set_balance(int half_db);
     void set_replaygain(ReplayGain mode);
+    void set_crossfade(int seconds);
+    bool continues(uint32_t prev, uint32_t row) const;
     void set_eq(const EqProfileI* p);
     uint32_t eq_applied() const { return eq_applied_; }
     bool eq_busy() const { return eq_busy_.load(); }
@@ -122,6 +125,7 @@ private:
     int max_ = fa::kMaxVolume;
     bool full_ = false;
     ReplayGain rg_ = ReplayGain::Off;
+    int xfade_s_ = 0;
     std::thread eq_th_;
     std::mutex eq_mu_;
     std::condition_variable eq_cv_;

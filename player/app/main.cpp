@@ -820,6 +820,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                   : which == "percent"    ? K::BatteryPercent
                   : which == "quickplay"  ? K::Quickplay
                   : which == "replaygain" ? K::Replaygain
+                  : which == "crossfade"  ? K::Crossfade
                   : which == "playthrough" ? K::PlayThrough
                                           : K::VolumeStep;
             open(at, k);

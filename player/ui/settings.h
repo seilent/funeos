@@ -50,6 +50,7 @@ public:
         BtCodec,
         SampleRate,
         Replaygain,
+        Crossfade,
         Eq,
         PairPhone,
         Folders,

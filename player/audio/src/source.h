@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <string>
 
@@ -21,6 +22,9 @@ public:
     ReadAhead(const ReadAhead&) = delete;
     ReadAhead& operator=(const ReadAhead&) = delete;
 
+    static std::atomic<int> inject_fail;
+
+    bool ok() const { return buf_ != nullptr; }
     bool open_current(const std::string& path);
     bool open_next(const std::string& path);
     bool has_next() const { return slot_[1].fd >= 0; }

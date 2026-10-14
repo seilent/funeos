@@ -42,6 +42,7 @@ struct Prefs {
     int max_volume = (int)(tok::settings_maxVolumeDefault >> kFxBits);
     int power_on_volume = 0;
     ReplayGain replaygain = ReplayGain::Off;
+    int crossfade_s = (int)(tok::settings_crossfadeDefault >> kFxBits);
 
     bool operator==(const Prefs& o) const
     {
@@ -53,7 +54,7 @@ struct Prefs {
                bt_codec_headphones == o.bt_codec_headphones && bt_last_phone == o.bt_last_phone &&
                bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name && filter == o.filter &&
                balance == o.balance && max_volume == o.max_volume && power_on_volume == o.power_on_volume &&
-               replaygain == o.replaygain;
+               replaygain == o.replaygain && crossfade_s == o.crossfade_s;
     }
     bool operator!=(const Prefs& o) const { return !(*this == o); }
 };

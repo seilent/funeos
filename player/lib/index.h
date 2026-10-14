@@ -9,6 +9,8 @@ namespace fd {
 constexpr uint32_t kLibVersion = 3;
 constexpr uint32_t kNone = 0xFFFFFFFFu;
 
+constexpr const char* kUnknownAlbum = "unknown album";
+
 struct LibTrack {
     uint64_t id;
     uint32_t title, artist, genre;

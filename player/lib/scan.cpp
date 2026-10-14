@@ -612,7 +612,7 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
             joined += (i ? ", " : "") + v[i];
         return joined;
     };
-    std::string album = tags.album.empty() ? "unknown album" : tags.album;
+    std::string album = tags.album.empty() ? kUnknownAlbum : tags.album;
     std::string album_artist = tags.album_artist.empty() ? join(artist_names) : tags.album_artist;
     LibTrack t{};
     t.genre = pool_.add(tags.genre);

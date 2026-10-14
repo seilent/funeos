@@ -55,6 +55,7 @@ public:
         fmt_.bytes = 4;
         fmt_.bits = 24;
         fmt_.pad = dop_ ? kDopFlag : 0;
+        dsd_ = true;
         length_ = bytes_ / step_;
         taps_ = dop_ ? 1 : table_bytes(k_);
         if (!dop_)

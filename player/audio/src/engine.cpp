@@ -8,6 +8,7 @@
 #include <link.h>
 #include <poll.h>
 #include <memory>
+#include <new>
 #include <pthread.h>
 #include <sched.h>
 #include <sys/mman.h>
@@ -28,6 +29,8 @@ constexpr uint32_t kChunkBytes = 32 * 1024;
 constexpr double kFadeMs = 30;
 constexpr long kFadeStepUs = 1000;
 constexpr int kMixPriority = 5;
+constexpr double kPi = 3.14159265358979323846;
+constexpr uint32_t kXfadeEofMs = 5;
 
 size_t lock_range(const void* lo, const void* hi)
 {
@@ -52,6 +55,37 @@ int lock_writable(dl_phdr_info* info, size_t, void* data)
     return 1;
 }
 
+}
+
+void xfade_mix(uint8_t* b, const uint8_t* a, uint32_t frames, const PcmFormat& f, double theta, double step,
+               int32_t gain_a, int32_t gain_b)
+{
+    uint32_t n = frames * f.channels;
+    int shift = f.bytes == 2 ? 0 : std::max(0, 31 - std::max(16, std::min(32, int(f.bits))));
+    double unit = double(int64_t(1) << shift);
+    double hi = f.bytes == 2 ? 32767 : double((int64_t(1) << (31 - shift)) - 1), lo = -hi - 1;
+    double c = std::cos(theta), s = std::sin(theta);
+    double cd = std::cos(step), sd = std::sin(step);
+    double ga = double(gain_a) / kXfadeGain, gb = double(gain_b) / kXfadeGain;
+    int16_t* b16 = reinterpret_cast<int16_t*>(b);
+    int32_t* b32 = reinterpret_cast<int32_t*>(b);
+    const int16_t* a16 = reinterpret_cast<const int16_t*>(a);
+    const int32_t* a32 = reinterpret_cast<const int32_t*>(a);
+    for (uint32_t i = 0; i < n; i++) {
+        if (i && i % f.channels == 0) {
+            double c2 = c * cd - s * sd;
+            s = s * cd + c * sd;
+            c = c2;
+        }
+        double wa = c * ga, wb = s * gb;
+        if (f.bytes == 2) {
+            double v = std::floor(a16[i] * wa + b16[i] * wb + 0.5);
+            b16[i] = int16_t(std::max(lo, std::min(hi, v)));
+        } else {
+            double v = std::floor((a32[i] * wa + b32[i] * wb) / unit + 0.5);
+            b32[i] = int32_t(int64_t(std::max(lo, std::min(hi, v))) * int64_t(unit));
+        }
+    }
 }
 
 Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
@@ -514,6 +548,20 @@ void Engine::decode_loop()
     uint32_t live_carry = 0, live_cap = 0, live_target = 0;
     bool live_pace = false;
     bool live_end_pending = false;
+    ReadAhead* ra = &ra_;
+    std::unique_ptr<ReadAhead> spare;
+    uint64_t spare_bytes = 0, spare_reads = 0;
+    ReadAhead* tail_ra = nullptr;
+    std::unique_ptr<Decoder> tail;
+    uint32_t tail_gen = 0;
+    uint64_t tail_frame = 0;
+    int32_t tail_gain = kUnityGain;
+    uint64_t x_len = 0, x_done = 0;
+    double x_theta = 0, x_step = 0;
+    bool x_eof = false;
+    uint8_t x_last[8] = {};
+    uint32_t x_skip = 0;
+    std::vector<uint8_t> x_buf;
 
     auto key_of = [&](uint32_t i) { return i < keys.size() ? keys[i] : i; };
     auto take = [&](DecodeCmd& c) {
@@ -662,16 +710,127 @@ void Engine::decode_loop()
     };
     auto preload_next = [&]() {
         next_path.clear();
-        if (cur + 1 < queue.size() && !joins(cur) && ra_.open_next(queue[cur + 1].path))
+        if (cur + 1 < queue.size() && !joins(cur) && ra->open_next(queue[cur + 1].path))
             next_path = queue[cur + 1].path;
     };
+    auto drop_tail = [&]() {
+        if (!tail)
+            return;
+        tail.reset();
+        tail_ra->close_all();
+        tail_ra = nullptr;
+        fading_ = false;
+    };
+    auto range_len = [&](const Decoder& d, const QueueEntry& e) {
+        uint64_t rate = d.format().rate;
+        uint64_t lo = uint64_t(e.begin_ms) * rate / 1000;
+        uint64_t hi = e.end_ms ? uint64_t(e.end_ms) * rate / 1000 : d.length();
+        return hi > lo ? hi - lo : uint64_t(0);
+    };
+    auto start_fade = [&](uint64_t len) {
+        const QueueEntry& e = queue[cur + 1];
+        ReadAhead* o = nullptr;
+        std::unique_ptr<Decoder> d;
+        try {
+            if (!spare) {
+                spare = std::make_unique<ReadAhead>();
+                if (!spare->ok())
+                    spare.reset();
+            }
+            if (spare) {
+                o = ra == &ra_ ? spare.get() : &ra_;
+                x_buf.resize(kChunkBytes);
+                std::string err;
+                if (o->open_current(e.path))
+                    d = make_decoder(o->current(), err, dop_.load());
+                if (d && e.begin_ms && !d->seek(uint64_t(e.begin_ms) * d->format().rate / 1000))
+                    d.reset();
+            }
+        } catch (const std::bad_alloc&) {
+            d.reset();
+        }
+        if (!d || d->dsd() || !joinable(d->format(), dec->format()) || range_len(*d, e) < 2 * len) {
+            d.reset();
+            if (o)
+                o->close_all();
+            return false;
+        }
+        tail = std::move(dec);
+        tail_ra = ra;
+        tail_gen = gen;
+        tail_frame = frame;
+        tail_gain = gain_q;
+        dec = std::move(d);
+        ra = o;
+        x_len = len;
+        x_done = 0;
+        x_step = kPi / 2 / double(len);
+        x_theta = x_step / 2;
+        x_eof = false;
+        memset(x_last, 0, sizeof x_last);
+        fading_ = true;
+        begin_track(cur + 1, 0);
+        event(EngineEvent::Decoding, key_of(cur));
+        preload_next();
+        return true;
+    };
+    auto mix_tail = [&](uint8_t* p, uint32_t n, const PcmFormat& f) {
+        uint32_t fb = frame_bytes(f);
+        uint32_t got = 0;
+        bool ended = false;
+        while (!x_eof && got < n) {
+            int64_t m = tail->read(x_buf.data() + size_t(got) * fb, n - got);
+            if (m == kReadAgain)
+                continue;
+            if (m <= 0) {
+                x_eof = ended = true;
+                break;
+            }
+            got += uint32_t(m);
+        }
+        if (got)
+            memcpy(x_last, x_buf.data() + size_t(got - 1) * fb, fb);
+        for (uint32_t i = got; i < n; i++)
+            memcpy(x_buf.data() + size_t(i) * fb, x_last, fb);
+        uint32_t at = 0;
+        auto run = [&](uint32_t m) {
+            xfade_mix(p + size_t(at) * fb, x_buf.data() + size_t(at) * fb, m, f, x_theta, x_step, tail_gain, gain_q);
+            x_theta += double(m) * x_step;
+            at += m;
+        };
+        if (ended) {
+            run(got);
+            uint64_t e = x_done + got;
+            x_len = std::min<uint64_t>(x_len, e + std::max<uint64_t>(1, uint64_t(f.rate) * kXfadeEofMs / 1000));
+            x_step = (kPi / 2 - x_theta) / double(x_len - e);
+        }
+        run(uint32_t(std::min<uint64_t>(n - at, x_len > x_done + at ? x_len - x_done - at : 0)));
+        if (at < n) {
+            x_theta = kPi / 2;
+            x_step = 0;
+            run(n - at);
+        }
+        x_done += n;
+        if (x_done >= x_len)
+            drop_tail();
+    };
     auto open_track = [&](uint32_t i, uint64_t at, bool announce) {
+        drop_tail();
         dec.reset();
+        if (spare && !xfade_ms_.load()) {
+            if (ra == spare.get()) {
+                ra = &ra_;
+                next_path.clear();
+            }
+            spare_bytes += spare->bytes_read();
+            spare_reads += spare->reads();
+            spare.reset();
+        }
         while (i < queue.size()) {
             const std::string& p = queue[i].path;
-            bool ok = (ra_.has_next() && next_path == p) ? ra_.rotate() : ra_.open_current(p);
+            bool ok = (ra->has_next() && next_path == p) ? ra->rotate() : ra->open_current(p);
             next_path.clear();
-            if (i + 1 < queue.size() && !joins(i) && ra_.open_next(queue[i + 1].path))
+            if (i + 1 < queue.size() && !joins(i) && ra->open_next(queue[i + 1].path))
                 next_path = queue[i + 1].path;
             if (!ok) {
                 event(EngineEvent::ReadFailed, key_of(i));
@@ -680,7 +839,7 @@ void Engine::decode_loop()
                 continue;
             }
             std::string err;
-            dec = make_decoder(ra_.current(), err, dop_.load());
+            dec = make_decoder(ra->current(), err, dop_.load());
             if (dec && at_ms(queue[i].begin_ms) + at && !dec->seek(at_ms(queue[i].begin_ms) + at)) {
                 dec.reset();
                 err = "seek failed";
@@ -708,6 +867,7 @@ void Engine::decode_loop()
             done++;
             last_end_ = 0;
             if (c.type == DecodeCmd::Live) {
+                drop_tail();
                 start_live(c);
                 continue;
             }
@@ -733,9 +893,12 @@ void Engine::decode_loop()
                     Hist* g = find_hist(gen);
                     held_track = h ? h->track : cur;
                     held_frame = h ? position() : dec && g ? g->at : 0;
+                    drop_tail();
                     dec.reset();
                     flush_all();
                     ra_.close_all();
+                    if (spare)
+                        spare->close_all();
                     next_path.clear();
                     held = true;
                     held_moved = false;
@@ -795,6 +958,13 @@ void Engine::decode_loop()
                 drop(keep + 1, next_gen, false);
                 if (Hist* h = find_hist(keep))
                     h->track = c.index;
+                if (tail_gen && keep == tail_gen) {
+                    tail_gen = 0;
+                    open_track(c.index, tail_frame, false);
+                    continue;
+                }
+                if (keep != gen)
+                    drop_tail();
                 if (dec && gen == keep) {
                     cur = c.index;
                     preload_next();
@@ -833,6 +1003,7 @@ void Engine::decode_loop()
                             break;
                         }
                 }
+                drop_tail();
                 flush_all();
                 if (dec && target && gen == target && dec->seek(at_ms(queue[cur].begin_ms) + c.frame)) {
                     gen = next_gen++;
@@ -845,8 +1016,8 @@ void Engine::decode_loop()
         }
         ahead_.store(cur + 1 < queue.size() ? uint32_t(queue.size() - cur - 1) : 0);
         cmd_done_.store(done, std::memory_order_release);
-        read_kib_ = uint32_t(ra_.bytes_read() >> 10);
-        read_calls_ = uint32_t(ra_.reads());
+        read_kib_ = uint32_t((ra_.bytes_read() + spare_bytes + (spare ? spare->bytes_read() : 0)) >> 10);
+        read_calls_ = uint32_t(ra_.reads() + spare_reads + (spare ? spare->reads() : 0));
         if (live_end_pending) {
             RecHeader* r = ring_.reserve(0);
             if (!r) {
@@ -888,8 +1059,13 @@ void Engine::decode_loop()
             end_pending = false;
             continue;
         }
+        if (spare && !tail && ra != spare.get() && !xfade_ms_.load()) {
+            spare_bytes += spare->bytes_read();
+            spare_reads += spare->reads();
+            spare.reset();
+        }
         if (!dec) {
-            if (!ra_.pump())
+            if (!ra->pump())
                 sleep_us(5000);
             continue;
         }
@@ -910,9 +1086,25 @@ void Engine::decode_loop()
             }
             frames = uint32_t(std::min<uint64_t>(frames, to - from));
         }
+        if (tail) {
+            frames = uint32_t(std::min<uint64_t>(frames, x_len - x_done));
+        } else if (gen != x_skip) {
+            uint64_t len = range_len(*dec, queue[cur]);
+            uint64_t xl = uint64_t(xfade_ms_.load()) * f.rate / 1000;
+            if (xl && !dec->dsd() && cur + 1 < queue.size() && !joins(cur) && !queue[cur + 1].gapless &&
+                len >= 2 * xl && frame <= len - xl) {
+                if (frame < len - xl) {
+                    frames = uint32_t(std::min<uint64_t>(frames, len - xl - frame));
+                } else {
+                    if (!start_fade(xl))
+                        x_skip = gen;
+                    continue;
+                }
+            }
+        }
         RecHeader* r = ring_.reserve(frames * fb);
         if (!r) {
-            if (!ra_.pump())
+            if (!ra->pump())
                 sleep_us(2000);
             continue;
         }
@@ -925,20 +1117,41 @@ void Engine::decode_loop()
                         dec->error().empty() ? "read failed" : dec->error().c_str(), (unsigned long long)frame);
                 event(EngineEvent::DecodeFailed, key_of(cur));
             }
+            if (tail) {
+                uint32_t m = uint32_t(std::min<uint64_t>(
+                    {uint64_t(frames), x_len - x_done, std::max<uint64_t>(1, uint64_t(f.rate) * kXfadeEofMs / 1000)}));
+                memset(rec_payload(r), 0, size_t(m) * fb);
+                x_len = x_done + m;
+                x_step = (kPi / 2 - x_theta) / double(m);
+                mix_tail(rec_payload(r), m, f);
+                r->kind = REC_DATA;
+                r->gen = gen;
+                r->track = key_of(cur);
+                r->fmt = f;
+                r->frames = m;
+                r->gain_q = kXfadeGain;
+                r->start_frame = frame;
+                ring_.commit(r);
+                frame += m;
+            }
             open_track(cur + 1, 0, true);
             continue;
         }
+        bool mixed = tail != nullptr;
+        if (mixed)
+            mix_tail(rec_payload(r), uint32_t(n), f);
         r->kind = REC_DATA;
         r->gen = gen;
         r->track = key_of(cur);
         r->fmt = f;
         r->frames = uint32_t(n);
-        r->gain_q = gain_q;
+        r->gain_q = mixed ? kXfadeGain : gain_q;
         r->start_frame = frame;
         ring_.commit(r);
         frame += uint64_t(n);
     }
     end_live();
+    drop_tail();
     ra_.close_all();
 }
 

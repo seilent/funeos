@@ -4,14 +4,20 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <new>
 #include <sys/stat.h>
 #include <unistd.h>
 
 namespace fa {
 
+std::atomic<int> ReadAhead::inject_fail{0};
+
 ReadAhead::ReadAhead(uint32_t capacity, uint32_t chunk) : cap_(capacity), chunk_(chunk), stream_(this)
 {
-    buf_ = static_cast<uint8_t*>(malloc(cap_));
+    int fail = inject_fail.exchange(0);
+    if (fail == 2)
+        throw std::bad_alloc();
+    buf_ = fail ? nullptr : static_cast<uint8_t*>(malloc(cap_));
 }
 
 ReadAhead::~ReadAhead()

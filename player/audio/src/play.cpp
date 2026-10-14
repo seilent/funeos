@@ -81,7 +81,7 @@ const char* out_name(OutFormat f)
 void usage()
 {
     fprintf(stderr, "usage: funeos-play FILE... [--vol N] [--eq FILE] [--seconds S] [--silent] [--tap] [--dop] [--params] [--shuffle]\n"
-                    "       [--repeat off|all|one] [--seed N] [--state DIR] [--jack PATH]\n");
+                    "       [--repeat off|all|one] [--seed N] [--state DIR] [--jack PATH] [--crossfade MS]\n");
 }
 
 }
@@ -94,6 +94,7 @@ int main(int argc, char** argv)
     const char* statedir = nullptr;
     const char* jack = "/sys/class/switch/headset/state";
     double seconds = 0;
+    uint32_t crossfade = 0;
     bool params = false;
     bool silent = false;
     bool tap = false;
@@ -112,6 +113,8 @@ int main(int argc, char** argv)
             statedir = argv[++i];
         else if (!strcmp(argv[i], "--jack") && i + 1 < argc)
             jack = argv[++i];
+        else if (!strcmp(argv[i], "--crossfade") && i + 1 < argc)
+            crossfade = uint32_t(strtoul(argv[++i], nullptr, 10));
         else if (!strcmp(argv[i], "--seed") && i + 1 < argc)
             seed = uint32_t(strtoul(argv[++i], nullptr, 10));
         else if (!strcmp(argv[i], "--repeat") && i + 1 < argc) {
@@ -190,6 +193,7 @@ int main(int argc, char** argv)
     eng.set_dop(dop);
     if (dop && !fd::board::kDop)
         printf("dop: not on %s, dsd plays as pcm\n", fd::board::kName);
+    eng.set_crossfade(crossfade);
     if (silent)
         printf("output forced to digital silence\n");
     if (eqfile) {

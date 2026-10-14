@@ -58,6 +58,7 @@ struct QueueEntry {
     std::string path;
     uint32_t begin_ms = 0, end_ms = 0;
     int32_t gain = 0;
+    bool gapless = false;
 
     QueueEntry() = default;
     QueueEntry(std::string p, int32_t g = 0) : path(std::move(p)), gain(g) {}
@@ -90,6 +91,7 @@ public:
     void set_silent(bool on) { silent_ = on; }
     void set_tap(bool on) { tap_ = on; }
     void set_dop(bool on) { dop_ = on && fd::board::kDop; }
+    void set_crossfade(uint32_t ms) { xfade_ms_ = ms; }
     bool start(int rt_priority);
     void stop();
 
@@ -131,6 +133,7 @@ public:
     uint32_t queued_ahead() const;
     bool final_end(uint32_t gen) const;
     bool live_active() const { return live_on_.load(); }
+    bool fading() const { return fading_.load(); }
     uint32_t live_drops() const { return live_drops_.load(); }
     uint32_t live_underruns() const { return live_under_.load(); }
     int32_t live_drift() const { return live_drift_.load(); }
@@ -218,6 +221,8 @@ private:
     std::atomic<uint32_t> ahead_{0};
     std::atomic<uint32_t> last_end_{0};
     std::atomic<uint32_t> cmd_done_{0};
+    std::atomic<uint32_t> xfade_ms_{0};
+    std::atomic<bool> fading_{false};
     uint32_t cmd_seq_ = 0;
     Resampler live_rs_{(kRsServoPhases + 1) * kRsServoTaps};
     LiveServo servo_;
@@ -235,6 +240,11 @@ private:
     std::atomic<uint32_t> live_fill_{0};
     std::atomic<uint32_t> live_delay_{0};
 };
+
+constexpr int32_t kXfadeGain = 2 * kUnityGain;
+
+void xfade_mix(uint8_t* b, const uint8_t* a, uint32_t frames, const PcmFormat& f, double theta, double step,
+               int32_t gain_a, int32_t gain_b);
 
 inline std::unique_ptr<Engine> board_engine(Sink* sink, Mixer* mixer)
 {

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <ctime>
 #include <pthread.h>
@@ -56,9 +57,16 @@ int replay_gain(const LibTrack& t, ReplayGain mode)
     return g;
 }
 
+bool album_continues(const LibTrack& a, const LibTrack& b, const char* title)
+{
+    return a.album == b.album && title && *title && strcmp(title, kUnknownAlbum) && a.disc_no == b.disc_no &&
+           a.track_no && b.track_no == a.track_no + 1;
+}
+
 Player::Player(fa::Engine* eng) : eng_(eng), q_((uint32_t)time(nullptr)), session_(eng, &q_), rng_((uint32_t)time(nullptr) | 1)
 {
     session_.set_gain([this](uint32_t row) { return gain_of(row); });
+    session_.set_gapless([this](uint32_t prev, uint32_t row) { return continues(prev, row); });
 }
 
 Player::~Player()
@@ -179,6 +187,34 @@ int32_t Player::gain_of(uint32_t row) const
         return 0;
     uint32_t t = track_of_row(row);
     return t == kNone || !snap_ || t >= snap_->tracks() ? 0 : replay_gain(snap_->track(t), rg_);
+}
+
+void Player::set_crossfade(int seconds)
+{
+    seconds = std::max(0, seconds);
+    if (seconds == xfade_s_)
+        return;
+    bool was = xfade_s_ > 0;
+    xfade_s_ = seconds;
+    if (!eng_)
+        return;
+    eng_->set_crossfade((uint32_t)seconds * 1000);
+    if (was != (seconds > 0))
+        session_.requeue();
+}
+
+bool Player::continues(uint32_t prev, uint32_t row) const
+{
+    if (!xfade_s_)
+        return false;
+    if (prev == row)
+        return true;
+    uint32_t a = track_of_row(prev), b = track_of_row(row);
+    if (a == kNone || b == kNone || !snap_ || a >= snap_->tracks() || b >= snap_->tracks())
+        return false;
+    const LibTrack& x = snap_->track(a);
+    const LibTrack& y = snap_->track(b);
+    return x.album < snap_->albums() && album_continues(x, y, snap_->str(snap_->album(x.album).title));
 }
 
 bool Player::restore()

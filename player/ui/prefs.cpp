@@ -137,6 +137,7 @@ std::string prefs_text(const Prefs& p)
     kv("maxVolume", std::to_string(p.max_volume));
     kv("powerOnVolume", std::to_string(p.power_on_volume));
     kv("replaygain", kReplayGains[(int)p.replaygain]);
+    kv("crossfade", std::to_string(p.crossfade_s));
     if (!p.bt_last_phone.empty())
         kv("btLastPhone", p.bt_last_phone);
     if (!p.bt_last_phone_name.empty())
@@ -225,6 +226,8 @@ Prefs parse_prefs(const std::string& text)
             p.max_volume = nearest(token_steps(tok::settings_maxVolumeSteps), n);
         } else if (k == "powerOnVolume") {
             p.power_on_volume = nearest(token_steps(tok::settings_powerOnSteps), n);
+        } else if (k == "crossfade") {
+            p.crossfade_s = nearest(token_steps(tok::settings_crossfadeSteps), n);
         }
     }
     return p;

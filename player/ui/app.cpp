@@ -2609,6 +2609,7 @@ void App::player_prefs(const Prefs& p)
     player_->set_balance(p.balance);
     player_->set_filter(p.filter);
     player_->set_replaygain(p.replaygain);
+    player_->set_crossfade(p.crossfade_s);
     player_->set_play_through(p.play_through);
 }
 

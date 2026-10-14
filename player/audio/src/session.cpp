@@ -21,9 +21,10 @@ void Session::feed(bool fresh, uint64_t frame)
     last_slot_ = slot;
     for (uint32_t s : q_->follow(slot, kAhead)) {
         uint32_t r = q_->row_at(s);
-        entries.push_back(entry(r));
+        entries.push_back(entry(r, row));
         keys.push_back(q_->key(r));
         last_slot_ = s;
+        row = r;
     }
     cur_key_ = keys[0];
     if (fresh) {
@@ -45,11 +46,13 @@ void Session::top_up()
         return;
     std::vector<QueueEntry> entries;
     std::vector<uint32_t> keys;
+    int64_t prev = last_slot_ < q_->count() ? int64_t(q_->row_at(last_slot_)) : -1;
     for (uint32_t s : q_->follow(last_slot_, kAhead - ahead)) {
         uint32_t r = q_->row_at(s);
-        entries.push_back(entry(r));
+        entries.push_back(entry(r, prev));
         keys.push_back(q_->key(r));
         last_slot_ = s;
+        prev = r;
     }
     if (!entries.empty())
         eng_->extend(entries, &keys);

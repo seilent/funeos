@@ -19,10 +19,12 @@ public:
     const PcmFormat& format() const { return fmt_; }
     uint64_t length() const { return length_; }
     const std::string& error() const { return err_; }
+    bool dsd() const { return dsd_; }
 
 protected:
     PcmFormat fmt_;
     uint64_t length_ = 0;
+    bool dsd_ = false;
     std::string err_;
 };
 

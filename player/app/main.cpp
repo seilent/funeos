@@ -117,6 +117,7 @@ int read_battery(const std::string& path)
 struct PhaseStats {
     std::vector<int> work_us;
     std::vector<int> gap_us;
+    std::vector<int> convert_us;
     int64_t span_ns = 0;
 };
 
@@ -135,12 +136,14 @@ struct Stats {
         return ph.back().second;
     }
 
-    void add(const std::string& k, int64_t t0, int64_t t1)
+    void add(const std::string& k, int64_t t0, int64_t t1, int64_t convert_ns)
     {
         if (!on)
             return;
         PhaseStats& s = at(k);
         s.work_us.push_back((int)((t1 - t0) / 1000));
+        if (convert_ns >= 0)
+            s.convert_us.push_back((int)(convert_ns / 1000));
         if (last_end >= 0 && last == k && t1 - last_end < 100000000) {
             s.gap_us.push_back((int)((t1 - last_end) / 1000));
             s.span_ns += t1 - last_end;
@@ -177,6 +180,7 @@ struct Stats {
             printf("RESULT %s: %zu frames, %lld.%lld fps, %d late\n", e.first.c_str(), s.work_us.size(), fps10 / 10,
                    fps10 % 10, late);
             line("work", s.work_us);
+            line("convert", s.convert_us);
             line("frame", s.gap_us);
         }
     }
@@ -2019,10 +2023,10 @@ int main(int argc, char** argv)
             running = false;
         if (frame && app.animating()) {
             std::string ph = stats_label(app);
-            int64_t a = now_ns();
+            int64_t a = now_ns(), c = p.convert_ns();
             app.frame(a / 1000000, p);
             int64_t b = now_ns();
-            st.add(ph, a, b);
+            st.add(ph, a, b, p.converts() ? p.convert_ns() - c : -1);
             if (first) {
                 mk.first_frame(b / 1000000);
                 first = false;

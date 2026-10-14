@@ -824,6 +824,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                   : which == "playthrough" ? K::PlayThrough
                   : which == "resume"     ? K::Resume
                   : which == "autonp"     ? K::AutoNp
+                  : which == "playkey"    ? K::PlayKey
                                           : K::VolumeStep;
             open(at, k);
             int turns = num(4, 0);
@@ -2046,6 +2047,7 @@ int main(int argc, char** argv)
         }
         app.set_idle_hold(uac.live() || (sys && sys->external_power()));
         in.set_remote(app.prefs().remote);
+        in.set_play_key(app.prefs().play_key);
         in.tick(nms, evs);
         while (next_step < script.size() && nms >= start_ms + script[next_step].at) {
             apply_step(script[next_step], nms, in, app, evs);

@@ -39,6 +39,7 @@ public:
     void set_visible(bool v) { visible_ = v; }
     Act event(const Event& e, int64_t now);
     bool play_key();
+    bool prev_key();
     Act back_key() { return header_action(); }
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
     Rect update(Canvas& c, int64_t now);

@@ -88,6 +88,7 @@ public:
         PlayThrough,
         Resume,
         AutoNp,
+        PlayKey,
         Format,
         Count
     };

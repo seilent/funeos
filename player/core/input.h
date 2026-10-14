@@ -21,6 +21,7 @@ enum class Ev {
     Play,
     PlayHold,
     PlayDouble,
+    PlayPrev,
     Next,
     NextHold,
     PrevHoldEnd,
@@ -39,6 +40,8 @@ enum class Ev {
     PowerTap,
     PowerHold,
 };
+
+enum class PlayKey : uint8_t { NowPlaying, Previous, DoublePrevious };
 
 struct Event {
     Ev kind;
@@ -80,6 +83,7 @@ public:
     void add_keys(int fd, const std::string& name);
     void remote_key(int code, int value, int64_t ms, std::vector<Event>& out);
     void set_remote(bool on) { remote_on_ = on; }
+    void set_play_key(PlayKey k) { play_key_ = k; }
     Knob& knob() { return knob_; }
 
 private:
@@ -114,6 +118,7 @@ private:
     bool power_held_ = false;
     int64_t play_pending_ = -1;
     int64_t play_first_ = -1;
+    PlayKey play_key_ = PlayKey::NowPlaying;
     bool remote_on_ = true, rew_down_ = false, ff_down_ = false, rew_end_ = false, ff_end_ = false;
 };
 

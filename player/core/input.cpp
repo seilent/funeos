@@ -362,8 +362,10 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
     if (k == 1) {
         if (!key_held_[k] && hold)
             play_hold(at, out);
+        else if (!key_held_[k] && play_key_ == PlayKey::Previous)
+            out.push_back({Ev::PlayPrev, ms});
         else if (!key_held_[k] && play_first_ >= 0)
-            out.push_back({Ev::PlayDouble, ms});
+            out.push_back({play_key_ == PlayKey::DoublePrevious ? Ev::PlayPrev : Ev::PlayDouble, ms});
         else if (!key_held_[k])
             play_pending_ = ms;
         play_first_ = -1;

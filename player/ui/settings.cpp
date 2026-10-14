@@ -21,6 +21,7 @@ const char* kUsbNames[] = {"storage", "dock", "audio"};
 const char* kOffKeyNames[] = {"all", "play only", "none"};
 const char* kClockNames[] = {"24h", "12h", "off"};
 const char* kReplayGainNames[] = {"off", "track", "album"};
+const char* kPlayKeyNames[] = {"now playing", "previous", "double previous"};
 static_assert(sizeof board::kFilters / sizeof *board::kFilters == (size_t)(tok::settings_filterCount >> kFxBits),
               "the board filter list and settings.filterCount differ");
 
@@ -162,6 +163,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::PlayThrough:
     case Key::Resume:
     case Key::AutoNp:
+    case Key::PlayKey:
     case Key::UsbMode:
     case Key::Year:
     case Key::Month:
@@ -274,6 +276,7 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::LockKnob, "lock knob", prefs_.lock_knob ? "on" : "off", false);
     row(Key::OffKeys, "screen off keys", kOffKeyNames[(int)prefs_.off_keys], false);
     row(Key::Remote, "in-line remote", prefs_.remote ? "on" : "off", false);
+    row(Key::PlayKey, "play key", kPlayKeyNames[(int)prefs_.play_key], false);
     pv = Pivot::System;
     UsbMode um = editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : prefs_.usb_mode;
     row(Key::UsbMode, "usb mode", info_.dock_file ? "dock" : kUsbNames[(int)um], info_.dock_file);
@@ -648,6 +651,9 @@ bool SettingsPage::step_value(int d, int64_t now)
         break;
     case Key::AutoNp:
         p.auto_np = d > 0;
+        break;
+    case Key::PlayKey:
+        p.play_key = (fd::PlayKey)std::clamp((int)p.play_key + d, 0, 2);
         break;
     case Key::Sleep: {
         int m = step_in(token_steps(tok::settings_sleepSteps), sleep_draft_, d);

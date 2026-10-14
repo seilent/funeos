@@ -391,6 +391,14 @@ bool BtPage::play_key()
     return true;
 }
 
+bool BtPage::prev_key()
+{
+    if (pivot_ != Phone || !phone_.connected || phone_.active || m_.switching || starting())
+        return false;
+    post(BtCommand::Player, "", "Previous");
+    return true;
+}
+
 bool BtPage::headset_target(std::string& path, std::string& name) const
 {
     if (pivot_ != Headphones)

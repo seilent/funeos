@@ -48,8 +48,8 @@ Captured on the AP80.
 | Knob double press | Back. Closes menus and the volume overlay, ends a settings or EQ edit |
 | Knob hold | Screen off |
 | Knob hold 2 s | Power menu |
-| Play | Play/pause |
-| Play double press | Now playing, and back |
+| Play | Play/pause. Previous track with Settings > Power > Play key > Previous |
+| Play double press | Now playing, and back. Previous track with Settings > Power > Play key > Double previous |
 | Play hold | Volume. Repeat on now playing |
 | Previous / next | Previous or next track. Switch pivots on home and on pages with pivots, settings included except during an edit |
 | Previous / next hold | Seek. On now playing previous hold is shuffle, next hold adds or removes the favorite |

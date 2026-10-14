@@ -1199,6 +1199,7 @@ bool App::saver_event(const Event& e, int64_t now)
     case Ev::Play:
     case Ev::PlayHold:
     case Ev::PlayDouble:
+    case Ev::PlayPrev:
     case Ev::KnobHoldEnd:
     case Ev::KnobHoldLong:
     case Ev::PowerTap:
@@ -2100,7 +2101,7 @@ void App::transport(const Event& e, int64_t now)
         return;
     if (e.kind == Ev::Play)
         player_->toggle();
-    else if (e.kind == Ev::Prev)
+    else if (e.kind == Ev::Prev || e.kind == Ev::PlayPrev)
         player_->prev();
     else
         player_->next();
@@ -2138,6 +2139,7 @@ bool App::off_key(Ev k) const
 {
     switch (k) {
     case Ev::Play:
+    case Ev::PlayPrev:
     case Ev::MediaPlay:
     case Ev::MediaPause:
         return prefs().off_keys != OffKeys::None;
@@ -2356,6 +2358,7 @@ void App::handle(const Event& e, int64_t now)
             wake(now);
             break;
         case Ev::Play:
+        case Ev::PlayPrev:
         case Ev::Prev:
         case Ev::Next:
             transport(e, now);
@@ -2383,6 +2386,7 @@ void App::handle(const Event& e, int64_t now)
         return;
     switch (e.kind) {
     case Ev::Play:
+    case Ev::PlayPrev:
     case Ev::Prev:
     case Ev::Next:
         transport(e, now);
@@ -3619,6 +3623,7 @@ bool App::phone_key(const Event& e)
 {
     switch (e.kind) {
     case Ev::Play:
+    case Ev::PlayPrev:
     case Ev::Prev:
     case Ev::Next:
     case Ev::PrevHold:
@@ -3630,8 +3635,9 @@ bool App::phone_key(const Event& e)
         return false;
     }
     if (!phone_.active) {
-        if (e.kind == Ev::Play && !off_ && phase_ == Phase::Page && top() == PageId::Bt && over_ == Over::None)
-            return bt_page_.play_key();
+        if ((e.kind == Ev::Play || e.kind == Ev::PlayPrev) && !off_ && phase_ == Phase::Page && top() == PageId::Bt &&
+            over_ == Over::None)
+            return e.kind == Ev::Play ? bt_page_.play_key() : bt_page_.prev_key();
         return false;
     }
     if (const char* m = phone_method(e.kind, phone_.playing()))

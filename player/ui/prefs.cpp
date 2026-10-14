@@ -20,6 +20,7 @@ const char* kClocks[] = {"24h", "12h", "off"};
 const char* kReplayGains[] = {"off", "track", "album"};
 const char* kPlayThrough[] = {"off", "folders", "albums"};
 const char* kResumes[] = {"off", "track", "position"};
+const char* kPlayKeys[] = {"nowPlaying", "previous", "doublePrevious"};
 
 bool parse_codec(const std::string& v, BtRole r, BtCodec& out)
 {
@@ -131,6 +132,7 @@ std::string prefs_text(const Prefs& p)
     kv("playThrough", kPlayThrough[(int)p.play_through]);
     kv("resume", kResumes[(int)p.resume]);
     kv("autoNowPlaying", p.auto_np ? "on" : "off");
+    kv("playKey", kPlayKeys[(int)p.play_key]);
     kv("usbMode", kUsbModes[(int)p.usb_mode]);
     kv("eqHeadphones", p.eq[0]);
     kv("eqBluetooth", p.eq[1]);
@@ -223,6 +225,10 @@ Prefs parse_prefs(const std::string& text)
             for (int i = 0; i < 3; i++)
                 if (v == kResumes[i])
                     p.resume = (Resume)i;
+        } else if (k == "playKey") {
+            for (int i = 0; i < 3; i++)
+                if (v == kPlayKeys[i])
+                    p.play_key = (PlayKey)i;
         } else if (k == "usbMode") {
             for (int i = 0; i < 3; i++)
                 if (v == kUsbModes[i])

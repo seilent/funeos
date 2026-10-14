@@ -155,6 +155,12 @@ Projection qp_projection(fx p)
     return pr;
 }
 
+Rect home_ring_rect()
+{
+    int r = px(tok::npRing) / 2 + 1, cx = px(tok::homeRingX), cy = px(tok::homeRingY);
+    return Rect{cx - r, cy - r, cx + r, cy + r};
+}
+
 Projection menu_projection(fx p)
 {
     Projection pr;
@@ -783,6 +789,8 @@ int App::home_hit(fx x, fx y) const
     fx peek_bottom = tok::qpPeekY + fx_mul(tok::canvasH, tok::qpPeekScale);
     if (x < fx_mul(tok::qpW, tok::qpPeekScale) && y >= tok::qpPeekY && y < peek_bottom)
         return -2;
+    if (x < tok::homeBarX && y < tok::homeRingHitBottom)
+        return -3;
     if (x < tok::homeBarX)
         return -1;
     for (size_t i = 0; i < items_.size(); i++) {
@@ -1824,6 +1832,96 @@ void App::hub_play(int64_t now)
     }, now);
 }
 
+void App::shuffle_library(int64_t now)
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    if (storage_ || !player_ || !lib || !lib->tracks())
+        return;
+    std::vector<uint32_t> tracks(lib->tracks());
+    for (uint32_t i = 0; i < lib->tracks(); i++)
+        tracks[i] = lib->song_order(i);
+    local_play([this, tracks](int64_t at) {
+        if (player_->play_source(tracks, true))
+            poll_player(at);
+    }, now);
+}
+
+bool App::np_hold(const Event& e, int64_t now)
+{
+    if ((phase_ != Phase::Np && phase_ != Phase::NpEnter) || storage_)
+        return false;
+    switch (e.kind) {
+    case Ev::PrevHold:
+        np_.shuffle_key(now);
+        return true;
+    case Ev::NextHold:
+        if (!np_.variant())
+            toggle_favorite(now);
+        return true;
+    case Ev::PlayHold:
+        if (over_ == Over::None || over_ == Over::Volume)
+            np_.repeat_key(now);
+        return true;
+    default:
+        return false;
+    }
+}
+
+void App::end_hold(int hb)
+{
+    if (phone_holds_ & hb)
+        bt_post(BtCommand::Player, "", "Play");
+    phone_holds_ &= ~hb;
+    if (!(seek_holds_ & hb))
+        return;
+    seek_holds_ &= ~hb;
+    if (!seek_holds_)
+        seek_dir_ = 0;
+}
+
+void App::knob_back(int64_t now)
+{
+    if (over_ == Over::Volume) {
+        vol_.hide(now);
+        return;
+    }
+    if (over_ != Over::None) {
+        if (over_moving_)
+            return;
+        if (over_ == Over::Dialog)
+            dialog_dismiss(now);
+        else
+            close_overlay(now);
+        return;
+    }
+    if (storage_)
+        return;
+    if (phase_ == Phase::Np) {
+        close_now_playing(now);
+        return;
+    }
+    if (phase_ == Phase::Home) {
+        if (qp_front_) {
+            cancel_touch();
+            show_quickplay(false, now);
+        }
+        return;
+    }
+    if (phase_ != Phase::Page)
+        return;
+    if (top() == PageId::Settings && settings_.editing()) {
+        settings_act(settings_.event({Ev::KnobSelect, now}, now), now);
+        return;
+    }
+    if (top() == PageId::Eq && eq_.editing()) {
+        eq_.confirm();
+        return;
+    }
+    if (top() == PageId::Bt && bt_page_.back_key() != BtPage::Act::Back)
+        return;
+    pop_page(now);
+}
+
 void App::event(const Event& e, int64_t now)
 {
     handle(e, now);
@@ -1847,6 +1945,10 @@ void App::handle(const Event& e, int64_t now)
         sleep_off_at_ = -1;
     }
     if (off_) {
+        if (hold_end) {
+            end_hold(hb);
+            return;
+        }
         if (phone_key(e))
             return;
         switch (e.kind) {
@@ -1865,12 +1967,6 @@ void App::handle(const Event& e, int64_t now)
         case Ev::Next:
             transport(e, now);
             break;
-        case Ev::PrevHoldEnd:
-        case Ev::NextHoldEnd:
-        case Ev::RemoteRewEnd:
-        case Ev::RemoteFfEnd:
-            seek_dir_ = 0;
-            break;
         default:
             break;
         }
@@ -1881,12 +1977,16 @@ void App::handle(const Event& e, int64_t now)
             holds_ &= ~hb;
         return;
     }
+    if (hold_end) {
+        end_hold(hb);
+        return;
+    }
     if ((e.kind == Ev::Prev || e.kind == Ev::Next) && phase_ == Phase::Page && top() == PageId::Eq &&
         over_ == Over::None && eq_.coarse(e.kind == Ev::Next ? 1 : -1, now)) {
         eq_changed(now);
         return;
     }
-    if (pivot_key(e, now) || phone_key(e))
+    if (np_hold(e, now) || pivot_key(e, now) || phone_key(e))
         return;
     switch (e.kind) {
     case Ev::Play:
@@ -1895,18 +1995,8 @@ void App::handle(const Event& e, int64_t now)
         transport(e, now);
         return;
     case Ev::PlayHold:
-        if (over_ == Over::None && !storage_ && player_) {
-            std::shared_ptr<const Snapshot> lib = hub_.library();
-            if (!lib || !lib->tracks())
-                return;
-            std::vector<uint32_t> tracks(lib->tracks());
-            for (uint32_t i = 0; i < lib->tracks(); i++)
-                tracks[i] = lib->song_order(i);
-            local_play([this, tracks](int64_t at) {
-                if (player_->play_source(tracks, true))
-                    poll_player(at);
-            }, now);
-        }
+        if (over_ == Over::None && !storage_)
+            open_volume(now);
         return;
     case Ev::PlayDouble:
         if (over_ == Over::None && !storage_) {
@@ -1922,14 +2012,10 @@ void App::handle(const Event& e, int64_t now)
         return;
     case Ev::PrevHold:
     case Ev::NextHold:
-        if (e.kind == Ev::NextHold && (phase_ == Phase::Np || phase_ == Phase::NpEnter) && !np_.variant()) {
-            toggle_favorite(now);
-            return;
-        }
-        [[fallthrough]];
     case Ev::RemoteRew:
     case Ev::RemoteFf:
         if (player_ && !player_->empty()) {
+            seek_holds_ |= hb;
             seek_dir_ = e.kind == Ev::NextHold || e.kind == Ev::RemoteFf ? 1 : -1;
             seek_track_ = player_->track();
             seek_pos_ = player_->position_ms();
@@ -1937,19 +2023,12 @@ void App::handle(const Event& e, int64_t now)
             seek_tick(now);
         }
         return;
-    case Ev::PrevHoldEnd:
-    case Ev::NextHoldEnd:
-    case Ev::RemoteRewEnd:
-    case Ev::RemoteFfEnd:
-        seek_dir_ = 0;
-        return;
     case Ev::KnobHoldEnd:
         if (over_ == Over::None || over_ == Over::Volume)
             screen_off(now);
         return;
     case Ev::KnobDouble:
-        if (over_ == Over::None && phase_ != Phase::Np)
-            open_volume(now);
+        knob_back(now);
         return;
     default:
         break;
@@ -2060,6 +2139,9 @@ void App::handle(const Event& e, int64_t now)
         case BtPage::Act::NowPlaying:
             open_now_playing(now);
             break;
+        case BtPage::Act::NoPhone:
+            toast_.show(now, "connect from your phone", "");
+            break;
         case BtPage::Act::None:
             break;
         }
@@ -2111,6 +2193,8 @@ void App::handle(const Event& e, int64_t now)
             select(now);
         else if (phase_ == Phase::Home && touch_item_ == -2 && home_hit(e.x, e.y) == -2)
             show_quickplay(true, now);
+        else if (phase_ == Phase::Home && touch_item_ == -3 && home_hit(e.x, e.y) == -3)
+            shuffle_library(now);
         break;
     }
     default:
@@ -2512,6 +2596,13 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, cons
                 watermark_a);
     if (show_bar && bar.a > 0)
         c.blend(bar.r, kWhite, bar.a);
+    if (peek && !home_ring_rect().intersect(dmg).empty()) {
+        fx shown = fx_mul(peek_enter_.at(now), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
+        int a = alpha256(fx_mul(tok::alpha_mid, shown)), size = px(tok::npRing);
+        int cx = px(tok::homeRingX), cy = px(tok::homeRingY);
+        draw_centered(c, glyphs_.ring(size, px(tok::ringStrokeIdle)), cx, cy, kWhite, a);
+        draw_centered(c, glyphs_.glyph("play", size / 2), cx, cy, kWhite, a);
+    }
     TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style();
     int sub_drop = px(tok::homeSubtitleDrop + fx_mul(tok::capHeight, role::homeSubtitle.size));
     for (size_t i = 0; i < items_.size(); i++) {
@@ -2554,7 +2645,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
         if (!(bar == bar_drawn_))
             dmg = dmg.unite(bar.r).unite(bar_drawn_.r);
         if (pa != peek_drawn_)
-            dmg = dmg.unite(projected_bounds(qp_.panel(), qp_projection(0)));
+            dmg = dmg.unite(projected_bounds(qp_.panel(), qp_projection(0))).unite(home_ring_rect());
     }
     if (toast_.visible(now) && !dmg.intersect(toast_.rect()).empty())
         dmg = dmg.unite(toast_.rect());
@@ -3082,12 +3173,8 @@ bool App::phone_key(const Event& e)
     case Ev::Next:
     case Ev::PrevHold:
     case Ev::NextHold:
-    case Ev::PrevHoldEnd:
-    case Ev::NextHoldEnd:
     case Ev::RemoteRew:
     case Ev::RemoteFf:
-    case Ev::RemoteRewEnd:
-    case Ev::RemoteFfEnd:
         break;
     default:
         return false;
@@ -3099,6 +3186,7 @@ bool App::phone_key(const Event& e)
     }
     if (const char* m = phone_method(e.kind, phone_.playing()))
         bt_post(BtCommand::Player, "", m);
+    phone_holds_ |= hold_bit(e.kind);
     return true;
 }
 

@@ -334,14 +334,17 @@ bool BtPage::retry()
     return true;
 }
 
-void BtPage::block_action()
+BtPage::Act BtPage::block_action()
 {
     if (retry() || !block_focusable())
-        return;
+        return Act::None;
     if (phone_.connected)
         post(BtCommand::Player, "", phone_.playing() ? "Pause" : "Play");
     else if (m_.role != BtRole::Receiver)
         post(BtCommand::Connect, path_);
+    else
+        return Act::NoPhone;
+    return Act::None;
 }
 
 void BtPage::ring_action()
@@ -691,7 +694,7 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
         if (pivot_ == Phone) {
             if (phone_focus_ == 1 && phone_.active)
                 return Act::NowPlaying;
-            block_action();
+            return block_action();
         } else if (pivot_ == Pairing) {
             ring_action();
         } else {
@@ -744,7 +747,7 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
                 return Act::NowPlaying;
             if (x >= tok::hubEdge - tok::focus_barOffset && x < tok::canvasW - tok::hubEdge && y >= name_cap_top() &&
                 y < kStateBase)
-                block_action();
+                return block_action();
         } else if (pivot_ == Pairing) {
             fx half = tok::backRing / 2;
             if (x >= tok::canvasW / 2 - half && x < tok::canvasW / 2 + half && y >= kRingY - half && y < kRingY + half)

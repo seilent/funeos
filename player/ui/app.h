@@ -77,6 +77,7 @@ public:
     bool bt_scope() const;
     void force_bt_scope(bool on) { force_scope_ = on; }
     bool play_held() const { return (bool)held_play_; }
+    int seek_dir() const { return seek_dir_; }
     EqStore& eq_store() { return eqs_; }
     void set_playlists(std::shared_ptr<const PlaylistSet> p) { pending_lists_ = std::move(p); }
     Over overlay() const { return over_; }
@@ -235,6 +236,10 @@ private:
     void draw_np_move(int64_t now, Presenter& p);
     void transport(const Event& e, int64_t now);
     void hub_play(int64_t now);
+    void shuffle_library(int64_t now);
+    bool np_hold(const Event& e, int64_t now);
+    void end_hold(int hb);
+    void knob_back(int64_t now);
     void poll_player(int64_t now);
     void track_text(std::string& artist, std::string& title) const;
     void full_redraw();
@@ -334,7 +339,7 @@ private:
     int64_t last_input_ = 0;
     int64_t sleep_at_ = -1, sleep_off_at_ = -1, idle_from_ = 0, idle_warned_ = -1;
     bool idle_hold_ = false;
-    int holds_ = 0;
+    int holds_ = 0, phone_holds_ = 0, seek_holds_ = 0;
     bool saver_touch_ = false;
     std::shared_ptr<const PlaylistSet> lists_, pending_lists_;
     std::string lists_sub_;

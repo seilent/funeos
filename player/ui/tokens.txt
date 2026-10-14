@@ -565,3 +565,9 @@ settings.balanceStep 0.5 db
 settings.maxVolumeSteps 50,55,60,65,70,75,80,85,90,95,100 pct
 settings.maxVolumeDefault 100 pct
 settings.powerOnSteps 0,10,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100 pct
+homeRingX 38 u
+homeRingY 36.1 u
+homeRingHitBottom 64 u
+npSeekBandX0 8 u
+npSeekBandX1 100 u
+npSeekBandBottom 219.8 u

@@ -33,14 +33,16 @@ Captured on the AP80.
 |---|---|
 | Knob turn | Move focus. Volume on now playing and with the screen off (Settings > Power > Lock knob) |
 | Knob press | Select |
-| Knob double press | Volume, except on now playing |
+| Knob double press | Back. Closes menus and the volume overlay, ends a settings or EQ edit |
 | Knob hold | Screen off |
 | Knob hold 2 s | Power menu |
 | Play | Play/pause |
 | Play double press | Now playing, and back |
-| Play hold | Shuffle the library |
+| Play hold | Volume. Repeat on now playing |
 | Previous / next | Previous or next track. Switch pivots on pages with pivots and on home |
-| Previous / next hold | Seek. Next hold on now playing adds or removes the favorite |
+| Previous / next hold | Seek. On now playing previous hold is shuffle, next hold adds or removes the favorite |
+| Progress line on now playing | Tap or drag to seek |
+| Play ring on home | Shuffle the library |
 | Heart on now playing | Add or remove the favorite |
 | Long press on a row or tile | Menu: play next, add to queue, pin to Quickplay |
 | In-line remote | Previous, play/pause, next. Rewind and fast forward seek |

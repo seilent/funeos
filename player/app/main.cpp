@@ -1013,6 +1013,12 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         fx hx = fx_int(120), hy = fx_int(98 + 40 * 2 + 20);
         acts.push_back({2800, [&app, hx, hy](int t) { app.event({Ev::TouchDown, t, hx, hy}, t); }});
         end = 2800 + num(1, 500);
+    } else if (kind == "seek") {
+        int at = now_playing(1, 4) + 1000;
+        fx to = fx_int(num(2, 70)), y = fx_int(205);
+        acts.push_back({at, [&app, y](int t) { app.event({Ev::TouchDown, t, fx_int(30), y}, t); }});
+        acts.push_back({at + 100, [&app, to, y](int t) { app.event({Ev::TouchMove, t, to, y}, t); }});
+        end = at + 100 + num(1, 500);
     } else if (kind == "nptitle" || kind == "npswap") {
         int at = now_playing(1, 1) + 1000;
         if (kind == "nptitle") {
@@ -1063,6 +1069,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             if (has(fl, "ccw")) {
                 key(2600, Ev::KnobCcw);
                 end = 2600 + ms;
+            }
+            if (has(fl, "tap")) {
+                tap(2600, fx_int(60), fx_int(110));
+                end = 2650 + ms;
             }
             if (kind == "btsheet") {
                 fx hx = fx_int(120), hy = fx_int(98 + 40 + 20);
@@ -1137,7 +1147,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         bool home = f.size() > 2 && f[2] == "home";
         int at = home ? 1000 : now_playing(1, 1) + 1000;
         if (home)
-            key(at, Ev::KnobDouble);
+            key(at, Ev::PlayHold);
         knob(at + 200, 2);
         end = at + 200 + num(1, 0);
     } else if (kind == "toast") {
@@ -1152,7 +1162,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "playlists:MS[:N|sheet|none], history:MS[:N|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|t5], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|qp|qplong], hold:MS, "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
-                        "nptitle:MS, npswap:MS, t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
+                        "nptitle:MS, npswap:MS, seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], toast:MS\n");
         return 2;

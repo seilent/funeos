@@ -34,7 +34,16 @@ public:
     Act event(const Event& e, int64_t now);
     int ring_focus() const { return title_focus_ ? -1 : ring_; }
     bool idle() const { return idle_; }
-    void cancel_touch() { touch_down_ = swallow_ = false; }
+    void cancel_touch()
+    {
+        touch_down_ = swallow_ = false;
+        seek_dirty_ = seek_dirty_ || seeking_;
+        seeking_ = false;
+    }
+    bool seeking() const { return seeking_; }
+    int64_t seek_target() const;
+    void shuffle_key(int64_t now);
+    void repeat_key(int64_t now);
     void touched(int64_t now);
     void set_battery(const int* battery) { battery_ = battery; }
     void set_bluetooth(const bool* glyph) { bt_glyph_ = glyph; }
@@ -107,6 +116,9 @@ private:
     int64_t next_tick_ = -1;
     bool touch_down_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
+    bool seeking_ = false, seek_dirty_ = false;
+    uint32_t seek_track_ = 0xFFFFFFFFu;
+    fx seek_x_ = 0;
 };
 
 }

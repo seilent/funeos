@@ -17,7 +17,7 @@ namespace fd {
 
 class BtPage {
 public:
-    enum class Act { None, Back, NowPlaying };
+    enum class Act { None, Back, NowPlaying, NoPhone };
     enum Pivot { Phone, Pairing, Headphones };
     struct HRow {
         std::string path, name, state;
@@ -39,6 +39,7 @@ public:
     void set_visible(bool v) { visible_ = v; }
     Act event(const Event& e, int64_t now);
     bool play_key();
+    Act back_key() { return header_action(); }
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
     Rect update(Canvas& c, int64_t now);
     bool step(int64_t now) { return list_.step(now); }
@@ -81,7 +82,7 @@ private:
     const std::string& swap_text(const Swap& s) const { return s.at >= 0 ? s.shown : s.next; }
     void settle_swaps(int64_t now);
     void post(BtCommand::Type t, const std::string& path = "", const std::string& value = "");
-    void block_action();
+    Act block_action();
     void ring_action();
     void headset_action(int row);
     Act header_action();

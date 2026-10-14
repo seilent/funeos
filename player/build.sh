@@ -289,7 +289,8 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     btnp:1000:long btnp:1000:paused:shuffle:one btvar:150:in btvar:450:in btvar:200:out btvar:600:out bttoast:150
     bttoast:2000 btwrong:1000
     bthome:500 bthome:500:open bthome:500:headphones:open:idle bthome:500:off bthome:500:long btvol:300
-    btset:500 btset:500:edit btset:500:pending btset:500:headphones:edit btset:500:pair)
+    btset:500 btset:500:edit btset:500:pending btset:500:headphones:edit btset:500:pair seek:500 seek:500:200
+    bt:500:phone:last:tap)
 
 shot() {
     local bin=$1 file=$2 screen=$3

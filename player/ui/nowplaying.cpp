@@ -152,7 +152,10 @@ void NowPlaying::set_variant(bool v, int64_t now)
 
 void NowPlaying::draw_times(Canvas& c, const Look& l, int64_t now)
 {
-    int64_t pos = variant_ && phone_ ? phone_->position_ms(now) : player_ ? player_->position_ms() : 0;
+    int64_t pos = variant_ && phone_ ? phone_->position_ms(now)
+                  : seeking_         ? seek_target()
+                  : player_          ? player_->position_ms()
+                                     : 0;
     int64_t dur = shown_.dur;
     if (variant_ && dur <= 0) {
         next_tick_ = now + kTickMs;
@@ -224,6 +227,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus)
 {
     Look l = look(now);
     dirty_ = false;
+    seek_dirty_ = false;
     c.set_clip(kScreen);
     c.fill(kScreen, tok::color_bg);
     draw_back_ring(c, glyphs_, hide_focus);
@@ -296,8 +300,9 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
         render(c, now, false);
         return kScreen;
     }
-    if (!ticking() || now < next_tick_)
+    if (!seek_dirty_ && (!ticking() || now < next_tick_))
         return {};
+    seek_dirty_ = false;
     TextStyle ts = role::time.style();
     Rect band{0, px(tok::npProgressY), kPortraitW, px(tok::npProgressY + tok::npTimeDrop) + fonts_.descent(ts.px) + 1};
     c.set_clip(band);
@@ -316,7 +321,7 @@ bool NowPlaying::ticking() const
 
 bool NowPlaying::animating(int64_t now) const
 {
-    return dirty_ || anim_at_ >= 0 || (ticking() && now >= next_tick_) ||
+    return dirty_ || seek_dirty_ || anim_at_ >= 0 || (ticking() && now >= next_tick_) ||
            (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || (battery_ && *battery_ != battery_drawn_) ||
            (bt_glyph_ && *bt_glyph_ != bt_drawn_);
 }
@@ -368,7 +373,8 @@ void NowPlaying::toggle_ring(int i, int64_t now)
         } else {
             c.type = BtCommand::PlayerSet;
             c.path = i == 1 ? "Shuffle" : "Repeat";
-            c.value = (i == 1 ? phone_->shuffle : phone_->repeat) == "off" ? "alltracks" : "off";
+            const std::string& v = i == 1 ? phone_->shuffle : phone_->repeat;
+            c.value = v == "off" ? "alltracks" : i == 2 && v == "alltracks" ? "singletrack" : "off";
         }
         send_->post(c);
         swap_at_[i] = now;
@@ -387,6 +393,24 @@ void NowPlaying::toggle_ring(int i, int64_t now)
     dirty_ = true;
 }
 
+int64_t NowPlaying::seek_target() const
+{
+    fx x = std::clamp(seek_x_, tok::npTextX, tok::npTextX + tok::npArt);
+    return (int64_t)shown_.dur * (x - tok::npTextX) / tok::npArt;
+}
+
+void NowPlaying::shuffle_key(int64_t now)
+{
+    touched(now);
+    toggle_ring(variant_ ? 1 : 0, now);
+}
+
+void NowPlaying::repeat_key(int64_t now)
+{
+    touched(now);
+    toggle_ring(variant_ ? 2 : 1, now);
+}
+
 NowPlaying::Act NowPlaying::event(const Event& e, int64_t now)
 {
     if (e.kind == Ev::TouchDown) {
@@ -402,8 +426,25 @@ NowPlaying::Act NowPlaying::event(const Event& e, int64_t now)
     } else {
         touched(now);
     }
+    if (seeking_ && (e.kind == Ev::TouchMove || e.kind == Ev::TouchUp)) {
+        seek_x_ = e.x;
+        seek_dirty_ = true;
+        if (e.kind == Ev::TouchUp) {
+            seeking_ = false;
+            if (player_ && player_->track() == seek_track_)
+                player_->seek_ms(seek_target());
+        }
+        return Act::None;
+    }
     switch (e.kind) {
     case Ev::TouchDown: {
+        if (!variant_ && player_ && shown_.track != kNone && shown_.dur > 0 && e.x >= tok::npSeekBandX0 &&
+            e.x < tok::npSeekBandX1 && e.y >= tok::npProgressY && e.y < tok::npSeekBandBottom) {
+            seeking_ = seek_dirty_ = true;
+            seek_x_ = e.x;
+            seek_track_ = shown_.track;
+            return Act::None;
+        }
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;

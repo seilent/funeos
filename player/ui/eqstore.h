@@ -37,6 +37,13 @@ struct EqSource {
 
 enum class EqField { Type, Freq, Gain, Q };
 
+struct EqSnap {
+    std::string key, preset;
+    EqProfileI custom;
+    bool graphic = false;
+    int gains[fa::kEqBands] = {};
+};
+
 int32_t eq_grid_milli_hz(int index);
 EqProfileI eq_flat();
 EqProfileI eq_from(const fa::EqProfile& p);
@@ -49,6 +56,9 @@ std::string eq_q_text(int q100);
 std::string eq_type_text(fa::BandType t, bool shortform);
 std::string eq_band_text(const EqBandI& b);
 std::string eq_source_name(const std::string& path);
+EqProfileI eq_graphic(const int gains[fa::kEqBands]);
+std::string eq_graphic_text(const int gains[fa::kEqBands]);
+bool eq_parse_graphic(const std::string& text, int out[fa::kEqBands]);
 std::vector<EqSource> eq_list(const std::string& data_dir, const std::string& root, bool card,
                               const std::atomic<bool>* cancel = nullptr);
 
@@ -56,13 +66,18 @@ class EqStore {
 public:
     ~EqStore();
     void attach(Persist* p, const std::string& data_dir, const std::string& root);
-    void load(const std::string keys[kEqOutputs]);
+    void load(const std::string keys[kEqOutputs], const bool graphic[kEqOutputs] = nullptr,
+              const std::string presets[kEqOutputs] = nullptr);
     void relist(bool card);
     void hold(bool on);
     bool poll();
     bool listing() const;
     void set_sources(std::vector<EqSource> list);
     const std::string& key(int out) const { return keys_[out]; }
+    bool graphic(int out) const { return graphic_[out]; }
+    const std::string& preset(int out) const { return presets_[out]; }
+    int gain(int out, int band) const { return presets_[out] == "custom" ? gains_[out][band] : 0; }
+    const EqProfileI& graphic_profile(int out) const { return graphic_p_[out]; }
     bool listed(int out) const;
     bool missing(int out) const;
     std::string profile_text(int out) const;
@@ -71,7 +86,13 @@ public:
     bool cycle_profile(int out, int delta, int64_t now);
     bool step_preamp(int out, int delta, bool coarse, int64_t now);
     bool step_band(int out, int band, EqField f, int delta, bool coarse, int64_t now);
-    void restore(int out, const std::string& key, const EqProfileI& custom, int64_t now);
+    bool cycle_mode(int out, int64_t now);
+    bool cycle_preset(int out, int delta, int64_t now);
+    bool step_gain(int out, int band, int delta, bool coarse, int64_t now);
+    EqSnap snapshot(int out) const;
+    bool settle();
+    uint32_t graphs() const { return graphs_; }
+    void restore(int out, const EqSnap& s, int64_t now);
     const EqProfileI& custom(int out) const { return custom_[out]; }
     const std::vector<EqSource>& sources() const { return sources_; }
     uint32_t rev() const { return rev_; }
@@ -85,12 +106,22 @@ private:
     EqProfileI& editable(int out, int64_t now);
     void changed(int out, bool store, int64_t now);
     std::string store_path(int out) const;
+    std::string graphic_path(int out) const;
+    void regraph(int out);
     void run();
 
     Persist* persist_ = nullptr;
     std::string dir_, root_;
     std::string keys_[kEqOutputs] = {"off", "off"};
     EqProfileI custom_[kEqOutputs];
+    bool graphic_[kEqOutputs] = {false, false};
+    std::string presets_[kEqOutputs] = {"off", "off"};
+    int gains_[kEqOutputs][fa::kEqBands] = {};
+    EqProfileI graphic_p_[kEqOutputs];
+    bool gdirty_[kEqOutputs] = {false, false};
+    int64_t gchanged_[kEqOutputs] = {0, 0};
+    bool stale_[kEqOutputs] = {false, false};
+    uint32_t graphs_ = 0;
     std::vector<EqSource> sources_;
     bool dirty_[kEqOutputs] = {false, false};
     int64_t changed_[kEqOutputs] = {0, 0};

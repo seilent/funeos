@@ -89,8 +89,21 @@ void EqPage::sync(int64_t now)
 void EqPage::build(int p, int64_t now)
 {
     std::vector<ERow> out;
-    out.push_back({ERow::Profile, -1, EqField::Type, "profile", store_ ? store_->profile_text(p) : "off"});
-    if (store_ && store_->listed(p)) {
+    bool graphic = store_ && store_->graphic(p);
+    out.push_back({ERow::Mode, -1, EqField::Type, "mode", graphic ? "graphic" : "parametric"});
+    if (!graphic)
+        out.push_back({ERow::Profile, -1, EqField::Type, "profile", store_ ? store_->profile_text(p) : "off"});
+    if (graphic) {
+        open_[p] = -1;
+        out.push_back({ERow::Preset, -1, EqField::Type, "preset", store_->preset(p)});
+        if (store_->preset(p) != "off") {
+            const EqProfileI& g = store_->graphic_profile(p);
+            out.push_back({ERow::Auto, -1, EqField::Type, "preamp", eq_gain_text(g.preamp10, false)});
+            for (int i = 0; i < fa::kEqBands; i++)
+                out.push_back({ERow::Gain, i, EqField::Gain, eq_freq_text(g.bands[i].milli_hz),
+                               eq_gain_text(store_->gain(p, i), true)});
+        }
+    } else if (store_ && store_->listed(p)) {
         const EqProfileI& pr = store_->shown(p);
         out.push_back({ERow::Preamp, -1, EqField::Type, "preamp", eq_gain_text(pr.preamp10, false)});
         for (int i = 0; i < fa::kEqBands; i++) {
@@ -125,11 +138,10 @@ void EqPage::build(int p, int64_t now)
 void EqPage::begin_edit()
 {
     const ERow& r = rows()[(size_t)pane().focus_row()];
-    if (!store_ || r.kind == ERow::Band)
+    if (!store_ || r.kind == ERow::Band || r.kind == ERow::Auto)
         return;
     edit_key_ = row_key(r);
-    edit_profile_ = store_->key(pivot_);
-    edit_custom_ = store_->custom(pivot_);
+    edit_ = store_->snapshot(pivot_);
     editing_ = true;
     dirty_ = true;
 }
@@ -145,7 +157,7 @@ void EqPage::revert(int64_t now)
     if (!editing_)
         return;
     editing_ = false;
-    store_->restore(pivot_, edit_profile_, edit_custom_, now);
+    store_->restore(pivot_, edit_, now);
     rev_ = store_->rev();
     for (int p = 0; p < kEqOutputs; p++)
         build(p, now);
@@ -157,7 +169,13 @@ bool EqPage::step_value(int delta, bool coarse, int64_t now)
         return false;
     const ERow r = rows()[(size_t)pane().focus_row()];
     bool ok = false;
-    if (r.kind == ERow::Profile)
+    if (r.kind == ERow::Mode)
+        ok = !coarse && store_->cycle_mode(pivot_, now);
+    else if (r.kind == ERow::Preset)
+        ok = !coarse && store_->cycle_preset(pivot_, delta, now);
+    else if (r.kind == ERow::Gain)
+        ok = store_->step_gain(pivot_, r.band, delta, coarse, now);
+    else if (r.kind == ERow::Profile)
         ok = !coarse && store_->cycle_profile(pivot_, delta, now);
     else if (r.kind == ERow::Preamp)
         ok = store_->step_preamp(pivot_, delta, coarse, now);
@@ -166,13 +184,16 @@ bool EqPage::step_value(int delta, bool coarse, int64_t now)
     if (!ok)
         return false;
     rev_ = store_->rev();
-    bool listed = store_->listed(pivot_);
+    bool listed = r.kind == ERow::Preset ? store_->preset(pivot_) != "off" : store_->listed(pivot_);
+    int at = pane().focus_row();
     int before = pane().model()->count();
     build(pivot_, now);
-    if (r.kind == ERow::Profile && listed && before == 1) {
+    int after = pane().model()->count();
+    bool opened = (r.kind == ERow::Profile || r.kind == ERow::Preset) && listed && before == at + 1;
+    if ((r.kind == ERow::Mode || opened) && after > at + 1) {
         enter_at_ = now;
-        enter_from_ = 1;
-        enter_to_ = pane().model()->count() - 1;
+        enter_from_ = at + 1;
+        enter_to_ = after - 1;
     }
     return true;
 }

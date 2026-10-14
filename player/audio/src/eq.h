@@ -12,7 +12,7 @@ constexpr int kCoefFrac = 29;
 constexpr int32_t kSigMax = (1 << 28) - 1;
 constexpr int32_t kUnityGain = 1 << kCoefFrac;
 
-enum class BandType : uint8_t { Off, Peak, LowShelf, HighShelf };
+enum class BandType : uint8_t { Off, Peak, LowShelf, HighShelf, MatchedPeak };
 
 struct EqBand {
     BandType type = BandType::Off;
@@ -34,6 +34,7 @@ struct BiquadCoef {
 };
 
 bool design_biquad(const EqBand& band, double rate, BiquadCoef& out);
+double eq_boost_peak(const EqProfile& p);
 
 struct BiquadQ {
     int32_t k[5];

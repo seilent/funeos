@@ -15,7 +15,7 @@ class EqPage {
 public:
     enum class Act { None, Back, Changed };
     struct ERow {
-        enum Kind { Profile, Preamp, Band, Sub } kind = Profile;
+        enum Kind { Profile, Preamp, Band, Sub, Mode, Preset, Auto, Gain } kind = Profile;
         int band = -1;
         EqField field = EqField::Type;
         std::string title, value;
@@ -86,8 +86,7 @@ private:
     int enter_from_ = -1, enter_to_ = -1;
     bool editing_ = false;
     uint64_t edit_key_ = 0;
-    std::string edit_profile_;
-    EqProfileI edit_custom_;
+    EqSnap edit_;
     bool dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;

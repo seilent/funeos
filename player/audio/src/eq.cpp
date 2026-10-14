@@ -184,6 +184,24 @@ bool design_biquad(const EqBand& band, double rate, BiquadCoef& c)
     double cw = cos(w0), sw = sin(w0);
     double alpha = sw / (2 * band.q);
     double b0, b1, b2, a0, a1, a2;
+    if (band.type == BandType::MatchedPeak) {
+        double g = A * A, z = 1 / (2 * band.q * A);
+        double r = z <= 1 ? cos(sqrt(1 - z * z) * w0) : cosh(sqrt(z * z - 1) * w0);
+        a1 = -2 * exp(-z * w0) * r;
+        a2 = exp(-2 * z * w0);
+        double A0 = (1 + a1 + a2) * (1 + a1 + a2), A1 = (1 - a1 + a2) * (1 - a1 + a2), A2 = -4 * a2;
+        double p1 = sin(w0 / 2) * sin(w0 / 2), p0 = 1 - p1, p2 = 4 * p0 * p1;
+        double R1 = (A0 * p0 + A1 * p1 + A2 * p2) * g * g, R2 = (-A0 + A1 + 4 * (p0 - p1) * A2) * g * g;
+        double B0 = A0, B2 = (R1 - R2 * p1 - B0) / (4 * p1 * p1), B1 = R2 + B0 + 4 * (p1 - p0) * B2;
+        double W = (sqrt(B0) + sqrt(std::max(B1, 0.0))) / 2;
+        if (B1 < 0 || W * W + B2 < 0)
+            return false;
+        b0 = (W + sqrt(W * W + B2)) / 2;
+        b1 = (sqrt(B0) - sqrt(B1)) / 2;
+        b2 = -B2 / (4 * b0);
+        c = BiquadCoef{b0, b1, b2, a1, a2};
+        return true;
+    }
     if (band.type == BandType::Peak) {
         b0 = 1 + alpha * A;
         b1 = -2 * cw;
@@ -229,12 +247,60 @@ static int32_t qv(double v, int frac)
 
 static const int kShifts[] = {16, 12, 8, 4, 0, -1, -2};
 
-static double mag(const BiquadCoef& c, double w)
+static double mag2(const BiquadCoef& c, double cr, double ci, double c2r, double c2i)
 {
-    double cr = cos(w), ci = -sin(w), c2r = cos(2 * w), c2i = -sin(2 * w);
     double nr = c.b0 + c.b1 * cr + c.b2 * c2r, ni = c.b1 * ci + c.b2 * c2i;
     double dr = 1 + c.a1 * cr + c.a2 * c2r, di = c.a1 * ci + c.a2 * c2i;
-    return sqrt((nr * nr + ni * ni) / (dr * dr + di * di));
+    return (nr * nr + ni * ni) / (dr * dr + di * di);
+}
+
+static double mag(const BiquadCoef& c, double w) { return sqrt(mag2(c, cos(w), -sin(w), cos(2 * w), -sin(2 * w))); }
+
+double eq_boost_peak(const EqProfile& p)
+{
+    const double pi = 3.14159265358979323846;
+    double peak = 1;
+    for (uint32_t rate : kEqRateList) {
+        BiquadCoef c[kEqBands];
+        double centre[kEqBands];
+        int n = 0;
+        for (const EqBand& b : p.bands)
+            if (b.gain > 0 && design_biquad(b, rate, c[n]))
+                centre[n++] = 2 * pi * b.freq / rate;
+        if (!n)
+            continue;
+        auto at = [&](double w) {
+            double cr = cos(w), sn = sin(w), m = 1;
+            for (int k = 0; k < n; k++)
+                m *= mag2(c[k], cr, -sn, 2 * cr * cr - 1, -2 * sn * cr);
+            return m;
+        };
+        double lo = 2 * pi * 10 / rate;
+        int steps = int(ceil(24 * log2(pi / lo)));
+        double ratio = pow(pi / lo, 1.0 / steps), best = 1, bw = 0, w = lo;
+        for (int i = 0; i <= steps; i++, w *= ratio) {
+            double m = at(std::min(w, pi));
+            if (m > best) {
+                best = m;
+                bw = w;
+            }
+        }
+        for (int k = 0; k < n; k++)
+            best = std::max(best, at(centre[k]));
+        if (bw > 0) {
+            double a = bw / ratio, b = std::min(bw * ratio, pi);
+            for (int i = 0; i < 40; i++) {
+                double m1 = a + (b - a) * 0.381966, m2 = b - (b - a) * 0.381966;
+                if (at(m1) < at(m2))
+                    a = m1;
+                else
+                    b = m2;
+            }
+            best = std::max(best, at((a + b) / 2));
+        }
+        peak = std::max(peak, best);
+    }
+    return 10 * log10(peak);
 }
 
 static bool direct_ok(const BiquadCoef& c, const BiquadCoef& d, double w0)

@@ -952,6 +952,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         at += 1800;
         std::string how = f.size() > 2 ? f[2] : "";
         if (how == "custom" || how == "band" || how == "edit" || how == "file") {
+            at = knob(at, 1) + 120;
             key(at, Ev::KnobSelect);
             key(at + 120, how == "file" ? Ev::KnobCw : Ev::KnobCcw);
             key(at + 240, Ev::KnobSelect);
@@ -967,6 +968,34 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             key(at + 120, Ev::KnobCw);
             key(at + 240, Ev::Next);
             at += 240;
+        }
+        if (how == "graphic" || how == "gband" || how == "gtop" || how == "gpreset") {
+            key(at, Ev::KnobSelect);
+            key(at + 120, Ev::KnobCw);
+            key(at + 240, Ev::KnobSelect);
+            at = knob(at + 600, 1) + 120;
+            key(at, Ev::KnobSelect);
+            key(at + 120, Ev::KnobCw);
+            key(at + 240, Ev::KnobSelect);
+            at += 600;
+            acts.push_back({at, [&app](int t) {
+                                static const int kCurve[fa::kEqBands] = {40, 30, 15, 0, -10, -10, 0, 15, 30, 45};
+                                for (int b = 0; b < fa::kEqBands; b++)
+                                    for (int k = 0; k < std::abs(kCurve[b]); k++)
+                                        app.eq_store().step_gain(app.eq_page().pivot(), b, kCurve[b] > 0 ? 1 : -1, false, t);
+                            }});
+            at += 120;
+        }
+        if (how == "gband" || how == "gtop") {
+            at = knob(at + 600, how == "gtop" ? 11 : 4) + 120;
+            key(at, Ev::KnobSelect);
+            key(at + 120, Ev::KnobCw);
+            at += 120;
+        }
+        if (how == "gpreset") {
+            key(at + 600, Ev::KnobSelect);
+            key(at + 720, Ev::KnobCw);
+            at += 720;
         }
         if (how == "t5")
             acts.push_back({at, [&app](int t) { app.eq_page().switch_pivot(1, t); }});
@@ -1369,7 +1398,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N]], "
                         "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N]|accent|folders|about|clock|bottom|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
-                        "playlists:MS[:N|sheet|none], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav], history:MS[:N|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|t5], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
+                        "playlists:MS[:N|sheet|none], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav], history:MS[:N|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|t5|graphic|gband|gtop|gpreset], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "

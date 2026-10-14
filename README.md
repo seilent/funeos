@@ -25,6 +25,7 @@ Captured on the AP80.
 - CUE sheets, a `.cue` in the folder or embedded in FLAC
 - FLAC, ALAC, MP3, AAC, Vorbis, Opus, WAV, APE, DSF, DFF. Gapless.
 - 10 band parametric EQ, AutoEQ profiles from the SD card
+- 10 band graphic EQ, automatic preamp. Settings > Output > EQ > Mode
 - ES9218 digital filter, balance, max volume and power on volume. Settings > Output
 - ReplayGain, track or album. Settings > Output > Replaygain
 - Crossfade, off by default. Settings > Output > Crossfade

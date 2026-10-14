@@ -317,7 +317,8 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     settings:500:updatefail:2 settings:1200:pivot:1 settings:1200:pivot:2 settings:1200:pivot:3 settings:1200:pivot:4
     settings:150:pivot:1 settings:450:pivot:1 playlists:500 playlists:500:1 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
     history:500 history:500:3 history:500:empty history:150:t5 history:500:new history:500:sheet eq:500
-    eq:500:custom eq:500:band eq:500:edit eq:500:file eq:150:t5 saver:200 saver:500 saver:200:dim saver:500:dim
+    eq:500:custom eq:500:band eq:500:edit eq:500:file eq:150:t5 eq:500:graphic eq:500:gband
+    eq:500:gtop eq:500:gpreset saver:200 saver:500 saver:200:dim saver:500:dim
     saver:500:toast saver:500:dialog saver:500:phone saver:500:phone:long saver:500:phone:art bt:500:phone bt:500:phone:active bt:500:phone:active:ccw bt:500:phone:long:active
     bt:500:phone:last bt:500:phone:none bt:500:phone:headphones bt:500:phone:off bt:500:phone:switch bt:500:pairing:none
     bt:500:pairing:open bt:500:pairing:off bt:400:pairing:pulse bt:500:headphones:headphones

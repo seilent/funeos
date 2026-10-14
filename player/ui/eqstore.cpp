@@ -1,10 +1,12 @@
 #include "eqstore.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
+#include <iterator>
 #include <pthread.h>
 
 #include "../lib/persist.h"
@@ -22,6 +24,8 @@ constexpr int64_t kDelay = tok::settings_writeDelay >> 16;
 const char* kOutNames[kEqOutputs] = {"headphones", "bluetooth"};
 const fa::BandType kTypes[] = {fa::BandType::Off, fa::BandType::Peak, fa::BandType::LowShelf, fa::BandType::HighShelf};
 const char* kTypeKeys[] = {"off", "peak", "lowshelf", "highshelf"};
+const char* kPresets[] = {"off", "flat", "custom"};
+constexpr int kGraphicQ = 92;
 
 std::string lower(std::string s)
 {
@@ -294,6 +298,59 @@ std::string eq_source_name(const std::string& path)
     return n;
 }
 
+EqProfileI eq_graphic(const int gains[fa::kEqBands])
+{
+    EqProfileI p = eq_flat();
+    for (int i = 0; i < fa::kEqBands; i++) {
+        p.bands[i].type = fa::BandType::MatchedPeak;
+        p.bands[i].q100 = kGraphicQ;
+        p.bands[i].gain10 = gains[i];
+    }
+    double peak = fa::eq_boost_peak(eq_to(p));
+    p.preamp10 = peak > 0 ? -(int)std::ceil((peak + 0.05) * 10) : 0;
+    return p;
+}
+
+std::string eq_graphic_text(const int gains[fa::kEqBands])
+{
+    std::string s = "[General]\n";
+    for (int i = 0; i < fa::kEqBands; i++)
+        s += "gain" + std::to_string(i + 1) + "=" + fixed_text(gains[i], 1) + "\n";
+    return s;
+}
+
+bool eq_parse_graphic(const std::string& text, int out[fa::kEqBands])
+{
+    int g[fa::kEqBands] = {};
+    bool general = false, any = false;
+    size_t a = 0;
+    while (a < text.size()) {
+        size_t b = text.find('\n', a);
+        std::string line = trim(std::string_view(text).substr(a, b == std::string::npos ? std::string::npos : b - a));
+        a = b == std::string::npos ? text.size() : b + 1;
+        if (line.empty())
+            continue;
+        if (line[0] == '[') {
+            general = lower(line) == "[general]";
+            continue;
+        }
+        size_t eq = line.find('=');
+        if (eq == std::string::npos || !general)
+            continue;
+        std::string k = lower(trim(std::string_view(line).substr(0, eq))), v = trim(std::string_view(line).substr(eq + 1));
+        int n = k.compare(0, 4, "gain") == 0 ? atoi(k.c_str() + 4) : 0;
+        int64_t x;
+        if (n >= 1 && n <= fa::kEqBands && k == "gain" + std::to_string(n) && parse_fixed(v, 1, x)) {
+            g[n - 1] = (int)std::clamp<int64_t>(x, kGainMin, kGainMax);
+            any = true;
+        }
+    }
+    if (!any)
+        return false;
+    std::copy(g, g + fa::kEqBands, out);
+    return true;
+}
+
 void EqStore::attach(Persist* p, const std::string& data_dir, const std::string& root)
 {
     persist_ = p;
@@ -303,7 +360,9 @@ void EqStore::attach(Persist* p, const std::string& data_dir, const std::string&
 
 std::string EqStore::store_path(int out) const { return dir_ + "/eq-" + kOutNames[out] + ".ini"; }
 
-void EqStore::load(const std::string keys[kEqOutputs])
+std::string EqStore::graphic_path(int out) const { return dir_ + "/eq-graphic-" + kOutNames[out] + ".ini"; }
+
+void EqStore::load(const std::string keys[kEqOutputs], const bool graphic[kEqOutputs], const std::string presets[kEqOutputs])
 {
     for (int o = 0; o < kEqOutputs; o++) {
         keys_[o] = keys[o].empty() ? "off" : keys[o];
@@ -311,7 +370,39 @@ void EqStore::load(const std::string keys[kEqOutputs])
         if (!read_file(store_path(o), in, 1u << 16) || !eq_parse_custom(std::string(in.begin(), in.end()), custom_[o]))
             custom_[o] = eq_flat();
         dirty_[o] = false;
+        graphic_[o] = graphic && graphic[o];
+        presets_[o] = "off";
+        for (const char* k : kPresets)
+            if (presets && presets[o] == k)
+                presets_[o] = k;
+        in.clear();
+        if (!read_file(graphic_path(o), in, 1u << 16) || !eq_parse_graphic(std::string(in.begin(), in.end()), gains_[o]))
+            std::fill(gains_[o], gains_[o] + fa::kEqBands, 0);
+        gdirty_[o] = false;
+        regraph(o);
     }
+}
+
+void EqStore::regraph(int out)
+{
+    int g[fa::kEqBands];
+    for (int i = 0; i < fa::kEqBands; i++)
+        g[i] = gain(out, i);
+    graphic_p_[out] = eq_graphic(g);
+    stale_[out] = false;
+    graphs_++;
+}
+
+bool EqStore::settle()
+{
+    bool any = false;
+    for (int o = 0; o < kEqOutputs; o++)
+        if (stale_[o]) {
+            regraph(o);
+            rev_++;
+            any = true;
+        }
+    return any;
 }
 
 std::vector<EqSource> eq_list(const std::string& data_dir, const std::string& root, bool card,
@@ -458,6 +549,8 @@ bool EqStore::listed(int out) const { return keys_[out] != "off" && !missing(out
 
 std::string EqStore::profile_text(int out) const
 {
+    if (graphic_[out])
+        return presets_[out] == "off" ? "off" : "graphic " + presets_[out];
     const std::string& k = keys_[out];
     if (k == "off" || k == "custom")
         return k;
@@ -467,6 +560,8 @@ std::string EqStore::profile_text(int out) const
 
 const EqProfileI* EqStore::active(int out) const
 {
+    if (graphic_[out])
+        return presets_[out] == "off" ? nullptr : &graphic_p_[out];
     if (keys_[out] == "custom")
         return &custom_[out];
     const EqSource* s = source(keys_[out]);
@@ -568,26 +663,90 @@ bool EqStore::step_band(int out, int band, EqField f, int delta, bool coarse, in
     return true;
 }
 
-void EqStore::restore(int out, const std::string& key, const EqProfileI& custom, int64_t now)
+bool EqStore::cycle_mode(int out, int64_t now)
 {
-    keys_[out] = key;
-    custom_[out] = custom;
-    changed(out, true, now);
+    graphic_[out] = !graphic_[out];
+    changed(out, false, now);
+    return true;
+}
+
+bool EqStore::cycle_preset(int out, int delta, int64_t now)
+{
+    int n = (int)std::size(kPresets), at = 0;
+    for (int i = 0; i < n; i++)
+        if (presets_[out] == kPresets[i])
+            at = i;
+    presets_[out] = kPresets[((at + delta) % n + n) % n];
+    stale_[out] = true;
+    changed(out, false, now);
+    return true;
+}
+
+bool EqStore::step_gain(int out, int band, int delta, bool coarse, int64_t now)
+{
+    if (!graphic_[out] || presets_[out] == "off" || band < 0 || band >= fa::kEqBands)
+        return false;
+    int was = gain(out, band);
+    int v = std::clamp(snap(was, coarse ? 10 : 1, delta), kGainMin, kGainMax);
+    if (v == was)
+        return false;
+    if (presets_[out] != "custom") {
+        std::fill(gains_[out], gains_[out] + fa::kEqBands, 0);
+        presets_[out] = "custom";
+    }
+    gains_[out][band] = v;
+    stale_[out] = true;
+    changed(out, false, now);
+    gdirty_[out] = true;
+    gchanged_[out] = now;
+    return true;
+}
+
+EqSnap EqStore::snapshot(int out) const
+{
+    EqSnap s;
+    s.key = keys_[out];
+    s.preset = presets_[out];
+    s.custom = custom_[out];
+    s.graphic = graphic_[out];
+    std::copy(gains_[out], gains_[out] + fa::kEqBands, s.gains);
+    return s;
+}
+
+void EqStore::restore(int out, const EqSnap& s, int64_t now)
+{
+    bool peq = !(custom_[out] == s.custom), geq = !std::equal(s.gains, s.gains + fa::kEqBands, gains_[out]);
+    keys_[out] = s.key;
+    custom_[out] = s.custom;
+    graphic_[out] = s.graphic;
+    presets_[out] = s.preset;
+    std::copy(s.gains, s.gains + fa::kEqBands, gains_[out]);
+    stale_[out] = true;
+    changed(out, peq, now);
+    if (geq) {
+        gdirty_[out] = true;
+        gchanged_[out] = now;
+    }
 }
 
 int64_t EqStore::due() const
 {
     int64_t d = -1;
-    for (int o = 0; o < kEqOutputs; o++)
+    for (int o = 0; o < kEqOutputs; o++) {
         if (dirty_[o] && (d < 0 || changed_[o] + kDelay < d))
             d = changed_[o] + kDelay;
+        if (gdirty_[o] && (d < 0 || gchanged_[o] + kDelay < d))
+            d = gchanged_[o] + kDelay;
+        if (stale_[o])
+            d = 0;
+    }
     return d;
 }
 
 bool EqStore::tick(int64_t now)
 {
     bool wrote = false;
-    for (int o = 0; o < kEqOutputs; o++)
+    for (int o = 0; o < kEqOutputs; o++) {
         if (dirty_[o] && now - changed_[o] >= kDelay) {
             dirty_[o] = false;
             wrote = true;
@@ -596,14 +755,26 @@ bool EqStore::tick(int64_t now)
                 persist_->write(store_path(o), std::vector<uint8_t>(s.begin(), s.end()));
             }
         }
+        if (gdirty_[o] && now - gchanged_[o] >= kDelay) {
+            gdirty_[o] = false;
+            wrote = true;
+            if (persist_) {
+                std::string s = eq_graphic_text(gains_[o]);
+                persist_->write(graphic_path(o), std::vector<uint8_t>(s.begin(), s.end()));
+            }
+        }
+    }
     return wrote;
 }
 
 void EqStore::flush()
 {
-    for (int o = 0; o < kEqOutputs; o++)
+    for (int o = 0; o < kEqOutputs; o++) {
         if (dirty_[o])
             changed_[o] = INT64_MIN / 2;
+        if (gdirty_[o])
+            gchanged_[o] = INT64_MIN / 2;
+    }
     tick(0);
 }
 

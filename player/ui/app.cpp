@@ -1246,7 +1246,7 @@ void App::set_prefs(PrefStore* p)
     bt_.role = prefs().bt_role;
     player_prefs(prefs());
     set_accent_hue(prefs().accent_hue);
-    eqs_.load(prefs().eq);
+    eqs_.load(prefs().eq, prefs().eq_graphic, prefs().eq_preset);
     eq_card_ = card_mounted();
     eqs_.relist(eq_card_);
     apply_eq();
@@ -1255,7 +1255,7 @@ void App::set_prefs(PrefStore* p)
 void App::apply_eq()
 {
     const std::string& key = eqs_.key(eq_output());
-    if (key != "off" && key != "custom" && !eqs_.listed_once())
+    if (!eqs_.graphic(eq_output()) && key != "off" && key != "custom" && !eqs_.listed_once())
         return;
     const EqProfileI* p = eqs_.active(eq_output());
     if (!player_ || (eq_sent_ && eq_sent_on_ == (p != nullptr) && (!p || *p == eq_sent_p_)))
@@ -1270,8 +1270,11 @@ void App::apply_eq()
 void App::eq_changed(int64_t now)
 {
     Prefs p = prefs();
-    for (int o = 0; o < kEqOutputs; o++)
+    for (int o = 0; o < kEqOutputs; o++) {
         p.eq[o] = eqs_.key(o);
+        p.eq_graphic[o] = eqs_.graphic(o);
+        p.eq_preset[o] = eqs_.preset(o);
+    }
     if (p != prefs()) {
         apply_prefs(p, now);
         settings_.set_prefs(p, now);
@@ -2674,6 +2677,8 @@ void App::tick(int64_t now)
     if (prefs_)
         prefs_->tick(now);
     eqs_.tick(now);
+    if (eqs_.settle())
+        apply_eq();
     if (card_mounted() != eq_card_) {
         eq_card_ = card_mounted();
         eqs_.relist(eq_card_);

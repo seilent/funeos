@@ -129,6 +129,10 @@ std::string prefs_text(const Prefs& p)
     kv("usbMode", kUsbModes[(int)p.usb_mode]);
     kv("eqHeadphones", p.eq[0]);
     kv("eqBluetooth", p.eq[1]);
+    kv("eqModeHeadphones", p.eq_graphic[0] ? "graphic" : "parametric");
+    kv("eqModeBluetooth", p.eq_graphic[1] ? "graphic" : "parametric");
+    kv("eqGraphicHeadphones", p.eq_preset[0]);
+    kv("eqGraphicBluetooth", p.eq_preset[1]);
     kv("btRole", p.bt_role == BtRole::Receiver ? "receiver" : "headphones");
     kv("btCodec", kCodecs[(int)p.bt_codec]);
     kv("btCodecHeadphones", kCodecs[(int)p.bt_codec_headphones]);
@@ -167,6 +171,12 @@ Prefs parse_prefs(const std::string& text)
         } else if (k == "eqHeadphones" || k == "eqBluetooth") {
             if (!v.empty() && v.find('\n') == std::string::npos)
                 p.eq[k == "eqBluetooth"] = v;
+        } else if (k == "eqModeHeadphones" || k == "eqModeBluetooth") {
+            if (v == "graphic" || v == "parametric")
+                p.eq_graphic[k == "eqModeBluetooth"] = v == "graphic";
+        } else if (k == "eqGraphicHeadphones" || k == "eqGraphicBluetooth") {
+            if (!v.empty())
+                p.eq_preset[k == "eqGraphicBluetooth"] = v;
         } else if (k == "btRole") {
             if (v == "receiver" || v == "headphones")
                 p.bt_role = v == "receiver" ? BtRole::Receiver : BtRole::Headphones;

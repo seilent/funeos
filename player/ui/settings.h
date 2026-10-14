@@ -75,6 +75,10 @@ public:
         LockKnob,
         OffKeys,
         Remote,
+        MaxVolume,
+        PowerOnVolume,
+        Balance,
+        Filter,
         Count
     };
 

@@ -267,7 +267,11 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     settings:120:edit settings:500:edit settings:500:edit:2 settings:500:accent settings:500:editkey:volume
     settings:500:editkey:usbmode settings:500:editkey:saver settings:500:editkey:screenoff
     settings:500:editkey:idle settings:500:editkey:sleep settings:500:editkey:lockknob settings:500:editkey:offkeys
-    settings:500:editkey:remote settings:500:sleep settings:500:idle settings:500:offkeys settings:110:folders
+    settings:500:editkey:remote settings:500:editkey:maxvolume settings:500:editkey:poweron:1
+    settings:500:editkey:balance settings:500:editkey:balance:7 settings:500:editkey:balance:20
+    settings:500:editkey:filter:1 settings:500:editkey:filter:2 settings:500:editkey:filter:3
+    settings:500:editkey:filter:4 settings:500:editkey:filter:5 settings:500:editkey:filter:6
+    settings:500:editkey:filter:7 settings:500:sleep settings:500:idle settings:500:offkeys settings:110:folders
     settings:500:folders settings:500:about settings:500:clock
     settings:500:update settings:500:updated settings:500:updatefail:0 settings:500:updatefail:1
     settings:500:updatefail:2 playlists:500 playlists:500:1 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet

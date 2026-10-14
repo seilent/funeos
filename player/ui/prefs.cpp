@@ -1,5 +1,6 @@
 #include "prefs.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 
@@ -92,6 +93,8 @@ int step_in(const std::vector<int>& steps, int value, int delta)
     return steps[(size_t)(i < 0 ? 0 : i >= n ? n - 1 : i)];
 }
 
+int balance_limit() { return (int)(tok::settings_balanceMax / tok::settings_balanceStep); }
+
 const char* codec_word(BtCodec c) { return kCodecs[(int)c]; }
 
 std::vector<BtCodec> codec_steps(BtRole r)
@@ -120,6 +123,10 @@ std::string prefs_text(const Prefs& p)
     kv("btRole", p.bt_role == BtRole::Receiver ? "receiver" : "headphones");
     kv("btCodec", kCodecs[(int)p.bt_codec]);
     kv("btCodecHeadphones", kCodecs[(int)p.bt_codec_headphones]);
+    kv("digitalFilter", std::to_string(p.filter));
+    kv("balance", std::to_string(p.balance));
+    kv("maxVolume", std::to_string(p.max_volume));
+    kv("powerOnVolume", std::to_string(p.power_on_volume));
     if (!p.bt_last_phone.empty())
         kv("btLastPhone", p.bt_last_phone);
     if (!p.bt_last_phone_name.empty())
@@ -184,6 +191,15 @@ Prefs parse_prefs(const std::string& text)
             p.screen_off_s = nearest(token_steps(tok::settings_screenOffSteps), n);
         } else if (k == "idleShutdownMinutes") {
             p.idle_min = nearest(token_steps(tok::settings_idleSteps), n);
+        } else if (k == "digitalFilter") {
+            if (n >= 0 && n < (int)(tok::settings_filterCount >> kFxBits))
+                p.filter = n;
+        } else if (k == "balance") {
+            p.balance = std::max(-balance_limit(), std::min(balance_limit(), n));
+        } else if (k == "maxVolume") {
+            p.max_volume = nearest(token_steps(tok::settings_maxVolumeSteps), n);
+        } else if (k == "powerOnVolume") {
+            p.power_on_volume = nearest(token_steps(tok::settings_powerOnSteps), n);
         }
     }
     return p;
@@ -202,7 +218,7 @@ void PrefStore::load()
     dirty_ = false;
 }
 
-int64_t PrefStore::delay() { return tok::settings_writeDelay >> 16; }
+int64_t PrefStore::delay() { return tok::settings_writeDelay >> kFxBits; }
 
 void PrefStore::set(const Prefs& p, int64_t now)
 {

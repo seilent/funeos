@@ -254,6 +254,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         if (!bt_audio())
             break;
         if (player_) {
+            player_->set_full_range(true);
             player_->set_volume(e.volume, now);
             last_volume_ = last_sent_ = player_->volume();
             if (!clamped_.empty())
@@ -326,6 +327,7 @@ void BtLink::update_audio(int64_t now)
     if (!player_)
         return;
     bool bt = bt_audio();
+    player_->set_full_range(bt || (m_.role == BtRole::Receiver && !connected_.empty()));
     if (bt && !bt_prev_)
         first_audio(!live_path_.empty() ? live_path_ : !src_path_.empty() ? src_path_ : reattach_path_, now);
     bt_prev_ = bt;

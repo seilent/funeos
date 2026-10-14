@@ -206,6 +206,7 @@ AlsaMixer::AlsaMixer(unsigned card)
     right_ = find_ctl(mixer_, "Right Playback Volume", 0);
     mute_ = find_ctl(mixer_, "Hardware Mute", 4);
     port_ = find_ctl(mixer_, "Output Port Switch", 5);
+    filter_ = find_ctl(mixer_, "Digital Filter", 3);
 }
 
 AlsaMixer::~AlsaMixer()
@@ -232,8 +233,10 @@ bool AlsaMixer::set_volume(int value)
     if (!left_ || !right_)
         return false;
     int raw = kMaxVolume - std::clamp(value, 0, kMaxVolume);
-    bool a = mixer_ctl_set_value(left_, 0, raw) == 0;
-    bool b = mixer_ctl_set_value(right_, 0, raw) == 0;
+    int l = 0, r = 0;
+    balance_raw(raw, balance_, l, r);
+    bool a = mixer_ctl_set_value(left_, 0, l) == 0;
+    bool b = mixer_ctl_set_value(right_, 0, r) == 0;
     return a && b;
 }
 
@@ -254,6 +257,11 @@ bool AlsaMixer::set_mute(bool on)
 bool AlsaMixer::set_port(int value)
 {
     return port_ && mixer_ctl_set_value(port_, 0, value) == 0;
+}
+
+bool AlsaMixer::set_filter(int value)
+{
+    return filter_ && mixer_ctl_set_value(filter_, 0, value) == 0;
 }
 
 }

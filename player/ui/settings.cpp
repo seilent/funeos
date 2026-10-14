@@ -17,6 +17,16 @@ int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits)
 const char* kOutputNames[] = {"auto", "headphones", "bluetooth"};
 const char* kUsbNames[] = {"storage", "dock", "audio"};
 const char* kOffKeyNames[] = {"all", "play only", "none"};
+const char* kFilterNames[] = {"linear fast", "linear slow", "min fast",    "min slow",
+                              "apod fast",   "apod slow",   "hybrid fast", "brick wall"};
+
+std::string balance_text(int b)
+{
+    if (b == 0)
+        return "center";
+    int n = b < 0 ? -b : b;
+    return std::string(b < 0 ? "l " : "r ") + std::to_string(n / 2) + (n % 2 ? ".5" : "") + " db";
+}
 
 std::string minutes(int s) { return s < 60 ? std::to_string(s) + " s" : std::to_string((s + 30) / 60) + " min"; }
 
@@ -122,6 +132,10 @@ bool SettingsPage::editable(const SRow& r) const
     switch (r.key) {
     case Key::Output:
     case Key::VolumeStep:
+    case Key::MaxVolume:
+    case Key::PowerOnVolume:
+    case Key::Balance:
+    case Key::Filter:
     case Key::BtCodec:
     case Key::Accent:
     case Key::Saver:
@@ -206,6 +220,11 @@ void SettingsPage::build(int64_t now)
         ov = "bluetooth";
     row(Key::Output, "output", ov, false);
     row(Key::VolumeStep, "volume step", std::to_string(prefs_.volume_step) + "%", false);
+    row(Key::MaxVolume, "max volume", std::to_string(prefs_.max_volume), false);
+    row(Key::PowerOnVolume, "power on volume",
+        prefs_.power_on_volume > 0 ? std::to_string(prefs_.power_on_volume) : "last", false);
+    row(Key::Balance, "balance", balance_text(prefs_.balance), false);
+    row(Key::Filter, "digital filter", kFilterNames[prefs_.filter], false);
     BtCodec cv = editing_ && edit_key_ == Key::BtCodec ? codec_draft_ : active_codec();
     row(Key::BtCodec, "bluetooth codec", std::string(codec_word(cv)) + (info_.codec_pending ? " (pending)" : ""), false);
     row(Key::SampleRate, "sample rate", info_.pcm_rate ? "auto " + std::to_string(info_.pcm_rate) : "auto", true);
@@ -485,6 +504,18 @@ bool SettingsPage::step_value(int d, int64_t now)
     }
     case Key::VolumeStep:
         p.volume_step = step_in(token_steps(tok::settings_volumeSteps), p.volume_step, d);
+        break;
+    case Key::MaxVolume:
+        p.max_volume = step_in(token_steps(tok::settings_maxVolumeSteps), p.max_volume, d);
+        break;
+    case Key::PowerOnVolume:
+        p.power_on_volume = step_in(token_steps(tok::settings_powerOnSteps), p.power_on_volume, d);
+        break;
+    case Key::Balance:
+        p.balance = std::clamp(p.balance + d, -balance_limit(), balance_limit());
+        break;
+    case Key::Filter:
+        p.filter = std::clamp(p.filter + d, 0, (int)(tok::settings_filterCount >> kFxBits) - 1);
         break;
     case Key::Accent:
         p.accent_hue = step_hue(p.accent_hue, d);

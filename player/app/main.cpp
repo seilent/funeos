@@ -744,15 +744,26 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         } else if (how == "editkey") {
             std::string which = f.size() > 3 ? f[3] : "";
             K k = which == "usbmode" ? K::UsbMode : which == "saver" ? K::Saver : which == "screenoff" ? K::ScreenOff
-                  : which == "idle"     ? K::Idle
-                  : which == "sleep"    ? K::Sleep
-                  : which == "lockknob" ? K::LockKnob
-                  : which == "offkeys"  ? K::OffKeys
-                  : which == "remote"   ? K::Remote
-                                        : K::VolumeStep;
+                  : which == "idle"       ? K::Idle
+                  : which == "sleep"      ? K::Sleep
+                  : which == "lockknob"   ? K::LockKnob
+                  : which == "offkeys"    ? K::OffKeys
+                  : which == "remote"     ? K::Remote
+                  : which == "maxvolume"  ? K::MaxVolume
+                  : which == "poweron"    ? K::PowerOnVolume
+                  : which == "balance"    ? K::Balance
+                  : which == "filter"     ? K::Filter
+                                          : K::VolumeStep;
             open(at, k);
-            key(at + 300, Ev::KnobCw);
-            at += 300;
+            int turns = num(4, 0);
+            if (turns > 0) {
+                for (int i = 0; i < turns; i++)
+                    key(at + 300 + i * 120, Ev::KnobCcw);
+                at += 300 + turns * 120;
+            } else {
+                key(at + 300, Ev::KnobCw);
+                at += 300;
+            }
         } else if (how == "sleep") {
             open(at, K::Sleep);
             key(at + 300, Ev::KnobCcw);
@@ -1137,7 +1148,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N]], "
                         "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
-                        "settings:MS[:N|edit[:N]|editkey:ROW|accent|folders|about|clock|bottom|update|updated|updatefail:N], "
+                        "settings:MS[:N|edit[:N]|editkey:ROW[:N]|accent|folders|about|clock|bottom|update|updated|updatefail:N], "
                         "playlists:MS[:N|sheet|none], history:MS[:N|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|t5], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|qp|qplong], hold:MS, "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
@@ -1492,7 +1503,7 @@ int main(int argc, char** argv)
     bool jack = headset.open(env("FUNEOS_JACK", "/sys/class/switch/headset/state"));
     if (headset.fd() >= 0)
         watch(headset.fd());
-    player.start_volume(jack && headset.state() == 1);
+    player.start_volume(jack && headset.state() == 1, prefs.get().power_on_volume, prefs.get().max_volume);
     std::string dev_play = env("FUNEOS_PLAY", "");
     if (engine && !dev_play.empty()) {
         player.set_volume(std::min(player.volume(), 60), 0);

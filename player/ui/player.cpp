@@ -38,6 +38,8 @@ int volume_step(int control, int detents, int pct)
     return std::clamp(v, 0, fa::kMaxVolume);
 }
 
+int percent_volume(int pct) { return (std::clamp(pct, 0, 100) * fa::kMaxVolume + 50) / 100; }
+
 Player::Player(fa::Engine* eng) : eng_(eng), q_((uint32_t)time(nullptr)), session_(eng, &q_), rng_((uint32_t)time(nullptr) | 1) {}
 
 Player::~Player()
@@ -97,17 +99,50 @@ void Player::attach(Persist* persist, const std::string& data_dir, const std::st
     root_ = root;
 }
 
-void Player::start_volume(bool headphones)
+void Player::start_volume(bool headphones, int power_on_pct, int max_pct)
 {
+    max_ = percent_volume(max_pct);
     int v = -1;
     bool saved = fa::load_volume(dir_, v);
-    if (!saved)
+    bool fixed = power_on_pct > 0;
+    if (fixed)
+        v = percent_volume(power_on_pct);
+    else if (!saved)
         v = fa::kSafeVolume;
-    bool known = saved && headphones;
-    vol_ = known ? v : std::min(v, fa::kSafeVolume);
+    bool known = (saved || fixed) && headphones;
+    vol_ = std::min(known ? v : std::min(v, fa::kSafeVolume), max_);
     if (eng_)
         eng_->set_volume(vol_, true);
-    log_info("funeos: volume %d (%s%s)\n", vol_, saved ? "saved" : "stock", known ? "" : ", clamped to 120");
+    log_info("funeos: volume %d (%s%s, max %d)\n", vol_, fixed ? "fixed" : saved ? "saved" : "stock",
+             known ? "" : ", clamped to 120", max_);
+}
+
+void Player::set_max_volume(int pct)
+{
+    max_ = percent_volume(pct);
+    if (!full_ && vol_ > max_)
+        set_volume(max_, now_);
+}
+
+void Player::set_full_range(bool on)
+{
+    if (on == full_)
+        return;
+    full_ = on;
+    if (!full_ && vol_ > max_)
+        set_volume(max_, now_);
+}
+
+void Player::set_filter(int value)
+{
+    if (eng_)
+        eng_->set_filter(value);
+}
+
+void Player::set_balance(int half_db)
+{
+    if (eng_)
+        eng_->set_balance(half_db);
 }
 
 bool Player::restore()
@@ -294,6 +329,8 @@ void Player::cycle_repeat()
 void Player::step_volume(int detents, int64_t now)
 {
     int v = volume_step(vol_, detents, step_pct_);
+    if (!full_)
+        v = std::min(v, max_);
     if (v == vol_)
         return;
     vol_ = v;
@@ -304,7 +341,7 @@ void Player::step_volume(int detents, int64_t now)
 
 void Player::set_volume(int v, int64_t now)
 {
-    v = std::max(0, std::min(v, fa::kMaxVolume));
+    v = std::max(0, std::min(v, full_ ? fa::kMaxVolume : max_));
     if (v == vol_)
         return;
     vol_ = v;

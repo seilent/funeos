@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <pthread.h>
@@ -18,6 +19,12 @@ namespace fa {
 constexpr int kSafeVolume = 120;
 constexpr int kMaxVolume = 255;
 constexpr int kOutputPort = 2;
+
+inline void balance_raw(int raw, int half_db, int& left, int& right)
+{
+    left = std::min(kMaxVolume, raw + std::max(0, half_db));
+    right = std::min(kMaxVolume, raw + std::max(0, -half_db));
+}
 
 struct EngineEvent {
     enum Type : uint8_t {
@@ -81,6 +88,8 @@ public:
     void resume();
     void hold_output(bool on);
     void set_volume(int value, bool known);
+    void set_filter(int value);
+    void set_balance(int half_db);
     void set_eq(EqSet* set);
     void hold();
     void reopen();
@@ -158,6 +167,8 @@ private:
     bool mix_started_ = false;
     sem_t mix_sem_;
     std::atomic<int> mix_want_{-1};
+    std::atomic<int> filter_want_{-1};
+    std::atomic<int> balance_want_{0};
     SpscQueue<int, 32> mix_q_;
     std::atomic<int> mix_last_{0};
     std::atomic<uint32_t> mix_req_{0};

@@ -572,8 +572,14 @@ inline constexpr Token kTokens[] = {
     {"settings.yearMax", "2099", "year", 137560064},
     {"update.batteryMin", "50", "pct", 3276800},
     {"volume.percentDbDivisor", "60", "db", 3932160},
+    {"settings.filterCount", "8", "count", 524288},
+    {"settings.balanceMax", "10", "db", 655360},
+    {"settings.balanceStep", "0.5", "db", 32768},
+    {"settings.maxVolumeSteps", "50,55,60,65,70,75,80,85,90,95,100", "pct", 0},
+    {"settings.maxVolumeDefault", "100", "pct", 6553600},
+    {"settings.powerOnSteps", "0,10,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100", "pct", 0},
 };
-inline constexpr int kTokenCount = 561;
+inline constexpr int kTokenCount = 567;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -1136,5 +1142,11 @@ inline constexpr int32_t settings_yearMin = (int32_t)kTokens[557].num;
 inline constexpr int32_t settings_yearMax = (int32_t)kTokens[558].num;
 inline constexpr int32_t update_batteryMin = (int32_t)kTokens[559].num;
 inline constexpr int32_t volume_percentDbDivisor = (int32_t)kTokens[560].num;
+inline constexpr int32_t settings_filterCount = (int32_t)kTokens[561].num;
+inline constexpr int32_t settings_balanceMax = (int32_t)kTokens[562].num;
+inline constexpr int32_t settings_balanceStep = (int32_t)kTokens[563].num;
+inline constexpr const char* settings_maxVolumeSteps = kTokens[564].value;
+inline constexpr int32_t settings_maxVolumeDefault = (int32_t)kTokens[565].num;
+inline constexpr const char* settings_powerOnSteps = kTokens[566].value;
 
 }

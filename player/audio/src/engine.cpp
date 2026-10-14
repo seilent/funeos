@@ -114,8 +114,9 @@ bool Engine::start(int rt_priority)
     quit_ = false;
     mix_quit_ = false;
     if (mixer_) {
-        int r = -1;
-        mixer_->get_volume(orig_volume_, r);
+        int l = -1, r = -1;
+        if (mixer_->get_volume(l, r))
+            orig_volume_ = std::max(l, r);
         mix_started_ = pthread_create(&mix_thread_, nullptr, mixer_main, this) == 0;
         if (mix_started_)
             pthread_setname_np(mix_thread_, "fd-mixer");
@@ -313,6 +314,20 @@ void Engine::set_volume(int value, bool known)
     push_out(OutputCmd{OutputCmd::Volume, 0, 0, false, v});
 }
 
+void Engine::set_filter(int value)
+{
+    filter_want_ = value;
+    if (mix_started_)
+        sem_post(&mix_sem_);
+}
+
+void Engine::set_balance(int half_db)
+{
+    balance_want_ = half_db;
+    if (mix_started_)
+        sem_post(&mix_sem_);
+}
+
 void Engine::free_retired()
 {
     EqSet* e;
@@ -366,6 +381,22 @@ void Engine::mixer_loop()
 {
     int last = -1;
     bool gated = false;
+    int filter = -1;
+    int balance = 0;
+    auto dac_prefs = [&]() {
+        int f = filter_want_.load();
+        if (f >= 0 && f != filter) {
+            mixer_->set_filter(f);
+            filter = f;
+        }
+        int b = balance_want_.load();
+        if (b != balance) {
+            mixer_->set_balance(b);
+            balance = b;
+            if (last > 0)
+                mixer_->set_volume(last);
+        }
+    };
     auto backlog = [&]() { return mix_req_.load(std::memory_order_acquire) - mix_done_.load() > 1; };
     auto closing = [&]() {
         int c = mix_last_.load(std::memory_order_relaxed);
@@ -401,6 +432,8 @@ void Engine::mixer_loop()
             mixer_->set_mute(arg != 0);
         } else if (op == MixPort) {
             mixer_->set_port(arg);
+            if (filter >= 0)
+                mixer_->set_filter(filter);
         } else if (op == MixFade && arg == FadeIn) {
             int v = mix_want_.load();
             if (v < 0)
@@ -432,6 +465,7 @@ void Engine::mixer_loop()
             ts.tv_nsec -= 1000000000;
         }
         sem_timedwait(&mix_sem_, &ts);
+        dac_prefs();
         while (mix_q_.pop(cmd))
             run(cmd);
         int v = mix_want_.load();

@@ -21,13 +21,14 @@ class Persist;
 
 int volume_percent(int control);
 int volume_step(int control, int detents, int pct);
+int percent_volume(int pct);
 
 class Player {
 public:
     explicit Player(fa::Engine* eng);
     ~Player();
     void attach(Persist* persist, const std::string& data_dir, const std::string& root);
-    void start_volume(bool headphones);
+    void start_volume(bool headphones, int power_on_pct = 0, int max_pct = 100);
     bool restore();
     void set_library(std::shared_ptr<const Snapshot> s);
 
@@ -44,6 +45,10 @@ public:
     void step_volume(int detents, int64_t now);
     void set_volume(int v, int64_t now);
     void set_volume_step(int pct) { step_pct_ = pct; }
+    void set_max_volume(int pct);
+    void set_full_range(bool on);
+    void set_filter(int value);
+    void set_balance(int half_db);
     void set_eq(const EqProfileI* p);
     uint32_t eq_applied() const { return eq_applied_; }
     bool eq_busy() const { return eq_busy_.load(); }
@@ -95,6 +100,8 @@ private:
     fa::Session::Status shown_ = fa::Session::Status::Stopped;
     int vol_ = fa::kSafeVolume;
     int step_pct_ = (int)(tok::volume_stepDefault >> kFxBits);
+    int max_ = fa::kMaxVolume;
+    bool full_ = false;
     std::thread eq_th_;
     std::mutex eq_mu_;
     std::condition_variable eq_cv_;

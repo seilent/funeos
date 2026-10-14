@@ -208,6 +208,7 @@ private:
     static int hold_bit(Ev k);
     void settings_act(SettingsPage::Act a, int64_t now);
     void apply_prefs(const Prefs& p, int64_t now);
+    void player_prefs(const Prefs& p);
     void usb_mode_to(UsbMode m, int64_t now);
     SettingsInfo settings_info() const;
     void apply_lists(int64_t now);

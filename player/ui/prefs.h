@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "../bt/core.h"
+#include "../core/fx.h"
 #include "../sys/usb.h"
 #include "tokens.h"
 
@@ -16,11 +17,11 @@ enum class OffKeys : uint8_t { All, PlayOnly, None };
 
 struct Prefs {
     OutputPref output = OutputPref::Auto;
-    int volume_step = (int)(tok::volume_stepDefault >> 16);
-    int accent_hue = (int)(tok::accent_hueDefault >> 16);
-    int saver_s = (int)(tok::settings_saverDefault >> 16);
-    int screen_off_s = (int)(tok::settings_screenOffDefault >> 16);
-    int idle_min = (int)(tok::settings_idleDefault >> 16);
+    int volume_step = (int)(tok::volume_stepDefault >> kFxBits);
+    int accent_hue = (int)(tok::accent_hueDefault >> kFxBits);
+    int saver_s = (int)(tok::settings_saverDefault >> kFxBits);
+    int screen_off_s = (int)(tok::settings_screenOffDefault >> kFxBits);
+    int idle_min = (int)(tok::settings_idleDefault >> kFxBits);
     bool lock_knob = false;
     OffKeys off_keys = OffKeys::All;
     bool remote = true;
@@ -29,6 +30,10 @@ struct Prefs {
     BtRole bt_role = BtRole::Receiver;
     BtCodec bt_codec = BtCodec::Auto, bt_codec_headphones = BtCodec::Auto;
     std::string bt_last_phone, bt_last_headset, bt_last_phone_name;
+    int filter = 0;
+    int balance = 0;
+    int max_volume = (int)(tok::settings_maxVolumeDefault >> kFxBits);
+    int power_on_volume = 0;
 
     bool operator==(const Prefs& o) const
     {
@@ -37,12 +42,14 @@ struct Prefs {
                off_keys == o.off_keys && remote == o.remote && usb_mode == o.usb_mode &&
                eq[0] == o.eq[0] && eq[1] == o.eq[1] && bt_role == o.bt_role && bt_codec == o.bt_codec &&
                bt_codec_headphones == o.bt_codec_headphones && bt_last_phone == o.bt_last_phone &&
-               bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name;
+               bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name && filter == o.filter &&
+               balance == o.balance && max_volume == o.max_volume && power_on_volume == o.power_on_volume;
     }
     bool operator!=(const Prefs& o) const { return !(*this == o); }
 };
 
 std::vector<int> token_steps(const char* list);
+int balance_limit();
 int step_in(const std::vector<int>& steps, int value, int delta);
 std::string prefs_text(const Prefs& p);
 const char* codec_word(BtCodec c);

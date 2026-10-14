@@ -1123,8 +1123,7 @@ void App::set_prefs(PrefStore* p)
 {
     prefs_ = p;
     bt_.role = prefs().bt_role;
-    if (player_)
-        player_->set_volume_step(prefs().volume_step);
+    player_prefs(prefs());
     set_accent_hue(prefs().accent_hue);
     eqs_.load(prefs().eq);
     eq_card_ = card_mounted();
@@ -1165,8 +1164,7 @@ void App::apply_prefs(const Prefs& p, int64_t now)
         prefs_->set(p, now);
     else
         local_prefs_ = p;
-    if (player_)
-        player_->set_volume_step(p.volume_step);
+    player_prefs(p);
     if (p.accent_hue != accent_hue()) {
         set_accent_hue(p.accent_hue);
         menu_stale_ = true;
@@ -2125,8 +2123,17 @@ void App::set_player(Player* p)
 {
     player_ = p;
     np_.set_player(p);
-    if (p)
-        p->set_volume_step(prefs().volume_step);
+    player_prefs(prefs());
+}
+
+void App::player_prefs(const Prefs& p)
+{
+    if (!player_)
+        return;
+    player_->set_volume_step(p.volume_step);
+    player_->set_max_volume(p.max_volume);
+    player_->set_balance(p.balance);
+    player_->set_filter(p.filter);
 }
 
 void App::full_redraw()

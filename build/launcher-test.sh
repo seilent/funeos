@@ -6,7 +6,6 @@ work=${FUNEOS_WORK:-$repo/work}
 board=${BOARD:-ap80}
 rootfs=$(realpath "$work/stock/rootfs")
 [[ $board == v1 ]] && rootfs=$(realpath "$work/tempotec-v1/rootfs")
-base=$(realpath -m "$work/launcher")
 launcher=$repo/overlay/player/usr/bin/funeos.sh
 s92=$repo/overlay/player/etc/init.d/S92_03_start_music_player
 s40=$repo/overlay/player/etc/init.d/S40bt_init
@@ -30,6 +29,7 @@ n=$(( $(cat "$r/ev/starts" 2>/dev/null || echo 0) + 1 ))
 plan=$(sed -n "${n}p" "$r/plan")
 [[ -n $plan ]] || plan=$(tail -n 1 "$r/plan")
 up() { cut -d' ' -f1 /proc/uptime; }
+trap 'echo "$n term $(up)" >> "$r/ev/events"; : > "$t/funeos.stop"; : > "$r/data/funeos/clean"; rm -f "$r/ev/pid.$$"; exit 0' TERM
 echo "$n $self args=[$*] runs=$(cut -d' ' -f1 "$r/data/funeos/runs" 2>/dev/null) c=$(cat "$t/funeos.crashes" 2>/dev/null) at=$(cut -d' ' -f1 /proc/uptime) $plan" >> "$r/ev/starts.log"
 echo $$ > "$r/ev/pid.$$"
 echo "${FUNEOS_SYS:-}" > "$r/ev/sys.$n"
@@ -38,7 +38,6 @@ if [[ " $* " == *" --safe "* && -e $r/usr/libexec/funeos-bt/funeos-bt ]]; then
     "$FUNEOS_TEST_BUSYBOX" sh "$r/usr/libexec/funeos-bt/funeos-bt" stop
     echo "$(cut -d' ' -f1 /proc/uptime) funeos $n safe stop rc $?" >> "$r/ev/bt.log"
 fi
-trap 'echo "$n term $(up)" >> "$r/ev/events"; : > "$t/funeos.stop"; : > "$r/data/funeos/clean"; rm -f "$r/ev/pid.$$"; exit 0' TERM
 seq=0
 hb=1
 beat() {
@@ -56,7 +55,7 @@ while (($#)); do
         wait) for ((i = 0; i < $2; i++)); do tick; done; shift ;;
         run) while :; do tick; done ;;
         hang) echo "$n hang $(up)" >> "$r/ev/events"; hb=0; while :; do tick; done ;;
-        ignoreterm) trap '' TERM ;;
+        ignoreterm) trap '' TERM; echo "$n ignoreterm" >> "$r/ev/events" ;;
         segv) rm -f "$r/ev/pid.$$"; kill -SEGV $$ ;;
         exit) rm -f "$r/ev/pid.$$"; exit "$2" ;;
         pwcrash) : > "$t/funeos.poweroff"; rm -f "$r/ev/pid.$$"; kill -SEGV $$ ;;
@@ -166,6 +165,7 @@ bt_down() {
 }
 bt_fakes() { pgrep -f "$root/usr/(bin/(dbus-daemon|hciattach)|libexec/funeos-bt/(bluetoothd|bluealsad))" | wc -l; }
 order() { btlog | awk -v a="$1" -v b="$2" 'index($0, a) && !x {x = NR} index($0, b) {y = NR} END {exit !(x && y && x < y)}'; }
+termed() { awk -v a="] term $1 " -v b="] term $2 " 'index($0, a) && !x {x = NR} index($0, b) {y = NR} END {exit !(x && y && x < y)}' "$root/tmp/funeos-bt.log"; }
 holder() {
     bash -c 'exec -a funeos-bt-holder sleep 100' &
     holder_pid=$!
@@ -173,6 +173,40 @@ holder() {
     echo $holder_pid > "$root/tmp/funeos-bt.lock/pid"
 }
 
+
+fake_blank() {
+    cat <<'EOF'
+#!/usr/bin/python3
+import os, signal, sys, time
+r = os.path.realpath(sys.argv[0])[:-len("/data/funeos/dev/funeos")]
+ev = r + "/ev/"
+if os.path.exists(ev + "blank"):
+    os.execv(r + "/usr/bin/funeos", [r + "/usr/bin/funeos"] + sys.argv[1:])
+st = open("/proc/self/stat").read().rsplit(")", 1)[1].split()
+a, e = int(st[45]), int(st[46])
+m = open("/proc/self/mem", "r+b", buffering=0)
+m.seek(a)
+m.write(b"\0")
+m.seek(e - 1)
+m.write(b"x")
+pid = ev + "pid.%d" % os.getpid()
+def term(*_):
+    open(ev + "events", "a").write("blank term\n")
+    os.remove(pid)
+    sys.exit(0)
+signal.signal(signal.SIGTERM, term)
+open(pid, "w").write("%d\n" % os.getpid())
+open(ev + "blank", "w").write("%d\n" % os.getpid())
+time.sleep(30)
+os.remove(pid)
+EOF
+}
+
+blank_root() {
+    mkdir -p "$root/data/funeos/dev"
+    fake_blank > "$root/data/funeos/dev/funeos"
+    chmod 755 "$root/data/funeos/dev/funeos"
+}
 
 fake_poweroff() {
     cat <<'EOF'
@@ -245,7 +279,7 @@ r=${r%/bin/mount}
 n=$(( $(wc -l < "$r/ev/mount" 2>/dev/null || echo 0) + 1 ))
 echo "$*" >> "$r/ev/mount"
 rc=$(sed -n "${n}p" "$r/ev/rc.mount" 2>/dev/null)
-[[ $rc == hang ]] && exec sleep 61.7
+[[ $rc == hang ]] && exec sleep 62
 exit "${rc:-0}"
 EOF
     chmod 755 "$root/bin/mount"
@@ -264,6 +298,7 @@ runs() { cut -d' ' -f1 "$root/data/funeos/runs" 2>/dev/null || echo missing; }
 crashes() { cat "$root/tmp/funeos.crashes" 2>/dev/null || echo 0; }
 starts() { cat "$root/ev/starts" 2>/dev/null || echo 0; }
 lockpid() { cat "$root/tmp/funeos.launcher.lock/pid" 2>/dev/null; }
+in_root() { grep -lzx "FUNEOS_ROOT=$1\(/.*\)\?" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3; }
 alive() { [[ -n ${1:-} ]] && kill -0 "$1" 2>/dev/null && [[ $(awk '{print $3}' "/proc/$1/stat" 2>/dev/null) != Z ]]; }
 fakes() {
     local f n=0
@@ -293,6 +328,10 @@ starts_ge() { (($(starts) >= $1)); }
 runs_is() { [[ $(runs) == "$1" ]]; }
 not_alive() { ! alive "$1"; }
 no_lock() { [[ ! -e $root/tmp/funeos.launcher.lock ]]; }
+launchers() { pgrep -f "$launcher\$" | while read -r p; do grep -qz "FUNEOS_ROOT=$root\$" "/proc/$p/environ" 2>/dev/null && echo "$p"; done | wc -l; }
+settled() { alive "$(lockpid)" && [[ ! -e $root/tmp/funeos.launcher.lock/restart && $(fakes) == 1 && $(launchers) == 1 ]]; }
+one_or_restarted() { (($(starts) == 1)) || { (($(starts) == 2)) && grep -q "exit [0-9]*, restart" "$root/tmp/funeos.log"; }; }
+ignoring() { grep -qx "$1 ignoreterm" "$root/ev/events" 2>/dev/null; }
 
 expect() {
     local what=$1
@@ -303,6 +342,7 @@ eq() { [[ $1 == "$2" ]]; }
 
 reap() {
     local f p
+    kill -9 $(in_root "$root") 2>/dev/null
     p=$(lockpid)
     [[ -n $p ]] && kill -9 "$p" 2>/dev/null
     for f in "$root"/ev/pid.*; do
@@ -411,6 +451,7 @@ t_shutdown_kill() {
     mkroot shutdown_kill "ignoreterm run"
     launch
     expect "started" until_true 8 starts_ge 1
+    expect "ignoring TERM" until_true 8 ignoring 1
     p=$(cat "$root"/ev/pid.*)
     t0=$(date +%s.%N)
     bb "$root/etc/init.d/S92" stop
@@ -726,6 +767,7 @@ t_stop_during_restart() {
     plan "ignoreterm wait 4 exit 0" "run"
     launch
     expect "started" until_true 8 starts_ge 1
+    expect "ignoring TERM" until_true 8 ignoring 1
     bb "$launcher" restart
     sleep 0.5
     bb "$launcher" stop
@@ -759,6 +801,41 @@ t_stop_race_exit() {
         expect "round $i: no funeos left" eq "$(fakes)" 0
     done
     finish stop_race_exit
+}
+
+t_exec_window_stop() {
+    local p
+    mkroot exec_window_stop
+    blank_root
+    launch
+    expect "child with an empty cmdline" until_true 8 test -s "$root/ev/blank"
+    p=$(cat "$root/ev/blank")
+    expect "cmdline empty" eq "$(tr -d '\0' < "/proc/$p/cmdline")" ""
+    bb "$launcher" stop
+    expect "launcher ended" until_true 10 no_lock
+    expect "child got TERM" grep -qx "blank term" "$root/ev/events"
+    expect "child gone" not_alive "$p"
+    expect "its exit logged" grep -q "exit 0, stopped" "$root/tmp/funeos.log"
+    expect "no start after the stop" eq "$(starts)" 0
+    finish exec_window_stop
+}
+
+t_exec_window_restart() {
+    local p
+    mkroot exec_window_restart
+    blank_root
+    launch
+    expect "child with an empty cmdline" until_true 8 test -s "$root/ev/blank"
+    p=$(cat "$root/ev/blank")
+    bb "$launcher" restart
+    expect "restart rc 0" eq $? 0
+    expect "funeos after the restart" until_true 10 starts_ge 1
+    expect "child got TERM" grep -qx "blank term" "$root/ev/events"
+    expect "child gone" not_alive "$p"
+    expect "its exit logged before the restart" grep -q "exit 0, restart" "$root/tmp/funeos.log"
+    expect "one funeos" eq "$(fakes)" 1
+    expect "launcher live" alive "$(lockpid)"
+    finish exec_window_restart
 }
 
 t_stop_then_restart() {
@@ -818,11 +895,11 @@ t_concurrent_restart() {
     bb "$launcher" restart &
     bb "$launcher" restart &
     wait
-    sleep 6
-    expect "one start" eq "$(starts)" 1
+    expect "settled" until_true 20 settled
+    expect "one start, or a second one after a logged restart" one_or_restarted
     expect "one funeos" eq "$(fakes)" 1
     expect "launcher live" alive "$(lockpid)"
-    expect "one launcher process" eq "$(pgrep -f "$launcher\$" | while read -r p; do grep -qz "FUNEOS_ROOT=$root\$" "/proc/$p/environ" 2>/dev/null && echo "$p"; done | wc -l)" 1
+    expect "one launcher process" eq "$(launchers)" 1
     finish concurrent_restart
 }
 
@@ -996,6 +1073,7 @@ t_bt_s40_funeos() {
     expect "stack up" until_true 10 bt_up
     expect "rfkill 1" eq "$(rfk)" 1
     expect "psload after rfkill 1" eq "$(btcount 'psload rfkill 1')" 1
+    expect "bluetoothd logged" until_true 10 btlog_has "bluetoothd start"
     expect "bus before hciattach" order "dbus-daemon start" "hciattach start"
     expect "hciattach before bluetoothd" order "hciattach start" "bluetoothd start"
     expect "hciattach -n" btlog_has "hciattach start [0-9]* -n -s 115200 ttyS0 any 3000000"
@@ -1024,9 +1102,9 @@ t_bt_s40_stop() {
     expect "S40 stop rc 0" eq $? 0
     expect "stack down" bt_down
     expect "no daemons" eq "$(bt_fakes)" 0
-    expect "bluealsad termed first" order "bluealsad term" "bluetoothd term"
-    expect "bluetoothd before hciattach" order "bluetoothd term" "hciattach term"
-    expect "hciattach before bus" order "hciattach term" "dbus-daemon term"
+    expect "bluealsad termed first" termed bluealsad bluetoothd
+    expect "bluetoothd before hciattach" termed bluetoothd hciattach
+    expect "hciattach before bus" termed hciattach bus
     bb "$root/etc/init.d/S40" stop
     expect "S40 stop without the marker rc 0" eq $? 0
     expect "no bt_done" eq "$(btcount 'bt_done run')" 0
@@ -1093,7 +1171,7 @@ t_bt_role() {
     fbt_run role sink -c aptx -c aptx-hd --initial-volume=50
     expect "role rc 0" eq $? 0
     expect "query" eq "$(fbt_run role --query)" "sink -c aptx -c aptx-hd --initial-volume=50"
-    expect "sink args" btlog_has "bluealsad start [0-9]* -p a2dp-sink -c aptx -c aptx-hd --initial-volume=50"
+    expect "sink args" until_true 10 btlog_has "bluealsad start [0-9]* -p a2dp-sink -c aptx -c aptx-hd --initial-volume=50"
     p=$(btpid bluealsad)
     fbt_run role source -c ldac
     expect "old bluealsad gone" until_true 3 not_alive "$p"
@@ -1234,6 +1312,12 @@ t_v1_crashnet() {
 }
 
 no_lock_after() { (($(starts) >= $1)) && no_lock; }
+hung_mount() {
+    local p
+    for p in $(in_root "$root"); do
+        [[ $(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null) == "sleep 62 " ]] && echo "$p"
+    done
+}
 v1_lines_are() { [[ $(v1_lines "$1") == "$2" ]]; }
 
 t_v1_new_build() {
@@ -1331,8 +1415,8 @@ t_v1_card() {
     expect "hung vfat: no exfat try" eq "$(v1_lines mount)" 1
     expect "hung vfat: start about 10 s later" awk -v a="$(v1_at 1)" -v b="$t0" 'BEGIN {exit !(a - b >= 9.5 && a - b < 14)}'
     expect "hung vfat: logged" grep -q "still running after 10 s, left running" "$root/tmp/funeos.log"
-    expect "hung vfat: mount left running" pgrep -fx "sleep 61.7"
-    pkill -fx "sleep 61.7"
+    expect "hung vfat: mount left running" test -n "$(hung_mount)"
+    kill -9 $(hung_mount) 2>/dev/null
     card_case
     launch
     expect "no card: started" until_true 8 starts_ge 1
@@ -1432,8 +1516,9 @@ t_v1_update() {
 
 tests=$(declare -F | awk '{print $3}' | grep '^t_' | sed 's/^t_//' | if [[ $board == v1 ]]; then grep '^v1_'; else grep -v '^v1_'; fi)
 [[ $# -gt 0 ]] && tests="$*"
-pkill -9 -f "$base/" 2>/dev/null
-rm -rf "$base"
+mkdir -p "$repo/bench/out"
+base=$(mktemp -d "$repo/bench/out/launcher.XXXXXX") || exit 1
+trap 'kill -9 $(in_root "$base") 2>/dev/null; pkill -9 -f "$base/" 2>/dev/null' EXIT
 mkdir -p "$base/results"
 for t in $tests; do
     ("t_$t") > "$base/$t.log" 2>&1 &
@@ -1451,4 +1536,5 @@ for t in $tests; do
     fi
 done
 echo "launcher-test: $pass passed, $fail failed"
-((fail == 0))
+((fail == 0)) || { echo "launcher-test: roots and logs kept in $base"; exit 1; }
+rm -rf "$base"

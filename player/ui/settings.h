@@ -81,6 +81,7 @@ public:
         Filter,
         ClockFormat,
         BatteryPercent,
+        PlayThrough,
         Count
     };
     enum class Pivot : uint8_t { Output, Library, Display, Power, System, Count };

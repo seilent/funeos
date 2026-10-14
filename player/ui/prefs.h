@@ -5,6 +5,7 @@
 
 #include "../bt/core.h"
 #include "../core/fx.h"
+#include "../lib/folders.h"
 #include "../sys/usb.h"
 #include "tokens.h"
 
@@ -29,6 +30,7 @@ struct Prefs {
     bool remote = true;
     ClockMode clock = ClockMode::H24;
     bool battery_percent = false;
+    PlayThrough play_through = PlayThrough::Off;
     UsbMode usb_mode = UsbMode::Storage;
     std::string eq[2] = {"off", "off"};
     BtRole bt_role = BtRole::Receiver;
@@ -44,7 +46,7 @@ struct Prefs {
     {
         return output == o.output && volume_step == o.volume_step && accent_hue == o.accent_hue && saver_s == o.saver_s &&
                screen_off_s == o.screen_off_s && idle_min == o.idle_min && lock_knob == o.lock_knob &&
-               off_keys == o.off_keys && remote == o.remote && clock == o.clock &&
+               off_keys == o.off_keys && remote == o.remote && play_through == o.play_through && clock == o.clock &&
                battery_percent == o.battery_percent && usb_mode == o.usb_mode &&
                eq[0] == o.eq[0] && eq[1] == o.eq[1] && bt_role == o.bt_role && bt_codec == o.bt_codec &&
                bt_codec_headphones == o.bt_codec_headphones && bt_last_phone == o.bt_last_phone &&
@@ -60,6 +62,7 @@ int balance_limit();
 int step_in(const std::vector<int>& steps, int value, int delta);
 std::string prefs_text(const Prefs& p);
 const char* codec_word(BtCodec c);
+const char* play_through_word(PlayThrough m);
 std::vector<BtCodec> codec_steps(BtRole r);
 Prefs parse_prefs(const std::string& text);
 

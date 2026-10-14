@@ -11,6 +11,7 @@
 #include "../audio/src/queue.h"
 #include "../audio/src/session.h"
 #include "../core/fx.h"
+#include "../lib/folders.h"
 #include "../lib/index.h"
 #include "eqstore.h"
 #include "prefs.h"
@@ -33,6 +34,8 @@ public:
     void start_volume(bool headphones, int power_on_pct = 0, int max_pct = 100);
     bool restore();
     void set_library(std::shared_ptr<const Snapshot> s);
+    void set_folders(std::shared_ptr<const Folders> f) { folders_ = std::move(f); }
+    void set_play_through(PlayThrough m);
 
     bool play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuffle = false);
     bool play_source(const std::vector<uint32_t>& tracks, bool shuffle);
@@ -95,6 +98,7 @@ private:
     void save_state();
     void save_queue();
     void eq_run();
+    void play_through();
 
     fa::Engine* eng_ = nullptr;
     Persist* persist_ = nullptr;
@@ -102,6 +106,9 @@ private:
     fa::PlayQueue q_;
     fa::Session session_;
     std::shared_ptr<const Snapshot> snap_;
+    std::shared_ptr<const Folders> folders_;
+    PlayThrough through_ = PlayThrough::Off;
+    uint32_t through_key_ = 0;
     mutable std::vector<uint32_t> rows_;
     mutable std::vector<uint32_t> by_id_;
     mutable uint32_t resolves_ = 0;

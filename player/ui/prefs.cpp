@@ -18,6 +18,7 @@ const char* kCodecs[] = {"auto", "ldac", "aptx", "aac", "sbc"};
 const char* kOffKeys[] = {"all", "play", "none"};
 const char* kClocks[] = {"24h", "12h", "off"};
 const char* kReplayGains[] = {"off", "track", "album"};
+const char* kPlayThrough[] = {"off", "folders", "albums"};
 
 bool parse_codec(const std::string& v, BtRole r, BtCodec& out)
 {
@@ -99,6 +100,8 @@ int balance_limit() { return (int)(tok::settings_balanceMax / tok::settings_bala
 
 const char* codec_word(BtCodec c) { return kCodecs[(int)c]; }
 
+const char* play_through_word(PlayThrough m) { return kPlayThrough[(int)m]; }
+
 std::vector<BtCodec> codec_steps(BtRole r)
 {
     if (r == BtRole::Receiver)
@@ -121,6 +124,7 @@ std::string prefs_text(const Prefs& p)
     kv("inlineRemote", p.remote ? "on" : "off");
     kv("clock", kClocks[(int)p.clock]);
     kv("batteryPercent", p.battery_percent ? "on" : "off");
+    kv("playThrough", kPlayThrough[(int)p.play_through]);
     kv("usbMode", kUsbModes[(int)p.usb_mode]);
     kv("eqHeadphones", p.eq[0]);
     kv("eqBluetooth", p.eq[1]);
@@ -191,6 +195,10 @@ Prefs parse_prefs(const std::string& text)
             for (int i = 0; i < 3; i++)
                 if (v == kReplayGains[i])
                     p.replaygain = (ReplayGain)i;
+        } else if (k == "playThrough") {
+            for (int i = 0; i < 3; i++)
+                if (v == kPlayThrough[i])
+                    p.play_through = (PlayThrough)i;
         } else if (k == "usbMode") {
             for (int i = 0; i < 3; i++)
                 if (v == kUsbModes[i])

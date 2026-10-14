@@ -86,7 +86,8 @@ public:
     int focus() const { return focus_; }
     void select(int64_t now);
     void back(int64_t now);
-    void set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest = {});
+    void set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest = {},
+                     std::shared_ptr<const Folders> folders = nullptr);
     bool library_pending() const { return pending_ != nullptr; }
     void art_ready()
     {
@@ -328,6 +329,7 @@ private:
     JumpGrid jump_;
     Rect layer_bounds_;
     std::shared_ptr<const Snapshot> pending_;
+    std::shared_ptr<const Folders> pending_folders_;
 
     Player* player_ = nullptr;
     GlyphCache glyphs_;

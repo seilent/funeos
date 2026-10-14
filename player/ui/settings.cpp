@@ -156,6 +156,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Remote:
     case Key::ClockFormat:
     case Key::BatteryPercent:
+    case Key::PlayThrough:
     case Key::UsbMode:
     case Key::Year:
     case Key::Month:
@@ -239,6 +240,7 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::SampleRate, "sample rate", info_.pcm_rate ? "auto " + std::to_string(info_.pcm_rate) : "auto", true);
     row(Key::Replaygain, "replaygain", kReplayGainNames[(int)prefs_.replaygain], false);
     row(Key::Eq, "eq", info_.eq.empty() ? "off" : info_.eq, true);
+    row(Key::PlayThrough, "play through", play_through_word(prefs_.play_through), false);
     row(Key::PairPhone, "pair a phone", "", true);
     pv = Pivot::Library;
     row(Key::Folders, "library folders", "1 on", true);
@@ -620,6 +622,9 @@ bool SettingsPage::step_value(int d, int64_t now)
         break;
     case Key::Replaygain:
         p.replaygain = (ReplayGain)std::clamp((int)p.replaygain + d, 0, 2);
+        break;
+    case Key::PlayThrough:
+        p.play_through = (PlayThrough)std::clamp((int)p.play_through + d, 0, 2);
         break;
     case Key::Sleep: {
         int m = step_in(token_steps(tok::settings_sleepSteps), sleep_draft_, d);

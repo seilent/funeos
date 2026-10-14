@@ -17,7 +17,8 @@ Captured on the AP80.
 
 ## Features
 
-- Home with Quickplay, music hub (artists, albums, songs, genres, playlists), artist and album pages, now playing, queue, playlists, history
+- Home with Quickplay, music hub (artists, albums, songs, genres, playlists, folders), artist and album pages, now playing, queue, playlists, history
+- Play through: at the end of the queue the next folder or album plays. Settings > Output > Play through
 - Favorites in `Playlists/favorites.m3u8` on the SD card
 - Synced lyrics on now playing from an `.lrc` file beside the track
 - FLAC, ALAC, MP3, AAC, Vorbis, Opus, WAV, APE, DSF, DFF. Gapless.
@@ -49,7 +50,7 @@ Captured on the AP80.
 | Heart on now playing | Add or remove the favorite |
 | Long press on a row or tile | Menu: play next, add to queue, pin to Quickplay |
 | In-line remote | Previous, play/pause, next. Rewind and fast forward seek |
-| Page title tap | Back |
+| Page title tap | Back. Up one folder in folders |
 
 ## To Do
 

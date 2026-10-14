@@ -106,6 +106,7 @@ lib=(bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/l
     core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp
     gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/index.cpp lib/library.cpp lib/lrc.cpp lib/m3u.cpp lib/persist.cpp lib/playlists.cpp
     lib/ogg.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp sys/battery.cpp sys/rtc.cpp sys/sd.cpp sys/sys.cpp sys/uac.cpp
+    lib/folders.cpp
     sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
     ui/detail.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp
     ui/overlay.cpp ui/pages.cpp ui/player.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp ui/saver.cpp ui/settings.cpp
@@ -246,13 +247,17 @@ demo() {
     [[ -n $song ]] || { echo "build.sh: demo lyrics track missing" >&2; exit 1; }
     printf '[ti:demo]\n[00:00.00]Frost on the glade\n[00:05.00]Every wave sings once more\n[00:10.00]A lyric line long enough to run past the right edge\n' \
         > "$r/${song%.*}.lrc"
+    mkdir -p "$r/flac/live/Encore_Sessions_Recorded_Live_In_Osaka/Bonus"
+    mv "$r/flac/duo.flac" "$r/flac/live/Encore_Sessions_Recorded_Live_In_Osaka/Bonus/"
     "$out/host/funeos" --scan "$out/demo/root" "$out/demo/data" "$out/demo" > /dev/null
     echo 72 > "$out/demo/battery"
     echo 8 > "$out/demo/battery-low"
 }
 
 shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many:20 qpx:200 qpx:1000 hub hub:albums
-    hub:songs hub:songs:9 hub:albums:5 hub:genres hub:genres:2 hub:playlists hub:playlists:1 scan:0 scan:1
+    hub:songs hub:songs:9 hub:albums:5 hub:genres hub:genres:2 hub:playlists hub:playlists:1 hub:folders hub:folders:3
+    folders:500:flac folders:500:flac:2 folders:500:flac+live folders:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus
+    t5:300:folders sheet:500:folders scan:0 scan:1
     scan:12873:albums t5:100 t5:250 t5:450 t5:700 t5:1500
     t5:300:songs t5artist:150 t5artist:500 artist:150 artist:450 artist:2500 artist:2500:1:4 artist:2500:1:5:songs
     artist:2500:@An_Artist_Name_Long_Enough_To_Clip_At_The_Right_Edge artistx:150 added:500 artistx:500 album:2500
@@ -272,7 +277,8 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     settings:120:edit settings:500:edit settings:500:edit:2 settings:500:accent settings:500:editkey:volume
     settings:500:editkey:usbmode settings:500:editkey:saver settings:500:editkey:screenoff
     settings:500:editkey:idle settings:500:editkey:sleep settings:500:editkey:lockknob settings:500:editkey:offkeys
-    settings:500:editkey:remote settings:500:editkey:maxvolume settings:500:editkey:poweron:1
+    settings:500:editkey:remote settings:500:editkey:playthrough settings:500:editkey:playthrough:1
+    settings:500:editkey:playthrough:2 settings:500:editkey:maxvolume settings:500:editkey:poweron:1
     settings:500:editkey:balance settings:500:editkey:balance:7 settings:500:editkey:balance:20
     settings:500:editkey:filter:1 settings:500:editkey:filter:2 settings:500:editkey:filter:3
     settings:500:editkey:filter:4 settings:500:editkey:filter:5 settings:500:editkey:filter:6

@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -6,6 +7,7 @@
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
+#include "../lib/folders.h"
 #include "../lib/index.h"
 #include "../lib/playlists.h"
 #include "../lib/section.h"
@@ -40,9 +42,13 @@ public:
     }
 };
 
-constexpr int kPivots = 5;
+std::string fit_path(const std::string& path, int max64, const std::string& dots,
+                     const std::function<int(const std::string&)>& width64);
+
+constexpr int kPivots = 6;
 constexpr int kGenrePivot = 3;
 constexpr int kListPivot = 4;
+constexpr int kFolderPivot = 5;
 
 class Favorites;
 class Player;
@@ -54,7 +60,12 @@ public:
     Hub(Fonts& f, TileCache& t, GlyphCache& g);
     ~Hub();
     void start();
-    void set_library(std::shared_ptr<const Snapshot> s, int64_t now);
+    void set_library(std::shared_ptr<const Snapshot> s, int64_t now, std::shared_ptr<const Folders> f = nullptr);
+    std::shared_ptr<const Folders> folders() const { return folders_; }
+    uint32_t folder() const { return folder_; }
+    bool on_folder() const;
+    bool enter(int64_t now);
+    bool up(int64_t now);
     std::shared_ptr<const Snapshot> library() const { return snap_; }
     void set_playlists(std::shared_ptr<const PlaylistSet> p, int64_t now);
     void set_favorites(const Favorites* f, int64_t now);
@@ -106,6 +117,8 @@ private:
     GlyphCache& glyphs_;
     std::shared_ptr<const Snapshot> snap_;
     std::shared_ptr<const PlaylistSet> lists_;
+    std::shared_ptr<const Folders> folders_;
+    uint32_t folder_ = 0;
     const Player* player_ = nullptr;
     const Favorites* favs_ = nullptr;
     uint32_t slots_ = 0, fav_rev_ = 0;
@@ -113,6 +126,9 @@ private:
     ListView panes_[kPivots];
     int pivot_ = 0;
     bool scan_shown() const;
+    void show_folder(uint32_t d, int row, int64_t now);
+    bool skip_label(int64_t now);
+    bool on_label(int row) const;
 
     Chrome chrome_;
     PivotMotion motion_;

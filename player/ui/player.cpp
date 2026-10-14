@@ -205,6 +205,48 @@ void Player::set_library(std::shared_ptr<const Snapshot> s)
         session_.regain();
 }
 
+void Player::set_play_through(PlayThrough m)
+{
+    if (m != through_)
+        through_key_ = 0;
+    through_ = m;
+}
+
+void Player::play_through()
+{
+    if (through_ == PlayThrough::Off || !snap_ || q_.empty() || q_.shuffle() || q_.repeat() != fa::Repeat::Off ||
+        q_.next_slot() >= 0 || !playing() || current_key() == through_key_)
+        return;
+    uint32_t t = track();
+    PathRec rec;
+    if (t >= snap_->tracks() ||
+        (through_ == PlayThrough::Folders &&
+         (!folders_ || folders_->stamp() != snap_->head().paths_stamp || !snap_->path(t, rec))))
+        return;
+    through_key_ = current_key();
+    std::vector<uint32_t> more;
+    if (through_ == PlayThrough::Albums) {
+        uint32_t i = 0;
+        while (i < snap_->albums() && snap_->album_order(i) != snap_->track(t).album)
+            i++;
+        while (++i < snap_->albums() && more.empty()) {
+            const LibAlbum& a = snap_->album(snap_->album_order(i));
+            for (uint32_t k = 0; k < a.count; k++)
+                more.push_back(snap_->album_track(a.first + k));
+        }
+    } else {
+        size_t slash = rec.path.rfind('/');
+        uint32_t d = folders_->find(slash == std::string::npos ? "" : rec.path.substr(0, slash));
+        uint32_t n = d == kNone ? kNone : folders_->next(d);
+        for (uint32_t k = 0; n != kNone && k < folders_->dir(n).own; k++)
+            more.push_back(folders_->own_track(n, k));
+    }
+    if (!more.empty()) {
+        log_info("funeos: play through adds %zu tracks\n", more.size());
+        add(more, false);
+    }
+}
+
 void Player::paths_of(const std::vector<uint32_t>& tracks, std::vector<std::string>& paths,
                       std::vector<uint32_t>& rows) const
 {
@@ -522,6 +564,7 @@ bool Player::tick(int64_t now)
             }
         }
     }
+    play_through();
     uint32_t key = current_key();
     bool changed = key != last_key_;
     last_key_ = key;

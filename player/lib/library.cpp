@@ -79,7 +79,7 @@ void Library::hold(bool on)
         cv_.wait(l, [this] { return !scanning_.load(); });
 }
 
-std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest)
+std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest, std::shared_ptr<const Folders>* folders)
 {
     uint64_t v;
     if (efd_ >= 0) {
@@ -91,6 +91,8 @@ std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest)
     s.swap(ready_);
     if (newest)
         newest->swap(newest_);
+    if (folders)
+        folders->swap(folders_);
     return s;
 }
 
@@ -128,11 +130,13 @@ void Library::run()
     if (cur) {
         log_info("funeos: library %u tracks from %s\n", cur->tracks(), o_.data_dir.c_str());
         std::vector<uint32_t> nw = newest_albums(*cur, o_.data_dir, kNewest);
+        std::shared_ptr<const Folders> fs = Folders::build(*cur, o_.data_dir + "/" + kPathsFile);
         PlaylistSet set;
         bool lists = load_playlists(o_.data_dir, cur->head().paths_stamp, set);
         std::lock_guard<std::mutex> l(mu_);
         ready_ = cur;
         newest_.swap(nw);
+        folders_ = std::move(fs);
         if (lists)
             lists_ = std::make_shared<const PlaylistSet>(std::move(set));
     } else {
@@ -160,8 +164,11 @@ void Library::run()
                 st.error.empty() ? "" : ", ", st.error.c_str());
         bool fresh = next && next != cur;
         std::vector<uint32_t> nw;
-        if (fresh)
+        std::shared_ptr<const Folders> fs;
+        if (fresh) {
             nw = newest_albums(*next, o_.data_dir, kNewest);
+            fs = Folders::build(*next, o_.data_dir + "/" + kPathsFile);
+        }
         if (next && st.status == ScanStatus::Done)
             publish_lists(build_playlists(*next, o_.data_dir, o_.root, st.playlists));
         {
@@ -170,6 +177,7 @@ void Library::run()
             if (fresh) {
                 ready_ = next;
                 newest_.swap(nw);
+                folders_ = std::move(fs);
             }
             if (st.error == "cancelled")
                 want_ = true;

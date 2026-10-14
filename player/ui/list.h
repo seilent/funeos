@@ -16,7 +16,7 @@ struct Cell {
 };
 
 struct Row {
-    enum Kind { Item, Divider, Grid };
+    enum Kind { Item, Divider, Grid, Label };
     int index = -1;
     uint32_t gen = 0;
     Kind kind = Item;

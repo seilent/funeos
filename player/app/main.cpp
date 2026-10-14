@@ -324,19 +324,19 @@ Paths paths()
 
 int pivot_of(const std::string& name)
 {
-    const char* names[] = {"artists", "albums", "songs", "genres", "playlists"};
-    for (int i = 0; i < 5; i++)
+    const char* names[] = {"artists", "albums", "songs", "genres", "playlists", "folders"};
+    for (int i = 0; i < 6; i++)
         if (name == names[i])
             return i;
     return -1;
 }
 
-std::vector<std::string> split(const std::string& s)
+std::vector<std::string> split(const std::string& s, char sep = ':')
 {
     std::vector<std::string> out;
     size_t a = 0;
     while (a <= s.size()) {
-        size_t b = s.find(':', a);
+        size_t b = s.find(sep, a);
         if (b == std::string::npos)
             b = s.size();
         out.push_back(s.substr(a, b - a));
@@ -567,7 +567,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     std::string kind = f[0];
     std::shared_ptr<const Snapshot> snap = kind == "scan" ? nullptr : Snapshot::load(dirs.data, &err);
     if (snap) {
-        app.set_library(snap, newest_albums(*snap, dirs.data, kNewest));
+        app.set_library(snap, newest_albums(*snap, dirs.data, kNewest),
+                        Folders::build(*snap, dirs.data + "/" + kPathsFile));
         PlaylistSet lists;
         bool none = kind == "playlists" && f.size() > 2 && f[2] == "none";
         if (!none && load_playlists(dirs.data, snap->head().paths_stamp, lists))
@@ -760,6 +761,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                   : which == "clock"      ? K::ClockFormat
                   : which == "percent"    ? K::BatteryPercent
                   : which == "replaygain" ? K::Replaygain
+                  : which == "playthrough" ? K::PlayThrough
                                           : K::VolumeStep;
             open(at, k);
             int turns = num(4, 0);
@@ -923,6 +925,21 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         }
         enter_hub(pivot);
         end = knob(2600, num(2, 0)) + 1000;
+    } else if (kind == "folders") {
+        enter_hub(kFolderPivot);
+        int at = 2600;
+        for (const std::string& part : f.size() > 2 && !f[2].empty() ? split(f[2], '+') : std::vector<std::string>{}) {
+            acts.push_back({at, [&app, part](int t) {
+                                const Folders* fs = app.hub().folders().get();
+                                uint32_t d = fs ? fs->dir(app.hub().folder()).child : 0;
+                                for (uint32_t k = 0; fs && k < fs->dir(app.hub().folder()).children; k++)
+                                    if (part == fs->name(d + k))
+                                        app.hub().pane().set_focus((int)k + (app.hub().folder() ? 1 : 0), 0, t, false);
+                            }});
+            key(at + 20, Ev::KnobSelect);
+            at += 400;
+        }
+        end = knob(at, num(3, 0)) + num(1, 500);
     } else if (kind == "t2") {
         acts.push_back({1000, [&](int t) { app.select(t); }});
         end = 1000 + num(1, 0);
@@ -1024,7 +1041,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             seed(where == "qp" ? "full" : "long");
             tap(1000, peek_x, peek_y);
             at = 1800;
-        } else if (where == "albums" || where == "songs" || where == "genres" || where == "playlists") {
+        } else if (where == "albums" || where == "songs" || where == "genres" || where == "playlists" ||
+                   where == "folders") {
             enter_hub(pivot_of(where));
             at = knob(2600, where == "albums" ? 2 : where == "songs" ? 3 : 1) + 200;
         } else {
@@ -1194,7 +1212,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N]|accent|folders|about|clock|bottom|pivot:N|update|updated|updatefail:N], "
                         "playlists:MS[:N|sheet|none], history:MS[:N|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|t5], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
-                        "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|qp|qplong], hold:MS, "
+                        "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
+                        "folders:MS[:DIR[+DIR...][:N]], "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, lyrics:MS[:swap|long], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
@@ -1377,6 +1396,14 @@ int run_scan(int argc, char** argv)
                file_kb(o.data_dir + "/" + kPathsFile), st.error.empty() ? "" : ", ", st.error.c_str());
         if (!s)
             return 1;
+        if (FILE* cr = fopen("/proc/self/clear_refs", "w")) {
+            fputs("5", cr);
+            fclose(cr);
+        }
+        long anon = anon_kb(), rss = rss_kb();
+        std::shared_ptr<const Folders> fs = Folders::build(*s, o.data_dir + "/" + kPathsFile);
+        printf("SCAN pass %d: %u folders, folder table %zu kB, anon %+ld kB, VmRSS %ld to %ld kB, VmHWM %ld kB\n",
+               pass + 1, fs->count(), fs->bytes() / 1024, anon_kb() - anon, rss, rss_kb(), hwm_kb());
         PlaylistSet set = build_playlists(*s, o.data_dir, o.root, st.playlists);
         std::vector<uint8_t> b = playlists_bytes(set);
         if (!write_atomic(o.data_dir + "/" + kPlaylistsFile, b.data(), b.size()))
@@ -1755,10 +1782,11 @@ int main(int argc, char** argv)
                 app.set_jack(jack && headset.state() == 0);
             } else if (fd == library.event_fd()) {
                 std::vector<uint32_t> newest;
-                if (std::shared_ptr<const Snapshot> snap = library.take(&newest)) {
+                std::shared_ptr<const Folders> folders;
+                if (std::shared_ptr<const Snapshot> snap = library.take(&newest, &folders)) {
                     log_info("funeos: library snapshot %u tracks %u albums %u artists\n", snap->tracks(), snap->albums(),
                            snap->artists());
-                    app.set_library(snap, std::move(newest));
+                    app.set_library(snap, std::move(newest), std::move(folders));
                 }
                 if (std::shared_ptr<const PlaylistSet> pl = library.take_playlists()) {
                     log_info("funeos: %zu playlists\n", pl->lists.size());

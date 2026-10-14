@@ -15,7 +15,7 @@ namespace {
 constexpr uint32_t kDiv = 0x80000000u;
 constexpr uint64_t kLetterKey = 1ull << 63;
 
-const char* kPivotNames[kPivots] = {"artists", "albums", "songs", "genres", "playlists"};
+const char* kPivotNames[kPivots] = {"artists", "albums", "songs", "genres", "playlists", "folders"};
 
 constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
 
@@ -25,6 +25,24 @@ std::string count_label(uint32_t n, const char* one, const char* many)
 {
     return std::to_string(n) + " " + (n == 1 ? one : many);
 }
+
+}
+
+std::string fit_path(const std::string& path, int max64, const std::string& dots,
+                     const std::function<int(const std::string&)>& width64)
+{
+    if (width64(path) <= max64)
+        return path;
+    for (size_t at = path.find(" / "); at != std::string::npos; at = path.find(" / ", at + 3)) {
+        std::string s = dots + path.substr(at);
+        if (width64(s) <= max64)
+            return s;
+    }
+    size_t last = path.rfind(" / ");
+    return last == std::string::npos ? path : path.substr(last + 3);
+}
+
+namespace {
 
 class Sectioned : public SectionModel {
 public:
@@ -324,6 +342,91 @@ public:
     }
 };
 
+class FolderModel : public SectionModel {
+public:
+    FolderModel(std::shared_ptr<const Snapshot> s, std::shared_ptr<const Folders> f, uint32_t d)
+        : s_(std::move(s)), f_(std::move(f)), d_(d)
+    {
+    }
+    int lead() const { return f_ && d_ ? 1 : 0; }
+    int count() const override { return f_ ? lead() + (int)(f_->dir(d_).children + f_->dir(d_).own) : 0; }
+    bool label(int row) const { return row == 0 && lead(); }
+    uint32_t folder_at(int row) const
+    {
+        row -= lead();
+        return f_ && row >= 0 && (uint32_t)row < f_->dir(d_).children ? f_->dir(d_).child + (uint32_t)row : kNone;
+    }
+    uint32_t song_at(int row) const { return (uint32_t)(row - lead()) - f_->dir(d_).children; }
+    void fill(int row, Row& out) const override
+    {
+        if (label(row)) {
+            out.kind = Row::Label;
+            out.primary.clear();
+            for (uint32_t x = d_; x; x = f_->dir(x).parent)
+                out.primary = std::string(f_->name(x)) + (out.primary.empty() ? "" : " / " + out.primary);
+            return;
+        }
+        uint32_t d = folder_at(row);
+        out.kind = Row::Item;
+        if (d != kNone) {
+            out.bold = true;
+            out.primary = f_->name(d);
+            out.secondary = count_label(f_->dir(d).total, "song", "songs");
+            return;
+        }
+        uint32_t k = song_at(row);
+        const LibTrack& t = s_->track(f_->own_track(d_, k));
+        out.number = std::to_string(k + 1);
+        out.primary = s_->str(t.title);
+        out.secondary = s_->str(t.artist);
+    }
+    uint64_t key(int row, int) const override
+    {
+        if (label(row))
+            return kLetterKey;
+        uint32_t d = folder_at(row);
+        if (d != kNone)
+            return kLetterKey | (hash64(f_->name(d)) >> 2 | 1);
+        return s_->track(f_->own_track(d_, song_at(row))).id >> 1;
+    }
+    bool find(uint64_t key, int& row, int& col) const override
+    {
+        for (int r = 0; r < count(); r++)
+            if (this->key(r, 0) == key) {
+                row = r;
+                col = 0;
+                return true;
+            }
+        return false;
+    }
+    bool has(int) const override { return false; }
+    int row_of(int) const override { return -1; }
+    int section_at(int, int) const override { return 0; }
+    bool is_letter(int, int) const override { return false; }
+    bool item(int row, int, Kind& k, uint32_t& index) const override
+    {
+        if (row < 0 || row >= count() || label(row) || folder_at(row) != kNone)
+            return false;
+        k = Kind::Song;
+        index = f_->own_track(d_, song_at(row));
+        return true;
+    }
+    bool tracks(int row, int, std::vector<uint32_t>& out, uint32_t& start) const override
+    {
+        if (row < 0 || row >= count() || label(row))
+            return false;
+        uint32_t d = folder_at(row);
+        out = f_->tracks(d != kNone ? d : d_);
+        start = d != kNone ? 0 : f_->dir(d_).total - f_->dir(d_).own + song_at(row);
+        return !out.empty();
+    }
+
+private:
+    std::shared_ptr<const Snapshot> s_;
+    std::shared_ptr<const Folders> f_;
+    uint32_t d_;
+};
+
 }
 
 Hub::Hub(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g) {}
@@ -338,9 +441,30 @@ void Hub::start()
         set_library(Snapshot::empty(), 0);
 }
 
-void Hub::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
+void Hub::set_library(std::shared_ptr<const Snapshot> s, int64_t now, std::shared_ptr<const Folders> f)
 {
     snap_ = std::move(s);
+    if (f && f->stamp() != snap_->head().paths_stamp)
+        f.reset();
+    std::string at = folders_ ? folders_->path(folder_) : "";
+    folders_ = std::move(f);
+    folder_ = 0;
+    int land = -1;
+    std::string gone;
+    while (folders_ && (folder_ = folders_->find(at)) == kNone) {
+        size_t slash = at.rfind('/');
+        gone = at.substr(slash == std::string::npos ? 0 : slash + 1);
+        at = slash == std::string::npos ? "" : at.substr(0, slash);
+    }
+    if (folder_ == kNone)
+        folder_ = 0;
+    if (folders_ && !gone.empty()) {
+        const FolderDir& p = folders_->dir(folder_);
+        uint32_t k = 0;
+        while (k < p.children && folder_less(folders_->name(p.child + k), gone.c_str()))
+            k++;
+        land = (int)std::min(k, p.children ? p.children - 1 : 0);
+    }
     std::unique_ptr<SectionModel> next[kPivots];
     next[0] = std::make_unique<ArtistModel>(snap_);
     next[1] = std::make_unique<AlbumModel>(snap_);
@@ -351,6 +475,7 @@ void Hub::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
     lists->rows.player = player_;
     lists->rows.favs = favs_;
     next[kListPivot] = std::move(lists);
+    next[kFolderPivot] = std::make_unique<FolderModel>(snap_, folders_, folder_);
     for (int i = 0; i < kPivots; i++) {
         bool grid = i == 1;
         if (!models_[i]) {
@@ -365,7 +490,58 @@ void Hub::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
         }
         models_[i] = std::move(next[i]);
     }
+    if (land >= 0)
+        show_folder(folder_, land, now);
     dirty_ = true;
+}
+
+bool Hub::on_folder() const
+{
+    return pivot_ == kFolderPivot &&
+           static_cast<const FolderModel*>(models_[kFolderPivot].get())->folder_at(panes_[kFolderPivot].focus_row()) != kNone;
+}
+
+void Hub::show_folder(uint32_t d, int row, int64_t now)
+{
+    folder_ = d;
+    auto m = std::make_unique<FolderModel>(snap_, folders_, d);
+    ListView& pane = panes_[kFolderPivot];
+    pane.reset_model(m.get(), now, 0);
+    row += m->lead();
+    models_[kFolderPivot] = std::move(m);
+    pane.set_focus(row, 0, now, false);
+    pane.scroll().set(std::max<pos64>(0, (pos64)(pane.focus_row() + 1) * pane.pitch() - (pane.bottom() - pane.top())));
+    dirty_ = true;
+}
+
+bool Hub::skip_label(int64_t now)
+{
+    ListView& pane = panes_[kFolderPivot];
+    auto* m = static_cast<const FolderModel*>(models_[kFolderPivot].get());
+    if (!m || !m->label(pane.focus_row()) || m->count() < 2)
+        return false;
+    pane.set_focus(1, 0, now, false);
+    return true;
+}
+
+bool Hub::enter(int64_t now)
+{
+    if (!on_folder() || scan_shown())
+        return false;
+    auto* m = static_cast<const FolderModel*>(models_[kFolderPivot].get());
+    show_folder(m->folder_at(panes_[kFolderPivot].focus_row()), 0, now);
+    return true;
+}
+
+bool Hub::up(int64_t now)
+{
+    if (pivot_ != kFolderPivot || !folders_ || folder_ == 0 || scan_shown())
+        return false;
+    if (motion_.active(now))
+        return true;
+    uint32_t from = folder_, to = folders_->dir(from).parent;
+    show_folder(to, (int)(from - folders_->dir(to).child), now);
+    return true;
 }
 
 void Hub::set_playlists(std::shared_ptr<const PlaylistSet> p, int64_t now)
@@ -526,6 +702,14 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
             Row& row = pane.slot(r);
             if (grid)
                 draw_grid_row(c, row, px64(top), r, hide_focus);
+            else if (row.kind == Row::Label)
+                draw_text(c, role::sectionLabel.style(),
+                          fit_path(row.primary, to64(tok::canvasW - tok::hubEdge) - to64(tok::hubEdge),
+                                   "...",
+                                   [&](const std::string& s) { return fonts_.width64(role::sectionLabel.style(), s.c_str()); }),
+                          to64(tok::hubEdge),
+                          px64(top) + px(tok::rowHeight) - px(tok::settingsLabelBaselineInset),
+                          alpha256(role::sectionLabel.alpha), {0, px64(top), px(tok::canvasW - tok::hubEdge), px64(top + tok::rowHeight)});
             else if (!draw_list_row(c, fonts_, &glyphs_, row, px64(top),
                                     row.bold ? pane.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim)
                                              : pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim),
@@ -631,7 +815,13 @@ Rect Hub::update(Canvas& c, int64_t now)
     return {0, px(tok::contentTop), kPortraitW, kPortraitH};
 }
 
-bool Hub::step(int64_t now) { return panes_[pivot_].step(now); }
+bool Hub::step(int64_t now)
+{
+    bool moved = panes_[pivot_].step(now);
+    if (pivot_ == kFolderPivot)
+        skip_label(now);
+    return moved;
+}
 
 bool Hub::animating(int64_t now) const
 {
@@ -672,7 +862,13 @@ bool Hub::pressed_item() const
 {
     const ListView& pane = panes_[pivot_];
     const SectionModel* m = models_[pivot_].get();
-    return touch_content_ && !scan_shown() && pane.pressed_row() >= 0 && m && !m->is_letter(pane.focus_row(), pane.focus_col());
+    return touch_content_ && !scan_shown() && pane.pressed_row() >= 0 && !on_label(pane.pressed_row()) && m &&
+           !m->is_letter(pane.focus_row(), pane.focus_col());
+}
+
+bool Hub::on_label(int row) const
+{
+    return pivot_ == kFolderPivot && static_cast<const FolderModel*>(models_[kFolderPivot].get())->label(row);
 }
 
 bool Hub::target(Kind& k, uint32_t& index) const
@@ -710,6 +906,8 @@ Hub::Act Hub::event(const Event& e, int64_t now)
     case Ev::KnobCw:
     case Ev::KnobCcw:
         pane.move(e.kind == Ev::KnobCw ? 1 : -1, now);
+        if (pivot_ == kFolderPivot && skip_label(now))
+            pane.scroll().animate(now, 0, tok::motion_scroll >> kFxBits, Curve::EaseIn);
         return Act::None;
     case Ev::KnobSelect:
         if (m && m->count() && m->is_letter(pane.focus_row(), pane.focus_col()))
@@ -719,8 +917,12 @@ Hub::Act Hub::event(const Event& e, int64_t now)
         touch_x_ = e.x;
         touch_y_ = e.y;
         touch_content_ = e.y >= tok::contentTop;
-        if (touch_content_)
+        if (touch_content_) {
+            int was = pane.focus_row();
             pane.press(e.x, e.y, now);
+            if (on_label(pane.pressed_row()))
+                pane.set_focus(was, 0, now, false);
+        }
         return Act::None;
     case Ev::TouchMove:
         if (touch_content_)
@@ -730,6 +932,10 @@ Hub::Act Hub::event(const Event& e, int64_t now)
         if (touch_content_) {
             touch_content_ = false;
             int r = -1, c = 0;
+            if (on_label(pane.pressed_row())) {
+                pane.cancel();
+                return Act::None;
+            }
             if (!pane.release(e.x, e.y, now, r, c) || !m)
                 return Act::None;
             return m->is_letter(r, c) ? Act::Jump : Act::Select;

@@ -126,10 +126,12 @@ void App::start(int64_t now)
     begin_home_enter(now, ms(tok::motion_homeEnterStagger));
 }
 
-void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest)
+void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest,
+                      std::shared_ptr<const Folders> folders)
 {
     pending_ = std::move(s);
     pending_newest_ = std::move(newest);
+    pending_folders_ = std::move(folders);
 }
 
 void App::rebuild_quickplay()
@@ -414,7 +416,7 @@ void App::back(int64_t now)
 {
     if (phase_ == Phase::Np)
         close_now_playing(now);
-    else if (phase_ == Phase::Page && over_ == Over::None)
+    else if (phase_ == Phase::Page && over_ == Over::None && !(top() == PageId::Hub && hub_.up(now)))
         pop_page(now);
 }
 
@@ -652,7 +654,7 @@ void App::hub_select(int64_t now)
     Kind k;
     uint32_t idx;
     std::shared_ptr<const Snapshot> lib = hub_.library();
-    if (!lib)
+    if (!lib || hub_.enter(now))
         return;
     if (!hub_.target(k, idx)) {
         if (hub_.on_now_playing())
@@ -1466,7 +1468,7 @@ bool App::sheet_target(SheetTarget& t)
     }
     Kind k;
     uint32_t idx;
-    if (top() == PageId::Hub && (hub_.pivot() == kGenrePivot || hub_.pivot() == kListPivot)) {
+    if (top() == PageId::Hub && (hub_.pivot() == kGenrePivot || hub_.pivot() == kListPivot || hub_.on_folder())) {
         uint32_t start = 0;
         if (!hub_.selection(t.tracks, start))
             return false;
@@ -1964,6 +1966,8 @@ void App::knob_back(int64_t now)
     }
     if (top() == PageId::Bt && bt_page_.back_key() != BtPage::Act::Back)
         return;
+    if (top() == PageId::Hub && hub_.up(now))
+        return;
     pop_page(now);
 }
 
@@ -2252,6 +2256,8 @@ void App::set_player(Player* p)
 {
     player_ = p;
     np_.set_player(p);
+    if (p)
+        p->set_folders(hub_.folders());
     player_prefs(prefs());
 }
 
@@ -2264,6 +2270,7 @@ void App::player_prefs(const Prefs& p)
     player_->set_balance(p.balance);
     player_->set_filter(p.filter);
     player_->set_replaygain(p.replaygain);
+    player_->set_play_through(p.play_through);
 }
 
 void App::full_redraw()
@@ -2883,7 +2890,7 @@ void App::frame(int64_t now, Presenter& p)
     if (pending_ && over_ == Over::None &&
         ((phase_ == Phase::Home && !pan_moving_) || phase_ == Phase::Np ||
          (phase_ == Phase::Page && page_idle(top(), now)))) {
-        hub_.set_library(pending_, now);
+        hub_.set_library(pending_, now, std::move(pending_folders_));
         if (in_stack(PageId::Artist))
             artist_.set_library(pending_, now);
         else
@@ -2896,8 +2903,10 @@ void App::frame(int64_t now, Presenter& p)
         playlists_.set_library(pending_, now);
         history_.set_library(pending_, now);
         tiles_.set_library(pending_);
-        if (player_)
+        if (player_) {
             player_->set_library(pending_);
+            player_->set_folders(hub_.folders());
+        }
         if (favs_)
             favs_->set_library(pending_);
         pending_.reset();

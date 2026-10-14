@@ -6,6 +6,7 @@
 #include <thread>
 #include <vector>
 
+#include "folders.h"
 #include "index.h"
 #include "persist.h"
 #include "playlists.h"
@@ -31,7 +32,8 @@ public:
     void rescan();
     void hold(bool on);
     int event_fd() const { return efd_; }
-    std::shared_ptr<const Snapshot> take(std::vector<uint32_t>* newest = nullptr);
+    std::shared_ptr<const Snapshot> take(std::vector<uint32_t>* newest = nullptr,
+                                         std::shared_ptr<const Folders>* folders = nullptr);
     std::shared_ptr<const PlaylistSet> take_playlists();
     bool scanning() const { return scanning_.load(); }
     int found() const { return found_.load(); }
@@ -48,6 +50,7 @@ private:
     std::condition_variable cv_;
     std::shared_ptr<const Snapshot> ready_;
     std::vector<uint32_t> newest_;
+    std::shared_ptr<const Folders> folders_;
     std::shared_ptr<const PlaylistSet> lists_;
     ScanStats last_;
     bool quit_ = false, want_ = false, held_ = false;

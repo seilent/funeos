@@ -64,6 +64,14 @@ alive() {
     return 1
 }
 
+alive_child() {
+    local a b s x
+    [ -n "$1" ] && [ -r "/proc/$1/stat" ] || return 1
+    read -r a b s x < "/proc/$1/stat" || return 1
+    [ "$s" != Z ] || return 1
+    [ -z "$(tr -d '\0' < "/proc/$1/cmdline")" ] || alive "$1"
+}
+
 live_launcher() {
     local p
     p=$(cat "$lock/pid" 2>/dev/null)
@@ -126,7 +134,7 @@ marks() {
 
 on_req() {
     [ -e "$lock/stop" ] || [ -e "$lock/restart" ] || return 0
-    alive "$child" || return 0
+    alive_child "$child" || return 0
     kill -TERM "$child"
     asked=1
 }
@@ -138,7 +146,7 @@ quit() {
 }
 
 on_term() {
-    if alive "$child"; then
+    if alive_child "$child"; then
         : > "$t/funeos.stop"
         kill -TERM "$child"
     fi
@@ -231,8 +239,8 @@ gadget() {
 }
 
 watch() {
-    local last= polls=0 limit=10 seq rc
-    while alive "$child"; do
+    local last= polls=0 limit=10 seq rc a b s p x
+    while alive_child "$child"; do
         poll
         rc=$?
         marks
@@ -254,6 +262,10 @@ watch() {
     done
     wait "$child"
     status=$?
+    while [ $status -gt 128 ] && read -r a b s p x 2> /dev/null < "/proc/$child/stat" && [ "$p" = $$ ]; do
+        wait "$child"
+        status=$?
+    done
     marks
 }
 

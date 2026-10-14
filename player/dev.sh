@@ -2,24 +2,69 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-out=${FUNEOS_PLAYER_OUT:-$here/out}
-serial=${ANDROID_SERIAL:-0123456789ABCDEF}
-dev=/data/funeos/dev
+board=${1:-ap80}
+owner=${FUNEOS_DEVLOCK_OWNER:-dev.sh}
 
-a() { adb -s "$serial" "$@"; }
+case $board in
+ap80)
+    serial=${2:-${ANDROID_SERIAL:-0123456789ABCDEF}}
+    dev=/data/funeos/dev
+    out=${FUNEOS_PLAYER_OUT:-$here/out}
+    ;;
+v1)
+    serial=${2:-}
+    [[ -n $serial || ${ANDROID_SERIAL:-} != ingenic_* ]] || serial=$ANDROID_SERIAL
+    [[ -n $serial ]] || serial=$(adb devices -l | awk '$1 ~ /^ingenic_/ && $2 == "device" {print $1}')
+    [[ -n $serial && $serial != *$'\n'* ]] || { echo "dev.sh: want one ingenic_ device, found '${serial//$'\n'/ }'" >&2; exit 1; }
+    dev=/usr/data/funeos/dev
+    out=${FUNEOS_PLAYER_OUT:-$here/out/v1}
+    ;;
+*)
+    echo "usage: dev.sh [ap80|v1] [SERIAL]" >&2
+    exit 2
+    ;;
+esac
+[[ $owner =~ ^[A-Za-z0-9._-]+$ ]] || { echo "dev.sh: bad FUNEOS_DEVLOCK_OWNER '$owner'" >&2; exit 2; }
 
-held=$(a shell "[ -d /tmp/funeos-devlock ] && cat /tmp/funeos-devlock/owner 2>/dev/null || echo free" | tr -d '\r')
-if [[ $held != free && $held != "${FUNEOS_DEVLOCK_OWNER:-}" ]]; then
-    echo "dev.sh: device lock held by '$held'" >&2
-    exit 75
+a() { adb -s "$serial" "$@" < /dev/null; }
+
+if [[ $board == v1 ]]; then
+    soc=$(a shell "grep -o x1600_halley6 /proc/cpuinfo | head -n 1" | tr -d '\r')
+    [[ $soc == x1600_halley6 ]] || { echo "dev.sh: $serial is not an x1600_halley6 board" >&2; exit 1; }
 fi
 
-"$here/build.sh" mips
+locked=0
+cleanup() {
+    ((locked)) || return 0
+    [[ $(a shell "rm -rf /tmp/funeos-devlock; [ -e /tmp/funeos-devlock ] || echo ok; true" | tr -d '\r') == ok ]] ||
+        echo "dev.sh: left to undo: adb -s $serial shell 'rm -rf /tmp/funeos-devlock'" >&2
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+if [[ $(a shell "mkdir /tmp/funeos-devlock 2>/dev/null && echo $owner > /tmp/funeos-devlock/owner && echo ok; true" | tr -d '\r') == ok ]]; then
+    locked=1
+else
+    held=$(a shell "cat /tmp/funeos-devlock/owner 2>/dev/null; true" | tr -d '\r')
+    if [[ -z ${FUNEOS_DEVLOCK_OWNER:-} || $held != "$FUNEOS_DEVLOCK_OWNER" ]]; then
+        echo "dev.sh: device lock held by '$held'" >&2
+        exit 75
+    fi
+fi
+
+BOARD=$board "$here/build.sh" mips
 want=$(md5sum < "$out/mips/funeos" | cut -c1-32)
 a shell "mkdir -p $dev"
 a push "$out/mips/funeos" "$dev/funeos.tmp"
 have=$(a shell "md5sum $dev/funeos.tmp" | cut -c1-32)
 [[ $have == "$want" ]] || { echo "dev.sh: pushed md5 $have, local $want" >&2; exit 1; }
+if [[ $board == v1 ]]; then
+    res=$(a shell "chmod 755 $dev/funeos.tmp && mv $dev/funeos.tmp $dev/funeos 2>&1")
+    res=${res//$'\r'/}
+    [[ -z $res ]] || { echo "dev.sh: $res" >&2; exit 1; }
+    echo "dev.sh: $dev/funeos md5 $want, runs at the next boot"
+    exit 0
+fi
 res=$(a shell "chmod 755 $dev/funeos.tmp && mv $dev/funeos.tmp $dev/funeos && /usr/bin/funeos.sh restart 2>&1")
 res=${res//$'\r'/}
 [[ -z $res ]] || { echo "dev.sh: $res" >&2; exit 1; }

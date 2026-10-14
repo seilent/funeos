@@ -22,6 +22,7 @@ Captured on the AP80.
 - Favorites in `Playlists/favorites.m3u8` on the SD card
 - Synced lyrics on now playing from an `.lrc` file beside the track
 - Playlist editing for `.m3u8`, `.m3u` read only. New playlists go to `Playlists/`
+- CUE sheets, a `.cue` in the folder or embedded in FLAC
 - FLAC, ALAC, MP3, AAC, Vorbis, Opus, WAV, APE, DSF, DFF. Gapless.
 - 10 band parametric EQ, AutoEQ profiles from the SD card
 - ES9218 digital filter, balance, max volume and power on volume. Settings > Output

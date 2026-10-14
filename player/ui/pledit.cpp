@@ -70,6 +70,7 @@ std::shared_ptr<const PlaylistSet> PlaylistEdits::merge(const std::shared_ptr<co
 void PlaylistEdits::init(Edit& e, const std::string& source) const
 {
     e.d.dir = source.find('/') == std::string::npos ? "" : dir_of(source);
+    e.d.expand = true;
     e.d.list.source = source;
     std::string base = base_of(source);
     e.d.list.name = base.substr(0, base.rfind('.'));
@@ -171,13 +172,14 @@ bool PlaylistEdits::remove_row(const std::string& source, size_t row, uint32_t t
     return true;
 }
 
-bool PlaylistEdits::move_row(const std::string& source, size_t row, uint32_t track, int d)
+long PlaylistEdits::move_row(const std::string& source, size_t row, uint32_t track, int d)
 {
     Edit* e = load(source);
-    if (!e || !e->d.move_row(row, track, d))
-        return false;
+    long to = e ? e->d.move_row(row, track, d) : -1;
+    if (to < 0)
+        return -1;
     save(*e);
-    return true;
+    return to;
 }
 
 bool PlaylistEdits::drop(const std::string& source)

@@ -80,7 +80,9 @@ std::shared_ptr<const Folders> Folders::build(const Snapshot& s, const std::stri
                 }
             }
             size_t a = slash == std::string::npos ? 0 : slash + 1;
-            nodes[d].files.push_back({put(pool, rec.path.data() + a, rec.path.size() - a), it->second});
+            uint32_t name = put(pool, rec.path.data() + a, rec.path.size() - a);
+            for (; it != at.end() && it->first == off; ++it)
+                nodes[d].files.push_back({name, it->second});
         }
     for (Node& n : nodes) {
         std::sort(n.kids.begin(), n.kids.end(), [&](uint32_t x, uint32_t y) {

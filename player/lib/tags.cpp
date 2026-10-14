@@ -136,7 +136,7 @@ std::string genre_name(const std::string& g)
 struct Fields {
     std::string title, album, album_artist, genre, track, disc, date;
     std::vector<std::string> artist, artists;
-    std::string gain[4], r128[2];
+    std::string gain[4], r128[2], cuesheet;
     bool opus = false;
 };
 
@@ -197,6 +197,27 @@ bool centi_db(double db, int16_t& out)
     return true;
 }
 
+}
+
+int16_t parse_gain(const std::string& s)
+{
+    double v;
+    int16_t g = kNoGain;
+    if (decimal(s, v))
+        centi_db(v, g);
+    return g;
+}
+
+uint16_t parse_peak(const std::string& s)
+{
+    double v;
+    return decimal(s, v) && v > 0 ? (uint16_t)std::lround(std::clamp(v * kPeakOne, 1.0, 65535.0)) : 0;
+}
+
+int parse_year(const std::string& s) { return year_of(s); }
+
+namespace {
+
 void comment(Fields& f, const std::string& kv)
 {
     size_t eq = kv.find('=');
@@ -226,6 +247,8 @@ void comment(Fields& f, const std::string& kv)
         set_if_empty(f.disc, v);
     else if (k == "DATE" || k == "YEAR")
         set_if_empty(f.date, v);
+    else if (k == "CUESHEET")
+        set_if_empty(f.cuesheet, v);
 }
 
 void finish(Fields& f, Tags& t)
@@ -243,11 +266,12 @@ void finish(Fields& f, Tags& t)
         int16_t& g = i ? t.album_gain : t.track_gain;
         if (f.opus && decimal(f.r128[i], v))
             centi_db(v / 256 + 5, g);
-        else if (decimal(f.gain[i], v))
-            centi_db(v, g);
-        if (decimal(f.gain[2 + i], v) && v > 0)
-            (i ? t.album_peak : t.track_peak) = (uint16_t)std::lround(std::clamp(v * kPeakOne, 1.0, 65535.0));
+        else if (parse_gain(f.gain[i]) != kNoGain)
+            g = parse_gain(f.gain[i]);
+        if (uint16_t peak = parse_peak(f.gain[2 + i]))
+            (i ? t.album_peak : t.track_peak) = peak;
     }
+    t.cue_text = f.cuesheet;
 }
 
 void picture(Tags& t, ArtKind k, uint64_t off, uint64_t len, int type, int& best)
@@ -517,6 +541,10 @@ bool flac(const Reader& r, uint64_t start, Tags& t)
                     }
                 }
             }
+        } else if (type == 5 && len <= kTextCap) {
+            t.cue_block.resize(len);
+            if (!r.get(data, t.cue_block.data(), len))
+                t.cue_block.clear();
         } else if (type == 6) {
             int ptype;
             uint64_t at, plen;

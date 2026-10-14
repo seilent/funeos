@@ -104,7 +104,7 @@ toolchain() {
 lib=(bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/link.cpp bt/sdp.cpp bt/spawn.cpp core/curves.cpp core/input.cpp
     core/log.cpp core/markers.cpp
     core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp
-    gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/index.cpp lib/library.cpp lib/lrc.cpp lib/m3u.cpp lib/persist.cpp lib/playlists.cpp
+    gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/cue.cpp lib/index.cpp lib/library.cpp lib/lrc.cpp lib/m3u.cpp lib/persist.cpp lib/playlists.cpp
     lib/ogg.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp sys/battery.cpp sys/rtc.cpp sys/sd.cpp sys/sys.cpp sys/uac.cpp
     lib/folders.cpp
     sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
@@ -113,7 +113,7 @@ lib=(bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/l
     ui/settings.cpp ui/tiles.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
-    tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp)
+    tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp tests/cue_test.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
     jutils)

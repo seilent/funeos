@@ -19,9 +19,9 @@ static_assert(sizeof(LibHeader) == 96, "LibHeader layout");
 namespace {
 
 constexpr char kLibMagic[8] = {'F', 'D', 'L', 'I', 'B', 'R', 'A', 'Y'};
-constexpr char kPathMagic[8] = {'F', 'D', 'P', 'A', 'T', 'H', 'S', '1'};
+constexpr char kPathMagic[8] = {'F', 'D', 'P', 'A', 'T', 'H', 'S', '2'};
 constexpr char kPathEnd[8] = {'F', 'D', 'P', 'A', 'T', 'H', 'E', 'N'};
-constexpr size_t kPathHead = 24, kPathTail = 16, kRecHead = 26;
+constexpr size_t kPathHead = 24, kPathTail = 16, kRecHead = 42;
 constexpr size_t kLibCap = 64u << 20;
 
 bool range(uint32_t off, uint64_t count, size_t elem, size_t total)
@@ -54,8 +54,10 @@ void put_rec(std::vector<uint8_t>& b, const PathRec& r)
     memcpy(p, &r.id, 8);
     memcpy(p + 8, &r.mtime, 8);
     memcpy(p + 16, &r.size, 8);
-    memcpy(p + 24, &len, 2);
-    memcpy(p + 26, r.path.data(), len);
+    memcpy(p + 24, &r.cue_mtime, 8);
+    memcpy(p + 32, &r.cue_size, 8);
+    memcpy(p + 40, &len, 2);
+    memcpy(p + kRecHead, r.path.data(), len);
 }
 
 }
@@ -307,14 +309,21 @@ bool read_path_rec(int fd, uint32_t off, PathRec& out)
     memcpy(&out.id, h, 8);
     memcpy(&out.mtime, h + 8, 8);
     memcpy(&out.size, h + 16, 8);
-    memcpy(&len, h + 24, 2);
+    memcpy(&out.cue_mtime, h + 24, 8);
+    memcpy(&out.cue_size, h + 32, 8);
+    memcpy(&len, h + 40, 2);
     out.path.resize(len);
     return len == 0 || pread_all(fd, &out.path[0], len, (uint64_t)off + kRecHead);
 }
 
 bool Snapshot::path(uint32_t i, PathRec& out) const
 {
-    return i < tracks() && read_path_rec(paths_fd_, tracks_[i].path, out) && out.id == tracks_[i].id;
+    if (i >= tracks() || !read_path_rec(paths_fd_, tracks_[i].path, out))
+        return false;
+    uint32_t first = i;
+    while (first && tracks_[first].sub && tracks_[first - 1].path == tracks_[i].path)
+        first--;
+    return out.id == tracks_[first].id;
 }
 
 PathsWriter::~PathsWriter() { abort(); }
@@ -463,7 +472,7 @@ bool PathsReader::next(PathRec& r, uint32_t& off)
         return false;
     }
     uint16_t len;
-    memcpy(&len, buf_.data() + head_ + 24, 2);
+    memcpy(&len, buf_.data() + head_ + 40, 2);
     if (!fill(kRecHead + len)) {
         ok_ = false;
         return false;
@@ -472,6 +481,8 @@ bool PathsReader::next(PathRec& r, uint32_t& off)
     memcpy(&r.id, p, 8);
     memcpy(&r.mtime, p + 8, 8);
     memcpy(&r.size, p + 16, 8);
+    memcpy(&r.cue_mtime, p + 24, 8);
+    memcpy(&r.cue_size, p + 32, 8);
     r.path.assign((const char*)p + kRecHead, len);
     crc_ = crc32(p, kRecHead + len, crc_);
     off = (uint32_t)at;

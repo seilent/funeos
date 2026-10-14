@@ -1,6 +1,7 @@
 #include "m3u.h"
 
 #include <algorithm>
+#include <cstring>
 #include <string_view>
 
 namespace fd {
@@ -54,6 +55,17 @@ std::string m3u_fold(std::string s)
     return s;
 }
 
+int m3u_cue(const std::string& line)
+{
+    size_t n = strlen(kCueDirective);
+    if (line.size() <= n || m3u_fold(line.substr(0, n)) != m3u_fold(kCueDirective))
+        return 0;
+    std::string v = trim(std::string_view(line).substr(n));
+    if (v.empty() || v.size() > 2 || !std::all_of(v.begin(), v.end(), [](char c) { return c >= '0' && c <= '9'; }))
+        return 0;
+    return std::stoi(v);
+}
+
 std::string clean_rel(const std::string& path)
 {
     std::vector<std::string> parts;
@@ -104,6 +116,7 @@ M3u m3u_parse(const std::vector<uint8_t>& raw, const std::string& dir, const std
     if (nl != std::string::npos && nl > 0 && text[nl - 1] == '\r')
         m.eol = "\r\n";
     std::string group;
+    int cue = 0;
     auto flush = [&] {
         size_t a = 0;
         while (a < group.size()) {
@@ -123,16 +136,22 @@ M3u m3u_parse(const std::vector<uint8_t>& raw, const std::string& dir, const std
         std::string line = trim(raw_line);
         if (line.empty()) {
             flush();
+            cue = 0;
             m.items.push_back({raw_line, "", false, 0xFFFFFFFFu});
         } else if (line[0] == '#') {
+            int c = m3u_cue(line);
             if (extinf(line))
                 flush();
-            if (!group.empty() || extinf(line))
+            if (!group.empty() || extinf(line) || c)
                 group += raw_line;
             else
                 m.items.push_back({raw_line, "", false, 0xFFFFFFFFu});
+            if (c)
+                cue = c;
         } else {
             m.items.push_back({group + raw_line, m3u_rel(line, dir, root), true, 0xFFFFFFFFu});
+            m.items.back().cue = (uint8_t)cue;
+            cue = 0;
             group.clear();
         }
     }
@@ -169,13 +188,13 @@ size_t m3u_unit(const M3u& m, size_t i)
         std::string line = trim(m.items[k].text);
         if (m.items[k].entry || line.empty() || line[0] != '#')
             break;
-        if (extinf(line))
+        if (extinf(line) || m3u_cue(line))
             at = k;
     }
     return at;
 }
 
-size_t m3u_insert(M3u& m, size_t before, const std::string& rel, const std::string& dir)
+size_t m3u_insert(M3u& m, size_t before, const std::string& rel, const std::string& dir, int cue)
 {
     if (m.items.empty() && m.bom.empty())
         m.items.push_back({"#EXTM3U" + m.eol, "", false, 0xFFFFFFFFu});
@@ -192,9 +211,10 @@ size_t m3u_insert(M3u& m, size_t before, const std::string& rel, const std::stri
     }
     at = m3u_unit(m, at);
     M3uItem it;
-    it.text = m3u_relative(rel, dir) + m.eol;
+    it.text = (cue ? kCueDirective + std::to_string(cue) + m.eol : "") + m3u_relative(rel, dir) + m.eol;
     it.rel = rel;
     it.entry = true;
+    it.cue = (uint8_t)cue;
     m.items.insert(m.items.begin() + (long)at, it);
     return at;
 }
@@ -235,6 +255,39 @@ void m3u_swap(M3u& m, size_t a, size_t b)
     out.insert(out.end(), m.items.begin() + (long)sa, m.items.begin() + (long)a + 1);
     out.insert(out.end(), m.items.begin() + (long)b + 1, m.items.end());
     m.items = std::move(out);
+}
+
+void m3u_split(M3u& m, size_t i, const std::vector<int>& cues)
+{
+    const std::string& text = m.items[i].text;
+    std::vector<std::string> lines;
+    for (size_t a = 0; a < text.size();) {
+        size_t b = text.find('\n', a);
+        b = b == std::string::npos ? text.size() : b + 1;
+        lines.push_back(text.substr(a, b - a));
+        a = b;
+    }
+    if (lines.empty() || cues.empty())
+        return;
+    std::string keep;
+    for (size_t k = 0; k + 1 < lines.size(); k++) {
+        std::string line = trim(lines[k]);
+        if (!extinf(line) && !m3u_cue(line))
+            keep += lines[k];
+    }
+    std::vector<M3uItem> out;
+    for (size_t k = 0; k < cues.size(); k++) {
+        M3uItem n = m.items[i];
+        std::string path = lines.back();
+        if (k + 1 < cues.size() && path.back() != '\n')
+            path += m.eol;
+        n.text = (k ? "" : keep) + kCueDirective + std::to_string(cues[k]) + m.eol + path;
+        n.cue = (uint8_t)cues[k];
+        n.run = 1;
+        out.push_back(n);
+    }
+    m.items.erase(m.items.begin() + (long)i);
+    m.items.insert(m.items.begin() + (long)i, out.begin(), out.end());
 }
 
 }

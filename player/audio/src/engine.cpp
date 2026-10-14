@@ -643,9 +643,21 @@ void Engine::decode_loop()
         }
         memmove(live_buf_, live_buf_ + size_t(whole) * in_fb, live_carry);
     };
+    auto joins = [&](uint32_t i) {
+        return i + 1 < queue.size() && queue[i].end_ms && queue[i + 1].path == queue[i].path &&
+               queue[i + 1].begin_ms == queue[i].end_ms;
+    };
+    auto at_ms = [&](uint32_t ms) { return dec ? uint64_t(ms) * dec->format().rate / 1000 : 0; };
+    auto begin_track = [&](uint32_t i, uint64_t at) {
+        cur = i;
+        gen = next_gen++;
+        gain_q = queue[i].gain ? db_to_q(queue[i].gain / 100.0) : kUnityGain;
+        hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at};
+        frame = at;
+    };
     auto preload_next = [&]() {
         next_path.clear();
-        if (cur + 1 < queue.size() && ra_.open_next(queue[cur + 1].path))
+        if (cur + 1 < queue.size() && !joins(cur) && ra_.open_next(queue[cur + 1].path))
             next_path = queue[cur + 1].path;
     };
     auto open_track = [&](uint32_t i, uint64_t at, bool announce) {
@@ -654,7 +666,7 @@ void Engine::decode_loop()
             const std::string& p = queue[i].path;
             bool ok = (ra_.has_next() && next_path == p) ? ra_.rotate() : ra_.open_current(p);
             next_path.clear();
-            if (i + 1 < queue.size() && ra_.open_next(queue[i + 1].path))
+            if (i + 1 < queue.size() && !joins(i) && ra_.open_next(queue[i + 1].path))
                 next_path = queue[i + 1].path;
             if (!ok) {
                 event(EngineEvent::ReadFailed, key_of(i));
@@ -664,7 +676,7 @@ void Engine::decode_loop()
             }
             std::string err;
             dec = make_decoder(ra_.current(), err);
-            if (dec && at && !dec->seek(at)) {
+            if (dec && at_ms(queue[i].begin_ms) + at && !dec->seek(at_ms(queue[i].begin_ms) + at)) {
                 dec.reset();
                 err = "seek failed";
             }
@@ -676,11 +688,7 @@ void Engine::decode_loop()
                 announce = true;
                 continue;
             }
-            cur = i;
-            gen = next_gen++;
-            gain_q = queue[i].gain ? db_to_q(queue[i].gain / 100.0) : kUnityGain;
-            hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at};
-            frame = at;
+            begin_track(i, at);
             if (announce)
                 event(EngineEvent::Decoding, key_of(i));
             return;
@@ -821,7 +829,7 @@ void Engine::decode_loop()
                         }
                 }
                 flush_all();
-                if (dec && target && gen == target && dec->seek(c.frame)) {
+                if (dec && target && gen == target && dec->seek(at_ms(queue[cur].begin_ms) + c.frame)) {
                     gen = next_gen++;
                     hist[hn++ % 32] = Hist{gen, cur, key_of(cur), c.frame};
                     frame = c.frame;
@@ -883,6 +891,20 @@ void Engine::decode_loop()
         const PcmFormat& f = dec->format();
         uint32_t fb = frame_bytes(f);
         uint32_t frames = kChunkBytes / fb;
+        if (queue[cur].end_ms) {
+            uint64_t from = at_ms(queue[cur].begin_ms) + frame, to = at_ms(queue[cur].end_ms);
+            if (from >= to) {
+                if (joins(cur)) {
+                    begin_track(cur + 1, 0);
+                    event(EngineEvent::Decoding, key_of(cur));
+                    preload_next();
+                } else {
+                    open_track(cur + 1, 0, true);
+                }
+                continue;
+            }
+            frames = uint32_t(std::min<uint64_t>(frames, to - from));
+        }
         RecHeader* r = ring_.reserve(frames * fb);
         if (!r) {
             if (!ra_.pump())
@@ -893,7 +915,7 @@ void Engine::decode_loop()
         if (n == kReadAgain)
             continue;
         if (n <= 0) {
-            if (n < 0 || (dec->length() && frame < dec->length())) {
+            if (n < 0 || (dec->length() && at_ms(queue[cur].begin_ms) + frame < dec->length())) {
                 fprintf(stderr, "funeos: decode %s: %s at frame %llu\n", queue[cur].path.c_str(),
                         dec->error().empty() ? "read failed" : dec->error().c_str(), (unsigned long long)frame);
                 event(EngineEvent::DecodeFailed, key_of(cur));

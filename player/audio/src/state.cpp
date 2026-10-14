@@ -11,7 +11,8 @@ namespace fa {
 
 namespace {
 
-const char kQueueMagic[4] = {'F', 'D', 'Q', '1'};
+const char kQueueMagic[4] = {'F', 'D', 'Q', '2'};
+const char kQueueMagic1[4] = {'F', 'D', 'Q', '1'};
 
 void put32(std::string& s, uint32_t v)
 {
@@ -151,9 +152,12 @@ std::string encode_queue(const PlayState& st)
     put32(s, st.rev);
     put32(s, st.index);
     put32(s, uint32_t(st.paths.size()));
-    for (const std::string& p : st.paths) {
-        put32(s, uint32_t(p.size()));
-        s += p;
+    for (size_t i = 0; i < st.paths.size(); i++) {
+        Span sp = i < st.spans.size() ? st.spans[i] : Span{};
+        put32(s, uint32_t(st.paths[i].size()));
+        s += st.paths[i];
+        put32(s, sp.begin_ms);
+        put32(s, sp.end_ms);
     }
     put32(s, uint32_t(st.order.size()));
     for (uint32_t v : st.order)
@@ -164,7 +168,8 @@ std::string encode_queue(const PlayState& st)
 
 bool decode_queue(const std::string& d, PlayState& st)
 {
-    if (d.size() < 24 || memcmp(d.data(), kQueueMagic, 4))
+    bool spans = d.size() >= 4 && !memcmp(d.data(), kQueueMagic, 4);
+    if (d.size() < 24 || (!spans && memcmp(d.data(), kQueueMagic1, 4)))
         return false;
     uint32_t crc;
     memcpy(&crc, d.data() + d.size() - 4, 4);
@@ -176,11 +181,17 @@ bool decode_queue(const std::string& d, PlayState& st)
     if (!get32(body, at, st.rev) || !get32(body, at, st.index) || !get32(body, at, count))
         return false;
     st.paths.clear();
+    st.spans.clear();
     for (uint32_t i = 0; i < count; i++) {
         if (!get32(body, at, n) || n > body.size() - at)
             return false;
         st.paths.push_back(body.substr(at, n));
         at += n;
+        Span sp;
+        if (spans && (!get32(body, at, sp.begin_ms) || !get32(body, at, sp.end_ms)))
+            return false;
+        if (spans)
+            st.spans.push_back(sp);
     }
     if (!get32(body, at, n) || (body.size() - at) % 4 || n != (body.size() - at) / 4)
         return false;

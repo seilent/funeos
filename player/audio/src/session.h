@@ -37,7 +37,13 @@ private:
     void feed(bool fresh, uint64_t frame);
     void top_up();
     void stop_all();
-    QueueEntry entry(uint32_t row) const { return QueueEntry(q_->path(row), gain_ ? gain_(row) : 0); }
+    QueueEntry entry(uint32_t row) const
+    {
+        QueueEntry e(q_->path(row), gain_ ? gain_(row) : 0);
+        e.begin_ms = q_->span(row).begin_ms;
+        e.end_ms = q_->span(row).end_ms;
+        return e;
+    }
 
     Engine* eng_;
     PlayQueue* q_;

@@ -27,7 +27,8 @@ constexpr const char* kFavoritesFile = "Playlists/favorites.m3u8";
 
 bool is_playlist(const char* name);
 std::string m3u_text(const std::vector<uint8_t>& raw, bool m3u8);
-std::vector<std::string> m3u_entries(const std::string& text, const std::string& dir, const std::string& root);
+std::vector<std::pair<std::string, int>> m3u_entries(const std::string& text, const std::string& dir,
+                                                     const std::string& root);
 PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, const std::string& root,
                             const std::vector<std::string>& files);
 std::vector<uint8_t> playlists_bytes(const PlaylistSet& set);
@@ -40,17 +41,23 @@ public:
     M3u doc;
     Playlist list;
     std::string dir;
+    bool expand = false;
     void resolve(const Snapshot* s, const std::string& data_dir);
     void index();
     uint32_t fold_passes() const { return fold_passes_; }
     int add(const Snapshot& s, const std::vector<uint32_t>& tracks, bool top, bool unique);
     bool remove_row(size_t row, uint32_t track);
-    bool move_row(size_t row, uint32_t track, int d);
+    long move_row(size_t row, uint32_t track, int d);
 
 private:
     long entry_of(size_t row, uint32_t track) const;
+    long unfold(long i, uint32_t track);
+    size_t row_of(size_t i) const;
+
+    const Snapshot* snap_ = nullptr;
 
     std::unordered_map<std::string, std::string> alias_;
+    std::unordered_map<std::string, uint32_t> first_;
     std::unordered_set<std::string> tried_;
     uint64_t fold_stamp_ = 0;
     uint32_t fold_passes_ = 0;

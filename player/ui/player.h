@@ -85,6 +85,7 @@ public:
     uint32_t track() const;
     uint32_t next_track() const;
     int64_t position_ms() const;
+    int64_t file_ms() const;
     std::string path() const { return q_.empty() ? std::string() : q_.path(q_.current_row()); }
     std::shared_ptr<const Snapshot> library() const { return snap_; }
     uint32_t resolves() const { return resolves_; }
@@ -92,7 +93,8 @@ public:
 private:
     uint32_t track_of_row(uint32_t row) const;
     int32_t gain_of(uint32_t row) const;
-    void paths_of(const std::vector<uint32_t>& tracks, std::vector<std::string>& paths, std::vector<uint32_t>& rows) const;
+    void paths_of(const std::vector<uint32_t>& tracks, std::vector<std::string>& paths, std::vector<fa::Span>& spans,
+                  std::vector<uint32_t>& rows) const;
     bool move_one(uint32_t slot, int dir);
     uint32_t resolve(uint32_t row) const;
     uint32_t current_key() const;
@@ -113,6 +115,7 @@ private:
     mutable std::vector<uint32_t> rows_;
     mutable std::vector<uint32_t> by_id_;
     mutable uint32_t resolves_ = 0;
+    mutable std::vector<std::pair<uint32_t, fa::Span>> respan_;
     fa::Session::Status shown_ = fa::Session::Status::Stopped;
     int vol_ = fa::kSafeVolume;
     int step_pct_ = (int)(tok::volume_stepDefault >> kFxBits);

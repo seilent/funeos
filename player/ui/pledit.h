@@ -22,7 +22,7 @@ public:
     int add(const std::string& source, const std::vector<uint32_t>& tracks);
     int create(const PlaylistSet* shown, const std::vector<uint32_t>& tracks, std::string& name);
     bool remove_row(const std::string& source, size_t row, uint32_t track);
-    bool move_row(const std::string& source, size_t row, uint32_t track, int d);
+    long move_row(const std::string& source, size_t row, uint32_t track, int d);
     bool drop(const std::string& source);
 
 private:

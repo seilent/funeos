@@ -28,7 +28,7 @@ public:
     bool toggle(uint32_t track, bool& on);
     bool add(const std::vector<uint32_t>& tracks, int& added);
     bool remove_row(size_t row, uint32_t track);
-    bool move_row(size_t row, uint32_t track, int d);
+    long move_row(size_t row, uint32_t track, int d);
     const Playlist& list() const { return d_.list; }
     uint32_t rev() const { return rev_; }
 

@@ -8,6 +8,7 @@ namespace fa {
 
 struct PlayState {
     std::vector<std::string> paths;
+    std::vector<Span> spans;
     std::vector<uint32_t> order;
     uint32_t index = 0;
     uint64_t position = 0;

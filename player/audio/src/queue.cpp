@@ -42,11 +42,11 @@ int PlayQueue::row_of_key(uint32_t key) const
     return -1;
 }
 
-void PlayQueue::set(const std::vector<std::string>& paths, int start, bool shuffle)
+void PlayQueue::set(const std::vector<std::string>& paths, int start, bool shuffle, const std::vector<Span>& spans)
 {
     entries_.clear();
-    for (const std::string& p : paths)
-        entries_.push_back(make(p));
+    for (size_t i = 0; i < paths.size(); i++)
+        entries_.push_back(make(paths, spans, i));
     shuffle_ = shuffle;
     identity();
     slot_ = 0;
@@ -99,14 +99,14 @@ bool PlayQueue::set_order(const std::vector<uint32_t>& order)
     return true;
 }
 
-uint32_t PlayQueue::enqueue(const std::vector<std::string>& paths)
+uint32_t PlayQueue::enqueue(const std::vector<std::string>& paths, const std::vector<Span>& spans)
 {
     if (paths.empty())
         return 0;
     bool was_empty = entries_.empty();
     uint32_t first = uint32_t(entries_.size());
-    for (const std::string& p : paths)
-        entries_.push_back(make(p));
+    for (size_t i = 0; i < paths.size(); i++)
+        entries_.push_back(make(paths, spans, i));
     if (!shuffle_) {
         identity();
     } else if (was_empty) {
@@ -123,17 +123,17 @@ uint32_t PlayQueue::enqueue(const std::vector<std::string>& paths)
     return uint32_t(paths.size());
 }
 
-uint32_t PlayQueue::play_next(const std::vector<std::string>& paths)
+uint32_t PlayQueue::play_next(const std::vector<std::string>& paths, const std::vector<Span>& spans)
 {
     if (entries_.empty())
-        return enqueue(paths);
+        return enqueue(paths, spans);
     if (paths.empty())
         return 0;
     uint32_t k = uint32_t(paths.size());
     uint32_t at = current_row() + 1;
     std::vector<Entry> add;
-    for (const std::string& p : paths)
-        add.push_back(make(p));
+    for (size_t i = 0; i < paths.size(); i++)
+        add.push_back(make(paths, spans, i));
     entries_.insert(entries_.begin() + at, add.begin(), add.end());
     if (!shuffle_) {
         identity();

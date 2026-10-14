@@ -204,11 +204,13 @@ std::vector<uint32_t> newest_albums(const Snapshot& s, const std::string& dir, s
     if (r.open(dir + "/" + kPathsFile, s.head().paths_stamp))
         while (r.next(rec, off)) {
             auto it = std::lower_bound(at.begin(), at.end(), std::make_pair(off, 0u));
-            if (it == at.end() || it->first != off)
+            if (it == at.end() || it->first != off || s.track(it->second).id != rec.id)
                 continue;
-            const LibTrack& t = s.track(it->second);
-            if (t.id == rec.id && t.album < s.albums())
-                newest[t.album] = std::max(newest[t.album], rec.mtime);
+            for (; it != at.end() && it->first == off; ++it) {
+                const LibTrack& t = s.track(it->second);
+                if (t.album < s.albums())
+                    newest[t.album] = std::max(newest[t.album], rec.mtime);
+            }
         }
     std::vector<uint32_t> order;
     for (uint32_t a = 0; a < s.albums(); a++)

@@ -28,12 +28,17 @@ struct Tags {
     int16_t track_gain = kNoGain, album_gain = kNoGain;
     uint16_t track_peak = 0, album_peak = 0;
     ArtRef art;
+    std::string cue_text;
+    std::vector<uint8_t> cue_block;
 };
 
 Format format_of(const char* name);
 ArtKind art_kind_of(const uint8_t* head, size_t n);
 bool read_tags(int fd, uint64_t size, Format f, Tags& out);
 bool ogg_picture(int fd, uint64_t size, std::vector<uint8_t>& out);
+int16_t parse_gain(const std::string& s);
+uint16_t parse_peak(const std::string& s);
+int parse_year(const std::string& s);
 std::vector<std::string> split_artists(const std::vector<std::string>& values, const std::string& album_artist);
 
 }

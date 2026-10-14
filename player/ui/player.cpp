@@ -248,13 +248,15 @@ void Player::play_through()
 }
 
 void Player::paths_of(const std::vector<uint32_t>& tracks, std::vector<std::string>& paths,
-                      std::vector<uint32_t>& rows) const
+                      std::vector<fa::Span>& spans, std::vector<uint32_t>& rows) const
 {
     paths.reserve(tracks.size());
+    spans.reserve(tracks.size());
     PathRec rec;
     for (uint32_t t : tracks) {
         bool ok = t < snap_->tracks() && snap_->path(t, rec);
         paths.push_back(ok ? root_ + "/" + rec.path : std::string());
+        spans.push_back(ok ? fa::Span{snap_->track(t).begin_ms, snap_->track(t).end_ms} : fa::Span{});
         rows.push_back(ok ? t : kNone);
     }
 }
@@ -278,12 +280,13 @@ int Player::add(const std::vector<uint32_t>& tracks, bool next)
     if (!snap_ || tracks.empty())
         return 0;
     std::vector<std::string> paths;
+    std::vector<fa::Span> spans;
     std::vector<uint32_t> rows;
-    paths_of(tracks, paths, rows);
+    paths_of(tracks, paths, spans, rows);
     bool stopped = (eng_ ? session_.status() : shown_) == fa::Session::Status::Stopped;
     if (q_.empty() || stopped) {
         rows_ = rows;
-        q_.set(paths, 0, q_.shuffle());
+        q_.set(paths, 0, q_.shuffle(), spans);
         if (eng_)
             session_.play_slot(q_.current_slot(), 0, true);
         else
@@ -294,9 +297,9 @@ int Player::add(const std::vector<uint32_t>& tracks, bool next)
             rows_.resize(q_.count(), kUnresolved);
         rows_.insert(rows_.begin() + at, rows.begin(), rows.end());
         if (next)
-            q_.play_next(paths);
+            q_.play_next(paths, spans);
         else
-            q_.enqueue(paths);
+            q_.enqueue(paths, spans);
         if (eng_)
             session_.requeue();
     }
@@ -310,9 +313,10 @@ bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuf
     if (!snap_ || tracks.empty() || start >= tracks.size())
         return false;
     std::vector<std::string> paths;
+    std::vector<fa::Span> spans;
     rows_.clear();
-    paths_of(tracks, paths, rows_);
-    q_.set(paths, (int)start, shuffle || q_.shuffle());
+    paths_of(tracks, paths, spans, rows_);
+    q_.set(paths, (int)start, shuffle || q_.shuffle(), spans);
     if (eng_)
         session_.play_slot(q_.current_slot(), 0, false);
     else
@@ -551,6 +555,23 @@ uint32_t Player::current_key() const { return q_.empty() ? 0 : q_.key(q_.current
 bool Player::tick(int64_t now)
 {
     now_ = now;
+    if (!respan_.empty()) {
+        bool moved = false;
+        for (const auto& r : respan_) {
+            int row = q_.row_of_key(r.first);
+            if (row >= 0 && q_.span((uint32_t)row) == fa::Span{}) {
+                q_.set_span((uint32_t)row, r.second);
+                moved = true;
+            }
+        }
+        respan_.clear();
+        if (moved && eng_)
+            session_.regain();
+        if (moved) {
+            save_queue();
+            save_state();
+        }
+    }
     if (eng_) {
         fa::EqSet* set = nullptr;
         {
@@ -649,16 +670,28 @@ uint32_t Player::resolve(uint32_t row) const
         std::sort(by_id_.begin(), by_id_.end(),
                   [this](uint32_t a, uint32_t b) { return snap_->track(a).id < snap_->track(b).id; });
     }
+    fa::Span sp = q_.span(row);
     PathRec rec;
-    for (uint64_t s = 0; s < 4; s++) {
-        uint64_t h = hash64(rel, s);
-        auto it = std::lower_bound(by_id_.begin(), by_id_.end(), h,
-                                   [this](uint32_t i, uint64_t id) { return snap_->track(i).id < id; });
-        for (; it != by_id_.end() && snap_->track(*it).id == h; ++it)
-            if (snap_->path(*it, rec) && rec.path == rel)
-                return *it;
-    }
-    return kNone;
+    auto find = [&](const std::string& name, uint32_t sub) {
+        for (uint64_t s = 0; s < 4; s++) {
+            uint64_t h = hash64(name, s);
+            auto it = std::lower_bound(by_id_.begin(), by_id_.end(), h,
+                                       [this](uint32_t i, uint64_t id) { return snap_->track(i).id < id; });
+            for (; it != by_id_.end() && snap_->track(*it).id == h; ++it) {
+                const LibTrack& t = snap_->track(*it);
+                if (t.sub == sub && t.begin_ms == sp.begin_ms && snap_->path(*it, rec) && rec.path == rel)
+                    return *it;
+            }
+        }
+        return kNone;
+    };
+    bool whole = !sp.begin_ms && !sp.end_ms;
+    uint32_t hit = whole ? find(rel, 0) : kNone;
+    for (uint32_t nn = 1; hit == kNone && nn <= 99; nn++)
+        hit = find(rel + "#" + std::to_string(nn), nn);
+    if (whole && hit != kNone && snap_->track(hit).sub)
+        respan_.push_back({q_.key(row), fa::Span{snap_->track(hit).begin_ms, snap_->track(hit).end_ms}});
+    return hit;
 }
 
 uint32_t Player::track_of_row(uint32_t row) const
@@ -689,6 +722,12 @@ int64_t Player::position_ms() const
     if (!rate && t != kNone && snap_)
         rate = snap_->track(t).depth == 1 ? fa::dsd_pcm_rate(snap_->track(t).rate) : snap_->track(t).rate;
     return rate ? (int64_t)(session_.position() * 1000 / rate) : 0;
+}
+
+int64_t Player::file_ms() const
+{
+    uint32_t t = track();
+    return position_ms() + (t != kNone && snap_ && t < snap_->tracks() ? snap_->track(t).begin_ms : 0);
 }
 
 }

@@ -1906,14 +1906,14 @@ void App::run_entry_verb(const std::string& verb, int64_t now)
     }
     size_t row = sheet_.slot;
     uint32_t track = sheet_.index;
-    bool ok = d ? (fav ? favs_->move_row(row, track, d) : pled_.move_row(sheet_.source, row, track, d))
-                : (fav ? favs_->remove_row(row, track) : pled_.remove_row(sheet_.source, row, track));
-    if (!ok)
+    long to = d ? (fav ? favs_->move_row(row, track, d) : pled_.move_row(sheet_.source, row, track, d))
+                : ((fav ? favs_->remove_row(row, track) : pled_.remove_row(sheet_.source, row, track)) ? 0 : -1);
+    if (to < 0)
         return;
     show_lists(now);
     ListView& l = list_page_.pane();
     if (d && list_page_.rows() > 0)
-        l.set_focus(std::clamp((int)sheet_.slot + d, 0, list_page_.rows() - 1), 0, now, true);
+        l.set_focus(std::clamp((int)to, 0, list_page_.rows() - 1), 0, now, true);
     l.ensure_visible(now);
 }
 

@@ -7,16 +7,21 @@ namespace fa {
 
 enum class Repeat : uint8_t { Off, All, One };
 
+struct Span {
+    uint32_t begin_ms = 0, end_ms = 0;
+    bool operator==(const Span& o) const { return begin_ms == o.begin_ms && end_ms == o.end_ms; }
+};
+
 class PlayQueue {
 public:
     explicit PlayQueue(uint32_t seed = 1) : rng_(seed ? seed : 1) {}
 
-    void set(const std::vector<std::string>& paths, int start, bool shuffle);
+    void set(const std::vector<std::string>& paths, int start, bool shuffle, const std::vector<Span>& spans = {});
     void set_shuffle(bool on);
     void set_repeat(Repeat r) { repeat_ = r; }
     bool set_order(const std::vector<uint32_t>& order);
-    uint32_t enqueue(const std::vector<std::string>& paths);
-    uint32_t play_next(const std::vector<std::string>& paths);
+    uint32_t enqueue(const std::vector<std::string>& paths, const std::vector<Span>& spans = {});
+    uint32_t play_next(const std::vector<std::string>& paths, const std::vector<Span>& spans = {});
     bool remove_slot(uint32_t slot);
     bool move_slot(uint32_t slot, int dir);
     bool select_slot(uint32_t slot);
@@ -37,6 +42,12 @@ public:
     uint32_t slot_of(uint32_t row) const;
     int row_of_key(uint32_t key) const;
     const std::string& path(uint32_t row) const { return entries_[row].path; }
+    Span span(uint32_t row) const { return entries_[row].span; }
+    void set_span(uint32_t row, Span s)
+    {
+        entries_[row].span = s;
+        rev_++;
+    }
     uint32_t key(uint32_t row) const { return entries_[row].key; }
     const std::vector<uint32_t>& order() const { return order_; }
     uint32_t rev() const { return rev_; }
@@ -46,11 +57,15 @@ private:
     struct Entry {
         std::string path;
         uint32_t key;
+        Span span;
     };
     uint32_t random(uint32_t n);
     void identity();
     void shuffle_after(uint32_t first);
-    Entry make(const std::string& p) { return Entry{p, next_key_++}; }
+    Entry make(const std::vector<std::string>& paths, const std::vector<Span>& spans, size_t i)
+    {
+        return Entry{paths[i], next_key_++, i < spans.size() ? spans[i] : Span{}};
+    }
 
     std::vector<Entry> entries_;
     std::vector<uint32_t> order_;

@@ -12,6 +12,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "cue.h"
 #include "persist.h"
 #include "playlists.h"
 #include "section.h"
@@ -93,8 +94,10 @@ struct Pool {
 
 struct OldRec {
     uint64_t key;
-    uint32_t key2, mtime, size, track;
+    uint32_t key2, stamp, size, track;
 };
+
+static_assert(sizeof(OldRec) == 24, "OldRec layout");
 
 struct OldTable {
     std::vector<OldRec> recs;
@@ -117,17 +120,22 @@ struct OldTable {
         new_of.assign(recs.size(), kNone);
     }
 
-    const OldRec* find(uint64_t key, uint32_t key2) const
+    const OldRec* find(uint64_t key, uint32_t key2, int sub) const
     {
         if (slots.empty())
             return nullptr;
+        const OldRec* first = nullptr;
         size_t mask = slots.size() - 1;
         for (size_t i = key & mask; slots[i] != kNone; i = (i + 1) & mask) {
             const OldRec& r = recs[slots[i]];
-            if (r.key == key && r.key2 == key2)
+            if (r.key != key || (r.key2 & ~0xFFu) != key2)
+                continue;
+            if (sub >= 0 && (int)(r.key2 & 0xFF) == sub)
                 return &r;
+            if (sub < 0 && (!first || r.track < first->track))
+                first = &r;
         }
-        return nullptr;
+        return first;
     }
 };
 
@@ -178,6 +186,20 @@ struct DirArt {
     int64_t mtime = 0, size = 0;
 };
 
+struct Sheet {
+    std::string name;
+    int64_t mtime = 0, size = 0;
+    CueSheet cue;
+};
+
+uint32_t cue_stamp(int64_t mtime, int64_t size)
+{
+    if (!mtime && !size)
+        return 0;
+    int64_t v[2] = {mtime, size};
+    return (uint32_t)hash64(std::string_view((const char*)v, sizeof v)) | 1;
+}
+
 int art_rank(const char* n)
 {
     if (strcasecmp(n, "cover.jpg") == 0)
@@ -194,6 +216,31 @@ std::string stem(const std::string& name)
 {
     size_t dot = name.rfind('.');
     return dot == std::string::npos || dot == 0 ? name : name.substr(0, dot);
+}
+
+int sheet_target(const std::vector<std::pair<std::string, struct stat>>& files, const Sheet& sh)
+{
+    std::string want = sh.cue.file;
+    size_t cut = want.find_last_of("/\\");
+    if (cut != std::string::npos)
+        want = want.substr(cut + 1);
+    auto pick = [&](auto match) {
+        for (size_t i = 0; i < files.size(); i++)
+            if (match(files[i].first))
+                return (int)i;
+        return -1;
+    };
+    int i = -1;
+    if (!want.empty()) {
+        i = pick([&](const std::string& n) { return n == want; });
+        if (i < 0)
+            i = pick([&](const std::string& n) { return strcasecmp(n.c_str(), want.c_str()) == 0; });
+        if (i < 0)
+            i = pick([&](const std::string& n) { return strcasecmp(stem(n).c_str(), stem(want).c_str()) == 0; });
+    }
+    if (i < 0)
+        i = pick([&](const std::string& n) { return strcasecmp(stem(n).c_str(), stem(sh.name).c_str()) == 0; });
+    return i;
 }
 
 bool is_mount(const std::string& root)
@@ -288,7 +335,7 @@ public:
 private:
     bool load_old();
     bool walk();
-    bool file(const std::string& rel, const char* name, const struct stat& st, const DirArt& art);
+    bool file(const std::string& rel, const char* name, const struct stat& st, const DirArt& art, const Sheet* sheet);
     uint32_t album_of(uint32_t title, uint32_t artist);
     uint32_t artist_of(uint32_t name);
     LibParts serialize();
@@ -343,9 +390,11 @@ bool Scan::load_old()
             oldt_.recs.clear();
             return false;
         }
-        oldt_.recs.push_back({hash64(rec.path), (uint32_t)hash64(rec.path, kKey2Salt), (uint32_t)rec.mtime,
-                              (uint32_t)rec.size, i});
-        i++;
+        uint64_t key = hash64(rec.path);
+        uint32_t key2 = (uint32_t)hash64(rec.path, kKey2Salt) & ~0xFFu;
+        uint32_t stamp = (uint32_t)rec.mtime ^ cue_stamp(rec.cue_mtime, rec.cue_size);
+        for (; i < old_->tracks() && old_->track(i).path == off; i++)
+            oldt_.recs.push_back({key, key2 | old_->track(i).sub, stamp, (uint32_t)rec.size, i});
     }
     if (!r.verified() || i != old_->tracks()) {
         oldt_.recs.clear();
@@ -414,152 +463,228 @@ uint32_t Scan::artist_of(uint32_t name)
     }
 }
 
-bool Scan::file(const std::string& rel, const char* name, const struct stat& sb, const DirArt& dart)
+bool Scan::file(const std::string& rel, const char* name, const struct stat& sb, const DirArt& dart, const Sheet* sheet)
 {
     Format fmt = format_of(name);
     uint64_t key = hash64(rel);
-    uint32_t key2 = (uint32_t)hash64(rel, kKey2Salt);
-    const OldRec* old = oldt_.find(key, key2);
-    LibTrack t{};
-    std::vector<std::string> artist_names;
-    std::string title, album, album_artist, genre;
-    bool reuse = old && old->mtime == (uint32_t)sb.st_mtime && old->size == (uint32_t)sb.st_size;
-    uint32_t album_title, album_artist_off;
-    if (reuse) {
-        const LibTrack& ot = old_->track(old->track);
-        const LibAlbum& oa = old_->album(ot.album);
-        t = ot;
-        t.title = pool_.append(old_->str(ot.title));
-        t.artist = pool_.add(old_->str(ot.artist));
-        t.genre = pool_.add(old_->str(ot.genre));
-        album_title = pool_.add(old_->str(oa.title));
-        album_artist_off = pool_.add(old_->str(oa.artist));
-        st_.reused++;
-    } else {
-        Tags tags;
-        bool ok = false;
-        bool skip = std::find(skip_.begin(), skip_.end(), rel) != skip_.end();
-        if (skip) {
-            st_.skipped++;
+    uint32_t key2 = (uint32_t)hash64(rel, kKey2Salt) & ~0xFFu;
+    int64_t cue_mtime = sheet ? sheet->mtime : 0, cue_size = sheet ? sheet->size : 0;
+    bool first = true;
+    auto add = [&](LibTrack& t, uint32_t old_track, bool reuse, uint32_t album_title, uint32_t album_artist_off,
+                   const std::vector<std::string>& artist_names) {
+        if (old_track != kNone) {
+            t.id = old_->track(old_track).id;
         } else {
-            marker_.name(rel);
-            int fd = ::open((o_.root + "/" + rel).c_str(), O_RDONLY | O_CLOEXEC);
-            if (fd < 0) {
-                if (io_failed(errno))
-                    return false;
-            } else {
-                errno = 0;
-                ok = read_tags(fd, (uint64_t)sb.st_size, fmt, tags);
-                int err = errno;
-                posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
-                ::close(fd);
-                if (io_failed(err))
-                    return false;
+            if (!ids_ready_) {
+                ids_ready_ = true;
+                for (uint32_t i = 0; old_ && i < old_->tracks(); i++)
+                    ids_.insert(old_->track(i).id & o_.id_mask);
             }
-            if (fmt == Format::Ogg && !ok)
-                return true;
-            st_.parsed++;
+            std::string name_key = t.sub ? rel + "#" + std::to_string(t.sub) : rel;
+            for (uint64_t salt = 0;; salt++) {
+                t.id = hash64(name_key, salt) & o_.id_mask;
+                if (t.id == 0)
+                    t.id = 1;
+                if (ids_.insert(t.id))
+                    break;
+            }
         }
-        title = tags.title.empty() ? stem(name) : tags.title;
-        artist_names = tags.artists;
-        if (artist_names.empty())
-            artist_names.push_back("unknown artist");
-        std::string joined;
-        for (size_t i = 0; i < artist_names.size(); i++)
-            joined += (i ? ", " : "") + artist_names[i];
-        album = tags.album.empty() ? "unknown album" : tags.album;
-        album_artist = tags.album_artist.empty() ? joined : tags.album_artist;
-        t.title = pool_.append(title);
-        t.artist = pool_.add(joined);
-        t.genre = pool_.add(tags.genre);
-        album_title = pool_.add(album);
-        album_artist_off = pool_.add(album_artist);
-        t.track_no = (uint16_t)std::min(tags.track, 65535);
-        t.disc_no = (uint16_t)std::min(tags.disc, 65535);
-        t.year = (uint16_t)std::min(tags.year, 65535);
-        t.dur_ms = tags.dur_ms;
-        t.rate = tags.rate;
-        t.depth = tags.depth;
-        t.codec = (uint8_t)tags.codec;
-        t.track_gain = tags.track_gain;
-        t.album_gain = tags.album_gain;
-        t.track_peak = tags.track_peak;
-        t.album_peak = tags.album_peak;
-        if (tags.art.kind != ArtKind::None && tags.art.off <= 0xFFFFFFFFu) {
-            t.art_kind = (uint8_t)tags.art.kind;
-            t.art_off = (uint32_t)tags.art.off;
-            t.art_len = tags.art.len;
+        uint32_t idx = (uint32_t)tracks_.size();
+        if (old_track != kNone)
+            oldt_.new_of[old_track] = reuse ? idx : (idx | kReparsed);
+        t.album = album_of(album_title, album_artist_off);
+        AlbumBuild& ab = albums_[t.album];
+        if (!ab.year && t.year)
+            ab.year = t.year;
+        if (t.art_kind && !ab.embedded) {
+            ab.embedded = true;
+            ab.rec.art_track = idx;
+            ab.rec.art_name = kNone;
+            ab.rec.art_kind = t.art_kind;
+            ab.rec.art_off = t.art_off;
+            ab.rec.art_len = t.art_len;
+            ab.rec.art_mtime = (int64_t)sb.st_mtime;
+            ab.rec.art_size = (int64_t)sb.st_size;
+        } else if (!ab.embedded && ab.rec.art_track == kNone && dart.rank) {
+            ab.rec.art_track = idx;
+            ab.rec.art_name = pool_.add(dart.name);
+            ab.rec.art_kind = (uint8_t)(strcasecmp(dart.name.c_str() + dart.name.size() - 4, ".png") == 0 ? ArtKind::Png
+                                                                                                          : ArtKind::Jpeg);
+            ab.rec.art_off = 0;
+            ab.rec.art_len = (uint32_t)std::min<int64_t>(dart.size, 0xFFFFFFFF);
+            ab.rec.art_mtime = dart.mtime;
+            ab.rec.art_size = dart.size;
         }
-    }
-    if (old) {
-        t.id = old_->track(old->track).id;
-    } else {
-        if (!ids_ready_) {
-            ids_ready_ = true;
-            for (uint32_t i = 0; old_ && i < old_->tracks(); i++)
-                ids_.insert(old_->track(i).id & o_.id_mask);
+        track_link_first_.push_back((uint32_t)links_.size());
+        for (const std::string& n : artist_names) {
+            uint32_t a = artist_of(pool_.add(n));
+            if (std::find(links_.begin() + track_link_first_.back(), links_.end(), a) == links_.end())
+                links_.push_back(a);
         }
-        for (uint64_t salt = 0;; salt++) {
-            t.id = hash64(rel, salt) & o_.id_mask;
-            if (t.id == 0)
-                t.id = 1;
-            if (ids_.insert(t.id))
-                break;
-        }
-    }
-    uint32_t idx = (uint32_t)tracks_.size();
-    if (old)
-        oldt_.new_of[old->track] = reuse ? idx : (idx | kReparsed);
-    t.album = album_of(album_title, album_artist_off);
-    AlbumBuild& ab = albums_[t.album];
-    if (!ab.year && t.year)
-        ab.year = t.year;
-    if (t.art_kind && !ab.embedded) {
-        ab.embedded = true;
-        ab.rec.art_track = idx;
-        ab.rec.art_name = kNone;
-        ab.rec.art_kind = t.art_kind;
-        ab.rec.art_off = t.art_off;
-        ab.rec.art_len = t.art_len;
-        ab.rec.art_mtime = (int64_t)sb.st_mtime;
-        ab.rec.art_size = (int64_t)sb.st_size;
-    } else if (!ab.embedded && ab.rec.art_track == kNone && dart.rank) {
-        ab.rec.art_track = idx;
-        ab.rec.art_name = pool_.add(dart.name);
-        ab.rec.art_kind = (uint8_t)(strcasecmp(dart.name.c_str() + dart.name.size() - 4, ".png") == 0 ? ArtKind::Png
-                                                                                                      : ArtKind::Jpeg);
-        ab.rec.art_off = 0;
-        ab.rec.art_len = (uint32_t)std::min<int64_t>(dart.size, 0xFFFFFFFF);
-        ab.rec.art_mtime = dart.mtime;
-        ab.rec.art_size = dart.size;
-    }
-    track_link_first_.push_back((uint32_t)links_.size());
-    for (const std::string& n : artist_names) {
-        uint32_t a = artist_of(pool_.add(n));
-        if (std::find(links_.begin() + track_link_first_.back(), links_.end(), a) == links_.end())
-            links_.push_back(a);
-    }
-    bool same_slot = reuse && old->track == idx;
-    if (!writing_ && !same_slot && !start_paths(idx))
-        return false;
-    if (writing_) {
-        PathRec pr{t.id, (int64_t)sb.st_mtime, (int64_t)sb.st_size, rel};
-        if (!paths_.add(pr, t.path)) {
-            write_failed_ = true;
+        bool same_slot = reuse && old_track == idx;
+        if (!writing_ && !same_slot && !start_paths(idx))
             return false;
+        if (writing_ && !first) {
+            t.path = tracks_.back().path;
+        } else if (writing_) {
+            PathRec pr{t.id, (int64_t)sb.st_mtime, (int64_t)sb.st_size, rel, cue_mtime, cue_size};
+            if (!paths_.add(pr, t.path)) {
+                write_failed_ = true;
+                return false;
+            }
         }
+        first = false;
+        tracks_.push_back(t);
+        if (found_)
+            found_->store((int)tracks_.size(), std::memory_order_relaxed);
+        return true;
+    };
+
+    const OldRec* old = oldt_.find(key, key2, -1);
+    if (old && old->stamp == ((uint32_t)sb.st_mtime ^ cue_stamp(cue_mtime, cue_size)) &&
+        old->size == (uint32_t)sb.st_size) {
+        uint32_t off = old_->track(old->track).path;
+        for (uint32_t j = old->track; j < old_->tracks() && old_->track(j).path == off; j++) {
+            const LibTrack& ot = old_->track(j);
+            const LibAlbum& oa = old_->album(ot.album);
+            LibTrack t = ot;
+            t.title = pool_.append(old_->str(ot.title));
+            t.artist = pool_.add(old_->str(ot.artist));
+            t.genre = pool_.add(old_->str(ot.genre));
+            uint32_t album_title = pool_.add(old_->str(oa.title));
+            st_.reused++;
+            if (!add(t, j, true, album_title, pool_.add(old_->str(oa.artist)), {}))
+                return false;
+        }
+        return true;
     }
-    tracks_.push_back(t);
-    if (found_)
-        found_->store((int)tracks_.size(), std::memory_order_relaxed);
+
+    Tags tags;
+    bool ok = false;
+    bool skip = std::find(skip_.begin(), skip_.end(), rel) != skip_.end();
+    if (skip) {
+        st_.skipped++;
+    } else {
+        marker_.name(rel);
+        int fd = ::open((o_.root + "/" + rel).c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0) {
+            if (io_failed(errno))
+                return false;
+        } else {
+            errno = 0;
+            ok = read_tags(fd, (uint64_t)sb.st_size, fmt, tags);
+            int err = errno;
+            posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+            ::close(fd);
+            if (io_failed(err))
+                return false;
+        }
+        if (fmt == Format::Ogg && !ok)
+            return true;
+        st_.parsed++;
+    }
+    CueSheet cs;
+    bool cued = false;
+    if (sheet) {
+        cs = sheet->cue;
+        cued = true;
+    } else if (!tags.cue_text.empty()) {
+        cued = parse_cue((const uint8_t*)tags.cue_text.data(), tags.cue_text.size(), cs) && cs.files <= 1;
+    }
+    if (!cued && !tags.cue_block.empty())
+        cued = parse_cue_block(tags.cue_block.data(), tags.cue_block.size(), tags.rate, cs);
+    if (cued && !sheet && cs.tracks.size() == 1 && cs.tracks[0].begin_ms == 0 && cs.tracks[0].end_ms == 0)
+        cued = false;
+    if (cued && tags.dur_ms) {
+        cs.tracks.erase(std::remove_if(cs.tracks.begin(), cs.tracks.end(),
+                                       [&](const CueTrack& k) { return k.begin_ms >= tags.dur_ms; }),
+                        cs.tracks.end());
+        if (!cs.tracks.empty() && cs.tracks.back().end_ms > tags.dur_ms)
+            cs.tracks.back().end_ms = 0;
+        cued = !cs.tracks.empty();
+    }
+    std::vector<std::string> artist_names = tags.artists;
+    if (artist_names.empty())
+        artist_names.push_back("unknown artist");
+    auto join = [](const std::vector<std::string>& v) {
+        std::string joined;
+        for (size_t i = 0; i < v.size(); i++)
+            joined += (i ? ", " : "") + v[i];
+        return joined;
+    };
+    std::string album = tags.album.empty() ? "unknown album" : tags.album;
+    std::string album_artist = tags.album_artist.empty() ? join(artist_names) : tags.album_artist;
+    LibTrack t{};
+    t.genre = pool_.add(tags.genre);
+    t.track_no = (uint16_t)std::min(tags.track, 65535);
+    t.disc_no = (uint16_t)std::min(tags.disc, 65535);
+    t.year = (uint16_t)std::min(tags.year, 65535);
+    t.dur_ms = tags.dur_ms;
+    t.rate = tags.rate;
+    t.depth = tags.depth;
+    t.codec = (uint8_t)tags.codec;
+    t.track_gain = tags.track_gain;
+    t.album_gain = tags.album_gain;
+    t.track_peak = tags.track_peak;
+    t.album_peak = tags.album_peak;
+    if (tags.art.kind != ArtKind::None && tags.art.off <= 0xFFFFFFFFu) {
+        t.art_kind = (uint8_t)tags.art.kind;
+        t.art_off = (uint32_t)tags.art.off;
+        t.art_len = tags.art.len;
+    }
+    if (!cued) {
+        t.title = pool_.append(tags.title.empty() ? stem(name) : tags.title);
+        t.artist = pool_.add(join(artist_names));
+        uint32_t album_title = pool_.add(album);
+        const OldRec* o = oldt_.find(key, key2, 0);
+        return add(t, o ? o->track : kNone, false, album_title, pool_.add(album_artist), artist_names);
+    }
+    if (!cs.performer.empty())
+        album_artist = cs.performer;
+    uint32_t album_title = pool_.add(cs.title.empty() ? album : cs.title);
+    uint32_t album_artist_off = pool_.add(album_artist);
+    if (!cs.genre.empty())
+        t.genre = pool_.add(cs.genre);
+    if (cs.disc)
+        t.disc_no = (uint16_t)cs.disc;
+    if (cs.year)
+        t.year = (uint16_t)cs.year;
+    if (cs.album_gain != kNoGain) {
+        t.album_gain = cs.album_gain;
+        t.album_peak = cs.album_peak;
+    }
+    for (const CueTrack& k : cs.tracks) {
+        LibTrack c = t;
+        char num[16];
+        snprintf(num, sizeof num, "track %02d", k.number);
+        std::vector<std::string> names = !k.performer.empty()        ? split_artists({k.performer}, album_artist)
+                                         : !cs.performer.empty()      ? split_artists({cs.performer}, album_artist)
+                                         : !tags.album_artist.empty() ? std::vector<std::string>{tags.album_artist}
+                                                                      : artist_names;
+        c.title = pool_.append(k.title.empty() ? std::string(num) : k.title);
+        c.artist = pool_.add(join(names));
+        c.track_no = (uint16_t)k.number;
+        c.sub = (uint8_t)k.number;
+        c.begin_ms = k.begin_ms;
+        c.end_ms = k.end_ms;
+        c.dur_ms = k.end_ms ? k.end_ms - k.begin_ms : tags.dur_ms > k.begin_ms ? tags.dur_ms - k.begin_ms : 0;
+        c.track_gain = k.gain;
+        c.track_peak = k.peak;
+        const OldRec* o = oldt_.find(key, key2, k.number);
+        if (!add(c, o ? o->track : kNone, false, album_title, album_artist_off, names))
+            return false;
+    }
     return true;
 }
 
 bool Scan::walk()
 {
     std::vector<std::string> stack{""};
-    std::vector<std::pair<std::string, struct stat>> files;
+    std::vector<std::pair<std::string, struct stat>> files, cues;
     std::vector<std::string> names, subdirs;
+    std::vector<Sheet> sheets;
+    std::vector<const Sheet*> sheet_of;
+    std::vector<uint8_t> raw;
     while (!stack.empty()) {
         if (cancelled())
             return false;
@@ -591,6 +716,7 @@ bool Scan::walk()
         }
         std::sort(names.begin(), names.end());
         files.clear();
+        cues.clear();
         subdirs.clear();
         DirArt art;
         for (const std::string& n : names) {
@@ -616,6 +742,8 @@ bool Scan::walk()
                 }
                 if (format_of(n.c_str()) != Format::None)
                     files.push_back({n, sb});
+                else if (n.size() > 4 && strcasecmp(n.c_str() + n.size() - 4, ".cue") == 0)
+                    cues.push_back({n, sb});
                 else if (is_playlist(n.c_str()))
                     st_.playlists.push_back(rel.empty() ? n : rel + "/" + n);
                 else if (!lone_tmp(n).empty() && !std::binary_search(names.begin(), names.end(), lone_tmp(n)))
@@ -625,10 +753,39 @@ bool Scan::walk()
         closedir(d);
         for (auto it = subdirs.rbegin(); it != subdirs.rend(); ++it)
             stack.push_back(*it);
-        for (auto& f : files) {
+        sheets.clear();
+        for (auto& c : cues) {
+            Sheet sh;
+            sh.name = c.first;
+            sh.mtime = (int64_t)c.second.st_mtime;
+            sh.size = (int64_t)c.second.st_size;
+            errno = 0;
+            if (files.empty() || !read_file(abs + "/" + c.first, raw, kCueCap + 3)) {
+                if (io_failed(errno)) {
+                    st_.error = abs + "/" + c.first + ": " + strerror(errno);
+                    return false;
+                }
+                continue;
+            }
+            if (!parse_cue(raw.data(), raw.size(), sh.cue))
+                continue;
+            if (sh.cue.files > 1)
+                fprintf(stderr, "funeos: scan: %s/%s names %d files, not used\n", rel.c_str(), c.first.c_str(),
+                        sh.cue.files);
+            else
+                sheets.push_back(std::move(sh));
+        }
+        sheet_of.assign(files.size(), nullptr);
+        for (const Sheet& sh : sheets) {
+            int i = sheet_target(files, sh);
+            if (i >= 0 && !sheet_of[i])
+                sheet_of[i] = &sh;
+        }
+        for (size_t k = 0; k < files.size(); k++) {
+            auto& f = files[k];
             if (cancelled())
                 return false;
-            if (!file(rel.empty() ? f.first : rel + "/" + f.first, f.first.c_str(), f.second, art)) {
+            if (!file(rel.empty() ? f.first : rel + "/" + f.first, f.first.c_str(), f.second, art, sheet_of[k])) {
                 if (st_.error.empty())
                     st_.error = rel + "/" + f.first + ": read failed";
                 return false;
@@ -792,6 +949,10 @@ bool Scan::start_paths(uint32_t upto)
     }
     PathRec r;
     for (uint32_t i = 0; i < upto; i++) {
+        if (i && old_->track(i).path == old_->track(i - 1).path) {
+            tracks_[i].path = tracks_[i - 1].path;
+            continue;
+        }
         if (!read_path_rec(old_->paths_fd(), old_->track(i).path, r) || !paths_.add(r, tracks_[i].path)) {
             write_failed_ = true;
             st_.error = paths_path_ + ": copy failed";

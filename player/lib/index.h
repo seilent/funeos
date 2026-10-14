@@ -6,7 +6,7 @@
 
 namespace fd {
 
-constexpr uint32_t kLibVersion = 2;
+constexpr uint32_t kLibVersion = 3;
 constexpr uint32_t kNone = 0xFFFFFFFFu;
 
 struct LibTrack {
@@ -70,6 +70,7 @@ struct PathRec {
     uint64_t id;
     int64_t mtime, size;
     std::string path;
+    int64_t cue_mtime = 0, cue_size = 0;
 };
 
 class Snapshot {

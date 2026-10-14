@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <unordered_map>
+#include <utility>
 
 #include "../core/log.h"
 #include "util.h"
@@ -84,17 +85,22 @@ std::string m3u_text(const std::vector<uint8_t>& raw, bool m3u8)
     return latin1_to_utf8(p, n);
 }
 
-std::vector<std::string> m3u_entries(const std::string& text, const std::string& dir, const std::string& root)
+std::vector<std::pair<std::string, int>> m3u_entries(const std::string& text, const std::string& dir,
+                                                     const std::string& root)
 {
-    std::vector<std::string> out;
+    std::vector<std::pair<std::string, int>> out;
     size_t a = 0;
+    int cue = 0;
     while (a < text.size()) {
         size_t b = text.find('\n', a);
         std::string line = trim(std::string_view(text).substr(a, b == std::string::npos ? std::string::npos : b - a));
         a = b == std::string::npos ? text.size() : b + 1;
-        if (line.empty() || line[0] == '#')
-            continue;
-        out.push_back(m3u_rel(line, dir, root));
+        if (line.empty())
+            cue = 0;
+        else if (line[0] == '#')
+            cue = m3u_cue(line) ? m3u_cue(line) : cue;
+        else
+            out.push_back({m3u_rel(line, dir, root), std::exchange(cue, 0)});
     }
     return out;
 }
@@ -117,8 +123,9 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
             auto it = std::lower_bound(at.begin(), at.end(), std::make_pair(off, 0u));
             if (it == at.end() || it->first != off || s.track(it->second).id != rec.id)
                 continue;
-            exact[rec.path] = it->second;
-            auto f = folded.emplace(m3u_fold(rec.path), it->second);
+            uint32_t k = (uint32_t)(it - at.begin());
+            exact[rec.path] = k;
+            auto f = folded.emplace(m3u_fold(rec.path), k);
             if (!f.second)
                 f.first->second = kNone;
         }
@@ -134,16 +141,21 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
         size_t dot = base.rfind('.');
         pl.name = dot == std::string::npos ? base : base.substr(0, dot);
         std::string dir = rel.find('/') == std::string::npos ? "" : dir_of(rel);
-        for (const std::string& e : m3u_entries(m3u_text(raw, ends_with_ci(rel.c_str(), ".m3u8")), dir, root)) {
-            auto x = exact.find(e);
-            if (x != exact.end()) {
-                pl.tracks.push_back(x->second);
+        auto add = [&](uint32_t k, int cue) {
+            uint32_t off = at[k].first;
+            bool whole = s.track(at[k].second).sub == 0;
+            size_t was = pl.tracks.size();
+            for (; k < at.size() && at[k].first == off; k++)
+                if (whole || !cue || s.track(at[k].second).sub == cue)
+                    pl.tracks.push_back(at[k].second);
+            return pl.tracks.size() > was;
+        };
+        for (const auto& e : m3u_entries(m3u_text(raw, ends_with_ci(rel.c_str(), ".m3u8")), dir, root)) {
+            auto x = exact.find(e.first);
+            if (x != exact.end() && add(x->second, e.second))
                 continue;
-            }
-            auto f = folded.find(m3u_fold(e));
-            if (f != folded.end() && f->second != kNone)
-                pl.tracks.push_back(f->second);
-            else
+            auto f = folded.find(m3u_fold(e.first));
+            if (x != exact.end() || f == folded.end() || f->second == kNone || !add(f->second, e.second))
                 pl.skipped++;
         }
         if (pl.skipped)
@@ -222,6 +234,7 @@ bool writable_list(const std::string& source)
 
 void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir)
 {
+    snap_ = snap;
     std::unordered_map<uint64_t, std::vector<size_t>> want;
     auto alias = [this](const M3uItem& it) {
         auto a = alias_.find(m3u_fold(it.rel));
@@ -230,13 +243,14 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir)
     for (size_t i = 0; i < doc.items.size(); i++) {
         M3uItem& it = doc.items[i];
         it.ref = kNone;
+        it.run = 1;
         if (!it.entry || it.rel.empty())
             continue;
-        std::string other = alias(it);
+        std::string other = alias(it), tail = it.cue ? "#" + std::to_string(it.cue) : "";
         for (const std::string* p : {&it.rel, &other})
             if (!p->empty())
                 for (uint64_t salt = 0; salt < 4; salt++)
-                    want[hash64(*p, salt)].push_back(i);
+                    want[hash64(*p + tail, salt)].push_back(i);
     }
     PathRec rec;
     for (uint32_t t = 0; snap && !want.empty() && t < snap->tracks(); t++) {
@@ -249,20 +263,35 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir)
                 if (!read && !snap->path(t, rec))
                     break;
                 read = true;
-                if (rec.path == doc.items[i].rel || rec.path == alias(doc.items[i]))
+                if ((rec.path == doc.items[i].rel || rec.path == alias(doc.items[i])) &&
+                    snap->track(t).sub == doc.items[i].cue)
                     doc.items[i].ref = t;
             }
     }
+    auto pick = [snap](uint32_t first, int cue) {
+        if (!cue || !snap->track(first).sub)
+            return first;
+        for (uint32_t t = first; t < snap->tracks() && snap->track(t).path == snap->track(first).path; t++)
+            if (snap->track(t).sub == cue)
+                return t;
+        return kNone;
+    };
     std::unordered_map<std::string, std::vector<size_t>> folded;
     bool fresh = false;
     uint64_t stamp = snap ? snap->head().paths_stamp : 0;
     if (stamp != fold_stamp_) {
         tried_.clear();
+        first_.clear();
         fold_stamp_ = stamp;
     }
     for (size_t i = 0; i < doc.items.size(); i++)
         if (doc.items[i].entry && !doc.items[i].rel.empty() && doc.items[i].ref == kNone) {
             std::string k = m3u_fold(doc.items[i].rel);
+            auto f = first_.find(k);
+            if (snap && f != first_.end()) {
+                doc.items[i].ref = pick(f->second, doc.items[i].cue);
+                continue;
+            }
             fresh = fresh || !tried_.count(k);
             folded[k].push_back(i);
         }
@@ -291,10 +320,15 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir)
         for (const auto& h : hit)
             if (h.second.first != kNone) {
                 alias_[h.first] = h.second.second;
+                first_[h.first] = h.second.first;
                 for (size_t i : folded[h.first])
-                    doc.items[i].ref = h.second.first;
+                    doc.items[i].ref = pick(h.second.first, doc.items[i].cue);
             }
     }
+    for (M3uItem& it : doc.items)
+        if (expand && snap && it.entry && !it.cue && it.ref != kNone && snap->track(it.ref).sub)
+            while (it.ref + it.run < snap->tracks() && snap->track(it.ref + it.run).path == snap->track(it.ref).path)
+                it.run++;
     index();
 }
 
@@ -304,9 +338,9 @@ void ListDoc::index()
     list.skipped = 0;
     for (const M3uItem& it : doc.items)
         if (it.entry) {
-            if (it.ref != kNone)
-                list.tracks.push_back(it.ref);
-            else
+            for (uint32_t k = 0; it.ref != kNone && k < it.run; k++)
+                list.tracks.push_back(it.ref + k);
+            if (it.ref == kNone)
                 list.skipped++;
         }
 }
@@ -321,7 +355,7 @@ int ListDoc::add(const Snapshot& s, const std::vector<uint32_t>& tracks, bool to
     for (uint32_t t : tracks) {
         if (t >= s.tracks() || (unique && !have.insert(t).second) || !s.path(t, rec))
             continue;
-        doc.items[m3u_insert(doc, top ? (size_t)n : SIZE_MAX, rec.path, dir)].ref = t;
+        doc.items[m3u_insert(doc, top ? (size_t)n : SIZE_MAX, rec.path, dir, s.track(t).sub)].ref = t;
         n++;
     }
     if (n)
@@ -332,16 +366,47 @@ int ListDoc::add(const Snapshot& s, const std::vector<uint32_t>& tracks, bool to
 long ListDoc::entry_of(size_t row, uint32_t track) const
 {
     size_t k = 0;
-    for (size_t i = 0; i < doc.items.size(); i++)
-        if (doc.items[i].entry && doc.items[i].ref != kNone && k++ == row) {
-            if (doc.items[i].ref == track)
+    for (size_t i = 0; i < doc.items.size(); i++) {
+        const M3uItem& it = doc.items[i];
+        if (!it.entry || it.ref == kNone)
+            continue;
+        if (row < k + it.run) {
+            if (it.ref + (row - k) == track)
                 return (long)i;
             break;
         }
-    for (size_t i = 0; i < doc.items.size(); i++)
-        if (doc.items[i].entry && doc.items[i].ref == track)
+        k += it.run;
+    }
+    for (size_t i = 0; i < doc.items.size(); i++) {
+        const M3uItem& it = doc.items[i];
+        if (it.entry && it.ref != kNone && track >= it.ref && track - it.ref < it.run)
             return (long)i;
+    }
     return -1;
+}
+
+long ListDoc::unfold(long i, uint32_t track)
+{
+    M3uItem& it = doc.items[(size_t)i];
+    if (it.run <= 1 || !snap_)
+        return i;
+    uint32_t ref = it.ref, run = it.run;
+    std::vector<int> cues;
+    for (uint32_t k = 0; k < run; k++)
+        cues.push_back(snap_->track(ref + k).sub);
+    m3u_split(doc, (size_t)i, cues);
+    for (uint32_t k = 0; k < run; k++)
+        doc.items[(size_t)i + k].ref = ref + k;
+    return i + (long)(track - ref);
+}
+
+size_t ListDoc::row_of(size_t i) const
+{
+    size_t row = 0;
+    for (size_t k = 0; k < i; k++)
+        if (doc.items[k].entry && doc.items[k].ref != kNone)
+            row += doc.items[k].run;
+    return row;
 }
 
 bool ListDoc::remove_row(size_t row, uint32_t track)
@@ -349,23 +414,29 @@ bool ListDoc::remove_row(size_t row, uint32_t track)
     long i = entry_of(row, track);
     if (i < 0)
         return false;
-    m3u_erase(doc, (size_t)i);
+    m3u_erase(doc, (size_t)unfold(i, track));
     index();
     return true;
 }
 
-bool ListDoc::move_row(size_t row, uint32_t track, int d)
+long ListDoc::move_row(size_t row, uint32_t track, int d)
 {
     long i = entry_of(row, track);
     if (i < 0 || d == 0)
-        return false;
+        return -1;
+    size_t at = row_of((size_t)i) + (track - doc.items[(size_t)i].ref);
+    if ((d > 0 && at + 1 >= list.tracks.size()) || (d < 0 && at == 0))
+        return -1;
+    i = unfold(i, track);
     for (long j = i + (d > 0 ? 1 : -1); j >= 0 && j < (long)doc.items.size(); j += d > 0 ? 1 : -1)
         if (doc.items[(size_t)j].entry && doc.items[(size_t)j].ref != kNone) {
+            size_t step = doc.items[(size_t)j].run;
             m3u_swap(doc, (size_t)i, (size_t)j);
             index();
-            return true;
+            return (long)(d > 0 ? at + step : at - step);
         }
-    return false;
+    index();
+    return -1;
 }
 
 }

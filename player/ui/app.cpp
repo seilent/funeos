@@ -2263,6 +2263,7 @@ void App::player_prefs(const Prefs& p)
     player_->set_max_volume(p.max_volume);
     player_->set_balance(p.balance);
     player_->set_filter(p.filter);
+    player_->set_replaygain(p.replaygain);
 }
 
 void App::full_redraw()

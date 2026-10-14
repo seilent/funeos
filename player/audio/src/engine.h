@@ -50,9 +50,18 @@ struct StreamStat {
     uint32_t xruns = 0;
 };
 
+struct QueueEntry {
+    std::string path;
+    uint32_t begin_ms = 0, end_ms = 0;
+    int32_t gain = 0;
+
+    QueueEntry() = default;
+    QueueEntry(std::string p, int32_t g = 0) : path(std::move(p)), gain(g) {}
+};
+
 struct DecodeCmd {
     enum Type : uint8_t { Play, Edit, Seek, Extend, Hold, Reopen, Live, LiveEnd } type;
-    std::vector<std::string>* queue;
+    std::vector<QueueEntry>* queue;
     std::vector<uint32_t>* keys;
     uint32_t index;
     uint64_t frame;
@@ -78,10 +87,10 @@ public:
     bool start(int rt_priority);
     void stop();
 
-    void play(const std::vector<std::string>& queue, uint32_t index, uint64_t frame = 0,
+    void play(const std::vector<QueueEntry>& queue, uint32_t index, uint64_t frame = 0,
               const std::vector<uint32_t>* keys = nullptr);
-    void edit(const std::vector<std::string>& queue, uint32_t current, const std::vector<uint32_t>* keys = nullptr);
-    void extend(const std::vector<std::string>& more, const std::vector<uint32_t>* keys = nullptr);
+    void edit(const std::vector<QueueEntry>& queue, uint32_t current, const std::vector<uint32_t>* keys = nullptr);
+    void extend(const std::vector<QueueEntry>& more, const std::vector<uint32_t>* keys = nullptr);
     void seek(uint64_t frame);
     void seek_key(uint64_t frame, uint32_t key);
     void pause();

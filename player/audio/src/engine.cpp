@@ -213,20 +213,20 @@ static std::vector<uint32_t>* copy_keys(const std::vector<uint32_t>* keys)
     return keys ? new std::vector<uint32_t>(*keys) : nullptr;
 }
 
-void Engine::play(const std::vector<std::string>& queue, uint32_t index, uint64_t frame,
+void Engine::play(const std::vector<QueueEntry>& queue, uint32_t index, uint64_t frame,
                   const std::vector<uint32_t>* keys)
 {
-    push_cmd(DecodeCmd{DecodeCmd::Play, new std::vector<std::string>(queue), copy_keys(keys), index, frame, 0, false});
+    push_cmd(DecodeCmd{DecodeCmd::Play, new std::vector<QueueEntry>(queue), copy_keys(keys), index, frame, 0, false});
 }
 
-void Engine::edit(const std::vector<std::string>& queue, uint32_t current, const std::vector<uint32_t>* keys)
+void Engine::edit(const std::vector<QueueEntry>& queue, uint32_t current, const std::vector<uint32_t>* keys)
 {
-    push_cmd(DecodeCmd{DecodeCmd::Edit, new std::vector<std::string>(queue), copy_keys(keys), current, 0, 0, false});
+    push_cmd(DecodeCmd{DecodeCmd::Edit, new std::vector<QueueEntry>(queue), copy_keys(keys), current, 0, 0, false});
 }
 
-void Engine::extend(const std::vector<std::string>& more, const std::vector<uint32_t>* keys)
+void Engine::extend(const std::vector<QueueEntry>& more, const std::vector<uint32_t>* keys)
 {
-    push_cmd(DecodeCmd{DecodeCmd::Extend, new std::vector<std::string>(more), copy_keys(keys), 0, 0, 0, false});
+    push_cmd(DecodeCmd{DecodeCmd::Extend, new std::vector<QueueEntry>(more), copy_keys(keys), 0, 0, 0, false});
 }
 
 void Engine::seek(uint64_t frame)
@@ -482,11 +482,12 @@ void Engine::decode_loop()
 {
     dec_tid_ = thread_id();
     setpriority(PRIO_PROCESS, id_t(dec_tid_.load()), -5);
-    std::vector<std::string> queue;
+    std::vector<QueueEntry> queue;
     std::vector<uint32_t> keys;
     std::unique_ptr<Decoder> dec;
     uint32_t cur = 0;
     uint32_t gen = 0;
+    int32_t gain_q = kUnityGain;
     uint32_t next_gen = 1;
     uint32_t end_gen = 0;
     uint64_t frame = 0;
@@ -635,6 +636,7 @@ void Engine::decode_loop()
             r->fmt = PcmFormat{live_fmt.rate, live_fmt.channels, uint8_t(ring_bytes), live_fmt.bits,
                                uint8_t(kLiveFlag | (live_pace ? kLivePaced : 0))};
             r->frames = whole;
+            r->gain_q = kUnityGain;
             r->start_frame = frame;
             ring_.commit(r);
             frame += whole;
@@ -643,17 +645,17 @@ void Engine::decode_loop()
     };
     auto preload_next = [&]() {
         next_path.clear();
-        if (cur + 1 < queue.size() && ra_.open_next(queue[cur + 1]))
-            next_path = queue[cur + 1];
+        if (cur + 1 < queue.size() && ra_.open_next(queue[cur + 1].path))
+            next_path = queue[cur + 1].path;
     };
     auto open_track = [&](uint32_t i, uint64_t at, bool announce) {
         dec.reset();
         while (i < queue.size()) {
-            const std::string& p = queue[i];
+            const std::string& p = queue[i].path;
             bool ok = (ra_.has_next() && next_path == p) ? ra_.rotate() : ra_.open_current(p);
             next_path.clear();
-            if (i + 1 < queue.size() && ra_.open_next(queue[i + 1]))
-                next_path = queue[i + 1];
+            if (i + 1 < queue.size() && ra_.open_next(queue[i + 1].path))
+                next_path = queue[i + 1].path;
             if (!ok) {
                 event(EngineEvent::ReadFailed, key_of(i));
                 i++;
@@ -676,6 +678,7 @@ void Engine::decode_loop()
             }
             cur = i;
             gen = next_gen++;
+            gain_q = queue[i].gain ? db_to_q(queue[i].gain / 100.0) : kUnityGain;
             hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at};
             frame = at;
             if (announce)
@@ -891,7 +894,7 @@ void Engine::decode_loop()
             continue;
         if (n <= 0) {
             if (n < 0 || (dec->length() && frame < dec->length())) {
-                fprintf(stderr, "funeos: decode %s: %s at frame %llu\n", queue[cur].c_str(),
+                fprintf(stderr, "funeos: decode %s: %s at frame %llu\n", queue[cur].path.c_str(),
                         dec->error().empty() ? "read failed" : dec->error().c_str(), (unsigned long long)frame);
                 event(EngineEvent::DecodeFailed, key_of(cur));
             }
@@ -903,6 +906,7 @@ void Engine::decode_loop()
         r->track = key_of(cur);
         r->fmt = f;
         r->frames = uint32_t(n);
+        r->gain_q = gain_q;
         r->start_frame = frame;
         ring_.commit(r);
         frame += uint64_t(n);

@@ -45,6 +45,7 @@ struct RecHeader {
     uint32_t track;
     PcmFormat fmt;
     uint32_t frames;
+    int32_t gain_q;
     uint64_t start_frame;
 };
 

@@ -759,6 +759,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                   : which == "filter"     ? K::Filter
                   : which == "clock"      ? K::ClockFormat
                   : which == "percent"    ? K::BatteryPercent
+                  : which == "replaygain" ? K::Replaygain
                                           : K::VolumeStep;
             open(at, k);
             int turns = num(4, 0);
@@ -1550,7 +1551,7 @@ int main(int argc, char** argv)
     std::string dev_play = env("FUNEOS_PLAY", "");
     if (engine && !dev_play.empty()) {
         player.set_volume(std::min(player.volume(), 60), 0);
-        engine->play(std::vector<std::string>(500, dev_play), 0);
+        engine->play(std::vector<fa::QueueEntry>(500, fa::QueueEntry(dev_play)), 0);
         log_info("funeos: dev play %s, volume %d\n", dev_play.c_str(), player.volume());
     } else if (!safe) {
         player.restore();

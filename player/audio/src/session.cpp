@@ -12,27 +12,27 @@ void Session::feed(bool fresh, uint64_t frame)
 {
     if (q_->empty())
         return;
-    std::vector<std::string> paths;
+    std::vector<QueueEntry> entries;
     std::vector<uint32_t> keys;
     uint32_t slot = q_->current_slot();
     uint32_t row = q_->row_at(slot);
-    paths.push_back(q_->path(row));
+    entries.push_back(entry(row));
     keys.push_back(q_->key(row));
     last_slot_ = slot;
     for (uint32_t s : q_->follow(slot, kAhead)) {
         uint32_t r = q_->row_at(s);
-        paths.push_back(q_->path(r));
+        entries.push_back(entry(r));
         keys.push_back(q_->key(r));
         last_slot_ = s;
     }
     cur_key_ = keys[0];
     if (fresh) {
-        eng_->play(paths, 0, frame, &keys);
+        eng_->play(entries, 0, frame, &keys);
         expecting_ = true;
         pos_valid_ = false;
         start_pos_ = frame;
     } else {
-        eng_->edit(paths, 0, &keys);
+        eng_->edit(entries, 0, &keys);
     }
 }
 
@@ -43,16 +43,16 @@ void Session::top_up()
     uint32_t ahead = eng_->queued_ahead();
     if (ahead >= kAhead / 2)
         return;
-    std::vector<std::string> paths;
+    std::vector<QueueEntry> entries;
     std::vector<uint32_t> keys;
     for (uint32_t s : q_->follow(last_slot_, kAhead - ahead)) {
         uint32_t r = q_->row_at(s);
-        paths.push_back(q_->path(r));
+        entries.push_back(entry(r));
         keys.push_back(q_->key(r));
         last_slot_ = s;
     }
-    if (!paths.empty())
-        eng_->extend(paths, &keys);
+    if (!entries.empty())
+        eng_->extend(entries, &keys);
 }
 
 void Session::play_slot(uint32_t slot, uint64_t frame, bool paused)
@@ -164,6 +164,14 @@ void Session::requeue()
         play_slot(q_->current_slot(), 0, status_ == Status::Paused);
     else
         feed(false, 0);
+}
+
+void Session::regain()
+{
+    if (status_ == Status::Paused && !yielded_ && !q_->empty())
+        play_slot(q_->current_slot(), position(), true);
+    else
+        requeue();
 }
 
 void Session::stop_all()

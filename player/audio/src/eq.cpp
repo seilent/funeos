@@ -347,15 +347,6 @@ void eq_reset(EqState& st)
     memset(&st, 0, sizeof st);
 }
 
-static inline int32_t sat32(int64_t v)
-{
-    if (v > INT32_MAX)
-        return INT32_MAX;
-    if (v < INT32_MIN)
-        return INT32_MIN;
-    return int32_t(v);
-}
-
 static inline int32_t clamp_sig(int64_t v)
 {
     if (uint64_t(v + kSigMax) > uint64_t(2 * kSigMax))
@@ -469,7 +460,7 @@ void eq_run(const EqRateRow& row, EqState& st, int32_t* buf, uint32_t frames, ui
 void gain_run(int32_t gain_q, int32_t* buf, uint32_t samples)
 {
     for (uint32_t i = 0; i < samples; i++)
-        buf[i] = sat32((int64_t(buf[i]) * gain_q) >> kCoefFrac);
+        buf[i] = clamp_sig((int64_t(buf[i]) * gain_q) >> kCoefFrac);
 }
 
 }

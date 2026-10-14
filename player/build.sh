@@ -276,7 +276,8 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     settings:500:editkey:balance settings:500:editkey:balance:7 settings:500:editkey:balance:20
     settings:500:editkey:filter:1 settings:500:editkey:filter:2 settings:500:editkey:filter:3
     settings:500:editkey:filter:4 settings:500:editkey:filter:5 settings:500:editkey:filter:6
-    settings:500:editkey:filter:7 settings:500:editkey:clock:1 settings:500:editkey:percent:1
+    settings:500:editkey:filter:7 settings:500:editkey:replaygain settings:500:editkey:replaygain:1
+    settings:500:editkey:replaygain:2 settings:500:editkey:clock:1 settings:500:editkey:percent:1
     clock:1000 clock:1000:12h clock:1000:percent clock:1000:12h:percent clock:1000:off:percent clock:1000:old
     clock:1000:album clock:500:saver clock:500:saver:12h clock:500:saver:old settings:500:sleep settings:500:idle
     settings:500:offkeys settings:110:folders

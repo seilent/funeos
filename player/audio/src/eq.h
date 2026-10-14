@@ -10,6 +10,7 @@ constexpr int kEqMaxChannels = 2;
 constexpr int kSigFrac = 27;
 constexpr int kCoefFrac = 29;
 constexpr int32_t kSigMax = (1 << 28) - 1;
+constexpr int32_t kUnityGain = 1 << kCoefFrac;
 
 enum class BandType : uint8_t { Off, Peak, LowShelf, HighShelf };
 

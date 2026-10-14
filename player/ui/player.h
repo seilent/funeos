@@ -13,6 +13,7 @@
 #include "../core/fx.h"
 #include "../lib/index.h"
 #include "eqstore.h"
+#include "prefs.h"
 #include "tokens.h"
 
 namespace fd {
@@ -22,6 +23,7 @@ class Persist;
 int volume_percent(int control);
 int volume_step(int control, int detents, int pct);
 int percent_volume(int pct);
+int replay_gain(const LibTrack& t, ReplayGain mode);
 
 class Player {
 public:
@@ -49,6 +51,7 @@ public:
     void set_full_range(bool on);
     void set_filter(int value);
     void set_balance(int half_db);
+    void set_replaygain(ReplayGain mode);
     void set_eq(const EqProfileI* p);
     uint32_t eq_applied() const { return eq_applied_; }
     bool eq_busy() const { return eq_busy_.load(); }
@@ -80,9 +83,11 @@ public:
     int64_t position_ms() const;
     std::string path() const { return q_.empty() ? std::string() : q_.path(q_.current_row()); }
     std::shared_ptr<const Snapshot> library() const { return snap_; }
+    uint32_t resolves() const { return resolves_; }
 
 private:
     uint32_t track_of_row(uint32_t row) const;
+    int32_t gain_of(uint32_t row) const;
     void paths_of(const std::vector<uint32_t>& tracks, std::vector<std::string>& paths, std::vector<uint32_t>& rows) const;
     bool move_one(uint32_t slot, int dir);
     uint32_t resolve(uint32_t row) const;
@@ -98,11 +103,14 @@ private:
     fa::Session session_;
     std::shared_ptr<const Snapshot> snap_;
     mutable std::vector<uint32_t> rows_;
+    mutable std::vector<uint32_t> by_id_;
+    mutable uint32_t resolves_ = 0;
     fa::Session::Status shown_ = fa::Session::Status::Stopped;
     int vol_ = fa::kSafeVolume;
     int step_pct_ = (int)(tok::volume_stepDefault >> kFxBits);
     int max_ = fa::kMaxVolume;
     bool full_ = false;
+    ReplayGain rg_ = ReplayGain::Off;
     std::thread eq_th_;
     std::mutex eq_mu_;
     std::condition_variable eq_cv_;

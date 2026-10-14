@@ -15,6 +15,7 @@ class Persist;
 enum class OutputPref : uint8_t { Auto, Headphones, Bluetooth };
 enum class OffKeys : uint8_t { All, PlayOnly, None };
 enum class ClockMode : uint8_t { H24, H12, Off };
+enum class ReplayGain : uint8_t { Off, Track, Album };
 
 struct Prefs {
     OutputPref output = OutputPref::Auto;
@@ -37,6 +38,7 @@ struct Prefs {
     int balance = 0;
     int max_volume = (int)(tok::settings_maxVolumeDefault >> kFxBits);
     int power_on_volume = 0;
+    ReplayGain replaygain = ReplayGain::Off;
 
     bool operator==(const Prefs& o) const
     {
@@ -47,7 +49,8 @@ struct Prefs {
                eq[0] == o.eq[0] && eq[1] == o.eq[1] && bt_role == o.bt_role && bt_codec == o.bt_codec &&
                bt_codec_headphones == o.bt_codec_headphones && bt_last_phone == o.bt_last_phone &&
                bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name && filter == o.filter &&
-               balance == o.balance && max_volume == o.max_volume && power_on_volume == o.power_on_volume;
+               balance == o.balance && max_volume == o.max_volume && power_on_volume == o.power_on_volume &&
+               replaygain == o.replaygain;
     }
     bool operator!=(const Prefs& o) const { return !(*this == o); }
 };

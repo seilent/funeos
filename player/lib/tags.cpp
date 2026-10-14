@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cmath>
 #include <cstring>
 #include <strings.h>
 #include <unistd.h>
@@ -135,7 +136,66 @@ std::string genre_name(const std::string& g)
 struct Fields {
     std::string title, album, album_artist, genre, track, disc, date;
     std::vector<std::string> artist, artists;
+    std::string gain[4], r128[2];
+    bool opus = false;
 };
+
+const char* kGainKeys[] = {"REPLAYGAIN_TRACK_GAIN", "REPLAYGAIN_ALBUM_GAIN", "REPLAYGAIN_TRACK_PEAK",
+                           "REPLAYGAIN_ALBUM_PEAK", "R128_TRACK_GAIN",       "R128_ALBUM_GAIN"};
+
+void upper(std::string& s)
+{
+    for (char& c : s)
+        if (c >= 'a' && c <= 'z')
+            c -= 32;
+}
+
+bool gain_tag(Fields& f, const std::string& k, const std::string& v)
+{
+    for (int i = 0; i < 6; i++)
+        if (k == kGainKeys[i]) {
+            set_if_empty(i < 4 ? f.gain[i] : f.r128[i - 4], v);
+            return true;
+        }
+    return false;
+}
+
+bool decimal(const std::string& s, double& out)
+{
+    size_t i = 0;
+    while (i < s.size() && s[i] == ' ')
+        i++;
+    bool neg = i < s.size() && s[i] == '-';
+    if (i < s.size() && (s[i] == '-' || s[i] == '+'))
+        i++;
+    double v = 0, scale = 1;
+    bool dot = false, any = false;
+    for (; i < s.size(); i++) {
+        if ((s[i] == '.' || s[i] == ',') && !dot) {
+            dot = true;
+            continue;
+        }
+        if (s[i] < '0' || s[i] > '9')
+            break;
+        any = true;
+        if (dot)
+            v += (s[i] - '0') * (scale /= 10);
+        else if (v < 1e6)
+            v = v * 10 + (s[i] - '0');
+    }
+    out = neg ? -v : v;
+    return any;
+}
+
+constexpr double kGainLimitDb = 51;
+
+bool centi_db(double db, int16_t& out)
+{
+    if (db < -kGainLimitDb || db > kGainLimitDb)
+        return false;
+    out = (int16_t)std::lround(db * 100);
+    return true;
+}
 
 void comment(Fields& f, const std::string& kv)
 {
@@ -146,7 +206,7 @@ void comment(Fields& f, const std::string& kv)
     for (char& c : k)
         if (c >= 'a' && c <= 'z')
             c -= 32;
-    if (v.empty())
+    if (v.empty() || gain_tag(f, k, v))
         return;
     if (k == "TITLE")
         set_if_empty(f.title, v);
@@ -178,6 +238,16 @@ void finish(Fields& f, Tags& t)
     t.track = leading_int(f.track);
     t.disc = leading_int(f.disc);
     t.year = year_of(f.date);
+    for (int i = 0; i < 2; i++) {
+        double v;
+        int16_t& g = i ? t.album_gain : t.track_gain;
+        if (f.opus && decimal(f.r128[i], v))
+            centi_db(v / 256 + 5, g);
+        else if (decimal(f.gain[i], v))
+            centi_db(v, g);
+        if (decimal(f.gain[2 + i], v) && v > 0)
+            (i ? t.album_peak : t.track_peak) = (uint16_t)std::lround(std::clamp(v * kPeakOne, 1.0, 65535.0));
+    }
 }
 
 void picture(Tags& t, ArtKind k, uint64_t off, uint64_t len, int type, int& best)
@@ -229,6 +299,16 @@ std::string id3_text(const uint8_t* p, size_t n, int enc, size_t* used = nullptr
     if (enc == 3)
         return trim(std::string((const char*)p, end));
     return text8((const char*)p, end);
+}
+
+void id3_gain(Fields& f, const std::vector<uint8_t>& b)
+{
+    if (b.size() < 2)
+        return;
+    size_t used = 0;
+    std::string k = id3_text(b.data() + 1, b.size() - 1, b[0], &used);
+    upper(k);
+    gain_tag(f, k, id3_text(b.data() + 1 + used, b.size() - 1 - used, b[0]));
 }
 
 std::vector<std::string> id3_values(const uint8_t* p, size_t n)
@@ -313,11 +393,15 @@ uint64_t parse_id3v2(const Reader& r, uint64_t base, Fields& f, Tags& t, int& be
             picture(t, sniff(r, data + p), data + p, len - p, type, best);
             continue;
         }
-        bool text = id[0] == 'T' && id != "TXXX" && id != "TXX";
-        if (!text || len > kTextCap || unsync)
+        bool txxx = id == "TXXX" || id == "TXX";
+        if (id[0] != 'T' || len > kTextCap || unsync)
             continue;
         if (!r.block(data, len, buf))
             break;
+        if (txxx) {
+            id3_gain(f, buf);
+            continue;
+        }
         std::vector<std::string> v = id3_values(buf.data(), buf.size());
         if (v.empty())
             continue;
@@ -444,6 +528,7 @@ bool flac(const Reader& r, uint64_t start, Tags& t)
         if (last)
             break;
     }
+    t.codec = Codec::Flac;
     finish(f, t);
     return true;
 }
@@ -555,6 +640,7 @@ bool ogg(const Reader& r, Tags& t, uint64_t target, std::vector<uint8_t>* image)
         rate = 0;
     uint32_t preskip = opus ? le16(h + 10) : 0;
     Fields f;
+    f.opus = opus;
     int best = 0;
     const char* magic = opus ? "OpusTags" : "\x03vorbis";
     size_t ml = opus ? 8 : 7;
@@ -592,6 +678,7 @@ bool ogg(const Reader& r, Tags& t, uint64_t target, std::vector<uint8_t>* image)
     if (image)
         return true;
     t.rate = rate;
+    t.codec = opus ? Codec::Opus : Codec::Vorbis;
     uint64_t g;
     if (rate && ogg_last_granule(r.fd, r.size, p.serial(), g) && g < (1ull << 48)) {
         g = opus ? (g > preskip ? g - preskip : 0) : g;
@@ -664,6 +751,7 @@ bool mp3(const Reader& r, Tags& t)
     if (r.size >= 128 && r.get(r.size - 128, tail, 3) && memcmp(tail, "TAG", 3) == 0)
         end -= 128;
     mpeg_duration(r, start, end, t);
+    t.codec = Codec::Mp3;
     finish(f, t);
     return true;
 }
@@ -699,11 +787,35 @@ struct Mp4 {
         return true;
     }
 
+    void freeform(uint64_t body, uint64_t end)
+    {
+        uint64_t b, next;
+        char dt[5];
+        std::string mean, name, value;
+        int guard = 0;
+        for (uint64_t p = body; guard < 16 && atom(p, end, b, next, dt); p = next, guard++) {
+            std::string* s = strcmp(dt, "mean") == 0 ? &mean : strcmp(dt, "name") == 0 ? &name
+                             : strcmp(dt, "data") == 0 ? &value
+                                                       : nullptr;
+            uint64_t skip = s == &value ? 8 : 4;
+            std::vector<uint8_t> buf;
+            if (s && next - b >= skip && next - b - skip <= 256 && r.block(b + skip, (size_t)(next - b - skip), buf))
+                s->assign(buf.begin(), buf.end());
+        }
+        upper(name);
+        if (mean == "com.apple.iTunes")
+            gain_tag(f, name, trim(value));
+    }
+
     void item(const char* type, uint64_t body, uint64_t end)
     {
         uint64_t b, next;
         char dt[5];
         int guard = 0;
+        if (strcmp(type, "----") == 0) {
+            freeform(body, end);
+            return;
+        }
         for (uint64_t p = body; guard < 64 && atom(p, end, b, next, dt); p = next, guard++) {
             if (strcmp(dt, "data") != 0 || next - b < 8)
                 continue;
@@ -759,6 +871,8 @@ struct Mp4 {
         char ty[5];
         if (atom(body + 8, end, b, next, ty) && (strcmp(ty, "mp4a") == 0 || strcmp(ty, "alac") == 0) &&
             next - b >= 28) {
+            if (t.codec == Codec::None)
+                t.codec = strcmp(ty, "alac") == 0 ? Codec::Alac : Codec::Aac;
             uint8_t e[28];
             if (r.get(b, e, 28)) {
                 if (!t.depth)
@@ -872,6 +986,7 @@ bool wav(const Reader& r, Tags& t)
     }
     if (byte_rate)
         t.dur_ms = (uint32_t)(data_len * 1000 / byte_rate);
+    t.codec = Codec::Wav;
     finish(f, t);
     return true;
 }
@@ -973,6 +1088,7 @@ bool ape(const Reader& r, Tags& t)
         end -= 128;
     parse_apev2(r, end, f, t, best);
     parse_id3v1(r, f);
+    t.codec = Codec::Ape;
     finish(f, t);
     return true;
 }
@@ -992,6 +1108,7 @@ bool dsf(const Reader& r, Tags& t)
     uint64_t meta = (uint64_t)le32(h + 20) | (uint64_t)le32(h + 24) << 32;
     if (meta)
         parse_id3v2(r, meta, f, t, best);
+    t.codec = Codec::Dsf;
     finish(f, t);
     return true;
 }
@@ -1051,6 +1168,7 @@ bool dff(const Reader& r, Tags& t)
     }
     if (data && channels && t.rate)
         t.dur_ms = (uint32_t)(data / channels * 8 * 1000 / t.rate);
+    t.codec = Codec::Dff;
     finish(f, t);
     return true;
 }

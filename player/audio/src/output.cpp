@@ -867,12 +867,21 @@ void Engine::output_loop()
             }
             continue;
         }
+        bool want_bypass = row == nullptr && r->gain_q == kUnityGain;
+        if (fill && want_bypass != blk_bypass) {
+            write_block(fill, blk_bypass);
+            fill = 0;
+            n = std::min(block, r->frames - consumed);
+        }
         if (fill == 0)
-            blk_bypass = row == nullptr;
-        if (blk_bypass)
+            blk_bypass = want_bypass;
+        if (blk_bypass) {
             copy_out(src, r->fmt, n, outbuf_ + size_t(fill) * ch * out_bytes(info.format), info.format, ch);
-        else
+        } else {
             copy_work(src, r->fmt, n, work_ + size_t(fill) * ch, ch);
+            if (r->gain_q != kUnityGain)
+                gain_run(r->gain_q, work_ + size_t(fill) * ch, n * ch);
+        }
         fill += n;
         consumed += n;
         if (consumed >= r->frames) {

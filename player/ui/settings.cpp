@@ -19,6 +19,7 @@ const char* kOutputNames[] = {"auto", "headphones", "bluetooth"};
 const char* kUsbNames[] = {"storage", "dock", "audio"};
 const char* kOffKeyNames[] = {"all", "play only", "none"};
 const char* kClockNames[] = {"24h", "12h", "off"};
+const char* kReplayGainNames[] = {"off", "track", "album"};
 const char* kFilterNames[] = {"linear fast", "linear slow", "min fast",    "min slow",
                               "apod fast",   "apod slow",   "hybrid fast", "brick wall"};
 
@@ -143,6 +144,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::PowerOnVolume:
     case Key::Balance:
     case Key::Filter:
+    case Key::Replaygain:
     case Key::BtCodec:
     case Key::Accent:
     case Key::Saver:
@@ -235,7 +237,7 @@ void SettingsPage::build(int64_t now, Key keep)
     BtCodec cv = editing_ && edit_key_ == Key::BtCodec ? codec_draft_ : active_codec();
     row(Key::BtCodec, "bluetooth codec", std::string(codec_word(cv)) + (info_.codec_pending ? " (pending)" : ""), false);
     row(Key::SampleRate, "sample rate", info_.pcm_rate ? "auto " + std::to_string(info_.pcm_rate) : "auto", true);
-    row(Key::Replaygain, "replaygain", "off", true);
+    row(Key::Replaygain, "replaygain", kReplayGainNames[(int)prefs_.replaygain], false);
     row(Key::Eq, "eq", info_.eq.empty() ? "off" : info_.eq, true);
     row(Key::PairPhone, "pair a phone", "", true);
     pv = Pivot::Library;
@@ -615,6 +617,9 @@ bool SettingsPage::step_value(int d, int64_t now)
         break;
     case Key::BatteryPercent:
         p.battery_percent = d > 0;
+        break;
+    case Key::Replaygain:
+        p.replaygain = (ReplayGain)std::clamp((int)p.replaygain + d, 0, 2);
         break;
     case Key::Sleep: {
         int m = step_in(token_steps(tok::settings_sleepSteps), sleep_draft_, d);

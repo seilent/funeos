@@ -7,6 +7,10 @@ namespace fd {
 
 enum class Format { None, Flac, Mp3, Mp4, Wav, Ape, Dsf, Dff, Ogg };
 enum class ArtKind : uint8_t { None, Jpeg, Png, Ogg };
+enum class Codec : uint8_t { None, Flac, Alac, Mp3, Aac, Wav, Ape, Dsf, Dff, Vorbis, Opus };
+
+constexpr int16_t kNoGain = INT16_MIN;
+constexpr int kPeakOne = 1 << 14;
 
 struct ArtRef {
     ArtKind kind = ArtKind::None;
@@ -20,6 +24,9 @@ struct Tags {
     int track = 0, disc = 0, year = 0;
     uint32_t dur_ms = 0, rate = 0;
     uint8_t depth = 0;
+    Codec codec = Codec::None;
+    int16_t track_gain = kNoGain, album_gain = kNoGain;
+    uint16_t track_peak = 0, album_peak = 0;
     ArtRef art;
 };
 

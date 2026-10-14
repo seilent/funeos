@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include "engine.h"
 #include "queue.h"
 #include "state.h"
@@ -20,6 +21,8 @@ public:
     void prev();
     void seek(uint64_t frame);
     void requeue();
+    void regain();
+    void set_gain(std::function<int32_t(uint32_t)> f) { gain_ = std::move(f); }
     void yield();
     bool yielded() const { return yielded_; }
     void handle(const EngineEvent& ev);
@@ -34,9 +37,11 @@ private:
     void feed(bool fresh, uint64_t frame);
     void top_up();
     void stop_all();
+    QueueEntry entry(uint32_t row) const { return QueueEntry(q_->path(row), gain_ ? gain_(row) : 0); }
 
     Engine* eng_;
     PlayQueue* q_;
+    std::function<int32_t(uint32_t)> gain_;
     Status status_ = Status::Stopped;
     uint32_t cur_key_ = 0;
     uint32_t last_slot_ = 0;

@@ -473,6 +473,11 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
         t.dur_ms = tags.dur_ms;
         t.rate = tags.rate;
         t.depth = tags.depth;
+        t.codec = (uint8_t)tags.codec;
+        t.track_gain = tags.track_gain;
+        t.album_gain = tags.album_gain;
+        t.track_peak = tags.track_peak;
+        t.album_peak = tags.album_peak;
         if (tags.art.kind != ArtKind::None && tags.art.off <= 0xFFFFFFFFu) {
             t.art_kind = (uint8_t)tags.art.kind;
             t.art_off = (uint32_t)tags.art.off;

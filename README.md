@@ -23,6 +23,7 @@ Captured on the AP80.
 - FLAC, ALAC, MP3, AAC, Vorbis, Opus, WAV, APE, DSF, DFF. Gapless.
 - 10 band parametric EQ, AutoEQ profiles from the SD card
 - ES9218 digital filter, balance, max volume and power on volume. Settings > Output
+- ReplayGain, track or album. Settings > Output > Replaygain
 - Bluetooth in: phone audio with track info and cover art
 - Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC
 - USB storage, USB DAC

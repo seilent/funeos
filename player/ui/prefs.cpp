@@ -17,6 +17,7 @@ const char* kUsbModes[] = {"storage", "dock", "audio"};
 const char* kCodecs[] = {"auto", "ldac", "aptx", "aac", "sbc"};
 const char* kOffKeys[] = {"all", "play", "none"};
 const char* kClocks[] = {"24h", "12h", "off"};
+const char* kReplayGains[] = {"off", "track", "album"};
 
 bool parse_codec(const std::string& v, BtRole r, BtCodec& out)
 {
@@ -130,6 +131,7 @@ std::string prefs_text(const Prefs& p)
     kv("balance", std::to_string(p.balance));
     kv("maxVolume", std::to_string(p.max_volume));
     kv("powerOnVolume", std::to_string(p.power_on_volume));
+    kv("replaygain", kReplayGains[(int)p.replaygain]);
     if (!p.bt_last_phone.empty())
         kv("btLastPhone", p.bt_last_phone);
     if (!p.bt_last_phone_name.empty())
@@ -185,6 +187,10 @@ Prefs parse_prefs(const std::string& text)
             for (int i = 0; i < 3; i++)
                 if (v == kOffKeys[i])
                     p.off_keys = (OffKeys)i;
+        } else if (k == "replaygain") {
+            for (int i = 0; i < 3; i++)
+                if (v == kReplayGains[i])
+                    p.replaygain = (ReplayGain)i;
         } else if (k == "usbMode") {
             for (int i = 0; i < 3; i++)
                 if (v == kUsbModes[i])

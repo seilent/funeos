@@ -1,6 +1,7 @@
 #include "player.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <pthread.h>
@@ -10,6 +11,7 @@
 #include "../core/fx.h"
 #include "../core/log.h"
 #include "../lib/persist.h"
+#include "../lib/tags.h"
 #include "../lib/util.h"
 #include "tokens.h"
 
@@ -40,7 +42,24 @@ int volume_step(int control, int detents, int pct)
 
 int percent_volume(int pct) { return (std::clamp(pct, 0, 100) * fa::kMaxVolume + 50) / 100; }
 
-Player::Player(fa::Engine* eng) : eng_(eng), q_((uint32_t)time(nullptr)), session_(eng, &q_), rng_((uint32_t)time(nullptr) | 1) {}
+int replay_gain(const LibTrack& t, ReplayGain mode)
+{
+    if (mode == ReplayGain::Off || t.depth == 1)
+        return 0;
+    bool album = mode == ReplayGain::Album ? t.album_gain != kNoGain : t.track_gain == kNoGain;
+    int g = album ? t.album_gain : t.track_gain;
+    int peak = album ? t.album_peak : t.track_peak;
+    if (g == kNoGain)
+        return 0;
+    if (peak)
+        g = std::min(g, (int)std::floor(-2000.0 * std::log10((double)peak / kPeakOne)));
+    return g;
+}
+
+Player::Player(fa::Engine* eng) : eng_(eng), q_((uint32_t)time(nullptr)), session_(eng, &q_), rng_((uint32_t)time(nullptr) | 1)
+{
+    session_.set_gain([this](uint32_t row) { return gain_of(row); });
+}
 
 Player::~Player()
 {
@@ -145,13 +164,30 @@ void Player::set_balance(int half_db)
         eng_->set_balance(half_db);
 }
 
+void Player::set_replaygain(ReplayGain mode)
+{
+    if (mode == rg_)
+        return;
+    rg_ = mode;
+    if (eng_)
+        session_.regain();
+}
+
+int32_t Player::gain_of(uint32_t row) const
+{
+    if (rg_ == ReplayGain::Off)
+        return 0;
+    uint32_t t = track_of_row(row);
+    return t == kNone || !snap_ || t >= snap_->tracks() ? 0 : replay_gain(snap_->track(t), rg_);
+}
+
 bool Player::restore()
 {
     fa::PlayState st;
     if (!eng_ || !fa::load_state(dir_, st))
         return false;
+    rows_.assign(st.paths.size(), kUnresolved);
     session_.restore(st, true);
-    rows_.assign(q_.count(), kUnresolved);
     saved_rev_ = q_.rev();
     queue_saved_ = true;
     last_key_ = current_key();
@@ -164,6 +200,9 @@ void Player::set_library(std::shared_ptr<const Snapshot> s)
 {
     snap_ = std::move(s);
     std::fill(rows_.begin(), rows_.end(), kUnresolved);
+    std::vector<uint32_t>().swap(by_id_);
+    if (eng_ && rg_ != ReplayGain::Off)
+        session_.regain();
 }
 
 void Player::paths_of(const std::vector<uint32_t>& tracks, std::vector<std::string>& paths,
@@ -546,15 +585,22 @@ uint32_t Player::resolve(uint32_t row) const
     if (p.size() <= root_.size() + 1 || p.compare(0, root_.size(), root_) || p[root_.size()] != '/')
         return kNone;
     std::string rel = p.substr(root_.size() + 1);
-    uint64_t ids[4];
-    for (int s = 0; s < 4; s++)
-        ids[s] = hash64(rel, (uint64_t)s);
+    resolves_++;
+    if (by_id_.size() != snap_->tracks()) {
+        by_id_.resize(snap_->tracks());
+        for (uint32_t i = 0; i < by_id_.size(); i++)
+            by_id_[i] = i;
+        std::sort(by_id_.begin(), by_id_.end(),
+                  [this](uint32_t a, uint32_t b) { return snap_->track(a).id < snap_->track(b).id; });
+    }
     PathRec rec;
-    for (uint32_t i = 0; i < snap_->tracks(); i++) {
-        uint64_t id = snap_->track(i).id;
-        for (uint64_t h : ids)
-            if (id == h && snap_->path(i, rec) && rec.path == rel)
-                return i;
+    for (uint64_t s = 0; s < 4; s++) {
+        uint64_t h = hash64(rel, s);
+        auto it = std::lower_bound(by_id_.begin(), by_id_.end(), h,
+                                   [this](uint32_t i, uint64_t id) { return snap_->track(i).id < id; });
+        for (; it != by_id_.end() && snap_->track(*it).id == h; ++it)
+            if (snap_->path(*it, rec) && rec.path == rel)
+                return *it;
     }
     return kNone;
 }

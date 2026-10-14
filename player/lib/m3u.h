@@ -24,6 +24,7 @@ std::string m3u_fold(std::string s);
 int m3u_cue(const std::string& line);
 std::string clean_rel(const std::string& path);
 std::string m3u_rel(std::string line, const std::string& dir, const std::string& root);
+std::string m3u_tail(const std::string& text);
 M3u m3u_parse(const std::vector<uint8_t>& raw, const std::string& dir, const std::string& root);
 std::vector<uint8_t> m3u_bytes(const M3u& m);
 std::string m3u_relative(const std::string& rel, const std::string& dir);

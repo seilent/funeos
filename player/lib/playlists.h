@@ -25,10 +25,14 @@ struct PlaylistSet {
 constexpr const char* kPlaylistsFile = "playlists.bin";
 constexpr const char* kFavoritesFile = "Playlists/favorites.m3u8";
 
+struct M3uEntry {
+    std::string rel, line;
+    int cue = 0;
+};
+
 bool is_playlist(const char* name);
 std::string m3u_text(const std::vector<uint8_t>& raw, bool m3u8);
-std::vector<std::pair<std::string, int>> m3u_entries(const std::string& text, const std::string& dir,
-                                                     const std::string& root);
+std::vector<M3uEntry> m3u_entries(const std::string& text, const std::string& dir, const std::string& root);
 PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, const std::string& root,
                             const std::vector<std::string>& files);
 std::vector<uint8_t> playlists_bytes(const PlaylistSet& set);

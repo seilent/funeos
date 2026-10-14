@@ -106,6 +106,24 @@ std::string m3u_rel(std::string line, const std::string& dir, const std::string&
     return clean_rel(dir.empty() ? line : dir + "/" + line);
 }
 
+std::string m3u_tail(const std::string& text)
+{
+    std::string line = trim(text);
+    size_t nl = line.rfind('\n');
+    if (nl != std::string::npos)
+        line = trim(std::string_view(line).substr(nl + 1));
+    std::replace(line.begin(), line.end(), '\\', '/');
+    if (line.empty() || line[0] == '/' || line[0] == '#' || m3u_fold(line.substr(0, 7)) == "file://")
+        return "";
+    for (size_t a = 0; a <= line.size();) {
+        size_t b = std::min(line.find('/', a), line.size());
+        if (line.compare(a, b - a, "..") == 0)
+            return "";
+        a = b + 1;
+    }
+    return clean_rel(line);
+}
+
 M3u m3u_parse(const std::vector<uint8_t>& raw, const std::string& dir, const std::string& root)
 {
     M3u m;

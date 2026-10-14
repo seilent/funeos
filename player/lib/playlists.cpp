@@ -71,6 +71,92 @@ struct Reader {
     }
 };
 
+class Tails {
+public:
+    bool empty() const { return wants_.empty(); }
+    uint32_t best(size_t w) const { return wants_[w].tied ? kNone : wants_[w].best; }
+
+    size_t want(const std::string& dir, const std::string& tail)
+    {
+        auto at = index_.emplace(dir + '\n' + tail, wants_.size());
+        if (!at.second)
+            return at.first->second;
+        auto d = folder_of_.emplace(dir, folders_.size());
+        if (d.second) {
+            Folder f;
+            f.fdir = m3u_fold(dir);
+            for (std::string up = dir; !up.empty();) {
+                size_t k = up.rfind('/');
+                up = k == std::string::npos ? "" : up.substr(0, k);
+                f.ups.push_back(up);
+                f.fups.push_back(m3u_fold(up));
+            }
+            folders_.push_back(std::move(f));
+        }
+        Want w;
+        w.tail = tail;
+        w.ftail = m3u_fold(tail);
+        w.folder = d.first->second;
+        base_[m3u_fold(base_of(tail))].push_back(wants_.size());
+        wants_.push_back(std::move(w));
+        return at.first->second;
+    }
+
+    const std::vector<size_t>* bucket(const std::string& path) const
+    {
+        if (wants_.empty())
+            return nullptr;
+        auto b = base_.find(m3u_fold(base_of(path)));
+        return b == base_.end() ? nullptr : &b->second;
+    }
+
+    void offer(const std::vector<size_t>& bucket, const std::string& path, uint32_t t)
+    {
+        std::string fpath = m3u_fold(path);
+        for (size_t i : bucket) {
+            Want& w = wants_[i];
+            const Folder& d = folders_[w.folder];
+            size_t n = w.tail.size(), m = path.size();
+            if (m < n || (m > n && path[m - n - 1] != '/') || fpath.compare(m - n, n, w.ftail) != 0)
+                continue;
+            size_t x = m > n ? m - n - 1 : 0;
+            std::string fx = fpath.substr(0, x);
+            if (fx == d.fdir)
+                continue;
+            size_t step = (size_t)(std::find(d.fups.begin(), d.fups.end(), fx) - d.fups.begin());
+            if (step == d.fups.size() && fx.find('/') != std::string::npos)
+                step++;
+            bool exact =
+                path.compare(m - n, n, w.tail) == 0 && (step >= d.ups.size() || path.compare(0, x, d.ups[step]) == 0);
+            int rank = (int)step * 2 + !exact;
+            if (rank < w.rank) {
+                w.rank = rank;
+                w.best = t;
+                w.tied = false;
+            } else if (rank == w.rank && t != w.best && step >= d.ups.size()) {
+                w.tied = true;
+            }
+        }
+    }
+
+private:
+    struct Folder {
+        std::string fdir;
+        std::vector<std::string> ups, fups;
+    };
+    struct Want {
+        std::string tail, ftail;
+        size_t folder = 0;
+        uint32_t best = kNone;
+        int rank = INT32_MAX;
+        bool tied = false;
+    };
+    std::vector<Folder> folders_;
+    std::vector<Want> wants_;
+    std::unordered_map<std::string, size_t> index_, folder_of_;
+    std::unordered_map<std::string, std::vector<size_t>> base_;
+};
+
 }
 
 bool is_playlist(const char* name) { return ends_with_ci(name, ".m3u") || ends_with_ci(name, ".m3u8"); }
@@ -85,10 +171,9 @@ std::string m3u_text(const std::vector<uint8_t>& raw, bool m3u8)
     return latin1_to_utf8(p, n);
 }
 
-std::vector<std::pair<std::string, int>> m3u_entries(const std::string& text, const std::string& dir,
-                                                     const std::string& root)
+std::vector<M3uEntry> m3u_entries(const std::string& text, const std::string& dir, const std::string& root)
 {
-    std::vector<std::pair<std::string, int>> out;
+    std::vector<M3uEntry> out;
     size_t a = 0;
     int cue = 0;
     while (a < text.size()) {
@@ -100,7 +185,7 @@ std::vector<std::pair<std::string, int>> m3u_entries(const std::string& text, co
         else if (line[0] == '#')
             cue = m3u_cue(line) ? m3u_cue(line) : cue;
         else
-            out.push_back({m3u_rel(line, dir, root), std::exchange(cue, 0)});
+            out.push_back({m3u_rel(line, dir, root), line, std::exchange(cue, 0)});
     }
     return out;
 }
@@ -129,6 +214,13 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
             if (!f.second)
                 f.first->second = kNone;
         }
+    struct Entry {
+        uint32_t k;
+        int cue;
+        size_t tail;
+    };
+    std::vector<std::vector<Entry>> entries;
+    Tails tails;
     for (const std::string& rel : files) {
         if (m3u_fold(rel) == m3u_fold(kFavoritesFile))
             continue;
@@ -141,6 +233,29 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
         size_t dot = base.rfind('.');
         pl.name = dot == std::string::npos ? base : base.substr(0, dot);
         std::string dir = rel.find('/') == std::string::npos ? "" : dir_of(rel);
+        std::vector<Entry> es;
+        for (const M3uEntry& e : m3u_entries(m3u_text(raw, ends_with_ci(rel.c_str(), ".m3u8")), dir, root)) {
+            auto x = exact.find(e.rel);
+            auto f = x == exact.end() ? folded.find(m3u_fold(e.rel)) : folded.end();
+            uint32_t k = x != exact.end() ? x->second : f != folded.end() ? f->second : kNone;
+            std::string tail = k == kNone ? m3u_tail(e.line) : "";
+            es.push_back({k, e.cue, tail.empty() ? SIZE_MAX : tails.want(dir, tail)});
+        }
+        entries.push_back(std::move(es));
+        set.lists.push_back(std::move(pl));
+    }
+    PathsReader r2;
+    if (!tails.empty() && r2.open(data_dir + "/" + kPathsFile, s.head().paths_stamp))
+        while (r2.next(rec, off)) {
+            const std::vector<size_t>* b = tails.bucket(rec.path);
+            if (!b)
+                continue;
+            auto it = std::lower_bound(at.begin(), at.end(), std::make_pair(off, 0u));
+            if (it != at.end() && it->first == off && s.track(it->second).id == rec.id)
+                tails.offer(*b, rec.path, (uint32_t)(it - at.begin()));
+        }
+    for (size_t i = 0; i < set.lists.size(); i++) {
+        Playlist& pl = set.lists[i];
         auto add = [&](uint32_t k, int cue) {
             uint32_t off = at[k].first;
             bool whole = s.track(at[k].second).sub == 0;
@@ -150,17 +265,13 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
                     pl.tracks.push_back(at[k].second);
             return pl.tracks.size() > was;
         };
-        for (const auto& e : m3u_entries(m3u_text(raw, ends_with_ci(rel.c_str(), ".m3u8")), dir, root)) {
-            auto x = exact.find(e.first);
-            if (x != exact.end() && add(x->second, e.second))
-                continue;
-            auto f = folded.find(m3u_fold(e.first));
-            if (x != exact.end() || f == folded.end() || f->second == kNone || !add(f->second, e.second))
+        for (const Entry& e : entries[i]) {
+            uint32_t k = e.k != kNone || e.tail == SIZE_MAX ? e.k : tails.best(e.tail);
+            if (k == kNone || !add(k, e.cue))
                 pl.skipped++;
         }
         if (pl.skipped)
             log_info("funeos: playlist %s: %u entries not in the library\n", pl.name.c_str(), pl.skipped);
-        set.lists.push_back(std::move(pl));
     }
     std::sort(set.lists.begin(), set.lists.end(), [](const Playlist& x, const Playlist& y) {
         std::string a = m3u_fold(x.name), b = m3u_fold(y.name);
@@ -235,6 +346,13 @@ bool writable_list(const std::string& source)
 void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir)
 {
     snap_ = snap;
+    uint64_t stamp = snap ? snap->head().paths_stamp : 0;
+    if (stamp != fold_stamp_) {
+        tried_.clear();
+        first_.clear();
+        alias_.clear();
+        fold_stamp_ = stamp;
+    }
     std::unordered_map<uint64_t, std::vector<size_t>> want;
     auto alias = [this](const M3uItem& it) {
         auto a = alias_.find(m3u_fold(it.rel));
@@ -277,13 +395,8 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir)
         return kNone;
     };
     std::unordered_map<std::string, std::vector<size_t>> folded;
+    std::unordered_map<std::string, std::pair<std::string, std::vector<size_t>>> tailed;
     bool fresh = false;
-    uint64_t stamp = snap ? snap->head().paths_stamp : 0;
-    if (stamp != fold_stamp_) {
-        tried_.clear();
-        first_.clear();
-        fold_stamp_ = stamp;
-    }
     for (size_t i = 0; i < doc.items.size(); i++)
         if (doc.items[i].entry && !doc.items[i].rel.empty() && doc.items[i].ref == kNone) {
             std::string k = m3u_fold(doc.items[i].rel);
@@ -292,8 +405,19 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir)
                 doc.items[i].ref = pick(f->second, doc.items[i].cue);
                 continue;
             }
-            fresh = fresh || !tried_.count(k);
+            std::string tail = m3u_tail(doc.items[i].text), tk = tail.empty() ? "" : k + '\n' + tail;
+            auto g = tk.empty() ? first_.end() : first_.find(tk);
+            if (snap && g != first_.end()) {
+                doc.items[i].ref = pick(g->second, doc.items[i].cue);
+                continue;
+            }
+            fresh = fresh || !tried_.count(k) || (!tk.empty() && !tried_.count(tk));
             folded[k].push_back(i);
+            if (!tk.empty()) {
+                auto& t = tailed[tk];
+                t.first = tail;
+                t.second.push_back(i);
+            }
         }
     PathsReader r;
     uint32_t off;
@@ -304,26 +428,45 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir)
             at[i] = {snap->track(i).path, i};
         std::sort(at.begin(), at.end());
         std::unordered_map<std::string, std::pair<uint32_t, std::string>> hit;
+        Tails tails;
+        std::unordered_map<std::string, size_t> wants;
+        for (const auto& t : tailed)
+            wants[t.first] = tails.want(dir, t.second.first);
         while (r.next(rec, off)) {
             auto f = folded.find(m3u_fold(rec.path));
-            if (f == folded.end())
+            const std::vector<size_t>* b = tails.bucket(rec.path);
+            if (f == folded.end() && !b)
                 continue;
             auto a = std::lower_bound(at.begin(), at.end(), std::make_pair(off, 0u));
             if (a == at.end() || a->first != off || snap->track(a->second).id != rec.id)
+                continue;
+            if (b)
+                tails.offer(*b, rec.path, a->second);
+            if (f == folded.end())
                 continue;
             auto h = hit.emplace(f->first, std::make_pair(a->second, rec.path));
             if (!h.second && h.first->second.first != a->second)
                 h.first->second.first = kNone;
         }
-        for (const auto& f : folded)
+        for (const auto& f : folded) {
             tried_.insert(f.first);
-        for (const auto& h : hit)
-            if (h.second.first != kNone) {
-                alias_[h.first] = h.second.second;
-                first_[h.first] = h.second.first;
-                for (size_t i : folded[h.first])
-                    doc.items[i].ref = pick(h.second.first, doc.items[i].cue);
-            }
+            auto h = hit.find(f.first);
+            if (h == hit.end() || h->second.first == kNone)
+                continue;
+            alias_[f.first] = h->second.second;
+            first_[f.first] = h->second.first;
+            for (size_t i : f.second)
+                doc.items[i].ref = pick(h->second.first, doc.items[i].cue);
+        }
+        for (const auto& t : tailed) {
+            tried_.insert(t.first);
+            uint32_t best = tails.best(wants[t.first]);
+            if (best == kNone || first_.count(t.first.substr(0, t.first.find('\n'))))
+                continue;
+            first_[t.first] = best;
+            for (size_t i : t.second.second)
+                doc.items[i].ref = pick(best, doc.items[i].cue);
+        }
     }
     for (M3uItem& it : doc.items)
         if (expand && snap && it.entry && !it.cue && it.ref != kNone && snap->track(it.ref).sub)

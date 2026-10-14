@@ -1172,8 +1172,10 @@ bool App::saver_event(const Event& e, int64_t now)
         return true;
     case Ev::KnobCw:
     case Ev::KnobCcw:
+    case Ev::VolUp:
+    case Ev::VolDown:
         if (player_)
-            player_->step_volume(e.kind == Ev::KnobCcw ? 1 : -1, now);
+            player_->step_volume(e.kind == Ev::KnobCcw || e.kind == Ev::VolUp ? 1 : -1, now);
         open_volume(now);
         return true;
     case Ev::Prev:
@@ -1190,6 +1192,8 @@ bool App::saver_event(const Event& e, int64_t now)
     case Ev::PlayDouble:
     case Ev::KnobHoldEnd:
     case Ev::KnobHoldLong:
+    case Ev::PowerTap:
+    case Ev::PowerHold:
     case Ev::PrevHoldEnd:
     case Ev::NextHoldEnd:
     case Ev::RemoteRew:
@@ -2294,7 +2298,8 @@ void App::handle(const Event& e, int64_t now)
         return;
     if (hb)
         holds_ = hold_end ? holds_ & ~hb : holds_ | hb;
-    bool locked = off_ && (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw) && prefs().lock_knob;
+    bool turn = e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw || e.kind == Ev::VolUp || e.kind == Ev::VolDown;
+    bool locked = off_ && turn && prefs().lock_knob;
     bool touch = e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp;
     if (!locked && !(off_ && touch)) {
         last_input_ = now;
@@ -2310,12 +2315,15 @@ void App::handle(const Event& e, int64_t now)
         switch (e.kind) {
         case Ev::KnobCw:
         case Ev::KnobCcw:
+        case Ev::VolUp:
+        case Ev::VolDown:
             if (player_ && !locked)
-                player_->step_volume(e.kind == Ev::KnobCcw ? 1 : -1, now);
+                player_->step_volume(e.kind == Ev::KnobCcw || e.kind == Ev::VolUp ? 1 : -1, now);
             break;
         case Ev::KnobSelect:
         case Ev::KnobDouble:
         case Ev::KnobHoldEnd:
+        case Ev::PowerTap:
             wake(now);
             break;
         case Ev::Play:
@@ -2380,8 +2388,21 @@ void App::handle(const Event& e, int64_t now)
         }
         return;
     case Ev::KnobHoldEnd:
+    case Ev::PowerTap:
         if (over_ == Over::None || over_ == Over::Volume)
             screen_off(now);
+        return;
+    case Ev::VolUp:
+    case Ev::VolDown:
+        if (!player_ || storage_ || (over_ != Over::None && over_ != Over::Volume) || !page_settled())
+            return;
+        if (phase_ == Phase::Np) {
+            np_.touched(now);
+            np_.cancel_touch();
+            np_.clear_title_focus();
+        }
+        player_->step_volume(e.kind == Ev::VolUp ? 1 : -1, now);
+        open_volume(now);
         return;
     case Ev::KnobDouble:
         knob_back(now);
@@ -2402,7 +2423,7 @@ void App::handle(const Event& e, int64_t now)
         lp_armed_ = false;
     }
     bool home = phase_ == Phase::Home || phase_ == Phase::HomeEnter;
-    if (e.kind == Ev::KnobHoldLong) {
+    if (e.kind == Ev::KnobHoldLong || e.kind == Ev::PowerHold) {
         open_power(now);
         return;
     }

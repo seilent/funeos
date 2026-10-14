@@ -18,10 +18,14 @@ constexpr const char* kInputKeys = "gpio-keys";
 constexpr const char* kInputAdcKeys = "";
 constexpr const char* kInputRing = "sa-ring-keys";
 constexpr const char* kInputRemote = "earpods_adc";
+constexpr bool kTouchAbsinfo = true;
 constexpr int kTouchRawW = 360, kTouchRawH = 480;
 constexpr int kKeyKnob = KEY_POWER;
 constexpr int kKeyRingCw = KEY_LEFT, kKeyRingCcw = KEY_RIGHT;
 constexpr int kKeyPrev = KEY_PREVIOUSSONG, kKeyPlay = KEY_PLAYPAUSE, kKeyNext = KEY_NEXTSONG;
+constexpr int kKeyPower = -1;
+constexpr int kKeyVolUp = -1, kKeyVolDown = -1;
+constexpr int kAdcHoldMs = 400;
 
 constexpr const char* kCtlLeft = "Left Playback Volume";
 constexpr const char* kCtlRight = "Right Playback Volume";

@@ -34,6 +34,10 @@ enum class Ev {
     RemoteFf,
     RemoteRewEnd,
     RemoteFfEnd,
+    VolUp,
+    VolDown,
+    PowerTap,
+    PowerHold,
 };
 
 struct Event {
@@ -72,7 +76,8 @@ public:
     bool read(int fd, std::vector<Event>& out);
     void tick(int64_t now, std::vector<Event>& out);
     int64_t deadline() const;
-    void key(int code, int value, int64_t ms, std::vector<Event>& out);
+    void key(int code, int value, int64_t ms, std::vector<Event>& out, bool adc = false, bool avrcp = false);
+    void add_keys(int fd, const std::string& name);
     void remote_key(int code, int value, int64_t ms, std::vector<Event>& out);
     void set_remote(bool on) { remote_on_ = on; }
     Knob& knob() { return knob_; }
@@ -81,11 +86,13 @@ private:
     struct Dev {
         int fd;
         int kind;
-        bool mono;
+        bool mono, adc, avrcp;
         std::string name, path;
+        bool dropping = false;
     };
     void touch_sync(int64_t ms, std::vector<Event>& out);
     void play_hold(int64_t at, std::vector<Event>& out);
+    void forget(int fd, int64_t ms, std::vector<Event>* out);
 
     std::vector<Dev> devs_;
     std::vector<int> fds_;
@@ -96,13 +103,21 @@ private:
     bool touching_ = false, was_touching_ = false, moved_ = false;
     int64_t key_down_[3] = {-1, -1, -1};
     int key_fd_[3] = {-1, -1, -1};
+    int knob_fd_ = -1;
     int read_fd_ = -1;
     bool key_held_[3] = {};
+    int key_hold_ms_[3] = {};
+    int64_t vol_next_[2] = {-1, -1};
+    int vol_fd_[2] = {-1, -1}, vol_steps_[2] = {};
+    int64_t power_down_ = -1;
+    int power_fd_ = -1;
+    bool power_held_ = false;
     int64_t play_pending_ = -1;
     int64_t play_first_ = -1;
     bool remote_on_ = true, rew_down_ = false, ff_down_ = false, rew_end_ = false, ff_end_ = false;
 };
 
+TouchCal touch_cal(int x0, int x1, int y0, int y1);
 void touch_to_u(const TouchCal& cal, int rx, int ry, fx& x, fx& y);
 
 }

@@ -56,6 +56,16 @@ Captured on the AP80.
 | In-line remote | Previous, play/pause, next. Rewind and fast forward seek |
 | Page title tap | Back. Up one folder in folders |
 
+TempoTec V1, no knob:
+
+| Input | Action |
+|---|---|
+| Touch | Everything the knob does |
+| Volume up / down | Volume, hold to repeat. With the screen off too (Settings > Power > Lock knob) |
+| Power | Screen off and on |
+| Power hold 2 s | Power menu |
+| Play, previous, next | As above |
+
 ## To Do
 
 - Native DSD

@@ -23,6 +23,9 @@ constexpr int kDoubleMs = (int)(tok::input_knobDoubleMs >> kFxBits);
 constexpr int kHoldMs = (int)(tok::input_knobHoldMs >> kFxBits);
 constexpr int kHoldLongMs = (int)(tok::input_knobHoldLongMs >> kFxBits);
 constexpr int kKeyHoldMs = (int)(tok::input_keyHoldMs >> kFxBits);
+constexpr int kVolumeHoldMs = (int)(tok::input_volumeHoldMs >> kFxBits);
+constexpr int kVolumeRepeatMs = (int)(tok::input_volumeRepeatMs >> kFxBits);
+constexpr int kVolumeRepeatMax = 50;
 
 enum { DevOther, DevTouch, DevKeys, DevRing, DevRemote };
 
@@ -34,6 +37,13 @@ bool avrcp_name(const char* name)
 
 static_assert(sizeof(input_event) == 2 * sizeof(long) + 8, "input_event must match the kernel layout");
 
+}
+
+TouchCal touch_cal(int x0, int x1, int y0, int y1)
+{
+    if (!board::kTouchAbsinfo || x1 <= x0 || y1 <= y0)
+        return {};
+    return {x0, x1, y0, y1, false};
 }
 
 void touch_to_u(const TouchCal& c, int rx, int ry, fx& x, fx& y)
@@ -163,8 +173,7 @@ void Input::open_all(bool log_touch)
             }
             log_info("funeos: touch raw %s x %d..%d y %d..%d\n", mt ? "mt" : "st", ax.minimum, ax.maximum,
                     ay.minimum, ay.maximum);
-            if (ax.maximum > ax.minimum && ay.maximum > ay.minimum)
-                cal_ = {ax.minimum, ax.maximum, ay.minimum, ay.maximum, false};
+            cal_ = touch_cal(ax.minimum, ax.maximum, ay.minimum, ay.maximum);
             if (const char* c = getenv("FUNEOS_TOUCHCAL")) {
                 int s = 0;
                 if (sscanf(c, "%d,%d,%d,%d,%d", &cal_.rx0, &cal_.rx1, &cal_.ry0, &cal_.ry1, &s) >= 4)
@@ -173,7 +182,8 @@ void Input::open_all(bool log_touch)
             log_info("funeos: touch cal x %d..%d y %d..%d swap %d\n", cal_.rx0, cal_.rx1, cal_.ry0, cal_.ry1,
                     cal_.swap);
         }
-        devs_.push_back({fd, kind, mono, name, p});
+        bool adc = *board::kInputAdcKeys && !strcmp(name, board::kInputAdcKeys);
+        devs_.push_back({fd, kind, mono, adc, false, name, p});
         fds_.push_back(fd);
     }
     closedir(dir);
@@ -206,13 +216,20 @@ int Input::open_avrcp()
         int clk = CLOCK_MONOTONIC;
         bool mono = ioctl(fd, EVIOCSCLOCKID, &clk) == 0;
         log_info("funeos: input %s '%s' monotonic %s\n", p.c_str(), name, mono ? "yes" : "no");
-        devs_.push_back({fd, DevKeys, mono, name, p});
+        devs_.push_back({fd, DevKeys, mono, false, true, name, p});
         fds_.push_back(fd);
         got = fd;
         break;
     }
     closedir(dir);
     return got;
+}
+
+void Input::add_keys(int fd, const std::string& name)
+{
+    bool adc = *board::kInputAdcKeys && name == board::kInputAdcKeys;
+    devs_.push_back({fd, DevKeys, true, adc, avrcp_name(name.c_str()), name, ""});
+    fds_.push_back(fd);
 }
 
 void Input::drop(int fd)
@@ -229,8 +246,20 @@ void Input::drop(int fd)
             break;
         }
     fds_.erase(std::remove(fds_.begin(), fds_.end(), fd), fds_.end());
+    forget(fd, 0, nullptr);
+}
+
+void Input::forget(int fd, int64_t ms, std::vector<Event>* out)
+{
+    static const Ev end[3] = {Ev::PrevHoldEnd, Ev::PlayHold, Ev::NextHoldEnd};
+    if (knob_fd_ == fd) {
+        knob_ = Knob();
+        knob_fd_ = -1;
+    }
     for (int k = 0; k < 3; k++)
         if (key_down_[k] >= 0 && key_fd_[k] == fd) {
+            if (out && key_held_[k] && k != 1)
+                out->push_back({end[k], ms});
             key_down_[k] = -1;
             key_held_[k] = false;
             if (k == 1) {
@@ -238,9 +267,14 @@ void Input::drop(int fd)
                 play_first_ = -1;
             }
         }
+    for (int v : {0, 1})
+        if (vol_next_[v] >= 0 && vol_fd_[v] == fd)
+            vol_next_[v] = -1;
+    if (power_down_ >= 0 && power_fd_ == fd)
+        power_down_ = -1;
 }
 
-void Input::key(int code, int value, int64_t ms, std::vector<Event>& out)
+void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool adc, bool avrcp)
 {
     if (value == 2)
         return;
@@ -250,10 +284,40 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out)
         return;
     }
     if (code == board::kKeyKnob) {
+        knob_fd_ = read_fd_;
         if (value)
             knob_.press(ms, out);
         else
             knob_.release(ms, out);
+        return;
+    }
+    if (!avrcp && code == board::kKeyPower) {
+        if (value && power_down_ < 0) {
+            power_down_ = ms;
+            power_fd_ = read_fd_;
+            power_held_ = false;
+        } else if (!value && power_down_ >= 0) {
+            if (!power_held_)
+                out.push_back(ms - power_down_ >= kHoldLongMs ? Event{Ev::PowerHold, power_down_ + kHoldLongMs}
+                                                              : Event{Ev::PowerTap, ms});
+            power_down_ = -1;
+        }
+        return;
+    }
+    if (!avrcp && (code == board::kKeyVolUp || code == board::kKeyVolDown)) {
+        int v = code == board::kKeyVolDown;
+        Ev kind = v ? Ev::VolDown : Ev::VolUp;
+        if (value && vol_next_[v] < 0) {
+            vol_next_[v] = ms + (adc ? board::kAdcHoldMs : kVolumeHoldMs);
+            vol_fd_[v] = read_fd_;
+            vol_steps_[v] = 0;
+            out.push_back({kind, ms});
+        } else if (!value && vol_next_[v] >= 0) {
+            for (; vol_next_[v] < ms && vol_steps_[v] < kVolumeRepeatMax;
+                 vol_next_[v] += kVolumeRepeatMs, vol_steps_[v]++)
+                out.push_back({kind, vol_next_[v]});
+            vol_next_[v] = -1;
+        }
         return;
     }
     if (code == KEY_PLAYCD || code == KEY_PAUSECD) {
@@ -285,14 +349,15 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out)
             }
             key_down_[k] = ms;
             key_held_[k] = false;
+            key_hold_ms_[k] = adc ? board::kAdcHoldMs : kKeyHoldMs;
             key_fd_[k] = read_fd_;
         }
         return;
     }
     if (key_down_[k] < 0)
         return;
-    bool hold = ms - key_down_[k] >= kKeyHoldMs;
-    int64_t at = key_down_[k] + kKeyHoldMs;
+    bool hold = ms - key_down_[k] >= key_hold_ms_[k];
+    int64_t at = key_down_[k] + key_hold_ms_[k];
     key_down_[k] = -1;
     if (k == 1) {
         if (!key_held_[k] && hold)
@@ -353,13 +418,21 @@ void Input::tick(int64_t now, std::vector<Event>& out)
     rew_end_ = ff_end_ = false;
     static const Ev held[3] = {Ev::PrevHold, Ev::PlayHold, Ev::NextHold};
     for (int k : {0, 1, 2})
-        if (key_down_[k] >= 0 && !key_held_[k] && now - key_down_[k] >= kKeyHoldMs) {
+        if (key_down_[k] >= 0 && !key_held_[k] && now - key_down_[k] >= key_hold_ms_[k]) {
             key_held_[k] = true;
             if (k == 1)
-                play_hold(key_down_[k] + kKeyHoldMs, out);
+                play_hold(key_down_[k] + key_hold_ms_[k], out);
             else
-                out.push_back({held[k], key_down_[k] + kKeyHoldMs});
+                out.push_back({held[k], key_down_[k] + key_hold_ms_[k]});
         }
+    for (int v : {0, 1})
+        for (; vol_next_[v] >= 0 && vol_next_[v] <= now && vol_steps_[v] < kVolumeRepeatMax;
+             vol_next_[v] += kVolumeRepeatMs, vol_steps_[v]++)
+            out.push_back({v ? Ev::VolDown : Ev::VolUp, vol_next_[v]});
+    if (power_down_ >= 0 && !power_held_ && now - power_down_ >= kHoldLongMs) {
+        power_held_ = true;
+        out.push_back({Ev::PowerHold, power_down_ + kHoldLongMs});
+    }
     if (play_pending_ >= 0 && now - play_pending_ > kDoubleMs) {
         out.push_back({Ev::Play, play_pending_ + kDoubleMs});
         play_pending_ = -1;
@@ -374,8 +447,13 @@ int64_t Input::deadline() const
     if (play_pending_ >= 0 && (d < 0 || play_pending_ + kDoubleMs + 1 < d))
         d = play_pending_ + kDoubleMs + 1;
     for (int k : {0, 1, 2})
-        if (key_down_[k] >= 0 && !key_held_[k] && (d < 0 || key_down_[k] + kKeyHoldMs < d))
-            d = key_down_[k] + kKeyHoldMs;
+        if (key_down_[k] >= 0 && !key_held_[k] && (d < 0 || key_down_[k] + key_hold_ms_[k] < d))
+            d = key_down_[k] + key_hold_ms_[k];
+    for (int v : {0, 1})
+        if (vol_next_[v] >= 0 && vol_steps_[v] < kVolumeRepeatMax && (d < 0 || vol_next_[v] < d))
+            d = vol_next_[v];
+    if (power_down_ >= 0 && !power_held_ && (d < 0 || power_down_ + kHoldLongMs < d))
+        d = power_down_ + kHoldLongMs;
     return d;
 }
 
@@ -396,8 +474,8 @@ void Input::touch_sync(int64_t ms, std::vector<Event>& out)
 
 bool Input::read(int fd, std::vector<Event>& out)
 {
-    const Dev* dev = nullptr;
-    for (const Dev& d : devs_)
+    Dev* dev = nullptr;
+    for (Dev& d : devs_)
         if (d.fd == fd)
             dev = &d;
     if (!dev)
@@ -417,10 +495,15 @@ bool Input::read(int fd, std::vector<Event>& out)
                 continue;
             }
             if (dev->kind != DevTouch) {
-                if (e.type == EV_KEY) {
+                if (dev->dropping) {
+                    dev->dropping = !(e.type == EV_SYN && e.code == SYN_REPORT);
+                } else if (e.type == EV_KEY) {
                     read_fd_ = fd;
-                    key(e.code, e.value, ms, out);
+                    key(e.code, e.value, ms, out, dev->adc, dev->avrcp);
                     read_fd_ = -1;
+                } else if (e.type == EV_SYN && e.code == SYN_DROPPED) {
+                    forget(fd, ms, &out);
+                    dev->dropping = true;
                 }
                 continue;
             }

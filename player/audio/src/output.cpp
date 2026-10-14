@@ -44,6 +44,99 @@ struct Fit {
     }
 };
 
+const uint32_t kMd5K[64] = {
+    0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+    0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+    0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+    0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+    0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+    0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+    0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+    0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+};
+
+const uint8_t kMd5R[64] = {7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9,  14, 20, 5, 9,
+                           14, 20, 5, 9,  14, 20, 5, 9,  14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+                           4,  11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21};
+
+struct Md5 {
+    uint32_t h[4];
+    uint8_t buf[64];
+    uint64_t len;
+
+    void reset()
+    {
+        h[0] = 0x67452301;
+        h[1] = 0xefcdab89;
+        h[2] = 0x98badcfe;
+        h[3] = 0x10325476;
+        len = 0;
+    }
+    void block(const uint8_t* p)
+    {
+        uint32_t w[16];
+        for (int i = 0; i < 16; i++)
+            w[i] = uint32_t(p[4 * i]) | uint32_t(p[4 * i + 1]) << 8 | uint32_t(p[4 * i + 2]) << 16 |
+                   uint32_t(p[4 * i + 3]) << 24;
+        uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
+        for (int i = 0; i < 64; i++) {
+            uint32_t f;
+            int g;
+            if (i < 16) {
+                f = (b & c) | (~b & d);
+                g = i;
+            } else if (i < 32) {
+                f = (d & b) | (~d & c);
+                g = (5 * i + 1) % 16;
+            } else if (i < 48) {
+                f = b ^ c ^ d;
+                g = (3 * i + 5) % 16;
+            } else {
+                f = c ^ (b | ~d);
+                g = (7 * i) % 16;
+            }
+            uint32_t x = a + f + kMd5K[i] + w[g];
+            a = d;
+            d = c;
+            c = b;
+            b += x << kMd5R[i] | x >> (32 - kMd5R[i]);
+        }
+        h[0] += a;
+        h[1] += b;
+        h[2] += c;
+        h[3] += d;
+    }
+    void add(const uint8_t* p, size_t n)
+    {
+        uint32_t have = uint32_t(len % 64);
+        len += n;
+        if (have) {
+            size_t m = std::min<size_t>(n, 64 - have);
+            memcpy(buf + have, p, m);
+            p += m;
+            n -= m;
+            if (have + m < 64)
+                return;
+            block(buf);
+        }
+        for (; n >= 64; p += 64, n -= 64)
+            block(p);
+        memcpy(buf, p, n);
+    }
+    void finish(uint8_t out[16])
+    {
+        uint64_t bits = len * 8;
+        uint8_t pad[72] = {0x80};
+        uint32_t have = uint32_t(len % 64);
+        uint32_t n = have < 56 ? 56 - have : 120 - have;
+        for (int i = 0; i < 8; i++)
+            pad[n + i] = uint8_t(bits >> (8 * i));
+        add(pad, n + 8);
+        for (int i = 0; i < 16; i++)
+            out[i] = uint8_t(h[i / 4] >> (8 * (i % 4)));
+    }
+};
+
 int32_t sat(int64_t v, int64_t lo, int64_t hi)
 {
     return int32_t(v < lo ? lo : v > hi ? hi : v);
@@ -238,6 +331,8 @@ void Engine::output_loop()
     Fit fit_ts, fit_wall;
     uint32_t step_min = 0, step_max = 0;
     StreamStat cur_stat;
+    Md5 tap;
+    bool tapping = false;
 
     auto publish_pos = [&](uint64_t v) {
         uint32_t s = pos_seq_.load(std::memory_order_relaxed);
@@ -267,6 +362,10 @@ void Engine::output_loop()
             cur_stat.hw_step_min = step_min;
             cur_stat.hw_step_max = step_max;
             cur_stat.measured = true;
+        }
+        if (tapping) {
+            tap.finish(cur_stat.tap);
+            cur_stat.tapped = true;
         }
         uint32_t n = nstats_.load(std::memory_order_relaxed);
         if (n < kMaxStreams) {
@@ -389,6 +488,12 @@ void Engine::output_loop()
             mix_sync(MixFade, FadeOut);
     };
 
+    auto send = [&](const uint8_t* p, uint32_t frames) {
+        if (tapping)
+            tap.add(p, size_t(frames) * info.channels * out_bytes(info.format));
+        sink_->write(p, frames);
+    };
+
     auto write_block = [&](uint32_t frames, bool bypass) {
         if (!frames)
             return;
@@ -419,7 +524,7 @@ void Engine::output_loop()
             memset(outbuf_, 0, size_t(samples) * out_bytes(info.format));
         if (!fade_at)
             apply_volume();
-        sink_->write(outbuf_, frames);
+        send(outbuf_, frames);
         keep_history(outbuf_, frames);
         written += frames;
         stat_frames += frames;
@@ -432,7 +537,7 @@ void Engine::output_loop()
         uint32_t at = (hist_head + kHistFrames - n) % kHistFrames;
         while (n) {
             uint32_t m = std::min(std::min(n, block), kHistFrames - at);
-            sink_->write(hist_ + size_t(at) * fbytes, m);
+            send(hist_ + size_t(at) * fbytes, m);
             written += m;
             stat_frames += m;
             n -= m;
@@ -489,6 +594,8 @@ void Engine::output_loop()
         cur_stat = StreamStat{};
         cur_stat.fmt = fmt;
         cur_stat.sink = info;
+        tapping = tap_.load(std::memory_order_relaxed);
+        tap.reset();
     };
 
     auto drain_close = [&]() {

@@ -80,7 +80,7 @@ const char* out_name(OutFormat f)
 
 void usage()
 {
-    fprintf(stderr, "usage: funeos-play FILE... [--vol N] [--eq FILE] [--seconds S] [--silent] [--params] [--shuffle]\n"
+    fprintf(stderr, "usage: funeos-play FILE... [--vol N] [--eq FILE] [--seconds S] [--silent] [--tap] [--params] [--shuffle]\n"
                     "       [--repeat off|all|one] [--seed N] [--state DIR] [--jack PATH]\n");
 }
 
@@ -96,6 +96,7 @@ int main(int argc, char** argv)
     double seconds = 0;
     bool params = false;
     bool silent = false;
+    bool tap = false;
     bool shuffle = false;
     Repeat repeat = Repeat::Off;
     uint32_t seed = uint32_t(time(nullptr));
@@ -121,6 +122,8 @@ int main(int argc, char** argv)
             params = true;
         else if (!strcmp(argv[i], "--silent"))
             silent = true;
+        else if (!strcmp(argv[i], "--tap"))
+            tap = true;
         else if (argv[i][0] == '-') {
             usage();
             return 2;
@@ -177,6 +180,7 @@ int main(int argc, char** argv)
 
     Engine eng(&sink, mx);
     eng.set_silent(silent);
+    eng.set_tap(tap);
     if (silent)
         printf("output forced to digital silence\n");
     if (eqfile) {
@@ -320,6 +324,12 @@ int main(int argc, char** argv)
                    s.wall_ppm, s.seconds, s.tstamp_lag_ms, s.hw_step_min, s.hw_step_max);
         else
             printf(" drift unmeasured\n");
+        if (s.tapped) {
+            printf("TAP rate %u frames %llu md5 ", s.fmt.rate, (unsigned long long)s.frames);
+            for (uint8_t b : s.tap)
+                printf("%02x", b);
+            printf("\n");
+        }
     }
     printf("RESULT wall %.1f s xruns %u cpu %.1f%% decode %.1f%% output %.1f%% output majflt %lu read %u KiB in %u reads\n",
            wall, eng.xruns(), 100.0 * double(p1.utime + p1.stime - p0.utime - p0.stime) / hz / wall,

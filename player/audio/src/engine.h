@@ -50,6 +50,8 @@ struct StreamStat {
     uint32_t hw_step_max = 0;
     bool measured = false;
     uint32_t xruns = 0;
+    uint8_t tap[16] = {};
+    bool tapped = false;
 };
 
 struct QueueEntry {
@@ -86,6 +88,7 @@ public:
     ~Engine();
 
     void set_silent(bool on) { silent_ = on; }
+    void set_tap(bool on) { tap_ = on; }
     bool start(int rt_priority);
     void stop();
 
@@ -189,6 +192,7 @@ private:
     bool started_ = false;
     bool rt_ = false;
     bool silent_ = false;
+    std::atomic<bool> tap_{false};
     size_t rt_bytes_ = 0;
     size_t locked_bytes_ = 0;
     std::atomic<bool> quit_{false};

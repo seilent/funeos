@@ -2,6 +2,8 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "index.h"
@@ -31,5 +33,27 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
 std::vector<uint8_t> playlists_bytes(const PlaylistSet& set);
 bool parse_playlists(const std::vector<uint8_t>& in, PlaylistSet& out);
 bool load_playlists(const std::string& data_dir, uint64_t stamp, PlaylistSet& out);
+bool writable_list(const std::string& source);
+
+class ListDoc {
+public:
+    M3u doc;
+    Playlist list;
+    std::string dir;
+    void resolve(const Snapshot* s, const std::string& data_dir);
+    void index();
+    uint32_t fold_passes() const { return fold_passes_; }
+    int add(const Snapshot& s, const std::vector<uint32_t>& tracks, bool top, bool unique);
+    bool remove_row(size_t row, uint32_t track);
+    bool move_row(size_t row, uint32_t track, int d);
+
+private:
+    long entry_of(size_t row, uint32_t track) const;
+
+    std::unordered_map<std::string, std::string> alias_;
+    std::unordered_set<std::string> tried_;
+    uint64_t fold_stamp_ = 0;
+    uint32_t fold_passes_ = 0;
+};
 
 }

@@ -72,6 +72,7 @@ public:
     bool lists_stale(const Player* pl) const;
     void sync_lists(const Player* pl);
     bool on_now_playing() const { return pivot_ == kListPivot && panes_[pivot_].focus_row() == 0; }
+    const Playlist* focused_list() const;
 
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
     void set_scratch(Surface s) { scratch_ = s; }

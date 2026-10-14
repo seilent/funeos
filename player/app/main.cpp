@@ -560,6 +560,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     PrefStore shot_prefs;
     app.set_clock([&shot_wall] { return shot_wall; }, [](int64_t) { return true; });
     app.eq_store().attach(nullptr, dirs.data, dirs.root);
+    app.playlist_edits().attach(nullptr, dirs.root, dirs.data);
     app.set_prefs(nullptr);
     app.start(0);
     std::string err;
@@ -912,6 +913,45 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at = knob(at, num(2, 0));
         }
         end = at + num(1, 500);
+    } else if (kind == "pledit" || kind == "plview") {
+        std::string how = f.size() > 2 ? f[2] : "";
+        int at;
+        if (kind == "pledit" && (how == "pick" || how == "many" || how == "new")) {
+            if (how == "many")
+                acts.push_back({900, [&app](int) {
+                    std::string name;
+                    for (int i = 0; i < 6; i++)
+                        app.playlist_edits().create(nullptr, {(uint32_t)i}, name);
+                }});
+            enter_hub(pivot_of("songs"));
+            at = knob(2600, 3) + 200;
+            acts.push_back({at, [&](int t) { app.open_sheet(t); }});
+            at = knob(at + 600, 3);
+            key(at, Ev::KnobSelect);
+            at += 600;
+            if (how == "many")
+                at = knob(at, 5);
+            if (how == "new") {
+                key(at, Ev::KnobSelect);
+                at += 100;
+            }
+        } else {
+            at = knob(1000, 2) + 120;
+            key(at, Ev::KnobSelect);
+            at = knob(at + 1800, how == "fav" ? 1 : 3);
+            acts.push_back({at, [&](int t) { app.open_sheet(t); }});
+            at += 600;
+            if (kind == "plview" || how == "delete") {
+                at = knob(at, kind == "plview" ? 4 : 5);
+                key(at, Ev::KnobSelect);
+                at += kind == "plview" ? 1800 : 0;
+            }
+            if (kind == "plview" && how == "sheet") {
+                at = knob(at, 1) + 300;
+                acts.push_back({at, [&](int t) { app.open_sheet(t); }});
+            }
+        }
+        end = at + num(1, 500);
     } else if (kind == "added") {
         int at = detail(0, "1") + 1200;
         knob(at, 1);
@@ -1211,7 +1251,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N]], "
                         "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N]|accent|folders|about|clock|bottom|pivot:N|update|updated|updatefail:N], "
-                        "playlists:MS[:N|sheet|none], history:MS[:N|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|t5], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
+                        "playlists:MS[:N|sheet|none], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav], history:MS[:N|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|t5], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N]], "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
@@ -1281,6 +1321,7 @@ struct Readers : SysReaders {
     Persist* persist = nullptr;
     EqStore* eq = nullptr;
     Favorites* favs = nullptr;
+    PlaylistEdits* edits = nullptr;
     Markers* mk = nullptr;
     std::string prefix, pause_file;
     bool safe = false, held = false, stopped = false;
@@ -1324,6 +1365,8 @@ struct Readers : SysReaders {
         art->hold(false);
         if (favs)
             favs->reread(art);
+        if (edits)
+            edits->reread();
         library->hold(false);
         held = false;
         log_info("funeos: sd readers resumed\n");
@@ -1649,6 +1692,8 @@ int main(int argc, char** argv)
     }
     app.eq_store().attach(&persist, dirs.data, dirs.root);
     rd.eq = &app.eq_store();
+    app.playlist_edits().attach(&persist, dirs.root, dirs.data);
+    rd.edits = &app.playlist_edits();
     if (rd.held)
         app.eq_store().hold(true);
     app.set_prefs(&prefs);

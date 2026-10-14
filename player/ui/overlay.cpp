@@ -31,6 +31,8 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     model_.items = items;
     list_.attach(&model_, tok::settingsPitch, 0, tok::settingsPitch * (int)items.size());
     list_.set_focus(0, 0, now, false);
+    first_ = 0;
+    shown_ = (int)items.size();
 }
 
 Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
@@ -41,8 +43,17 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
     int title_h = title_.empty() ? 0 : f.ascent(ts.px) + f.descent(ts.px);
     int top, title_base;
     Rect bounds;
+    int vis = n;
+    if (form_ == Sheet && n > 0) {
+        vis = std::clamp((kPortraitH - 2 * edge - title_h) / pitch, 1, n);
+        int fr = std::clamp(list_.focus_row(), 0, n - 1);
+        first_ = std::clamp(first_, std::max(0, fr - vis + 1), std::min(fr, n - vis));
+    } else {
+        first_ = 0;
+    }
+    shown_ = vis;
     if (form_ == Sheet) {
-        panel_h_ = edge + title_h + n * pitch + edge;
+        panel_h_ = edge + title_h + vis * pitch + edge;
         int y0 = kPortraitH - panel_h_;
         c.set_clip(kScreen);
         c.fill({0, y0, kPortraitW, kPortraitH}, tok::color_bgElevated);
@@ -64,18 +75,35 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
         title_rect_ = {x0, title_base - f.ascent(ts.px), x0 + (f.width64(ts, title_.c_str()) >> 6),
                        title_base + f.descent(ts.px)};
     }
-    for (int i = 0; i < n; i++) {
-        int rt = top + i * pitch;
+    for (int i = first_; i < first_ + vis; i++) {
+        int rt = top + (i - first_) * pitch;
         int base = rt + (pitch - f.ascent(is.px) - f.descent(is.px)) / 2 + f.ascent(is.px);
         fx a = list_.row_alpha(i, now, tok::type_dialogItem_alpha, tok::type_dialogItem_alphaDim);
         f.draw(c, is, model_.items[i].c_str(), to64(tok::edge), base, kWhite, alpha256(a));
     }
     if (n > 0) {
-        int by = top + px64(list_.bar_top(now));
+        int by = top + px64(list_.bar_top(now)) - first_ * pitch;
         int bx = px(tok::edge - tok::focus_barOffset);
+        c.set_clip({0, top, kPortraitW, top + vis * pitch});
         c.fill({bx, by, bx + px(tok::focus_barWidth), by + pitch}, kWhite);
+        c.set_clip(kScreen);
     }
     return bounds;
+}
+
+bool Menu::scroll_to(int first, int64_t now)
+{
+    int n = model_.count();
+    if (form_ != Sheet || shown_ >= n)
+        return false;
+    first = std::clamp(first, 0, n - shown_);
+    if (first == first_)
+        return false;
+    first_ = first;
+    int fr = std::clamp(list_.focus_row(), first_, first_ + shown_ - 1);
+    if (fr != list_.focus_row())
+        list_.set_focus(fr, 0, now, false);
+    return true;
 }
 
 bool Menu::title_hit(fx x, fx y) const
@@ -89,7 +117,7 @@ int Menu::hit(fx y) const
     if (y < items_top_)
         return -1;
     int i = (int)((y - items_top_) / tok::settingsPitch);
-    return i < model_.count() ? i : -1;
+    return i < shown_ ? first_ + i : -1;
 }
 
 void JumpGrid::open(const bool avail[kSectionCount], int section)

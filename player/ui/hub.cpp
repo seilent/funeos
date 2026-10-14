@@ -858,6 +858,12 @@ bool Hub::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
     return m && m->count() && m->tracks(pane.focus_row(), pane.focus_col(), tracks, start);
 }
 
+const Playlist* Hub::focused_list() const
+{
+    auto* m = static_cast<const ListsModel*>(models_[kListPivot].get());
+    return pivot_ == kListPivot && m ? m->rows.list(panes_[kListPivot].focus_row()) : nullptr;
+}
+
 bool Hub::pressed_item() const
 {
     const ListView& pane = panes_[pivot_];

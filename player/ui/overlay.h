@@ -32,6 +32,8 @@ public:
     int focus() const { return list_.focus_row(); }
     Rect render(Canvas& c, Fonts& f, int64_t now);
     int panel_h() const { return panel_h_; }
+    int first() const { return first_; }
+    bool scroll_to(int first, int64_t now);
     int hit(fx y) const;
     bool title_hit(fx x, fx y) const;
     bool animating(int64_t now) const { return list_.animating(now); }
@@ -41,7 +43,7 @@ private:
     std::string title_;
     ItemsModel model_;
     ListView list_;
-    int panel_h_ = 0;
+    int panel_h_ = 0, first_ = 0, shown_ = 0;
     fx items_top_ = 0;
     Rect title_rect_;
 };

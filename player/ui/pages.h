@@ -68,6 +68,42 @@ private:
     int64_t count_at_ = -1;
 };
 
+class ListPage : public DetailPage {
+public:
+    ListPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
+    void start();
+    void open(std::shared_ptr<const Snapshot> s, const Playlist& p, int64_t now);
+    void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
+    void refresh(const Playlist* p, int64_t now);
+    const std::string& source() const { return source_; }
+    const std::string& name() const { return name_; }
+    bool writable() const { return writable_; }
+    int rows() const { return rows_.count(); }
+    void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
+    Act event(const Event& e, int64_t now) override;
+    bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
+    ListView& pane() override { return list_; }
+    const ListView& pane() const override { return list_; }
+    bool animating(int64_t now) const { return DetailPage::animating(now) || (count_at_ >= 0 && now - count_at_ < 2 * swap_ms()); }
+    bool row_target(uint32_t& row, uint32_t& track) const;
+
+protected:
+    void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
+    Rect content_rect() const override;
+
+private:
+    static int swap_ms();
+    void draw_count(Canvas& c, int64_t now);
+
+    Chrome chrome_;
+    std::string name_, source_;
+    bool writable_ = false;
+    TrackRows rows_;
+    ListView list_;
+    std::string shown_count_, next_count_;
+    int64_t count_at_ = -1;
+};
+
 class HistoryRows : public ListModel {
 public:
     std::shared_ptr<const Snapshot> s;

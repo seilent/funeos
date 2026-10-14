@@ -23,6 +23,9 @@ M3u m3u_parse(const std::vector<uint8_t>& raw, const std::string& dir, const std
 std::vector<uint8_t> m3u_bytes(const M3u& m);
 std::string m3u_relative(const std::string& rel, const std::string& dir);
 size_t m3u_insert(M3u& m, size_t before, const std::string& rel, const std::string& dir);
+size_t m3u_unit(const M3u& m, size_t i);
+void m3u_erase(M3u& m, size_t i);
 size_t m3u_remove(M3u& m, const std::string& rel);
+void m3u_swap(M3u& m, size_t a, size_t b);
 
 }

@@ -25,6 +25,7 @@
 #include "nowplaying.h"
 #include "overlay.h"
 #include "pages.h"
+#include "pledit.h"
 #include "marks.h"
 #include "player.h"
 #include "prefs.h"
@@ -37,7 +38,7 @@
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt };
+enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List };
 enum class Over { None, Sheet, Dialog, Jump, Volume };
 
 const char* phase_name(Phase p);
@@ -59,6 +60,8 @@ public:
     QueuePage& queue_page() { return queue_; }
     SettingsPage& settings_page() { return settings_; }
     PlaylistsPage& playlists_page() { return playlists_; }
+    ListPage& list_page() { return list_page_; }
+    PlaylistEdits& playlist_edits() { return pled_; }
     const std::vector<std::string>& sheet_verbs() const { return sheet_verbs_; }
     HistoryPage& history_page() { return history_; }
     EqPage& eq_page() { return eq_; }
@@ -126,6 +129,7 @@ public:
     bool storage_shown() const { return storage_; }
     bool usb_dialog_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Usb; }
     bool confirm_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Leave; }
+    bool delete_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Delete; }
     bool update_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Update; }
     bool quickplay_front() const { return qp_front_; }
     bool saver_shown() const { return saver_.shown(); }
@@ -162,13 +166,13 @@ public:
     const std::string& status_clock() const { return status_clock_; }
 
 private:
-    enum class DialogKind { Power, Usb, Leave, Update };
+    enum class DialogKind { Power, Usb, Leave, Update, Delete };
     struct SheetTarget {
-        bool queue = false, startable = false, qp = false;
+        bool queue = false, startable = false, qp = false, entry = false, pick = false;
         Kind kind = Kind::Song;
         uint32_t index = kNone, slot = 0, start = 0;
         std::vector<uint32_t> tracks;
-        std::string title;
+        std::string title, source;
     };
     struct Item {
         const char* name;
@@ -220,6 +224,14 @@ private:
     void usb_mode_to(UsbMode m, int64_t now);
     SettingsInfo settings_info() const;
     void apply_lists(int64_t now);
+    void show_lists(int64_t now);
+    const Playlist* shown_list(const std::string& source) const;
+    bool list_sheet(const Playlist* pl, SheetTarget& t);
+    bool card_writable(int64_t now);
+    void open_picker(int64_t now);
+    void run_pick(int i, int64_t now);
+    void run_entry_verb(const std::string& verb, int64_t now);
+    void open_list_page(int64_t now);
     void eq_changed(int64_t now);
     void apply_eq();
     bool card_mounted() const { return !sys_ || sys_->mounted(); }
@@ -339,6 +351,12 @@ private:
     QueuePage queue_;
     SettingsPage settings_;
     PlaylistsPage playlists_;
+    ListPage list_page_;
+    PlaylistEdits pled_;
+    std::shared_ptr<const PlaylistSet> shown_lists_;
+    uint32_t pled_rev_ = 0, list_favs_rev_ = 0;
+    std::vector<std::string> pick_sources_;
+    int touch_first_ = 0;
     HistoryPage history_;
     EqPage eq_;
     EqStore eqs_;

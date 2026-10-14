@@ -21,6 +21,7 @@ Captured on the AP80.
 - Play through: at the end of the queue the next folder or album plays. Settings > Output > Play through
 - Favorites in `Playlists/favorites.m3u8` on the SD card
 - Synced lyrics on now playing from an `.lrc` file beside the track
+- Playlist editing for `.m3u8`, `.m3u` read only. New playlists go to `Playlists/`
 - FLAC, ALAC, MP3, AAC, Vorbis, Opus, WAV, APE, DSF, DFF. Gapless.
 - 10 band parametric EQ, AutoEQ profiles from the SD card
 - ES9218 digital filter, balance, max volume and power on volume. Settings > Output
@@ -48,7 +49,7 @@ Captured on the AP80.
 | Progress line on now playing | Tap or drag to seek |
 | Play ring on home | Shuffle the library |
 | Heart on now playing | Add or remove the favorite |
-| Long press on a row or tile | Menu: play next, add to queue, pin to Quickplay |
+| Long press on a row or tile | Menu: play next, add to queue, add to playlist, pin to Quickplay |
 | In-line remote | Previous, play/pause, next. Rewind and fast forward seek |
 | Page title tap | Back. Up one folder in folders |
 

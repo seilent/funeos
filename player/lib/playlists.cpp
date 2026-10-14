@@ -1,6 +1,7 @@
 #include "playlists.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <unordered_map>
@@ -125,7 +126,7 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
         if (m3u_fold(rel) == m3u_fold(kFavoritesFile))
             continue;
         std::vector<uint8_t> raw;
-        if (!read_file(root + "/" + rel, raw, 1u << 20))
+        if (read_or_tmp(root + "/" + rel, raw, 1u << 20) <= 0)
             continue;
         Playlist pl;
         pl.source = rel;
@@ -212,6 +213,159 @@ bool load_playlists(const std::string& data_dir, uint64_t stamp, PlaylistSet& ou
         return false;
     out = std::move(set);
     return true;
+}
+
+bool writable_list(const std::string& source)
+{
+    return ends_with_ci(source.c_str(), ".m3u8") && m3u_fold(source) != m3u_fold(kFavoritesFile);
+}
+
+void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir)
+{
+    std::unordered_map<uint64_t, std::vector<size_t>> want;
+    auto alias = [this](const M3uItem& it) {
+        auto a = alias_.find(m3u_fold(it.rel));
+        return a == alias_.end() ? std::string() : a->second;
+    };
+    for (size_t i = 0; i < doc.items.size(); i++) {
+        M3uItem& it = doc.items[i];
+        it.ref = kNone;
+        if (!it.entry || it.rel.empty())
+            continue;
+        std::string other = alias(it);
+        for (const std::string* p : {&it.rel, &other})
+            if (!p->empty())
+                for (uint64_t salt = 0; salt < 4; salt++)
+                    want[hash64(*p, salt)].push_back(i);
+    }
+    PathRec rec;
+    for (uint32_t t = 0; snap && !want.empty() && t < snap->tracks(); t++) {
+        auto it = want.find(snap->track(t).id);
+        if (it == want.end())
+            continue;
+        bool read = false;
+        for (size_t i : it->second)
+            if (doc.items[i].ref == kNone) {
+                if (!read && !snap->path(t, rec))
+                    break;
+                read = true;
+                if (rec.path == doc.items[i].rel || rec.path == alias(doc.items[i]))
+                    doc.items[i].ref = t;
+            }
+    }
+    std::unordered_map<std::string, std::vector<size_t>> folded;
+    bool fresh = false;
+    uint64_t stamp = snap ? snap->head().paths_stamp : 0;
+    if (stamp != fold_stamp_) {
+        tried_.clear();
+        fold_stamp_ = stamp;
+    }
+    for (size_t i = 0; i < doc.items.size(); i++)
+        if (doc.items[i].entry && !doc.items[i].rel.empty() && doc.items[i].ref == kNone) {
+            std::string k = m3u_fold(doc.items[i].rel);
+            fresh = fresh || !tried_.count(k);
+            folded[k].push_back(i);
+        }
+    PathsReader r;
+    uint32_t off;
+    if (snap && fresh && !data_dir.empty() && r.open(data_dir + "/" + kPathsFile, stamp)) {
+        fold_passes_++;
+        std::vector<std::pair<uint32_t, uint32_t>> at(snap->tracks());
+        for (uint32_t i = 0; i < snap->tracks(); i++)
+            at[i] = {snap->track(i).path, i};
+        std::sort(at.begin(), at.end());
+        std::unordered_map<std::string, std::pair<uint32_t, std::string>> hit;
+        while (r.next(rec, off)) {
+            auto f = folded.find(m3u_fold(rec.path));
+            if (f == folded.end())
+                continue;
+            auto a = std::lower_bound(at.begin(), at.end(), std::make_pair(off, 0u));
+            if (a == at.end() || a->first != off || snap->track(a->second).id != rec.id)
+                continue;
+            auto h = hit.emplace(f->first, std::make_pair(a->second, rec.path));
+            if (!h.second && h.first->second.first != a->second)
+                h.first->second.first = kNone;
+        }
+        for (const auto& f : folded)
+            tried_.insert(f.first);
+        for (const auto& h : hit)
+            if (h.second.first != kNone) {
+                alias_[h.first] = h.second.second;
+                for (size_t i : folded[h.first])
+                    doc.items[i].ref = h.second.first;
+            }
+    }
+    index();
+}
+
+void ListDoc::index()
+{
+    list.tracks.clear();
+    list.skipped = 0;
+    for (const M3uItem& it : doc.items)
+        if (it.entry) {
+            if (it.ref != kNone)
+                list.tracks.push_back(it.ref);
+            else
+                list.skipped++;
+        }
+}
+
+int ListDoc::add(const Snapshot& s, const std::vector<uint32_t>& tracks, bool top, bool unique)
+{
+    std::unordered_set<uint32_t> have;
+    if (unique)
+        have.insert(list.tracks.begin(), list.tracks.end());
+    int n = 0;
+    PathRec rec;
+    for (uint32_t t : tracks) {
+        if (t >= s.tracks() || (unique && !have.insert(t).second) || !s.path(t, rec))
+            continue;
+        doc.items[m3u_insert(doc, top ? (size_t)n : SIZE_MAX, rec.path, dir)].ref = t;
+        n++;
+    }
+    if (n)
+        index();
+    return n;
+}
+
+long ListDoc::entry_of(size_t row, uint32_t track) const
+{
+    size_t k = 0;
+    for (size_t i = 0; i < doc.items.size(); i++)
+        if (doc.items[i].entry && doc.items[i].ref != kNone && k++ == row) {
+            if (doc.items[i].ref == track)
+                return (long)i;
+            break;
+        }
+    for (size_t i = 0; i < doc.items.size(); i++)
+        if (doc.items[i].entry && doc.items[i].ref == track)
+            return (long)i;
+    return -1;
+}
+
+bool ListDoc::remove_row(size_t row, uint32_t track)
+{
+    long i = entry_of(row, track);
+    if (i < 0)
+        return false;
+    m3u_erase(doc, (size_t)i);
+    index();
+    return true;
+}
+
+bool ListDoc::move_row(size_t row, uint32_t track, int d)
+{
+    long i = entry_of(row, track);
+    if (i < 0 || d == 0)
+        return false;
+    for (long j = i + (d > 0 ? 1 : -1); j >= 0 && j < (long)doc.items.size(); j += d > 0 ? 1 : -1)
+        if (doc.items[(size_t)j].entry && doc.items[(size_t)j].ref != kNone) {
+            m3u_swap(doc, (size_t)i, (size_t)j);
+            index();
+            return true;
+        }
+    return false;
 }
 
 }

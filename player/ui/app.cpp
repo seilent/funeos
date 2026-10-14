@@ -64,7 +64,7 @@ const char* phase_name(Phase p)
 App::App(Fonts& fonts, TileCache& tiles)
     : fonts_(fonts), tiles_(tiles), hub_(fonts, tiles, glyphs_), rows_(kMemH), cols_(kMemW), np_(fonts, tiles, glyphs_),
       artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), settings_(fonts),
-      playlists_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
+      playlists_(fonts, tiles, glyphs_), list_page_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
       saver_(fonts, tiles, glyphs_), qp_(fonts, tiles), bt_page_(fonts, glyphs_)
 {
     items_ = {
@@ -114,6 +114,7 @@ void App::start(int64_t now)
     queue_.start();
     settings_.start();
     playlists_.start();
+    list_page_.start();
     history_.start();
     eq_.start();
     bt_page_.start();
@@ -388,7 +389,7 @@ void App::select(int64_t now)
         settings_.open(prefs(), settings_info(), now);
     } else if (strcmp(name, "playlists") == 0) {
         id = PageId::Playlists;
-        playlists_.open(hub_.library(), lists_, player_, now);
+        playlists_.open(hub_.library(), shown_lists_, player_, now);
     } else if (strcmp(name, "history") == 0) {
         id = PageId::History;
         history_.open(hub_.library(), marks_, newest_, now);
@@ -445,6 +446,8 @@ const char* App::page_name() const
         return "eq";
     case PageId::Bt:
         return "bluetooth";
+    case PageId::List:
+        return "playlist";
     }
     return "?";
 }
@@ -482,6 +485,9 @@ void App::render_page(PageId id, Canvas& c, int64_t now, fx fly, bool hide_focus
     case PageId::Bt:
         bt_page_.render(c, now, fly, hide_focus);
         break;
+    case PageId::List:
+        list_page_.render(c, now, fly, hide_focus);
+        break;
     }
 }
 
@@ -517,6 +523,9 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
     case PageId::Bt:
         bt_page_.step(now);
         return bt_page_.update(c, now);
+    case PageId::List:
+        list_page_.step(now);
+        return list_page_.update(c, now);
     }
     return {};
 }
@@ -544,6 +553,8 @@ bool App::page_animating(PageId id, int64_t now) const
         return eq_.animating(now);
     case PageId::Bt:
         return bt_page_.animating(now);
+    case PageId::List:
+        return list_page_.animating(now);
     }
     return false;
 }
@@ -571,6 +582,8 @@ bool App::page_idle(PageId id, int64_t now) const
         return eq_.idle(now);
     case PageId::Bt:
         return bt_page_.idle(now);
+    case PageId::List:
+        return list_page_.idle(now);
     }
     return true;
 }
@@ -950,6 +963,9 @@ void App::dialog_accept(int64_t now)
     } else if (item == "update firmware") {
         if (sys_ && !sys_->update_run())
             fprintf(stderr, "funeos: update refused\n");
+    } else if (item == "delete playlist") {
+        if (card_writable(now) && pled_.drop(sheet_.source))
+            show_lists(now);
     } else if (item == "keep playing") {
         if (sys_)
             sys_->keep_playing();
@@ -1021,6 +1037,7 @@ void App::apply_lists(int64_t now)
     std::shared_ptr<const Snapshot> lib = hub_.library();
     if (lists_ && (!lib || lists_->stamp != lib->head().paths_stamp)) {
         lists_.reset();
+        shown_lists_.reset();
         playlists_.set_playlists(nullptr, now);
         hub_.set_playlists(nullptr, now);
     }
@@ -1030,18 +1047,42 @@ void App::apply_lists(int64_t now)
     if (!lib || p->stamp != lib->head().paths_stamp)
         return;
     lists_ = std::move(p);
-    size_t n = lists_->lists.size();
-    lists_sub_ = n ? std::to_string(n) + (n == 1 ? " playlist" : " playlists") : "now playing saved";
-    for (Item& it : items_)
-        if (strcmp(it.name, "playlists") == 0) {
-            it.sub = lists_sub_.c_str();
-            it.sub_w64 = fonts_.width64(role::homeSubtitle.style(), it.sub);
-        }
-    menu_stale_ = true;
-    full_ = true;
-    hub_.set_playlists(lists_, now);
+    show_lists(now);
+}
+
+void App::show_lists(int64_t now)
+{
+    pled_rev_ = pled_.rev();
+    shown_lists_ = pled_.merge(lists_);
+    if (shown_lists_) {
+        size_t n = shown_lists_->lists.size();
+        lists_sub_ = n ? std::to_string(n) + (n == 1 ? " playlist" : " playlists") : "now playing saved";
+        for (Item& it : items_)
+            if (strcmp(it.name, "playlists") == 0) {
+                it.sub = lists_sub_.c_str();
+                it.sub_w64 = fonts_.width64(role::homeSubtitle.style(), it.sub);
+            }
+        menu_stale_ = true;
+        full_ = true;
+    }
+    hub_.set_playlists(shown_lists_, now);
     if (in_stack(PageId::Playlists))
-        playlists_.set_playlists(lists_, now);
+        playlists_.set_playlists(shown_lists_, now);
+    if (in_stack(PageId::List)) {
+        list_favs_rev_ = favs_ ? favs_->rev() : 0;
+        list_page_.refresh(shown_list(list_page_.source()), now);
+    }
+}
+
+const Playlist* App::shown_list(const std::string& source) const
+{
+    if (favs_ && source == favs_->list().source)
+        return &favs_->list();
+    if (shown_lists_)
+        for (const Playlist& p : shown_lists_->lists)
+            if (p.source == source)
+                return &p;
+    return nullptr;
 }
 
 bool App::saver_armed() const
@@ -1466,9 +1507,29 @@ bool App::sheet_target(SheetTarget& t)
         t.slot = (uint32_t)i;
         return true;
     }
+    if (top() == PageId::List) {
+        uint32_t row, track;
+        std::shared_ptr<const Snapshot> lib = hub_.library();
+        if (!list_page_.writable() || !list_page_.row_target(row, track) || !lib || track >= lib->tracks())
+            return false;
+        int n = list_page_.rows();
+        sheet_verbs_ = {"remove"};
+        if (row > 0)
+            sheet_verbs_.push_back("move up");
+        if ((int)row < n - 1)
+            sheet_verbs_.push_back("move down");
+        t.title = lib->str(lib->track(track).title);
+        t.entry = true;
+        t.slot = row;
+        t.index = track;
+        t.source = list_page_.source();
+        return true;
+    }
     Kind k;
     uint32_t idx;
-    if (top() == PageId::Hub && (hub_.pivot() == kGenrePivot || hub_.pivot() == kListPivot || hub_.on_folder())) {
+    if (top() == PageId::Hub && hub_.pivot() == kListPivot)
+        return list_sheet(hub_.focused_list(), t);
+    if (top() == PageId::Hub && (hub_.pivot() == kGenrePivot || hub_.on_folder())) {
         uint32_t start = 0;
         if (!hub_.selection(t.tracks, start))
             return false;
@@ -1478,6 +1539,7 @@ bool App::sheet_target(SheetTarget& t)
             sheet_verbs_ = {"play", "add to queue"};
         else
             sheet_verbs_ = {"play", "play next", "add to queue", "shuffle"};
+        sheet_verbs_.push_back("add to playlist");
         return true;
     }
     if (top() == PageId::Hub) {
@@ -1500,14 +1562,7 @@ bool App::sheet_target(SheetTarget& t)
             return false;
         }
     } else if (top() == PageId::Playlists) {
-        const Playlist* pl = playlists_.focused();
-        if (!pl || pl->tracks.empty())
-            return false;
-        t.kind = Kind::Album;
-        t.tracks = pl->tracks;
-        t.title = pl->name;
-        sheet_verbs_ = {"play", "play next", "add to queue", "shuffle"};
-        return true;
+        return list_sheet(playlists_.focused(), t);
     } else if (top() == PageId::History) {
         if (!history_.row_target(k, idx) || !library_sheet(k, idx, t))
             return false;
@@ -1526,8 +1581,26 @@ bool App::sheet_target(SheetTarget& t)
     sheet_verbs_ = {"play", "play next", "add to queue"};
     if (t.kind != Kind::Song)
         sheet_verbs_.push_back("shuffle");
+    if (!t.tracks.empty())
+        sheet_verbs_.push_back("add to playlist");
     if (marks_)
         sheet_verbs_.push_back(pinned ? "unpin from quickplay" : "pin to quickplay");
+    return true;
+}
+
+bool App::list_sheet(const Playlist* pl, SheetTarget& t)
+{
+    if (!pl)
+        return false;
+    t.kind = Kind::Album;
+    t.tracks = pl->tracks;
+    t.title = pl->name;
+    t.source = pl->source;
+    if (!pl->tracks.empty())
+        sheet_verbs_ = {"play", "play next", "add to queue", "shuffle"};
+    sheet_verbs_.push_back("open playlist");
+    if (writable_list(pl->source))
+        sheet_verbs_.push_back("delete playlist");
     return true;
 }
 
@@ -1543,6 +1616,10 @@ void App::run_sheet_verb(const std::string& verb, int64_t now)
 {
     if (verb == "forget") {
         bt_post(BtCommand::Forget, sheet_bt_path_);
+        return;
+    }
+    if (sheet_.entry) {
+        run_entry_verb(verb, now);
         return;
     }
     if (sheet_.queue) {
@@ -1598,6 +1675,8 @@ bool App::pressed_item() const
         return eq_.pressed_item();
     case PageId::Bt:
         return bt_page_.pressed_item();
+    case PageId::List:
+        return list_page_.pressed_item();
     case PageId::Np:
         return false;
     }
@@ -1613,6 +1692,7 @@ void App::cancel_touch()
     queue_.cancel_touch();
     settings_.cancel_touch();
     playlists_.cancel_touch();
+    list_page_.cancel_touch();
     history_.cancel_touch();
     eq_.cancel_touch();
     bt_page_.cancel_touch();
@@ -1683,11 +1763,133 @@ void App::accept_menu(int64_t now)
         return;
     }
     int i = menu_.focus();
-    if (over_ == Over::Sheet && i >= 0 && i < (int)sheet_verbs_.size()) {
-        run_sheet_verb(sheet_verbs_[(size_t)i], now);
+    if (over_ == Over::Sheet && sheet_.pick) {
+        run_pick(i, now);
+    } else if (over_ == Over::Sheet && i >= 0 && i < (int)sheet_verbs_.size()) {
+        const std::string& verb = sheet_verbs_[(size_t)i];
+        if (verb == "add to playlist") {
+            open_picker(now);
+            return;
+        }
+        if (verb == "open playlist" || verb == "delete playlist") {
+            over_ = Over::None;
+            over_moving_ = over_closing_ = false;
+            full_redraw();
+            if (verb == "open playlist")
+                open_list_page(now);
+            else
+                open_dialog(DialogKind::Delete, "delete playlist?", {"delete playlist", "keep playlist"}, 1, now);
+            return;
+        }
+        run_sheet_verb(verb, now);
         snapshot_page(now, false);
     }
     close_overlay(now);
+}
+
+bool App::card_writable(int64_t now)
+{
+    if (!storage_ && card_mounted())
+        return true;
+    toast_.show(now, "card not available", "");
+    return false;
+}
+
+void App::open_picker(int64_t now)
+{
+    std::vector<std::string> items = {"new playlist"};
+    pick_sources_ = {""};
+    if (favs_) {
+        items.push_back(favs_->list().name);
+        pick_sources_.push_back(favs_->list().source);
+    }
+    if (shown_lists_)
+        for (const Playlist& p : shown_lists_->lists)
+            if (writable_list(p.source)) {
+                items.push_back(p.name);
+                pick_sources_.push_back(p.source);
+            }
+    sheet_.pick = true;
+    sheet_verbs_ = items;
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now);
+    over_closing_ = false;
+    over_moving_ = over_dirty_ = true;
+    over_start_ = now;
+}
+
+void App::run_pick(int i, int64_t now)
+{
+    snapshot_page(now, false);
+    if (i < 0 || i >= (int)pick_sources_.size() || sheet_.tracks.empty() || !card_writable(now))
+        return;
+    std::vector<uint32_t> tracks = sheet_.tracks;
+    if (sheet_.startable && sheet_.kind == Kind::Song && sheet_.start < tracks.size())
+        tracks = {tracks[sheet_.start]};
+    const std::string& src = pick_sources_[(size_t)i];
+    std::string name = sheet_verbs_[(size_t)i];
+    int n = 0;
+    if (src.empty()) {
+        if (pled_.create(shown_lists_.get(), tracks, name) < 0)
+            return;
+    } else if (favs_ && src == favs_->list().source) {
+        if (favs_->failed()) {
+            toast_.show(now, "favorites not readable", "");
+            favs_->retry();
+            return;
+        }
+        if (!favs_->add(tracks, n)) {
+            toast_.show(now, "card not available", "");
+            return;
+        }
+    } else if (!pled_.open(src)) {
+        toast_.show(now, "playlist not readable", name);
+        return;
+    } else if (pled_.add(src, tracks) < 0) {
+        return;
+    }
+    show_lists(now);
+    toast_.show(now, "added to " + name, sheet_.title);
+}
+
+void App::run_entry_verb(const std::string& verb, int64_t now)
+{
+    if (!card_writable(now))
+        return;
+    bool fav = favs_ && sheet_.source == favs_->list().source;
+    int d = verb == "move up" ? -1 : verb == "move down" ? 1 : 0;
+    if (verb != "remove" && !d)
+        return;
+    if (fav && !favs_->ready()) {
+        toast_.show(now, favs_->failed() ? "favorites not readable" : "card not available", "");
+        if (favs_->failed())
+            favs_->retry();
+        return;
+    }
+    if (!fav && !pled_.open(sheet_.source)) {
+        toast_.show(now, "playlist not readable", list_page_.name());
+        return;
+    }
+    size_t row = sheet_.slot;
+    uint32_t track = sheet_.index;
+    bool ok = d ? (fav ? favs_->move_row(row, track, d) : pled_.move_row(sheet_.source, row, track, d))
+                : (fav ? favs_->remove_row(row, track) : pled_.remove_row(sheet_.source, row, track));
+    if (!ok)
+        return;
+    show_lists(now);
+    ListView& l = list_page_.pane();
+    if (d && list_page_.rows() > 0)
+        l.set_focus(std::clamp((int)sheet_.slot + d, 0, list_page_.rows() - 1), 0, now, true);
+    l.ensure_visible(now);
+}
+
+void App::open_list_page(int64_t now)
+{
+    const Playlist* pl = shown_list(sheet_.source);
+    if (!pl)
+        return;
+    list_favs_rev_ = favs_ ? favs_->rev() : 0;
+    list_page_.open(hub_.library(), *pl, now);
+    push_page(PageId::List, now);
 }
 
 void App::overlay_event(const Event& e, int64_t now)
@@ -1732,6 +1934,11 @@ void App::overlay_event(const Event& e, int64_t now)
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
+        touch_first_ = menu_.first();
+        break;
+    case Ev::TouchMove:
+        if (!jump && touch_down_ && menu_.scroll_to(touch_first_ + (int)((touch_y_ - e.y) / tok::settingsPitch), now))
+            over_dirty_ = true;
         break;
     case Ev::TouchUp: {
         if (!touch_down_)
@@ -2168,6 +2375,10 @@ void App::handle(const Event& e, int64_t now)
         settings_act(settings_.event(e, now), now);
         return;
     }
+    if (phase_ == Phase::Page && top() == PageId::List) {
+        detail_act(list_page_, list_page_.event(e, now), now);
+        return;
+    }
     if (phase_ == Phase::Page && top() == PageId::Playlists) {
         DetailPage::Act a = playlists_.event(e, now);
         if (a == DetailPage::Act::Play && playlists_.on_now_playing())
@@ -2283,6 +2494,7 @@ void App::full_redraw()
     queue_.invalidate();
     settings_.invalidate();
     playlists_.invalidate();
+    list_page_.invalidate();
     history_.invalidate();
     eq_.invalidate();
     bt_page_.invalidate();
@@ -2590,6 +2802,10 @@ bool App::animating() const
         return true;
     if (favs_ && favs_->rev() != favs_rev_ && page_settled())
         return true;
+    if (pled_.rev() != pled_rev_ && page_settled())
+        return true;
+    if (favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_ && page_settled())
+        return true;
     if (phase_ == Phase::Page && top() == PageId::Hub && hub_.lists_stale(player_))
         return true;
     if (phase_ == Phase::Page && top() == PageId::History && history_.stale(marks_))
@@ -2746,7 +2962,7 @@ void App::draw_warp(int64_t now, Presenter& p)
         a = e < ms(tok::motion_turnstileOutHold) ? 256 : 0;
         if (turn_ == Turn::Out80 && (top() == PageId::Hub || top() == PageId::Artist || top() == PageId::Queue ||
                                      top() == PageId::Settings || top() == PageId::Playlists || top() == PageId::History ||
-                                     top() == PageId::Eq)) {
+                                     top() == PageId::Eq || top() == PageId::List)) {
             fx fly = curve(Curve::ExpOut6, progress(e, ms(tok::motion_headerOut)));
             Canvas lc(layer_[0].surface());
             if (fly)
@@ -2901,6 +3117,7 @@ void App::frame(int64_t now, Presenter& p)
             album_.release(now);
         queue_.set_library(pending_, now);
         playlists_.set_library(pending_, now);
+        list_page_.set_library(pending_, now);
         history_.set_library(pending_, now);
         tiles_.set_library(pending_);
         if (player_) {
@@ -2909,6 +3126,7 @@ void App::frame(int64_t now, Presenter& p)
         }
         if (favs_)
             favs_->set_library(pending_);
+        pled_.set_library(pending_);
         pending_.reset();
         newest_ = std::move(pending_newest_);
         history_.refresh(marks_, newest_, now);
@@ -2942,6 +3160,9 @@ void App::frame(int64_t now, Presenter& p)
     if (phase_ == Phase::Page && top() == PageId::Album && album_.status_stale())
         album_.invalidate();
     apply_lists(now);
+    if ((pled_.rev() != pled_rev_ || (favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_)) &&
+        page_settled())
+        show_lists(now);
     if (favs_ && favs_->rev() != favs_rev_) {
         favs_rev_ = favs_->rev();
         np_.invalidate();

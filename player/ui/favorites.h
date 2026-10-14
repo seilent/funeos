@@ -2,8 +2,6 @@
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include "../lib/m3u.h"
@@ -20,7 +18,7 @@ public:
     std::string file() const { return root_ + "/" + kFavoritesFile; }
     void reread(ArtService* art);
     void retry() { reread(art_); }
-    uint32_t fold_passes() const { return fold_passes_; }
+    uint32_t fold_passes() const { return d_.fold_passes(); }
     void reload();
     void loaded(int status, const std::vector<uint8_t>& raw);
     void set_library(std::shared_ptr<const Snapshot> s);
@@ -28,7 +26,10 @@ public:
     bool failed() const { return failed_ && waiting_ == 0; }
     bool has(uint32_t track) const;
     bool toggle(uint32_t track, bool& on);
-    const Playlist& list() const { return list_; }
+    bool add(const std::vector<uint32_t>& tracks, int& added);
+    bool remove_row(size_t row, uint32_t track);
+    bool move_row(size_t row, uint32_t track, int d);
+    const Playlist& list() const { return d_.list; }
     uint32_t rev() const { return rev_; }
 
 private:
@@ -38,15 +39,10 @@ private:
 
     Persist* persist_ = nullptr;
     ArtService* art_ = nullptr;
-    std::string root_, data_, dir_;
+    std::string root_, data_;
     std::shared_ptr<const Snapshot> snap_;
-    M3u doc_;
-    Playlist list_;
+    ListDoc d_;
     std::vector<uint32_t> sorted_;
-    std::unordered_map<std::string, std::string> alias_;
-    std::unordered_set<std::string> tried_;
-    uint64_t fold_stamp_ = 0;
-    uint32_t fold_passes_ = 0;
     bool ready_ = false, failed_ = false, adopted_ = false;
     int waiting_ = 0;
     uint32_t rev_ = 1;

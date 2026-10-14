@@ -109,8 +109,8 @@ lib=(bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/l
     lib/folders.cpp
     sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
     ui/detail.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp
-    ui/overlay.cpp ui/pages.cpp ui/player.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp ui/saver.cpp ui/settings.cpp
-    ui/tiles.cpp)
+    ui/overlay.cpp ui/pages.cpp ui/player.cpp ui/pledit.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp ui/saver.cpp
+    ui/settings.cpp ui/tiles.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
     tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp)
@@ -306,7 +306,8 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     bttoast:2000 btwrong:1000
     bthome:500 bthome:500:open bthome:500:headphones:open:idle bthome:500:off bthome:500:long btvol:300
     btset:500 btset:500:edit btset:500:pending btset:500:headphones:edit btset:500:pair seek:500 seek:500:200
-    bt:500:phone:last:tap)
+    bt:500:phone:last:tap pledit:500:pick pledit:500:many pledit:500:new pledit:500:sheet pledit:500:delete plview:500
+    plview:500:sheet plview:500:fav)
 
 shot() {
     local bin=$1 file=$2 screen=$3

@@ -162,6 +162,19 @@ std::string m3u_relative(const std::string& rel, const std::string& dir)
     return lead(up + rel);
 }
 
+size_t m3u_unit(const M3u& m, size_t i)
+{
+    size_t at = i;
+    for (size_t k = i; k-- > 0;) {
+        std::string line = trim(m.items[k].text);
+        if (m.items[k].entry || line.empty() || line[0] != '#')
+            break;
+        if (extinf(line))
+            at = k;
+    }
+    return at;
+}
+
 size_t m3u_insert(M3u& m, size_t before, const std::string& rel, const std::string& dir)
 {
     if (m.items.empty() && m.bom.empty())
@@ -177,6 +190,7 @@ size_t m3u_insert(M3u& m, size_t before, const std::string& rel, const std::stri
         if (!last.empty() && last.back() != '\n')
             last += m.eol;
     }
+    at = m3u_unit(m, at);
     M3uItem it;
     it.text = m3u_relative(rel, dir) + m.eol;
     it.rel = rel;
@@ -185,15 +199,42 @@ size_t m3u_insert(M3u& m, size_t before, const std::string& rel, const std::stri
     return at;
 }
 
+void m3u_erase(M3u& m, size_t i)
+{
+    m.items.erase(m.items.begin() + (long)m3u_unit(m, i), m.items.begin() + (long)i + 1);
+}
+
 size_t m3u_remove(M3u& m, const std::string& rel)
 {
     size_t n = 0;
     for (size_t i = m.items.size(); i-- > 0;)
         if (m.items[i].entry && m.items[i].rel == rel) {
-            m.items.erase(m.items.begin() + (long)i);
+            size_t u = m3u_unit(m, i);
+            m3u_erase(m, i);
+            i = u;
             n++;
         }
     return n;
+}
+
+void m3u_swap(M3u& m, size_t a, size_t b)
+{
+    if (a == b)
+        return;
+    if (a > b)
+        std::swap(a, b);
+    for (size_t i : {a, b}) {
+        std::string& t = m.items[i].text;
+        if (!t.empty() && t.back() != '\n')
+            t += m.eol;
+    }
+    size_t sa = m3u_unit(m, a), sb = m3u_unit(m, b);
+    std::vector<M3uItem> out(m.items.begin(), m.items.begin() + (long)sa);
+    out.insert(out.end(), m.items.begin() + (long)sb, m.items.begin() + (long)b + 1);
+    out.insert(out.end(), m.items.begin() + (long)a + 1, m.items.begin() + (long)sb);
+    out.insert(out.end(), m.items.begin() + (long)sa, m.items.begin() + (long)a + 1);
+    out.insert(out.end(), m.items.begin() + (long)b + 1, m.items.end());
+    m.items = std::move(out);
 }
 
 }

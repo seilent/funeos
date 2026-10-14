@@ -22,6 +22,13 @@ namespace fd {
 
 namespace {
 
+std::string lone_tmp(const std::string& n)
+{
+    if (n.size() <= 9 || strcasecmp(n.c_str() + n.size() - 9, ".m3u8.tmp") != 0)
+        return "";
+    return n.substr(0, n.size() - 4);
+}
+
 constexpr uint64_t kKey2Salt = 0x5bd1e995;
 constexpr uint32_t kReparsed = 0x80000000u;
 
@@ -611,6 +618,8 @@ bool Scan::walk()
                     files.push_back({n, sb});
                 else if (is_playlist(n.c_str()))
                     st_.playlists.push_back(rel.empty() ? n : rel + "/" + n);
+                else if (!lone_tmp(n).empty() && !std::binary_search(names.begin(), names.end(), lone_tmp(n)))
+                    st_.playlists.push_back((rel.empty() ? "" : rel + "/") + lone_tmp(n));
             }
         }
         closedir(d);

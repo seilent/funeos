@@ -593,6 +593,8 @@ void Engine::output_loop()
         mix_sync(MixMute, 1);
         dop = (f.pad & kDopFlag) != 0;
         sent = 0;
+        if (fd::board::kHasDre)
+            mix_sync(MixDre, dre_want_.load());
         if (fd::board::kDop && mixer_ && (!mix_sync(MixDop, dop) || !mix_dop_ok_.load(std::memory_order_relaxed)))
             return false;
         if (!sink_->open(f, si))

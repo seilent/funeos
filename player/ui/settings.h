@@ -82,6 +82,7 @@ public:
         PowerOnVolume,
         Balance,
         Filter,
+        Dre,
         ClockFormat,
         BatteryPercent,
         Quickplay,

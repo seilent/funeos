@@ -819,6 +819,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                   : which == "clock"      ? K::ClockFormat
                   : which == "percent"    ? K::BatteryPercent
                   : which == "quickplay"  ? K::Quickplay
+                  : which == "dre"        ? K::Dre
                   : which == "replaygain" ? K::Replaygain
                   : which == "crossfade"  ? K::Crossfade
                   : which == "playthrough" ? K::PlayThrough

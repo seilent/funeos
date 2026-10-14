@@ -339,6 +339,8 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus props:500:flac:np props:500:mp3:np props:500:dsd:np
     props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:np)
 
+[[ $board == v1 ]] && shot_list+=(settings:500:editkey:dre settings:500:editkey:dre:1)
+
 shot() {
     local bin=$1 file=$2 screen=$3
     local bat=$out/demo/battery d=$out/demo

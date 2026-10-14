@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdlib>
 
+#include "../board/board.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
 #include "accent.h"
@@ -144,6 +145,8 @@ std::string prefs_text(const Prefs& p)
     kv("btCodec", kCodecs[(int)p.bt_codec]);
     kv("btCodecHeadphones", kCodecs[(int)p.bt_codec_headphones]);
     kv("digitalFilter", std::to_string(p.filter));
+    if (board::kHasDre)
+        kv("dre", p.dre ? "on" : "off");
     kv("balance", std::to_string(p.balance));
     kv("maxVolume", std::to_string(p.max_volume));
     kv("powerOnVolume", std::to_string(p.power_on_volume));
@@ -205,6 +208,9 @@ Prefs parse_prefs(const std::string& text)
         } else if (k == "autoNowPlaying") {
             if (v == "on" || v == "off")
                 p.auto_np = v == "on";
+        } else if (k == "dre") {
+            if (board::kHasDre && (v == "on" || v == "off"))
+                p.dre = v == "on";
         } else if (k == "clock") {
             for (int i = 0; i < 3; i++)
                 if (v == kClocks[i])

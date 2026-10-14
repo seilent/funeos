@@ -106,6 +106,7 @@ public:
     void hold_output(bool on);
     void set_volume(int value, bool known);
     void set_filter(int value);
+    void set_dre(bool on);
     void set_balance(int half_db);
     void set_eq(EqSet* set);
     void hold();
@@ -143,7 +144,7 @@ public:
     size_t locked_bytes() const { return locked_bytes_; }
 
 private:
-    enum MixOp : int { MixMute, MixPort, MixVolume, MixFade, MixDop };
+    enum MixOp : int { MixMute, MixPort, MixVolume, MixFade, MixDop, MixDre };
     enum FadeArg : int { FadeOut, FadeIn, FadeHold };
 
     static void* decode_main(void* self);
@@ -186,6 +187,7 @@ private:
     sem_t mix_sem_;
     std::atomic<int> mix_want_{-1};
     std::atomic<int> filter_want_{-1};
+    std::atomic<bool> dre_want_{false};
     std::atomic<int> balance_want_{0};
     SpscQueue<int, 32> mix_q_;
     std::atomic<int> mix_last_{0};

@@ -54,6 +54,7 @@ public:
     void set_max_volume(int pct);
     void set_full_range(bool on);
     void set_filter(int value);
+    void set_dre(bool on);
     void set_balance(int half_db);
     void set_replaygain(ReplayGain mode);
     void set_crossfade(int seconds);

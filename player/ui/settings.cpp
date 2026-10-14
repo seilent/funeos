@@ -146,6 +146,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::PowerOnVolume:
     case Key::Balance:
     case Key::Filter:
+    case Key::Dre:
     case Key::Replaygain:
     case Key::Crossfade:
     case Key::BtCodec:
@@ -242,6 +243,8 @@ void SettingsPage::build(int64_t now, Key keep)
         prefs_.power_on_volume > 0 ? std::to_string(prefs_.power_on_volume) : "last", false);
     row(Key::Balance, "balance", balance_text(prefs_.balance), false);
     row(Key::Filter, "digital filter", board::kFilters[prefs_.filter], false);
+    if (board::kHasDre)
+        row(Key::Dre, "dre", prefs_.dre ? "on" : "off", false);
     BtCodec cv = editing_ && edit_key_ == Key::BtCodec ? codec_draft_ : active_codec();
     row(Key::BtCodec, "bluetooth codec", std::string(codec_word(cv)) + (info_.codec_pending ? " (pending)" : ""), false);
     row(Key::SampleRate, "sample rate", info_.pcm_rate ? "auto " + std::to_string(info_.pcm_rate) : "auto", true);
@@ -636,6 +639,9 @@ bool SettingsPage::step_value(int d, int64_t now)
         break;
     case Key::Quickplay:
         p.quickplay = d < 0;
+        break;
+    case Key::Dre:
+        p.dre = d > 0;
         break;
     case Key::Replaygain:
         p.replaygain = (ReplayGain)std::clamp((int)p.replaygain + d, 0, 2);

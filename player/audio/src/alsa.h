@@ -45,6 +45,7 @@ public:
     bool set_port(int value) override;
     bool set_filter(int value) override;
     bool set_dop(bool on) override;
+    bool set_dre(bool on) override;
     void set_balance(int half_db) override { balance_ = half_db; }
 
 private:
@@ -57,6 +58,7 @@ private:
     struct mixer_ctl* port_ = nullptr;
     struct mixer_ctl* filter_ = nullptr;
     struct mixer_ctl* dop_ = nullptr;
+    struct mixer_ctl* dre_ = nullptr;
     int balance_ = 0;
     int volume_ = 0;
     bool muted_ = false;

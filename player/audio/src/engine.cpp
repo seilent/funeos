@@ -358,6 +358,13 @@ void Engine::set_filter(int value)
         sem_post(&mix_sem_);
 }
 
+void Engine::set_dre(bool on)
+{
+    dre_want_ = on;
+    if (mix_started_)
+        sem_post(&mix_sem_);
+}
+
 void Engine::set_balance(int half_db)
 {
     balance_want_ = half_db;
@@ -419,12 +426,18 @@ void Engine::mixer_loop()
     int last = -1;
     bool gated = false;
     int filter = -1;
+    int dre = -1;
     int balance = 0;
     auto dac_prefs = [&]() {
         int f = filter_want_.load();
         if (f >= 0 && f != filter) {
             mixer_->set_filter(f);
             filter = f;
+        }
+        int d = dre_want_.load();
+        if (fd::board::kHasDre && d != dre) {
+            mixer_->set_dre(d != 0);
+            dre = d;
         }
         int b = balance_want_.load();
         if (b != balance) {
@@ -469,6 +482,9 @@ void Engine::mixer_loop()
             mixer_->set_mute(arg != 0);
         } else if (op == MixDop) {
             mix_dop_ok_.store(mixer_->set_dop(arg != 0), std::memory_order_relaxed);
+        } else if (op == MixDre) {
+            mixer_->set_dre(arg != 0);
+            dre = arg;
         } else if (op == MixPort) {
             mixer_->set_port(arg);
             if (filter >= 0)

@@ -9,6 +9,8 @@
 
 namespace fa {
 
+static_assert(fd::board::kVolumeLaw == fd::board::VolumeLaw::Attenuation, "the mixer writes raw = 255 - N");
+
 namespace {
 
 uint32_t pick(uint32_t want, uint32_t lo, uint32_t hi)
@@ -50,6 +52,10 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info)
 {
     close();
     error_[0] = 0;
+    if (!fd::board::kPcmCleared) {
+        set_error("no pcm on this board before its silent checks");
+        return false;
+    }
     struct pcm_params* pp = pcm_params_get(card_, device_, PCM_OUT);
     uint32_t pmin = 0, pmax = 0, cmin = 2, cmax = 0, chmin = 1, chmax = 2;
     if (pp) {
@@ -188,6 +194,8 @@ void AlsaSink::close()
 
 std::string AlsaSink::params() const
 {
+    if (!fd::board::kPcmCleared)
+        return "no pcm on this board before its silent checks";
     struct pcm_params* pp = pcm_params_get(card_, device_, PCM_OUT);
     if (!pp)
         return "pcm_params_get failed";
@@ -199,14 +207,21 @@ std::string AlsaSink::params() const
 
 AlsaMixer::AlsaMixer(unsigned card)
 {
+    if (!fd::board::kPcmCleared)
+        return;
     mixer_ = mixer_open(card);
     if (!mixer_)
         return;
-    left_ = find_ctl(mixer_, "Left Playback Volume", 0);
-    right_ = find_ctl(mixer_, "Right Playback Volume", 0);
-    mute_ = find_ctl(mixer_, "Hardware Mute", 4);
-    port_ = find_ctl(mixer_, "Output Port Switch", 5);
-    filter_ = find_ctl(mixer_, "Digital Filter", 3);
+    left_ = find_ctl(mixer_, fd::board::kCtlLeft, 0);
+    right_ = find_ctl(mixer_, fd::board::kCtlRight, 0);
+    mute_ = *fd::board::kCtlMute ? find_ctl(mixer_, fd::board::kCtlMute, fd::board::kNumidMute) : nullptr;
+    port_ = find_ctl(mixer_, fd::board::kCtlPort, fd::board::kNumidPort);
+    filter_ = find_ctl(mixer_, fd::board::kCtlFilter, fd::board::kNumidFilter);
+    if (fd::board::kMixerStrict && !(left_ && right_ && (mute_ || fd::board::kMuteByVolume) && port_ && filter_)) {
+        fprintf(stderr, "funeos: mixer controls missing on %s\n", fd::board::kName);
+        mixer_close(mixer_);
+        mixer_ = nullptr;
+    }
 }
 
 AlsaMixer::~AlsaMixer()
@@ -217,7 +232,7 @@ AlsaMixer::~AlsaMixer()
 
 bool AlsaMixer::get_volume(int& left, int& right)
 {
-    if (!left_ || !right_)
+    if (!fd::board::kMixerReadback || !left_ || !right_)
         return false;
     int l = mixer_ctl_get_value(left_, 0);
     int r = mixer_ctl_get_value(right_, 0);
@@ -230,8 +245,16 @@ bool AlsaMixer::get_volume(int& left, int& right)
 
 bool AlsaMixer::set_volume(int value)
 {
-    if (!left_ || !right_)
+    if (!fd::board::kPcmCleared || !left_ || !right_)
         return false;
+    volume_ = value;
+    if (fd::board::kMuteByVolume && muted_)
+        return true;
+    return write_volume(value);
+}
+
+bool AlsaMixer::write_volume(int value)
+{
     int raw = kMaxVolume - std::clamp(value, 0, kMaxVolume);
     int l = 0, r = 0;
     balance_raw(raw, balance_, l, r);
@@ -242,7 +265,7 @@ bool AlsaMixer::set_volume(int value)
 
 bool AlsaMixer::get_mute(bool& on)
 {
-    if (!mute_)
+    if (!fd::board::kMixerReadback || !mute_)
         return false;
     int v = mixer_ctl_get_value(mute_, 0);
     on = v > 0;
@@ -251,16 +274,28 @@ bool AlsaMixer::get_mute(bool& on)
 
 bool AlsaMixer::set_mute(bool on)
 {
+    if (!fd::board::kPcmCleared)
+        return false;
+    if (fd::board::kMuteByVolume) {
+        if (!left_ || !right_)
+            return false;
+        muted_ = on;
+        return write_volume(on ? 0 : volume_);
+    }
     return mute_ && mixer_ctl_set_value(mute_, 0, on ? 1 : 0) == 0;
 }
 
 bool AlsaMixer::set_port(int value)
 {
+    if (!fd::board::kPcmCleared)
+        return false;
     return port_ && mixer_ctl_set_value(port_, 0, value) == 0;
 }
 
 bool AlsaMixer::set_filter(int value)
 {
+    if (!fd::board::kPcmCleared)
+        return false;
     return filter_ && mixer_ctl_set_value(filter_, 0, value) == 0;
 }
 

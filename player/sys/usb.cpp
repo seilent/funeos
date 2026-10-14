@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <unistd.h>
 
+#include "../board/board.h"
 #include "../core/log.h"
 #include "../lib/util.h"
 
@@ -17,7 +18,7 @@ bool exists(const std::string& p) { return access(p.c_str(), F_OK) == 0; }
 UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const std::string& dev_dir)
 {
     UsbPaths p;
-    p.gadget = root + "/sys/class/android_usb/android0";
+    p.gadget = root + board::kGadgetPath;
     p.online = root + "/sys/class/power_supply/usb/online";
     p.session = run_dir + "/funeos.usb";
     p.dock = dev_dir + "/dock";
@@ -29,7 +30,7 @@ Usb::Usb(const UsbPaths& p, SdMachine& sd, SysOps& ops) : p_(p), sd_(sd), ops_(o
 
 std::string Usb::answer() const { return trim(read_small(p_.session)); }
 
-bool Usb::gadget_ready() const { return exists(p_.start_ok); }
+bool Usb::gadget_ready() const { return board::kGadget == board::Gadget::AndroidUsb && exists(p_.start_ok); }
 
 void Usb::poll()
 {

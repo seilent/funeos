@@ -4,7 +4,17 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/.." && pwd)
 cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
-out=${FUNEOS_PLAYER_OUT:-$here/out}
+board=${BOARD:-ap80}
+case $board in
+    ap80) board_flags=() tokens=$here/ui/tokens.txt out=${FUNEOS_PLAYER_OUT:-$here/out}
+        stock_root=$repo/work/stock/rootfs ;;
+    v1) board_flags=(-DFD_BOARD_V1) tokens=$here/ui/tokens-v1.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/v1
+        stock_root=$repo/work/tempotec-v1/rootfs ;;
+    *) echo "build.sh: BOARD $board, want ap80 or v1" >&2; exit 2 ;;
+esac
+export BOARD=$board
+aout=$out/audio
+[[ $board == v1 ]] && aout=$aout/v1
 what=${1:-all}
 mkdir -p "$out/tmp"
 export TMPDIR=$out/tmp
@@ -120,11 +130,11 @@ jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhu
 zlib_c=(adler32 compress crc32 deflate inffast inflate inftrees trees zutil)
 img_inc=(-I"$jpeg_dir" -I"$spng_dir/spng" -I"$zlib_dir" -I"$here/lib")
 flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc" -I"$here/audio/src" -I"$here/audio/tests" "${img_inc[@]}"
-    -DSPNG_STATIC "-DFUNEOS_VERSION=\"${FUNEOS_VERSION:-dev}\"")
+    -DSPNG_STATIC "-DFUNEOS_VERSION=\"${FUNEOS_VERSION:-dev}\"" "${board_flags[@]}")
 cflags=(-O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
 
 audio() {
-    local target=$1 a=$out/audio/$1/obj s
+    local target=$1 a=$aout/$1/obj s
     "$here/audio/build.sh" "$target" "$out/audio" > "$out/audio-$target.log" 2>&1 ||
         { tail -n 20 "$out/audio-$target.log" >&2; exit 1; }
     aobjs=()
@@ -204,13 +214,13 @@ build_mips() {
     dbus_for "$bt_out/sysroot"
     compile "$bin/mipsel-linux-g++" "$out/mips" "-Wl,-T,$here/audio/src/rt.ld -Wl,-Map,$out/mips/funeos.map" \
         -march=mips32r2 -static -DFD_ALSA "${dbus_inc[@]}"
-    python3 "$here/audio/tests/rtcheck.py" "$out/audio/mips/rt-probe.map" "$out/mips/funeos.map"
+    python3 "$here/audio/tests/rtcheck.py" "$aout/mips/rt-probe.map" "$out/mips/funeos.map"
     "$bin/mipsel-linux-strip" "$out/mips/funeos" "$out/mips/funeos-test" "$out/mips/funeos-gen" \
         "$out/mips/funeos-btcheck" "$out/mips/funeos-bipcheck"
     echo "build.sh: $out/mips/funeos $(stat -c %s "$out/mips/funeos") bytes"
 }
 
-fall=${FUNEOS_FALLBACK_DIR:-$repo/work/stock/rootfs/usr/resource/fonts}
+fall=${FUNEOS_FALLBACK_DIR:-$stock_root/usr/resource/fonts}
 
 fixtures() {
     local stamp
@@ -223,7 +233,7 @@ fixtures() {
 
 run_tests() {
     fixtures
-    FUNEOS_TEST_DBUS=$bt_out/host/bin/dbus-daemon "$out/host/funeos-test" "$here/ui/tokens.txt" "$out/fonts" "$fall" \
+    FUNEOS_TEST_DBUS=$bt_out/host/bin/dbus-daemon "$out/host/funeos-test" "$tokens" "$out/fonts" "$fall" \
         "$out/fixtures"
 }
 

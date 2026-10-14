@@ -51,6 +51,10 @@ bool Presenter::open(const std::string& spec, bool screen)
         fb_ = {mem_fb_.data(), kMemW};
         return true;
     }
+    if (board::kFbBpp != 32 || !board::kFbRotated) {
+        fprintf(stderr, "funeos: no fb present for the %s %d bpp layout\n", board::kName, board::kFbBpp);
+        return false;
+    }
     fd_ = ::open("/dev/fb0", O_RDWR | O_CLOEXEC);
     if (fd_ < 0) {
         perror("funeos: /dev/fb0");
@@ -61,10 +65,11 @@ bool Presenter::open(const std::string& spec, bool screen)
         perror("funeos: fb info");
         return false;
     }
-    if (var_.bits_per_pixel != 32 || var_.xres * var_.yres != (unsigned)frame || fix.smem_len < frame * 4 ||
-        var_.red.offset != 16 || var_.green.offset != 8 || var_.blue.offset != 0) {
-        fprintf(stderr, "funeos: fb %ux%u bpp %u r%u g%u b%u smem %u is not the AP80 layout\n", var_.xres, var_.yres,
-                var_.bits_per_pixel, var_.red.offset, var_.green.offset, var_.blue.offset, fix.smem_len);
+    if (var_.bits_per_pixel != (unsigned)board::kFbBpp || var_.xres * var_.yres != (unsigned)frame ||
+        fix.smem_len < frame * 4 || var_.red.offset != (unsigned)board::kFbRed ||
+        var_.green.offset != (unsigned)board::kFbGreen || var_.blue.offset != (unsigned)board::kFbBlue) {
+        fprintf(stderr, "funeos: fb %ux%u bpp %u r%u g%u b%u smem %u is not the %s layout\n", var_.xres, var_.yres,
+                var_.bits_per_pixel, var_.red.offset, var_.green.offset, var_.blue.offset, fix.smem_len, board::kName);
         return false;
     }
     len_ = fix.smem_len;

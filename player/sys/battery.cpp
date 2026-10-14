@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <unistd.h>
 
+#include "../board/board.h"
 #include "../core/log.h"
 #include "../lib/util.h"
 #include "sd.h"
@@ -25,7 +26,7 @@ int number(const std::string& path, int def)
 BatteryPaths BatteryPaths::at(const std::string& root, const std::string& dev_dir)
 {
     BatteryPaths p;
-    std::string ps = root + "/sys/class/power_supply";
+    std::string ps = root + board::kPowerSupply;
     p.capacity = ps + "/battery/capacity";
     p.status = ps + "/battery/status";
     p.ac = ps + "/ac/online";

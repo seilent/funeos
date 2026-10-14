@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "../board/board.h"
 #include "accent.h"
 #include "roles.h"
 
@@ -20,8 +21,8 @@ const char* kUsbNames[] = {"storage", "dock", "audio"};
 const char* kOffKeyNames[] = {"all", "play only", "none"};
 const char* kClockNames[] = {"24h", "12h", "off"};
 const char* kReplayGainNames[] = {"off", "track", "album"};
-const char* kFilterNames[] = {"linear fast", "linear slow", "min fast",    "min slow",
-                              "apod fast",   "apod slow",   "hybrid fast", "brick wall"};
+static_assert(sizeof board::kFilters / sizeof *board::kFilters == (size_t)(tok::settings_filterCount >> kFxBits),
+              "the board filter list and settings.filterCount differ");
 
 std::string balance_text(int b)
 {
@@ -234,7 +235,7 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::PowerOnVolume, "power on volume",
         prefs_.power_on_volume > 0 ? std::to_string(prefs_.power_on_volume) : "last", false);
     row(Key::Balance, "balance", balance_text(prefs_.balance), false);
-    row(Key::Filter, "digital filter", kFilterNames[prefs_.filter], false);
+    row(Key::Filter, "digital filter", board::kFilters[prefs_.filter], false);
     BtCodec cv = editing_ && edit_key_ == Key::BtCodec ? codec_draft_ : active_codec();
     row(Key::BtCodec, "bluetooth codec", std::string(codec_word(cv)) + (info_.codec_pending ? " (pending)" : ""), false);
     row(Key::SampleRate, "sample rate", info_.pcm_rate ? "auto " + std::to_string(info_.pcm_rate) : "auto", true);

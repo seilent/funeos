@@ -2,10 +2,18 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-src=${1:-$here/../ui/tokens.txt}
-out=${2:-$here/../ui/tokens.h}
+ui=$here/../ui
 
-LC_ALL=C awk '
+names() { LC_ALL=C awk 'NF { print $1 }' "$1"; }
+
+if ! cmp -s <(names "$ui/tokens.txt") <(names "$ui/tokens-v1.txt"); then
+    echo "tokens.sh: tokens.txt and tokens-v1.txt name different tokens or order them differently" >&2
+    exit 1
+fi
+
+gen() {
+    local src=$1 out=$2 alt=$3
+    LC_ALL=C awk -v alt="$alt" '
 BEGIN { n = 0 }
 NF == 0 { next }
 NF != 3 { printf "tokens.sh: bad line %s\n", $0 > "/dev/stderr"; bad = 1; exit 1 }
@@ -27,6 +35,11 @@ NF != 3 { printf "tokens.sh: bad line %s\n", $0 > "/dev/stderr"; bad = 1; exit 1
 END {
     if (bad) exit 1
     print "#pragma once"
+    if (alt != "") {
+        print "#ifdef FD_BOARD_V1"
+        printf "#include \"%s\"\n", alt
+        print "#else"
+    }
     print "#include <cstdint>"
     print ""
     print "namespace fd::tok {"
@@ -56,7 +69,13 @@ END {
     }
     print ""
     print "}"
+    if (alt != "")
+        print "#endif"
 }
 ' "$src" > "$out.tmp"
-mv "$out.tmp" "$out"
-echo "tokens.sh: $out"
+    mv "$out.tmp" "$out"
+    echo "tokens.sh: $out"
+}
+
+gen "$ui/tokens.txt" "$ui/tokens.h" tokens-v1.h
+gen "$ui/tokens-v1.txt" "$ui/tokens-v1.h" ""

@@ -2,6 +2,7 @@
 
 #include <cstdio>
 
+#include "../board/board.h"
 #include "../core/log.h"
 
 namespace fd {
@@ -33,7 +34,7 @@ const char* note_name(SdNote n)
 
 Sys::Sys(const std::string& root, const std::string& run_dir, const std::string& dev_dir, SysOps& ops, SysReaders& r)
     : r_(r), sd_(SdPaths::at(root, run_dir), ops, *this), usb_(UsbPaths::at(root, run_dir, dev_dir), sd_, ops),
-      batt_(BatteryPaths::at(root, dev_dir)), upt_path_(root + "/mnt/sd_0/update.upt")
+      batt_(BatteryPaths::at(root, dev_dir)), upt_path_(root + board::kMount + "/" + board::kUpdateFile)
 {
 }
 

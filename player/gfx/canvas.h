@@ -2,10 +2,12 @@
 #include <cstdint>
 #include <vector>
 
+#include "../board/board.h"
+
 namespace fd {
 
-constexpr int kPortraitW = 360;
-constexpr int kPortraitH = 480;
+constexpr int kPortraitW = board::kScreenW;
+constexpr int kPortraitH = board::kScreenH;
 constexpr int kMemW = kPortraitH;
 constexpr int kMemH = kPortraitW;
 

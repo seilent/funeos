@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "../board/board.h"
 #include "fx.h"
 
 namespace fd {
@@ -42,7 +43,7 @@ struct Event {
 };
 
 struct TouchCal {
-    int rx0 = 0, rx1 = 359, ry0 = 0, ry1 = 479;
+    int rx0 = 0, rx1 = board::kTouchRawW - 1, ry0 = 0, ry1 = board::kTouchRawH - 1;
     bool swap = false;
 };
 

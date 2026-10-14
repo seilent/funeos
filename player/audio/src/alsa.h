@@ -47,6 +47,8 @@ public:
     void set_balance(int half_db) override { balance_ = half_db; }
 
 private:
+    bool write_volume(int value);
+
     struct mixer* mixer_ = nullptr;
     struct mixer_ctl* left_ = nullptr;
     struct mixer_ctl* right_ = nullptr;
@@ -54,6 +56,8 @@ private:
     struct mixer_ctl* port_ = nullptr;
     struct mixer_ctl* filter_ = nullptr;
     int balance_ = 0;
+    int volume_ = 0;
+    bool muted_ = false;
 };
 
 }

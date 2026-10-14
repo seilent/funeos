@@ -1,4 +1,7 @@
 #pragma once
+#ifdef FD_BOARD_V1
+#include "tokens-v1.h"
+#else
 #include <cstdint>
 
 namespace fd::tok {
@@ -1164,3 +1167,4 @@ inline constexpr int32_t npSeekBandX1 = (int32_t)kTokens[572].num;
 inline constexpr int32_t npSeekBandBottom = (int32_t)kTokens[573].num;
 
 }
+#endif

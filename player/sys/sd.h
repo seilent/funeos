@@ -3,6 +3,7 @@
 #include <sys/types.h>
 #include <vector>
 
+#include "../board/board.h"
 #include "uevent.h"
 
 namespace fd {
@@ -16,7 +17,7 @@ const char* sd_step_name(SdStep s);
 
 struct SdPaths {
     std::string root, present, block, mounts, filesystems, proc, mnt, dev, lun, marker;
-    std::string mnt_name = "/mnt/sd_0";
+    std::string mnt_name = board::kMount;
     static SdPaths at(const std::string& root, const std::string& run_dir);
 };
 
@@ -98,6 +99,7 @@ public:
     bool busy() const;
 
 private:
+    bool observe();
     void set(SdState s);
     int dir_kind() const;
     void tidy();
@@ -111,7 +113,7 @@ private:
     pid_t find_mkfs(const std::string& part) const;
     bool orphan();
     void formatted(int code);
-    bool ap80_label() const;
+    bool board_label() const;
 
     SdPaths p_;
     SysOps& ops_;

@@ -4,7 +4,12 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 what=${1:-all}
-out=${2:-$here/out}
+board=${BOARD:-ap80}
+case $board in
+    ap80) board_flags=() out=${2:-$here/out} ;;
+    v1) board_flags=(-DFD_BOARD_V1) out=${2:-$here/out}/v1 ;;
+    *) echo "build.sh: BOARD $board, want ap80 or v1" >&2; exit 2 ;;
+esac
 
 tc_name=mips32el--musl--stable-2026.08-1
 tc_url=https://toolchains.bootlin.com/downloads/releases/toolchains/mips32el/tarballs/${tc_name}.tar.xz
@@ -150,7 +155,7 @@ compile() {
     if [[ $obj -nt $src ]]; then
         local stale=0 h
         if [[ $own == 1 ]]; then
-            for h in "$here"/src/*.h "$here"/tests/*.h "$here/../lib/m3u.h" "$here/build.sh"; do
+            for h in "$here"/src/*.h "$here"/tests/*.h "$here/../lib/m3u.h" "$here"/../board/*.h "$here/build.sh"; do
                 [[ $h -nt $obj ]] && stale=1
             done
         fi
@@ -163,7 +168,7 @@ compile() {
 build() {
     local target=$1 cc=$2 cxx=$3 strip=$4 arch_flags=$5 sizeof_long=$6
     local obj=$out/$target/obj
-    local base=(-O2 -Wall -ffunction-sections -fdata-sections $arch_flags)
+    local base=(-O2 -Wall -ffunction-sections -fdata-sections $arch_flags "${board_flags[@]}")
     local list=()
     local s
     mkdir -p "$obj"

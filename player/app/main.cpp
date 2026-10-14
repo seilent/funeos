@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "../audio/src/jack.h"
+#include "../board/board.h"
 #include "../bt/bt.h"
 #include "../bt/btart.h"
 #include "../bt/link.h"
@@ -319,7 +320,7 @@ struct Paths {
 Paths paths()
 {
     Paths p;
-    p.root = env("FUNEOS_LIBRARY_ROOT", "/mnt/sd_0");
+    p.root = env("FUNEOS_LIBRARY_ROOT", board::kMount);
     p.data = env("FUNEOS_DATA_DIR", "/data/funeos");
     p.art = env("FUNEOS_ART_DIR", (p.root + "/.funeos/art").c_str());
     p.run = env("FUNEOS_RUN_DIR", "/tmp");
@@ -1363,7 +1364,7 @@ struct Backlight {
             fclose(f);
         }
         if (level <= 0)
-            level = 134;
+            level = board::kBacklightOn;
     }
 
     void set(int v) const
@@ -1645,8 +1646,10 @@ int main(int argc, char** argv)
         sink = std::make_unique<fa::AlsaSink>(0, 0);
         route = std::make_unique<fa::RouteSink>(sink.get(), &bt_pipe);
         mixer = std::make_unique<fa::AlsaMixer>(0);
-        engine = std::make_unique<fa::Engine>(route.get(), mixer->ok() ? mixer.get() : nullptr);
-        if (!engine->start(10)) {
+        engine = fa::board_engine(route.get(), mixer->ok() ? mixer.get() : nullptr);
+        if (!engine) {
+            fprintf(stderr, "funeos: no audio output on %s\n", board::kName);
+        } else if (!engine->start(10)) {
             fprintf(stderr, "funeos: audio engine start failed\n");
             engine.reset();
         } else {
@@ -1692,7 +1695,7 @@ int main(int argc, char** argv)
     }
     std::unique_ptr<Bt> bt;
     BtOptions bo;
-    if (sys_on && access(bo.tool.c_str(), F_OK) == 0) {
+    if (board::kBtCleared && sys_on && access(bo.tool.c_str(), F_OK) == 0) {
         bo.safe = safe;
         const Prefs& pp = prefs.get();
         bo.settings.role = pp.bt_role;
@@ -1727,8 +1730,8 @@ int main(int argc, char** argv)
     int64_t relay_log = 0;
     uint32_t relay_frames = 0, null_frames = 0;
     Backlight light;
-    light.open(env("FUNEOS_BACKLIGHT", "/sys/class/backlight/pwm-backlight.0/brightness"));
-    std::string battery = env("FUNEOS_BATTERY", "/sys/class/power_supply/battery/capacity");
+    light.open(env("FUNEOS_BACKLIGHT", (std::string(board::kBacklight) + "/brightness").c_str()));
+    std::string battery = env("FUNEOS_BATTERY", (std::string(board::kPowerSupply) + "/battery/capacity").c_str());
     p.sleep(false);
     light.set(light.level);
     bool lit = true;

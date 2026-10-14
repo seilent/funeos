@@ -17,6 +17,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../board/board.h"
 #include "../bt/spawn.h"
 #include "../core/log.h"
 #include "../lib/util.h"
@@ -25,7 +26,7 @@ namespace fd {
 
 namespace {
 
-const char kMkfs[] = "/bin/mkfs.fat";
+constexpr const auto& kMkfs = board::kMkfs;
 
 bool exists(const std::string& p) { return access(p.c_str(), F_OK) == 0; }
 
@@ -88,14 +89,14 @@ SdPaths SdPaths::at(const std::string& root, const std::string& run_dir)
 {
     SdPaths p;
     p.root = root;
-    p.present = root + "/sys/bus/platform/drivers/jzmmc_v1.2/jzmmc_v1.2.0/present";
+    p.present = *board::kCardPresent ? root + board::kCardPresent : "";
     p.block = root + "/sys/block";
     p.mounts = root + "/proc/mounts";
     p.filesystems = root + "/proc/filesystems";
     p.proc = root + "/proc";
-    p.mnt = root + "/mnt/sd_0";
+    p.mnt = root + board::kMount;
     p.dev = root + "/dev";
-    p.lun = root + "/sys/class/android_usb/android0/f_mass_storage/lun/file";
+    p.lun = root + board::kGadgetLun;
     p.marker = run_dir + "/funeos.mkfs";
     return p;
 }
@@ -233,6 +234,14 @@ void RealOps::kill(pid_t pid)
 }
 
 SdMachine::SdMachine(const SdPaths& p, SysOps& ops, SdHooks& hooks) : p_(p), ops_(ops), hooks_(hooks) {}
+
+bool SdMachine::observe()
+{
+    if (board::kSdManaged)
+        return false;
+    set(mounted() ? SdState::Mounted : SdState::CardOut);
+    return true;
+}
 
 void SdMachine::set(SdState s)
 {
@@ -381,6 +390,8 @@ bool SdMachine::part_ready(const std::string& d)
 
 bool SdMachine::mount()
 {
+    if (observe())
+        return false;
     if (parked_ || state_ == SdState::Formatting)
         return false;
     kick_ = false;
@@ -446,6 +457,8 @@ bool SdMachine::mount()
 
 int SdMachine::release(bool force)
 {
+    if (observe())
+        return EPERM;
     if (state_ != SdState::Mounted)
         return EINVAL;
     hooks_.quiesce();
@@ -477,6 +490,8 @@ int SdMachine::release(bool force)
 
 bool SdMachine::export_card()
 {
+    if (observe())
+        return false;
     if (state_ != SdState::Mounted) {
         if (state_ != SdState::Exported)
             hooks_.note(state_ == SdState::CardOut      ? SdNote::CardOut
@@ -508,6 +523,8 @@ bool SdMachine::export_card()
 
 bool SdMachine::unexport(bool remount, bool quiet)
 {
+    if (observe())
+        return false;
     if (state_ != SdState::Exported)
         return lun_empty();
     int e = ops_.put(p_.lun, "\n");
@@ -564,6 +581,8 @@ void SdMachine::dead_retry(bool pres)
 
 void SdMachine::check()
 {
+    if (observe())
+        return;
     if (parked_)
         return;
     std::string d = disk();
@@ -669,6 +688,8 @@ bool SdMachine::orphan()
 
 bool SdMachine::formattable() const
 {
+    if (!board::kSdManaged)
+        return false;
     if (state_ == SdState::Mounted)
         return true;
     return state_ == SdState::Unmounted && mount_failed_ && lun_empty() && present(disk()) && !mounted();
@@ -676,6 +697,8 @@ bool SdMachine::formattable() const
 
 int SdMachine::format()
 {
+    if (observe())
+        return EPERM;
     if (!formattable())
         return EINVAL;
     std::string d = disk(), part = p_.dev + "/" + d + "p1";
@@ -692,7 +715,7 @@ int SdMachine::format()
     } else {
         hooks_.quiesce();
     }
-    pid_t pid = ops_.spawn({kMkfs, "-F", "32", "-n", "AP80", part});
+    pid_t pid = ops_.spawn({kMkfs, "-F", "32", "-n", board::kMkfsLabel, part});
     if (pid <= 0) {
         fprintf(stderr, "funeos: sd format: spawn %s failed\n", kMkfs);
         hooks_.note(SdNote::FormatFailed);
@@ -736,16 +759,18 @@ void SdMachine::formatted(int code)
     mkfs_ = orphan_ = 0;
     set(SdState::Unmounted);
     bool ok = mount();
-    hooks_.note(ok && (own ? code == 0 : ap80_label()) ? SdNote::Formatted : SdNote::FormatFailed);
+    hooks_.note(ok && (own ? code == 0 : board_label()) ? SdNote::Formatted : SdNote::FormatFailed);
 }
 
-bool SdMachine::ap80_label() const
+bool SdMachine::board_label() const
 {
     char buf[11] = {};
     int fd = ::open((p_.dev + "/" + disk_ + "p1").c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return false;
-    bool ok = pread(fd, buf, sizeof buf, 71) == (ssize_t)sizeof buf && memcmp(buf, "AP80       ", sizeof buf) == 0;
+    std::string want = board::kMkfsLabel;
+    want.resize(sizeof buf, ' ');
+    bool ok = pread(fd, buf, sizeof buf, 71) == (ssize_t)sizeof buf && memcmp(buf, want.data(), sizeof buf) == 0;
     ::close(fd);
     return ok;
 }
@@ -758,6 +783,8 @@ std::string SdMachine::card_id() const
 
 void SdMachine::reconcile()
 {
+    if (observe())
+        return;
     if (orphan()) {
         disk_ = disk();
         set(SdState::Formatting);

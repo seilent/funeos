@@ -2,10 +2,12 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <pthread.h>
 #include <semaphore.h>
 #include <string>
 #include <vector>
+#include "../../board/board.h"
 #include "eq.h"
 #include "format.h"
 #include "live.h"
@@ -18,7 +20,7 @@ namespace fa {
 
 constexpr int kSafeVolume = 120;
 constexpr int kMaxVolume = 255;
-constexpr int kOutputPort = 2;
+constexpr int kOutputPort = fd::board::kOutputPortPcm;
 
 inline void balance_raw(int raw, int half_db, int& left, int& right)
 {
@@ -226,5 +228,12 @@ private:
     std::atomic<uint32_t> live_fill_{0};
     std::atomic<uint32_t> live_delay_{0};
 };
+
+inline std::unique_ptr<Engine> board_engine(Sink* sink, Mixer* mixer)
+{
+    if (!fd::board::kPcmCleared || (fd::board::kMixerStrict && !mixer))
+        return nullptr;
+    return std::make_unique<Engine>(sink, mixer);
+}
 
 }

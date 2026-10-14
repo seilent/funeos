@@ -127,6 +127,10 @@ int main(int argc, char** argv)
         } else
             files.push_back(argv[i]);
     }
+    if (!fd::board::kPcmCleared) {
+        fprintf(stderr, "funeos-play: no pcm on %s before its silent checks\n", fd::board::kName);
+        return 1;
+    }
     AlsaSink sink(0, 0);
     if (params) {
         printf("%s\n", sink.params().c_str());
@@ -162,6 +166,8 @@ int main(int argc, char** argv)
         printf("mixer left %d right %d mute %s\n", l, r, mute ? "on" : "off");
     } else {
         printf("mixer unavailable\n");
+        if (fd::board::kMixerStrict)
+            return 1;
     }
 
     Headset headset;

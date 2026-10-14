@@ -1,0 +1,56 @@
+#pragma once
+#include <linux/input-event-codes.h>
+
+#include "kinds.h"
+
+namespace fd::board {
+
+constexpr const char* kName = "v1";
+
+constexpr int kScreenW = 240;
+constexpr int kScreenH = 320;
+constexpr int kFbBpp = 16;
+constexpr int kFbRed = 11, kFbGreen = 5, kFbBlue = 0;
+constexpr bool kFbRotated = false;
+
+constexpr const char* kInputTouch = "hyn_ts";
+constexpr const char* kInputKeys = "md-gpio-keys";
+constexpr const char* kInputAdcKeys = "jz adc keyboard";
+constexpr const char* kInputRing = "";
+constexpr const char* kInputRemote = "earpods_adc";
+constexpr int kTouchRawW = 240, kTouchRawH = 320;
+constexpr int kKeyKnob = -1;
+constexpr int kKeyRingCw = -1, kKeyRingCcw = -1;
+constexpr int kKeyPrev = KEY_PREVIOUSSONG, kKeyPlay = KEY_PLAYPAUSE, kKeyNext = KEY_NEXTSONG;
+
+constexpr const char* kCtlLeft = "Left Playback Volume";
+constexpr const char* kCtlRight = "Right Playback Volume";
+constexpr const char* kCtlMute = "";
+constexpr const char* kCtlPort = "Output Port Switch";
+constexpr const char* kCtlFilter = "Digital Filter";
+constexpr unsigned kNumidMute = 0, kNumidPort = 0, kNumidFilter = 0;
+constexpr bool kMixerStrict = true;
+constexpr bool kMixerReadback = false;
+constexpr bool kMuteByVolume = true;
+constexpr VolumeLaw kVolumeLaw = VolumeLaw::Attenuation;
+constexpr bool kPcmCleared = false;
+constexpr int kOutputPortPcm = 2;
+constexpr const char* kFilters[] = {"fast", "fast phase", "slow", "slow phase"};
+
+constexpr const char* kBacklight = "/sys/class/backlight/backlight_pwm0";
+constexpr int kBacklightOn = 35;
+constexpr const char* kPowerSupply = "/sys/class/power_supply";
+constexpr const char* kCardPresent = "";
+constexpr Gadget kGadget = Gadget::Configfs;
+constexpr const char* kGadgetPath = "/sys/kernel/config/usb_gadget/android0";
+constexpr const char* kGadgetLun = "/sys/kernel/config/usb_gadget/android0/functions/mass_storage.0/lun.0/file";
+constexpr bool kSdManaged = false;
+constexpr bool kBtCleared = false;
+constexpr const char* kMount = "/usr/data/mnt/sd_0";
+constexpr char kMkfs[] = "/sbin/mkdosfs";
+constexpr const char* kMkfsLabel = "V1";
+constexpr UpdateKind kUpdateKind = UpdateKind::V1Ota;
+constexpr const char* kUpdateFile = "v1.upt";
+constexpr const char* kUpdateProduct = "";
+
+}

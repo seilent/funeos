@@ -137,13 +137,13 @@ void Input::open_all(bool log_touch)
         char name[128] = "";
         ioctl(fd, EVIOCGNAME(sizeof name - 1), name);
         int kind = DevOther;
-        if (strstr(name, "GT9XX"))
+        if (strstr(name, board::kInputTouch))
             kind = DevTouch;
-        else if (!strcmp(name, "gpio-keys"))
+        else if (!strcmp(name, board::kInputKeys) || (*board::kInputAdcKeys && !strcmp(name, board::kInputAdcKeys)))
             kind = DevKeys;
-        else if (!strcmp(name, "sa-ring-keys"))
+        else if (*board::kInputRing && !strcmp(name, board::kInputRing))
             kind = DevRing;
-        else if (!strcmp(name, "earpods_adc"))
+        else if (!strcmp(name, board::kInputRemote))
             kind = DevRemote;
         if (kind == DevOther) {
             ::close(fd);
@@ -244,16 +244,12 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out)
 {
     if (value == 2)
         return;
-    switch (code) {
-    case KEY_LEFT:
+    if (code == board::kKeyRingCw || code == board::kKeyRingCcw) {
         if (value)
-            out.push_back({Ev::KnobCw, ms});
+            out.push_back({code == board::kKeyRingCw ? Ev::KnobCw : Ev::KnobCcw, ms});
         return;
-    case KEY_RIGHT:
-        if (value)
-            out.push_back({Ev::KnobCcw, ms});
-        return;
-    case KEY_POWER:
+    }
+    if (code == board::kKeyKnob) {
         if (value)
             knob_.press(ms, out);
         else
@@ -266,11 +262,11 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out)
         return;
     }
     int k = -1;
-    if (code == KEY_PREVIOUSSONG)
+    if (code == board::kKeyPrev)
         k = 0;
-    else if (code == KEY_PLAYPAUSE)
+    else if (code == board::kKeyPlay)
         k = 1;
-    else if (code == KEY_NEXTSONG)
+    else if (code == board::kKeyNext)
         k = 2;
     if (k < 0)
         return;

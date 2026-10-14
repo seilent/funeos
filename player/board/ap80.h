@@ -1,0 +1,57 @@
+#pragma once
+#include <linux/input-event-codes.h>
+
+#include "kinds.h"
+
+namespace fd::board {
+
+constexpr const char* kName = "ap80";
+
+constexpr int kScreenW = 360;
+constexpr int kScreenH = 480;
+constexpr int kFbBpp = 32;
+constexpr int kFbRed = 16, kFbGreen = 8, kFbBlue = 0;
+constexpr bool kFbRotated = true;
+
+constexpr const char* kInputTouch = "GT9XX";
+constexpr const char* kInputKeys = "gpio-keys";
+constexpr const char* kInputAdcKeys = "";
+constexpr const char* kInputRing = "sa-ring-keys";
+constexpr const char* kInputRemote = "earpods_adc";
+constexpr int kTouchRawW = 360, kTouchRawH = 480;
+constexpr int kKeyKnob = KEY_POWER;
+constexpr int kKeyRingCw = KEY_LEFT, kKeyRingCcw = KEY_RIGHT;
+constexpr int kKeyPrev = KEY_PREVIOUSSONG, kKeyPlay = KEY_PLAYPAUSE, kKeyNext = KEY_NEXTSONG;
+
+constexpr const char* kCtlLeft = "Left Playback Volume";
+constexpr const char* kCtlRight = "Right Playback Volume";
+constexpr const char* kCtlMute = "Hardware Mute";
+constexpr const char* kCtlPort = "Output Port Switch";
+constexpr const char* kCtlFilter = "Digital Filter";
+constexpr unsigned kNumidMute = 4, kNumidPort = 5, kNumidFilter = 3;
+constexpr bool kMixerStrict = false;
+constexpr bool kMixerReadback = true;
+constexpr bool kMuteByVolume = false;
+constexpr VolumeLaw kVolumeLaw = VolumeLaw::Attenuation;
+constexpr bool kPcmCleared = true;
+constexpr int kOutputPortPcm = 2;
+constexpr const char* kFilters[] = {"linear fast", "linear slow", "min fast",    "min slow",
+                                    "apod fast",   "apod slow",   "hybrid fast", "brick wall"};
+
+constexpr const char* kBacklight = "/sys/class/backlight/pwm-backlight.0";
+constexpr int kBacklightOn = 134;
+constexpr const char* kPowerSupply = "/sys/class/power_supply";
+constexpr const char* kCardPresent = "/sys/bus/platform/drivers/jzmmc_v1.2/jzmmc_v1.2.0/present";
+constexpr Gadget kGadget = Gadget::AndroidUsb;
+constexpr const char* kGadgetPath = "/sys/class/android_usb/android0";
+constexpr const char* kGadgetLun = "/sys/class/android_usb/android0/f_mass_storage/lun/file";
+constexpr bool kSdManaged = true;
+constexpr bool kBtCleared = true;
+constexpr const char* kMount = "/mnt/sd_0";
+constexpr char kMkfs[] = "/bin/mkfs.fat";
+constexpr const char* kMkfsLabel = "AP80";
+constexpr UpdateKind kUpdateKind = UpdateKind::Ap80Iso;
+constexpr const char* kUpdateFile = "update.upt";
+constexpr const char* kUpdateProduct = "name=ap80";
+
+}

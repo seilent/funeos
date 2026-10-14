@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../board/board.h"
 #include "../lib/util.h"
 #include "../ui/tokens.h"
 
@@ -155,6 +156,8 @@ bool extent_md5(int fd, const Extent& e, std::string& out, const std::atomic<boo
 
 UptCheck check_fd(int fd, const std::atomic<bool>* cancel)
 {
+    if (board::kUpdateKind != board::UpdateKind::Ap80Iso)
+        return UptCheck::Bad;
     uint8_t pvd[kSector];
     if (!read_at(fd, 16ull * kSector, pvd, kSector) || pvd[0] != 1 || memcmp(pvd + 1, "CD001", 5) != 0)
         return UptCheck::Bad;
@@ -201,10 +204,10 @@ UptCheck check_fd(int fd, const std::atomic<bool>* cancel)
         }
         return out;
     };
-    bool ap80 = false;
+    bool ours = false;
     for (const std::string& l : lines(version))
-        ap80 = ap80 || l == "name=ap80";
-    if (!ap80)
+        ours = ours || l == board::kUpdateProduct;
+    if (!ours)
         return UptCheck::Bad;
     struct Block {
         std::string path, md5;

@@ -11,6 +11,7 @@
 #include "../core/log.h"
 #include "../ui/tokens.h"
 #include "section.h"
+#include "tags.h"
 #include "util.h"
 
 namespace fd {
@@ -269,6 +270,43 @@ std::vector<uint32_t> genre_tracks(const Snapshot& s, uint32_t name)
         if (s.track(t).genre == name)
             out.push_back(t);
     }
+    return out;
+}
+
+std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::string& path)
+{
+    static const char* const kCodec[] = {"", "flac", "alac", "mp3", "aac", "wav", "ape", "dsf", "dff", "vorbis", "opus"};
+    std::vector<std::string> out;
+    path.clear();
+    if (track >= s.tracks())
+        return out;
+    const LibTrack& t = s.track(track);
+    if (t.codec && t.codec < sizeof kCodec / sizeof *kCodec)
+        out.push_back(kCodec[t.codec]);
+    if (t.rate)
+        out.push_back(std::to_string(t.rate) + " hz");
+    Codec c = (Codec)t.codec;
+    if ((c == Codec::Dsf || c == Codec::Dff) && t.rate >= 44100)
+        out.push_back("dsd" + std::to_string(t.rate / 44100));
+    else if ((c == Codec::Flac || c == Codec::Alac || c == Codec::Wav || c == Codec::Ape) && t.depth)
+        out.push_back(std::to_string(t.depth) + " bit");
+    PathRec rec;
+    if (!s.path(track, rec))
+        return out;
+    uint64_t file_ms = (uint64_t)t.begin_ms + t.dur_ms;
+    if (t.sub)
+        for (uint32_t i = 0; i < s.tracks() && file_ms; i++) {
+            const LibTrack& o = s.track(i);
+            if (o.path == t.path)
+                file_ms = o.dur_ms ? std::max<uint64_t>(file_ms, (uint64_t)o.begin_ms + o.dur_ms) : 0;
+        }
+    if (file_ms && rec.size > 0)
+        out.push_back(std::to_string(((uint64_t)rec.size * 8 + file_ms / 2) / file_ms) + " kbps");
+    if (rec.size >= 0) {
+        uint64_t tenths = ((uint64_t)rec.size + 50000) / 100000;
+        out.push_back(std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " mb");
+    }
+    path = rec.path;
     return out;
 }
 

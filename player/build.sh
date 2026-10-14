@@ -254,6 +254,14 @@ demo() {
     echo 8 > "$out/demo/battery-low"
 }
 
+demo_props() {
+    rm -rf "$out/demo-props"
+    cp -a "$out/demo" "$out/demo-props"
+    mkdir -p "$out/demo-props/root/dsd"
+    cp "$out/fixtures/hires/tagged.dsf" "$out/demo-props/root/dsd/"
+    "$out/host/funeos" --scan "$out/demo-props/root" "$out/demo-props/data" "$out/demo-props" > /dev/null
+}
+
 shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many:20 qpx:200 qpx:1000 hub hub:albums
     hub:songs hub:songs:9 hub:albums:5 hub:genres hub:genres:2 hub:playlists hub:playlists:1 hub:folders hub:folders:3
     folders:500:flac folders:500:flac:2 folders:500:flac+live folders:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus
@@ -309,20 +317,24 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     bthome:500 bthome:500:open bthome:500:headphones:open:idle bthome:500:off bthome:500:long btvol:300
     btset:500 btset:500:edit btset:500:pending btset:500:headphones:edit btset:500:pair seek:500 seek:500:200
     bt:500:phone:last:tap pledit:500:pick pledit:500:many pledit:500:new pledit:500:sheet pledit:500:delete plview:500
-    plview:500:sheet plview:500:fav)
+    plview:500:sheet plview:500:fav props:500:flac props:500:mp3 props:500:dsd
+    props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus props:500:flac:np props:500:mp3:np props:500:dsd:np
+    props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:np)
 
 shot() {
     local bin=$1 file=$2 screen=$3
-    local bat=$out/demo/battery
+    local bat=$out/demo/battery d=$out/demo
     [[ $screen == *:low ]] && bat=$out/demo/battery-low
-    FUNEOS_FONTS=$out/fonts FUNEOS_FALLBACK_DIR=$fall FUNEOS_LIBRARY_ROOT=$out/demo/root \
-        FUNEOS_DATA_DIR=$out/demo/data FUNEOS_ART_DIR=$out/demo/art FUNEOS_SHOT=$file FUNEOS_SHOT_SCREEN=$screen \
+    [[ $screen == props:* ]] && d=$out/demo-props
+    FUNEOS_FONTS=$out/fonts FUNEOS_FALLBACK_DIR=$fall FUNEOS_LIBRARY_ROOT=$d/root \
+        FUNEOS_DATA_DIR=$d/data FUNEOS_ART_DIR=$d/art FUNEOS_SHOT=$file FUNEOS_SHOT_SCREEN=$screen \
         FUNEOS_BATTERY=$bat FUNEOS_SHOT_PHONE_ART=$out/fixtures/img/cover200.jpg $bin
 }
 
 shots() {
     fixtures
     demo
+    demo_props
     rm -rf "$out/shots"
     mkdir -p "$out/shots"
     for s in "${shot_list[@]}"; do

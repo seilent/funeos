@@ -463,6 +463,13 @@ int64_t NowPlaying::seek_target() const
     return (int64_t)shown_.dur * (x - tok::npTextX) / tok::npArt;
 }
 
+bool NowPlaying::title_pressed() const
+{
+    fx title_top = tok::npTitleY - fx_mul(tok::capHeight, tok::type_npTitle_size);
+    return touch_down_ && !variant_ && shown_.track != kNone && touch_x_ >= tok::npTextX &&
+           touch_x_ < tok::canvasW - tok::edge && touch_y_ >= title_top && touch_y_ < tok::npTitleY + tok::npNextPitch;
+}
+
 void NowPlaying::shuffle_key(int64_t now)
 {
     touched(now);

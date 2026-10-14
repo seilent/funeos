@@ -51,7 +51,8 @@ Captured on the AP80.
 | Progress line on now playing | Tap or drag to seek |
 | Play ring on home | Shuffle the library |
 | Heart on now playing | Add or remove the favorite |
-| Long press on a row or tile | Menu: play next, add to queue, add to playlist, pin to Quickplay |
+| Long press on a row or tile | Menu: play next, add to queue, add to playlist, pin to Quickplay, track info on songs |
+| Long press on the title on now playing | Track info: format, rate, bit depth, bitrate, size, path |
 | In-line remote | Previous, play/pause, next. Rewind and fast forward seek |
 | Page title tap | Back. Up one folder in folders |
 

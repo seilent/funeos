@@ -23,6 +23,7 @@ struct Genre {
 
 std::vector<Genre> genres(const Snapshot& s);
 std::vector<uint32_t> genre_tracks(const Snapshot& s, uint32_t name);
+std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::string& path);
 
 class Library {
 public:

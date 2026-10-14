@@ -75,6 +75,7 @@ public:
     void reset_focus(int64_t now);
     void clear_title_focus();
     bool title_focused() const { return title_focus_; }
+    bool title_pressed() const;
 
     static constexpr int kNoLyrics = -2;
 

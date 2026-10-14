@@ -1002,6 +1002,47 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at += 400;
         }
         end = knob(at, num(3, 0)) + num(1, 500);
+    } else if (kind == "props") {
+        enter_hub(kFolderPivot);
+        int at = 2600;
+        for (const std::string& part : f.size() > 2 && !f[2].empty() ? split(f[2], '+') : std::vector<std::string>{}) {
+            acts.push_back({at, [&app, part](int t) {
+                                const Folders* fs = app.hub().folders().get();
+                                uint32_t d = fs ? fs->dir(app.hub().folder()).child : 0;
+                                for (uint32_t k = 0; fs && k < fs->dir(app.hub().folder()).children; k++)
+                                    if (part == fs->name(d + k))
+                                        app.hub().pane().set_focus((int)k + (app.hub().folder() ? 1 : 0), 0, t, false);
+                            }});
+            key(at + 20, Ev::KnobSelect);
+            at += 400;
+        }
+        acts.push_back({at, [&app](int t) {
+                            const SectionModel* m = app.hub().model();
+                            Kind k;
+                            uint32_t idx;
+                            for (int r = 0; m && r < m->count(); r++)
+                                if (m->item(r, 0, k, idx) && k == Kind::Song) {
+                                    app.hub().pane().set_focus(r, 0, t, false);
+                                    break;
+                                }
+                        }});
+        at += 400;
+        if (f.size() > 3 && f[3] == "np") {
+            key(at, Ev::KnobSelect);
+            key(at + 1000, Ev::PlayDouble);
+            at += 2400;
+            acts.push_back({at, [&app](int t) { app.event({Ev::TouchDown, t, fx_int(120), fx_int(230)}, t); }});
+            at += 400;
+        } else {
+            acts.push_back({at, [&](int t) { app.open_sheet(t); }});
+            acts.push_back({at + 600, [&app](int t) {
+                                for (size_t i = 1; i < app.sheet_verbs().size(); i++)
+                                    app.event({Ev::KnobCw, t}, t);
+                            }});
+            key(at + 800, Ev::KnobSelect);
+            at += 800;
+        }
+        end = at + num(1, 500);
     } else if (kind == "t2") {
         acts.push_back({1000, [&](int t) { app.select(t); }});
         end = 1000 + num(1, 0);
@@ -1275,7 +1316,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N]|accent|folders|about|clock|bottom|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
                         "playlists:MS[:N|sheet|none], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav], history:MS[:N|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|t5], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
-                        "folders:MS[:DIR[+DIR...][:N]], "
+                        "folders:MS[:DIR[+DIR...][:N]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, lyrics:MS[:swap|long], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "

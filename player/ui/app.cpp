@@ -8,6 +8,7 @@
 #include <ctime>
 
 #include "../core/log.h"
+#include "../lib/library.h"
 #include "../lib/util.h"
 #include "accent.h"
 #include "roles.h"
@@ -1514,6 +1515,16 @@ bool App::sheet_target(SheetTarget& t)
         sheet_verbs_ = {q->section == 0 ? "unpin" : "pin to quickplay"};
         return true;
     }
+    if (phase_ == Phase::Np) {
+        std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+        uint32_t track = np_.shown_track();
+        if (!lib || track >= lib->tracks())
+            return false;
+        t.title = lib->str(lib->track(track).title);
+        t.info = true;
+        sheet_verbs_ = info_lines(*lib, track, sheet_path_row_);
+        return true;
+    }
     if (phase_ != Phase::Page)
         return false;
     if (top() == PageId::Bt) {
@@ -1537,6 +1548,9 @@ bool App::sheet_target(SheetTarget& t)
             sheet_verbs_.push_back("move up");
         if (i < n - 1)
             sheet_verbs_.push_back("move down");
+        std::shared_ptr<const Snapshot> lib = player_->library();
+        if (lib && player_->track_at((uint32_t)i) < lib->tracks())
+            sheet_verbs_.push_back("info");
         t.title = queue_.pane().slot(i).primary;
         t.queue = true;
         t.slot = (uint32_t)i;
@@ -1545,14 +1559,17 @@ bool App::sheet_target(SheetTarget& t)
     if (top() == PageId::List) {
         uint32_t row, track;
         std::shared_ptr<const Snapshot> lib = hub_.library();
-        if (!list_page_.writable() || !list_page_.row_target(row, track) || !lib || track >= lib->tracks())
+        if (!list_page_.row_target(row, track) || !lib || track >= lib->tracks())
             return false;
         int n = list_page_.rows();
-        sheet_verbs_ = {"remove"};
-        if (row > 0)
-            sheet_verbs_.push_back("move up");
-        if ((int)row < n - 1)
-            sheet_verbs_.push_back("move down");
+        if (list_page_.writable()) {
+            sheet_verbs_ = {"remove"};
+            if (row > 0)
+                sheet_verbs_.push_back("move up");
+            if ((int)row < n - 1)
+                sheet_verbs_.push_back("move down");
+        }
+        sheet_verbs_.push_back("info");
         t.title = lib->str(lib->track(track).title);
         t.entry = true;
         t.slot = row;
@@ -1620,6 +1637,8 @@ bool App::sheet_target(SheetTarget& t)
         sheet_verbs_.push_back("add to playlist");
     if (marks_)
         sheet_verbs_.push_back(pinned ? "unpin from quickplay" : "pin to quickplay");
+    if (t.kind == Kind::Song)
+        sheet_verbs_.push_back("info");
     return true;
 }
 
@@ -1643,7 +1662,7 @@ void App::open_sheet(int64_t now)
 {
     if (!page_settled() || over_ != Over::None || !sheet_target(sheet_))
         return;
-    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now);
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, sheet_.info, sheet_.info ? sheet_path_row_ : -1);
     begin_overlay(Over::Sheet, now);
 }
 
@@ -1689,6 +1708,8 @@ bool App::pressed_item() const
 {
     if (phase_ == Phase::Home)
         return qp_front_ && !touch_menu_ && qp_.pressed_tile();
+    if (phase_ == Phase::Np)
+        return np_.title_pressed();
     if (phase_ != Phase::Page)
         return false;
     switch (top()) {
@@ -1767,6 +1788,8 @@ void App::long_press(int64_t now)
     if (!sheet_target(t))
         return;
     cancel_touch();
+    if (phase_ == Phase::Np)
+        np_.clear_title_focus();
     open_sheet(now);
 }
 
@@ -1797,6 +1820,8 @@ void App::accept_menu(int64_t now)
         dialog_accept(now);
         return;
     }
+    if (over_ == Over::Sheet && sheet_.info)
+        return;
     int i = menu_.focus();
     if (over_ == Over::Sheet && sheet_.pick) {
         run_pick(i, now);
@@ -1804,6 +1829,10 @@ void App::accept_menu(int64_t now)
         const std::string& verb = sheet_verbs_[(size_t)i];
         if (verb == "add to playlist") {
             open_picker(now);
+            return;
+        }
+        if (verb == "info") {
+            open_info(now);
             return;
         }
         if (verb == "open playlist" || verb == "delete playlist") {
@@ -1828,6 +1857,41 @@ bool App::card_writable(int64_t now)
         return true;
     toast_.show(now, "card not available", "");
     return false;
+}
+
+std::vector<std::string> App::info_lines(const Snapshot& lib, uint32_t track, int& path_row)
+{
+    std::string path;
+    std::vector<std::string> lines = track_info(lib, track, path);
+    path_row = -1;
+    if (path.empty())
+        return lines;
+    std::string shown;
+    for (size_t at = 0, slash; at <= path.size(); at = slash + 1) {
+        slash = std::min(path.find('/', at), path.size());
+        shown += (shown.empty() ? "" : " / ") + path.substr(at, slash - at);
+    }
+    TextStyle is = role::dialogItem.style();
+    is.tcase = Case::Mixed;
+    path_row = (int)lines.size();
+    lines.push_back(fit_path(shown, to64(tok::canvasW - tok::edge) - to64(tok::edge), "...",
+                             [&](const std::string& x) { return fonts_.width64(is, x.c_str()); }));
+    return lines;
+}
+
+void App::open_info(int64_t now)
+{
+    std::shared_ptr<const Snapshot> lib = sheet_.queue && player_ ? player_->library() : hub_.library();
+    uint32_t track = sheet_.queue && player_ ? player_->track_at(sheet_.slot) : sheet_.index;
+    if (!lib || track >= lib->tracks())
+        return;
+    sheet_.info = true;
+    sheet_.title = lib->str(lib->track(track).title);
+    sheet_verbs_ = info_lines(*lib, track, sheet_path_row_);
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, true, sheet_path_row_);
+    over_closing_ = false;
+    over_moving_ = over_dirty_ = true;
+    over_start_ = now;
 }
 
 void App::open_picker(int64_t now)
@@ -1950,7 +2014,7 @@ void App::overlay_event(const Event& e, int64_t now)
     case Ev::KnobCw:
     case Ev::KnobCcw: {
         int d = e.kind == Ev::KnobCw ? 1 : -1;
-        if (jump ? jump_.step(d) : menu_.list().move(d, now))
+        if (jump ? jump_.step(d) : menu_.step(d, now))
             over_dirty_ = true;
         break;
     }

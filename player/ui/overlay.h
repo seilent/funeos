@@ -26,8 +26,11 @@ public:
 class Menu {
 public:
     enum Form { Sheet, Dialog };
-    void open(Form f, const std::string& title, const std::vector<std::string>& items, int64_t now);
+    void open(Form f, const std::string& title, const std::vector<std::string>& items, int64_t now,
+              bool read_only = false, int mixed_row = -1);
     Form form() const { return form_; }
+    bool read_only() const { return read_only_; }
+    bool step(int delta, int64_t now);
     ListView& list() { return list_; }
     int focus() const { return list_.focus_row(); }
     const std::string& title() const { return title_; }
@@ -41,6 +44,8 @@ public:
 
 private:
     Form form_ = Dialog;
+    bool read_only_ = false;
+    int mixed_row_ = -1;
     std::string title_;
     ItemsModel model_;
     ListView list_;

@@ -171,7 +171,7 @@ public:
 private:
     enum class DialogKind { Power, Usb, Leave, Update, Delete, Format };
     struct SheetTarget {
-        bool queue = false, startable = false, qp = false, entry = false, pick = false;
+        bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false;
         Kind kind = Kind::Song;
         uint32_t index = kNone, slot = 0, start = 0;
         std::vector<uint32_t> tracks;
@@ -232,6 +232,8 @@ private:
     bool list_sheet(const Playlist* pl, SheetTarget& t);
     bool card_writable(int64_t now);
     void open_picker(int64_t now);
+    void open_info(int64_t now);
+    std::vector<std::string> info_lines(const Snapshot& lib, uint32_t track, int& path_row);
     void run_pick(int i, int64_t now);
     void run_entry_verb(const std::string& verb, int64_t now);
     void open_list_page(int64_t now);
@@ -380,6 +382,7 @@ private:
     std::string lists_sub_;
     SheetTarget sheet_;
     std::vector<std::string> sheet_verbs_;
+    int sheet_path_row_ = -1;
     int64_t lp_at_ = -1;
     fx lp_x_ = 0, lp_y_ = 0;
     bool lp_armed_ = false;

@@ -21,6 +21,10 @@ const char* note_name(SdNote n)
         return "eject on the host first";
     case SdNote::ExportFailed:
         return "export failed";
+    case SdNote::Formatted:
+        return "formatted";
+    case SdNote::FormatFailed:
+        return "formatting failed";
     }
     return "?";
 }
@@ -28,7 +32,7 @@ const char* note_name(SdNote n)
 }
 
 Sys::Sys(const std::string& root, const std::string& run_dir, const std::string& dev_dir, SysOps& ops, SysReaders& r)
-    : r_(r), sd_(SdPaths::at(root), ops, *this), usb_(UsbPaths::at(root, run_dir, dev_dir), sd_, ops),
+    : r_(r), sd_(SdPaths::at(root, run_dir), ops, *this), usb_(UsbPaths::at(root, run_dir, dev_dir), sd_, ops),
       batt_(BatteryPaths::at(root, dev_dir)), upt_path_(root + "/mnt/sd_0/update.upt")
 {
 }
@@ -109,7 +113,7 @@ void Sys::collect()
             push({SysEvent::LowBattery, SdNote::CardError, b.capacity});
             continue;
         }
-        power_off_now();
+        power_off_now(true);
     }
 }
 
@@ -211,6 +215,8 @@ bool Sys::leave_storage(UsbLeave why)
 
 PowerOff Sys::power_off(bool confirmed)
 {
+    if (sd_.state() == SdState::Formatting)
+        return PowerOff::Refused;
     if (sd_.state() == SdState::Exported) {
         if (!confirmed)
             return PowerOff::NeedConfirm;
@@ -221,8 +227,10 @@ PowerOff Sys::power_off(bool confirmed)
     return PowerOff::Started;
 }
 
-void Sys::power_off_now()
+void Sys::power_off_now(bool battery)
 {
+    if (!battery && sd_.state() == SdState::Formatting)
+        return;
     if (sd_.state() == SdState::Exported)
         sd_.unexport(false, true);
     poweroff_ = true;

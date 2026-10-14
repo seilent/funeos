@@ -468,6 +468,19 @@ bool Player::remove_at(uint32_t slot)
     return true;
 }
 
+void Player::clear()
+{
+    q_.set({}, 0, false);
+    rows_.clear();
+    if (eng_)
+        session_.requeue();
+    else
+        shown_ = fa::Session::Status::Stopped;
+    if (persist_ && eng_)
+        persist_->remove(dir_ + "/queue.bin", dir_);
+    save_state();
+}
+
 bool Player::move_one(uint32_t slot, int dir)
 {
     bool list = !q_.shuffle();

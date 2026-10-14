@@ -74,6 +74,7 @@ public:
     uint32_t queue_rev() const { return q_.rev(); }
     void play_at(uint32_t slot);
     bool remove_at(uint32_t slot);
+    void clear();
     bool move_at(uint32_t slot, int dir);
     bool play_next_at(uint32_t slot);
     bool playing() const;

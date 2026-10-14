@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <csignal>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
@@ -11,15 +13,19 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
 
+#include "../bt/spawn.h"
 #include "../core/log.h"
 #include "../lib/util.h"
 
 namespace fd {
 
 namespace {
+
+const char kMkfs[] = "/bin/mkfs.fat";
 
 bool exists(const std::string& p) { return access(p.c_str(), F_OK) == 0; }
 
@@ -55,6 +61,8 @@ const char* sd_state_name(SdState s)
         return "card out";
     case SdState::Exported:
         return "exported";
+    case SdState::Formatting:
+        return "formatting";
     }
     return "?";
 }
@@ -76,7 +84,7 @@ const char* sd_step_name(SdStep s)
     return "?";
 }
 
-SdPaths SdPaths::at(const std::string& root)
+SdPaths SdPaths::at(const std::string& root, const std::string& run_dir)
 {
     SdPaths p;
     p.root = root;
@@ -88,6 +96,7 @@ SdPaths SdPaths::at(const std::string& root)
     p.mnt = root + "/mnt/sd_0";
     p.dev = root + "/dev";
     p.lun = root + "/sys/class/android_usb/android0/f_mass_storage/lun/file";
+    p.marker = run_dir + "/funeos.mkfs";
     return p;
 }
 
@@ -199,6 +208,29 @@ int RealOps::put(const std::string& path, const std::string& data)
 }
 
 void RealOps::sync() { ::sync(); }
+
+pid_t RealOps::spawn(const std::vector<std::string>& argv) { return fd::spawn(argv); }
+
+bool RealOps::reap(pid_t pid, int* code)
+{
+    int st = 0;
+    pid_t r;
+    while ((r = waitpid(pid, &st, WNOHANG)) < 0 && errno == EINTR) {
+    }
+    if (r == 0 || (r < 0 && errno == ECHILD &&
+                   read_small("/proc/" + std::to_string(pid) + "/cmdline").compare(0, sizeof kMkfs, kMkfs,
+                                                                                    sizeof kMkfs) == 0))
+        return false;
+    *code = r == pid && WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+    return true;
+}
+
+void RealOps::kill(pid_t pid)
+{
+    ::kill(pid, SIGKILL);
+    while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {
+    }
+}
 
 SdMachine::SdMachine(const SdPaths& p, SysOps& ops, SdHooks& hooks) : p_(p), ops_(ops), hooks_(hooks) {}
 
@@ -323,15 +355,21 @@ bool SdMachine::try_mount(const std::string& src)
     return false;
 }
 
+bool SdMachine::part_node(const std::string& d, unsigned* maj, unsigned* min) const
+{
+    std::string node = p_.dev + "/" + d + "p1", sys = p_.block + "/" + d + "/" + d + "p1";
+    bool attr = sscanf(trim(read_small(sys + "/dev")).c_str(), "%u:%u", maj, min) == 2;
+    struct stat st;
+    return exists(sys) && stat(node.c_str(), &st) == 0 &&
+           (!attr || (S_ISBLK(st.st_mode) && st.st_rdev == makedev(*maj, *min)));
+}
+
 bool SdMachine::part_ready(const std::string& d)
 {
     std::string node = p_.dev + "/" + d + "p1", sys = p_.block + "/" + d + "/" + d + "p1";
     unsigned maj = 0, min = 0;
     for (int i = 0; i < 20; i++) {
-        bool attr = sscanf(trim(read_small(sys + "/dev")).c_str(), "%u:%u", &maj, &min) == 2;
-        struct stat st;
-        if (exists(sys) && stat(node.c_str(), &st) == 0 &&
-            (!attr || (S_ISBLK(st.st_mode) && st.st_rdev == makedev(maj, min))))
+        if (part_node(d, &maj, &min))
             return true;
         usleep(100000);
     }
@@ -343,9 +381,10 @@ bool SdMachine::part_ready(const std::string& d)
 
 bool SdMachine::mount()
 {
-    if (parked_)
+    if (parked_ || state_ == SdState::Formatting)
         return false;
     kick_ = false;
+    mount_failed_ = false;
     if (state_ == SdState::Mounted && mounted())
         return true;
     if (!lun_empty()) {
@@ -383,8 +422,10 @@ bool SdMachine::mount()
     } else {
         hooks_.step(SdStep::Mkdir);
         ok = try_mount(part);
-        if (!ok)
+        if (!ok) {
             ::rmdir(p_.mnt.c_str());
+            mount_failed_ = true;
+        }
     }
     disk_ = d;
     set(ok ? SdState::Mounted : SdState::Unmounted);
@@ -438,7 +479,9 @@ bool SdMachine::export_card()
 {
     if (state_ != SdState::Mounted) {
         if (state_ != SdState::Exported)
-            hooks_.note(state_ == SdState::CardOut ? SdNote::CardOut : SdNote::CardError);
+            hooks_.note(state_ == SdState::CardOut      ? SdNote::CardOut
+                        : state_ == SdState::Formatting ? SdNote::Busy
+                                                        : SdNote::CardError);
         return false;
     }
     if (release(false) != 0)
@@ -561,12 +604,16 @@ void SdMachine::check()
         } else if (pres)
             mount();
         return;
+    case SdState::Formatting:
+        child();
+        return;
     }
 }
 
 void SdMachine::uevent(const Uevent& e)
 {
-    if (e.subsystem != "block" || e.devname.compare(0, 6, "mmcblk") != 0 || state_ == SdState::Exported)
+    if (e.subsystem != "block" || e.devname.compare(0, 6, "mmcblk") != 0 || state_ == SdState::Exported ||
+        state_ == SdState::Formatting)
         return;
     if (e.action == "add") {
         if (e.devtype == "disk")
@@ -582,8 +629,141 @@ void SdMachine::retry()
     check();
 }
 
+bool SdMachine::is_mkfs(pid_t pid, const std::string& part) const
+{
+    std::string c = read_small(p_.proc + "/" + std::to_string(pid) + "/cmdline");
+    if (c.compare(0, sizeof kMkfs, kMkfs, sizeof kMkfs) != 0)
+        return false;
+    return part.empty() || c.find(std::string(1, '\0') + part + std::string(1, '\0')) != std::string::npos;
+}
+
+pid_t SdMachine::find_mkfs(const std::string& part) const
+{
+    pid_t hit = 0;
+    if (DIR* d = opendir(p_.proc.c_str())) {
+        while (dirent* e = readdir(d))
+            if (numeric(e->d_name) && is_mkfs((pid_t)atoi(e->d_name), part)) {
+                hit = (pid_t)atoi(e->d_name);
+                break;
+            }
+        closedir(d);
+    }
+    return hit;
+}
+
+bool SdMachine::orphan()
+{
+    std::string s = trim(read_small(p_.marker));
+    pid_t pid = (pid_t)atoi(s.c_str());
+    if (pid <= 0 || !is_mkfs(pid, ""))
+        pid = find_mkfs(p_.dev + "/" + disk() + "p1");
+    if (pid > 0) {
+        orphan_ = pid;
+        return true;
+    }
+    orphan_ = 0;
+    if (!s.empty())
+        ::unlink(p_.marker.c_str());
+    return false;
+}
+
+bool SdMachine::formattable() const
+{
+    if (state_ == SdState::Mounted)
+        return true;
+    return state_ == SdState::Unmounted && mount_failed_ && lun_empty() && present(disk()) && !mounted();
+}
+
+int SdMachine::format()
+{
+    if (!formattable())
+        return EINVAL;
+    std::string d = disk(), part = p_.dev + "/" + d + "p1";
+    unsigned maj = 0, min = 0;
+    if (!part_node(d, &maj, &min)) {
+        fprintf(stderr, "funeos: sd format: no %s\n", part.c_str());
+        hooks_.note(SdNote::FormatFailed);
+        return ENOENT;
+    }
+    if (state_ == SdState::Mounted) {
+        int e = release(false);
+        if (e)
+            return e;
+    } else {
+        hooks_.quiesce();
+    }
+    pid_t pid = ops_.spawn({kMkfs, "-F", "32", "-n", "AP80", part});
+    if (pid <= 0) {
+        fprintf(stderr, "funeos: sd format: spawn %s failed\n", kMkfs);
+        hooks_.note(SdNote::FormatFailed);
+        mount();
+        return EIO;
+    }
+    std::string text = std::to_string(pid) + "\n";
+    if (!write_atomic(p_.marker, text.data(), text.size())) {
+        fprintf(stderr, "funeos: sd format: marker %s not written, mkfs stopped\n", p_.marker.c_str());
+        ops_.kill(pid);
+        hooks_.note(SdNote::FormatFailed);
+        mount();
+        return EIO;
+    }
+    mkfs_ = pid;
+    disk_ = d;
+    set(SdState::Formatting);
+    log_info("funeos: sd format %s, pid %d\n", part.c_str(), (int)pid);
+    return 0;
+}
+
+void SdMachine::child()
+{
+    if (state_ != SdState::Formatting)
+        return;
+    int code = -1;
+    if (mkfs_ > 0) {
+        if (!ops_.reap(mkfs_, &code))
+            return;
+    } else if (is_mkfs(orphan_, p_.dev + "/" + disk_ + "p1") || orphan()) {
+        return;
+    }
+    formatted(code);
+}
+
+void SdMachine::formatted(int code)
+{
+    log_info("funeos: sd format ended, %s %d\n", mkfs_ > 0 ? "exit" : "orphan", code);
+    bool own = mkfs_ > 0;
+    ::unlink(p_.marker.c_str());
+    mkfs_ = orphan_ = 0;
+    set(SdState::Unmounted);
+    bool ok = mount();
+    hooks_.note(ok && (own ? code == 0 : ap80_label()) ? SdNote::Formatted : SdNote::FormatFailed);
+}
+
+bool SdMachine::ap80_label() const
+{
+    char buf[11] = {};
+    int fd = ::open((p_.dev + "/" + disk_ + "p1").c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    bool ok = pread(fd, buf, sizeof buf, 71) == (ssize_t)sizeof buf && memcmp(buf, "AP80       ", sizeof buf) == 0;
+    ::close(fd);
+    return ok;
+}
+
+std::string SdMachine::card_id() const
+{
+    std::string d = disk();
+    return d + " " + trim(read_small(p_.block + "/" + d + "/device/cid"));
+}
+
 void SdMachine::reconcile()
 {
+    if (orphan()) {
+        disk_ = disk();
+        set(SdState::Formatting);
+        log_info("funeos: sd mkfs %d still runs, formatting\n", (int)orphan_);
+        return;
+    }
     std::string d = disk();
     bool pres = present(d);
     last_present_ = pres;

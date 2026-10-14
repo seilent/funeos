@@ -29,6 +29,7 @@ Captured on the AP80.
 - Bluetooth in: phone audio with track info and cover art
 - Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC
 - USB storage, USB DAC
+- Format the SD card as FAT32. Settings > Library > Format card
 - Sleep timer, idle shutdown
 - Status clock, 24 or 12 hour, and battery percent. Settings > Display
 

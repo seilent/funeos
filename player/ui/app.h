@@ -131,6 +131,9 @@ public:
     bool confirm_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Leave; }
     bool delete_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Delete; }
     bool update_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Update; }
+    bool format_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Format; }
+    const std::string& dialog_title() const { return menu_.title(); }
+    bool formatting_shown() const { return storage_ && storage_fmt_; }
     bool quickplay_front() const { return qp_front_; }
     bool saver_shown() const { return saver_.shown(); }
     const Saver& saver() const { return saver_; }
@@ -166,7 +169,7 @@ public:
     const std::string& status_clock() const { return status_clock_; }
 
 private:
-    enum class DialogKind { Power, Usb, Leave, Update, Delete };
+    enum class DialogKind { Power, Usb, Leave, Update, Delete, Format };
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false;
         Kind kind = Kind::Song;
@@ -235,6 +238,11 @@ private:
     void eq_changed(int64_t now);
     void apply_eq();
     bool card_mounted() const { return !sys_ || sys_->mounted(); }
+    bool storage_wanted() const { return sys_ && (sys_->exported() || sys_->formatting()); }
+    bool format_stale() const
+    {
+        return !sys_ || !sys_->formattable() || sys_->mounted() != format_mounted_ || sys_->card_id() != format_card_;
+    }
     void land_pages();
     bool saver_armed() const;
     void show_saver(int64_t now);
@@ -405,7 +413,8 @@ private:
     DialogKind dialog_ = DialogKind::Power;
     std::vector<std::string> dialog_items_;
     UsbLeave leave_why_ = UsbLeave::Manual;
-    bool usb_pending_ = false, update_pending_ = false, storage_ = false, storage_down_ = false;
+    bool usb_pending_ = false, update_pending_ = false, storage_ = false, storage_down_ = false, storage_fmt_ = false, format_mounted_ = false;
+    std::string format_card_;
     PrefStore* prefs_ = nullptr;
     Prefs local_prefs_;
     std::string version_, binary_, root_;

@@ -27,7 +27,7 @@ ROOTS = {
         "usr/bin/sys_server", "usr/bin/early_mount", "bin/ntfs-3g", "bin/mount.exfat-fuse", "lib/libfuse.so.2.9.4",
         "sbin/wpa_supplicant", "sbin/wpa_cli", "sbin/airkiss", "sbin/akiss", "sbin/wifi_on.sh", "sbin/wifi_off.sh",
         "bin/iw", "usr/bin/recovery_all.sh", "usr/sbin/ubimkvol", "usr/bin/amixer", "usr/bin/aplay",
-        "etc/asound.conf",
+        "etc/asound.conf", "bin/mkfs.fat", "bin/mkfs.vfat",
     ],
 }
 DIRS = {

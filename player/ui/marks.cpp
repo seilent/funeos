@@ -126,6 +126,15 @@ void Marks::pin(Kind k, uint64_t key, bool on)
     save_pins();
 }
 
+void Marks::clear()
+{
+    history_.clear();
+    pins_.clear();
+    rev_++;
+    save_history();
+    save_pins();
+}
+
 void Marks::save_history()
 {
     if (!persist_)

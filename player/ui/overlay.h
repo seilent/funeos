@@ -30,6 +30,7 @@ public:
     Form form() const { return form_; }
     ListView& list() { return list_; }
     int focus() const { return list_.focus_row(); }
+    const std::string& title() const { return title_; }
     Rect render(Canvas& c, Fonts& f, int64_t now);
     int panel_h() const { return panel_h_; }
     int first() const { return first_; }

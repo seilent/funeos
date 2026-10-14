@@ -16,6 +16,7 @@ namespace fd {
 
 struct SettingsInfo {
     bool usb_offered = false, dock_file = false, card_out = false, jack_out = false, updating = false, sys = false;
+    bool formattable = false;
     int songs = 0;
     bool scanning = false;
     uint32_t file_rate = 0, pcm_rate = 0;
@@ -29,7 +30,8 @@ struct SettingsInfo {
     bool operator==(const SettingsInfo& o) const
     {
         return usb_offered == o.usb_offered && dock_file == o.dock_file && card_out == o.card_out &&
-               jack_out == o.jack_out && updating == o.updating && sys == o.sys && songs == o.songs && scanning == o.scanning && file_rate == o.file_rate &&
+               jack_out == o.jack_out && updating == o.updating && sys == o.sys && formattable == o.formattable &&
+               songs == o.songs && scanning == o.scanning && file_rate == o.file_rate &&
                pcm_rate == o.pcm_rate && file_bits == o.file_bits && pcm_format == o.pcm_format &&
                version == o.version && binary == o.binary && root == o.root && eq == o.eq && wall / 60 == o.wall / 60 &&
                bt_role == o.bt_role && headset == o.headset && codec_pending == o.codec_pending &&
@@ -40,7 +42,7 @@ struct SettingsInfo {
 
 class SettingsPage {
 public:
-    enum class Act { None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, Codec, PairPhone, Sleep };
+    enum class Act { None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, Codec, PairPhone, Sleep, Format };
     enum class Key : uint8_t {
         None,
         Output,
@@ -82,6 +84,7 @@ public:
         ClockFormat,
         BatteryPercent,
         PlayThrough,
+        Format,
         Count
     };
     enum class Pivot : uint8_t { Output, Library, Display, Power, System, Count };

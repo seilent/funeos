@@ -1,21 +1,23 @@
 #pragma once
 #include <string>
+#include <sys/types.h>
+#include <vector>
 
 #include "uevent.h"
 
 namespace fd {
 
-enum class SdState { Mounted, Unmounted, CardOut, Exported };
+enum class SdState { Mounted, Unmounted, CardOut, Exported, Formatting };
 enum class SdStep { Rmdir, LunWrite, LunClear, Mkdir, Poweroff };
-enum class SdNote { Busy, CardOut, CardError, EjectFirst, ExportFailed };
+enum class SdNote { Busy, CardOut, CardError, EjectFirst, ExportFailed, Formatted, FormatFailed };
 
 const char* sd_state_name(SdState s);
 const char* sd_step_name(SdStep s);
 
 struct SdPaths {
-    std::string root, present, block, mounts, filesystems, proc, mnt, dev, lun;
+    std::string root, present, block, mounts, filesystems, proc, mnt, dev, lun, marker;
     std::string mnt_name = "/mnt/sd_0";
-    static SdPaths at(const std::string& root);
+    static SdPaths at(const std::string& root, const std::string& run_dir);
 };
 
 struct MountLine {
@@ -41,6 +43,9 @@ public:
     virtual int mknod(const std::string& path, unsigned major, unsigned minor) = 0;
     virtual int put(const std::string& path, const std::string& data) = 0;
     virtual void sync() = 0;
+    virtual pid_t spawn(const std::vector<std::string>& argv) = 0;
+    virtual bool reap(pid_t pid, int* code) = 0;
+    virtual void kill(pid_t pid) = 0;
 };
 
 class RealOps : public SysOps {
@@ -52,6 +57,9 @@ public:
     int mknod(const std::string& path, unsigned major, unsigned minor) override;
     int put(const std::string& path, const std::string& data) override;
     void sync() override;
+    pid_t spawn(const std::vector<std::string>& argv) override;
+    bool reap(pid_t pid, int* code) override;
+    void kill(pid_t pid) override;
 };
 
 class SdHooks {
@@ -78,6 +86,10 @@ public:
     void check();
     void uevent(const Uevent& e);
     void retry();
+    int format();
+    void child();
+    bool formattable() const;
+    std::string card_id() const;
     void park() { parked_ = true; }
     std::string disk() const;
     bool present(const std::string& disk) const;
@@ -94,6 +106,12 @@ private:
     void dead_retry(bool present);
     bool try_mount(const std::string& src);
     bool part_ready(const std::string& disk);
+    bool part_node(const std::string& disk, unsigned* maj, unsigned* min) const;
+    bool is_mkfs(pid_t pid, const std::string& part) const;
+    pid_t find_mkfs(const std::string& part) const;
+    bool orphan();
+    void formatted(int code);
+    bool ap80_label() const;
 
     SdPaths p_;
     SysOps& ops_;
@@ -101,7 +119,8 @@ private:
     SdState state_ = SdState::CardOut;
     std::string disk_, last_disk_;
     MountLine cap_;
-    bool have_cap_ = false, parked_ = false, kick_ = false, last_present_ = false;
+    bool have_cap_ = false, parked_ = false, kick_ = false, last_present_ = false, mount_failed_ = false;
+    pid_t mkfs_ = 0, orphan_ = 0;
 };
 
 }

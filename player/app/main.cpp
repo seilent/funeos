@@ -288,10 +288,10 @@ void apply_step(const Step& st, int64_t ms, Input& in, App& app, std::vector<Eve
 }
 
 struct ShotSys : SysLink {
-    bool exp = false, offered = false;
+    bool exp = false, offered = false, unread = false;
     bool exported() const override { return exp; }
     bool card_out() const override { return false; }
-    bool mounted() const override { return !exp; }
+    bool mounted() const override { return !exp && !unread && !fmt; }
     bool usb_offered() const override { return offered; }
     bool usb_storage(bool) override { return true; }
     void keep_playing() override {}
@@ -305,7 +305,11 @@ struct ShotSys : SysLink {
     bool update_check() override { return checking = true; }
     bool update_checking() const override { return checking; }
     bool update_run() override { return true; }
-    bool checking = false;
+    bool formattable() const override { return !exp && !fmt; }
+    std::string card_id() const override { return "mmcblk0"; }
+    bool formatting() const override { return fmt; }
+    int format() override { return 0; }
+    bool checking = false, fmt = false;
 };
 
 struct Paths {
@@ -819,6 +823,24 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                 }});
             }
             at += 300;
+        } else if (how == "format") {
+            app.set_sys(&shot_sys);
+            std::string m = f.size() > 3 ? f[3] : "";
+            if (m == "unread")
+                acts.push_back({0, [&](int) { shot_sys.unread = true; }});
+            key(at, Ev::Next);
+            at += 1000;
+            acts.push_back({at, [&app](int t) { app.settings_page().focus_on(K::Format, t); }});
+            at += 300;
+            if (m == "confirm" || m == "unread")
+                key(at, Ev::KnobSelect);
+            else if (m == "screen")
+                acts.push_back({at, [&](int) { shot_sys.fmt = true; }});
+            else if (m == "done" || m == "fail")
+                acts.push_back({at, [&app, m](int t) {
+                                    app.sys_event({SysEvent::Toast, m == "done" ? SdNote::Formatted : SdNote::FormatFailed},
+                                                  t);
+                                }});
         } else if (how == "bottom") {
             at = knob(at, 30);
         } else if (how == "pivot") {
@@ -1250,7 +1272,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N]], "
                         "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
-                        "settings:MS[:N|edit[:N]|editkey:ROW[:N]|accent|folders|about|clock|bottom|pivot:N|update|updated|updatefail:N], "
+                        "settings:MS[:N|edit[:N]|editkey:ROW[:N]|accent|folders|about|clock|bottom|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
                         "playlists:MS[:N|sheet|none], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav], history:MS[:N|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|t5], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N]], "
@@ -1490,6 +1512,7 @@ int main(int argc, char** argv)
     sigaddset(&mask, SIGINT);
     sigaddset(&mask, SIGHUP);
     sigaddset(&mask, SIGUSR1);
+    sigaddset(&mask, SIGCHLD);
     sigprocmask(SIG_BLOCK, &mask, nullptr);
     int sfd = signalfd(-1, &mask, SFD_CLOEXEC);
 
@@ -1790,6 +1813,9 @@ int main(int argc, char** argv)
                     } else if (si.ssi_signo == SIGHUP) {
                         debug_log();
                         printf("funeos: debug log %s\n", log_info_on() ? "on" : "off");
+                    } else if (si.ssi_signo == SIGCHLD) {
+                        if (sys)
+                            sys->on_child();
                     } else {
                         if (si.ssi_signo == SIGTERM)
                             mk.stop();

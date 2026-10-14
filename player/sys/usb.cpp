@@ -66,7 +66,8 @@ void Usb::poll()
 
 bool Usb::offered() const
 {
-    return configured() && mode() == UsbMode::Storage && sd_.state() != SdState::Exported && gadget_ready();
+    return configured() && mode() == UsbMode::Storage && sd_.state() != SdState::Exported &&
+           sd_.state() != SdState::Formatting && gadget_ready();
 }
 
 void Usb::keep_playing()

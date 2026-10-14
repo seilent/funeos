@@ -932,8 +932,11 @@ void App::power_off_item(int64_t now)
         fprintf(stderr, "funeos: power off needs the sys layer\n");
         return;
     }
-    if (sys_->power_off(false) == PowerOff::NeedConfirm)
+    PowerOff r = sys_->power_off(false);
+    if (r == PowerOff::NeedConfirm)
         open_leave(UsbLeave::PowerOff, now);
+    else if (r == PowerOff::Refused && sys_->formatting())
+        toast_.show(now, "formatting", "");
 }
 
 void App::dialog_dismiss(int64_t now)
@@ -966,6 +969,14 @@ void App::dialog_accept(int64_t now)
     } else if (item == "delete playlist") {
         if (card_writable(now) && pled_.drop(sheet_.source))
             show_lists(now);
+    } else if (item == "format card") {
+        if (!format_stale()) {
+            if (player_)
+                player_->pause();
+            sys_->format();
+        } else if (sys_ && sys_->card_out()) {
+            show_note(SdNote::CardOut, now);
+        }
     } else if (item == "keep playing") {
         if (sys_)
             sys_->keep_playing();
@@ -990,7 +1001,9 @@ void App::show_note(SdNote n, int64_t now)
                                      {"no card", "insert an sd card"},
                                      {"card error", "the card did not mount"},
                                      {"eject on the host first", "the card stays in storage"},
-                                     {"storage failed", "the card stays on the player"}};
+                                     {"storage failed", "the card stays on the player"},
+                                     {"formatted", ""},
+                                     {"formatting failed", ""}};
     int k = (int)n;
     toast_.show(now, kNote[k][0], kNote[k][1]);
 }
@@ -1000,6 +1013,12 @@ void App::sys_event(const SysEvent& e, int64_t now)
     now_ = now;
     switch (e.type) {
     case SysEvent::Toast:
+        if (e.note == SdNote::Formatted) {
+            if (player_)
+                player_->clear();
+            if (marks_)
+                marks_->clear();
+        }
         show_note(e.note, now);
         break;
     case SysEvent::LowBattery:
@@ -1294,6 +1313,7 @@ SettingsInfo App::settings_info() const
         i.dock_file = sys_->dock_file();
         i.card_out = sys_->card_out();
         i.updating = sys_->update_checking();
+        i.formattable = sys_->formattable();
     }
     i.jack_out = jack_out_;
     std::shared_ptr<const Snapshot> lib = hub_.library();
@@ -1375,6 +1395,14 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         settings_.set_info(settings_info(), now);
         return;
     }
+    case SettingsPage::Act::Format:
+        if (!sys_ || !sys_->formattable())
+            return;
+        format_mounted_ = sys_->mounted();
+        format_card_ = sys_->card_id();
+        open_dialog(DialogKind::Format, format_mounted_ ? "format micro sd card?" : "the card did not mount",
+                    {"format card", "keep card"}, 1, now);
+        return;
     case SettingsPage::Act::PairPhone:
         bt_page_.open(BtPage::Pairing, now);
         push_page(PageId::Bt, now);
@@ -1401,9 +1429,14 @@ void App::render_storage(Canvas& c, bool hide_focus)
     c.vgradient(kScreen, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
     Rect band{0, 0, kPortraitW, px(tok::headerBand)};
     c.set_clip(band);
-    fonts_.draw(c, role::hubHeader.style(), "usb", to64(tok::hubEdge), px(tok::headerXHeightBottom), kWhite,
-                alpha256(role::hubHeader.alpha));
+    fonts_.draw(c, role::hubHeader.style(), storage_fmt_ ? "card" : "usb", to64(tok::hubEdge),
+                px(tok::headerXHeightBottom), kWhite, alpha256(role::hubHeader.alpha));
     c.set_clip(kScreen);
+    if (storage_fmt_) {
+        fonts_.draw(c, role::listCount.style(), "formatting", to64(tok::hubEdge), px(tok::queueCountBaseline), kWhite,
+                    alpha256(role::listCount.alpha));
+        return;
+    }
     fonts_.draw(c, role::listCount.style(), "the host has the card", to64(tok::hubEdge), px(tok::queueCountBaseline),
                 kWhite, alpha256(role::listCount.alpha));
     TextStyle is = role::settingsItem.style();
@@ -1416,6 +1449,8 @@ void App::render_storage(Canvas& c, bool hide_focus)
 
 void App::storage_event(const Event& e, int64_t now)
 {
+    if (storage_fmt_)
+        return;
     fx top = tok::contentTop, bottom = tok::contentTop + tok::settingsPitch;
     switch (e.kind) {
     case Ev::KnobSelect:
@@ -2039,7 +2074,7 @@ void App::idle_warning(int64_t now) { toast_.show(now, "idle shutdown", "powerin
 
 void App::power_tick(int64_t now)
 {
-    if (sleep_off_at_ >= 0 && now >= sleep_off_at_ && !(sys_ && sys_->exported())) {
+    if (sleep_off_at_ >= 0 && now >= sleep_off_at_ && !(sys_ && (sys_->exported() || sys_->formatting()))) {
         sleep_off_at_ = -1;
         auto_power_off("sleep timer");
     }
@@ -2049,7 +2084,8 @@ void App::power_tick(int64_t now)
             player_->pause();
         sleep_off_at_ = now + kSleepFadeMs;
     }
-    if ((player_ && player_->playing()) || phone_.active || idle_hold_ || hub_.scanning())
+    if ((player_ && player_->playing()) || phone_.active || idle_hold_ || hub_.scanning() ||
+        (sys_ && sys_->formatting()))
         idle_from_ = now;
     int64_t idle_ms = (int64_t)prefs().idle_min * 60000;
     if (idle_ms <= 0 || sleep_off_at_ >= 0)
@@ -2520,6 +2556,8 @@ void App::poll_player(int64_t now)
 
 void App::tick(int64_t now)
 {
+    if (format_open() && format_stale())
+        close_overlay(now);
     if (pending_home_ && (over_ != Over::None || off_ || storage_))
         pending_home_ = 0;
     if (pending_home_ && phase_ == Phase::Home && !pan_moving_) {
@@ -2781,7 +2819,7 @@ bool App::animating() const
     bool page = phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np;
     if (page && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_)))
         return true;
-    if (sys_ && sys_->exported() != storage_ && page_settled())
+    if (storage_wanted() != storage_ && page_settled())
         return true;
     if ((usb_pending_ || update_pending_) && page_settled())
         return true;
@@ -3139,10 +3177,11 @@ void App::frame(int64_t now, Presenter& p)
     if (marks_ && marks_->rev() != qp_.built_rev() && over_ == Over::None && !pan_moving_ &&
         (phase_ != Phase::Home || !qp_.pressed()))
         rebuild_quickplay();
-    bool exported = sys_ && sys_->exported();
-    if (exported != storage_ && page_settled()) {
+    bool wanted = storage_wanted();
+    if (wanted != storage_ && page_settled()) {
         saver_.land();
-        storage_ = exported;
+        storage_ = wanted;
+        storage_fmt_ = wanted && sys_->formatting();
         storage_down_ = false;
         cancel_touch();
         full_redraw();

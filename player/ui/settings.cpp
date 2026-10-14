@@ -248,6 +248,8 @@ void SettingsPage::build(int64_t now, Key keep)
         sub(Key::Folder, info_.card_out ? info_.root + " (not present)" : info_.root, "on", true);
     row(Key::Rescan, "rescan library",
         info_.scanning ? "scanning" : std::to_string(info_.songs) + (info_.songs == 1 ? " song" : " songs"), true);
+    if (info_.formattable)
+        row(Key::Format, "format card", "", true);
     pv = Pivot::Display;
     row(Key::Accent, "accent", "", false);
     out.back().swatch = true;
@@ -754,6 +756,8 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         return info_.scanning ? Act::None : Act::Rescan;
     if (r.key == Key::UsbStorage)
         return Act::UsbStorage;
+    if (r.key == Key::Format)
+        return Act::Format;
     if (r.key == Key::PairPhone)
         return Act::PairPhone;
     if (r.key == Key::Update)

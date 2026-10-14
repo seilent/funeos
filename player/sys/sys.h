@@ -57,8 +57,13 @@ public:
     bool needs_confirm() const { return sd_.state() == SdState::Exported; }
     bool leave_storage(UsbLeave why);
     void retry() { sd_.retry(); }
+    bool formattable() const { return sd_.formattable(); }
+    std::string card_id() const { return sd_.card_id(); }
+    bool formatting() const { return sd_.state() == SdState::Formatting; }
+    int format() { return sd_.format(); }
+    void on_child() { sd_.child(); }
     PowerOff power_off(bool confirmed);
-    void power_off_now();
+    void power_off_now(bool battery);
     bool poweroff_wanted() const { return poweroff_; }
     bool update_check();
     bool update_checking() const { return upt_.running(); }

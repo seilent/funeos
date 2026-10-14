@@ -28,6 +28,7 @@ public:
     void played(uint64_t track_id);
     bool pinned(Kind k, uint64_t key) const;
     void pin(Kind k, uint64_t key, bool on);
+    void clear();
     const std::vector<uint64_t>& history() const { return history_; }
     const std::vector<Pin>& pins() const { return pins_; }
     uint32_t rev() const { return rev_; }

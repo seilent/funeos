@@ -1,0 +1,135 @@
+#include "lrc.h"
+
+#include <algorithm>
+#include <cctype>
+#include <string_view>
+
+#include "util.h"
+
+namespace fd {
+
+namespace {
+
+constexpr int64_t kMaxStampMs = 100LL * 3600 * 1000;
+constexpr int64_t kMaxOffsetMs = 3600 * 1000;
+constexpr size_t kMaxLines = 1024;
+
+bool digits(std::string_view s, size_t lo, size_t hi, int64_t& v)
+{
+    if (s.size() < lo || s.size() > hi)
+        return false;
+    v = 0;
+    for (char c : s) {
+        if (c < '0' || c > '9')
+            return false;
+        v = v * 10 + (c - '0');
+    }
+    return true;
+}
+
+bool stamp(std::string_view t, int64_t& ms)
+{
+    size_t c = t.find(':');
+    if (c == std::string_view::npos)
+        return false;
+    std::string_view rest = t.substr(c + 1);
+    size_t f = rest.find_first_of(".:");
+    int64_t m, s, frac = 0;
+    if (!digits(t.substr(0, c), 1, 4, m) || !digits(rest.substr(0, f), 1, 2, s) || s >= 60)
+        return false;
+    if (f != std::string_view::npos) {
+        std::string_view fs = rest.substr(f + 1);
+        if (!digits(fs, 1, 3, frac))
+            return false;
+        for (size_t i = fs.size(); i < 3; i++)
+            frac *= 10;
+    }
+    ms = (m * 60 + s) * 1000 + frac;
+    return true;
+}
+
+bool offset(std::string_view t, int64_t& ms)
+{
+    if (t.size() < 7)
+        return false;
+    for (size_t i = 0; i < 7; i++)
+        if (std::tolower((unsigned char)t[i]) != "offset:"[i])
+            return false;
+    std::string_view v = t.substr(7);
+    while (!v.empty() && v.front() == ' ')
+        v.remove_prefix(1);
+    bool neg = !v.empty() && v.front() == '-';
+    if (!v.empty() && (v.front() == '-' || v.front() == '+'))
+        v.remove_prefix(1);
+    int64_t n;
+    if (!digits(v, 1, 7, n))
+        return false;
+    ms = std::clamp<int64_t>(neg ? -n : n, -kMaxOffsetMs, kMaxOffsetMs);
+    return true;
+}
+
+}
+
+std::string lrc_path(const std::string& audio)
+{
+    size_t slash = audio.rfind('/'), dot = audio.rfind('.');
+    if (dot == std::string::npos || (slash != std::string::npos && dot < slash))
+        return audio + ".lrc";
+    return audio.substr(0, dot) + ".lrc";
+}
+
+std::vector<LrcLine> lrc_parse(const uint8_t* p, size_t n)
+{
+    std::vector<LrcLine> out;
+    if (!p || n > kLrcCap)
+        return out;
+    size_t skip = n >= 3 && p[0] == 0xEF && p[1] == 0xBB && p[2] == 0xBF ? 3 : 0;
+    const char* s = (const char*)p + skip;
+    size_t len = n - skip;
+    std::string text = utf8_valid(s, len) ? std::string(s, len) : latin1_to_utf8(s, len);
+    int64_t shift = 0;
+    std::vector<int64_t> stamps;
+    size_t a = 0, kept = 0;
+    while (a < text.size()) {
+        size_t b = text.find_first_of("\r\n", a);
+        std::string_view line = std::string_view(text).substr(a, b == std::string::npos ? std::string::npos : b - a);
+        a = b == std::string::npos ? text.size() : b + 1;
+        stamps.clear();
+        size_t i = 0;
+        while (i < line.size() && (line[i] == ' ' || line[i] == '\t'))
+            i++;
+        while (i < line.size() && line[i] == '[') {
+            size_t e = line.find(']', i);
+            if (e == std::string_view::npos)
+                break;
+            std::string_view tag = line.substr(i + 1, e - i - 1);
+            int64_t v;
+            if (stamp(tag, v))
+                stamps.push_back(v);
+            else if (offset(tag, v))
+                shift = v;
+            i = e + 1;
+        }
+        if (stamps.empty())
+            continue;
+        std::string words = trim(line.substr(i));
+        for (int64_t v : stamps) {
+            if (out.size() >= kMaxLines || kept + words.size() > kLrcCap)
+                break;
+            kept += words.size();
+            out.push_back({v, words});
+        }
+    }
+    for (LrcLine& l : out)
+        l.ms = std::clamp<int64_t>(l.ms - shift, 0, kMaxStampMs);
+    std::stable_sort(out.begin(), out.end(), [](const LrcLine& x, const LrcLine& y) { return x.ms < y.ms; });
+    return out;
+}
+
+int lrc_at(const std::vector<LrcLine>& lines, int64_t ms)
+{
+    auto it = std::upper_bound(lines.begin(), lines.end(), ms, [](int64_t v, const LrcLine& l) { return v < l.ms; });
+    return (int)(it - lines.begin()) - 1;
+}
+
+}

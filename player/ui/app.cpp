@@ -8,6 +8,7 @@
 #include <ctime>
 
 #include "../core/log.h"
+#include "../lib/util.h"
 #include "accent.h"
 #include "roles.h"
 
@@ -106,6 +107,7 @@ void App::start(int64_t now)
     album_.set_clock(&status_clock_, &status_percent_);
     np_.set_phone(&phone_, bt_send_);
     np_.set_art(&art_);
+    np_.set_lyrics(&lyrics_);
     saver_.set_phone_art(&art_, &phone_);
     artist_.start();
     album_.start();
@@ -678,6 +680,37 @@ void App::set_favorites(Favorites* f)
     hub_.set_favorites(f, now_);
     if (f && hub_.library())
         f->set_library(hub_.library());
+}
+
+void App::want_lyrics()
+{
+    uint32_t t = player_ ? player_->track() : kNone;
+    if (t == lyrics_.track)
+        return;
+    lyrics_ = Lyrics();
+    lyrics_.track = t;
+    np_.invalidate();
+    if (t == kNone)
+        return;
+    lyrics_.path = lrc_path(player_->path());
+    if (lyrics_src_ && lyrics_src_->running()) {
+        lyrics_.pending = true;
+        lyrics_src_->fetch_lyrics(lyrics_.path);
+        return;
+    }
+    std::vector<uint8_t> raw;
+    if (!storage_ && (!sys_ || sys_->mounted()) && read_file(lyrics_.path, raw, kLrcCap))
+        lyrics_.lines = lrc_parse(raw.data(), raw.size());
+}
+
+bool App::file_read(FileRead& fr)
+{
+    if (lyrics_.path.empty() || fr.path != lyrics_.path)
+        return false;
+    lyrics_.lines = std::move(fr.lines);
+    lyrics_.pending = false;
+    np_.invalidate();
+    return true;
 }
 
 void App::toggle_favorite(int64_t now)
@@ -2278,6 +2311,7 @@ void App::tick(int64_t now)
     if (nudge_ != Nudge::Idle)
         nudge(now);
     poll_player(now);
+    want_lyrics();
     record_play();
     int st = !player_ || player_->empty() ? 0 : player_->playing() ? 1 : 2;
     if (st != play_state_) {

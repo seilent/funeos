@@ -7,6 +7,7 @@
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
 #include "../bt/bt.h"
+#include "../lib/lrc.h"
 #include "btstate.h"
 #include "favorites.h"
 #include "player.h"
@@ -54,6 +55,9 @@ public:
     }
     void set_art(const PhoneArt* a) { art_ = a; }
     void set_favorites(const Favorites* f) { favs_ = f; }
+    void set_lyrics(const Lyrics* l) { lyrics_ = l; }
+    int lyric_shown() const { return slot_line_; }
+    const std::string& slot_text() const { return slot_line_ == kNoLyrics ? shown_.next : slot_text_; }
     uint32_t shown_track() const { return variant_ ? kNone : shown_.track; }
     void favorite_changed(int64_t now)
     {
@@ -71,6 +75,8 @@ public:
     void reset_focus(int64_t now);
     void clear_title_focus();
     bool title_focused() const { return title_focus_; }
+
+    static constexpr int kNoLyrics = -2;
 
 private:
     struct Shown {
@@ -92,6 +98,10 @@ private:
     bool heart_shown() const { return variant_ || shown_.track != kNone; }
     bool ticking() const;
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
+    int lyric_index() const;
+    int lyric_line(int64_t now);
+    void step_lyrics(int64_t now);
+    fx slot_alpha(int64_t now) const;
 
     Fonts& fonts_;
     TileCache& tiles_;
@@ -124,6 +134,11 @@ private:
     const BtPhone* phone_ = nullptr;
     const PhoneArt* art_ = nullptr;
     const Favorites* favs_ = nullptr;
+    const Lyrics* lyrics_ = nullptr;
+    int slot_line_ = kNoLyrics;
+    uint32_t slot_track_ = kNone;
+    std::string slot_text_, slot_old_;
+    int64_t slot_at_ = -1, line_due_ = -1;
     BtSend* send_ = nullptr;
     bool variant_ = false;
     bool dirty_ = true;

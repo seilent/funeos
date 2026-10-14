@@ -1044,6 +1044,14 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         acts.push_back({at, [&app, y](int t) { app.event({Ev::TouchDown, t, fx_int(30), y}, t); }});
         acts.push_back({at + 100, [&app, to, y](int t) { app.event({Ev::TouchMove, t, to, y}, t); }});
         end = at + 100 + num(1, 500);
+    } else if (kind == "lyrics") {
+        int at = now_playing(1, 3) + 1000;
+        std::string how = f.size() > 2 ? f[2] : "";
+        if (how == "swap" || how == "long") {
+            int64_t to = how == "swap" ? 5000 : 10000;
+            acts.push_back({at, [&player, to](int) { player.seek_ms(to); }});
+        }
+        end = at + num(1, 1000);
     } else if (kind == "nptitle" || kind == "npswap") {
         int at = now_playing(1, 1) + 1000;
         if (kind == "nptitle") {
@@ -1187,7 +1195,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "playlists:MS[:N|sheet|none], history:MS[:N|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|t5], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|qp|qplong], hold:MS, "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
-                        "nptitle:MS, npswap:MS, seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
+                        "nptitle:MS, npswap:MS, lyrics:MS[:swap|long], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], toast:MS\n");
         return 2;
@@ -1603,6 +1611,7 @@ int main(int argc, char** argv)
     Favorites favs;
     favs.attach(&persist, dirs.root, dirs.data);
     app.set_favorites(&favs);
+    app.set_lyrics_source(&art);
     rd.favs = &favs;
     favs.reread(&art);
     std::unique_ptr<SysAdapter> link;
@@ -1761,6 +1770,8 @@ int main(int argc, char** argv)
                 while (art.take_file(fr))
                     if (fr.path == favs.file())
                         favs.loaded(fr.status, fr.bytes);
+                    else
+                        app.file_read(fr);
             } else if (sys && fd == sys->fd()) {
                 sys->on_uevent();
             } else if (relay_watched && fd == relay.event_fd()) {

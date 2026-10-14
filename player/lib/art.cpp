@@ -643,7 +643,16 @@ void ArtService::fetch(const std::string& path)
 {
     {
         std::lock_guard<std::mutex> l(mu_);
-        reads_.push_back(path);
+        reads_.push_back({path, false});
+    }
+    cv_.notify_one();
+}
+
+void ArtService::fetch_lyrics(const std::string& path)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        reads_.push_back({path, true});
     }
     cv_.notify_one();
 }
@@ -797,7 +806,7 @@ void ArtService::run()
     recover();
     for (;;) {
         Job j;
-        FileRead fr;
+        Read rd;
         bool read = false;
         {
             std::unique_lock<std::mutex> l(mu_);
@@ -807,7 +816,7 @@ void ArtService::run()
             if (quit_)
                 return;
             if (!reads_.empty()) {
-                fr.path = std::move(reads_.front());
+                rd = std::move(reads_.front());
                 reads_.pop_front();
                 read = true;
             } else if (hold_ && hold_->load()) {
@@ -823,7 +832,15 @@ void ArtService::run()
             work(j);
             continue;
         }
-        fr.status = read_or_tmp(fr.path, fr.bytes, 1u << 20);
+        FileRead fr;
+        fr.path = std::move(rd.path);
+        if (rd.lrc) {
+            fr.status = read_file(fr.path, fr.bytes, kLrcCap) ? 1 : 0;
+            fr.lines = lrc_parse(fr.bytes.data(), fr.bytes.size());
+            fr.bytes.clear();
+        } else {
+            fr.status = read_or_tmp(fr.path, fr.bytes, 1u << 20);
+        }
         {
             std::lock_guard<std::mutex> l(mu_);
             read_done_.push_back(std::move(fr));

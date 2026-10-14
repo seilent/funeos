@@ -101,6 +101,9 @@ public:
     Quickplay& quickplay() { return qp_; }
     void set_marks(Marks* m) { marks_ = m; }
     void set_favorites(Favorites* f);
+    void set_lyrics_source(ArtService* a) { lyrics_src_ = a; }
+    bool file_read(FileRead& fr);
+    const Lyrics& lyrics() const { return lyrics_; }
     void set_scan(bool scanning, int found) { hub_.set_scan(scanning, found); }
     void set_sys(SysLink* s) { sys_ = s; }
     void set_prefs(PrefStore* p);
@@ -244,6 +247,7 @@ private:
     void end_hold(int hb);
     void knob_back(int64_t now);
     void poll_player(int64_t now);
+    void want_lyrics();
     void track_text(std::string& artist, std::string& title) const;
     void full_redraw();
     void snapshot_page(int64_t now, bool hide_focus);
@@ -359,6 +363,8 @@ private:
     Quickplay qp_;
     Marks* marks_ = nullptr;
     Favorites* favs_ = nullptr;
+    ArtService* lyrics_src_ = nullptr;
+    Lyrics lyrics_;
     uint32_t favs_rev_ = 0;
     std::vector<uint32_t> newest_, pending_newest_;
     uint64_t last_played_ = 0;

@@ -74,6 +74,7 @@ void NowPlaying::sync(int64_t now)
     shown_ = current();
     has_pending_ = false;
     anim_at_ = -1;
+    slot_track_ = kNone;
     dirty_ = true;
     next_tick_ = now;
 }
@@ -136,6 +137,59 @@ void NowPlaying::draw_text(Canvas& c, const TextStyle& st, const std::string& s,
     if (!c.clip().empty() && !fonts_.draw(c, st, s.c_str(), x64, base, kWhite, a))
         dirty_ = true;
     c.set_clip(keep);
+}
+
+int NowPlaying::lyric_index() const
+{
+    if (variant_ || !player_ || !lyrics_ || shown_.track == kNone || lyrics_->track != shown_.track ||
+        player_->track() != shown_.track)
+        return kNoLyrics;
+    if (lyrics_->pending)
+        return -1;
+    return lyrics_->lines.empty() ? kNoLyrics : lrc_at(lyrics_->lines, player_->position_ms());
+}
+
+int NowPlaying::lyric_line(int64_t now)
+{
+    int line = lyric_index();
+    line_due_ = -1;
+    if (line != kNoLyrics && line + 1 < (int)lyrics_->lines.size())
+        line_due_ = now + std::max<int64_t>(1, lyrics_->lines[line + 1].ms - player_->position_ms());
+    return line;
+}
+
+void NowPlaying::step_lyrics(int64_t now)
+{
+    if (slot_at_ >= 0 && now - slot_at_ >= 2 * ms(tok::motion_valueChange))
+        slot_at_ = -1;
+    bool fresh = shown_.track != slot_track_;
+    if (!fresh && anim_at_ >= 0)
+        return;
+    int line = lyric_line(now);
+    if (!fresh && line == slot_line_)
+        return;
+    if (fresh) {
+        slot_at_ = -1;
+    } else {
+        slot_old_ = slot_text();
+        slot_at_ = now;
+    }
+    slot_track_ = shown_.track;
+    slot_line_ = line;
+    slot_text_ = line >= 0 && line < (int)lyrics_->lines.size() ? lyrics_->lines[line].text : std::string();
+}
+
+fx NowPlaying::slot_alpha(int64_t now) const
+{
+    if (slot_at_ < 0)
+        return kOne;
+    int d = ms(tok::motion_valueChange);
+    int64_t e = now - slot_at_;
+    if (e < d)
+        return fx_lerp(kOne, tok::motion_valueDip, (fx)(e * kOne / d));
+    if (e < 2 * d)
+        return fx_lerp(tok::motion_valueDip, kOne, (fx)((e - d) * kOne / d));
+    return kOne;
 }
 
 void NowPlaying::set_variant(bool v, int64_t now)
@@ -267,8 +321,11 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus)
     Rect group_clip{text_clip.x0 + dx, 0, text_clip.x1 + dx, kPortraitH};
     draw_text(c, role::npTitle.style(), shown_.title, to64(tok::npTextX + l.shift), px(tok::npTitleY), a, group_clip);
     const Role& nr = variant_ ? role::npCount : role::npNext;
-    draw_text(c, nr.style(), shown_.next, to64(tok::npTextX + tok::npNextIndent + l.shift),
-              px(tok::npTitleY + tok::npNextPitch), alpha256(fx_mul(l.alpha, nr.alpha)), group_clip);
+    step_lyrics(now);
+    bool old = slot_at_ >= 0 && now - slot_at_ < ms(tok::motion_valueChange);
+    draw_text(c, nr.style(), old ? slot_old_ : slot_text(), to64(tok::npTextX + tok::npNextIndent + l.shift),
+              px(tok::npTitleY + tok::npNextPitch), alpha256(fx_mul(fx_mul(l.alpha, nr.alpha), slot_alpha(now))),
+              group_clip);
     if (title_focus_ && !hide_focus) {
         fx cap = fx_mul(tok::capHeight, tok::type_npTitle_size);
         int bx = px(tok::npTextX - tok::focus_barOffset) + dx, by = px(tok::npTitleY - cap);
@@ -286,7 +343,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus)
         dirty_ = true;
     battery_drawn_ = bat;
     bt_drawn_ = bt;
-    if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now))
+    if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now) || slot_at_ >= 0)
         dirty_ = true;
 }
 
@@ -298,6 +355,8 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
         dirty_ = true;
     }
     if (status_stale())
+        dirty_ = true;
+    if (!dirty_ && anim_at_ < 0 && shown_.track == slot_track_ && lyric_line(now) != slot_line_)
         dirty_ = true;
     if (dirty_ || anim_at_ >= 0) {
         render(c, now, false);
@@ -325,6 +384,7 @@ bool NowPlaying::ticking() const
 bool NowPlaying::animating(int64_t now) const
 {
     return dirty_ || seek_dirty_ || anim_at_ >= 0 || (ticking() && now >= next_tick_) ||
+           (anim_at_ < 0 && shown_.track == slot_track_ && lyric_index() != slot_line_) ||
            (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || status_stale();
 }
 
@@ -332,6 +392,8 @@ int64_t NowPlaying::wake_at() const
 {
     int64_t idle = idle_ ? -1 : input_at_ + ms(tok::motion_idle);
     int64_t tick = ticking() ? next_tick_ : -1;
+    if (tick >= 0 && line_due_ >= 0)
+        tick = std::min(tick, line_due_);
     return tick < 0 ? idle : idle < 0 ? tick : std::min(tick, idle);
 }
 

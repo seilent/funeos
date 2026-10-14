@@ -104,7 +104,7 @@ toolchain() {
 lib=(bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/link.cpp bt/sdp.cpp bt/spawn.cpp core/curves.cpp core/input.cpp
     core/log.cpp core/markers.cpp
     core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp
-    gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/index.cpp lib/library.cpp lib/m3u.cpp lib/persist.cpp lib/playlists.cpp
+    gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/index.cpp lib/library.cpp lib/lrc.cpp lib/m3u.cpp lib/persist.cpp lib/playlists.cpp
     lib/ogg.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp sys/battery.cpp sys/rtc.cpp sys/sd.cpp sys/sys.cpp sys/uac.cpp
     sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
     ui/detail.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp
@@ -112,7 +112,7 @@ lib=(bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/l
     ui/tiles.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
-    tests/btui_test.cpp tests/bip_test.cpp)
+    tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
     jutils)
@@ -241,6 +241,11 @@ demo() {
         > "$r/Playlists/favorites.m3u8"
     printf 'Preamp: -6.4 dB\nFilter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.70\nFilter 2: ON PK Fc 2400 Hz Gain -3.2 dB Q 1.41\nFilter 3: ON HSC Fc 10000 Hz Gain 2.0 dB Q 0.70\n' \
         > "$r/EQ/Demo Headphone ParametricEQ.txt"
+    local song
+    song=$(cd "$r" && find . -path '*/46 Leli 0/01 *.flac' | head -n 1)
+    [[ -n $song ]] || { echo "build.sh: demo lyrics track missing" >&2; exit 1; }
+    printf '[ti:demo]\n[00:00.00]Frost on the glade\n[00:05.00]Every wave sings once more\n[00:10.00]A lyric line long enough to run past the right edge\n' \
+        > "$r/${song%.*}.lrc"
     "$out/host/funeos" --scan "$out/demo/root" "$out/demo/data" "$out/demo" > /dev/null
     echo 72 > "$out/demo/battery"
     echo 8 > "$out/demo/battery-low"
@@ -260,7 +265,7 @@ shot_list=(home home:full qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many
     sheet:500:album sheet:500:albums sheet:500:qp sheet:500:qplong sheet:500:songs sheet:500:genres
     sheet:500:playlists hold:300 hold:600 t13:120 t13:400
     t13x:80 t14:150:albums t14:500:albums t14:500:songs t14x:120:albums np np:1000:4 np:7000 nptitle:1000 npswap:100
-    npswap:250 fav:500 fav:500:tap fav:500:off fav:500:card np:1000:1:low queue:150 queue:1500 queue:2500:7 queuex:150 queuex:500 queuesheet:500:3
+    npswap:250 lyrics:1000 lyrics:100:swap lyrics:250:swap lyrics:1000:long fav:500 fav:500:tap fav:500:off fav:500:card np:1000:1:low queue:150 queue:1500 queue:2500:7 queuex:150 queuex:500 queuesheet:500:3
     queuesheet:500:0 queuesheet:500:1 t8:150:4 t9:250:4 t9:700:4 vol:300 vol:3000 vol:300:home usbdialog:150
     usbdialog:500 storage:500 storage:500:leave storage:500:poweroff note:500:0 note:500:1 note:500:2 note:500:3
     note:500:4 lowbatt:500 powerusb:500 toast:150 toast:2000 settings:500 settings:500:8 settings:500:bottom

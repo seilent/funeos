@@ -431,6 +431,8 @@ int64_t Player::duration_ms() const
 
 void Player::seek_ms(int64_t ms)
 {
+    if (!eng_ && !q_.empty())
+        idle_pos_ = std::max<int64_t>(0, ms);
     if (!eng_ || q_.empty() || session_.status() == fa::Session::Status::Stopped)
         return;
     uint32_t rate = rate_key_ == current_key() ? rate_ : 0;
@@ -484,6 +486,8 @@ bool Player::tick(int64_t now)
     uint32_t key = current_key();
     bool changed = key != last_key_;
     last_key_ = key;
+    if (changed)
+        idle_pos_ = 0;
     fa::Session::Status st = eng_ ? session_.status() : shown_;
     if (changed && !q_.empty())
         log_info("funeos: track %u of %u: %s\n", q_.current_slot() + 1, q_.count(), q_.path(q_.current_row()).c_str());
@@ -577,7 +581,7 @@ uint32_t Player::next_track() const
 int64_t Player::position_ms() const
 {
     if (!eng_ || q_.empty())
-        return 0;
+        return q_.empty() ? 0 : idle_pos_;
     uint32_t rate = rate_key_ == current_key() ? rate_ : 0;
     uint32_t t = track();
     if (!rate && t != kNone && snap_)

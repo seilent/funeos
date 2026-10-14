@@ -11,6 +11,7 @@
 #include "../core/fx.h"
 #include "../gfx/canvas.h"
 #include "arena.h"
+#include "lrc.h"
 #include "tags.h"
 
 namespace fd {
@@ -60,6 +61,7 @@ struct FileRead {
     std::string path;
     int status = 0;
     std::vector<uint8_t> bytes;
+    std::vector<LrcLine> lines;
 };
 
 class ArtService {
@@ -75,6 +77,7 @@ public:
     int event_fd() const { return efd_; }
     bool take(ArtResult& r);
     void fetch(const std::string& path);
+    void fetch_lyrics(const std::string& path);
     bool running() const { return th_.joinable(); }
     bool take_file(FileRead& out);
     uint32_t decoded() const { return decoded_.load(); }
@@ -84,6 +87,10 @@ private:
     struct Job {
         ArtSource src;
         int px;
+    };
+    struct Read {
+        std::string path;
+        bool lrc;
     };
     struct Bad {
         uint64_t id;
@@ -107,7 +114,7 @@ private:
     std::condition_variable cv_;
     std::deque<Job> jobs_;
     std::deque<ArtResult> done_;
-    std::deque<std::string> reads_;
+    std::deque<Read> reads_;
     std::deque<FileRead> read_done_;
     std::vector<Bad> bad_;
     bool quit_ = false, sync_ = false, held_ = false, busy_ = false;

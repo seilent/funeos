@@ -78,6 +78,7 @@ public:
     uint32_t track() const;
     uint32_t next_track() const;
     int64_t position_ms() const;
+    std::string path() const { return q_.empty() ? std::string() : q_.path(q_.current_row()); }
     std::shared_ptr<const Snapshot> library() const { return snap_; }
 
 private:
@@ -115,7 +116,7 @@ private:
     uint32_t rng_ = 1;
     uint32_t saved_rev_ = 0;
     bool queue_saved_ = false;
-    int64_t now_ = 0, last_save_ = 0, vol_changed_ = -1;
+    int64_t now_ = 0, last_save_ = 0, vol_changed_ = -1, idle_pos_ = 0;
     fa::Session::Status last_status_ = fa::Session::Status::Stopped;
 };
 

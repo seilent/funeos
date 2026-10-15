@@ -520,6 +520,7 @@ input.remoteHoldMs 500 ms
 input.knobDoubleMs 350 ms
 input.knobHoldMs 500 ms
 input.knobHoldLongMs 2000 ms
+input.modeExitHoldMs 2000 ms
 power.screenOffDefaultS 300 s
 power.saverDefaultS 30 s
 history.rows 100 count

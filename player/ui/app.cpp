@@ -1774,8 +1774,9 @@ void App::cancel_touch()
     eq_.cancel_touch();
     bt_page_.cancel_touch();
     np_.cancel_touch();
-    touch_down_ = touch_menu_ = lp_armed_ = false;
+    touch_down_ = touch_menu_ = lp_armed_ = exit_hold_ = false;
     touch_item_ = -1;
+    hdr_hold_at_ = -1;
 }
 
 void App::seek_tick(int64_t now)
@@ -2313,12 +2314,56 @@ void App::knob_back(int64_t now)
         return;
     if (top() == PageId::Hub && hub_.up(now))
         return;
+    user_back(now);
+}
+
+void App::user_back(int64_t now)
+{
+    if (guarded(top())) {
+        toast_.show(now, "bluetooth", "hold play 2 s to leave");
+        return;
+    }
+    pop_page(now);
+}
+
+void App::cancel_exit()
+{
+    exit_hold_ = false;
+    hdr_hold_at_ = -1;
+}
+
+void App::mode_leave(int64_t now)
+{
+    if (over_ == Over::Volume)
+        vol_.dismiss();
+    over_ = Over::None;
+    over_moving_ = over_closing_ = false;
+    hide_saver(now);
+    full_redraw();
     pop_page(now);
 }
 
 void App::event(const Event& e, int64_t now)
 {
+    bool arm = e.kind == Ev::PlayHold && e.src == Src::Board && exit_ready() &&
+               (over_ == Over::None || over_ == Over::Volume);
+    bool tap = e.src == Src::Board && e.tap_at >= 0;
+    if ((e.kind != Ev::PlayHoldLong || e.src != Src::Board) && !(tap && e.tap_at < exit_at_))
+        exit_hold_ = false;
+    if (hdr_hold_at_ >= 0 && !(tap && e.tap_at < hdr_hold_at_) &&
+        !(e.kind == Ev::TouchMove && touch_tap(hdr_x_, hdr_y_, e.x, e.y)))
+        hdr_hold_at_ = -1;
     handle(e, now);
+    if (arm && exit_ready()) {
+        exit_hold_ = true;
+        exit_over_ = over_;
+        exit_at_ = e.ms;
+    }
+    if (e.kind == Ev::TouchDown && exit_ready() && over_ == Over::None && bt_page_.header_pressed()) {
+        hdr_hold_at_ = now;
+        hdr_x_ = e.x;
+        hdr_y_ = e.y;
+    }
     bt_scope_edge(now);
 }
 
@@ -2454,6 +2499,13 @@ void App::handle(Event e, int64_t now)
                     e.kind == Ev::RemoteFfEnd;
     if ((off_ && !off_key(e.kind)) || (hold_end && !(holds_ & hb)))
         return;
+    if (e.kind == Ev::PlayHoldLong) {
+        if (exit_hold_ && e.src == Src::Board && exit_ready() &&
+            (over_ == exit_over_ || (exit_over_ == Over::Volume && over_ == Over::None)))
+            mode_leave(now);
+        exit_hold_ = false;
+        return;
+    }
     if (hb)
         holds_ = hold_end ? holds_ & ~hb : holds_ | hb;
     bool turn = e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw || e.kind == Ev::VolUp || e.kind == Ev::VolDown;
@@ -2677,7 +2729,7 @@ void App::handle(Event e, int64_t now)
     if (phase_ == Phase::Page && top() == PageId::Bt) {
         switch (bt_page_.event(e, now)) {
         case BtPage::Act::Back:
-            pop_page(now);
+            user_back(now);
             break;
         case BtPage::Act::NowPlaying:
             open_now_playing(now);
@@ -2866,6 +2918,11 @@ void App::tick(int64_t now)
     power_tick(now);
     if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))
         long_press(lp_at_ + ms(tok::input_keyHoldMs));
+    if (hdr_hold_at_ >= 0 && now - hdr_hold_at_ >= ms(tok::input_modeExitHoldMs)) {
+        hdr_hold_at_ = -1;
+        if (exit_ready() && over_ == Over::None)
+            pop_page(now);
+    }
     if (held_play_ && guard_.due(phone_.active, now)) {
         std::function<void(int64_t)> f = std::move(held_play_);
         held_play_ = nullptr;
@@ -2930,6 +2987,8 @@ int64_t App::wake_at() const
         return w;
     if (lp_armed_)
         take(lp_at_ + ms(tok::input_keyHoldMs));
+    if (hdr_hold_at_ >= 0)
+        take(hdr_hold_at_ + ms(tok::input_modeExitHoldMs));
     if (phase_ == Phase::Page && top() == PageId::Hub)
         take(hub_.scan_wake());
     if (phase_ == Phase::Page && top() == PageId::Settings && wall_)
@@ -3058,6 +3117,7 @@ void App::wake(int64_t now)
         return;
     off_ = false;
     black_pending_ = false;
+    exit_hold_ = false;
     last_input_ = now;
     np_.sync(now);
     full_redraw();

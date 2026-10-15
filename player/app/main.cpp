@@ -1433,6 +1433,14 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                 app.bt_event(e, t);
                             }});
             end = 1000 + ms;
+        } else if (kind == "btguard") {
+            bool hp = f.size() > 2 && f[2] == "headphones";
+            model(0, hp ? std::vector<std::string>{"headphones"} : std::vector<std::string>{});
+            key(900, Ev::KnobCw);
+            key(1000, Ev::KnobSelect);
+            acts.push_back({2400, [&app, hp](int t) { app.bt_page().open(hp ? BtPage::Headphones : BtPage::Phone, t); }});
+            tap(2600, fx_int(40), fx_int(20));
+            end = 2650 + ms;
         } else if (kind == "bthome") {
             model(500, rest(2));
             end = 1000 + ms;
@@ -2147,6 +2155,8 @@ int main(int argc, char** argv)
         hold = library.scanning();
         app.set_scan(library.scanning(), library.found());
         for (const Event& e : evs) {
+            if (e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause)
+                app.cancel_exit();
             if ((e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause) && !app.screen_on() && !app.off_key(e.kind)) {
                 continue;
             } else if (e.kind == Ev::MediaPlay) {

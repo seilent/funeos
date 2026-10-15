@@ -536,6 +536,7 @@ inline constexpr Token kTokens[] = {
     {"input.knobDoubleMs", "350", "ms", 22937600},
     {"input.knobHoldMs", "500", "ms", 32768000},
     {"input.knobHoldLongMs", "2000", "ms", 131072000},
+    {"input.modeExitHoldMs", "2000", "ms", 131072000},
     {"power.screenOffDefaultS", "300", "s", 19660800},
     {"power.saverDefaultS", "30", "s", 1966080},
     {"history.rows", "100", "count", 6553600},
@@ -590,7 +591,7 @@ inline constexpr Token kTokens[] = {
     {"npSeekBandX1", "100", "u", 6553600},
     {"npSeekBandBottom", "219.8", "u", 14404813},
 };
-inline constexpr int kTokenCount = 575;
+inline constexpr int kTokenCount = 576;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -1114,59 +1115,60 @@ inline constexpr int32_t input_remoteHoldMs = (int32_t)kTokens[518].num;
 inline constexpr int32_t input_knobDoubleMs = (int32_t)kTokens[519].num;
 inline constexpr int32_t input_knobHoldMs = (int32_t)kTokens[520].num;
 inline constexpr int32_t input_knobHoldLongMs = (int32_t)kTokens[521].num;
-inline constexpr int32_t power_screenOffDefaultS = (int32_t)kTokens[522].num;
-inline constexpr int32_t power_saverDefaultS = (int32_t)kTokens[523].num;
-inline constexpr int32_t history_rows = (int32_t)kTokens[524].num;
-inline constexpr int32_t history_tableCap = (int32_t)kTokens[525].num;
-inline constexpr int32_t quickplay_tiles = (int32_t)kTokens[526].num;
-inline constexpr int32_t bt_pairingS = (int32_t)kTokens[527].num;
-inline constexpr int32_t bt_discoverS = (int32_t)kTokens[528].num;
-inline constexpr int32_t btNameDrop = (int32_t)kTokens[529].num;
-inline constexpr int32_t btStateDrop = (int32_t)kTokens[530].num;
-inline constexpr int32_t btRowDrop = (int32_t)kTokens[531].num;
-inline constexpr int32_t btRingDrop = (int32_t)kTokens[532].num;
-inline constexpr int32_t eq_preampMin = (int32_t)kTokens[533].num;
-inline constexpr int32_t eq_preampMax = (int32_t)kTokens[534].num;
-inline constexpr int32_t eq_gainMin = (int32_t)kTokens[535].num;
-inline constexpr int32_t eq_gainMax = (int32_t)kTokens[536].num;
-inline constexpr int32_t eq_qMin = (int32_t)kTokens[537].num;
-inline constexpr int32_t eq_qMax = (int32_t)kTokens[538].num;
-inline constexpr int32_t eq_freqMin = (int32_t)kTokens[539].num;
-inline constexpr int32_t eq_freqMax = (int32_t)kTokens[540].num;
-inline constexpr int32_t eq_freqPoints = (int32_t)kTokens[541].num;
-inline constexpr int32_t eq_bands = (int32_t)kTokens[542].num;
-inline constexpr int32_t eq_profilesMax = (int32_t)kTokens[543].num;
-inline constexpr int32_t eq_fileMaxKib = (int32_t)kTokens[544].num;
-inline constexpr int32_t volume_stepDefault = (int32_t)kTokens[545].num;
-inline constexpr const char* settings_volumeSteps = kTokens[546].value;
-inline constexpr const char* settings_saverSteps = kTokens[547].value;
-inline constexpr const char* settings_screenOffSteps = kTokens[548].value;
-inline constexpr const char* settings_sleepSteps = kTokens[549].value;
-inline constexpr const char* settings_idleSteps = kTokens[550].value;
-inline constexpr int32_t settings_saverDefault = (int32_t)kTokens[551].num;
-inline constexpr int32_t settings_screenOffDefault = (int32_t)kTokens[552].num;
-inline constexpr int32_t settings_idleDefault = (int32_t)kTokens[553].num;
-inline constexpr int32_t settings_writeDelay = (int32_t)kTokens[554].num;
-inline constexpr int32_t settings_yearMin = (int32_t)kTokens[555].num;
-inline constexpr int32_t settings_yearMax = (int32_t)kTokens[556].num;
-inline constexpr int32_t settings_clockYearMin = (int32_t)kTokens[557].num;
-inline constexpr int32_t update_batteryMin = (int32_t)kTokens[558].num;
-inline constexpr int32_t volume_percentDbDivisor = (int32_t)kTokens[559].num;
-inline constexpr int32_t settings_filterCount = (int32_t)kTokens[560].num;
-inline constexpr int32_t settings_balanceMax = (int32_t)kTokens[561].num;
-inline constexpr int32_t settings_balanceStep = (int32_t)kTokens[562].num;
-inline constexpr const char* settings_maxVolumeSteps = kTokens[563].value;
-inline constexpr int32_t settings_maxVolumeDefault = (int32_t)kTokens[564].num;
-inline constexpr const char* settings_powerOnSteps = kTokens[565].value;
-inline constexpr const char* settings_crossfadeSteps = kTokens[566].value;
-inline constexpr int32_t settings_crossfadeDefault = (int32_t)kTokens[567].num;
-inline constexpr int32_t homeRingX = (int32_t)kTokens[568].num;
-inline constexpr int32_t homeRingY = (int32_t)kTokens[569].num;
-inline constexpr int32_t homeRingSize = (int32_t)kTokens[570].num;
-inline constexpr int32_t homeRingHitBottom = (int32_t)kTokens[571].num;
-inline constexpr int32_t npSeekBandX0 = (int32_t)kTokens[572].num;
-inline constexpr int32_t npSeekBandX1 = (int32_t)kTokens[573].num;
-inline constexpr int32_t npSeekBandBottom = (int32_t)kTokens[574].num;
+inline constexpr int32_t input_modeExitHoldMs = (int32_t)kTokens[522].num;
+inline constexpr int32_t power_screenOffDefaultS = (int32_t)kTokens[523].num;
+inline constexpr int32_t power_saverDefaultS = (int32_t)kTokens[524].num;
+inline constexpr int32_t history_rows = (int32_t)kTokens[525].num;
+inline constexpr int32_t history_tableCap = (int32_t)kTokens[526].num;
+inline constexpr int32_t quickplay_tiles = (int32_t)kTokens[527].num;
+inline constexpr int32_t bt_pairingS = (int32_t)kTokens[528].num;
+inline constexpr int32_t bt_discoverS = (int32_t)kTokens[529].num;
+inline constexpr int32_t btNameDrop = (int32_t)kTokens[530].num;
+inline constexpr int32_t btStateDrop = (int32_t)kTokens[531].num;
+inline constexpr int32_t btRowDrop = (int32_t)kTokens[532].num;
+inline constexpr int32_t btRingDrop = (int32_t)kTokens[533].num;
+inline constexpr int32_t eq_preampMin = (int32_t)kTokens[534].num;
+inline constexpr int32_t eq_preampMax = (int32_t)kTokens[535].num;
+inline constexpr int32_t eq_gainMin = (int32_t)kTokens[536].num;
+inline constexpr int32_t eq_gainMax = (int32_t)kTokens[537].num;
+inline constexpr int32_t eq_qMin = (int32_t)kTokens[538].num;
+inline constexpr int32_t eq_qMax = (int32_t)kTokens[539].num;
+inline constexpr int32_t eq_freqMin = (int32_t)kTokens[540].num;
+inline constexpr int32_t eq_freqMax = (int32_t)kTokens[541].num;
+inline constexpr int32_t eq_freqPoints = (int32_t)kTokens[542].num;
+inline constexpr int32_t eq_bands = (int32_t)kTokens[543].num;
+inline constexpr int32_t eq_profilesMax = (int32_t)kTokens[544].num;
+inline constexpr int32_t eq_fileMaxKib = (int32_t)kTokens[545].num;
+inline constexpr int32_t volume_stepDefault = (int32_t)kTokens[546].num;
+inline constexpr const char* settings_volumeSteps = kTokens[547].value;
+inline constexpr const char* settings_saverSteps = kTokens[548].value;
+inline constexpr const char* settings_screenOffSteps = kTokens[549].value;
+inline constexpr const char* settings_sleepSteps = kTokens[550].value;
+inline constexpr const char* settings_idleSteps = kTokens[551].value;
+inline constexpr int32_t settings_saverDefault = (int32_t)kTokens[552].num;
+inline constexpr int32_t settings_screenOffDefault = (int32_t)kTokens[553].num;
+inline constexpr int32_t settings_idleDefault = (int32_t)kTokens[554].num;
+inline constexpr int32_t settings_writeDelay = (int32_t)kTokens[555].num;
+inline constexpr int32_t settings_yearMin = (int32_t)kTokens[556].num;
+inline constexpr int32_t settings_yearMax = (int32_t)kTokens[557].num;
+inline constexpr int32_t settings_clockYearMin = (int32_t)kTokens[558].num;
+inline constexpr int32_t update_batteryMin = (int32_t)kTokens[559].num;
+inline constexpr int32_t volume_percentDbDivisor = (int32_t)kTokens[560].num;
+inline constexpr int32_t settings_filterCount = (int32_t)kTokens[561].num;
+inline constexpr int32_t settings_balanceMax = (int32_t)kTokens[562].num;
+inline constexpr int32_t settings_balanceStep = (int32_t)kTokens[563].num;
+inline constexpr const char* settings_maxVolumeSteps = kTokens[564].value;
+inline constexpr int32_t settings_maxVolumeDefault = (int32_t)kTokens[565].num;
+inline constexpr const char* settings_powerOnSteps = kTokens[566].value;
+inline constexpr const char* settings_crossfadeSteps = kTokens[567].value;
+inline constexpr int32_t settings_crossfadeDefault = (int32_t)kTokens[568].num;
+inline constexpr int32_t homeRingX = (int32_t)kTokens[569].num;
+inline constexpr int32_t homeRingY = (int32_t)kTokens[570].num;
+inline constexpr int32_t homeRingSize = (int32_t)kTokens[571].num;
+inline constexpr int32_t homeRingHitBottom = (int32_t)kTokens[572].num;
+inline constexpr int32_t npSeekBandX0 = (int32_t)kTokens[573].num;
+inline constexpr int32_t npSeekBandX1 = (int32_t)kTokens[574].num;
+inline constexpr int32_t npSeekBandBottom = (int32_t)kTokens[575].num;
 
 }
 #endif

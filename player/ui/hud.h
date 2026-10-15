@@ -47,6 +47,8 @@ public:
     void show(int64_t now, const std::string& artist, const std::string& title);
     void hide() { phase_ = Hidden; }
     bool visible(int64_t now) const { return phase(now) != Hidden; }
+    const std::string& artist() const { return swap_at_ >= 0 ? next_artist_ : artist_; }
+    const std::string& title() const { return swap_at_ >= 0 ? next_title_ : title_; }
     bool moving(int64_t now) const;
     int64_t wake_at(int64_t now) const;
     Rect rect() const;

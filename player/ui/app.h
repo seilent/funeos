@@ -159,7 +159,10 @@ public:
     void open_volume(int64_t now);
     void screen_off(int64_t now);
     void wake(int64_t now);
+    void cancel_exit();
     bool toast_visible() const { return toast_.visible(now_); }
+    std::string toast_text() const { return toast_.artist() + " / " + toast_.title(); }
+    bool guarded(PageId id) const { return id == PageId::Bt; }
     bool battery_due(int64_t now) const { return status_shown() && (battery_at_ < 0 || now - battery_at_ >= kBatteryMs); }
     void set_battery(int percent, int64_t now)
     {
@@ -315,6 +318,9 @@ private:
     void stall_drop();
     void phone_sent(const BtCommand& c);
     void handle(Event e, int64_t now);
+    bool exit_ready() const { return !off_ && phase_ == Phase::Page && guarded(top()) && !storage_; }
+    void user_back(int64_t now);
+    void mode_leave(int64_t now);
     bool tab_context() const;
     bool nav_event(Event& e, int64_t now);
     void vol_key(const Event& e, int64_t now);
@@ -467,6 +473,11 @@ private:
     bool vol_tab_[2] = {}, vol_held_[2] = {};
     int nav_rep_ = 0, nav_rep_bit_ = 0;
     int64_t nav_rep_at_ = -1;
+    bool exit_hold_ = false;
+    Over exit_over_ = Over::None;
+    int64_t exit_at_ = -1;
+    int64_t hdr_hold_at_ = -1;
+    fx hdr_x_ = 0, hdr_y_ = 0;
     int seek_dir_ = 0;
     uint32_t seek_track_ = kNone;
     int64_t seek_pos_ = 0, seek_next_ = -1;

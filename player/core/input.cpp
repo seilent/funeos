@@ -23,6 +23,7 @@ constexpr int kDoubleMs = (int)(tok::input_knobDoubleMs >> kFxBits);
 constexpr int kHoldMs = (int)(tok::input_knobHoldMs >> kFxBits);
 constexpr int kHoldLongMs = (int)(tok::input_knobHoldLongMs >> kFxBits);
 constexpr int kKeyHoldMs = (int)(tok::input_keyHoldMs >> kFxBits);
+constexpr int kModeExitMs = (int)(tok::input_modeExitHoldMs >> kFxBits);
 constexpr int kVolumeHoldMs = (int)(tok::input_volumeHoldMs >> kFxBits);
 constexpr int kVolumeRepeatMs = (int)(tok::input_volumeRepeatMs >> kFxBits);
 constexpr int kVolumeRepeatMax = 50;
@@ -58,7 +59,7 @@ void touch_to_u(const TouchCal& c, int rx, int ry, fx& x, fx& y)
 void Knob::press(int64_t ms, std::vector<Event>& out)
 {
     if (pending_ >= 0 && ms - pending_ > kDoubleMs) {
-        out.push_back({Ev::KnobSelect, pending_ + kDoubleMs});
+        out.push_back({Ev::KnobSelect, pending_ + kDoubleMs, 0, 0, Src::Board, false, pending_});
         pending_ = -1;
     }
     down_ = true;
@@ -104,7 +105,7 @@ void Knob::tick(int64_t now, std::vector<Event>& out)
         held_fired_ = 2;
     }
     if (pending_ >= 0 && now - pending_ > kDoubleMs) {
-        out.push_back({Ev::KnobSelect, pending_ + kDoubleMs});
+        out.push_back({Ev::KnobSelect, pending_ + kDoubleMs, 0, 0, Src::Board, false, pending_});
         pending_ = -1;
     }
 }
@@ -264,6 +265,7 @@ void Input::forget(int fd, int64_t ms, std::vector<Event>* out)
             key_down_[s] = -1;
             key_held_[s] = false;
             if (k == 1) {
+                play_long_[p] = false;
                 play_pending_[p] = play_first_[p];
                 play_first_[p] = -1;
             }
@@ -292,7 +294,8 @@ void Input::power_key(int value, int64_t ms, std::vector<Event>& out)
             if (nav_ && ms - power_pending_ <= kDoubleMs)
                 power_second_ = true;
             else
-                out.push_back({Ev::PowerTap, std::min(ms, power_pending_ + kDoubleMs)});
+                out.push_back(
+                    {Ev::PowerTap, std::min(ms, power_pending_ + kDoubleMs), 0, 0, Src::Board, false, power_pending_});
             power_pending_ = -1;
         }
         power_down_ = ms;
@@ -388,7 +391,7 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
                 avrcp_bypass_ = nav_;
             if (k == 1 && !(avrcp && avrcp_bypass_)) {
                 if (play_pending_[p] >= 0 && ms - play_pending_[p] > kDoubleMs) {
-                    out.push_back({Ev::Play, play_pending_[p] + kDoubleMs, 0, 0, src});
+                    out.push_back({Ev::Play, play_pending_[p] + kDoubleMs, 0, 0, src, false, play_pending_[p]});
                     play_pending_[p] = -1;
                 }
                 play_first_[p] = play_pending_[p];
@@ -404,7 +407,7 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
     if (key_down_[s] < 0)
         return;
     bool hold = ms - key_down_[s] >= key_hold_ms_[s];
-    int64_t at = key_down_[s] + key_hold_ms_[s];
+    int64_t at = key_down_[s] + key_hold_ms_[s], down = key_down_[s];
     key_down_[s] = -1;
     if (k == 1) {
         if (!key_held_[s] && hold)
@@ -417,6 +420,9 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
             out.push_back({play_key_ == PlayKey::DoublePrevious ? Ev::PlayPrev : Ev::PlayDouble, ms, 0, 0, src});
         else if (!key_held_[s])
             play_pending_[p] = ms;
+        if (!play_long_[p] && ms - down >= kModeExitMs)
+            out.push_back({Ev::PlayHoldLong, down + kModeExitMs, 0, 0, src});
+        play_long_[p] = false;
         play_first_[p] = -1;
         key_held_[s] = false;
         return;
@@ -455,7 +461,7 @@ void Input::play_hold(int p, int64_t at, std::vector<Event>& out)
 {
     Src src = p ? Src::Avrcp : Src::Board;
     if (play_first_[p] >= 0)
-        out.push_back({Ev::Play, play_first_[p] + kDoubleMs, 0, 0, src});
+        out.push_back({Ev::Play, play_first_[p] + kDoubleMs, 0, 0, src, false, play_first_[p]});
     play_first_[p] = -1;
     out.push_back({Ev::PlayHold, at, 0, 0, src});
 }
@@ -477,6 +483,12 @@ void Input::tick(int64_t now, std::vector<Event>& out)
             else
                 out.push_back({held[s % 3], key_down_[s] + key_hold_ms_[s], 0, 0, s < 3 ? Src::Board : Src::Avrcp});
         }
+    for (int p : {0, 1})
+        if (key_down_[1 + 3 * p] >= 0 && key_held_[1 + 3 * p] && !play_long_[p] &&
+            now - key_down_[1 + 3 * p] >= kModeExitMs) {
+            play_long_[p] = true;
+            out.push_back({Ev::PlayHoldLong, key_down_[1 + 3 * p] + kModeExitMs, 0, 0, p ? Src::Avrcp : Src::Board});
+        }
     for (int v : {0, 1}) {
         if (vol_next_[v] >= 0 && vol_nav_[v] && !vol_held_[v] && now >= vol_hold_at_[v]) {
             vol_held_[v] = true;
@@ -491,14 +503,15 @@ void Input::tick(int64_t now, std::vector<Event>& out)
         out.push_back({Ev::PowerHold, power_down_ + kHoldLongMs});
     }
     if (power_pending_ >= 0 && now - power_pending_ > kDoubleMs) {
-        out.push_back({Ev::PowerTap, power_pending_ + kDoubleMs});
+        out.push_back({Ev::PowerTap, power_pending_ + kDoubleMs, 0, 0, Src::Board, false, power_pending_});
         power_pending_ = -1;
     }
     if (power_drop_ >= 0 && now >= power_drop_)
         power_drop_ = -1;
     for (int p : {0, 1})
         if (play_pending_[p] >= 0 && now - play_pending_[p] > kDoubleMs) {
-            out.push_back({Ev::Play, play_pending_[p] + kDoubleMs, 0, 0, p ? Src::Avrcp : Src::Board});
+            out.push_back(
+                {Ev::Play, play_pending_[p] + kDoubleMs, 0, 0, p ? Src::Avrcp : Src::Board, false, play_pending_[p]});
             play_pending_[p] = -1;
         }
 }
@@ -518,6 +531,9 @@ int64_t Input::deadline() const
     for (int s = 0; s < 6; s++)
         if (key_down_[s] >= 0 && !key_held_[s])
             take(key_down_[s] + key_hold_ms_[s]);
+    for (int p : {0, 1})
+        if (key_down_[1 + 3 * p] >= 0 && !play_long_[p])
+            take(key_down_[1 + 3 * p] + kModeExitMs);
     for (int v : {0, 1})
         if (vol_next_[v] >= 0 && vol_steps_[v] < kVolumeRepeatMax)
             take(vol_next_[v]);

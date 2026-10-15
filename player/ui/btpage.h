@@ -48,6 +48,7 @@ public:
     bool idle(int64_t now) const;
     int64_t wake_at(int64_t now) const;
     bool pressed_item() const { return touch_list_ && list_.pressed_row() > 0; }
+    bool header_pressed() const { return touch_down_ && !touch_list_ && chrome_.header_hit(touch_x_, touch_y_); }
     bool headset_target(std::string& path, std::string& name) const;
     void cancel_touch();
     void invalidate() { dirty_ = true; }

@@ -20,6 +20,7 @@ enum class Ev {
     PrevHold,
     Play,
     PlayHold,
+    PlayHoldLong,
     PlayDouble,
     PlayPrev,
     Next,
@@ -55,6 +56,7 @@ struct Event {
     fx x = 0, y = 0;
     Src src = Src::Board;
     bool nav = false;
+    int64_t tap_at = -1;
 };
 
 struct TouchCal {
@@ -133,6 +135,7 @@ private:
     int64_t power_pending_ = -1, power_drop_ = -1;
     int64_t play_pending_[2] = {-1, -1};
     int64_t play_first_[2] = {-1, -1};
+    bool play_long_[2] = {};
     PlayKey play_key_ = PlayKey::NowPlaying;
     bool nav_ = false, power_immediate_ = false;
     bool remote_on_ = true, rew_down_ = false, ff_down_ = false, rew_end_ = false, ff_end_ = false;

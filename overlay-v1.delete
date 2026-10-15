@@ -1,3 +1,4 @@
+etc/init.d/S30dbus
 etc/init.d/S50sys_server
 etc/init.d/S80_bt_init
 lib/libanl-2.22.so

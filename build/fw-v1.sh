@@ -9,7 +9,9 @@ out=$work/out/v1.upt
 image=funeos-fw
 mtd2=47185920
 chunk=524288
-shared=(usr/bin/funeos.sh etc/init.d/S92_03_start_music_player)
+shared=(usr/bin/funeos.sh etc/init.d/S92_03_start_music_player usr/libexec/funeos-bt/funeos-bt
+    etc/funeos-bt/main.conf.in etc/funeos-bt/system.conf etc/funeos-bt/system.d/bluetooth.conf
+    etc/funeos-bt/system.d/org.bluealsa.conf)
 
 die() {
     echo "fw-v1: $*" >&2

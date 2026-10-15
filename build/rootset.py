@@ -37,7 +37,7 @@ ROOTS = {
         "usr/sbin/wpa_cli", "etc/wpa_supplicant.conf", "usr/bin/dbus-daemon", "usr/bin/cmd_jpeg_display",
         "usr/bin/amixer", "usr/sbin/alsactl", "sbin/mkdosfs", "usr/bin/md5sum", "lib/libgcc_s.so.1",
         "usr/bin/uac_device_config.sh", "usr/resource/fonts/default.otf", "usr/resource/fonts/Korean.ttf",
-        "usr/resource/fonts/Thai.ttf",
+        "usr/resource/fonts/Thai.ttf", "usr/resource/bt_name",
     ],
 }
 DIRS = {
@@ -51,6 +51,9 @@ NAMED_OK = {
     "player": {
         "usr/bin/sys_server": {"usr/bin/bt-adapter", "usr/bin/bt-connect", "usr/bin/bt-control", "usr/bin/bt-device",
                                "usr/bin/bt_deamon", "usr/bin/bt_disable", "usr/bin/bt_enable"},
+    },
+    "v1": {
+        "overlay usr/libexec/funeos-bt/funeos-bt": {"usr/bin/hciattach"},
     },
 }
 if variant not in ROOTS:

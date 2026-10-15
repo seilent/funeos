@@ -11,9 +11,13 @@ etc=${FUNEOS_BT_ETC:-$r/etc/funeos-bt}
 sock=$r/var/run/dbus/system_bus_socket
 rfkill=$r/sys/class/rfkill/rfkill0/state
 hci=$r/sys/class/bluetooth/hci0
+vendor=$r/sys/devices/platform/md_ingenic,mmc.0/mmc_host/mmc0/mmc0:0001/mmc0:0001:2/chipvendor
 off=${FUNEOS_BT_OFF:-0.5}
 wait=${FUNEOS_BT_WAIT:-20}
 own=0
+board=$(cat "$r/etc/funeos/board" 2>/dev/null)
+[ -z "$board" ] && [ -e "$r/usr/bin/bootmode.sh" ] && board=v1
+[ "$board" = v1 ] || board=ap80
 
 rotate() {
     local n
@@ -185,11 +189,49 @@ psr() {
         /^&0001 = / && a != "" { print "&0001 = " a; next }
         /^&0108 = / && n != "" { print "&0108 = " n; next }
         { print }' "$src" > "$dst"
-    FUNEOS_BT_NAME=$(hexname "$dst") awk '{
+    conf "$(hexname "$dst")"
+}
+
+conf() {
+    FUNEOS_BT_NAME=$1 awk '{
         i = index($0, "@NAME@")
         if (i) $0 = substr($0, 1, i - 1) ENVIRON["FUNEOS_BT_NAME"] substr($0, i + 6)
         print
     }' "$etc/main.conf.in" > "$run/main.conf"
+}
+
+chip_ap80() {
+    psr
+    "$r/usr/bin/bccmd" -t bcsp -d "$r/dev/ttyS0" -b 115200 psload -r "$run/csr8811.psr" >> "$run/bccmd.log" 2>&1 ||
+        failed "bccmd psload"
+    start hciattach "$r/usr/bin/hciattach" -n -s 115200 ttyS0 any 3000000
+}
+
+bdaddr() {
+    local f=$r/usr/data/bt_macaddr.txt a= n
+    [ -r "$f" ] && a=$(tr -d '\r \t' < "$f" | sed -n '/./{p;q;}')
+    if ! echo "$a" | grep -qix '[0-9a-f][0-9a-f]\(:[0-9a-f][0-9a-f]\)\{5\}'; then
+        n=$(awk 'BEGIN { srand(); print 10240 + int(rand() * 4097) }')
+        a=$(printf '4C:BC:98:B0:%02X:%02X' $((n / 256)) $((n % 256)))
+        if { echo "$a" > "$f.new"; } 2> /dev/null && mv -f "$f.new" "$f" && sync; then
+            say "bd address $a written"
+        else
+            rm -f "$f.new"
+            say "bd address $a not stored"
+        fi
+    fi
+    echo "$a"
+}
+
+chip_v1() {
+    local fw=BCM4343A1_001.002.009.0122.0538.hcd n a
+    [ -f "$vendor" ] && [ "$(cat "$vendor")" != 0x81 ] && fw=BCM4343A1_001.002.009.1010.1030.hcd
+    n=$(cat "$r/usr/resource/bt_name" 2>/dev/null)
+    conf "${n:-V1}"
+    a=$(bdaddr)
+    start hciattach "$r/usr/bin/brcm_patchram_plus" --enable_hci --baudrate 3000000 --no2bytes \
+        --patchram "$r/lib/firmware/bt_bcm/$fw" "$r/dev/ttyS0" --tosleep=50000 --use_baudrate_for_download --enable_lpm \
+        --bd_addr "$a"
 }
 
 failed() {
@@ -219,10 +261,7 @@ cmd_init() {
     start bus "$r/usr/bin/dbus-daemon" --config-file="$etc/system.conf" --nofork --nopidfile
     wait_for 2 bus_up || failed "no bus socket"
     say "bus socket up"
-    psr
-    "$r/usr/bin/bccmd" -t bcsp -d "$r/dev/ttyS0" -b 115200 psload -r "$run/csr8811.psr" >> "$run/bccmd.log" 2>&1 ||
-        failed "bccmd psload"
-    start hciattach "$r/usr/bin/hciattach" -n -s 115200 ttyS0 any 3000000
+    chip_$board
     wait_for 10 hci_up || failed "no hci0"
     say "hci0 up"
     start bluetoothd "$bin/bluetoothd" -n -E -f "$run/main.conf" -P hostname,battery,deviceinfo,scanparam,gap,rap

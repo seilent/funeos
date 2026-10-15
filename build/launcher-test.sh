@@ -114,14 +114,14 @@ case $name in
         ;;
 esac
 log "start $$ $*"
-trap 'log "term $$"; [[ $name == hciattach ]] && rmdir "$r/sys/class/bluetooth/hci0" 2>/dev/null; exit 0' TERM
+trap 'log "term $$"; [[ $name == hciattach || $name == brcm_patchram_plus ]] && rmdir "$r/sys/class/bluetooth/hci0" 2>/dev/null; exit 0' TERM
 delay
 case $name in
     dbus-daemon)
         mkdir -p "$r/var/run/dbus"
         (cd "$r/var/run/dbus" && python3 -c 'import socket; socket.socket(socket.AF_UNIX).bind("system_bus_socket")')
         ;;
-    hciattach)
+    hciattach|brcm_patchram_plus)
         mkdir -p "$r/sys/class/bluetooth/hci0"
         ;;
 esac
@@ -1369,6 +1369,103 @@ card_case() {
     rm -f "$root/ev/mount" "$root/ev/rc.mount" "$root/ev/starts" "$root/ev/starts.log" "$root/dev/mmcblk0" "$root/dev/mmcblk0p1"
     : > "$root/proc/mounts"
     setn 0
+}
+
+v1_bt() {
+    local f
+    mkdir -p "$root"/usr/libexec/funeos-bt "$root"/etc/funeos-bt "$root"/sys/class/rfkill/rfkill0 \
+        "$root"/sys/class/bluetooth "$root"/var/run "$root"/usr/resource "$root"/usr/data "$root"/lib/firmware/bt_bcm \
+        "$root/sys/devices/platform/md_ingenic,mmc.0/mmc_host/mmc0/mmc0:0001/mmc0:0001:2"
+    cp "$fbt" "$root/usr/libexec/funeos-bt/funeos-bt"
+    cp "$repo/overlay/player/etc/funeos-bt/main.conf.in" "$repo/overlay/player/etc/funeos-bt/system.conf" \
+        "$root/etc/funeos-bt/"
+    cp "$rootfs/usr/resource/bt_name" "$root/usr/resource/bt_name"
+    echo 0 > "$root/sys/class/rfkill/rfkill0/state"
+    for f in usr/bin/dbus-daemon usr/bin/brcm_patchram_plus usr/libexec/funeos-bt/bluetoothd \
+        usr/libexec/funeos-bt/bluealsad; do
+        fake_bt > "$root/$f"
+        chmod 755 "$root/$f"
+    done
+}
+
+v1_vendor() { echo "$1" > "$root/sys/devices/platform/md_ingenic,mmc.0/mmc_host/mmc0/mmc0:0001/mmc0:0001:2/chipvendor"; }
+v1_patch() { btlog | grep "brcm_patchram_plus start" | tail -n 1 | cut -d' ' -f5-; }
+v1_patch_args() {
+    echo "--enable_hci --baudrate 3000000 --no2bytes --patchram $root/lib/firmware/bt_bcm/$1 $root/dev/ttyS0" \
+        "--tosleep=50000 --use_baudrate_for_download --enable_lpm --bd_addr $2"
+}
+
+v1_addr_ok() {
+    [[ $1 =~ ^4C:BC:98:B0:[0-9A-F]{2}:[0-9A-F]{2}$ ]] || return 1
+    local n=$((16#${1:12:2}${1:15:2}))
+    ((n >= 10240 && n <= 14336))
+}
+
+t_v1_bt() {
+    local a
+    mkroot v1_bt
+    v1_bt
+    v1_vendor 0x00
+    echo 02:AB:CD:01:23:45 > "$root/usr/data/bt_macaddr.txt"
+    fbt_run init
+    expect "init rc 0" eq $? 0
+    expect "stack up" bt_up
+    expect "rfkill 1" eq "$(rfk)" 1
+    expect "bus before the chip" order "dbus-daemon start" "brcm_patchram_plus start"
+    expect "chip before bluetoothd" order "brcm_patchram_plus start" "bluetoothd start"
+    expect "vendor 0x00: 1030 hcd, stored address" eq "$(v1_patch)" \
+        "$(v1_patch_args BCM4343A1_001.002.009.1010.1030.hcd 02:AB:CD:01:23:45)"
+    expect "main.conf name" grep -qx "Name = TempoTec V1" "$root/tmp/funeos-bt/main.conf"
+    expect "address file kept" eq "$(cat "$root/usr/data/bt_macaddr.txt")" 02:AB:CD:01:23:45
+    expect "no psr" test ! -e "$root/tmp/funeos-bt/csr8811.psr"
+    fbt_run role sink -c aptx
+    expect "role sink rc 0" eq $? 0
+    fbt_run stop
+    expect "stop rc 0" eq $? 0
+    expect "stack down" bt_down
+    expect "no chip process" eq "$(pgrep -f "$root/usr/bin/brcm_patchram_plus" | wc -l)" 0
+    expect "chip termed after bluetoothd" termed bluetoothd hciattach
+    expect "hci0 gone" test ! -e "$root/sys/class/bluetooth/hci0"
+    v1_vendor 0x81
+    fbt_run init
+    expect "vendor 0x81: 0538 hcd" eq "$(v1_patch)" \
+        "$(v1_patch_args BCM4343A1_001.002.009.0122.0538.hcd 02:AB:CD:01:23:45)"
+    fbt_run stop
+    rm -f "$root/sys/devices/platform/md_ingenic,mmc.0/mmc_host/mmc0/mmc0:0001/mmc0:0001:2/chipvendor"
+    rm -f "$root/usr/data/bt_macaddr.txt"
+    fbt_run init
+    expect "no vendor file: 0538 hcd" eq "$(v1_patch | awk '{print $6}')" \
+        "$root/lib/firmware/bt_bcm/BCM4343A1_001.002.009.0122.0538.hcd"
+    a=$(cat "$root/usr/data/bt_macaddr.txt" 2>/dev/null)
+    expect "address written ($a)" v1_addr_ok "$a"
+    expect "written address used" eq "$(v1_patch | awk '{print $NF}')" "$a"
+    fbt_run stop
+    echo junk > "$root/usr/data/bt_macaddr.txt"
+    fbt_run init
+    expect "junk address replaced" grep -qx '4C:BC:98:B0:[0-9A-F][0-9A-F]:[0-9A-F][0-9A-F]' "$root/usr/data/bt_macaddr.txt"
+    fbt_run stop
+    echo 02:ab:cd:67:89:ef > "$root/usr/data/bt_macaddr.txt"
+    fbt_run init
+    expect "lowercase address used as is" eq "$(v1_patch | awk '{print $NF}')" 02:ab:cd:67:89:ef
+    expect "lowercase address file kept" eq "$(cat "$root/usr/data/bt_macaddr.txt")" 02:ab:cd:67:89:ef
+    fbt_run stop
+    printf '\r\n 02:AB:CD:01:23:45 \r\n' | tee "$root/usr/data/bt_macaddr.txt" > "$root/ev/addr.crlf"
+    fbt_run init
+    expect "crlf address trimmed" eq "$(v1_patch | awk '{print $NF}')" 02:AB:CD:01:23:45
+    expect "crlf address file kept" cmp -s "$root/ev/addr.crlf" "$root/usr/data/bt_macaddr.txt"
+    fbt_run stop
+    rm -f "$root/usr/data/bt_macaddr.txt"
+    chmod 555 "$root/usr/data"
+    fbt_run init
+    expect "unwritable data: init rc 0" eq $? 0
+    a=$(v1_patch | awk '{print $NF}')
+    expect "unwritable data: generated address used ($a)" v1_addr_ok "$a"
+    expect "unwritable data: not stored" grep -q "bd address $a not stored" "$root/tmp/funeos-bt.log"
+    expect "unwritable data: no file" test ! -e "$root/usr/data/bt_macaddr.txt" -a ! -e "$root/usr/data/bt_macaddr.txt.new"
+    chmod 755 "$root/usr/data"
+    fbt_run stop
+    expect "no bccmd or hciattach" eq "$(btcount 'psload') $(btcount 'hciattach start')" "0 0"
+    finish v1_bt
 }
 
 t_v1_card() {

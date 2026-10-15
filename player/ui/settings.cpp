@@ -166,6 +166,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::AutoNp:
     case Key::PlayKey:
     case Key::UsbMode:
+    case Key::Companion:
     case Key::Year:
     case Key::Month:
     case Key::Day:
@@ -297,6 +298,8 @@ void SettingsPage::build(int64_t now, Key keep)
             sub(k, names[i], clock_value(k), false);
         }
     }
+    if (board::kBtCleared)
+        row(Key::Companion, "phone app", prefs_.companion ? "on" : "off", false);
     row(Key::About, "about", info_.version, true);
     if (about_open_) {
         sub(Key::Binary, info_.binary, "", true);
@@ -556,6 +559,8 @@ void SettingsPage::end_edit(bool revert, int64_t now)
         prefs_.bt_last_phone = keep.bt_last_phone;
         prefs_.bt_last_phone_name = keep.bt_last_phone_name;
         prefs_.bt_last_headset = keep.bt_last_headset;
+        prefs_.companion = keep.companion;
+        prefs_.companion_phone = keep.companion_phone;
     }
     edit_key_ = Key::None;
     build(now);
@@ -643,6 +648,11 @@ bool SettingsPage::step_value(int d, int64_t now)
         break;
     case Key::Dre:
         p.dre = d > 0;
+        break;
+    case Key::Companion:
+        p.companion = d > 0;
+        if (!p.companion)
+            p.companion_phone.clear();
         break;
     case Key::Replaygain:
         p.replaygain = (ReplayGain)std::clamp((int)p.replaygain + d, 0, 2);

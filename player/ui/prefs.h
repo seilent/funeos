@@ -51,6 +51,8 @@ struct Prefs {
     Resume resume = Resume::Position;
     bool auto_np = false;
     PlayKey play_key = PlayKey::NowPlaying;
+    bool companion = false;
+    std::string companion_phone;
 
     bool operator==(const Prefs& o) const
     {
@@ -65,7 +67,8 @@ struct Prefs {
                bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name && filter == o.filter &&
                dre == o.dre && balance == o.balance && max_volume == o.max_volume &&
                power_on_volume == o.power_on_volume && replaygain == o.replaygain && crossfade_s == o.crossfade_s &&
-               resume == o.resume && auto_np == o.auto_np && play_key == o.play_key;
+               resume == o.resume && auto_np == o.auto_np && play_key == o.play_key &&
+               companion == o.companion && companion_phone == o.companion_phone;
     }
     bool operator!=(const Prefs& o) const { return !(*this == o); }
 };

@@ -153,12 +153,15 @@ std::string prefs_text(const Prefs& p)
     kv("powerOnVolume", std::to_string(p.power_on_volume));
     kv("replaygain", kReplayGains[(int)p.replaygain]);
     kv("crossfade", std::to_string(p.crossfade_s));
+    kv("companion", p.companion ? "on" : "off");
     if (!p.bt_last_phone.empty())
         kv("btLastPhone", p.bt_last_phone);
     if (!p.bt_last_phone_name.empty())
         kv("btLastPhoneName", p.bt_last_phone_name);
     if (!p.bt_last_headset.empty())
         kv("btLastHeadset", p.bt_last_headset);
+    if (!p.companion_phone.empty())
+        kv("companionPhone", p.companion_phone);
     return o;
 }
 
@@ -200,6 +203,12 @@ Prefs parse_prefs(const std::string& text)
                 (k == "btLastPhone" ? p.bt_last_phone : p.bt_last_headset) = v;
         } else if (k == "btLastPhoneName") {
             p.bt_last_phone_name = v;
+        } else if (k == "companionPhone") {
+            if (address(v))
+                p.companion_phone = v;
+        } else if (k == "companion") {
+            if (v == "on" || v == "off")
+                p.companion = v == "on";
         } else if (k == "lockKnob" || k == "inlineRemote") {
             if (v == "on" || v == "off")
                 (k == "lockKnob" ? p.lock_knob : p.remote) = v == "on";

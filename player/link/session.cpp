@@ -72,6 +72,8 @@ LinkSession::LinkSession(int fd, const LinkHello& hello, LinkHandler* handler, i
 
 LinkSession::~LinkSession()
 {
+    if (fd_ >= 0 && closer_)
+        closer_(fd_);
     if (fd_ >= 0)
         ::close(fd_);
 }
@@ -80,6 +82,8 @@ void LinkSession::close(const std::string& why)
 {
     if (fd_ < 0)
         return;
+    if (closer_)
+        closer_(fd_);
     ::close(fd_);
     fd_ = -1;
     why_ = why;

@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -58,6 +59,7 @@ public:
     void abort_image(uint8_t code, int64_t now);
     void set_busy(bool busy, int64_t now);
     void close(const std::string& why);
+    void on_close(std::function<void(int)> f) { closer_ = std::move(f); }
 
 private:
     struct Out {
@@ -105,6 +107,7 @@ private:
     bool open_ = false, closing_ = false, busy_ = false, fast_ = false;
     int64_t start_, last_rx_, last_ping_ = -1, last_tx_, anchor_, closing_at_ = 0, busy_since_ = -1;
     std::string why_;
+    std::function<void(int)> closer_;
 };
 
 }

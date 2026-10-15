@@ -9,6 +9,7 @@
 
 #include "../core/log.h"
 #include "../lib/library.h"
+#include "../lib/tags.h"
 #include "../lib/util.h"
 #include "accent.h"
 #include "roles.h"
@@ -969,7 +970,7 @@ void App::dialog_accept(int64_t now)
     if (item == "screen off") {
         screen_off(now);
     } else if (item == "suspend") {
-        if (bt_blocks_suspend(bt_))
+        if (bt_connected(bt_, bt_scope()))
             toast_.show(now, "bluetooth connected", "disconnect to suspend");
     } else if (item == "power off") {
         power_off_item(now);
@@ -1296,10 +1297,24 @@ void App::eq_changed(int64_t now)
 
 void App::apply_prefs(const Prefs& p, int64_t now)
 {
+    bool was = prefs().companion;
     if (prefs_)
         prefs_->set(p, now);
     else
         local_prefs_ = p;
+    if (p.companion != was) {
+        bind_.clear();
+        printf("funeos: settings companion %s\n", p.companion ? "on" : "off");
+        if (!p.companion && link_)
+            link_->bye(proto::val::BYE_REASON::companionOff, now);
+        if (bt_send_) {
+            BtCommand c;
+            c.type = BtCommand::Companion;
+            c.n = p.companion ? 1 : 0;
+            c.path = bt_path(p.companion_phone);
+            bt_send_->post(c);
+        }
+    }
     player_prefs(p);
     if (p.accent_hue != accent_hue()) {
         set_accent_hue(p.accent_hue);
@@ -3889,6 +3904,8 @@ void App::apply_bt_prefs(int64_t now)
         p.bt_last_phone = phone;
     }
     p.bt_last_headset = bt_address(bt_.last_headset);
+    if (bt_.companion == p.companion)
+        p.companion_phone = bt_address(bt_.companion_phone);
     if (p == prefs())
         return;
     const std::string& was = prefs().bt_last_phone;
@@ -3911,6 +3928,8 @@ void App::take_bt(const BtModel& m, int64_t now)
     BtPhone was = phone_;
     bool had_glyph = bt_glyph_;
     bt_ = m;
+    if (!bt_.companion_phone.empty())
+        bind_.clear();
     if (bt_.up)
         bt_lost_ = false;
     phone_ = bt_phone(bt_, bt_scope());
@@ -4139,6 +4158,179 @@ void App::bt_event(const BtEvent& e, int64_t now)
     const BtDevice* d = bt_device(bt_, e.path);
     std::string name = d ? (d->alias.empty() ? d->address : d->alias) : bt_address(e.path);
     toast_.show(now, name, bt_.role == BtRole::Receiver ? "use the headphones pivot" : "use the phone pivot");
+}
+
+const Snapshot* App::link_library() const { return player_ ? player_->library().get() : nullptr; }
+
+bool App::link_hello(const std::string& device, int64_t now)
+{
+    (void)now;
+    if (!prefs().companion || !bt_.companion_phone.empty() || !bt_send_)
+        return true;
+    if (!bind_.empty())
+        return bind_ == device;
+    bind_ = device;
+    printf("funeos: companion phone %s bound\n", bt_address(device).c_str());
+    BtCommand c;
+    c.type = BtCommand::Companion;
+    c.n = 1;
+    c.path = device;
+    bt_send_->post(c);
+    return true;
+}
+
+LinkSig App::link_sig(int64_t now) const
+{
+    LinkSig s;
+    s.source = phone_.active ? proto::val::SOURCE::phone : proto::val::SOURCE::local;
+    s.output = phone_.active ? proto::val::OUTPUT::phoneReceiver
+                             : bt_sending_ ? proto::val::OUTPUT::btHeadset : proto::val::OUTPUT::wired;
+    if (player_) {
+        s.volume = player_->volume();
+        s.max_volume = player_->volume_cap();
+    }
+    if (phone_.active) {
+        s.title = phone_.title;
+        s.playing = phone_.playing();
+        s.position = phone_.position_ms(now);
+        return s;
+    }
+    if (!player_)
+        return s;
+    std::shared_ptr<const Snapshot> lib = player_->library();
+    uint32_t i = player_->track();
+    if (lib && i < lib->tracks())
+        s.track = lib->track(i).id;
+    s.playing = player_->playing();
+    s.shuffle = player_->shuffle();
+    s.repeat = (int)player_->repeat();
+    s.queue_rev = player_->queue_rev();
+    s.slot = player_->slot();
+    s.slots = player_->slots();
+    s.position = player_->position_ms();
+    return s;
+}
+
+void App::link_state(LinkWriter& w, uint32_t lib_rev, int64_t now) const
+{
+    namespace t = proto::tag::STATE;
+    LinkSig s = link_sig(now);
+    w.u8(t::source, (uint8_t)s.source).u8(t::output, (uint8_t)s.output);
+    if (phone_.active) {
+        w.u64(t::track, 0).str(t::title, phone_.title).str(t::artist, phone_.artist);
+        for (const std::string& a : split_artists({phone_.artist}, ""))
+            w.str(t::artists, a);
+        w.u32(t::durationMs, phone_.duration).u32(t::positionMs, (uint32_t)std::max<int64_t>(0, s.position));
+    } else if (player_) {
+        std::shared_ptr<const Snapshot> lib = player_->library();
+        uint32_t i = player_->track();
+        if (lib && i < lib->tracks()) {
+            const LibTrack& tr = lib->track(i);
+            std::string artist = lib->str(tr.artist);
+            std::string album_artist = tr.album < lib->albums() ? lib->str(lib->album(tr.album).artist) : "";
+            w.u64(t::track, tr.id).str(t::title, lib->str(tr.title)).str(t::artist, artist);
+            for (const std::string& a : split_artists({artist}, album_artist))
+                w.str(t::artists, a);
+        }
+        w.u32(t::durationMs, (uint32_t)std::max<int64_t>(0, player_->duration_ms()))
+            .u32(t::positionMs, (uint32_t)std::max<int64_t>(0, s.position));
+    }
+    w.u64(t::sampleMs, (uint64_t)now).u64(t::sentMs, (uint64_t)now).flag(t::playing, s.playing);
+    w.flag(t::shuffle, s.shuffle).u8(t::repeat, (uint8_t)s.repeat);
+    w.u16(t::volume, (uint16_t)s.volume).u16(t::maxVolume, (uint16_t)s.max_volume);
+    int pct = sys_ ? sys_->battery() : -1;
+    if (pct >= 0)
+        w.u8(t::battery, (uint8_t)std::min(pct, 100));
+    w.u32(t::queueRev, s.queue_rev).u32(t::slot, s.slot).u32(t::slots, s.slots).u32(t::libRev, lib_rev);
+    if (phone_.active) {
+        w.str(t::album, phone_.album);
+    } else if (player_) {
+        std::shared_ptr<const Snapshot> lib = player_->library();
+        uint32_t i = player_->track();
+        if (lib && i < lib->tracks() && lib->track(i).album < lib->albums())
+            w.str(t::album, lib->str(lib->album(lib->track(i).album).title));
+    }
+    w.u32(t::sleepLeftS, sleep_at_ > now ? (uint32_t)((sleep_at_ - now + 999) / 1000) : 0);
+}
+
+uint8_t App::link_command(const LinkCommand& c, int64_t now)
+{
+    namespace m = proto::msg;
+    namespace v = proto::val;
+    if (!player_)
+        return proto::err::busy;
+    idle_from_ = std::max(idle_from_, now);
+    if (c.type == m::VOLUME) {
+        if (c.body.has("set")) {
+            int n = std::clamp((int)c.body.u("set"), 0, player_->volume_cap());
+            player_->set_volume(n, now);
+        } else if (c.body.has("step")) {
+            player_->step_volume((int)c.body.i("step"), now);
+        } else {
+            return proto::err::badValue;
+        }
+        return 0;
+    }
+    if (c.type != m::TRANSPORT || !c.body.has("cmd"))
+        return proto::err::badValue;
+    uint64_t cmd = c.body.u("cmd");
+    Event e{};
+    switch (cmd) {
+    case v::TRANSPORT_CMD::toggle:
+    case v::TRANSPORT_CMD::next:
+    case v::TRANSPORT_CMD::prev:
+        e.kind = cmd == v::TRANSPORT_CMD::toggle ? Ev::Play : cmd == v::TRANSPORT_CMD::next ? Ev::Next : Ev::Prev;
+        e.ms = now;
+        if (phone_.active) {
+            if (const char* pm = phone_method(e.kind, phone_.playing()))
+                bt_post(BtCommand::Player, "", pm);
+            return 0;
+        }
+        transport(e, now);
+        return 0;
+    case v::TRANSPORT_CMD::play:
+        if (phone_.active)
+            bt_post(BtCommand::Player, "", "Play");
+        else if (!player_->playing())
+            player_->toggle();
+        break;
+    case v::TRANSPORT_CMD::pause:
+        if (phone_.active)
+            bt_post(BtCommand::Player, "", "Pause");
+        else
+            player_->pause();
+        break;
+    case v::TRANSPORT_CMD::seek:
+        if (phone_.active)
+            return proto::err::refused;
+        if (!c.body.has("seekMs"))
+            return proto::err::badValue;
+        player_->seek_ms((int64_t)c.body.u("seekMs"));
+        break;
+    case v::TRANSPORT_CMD::shuffle:
+        if (phone_.active)
+            return proto::err::refused;
+        if (!c.body.has("on"))
+            return proto::err::badValue;
+        if (player_->shuffle() != (c.body.u("on") != 0))
+            player_->toggle_shuffle();
+        break;
+    case v::TRANSPORT_CMD::repeat: {
+        if (phone_.active)
+            return proto::err::refused;
+        uint64_t want = c.body.u("repeat", 3);
+        if (want > 2)
+            return proto::err::badValue;
+        for (int k = 0; k < 3 && (uint64_t)player_->repeat() != want; k++)
+            player_->cycle_repeat();
+        break;
+    }
+    default:
+        return proto::err::badValue;
+    }
+    poll_player(now);
+    np_.invalidate();
+    return 0;
 }
 
 void App::draw_np_variant(int64_t now, Presenter& p)

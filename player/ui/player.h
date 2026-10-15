@@ -85,6 +85,7 @@ public:
     bool shuffle() const { return q_.shuffle(); }
     fa::Repeat repeat() const { return q_.repeat(); }
     int volume() const { return vol_; }
+    int volume_cap() const { return full_ ? fa::kMaxVolume : max_; }
     int percent() const { return volume_percent(vol_); }
     uint32_t track() const;
     uint32_t next_track() const;

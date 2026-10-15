@@ -16,6 +16,7 @@
 #include "../gfx/glyph.h"
 #include "../bt/btart.h"
 #include "../bt/guard.h"
+#include "../link/server.h"
 #include "btpage.h"
 #include "btstate.h"
 #include "hub.h"
@@ -69,6 +70,12 @@ public:
     void set_bt(BtSend* s);
     void bt_model(const BtModel& m, int64_t now);
     void bt_event(const BtEvent& e, int64_t now);
+    void set_link(LinkServer* s) { link_ = s; }
+    uint8_t link_command(const LinkCommand& c, int64_t now);
+    void link_state(LinkWriter& w, uint32_t lib_rev, int64_t now) const;
+    LinkSig link_sig(int64_t now) const;
+    const Snapshot* link_library() const;
+    bool link_hello(const std::string& device, int64_t now);
     void set_bt_sending(bool sending);
     void set_phone_paused(int64_t at);
     const BtPhone& phone() const { return phone_; }
@@ -442,6 +449,8 @@ private:
         void post(const BtCommand& c) override;
     };
     BtSend* bt_send_ = nullptr;
+    LinkServer* link_ = nullptr;
+    std::string bind_;
     BtTap tap_;
     BtModel bt_;
     bool bt_present_ = false, bt_sending_ = false, bt_glyph_ = false, bt_lost_ = false;

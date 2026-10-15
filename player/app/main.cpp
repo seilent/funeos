@@ -29,6 +29,7 @@
 #include "../lib/library.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
+#include "../link/server.h"
 #include "../sys/rtc.h"
 #include "../sys/sys.h"
 #include "../sys/uac.h"
@@ -1885,6 +1886,8 @@ int main(int argc, char** argv)
         bo.settings.last_phone_name = pp.bt_last_phone_name;
         bo.settings.live = bt_scope;
         bo.settings.last_headset = bt_path(pp.bt_last_headset);
+        bo.settings.companion = pp.companion;
+        bo.settings.companion_phone = bt_path(pp.companion_phone);
         bo.settings.volume = player.volume();
         bt = std::make_unique<Bt>(bo);
         if (bt->start())
@@ -1957,6 +1960,16 @@ int main(int argc, char** argv)
     app.set_clock([] { return (int64_t)time(nullptr); },
                   [](int64_t s) { return set_wall(s, "/dev/rtc0", clock_settime, rtc_ioctl); });
     app.start(start_ms);
+    LinkHello lh;
+    lh.board = board::kName;
+    lh.version = FUNEOS_VERSION;
+    lh.screen_w = (uint16_t)board::kScreenW;
+    lh.screen_h = (uint16_t)board::kScreenH;
+    lh.backdrop_w = (uint16_t)board::kBackdropW;
+    lh.backdrop_h = (uint16_t)board::kBackdropH;
+    LinkServer companion(app, lh);
+    companion.set_epoll(ep);
+    app.set_link(&companion);
     printf("funeos: start %s%s, debug log %s\n", FUNEOS_VERSION, safe ? ", safe" : "", log_info_on() ? "on" : "off");
     log_info("funeos: present %s, fonts %s, library %s, healthy after %d s\n", p.describe().c_str(), font_dir.c_str(),
              dirs.root.c_str(), mk.healthy_s());
@@ -2029,6 +2042,8 @@ int main(int argc, char** argv)
             limit(light_at);
         if (sys)
             limit(sys->next_at());
+        if (companion.next_at() >= 0)
+            limit(companion.next_at());
         epoll_event ev[8];
         int n = epoll_wait(ep, ev, 8, timeout);
         now = now_ns();
@@ -2121,10 +2136,19 @@ int main(int argc, char** argv)
                 }
                 BtEvent be;
                 while (bt->take(be)) {
+                    if (be.type == BtEvent::Companion) {
+                        companion.open(be.pcm_fd, be.path, be.value == "refused", nms);
+                        continue;
+                    }
+                    if (be.type == BtEvent::CompanionEnd) {
+                        companion.end(be.path, be.value);
+                        continue;
+                    }
                     bt_link.on_event(be, nms);
                     if (be.type != BtEvent::Volume || bt_link.bt_audio())
                         app.bt_event(be, nms);
                 }
+            } else if (companion.owns(fd)) {
             } else if (bt_art && fd == bt_art->event_fd()) {
                 BtArtEvent ae;
                 while (bt_art->take(ae))
@@ -2166,6 +2190,7 @@ int main(int argc, char** argv)
         }
         evs.clear();
         app.tick(nms);
+        companion.poll(nms);
         if (nms >= log_at) {
             log_rotate(kLogCap);
             log_at = nms + 5000;
@@ -2238,6 +2263,7 @@ int main(int argc, char** argv)
         if (st.log_from >= 0)
             st.log(now_ns());
     }
+    companion.bye(proto::val::BYE_REASON::shutdown, now_ns() / 1000000);
     if (!lit)
         p.sleep(false);
     if (!lit || light_at >= 0)

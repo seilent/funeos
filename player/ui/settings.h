@@ -91,6 +91,7 @@ public:
         AutoNp,
         PlayKey,
         Format,
+        Companion,
         Count
     };
     enum class Pivot : uint8_t { Output, Library, Display, Power, System, Count };

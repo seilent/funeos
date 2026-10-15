@@ -10,6 +10,7 @@ runs=$d/runs
 net=$d/crashnet
 crashes=$t/funeos.crashes
 g=$r/sys/class/android_usb/android0
+k=$r/sys/kernel/config/usb_gadget/adb_demo
 sd=$r/usr/data/mnt/sd_0
 board=$(cat "$r/etc/funeos/board" 2>/dev/null)
 [ -z "$board" ] && [ -e "$r/usr/bin/bootmode.sh" ] && board=v1
@@ -221,7 +222,38 @@ bounded() {
     wait "$p"
 }
 
+gadget_v1() {
+    local u x i=0
+    [ -d "$k/functions/ffs.adb" ] || return 0
+    read -r u x 2>/dev/null < "$k/UDC"
+    while [ -z "$u" ] && [ $i -lt 25 ]; do
+        sleep 0.2
+        i=$((i + 1))
+        read -r u x 2>/dev/null < "$k/UDC"
+    done
+    [ -n "$u" ] && [ ! -e "$k/configs/c.1/uac_sa.a" ] && return 0
+    if [ -n "$u" ]; then
+        echo 2> /dev/null > "$k/UDC"
+    else
+        u=$(ls "$r/sys/class/udc" 2>/dev/null | head -n 1)
+    fi
+    rm -f "$k/configs/c.1/uac_sa.a"
+    echo 0x18d1 > "$k/idVendor"
+    echo 0xd002 > "$k/idProduct"
+    echo 0 > "$k/bDeviceClass"
+    echo 0 > "$k/bDeviceSubClass"
+    echo 0 > "$k/bDeviceProtocol"
+    echo ingenic > "$k/strings/0x409/manufacturer"
+    echo composite-adb > "$k/strings/0x409/product"
+    if [ -n "$u" ] && echo "$u" 2> /dev/null > "$k/UDC"; then
+        say "gadget restored"
+    else
+        say "gadget bind failed"
+    fi
+}
+
 gadget() {
+    [ $board = v1 ] && { gadget_v1; return 0; }
     [ -w "$g/functions" ] || return 0
     case $(cat "$g/functions") in
         *uac_sa*) ;;
@@ -270,7 +302,7 @@ watch() {
 }
 
 launch() {
-    local n c mode bin arg p sys u
+    local n c mode bin arg p u
     cd /
     mkdir -p "$t" "$d"
     trap '' USR1
@@ -323,13 +355,11 @@ launch() {
         done
         bin=$r/usr/bin/funeos
         [ $nodev = 0 ] && [ -x "$d/dev/funeos" ] && bin=$d/dev/funeos
-        sys=1
-        [ $board = v1 ] && sys=0
         arg=
         [ $mode = safe ] && arg=--safe
         p=$(wc -c 2> /dev/null < "$log")
         [ "${p:-0}" -gt 262144 ] && mv -f "$log" "$log.1"
-        FUNEOS_SYS=$sys "$bin" $arg 3>&- < /dev/null >> "$log" 2>&1 &
+        FUNEOS_SYS=1 "$bin" $arg 3>&- < /dev/null >> "$log" 2>&1 &
         child=$!
         asked=0
         put "$lock/child" "$child"

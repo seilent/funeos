@@ -308,9 +308,9 @@ void lower_priority(int nice_value, bool io_idle)
         syscall(SYS_ioprio_set, 1, (int)tid, 3 << 13);
 }
 
-long anon_kb()
+long anon_kb(const std::string& proc)
 {
-    FILE* f = fopen("/proc/self/status", "r");
+    FILE* f = fopen((proc + "/status").c_str(), "r");
     if (!f)
         return -1;
     char line[256];
@@ -321,7 +321,7 @@ long anon_kb()
     fclose(f);
     if (kb >= 0)
         return kb;
-    f = fopen("/proc/self/smaps", "r");
+    f = fopen((proc + "/smaps").c_str(), "r");
     if (f) {
         long sum = 0, v;
         while (fgets(line, sizeof line, f))
@@ -330,7 +330,7 @@ long anon_kb()
         fclose(f);
         return sum;
     }
-    f = fopen("/proc/self/statm", "r");
+    f = fopen((proc + "/statm").c_str(), "r");
     if (!f)
         return -1;
     long size, resident, shared;

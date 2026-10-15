@@ -1742,7 +1742,12 @@ int main(int argc, char** argv)
     int64_t light_at = -1, log_at = 0;
     if (sys) {
         sys->start(now_ns() / 1000000);
-        sys->set_usb_mode(prefs.get().usb_mode);
+        sys->set_usb_mode(prefs.get().usb_mode, false);
+        if (!sys->usb_armed() && prefs.get().usb_mode != sys->usb_row()) {
+            Prefs pp = prefs.get();
+            pp.usb_mode = sys->usb_row();
+            prefs.set(pp, now_ns() / 1000000);
+        }
     }
 
     int64_t t0 = now_ns();

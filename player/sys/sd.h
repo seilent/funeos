@@ -43,6 +43,9 @@ public:
     virtual int rereadpt(const std::string& disk) = 0;
     virtual int mknod(const std::string& path, unsigned major, unsigned minor) = 0;
     virtual int put(const std::string& path, const std::string& data) = 0;
+    virtual int mkdir(const std::string& path) = 0;
+    virtual int symlink(const std::string& target, const std::string& path) = 0;
+    virtual int unlink(const std::string& path) = 0;
     virtual void sync() = 0;
     virtual pid_t spawn(const std::vector<std::string>& argv) = 0;
     virtual bool reap(pid_t pid, int* code) = 0;
@@ -57,6 +60,9 @@ public:
     int rereadpt(const std::string& disk) override;
     int mknod(const std::string& path, unsigned major, unsigned minor) override;
     int put(const std::string& path, const std::string& data) override;
+    int mkdir(const std::string& path) override;
+    int symlink(const std::string& target, const std::string& path) override;
+    int unlink(const std::string& path) override;
     void sync() override;
     pid_t spawn(const std::vector<std::string>& argv) override;
     bool reap(pid_t pid, int* code) override;

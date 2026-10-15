@@ -53,7 +53,8 @@ public:
     bool usb_dock_file() const { return usb_.dock_file(); }
     void keep_playing() { usb_.keep_playing(); }
     bool usb_storage(bool from_dialog);
-    bool set_usb_mode(UsbMode m);
+    bool set_usb_mode(UsbMode m, bool user = true);
+    bool usb_armed() const { return usb_.armed(); }
     bool needs_confirm() const { return sd_.state() == SdState::Exported; }
     bool leave_storage(UsbLeave why);
     void retry() { sd_.retry(); }

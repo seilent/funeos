@@ -29,6 +29,6 @@ std::string base_of(const std::string& path);
 bool mkdirs(const std::string& path);
 
 void lower_priority(int nice_value, bool io_idle);
-long anon_kb();
+long anon_kb(const std::string& proc = "/proc/self");
 
 }

@@ -200,9 +200,9 @@ bool Sys::usb_storage(bool from_dialog)
     return ok;
 }
 
-bool Sys::set_usb_mode(UsbMode m)
+bool Sys::set_usb_mode(UsbMode m, bool user)
 {
-    bool ok = usb_.set_row(m);
+    bool ok = usb_.set_row(m, user);
     collect();
     return ok;
 }

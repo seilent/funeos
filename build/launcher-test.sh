@@ -1267,7 +1267,7 @@ t_v1_adb_first() {
     expect "adbon once" eq "$(v1_lines adbon)" 1
     expect "adbon done before the funeos start" awk -v a="$(cut -d' ' -f1 "$root/ev/adbon")" -v b="$(v1_at 1)" \
         'BEGIN {exit !(a <= b)}'
-    expect "FUNEOS_SYS 0" eq "$(cat "$root/ev/sys.1")" 0
+    expect "FUNEOS_SYS 1" eq "$(cat "$root/ev/sys.1")" 1
     expect "image binary, no --safe" eq "$(started_with 1 | cut -d' ' -f2,3)" "$root/usr/bin/funeos args=[]"
     new_boot
     mkdir -p "$root/sys/kernel/config/usb_gadget/adb_demo"
@@ -1360,7 +1360,7 @@ t_v1_no_board() {
     setn 0
     launch
     expect "started" until_true 8 starts_ge 1
-    expect "FUNEOS_SYS 0" eq "$(cat "$root/ev/sys.1")" 0
+    expect "FUNEOS_SYS 1" eq "$(cat "$root/ev/sys.1")" 1
     finish v1_no_board
 }
 
@@ -1596,6 +1596,75 @@ t_v1_nowrite() {
     expect "logged" grep -q "n 3, crash net not written, no recovery" "$root/tmp/funeos.log"
     chmod 755 "$root/data/funeos"
     finish v1_nowrite
+}
+
+v1_gadget() {
+    local k=$root/sys/kernel/config/usb_gadget/adb_demo
+    rm -rf "$k" "$root/sys/class/udc"
+    mkdir -p "$k/functions/ffs.adb" "$k/functions/uac_sa.a" "$k/configs/c.1" "$k/strings/0x409" \
+        "$root/sys/class/udc/13500000.otg_new"
+    ln -s "$k/functions/ffs.adb" "$k/configs/c.1/ffs.adb"
+    echo TempoTec > "$k/strings/0x409/manufacturer"
+    echo V1 > "$k/strings/0x409/product"
+    echo 0x22e1 > "$k/idVendor"
+    echo 0xf008 > "$k/idProduct"
+    echo 239 > "$k/bDeviceClass"
+    echo 2 > "$k/bDeviceSubClass"
+    echo 1 > "$k/bDeviceProtocol"
+    echo "$1" > "$k/UDC"
+    [[ -n $2 ]] && ln -s "$k/functions/uac_sa.a" "$k/configs/c.1/uac_sa.a"
+}
+
+v1_desc() {
+    local k=$root/sys/kernel/config/usb_gadget/adb_demo f
+    for f in UDC idVendor idProduct bDeviceClass bDeviceSubClass bDeviceProtocol strings/0x409/manufacturer \
+        strings/0x409/product; do
+        printf '%s ' "$(cat "$k/$f")"
+    done
+    [[ -e $k/configs/c.1/uac_sa.a ]] && printf uac
+    [[ -e $k/configs/c.1/ffs.adb ]] && printf adb
+}
+
+t_v1_gadget() {
+    mkroot v1_gadget
+    v1_gadget 13500000.otg_new uac
+    launch
+    expect "uac left: started" until_true 8 starts_ge 1
+    expect "uac left: adb alone, 18d1:d002, class 0, adb strings, bound" eq "$(v1_desc)" "13500000.otg_new 0x18d1 0xd002 0 0 0 ingenic composite-adb adb"
+    expect "uac left: logged" grep -q "gadget restored" "$root/tmp/funeos.log"
+    new_boot
+    setn 0
+    v1_gadget "" ""
+    launch
+    expect "unbound: started" until_true 12 starts_ge 2
+    expect "unbound: bound to the listed udc" eq "$(v1_desc)" "13500000.otg_new 0x18d1 0xd002 0 0 0 ingenic composite-adb adb"
+    expect "unbound: logged restored" grep -q "gadget restored" "$root/tmp/funeos.log"
+    new_boot
+    setn 0
+    v1_gadget 13500000.otg_new ""
+    launch
+    expect "bound, no uac: started" until_true 8 starts_ge 3
+    expect "bound, no uac: untouched" eq "$(v1_desc)" "13500000.otg_new 0x22e1 0xf008 239 2 1 TempoTec V1 adb"
+    expect "bound, no uac: nothing logged" test -z "$(grep "gadget [rb]" "$root/tmp/funeos.log")"
+    new_boot
+    setn 0
+    v1_gadget "" ""
+    (sleep 1; echo 13500000.otg_new > "$root/sys/kernel/config/usb_gadget/adb_demo/UDC") &
+    launch
+    expect "adbd binds 1 s late: started" until_true 12 starts_ge 4
+    expect "adbd binds 1 s late: descriptors untouched" eq "$(v1_desc)" "13500000.otg_new 0x22e1 0xf008 239 2 1 TempoTec V1 adb"
+    expect "adbd binds 1 s late: nothing logged" test -z "$(grep "gadget [rb]" "$root/tmp/funeos.log")"
+    new_boot
+    setn 0
+    v1_gadget "" uac
+    chmod 444 "$root/sys/kernel/config/usb_gadget/adb_demo/UDC"
+    launch
+    expect "bind fails: started" until_true 12 starts_ge 5
+    expect "bind fails: uac link removed" eq "$(v1_desc)" " 0x18d1 0xd002 0 0 0 ingenic composite-adb adb"
+    expect "bind fails: logged as failed" grep -q "gadget bind failed" "$root/tmp/funeos.log"
+    expect "bind fails: not logged as restored" test -z "$(grep "gadget restored" "$root/tmp/funeos.log")"
+    chmod 644 "$root/sys/kernel/config/usb_gadget/adb_demo/UDC"
+    finish v1_gadget
 }
 
 t_v1_update() {

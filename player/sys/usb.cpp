@@ -1,7 +1,14 @@
 #include "usb.h"
 
+#include <algorithm>
+#include <cerrno>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <dirent.h>
 #include <unistd.h>
+#include <utility>
+#include <vector>
 
 #include "../board/board.h"
 #include "../core/log.h"
@@ -13,29 +20,106 @@ namespace {
 
 bool exists(const std::string& p) { return access(p.c_str(), F_OK) == 0; }
 
+const char* functions_of(UsbMode m)
+{
+    return m == UsbMode::Audio ? "uac_sa,adb" : m == UsbMode::Dock ? "adb" : "mass_storage,adb";
+}
+
+const std::vector<std::pair<const char*, const char*>> kStorageAttrs = {{"lun.0/removable", "1"}, {"lun.0/ro", "0"}};
+const std::vector<std::pair<const char*, const char*>> kUacAttrs = {
+    {"c_chmask", "0x03"}, {"c_ssize", "2"}, {"c_srate", "48000"}};
+
 }
 
 UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const std::string& dev_dir)
 {
     UsbPaths p;
     p.gadget = root + board::kGadgetPath;
+    p.udc = root + "/sys/class/udc";
     p.online = root + "/sys/class/power_supply/usb/online";
     p.session = run_dir + "/funeos.usb";
     p.dock = dev_dir + "/dock";
+    p.armed = dev_dir + "/usbswitch";
     p.start_ok = root + "/tmp/start.ok";
     return p;
 }
 
-Usb::Usb(const UsbPaths& p, SdMachine& sd, SysOps& ops) : p_(p), sd_(sd), ops_(ops) {}
+Usb::Usb(const UsbPaths& p, SdMachine& sd, SysOps& ops)
+    : p_(p), sd_(sd), ops_(ops), armed_(board::kGadget == board::Gadget::AndroidUsb || exists(p.armed)),
+      row_(armed_ ? UsbMode::Storage : UsbMode::Dock)
+{
+}
 
 std::string Usb::answer() const { return trim(read_small(p_.session)); }
 
-bool Usb::gadget_ready() const { return board::kGadget == board::Gadget::AndroidUsb && exists(p_.start_ok); }
+bool Usb::gadget_ready() const
+{
+    if (board::kGadget == board::Gadget::AndroidUsb)
+        return exists(p_.start_ok);
+    return exists(p_.gadget + "/functions/ffs.adb") && bound();
+}
+
+bool Usb::bound() const { return !trim(read_small(p_.gadget + "/UDC")).empty(); }
+
+void Usb::watchdog()
+{
+    int code = 0;
+    if (guard_ > 0 && ops_.reap(guard_, &code)) {
+        fprintf(stderr, "funeos: usb adb guard ended %d, udc %s\n", code, bound() ? "bound" : "unbound");
+        guard_ = 0;
+    }
+    if (!watch_ || --watch_ > 0 || bound())
+        return;
+    tries_ = 2;
+    fprintf(stderr, "funeos: usb udc unbound after the switch, adb alone\n");
+    bind_set(UsbMode::Dock);
+    if (bound() || guard_ > 0)
+        return;
+    fprintf(stderr, "funeos: usb udc still unbound, restarting adb\n");
+    guard_ = ops_.spawn({"/bin/sh", "-c", "killall adbserver.sh adbd; /etc/init.d/adb/S440adb stop; /usr/bin/adbon"});
+}
+
+std::string Usb::udc_name() const
+{
+    std::string u = trim(read_small(p_.gadget + "/UDC"));
+    if (!u.empty())
+        return u;
+    std::vector<std::string> names;
+    if (DIR* d = opendir(p_.udc.c_str())) {
+        while (dirent* e = readdir(d))
+            if (e->d_name[0] != '.')
+                names.push_back(e->d_name);
+        closedir(d);
+    }
+    std::sort(names.begin(), names.end());
+    return names.empty() ? "" : names[0];
+}
+
+std::string Usb::read_state() const
+{
+    if (board::kGadget == board::Gadget::AndroidUsb)
+        return trim(read_small(p_.gadget + "/state"));
+    std::string s = trim(read_small(p_.udc + "/" + udc_name() + "/state"));
+    return s == "configured" ? "CONFIGURED" : s == "not attached" ? "DISCONNECTED" : s;
+}
+
+UsbMode Usb::current() const
+{
+    if (board::kGadget == board::Gadget::Configfs) {
+        std::string c = p_.gadget + "/configs/c.1/";
+        return exists(c + "uac_sa.a") ? UsbMode::Audio : exists(c + "mass_storage.0") ? UsbMode::Storage : UsbMode::Dock;
+    }
+    std::string f = trim(read_small(p_.gadget + "/functions"));
+    return f.find("uac_sa") != std::string::npos         ? UsbMode::Audio
+           : f.find("mass_storage") != std::string::npos ? UsbMode::Storage
+                                                         : UsbMode::Dock;
+}
 
 void Usb::poll()
 {
-    state_ = trim(read_small(p_.gadget + "/state"));
+    state_ = read_state();
     dock_file_ = exists(p_.dock);
+    watchdog();
     bool gone = state_ == "DISCONNECTED" || trim(read_small(p_.online)) == "0";
     gone_ = gone ? gone_ + 1 : 0;
     if (!gone_)
@@ -68,7 +152,7 @@ void Usb::poll()
 bool Usb::offered() const
 {
     return configured() && mode() == UsbMode::Storage && sd_.state() != SdState::Exported &&
-           sd_.state() != SdState::Formatting && gadget_ready();
+           sd_.state() != SdState::Formatting && gadget_ready() && current() == UsbMode::Storage;
 }
 
 void Usb::keep_playing()
@@ -79,7 +163,7 @@ void Usb::keep_playing()
 
 bool Usb::storage(bool from_dialog)
 {
-    state_ = trim(read_small(p_.gadget + "/state"));
+    state_ = read_state();
     if ((from_dialog || dialog_ || answer().empty()) && configured()) {
         dialog_ = false;
         write_atomic(p_.session, "storage\n", 8);
@@ -88,14 +172,22 @@ bool Usb::storage(bool from_dialog)
         return false;
     if (sd_.state() == SdState::Exported)
         return true;
+    if (current() != UsbMode::Storage) {
+        fprintf(stderr, "funeos: usb storage refused, mass storage not linked\n");
+        ev_.push_back({UsbEvent::Note, SdNote::ExportFailed});
+        return false;
+    }
     return sd_.export_card();
 }
 
-bool Usb::set_row(UsbMode m)
+bool Usb::set_row(UsbMode m, bool user)
 {
     if (m != UsbMode::Storage && sd_.state() == SdState::Exported)
         return false;
-    row_ = m;
+    armed_ = armed_ || user || exists(p_.armed);
+    if (user)
+        tries_ = 0;
+    row_ = armed_ ? m : UsbMode::Dock;
     apply();
     return true;
 }
@@ -128,12 +220,59 @@ int Usb::write_set(const char* functions, bool cls, bool audio)
     return e ? e : f;
 }
 
+int Usb::bind_set(UsbMode to)
+{
+    const char* fn = to == UsbMode::Audio ? "uac_sa.a" : to == UsbMode::Storage ? "mass_storage.0" : nullptr;
+    std::string g = p_.gadget, c = g + "/configs/c.1/", udc = udc_name();
+    bool audio = to == UsbMode::Audio;
+    int e = 0;
+    if (fn && !exists(g + "/functions/" + fn))
+        e = ops_.mkdir(g + "/functions/" + fn);
+    if (fn && !exists(c + fn))
+        for (const auto& a : audio ? kUacAttrs : kStorageAttrs)
+            e = e ? e : ops_.put(g + "/functions/" + fn + "/" + a.first, a.second);
+    ops_.put(g + "/UDC", "\n");
+    for (const char* f : {"mass_storage.0", "uac_sa.a"})
+        if ((!fn || strcmp(f, fn) != 0) && exists(c + f))
+            e = e ? e : ops_.unlink(c + f);
+    if (!e && fn && !exists(c + fn))
+        e = ops_.symlink(g + "/functions/" + fn, c + fn);
+    auto attr = [&](const char* a, const char* v) {
+        if (e && fn)
+            return;
+        int r = ops_.put(g + "/" + a, v);
+        e = e ? e : r;
+    };
+    attr("idVendor", audio ? "0x22e1" : "0x18d1");
+    attr("idProduct", audio ? "0xf008" : "0xd002");
+    attr("bDeviceClass", audio ? "239" : "0");
+    attr("bDeviceSubClass", audio ? "2" : "0");
+    attr("bDeviceProtocol", audio ? "1" : "0");
+    attr("strings/0x409/manufacturer", audio ? "TempoTec" : "ingenic");
+    attr("strings/0x409/product", audio ? "V1" : "composite-adb");
+    int b = udc.empty() ? ENODEV : ops_.put(g + "/UDC", udc);
+    if (b == EBUSY) {
+        ops_.put(g + "/UDC", "\n");
+        b = ops_.put(g + "/UDC", udc);
+    }
+    if (e || b)
+        fprintf(stderr, "funeos: usb functions %s, write failed\n", functions_of(to));
+    else
+        log_info("funeos: usb functions %s\n", functions_of(to));
+    return e ? e : b;
+}
+
 void Usb::gadget(UsbMode to, bool cls)
 {
-    const char* functions = to == UsbMode::Audio ? "uac_sa,adb" : to == UsbMode::Dock ? "adb" : "mass_storage,adb";
-    if (write_set(functions, cls, to == UsbMode::Audio)) {
+    bool cfs = board::kGadget == board::Gadget::Configfs;
+    if (cfs)
+        watch_ = 3;
+    if (cfs ? bind_set(to) : write_set(functions_of(to), cls, to == UsbMode::Audio)) {
         fprintf(stderr, "funeos: usb switch failed, falling back to adb\n");
-        write_set("adb", true, false);
+        if (cfs)
+            bind_set(UsbMode::Dock);
+        else
+            write_set("adb", true, false);
     }
 }
 
@@ -141,12 +280,9 @@ void Usb::apply()
 {
     if (!gadget_ready())
         return;
-    std::string f = trim(read_small(p_.gadget + "/functions"));
-    current_ = f.find("uac_sa") != std::string::npos         ? UsbMode::Audio
-               : f.find("mass_storage") != std::string::npos ? UsbMode::Storage
-                                                             : UsbMode::Dock;
+    current_ = current();
     std::string c = trim(read_small(p_.gadget + "/bDeviceClass"));
-    bool cls_ok = (c.empty() ? "0" : c) == (mode() == UsbMode::Audio ? "239" : "0");
+    bool cls_ok = strtol(c.c_str(), nullptr, 0) == (mode() == UsbMode::Audio ? 239 : 0);
     bool change = (current_ != mode() || !cls_ok) && (current_ != UsbMode::Storage || sd_.lun_empty());
     if (!change) {
         tries_ = 0;

@@ -10,7 +10,7 @@ enum class UsbMode { Storage, Dock, Audio };
 enum class UsbLeave { Manual, Dock, PowerOff, Other, Audio };
 
 struct UsbPaths {
-    std::string gadget, online, session, dock, start_ok;
+    std::string gadget, udc, online, session, dock, armed, start_ok;
     static UsbPaths at(const std::string& root, const std::string& run_dir, const std::string& dev_dir);
 };
 
@@ -27,7 +27,8 @@ public:
     UsbMode mode() const { return dock_file_ ? UsbMode::Dock : row_; }
     UsbMode row() const { return row_; }
     bool dock_file() const { return dock_file_; }
-    bool set_row(UsbMode m);
+    bool set_row(UsbMode m, bool user = true);
+    bool armed() const { return armed_; }
     bool offered() const;
     bool dialog() const { return dialog_; }
     std::string answer() const;
@@ -40,17 +41,25 @@ public:
 private:
     void apply();
     bool gadget_ready() const;
+    std::string read_state() const;
+    std::string udc_name() const;
+    UsbMode current() const;
     void gadget(UsbMode to, bool cls);
     int write_set(const char* functions, bool cls, bool audio);
+    int bind_set(UsbMode to);
+    bool bound() const;
+    void watchdog();
 
     UsbPaths p_;
     SdMachine& sd_;
     SysOps& ops_;
-    UsbMode row_ = UsbMode::Storage;
+    bool armed_;
+    UsbMode row_;
     std::string state_;
     int gone_ = 0;
     bool dialog_ = false, dock_file_ = false, unplug_error_ = false;
-    int tries_ = 0;
+    int tries_ = 0, watch_ = 0;
+    pid_t guard_ = 0;
     UsbMode tried_mode_ = UsbMode::Storage, current_ = UsbMode::Storage;
     std::deque<UsbEvent> ev_;
 };

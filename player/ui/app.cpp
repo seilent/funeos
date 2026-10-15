@@ -1296,8 +1296,11 @@ void App::apply_prefs(const Prefs& p, int64_t now)
 void App::usb_mode_to(UsbMode m, int64_t now)
 {
     Prefs p = prefs();
-    if (m == p.usb_mode)
+    if (m == p.usb_mode) {
+        if (sys_)
+            sys_->set_usb_mode(m);
         return;
+    }
     if (sys_ && m != UsbMode::Storage && sys_->exported()) {
         open_leave(m == UsbMode::Dock ? UsbLeave::Dock : UsbLeave::Audio, now);
         return;

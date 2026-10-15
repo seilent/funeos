@@ -208,6 +208,15 @@ int RealOps::put(const std::string& path, const std::string& data)
     return e;
 }
 
+int RealOps::mkdir(const std::string& path) { return ::mkdir(path.c_str(), 0755) == 0 ? 0 : errno; }
+
+int RealOps::symlink(const std::string& target, const std::string& path)
+{
+    return ::symlink(target.c_str(), path.c_str()) == 0 ? 0 : errno;
+}
+
+int RealOps::unlink(const std::string& path) { return ::unlink(path.c_str()) == 0 ? 0 : errno; }
+
 void RealOps::sync() { ::sync(); }
 
 pid_t RealOps::spawn(const std::vector<std::string>& argv) { return fd::spawn(argv); }

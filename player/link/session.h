@@ -44,6 +44,8 @@ public:
 
     int tick(int64_t now);
     bool want_write() const { return !out_.empty(); }
+    bool reading() const { return !read_held_; }
+    void hold_read(bool held) { read_held_ = held; }
     bool open() const { return open_ && !closing_ && fd_ >= 0; }
     bool closed() const { return fd_ < 0; }
     const std::string& why() const { return why_; }
@@ -104,7 +106,7 @@ private:
     Image img_;
     size_t queued_ = 0;
     uint16_t seq_ = 0;
-    bool open_ = false, closing_ = false, busy_ = false, fast_ = false;
+    bool open_ = false, closing_ = false, busy_ = false, fast_ = false, read_held_ = false;
     int64_t start_, last_rx_, last_ping_ = -1, last_tx_, anchor_, closing_at_ = 0, busy_since_ = -1;
     std::string why_;
     std::function<void(int)> closer_;

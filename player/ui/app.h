@@ -132,6 +132,7 @@ public:
     void set_marks(Marks* m) { marks_ = m; }
     void set_favorites(Favorites* f);
     void set_lyrics_source(ArtService* a) { lyrics_src_ = a; }
+    void set_backdrops(ArtService* a) { bd_src_ = a; }
     bool file_read(FileRead& fr);
     const Lyrics& lyrics() const { return lyrics_; }
     void set_scan(bool scanning, int found) { hub_.set_scan(scanning, found); }
@@ -301,6 +302,9 @@ private:
     void knob_back(int64_t now);
     void poll_player(int64_t now);
     void want_lyrics();
+    void backdrop_tick(int64_t now);
+    void np_layer(int64_t now);
+    void np_content(Buffer& b, std::vector<uint8_t>& alpha, int64_t now);
     void track_text(std::string& artist, std::string& title) const;
     void full_redraw();
     void snapshot_page(int64_t now, bool hide_focus);
@@ -470,6 +474,16 @@ private:
     };
     BtSend* bt_send_ = nullptr;
     LinkServer* link_ = nullptr;
+    ArtService* bd_src_ = nullptr;
+    std::vector<std::pair<uint64_t, uint32_t>> bd_keys_;
+    uint64_t bd_want_ = 0, bd_shown_ = 0;
+    uint32_t bd_crc_ = 0, bd_shown_crc_ = 0, bd_track_ = kNone;
+    bool bd_phone_ = false, bd_dirty_ = false;
+    std::string bd_artist_, bd_title_;
+    const Snapshot* bd_lib_ = nullptr;
+    std::unique_ptr<Buffer> np_bd_;
+    bool np_bd_fade_ = false;
+    std::vector<uint8_t> np_alpha_, var_alpha_;
     std::string bind_;
     BtTap tap_;
     BtModel bt_;

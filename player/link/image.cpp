@@ -1,0 +1,222 @@
+#include <algorithm>
+
+#include "../core/log.h"
+#include "../lib/art.h"
+#include "server.h"
+
+namespace fd {
+
+namespace {
+
+uint8_t err_of(PushCode c)
+{
+    switch (c) {
+    case PushCode::Crc:
+        return proto::err::crc;
+    case PushCode::TooBig:
+        return proto::err::tooBig;
+    case PushCode::BadValue:
+        return proto::err::badValue;
+    case PushCode::NoSpace:
+        return proto::err::noSpace;
+    case PushCode::Refused:
+        return proto::err::refused;
+    default:
+        return proto::err::busy;
+    }
+}
+
+uint8_t abort_of(PushCode c)
+{
+    namespace a = proto::val::ABORT_CODE;
+    switch (c) {
+    case PushCode::Crc:
+        return a::crc;
+    case PushCode::BadValue:
+        return a::badValue;
+    case PushCode::NoSpace:
+        return a::noSpace;
+    case PushCode::Busy:
+        return a::busy;
+    default:
+        return a::writeError;
+    }
+}
+
+const char* text_of(uint8_t code)
+{
+    namespace e = proto::err;
+    switch (code) {
+    case e::crc:
+        return "crc";
+    case e::tooBig:
+        return "too big";
+    case e::badValue:
+        return "bad value";
+    case e::noSpace:
+        return "no space";
+    case e::refused:
+        return "refused";
+    default:
+        return "busy";
+    }
+}
+
+}
+
+LinkServer::Peer* LinkServer::peer(uint32_t gen)
+{
+    for (auto& p : peers_)
+        if (p->gen == gen && !p->s->closed())
+            return p.get();
+    return nullptr;
+}
+
+void LinkServer::image(Peer& p, LinkCommand& c, int64_t now)
+{
+    namespace m = proto::msg;
+    if (c.type == m::IMG_ABORT)
+        return;
+    if (!art_ || p.refused) {
+        if (c.want())
+            p.s->fail(c, p.refused ? (uint8_t)proto::err::refused : (uint8_t)proto::err::busy,
+                      p.refused ? "refused" : "busy", now);
+        return;
+    }
+    PushJob j;
+    j.id = ++req_;
+    switch (c.type) {
+    case m::IMG_BEGIN:
+        if (!c.body.has("name") || !c.body.has("total") || !c.body.has("crc") || !c.body.has("kind")) {
+            p.push = 0;
+            p.s->fail(c, proto::err::badValue, "bad value", now);
+            return;
+        }
+        j.kind = PushJob::Begin;
+        j.push = p.push = ++push_;
+        j.head.name = c.body.str("name");
+        j.head.mbid = c.body.str("mbid");
+        j.head.total = (uint32_t)std::min<uint64_t>(c.body.u("total"), UINT32_MAX);
+        j.head.crc = (uint32_t)c.body.u("crc");
+        j.head.w = (int)c.body.u("w");
+        j.head.h = (int)c.body.u("h");
+        log_info("funeos: companion IMG_BEGIN %s %u bytes, push %u\n", j.head.name.c_str(), j.head.total, j.push);
+        break;
+    case m::IMG_DATA: {
+        const LinkField* d = c.body.get("data");
+        if (!p.push || !d)
+            return;
+        j.kind = PushJob::Data;
+        j.push = p.push;
+        j.offset = (uint32_t)c.body.u("offset");
+        j.bytes.assign(d->s.begin(), d->s.end());
+        break;
+    }
+    case m::IMG_END:
+        j.kind = PushJob::End;
+        j.push = p.push;
+        j.crc = (uint32_t)c.body.u("crc");
+        p.push = 0;
+        break;
+    case m::IMG_LIST:
+        j.kind = PushJob::List;
+        break;
+    case m::IMG_DEL:
+        if (c.body.str("name").empty()) {
+            p.s->fail(c, proto::err::badValue, "bad value", now);
+            return;
+        }
+        j.kind = PushJob::Del;
+        j.name = c.body.str("name");
+        break;
+    default:
+        return;
+    }
+    if (c.want() && c.type != m::IMG_DATA) {
+        Pending q;
+        q.id = j.id;
+        q.gen = p.gen;
+        q.offset = (uint32_t)c.body.u("offset");
+        q.count = (uint32_t)c.body.u("count", UINT32_MAX);
+        q.c.type = c.type;
+        q.c.flags = c.flags;
+        q.c.seq = c.seq;
+        pending_.push_back(std::move(q));
+        c.deferred = true;
+    }
+    art_->push(std::move(j));
+}
+
+void LinkServer::image_done(PushDone& d, int64_t now)
+{
+    if (d.kind == PushJob::Data) {
+        for (auto& p : peers_)
+            if (p->push == d.push && !p->s->closed()) {
+                log_info("funeos: companion push %u aborted, code %d\n", d.push, (int)d.code);
+                p->s->abort_image(abort_of(d.code), now);
+                p->push = 0;
+                tick(*p, now);
+            }
+        return;
+    }
+    auto it = std::find_if(pending_.begin(), pending_.end(), [&](const Pending& q) { return q.id == d.id; });
+    if (it == pending_.end())
+        return;
+    Pending q = std::move(*it);
+    pending_.erase(it);
+    Peer* p = peer(q.gen);
+    if (!p)
+        return;
+    if (d.kind == PushJob::Begin && d.code != PushCode::Ok && p->push == d.push)
+        p->push = 0;
+    if (d.code != PushCode::Ok) {
+        uint8_t code = err_of(d.code);
+        log_info("funeos: companion image request seq %u failed: %s\n", q.c.seq, text_of(code));
+        p->s->fail(q.c, code, text_of(code), now);
+        tick(*p, now);
+        return;
+    }
+    LinkWriter w;
+    if (d.kind == PushJob::Begin) {
+        namespace t = proto::tag::IMG_BEGIN_reply;
+        w.u32(t::offset, d.offset).u32(t::crc, d.crc);
+        log_info("funeos: companion IMG_BEGIN reply offset %u\n", d.offset);
+    } else if (d.kind == PushJob::End) {
+        log_info("funeos: companion IMG_END ok, push %u\n", d.push);
+    } else if (d.kind == PushJob::List) {
+        namespace t = proto::tag::IMG_LIST_reply;
+        namespace e = proto::tag::ImgEntry;
+        size_t cap = (size_t)proto::maxPayload * proto::pageFillPct / 100, used = 18;
+        uint32_t total = (uint32_t)d.entries.size(), from = std::min(q.offset, total), n = 0;
+        while (from + n < total && n < q.count) {
+            const ArtistEntry& a = d.entries[from + n];
+            size_t size = 6 + a.name.size() + (a.mbid.empty() ? 0 : 3 + a.mbid.size());
+            if (n > 0 && used + size > cap)
+                break;
+            used += size;
+            n++;
+        }
+        w.u32(t::offset, from).u32(t::total, total).flag(t::more, from + n < total);
+        for (uint32_t i = from; i < from + n; i++) {
+            LinkWriter r;
+            r.str(e::name, d.entries[i].name);
+            if (!d.entries[i].mbid.empty())
+                r.str(e::mbid, d.entries[i].mbid);
+            w.rec(t::entry, r);
+        }
+    }
+    p->s->reply(q.c, w, now);
+    tick(*p, now);
+}
+
+void LinkServer::art_done(int64_t now)
+{
+    if (!art_)
+        return;
+    PushDone d;
+    while (art_->take_push(d))
+        image_done(d, now);
+    poll(now);
+}
+
+}

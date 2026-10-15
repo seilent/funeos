@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include <string>
 
 #include "../core/input.h"
@@ -28,7 +29,24 @@ public:
     void invalidate() { dirty_ = true; }
     bool dirty() const { return dirty_; }
 
-    void render(Canvas& c, int64_t now, bool hide_focus);
+    void render(Canvas& c, int64_t now, bool hide_focus, bool backdrop = true, uint32_t under = tok::color_bg);
+    void set_backdrop(std::shared_ptr<const Image> img, int64_t now);
+    void trim_backdrop(int64_t now)
+    {
+        if (backdrop_fading(now) || (!bd_old_ && !bd_new_))
+            return;
+        bd_old_.reset();
+        bd_new_.reset();
+        bd_fade_at_ = -1;
+    }
+    int test_backdrop_frames() const { return !!bd_old_ + !!bd_new_; }
+    bool has_backdrop() const { return bd_ || bd_old_; }
+    const Image* backdrop_image() const { return bd_.get(); }
+    void draw_backdrop(Canvas& c, int64_t now, Rect r);
+    bool backdrop_fading(int64_t now) const
+    {
+        return (bd_ || bd_old_) && bd_fade_at_ >= 0 && now - bd_fade_at_ < (tok::motion_backdropFade >> kFxBits);
+    }
     Rect update(Canvas& c, int64_t now);
     bool animating(int64_t now) const;
     int64_t wake_at() const;
@@ -89,6 +107,10 @@ private:
     struct Look {
         fx shift = 0, alpha = kOne, art_alpha = kOne, art_scale = kOne;
     };
+    struct Backdrop {
+        int a = 0, old_a = 0;
+        bool operator==(const Backdrop& o) const { return a == o.a && old_a == o.old_a; }
+    };
     Shown current() const;
     Look look(int64_t now);
     void draw_times(Canvas& c, const Look& l, int64_t now);
@@ -103,6 +125,9 @@ private:
     int lyric_line(int64_t now);
     void step_lyrics(int64_t now);
     fx slot_alpha(int64_t now) const;
+    Backdrop backdrop(int64_t now) const;
+    bool backdrop_stale(int64_t now) const;
+    void paint_backdrop(Canvas& c, const Backdrop& b, Rect r);
 
     Fonts& fonts_;
     TileCache& tiles_;
@@ -147,6 +172,10 @@ private:
     bool touch_down_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
     bool seeking_ = false, seek_dirty_ = false;
+    std::shared_ptr<const Image> bd_;
+    std::unique_ptr<Buffer> bd_old_, bd_new_;
+    Backdrop bd_drawn_;
+    int64_t bd_fade_at_ = -1;
     uint32_t seek_track_ = 0xFFFFFFFFu;
     fx seek_x_ = 0;
 };

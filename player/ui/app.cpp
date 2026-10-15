@@ -2900,6 +2900,7 @@ void App::tick(int64_t now)
         nudge(now);
     poll_player(now);
     want_lyrics();
+    backdrop_tick(now);
     record_play();
     int st = !player_ || player_->empty() ? 0 : player_->playing() ? 1 : 2;
     if (st != play_state_) {
@@ -3035,6 +3036,99 @@ int64_t App::wake_at() const
     return w;
 }
 
+void App::backdrop_tick(int64_t now)
+{
+    np_.trim_backdrop(now);
+    if (var_at_ < 0) {
+        std::vector<uint8_t>().swap(var_alpha_);
+        if (phase_ == Phase::Np)
+            std::vector<uint8_t>().swap(np_alpha_);
+    }
+    if (!bd_src_)
+        return;
+    bd_dirty_ = bd_src_->take_keys(bd_keys_) || bd_dirty_;
+    std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+    uint32_t t = player_ ? player_->track() : kNone;
+    bool hold = phone_.active && bd_phone_ && phone_.artist.empty() &&
+                (phone_.title.empty() || phone_.title == bd_title_);
+    if (!hold && (bd_dirty_ || t != bd_track_ || lib.get() != bd_lib_ || phone_.active != bd_phone_ ||
+                  (phone_.active && phone_.artist != bd_artist_))) {
+        bd_track_ = t;
+        bd_lib_ = lib.get();
+        bd_phone_ = phone_.active;
+        bd_artist_ = phone_.active ? phone_.artist : "";
+        bd_title_ = phone_.active ? phone_.title : "";
+        bd_dirty_ = false;
+        uint64_t want = 0;
+        uint32_t crc = 0;
+        std::vector<std::string> artists;
+        if (phone_.active) {
+            artists = split_artists({phone_.artist}, "");
+        } else if (lib && t < lib->tracks()) {
+            const LibTrack& tr = lib->track(t);
+            std::string album_artist = tr.album < lib->albums() ? lib->str(lib->album(tr.album).artist) : "";
+            artists = split_artists({lib->str(tr.artist)}, album_artist);
+        }
+        for (const std::string& a : artists) {
+            uint64_t k = artist_key(a);
+            auto it = std::lower_bound(bd_keys_.begin(), bd_keys_.end(), std::make_pair(k, 0u));
+            if (it != bd_keys_.end() && it->first == k) {
+                want = it->first;
+                crc = it->second;
+                break;
+            }
+        }
+        if (want != bd_want_ || crc != bd_crc_) {
+            bd_want_ = want;
+            bd_crc_ = crc;
+            if (!want) {
+                np_.set_backdrop(nullptr, now);
+                bd_shown_ = 0;
+            } else if (want != bd_shown_ || crc != bd_shown_crc_ || !np_.backdrop_image()) {
+                bd_src_->backdrop(want, crc);
+            } else {
+                bd_src_->backdrop(0, 0);
+            }
+        }
+    }
+    BackdropDone d;
+    if (bd_src_->take_backdrop(d) && bd_want_ && d.key == bd_want_ && d.crc == bd_crc_) {
+        bd_shown_ = d.ok ? d.key : 0;
+        bd_shown_crc_ = d.crc;
+        np_.set_backdrop(d.ok ? std::make_shared<const Image>(std::move(d.img)) : nullptr, now);
+    }
+}
+
+void App::np_content(Buffer& b, std::vector<uint8_t>& alpha, int64_t now)
+{
+    Canvas c(b.surface());
+    np_.render(c, now, false, false, tok::color_black);
+    auto white = std::make_unique<Buffer>();
+    Canvas wc(white->surface());
+    np_.render(wc, now, false, false, kWhite);
+    alpha.resize(white->pix.size());
+    for (size_t i = 0; i < alpha.size(); i++) {
+        int k = 255 - (int)(white->pix[i] >> 8 & 0xFF) + (int)(b.pix[i] >> 8 & 0xFF);
+        alpha[i] = (uint8_t)std::clamp(k, 0, 255);
+    }
+}
+
+void App::np_layer(int64_t now)
+{
+    np_bd_.reset();
+    std::vector<uint8_t>().swap(np_alpha_);
+    if (!np_.has_backdrop()) {
+        Canvas c(layer_[1].surface());
+        np_.render(c, now, false, false);
+        return;
+    }
+    np_content(layer_[1], np_alpha_, now);
+    np_bd_ = std::make_unique<Buffer>();
+    Canvas bc(np_bd_->surface());
+    np_.draw_backdrop(bc, now, kScreen);
+    np_bd_fade_ = np_.backdrop_fading(now);
+}
+
 void App::open_now_playing(int64_t now)
 {
     if ((!player_ || player_->empty()) && !phone_.active)
@@ -3048,8 +3142,7 @@ void App::open_now_playing(int64_t now)
     np_.sync(now);
     np_.reset_focus(now);
     fonts_.begin_frame(-1);
-    Canvas c(layer_[1].surface());
-    np_.render(c, now, false);
+    np_layer(now);
     fonts_.begin_frame(kGlyphCap);
     phase_ = Phase::NpEnter;
     phase_start_ = now;
@@ -3063,8 +3156,7 @@ void App::close_now_playing(int64_t now)
     var_at_ = -1;
     stack_.pop_back();
     snapshot_page(now, false);
-    Canvas c(layer_[1].surface());
-    np_.render(c, now, false);
+    np_layer(now);
     fonts_.begin_frame(kGlyphCap);
     phase_ = Phase::NpExit;
     phase_start_ = now;
@@ -3388,9 +3480,19 @@ void App::draw_np_move(int64_t now, Presenter& p)
     fx scale = in ? fx_lerp(tok::motion_nowPlayingScale, kOne, t) : fx_lerp(kOne, tok::motion_nowPlayingScale, t);
     fx a = in ? t : kOne - t;
     Surface dst = p.warp_target();
-    scrim(layer_[0].surface(), dst, tok::color_bg, alpha256(base));
     int cx = fx_round(kPortraitW * tok::motion_nowPlayingOriginX), cy = fx_round(kPortraitH * tok::motion_nowPlayingOriginY);
-    blend_scaled(layer_[1].surface(), dst, scale, cx, cy, tok::color_bg, alpha256(a));
+    if (np_bd_) {
+        if (np_bd_fade_ || np_.backdrop_fading(now)) {
+            Canvas bc(np_bd_->surface());
+            np_.draw_backdrop(bc, now, kScreen);
+            np_bd_fade_ = np_.backdrop_fading(now);
+        }
+        mix(np_bd_->surface(), layer_[0].surface(), dst, 256 - alpha256(base));
+        blend_scaled_premul(layer_[1].surface(), np_alpha_.data(), dst, scale, cx, cy, alpha256(a));
+    } else {
+        scrim(layer_[0].surface(), dst, tok::color_bg, alpha256(base));
+        blend_scaled(layer_[1].surface(), dst, scale, cx, cy, tok::color_bg, alpha256(a));
+    }
     p.present_warp();
     full_redraw();
 }
@@ -3591,6 +3693,8 @@ void App::frame(int64_t now, Presenter& p)
             begin_enter(popping_ ? Turn::In50 : Turn::In80, phase_end_);
     }
     if ((phase_ == Phase::NpEnter || phase_ == Phase::NpExit) && now >= phase_end_) {
+        np_bd_.reset();
+        std::vector<uint8_t>().swap(np_alpha_);
         if (phase_ == Phase::NpEnter)
             stack_.push_back(PageId::Np);
         settle_phase();
@@ -3950,11 +4054,9 @@ void App::take_bt(const BtModel& m, int64_t now)
     if (np_.want_variant() != np_.variant()) {
         if (phase_ == Phase::Np && over_ == Over::None && !off_) {
             fonts_.begin_frame(-1);
-            Canvas a(layer_[0].surface());
-            np_.render(a, now, false);
+            np_content(layer_[0], var_alpha_, now);
             np_.set_variant(np_.want_variant(), now);
-            Canvas b(layer_[1].surface());
-            np_.render(b, now, false);
+            np_content(layer_[1], np_alpha_, now);
             fonts_.begin_frame(kGlyphCap);
             var_in_ = np_.variant();
             var_at_ = now;
@@ -4344,32 +4446,36 @@ void App::draw_np_variant(int64_t now, Presenter& p)
     int64_t e = now - var_at_;
     Surface dst = p.warp_target();
     int cx = fx_round(kPortraitW * tok::motion_nowPlayingOriginX), cy = fx_round(kPortraitH * tok::motion_nowPlayingOriginY);
+    Canvas dc(dst);
+    np_.draw_backdrop(dc, now, kScreen);
+    Surface from = layer_[0].surface(), to = layer_[1].surface();
     bool done;
     if (var_in_) {
         int out = ms(tok::motion_nowPlayingFade), in = ms(tok::motion_nowPlayingIn);
         if (e < out) {
-            scrim(layer_[0].surface(), dst, tok::color_bg, alpha256(curve(Curve::Pop, progress(e, out))));
+            blend_scaled_premul(from, var_alpha_.data(), dst, kOne, cx, cy,
+                                256 - alpha256(curve(Curve::Pop, progress(e, out))));
         } else {
             fx t = curve(Curve::EaseIn, progress(e - out, in));
-            scrim(layer_[0].surface(), dst, tok::color_bg, 256);
-            blend_scaled(layer_[1].surface(), dst, fx_lerp(tok::motion_nowPlayingScale, kOne, t), cx, cy, tok::color_bg,
-                         alpha256(t));
+            blend_scaled_premul(to, np_alpha_.data(), dst, fx_lerp(tok::motion_nowPlayingScale, kOne, t), cx, cy,
+                                alpha256(t));
         }
         done = e >= out + in;
     } else {
         int d = ms(tok::motion_variantFade);
-        if (e < d) {
-            scrim(layer_[0].surface(), dst, tok::color_bg, alpha256(curve(Curve::Decel, progress(e, d))));
-        } else {
-            scrim(layer_[0].surface(), dst, tok::color_bg, 256);
-            blend_scaled(layer_[1].surface(), dst, kOne, cx, cy, tok::color_bg,
-                         alpha256(curve(Curve::Decel, progress(e - d, d))));
-        }
+        if (e < d)
+            blend_scaled_premul(from, var_alpha_.data(), dst, kOne, cx, cy,
+                                256 - alpha256(curve(Curve::Decel, progress(e, d))));
+        else
+            blend_scaled_premul(to, np_alpha_.data(), dst, kOne, cx, cy,
+                                alpha256(curve(Curve::Decel, progress(e - d, d))));
         done = e >= 2 * d;
     }
     p.present_warp();
     if (done) {
         var_at_ = -1;
+        std::vector<uint8_t>().swap(var_alpha_);
+        std::vector<uint8_t>().swap(np_alpha_);
         full_redraw();
     }
 }

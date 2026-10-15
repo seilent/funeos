@@ -21,6 +21,40 @@ fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * k
 
 const fx kRingX[3] = {tok::npRingX0, tok::npRingX1, tok::npRingX2};
 
+struct Shade {
+    int a[kPortraitH];
+    Shade()
+    {
+        for (int y = 0; y < kPortraitH; y++) {
+            fx t = (fx)(((int64_t)2 * y + 1) * kOne / (2 * kPortraitH));
+            bool top = t <= tok::backdrop_stop1_pos;
+            fx p0 = top ? tok::backdrop_stop0_pos : tok::backdrop_stop1_pos;
+            fx p1 = top ? tok::backdrop_stop1_pos : tok::backdrop_stop2_pos;
+            fx a0 = top ? tok::backdrop_stop0_alpha : tok::backdrop_stop1_alpha;
+            fx a1 = top ? tok::backdrop_stop1_alpha : tok::backdrop_stop2_alpha;
+            a[y] = alpha256(fx_lerp(a0, a1, p1 > p0 ? fx_div(t - p0, p1 - p0) : 0));
+        }
+    }
+};
+
+const Shade kShade;
+
+void backdrop_layer(Canvas& c, const Image& img, Rect clip)
+{
+    Rect m = mem_rect(clip);
+    if (m.empty() || img.w != kPortraitW || img.h != kPortraitH)
+        return;
+    Surface s = c.surface();
+    uint32_t bg = tok::color_bg;
+    for (int row = m.y0; row < m.y1; row++) {
+        int x = kMemH - 1 - row;
+        const uint32_t* src = img.mem.data() + (size_t)(img.w - 1 - x) * img.h;
+        uint32_t* d = s.mem_row(row);
+        for (int j = m.x0; j < m.x1; j++)
+            d[j] = blend_px(src[j], bg, kShade.a[j]);
+    }
+}
+
 }
 
 std::string format_time(int64_t t)
@@ -192,6 +226,95 @@ fx NowPlaying::slot_alpha(int64_t now) const
     return kOne;
 }
 
+NowPlaying::Backdrop NowPlaying::backdrop(int64_t now) const
+{
+    Backdrop b;
+    int fade = ms(tok::motion_backdropFade);
+    int64_t e = bd_fade_at_ >= 0 ? now - bd_fade_at_ : fade;
+    fx f = progress(e, fade);
+    if (bd_)
+        b.a = alpha256(f);
+    if (bd_old_ && e < fade)
+        b.old_a = alpha256(kOne - f);
+    return b;
+}
+
+bool NowPlaying::backdrop_stale(int64_t now) const { return !(backdrop(now) == bd_drawn_); }
+
+void NowPlaying::paint_backdrop(Canvas& c, const Backdrop& b, Rect r)
+{
+    Rect clip = r.intersect(c.clip());
+    if (clip.empty())
+        return;
+    bool old = b.old_a > 0 && bd_old_;
+    if (b.a >= 256 && bd_) {
+        bd_new_.reset();
+        backdrop_layer(c, *bd_, clip);
+    } else if (b.a > 0 && bd_) {
+        if (!bd_new_) {
+            bd_new_ = std::make_unique<Buffer>();
+            Canvas nc(bd_new_->surface());
+            backdrop_layer(nc, *bd_, kScreen);
+        }
+        Rect m = mem_rect(clip);
+        Surface d = c.surface(), n = bd_new_->surface(), o = old ? bd_old_->surface() : Surface{};
+        for (int row = m.y0; row < m.y1; row++) {
+            uint32_t* dr = d.mem_row(row);
+            const uint32_t* nrow = n.mem_row(row);
+            if (old) {
+                const uint32_t* orow = o.mem_row(row);
+                for (int j = m.x0; j < m.x1; j++)
+                    dr[j] = blend_px(orow[j], nrow[j], b.a);
+            } else {
+                for (int j = m.x0; j < m.x1; j++)
+                    dr[j] = blend_px(tok::color_bg, nrow[j], b.a);
+            }
+        }
+    } else if (old) {
+        Rect m = mem_rect(clip);
+        Surface d = c.surface(), o = bd_old_->surface();
+        for (int row = m.y0; row < m.y1; row++) {
+            uint32_t* dr = d.mem_row(row);
+            const uint32_t* orow = o.mem_row(row);
+            for (int j = m.x0; j < m.x1; j++)
+                dr[j] = blend_px(tok::color_bg, orow[j], b.old_a);
+        }
+    } else {
+        c.fill(clip, tok::color_bg);
+    }
+}
+
+void NowPlaying::draw_backdrop(Canvas& c, int64_t now, Rect r)
+{
+    Backdrop b = backdrop(now);
+    if (bd_old_ && b.old_a == 0) {
+        bd_old_.reset();
+        if (!bd_ || b.a >= 256)
+            bd_fade_at_ = -1;
+    }
+    paint_backdrop(c, b, r);
+    bd_drawn_ = b;
+}
+
+void NowPlaying::set_backdrop(std::shared_ptr<const Image> img, int64_t now)
+{
+    if (img == bd_)
+        return;
+    Backdrop cur = backdrop(now);
+    if (cur.a > 0 || cur.old_a > 0) {
+        if (!bd_old_)
+            bd_old_ = std::make_unique<Buffer>();
+        Canvas fc(bd_old_->surface());
+        paint_backdrop(fc, cur, kScreen);
+    } else {
+        bd_old_.reset();
+    }
+    bd_ = std::move(img);
+    bd_new_.reset();
+    bd_fade_at_ = bd_ || bd_old_ ? now : -1;
+    dirty_ = true;
+}
+
 void NowPlaying::set_variant(bool v, int64_t now)
 {
     if (v == variant_)
@@ -277,13 +400,16 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus)
     }
 }
 
-void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus)
+void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, uint32_t under)
 {
     Look l = look(now);
     dirty_ = false;
     seek_dirty_ = false;
     c.set_clip(kScreen);
-    c.fill(kScreen, tok::color_bg);
+    if (backdrop)
+        draw_backdrop(c, now, kScreen);
+    else
+        c.fill(kScreen, under);
     draw_back_ring(c, glyphs_, hide_focus);
     Rect text_clip{px(tok::npTextX), 0, px(tok::canvasW - tok::edge), kPortraitH};
     if (variant_)
@@ -343,7 +469,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus)
         dirty_ = true;
     battery_drawn_ = bat;
     bt_drawn_ = bt;
-    if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now) || slot_at_ >= 0)
+    if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now) || slot_at_ >= 0 || backdrop_fading(now))
         dirty_ = true;
 }
 
@@ -354,7 +480,7 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
         idle_fade_.run(now, idle_alpha(now), tok::motion_idleAlpha, ms(tok::motion_idleFade), Curve::Decel);
         dirty_ = true;
     }
-    if (status_stale())
+    if (status_stale() || backdrop_stale(now))
         dirty_ = true;
     if (!dirty_ && anim_at_ < 0 && shown_.track == slot_track_ && lyric_line(now) != slot_line_)
         dirty_ = true;
@@ -368,7 +494,7 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
     TextStyle ts = role::time.style();
     Rect band{0, px(tok::npProgressY), kPortraitW, px(tok::npProgressY + tok::npTimeDrop) + fonts_.descent(ts.px) + 1};
     c.set_clip(band);
-    c.fill(band, tok::color_bg);
+    paint_backdrop(c, bd_drawn_, band);
     draw_times(c, Look{}, now);
     c.set_clip(kScreen);
     return band;
@@ -385,7 +511,8 @@ bool NowPlaying::animating(int64_t now) const
 {
     return dirty_ || seek_dirty_ || anim_at_ >= 0 || (ticking() && now >= next_tick_) ||
            (anim_at_ < 0 && shown_.track == slot_track_ && lyric_index() != slot_line_) ||
-           (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || status_stale();
+           (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || status_stale() || backdrop_stale(now) ||
+           backdrop_fading(now);
 }
 
 int64_t NowPlaying::wake_at() const

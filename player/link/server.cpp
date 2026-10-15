@@ -5,6 +5,7 @@
 #include <sys/epoll.h>
 
 #include "../core/log.h"
+#include "../lib/art.h"
 #include "../ui/app.h"
 #include "library.h"
 
@@ -28,20 +29,20 @@ void LinkServer::unwatch(int fd)
     gone_.push_back(fd);
     for (auto& p : peers_)
         if (p && p->fd == fd)
-            p->events = 0;
+            p->events = -1;
 }
 
 void LinkServer::watch(Peer& p)
 {
     if (ep_ < 0 || !p.s || p.s->closed())
         return;
-    int want = EPOLLIN | (p.s->want_write() ? (int)EPOLLOUT : 0);
+    int want = (p.s->reading() ? (int)EPOLLIN : 0) | (p.s->want_write() ? (int)EPOLLOUT : 0);
     if (p.events == want)
         return;
     epoll_event e{};
     e.events = (uint32_t)want;
     e.data.fd = p.fd;
-    epoll_ctl(ep_, p.events ? EPOLL_CTL_MOD : EPOLL_CTL_ADD, p.fd, &e);
+    epoll_ctl(ep_, p.events >= 0 ? EPOLL_CTL_MOD : EPOLL_CTL_ADD, p.fd, &e);
     p.events = want;
 }
 
@@ -116,6 +117,7 @@ uint32_t LinkServer::lib_rev()
 
 void LinkServer::tick(Peer& p, int64_t now)
 {
+    p.s->hold_read(art_ && art_->push_backlog() > kLinkQueueBytes);
     ticking_ = &p;
     int ms = p.s->tick(now);
     ticking_ = nullptr;
@@ -205,6 +207,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
     }
     if (library(*p, c, now))
         return;
+    if (c.type >= m::IMG_BEGIN && c.type <= m::IMG_ABORT)
+        return image(*p, c, now);
     if (c.type != m::TRANSPORT && c.type != m::VOLUME)
         return;
     uint8_t code = p->refused ? (uint8_t)proto::err::refused : app_.link_command(c, now);

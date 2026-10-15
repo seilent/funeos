@@ -502,6 +502,7 @@ motion.listChangeShift -5 u
 motion.saverDrift 18000 ms
 motion.saverDriftFrom 8 u
 motion.saverDriftTo -27 u
+motion.backdropFade 2000 ms
 motion.decel.x1 0.1 ratio
 motion.decel.y1 0.9 ratio
 motion.decel.x2 0.2 ratio

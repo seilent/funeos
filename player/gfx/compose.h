@@ -29,6 +29,9 @@ void blend_shifted(const Surface& layer, const Surface& dst, Rect portrait, int 
 void coverage_scaled(const Surface& layer, const Surface& dst, Rect portrait, fx scale, int cx, int cy, uint32_t color,
                      int a256);
 void blend_scaled(const Surface& layer, const Surface& dst, fx scale, int cx, int cy, uint32_t bg, int a256);
+void blend_scaled_premul(const Surface& layer, const uint8_t* alpha, const Surface& dst, fx scale, int cx, int cy,
+                         int a256);
+void mix(const Surface& under, const Surface& over, const Surface& dst, int a256);
 Rect projected_bounds(Rect src, const Projection& pr);
 void project(const Surface& src, Rect src_rect, const Surface& dst, Rect clip, const Projection& pr, uint32_t bg,
              int a256);

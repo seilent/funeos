@@ -105,6 +105,55 @@ void blend_scaled(const Surface& layer, const Surface& dst, fx scale, int cx, in
     }
 }
 
+void blend_scaled_premul(const Surface& layer, const uint8_t* alpha, const Surface& dst, fx scale, int cx, int cy, int a)
+{
+    if (a <= 0 || scale <= 0)
+        return;
+    int64_t inv = ((int64_t)kOne << kFxBits) / scale;
+    int src_col[kMemW];
+    for (int y = 0; y < kMemW; y++) {
+        int sy = cy + (int)(((int64_t)(y - cy) * inv + kHalf) >> kFxBits);
+        src_col[y] = sy >= 0 && sy < kPortraitH ? sy : -1;
+    }
+    for (int x = 0; x < kPortraitW; x++) {
+        int sx = cx + (int)(((int64_t)(x - cx) * inv + kHalf) >> kFxBits);
+        if (sx < 0 || sx >= kPortraitW)
+            continue;
+        int sr = kMemH - 1 - sx;
+        const uint32_t* s = layer.mem_row(sr);
+        const uint8_t* al = alpha + (size_t)sr * kMemW;
+        uint32_t* row = dst.mem_row(kMemH - 1 - x);
+        for (int y = 0; y < kMemW; y++) {
+            int sc = src_col[y];
+            if (sc < 0 || !al[sc])
+                continue;
+            int k = (al[sc] + 1) * a >> 8;
+            uint32_t v = s[sc], d = row[y], out = 0;
+            for (int sh = 0; sh < 24; sh += 8) {
+                int c = (int)(d >> sh & 0xFF) - ((int)(d >> sh & 0xFF) * k >> 8) + ((int)(v >> sh & 0xFF) * a >> 8);
+                out |= (uint32_t)(c > 255 ? 255 : c) << sh;
+            }
+            row[y] = out;
+        }
+    }
+}
+
+void mix(const Surface& under, const Surface& over, const Surface& dst, int a)
+{
+    for (int r = 0; r < kMemH; r++) {
+        const uint32_t* u = under.mem_row(r);
+        const uint32_t* o = over.mem_row(r);
+        uint32_t* d = dst.mem_row(r);
+        if (a <= 0)
+            copy_px(d, u, kMemW);
+        else if (a >= 256)
+            copy_px(d, o, kMemW);
+        else
+            for (int j = 0; j < kMemW; j++)
+                d[j] = blend_px(u[j], o[j], a);
+    }
+}
+
 Rect projected_bounds(Rect s, const Projection& pr)
 {
     fx c = cos_deg(pr.angle), sn = sin_deg(pr.angle);

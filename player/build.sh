@@ -6,9 +6,9 @@ repo=$(cd "$here/.." && pwd)
 cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 board=${BOARD:-ap80}
 case $board in
-    ap80) board_flags=() tokens=$here/ui/tokens.txt out=${FUNEOS_PLAYER_OUT:-$here/out}
+    ap80) board_flags=() bdw=360 tokens=$here/ui/tokens.txt out=${FUNEOS_PLAYER_OUT:-$here/out}
         stock_root=$repo/work/stock/rootfs ;;
-    v1) board_flags=(-DFD_BOARD_V1) tokens=$here/ui/tokens-v1.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/v1
+    v1) board_flags=(-DFD_BOARD_V1) bdw=240 tokens=$here/ui/tokens-v1.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/v1
         stock_root=$repo/work/tempotec-v1/rootfs ;;
     *) echo "build.sh: BOARD $board, want ap80 or v1" >&2; exit 2 ;;
 esac
@@ -112,10 +112,10 @@ toolchain() {
 }
 
 lib=(bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/link.cpp bt/sdp.cpp bt/spawn.cpp core/curves.cpp core/input.cpp
-    link/frame.cpp link/server.cpp link/session.cpp
+    link/frame.cpp link/image.cpp link/server.cpp link/session.cpp
     core/log.cpp core/markers.cpp
     core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp
-    gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/cue.cpp lib/index.cpp lib/library.cpp lib/lrc.cpp lib/m3u.cpp lib/persist.cpp lib/playlists.cpp
+    gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/artstore.cpp lib/cue.cpp lib/index.cpp lib/library.cpp lib/lrc.cpp lib/m3u.cpp lib/persist.cpp lib/playlists.cpp
     lib/ogg.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp sys/battery.cpp sys/rtc.cpp sys/sd.cpp sys/sys.cpp sys/uac.cpp
     lib/folders.cpp
     link/library.cpp ui/linklib.cpp
@@ -126,7 +126,7 @@ lib=(bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/l
     ui/linkset.cpp ui/rowdesc.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
-    tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp tests/cue_test.cpp tests/link_test.cpp
+    tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp tests/cue_test.cpp tests/link_test.cpp tests/art_test.cpp
     tests/linkset_test.cpp tests/linklib_test.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
@@ -340,7 +340,8 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     bt:500:phone:last:tap pledit:500:pick pledit:500:many pledit:500:new pledit:500:sheet pledit:500:delete plview:500 plview:500:play
     plview:500:sheet plview:500:fav plview:500:fav:play props:500:flac props:500:mp3 props:500:dsd
     props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus props:500:flac:np props:500:mp3:np props:500:dsd:np
-    props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:np)
+    props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:np bd:0 bdt7:100 bdt7:200
+    bdt8:150 bdt10:600 bdt10:1400)
 
 [[ $board == ap80 ]] && shot_list+=(settings:500:editkey:playkey settings:500:editkey:playkey:1 settings:500:editkey:playkey:2)
 [[ $board == v1 ]] && shot_list+=(settings:500:editkey:dre settings:500:editkey:dre:1 nav:500:home nav:500:hub nav:500:grid nav:500:quickplay nav:500:letter nav:500:jump
@@ -351,10 +352,13 @@ shot() {
     local bin=$1 file=$2 screen=$3
     local bat=$out/demo/battery d=$out/demo
     [[ $screen == *:low ]] && bat=$out/demo/battery-low
-    [[ $screen == props:* ]] && d=$out/demo-props
+    local art=$d/art bd=$out/fixtures/img/bd${bdw}
+    [[ $screen == props:* ]] && d=$out/demo-props art=$out/demo-props/art
+    [[ $screen == bd* ]] && art=$d/art-bd
     FUNEOS_FONTS=$out/fonts FUNEOS_FALLBACK_DIR=$fall FUNEOS_LIBRARY_ROOT=$d/root \
-        FUNEOS_DATA_DIR=$d/data FUNEOS_ART_DIR=$d/art FUNEOS_SHOT=$file FUNEOS_SHOT_SCREEN=$screen \
-        FUNEOS_BATTERY=$bat FUNEOS_SHOT_PHONE_ART=$out/fixtures/img/cover200.jpg $bin
+        FUNEOS_DATA_DIR=$d/data FUNEOS_ART_DIR=$art FUNEOS_SHOT=$file FUNEOS_SHOT_SCREEN=$screen \
+        FUNEOS_BATTERY=$bat FUNEOS_SHOT_PHONE_ART=$out/fixtures/img/cover200.jpg \
+        FUNEOS_SHOT_BACKDROP=${bd}a.jpg FUNEOS_SHOT_BACKDROP2=${bd}b.jpg $bin
 }
 
 shots() {

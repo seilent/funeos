@@ -160,6 +160,15 @@ void LinkSession::read(int64_t now)
 {
     if (closing_)
         return;
+    if (read_held_) {
+        char b;
+        ssize_t r = ::recv(fd_, &b, 1, MSG_PEEK | MSG_DONTWAIT);
+        if (r == 0)
+            close("eof");
+        else if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
+            close("read error");
+        return;
+    }
     uint8_t buf[4096];
     size_t total = 0;
     while (fd_ >= 0 && !closing_ && total < kLinkReadBytes) {
@@ -342,6 +351,8 @@ bool LinkSession::image(LinkCommand& c, int64_t now)
         if (!img_.active)
             return false;
         const LinkField* d = c.body.get("data");
+        if (c.body.has("offset") && c.body.u("offset") == 0)
+            img_.next = 0;
         if (!c.body.has("offset") || c.body.u("offset") != img_.next || !d) {
             abort_push(proto::val::ABORT_CODE::offsetMismatch, now);
             return false;

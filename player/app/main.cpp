@@ -52,6 +52,7 @@ constexpr size_t kLogCap = 256 * 1024;
 constexpr size_t kNewest = (size_t)(tok::history_rows >> kFxBits);
 constexpr int64_t kShotWall = 1791726660;
 constexpr int64_t kShotOldWall = 1530590760;
+constexpr uint64_t kArtistCap = 128ull << 20;
 
 int64_t now_ns()
 {
@@ -566,6 +567,56 @@ void shot_phone_art(App& app)
     app.phone_art(e);
 }
 
+bool shot_push(ArtService& art, const std::string& name, const std::vector<uint8_t>& jpg)
+{
+    static uint32_t push = 0;
+    uint32_t chunk = (uint32_t)(proto::maxPayload - proto::imgDataReserve);
+    PushJob b;
+    b.kind = PushJob::Begin;
+    b.push = ++push;
+    b.head.name = name;
+    b.head.total = (uint32_t)jpg.size();
+    b.head.crc = crc32(jpg.data(), jpg.size());
+    b.head.w = board::kBackdropW;
+    b.head.h = board::kBackdropH;
+    art.push(b);
+    PushDone d;
+    if (!art.take_push(d) || d.code != PushCode::Ok)
+        return false;
+    for (uint32_t off = d.offset; off < jpg.size(); off += chunk) {
+        PushJob j;
+        j.kind = PushJob::Data;
+        j.push = push;
+        j.offset = off;
+        j.bytes.assign(jpg.begin() + off, jpg.begin() + std::min<size_t>(jpg.size(), off + chunk));
+        art.push(std::move(j));
+        if (art.take_push(d))
+            return false;
+    }
+    if (d.offset < jpg.size()) {
+        PushJob e;
+        e.kind = PushJob::End;
+        e.push = push;
+        e.crc = b.head.crc;
+        art.push(e);
+        if (!art.take_push(d) || d.code != PushCode::Ok)
+            return false;
+    }
+    return true;
+}
+
+void shot_backdrops(ArtService& art, const Snapshot& snap, const std::string& path)
+{
+    std::vector<uint8_t> jpg;
+    if (path.empty() || !read_file(path, jpg, (size_t)proto::imgMaxBytes)) {
+        fprintf(stderr, "funeos: shot backdrop %s not readable\n", path.c_str());
+        return;
+    }
+    for (uint32_t i = 0; i < snap.artists(); i++)
+        if (!shot_push(art, snap.str(snap.artist(i).name), jpg))
+            fprintf(stderr, "funeos: shot backdrop push for %s failed\n", snap.str(snap.artist(i).name));
+}
+
 void shot_model(App& app, const std::vector<std::string>& fl, int t)
 {
     app.bt_model(shot_bt(fl, t), t);
@@ -581,9 +632,12 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     Paths dirs = paths();
     ArtService art;
     TileCache tiles;
+    art.set_artists(board::kBackdropW, board::kBackdropH, (uint32_t)(proto::maxPayload - proto::imgDataReserve),
+                    (uint32_t)proto::imgMaxBytes, kArtistCap);
     if (art.start_sync(dirs.art, dirs.data))
         tiles.set_service(&art, dirs.root);
     App app(fonts, tiles);
+    app.set_backdrops(&art);
     Player player(nullptr);
     player.attach(nullptr, dirs.data, dirs.root);
     std::string battery = env("FUNEOS_BATTERY", "");
@@ -1254,6 +1308,34 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             acts.push_back({3200, [&](int t) { app.close_overlay(t); }});
             end = 3200 + num(1, 0);
         }
+    } else if (kind == "bd" || kind == "bdt7" || kind == "bdt8" || kind == "bdt10") {
+        if (snap)
+            shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
+        if (kind == "bdt7") {
+            enter_hub(1);
+            int sel = knob(2600, num(2, 1));
+            key(sel + 200, Ev::KnobSelect);
+            key(sel + 1200, Ev::KnobSelect);
+            key(sel + 3400, Ev::PlayDouble);
+            end = sel + 3400 + num(1, 0);
+        }
+        int at = kind == "bdt7" ? 0 : now_playing(1, num(2, 1));
+        if (kind == "bd") {
+            end = at + 2000 + num(1, 0);
+        } else if (kind == "bdt8") {
+            key(at + 3000, Ev::PlayDouble);
+            end = at + 3000 + num(1, 0);
+        } else if (kind == "bdt10") {
+            acts.push_back({at + 3000, [&art, &player, &snap](int) {
+                                std::vector<uint8_t> jpg;
+                                uint32_t t = player.track();
+                                if (snap && t < snap->tracks() &&
+                                    read_file(env("FUNEOS_SHOT_BACKDROP2", ""), jpg, (size_t)proto::imgMaxBytes) &&
+                                    !shot_push(art, snap->str(snap->track(t).artist), jpg))
+                                    fprintf(stderr, "funeos: shot backdrop second push failed\n");
+                            }});
+            end = at + 3000 + num(1, 0);
+        }
     } else if (kind == "np" || kind == "t8" || kind == "t9") {
         int at = now_playing(1, num(2, 1));
         if (kind == "np") {
@@ -1809,7 +1891,10 @@ int main(int argc, char** argv)
     if (library.start(so, &persist, scan_now))
         watch(library.event_fd());
     std::atomic<bool> hold{false};
-    if (art.start(dirs.art, dirs.data, &persist, &hold)) {
+    art.set_artists(board::kBackdropW, board::kBackdropH, (uint32_t)(proto::maxPayload - proto::imgDataReserve),
+                    (uint32_t)proto::imgMaxBytes, kArtistCap);
+    bool art_up = art.start(dirs.art, dirs.data, &persist, &hold);
+    if (art_up) {
         tiles.set_service(&art, dirs.root);
         watch(art.event_fd());
     }
@@ -1938,6 +2023,7 @@ int main(int argc, char** argv)
     favs.attach(&persist, dirs.root, dirs.data);
     app.set_favorites(&favs);
     app.set_lyrics_source(&art);
+    app.set_backdrops(&art);
     rd.favs = &favs;
     favs.reread(&art);
     std::unique_ptr<SysAdapter> link;
@@ -1969,8 +2055,11 @@ int main(int argc, char** argv)
     lh.backdrop_h = (uint16_t)board::kBackdropH;
     lh.features = (1ull << proto::feature::settings) | (1ull << proto::feature::eq);
     lh.features |= 1ull << proto::feature::library | 1ull << proto::feature::queue;
+    if (art_up)
+        lh.features |= 1ull << proto::feature::image;
     LinkServer companion(app, lh);
     companion.set_epoll(ep);
+    companion.set_art(&art);
     app.set_link(&companion);
     printf("funeos: start %s%s, debug log %s\n", FUNEOS_VERSION, safe ? ", safe" : "", log_info_on() ? "on" : "off");
     log_info("funeos: present %s, fonts %s, library %s, healthy after %d s\n", p.describe().c_str(), font_dir.c_str(),
@@ -2120,6 +2209,7 @@ int main(int argc, char** argv)
                         favs.loaded(fr.status, fr.bytes);
                     else
                         app.file_read(fr);
+                companion.art_done(nms);
             } else if (sys && fd == sys->fd()) {
                 sys->on_uevent();
             } else if (relay_watched && fd == relay.event_fd()) {

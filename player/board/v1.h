@@ -9,7 +9,7 @@ constexpr const char* kName = "v1";
 
 constexpr int kScreenW = 240;
 constexpr int kScreenH = 320;
-constexpr int kBackdropW = 256, kBackdropH = 320;
+constexpr int kBackdropW = kScreenW, kBackdropH = kScreenH;
 constexpr int kFbBpp = 16;
 constexpr int kFbRed = 11, kFbGreen = 5, kFbBlue = 0;
 constexpr bool kFbRotated = false;

@@ -1,0 +1,479 @@
+#include "artstore.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "section.h"
+#include "util.h"
+
+namespace fd {
+
+namespace {
+
+constexpr char kInfoMagic[6] = {'F', 'D', 'A', 'R', 'T', '2'};
+constexpr size_t kMaxParts = 4;
+
+std::string hex16(uint64_t key)
+{
+    char b[24];
+    snprintf(b, sizeof b, "%016llx", (unsigned long long)key);
+    return b;
+}
+
+std::string info_bytes(const ArtistEntry& e)
+{
+    std::string b(kInfoMagic, sizeof kInfoMagic);
+    auto put16 = [&](size_t n) {
+        b.push_back((char)(n & 0xFF));
+        b.push_back((char)(n >> 8 & 0xFF));
+    };
+    for (int i = 0; i < 4; i++)
+        b.push_back((char)(e.crc >> (8 * i) & 0xFF));
+    for (int i = 0; i < 4; i++)
+        b.push_back((char)(e.size >> (8 * i) & 0xFF));
+    put16(e.name.size());
+    b += e.name;
+    put16(e.mbid.size());
+    b += e.mbid;
+    return b;
+}
+
+bool parse_info(const std::vector<uint8_t>& b, ArtistEntry& e)
+{
+    if (b.size() < sizeof kInfoMagic + 12 || memcmp(b.data(), kInfoMagic, sizeof kInfoMagic) != 0)
+        return false;
+    size_t at = sizeof kInfoMagic;
+    auto get32 = [&] {
+        uint32_t v = (uint32_t)b[at] | (uint32_t)b[at + 1] << 8 | (uint32_t)b[at + 2] << 16 | (uint32_t)b[at + 3] << 24;
+        at += 4;
+        return v;
+    };
+    e.crc = get32();
+    e.size = get32();
+    auto take = [&](std::string& out) {
+        if (at + 2 > b.size())
+            return false;
+        size_t n = (size_t)b[at] | (size_t)b[at + 1] << 8;
+        at += 2;
+        if (at + n > b.size())
+            return false;
+        out.assign((const char*)b.data() + at, n);
+        at += n;
+        return true;
+    };
+    return take(e.name) && take(e.mbid) && at == b.size();
+}
+
+bool pwrite_all(int fd, const uint8_t* p, size_t n, off_t off)
+{
+    while (n > 0) {
+        ssize_t r = pwrite(fd, p, n, off);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0) {
+            if (r == 0)
+                errno = EIO;
+            return false;
+        }
+        p += r;
+        n -= (size_t)r;
+        off += r;
+    }
+    return true;
+}
+
+bool same_head(const ImgHead& a, const ImgHead& b)
+{
+    return a.name == b.name && a.total == b.total && a.crc == b.crc && a.w == b.w && a.h == b.h;
+}
+
+}
+
+uint64_t artist_key(std::string_view name) { return hash64(fold_lower(trim(name))); }
+
+bool jpeg_frame(const uint8_t* b, size_t n, int& w, int& h)
+{
+    if (n < 4 || b[0] != 0xFF || b[1] != 0xD8)
+        return false;
+    size_t i = 2;
+    while (i + 4 <= n) {
+        if (b[i] != 0xFF)
+            return false;
+        if (b[i + 1] == 0xFF) {
+            i++;
+            continue;
+        }
+        int m = b[i + 1];
+        size_t len = (size_t)b[i + 2] << 8 | b[i + 3];
+        if (m == 0xC0 || m == 0xC1) {
+            if (i + 10 > n)
+                return false;
+            h = b[i + 5] << 8 | b[i + 6];
+            w = b[i + 7] << 8 | b[i + 8];
+            return b[i + 9] == 1 || b[i + 9] == 3;
+        }
+        if ((m >= 0xC2 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC) || m == 0xDA)
+            return false;
+        i += 2 + len;
+    }
+    return false;
+}
+
+void ArtistStore::open(const std::string& art, int w, int h, uint32_t chunk, uint32_t max_bytes, uint64_t cap)
+{
+    art_ = art;
+    w_ = w;
+    h_ = h;
+    chunk_ = std::max<uint32_t>(1, chunk);
+    max_ = max_bytes;
+    cap_ = cap;
+}
+
+void ArtistStore::close()
+{
+    if (fd_ >= 0)
+        ::close(fd_);
+    fd_ = -1;
+    cur_ = 0;
+}
+
+void ArtistStore::reset()
+{
+    close();
+    parts_.clear();
+    std::string dir = art_ + "/push";
+    if (DIR* d = opendir(dir.c_str())) {
+        while (dirent* e = readdir(d))
+            if (e->d_name[0] != '.')
+                unlink((dir + "/" + e->d_name).c_str());
+        closedir(d);
+    }
+    rebuild();
+}
+
+std::string ArtistStore::image_path(uint64_t key) const
+{
+    char sub[8];
+    snprintf(sub, sizeof sub, "%02x", (unsigned)(key & 0xFF));
+    return art_ + "/artist/" + sub + "/" + hex16(key) + ".jpg";
+}
+
+std::string ArtistStore::part_path(uint64_t key) const { return art_ + "/push/" + hex16(key) + ".part"; }
+
+std::vector<std::pair<uint64_t, uint32_t>> ArtistStore::keys() const
+{
+    std::vector<std::pair<uint64_t, uint32_t>> k;
+    k.reserve(entries_.size());
+    for (const ArtistEntry& e : entries_)
+        k.push_back({e.key, e.crc});
+    std::sort(k.begin(), k.end());
+    return k;
+}
+
+uint64_t ArtistStore::bytes() const
+{
+    uint64_t n = 0;
+    for (const ArtistEntry& e : entries_)
+        n += e.size;
+    return n;
+}
+
+void ArtistStore::rebuild()
+{
+    entries_.clear();
+    std::string root = art_ + "/artist";
+    DIR* d = opendir(root.c_str());
+    if (!d)
+        return;
+    while (dirent* s = readdir(d)) {
+        if (strlen(s->d_name) != 2)
+            continue;
+        std::string sub = root + "/" + s->d_name;
+        DIR* sd = opendir(sub.c_str());
+        if (!sd)
+            continue;
+        while (dirent* f = readdir(sd)) {
+            std::string fn = f->d_name;
+            if (fn.size() == 20 && fn.compare(16, 4, ".inf") == 0) {
+                if (access((sub + "/" + fn.substr(0, 16) + ".jpg").c_str(), F_OK) != 0)
+                    unlink((sub + "/" + fn).c_str());
+                continue;
+            }
+            if (fn.size() > 4 && fn.compare(fn.size() - 4, 4, ".tmp") == 0) {
+                unlink((sub + "/" + fn).c_str());
+                continue;
+            }
+            if (fn.size() != 20 || fn.compare(16, 4, ".jpg") != 0)
+                continue;
+            ArtistEntry e;
+            char* end = nullptr;
+            e.key = strtoull(fn.substr(0, 16).c_str(), &end, 16);
+            struct stat st;
+            if (!end || *end || stat((sub + "/" + fn).c_str(), &st) != 0)
+                continue;
+            e.size = (uint32_t)st.st_size;
+            e.mtime = (int64_t)st.st_mtime;
+            std::vector<uint8_t> b;
+            ArtistEntry info;
+            if (read_file(sub + "/" + fn.substr(0, 16) + ".inf", b, 4096) && parse_info(b, info)) {
+                e.name = info.name;
+                e.mbid = info.mbid;
+                e.crc = info.size == e.size ? info.crc : 0;
+            }
+            entries_.push_back(e);
+        }
+        closedir(sd);
+    }
+    closedir(d);
+    std::sort(entries_.begin(), entries_.end(),
+              [](const ArtistEntry& a, const ArtistEntry& b) { return a.key < b.key; });
+}
+
+ArtistStore::Part* ArtistStore::part(uint64_t key)
+{
+    for (Part& p : parts_)
+        if (p.key == key)
+            return &p;
+    return nullptr;
+}
+
+void ArtistStore::drop_part(uint64_t key)
+{
+    if (cur_ == key)
+        close();
+    unlink(part_path(key).c_str());
+    parts_.erase(std::remove_if(parts_.begin(), parts_.end(), [&](const Part& p) { return p.key == key; }),
+                 parts_.end());
+}
+
+bool ArtistStore::cut(Part& p, uint32_t len)
+{
+    if (ftruncate(fd_, (off_t)len) != 0)
+        return false;
+    p.len = len;
+    p.crc = 0;
+    std::vector<uint8_t> b(std::min<uint32_t>(len, 65536));
+    for (uint32_t at = 0; at < len;) {
+        size_t n = std::min<size_t>(b.size(), len - at);
+        ssize_t r = pread(fd_, b.data(), n, (off_t)at);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            return false;
+        p.crc = crc32(b.data(), (size_t)r, p.crc);
+        at += (uint32_t)r;
+    }
+    return true;
+}
+
+PushCode ArtistStore::begin(const ImgHead& h, uint32_t& offset, uint32_t& prefix_crc)
+{
+    offset = prefix_crc = 0;
+    close();
+    if (trim(h.name).empty() || h.total == 0)
+        return PushCode::BadValue;
+    if (h.total > max_)
+        return PushCode::TooBig;
+    if (h.w != w_ || h.h != h_)
+        return PushCode::BadValue;
+    uint64_t key = artist_key(h.name);
+    for (const ArtistEntry& e : entries_)
+        if (e.key == key && e.crc == h.crc && e.size == h.total) {
+            offset = h.total;
+            prefix_crc = h.crc;
+            return PushCode::Ok;
+        }
+    if (!mkdirs(art_ + "/push"))
+        return PushCode::Busy;
+    Part* p = part(key);
+    if (p && !same_head(p->head, h)) {
+        drop_part(key);
+        p = nullptr;
+    }
+    bool fresh = !p;
+    fd_ = ::open(part_path(key).c_str(), O_RDWR | O_CREAT | O_CLOEXEC | (fresh ? O_TRUNC : 0), 0644);
+    if (fd_ < 0) {
+        if (p)
+            drop_part(key);
+        return errno == ENOSPC ? PushCode::NoSpace : PushCode::Busy;
+    }
+    if (fresh) {
+        Part np;
+        np.key = key;
+        np.head = h;
+        parts_.push_back(np);
+        p = &parts_.back();
+    }
+    p->seq = ++seq_;
+    struct stat st;
+    if (fstat(fd_, &st) != 0 || (uint64_t)st.st_size != p->len) {
+        p->len = 0;
+        p->crc = 0;
+        if (ftruncate(fd_, 0) != 0) {
+            drop_part(key);
+            return PushCode::WriteError;
+        }
+    }
+    uint32_t whole = p->len / chunk_ * chunk_;
+    if (whole >= h.total)
+        whole = (h.total - 1) / chunk_ * chunk_;
+    if (whole != p->len && !cut(*p, whole)) {
+        drop_part(key);
+        return PushCode::WriteError;
+    }
+    cur_ = key;
+    while (parts_.size() > kMaxParts) {
+        auto old = std::min_element(parts_.begin(), parts_.end(),
+                                    [](const Part& a, const Part& b) { return a.seq < b.seq; });
+        drop_part(old->key);
+    }
+    p = part(key);
+    offset = p->len;
+    prefix_crc = p->len ? p->crc : 0;
+    return PushCode::Ok;
+}
+
+PushCode ArtistStore::data(uint32_t offset, const uint8_t* b, size_t n)
+{
+    Part* p = cur_ ? part(cur_) : nullptr;
+    if (!p || fd_ < 0)
+        return PushCode::Busy;
+    if (offset == 0 && p->len > 0 && !cut(*p, 0))
+        return PushCode::WriteError;
+    if (offset != p->len)
+        return PushCode::WriteError;
+    if ((uint64_t)p->len + n > p->head.total)
+        return PushCode::BadValue;
+    if (!pwrite_all(fd_, b, n, (off_t)p->len)) {
+        int e = errno;
+        if (ftruncate(fd_, (off_t)p->len) != 0)
+            p->len = 0;
+        return e == ENOSPC ? PushCode::NoSpace : PushCode::WriteError;
+    }
+    p->len += (uint32_t)n;
+    p->crc = crc32(b, n, p->crc);
+    return PushCode::Ok;
+}
+
+PushCode ArtistStore::end(uint32_t crc)
+{
+    Part* p = cur_ ? part(cur_) : nullptr;
+    if (!p || fd_ < 0) {
+        close();
+        return PushCode::Refused;
+    }
+    uint64_t key = p->key;
+    ImgHead head = p->head;
+    if (p->len != head.total) {
+        close();
+        return PushCode::BadValue;
+    }
+    if (crc != head.crc || p->crc != head.crc) {
+        drop_part(key);
+        return PushCode::Crc;
+    }
+    std::vector<uint8_t> b(head.total);
+    size_t got = 0;
+    while (got < b.size()) {
+        ssize_t r = pread(fd_, b.data() + got, b.size() - got, (off_t)got);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            break;
+        got += (size_t)r;
+    }
+    int w = 0, h = 0;
+    if (got != b.size() || crc32(b.data(), b.size()) != head.crc) {
+        drop_part(key);
+        return PushCode::Crc;
+    }
+    if (!jpeg_frame(b.data(), b.size(), w, h) || w != w_ || h != h_) {
+        drop_part(key);
+        return PushCode::BadValue;
+    }
+    std::string jpg = image_path(key), info = jpg.substr(0, jpg.size() - 4) + ".inf";
+    if (!mkdirs(dir_of(jpg))) {
+        close();
+        return PushCode::Busy;
+    }
+    ArtistEntry e;
+    e.key = key;
+    e.name = head.name;
+    e.mbid = head.mbid;
+    e.crc = head.crc;
+    e.size = head.total;
+    unlink(info.c_str());
+    if (fsync(fd_) != 0 || rename(part_path(key).c_str(), jpg.c_str()) != 0) {
+        int err = errno;
+        close();
+        return err == ENOSPC ? PushCode::NoSpace : PushCode::WriteError;
+    }
+    std::string ib = info_bytes(e);
+    errno = 0;
+    if (!write_atomic(info, ib.data(), ib.size(), info + ".tmp")) {
+        int err = errno;
+        close();
+        unlink(jpg.c_str());
+        parts_.erase(std::remove_if(parts_.begin(), parts_.end(), [&](const Part& q) { return q.key == key; }),
+                     parts_.end());
+        entries_.erase(
+            std::remove_if(entries_.begin(), entries_.end(), [&](const ArtistEntry& x) { return x.key == key; }),
+            entries_.end());
+        return err == ENOSPC ? PushCode::NoSpace : PushCode::WriteError;
+    }
+    fsync_dir(dir_of(jpg));
+    struct stat st;
+    e.mtime = stat(jpg.c_str(), &st) == 0 ? (int64_t)st.st_mtime : 0;
+    close();
+    parts_.erase(std::remove_if(parts_.begin(), parts_.end(), [&](const Part& q) { return q.key == key; }),
+                 parts_.end());
+    entries_.erase(std::remove_if(entries_.begin(), entries_.end(), [&](const ArtistEntry& x) { return x.key == key; }),
+                   entries_.end());
+    entries_.insert(std::upper_bound(entries_.begin(), entries_.end(), e,
+                                     [](const ArtistEntry& a, const ArtistEntry& b) { return a.key < b.key; }),
+                    e);
+    evict(key);
+    return PushCode::Ok;
+}
+
+void ArtistStore::evict(uint64_t keep)
+{
+    uint64_t total = bytes();
+    while (total > cap_) {
+        auto old = entries_.end();
+        for (auto it = entries_.begin(); it != entries_.end(); ++it)
+            if (it->key != keep && (old == entries_.end() || it->mtime < old->mtime))
+                old = it;
+        if (old == entries_.end())
+            return;
+        std::string jpg = image_path(old->key);
+        unlink(jpg.c_str());
+        unlink((jpg.substr(0, jpg.size() - 4) + ".inf").c_str());
+        total -= old->size;
+        entries_.erase(old);
+    }
+}
+
+bool ArtistStore::remove(const std::string& name)
+{
+    uint64_t key = artist_key(name);
+    if (part(key))
+        drop_part(key);
+    auto it = std::find_if(entries_.begin(), entries_.end(), [&](const ArtistEntry& e) { return e.key == key; });
+    if (it == entries_.end())
+        return false;
+    std::string jpg = image_path(key);
+    unlink(jpg.c_str());
+    unlink((jpg.substr(0, jpg.size() - 4) + ".inf").c_str());
+    fsync_dir(dir_of(jpg));
+    entries_.erase(it);
+    return true;
+}
+
+}

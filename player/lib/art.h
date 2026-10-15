@@ -12,6 +12,7 @@
 #include "../core/fx.h"
 #include "../gfx/canvas.h"
 #include "arena.h"
+#include "artstore.h"
 #include "lrc.h"
 #include "tags.h"
 
@@ -46,6 +47,7 @@ struct Thumbs {
 
 ArtStatus decode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, Arena& arena, Thumbs& out, std::string* why);
 ArtStatus decode_art_mem(const uint8_t* p, size_t n, Arena& arena, Thumbs& out, std::string* why);
+ArtStatus decode_backdrop(const uint8_t* p, size_t n, int w, int h, Arena& arena, Image& out, std::string* why);
 
 std::string thumb_path(const std::string& root, int px, uint64_t id);
 std::vector<uint8_t> thumb_encode(const ArtSource& s, int px, const std::vector<uint32_t>& mem);
@@ -66,6 +68,29 @@ struct FileRead {
     std::vector<LrcLine> lines;
 };
 
+struct PushJob {
+    enum Kind : uint8_t { Begin, Data, End, List, Del };
+    Kind kind = Begin;
+    uint32_t id = 0, push = 0, offset = 0, crc = 0;
+    ImgHead head;
+    std::vector<uint8_t> bytes;
+    std::string name;
+};
+
+struct PushDone {
+    PushJob::Kind kind = PushJob::Begin;
+    uint32_t id = 0, push = 0, offset = 0, crc = 0;
+    PushCode code = PushCode::Ok;
+    std::vector<ArtistEntry> entries;
+};
+
+struct BackdropDone {
+    uint64_t key = 0;
+    uint32_t crc = 0;
+    bool ok = false;
+    Image img;
+};
+
 class ArtService {
 public:
     ~ArtService();
@@ -82,6 +107,13 @@ public:
     void fetch_lyrics(const std::string& path);
     bool running() const { return th_.joinable(); }
     bool take_file(FileRead& out);
+    void set_artists(int w, int h, uint32_t chunk, uint32_t max_bytes, uint64_t cap);
+    void push(PushJob j);
+    bool take_push(PushDone& out);
+    size_t push_backlog() const { return backlog_.load(); }
+    void backdrop(uint64_t key, uint32_t crc);
+    bool take_backdrop(BackdropDone& out);
+    bool take_keys(std::vector<std::pair<uint64_t, uint32_t>>& out);
     uint32_t decoded() const { return decoded_.load(); }
     long peak_anon_kb() const { return peak_anon_.load(); }
 
@@ -111,6 +143,11 @@ private:
     void clear_inflight();
     void recover();
     void post(ArtResult r);
+    void wake();
+    void push_job(PushJob& j);
+    void push_busy(const PushJob& j);
+    void decode_backdrop_job(uint64_t key, uint32_t crc);
+    void publish_keys();
     void time_job(Timing& t, int64_t start, std::initializer_list<int64_t> parts);
     void log_timing(int64_t now, bool all);
 
@@ -126,6 +163,18 @@ private:
     std::deque<Read> reads_;
     std::deque<FileRead> read_done_;
     std::vector<Bad> bad_;
+    ArtistStore store_;
+    std::deque<PushJob> pushes_;
+    std::deque<PushDone> push_done_;
+    std::deque<BackdropDone> bd_done_;
+    std::vector<std::pair<uint64_t, uint32_t>> keys_;
+    uint64_t bd_want_ = 0, cap_ = 0;
+    int bd_w_ = 0, bd_h_ = 0;
+    uint32_t chunk_ = 0, max_bytes_ = 0, bd_want_crc_ = 0;
+    uint32_t active_push_ = 0, failed_push_ = 0;
+    PushCode failed_code_ = PushCode::Ok;
+    std::atomic<size_t> backlog_{0};
+    bool artists_ = false, reindex_ = false, keys_new_ = false, bd_pending_ = false;
     bool quit_ = false, sync_ = false, held_ = false, busy_ = false;
     int efd_ = -1;
     std::atomic<uint32_t> decoded_{0};

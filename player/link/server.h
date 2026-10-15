@@ -11,8 +11,10 @@
 namespace fd {
 
 class App;
+class ArtService;
 class Snapshot;
 struct PlaylistSet;
+struct PushDone;
 
 struct LinkSig {
     uint64_t track = 0;
@@ -50,6 +52,8 @@ public:
     LinkServer& operator=(const LinkServer&) = delete;
 
     void set_epoll(int ep) { ep_ = ep; }
+    void set_art(ArtService* a) { art_ = a; }
+    void art_done(int64_t now);
     void open(int fd, const std::string& device, bool refused, int64_t now);
     void end(const std::string& device, const std::string& why);
     void bye(uint8_t reason, int64_t now);
@@ -64,9 +68,9 @@ private:
     struct Peer {
         std::unique_ptr<LinkSession> s;
         std::string device;
-        uint32_t gen = 0;
+        uint32_t gen = 0, push = 0;
         bool refused = false, hello = false;
-        int fd = -1, events = 0;
+        int fd = -1, events = -1;
         uint32_t schema = 0, settings = 0;
         std::string eq[2];
     };
@@ -75,6 +79,9 @@ private:
     void watch(Peer& p);
     void unwatch(int fd);
     void state(Peer& p, int64_t now);
+    void image(Peer& p, LinkCommand& c, int64_t now);
+    void image_done(PushDone& d, int64_t now);
+    Peer* peer(uint32_t gen);
     uint32_t lib_rev();
     bool feature(int bit) const { return (hello_.features >> bit) & 1; }
     void refresh(int64_t now, bool settings_due, bool schema_due);
@@ -89,8 +96,16 @@ private:
     bool pages(Peer& p, uint8_t type, const LinkWriter& head, const uint8_t tags[4], uint32_t& at, uint32_t end,
                uint32_t total, const std::function<void(uint32_t, LinkWriter&)>& rec, int64_t now);
 
+    struct Pending {
+        uint32_t id = 0, gen = 0, offset = 0, count = 0;
+        LinkCommand c;
+    };
+
     App& app_;
     LinkHello hello_;
+    ArtService* art_ = nullptr;
+    std::vector<Pending> pending_;
+    uint32_t req_ = 0, push_ = 0;
     std::vector<std::unique_ptr<Peer>> peers_;
     Peer* ticking_ = nullptr;
     int ep_ = -1;

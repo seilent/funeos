@@ -276,6 +276,21 @@ void j_skip(j_decompress_ptr c, long n)
 
 void j_term(j_decompress_ptr) {}
 
+void j_source(jpeg_decompress_struct& c, Stream& s)
+{
+    JSrc* src = (JSrc*)(*c.mem->alloc_small)((j_common_ptr)&c, JPOOL_PERMANENT, sizeof(JSrc));
+    src->buf = (JOCTET*)(*c.mem->alloc_small)((j_common_ptr)&c, JPOOL_PERMANENT, kSrcBuf);
+    src->s = &s;
+    src->pub.init_source = j_init;
+    src->pub.fill_input_buffer = j_fill;
+    src->pub.skip_input_data = j_skip;
+    src->pub.resync_to_restart = jpeg_resync_to_restart;
+    src->pub.term_source = j_term;
+    src->pub.bytes_in_buffer = 0;
+    src->pub.next_input_byte = nullptr;
+    c.src = &src->pub;
+}
+
 uint64_t coef_bytes(const jpeg_decompress_struct& c)
 {
     uint64_t total = 0;
@@ -307,17 +322,7 @@ ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why)
     }
     jpeg_create_decompress(&c);
     created = true;
-    JSrc* src = (JSrc*)(*c.mem->alloc_small)((j_common_ptr)&c, JPOOL_PERMANENT, sizeof(JSrc));
-    src->buf = (JOCTET*)(*c.mem->alloc_small)((j_common_ptr)&c, JPOOL_PERMANENT, kSrcBuf);
-    src->s = &s;
-    src->pub.init_source = j_init;
-    src->pub.fill_input_buffer = j_fill;
-    src->pub.skip_input_data = j_skip;
-    src->pub.resync_to_restart = jpeg_resync_to_restart;
-    src->pub.term_source = j_term;
-    src->pub.bytes_in_buffer = 0;
-    src->pub.next_input_byte = nullptr;
-    c.src = &src->pub;
+    j_source(c, s);
     jpeg_read_header(&c, TRUE);
     if (c.jpeg_color_space != JCS_GRAYSCALE && c.jpeg_color_space != JCS_YCbCr && c.jpeg_color_space != JCS_RGB) {
         if (why)
@@ -365,6 +370,59 @@ ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why)
     if (!build_sizes(arena, acc, out)) {
         if (why)
             *why = "arena spent while scaling";
+        return ArtStatus::Failed;
+    }
+    return ArtStatus::Ok;
+}
+
+ArtStatus jpeg_full(Stream& s, int w, int h, Image& out, std::string* why)
+{
+    jpeg_decompress_struct c;
+    JErr err;
+    std::vector<uint32_t> row((size_t)std::max(w, 1));
+    memset(&c, 0, sizeof c);
+    c.err = jpeg_std_error(&err.pub);
+    err.pub.error_exit = j_exit;
+    err.pub.emit_message = j_emit;
+    err.pub.output_message = j_output;
+    volatile bool created = false;
+    if (setjmp(err.jump)) {
+        if (why)
+            *why = err.msg;
+        if (created)
+            jpeg_destroy_decompress(&c);
+        return ArtStatus::Failed;
+    }
+    jpeg_create_decompress(&c);
+    created = true;
+    j_source(c, s);
+    jpeg_read_header(&c, TRUE);
+    if (jpeg_has_multiple_scans(&c) || (int)c.image_width != w || (int)c.image_height != h ||
+        (c.jpeg_color_space != JCS_GRAYSCALE && c.jpeg_color_space != JCS_YCbCr && c.jpeg_color_space != JCS_RGB)) {
+        if (why)
+            *why = "not a baseline " + std::to_string(w) + "x" + std::to_string(h) + " image";
+        jpeg_destroy_decompress(&c);
+        return ArtStatus::Failed;
+    }
+    c.out_color_space = JCS_EXT_BGRX;
+    jpeg_start_decompress(&c);
+    out.w = w;
+    out.h = h;
+    out.mem.assign((size_t)w * h, 0);
+    while (c.output_scanline < c.output_height) {
+        int y = (int)c.output_scanline;
+        JSAMPROW rows[1] = {(JSAMPROW)row.data()};
+        jpeg_read_scanlines(&c, rows, 1);
+        uint32_t* col = out.mem.data() + (size_t)(w - 1) * h + y;
+        for (int x = 0; x < w; x++, col -= h)
+            *col = row[(size_t)x] & 0xFFFFFF;
+    }
+    jpeg_finish_decompress(&c);
+    jpeg_destroy_decompress(&c);
+    created = false;
+    if (err.truncated) {
+        if (why)
+            *why = "truncated";
         return ArtStatus::Failed;
     }
     return ArtStatus::Ok;
@@ -535,6 +593,18 @@ ArtStatus decode_art_mem(const uint8_t* p, size_t n, Arena& arena, Thumbs& out, 
     return decode(s, ArtKind::None, arena, out, why);
 }
 
+ArtStatus decode_backdrop(const uint8_t* p, size_t n, int w, int h, Arena& arena, Image& out, std::string* why)
+{
+    Stream s{-1, 0, n, 0, p};
+    arena.bind();
+    ArtStatus st = jpeg_full(s, w, h, out, why);
+    Arena::unbind();
+    arena.reset();
+    if (st != ArtStatus::Ok)
+        out = Image{};
+    return st;
+}
+
 uint64_t art_id(const std::string& path, uint32_t off) { return hash64(path + "|" + std::to_string(off)); }
 
 std::string thumb_path(const std::string& root, int px, uint64_t id)
@@ -588,6 +658,8 @@ bool ArtService::start(const std::string& cache_root, const std::string& data_di
     data_ = data_dir;
     persist_ = persist;
     hold_ = hold;
+    if (artists_)
+        store_.open(root_, bd_w_, bd_h_, chunk_, max_bytes_, cap_);
     efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (efd_ < 0 || !arena_.init(kArtArena))
         return false;
@@ -605,6 +677,11 @@ bool ArtService::start_sync(const std::string& cache_root, const std::string& da
         return false;
     sync_ = true;
     recover();
+    if (artists_) {
+        store_.open(root_, bd_w_, bd_h_, chunk_, max_bytes_, cap_);
+        store_.reset();
+        publish_keys();
+    }
     return true;
 }
 
@@ -652,8 +729,30 @@ void ArtService::hold(bool on)
     std::unique_lock<std::mutex> l(mu_);
     held_ = on;
     cv_.notify_all();
-    if (on)
-        cv_.wait(l, [this] { return !busy_; });
+    if (!on) {
+        reindex_ = artists_;
+        return;
+    }
+    cv_.wait(l, [this] { return !busy_; });
+    if (!artists_)
+        return;
+    bool posted = !pushes_.empty() || store_.pushing();
+    for (const PushJob& j : pushes_)
+        if (j.kind != PushJob::Data)
+            push_busy(j);
+    pushes_.clear();
+    backlog_ = 0;
+    if (store_.pushing() && active_push_) {
+        PushJob a;
+        a.kind = PushJob::Data;
+        a.push = active_push_;
+        push_busy(a);
+    }
+    store_.close();
+    active_push_ = 0;
+    l.unlock();
+    if (posted)
+        wake();
 }
 
 bool ArtService::take(ArtResult& r)
@@ -707,6 +806,191 @@ void ArtService::post(ArtResult r)
     uint64_t one = 1;
     ssize_t n = write(efd_, &one, sizeof one);
     (void)n;
+}
+
+void ArtService::wake()
+{
+    uint64_t one = 1;
+    ssize_t n = write(efd_, &one, sizeof one);
+    (void)n;
+}
+
+void ArtService::set_artists(int w, int h, uint32_t chunk, uint32_t max_bytes, uint64_t cap)
+{
+    bd_w_ = w;
+    bd_h_ = h;
+    chunk_ = chunk;
+    max_bytes_ = max_bytes;
+    cap_ = cap;
+    artists_ = true;
+}
+
+void ArtService::publish_keys()
+{
+    std::vector<std::pair<uint64_t, uint32_t>> k = store_.keys();
+    std::lock_guard<std::mutex> l(mu_);
+    keys_ = std::move(k);
+    keys_new_ = true;
+}
+
+void ArtService::push_busy(const PushJob& j)
+{
+    if (j.kind == PushJob::Data && (j.push != active_push_ || !active_push_))
+        return;
+    PushDone d;
+    d.kind = j.kind;
+    d.id = j.id;
+    d.push = j.push;
+    d.code = PushCode::Busy;
+    push_done_.push_back(std::move(d));
+    if (j.kind == PushJob::Data)
+        active_push_ = 0;
+}
+
+void ArtService::push(PushJob j)
+{
+    if (sync_) {
+        push_job(j);
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (held_ || !artists_) {
+            push_busy(j);
+        } else {
+            if (j.kind == PushJob::Begin) {
+                for (auto it = pushes_.begin(); it != pushes_.end();) {
+                    if (it->kind == PushJob::Data) {
+                        backlog_ -= it->bytes.size();
+                        it = pushes_.erase(it);
+                    } else {
+                        ++it;
+                    }
+                }
+            }
+            if (j.kind == PushJob::Data)
+                backlog_ += j.bytes.size();
+            pushes_.push_back(std::move(j));
+            cv_.notify_one();
+            return;
+        }
+    }
+    wake();
+}
+
+bool ArtService::take_push(PushDone& out)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (push_done_.empty())
+        return false;
+    out = std::move(push_done_.front());
+    push_done_.pop_front();
+    return true;
+}
+
+void ArtService::push_job(PushJob& j)
+{
+    PushDone d;
+    d.kind = j.kind;
+    d.id = j.id;
+    d.push = j.push;
+    bool post = true, keys = false;
+    switch (j.kind) {
+    case PushJob::Begin:
+        d.code = store_.begin(j.head, d.offset, d.crc);
+        active_push_ = d.code == PushCode::Ok && d.offset < j.head.total ? j.push : 0;
+        break;
+    case PushJob::Data:
+        if (j.push != active_push_ || !active_push_) {
+            post = false;
+            break;
+        }
+        d.code = store_.data(j.offset, j.bytes.data(), j.bytes.size());
+        d.offset = j.offset;
+        post = d.code != PushCode::Ok;
+        if (post) {
+            active_push_ = 0;
+            failed_push_ = j.push;
+            failed_code_ = d.code;
+        }
+        break;
+    case PushJob::End:
+        if (j.push != active_push_ || !active_push_) {
+            d.code = j.push && j.push == failed_push_ ? failed_code_ : PushCode::Refused;
+            break;
+        }
+        active_push_ = 0;
+        d.code = store_.end(j.crc);
+        keys = d.code == PushCode::Ok;
+        break;
+    case PushJob::List:
+        d.entries = store_.entries();
+        break;
+    case PushJob::Del:
+        keys = store_.remove(j.name);
+        break;
+    }
+    if (keys)
+        publish_keys();
+    std::lock_guard<std::mutex> l(mu_);
+    if (post)
+        push_done_.push_back(std::move(d));
+}
+
+void ArtService::backdrop(uint64_t key, uint32_t crc)
+{
+    if (sync_) {
+        decode_backdrop_job(key, crc);
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        bd_want_ = key;
+        bd_want_crc_ = crc;
+        bd_pending_ = key != 0;
+    }
+    cv_.notify_one();
+}
+
+void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc)
+{
+    BackdropDone d;
+    d.key = key;
+    d.crc = crc;
+    std::vector<uint8_t> b;
+    std::string why;
+    int64_t t0 = timing_ns();
+    if (artists_ && key && read_file(store_.image_path(key), b, kArtArena)) {
+        d.ok = decode_backdrop(b.data(), b.size(), bd_w_, bd_h_, arena_, d.img, &why) ==
+               ArtStatus::Ok;
+        if (!d.ok)
+            fprintf(stderr, "funeos: backdrop %016llx: %s\n", (unsigned long long)key, why.c_str());
+    }
+    if (t0)
+        log_info("funeos: backdrop %016llx %s in %.1f ms\n", (unsigned long long)key, d.ok ? "decoded" : "failed",
+                 ms(mono_ns() - t0));
+    std::lock_guard<std::mutex> l(mu_);
+    bd_done_.push_back(std::move(d));
+}
+
+bool ArtService::take_backdrop(BackdropDone& out)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (bd_done_.empty())
+        return false;
+    out = std::move(bd_done_.back());
+    bd_done_.clear();
+    return true;
+}
+
+bool ArtService::take_keys(std::vector<std::pair<uint64_t, uint32_t>>& out)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (!keys_new_)
+        return false;
+    out = keys_;
+    keys_new_ = false;
+    return true;
 }
 
 bool ArtService::is_bad(const ArtSource& s) const
@@ -899,9 +1183,18 @@ void ArtService::run()
         busy_ = true;
     }
     recover();
+    if (artists_) {
+        store_.reset();
+        publish_keys();
+        wake();
+    }
     for (;;) {
         Job j;
         Read rd;
+        PushJob pj;
+        uint64_t bk = 0;
+        uint32_t bc = 0;
+        int task = 0;
         bool read = false, scan = false;
         if (hits_.n || misses_.n || fails_.n)
             log_timing(mono_ns(), false);
@@ -910,7 +1203,9 @@ void ArtService::run()
             busy_ = false;
             cv_.notify_all();
             auto ready = [this] {
-                return quit_ || ((!jobs_.empty() || !reads_.empty() || !deferred_.empty()) && !held_);
+                return quit_ || ((!jobs_.empty() || !reads_.empty() || !deferred_.empty() || !pushes_.empty() ||
+                                  bd_pending_ || reindex_) &&
+                                 !held_);
             };
             if (hits_.n || misses_.n || fails_.n) {
                 if (!cv_.wait_for(l, std::chrono::seconds(1), ready))
@@ -919,24 +1214,54 @@ void ArtService::run()
                 cv_.wait(l, ready);
             if (quit_)
                 break;
-            scan = hold_ && hold_->load();
-            if (!scan && !deferred_.empty()) {
-                jobs_.insert(jobs_.begin(), std::make_move_iterator(deferred_.begin()),
-                             std::make_move_iterator(deferred_.end()));
-                deferred_.clear();
-            }
-            if (!reads_.empty()) {
-                rd = std::move(reads_.front());
-                reads_.pop_front();
-                read = true;
-            } else if (scan && jobs_.empty()) {
-                cv_.wait_for(l, std::chrono::milliseconds(200));
-                continue;
-            } else {
-                j = std::move(jobs_.back());
-                jobs_.pop_back();
+            if (reindex_) {
+                reindex_ = false;
+                task = 1;
+            } else if (!pushes_.empty()) {
+                pj = std::move(pushes_.front());
+                pushes_.pop_front();
+                if (pj.kind == PushJob::Data)
+                    backlog_ -= pj.bytes.size();
+                task = 2;
+            } else if (bd_pending_) {
+                bk = bd_want_;
+                bc = bd_want_crc_;
+                bd_pending_ = false;
+                task = 3;
             }
             busy_ = true;
+            if (!task) {
+                scan = hold_ && hold_->load();
+                if (!scan && !deferred_.empty()) {
+                    jobs_.insert(jobs_.begin(), std::make_move_iterator(deferred_.begin()),
+                                 std::make_move_iterator(deferred_.end()));
+                    deferred_.clear();
+                }
+                if (!reads_.empty()) {
+                    rd = std::move(reads_.front());
+                    reads_.pop_front();
+                    read = true;
+                } else if (scan && jobs_.empty()) {
+                    busy_ = false;
+                    cv_.wait_for(l, std::chrono::milliseconds(200));
+                    continue;
+                } else {
+                    j = std::move(jobs_.back());
+                    jobs_.pop_back();
+                }
+            }
+        }
+        if (task == 1) {
+            store_.reset();
+            publish_keys();
+        } else if (task == 2) {
+            push_job(pj);
+        } else if (task == 3) {
+            decode_backdrop_job(bk, bc);
+        }
+        if (task) {
+            wake();
+            continue;
         }
         if (!read) {
             if (!scan)

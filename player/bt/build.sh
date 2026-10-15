@@ -299,7 +299,7 @@ st_bluez() {
     unpack bluez-5.87.tar.xz bluez-5.87
     rm -rf "$B/bluez" "$out/stage/bluez" && mkdir -p "$B/bluez" && cd "$B/bluez"
     "$S/bluez-5.87/configure" --host=$H --prefix=/usr --sysconfdir=/etc/funeos-bt --localstatedir=/data/funeos/bt \
-        --enable-static --disable-shared --enable-library --enable-client --enable-monitor --enable-tools \
+        --enable-static --disable-shared --enable-library --enable-client --enable-monitor --enable-tools --enable-admin \
         --disable-udev --disable-cups --disable-obex --disable-mesh --disable-systemd --disable-manpages \
         --disable-hog --disable-hid --disable-network --disable-midi --disable-bap --disable-bass --disable-mcp \
         --disable-vcp --disable-micp --disable-ccp --disable-csip --disable-asha --disable-hfp --disable-tmap \

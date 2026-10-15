@@ -40,6 +40,7 @@
 #include "../ui/player.h"
 #include "../ui/size.h"
 #include "../ui/tiles.h"
+#include "stats.h"
 #ifdef FD_ALSA
 #include "../audio/src/alsa.h"
 #endif
@@ -118,113 +119,6 @@ int read_battery(const std::string& path)
     fclose(f);
     return v < 0 ? -1 : std::min(v, 100);
 }
-
-struct PhaseStats {
-    std::vector<int> work_us;
-    std::vector<int> gap_us;
-    std::vector<int> convert_us;
-    std::vector<int> pan_us;
-    int64_t span_ns = 0;
-};
-
-struct Stats {
-    bool on = false;
-    std::vector<std::pair<std::string, PhaseStats>> ph;
-    int64_t last_end = -1, log_from = -1;
-    std::string last;
-
-    PhaseStats& at(const std::string& k)
-    {
-        for (auto& e : ph)
-            if (e.first == k)
-                return e.second;
-        ph.push_back({k, PhaseStats{}});
-        return ph.back().second;
-    }
-
-    void add(const std::string& k, int64_t t0, int64_t t1, int64_t convert_ns, int64_t pan_ns)
-    {
-        if (!on && !log_info_on())
-            return;
-        if (log_from < 0)
-            log_from = t0;
-        PhaseStats& s = at(k);
-        s.work_us.push_back((int)((t1 - t0) / 1000));
-        if (convert_ns >= 0) {
-            s.convert_us.push_back((int)(convert_ns / 1000));
-            s.pan_us.push_back((int)(pan_ns / 1000));
-        }
-        if (last_end >= 0 && last == k && t1 - last_end < 100000000) {
-            s.gap_us.push_back((int)((t1 - last_end) / 1000));
-            s.span_ns += t1 - last_end;
-        }
-        last_end = t1;
-        last = k;
-    }
-
-    static std::string summary(std::vector<int> v)
-    {
-        std::sort(v.begin(), v.end());
-        long long sum = 0;
-        for (int x : v)
-            sum += x;
-        auto ms = [](long long us) { return std::to_string(us / 1000) + "." + std::to_string(us % 1000 / 100); };
-        return "avg " + ms(sum / (long long)v.size()) + " p50 " + ms(v[v.size() / 2]) + " p95 " +
-               ms(v[v.size() * 95 / 100]) + " max " + ms(v.back());
-    }
-
-    static void line(const char* what, const std::vector<int>& v)
-    {
-        if (!v.empty())
-            printf("  %-6s %s ms\n", what, summary(v).c_str());
-    }
-
-    static std::string head(const PhaseStats& s)
-    {
-        long long fps10 = s.span_ns > 0 ? (long long)s.gap_us.size() * 10000000000LL / s.span_ns : 0;
-        int late = 0;
-        for (int g : s.gap_us)
-            if (g > 20833)
-                late++;
-        return std::to_string(s.work_us.size()) + " frames, " + std::to_string(fps10 / 10) + "." +
-               std::to_string(fps10 % 10) + " fps, " + std::to_string(late) + " late";
-    }
-
-    void log(int64_t now)
-    {
-        if (on || log_from < 0 || now - log_from < 1000000000)
-            return;
-        for (auto& e : ph) {
-            std::string l = "funeos: frames " + e.first + ": " + head(e.second);
-            auto part = [&](const char* what, const std::vector<int>& v) {
-                if (!v.empty())
-                    l += std::string(", ") + what + " " + summary(v) + " ms";
-            };
-            part("work", e.second.work_us);
-            part("convert", e.second.convert_us);
-            part("pan", e.second.pan_us);
-            part("frame", e.second.gap_us);
-            log_info("%s\n", l.c_str());
-        }
-        ph.clear();
-        log_from = -1;
-    }
-
-    void print(const Presenter& p)
-    {
-        if (!on)
-            return;
-        printf("RESULT present %s rss %ld kB anon %ld kB\n", p.describe().c_str(), rss_kb(), anon_kb());
-        for (auto& e : ph) {
-            PhaseStats& s = e.second;
-            printf("RESULT %s: %s\n", e.first.c_str(), head(s).c_str());
-            line("work", s.work_us);
-            line("convert", s.convert_us);
-            line("pan", s.pan_us);
-            line("frame", s.gap_us);
-        }
-    }
-};
 
 std::string stats_label(App& app)
 {
@@ -1922,6 +1816,8 @@ int main(int argc, char** argv)
     watch(sfd);
     watch(tfd);
     watch(hfd);
+    if (p.event_fd() >= 0)
+        watch(p.event_fd());
     for (int fd : in.fds())
         watch(fd);
     itimerspec hb{};
@@ -2157,11 +2053,12 @@ int main(int argc, char** argv)
              dirs.root.c_str(), mk.healthy_s());
 
     int64_t frame_target = 0;
-    bool armed = false, first = true, running = true;
+    bool armed = false, first = true, running = true, want_frame = false;
     std::vector<Event> evs;
     bool powered_off = false;
     auto power_off = [&]() {
         printf("funeos: power off\n");
+        p.flush();
         player.pause();
         player.save_now();
         rd.stopped = true;
@@ -2255,6 +2152,10 @@ int main(int argc, char** argv)
                 if (read(tfd, &x, sizeof x) > 0)
                     frame = true;
                 armed = false;
+            } else if (fd == p.event_fd()) {
+                uint64_t x;
+                ssize_t r = read(fd, &x, sizeof x);
+                (void)r;
             } else if (fd == hfd) {
                 uint64_t x;
                 if (read(hfd, &x, sizeof x) > 0)
@@ -2418,13 +2319,20 @@ int main(int argc, char** argv)
             running = false;
         if (secs > 0 && nms >= start_ms + secs * 1000)
             running = false;
-        if (frame && app.animating()) {
+        if (!app.animating())
+            want_frame = false;
+        else if ((frame || want_frame) && !p.claim())
+            want_frame = true;
+        else if (frame || want_frame) {
+            want_frame = false;
             std::string ph = stats_label(app);
-            p.time_pan(st.on || log_info_on());
-            int64_t a = now_ns(), c = p.convert_ns(), pn = p.pan_ns();
+            p.time_pan(st.active());
+            int64_t a = now_ns(), c = p.convert_ns(), w = p.wait_ns();
+            uint32_t q = p.posted_seq();
             app.frame(a / 1000000, p);
             int64_t b = now_ns();
-            st.add(ph, a, b, p.converts() ? p.convert_ns() - c : -1, p.pan_ns() - pn);
+            st.add(ph, a, b, p.converts() ? p.convert_ns() - c : -1, p.wait_ns() - w);
+            st.label(q, p.posted_seq(), ph);
             if (first) {
                 mk.first_frame(b / 1000000);
                 first = false;
@@ -2445,6 +2353,9 @@ int main(int argc, char** argv)
             light.set(light.level);
             light_at = -1;
         }
+        PanDone pd;
+        while (p.take_done(pd))
+            st.done(pd);
         if (app.animating())
             arm(now_ns());
         if (st.log_from >= 0)
@@ -2457,9 +2368,13 @@ int main(int argc, char** argv)
     }
     if (!lit)
         p.sleep(false);
+    p.stop();
+    PanDone pd;
+    while (p.take_done(pd))
+        st.done(pd);
     if (!lit || light_at >= 0)
         light.set(light.level);
-    st.print(p);
+    st.print(p, rss_kb(), anon_kb());
     if (!powered_off) {
         player.save_now();
         if (engine)

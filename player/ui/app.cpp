@@ -281,7 +281,7 @@ void App::play_tile(int64_t now)
     if (!player_ || !t || !qp_.tracks(*t, tracks))
         return;
     local_play([this, tracks](int64_t at) {
-        if (!player_->play(tracks, 0))
+        if (!player_->play_source(tracks, false))
             log_info("funeos: nothing to play\n");
         poll_player(at);
         front_dirty_ = true;
@@ -815,9 +815,9 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
             }, now);
             return;
         }
-        bool rings = &pg == &artist_ && artist_.on_rings();
-        local_play([this, rings, tracks, start](int64_t at) {
-            if (!(rings ? player_->play_source(tracks, false) : player_->play(tracks, start)))
+        bool whole = (&pg == &artist_ && artist_.on_rings()) || &pg == &playlists_ || &pg == &history_;
+        local_play([this, whole, tracks, start](int64_t at) {
+            if (!(whole ? player_->play_source(tracks, false) : player_->play(tracks, start)))
                 log_info("funeos: nothing to play\n");
             poll_player(at);
         }, now);
@@ -2186,8 +2186,11 @@ void App::hub_play(int64_t now)
     uint32_t start = 0;
     if (!player_ || !hub_.selection(tracks, start))
         return;
-    local_play([this, tracks, start](int64_t at) {
-        if (!player_->play(tracks, start))
+    Kind k;
+    uint32_t idx;
+    bool whole = !hub_.target(k, idx);
+    local_play([this, whole, tracks, start](int64_t at) {
+        if (!(whole ? player_->play_source(tracks, false) : player_->play(tracks, start)))
             log_info("funeos: nothing to play\n");
         poll_player(at);
     }, now);

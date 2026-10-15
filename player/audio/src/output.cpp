@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <sys/mman.h>
+#include "dsdrate.h"
 #include "engine.h"
 #include "thread.h"
 
@@ -189,6 +190,18 @@ void copy_map(const uint8_t* src, const PcmFormat& f, uint32_t n, O* o, uint32_t
     }
 }
 
+void dop_mark(uint8_t* p, uint32_t frames, OutFormat of, uint32_t ch, uint64_t at)
+{
+    int32_t* s = reinterpret_cast<int32_t*>(p);
+    uint32_t shift = of == OutFormat::S24 ? 16 : 24;
+    uint32_t keep = (1u << shift) - 1;
+    for (uint32_t i = 0; i < frames; i++) {
+        uint32_t m = uint32_t(dop_marker(at + i)) << shift;
+        for (uint32_t c = 0; c < ch; c++, s++)
+            *s = int32_t((uint32_t(*s) & keep) | m);
+    }
+}
+
 void copy_out(const uint8_t* src, const PcmFormat& f, uint32_t n, uint8_t* out, OutFormat of, uint32_t ch)
 {
     if (of == OutFormat::S16) {
@@ -218,10 +231,10 @@ void Engine::post(const EngineEvent& ev)
     events_out_.push(ev);
 }
 
-void Engine::mix_sync(MixOp op, int arg)
+bool Engine::mix_sync(MixOp op, int arg)
 {
     if (!mix_started_)
-        return;
+        return false;
     if (op == MixVolume)
         mix_want_ = arg;
     uint32_t seq = mix_req_.load(std::memory_order_relaxed) + 1;
@@ -229,12 +242,13 @@ void Engine::mix_sync(MixOp op, int arg)
     mix_req_.store(seq, std::memory_order_release);
     if (!mix_q_.push(int(op) << 16 | (arg & 0xffff))) {
         mix_req_.store(seq - 1, std::memory_order_release);
-        return;
+        return false;
     }
     sem_post(&mix_sem_);
     for (int waited = 0; waited < kMixWaitUs && int32_t(mix_done_.load(std::memory_order_acquire) - seq) < 0;
          waited += 100)
         sleep_us(100);
+    return int32_t(mix_done_.load(std::memory_order_acquire) - seq) >= 0;
 }
 
 void Engine::output_loop()
@@ -313,6 +327,10 @@ void Engine::output_loop()
     uint64_t stat_frames = 0;
 
     bool live = false, live_wait = false, live_paced = false;
+    bool dop = false;
+    bool last_dop = false;
+    bool vol_capped = false;
+    uint64_t sent = 0;
 
     int vol_target = -1;
     int vol_cur = -1;
@@ -344,7 +362,7 @@ void Engine::output_loop()
     };
 
     auto select_row = [&]() {
-        row = (eq && eq->active && open) ? eq_row(eq, fmt.rate) : nullptr;
+        row = (eq && eq->active && open && !dop) ? eq_row(eq, fmt.rate) : nullptr;
         if (row && row->count == 0 && eq->preamp_q == (1 << kCoefFrac))
             row = nullptr;
     };
@@ -488,10 +506,26 @@ void Engine::output_loop()
             mix_sync(MixFade, FadeOut);
     };
 
-    auto send = [&](const uint8_t* p, uint32_t frames) {
+    auto send = [&](uint8_t* p, uint32_t frames) {
+        if (dop)
+            dop_mark(p, frames, info.format, info.channels, sent);
         if (tapping)
             tap.add(p, size_t(frames) * info.channels * out_bytes(info.format));
         sink_->write(p, frames);
+        sent += frames;
+    };
+
+    auto idle_word = [&]() {
+        return int32_t((uint32_t(kDsdIdle) << 8 | kDsdIdle) << (info.format == OutFormat::S24 ? 0 : 8));
+    };
+
+    auto dop_idle = [&](uint32_t frames) {
+        while (frames) {
+            uint32_t m = std::min(frames, block);
+            std::fill(work_, work_ + size_t(m) * info.channels, idle_word());
+            send(reinterpret_cast<uint8_t*>(work_), m);
+            frames -= m;
+        }
     };
 
     auto write_block = [&](uint32_t frames, bool bypass) {
@@ -520,7 +554,9 @@ void Engine::output_loop()
                     o[i] = int32_t(uint32_t(sat(w[i], -(1 << 27), (1 << 27) - 1)) << 4);
             }
         }
-        if (silent_)
+        if (silent_ && dop)
+            std::fill(reinterpret_cast<int32_t*>(outbuf_), reinterpret_cast<int32_t*>(outbuf_) + samples, idle_word());
+        else if (silent_)
             memset(outbuf_, 0, size_t(samples) * out_bytes(info.format));
         if (!fade_at)
             apply_volume();
@@ -555,12 +591,33 @@ void Engine::output_loop()
 
     auto dac_open = [&](const PcmFormat& f, SinkInfo& si) {
         mix_sync(MixMute, 1);
+        dop = (f.pad & kDopFlag) != 0;
+        sent = 0;
+        if (fd::board::kDop && mixer_ && (!mix_sync(MixDop, dop) || !mix_dop_ok_.load(std::memory_order_relaxed)))
+            return false;
         if (!sink_->open(f, si))
             return false;
-        mix_sync(MixPort, kOutputPort);
+        if (dop && (!sink_->dac() || si.format == OutFormat::S16)) {
+            sink_->close();
+            return false;
+        }
+        mix_sync(MixPort, dop ? fd::board::kOutputPortDop : kOutputPort);
         mix_sync(MixFade, FadeHold);
         if (!silent_)
             mix_sync(MixMute, 0);
+        if (vol_target >= 0)
+            vol_cur = std::min(vol_cur, vol_target);
+        if (last_dop != dop && std::max(vol_target, vol_cur) > kSafeVolume) {
+            vol_cur = std::min(vol_cur, kSafeVolume);
+            if (vol_target > kSafeVolume) {
+                vol_target = kSafeVolume;
+                vol_capped = true;
+                EngineEvent ev;
+                ev.type = EngineEvent::VolumeCapped;
+                post(ev);
+            }
+        }
+        last_dop = dop;
         if (vol_cur < 0 && vol_target >= 0)
             vol_cur = 0;
         if (vol_cur >= 0)
@@ -575,6 +632,8 @@ void Engine::output_loop()
                 fade_at = 0;
                 mix_sync(MixFade, FadeIn);
             }
+            if (dop)
+                dop_idle(block);
             sink_->drain();
             update_position();
             mix_sync(MixFade, FadeHold);
@@ -635,6 +694,8 @@ void Engine::output_loop()
         begin_stat();
         eq_reset(eqst);
         open = true;
+        if (dop)
+            dop_idle(block);
         live = (r->fmt.pad & kLiveFlag) != 0;
         live_paced = (r->fmt.pad & kLivePaced) != 0;
         if (live) {
@@ -723,6 +784,8 @@ void Engine::output_loop()
         uint32_t n = replay;
         replay = 0;
         arm_fade();
+        if (dop)
+            dop_idle(block);
         rewrite(n);
     };
 
@@ -737,6 +800,8 @@ void Engine::output_loop()
                 forget_stream();
             if (open)
                 arm_fade();
+            if (open && dop)
+                dop_idle(block);
             return;
         }
         if (!open && !have_resume)
@@ -757,12 +822,16 @@ void Engine::output_loop()
                     uint64_t hw = hw_frames();
                     uint64_t pos = bounds[i].pos;
                     if (pos > hw && written - hw <= hist_count) {
+                        if (dop)
+                            fade_out();
                         sink_->flush();
                         cut_history(uint32_t(written - pos));
                         written = hw;
                         anchored = false;
-                        if (fade_at)
+                        if (fade_at || dop)
                             arm_fade();
+                        if (dop)
+                            dop_idle(block);
                         rewrite(uint32_t(pos - hw));
                     } else if (pos > hw) {
                         fade_out();
@@ -773,6 +842,8 @@ void Engine::output_loop()
                         anchored = false;
                         hist_head = hist_count = 0;
                         arm_fade();
+                        if (dop)
+                            dop_idle(block);
                     }
                 }
             }
@@ -822,8 +893,9 @@ void Engine::output_loop()
                 continue;
             }
             if (oc.type == OutputCmd::Volume) {
-                vol_target = oc.value;
-                if (vol_cur >= 0 && (fade_at || !open) && !live) {
+                vol_capped = vol_capped && oc.value > kSafeVolume;
+                vol_target = vol_capped ? kSafeVolume : oc.value;
+                if (vol_cur >= 0 && (fade_at || !open) && !(live && open)) {
                     vol_cur = vol_target;
                     if (fade_at)
                         mix_want_ = vol_cur;
@@ -904,7 +976,7 @@ void Engine::output_loop()
             if (fill)
                 write_block(fill, blk_bypass);
             fill = 0;
-            if (sink_->retune(r->fmt, si)) {
+            if (!dop && !(r->fmt.pad & kDopFlag) && sink_->retune(r->fmt, si)) {
                 fmt = r->fmt;
                 info = si;
                 block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
@@ -974,7 +1046,7 @@ void Engine::output_loop()
             }
             continue;
         }
-        bool want_bypass = row == nullptr && r->gain_q == kUnityGain;
+        bool want_bypass = dop || (row == nullptr && r->gain_q == kUnityGain);
         if (fill && want_bypass != blk_bypass) {
             write_block(fill, blk_bypass);
             fill = 0;

@@ -32,6 +32,7 @@ constexpr const char* kCtlRight = "Right Playback Volume";
 constexpr const char* kCtlMute = "Hardware Mute";
 constexpr const char* kCtlPort = "Output Port Switch";
 constexpr const char* kCtlFilter = "Digital Filter";
+constexpr const char* kCtlDop = "";
 constexpr unsigned kNumidMute = 4, kNumidPort = 5, kNumidFilter = 3;
 constexpr bool kMixerStrict = false;
 constexpr bool kMixerReadback = true;
@@ -39,6 +40,8 @@ constexpr bool kMuteByVolume = false;
 constexpr VolumeLaw kVolumeLaw = VolumeLaw::Attenuation;
 constexpr bool kPcmCleared = true;
 constexpr int kOutputPortPcm = 2;
+constexpr int kOutputPortDop = 2;
+constexpr bool kDop = false;
 constexpr const char* kFilters[] = {"linear fast", "linear slow", "min fast",    "min slow",
                                     "apod fast",   "apod slow",   "hybrid fast", "brick wall"};
 

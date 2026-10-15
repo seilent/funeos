@@ -44,6 +44,7 @@ public:
     virtual bool set_mute(bool on) = 0;
     virtual bool set_port(int value) = 0;
     virtual bool set_filter(int value) = 0;
+    virtual bool set_dop(bool on) = 0;
     virtual void set_balance(int half_db) = 0;
 };
 

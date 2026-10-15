@@ -591,6 +591,10 @@ bool Player::tick(int64_t now)
                 rate_ = ev.fmt.rate;
                 rate_key_ = ev.track;
                 out_format_ = ev.sink.format;
+            } else if (ev.type == fa::EngineEvent::VolumeCapped) {
+                vol_ = std::min(vol_, fa::kSafeVolume);
+                eng_->set_volume(vol_, true);
+                vol_changed_ = now;
             } else if (ev.type == fa::EngineEvent::DecodeFailed || ev.type == fa::EngineEvent::ReadFailed) {
                 int row = q_.row_of_key(ev.track);
                 fprintf(stderr, "funeos: %s failed: %s\n", ev.type == fa::EngineEvent::ReadFailed ? "read" : "decode",

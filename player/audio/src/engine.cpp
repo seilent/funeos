@@ -114,9 +114,10 @@ bool Engine::start(int rt_priority)
     quit_ = false;
     mix_quit_ = false;
     if (mixer_) {
+        if (fd::board::kDop)
+            mixer_->set_dop(false);
         int l = -1, r = -1;
-        if (mixer_->get_volume(l, r))
-            orig_volume_ = std::max(l, r);
+        orig_volume_ = fd::board::kMixerReadback && mixer_->get_volume(l, r) ? std::max(l, r) : kSafeVolume;
         mix_started_ = pthread_create(&mix_thread_, nullptr, mixer_main, this) == 0;
         if (mix_started_)
             pthread_setname_np(mix_thread_, "fd-mixer");
@@ -186,6 +187,8 @@ void Engine::stop()
     mix_started_ = false;
     if (mixer_ && orig_volume_ >= 0)
         mixer_->set_volume(orig_volume_ > 0 ? std::min(orig_volume_, kSafeVolume) : kSafeVolume);
+    if (mixer_ && fd::board::kDop)
+        mixer_->set_dop(false);
     started_ = false;
 }
 
@@ -430,6 +433,8 @@ void Engine::mixer_loop()
         int arg = cmd & 0xffff;
         if (op == MixMute) {
             mixer_->set_mute(arg != 0);
+        } else if (op == MixDop) {
+            mix_dop_ok_.store(mixer_->set_dop(arg != 0), std::memory_order_relaxed);
         } else if (op == MixPort) {
             mixer_->set_port(arg);
             if (filter >= 0)
@@ -675,7 +680,7 @@ void Engine::decode_loop()
                 continue;
             }
             std::string err;
-            dec = make_decoder(ra_.current(), err);
+            dec = make_decoder(ra_.current(), err, dop_.load());
             if (dec && at_ms(queue[i].begin_ms) + at && !dec->seek(at_ms(queue[i].begin_ms) + at)) {
                 dec.reset();
                 err = "seek failed";

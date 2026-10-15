@@ -26,7 +26,7 @@ protected:
     std::string err_;
 };
 
-std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err);
+std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err, bool dop = false);
 
 std::unique_ptr<Decoder> make_flac();
 std::unique_ptr<Decoder> make_wav();
@@ -35,7 +35,7 @@ std::unique_ptr<Decoder> make_mp4();
 std::unique_ptr<Decoder> make_vorbis();
 std::unique_ptr<Decoder> make_opus();
 std::unique_ptr<Decoder> make_ape(bool any_level = false);
-std::unique_ptr<Decoder> make_dsd();
+std::unique_ptr<Decoder> make_dsd(bool dop = false);
 
 
 }

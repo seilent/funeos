@@ -32,6 +32,7 @@ constexpr const char* kCtlRight = "Right Playback Volume";
 constexpr const char* kCtlMute = "";
 constexpr const char* kCtlPort = "Output Port Switch";
 constexpr const char* kCtlFilter = "Digital Filter";
+constexpr const char* kCtlDop = "DOP_EN";
 constexpr unsigned kNumidMute = 0, kNumidPort = 0, kNumidFilter = 0;
 constexpr bool kMixerStrict = true;
 constexpr bool kMixerReadback = false;
@@ -39,6 +40,8 @@ constexpr bool kMuteByVolume = true;
 constexpr VolumeLaw kVolumeLaw = VolumeLaw::Attenuation;
 constexpr bool kPcmCleared = false;
 constexpr int kOutputPortPcm = 2;
+constexpr int kOutputPortDop = 5;
+constexpr bool kDop = true;
 constexpr const char* kFilters[] = {"fast", "fast phase", "slow", "slow phase"};
 
 constexpr const char* kBacklight = "/sys/class/backlight/backlight_pwm0";

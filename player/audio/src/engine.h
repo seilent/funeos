@@ -30,7 +30,7 @@ inline void balance_raw(int raw, int half_db, int& left, int& right)
 
 struct EngineEvent {
     enum Type : uint8_t {
-        Opened, OpenFailed, Started, Ended, Decoding, DecodeFailed, ReadFailed, LiveEnded, SinkLost
+        Opened, OpenFailed, Started, Ended, Decoding, DecodeFailed, ReadFailed, LiveEnded, SinkLost, VolumeCapped
     } type;
     uint32_t gen = 0;
     uint32_t track = 0;
@@ -89,6 +89,7 @@ public:
 
     void set_silent(bool on) { silent_ = on; }
     void set_tap(bool on) { tap_ = on; }
+    void set_dop(bool on) { dop_ = on && fd::board::kDop; }
     bool start(int rt_priority);
     void stop();
 
@@ -139,7 +140,7 @@ public:
     size_t locked_bytes() const { return locked_bytes_; }
 
 private:
-    enum MixOp : int { MixMute, MixPort, MixVolume, MixFade };
+    enum MixOp : int { MixMute, MixPort, MixVolume, MixFade, MixDop };
     enum FadeArg : int { FadeOut, FadeIn, FadeHold };
 
     static void* decode_main(void* self);
@@ -148,7 +149,7 @@ private:
     void decode_loop();
     void output_loop();
     void mixer_loop();
-    void mix_sync(MixOp op, int arg);
+    bool mix_sync(MixOp op, int arg);
     void push_out(const OutputCmd& c);
     void push_cmd(const DecodeCmd& c);
 
@@ -187,12 +188,14 @@ private:
     std::atomic<int> mix_last_{0};
     std::atomic<uint32_t> mix_req_{0};
     std::atomic<uint32_t> mix_done_{0};
+    std::atomic<bool> mix_dop_ok_{false};
     std::atomic<bool> mix_quit_{false};
     int orig_volume_ = -1;
     bool started_ = false;
     bool rt_ = false;
     bool silent_ = false;
     std::atomic<bool> tap_{false};
+    std::atomic<bool> dop_{false};
     size_t rt_bytes_ = 0;
     size_t locked_bytes_ = 0;
     std::atomic<bool> quit_{false};

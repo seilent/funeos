@@ -10,7 +10,7 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr uint32_t kChunk = 4096;
-constexpr uint8_t kSilence = 0x69;
+constexpr uint8_t kSilence = kDsdIdle;
 constexpr uint32_t kBlock = 256;
 constexpr uint32_t kIdleRun = 4;
 constexpr int32_t kSacdMax = 0x5a8279;
@@ -35,6 +35,7 @@ uint32_t table_bytes(uint32_t k)
 
 class DsdDecoder : public Decoder {
 public:
+    explicit DsdDecoder(bool dop) : want_dop_(dop) {}
     bool open(Source* src, std::string& err) override
     {
         src_ = src;
@@ -47,13 +48,17 @@ public:
         k_ = dsd_rate_ratio(dsd_rate_);
         if (!k_ || !channels_ || channels_ > 2)
             return fail(err, "dsd rate or channels");
-        fmt_.rate = dsd_pcm_rate(dsd_rate_);
+        dop_ = want_dop_ && dop_rate(dsd_rate_);
+        step_ = dop_ ? 2 : k_;
+        fmt_.rate = dop_ ? dop_rate(dsd_rate_) : dsd_pcm_rate(dsd_rate_);
         fmt_.channels = uint8_t(channels_);
         fmt_.bytes = 4;
         fmt_.bits = 24;
-        length_ = bytes_ / k_;
-        taps_ = table_bytes(k_);
-        design();
+        fmt_.pad = dop_ ? kDopFlag : 0;
+        length_ = bytes_ / step_;
+        taps_ = dop_ ? 1 : table_bytes(k_);
+        if (!dop_)
+            design();
         for (uint32_t c = 0; c < 2; c++) {
             w_[c].assign(taps_ - 1 + kChunk, kSilence);
             r_[c].assign(taps_ - 1 + kChunk, rev_[kSilence]);
@@ -73,16 +78,20 @@ public:
                 skip_ -= s;
                 continue;
             }
-            if (skip_ || at_ + k_ > fill_) {
+            if (skip_ || at_ + step_ > fill_) {
                 if (!refill())
                     break;
                 continue;
             }
             uint32_t n = uint32_t(std::min<uint64_t>(std::min<uint64_t>(frames - done, kBlock),
-                                                     std::min<uint64_t>((fill_ - at_) / k_, length_ - out_)));
-            for (uint32_t c = 0; c < channels_; c++)
-                filter(w_[c].data() + at_ + k_ - 1, r_[c].data() + at_ + k_ - taps_, n, o + size_t(done) * channels_ + c);
-            at_ += n * k_;
+                                                     std::min<uint64_t>((fill_ - at_) / step_, length_ - out_)));
+            for (uint32_t c = 0; c < channels_; c++) {
+                if (dop_)
+                    pack(w_[c].data() + at_, n, o + size_t(done) * channels_ + c);
+                else
+                    filter(w_[c].data() + at_ + k_ - 1, r_[c].data() + at_ + k_ - taps_, n, o + size_t(done) * channels_ + c);
+            }
+            at_ += n * step_;
             done += n;
             out_ += n;
         }
@@ -92,7 +101,7 @@ public:
     {
         if (frame > length_)
             return false;
-        uint64_t p = frame * k_;
+        uint64_t p = frame * step_;
         uint64_t from = p > taps_ - 1 ? p - (taps_ - 1) : 0;
         for (uint32_t c = 0; c < 2; c++) {
             std::fill(w_[c].begin(), w_[c].end(), kSilence);
@@ -236,6 +245,11 @@ private:
             *d = int32_t(uint32_t(v) << 8);
         }
     }
+    void pack(const uint8_t* q, uint32_t n, int32_t* d)
+    {
+        for (uint32_t i = 0; i < n; i++, q += 2, d += channels_)
+            *d = int32_t(uint32_t(q[0]) << 16 | uint32_t(q[1]) << 8);
+    }
     bool start(uint64_t byte)
     {
         pos_ = byte;
@@ -338,8 +352,8 @@ private:
     }
 
     Source* src_ = nullptr;
-    bool dsf_ = false, lsb_ = false, blk_ok_ = false;
-    uint32_t channels_ = 0, dsd_rate_ = 0, block_ = 0, k_ = 0, taps_ = 0;
+    bool dsf_ = false, lsb_ = false, blk_ok_ = false, want_dop_ = false, dop_ = false;
+    uint32_t channels_ = 0, dsd_rate_ = 0, block_ = 0, k_ = 0, step_ = 0, taps_ = 0;
     uint64_t data_ = 0, bytes_ = 0, pos_ = 0, out_ = 0;
     uint32_t fill_ = 0, at_ = 0, skip_ = 0, within_ = 0, blk_at_ = 0, run_[2] = {0, 0};
     uint8_t runv_[2] = {kSilence, kSilence};
@@ -359,9 +373,9 @@ private:
 
 }
 
-std::unique_ptr<Decoder> make_dsd()
+std::unique_ptr<Decoder> make_dsd(bool dop)
 {
-    return std::unique_ptr<Decoder>(new DsdDecoder());
+    return std::unique_ptr<Decoder>(new DsdDecoder(dop));
 }
 
 }

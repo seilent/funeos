@@ -8,7 +8,7 @@ static bool is_mp3_sync(const uint8_t* b)
     return b[0] == 0xff && (b[1] & 0xe0) == 0xe0 && (b[1] & 0x06) == 0x02;
 }
 
-std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err)
+std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err, bool dop)
 {
     uint8_t h[64] = {};
     if (src->pread(h, sizeof h, 0) < 4) {
@@ -29,7 +29,7 @@ std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err)
     if (!memcmp(h, "MAC ", 4) || !memcmp(after, "MAC ", 4))
         d = make_ape();
     else if (!memcmp(h, "DSD ", 4) || (!memcmp(h, "FRM8", 4) && !memcmp(h + 12, "DSD ", 4)))
-        d = make_dsd();
+        d = make_dsd(dop);
     else if (!memcmp(h, "fLaC", 4))
         d = make_flac();
     else if ((!memcmp(h, "RIFF", 4) || !memcmp(h, "RF64", 4)) && !memcmp(h + 8, "WAVE", 4))

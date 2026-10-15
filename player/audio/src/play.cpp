@@ -80,7 +80,7 @@ const char* out_name(OutFormat f)
 
 void usage()
 {
-    fprintf(stderr, "usage: funeos-play FILE... [--vol N] [--eq FILE] [--seconds S] [--silent] [--tap] [--params] [--shuffle]\n"
+    fprintf(stderr, "usage: funeos-play FILE... [--vol N] [--eq FILE] [--seconds S] [--silent] [--tap] [--dop] [--params] [--shuffle]\n"
                     "       [--repeat off|all|one] [--seed N] [--state DIR] [--jack PATH]\n");
 }
 
@@ -97,6 +97,7 @@ int main(int argc, char** argv)
     bool params = false;
     bool silent = false;
     bool tap = false;
+    bool dop = false;
     bool shuffle = false;
     Repeat repeat = Repeat::Off;
     uint32_t seed = uint32_t(time(nullptr));
@@ -124,6 +125,8 @@ int main(int argc, char** argv)
             silent = true;
         else if (!strcmp(argv[i], "--tap"))
             tap = true;
+        else if (!strcmp(argv[i], "--dop"))
+            dop = true;
         else if (argv[i][0] == '-') {
             usage();
             return 2;
@@ -164,9 +167,12 @@ int main(int argc, char** argv)
     int l = -1, r = -1;
     bool mute = false;
     if (mx) {
-        mx->get_volume(l, r);
+        bool read = mx->get_volume(l, r);
         mx->get_mute(mute);
-        printf("mixer left %d right %d mute %s\n", l, r, mute ? "on" : "off");
+        if (read)
+            printf("mixer left %d right %d mute %s\n", l, r, mute ? "on" : "off");
+        else
+            printf("mixer volume unread, start at %d\n", kSafeVolume);
     } else {
         printf("mixer unavailable\n");
         if (fd::board::kMixerStrict)
@@ -181,6 +187,9 @@ int main(int argc, char** argv)
     Engine eng(&sink, mx);
     eng.set_silent(silent);
     eng.set_tap(tap);
+    eng.set_dop(dop);
+    if (dop && !fd::board::kDop)
+        printf("dop: not on %s, dsd plays as pcm\n", fd::board::kName);
     if (silent)
         printf("output forced to digital silence\n");
     if (eqfile) {
@@ -261,6 +270,9 @@ int main(int argc, char** argv)
             case EngineEvent::SinkLost:
             case EngineEvent::Decoding:
                 break;
+            case EngineEvent::VolumeCapped:
+                printf("volume capped at %d for the dop switch\n", kSafeVolume);
+                break;
             case EngineEvent::DecodeFailed:
                 printf("decode failed: %s\n", path_of(ev.track).c_str());
                 break;
@@ -335,8 +347,7 @@ int main(int argc, char** argv)
            wall, eng.xruns(), 100.0 * double(p1.utime + p1.stime - p0.utime - p0.stime) / hz / wall,
            100.0 * double(dec.utime + dec.stime) / hz / wall, 100.0 * double(out.utime + out.stime) / hz / wall,
            out.majflt, eng.read_kib(), eng.read_calls());
-    if (mx) {
-        mx->get_volume(l, r);
+    if (mx && mx->get_volume(l, r)) {
         mx->get_mute(mute);
         printf("mixer after left %d right %d mute %s\n", l, r, mute ? "on" : "off");
     }

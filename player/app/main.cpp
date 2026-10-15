@@ -7,9 +7,11 @@
 #include <memory>
 #include <string>
 #include <sys/epoll.h>
+#include <sys/socket.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
 #include <sys/timerfd.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 #include <vector>
@@ -2060,6 +2062,23 @@ int main(int argc, char** argv)
     LinkServer companion(app, lh);
     companion.set_epoll(ep);
     companion.set_art(&art);
+    int link_dev = -1;
+    if (access((dev_dir + "/linksock").c_str(), F_OK) == 0) {
+        sockaddr_un sa{};
+        sa.sun_family = AF_UNIX;
+        std::string sp = dirs.run + "/funeos-link.sock";
+        snprintf(sa.sun_path, sizeof sa.sun_path, "%s", sp.c_str());
+        unlink(sp.c_str());
+        link_dev = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+        if (link_dev >= 0 && (bind(link_dev, (sockaddr*)&sa, sizeof sa) != 0 || listen(link_dev, 2) != 0)) {
+            close(link_dev);
+            link_dev = -1;
+        }
+        if (link_dev >= 0) {
+            watch(link_dev);
+            printf("funeos: dev link socket %s\n", sp.c_str());
+        }
+    }
     app.set_link(&companion);
     printf("funeos: start %s%s, debug log %s\n", FUNEOS_VERSION, safe ? ", safe" : "", log_info_on() ? "on" : "off");
     log_info("funeos: present %s, fonts %s, library %s, healthy after %d s\n", p.describe().c_str(), font_dir.c_str(),
@@ -2240,6 +2259,12 @@ int main(int argc, char** argv)
                     if (be.type != BtEvent::Volume || bt_link.bt_audio())
                         app.bt_event(be, nms);
                 }
+            } else if (fd == link_dev) {
+                int c = accept4(link_dev, nullptr, nullptr, SOCK_CLOEXEC);
+                if (c >= 0 && app.prefs().companion)
+                    close(c);
+                else if (c >= 0)
+                    companion.open(c, kLinkDevDevice, false, nms);
             } else if (companion.owns(fd)) {
             } else if (bt_art && fd == bt_art->event_fd()) {
                 BtArtEvent ae;
@@ -2356,6 +2381,10 @@ int main(int argc, char** argv)
             st.log(now_ns());
     }
     companion.bye(proto::val::BYE_REASON::shutdown, now_ns() / 1000000);
+    if (link_dev >= 0) {
+        close(link_dev);
+        unlink((dirs.run + "/funeos-link.sock").c_str());
+    }
     if (!lit)
         p.sleep(false);
     if (!lit || light_at >= 0)

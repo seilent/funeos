@@ -10,6 +10,8 @@
 
 namespace fd {
 
+constexpr const char* kLinkDevDevice = "dev";
+
 class App;
 class ArtService;
 class Snapshot;

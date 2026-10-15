@@ -195,7 +195,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         p->hello = true;
         sent_at_ = -1;
         log_info("funeos: companion session %u hello, app %s\n", p->gen, c.body.str("appVersion").c_str());
-        if (!p->refused && !app_.link_hello(p->device, now)) {
+        bool dev = p->device == kLinkDevDevice;
+        if (!p->refused && (dev ? app_.prefs().companion : !app_.link_hello(p->device, now))) {
             p->refused = true;
             p->s->bye(proto::val::BYE_REASON::refused, now);
         }

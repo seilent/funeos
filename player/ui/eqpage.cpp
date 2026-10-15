@@ -152,6 +152,14 @@ void EqPage::confirm()
     dirty_ = true;
 }
 
+bool EqPage::cancel(int64_t now)
+{
+    if (!editing_)
+        return false;
+    revert(now);
+    return true;
+}
+
 void EqPage::revert(int64_t now)
 {
     if (!editing_)

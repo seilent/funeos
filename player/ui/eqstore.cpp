@@ -156,6 +156,18 @@ EqProfileI eq_flat()
     return p;
 }
 
+bool eq_in_range(const EqProfileI& p)
+{
+    if (p.preamp10 < kPreampMin || p.preamp10 > kPreampMax)
+        return false;
+    for (const EqBandI& b : p.bands)
+        if (b.grid < -1 || b.grid >= kEqGrid || b.milli_hz < eq_grid_milli_hz(0) ||
+            b.milli_hz > eq_grid_milli_hz(kEqGrid - 1) || (b.grid >= 0 && b.milli_hz != eq_grid_milli_hz(b.grid)) ||
+            b.gain10 < kGainMin || b.gain10 > kGainMax || b.q100 < kQMin || b.q100 > kQMax)
+            return false;
+    return true;
+}
+
 EqProfileI eq_from(const fa::EqProfile& p)
 {
     EqProfileI out;

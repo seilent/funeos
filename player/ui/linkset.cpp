@@ -1,0 +1,414 @@
+#include <algorithm>
+#include <ctime>
+#include <map>
+
+#include "../board/board.h"
+#include "../core/log.h"
+#include "../lib/util.h"
+#include "app.h"
+#include "rowdesc.h"
+
+namespace fd {
+
+namespace {
+
+namespace kind = proto::val::ROW_KIND;
+namespace flag = proto::val::ROW_FLAG;
+using K = SettingsPage::Key;
+
+const char* kLinkPivots[] = {"output", "library", "display", "power", "system"};
+const char* kUsbWords[] = {"storage", "dock", "audio"};
+
+struct LiveRow {
+    SettingsPage::Pivot pivot;
+    RowDesc d;
+    std::string title, value;
+};
+
+std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo& info, int64_t now)
+{
+    SettingsPage page(fonts);
+    page.open(p, info, now);
+    std::vector<LiveRow> out;
+    for (const SettingsPage::Shown& s : page.shown()) {
+        RowDesc d = row_desc(s.key, info.bt_role);
+        if (!d.id)
+            continue;
+        if (s.key == K::UsbMode && s.read_only && !d.has(flag::readOnly))
+            d.flags.insert(d.flags.begin(), flag::readOnly);
+        if (s.key == K::Output && !info.headset && p.output != OutputPref::Bluetooth) {
+            d.values.pop_back();
+            d.words.pop_back();
+        }
+        out.push_back({s.pivot, std::move(d), s.title, s.value});
+    }
+    return out;
+}
+
+std::map<std::string, std::string> ini_map(const std::string& text)
+{
+    std::map<std::string, std::string> m;
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t nl = text.find('\n', at);
+        std::string line = text.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+        at = nl == std::string::npos ? text.size() : nl + 1;
+        size_t eq = line.find('=');
+        if (eq != std::string::npos)
+            m[line.substr(0, eq)] = line.substr(eq + 1);
+    }
+    return m;
+}
+
+bool whole(const std::string& v)
+{
+    size_t i = !v.empty() && v[0] == '-' ? 1 : 0;
+    if (v.size() <= i || v.size() > 9)
+        return false;
+    for (; i < v.size(); i++)
+        if (v[i] < '0' || v[i] > '9')
+            return false;
+    return true;
+}
+
+uint8_t band_wire(fa::BandType t)
+{
+    namespace bt = proto::val::BAND_TYPE;
+    switch (t) {
+    case fa::BandType::Off:
+        return bt::off;
+    case fa::BandType::LowShelf:
+        return bt::lowShelf;
+    case fa::BandType::HighShelf:
+        return bt::highShelf;
+    default:
+        return bt::peak;
+    }
+}
+
+bool profile_of(const LinkField& f, EqProfileI& out)
+{
+    namespace bt = proto::val::BAND_TYPE;
+    LinkBody b{f.rec};
+    EqProfileI p = eq_flat();
+    if (b.has("preamp10"))
+        p.preamp10 = (int)b.i("preamp10");
+    std::vector<const LinkField*> bands = b.all("band");
+    if (bands.size() > (size_t)fa::kEqBands)
+        return false;
+    for (size_t i = 0; i < bands.size(); i++) {
+        LinkBody bb{bands[i]->rec};
+        EqBandI& o = p.bands[i];
+        if (bb.has("type")) {
+            uint64_t t = bb.u("type");
+            if (t > bt::highShelf)
+                return false;
+            o.type = t == bt::off        ? fa::BandType::Off
+                     : t == bt::lowShelf ? fa::BandType::LowShelf
+                     : t == bt::highShelf ? fa::BandType::HighShelf
+                                          : fa::BandType::Peak;
+        }
+        if (bb.has("grid"))
+            o.grid = (int)bb.i("grid");
+        if (o.grid >= 0 && o.grid < kEqGrid)
+            o.milli_hz = eq_grid_milli_hz(o.grid);
+        if (bb.has("milliHz") && (!bb.has("grid") || o.grid < 0)) {
+            o.grid = -1;
+            o.milli_hz = (int32_t)bb.i("milliHz");
+        }
+        if (bb.has("gain10"))
+            o.gain10 = (int)bb.i("gain10");
+        if (bb.has("q100"))
+            o.q100 = (int)bb.i("q100");
+    }
+    if (!eq_in_range(p))
+        return false;
+    out = p;
+    return true;
+}
+
+}
+
+void App::link_cancel(int64_t now)
+{
+    idle_from_ = std::max(idle_from_, now);
+    bool any = false;
+    if (settings_.cancel(now)) {
+        any = true;
+        if (settings_.prefs() != prefs())
+            apply_prefs(settings_.prefs(), now);
+    }
+    if (eq_.cancel(now)) {
+        any = true;
+        eq_changed(now);
+    }
+    if (link_draft_open()) {
+        any = true;
+        dialog_dismiss(now);
+    }
+    if (any)
+        log_info("funeos: companion cancels the local edit\n");
+}
+
+uint8_t App::link_set(const std::string& text, std::vector<std::string>& kept, std::vector<std::string>& refused,
+                      int64_t now)
+{
+    kept.clear();
+    refused.clear();
+    link_cancel(now);
+    Prefs cur = prefs();
+    std::vector<LiveRow> rows = live_rows(fonts_, cur, settings_info(), now);
+    std::string lines;
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t nl = text.find('\n', at);
+        std::string line = text.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+        at = nl == std::string::npos ? text.size() : nl + 1;
+        size_t eq = line.find('=');
+        std::string k = trim(std::string_view(line).substr(0, eq == std::string::npos ? line.size() : eq));
+        if (k.empty() && trim(line).empty())
+            continue;
+        const LiveRow* r = nullptr;
+        for (const LiveRow& x : rows)
+            if (x.d.id == k)
+                r = &x;
+        bool ok = eq != std::string::npos && r && r->d.settable();
+        if (ok) {
+            std::string v = trim(std::string_view(line).substr(eq + 1));
+            if (r->d.kind == kind::choice || r->d.kind == kind::toggle)
+                ok = std::find(r->d.values.begin(), r->d.values.end(), v) != r->d.values.end();
+            else
+                ok = whole(v);
+        }
+        std::vector<std::string>& to = ok ? kept : refused;
+        if (std::find(to.begin(), to.end(), k) == to.end())
+            to.push_back(k);
+        if (ok)
+            lines += line + "\n";
+    }
+    if (kept.empty())
+        return proto::err::refused;
+    Prefs merged = parse_prefs(prefs_text(cur) + lines);
+    std::map<std::string, std::string> a = ini_map(prefs_text(cur)), b = ini_map(prefs_text(merged));
+    for (const auto& kv : b)
+        a.emplace(kv.first, "");
+    std::vector<std::string> smuggled;
+    for (const auto& kv : a) {
+        auto o = b.find(kv.first);
+        bool differs = o == b.end() ? !kv.second.empty() : o->second != kv.second;
+        if (differs && std::find(kept.begin(), kept.end(), kv.first) == kept.end())
+            smuggled.push_back(kv.first);
+    }
+    if (!smuggled.empty()) {
+        refused.insert(refused.end(), smuggled.begin(), smuggled.end());
+        kept.clear();
+        return proto::err::refused;
+    }
+    if (merged != cur) {
+        apply_prefs(merged, now);
+        settings_.set_prefs(merged, now);
+    }
+    log_info("funeos: companion SET %zu kept, %zu refused\n", kept.size(), refused.size());
+    return 0;
+}
+
+uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now)
+{
+    namespace dk = proto::val::DRAFT_KIND;
+    pending = false;
+    link_cancel(now);
+    if (!b.has("kind"))
+        return proto::err::badValue;
+    switch (b.u("kind")) {
+    case dk::usbMode: {
+        std::string v = b.str("value");
+        int m = -1;
+        for (int i = 0; i < 3; i++)
+            if (v == kUsbWords[i])
+                m = i;
+        if (m < 0)
+            return proto::err::badValue;
+        if (sys_ && sys_->dock_file())
+            return proto::err::refused;
+        usb_mode_to((UsbMode)m, now);
+        if (link_draft_open()) {
+            pending = true;
+            return 0;
+        }
+        return prefs().usb_mode == (UsbMode)m ? 0 : (uint8_t)proto::err::busy;
+    }
+    case dk::btCodec: {
+        if (!board::kBtCleared)
+            return proto::err::refused;
+        BtRole r = b.has("role") ? (b.u("role") == proto::val::BT_ROLE::headphones ? BtRole::Headphones : BtRole::Receiver)
+                                 : bt_.role;
+        if (r != bt_.role)
+            return proto::err::refused;
+        std::string v = b.str("value");
+        BtCodec c = BtCodec::Auto;
+        bool found = false;
+        for (BtCodec x : codec_steps(r))
+            if (v == codec_word(x)) {
+                c = x;
+                found = true;
+            }
+        if (!found)
+            return proto::err::badValue;
+        Prefs p = prefs();
+        BtCodec& slot = r == BtRole::Receiver ? p.bt_codec : p.bt_codec_headphones;
+        if (slot == c)
+            return 0;
+        slot = c;
+        apply_prefs(p, now);
+        settings_.set_prefs(p, now);
+        BtCommand cmd;
+        cmd.type = BtCommand::Codec;
+        cmd.role = r;
+        cmd.codec = c;
+        if (bt_send_)
+            bt_send_->post(cmd);
+        return 0;
+    }
+    case dk::sleep: {
+        if (!b.has("minutes"))
+            return proto::err::badValue;
+        std::vector<int> st = row_steps(K::Sleep);
+        uint64_t m = b.u("minutes");
+        if (std::find(st.begin(), st.end(), (int)std::min<uint64_t>(m, 100000)) == st.end())
+            return proto::err::badValue;
+        sleep_at_ = m > 0 ? now + (int64_t)m * 60000 : -1;
+        sleep_off_at_ = -1;
+        settings_.set_info(settings_info(), now);
+        return 0;
+    }
+    case dk::clock: {
+        if (!b.has("unixS"))
+            return proto::err::badValue;
+        int64_t s = b.i("unixS") + b.i("zoneS");
+        time_t ts = (time_t)s;
+        std::tm t{};
+        if (!gmtime_r(&ts, &t) || t.tm_year + 1900 < (tok::settings_yearMin >> kFxBits) ||
+            t.tm_year + 1900 > (tok::settings_yearMax >> kFxBits))
+            return proto::err::badValue;
+        if (!set_clock_ || !set_clock_(s))
+            return proto::err::busy;
+        settings_.set_info(settings_info(), now);
+        return 0;
+    }
+    default:
+        return proto::err::badValue;
+    }
+}
+
+uint8_t App::link_eq_set(const LinkBody& b, int64_t now)
+{
+    link_cancel(now);
+    if (!b.has("output") || b.u("output") >= (uint64_t)kEqOutputs)
+        return proto::err::badValue;
+    int o = (int)b.u("output");
+    bool has_key = b.has("key");
+    std::string key = b.str("key");
+    const LinkField* ints = b.get("ints");
+    if (!has_key && !ints)
+        return proto::err::badValue;
+    if (has_key && key != "off" && key != "custom") {
+        if (!eqs_.listed_once())
+            return proto::err::busy;
+        bool found = false;
+        for (const EqSource& s : eqs_.sources())
+            found = found || s.path == key;
+        if (!found)
+            return proto::err::badValue;
+    }
+    EqProfileI p;
+    if (ints && !profile_of(*ints, p))
+        return proto::err::badValue;
+    if (ints) {
+        EqSnap snap = eqs_.snapshot(o);
+        snap.key = "custom";
+        snap.custom = p;
+        snap.graphic = false;
+        eqs_.restore(o, snap, now);
+    }
+    if (has_key) {
+        EqSnap snap = eqs_.snapshot(o);
+        snap.key = key;
+        snap.graphic = false;
+        eqs_.restore(o, snap, now);
+    }
+    eq_changed(now);
+    log_info("funeos: companion EQ_SET output %d, %s\n", o, eqs_.key(o).c_str());
+    return 0;
+}
+
+std::vector<LinkPivot> App::link_schema(int64_t now) const
+{
+    std::vector<LinkPivot> out;
+    for (const char* name : kLinkPivots)
+        out.push_back({name, {}});
+    namespace r = proto::tag::Row;
+    for (const LiveRow& x : live_rows(fonts_, prefs(), settings_info(), now)) {
+        LinkWriter w;
+        w.str(r::key, x.d.id).str(r::label, row_upper(x.title)).str(r::pivot, kLinkPivots[(int)x.pivot]).u8(r::kind, x.d.kind);
+        for (const std::string& v : x.d.values)
+            w.str(r::value, v);
+        if (x.d.kind == kind::range)
+            w.i32(r::min, x.d.min).i32(r::max, x.d.max).i32(r::step, x.d.step);
+        if (!x.d.words.empty()) {
+            for (const std::string& v : x.d.words)
+                w.str(r::word, v);
+        } else if (!x.value.empty() && x.d.kind != kind::range) {
+            w.str(r::word, row_upper(x.value));
+        }
+        for (uint8_t f : x.d.flags)
+            w.u8(r::flag, f);
+        out[(size_t)x.pivot].rows.push_back(std::move(w));
+    }
+    return out;
+}
+
+std::string App::link_settings(int64_t now) const
+{
+    std::vector<std::string> keys = {"btCodec", "btCodecHeadphones"};
+    for (const LiveRow& x : live_rows(fonts_, prefs(), settings_info(), now))
+        if (x.d.ini)
+            keys.push_back(x.d.id);
+    std::string out, all = prefs_text(prefs());
+    size_t at = 0;
+    while (at < all.size()) {
+        size_t nl = all.find('\n', at);
+        std::string line = all.substr(at, nl == std::string::npos ? std::string::npos : nl - at + 1);
+        at = nl == std::string::npos ? all.size() : nl + 1;
+        std::string k = line.substr(0, line.find('='));
+        if (std::find(keys.begin(), keys.end(), k) != keys.end())
+            out += line;
+    }
+    return out;
+}
+
+LinkEq App::link_eq(int o) const
+{
+    namespace pt = proto::tag::Profile;
+    namespace bt = proto::tag::Band;
+    LinkEq e;
+    e.key = eqs_.key(o);
+    e.names.push_back({"off", "OFF"});
+    e.names.push_back({"custom", "CUSTOM"});
+    const EqProfileI* parametric = &eqs_.custom(o);
+    for (const EqSource& s : eqs_.sources()) {
+        e.names.push_back({s.path, s.name});
+        if (s.path == e.key)
+            parametric = &s.profile;
+    }
+    const EqProfileI& p = *parametric;
+    e.ints.i32(pt::preamp10, p.preamp10);
+    for (const EqBandI& b : p.bands) {
+        LinkWriter w;
+        w.u8(bt::type, band_wire(b.type)).i32(bt::grid, b.grid).i32(bt::milliHz, b.milli_hz).i32(bt::gain10, b.gain10)
+            .i32(bt::q100, b.q100);
+        e.ints.rec(pt::band, w);
+    }
+    return e;
+}
+
+}

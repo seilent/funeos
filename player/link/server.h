@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "session.h"
@@ -17,14 +18,26 @@ struct LinkSig {
     int source = 0, output = 0, repeat = 0, volume = 0, max_volume = 0;
     bool playing = false, shuffle = false;
     uint32_t queue_rev = 0, slot = 0, slots = 0;
-    int64_t position = 0;
+    int64_t position = 0, sleep_at = -1;
 
     bool same(const LinkSig& o) const
     {
         return track == o.track && title == o.title && source == o.source && output == o.output &&
                repeat == o.repeat && volume == o.volume && max_volume == o.max_volume && playing == o.playing &&
-               shuffle == o.shuffle && queue_rev == o.queue_rev && slot == o.slot && slots == o.slots;
+               shuffle == o.shuffle && queue_rev == o.queue_rev && slot == o.slot && slots == o.slots &&
+               sleep_at == o.sleep_at;
     }
+};
+
+struct LinkPivot {
+    std::string name;
+    std::vector<LinkWriter> rows;
+};
+
+struct LinkEq {
+    std::string key;
+    std::vector<std::pair<std::string, std::string>> names;
+    LinkWriter ints;
 };
 
 class LinkServer : public LinkHandler {
@@ -52,6 +65,8 @@ private:
         uint32_t gen = 0;
         bool refused = false, hello = false;
         int fd = -1, events = 0;
+        uint32_t schema = 0, settings = 0;
+        std::string eq[2];
     };
 
     void tick(Peer& p, int64_t now);
@@ -59,6 +74,12 @@ private:
     void unwatch(int fd);
     void state(Peer& p, int64_t now);
     uint32_t lib_rev();
+    bool feature(int bit) const { return (hello_.features >> bit) & 1; }
+    void refresh(int64_t now, bool settings_due, bool schema_due);
+    void settings(Peer& p, int64_t now);
+    void settings_command(Peer& p, LinkCommand& c, int64_t now);
+    void push_schema(Peer& p, int64_t now);
+    void push_eq(Peer& p, int out, int64_t now);
 
     App& app_;
     LinkHello hello_;
@@ -70,6 +91,12 @@ private:
     std::vector<int> gone_;
     LinkSig sent_;
     int64_t sent_at_ = -1, next_at_ = -1, seen_ = -1;
+    std::vector<LinkPivot> schema_;
+    std::string schema_sig_, settings_text_, eq_sig_[2];
+    LinkEq eq_[2];
+    uint32_t schema_rev_ = 0, settings_rev_ = 0, prefs_seen_ = 0, eq_seen_ = 0;
+    bool prefs_fresh_ = false, eq_fresh_ = false, draft_wait_ = false;
+    int64_t schema_at_ = -1;
 };
 
 }

@@ -6,6 +6,7 @@
 #include "../board/board.h"
 #include "accent.h"
 #include "roles.h"
+#include "rowdesc.h"
 
 namespace fd {
 
@@ -536,7 +537,7 @@ void SettingsPage::begin_edit(int64_t now)
     original_ = prefs_;
     usb_draft_ = prefs_.usb_mode;
     codec_draft_ = active_codec();
-    sleep_draft_ = step_in(token_steps(tok::settings_sleepSteps), info_.sleep_left, 0);
+    sleep_draft_ = step_in(row_steps(Key::Sleep), info_.sleep_left, 0);
     sleep_stepped_ = false;
     edit_key_ = focus_key();
     if (edit_key_ >= Key::Year && edit_key_ <= Key::Minute)
@@ -572,6 +573,24 @@ void SettingsPage::confirm(int64_t now)
     end_edit(false, now);
 }
 
+bool SettingsPage::cancel(int64_t now)
+{
+    if (!editing_)
+        return false;
+    cancel_touch();
+    end_edit(true, now);
+    return true;
+}
+
+std::vector<SettingsPage::Shown> SettingsPage::shown() const
+{
+    std::vector<Shown> out;
+    for (const SRow& r : all_)
+        if (r.kind == SRow::Value)
+            out.push_back({r.pivot, r.key, r.title, r.value, r.read_only});
+    return out;
+}
+
 bool SettingsPage::step_value(int d, int64_t now)
 {
     Prefs p = prefs_;
@@ -602,13 +621,13 @@ bool SettingsPage::step_value(int d, int64_t now)
         return false;
     }
     case Key::VolumeStep:
-        p.volume_step = step_in(token_steps(tok::settings_volumeSteps), p.volume_step, d);
+        p.volume_step = step_in(row_steps(Key::VolumeStep), p.volume_step, d);
         break;
     case Key::MaxVolume:
-        p.max_volume = step_in(token_steps(tok::settings_maxVolumeSteps), p.max_volume, d);
+        p.max_volume = step_in(row_steps(Key::MaxVolume), p.max_volume, d);
         break;
     case Key::PowerOnVolume:
-        p.power_on_volume = step_in(token_steps(tok::settings_powerOnSteps), p.power_on_volume, d);
+        p.power_on_volume = step_in(row_steps(Key::PowerOnVolume), p.power_on_volume, d);
         break;
     case Key::Balance:
         p.balance = std::clamp(p.balance + d, -balance_limit(), balance_limit());
@@ -620,13 +639,13 @@ bool SettingsPage::step_value(int d, int64_t now)
         p.accent_hue = step_hue(p.accent_hue, d);
         break;
     case Key::Saver:
-        p.saver_s = step_in(token_steps(tok::settings_saverSteps), p.saver_s, d);
+        p.saver_s = step_in(row_steps(Key::Saver), p.saver_s, d);
         break;
     case Key::ScreenOff:
-        p.screen_off_s = step_in(token_steps(tok::settings_screenOffSteps), p.screen_off_s, d);
+        p.screen_off_s = step_in(row_steps(Key::ScreenOff), p.screen_off_s, d);
         break;
     case Key::Idle:
-        p.idle_min = step_in(token_steps(tok::settings_idleSteps), p.idle_min, d);
+        p.idle_min = step_in(row_steps(Key::Idle), p.idle_min, d);
         break;
     case Key::LockKnob:
         p.lock_knob = d > 0;
@@ -673,7 +692,7 @@ bool SettingsPage::step_value(int d, int64_t now)
         p.play_key = (fd::PlayKey)std::clamp((int)p.play_key + d, 0, 2);
         break;
     case Key::Sleep: {
-        int m = step_in(token_steps(tok::settings_sleepSteps), sleep_draft_, d);
+        int m = step_in(row_steps(Key::Sleep), sleep_draft_, d);
         if (m == sleep_draft_)
             return false;
         sleep_draft_ = m;

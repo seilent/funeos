@@ -1,0 +1,221 @@
+#include "rowdesc.h"
+
+#include <algorithm>
+#include <cctype>
+
+#include "../board/board.h"
+#include "../link/proto.h"
+
+namespace fd {
+
+namespace {
+
+using K = SettingsPage::Key;
+namespace kind = proto::val::ROW_KIND;
+namespace flag = proto::val::ROW_FLAG;
+
+std::string off_or(int v, const char* unit) { return v <= 0 ? "OFF" : std::to_string(v) + " " + unit; }
+
+RowDesc steps(const char* id, K k, std::string (*word)(int))
+{
+    RowDesc d;
+    d.id = id;
+    d.kind = kind::steps;
+    d.ini = true;
+    for (int v : row_steps(k)) {
+        d.values.push_back(std::to_string(v));
+        d.words.push_back(word(v));
+    }
+    return d;
+}
+
+RowDesc words(const char* id, uint8_t kd, bool ini, std::vector<std::string> values, std::vector<std::string> shown)
+{
+    RowDesc d;
+    d.id = id;
+    d.kind = kd;
+    d.ini = ini;
+    d.values = std::move(values);
+    d.words = std::move(shown);
+    return d;
+}
+
+RowDesc fixed(const char* id, uint8_t kd, std::vector<uint8_t> flags)
+{
+    RowDesc d;
+    d.id = id;
+    d.kind = kd;
+    d.flags = std::move(flags);
+    return d;
+}
+
+RowDesc range(const char* id, int lo, int hi, int step)
+{
+    RowDesc d;
+    d.id = id;
+    d.kind = kind::range;
+    d.ini = true;
+    d.min = lo;
+    d.max = hi;
+    d.step = step;
+    return d;
+}
+
+}
+
+std::string row_upper(std::string s)
+{
+    for (char& c : s)
+        c = (char)std::toupper((unsigned char)c);
+    return s;
+}
+
+bool RowDesc::has(uint8_t f) const { return std::find(flags.begin(), flags.end(), f) != flags.end(); }
+
+bool RowDesc::settable() const
+{
+    return id && ini && !has(flag::readOnly) &&
+           (kind == kind::choice || kind == kind::steps || kind == kind::range || kind == kind::toggle);
+}
+
+std::vector<int> row_steps(SettingsPage::Key k)
+{
+    switch (k) {
+    case K::VolumeStep:
+        return token_steps(tok::settings_volumeSteps);
+    case K::MaxVolume:
+        return token_steps(tok::settings_maxVolumeSteps);
+    case K::PowerOnVolume:
+        return token_steps(tok::settings_powerOnSteps);
+    case K::Saver:
+        return token_steps(tok::settings_saverSteps);
+    case K::ScreenOff:
+        return token_steps(tok::settings_screenOffSteps);
+    case K::Idle:
+        return token_steps(tok::settings_idleSteps);
+    case K::Sleep:
+        return token_steps(tok::settings_sleepSteps);
+    case K::Crossfade:
+        return token_steps(tok::settings_crossfadeSteps);
+    default:
+        return {};
+    }
+}
+
+RowDesc row_desc(SettingsPage::Key k, BtRole role)
+{
+    const std::vector<std::string> toggle = {"off", "on"}, toggle_words = {"OFF", "ON"};
+    switch (k) {
+    case K::Output:
+        return words("output", kind::choice, true, {"auto", "headphones", "bluetooth"}, {"AUTO", "HEADPHONES", "BLUETOOTH"});
+    case K::VolumeStep:
+        return steps("volumeStep", k, [](int v) { return std::to_string(v) + "%"; });
+    case K::MaxVolume:
+        return steps("maxVolume", k, [](int v) { return std::to_string(v); });
+    case K::PowerOnVolume:
+        return steps("powerOnVolume", k, [](int v) { return v > 0 ? std::to_string(v) : std::string("LAST"); });
+    case K::Balance:
+        return range("balance", -balance_limit(), balance_limit(), 1);
+    case K::Filter: {
+        std::vector<std::string> v, w;
+        for (size_t i = 0; i < sizeof board::kFilters / sizeof *board::kFilters; i++) {
+            v.push_back(std::to_string(i));
+            w.push_back(row_upper(board::kFilters[i]));
+        }
+        return words("digitalFilter", kind::choice, true, v, w);
+    }
+    case K::BtCodec: {
+        std::vector<std::string> v, w;
+        for (BtCodec c : codec_steps(role)) {
+            v.push_back(codec_word(c));
+            w.push_back(row_upper(codec_word(c)));
+        }
+        RowDesc d = words(role == BtRole::Receiver ? "btCodec" : "btCodecHeadphones", kind::draft, true, v, w);
+        d.flags = {flag::restart};
+        return d;
+    }
+    case K::SampleRate:
+        return fixed("sampleRate", kind::info, {flag::readOnly});
+    case K::Replaygain:
+        return words("replaygain", kind::choice, true, {"off", "track", "album"}, {"OFF", "TRACK", "ALBUM"});
+    case K::Dre: {
+        RowDesc d = words("dre", kind::toggle, true, toggle, toggle_words);
+        d.flags = {flag::boardOnly};
+        return d;
+    }
+    case K::Crossfade:
+        return steps("crossfade", k, [](int v) { return off_or(v, "S"); });
+    case K::Eq:
+        return fixed("eq", kind::info, {flag::readOnly});
+    case K::PlayThrough:
+        return words("playThrough", kind::choice, true, {"off", "folders", "albums"}, {"OFF", "FOLDERS", "ALBUMS"});
+    case K::Resume:
+        return words("resume", kind::choice, true, {"off", "track", "position"}, {"OFF", "TRACK", "POSITION"});
+    case K::AutoNp:
+        return words("autoNowPlaying", kind::toggle, true, toggle, toggle_words);
+    case K::PairPhone:
+        return fixed("pairPhone", kind::action, {flag::readOnly});
+    case K::Folders:
+        return fixed("folders", kind::info, {flag::readOnly});
+    case K::Rescan:
+        return fixed("rescan", kind::action, {});
+    case K::Format:
+        return fixed("format", kind::action, {flag::readOnly});
+    case K::Accent:
+        return range("accentHue", 0, (int)((tok::accent_hueCount >> kFxBits) - 1) * (int)(tok::accent_hueStep >> kFxBits),
+                     (int)(tok::accent_hueStep >> kFxBits));
+    case K::Scale:
+        return fixed("scale", kind::info, {flag::readOnly});
+    case K::Saver:
+        return steps("saverSeconds", k, [](int s) {
+            return s < 60 ? std::to_string(s) + " S" : std::to_string((s + 30) / 60) + " MIN";
+        });
+    case K::ClockFormat:
+        return words("clock", kind::choice, true, {"24h", "12h", "off"}, {"24H", "12H", "OFF"});
+    case K::BatteryPercent:
+        return words("batteryPercent", kind::toggle, true, toggle, toggle_words);
+    case K::ScreenOff:
+        return steps("screenOffSeconds", k, [](int s) { return off_or((s + 30) / 60, "MIN"); });
+    case K::Sleep: {
+        RowDesc d = steps("sleep", k, [](int m) { return off_or(m, "MIN"); });
+        d.kind = kind::draft;
+        d.ini = false;
+        return d;
+    }
+    case K::Idle:
+        return steps("idleShutdownMinutes", k, [](int m) { return off_or(m, "MIN"); });
+    case K::Quickplay:
+        return words("quickplay", kind::toggle, true, toggle, toggle_words);
+    case K::LockKnob:
+        return words("lockKnob", kind::toggle, true, toggle, toggle_words);
+    case K::OffKeys:
+        return words("screenOffKeys", kind::choice, true, {"all", "play", "none"}, {"ALL", "PLAY ONLY", "NONE"});
+    case K::Remote:
+        return words("inlineRemote", kind::toggle, true, toggle, toggle_words);
+    case K::PlayKey:
+        return words("playKey", kind::choice, true, {"nowPlaying", "previous", "doublePrevious"},
+                     {"NOW PLAYING", "PREVIOUS", "DOUBLE PREVIOUS"});
+    case K::UsbMode:
+        return words("usbMode", kind::draft, true, {"storage", "dock", "audio"}, {"STORAGE", "DOCK", "AUDIO"});
+    case K::UsbStorage:
+        return fixed("usbStorage", kind::action, {flag::readOnly});
+    case K::DateTime:
+    case K::Year:
+    case K::Month:
+    case K::Day:
+    case K::Hour:
+    case K::Minute:
+        return fixed("dateTime", kind::draft, {});
+    case K::Companion: {
+        RowDesc d = words("companion", kind::toggle, true, toggle, toggle_words);
+        d.flags = {flag::readOnly, flag::boardOnly};
+        return d;
+    }
+    case K::About:
+        return fixed("about", kind::info, {flag::readOnly});
+    default:
+        return {};
+    }
+}
+
+}

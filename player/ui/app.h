@@ -76,6 +76,17 @@ public:
     LinkSig link_sig(int64_t now) const;
     const Snapshot* link_library() const;
     bool link_hello(const std::string& device, int64_t now);
+    void link_cancel(int64_t now);
+    uint8_t link_set(const std::string& text, std::vector<std::string>& kept, std::vector<std::string>& refused,
+                     int64_t now);
+    uint8_t link_draft(const LinkBody& b, bool& pending, int64_t now);
+    uint8_t link_eq_set(const LinkBody& b, int64_t now);
+    std::vector<LinkPivot> link_schema(int64_t now) const;
+    std::string link_settings(int64_t now) const;
+    LinkEq link_eq(int out) const;
+    uint32_t link_prefs_rev() const { return prefs_rev_; }
+    uint32_t link_eq_rev() const { return eqs_.rev(); }
+    bool link_draft_open() const { return confirm_open() && !over_closing_; }
     void set_bt_sending(bool sending);
     void set_phone_paused(int64_t at);
     const BtPhone& phone() const { return phone_; }
@@ -438,6 +449,7 @@ private:
     std::string format_card_;
     PrefStore* prefs_ = nullptr;
     Prefs local_prefs_;
+    uint32_t prefs_rev_ = 0;
     std::string version_, binary_, root_;
     bool jack_out_ = false;
     std::function<int64_t()> wall_;

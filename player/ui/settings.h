@@ -95,6 +95,12 @@ public:
         Count
     };
     enum class Pivot : uint8_t { Output, Library, Display, Power, System, Count };
+    struct Shown {
+        Pivot pivot = Pivot::Output;
+        Key key = Key::None;
+        std::string title, value;
+        bool read_only = false;
+    };
 
     explicit SettingsPage(Fonts& f) : fonts_(f) {}
     void start();
@@ -112,6 +118,8 @@ public:
     const std::tm& clock_draft() const { return clock_; }
     std::tm clock_apply(int64_t wall) const;
     void confirm(int64_t now);
+    bool cancel(int64_t now);
+    std::vector<Shown> shown() const;
     Act event(const Event& e, int64_t now);
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
     Rect update(Canvas& c, int64_t now);

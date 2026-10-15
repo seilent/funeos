@@ -46,6 +46,7 @@ struct EqSnap {
 
 int32_t eq_grid_milli_hz(int index);
 EqProfileI eq_flat();
+bool eq_in_range(const EqProfileI& p);
 EqProfileI eq_from(const fa::EqProfile& p);
 fa::EqProfile eq_to(const EqProfileI& p);
 std::string eq_custom_text(const EqProfileI& p);

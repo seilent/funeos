@@ -27,6 +27,7 @@ public:
     void sync(int64_t now);
     void set_scratch(Surface s) { scratch_ = s; }
     void confirm();
+    bool cancel(int64_t now);
     Act event(const Event& e, int64_t now);
     bool coarse(int delta, int64_t now);
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus);

@@ -1298,6 +1298,8 @@ void App::eq_changed(int64_t now)
 void App::apply_prefs(const Prefs& p, int64_t now)
 {
     bool was = prefs().companion;
+    if (p != prefs())
+        prefs_rev_++;
     if (prefs_)
         prefs_->set(p, now);
     else
@@ -4182,6 +4184,7 @@ bool App::link_hello(const std::string& device, int64_t now)
 LinkSig App::link_sig(int64_t now) const
 {
     LinkSig s;
+    s.sleep_at = sleep_at_;
     s.source = phone_.active ? proto::val::SOURCE::phone : proto::val::SOURCE::local;
     s.output = phone_.active ? proto::val::OUTPUT::phoneReceiver
                              : bt_sending_ ? proto::val::OUTPUT::btHeadset : proto::val::OUTPUT::wired;

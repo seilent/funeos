@@ -11,7 +11,7 @@
 
 namespace fd {
 
-static_assert(sizeof(LibTrack) == 72, "LibTrack layout");
+static_assert(sizeof(LibTrack) == 80, "LibTrack layout");
 static_assert(sizeof(LibAlbum) == 56, "LibAlbum layout");
 static_assert(sizeof(LibArtist) == 20, "LibArtist layout");
 static_assert(sizeof(LibHeader) == 96, "LibHeader layout");

@@ -1,0 +1,52 @@
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "../lib/folders.h"
+#include "../lib/playlists.h"
+
+namespace fd {
+
+struct LinkLib {
+    std::shared_ptr<const Snapshot> snap;
+    std::shared_ptr<const Folders> folders;
+    std::shared_ptr<const PlaylistSet> lists;
+    std::vector<uint32_t> favorites;
+};
+
+struct LinkRow {
+    std::string name, key;
+    uint32_t count = 0;
+    uint64_t first = 0;
+    bool has_first = false;
+};
+
+class LinkView {
+public:
+    uint8_t open(const LinkLib& lib, uint8_t view, const std::string& parent);
+    uint32_t total() const { return total_; }
+    void row(uint32_t i, LinkRow& out) const;
+    std::vector<uint32_t> tracks() const;
+
+private:
+    void track_row(uint32_t t, LinkRow& out) const;
+    void album_row(uint32_t a, LinkRow& out) const;
+    void group_row(const std::string& name, const std::string& key, const std::vector<uint32_t>& tracks,
+                   LinkRow& out) const;
+
+    const LinkLib* lib_ = nullptr;
+    const Snapshot* s_ = nullptr;
+    uint8_t view_ = 0;
+    uint32_t total_ = 0, item_ = kNone;
+    const Playlist* list_ = nullptr;
+    std::vector<uint32_t> albums_, tracks_;
+};
+
+std::string link_id(uint64_t id);
+bool link_parse_id(const std::string& key, uint64_t& id);
+std::vector<uint32_t> link_tracks(const Snapshot& s, const std::vector<uint64_t>& ids);
+std::vector<std::string> link_mbids(const std::string& joined, size_t artists);
+
+}

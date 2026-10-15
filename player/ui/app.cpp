@@ -4162,7 +4162,7 @@ void App::bt_event(const BtEvent& e, int64_t now)
     toast_.show(now, name, bt_.role == BtRole::Receiver ? "use the headphones pivot" : "use the phone pivot");
 }
 
-const Snapshot* App::link_library() const { return player_ ? player_->library().get() : nullptr; }
+std::shared_ptr<const Snapshot> App::link_library() const { return player_ ? player_->library() : nullptr; }
 
 bool App::link_hello(const std::string& device, int64_t now)
 {
@@ -4191,6 +4191,9 @@ LinkSig App::link_sig(int64_t now) const
     if (player_) {
         s.volume = player_->volume();
         s.max_volume = player_->volume_cap();
+        s.queue_rev = player_->queue_rev();
+        s.slot = player_->slot();
+        s.slots = player_->slots();
     }
     if (phone_.active) {
         s.title = phone_.title;
@@ -4207,9 +4210,6 @@ LinkSig App::link_sig(int64_t now) const
     s.playing = player_->playing();
     s.shuffle = player_->shuffle();
     s.repeat = (int)player_->repeat();
-    s.queue_rev = player_->queue_rev();
-    s.slot = player_->slot();
-    s.slots = player_->slots();
     s.position = player_->position_ms();
     return s;
 }
@@ -4232,8 +4232,11 @@ void App::link_state(LinkWriter& w, uint32_t lib_rev, int64_t now) const
             std::string artist = lib->str(tr.artist);
             std::string album_artist = tr.album < lib->albums() ? lib->str(lib->album(tr.album).artist) : "";
             w.u64(t::track, tr.id).str(t::title, lib->str(tr.title)).str(t::artist, artist);
-            for (const std::string& a : split_artists({artist}, album_artist))
+            std::vector<std::string> names = split_artists({artist}, album_artist);
+            for (const std::string& a : names)
                 w.str(t::artists, a);
+            for (const std::string& id : link_mbids(lib->str(tr.mbid), names.size()))
+                w.str(t::mbids, id);
         }
         w.u32(t::durationMs, (uint32_t)std::max<int64_t>(0, player_->duration_ms()))
             .u32(t::positionMs, (uint32_t)std::max<int64_t>(0, s.position));

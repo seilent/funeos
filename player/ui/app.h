@@ -16,6 +16,7 @@
 #include "../gfx/glyph.h"
 #include "../bt/btart.h"
 #include "../bt/guard.h"
+#include "../link/library.h"
 #include "../link/server.h"
 #include "btpage.h"
 #include "btstate.h"
@@ -74,7 +75,14 @@ public:
     uint8_t link_command(const LinkCommand& c, int64_t now);
     void link_state(LinkWriter& w, uint32_t lib_rev, int64_t now) const;
     LinkSig link_sig(int64_t now) const;
-    const Snapshot* link_library() const;
+    std::shared_ptr<const Snapshot> link_library() const;
+    LinkLib link_lib() const;
+    std::shared_ptr<const PlaylistSet> link_lists() const { return shown_lists_; }
+    uint32_t link_favorites_rev() const { return favs_ && favs_->ready() ? favs_->rev() : 0; }
+    uint8_t link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now);
+    uint8_t link_queue(const LinkCommand& c, int64_t now);
+    bool link_queue_item(uint32_t slot, uint64_t& id, std::string& title) const;
+    uint8_t link_action(const LinkCommand& c, int64_t now);
     bool link_hello(const std::string& device, int64_t now);
     void link_cancel(int64_t now);
     uint8_t link_set(const std::string& text, std::vector<std::string>& kept, std::vector<std::string>& refused,

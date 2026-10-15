@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -11,6 +12,7 @@ namespace fd {
 
 class App;
 class Snapshot;
+struct PlaylistSet;
 
 struct LinkSig {
     uint64_t track = 0;
@@ -80,14 +82,21 @@ private:
     void settings_command(Peer& p, LinkCommand& c, int64_t now);
     void push_schema(Peer& p, int64_t now);
     void push_eq(Peer& p, int out, int64_t now);
+    bool library(Peer& p, LinkCommand& c, int64_t now);
+    uint8_t lib_get(Peer& p, const LinkCommand& c, int64_t now);
+    uint8_t play(const LinkCommand& c, int64_t now);
+    uint8_t queue_page(Peer& p, const LinkCommand& c, int64_t now);
+    bool pages(Peer& p, uint8_t type, const LinkWriter& head, const uint8_t tags[4], uint32_t& at, uint32_t end,
+               uint32_t total, const std::function<void(uint32_t, LinkWriter&)>& rec, int64_t now);
 
     App& app_;
     LinkHello hello_;
     std::vector<std::unique_ptr<Peer>> peers_;
     Peer* ticking_ = nullptr;
     int ep_ = -1;
-    uint32_t gen_ = 0, lib_rev_ = 0;
-    const Snapshot* lib_ = nullptr;
+    uint32_t gen_ = 0, lib_rev_ = 0, sent_rev_ = 0, fav_rev_ = 0;
+    std::weak_ptr<const Snapshot> lib_;
+    std::weak_ptr<const PlaylistSet> lists_;
     std::vector<int> gone_;
     LinkSig sent_;
     int64_t sent_at_ = -1, next_at_ = -1, seen_ = -1;

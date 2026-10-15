@@ -1,0 +1,282 @@
+#include "library.h"
+
+#include <algorithm>
+#include <cstring>
+#include <unordered_map>
+
+#include "proto.h"
+
+namespace fd {
+
+namespace v = proto::val::VIEW;
+
+std::string link_id(uint64_t id) { return std::to_string(id); }
+
+bool link_parse_id(const std::string& key, uint64_t& id)
+{
+    if (key.empty() || key.size() > 20)
+        return false;
+    uint64_t n = 0;
+    for (char c : key) {
+        if (c < '0' || c > '9')
+            return false;
+        uint64_t d = (uint64_t)(c - '0');
+        if (n > (UINT64_MAX - d) / 10)
+            return false;
+        n = n * 10 + d;
+    }
+    id = n;
+    return true;
+}
+
+std::vector<uint32_t> link_tracks(const Snapshot& s, const std::vector<uint64_t>& ids)
+{
+    std::unordered_map<uint64_t, uint32_t> at;
+    at.reserve(ids.size());
+    for (uint64_t id : ids)
+        at.emplace(id, kNone);
+    for (uint32_t i = 0; i < s.tracks(); i++) {
+        auto it = at.find(s.track(i).id);
+        if (it != at.end() && it->second == kNone)
+            it->second = i;
+    }
+    std::vector<uint32_t> out;
+    out.reserve(ids.size());
+    for (uint64_t id : ids)
+        out.push_back(at[id]);
+    return out;
+}
+
+std::vector<std::string> link_mbids(const std::string& joined, size_t artists)
+{
+    std::vector<std::string> ids;
+    size_t a = 0;
+    for (size_t b = 0; b <= joined.size(); b++)
+        if (b == joined.size() || joined[b] == ';') {
+            if (b > a)
+                ids.push_back(joined.substr(a, b - a));
+            a = b + 1;
+        }
+    if (ids.size() != artists)
+        ids.clear();
+    return ids;
+}
+
+uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& parent)
+{
+    lib_ = &lib;
+    s_ = lib.snap.get();
+    view_ = view;
+    total_ = 0;
+    item_ = kNone;
+    list_ = nullptr;
+    albums_.clear();
+    tracks_.clear();
+    if (!s_)
+        return proto::err::noLibrary;
+    const Snapshot& s = *s_;
+    switch (view) {
+    case v::artists:
+        total_ = s.artists();
+        return parent.empty() ? 0 : proto::err::badValue;
+    case v::albums:
+        total_ = s.albums();
+        return parent.empty() ? 0 : proto::err::badValue;
+    case v::songs:
+        total_ = s.tracks();
+        return parent.empty() ? 0 : proto::err::badValue;
+    case v::artistAlbums:
+        for (uint32_t a = 0; a < s.artists() && item_ == kNone; a++)
+            if (parent == s.str(s.artist(a).name))
+                item_ = a;
+        if (item_ == kNone)
+            return proto::err::staleRev;
+        for (uint32_t k = 0; k < s.artist(item_).count; k++) {
+            uint32_t t = s.artist_track(s.artist(item_).first + k);
+            tracks_.push_back(t);
+            uint32_t al = s.track(t).album;
+            if (al < s.albums() && std::find(albums_.begin(), albums_.end(), al) == albums_.end())
+                albums_.push_back(al);
+        }
+        total_ = (uint32_t)albums_.size();
+        return 0;
+    case v::albumTracks: {
+        uint64_t id;
+        if (!link_parse_id(parent, id))
+            return proto::err::staleRev;
+        for (uint32_t a = 0; a < s.albums() && item_ == kNone; a++) {
+            const LibAlbum& al = s.album(a);
+            if (al.count && s.track(s.album_track(al.first)).id == id)
+                item_ = a;
+        }
+        if (item_ == kNone)
+            return proto::err::staleRev;
+        for (uint32_t k = 0; k < s.album(item_).count; k++)
+            tracks_.push_back(s.album_track(s.album(item_).first + k));
+        total_ = (uint32_t)tracks_.size();
+        return 0;
+    }
+    case v::playlists:
+        if (lib.lists && lib.lists->stamp != s.head().paths_stamp)
+            return parent.empty() ? 0 : proto::err::staleRev;
+        if (parent.empty()) {
+            total_ = lib.lists ? (uint32_t)lib.lists->lists.size() : 0;
+            return 0;
+        }
+        for (size_t i = 0; lib.lists && i < lib.lists->lists.size() && !list_; i++)
+            if (lib.lists->lists[i].source == parent)
+                list_ = &lib.lists->lists[i];
+        if (!list_)
+            return proto::err::staleRev;
+        for (uint32_t t : list_->tracks)
+            if (t < s.tracks())
+                tracks_.push_back(t);
+        total_ = (uint32_t)tracks_.size();
+        return 0;
+    case v::folders: {
+        const Folders* f = lib.folders.get();
+        if (!f || f->stamp() != s.head().paths_stamp || !f->count())
+            return parent.empty() ? 0 : proto::err::staleRev;
+        item_ = f->find(parent);
+        if (item_ == kNone)
+            return proto::err::staleRev;
+        total_ = f->dir(item_).children + f->dir(item_).own;
+        return 0;
+    }
+    case v::favorites:
+        for (uint32_t t : lib.favorites)
+            if (t < s.tracks())
+                tracks_.push_back(t);
+        total_ = (uint32_t)tracks_.size();
+        return parent.empty() ? 0 : proto::err::badValue;
+    }
+    return proto::err::badValue;
+}
+
+void LinkView::track_row(uint32_t t, LinkRow& out) const
+{
+    const LibTrack& tr = s_->track(t);
+    out.name = s_->str(tr.title);
+    out.key = link_id(tr.id);
+    out.count = 1;
+    out.first = tr.id;
+    out.has_first = true;
+}
+
+void LinkView::album_row(uint32_t a, LinkRow& out) const
+{
+    const LibAlbum& al = s_->album(a);
+    out.name = s_->str(al.title);
+    out.count = al.count;
+    out.has_first = al.count > 0;
+    out.first = out.has_first ? s_->track(s_->album_track(al.first)).id : 0;
+    out.key = out.has_first ? link_id(out.first) : std::string();
+}
+
+void LinkView::group_row(const std::string& name, const std::string& key, const std::vector<uint32_t>& tracks,
+                         LinkRow& out) const
+{
+    out.name = name;
+    out.key = key;
+    out.count = 0;
+    out.has_first = false;
+    for (uint32_t t : tracks)
+        if (t < s_->tracks()) {
+            if (!out.has_first) {
+                out.first = s_->track(t).id;
+                out.has_first = true;
+            }
+            out.count++;
+        }
+}
+
+void LinkView::row(uint32_t i, LinkRow& out) const
+{
+    out = LinkRow();
+    if (!s_ || i >= total_)
+        return;
+    const Snapshot& s = *s_;
+    switch (view_) {
+    case v::artists: {
+        const LibArtist& a = s.artist(s.artist_order(i));
+        out.name = out.key = s.str(a.name);
+        out.count = a.count;
+        out.has_first = a.count > 0;
+        out.first = out.has_first ? s.track(s.artist_track(a.first)).id : 0;
+        return;
+    }
+    case v::albums:
+        album_row(s.album_order(i), out);
+        return;
+    case v::songs:
+        track_row(s.song_order(i), out);
+        return;
+    case v::artistAlbums:
+        album_row(albums_[i], out);
+        return;
+    case v::playlists:
+        if (list_) {
+            track_row(tracks_[i], out);
+        } else {
+            const Playlist& p = lib_->lists->lists[i];
+            group_row(p.name, p.source, p.tracks, out);
+        }
+        return;
+    case v::folders: {
+        const Folders& f = *lib_->folders;
+        const FolderDir& d = f.dir(item_);
+        if (i < d.children) {
+            uint32_t c = d.child + i;
+            out.name = f.name(c);
+            out.key = f.path(c);
+            out.count = f.dir(c).total;
+            uint32_t leaf = c;
+            while (f.dir(leaf).children)
+                leaf = f.dir(leaf).child;
+            out.has_first = f.dir(leaf).own > 0;
+            out.first = out.has_first ? s.track(f.own_track(leaf, 0)).id : 0;
+        } else {
+            track_row(f.own_track(item_, i - d.children), out);
+        }
+        return;
+    }
+    default:
+        track_row(tracks_[i], out);
+        return;
+    }
+}
+
+std::vector<uint32_t> LinkView::tracks() const
+{
+    if (!s_)
+        return {};
+    const Snapshot& s = *s_;
+    std::vector<uint32_t> out;
+    switch (view_) {
+    case v::artists:
+        for (uint32_t i = 0; i < s.artists(); i++) {
+            const LibArtist& a = s.artist(s.artist_order(i));
+            for (uint32_t k = 0; k < a.count; k++)
+                out.push_back(s.artist_track(a.first + k));
+        }
+        return out;
+    case v::albums:
+        for (uint32_t i = 0; i < s.albums(); i++) {
+            const LibAlbum& a = s.album(s.album_order(i));
+            for (uint32_t k = 0; k < a.count; k++)
+                out.push_back(s.album_track(a.first + k));
+        }
+        return out;
+    case v::songs:
+        out.resize(s.tracks());
+        for (uint32_t i = 0; i < s.tracks(); i++)
+            out[i] = s.song_order(i);
+        return out;
+    case v::folders:
+        return item_ == kNone ? out : lib_->folders->tracks(item_);
+    default:
+        return tracks_;
+    }
+}
+
+}

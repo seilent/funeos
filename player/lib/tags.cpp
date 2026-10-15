@@ -135,7 +135,7 @@ std::string genre_name(const std::string& g)
 
 struct Fields {
     std::string title, album, album_artist, genre, track, disc, date;
-    std::vector<std::string> artist, artists;
+    std::vector<std::string> artist, artists, mbids;
     std::string gain[4], r128[2], cuesheet;
     bool opus = false;
 };
@@ -158,6 +158,18 @@ bool gain_tag(Fields& f, const std::string& k, const std::string& v)
             return true;
         }
     return false;
+}
+
+void mbid_tag(Fields& f, const std::string& v)
+{
+    size_t a = 0;
+    for (size_t b = 0; b <= v.size(); b++)
+        if (b == v.size() || v[b] == '/' || v[b] == ';' || v[b] == ',') {
+            std::string id = trim(std::string_view(v).substr(a, b - a));
+            if (!id.empty() && std::find(f.mbids.begin(), f.mbids.end(), id) == f.mbids.end())
+                f.mbids.push_back(id);
+            a = b + 1;
+        }
 }
 
 bool decimal(const std::string& s, double& out)
@@ -235,6 +247,8 @@ void comment(Fields& f, const std::string& kv)
         f.artist.push_back(v);
     else if (k == "ARTISTS")
         f.artists.push_back(v);
+    else if (k == "MUSICBRAINZ_ARTISTID")
+        mbid_tag(f, v);
     else if (k == "ALBUMARTIST" || k == "ALBUM ARTIST")
         set_if_empty(f.album_artist, v);
     else if (k == "ALBUM")
@@ -258,6 +272,7 @@ void finish(Fields& f, Tags& t)
     t.album_artist = f.album_artist;
     t.genre = f.genre;
     t.artists = split_artists(f.artists.empty() ? f.artist : f.artists, f.album_artist);
+    t.mbids = f.mbids;
     t.track = leading_int(f.track);
     t.disc = leading_int(f.disc);
     t.year = year_of(f.date);
@@ -325,16 +340,6 @@ std::string id3_text(const uint8_t* p, size_t n, int enc, size_t* used = nullptr
     return text8((const char*)p, end);
 }
 
-void id3_gain(Fields& f, const std::vector<uint8_t>& b)
-{
-    if (b.size() < 2)
-        return;
-    size_t used = 0;
-    std::string k = id3_text(b.data() + 1, b.size() - 1, b[0], &used);
-    upper(k);
-    gain_tag(f, k, id3_text(b.data() + 1 + used, b.size() - 1 - used, b[0]));
-}
-
 std::vector<std::string> id3_values(const uint8_t* p, size_t n)
 {
     std::vector<std::string> out;
@@ -352,6 +357,23 @@ std::vector<std::string> id3_values(const uint8_t* p, size_t n)
         pos += used;
     }
     return out;
+}
+
+void id3_txxx(Fields& f, const std::vector<uint8_t>& b)
+{
+    if (b.size() < 2)
+        return;
+    size_t used = 0;
+    std::string k = id3_text(b.data() + 1, b.size() - 1, b[0], &used);
+    upper(k);
+    if (k != "MUSICBRAINZ ARTIST ID") {
+        gain_tag(f, k, id3_text(b.data() + 1 + used, b.size() - 1 - used, b[0]));
+        return;
+    }
+    std::vector<uint8_t> rest(1, b[0]);
+    rest.insert(rest.end(), b.begin() + 1 + (long)std::min(used, b.size() - 1), b.end());
+    for (const std::string& v : id3_values(rest.data(), rest.size()))
+        mbid_tag(f, v);
 }
 
 uint64_t parse_id3v2(const Reader& r, uint64_t base, Fields& f, Tags& t, int& best)
@@ -423,7 +445,7 @@ uint64_t parse_id3v2(const Reader& r, uint64_t base, Fields& f, Tags& t, int& be
         if (!r.block(data, len, buf))
             break;
         if (txxx) {
-            id3_gain(f, buf);
+            id3_txxx(f, buf);
             continue;
         }
         std::vector<std::string> v = id3_values(buf.data(), buf.size());
@@ -820,6 +842,7 @@ struct Mp4 {
         uint64_t b, next;
         char dt[5];
         std::string mean, name, value;
+        std::vector<std::string> values;
         int guard = 0;
         for (uint64_t p = body; guard < 16 && atom(p, end, b, next, dt); p = next, guard++) {
             std::string* s = strcmp(dt, "mean") == 0 ? &mean : strcmp(dt, "name") == 0 ? &name
@@ -827,11 +850,17 @@ struct Mp4 {
                                                        : nullptr;
             uint64_t skip = s == &value ? 8 : 4;
             std::vector<uint8_t> buf;
-            if (s && next - b >= skip && next - b - skip <= 256 && r.block(b + skip, (size_t)(next - b - skip), buf))
+            if (s && next - b >= skip && next - b - skip <= 1024 && r.block(b + skip, (size_t)(next - b - skip), buf)) {
                 s->assign(buf.begin(), buf.end());
+                if (s == &value)
+                    values.push_back(value);
+            }
         }
         upper(name);
-        if (mean == "com.apple.iTunes")
+        if (mean == "com.apple.iTunes" && name == "MUSICBRAINZ ARTIST ID")
+            for (const std::string& v : values)
+                mbid_tag(f, v);
+        else if (mean == "com.apple.iTunes")
             gain_tag(f, name, trim(value));
     }
 

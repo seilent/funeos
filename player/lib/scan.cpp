@@ -551,6 +551,7 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
             t.title = pool_.append(old_->str(ot.title));
             t.artist = pool_.add(old_->str(ot.artist));
             t.genre = pool_.add(old_->str(ot.genre));
+            t.mbid = pool_.add(old_->str(ot.mbid));
             uint32_t album_title = pool_.add(old_->str(oa.title));
             st_.reused++;
             if (!add(t, j, true, album_title, pool_.add(old_->str(oa.artist)), {}))
@@ -612,10 +613,14 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
             joined += (i ? ", " : "") + v[i];
         return joined;
     };
+    std::string mbids;
+    for (size_t i = 0; i < tags.mbids.size(); i++)
+        mbids += (i ? ";" : "") + tags.mbids[i];
     std::string album = tags.album.empty() ? kUnknownAlbum : tags.album;
     std::string album_artist = tags.album_artist.empty() ? join(artist_names) : tags.album_artist;
     LibTrack t{};
     t.genre = pool_.add(tags.genre);
+    t.mbid = pool_.add(mbids);
     t.track_no = (uint16_t)std::min(tags.track, 65535);
     t.disc_no = (uint16_t)std::min(tags.disc, 65535);
     t.year = (uint16_t)std::min(tags.year, 65535);
@@ -663,6 +668,7 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
                                                                       : artist_names;
         c.title = pool_.append(k.title.empty() ? std::string(num) : k.title);
         c.artist = pool_.add(join(names));
+        c.mbid = names == artist_names ? t.mbid : 0;
         c.track_no = (uint16_t)k.number;
         c.sub = (uint8_t)k.number;
         c.begin_ms = k.begin_ms;

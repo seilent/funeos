@@ -555,6 +555,22 @@ bool Player::move_at(uint32_t slot, int dir)
     return true;
 }
 
+bool Player::move_to(uint32_t slot, uint32_t to)
+{
+    if (slot >= q_.count() || to >= q_.count())
+        return false;
+    if (slot == to)
+        return true;
+    int dir = to > slot ? 1 : -1;
+    bool ok = true;
+    for (uint32_t s = slot; ok && s != to; s += dir)
+        ok = move_one(s, dir);
+    if (eng_)
+        session_.requeue();
+    save_queue();
+    return ok;
+}
+
 bool Player::play_next_at(uint32_t slot)
 {
     uint32_t cur = q_.current_slot();

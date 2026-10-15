@@ -80,6 +80,7 @@ public:
     bool remove_at(uint32_t slot);
     void clear();
     bool move_at(uint32_t slot, int dir);
+    bool move_to(uint32_t slot, uint32_t to);
     bool play_next_at(uint32_t slot);
     bool playing() const;
     bool shuffle() const { return q_.shuffle(); }

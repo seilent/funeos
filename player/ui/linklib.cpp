@@ -1,0 +1,163 @@
+#include "app.h"
+
+#include <algorithm>
+
+#include "../core/log.h"
+
+namespace fd {
+
+LinkLib App::link_lib() const
+{
+    LinkLib l;
+    if (!player_)
+        return l;
+    l.snap = player_->library();
+    l.folders = hub_.folders();
+    l.lists = shown_lists_;
+    if (favs_ && favs_->ready())
+        l.favorites = favs_->list().tracks;
+    return l;
+}
+
+uint8_t App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now)
+{
+    if (!player_ || storage_)
+        return proto::err::busy;
+    idle_from_ = std::max(idle_from_, now);
+    std::shared_ptr<const Snapshot> lib = player_->library();
+    local_play([this, lib, tracks = std::move(tracks), start, shuffle](int64_t at) {
+        if (player_->library() != lib) {
+            log_info("funeos: companion play dropped, the library changed\n");
+            return;
+        }
+        if (!player_->play(tracks, start, shuffle))
+            log_info("funeos: nothing to play\n");
+        poll_player(at);
+        queue_.sync(at);
+    }, now);
+    np_.invalidate();
+    return 0;
+}
+
+uint8_t App::link_queue(const LinkCommand& c, int64_t now)
+{
+    namespace q = proto::val::QUEUE_CMD;
+    if (!player_ || storage_)
+        return proto::err::busy;
+    if (!c.body.has("rev") || c.body.u("rev") != player_->queue_rev())
+        return proto::err::staleRev;
+    idle_from_ = std::max(idle_from_, now);
+    uint64_t slot = c.body.u("slot", UINT64_MAX);
+    bool in = slot < player_->slots();
+    switch (c.body.u("cmd", 255)) {
+    case q::playAt:
+        if (!in)
+            return proto::err::badValue;
+        local_play([this, slot, rev = player_->queue_rev()](int64_t at) {
+            if (player_->queue_rev() != rev) {
+                log_info("funeos: companion play at dropped, the queue changed\n");
+                return;
+            }
+            player_->play_at((uint32_t)slot);
+            poll_player(at);
+            queue_.sync(at);
+        }, now);
+        return 0;
+    case q::remove:
+        if (!in || !player_->remove_at((uint32_t)slot))
+            return proto::err::badValue;
+        break;
+    case q::move:
+        if (!in || c.body.u("to", UINT64_MAX) >= player_->slots() ||
+            !player_->move_to((uint32_t)slot, (uint32_t)c.body.u("to")))
+            return proto::err::badValue;
+        break;
+    case q::playNext: {
+        std::vector<const LinkField*> ids = c.body.all("track");
+        if (ids.empty()) {
+            if (!in || !player_->play_next_at((uint32_t)slot))
+                return proto::err::badValue;
+            break;
+        }
+        std::shared_ptr<const Snapshot> lib = player_->library();
+        if (!lib)
+            return proto::err::noLibrary;
+        if (ids.size() > (size_t)proto::playMaxTracks)
+            return proto::err::tooBig;
+        std::vector<uint64_t> want;
+        for (const LinkField* f : ids)
+            want.push_back(f->u);
+        std::vector<uint32_t> tracks = link_tracks(*lib, want);
+        if (std::find(tracks.begin(), tracks.end(), kNone) != tracks.end())
+            return proto::err::staleRev;
+        if (player_->add(tracks, true) <= 0)
+            return proto::err::badValue;
+        break;
+    }
+    case q::clear:
+        player_->clear();
+        break;
+    default:
+        return proto::err::badValue;
+    }
+    poll_player(now);
+    queue_.sync(now);
+    np_.invalidate();
+    return 0;
+}
+
+bool App::link_queue_item(uint32_t slot, uint64_t& id, std::string& title) const
+{
+    std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+    uint32_t t = player_ ? player_->track_at(slot) : kNone;
+    if (!lib || t >= lib->tracks())
+        return false;
+    id = lib->track(t).id;
+    title = lib->str(lib->track(t).title);
+    return true;
+}
+
+uint8_t App::link_action(const LinkCommand& c, int64_t now)
+{
+    namespace a = proto::val::ACTION_CMD;
+    std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+    if (!player_ || storage_)
+        return proto::err::busy;
+    idle_from_ = std::max(idle_from_, now);
+    switch (c.body.u("cmd", 255)) {
+    case a::rescan:
+        if (!rescan_)
+            return proto::err::busy;
+        rescan_();
+        return 0;
+    case a::shuffleLibrary:
+        if (!lib || !lib->tracks())
+            return proto::err::noLibrary;
+        shuffle_library(now);
+        return 0;
+    case a::favorite: {
+        if (!c.body.has("track"))
+            return proto::err::badValue;
+        if (!lib)
+            return proto::err::noLibrary;
+        uint32_t t = link_tracks(*lib, {c.body.u("track")})[0];
+        if (t == kNone)
+            return proto::err::staleRev;
+        if (!favs_ || (sys_ && !sys_->mounted()))
+            return proto::err::busy;
+        if (favs_->failed()) {
+            favs_->retry();
+            return proto::err::busy;
+        }
+        bool on = false;
+        if (!favs_->toggle(t, on))
+            return proto::err::busy;
+        if (t == np_.shown_track())
+            np_.favorite_changed(now);
+        return 0;
+    }
+    }
+    return proto::err::badValue;
+}
+
+}

@@ -6,6 +6,7 @@
 
 #include "../core/log.h"
 #include "../ui/app.h"
+#include "library.h"
 
 namespace fd {
 
@@ -101,9 +102,13 @@ bool LinkServer::connected() const
 
 uint32_t LinkServer::lib_rev()
 {
-    const Snapshot* s = app_.link_library();
-    if (s != lib_) {
+    std::shared_ptr<const Snapshot> s = app_.link_library();
+    std::shared_ptr<const PlaylistSet> l = app_.link_lists();
+    uint32_t f = app_.link_favorites_rev();
+    if (s != lib_.lock() || l != lists_.lock() || f != fav_rev_) {
         lib_ = s;
+        lists_ = l;
+        fav_rev_ = f;
         lib_rev_++;
     }
     return lib_rev_;
@@ -124,7 +129,8 @@ void LinkServer::state(Peer& p, int64_t now)
     LinkSig sig = app_.link_sig(now);
     bool moved = sig.position != seen_;
     seen_ = sig.position;
-    bool due = sent_at_ < 0 || !sig.same(sent_);
+    uint32_t rev = lib_rev();
+    bool due = sent_at_ < 0 || !sig.same(sent_) || rev != sent_rev_;
     if (!due && sig.playing) {
         int64_t expect = sent_.position + (sent_.playing ? now - sent_at_ : 0);
         due = now - sent_at_ >= proto::stateIntervalMs || (moved && std::llabs(sig.position - expect) > 2000);
@@ -134,10 +140,11 @@ void LinkServer::state(Peer& p, int64_t now)
     if (!due)
         return;
     LinkWriter w;
-    app_.link_state(w, lib_rev(), now);
+    app_.link_state(w, rev, now);
     if (!p.s->push(proto::msg::STATE, w, now))
         return;
     sent_ = sig;
+    sent_rev_ = rev;
     sent_at_ = now;
     tick(p, now);
 }
@@ -196,6 +203,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         settings_command(*p, c, now);
         return;
     }
+    if (library(*p, c, now))
+        return;
     if (c.type != m::TRANSPORT && c.type != m::VOLUME)
         return;
     uint8_t code = p->refused ? (uint8_t)proto::err::refused : app_.link_command(c, now);
@@ -384,6 +393,189 @@ void LinkServer::settings_command(Peer& p, LinkCommand& c, int64_t now)
              pending ? proto::val::DRAFT_STATUS::pending : proto::val::DRAFT_STATUS::done);
     }
     p.s->reply(c, w, now);
+}
+
+namespace {
+
+const char* err_text(uint8_t code)
+{
+    for (const proto::Code& e : proto::kErrs)
+        if (e.value == code)
+            return e.name;
+    return "error";
+}
+
+}
+
+bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
+{
+    namespace m = proto::msg;
+    const char* name = c.type == m::LIB_GET ? "LIB_GET"
+                       : c.type == m::PLAY  ? "PLAY"
+                       : c.type == m::QUEUE_OP ? "QUEUE_OP"
+                       : c.type == m::ACTION   ? "ACTION"
+                                               : nullptr;
+    if (!name)
+        return false;
+    uint8_t code;
+    if (p.refused)
+        code = proto::err::refused;
+    else if (c.type == m::LIB_GET)
+        code = lib_get(p, c, now);
+    else if (c.type == m::PLAY)
+        code = play(c, now);
+    else if (c.type == m::QUEUE_OP && c.body.u("cmd", 255) == proto::val::QUEUE_CMD::page)
+        code = queue_page(p, c, now);
+    else if (c.type == m::QUEUE_OP)
+        code = app_.link_queue(c, now);
+    else
+        code = app_.link_action(c, now);
+    log_info("funeos: companion %s seq %u, %s\n", name, c.seq, code ? err_text(code) : "ok");
+    if (!code)
+        p.s->reply(c, LinkWriter(), now);
+    else
+        p.s->fail(c, code, err_text(code), now);
+    return true;
+}
+
+bool LinkServer::pages(Peer& p, uint8_t type, const LinkWriter& head, const uint8_t tags[4], uint32_t& at,
+                       uint32_t end, uint32_t total, const std::function<void(uint32_t, LinkWriter&)>& rec, int64_t now)
+{
+    const size_t fill = (size_t)proto::maxPayload * proto::pageFillPct / 100;
+    const size_t fixed = head.size() + 3 * proto::tlvHeaderBytes + 9;
+    bool first = true;
+    do {
+        if (!first && p.s->queued() > kLinkQueueBytes / 2)
+            return true;
+        std::vector<LinkWriter> recs;
+        size_t used = fixed;
+        while (at + recs.size() < end) {
+            LinkWriter w;
+            rec(at + (uint32_t)recs.size(), w);
+            size_t n = proto::tlvHeaderBytes + w.size();
+            if (!recs.empty() && used + n > fill)
+                break;
+            used += n;
+            recs.push_back(std::move(w));
+        }
+        if (p.s->queued() + used + proto::headerBytes > kLinkQueueBytes)
+            return false;
+        uint32_t n = (uint32_t)recs.size();
+        LinkWriter body = head;
+        body.u32(tags[0], at).u32(tags[1], total).flag(tags[2], at + n < total);
+        for (const LinkWriter& w : recs)
+            body.rec(tags[3], w);
+        if (!p.s->push(type, body, now))
+            return false;
+        at += n;
+        first = false;
+    } while (at < end);
+    return true;
+}
+
+uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
+{
+    namespace t = proto::tag::LIB;
+    namespace r = proto::tag::LibRow;
+    if (!c.body.has("view"))
+        return proto::err::badValue;
+    uint32_t rev = lib_rev();
+    if (c.body.has("libRev") && c.body.u("libRev") != rev)
+        return proto::err::staleRev;
+    LinkLib lib = app_.link_lib();
+    if (!lib.snap)
+        return proto::err::noLibrary;
+    uint8_t view = (uint8_t)c.body.u("view");
+    std::string parent = c.body.str("parent");
+    LinkView v;
+    if (uint8_t e = v.open(lib, view, parent))
+        return e;
+    uint64_t offset = c.body.u("offset");
+    if (offset > v.total())
+        return proto::err::badValue;
+    uint64_t count = c.body.has("count") ? c.body.u("count") : v.total();
+    uint32_t end = (uint32_t)std::min<uint64_t>(v.total(), offset + count);
+    LinkWriter head;
+    head.u32(t::libRev, rev).u8(t::view, view).str(t::parent, parent);
+    const uint8_t tags[4] = {t::offset, t::total, t::more, t::row};
+    LinkRow row;
+    uint32_t at = (uint32_t)offset;
+    bool ok = pages(p, proto::msg::LIB, head, tags, at, end, v.total(), [&](uint32_t i, LinkWriter& w) {
+        v.row(i, row);
+        w.str(r::name, row.name).u32(r::count, row.count);
+        if (row.has_first)
+            w.u64(r::first, row.first);
+        w.str(r::key, row.key);
+    }, now);
+    log_info("funeos: companion LIB view %u parent '%s' rows %u to %u of %u\n", view, parent.c_str(),
+             (unsigned)offset, at, v.total());
+    return ok ? 0 : proto::err::busy;
+}
+
+uint8_t LinkServer::play(const LinkCommand& c, int64_t now)
+{
+    LinkLib lib = app_.link_lib();
+    if (!lib.snap)
+        return proto::err::noLibrary;
+    std::vector<uint32_t> tracks;
+    std::vector<const LinkField*> ids = c.body.all("track");
+    if (!ids.empty()) {
+        if (ids.size() > (size_t)proto::playMaxTracks)
+            return proto::err::tooBig;
+        std::vector<uint64_t> want;
+        for (const LinkField* f : ids)
+            want.push_back(f->u);
+        tracks = link_tracks(*lib.snap, want);
+        if (std::find(tracks.begin(), tracks.end(), kNone) != tracks.end())
+            return proto::err::staleRev;
+    } else {
+        if (!c.body.has("view"))
+            return proto::err::badValue;
+        if (!c.body.has("libRev") || c.body.u("libRev") != lib_rev())
+            return proto::err::staleRev;
+        LinkView v;
+        if (uint8_t e = v.open(lib, (uint8_t)c.body.u("view"), c.body.str("parent")))
+            return e;
+        tracks = v.tracks();
+    }
+    uint64_t start = c.body.u("start");
+    if (tracks.empty() || start >= tracks.size())
+        return proto::err::badValue;
+    if (log_info_on()) {
+        PathRec pr;
+        lib.snap->path(tracks[start], pr);
+        log_info("funeos: companion PLAY %zu tracks, start %llu %s\n", tracks.size(), (unsigned long long)start,
+                 pr.path.c_str());
+    }
+    return app_.link_play(std::move(tracks), (uint32_t)start, c.body.u("shuffle") != 0, now);
+}
+
+uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
+{
+    namespace t = proto::tag::QUEUE;
+    namespace q = proto::tag::QueueItem;
+    LinkSig sig = app_.link_sig(now);
+    if (c.body.has("rev") && c.body.u("rev") != sig.queue_rev)
+        return proto::err::staleRev;
+    uint64_t offset = c.body.u("offset");
+    if (offset > sig.slots)
+        return proto::err::badValue;
+    uint64_t count = c.body.has("count") ? c.body.u("count") : sig.slots;
+    uint32_t end = (uint32_t)std::min<uint64_t>(sig.slots, offset + count);
+    LinkWriter head;
+    head.u32(t::rev, sig.queue_rev);
+    const uint8_t tags[4] = {t::offset, t::total, t::more, t::item};
+    uint64_t id = 0;
+    std::string title;
+    uint32_t at = (uint32_t)offset;
+    bool ok = pages(p, proto::msg::QUEUE, head, tags, at, end, sig.slots, [&](uint32_t i, LinkWriter& w) {
+        if (!app_.link_queue_item(i, id, title)) {
+            id = 0;
+            title.clear();
+        }
+        w.u64(q::track, id).str(q::title, title);
+    }, now);
+    return ok ? 0 : proto::err::busy;
 }
 
 }

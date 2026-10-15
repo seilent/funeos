@@ -1968,6 +1968,7 @@ int main(int argc, char** argv)
     lh.backdrop_w = (uint16_t)board::kBackdropW;
     lh.backdrop_h = (uint16_t)board::kBackdropH;
     lh.features = (1ull << proto::feature::settings) | (1ull << proto::feature::eq);
+    lh.features |= 1ull << proto::feature::library | 1ull << proto::feature::queue;
     LinkServer companion(app, lh);
     companion.set_epoll(ep);
     app.set_link(&companion);

@@ -322,14 +322,23 @@ long anon_kb()
     if (kb >= 0)
         return kb;
     f = fopen("/proc/self/smaps", "r");
+    if (f) {
+        long sum = 0, v;
+        while (fgets(line, sizeof line, f))
+            if (sscanf(line, "Anonymous: %ld", &v) == 1)
+                sum += v;
+        fclose(f);
+        return sum;
+    }
+    f = fopen("/proc/self/statm", "r");
     if (!f)
         return -1;
-    long sum = 0, v;
-    while (fgets(line, sizeof line, f))
-        if (sscanf(line, "Anonymous: %ld", &v) == 1)
-            sum += v;
+    long size, resident, shared;
+    int n = fscanf(f, "%ld %ld %ld", &size, &resident, &shared);
     fclose(f);
-    return sum;
+    if (n != 3 || resident < shared)
+        return -1;
+    return (resident - shared) * (sysconf(_SC_PAGESIZE) / 1024);
 }
 
 }

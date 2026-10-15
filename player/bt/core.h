@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <deque>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -12,7 +13,7 @@ namespace fd {
 enum class BtRole { Receiver, Headphones };
 enum class BtCodec { Auto, Ldac, Aptx, Aac, Sbc };
 enum class BtWindow { None, Receiver, Source };
-enum class BtRow { Bluealsad, Bluetoothd, Bus, Hci, Init };
+enum class BtRow { Bluealsad, Bluetoothd, Bus, Hci, Init, Policy };
 
 constexpr int64_t kBtWindowMs = 120000;
 constexpr int64_t kBtSettleMs = 300;
@@ -77,10 +78,17 @@ struct BtModel {
     int volume = 0;
     std::string last_phone, last_headset, last_phone_name;
     uint32_t phone_forgets = 0;
+    bool companion = false, profile = false;
+    std::string companion_phone;
+    std::vector<std::string> allow;
+    uint32_t trust_writes = 0;
 };
 
 struct BtEvent {
-    enum Type { Volume, Paired, Unsupported, Lost, Suspended, Resumed, Ready, Opened, OpenFailed, Closed, Remote, WrongRole };
+    enum Type {
+        Volume, Paired, Unsupported, Lost, Suspended, Resumed, Ready, Opened, OpenFailed, Closed, Remote, WrongRole,
+        Companion, CompanionEnd
+    };
     Type type = Volume;
     int volume = 0;
     std::string path, value;
@@ -94,7 +102,8 @@ struct BtSettings {
     BtCodec receiver_codec = BtCodec::Auto, headphones_codec = BtCodec::Auto;
     std::string last_phone, last_headset, last_phone_name;
     int volume = 0;
-    bool live = false;
+    bool live = false, companion = false;
+    std::string companion_phone;
 };
 
 class BtPort {
@@ -106,6 +115,7 @@ public:
     virtual void close() = 0;
     virtual uint32_t call(const BtCall& c) = 0;
     virtual void agent_reply(uint32_t token, bool ok, const std::string& pin) = 0;
+    virtual void profile_reply(uint32_t token, bool ok) = 0;
     virtual void player_state(const BtTrack& t) = 0;
     virtual uint32_t register_player(const std::string& adapter) = 0;
     virtual bool queued_scope(int& n) = 0;
@@ -123,6 +133,8 @@ public:
     void on_changed(const std::string& path, const std::string& iface, const BtProps& p, int64_t now);
     void on_reply(uint32_t id, const BtReply& r, int64_t now);
     void on_agent(uint32_t token, const std::string& method, const std::string& device, const std::string& uuid);
+    void on_profile(uint32_t token, const std::string& method, const std::string& device, int fd, int64_t now);
+    void set_companion(bool on, const std::string& phone, int64_t now);
     void tick(int64_t now);
     int64_t next_at() const;
 
@@ -151,7 +163,9 @@ public:
     bool stop_due() const { return stop_due_; }
     void finish_exit();
     bool take_ready(int64_t& since);
-    bool enabled() const { return !m_.safe && (m_.role == BtRole::Headphones || m_.live); }
+    bool enabled() const { return !m_.safe && (m_.role == BtRole::Headphones || m_.live || m_.companion); }
+    bool candidate(const BtDevice& d) const;
+    std::vector<std::string> allow_list() const;
 
     const BtModel& model() const { return m_; }
     bool dirty() const { return dirty_; }
@@ -177,6 +191,14 @@ private:
         std::string pair;
         int64_t deadline = 0, settle_at = 0;
         uint32_t get = 0;
+    };
+    struct Policy {
+        int phase = 0;
+        bool boot = false, trust = false;
+        uint32_t off = 0, set = 0, get = 0;
+        std::map<uint32_t, std::string> trusts;
+        std::vector<std::string> want;
+        int64_t deadline = -1;
     };
     struct Write {
         uint32_t id = 0;
@@ -211,6 +233,20 @@ private:
     void redo(int64_t now);
     void drop_stack(bool lost = true);
     bool gated() const { return !enabled() || exiting_; }
+    bool none_role() const { return m_.role == BtRole::Receiver && !m_.live; }
+    bool sink_gated() const { return gated() || none_role(); }
+    bool trust_phones() const { return m_.role == BtRole::Receiver && m_.live; }
+    bool phone(const BtDevice& d) const;
+    void policy(bool boot, int64_t now);
+    void send_policy(int64_t now);
+    void send_list(int64_t now);
+    void policy_reply(uint32_t id, const BtReply& r, int64_t now);
+    void policy_done(int64_t now);
+    void retarget(int64_t now);
+    void after_retarget(int64_t now);
+    void go_none(int64_t now);
+    void profile(bool on);
+    bool targeted() const;
     bool refused(const char* what) const;
     bool wanted(int64_t now);
     void start_stack(int64_t now);
@@ -237,6 +273,11 @@ private:
     bool dirty_ = true, connected_ = false, bluez_ = false, ready_ = false, adapter_seen_ = false;
     std::string bluealsa_owner_;
     Switch sw_;
+    Policy pol_;
+    bool admin_ = false, applied_ = false, applied_trust_ = false, none_ = false;
+    std::vector<std::string> applied_list_;
+    uint32_t profile_call_ = 0, power_call_ = 0;
+    std::deque<int64_t> conns_;
     std::map<std::string, Write> writes_;
     std::deque<BtEvent> ev_;
     std::deque<int64_t> restarts_;

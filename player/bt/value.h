@@ -6,6 +6,8 @@
 
 namespace fd {
 
+inline constexpr const char* kBtProfilePath = "/funeos/companion";
+
 struct BtValue {
     enum Type { None, Bool, Int, Str, List, Bytes } type = None;
     bool b = false;
@@ -54,11 +56,13 @@ struct BtValue {
 using BtProps = std::map<std::string, BtValue>;
 
 struct BtArg {
-    enum Type { Str, Path, VarBool, VarBytes, VarStr, VarI16, EmptyDict } type = Str;
+    enum Type { Str, Path, VarBool, VarBytes, VarStr, VarI16, VarU16, EmptyDict, StrList, Dict } type = Str;
     std::string s;
     bool b = false;
     int32_t i = 0;
     std::vector<uint8_t> bytes;
+    std::vector<std::string> list;
+    std::vector<BtArg> vals;
 
     static BtArg str(const std::string& v)
     {
@@ -105,6 +109,28 @@ struct BtArg {
         BtArg a;
         a.type = VarStr;
         a.s = v;
+        return a;
+    }
+    static BtArg var_u16(uint16_t v)
+    {
+        BtArg a;
+        a.type = VarU16;
+        a.i = v;
+        return a;
+    }
+    static BtArg strs(const std::vector<std::string>& v)
+    {
+        BtArg a;
+        a.type = StrList;
+        a.list = v;
+        return a;
+    }
+    static BtArg dict(const std::vector<std::string>& keys, const std::vector<BtArg>& vals)
+    {
+        BtArg a;
+        a.type = Dict;
+        a.list = keys;
+        a.vals = vals;
         return a;
     }
 };

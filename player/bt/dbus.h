@@ -14,11 +14,12 @@ struct DBusPendingCall;
 namespace fd {
 
 struct BtInput {
-    enum Type { Name, Added, Removed, Changed, Reply, Agent, Lost, Remote } type = Name;
+    enum Type { Name, Added, Removed, Changed, Reply, Agent, Lost, Remote, Profile } type = Name;
     std::string path, iface, name, owner, device, uuid;
     BtProps props;
     BtReply reply;
     uint32_t id = 0;
+    int fd = -1;
 };
 
 class BtDbus {
@@ -33,6 +34,7 @@ public:
     bool take(BtInput& in);
     uint32_t call(const BtCall& c);
     void agent_reply(uint32_t token, bool ok, const std::string& pin);
+    void profile_reply(uint32_t token, bool ok);
     bool handle(DBusMessage* m);
     void player_state(const BtTrack& t);
     uint32_t register_player(const std::string& adapter);
@@ -49,6 +51,7 @@ private:
     uint32_t send(DBusMessage* m, Kind kind, const std::string& name);
     void on_signal(DBusMessage* m);
     void on_method(DBusMessage* m);
+    void on_profile(DBusMessage* m);
     void on_done(Pending* p, DBusMessage* r);
     void on_player(DBusMessage* m);
     void player_props(void* iter, bool all);
@@ -56,7 +59,7 @@ private:
     std::string addr_;
     DBusConnection* conn_ = nullptr;
     std::deque<BtInput> in_;
-    std::map<uint32_t, DBusMessage*> agent_;
+    std::map<uint32_t, DBusMessage*> agent_, profile_;
     uint32_t next_ = 1;
     BtTrack track_;
 };

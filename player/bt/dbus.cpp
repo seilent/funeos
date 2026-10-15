@@ -159,8 +159,35 @@ void append(DBusMessageIter* it, const BtArg& a)
         dbus_message_iter_close_container(it, &v);
         break;
     }
+    case BtArg::VarU16: {
+        dbus_uint16_t n = dbus_uint16_t(a.i);
+        dbus_message_iter_open_container(it, DBUS_TYPE_VARIANT, "q", &v);
+        dbus_message_iter_append_basic(&v, DBUS_TYPE_UINT16, &n);
+        dbus_message_iter_close_container(it, &v);
+        break;
+    }
     case BtArg::EmptyDict:
         dbus_message_iter_open_container(it, DBUS_TYPE_ARRAY, "{sv}", &arr);
+        dbus_message_iter_close_container(it, &arr);
+        break;
+    case BtArg::StrList:
+        dbus_message_iter_open_container(it, DBUS_TYPE_ARRAY, "s", &arr);
+        for (const std::string& e : a.list) {
+            const char* c = e.c_str();
+            dbus_message_iter_append_basic(&arr, DBUS_TYPE_STRING, &c);
+        }
+        dbus_message_iter_close_container(it, &arr);
+        break;
+    case BtArg::Dict:
+        dbus_message_iter_open_container(it, DBUS_TYPE_ARRAY, "{sv}", &arr);
+        for (size_t k = 0; k < a.list.size() && k < a.vals.size(); k++) {
+            DBusMessageIter e;
+            const char* key = a.list[k].c_str();
+            dbus_message_iter_open_container(&arr, DBUS_TYPE_DICT_ENTRY, nullptr, &e);
+            dbus_message_iter_append_basic(&e, DBUS_TYPE_STRING, &key);
+            append(&e, a.vals[k]);
+            dbus_message_iter_close_container(&arr, &e);
+        }
         dbus_message_iter_close_container(it, &arr);
         break;
     case BtArg::VarBytes: {
@@ -211,13 +238,18 @@ bool BtDbus::connect()
 
 void BtDbus::close()
 {
-    for (auto& in : in_)
+    for (auto& in : in_) {
         for (int f : in.reply.fds)
             ::close(f);
+        if (in.fd >= 0)
+            ::close(in.fd);
+    }
     in_.clear();
-    for (auto& a : agent_)
-        dbus_message_unref(a.second);
-    agent_.clear();
+    for (auto* m : {&agent_, &profile_}) {
+        for (auto& a : *m)
+            dbus_message_unref(a.second);
+        m->clear();
+    }
     if (!conn_)
         return;
     dbus_connection_remove_filter(conn_, filter, this);
@@ -398,6 +430,10 @@ bool BtDbus::handle(DBusMessage* m)
         on_method(m);
         return true;
     }
+    if (t == DBUS_MESSAGE_TYPE_METHOD_CALL && dbus_message_has_path(m, kBtProfilePath)) {
+        on_profile(m);
+        return true;
+    }
     return false;
 }
 
@@ -504,6 +540,59 @@ void BtDbus::on_method(DBusMessage* m)
     dbus_message_ref(m);
     agent_[in.id] = m;
     in_.push_back(in);
+}
+
+void BtDbus::on_profile(DBusMessage* m)
+{
+    BtInput in;
+    in.type = BtInput::Profile;
+    in.name = dbus_message_get_member(m) ? dbus_message_get_member(m) : "";
+    DBusMessageIter it;
+    if (dbus_message_iter_init(m, &it) && dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_OBJECT_PATH) {
+        const char* d = nullptr;
+        dbus_message_iter_get_basic(&it, &d);
+        in.device = d ? d : "";
+        dbus_message_iter_next(&it);
+        if (dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_UNIX_FD)
+            dbus_message_iter_get_basic(&it, &in.fd);
+    }
+    bool held = in.name == "NewConnection" && in.fd >= 0 && !in.device.empty();
+    bool known = held || in.name == "RequestDisconnection" || in.name == "Release";
+    if (!held) {
+        DBusMessage* r = known ? dbus_message_new_method_return(m)
+                               : dbus_message_new_error(m, "org.bluez.Error.Rejected", "rejected");
+        if (conn_ && r && !dbus_message_get_no_reply(m))
+            dbus_connection_send(conn_, r, nullptr);
+        if (r)
+            dbus_message_unref(r);
+        if (in.fd >= 0)
+            ::close(in.fd);
+        if (!known)
+            return;
+        in.fd = -1;
+        in_.push_back(in);
+        return;
+    }
+    in.id = next_++;
+    dbus_message_ref(m);
+    profile_[in.id] = m;
+    in_.push_back(in);
+}
+
+void BtDbus::profile_reply(uint32_t token, bool ok)
+{
+    auto it = profile_.find(token);
+    if (it == profile_.end())
+        return;
+    DBusMessage* m = it->second;
+    profile_.erase(it);
+    DBusMessage* r = ok ? dbus_message_new_method_return(m)
+                        : dbus_message_new_error(m, "org.bluez.Error.Rejected", "rejected");
+    if (conn_ && r && !dbus_message_get_no_reply(m))
+        dbus_connection_send(conn_, r, nullptr);
+    if (r)
+        dbus_message_unref(r);
+    dbus_message_unref(m);
 }
 
 void BtDbus::agent_reply(uint32_t token, bool ok, const std::string& pin)

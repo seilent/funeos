@@ -14,7 +14,7 @@ namespace fd {
 struct BtCommand {
     enum Type {
         Role, Connect, Disconnect, Forget, Pairing, Search, Pair, CloseWindow, Volume, Codec, Page, Player, PlayerSet,
-        Suspend, Resume, Open, Release, ClientDelay, Track, Scope
+        Suspend, Resume, Open, Release, ClientDelay, Track, Scope, Companion
     } type = Page;
     BtRole role = BtRole::Receiver;
     BtCodec codec = BtCodec::Auto;
@@ -59,6 +59,7 @@ private:
     void close() override { dbus_.close(); }
     uint32_t call(const BtCall& c) override { return dbus_.call(c); }
     void agent_reply(uint32_t token, bool ok, const std::string& pin) override { dbus_.agent_reply(token, ok, pin); }
+    void profile_reply(uint32_t token, bool ok) override { dbus_.profile_reply(token, ok); }
     void player_state(const BtTrack& t) override { dbus_.player_state(t); }
     uint32_t register_player(const std::string& adapter) override { return dbus_.register_player(adapter); }
     bool queued_scope(int& n) override;

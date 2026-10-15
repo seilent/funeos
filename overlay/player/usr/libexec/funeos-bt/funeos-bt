@@ -257,7 +257,7 @@ cmd_init() {
     sleep "$off"
     echo 1 > "$rfkill"
     say "rfkill cycled"
-    rm -f "$sock"
+    rm -f "$sock" "$r"/data/funeos/bt/lib/bluetooth/*/admin_policy_settings
     start bus "$r/usr/bin/dbus-daemon" --config-file="$etc/system.conf" --nofork --nopidfile
     wait_for 2 bus_up || failed "no bus socket"
     say "bus socket up"

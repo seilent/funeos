@@ -62,6 +62,10 @@ void Bt::stop()
         kick(wake_);
     if (th_.joinable())
         th_.join();
+    BtEvent e;
+    while (take(e))
+        if (e.type == BtEvent::Companion && e.pcm_fd >= 0)
+            ::close(e.pcm_fd);
     dbus_.close();
     for (int* f : {&efd_, &wake_})
         if (*f >= 0) {
@@ -146,6 +150,9 @@ void Bt::deliver(int64_t now)
         case BtInput::Remote:
             core_.on_remote(in.name);
             break;
+        case BtInput::Profile:
+            core_.on_profile(in.id, in.name, in.device, in.fd, now);
+            break;
         case BtInput::Lost:
             core_.on_bus_lost(now);
             return;
@@ -209,6 +216,9 @@ void Bt::command(const BtCommand& c, int64_t now)
         break;
     case BtCommand::Scope:
         core_.scope(c.n != 0);
+        break;
+    case BtCommand::Companion:
+        core_.set_companion(c.n != 0, c.path, now);
         break;
     case BtCommand::Suspend: {
         BtEvent e;

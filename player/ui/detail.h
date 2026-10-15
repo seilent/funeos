@@ -12,6 +12,7 @@
 #include "marks.h"
 #include "player.h"
 #include "rows.h"
+#include "size.h"
 #include "tiles.h"
 
 namespace fd {
@@ -156,7 +157,7 @@ public:
     AlbumPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
     static constexpr fx kShrink = tok::tileL - tok::tileS;
     static constexpr fx kDock = tok::albumArtTop - tok::npTextTop + fx_mul(tok::capHeight, tok::type_npArtist_size);
-    void start() { list_.attach(&rows_, tok::rowHeight, tok::albumRowsTop, tok::canvasH, kShrink + kDock); }
+    void start() { list_.attach(&rows_, sz().rowHeight, tok::albumRowsTop, tok::canvasH, kShrink + kDock); }
     void open(std::shared_ptr<const Snapshot> s, uint32_t album, const Player* p, int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void release(int64_t now) override;

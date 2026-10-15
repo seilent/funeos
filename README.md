@@ -30,6 +30,7 @@ Captured on the AP80.
 - 10 band graphic EQ, automatic preamp. Settings > Output > EQ > Mode
 - ES9218 digital filter, balance, max volume and power on volume. Settings > Output
 - DRE on or off (TempoTec V1). Settings > Output > DRE
+- Larger rows and text (TempoTec V1). Settings > Display > Size
 - ReplayGain, track or album. Settings > Output > Replaygain
 - Crossfade, off by default. Settings > Output > Crossfade
 - Bluetooth in: phone audio with track info and cover art

@@ -6,7 +6,7 @@
 #include "../lib/util.h"
 #include "accent.h"
 #include "pages.h"
-#include "roles.h"
+#include "size.h"
 
 namespace fd {
 
@@ -486,7 +486,7 @@ void Hub::set_library(std::shared_ptr<const Snapshot> s, int64_t now, std::share
     for (int i = 0; i < kPivots; i++) {
         bool grid = i == 1;
         if (!models_[i]) {
-            panes_[i].attach(next[i].get(), grid ? tok::tileRowPitch : tok::rowHeight, tok::contentTop, tok::canvasH);
+            panes_[i].attach(next[i].get(), grid ? tok::tileRowPitch : sz().rowHeight, tok::contentTop, tok::canvasH);
             if (grid) {
                 panes_[i].cell_h = tok::tileCellH;
                 panes_[i].cell_x = {tok::hubEdge, tok::hubEdge + tok::tileS + tok::gutter,
@@ -719,7 +719,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
             pos64 bar = (pos64)tok::contentTop + pane.bar_top(now) - pane.offset();
             int by = px64(bar);
             c.fill({px(tok::hubEdge - tok::focus_barOffset), by, px(tok::hubEdge - tok::focus_barOffset + tok::focus_barWidth),
-                    by + px(tok::rowHeight)},
+                    by + px(sz().rowHeight)},
                    kWhite);
         }
         for (int r = first; r <= last; r++) {
@@ -735,8 +735,8 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
                                    "...",
                                    [&](const std::string& s) { return fonts_.width64(role::sectionLabel.style(), s.c_str()); }),
                           to64(tok::hubEdge),
-                          px64(top) + px(tok::rowHeight) - px(tok::settingsLabelBaselineInset),
-                          alpha256(role::sectionLabel.alpha), {0, px64(top), px(tok::canvasW - tok::hubEdge), px64(top + tok::rowHeight)});
+                          px64(top) + px(sz().rowHeight) - px(sz().settingsLabelBaselineInset),
+                          alpha256(role::sectionLabel.alpha), {0, px64(top), px(tok::canvasW - tok::hubEdge), px64(top + sz().rowHeight)});
             else if (!draw_list_row(c, fonts_, &glyphs_, row, px64(top),
                                     row.bold ? pane.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim)
                                              : pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim),

@@ -60,6 +60,8 @@ void Markers::poweroff() { put(dir_ + "/funeos.poweroff", ""); }
 
 void Markers::recovery() { put(dir_ + "/funeos.recovery", ""); }
 
+void Markers::restart() { put(dir_ + "/funeos.restart", ""); }
+
 void Markers::stop()
 {
     write_atomic(clean_, "", 0);

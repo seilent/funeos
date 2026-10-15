@@ -4,7 +4,7 @@
 
 #include "../core/curves.h"
 #include "../gfx/compose.h"
-#include "roles.h"
+#include "size.h"
 
 namespace fd {
 
@@ -199,7 +199,7 @@ int64_t Toast::wake_at(int64_t now) const
     return p == Hold ? hold_at_ + ms(tok::motion_toastHold) : -1;
 }
 
-Rect Toast::rect() const { return {0, 0, kPortraitW, px(tok::toastHeight)}; }
+Rect Toast::rect() const { return {0, 0, kPortraitW, px(sz().toastHeight)}; }
 
 void Toast::draw(Canvas& c, Fonts& f, int64_t now)
 {
@@ -213,14 +213,14 @@ void Toast::draw(Canvas& c, Fonts& f, int64_t now)
     fx e = eased(now);
     if (e <= 0)
         return;
-    int y = fx_round(to_px(fx_mul(-tok::motion_toastTravel, kOne - e)));
-    Rect strip{0, y, kPortraitW, y + px(tok::toastHeight)};
+    int y = fx_round(to_px(fx_mul(-sz().toastTravel, kOne - e)));
+    Rect strip{0, y, kPortraitW, y + px(sz().toastHeight)};
     Rect keep = c.clip();
     c.blend(strip, tok::color_black, mul_a(e, tok::scrim_overlay_alpha));
     Rect clip = Rect{px(tok::edge), y, px(tok::canvasW - tok::edge), strip.y1};
     fx a = fx_mul(e, ta);
-    text(c, f, role::toastArtist, artist_, to64(tok::edge), y + px(tok::toastArtistBaseline), mul_a(a, role::toastArtist.alpha), clip);
-    text(c, f, role::toastTitle, title_, to64(tok::edge), y + px(tok::toastTitleBaseline), mul_a(a, role::toastTitle.alpha), clip);
+    text(c, f, sz().toastArtist, artist_, to64(tok::edge), y + px(sz().toastArtistBaseline), mul_a(a, sz().toastArtist.alpha), clip);
+    text(c, f, sz().toastTitle, title_, to64(tok::edge), y + px(sz().toastTitleBaseline), mul_a(a, sz().toastTitle.alpha), clip);
     c.set_clip(keep);
 }
 

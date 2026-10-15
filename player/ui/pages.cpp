@@ -4,7 +4,7 @@
 
 #include "../lib/util.h"
 #include "accent.h"
-#include "roles.h"
+#include "size.h"
 
 namespace fd {
 
@@ -80,7 +80,7 @@ int PlaylistsPage::swap_ms() { return tok::motion_valueChange >> kFxBits; }
 void PlaylistsPage::start()
 {
     chrome_.measure(fonts_, "playlists", {});
-    list_.attach(&rows_, tok::rowHeight, tok::queueRowsTop, tok::canvasH);
+    list_.attach(&rows_, sz().rowHeight, tok::queueRowsTop, tok::canvasH);
 }
 
 std::string PlaylistsPage::count_text() const
@@ -251,7 +251,7 @@ DetailPage::Act PlaylistsPage::event(const Event& e, int64_t now)
 
 int ListPage::swap_ms() { return tok::motion_valueChange >> kFxBits; }
 
-void ListPage::start() { list_.attach(&rows_, tok::rowHeight, tok::queueRowsTop, tok::canvasH); }
+void ListPage::start() { list_.attach(&rows_, sz().rowHeight, tok::queueRowsTop, tok::canvasH); }
 
 void ListPage::open(std::shared_ptr<const Snapshot> s, const Playlist& p, int64_t now)
 {
@@ -456,7 +456,7 @@ void HistoryPage::start()
     chrome_.measure(fonts_, "history", {"recent", "new"});
     rows_[1].albums = true;
     for (int i = 0; i < 2; i++)
-        panes_[i].attach(&rows_[i], tok::rowHeight, tok::contentTop, tok::canvasH);
+        panes_[i].attach(&rows_[i], sz().rowHeight, tok::contentTop, tok::canvasH);
 }
 
 void HistoryPage::load(const Marks* m, const std::vector<uint32_t>& newest)

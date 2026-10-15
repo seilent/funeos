@@ -7,6 +7,7 @@
 #include "accent.h"
 #include "roles.h"
 #include "rowdesc.h"
+#include "size.h"
 
 namespace fd {
 
@@ -166,6 +167,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Resume:
     case Key::AutoNp:
     case Key::PlayKey:
+    case Key::Size:
     case Key::UsbMode:
     case Key::Companion:
     case Key::Year:
@@ -272,7 +274,12 @@ void SettingsPage::build(int64_t now, Key keep)
     pv = Pivot::Display;
     row(Key::Accent, "accent", "", false);
     out.back().swatch = true;
-    row(Key::Scale, "scale", "1.5", true);
+    if (board::kHasSize)
+        row(Key::Size, "size",
+            (editing_ && edit_key_ == Key::Size ? size_draft_ : prefs_.size) == UiSize::Large ? "large" : "standard",
+            false);
+    else
+        row(Key::Scale, "scale", "1.5", true);
     row(Key::Saver, "saver", minutes(prefs_.saver_s), false);
     row(Key::ClockFormat, "clock", kClockNames[(int)prefs_.clock], false);
     row(Key::BatteryPercent, "battery percent", prefs_.battery_percent ? "on" : "off", false);
@@ -342,7 +349,7 @@ void SettingsPage::build(int64_t now, Key keep)
     fx y = 0;
     for (size_t i = 0; i < rows_.size(); i++) {
         tops_[i] = y;
-        y += tok::settingsPitch;
+        y += sz().settingsPitch;
     }
     content_h_ = y;
     scroll_.set_limit((pos64)content_h_ - view());
@@ -397,7 +404,7 @@ void SettingsPage::show_pivot(int p, int64_t now)
     enter_at_ = -1;
     build(now, s.key);
     pos64 top = tops_[(size_t)focus_];
-    scroll_.set(std::clamp<pos64>(std::clamp<pos64>(s.off, top + tok::settingsPitch - view(), top), 0, scroll_.limit()));
+    scroll_.set(std::clamp<pos64>(std::clamp<pos64>(s.off, top + sz().settingsPitch - view(), top), 0, scroll_.limit()));
     prev_focus_ = -1;
     bar_from_ = bar_to_ = tops_[(size_t)focus_];
     bar_start_ = now - 1000000;
@@ -492,7 +499,7 @@ void SettingsPage::ensure_visible(int64_t now)
 {
     if (rows_.empty())
         return;
-    pos64 top = tops_[(size_t)focus_], h = tok::settingsPitch;
+    pos64 top = tops_[(size_t)focus_], h = sz().settingsPitch;
     pos64 off = scroll_.target(), want = off;
     if (top < off)
         want = top;
@@ -518,7 +525,7 @@ void SettingsPage::clamp_focus_to_view(int64_t now)
         return;
     pos64 top = scroll_.pos(), bottom = top + view();
     pos64 rt = tops_[(size_t)focus_];
-    if (rt >= top && rt + tok::settingsPitch <= bottom)
+    if (rt >= top && rt + sz().settingsPitch <= bottom)
         return;
     int t = -1;
     if (rt < top) {
@@ -530,7 +537,7 @@ void SettingsPage::clamp_focus_to_view(int64_t now)
         int i = row_at(bottom);
         if (i < 0)
             i = (int)rows_.size() - 1;
-        if ((pos64)tops_[(size_t)i] + tok::settingsPitch > bottom)
+        if ((pos64)tops_[(size_t)i] + sz().settingsPitch > bottom)
             i--;
         t = nearest(i, -1);
     }
@@ -542,6 +549,7 @@ void SettingsPage::begin_edit(int64_t now)
 {
     original_ = prefs_;
     usb_draft_ = prefs_.usb_mode;
+    size_draft_ = prefs_.size;
     codec_draft_ = active_codec();
     sleep_draft_ = step_in(row_steps(Key::Sleep), info_.sleep_left, 0);
     sleep_stepped_ = false;
@@ -697,6 +705,14 @@ bool SettingsPage::step_value(int d, int64_t now)
     case Key::PlayKey:
         p.play_key = (fd::PlayKey)std::clamp((int)p.play_key + d, 0, 2);
         break;
+    case Key::Size: {
+        UiSize z = d > 0 ? UiSize::Large : UiSize::Standard;
+        if (z == size_draft_)
+            return false;
+        size_draft_ = z;
+        build(now);
+        return false;
+    }
     case Key::Sleep: {
         int m = step_in(row_steps(Key::Sleep), sleep_draft_, d);
         if (m == sleep_draft_)
@@ -735,7 +751,12 @@ bool SettingsPage::step_value(int d, int64_t now)
 SettingsPage::Act SettingsPage::apply_edit(int64_t now)
 {
     Key k = edit_key_;
+    bool size = k == Key::Size && size_draft_ != prefs_.size;
+    if (size)
+        prefs_.size = size_draft_;
     end_edit(false, now);
+    if (size)
+        return Act::Size;
     if (k == Key::UsbMode)
         return Act::UsbMode;
     if (k == Key::BtCodec)
@@ -905,7 +926,8 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         if (touch_header_ && pv < 0 && !editing_)
             return Act::Back;
         if (touch_header_ || pv >= 0) {
-            bool live = editing_ && edit_key_ != Key::UsbMode && edit_key_ != Key::BtCodec && edit_key_ != Key::Sleep &&
+            bool live = editing_ && edit_key_ != Key::UsbMode && edit_key_ != Key::Size && edit_key_ != Key::BtCodec &&
+                        edit_key_ != Key::Sleep &&
                         (edit_key_ < Key::Year || edit_key_ > Key::Minute);
             end_edit(true, now);
             if (pv >= 0)
@@ -969,11 +991,11 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
     const SRow& r = rows_[(size_t)i];
     fx enter = enter_of(i, now);
     int shift = enter < kOne ? to64(fx_mul(kOne - enter, tok::motion_listChangeShift)) : 0;
-    int h = px(tok::settingsPitch);
+    int h = px(sz().settingsPitch);
     int x64 = to64(tok::hubEdge) + shift;
     fx mix = focus_mix(i, now);
     bool sub = r.kind == SRow::Sub;
-    const Role& tr = sub ? role::settingsSub : r.kind == SRow::Info ? role::settingsValue : role::settingsItem;
+    const Role& tr = sub ? sz().settingsSub : r.kind == SRow::Info ? sz().settingsValue : sz().settingsItem;
     TextStyle ts = tr.style();
     fx ta = sub ? fx_lerp(tok::type_settingsSub_alphaDim, tok::type_settingsSub_alpha, mix)
                 : fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix);
@@ -992,7 +1014,7 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
         const Swap& sw = swaps_[(int)r.key];
         const std::string& v = sw.at >= 0 ? sw.shown : r.value;
         if (!v.empty()) {
-            TextStyle vs = role::settingsValue.style();
+            TextStyle vs = sz().settingsValue.style();
             int vx64 = right64 - fonts_.width64(vs, v.c_str());
             bool edit = editing_ && r.key == edit_key_;
             fx a = fx_mul(fx_mul(edit ? kOne : va, swap_alpha(r.key, now)), enter);
@@ -1018,10 +1040,10 @@ void SettingsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
         return;
     pos64 off = scroll_.pos();
     if (!hide_focus)
-        draw_focus_bar(c, px64((pos64)tok::contentTop + bar_top(now) - off), tok::settingsPitch);
+        draw_focus_bar(c, px64((pos64)tok::contentTop + bar_top(now) - off), sz().settingsPitch);
     for (int i = 0; i < (int)rows_.size(); i++) {
         pos64 y = (pos64)tops_[(size_t)i] - off;
-        if (y + tok::settingsPitch <= 0 || y >= view())
+        if (y + sz().settingsPitch <= 0 || y >= view())
             continue;
         if (!draw_row(c, i, px64((pos64)tok::contentTop + y), now))
             retry_ = true;
@@ -1049,9 +1071,9 @@ void SettingsPage::draw_motion(Canvas& c, int64_t now)
     bool in = motion_.entering(now);
     pos64 off = in ? scroll_.pos() : from_off_;
     int n = in ? (int)rows_.size() : from_rows_;
-    pos64 pitch = tok::settingsPitch;
+    pos64 pitch = sz().settingsPitch;
     if (n > 0)
-        motion_.compose(scratch_, c, area, tok::contentTop, tok::settingsPitch, off, (int)(off / pitch),
+        motion_.compose(scratch_, c, area, tok::contentTop, sz().settingsPitch, off, (int)(off / pitch),
                         std::min(n - 1, (int)((off + view() - 1) / pitch)), now);
     c.set_clip(keep);
 }

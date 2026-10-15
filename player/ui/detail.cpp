@@ -6,7 +6,7 @@
 #include "accent.h"
 #include "marks.h"
 #include "nowplaying.h"
-#include "roles.h"
+#include "size.h"
 
 namespace fd {
 
@@ -197,7 +197,7 @@ void ArtistPage::start()
 {
     chrome_.measure(fonts_, "artist", {"albums", "songs"});
     panes_[0].attach(&albums_, tok::detailRow, tok::detailRowsTop, tok::canvasH);
-    panes_[1].attach(&songs_, tok::rowHeight, tok::detailRowsTop, tok::canvasH);
+    panes_[1].attach(&songs_, sz().rowHeight, tok::detailRowsTop, tok::canvasH);
 }
 
 void ArtistPage::load(uint32_t artist)
@@ -816,7 +816,7 @@ int QueuePage::swap_ms() { return tok::motion_valueChange >> kFxBits; }
 void QueuePage::start()
 {
     chrome_.measure(fonts_, "queue", {});
-    list_.attach(&rows_, tok::rowHeight, tok::queueRowsTop, tok::canvasH);
+    list_.attach(&rows_, sz().rowHeight, tok::queueRowsTop, tok::canvasH);
 }
 
 std::string QueuePage::count_text() const

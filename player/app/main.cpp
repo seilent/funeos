@@ -38,6 +38,7 @@
 #include "../sys/uaclink.h"
 #include "../ui/app.h"
 #include "../ui/player.h"
+#include "../ui/size.h"
 #include "../ui/tiles.h"
 #ifdef FD_ALSA
 #include "../audio/src/alsa.h"
@@ -632,6 +633,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     if (!p.open(env("FD_PRESENT", "warp+kick"), false))
         return 1;
     Paths dirs = paths();
+    PrefStore shot_prefs;
+    shot_prefs.attach(nullptr, dirs.data);
+    shot_prefs.load();
+    set_size(shot_prefs.get().size == UiSize::Large);
     ArtService art;
     TileCache tiles;
     art.set_artists(board::kBackdropW, board::kBackdropH, (uint32_t)(proto::maxPayload - proto::imgDataReserve),
@@ -658,11 +663,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     tzset();
     app.set_about(FUNEOS_VERSION, "/usr/bin/funeos", dirs.root);
     int64_t shot_wall = kShotWall;
-    PrefStore shot_prefs;
     app.set_clock([&shot_wall] { return shot_wall; }, [](int64_t) { return true; });
     app.eq_store().attach(nullptr, dirs.data, dirs.root);
     app.playlist_edits().attach(nullptr, dirs.root, dirs.data);
-    app.set_prefs(nullptr);
+    app.set_prefs(&shot_prefs);
     app.start(0);
     std::string err;
     std::vector<std::string> f = split(screen);
@@ -887,6 +891,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                   : which == "resume"     ? K::Resume
                   : which == "autonp"     ? K::AutoNp
                   : which == "playkey"    ? K::PlayKey
+                  : which == "size"       ? K::Size
                                           : K::VolumeStep;
             open(at, k);
             int turns = num(4, 0);
@@ -2009,6 +2014,7 @@ int main(int argc, char** argv)
     PrefStore prefs;
     prefs.attach(&persist, dirs.data);
     prefs.load();
+    set_size(prefs.get().size == UiSize::Large);
     fa::Headset headset;
     bool jack = headset.open(env("FUNEOS_JACK", "/sys/class/switch/headset/state"));
     if (headset.fd() >= 0)
@@ -2404,6 +2410,10 @@ int main(int argc, char** argv)
         }
         if (app.battery_due(nms))
             app.set_battery(sys ? sys->battery_capacity() : read_battery(battery), nms);
+        if (running && !powered_off && app.restart_wanted()) {
+            mk.restart();
+            running = false;
+        }
         if (cycles > 0 && next_step == script.size() && nms >= start_ms + script.back().at + 1500)
             running = false;
         if (secs > 0 && nms >= start_ms + secs * 1000)

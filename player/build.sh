@@ -124,7 +124,7 @@ lib=(bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/l
     sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
     ui/detail.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp
     ui/overlay.cpp ui/pages.cpp ui/pairpage.cpp ui/player.cpp ui/pledit.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
-    ui/saver.cpp ui/settings.cpp ui/tiles.cpp
+    ui/saver.cpp ui/settings.cpp ui/size.cpp ui/tiles.cpp
     ui/linkset.cpp ui/rowdesc.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
@@ -425,6 +425,15 @@ demo() {
     echo 8 > "$out/demo/battery-low"
 }
 
+demo_large() {
+    local d
+    for d in demo demo-props; do
+        rm -rf "$out/$d-large"
+        cp -a "$out/$d" "$out/$d-large"
+        echo size=large > "$out/$d-large/data/settings.ini"
+    done
+}
+
 demo_props() {
     rm -rf "$out/demo-props"
     cp -a "$out/demo" "$out/demo-props"
@@ -501,16 +510,37 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     bdt8:150 bdt10:600 bdt10:1400)
 
 [[ $board == ap80 ]] && shot_list+=(settings:500:editkey:playkey settings:500:editkey:playkey:1 settings:500:editkey:playkey:2)
-[[ $board == v1 ]] && shot_list+=(settings:500:editkey:dre settings:500:editkey:dre:1 nav:500:home nav:500:hub nav:500:grid nav:500:quickplay nav:500:letter nav:500:jump
+[[ $board == v1 ]] && shot_list+=(settings:500:editkey:dre settings:500:editkey:dre:1 settings:500:editkey:size
+    settings:500:editkey:size:1 nav:500:home nav:500:hub nav:500:grid nav:500:quickplay nav:500:letter nav:500:jump
     nav:500:settings nav:500:settingsedit nav:500:sheet nav:500:dialog nav:500:eqedit nav:500:power nav:500:storage
-    nav:500:volhold)
+    nav:500:volhold hub:songs:1100)
+
+large_list=()
+[[ $board == v1 ]] && large_list=(home qp:1000 hub hub:albums hub:songs hub:songs:9 hub:songs:1100 hub:genres hub:genres:2
+    hub:playlists hub:playlists:1 hub:folders hub:folders:3 folders:500:flac
+    folders:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus sheet:500:folders t5:450 artist:450
+    artist:2500:1:5:songs artist:2500:@An_Artist_Name_Long_Enough_To_Clip_At_The_Right_Edge album:2500 album:2500:2:7
+    album:6000:@Venvensa_Soven:0:play:0 album:6000:@Venvensa_Soven:0:play:115 album:6000:@Venvensa_Soven:4:play:200
+    album:6000:@0_Long_Album_Title_Clipped_At_The_Tile_Width:0:play np np:1000:4 fav:500 queue:1500 queue:2500:7
+    queuesheet:500:3 sheet:500:artist sheet:500:album sheet:500:songs sheet:500:playlists sheet:500:qplong t13:400
+    usbdialog:500 storage:500 storage:500:leave storage:500:poweroff toast:2000 vol:3000 settings:500 settings:500:8
+    settings:500:bottom settings:500:edit settings:1200:pivot:1 settings:1200:pivot:2 settings:1200:pivot:3
+    settings:1200:pivot:4 settings:500:editkey:size settings:500:format:confirm
+    settings:500:about settings:500:folders settings:500:clock playlists:500 playlists:500:sheet history:500
+    history:500:sheet eq:500 eq:500:band eq:500:edit eq:500:graphic saver:500 bt:500:phone:active
+    bt:500:phone:long:active bt:500:pairing:open bt:500:headphones:headphones:many
+    bt:500:headphones:headphones:open:foundmany btset:500 bttoast:2000 pledit:500:many pledit:500:delete plview:500
+    plview:500:sheet props:500:flac props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus nav:500:hub
+    nav:500:sheet nav:500:settings nav:500:dialog)
 
 shot() {
-    local bin=$1 file=$2 screen=$3
+    local bin=$1 file=$2 screen=$3 size=${4:-}
     local bat=$out/demo/battery d=$out/demo
     [[ $screen == *:low ]] && bat=$out/demo/battery-low
-    local art=$d/art bd=$out/fixtures/img/bd${bdw}
-    [[ $screen == props:* ]] && d=$out/demo-props art=$out/demo-props/art
+    local bd=$out/fixtures/img/bd${bdw}
+    [[ $screen == props:* ]] && d=$out/demo-props
+    d=$d$size
+    local art=$d/art
     [[ $screen == bd* ]] && art=$d/art-bd
     FUNEOS_FONTS=$out/fonts FUNEOS_FALLBACK_DIR=$fall FUNEOS_LIBRARY_ROOT=$d/root \
         FUNEOS_DATA_DIR=$d/data FUNEOS_ART_DIR=$art FUNEOS_SHOT=$file FUNEOS_SHOT_SCREEN=$screen \
@@ -526,6 +556,10 @@ shots() {
     mkdir -p "$out/shots"
     for s in "${shot_list[@]}"; do
         shot "$out/host/funeos" "$out/shots/${s//:/-}.png" "$s"
+    done
+    ((${#large_list[@]})) && demo_large
+    for s in "${large_list[@]}"; do
+        shot "$out/host/funeos" "$out/shots/large-${s//:/-}.png" "$s" -large
     done
 }
 

@@ -12,6 +12,7 @@ public:
     void stop();
     void poweroff();
     void recovery();
+    void restart();
     int healthy_s() const { return healthy_s_; }
     uint32_t seq() const { return seq_; }
 

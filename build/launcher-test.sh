@@ -60,6 +60,7 @@ while (($#)); do
         exit) rm -f "$r/ev/pid.$$"; exit "$2" ;;
         pwcrash) : > "$t/funeos.poweroff"; rm -f "$r/ev/pid.$$"; kill -SEGV $$ ;;
         recovery) : > "$t/funeos.recovery"; : > "$t/funeos.stop"; rm -f "$r/ev/pid.$$"; exit 0 ;;
+        selfrestart) : > "$t/funeos.restart"; rm -f "$r/ev/pid.$$"; exit 0 ;;
         poweroff)
             : > "$t/funeos.poweroff"
             : > "$t/funeos.stop"
@@ -531,9 +532,11 @@ t_row_stop_cmd() {
     mkroot row_stop_cmd
     launch
     expect "started" until_true 8 starts_ge 1
+    : > "$root/tmp/funeos.restart"
     bb "$launcher" stop
     expect "launcher ended" until_true 8 no_lock
     expect "n 0" eq "$(runs)" 0
+    expect "restart marker removed" test ! -e "$root/tmp/funeos.restart"
     sleep 3
     expect "no new start" eq "$(starts)" 1
     finish row_stop_cmd
@@ -573,6 +576,26 @@ t_row_restart() {
     expect "one funeos" eq "$(fakes)" 1
     finish row_restart
 }
+
+size_restart() {
+    mkroot "$1"
+    plan "wait 1 selfrestart" "run"
+    setn 1
+    setc 3
+    launch
+    expect "second start" until_true 12 starts_ge 2
+    expect "exit logged as a restart" grep -q "exit 0, restart" "$root/tmp/funeos.log"
+    expect "not logged as a crash" test -z "$(grep "exit 0, healthy" "$root/tmp/funeos.log")"
+    expect "n 1 at second start" eq "$(started_with 2 | cut -d' ' -f4)" "runs=1"
+    expect "c 0" eq "$(crashes)" 0
+    expect "marker cleared" test ! -e "$root/tmp/funeos.restart"
+    expect "one funeos" eq "$(fakes)" 1
+    finish "$1"
+}
+
+t_row_size_restart() { size_restart row_size_restart; }
+
+t_v1_size_restart() { size_restart v1_size_restart; }
 
 t_row_end_after_healthy() {
     mkroot row_end_after_healthy

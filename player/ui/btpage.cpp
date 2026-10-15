@@ -4,7 +4,7 @@
 #include <cctype>
 
 #include "accent.h"
-#include "roles.h"
+#include "size.h"
 
 namespace fd {
 
@@ -15,8 +15,8 @@ constexpr int ms_of(fx t) { return t >> kFxBits; }
 int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
 
 constexpr fx kNameBase = tok::contentTop + tok::btNameDrop;
-constexpr fx kStateBase = tok::contentTop + tok::btStateDrop;
-constexpr fx kRowTop = tok::contentTop + tok::btRowDrop;
+fx state_base() { return tok::contentTop + sz().btStateDrop; }
+fx row_top() { return tok::contentTop + sz().btRowDrop; }
 
 fx name_cap_top() { return kNameBase - fx_mul(tok::capHeight, tok::type_npArtist_size); }
 
@@ -65,9 +65,9 @@ bool BtPage::Rows::find(uint64_t k, int& row, int& col) const
 void BtPage::start()
 {
     chrome_.measure(fonts_, "bluetooth", {"phone", "pairing", "headphones"});
-    list_.attach(&rows_, tok::rowHeight, tok::contentTop, tok::canvasH);
+    list_.attach(&rows_, sz().rowHeight, tok::contentTop, tok::canvasH);
     bar_y_.set(name_cap_top());
-    bar_h_.set(kStateBase - name_cap_top());
+    bar_h_.set(state_base() - name_cap_top());
 }
 
 Rect BtPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, kPortraitH}; }
@@ -246,8 +246,8 @@ void BtPage::open(int pivot, int64_t now)
 
 void BtPage::bar_target(int64_t now, bool animate)
 {
-    fx y = phone_focus_ == 1 ? kRowTop : name_cap_top();
-    fx h = phone_focus_ == 1 ? tok::rowHeight : kStateBase - name_cap_top();
+    fx y = phone_focus_ == 1 ? row_top() : name_cap_top();
+    fx h = phone_focus_ == 1 ? sz().rowHeight : state_base() - name_cap_top();
     if (bar_y_.to == y && bar_h_.to == h)
         return;
     if (animate) {
@@ -431,8 +431,8 @@ void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
     Rect clip{px(tok::hubEdge), px(tok::contentTop), px(tok::canvasW - tok::hubEdge), kPortraitH};
     bool ok = text(c, role::npArtist.style(), name_, to64(tok::hubEdge), px(kNameBase), alpha256(role::npArtist.alpha), clip);
     fx sa = swap_alpha(state_swap_, now);
-    ok = text(c, role::listCount.style(), swap_text(state_swap_), to64(tok::hubEdge), px(kStateBase),
-              alpha256(fx_mul(role::listCount.alpha, sa)), Rect{0, px(tok::contentTop), kPortraitW, kPortraitH}) && ok;
+    ok = text(c, sz().listCount.style(), swap_text(state_swap_), to64(tok::hubEdge), px(state_base()),
+              alpha256(fx_mul(sz().listCount.alpha, sa)), Rect{0, px(tok::contentTop), kPortraitW, kPortraitH}) && ok;
     if (phone_.active) {
         Row r;
         r.primary = phone_.title;
@@ -440,7 +440,7 @@ void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
         r.ring = true;
         bool f = phone_focus_ == 1;
         fx a = f ? tok::type_listPrimary_alpha : tok::type_listPrimary_alphaDim;
-        ok = draw_list_row(c, fonts_, &glyphs_, r, px(kRowTop), a, f && !hide_focus) && ok;
+        ok = draw_list_row(c, fonts_, &glyphs_, r, px(row_top()), a, f && !hide_focus) && ok;
     }
     if (!hide_focus && (block_focusable() || phone_.active)) {
         int x = px(tok::hubEdge - tok::focus_barOffset);
@@ -636,10 +636,10 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
         touch_list_ = pivot_ == Headphones && e.y >= tok::contentTop && !blocked;
         if (touch_list_)
             list_.press(e.x, e.y, now);
-        if (pivot_ == Phone && !blocked && e.y >= kRowTop && e.y < kRowTop + tok::rowHeight && phone_.active)
+        if (pivot_ == Phone && !blocked && e.y >= row_top() && e.y < row_top() + sz().rowHeight && phone_.active)
             move_phone(1, now);
         else if (pivot_ == Phone && !blocked && e.x >= tok::hubEdge - tok::focus_barOffset &&
-                 e.x < tok::canvasW - tok::hubEdge && e.y >= name_cap_top() && e.y < kStateBase)
+                 e.x < tok::canvasW - tok::hubEdge && e.y >= name_cap_top() && e.y < state_base())
             move_phone(0, now);
         return Act::None;
     case Ev::TouchMove:
@@ -671,10 +671,10 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
             return Act::None;
         }
         if (pivot_ == Phone) {
-            if (phone_.active && y >= kRowTop && y < kRowTop + tok::rowHeight)
+            if (phone_.active && y >= row_top() && y < row_top() + sz().rowHeight)
                 return Act::NowPlaying;
             if (x >= tok::hubEdge - tok::focus_barOffset && x < tok::canvasW - tok::hubEdge && y >= name_cap_top() &&
-                y < kStateBase)
+                y < state_base())
                 return block_action();
         } else if (pivot_ == Pairing && PairingDraw::ring_hit(x, y)) {
             ring_action();

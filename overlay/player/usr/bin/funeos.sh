@@ -142,6 +142,7 @@ on_req() {
 
 quit() {
     say "$1"
+    rm -f "$t/funeos.restart"
     rm -rf "$lock"
     exit 0
 }
@@ -380,7 +381,7 @@ launch() {
             "$r/sbin/poweroff"
             exit 0
         fi
-        if [ -e "$lock/restart" ]; then
+        if [ -e "$lock/restart" ] || [ -e "$t/funeos.restart" ]; then
             say "exit $status, restart"
             continue
         fi

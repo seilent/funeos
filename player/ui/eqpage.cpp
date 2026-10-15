@@ -3,7 +3,7 @@
 #include <algorithm>
 
 #include "accent.h"
-#include "roles.h"
+#include "size.h"
 
 namespace fd {
 
@@ -51,7 +51,7 @@ void EqPage::start()
 {
     chrome_.measure(fonts_, "eq", {"headphones", "bluetooth"});
     for (int p = 0; p < kEqOutputs; p++)
-        panes_[p].attach(&rows_[p], tok::settingsPitch, tok::contentTop, tok::canvasH);
+        panes_[p].attach(&rows_[p], sz().settingsPitch, tok::contentTop, tok::canvasH);
 }
 
 Rect EqPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, kPortraitH}; }
@@ -318,9 +318,9 @@ bool EqPage::draw_row(Canvas& c, int p, int i, int top, int64_t now, bool focuse
     const ListView& l = panes_[p];
     fx enter = enter_of(p, i, now);
     int shift = enter < kOne ? to64(fx_mul(kOne - enter, tok::motion_listChangeShift)) : 0;
-    int h = px(tok::settingsPitch);
+    int h = px(sz().settingsPitch);
     bool sub = r.kind == ERow::Sub;
-    TextStyle ts = sub ? role::settingsSub.style() : role::settingsItem.style();
+    TextStyle ts = sub ? sz().settingsSub.style() : sz().settingsItem.style();
     if (sub)
         ts.tcase = Case::Upper;
     fx mix = l.row_alpha(i, now, kOne, 0);
@@ -335,7 +335,7 @@ bool EqPage::draw_row(Canvas& c, int p, int i, int top, int64_t now, bool focuse
     const std::string& v = it != swaps_.end() && it->second.at >= 0 ? it->second.shown : r.value;
     if (v.empty())
         return ok;
-    TextStyle vs = role::settingsValue.style();
+    TextStyle vs = sz().settingsValue.style();
     int slot_x = ((x64 + fonts_.width64(ts, r.title.c_str())) >> 6) + px(tok::eqValueGap);
     int right64 = to64(tok::canvasW - tok::hubEdge) + shift;
     bool edit = editing_ && focused && p == pivot_;

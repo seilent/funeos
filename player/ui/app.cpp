@@ -12,7 +12,7 @@
 #include "../lib/tags.h"
 #include "../lib/util.h"
 #include "accent.h"
-#include "roles.h"
+#include "size.h"
 
 namespace fd {
 
@@ -1420,6 +1420,10 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
     case SettingsPage::Act::Changed:
         apply_prefs(settings_.prefs(), now);
         return;
+    case SettingsPage::Act::Size:
+        apply_prefs(settings_.prefs(), now);
+        restart_ = true;
+        return;
     case SettingsPage::Act::Rescan:
         if (rescan_)
             rescan_();
@@ -1506,19 +1510,19 @@ void App::render_storage(Canvas& c, bool hide_focus)
     }
     fonts_.draw(c, role::listCount.style(), "the host has the card", to64(tok::hubEdge), px(tok::queueCountBaseline),
                 kWhite, alpha256(role::listCount.alpha));
-    TextStyle is = role::settingsItem.style();
-    int top = px(tok::contentTop), pitch = px(tok::settingsPitch);
+    TextStyle is = sz().settingsItem.style();
+    int top = px(tok::contentTop), pitch = px(sz().settingsPitch);
     int base = top + (pitch - fonts_.ascent(is.px) - fonts_.descent(is.px)) / 2 + fonts_.ascent(is.px);
-    fonts_.draw(c, is, "leave storage", to64(tok::hubEdge), base, kWhite, alpha256(role::settingsItem.alpha));
+    fonts_.draw(c, is, "leave storage", to64(tok::hubEdge), base, kWhite, alpha256(sz().settingsItem.alpha));
     if (!hide_focus)
-        draw_focus_bar(c, top, tok::settingsPitch);
+        draw_focus_bar(c, top, sz().settingsPitch);
 }
 
 void App::storage_event(const Event& e, int64_t now)
 {
     if (storage_fmt_)
         return;
-    fx top = tok::contentTop, bottom = tok::contentTop + tok::settingsPitch;
+    fx top = tok::contentTop, bottom = tok::contentTop + sz().settingsPitch;
     switch (e.kind) {
     case Ev::KnobSelect:
         open_leave(UsbLeave::Manual, now);
@@ -1940,7 +1944,7 @@ std::vector<std::string> App::info_lines(const Snapshot& lib, uint32_t track, in
         slash = std::min(path.find('/', at), path.size());
         shown += (shown.empty() ? "" : " / ") + path.substr(at, slash - at);
     }
-    TextStyle is = role::dialogItem.style();
+    TextStyle is = sz().dialogItem.style();
     is.tcase = Case::Mixed;
     path_row = (int)lines.size();
     lines.push_back(fit_path(shown, to64(tok::canvasW - tok::edge) - to64(tok::edge), "...",
@@ -2105,7 +2109,7 @@ void App::overlay_event(const Event& e, int64_t now)
         touch_first_ = menu_.first();
         break;
     case Ev::TouchMove:
-        if (!jump && touch_down_ && menu_.scroll_to(touch_first_ + (int)((touch_y_ - e.y) / tok::settingsPitch), now))
+        if (!jump && touch_down_ && menu_.scroll_to(touch_first_ + (int)((touch_y_ - e.y) / sz().settingsPitch), now))
             over_dirty_ = true;
         break;
     case Ev::TouchUp: {

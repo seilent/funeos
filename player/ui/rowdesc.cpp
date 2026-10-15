@@ -168,6 +168,11 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
                      (int)(tok::accent_hueStep >> kFxBits));
     case K::Scale:
         return fixed("scale", kind::info, {flag::readOnly});
+    case K::Size: {
+        RowDesc d = words("size", kind::draft, true, {"standard", "large"}, {"STANDARD", "LARGE"});
+        d.flags = {flag::readOnly, flag::boardOnly, flag::restart};
+        return d;
+    }
     case K::Saver:
         return steps("saverSeconds", k, [](int s) {
             return s < 60 ? std::to_string(s) + " S" : std::to_string((s + 30) / 60) + " MIN";

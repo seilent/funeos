@@ -43,7 +43,8 @@ struct SettingsInfo {
 class SettingsPage {
 public:
     enum class Act {
-        None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, Codec, PairPhone, Sleep, Format, CompanionPair
+        None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, Codec, PairPhone, Sleep, Format, CompanionPair,
+        Size
     };
     enum class Key : uint8_t {
         None,
@@ -95,6 +96,7 @@ public:
         Format,
         Companion,
         CompanionPair,
+        Size,
         Count
     };
     enum class Pivot : uint8_t { Output, Library, Display, Power, System, Count };
@@ -211,6 +213,7 @@ private:
     bool editing_ = false;
     Key edit_key_ = Key::None;
     UsbMode usb_draft_ = UsbMode::Storage;
+    UiSize size_draft_ = UiSize::Standard;
     BtCodec codec_draft_ = BtCodec::Auto;
     int sleep_draft_ = 0;
     bool sleep_stepped_ = false;

@@ -178,6 +178,7 @@ public:
     void tick(int64_t now);
     int64_t wake_at() const;
     bool screen_on() const { return !off_; }
+    bool restart_wanted() const { return restart_; }
     void set_idle_hold(bool on) { idle_hold_ = on; }
     int64_t sleep_at() const { return sleep_at_; }
     void idle_warning(int64_t now);
@@ -469,6 +470,7 @@ private:
     uint32_t prefs_rev_ = 0;
     std::string version_, binary_, root_;
     bool jack_out_ = false;
+    bool restart_ = false;
     std::function<int64_t()> wall_;
     std::function<bool(int64_t)> set_clock_;
     std::function<void()> rescan_;

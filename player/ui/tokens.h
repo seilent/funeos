@@ -589,8 +589,30 @@ inline constexpr Token kTokens[] = {
     {"npSeekBandX0", "8", "u", 524288},
     {"npSeekBandX1", "100", "u", 6553600},
     {"npSeekBandBottom", "219.8", "u", 14404813},
+    {"large.rowHeight", "54", "u", 3538944},
+    {"large.rowTextInset", "4", "u", 262144},
+    {"large.rowRing", "28", "u", 1835008},
+    {"large.songIndent", "35", "u", 2293760},
+    {"large.settingsPitch", "49", "u", 3211264},
+    {"large.settingsLabelBaselineInset", "8", "u", 524288},
+    {"large.btStateDrop", "41", "u", 2686976},
+    {"large.btRowDrop", "66", "u", 4325376},
+    {"large.toastHeight", "52", "u", 3407872},
+    {"large.toastArtistBaseline", "20", "u", 1310720},
+    {"large.toastTitleBaseline", "44", "u", 2883584},
+    {"large.motion.toastTravel", "52", "u", 3407872},
+    {"large.type.listPrimary.size", "20", "u", 1310720},
+    {"large.type.listPlaylist.size", "20", "u", 1310720},
+    {"large.type.listSecondary.size", "16", "u", 1048576},
+    {"large.type.listCount.size", "16", "u", 1048576},
+    {"large.type.settingsItem.size", "22", "u", 1441792},
+    {"large.type.settingsValue.size", "16", "u", 1048576},
+    {"large.type.settingsSub.size", "16", "u", 1048576},
+    {"large.type.dialogItem.size", "22", "u", 1441792},
+    {"large.type.toastArtist.size", "14", "u", 917504},
+    {"large.type.toastTitle.size", "20", "u", 1310720},
 };
-inline constexpr int kTokenCount = 575;
+inline constexpr int kTokenCount = 597;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -1167,6 +1189,28 @@ inline constexpr int32_t homeRingHitBottom = (int32_t)kTokens[571].num;
 inline constexpr int32_t npSeekBandX0 = (int32_t)kTokens[572].num;
 inline constexpr int32_t npSeekBandX1 = (int32_t)kTokens[573].num;
 inline constexpr int32_t npSeekBandBottom = (int32_t)kTokens[574].num;
+inline constexpr int32_t large_rowHeight = (int32_t)kTokens[575].num;
+inline constexpr int32_t large_rowTextInset = (int32_t)kTokens[576].num;
+inline constexpr int32_t large_rowRing = (int32_t)kTokens[577].num;
+inline constexpr int32_t large_songIndent = (int32_t)kTokens[578].num;
+inline constexpr int32_t large_settingsPitch = (int32_t)kTokens[579].num;
+inline constexpr int32_t large_settingsLabelBaselineInset = (int32_t)kTokens[580].num;
+inline constexpr int32_t large_btStateDrop = (int32_t)kTokens[581].num;
+inline constexpr int32_t large_btRowDrop = (int32_t)kTokens[582].num;
+inline constexpr int32_t large_toastHeight = (int32_t)kTokens[583].num;
+inline constexpr int32_t large_toastArtistBaseline = (int32_t)kTokens[584].num;
+inline constexpr int32_t large_toastTitleBaseline = (int32_t)kTokens[585].num;
+inline constexpr int32_t large_motion_toastTravel = (int32_t)kTokens[586].num;
+inline constexpr int32_t large_type_listPrimary_size = (int32_t)kTokens[587].num;
+inline constexpr int32_t large_type_listPlaylist_size = (int32_t)kTokens[588].num;
+inline constexpr int32_t large_type_listSecondary_size = (int32_t)kTokens[589].num;
+inline constexpr int32_t large_type_listCount_size = (int32_t)kTokens[590].num;
+inline constexpr int32_t large_type_settingsItem_size = (int32_t)kTokens[591].num;
+inline constexpr int32_t large_type_settingsValue_size = (int32_t)kTokens[592].num;
+inline constexpr int32_t large_type_settingsSub_size = (int32_t)kTokens[593].num;
+inline constexpr int32_t large_type_dialogItem_size = (int32_t)kTokens[594].num;
+inline constexpr int32_t large_type_toastArtist_size = (int32_t)kTokens[595].num;
+inline constexpr int32_t large_type_toastTitle_size = (int32_t)kTokens[596].num;
 
 }
 #endif

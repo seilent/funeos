@@ -4,7 +4,7 @@
 
 #include "../gfx/compose.h"
 #include "accent.h"
-#include "roles.h"
+#include "size.h"
 
 namespace fd {
 
@@ -169,7 +169,7 @@ void PivotMotion::compose(const Surface& layer, Canvas& c, Rect area, pos64 top,
 bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx alpha, bool focused)
 {
     bool ok = true;
-    int h = px(tok::rowHeight);
+    int h = px(sz().rowHeight);
     int right = px(tok::canvasW - tok::hubEdge);
     Rect band{0, top, kPortraitW, top + h};
     if (r.kind == Row::Divider) {
@@ -177,17 +177,17 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         return draw_clipped(c, f, st, r.primary, to64(tok::hubEdge), top + h - px(tok::letterInsetBaseline),
                             alpha256(role::letterGlyph.alpha), band);
     }
-    TextStyle ps = r.bold ? role::listPlaylist.style() : role::listPrimary.style();
-    const Role& sr = r.count_line || r.bold ? role::listCount : role::listSecondary;
+    TextStyle ps = r.bold ? sz().listPlaylist.style() : sz().listPrimary.style();
+    const Role& sr = r.count_line || r.bold ? sz().listCount : sz().listSecondary;
     TextStyle ss = sr.style();
     int base;
     if (!r.secondary.empty())
-        base = top + px(tok::rowTextInset) + f.ascent(ps.px);
+        base = top + px(sz().rowTextInset) + f.ascent(ps.px);
     else
         base = top + (h - f.ascent(ps.px) - f.descent(ps.px)) / 2 + f.ascent(ps.px);
     fx x = tok::hubEdge;
     if (r.ring && g) {
-        int d = px(tok::rowRing), cx = px(tok::hubEdge) + d / 2, cy = top + h / 2;
+        int d = px(sz().rowRing), cx = px(tok::hubEdge) + d / 2, cy = top + h / 2;
         bool lit = r.ring_toggle ? r.ring_on : focused;
         int a = alpha256(lit ? tok::alpha_full : tok::alpha_mid);
         int stroke = px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle);
@@ -207,18 +207,18 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         if (r.arc > 0)
             draw_centered(c, g->arc(d, stroke, tok::ringArcStart >> kFxBits, r.arc), cx, cy, accent(), 256);
         c.set_clip(keep);
-        x += tok::songIndent;
+        x += sz().songIndent;
     }
     if (!r.number.empty()) {
-        ok = draw_clipped(c, f, role::listCount.style(), r.number, to64(tok::hubEdge), base, alpha256(role::listCount.alpha),
+        ok = draw_clipped(c, f, sz().listCount.style(), r.number, to64(tok::hubEdge), base, alpha256(sz().listCount.alpha),
                           band) && ok;
-        x += tok::songIndent;
+        x += sz().songIndent;
     }
     int primary_right = right;
     if (!r.trailing.empty()) {
-        TextStyle ts = role::listCount.style();
+        TextStyle ts = sz().listCount.style();
         int tx64 = right * 64 - f.width64(ts, r.trailing.c_str());
-        ok = draw_clipped(c, f, ts, r.trailing, tx64, base, alpha256(role::listCount.alpha), band) && ok;
+        ok = draw_clipped(c, f, ts, r.trailing, tx64, base, alpha256(sz().listCount.alpha), band) && ok;
         primary_right = (tx64 >> 6) - px(tok::gutter);
     }
     Rect clip{px(x), top, primary_right, top + h};
@@ -229,7 +229,7 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
                     r.accent ? 256 : alpha256(alpha)) && ok;
     c.set_clip(keep);
     if (!r.secondary.empty()) {
-        int sb = top + h - px(tok::rowTextInset) - f.descent(ss.px);
+        int sb = top + h - px(sz().rowTextInset) - f.descent(ss.px);
         ok = draw_clipped(c, f, ss, r.secondary, to64(x), sb, alpha256(sr.alpha), Rect{px(x), top, right, top + h}) && ok;
     }
     return ok;

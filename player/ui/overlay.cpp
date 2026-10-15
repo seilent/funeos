@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-#include "roles.h"
+#include "size.h"
 
 namespace fd {
 
@@ -32,7 +32,7 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     mixed_row_ = mixed_row;
     title_ = title;
     model_.items = items;
-    list_.attach(&model_, tok::settingsPitch, 0, tok::settingsPitch * (int)items.size());
+    list_.attach(&model_, sz().settingsPitch, 0, sz().settingsPitch * (int)items.size());
     list_.set_focus(0, 0, now, false);
     first_ = 0;
     shown_ = (int)items.size();
@@ -40,9 +40,9 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
 
 Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
 {
-    TextStyle ts = role::dialogTitle.style(), is = role::dialogItem.style(), ms = is;
+    TextStyle ts = role::dialogTitle.style(), is = sz().dialogItem.style(), ms = is;
     ms.tcase = Case::Mixed;
-    int pitch = px(tok::settingsPitch), edge = px(tok::edge);
+    int pitch = px(sz().settingsPitch), edge = px(tok::edge);
     int n = model_.count();
     int title_h = title_.empty() ? 0 : f.ascent(ts.px) + f.descent(ts.px);
     int top, title_base;
@@ -130,7 +130,7 @@ int Menu::hit(fx y) const
 {
     if (read_only_ || y < items_top_)
         return -1;
-    int i = (int)((y - items_top_) / tok::settingsPitch);
+    int i = (int)((y - items_top_) / sz().settingsPitch);
     return i < shown_ ? first_ + i : -1;
 }
 

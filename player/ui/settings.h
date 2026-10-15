@@ -91,6 +91,7 @@ public:
         AutoNp,
         PlayKey,
         Format,
+        Navigation,
         Count
     };
     enum class Pivot : uint8_t { Output, Library, Display, Power, System, Count };
@@ -199,6 +200,7 @@ private:
     bool editing_ = false;
     Key edit_key_ = Key::None;
     UsbMode usb_draft_ = UsbMode::Storage;
+    Nav nav_draft_ = Nav::Touch;
     BtCodec codec_draft_ = BtCodec::Auto;
     int sleep_draft_ = 0;
     bool sleep_stepped_ = false;

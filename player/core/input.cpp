@@ -256,22 +256,66 @@ void Input::forget(int fd, int64_t ms, std::vector<Event>* out)
         knob_ = Knob();
         knob_fd_ = -1;
     }
-    for (int k = 0; k < 3; k++)
-        if (key_down_[k] >= 0 && key_fd_[k] == fd) {
-            if (out && key_held_[k] && k != 1)
-                out->push_back({end[k], ms});
-            key_down_[k] = -1;
-            key_held_[k] = false;
+    for (int s = 0; s < 6; s++)
+        if (key_down_[s] >= 0 && key_fd_[s] == fd) {
+            int k = s % 3, p = s / 3;
+            if (out && key_held_[s] && k != 1)
+                out->push_back({end[k], ms, 0, 0, p ? Src::Avrcp : Src::Board});
+            key_down_[s] = -1;
+            key_held_[s] = false;
             if (k == 1) {
-                play_pending_ = play_first_;
-                play_first_ = -1;
+                play_pending_[p] = play_first_[p];
+                play_first_[p] = -1;
             }
         }
     for (int v : {0, 1})
-        if (vol_next_[v] >= 0 && vol_fd_[v] == fd)
+        if (vol_next_[v] >= 0 && vol_fd_[v] == fd) {
+            if (out && vol_nav_[v]) {
+                if (!vol_held_[v])
+                    out->push_back({v ? Ev::VolDownHold : Ev::VolUpHold, ms});
+                out->push_back({v ? Ev::VolDownRelease : Ev::VolUpRelease, ms});
+            }
             vol_next_[v] = -1;
+        }
     if (power_down_ >= 0 && power_fd_ == fd)
         power_down_ = -1;
+}
+
+void Input::power_key(int value, int64_t ms, std::vector<Event>& out)
+{
+    if (value && power_down_ < 0) {
+        if (power_drop_ >= 0 && ms < power_drop_)
+            return;
+        power_drop_ = -1;
+        power_second_ = false;
+        if (power_pending_ >= 0) {
+            if (nav_ && ms - power_pending_ <= kDoubleMs)
+                power_second_ = true;
+            else
+                out.push_back({Ev::PowerTap, std::min(ms, power_pending_ + kDoubleMs)});
+            power_pending_ = -1;
+        }
+        power_down_ = ms;
+        power_fd_ = read_fd_;
+        power_held_ = false;
+        power_nav_ = nav_;
+    } else if (!value && power_down_ >= 0) {
+        if (power_held_ || ms - power_down_ >= kHoldLongMs) {
+            if (!power_held_)
+                out.push_back({Ev::PowerHold, power_down_ + kHoldLongMs});
+        } else if (!power_nav_) {
+            out.push_back({Ev::PowerTap, ms});
+        } else if (power_immediate_) {
+            out.push_back({Ev::PowerTap, ms});
+            power_drop_ = ms + kDoubleMs;
+        } else if (power_second_) {
+            out.push_back({Ev::PowerDouble, ms});
+        } else {
+            power_pending_ = ms;
+        }
+        power_down_ = -1;
+        power_second_ = false;
+    }
 }
 
 void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool adc, bool avrcp)
@@ -292,30 +336,29 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
         return;
     }
     if (!avrcp && code == board::kKeyPower) {
-        if (value && power_down_ < 0) {
-            power_down_ = ms;
-            power_fd_ = read_fd_;
-            power_held_ = false;
-        } else if (!value && power_down_ >= 0) {
-            if (!power_held_)
-                out.push_back(ms - power_down_ >= kHoldLongMs ? Event{Ev::PowerHold, power_down_ + kHoldLongMs}
-                                                              : Event{Ev::PowerTap, ms});
-            power_down_ = -1;
-        }
+        power_key(value, ms, out);
         return;
     }
     if (!avrcp && (code == board::kKeyVolUp || code == board::kKeyVolDown)) {
         int v = code == board::kKeyVolDown;
         Ev kind = v ? Ev::VolDown : Ev::VolUp;
         if (value && vol_next_[v] < 0) {
-            vol_next_[v] = ms + (adc ? board::kAdcHoldMs : kVolumeHoldMs);
+            vol_next_[v] = vol_hold_at_[v] = ms + (adc ? board::kAdcHoldMs : kVolumeHoldMs);
             vol_fd_[v] = read_fd_;
             vol_steps_[v] = 0;
-            out.push_back({kind, ms});
+            vol_nav_[v] = nav_;
+            vol_held_[v] = false;
+            out.push_back({kind, ms, 0, 0, Src::Board, nav_});
         } else if (!value && vol_next_[v] >= 0) {
+            if (vol_nav_[v] && !vol_held_[v] && ms >= vol_hold_at_[v]) {
+                vol_held_[v] = true;
+                out.push_back({v ? Ev::VolDownHold : Ev::VolUpHold, vol_hold_at_[v]});
+            }
             for (; vol_next_[v] < ms && vol_steps_[v] < kVolumeRepeatMax;
                  vol_next_[v] += kVolumeRepeatMs, vol_steps_[v]++)
                 out.push_back({kind, vol_next_[v]});
+            if (vol_nav_[v])
+                out.push_back({v ? Ev::VolDownRelease : Ev::VolUpRelease, ms});
             vol_next_[v] = -1;
         }
         return;
@@ -337,45 +380,51 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
     static const Ev tap[3] = {Ev::Prev, Ev::Play, Ev::Next};
     static const Ev held[3] = {Ev::PrevHold, Ev::PlayHold, Ev::NextHold};
     static const Ev end[3] = {Ev::PrevHoldEnd, Ev::PlayHold, Ev::NextHoldEnd};
+    int p = avrcp ? 1 : 0, s = k + 3 * p;
+    Src src = avrcp ? Src::Avrcp : Src::Board;
     if (value) {
-        if (key_down_[k] < 0) {
-            if (k == 1) {
-                if (play_pending_ >= 0 && ms - play_pending_ > kDoubleMs) {
-                    out.push_back({Ev::Play, play_pending_ + kDoubleMs});
-                    play_pending_ = -1;
+        if (key_down_[s] < 0) {
+            if (k == 1 && avrcp)
+                avrcp_bypass_ = nav_;
+            if (k == 1 && !(avrcp && avrcp_bypass_)) {
+                if (play_pending_[p] >= 0 && ms - play_pending_[p] > kDoubleMs) {
+                    out.push_back({Ev::Play, play_pending_[p] + kDoubleMs, 0, 0, src});
+                    play_pending_[p] = -1;
                 }
-                play_first_ = play_pending_;
-                play_pending_ = -1;
+                play_first_[p] = play_pending_[p];
+                play_pending_[p] = -1;
             }
-            key_down_[k] = ms;
-            key_held_[k] = false;
-            key_hold_ms_[k] = adc ? board::kAdcHoldMs : kKeyHoldMs;
-            key_fd_[k] = read_fd_;
+            key_down_[s] = ms;
+            key_held_[s] = false;
+            key_hold_ms_[s] = adc ? board::kAdcHoldMs : kKeyHoldMs;
+            key_fd_[s] = read_fd_;
         }
         return;
     }
-    if (key_down_[k] < 0)
+    if (key_down_[s] < 0)
         return;
-    bool hold = ms - key_down_[k] >= key_hold_ms_[k];
-    int64_t at = key_down_[k] + key_hold_ms_[k];
-    key_down_[k] = -1;
+    bool hold = ms - key_down_[s] >= key_hold_ms_[s];
+    int64_t at = key_down_[s] + key_hold_ms_[s];
+    key_down_[s] = -1;
     if (k == 1) {
-        if (!key_held_[k] && hold)
-            play_hold(at, out);
-        else if (!key_held_[k] && play_key_ == PlayKey::Previous)
-            out.push_back({Ev::PlayPrev, ms});
-        else if (!key_held_[k] && play_first_ >= 0)
-            out.push_back({play_key_ == PlayKey::DoublePrevious ? Ev::PlayPrev : Ev::PlayDouble, ms});
-        else if (!key_held_[k])
-            play_pending_ = ms;
-        play_first_ = -1;
-        key_held_[k] = false;
+        if (!key_held_[s] && hold)
+            play_hold(p, at, out);
+        else if (!key_held_[s] && avrcp && avrcp_bypass_)
+            out.push_back({Ev::Play, ms, 0, 0, src});
+        else if (!key_held_[s] && play_key_ == PlayKey::Previous)
+            out.push_back({Ev::PlayPrev, ms, 0, 0, src});
+        else if (!key_held_[s] && play_first_[p] >= 0)
+            out.push_back({play_key_ == PlayKey::DoublePrevious ? Ev::PlayPrev : Ev::PlayDouble, ms, 0, 0, src});
+        else if (!key_held_[s])
+            play_pending_[p] = ms;
+        play_first_[p] = -1;
+        key_held_[s] = false;
         return;
     }
-    if (!key_held_[k] && hold)
-        out.push_back({held[k], at});
-    out.push_back({key_held_[k] || hold ? end[k] : tap[k], ms});
-    key_held_[k] = false;
+    if (!key_held_[s] && hold)
+        out.push_back({held[k], at, 0, 0, src});
+    out.push_back({key_held_[s] || hold ? end[k] : tap[k], ms, 0, 0, src});
+    key_held_[s] = false;
 }
 
 void Input::remote_key(int code, int value, int64_t ms, std::vector<Event>& out)
@@ -386,59 +435,72 @@ void Input::remote_key(int code, int value, int64_t ms, std::vector<Event>& out)
         bool ff = code == KEY_FASTFORWARD;
         bool& down = ff ? ff_down_ : rew_down_;
         if (value && !down && remote_on_)
-            out.push_back({ff ? Ev::RemoteFf : Ev::RemoteRew, ms});
+            out.push_back({ff ? Ev::RemoteFf : Ev::RemoteRew, ms, 0, 0, Src::Remote});
         else if (!value && down)
-            out.push_back({ff ? Ev::RemoteFfEnd : Ev::RemoteRewEnd, ms});
+            out.push_back({ff ? Ev::RemoteFfEnd : Ev::RemoteRewEnd, ms, 0, 0, Src::Remote});
         down = value && (down || remote_on_);
         return;
     }
     if (!value || !remote_on_)
         return;
     if (code == KEY_PREVIOUSSONG)
-        out.push_back({Ev::Prev, ms});
+        out.push_back({Ev::Prev, ms, 0, 0, Src::Remote});
     else if (code == KEY_PLAYPAUSE)
-        out.push_back({Ev::Play, ms});
+        out.push_back({Ev::Play, ms, 0, 0, Src::Remote});
     else if (code == KEY_NEXTSONG)
-        out.push_back({Ev::Next, ms});
+        out.push_back({Ev::Next, ms, 0, 0, Src::Remote});
 }
 
-void Input::play_hold(int64_t at, std::vector<Event>& out)
+void Input::play_hold(int p, int64_t at, std::vector<Event>& out)
 {
-    if (play_first_ >= 0)
-        out.push_back({Ev::Play, play_first_ + kDoubleMs});
-    play_first_ = -1;
-    out.push_back({Ev::PlayHold, at});
+    Src src = p ? Src::Avrcp : Src::Board;
+    if (play_first_[p] >= 0)
+        out.push_back({Ev::Play, play_first_[p] + kDoubleMs, 0, 0, src});
+    play_first_[p] = -1;
+    out.push_back({Ev::PlayHold, at, 0, 0, src});
 }
 
 void Input::tick(int64_t now, std::vector<Event>& out)
 {
     knob_.tick(now, out);
     if (rew_end_)
-        out.push_back({Ev::RemoteRewEnd, now});
+        out.push_back({Ev::RemoteRewEnd, now, 0, 0, Src::Remote});
     if (ff_end_)
-        out.push_back({Ev::RemoteFfEnd, now});
+        out.push_back({Ev::RemoteFfEnd, now, 0, 0, Src::Remote});
     rew_end_ = ff_end_ = false;
     static const Ev held[3] = {Ev::PrevHold, Ev::PlayHold, Ev::NextHold};
-    for (int k : {0, 1, 2})
-        if (key_down_[k] >= 0 && !key_held_[k] && now - key_down_[k] >= key_hold_ms_[k]) {
-            key_held_[k] = true;
-            if (k == 1)
-                play_hold(key_down_[k] + key_hold_ms_[k], out);
+    for (int s = 0; s < 6; s++)
+        if (key_down_[s] >= 0 && !key_held_[s] && now - key_down_[s] >= key_hold_ms_[s]) {
+            key_held_[s] = true;
+            if (s % 3 == 1)
+                play_hold(s / 3, key_down_[s] + key_hold_ms_[s], out);
             else
-                out.push_back({held[k], key_down_[k] + key_hold_ms_[k]});
+                out.push_back({held[s % 3], key_down_[s] + key_hold_ms_[s], 0, 0, s < 3 ? Src::Board : Src::Avrcp});
         }
-    for (int v : {0, 1})
+    for (int v : {0, 1}) {
+        if (vol_next_[v] >= 0 && vol_nav_[v] && !vol_held_[v] && now >= vol_hold_at_[v]) {
+            vol_held_[v] = true;
+            out.push_back({v ? Ev::VolDownHold : Ev::VolUpHold, vol_hold_at_[v]});
+        }
         for (; vol_next_[v] >= 0 && vol_next_[v] <= now && vol_steps_[v] < kVolumeRepeatMax;
              vol_next_[v] += kVolumeRepeatMs, vol_steps_[v]++)
             out.push_back({v ? Ev::VolDown : Ev::VolUp, vol_next_[v]});
+    }
     if (power_down_ >= 0 && !power_held_ && now - power_down_ >= kHoldLongMs) {
         power_held_ = true;
         out.push_back({Ev::PowerHold, power_down_ + kHoldLongMs});
     }
-    if (play_pending_ >= 0 && now - play_pending_ > kDoubleMs) {
-        out.push_back({Ev::Play, play_pending_ + kDoubleMs});
-        play_pending_ = -1;
+    if (power_pending_ >= 0 && now - power_pending_ > kDoubleMs) {
+        out.push_back({Ev::PowerTap, power_pending_ + kDoubleMs});
+        power_pending_ = -1;
     }
+    if (power_drop_ >= 0 && now >= power_drop_)
+        power_drop_ = -1;
+    for (int p : {0, 1})
+        if (play_pending_[p] >= 0 && now - play_pending_[p] > kDoubleMs) {
+            out.push_back({Ev::Play, play_pending_[p] + kDoubleMs, 0, 0, p ? Src::Avrcp : Src::Board});
+            play_pending_[p] = -1;
+        }
 }
 
 int64_t Input::deadline() const
@@ -446,16 +508,25 @@ int64_t Input::deadline() const
     if (rew_end_ || ff_end_)
         return 0;
     int64_t d = knob_.deadline();
-    if (play_pending_ >= 0 && (d < 0 || play_pending_ + kDoubleMs + 1 < d))
-        d = play_pending_ + kDoubleMs + 1;
-    for (int k : {0, 1, 2})
-        if (key_down_[k] >= 0 && !key_held_[k] && (d < 0 || key_down_[k] + key_hold_ms_[k] < d))
-            d = key_down_[k] + key_hold_ms_[k];
+    auto take = [&](int64_t t) {
+        if (d < 0 || t < d)
+            d = t;
+    };
+    for (int p : {0, 1})
+        if (play_pending_[p] >= 0)
+            take(play_pending_[p] + kDoubleMs + 1);
+    for (int s = 0; s < 6; s++)
+        if (key_down_[s] >= 0 && !key_held_[s])
+            take(key_down_[s] + key_hold_ms_[s]);
     for (int v : {0, 1})
-        if (vol_next_[v] >= 0 && vol_steps_[v] < kVolumeRepeatMax && (d < 0 || vol_next_[v] < d))
-            d = vol_next_[v];
-    if (power_down_ >= 0 && !power_held_ && (d < 0 || power_down_ + kHoldLongMs < d))
-        d = power_down_ + kHoldLongMs;
+        if (vol_next_[v] >= 0 && vol_steps_[v] < kVolumeRepeatMax)
+            take(vol_next_[v]);
+    if (power_down_ >= 0 && !power_held_)
+        take(power_down_ + kHoldLongMs);
+    if (power_pending_ >= 0)
+        take(power_pending_ + kDoubleMs + 1);
+    if (power_drop_ >= 0)
+        take(power_drop_);
     return d;
 }
 

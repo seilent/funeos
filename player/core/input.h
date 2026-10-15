@@ -39,14 +39,22 @@ enum class Ev {
     VolDown,
     PowerTap,
     PowerHold,
+    PowerDouble,
+    VolUpHold,
+    VolDownHold,
+    VolUpRelease,
+    VolDownRelease,
 };
 
 enum class PlayKey : uint8_t { NowPlaying, Previous, DoublePrevious };
+enum class Src : uint8_t { Board, Remote, Avrcp };
 
 struct Event {
     Ev kind;
     int64_t ms = 0;
     fx x = 0, y = 0;
+    Src src = Src::Board;
+    bool nav = false;
 };
 
 struct TouchCal {
@@ -84,6 +92,8 @@ public:
     void remote_key(int code, int value, int64_t ms, std::vector<Event>& out);
     void set_remote(bool on) { remote_on_ = on; }
     void set_play_key(PlayKey k) { play_key_ = k; }
+    void set_nav(bool on) { nav_ = on; }
+    void set_power_immediate(bool on) { power_immediate_ = on; }
     Knob& knob() { return knob_; }
 
 private:
@@ -95,7 +105,8 @@ private:
         bool dropping = false;
     };
     void touch_sync(int64_t ms, std::vector<Event>& out);
-    void play_hold(int64_t at, std::vector<Event>& out);
+    void play_hold(int p, int64_t at, std::vector<Event>& out);
+    void power_key(int value, int64_t ms, std::vector<Event>& out);
     void forget(int fd, int64_t ms, std::vector<Event>* out);
 
     std::vector<Dev> devs_;
@@ -105,20 +116,25 @@ private:
     bool log_touch_ = false;
     int raw_x_ = 0, raw_y_ = 0, slot_ = 0;
     bool touching_ = false, was_touching_ = false, moved_ = false;
-    int64_t key_down_[3] = {-1, -1, -1};
-    int key_fd_[3] = {-1, -1, -1};
+    int64_t key_down_[6] = {-1, -1, -1, -1, -1, -1};
+    int key_fd_[6] = {-1, -1, -1, -1, -1, -1};
     int knob_fd_ = -1;
     int read_fd_ = -1;
-    bool key_held_[3] = {};
-    int key_hold_ms_[3] = {};
+    bool key_held_[6] = {};
+    int key_hold_ms_[6] = {};
+    bool avrcp_bypass_ = false;
     int64_t vol_next_[2] = {-1, -1};
     int vol_fd_[2] = {-1, -1}, vol_steps_[2] = {};
+    int64_t vol_hold_at_[2] = {-1, -1};
+    bool vol_nav_[2] = {}, vol_held_[2] = {};
     int64_t power_down_ = -1;
     int power_fd_ = -1;
-    bool power_held_ = false;
-    int64_t play_pending_ = -1;
-    int64_t play_first_ = -1;
+    bool power_held_ = false, power_nav_ = false, power_second_ = false;
+    int64_t power_pending_ = -1, power_drop_ = -1;
+    int64_t play_pending_[2] = {-1, -1};
+    int64_t play_first_[2] = {-1, -1};
     PlayKey play_key_ = PlayKey::NowPlaying;
+    bool nav_ = false, power_immediate_ = false;
     bool remote_on_ = true, rew_down_ = false, ff_down_ = false, rew_end_ = false, ff_end_ = false;
 };
 

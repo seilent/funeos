@@ -22,6 +22,7 @@ constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int64_t kSettled = 1 << 30;
 constexpr int64_t kSleepFadeMs = 500;
 constexpr int64_t kIdleWarnMs = 60000;
+constexpr int kVolUpPivot = -1;
 
 std::string lower(std::string s)
 {
@@ -2258,6 +2259,8 @@ bool App::np_hold(const Event& e, int64_t now)
 
 void App::end_hold(int hb)
 {
+    if (nav_rep_bit_ & hb)
+        nav_rep_ = nav_rep_bit_ = 0;
     if (phone_holds_ & hb)
         bt_post(BtCommand::Player, "", "Play");
     phone_holds_ &= ~hb;
@@ -2319,7 +2322,131 @@ void App::event(const Event& e, int64_t now)
     bt_scope_edge(now);
 }
 
-void App::handle(const Event& e, int64_t now)
+bool App::buttons() const { return board::kHasNav && prefs().nav == Nav::Buttons; }
+
+bool App::tab_context() const
+{
+    if (over_ != Over::None || storage_ || saver_.shown())
+        return false;
+    if (phase_ == Phase::Page)
+        return pivot_page(top());
+    PageId id;
+    return phase_ != Phase::Home && phase_ != Phase::HomeEnter && phase_ != Phase::NpExit && turn_target(id) &&
+           pivot_page(id);
+}
+
+void App::vol_key(const Event& e, int64_t now)
+{
+    int v = e.kind == Ev::VolDownHold || e.kind == Ev::VolDownRelease;
+    if (!vol_tab_[v])
+        return;
+    if (e.kind == Ev::VolUpHold || e.kind == Ev::VolDownHold) {
+        vol_held_[v] = true;
+        if (over_ == Over::None && !storage_)
+            open_volume(now);
+        return;
+    }
+    bool tap = !vol_held_[v];
+    vol_tab_[v] = vol_held_[v] = false;
+    if (!tap)
+        return;
+    if (phase_ == Phase::Page && top() == PageId::Eq && eq_.editing() && over_ == Over::None) {
+        if (eq_.coarse(v ? -1 : 1, now))
+            eq_changed(now);
+        return;
+    }
+    int d = v ? -kVolUpPivot : kVolUpPivot;
+    if (tab_context())
+        pivot_key({d < 0 ? Ev::Prev : Ev::Next, e.ms}, now);
+}
+
+bool App::nav_event(Event& e, int64_t now)
+{
+    switch (e.kind) {
+    case Ev::VolUpHold:
+    case Ev::VolDownHold:
+    case Ev::VolUpRelease:
+    case Ev::VolDownRelease:
+        vol_key(e, now);
+        return true;
+    default:
+        break;
+    }
+    if (e.kind == Ev::VolUp || e.kind == Ev::VolDown) {
+        int v = e.kind == Ev::VolDown;
+        if (!e.nav)
+            return vol_tab_[v];
+        vol_tab_[v] = buttons() && tab_context();
+        vol_held_[v] = false;
+        return vol_tab_[v];
+    }
+    if (!buttons() || e.src != Src::Board)
+        return false;
+    bool np = phase_ == Phase::Np || phase_ == Phase::NpEnter || phase_ == Phase::NpExit;
+    if (np && (over_ == Over::None || over_ == Over::Volume) && !storage_) {
+        if (e.kind != Ev::PowerDouble)
+            return false;
+        if (phase_ != Phase::Np)
+            return true;
+        hide_saver(now);
+        if (over_ == Over::Volume) {
+            vol_.dismiss();
+            over_ = Over::None;
+            full_redraw();
+        }
+        close_now_playing(now);
+        return true;
+    }
+    bool menu = over_ != Over::None && over_ != Over::Volume;
+    bool acts = e.kind == Ev::Prev || e.kind == Ev::Next || e.kind == Ev::Play || e.kind == Ev::PlayDouble ||
+                e.kind == Ev::PlayHold || e.kind == Ev::PrevHold || e.kind == Ev::NextHold ||
+                e.kind == Ev::PowerDouble;
+    if (!menu && !storage_ && saver_.shown() && acts) {
+        hide_saver(now);
+        if (e.kind == Ev::PlayHold)
+            open_sheet(now);
+        if (e.kind != Ev::PowerDouble)
+            return true;
+    } else if (!menu && !storage_ && over_ == Over::Volume && acts) {
+        vol_.dismiss();
+        over_ = Over::None;
+        full_redraw();
+    }
+    switch (e.kind) {
+    case Ev::Prev:
+        e.kind = Ev::KnobCcw;
+        return false;
+    case Ev::Next:
+        e.kind = Ev::KnobCw;
+        return false;
+    case Ev::Play:
+        e.kind = Ev::KnobSelect;
+        return false;
+    case Ev::PlayDouble:
+        e.kind = Ev::KnobDouble;
+        return false;
+    case Ev::PlayHold:
+        if (!menu && !storage_)
+            open_sheet(now);
+        return true;
+    case Ev::PrevHold:
+    case Ev::NextHold:
+        nav_rep_ = e.kind == Ev::NextHold ? 1 : -1;
+        nav_rep_bit_ = hold_bit(e.kind);
+        nav_rep_at_ = now + ms(tok::input_volumeRepeatMs);
+        e.kind = nav_rep_ > 0 ? Ev::KnobCw : Ev::KnobCcw;
+        return false;
+    case Ev::PowerDouble:
+        if (menu || storage_)
+            return true;
+        e.kind = Ev::PlayDouble;
+        return false;
+    default:
+        return false;
+    }
+}
+
+void App::handle(Event e, int64_t now)
 {
     now_ = now;
     int hb = hold_bit(e.kind);
@@ -2368,6 +2495,8 @@ void App::handle(const Event& e, int64_t now)
         }
         return;
     }
+    if (nav_event(e, now))
+        return;
     if (saver_event(e, now)) {
         if (hb && !hold_end)
             holds_ &= ~hb;
@@ -2698,6 +2827,13 @@ void App::tick(int64_t now)
         album_.invalidate();
     }
     seek_tick(now);
+    if ((phase_ == Phase::Np || phase_ == Phase::NpEnter || phase_ == Phase::NpExit) &&
+        (over_ == Over::None || over_ == Over::Volume) && !storage_)
+        nav_rep_ = nav_rep_bit_ = 0;
+    if (nav_rep_ && !off_ && now >= nav_rep_at_) {
+        nav_rep_at_ = std::max(nav_rep_at_ + ms(tok::input_volumeRepeatMs), now + 1);
+        event({nav_rep_ > 0 ? Ev::KnobCw : Ev::KnobCcw, now}, now);
+    }
     if (prefs_)
         prefs_->tick(now);
     eqs_.tick(now);
@@ -2752,6 +2888,8 @@ int64_t App::wake_at() const
         take(now_ + ms(tok::motion_progress));
     if (seek_dir_)
         take(seek_next_);
+    if (nav_rep_ && !off_)
+        take(nav_rep_at_);
     if (!off_ && prefs().screen_off_s > 0)
         take(last_input_ + (int64_t)prefs().screen_off_s * 1000);
     if (saver_armed())
@@ -2886,6 +3024,8 @@ void App::screen_off(int64_t now)
     if (off_ || !page_settled())
         return;
     var_at_ = -1;
+    nav_rep_ = nav_rep_bit_ = 0;
+    vol_tab_[0] = vol_tab_[1] = vol_held_[0] = vol_held_[1] = false;
     if (over_ == Over::Volume) {
         vol_.dismiss();
         over_ = Over::None;

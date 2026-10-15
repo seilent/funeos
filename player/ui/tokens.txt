@@ -513,8 +513,6 @@ motion.strip.y1 0.8 ratio
 motion.strip.x2 0.2 ratio
 motion.strip.y2 1 ratio
 input.keyHoldMs 400 ms
-input.powerLongMs 1000 ms
-input.powerDebounceMs 2000 ms
 input.volumeHoldMs 400 ms
 input.volumeRepeatMs 100 ms
 input.remoteDoubleMs 350 ms

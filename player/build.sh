@@ -339,7 +339,10 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus props:500:flac:np props:500:mp3:np props:500:dsd:np
     props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:np)
 
-[[ $board == v1 ]] && shot_list+=(settings:500:editkey:dre settings:500:editkey:dre:1)
+[[ $board == v1 ]] && shot_list+=(settings:500:editkey:dre settings:500:editkey:dre:1 settings:500:editkey:navigation
+    settings:500:editkey:navigation:1 nav:500:home nav:500:hub nav:500:grid nav:500:quickplay nav:500:letter nav:500:jump
+    nav:500:settings nav:500:settingsedit nav:500:sheet nav:500:dialog nav:500:eqedit nav:500:power nav:500:storage
+    nav:500:volhold)
 
 shot() {
     local bin=$1 file=$2 screen=$3

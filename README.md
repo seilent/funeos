@@ -30,6 +30,7 @@ Captured on the AP80.
 - 10 band graphic EQ, automatic preamp. Settings > Output > EQ > Mode
 - ES9218 digital filter, balance, max volume and power on volume. Settings > Output
 - DRE on or off (TempoTec V1). Settings > Output > DRE
+- Key or touch navigation (TempoTec V1). Settings > Display > Navigation
 - ReplayGain, track or album. Settings > Output > Replaygain
 - Crossfade, off by default. Settings > Output > Crossfade
 - Bluetooth in: phone audio with track info and cover art
@@ -62,15 +63,22 @@ Captured on the AP80.
 | In-line remote | Previous, play/pause, next. Rewind and fast forward seek |
 | Page title tap | Back. Up one folder in folders |
 
-TempoTec V1, no knob:
+TempoTec V1, no knob. Settings > Display > Navigation, Buttons by default. Touch works in both:
 
-| Input | Action |
-|---|---|
-| Touch | Everything the knob does |
-| Volume up / down | Volume, hold to repeat. With the screen off too (Settings > Power > Lock knob) |
-| Power | Screen off and on |
-| Power hold 2 s | Power menu |
-| Play, previous, next | As above |
+| Input | Buttons | Touch |
+|---|---|---|
+| Touch | Everything the knob does | Everything the knob does |
+| Previous / next | Move focus. Previous or next track on now playing | As above |
+| Previous / next hold | Keep moving focus. As above on now playing | As above |
+| Play | Select. Play/pause on now playing | As above |
+| Play double press | Back. Closes menus and now playing, ends a settings or EQ edit | As above |
+| Play hold | Menu for the focused row. Repeat on now playing | As above |
+| Volume up / down | Previous or next pivot on pages with pivots, hold for the volume overlay. Volume elsewhere | Volume, hold to repeat |
+| Power | Screen off and on | Screen off and on |
+| Power double press | Now playing, and back | |
+| Power hold 2 s | Power menu | Power menu |
+
+Volume with the screen off in both (Settings > Power > Lock knob). Settings > Power > Play key shows with Touch only.
 
 ## To Do
 

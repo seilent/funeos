@@ -133,6 +133,7 @@ public:
     bool update_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Update; }
     bool format_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Format; }
     const std::string& dialog_title() const { return menu_.title(); }
+    int dialog_focus() const { return menu_.focus(); }
     bool formatting_shown() const { return storage_ && storage_fmt_; }
     bool quickplay_front() const { return qp_front_; }
     bool saver_shown() const { return saver_.shown(); }
@@ -148,6 +149,7 @@ public:
     void tick(int64_t now);
     int64_t wake_at() const;
     bool screen_on() const { return !off_; }
+    bool buttons() const;
     void set_idle_hold(bool on) { idle_hold_ = on; }
     int64_t sleep_at() const { return sleep_at_; }
     void idle_warning(int64_t now);
@@ -312,7 +314,10 @@ private:
     void bt_stall(int64_t now);
     void stall_drop();
     void phone_sent(const BtCommand& c);
-    void handle(const Event& e, int64_t now);
+    void handle(Event e, int64_t now);
+    bool tab_context() const;
+    bool nav_event(Event& e, int64_t now);
+    void vol_key(const Event& e, int64_t now);
     void apply_bt_prefs(int64_t now);
     void take_bt(const BtModel& m, int64_t now);
     void draw_np_variant(int64_t now, Presenter& p);
@@ -459,6 +464,9 @@ private:
     bool var_in_ = false;
     std::string sheet_bt_path_;
     int pending_pivot_ = 0, pending_home_ = 0;
+    bool vol_tab_[2] = {}, vol_held_[2] = {};
+    int nav_rep_ = 0, nav_rep_bit_ = 0;
+    int64_t nav_rep_at_ = -1;
     int seek_dir_ = 0;
     uint32_t seek_track_ = kNone;
     int64_t seek_pos_ = 0, seek_next_ = -1;

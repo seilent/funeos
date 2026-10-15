@@ -35,6 +35,7 @@ constexpr const char* kCtlFilter = "Digital Filter";
 constexpr const char* kCtlDop = "";
 constexpr const char* kCtlDre = "";
 constexpr bool kHasDre = false;
+constexpr bool kHasNav = false;
 constexpr unsigned kNumidMute = 4, kNumidPort = 5, kNumidFilter = 3;
 constexpr bool kMixerStrict = false;
 constexpr bool kMixerReadback = true;

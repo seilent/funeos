@@ -632,7 +632,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             acts.push_back({at + i * 120, [&](int t) { app.event({Ev::KnobCw, t}, t); }});
         return at + n * 120;
     };
-    auto key = [&](int at, Ev k) { acts.push_back({at, [&app, k](int t) { app.event({k, t}, t); }}); };
+    auto key = [&](int at, Ev k) {
+        bool nav = k == Ev::VolUp || k == Ev::VolDown;
+        acts.push_back({at, [&app, k, nav](int t) { app.event({k, t, 0, 0, Src::Board, nav}, t); }});
+    };
     auto tap = [&](int at, fx x, fx y) {
         acts.push_back({at, [&app, x, y](int t) { app.event({Ev::TouchDown, t, x, y}, t); }});
         acts.push_back({at + 50, [&app, x, y](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
@@ -826,6 +829,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                   : which == "resume"     ? K::Resume
                   : which == "autonp"     ? K::AutoNp
                   : which == "playkey"    ? K::PlayKey
+                  : which == "navigation" ? K::Navigation
                                           : K::VolumeStep;
             open(at, k);
             int turns = num(4, 0);
@@ -1067,6 +1071,83 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         knob(at, 1);
         key(at + 200, Ev::KnobSelect);
         end = at + 200 + num(1, 500);
+    } else if (kind == "nav") {
+        std::string what = f.size() > 2 ? f[2] : "home";
+        auto keys = [&](int at, Ev k, int n) {
+            for (int i = 0; i < n; i++)
+                key(at + i * 120, k);
+            return at + n * 120;
+        };
+        auto vol_tap = [&](int at, bool up) {
+            key(at, up ? Ev::VolUp : Ev::VolDown);
+            key(at + 100, up ? Ev::VolUpRelease : Ev::VolDownRelease);
+            return at + 1000;
+        };
+        int at = 1000;
+        if (what == "home") {
+            at = keys(at, Ev::Next, 2);
+        } else if (what == "quickplay") {
+            seed("full");
+            tap(at, peek_x, peek_y);
+            at = keys(at + 800, Ev::Next, 2);
+        } else if (what == "settings" || what == "settingsedit" || what == "eqedit") {
+            at = keys(at, Ev::Next, 4);
+            key(at, Ev::Play);
+            at += 1800;
+            if (what == "settings") {
+                at = keys(at, Ev::Next, 3);
+            } else if (what == "settingsedit") {
+                at = keys(at, Ev::Next, 1);
+                key(at, Ev::Play);
+                at = keys(at + 300, Ev::Next, 1);
+            } else {
+                acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::Eq, t); }});
+                key(at + 20, Ev::Play);
+                at = keys(at + 1800, Ev::Next, 1);
+                key(at, Ev::Play);
+                key(at + 120, Ev::Prev);
+                key(at + 240, Ev::Play);
+                at = keys(at + 840, Ev::Next, 2);
+                key(at, Ev::Play);
+                at = keys(at + 600, Ev::Next, 3);
+                key(at, Ev::Play);
+                key(at + 120, Ev::Next);
+                at = vol_tap(at + 240, true);
+            }
+        } else if (what == "power") {
+            key(at, Ev::PowerHold);
+            at = keys(at + 600, Ev::Next, 1);
+        } else if (what == "dialog" || what == "storage") {
+            app.set_sys(&shot_sys);
+            if (what == "dialog")
+                acts.push_back({at, [&](int t) { app.sys_event({SysEvent::UsbDialog}, t); }});
+            else
+                acts.push_back({at, [&](int) { shot_sys.exp = true; }});
+            at = keys(at + 600, Ev::Next, 1);
+        } else {
+            key(at, Ev::Play);
+            at += 1600;
+            if (what == "grid" || what == "letter" || what == "jump")
+                at = vol_tap(at, false);
+            if (what == "hub") {
+                at = keys(at, Ev::Next, 3);
+            } else if (what == "grid") {
+                at = keys(at, Ev::Next, 2);
+            } else if (what == "jump") {
+                key(at, Ev::Play);
+                at = keys(at + 600, Ev::Next, 3);
+            } else if (what == "sheet") {
+                at = vol_tap(vol_tap(at, false), false);
+                at = keys(at, Ev::Next, 1);
+                key(at, Ev::PlayHold);
+                at = keys(at + 600, Ev::Next, 1);
+            } else if (what == "volhold") {
+                key(at, Ev::VolUp);
+                key(at + 500, Ev::VolUpHold);
+                at += 500;
+            }
+        }
+        end = at + num(1, 500);
     } else if (kind == "hub") {
         int pivot = f.size() > 1 ? pivot_of(f[1]) : 0;
         if (pivot < 0) {
@@ -1408,8 +1489,15 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, lyrics:MS[:swap|long], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
-                        "vol:MS[:home], toast:MS\n");
+                        "vol:MS[:home], toast:MS, nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold\n");
         return 2;
+    }
+    bool nav_shot = kind == "nav" || (kind == "settings" && f.size() > 3 && f[2] == "editkey" && f[3] == "navigation");
+    if (board::kHasNav && !nav_shot) {
+        Prefs pr = app.prefs();
+        pr.nav = Nav::Touch;
+        shot_prefs.set(pr, 0);
+        app.set_prefs(&shot_prefs);
     }
     std::stable_sort(acts.begin(), acts.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     size_t next = 0;
@@ -1913,6 +2001,9 @@ int main(int argc, char** argv)
     uint32_t xruns_seen = 0;
     int volume_seen = -1;
     while (running) {
+        in.set_nav(app.buttons());
+        in.set_power_immediate(!app.screen_on());
+        in.set_play_key(app.buttons() ? PlayKey::NowPlaying : app.prefs().play_key);
         int64_t now = now_ns();
         int64_t nms = now / 1000000;
         int timeout = -1;
@@ -2048,7 +2139,6 @@ int main(int argc, char** argv)
         }
         app.set_idle_hold(uac.live() || (sys && sys->external_power()));
         in.set_remote(app.prefs().remote);
-        in.set_play_key(app.prefs().play_key);
         in.tick(nms, evs);
         while (next_step < script.size() && nms >= start_ms + script[next_step].at) {
             apply_step(script[next_step], nms, in, app, evs);

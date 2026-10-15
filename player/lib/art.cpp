@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <iterator>
 #include <pthread.h>
 #include <sys/eventfd.h>
 #include <sys/stat.h>
@@ -630,9 +631,10 @@ void ArtService::request(const ArtSource& s, int px)
     }
     {
         std::lock_guard<std::mutex> l(mu_);
-        for (const Job& j : jobs_)
-            if (j.src.id == s.id && j.px == px)
-                return;
+        for (const std::deque<Job>* q : {&jobs_, &deferred_})
+            for (const Job& j : *q)
+                if (j.src.id == s.id && j.px == px)
+                    return;
         jobs_.push_back({s, px});
     }
     cv_.notify_one();
@@ -642,6 +644,7 @@ void ArtService::clear_requests()
 {
     std::lock_guard<std::mutex> l(mu_);
     jobs_.clear();
+    deferred_.clear();
 }
 
 void ArtService::hold(bool on)
@@ -762,22 +765,31 @@ void ArtService::recover()
     remove_tmp(root_ + "/tmp");
 }
 
-void ArtService::work(const Job& j)
+bool ArtService::try_hit(const Job& j, int64_t t0)
 {
     ArtResult res;
     res.id = j.src.id;
     res.px = j.px;
+    std::vector<uint8_t> b;
+    if (!read_file(thumb_path(root_, j.px, j.src.id), b, 1 << 20) || !thumb_decode(b, j.src, j.px, res.img))
+        return false;
+    if (t0)
+        time_job(hits_, t0, {mono_ns() - t0});
+    res.ok = true;
+    post(std::move(res));
+    return true;
+}
+
+void ArtService::work(const Job& j)
+{
     bool timed = log_info_on();
     auto stamp = [timed] { return timed ? mono_ns() : 0; };
     int64_t t0 = stamp();
-    std::vector<uint8_t> b;
-    if (read_file(thumb_path(root_, j.px, j.src.id), b, 1 << 20) && thumb_decode(b, j.src, j.px, res.img)) {
-        if (timed)
-            time_job(hits_, t0, {mono_ns() - t0});
-        res.ok = true;
-        post(std::move(res));
+    if (try_hit(j, t0))
         return;
-    }
+    ArtResult res;
+    res.id = j.src.id;
+    res.px = j.px;
     auto failed = [&] {
         if (timed)
             time_job(fails_, t0, {mono_ns() - t0});
@@ -890,14 +902,16 @@ void ArtService::run()
     for (;;) {
         Job j;
         Read rd;
-        bool read = false;
+        bool read = false, scan = false;
         if (hits_.n || misses_.n || fails_.n)
             log_timing(mono_ns(), false);
         {
             std::unique_lock<std::mutex> l(mu_);
             busy_ = false;
             cv_.notify_all();
-            auto ready = [this] { return quit_ || ((!jobs_.empty() || !reads_.empty()) && !held_); };
+            auto ready = [this] {
+                return quit_ || ((!jobs_.empty() || !reads_.empty() || !deferred_.empty()) && !held_);
+            };
             if (hits_.n || misses_.n || fails_.n) {
                 if (!cv_.wait_for(l, std::chrono::seconds(1), ready))
                     continue;
@@ -905,11 +919,17 @@ void ArtService::run()
                 cv_.wait(l, ready);
             if (quit_)
                 break;
+            scan = hold_ && hold_->load();
+            if (!scan && !deferred_.empty()) {
+                jobs_.insert(jobs_.begin(), std::make_move_iterator(deferred_.begin()),
+                             std::make_move_iterator(deferred_.end()));
+                deferred_.clear();
+            }
             if (!reads_.empty()) {
                 rd = std::move(reads_.front());
                 reads_.pop_front();
                 read = true;
-            } else if (hold_ && hold_->load()) {
+            } else if (scan && jobs_.empty()) {
                 cv_.wait_for(l, std::chrono::milliseconds(200));
                 continue;
             } else {
@@ -919,7 +939,12 @@ void ArtService::run()
             busy_ = true;
         }
         if (!read) {
-            work(j);
+            if (!scan)
+                work(j);
+            else if (!try_hit(j, log_info_on() ? mono_ns() : 0)) {
+                std::lock_guard<std::mutex> l(mu_);
+                deferred_.push_back(std::move(j));
+            }
             continue;
         }
         FileRead fr;

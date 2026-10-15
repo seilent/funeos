@@ -104,6 +104,7 @@ private:
     };
     void run();
     void work(const Job& j);
+    bool try_hit(const Job& j, int64_t t0);
     bool is_bad(const ArtSource& s) const;
     void mark_bad(const ArtSource& s);
     bool write_inflight(const ArtSource& s);
@@ -120,7 +121,7 @@ private:
     std::thread th_;
     std::mutex mu_;
     std::condition_variable cv_;
-    std::deque<Job> jobs_;
+    std::deque<Job> jobs_, deferred_;
     std::deque<ArtResult> done_;
     std::deque<Read> reads_;
     std::deque<FileRead> read_done_;

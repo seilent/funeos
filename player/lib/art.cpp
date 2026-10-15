@@ -9,6 +9,7 @@
 #include <pthread.h>
 #include <sys/eventfd.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 extern "C" {
@@ -17,6 +18,7 @@ extern "C" {
 }
 #include "spng.h"
 
+#include "../core/log.h"
 #include "persist.h"
 #include "util.h"
 
@@ -34,10 +36,22 @@ static_assert(kThumbSizes[0] == 116 && kThumbSizes[4] == 53, "thumbnail sizes");
 static_assert(kThumbSizes[0] == 174 && kThumbSizes[4] == 80, "thumbnail sizes");
 #endif
 
+int64_t mono_ns()
+{
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+int64_t timing_ns() { return log_info_on() ? mono_ns() : 0; }
+
+double ms(int64_t ns) { return ns / 1e6; }
+
 struct Stream {
     int fd;
     uint64_t off, len, pos;
     const uint8_t* mem = nullptr;
+    int64_t read_ns = 0;
 
     size_t read(void* dst, size_t n)
     {
@@ -50,7 +64,10 @@ struct Stream {
             return n;
         }
         for (;;) {
+            int64_t t0 = timing_ns();
             ssize_t r = pread(fd, dst, n, (off_t)(off + pos));
+            if (t0)
+                read_ns += mono_ns() - t0;
             if (r < 0 && errno == EINTR)
                 continue;
             if (r <= 0)
@@ -170,6 +187,7 @@ void rotate(const uint32_t* rgb, int s, std::vector<uint32_t>& mem)
 
 bool build_sizes(Arena& arena, const Accum& acc, Thumbs& out)
 {
+    int64_t t0 = timing_ns();
     const uint32_t* big = acc.finish(arena);
     int most = 0;
     for (int i = 0; i < kThumbCount; i++)
@@ -192,6 +210,7 @@ bool build_sizes(Arena& arena, const Accum& acc, Thumbs& out)
             rotate(sout, kThumbSizes[i], out.mem[i]);
         }
     }
+    out.scale_ns = t0 ? mono_ns() - t0 : 0;
     return true;
 }
 
@@ -480,6 +499,7 @@ ArtStatus decode(Stream& s, ArtKind kind, Arena& arena, Thumbs& out, std::string
     else if (why)
         *why = "unknown image type";
     Arena::unbind();
+    out.read_ns = s.read_ns;
     out.anon_kb = anon_kb();
     out.arena_peak = arena.peak();
     arena.reset();
@@ -493,12 +513,16 @@ ArtStatus decode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, Arena& ar
     if (kind == ArtKind::Ogg) {
         struct stat st;
         std::vector<uint8_t> img;
+        int64_t t0 = timing_ns();
         if (fstat(fd, &st) != 0 || !ogg_picture(fd, (uint64_t)st.st_size, img)) {
             if (why)
                 *why = "no ogg picture";
             return ArtStatus::Failed;
         }
-        return decode_art_mem(img.data(), img.size(), arena, out, why);
+        int64_t read = t0 ? mono_ns() - t0 : 0;
+        ArtStatus r = decode_art_mem(img.data(), img.size(), arena, out, why);
+        out.read_ns = read;
+        return r;
     }
     Stream s{fd, off, len, 0};
     return decode(s, kind, arena, out, why);
@@ -743,36 +767,50 @@ void ArtService::work(const Job& j)
     ArtResult res;
     res.id = j.src.id;
     res.px = j.px;
+    bool timed = log_info_on();
+    auto stamp = [timed] { return timed ? mono_ns() : 0; };
+    int64_t t0 = stamp();
     std::vector<uint8_t> b;
     if (read_file(thumb_path(root_, j.px, j.src.id), b, 1 << 20) && thumb_decode(b, j.src, j.px, res.img)) {
+        if (timed)
+            time_job(hits_, t0, {mono_ns() - t0});
         res.ok = true;
         post(std::move(res));
         return;
     }
-    if (is_bad(j.src)) {
+    auto failed = [&] {
+        if (timed)
+            time_job(fails_, t0, {mono_ns() - t0});
         post(std::move(res));
+    };
+    if (is_bad(j.src)) {
+        failed();
         return;
     }
     int fd = ::open(j.src.path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
-        post(std::move(res));
+        failed();
         return;
     }
+    int64_t t1 = stamp();
     write_inflight(j.src);
     Thumbs th;
     std::string why;
     uint64_t len = j.src.len ? j.src.len : (uint64_t)j.src.size;
+    int64_t t2 = stamp();
     ArtStatus st = decode_art(fd, j.src.off, len, j.src.kind, arena_, th, &why);
+    int64_t t3 = stamp();
     if (th.anon_kb > peak_anon_.load())
         peak_anon_ = th.anon_kb;
     posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
     ::close(fd);
     clear_inflight();
+    int64_t t4 = stamp();
     decoded_++;
     if (st != ArtStatus::Ok) {
         fprintf(stderr, "funeos: art %s: %s\n", j.src.path.c_str(), why.c_str());
         mark_bad(j.src);
-        post(std::move(res));
+        failed();
         return;
     }
     bool cache = mkdirs(root_ + "/tmp");
@@ -794,7 +832,48 @@ void ArtService::work(const Job& j)
             res.img.mem = th.mem[i];
         }
     }
+    if (timed) {
+        int64_t t5 = mono_ns();
+        time_job(misses_, t0,
+                 {t1 - t0, th.read_ns, t3 - t2 - th.read_ns - th.scale_ns, th.scale_ns, t2 - t1 + t4 - t3, t5 - t4,
+                  t5 - t0});
+    }
     post(std::move(res));
+}
+
+void ArtService::time_job(Timing& t, int64_t start, std::initializer_list<int64_t> parts)
+{
+    if (!t.n)
+        t.from = start;
+    t.n++;
+    int i = 0;
+    for (int64_t v : parts) {
+        t.sum[i] += v;
+        t.max[i] = std::max(t.max[i], v);
+        i++;
+    }
+}
+
+void ArtService::log_timing(int64_t now, bool all)
+{
+    static const char* const kHit[] = {"total"};
+    static const char* const kMiss[] = {"lookup", "read", "decode", "scale", "inflight", "write", "total"};
+    auto flush = [&](Timing& t, const char* what, const char* const* names, int count) {
+        if (!t.n || (!all && now - t.from < 1000000000))
+            return;
+        std::string parts;
+        char b[64];
+        for (int i = 0; i < count; i++) {
+            snprintf(b, sizeof b, " %s avg %.1f max %.1f", names[i], ms(t.sum[i] / t.n), ms(t.max[i]));
+            parts += b;
+        }
+        log_info("funeos: art %u %s in %lld ms:%s ms\n", t.n, what, (long long)((now - t.from) / 1000000),
+                 parts.c_str());
+        t = Timing{};
+    };
+    flush(hits_, "hits", kHit, 1);
+    flush(misses_, "misses", kMiss, 7);
+    flush(fails_, "failed", kHit, 1);
 }
 
 void ArtService::run()
@@ -812,13 +891,20 @@ void ArtService::run()
         Job j;
         Read rd;
         bool read = false;
+        if (hits_.n || misses_.n || fails_.n)
+            log_timing(mono_ns(), false);
         {
             std::unique_lock<std::mutex> l(mu_);
             busy_ = false;
             cv_.notify_all();
-            cv_.wait(l, [this] { return quit_ || ((!jobs_.empty() || !reads_.empty()) && !held_); });
+            auto ready = [this] { return quit_ || ((!jobs_.empty() || !reads_.empty()) && !held_); };
+            if (hits_.n || misses_.n || fails_.n) {
+                if (!cv_.wait_for(l, std::chrono::seconds(1), ready))
+                    continue;
+            } else
+                cv_.wait(l, ready);
             if (quit_)
-                return;
+                break;
             if (!reads_.empty()) {
                 rd = std::move(reads_.front());
                 reads_.pop_front();
@@ -853,6 +939,8 @@ void ArtService::run()
         ssize_t n = write(efd_, &one, sizeof one);
         (void)n;
     }
+    if (hits_.n || misses_.n || fails_.n)
+        log_timing(mono_ns(), true);
 }
 
 }

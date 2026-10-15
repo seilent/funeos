@@ -118,13 +118,14 @@ struct PhaseStats {
     std::vector<int> work_us;
     std::vector<int> gap_us;
     std::vector<int> convert_us;
+    std::vector<int> pan_us;
     int64_t span_ns = 0;
 };
 
 struct Stats {
     bool on = false;
     std::vector<std::pair<std::string, PhaseStats>> ph;
-    int64_t last_end = -1;
+    int64_t last_end = -1, log_from = -1;
     std::string last;
 
     PhaseStats& at(const std::string& k)
@@ -136,14 +137,18 @@ struct Stats {
         return ph.back().second;
     }
 
-    void add(const std::string& k, int64_t t0, int64_t t1, int64_t convert_ns)
+    void add(const std::string& k, int64_t t0, int64_t t1, int64_t convert_ns, int64_t pan_ns)
     {
-        if (!on)
+        if (!on && !log_info_on())
             return;
+        if (log_from < 0)
+            log_from = t0;
         PhaseStats& s = at(k);
         s.work_us.push_back((int)((t1 - t0) / 1000));
-        if (convert_ns >= 0)
+        if (convert_ns >= 0) {
             s.convert_us.push_back((int)(convert_ns / 1000));
+            s.pan_us.push_back((int)(pan_ns / 1000));
+        }
         if (last_end >= 0 && last == k && t1 - last_end < 100000000) {
             s.gap_us.push_back((int)((t1 - last_end) / 1000));
             s.span_ns += t1 - last_end;
@@ -152,17 +157,52 @@ struct Stats {
         last = k;
     }
 
-    static void line(const char* what, std::vector<int> v)
+    static std::string summary(std::vector<int> v)
     {
-        if (v.empty())
-            return;
         std::sort(v.begin(), v.end());
         long long sum = 0;
         for (int x : v)
             sum += x;
         auto ms = [](long long us) { return std::to_string(us / 1000) + "." + std::to_string(us % 1000 / 100); };
-        printf("  %-6s avg %s p50 %s p95 %s max %s ms\n", what, ms(sum / (long long)v.size()).c_str(),
-               ms(v[v.size() / 2]).c_str(), ms(v[v.size() * 95 / 100]).c_str(), ms(v.back()).c_str());
+        return "avg " + ms(sum / (long long)v.size()) + " p50 " + ms(v[v.size() / 2]) + " p95 " +
+               ms(v[v.size() * 95 / 100]) + " max " + ms(v.back());
+    }
+
+    static void line(const char* what, const std::vector<int>& v)
+    {
+        if (!v.empty())
+            printf("  %-6s %s ms\n", what, summary(v).c_str());
+    }
+
+    static std::string head(const PhaseStats& s)
+    {
+        long long fps10 = s.span_ns > 0 ? (long long)s.gap_us.size() * 10000000000LL / s.span_ns : 0;
+        int late = 0;
+        for (int g : s.gap_us)
+            if (g > 20833)
+                late++;
+        return std::to_string(s.work_us.size()) + " frames, " + std::to_string(fps10 / 10) + "." +
+               std::to_string(fps10 % 10) + " fps, " + std::to_string(late) + " late";
+    }
+
+    void log(int64_t now)
+    {
+        if (on || log_from < 0 || now - log_from < 1000000000)
+            return;
+        for (auto& e : ph) {
+            std::string l = "funeos: frames " + e.first + ": " + head(e.second);
+            auto part = [&](const char* what, const std::vector<int>& v) {
+                if (!v.empty())
+                    l += std::string(", ") + what + " " + summary(v) + " ms";
+            };
+            part("work", e.second.work_us);
+            part("convert", e.second.convert_us);
+            part("pan", e.second.pan_us);
+            part("frame", e.second.gap_us);
+            log_info("%s\n", l.c_str());
+        }
+        ph.clear();
+        log_from = -1;
     }
 
     void print(const Presenter& p)
@@ -172,15 +212,10 @@ struct Stats {
         printf("RESULT present %s rss %ld kB anon %ld kB\n", p.describe().c_str(), rss_kb(), anon_kb());
         for (auto& e : ph) {
             PhaseStats& s = e.second;
-            long long fps10 = s.span_ns > 0 ? (long long)s.gap_us.size() * 10000000000LL / s.span_ns : 0;
-            int late = 0;
-            for (int g : s.gap_us)
-                if (g > 20833)
-                    late++;
-            printf("RESULT %s: %zu frames, %lld.%lld fps, %d late\n", e.first.c_str(), s.work_us.size(), fps10 / 10,
-                   fps10 % 10, late);
+            printf("RESULT %s: %s\n", e.first.c_str(), head(s).c_str());
             line("work", s.work_us);
             line("convert", s.convert_us);
+            line("pan", s.pan_us);
             line("frame", s.gap_us);
         }
     }
@@ -2028,10 +2063,11 @@ int main(int argc, char** argv)
             running = false;
         if (frame && app.animating()) {
             std::string ph = stats_label(app);
-            int64_t a = now_ns(), c = p.convert_ns();
+            p.time_pan(st.on || log_info_on());
+            int64_t a = now_ns(), c = p.convert_ns(), pn = p.pan_ns();
             app.frame(a / 1000000, p);
             int64_t b = now_ns();
-            st.add(ph, a, b, p.converts() ? p.convert_ns() - c : -1);
+            st.add(ph, a, b, p.converts() ? p.convert_ns() - c : -1, p.pan_ns() - pn);
             if (first) {
                 mk.first_frame(b / 1000000);
                 first = false;
@@ -2054,6 +2090,8 @@ int main(int argc, char** argv)
         }
         if (app.animating())
             arm(now_ns());
+        if (st.log_from >= 0)
+            st.log(now_ns());
     }
     if (!lit)
         p.sleep(false);

@@ -31,6 +31,8 @@ public:
 
     bool converts() const { return fb16_ != nullptr; }
     int64_t convert_ns() const { return convert_ns_; }
+    int64_t pan_ns() const { return pan_ns_; }
+    void time_pan(bool on) { time_pan_ = on; }
 
     void present(Rect portrait_dirty);
     void present_warp();
@@ -55,6 +57,8 @@ private:
     int line16_ = 0;
     bool first_ = true;
     int64_t convert_ns_ = 0;
+    int64_t pan_ns_ = 0;
+    bool time_pan_ = false;
     std::vector<uint32_t> back_buf_;
     std::vector<uint32_t> mem_fb_;
     Surface back_;

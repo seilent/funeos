@@ -1,5 +1,6 @@
 #include "present.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -14,6 +15,36 @@ namespace fd {
 namespace {
 
 int sys_ioctl(int fd, unsigned long req, void* arg) { return ioctl(fd, req, arg); }
+
+static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "two pixels per word assume little endian");
+
+using Pair = uint32_t __attribute__((may_alias));
+
+struct Lut {
+    uint16_t r[256], g[256], b[256];
+};
+
+constexpr Lut make_lut()
+{
+    Lut t{};
+    for (unsigned v = 0; v < 256; v++) {
+        t.r[v] = (uint16_t)((v * 31 + 127) / 255 << 11);
+        t.g[v] = (uint16_t)((v * 63 + 127) / 255 << 5);
+        t.b[v] = (uint16_t)((v * 31 + 127) / 255);
+    }
+    return t;
+}
+
+constexpr Lut kLut = make_lut();
+
+inline uint32_t lut565(uint32_t c) { return kLut.r[c >> 16 & 0xFF] | kLut.g[c >> 8 & 0xFF] | kLut.b[c & 0xFF]; }
+
+int64_t mono_ns()
+{
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
 
 }
 
@@ -159,28 +190,45 @@ void Presenter::convert(Rect p)
 {
     if (!fb16_)
         return;
-    timespec t0, t1;
-    clock_gettime(CLOCK_MONOTONIC, &t0);
+    int64_t t0 = mono_ns();
     if (first_)
         p = kScreen;
     p = p.intersect(kScreen);
-    for (int y = p.y0; y < p.y1; y++) {
-        uint16_t* d = fb16_ + (size_t)y * line16_;
-        for (int x = p.x0; x < p.x1; x++)
-            d[x] = rgb565(fb_.at(x, y));
+    int stride = fb_.stride;
+    for (int bx = p.x0; bx < p.x1;) {
+        int be = std::min(p.x1, (bx & ~15) + 16);
+        for (int y = p.y0; y < p.y1; y++) {
+            const uint32_t* s = &fb_.at(be - 1, y);
+            uint16_t* d = fb16_ + (size_t)y * line16_;
+            int x = bx;
+            if (x & 1) {
+                d[x] = (uint16_t)lut565(s[(be - 1 - x) * stride]);
+                x++;
+            }
+            for (; x + 1 < be; x += 2)
+                *(Pair*)(d + x) = lut565(s[(be - 1 - x) * stride]) | lut565(s[(be - 2 - x) * stride]) << 16;
+            if (x < be)
+                d[x] = (uint16_t)lut565(*s);
+        }
+        bx = be;
     }
     if (first_) {
         size_t page = (size_t)kPortraitH * line16_;
         memcpy(fb16_ + page, fb16_, page * sizeof(uint16_t));
         first_ = false;
     }
-    clock_gettime(CLOCK_MONOTONIC, &t1);
-    convert_ns_ += (int64_t)(t1.tv_sec - t0.tv_sec) * 1000000000 + (t1.tv_nsec - t0.tv_nsec);
+    convert_ns_ += mono_ns() - t0;
 }
 
 void Presenter::pan()
 {
-    if (fb16_ || (kick_ && fd_ >= 0))
+    if (fb16_ && time_pan_) {
+        int64_t t0 = mono_ns();
+        io_(fd_, FBIOPAN_DISPLAY, &var_);
+        pan_ns_ += mono_ns() - t0;
+    } else if (fb16_)
+        io_(fd_, FBIOPAN_DISPLAY, &var_);
+    else if (kick_ && fd_ >= 0)
         io_(fd_, FBIOPAN_DISPLAY, &var_);
 }
 

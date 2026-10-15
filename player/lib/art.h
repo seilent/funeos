@@ -3,6 +3,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <initializer_list>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -40,6 +41,7 @@ struct Thumbs {
     std::vector<uint32_t> mem[kThumbCount];
     long anon_kb = 0;
     size_t arena_peak = 0;
+    int64_t read_ns = 0, scale_ns = 0;
 };
 
 ArtStatus decode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, Arena& arena, Thumbs& out, std::string* why);
@@ -96,6 +98,10 @@ private:
         uint64_t id;
         int64_t mtime, size;
     };
+    struct Timing {
+        uint32_t n = 0;
+        int64_t from = 0, sum[7] = {}, max[7] = {};
+    };
     void run();
     void work(const Job& j);
     bool is_bad(const ArtSource& s) const;
@@ -104,6 +110,8 @@ private:
     void clear_inflight();
     void recover();
     void post(ArtResult r);
+    void time_job(Timing& t, int64_t start, std::initializer_list<int64_t> parts);
+    void log_timing(int64_t now, bool all);
 
     std::string root_, data_;
     Persist* persist_ = nullptr;
@@ -121,6 +129,7 @@ private:
     int efd_ = -1;
     std::atomic<uint32_t> decoded_{0};
     std::atomic<long> peak_anon_{0};
+    Timing hits_, misses_, fails_;
 };
 
 }

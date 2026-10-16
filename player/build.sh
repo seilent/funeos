@@ -17,6 +17,8 @@ aout=$out/audio
 [[ $board == v1 ]] && aout=$aout/v1
 what=${1:-all}
 mkdir -p "$out/tmp"
+exec 9> "$out/.lock"
+flock -n 9 || { echo "build.sh: waiting for the other build in $out" >&2; flock 9; }
 export TMPDIR=$out/tmp
 
 tc_name=mips32el--musl--stable-2026.08-1
@@ -128,6 +130,7 @@ tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
     tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp tests/cue_test.cpp tests/link_test.cpp tests/art_test.cpp
     tests/linkset_test.cpp tests/linklib_test.cpp)
+tools=(tools/gen.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
     jutils)
@@ -139,8 +142,11 @@ cflags=(-O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
 
 audio() {
     local target=$1 a=$aout/$1/obj s
-    "$here/audio/build.sh" "$target" "$out/audio" > "$out/audio-$target.log" 2>&1 ||
-        { tail -n 20 "$out/audio-$target.log" >&2; exit 1; }
+    if [[ -z ${audio_built:-} ]]; then
+        "$here/audio/build.sh" "$target" "$out/audio" > "$out/audio-$target.log" 2>&1 ||
+            { tail -n 20 "$out/audio-$target.log" >&2; exit 1; }
+    fi
+    [[ $target == all ]] && return
     aobjs=()
     for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg dec_ape dec_dsd alac mp4 engine output queue session state \
         jack resample pipesink; do
@@ -158,44 +164,155 @@ audio() {
     atest=("$a/tests/memsink.o")
 }
 
+jobs=$(nproc 2>/dev/null || echo 4)
+ccache=$(command -v ccache || true)
+running=0
+
+sums() {
+    local deps
+    deps=$(sed -e ':a' -e '/\\$/{N;s/\\\n//;ba' -e '}' -e q "$1")
+    read -r -a deps <<<"${deps#*:}"
+    md5sum "${deps[@]}" 2>/dev/null
+}
+
+object() {
+    local o=$1
+    shift
+    local key="$ver $*" t=$o.$BASHPID.tmp pre post files
+    if [[ -f $o.d ]]; then
+        pre=$(sums "$o.d")
+    else
+        pre=$(md5sum "${!#}")
+    fi
+    [[ -f $o && $(cat "$o.key" 2>/dev/null) == "$key"$'\n'"$pre" ]] && return 0
+    rm -f "$o.key"
+    touch "$t.start"
+    if ! $ccache "$@" -MMD -MP -MF "$t.d" -MT "$o" -o "$t" 2> "$t.log"; then
+        cat "$t.log" >&2
+        rm -f "$t" "$t.d" "$t.log" "$t.start"
+        return 1
+    fi
+    cat "$t.log" >&2
+    post=$(sums "$t.d")
+    mapfile -t files < <(cut -c35- <<<"$post")
+    mv "$t.d" "$o.d"
+    mv "$t" "$o"
+    if awk 'NR == FNR { h[$2] = $1; next } $2 in h && h[$2] != $1 { exit 1 }' <(echo "$pre") <(echo "$post") &&
+        [[ -n $post && -z $(find "${files[@]}" -newer "$t.start" 2>&1) ]]; then
+        echo "$key"$'\n'"$post" > "$t.key"
+        mv "$t.key" "$o.key"
+    fi
+    rm -f "$t.log" "$t.start"
+}
+
+binary() {
+    local b=$1
+    shift
+    "$@" -o "$b.$BASHPID.tmp" && mv "$b.$BASHPID.tmp" "$b"
+}
+
+stale() {
+    local f p
+    for f in "$1"/*.tmp* "$1"/obj/*.tmp*; do
+        [[ -e $f ]] || continue
+        p=${f%.tmp*}
+        p=${p##*.}
+        [[ $p =~ ^[0-9]+$ ]] && ! kill -0 "$p" 2>/dev/null && rm -f "$f"
+    done
+    return 0
+}
+
+freeze() {
+    local p
+    for p in $(pgrep -P "$1" || true); do
+        kill -STOP "$p" 2>/dev/null || continue
+        frozen+=("$p")
+        freeze "$p"
+    done
+}
+
+reap() {
+    local rc=$?
+    trap - EXIT
+    trap '' INT TERM
+    frozen=()
+    freeze "$BASHPID"
+    if ((${#frozen[@]})); then
+        kill -TERM "${frozen[@]}" 2>/dev/null || true
+        kill -CONT "${frozen[@]}" 2>/dev/null || true
+    fi
+    wait || true
+    [[ -n ${out_dir:-} ]] && stale "$out_dir"
+    exit "$rc"
+}
+
+guard() {
+    trap reap EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+}
+
+pool() {
+    if ((running >= jobs)); then
+        wait -n
+        running=$((running - 1))
+    fi
+    "$@" &
+    running=$((running + 1))
+}
+
+drain() {
+    while ((running > 0)); do
+        wait -n
+        running=$((running - 1))
+    done
+}
+
 compile() {
     local cxx=$1 dir=$2 link=$3
     shift 3
-    local cc=${cxx%g++}gcc
+    local cc=${cxx%g++}gcc ver
+    ver=$("$cxx" --version | head -n 1)
+    out_dir=$dir
+    guard
     mkdir -p "$dir/obj"
+    stale "$dir"
     local objs=()
-    local c
+    local c s
     for c in "${jpeg_c[@]}"; do
-        "$cc" "${cflags[@]}" "$@" -c "$jpeg_dir/$c.c" -o "$dir/obj/jpeg_$c.o"
+        pool object "$dir/obj/jpeg_$c.o" "$cc" "${cflags[@]}" "$@" -c "$jpeg_dir/$c.c"
         objs+=("$dir/obj/jpeg_$c.o")
     done
     for c in "${zlib_c[@]}"; do
-        "$cc" "${cflags[@]}" "$@" -c "$zlib_dir/$c.c" -o "$dir/obj/zlib_$c.o"
+        pool object "$dir/obj/zlib_$c.o" "$cc" "${cflags[@]}" "$@" -c "$zlib_dir/$c.c"
         objs+=("$dir/obj/zlib_$c.o")
     done
-    "$cc" "${cflags[@]}" "$@" -c "$spng_dir/spng/spng.c" -o "$dir/obj/spng.o"
-    "$cc" -O2 -Wall -Wno-unused-parameter "${img_inc[@]}" "$@" -c "$here/lib/jmemarena.c" -o "$dir/obj/jmemarena.o"
+    pool object "$dir/obj/spng.o" "$cc" "${cflags[@]}" "$@" -c "$spng_dir/spng/spng.c"
+    pool object "$dir/obj/jmemarena.o" "$cc" -O2 -Wall -Wno-unused-parameter "${img_inc[@]}" "$@" -c "$here/lib/jmemarena.c"
     objs+=("$dir/obj/spng.o" "$dir/obj/jmemarena.o")
-    for s in "${lib[@]}" gfx/stb.cpp app/main.cpp "${tests[@]}"; do
+    for s in "${lib[@]}" gfx/stb.cpp app/main.cpp "${tests[@]}" "${tools[@]}"; do
         local o=$dir/obj/${s//\//_}.o
         local extra=()
         [[ $s == gfx/stb.cpp ]] && extra=(-w)
         [[ $s == bt/* ]] && extra=(-Os)
-        "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s" -o "$o"
-        objs+=("$o")
+        pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
+        [[ $s == tools/* ]] || objs+=("$o")
     done
-    local n=${#objs[@]} t=${#tests[@]}
+    drain
+    local n=${#objs[@]} t=${#tests[@]} ob=$dir/obj
     local ld=(-Wl,--gc-sections -L"$dbus_dir/lib" -ldbus-1 -lpthread)
-    "$cxx" "$@" -o "$dir/funeos" "${objs[@]:0:n-t}" "${aobjs[@]}" "${ld[@]}" $link
-    "$cxx" "$@" -o "$dir/funeos-test" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${aobjs[@]}" "${atest[@]}" "${ld[@]}"
-    "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-gen" "$here/tools/gen.cpp"
-    "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-btcheck" "$here/tools/btcheck.cpp" \
-        "$dir"/obj/bt_{bt,core,dbus,spawn}.cpp.o "$dir"/obj/core_log.cpp.o "${ld[@]}"
-    "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-bipcheck" "$here/tools/bipcheck.cpp" \
-        "$dir"/obj/bt_{bip,dbus,l2cap,sdp}.cpp.o "${ld[@]}"
-    "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-fbprobe" "$here/tools/fbprobe.cpp"
-    "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-fbband" "$here/tools/fbband.cpp"
-    "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-fbmsg" "$here/tools/fbmsg.cpp" "$dir/obj/gfx_stb.cpp.o"
+    pool binary "$dir/funeos" "$cxx" "$@" "${objs[@]:0:n-t}" "${aobjs[@]}" "${ld[@]}" $link
+    pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${aobjs[@]}" "${atest[@]}" \
+        "${ld[@]}"
+    pool binary "$dir/funeos-gen" "$cxx" "$@" "$ob/tools_gen.cpp.o"
+    pool binary "$dir/funeos-btcheck" "$cxx" "$@" "$ob/tools_btcheck.cpp.o" "$ob"/bt_{bt,core,dbus,spawn}.cpp.o \
+        "$ob/core_log.cpp.o" "${ld[@]}"
+    pool binary "$dir/funeos-bipcheck" "$cxx" "$@" "$ob/tools_bipcheck.cpp.o" "$ob"/bt_{bip,dbus,l2cap,sdp}.cpp.o \
+        "${ld[@]}"
+    pool binary "$dir/funeos-fbprobe" "$cxx" "$@" "$ob/tools_fbprobe.cpp.o"
+    pool binary "$dir/funeos-fbband" "$cxx" "$@" "$ob/tools_fbband.cpp.o"
+    pool binary "$dir/funeos-fbmsg" "$cxx" "$@" "$ob/tools_fbmsg.cpp.o" "$ob/gfx_stb.cpp.o"
+    drain
 }
 
 bt_out=${FUNEOS_BT_OUT:-$here/bt/out}
@@ -239,10 +356,46 @@ fixtures() {
     fi
 }
 
+suite() {
+    local t=$1 d=$out/tmp/tests/$1 rc=0
+    mkdir -p "$d"
+    TMPDIR=$d FUNEOS_TEST_SUITE=$t FUNEOS_TEST_DBUS=$bt_out/host/bin/dbus-daemon "$out/host/funeos-test" "$tokens" \
+        "$out/fonts" "$fall" "$out/fixtures" "$here/link" > "$d.log" 2>&1 || rc=$?
+    echo "$rc" > "$d.rc"
+}
+
 run_tests() {
     fixtures
-    FUNEOS_TEST_DBUS=$bt_out/host/bin/dbus-daemon "$out/host/funeos-test" "$tokens" "$out/fonts" "$fall" \
-        "$out/fixtures" "$here/link"
+    local names t sum list n=0 f=0 bad=()
+    guard
+    [[ -x $out/host/funeos-test ]] || { echo "build.sh: no $out/host/funeos-test, run build.sh host" >&2; return 1; }
+    list=$(FUNEOS_TEST_SUITE=list "$out/host/funeos-test") ||
+        { echo "build.sh: funeos-test list failed" >&2; return 1; }
+    [[ -n $list ]] || { echo "build.sh: funeos-test lists no suites" >&2; return 1; }
+    mapfile -t names <<<"$list"
+    rm -rf "$out/tmp/tests"
+    for t in "${names[@]}"; do
+        pool suite "$t"
+    done
+    drain
+    for t in "${names[@]}"; do
+        grep -vE '^(PASS|FAIL): [0-9]+ checks' "$out/tmp/tests/$t.log" || true
+        sum=$(grep -E '^(PASS|FAIL): [0-9]+ checks, [0-9]+ failed$' "$out/tmp/tests/$t.log" | tail -n 1) || true
+        if [[ -z $sum || $(cat "$out/tmp/tests/$t.rc") != 0 ]]; then
+            bad+=("$t")
+        fi
+        [[ $sum =~ ([0-9]+)\ checks,\ ([0-9]+)\ failed ]] && n=$((n + BASH_REMATCH[1])) f=$((f + BASH_REMATCH[2]))
+    done
+    for t in "${bad[@]}"; do
+        echo "build.sh: suite $t failed, exit $(cat "$out/tmp/tests/$t.rc"), log $out/tmp/tests/$t.log" >&2
+        grep -E '^FAIL' "$out/tmp/tests/$t.log" >&2 || tail -n 20 "$out/tmp/tests/$t.log" >&2
+    done
+    if ((${#bad[@]} == 0 && f == 0 && n > 0)); then
+        echo "PASS: $n checks, $f failed"
+    else
+        echo "FAIL: $n checks, $f failed"
+        return 1
+    fi
 }
 
 demo() {
@@ -376,11 +529,26 @@ shots() {
     done
 }
 
+guard
 case $what in
     host) deps; build_host ;;
     mips) deps; build_mips ;;
     test) run_tests ;;
     shots) shots ;;
-    all) deps; build_host; build_mips; run_tests; shots ;;
+    all)
+        deps
+        toolchain
+        audio all
+        audio_built=1
+        fixtures
+        (build_mips) &
+        mips_pid=$!
+        (build_host)
+        (run_tests) &
+        tests_pid=$!
+        (shots)
+        wait "$tests_pid"
+        wait "$mips_pid"
+        ;;
     *) echo "usage: build.sh [all|host|mips|test|shots]" >&2; exit 2 ;;
 esac

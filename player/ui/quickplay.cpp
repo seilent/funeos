@@ -205,7 +205,8 @@ void Quickplay::ensure_visible(int64_t now, int dur)
     if (focus_ < 0 || focus_ >= count())
         return;
     const QpTile& t = tiles_v_[focus_];
-    pos64 top = tile_top(focus_), bottom = top + tok::qpTile;
+    fx side = fx_div(fx_int(px(tok::qpTile)), tok::u);
+    pos64 top = tile_top(focus_) - tok::focus_border, bottom = top + side + 2 * tok::focus_border;
     if (local(focus_) < 2) {
         if (t.section == 0 || (counts_[0] == 0 && t.section == 1)) {
             top = 0;

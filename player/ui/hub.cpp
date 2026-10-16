@@ -680,9 +680,11 @@ int64_t Hub::scan_wake() const
 void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     Rect area{0, px(tok::contentTop), kPortraitW, kPortraitH};
+    Rect edge{0, area.y0 - px(tok::focus_border), kPortraitW, kPortraitH};
     Rect keep = c.clip();
+    c.set_clip(edge.intersect(keep));
+    c.vgradient(edge, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
     c.set_clip(area.intersect(keep));
-    c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
     if (scan_shown()) {
         Row r;
         r.bold = true;
@@ -708,9 +710,11 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
         for (int r = first; r <= last; r++) {
             pos64 top = (pos64)tok::contentTop + (pos64)r * pane.pitch() - pane.offset();
             Row& row = pane.slot(r);
-            if (grid)
+            if (grid) {
+                c.set_clip((px64(top) >= area.y0 ? edge : area).intersect(keep));
                 draw_grid_row(c, row, px64(top), r, hide_focus);
-            else if (row.kind == Row::Label)
+                c.set_clip(area.intersect(keep));
+            } else if (row.kind == Row::Label)
                 draw_text(c, role::sectionLabel.style(),
                           fit_path(row.primary, to64(tok::canvasW - tok::hubEdge) - to64(tok::hubEdge),
                                    "...",
@@ -820,7 +824,7 @@ Rect Hub::update(Canvas& c, int64_t now)
     draw_content(c, now, false);
     drawn_at_ = now;
     drawn_off_ = pane.offset();
-    return {0, px(tok::contentTop), kPortraitW, kPortraitH};
+    return {0, px(tok::contentTop) - px(tok::focus_border), kPortraitW, kPortraitH};
 }
 
 bool Hub::step(int64_t now)

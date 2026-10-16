@@ -12,7 +12,7 @@ namespace fd {
 
 enum class BtRole { Receiver, Headphones };
 enum class BtCodec { Auto, Ldac, Aptx, Aac, Sbc };
-enum class BtWindow { None, Receiver, Source };
+enum class BtWindow { None, Receiver, Source, Companion };
 enum class BtRow { Bluealsad, Bluetoothd, Bus, Hci, Init, Policy };
 
 constexpr int64_t kBtWindowMs = 120000;
@@ -87,11 +87,12 @@ struct BtModel {
 struct BtEvent {
     enum Type {
         Volume, Paired, Unsupported, Lost, Suspended, Resumed, Ready, Opened, OpenFailed, Closed, Remote, WrongRole,
-        Companion, CompanionEnd
+        Companion, CompanionEnd, Confirm, ConfirmEnd, Rebind
     };
     Type type = Volume;
     int volume = 0;
     std::string path, value;
+    uint32_t token = 0, passkey = 0;
     int pcm_fd = -1, ctl_fd = -1;
     uint32_t format = 0, rate = 0, channels = 0;
     bool sink = false;
@@ -132,9 +133,12 @@ public:
     void on_removed(const std::string& path, const std::string& iface, int64_t now);
     void on_changed(const std::string& path, const std::string& iface, const BtProps& p, int64_t now);
     void on_reply(uint32_t id, const BtReply& r, int64_t now);
-    void on_agent(uint32_t token, const std::string& method, const std::string& device, const std::string& uuid);
+    void on_agent(uint32_t token, const std::string& method, const std::string& device, const std::string& uuid,
+                  uint32_t passkey = 0);
     void on_profile(uint32_t token, const std::string& method, const std::string& device, int fd, int64_t now);
     void set_companion(bool on, const std::string& phone, int64_t now);
+    void companion_pairing(bool open, int64_t now);
+    void pair_confirm(uint32_t token, bool yes, int64_t now);
     void tick(int64_t now);
     int64_t next_at() const;
 
@@ -232,6 +236,12 @@ private:
     void fail(BtRow row, int64_t now);
     void redo(int64_t now);
     void drop_stack(bool lost = true);
+    void open_companion(int64_t now);
+    void close_companion(const std::string& keep, bool live = true);
+    int64_t companion_end() const;
+    bool kept(const std::string& path) const;
+    void remove_device(const std::string& path, const char* why);
+    void companion_bond(BtDevice& d);
     bool gated() const { return !enabled() || exiting_; }
     bool none_role() const { return m_.role == BtRole::Receiver && !m_.live; }
     bool sink_gated() const { return gated() || none_role(); }
@@ -256,7 +266,7 @@ private:
     void teardown();
     void ready();
     void set_last_phone(const BtDevice& d);
-    void apply_device(BtDevice& d, const BtProps& p, int64_t now);
+    void apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh = false);
     void apply_pcm(BtPcm& c, const BtProps& p, int64_t now);
     void apply_player(BtPlayer& pl, const BtProps& p, int64_t now);
     void check_device(BtDevice& d, int64_t now);
@@ -291,6 +301,11 @@ private:
     BtTrack track_;
     bool player_up_ = false;
     bool starting_ = false, exiting_ = false, stop_due_ = false, ready_due_ = false;
+    uint32_t held_ = 0;
+    std::string held_dev_, approved_, sink_check_, sink_prev_;
+    int64_t approved_at_ = -1;
+    std::set<std::string> bonded_at_open_, removing_;
+    std::map<uint32_t, std::string> removes_;
     int64_t start_at_ = 0, exit_at_ = 0, disconnect_until_ = -1;
 };
 

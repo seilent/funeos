@@ -535,6 +535,10 @@ void BtDbus::on_method(DBusMessage* m)
             const char* u = nullptr;
             dbus_message_iter_get_basic(&it, &u);
             in.uuid = u;
+        } else if (dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_UINT32) {
+            dbus_uint32_t k = 0;
+            dbus_message_iter_get_basic(&it, &k);
+            in.passkey = k;
         }
     }
     dbus_message_ref(m);

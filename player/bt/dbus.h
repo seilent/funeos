@@ -18,7 +18,7 @@ struct BtInput {
     std::string path, iface, name, owner, device, uuid;
     BtProps props;
     BtReply reply;
-    uint32_t id = 0;
+    uint32_t id = 0, passkey = 0;
     int fd = -1;
 };
 

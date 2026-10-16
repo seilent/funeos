@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <poll.h>
 #include <pthread.h>
 #include <sys/eventfd.h>
@@ -147,7 +148,7 @@ void Bt::deliver(int64_t now)
             core_.on_reply(in.id, in.reply, now);
             break;
         case BtInput::Agent:
-            core_.on_agent(in.id, in.name, in.device, in.uuid);
+            core_.on_agent(in.id, in.name, in.device, in.uuid, in.passkey);
             break;
         case BtInput::Remote:
             core_.on_remote(in.name);
@@ -164,7 +165,8 @@ void Bt::deliver(int64_t now)
 
 void Bt::command(const BtCommand& c, int64_t now)
 {
-    if (o_.companion_only && c.type != BtCommand::Companion && c.type != BtCommand::Suspend &&
+    if (o_.companion_only && c.type != BtCommand::Companion && c.type != BtCommand::CompanionPair &&
+        c.type != BtCommand::PairConfirm && c.type != BtCommand::Page && c.type != BtCommand::Suspend &&
         c.type != BtCommand::Resume)
         return;
     switch (c.type) {
@@ -224,6 +226,12 @@ void Bt::command(const BtCommand& c, int64_t now)
         break;
     case BtCommand::Companion:
         core_.set_companion(c.n != 0, c.path, now);
+        break;
+    case BtCommand::CompanionPair:
+        core_.companion_pairing(c.n != 0, now);
+        break;
+    case BtCommand::PairConfirm:
+        core_.pair_confirm((uint32_t)std::strtoul(c.value.c_str(), nullptr, 10), c.n != 0, now);
         break;
     case BtCommand::Suspend: {
         BtEvent e;

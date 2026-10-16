@@ -14,7 +14,7 @@ namespace fd {
 struct BtCommand {
     enum Type {
         Role, Connect, Disconnect, Forget, Pairing, Search, Pair, CloseWindow, Volume, Codec, Page, Player, PlayerSet,
-        Suspend, Resume, Open, Release, ClientDelay, Track, Scope, Companion
+        Suspend, Resume, Open, Release, ClientDelay, Track, Scope, Companion, CompanionPair, PairConfirm
     } type = Page;
     BtRole role = BtRole::Receiver;
     BtCodec codec = BtCodec::Auto;

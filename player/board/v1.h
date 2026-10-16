@@ -44,7 +44,7 @@ constexpr bool kMuteByVolume = true;
 constexpr VolumeLaw kVolumeLaw = VolumeLaw::Attenuation;
 constexpr bool kPcmCleared = false;
 constexpr int kOutputPortPcm = 2;
-constexpr int kOutputPortDop = 5;
+constexpr int kOutputPortDop = 2;
 constexpr bool kDop = true;
 constexpr const char* kFilters[] = {"fast", "fast phase", "slow", "slow phase"};
 

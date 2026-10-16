@@ -247,8 +247,11 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::Filter, "digital filter", board::kFilters[prefs_.filter], false);
     if (board::kHasDre)
         row(Key::Dre, "dre", prefs_.dre ? "on" : "off", false);
-    BtCodec cv = editing_ && edit_key_ == Key::BtCodec ? codec_draft_ : active_codec();
-    row(Key::BtCodec, "bluetooth codec", std::string(codec_word(cv)) + (info_.codec_pending ? " (pending)" : ""), false);
+    if (board::kBtCleared) {
+        BtCodec cv = editing_ && edit_key_ == Key::BtCodec ? codec_draft_ : active_codec();
+        row(Key::BtCodec, "bluetooth codec", std::string(codec_word(cv)) + (info_.codec_pending ? " (pending)" : ""),
+            false);
+    }
     row(Key::SampleRate, "sample rate", info_.pcm_rate ? "auto " + std::to_string(info_.pcm_rate) : "auto", true);
     row(Key::Replaygain, "replaygain", kReplayGainNames[(int)prefs_.replaygain], false);
     row(Key::Crossfade, "crossfade", off_or(prefs_.crossfade_s, "s"), false);
@@ -256,7 +259,8 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::PlayThrough, "play through", play_through_word(prefs_.play_through), false);
     row(Key::Resume, "resume", resume_word(prefs_.resume), false);
     row(Key::AutoNp, "auto now playing", prefs_.auto_np ? "on" : "off", false);
-    row(Key::PairPhone, "pair a phone", "", true);
+    if (board::kBtCleared)
+        row(Key::PairPhone, "pair a phone", "", true);
     pv = Pivot::Library;
     row(Key::Folders, "library folders", "1 on", true);
     if (folders_open_)

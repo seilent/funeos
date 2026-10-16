@@ -632,9 +632,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             acts.push_back({at + i * 120, [&](int t) { app.event({Ev::KnobCw, t}, t); }});
         return at + n * 120;
     };
+    Src key_src = board::kHasNav && kind != "nav" ? Src::Remote : Src::Board;
     auto key = [&](int at, Ev k) {
-        bool nav = k == Ev::VolUp || k == Ev::VolDown;
-        acts.push_back({at, [&app, k, nav](int t) { app.event({k, t, 0, 0, Src::Board, nav}, t); }});
+        bool nav = key_src == Src::Board && (k == Ev::VolUp || k == Ev::VolDown);
+        acts.push_back({at, [&app, k, nav, key_src](int t) { app.event({k, t, 0, 0, key_src, nav}, t); }});
     };
     auto tap = [&](int at, fx x, fx y) {
         acts.push_back({at, [&app, x, y](int t) { app.event({Ev::TouchDown, t, x, y}, t); }});
@@ -829,7 +830,6 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                   : which == "resume"     ? K::Resume
                   : which == "autonp"     ? K::AutoNp
                   : which == "playkey"    ? K::PlayKey
-                  : which == "navigation" ? K::Navigation
                                           : K::VolumeStep;
             open(at, k);
             int turns = num(4, 0);
@@ -1500,13 +1500,6 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "vol:MS[:home], toast:MS, nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold\n");
         return 2;
     }
-    bool nav_shot = kind == "nav" || (kind == "settings" && f.size() > 3 && f[2] == "editkey" && f[3] == "navigation");
-    if (board::kHasNav && !nav_shot) {
-        Prefs pr = app.prefs();
-        pr.nav = Nav::Touch;
-        shot_prefs.set(pr, 0);
-        app.set_prefs(&shot_prefs);
-    }
     std::stable_sort(acts.begin(), acts.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     size_t next = 0;
     for (int t = 0;; t = std::min(t + kStep, end)) {
@@ -2009,9 +2002,8 @@ int main(int argc, char** argv)
     uint32_t xruns_seen = 0;
     int volume_seen = -1;
     while (running) {
-        in.set_nav(app.buttons());
         in.set_power_immediate(!app.screen_on());
-        in.set_play_key(app.buttons() ? PlayKey::NowPlaying : app.prefs().play_key);
+        in.set_play_key(app.prefs().play_key);
         int64_t now = now_ns();
         int64_t nms = now / 1000000;
         int timeout = -1;

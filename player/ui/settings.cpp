@@ -165,7 +165,6 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Resume:
     case Key::AutoNp:
     case Key::PlayKey:
-    case Key::Navigation:
     case Key::UsbMode:
     case Key::Year:
     case Key::Month:
@@ -267,10 +266,6 @@ void SettingsPage::build(int64_t now, Key keep)
     pv = Pivot::Display;
     row(Key::Accent, "accent", "", false);
     out.back().swatch = true;
-    if (board::kHasNav)
-        row(Key::Navigation, "navigation",
-            (editing_ && edit_key_ == Key::Navigation ? nav_draft_ : prefs_.nav) == Nav::Buttons ? "buttons" : "touch",
-            false);
     row(Key::Scale, "scale", "1.5", true);
     row(Key::Saver, "saver", minutes(prefs_.saver_s), false);
     row(Key::ClockFormat, "clock", kClockNames[(int)prefs_.clock], false);
@@ -284,7 +279,7 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::LockKnob, "lock knob", prefs_.lock_knob ? "on" : "off", false);
     row(Key::OffKeys, "screen off keys", kOffKeyNames[(int)prefs_.off_keys], false);
     row(Key::Remote, "in-line remote", prefs_.remote ? "on" : "off", false);
-    if (prefs_.nav != Nav::Buttons)
+    if (!board::kHasNav)
         row(Key::PlayKey, "play key", kPlayKeyNames[(int)prefs_.play_key], false);
     pv = Pivot::System;
     UsbMode um = editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : prefs_.usb_mode;
@@ -537,7 +532,6 @@ void SettingsPage::begin_edit(int64_t now)
 {
     original_ = prefs_;
     usb_draft_ = prefs_.usb_mode;
-    nav_draft_ = prefs_.nav;
     codec_draft_ = active_codec();
     sleep_draft_ = step_in(token_steps(tok::settings_sleepSteps), info_.sleep_left, 0);
     sleep_stepped_ = false;
@@ -668,14 +662,6 @@ bool SettingsPage::step_value(int d, int64_t now)
     case Key::PlayKey:
         p.play_key = (fd::PlayKey)std::clamp((int)p.play_key + d, 0, 2);
         break;
-    case Key::Navigation: {
-        Nav n = d > 0 ? Nav::Buttons : Nav::Touch;
-        if (n == nav_draft_)
-            return false;
-        nav_draft_ = n;
-        build(now);
-        return false;
-    }
     case Key::Sleep: {
         int m = step_in(token_steps(tok::settings_sleepSteps), sleep_draft_, d);
         if (m == sleep_draft_)
@@ -714,12 +700,7 @@ bool SettingsPage::step_value(int d, int64_t now)
 SettingsPage::Act SettingsPage::apply_edit(int64_t now)
 {
     Key k = edit_key_;
-    bool nav = k == Key::Navigation && nav_draft_ != prefs_.nav;
-    if (nav)
-        prefs_.nav = nav_draft_;
     end_edit(false, now);
-    if (nav)
-        return Act::Changed;
     if (k == Key::UsbMode)
         return Act::UsbMode;
     if (k == Key::BtCodec)
@@ -887,8 +868,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         if (touch_header_ && pv < 0 && !editing_)
             return Act::Back;
         if (touch_header_ || pv >= 0) {
-            bool live = editing_ && edit_key_ != Key::UsbMode && edit_key_ != Key::Navigation &&
-                        edit_key_ != Key::BtCodec && edit_key_ != Key::Sleep &&
+            bool live = editing_ && edit_key_ != Key::UsbMode && edit_key_ != Key::BtCodec && edit_key_ != Key::Sleep &&
                         (edit_key_ < Key::Year || edit_key_ > Key::Minute);
             end_edit(true, now);
             if (pv >= 0)

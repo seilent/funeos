@@ -305,8 +305,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     settings:500:editkey:filter:7 settings:500:editkey:replaygain settings:500:editkey:replaygain:1
     settings:500:editkey:replaygain:2 settings:500:editkey:crossfade settings:500:editkey:crossfade:2
     settings:500:editkey:crossfade:4 settings:500:editkey:resume settings:500:editkey:resume:1
-    settings:500:editkey:autonp settings:500:editkey:autonp:1 settings:500:editkey:playkey
-    settings:500:editkey:playkey:1 settings:500:editkey:playkey:2 settings:500:editkey:clock:1 settings:500:editkey:percent:1
+    settings:500:editkey:autonp settings:500:editkey:autonp:1 settings:500:editkey:clock:1 settings:500:editkey:percent:1
     settings:500:editkey:quickplay:1
     clock:1000 clock:1000:12h clock:1000:percent clock:1000:12h:percent clock:1000:off:percent clock:1000:old
     clock:1000:album clock:500:saver clock:500:saver:12h clock:500:saver:old settings:500:sleep settings:500:idle
@@ -339,8 +338,8 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus props:500:flac:np props:500:mp3:np props:500:dsd:np
     props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:np)
 
-[[ $board == v1 ]] && shot_list+=(settings:500:editkey:dre settings:500:editkey:dre:1 settings:500:editkey:navigation
-    settings:500:editkey:navigation:1 nav:500:home nav:500:hub nav:500:grid nav:500:quickplay nav:500:letter nav:500:jump
+[[ $board == ap80 ]] && shot_list+=(settings:500:editkey:playkey settings:500:editkey:playkey:1 settings:500:editkey:playkey:2)
+[[ $board == v1 ]] && shot_list+=(settings:500:editkey:dre settings:500:editkey:dre:1 nav:500:home nav:500:hub nav:500:grid nav:500:quickplay nav:500:letter nav:500:jump
     nav:500:settings nav:500:settingsedit nav:500:sheet nav:500:dialog nav:500:eqedit nav:500:power nav:500:storage
     nav:500:volhold)
 

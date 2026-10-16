@@ -149,7 +149,6 @@ public:
     void tick(int64_t now);
     int64_t wake_at() const;
     bool screen_on() const { return !off_; }
-    bool buttons() const;
     void set_idle_hold(bool on) { idle_hold_ = on; }
     int64_t sleep_at() const { return sleep_at_; }
     void idle_warning(int64_t now);

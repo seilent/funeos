@@ -2369,8 +2369,6 @@ void App::event(const Event& e, int64_t now)
     bt_scope_edge(now);
 }
 
-bool App::buttons() const { return board::kHasNav && prefs().nav == Nav::Buttons; }
-
 bool App::tab_context() const
 {
     if (over_ != Over::None || storage_ || saver_.shown())
@@ -2423,11 +2421,11 @@ bool App::nav_event(Event& e, int64_t now)
         int v = e.kind == Ev::VolDown;
         if (!e.nav)
             return vol_tab_[v];
-        vol_tab_[v] = buttons() && tab_context();
+        vol_tab_[v] = board::kHasNav && tab_context();
         vol_held_[v] = false;
         return vol_tab_[v];
     }
-    if (!buttons() || e.src != Src::Board)
+    if (!board::kHasNav || e.src != Src::Board)
         return false;
     bool np = phase_ == Phase::Np || phase_ == Phase::NpEnter || phase_ == Phase::NpExit;
     if (np && (over_ == Over::None || over_ == Over::Volume) && !storage_) {

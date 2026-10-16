@@ -133,7 +133,8 @@ std::string prefs_text(const Prefs& p)
     kv("playThrough", kPlayThrough[(int)p.play_through]);
     kv("resume", kResumes[(int)p.resume]);
     kv("autoNowPlaying", p.auto_np ? "on" : "off");
-    kv("playKey", kPlayKeys[(int)p.play_key]);
+    if (!board::kHasNav)
+        kv("playKey", kPlayKeys[(int)p.play_key]);
     kv("usbMode", kUsbModes[(int)p.usb_mode]);
     kv("eqHeadphones", p.eq[0]);
     kv("eqBluetooth", p.eq[1]);
@@ -147,8 +148,6 @@ std::string prefs_text(const Prefs& p)
     kv("digitalFilter", std::to_string(p.filter));
     if (board::kHasDre)
         kv("dre", p.dre ? "on" : "off");
-    if (board::kHasNav)
-        kv("navigation", p.nav == Nav::Buttons ? "buttons" : "touch");
     kv("balance", std::to_string(p.balance));
     kv("maxVolume", std::to_string(p.max_volume));
     kv("powerOnVolume", std::to_string(p.power_on_volume));
@@ -213,9 +212,6 @@ Prefs parse_prefs(const std::string& text)
         } else if (k == "dre") {
             if (board::kHasDre && (v == "on" || v == "off"))
                 p.dre = v == "on";
-        } else if (k == "navigation") {
-            if (board::kHasNav && (v == "touch" || v == "buttons"))
-                p.nav = v == "buttons" ? Nav::Buttons : Nav::Touch;
         } else if (k == "clock") {
             for (int i = 0; i < 3; i++)
                 if (v == kClocks[i])
@@ -237,7 +233,7 @@ Prefs parse_prefs(const std::string& text)
                 if (v == kResumes[i])
                     p.resume = (Resume)i;
         } else if (k == "playKey") {
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < 3 && !board::kHasNav; i++)
                 if (v == kPlayKeys[i])
                     p.play_key = (PlayKey)i;
         } else if (k == "usbMode") {

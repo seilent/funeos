@@ -94,7 +94,6 @@ public:
     void remote_key(int code, int value, int64_t ms, std::vector<Event>& out);
     void set_remote(bool on) { remote_on_ = on; }
     void set_play_key(PlayKey k) { play_key_ = k; }
-    void set_nav(bool on) { nav_ = on; }
     void set_power_immediate(bool on) { power_immediate_ = on; }
     Knob& knob() { return knob_; }
 
@@ -124,20 +123,19 @@ private:
     int read_fd_ = -1;
     bool key_held_[6] = {};
     int key_hold_ms_[6] = {};
-    bool avrcp_bypass_ = false;
     int64_t vol_next_[2] = {-1, -1};
     int vol_fd_[2] = {-1, -1}, vol_steps_[2] = {};
     int64_t vol_hold_at_[2] = {-1, -1};
-    bool vol_nav_[2] = {}, vol_held_[2] = {};
+    bool vol_held_[2] = {};
     int64_t power_down_ = -1;
     int power_fd_ = -1;
-    bool power_held_ = false, power_nav_ = false, power_second_ = false;
+    bool power_held_ = false, power_second_ = false;
     int64_t power_pending_ = -1, power_drop_ = -1;
     int64_t play_pending_[2] = {-1, -1};
     int64_t play_first_[2] = {-1, -1};
     bool play_long_[2] = {};
     PlayKey play_key_ = PlayKey::NowPlaying;
-    bool nav_ = false, power_immediate_ = false;
+    bool power_immediate_ = false;
     bool remote_on_ = true, rew_down_ = false, ff_down_ = false, rew_end_ = false, ff_end_ = false;
 };
 

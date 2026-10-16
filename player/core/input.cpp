@@ -272,7 +272,7 @@ void Input::forget(int fd, int64_t ms, std::vector<Event>* out)
         }
     for (int v : {0, 1})
         if (vol_next_[v] >= 0 && vol_fd_[v] == fd) {
-            if (out && vol_nav_[v]) {
+            if (out && board::kHasNav) {
                 if (!vol_held_[v])
                     out->push_back({v ? Ev::VolDownHold : Ev::VolUpHold, ms});
                 out->push_back({v ? Ev::VolDownRelease : Ev::VolUpRelease, ms});
@@ -291,7 +291,7 @@ void Input::power_key(int value, int64_t ms, std::vector<Event>& out)
         power_drop_ = -1;
         power_second_ = false;
         if (power_pending_ >= 0) {
-            if (nav_ && ms - power_pending_ <= kDoubleMs)
+            if (board::kHasNav && ms - power_pending_ <= kDoubleMs)
                 power_second_ = true;
             else
                 out.push_back(
@@ -301,12 +301,11 @@ void Input::power_key(int value, int64_t ms, std::vector<Event>& out)
         power_down_ = ms;
         power_fd_ = read_fd_;
         power_held_ = false;
-        power_nav_ = nav_;
     } else if (!value && power_down_ >= 0) {
         if (power_held_ || ms - power_down_ >= kHoldLongMs) {
             if (!power_held_)
                 out.push_back({Ev::PowerHold, power_down_ + kHoldLongMs});
-        } else if (!power_nav_) {
+        } else if (!board::kHasNav) {
             out.push_back({Ev::PowerTap, ms});
         } else if (power_immediate_) {
             out.push_back({Ev::PowerTap, ms});
@@ -349,18 +348,17 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
             vol_next_[v] = vol_hold_at_[v] = ms + (adc ? board::kAdcHoldMs : kVolumeHoldMs);
             vol_fd_[v] = read_fd_;
             vol_steps_[v] = 0;
-            vol_nav_[v] = nav_;
             vol_held_[v] = false;
-            out.push_back({kind, ms, 0, 0, Src::Board, nav_});
+            out.push_back({kind, ms, 0, 0, Src::Board, board::kHasNav});
         } else if (!value && vol_next_[v] >= 0) {
-            if (vol_nav_[v] && !vol_held_[v] && ms >= vol_hold_at_[v]) {
+            if (board::kHasNav && !vol_held_[v] && ms >= vol_hold_at_[v]) {
                 vol_held_[v] = true;
                 out.push_back({v ? Ev::VolDownHold : Ev::VolUpHold, vol_hold_at_[v]});
             }
             for (; vol_next_[v] < ms && vol_steps_[v] < kVolumeRepeatMax;
                  vol_next_[v] += kVolumeRepeatMs, vol_steps_[v]++)
                 out.push_back({kind, vol_next_[v]});
-            if (vol_nav_[v])
+            if (board::kHasNav)
                 out.push_back({v ? Ev::VolDownRelease : Ev::VolUpRelease, ms});
             vol_next_[v] = -1;
         }
@@ -387,9 +385,7 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
     Src src = avrcp ? Src::Avrcp : Src::Board;
     if (value) {
         if (key_down_[s] < 0) {
-            if (k == 1 && avrcp)
-                avrcp_bypass_ = nav_;
-            if (k == 1 && !(avrcp && avrcp_bypass_)) {
+            if (k == 1 && !(avrcp && board::kHasNav)) {
                 if (play_pending_[p] >= 0 && ms - play_pending_[p] > kDoubleMs) {
                     out.push_back({Ev::Play, play_pending_[p] + kDoubleMs, 0, 0, src, false, play_pending_[p]});
                     play_pending_[p] = -1;
@@ -412,7 +408,7 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
     if (k == 1) {
         if (!key_held_[s] && hold)
             play_hold(p, at, out);
-        else if (!key_held_[s] && avrcp && avrcp_bypass_)
+        else if (!key_held_[s] && avrcp && board::kHasNav)
             out.push_back({Ev::Play, ms, 0, 0, src});
         else if (!key_held_[s] && play_key_ == PlayKey::Previous)
             out.push_back({Ev::PlayPrev, ms, 0, 0, src});
@@ -490,7 +486,7 @@ void Input::tick(int64_t now, std::vector<Event>& out)
             out.push_back({Ev::PlayHoldLong, key_down_[1 + 3 * p] + kModeExitMs, 0, 0, p ? Src::Avrcp : Src::Board});
         }
     for (int v : {0, 1}) {
-        if (vol_next_[v] >= 0 && vol_nav_[v] && !vol_held_[v] && now >= vol_hold_at_[v]) {
+        if (vol_next_[v] >= 0 && board::kHasNav && !vol_held_[v] && now >= vol_hold_at_[v]) {
             vol_held_[v] = true;
             out.push_back({v ? Ev::VolDownHold : Ev::VolUpHold, vol_hold_at_[v]});
         }

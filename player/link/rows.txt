@@ -36,6 +36,7 @@ system|usbMode|usbMode|draft|USB MODE|storage,dock,audio|STORAGE,DOCK,AUDIO||||
 system|usbStorage|-|action|USB STORAGE||||||
 system|dateTime|-|draft|DATE/TIME||2026-10-16 23:59||||
 system|companion|companion|toggle|PHONE APP|off,on|OFF,ON||||
+system|companionPair|-|action|PAIR PHONE APP||||||readOnly
 system|about|-|info|ABOUT||20261016.9d125d2||||readOnly
 system|binary|-|info|BINARY||/usr/libexec/funeos/funeos 20261016.9d125d2 4194304 bytes||||readOnly
 system|track|-|info|TRACK||384000 HZ 32 BIT||||readOnly

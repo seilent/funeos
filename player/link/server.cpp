@@ -70,6 +70,13 @@ void LinkServer::open(int fd, const std::string& device, bool refused, int64_t n
     poll(now);
 }
 
+void LinkServer::replace(const std::string& device, int64_t now)
+{
+    for (auto& p : peers_)
+        if (p->device != device && !p->refused && !p->s->closed())
+            p->s->bye(proto::val::BYE_REASON::replaced, now);
+}
+
 void LinkServer::end(const std::string& device, const std::string& why)
 {
     for (auto& p : peers_)
@@ -581,6 +588,26 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
         w.u64(q::track, id).str(q::title, title);
     }, now);
     return ok ? 0 : proto::err::busy;
+}
+
+bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now)
+{
+    if (e.type == BtEvent::Companion) {
+        companion.open(e.pcm_fd, e.path, e.value == "refused", now);
+        if (e.value == "rebind")
+            app.bt_event(e, now);
+        return true;
+    }
+    if (e.type == BtEvent::Rebind) {
+        companion.replace(e.path, now);
+        app.bt_event(e, now);
+        return true;
+    }
+    if (e.type == BtEvent::CompanionEnd) {
+        companion.end(e.path, e.value);
+        return true;
+    }
+    return false;
 }
 
 }

@@ -42,7 +42,9 @@ struct SettingsInfo {
 
 class SettingsPage {
 public:
-    enum class Act { None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, Codec, PairPhone, Sleep, Format };
+    enum class Act {
+        None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, Codec, PairPhone, Sleep, Format, CompanionPair
+    };
     enum class Key : uint8_t {
         None,
         Output,
@@ -92,6 +94,7 @@ public:
         PlayKey,
         Format,
         Companion,
+        CompanionPair,
         Count
     };
     enum class Pivot : uint8_t { Output, Library, Display, Power, System, Count };

@@ -17,8 +17,6 @@ int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits)
 constexpr fx kNameBase = tok::contentTop + tok::btNameDrop;
 constexpr fx kStateBase = tok::contentTop + tok::btStateDrop;
 constexpr fx kRowTop = tok::contentTop + tok::btRowDrop;
-constexpr fx kRingY = tok::contentTop + tok::btRingDrop;
-constexpr fx kHintBase = kRingY + tok::backRing / 2 + tok::qpHintDrop;
 
 fx name_cap_top() { return kNameBase - fx_mul(tok::capHeight, tok::type_npArtist_size); }
 
@@ -419,24 +417,6 @@ std::string BtPage::hint() const
                                            : "tap the ring to make this device discoverable";
 }
 
-fx BtPage::pulse_of(int64_t at, int64_t now) const
-{
-    const int t[5] = {0, ms_of(tok::motion_pulse_t1), ms_of(tok::motion_pulse_t2), ms_of(tok::motion_pulse_t3),
-                      ms_of(tok::motion_pulse_t4)};
-    const fx s[5] = {kOne, tok::motion_pulse_s1, tok::motion_pulse_s2, tok::motion_pulse_s3, tok::motion_pulse_s4};
-    int64_t e = now - at;
-    if (e < 0 || e >= t[4])
-        return kOne;
-    for (int i = 0; i < 4; i++)
-        if (e < t[i + 1]) {
-            if (t[i + 1] == t[i])
-                continue;
-            fx p = (fx)((e - t[i]) * kOne / (t[i + 1] - t[i]));
-            return fx_lerp(s[i], s[i + 1], curve(Curve::Sine, p));
-        }
-    return kOne;
-}
-
 bool BtPage::text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip)
 {
     Rect keep = c.clip();
@@ -473,68 +453,8 @@ void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
 
 void BtPage::draw_pairing(Canvas& c, int64_t now)
 {
-    Rect clip{px(tok::hubEdge), px(tok::contentTop), px(tok::canvasW - tok::hubEdge), kPortraitH};
-    bool ok = text(c, role::npArtist.style(), "discoverable", to64(tok::hubEdge), px(kNameBase),
-                   alpha256(role::npArtist.alpha), clip);
-    fx scale = pulse_of(ring_pulse_, now);
-    int base = px(tok::backRing), stroke = px(tok::ringStrokeFocused);
-    int d = fx_round(base * scale);
-    int cx = px(tok::canvasW / 2), cy = px(kRingY);
-    if (scale == kOne) {
-        draw_centered(c, glyphs_.ring(d, stroke), cx, cy, kWhite, 256);
-        draw_centered(c, glyphs_.glyph("bluetooth", d / 2), cx, cy, kWhite, 256);
-    } else {
-        Coverage rc, gc;
-        scale_coverage(glyphs_.ring(base, stroke), d, rc);
-        scale_coverage(glyphs_.glyph("bluetooth", base / 2), d / 2, gc);
-        draw_centered(c, rc, cx, cy, kWhite, 256);
-        draw_centered(c, gc, cx, cy, kWhite, 256);
-    }
     int sweep = m_.window == BtWindow::Receiver ? 360 * bt_seconds(m_, now) / (tok::bt_pairingS >> kFxBits) : 0;
-    if (sweep > 0) {
-        if (sweep != arc_sweep_) {
-            arc_coverage(base, stroke, tok::ringArcStart >> kFxBits, sweep, arc_);
-            arc_sweep_ = sweep;
-        }
-        if (d == base) {
-            draw_centered(c, arc_, cx, cy, accent(), 256);
-        } else {
-            Coverage a;
-            scale_coverage(arc_, d, a);
-            draw_centered(c, a, cx, cy, accent(), 256);
-        }
-    }
-    std::string h = hint();
-    TextStyle st = role::listCount.style();
-    if (h != hint_for_) {
-        hint_for_ = h;
-        hint_lines_.clear();
-        int limit = to64(tok::canvasW - 2 * tok::hubEdge);
-        std::string line, word;
-        for (size_t i = 0; i <= h.size(); i++) {
-            if (i < h.size() && h[i] != ' ') {
-                word += h[i];
-                continue;
-            }
-            std::string next = line.empty() ? word : line + " " + word;
-            if (!line.empty() && fonts_.width64(st, next.c_str()) > limit) {
-                hint_lines_.push_back(line);
-                line = word;
-            } else {
-                line = next;
-            }
-            word.clear();
-        }
-        if (!line.empty())
-            hint_lines_.push_back(line);
-    }
-    int center64 = to64(tok::canvasW / 2);
-    for (size_t i = 0; i < hint_lines_.size(); i++) {
-        int w = fonts_.width64(st, hint_lines_[i].c_str());
-        ok = text(c, st, hint_lines_[i], center64 - w / 2, px(kHintBase + (fx)i * tok::qpHintPitch),
-                  alpha256(role::listCount.alpha), clip) && ok;
-    }
-    if (!ok)
+    if (!pairing_.draw(c, fonts_, glyphs_, hint(), sweep, pulse_scale(ring_pulse_, now)))
         retry_ = true;
 }
 
@@ -555,7 +475,7 @@ void BtPage::draw_headphones(Canvas& c, int64_t now, bool hide_focus)
         if (!h.search) {
             auto p = head_pulse_.find(h.path);
             if (p != head_pulse_.end())
-                row.ring_scale = pulse_of(p->second, now);
+                row.ring_scale = pulse_scale(p->second, now);
             auto s = head_swaps_.find(h.path);
             if (s != head_swaps_.end() && s->second.at >= 0)
                 row.secondary = s->second.shown;
@@ -756,10 +676,8 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
             if (x >= tok::hubEdge - tok::focus_barOffset && x < tok::canvasW - tok::hubEdge && y >= name_cap_top() &&
                 y < kStateBase)
                 return block_action();
-        } else if (pivot_ == Pairing) {
-            fx half = tok::backRing / 2;
-            if (x >= tok::canvasW / 2 - half && x < tok::canvasW / 2 + half && y >= kRingY - half && y < kRingY + half)
-                ring_action();
+        } else if (pivot_ == Pairing && PairingDraw::ring_hit(x, y)) {
+            ring_action();
         }
         return Act::None;
     }

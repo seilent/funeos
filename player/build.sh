@@ -121,8 +121,8 @@ lib=(bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/l
     link/library.cpp ui/linklib.cpp
     sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
     ui/detail.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp
-    ui/overlay.cpp ui/pages.cpp ui/player.cpp ui/pledit.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp ui/saver.cpp
-    ui/settings.cpp ui/tiles.cpp
+    ui/overlay.cpp ui/pages.cpp ui/pairpage.cpp ui/player.cpp ui/pledit.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
+    ui/saver.cpp ui/settings.cpp ui/tiles.cpp
     ui/linkset.cpp ui/rowdesc.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
@@ -337,6 +337,8 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     bttoast:2000 btwrong:1000 btguard:500 btguard:500:headphones
     bthome:500 bthome:500:open bthome:500:headphones:open:idle bthome:500:off bthome:500:long btvol:300
     btset:500 btset:500:edit btset:500:pending btset:500:headphones:edit btset:500:pair seek:500 seek:500:200
+    btpair:500:idle btpair:500:open btpair:500:code btpair:500:paired btpair:500:connected btpair:500:off
+    btpair:500:refused
     bt:500:phone:last:tap pledit:500:pick pledit:500:many pledit:500:new pledit:500:sheet pledit:500:delete plview:500 plview:500:play
     plview:500:sheet plview:500:fav plview:500:fav:play props:500:flac props:500:mp3 props:500:dsd
     props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus props:500:flac:np props:500:mp3:np props:500:dsd:np

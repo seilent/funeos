@@ -17,6 +17,7 @@ class ArtService;
 class Snapshot;
 struct PlaylistSet;
 struct PushDone;
+struct BtEvent;
 
 struct LinkSig {
     uint64_t track = 0;
@@ -58,6 +59,7 @@ public:
     void art_done(int64_t now);
     void open(int fd, const std::string& device, bool refused, int64_t now);
     void end(const std::string& device, const std::string& why);
+    void replace(const std::string& device, int64_t now);
     void bye(uint8_t reason, int64_t now);
     bool owns(int fd) const;
     void poll(int64_t now);
@@ -124,5 +126,7 @@ private:
     bool prefs_fresh_ = false, eq_fresh_ = false, draft_wait_ = false;
     int64_t schema_at_ = -1;
 };
+
+bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now);
 
 }

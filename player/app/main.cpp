@@ -1556,6 +1556,67 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 at += 1800;
             }
             end = at + ms;
+        } else if (kind == "btpair") {
+            std::string how = f.size() > 2 ? f[2] : "idle";
+            Prefs pr;
+            pr.companion = true;
+            shot_prefs.set(pr, 0);
+            app.set_prefs(&shot_prefs);
+            app.set_sys(&shot_sys);
+            auto pair_model = [&](int at, bool open, bool off, bool bound) {
+                acts.push_back({at, [&app, open, off, bound](int t) {
+                                    BtModel m = shot_bt({"none"}, t);
+                                    m.companion = true;
+                                    m.off = off;
+                                    if (open) {
+                                        m.window = BtWindow::Companion;
+                                        m.window_end = t + 87000;
+                                    }
+                                    if (bound)
+                                        m.companion_phone = bt_path("AA:BB:CC:00:00:02");
+                                    app.bt_model(m, t);
+                                }});
+            };
+            pair_model(0, false, false, false);
+            int at = knob(1000, 4) + 120;
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::CompanionPair, t); }});
+            key(at + 20, Ev::KnobSelect);
+            at += 1800;
+            BtEvent cf;
+            cf.type = BtEvent::Confirm;
+            cf.token = 7;
+            cf.passkey = 42719;
+            cf.path = bt_path("AA:BB:CC:00:00:02");
+            cf.value = "Pixel 9";
+            if (how == "open" || how == "code" || how == "refused") {
+                pair_model(at, true, false, false);
+                at += 200;
+            }
+            if (how == "code") {
+                acts.push_back({at, [&app, cf](int t) { app.bt_event(cf, t); }});
+                at += 200;
+            } else if (how == "refused") {
+                acts.push_back({at, [&app](int t) { app.sys_event({SysEvent::UsbDialog}, t); }});
+                acts.push_back({at + 600, [&app, cf](int t) { app.bt_event(cf, t); }});
+                tap(at + 700, fx_int(120), fx_int(20));
+                at += 750;
+            } else if (how == "paired" || how == "connected") {
+                pair_model(at, false, false, true);
+                acts.push_back({at + 10, [&app](int t) {
+                                    BtEvent e;
+                                    e.type = BtEvent::Paired;
+                                    e.path = bt_path("AA:BB:CC:00:00:02");
+                                    app.bt_event(e, t);
+                                }});
+                if (how == "connected")
+                    acts.push_back({at + 1000, [&app](int t) { app.pair_page().hello(t); }});
+                at += how == "connected" ? 1000 : 10;
+            } else if (how == "off") {
+                pair_model(at, false, true, false);
+            }
+            end = at + ms;
         } else {
             fprintf(stderr, "funeos: bluetooth shot %s unknown\n", kind.c_str());
             return 2;
@@ -2252,14 +2313,8 @@ int main(int argc, char** argv)
                 }
                 BtEvent be;
                 while (bt->take(be)) {
-                    if (be.type == BtEvent::Companion) {
-                        companion.open(be.pcm_fd, be.path, be.value == "refused", nms);
+                    if (companion_route(be, companion, app, nms))
                         continue;
-                    }
-                    if (be.type == BtEvent::CompanionEnd) {
-                        companion.end(be.path, be.value);
-                        continue;
-                    }
                     bt_link.on_event(be, nms);
                     if (be.type != BtEvent::Volume || bt_link.bt_audio())
                         app.bt_event(be, nms);

@@ -155,6 +155,8 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         return words("autoNowPlaying", kind::toggle, true, toggle, toggle_words);
     case K::PairPhone:
         return fixed("pairPhone", kind::action, {flag::readOnly});
+    case K::CompanionPair:
+        return fixed("companionPair", kind::action, {flag::readOnly});
     case K::Folders:
         return fixed("folders", kind::info, {flag::readOnly});
     case K::Rescan:

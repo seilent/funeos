@@ -1,0 +1,345 @@
+#include "pairpage.h"
+
+#include "accent.h"
+#include "btstate.h"
+#include "roles.h"
+
+namespace fd {
+
+namespace {
+
+constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+constexpr int ms_of(fx t) { return t >> kFxBits; }
+
+std::string word_of(const std::string& s) { return s.substr(0, s.find(' ')); }
+
+}
+
+fx pulse_scale(int64_t at, int64_t now)
+{
+    const int t[5] = {0, ms_of(tok::motion_pulse_t1), ms_of(tok::motion_pulse_t2), ms_of(tok::motion_pulse_t3),
+                      ms_of(tok::motion_pulse_t4)};
+    const fx s[5] = {kOne, tok::motion_pulse_s1, tok::motion_pulse_s2, tok::motion_pulse_s3, tok::motion_pulse_s4};
+    int64_t e = now - at;
+    if (e < 0 || e >= t[4])
+        return kOne;
+    for (int i = 0; i < 4; i++)
+        if (e < t[i + 1]) {
+            if (t[i + 1] == t[i])
+                continue;
+            fx p = (fx)((e - t[i]) * kOne / (t[i + 1] - t[i]));
+            return fx_lerp(s[i], s[i + 1], curve(Curve::Sine, p));
+        }
+    return kOne;
+}
+
+bool PairingDraw::ring_hit(fx x, fx y)
+{
+    fx half = tok::backRing / 2;
+    return x >= tok::canvasW / 2 - half && x < tok::canvasW / 2 + half && y >= kPairRingY - half &&
+           y < kPairRingY + half;
+}
+
+bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::string& h, int sweep, fx scale)
+{
+    Rect clip{px(tok::hubEdge), px(tok::contentTop), px(tok::canvasW - tok::hubEdge), kPortraitH};
+    auto text = [&](const TextStyle& st, const std::string& s, int x64, int base, int a) {
+        Rect keep = c.clip();
+        c.set_clip(clip.intersect(keep));
+        bool ok = c.clip().empty() || fonts.draw(c, st, s.c_str(), x64, base, kWhite, a);
+        c.set_clip(keep);
+        return ok;
+    };
+    bool ok = text(role::npArtist.style(), "discoverable", to64(tok::hubEdge), px(kPairNameBase),
+                   alpha256(role::npArtist.alpha));
+    int base = px(tok::backRing), stroke = px(tok::ringStrokeFocused);
+    int d = fx_round(base * scale);
+    int cx = px(tok::canvasW / 2), cy = px(kPairRingY);
+    if (scale == kOne) {
+        draw_centered(c, glyphs.ring(d, stroke), cx, cy, kWhite, 256);
+        draw_centered(c, glyphs.glyph("bluetooth", d / 2), cx, cy, kWhite, 256);
+    } else {
+        Coverage rc, gc;
+        scale_coverage(glyphs.ring(base, stroke), d, rc);
+        scale_coverage(glyphs.glyph("bluetooth", base / 2), d / 2, gc);
+        draw_centered(c, rc, cx, cy, kWhite, 256);
+        draw_centered(c, gc, cx, cy, kWhite, 256);
+    }
+    if (sweep > 0) {
+        if (sweep != arc_sweep_) {
+            arc_coverage(base, stroke, tok::ringArcStart >> kFxBits, sweep, arc_);
+            arc_sweep_ = sweep;
+        }
+        if (d == base) {
+            draw_centered(c, arc_, cx, cy, accent(), 256);
+        } else {
+            Coverage a;
+            scale_coverage(arc_, d, a);
+            draw_centered(c, a, cx, cy, accent(), 256);
+        }
+    }
+    TextStyle st = role::listCount.style();
+    if (h != hint_for_) {
+        hint_for_ = h;
+        hint_lines_.clear();
+        int limit = to64(tok::canvasW - 2 * tok::hubEdge);
+        std::string line, word;
+        for (size_t i = 0; i <= h.size(); i++) {
+            if (i < h.size() && h[i] != ' ') {
+                word += h[i];
+                continue;
+            }
+            std::string next = line.empty() ? word : line + " " + word;
+            if (!line.empty() && fonts.width64(st, next.c_str()) > limit) {
+                hint_lines_.push_back(line);
+                line = word;
+            } else {
+                line = next;
+            }
+            word.clear();
+        }
+        if (!line.empty())
+            hint_lines_.push_back(line);
+    }
+    int center64 = to64(tok::canvasW / 2);
+    for (size_t i = 0; i < hint_lines_.size(); i++) {
+        int w = fonts.width64(st, hint_lines_[i].c_str());
+        ok = text(st, hint_lines_[i], center64 - w / 2, px(kPairHintBase + (fx)i * tok::qpHintPitch),
+                  alpha256(role::listCount.alpha)) && ok;
+    }
+    return ok;
+}
+
+void PairPage::start() { chrome_.measure(fonts_, "phone app", {}); }
+
+void PairPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
+{
+    std::string was = count();
+    now_ = now;
+    lost_ = lost;
+    bool shut = m_.window == BtWindow::Companion && m.window != BtWindow::Companion;
+    m_ = m;
+    present_ = present;
+    down_ = bt_down(m_, present_, lost);
+    if (shut && m_.companion_phone.empty())
+        paired_ = connected_ = false;
+    if (count() != was || bt_seconds(m_, now) != drawn_secs_)
+        dirty_ = true;
+    refresh_count(now);
+}
+
+void PairPage::refresh_count(int64_t now)
+{
+    std::string v = count();
+    if (word_of(v) != word_of(next_count_) && count_at_ < 0 && !next_count_.empty()) {
+        shown_count_ = next_count_;
+        count_at_ = now;
+    }
+    next_count_ = v;
+    if (count_at_ < 0)
+        shown_count_ = v;
+}
+
+void PairPage::open(int64_t now)
+{
+    paired_ = connected_ = false;
+    ring_pulse_ = -1000000;
+    count_at_ = -1;
+    now_ = now;
+    shown_count_ = next_count_ = count();
+    touch_down_ = false;
+    dirty_ = true;
+    post(BtCommand::CompanionPair, 1);
+}
+
+void PairPage::close() { post(BtCommand::CompanionPair, 0); }
+
+void PairPage::bonded(int64_t now)
+{
+    paired_ = true;
+    ring_pulse_ = now;
+    set_model(m_, present_, lost_, now);
+    dirty_ = true;
+}
+
+void PairPage::bound(int64_t now)
+{
+    paired_ = true;
+    ring_pulse_ = now;
+    set_model(m_, present_, lost_, now);
+    dirty_ = true;
+}
+
+void PairPage::hello(int64_t now)
+{
+    paired_ = connected_ = true;
+    set_model(m_, present_, lost_, now);
+    dirty_ = true;
+}
+
+std::string PairPage::count() const
+{
+    if (down_)
+        return "unavailable";
+    if (m_.window == BtWindow::Companion)
+        return "pairing " + std::to_string(bt_seconds(m_, now_));
+    if (connected_)
+        return "connected";
+    if (paired_)
+        return "paired";
+    return "";
+}
+
+std::string PairPage::hint() const
+{
+    if (down_)
+        return "bluetooth unavailable";
+    if (m_.window == BtWindow::Companion)
+        return "pair from your phone, tap phone app to stop";
+    if (paired_ && !connected_)
+        return "open the app on your phone";
+    return "tap the ring to make this device discoverable";
+}
+
+void PairPage::post(BtCommand::Type t, int n)
+{
+    if (!send_)
+        return;
+    BtCommand c;
+    c.type = t;
+    c.n = n;
+    send_->post(c);
+}
+
+void PairPage::ring_action()
+{
+    if (down_) {
+        post(BtCommand::Page, 0);
+        return;
+    }
+    if (starting() || window_open())
+        return;
+    post(BtCommand::CompanionPair, 1);
+}
+
+PairPage::Act PairPage::header_action()
+{
+    if (window_open()) {
+        post(BtCommand::CompanionPair, 0);
+        return Act::None;
+    }
+    return Act::Back;
+}
+
+Rect PairPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, kPortraitH}; }
+
+void PairPage::draw_count(Canvas& c, int64_t now)
+{
+    fx a = kOne;
+    if (count_at_ >= 0) {
+        int64_t e = now - count_at_;
+        int d = ms_of(tok::motion_valueChange);
+        if (e >= d)
+            shown_count_ = next_count_;
+        if (e < d)
+            a = fx_lerp(kOne, tok::motion_valueDip, (fx)(e * kOne / d));
+        else if (e < 2 * d)
+            a = fx_lerp(tok::motion_valueDip, kOne, (fx)((e - d) * kOne / d));
+        else
+            count_at_ = -1;
+    } else {
+        shown_count_ = next_count_;
+    }
+    if (shown_count_.empty())
+        return;
+    if (!fonts_.draw(c, role::listCount.style(), shown_count_.c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline),
+                     kWhite, alpha256(fx_mul(a, role::listCount.alpha))))
+        retry_ = true;
+}
+
+void PairPage::draw_content(Canvas& c, int64_t now)
+{
+    int sweep = m_.window == BtWindow::Companion ? 360 * bt_seconds(m_, now) / (tok::bt_pairingS >> kFxBits) : 0;
+    if (!pairing_.draw(c, fonts_, glyphs_, hint(), sweep, pulse_scale(ring_pulse_, now)))
+        retry_ = true;
+}
+
+void PairPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+{
+    (void)hide_focus;
+    now_ = now;
+    refresh_count(now);
+    retry_ = false;
+    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
+    c.set_clip(band);
+    c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    if (!chrome_.draw(c, fonts_, fly, now))
+        retry_ = true;
+    draw_count(c, now);
+    c.set_clip(kScreen);
+    if (!fly) {
+        c.set_clip(content_rect());
+        draw_content(c, now);
+        c.set_clip(kScreen);
+    }
+    drawn_secs_ = bt_seconds(m_, now);
+    dirty_ = retry_ || chrome_.moving(now);
+}
+
+Rect PairPage::update(Canvas& c, int64_t now)
+{
+    if (!dirty_ && !animating(now))
+        return {};
+    render(c, now, 0, false);
+    return kScreen;
+}
+
+bool PairPage::animating(int64_t now) const
+{
+    if (dirty_ || retry_ || chrome_.moving(now) || now - ring_pulse_ < ms_of(tok::motion_pulse_t4))
+        return true;
+    if (count_at_ >= 0)
+        return true;
+    return m_.window != BtWindow::None && bt_seconds(m_, now) != drawn_secs_;
+}
+
+int64_t PairPage::wake_at(int64_t now) const
+{
+    if (m_.window == BtWindow::None)
+        return -1;
+    int64_t left = m_.window_end - now;
+    if (left <= 0)
+        return -1;
+    return now + (left % 1000 == 0 ? 1000 : left % 1000);
+}
+
+PairPage::Act PairPage::event(const Event& e, int64_t now)
+{
+    (void)now;
+    switch (e.kind) {
+    case Ev::KnobSelect:
+        ring_action();
+        return Act::None;
+    case Ev::TouchDown:
+        touch_down_ = true;
+        touch_x_ = e.x;
+        touch_y_ = e.y;
+        return Act::None;
+    case Ev::TouchUp: {
+        if (!touch_down_)
+            return Act::None;
+        touch_down_ = false;
+        if (!touch_tap(touch_x_, touch_y_, e.x, e.y))
+            return Act::None;
+        if (chrome_.header_hit(touch_x_, touch_y_))
+            return header_action();
+        if (PairingDraw::ring_hit(touch_x_, touch_y_))
+            ring_action();
+        return Act::None;
+    }
+    default:
+        return Act::None;
+    }
+}
+
+}

@@ -11,6 +11,7 @@
 #include "../gfx/glyph.h"
 #include "btstate.h"
 #include "list.h"
+#include "pairpage.h"
 #include "rows.h"
 
 namespace fd {
@@ -98,7 +99,6 @@ private:
     void draw_motion(Canvas& c, int64_t now);
     bool text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
     Rect content_rect() const;
-    fx pulse_of(int64_t at, int64_t now) const;
 
     Fonts& fonts_;
     GlyphCache& glyphs_;
@@ -119,14 +119,11 @@ private:
     Tween bar_y_, bar_h_;
     Rows rows_;
     ListView list_;
-    std::vector<std::string> hint_lines_;
-    std::string hint_for_;
+    PairingDraw pairing_;
     int drawn_secs_ = -1;
     BtWindow shown_window_ = BtWindow::None;
     bool shown_switching_ = false, shown_down_ = false, rows_changed_ = true, visible_ = false;
     std::string shown_name_;
-    Coverage arc_;
-    int arc_sweep_ = -1;
     bool dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;

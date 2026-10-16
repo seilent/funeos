@@ -40,7 +40,7 @@
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List };
+enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair };
 enum class Over { None, Sheet, Dialog, Jump, Volume };
 
 const char* phase_name(Phase p);
@@ -68,6 +68,7 @@ public:
     HistoryPage& history_page() { return history_; }
     EqPage& eq_page() { return eq_; }
     BtPage& bt_page() { return bt_page_; }
+    PairPage& pair_page() { return pair_page_; }
     void set_bt(BtSend* s, bool page = true);
     void bt_model(const BtModel& m, int64_t now);
     void bt_event(const BtEvent& e, int64_t now);
@@ -159,6 +160,7 @@ public:
     bool delete_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Delete; }
     bool update_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Update; }
     bool format_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Format; }
+    bool pair_code_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::PairCode; }
     const std::string& dialog_title() const { return menu_.title(); }
     int dialog_focus() const { return menu_.focus(); }
     bool formatting_shown() const { return storage_ && storage_fmt_; }
@@ -200,7 +202,7 @@ public:
     const std::string& status_clock() const { return status_clock_; }
 
 private:
-    enum class DialogKind { Power, Usb, Leave, Update, Delete, Format };
+    enum class DialogKind { Power, Usb, Leave, Update, Delete, Format, PairCode };
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false;
         Kind kind = Kind::Song;
@@ -354,6 +356,9 @@ private:
     bool nav_event(Event& e, int64_t now);
     void vol_key(const Event& e, int64_t now);
     void apply_bt_prefs(int64_t now);
+    void pair_confirm(const BtEvent& e, int64_t now);
+    void pair_answer(bool yes);
+    void open_pair_code(int64_t now);
     void take_bt(const BtModel& m, int64_t now);
     void draw_np_variant(int64_t now, Presenter& p);
     int eq_output() const { return bt_sending_ ? 1 : 0; }
@@ -468,6 +473,10 @@ private:
     std::function<bool(int64_t)> set_clock_;
     std::function<void()> rescan_;
     BtPage bt_page_;
+    PairPage pair_page_;
+    uint32_t pair_token_ = 0, pair_passkey_ = 0;
+    bool pair_wait_ = false;
+    std::string pair_title_;
     struct BtTap : BtSend {
         App* app = nullptr;
         void post(const BtCommand& c) override;

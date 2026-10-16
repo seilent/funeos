@@ -299,7 +299,7 @@ void SettingsPage::build(int64_t now, Key keep)
             sub(k, names[i], clock_value(k), false);
         }
     }
-    if (board::kBtCleared)
+    if (board::kCompanionCleared)
         row(Key::Companion, "phone app", prefs_.companion ? "on" : "off", false);
     row(Key::About, "about", info_.version, true);
     if (about_open_) {

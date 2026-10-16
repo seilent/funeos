@@ -28,7 +28,7 @@ struct BtOptions {
     std::string tool = "/usr/libexec/funeos-bt/funeos-bt";
     std::string shell = "/bin/sh";
     std::string marker = "/tmp/funeos-bt.ok";
-    bool safe = false;
+    bool safe = false, companion_only = false;
     BtSettings settings;
 };
 

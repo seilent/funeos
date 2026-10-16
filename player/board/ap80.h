@@ -58,6 +58,7 @@ constexpr const char* kGadgetPath = "/sys/class/android_usb/android0";
 constexpr const char* kGadgetLun = "/sys/class/android_usb/android0/f_mass_storage/lun/file";
 constexpr bool kSdManaged = true;
 constexpr bool kBtCleared = true;
+constexpr bool kCompanionCleared = true;
 constexpr const char* kMount = "/mnt/sd_0";
 constexpr char kMkfs[] = "/bin/mkfs.fat";
 constexpr const char* kMkfsLabel = "AP80";

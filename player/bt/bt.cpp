@@ -108,6 +108,8 @@ bool Bt::marked() { return access(o_.marker.c_str(), F_OK) == 0; }
 
 bool Bt::queued_scope(int& n)
 {
+    if (o_.companion_only)
+        return false;
     std::lock_guard<std::mutex> l(mu_);
     for (auto it = cmds_.rbegin(); it != cmds_.rend(); ++it)
         if (it->type == BtCommand::Scope) {
@@ -162,6 +164,9 @@ void Bt::deliver(int64_t now)
 
 void Bt::command(const BtCommand& c, int64_t now)
 {
+    if (o_.companion_only && c.type != BtCommand::Companion && c.type != BtCommand::Suspend &&
+        c.type != BtCommand::Resume)
+        return;
     switch (c.type) {
     case BtCommand::Role:
         core_.set_role(c.role, c.path, now);

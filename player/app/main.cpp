@@ -1963,8 +1963,9 @@ int main(int argc, char** argv)
     }
     std::unique_ptr<Bt> bt;
     BtOptions bo;
-    if (board::kBtCleared && sys_on && access(bo.tool.c_str(), F_OK) == 0) {
+    if ((board::kBtCleared || board::kCompanionCleared) && sys_on && access(bo.tool.c_str(), F_OK) == 0) {
         bo.safe = safe;
+        bo.companion_only = !board::kBtCleared;
         const Prefs& pp = prefs.get();
         bo.settings.role = pp.bt_role;
         bo.settings.receiver_codec = pp.bt_codec;
@@ -1976,6 +1977,10 @@ int main(int argc, char** argv)
         bo.settings.companion = pp.companion;
         bo.settings.companion_phone = bt_path(pp.companion_phone);
         bo.settings.volume = player.volume();
+        if (bo.companion_only) {
+            bo.settings.role = BtRole::Receiver;
+            bo.settings.live = false;
+        }
         bt = std::make_unique<Bt>(bo);
         if (bt->start())
             watch(bt->event_fd());
@@ -1983,7 +1988,7 @@ int main(int argc, char** argv)
             bt.reset();
     }
     std::unique_ptr<BtArt> bt_art;
-    if (bt) {
+    if (bt && board::kBtCleared) {
         bt_art = std::make_unique<BtArt>();
         if (bt_art->start())
             watch(bt_art->event_fd());
@@ -2041,7 +2046,7 @@ int main(int argc, char** argv)
         app.eq_store().hold(true);
     app.set_prefs(&prefs);
     app.force_bt_scope(bt_scope);
-    app.set_bt(bt.get());
+    app.set_bt(bt.get(), board::kBtCleared);
     app.set_about(FUNEOS_VERSION, exe_path(), dirs.root);
     app.set_jack(jack && headset.state() == 0);
     app.set_rescan([&library] { library.rescan(); });

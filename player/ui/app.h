@@ -68,7 +68,7 @@ public:
     HistoryPage& history_page() { return history_; }
     EqPage& eq_page() { return eq_; }
     BtPage& bt_page() { return bt_page_; }
-    void set_bt(BtSend* s);
+    void set_bt(BtSend* s, bool page = true);
     void bt_model(const BtModel& m, int64_t now);
     void bt_event(const BtEvent& e, int64_t now);
     void set_link(LinkServer* s) { link_ = s; }

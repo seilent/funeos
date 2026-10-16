@@ -108,7 +108,7 @@ void App::start(int64_t now)
     album_.set_bluetooth(&bt_glyph_);
     np_.set_clock(&status_clock_, &status_percent_);
     album_.set_clock(&status_clock_, &status_percent_);
-    np_.set_phone(&phone_, bt_send_);
+    np_.set_phone(&phone_, bt_present_ ? &tap_ : nullptr);
     np_.set_art(&art_);
     np_.set_lyrics(&lyrics_);
     saver_.set_phone_art(&art_, &phone_);
@@ -1425,7 +1425,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         (c.role == BtRole::Receiver ? p.bt_codec : p.bt_codec_headphones) = c.codec;
         apply_prefs(p, now);
         settings_.set_prefs(p, now);
-        if (bt_send_)
+        if (bt_present_)
             bt_send_->post(c);
         return;
     }
@@ -3762,13 +3762,13 @@ void App::frame(int64_t now, Presenter& p)
         p.present(d);
 }
 
-void App::set_bt(BtSend* s)
+void App::set_bt(BtSend* s, bool page)
 {
     bt_send_ = s;
     tap_.app = this;
-    bt_present_ = s != nullptr;
-    bt_page_.set_send(s ? &tap_ : nullptr);
-    np_.set_phone(&phone_, s ? &tap_ : nullptr);
+    bt_present_ = s != nullptr && page;
+    bt_page_.set_send(bt_present_ ? &tap_ : nullptr);
+    np_.set_phone(&phone_, bt_present_ ? &tap_ : nullptr);
     bt_page_.set_model(bt_, bt_present_, bt_lost_, now_);
     refresh_bt_sub(now_);
     scope_sent_ = !bt_scope();
@@ -3787,7 +3787,7 @@ bool App::bt_scope() const
 void App::bt_scope_edge(int64_t now)
 {
     bool s = bt_scope();
-    if (s == scope_sent_ || !bt_send_)
+    if (s == scope_sent_ || !bt_present_)
         return;
     scope_sent_ = s;
     log_info("funeos: bluetooth scope %s posted\n", s ? "in" : "out");
@@ -3800,7 +3800,7 @@ void App::bt_scope_edge(int64_t now)
 
 void App::bt_post(BtCommand::Type t, const std::string& path, const std::string& value)
 {
-    if (!bt_send_)
+    if (!bt_present_)
         return;
     BtCommand c;
     c.type = t;
@@ -4128,7 +4128,7 @@ void App::stall_drop()
 void App::bt_stall(int64_t now)
 {
     auto send = [&](const char* m) {
-        if (!bt_send_)
+        if (!bt_present_)
             return;
         BtCommand c;
         c.type = BtCommand::Player;

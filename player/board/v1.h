@@ -22,7 +22,7 @@ constexpr bool kTouchAbsinfo = false;
 constexpr int kTouchRawW = 240, kTouchRawH = 320;
 constexpr int kKeyKnob = -1;
 constexpr int kKeyRingCw = -1, kKeyRingCcw = -1;
-constexpr int kKeyPrev = KEY_PREVIOUSSONG, kKeyPlay = KEY_PLAYPAUSE, kKeyNext = KEY_NEXTSONG;
+constexpr int kKeyPrev = KEY_NEXTSONG, kKeyPlay = KEY_PLAYPAUSE, kKeyNext = KEY_PREVIOUSSONG;
 constexpr int kKeyPower = KEY_POWER;
 constexpr int kKeyVolUp = KEY_VOLUMEUP, kKeyVolDown = KEY_VOLUMEDOWN;
 constexpr int kAdcHoldMs = 500;

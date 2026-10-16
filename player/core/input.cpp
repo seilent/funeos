@@ -372,11 +372,11 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
         return;
     }
     int k = -1;
-    if (code == board::kKeyPrev)
+    if (code == (avrcp ? KEY_PREVIOUSSONG : board::kKeyPrev))
         k = 0;
-    else if (code == board::kKeyPlay)
+    else if (code == (avrcp ? KEY_PLAYPAUSE : board::kKeyPlay))
         k = 1;
-    else if (code == board::kKeyNext)
+    else if (code == (avrcp ? KEY_NEXTSONG : board::kKeyNext))
         k = 2;
     if (k < 0)
         return;

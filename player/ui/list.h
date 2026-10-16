@@ -21,7 +21,7 @@ struct Row {
     uint32_t gen = 0;
     Kind kind = Item;
     std::string primary, secondary, number, trailing;
-    bool count_line = false, dot = false, accent = false, bold = false, ring = false;
+    bool count_line = false, accent = false, bold = false, ring = false;
     bool ring_toggle = false, ring_on = false;
     const char* glyph = "play";
     int arc = 0;

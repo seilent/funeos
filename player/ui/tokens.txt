@@ -267,8 +267,6 @@ rowHeight 40 u
 rowTextInset 4 u
 rowRing 20 u
 songIndent 24 u
-playingDot 4 u
-playingDotOffset 6 u
 detailRow 124 u
 detailNameDrop 15 u
 detailNameBaseline 94 u

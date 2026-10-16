@@ -125,7 +125,7 @@ public:
 
 class SongModel : public Sectioned {
 public:
-    explicit SongModel(std::shared_ptr<const Snapshot> s) : Sectioned(std::move(s))
+    SongModel(std::shared_ptr<const Snapshot> s, const Player* p) : Sectioned(std::move(s)), player_(p)
     {
         int prev = -1;
         for (uint32_t i = 0; i < s_->tracks(); i++)
@@ -144,6 +144,7 @@ public:
         out.number = std::to_string(v + 1);
         out.primary = s_->str(t.title);
         out.secondary = s_->str(t.artist);
+        out.accent = player_ && player_->track() == s_->song_order(v);
     }
     uint64_t key(int row, int) const override
     {
@@ -173,6 +174,9 @@ public:
         start = rows_[row];
         return true;
     }
+
+private:
+    const Player* player_;
 };
 
 class AlbumModel : public SectionModel {
@@ -344,8 +348,8 @@ public:
 
 class FolderModel : public SectionModel {
 public:
-    FolderModel(std::shared_ptr<const Snapshot> s, std::shared_ptr<const Folders> f, uint32_t d)
-        : s_(std::move(s)), f_(std::move(f)), d_(d)
+    FolderModel(std::shared_ptr<const Snapshot> s, std::shared_ptr<const Folders> f, uint32_t d, const Player* p)
+        : s_(std::move(s)), f_(std::move(f)), d_(d), player_(p)
     {
     }
     int lead() const { return f_ && d_ ? 1 : 0; }
@@ -375,10 +379,12 @@ public:
             return;
         }
         uint32_t k = song_at(row);
-        const LibTrack& t = s_->track(f_->own_track(d_, k));
+        uint32_t i = f_->own_track(d_, k);
+        const LibTrack& t = s_->track(i);
         out.number = std::to_string(k + 1);
         out.primary = s_->str(t.title);
         out.secondary = s_->str(t.artist);
+        out.accent = player_ && player_->track() == i;
     }
     uint64_t key(int row, int) const override
     {
@@ -425,6 +431,7 @@ private:
     std::shared_ptr<const Snapshot> s_;
     std::shared_ptr<const Folders> f_;
     uint32_t d_;
+    const Player* player_;
 };
 
 }
@@ -468,14 +475,14 @@ void Hub::set_library(std::shared_ptr<const Snapshot> s, int64_t now, std::share
     std::unique_ptr<SectionModel> next[kPivots];
     next[0] = std::make_unique<ArtistModel>(snap_);
     next[1] = std::make_unique<AlbumModel>(snap_);
-    next[2] = std::make_unique<SongModel>(snap_);
+    next[kSongPivot] = std::make_unique<SongModel>(snap_, playing_);
     next[kGenrePivot] = std::make_unique<GenreModel>(snap_);
     auto lists = std::make_unique<ListsModel>();
     lists->rows.set = lists_;
     lists->rows.player = player_;
     lists->rows.favs = favs_;
     next[kListPivot] = std::move(lists);
-    next[kFolderPivot] = std::make_unique<FolderModel>(snap_, folders_, folder_);
+    next[kFolderPivot] = std::make_unique<FolderModel>(snap_, folders_, folder_, playing_);
     for (int i = 0; i < kPivots; i++) {
         bool grid = i == 1;
         if (!models_[i]) {
@@ -504,7 +511,7 @@ bool Hub::on_folder() const
 void Hub::show_folder(uint32_t d, int row, int64_t now)
 {
     folder_ = d;
-    auto m = std::make_unique<FolderModel>(snap_, folders_, d);
+    auto m = std::make_unique<FolderModel>(snap_, folders_, d, playing_);
     ListView& pane = panes_[kFolderPivot];
     pane.reset_model(m.get(), now, 0);
     row += m->lead();
@@ -585,6 +592,14 @@ void Hub::sync_lists(const Player* pl)
     m->rows.player = pl;
     panes_[kListPivot].invalidate();
     if (pivot_ == kListPivot)
+        dirty_ = true;
+}
+
+void Hub::playing_changed()
+{
+    panes_[kSongPivot].invalidate();
+    panes_[kFolderPivot].invalidate();
+    if (pivot_ == kSongPivot || pivot_ == kFolderPivot)
         dirty_ = true;
 }
 

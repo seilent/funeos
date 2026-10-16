@@ -89,10 +89,10 @@ void TrackRows::fill(int row, Row& out) const
     if (album) {
         if (t.dur_ms > 0)
             out.trailing = format_time(t.dur_ms);
-        out.dot = player && player->track() == tracks[row];
     } else {
         out.secondary = s->str(t.artist);
     }
+    out.accent = player && player->track() == tracks[row];
 }
 
 bool TrackRows::find(uint64_t k, int& row, int& col) const

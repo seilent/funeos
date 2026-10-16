@@ -79,6 +79,7 @@ public:
     const std::string& name() const { return name_; }
     bool writable() const { return writable_; }
     int rows() const { return rows_.count(); }
+    void set_player(const Player* p) { rows_.player = p; }
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
@@ -109,6 +110,7 @@ public:
     std::shared_ptr<const Snapshot> s;
     std::vector<uint32_t> items;
     bool albums = false;
+    const Player* player = nullptr;
     int count() const override { return (int)items.size(); }
     void fill(int row, Row& out) const override;
     uint64_t key(int row, int) const override;
@@ -123,6 +125,13 @@ public:
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void refresh(const Marks* m, const std::vector<uint32_t>& newest, int64_t now);
     bool stale(const Marks* m) const { return m && m->rev() != rev_; }
+    void set_player(const Player* p) { rows_[0].player = p; }
+    void playing_changed() override
+    {
+        panes_[0].invalidate();
+        panes_[1].invalidate();
+        dirty_ = true;
+    }
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;

@@ -46,6 +46,7 @@ std::string fit_path(const std::string& path, int max64, const std::string& dots
                      const std::function<int(const std::string&)>& width64);
 
 constexpr int kPivots = 6;
+constexpr int kSongPivot = 2;
 constexpr int kGenrePivot = 3;
 constexpr int kListPivot = 4;
 constexpr int kFolderPivot = 5;
@@ -71,6 +72,8 @@ public:
     void set_favorites(const Favorites* f, int64_t now);
     bool lists_stale(const Player* pl) const;
     void sync_lists(const Player* pl);
+    void set_player(const Player* p) { playing_ = p; }
+    void playing_changed();
     bool on_now_playing() const { return pivot_ == kListPivot && panes_[pivot_].focus_row() == 0; }
     const Playlist* focused_list() const;
 
@@ -122,6 +125,7 @@ private:
     std::shared_ptr<const Folders> folders_;
     uint32_t folder_ = 0;
     const Player* player_ = nullptr;
+    const Player* playing_ = nullptr;
     const Favorites* favs_ = nullptr;
     uint32_t slots_ = 0, fav_rev_ = 0;
     std::unique_ptr<SectionModel> models_[kPivots];

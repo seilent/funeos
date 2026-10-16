@@ -2806,6 +2806,10 @@ void App::set_player(Player* p)
 {
     player_ = p;
     np_.set_player(p);
+    hub_.set_player(p);
+    artist_.set_player(p);
+    list_page_.set_player(p);
+    history_.set_player(p);
     if (p)
         p->set_folders(hub_.folders());
     player_prefs(prefs());
@@ -2845,7 +2849,11 @@ void App::poll_player(int64_t now)
 {
     if (!player_ || !player_->tick(now))
         return;
+    hub_.playing_changed();
+    artist_.playing_changed();
     album_.playing_changed();
+    list_page_.playing_changed();
+    history_.playing_changed();
     if (phase_ == Phase::Np) {
         np_.track_changed(now);
         return;

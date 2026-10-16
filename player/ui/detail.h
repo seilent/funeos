@@ -56,6 +56,11 @@ public:
     bool animating(int64_t now) const;
     virtual bool idle(int64_t now) const;
     void invalidate() { dirty_ = true; }
+    virtual void playing_changed()
+    {
+        pane().invalidate();
+        dirty_ = true;
+    }
     uint32_t target() const { return target_; }
     virtual bool pressed_item() const { return touch_list_ && pane().pressed_row() >= 0; }
     virtual void cancel_touch()
@@ -104,6 +109,13 @@ public:
     int ring() const { return ring_; }
     uint32_t artist() const { return artist_; }
     bool all_tracks(std::vector<uint32_t>& out) const;
+    void set_player(const Player* p) { songs_.player = p; }
+    void playing_changed() override
+    {
+        panes_[0].invalidate();
+        panes_[1].invalidate();
+        dirty_ = true;
+    }
     bool pressed_item() const override { return touch_ring_ >= 0 || DetailPage::pressed_item(); }
     void cancel_touch() override
     {
@@ -154,7 +166,6 @@ public:
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
     uint32_t album() const { return album_; }
-    void playing_changed() { list_.invalidate(); dirty_ = true; }
     void set_battery(const int* b) { battery_ = b; }
     void set_bluetooth(const bool* b) { bt_glyph_ = b; }
     void set_clock(const std::string* clock, const bool* percent)

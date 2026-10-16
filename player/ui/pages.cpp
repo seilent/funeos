@@ -430,6 +430,7 @@ void HistoryRows::fill(int row, Row& out) const
     } else {
         out.primary = s->str(s->track(i).title);
         out.secondary = s->str(s->track(i).artist);
+        out.accent = player && player->track() == i;
     }
 }
 

@@ -275,11 +275,11 @@ demo_props() {
 }
 
 shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many:20 qpx:200 qpx:1000 hub hub:albums
-    hub:songs hub:songs:9 hub:albums:5 hub:genres hub:genres:2 hub:playlists hub:playlists:1 hub:folders hub:folders:3
-    folders:500:flac folders:500:flac:2 folders:500:flac+live folders:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus
+    hub:songs hub:songs:9 hub:songs:9:play hub:albums:5 hub:genres hub:genres:2 hub:playlists hub:playlists:1 hub:folders hub:folders:3
+    folders:500:flac folders:500:flac:2 folders:500:flac:2:play folders:500:flac+live folders:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus
     t5:300:folders sheet:500:folders scan:0 scan:1
     scan:12873:albums t5:100 t5:250 t5:450 t5:700 t5:1500
-    t5:300:songs t5artist:150 t5artist:500 artist:150 artist:450 artist:2500 artist:2500:1:4 artist:2500:1:5:songs
+    t5:300:songs t5artist:150 t5artist:500 artist:150 artist:450 artist:2500 artist:2500:1:4 artist:2500:1:5:songs artist:2500:1:5:songs:play
     artist:2500:@An_Artist_Name_Long_Enough_To_Clip_At_The_Right_Edge artistx:150 added:500 artistx:500 album:2500
     album:2500:2:7 album:2500:2:2:play album:2500:@テスト盤 album:2500:@Chunks album:6000:@Venvensa_Soven:0:play:0
     album:6000:@Venvensa_Soven:0:play:31 album:6000:@Venvensa_Soven:0:play:63 album:6000:@Venvensa_Soven:0:play:67
@@ -317,7 +317,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     settings:500:update settings:500:updated settings:500:updatefail:0 settings:500:updatefail:1
     settings:500:updatefail:2 settings:1200:pivot:1 settings:1200:pivot:2 settings:1200:pivot:3 settings:1200:pivot:4
     settings:150:pivot:1 settings:450:pivot:1 playlists:500 playlists:500:1 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
-    history:500 history:500:3 history:500:empty history:150:t5 history:500:new history:500:sheet eq:500
+    history:500 history:500:3 history:500:3:play history:500:empty history:150:t5 history:500:new history:500:sheet eq:500
     eq:500:custom eq:500:band eq:500:edit eq:500:file eq:150:t5 eq:500:graphic eq:500:gband
     eq:500:gtop eq:500:gpreset saver:200 saver:500 saver:200:dim saver:500:dim
     saver:500:toast saver:500:dialog saver:500:phone saver:500:phone:long saver:500:phone:art bt:500:phone bt:500:phone:active bt:500:phone:active:ccw bt:500:phone:long:active
@@ -333,8 +333,8 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     bttoast:2000 btwrong:1000 btguard:500 btguard:500:headphones
     bthome:500 bthome:500:open bthome:500:headphones:open:idle bthome:500:off bthome:500:long btvol:300
     btset:500 btset:500:edit btset:500:pending btset:500:headphones:edit btset:500:pair seek:500 seek:500:200
-    bt:500:phone:last:tap pledit:500:pick pledit:500:many pledit:500:new pledit:500:sheet pledit:500:delete plview:500
-    plview:500:sheet plview:500:fav props:500:flac props:500:mp3 props:500:dsd
+    bt:500:phone:last:tap pledit:500:pick pledit:500:many pledit:500:new pledit:500:sheet pledit:500:delete plview:500 plview:500:play
+    plview:500:sheet plview:500:fav plview:500:fav:play props:500:flac props:500:mp3 props:500:dsd
     props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus props:500:flac:np props:500:mp3:np props:500:dsd:np
     props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:np)
 

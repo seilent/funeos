@@ -221,14 +221,6 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         ok = draw_clipped(c, f, ts, r.trailing, tx64, base, alpha256(role::listCount.alpha), band) && ok;
         primary_right = (tx64 >> 6) - px(tok::gutter);
     }
-    if (r.dot && g) {
-        int d = px(tok::playingDot);
-        int x0 = px(tok::hubEdge - tok::playingDotOffset);
-        Rect keep = c.clip();
-        c.set_clip(band.intersect(keep));
-        draw_centered(c, g->ring(d, d / 2 + 1), x0 + d / 2, base - d + d / 2, accent(), 256);
-        c.set_clip(keep);
-    }
     Rect clip{px(x), top, primary_right, top + h};
     Rect keep = c.clip();
     c.set_clip(clip.intersect(keep));

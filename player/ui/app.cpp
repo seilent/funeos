@@ -1203,7 +1203,7 @@ bool App::saver_event(const Event& e, int64_t now)
     case Ev::PlayHold:
     case Ev::PlayDouble:
     case Ev::PlayPrev:
-    case Ev::KnobHoldEnd:
+    case Ev::KnobHold:
     case Ev::KnobHoldLong:
     case Ev::PowerTap:
     case Ev::PowerHold:
@@ -2532,9 +2532,13 @@ void App::handle(Event e, int64_t now)
             break;
         case Ev::KnobSelect:
         case Ev::KnobDouble:
-        case Ev::KnobHoldEnd:
+        case Ev::KnobHold:
         case Ev::PowerTap:
             wake(now);
+            break;
+        case Ev::KnobHoldLong:
+            wake(now);
+            open_power(now);
             break;
         case Ev::Play:
         case Ev::PlayPrev:
@@ -2586,7 +2590,7 @@ void App::handle(Event e, int64_t now)
                 open_now_playing(now);
         }
         return;
-    case Ev::KnobHold:
+    case Ev::KnobHoldEnd:
         return;
     case Ev::PrevHold:
     case Ev::NextHold:
@@ -2601,7 +2605,7 @@ void App::handle(Event e, int64_t now)
             seek_tick(now);
         }
         return;
-    case Ev::KnobHoldEnd:
+    case Ev::KnobHold:
     case Ev::PowerTap:
         if (over_ == Over::None || over_ == Over::Volume)
             screen_off(now);

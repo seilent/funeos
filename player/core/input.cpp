@@ -290,6 +290,7 @@ void Input::power_key(int value, int64_t ms, std::vector<Event>& out)
             return;
         power_drop_ = -1;
         power_second_ = false;
+        flush_play(ms, out);
         if (power_pending_ >= 0) {
             if (board::kHasNav && ms - power_pending_ <= kDoubleMs)
                 power_second_ = true;
@@ -345,6 +346,7 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
         int v = code == board::kKeyVolDown;
         Ev kind = v ? Ev::VolDown : Ev::VolUp;
         if (value && vol_next_[v] < 0) {
+            flush_play(ms, out);
             vol_next_[v] = vol_hold_at_[v] = ms + (adc ? board::kAdcHoldMs : kVolumeHoldMs);
             vol_fd_[v] = read_fd_;
             vol_steps_[v] = 0;
@@ -385,6 +387,8 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
     Src src = avrcp ? Src::Avrcp : Src::Board;
     if (value) {
         if (key_down_[s] < 0) {
+            if (k != 1 && !avrcp)
+                flush_play(ms, out);
             if (k == 1 && !(avrcp && board::kHasNav)) {
                 if (play_pending_[p] >= 0 && ms - play_pending_[p] > kDoubleMs) {
                     out.push_back({Ev::Play, play_pending_[p] + kDoubleMs, 0, 0, src, false, play_pending_[p]});
@@ -451,6 +455,14 @@ void Input::remote_key(int code, int value, int64_t ms, std::vector<Event>& out)
         out.push_back({Ev::Play, ms, 0, 0, Src::Remote});
     else if (code == KEY_NEXTSONG)
         out.push_back({Ev::Next, ms, 0, 0, Src::Remote});
+}
+
+void Input::flush_play(int64_t ms, std::vector<Event>& out)
+{
+    if (!board::kHasNav || play_pending_[0] < 0)
+        return;
+    out.push_back({Ev::Play, ms, 0, 0, Src::Board, false, play_pending_[0]});
+    play_pending_[0] = -1;
 }
 
 void Input::play_hold(int p, int64_t at, std::vector<Event>& out)

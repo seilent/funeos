@@ -107,6 +107,7 @@ private:
     };
     void touch_sync(int64_t ms, std::vector<Event>& out);
     void play_hold(int p, int64_t at, std::vector<Event>& out);
+    void flush_play(int64_t ms, std::vector<Event>& out);
     void power_key(int value, int64_t ms, std::vector<Event>& out);
     void forget(int fd, int64_t ms, std::vector<Event>* out);
 

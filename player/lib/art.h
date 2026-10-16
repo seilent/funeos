@@ -34,6 +34,7 @@ struct ArtSource {
     uint32_t off = 0, len = 0;
     ArtKind kind = ArtKind::None;
     int64_t mtime = 0, size = 0;
+    uint32_t want = ~0u;
 };
 
 struct Thumbs {
@@ -98,7 +99,7 @@ public:
                const std::atomic<bool>* hold);
     bool start_sync(const std::string& cache_root, const std::string& data_dir);
     void stop();
-    void request(const ArtSource& s, int px);
+    void request(const ArtSource& s, int px, const ArtSource* alt = nullptr);
     void clear_requests();
     void hold(bool on);
     int event_fd() const { return efd_; }
@@ -121,6 +122,7 @@ private:
     struct Job {
         ArtSource src;
         int px;
+        ArtSource alt;
     };
     struct Read {
         std::string path;
@@ -136,7 +138,7 @@ private:
     };
     void run();
     void work(const Job& j);
-    bool try_hit(const Job& j, int64_t t0);
+    bool try_hit(const ArtSource& s, const Job& j, int64_t t0);
     bool is_bad(const ArtSource& s) const;
     void mark_bad(const ArtSource& s);
     bool write_inflight(const ArtSource& s);

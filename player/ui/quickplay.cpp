@@ -185,7 +185,9 @@ void Quickplay::render(Canvas& c, int64_t now, bool active, bool hide_focus)
         if (y >= kPortraitH || y + side + b <= 0)
             continue;
         const QpTile& t = tiles_v_[i];
-        const Image* img = t.album != kNone ? tiles_.get(t.album, side) : nullptr;
+        const Image* img = t.kind == Kind::Song ? tiles_.track(t.index, side)
+                           : t.album != kNone    ? tiles_.get(t.album, side)
+                                                 : nullptr;
         if (img && img->w == side)
             c.blit(*img, x, y);
         else

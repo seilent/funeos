@@ -1152,7 +1152,7 @@ void App::saver_text()
         saver_.set_track(kNone, phone_.title, phone_.artist, "from " + phone_.name, true);
     } else if (lib && t < lib->tracks()) {
         const LibTrack& tr = lib->track(t);
-        saver_.set_track(tr.album < lib->albums() ? tr.album : kNone, lib->str(tr.title), lib->str(tr.artist),
+        saver_.set_track(t, lib->str(tr.title), lib->str(tr.artist),
                          tr.album < lib->albums() ? lib->str(lib->album(tr.album).title) : "");
     } else {
         saver_.set_track(kNone, "", "", "");

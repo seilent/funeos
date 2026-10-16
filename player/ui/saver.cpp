@@ -35,13 +35,13 @@ void Saver::land()
     fade_.set(0);
 }
 
-void Saver::set_track(uint32_t album, const std::string& title, const std::string& artist, const std::string& album_title,
+void Saver::set_track(uint32_t track, const std::string& title, const std::string& artist, const std::string& album_title,
                       bool bluetooth)
 {
-    if (album == album_ && title == title_ && artist == artist_ && album_title == album_title_ && bluetooth == bluetooth_)
+    if (track == track_ && title == title_ && artist == artist_ && album_title == album_title_ && bluetooth == bluetooth_)
         return;
     bluetooth_ = bluetooth;
-    album_ = album;
+    track_ = track;
     title_ = title;
     artist_ = artist;
     album_title_ = album_title;
@@ -108,7 +108,7 @@ void Saver::render(Canvas& c, int64_t now)
                      kWhite, alpha256(role::saverClock.alpha)))
         retry_ = true;
     int side = px(tok::saverArt), ax = px(tok::edge), ay = px(tok::saverArtY);
-    const Image* img = album_ != 0xFFFFFFFFu && !bluetooth_ ? tiles_.get(album_, side) : nullptr;
+    const Image* img = track_ != 0xFFFFFFFFu && !bluetooth_ ? tiles_.track(track_, side) : nullptr;
     if (bluetooth_ && art_ && phone_ && art_->matches(*phone_) && art_->saver.w == side)
         c.blit(art_->saver, ax, ay);
     else if (bluetooth_)

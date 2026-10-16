@@ -429,7 +429,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         draw_centered(c, glyphs_.glyph("bluetooth", gs), ax + side / 2, ay + side / 2, kWhite, aa);
     } else if (aa > 0) {
         int ox = (side * tok::motion_trackArtOriginX) >> kFxBits, oy = (side * tok::motion_trackArtOriginY) >> kFxBits;
-        const Image* img = variant_ ? phone_art : shown_.album != kNone ? tiles_.get(shown_.album, side) : nullptr;
+        const Image* img = variant_ ? phone_art : tiles_.track(shown_.track, side);
         if (img && img->w == side) {
             if (l.art_scale == kOne && aa >= 256)
                 c.blit(*img, ax, ay);

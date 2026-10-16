@@ -20,6 +20,7 @@ public:
     }
     void set_library(std::shared_ptr<const Snapshot> s);
     const Image* get(uint32_t album, int px);
+    const Image* track(uint32_t track, int px);
     bool pump();
     size_t bytes() const { return bytes_; }
 
@@ -29,13 +30,18 @@ private:
         bool ok = false;
         std::list<uint64_t>::iterator lru;
     };
+    struct TrackArt {
+        ArtSource src, alt;
+    };
     bool source(uint32_t album, ArtSource& out);
     uint64_t key(const ArtSource& s, int px) const;
+    const Image* fetch(const ArtSource& s, int px, const ArtSource* alt = nullptr, bool* failed = nullptr);
 
     ArtService* svc_ = nullptr;
     std::shared_ptr<const Snapshot> snap_;
     std::string root_;
     std::unordered_map<uint32_t, ArtSource> sources_;
+    std::unordered_map<uint32_t, TrackArt> tracks_;
     std::unordered_map<uint64_t, Entry> map_;
     std::unordered_map<uint64_t, ArtSource> pending_;
     std::list<uint64_t> lru_;

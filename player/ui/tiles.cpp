@@ -7,6 +7,16 @@ namespace fd {
 namespace {
 
 constexpr size_t kTileCap = 3u << 19;
+constexpr size_t kTrackSources = 64;
+
+constexpr uint32_t track_sizes()
+{
+    uint32_t w = 0;
+    for (int i = 0; i < kThumbCount; i++)
+        if (kThumbSizes[i] == px(tok::npArt) || kThumbSizes[i] == px(tok::saverArt) || kThumbSizes[i] == px(tok::qpTile))
+            w |= 1u << i;
+    return w;
+}
 
 }
 
@@ -29,6 +39,7 @@ void TileCache::set_library(std::shared_ptr<const Snapshot> s)
         it = map_.erase(it);
     }
     sources_.clear();
+    tracks_.clear();
     pending_.clear();
     if (svc_)
         svc_->clear_requests();
@@ -70,15 +81,66 @@ const Image* TileCache::get(uint32_t album, int px)
     ArtSource s;
     if (!source(album, s))
         return nullptr;
+    return fetch(s, px);
+}
+
+const Image* TileCache::track(uint32_t track, int px)
+{
+    if (!snap_ || track >= snap_->tracks())
+        return nullptr;
+    const LibTrack& t = snap_->track(track);
+    if (!t.art_kind)
+        return get(t.album, px);
+    auto it = tracks_.find(track);
+    if (it == tracks_.end()) {
+        if (tracks_.size() >= kTrackSources)
+            tracks_.clear();
+        TrackArt a;
+        PathRec pr;
+        if (snap_->path(track, pr)) {
+            a.src.path = root_ + "/" + pr.path;
+            a.src.off = t.art_off;
+            a.src.len = t.art_len;
+            a.src.kind = (ArtKind)t.art_kind;
+            a.src.mtime = pr.mtime;
+            a.src.size = pr.size;
+            a.src.id = art_id(pr.path, t.art_off);
+            a.src.want = track_sizes();
+            ArtSource s;
+            if (source(t.album, s) && snap_->album(t.album).art_name == kNone) {
+                if (s.id == a.src.id && s.mtime == a.src.mtime && s.size == a.src.size)
+                    a.src = s;
+                else if (s.kind == a.src.kind && s.len == a.src.len)
+                    a.alt = s;
+            }
+        }
+        it = tracks_.emplace(track, a).first;
+    }
+    const TrackArt& a = it->second;
+    bool failed = false;
+    const Image* img = a.src.kind != ArtKind::None ? fetch(a.src, px, &a.alt, &failed) : nullptr;
+    if (img || a.src.kind == ArtKind::None || failed)
+        return img ? img : get(t.album, px);
+    ArtSource s;
+    if (!source(t.album, s))
+        return nullptr;
+    auto e = map_.find(key(s, px));
+    return e != map_.end() && e->second.ok ? &e->second.img : nullptr;
+}
+
+const Image* TileCache::fetch(const ArtSource& s, int px, const ArtSource* alt, bool* failed)
+{
     uint64_t k = key(s, px);
     auto it = map_.find(k);
     if (it != map_.end()) {
         lru_.splice(lru_.begin(), lru_, it->second.lru);
+        if (failed)
+            *failed = !it->second.ok;
         return it->second.ok ? &it->second.img : nullptr;
     }
     if (svc_ && !pending_.count(k)) {
         pending_[k] = s;
-        svc_->request(s, px);
+        svc_->request(s, px, alt);
     }
     return nullptr;
 }

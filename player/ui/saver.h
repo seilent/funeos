@@ -21,7 +21,7 @@ public:
     bool visible(int64_t now) const { return shown_ || !fade_.done(now); }
     bool moving(int64_t now) const { return !fade_.done(now); }
     fx progress(int64_t now) const { return fade_.at(now); }
-    void set_track(uint32_t album, const std::string& title, const std::string& artist, const std::string& album_title,
+    void set_track(uint32_t track, const std::string& title, const std::string& artist, const std::string& album_title,
                    bool bluetooth = false);
     bool bluetooth() const { return bluetooth_; }
     void set_phone_art(const PhoneArt* a, const BtPhone* p)
@@ -51,7 +51,7 @@ private:
     const BtPhone* phone_ = nullptr;
     Tween fade_;
     int64_t shown_at_ = 0;
-    uint32_t album_ = 0xFFFFFFFFu;
+    uint32_t track_ = 0xFFFFFFFFu;
     std::string title_, artist_, album_title_, clock_;
     int drawn_drift_ = 1 << 30, drawn_dim_ = -1;
     bool text_dirty_ = true, retry_ = false;

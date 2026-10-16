@@ -98,6 +98,7 @@ public:
     }
     int pivot() const { return pivot_; }
     void set_pivot(int p);
+    void open_first(int64_t now);
     ListView& pane() { return panes_[pivot_]; }
     const SectionModel* model() const { return models_[pivot_].get(); }
 

@@ -405,6 +405,8 @@ void App::select(int64_t now)
     }
     if (id == PageId::Hub && hub_.lists_stale(player_))
         hub_.sync_lists(player_);
+    if (id == PageId::Hub)
+        hub_.open_first(now);
     for (size_t i = 0; i < items_.size(); i++)
         items_[i].exit.run(now, 0, kOne, ms(tok::motion_homeOut), Curve::Linear,
                            std::abs((int)i - focus_) * ms(tok::motion_homeOutStagger));

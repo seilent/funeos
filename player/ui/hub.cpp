@@ -599,6 +599,14 @@ void Hub::set_pivot(int p)
     dirty_ = true;
 }
 
+void Hub::open_first(int64_t now)
+{
+    set_pivot(0);
+    panes_[0].set_focus(0, 0, now, false);
+    panes_[0].scroll().set(0);
+    dirty_ = true;
+}
+
 void Hub::draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip)
 {
     if (!draw_clipped(c, fonts_, st, s, x64, base, a, clip))

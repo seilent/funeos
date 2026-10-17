@@ -67,7 +67,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info)
         chmax = pcm_params_get_max(pp, PCM_PARAM_CHANNELS);
     }
     uint32_t channels = in.channels;
-    if (channels < chmin)
+    if (channels < std::max(chmin, 2u))
         channels = 2;
     if (chmax && channels > chmax) {
         if (pp)

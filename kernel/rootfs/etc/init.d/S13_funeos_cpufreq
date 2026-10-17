@@ -1,0 +1,55 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+s=$r/tmp/funeos-kernel-state
+k=$r/usr/data/funeos/kboot
+c=$r/sys/devices/system/cpu/cpu0/cpufreq
+g=$r/sys/devices/system/cpu/cpufreq/ondemand
+
+on() {
+    grep -qx "$1 yes" "$s" 2> /dev/null
+}
+
+start() {
+    if on cpufreq; then
+        insmod "$r/module_driver/v1_cpufreq.ko" > /dev/null 2>&1 || :
+    fi
+    grep -qx 'data mounted' "$s" 2> /dev/null || return 0
+    ( setsid sh "$0" wait < /dev/null > /dev/null 2>&1 & )
+}
+
+waiter() {
+    n=0
+    while [ ! -e "$r/tmp/funeos.booted" ]; do
+        n=$((n + 1))
+        [ $n -le 600 ] || return 0
+        sleep 1
+    done
+    if on cpufreq && [ -w "$c/scaling_governor" ]; then
+        echo ondemand > "$c/scaling_governor"
+        echo 100000 > "$g/sampling_rate"
+        echo 80 > "$g/up_threshold"
+    fi 2> /dev/null
+    n=0
+    up=0
+    while [ $up -lt 60 ]; do
+        n=$((n + 1))
+        [ $n -le 900 ] || return 0
+        if pidof funeos > /dev/null; then
+            up=$((up + 1))
+        else
+            up=0
+        fi
+        sleep 1
+    done
+    t=$(sed -n 's/^kboot //p' "$s" 2> /dev/null)
+    [ "${t:-0}" -lt 2 ] || return 0
+    echo 0 > "$k.tmp" && mv -f "$k.tmp" "$k"
+}
+
+case "$1" in
+    start) start ;;
+    wait) waiter ;;
+esac
+
+exit 0

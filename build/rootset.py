@@ -46,7 +46,7 @@ DIRS = {
     "player": ["firmware"],
     "v1": ["module_driver", "etc/ota_bin", "lib/firmware/bt_bcm", "lib/firmware/wifi_bcm", "etc/dbus-1"],
 }
-OVERLAYS = {"v1": "overlay-v1"}
+OVERLAYS = {"v1": "overlay-v1", "kernel": "kernel/rootfs"}
 NAMED_OK = {
     "player": {
         "usr/bin/sys_server": {"usr/bin/bt-adapter", "usr/bin/bt-connect", "usr/bin/bt-control", "usr/bin/bt-device",
@@ -170,8 +170,10 @@ bad = []
 for p in sorted(required):
     if p in deleted:
         bad.append(f"{p}: deleted")
-    elif p in overlay:
+    elif p in overlay and sources[p] != "kernel":
         bad.append(f"{p}: replaced by an overlay")
+    elif p in overlay:
+        continue
     elif p not in image:
         bad.append(f"{p}: missing from the image")
     elif image[p][1:3] != orig[p][1:3] or image_sha.get(p) != orig_sha.get(p):

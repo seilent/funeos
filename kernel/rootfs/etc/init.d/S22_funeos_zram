@@ -1,0 +1,31 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+s=$r/tmp/funeos-kernel-state
+z=$r/sys/block/zram0
+v=$r/proc/sys/vm
+
+start() {
+    grep -qx 'zram yes' "$s" 2> /dev/null || return 0
+    [ -e "$z/disksize" ] || return 0
+    {
+        echo lz4 > "$z/comp_algorithm"
+        echo 25165824 > "$z/disksize"
+        echo 8388608 > "$z/mem_limit"
+        echo 0 > "$v/page-cluster"
+        echo 2048 > "$v/min_free_kbytes"
+        echo 100 > "$v/swappiness"
+    } 2> /dev/null
+    n=20
+    while [ ! -e "$r/dev/zram0" ] && [ $n -gt 0 ]; do
+        n=$((n - 1))
+        sleep 0.1
+    done
+    mkswap "$r/dev/zram0" > /dev/null 2>&1 && swapon "$r/dev/zram0" > /dev/null 2>&1
+}
+
+case "$1" in
+    start) start ;;
+esac
+
+exit 0

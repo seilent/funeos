@@ -7,7 +7,18 @@ stock=${FUNEOS_V1_STOCK:-$work/tempotec-v1/v1.upt}
 dir=$work/v1
 out=$work/out/v1.upt
 image=funeos-fw
+mtd1=5242880
 mtd2=47185920
+kernel=${FUNEOS_V1_KERNEL:-${FUNEOS_KERNEL_OUT:-$repo-kernel-out}}
+[[ $kernel == stock || ! -d $kernel ]] || kernel=$(cd "$kernel" && pwd)
+if [[ $kernel == stock ]]; then
+    ksets=${FUNEOS_V1_SETS:-}
+else
+    ksets=${FUNEOS_V1_SETS-base,fb,audio-core,audio-card}
+fi
+ksets=$(echo $ksets | tr ' ' ',' | tr -s ,)
+ksets=${ksets#,}
+ksets=${ksets%,}
 chunk=524288
 shared=(usr/bin/funeos.sh etc/init.d/S92_03_start_music_player usr/libexec/funeos-bt/funeos-bt
     etc/funeos-bt/main.conf.in etc/funeos-bt/system.conf etc/funeos-bt/system.d/bluetooth.conf
@@ -25,6 +36,9 @@ usage: fw-v1.sh unpack
        fw-v1.sh verify
        fw-v1.sh all
 Stock image: \$FUNEOS_V1_STOCK (default work/tempotec-v1/v1.upt). Output: work/out/v1.upt.
+Kernel: \$FUNEOS_V1_KERNEL, a kernel/build.sh output dir (default the kernel/build.sh default output) or
+stock, with the \$FUNEOS_V1_SETS of kernel/modules.tsv (default base,fb,audio-core,audio-card, empty for the
+kernel set only).
 EOF
     exit 2
 }
@@ -103,19 +117,100 @@ player_files() {
     done
 }
 
+ximage() {
+    if [[ $kernel == stock ]]; then
+        echo "$dir/xImage"
+    else
+        echo "$kernel/xImage"
+    fi
+}
+
+kernel_check() {
+    local want have s
+    if [[ $kernel == stock ]]; then
+        [[ -z $ksets ]] || die "FUNEOS_V1_SETS needs a built kernel, not FUNEOS_V1_KERNEL=stock"
+        return
+    fi
+    [[ -f $kernel/xImage && -f $kernel/report.txt ]] ||
+        die "no kernel in $kernel, run kernel/build.sh all (FUNEOS_V1_KERNEL=stock for the stock kernel)"
+    want=$("$repo/kernel/build.sh" hash)
+    have=$(awk '$1 == "tree" {print $2}' "$kernel/report.txt")
+    [[ $have == "$want" ]] || die "kernel $kernel built from kernel/ tree $have, this tree is $want"
+    want=$(awk '$1 == "xImage" {print $3}' "$kernel/report.txt")
+    have=$(md5sum < "$kernel/xImage" | cut -c1-32)
+    [[ $have == "$want" ]] || die "kernel $kernel xImage md5 $have, report.txt has $want"
+    for s in ${ksets//,/ }; do
+        awk -F'\t' -v s="$s" 'NR > 1 && $1 == s {f = 1} END {exit !f}' "$repo/kernel/modules.tsv" ||
+            die "set $s is not in kernel/modules.tsv"
+    done
+    [[ -f $kernel/sets-need.txt ]] || die "no sets-need.txt in $kernel"
+    while IFS=$'\t' read -r s n; do
+        [[ ,$ksets, != *,$s,* || ,$ksets, == *,$n,* ]] || die "set $s needs set $n"
+    done < "$kernel/sets-need.txt"
+}
+
+krows() {
+    local s
+    [[ $kernel != stock ]] || return 0
+    for s in kernel $(tr , '\n' <<< "$ksets" | grep -vx kernel); do
+        awk -F'\t' -v s="$s" 'NR > 1 && $1 == s' "$repo/kernel/modules.tsv"
+    done
+}
+
+kernel_files() {
+    local g=$dir/kgen set module vendor file src from sets
+    rm -rf "$g"
+    [[ $kernel != stock ]] || return 0
+    while IFS=$'\t' read -r set module vendor file src; do
+        [[ $src == - ]] && continue
+        case $src in
+            out:*) from=$kernel/${src#out:} ;;
+            kernel/*) from=$repo/$src ;;
+            *) die "modules.tsv $file: source $src" ;;
+        esac
+        [[ -f $from ]] || die "modules.tsv $file: no $from"
+        install -D -m "$( [[ -x $from ]] && echo 775 || echo 664)" "$from" "$g/$file"
+        if [[ $vendor != - ]]; then
+            [[ -f $dir/rootfs/$vendor ]] || die "modules.tsv $file: no stock $vendor"
+            install -D -m 664 "$dir/rootfs/$vendor" "$g/module_driver/vendor/$(basename "$vendor")"
+        fi
+    done < <(krows)
+    mkdir -p "$g/etc"
+    {
+        awk '$1 == "tree" || $1 == "uname"' "$kernel/report.txt"
+        echo "xImage $(md5sum < "$kernel/xImage" | cut -c1-32)"
+        sets=${ksets//,/ }
+        echo "sets ${sets:-none}"
+    } > "$g/etc/funeos-kernel"
+}
+
+dropped() {
+    krows | awk -F'\t' '$5 == "-" {print $4}'
+}
+
 sources() {
     local p
     for p in "${shared[@]}"; do
         echo "$repo/overlay/player $p player"
     done
-    (cd "$repo/overlay-v1" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | sed "s|^|$repo/overlay-v1 |; s|$| v1|"
+    (cd "$repo/overlay-v1" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | grep -vxF -f <(dropped; echo /) |
+        sed "s|^|$repo/overlay-v1 |; s|$| v1|"
     (cd "$dir/gen" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | sed "s|^|$dir/gen |; s|$| build|"
+    if [[ -d $dir/kgen ]]; then
+        (cd "$dir/kgen" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | sed "s|^|$dir/kgen |; s|$| kernel|"
+    fi
 }
 
 cmd_pack() {
     local stage=$dir/stage iso=$dir/isotree p t from base src d part parts mode
     [[ -d $dir/rootfs && -f $dir/xImage ]] || die "no unpacked stock in $dir, run fw-v1.sh unpack"
+    kernel_check
+    (( $(stat -c %s "$(ximage)") <= mtd1 )) || die "xImage $(stat -c %s "$(ximage)") bytes, mtd1 holds $mtd1"
     player_files
+    kernel_files
+    while IFS= read -r p; do
+        [[ -f $repo/overlay-v1/$p ]] || die "modules.tsv drops $p, not an overlay-v1 file"
+    done < <(dropped)
     release "$dir"
     sudo -n rm -rf "$stage" "$iso"
     sudo -n cp -a "$dir/rootfs" "$stage"
@@ -172,7 +267,7 @@ cmd_pack() {
     }
     {
         printf 'ota_version=0\n\n'
-        chain xImage "$dir/xImage" kernel
+        chain xImage "$(ximage)" kernel
         chain rootfs.squashfs "$t" rootfs
     } > "$iso/ota_v0/ota_update.in"
     cp "$dir/iso/ota_v0/ota_v0.ok" "$iso/ota_v0/ota_v0.ok"
@@ -182,7 +277,7 @@ cmd_pack() {
     rm -f "$dir/v1.upt"
     podman run --rm -v "$dir:/w" "$image" genisoimage -quiet -J -r -V CDROM -sysid LINUX -o /w/v1.upt /w/isotree
     mv "$dir/v1.upt" "$out"
-    echo "fw-v1: $out rootfs $(stat -c %s "$t") of $mtd2 bytes, md5 $(md5sum < "$out" | cut -c1-32)"
+    echo "fw-v1: $out kernel $kernel${ksets:+ sets $ksets}, rootfs $(stat -c %s "$t") of $mtd2 bytes, md5 $(md5sum < "$out" | cut -c1-32)"
 }
 
 listing() {
@@ -194,6 +289,12 @@ cmd_verify() {
     local bad s92 p type mode from base want have got
     t=$dir/verify
     [[ -f $out ]] || die "no $out, run fw-v1.sh pack"
+    kernel_check
+    if [[ $kernel != stock ]]; then
+        want=${ksets//,/ }
+        have=$(awk '$1 == "sets" {$1 = ""; print substr($0, 2)}' "$dir/kgen/etc/funeos-kernel" 2> /dev/null)
+        [[ $have == "${want:-none}" ]] || die "$out packed with sets '$have', FUNEOS_V1_SETS gives '${want:-none}'"
+    fi
     release "$dir"
     sudo -n rm -rf "$t"
     mkdir -p "$t/iso" "$t/rs" "$t/rn"
@@ -203,17 +304,24 @@ cmd_verify() {
     diff <(files "$dir/iso") <(files "$t/iso") || die "iso file set differs from stock"
     cmp -s "$dir/iso/ota_config.in" "$t/iso/ota_config.in" && cmp -s "$dir/iso/ota_v0/ota_v0.ok" "$t/iso/ota_v0/ota_v0.ok" ||
         die "ota_config.in or ota_v0.ok differs from stock"
-    mask() { sed -E '/^img_name=rootfs/,/^$/ s/^img_(size|md5)=.*/img_\1=X/' "$1"; }
+    mask() {
+        if [[ $kernel == stock ]]; then
+            sed -E '/^img_name=rootfs/,/^$/ s/^img_(size|md5)=.*/img_\1=X/' "$1"
+        else
+            sed -E '/^img_name=(rootfs|xImage)/,/^$/ s/^img_(size|md5)=.*/img_\1=X/' "$1"
+        fi
+    }
     diff <(mask "$dir/iso/ota_v0/ota_update.in") <(mask "$t/iso/ota_v0/ota_update.in") ||
-        die "ota_update.in differs from stock beyond the rootfs size and md5"
+        die "ota_update.in differs from stock beyond the rootfs and kernel size and md5"
     echo "fw-v1: iso file set, ota_config.in, ota_v0.ok and ota_update.in as stock"
     walk "$t/iso/ota_v0" xImage "$t/xImage"
     walk "$t/iso/ota_v0" rootfs.squashfs "$t/rootfs.squashfs"
-    cmp -s "$t/xImage" "$dir/xImage" || die "xImage differs from stock"
+    cmp -s "$t/xImage" "$(ximage)" || die "xImage differs from $(ximage)"
+    (( $(stat -c %s "$t/xImage") <= mtd1 )) || die "xImage above $mtd1 bytes"
     (( $(stat -c %s "$t/rootfs.squashfs") <= mtd2 )) || die "rootfs above $mtd2 bytes"
     sb() { od -An -tu2 -j20 -N2 "$1" | tr -d ' '; od -An -tu4 -j12 -N4 "$1" | tr -d ' '; }
     [[ $(sb "$t/rootfs.squashfs") == "$(sb "$dir/rootfs.squashfs")" ]] || die "squashfs compression or block size differs from stock"
-    echo "fw-v1: xImage as stock, rootfs $(stat -c %s "$t/rootfs.squashfs") of $mtd2 bytes, lzo 128 KiB as stock"
+    echo "fw-v1: xImage as $kernel ($(md5sum < "$t/xImage" | cut -c1-8)), rootfs $(stat -c %s "$t/rootfs.squashfs") of $mtd2 bytes, lzo 128 KiB as stock"
     sudo -n mount -t squashfs -o loop,ro "$dir/rootfs.squashfs" "$t/rs"
     sudo -n mount -t squashfs -o loop,ro "$t/rootfs.squashfs" "$t/rn"
     listing "$t/rs" "$t/orig"
@@ -269,6 +377,11 @@ cmd_verify() {
         sudo -n test -x "$t/rn/$p" || die "$p not executable in the image"
     done
     echo "fw-v1: S92 starts funeos.sh, the launcher runs adbon first, adb and recovery tools in place"
+    if [[ $kernel != stock ]]; then
+        echo "fw-v1: kernel $(awk '$1 == "uname" {$1 = ""; print}' "$kernel/report.txt"), tree $(awk '$1 == "tree" {print $2}' "$kernel/report.txt")"
+        echo "fw-v1: sets ${ksets:-none}, replaced modules: $(krows | awk -F'\t' '$3 != "-" {printf "%s ", $3}')"
+        sudo -n cmp -s "$t/rn/etc/funeos-kernel" "$dir/kgen/etc/funeos-kernel" || die "/etc/funeos-kernel differs from the build"
+    fi
     echo "fw-v1: verify ok $out md5 $(md5sum < "$out" | cut -c1-32)"
 }
 
@@ -277,7 +390,7 @@ case ${1:-} in
     pack) cmd_pack ;;
     verify) cmd_verify ;;
     all)
-        [[ -d $dir/rootfs ]] || cmd_unpack
+        [[ -d $dir/rootfs ]] || { kernel_check; cmd_unpack; }
         cmd_pack
         cmd_verify
         ;;

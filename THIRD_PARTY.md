@@ -56,6 +56,18 @@ component in `/usr/share/doc/funeos/licenses/`, copied from these sources.
 | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
+## TempoTec V1 Kernel (`v1.upt`)
+
+| Component | Version | License | Upstream | Source asset |
+|---|---|---|---|---|
+| Linux, Ingenic X1600 SDK v6.0 (`xImage`) | 4.4.94 | GPL-2.0-only | ftp://ftp.ingenic.com.cn/DevSupport/X1600/01_SW/06_kernel4.4.94_X1600-sdk_v6.0-20240606/ (user `ingenic_public`, password `BFdg2f9B12`) | `ingenic-linux-kernel4.4.94-x1600-v6.0-20240606-kernel.tar.gz` (the SDK `kernel/kernel-4.4.94` tree) |
+| hiby-custom-kernel patches 0001 to 0018, `compare.py`, `Containerfile`, modules `sa_sound_hbc3000`, `codec_cs43198_dual` and `soc_fb` | `4c7d47e` | GPL-2.0-only | https://github.com/Jepl4r/hiby-custom-kernel | `funeos-kernel-<tree hash>.tar.gz` (`kernel/`: patches, configs, build scripts, and `kernel/dts/` with the device tree source the xImage was built from, decompiled from the stock V1 kernel) |
+| funeos kernel modules (`kernel/modules/`) | this repo | GPL-2.0-only | this repo | `funeos-kernel-<tree hash>.tar.gz` |
+| `hbc3000.fw` (HBC3000 FPGA image) | from the stock V1 `sa_sound_hbc3000.ko` | TempoTec, no license stated | stock V1 firmware | not attached (taken from the stock image at build) |
+
+`kernel/build.sh source DIR` writes both tarballs (`gzip -n`, fixed tar order and times) and prints their sha256;
+each release with a V1 kernel attaches them. `kernel/COPYING` is the kernel's GPL-2.0 text.
+
 ## Overlay Files
 
 | File | Derived from | License |
@@ -132,6 +144,10 @@ license where AAC patents apply.
 The release ships as built:
 - The `.upt` carries the Hidizs AP80's stock HiBy OS kernel unchanged and the part of its rootfs a funeos boot runs, the
   fonts `default.otf` and `Korean.ttf` included.
+- The TempoTec V1 `.upt` carries a kernel built here from the Ingenic SDK, or with `FUNEOS_V1_KERNEL=stock` the stock
+  kernel unchanged. Either way it loads the stock binary modules in `/module_driver` (`license=GPL` in their modinfo, no
+  source published) and the part of the stock rootfs a funeos boot runs; an image with the `audio-core` set (the
+  default) also carries `hbc3000.fw` from the stock `sa_sound_hbc3000.ko`.
 - `funeos` links libmad and libdemac (GPL-2.0-or-later) together with FDK AAC.
 - `bluealsad` links libbluetooth (GPL-2.0-or-later) and libopenaptx (GPL-3.0-or-later) together with FDK AAC.
 - libopenaptx's README adds use restrictions beyond GPL-3.0-or-later; `bluealsad` ships with it as built.

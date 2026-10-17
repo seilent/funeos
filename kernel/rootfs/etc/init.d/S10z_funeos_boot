@@ -1,0 +1,95 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+d=$r/usr/data
+f=$d/funeos
+s=$r/tmp/funeos-kernel-state
+w=50
+
+wait_for() {
+    n=$w
+    while [ ! -e "$1" ]; do
+        [ $n -gt 0 ] || return 1
+        n=$((n - 1))
+        sleep 0.1
+    done
+}
+
+mounted() {
+    grep -q "^[^ ]* $d ubifs " "$r/proc/mounts"
+}
+
+data() {
+    mounted && return 0
+    num=$(grep '"userdata"' "$r/proc/mtd" | cut -d: -f1)
+    num=${num#mtd}
+    [ -n "$num" ] || return 1
+    wait_for "$r/dev/mtd$num" && wait_for "$r/dev/ubi_ctrl" || return 1
+    if [ ! -e "$r/sys/class/ubi/ubi1" ]; then
+        ubiattach -m "$num" -d 1 > /dev/null 2>&1 || return 1
+    fi
+    wait_for "$r/dev/ubi1_0" || return 1
+    mount -o sync -t ubifs "$r/dev/ubi1_0" "$d" > /dev/null 2>&1 || return 1
+    mounted
+}
+
+num() {
+    v=$(cat "$1" 2> /dev/null)
+    case "$v" in
+        '' | *[!0-9]*) echo 0 ;;
+        *) echo "$v" ;;
+    esac
+}
+
+flag() {
+    [ "$1" = yes ] && [ ! -e "$f/dev/$2" ] && echo yes || echo no
+}
+
+start() {
+    kboot=0
+    vendor=no
+    zram=no
+    cpufreq=no
+    [ -e "$r/etc/init.d/S22_funeos_zram" ] && zram=yes
+    [ -e "$r/module_driver/v1_cpufreq.ko" ] && cpufreq=yes
+    if data; then
+        mount=mounted
+        kboot=$(num "$f/kboot")
+        mkdir -p "$f" && echo $((kboot + 1)) > "$f/kboot.tmp" && mv -f "$f/kboot.tmp" "$f/kboot"
+        [ -e "$f/dev/kvendor" ] && vendor=yes
+        zram=$(flag $zram nozram)
+        cpufreq=$(flag $cpufreq nocpufreq)
+    else
+        mount=failed
+    fi
+    if [ $mount = failed ] || [ "$kboot" -ge 2 ]; then
+        vendor=yes
+        zram=no
+        cpufreq=no
+    fi
+    {
+        grep '^tree \|^sets ' "$r/etc/funeos-kernel" 2> /dev/null
+        echo "kboot $kboot"
+        echo "data $mount"
+        echo "vendor $vendor"
+        echo "zram $zram"
+        echo "cpufreq $cpufreq"
+    } > "$s.tmp" && mv -f "$s.tmp" "$s"
+}
+
+retry() {
+    w=200
+    if data; then
+        sed -i 's/^data failed$/data late/' "$s" 2> /dev/null
+        echo "funeos-kernel: userdata mounted on the retry" > "$r/dev/kmsg"
+    else
+        echo "funeos-kernel: userdata not mounted, left unmounted, no erase" > "$r/dev/kmsg"
+    fi 2> /dev/null
+}
+
+case "$1" in
+    start) start ;;
+    retry) retry ;;
+esac
+
+exit 0

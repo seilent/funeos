@@ -1,0 +1,188 @@
+import glob
+import os
+import re
+import subprocess
+import sys
+
+VERMAGIC = "4.4.94+ preempt mod_unload MIPS32_R2 32BIT"
+NM = "mips-linux-gnu-nm"
+OBJCOPY = "mips-linux-gnu-objcopy"
+
+kernel, out, stock, sysmap, level = sys.argv[1:6]
+bad = []
+
+
+def table():
+    rows = []
+    for n, line in enumerate(open(os.path.join(kernel, "modules.tsv"))):
+        f = line.rstrip("\n").split("\t")
+        if n == 0 or not line.strip():
+            continue
+        if len(f) != 5:
+            sys.exit(f"check: modules.tsv line {n + 1}: {len(f)} fields, want 5")
+        rows.append(dict(zip(("set", "module", "vendor", "file", "source"), f)))
+    return rows
+
+
+def modinfo(ko):
+    r = subprocess.run([OBJCOPY, "-O", "binary", "--only-section=.modinfo", ko, "/dev/stdout"],
+                       capture_output=True, check=True)
+    info = {}
+    for item in r.stdout.split(b"\0"):
+        if b"=" in item:
+            k, v = item.decode(errors="replace").split("=", 1)
+            info.setdefault(k, []).append(v)
+    r = subprocess.run([NM, ko], capture_output=True, text=True, check=True)
+    for line in r.stdout.splitlines():
+        p = line.split()
+        if len(p) == 3 and p[2].startswith("__param_str_"):
+            info.setdefault("param", []).append(p[2][len("__param_str_"):])
+    return info
+
+
+def syms(ko):
+    r = subprocess.run([NM, ko], capture_output=True, text=True, check=True)
+    und, exp = set(), set()
+    for line in r.stdout.splitlines():
+        p = line.split()
+        if len(p) == 2 and p[0] == "U":
+            und.add(p[1])
+        elif len(p) == 3 and p[2].startswith("__ksymtab_"):
+            exp.add(p[2][len("__ksymtab_"):])
+    return und, exp
+
+
+def params(sh):
+    text = re.sub(r"\\\n", " ", open(sh, errors="replace").read())
+    found = []
+    for line in text.splitlines():
+        m = re.search(r"\binsmod\s+(\S+\.ko)\b(.*)", line)
+        if m:
+            names = re.findall(r"(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=", m.group(2))
+            found.append((os.path.basename(m.group(1))[:-3], names))
+    return found
+
+
+def source_path(src):
+    if src.startswith("out:"):
+        return os.path.join(out, src[4:])
+    if src.startswith("kernel/"):
+        return os.path.join(kernel, src[len("kernel/"):])
+    return None
+
+
+exports = set()
+for line in open(sysmap):
+    p = line.split()
+    if len(p) >= 3 and p[2].startswith("__ksymtab_"):
+        exports.add(p[2][len("__ksymtab_"):])
+
+vendor = {os.path.basename(k)[:-3]: k for k in sorted(glob.glob(os.path.join(stock, "module_driver", "*.ko")))}
+built = {os.path.basename(k)[:-3]: k for k in sorted(glob.glob(os.path.join(out, "modules", "*.ko")))}
+rows = table() if level == "all" else []
+info = {k: modinfo(p) for k, p in list(vendor.items()) + [("open:" + n, p) for n, p in built.items()]}
+vsyms = {n: syms(p) for n, p in vendor.items()}
+
+for n in built:
+    vm = info["open:" + n].get("vermagic", ["?"])[0].strip()
+    if vm != VERMAGIC:
+        bad.append(f"{n}.ko vermagic '{vm}'")
+vv = {info[n].get("vermagic", ["?"])[0].strip() for n in vendor}
+if vv != {VERMAGIC}:
+    bad.append(f"vendor vermagic {sorted(vv)}")
+print(f"check: {len(built)} built and {len(vendor)} vendor modules, vermagic {VERMAGIC}" if not bad else "check: vermagic mismatch")
+
+need = set()
+own = set()
+for n, (u, e) in vsyms.items():
+    need |= u
+    own |= e
+need -= own
+missing = sorted(need - exports)
+print(f"check: {len(vendor)} vendor modules import {len(need)} kernel symbols, {len(missing)} missing")
+bad += [f"vendor import {s} not exported by the kernel" for s in missing]
+open(os.path.join(out, "modules-need.txt"), "w").write("".join(s + "\n" for s in sorted(need)))
+
+for r in rows:
+    src = source_path(r["source"])
+    if r["source"] != "-" and (src is None or not os.path.exists(src)):
+        bad.append(f"modules.tsv {r['set']} {r['file']}: no source {r['source']}")
+    if r["module"] != "-" and r["module"] not in built:
+        bad.append(f"modules.tsv {r['set']} {r['file']}: module {r['module']} not built")
+    if r["vendor"] != "-" and not os.path.exists(os.path.join(stock, r["vendor"])):
+        bad.append(f"modules.tsv {r['set']} {r['file']}: no vendor file {r['vendor']}")
+
+sets = sorted({r["set"] for r in rows})
+provides = {}
+for r in rows:
+    if r["module"] in built:
+        for e in syms(built[r["module"]])[1]:
+            provides.setdefault(e, set()).add(r["set"])
+needs = {s: set() for s in sets}
+for r in rows:
+    if r["module"] in built:
+        for u in syms(built[r["module"]])[0] - exports:
+            needs[r["set"]] |= provides.get(u, set()) - {r["set"]}
+for s in sets:
+    if needs[s]:
+        print(f"check: set {s} needs {' '.join(sorted(needs[s]))}")
+open(os.path.join(out, "sets-need.txt"), "w").write("".join(f"{s}\t{n}\n" for s in sets for n in sorted(needs[s])))
+combos = []
+for c in [sorted({s} | needs[s]) for s in sets] + ([sets] if sets else []):
+    if c not in combos:
+        combos.append(c)
+for combo in combos:
+    mods = {n: ("vendor", vendor[n]) for n in vendor}
+    for r in rows:
+        if r["set"] in combo and r["module"] != "-" and r["module"] in built:
+            if r["vendor"] != "-":
+                mods.pop(os.path.basename(r["vendor"])[:-3], None)
+            mods[r["module"]] = ("open", built[r["module"]])
+    have = set(exports)
+    allsyms = {}
+    for n, (kind, p) in mods.items():
+        allsyms[n] = vsyms[n] if kind == "vendor" else syms(p)
+        have |= allsyms[n][1]
+    unresolved = 0
+    for n, (und, _) in allsyms.items():
+        for s in sorted(und - have):
+            bad.append(f"set {'+'.join(combo)}: {n}.ko imports {s}, nothing in the image exports it")
+            unresolved += 1
+        key = n if mods[n][0] == "vendor" else "open:" + n
+        for d in ",".join(info[key].get("depends", [""])).split(","):
+            if d and d not in mods:
+                bad.append(f"set {'+'.join(combo)}: {n}.ko depends on {d}, not in the image")
+    print(f"check: set {'+'.join(combo)}: {len(mods)} modules, {unresolved} unresolved imports")
+
+scripts = []
+for r in rows:
+    if r["file"].endswith(".sh") and r["source"] != "-":
+        scripts.append((r["file"], source_path(r["source"]), True))
+    if r["vendor"].endswith(".ko"):
+        base = r["vendor"][:-3]
+        for sh in glob.glob(os.path.join(stock, os.path.dirname(base), "*.sh")):
+            if any(k == os.path.basename(base) for k, _ in params(sh)):
+                scripts.append((os.path.relpath(sh, stock), sh, False))
+checked = 0
+for name, sh, ours in scripts:
+    for ko, names in params(sh):
+        cands = []
+        if "open:" + ko in info and any(r["module"] == ko for r in rows):
+            cands.append(("open", info["open:" + ko]))
+        if ko in info and (ours or not cands):
+            cands.append(("vendor", info[ko]))
+        if not cands:
+            bad.append(f"{name}: loads {ko}.ko, not in the image")
+        for kind, i in cands:
+            known = {p.split(":", 1)[0] for p in i.get("parmtype", []) + i.get("parm", [])} | set(i.get("param", []))
+            for p in names:
+                if p not in known:
+                    bad.append(f"{name}: {ko}.ko ({kind}) has no parameter {p}")
+            checked += 1
+print(f"check: {checked} load script and module pairs, parameters checked")
+
+if bad:
+    for b in bad:
+        print(f"check: FAIL {b}")
+    sys.exit(1)
+print("check: ok")

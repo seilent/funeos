@@ -194,6 +194,7 @@ compile() {
     "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-bipcheck" "$here/tools/bipcheck.cpp" \
         "$dir"/obj/bt_{bip,dbus,l2cap,sdp}.cpp.o "${ld[@]}"
     "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-fbprobe" "$here/tools/fbprobe.cpp"
+    "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-fbband" "$here/tools/fbband.cpp"
     "$cxx" "${flags[@]}" "$@" -o "$dir/funeos-fbmsg" "$here/tools/fbmsg.cpp" "$dir/obj/gfx_stb.cpp.o"
 }
 
@@ -222,7 +223,8 @@ build_mips() {
         -march=mips32r2 -static -DFD_ALSA "${dbus_inc[@]}"
     python3 "$here/audio/tests/rtcheck.py" "$aout/mips/rt-probe.map" "$out/mips/funeos.map"
     "$bin/mipsel-linux-strip" "$out/mips/funeos" "$out/mips/funeos-test" "$out/mips/funeos-gen" \
-        "$out/mips/funeos-btcheck" "$out/mips/funeos-bipcheck" "$out/mips/funeos-fbprobe" "$out/mips/funeos-fbmsg"
+        "$out/mips/funeos-btcheck" "$out/mips/funeos-bipcheck" "$out/mips/funeos-fbprobe" "$out/mips/funeos-fbband" \
+        "$out/mips/funeos-fbmsg"
     echo "build.sh: $out/mips/funeos $(stat -c %s "$out/mips/funeos") bytes"
 }
 

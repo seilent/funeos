@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+level=$1 jobs=$2 hash=$3
+k=/kernel
+o=/out
+sdk=$o/sdk
+src=$o/tree
+defconfig=x1600_halley6_module_base_linux_sfc_nand_defconfig
+dts=arch/mips/boot/dts/ingenic/x1600_halley6_module_base.dts
+case $level in
+    parity) frags=(required parity fs) ;;
+    all) frags=(required parity fs ram cpufreq) ;;
+    *) echo "kernel: level $level, want parity or all" >&2; exit 2 ;;
+esac
+rm -f "$o/report.txt"
+guard='^CONFIG_[A-Z0-9_]*(MTD|NAND|SFC|UBI|UBIFS|LZO|DEFLATE|ZLIB)[A-Z0-9_]*='
+
+if [[ ! -f $sdk/.ok ]]; then
+    echo "kernel: extracting the SDK kernel and toolchain"
+    rm -rf "$sdk"
+    mkdir -p "$sdk"
+    tar --no-same-owner -I lbzip2 -xf /sdk.tar.bz2 -C "$sdk" --strip-components=1 --wildcards \
+        '*/kernel/kernel-4.4.94/*' '*/prebuilts/toolchains/mips-gcc720-glibc229/*'
+    touch "$sdk/.ok"
+fi
+export PATH=$sdk/prebuilts/toolchains/mips-gcc720-glibc229/bin:$PATH
+command -v mips-linux-gnu-gcc > /dev/null || { echo "kernel: no toolchain in $sdk" >&2; exit 1; }
+
+stamp=$(cd "$k/patches" && ls | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-64)
+fresh=incremental
+if [[ $(cat "$src/.funeos-patches" 2> /dev/null) != "$stamp" ]]; then
+    fresh=fresh
+    echo "kernel: fresh tree (patch set changed or no tree)"
+    rm -rf "$src"
+    mkdir -p "$src"
+    rsync -a "$sdk/kernel/kernel-4.4.94/" "$src/"
+fi
+cd "$src"
+MK=(make ARCH=mips CROSS_COMPILE=mips-linux-gnu- "HOSTCC=gcc -fcommon")
+if [[ $fresh == fresh ]]; then
+    "${MK[@]}" mrproper > /dev/null
+    printf '+\n' > .scmversion
+    for p in "$k"/patches/0*.patch "$k"/patches/v1-*.patch; do
+        echo "kernel: patch $(basename "$p")"
+        patch -p1 -s < "$p"
+    done
+    echo "$stamp" > .funeos-patches
+fi
+
+"${MK[@]}" "$defconfig" > /dev/null
+dtc -q -I dtb -O dts -o "$o/stock.dts" "$o/stock/stock.dtb"
+sed -i 's/\\0/", "/g' "$o/stock.dts"
+cmp -s "$o/stock.dts" "$dts" || cp "$o/stock.dts" "$dts"
+"${MK[@]}" olddefconfig > /dev/null
+merge() {
+    local f files=()
+    for f in "$@"; do
+        files+=("$k/configs/v1-$f.config")
+    done
+    ./scripts/kconfig/merge_config.sh -m -O . .config "${files[@]}" | grep -E '^(Value|Previous|New|WARNING|warning)' || true
+    "${MK[@]}" olddefconfig > /dev/null
+}
+merge required parity fs
+cp .config "$o/config-parity.new"
+(( ${#frags[@]} == 3 )) || merge "${frags[@]:3}"
+
+lost=0
+for f in "${frags[@]}"; do
+    while IFS= read -r line; do
+        case $line in
+            CONFIG_*=*) opt=${line%%=*} want=$line ;;
+            "# CONFIG_"*" is not set") opt=${line#\# } opt=${opt%% *} want= ;;
+            *) continue ;;
+        esac
+        have=$(grep -E "^$opt=" .config || true)
+        if [[ $have != "$want" ]]; then
+            echo "kernel: v1-$f.config asked '${want:-$opt off}', got '${have:-off}'"
+            lost=1
+        fi
+    done < "$k/configs/v1-$f.config"
+done
+(( lost == 0 )) || { echo "kernel: requested options did not stick" >&2; exit 1; }
+for opt in PREEMPT MODULE_UNLOAD CPU_MIPS32_R2 32BIT; do
+    grep -q "^CONFIG_$opt=y" .config || { echo "kernel: CONFIG_$opt must be y" >&2; exit 1; }
+done
+! grep -q '^CONFIG_MODVERSIONS=y' .config || { echo "kernel: MODVERSIONS refuses the vendor modules" >&2; exit 1; }
+diff <(grep -E "$guard" "$o/config-parity.new") <(grep -E "$guard" .config) ||
+    { echo "kernel: MTD, NAND, SFC, UBI or UBIFS options differ from parity" >&2; exit 1; }
+echo "kernel: options ok, $(grep -cE "$guard" .config) MTD, NAND, SFC, UBI and UBIFS lines equal parity"
+
+echo "kernel: make -j$jobs xImage"
+"${MK[@]}" -j"$jobs" xImage
+mods=$o/modules.new
+rm -rf "$mods" "$o/ext"
+mkdir -p "$mods" "$o/ext"
+if grep -q '=m$' .config; then
+    "${MK[@]}" -j"$jobs" modules
+    sed 's|^kernel/||' modules.order | xargs -r cp -t "$mods/"
+fi
+for d in "$k"/modules/*/; do
+    [[ $level == all && -f $d/Makefile ]] || continue
+    m=$(basename "$d")
+    cp -r "$d" "$o/ext/$m"
+    "${MK[@]}" M="$o/ext/$m" modules
+    cp "$o/ext/$m"/*.ko "$mods/"
+done
+
+cp arch/mips/boot/zcompressed/xImage "$o/xImage.new"
+cp System.map "$o/System.map"
+cp .config "$o/config"
+mv "$o/config-parity.new" "$o/config-parity"
+rm -rf "$o/modules"
+mv "$mods" "$o/modules"
+mkdir -p "$o/firmware"
+python3 "$k/hbc3000fw.py" /stock/module_driver/sa_sound_hbc3000.ko "$o/firmware/hbc3000.fw"
+python3 "$k/check.py" "$k" "$o" /stock "$o/System.map" "$level"
+if [[ $level == all ]]; then
+    python3 "$k/kctl.py" /stock/module_driver/x1600_tempotec_v1_sound_card.ko /stock/module_driver/codec_cs43198_dual.ko -- \
+        "$o/modules/x1600_tempotec_v1_sound_card.ko" "$o/modules/codec_cs43198_dual.ko"
+fi
+c=$o/cmp
+rm -rf "$c"
+mkdir -p "$c/out" "$c/boards/v1"
+cp "$o/System.map" "$c/out/System.map-v1"
+cp "$o/xImage.new" "$c/out/xImage-v1"
+cp "$o/stock/stock.dtb" "$o/stock/stock.kallsyms" "$c/boards/v1/"
+cp "$o/modules-need.txt" "$c/boards/v1/"
+python3 "$k/tools/compare.py" --kit "$c" --tree "$src" --name v1 --model v1 > "$o/compare.txt"
+grep -q 'not exported by the new kernel: 0$' "$o/compare.txt" || { echo "kernel: vendor imports missing" >&2; exit 1; }
+grep -q 'IDENTICAL to stock' "$o/compare.txt" || { echo "kernel: device tree differs from stock" >&2; exit 1; }
+mv "$o/xImage.new" "$o/xImage"
+{
+    echo "tree $hash"
+    echo "level $level"
+    echo "configs ${frags[*]}"
+    echo "patches $stamp"
+    echo "build $fresh"
+    echo "uname $(sed -n 's/.*UTS_RELEASE "\(.*\)"/\1/p' include/generated/utsrelease.h) $(sed -n 's/.*UTS_VERSION "\(.*\)"/\1/p' include/generated/compile.h)"
+    echo "xImage $(stat -c %s "$o/xImage") $(md5sum < "$o/xImage" | cut -c1-32)"
+    for m in "$o"/modules/*.ko; do
+        [[ -f $m ]] && echo "module $(basename "$m") $(md5sum < "$m" | cut -c1-32)"
+    done
+} > "$o/report.txt"
+echo "kernel: ok"

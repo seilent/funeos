@@ -142,8 +142,14 @@ The scripts fetch the Bootlin musl toolchain and every source by pinned sha256 i
 `work/out/funeos-player.upt`. `build/kverify.sh` (passwordless `sudo -n`, the `nandsim` module) mounts each image
 and checks it against stock.
 
-TempoTec V1: `BOARD=v1 player/build.sh`, then `build/fw-v1.sh all` (passwordless `sudo -n`) writes `work/out/v1.upt`
-from the stock `work/tempotec-v1/v1.upt` and checks it against stock.
+TempoTec V1: `kernel/fetch.sh` once, then `kernel/build.sh all`, `BOARD=v1 player/build.sh` and `build/fw-v1.sh all`
+(passwordless `sudo -n`) writes `work/out/v1.upt` from the stock `work/tempotec-v1/v1.upt` and checks it against stock.
+
+The V1 kernel builds from Ingenic's X1600 SDK (`kernel/fetch.sh` downloads it, about 1 GB) with `kernel/build.sh` in a
+podman container, output beside the checkout in `<checkout>-kernel-out` (`FUNEOS_KERNEL_OUT`). `build/fw-v1.sh`
+puts that kernel in the image with every module set of `kernel/modules.tsv`. `FUNEOS_V1_KERNEL` picks another kernel
+output, `FUNEOS_V1_SETS` the sets (`audio-card` needs `audio-core`, empty for the kernel set only).
+`FUNEOS_V1_KERNEL=stock` keeps the stock kernel and modules.
 
 ## License
 

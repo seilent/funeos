@@ -1,0 +1,401 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(dirname "$here")
+init=$here/rootfs/etc/init.d
+bbdir=$(BOARD=v1 "$repo/build/busybox.sh") || exit 1
+
+stub() {
+    local name=$1 body=$2
+    printf '#!/bin/sh\necho "%s $*" >> "$FUNEOS_ROOT/ev/calls"\n%s\n' "$name" "$body" > "$root/stub/$name"
+    chmod 755 "$root/stub/$name"
+}
+
+mkroot() {
+    root=$base/$1
+    rm -rf "$root"
+    mkdir -p "$root"/{stub,ev,tmp,proc,dev,etc,usr/data,module_driver,sys/class/ubi,sys/block/zram0,proc/sys/vm}
+    mkdir -p "$root"/sys/devices/system/cpu/cpu0/cpufreq "$root"/sys/devices/system/cpu/cpufreq/ondemand
+    printf 'dev:    size   erasesize  name\nmtd5: 00080000 00020000 "ota"\nmtd6: 02d00000 00020000 "userdata"\n' > "$root/proc/mtd"
+    : > "$root/proc/mounts"
+    : > "$root/dev/mtd6"
+    : > "$root/dev/ubi_ctrl"
+    printf 'tree abc123\nuname 4.4.94+ #1\nxImage 0f\nsets base\n' > "$root/etc/funeos-kernel"
+    : > "$root/ev/calls"
+    mkdir -p "$root/etc/init.d"
+    cp "$init"/* "$root/etc/init.d/"
+    : > "$root/module_driver/v1_cpufreq.ko"
+    stub ubiattach 'mkdir -p "$FUNEOS_ROOT/sys/class/ubi/ubi1"; : > "$FUNEOS_ROOT/dev/ubi1_0"'
+    stub mount 'echo "$5 $6 ubifs rw,sync 0 0" >> "$FUNEOS_ROOT/proc/mounts"'
+    stub flash_erase 'exit 0'
+    stub ubimkvol 'exit 0'
+    stub mount_ubifs.sh 'exit 0'
+    stub insmod 'exit 0'
+    stub mkswap 'exit 0'
+    stub swapon 'exit 0'
+    stub pidof 'exit 0'
+    stub sleep 'exit 0'
+}
+
+run() {
+    env -i HOME=/ FUNEOS_ROOT="$root" PATH="$root/stub:$bbdir" "$bbdir/busybox" sh "$@"
+}
+
+state() { grep "^$1 " "$root/tmp/funeos-kernel-state" 2> /dev/null | cut -d' ' -f2-; }
+kboot() { cat "$root/usr/data/funeos/kboot" 2> /dev/null || echo missing; }
+called() { grep -q "^$1" "$root/ev/calls"; }
+kmsg() { grep -q "$1" "$root/dev/kmsg" 2> /dev/null; }
+s21() {
+    run "$init/S21mount_ubifs" start
+    rc=$?
+}
+expect() {
+    local what=$1
+    shift
+    "$@" || fails+=("$what")
+}
+eq() { [[ $1 == "$2" ]]; }
+boot() {
+    run "$init/S10z_funeos_boot" start
+    rc=$?
+}
+
+finish() {
+    if ((${#fails[@]})); then
+        printf 'FAIL %s: %s\n' "$1" "$(IFS=';'; echo "${fails[*]}")" > "$base/results/$1"
+    else
+        echo "PASS $1" > "$base/results/$1"
+    fi
+}
+
+t_first_boot() {
+    mkroot first_boot
+    boot
+    expect "exit 0" eq "$rc" 0
+    expect "attach userdata as ubi1" called "ubiattach -m 6 -d 1"
+    expect "mount sync ubifs" called "mount -o sync -t ubifs $root/dev/ubi1_0 $root/usr/data"
+    expect "kboot 1" eq "$(kboot)" 1
+    expect "state kboot 0" eq "$(state kboot)" 0
+    expect "data mounted" eq "$(state data)" mounted
+    expect "open set" eq "$(state vendor)" no
+    expect "zram on" eq "$(state zram)" yes
+    expect "cpufreq on" eq "$(state cpufreq)" yes
+    expect "kernel id" eq "$(state tree)" abc123
+    expect "sets" eq "$(state sets)" base
+    expect "no erase" eval '! called flash_erase'
+    finish first_boot
+}
+
+t_counter() {
+    local k want
+    mkroot counter
+    for k in 0 1 2 5; do
+        mkdir -p "$root/usr/data/funeos"
+        echo $k > "$root/usr/data/funeos/kboot"
+        : > "$root/proc/mounts"
+        boot
+        want=no
+        ((k >= 2)) && want=yes
+        expect "kboot $k bumps" eq "$(kboot)" $((k + 1))
+        expect "kboot $k vendor $want" eq "$(state vendor)" $want
+        expect "kboot $k zram" eq "$(state zram)" "$([[ $want == yes ]] && echo no || echo yes)"
+        expect "kboot $k cpufreq" eq "$(state cpufreq)" "$([[ $want == yes ]] && echo no || echo yes)"
+    done
+    echo garbage > "$root/usr/data/funeos/kboot"
+    boot
+    expect "garbage reads 0" eq "$(state kboot)" 0
+    expect "garbage bumps to 1" eq "$(kboot)" 1
+    finish counter
+}
+
+t_flags() {
+    local f
+    mkroot flags
+    mkdir -p "$root/usr/data/funeos/dev"
+    for f in kvendor nozram nocpufreq; do
+        rm -f "$root"/usr/data/funeos/dev/* "$root/usr/data/funeos/kboot"
+        : > "$root/usr/data/funeos/dev/$f"
+        : > "$root/proc/mounts"
+        boot
+        expect "$f vendor" eq "$(state vendor)" "$([[ $f == kvendor ]] && echo yes || echo no)"
+        expect "$f zram" eq "$(state zram)" "$([[ $f == nozram ]] && echo no || echo yes)"
+        expect "$f cpufreq" eq "$(state cpufreq)" "$([[ $f == nocpufreq ]] && echo no || echo yes)"
+    done
+    finish flags
+}
+
+t_attach_fails() {
+    mkroot attach_fails
+    stub ubiattach 'exit 1'
+    boot
+    expect "exit 0" eq "$rc" 0
+    expect "data failed" eq "$(state data)" failed
+    expect "tripped vendor" eq "$(state vendor)" yes
+    expect "tripped zram" eq "$(state zram)" no
+    expect "tripped cpufreq" eq "$(state cpufreq)" no
+    expect "not mounted" eq "$(cat "$root/proc/mounts")" ""
+    expect "no mount call" eval '! called mount'
+    expect "no erase" eval '! called flash_erase'
+    expect "no kboot" eq "$(kboot)" missing
+    finish attach_fails
+}
+
+t_mount_fails() {
+    mkroot mount_fails
+    stub mount 'exit 255'
+    boot
+    expect "exit 0" eq "$rc" 0
+    expect "data failed" eq "$(state data)" failed
+    expect "tripped" eq "$(state vendor)" yes
+    expect "no erase" eval '! called flash_erase'
+    finish mount_fails
+}
+
+t_no_nodes() {
+    mkroot no_nodes
+    rm -f "$root/dev/mtd6" "$root/stub/sleep"
+    SECONDS=0
+    boot
+    expect "exit 0" eq "$rc" 0
+    expect "data failed" eq "$(state data)" failed
+    expect "no attach" eval '! called ubiattach'
+    expect "bounded" eval '((SECONDS < 10))'
+    rm -f "$root/proc/mtd"
+    : > "$root/proc/mtd"
+    boot
+    expect "no userdata partition" eq "$(state data)" failed
+    finish no_nodes
+}
+
+t_already_mounted() {
+    mkroot already_mounted
+    echo "$root/dev/ubi1_0 $root/usr/data ubifs rw,sync 0 0" > "$root/proc/mounts"
+    mkdir -p "$root/sys/class/ubi/ubi1" "$root/usr/data/funeos"
+    echo 1 > "$root/usr/data/funeos/kboot"
+    boot
+    expect "no attach" eval '! called ubiattach'
+    expect "no mount" eval '! called mount'
+    expect "mounted" eq "$(state data)" mounted
+    expect "kboot 2" eq "$(kboot)" 2
+    finish already_mounted
+}
+
+t_s21() {
+    mkroot s21
+    echo "/dev/ubi1_0 /usr/data ubifs rw,sync 0 0" > "$root/proc/mounts"
+    s21
+    expect "exit 0 mounted" eq "$rc" 0
+    expect "skips when mounted" eval '! called mount_ubifs.sh'
+    : > "$root/proc/mounts"
+    rm -f "$root/etc/funeos-kernel"
+    s21
+    expect "exit 0 stock image" eq "$rc" 0
+    expect "stock path on a stock image" called "mount_ubifs.sh userdata /usr/data/"
+    finish s21
+}
+
+t_s21_no_state() {
+    mkroot s21_no_state
+    stub ubiattach 'exit 1'
+    rm -f "$root/tmp/funeos-kernel-state"
+    s21
+    expect "exit 0" eq "$rc" 0
+    expect "retried the attach" called "ubiattach -m 6 -d 1"
+    expect "no stock mount_ubifs.sh" eval '! called mount_ubifs.sh'
+    expect "no erase" eval '! called flash_erase'
+    expect "unmounted" eq "$(cat "$root/proc/mounts")" ""
+    expect "logged" kmsg "left unmounted, no erase"
+    finish s21_no_state
+}
+
+t_base_absent() {
+    mkroot base_absent
+    rm -f "$root/module_driver/v1_cpufreq.ko" "$root/etc/init.d/S22_funeos_zram"
+    boot
+    expect "mounted" eq "$(state data)" mounted
+    expect "open set" eq "$(state vendor)" no
+    expect "no zram without S22" eq "$(state zram)" no
+    expect "no cpufreq without the module" eq "$(state cpufreq)" no
+    expect "kboot counts" eq "$(kboot)" 1
+    finish base_absent
+}
+
+t_s21_attach_fails() {
+    mkroot s21_attach_fails
+    stub ubiattach 'exit 1'
+    boot
+    s21
+    expect "exit 0" eq "$rc" 0
+    expect "retried the attach" eq "$(grep -c '^ubiattach' "$root/ev/calls")" 2
+    expect "no stock mount_ubifs.sh" eval '! called mount_ubifs.sh'
+    expect "no erase" eval '! called flash_erase'
+    expect "no ubimkvol" eval '! called ubimkvol'
+    expect "unmounted" eq "$(cat "$root/proc/mounts")" ""
+    expect "state data failed" eq "$(state data)" failed
+    expect "logged" kmsg "left unmounted, no erase"
+    finish s21_attach_fails
+}
+
+t_s21_mount_fails() {
+    mkroot s21_mount_fails
+    stub mount 'exit 255'
+    boot
+    s21
+    expect "exit 0" eq "$rc" 0
+    expect "retried the mount" eq "$(grep -c '^mount ' "$root/ev/calls")" 2
+    expect "no stock mount_ubifs.sh" eval '! called mount_ubifs.sh'
+    expect "no erase" eval '! called flash_erase'
+    expect "state data failed" eq "$(state data)" failed
+    expect "logged" kmsg "left unmounted, no erase"
+    finish s21_mount_fails
+}
+
+t_s21_retry_mounts() {
+    mkroot s21_retry_mounts
+    stub ubiattach 'mkdir -p "$FUNEOS_ROOT/sys/class/ubi/ubi1"'
+    boot
+    expect "first try failed" eq "$(state data)" failed
+    : > "$root/dev/ubi1_0"
+    s21
+    expect "exit 0" eq "$rc" 0
+    expect "mounted on the retry" eq "$(cut -d' ' -f2 "$root/proc/mounts")" "$root/usr/data"
+    expect "state data late" eq "$(state data)" late
+    expect "still tripped" eq "$(state vendor)" yes
+    expect "no stock mount_ubifs.sh" eval '! called mount_ubifs.sh'
+    expect "no erase" eval '! called flash_erase'
+    expect "logged" kmsg "mounted on the retry"
+    finish s21_retry_mounts
+}
+
+waited() {
+    local n
+    for n in $(seq 1 100); do
+        [[ $(kboot) == "$1" ]] && return 0
+        /bin/sleep 0.05
+    done
+    return 1
+}
+
+t_s13() {
+    local c=sys/devices/system/cpu/cpu0/cpufreq g=sys/devices/system/cpu/cpufreq/ondemand
+    mkroot s13
+    boot
+    echo performance > "$root/$c/scaling_governor"
+    : > "$root/tmp/funeos.booted"
+    run "$init/S13_funeos_cpufreq" start
+    expect "exit 0" eq "$?" 0
+    expect "loads v1_cpufreq" called "insmod $root/module_driver/v1_cpufreq.ko"
+    expect "kboot 0 after funeos ran" waited 0
+    expect "ondemand" eq "$(cat "$root/$c/scaling_governor")" ondemand
+    expect "sampling_rate" eq "$(cat "$root/$g/sampling_rate" 2> /dev/null)" 100000
+    expect "up_threshold" eq "$(cat "$root/$g/up_threshold" 2> /dev/null)" 80
+    finish s13
+}
+
+t_s13_tripped() {
+    mkroot s13_tripped
+    mkdir -p "$root/usr/data/funeos"
+    echo 2 > "$root/usr/data/funeos/kboot"
+    boot
+    : > "$root/tmp/funeos.booted"
+    run "$init/S13_funeos_cpufreq" wait
+    expect "exit 0" eq "$?" 0
+    expect "no insmod on a tripped boot" eval '! called insmod'
+    expect "kboot kept at 3" eq "$(kboot)" 3
+    finish s13_tripped
+}
+
+t_s13_off() {
+    local c=sys/devices/system/cpu/cpu0/cpufreq
+    mkroot s13_off
+    mkdir -p "$root/usr/data/funeos/dev"
+    : > "$root/usr/data/funeos/dev/nocpufreq"
+    boot
+    echo performance > "$root/$c/scaling_governor"
+    : > "$root/tmp/funeos.booted"
+    run "$init/S13_funeos_cpufreq" start
+    expect "exit 0" eq "$?" 0
+    expect "no insmod" eval '! called insmod'
+    expect "kboot still cleared" waited 0
+    expect "governor untouched" eq "$(cat "$root/$c/scaling_governor")" performance
+    finish s13_off
+}
+
+t_s13_no_funeos() {
+    mkroot s13_no_funeos
+    stub pidof 'exit 1'
+    boot
+    : > "$root/tmp/funeos.booted"
+    run "$init/S13_funeos_cpufreq" wait
+    expect "exit 0" eq "$?" 0
+    expect "kboot kept" eq "$(kboot)" 1
+    rm -f "$root/tmp/funeos.booted"
+    stub pidof 'exit 0'
+    run "$init/S13_funeos_cpufreq" wait
+    expect "never booted, kboot kept" eq "$(kboot)" 1
+    rm -f "$root/tmp/funeos-kernel-state"
+    run "$init/S13_funeos_cpufreq" start
+    expect "no state exit 0" eq "$?" 0
+    expect "no state no insmod" eval '! called insmod'
+    finish s13_no_funeos
+}
+
+t_s22() {
+    local z=sys/block/zram0 v=proc/sys/vm
+    mkroot s22
+    boot
+    : > "$root/$z/disksize"
+    : > "$root/dev/zram0"
+    run "$init/S22_funeos_zram" start
+    expect "exit 0" eq "$?" 0
+    expect "lz4" eq "$(cat "$root/$z/comp_algorithm")" lz4
+    expect "24 MB" eq "$(cat "$root/$z/disksize")" 25165824
+    expect "mem_limit 8 MB" eq "$(cat "$root/$z/mem_limit")" 8388608
+    expect "page-cluster 0" eq "$(cat "$root/$v/page-cluster")" 0
+    expect "min_free_kbytes 2048" eq "$(cat "$root/$v/min_free_kbytes")" 2048
+    expect "swappiness 100" eq "$(cat "$root/$v/swappiness")" 100
+    expect "mkswap" called "mkswap $root/dev/zram0"
+    expect "swapon" called "swapon $root/dev/zram0"
+    finish s22
+}
+
+t_s22_off() {
+    mkroot s22_off
+    mkdir -p "$root/usr/data/funeos/dev"
+    : > "$root/usr/data/funeos/dev/nozram"
+    boot
+    : > "$root/sys/block/zram0/disksize"
+    run "$init/S22_funeos_zram" start
+    expect "exit 0" eq "$?" 0
+    expect "disksize untouched" eq "$(cat "$root/sys/block/zram0/disksize")" ""
+    expect "no swapon" eval '! called swapon'
+    rm -f "$root/tmp/funeos-kernel-state"
+    run "$init/S22_funeos_zram" start
+    expect "no state exit 0" eq "$?" 0
+    finish s22_off
+}
+
+tests=$(declare -F | awk '{print $3}' | grep '^t_' | sed 's/^t_//')
+[[ $# -gt 0 ]] && tests="$*"
+mkdir -p "$repo/bench/out"
+base=$(mktemp -d "$repo/bench/out/boot.XXXXXX") || exit 1
+mkdir -p "$base/results"
+for t in $tests; do
+    (fails=(); "t_$t") > "$base/$t.log" 2>&1 &
+done
+wait
+pass=0
+fail=0
+for t in $tests; do
+    if [[ -f $base/results/$t ]]; then
+        cat "$base/results/$t"
+        grep -q '^PASS' "$base/results/$t" && pass=$((pass + 1)) || fail=$((fail + 1))
+    else
+        echo "FAIL $t: no result, see $base/$t.log"
+        fail=$((fail + 1))
+    fi
+done
+echo "boot-test: $pass passed, $fail failed"
+((fail == 0)) || { echo "boot-test: roots and logs kept in $base"; exit 1; }
+rm -rf "$base"

@@ -1,0 +1,22 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+
+case "$1" in
+  start)
+	if grep -q '^[^ ]* /usr/data ubifs ' "$r/proc/mounts"; then
+		:
+	elif [ -e "$r/etc/funeos-kernel" ]; then
+		sh "$r/etc/init.d/S10z_funeos_boot" retry
+	else
+		mount_ubifs.sh userdata /usr/data/
+	fi
+	;;
+  stop|restart|reload)
+	;;
+  *)
+	echo "Usage: $0 {start|stop|restart}"
+	exit 1
+esac
+
+exit 0

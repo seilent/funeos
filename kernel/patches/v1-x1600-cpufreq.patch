@@ -1,0 +1,8 @@
+--- a/arch/mips/xburst/Kconfig
++++ b/arch/mips/xburst/Kconfig
+@@ -84,4 +84,5 @@
+ 	select PINCTRL_INGENIC_LEGACY_GPIO
+ 	select CLKSRC_INGENIC_SYS_OST
+ 	select MMU_NOTIFIER
++	select CPU_SUPPORTS_CPUFREQ
+ endchoice

@@ -88,13 +88,13 @@ name=${self##*/}
 r=${self%/usr/bin/$name}
 r=${r%/usr/libexec/funeos-bt/$name}
 log() { echo "$(cut -d' ' -f1 /proc/uptime) $name $*" >> "$r/ev/bt.log"; }
-rf() { cat "$r/sys/class/rfkill/rfkill0/state"; }
+rf() { cat "$r/sys/class/rfkill/rfkill2/state"; }
 delay() { [[ -r $r/ev/delay.$name ]] && sleep "$(cat "$r/ev/delay.$name")"; }
 case $name in
     bt_init)
         log "run rfkill $(rf)"
         delay
-        echo 1 > "$r/sys/class/rfkill/rfkill0/state"
+        echo 1 > "$r/sys/class/rfkill/rfkill2/state"
         : > "$r/tmp/bt_init_ok"
         log done
         exit 0
@@ -130,17 +130,25 @@ while :; do sleep 1 & wait $!; done
 EOF
 }
 
+rf_tree() {
+    echo wlan > "$root/sys/class/rfkill/rfkill0/type"
+    echo 1 > "$root/sys/class/rfkill/rfkill0/state"
+    echo bluetooth > "$root/sys/class/rfkill/rfkill2/type"
+    echo 0 > "$root/sys/class/rfkill/rfkill2/state"
+}
+
 bt_root() {
     local f
     mkdir -p "$root"/usr/libexec/funeos-bt "$root"/usr/share/funeos "$root"/etc/funeos-bt \
-        "$root"/sys/class/rfkill/rfkill0 "$root"/sys/class/bluetooth "$root"/var/run "$root"/usr/resource "$root"/dev
+        "$root"/sys/class/rfkill/rfkill0 "$root"/sys/class/rfkill/rfkill2 "$root"/sys/class/bluetooth "$root"/var/run \
+        "$root"/usr/resource "$root"/dev
     cp "$fbt" "$root/usr/libexec/funeos-bt/funeos-bt"
     cp "$repo/overlay/player/etc/funeos-bt/main.conf.in" "$repo/overlay/player/etc/funeos-bt/system.conf" \
         "$root/etc/funeos-bt/"
     cp "$s40" "$root/etc/init.d/S40"
     cp "$rootfs/etc/csr8811.psr" "$root/etc/csr8811.psr"
     : > "$root/usr/resource/bt_name"
-    echo 0 > "$root/sys/class/rfkill/rfkill0/state"
+    rf_tree
     for f in usr/bin/dbus-daemon usr/bin/bccmd usr/bin/hciattach usr/bin/bt_init usr/bin/bt_done \
         usr/bin/sa_config usr/libexec/funeos-bt/bluetoothd usr/libexec/funeos-bt/bluealsad; do
         fake_bt > "$root/$f"
@@ -154,7 +162,8 @@ fbt_run() {
 
 btlog() { cat "$root/ev/bt.log" 2>/dev/null; }
 btcount() { btlog | grep -c -- "$1"; }
-rfk() { cat "$root/sys/class/rfkill/rfkill0/state"; }
+rfk() { cat "$root/sys/class/rfkill/rfkill2/state"; }
+wlan_rfk() { cat "$root/sys/class/rfkill/rfkill0/state"; }
 btpid() { cut -d' ' -f1 "$root/tmp/funeos-bt/$1.pid" 2>/dev/null; }
 bt_up() { [[ -e $root/tmp/funeos-bt.ok ]] && alive "$(btpid bluetoothd)"; }
 bt_down() {
@@ -1253,17 +1262,18 @@ t_bt_name_escapes() {
 
 t_bt_rfkill_off() {
     mkroot bt_rfkill_off
-    echo 0 > "$root/sys/class/rfkill/rfkill0/state"
-    touch -d @1000 "$root/sys/class/rfkill/rfkill0/state"
+    echo 0 > "$root/sys/class/rfkill/rfkill2/state"
+    touch -d @1000 "$root/sys/class/rfkill/rfkill2/state"
     fbt_run stop
     expect "stop rc 0" eq $? 0
-    expect "rfkill already 0: not written" eq "$(stat -c %Y "$root/sys/class/rfkill/rfkill0/state")" 1000
+    expect "rfkill already 0: not written" eq "$(stat -c %Y "$root/sys/class/rfkill/rfkill2/state")" 1000
     fbt_run init
     expect "init from rfkill 0" bt_up
     expect "rfkill 1 after init" eq "$(rfk)" 1
     expect "psload after rfkill 1" eq "$(btcount 'psload rfkill 1')" 1
     fbt_run stop
     expect "rfkill 0 after stop" eq "$(rfk)" 0
+    expect "wlan rfkill untouched" eq "$(wlan_rfk)" 1
     expect "stack down" bt_down
     finish bt_rfkill_off
 }
@@ -1397,13 +1407,13 @@ card_case() {
 v1_bt() {
     local f
     mkdir -p "$root"/usr/libexec/funeos-bt "$root"/etc/funeos-bt "$root"/sys/class/rfkill/rfkill0 \
-        "$root"/sys/class/bluetooth "$root"/var/run "$root"/usr/resource "$root"/usr/data "$root"/lib/firmware/bt_bcm \
+        "$root"/sys/class/rfkill/rfkill2 "$root"/sys/class/bluetooth "$root"/var/run "$root"/usr/resource "$root"/usr/data "$root"/lib/firmware/bt_bcm \
         "$root/sys/devices/platform/md_ingenic,mmc.0/mmc_host/mmc0/mmc0:0001/mmc0:0001:2"
     cp "$fbt" "$root/usr/libexec/funeos-bt/funeos-bt"
     cp "$repo/overlay/player/etc/funeos-bt/main.conf.in" "$repo/overlay/player/etc/funeos-bt/system.conf" \
         "$root/etc/funeos-bt/"
     cp "$rootfs/usr/resource/bt_name" "$root/usr/resource/bt_name"
-    echo 0 > "$root/sys/class/rfkill/rfkill0/state"
+    rf_tree
     for f in usr/bin/dbus-daemon usr/bin/brcm_patchram_plus usr/libexec/funeos-bt/bluetoothd \
         usr/libexec/funeos-bt/bluealsad; do
         fake_bt > "$root/$f"
@@ -1434,6 +1444,7 @@ t_v1_bt() {
     expect "init rc 0" eq $? 0
     expect "stack up" bt_up
     expect "rfkill 1" eq "$(rfk)" 1
+    expect "wlan rfkill untouched" eq "$(wlan_rfk)" 1
     expect "bus before the chip" order "dbus-daemon start" "brcm_patchram_plus start"
     expect "chip before bluetoothd" order "brcm_patchram_plus start" "bluetoothd start"
     expect "vendor 0x00: 1030 hcd, stored address" eq "$(v1_patch)" \

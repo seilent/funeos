@@ -45,6 +45,7 @@ constexpr bool kMuteByVolume = false;
 constexpr VolumeLaw kVolumeLaw = VolumeLaw::Attenuation;
 constexpr bool kVolumeCurve = false;
 constexpr int kVolumeFloorDb2 = 0;
+constexpr int kDopCapVolume = 120;
 constexpr bool kPcmCleared = true;
 constexpr int kOutputPortPcm = 2;
 constexpr int kOutputPortDop = 2;

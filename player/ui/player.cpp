@@ -32,6 +32,8 @@ std::vector<uint8_t> bytes(const std::string& s) { return std::vector<uint8_t>(s
 
 constexpr int kVolumeSpan = -board::kVolumeFloorDb2;
 static_assert(!board::kVolumeCurve || (99 <= kVolumeSpan && kVolumeSpan <= 198), "step 1 sits from -49.5 to -99 dB");
+static_assert(board::kDopCapVolume == (board::kVolumeCurve ? fa::kMaxVolume - kVolumeSpan : fa::kSafeVolume),
+              "the dop cap is step 1 on a curve, 120 otherwise");
 
 constexpr std::array<uint8_t, 101> volume_table()
 {
@@ -51,18 +53,33 @@ constexpr std::array<uint8_t, 101> kVolumeSteps = volume_table();
 int volume_percent(int control)
 {
     if constexpr (board::kVolumeCurve) {
-        if (control <= 0)
-            return 0;
         int s = 100;
-        while (s > 1 && kVolumeSteps[(size_t)s] > control)
+        while (s > 0 && kVolumeSteps[(size_t)s] > control)
             s--;
         return s;
     }
     return (std::clamp(control, 0, fa::kMaxVolume) * 100 + fa::kMaxVolume / 2) / fa::kMaxVolume;
 }
 
+int snap_volume(int n, int dir)
+{
+    n = std::clamp(n, 0, fa::kMaxVolume);
+    if constexpr (board::kVolumeCurve) {
+        int s = volume_percent(n);
+        if (kVolumeSteps[(size_t)s] == n)
+            return n;
+        return kVolumeSteps[(size_t)(dir > 0 || (dir == 0 && s == 0) ? s + 1 : s)];
+    }
+    return n;
+}
+
 int volume_step(int control, int detents, int pct)
 {
+    if constexpr (board::kVolumeCurve) {
+        int v = snap_volume(control, detents);
+        if (detents != 0 && v != std::clamp(control, 0, fa::kMaxVolume))
+            return v;
+    }
     int p = std::clamp(volume_percent(control) + detents * pct, 0, 100);
     int v = percent_volume(p);
     if (detents > 0 && v <= control)
@@ -173,11 +190,15 @@ void Player::start_volume(bool headphones, int power_on_pct, int max_pct)
     else if (!saved)
         v = fa::kSafeVolume;
     bool known = (saved || fixed) && headphones;
-    vol_ = std::min(known ? v : std::min(v, fa::kSafeVolume), max_);
+    vol_ = snap_volume(std::min(known ? v : std::min(v, fa::kSafeVolume), max_), 0);
     if (eng_)
         eng_->set_volume(vol_, true);
-    log_info("funeos: volume %d (%s%s, max %d)\n", vol_, fixed ? "fixed" : saved ? "saved" : "stock",
-             known ? "" : ", clamped to 120", max_);
+    const char* from = fixed ? "fixed" : saved ? "saved" : "stock";
+    if (known)
+        log_info("funeos: volume %d (%s, max %d)\n", vol_, from, max_);
+    else
+        log_info("funeos: volume %d (%s, clamped to %d, max %d)\n", vol_, from, snap_volume(fa::kSafeVolume, 0),
+                 max_);
 }
 
 void Player::set_max_volume(int pct)
@@ -511,7 +532,7 @@ void Player::step_volume(int detents, int64_t now)
 
 void Player::set_volume(int v, int64_t now)
 {
-    v = std::max(0, std::min(v, full_ ? fa::kMaxVolume : max_));
+    v = snap_volume(std::min(v, full_ ? fa::kMaxVolume : max_), 0);
     if (v == vol_)
         return;
     vol_ = v;
@@ -693,7 +714,7 @@ bool Player::tick(int64_t now)
                 rate_key_ = ev.track;
                 out_format_ = ev.sink.format;
             } else if (ev.type == fa::EngineEvent::VolumeCapped) {
-                vol_ = std::min(vol_, fa::kSafeVolume);
+                vol_ = snap_volume(std::min(vol_, board::kDopCapVolume), 0);
                 eng_->set_volume(vol_, true);
                 vol_changed_ = now;
             } else if (ev.type == fa::EngineEvent::DecodeFailed || ev.type == fa::EngineEvent::ReadFailed) {

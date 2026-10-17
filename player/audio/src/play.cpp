@@ -275,7 +275,7 @@ int main(int argc, char** argv)
             case EngineEvent::Decoding:
                 break;
             case EngineEvent::VolumeCapped:
-                printf("volume capped at %d for the dop switch\n", kSafeVolume);
+                printf("volume capped at %d for the dop switch\n", fd::board::kDopCapVolume);
                 break;
             case EngineEvent::DecodeFailed:
                 printf("decode failed: %s\n", path_of(ev.track).c_str());

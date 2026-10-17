@@ -617,10 +617,10 @@ void Engine::output_loop()
             mix_sync(MixMute, 0);
         if (vol_target >= 0)
             vol_cur = std::min(vol_cur, vol_target);
-        if (last_dop != dop && std::max(vol_target, vol_cur) > kSafeVolume) {
-            vol_cur = std::min(vol_cur, kSafeVolume);
-            if (vol_target > kSafeVolume) {
-                vol_target = kSafeVolume;
+        if (last_dop != dop && std::max(vol_target, vol_cur) > fd::board::kDopCapVolume) {
+            vol_cur = std::min(vol_cur, fd::board::kDopCapVolume);
+            if (vol_target > fd::board::kDopCapVolume) {
+                vol_target = fd::board::kDopCapVolume;
                 vol_capped = true;
                 EngineEvent ev;
                 ev.type = EngineEvent::VolumeCapped;
@@ -903,8 +903,8 @@ void Engine::output_loop()
                 continue;
             }
             if (oc.type == OutputCmd::Volume) {
-                vol_capped = vol_capped && oc.value > kSafeVolume;
-                vol_target = vol_capped ? kSafeVolume : oc.value;
+                vol_capped = vol_capped && oc.value > fd::board::kDopCapVolume;
+                vol_target = vol_capped ? fd::board::kDopCapVolume : oc.value;
                 if (vol_cur >= 0 && (fade_at || !open) && !(live && open)) {
                     vol_cur = vol_target;
                     if (fade_at)

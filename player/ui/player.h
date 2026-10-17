@@ -24,6 +24,7 @@ class Persist;
 int volume_percent(int control);
 int volume_step(int control, int detents, int pct);
 int percent_volume(int pct);
+int snap_volume(int n, int dir);
 int replay_gain(const LibTrack& t, ReplayGain mode);
 bool album_continues(const LibTrack& a, const LibTrack& b, const char* title);
 

@@ -215,7 +215,8 @@ void ArtistStore::rebuild()
                 continue;
             ArtistEntry e;
             char* end = nullptr;
-            e.key = strtoull(fn.substr(0, 16).c_str(), &end, 16);
+            std::string hex = fn.substr(0, 16);
+            e.key = strtoull(hex.c_str(), &end, 16);
             struct stat st;
             if (!end || *end || stat((sub + "/" + fn).c_str(), &st) != 0)
                 continue;

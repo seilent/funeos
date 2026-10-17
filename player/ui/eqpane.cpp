@@ -1,0 +1,402 @@
+#include "eqpane.h"
+
+#include <algorithm>
+
+#include "accent.h"
+#include "size.h"
+
+namespace fd {
+
+namespace {
+
+constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+constexpr int ms_of(fx t) { return t >> kFxBits; }
+int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
+
+const char* kFieldTitles[4] = {"type", "frequency", "gain", "q"};
+
+uint64_t row_key(const EqPane::ERow& r) { return (uint64_t)r.kind * 1000 + (uint64_t)(r.band + 1) * 10 + (uint64_t)r.field + 1; }
+
+std::string field_text(const EqBandI& b, EqField f)
+{
+    switch (f) {
+    case EqField::Type:
+        return eq_type_text(b.type, false);
+    case EqField::Freq:
+        return eq_freq_text(b.milli_hz);
+    case EqField::Gain:
+        return eq_gain_text(b.gain10, true);
+    case EqField::Q:
+        return eq_q_text(b.q100);
+    }
+    return "";
+}
+
+}
+
+uint64_t EqPane::Rows::key(int row, int) const { return row_key(v[(size_t)row]); }
+
+bool EqPane::Rows::find(uint64_t k, int& row, int& col) const
+{
+    for (int r = 0; r < count(); r++)
+        if (key(r, 0) == k) {
+            row = r;
+            col = 0;
+            return true;
+        }
+    return false;
+}
+
+void EqPane::start() { list_.attach(&rows_, sz().settingsPitch, tok::contentTop, tok::canvasH); }
+
+void EqPane::open(EqStore* store, int output, int64_t now)
+{
+    store_ = store;
+    output_ = output;
+    swaps_.clear();
+    enter_at_ = -1;
+    editing_ = false;
+    open_ = -1;
+    rows_.v.clear();
+    build(now);
+    list_.set_focus(0, 0, now, false);
+    list_.scroll().set(0);
+    cancel_touch();
+    dirty_ = true;
+}
+
+void EqPane::sync(int64_t now)
+{
+    if (!store_ || store_->rev() == rev_)
+        return;
+    build(now);
+}
+
+void EqPane::close(int64_t now)
+{
+    editing_ = false;
+    open_ = -1;
+    build(now);
+}
+
+void EqPane::reset(int64_t now)
+{
+    open_ = -1;
+    build(now);
+    list_.set_focus(0, 0, now, false);
+    list_.scroll().set(0);
+}
+
+void EqPane::build(int64_t now)
+{
+    std::vector<ERow> out;
+    int p = output_;
+    bool graphic = store_ && store_->graphic(p);
+    out.push_back({ERow::Mode, -1, EqField::Type, "mode", graphic ? "graphic" : "parametric"});
+    if (!graphic)
+        out.push_back({ERow::Profile, -1, EqField::Type, "profile", store_ ? store_->profile_text(p) : "off"});
+    if (graphic) {
+        open_ = -1;
+        out.push_back({ERow::Preset, -1, EqField::Type, "preset", store_->preset(p)});
+        if (store_->preset(p) != "off") {
+            const EqProfileI& g = store_->graphic_profile(p);
+            out.push_back({ERow::Auto, -1, EqField::Type, "preamp", eq_gain_text(g.preamp10, false)});
+            for (int i = 0; i < fa::kEqBands; i++)
+                out.push_back({ERow::Gain, i, EqField::Gain, eq_freq_text(g.bands[i].milli_hz),
+                               eq_gain_text(store_->gain(p, i), true)});
+        }
+    } else if (store_ && store_->listed(p)) {
+        const EqProfileI& pr = store_->shown(p);
+        out.push_back({ERow::Preamp, -1, EqField::Type, "preamp", eq_gain_text(pr.preamp10, false)});
+        for (int i = 0; i < fa::kEqBands; i++) {
+            out.push_back({ERow::Band, i, EqField::Type, "band " + std::to_string(i + 1), eq_band_text(pr.bands[i])});
+            if (i != open_)
+                continue;
+            for (int f = 0; f < 4; f++)
+                out.push_back({ERow::Sub, i, (EqField)f, kFieldTitles[f], field_text(pr.bands[i], (EqField)f)});
+        }
+    } else {
+        open_ = -1;
+    }
+    for (const ERow& r : out) {
+        uint64_t k = row_key(r);
+        auto it = std::find_if(swaps_.begin(), swaps_.end(), [&](const auto& s) { return s.first == k; });
+        if (it == swaps_.end()) {
+            swaps_.push_back({k, {r.value, "", -1}});
+        } else if (it->second.at >= 0) {
+            it->second.next = r.value;
+        } else if (it->second.shown != r.value) {
+            it->second.next = r.value;
+            it->second.at = now;
+        }
+    }
+    rows_.v = std::move(out);
+    list_.reset_model(&rows_, now);
+    if (editing_ && list_.focus_key() != edit_key_)
+        editing_ = false;
+    rev_ = store_ ? store_->rev() : 0;
+    dirty_ = true;
+}
+
+void EqPane::begin_edit()
+{
+    const ERow& r = rows()[(size_t)list_.focus_row()];
+    if (!store_ || r.kind == ERow::Band || r.kind == ERow::Auto)
+        return;
+    edit_key_ = row_key(r);
+    edit_ = store_->snapshot(output_);
+    editing_ = true;
+    dirty_ = true;
+}
+
+void EqPane::confirm()
+{
+    editing_ = false;
+    dirty_ = true;
+}
+
+bool EqPane::cancel(int64_t now)
+{
+    if (!editing_)
+        return false;
+    revert(now);
+    return true;
+}
+
+void EqPane::revert(int64_t now)
+{
+    if (!editing_)
+        return;
+    editing_ = false;
+    store_->restore(output_, edit_, now);
+    build(now);
+}
+
+bool EqPane::step_value(int delta, bool coarse, int64_t now)
+{
+    if (!editing_ || !store_)
+        return false;
+    const ERow r = rows()[(size_t)list_.focus_row()];
+    int p = output_;
+    bool ok = false;
+    if (r.kind == ERow::Mode)
+        ok = !coarse && store_->cycle_mode(p, now);
+    else if (r.kind == ERow::Preset)
+        ok = !coarse && store_->cycle_preset(p, delta, now);
+    else if (r.kind == ERow::Gain)
+        ok = store_->step_gain(p, r.band, delta, coarse, now);
+    else if (r.kind == ERow::Profile)
+        ok = !coarse && store_->cycle_profile(p, delta, now);
+    else if (r.kind == ERow::Preamp)
+        ok = store_->step_preamp(p, delta, coarse, now);
+    else if (r.kind == ERow::Sub)
+        ok = store_->step_band(p, r.band, r.field, delta, coarse, now);
+    if (!ok)
+        return false;
+    bool listed = r.kind == ERow::Preset ? store_->preset(p) != "off" : store_->listed(p);
+    int at = list_.focus_row();
+    int before = list_.model()->count();
+    build(now);
+    int after = list_.model()->count();
+    bool opened = (r.kind == ERow::Profile || r.kind == ERow::Preset) && listed && before == at + 1;
+    if ((r.kind == ERow::Mode || opened) && after > at + 1) {
+        enter_at_ = now;
+        enter_from_ = at + 1;
+        enter_to_ = after - 1;
+    }
+    return true;
+}
+
+bool EqPane::coarse(int delta, int64_t now)
+{
+    if (!editing_)
+        return false;
+    step_value(delta, true, now);
+    return true;
+}
+
+bool EqPane::edit_tap(int64_t now)
+{
+    pos64 y = (pos64)(touch_y_ - tok::contentTop) + list_.offset();
+    if (touch_y_ >= tok::contentTop && y / list_.pitch() == list_.focus_row())
+        return step_value(touch_x_ < tok::canvasW / 2 ? -1 : 1, false, now);
+    confirm();
+    return false;
+}
+
+void EqPane::activate(int64_t now)
+{
+    const ERow& r = rows()[(size_t)list_.focus_row()];
+    if (r.kind != ERow::Band) {
+        begin_edit();
+        return;
+    }
+    int b = r.band;
+    if (open_ == b) {
+        open_ = -1;
+        build(now);
+        return;
+    }
+    open_ = b;
+    build(now);
+    int at = list_.focus_row();
+    enter_at_ = now;
+    enter_from_ = at + 1;
+    enter_to_ = at + 4;
+    list_.ensure_visible(now);
+}
+
+void EqPane::cancel_touch()
+{
+    drop_touch();
+    list_.cancel();
+}
+
+fx EqPane::enter_of(int row, int64_t now) const
+{
+    if (enter_at_ < 0 || row < enter_from_ || row > enter_to_)
+        return kOne;
+    int64_t e = now - enter_at_ -
+                (int64_t)std::min(row - enter_from_, ms_of(tok::motion_listChangeCap)) * ms_of(tok::motion_listChangeStagger);
+    int d = ms_of(tok::motion_listChange);
+    if (e <= 0)
+        return 0;
+    if (e >= d)
+        return kOne;
+    return curve(Curve::Decel, (fx)(e * kOne / d));
+}
+
+fx EqPane::swap_alpha(uint64_t key, int64_t now) const
+{
+    auto it = std::find_if(swaps_.begin(), swaps_.end(), [&](const auto& s) { return s.first == key; });
+    if (it == swaps_.end() || it->second.at < 0)
+        return kOne;
+    int d = ms_of(tok::motion_valueChange);
+    int64_t e = now - it->second.at;
+    if (e < d)
+        return fx_lerp(kOne, tok::motion_valueDip, (fx)(e * kOne / d));
+    if (e < 2 * d)
+        return fx_lerp(tok::motion_valueDip, kOne, (fx)((e - d) * kOne / d));
+    return kOne;
+}
+
+bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
+{
+    const ERow& r = rows_.v[(size_t)i];
+    fx enter = enter_of(i, now);
+    int shift = enter < kOne ? to64(fx_mul(kOne - enter, tok::motion_listChangeShift)) : 0;
+    int h = px(sz().settingsPitch);
+    bool sub = r.kind == ERow::Sub;
+    TextStyle ts = sub ? sz().settingsSub.style() : sz().settingsItem.style();
+    if (sub)
+        ts.tcase = Case::Upper;
+    fx mix = list_.row_alpha(i, now, kOne, 0);
+    fx ta = sub ? fx_lerp(tok::type_settingsSub_alphaDim, tok::type_settingsSub_alpha, mix)
+                : fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix);
+    int asc = fonts_.ascent(ts.px);
+    int base = top + (h - asc - fonts_.descent(ts.px)) / 2 + asc;
+    int x64 = to64(tok::hubEdge) + shift;
+    bool ok = fonts_.draw(c, ts, r.title.c_str(), x64, base, kWhite, alpha256(fx_mul(ta, enter)));
+    uint64_t k = row_key(r);
+    auto it = std::find_if(swaps_.begin(), swaps_.end(), [&](const auto& s) { return s.first == k; });
+    const std::string& v = it != swaps_.end() && it->second.at >= 0 ? it->second.shown : r.value;
+    if (v.empty())
+        return ok;
+    TextStyle vs = sz().settingsValue.style();
+    int slot_x = ((x64 + fonts_.width64(ts, r.title.c_str())) >> 6) + px(tok::eqValueGap);
+    int right64 = to64(tok::canvasW - tok::hubEdge) + shift;
+    bool edit = editing_ && focused;
+    fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, mix);
+    fx a = fx_mul(fx_mul(edit ? kOne : va, swap_alpha(k, now)), enter);
+    Rect keep = c.clip();
+    c.set_clip(Rect{slot_x, top, kPortraitW, top + h}.intersect(keep));
+    if (!c.clip().empty())
+        ok = fonts_.draw(c, vs, v.c_str(), right64 - fonts_.width64(vs, v.c_str()), base, edit ? accent() : kWhite,
+                         alpha256(a)) &&
+             ok;
+    c.set_clip(keep);
+    return ok;
+}
+
+bool EqPane::draw_content(Canvas& c, int64_t now, bool hide_focus)
+{
+    for (auto& s : swaps_)
+        if (s.second.at >= 0 && now - s.second.at >= ms_of(tok::motion_valueChange)) {
+            s.second.shown = s.second.next;
+            if (now - s.second.at >= 2 * ms_of(tok::motion_valueChange))
+                s.second.at = -1;
+        }
+    if (enter_at_ >= 0 && enter_of(enter_to_, now) >= kOne)
+        enter_at_ = -1;
+    int n = list_.model()->count();
+    if (n == 0)
+        return true;
+    if (!hide_focus)
+        draw_focus_bar(c, px64((pos64)list_.top() + list_.bar_top(now) - list_.offset()), list_.pitch());
+    bool ok = true;
+    for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
+        int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
+        if (!draw_row(c, r, top, now, r == list_.focus_row()))
+            ok = false;
+    }
+    return ok;
+}
+
+bool EqPane::animating(int64_t now, int64_t drawn_at) const
+{
+    if (dirty_ || list_.animating(now) || list_.animating(drawn_at) || list_.dragging() || enter_at_ >= 0)
+        return true;
+    for (const auto& s : swaps_)
+        if (s.second.at >= 0)
+            return true;
+    return false;
+}
+
+EqPane::Act EqPane::event(const Event& e, int64_t now)
+{
+    switch (e.kind) {
+    case Ev::KnobCw:
+    case Ev::KnobCcw: {
+        int d = e.kind == Ev::KnobCw ? 1 : -1;
+        if (editing_)
+            return step_value(-d, false, now) ? Act::Changed : Act::None;
+        list_.move(d, now);
+        return Act::None;
+    }
+    case Ev::KnobSelect:
+        if (editing_)
+            confirm();
+        else
+            activate(now);
+        return Act::None;
+    case Ev::TouchDown:
+        touch_down_ = true;
+        touch_x_ = e.x;
+        touch_y_ = e.y;
+        touch_list_ = e.y >= tok::contentTop && !editing_;
+        if (touch_list_)
+            list_.press(e.x, e.y, now);
+        return Act::None;
+    case Ev::TouchMove:
+        if (touch_list_)
+            list_.move_touch(e.x, e.y, now);
+        return Act::None;
+    case Ev::TouchUp: {
+        if (!touch_down_)
+            return Act::None;
+        touch_down_ = false;
+        if (touch_list_) {
+            touch_list_ = false;
+            int row = -1, col = 0;
+            if (list_.release(e.x, e.y, now, row, col) && row >= 0)
+                activate(now);
+            return Act::None;
+        }
+        return touch_tap(touch_x_, touch_y_, e.x, e.y) ? Act::Tap : Act::None;
+    }
+    default:
+        return Act::None;
+    }
+}
+
+}

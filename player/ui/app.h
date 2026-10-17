@@ -67,6 +67,7 @@ public:
     const std::vector<std::string>& sheet_verbs() const { return sheet_verbs_; }
     HistoryPage& history_page() { return history_; }
     EqPage& eq_page() { return eq_; }
+    EqPane* eq_pane();
     BtPage& bt_page() { return bt_page_; }
     PairPage& pair_page() { return pair_page_; }
     void set_bt(BtSend* s, bool page = true);

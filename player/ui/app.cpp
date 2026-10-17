@@ -2357,8 +2357,8 @@ void App::knob_back(int64_t now)
         settings_act(settings_.event({Ev::KnobSelect, now}, now), now);
         return;
     }
-    if (top() == PageId::Eq && eq_.editing()) {
-        eq_.confirm();
+    if (EqPane* q = eq_pane(); q && q->editing()) {
+        q->confirm();
         return;
     }
     if (top() == PageId::Bt && bt_page_.back_key() != BtPage::Act::Back)
@@ -2379,6 +2379,8 @@ bool App::exit_gated(PageId id) const
         return false;
     }
 }
+
+EqPane* App::eq_pane() { return top() == PageId::Eq ? &eq_.eq_pane() : nullptr; }
 
 void App::user_back(int64_t now)
 {
@@ -2456,8 +2458,9 @@ void App::vol_key(const Event& e, int64_t now)
     vol_tab_[v] = vol_held_[v] = false;
     if (!tap)
         return;
-    if (phase_ == Phase::Page && top() == PageId::Eq && eq_.editing() && over_ == Over::None) {
-        if (eq_.coarse(v ? -1 : 1, now))
+    EqPane* q = phase_ == Phase::Page && over_ == Over::None ? eq_pane() : nullptr;
+    if (q && q->editing()) {
+        if (q->coarse(v ? -1 : 1, now))
             eq_changed(now);
         return;
     }
@@ -2623,8 +2626,8 @@ void App::handle(Event e, int64_t now)
         end_hold(hb);
         return;
     }
-    if ((e.kind == Ev::Prev || e.kind == Ev::Next) && phase_ == Phase::Page && top() == PageId::Eq &&
-        over_ == Over::None && eq_.coarse(e.kind == Ev::Next ? 1 : -1, now)) {
+    EqPane* q = phase_ == Phase::Page && over_ == Over::None ? eq_pane() : nullptr;
+    if ((e.kind == Ev::Prev || e.kind == Ev::Next) && q && q->coarse(e.kind == Ev::Next ? 1 : -1, now)) {
         eq_changed(now);
         return;
     }

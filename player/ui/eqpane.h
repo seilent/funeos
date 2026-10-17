@@ -1,0 +1,92 @@
+#pragma once
+#include <string>
+#include <vector>
+
+#include "../core/input.h"
+#include "../gfx/canvas.h"
+#include "../gfx/font.h"
+#include "eqstore.h"
+#include "list.h"
+#include "rows.h"
+
+namespace fd {
+
+class EqPane {
+public:
+    enum class Act { None, Changed, Tap };
+    struct ERow {
+        enum Kind { Profile, Preamp, Band, Sub, Mode, Preset, Auto, Gain } kind = Profile;
+        int band = -1;
+        EqField field = EqField::Type;
+        std::string title, value;
+    };
+
+    explicit EqPane(Fonts& f) : fonts_(f) {}
+    void start();
+    void open(EqStore* store, int output, int64_t now);
+    void sync(int64_t now);
+    void close(int64_t now);
+    void reset(int64_t now);
+    void confirm();
+    bool cancel(int64_t now);
+    void revert(int64_t now);
+    bool coarse(int delta, int64_t now);
+    bool edit_tap(int64_t now);
+    Act event(const Event& e, int64_t now);
+    bool draw_content(Canvas& c, int64_t now, bool hide_focus);
+    bool animating(int64_t now, int64_t drawn_at) const;
+    bool settled() const { return !list_.moving() && !list_.pressed() && !touch_down_; }
+    bool pressed_item() const { return touch_list_ && list_.pressed_row() >= 0; }
+    void drop_touch() { touch_list_ = touch_down_ = false; }
+    void cancel_touch();
+    bool dirty() const { return dirty_; }
+    void drawn() { dirty_ = false; }
+    bool editing() const { return editing_; }
+    int output() const { return output_; }
+    fx touch_x() const { return touch_x_; }
+    fx touch_y() const { return touch_y_; }
+    ListView& list() { return list_; }
+    const ListView& list() const { return list_; }
+    const std::vector<ERow>& rows() const { return rows_.v; }
+    int open_band() const { return open_; }
+
+private:
+    struct Rows : ListModel {
+        std::vector<ERow> v;
+        int count() const override { return (int)v.size(); }
+        void fill(int, Row&) const override {}
+        uint64_t key(int row, int) const override;
+        bool find(uint64_t key, int& row, int& col) const override;
+    };
+    struct Swap {
+        std::string shown, next;
+        int64_t at = -1;
+    };
+
+    void build(int64_t now);
+    bool step_value(int delta, bool coarse, int64_t now);
+    void begin_edit();
+    void activate(int64_t now);
+    bool draw_row(Canvas& c, int i, int top, int64_t now, bool focused);
+    fx enter_of(int row, int64_t now) const;
+    fx swap_alpha(uint64_t key, int64_t now) const;
+
+    Fonts& fonts_;
+    EqStore* store_ = nullptr;
+    int output_ = 0;
+    Rows rows_;
+    ListView list_;
+    int open_ = -1;
+    uint32_t rev_ = 0;
+    std::vector<std::pair<uint64_t, Swap>> swaps_;
+    int64_t enter_at_ = -1;
+    int enter_from_ = -1, enter_to_ = -1;
+    bool editing_ = false;
+    uint64_t edit_key_ = 0;
+    EqSnap edit_;
+    bool dirty_ = true;
+    bool touch_list_ = false, touch_down_ = false;
+    fx touch_x_ = 0, touch_y_ = 0;
+};
+
+}

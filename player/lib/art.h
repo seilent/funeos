@@ -187,6 +187,11 @@ public:
         std::lock_guard<std::mutex> l(mu_);
         upd_reserve_ = bytes;
     }
+    void set_update_free(int64_t bytes)
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        upd_free_ = bytes;
+    }
     bool take_update(UpdDone& out);
     void art_get(GetJob j);
     bool take_get(GetDone& out);
@@ -285,6 +290,7 @@ private:
     } upd_;
     bool upd_sweep_ = true;
     uint64_t upd_reserve_ = kUpdReserve;
+    int64_t upd_free_ = -1;
     std::deque<GetJob> gets_;
     std::deque<GetDone> get_done_;
     std::atomic<bool> holding_{false};

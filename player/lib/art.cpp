@@ -1287,6 +1287,8 @@ UpdCode ArtService::upd_begin(const UpdJob& j, uint32_t& offset)
     {
         std::lock_guard<std::mutex> l(mu_);
         reserve = upd_reserve_;
+        if (upd_free_ >= 0)
+            free_b = (uint64_t)upd_free_;
     }
     if ((uint64_t)(j.size - len) + reserve > free_b) {
         if (!resume) {

@@ -125,13 +125,13 @@ lib=(bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/l
     link/library.cpp ui/linklib.cpp
     sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
     ui/detail.cpp ui/eqpane.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp
-    ui/overlay.cpp ui/pages.cpp ui/pairpage.cpp ui/player.cpp ui/pledit.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
+    ui/keyboard.cpp ui/overlay.cpp ui/pages.cpp ui/pairpage.cpp ui/player.cpp ui/pledit.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
     ui/saver.cpp ui/settings.cpp ui/size.cpp ui/tiles.cpp
     ui/linkset.cpp ui/rowdesc.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
     tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp tests/cue_test.cpp tests/link_test.cpp tests/art_test.cpp
-    tests/linkset_test.cpp tests/linklib_test.cpp)
+    tests/linkset_test.cpp tests/linklib_test.cpp tests/kbd_test.cpp)
 tools=(tools/gen.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
@@ -514,6 +514,13 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:np bd:0 bdt7:100 bdt7:200
     bdt8:150 bdt10:600 bdt10:1400)
 
+kb_list=(kb:500:empty kb:500:text kb:500:long kb:500:pass kb:500:passhidden kb:500:passshort kb:500:shift kb:500:lock
+    kb:500:symbols kb:500:sympetal kb:500:petal:7:tap kb:500:petal:7:left kb:500:petal:7:up kb:500:petal:7:right
+    kb:500:petal:7:down kb:500:petal:1:up kb:500:petal:3:left kb:500:petal:9:right kb:500:knob kb:500:knobpetal
+    kb:500:discard kb:500:paircode kb:500:usb kb:500:refused kb:500:row kb:500:devecho kb:500:petal:7:left:lime
+    kb:500:petal:7:left:yellow kb:500:lock:lime)
+shot_list+=("${kb_list[@]}")
+
 [[ $board == ap80 ]] && shot_list+=(settings:500:editkey:playkey settings:500:editkey:playkey:1 settings:500:editkey:playkey:2)
 [[ $board == v1 ]] && shot_list+=(settings:500:editkey:dre settings:500:editkey:dre:1 settings:500:editkey:size
     settings:500:editkey:size:1 nav:500:home nav:500:hub nav:500:grid nav:500:quickplay nav:500:letter nav:500:jump
@@ -537,7 +544,7 @@ large_list=()
     bt:500:headphones:headphones:open:foundmany bteq:500 bteq:500:band bteq:500:edit bteq:500:graphic bteq:500:headphones
     btset:500 bttoast:2000 pledit:500:many pledit:500:delete plview:500
     plview:500:sheet props:500:flac props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus nav:500:hub
-    nav:500:sheet nav:500:settings nav:500:dialog)
+    nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard)
 
 shot() {
     local bin=$1 file=$2 screen=$3 size=${4:-}

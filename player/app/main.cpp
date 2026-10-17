@@ -125,7 +125,10 @@ std::string stats_label(App& app)
     if (app.overlay() == Over::Volume)
         return "vol";
     if (app.overlay() != Over::None) {
-        std::string k = app.overlay() == Over::Sheet ? "t12" : app.overlay() == Over::Dialog ? "t13" : "t14";
+        std::string k = app.overlay() == Over::Sheet      ? "t12"
+                        : app.overlay() == Over::Dialog   ? "t13"
+                        : app.overlay() == Over::Keyboard ? "kb"
+                                                          : "t14";
         return app.overlay_moving() ? k : k + "-settled";
     }
     if (app.toast_visible())
@@ -1548,6 +1551,131 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             fprintf(stderr, "funeos: bluetooth shot %s unknown\n", kind.c_str());
             return 2;
         }
+    } else if (kind == "kb") {
+        std::vector<std::string> fl(f.size() > 2 ? f.begin() + 2 : f.end(), f.end());
+        auto flag = [&fl](const char* w) { return std::find(fl.begin(), fl.end(), w) != fl.end(); };
+        std::string how = fl.empty() ? "empty" : fl[0];
+        Keyboard& kb = app.keyboard();
+        app.set_dev_keyboard(true);
+        if (flag("lime") || flag("yellow")) {
+            Prefs pr;
+            pr.accent_hue = flag("lime") ? 90 : 60;
+            shot_prefs.set(pr, 0);
+            app.set_prefs(&shot_prefs);
+        }
+        auto flick = [&](int at, int code, KbDir d, bool up) {
+            acts.push_back({at, [&app, &kb, code, d, up](int t) {
+                                fx x, y, o = fx_int(40);
+                                if (!kb.center(code, x, y))
+                                    return;
+                                fx dx = d == KbDir::Left ? -o : d == KbDir::Right ? o : 0;
+                                fx dy = d == KbDir::Up ? -o : d == KbDir::Down ? o : 0;
+                                app.event({Ev::TouchDown, t, x, y}, t);
+                                if (dx || dy)
+                                    app.event({Ev::TouchMove, t, x + dx, y + dy}, t);
+                                if (up)
+                                    app.event({Ev::TouchUp, t, x + dx, y + dy}, t);
+                            }});
+            return at + 60;
+        };
+        auto type = [&](int at, const std::string& s) {
+            bool sym = false;
+            for (char c : s) {
+                bool want = false;
+                int digit = 0;
+                KbDir d = KbDir::Tap;
+                if (c == ' ') {
+                    at = flick(at, Keyboard::Space, KbDir::Tap, true);
+                    continue;
+                }
+                if (!kb_find(c, want, digit, d))
+                    continue;
+                if (want != sym) {
+                    at = flick(at, Keyboard::Symbols, KbDir::Tap, true);
+                    sym = want;
+                }
+                if (c >= 'A' && c <= 'Z')
+                    at = flick(at, Keyboard::Shift, KbDir::Tap, true);
+                at = flick(at, digit, d, true);
+            }
+            return sym ? flick(at, Keyboard::Symbols, KbDir::Tap, true) : at;
+        };
+        int ms = num(1, 500), at = 1600;
+        bool pass = how.rfind("pass", 0) == 0;
+        if (how == "row" || how == "devecho") {
+            int s = knob(1000, 4) + 120;
+            key(s, Ev::KnobSelect);
+            s += 1800;
+            acts.push_back({s, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::KeyboardTest, t); }});
+            at = s + 600;
+            if (how == "devecho") {
+                key(at, Ev::KnobSelect);
+                at = type(at + 1000, "Hello there");
+                at = flick(at, Keyboard::Done, KbDir::Tap, true) + 600;
+            }
+            end = at + ms;
+        } else {
+            KbRequest r;
+            r.title = pass ? "network key" : "keyboard test";
+            r.kind = pass ? KbKind::Password : KbKind::Text;
+            r.min = pass ? 8 : 1;
+            if (how == "refused")
+                r.validate = [](const std::string& s) { return s == "taken" ? std::string("name taken") : std::string(); };
+            acts.push_back({1000, [&app, r](int t) { app.open_keyboard(r, t); }});
+            if (how == "text")
+                at = type(at, "Hello, funeos 42");
+            else if (how == "long")
+                at = type(at, "The quick brown fox jumps over the lazy dog 0123456789");
+            else if (how == "pass" || how == "passhidden")
+                at = type(at, "Correct horse 42");
+            else if (how == "passshort")
+                at = type(at, "abc");
+            if (how == "passhidden")
+                at = flick(at, Keyboard::Toggle, KbDir::Tap, true);
+            if (how == "shift" || how == "lock")
+                at = flick(at, Keyboard::Shift, KbDir::Tap, true);
+            if (how == "lock")
+                at = flick(at, Keyboard::Shift, KbDir::Tap, true);
+            if (how == "symbols" || how == "sympetal")
+                at = flick(at, Keyboard::Symbols, KbDir::Tap, true);
+            if (how == "petal" || how == "sympetal") {
+                int digit = how == "sympetal" ? 6 : fl.size() > 1 ? atoi(fl[1].c_str()) : 7;
+                std::string dir = how == "sympetal" ? "left" : fl.size() > 2 ? fl[2] : "tap";
+                KbDir d = dir == "left"    ? KbDir::Left
+                          : dir == "up"    ? KbDir::Up
+                          : dir == "right" ? KbDir::Right
+                          : dir == "down"  ? KbDir::Down
+                                           : KbDir::Tap;
+                at = flick(at, digit, d, false);
+            }
+            if (how == "knob" || how == "knobpetal")
+                at = knob(at, 4);
+            if (how == "knobpetal") {
+                key(at, Ev::KnobSelect);
+                at = knob(at + 120, 2);
+            }
+            if (how == "discard" || how == "paircode" || how == "usb" || how == "refused")
+                at = type(at, how == "refused" ? "taken" : "draft");
+            if (how == "discard") {
+                key(at, Ev::KnobDouble);
+                at += 120;
+            } else if (how == "paircode") {
+                app.set_bt(&shot_bt_send);
+                BtEvent cf;
+                cf.type = BtEvent::Confirm;
+                cf.token = 7;
+                cf.passkey = 42719;
+                cf.path = bt_path("AA:BB:CC:00:00:02");
+                cf.value = "Pixel 9";
+                acts.push_back({at, [&app, cf](int t) { app.bt_event(cf, t); }});
+            } else if (how == "usb") {
+                app.set_sys(&shot_sys);
+                acts.push_back({at, [&app](int t) { app.sys_event({SysEvent::UsbDialog}, t); }});
+            } else if (how == "refused") {
+                at = flick(at, Keyboard::Done, KbDir::Tap, true);
+            }
+            end = at + ms;
+        }
     } else if (kind == "vol") {
         bool home = f.size() > 2 && f[2] == "home";
         int at = home ? 1000 : now_playing(1, 1) + 1000;
@@ -1570,7 +1698,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, lyrics:MS[:swap|long], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
-                        "vol:MS[:home], toast:MS, nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold\n");
+                        "vol:MS[:home], toast:MS, kb:MS[:STATE[:ARGS]][:lime|yellow], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold\n");
         return 2;
     }
     if ((kind == "hub" || kind == "folders" || kind == "history" || kind == "plview") && f.back() == "play") {
@@ -2039,6 +2167,7 @@ int main(int argc, char** argv)
     app.force_bt_scope(bt_scope);
     app.set_bt(bt.get(), board::kBtCleared);
     app.set_about(FUNEOS_VERSION, exe_path(), dirs.root);
+    app.set_dev_keyboard(access((dev_dir + "/kbd").c_str(), F_OK) == 0);
     app.set_jack(jack && headset.state() == 0);
     app.set_rescan([&library] { library.rescan(); });
     app.set_clock([] { return (int64_t)time(nullptr); },
@@ -2162,7 +2291,15 @@ int main(int argc, char** argv)
                 signalfd_siginfo si;
                 if (read(sfd, &si, sizeof si) == sizeof si) {
                     if (si.ssi_signo == SIGUSR1) {
-                        write_atomic(dirs.run + "/funeos.fb", p.screen().px, (size_t)kMemW * kMemH * 4);
+                        Rect secret;
+                        if (app.secret(secret)) {
+                            Buffer copy;
+                            std::copy(p.screen().px, p.screen().px + (size_t)kMemW * kMemH, copy.pix.begin());
+                            Canvas(copy.surface()).fill(secret, tok::color_black);
+                            write_atomic(dirs.run + "/funeos.fb", copy.pix.data(), (size_t)kMemW * kMemH * 4);
+                        } else {
+                            write_atomic(dirs.run + "/funeos.fb", p.screen().px, (size_t)kMemW * kMemH * 4);
+                        }
                     } else if (si.ssi_signo == SIGHUP) {
                         debug_log();
                         printf("funeos: debug log %s\n", log_info_on() ? "on" : "off");

@@ -314,6 +314,8 @@ void SettingsPage::build(int64_t now, Key keep)
         row(Key::Companion, "phone app", prefs_.companion ? "on" : "off", false);
     if (board::kCompanionCleared && prefs_.companion)
         row(Key::CompanionPair, "pair phone app", "", true);
+    if (info_.kbd_test)
+        row(Key::KeyboardTest, "keyboard test", "", true);
     row(Key::About, "about", info_.version, true);
     if (about_open_) {
         sub(Key::Binary, info_.binary, "", true);
@@ -852,6 +854,8 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         return Act::PairPhone;
     if (r.key == Key::CompanionPair)
         return Act::CompanionPair;
+    if (r.key == Key::KeyboardTest)
+        return Act::KeyboardTest;
     if (r.key == Key::Update)
         return info_.updating ? Act::None : Act::Update;
     return Act::None;

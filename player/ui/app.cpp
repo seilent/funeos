@@ -612,6 +612,7 @@ void App::push_page(PageId id, int64_t now)
 {
     if ((phase_ != Phase::Page && phase_ != Phase::Np) || over_ != Over::None)
         return;
+    kbd_.close();
     cancel_touch();
     toast_.hide();
     land_pages();
@@ -631,6 +632,11 @@ void App::pop_page(int64_t now)
 {
     if (stack_.empty())
         return;
+    kbd_.close();
+    if (over_ == Over::Keyboard) {
+        over_ = Over::None;
+        over_moving_ = over_closing_ = false;
+    }
     if (top() == PageId::Settings)
         settings_.confirm(now);
     if (top() == PageId::CompanionPair)
@@ -892,6 +898,10 @@ void App::snapshot_page(int64_t now, bool hide_focus)
         ensure_sprites(now);
     fonts_.begin_frame(-1);
     Canvas c(layer_[0].surface());
+    if (kbd_.active()) {
+        kbd_.render(c, fonts_, hide_focus);
+        return;
+    }
     if (saver_.shown()) {
         saver_.render(c, now);
         saver_.invalidate();
@@ -994,7 +1004,10 @@ void App::dialog_accept(int64_t now)
             toast_.show(now, "bluetooth connected", "disconnect to suspend");
     } else if (item == "power off") {
         power_off_item(now);
+    } else if (item == "discard") {
+        kbd_.close();
     } else if (item == "usb storage") {
+        kbd_.close();
         if (sys_)
             sys_->usb_storage(dialog_ == DialogKind::Usb);
     } else if (item == "update firmware") {
@@ -1143,7 +1156,7 @@ const Playlist* App::shown_list(const std::string& source) const
 bool App::saver_armed() const
 {
     return player_ && (player_->playing() || phone_.active) && prefs().saver_s > 0 && !off_ && over_ == Over::None && page_settled() &&
-           !storage_ && !saver_.visible(now_);
+           !storage_ && !saver_.visible(now_) && !kbd_.active();
 }
 
 void App::saver_text()
@@ -1407,6 +1420,7 @@ SettingsInfo App::settings_info() const
     i.binary = binary_;
     i.root = root_;
     i.wall = wall_ ? wall_() : (int64_t)time(nullptr);
+    i.kbd_test = dev_kbd_;
     i.sleep_left = sleep_at_ > now_ ? (int)((sleep_at_ - now_ + 59999) / 60000) : 0;
     return i;
 }
@@ -1480,6 +1494,13 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         pair_page_.open(now);
         push_page(PageId::CompanionPair, now);
         return;
+    case SettingsPage::Act::KeyboardTest: {
+        KbRequest r;
+        r.title = "keyboard test";
+        r.min = 1;
+        open_keyboard(std::move(r), now);
+        return;
+    }
     case SettingsPage::Act::Update:
         if (sys_)
             sys_->update_check();
@@ -1827,6 +1848,7 @@ void App::cancel_touch()
     bt_page_.cancel_touch();
     pair_page_.cancel_touch();
     np_.cancel_touch();
+    kbd_.cancel_touch();
     touch_down_ = touch_menu_ = lp_armed_ = exit_hold_ = false;
     touch_item_ = -1;
     hdr_hold_at_ = -1;
@@ -1885,8 +1907,73 @@ void App::close_overlay(int64_t now)
     over_closing_ = true;
     over_moving_ = true;
     over_start_ = now;
-    if (over_ == Over::Dialog)
+    if (over_ == Over::Dialog || over_ == Over::Keyboard)
         snapshot_page(now, false);
+}
+
+void App::open_keyboard(KbRequest r, int64_t now)
+{
+    if (!page_settled() || over_ != Over::None || storage_)
+        return;
+    saver_.land();
+    saver_touch_ = false;
+    begin_overlay(Over::Keyboard, now);
+    kbd_.open(std::move(r));
+}
+
+bool App::secret(Rect& r) const
+{
+    bool under = over_ == Over::Dialog && kbd_.active();
+    if ((over_ != Over::Keyboard && !under) || !kbd_.secret(r))
+        return false;
+    if (over_moving_)
+        r = kScreen;
+    return over_moving_ || over_ == Over::Keyboard;
+}
+
+void App::resume_keyboard()
+{
+    if (over_ != Over::None || !kbd_.active() || pair_wait_ || !page_settled())
+        return;
+    over_ = Over::Keyboard;
+    over_moving_ = over_closing_ = false;
+    over_dirty_ = true;
+    toast_drawn_ = false;
+}
+
+void App::close_keyboard(int64_t now)
+{
+    kbd_.close();
+    close_overlay(now);
+}
+
+void App::keyboard_act(Keyboard::Act a, int64_t now)
+{
+    switch (a) {
+    case Keyboard::Act::None:
+        return;
+    case Keyboard::Act::Redraw:
+        over_dirty_ = true;
+        return;
+    case Keyboard::Act::Refused:
+        toast_.show(now, kbd_.request().title, kbd_.refusal());
+        over_dirty_ = true;
+        return;
+    case Keyboard::Act::Back:
+        if (kbd_.edited())
+            open_dialog(DialogKind::Discard, "discard text?", {"discard", "keep"}, 1, now);
+        else
+            close_keyboard(now);
+        return;
+    case Keyboard::Act::Done: {
+        KbTarget target = kbd_.request().target;
+        std::string text = kbd_.text(), title = kbd_.request().title;
+        close_keyboard(now);
+        if (target == KbTarget::DevEcho && kbd_.request().kind == KbKind::Text)
+            toast_.show(now, title, text);
+        return;
+    }
+    }
 }
 
 void App::accept_menu(int64_t now)
@@ -2084,6 +2171,10 @@ void App::overlay_event(const Event& e, int64_t now)
     }
     if (over_moving_)
         return;
+    if (over_ == Over::Keyboard) {
+        keyboard_act(kbd_.event(e, now), now);
+        return;
+    }
     bool jump = over_ == Over::Jump;
     switch (e.kind) {
     case Ev::KnobCw:
@@ -2242,6 +2333,9 @@ void App::power_tick(int64_t now)
 
 void App::auto_power_off(const char* why)
 {
+    kbd_.close();
+    if (over_ == Over::Keyboard)
+        close_overlay(now_);
     log_info("funeos: %s, power off\n", why);
     if (sys_)
         sys_->power_off_now();
@@ -2329,6 +2423,11 @@ void App::knob_back(int64_t now)
 {
     if (over_ == Over::Volume) {
         vol_.hide(now);
+        return;
+    }
+    if (over_ == Over::Keyboard) {
+        if (!over_moving_)
+            keyboard_act(kbd_.event({Ev::KnobDouble, now}, now), now);
         return;
     }
     if (over_ != Over::None) {
@@ -2419,6 +2518,7 @@ void App::mode_leave(int64_t now)
 
 void App::event(const Event& e, int64_t now)
 {
+    resume_keyboard();
     bool arm = e.kind == Ev::PlayHold && e.src == Src::Board && exit_ready() &&
                (over_ == Over::None || over_ == Over::Volume);
     bool tap = e.src == Src::Board && e.tap_at >= 0;
@@ -2977,6 +3077,8 @@ void App::tick(int64_t now)
         album_.invalidate();
     }
     seek_tick(now);
+    if (over_ == Over::Keyboard && !off_ && kbd_.tick(now))
+        over_dirty_ = true;
     if ((phase_ == Phase::Np || phase_ == Phase::NpEnter || phase_ == Phase::NpExit) &&
         (over_ == Over::None || over_ == Over::Volume) && !storage_)
         nav_rep_ = nav_rep_bit_ = 0;
@@ -3097,6 +3199,10 @@ int64_t App::wake_at() const
         take(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs);
     if (over_ == Over::Volume)
         take(vol_.wake_at());
+    if (over_ == Over::Keyboard) {
+        take(kbd_.wake_at());
+        take(toast_.wake_at(now_));
+    }
     if (phase_ == Phase::Np && over_ == Over::None)
         take(np_.wake_at());
     if (phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np)
@@ -3326,8 +3432,13 @@ bool App::animating() const
         return true;
     if (over_ == Over::Volume)
         return over_dirty_ || vol_.moving(now_) || !vol_.visible(now_);
+    if (over_ == Over::Keyboard && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_) || usb_pending_ ||
+                                    storage_wanted() != storage_))
+        return true;
     if (over_ != Over::None)
-        return over_moving_ || over_dirty_ || (over_ != Over::Jump && menu_.animating(now_));
+        return over_moving_ || over_dirty_ || menu_moving(now_);
+    if (kbd_.active() && page_settled())
+        return true;
     if (pending_ && page_settled())
         return true;
     bool page = phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np;
@@ -3571,21 +3682,26 @@ void App::draw_np_move(int64_t now, Presenter& p)
 void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done)
 {
     Surface page = layer_[0].surface(), layer = layer_[1].surface();
-    if (over_dirty_ || (over_ != Over::Jump && menu_.animating(now))) {
+    if (over_dirty_ || menu_moving(now)) {
         fonts_.begin_frame(-1);
         Canvas lc(layer);
-        layer_bounds_ = over_ == Over::Jump ? jump_.render(lc, fonts_) : menu_.render(lc, fonts_, now);
+        if (over_ == Over::Keyboard) {
+            kbd_.render(lc, fonts_, false, toast_.visible(now));
+            layer_bounds_ = kScreen;
+        } else {
+            layer_bounds_ = over_ == Over::Jump ? jump_.render(lc, fonts_) : menu_.render(lc, fonts_, now);
+        }
         fonts_.begin_frame(kGlyphCap);
         over_dirty_ = false;
     }
     done = false;
-    if (over_ == Over::Sheet) {
+    if (over_ == Over::Sheet || over_ == Over::Keyboard) {
         int dur = ms(tok::motion_sheet);
         fx t = curve(Curve::Decel, progress(e, dur));
         fx p = over_closing_ ? kOne - t : t;
         done = e >= dur;
         scrim(page, dst, tok::color_bg, alpha256(fx_mul(p, tok::motion_sheetScrim)));
-        int h = menu_.panel_h();
+        int h = over_ == Over::Keyboard ? kPortraitH : menu_.panel_h();
         int dy = fx_round(fx_mul(kOne - p, fx_int(h)));
         blend_shifted(layer, dst, {0, kPortraitH - h, kPortraitW, kPortraitH}, dy, alpha256(p));
     } else if (over_ == Over::Dialog) {
@@ -3631,8 +3747,12 @@ void App::draw_overlay(int64_t now, Presenter& p)
     }
     bool done = false;
     if (over_moving_) {
-        bool layered = over_ == Over::Sheet || over_ == Over::Dialog;
+        bool layered = over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Keyboard;
         compose_overlay(now, now - over_start_, layered ? p.draw_target() : p.warp_target(), done);
+        if (over_ == Over::Keyboard && toast_.visible(now)) {
+            Canvas c(p.draw_target());
+            toast_.draw(c, fonts_, now);
+        }
         if (layered)
             p.present(kScreen);
         else
@@ -3648,8 +3768,18 @@ void App::draw_overlay(int64_t now, Presenter& p)
         }
         over_dirty_ = true;
     }
-    if (over_dirty_ || (over_ != Over::Jump && menu_.animating(now))) {
+    bool toast = over_ == Over::Keyboard && (toast_.moving(now) || toast_drawn_ != toast_.visible(now));
+    if (over_ == Over::Keyboard && toast_drawn_ != toast_.visible(now))
+        over_dirty_ = true;
+    if (over_dirty_ || toast || menu_moving(now)) {
         compose_overlay(now, kSettled, p.draw_target(), done);
+        if (over_ == Over::Keyboard) {
+            toast_drawn_ = toast_.visible(now);
+            if (toast_drawn_) {
+                Canvas c(p.draw_target());
+                toast_.draw(c, fonts_, now);
+            }
+        }
         p.present(kScreen);
     }
 }
@@ -3705,6 +3835,13 @@ void App::frame(int64_t now, Presenter& p)
         rebuild_quickplay();
     bool wanted = storage_wanted();
     if (wanted != storage_ && page_settled()) {
+        if (wanted && kbd_.active()) {
+            kbd_.close();
+            if (over_ == Over::Keyboard) {
+                over_ = Over::None;
+                over_moving_ = over_closing_ = false;
+            }
+        }
         saver_.land();
         storage_ = wanted;
         storage_fmt_ = wanted && sys_->formatting();
@@ -3712,7 +3849,7 @@ void App::frame(int64_t now, Presenter& p)
         cancel_touch();
         full_redraw();
     }
-    if (usb_pending_ && over_ == Over::None && page_settled()) {
+    if (usb_pending_ && slot_free() && page_settled()) {
         usb_pending_ = false;
         open_dialog(DialogKind::Usb, "usb", {"usb storage", "keep playing"}, player_ && player_->playing() ? 1 : 0, now);
     }
@@ -3744,6 +3881,7 @@ void App::frame(int64_t now, Presenter& p)
         q->sync(now);
     if (phase_ == Phase::Page && top() == PageId::History && history_.stale(marks_) && history_.idle(now))
         history_.refresh(marks_, newest_, now);
+    resume_keyboard();
     if (over_ != Over::None) {
         draw_overlay(now, p);
         return;

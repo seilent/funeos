@@ -361,6 +361,14 @@ jumpCells 38 count
 jumpRows 8 count
 jumpGridH 288 u
 jumpTop 16 u
+kb.fieldTop 16 u
+kb.fieldH 37 u
+kb.fieldPad 10 u
+kb.fieldBorder 1 u
+kb.cursorW 2 u
+kb.keyW 50.5 u
+kb.keyH 59.25 u
+kb.top 61 u
 glyphBox 32 u
 glyphStroke 4 u
 ringStrokeFocused 4 u

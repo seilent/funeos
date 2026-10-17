@@ -24,6 +24,7 @@
 #include "detail.h"
 #include "eqpage.h"
 #include "hud.h"
+#include "keyboard.h"
 #include "nowplaying.h"
 #include "overlay.h"
 #include "pages.h"
@@ -41,7 +42,7 @@ namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
 enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair };
-enum class Over { None, Sheet, Dialog, Jump, Volume };
+enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard };
 
 const char* phase_name(Phase p);
 
@@ -163,6 +164,7 @@ public:
     bool update_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Update; }
     bool format_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Format; }
     bool pair_code_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::PairCode; }
+    bool discard_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Discard; }
     const std::string& dialog_title() const { return menu_.title(); }
     int dialog_focus() const { return menu_.focus(); }
     bool formatting_shown() const { return storage_ && storage_fmt_; }
@@ -175,6 +177,10 @@ public:
     void open_sheet(int64_t now);
     void open_jump(int64_t now);
     void close_overlay(int64_t now);
+    void open_keyboard(KbRequest r, int64_t now);
+    Keyboard& keyboard() { return kbd_; }
+    bool secret(Rect& r) const;
+    void set_dev_keyboard(bool on) { dev_kbd_ = on; }
 
     void set_player(Player* p);
     void tick(int64_t now);
@@ -208,7 +214,7 @@ public:
     const std::string& status_clock() const { return status_clock_; }
 
 private:
-    enum class DialogKind { Power, Usb, Leave, Update, Delete, Format, PairCode };
+    enum class DialogKind { Power, Usb, Leave, Update, Delete, Format, PairCode, Discard };
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false;
         Kind kind = Kind::Song;
@@ -320,6 +326,14 @@ private:
     void compose_overlay(int64_t now, int64_t elapsed, const Surface& dst, bool& done);
     void overlay_event(const Event& e, int64_t now);
     void accept_menu(int64_t now);
+    bool menu_moving(int64_t now) const
+    {
+        return (over_ == Over::Sheet || over_ == Over::Dialog) && menu_.animating(now);
+    }
+    bool slot_free() const { return over_ == Over::None || (over_ == Over::Keyboard && !over_moving_); }
+    void keyboard_act(Keyboard::Act a, int64_t now);
+    void close_keyboard(int64_t now);
+    void resume_keyboard();
     int home_hit(fx x, fx y) const;
     Rect item_rect(const Item& it, int x64, int base) const;
     bool page_settled() const
@@ -400,6 +414,8 @@ private:
     int64_t over_start_ = 0;
     Menu menu_;
     JumpGrid jump_;
+    Keyboard kbd_;
+    bool dev_kbd_ = false;
     Rect layer_bounds_;
     std::shared_ptr<const Snapshot> pending_;
     std::shared_ptr<const Folders> pending_folders_;

@@ -16,6 +16,8 @@ export BOARD=$board
 aout=$out/audio
 [[ $board == v1 ]] && aout=$aout/v1
 what=${1:-all}
+version=${FUNEOS_VERSION:-dev}
+[[ $version =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "build.sh: FUNEOS_VERSION $version, want [A-Za-z0-9._+-]" >&2; exit 2; }
 mkdir -p "$out/tmp"
 exec 9> "$out/.lock"
 flock -n 9 || { echo "build.sh: waiting for the other build in $out" >&2; flock 9; }
@@ -137,7 +139,7 @@ jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhu
 zlib_c=(adler32 compress crc32 deflate inffast inflate inftrees trees zutil)
 img_inc=(-I"$jpeg_dir" -I"$spng_dir/spng" -I"$zlib_dir" -I"$here/lib")
 flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc" -I"$here/audio/src" -I"$here/audio/tests" "${img_inc[@]}"
-    -DSPNG_STATIC "-DFUNEOS_VERSION=\"${FUNEOS_VERSION:-dev}\"" "${board_flags[@]}")
+    -DSPNG_STATIC "${board_flags[@]}")
 cflags=(-O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
 
 audio() {
@@ -295,6 +297,7 @@ compile() {
         local extra=()
         [[ $s == gfx/stb.cpp ]] && extra=(-w)
         [[ $s == bt/* ]] && extra=(-Os)
+        [[ $s == app/main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"")
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
         [[ $s == tools/* ]] || objs+=("$o")
     done

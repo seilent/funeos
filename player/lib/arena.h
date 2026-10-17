@@ -7,6 +7,11 @@ extern "C" {
 
 void* fd_arena_alloc(size_t n);
 size_t fd_arena_left(void);
+int fd_jstore_open(void);
+unsigned fd_jstore_compactions(void);
+size_t fd_jstore_peak(void);
+size_t fd_jstore_put(const short* c, unsigned char* o);
+void fd_jstore_get(const unsigned char* p, short* c);
 
 #ifdef __cplusplus
 }

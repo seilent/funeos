@@ -88,7 +88,6 @@ struct Accum {
     int S = 0, m = 0, x0 = 0, y0 = 0;
     uint32_t* sum = nullptr;
     uint16_t* cx = nullptr;
-    uint16_t* cy = nullptr;
     uint32_t* small = nullptr;
 
     bool init(Arena& a, int w, int h, int target)
@@ -103,53 +102,55 @@ struct Accum {
         }
         sum = (uint32_t*)a.alloc((size_t)S * S * 3 * 4);
         cx = (uint16_t*)a.alloc((size_t)S * 2);
-        cy = (uint16_t*)a.alloc((size_t)S * 2);
-        if (!sum || !cx || !cy)
+        if (!sum || !cx)
             return false;
         memset(sum, 0, (size_t)S * S * 12);
         memset(cx, 0, (size_t)S * 2);
-        memset(cy, 0, (size_t)S * 2);
         for (int x = 0; x < m; x++)
             cx[(int64_t)x * S / m]++;
         return true;
     }
 
-    void row(int y, const uint32_t* px)
+    void row(int y, const uint32_t* px, int first = 0, int step = 1)
     {
         if (y < y0 || y >= y0 + m)
             return;
+        int x = first < x0 ? first + (x0 - first + step - 1) / step * step : first;
         if (small) {
-            memcpy(small + (size_t)(y - y0) * m, px + x0, (size_t)m * 4);
+            uint32_t* d = small + (size_t)(y - y0) * m;
+            if (step == 1) {
+                memcpy(d, px + x0, (size_t)m * 4);
+                return;
+            }
+            for (; x < x0 + m; x += step)
+                d[x - x0] = px[x];
             return;
         }
-        int by = (int)((int64_t)(y - y0) * S / m);
-        cy[by]++;
-        uint32_t* s = sum + (size_t)by * S * 3;
-        for (int x = 0; x < m; x++) {
-            uint32_t v = px[x0 + x];
-            uint32_t* d = s + (size_t)((int64_t)x * S / m) * 3;
+        uint32_t* s = sum + (size_t)((int64_t)(y - y0) * S / m) * S * 3;
+        for (; x < x0 + m; x += step) {
+            uint32_t v = px[x];
+            uint32_t* d = s + (size_t)((int64_t)(x - x0) * S / m) * 3;
             d[0] += v >> 16 & 0xFF;
             d[1] += v >> 8 & 0xFF;
             d[2] += v & 0xFF;
         }
     }
 
-    uint32_t* finish(Arena& a) const
+    uint32_t* finish(uint32_t* out) const
     {
+        if (small && !out)
+            return nullptr;
         if (small) {
-            uint32_t* out = (uint32_t*)a.alloc((size_t)S * S * 4);
-            if (!out)
-                return nullptr;
             for (int y = 0; y < S; y++)
                 for (int x = 0; x < S; x++)
                     out[(size_t)y * S + x] = small[(size_t)(y * m / S) * m + x * m / S] & 0xFFFFFF;
             return out;
         }
-        uint32_t* out = sum;
+        out = sum;
         for (int y = 0; y < S; y++)
             for (int x = 0; x < S; x++) {
                 size_t i = (size_t)y * S + x;
-                uint32_t n = (uint32_t)cx[x] * cy[y];
+                uint32_t n = (uint32_t)cx[x] * cx[y];
                 uint32_t r = sum[i * 3], g = sum[i * 3 + 1], b = sum[i * 3 + 2];
                 out[i] = n ? ((r + n / 2) / n) << 16 | ((g + n / 2) / n) << 8 | ((b + n / 2) / n) : 0;
             }
@@ -191,20 +192,32 @@ void rotate(const uint32_t* rgb, int s, std::vector<uint32_t>& mem)
             mem[(size_t)k * s + j] = rgb[(size_t)j * s + (s - 1 - k)];
 }
 
-bool build_sizes(Arena& arena, const Accum& acc, Thumbs& out)
+struct Sizes {
+    uint32_t* big = nullptr;
+    uint32_t* sacc = nullptr;
+    uint32_t* sout = nullptr;
+    uint16_t* cx = nullptr;
+    uint16_t* cy = nullptr;
+
+    bool init(Arena& a, const Accum& acc, uint32_t want)
+    {
+        int most = 0;
+        for (int i = 0; i < kThumbCount; i++)
+            if (kThumbSizes[i] != acc.S && (want >> i & 1))
+                most = std::max(most, kThumbSizes[i]);
+        big = acc.small ? (uint32_t*)a.alloc((size_t)acc.S * acc.S * 4) : nullptr;
+        sacc = (uint32_t*)a.alloc((size_t)most * most * 12);
+        sout = (uint32_t*)a.alloc((size_t)most * most * 4);
+        cx = (uint16_t*)a.alloc((size_t)most * 2);
+        cy = (uint16_t*)a.alloc((size_t)most * 2);
+        return (big || !acc.small) && sacc && sout && cx && cy;
+    }
+};
+
+void build_sizes(const Accum& acc, const Sizes& z, Thumbs& out)
 {
     int64_t t0 = timing_ns();
-    const uint32_t* big = acc.finish(arena);
-    int most = 0;
-    for (int i = 0; i < kThumbCount; i++)
-        if (kThumbSizes[i] != acc.S && (out.want >> i & 1))
-            most = std::max(most, kThumbSizes[i]);
-    uint32_t* sacc = (uint32_t*)arena.alloc((size_t)most * most * 12);
-    uint32_t* sout = (uint32_t*)arena.alloc((size_t)most * most * 4);
-    uint16_t* cx = (uint16_t*)arena.alloc((size_t)most * 2);
-    uint16_t* cy = (uint16_t*)arena.alloc((size_t)most * 2);
-    if (!big || !sacc || !sout || !cx || !cy)
-        return false;
+    const uint32_t* big = acc.finish(z.big);
     for (int i = 0; i < kThumbCount; i++) {
         if (!(out.want >> i & 1))
             continue;
@@ -212,12 +225,11 @@ bool build_sizes(Arena& arena, const Accum& acc, Thumbs& out)
         if (kThumbSizes[i] == acc.S) {
             rotate(big, acc.S, out.mem[i]);
         } else {
-            downscale(big, acc.S, kThumbSizes[i], sacc, cx, cy, sout);
-            rotate(sout, kThumbSizes[i], out.mem[i]);
+            downscale(big, acc.S, kThumbSizes[i], z.sacc, z.cx, z.cy, z.sout);
+            rotate(z.sout, kThumbSizes[i], out.mem[i]);
         }
     }
     out.scale_ns = t0 ? mono_ns() - t0 : 0;
-    return true;
 }
 
 struct JErr {
@@ -296,16 +308,25 @@ void j_source(jpeg_decompress_struct& c, Stream& s)
     c.src = &src->pub;
 }
 
-uint64_t coef_bytes(const jpeg_decompress_struct& c)
+bool over_cap(const JErr& err)
 {
-    uint64_t total = 0;
-    for (int i = 0; i < c.num_components; i++) {
-        const jpeg_component_info& k = c.comp_info[i];
-        uint64_t w = (k.width_in_blocks + k.h_samp_factor - 1) / k.h_samp_factor * k.h_samp_factor;
-        uint64_t h = (k.height_in_blocks + k.v_samp_factor - 1) / k.v_samp_factor * k.v_samp_factor;
-        total += w * h * 128;
+    return err.pub.msg_code == JERR_TFILE_CREATE || err.pub.msg_code == JERR_TFILE_WRITE ||
+           (err.pub.msg_code == JERR_OUT_OF_MEMORY && fd_jstore_open());
+}
+
+struct JStop {
+    jpeg_progress_mgr pub;
+    const std::atomic<bool>* stop = nullptr;
+    volatile bool hit = false;
+};
+
+void j_progress(j_common_ptr c)
+{
+    JStop* p = (JStop*)c->progress;
+    if (p->stop->load()) {
+        p->hit = true;
+        ERREXIT(c, JERR_OUT_OF_MEMORY);
     }
-    return total;
 }
 
 ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why)
@@ -319,11 +340,12 @@ ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why)
     err.pub.output_message = j_output;
     volatile bool created = false;
     if (setjmp(err.jump)) {
+        bool capped = over_cap(err);
         if (why)
-            *why = err.msg;
+            *why = capped ? "progressive coefficients over the cap" : err.msg;
         if (created)
             jpeg_destroy_decompress(&c);
-        return ArtStatus::Failed;
+        return capped ? ArtStatus::Capped : ArtStatus::Failed;
     }
     jpeg_create_decompress(&c);
     created = true;
@@ -332,12 +354,6 @@ ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why)
     if (c.jpeg_color_space != JCS_GRAYSCALE && c.jpeg_color_space != JCS_YCbCr && c.jpeg_color_space != JCS_RGB) {
         if (why)
             *why = "unsupported color space";
-        jpeg_destroy_decompress(&c);
-        return ArtStatus::Capped;
-    }
-    if (jpeg_has_multiple_scans(&c) && coef_bytes(c) > kArtCoefCap) {
-        if (why)
-            *why = "progressive coefficients " + std::to_string(coef_bytes(c)) + " B over the cap";
         jpeg_destroy_decompress(&c);
         return ArtStatus::Capped;
     }
@@ -352,12 +368,13 @@ ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why)
         if ((int)std::min(c.output_width, c.output_height) >= target || num == 8)
             break;
     }
-    jpeg_start_decompress(&c);
     int w = (int)c.output_width, h = (int)c.output_height;
     Accum acc;
+    Sizes z;
     uint32_t* row = (uint32_t*)arena.alloc((size_t)w * 4);
-    if (!row || !acc.init(arena, w, h, target))
+    if (!row || !acc.init(arena, w, h, target) || !z.init(arena, acc, out.want))
         ERREXIT(&c, JERR_OUT_OF_MEMORY);
+    jpeg_start_decompress(&c);
     while (c.output_scanline < c.output_height) {
         int y = (int)c.output_scanline;
         JSAMPROW rows[1] = {(JSAMPROW)row};
@@ -372,11 +389,7 @@ ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why)
             *why = "truncated";
         return ArtStatus::Failed;
     }
-    if (!build_sizes(arena, acc, out)) {
-        if (why)
-            *why = "arena spent while scaling";
-        return ArtStatus::Failed;
-    }
+    build_sizes(acc, z, out);
     return ArtStatus::Ok;
 }
 
@@ -434,6 +447,8 @@ ArtStatus jpeg_full(Stream& s, int w, int h, Image& out, std::string* why)
 }
 
 thread_local Arena* t_png_arena = nullptr;
+constexpr int kAdam7X[7] = {0, 4, 0, 2, 0, 1, 0};
+constexpr int kAdam7Dx[7] = {8, 8, 4, 4, 2, 2, 1};
 
 void* p_malloc(size_t n) { return t_png_arena->alloc(n); }
 void* p_realloc(void* p, size_t n) { return t_png_arena->realloc(p, n); }
@@ -496,50 +511,32 @@ ArtStatus png(Stream& s, Arena& arena, Thumbs& out, std::string* why)
     int w = (int)ih.width, h = (int)ih.height;
     size_t row_bytes = (size_t)w * 4;
     Accum acc;
-    if (ih.interlace_method) {
-        if ((uint64_t)w * h * 4 > kArtCoefCap)
-            return fail(ArtStatus::Capped, "interlaced image over the cap");
-        size_t n = (size_t)w * h * 4;
-        uint8_t* img = (uint8_t*)arena.alloc(n);
-        uint32_t* row = (uint32_t*)arena.alloc(row_bytes);
-        if (!img || !row || !acc.init(arena, w, h, kThumbSizes[0]))
-            return fail(ArtStatus::Failed, "arena");
-        r = spng_decode_image(ctx, img, n, SPNG_FMT_RGBA8, SPNG_DECODE_TRNS);
-        if (r)
+    Sizes z;
+    uint8_t* raw = (uint8_t*)arena.alloc(row_bytes);
+    uint32_t* row = (uint32_t*)arena.alloc(row_bytes);
+    if (!raw || !row || !acc.init(arena, w, h, kThumbSizes[0]) || !z.init(arena, acc, out.want))
+        return fail(ArtStatus::Failed, "arena");
+    r = spng_decode_image(ctx, nullptr, 0, SPNG_FMT_RGBA8, SPNG_DECODE_PROGRESSIVE | SPNG_DECODE_TRNS);
+    if (r)
+        return fail(ArtStatus::Failed, spng_strerror(r));
+    for (;;) {
+        spng_row_info ri;
+        if (spng_get_row_info(ctx, &ri))
+            break;
+        r = spng_decode_row(ctx, raw, row_bytes);
+        if (r && r != SPNG_EOI)
             return fail(ArtStatus::Failed, spng_strerror(r));
-        for (int y = 0; y < h; y++) {
-            const uint8_t* p = img + (size_t)y * row_bytes;
-            for (int x = 0; x < w; x++)
-                row[x] = over_tile(p + x * 4);
-            acc.row(y, row);
-        }
-    } else {
-        uint8_t* raw = (uint8_t*)arena.alloc(row_bytes);
-        uint32_t* row = (uint32_t*)arena.alloc(row_bytes);
-        if (!raw || !row || !acc.init(arena, w, h, kThumbSizes[0]))
-            return fail(ArtStatus::Failed, "arena");
-        r = spng_decode_image(ctx, nullptr, 0, SPNG_FMT_RGBA8, SPNG_DECODE_PROGRESSIVE | SPNG_DECODE_TRNS);
-        if (r)
-            return fail(ArtStatus::Failed, spng_strerror(r));
-        for (int y = 0;; y++) {
-            r = spng_decode_row(ctx, raw, row_bytes);
-            if (r && r != SPNG_EOI)
-                return fail(ArtStatus::Failed, spng_strerror(r));
-            for (int x = 0; x < w; x++)
-                row[x] = over_tile(raw + x * 4);
-            acc.row(y, row);
-            if (r == SPNG_EOI)
-                break;
-        }
+        int first = ih.interlace_method ? kAdam7X[ri.pass] : 0, step = ih.interlace_method ? kAdam7Dx[ri.pass] : 1;
+        for (int x = first; x < w; x += step)
+            row[x] = over_tile(raw + x * 4);
+        acc.row((int)ri.row_num, row, first, step);
+        if (r == SPNG_EOI)
+            break;
     }
     spng_ctx_free(ctx);
     ctx = nullptr;
     t_png_arena = nullptr;
-    if (!build_sizes(arena, acc, out)) {
-        if (why)
-            *why = "arena spent while scaling";
-        return ArtStatus::Failed;
-    }
+    build_sizes(acc, z, out);
     return ArtStatus::Ok;
 }
 
@@ -702,28 +699,28 @@ Try jpeg_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& 
     err.pub.emit_message = j_emit;
     err.pub.output_message = j_output;
     volatile bool created = false, encoding = false, stopped = false;
+    JStop prog{};
+    prog.pub.progress_monitor = j_progress;
+    prog.stop = stop;
     if (setjmp(err.jump)) {
+        bool held = stopped || prog.hit, capped = !held && over_cap(err);
         if (why)
-            *why = err.msg;
+            *why = capped ? "progressive coefficients over the cap" : err.msg;
         if (encoding)
             jpeg_destroy_compress(&e);
         if (created)
             jpeg_destroy_decompress(&c);
-        return stopped ? Try::Stop : memory_error(err) ? Try::Memory : Try::NoArt;
+        return held ? Try::Stop : capped ? Try::NoArt : memory_error(err) ? Try::Memory : Try::NoArt;
     }
     jpeg_create_decompress(&c);
     created = true;
+    if (stop)
+        c.progress = &prog.pub;
     j_source(c, s);
     jpeg_read_header(&c, TRUE);
     if (c.jpeg_color_space != JCS_GRAYSCALE && c.jpeg_color_space != JCS_YCbCr && c.jpeg_color_space != JCS_RGB) {
         if (why)
             *why = "unsupported color space";
-        jpeg_destroy_decompress(&c);
-        return Try::NoArt;
-    }
-    if (jpeg_has_multiple_scans(&c) && coef_bytes(c) > kArtCoefCap) {
-        if (why)
-            *why = "progressive coefficients " + std::to_string(coef_bytes(c)) + " B over the cap";
         jpeg_destroy_decompress(&c);
         return Try::NoArt;
     }
@@ -737,7 +734,6 @@ Try jpeg_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& 
         if ((int)std::min(c.output_width, c.output_height) >= side || num == 8)
             break;
     }
-    jpeg_start_decompress(&c);
     int w = (int)c.output_width, h = (int)c.output_height;
     uint32_t* row = (uint32_t*)arena.alloc((size_t)w * 4);
     encoding = true;
@@ -745,6 +741,7 @@ Try jpeg_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& 
     RowOut ro;
     if (!row || !ro.init(arena, w, h, side, &e))
         ERREXIT(&c, JERR_OUT_OF_MEMORY);
+    jpeg_start_decompress(&c);
     while (c.output_scanline < c.output_height) {
         int y = (int)c.output_scanline;
         if (stop && (y & 31) == 0 && stop->load()) {
@@ -808,34 +805,53 @@ Try png_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& s
     int w = (int)ih.width, h = (int)ih.height;
     size_t row_bytes = (size_t)w * 4;
     side = std::min(want, std::min(w, h));
-    if (ih.interlace_method && (uint64_t)w * h * 4 > kArtCoefCap)
-        return fail(Try::NoArt, "interlaced image over the cap");
-    uint8_t* img = ih.interlace_method ? (uint8_t*)arena.alloc((size_t)w * h * 4) : nullptr;
-    uint8_t* raw = ih.interlace_method ? nullptr : (uint8_t*)arena.alloc(row_bytes);
+    uint8_t* raw = (uint8_t*)arena.alloc(row_bytes);
     uint32_t* row = (uint32_t*)arena.alloc(row_bytes);
-    if ((!img && !raw) || !row)
+    if (!raw || !row)
         return fail(Try::Memory, "arena");
     encoding = true;
     enc_start(e, dst, out, side);
     RowOut ro;
-    if (!ro.init(arena, w, h, side, &e))
+    Accum acc;
+    if (ih.interlace_method ? !acc.init(arena, w, h, side) : !ro.init(arena, w, h, side, &e))
         return fail(Try::Memory, "arena");
-    r = img ? spng_decode_image(ctx, img, (size_t)w * h * 4, SPNG_FMT_RGBA8, SPNG_DECODE_TRNS)
-            : spng_decode_image(ctx, nullptr, 0, SPNG_FMT_RGBA8, SPNG_DECODE_PROGRESSIVE | SPNG_DECODE_TRNS);
+    r = spng_decode_image(ctx, nullptr, 0, SPNG_FMT_RGBA8, SPNG_DECODE_PROGRESSIVE | SPNG_DECODE_TRNS);
     if (r)
         return fail(r == SPNG_EMEM ? Try::Memory : Try::NoArt, spng_strerror(r));
-    for (int y = 0; y < h; y++) {
-        if (stop && (y & 31) == 0 && stop->load())
+    for (int n = 0;; n++) {
+        if (stop && (n & 31) == 0 && stop->load())
             return fail(Try::Stop, "held");
-        const uint8_t* p = img ? img + (size_t)y * row_bytes : raw;
-        if (!img) {
-            r = spng_decode_row(ctx, raw, row_bytes);
-            if (r && r != SPNG_EOI)
-                return fail(r == SPNG_EMEM ? Try::Memory : Try::NoArt, spng_strerror(r));
+        spng_row_info ri;
+        if (spng_get_row_info(ctx, &ri))
+            break;
+        r = spng_decode_row(ctx, raw, row_bytes);
+        if (r && r != SPNG_EOI)
+            return fail(r == SPNG_EMEM ? Try::Memory : Try::NoArt, spng_strerror(r));
+        int first = ih.interlace_method ? kAdam7X[ri.pass] : 0, step = ih.interlace_method ? kAdam7Dx[ri.pass] : 1;
+        for (int x = first; x < w; x += step)
+            row[x] = over_tile(raw + x * 4);
+        if (ih.interlace_method)
+            acc.row((int)ri.row_num, row, first, step);
+        else
+            ro.row((int)ri.row_num, row);
+        if (r == SPNG_EOI)
+            break;
+    }
+    if (ih.interlace_method) {
+        const uint32_t* px = acc.finish(nullptr);
+        if (!px)
+            return fail(Try::NoArt, "no box sums");
+        JSAMPLE* line = (JSAMPLE*)raw;
+        for (int y = 0; y < side; y++) {
+            for (int x = 0; x < side; x++) {
+                uint32_t v = px[(size_t)y * side + x];
+                line[x * 3] = (JSAMPLE)(v >> 16 & 0xFF);
+                line[x * 3 + 1] = (JSAMPLE)(v >> 8 & 0xFF);
+                line[x * 3 + 2] = (JSAMPLE)(v & 0xFF);
+            }
+            JSAMPROW rows[1] = {line};
+            jpeg_write_scanlines(&e, rows, 1);
         }
-        for (int x = 0; x < w; x++)
-            row[x] = over_tile(p + x * 4);
-        ro.row(y, row);
     }
     ro.finish();
     jpeg_finish_compress(&e);

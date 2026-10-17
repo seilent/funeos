@@ -24,7 +24,6 @@ class Persist;
 class Snapshot;
 
 constexpr size_t kArtArena = 4u << 20;
-constexpr size_t kArtCoefCap = (13u << 20) / 4;
 constexpr int kArtMaxWidth = 8192;
 constexpr int kThumbSizes[] = {px(tok::tileL), px(tok::qpTile), px(tok::npArt), px(tok::saverArt), px(tok::tileS)};
 constexpr int kThumbCount = (int)(sizeof kThumbSizes / sizeof kThumbSizes[0]);

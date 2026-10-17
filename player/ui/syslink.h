@@ -19,6 +19,7 @@ public:
     virtual PowerOff power_off(bool confirmed) = 0;
     virtual void power_off_now() = 0;
     virtual int battery() const = 0;
+    virtual bool charging() const = 0;
     virtual bool update_check() = 0;
     virtual bool update_checking() const = 0;
     virtual bool update_run() = 0;
@@ -44,6 +45,7 @@ public:
     PowerOff power_off(bool confirmed) override { return s_.power_off(confirmed); }
     void power_off_now() override { s_.power_off_now(false); }
     int battery() const override { return s_.battery_capacity(); }
+    bool charging() const override { return s_.charging(); }
     bool update_check() override { return s_.update_check(); }
     bool update_checking() const override { return s_.update_checking(); }
     bool update_run() override { return s_.update_run(); }

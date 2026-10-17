@@ -4618,6 +4618,10 @@ LinkSig App::link_sig(int64_t now) const
     LinkSig s;
     s.sleep_at = sleep_at_;
     s.source = phone_.active ? proto::val::SOURCE::phone : proto::val::SOURCE::local;
+    if (sys_) {
+        s.battery = std::min(sys_->battery(), 100);
+        s.charging = sys_->charging();
+    }
     s.output = phone_.active ? proto::val::OUTPUT::phoneReceiver
                              : bt_sending_ ? proto::val::OUTPUT::btHeadset : proto::val::OUTPUT::wired;
     if (player_) {
@@ -4675,9 +4679,10 @@ void App::link_state(LinkWriter& w, uint32_t lib_rev, int64_t now) const
     w.u64(t::sampleMs, (uint64_t)now).u64(t::sentMs, (uint64_t)now).flag(t::playing, s.playing);
     w.flag(t::shuffle, s.shuffle).u8(t::repeat, (uint8_t)s.repeat);
     w.u16(t::volume, (uint16_t)s.volume).u16(t::maxVolume, (uint16_t)s.max_volume);
-    int pct = sys_ ? sys_->battery() : -1;
-    if (pct >= 0)
-        w.u8(t::battery, (uint8_t)std::min(pct, 100));
+    if (s.battery >= 0)
+        w.u8(t::battery, (uint8_t)s.battery);
+    if (sys_)
+        w.flag(t::charging, s.charging);
     w.u32(t::queueRev, s.queue_rev).u32(t::slot, s.slot).u32(t::slots, s.slots).u32(t::libRev, lib_rev);
     if (phone_.active) {
         w.str(t::album, phone_.album);

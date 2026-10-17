@@ -117,6 +117,9 @@ public:
     bool take_backdrop(BackdropDone& out);
     bool take_keys(std::vector<std::pair<uint64_t, uint32_t>>& out);
     uint32_t decoded() const { return decoded_.load(); }
+    void set_card(const std::string& root) { card_root_ = root; }
+    void card_stat();
+    bool card(uint32_t& free_mib, uint32_t& total_mib);
     long peak_anon_kb() const { return peak_anon_.load(); }
 
 private:
@@ -150,11 +153,14 @@ private:
     void push_job(PushJob& j);
     void push_busy(const PushJob& j);
     void decode_backdrop_job(uint64_t key, uint32_t crc);
+    void stat_card();
     void publish_keys();
     void time_job(Timing& t, int64_t start, std::initializer_list<int64_t> parts);
     void log_timing(int64_t now, bool all);
 
-    std::string root_, data_;
+    std::string root_, data_, card_root_;
+    uint32_t card_free_ = 0, card_total_ = 0;
+    bool card_known_ = false, stat_due_ = true;
     Persist* persist_ = nullptr;
     const std::atomic<bool>* hold_ = nullptr;
     Arena arena_;

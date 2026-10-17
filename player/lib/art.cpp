@@ -10,6 +10,7 @@
 #include <pthread.h>
 #include <sys/eventfd.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -751,9 +752,11 @@ void ArtService::hold(bool on)
     cv_.notify_all();
     if (!on) {
         reindex_ = artists_;
+        stat_due_ = true;
         return;
     }
     cv_.wait(l, [this] { return !busy_; });
+    card_known_ = false;
     if (!artists_)
         return;
     bool posted = !pushes_.empty() || store_.pushing();
@@ -952,8 +955,10 @@ void ArtService::push_job(PushJob& j)
         keys = store_.remove(j.name);
         break;
     }
-    if (keys)
+    if (keys) {
         publish_keys();
+        stat_card();
+    }
     std::lock_guard<std::mutex> l(mu_);
     if (post)
         push_done_.push_back(std::move(d));
@@ -1005,6 +1010,39 @@ bool ArtService::take_backdrop(BackdropDone& out)
     out = std::move(bd_done_.back());
     bd_done_.clear();
     return true;
+}
+
+void ArtService::card_stat()
+{
+    if (sync_) {
+        stat_card();
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        stat_due_ = true;
+    }
+    cv_.notify_one();
+}
+
+bool ArtService::card(uint32_t& free_mib, uint32_t& total_mib)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    free_mib = card_free_;
+    total_mib = card_total_;
+    return card_known_ && !held_;
+}
+
+void ArtService::stat_card()
+{
+    struct statvfs v {};
+    bool ok = !card_root_.empty() && statvfs(card_root_.c_str(), &v) == 0;
+    std::lock_guard<std::mutex> l(mu_);
+    card_known_ = ok;
+    if (ok) {
+        card_free_ = (uint32_t)((uint64_t)v.f_bavail * v.f_frsize >> 20);
+        card_total_ = (uint32_t)((uint64_t)v.f_blocks * v.f_frsize >> 20);
+    }
 }
 
 bool ArtService::take_keys(std::vector<std::pair<uint64_t, uint32_t>>& out)
@@ -1238,7 +1276,7 @@ void ArtService::run()
             cv_.notify_all();
             auto ready = [this] {
                 return quit_ || ((!jobs_.empty() || !reads_.empty() || !deferred_.empty() || !pushes_.empty() ||
-                                  bd_pending_ || reindex_) &&
+                                  bd_pending_ || reindex_ || stat_due_) &&
                                  !held_);
             };
             if (hits_.n || misses_.n || fails_.n) {
@@ -1251,6 +1289,9 @@ void ArtService::run()
             if (reindex_) {
                 reindex_ = false;
                 task = 1;
+            } else if (stat_due_) {
+                stat_due_ = false;
+                task = 4;
             } else if (!pushes_.empty()) {
                 pj = std::move(pushes_.front());
                 pushes_.pop_front();
@@ -1292,6 +1333,8 @@ void ArtService::run()
             push_job(pj);
         } else if (task == 3) {
             decode_backdrop_job(bk, bc);
+        } else if (task == 4) {
+            stat_card();
         }
         if (task) {
             wake();

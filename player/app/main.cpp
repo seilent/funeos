@@ -244,6 +244,7 @@ struct ShotSys : SysLink {
     PowerOff power_off(bool confirmed) override { return confirmed || !exp ? PowerOff::Started : PowerOff::NeedConfirm; }
     void power_off_now() override {}
     int battery() const override { return 72; }
+    bool charging() const override { return false; }
     bool update_check() override { return checking = true; }
     bool update_checking() const override { return checking; }
     bool update_run() override { return true; }
@@ -2073,6 +2074,7 @@ int main(int argc, char** argv)
     std::atomic<bool> hold{false};
     art.set_artists(board::kBackdropW, board::kBackdropH, (uint32_t)(proto::maxPayload - proto::imgDataReserve),
                     (uint32_t)proto::imgMaxBytes, kArtistCap);
+    art.set_card(dirs.root);
     bool art_up = art.start(dirs.art, dirs.data, &persist, &hold);
     if (art_up) {
         tiles.set_service(&art, dirs.root);

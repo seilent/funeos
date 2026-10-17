@@ -133,12 +133,25 @@ void LinkServer::tick(Peer& p, int64_t now)
         next_at_ = now + ms;
 }
 
+LinkSig LinkServer::sig(int64_t now)
+{
+    LinkSig s = app_.link_sig(now);
+    uint32_t free_mib = 0, total_mib = 0;
+    if (art_ && app_.link_card_mounted() && art_->card(free_mib, total_mib)) {
+        s.card_free = free_mib;
+        s.card_total = total_mib;
+    }
+    return s;
+}
+
 void LinkServer::state(Peer& p, int64_t now)
 {
-    LinkSig sig = app_.link_sig(now);
+    LinkSig sig = this->sig(now);
     bool moved = sig.position != seen_;
     seen_ = sig.position;
     uint32_t rev = lib_rev();
+    if (art_ && sent_at_ >= 0 && rev != sent_rev_)
+        art_->card_stat();
     bool due = sent_at_ < 0 || !sig.same(sent_) || rev != sent_rev_;
     if (!due && sig.playing) {
         int64_t expect = sent_.position + (sent_.playing ? now - sent_at_ : 0);
@@ -150,6 +163,9 @@ void LinkServer::state(Peer& p, int64_t now)
         return;
     LinkWriter w;
     app_.link_state(w, rev, now);
+    if (sig.card_free >= 0)
+        w.u32(proto::tag::STATE::cardFreeMiB, (uint32_t)sig.card_free)
+            .u32(proto::tag::STATE::cardTotalMiB, (uint32_t)sig.card_total);
     if (!p.s->push(proto::msg::STATE, w, now))
         return;
     sent_ = sig;
@@ -167,6 +183,10 @@ void LinkServer::poll(int64_t now)
         refresh(now, true, true);
     } else if (connected()) {
         refresh(now, false, false);
+    }
+    if (art_ && connected() && (card_at_ < 0 || now - card_at_ >= kLinkCardMs)) {
+        card_at_ = now;
+        art_->card_stat();
     }
     for (auto& p : peers_) {
         if (p->s->closed())
@@ -190,6 +210,8 @@ void LinkServer::poll(int64_t now)
         if (next_at_ < 0 || t < next_at_)
             next_at_ = t;
     }
+    if (art_ && connected() && (next_at_ < 0 || card_at_ + kLinkCardMs < next_at_))
+        next_at_ = card_at_ + kLinkCardMs;
 }
 
 void LinkServer::command(LinkCommand& c, int64_t now)

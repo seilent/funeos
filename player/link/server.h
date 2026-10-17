@@ -11,6 +11,7 @@
 namespace fd {
 
 constexpr const char* kLinkDevDevice = "dev";
+constexpr int64_t kLinkCardMs = 60000;
 
 class App;
 class ArtService;
@@ -26,13 +27,17 @@ struct LinkSig {
     bool playing = false, shuffle = false;
     uint32_t queue_rev = 0, slot = 0, slots = 0;
     int64_t position = 0, sleep_at = -1;
+    int battery = -1;
+    bool charging = false;
+    int64_t card_free = -1, card_total = -1;
 
     bool same(const LinkSig& o) const
     {
         return track == o.track && title == o.title && source == o.source && output == o.output &&
                repeat == o.repeat && volume == o.volume && max_volume == o.max_volume && playing == o.playing &&
                shuffle == o.shuffle && queue_rev == o.queue_rev && slot == o.slot && slots == o.slots &&
-               sleep_at == o.sleep_at;
+               sleep_at == o.sleep_at && battery == o.battery && charging == o.charging &&
+               card_free == o.card_free && card_total == o.card_total;
     }
 };
 
@@ -83,6 +88,7 @@ private:
     void watch(Peer& p);
     void unwatch(int fd);
     void state(Peer& p, int64_t now);
+    LinkSig sig(int64_t now);
     void image(Peer& p, LinkCommand& c, int64_t now);
     void image_done(PushDone& d, int64_t now);
     Peer* peer(uint32_t gen);
@@ -118,7 +124,7 @@ private:
     std::weak_ptr<const PlaylistSet> lists_;
     std::vector<int> gone_;
     LinkSig sent_;
-    int64_t sent_at_ = -1, next_at_ = -1, seen_ = -1;
+    int64_t sent_at_ = -1, next_at_ = -1, seen_ = -1, card_at_ = -1;
     std::vector<LinkPivot> schema_;
     std::string schema_sig_, settings_text_, eq_sig_[2];
     LinkEq eq_[2];

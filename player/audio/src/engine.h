@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <memory>
 #include <pthread.h>
-#include <semaphore.h>
 #include <string>
 #include <vector>
 #include "../../board/board.h"
@@ -154,6 +153,7 @@ private:
     void output_loop();
     void mixer_loop();
     bool mix_sync(MixOp op, int arg);
+    void mix_wake();
     void push_out(const OutputCmd& c);
     void push_cmd(const DecodeCmd& c);
 
@@ -184,7 +184,7 @@ private:
     pthread_t out_thread_{};
     pthread_t mix_thread_{};
     bool mix_started_ = false;
-    sem_t mix_sem_;
+    int mix_fd_ = -1;
     std::atomic<int> mix_want_{-1};
     std::atomic<int> filter_want_{-1};
     std::atomic<bool> dre_want_{false};

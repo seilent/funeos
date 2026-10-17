@@ -70,7 +70,6 @@ SECTIONS
         *libc.a:poll.lo(.text .text.* .rodata .rodata.*)
         *libc.a:printf.lo(.text .text.* .rodata .rodata.*)
         *libc.a:scalbn.lo(.text .text.* .rodata .rodata.*)
-        *libc.a:sem_post.lo(.text .text.* .rodata .rodata.*)
         *libc.a:snprintf.lo(.text .text.* .rodata .rodata.*)
         *libc.a:__stack_chk_fail.lo(.text .text.* .rodata .rodata.*)
         *libc.a:__stdio_close.lo(.text .text.* .rodata .rodata.*)

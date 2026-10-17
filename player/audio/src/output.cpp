@@ -2,6 +2,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <sys/mman.h>
+#include <unistd.h>
 #include "dsdrate.h"
 #include "engine.h"
 #include "thread.h"
@@ -231,6 +232,13 @@ void Engine::post(const EngineEvent& ev)
     events_out_.push(ev);
 }
 
+void Engine::mix_wake()
+{
+    uint64_t one = 1;
+    ssize_t n = write(mix_fd_, &one, sizeof one);
+    (void)n;
+}
+
 bool Engine::mix_sync(MixOp op, int arg)
 {
     if (!mix_started_)
@@ -244,7 +252,7 @@ bool Engine::mix_sync(MixOp op, int arg)
         mix_req_.store(seq - 1, std::memory_order_release);
         return false;
     }
-    sem_post(&mix_sem_);
+    mix_wake();
     for (int waited = 0; waited < kMixWaitUs && int32_t(mix_done_.load(std::memory_order_acquire) - seq) < 0;
          waited += 100)
         sleep_us(100);
@@ -410,7 +418,7 @@ void Engine::output_loop()
             vol_cur = std::max(vol_target, vol_cur - vol_step);
         mix_want_ = vol_cur;
         if (mix_started_)
-            sem_post(&mix_sem_);
+            mix_wake();
     };
 
     auto hw_frames = [&]() -> uint64_t {

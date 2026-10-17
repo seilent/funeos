@@ -11,6 +11,7 @@
 #include <new>
 #include <pthread.h>
 #include <sched.h>
+#include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include "decoder.h"
@@ -96,7 +97,9 @@ Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
     stats_ = new StreamStat[kMaxStreams];
     live_in_ = new int32_t[kMaxBlock * 2];
     live_buf_ = new uint8_t[kChunkBytes + 64];
-    sem_init(&mix_sem_, 0, 0);
+    mix_fd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (mix_fd_ < 0)
+        fprintf(stderr, "funeos: mixer eventfd: %s, the mixer polls every 5 ms\n", strerror(errno));
 }
 
 Engine::~Engine()
@@ -113,7 +116,8 @@ Engine::~Engine()
         delete c.queue;
         delete c.keys;
     }
-    sem_destroy(&mix_sem_);
+    if (mix_fd_ >= 0)
+        close(mix_fd_);
     delete[] work_;
     delete[] outbuf_;
     delete[] hist_;
@@ -164,7 +168,7 @@ bool Engine::start(int rt_priority)
     if (pthread_create(&dec_thread_, nullptr, decode_main, this) != 0) {
         mix_quit_ = true;
         if (mix_started_) {
-            sem_post(&mix_sem_);
+            mix_wake();
             pthread_join(mix_thread_, nullptr);
         }
         mix_started_ = false;
@@ -193,7 +197,7 @@ bool Engine::start(int rt_priority)
             pthread_join(dec_thread_, nullptr);
             mix_quit_ = true;
             if (mix_started_) {
-                sem_post(&mix_sem_);
+                mix_wake();
                 pthread_join(mix_thread_, nullptr);
             }
             mix_started_ = false;
@@ -215,7 +219,7 @@ void Engine::stop()
     pthread_join(out_thread_, nullptr);
     mix_quit_ = true;
     if (mix_started_) {
-        sem_post(&mix_sem_);
+        mix_wake();
         pthread_join(mix_thread_, nullptr);
     }
     mix_started_ = false;
@@ -355,21 +359,21 @@ void Engine::set_filter(int value)
 {
     filter_want_ = value;
     if (mix_started_)
-        sem_post(&mix_sem_);
+        mix_wake();
 }
 
 void Engine::set_dre(bool on)
 {
     dre_want_ = on;
     if (mix_started_)
-        sem_post(&mix_sem_);
+        mix_wake();
 }
 
 void Engine::set_balance(int half_db)
 {
     balance_want_ = half_db;
     if (mix_started_)
-        sem_post(&mix_sem_);
+        mix_wake();
 }
 
 void Engine::free_retired()
@@ -512,14 +516,12 @@ void Engine::mixer_loop()
     };
     int cmd = 0;
     while (!mix_quit_) {
-        timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
-        ts.tv_nsec += 5000000;
-        if (ts.tv_nsec >= 1000000000) {
-            ts.tv_sec++;
-            ts.tv_nsec -= 1000000000;
+        pollfd p{mix_fd_, POLLIN, 0};
+        if (::poll(&p, 1, 5) > 0) {
+            uint64_t n;
+            ssize_t r = read(mix_fd_, &n, sizeof n);
+            (void)r;
         }
-        sem_timedwait(&mix_sem_, &ts);
         dac_prefs();
         while (mix_q_.pop(cmd))
             run(cmd);

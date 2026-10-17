@@ -85,7 +85,8 @@ bool same(const WifiModel& a, const WifiModel& b)
     return a.up == b.up && a.starting == b.starting && a.lost == b.lost && a.connected == b.connected &&
            a.no_address == b.no_address && a.scan == b.scan && a.nets == b.nets && nets(a.saved, b.saved) &&
            a.saved_count == b.saved_count && a.current == b.current && a.freq == b.freq && a.signal == b.signal &&
-           a.ssid == b.ssid && a.ip == b.ip && a.join == b.join && a.join_ssid == b.join_ssid && a.join_sec == b.join_sec;
+           a.ssid == b.ssid && a.ip == b.ip && a.join == b.join && a.join_ssid == b.join_ssid &&
+           a.join_sec == b.join_sec && a.txt_seq == b.txt_seq;
 }
 
 }
@@ -140,6 +141,18 @@ void Wifi::post(const WifiCommand& c)
         cmds_.push_back(c);
     }
     kick(wake_);
+}
+
+void Wifi::card(bool in)
+{
+    card_ = in;
+    if (!in) {
+        std::lock_guard<std::mutex> l(card_mu_);
+        return;
+    }
+    WifiCommand c;
+    c.type = WifiCommand::Import;
+    post(c);
 }
 
 bool Wifi::take(WifiModel& m)
@@ -854,7 +867,113 @@ void Wifi::command(const WifiCommand& c)
         networks();
         order();
         break;
+    case WifiCommand::Import:
+        txt_ = true;
+        break;
     }
+}
+
+bool Wifi::import_live(const std::vector<WifiTxtNet>& nets)
+{
+    std::string r;
+    auto ok = [&](const std::string& cmd) { return request(cmd, r) && trim(r) == "OK"; };
+    if (!networks())
+        return false;
+    std::vector<int> added;
+    bool good = true;
+    for (const WifiTxtNet& n : nets) {
+        WifiSec sec = n.psk.empty() ? WifiSec::Open : WifiSec::Psk;
+        auto it = std::find_if(m_.saved.begin(), m_.saved.end(),
+                               [&](const WpaNet& s) { return s.ssid == n.ssid && s.sec == sec; });
+        if (it != m_.saved.end()) {
+            good = sec == WifiSec::Open || ok("SET_NETWORK " + std::to_string(it->id) + " psk " + wpa_psk_arg(n.psk));
+        } else if (request("ADD_NETWORK", r) && !trim(r).empty() &&
+                   trim(r).find_first_not_of("0123456789") == std::string::npos) {
+            WpaNet w;
+            w.id = atoi(r.c_str());
+            w.ssid = n.ssid;
+            w.sec = sec;
+            added.push_back(w.id);
+            m_.saved.push_back(w);
+            std::string id = std::to_string(w.id);
+            good = ok("SET_NETWORK " + id + " ssid " + wpa_ssid_arg(n.ssid)) &&
+                   ok(sec == WifiSec::Open ? "SET_NETWORK " + id + " key_mgmt NONE"
+                                           : "SET_NETWORK " + id + " psk " + wpa_psk_arg(n.psk)) &&
+                   ok("ENABLE_NETWORK " + id);
+        } else {
+            good = false;
+        }
+        if (!good)
+            break;
+    }
+    good = good && ok("SAVE_CONFIG");
+    if (good)
+        persist();
+    else
+        for (int id : added)
+            request("REMOVE_NETWORK " + std::to_string(id), r);
+    networks();
+    order();
+    return good;
+}
+
+bool Wifi::import_conf(const std::vector<WifiTxtNet>& nets)
+{
+    std::string dir = dir_of(o_.conf);
+    mkdir(dir.c_str(), 0700);
+    struct stat st;
+    bool have = stat(o_.conf.c_str(), &st) == 0;
+    std::string old = slurp(o_.conf);
+    if (have && (off_t)old.size() != st.st_size)
+        return false;
+    std::string out = wpa_conf_add(old, nets, o_.run);
+    if (!write_atomic(o_.conf, out.data(), out.size(), "", 0600))
+        return false;
+    count_conf();
+    return true;
+}
+
+void Wifi::import_txt()
+{
+    if (!txt_ || join_.on || hpid_ > 0 || !helpers_.empty() || (raised_ && !attached_))
+        return;
+    txt_ = false;
+    std::string text;
+    off_t size = 0;
+    {
+        std::lock_guard<std::mutex> l(card_mu_);
+        struct stat st;
+        if (!card_ || o_.txt.empty() || stat(o_.txt.c_str(), &st) != 0)
+            return;
+        text = slurp(o_.txt);
+        size = st.st_size;
+    }
+    std::vector<WifiTxtNet> nets;
+    int bad = wifi_txt(text, nets);
+    if (!bad && (off_t)text.size() != size)
+        bad = (int)std::count(text.begin(), text.end(), '\n') + 1;
+    m_.txt_seq++;
+    if (bad) {
+        m_.txt = WifiImport::Bad;
+        m_.txt_n = bad;
+        line("wifi.txt line %d not read", bad);
+        return;
+    }
+    if (!(attached_ ? import_live(nets) : import_conf(nets))) {
+        m_.txt = WifiImport::Failed;
+        line("wifi.txt not saved");
+        return;
+    }
+    std::vector<std::pair<std::string, bool>> seen;
+    for (const WifiTxtNet& n : nets)
+        if (std::find(seen.begin(), seen.end(), std::make_pair(n.ssid, n.psk.empty())) == seen.end())
+            seen.emplace_back(n.ssid, n.psk.empty());
+    m_.txt = WifiImport::Saved;
+    m_.txt_n = (int)seen.size();
+    line("wifi.txt %zu networks saved", seen.size());
+    std::lock_guard<std::mutex> l(card_mu_);
+    if (!card_ || unlink(o_.txt.c_str()) != 0 || !fsync_dir(dir_of(o_.txt)))
+        line("wifi.txt not removed");
 }
 
 void Wifi::reconcile()
@@ -948,6 +1067,7 @@ void Wifi::loop()
         int64_t now = wifi_now_ms();
         reconcile();
         pump_helper(now);
+        import_txt();
         publish();
         pollfd p[3] = {{wake_, POLLIN, 0}, {ev_.fd, POLLIN, 0}, {hfd_, POLLIN, 0}};
         poll(p, 3, next_wait(wifi_now_ms()));

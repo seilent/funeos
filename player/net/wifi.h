@@ -14,6 +14,7 @@ namespace fd {
 
 enum class WifiScan : uint8_t { Idle, Scanning, Failed };
 enum class WifiJoin : uint8_t { None, Connecting, WrongKey, Failed };
+enum class WifiImport : uint8_t { None, Saved, Bad, Failed };
 
 struct WifiNet {
     std::string ssid;
@@ -35,10 +36,12 @@ struct WifiModel {
     WifiJoin join = WifiJoin::None;
     std::string join_ssid;
     WifiSec join_sec = WifiSec::Open;
+    WifiImport txt = WifiImport::None;
+    int txt_seq = 0, txt_n = 0;
 };
 
 struct WifiCommand {
-    enum Type { Hold, Scan, Join, Select, Disconnect, Forget } type = Scan;
+    enum Type { Hold, Scan, Join, Select, Disconnect, Forget, Import } type = Scan;
     int n = 0, replace = -1;
     bool hidden = false;
     WifiSec sec = WifiSec::Open;
@@ -52,6 +55,7 @@ struct WifiOptions {
     std::string shell = "/bin/sh";
     std::string iface = "wlan0";
     std::string daemon = "wpa_supplicant";
+    std::string txt;
     int request_ms = 2000, ping_ms = 5000, pong_ms = 2000, join_ms = 30000, address_ms = 15000, retry_ms = 2000;
     int helper_ms = 10000, lease_ms = 500;
     std::function<void(const std::string&)> log;
@@ -72,6 +76,7 @@ public:
     int event_fd() const { return efd_; }
     void post(const WifiCommand& c) override;
     bool take(WifiModel& m);
+    void card(bool in);
 
 private:
     struct Sock {
@@ -110,6 +115,9 @@ private:
     void timers(int64_t now);
     void reconcile();
     void persist();
+    void import_txt();
+    bool import_live(const std::vector<WifiTxtNet>& nets);
+    bool import_conf(const std::vector<WifiTxtNet>& nets);
     void count_conf();
     bool daemon_alive() const;
     bool alive(pid_t p, const char* name) const;
@@ -124,7 +132,9 @@ private:
     std::deque<WifiCommand> cmds_;
     WifiModel shown_, m_;
     bool fresh_ = false, quit_ = false, first_ = true;
-    std::atomic<bool> stopping_{false};
+    std::atomic<bool> stopping_{false}, card_{false};
+    std::mutex card_mu_;
+    bool txt_ = false;
     int efd_ = -1, wake_ = -1;
     Sock cmd_, ev_;
     int seq_ = 0;

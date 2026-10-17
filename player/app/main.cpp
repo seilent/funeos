@@ -1791,6 +1791,19 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             }
             end = at + ms;
         }
+    } else if (kind == "wifi" && f.size() > 2 && f[2].compare(0, 3, "txt") == 0) {
+        std::string how = f[2];
+        app.set_wifi(&shot_wifi_send);
+        acts.push_back({1000, [&app, how](int t) {
+                            WifiModel m;
+                            m.txt_seq = 1;
+                            m.txt = how == "txtbad"    ? WifiImport::Bad
+                                    : how == "txtfail" ? WifiImport::Failed
+                                                       : WifiImport::Saved;
+                            m.txt_n = how == "txtbad" ? 4 : how == "txtone" ? 1 : 3;
+                            app.wifi_model(m, t);
+                        }});
+        end = 1000 + num(1, 500);
     } else if (kind == "wifi") {
         std::string how = f.size() > 2 ? f[2] : "list";
         bool np = how == "np";
@@ -1966,6 +1979,7 @@ struct Readers : SysReaders {
     Favorites* favs = nullptr;
     PlaylistEdits* edits = nullptr;
     Markers* mk = nullptr;
+    Wifi* wifi = nullptr;
     std::string prefix, pause_file;
     bool safe = false, held = false, stopped = false;
 
@@ -1982,6 +1996,8 @@ struct Readers : SysReaders {
 
     void quiesce() override
     {
+        if (wifi)
+            wifi->card(false);
         if (held || stopped)
             return;
         if (player)
@@ -2012,6 +2028,8 @@ struct Readers : SysReaders {
             edits->reread();
         library->hold(false);
         held = false;
+        if (wifi)
+            wifi->card(true);
         log_info("funeos: sd readers resumed\n");
     }
 
@@ -2307,16 +2325,21 @@ int main(int argc, char** argv)
     }
     std::unique_ptr<Wifi> wifi;
     WifiOptions wo;
+    wo.txt = dirs.root + "/wifi.txt";
     char* real_dev = realpath(dev_dir.c_str(), nullptr);
-    if (real_dev && exe_path().rfind(std::string(real_dev) + "/", 0) == 0)
+    if (real_dev && exe_path().rfind(std::string(real_dev) + "/", 0) == 0) {
         wo.tool = env("FUNEOS_WIFI_TOOL", wo.tool.c_str());
+        wo.txt = env("FUNEOS_WIFI_TXT", wo.txt.c_str());
+    }
     free(real_dev);
     if (board::kHasWifi && sys_on && access(wo.tool.c_str(), F_OK) == 0) {
         wifi = std::make_unique<Wifi>(wo);
-        if (wifi->start())
+        if (wifi->start()) {
             watch(wifi->event_fd());
-        else
+            rd.wifi = wifi.get();
+        } else {
             wifi.reset();
+        }
     }
     std::unique_ptr<BtArt> bt_art;
     if (bt && board::kBtCleared) {

@@ -19,6 +19,10 @@ struct WpaNet {
     bool current = false, disabled = false, temp = false;
 };
 
+struct WifiTxtNet {
+    std::string ssid, psk;
+};
+
 struct WpaEvent {
     enum Type { None, ScanResults, ScanFailed, Connected, Disconnected, TempDisabled, NotFound, Terminating } type = None;
     int id = -1;
@@ -39,5 +43,7 @@ std::string wpa_redact(const std::string& cmd);
 std::string wpa_hex(const std::string& bytes);
 int wpa_conf_networks(const std::string& conf);
 std::string wifi_shown(const std::string& ssid);
+int wifi_txt(const std::string& text, std::vector<WifiTxtNet>& out);
+std::string wpa_conf_add(const std::string& conf, const std::vector<WifiTxtNet>& nets, const std::string& run);
 
 }

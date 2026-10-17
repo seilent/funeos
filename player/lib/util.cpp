@@ -203,13 +203,13 @@ bool fsync_dir(const std::string& dir)
     return ok;
 }
 
-bool write_atomic(const std::string& path, const std::vector<Segment>& segs, const std::string& tmp_path)
+bool write_atomic(const std::string& path, const std::vector<Segment>& segs, const std::string& tmp_path, mode_t mode)
 {
     std::string tmp = tmp_path.empty() ? path + ".tmp" : tmp_path;
-    int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode);
     if (fd < 0)
         return false;
-    bool ok = true;
+    bool ok = mode == 0644 || fchmod(fd, mode) == 0;
     for (const Segment& g : segs) {
         const char* p = (const char*)g.p;
         size_t left = g.n;
@@ -234,9 +234,9 @@ bool write_atomic(const std::string& path, const std::vector<Segment>& segs, con
     return fsync_dir(dir_of(path));
 }
 
-bool write_atomic(const std::string& path, const void* data, size_t n, const std::string& tmp_path)
+bool write_atomic(const std::string& path, const void* data, size_t n, const std::string& tmp_path, mode_t mode)
 {
-    return write_atomic(path, std::vector<Segment>{{data, n}}, tmp_path);
+    return write_atomic(path, std::vector<Segment>{{data, n}}, tmp_path, mode);
 }
 
 bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap)

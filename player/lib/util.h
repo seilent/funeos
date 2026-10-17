@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <sys/types.h>
 #include <vector>
 
 #include "index.h"
@@ -19,8 +20,9 @@ std::string utf16_to_utf8(const uint8_t* s, size_t n, bool big_endian);
 bool utf8_valid(const char* s, size_t n);
 std::string trim(std::string_view s);
 
-bool write_atomic(const std::string& path, const void* data, size_t n, const std::string& tmp = "");
-bool write_atomic(const std::string& path, const std::vector<Segment>& segs, const std::string& tmp = "");
+bool write_atomic(const std::string& path, const void* data, size_t n, const std::string& tmp = "", mode_t mode = 0644);
+bool write_atomic(const std::string& path, const std::vector<Segment>& segs, const std::string& tmp = "",
+                  mode_t mode = 0644);
 bool fsync_dir(const std::string& path);
 bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap);
 int read_or_tmp(const std::string& path, std::vector<uint8_t>& out, size_t cap);

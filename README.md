@@ -41,6 +41,7 @@ Captured on the AP80.
 - Android companion app over Bluetooth: playback, queue, library, settings, EQ, track art, clock and firmware images. Settings > System > Phone app, then Pair phone app
 - Artist photos from the app as the now playing backdrop
 - Wi-Fi join, 2.4 GHz, WPA2 or open (TempoTec V1). Settings > System > Wi-Fi
+- Wi-Fi networks from `wifi.txt` on the card root: `ssid=` and `password=` lines, a blank line between networks. Deleted after the import
 - USB storage, USB DAC
 - Format the SD card as FAT32. Settings > Library > Format card
 - Sleep timer, idle shutdown

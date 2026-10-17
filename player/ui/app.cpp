@@ -3233,6 +3233,16 @@ void App::wifi_model(const WifiModel& m, int64_t now)
     }
     if (m.saved_count != was)
         settings_.set_info(settings_info(), now);
+    if (m.txt_seq != wifi_txt_) {
+        wifi_txt_ = m.txt_seq;
+        std::string n = std::to_string(m.txt_n);
+        if (m.txt == WifiImport::Saved)
+            toast_.show(now, "wi-fi", n + (m.txt_n == 1 ? " network saved" : " networks saved"));
+        else if (m.txt == WifiImport::Bad)
+            toast_.show(now, "wifi.txt", "line " + n + " not read");
+        else
+            toast_.show(now, "wifi.txt", "networks not saved");
+    }
 }
 
 void App::tick(int64_t now)

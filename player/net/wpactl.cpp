@@ -61,6 +61,34 @@ std::string last_word(const std::string& line, const char* key)
     return line.substr(s, e == std::string::npos ? std::string::npos : e - s);
 }
 
+std::string unquote(const std::string& v)
+{
+    return v.size() >= 2 && v.front() == '"' && v.back() == '"' ? v.substr(1, v.size() - 2) : v;
+}
+
+bool conf_ssid(const std::string& v, std::string& out)
+{
+    out.clear();
+    if (v.size() >= 2 && v[0] == '"') {
+        size_t e = v.rfind('"');
+        if (e == 0)
+            return false;
+        out = v.substr(1, e - 1);
+        return true;
+    }
+    if (v.size() >= 3 && v[0] == 'P' && v[1] == '"' && v.back() == '"')
+        return wpa_unescape(v.substr(2, v.size() - 3), out);
+    if (v.empty() || v.size() % 2)
+        return false;
+    for (size_t i = 0; i < v.size(); i += 2) {
+        int a = hexv(v[i]), b = hexv(v[i + 1]);
+        if (a < 0 || b < 0)
+            return false;
+        out += (char)(a * 16 + b);
+    }
+    return true;
+}
+
 std::string word(const std::string& line, const char* key)
 {
     std::string k = std::string(key) + "=";
@@ -330,6 +358,106 @@ std::string wifi_shown(const std::string& ssid)
         else
             utf8_put(out, c);
     }
+    return out;
+}
+
+int wifi_txt(const std::string& text, std::vector<WifiTxtNet>& out)
+{
+    out.clear();
+    std::string t = text.compare(0, 3, "\xef\xbb\xbf") == 0 ? text.substr(3) : text;
+    std::vector<std::string> lines = fields(t, '\n');
+    bool open = false, pass = false;
+    for (size_t i = 0; i < lines.size(); i++) {
+        std::string l = lines[i];
+        if (!l.empty() && l.back() == '\r')
+            l.pop_back();
+        int n = (int)i + 1;
+        if (trim(l).empty()) {
+            open = false;
+            continue;
+        }
+        if (l.compare(0, 5, "ssid=") == 0) {
+            std::string v = unquote(l.substr(5));
+            if (v.empty() || v.size() > 32)
+                return n;
+            out.push_back({v, ""});
+            open = true;
+            pass = false;
+        } else if (l.compare(0, 9, "password=") == 0) {
+            std::string v = unquote(l.substr(9));
+            if (!open || pass || (!v.empty() && !wpa_psk_ok(v)))
+                return n;
+            out.back().psk = v;
+            pass = true;
+        } else {
+            return n;
+        }
+    }
+    return out.empty() ? 1 : 0;
+}
+
+std::string wpa_conf_add(const std::string& conf, const std::vector<WifiTxtNet>& nets, const std::string& run)
+{
+    struct Block {
+        size_t psk = std::string::npos, end = 0;
+        std::string ssid;
+        bool open = false, ok = false;
+    };
+    std::vector<std::string> lines = fields(conf, '\n');
+    if (!lines.empty() && lines.back().empty())
+        lines.pop_back();
+    if (lines.empty())
+        lines = {"ctrl_interface=" + run + "/ctrl", "update_config=1", "bss_max_count=64"};
+    std::vector<Block> blocks;
+    bool in = false;
+    for (size_t i = 0; i < lines.size(); i++) {
+        std::string l = trim(lines[i]);
+        if (!in && l == "network={") {
+            in = true;
+            blocks.push_back({});
+        } else if (in && l == "}") {
+            in = false;
+            blocks.back().end = i;
+        } else if (in && l.compare(0, 5, "ssid=") == 0) {
+            blocks.back().ok = conf_ssid(l.substr(5), blocks.back().ssid);
+        } else if (in && l == "key_mgmt=NONE") {
+            blocks.back().open = true;
+        } else if (in && l.compare(0, 4, "psk=") == 0) {
+            blocks.back().psk = i;
+        }
+    }
+    if (in)
+        blocks.pop_back();
+    for (const WifiTxtNet& n : nets) {
+        bool open = n.psk.empty();
+        std::string psk = "\tpsk=" + wpa_psk_arg(n.psk);
+        auto it = blocks.begin();
+        for (; it != blocks.end(); ++it)
+            if (it->ok && it->ssid == n.ssid && it->open == open)
+                break;
+        if (it != blocks.end()) {
+            if (!open && it->psk != std::string::npos)
+                lines[it->psk] = psk;
+            else if (!open)
+                lines[it->end] = psk + "\n}";
+            continue;
+        }
+        Block b;
+        b.ssid = n.ssid;
+        b.open = open;
+        b.ok = true;
+        lines.push_back("");
+        lines.push_back("network={");
+        lines.push_back("\tssid=" + wpa_ssid_arg(n.ssid));
+        lines.push_back(open ? "\tkey_mgmt=NONE" : psk);
+        b.psk = open ? std::string::npos : lines.size() - 1;
+        lines.push_back("}");
+        b.end = lines.size() - 1;
+        blocks.push_back(b);
+    }
+    std::string out;
+    for (const std::string& l : lines)
+        out += l + "\n";
     return out;
 }
 

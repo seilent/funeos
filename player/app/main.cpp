@@ -643,6 +643,44 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         acts.push_back({at, [&app, x, y](int t) { app.event({Ev::TouchDown, t, x, y}, t); }});
         acts.push_back({at + 50, [&app, x, y](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
     };
+    Keyboard& kb = app.keyboard();
+    auto flick = [&](int at, int code, KbDir d, bool up) {
+        acts.push_back({at, [&app, &kb, code, d, up](int t) {
+                            fx x, y, o = fx_int(40);
+                            if (!kb.center(code, x, y))
+                                return;
+                            fx dx = d == KbDir::Left ? -o : d == KbDir::Right ? o : 0;
+                            fx dy = d == KbDir::Up ? -o : d == KbDir::Down ? o : 0;
+                            app.event({Ev::TouchDown, t, x, y}, t);
+                            if (dx || dy)
+                                app.event({Ev::TouchMove, t, x + dx, y + dy}, t);
+                            if (up)
+                                app.event({Ev::TouchUp, t, x + dx, y + dy}, t);
+                        }});
+        return at + 60;
+    };
+    auto type = [&](int at, const std::string& s) {
+        bool sym = false;
+        for (char c : s) {
+            bool want = false;
+            int digit = 0;
+            KbDir d = KbDir::Tap;
+            if (c == ' ') {
+                at = flick(at, Keyboard::Space, KbDir::Tap, true);
+                continue;
+            }
+            if (!kb_find(c, want, digit, d))
+                continue;
+            if (want != sym) {
+                at = flick(at, Keyboard::Symbols, KbDir::Tap, true);
+                sym = want;
+            }
+            if (c >= 'A' && c <= 'Z')
+                at = flick(at, Keyboard::Shift, KbDir::Tap, true);
+            at = flick(at, digit, d, true);
+        }
+        return sym ? flick(at, Keyboard::Symbols, KbDir::Tap, true) : at;
+    };
     auto seed = [&](const std::string& how) {
         if (!snap || how.empty() || how == "empty")
             return;
@@ -745,8 +783,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         return at + 1400;
     };
     auto eq_walk = [&](int at, const std::string& how, std::function<int()> output) {
+        bool rename = how == "rename" || how == "renamed" || how == "taken";
         bool cw = how == "file" || how == "bands" || how == "addband" || how == "fullbands" || how == "save" ||
-                  how == "saved" || how == "delete";
+                  how == "saved" || how == "delete" || rename;
         if (cw || how == "custom" || how == "band" || how == "edit") {
             at = knob(at, 1) + 120;
             key(at, Ev::KnobSelect);
@@ -762,12 +801,23 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at = knob(at + 600, 3);
         if (how == "addband")
             key(at, Ev::KnobSelect);
-        if (how == "save" || how == "saved" || how == "delete")
+        if (how == "save" || how == "saved" || how == "delete" || rename)
             at = knob(at + 600, 1);
-        if (how == "saved" || how == "delete")
+        if (how == "saved" || how == "delete" || rename)
             key(at, Ev::KnobSelect);
         if (how == "delete")
             key(at += 600, Ev::KnobSelect);
+        if (rename) {
+            at = knob(at + 600, 1);
+            key(at, Ev::KnobSelect);
+            at += 600;
+        }
+        if (how == "renamed" || how == "taken") {
+            for (int i = 0; i < 8; i++)
+                at = flick(at, Keyboard::Delete, KbDir::Tap, true);
+            at = type(at, how == "taken" ? "Demo Headphone" : "Warm");
+            at = flick(at, Keyboard::Done, KbDir::Tap, true) + 600;
+        }
         if (how == "fullbands") {
             acts.push_back({at + 600, [&app, output](int t) {
                                 for (int b = 1; b < fa::kEqBands; b++)
@@ -1546,8 +1596,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             key(900, Ev::KnobCw);
             key(1000, Ev::KnobSelect);
             std::string how;
-            for (const char* m : {"custom", "band", "edit", "file", "save", "saved", "delete", "goff", "graphic", "gband", "gtop",
-                                  "gpreset"})
+            for (const char* m : {"custom", "band", "edit", "file", "save", "saved", "delete", "rename", "goff", "graphic", "gband",
+                                  "gtop", "gpreset"})
                 if (has(fl, m))
                     how = m;
             int at = 2600;
@@ -1658,7 +1708,6 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         std::vector<std::string> fl(f.size() > 2 ? f.begin() + 2 : f.end(), f.end());
         auto flag = [&fl](const char* w) { return std::find(fl.begin(), fl.end(), w) != fl.end(); };
         std::string how = fl.empty() ? "empty" : fl[0];
-        Keyboard& kb = app.keyboard();
         app.set_dev_keyboard(true);
         if (flag("lime") || flag("yellow")) {
             Prefs pr;
@@ -1666,43 +1715,6 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             shot_prefs.set(pr, 0);
             app.set_prefs(&shot_prefs);
         }
-        auto flick = [&](int at, int code, KbDir d, bool up) {
-            acts.push_back({at, [&app, &kb, code, d, up](int t) {
-                                fx x, y, o = fx_int(40);
-                                if (!kb.center(code, x, y))
-                                    return;
-                                fx dx = d == KbDir::Left ? -o : d == KbDir::Right ? o : 0;
-                                fx dy = d == KbDir::Up ? -o : d == KbDir::Down ? o : 0;
-                                app.event({Ev::TouchDown, t, x, y}, t);
-                                if (dx || dy)
-                                    app.event({Ev::TouchMove, t, x + dx, y + dy}, t);
-                                if (up)
-                                    app.event({Ev::TouchUp, t, x + dx, y + dy}, t);
-                            }});
-            return at + 60;
-        };
-        auto type = [&](int at, const std::string& s) {
-            bool sym = false;
-            for (char c : s) {
-                bool want = false;
-                int digit = 0;
-                KbDir d = KbDir::Tap;
-                if (c == ' ') {
-                    at = flick(at, Keyboard::Space, KbDir::Tap, true);
-                    continue;
-                }
-                if (!kb_find(c, want, digit, d))
-                    continue;
-                if (want != sym) {
-                    at = flick(at, Keyboard::Symbols, KbDir::Tap, true);
-                    sym = want;
-                }
-                if (c >= 'A' && c <= 'Z')
-                    at = flick(at, Keyboard::Shift, KbDir::Tap, true);
-                at = flick(at, digit, d, true);
-            }
-            return sym ? flick(at, Keyboard::Symbols, KbDir::Tap, true) : at;
-        };
         int ms = num(1, 500), at = 1600;
         bool pass = how.rfind("pass", 0) == 0;
         if (how == "row" || how == "devecho") {

@@ -105,6 +105,10 @@ public:
     std::string preset_path(int out) const;
     bool save_preset(int out, int64_t now);
     bool delete_preset(const std::string& path, int64_t now);
+    std::string preset_name(const std::string& path) const;
+    std::string rename_refusal(const std::string& path, const std::string& name) const;
+    bool rename_preset(const std::string& path, const std::string& name, int64_t now);
+    bool renaming() const;
     std::vector<std::pair<std::string, std::string>> take_notes();
     const std::vector<EqGraphicSource>& graphics() const { return graphics_; }
     const EqProfileI& graphic_profile(int out) const { return graphic_p_[out]; }
@@ -136,8 +140,8 @@ public:
 private:
     struct Pending {
         bool save = false, graphic = false;
-        uint64_t seq = 0;
-        std::string name;
+        uint64_t seq = 0, wait = 0;
+        std::string name, from, to;
         EqProfileI profile;
         int gains[fa::kEqBands] = {};
         std::shared_ptr<const Pending> prior;
@@ -146,6 +150,8 @@ private:
     const EqSource* source(const std::string& path) const;
     const EqGraphicSource* graphic_source(const std::string& path) const;
     bool device(const std::string& path) const;
+    bool graphic_dir(const std::string& path) const;
+    std::string preset_file(bool graphic, const std::string& name) const;
     std::string next_name(bool graphic) const;
     void merge();
     EqProfileI& editable(int out, int64_t now);

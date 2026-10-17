@@ -1021,6 +1021,21 @@ void App::open_eq_delete(int64_t now)
         open_dialog(DialogKind::EqDelete, "delete preset?", {"delete preset", "keep preset"}, 1, now);
 }
 
+void App::open_eq_rename(int64_t now)
+{
+    EqPane* q = eq_pane();
+    eq_rename_ = q ? eqs_.preset_path(q->output()) : "";
+    if (eq_rename_.empty())
+        return;
+    KbRequest r;
+    r.target = KbTarget::EqRename;
+    r.title = "rename preset";
+    r.initial = eqs_.preset_name(eq_rename_);
+    r.min = 1;
+    r.validate = [this, path = eq_rename_](const std::string& s) { return eqs_.rename_refusal(path, s); };
+    open_keyboard(std::move(r), now);
+}
+
 void App::dialog_dismiss(int64_t now)
 {
     if (dialog_ == DialogKind::Usb && sys_)
@@ -2045,6 +2060,8 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
             toast_.show(now, title, text);
         if (target == KbTarget::WifiPassword)
             wifi_page_.typed(target, text);
+        if (target == KbTarget::EqRename && eqs_.rename_preset(eq_rename_, text, now))
+            eq_changed(now);
         return;
     }
     }
@@ -3059,6 +3076,9 @@ void App::handle(Event e, int64_t now)
         case BtPage::Act::EqDelete:
             open_eq_delete(now);
             break;
+        case BtPage::Act::EqRename:
+            open_eq_rename(now);
+            break;
         case BtPage::Act::None:
             break;
         }
@@ -3083,6 +3103,9 @@ void App::handle(Event e, int64_t now)
             break;
         case EqPage::Act::Delete:
             open_eq_delete(now);
+            break;
+        case EqPage::Act::Rename:
+            open_eq_rename(now);
             break;
         case EqPage::Act::None:
             break;
@@ -3347,7 +3370,7 @@ int64_t App::wake_at() const
     if (stall_at_ >= 0 && stall_armed_)
         take(std::max(stall_at_ + kBtStallMs, stall_last_ >= 0 ? stall_last_ + kBtStallGapMs : 0));
     take(eqs_.due());
-    if (eqs_.listing())
+    if (eqs_.listing() || eqs_.renaming())
         take(now_ + 50);
     if (player_ && player_->eq_busy())
         take(now_ + 16);

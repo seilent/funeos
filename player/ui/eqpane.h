@@ -13,9 +13,9 @@ namespace fd {
 
 class EqPane {
 public:
-    enum class Act { None, Changed, Tap, Delete };
+    enum class Act { None, Changed, Tap, Delete, Rename };
     struct ERow {
-        enum Kind { Profile, Preamp, Band, Sub, Mode, Preset, Auto, Gain, AddBand, RemoveBand, SavePreset, DeletePreset } kind = Profile;
+        enum Kind { Profile, Preamp, Band, Sub, Mode, Preset, Auto, Gain, AddBand, RemoveBand, SavePreset, DeletePreset, RenamePreset } kind = Profile;
         int band = -1;
         EqField field = EqField::Type;
         std::string title, value;

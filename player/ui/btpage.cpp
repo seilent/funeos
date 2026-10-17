@@ -632,7 +632,10 @@ BtPage::Act BtPage::eq_event(const Event& e, int64_t now)
 {
     EqPane::Act a = eq_.event(e, now);
     if (a != EqPane::Act::Tap)
-        return a == EqPane::Act::Changed ? Act::EqChanged : a == EqPane::Act::Delete ? Act::EqDelete : Act::None;
+        return a == EqPane::Act::Changed  ? Act::EqChanged
+               : a == EqPane::Act::Delete ? Act::EqDelete
+               : a == EqPane::Act::Rename ? Act::EqRename
+                                          : Act::None;
     fx x = eq_.touch_x(), y = eq_.touch_y();
     if (eq_.editing()) {
         if (chrome_.header_hit(x, y)) {

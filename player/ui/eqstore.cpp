@@ -705,6 +705,17 @@ bool EqStore::device(const std::string& path) const
     return path.compare(0, d.size(), d) == 0;
 }
 
+bool EqStore::graphic_dir(const std::string& path) const
+{
+    std::string d = dir_ + "/eq/graphic/";
+    return path.compare(0, d.size(), d) == 0;
+}
+
+std::string EqStore::preset_file(bool graphic, const std::string& name) const
+{
+    return dir_ + (graphic ? "/eq/graphic/" + name + ".ini" : "/eq/" + name + ".txt");
+}
+
 void EqStore::merge()
 {
     sources_.clear();
@@ -796,7 +807,7 @@ std::string EqStore::next_name(bool graphic) const
             taken.push_back(lower(s.name));
     for (int n = 1;; n++) {
         std::string name = "Preset " + std::to_string(n);
-        std::string path = dir_ + (graphic ? "/eq/graphic/" + name + ".ini" : "/eq/" + name + ".txt");
+        std::string path = preset_file(graphic, name);
         auto p = pending_.find(path);
         bool gone = p != pending_.end() ? !p->second.save : access(path.c_str(), F_OK) != 0;
         if (std::find(taken.begin(), taken.end(), lower(name)) == taken.end() && gone)
@@ -822,7 +833,7 @@ bool EqStore::save_preset(int out, int64_t now)
     std::string name = next_name(g);
     if (!eq_name_ok(name))
         return false;
-    std::string path = dir_ + (g ? "/eq/graphic/" + name + ".ini" : "/eq/" + name + ".txt");
+    std::string path = preset_file(g, name);
     std::string text = g ? eq_graphic_text(gains_[out]) : eq_autoeq_text(custom_[out]);
     Pending p;
     p.save = true;
@@ -857,7 +868,7 @@ std::vector<std::pair<std::string, std::string>> EqStore::take_notes()
 
 bool EqStore::delete_preset(const std::string& path, int64_t now)
 {
-    bool g = path.compare(0, dir_.size() + 12, dir_ + "/eq/graphic/") == 0;
+    bool g = graphic_dir(path);
     const EqGraphicSource* gs = g ? graphic_source(path) : nullptr;
     const EqSource* ps = g ? nullptr : source(path);
     if (!(gs || ps) || !device(path))
@@ -881,6 +892,88 @@ bool EqStore::delete_preset(const std::string& path, int64_t now)
         changed(o, false, now);
     }
     return true;
+}
+
+std::string EqStore::preset_name(const std::string& path) const
+{
+    const EqGraphicSource* gs = graphic_dir(path) ? graphic_source(path) : nullptr;
+    const EqSource* ps = graphic_dir(path) ? nullptr : source(path);
+    return gs ? gs->name : ps ? ps->name : "";
+}
+
+std::string EqStore::rename_refusal(const std::string& path, const std::string& name) const
+{
+    if (name == preset_name(path))
+        return "";
+    if (!eq_name_ok(name))
+        return "name not allowed";
+    bool g = graphic_dir(path);
+    std::string l = lower(name), to = preset_file(g, name);
+    bool taken = false;
+    if (g)
+        for (const EqGraphicSource& s : graphics_)
+            taken = taken || (s.path != path && lower(s.name) == l);
+    else
+        for (const EqSource& s : sources_)
+            taken = taken || (s.path != path && lower(s.name) == l);
+    auto p = pending_.find(to);
+    if (to != path && (p != pending_.end() ? p->second.save : access(to.c_str(), F_OK) == 0))
+        taken = true;
+    return taken ? "name taken" : "";
+}
+
+bool EqStore::rename_preset(const std::string& path, const std::string& name, int64_t now)
+{
+    std::string was = preset_name(path);
+    if (was.empty() || !device(path) || !rename_refusal(path, name).empty())
+        return false;
+    if (name == was)
+        return true;
+    bool g = graphic_dir(path);
+    std::string to = preset_file(g, name), text;
+    Pending n;
+    n.save = true;
+    n.graphic = g;
+    n.name = name;
+    n.from = path;
+    if (g) {
+        const EqGraphicSource* gs = graphic_source(path);
+        std::copy(gs->gains, gs->gains + fa::kEqBands, n.gains);
+        text = eq_graphic_text(n.gains);
+    } else {
+        text = eq_autoeq_text(source(path)->profile);
+        fa::EqProfile e;
+        fa::parse_autoeq(text, e, nullptr);
+        n.profile = eq_from(e);
+    }
+    Pending old;
+    old.graphic = g;
+    old.name = was;
+    old.to = to;
+    auto it = pending_.find(path);
+    if (it != pending_.end() && it->second.save)
+        old.prior = std::make_shared<const Pending>(it->second);
+    n.seq = persist_ ? persist_->write(to, std::vector<uint8_t>(text.begin(), text.end())) : 0;
+    old.wait = persist_ ? n.seq : 0;
+    old.seq = persist_ ? UINT64_MAX : 0;
+    pending_[to] = n;
+    pending_[path] = old;
+    merge();
+    for (int o = 0; o < kEqOutputs; o++) {
+        if (keys_[o] == path)
+            keys_[o] = to;
+        if (presets_[o] == path) {
+            presets_[o] = to;
+            stale_[o] = true;
+        }
+        changed(o, false, now);
+    }
+    return true;
+}
+
+bool EqStore::renaming() const
+{
+    return std::any_of(pending_.begin(), pending_.end(), [](const auto& e) { return e.second.wait != 0; });
 }
 
 bool EqStore::missing(int out) const { return keys_[out] != "off" && keys_[out] != "custom" && !source(keys_[out]); }
@@ -1112,24 +1205,64 @@ int64_t EqStore::due() const
 bool EqStore::tick(int64_t now)
 {
     bool wrote = false;
+    uint64_t below = persist_ ? persist_->done_below() : 0;
     std::vector<uint64_t> mine;
-    for (const auto& e : pending_)
+    for (const auto& e : pending_) {
         mine.push_back(e.second.seq);
+        if (e.second.wait)
+            mine.push_back(e.second.wait);
+    }
     std::vector<uint64_t> failed = persist_ && !mine.empty() ? persist_->take_failed(mine) : std::vector<uint64_t>();
     for (uint64_t f : failed) {
+        std::string old_path, new_path, old_name;
+        for (auto w = pending_.begin(); w != pending_.end();) {
+            if (w->second.wait != f) {
+                ++w;
+                continue;
+            }
+            old_path = w->first;
+            new_path = w->second.to;
+            old_name = w->second.name;
+            if (w->second.prior) {
+                Pending back = *w->second.prior;
+                w->second = back;
+                ++w;
+            } else {
+                w = pending_.erase(w);
+            }
+            merge();
+            rev_++;
+        }
         auto it = std::find_if(pending_.begin(), pending_.end(), [f](const auto& e) { return e.second.seq == f; });
-        if (it == pending_.end())
+        if (it == pending_.end()) {
+            if (old_path.empty())
+                continue;
+            for (int o = 0; o < kEqOutputs; o++) {
+                if (keys_[o] == new_path)
+                    keys_[o] = old_path;
+                if (presets_[o] == new_path) {
+                    presets_[o] = old_path;
+                    stale_[o] = true;
+                }
+            }
+            notes_.push_back({"preset not renamed", old_name});
             continue;
+        }
         const Pending& p = it->second;
+        std::string to = p.from.empty() ? "custom" : p.from;
         for (int o = 0; o < kEqOutputs && p.save; o++) {
             if (keys_[o] == it->first)
-                keys_[o] = "custom";
+                keys_[o] = to;
             if (presets_[o] == it->first) {
-                presets_[o] = "custom";
+                presets_[o] = to;
                 stale_[o] = true;
             }
         }
-        notes_.push_back({p.save ? "preset not saved" : "preset not deleted", p.name});
+        std::string was = p.from.empty() ? "" : preset_name(p.from);
+        if (!p.from.empty())
+            notes_.push_back({"preset not renamed", was.empty() ? p.name : was});
+        else
+            notes_.push_back({p.save ? "preset not saved" : "preset not deleted", p.name});
         if (p.prior) {
             Pending back = *p.prior;
             it->second = back;
@@ -1139,6 +1272,11 @@ bool EqStore::tick(int64_t now)
         merge();
         rev_++;
     }
+    for (auto& e : pending_)
+        if (e.second.wait && e.second.wait < below) {
+            e.second.seq = persist_->remove(e.first, e.second.graphic ? dir_ + "/eq/graphic" : dir_ + "/eq");
+            e.second.wait = 0;
+        }
     for (int o = 0; o < kEqOutputs; o++) {
         if (dirty_[o] && now - changed_[o] >= kDelay) {
             dirty_[o] = false;

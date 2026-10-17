@@ -99,8 +99,10 @@ void EqPane::build(int64_t now, uint64_t focus)
         out.push_back({ERow::Preset, -1, EqField::Type, "preset", store_->preset_text(p)});
     if (store_ && store_->listed_once() && (graphic ? store_->preset(p) : store_->key(p)) == "custom")
         out.push_back({ERow::SavePreset, -1, EqField::Type, "save preset", ""});
-    else if (store_ && store_->device_preset(p))
+    else if (store_ && store_->device_preset(p)) {
         out.push_back({ERow::DeletePreset, -1, EqField::Type, "delete preset", ""});
+        out.push_back({ERow::RenamePreset, -1, EqField::Type, "rename preset", ""});
+    }
     if (graphic) {
         open_ = -1;
         if (store_->preset(p) != "off" && !store_->preset_missing(p)) {
@@ -157,7 +159,7 @@ void EqPane::begin_edit()
 {
     const ERow& r = rows()[(size_t)list_.focus_row()];
     if (!store_ || r.kind == ERow::Band || r.kind == ERow::Auto || r.kind == ERow::AddBand || r.kind == ERow::RemoveBand ||
-        r.kind == ERow::SavePreset || r.kind == ERow::DeletePreset)
+        r.kind == ERow::SavePreset || r.kind == ERow::DeletePreset || r.kind == ERow::RenamePreset)
         return;
     edit_key_ = row_key(r);
     edit_ = store_->snapshot(output_);
@@ -279,6 +281,8 @@ EqPane::Act EqPane::activate(int64_t now)
         return store_ && resize(r.kind == ERow::AddBand, now) ? Act::Changed : Act::None;
     if (r.kind == ERow::DeletePreset)
         return Act::Delete;
+    if (r.kind == ERow::RenamePreset)
+        return Act::Rename;
     if (r.kind == ERow::SavePreset) {
         if (!store_ || !store_->save_preset(output_, now))
             return Act::None;

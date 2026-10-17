@@ -659,6 +659,33 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         }});
         return at + 120;
     };
+    auto move = [&](int at, size_t i, std::function<ListView&()> pane, std::function<void()> redraw) {
+        std::string how = f.size() > i ? f[i] : "";
+        if (how.empty() || how[0] != '@')
+            return knob(at, num(i, 0));
+        acts.push_back({at, [how, pane, redraw](int t) {
+                            ListView& l = pane();
+                            const ListModel* m = l.model();
+                            int n = m ? m->count() : 0, r = how == "@end" ? n - 1 : how[1] == '#' ? -1 : atoi(how.c_str() + 1);
+                            for (int k = 0; how[1] == '#' && how.size() > 2 && k < n; k++) {
+                                Row row;
+                                m->fill(k, row);
+                                if (row.number == how.substr(2)) {
+                                    r = k;
+                                    break;
+                                }
+                            }
+                            if (r < 0 || r >= n) {
+                                fprintf(stderr, "funeos: shot focus %s not found\n", how.c_str());
+                                return;
+                            }
+                            l.set_focus(r, 0, t, false);
+                            l.scroll().set(how == "@end" ? l.scroll().limit()
+                                                         : std::min<pos64>((pos64)r * l.pitch(), l.scroll().limit()));
+                            redraw();
+                        }});
+        return at + 120;
+    };
     auto detail = [&](int pivot, const std::string& who) {
         enter_hub(pivot);
         int at = pick(2600, who);
@@ -765,7 +792,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         } else {
             if (f.size() > 4 && f[4] == "songs")
                 acts.push_back({at + 1000, [&](int) { app.artist_page().set_pivot(1); }});
-            int k = knob(at + 1100, num(3, 0));
+            DetailPage* page = art ? (DetailPage*)&app.artist_page() : &app.album_page();
+            bool rings = art && f.size() > 3 && !f[3].empty() && f[3][0] == '@';
+            int k = move(rings ? knob(at + 1100, 3) : at + 1100, 3, [page]() -> ListView& { return page->pane(); },
+                         [page] { page->invalidate(); });
             if ((f.size() > 4 && f[4] == "play") || (f.size() > 5 && f[5] == "play"))
                 key(k + 100, Ev::KnobSelect);
             if (!art && f.size() > 5)
@@ -1124,7 +1154,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             return 2;
         }
         enter_hub(pivot);
-        end = knob(2600, num(2, 0)) + 1000;
+        end = move(2600, 2, [&app]() -> ListView& { return app.hub().pane(); }, [&app] { app.hub().invalidate(); }) + 1000;
     } else if (kind == "folders") {
         enter_hub(kFolderPivot);
         int at = 2600;
@@ -1132,14 +1162,17 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             acts.push_back({at, [&app, part](int t) {
                                 const Folders* fs = app.hub().folders().get();
                                 uint32_t d = fs ? fs->dir(app.hub().folder()).child : 0;
+                                std::string spaced = part;
+                                std::replace(spaced.begin(), spaced.end(), '_', ' ');
                                 for (uint32_t k = 0; fs && k < fs->dir(app.hub().folder()).children; k++)
-                                    if (part == fs->name(d + k))
+                                    if (part == fs->name(d + k) || spaced == fs->name(d + k))
                                         app.hub().pane().set_focus((int)k + (app.hub().folder() ? 1 : 0), 0, t, false);
                             }});
             key(at + 20, Ev::KnobSelect);
             at += 400;
         }
-        end = knob(at, num(3, 0)) + num(1, 500);
+        end = move(at, 3, [&app]() -> ListView& { return app.hub().pane(); }, [&app] { app.hub().invalidate(); }) +
+              num(1, 500);
     } else if (kind == "props") {
         enter_hub(kFolderPivot);
         int at = 2600;
@@ -1280,7 +1313,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             tap(at + 1200, fx_int(40), fx_int(30));
             end = at + 1250 + num(1, 0);
         } else {
-            int k = knob(at + 1000, num(2, 0));
+            int k = move(at + 1000, 2, [&app]() -> ListView& { return app.queue_page().pane(); },
+                         [&app] { app.queue_page().invalidate(); });
             if (kind == "queuesheet") {
                 acts.push_back({k + 200, [&](int t) { app.open_sheet(t); }});
                 end = k + 200 + num(1, 0);
@@ -1698,7 +1732,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, lyrics:MS[:swap|long], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
-                        "vol:MS[:home], toast:MS, kb:MS[:STATE[:ARGS]][:lime|yellow], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold\n");
+                        "vol:MS[:home], toast:MS, kb:MS[:STATE[:ARGS]][:lime|yellow], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "N of hub, folders, artist, album and queue is also @ROW, @end or @#NUMBER\n");
         return 2;
     }
     if ((kind == "hub" || kind == "folders" || kind == "history" || kind == "plview") && f.back() == "play") {

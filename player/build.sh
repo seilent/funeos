@@ -430,11 +430,18 @@ demo() {
 
 demo_large() {
     local d
-    for d in demo demo-props; do
+    for d in demo demo-props demo-big; do
         rm -rf "$out/$d-large"
         cp -a "$out/$d" "$out/$d-large"
         echo size=large > "$out/$d-large/data/settings.ini"
     done
+}
+
+demo_big() {
+    rm -rf "$out/demo-big"
+    mkdir -p "$out/demo-big"
+    "$out/host/funeos-gen" "$out/demo-big/root" 1 1 11120 > /dev/null
+    "$out/host/funeos" --scan "$out/demo-big/root" "$out/demo-big/data" "$out/demo-big" > /dev/null
 }
 
 demo_props() {
@@ -546,12 +553,20 @@ large_list=()
     plview:500:sheet props:500:flac props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus nav:500:hub
     nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard)
 
+big_list=(big-songs-9995=hub:songs:@#9997 big-songs-11110=hub:songs:@#11109 big-songs-4440=hub:songs:@#4439
+    big-songs-end-play=hub:songs:@end:play big-album=album:2500:1:@end big-artist-songs=artist:2500:1:@end:songs
+    big-queue=queue:1500:@end big-folder=folders:500:Sosa_Rabel_0+Auta_Raau_0:@end)
+large_big_list=()
+[[ $board == v1 ]] && large_big_list=(big-songs-9995=hub:songs:@#9998 big-songs-11110=hub:songs:@#11110
+    big-songs-4440=hub:songs:@#4441 "${big_list[@]:3}")
+
 shot() {
     local bin=$1 file=$2 screen=$3 size=${4:-}
     local bat=$out/demo/battery d=$out/demo
     [[ $screen == *:low ]] && bat=$out/demo/battery-low
     local bd=$out/fixtures/img/bd${bdw}
     [[ $screen == props:* ]] && d=$out/demo-props
+    [[ $screen == big:* ]] && d=$out/demo-big screen=${screen#big:}
     d=$d$size
     local art=$d/art
     [[ $screen == bd* ]] && art=$d/art-bd
@@ -565,14 +580,21 @@ shots() {
     fixtures
     demo
     demo_props
+    demo_big
     rm -rf "$out/shots"
     mkdir -p "$out/shots"
     for s in "${shot_list[@]}"; do
         shot "$out/host/funeos" "$out/shots/${s//:/-}.png" "$s"
     done
+    for s in "${big_list[@]}"; do
+        shot "$out/host/funeos" "$out/shots/${s%%=*}.png" "big:${s#*=}"
+    done
     ((${#large_list[@]})) && demo_large
     for s in "${large_list[@]}"; do
         shot "$out/host/funeos" "$out/shots/large-${s//:/-}.png" "$s" -large
+    done
+    for s in "${large_big_list[@]}"; do
+        shot "$out/host/funeos" "$out/shots/large-${s%%=*}.png" "big:${s#*=}" -large
     done
 }
 

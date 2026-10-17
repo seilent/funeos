@@ -945,6 +945,8 @@ void ArtService::push_job(PushJob& j)
         break;
     case PushJob::List:
         d.entries = store_.entries();
+        d.bytes = store_.bytes();
+        d.cap = store_.cap();
         break;
     case PushJob::Del:
         keys = store_.remove(j.name);
@@ -986,6 +988,8 @@ void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc)
         if (!d.ok)
             fprintf(stderr, "funeos: backdrop %016llx: %s\n", (unsigned long long)key, why.c_str());
     }
+    if (d.ok)
+        store_.touch(key, (int64_t)time(nullptr));
     if (t0)
         log_info("funeos: backdrop %016llx %s in %.1f ms\n", (unsigned long long)key, d.ok ? "decoded" : "failed",
                  ms(mono_ns() - t0));

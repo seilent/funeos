@@ -35,12 +35,14 @@ public:
     PushCode data(uint32_t offset, const uint8_t* p, size_t n);
     PushCode end(uint32_t crc);
     bool remove(const std::string& name);
+    void touch(uint64_t key, int64_t now_s);
     bool pushing() const { return cur_ != 0; }
     const std::vector<ArtistEntry>& entries() const { return entries_; }
     std::vector<std::pair<uint64_t, uint32_t>> keys() const;
     std::string image_path(uint64_t key) const;
     std::string part_path(uint64_t key) const;
     uint64_t bytes() const;
+    uint64_t cap() const { return cap_; }
 
 private:
     struct Part {

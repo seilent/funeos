@@ -83,6 +83,7 @@ struct PushDone {
     uint32_t id = 0, push = 0, offset = 0, crc = 0;
     PushCode code = PushCode::Ok;
     std::vector<ArtistEntry> entries;
+    uint64_t bytes = 0, cap = 0;
 };
 
 struct BackdropDone {

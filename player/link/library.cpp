@@ -4,6 +4,8 @@
 #include <cstring>
 #include <unordered_map>
 
+#include "../lib/artstore.h"
+#include "../lib/tags.h"
 #include "proto.h"
 
 namespace fd {
@@ -60,6 +62,13 @@ std::vector<std::string> link_mbids(const std::string& joined, size_t artists)
     if (ids.size() != artists)
         ids.clear();
     return ids;
+}
+
+void link_artists(const Snapshot& s, uint32_t track, std::vector<std::string>& names, std::vector<std::string>& mbids)
+{
+    const LibTrack& tr = s.track(track);
+    names = split_artists({s.str(tr.artist)}, tr.album < s.albums() ? s.str(s.album(tr.album).artist) : "");
+    mbids = link_mbids(s.str(tr.mbid), names.size());
 }
 
 uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& parent)
@@ -203,6 +212,14 @@ void LinkView::row(uint32_t i, LinkRow& out) const
         out.count = a.count;
         out.has_first = a.count > 0;
         out.first = out.has_first ? s.track(s.artist_track(a.first)).id : 0;
+        if (out.has_first) {
+            std::vector<std::string> names, mbids;
+            link_artists(s, s.artist_track(a.first), names, mbids);
+            uint64_t key = artist_key(out.name);
+            for (size_t k = 0; k < mbids.size() && out.mbid.empty(); k++)
+                if (artist_key(names[k]) == key)
+                    out.mbid = mbids[k];
+        }
         return;
     }
     case v::albums:

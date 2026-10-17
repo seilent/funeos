@@ -518,6 +518,8 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
         if (row.has_first)
             w.u64(r::first, row.first);
         w.str(r::key, row.key);
+        if (!row.mbid.empty())
+            w.str(r::mbid, row.mbid);
     }, now);
     log_info("funeos: companion LIB view %u parent '%s' rows %u to %u of %u\n", view, parent.c_str(),
              (unsigned)offset, at, v.total());
@@ -579,13 +581,18 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
     const uint8_t tags[4] = {t::offset, t::total, t::more, t::item};
     uint64_t id = 0;
     std::string title;
+    std::vector<std::string> artists, mbids;
     uint32_t at = (uint32_t)offset;
     bool ok = pages(p, proto::msg::QUEUE, head, tags, at, end, sig.slots, [&](uint32_t i, LinkWriter& w) {
-        if (!app_.link_queue_item(i, id, title)) {
+        if (!app_.link_queue_item(i, id, title, artists, mbids)) {
             id = 0;
             title.clear();
         }
         w.u64(q::track, id).str(q::title, title);
+        for (const std::string& a : artists)
+            w.str(q::artists, a);
+        for (const std::string& m : mbids)
+            w.str(q::mbids, m);
     }, now);
     return ok ? 0 : proto::err::busy;
 }

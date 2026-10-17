@@ -4460,13 +4460,12 @@ void App::link_state(LinkWriter& w, uint32_t lib_rev, int64_t now) const
         uint32_t i = player_->track();
         if (lib && i < lib->tracks()) {
             const LibTrack& tr = lib->track(i);
-            std::string artist = lib->str(tr.artist);
-            std::string album_artist = tr.album < lib->albums() ? lib->str(lib->album(tr.album).artist) : "";
-            w.u64(t::track, tr.id).str(t::title, lib->str(tr.title)).str(t::artist, artist);
-            std::vector<std::string> names = split_artists({artist}, album_artist);
+            w.u64(t::track, tr.id).str(t::title, lib->str(tr.title)).str(t::artist, lib->str(tr.artist));
+            std::vector<std::string> names, mbids;
+            link_artists(*lib, i, names, mbids);
             for (const std::string& a : names)
                 w.str(t::artists, a);
-            for (const std::string& id : link_mbids(lib->str(tr.mbid), names.size()))
+            for (const std::string& id : mbids)
                 w.str(t::mbids, id);
         }
         w.u32(t::durationMs, (uint32_t)std::max<int64_t>(0, player_->duration_ms()))

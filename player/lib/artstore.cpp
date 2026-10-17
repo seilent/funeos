@@ -7,6 +7,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "section.h"
@@ -18,6 +19,7 @@ namespace {
 
 constexpr char kInfoMagic[6] = {'F', 'D', 'A', 'R', 'T', '2'};
 constexpr size_t kMaxParts = 4;
+constexpr int64_t kTouchFrom = 1735689600;
 
 std::string hex16(uint64_t key)
 {
@@ -458,6 +460,18 @@ void ArtistStore::evict(uint64_t keep)
         total -= old->size;
         entries_.erase(old);
     }
+}
+
+void ArtistStore::touch(uint64_t key, int64_t now_s)
+{
+    if (now_s < kTouchFrom)
+        return;
+    auto it = std::find_if(entries_.begin(), entries_.end(), [&](const ArtistEntry& e) { return e.key == key; });
+    if (it == entries_.end())
+        return;
+    struct timespec ts[2] = {{(time_t)now_s, 0}, {(time_t)now_s, 0}};
+    if (utimensat(AT_FDCWD, image_path(key).c_str(), ts, 0) == 0)
+        it->mtime = now_s;
 }
 
 bool ArtistStore::remove(const std::string& name)

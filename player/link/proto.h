@@ -41,7 +41,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "0"},
+    {"minor", "1"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -325,6 +325,8 @@ inline constexpr Tag kTags[] = {
     {"IMG_LIST.reply", 2, "total", "u32", Kind::U32, false},
     {"IMG_LIST.reply", 3, "more", "bool", Kind::Bool, false},
     {"IMG_LIST.reply", 4, "entry", "ImgEntry", Kind::Rec, true},
+    {"IMG_LIST.reply", 5, "bytes", "u64", Kind::U64, false},
+    {"IMG_LIST.reply", 6, "cap", "u64", Kind::U64, false},
     {"IMG_DEL", 1, "name", "str", Kind::Str, false},
     {"IMG_ABORT", 1, "name", "str", Kind::Str, false},
     {"IMG_ABORT", 2, "offset", "u32", Kind::U32, false},
@@ -353,19 +355,22 @@ inline constexpr Tag kTags[] = {
     {"Band", 5, "q100", "i32", Kind::I32, false},
     {"QueueItem", 1, "track", "u64", Kind::U64, false},
     {"QueueItem", 2, "title", "str", Kind::Str, false},
+    {"QueueItem", 3, "artists", "str", Kind::Str, true},
+    {"QueueItem", 4, "mbids", "str", Kind::Str, true},
     {"LibRow", 1, "name", "str", Kind::Str, false},
     {"LibRow", 2, "count", "u32", Kind::U32, false},
     {"LibRow", 3, "first", "u64", Kind::U64, false},
     {"LibRow", 4, "key", "str", Kind::Str, false},
+    {"LibRow", 5, "mbid", "str", Kind::Str, false},
     {"ImgEntry", 1, "name", "str", Kind::Str, false},
     {"ImgEntry", 2, "mbid", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 166;
+inline constexpr int kTagCount = 171;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 0;
+inline constexpr int64_t minor = 1;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -728,6 +733,8 @@ inline constexpr uint8_t offset = 1;
 inline constexpr uint8_t total = 2;
 inline constexpr uint8_t more = 3;
 inline constexpr uint8_t entry = 4;
+inline constexpr uint8_t bytes = 5;
+inline constexpr uint8_t cap = 6;
 }
 namespace IMG_DEL {
 inline constexpr uint8_t name = 1;
@@ -772,12 +779,15 @@ inline constexpr uint8_t q100 = 5;
 namespace QueueItem {
 inline constexpr uint8_t track = 1;
 inline constexpr uint8_t title = 2;
+inline constexpr uint8_t artists = 3;
+inline constexpr uint8_t mbids = 4;
 }
 namespace LibRow {
 inline constexpr uint8_t name = 1;
 inline constexpr uint8_t count = 2;
 inline constexpr uint8_t first = 3;
 inline constexpr uint8_t key = 4;
+inline constexpr uint8_t mbid = 5;
 }
 namespace ImgEntry {
 inline constexpr uint8_t name = 1;

@@ -9,6 +9,9 @@
 
 namespace fd {
 
+constexpr size_t kLinkQueueArtists = 8;
+constexpr size_t kLinkNameMax = 255;
+
 struct LinkLib {
     std::shared_ptr<const Snapshot> snap;
     std::shared_ptr<const Folders> folders;
@@ -17,7 +20,7 @@ struct LinkLib {
 };
 
 struct LinkRow {
-    std::string name, key;
+    std::string name, key, mbid;
     uint32_t count = 0;
     uint64_t first = 0;
     bool has_first = false;
@@ -48,5 +51,6 @@ std::string link_id(uint64_t id);
 bool link_parse_id(const std::string& key, uint64_t& id);
 std::vector<uint32_t> link_tracks(const Snapshot& s, const std::vector<uint64_t>& ids);
 std::vector<std::string> link_mbids(const std::string& joined, size_t artists);
+void link_artists(const Snapshot& s, uint32_t track, std::vector<std::string>& names, std::vector<std::string>& mbids);
 
 }

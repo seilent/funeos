@@ -82,7 +82,8 @@ public:
     uint32_t link_favorites_rev() const { return favs_ && favs_->ready() ? favs_->rev() : 0; }
     uint8_t link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now);
     uint8_t link_queue(const LinkCommand& c, int64_t now);
-    bool link_queue_item(uint32_t slot, uint64_t& id, std::string& title) const;
+    bool link_queue_item(uint32_t slot, uint64_t& id, std::string& title, std::vector<std::string>& artists,
+                         std::vector<std::string>& mbids) const;
     uint8_t link_action(const LinkCommand& c, int64_t now);
     bool link_hello(const std::string& device, int64_t now);
     void link_cancel(int64_t now);
@@ -180,6 +181,7 @@ public:
     bool screen_on() const { return !off_; }
     bool restart_wanted() const { return restart_; }
     void set_idle_hold(bool on) { idle_hold_ = on; }
+    int64_t idle_start() const { return std::max(idle_from_, last_input_); }
     int64_t sleep_at() const { return sleep_at_; }
     void idle_warning(int64_t now);
     bool off_key(Ev k) const;
@@ -253,7 +255,6 @@ private:
     void power_off_item(int64_t now);
     void power_tick(int64_t now);
     void auto_power_off(const char* why);
-    int64_t idle_start() const { return std::max(idle_from_, last_input_); }
     static int hold_bit(Ev k);
     void settings_act(SettingsPage::Act a, int64_t now);
     void apply_prefs(const Prefs& p, int64_t now);

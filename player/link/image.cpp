@@ -186,7 +186,7 @@ void LinkServer::image_done(PushDone& d, int64_t now)
     } else if (d.kind == PushJob::List) {
         namespace t = proto::tag::IMG_LIST_reply;
         namespace e = proto::tag::ImgEntry;
-        size_t cap = (size_t)proto::maxPayload * proto::pageFillPct / 100, used = 18;
+        size_t cap = (size_t)proto::maxPayload * proto::pageFillPct / 100, used = 40;
         uint32_t total = (uint32_t)d.entries.size(), from = std::min(q.offset, total), n = 0;
         while (from + n < total && n < q.count) {
             const ArtistEntry& a = d.entries[from + n];
@@ -204,6 +204,7 @@ void LinkServer::image_done(PushDone& d, int64_t now)
                 r.str(e::mbid, d.entries[i].mbid);
             w.rec(t::entry, r);
         }
+        w.u64(t::bytes, d.bytes).u64(t::cap, d.cap);
     }
     p->s->reply(q.c, w, now);
     tick(*p, now);

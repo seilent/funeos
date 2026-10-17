@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <deque>
 #include <initializer_list>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -14,11 +15,13 @@
 #include "arena.h"
 #include "artstore.h"
 #include "lrc.h"
+#include "lrcstore.h"
 #include "tags.h"
 
 namespace fd {
 
 class Persist;
+class Snapshot;
 
 constexpr size_t kArtArena = 4u << 20;
 constexpr size_t kArtCoefCap = (13u << 20) / 4;
@@ -86,6 +89,23 @@ struct PushDone {
     uint64_t bytes = 0, cap = 0;
 };
 
+struct LrcJob {
+    enum Kind : uint8_t { Put, Del, Probe };
+    Kind kind = Put;
+    uint32_t id = 0;
+    std::shared_ptr<const Snapshot> snap;
+    std::vector<uint32_t> tracks;
+    std::string text;
+};
+
+struct LrcDone {
+    LrcJob::Kind kind = LrcJob::Put;
+    uint32_t id = 0;
+    LrcCode code = LrcCode::Ok;
+    std::vector<std::pair<uint64_t, bool>> flags;
+    std::vector<uint64_t> asked;
+};
+
 struct BackdropDone {
     uint64_t key = 0;
     uint32_t crc = 0;
@@ -106,7 +126,15 @@ public:
     int event_fd() const { return efd_; }
     bool take(ArtResult& r);
     void fetch(const std::string& path);
-    void fetch_lyrics(const std::string& path);
+    void fetch_lyrics(const std::string& path, std::shared_ptr<const Snapshot> snap = nullptr, uint32_t track = ~0u);
+    void lyrics(LrcJob j);
+    uint32_t lyric_jobs() const { return lyric_jobs_.load(); }
+    bool held()
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        return held_;
+    }
+    bool take_lyrics(LrcDone& out);
     bool running() const { return th_.joinable(); }
     bool take_file(FileRead& out);
     void set_artists(int w, int h, uint32_t chunk, uint32_t max_bytes, uint64_t cap);
@@ -131,6 +159,8 @@ private:
     struct Read {
         std::string path;
         bool lrc;
+        std::shared_ptr<const Snapshot> snap;
+        uint32_t track = ~0u;
     };
     struct Bad {
         uint64_t id;
@@ -154,6 +184,9 @@ private:
     void push_busy(const PushJob& j);
     void decode_backdrop_job(uint64_t key, uint32_t crc);
     void stat_card();
+    void lrc_job(LrcJob& j);
+    void lrc_busy(const LrcJob& j);
+    std::vector<LrcLine> store_lyrics(const Snapshot& s, uint32_t t, const std::string& beside);
     void publish_keys();
     void time_job(Timing& t, int64_t start, std::initializer_list<int64_t> parts);
     void log_timing(int64_t now, bool all);
@@ -176,6 +209,9 @@ private:
     std::deque<PushJob> pushes_;
     std::deque<PushDone> push_done_;
     std::deque<BackdropDone> bd_done_;
+    std::deque<LrcJob> lrcs_;
+    std::deque<LrcDone> lrc_done_;
+    std::atomic<uint32_t> lyric_jobs_{0};
     std::vector<std::pair<uint64_t, uint32_t>> keys_;
     uint64_t bd_want_ = 0, cap_ = 0;
     int bd_w_ = 0, bd_h_ = 0;

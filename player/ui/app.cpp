@@ -740,12 +740,21 @@ void App::want_lyrics()
     lyrics_.path = lrc_path(player_->path());
     if (lyrics_src_ && lyrics_src_->running()) {
         lyrics_.pending = true;
-        lyrics_src_->fetch_lyrics(lyrics_.path);
+        lyrics_src_->fetch_lyrics(lyrics_.path, player_->library(), t);
         return;
     }
     std::vector<uint8_t> raw;
     if (!storage_ && (!sys_ || sys_->mounted()) && read_file(lyrics_.path, raw, kLrcCap))
         lyrics_.lines = lrc_parse(raw.data(), raw.size());
+}
+
+void App::link_lyrics_changed(uint64_t id)
+{
+    std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+    if (!lib || lyrics_.track >= lib->tracks() || lib->track(lyrics_.track).id != id)
+        return;
+    lyrics_.track = kNone;
+    want_lyrics();
 }
 
 bool App::file_read(FileRead& fr)
@@ -4641,8 +4650,11 @@ LinkSig App::link_sig(int64_t now) const
         return s;
     std::shared_ptr<const Snapshot> lib = player_->library();
     uint32_t i = player_->track();
-    if (lib && i < lib->tracks())
+    if (lib && i < lib->tracks()) {
         s.track = lib->track(i).id;
+        if (lyrics_.track == i && !lyrics_.pending && !lib->track(i).sub)
+            s.lyrics = lyrics_.lines.empty() ? 0 : 1;
+    }
     s.playing = player_->playing();
     s.shuffle = player_->shuffle();
     s.repeat = (int)player_->repeat();
@@ -4693,6 +4705,8 @@ void App::link_state(LinkWriter& w, uint32_t lib_rev, int64_t now) const
             w.str(t::album, lib->str(lib->album(lib->track(i).album).title));
     }
     w.u32(t::sleepLeftS, sleep_at_ > now ? (uint32_t)((sleep_at_ - now + 999) / 1000) : 0);
+    if (s.lyrics >= 0)
+        w.flag(t::lyrics, s.lyrics != 0);
 }
 
 uint8_t App::link_command(const LinkCommand& c, int64_t now)

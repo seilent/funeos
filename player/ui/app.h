@@ -138,6 +138,9 @@ public:
     void set_lyrics_source(ArtService* a) { lyrics_src_ = a; }
     void set_backdrops(ArtService* a) { bd_src_ = a; }
     bool file_read(FileRead& fr);
+    void link_lyrics_changed(uint64_t id);
+    std::shared_ptr<const Snapshot> link_snapshot() const { return player_ ? player_->library() : nullptr; }
+    uint32_t link_track_at(uint32_t slot) const { return player_ ? player_->track_at(slot) : kNone; }
     const Lyrics& lyrics() const { return lyrics_; }
     void set_scan(bool scanning, int found) { hub_.set_scan(scanning, found); }
     void set_sys(SysLink* s) { sys_ = s; }

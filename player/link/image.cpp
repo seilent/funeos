@@ -217,6 +217,9 @@ void LinkServer::art_done(int64_t now)
     PushDone d;
     while (art_->take_push(d))
         image_done(d, now);
+    LrcDone ld;
+    while (art_->take_lyrics(ld))
+        lyrics_done(ld, now);
     poll(now);
 }
 

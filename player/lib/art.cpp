@@ -21,6 +21,7 @@ extern "C" {
 #include "spng.h"
 
 #include "../core/log.h"
+#include "index.h"
 #include "persist.h"
 #include "util.h"
 
@@ -757,6 +758,12 @@ void ArtService::hold(bool on)
     }
     cv_.wait(l, [this] { return !busy_; });
     card_known_ = false;
+    if (!lrcs_.empty()) {
+        for (const LrcJob& j : lrcs_)
+            lrc_busy(j);
+        lrcs_.clear();
+        wake();
+    }
     if (!artists_)
         return;
     bool posted = !pushes_.empty() || store_.pushing();
@@ -801,13 +808,102 @@ void ArtService::fetch(const std::string& path)
     cv_.notify_one();
 }
 
-void ArtService::fetch_lyrics(const std::string& path)
+void ArtService::fetch_lyrics(const std::string& path, std::shared_ptr<const Snapshot> snap, uint32_t track)
 {
     {
         std::lock_guard<std::mutex> l(mu_);
-        reads_.push_back({path, true});
+        reads_.push_back({path, true, std::move(snap), track});
     }
     cv_.notify_one();
+}
+
+void ArtService::lyrics(LrcJob j)
+{
+    lyric_jobs_++;
+    if (sync_) {
+        lrc_job(j);
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (!held_) {
+            lrcs_.push_back(std::move(j));
+            cv_.notify_one();
+            return;
+        }
+        lrc_busy(j);
+    }
+    wake();
+}
+
+bool ArtService::take_lyrics(LrcDone& out)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (lrc_done_.empty())
+        return false;
+    out = std::move(lrc_done_.front());
+    lrc_done_.pop_front();
+    return true;
+}
+
+void ArtService::lrc_busy(const LrcJob& j)
+{
+    LrcDone d;
+    d.kind = j.kind;
+    d.id = j.id;
+    d.code = LrcCode::Busy;
+    if (j.snap)
+        for (uint32_t t : j.tracks)
+            if (t < j.snap->tracks())
+                d.asked.push_back(j.snap->track(t).id);
+    lrc_done_.push_back(std::move(d));
+}
+
+std::vector<LrcLine> ArtService::store_lyrics(const Snapshot& s, uint32_t t, const std::string& beside)
+{
+    std::vector<uint8_t> b;
+    std::vector<LrcLine> lines;
+    if (read_file(beside, b, kLrcCap))
+        lines = lrc_parse(b.data(), b.size());
+    PathRec pr;
+    if (!lines.empty() || t >= s.tracks() || s.track(t).sub || !s.path(t, pr))
+        return lines;
+    if (read_file(lrc_store_path(card_root_, pr.path), b, kLrcCap))
+        lines = lrc_parse(b.data(), b.size());
+    return lines;
+}
+
+void ArtService::lrc_job(LrcJob& j)
+{
+    LrcDone d;
+    d.kind = j.kind;
+    d.id = j.id;
+    const Snapshot* s = j.snap.get();
+    for (uint32_t t : j.tracks) {
+        if (!s || t >= s->tracks())
+            continue;
+        uint64_t id = s->track(t).id;
+        d.asked.push_back(id);
+        PathRec pr;
+        if (s->track(t).sub || !s->path(t, pr)) {
+            d.code = LrcCode::BadValue;
+            continue;
+        }
+        if (j.kind == LrcJob::Probe) {
+            d.flags.push_back({id, !store_lyrics(*s, t, lrc_path(card_root_ + "/" + pr.path)).empty()});
+        } else if (j.kind == LrcJob::Put) {
+            d.code = lrc_store_put(card_root_, pr.path, j.text, kLrcStoreCap, (int64_t)time(nullptr));
+            if (d.code == LrcCode::Ok)
+                d.flags.push_back({id, true});
+        } else {
+            lrc_store_del(card_root_, pr.path);
+            d.flags.push_back({id, !store_lyrics(*s, t, lrc_path(card_root_ + "/" + pr.path)).empty()});
+        }
+    }
+    if (j.kind == LrcJob::Put && d.code == LrcCode::Ok)
+        stat_card();
+    std::lock_guard<std::mutex> l(mu_);
+    lrc_done_.push_back(std::move(d));
 }
 
 bool ArtService::take_file(FileRead& out)
@@ -1264,6 +1360,7 @@ void ArtService::run()
         Job j;
         Read rd;
         PushJob pj;
+        LrcJob lj;
         uint64_t bk = 0;
         uint32_t bc = 0;
         int task = 0;
@@ -1276,7 +1373,7 @@ void ArtService::run()
             cv_.notify_all();
             auto ready = [this] {
                 return quit_ || ((!jobs_.empty() || !reads_.empty() || !deferred_.empty() || !pushes_.empty() ||
-                                  bd_pending_ || reindex_ || stat_due_) &&
+                                  bd_pending_ || reindex_ || stat_due_ || !lrcs_.empty()) &&
                                  !held_);
             };
             if (hits_.n || misses_.n || fails_.n) {
@@ -1292,6 +1389,10 @@ void ArtService::run()
             } else if (stat_due_) {
                 stat_due_ = false;
                 task = 4;
+            } else if (!lrcs_.empty()) {
+                lj = std::move(lrcs_.front());
+                lrcs_.pop_front();
+                task = 5;
             } else if (!pushes_.empty()) {
                 pj = std::move(pushes_.front());
                 pushes_.pop_front();
@@ -1335,6 +1436,8 @@ void ArtService::run()
             decode_backdrop_job(bk, bc);
         } else if (task == 4) {
             stat_card();
+        } else if (task == 5) {
+            lrc_job(lj);
         }
         if (task) {
             wake();
@@ -1352,7 +1455,10 @@ void ArtService::run()
         }
         FileRead fr;
         fr.path = std::move(rd.path);
-        if (rd.lrc) {
+        if (rd.lrc && rd.snap) {
+            fr.lines = store_lyrics(*rd.snap, rd.track, fr.path);
+            fr.status = fr.lines.empty() ? 0 : 1;
+        } else if (rd.lrc) {
             fr.status = read_file(fr.path, fr.bytes, kLrcCap) ? 1 : 0;
             fr.lines = lrc_parse(fr.bytes.data(), fr.bytes.size());
             fr.bytes.clear();

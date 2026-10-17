@@ -1,7 +1,9 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -12,12 +14,14 @@ namespace fd {
 
 constexpr const char* kLinkDevDevice = "dev";
 constexpr int64_t kLinkCardMs = 60000;
+constexpr uint32_t kLinkLyricsAhead = 16;
 
 class App;
 class ArtService;
 class Snapshot;
 struct PlaylistSet;
 struct PushDone;
+struct LrcDone;
 struct BtEvent;
 
 struct LinkSig {
@@ -27,7 +31,7 @@ struct LinkSig {
     bool playing = false, shuffle = false;
     uint32_t queue_rev = 0, slot = 0, slots = 0;
     int64_t position = 0, sleep_at = -1;
-    int battery = -1;
+    int battery = -1, lyrics = -1;
     bool charging = false;
     int64_t card_free = -1, card_total = -1;
 
@@ -37,7 +41,7 @@ struct LinkSig {
                repeat == o.repeat && volume == o.volume && max_volume == o.max_volume && playing == o.playing &&
                shuffle == o.shuffle && queue_rev == o.queue_rev && slot == o.slot && slots == o.slots &&
                sleep_at == o.sleep_at && battery == o.battery && charging == o.charging &&
-               card_free == o.card_free && card_total == o.card_total;
+               card_free == o.card_free && card_total == o.card_total && lyrics == o.lyrics;
     }
 };
 
@@ -98,6 +102,9 @@ private:
     LinkSig sig(int64_t now);
     void image(Peer& p, LinkCommand& c, int64_t now);
     void image_done(PushDone& d, int64_t now);
+    void lyrics(Peer& p, LinkCommand& c, int64_t now);
+    void lyrics_done(LrcDone& d, int64_t now);
+    void probe_lyrics();
     Peer* peer(uint32_t gen);
     uint32_t lib_rev();
     bool feature(int bit) const { return (hello_.features >> bit) & 1; }
@@ -138,6 +145,10 @@ private:
     uint32_t schema_rev_ = 0, settings_rev_ = 0, prefs_seen_ = 0, eq_seen_ = 0;
     bool prefs_fresh_ = false, eq_fresh_ = false, draft_wait_ = false;
     int64_t schema_at_ = -1;
+    std::map<uint64_t, bool> lyr_;
+    std::set<uint64_t> lyr_asked_;
+    uint32_t lyr_rev_ = 0;
+    bool lyr_held_ = false;
 };
 
 bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now);

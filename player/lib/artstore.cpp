@@ -447,10 +447,11 @@ PushCode ArtistStore::end(uint32_t crc)
 void ArtistStore::evict(uint64_t keep)
 {
     uint64_t total = bytes();
+    int64_t now = (int64_t)time(nullptr);
     while (total > cap_) {
         auto old = entries_.end();
         for (auto it = entries_.begin(); it != entries_.end(); ++it)
-            if (it->key != keep && (old == entries_.end() || it->mtime < old->mtime))
+            if (it->key != keep && (old == entries_.end() || std::min(it->mtime, now) < std::min(old->mtime, now)))
                 old = it;
         if (old == entries_.end())
             return;

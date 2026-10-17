@@ -184,6 +184,8 @@ void LinkServer::poll(int64_t now)
     } else if (connected()) {
         refresh(now, false, false);
     }
+    if (art_ && connected() && feature(proto::feature::lyrics))
+        probe_lyrics();
     if (art_ && connected() && (card_at_ < 0 || now - card_at_ >= kLinkCardMs)) {
         card_at_ = now;
         art_->card_stat();
@@ -235,6 +237,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         settings_command(*p, c, now);
         return;
     }
+    if (c.type == m::LRC_PUT || c.type == m::LRC_DEL)
+        return lyrics(*p, c, now);
     if (library(*p, c, now))
         return;
     if (c.type >= m::IMG_BEGIN && c.type <= m::IMG_ABORT)
@@ -602,6 +606,7 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
     head.u32(t::rev, sig.queue_rev);
     const uint8_t tags[4] = {t::offset, t::total, t::more, t::item};
     LinkQueueItem it;
+    bool fresh = lyr_rev_ == lib_rev();
     uint32_t at = (uint32_t)offset;
     bool ok = pages(p, proto::msg::QUEUE, head, tags, at, end, sig.slots, [&](uint32_t i, LinkWriter& w) {
         app_.link_queue_item(i, it);
@@ -614,6 +619,9 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
             w.str(q::album, it.album);
         if (it.dur_ms)
             w.u32(q::durationMs, it.dur_ms);
+        auto lf = fresh ? lyr_.find(it.id) : lyr_.end();
+        if (lf != lyr_.end())
+            w.flag(q::lyrics, lf->second);
     }, now);
     return ok ? 0 : proto::err::busy;
 }
@@ -623,7 +631,7 @@ uint64_t link_features(bool art)
     namespace f = proto::feature;
     uint64_t m = 1ull << f::settings | 1ull << f::eq | 1ull << f::library | 1ull << f::queue | 1ull << f::clockAuto;
     if (art)
-        m |= 1ull << f::image;
+        m |= 1ull << f::image | 1ull << f::lyrics;
     return m;
 }
 

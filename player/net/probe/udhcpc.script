@@ -1,0 +1,56 @@
+#!/bin/sh
+
+[ -z "$1" ] && echo "Error: should be called from udhcpc" && exit 1
+
+run=${FUNEOS_WIFI_RUN:-/run/funeos-wifi}
+RESOLV_CONF="/etc/resolv.conf"
+[ -e $RESOLV_CONF ] || touch $RESOLV_CONF
+[ -n "$broadcast" ] && BROADCAST="broadcast $broadcast"
+[ -n "$subnet" ] && NETMASK="netmask $subnet"
+
+drop() {
+    TMPFILE=$(mktemp)
+    grep -vE "# $interface\$" $RESOLV_CONF > $TMPFILE
+    cat $TMPFILE > $RESOLV_CONF
+    rm -f $TMPFILE
+}
+
+case "$1" in
+    deconfig)
+        /sbin/ifconfig $interface up
+        /sbin/ifconfig $interface 0.0.0.0
+        drop
+        rm -f "$run/lease"
+        ;;
+
+    renew|bound)
+        /sbin/ifconfig $interface $ip $BROADCAST $NETMASK
+        if [ -n "$router" ] ; then
+            while route del default gw 0.0.0.0 dev $interface 2> /dev/null; do
+                :
+            done
+            for i in $router ; do
+                route add default gw $i dev $interface
+            done
+        fi
+        drop
+        if [ -n "$search" ]; then
+            search_list=$search
+        elif [ -n "$domain" ]; then
+            search_list=$domain
+        fi
+        [ -n "$search_list" ] && echo "search $search_list # $interface" >> $RESOLV_CONF
+        for i in $dns ; do
+            echo "nameserver $i # $interface" >> $RESOLV_CONF
+        done
+        {
+            echo "ip $ip"
+            echo "router $router"
+            echo "dns $dns"
+            if [ -f "$run/net" ]; then cat "$run/net"; fi
+        } > "$run/lease.tmp" && mv -f "$run/lease.tmp" "$run/lease"
+        echo "lease $1 $ip"
+        ;;
+esac
+
+exit 0

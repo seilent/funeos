@@ -1,0 +1,244 @@
+#!/bin/sh
+
+umask 077
+run=${FUNEOS_WIFI_RUN:-/run/funeos-wifi}
+conf=${FUNEOS_WIFI_CONF:-/data/funeos/wifi/wpa_supplicant.conf}
+log=${FUNEOS_WIFI_LOG:-/tmp/funeos-wifi.log}
+here=$(cd "$(dirname "$0")" && pwd)
+script=${FUNEOS_WIFI_SCRIPT:-$here/udhcpc.script}
+lock=$run/lock
+own=0
+
+rotate() {
+    local n
+    [ -f "$1" ] || return 0
+    n=$(wc -c < "$1")
+    [ "${n:-0}" -gt 262144 ] && mv -f "$1" "$1.1"
+}
+
+say() {
+    local up x
+    read up x < /proc/uptime
+    echo "$up funeos-wifi[$$] $*" >> "$log"
+}
+
+running() {
+    local s x
+    [ -n "$1" ] && [ -r "/proc/$1/stat" ] || return 1
+    read -r x x s x < "/proc/$1/stat" || return 1
+    [ "$s" != Z ]
+}
+
+named() {
+    running "$1" || return 1
+    case $(tr '\0' ' ' 2>/dev/null < "/proc/$1/cmdline") in
+        *"$2"*) return 0 ;;
+    esac
+    return 1
+}
+
+pid_of() {
+    local p x
+    [ -r "$run/$1.pid" ] || return 1
+    read -r p x < "$run/$1.pid"
+    named "$p" "$1" || return 1
+    echo "$p"
+}
+
+start() {
+    local name=$1 out=$run/$1.log
+    shift
+    rotate "$out"
+    "$@" 3>&- < /dev/null >> "$out" 2>&1 &
+    [ "$name" = udhcpc ] || echo "$! $*" > "$run/$name.pid"
+    say "start $name $!"
+}
+
+cs() {
+    local u x
+    read u x < /proc/uptime
+    echo "${u%.*}${u#*.}"
+}
+
+unlock() {
+    [ $own = 1 ] && [ "$(cat "$lock/pid" 2>/dev/null)" = $$ ] && rm -rf "$lock"
+    own=0
+}
+
+take() {
+    local limit=$(($1 * 100)) t0 empty=0 p s g me x
+    t0=$(cs)
+    while ! mkdir "$lock" 2> /dev/null; do
+        p=$(cat "$lock/pid" 2>/dev/null)
+        if [ -z "$p" ]; then
+            empty=$((empty + 1))
+        else
+            empty=0
+        fi
+        if { [ -n "$p" ] && ! named "$p" funeos-wifi; } || [ $empty -ge 10 ]; then
+            s=$lock.stale.$$
+            mv "$lock" "$s" 2> /dev/null && rm -rf "$s" && say "stale lock of ${p:-none} taken over"
+            continue
+        fi
+        if [ $(($(cs) - t0)) -ge $limit ]; then
+            [ "$2" = kill ] || { say "lock held by $p, timed out"; return 1; }
+            if named "$p" funeos-wifi; then
+                read -r x x x x g x < "/proc/$p/stat"
+                read -r x x x x me x < "/proc/$$/stat"
+                if [ "$g" = "$p" ] && [ "$g" != "$me" ]; then
+                    kill -9 -"$p" && say "lock holder group $p killed"
+                else
+                    kill -9 "$p" && say "lock holder $p killed"
+                fi
+            fi
+            s=$lock.stale.$$
+            mv "$lock" "$s" 2> /dev/null && rm -rf "$s"
+            t0=$(cs)
+            continue
+        fi
+        sleep 0.2
+    done
+    echo $$ > "$lock/pid"
+    own=1
+    trap unlock EXIT
+    trap 'exit 1' TERM INT
+}
+
+wait_for() {
+    local limit=$(($1 * 10)) i=0
+    shift
+    while ! "$@"; do
+        i=$((i + 1))
+        [ $i -ge $limit ] && return 1
+        sleep 0.1
+    done
+    return 0
+}
+
+rf() {
+    local r
+    for r in /sys/class/rfkill/rfkill*; do
+        [ "$(cat "$r/type" 2>/dev/null)" = wlan ] || continue
+        [ "$(cat "$r/state" 2>/dev/null)" = "$1" ] || echo "$1" > "$r/state" 2>/dev/null
+    done
+}
+
+seed() {
+    [ -f "$conf" ] && return 0
+    mkdir -p "$(dirname "$conf")"
+    printf 'ctrl_interface=%s/ctrl\nupdate_config=1\nbss_max_count=64\n' "$run" > "$conf"
+}
+
+mac() {
+    local f=/sys/module/cywdhd/parameters/bcm_mac_address m
+    [ -w "$f" ] && [ -z "$(cat "$f" 2>/dev/null)" ] || return 0
+    m=$(tr -d ' \r\n' < /usr/data/macaddr.txt 2>/dev/null)
+    [ -n "$m" ] && echo "$m" > "$f" && say "mac $m"
+}
+
+sock() {
+    [ -S "$run/ctrl/wlan0" ]
+}
+
+dhcp_start() {
+    start udhcpc udhcpc -f -i wlan0 -p "$run/udhcpc.pid" -s "$script" -x hostname:funeos
+}
+
+reap() {
+    local n p left= i
+    for n in "$@"; do
+        p=$(pid_of "$n") || continue
+        kill -TERM "$p" 2> /dev/null
+        say "term $n $p"
+        left="$left $n:$p"
+    done
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        [ -n "$left" ] || break
+        local still=
+        for n in $left; do
+            named "${n#*:}" "${n%%:*}" && still="$still $n"
+        done
+        left=$still
+        [ -n "$left" ] && sleep 0.2
+    done
+    for n in $left; do
+        named "${n#*:}" "${n%%:*}" && kill -9 "${n#*:}" 2> /dev/null && say "kill ${n%%:*} ${n#*:}"
+    done
+    for n in "$@"; do
+        rm -f "$run/$n.pid"
+    done
+}
+
+cmd_up() {
+    take 10 || exit 0
+    if pid_of wpa_supplicant > /dev/null && sock && pid_of udhcpc > /dev/null; then
+        say "up: already up"
+        exit 0
+    fi
+    rf 1
+    mac
+    if ! ifconfig wlan0 up 2>> "$log"; then
+        say "up: ifconfig wlan0 up failed"
+        echo "up failed"
+        exit 0
+    fi
+    seed
+    if ! pid_of wpa_supplicant > /dev/null; then
+        rm -f "$run/ctrl/wlan0"
+        start wpa_supplicant wpa_supplicant -t -Dnl80211 -iwlan0 -c "$conf"
+    fi
+    if ! wait_for 5 sock; then
+        say "up: no control socket"
+        echo "up failed"
+        exit 0
+    fi
+    pid_of udhcpc > /dev/null || dhcp_start
+    say "up done"
+    echo "up done"
+    exit 0
+}
+
+cmd_down() {
+    take 2 kill || true
+    reap udhcpc wpa_supplicant
+    rm -f "$run"/ctrl/wlan0 "$run"/funeos-* "$run/lease"
+    ifconfig wlan0 0.0.0.0 down 2> /dev/null
+    rf 0
+    say "down done"
+    echo "down done"
+    exit 0
+}
+
+cmd_dhcp() {
+    take 10 || exit 0
+    reap udhcpc
+    dhcp_start
+    say "dhcp done"
+    echo "dhcp done"
+    exit 0
+}
+
+cmd_status() {
+    local n p r
+    take 10 || exit 0
+    for n in wpa_supplicant udhcpc; do
+        p=$(pid_of $n) && echo "$n $p" || echo "$n none"
+    done
+    sock && echo "ctrl yes" || echo "ctrl no"
+    echo "wlan0 $(cat /sys/class/net/wlan0/flags 2>/dev/null) $(cat /sys/class/net/wlan0/operstate 2>/dev/null)"
+    for r in /sys/class/rfkill/rfkill*; do
+        echo "${r##*/} $(cat "$r/type") $(cat "$r/state")"
+    done
+    [ -f "$run/lease" ] && cat "$run/lease"
+    exit 0
+}
+
+mkdir -p "$run"
+rotate "$log"
+case ${1:-} in
+    up) cmd_up ;;
+    down) cmd_down ;;
+    dhcp) cmd_dhcp ;;
+    status) cmd_status ;;
+    *) echo "usage: funeos-wifi up|down|dhcp|status" >&2; exit 0 ;;
+esac

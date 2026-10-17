@@ -255,11 +255,12 @@ int Usb::bind_set(UsbMode to)
         ops_.put(g + "/UDC", "\n");
         b = ops_.put(g + "/UDC", udc);
     }
-    if (e || b)
+    bool adbd = b == ENODEV && !udc.empty();
+    if (e || (b && !adbd))
         fprintf(stderr, "funeos: usb functions %s, write failed\n", functions_of(to));
     else
-        log_info("funeos: usb functions %s\n", functions_of(to));
-    return e ? e : b;
+        log_info(adbd ? "funeos: usb functions %s, adbd binds\n" : "funeos: usb functions %s\n", functions_of(to));
+    return e ? e : adbd ? 0 : b;
 }
 
 void Usb::gadget(UsbMode to, bool cls)

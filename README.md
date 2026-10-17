@@ -22,7 +22,7 @@ Captured on the AP80.
 - Resume from the last track and position, the last track or nothing. Settings > Output > Resume
 - Open now playing when a song starts from a list. Settings > Output > Auto now playing
 - Favorites in `Playlists/favorites.m3u8` on the SD card
-- Synced lyrics on now playing from an `.lrc` file beside the track
+- Synced lyrics on now playing from an `.lrc` file beside the track, or sent by the phone app
 - Playlist editing for `.m3u8`, `.m3u` read only. New playlists go to `Playlists/`
 - CUE sheets, a `.cue` in the folder or embedded in FLAC
 - FLAC, ALAC, MP3, AAC, Vorbis, Opus, WAV, APE, DSF, DFF. Gapless.
@@ -38,7 +38,7 @@ Captured on the AP80.
 - Bluetooth in: phone audio with track info and cover art
 - Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC
 - EQ for Bluetooth: phone audio uses the headphones EQ, headsets their own. Bluetooth > EQ
-- Android companion app over Bluetooth: playback, queue, library, settings and EQ. Settings > System > Phone app, then Pair phone app
+- Android companion app over Bluetooth: playback, queue, library, settings, EQ, track art, clock and firmware images. Settings > System > Phone app, then Pair phone app
 - Artist photos from the app as the now playing backdrop
 - USB storage, USB DAC
 - Format the SD card as FAT32. Settings > Library > Format card

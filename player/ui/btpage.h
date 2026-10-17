@@ -10,6 +10,7 @@
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
 #include "btstate.h"
+#include "eqpane.h"
 #include "list.h"
 #include "pairpage.h"
 #include "rows.h"
@@ -18,8 +19,8 @@ namespace fd {
 
 class BtPage {
 public:
-    enum class Act { None, Back, NowPlaying, NoPhone };
-    enum Pivot { Phone, Pairing, Headphones };
+    enum class Act { None, Back, NowPlaying, NoPhone, EqChanged };
+    enum Pivot { Phone, Pairing, Headphones, Eq };
     struct HRow {
         std::string path, name, state;
         bool connected = false, search = false, found = false;
@@ -31,9 +32,10 @@ public:
         bool operator!=(const HRow& o) const { return !(*this == o); }
     };
 
-    BtPage(Fonts& f, GlyphCache& g) : fonts_(f), glyphs_(g) {}
+    BtPage(Fonts& f, GlyphCache& g) : fonts_(f), glyphs_(g), eq_(f) {}
     void start();
     void set_send(BtSend* s) { send_ = s; }
+    void set_eq(EqStore* s) { eqs_ = s; }
     void set_model(const BtModel& m, bool present, bool lost, int64_t now);
     void open(int pivot, int64_t now);
     void set_scratch(Surface s) { scratch_ = s; }
@@ -44,12 +46,12 @@ public:
     Act back_key() { return header_action(); }
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
     Rect update(Canvas& c, int64_t now);
-    bool step(int64_t now) { return list_.step(now); }
+    bool step(int64_t now);
     bool animating(int64_t now) const;
     bool idle(int64_t now) const;
     int64_t wake_at(int64_t now) const;
-    bool pressed_item() const { return touch_list_ && list_.pressed_row() > 0; }
-    bool header_pressed() const { return touch_down_ && !touch_list_ && chrome_.header_hit(touch_x_, touch_y_); }
+    bool pressed_item() const { return pivot_ == Eq ? eq_.pressed_item() : touch_list_ && list_.pressed_row() > 0; }
+    bool header_pressed() const;
     bool headset_target(std::string& path, std::string& name) const;
     void cancel_touch();
     void invalidate() { dirty_ = true; }
@@ -65,6 +67,8 @@ public:
     const std::string& phone_state() const { return state_; }
     std::string hint() const;
     int focus_row() const { return list_.focus_row(); }
+    EqPane& eq_pane() { return eq_; }
+    const EqPane& eq_pane() const { return eq_; }
 
 private:
     struct Rows : ListModel {
@@ -89,6 +93,9 @@ private:
     void ring_action();
     void headset_action(int row);
     Act header_action();
+    Act eq_event(const Event& e, int64_t now);
+    int eq_output() const { return m_.role == BtRole::Receiver ? 0 : 1; }
+    pos64 list_offset() const { return pivot_ == Eq ? eq_.list().offset() : list_.offset(); }
     bool retry();
     void move_phone(int to, int64_t now);
     void bar_target(int64_t now, bool animate);
@@ -120,6 +127,8 @@ private:
     Rows rows_;
     ListView list_;
     PairingDraw pairing_;
+    EqPane eq_;
+    EqStore* eqs_ = nullptr;
     int drawn_secs_ = -1;
     BtWindow shown_window_ = BtWindow::None;
     bool shown_switching_ = false, shown_down_ = false, rows_changed_ = true, visible_ = false;

@@ -670,6 +670,61 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         key(at + 1400, Ev::PlayDouble);
         return at + 1400;
     };
+    auto eq_walk = [&](int at, const std::string& how, std::function<int()> output) {
+        if (how == "custom" || how == "band" || how == "edit" || how == "file") {
+            at = knob(at, 1) + 120;
+            key(at, Ev::KnobSelect);
+            key(at + 120, how == "file" ? Ev::KnobCw : Ev::KnobCcw);
+            key(at + 240, Ev::KnobSelect);
+            at += 240;
+        }
+        if (how == "band" || how == "edit") {
+            at = knob(at + 600, 2);
+            key(at, Ev::KnobSelect);
+        }
+        if (how == "edit") {
+            at = knob(at + 600, 3);
+            key(at, Ev::KnobSelect);
+            key(at + 120, Ev::KnobCw);
+            key(at + 240, Ev::Next);
+            at += 240;
+        }
+        if (how == "goff") {
+            key(at, Ev::KnobSelect);
+            key(at + 120, Ev::KnobCw);
+            key(at + 240, Ev::KnobSelect);
+            at += 240;
+        }
+        if (how == "graphic" || how == "gband" || how == "gtop" || how == "gpreset") {
+            key(at, Ev::KnobSelect);
+            key(at + 120, Ev::KnobCw);
+            key(at + 240, Ev::KnobSelect);
+            at = knob(at + 600, 1) + 120;
+            key(at, Ev::KnobSelect);
+            key(at + 120, Ev::KnobCw);
+            key(at + 240, Ev::KnobSelect);
+            at += 600;
+            acts.push_back({at, [&app, output](int t) {
+                                static const int kCurve[fa::kEqBands] = {40, 30, 15, 0, -10, -10, 0, 15, 30, 45};
+                                for (int b = 0; b < fa::kEqBands; b++)
+                                    for (int k = 0; k < std::abs(kCurve[b]); k++)
+                                        app.eq_store().step_gain(output(), b, kCurve[b] > 0 ? 1 : -1, false, t);
+                            }});
+            at += 120;
+        }
+        if (how == "gband" || how == "gtop") {
+            at = knob(at + 600, how == "gtop" ? 11 : 4) + 120;
+            key(at, Ev::KnobSelect);
+            key(at + 120, Ev::KnobCw);
+            at += 120;
+        }
+        if (how == "gpreset") {
+            key(at + 600, Ev::KnobSelect);
+            key(at + 720, Ev::KnobCw);
+            at += 720;
+        }
+        return at;
+    };
     if (kind == "home") {
         seed(f.size() > 1 ? f[1] : "");
         if (f.size() > 2 && f[2] == "off") {
@@ -915,52 +970,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         key(at + 20, Ev::KnobSelect);
         at += 1800;
         std::string how = f.size() > 2 ? f[2] : "";
-        if (how == "custom" || how == "band" || how == "edit" || how == "file") {
-            at = knob(at, 1) + 120;
-            key(at, Ev::KnobSelect);
-            key(at + 120, how == "file" ? Ev::KnobCw : Ev::KnobCcw);
-            key(at + 240, Ev::KnobSelect);
-            at += 240;
-        }
-        if (how == "band" || how == "edit") {
-            at = knob(at + 600, 2);
-            key(at, Ev::KnobSelect);
-        }
-        if (how == "edit") {
-            at = knob(at + 600, 3);
-            key(at, Ev::KnobSelect);
-            key(at + 120, Ev::KnobCw);
-            key(at + 240, Ev::Next);
-            at += 240;
-        }
-        if (how == "graphic" || how == "gband" || how == "gtop" || how == "gpreset") {
-            key(at, Ev::KnobSelect);
-            key(at + 120, Ev::KnobCw);
-            key(at + 240, Ev::KnobSelect);
-            at = knob(at + 600, 1) + 120;
-            key(at, Ev::KnobSelect);
-            key(at + 120, Ev::KnobCw);
-            key(at + 240, Ev::KnobSelect);
-            at += 600;
-            acts.push_back({at, [&app](int t) {
-                                static const int kCurve[fa::kEqBands] = {40, 30, 15, 0, -10, -10, 0, 15, 30, 45};
-                                for (int b = 0; b < fa::kEqBands; b++)
-                                    for (int k = 0; k < std::abs(kCurve[b]); k++)
-                                        app.eq_store().step_gain(app.eq_page().pivot(), b, kCurve[b] > 0 ? 1 : -1, false, t);
-                            }});
-            at += 120;
-        }
-        if (how == "gband" || how == "gtop") {
-            at = knob(at + 600, how == "gtop" ? 11 : 4) + 120;
-            key(at, Ev::KnobSelect);
-            key(at + 120, Ev::KnobCw);
-            at += 120;
-        }
-        if (how == "gpreset") {
-            key(at + 600, Ev::KnobSelect);
-            key(at + 720, Ev::KnobCw);
-            at += 720;
-        }
+        at = eq_walk(at, how, [&app] { return app.eq_page().pivot(); });
         if (how == "t5")
             acts.push_back({at, [&app](int t) { app.eq_page().switch_pivot(1, t); }});
         end = at + num(1, 500);
@@ -1425,6 +1435,24 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             acts.push_back({2400, [&app, hp](int t) { app.bt_page().open(hp ? BtPage::Headphones : BtPage::Phone, t); }});
             tap(2600, fx_int(40), fx_int(20));
             end = 2650 + ms;
+        } else if (kind == "bteq") {
+            std::vector<std::string> fl = rest(2);
+            model(0, has(fl, "headphones") ? std::vector<std::string>{"headphones"} : std::vector<std::string>{});
+            key(900, Ev::KnobCw);
+            key(1000, Ev::KnobSelect);
+            std::string how;
+            for (const char* m : {"custom", "band", "edit", "file", "goff", "graphic", "gband", "gtop", "gpreset"})
+                if (has(fl, m))
+                    how = m;
+            int at = 2600;
+            if (has(fl, "t5")) {
+                acts.push_back({2400, [&app](int t) { app.bt_page().open(BtPage::Headphones, t); }});
+                acts.push_back({at, [&app](int t) { app.bt_page().switch_pivot(BtPage::Eq, t); }});
+            } else {
+                acts.push_back({2400, [&app](int t) { app.bt_page().open(BtPage::Eq, t); }});
+                at = eq_walk(at, how, [&app] { return app.bt_page().eq_pane().output(); });
+            }
+            end = at + ms;
         } else if (kind == "bthome") {
             model(500, rest(2));
             end = 1000 + ms;

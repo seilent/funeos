@@ -64,8 +64,9 @@ bool BtPage::Rows::find(uint64_t k, int& row, int& col) const
 
 void BtPage::start()
 {
-    chrome_.measure(fonts_, "bluetooth", {"phone", "pairing", "headphones"});
+    chrome_.measure(fonts_, "bluetooth", {"phone", "pairing", "headphones", "eq"});
     list_.attach(&rows_, sz().rowHeight, tok::contentTop, tok::canvasH);
+    eq_.start();
     bar_y_.set(name_cap_top());
     bar_h_.set(state_base() - name_cap_top());
 }
@@ -125,6 +126,10 @@ void BtPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
     present_ = present;
     down_ = bt_down(m_, present_, lost);
     phone_ = bt_phone(m_);
+    if (eqs_ && eq_output() != eq_.output()) {
+        eq_.open(eqs_, eq_output(), now);
+        dirty_ = true;
+    }
     if (phone_.connected && !was.connected)
         ring_pulse_ = now;
     if (phone_.active && !was.active)
@@ -233,7 +238,8 @@ void BtPage::build(int64_t now)
 
 void BtPage::open(int pivot, int64_t now)
 {
-    pivot_ = std::clamp(pivot, (int)Phone, (int)Headphones);
+    pivot_ = std::clamp(pivot, (int)Phone, (int)Eq);
+    eq_.open(eqs_, eq_output(), now);
     motion_.end();
     chrome_.set_active(pivot_);
     phone_focus_ = phone_.active ? 1 : 0;
@@ -279,14 +285,32 @@ void BtPage::cancel_touch()
 {
     touch_down_ = touch_list_ = false;
     list_.cancel();
+    eq_.cancel_touch();
+}
+
+bool BtPage::step(int64_t now)
+{
+    bool moved = list_.step(now);
+    return pivot_ == Eq ? eq_.list().step(now) || moved : moved;
+}
+
+bool BtPage::header_pressed() const
+{
+    if (pivot_ == Eq)
+        return eq_.touch_held() && chrome_.header_hit(eq_.touch_x(), eq_.touch_y());
+    return touch_down_ && !touch_list_ && chrome_.header_hit(touch_x_, touch_y_);
 }
 
 void BtPage::switch_pivot(int p, int64_t now)
 {
-    p = std::clamp(p, (int)Phone, (int)Headphones);
+    p = std::clamp(p, (int)Phone, (int)Eq);
     if (p == pivot_)
         return;
     cancel_touch();
+    if (pivot_ == Eq)
+        eq_.close(now);
+    if (p == Eq)
+        eq_.open(eqs_, eq_output(), now);
     if (!scratch_.px) {
         pivot_ = p;
         chrome_.set_active(p);
@@ -383,7 +407,7 @@ BtPage::Act BtPage::header_action()
 
 bool BtPage::play_key()
 {
-    if (pivot_ != Phone || !phone_.connected || phone_.active || m_.switching || starting())
+    if ((pivot_ != Phone && pivot_ != Eq) || !phone_.connected || phone_.active || m_.switching || starting())
         return false;
     post(BtCommand::Player, "", phone_.playing() ? "Pause" : "Play");
     return true;
@@ -391,7 +415,7 @@ bool BtPage::play_key()
 
 bool BtPage::prev_key()
 {
-    if (pivot_ != Phone || !phone_.connected || phone_.active || m_.switching || starting())
+    if ((pivot_ != Phone && pivot_ != Eq) || !phone_.connected || phone_.active || m_.switching || starting())
         return false;
     post(BtCommand::Player, "", "Previous");
     return true;
@@ -493,7 +517,9 @@ void BtPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
         draw_phone(c, now, hide_focus);
     else if (pivot_ == Pairing)
         draw_pairing(c, now);
-    else
+    else if (pivot_ == Eq && !eq_.draw_content(c, now, hide_focus))
+        retry_ = true;
+    else if (pivot_ == Headphones)
         draw_headphones(c, now, hide_focus);
     drawn_secs_ = bt_seconds(m_, now);
 }
@@ -538,9 +564,10 @@ void BtPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
         else
             draw_content(c, now, hide_focus);
         c.set_clip(kScreen);
-        drawn_off_ = list_.offset();
+        drawn_off_ = list_offset();
     }
     drawn_at_ = now;
+    eq_.drawn();
     dirty_ = retry_ || moving;
 }
 
@@ -556,15 +583,18 @@ bool BtPage::animating(int64_t now) const
     for (const auto& h : head_pulse_)
         if (now - h.second < ms_of(tok::motion_pulse_t4))
             return true;
-    if (m_.window != BtWindow::None && bt_seconds(m_, now) != drawn_secs_)
+    if (pivot_ != Eq && m_.window != BtWindow::None && bt_seconds(m_, now) != drawn_secs_)
         return true;
+    if (pivot_ == Eq)
+        return eq_.animating(now, drawn_at_) || eq_.list().offset() != drawn_off_;
     return pivot_ == Headphones && (list_.animating(now) || list_.animating(drawn_at_) || list_.dragging() ||
                                     list_.offset() != drawn_off_);
 }
 
 bool BtPage::idle(int64_t now) const
 {
-    return !list_.moving() && !list_.pressed() && !touch_down_ && !motion_.active(now) && !chrome_.moving(now);
+    return !list_.moving() && !list_.pressed() && !touch_down_ && !motion_.active(now) && !chrome_.moving(now) &&
+           (pivot_ != Eq || (eq_.settled() && !eq_.animating(now, drawn_at_)));
 }
 
 int64_t BtPage::wake_at(int64_t now) const
@@ -579,7 +609,7 @@ int64_t BtPage::wake_at(int64_t now) const
 
 Rect BtPage::update(Canvas& c, int64_t now)
 {
-    if (dirty_ || motion_.active(now) || chrome_.moving(now)) {
+    if (dirty_ || motion_.active(now) || chrome_.moving(now) || (pivot_ == Eq && eq_.dirty())) {
         render(c, now, 0, false);
         return kScreen;
     }
@@ -593,17 +623,41 @@ Rect BtPage::update(Canvas& c, int64_t now)
     draw_content(c, now, false);
     c.set_clip(keep);
     drawn_at_ = now;
-    drawn_off_ = list_.offset();
+    drawn_off_ = list_offset();
     dirty_ = retry_;
     return area;
+}
+
+BtPage::Act BtPage::eq_event(const Event& e, int64_t now)
+{
+    EqPane::Act a = eq_.event(e, now);
+    if (a != EqPane::Act::Tap)
+        return a == EqPane::Act::Changed ? Act::EqChanged : Act::None;
+    fx x = eq_.touch_x(), y = eq_.touch_y();
+    if (eq_.editing()) {
+        if (chrome_.header_hit(x, y)) {
+            eq_.revert(now);
+            return Act::EqChanged;
+        }
+        return eq_.edit_tap(now) ? Act::EqChanged : Act::None;
+    }
+    if (chrome_.header_hit(x, y))
+        return header_action();
+    int pv = chrome_.pivot_hit(x, y);
+    if (pv >= 0 && !m_.switching && !starting())
+        switch_pivot(pv, now);
+    return Act::None;
 }
 
 BtPage::Act BtPage::event(const Event& e, int64_t now)
 {
     if (motion_.active(now)) {
         touch_list_ = touch_down_ = false;
+        eq_.drop_touch();
         return Act::None;
     }
+    if (pivot_ == Eq)
+        return eq_event(e, now);
     bool blocked = m_.switching || starting();
     switch (e.kind) {
     case Ev::KnobCw:

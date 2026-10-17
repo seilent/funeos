@@ -501,7 +501,9 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     bt:500:headphones:headphones:open:empty bt:500:headphones:off bt:150:headphones:t5
     bt:450:pairing:t5 bt:500:phone:start bt:500:phone:start:long btsheet:500 btnp:1000 btnp:1000:nodur btnp:1000:art btnp:1000:artother
     btnp:1000:long btnp:1000:paused:shuffle:one btvar:150:in btvar:450:in btvar:200:out btvar:600:out bttoast:150
-    bttoast:2000 btwrong:1000 btguard:500 btguard:500:headphones
+    bttoast:2000 btwrong:1000 btguard:500 btguard:500:headphones bteq:500 bteq:500:custom bteq:500:file bteq:500:band
+    bteq:500:edit bteq:500:goff bteq:500:graphic bteq:150:t5 bteq:500:headphones bteq:500:headphones:edit
+    bteq:500:headphones:band bteq:500:headphones:graphic
     bthome:500 bthome:500:open bthome:500:headphones:open:idle bthome:500:off bthome:500:long btvol:300
     btset:500 btset:500:edit btset:500:pending btset:500:headphones:edit btset:500:pair seek:500 seek:500:200
     btpair:500:idle btpair:500:open btpair:500:code btpair:500:paired btpair:500:connected btpair:500:off
@@ -532,7 +534,8 @@ large_list=()
     settings:500:about settings:500:folders settings:500:clock playlists:500 playlists:500:sheet history:500
     history:500:sheet eq:500 eq:500:band eq:500:edit eq:500:graphic saver:500 bt:500:phone:active
     bt:500:phone:long:active bt:500:pairing:open bt:500:headphones:headphones:many
-    bt:500:headphones:headphones:open:foundmany btset:500 bttoast:2000 pledit:500:many pledit:500:delete plview:500
+    bt:500:headphones:headphones:open:foundmany bteq:500 bteq:500:band bteq:500:edit bteq:500:graphic bteq:500:headphones
+    btset:500 bttoast:2000 pledit:500:many pledit:500:delete plview:500
     plview:500:sheet props:500:flac props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus nav:500:hub
     nav:500:sheet nav:500:settings nav:500:dialog)
 

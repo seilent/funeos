@@ -36,6 +36,7 @@ Captured on the AP80.
 - Crossfade, off by default. Settings > Output > Crossfade
 - Bluetooth in: phone audio with track info and cover art
 - Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC
+- EQ for Bluetooth: phone audio uses the headphones EQ, headsets their own. Bluetooth > EQ
 - Android companion app over Bluetooth: playback, queue, library, settings and EQ. Settings > System > Phone app, then Pair phone app
 - Artist photos from the app as the now playing backdrop
 - USB storage, USB DAC

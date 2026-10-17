@@ -35,6 +35,7 @@ public:
     Act event(const Event& e, int64_t now);
     bool draw_content(Canvas& c, int64_t now, bool hide_focus);
     bool animating(int64_t now, int64_t drawn_at) const;
+    bool touch_held() const { return touch_down_ && !touch_list_; }
     bool settled() const { return !list_.moving() && !list_.pressed() && !touch_down_; }
     bool pressed_item() const { return touch_list_ && list_.pressed_row() >= 0; }
     void drop_touch() { touch_list_ = touch_down_ = false; }

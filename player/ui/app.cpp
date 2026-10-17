@@ -101,6 +101,7 @@ void App::start(int64_t now)
     history_.set_scratch(layer_[0].surface());
     eq_.set_scratch(layer_[0].surface());
     bt_page_.set_scratch(layer_[0].surface());
+    bt_page_.set_eq(&eqs_);
     settings_.set_scratch(layer_[0].surface());
     np_.set_battery(&battery_);
     album_.set_battery(&battery_);
@@ -635,6 +636,7 @@ void App::pop_page(int64_t now)
     if (top() == PageId::CompanionPair)
         pair_page_.close();
     eq_.confirm();
+    bt_page_.eq_pane().confirm();
     cancel_touch();
     toast_.hide();
     land_pages();
@@ -2380,7 +2382,14 @@ bool App::exit_gated(PageId id) const
     }
 }
 
-EqPane* App::eq_pane() { return top() == PageId::Eq ? &eq_.eq_pane() : nullptr; }
+EqPane* App::eq_pane()
+{
+    if (top() == PageId::Eq)
+        return &eq_.eq_pane();
+    if (top() == PageId::Bt && bt_page_.pivot() == BtPage::Eq)
+        return &bt_page_.eq_pane();
+    return nullptr;
+}
 
 void App::user_back(int64_t now)
 {
@@ -2795,7 +2804,11 @@ void App::handle(Event e, int64_t now)
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::Bt) {
-        switch (bt_page_.event(e, now)) {
+        int was = bt_page_.pivot();
+        BtPage::Act a = bt_page_.event(e, now);
+        if (was != BtPage::Eq && bt_page_.pivot() == BtPage::Eq)
+            eqs_.relist(card_mounted());
+        switch (a) {
         case BtPage::Act::Back:
             user_back(now);
             break;
@@ -2804,6 +2817,9 @@ void App::handle(Event e, int64_t now)
             break;
         case BtPage::Act::NoPhone:
             toast_.show(now, "connect from your phone", "");
+            break;
+        case BtPage::Act::EqChanged:
+            eq_changed(now);
             break;
         case BtPage::Act::None:
             break;
@@ -3187,6 +3203,8 @@ void App::open_now_playing(int64_t now)
         return;
     if (over_ != Over::None || (phase_ != Phase::Home && phase_ != Phase::Page) || (phase_ == Phase::Home && pan_moving_))
         return;
+    if (phase_ == Phase::Page && top() == PageId::Bt)
+        bt_page_.eq_pane().confirm();
     toast_.hide();
     cancel_touch();
     snapshot_page(now, false);
@@ -3276,6 +3294,7 @@ void App::screen_off(int64_t now)
     saver_touch_ = false;
     settings_.confirm(now);
     eq_.confirm();
+    bt_page_.eq_pane().confirm();
     seek_dir_ = 0;
     off_ = true;
     black_pending_ = true;
@@ -3721,6 +3740,8 @@ void App::frame(int64_t now, Presenter& p)
         hub_.sync_lists(player_);
     if (phase_ == Phase::Page && top() == PageId::Eq)
         eq_.sync(now);
+    else if (EqPane* q = phase_ == Phase::Page ? eq_pane() : nullptr)
+        q->sync(now);
     if (phase_ == Phase::Page && top() == PageId::History && history_.stale(marks_) && history_.idle(now))
         history_.refresh(marks_, newest_, now);
     if (over_ != Over::None) {
@@ -3957,9 +3978,13 @@ bool App::switch_pivot_of(PageId id, int d, int64_t now)
     case PageId::Eq:
         eq_.switch_pivot(eq_.pivot() + d, now);
         break;
-    case PageId::Bt:
-        bt_page_.switch_pivot(bt_page_.pivot() + d, now);
+    case PageId::Bt: {
+        int was = bt_page_.pivot();
+        bt_page_.switch_pivot(was + d, now);
+        if (was != BtPage::Eq && bt_page_.pivot() == BtPage::Eq)
+            eqs_.relist(card_mounted());
         break;
+    }
     case PageId::Settings:
         settings_.switch_pivot(settings_.pivot() + d, now);
         break;

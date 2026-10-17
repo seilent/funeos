@@ -43,6 +43,16 @@ int group_of(uint8_t type)
     case m::IMG_DEL:
     case m::IMG_ABORT:
         return proto::feature::image;
+    case m::ART_GET:
+        return proto::feature::art;
+    case m::LRC_PUT:
+    case m::LRC_DEL:
+        return proto::feature::lyrics;
+    case m::UPD_BEGIN:
+    case m::UPD_DATA:
+    case m::UPD_END:
+    case m::UPD_ABORT:
+        return proto::feature::update;
     default:
         return -1;
     }

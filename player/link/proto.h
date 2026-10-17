@@ -41,7 +41,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "1"},
+    {"minor", "2"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -65,8 +65,13 @@ inline constexpr Const kConsts[] = {
     {"refuseCount", "5"},
     {"refuseWindowMs", "10000"},
     {"backoffMs", "1000,2000,4000,8000,16000,30000"},
+    {"artChunk", "16320"},
+    {"artMaxPx", "512"},
+    {"artMinPx", "64"},
+    {"lrcMaxBytes", "15360"},
+    {"updChunk", "16320"},
 };
-inline constexpr int kConstCount = 27;
+inline constexpr int kConstCount = 32;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -78,8 +83,10 @@ inline constexpr Code kErrs[] = {
     {"staleRev", 7},
     {"noLibrary", 8},
     {"noSpace", 9},
+    {"notFound", 10},
+    {"readOnly", 11},
 };
-inline constexpr int kErrCount = 9;
+inline constexpr int kErrCount = 11;
 
 inline constexpr Code kFeatures[] = {
     {"settings", 0},
@@ -87,8 +94,12 @@ inline constexpr Code kFeatures[] = {
     {"library", 2},
     {"queue", 3},
     {"image", 4},
+    {"art", 5},
+    {"lyrics", 6},
+    {"update", 7},
+    {"clockAuto", 8},
 };
-inline constexpr int kFeatureCount = 5;
+inline constexpr int kFeatureCount = 9;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -183,6 +194,13 @@ inline constexpr Msg kMsgs[] = {
     {"QUEUE_OP", 0x26, "app", "req"},
     {"LIB_GET", 0x27, "app", "req"},
     {"ACTION", 0x28, "app", "req"},
+    {"ART_GET", 0x29, "app", "req"},
+    {"LRC_PUT", 0x2a, "app", "req"},
+    {"LRC_DEL", 0x2b, "app", "req"},
+    {"UPD_BEGIN", 0x2c, "app", "req"},
+    {"UPD_DATA", 0x2d, "app", "push"},
+    {"UPD_END", 0x2e, "app", "req"},
+    {"UPD_ABORT", 0x2f, "dev", "push"},
     {"IMG_BEGIN", 0x30, "app", "req"},
     {"IMG_DATA", 0x32, "app", "push"},
     {"IMG_END", 0x33, "app", "req"},
@@ -190,7 +208,7 @@ inline constexpr Msg kMsgs[] = {
     {"IMG_DEL", 0x35, "app", "req"},
     {"IMG_ABORT", 0x36, "dev", "push"},
 };
-inline constexpr int kMsgCount = 24;
+inline constexpr int kMsgCount = 31;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -238,6 +256,13 @@ inline constexpr Tag kTags[] = {
     {"STATE", 21, "libRev", "u32", Kind::U32, false},
     {"STATE", 22, "album", "str", Kind::Str, false},
     {"STATE", 23, "sleepLeftS", "u32", Kind::U32, false},
+    {"STATE", 24, "charging", "bool", Kind::Bool, false},
+    {"STATE", 25, "cardFreeMiB", "u32", Kind::U32, false},
+    {"STATE", 26, "cardTotalMiB", "u32", Kind::U32, false},
+    {"STATE", 27, "volumePct", "u8", Kind::U8, false},
+    {"STATE", 28, "volumeStepPct", "u8", Kind::U8, false},
+    {"STATE", 29, "lyrics", "bool", Kind::Bool, false},
+    {"STATE", 30, "maxVolumePct", "u8", Kind::U8, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -273,6 +298,7 @@ inline constexpr Tag kTags[] = {
     {"TRANSPORT", 4, "repeat", "REPEAT", Kind::Enum, false},
     {"VOLUME", 1, "set", "u16", Kind::U16, false},
     {"VOLUME", 2, "step", "i32", Kind::I32, false},
+    {"VOLUME", 3, "percent", "u8", Kind::U8, false},
     {"SET", 1, "text", "str", Kind::Str, false},
     {"SET.reply", 1, "rev", "u32", Kind::U32, false},
     {"SET.reply", 2, "kept", "str", Kind::Str, true},
@@ -283,6 +309,7 @@ inline constexpr Tag kTags[] = {
     {"DRAFT", 4, "minutes", "u32", Kind::U32, false},
     {"DRAFT", 5, "unixS", "i64", Kind::I64, false},
     {"DRAFT", 6, "zoneS", "i32", Kind::I32, false},
+    {"DRAFT", 7, "automatic", "bool", Kind::Bool, false},
     {"DRAFT.reply", 1, "status", "DRAFT_STATUS", Kind::Enum, false},
     {"EQ_SET", 1, "output", "EQ_OUTPUT", Kind::Enum, false},
     {"EQ_SET", 2, "key", "str", Kind::Str, false},
@@ -307,6 +334,30 @@ inline constexpr Tag kTags[] = {
     {"LIB_GET", 5, "libRev", "u32", Kind::U32, false},
     {"ACTION", 1, "cmd", "ACTION_CMD", Kind::Enum, false},
     {"ACTION", 2, "track", "u64", Kind::U64, false},
+    {"ART_GET", 1, "track", "u64", Kind::U64, false},
+    {"ART_GET", 2, "px", "u16", Kind::U16, false},
+    {"ART_GET", 3, "offset", "u32", Kind::U32, false},
+    {"ART_GET", 4, "have", "u32", Kind::U32, false},
+    {"ART_GET.reply", 1, "crc", "u32", Kind::U32, false},
+    {"ART_GET.reply", 2, "total", "u32", Kind::U32, false},
+    {"ART_GET.reply", 3, "w", "u16", Kind::U16, false},
+    {"ART_GET.reply", 4, "h", "u16", Kind::U16, false},
+    {"ART_GET.reply", 5, "offset", "u32", Kind::U32, false},
+    {"ART_GET.reply", 6, "data", "bytes", Kind::Bytes, false},
+    {"LRC_PUT", 1, "track", "u64", Kind::U64, false},
+    {"LRC_PUT", 2, "libRev", "u32", Kind::U32, false},
+    {"LRC_PUT", 3, "text", "bytes", Kind::Bytes, false},
+    {"LRC_PUT", 4, "crc", "u32", Kind::U32, false},
+    {"LRC_DEL", 1, "track", "u64", Kind::U64, false},
+    {"UPD_BEGIN", 1, "board", "str", Kind::Str, false},
+    {"UPD_BEGIN", 2, "size", "u32", Kind::U32, false},
+    {"UPD_BEGIN", 3, "md5", "str", Kind::Str, false},
+    {"UPD_BEGIN.reply", 1, "offset", "u32", Kind::U32, false},
+    {"UPD_DATA", 1, "offset", "u32", Kind::U32, false},
+    {"UPD_DATA", 2, "data", "bytes", Kind::Bytes, false},
+    {"UPD_END", 1, "md5", "str", Kind::Str, false},
+    {"UPD_ABORT", 1, "offset", "u32", Kind::U32, false},
+    {"UPD_ABORT", 2, "code", "ABORT_CODE", Kind::Enum, false},
     {"IMG_BEGIN", 1, "kind", "IMG_KIND", Kind::Enum, false},
     {"IMG_BEGIN", 2, "name", "str", Kind::Str, false},
     {"IMG_BEGIN", 3, "mbid", "str", Kind::Str, false},
@@ -357,6 +408,9 @@ inline constexpr Tag kTags[] = {
     {"QueueItem", 2, "title", "str", Kind::Str, false},
     {"QueueItem", 3, "artists", "str", Kind::Str, true},
     {"QueueItem", 4, "mbids", "str", Kind::Str, true},
+    {"QueueItem", 5, "album", "str", Kind::Str, false},
+    {"QueueItem", 6, "durationMs", "u32", Kind::U32, false},
+    {"QueueItem", 7, "lyrics", "bool", Kind::Bool, false},
     {"LibRow", 1, "name", "str", Kind::Str, false},
     {"LibRow", 2, "count", "u32", Kind::U32, false},
     {"LibRow", 3, "first", "u64", Kind::U64, false},
@@ -365,12 +419,12 @@ inline constexpr Tag kTags[] = {
     {"ImgEntry", 1, "name", "str", Kind::Str, false},
     {"ImgEntry", 2, "mbid", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 171;
+inline constexpr int kTagCount = 207;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 1;
+inline constexpr int64_t minor = 2;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -394,6 +448,11 @@ inline constexpr int64_t imgEndReplyMs = 5000;
 inline constexpr int64_t refuseCount = 5;
 inline constexpr int64_t refuseWindowMs = 10000;
 inline constexpr const char* backoffMs = kConsts[26].value;
+inline constexpr int64_t artChunk = 16320;
+inline constexpr int64_t artMaxPx = 512;
+inline constexpr int64_t artMinPx = 64;
+inline constexpr int64_t lrcMaxBytes = 15360;
+inline constexpr int64_t updChunk = 16320;
 
 namespace err {
 inline constexpr uint8_t unknown = 1;
@@ -405,6 +464,8 @@ inline constexpr uint8_t crc = 6;
 inline constexpr uint8_t staleRev = 7;
 inline constexpr uint8_t noLibrary = 8;
 inline constexpr uint8_t noSpace = 9;
+inline constexpr uint8_t notFound = 10;
+inline constexpr uint8_t readOnly = 11;
 }
 
 namespace feature {
@@ -413,6 +474,10 @@ inline constexpr int eq = 1;
 inline constexpr int library = 2;
 inline constexpr int queue = 3;
 inline constexpr int image = 4;
+inline constexpr int art = 5;
+inline constexpr int lyrics = 6;
+inline constexpr int update = 7;
+inline constexpr int clockAuto = 8;
 }
 
 namespace msg {
@@ -434,6 +499,13 @@ inline constexpr uint8_t PLAY = 0x25;
 inline constexpr uint8_t QUEUE_OP = 0x26;
 inline constexpr uint8_t LIB_GET = 0x27;
 inline constexpr uint8_t ACTION = 0x28;
+inline constexpr uint8_t ART_GET = 0x29;
+inline constexpr uint8_t LRC_PUT = 0x2a;
+inline constexpr uint8_t LRC_DEL = 0x2b;
+inline constexpr uint8_t UPD_BEGIN = 0x2c;
+inline constexpr uint8_t UPD_DATA = 0x2d;
+inline constexpr uint8_t UPD_END = 0x2e;
+inline constexpr uint8_t UPD_ABORT = 0x2f;
 inline constexpr uint8_t IMG_BEGIN = 0x30;
 inline constexpr uint8_t IMG_DATA = 0x32;
 inline constexpr uint8_t IMG_END = 0x33;
@@ -602,6 +674,13 @@ inline constexpr uint8_t slots = 20;
 inline constexpr uint8_t libRev = 21;
 inline constexpr uint8_t album = 22;
 inline constexpr uint8_t sleepLeftS = 23;
+inline constexpr uint8_t charging = 24;
+inline constexpr uint8_t cardFreeMiB = 25;
+inline constexpr uint8_t cardTotalMiB = 26;
+inline constexpr uint8_t volumePct = 27;
+inline constexpr uint8_t volumeStepPct = 28;
+inline constexpr uint8_t lyrics = 29;
+inline constexpr uint8_t maxVolumePct = 30;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;
@@ -651,6 +730,7 @@ inline constexpr uint8_t repeat = 4;
 namespace VOLUME {
 inline constexpr uint8_t set = 1;
 inline constexpr uint8_t step = 2;
+inline constexpr uint8_t percent = 3;
 }
 namespace SET {
 inline constexpr uint8_t text = 1;
@@ -667,6 +747,7 @@ inline constexpr uint8_t role = 3;
 inline constexpr uint8_t minutes = 4;
 inline constexpr uint8_t unixS = 5;
 inline constexpr uint8_t zoneS = 6;
+inline constexpr uint8_t automatic = 7;
 }
 namespace DRAFT_reply {
 inline constexpr uint8_t status = 1;
@@ -703,6 +784,48 @@ inline constexpr uint8_t libRev = 5;
 namespace ACTION {
 inline constexpr uint8_t cmd = 1;
 inline constexpr uint8_t track = 2;
+}
+namespace ART_GET {
+inline constexpr uint8_t track = 1;
+inline constexpr uint8_t px = 2;
+inline constexpr uint8_t offset = 3;
+inline constexpr uint8_t have = 4;
+}
+namespace ART_GET_reply {
+inline constexpr uint8_t crc = 1;
+inline constexpr uint8_t total = 2;
+inline constexpr uint8_t w = 3;
+inline constexpr uint8_t h = 4;
+inline constexpr uint8_t offset = 5;
+inline constexpr uint8_t data = 6;
+}
+namespace LRC_PUT {
+inline constexpr uint8_t track = 1;
+inline constexpr uint8_t libRev = 2;
+inline constexpr uint8_t text = 3;
+inline constexpr uint8_t crc = 4;
+}
+namespace LRC_DEL {
+inline constexpr uint8_t track = 1;
+}
+namespace UPD_BEGIN {
+inline constexpr uint8_t board = 1;
+inline constexpr uint8_t size = 2;
+inline constexpr uint8_t md5 = 3;
+}
+namespace UPD_BEGIN_reply {
+inline constexpr uint8_t offset = 1;
+}
+namespace UPD_DATA {
+inline constexpr uint8_t offset = 1;
+inline constexpr uint8_t data = 2;
+}
+namespace UPD_END {
+inline constexpr uint8_t md5 = 1;
+}
+namespace UPD_ABORT {
+inline constexpr uint8_t offset = 1;
+inline constexpr uint8_t code = 2;
 }
 namespace IMG_BEGIN {
 inline constexpr uint8_t kind = 1;
@@ -781,6 +904,9 @@ inline constexpr uint8_t track = 1;
 inline constexpr uint8_t title = 2;
 inline constexpr uint8_t artists = 3;
 inline constexpr uint8_t mbids = 4;
+inline constexpr uint8_t album = 5;
+inline constexpr uint8_t durationMs = 6;
+inline constexpr uint8_t lyrics = 7;
 }
 namespace LibRow {
 inline constexpr uint8_t name = 1;

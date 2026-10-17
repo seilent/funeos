@@ -238,7 +238,7 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now)
         return prefs().usb_mode == (UsbMode)m ? 0 : (uint8_t)proto::err::busy;
     }
     case dk::btCodec: {
-        if (!board::kBtCleared)
+        if (!board::kBtRows)
             return proto::err::refused;
         BtRole r = b.has("role") ? (b.u("role") == proto::val::BT_ROLE::headphones ? BtRole::Headphones : BtRole::Receiver)
                                  : bt_.role;

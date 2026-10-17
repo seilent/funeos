@@ -247,7 +247,7 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::Filter, "digital filter", board::kFilters[prefs_.filter], false);
     if (board::kHasDre)
         row(Key::Dre, "dre", prefs_.dre ? "on" : "off", false);
-    if (board::kBtCleared) {
+    if (board::kBtRows) {
         BtCodec cv = editing_ && edit_key_ == Key::BtCodec ? codec_draft_ : active_codec();
         row(Key::BtCodec, "bluetooth codec", std::string(codec_word(cv)) + (info_.codec_pending ? " (pending)" : ""),
             false);
@@ -259,7 +259,7 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::PlayThrough, "play through", play_through_word(prefs_.play_through), false);
     row(Key::Resume, "resume", resume_word(prefs_.resume), false);
     row(Key::AutoNp, "auto now playing", prefs_.auto_np ? "on" : "off", false);
-    if (board::kBtCleared)
+    if (board::kBtRows)
         row(Key::PairPhone, "pair a phone", "", true);
     pv = Pivot::Library;
     row(Key::Folders, "library folders", "1 on", true);

@@ -133,9 +133,9 @@ int32_t eq_grid_milli_hz(int index)
 
 bool EqProfileI::operator==(const EqProfileI& o) const
 {
-    if (preamp10 != o.preamp10)
+    if (preamp10 != o.preamp10 || count != o.count)
         return false;
-    for (int i = 0; i < fa::kEqBands; i++) {
+    for (int i = 0; i < count; i++) {
         const EqBandI &x = bands[i], &y = o.bands[i];
         if (x.type != y.type || x.grid != y.grid || x.milli_hz != y.milli_hz || x.gain10 != y.gain10 || x.q100 != y.q100)
             return false;
@@ -156,15 +156,26 @@ EqProfileI eq_flat()
     return p;
 }
 
+EqProfileI eq_fresh()
+{
+    EqProfileI p = eq_flat();
+    p.bands[0].grid = 34;
+    p.bands[0].milli_hz = eq_grid_milli_hz(34);
+    p.count = 1;
+    return p;
+}
+
 bool eq_in_range(const EqProfileI& p)
 {
-    if (p.preamp10 < kPreampMin || p.preamp10 > kPreampMax)
+    if (p.preamp10 < kPreampMin || p.preamp10 > kPreampMax || p.count < 1 || p.count > fa::kEqBands)
         return false;
-    for (const EqBandI& b : p.bands)
+    for (int i = 0; i < p.count; i++) {
+        const EqBandI& b = p.bands[i];
         if (b.grid < -1 || b.grid >= kEqGrid || b.milli_hz < eq_grid_milli_hz(0) ||
             b.milli_hz > eq_grid_milli_hz(kEqGrid - 1) || (b.grid >= 0 && b.milli_hz != eq_grid_milli_hz(b.grid)) ||
             b.gain10 < kGainMin || b.gain10 > kGainMax || b.q100 < kQMin || b.q100 > kQMax)
             return false;
+    }
     return true;
 }
 
@@ -183,6 +194,7 @@ EqProfileI eq_from(const fa::EqProfile& p)
         o.gain10 = std::clamp(r(b.gain, 10), kGainMin, kGainMax);
         o.q100 = std::clamp(r(b.q, 100), kQMin, kQMax);
     }
+    out.count = std::clamp(p.count, 1, fa::kEqBands);
     return out;
 }
 
@@ -192,7 +204,7 @@ fa::EqProfile eq_to(const EqProfileI& p)
     out.preamp = p.preamp10 / 10.0;
     for (int i = 0; i < fa::kEqBands; i++) {
         const EqBandI& b = p.bands[i];
-        out.bands[i].type = b.type;
+        out.bands[i].type = i < p.count ? b.type : fa::BandType::Off;
         out.bands[i].freq = b.milli_hz / 1000.0;
         out.bands[i].gain = b.gain10 / 10.0;
         out.bands[i].q = b.q100 / 100.0;
@@ -202,8 +214,8 @@ fa::EqProfile eq_to(const EqProfileI& p)
 
 std::string eq_custom_text(const EqProfileI& p)
 {
-    std::string s = "[General]\npreamp=" + fixed_text(p.preamp10, 1) + "\n";
-    for (int i = 0; i < fa::kEqBands; i++) {
+    std::string s = "[General]\npreamp=" + fixed_text(p.preamp10, 1) + "\nbands=" + std::to_string(p.count) + "\n";
+    for (int i = 0; i < p.count; i++) {
         const EqBandI& b = p.bands[i];
         s += "[band" + std::to_string(i + 1) + "]\ntype=" + kTypeKeys[type_index(b.type)] + "\n";
         s += b.grid >= 0 ? "freqIndex=" + std::to_string(b.grid) + "\n" : "freq=" + fixed_text(b.milli_hz, 3) + "\n";
@@ -215,7 +227,7 @@ std::string eq_custom_text(const EqProfileI& p)
 bool eq_parse_custom(const std::string& text, EqProfileI& out)
 {
     EqProfileI p = eq_flat();
-    int band = -2;
+    int band = -2, count = 0;
     bool any = false;
     size_t a = 0;
     while (a < text.size()) {
@@ -242,6 +254,8 @@ bool eq_parse_custom(const std::string& text, EqProfileI& out)
             if (k == "preamp" && parse_fixed(v, 1, n)) {
                 p.preamp10 = (int)std::clamp<int64_t>(n, kPreampMin, kPreampMax);
                 any = true;
+            } else if (k == "bands" && parse_fixed(v, 0, n) && n >= 1 && n <= fa::kEqBands) {
+                count = (int)n;
             }
             continue;
         }
@@ -267,6 +281,13 @@ bool eq_parse_custom(const std::string& text, EqProfileI& out)
     }
     if (!any)
         return false;
+    if (!count) {
+        count = 1;
+        for (int i = 0; i < fa::kEqBands; i++)
+            if (p.bands[i].type != fa::BandType::Off && p.bands[i].gain10 != 0)
+                count = i + 1;
+    }
+    p.count = count;
     out = p;
     return true;
 }
@@ -380,7 +401,7 @@ void EqStore::load(const std::string keys[kEqOutputs], const bool graphic[kEqOut
         keys_[o] = keys[o].empty() ? "off" : keys[o];
         std::vector<uint8_t> in;
         if (!read_file(store_path(o), in, 1u << 16) || !eq_parse_custom(std::string(in.begin(), in.end()), custom_[o]))
-            custom_[o] = eq_flat();
+            custom_[o] = eq_fresh();
         dirty_[o] = false;
         graphic_[o] = graphic && graphic[o];
         presets_[o] = "off";
@@ -640,7 +661,7 @@ bool EqStore::step_preamp(int out, int delta, bool coarse, int64_t now)
 
 bool EqStore::step_band(int out, int band, EqField f, int delta, bool coarse, int64_t now)
 {
-    if (!listed(out) || band < 0 || band >= fa::kEqBands)
+    if (!listed(out) || band < 0 || band >= shown(out).count)
         return false;
     EqBandI b = shown(out).bands[band];
     switch (f) {
@@ -671,6 +692,25 @@ bool EqStore::step_band(int out, int band, EqField f, int delta, bool coarse, in
         b.q100 == was.q100)
         return false;
     editable(out, now).bands[band] = b;
+    changed(out, true, now);
+    return true;
+}
+
+bool EqStore::add_band(int out, int64_t now)
+{
+    if (!listed(out) || shown(out).count >= fa::kEqBands)
+        return false;
+    EqProfileI& p = editable(out, now);
+    p.bands[p.count++] = eq_fresh().bands[0];
+    changed(out, true, now);
+    return true;
+}
+
+bool EqStore::remove_band(int out, int64_t now)
+{
+    if (!listed(out) || shown(out).count <= 1)
+        return false;
+    editable(out, now).count--;
     changed(out, true, now);
     return true;
 }

@@ -27,6 +27,7 @@ struct EqBandI {
 struct EqProfileI {
     int preamp10 = 0;
     EqBandI bands[fa::kEqBands];
+    int count = fa::kEqBands;
     bool operator==(const EqProfileI& o) const;
 };
 
@@ -46,6 +47,7 @@ struct EqSnap {
 
 int32_t eq_grid_milli_hz(int index);
 EqProfileI eq_flat();
+EqProfileI eq_fresh();
 bool eq_in_range(const EqProfileI& p);
 EqProfileI eq_from(const fa::EqProfile& p);
 fa::EqProfile eq_to(const EqProfileI& p);
@@ -87,6 +89,8 @@ public:
     bool cycle_profile(int out, int delta, int64_t now);
     bool step_preamp(int out, int delta, bool coarse, int64_t now);
     bool step_band(int out, int band, EqField f, int delta, bool coarse, int64_t now);
+    bool add_band(int out, int64_t now);
+    bool remove_band(int out, int64_t now);
     bool cycle_mode(int out, int64_t now);
     bool cycle_preset(int out, int delta, int64_t now);
     bool step_gain(int out, int band, int delta, bool coarse, int64_t now);

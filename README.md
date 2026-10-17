@@ -26,7 +26,7 @@ Captured on the AP80.
 - Playlist editing for `.m3u8`, `.m3u` read only. New playlists go to `Playlists/`
 - CUE sheets, a `.cue` in the folder or embedded in FLAC
 - FLAC, ALAC, MP3, AAC, Vorbis, Opus, WAV, APE, DSF, DFF. Gapless.
-- 10 band parametric EQ, AutoEQ profiles from the SD card
+- Parametric EQ up to 10 bands, AutoEQ profiles from the SD card
 - 10 band graphic EQ, automatic preamp. Settings > Output > EQ > Mode
 - ES9218 digital filter, balance, max volume and power on volume. Settings > Output
 - Volume steps from -66 dB, 1 dB steps, then 0.5 dB at the top (TempoTec V1)

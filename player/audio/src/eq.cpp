@@ -145,6 +145,7 @@ bool parse_autoeq(const std::string& text, EqProfile& out, std::vector<std::stri
             log->push_back("no valid filters");
         return false;
     }
+    out.count = nfilters;
     if (have_preamp) {
         out.preamp = clampv(preamp, -24, 0, "preamp", lg_pre, log);
     } else {

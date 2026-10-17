@@ -15,7 +15,7 @@ class EqPane {
 public:
     enum class Act { None, Changed, Tap };
     struct ERow {
-        enum Kind { Profile, Preamp, Band, Sub, Mode, Preset, Auto, Gain } kind = Profile;
+        enum Kind { Profile, Preamp, Band, Sub, Mode, Preset, Auto, Gain, AddBand, RemoveBand } kind = Profile;
         int band = -1;
         EqField field = EqField::Type;
         std::string title, value;
@@ -64,10 +64,12 @@ private:
         int64_t at = -1;
     };
 
-    void build(int64_t now);
+    void build(int64_t now, uint64_t focus = 0);
     bool step_value(int delta, bool coarse, int64_t now);
     void begin_edit();
-    void activate(int64_t now);
+    bool activate(int64_t now);
+    bool resize(bool add, int64_t now);
+    void enter_new(const std::vector<uint64_t>& was, int64_t now);
     bool draw_row(Canvas& c, int i, int top, int64_t now, bool focused);
     fx enter_of(int row, int64_t now) const;
     fx swap_alpha(uint64_t key, int64_t now) const;
@@ -82,6 +84,7 @@ private:
     std::vector<std::pair<uint64_t, Swap>> swaps_;
     int64_t enter_at_ = -1;
     int enter_from_ = -1, enter_to_ = -1;
+    std::vector<uint64_t> enter_skip_;
     bool editing_ = false;
     uint64_t edit_key_ = 0;
     EqSnap edit_;

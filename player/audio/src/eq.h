@@ -24,6 +24,7 @@ struct EqBand {
 struct EqProfile {
     double preamp = 0;
     EqBand bands[kEqBands];
+    int count = kEqBands;
 };
 
 bool parse_autoeq(const std::string& text, EqProfile& out, std::vector<std::string>* log);

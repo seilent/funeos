@@ -90,15 +90,18 @@ bool profile_of(const LinkField& f, EqProfileI& out)
 {
     namespace bt = proto::val::BAND_TYPE;
     LinkBody b{f.rec};
-    EqProfileI p = eq_flat();
+    EqProfileI p = eq_fresh();
     if (b.has("preamp10"))
         p.preamp10 = (int)b.i("preamp10");
     std::vector<const LinkField*> bands = b.all("band");
-    if (bands.size() > (size_t)fa::kEqBands)
+    if (bands.empty() || bands.size() > (size_t)fa::kEqBands)
         return false;
+    p.count = (int)bands.size();
+    const EqBandI fresh = p.bands[0];
     for (size_t i = 0; i < bands.size(); i++) {
         LinkBody bb{bands[i]->rec};
         EqBandI& o = p.bands[i];
+        o = fresh;
         if (bb.has("type")) {
             uint64_t t = bb.u("type");
             if (t > bt::highShelf)
@@ -404,7 +407,8 @@ LinkEq App::link_eq(int o) const
     }
     const EqProfileI& p = *parametric;
     e.ints.i32(pt::preamp10, p.preamp10);
-    for (const EqBandI& b : p.bands) {
+    for (int i = 0; i < p.count; i++) {
+        const EqBandI& b = p.bands[i];
         LinkWriter w;
         w.u8(bt::type, band_wire(b.type)).i32(bt::grid, b.grid).i32(bt::milliHz, b.milli_hz).i32(bt::gain10, b.gain10)
             .i32(bt::q100, b.q100);

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstdlib>
 #include <ctime>
 #include <map>
 
@@ -221,7 +222,9 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now)
 {
     namespace dk = proto::val::DRAFT_KIND;
     pending = false;
-    link_cancel(now);
+    bool automatic = b.u("kind", 255) == dk::clock && b.u("automatic") != 0;
+    if (!automatic)
+        link_cancel(now);
     if (!b.has("kind"))
         return proto::err::badValue;
     switch (b.u("kind")) {
@@ -295,6 +298,12 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now)
         if (!gmtime_r(&ts, &t) || t.tm_year + 1900 < (tok::settings_yearMin >> kFxBits) ||
             t.tm_year + 1900 > (tok::settings_yearMax >> kFxBits))
             return proto::err::badValue;
+        if (automatic && in_stack(PageId::Settings) && settings_.clock_open())
+            return proto::err::refused;
+        if (automatic && wall_ && std::llabs(s - wall_()) < 2) {
+            log_info("funeos: companion clock within 2 s, not set\n");
+            return 0;
+        }
         if (!set_clock_ || !set_clock_(s))
             return proto::err::busy;
         settings_.set_info(settings_info(), now);

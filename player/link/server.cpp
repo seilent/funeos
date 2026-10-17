@@ -597,6 +597,15 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
     return ok ? 0 : proto::err::busy;
 }
 
+uint64_t link_features(bool art)
+{
+    namespace f = proto::feature;
+    uint64_t m = 1ull << f::settings | 1ull << f::eq | 1ull << f::library | 1ull << f::queue | 1ull << f::clockAuto;
+    if (art)
+        m |= 1ull << f::image;
+    return m;
+}
+
 bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now)
 {
     if (e.type == BtEvent::Companion) {

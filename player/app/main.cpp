@@ -2240,10 +2240,7 @@ int main(int argc, char** argv)
     lh.screen_h = (uint16_t)board::kScreenH;
     lh.backdrop_w = (uint16_t)board::kBackdropW;
     lh.backdrop_h = (uint16_t)board::kBackdropH;
-    lh.features = (1ull << proto::feature::settings) | (1ull << proto::feature::eq);
-    lh.features |= 1ull << proto::feature::library | 1ull << proto::feature::queue;
-    if (art_up)
-        lh.features |= 1ull << proto::feature::image;
+    lh.features = link_features(art_up);
     LinkServer companion(app, lh);
     companion.set_epoll(ep);
     companion.set_art(&art);

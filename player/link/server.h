@@ -128,5 +128,6 @@ private:
 };
 
 bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now);
+uint64_t link_features(bool art);
 
 }

@@ -136,6 +136,7 @@ public:
     void cancel_touch();
     void invalidate() { dirty_ = true; }
     bool editing() const { return editing_; }
+    bool clock_open() const { return clock_open_; }
     Key focus_key() const { return focus_ < (int)rows_.size() ? rows_[(size_t)focus_].key : Key::None; }
     bool focus_on(Key k, int64_t now);
     int row_count() const { return (int)rows_.size(); }

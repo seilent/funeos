@@ -42,6 +42,25 @@ const BtDevice* bt_connected(const BtModel& m, bool scope)
     return nullptr;
 }
 
+const BtDevice* bt_audio_peer(const BtModel& m)
+{
+    if (m.role == BtRole::Receiver && !m.up && !m.switching)
+        return nullptr;
+    for (const BtDevice& d : m.devices) {
+        if (!d.connected || bt_headset(d) != (m.role == BtRole::Headphones))
+            continue;
+        if (m.role == BtRole::Headphones || d.avrcp)
+            return &d;
+        for (const BtPcm& c : m.pcms)
+            if (c.transport == "A2DP-sink" && c.device == d.path)
+                return &d;
+        for (const BtPlayer& pl : m.players)
+            if (pl.device == d.path)
+                return &d;
+    }
+    return nullptr;
+}
+
 BtPhone bt_phone(const BtModel& m, bool scope)
 {
     BtPhone p;

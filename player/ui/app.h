@@ -194,6 +194,8 @@ public:
     bool toast_visible() const { return toast_.visible(now_); }
     std::string toast_text() const { return toast_.artist() + " / " + toast_.title(); }
     bool guarded(PageId id) const { return id == PageId::Bt; }
+    bool exit_gated(PageId id) const;
+    bool bt_glyph() const { return bt_glyph_; }
     bool battery_due(int64_t now) const { return status_shown() && (battery_at_ < 0 || now - battery_at_ >= kBatteryMs); }
     void set_battery(int percent, int64_t now)
     {

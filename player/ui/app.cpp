@@ -2370,9 +2370,19 @@ void App::knob_back(int64_t now)
     user_back(now);
 }
 
+bool App::exit_gated(PageId id) const
+{
+    switch (id) {
+    case PageId::Bt:
+        return bt_audio_peer(bt_) != nullptr;
+    default:
+        return false;
+    }
+}
+
 void App::user_back(int64_t now)
 {
-    if (guarded(top())) {
+    if (guarded(top()) && exit_gated(top())) {
         toast_.show(now, "bluetooth", "hold play 2 s to leave");
         return;
     }

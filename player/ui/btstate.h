@@ -33,6 +33,7 @@ struct PhoneArt {
 
 const BtDevice* bt_device(const BtModel& m, const std::string& path);
 const BtDevice* bt_connected(const BtModel& m, bool scope = true);
+const BtDevice* bt_audio_peer(const BtModel& m);
 bool bt_headset(const BtDevice& d);
 bool bt_audio_sink(const BtDevice& d);
 BtPhone bt_phone(const BtModel& m, bool scope = true);

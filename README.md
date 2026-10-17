@@ -81,7 +81,7 @@ TempoTec V1, no knob. Touch works too:
 | Power double press | Now playing, and back |
 | Power hold 2 s | Power menu |
 
-The Bluetooth page closes only on play or the page title held 2 s, on both devices.
+With a phone or headset connected, the Bluetooth page closes only on play or the page title held 2 s, on both devices.
 
 Volume with the screen off (Settings > Power > Lock knob). Settings > Power > Play key is AP80 only.
 

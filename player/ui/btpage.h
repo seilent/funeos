@@ -19,7 +19,7 @@ namespace fd {
 
 class BtPage {
 public:
-    enum class Act { None, Back, NowPlaying, NoPhone, EqChanged };
+    enum class Act { None, Back, NowPlaying, NoPhone, EqChanged, EqDelete };
     enum Pivot { Phone, Pairing, Headphones, Eq };
     struct HRow {
         std::string path, name, state;

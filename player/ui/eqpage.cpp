@@ -174,7 +174,7 @@ EqPage::Act EqPage::event(const Event& e, int64_t now)
     }
     EqPane::Act a = q.event(e, now);
     if (a != EqPane::Act::Tap)
-        return a == EqPane::Act::Changed ? Act::Changed : Act::None;
+        return a == EqPane::Act::Changed ? Act::Changed : a == EqPane::Act::Delete ? Act::Delete : Act::None;
     fx x = q.touch_x(), y = q.touch_y();
     if (q.editing()) {
         if (chrome_.header_hit(x, y)) {

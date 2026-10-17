@@ -1,9 +1,11 @@
 #include "persist.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
+#include <iterator>
 #include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -45,52 +47,98 @@ void Persist::hold(const std::string& prefix)
     held_ = prefix;
     if (prefix.empty())
         return;
+    for (const Job& j : q_)
+        if (held(j.path))
+            fail(j);
     q_.erase(std::remove_if(q_.begin(), q_.end(), [this](const Job& j) { return held(j.path); }), q_.end());
     cv_.wait(l, [this] { return !held(busy_); });
 }
 
-void Persist::push(Job j)
+uint64_t Persist::push(Job j)
 {
+    uint64_t seq;
     {
         std::lock_guard<std::mutex> l(mu_);
-        if (held(j.path))
-            return;
+        seq = j.seq = next_++;
+        if (held(j.path)) {
+            fail(j);
+            return seq;
+        }
         for (Job& q : q_)
             if (q.path == j.path) {
+                j.replaced = std::move(q.replaced);
+                j.replaced.push_back(q.seq);
                 q = std::move(j);
-                return;
+                return seq;
             }
         q_.push_back(std::move(j));
     }
-    cv_.notify_one();
+    cv_.notify_all();
+    return seq;
 }
 
-void Persist::write(const std::string& path, std::vector<uint8_t> data, const std::string& tmp)
+void Persist::fail(const Job& j)
+{
+    failed_.push_back(j.seq);
+    failed_.insert(failed_.end(), j.replaced.begin(), j.replaced.end());
+    if (failed_.size() > 64)
+        failed_.erase(failed_.begin(), failed_.end() - 64);
+}
+
+uint64_t Persist::done_below()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    uint64_t low = busy_seq_ ? busy_seq_ : next_;
+    for (const Job& j : q_)
+        low = std::min(low, j.seq);
+    return low;
+}
+
+std::vector<uint64_t> Persist::take_failed(const std::vector<uint64_t>& seqs)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    std::vector<uint64_t> out;
+    auto mine = [&](uint64_t s) { return std::find(seqs.begin(), seqs.end(), s) != seqs.end(); };
+    std::copy_if(failed_.begin(), failed_.end(), std::back_inserter(out), mine);
+    failed_.erase(std::remove_if(failed_.begin(), failed_.end(), mine), failed_.end());
+    return out;
+}
+
+void Persist::gate(int jobs)
+{
+    std::unique_lock<std::mutex> l(mu_);
+    gate_ = jobs > 0 ? std::min(jobs, (int)q_.size()) : jobs;
+    cv_.notify_all();
+    if (jobs > 0)
+        cv_.wait(l, [this] { return (gate_ == 0 || q_.empty()) && !busy_seq_; });
+}
+
+uint64_t Persist::write(const std::string& path, std::vector<uint8_t> data, const std::string& tmp)
 {
     Job j;
     j.path = path;
     j.tmp = tmp;
     j.data = std::move(data);
     j.segs = {{j.data.data(), j.data.size()}};
-    push(std::move(j));
+    return push(std::move(j));
 }
 
-void Persist::write(const std::string& path, std::shared_ptr<const void> owner, std::vector<Segment> segs)
+uint64_t Persist::write(const std::string& path, std::shared_ptr<const void> owner, std::vector<Segment> segs)
 {
     Job j;
     j.path = path;
     j.owner = std::move(owner);
     j.segs = std::move(segs);
-    push(std::move(j));
+    return push(std::move(j));
 }
 
-void Persist::remove(const std::string& path, const std::string& keep)
+uint64_t Persist::remove(const std::string& path, const std::string& keep)
 {
     Job j;
     j.path = path;
     j.keep = keep;
     j.unlink = true;
-    push(std::move(j));
+    return push(std::move(j));
 }
 
 void Persist::run()
@@ -98,22 +146,33 @@ void Persist::run()
     lower_priority(5, false);
     std::unique_lock<std::mutex> l(mu_);
     for (;;) {
-        cv_.wait(l, [this] { return quit_ || !q_.empty(); });
+        cv_.wait(l, [this] { return quit_ || (!q_.empty() && gate_ != 0); });
         if (q_.empty() && quit_)
             break;
+        if (gate_ > 0)
+            gate_--;
         Job j = std::move(q_.front());
         q_.pop_front();
         busy_ = j.path;
+        busy_seq_ = j.seq;
         l.unlock();
         struct stat st;
+        bool ok = true;
         if (j.unlink) {
-            if (stat(j.keep.c_str(), &st) == 0 && ::unlink(j.path.c_str()) == 0)
+            ok = stat(j.keep.c_str(), &st) == 0;
+            if (ok && ::unlink(j.path.c_str()) == 0)
                 fsync_dir(dir_of(j.path));
+            else if (ok)
+                ok = errno == ENOENT;
         } else if (!(mkdirs(dir_of(j.path)) && write_atomic(j.path, j.segs, j.tmp))) {
             fprintf(stderr, "funeos: persist %s failed\n", j.path.c_str());
+            ok = false;
         }
         l.lock();
+        if (!ok)
+            fail(j);
         busy_.clear();
+        busy_seq_ = 0;
         cv_.notify_all();
     }
 }

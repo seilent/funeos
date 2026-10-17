@@ -95,10 +95,15 @@ void EqPane::build(int64_t now, uint64_t focus)
     out.push_back({ERow::Mode, -1, EqField::Type, "mode", graphic ? "graphic" : "parametric"});
     if (!graphic)
         out.push_back({ERow::Profile, -1, EqField::Type, "profile", store_ ? store_->profile_text(p) : "off"});
+    if (graphic)
+        out.push_back({ERow::Preset, -1, EqField::Type, "preset", store_->preset_text(p)});
+    if (store_ && store_->listed_once() && (graphic ? store_->preset(p) : store_->key(p)) == "custom")
+        out.push_back({ERow::SavePreset, -1, EqField::Type, "save preset", ""});
+    else if (store_ && store_->device_preset(p))
+        out.push_back({ERow::DeletePreset, -1, EqField::Type, "delete preset", ""});
     if (graphic) {
         open_ = -1;
-        out.push_back({ERow::Preset, -1, EqField::Type, "preset", store_->preset(p)});
-        if (store_->preset(p) != "off") {
+        if (store_->preset(p) != "off" && !store_->preset_missing(p)) {
             const EqProfileI& g = store_->graphic_profile(p);
             out.push_back({ERow::Auto, -1, EqField::Type, "preamp", eq_gain_text(g.preamp10, false)});
             for (int i = 0; i < fa::kEqBands; i++)
@@ -139,11 +144,9 @@ void EqPane::build(int64_t now, uint64_t focus)
             it->second.at = now;
         }
     }
+    uint64_t keep = list_.focus_key();
     rows_.v = std::move(out);
-    if (focus)
-        list_.reset_model(&rows_, now, focus);
-    else
-        list_.reset_model(&rows_, now);
+    list_.reset_model(&rows_, now, focus ? focus : keep);
     if (editing_ && list_.focus_key() != edit_key_)
         editing_ = false;
     rev_ = store_ ? store_->rev() : 0;
@@ -153,7 +156,8 @@ void EqPane::build(int64_t now, uint64_t focus)
 void EqPane::begin_edit()
 {
     const ERow& r = rows()[(size_t)list_.focus_row()];
-    if (!store_ || r.kind == ERow::Band || r.kind == ERow::Auto || r.kind == ERow::AddBand || r.kind == ERow::RemoveBand)
+    if (!store_ || r.kind == ERow::Band || r.kind == ERow::Auto || r.kind == ERow::AddBand || r.kind == ERow::RemoveBand ||
+        r.kind == ERow::SavePreset || r.kind == ERow::DeletePreset)
         return;
     edit_key_ = row_key(r);
     edit_ = store_->snapshot(output_);
@@ -205,18 +209,11 @@ bool EqPane::step_value(int delta, bool coarse, int64_t now)
         ok = store_->step_band(p, r.band, r.field, delta, coarse, now);
     if (!ok)
         return false;
-    bool listed = r.kind == ERow::Preset ? store_->preset(p) != "off" : store_->listed(p);
-    int at = list_.focus_row();
-    int before = list_.model()->count();
+    std::vector<uint64_t> was;
+    for (const ERow& w : rows())
+        was.push_back(row_key(w));
     build(now);
-    int after = list_.model()->count();
-    bool opened = (r.kind == ERow::Profile || r.kind == ERow::Preset) && listed && before == at + 1;
-    if ((r.kind == ERow::Mode || opened) && after > at + 1) {
-        enter_skip_.clear();
-        enter_at_ = now;
-        enter_from_ = at + 1;
-        enter_to_ = after - 1;
-    }
+    enter_new(was, now);
     return true;
 }
 
@@ -275,20 +272,28 @@ void EqPane::enter_new(const std::vector<uint64_t>& was, int64_t now)
     enter_to_ = last;
 }
 
-bool EqPane::activate(int64_t now)
+EqPane::Act EqPane::activate(int64_t now)
 {
     const ERow& r = rows()[(size_t)list_.focus_row()];
     if (r.kind == ERow::AddBand || r.kind == ERow::RemoveBand)
-        return store_ && resize(r.kind == ERow::AddBand, now);
+        return store_ && resize(r.kind == ERow::AddBand, now) ? Act::Changed : Act::None;
+    if (r.kind == ERow::DeletePreset)
+        return Act::Delete;
+    if (r.kind == ERow::SavePreset) {
+        if (!store_ || !store_->save_preset(output_, now))
+            return Act::None;
+        build(now);
+        return Act::Changed;
+    }
     if (r.kind != ERow::Band) {
         begin_edit();
-        return false;
+        return Act::None;
     }
     int b = r.band;
     if (open_ == b) {
         open_ = -1;
         build(now);
-        return false;
+        return Act::None;
     }
     open_ = b;
     build(now);
@@ -298,7 +303,7 @@ bool EqPane::activate(int64_t now)
     enter_from_ = at + 1;
     enter_to_ = at + 4;
     list_.ensure_visible(now);
-    return false;
+    return Act::None;
 }
 
 void EqPane::cancel_touch()
@@ -420,11 +425,11 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
         return Act::None;
     }
     case Ev::KnobSelect:
-        if (editing_)
+        if (editing_) {
             confirm();
-        else if (activate(now))
-            return Act::Changed;
-        return Act::None;
+            return Act::None;
+        }
+        return activate(now);
     case Ev::TouchDown:
         touch_down_ = true;
         touch_x_ = e.x;
@@ -444,8 +449,8 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
         if (touch_list_) {
             touch_list_ = false;
             int row = -1, col = 0;
-            if (list_.release(e.x, e.y, now, row, col) && row >= 0 && activate(now))
-                return Act::Changed;
+            if (list_.release(e.x, e.y, now, row, col) && row >= 0)
+                return activate(now);
             return Act::None;
         }
         return touch_tap(touch_x_, touch_y_, e.x, e.y) ? Act::Tap : Act::None;

@@ -981,6 +981,14 @@ void App::power_off_item(int64_t now)
         toast_.show(now, "formatting", "");
 }
 
+void App::open_eq_delete(int64_t now)
+{
+    EqPane* q = eq_pane();
+    eq_delete_ = q ? eqs_.preset_path(q->output()) : "";
+    if (!eq_delete_.empty())
+        open_dialog(DialogKind::EqDelete, "delete preset?", {"delete preset", "keep preset"}, 1, now);
+}
+
 void App::dialog_dismiss(int64_t now)
 {
     if (dialog_ == DialogKind::Usb && sys_)
@@ -1013,6 +1021,9 @@ void App::dialog_accept(int64_t now)
     } else if (item == "update firmware") {
         if (sys_ && !sys_->update_run())
             fprintf(stderr, "funeos: update refused\n");
+    } else if (item == "delete preset") {
+        if (eqs_.delete_preset(eq_delete_, now))
+            eq_changed(now);
     } else if (item == "delete playlist") {
         if (card_writable(now) && pled_.drop(sheet_.source))
             show_lists(now);
@@ -1303,10 +1314,11 @@ void App::set_prefs(PrefStore* p)
 void App::apply_eq()
 {
     const std::string& key = eqs_.key(eq_output());
-    if (!eqs_.graphic(eq_output()) && key != "off" && key != "custom" && !eqs_.listed_once())
+    bool graphic = eqs_.graphic(eq_output());
+    if (!eqs_.listed_once() && (graphic ? eqs_.preset(eq_output()).find('/') != std::string::npos : key != "off" && key != "custom"))
         return;
     const EqProfileI* p = eqs_.active(eq_output());
-    if (!player_ || (eq_sent_ && eq_sent_on_ == (p != nullptr) && (!p || *p == eq_sent_p_)))
+    if (!player_ || (eq_sent_ && eq_sent_on_ == (p != nullptr) && (!p || eq_same_sound(*p, eq_sent_p_))))
         return;
     eq_sent_ = true;
     eq_sent_on_ = p != nullptr;
@@ -2921,6 +2933,9 @@ void App::handle(Event e, int64_t now)
         case BtPage::Act::EqChanged:
             eq_changed(now);
             break;
+        case BtPage::Act::EqDelete:
+            open_eq_delete(now);
+            break;
         case BtPage::Act::None:
             break;
         }
@@ -2938,6 +2953,9 @@ void App::handle(Event e, int64_t now)
             break;
         case EqPage::Act::Changed:
             eq_changed(now);
+            break;
+        case EqPage::Act::Delete:
+            open_eq_delete(now);
             break;
         case EqPage::Act::None:
             break;
@@ -3089,14 +3107,21 @@ void App::tick(int64_t now)
     if (prefs_)
         prefs_->tick(now);
     eqs_.tick(now);
+    std::vector<std::pair<std::string, std::string>> notes = eqs_.take_notes();
+    for (const auto& n : notes)
+        toast_.show(now, n.first, n.second);
+    if (!notes.empty())
+        eq_changed(now);
     if (eqs_.settle())
         apply_eq();
     if (card_mounted() != eq_card_) {
         eq_card_ = card_mounted();
         eqs_.relist(eq_card_);
     }
-    if (eqs_.poll())
+    if (eqs_.poll()) {
+        eqs_.settle();
         apply_eq();
+    }
     if (saver_armed() && now - last_input_ >= (int64_t)prefs().saver_s * 1000)
         show_saver(now);
     if (saver_.shown())

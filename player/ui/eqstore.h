@@ -2,6 +2,8 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -36,6 +38,17 @@ struct EqSource {
     EqProfileI profile;
 };
 
+struct EqGraphicSource {
+    std::string path, name;
+    int gains[fa::kEqBands] = {};
+};
+
+struct EqListing {
+    std::vector<EqSource> sources;
+    std::vector<EqGraphicSource> graphics;
+    uint64_t below = 0;
+};
+
 enum class EqField { Type, Freq, Gain, Q };
 
 struct EqSnap {
@@ -48,10 +61,14 @@ struct EqSnap {
 int32_t eq_grid_milli_hz(int index);
 EqProfileI eq_flat();
 EqProfileI eq_fresh();
+bool eq_same_sound(const EqProfileI& a, const EqProfileI& b);
 bool eq_in_range(const EqProfileI& p);
 EqProfileI eq_from(const fa::EqProfile& p);
 fa::EqProfile eq_to(const EqProfileI& p);
 std::string eq_custom_text(const EqProfileI& p);
+std::string eq_autoeq_text(const EqProfileI& p);
+bool eq_name_ok(const std::string& name);
+bool eq_name_less(const std::string& a, const std::string& b);
 bool eq_parse_custom(const std::string& text, EqProfileI& out);
 std::string eq_freq_text(int32_t milli_hz);
 std::string eq_gain_text(int gain10, bool plus);
@@ -64,6 +81,7 @@ std::string eq_graphic_text(const int gains[fa::kEqBands]);
 bool eq_parse_graphic(const std::string& text, int out[fa::kEqBands]);
 std::vector<EqSource> eq_list(const std::string& data_dir, const std::string& root, bool card,
                               const std::atomic<bool>* cancel = nullptr);
+std::vector<EqGraphicSource> eq_list_graphic(const std::string& data_dir, const std::atomic<bool>* cancel = nullptr);
 
 class EqStore {
 public:
@@ -76,10 +94,19 @@ public:
     bool poll();
     bool listing() const;
     void set_sources(std::vector<EqSource> list);
+    void land(EqListing l);
     const std::string& key(int out) const { return keys_[out]; }
     bool graphic(int out) const { return graphic_[out]; }
     const std::string& preset(int out) const { return presets_[out]; }
-    int gain(int out, int band) const { return presets_[out] == "custom" ? gains_[out][band] : 0; }
+    int gain(int out, int band) const;
+    std::string preset_text(int out) const;
+    bool preset_missing(int out) const;
+    bool device_preset(int out) const;
+    std::string preset_path(int out) const;
+    bool save_preset(int out, int64_t now);
+    bool delete_preset(const std::string& path, int64_t now);
+    std::vector<std::pair<std::string, std::string>> take_notes();
+    const std::vector<EqGraphicSource>& graphics() const { return graphics_; }
     const EqProfileI& graphic_profile(int out) const { return graphic_p_[out]; }
     bool listed(int out) const;
     bool missing(int out) const;
@@ -107,7 +134,20 @@ public:
     int64_t due() const;
 
 private:
+    struct Pending {
+        bool save = false, graphic = false;
+        uint64_t seq = 0;
+        std::string name;
+        EqProfileI profile;
+        int gains[fa::kEqBands] = {};
+        std::shared_ptr<const Pending> prior;
+    };
+
     const EqSource* source(const std::string& path) const;
+    const EqGraphicSource* graphic_source(const std::string& path) const;
+    bool device(const std::string& path) const;
+    std::string next_name(bool graphic) const;
+    void merge();
     EqProfileI& editable(int out, int64_t now);
     void changed(int out, bool store, int64_t now);
     std::string store_path(int out) const;
@@ -127,7 +167,10 @@ private:
     int64_t gchanged_[kEqOutputs] = {0, 0};
     bool stale_[kEqOutputs] = {false, false};
     uint32_t graphs_ = 0;
-    std::vector<EqSource> sources_;
+    std::vector<EqSource> sources_, listed_;
+    std::vector<EqGraphicSource> graphics_, glisted_;
+    std::map<std::string, Pending> pending_;
+    std::vector<std::pair<std::string, std::string>> notes_;
     bool dirty_[kEqOutputs] = {false, false};
     int64_t changed_[kEqOutputs] = {0, 0};
     uint32_t rev_ = 1;
@@ -137,7 +180,7 @@ private:
     std::condition_variable cv_;
     bool want_ = false, quit_ = false, card_ = false, have_ = false, busy_ = false, held_ = false, again_ = false;
     std::atomic<bool> cancel_{false};
-    std::vector<EqSource> ready_;
+    EqListing ready_;
 };
 
 }

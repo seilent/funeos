@@ -13,9 +13,9 @@ namespace fd {
 
 class EqPane {
 public:
-    enum class Act { None, Changed, Tap };
+    enum class Act { None, Changed, Tap, Delete };
     struct ERow {
-        enum Kind { Profile, Preamp, Band, Sub, Mode, Preset, Auto, Gain, AddBand, RemoveBand } kind = Profile;
+        enum Kind { Profile, Preamp, Band, Sub, Mode, Preset, Auto, Gain, AddBand, RemoveBand, SavePreset, DeletePreset } kind = Profile;
         int band = -1;
         EqField field = EqField::Type;
         std::string title, value;
@@ -67,7 +67,7 @@ private:
     void build(int64_t now, uint64_t focus = 0);
     bool step_value(int delta, bool coarse, int64_t now);
     void begin_edit();
-    bool activate(int64_t now);
+    Act activate(int64_t now);
     bool resize(bool add, int64_t now);
     void enter_new(const std::vector<uint64_t>& was, int64_t now);
     bool draw_row(Canvas& c, int i, int top, int64_t now, bool focused);

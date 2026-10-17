@@ -17,10 +17,13 @@ public:
     ~Persist();
     void start();
     void stop();
-    void write(const std::string& path, std::vector<uint8_t> data, const std::string& tmp = "");
-    void write(const std::string& path, std::shared_ptr<const void> owner, std::vector<Segment> segs);
-    void remove(const std::string& path, const std::string& keep);
+    uint64_t write(const std::string& path, std::vector<uint8_t> data, const std::string& tmp = "");
+    uint64_t write(const std::string& path, std::shared_ptr<const void> owner, std::vector<Segment> segs);
+    uint64_t remove(const std::string& path, const std::string& keep);
     void hold(const std::string& prefix);
+    uint64_t done_below();
+    std::vector<uint64_t> take_failed(const std::vector<uint64_t>& seqs);
+    void gate(int jobs);
 
 private:
     struct Job {
@@ -29,8 +32,11 @@ private:
         std::vector<uint8_t> data;
         std::shared_ptr<const void> owner;
         std::vector<Segment> segs;
+        uint64_t seq = 0;
+        std::vector<uint64_t> replaced;
     };
-    void push(Job j);
+    uint64_t push(Job j);
+    void fail(const Job& j);
     void run();
     bool held(const std::string& path) const;
 
@@ -39,6 +45,9 @@ private:
     std::condition_variable cv_;
     std::deque<Job> q_;
     std::string held_, busy_;
+    uint64_t next_ = 1, busy_seq_ = 0;
+    std::vector<uint64_t> failed_;
+    int gate_ = -1;
     bool quit_ = false;
 };
 

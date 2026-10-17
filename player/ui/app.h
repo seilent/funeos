@@ -161,6 +161,7 @@ public:
     bool usb_dialog_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Usb; }
     bool confirm_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Leave; }
     bool delete_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Delete; }
+    bool eq_delete_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::EqDelete; }
     bool update_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Update; }
     bool format_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Format; }
     bool pair_code_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::PairCode; }
@@ -214,7 +215,7 @@ public:
     const std::string& status_clock() const { return status_clock_; }
 
 private:
-    enum class DialogKind { Power, Usb, Leave, Update, Delete, Format, PairCode, Discard };
+    enum class DialogKind { Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete };
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false;
         Kind kind = Kind::Song;
@@ -257,6 +258,7 @@ private:
     void open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now);
     void dialog_accept(int64_t now);
     void dialog_dismiss(int64_t now);
+    void open_eq_delete(int64_t now);
     void open_leave(UsbLeave why, int64_t now);
     void show_note(SdNote n, int64_t now);
     void render_storage(Canvas& c, bool hide_focus);
@@ -483,6 +485,7 @@ private:
     DialogKind dialog_ = DialogKind::Power;
     std::vector<std::string> dialog_items_;
     UsbLeave leave_why_ = UsbLeave::Manual;
+    std::string eq_delete_;
     bool usb_pending_ = false, update_pending_ = false, storage_ = false, storage_down_ = false, storage_fmt_ = false, format_mounted_ = false;
     std::string format_card_;
     PrefStore* prefs_ = nullptr;

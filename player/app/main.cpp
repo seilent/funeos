@@ -701,7 +701,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         return at + 1400;
     };
     auto eq_walk = [&](int at, const std::string& how, std::function<int()> output) {
-        bool cw = how == "file" || how == "bands" || how == "addband" || how == "fullbands";
+        bool cw = how == "file" || how == "bands" || how == "addband" || how == "fullbands" || how == "save" ||
+                  how == "saved" || how == "delete";
         if (cw || how == "custom" || how == "band" || how == "edit") {
             at = knob(at, 1) + 120;
             key(at, Ev::KnobSelect);
@@ -717,6 +718,12 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at = knob(at + 600, 3);
         if (how == "addband")
             key(at, Ev::KnobSelect);
+        if (how == "save" || how == "saved" || how == "delete")
+            at = knob(at + 600, 1);
+        if (how == "saved" || how == "delete")
+            key(at, Ev::KnobSelect);
+        if (how == "delete")
+            key(at += 600, Ev::KnobSelect);
         if (how == "fullbands") {
             acts.push_back({at + 600, [&app, output](int t) {
                                 for (int b = 1; b < fa::kEqBands; b++)
@@ -737,7 +744,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             key(at + 240, Ev::KnobSelect);
             at += 240;
         }
-        if (how == "graphic" || how == "gband" || how == "gtop" || how == "gpreset") {
+        bool named = how == "gsave" || how == "gnamed";
+        if (how == "graphic" || how == "gband" || how == "gtop" || how == "gpreset" || named) {
             key(at, Ev::KnobSelect);
             key(at + 120, Ev::KnobCw);
             key(at + 240, Ev::KnobSelect);
@@ -754,8 +762,12 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                             }});
             at += 120;
         }
+        if (named)
+            at = knob(at + 600, 1);
+        if (how == "gnamed")
+            key(at, Ev::KnobSelect);
         if (how == "gband" || how == "gtop") {
-            at = knob(at + 600, how == "gtop" ? 11 : 4) + 120;
+            at = knob(at + 600, how == "gtop" ? 12 : 5) + 120;
             key(at, Ev::KnobSelect);
             key(at + 120, Ev::KnobCw);
             at += 120;
@@ -1490,7 +1502,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             key(900, Ev::KnobCw);
             key(1000, Ev::KnobSelect);
             std::string how;
-            for (const char* m : {"custom", "band", "edit", "file", "goff", "graphic", "gband", "gtop", "gpreset"})
+            for (const char* m : {"custom", "band", "edit", "file", "save", "saved", "delete", "goff", "graphic", "gband", "gtop",
+                                  "gpreset"})
                 if (has(fl, m))
                     how = m;
             int at = 2600;
@@ -1738,7 +1751,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N[:play]]], "
                         "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N]|accent|folders|about|clock|bottom|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
-                        "playlists:MS[:N|sheet|none], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play], history:MS[:N[:play]|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|bands|addband|fullbands|t5|graphic|gband|gtop|gpreset], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs[:play]]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
+                        "playlists:MS[:N|sheet|none], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play], history:MS[:N[:play]|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs[:play]]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "

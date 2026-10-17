@@ -2,7 +2,6 @@
 
 #include <cerrno>
 #include <chrono>
-#include <condition_variable>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -19,6 +18,7 @@
 #include <unistd.h>
 
 #include "../core/log.h"
+#include "../core/monocond.h"
 #include "../lib/arena.h"
 #include "../lib/art.h"
 #include "../lib/util.h"
@@ -141,7 +141,7 @@ bool bt_bounded(int ms, const std::function<void()>& f)
 struct BtArt::State {
     BtArtOptions o;
     std::mutex mu;
-    std::condition_variable cv;
+    MonoCond cv;
     BtArtTarget target;
     std::deque<BtArtEvent> out;
     bool quit = false, done = false, cleared = false;

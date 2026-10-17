@@ -1,6 +1,5 @@
 #pragma once
 #include <atomic>
-#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <initializer_list>
@@ -11,6 +10,7 @@
 #include <vector>
 
 #include "../core/fx.h"
+#include "../core/monocond.h"
 #include "../gfx/canvas.h"
 #include "arena.h"
 #include "artstore.h"
@@ -263,7 +263,7 @@ private:
     Arena arena_;
     std::thread th_;
     std::mutex mu_;
-    std::condition_variable cv_;
+    MonoCond cv_;
     std::deque<Job> jobs_, deferred_;
     std::deque<ArtResult> done_;
     std::deque<Read> reads_;

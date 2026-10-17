@@ -3029,7 +3029,8 @@ void App::set_player(Player* p)
     history_.set_player(p);
     if (p)
         p->set_folders(hub_.folders());
-    player_prefs(prefs());
+    if (prefs_)
+        player_prefs(prefs());
 }
 
 void App::player_prefs(const Prefs& p)

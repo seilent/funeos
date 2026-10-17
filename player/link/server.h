@@ -41,6 +41,13 @@ struct LinkSig {
     }
 };
 
+struct LinkQueueItem {
+    uint64_t id = 0;
+    std::string title, album;
+    std::vector<std::string> artists, mbids;
+    uint32_t dur_ms = 0;
+};
+
 struct LinkPivot {
     std::string name;
     std::vector<LinkWriter> rows;

@@ -601,20 +601,19 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
     LinkWriter head;
     head.u32(t::rev, sig.queue_rev);
     const uint8_t tags[4] = {t::offset, t::total, t::more, t::item};
-    uint64_t id = 0;
-    std::string title;
-    std::vector<std::string> artists, mbids;
+    LinkQueueItem it;
     uint32_t at = (uint32_t)offset;
     bool ok = pages(p, proto::msg::QUEUE, head, tags, at, end, sig.slots, [&](uint32_t i, LinkWriter& w) {
-        if (!app_.link_queue_item(i, id, title, artists, mbids)) {
-            id = 0;
-            title.clear();
-        }
-        w.u64(q::track, id).str(q::title, title);
-        for (const std::string& a : artists)
+        app_.link_queue_item(i, it);
+        w.u64(q::track, it.id).str(q::title, it.title);
+        for (const std::string& a : it.artists)
             w.str(q::artists, a);
-        for (const std::string& m : mbids)
+        for (const std::string& m : it.mbids)
             w.str(q::mbids, m);
+        if (!it.album.empty())
+            w.str(q::album, it.album);
+        if (it.dur_ms)
+            w.u32(q::durationMs, it.dur_ms);
     }, now);
     return ok ? 0 : proto::err::busy;
 }

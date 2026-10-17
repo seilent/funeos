@@ -84,8 +84,7 @@ public:
     uint32_t link_favorites_rev() const { return favs_ && favs_->ready() ? favs_->rev() : 0; }
     uint8_t link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now);
     uint8_t link_queue(const LinkCommand& c, int64_t now);
-    bool link_queue_item(uint32_t slot, uint64_t& id, std::string& title, std::vector<std::string>& artists,
-                         std::vector<std::string>& mbids) const;
+    bool link_queue_item(uint32_t slot, LinkQueueItem& out) const;
     uint8_t link_action(const LinkCommand& c, int64_t now);
     bool link_hello(const std::string& device, int64_t now);
     void link_cancel(int64_t now);

@@ -106,25 +106,27 @@ uint8_t App::link_queue(const LinkCommand& c, int64_t now)
     return 0;
 }
 
-bool App::link_queue_item(uint32_t slot, uint64_t& id, std::string& title, std::vector<std::string>& artists,
-                          std::vector<std::string>& mbids) const
+bool App::link_queue_item(uint32_t slot, LinkQueueItem& out) const
 {
-    artists.clear();
-    mbids.clear();
+    out = LinkQueueItem();
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
     uint32_t t = player_ ? player_->track_at(slot) : kNone;
     if (!lib || t >= lib->tracks())
         return false;
-    id = lib->track(t).id;
-    title = lib->str(lib->track(t).title);
+    const LibTrack& tr = lib->track(t);
+    out.id = tr.id;
+    out.title = lib->str(tr.title);
+    if (tr.album < lib->albums())
+        out.album = lib->str(lib->album(tr.album).title);
+    out.dur_ms = tr.dur_ms;
     std::vector<std::string> names, ids;
     link_artists(*lib, t, names, ids);
-    for (size_t i = 0; i < names.size() && artists.size() < kLinkQueueArtists; i++) {
+    for (size_t i = 0; i < names.size() && out.artists.size() < kLinkQueueArtists; i++) {
         if (names[i].size() > kLinkNameMax)
             continue;
-        artists.push_back(names[i]);
+        out.artists.push_back(names[i]);
         if (!ids.empty())
-            mbids.push_back(ids[i]);
+            out.mbids.push_back(ids[i]);
     }
     return true;
 }

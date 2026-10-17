@@ -69,6 +69,7 @@ constexpr char kMkfs[] = "/bin/mkfs.fat";
 constexpr const char* kMkfsLabel = "AP80";
 constexpr UpdateKind kUpdateKind = UpdateKind::Ap80Iso;
 constexpr const char* kUpdateFile = "update.upt";
+constexpr const char* kUpdateOther = "ap80.upt";
 constexpr const char* kUpdateProduct = "name=ap80";
 
 }

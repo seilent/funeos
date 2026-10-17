@@ -73,6 +73,7 @@ public:
     int battery_capacity() const { return batt_.capacity(); }
     bool charging() const { return batt_.charging(); }
     bool external_power() const { return batt_.external(); }
+    bool battery_ok() const;
 
 private:
     void quiesce() override
@@ -90,7 +91,6 @@ private:
     void dispatch(const Uevent& e);
     void collect();
     void poll_update();
-    bool battery_ok() const;
     void update_note(UpdateNote n, const char* why);
 
     SysReaders& r_;

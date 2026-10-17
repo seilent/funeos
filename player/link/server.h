@@ -24,6 +24,7 @@ struct PlaylistSet;
 struct PushDone;
 struct LrcDone;
 struct GetDone;
+struct UpdDone;
 struct BtEvent;
 
 struct LinkSig {
@@ -91,7 +92,7 @@ private:
         std::unique_ptr<LinkSession> s;
         std::string device;
         uint32_t gen = 0, push = 0;
-        bool refused = false, hello = false;
+        bool refused = false, hello = false, upd = false;
         int fd = -1, events = -1;
         uint32_t schema = 0, settings = 0;
         std::string eq[2];
@@ -107,6 +108,8 @@ private:
     void lyrics(Peer& p, LinkCommand& c, int64_t now);
     void lyrics_done(LrcDone& d, int64_t now);
     void probe_lyrics();
+    void update(Peer& p, LinkCommand& c, int64_t now);
+    void update_done(UpdDone& d, int64_t now);
     void art_get(Peer& p, LinkCommand& c, int64_t now);
     void art_get_done(GetDone& d, int64_t now);
     void art_reply(Peer& p, const LinkCommand& c, uint32_t offset, bool has_have, uint32_t have, int64_t now);

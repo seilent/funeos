@@ -133,6 +133,25 @@ struct GetDone {
     ArtJpeg jpg;
 };
 
+enum class UpdCode : uint8_t { Ok, BadValue, Other, NoSpace, ReadOnly, WriteError, Busy, Md5, Offset };
+
+struct UpdJob {
+    enum Kind : uint8_t { Begin, Data, End };
+    Kind kind = Begin;
+    uint32_t id = 0, size = 0, offset = 0;
+    std::string md5;
+    std::vector<uint8_t> bytes;
+};
+
+struct UpdDone {
+    UpdJob::Kind kind = UpdJob::Begin;
+    uint32_t id = 0, offset = 0;
+    UpdCode code = UpdCode::Ok;
+};
+
+constexpr int64_t kUpdStaleS = 7 * 86400;
+constexpr uint64_t kUpdReserve = 64u << 20;
+
 struct BackdropDone {
     uint64_t key = 0;
     uint32_t crc = 0;
@@ -155,13 +174,20 @@ public:
     void fetch(const std::string& path);
     void fetch_lyrics(const std::string& path, std::shared_ptr<const Snapshot> snap = nullptr, uint32_t track = ~0u);
     void lyrics(LrcJob j);
+    bool take_lyrics(LrcDone& out);
     uint32_t lyric_jobs() const { return lyric_jobs_.load(); }
     bool held()
     {
         std::lock_guard<std::mutex> l(mu_);
         return held_;
     }
-    bool take_lyrics(LrcDone& out);
+    void update(UpdJob j);
+    void set_update_reserve(uint64_t bytes)
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        upd_reserve_ = bytes;
+    }
+    bool take_update(UpdDone& out);
     void art_get(GetJob j);
     bool take_get(GetDone& out);
     uint32_t encoded() const { return encoded_.load(); }
@@ -216,6 +242,12 @@ private:
     void stat_card();
     void lrc_job(LrcJob& j);
     void get_job(GetJob& j);
+    void upd_job(UpdJob& j);
+    void upd_busy(const UpdJob& j);
+    UpdCode upd_begin(const UpdJob& j, uint32_t& offset);
+    UpdCode upd_md5(const std::string& path, std::string& out);
+    std::string upd_dir() const { return card_root_ + "/.funeos/update"; }
+    void upd_sweep();
     void get_busy(const GetJob& j);
     void lrc_busy(const LrcJob& j);
     std::vector<LrcLine> store_lyrics(const Snapshot& s, uint32_t t, const std::string& beside);
@@ -244,6 +276,15 @@ private:
     std::deque<LrcJob> lrcs_;
     std::deque<LrcDone> lrc_done_;
     std::atomic<uint32_t> lyric_jobs_{0};
+    std::deque<UpdJob> upds_;
+    std::deque<UpdDone> upd_done_;
+    struct Upd {
+        bool active = false;
+        uint32_t size = 0, len = 0;
+        std::string md5;
+    } upd_;
+    bool upd_sweep_ = true;
+    uint64_t upd_reserve_ = kUpdReserve;
     std::deque<GetJob> gets_;
     std::deque<GetDone> get_done_;
     std::atomic<bool> holding_{false};

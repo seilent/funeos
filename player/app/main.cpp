@@ -245,6 +245,7 @@ struct ShotSys : SysLink {
     void power_off_now() override {}
     int battery() const override { return 72; }
     bool charging() const override { return false; }
+    bool battery_ok() const override { return true; }
     bool update_check() override { return checking = true; }
     bool update_checking() const override { return checking; }
     bool update_run() override { return true; }

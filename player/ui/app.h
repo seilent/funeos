@@ -99,6 +99,8 @@ public:
     uint32_t link_eq_rev() const { return eqs_.rev(); }
     bool link_draft_open() const { return confirm_open() && !over_closing_; }
     bool link_card_mounted() const { return !sys_ || sys_->mounted(); }
+    bool link_battery_ok() const { return !sys_ || sys_->battery_ok(); }
+    void link_update_ready(int64_t now);
     void set_bt_sending(bool sending);
     void set_phone_paused(int64_t at);
     const BtPhone& phone() const { return phone_; }

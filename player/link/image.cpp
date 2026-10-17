@@ -223,6 +223,9 @@ void LinkServer::art_done(int64_t now)
     GetDone gd;
     while (art_->take_get(gd))
         art_get_done(gd, now);
+    UpdDone ud;
+    while (art_->take_update(ud))
+        update_done(ud, now);
     poll(now);
 }
 

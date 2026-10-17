@@ -748,6 +748,11 @@ void App::want_lyrics()
         lyrics_.lines = lrc_parse(raw.data(), raw.size());
 }
 
+void App::link_update_ready(int64_t now)
+{
+    toast_.show(now, "firmware ready", "settings > about > update firmware");
+}
+
 void App::link_lyrics_changed(uint64_t id)
 {
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;

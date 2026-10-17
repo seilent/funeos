@@ -68,6 +68,7 @@ constexpr char kMkfs[] = "/sbin/mkdosfs";
 constexpr const char* kMkfsLabel = "V1";
 constexpr UpdateKind kUpdateKind = UpdateKind::V1Ota;
 constexpr const char* kUpdateFile = "v1.upt";
+constexpr const char* kUpdateOther = "update.upt";
 constexpr const char* kUpdateProduct = "";
 
 }

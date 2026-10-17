@@ -5,6 +5,7 @@
 #include <csetjmp>
 #include <cstdio>
 #include <cstring>
+#include <dirent.h>
 #include <fcntl.h>
 #include <iterator>
 #include <pthread.h>
@@ -20,8 +21,10 @@ extern "C" {
 }
 #include "spng.h"
 
+#include "../board/board.h"
 #include "../core/log.h"
 #include "index.h"
+#include "md5.h"
 #include "persist.h"
 #include "util.h"
 
@@ -1074,18 +1077,30 @@ void ArtService::hold(bool on)
     cv_.notify_all();
     if (!on) {
         reindex_ = artists_;
-        stat_due_ = true;
+        stat_due_ = upd_sweep_ = true;
         return;
     }
     cv_.wait(l, [this] { return !busy_; });
     card_known_ = false;
-    if (!lrcs_.empty() || !gets_.empty()) {
+    if (!lrcs_.empty() || !gets_.empty() || !upds_.empty()) {
         for (const LrcJob& j : lrcs_)
             lrc_busy(j);
         lrcs_.clear();
         for (const GetJob& j : gets_)
             get_busy(j);
         gets_.clear();
+        for (const UpdJob& j : upds_) {
+            if (j.kind == UpdJob::Data)
+                backlog_ -= j.bytes.size();
+            upd_busy(j);
+        }
+        upds_.clear();
+        wake();
+    }
+    if (upd_.active) {
+        UpdJob a;
+        a.kind = UpdJob::Data;
+        upd_busy(a);
         wake();
     }
     if (!artists_)
@@ -1181,6 +1196,203 @@ void ArtService::lrc_busy(const LrcJob& j)
             if (t < j.snap->tracks())
                 d.asked.push_back(j.snap->track(t).id);
     lrc_done_.push_back(std::move(d));
+}
+
+void ArtService::update(UpdJob j)
+{
+    if (sync_) {
+        upd_job(j);
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (!held_) {
+            if (j.kind == UpdJob::Data)
+                backlog_ += j.bytes.size();
+            upds_.push_back(std::move(j));
+            cv_.notify_one();
+            return;
+        }
+        upd_busy(j);
+    }
+    wake();
+}
+
+bool ArtService::take_update(UpdDone& out)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (upd_done_.empty())
+        return false;
+    out = std::move(upd_done_.front());
+    upd_done_.pop_front();
+    return true;
+}
+
+void ArtService::upd_busy(const UpdJob& j)
+{
+    if (j.kind == UpdJob::Data && !upd_.active)
+        return;
+    UpdDone d;
+    d.kind = j.kind;
+    d.id = j.id;
+    d.offset = j.kind == UpdJob::Data ? upd_.len : j.offset;
+    d.code = UpdCode::Busy;
+    if (j.kind == UpdJob::Data)
+        upd_.active = false;
+    upd_done_.push_back(d);
+}
+
+void ArtService::upd_sweep()
+{
+    if (card_root_.empty())
+        return;
+    DIR* d = opendir(upd_dir().c_str());
+    if (!d)
+        return;
+    int64_t now = (int64_t)time(nullptr);
+    while (dirent* e = readdir(d)) {
+        std::string fn = e->d_name, p = upd_dir() + "/" + fn;
+        struct stat st;
+        bool ours = fn.size() > 5 && (fn.compare(fn.size() - 5, 5, ".part") == 0 || fn.compare(fn.size() - 4, 4, ".inf") == 0);
+        if (ours && stat(p.c_str(), &st) == 0 && std::min<int64_t>((int64_t)st.st_mtime, now) < now - kUpdStaleS)
+            unlink(p.c_str());
+    }
+    closedir(d);
+}
+
+UpdCode ArtService::upd_begin(const UpdJob& j, uint32_t& offset)
+{
+    upd_.active = false;
+    if (card_root_.empty())
+        return UpdCode::WriteError;
+    if (access((card_root_ + "/" + board::kUpdateOther).c_str(), F_OK) == 0)
+        return UpdCode::Other;
+    std::string part = upd_dir() + "/" + board::kUpdateFile + ".part", inf = upd_dir() + "/" + board::kUpdateFile + ".inf";
+    std::string want = std::to_string(j.size) + " " + j.md5 + "\n";
+    std::vector<uint8_t> have;
+    struct stat st;
+    bool resume = read_file(inf, have, 256) && std::string(have.begin(), have.end()) == want &&
+                  stat(part.c_str(), &st) == 0 && (uint64_t)st.st_size <= j.size;
+    uint32_t len = resume ? (uint32_t)st.st_size : 0;
+    if (!resume) {
+        errno = 0;
+        int fd = mkdirs(upd_dir()) ? ::open(part.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644) : -1;
+        bool ok = fd >= 0 && ::close(fd) == 0 && write_atomic(inf, want.data(), want.size());
+        if (!ok)
+            return errno == EROFS ? UpdCode::ReadOnly : errno == ENOSPC ? UpdCode::NoSpace : UpdCode::WriteError;
+    }
+    struct statvfs v {};
+    uint64_t free_b = statvfs(card_root_.c_str(), &v) == 0 ? (uint64_t)v.f_bavail * v.f_frsize : 0;
+    uint64_t reserve;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        reserve = upd_reserve_;
+    }
+    if ((uint64_t)(j.size - len) + reserve > free_b) {
+        if (!resume) {
+            unlink(part.c_str());
+            unlink(inf.c_str());
+        }
+        return UpdCode::NoSpace;
+    }
+    upd_.active = true;
+    upd_.size = j.size;
+    upd_.len = len;
+    upd_.md5 = j.md5;
+    offset = len;
+    return UpdCode::Ok;
+}
+
+UpdCode ArtService::upd_md5(const std::string& path, std::string& out)
+{
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return UpdCode::WriteError;
+    Md5 sum;
+    std::vector<uint8_t> buf(64u << 10);
+    UpdCode code = UpdCode::Ok;
+    for (off_t at = 0;;) {
+        if (holding_.load()) {
+            code = UpdCode::Busy;
+            break;
+        }
+        ssize_t r = pread(fd, buf.data(), buf.size(), at);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r < 0)
+            code = UpdCode::WriteError;
+        if (r <= 0)
+            break;
+        sum.update(buf.data(), (size_t)r);
+        at += r;
+    }
+    ::close(fd);
+    if (code == UpdCode::Ok)
+        out = sum.hex();
+    return code;
+}
+
+void ArtService::upd_job(UpdJob& j)
+{
+    UpdDone d;
+    d.kind = j.kind;
+    d.id = j.id;
+    std::string part = upd_dir() + "/" + board::kUpdateFile + ".part";
+    if (j.kind == UpdJob::Begin) {
+        d.code = upd_begin(j, d.offset);
+    } else if (j.kind == UpdJob::Data) {
+        if (!upd_.active)
+            return;
+        d.offset = upd_.len;
+        if (j.offset != upd_.len) {
+            d.code = UpdCode::Offset;
+        } else if ((uint64_t)j.offset + j.bytes.size() > upd_.size) {
+            d.code = UpdCode::BadValue;
+        } else {
+            errno = 0;
+            int fd = ::open(part.c_str(), O_WRONLY | O_CLOEXEC);
+            bool ok = fd >= 0 && pwrite(fd, j.bytes.data(), j.bytes.size(), (off_t)j.offset) == (ssize_t)j.bytes.size();
+            int err = errno;
+            if (fd >= 0)
+                ::close(fd);
+            if (ok) {
+                upd_.len += (uint32_t)j.bytes.size();
+                return;
+            }
+            d.code = err == ENOSPC ? UpdCode::NoSpace : UpdCode::WriteError;
+        }
+        upd_.active = false;
+    } else {
+        std::string sum;
+        UpdCode read = UpdCode::Ok;
+        if (!upd_.active || upd_.len != upd_.size) {
+            d.code = UpdCode::BadValue;
+        } else if (access((card_root_ + "/" + board::kUpdateOther).c_str(), F_OK) == 0) {
+            d.code = UpdCode::Other;
+        } else if ((read = upd_md5(part, sum)) != UpdCode::Ok) {
+            d.code = read;
+        } else if (sum != upd_.md5 || j.md5 != upd_.md5) {
+            d.code = UpdCode::Md5;
+            unlink(part.c_str());
+            unlink((upd_dir() + "/" + board::kUpdateFile + ".inf").c_str());
+        } else {
+            errno = 0;
+            int fd = ::open(part.c_str(), O_WRONLY | O_CLOEXEC);
+            bool ok = fd >= 0 && fsync(fd) == 0;
+            ok = fd >= 0 && ::close(fd) == 0 && ok;
+            std::string dst = card_root_ + "/" + board::kUpdateFile;
+            ok = ok && rename(part.c_str(), dst.c_str()) == 0;
+            d.code = ok ? UpdCode::Ok : errno == EROFS ? UpdCode::ReadOnly : UpdCode::WriteError;
+            if (ok) {
+                unlink((upd_dir() + "/" + board::kUpdateFile + ".inf").c_str());
+                fsync_dir(card_root_);
+                stat_card();
+            }
+        }
+        upd_.active = false;
+    }
+    std::lock_guard<std::mutex> l(mu_);
+    upd_done_.push_back(d);
 }
 
 void ArtService::art_get(GetJob j)
@@ -1792,6 +2004,8 @@ void ArtService::run()
         PushJob pj;
         LrcJob lj;
         GetJob gj;
+        UpdJob uj;
+        bool sweep = false;
         uint64_t bk = 0;
         uint32_t bc = 0;
         int task = 0;
@@ -1804,7 +2018,8 @@ void ArtService::run()
             cv_.notify_all();
             auto ready = [this] {
                 return quit_ || ((!jobs_.empty() || !reads_.empty() || !deferred_.empty() || !pushes_.empty() ||
-                                  bd_pending_ || reindex_ || stat_due_ || !lrcs_.empty() || !gets_.empty()) &&
+                                  bd_pending_ || reindex_ || stat_due_ || !lrcs_.empty() || !gets_.empty() ||
+                                  !upds_.empty() || upd_sweep_) &&
                                  !held_);
             };
             if (hits_.n || misses_.n || fails_.n) {
@@ -1817,9 +2032,16 @@ void ArtService::run()
             if (reindex_) {
                 reindex_ = false;
                 task = 1;
-            } else if (stat_due_) {
-                stat_due_ = false;
+            } else if (stat_due_ || upd_sweep_) {
+                sweep = upd_sweep_;
+                stat_due_ = upd_sweep_ = false;
                 task = 4;
+            } else if (!upds_.empty()) {
+                uj = std::move(upds_.front());
+                upds_.pop_front();
+                if (uj.kind == UpdJob::Data)
+                    backlog_ -= uj.bytes.size();
+                task = 7;
             } else if (!lrcs_.empty()) {
                 lj = std::move(lrcs_.front());
                 lrcs_.pop_front();
@@ -1870,7 +2092,11 @@ void ArtService::run()
         } else if (task == 3) {
             decode_backdrop_job(bk, bc);
         } else if (task == 4) {
+            if (sweep)
+                upd_sweep();
             stat_card();
+        } else if (task == 7) {
+            upd_job(uj);
         } else if (task == 5) {
             lrc_job(lj);
         } else if (task == 6) {

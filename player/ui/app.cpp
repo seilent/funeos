@@ -4641,6 +4641,9 @@ LinkSig App::link_sig(int64_t now) const
     if (player_) {
         s.volume = player_->volume();
         s.max_volume = player_->volume_cap();
+        s.volume_pct = player_->percent();
+        s.step_pct = player_->volume_step_pct();
+        s.max_pct = volume_percent(s.max_volume);
         s.queue_rev = player_->queue_rev();
         s.slot = player_->slot();
         s.slots = player_->slots();
@@ -4696,6 +4699,9 @@ void App::link_state(LinkWriter& w, uint32_t lib_rev, int64_t now) const
     w.u64(t::sampleMs, (uint64_t)now).u64(t::sentMs, (uint64_t)now).flag(t::playing, s.playing);
     w.flag(t::shuffle, s.shuffle).u8(t::repeat, (uint8_t)s.repeat);
     w.u16(t::volume, (uint16_t)s.volume).u16(t::maxVolume, (uint16_t)s.max_volume);
+    if (player_)
+        w.u8(t::volumePct, (uint8_t)s.volume_pct).u8(t::volumeStepPct, (uint8_t)s.step_pct)
+            .u8(t::maxVolumePct, (uint8_t)s.max_pct);
     if (s.battery >= 0)
         w.u8(t::battery, (uint8_t)s.battery);
     if (sys_)
@@ -4725,8 +4731,12 @@ uint8_t App::link_command(const LinkCommand& c, int64_t now)
         if (c.body.has("set")) {
             int n = std::clamp((int)c.body.u("set"), 0, player_->volume_cap());
             player_->set_volume(n, now);
+        } else if (c.body.has("percent")) {
+            int p = std::min((int)std::min<uint64_t>(c.body.u("percent"), 100), volume_percent(player_->volume_cap()));
+            player_->set_volume(percent_volume(p), now);
         } else if (c.body.has("step")) {
-            player_->step_volume((int)c.body.i("step"), now);
+            if (c.body.i("step") != 0)
+                player_->step_volume((int)c.body.i("step"), now);
         } else {
             return proto::err::badValue;
         }

@@ -34,7 +34,7 @@ struct LinkSig {
     bool playing = false, shuffle = false;
     uint32_t queue_rev = 0, slot = 0, slots = 0;
     int64_t position = 0, sleep_at = -1;
-    int battery = -1, lyrics = -1;
+    int battery = -1, lyrics = -1, volume_pct = 0, step_pct = 0, max_pct = 0;
     bool charging = false;
     int64_t card_free = -1, card_total = -1;
 
@@ -44,7 +44,8 @@ struct LinkSig {
                repeat == o.repeat && volume == o.volume && max_volume == o.max_volume && playing == o.playing &&
                shuffle == o.shuffle && queue_rev == o.queue_rev && slot == o.slot && slots == o.slots &&
                sleep_at == o.sleep_at && battery == o.battery && charging == o.charging &&
-               card_free == o.card_free && card_total == o.card_total && lyrics == o.lyrics;
+               card_free == o.card_free && card_total == o.card_total && lyrics == o.lyrics &&
+               step_pct == o.step_pct && max_pct == o.max_pct;
     }
 };
 

@@ -89,6 +89,7 @@ public:
     int volume() const { return vol_; }
     int volume_cap() const { return full_ ? fa::kMaxVolume : max_; }
     int percent() const { return volume_percent(vol_); }
+    int volume_step_pct() const { return step_pct_; }
     uint32_t track() const;
     uint32_t next_track() const;
     int64_t position_ms() const;

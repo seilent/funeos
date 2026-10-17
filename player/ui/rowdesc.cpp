@@ -157,6 +157,8 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         return fixed("pairPhone", kind::action, {flag::readOnly});
     case K::CompanionPair:
         return fixed("companionPair", kind::action, {flag::readOnly});
+    case K::Wifi:
+        return fixed("wifi", kind::info, {flag::readOnly, flag::boardOnly});
     case K::Folders:
         return fixed("folders", kind::info, {flag::readOnly});
     case K::Rescan:

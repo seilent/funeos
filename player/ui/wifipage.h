@@ -1,0 +1,105 @@
+#pragma once
+#include <string>
+#include <vector>
+
+#include "../core/input.h"
+#include "../gfx/canvas.h"
+#include "../gfx/font.h"
+#include "../gfx/glyph.h"
+#include "../net/wifi.h"
+#include "keyboard.h"
+#include "list.h"
+#include "rows.h"
+
+namespace fd {
+
+int wifi_level(int dbm);
+
+class WifiPage {
+public:
+    enum class Act { None, Back, Info, Keyboard, Security };
+    enum Pivot { Networks, Saved };
+    struct WRow {
+        std::string ssid, state;
+        WifiSec sec = WifiSec::Open;
+        int level = -1, saved = -1, freq = 0, dbm = 0;
+        bool connected = false, scan = false, other = false;
+        bool operator==(const WRow& o) const
+        {
+            return ssid == o.ssid && state == o.state && sec == o.sec && level == o.level && saved == o.saved &&
+                   freq == o.freq && dbm == o.dbm && connected == o.connected && scan == o.scan && other == o.other;
+        }
+        bool operator!=(const WRow& o) const { return !(*this == o); }
+    };
+
+    WifiPage(Fonts& f, GlyphCache& g) : fonts_(f), glyphs_(g) {}
+    void start();
+    void set_send(WifiSend* s) { send_ = s; }
+    void set_model(const WifiModel& m, int64_t now);
+    const WifiModel& model() const { return m_; }
+    void open(int64_t now);
+    void set_scratch(Surface s) { scratch_ = s; }
+    Act event(const Event& e, int64_t now);
+    Act back_key() { return Act::Back; }
+    void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
+    Rect update(Canvas& c, int64_t now);
+    bool step(int64_t now) { return list_.step(now); }
+    bool animating(int64_t now) const;
+    bool idle(int64_t now) const;
+    bool pressed_item() const;
+    void cancel_touch();
+    void invalidate() { dirty_ = true; }
+    void land();
+    int pivot() const { return pivot_; }
+    void switch_pivot(int p, int64_t now);
+    bool starting() const { return !m_.up && !m_.lost; }
+    const std::vector<WRow>& rows() const { return rows_.v; }
+    int focus_row() const { return list_.focus_row(); }
+    std::string scan_state() const;
+    bool sheet_target(std::string& title, std::vector<std::string>& verbs);
+    void sheet_verb(const std::string& verb);
+    void info(std::string& title, std::vector<std::string>& lines, int& mixed_row) const;
+    KbRequest keyboard() const;
+    Act typed(KbTarget t, const std::string& text);
+    Act security(bool open);
+    const std::string& typed_ssid() const { return ssid_; }
+
+private:
+    struct Rows : ListModel {
+        std::vector<WRow> v;
+        int count() const override { return (int)v.size(); }
+        void fill(int row, Row& out) const override;
+        uint64_t key(int row, int) const override;
+        bool find(uint64_t key, int& row, int& col) const override;
+    };
+
+    void build(int64_t now);
+    void post(WifiCommand c);
+    Act row_action(int row);
+    void draw_content(Canvas& c, int64_t now, bool hide_focus);
+    void draw_motion(Canvas& c, int64_t now);
+    Rect content_rect() const;
+    std::string state_of(const WifiNet& n) const;
+
+    Fonts& fonts_;
+    GlyphCache& glyphs_;
+    WifiSend* send_ = nullptr;
+    WifiModel m_;
+    Chrome chrome_;
+    PivotMotion motion_;
+    Surface scratch_;
+    int pivot_ = Networks;
+    Rows rows_;
+    ListView list_;
+    WRow target_;
+    KbTarget kb_ = KbTarget::WifiPassword;
+    std::string ssid_, typed_, typed_for_;
+    bool hidden_ = false, scanned_ = false, scanning_ = false;
+    bool dirty_ = true, retry_ = false;
+    int64_t drawn_at_ = -1;
+    pos64 drawn_off_ = 0;
+    bool touch_down_ = false, touch_list_ = false;
+    fx touch_x_ = 0, touch_y_ = 0;
+};
+
+}

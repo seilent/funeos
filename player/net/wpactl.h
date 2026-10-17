@@ -1,0 +1,43 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace fd {
+
+enum class WifiSec : uint8_t { Open, Psk, Unsupported };
+
+struct WpaBss {
+    int id = -1, freq = 0, level = 0;
+    std::string bssid, ssid, flags;
+};
+
+struct WpaNet {
+    int id = -1;
+    std::string ssid;
+    WifiSec sec = WifiSec::Psk;
+    bool current = false, disabled = false, temp = false;
+};
+
+struct WpaEvent {
+    enum Type { None, ScanResults, ScanFailed, Connected, Disconnected, TempDisabled, NotFound, Terminating } type = None;
+    int id = -1;
+    std::string bssid, reason;
+};
+
+bool wpa_unescape(const std::string& in, std::string& out);
+std::string wpa_kv(const std::string& reply, const char* key);
+bool wpa_bss(const std::string& reply, WpaBss& out);
+std::vector<WpaNet> wpa_networks(const std::string& reply);
+WpaEvent wpa_event(const std::string& line);
+WifiSec wpa_security(const std::string& flags);
+bool wpa_hidden(const std::string& ssid);
+std::string wpa_ssid_arg(const std::string& ssid);
+bool wpa_psk_ok(const std::string& psk);
+std::string wpa_psk_arg(const std::string& psk);
+std::string wpa_redact(const std::string& cmd);
+std::string wpa_hex(const std::string& bytes);
+int wpa_conf_networks(const std::string& conf);
+std::string wifi_shown(const std::string& ssid);
+
+}

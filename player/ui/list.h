@@ -24,7 +24,7 @@ struct Row {
     bool count_line = false, accent = false, bold = false, ring = false;
     bool ring_toggle = false, ring_on = false;
     const char* glyph = "play";
-    int arc = 0;
+    int arc = 0, level = -1;
     fx ring_scale = kOne;
     int ncells = 0;
     Cell cells[3];

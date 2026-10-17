@@ -310,6 +310,8 @@ void SettingsPage::build(int64_t now, Key keep)
             sub(k, names[i], clock_value(k), false);
         }
     }
+    if (board::kHasWifi && info_.wifi_saved >= 0)
+        row(Key::Wifi, "wi-fi", info_.wifi_saved > 0 ? std::to_string(info_.wifi_saved) + " saved" : "", true);
     if (board::kCompanionCleared)
         row(Key::Companion, "phone app", prefs_.companion ? "on" : "off", false);
     if (board::kCompanionCleared && prefs_.companion)
@@ -856,6 +858,8 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         return Act::CompanionPair;
     if (r.key == Key::KeyboardTest)
         return Act::KeyboardTest;
+    if (r.key == Key::Wifi)
+        return Act::Wifi;
     if (r.key == Key::Update)
         return info_.updating ? Act::None : Act::Update;
     return Act::None;

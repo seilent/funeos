@@ -1,6 +1,7 @@
 #include "rows.h"
 
 #include <algorithm>
+#include <cstring>
 
 #include "../gfx/compose.h"
 #include "accent.h"
@@ -223,12 +224,19 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
             Coverage rc, gc;
             int sd = fx_round(d * r.ring_scale);
             scale_coverage(g->ring(d, stroke), sd, rc);
-            scale_coverage(g->glyph(r.glyph, d / 2), sd / 2, gc);
             draw_centered(c, rc, cx, cy, kWhite, a);
-            draw_centered(c, gc, cx, cy, kWhite, a);
+            if (!strcmp(r.glyph, "wifi")) {
+                draw_wifi(c, *g, sd / 2, cx, cy, r.level, a);
+            } else {
+                scale_coverage(g->glyph(r.glyph, d / 2), sd / 2, gc);
+                draw_centered(c, gc, cx, cy, kWhite, a);
+            }
         } else {
             draw_centered(c, g->ring(d, stroke), cx, cy, kWhite, a);
-            draw_centered(c, g->glyph(r.glyph, d / 2), cx, cy, kWhite, a);
+            if (!strcmp(r.glyph, "wifi"))
+                draw_wifi(c, *g, d / 2, cx, cy, r.level, a);
+            else
+                draw_centered(c, g->glyph(r.glyph, d / 2), cx, cy, kWhite, a);
         }
         if (r.arc > 0)
             draw_centered(c, g->arc(d, stroke, tok::ringArcStart >> kFxBits, r.arc), cx, cy, accent(), 256);
@@ -258,6 +266,14 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     return ok;
 }
 
+void draw_wifi(Canvas& c, GlyphCache& g, int size, int cx, int cy, int level, int a)
+{
+    static const char* const parts[] = {"wifiDot", "wifiArc1", "wifiArc2"};
+    for (int i = 0; i < 3; i++)
+        draw_centered(c, g.glyph(parts[i], size), cx, cy, kWhite,
+                      level < 0 || i < level ? a : a * alpha256(tok::alpha_low) >> 8);
+}
+
 void draw_focus_bar(Canvas& c, int y, fx pitch)
 {
     int x = px(tok::hubEdge - tok::focus_barOffset);
@@ -270,7 +286,7 @@ Rect status_rect()
 }
 
 bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, int a, bool bluetooth,
-                 const std::string& clock, bool percent)
+                 const std::string& clock, bool percent, int wifi)
 {
     int size = px(tok::statusHeight), top = px(tok::statusTop), gap = px(tok::statusGap);
     int right = px(tok::canvasW - tok::edge);
@@ -303,6 +319,10 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
     if (st != PlayState::None) {
         draw_centered(c, g.glyph(st == PlayState::Playing ? "play" : "pause", size), right - size / 2, top + size / 2,
                       kWhite, a);
+        right -= size + gap;
+    }
+    if (wifi >= 0) {
+        draw_wifi(c, g, size, right - size / 2, top + size / 2, wifi, a);
         right -= size + gap;
     }
     if (!clock.empty())

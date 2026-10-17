@@ -66,6 +66,7 @@ public:
     void touched(int64_t now);
     void set_battery(const int* battery) { battery_ = battery; }
     void set_bluetooth(const bool* glyph) { bt_glyph_ = glyph; }
+    void set_wifi(const int* level) { wifi_glyph_ = level; }
     void set_clock(const std::string* clock, const bool* percent)
     {
         clock_ = clock;
@@ -148,13 +149,15 @@ private:
     int battery_drawn_ = -2;
     const bool* bt_glyph_ = nullptr;
     bool bt_drawn_ = false;
+    const int* wifi_glyph_ = nullptr;
+    int wifi_drawn_ = -1;
     const std::string* clock_ = nullptr;
     const bool* percent_ = nullptr;
     std::string clock_drawn_;
     bool percent_drawn_ = false;
     bool status_stale() const
     {
-        return (battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_) ||
+        return (battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_) || (wifi_glyph_ && *wifi_glyph_ != wifi_drawn_) ||
                (clock_ && *clock_ != clock_drawn_) || (percent_ && *percent_ != percent_drawn_);
     }
     const BtPhone* phone_ = nullptr;

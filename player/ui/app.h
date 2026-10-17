@@ -37,11 +37,12 @@
 #include "settings.h"
 #include "syslink.h"
 #include "tiles.h"
+#include "wifipage.h"
 
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair };
+enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi };
 enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard };
 
 const char* phase_name(Phase p);
@@ -71,6 +72,14 @@ public:
     EqPane* eq_pane();
     BtPage& bt_page() { return bt_page_; }
     PairPage& pair_page() { return pair_page_; }
+    WifiPage& wifi_page() { return wifi_page_; }
+    void set_wifi(WifiSend* s)
+    {
+        wifi_send_ = s;
+        wifi_page_.set_send(s);
+    }
+    void wifi_model(const WifiModel& m, int64_t now);
+    int wifi_glyph() const { return wifi_glyph_; }
     void set_bt(BtSend* s, bool page = true);
     void bt_model(const BtModel& m, int64_t now);
     void bt_event(const BtEvent& e, int64_t now);
@@ -222,7 +231,7 @@ public:
 private:
     enum class DialogKind { Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete };
     struct SheetTarget {
-        bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false;
+        bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false;
         Kind kind = Kind::Song;
         uint32_t index = kNone, slot = 0, start = 0;
         std::vector<uint32_t> tracks;
@@ -339,6 +348,9 @@ private:
     }
     bool slot_free() const { return over_ == Over::None || (over_ == Over::Keyboard && !over_moving_); }
     void keyboard_act(Keyboard::Act a, int64_t now);
+    void wifi_act(WifiPage::Act a, int64_t now);
+    void open_wifi_info(int64_t now);
+    void open_wifi_security(int64_t now);
     void close_keyboard(int64_t now);
     void resume_keyboard();
     int home_hit(fx x, fx y) const;
@@ -504,6 +516,10 @@ private:
     std::function<void()> rescan_;
     BtPage bt_page_;
     PairPage pair_page_;
+    WifiPage wifi_page_;
+    WifiSend* wifi_send_ = nullptr;
+    bool wifi_held_ = false;
+    int wifi_glyph_ = -1;
     uint32_t pair_token_ = 0, pair_passkey_ = 0;
     bool pair_wait_ = false;
     std::string pair_title_;

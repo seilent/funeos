@@ -1,11 +1,19 @@
 #!/bin/sh
 
 umask 077
-run=${FUNEOS_WIFI_RUN:-/run/funeos-wifi}
-conf=${FUNEOS_WIFI_CONF:-/data/funeos/wifi/wpa_supplicant.conf}
-log=${FUNEOS_WIFI_LOG:-/tmp/funeos-wifi.log}
+r=${FUNEOS_ROOT:-}
 here=$(cd "$(dirname "$0")" && pwd)
-script=${FUNEOS_WIFI_SCRIPT:-$here/udhcpc.script}
+run=$r/run/funeos-wifi
+conf=$r/data/funeos/wifi/wpa_supplicant.conf
+log=$r/tmp/funeos-wifi.log
+script=$here/udhcpc.script
+if [ "${FUNEOS_WIFI_DEV:-}" = 1 ]; then
+    run=${FUNEOS_WIFI_RUN:-$run}
+    conf=${FUNEOS_WIFI_CONF:-$conf}
+    log=${FUNEOS_WIFI_LOG:-$log}
+    script=${FUNEOS_WIFI_SCRIPT:-$script}
+fi
+resolv=$r/etc/resolv.conf
 lock=$run/lock
 own=0
 
@@ -116,23 +124,24 @@ wait_for() {
 }
 
 rf() {
-    local r
-    for r in /sys/class/rfkill/rfkill*; do
-        [ "$(cat "$r/type" 2>/dev/null)" = wlan ] || continue
-        [ "$(cat "$r/state" 2>/dev/null)" = "$1" ] || echo "$1" > "$r/state" 2>/dev/null
+    local k
+    for k in "$r"/sys/class/rfkill/rfkill*; do
+        [ "$(cat "$k/type" 2>/dev/null)" = wlan ] || continue
+        [ "$(cat "$k/state" 2>/dev/null)" = "$1" ] || echo "$1" > "$k/state" 2>/dev/null
     done
 }
 
 seed() {
-    [ -f "$conf" ] && return 0
     mkdir -p "$(dirname "$conf")"
-    printf 'ctrl_interface=%s/ctrl\nupdate_config=1\nbss_max_count=64\n' "$run" > "$conf"
+    chmod 700 "$(dirname "$conf")"
+    [ -f "$conf" ] || printf 'ctrl_interface=%s/ctrl\nupdate_config=1\nbss_max_count=64\n' "$run" > "$conf"
+    chmod 600 "$conf"
 }
 
 mac() {
-    local f=/sys/module/cywdhd/parameters/bcm_mac_address m
+    local f=$r/sys/module/cywdhd/parameters/bcm_mac_address m
     [ -w "$f" ] && [ -z "$(cat "$f" 2>/dev/null)" ] || return 0
-    m=$(tr -d ' \r\n' < /usr/data/macaddr.txt 2>/dev/null)
+    m=$(tr -d ' \r\n' < "$r/usr/data/macaddr.txt" 2>/dev/null)
     [ -n "$m" ] && echo "$m" > "$f" && say "mac $m"
 }
 
@@ -141,7 +150,8 @@ sock() {
 }
 
 dhcp_start() {
-    start udhcpc udhcpc -f -i wlan0 -p "$run/udhcpc.pid" -s "$script" -x hostname:funeos
+    start udhcpc "$r/sbin/udhcpc" -f -i wlan0 -p "$run/udhcpc.pid" -s "$script" -x hostname:funeos
+    wait_for 2 pid_of udhcpc > /dev/null || say "udhcpc wrote no pid file"
 }
 
 reap() {
@@ -169,15 +179,25 @@ reap() {
     done
 }
 
+drop() {
+    local t
+    [ -f "$resolv" ] || return 0
+    grep -q "# wlan0\$" "$resolv" || return 0
+    t=$run/resolv.$$.tmp
+    grep -v "# wlan0\$" "$resolv" > "$t" && cat "$t" > "$resolv"
+    rm -f "$t"
+}
+
 cmd_up() {
-    take 10 || exit 0
+    take 3 || exit 0
     if pid_of wpa_supplicant > /dev/null && sock && pid_of udhcpc > /dev/null; then
         say "up: already up"
+        echo "up done"
         exit 0
     fi
     rf 1
     mac
-    if ! ifconfig wlan0 up 2>> "$log"; then
+    if ! "$r/sbin/ifconfig" wlan0 up 2>> "$log"; then
         say "up: ifconfig wlan0 up failed"
         echo "up failed"
         exit 0
@@ -185,9 +205,9 @@ cmd_up() {
     seed
     if ! pid_of wpa_supplicant > /dev/null; then
         rm -f "$run/ctrl/wlan0"
-        start wpa_supplicant wpa_supplicant -t -Dnl80211 -iwlan0 -c "$conf"
+        start wpa_supplicant "$r/usr/sbin/wpa_supplicant" -t -Dnl80211 -iwlan0 -c "$conf"
     fi
-    if ! wait_for 5 sock; then
+    if ! wait_for 3 sock; then
         say "up: no control socket"
         echo "up failed"
         exit 0
@@ -201,8 +221,9 @@ cmd_up() {
 cmd_down() {
     take 2 kill || true
     reap udhcpc wpa_supplicant
-    rm -f "$run"/ctrl/wlan0 "$run"/funeos-* "$run/lease"
-    ifconfig wlan0 0.0.0.0 down 2> /dev/null
+    rm -f "$run"/ctrl/wlan0 "$run"/funeos-* "$run/lease" "$run/net"
+    drop
+    "$r/sbin/ifconfig" wlan0 0.0.0.0 down 2> /dev/null
     rf 0
     say "down done"
     echo "down done"
@@ -210,7 +231,7 @@ cmd_down() {
 }
 
 cmd_dhcp() {
-    take 10 || exit 0
+    take 3 || exit 0
     reap udhcpc
     dhcp_start
     say "dhcp done"
@@ -219,15 +240,15 @@ cmd_dhcp() {
 }
 
 cmd_status() {
-    local n p r
-    take 10 || exit 0
+    local n p k
+    take 3 || exit 0
     for n in wpa_supplicant udhcpc; do
         p=$(pid_of $n) && echo "$n $p" || echo "$n none"
     done
     sock && echo "ctrl yes" || echo "ctrl no"
-    echo "wlan0 $(cat /sys/class/net/wlan0/flags 2>/dev/null) $(cat /sys/class/net/wlan0/operstate 2>/dev/null)"
-    for r in /sys/class/rfkill/rfkill*; do
-        echo "${r##*/} $(cat "$r/type") $(cat "$r/state")"
+    echo "wlan0 $(cat "$r/sys/class/net/wlan0/flags" 2>/dev/null) $(cat "$r/sys/class/net/wlan0/operstate" 2>/dev/null)"
+    for k in "$r"/sys/class/rfkill/rfkill*; do
+        echo "${k##*/} $(cat "$k/type") $(cat "$k/state")"
     done
     [ -f "$run/lease" ] && cat "$run/lease"
     exit 0

@@ -463,12 +463,14 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         ps = phone_->playing() ? PlayState::Playing : phone_->status == "paused" ? PlayState::Paused : PlayState::None;
     int bat = battery_ ? *battery_ : -1;
     bool bt = bt_glyph_ && *bt_glyph_;
+    int wifi = wifi_glyph_ ? *wifi_glyph_ : -1;
     clock_drawn_ = clock_ ? *clock_ : "";
     percent_drawn_ = percent_ && *percent_;
-    if (!draw_status(c, fonts_, glyphs_, bat, ps, alpha256(idle_alpha(now)), bt, clock_drawn_, percent_drawn_))
+    if (!draw_status(c, fonts_, glyphs_, bat, ps, alpha256(idle_alpha(now)), bt, clock_drawn_, percent_drawn_, wifi))
         dirty_ = true;
     battery_drawn_ = bat;
     bt_drawn_ = bt;
+    wifi_drawn_ = wifi;
     if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now) || slot_at_ >= 0 || backdrop_fading(now))
         dirty_ = true;
 }

@@ -115,7 +115,7 @@ toolchain() {
     fi
 }
 
-lib=(bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/link.cpp bt/sdp.cpp bt/spawn.cpp core/curves.cpp core/input.cpp
+lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/link.cpp bt/sdp.cpp bt/spawn.cpp core/curves.cpp core/input.cpp
     link/artget.cpp link/frame.cpp link/image.cpp link/lyrics.cpp link/server.cpp link/update.cpp link/session.cpp
     core/log.cpp core/markers.cpp
     core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp
@@ -126,12 +126,12 @@ lib=(bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/l
     sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
     ui/detail.cpp ui/eqpane.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp
     ui/keyboard.cpp ui/overlay.cpp ui/pages.cpp ui/pairpage.cpp ui/player.cpp ui/pledit.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
-    ui/saver.cpp ui/settings.cpp ui/size.cpp ui/tiles.cpp
+    ui/saver.cpp ui/settings.cpp ui/size.cpp ui/tiles.cpp ui/wifipage.cpp
     ui/linkset.cpp ui/rowdesc.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
     tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp tests/cue_test.cpp tests/link_test.cpp tests/art_test.cpp
-    tests/linkset_test.cpp tests/linklib_test.cpp tests/kbd_test.cpp)
+    tests/linkset_test.cpp tests/linklib_test.cpp tests/kbd_test.cpp tests/wifi_test.cpp)
 tools=(tools/gen.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
@@ -530,11 +530,14 @@ kb_list=(kb:500:empty kb:500:text kb:500:long kb:500:pass kb:500:passhidden kb:5
     kb:500:petal:7:left:yellow kb:500:lock:lime)
 shot_list+=("${kb_list[@]}")
 
+wifi_list=(wifi:500:row wifi:500:starting wifi:500:scanning wifi:500:none wifi:500:list wifi:500:connecting wifi:500:wrong
+    wifi:500:notconn wifi:500:noaddr wifi:500:disconnected wifi:500:other wifi:500:saved wifi:500:info wifi:500:sheet
+    wifi:500:forget wifi:500:unavailable wifi:500:failed wifi:500:kb wifi:500:security wifi:1000:np)
 [[ $board == ap80 ]] && shot_list+=(settings:500:editkey:playkey settings:500:editkey:playkey:1 settings:500:editkey:playkey:2)
 [[ $board == v1 ]] && shot_list+=(settings:500:editkey:dre settings:500:editkey:dre:1 settings:500:editkey:size
     settings:500:editkey:size:1 nav:500:home nav:500:hub nav:500:grid nav:500:quickplay nav:500:letter nav:500:jump
     nav:500:settings nav:500:settingsedit nav:500:sheet nav:500:dialog nav:500:eqedit nav:500:power nav:500:storage
-    nav:500:volhold hub:songs:1100)
+    nav:500:volhold hub:songs:1100 "${wifi_list[@]}")
 
 large_list=()
 [[ $board == v1 ]] && large_list=(home qp:1000 hub hub:albums hub:songs hub:songs:9 hub:songs:1100 hub:genres hub:genres:2
@@ -553,7 +556,7 @@ large_list=()
     bt:500:pairing:open bt:500:headphones:headphones:many bt:500:headphones:headphones:open:foundmany bteq:500 bteq:500:band
     bteq:500:edit bteq:500:graphic bteq:500:headphones bteq:500:saved bteq:500:delete btset:500 bttoast:2000 pledit:500:many pledit:500:delete plview:500
     plview:500:sheet props:500:flac props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus nav:500:hub
-    nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard)
+    nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard "${wifi_list[@]}")
 
 big_list=(big-songs-9995=hub:songs:@#9997 big-songs-11110=hub:songs:@#11109 big-songs-4440=hub:songs:@#4439
     big-songs-end-play=hub:songs:@end:play big-album=album:2500:1:@end big-artist-songs=artist:2500:1:@end:songs

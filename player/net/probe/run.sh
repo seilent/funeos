@@ -36,7 +36,8 @@ push() {
     "$cc" -O2 -static -Wall -Wextra -o "$out/wpaprobe" "$here/wpaprobe.c"
     "${cc%gcc}strip" "$out/wpaprobe"
     a shell "mkdir -p $D/out"
-    a push "$out/wpaprobe" "$here/funeos-wifi" "$here/udhcpc.script" "$here/wifi-probe.sh" "$D/" > /dev/null
+    a push "$out/wpaprobe" "$repo/overlay-v1/usr/libexec/funeos-wifi/funeos-wifi" \
+        "$repo/overlay-v1/usr/libexec/funeos-wifi/udhcpc.script" "$here/wifi-probe.sh" "$D/" > /dev/null
     [[ -f $play ]] && a push "$play" "$D/" > /dev/null
     [[ $(a shell "[ -f $D/a96.flac ] && echo yes" < /dev/null) == yes* ]] || a push "$flac" "$D/" > /dev/null
     a shell "chmod 755 $D/wpaprobe $D/funeos-play 2>/dev/null; ls -l $D"

@@ -32,6 +32,7 @@
 #include "../lib/persist.h"
 #include "../lib/util.h"
 #include "../link/server.h"
+#include "../net/wifi.h"
 #include "../sys/rtc.h"
 #include "../sys/sys.h"
 #include "../sys/uac.h"
@@ -298,6 +299,46 @@ struct ShotBt : BtSend {
     void post(const BtCommand& c) override { sent.push_back(c); }
 };
 
+struct ShotWifi : WifiSend {
+    std::vector<WifiCommand> sent;
+    void post(const WifiCommand& c) override { sent.push_back(c); }
+};
+
+WifiModel shot_wifi(const std::string& how)
+{
+    WifiModel m;
+    m.lost = how == "unavailable";
+    m.up = how != "starting" && !m.lost;
+    m.scan = how == "scanning" ? WifiScan::Scanning : how == "failed" ? WifiScan::Failed : WifiScan::Idle;
+    if (!m.up || how == "scanning" || how == "none" || how == "failed") {
+        m.saved_count = 3;
+        return m;
+    }
+    m.saved = {{0, "Signal Waters"}, {1, "kitchen-2g"}, {2, "Old Office"}};
+    m.saved_count = 3;
+    m.nets = {{"Signal Waters", WifiSec::Psk, -55, 2437, 0},
+              {"kitchen-2g", WifiSec::Psk, -66, 2412, 1},
+              {"NORTHWIND_5", WifiSec::Psk, -58, 2462, -1},
+              {"Cafe Mocha Guest", WifiSec::Open, -71, 2412, -1},
+              {"Lab EAP", WifiSec::Unsupported, -75, 2437, -1},
+              {"A Network Name Long Enough To Clip At The Edge", WifiSec::Psk, -77, 2452, -1},
+              {"\xe5\x96\xab\xe8\x8c\xb6\xe3\x83\x8d\xe3\x83\x83\xe3\x83\x88", WifiSec::Open, -80, 2472, -1},
+              {"\xffguest", WifiSec::Psk, -82, 2422, -1}};
+    m.connected = how != "disconnected";
+    m.current = m.connected ? 0 : -1;
+    m.ssid = m.connected ? "Signal Waters" : "";
+    m.signal = -55;
+    m.freq = 2437;
+    m.ip = how == "noaddr" ? "" : m.connected ? "10.0.0.23" : "";
+    m.no_address = how == "noaddr";
+    if (how == "connecting" || how == "wrong" || how == "notconn") {
+        m.join = how == "connecting" ? WifiJoin::Connecting : how == "wrong" ? WifiJoin::WrongKey : WifiJoin::Failed;
+        m.join_ssid = "NORTHWIND_5";
+        m.join_sec = WifiSec::Psk;
+    }
+    return m;
+}
+
 BtModel shot_bt(const std::vector<std::string>& flags, int t)
 {
     auto has = [&](const char* f) { return std::find(flags.begin(), flags.end(), f) != flags.end(); };
@@ -552,6 +593,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     marks.load();
     ShotSys shot_sys;
     ShotBt shot_bt_send;
+    ShotWifi shot_wifi_send;
     app.set_player(&player);
     app.set_marks(&marks);
     Favorites favs;
@@ -1737,6 +1779,88 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             }
             end = at + ms;
         }
+    } else if (kind == "wifi") {
+        std::string how = f.size() > 2 ? f[2] : "list";
+        bool np = how == "np";
+        if (np) {
+            acts.push_back({500, [&player](int) { player.play({0, 1, 2}, 0); }});
+            how = "list";
+        }
+        app.set_wifi(&shot_wifi_send);
+        acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("starting"), t); }});
+        int at = knob(1000, 4) + 120;
+        key(at, Ev::KnobSelect);
+        at += 1800;
+        acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::Wifi, t); }});
+        if (how != "row") {
+            key(at + 20, Ev::KnobSelect);
+            at += 1800;
+            std::string base = how == "none" ? "scanning"
+                               : how == "info" || how == "sheet" || how == "forget" || how == "kb" || how == "security" ||
+                                       how == "other"
+                                   ? "list"
+                                   : how;
+            acts.push_back({at, [&app, base](int t) { app.wifi_model(shot_wifi(base), t); }});
+            at += 100;
+            if (how == "none") {
+                acts.push_back({at, [&app](int t) { app.wifi_model(shot_wifi("none"), t); }});
+                at += 100;
+            }
+            int row = how == "info" || how == "sheet" ? 1
+                      : how == "forget"                 ? 2
+                      : how == "kb"                     ? 3
+                      : how == "security" || how == "other" ? 9
+                                                            : -1;
+            if (how == "saved") {
+                acts.push_back({at, [&app](int t) { app.wifi_page().switch_pivot(WifiPage::Saved, t); }});
+                at += 800;
+            }
+            if (row >= 0) {
+                acts.push_back({at, [&app, row](int t) {
+                                    app.wifi_page().invalidate();
+                                    for (int i = 0; i < row; i++)
+                                        app.event({Ev::KnobCw, t}, t);
+                                }});
+                at += 600;
+                if (how == "sheet" || how == "forget")
+                    acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
+                else if (how != "other")
+                    key(at, Ev::KnobSelect);
+                at += 800;
+            }
+            if (how == "security") {
+                Keyboard& kb = app.keyboard();
+                for (char ch : std::string("lab")) {
+                    acts.push_back({at, [&app, &kb, ch](int t) {
+                                        bool sym = false;
+                                        int digit = 0;
+                                        KbDir d = KbDir::Tap;
+                                        fx x, y, o = fx_int(40);
+                                        if (!kb_find(ch, sym, digit, d) || !kb.center(digit, x, y))
+                                            return;
+                                        fx dx = d == KbDir::Left ? -o : d == KbDir::Right ? o : 0;
+                                        fx dy = d == KbDir::Up ? -o : d == KbDir::Down ? o : 0;
+                                        app.event({Ev::TouchDown, t, x, y}, t);
+                                        app.event({Ev::TouchMove, t, x + dx, y + dy}, t);
+                                        app.event({Ev::TouchUp, t, x + dx, y + dy}, t);
+                                    }});
+                    at += 400;
+                }
+                acts.push_back({at, [&app, &kb](int t) {
+                                    fx x, y;
+                                    if (!kb.center(Keyboard::Done, x, y))
+                                        return;
+                                    app.event({Ev::TouchDown, t, x, y}, t);
+                                    app.event({Ev::TouchUp, t, x, y}, t);
+                                }});
+                at += 800;
+            }
+            if (np) {
+                acts.push_back({at, [&app](int t) { app.open_now_playing(t); }});
+                at += 1800;
+            }
+        }
+        end = at + num(1, 500);
     } else if (kind == "vol") {
         bool home = f.size() > 2 && f[2] == "home";
         int at = home ? 1000 : now_playing(1, 1) + 1000;
@@ -1759,7 +1883,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, lyrics:MS[:swap|long], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
-                        "vol:MS[:home], toast:MS, kb:MS[:STATE[:ARGS]][:lime|yellow], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "vol:MS[:home], toast:MS, kb:MS[:STATE[:ARGS]][:lime|yellow], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end or @#NUMBER\n");
         return 2;
     }
@@ -2169,6 +2293,19 @@ int main(int argc, char** argv)
         else
             bt.reset();
     }
+    std::unique_ptr<Wifi> wifi;
+    WifiOptions wo;
+    char* real_dev = realpath(dev_dir.c_str(), nullptr);
+    if (real_dev && exe_path().rfind(std::string(real_dev) + "/", 0) == 0)
+        wo.tool = env("FUNEOS_WIFI_TOOL", wo.tool.c_str());
+    free(real_dev);
+    if (board::kHasWifi && sys_on && access(wo.tool.c_str(), F_OK) == 0) {
+        wifi = std::make_unique<Wifi>(wo);
+        if (wifi->start())
+            watch(wifi->event_fd());
+        else
+            wifi.reset();
+    }
     std::unique_ptr<BtArt> bt_art;
     if (bt && board::kBtCleared) {
         bt_art = std::make_unique<BtArt>();
@@ -2229,6 +2366,7 @@ int main(int argc, char** argv)
     app.set_prefs(&prefs);
     app.force_bt_scope(bt_scope);
     app.set_bt(bt.get(), board::kBtCleared);
+    app.set_wifi(wifi.get());
     app.set_about(FUNEOS_VERSION, exe_path(), dirs.root);
     app.set_dev_keyboard(access((dev_dir + "/kbd").c_str(), F_OK) == 0);
     app.set_jack(jack && headset.state() == 0);
@@ -2431,6 +2569,10 @@ int main(int argc, char** argv)
                 sys->on_uevent();
             } else if (relay_watched && fd == relay.event_fd()) {
                 uac.on_event(nms);
+            } else if (wifi && fd == wifi->event_fd()) {
+                WifiModel m;
+                if (wifi->take(m))
+                    app.wifi_model(m, nms);
             } else if (bt && fd == bt->event_fd()) {
                 BtModel m;
                 if (bt->take(m)) {

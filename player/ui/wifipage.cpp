@@ -1,0 +1,580 @@
+#include "wifipage.h"
+
+#include <algorithm>
+
+#include "accent.h"
+#include "size.h"
+
+namespace fd {
+
+namespace {
+
+int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
+
+uint64_t hash_row(const std::string& s, int tag)
+{
+    uint64_t h = 1469598103934665603ull ^ (uint64_t)tag;
+    for (unsigned char ch : s)
+        h = (h ^ ch) * 1099511628211ull;
+    return h | 1;
+}
+
+const char* sec_word(WifiSec s) { return s == WifiSec::Open ? "open" : s == WifiSec::Psk ? "secured" : "not supported"; }
+
+}
+
+int wifi_level(int dbm)
+{
+    if (dbm >= (tok::wifi_levelHigh >> kFxBits))
+        return 3;
+    if (dbm >= (tok::wifi_levelMid >> kFxBits))
+        return 2;
+    return 1;
+}
+
+void WifiPage::Rows::fill(int row, Row& out) const
+{
+    const WRow& w = v[(size_t)row];
+    out.primary = w.scan ? "scan" : w.other ? "other network" : wifi_shown(w.ssid);
+    out.secondary = w.state;
+    out.count_line = true;
+    out.bold = w.scan || w.other;
+    out.ring = true;
+    out.glyph = w.other ? "plus" : "wifi";
+    out.level = w.level;
+    out.ring_toggle = !w.scan && !w.other;
+    out.ring_on = w.connected;
+}
+
+uint64_t WifiPage::Rows::key(int row, int) const
+{
+    const WRow& w = v[(size_t)row];
+    if (w.scan)
+        return 1;
+    if (w.other)
+        return 2;
+    return hash_row(w.ssid, (int)w.sec) + 2;
+}
+
+bool WifiPage::Rows::find(uint64_t k, int& row, int& col) const
+{
+    for (int r = 0; r < count(); r++)
+        if (key(r, 0) == k) {
+            row = r;
+            col = 0;
+            return true;
+        }
+    return false;
+}
+
+void WifiPage::start()
+{
+    chrome_.measure(fonts_, "wi-fi", {"networks", "saved"});
+    list_.attach(&rows_, sz().rowHeight, tok::contentTop, tok::canvasH);
+}
+
+Rect WifiPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, kPortraitH}; }
+
+void WifiPage::post(WifiCommand c)
+{
+    if (send_)
+        send_->post(c);
+}
+
+void WifiPage::open(int64_t now)
+{
+    pivot_ = Networks;
+    motion_.end();
+    chrome_.set_active(pivot_);
+    scanned_ = scanning_ = false;
+    hidden_ = false;
+    ssid_.clear();
+    typed_.clear();
+    typed_for_.clear();
+    build(now);
+    list_.set_focus(0, 0, now, false);
+    list_.scroll().set(0);
+    cancel_touch();
+    WifiCommand c;
+    c.type = WifiCommand::Scan;
+    post(c);
+    dirty_ = true;
+}
+
+void WifiPage::set_model(const WifiModel& m, int64_t now)
+{
+    if (m.scan == WifiScan::Scanning)
+        scanning_ = true;
+    else if (scanning_ && m.scan == WifiScan::Idle)
+        scanned_ = true;
+    if (m.scan != WifiScan::Scanning)
+        scanning_ = false;
+    if (!m.up)
+        scanned_ = false;
+    if (m.connected && m.join == WifiJoin::None && m.ssid == typed_for_) {
+        typed_.clear();
+        typed_for_.clear();
+    }
+    m_ = m;
+    build(now);
+}
+
+std::string WifiPage::scan_state() const
+{
+    if (m_.lost)
+        return "unavailable";
+    if (!m_.up)
+        return "starting";
+    if (m_.scan == WifiScan::Scanning)
+        return "scanning";
+    if (m_.scan == WifiScan::Failed)
+        return "scan failed";
+    if (scanned_ && m_.nets.empty())
+        return "no networks";
+    return "";
+}
+
+std::string WifiPage::state_of(const WifiNet& n) const
+{
+    bool mine = m_.join_ssid == n.ssid && m_.join_sec == n.sec;
+    if (m_.connected && n.saved >= 0 && n.saved == m_.current)
+        return !m_.ip.empty() ? "connected" : m_.no_address ? "no address" : "connecting";
+    if (mine && m_.join == WifiJoin::Connecting)
+        return "connecting";
+    if (mine && m_.join == WifiJoin::WrongKey)
+        return "wrong password";
+    if (mine && m_.join == WifiJoin::Failed)
+        return "not connected";
+    if (n.sec == WifiSec::Unsupported)
+        return "not supported";
+    if (n.saved >= 0)
+        return "saved";
+    return sec_word(n.sec);
+}
+
+void WifiPage::build(int64_t now)
+{
+    std::vector<WRow> v;
+    if (pivot_ == Networks) {
+        WRow s;
+        s.scan = true;
+        s.state = scan_state();
+        v.push_back(s);
+        if (m_.up)
+            for (const WifiNet& n : m_.nets) {
+                WRow w;
+                w.ssid = n.ssid;
+                w.sec = n.sec;
+                w.saved = n.saved;
+                w.freq = n.freq;
+                w.dbm = n.level;
+                w.level = wifi_level(n.level);
+                w.connected = m_.connected && n.saved >= 0 && n.saved == m_.current;
+                if (w.connected) {
+                    w.dbm = m_.signal;
+                    w.freq = m_.freq;
+                    w.level = wifi_level(m_.signal);
+                }
+                w.state = state_of(n);
+                v.push_back(w);
+            }
+        WRow o;
+        o.other = true;
+        v.push_back(o);
+    } else if (m_.up) {
+        for (const WpaNet& s : m_.saved) {
+            WRow w;
+            w.ssid = s.ssid;
+            w.saved = s.id;
+            w.sec = s.sec;
+            w.connected = m_.connected && s.id == m_.current;
+            bool in = w.connected;
+            for (const WifiNet& n : m_.nets)
+                if (n.ssid == s.ssid && n.sec == s.sec) {
+                    in = true;
+                    w.sec = n.sec;
+                    w.freq = n.freq;
+                    w.dbm = n.level;
+                }
+            if (w.connected) {
+                w.dbm = m_.signal;
+                w.freq = m_.freq;
+            }
+            w.state = in ? "in range" : "not in range";
+            v.push_back(w);
+        }
+    }
+    if (v != rows_.v) {
+        uint64_t key = list_.model() && list_.model()->count() ? list_.focus_key() : 0;
+        rows_.v = std::move(v);
+        list_.reset_model(&rows_, now, key);
+        list_.invalidate();
+        dirty_ = true;
+    }
+}
+
+bool WifiPage::pressed_item() const
+{
+    int r = touch_list_ ? list_.pressed_row() : -1;
+    return r >= 0 && r < rows_.count() && !rows_.v[(size_t)r].scan && !rows_.v[(size_t)r].other;
+}
+
+void WifiPage::land()
+{
+    motion_.end();
+    chrome_.land();
+    dirty_ = true;
+}
+
+void WifiPage::cancel_touch()
+{
+    touch_down_ = touch_list_ = false;
+    list_.cancel();
+}
+
+void WifiPage::switch_pivot(int p, int64_t now)
+{
+    p = std::clamp(p, (int)Networks, (int)Saved);
+    if (p == pivot_)
+        return;
+    cancel_touch();
+    if (!scratch_.px) {
+        pivot_ = p;
+        chrome_.set_active(p);
+        build(now);
+        list_.set_focus(0, 0, now, false);
+        list_.scroll().set(0);
+        dirty_ = true;
+        return;
+    }
+    land();
+    Canvas sc(scratch_);
+    Rect area = content_rect();
+    sc.set_clip(area);
+    sc.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    fonts_.begin_frame(-1);
+    draw_content(sc, now, false);
+    fonts_.begin_frame(kGlyphCap);
+    int dir = p > pivot_ ? 1 : -1;
+    pivot_ = p;
+    build(now);
+    list_.set_focus(0, 0, now, false);
+    list_.scroll().set(0);
+    chrome_.switch_to(p, now);
+    motion_.begin(now, dir);
+    dirty_ = true;
+}
+
+WifiPage::Act WifiPage::row_action(int row)
+{
+    if (row < 0 || row >= rows_.count() || starting())
+        return Act::None;
+    const WRow& w = rows_.v[(size_t)row];
+    WifiCommand c;
+    if (w.scan || m_.lost) {
+        if (m_.lost || m_.scan != WifiScan::Scanning) {
+            c.type = WifiCommand::Scan;
+            post(c);
+        }
+        return Act::None;
+    }
+    hidden_ = false;
+    target_ = w;
+    if (w.other) {
+        kb_ = KbTarget::WifiSsid;
+        return Act::Keyboard;
+    }
+    if (w.connected)
+        return Act::Info;
+    if (pivot_ == Saved) {
+        if (w.state != "in range")
+            return Act::None;
+        c.type = WifiCommand::Select;
+        c.n = w.saved;
+        c.ssid = w.ssid;
+        c.sec = w.sec;
+        post(c);
+        return Act::None;
+    }
+    if (w.sec == WifiSec::Unsupported || w.state == "connecting")
+        return Act::None;
+    if (w.state == "wrong password" || (w.saved < 0 && w.sec == WifiSec::Psk)) {
+        kb_ = KbTarget::WifiPassword;
+        return Act::Keyboard;
+    }
+    if (w.saved >= 0) {
+        c.type = WifiCommand::Select;
+        c.n = w.saved;
+    } else {
+        c.type = WifiCommand::Join;
+    }
+    c.ssid = w.ssid;
+    c.sec = w.sec;
+    post(c);
+    return Act::None;
+}
+
+KbRequest WifiPage::keyboard() const
+{
+    KbRequest r;
+    r.target = kb_;
+    if (kb_ == KbTarget::WifiSsid) {
+        r.title = "other network";
+        r.initial = ssid_;
+        r.min = 1;
+        r.max = 32;
+        return r;
+    }
+    r.title = wifi_shown(target_.ssid);
+    r.kind = KbKind::Password;
+    r.initial = typed_for_ == target_.ssid ? typed_ : "";
+    r.min = 8;
+    r.max = 64;
+    r.validate = [](const std::string& s) {
+        return std::string(wpa_psk_ok(s) ? "" : s.size() == 64 ? "64 characters must be hex" : "8 to 63 characters");
+    };
+    return r;
+}
+
+WifiPage::Act WifiPage::typed(KbTarget t, const std::string& text)
+{
+    if (t == KbTarget::WifiSsid) {
+        ssid_ = text;
+        return Act::Security;
+    }
+    if (t != KbTarget::WifiPassword)
+        return Act::None;
+    typed_ = text;
+    typed_for_ = target_.ssid;
+    WifiCommand c;
+    c.type = WifiCommand::Join;
+    c.ssid = target_.ssid;
+    c.sec = WifiSec::Psk;
+    c.psk = text;
+    c.hidden = hidden_;
+    c.replace = target_.saved;
+    post(c);
+    return Act::None;
+}
+
+WifiPage::Act WifiPage::security(bool open)
+{
+    hidden_ = true;
+    target_ = WRow{};
+    target_.ssid = ssid_;
+    target_.sec = open ? WifiSec::Open : WifiSec::Psk;
+    for (const WpaNet& s : m_.saved)
+        if (s.ssid == ssid_ && s.sec == target_.sec)
+            target_.saved = s.id;
+    if (!open) {
+        kb_ = KbTarget::WifiPassword;
+        return Act::Keyboard;
+    }
+    WifiCommand c;
+    c.type = target_.saved >= 0 ? WifiCommand::Select : WifiCommand::Join;
+    c.n = target_.saved;
+    c.ssid = ssid_;
+    c.sec = WifiSec::Open;
+    c.hidden = true;
+    post(c);
+    return Act::None;
+}
+
+bool WifiPage::sheet_target(std::string& title, std::vector<std::string>& verbs)
+{
+    int r = list_.pressed_row() >= 0 ? list_.pressed_row() : list_.focus_row();
+    if (r < 0 || r >= rows_.count() || starting())
+        return false;
+    const WRow& w = rows_.v[(size_t)r];
+    if (w.scan || w.other)
+        return false;
+    target_ = w;
+    title = wifi_shown(w.ssid);
+    verbs.clear();
+    if (pivot_ == Networks)
+        verbs.push_back("info");
+    if (w.connected)
+        verbs.push_back("disconnect");
+    if (w.saved >= 0)
+        verbs.push_back("forget");
+    return !verbs.empty();
+}
+
+void WifiPage::sheet_verb(const std::string& verb)
+{
+    WifiCommand c;
+    if (verb == "disconnect") {
+        c.type = WifiCommand::Disconnect;
+    } else if (verb == "forget" && target_.saved >= 0) {
+        c.type = WifiCommand::Forget;
+        c.n = target_.saved;
+        if (typed_for_ == target_.ssid)
+            typed_for_.clear();
+    } else {
+        return;
+    }
+    post(c);
+}
+
+void WifiPage::info(std::string& title, std::vector<std::string>& lines, int& mixed_row) const
+{
+    title = wifi_shown(target_.ssid);
+    lines.clear();
+    mixed_row = -1;
+    lines.push_back(sec_word(target_.sec));
+    if (target_.freq) {
+        lines.push_back(std::to_string(target_.dbm) + " dbm");
+        lines.push_back(std::to_string(target_.freq) + " mhz");
+    }
+    if (target_.connected)
+        lines.push_back(m_.ip.empty() ? "no address" : m_.ip);
+}
+
+void WifiPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+{
+    ListView& l = list_;
+    int n = rows_.count();
+    if (!hide_focus && n > 0)
+        draw_focus_bar(c, px64((pos64)l.top() + l.bar_top(now) - l.offset()), l.pitch());
+    for (int r = l.first_visible(); r <= l.last_visible() && r < n; r++) {
+        int top = px64((pos64)l.top() + (pos64)r * l.pitch() - l.offset());
+        Row row = l.slot(r);
+        fx a = l.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
+        if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, !hide_focus && r == l.focus_row()))
+            retry_ = true;
+    }
+}
+
+void WifiPage::draw_motion(Canvas& c, int64_t now)
+{
+    Rect area = content_rect();
+    if (motion_.needs_in(now)) {
+        Canvas sc(scratch_);
+        sc.set_clip(area);
+        sc.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+        bool keep = retry_;
+        retry_ = false;
+        fonts_.begin_frame(-1);
+        draw_content(sc, now, false);
+        fonts_.begin_frame(kGlyphCap);
+        if (!retry_)
+            motion_.set_in_ready();
+        retry_ = keep || retry_;
+    }
+    Rect keep = c.clip();
+    c.set_clip(area.intersect(keep));
+    c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    motion_.compose(scratch_, c, area, tok::contentTop, tok::canvasH - tok::contentTop, 0, 0, 0, now);
+    c.set_clip(keep);
+}
+
+void WifiPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+{
+    retry_ = false;
+    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
+    c.set_clip(band);
+    c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    if (!chrome_.draw(c, fonts_, fly, now))
+        retry_ = true;
+    c.set_clip(kScreen);
+    bool moving = !fly && (motion_.active(now) || chrome_.moving(now));
+    if (!fly) {
+        c.set_clip(content_rect());
+        if (motion_.active(now))
+            draw_motion(c, now);
+        else
+            draw_content(c, now, hide_focus);
+        c.set_clip(kScreen);
+        drawn_off_ = list_.offset();
+    }
+    drawn_at_ = now;
+    dirty_ = retry_ || moving;
+}
+
+bool WifiPage::animating(int64_t now) const
+{
+    if (dirty_ || retry_ || motion_.active(now) || chrome_.moving(now))
+        return true;
+    return list_.animating(now) || list_.animating(drawn_at_) || list_.dragging() || list_.offset() != drawn_off_;
+}
+
+bool WifiPage::idle(int64_t now) const
+{
+    return !list_.moving() && !list_.pressed() && !touch_down_ && !motion_.active(now) && !chrome_.moving(now);
+}
+
+Rect WifiPage::update(Canvas& c, int64_t now)
+{
+    if (dirty_ || motion_.active(now) || chrome_.moving(now)) {
+        render(c, now, 0, false);
+        return kScreen;
+    }
+    if (!animating(now) && !animating(drawn_at_))
+        return {};
+    retry_ = false;
+    Rect area = content_rect();
+    Rect keep = c.clip();
+    c.set_clip(area);
+    c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    draw_content(c, now, false);
+    c.set_clip(keep);
+    drawn_at_ = now;
+    drawn_off_ = list_.offset();
+    dirty_ = retry_;
+    return area;
+}
+
+WifiPage::Act WifiPage::event(const Event& e, int64_t now)
+{
+    if (motion_.active(now)) {
+        touch_list_ = touch_down_ = false;
+        return Act::None;
+    }
+    switch (e.kind) {
+    case Ev::KnobCw:
+    case Ev::KnobCcw:
+        list_.move(e.kind == Ev::KnobCw ? 1 : -1, now);
+        dirty_ = true;
+        return Act::None;
+    case Ev::KnobSelect:
+        return row_action(list_.focus_row());
+    case Ev::TouchDown:
+        touch_down_ = true;
+        touch_x_ = e.x;
+        touch_y_ = e.y;
+        touch_list_ = e.y >= tok::contentTop;
+        if (touch_list_)
+            list_.press(e.x, e.y, now);
+        return Act::None;
+    case Ev::TouchMove:
+        if (touch_list_)
+            list_.move_touch(e.x, e.y, now);
+        return Act::None;
+    case Ev::TouchUp: {
+        if (!touch_down_)
+            return Act::None;
+        touch_down_ = false;
+        if (touch_list_) {
+            touch_list_ = false;
+            int row = -1, col = 0;
+            Act a = Act::None;
+            if (list_.release(e.x, e.y, now, row, col) && row >= 0)
+                a = row_action(row);
+            dirty_ = true;
+            return a;
+        }
+        if (!touch_tap(touch_x_, touch_y_, e.x, e.y))
+            return Act::None;
+        if (chrome_.header_hit(touch_x_, touch_y_))
+            return Act::Back;
+        int pv = chrome_.pivot_hit(touch_x_, touch_y_);
+        if (pv >= 0)
+            switch_pivot(pv, now);
+        return Act::None;
+    }
+    default:
+        return Act::None;
+    }
+}
+
+}

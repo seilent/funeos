@@ -148,6 +148,10 @@ void App::link_cancel(int64_t now)
         any = true;
         eq_changed(now);
     }
+    if (kbd_.active() && kbd_.request().target != KbTarget::DevEcho) {
+        any = true;
+        close_keyboard(now);
+    }
     if (link_draft_open() || (eq_delete_open() && !over_closing_)) {
         any = true;
         dialog_dismiss(now);

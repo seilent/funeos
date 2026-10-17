@@ -25,10 +25,11 @@ void border(Canvas& c, Rect t, int bw, uint32_t rgb, int a)
 }
 
 void Menu::open(Form f, const std::string& title, const std::vector<std::string>& items, int64_t now, bool read_only,
-                int mixed_row)
+                int mixed_row, bool mixed_title)
 {
     form_ = f;
     read_only_ = read_only;
+    mixed_title_ = mixed_title;
     mixed_row_ = mixed_row;
     title_ = title;
     model_.items = items;
@@ -42,6 +43,8 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
 {
     TextStyle ts = role::dialogTitle.style(), is = sz().dialogItem.style(), ms = is;
     ms.tcase = Case::Mixed;
+    if (mixed_title_)
+        ts.tcase = Case::Mixed;
     int pitch = px(sz().settingsPitch), edge = px(tok::edge);
     int n = model_.count();
     int title_h = title_.empty() ? 0 : f.ascent(ts.px) + f.descent(ts.px);

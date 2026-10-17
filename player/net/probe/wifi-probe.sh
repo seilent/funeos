@@ -6,7 +6,7 @@ O=$D/out
 RUN=/run/funeos-wifi
 CONF=$RUN/wpa.conf
 BT=/usr/libexec/funeos-bt/funeos-bt
-export FUNEOS_WIFI_RUN=$RUN FUNEOS_WIFI_CONF=$CONF FUNEOS_WIFI_LOG=$RUN/helper.log FUNEOS_WIFI_SCRIPT=$D/udhcpc.script
+export FUNEOS_WIFI_DEV=1 FUNEOS_WIFI_RUN=$RUN FUNEOS_WIFI_CONF=$CONF FUNEOS_WIFI_LOG=$RUN/helper.log FUNEOS_WIFI_SCRIPT=$D/udhcpc.script
 H="sh $D/funeos-wifi"
 W="$D/wpaprobe $RUN/ctrl/wlan0 $RUN"
 

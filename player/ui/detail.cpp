@@ -723,9 +723,10 @@ void AlbumPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     PlayState ps = !pl || pl->empty() ? PlayState::None : pl->playing() ? PlayState::Playing : PlayState::Paused;
     battery_drawn_ = battery_ ? *battery_ : -1;
     bt_drawn_ = bt_glyph_ && *bt_glyph_;
+    wifi_drawn_ = wifi_glyph_ ? *wifi_glyph_ : -1;
     clock_drawn_ = clock_ ? *clock_ : "";
     percent_drawn_ = percent_ && *percent_;
-    if (!draw_status(c, fonts_, glyphs_, battery_drawn_, ps, 256, bt_drawn_, clock_drawn_, percent_drawn_))
+    if (!draw_status(c, fonts_, glyphs_, battery_drawn_, ps, 256, bt_drawn_, clock_drawn_, percent_drawn_, wifi_drawn_))
         retry_ = true;
     draw_content(c, now, hide_focus);
     c.set_clip(kScreen);

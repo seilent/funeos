@@ -68,7 +68,8 @@ App::App(Fonts& fonts, TileCache& tiles)
     : fonts_(fonts), tiles_(tiles), hub_(fonts, tiles, glyphs_), rows_(kMemH), cols_(kMemW), np_(fonts, tiles, glyphs_),
       artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), settings_(fonts),
       playlists_(fonts, tiles, glyphs_), list_page_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
-      saver_(fonts, tiles, glyphs_), qp_(fonts, tiles), bt_page_(fonts, glyphs_), pair_page_(fonts, glyphs_)
+      saver_(fonts, tiles, glyphs_), qp_(fonts, tiles), bt_page_(fonts, glyphs_), pair_page_(fonts, glyphs_),
+      wifi_page_(fonts, glyphs_)
 {
     items_ = {
         {"music", "artists albums songs genres playlists"},
@@ -101,11 +102,14 @@ void App::start(int64_t now)
     history_.set_scratch(layer_[0].surface());
     eq_.set_scratch(layer_[0].surface());
     bt_page_.set_scratch(layer_[0].surface());
+    wifi_page_.set_scratch(layer_[0].surface());
     bt_page_.set_eq(&eqs_);
     settings_.set_scratch(layer_[0].surface());
     np_.set_battery(&battery_);
     album_.set_battery(&battery_);
     np_.set_bluetooth(&bt_glyph_);
+    np_.set_wifi(&wifi_glyph_);
+    album_.set_wifi(&wifi_glyph_);
     album_.set_bluetooth(&bt_glyph_);
     np_.set_clock(&status_clock_, &status_percent_);
     album_.set_clock(&status_clock_, &status_percent_);
@@ -124,6 +128,7 @@ void App::start(int64_t now)
     bt_page_.start();
     bt_page_.set_model(bt_, bt_present_, bt_lost_, now);
     pair_page_.start();
+    wifi_page_.start();
     pair_page_.set_model(bt_, bt_send_ != nullptr, bt_lost_, now);
     refresh_bt_sub(now);
     rebuild_quickplay();
@@ -459,6 +464,8 @@ const char* App::page_name() const
         return "playlist";
     case PageId::CompanionPair:
         return "pairphone";
+    case PageId::Wifi:
+        return "wifi";
     }
     return "?";
 }
@@ -502,6 +509,9 @@ void App::render_page(PageId id, Canvas& c, int64_t now, fx fly, bool hide_focus
     case PageId::CompanionPair:
         pair_page_.render(c, now, fly, hide_focus);
         break;
+    case PageId::Wifi:
+        wifi_page_.render(c, now, fly, hide_focus);
+        break;
     }
 }
 
@@ -542,6 +552,9 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
         return list_page_.update(c, now);
     case PageId::CompanionPair:
         return pair_page_.update(c, now);
+    case PageId::Wifi:
+        wifi_page_.step(now);
+        return wifi_page_.update(c, now);
     }
     return {};
 }
@@ -573,6 +586,8 @@ bool App::page_animating(PageId id, int64_t now) const
         return list_page_.animating(now);
     case PageId::CompanionPair:
         return pair_page_.animating(now);
+    case PageId::Wifi:
+        return wifi_page_.animating(now);
     }
     return false;
 }
@@ -604,6 +619,8 @@ bool App::page_idle(PageId id, int64_t now) const
         return list_page_.idle(now);
     case PageId::CompanionPair:
         return pair_page_.idle(now);
+    case PageId::Wifi:
+        return wifi_page_.idle(now);
     }
     return true;
 }
@@ -665,6 +682,7 @@ void App::land_pages()
     eq_.land();
     bt_page_.land();
     pair_page_.land();
+    wifi_page_.land();
     settings_.land();
 }
 
@@ -1447,6 +1465,7 @@ SettingsInfo App::settings_info() const
     i.root = root_;
     i.wall = wall_ ? wall_() : (int64_t)time(nullptr);
     i.kbd_test = dev_kbd_;
+    i.wifi_saved = wifi_send_ ? wifi_page_.model().saved_count : -1;
     i.sleep_left = sleep_at_ > now_ ? (int)((sleep_at_ - now_ + 59999) / 60000) : 0;
     return i;
 }
@@ -1519,6 +1538,12 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
             return;
         pair_page_.open(now);
         push_page(PageId::CompanionPair, now);
+        return;
+    case SettingsPage::Act::Wifi:
+        if (phase_ != Phase::Page || over_ != Over::None || !wifi_send_)
+            return;
+        wifi_page_.open(now);
+        push_page(PageId::Wifi, now);
         return;
     case SettingsPage::Act::KeyboardTest: {
         KbRequest r;
@@ -1654,6 +1679,10 @@ bool App::sheet_target(SheetTarget& t)
         sheet_verbs_ = {"forget"};
         return true;
     }
+    if (top() == PageId::Wifi) {
+        t.wifi = true;
+        return wifi_page_.sheet_target(t.title, sheet_verbs_);
+    }
     if (top() == PageId::Queue) {
         int n = player_ ? (int)player_->slots() : 0;
         int i = queue_.pane().focus_row();
@@ -1781,12 +1810,17 @@ void App::open_sheet(int64_t now)
 {
     if (!page_settled() || over_ != Over::None || !sheet_target(sheet_))
         return;
-    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, sheet_.info, sheet_.info ? sheet_path_row_ : -1);
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, sheet_.info, sheet_.info ? sheet_path_row_ : -1,
+               sheet_.wifi);
     begin_overlay(Over::Sheet, now);
 }
 
 void App::run_sheet_verb(const std::string& verb, int64_t now)
 {
+    if (sheet_.wifi) {
+        wifi_page_.sheet_verb(verb);
+        return;
+    }
     if (verb == "forget") {
         bt_post(BtCommand::Forget, sheet_bt_path_);
         return;
@@ -1852,6 +1886,8 @@ bool App::pressed_item() const
         return bt_page_.pressed_item();
     case PageId::List:
         return list_page_.pressed_item();
+    case PageId::Wifi:
+        return wifi_page_.pressed_item();
     case PageId::Np:
     case PageId::CompanionPair:
         return false;
@@ -1873,6 +1909,7 @@ void App::cancel_touch()
     eq_.cancel_touch();
     bt_page_.cancel_touch();
     pair_page_.cancel_touch();
+    wifi_page_.cancel_touch();
     np_.cancel_touch();
     kbd_.cancel_touch();
     touch_down_ = touch_menu_ = lp_armed_ = exit_hold_ = false;
@@ -1994,12 +2031,73 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
     case Keyboard::Act::Done: {
         KbTarget target = kbd_.request().target;
         std::string text = kbd_.text(), title = kbd_.request().title;
+        if (target == KbTarget::WifiSsid) {
+            kbd_.close();
+            over_ = Over::None;
+            over_moving_ = over_closing_ = false;
+            full_redraw();
+            if (wifi_page_.typed(target, text) == WifiPage::Act::Security)
+                open_wifi_security(now);
+            return;
+        }
         close_keyboard(now);
         if (target == KbTarget::DevEcho && kbd_.request().kind == KbKind::Text)
             toast_.show(now, title, text);
+        if (target == KbTarget::WifiPassword)
+            wifi_page_.typed(target, text);
         return;
     }
     }
+}
+
+void App::wifi_act(WifiPage::Act a, int64_t now)
+{
+    switch (a) {
+    case WifiPage::Act::Back:
+        pop_page(now);
+        return;
+    case WifiPage::Act::Info:
+        open_wifi_info(now);
+        return;
+    case WifiPage::Act::Keyboard:
+        open_keyboard(wifi_page_.keyboard(), now);
+        return;
+    case WifiPage::Act::Security:
+        open_wifi_security(now);
+        return;
+    case WifiPage::Act::None:
+        return;
+    }
+}
+
+void App::open_wifi_info(int64_t now)
+{
+    bool shown = over_ == Over::Sheet;
+    if (!shown && (!page_settled() || over_ != Over::None))
+        return;
+    sheet_ = SheetTarget{};
+    sheet_.info = sheet_.wifi = true;
+    wifi_page_.info(sheet_.title, sheet_verbs_, sheet_path_row_);
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, true, sheet_path_row_, true);
+    if (!shown) {
+        begin_overlay(Over::Sheet, now);
+        return;
+    }
+    over_closing_ = false;
+    over_moving_ = over_dirty_ = true;
+    over_start_ = now;
+}
+
+void App::open_wifi_security(int64_t now)
+{
+    if (!page_settled() || over_ != Over::None)
+        return;
+    sheet_ = SheetTarget{};
+    sheet_.wifi = true;
+    sheet_.title = wifi_shown(wifi_page_.typed_ssid());
+    sheet_verbs_ = {"open", "password"};
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, true);
+    begin_overlay(Over::Sheet, now);
 }
 
 void App::accept_menu(int64_t now)
@@ -2020,7 +2118,18 @@ void App::accept_menu(int64_t now)
             return;
         }
         if (verb == "info") {
-            open_info(now);
+            if (sheet_.wifi)
+                open_wifi_info(now);
+            else
+                open_info(now);
+            return;
+        }
+        if (sheet_.wifi && (verb == "open" || verb == "password")) {
+            over_ = Over::None;
+            over_moving_ = over_closing_ = false;
+            full_redraw();
+            if (wifi_page_.security(verb == "open") == WifiPage::Act::Keyboard)
+                open_keyboard(wifi_page_.keyboard(), now);
             return;
         }
         if (verb == "open playlist" || verb == "delete playlist") {
@@ -2960,6 +3069,10 @@ void App::handle(Event e, int64_t now)
             pop_page(now);
         return;
     }
+    if (phase_ == Phase::Page && top() == PageId::Wifi) {
+        wifi_act(wifi_page_.event(e, now), now);
+        return;
+    }
     if (phase_ == Phase::Page && top() == PageId::Eq) {
         switch (eq_.event(e, now)) {
         case EqPage::Act::Back:
@@ -3085,8 +3198,30 @@ void App::poll_player(int64_t now)
     toast_.show(now, lib->str(t.artist), lib->str(t.title));
 }
 
+void App::wifi_model(const WifiModel& m, int64_t now)
+{
+    int was = wifi_page_.model().saved_count;
+    wifi_page_.set_model(m, now);
+    int g = m.connected ? wifi_level(m.signal) : -1;
+    if (g != wifi_glyph_) {
+        wifi_glyph_ = g;
+        np_.invalidate();
+        album_.invalidate();
+    }
+    if (m.saved_count != was)
+        settings_.set_info(settings_info(), now);
+}
+
 void App::tick(int64_t now)
 {
+    bool held = wifi_send_ && in_stack(PageId::Wifi) && !storage_;
+    if (held != wifi_held_) {
+        wifi_held_ = held;
+        WifiCommand c;
+        c.type = WifiCommand::Hold;
+        c.n = held ? 1 : 0;
+        wifi_send_->post(c);
+    }
     if (format_open() && format_stale())
         close_overlay(now);
     if (pending_home_ && (over_ != Over::None || off_ || storage_))
@@ -4111,7 +4246,7 @@ void App::local_play(std::function<void(int64_t)> f, int64_t now)
 bool App::pivot_page(PageId id) const
 {
     return id == PageId::Hub || id == PageId::Artist || id == PageId::History || id == PageId::Eq || id == PageId::Bt ||
-           (id == PageId::Settings && !settings_.editing());
+           id == PageId::Wifi || (id == PageId::Settings && !settings_.editing());
 }
 
 bool App::turn_target(PageId& id) const
@@ -4165,6 +4300,10 @@ bool App::switch_pivot_of(PageId id, int d, int64_t now)
     }
     case PageId::Settings:
         settings_.switch_pivot(settings_.pivot() + d, now);
+        break;
+    case PageId::Wifi:
+        if (!wifi_page_.starting())
+            wifi_page_.switch_pivot(wifi_page_.pivot() + d, now);
         break;
     default:
         return false;

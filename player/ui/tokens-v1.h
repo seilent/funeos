@@ -616,8 +616,10 @@ inline constexpr Token kTokens[] = {
     {"large.type.dialogItem.size", "22", "u", 1441792},
     {"large.type.toastArtist.size", "14", "u", 917504},
     {"large.type.toastTitle.size", "20", "u", 1310720},
+    {"wifi.levelHigh", "-60", "dbm", -3932160},
+    {"wifi.levelMid", "-70", "dbm", -4587520},
 };
-inline constexpr int kTokenCount = 605;
+inline constexpr int kTokenCount = 607;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -1224,5 +1226,7 @@ inline constexpr int32_t large_type_settingsSub_size = (int32_t)kTokens[601].num
 inline constexpr int32_t large_type_dialogItem_size = (int32_t)kTokens[602].num;
 inline constexpr int32_t large_type_toastArtist_size = (int32_t)kTokens[603].num;
 inline constexpr int32_t large_type_toastTitle_size = (int32_t)kTokens[604].num;
+inline constexpr int32_t wifi_levelHigh = (int32_t)kTokens[605].num;
+inline constexpr int32_t wifi_levelMid = (int32_t)kTokens[606].num;
 
 }

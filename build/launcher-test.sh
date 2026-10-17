@@ -1703,6 +1703,195 @@ t_v1_update() {
     finish v1_update
 }
 
+fake_wifi() {
+    cat <<'EOF'
+#!/bin/bash
+PATH=/usr/bin:/bin
+self=$(readlink -f "$0")
+name=${self##*/}
+r=${self%/usr/sbin/$name}
+r=${r%/sbin/$name}
+log() { echo "$(cut -d' ' -f1 /proc/uptime) $name $*" >> "$r/ev/wifi.log"; }
+case $name in
+    ifconfig|route)
+        log "$*"
+        [[ $name == ifconfig && -r $r/ev/delay.ifconfig ]] && sleep "$(cat "$r/ev/delay.ifconfig")"
+        [[ $name == route && $1 == del ]] && exit 1
+        exit 0
+        ;;
+esac
+log "start $$ $*"
+case $name in
+    wpa_supplicant)
+        mkdir -p "$r/run/funeos-wifi/ctrl"
+        python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM).bind(sys.argv[1])' \
+            "$r/run/funeos-wifi/ctrl/wlan0"
+        trap 'log "term $$"; rm -f "$r/run/funeos-wifi/ctrl/wlan0"; exit 0' TERM
+        ;;
+    udhcpc)
+        pidf= fg=0
+        while (($#)); do
+            case $1 in
+                -p) pidf=$2; shift ;;
+                -f) fg=1 ;;
+            esac
+            shift
+        done
+        echo $$ > "$pidf"
+        trap 'log "term $$"; exit 0' TERM
+        if ((fg == 0)); then
+            sleep 0.5
+            (trap 'exit 0' TERM; echo $BASHPID > "$pidf"; log "forked $BASHPID"; while :; do sleep 1 & wait $!; done) &
+            exit 0
+        fi
+        ;;
+esac
+while :; do sleep 1 & wait $!; done
+EOF
+}
+
+wifi_root() {
+    local f k
+    mkdir -p "$root"/usr/libexec/funeos-wifi "$root"/usr/sbin "$root"/sbin "$root"/run "$root"/etc "$root"/usr/data \
+        "$root"/sys/module/cywdhd/parameters
+    cp "$repo/overlay-v1/usr/libexec/funeos-wifi/funeos-wifi" "$repo/overlay-v1/usr/libexec/funeos-wifi/udhcpc.script" \
+        "$root/usr/libexec/funeos-wifi/"
+    for f in usr/sbin/wpa_supplicant sbin/udhcpc sbin/ifconfig sbin/route; do
+        fake_wifi > "$root/$f"
+        chmod 755 "$root/$f"
+    done
+    for k in 0:bluetooth:1 1:wlan:0 2:wlan:0; do
+        f=$root/sys/class/rfkill/rfkill${k%%:*}
+        mkdir -p "$f"
+        k=${k#*:}
+        echo "${k%:*}" > "$f/type"
+        echo "${k#*:}" > "$f/state"
+    done
+    : > "$root/sys/module/cywdhd/parameters/bcm_mac_address"
+    echo 42:fd:f3:00:00:01 > "$root/usr/data/macaddr.txt"
+    printf 'nameserver 9.9.9.9 # eth0\nnameserver 10.0.0.1 # wlan0\n' > "$root/etc/resolv.conf"
+}
+
+wifi_run() { bb "$root/usr/libexec/funeos-wifi/funeos-wifi" "$@"; }
+wpid() { cut -d' ' -f1 "$root/run/funeos-wifi/$1.pid" 2>/dev/null; }
+wifi_fakes() { pgrep -f "$root/(usr/sbin/wpa_supplicant|sbin/udhcpc)" | wc -l; }
+rfstates() { cat "$root"/sys/class/rfkill/rfkill{0,1,2}/state | tr -d '\n'; }
+wifi_down() { [[ $(wifi_fakes) == 0 && ! -e $root/run/funeos-wifi/wpa_supplicant.pid && $(rfstates) == 100 ]]; }
+within() { awk -v a="$1" -v b="$2" -v m="$3" 'BEGIN {exit !(b - a < m)}'; }
+script_env() { env -i HOME=/ FUNEOS_ROOT="$root" PATH="$bbdir" "$@"; }
+
+t_v1_wifi_helper() {
+    local t0 t1 out w u u2 m
+    mkroot v1_wifi_helper
+    wifi_root
+    v1_gadget 13500000.otg_new ""
+    m=$root/ev/gadget.mark
+    touch "$m"
+    sleep 0.1
+    t0=$(uptime_now)
+    out=$(wifi_run up | cat)
+    t1=$(uptime_now)
+    expect "up done" eq "$out" "up done"
+    expect "up returns with stdout a pipe while udhcpc holds its own" within "$t0" "$t1" 3
+    w=$(wpid wpa_supplicant)
+    u=$(wpid udhcpc)
+    expect "wpa_supplicant alive" alive "$w"
+    expect "udhcpc alive" alive "$u"
+    expect "udhcpc pid is the one started" grep -q "start udhcpc $u\$" "$root/tmp/funeos-wifi.log"
+    expect "udhcpc runs with -f and the script" grep -qF "udhcpc start $u -f -i wlan0 -p $root/run/funeos-wifi/udhcpc.pid -s $root/usr/libexec/funeos-wifi/udhcpc.script -x hostname:funeos" "$root/ev/wifi.log"
+    expect "only wlan switches unblocked, bluetooth kept" eq "$(rfstates)" 111
+    expect "mac filled from macaddr.txt" eq "$(cat "$root/sys/module/cywdhd/parameters/bcm_mac_address")" 42:fd:f3:00:00:01
+    expect "config seeded 600 in a 700 dir" eq "$(stat -c %a "$root/data/funeos/wifi/wpa_supplicant.conf" "$root/data/funeos/wifi" | tr '\n' ' ')" "600 700 "
+    expect "config seed" eq "$(head -n 1 "$root/data/funeos/wifi/wpa_supplicant.conf")" "ctrl_interface=$root/run/funeos-wifi/ctrl"
+    sleep 1
+    expect "udhcpc keeps its pid with -f" eq "$(wpid udhcpc)" "$u"
+    expect "second up: up done" eq "$(wifi_run up)" "up done"
+    expect "second up starts nothing" eq "$(wpid wpa_supplicant) $(wpid udhcpc) $(wifi_fakes)" "$w $u 2"
+    expect "dhcp done" eq "$(wifi_run dhcp)" "dhcp done"
+    u2=$(wpid udhcpc)
+    expect "dhcp: a new udhcpc pid" test -n "$u2" -a "$u2" != "$u"
+    expect "dhcp: the old one gone, one udhcpc alive" eq "$(alive "$u" && echo old) $(pgrep -f "$root/sbin/udhcpc" | wc -l)" " 1"
+    expect "down done" eq "$(wifi_run down)" "down done"
+    expect "down: daemons gone, wlan blocked, bluetooth kept" wifi_down
+    expect "down: no socket, no pid files" test ! -e "$root/run/funeos-wifi/ctrl/wlan0" -a ! -e "$root/run/funeos-wifi/udhcpc.pid"
+    expect "down: the wlan0 resolver line removed, others kept" eq "$(cat "$root/etc/resolv.conf")" "nameserver 9.9.9.9 # eth0"
+    expect "down: wlan0 down" grep -q "ifconfig wlan0 0.0.0.0 down" "$root/ev/wifi.log"
+    echo "999999 wpa_supplicant" > "$root/run/funeos-wifi/wpa_supplicant.pid"
+    echo 999998 > "$root/run/funeos-wifi/udhcpc.pid"
+    expect "down with dead pids" eq "$(wifi_run down)" "down done"
+    expect "down with dead pids: pid files removed" test ! -e "$root/run/funeos-wifi/wpa_supplicant.pid" -a ! -e "$root/run/funeos-wifi/udhcpc.pid"
+    expect "the gadget untouched" test -z "$(find "$root/sys/kernel" -newer "$m")"
+    sed 's/udhcpc" -f -i/udhcpc" -i/' "$root/usr/libexec/funeos-wifi/funeos-wifi" > "$root/usr/libexec/funeos-wifi/nof"
+    bb "$root/usr/libexec/funeos-wifi/nof" up > /dev/null
+    u=$(grep "start udhcpc" "$root/tmp/funeos-wifi.log" | tail -n 1 | awk '{print $NF}')
+    sleep 1.5
+    expect "control: without -f the fake forks and rewrites its pid file" test "$(wpid udhcpc)" != "$u"
+    wifi_run down > /dev/null
+    finish v1_wifi_helper
+}
+
+t_v1_wifi_slow() {
+    mkroot v1_wifi_slow
+    wifi_root
+    echo 4 > "$root/ev/delay.ifconfig"
+    (setsid env -i HOME=/ FUNEOS_ROOT="$root" PATH="$bbdir" "$bbdir/busybox" sh "$root/usr/libexec/funeos-wifi/funeos-wifi" \
+        up > /dev/null 2>&1 &)
+    expect "up holds the lock" until_true 4 test -e "$root/run/funeos-wifi/lock/pid"
+    expect "down done" eq "$(wifi_run down)" "down done"
+    sleep 5
+    expect "after down no daemon starts" wifi_down
+    expect "the up group was killed" grep -q "lock holder group" "$root/tmp/funeos-wifi.log"
+    finish v1_wifi_slow
+}
+
+t_v1_wifi_script() {
+    local s
+    mkroot v1_wifi_script
+    wifi_root
+    s=$root/usr/libexec/funeos-wifi/udhcpc.script
+    mkdir -p "$root/run/funeos-wifi"
+    printf 'ssid 4142\nid 3\n' > "$root/run/funeos-wifi/net"
+    rm -f "$root/etc/resolv.conf"
+    script_env interface=wlan0 ip=10.0.0.9 subnet=255.255.255.0 router=10.0.0.1 dns="10.0.0.1 10.0.0.2" \
+        "$bbdir/busybox" sh "$s" bound > /dev/null
+    expect "bound: lease with the identity" eq "$(tr '\n' ';' < "$root/run/funeos-wifi/lease")" \
+        "ip 10.0.0.9;router 10.0.0.1;dns 10.0.0.1 10.0.0.2;ssid 4142;id 3;"
+    expect "bound: resolver lines" eq "$(grep -c '# wlan0$' "$root/etc/resolv.conf")" 2
+    expect "bound: resolv.conf 644" eq "$(stat -c %a "$root/etc/resolv.conf")" 644
+    expect "bound: address" grep -q "ifconfig wlan0 10.0.0.9 netmask 255.255.255.0" "$root/ev/wifi.log"
+    expect "bound: route" grep -q "route add default gw 10.0.0.1 dev wlan0" "$root/ev/wifi.log"
+    echo 'nameserver 9.9.9.9 # eth0' >> "$root/etc/resolv.conf"
+    script_env interface=wlan0 ip=10.0.0.10 router=10.0.0.1 dns=10.0.0.1 "$bbdir/busybox" sh "$s" renew > /dev/null
+    expect "renew: lease updated" eq "$(head -n 1 "$root/run/funeos-wifi/lease")" "ip 10.0.0.10"
+    expect "renew: one wlan0 line, others kept" eq "$(grep -c '# wlan0$' "$root/etc/resolv.conf") $(grep -c '# eth0$' "$root/etc/resolv.conf")" "1 1"
+    script_env interface=wlan0 "$bbdir/busybox" sh "$s" deconfig > /dev/null
+    expect "deconfig: lease gone" test ! -e "$root/run/funeos-wifi/lease"
+    expect "deconfig: no wlan0 line" eq "$(cat "$root/etc/resolv.conf")" "nameserver 9.9.9.9 # eth0"
+    expect "deconfig: address cleared" grep -q "ifconfig wlan0 0.0.0.0" "$root/ev/wifi.log"
+    finish v1_wifi_script
+}
+
+t_v1_wifi_quit() {
+    mkroot v1_wifi_quit
+    wifi_root
+    wifi_run up > /dev/null
+    launch
+    expect "started" until_true 8 starts_ge 1
+    bb "$launcher" stop
+    expect "launcher ended" until_true 8 no_lock
+    expect "stop: the radio down" until_true 4 wifi_down
+    new_boot
+    mkroot v1_wifi_quit "wait 1 segv"
+    wifi_root
+    echo "$(v1_id) 3" > "$root/data/funeos/crashnet"
+    wifi_run up > /dev/null
+    launch
+    expect "crash net: launcher ended" until_true 30 no_lock_after 3
+    expect "crash net: no funeos after" grep -q "crashed again after recovery, no funeos" "$root/tmp/funeos.log"
+    expect "crash net: the radio down" until_true 4 wifi_down
+    finish v1_wifi_quit
+}
+
 tests=$(declare -F | awk '{print $3}' | grep '^t_' | sed 's/^t_//' | if [[ $board == v1 ]]; then grep '^v1_'; else grep -v '^v1_'; fi)
 [[ $# -gt 0 ]] && tests="$*"
 mkdir -p "$repo/bench/out"

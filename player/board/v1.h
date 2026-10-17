@@ -38,6 +38,7 @@ constexpr const char* kCtlDre = "DRE_EN";
 constexpr bool kHasDre = true;
 constexpr bool kHasNav = true;
 constexpr bool kHasSize = true;
+constexpr bool kHasWifi = true;
 constexpr unsigned kNumidMute = 0, kNumidPort = 0, kNumidFilter = 0;
 constexpr bool kMixerStrict = true;
 constexpr bool kMixerReadback = false;

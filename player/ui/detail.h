@@ -169,6 +169,7 @@ public:
     uint32_t album() const { return album_; }
     void set_battery(const int* b) { battery_ = b; }
     void set_bluetooth(const bool* b) { bt_glyph_ = b; }
+    void set_wifi(const int* level) { wifi_glyph_ = level; }
     void set_clock(const std::string* clock, const bool* percent)
     {
         clock_ = clock;
@@ -176,7 +177,7 @@ public:
     }
     bool status_stale() const
     {
-        return (battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_) ||
+        return (battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_) || (wifi_glyph_ && *wifi_glyph_ != wifi_drawn_) ||
                (clock_ && *clock_ != clock_drawn_) || (percent_ && *percent_ != percent_drawn_);
     }
     pos64 dock() const { return std::max<pos64>(0, list_.lift() - kShrink); }
@@ -203,6 +204,8 @@ private:
     int battery_drawn_ = -2;
     const bool* bt_glyph_ = nullptr;
     bool bt_drawn_ = false;
+    const int* wifi_glyph_ = nullptr;
+    int wifi_drawn_ = -1;
     const std::string* clock_ = nullptr;
     const bool* percent_ = nullptr;
     std::string clock_drawn_;

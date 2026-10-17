@@ -35,6 +35,7 @@ power|playKey|playKey|choice|PLAY KEY|nowPlaying,previous,doublePrevious|NOW PLA
 system|usbMode|usbMode|draft|USB MODE|storage,dock,audio|STORAGE,DOCK,AUDIO||||
 system|usbStorage|-|action|USB STORAGE||||||
 system|dateTime|-|draft|DATE/TIME||2026-10-16 23:59||||
+system|wifi|-|info|WI-FI||12 SAVED||||readOnly,boardOnly
 system|companion|companion|toggle|PHONE APP|off,on|OFF,ON||||
 system|companionPair|-|action|PAIR PHONE APP||||||readOnly
 system|about|-|info|ABOUT||20261016.9d125d2||||readOnly

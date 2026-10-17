@@ -603,3 +603,5 @@ large.type.settingsSub.size 16 u
 large.type.dialogItem.size 22 u
 large.type.toastArtist.size 14 u
 large.type.toastTitle.size 20 u
+wifi.levelHigh -60 dbm
+wifi.levelMid -70 dbm

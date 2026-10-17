@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "../lib/art.h"
 #include "session.h"
 
 namespace fd {
@@ -22,6 +23,7 @@ class Snapshot;
 struct PlaylistSet;
 struct PushDone;
 struct LrcDone;
+struct GetDone;
 struct BtEvent;
 
 struct LinkSig {
@@ -105,6 +107,9 @@ private:
     void lyrics(Peer& p, LinkCommand& c, int64_t now);
     void lyrics_done(LrcDone& d, int64_t now);
     void probe_lyrics();
+    void art_get(Peer& p, LinkCommand& c, int64_t now);
+    void art_get_done(GetDone& d, int64_t now);
+    void art_reply(Peer& p, const LinkCommand& c, uint32_t offset, bool has_have, uint32_t have, int64_t now);
     Peer* peer(uint32_t gen);
     uint32_t lib_rev();
     bool feature(int bit) const { return (hello_.features >> bit) & 1; }
@@ -121,8 +126,16 @@ private:
                uint32_t total, const std::function<void(uint32_t, LinkWriter&)>& rec, int64_t now);
 
     struct Pending {
-        uint32_t id = 0, gen = 0, offset = 0, count = 0;
+        uint32_t id = 0, gen = 0, offset = 0, count = 0, have = 0;
+        bool has_have = false;
         LinkCommand c;
+    };
+    struct ArtCache {
+        bool ok = false;
+        uint64_t track = 0;
+        uint32_t rev = 0;
+        int px = 0;
+        ArtJpeg jpg;
     };
 
     App& app_;
@@ -149,6 +162,7 @@ private:
     std::set<uint64_t> lyr_asked_;
     uint32_t lyr_rev_ = 0;
     bool lyr_held_ = false;
+    ArtCache art_cache_;
 };
 
 bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now);

@@ -30,6 +30,16 @@ constexpr int kThumbSizes[] = {px(tok::tileL), px(tok::qpTile), px(tok::npArt), 
 constexpr int kThumbCount = (int)(sizeof kThumbSizes / sizeof kThumbSizes[0]);
 
 enum class ArtStatus { Ok, Capped, Failed };
+enum class GetCode { Ok, NotFound, Busy };
+
+constexpr int kArtGetQuality = 85;
+
+struct ArtJpeg {
+    std::vector<uint8_t> bytes;
+    int side = 0;
+    uint32_t crc = 0;
+    size_t arena_peak = 0;
+};
 
 struct ArtSource {
     uint64_t id = 0;
@@ -52,6 +62,8 @@ struct Thumbs {
 ArtStatus decode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, Arena& arena, Thumbs& out, std::string* why);
 ArtStatus decode_art_mem(const uint8_t* p, size_t n, Arena& arena, Thumbs& out, std::string* why);
 ArtStatus decode_backdrop(const uint8_t* p, size_t n, int w, int h, Arena& arena, Image& out, std::string* why);
+GetCode encode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, int px, Arena& arena, ArtJpeg& out,
+                   const std::atomic<bool>* stop, std::string* why);
 
 std::string thumb_path(const std::string& root, int px, uint64_t id);
 std::vector<uint8_t> thumb_encode(const ArtSource& s, int px, const std::vector<uint32_t>& mem);
@@ -106,6 +118,21 @@ struct LrcDone {
     std::vector<uint64_t> asked;
 };
 
+struct GetJob {
+    uint32_t id = 0;
+    std::shared_ptr<const Snapshot> snap;
+    uint32_t track = ~0u;
+    int px = 0;
+};
+
+struct GetDone {
+    uint32_t id = 0;
+    GetCode code = GetCode::Ok;
+    uint64_t track = 0;
+    int px = 0;
+    ArtJpeg jpg;
+};
+
 struct BackdropDone {
     uint64_t key = 0;
     uint32_t crc = 0;
@@ -135,6 +162,9 @@ public:
         return held_;
     }
     bool take_lyrics(LrcDone& out);
+    void art_get(GetJob j);
+    bool take_get(GetDone& out);
+    uint32_t encoded() const { return encoded_.load(); }
     bool running() const { return th_.joinable(); }
     bool take_file(FileRead& out);
     void set_artists(int w, int h, uint32_t chunk, uint32_t max_bytes, uint64_t cap);
@@ -185,6 +215,8 @@ private:
     void decode_backdrop_job(uint64_t key, uint32_t crc);
     void stat_card();
     void lrc_job(LrcJob& j);
+    void get_job(GetJob& j);
+    void get_busy(const GetJob& j);
     void lrc_busy(const LrcJob& j);
     std::vector<LrcLine> store_lyrics(const Snapshot& s, uint32_t t, const std::string& beside);
     void publish_keys();
@@ -212,6 +244,10 @@ private:
     std::deque<LrcJob> lrcs_;
     std::deque<LrcDone> lrc_done_;
     std::atomic<uint32_t> lyric_jobs_{0};
+    std::deque<GetJob> gets_;
+    std::deque<GetDone> get_done_;
+    std::atomic<bool> holding_{false};
+    std::atomic<uint32_t> encoded_{0};
     std::vector<std::pair<uint64_t, uint32_t>> keys_;
     uint64_t bd_want_ = 0, cap_ = 0;
     int bd_w_ = 0, bd_h_ = 0;

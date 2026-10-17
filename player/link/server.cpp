@@ -239,6 +239,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
     }
     if (c.type == m::LRC_PUT || c.type == m::LRC_DEL)
         return lyrics(*p, c, now);
+    if (c.type == m::ART_GET)
+        return art_get(*p, c, now);
     if (library(*p, c, now))
         return;
     if (c.type >= m::IMG_BEGIN && c.type <= m::IMG_ABORT)
@@ -631,7 +633,7 @@ uint64_t link_features(bool art)
     namespace f = proto::feature;
     uint64_t m = 1ull << f::settings | 1ull << f::eq | 1ull << f::library | 1ull << f::queue | 1ull << f::clockAuto;
     if (art)
-        m |= 1ull << f::image | 1ull << f::lyrics;
+        m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art;
     return m;
 }
 

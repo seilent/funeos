@@ -34,7 +34,8 @@ pid_t spawn(const std::vector<std::string>& argv, int out_fd)
     sigset_t none, def;
     sigemptyset(&none);
     sigemptyset(&def);
-    sigaddset(&def, SIGPIPE);
+    for (int sig : {SIGHUP, SIGINT, SIGQUIT, SIGPIPE, SIGALRM, SIGTERM, SIGUSR1, SIGUSR2, SIGCHLD})
+        sigaddset(&def, sig);
     posix_spawnattr_setsigmask(&at, &none);
     posix_spawnattr_setsigdefault(&at, &def);
     posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);

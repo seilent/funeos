@@ -8,6 +8,7 @@
 #include "../lib/persist.h"
 #include "../lib/util.h"
 #include "accent.h"
+#include "player.h"
 
 namespace fd {
 
@@ -151,6 +152,8 @@ std::string prefs_text(const Prefs& p)
     if (board::kHasSize)
         kv("size", p.size == UiSize::Large ? "large" : "standard");
     kv("balance", std::to_string(p.balance));
+    if (board::kVolumeCurve)
+        kv("volumeLaw", "steps");
     kv("maxVolume", std::to_string(p.max_volume));
     kv("powerOnVolume", std::to_string(p.power_on_volume));
     kv("replaygain", kReplayGains[(int)p.replaygain]);
@@ -170,6 +173,8 @@ std::string prefs_text(const Prefs& p)
 Prefs parse_prefs(const std::string& text)
 {
     Prefs p;
+    bool steps = false, has_max = false, has_power = false;
+    int max_in = 0, power_in = 0;
     size_t at = 0;
     while (at < text.size()) {
         size_t nl = text.find('\n', at);
@@ -254,6 +259,8 @@ Prefs parse_prefs(const std::string& text)
             for (int i = 0; i < 3; i++)
                 if (v == kUsbModes[i])
                     p.usb_mode = (UsbMode)i;
+        } else if (k == "volumeLaw") {
+            steps = v == "steps";
         } else if (!parse_int(v, n)) {
             continue;
         } else if (k == "volumeStep") {
@@ -272,13 +279,29 @@ Prefs parse_prefs(const std::string& text)
         } else if (k == "balance") {
             p.balance = std::max(-balance_limit(), std::min(balance_limit(), n));
         } else if (k == "maxVolume") {
-            p.max_volume = nearest(token_steps(tok::settings_maxVolumeSteps), n);
+            has_max = true;
+            max_in = n;
         } else if (k == "powerOnVolume") {
-            p.power_on_volume = nearest(token_steps(tok::settings_powerOnSteps), n);
+            has_power = true;
+            power_in = n;
         } else if (k == "crossfade") {
             p.crossfade_s = nearest(token_steps(tok::settings_crossfadeSteps), n);
         }
     }
+    auto volume_in = [&](const char* list, int v) {
+        std::vector<int> l = token_steps(list);
+        if (!board::kVolumeCurve || steps)
+            return nearest(l, v);
+        int old = (std::clamp(v, 0, 100) * fa::kMaxVolume + 50) / 100, best = -1;
+        for (int s : l)
+            if ((s > 0 || v <= 0) && (best < 0 || std::abs(percent_volume(s) - old) < std::abs(percent_volume(best) - old)))
+                best = s;
+        return best < 0 ? nearest(l, v) : best;
+    };
+    if (has_max)
+        p.max_volume = volume_in(tok::settings_maxVolumeSteps, max_in);
+    if (has_power)
+        p.power_on_volume = volume_in(tok::settings_powerOnSteps, power_in);
     return p;
 }
 

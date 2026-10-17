@@ -1,6 +1,7 @@
 #include "player.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <cstdio>
@@ -9,6 +10,7 @@
 
 #include "../audio/src/dsdrate.h"
 #include "../audio/src/state.h"
+#include "../board/board.h"
 #include "../core/fx.h"
 #include "../core/log.h"
 #include "../lib/persist.h"
@@ -28,12 +30,41 @@ std::vector<uint8_t> bytes(const std::string& s) { return std::vector<uint8_t>(s
 
 }
 
-int volume_percent(int control) { return (std::clamp(control, 0, fa::kMaxVolume) * 100 + fa::kMaxVolume / 2) / fa::kMaxVolume; }
+constexpr int kVolumeSpan = -board::kVolumeFloorDb2;
+static_assert(!board::kVolumeCurve || (99 <= kVolumeSpan && kVolumeSpan <= 198), "step 1 sits from -49.5 to -99 dB");
+
+constexpr std::array<uint8_t, 101> volume_table()
+{
+    std::array<uint8_t, 101> t{};
+    if (!board::kVolumeCurve)
+        return t;
+    int n = fa::kMaxVolume - kVolumeSpan;
+    for (int s = 1; s <= 100; s++) {
+        t[(size_t)s] = (uint8_t)n;
+        n += s <= kVolumeSpan - 99 ? 2 : 1;
+    }
+    return t;
+}
+
+constexpr std::array<uint8_t, 101> kVolumeSteps = volume_table();
+
+int volume_percent(int control)
+{
+    if constexpr (board::kVolumeCurve) {
+        if (control <= 0)
+            return 0;
+        int s = 100;
+        while (s > 1 && kVolumeSteps[(size_t)s] > control)
+            s--;
+        return s;
+    }
+    return (std::clamp(control, 0, fa::kMaxVolume) * 100 + fa::kMaxVolume / 2) / fa::kMaxVolume;
+}
 
 int volume_step(int control, int detents, int pct)
 {
     int p = std::clamp(volume_percent(control) + detents * pct, 0, 100);
-    int v = (p * fa::kMaxVolume + 50) / 100;
+    int v = percent_volume(p);
     if (detents > 0 && v <= control)
         v = control + 1;
     if (detents < 0 && v >= control)
@@ -41,7 +72,12 @@ int volume_step(int control, int detents, int pct)
     return std::clamp(v, 0, fa::kMaxVolume);
 }
 
-int percent_volume(int pct) { return (std::clamp(pct, 0, 100) * fa::kMaxVolume + 50) / 100; }
+int percent_volume(int pct)
+{
+    if constexpr (board::kVolumeCurve)
+        return kVolumeSteps[(size_t)std::clamp(pct, 0, 100)];
+    return (std::clamp(pct, 0, 100) * fa::kMaxVolume + 50) / 100;
+}
 
 int replay_gain(const LibTrack& t, ReplayGain mode)
 {

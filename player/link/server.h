@@ -171,7 +171,7 @@ private:
     uint32_t schema_rev_ = 0, settings_rev_ = 0, prefs_seen_ = 0, eq_seen_ = 0;
     bool prefs_fresh_ = false, eq_fresh_ = false, draft_wait_ = false;
     int64_t schema_at_ = -1;
-    std::map<uint64_t, bool> lyr_;
+    std::map<uint64_t, LrcHave> lyr_;
     std::set<uint64_t> lyr_asked_;
     uint32_t lyr_rev_ = 0;
     bool lyr_held_ = false;

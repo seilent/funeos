@@ -114,7 +114,7 @@ struct LrcDone {
     LrcJob::Kind kind = LrcJob::Put;
     uint32_t id = 0;
     LrcCode code = LrcCode::Ok;
-    std::vector<std::pair<uint64_t, bool>> flags;
+    std::vector<std::pair<uint64_t, LrcHave>> flags;
     std::vector<uint64_t> asked;
 };
 
@@ -176,6 +176,7 @@ public:
     void lyrics(LrcJob j);
     bool take_lyrics(LrcDone& out);
     uint32_t lyric_jobs() const { return lyric_jobs_.load(); }
+    LyricsFound lyrics_for(const Snapshot& s, uint32_t t, const std::string& beside);
     bool held()
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -256,8 +257,6 @@ private:
     void upd_sweep();
     void get_busy(const GetJob& j);
     void lrc_busy(const LrcJob& j);
-    std::vector<LrcLine> store_lyrics(const Snapshot& s, uint32_t t, const std::string& beside,
-                                      std::vector<std::string>* plain = nullptr);
     void publish_keys();
     void time_job(Timing& t, int64_t start, std::initializer_list<int64_t> parts);
     void log_timing(int64_t now, bool all);

@@ -41,7 +41,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "3"},
+    {"minor", "4"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -266,6 +266,7 @@ inline constexpr Tag kTags[] = {
     {"STATE", 30, "maxVolumePct", "u8", Kind::U8, false},
     {"STATE", 31, "favorite", "bool", Kind::Bool, false},
     {"STATE", 32, "snapRev", "u32", Kind::U32, false},
+    {"STATE", 33, "lyricsPlain", "bool", Kind::Bool, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -418,6 +419,7 @@ inline constexpr Tag kTags[] = {
     {"QueueItem", 5, "album", "str", Kind::Str, false},
     {"QueueItem", 6, "durationMs", "u32", Kind::U32, false},
     {"QueueItem", 7, "lyrics", "bool", Kind::Bool, false},
+    {"QueueItem", 8, "lyricsPlain", "bool", Kind::Bool, false},
     {"LibRow", 1, "name", "str", Kind::Str, false},
     {"LibRow", 2, "count", "u32", Kind::U32, false},
     {"LibRow", 3, "first", "u64", Kind::U64, false},
@@ -426,12 +428,12 @@ inline constexpr Tag kTags[] = {
     {"ImgEntry", 1, "name", "str", Kind::Str, false},
     {"ImgEntry", 2, "mbid", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 214;
+inline constexpr int kTagCount = 216;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 3;
+inline constexpr int64_t minor = 4;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -691,6 +693,7 @@ inline constexpr uint8_t lyrics = 29;
 inline constexpr uint8_t maxVolumePct = 30;
 inline constexpr uint8_t favorite = 31;
 inline constexpr uint8_t snapRev = 32;
+inline constexpr uint8_t lyricsPlain = 33;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;
@@ -921,6 +924,7 @@ inline constexpr uint8_t mbids = 4;
 inline constexpr uint8_t album = 5;
 inline constexpr uint8_t durationMs = 6;
 inline constexpr uint8_t lyrics = 7;
+inline constexpr uint8_t lyricsPlain = 8;
 }
 namespace LibRow {
 inline constexpr uint8_t name = 1;

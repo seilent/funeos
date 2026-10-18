@@ -5145,7 +5145,9 @@ LinkSig App::link_sig(int64_t now) const
     if (lib && i < lib->tracks()) {
         s.track = lib->track(i).id;
         if (lyrics_.track == i && !lyrics_.pending && !lib->track(i).sub)
-            s.lyrics = lyrics_.lines.empty() ? 0 : 1;
+            s.lyrics = (int)(!lyrics_.lines.empty() ? LrcHave::Synced
+                             : lyrics_.plain.empty() ? LrcHave::None
+                                                     : LrcHave::Plain);
         if (favs_ && favs_->ready() && !storage_ && link_card_mounted())
             s.favorite = favs_->has(i) ? 1 : 0;
     }
@@ -5203,7 +5205,7 @@ void App::link_state(LinkWriter& w, uint32_t lib_rev, int64_t now) const
     }
     w.u32(t::sleepLeftS, sleep_at_ > now ? (uint32_t)((sleep_at_ - now + 999) / 1000) : 0);
     if (s.lyrics >= 0)
-        w.flag(t::lyrics, s.lyrics != 0);
+        w.flag(t::lyrics, s.lyrics == (int)LrcHave::Synced).flag(t::lyricsPlain, s.lyrics == (int)LrcHave::Plain);
     if (s.favorite >= 0)
         w.flag(t::favorite, s.favorite != 0);
 }

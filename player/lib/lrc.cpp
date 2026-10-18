@@ -106,7 +106,7 @@ std::vector<LrcLine> lrc_parse(const uint8_t* p, size_t n, std::vector<std::stri
     while (a < text.size()) {
         size_t b = text.find_first_of("\r\n", a);
         std::string_view line = std::string_view(text).substr(a, b == std::string::npos ? std::string::npos : b - a);
-        a = b == std::string::npos ? text.size() : b + 1;
+        a = b == std::string::npos ? text.size() : b + 1 + (text.compare(b, 2, "\r\n") == 0);
         stamps.clear();
         size_t i = 0;
         while (i < line.size() && (line[i] == ' ' || line[i] == '\t'))

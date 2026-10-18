@@ -6,7 +6,7 @@ namespace fd {
 
 constexpr uint64_t kLrcStoreCap = 16u << 20;
 
-enum class LrcCode : uint8_t { Ok, BadValue, NoSpace, ReadOnly, WriteError, Busy };
+enum class LrcCode : uint8_t { Ok, BadValue, NoSpace, ReadOnly, WriteError, Busy, Synced };
 
 std::string lrc_store_dir(const std::string& root);
 std::string lrc_store_path(const std::string& root, const std::string& rel);

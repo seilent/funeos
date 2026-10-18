@@ -27,9 +27,14 @@ std::string lrc_store_path(const std::string& root, const std::string& rel)
 LrcCode lrc_store_put(const std::string& root, const std::string& rel, const std::string& text, uint64_t cap,
                       int64_t now_s)
 {
-    if (lrc_parse((const uint8_t*)text.data(), text.size()).empty())
+    std::vector<std::string> plain;
+    bool synced = !lrc_parse((const uint8_t*)text.data(), text.size(), &plain).empty();
+    if (!synced && plain.empty())
         return LrcCode::BadValue;
     std::string path = lrc_store_path(root, rel);
+    std::vector<uint8_t> old;
+    if (!synced && read_file(path, old, kLrcCap) && !lrc_parse(old.data(), old.size()).empty())
+        return LrcCode::Synced;
     errno = 0;
     if (!mkdirs(dir_of(path)) || !write_atomic(path, text.data(), text.size(), path + ".part")) {
         int err = errno;

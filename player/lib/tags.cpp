@@ -7,6 +7,7 @@
 #include <strings.h>
 #include <unistd.h>
 
+#include "lrc.h"
 #include "ogg.h"
 #include "util.h"
 
@@ -31,6 +32,7 @@ constexpr int kGenreCount = (int)(sizeof kGenres / sizeof kGenres[0]);
 struct Reader {
     int fd;
     uint64_t size;
+    bool lyrics = false;
 
     bool get(uint64_t off, void* buf, size_t n) const
     {
@@ -134,11 +136,38 @@ std::string genre_name(const std::string& g)
 }
 
 struct Fields {
+    bool lyrics_on = false;
     std::string title, album, album_artist, genre, track, disc, date;
     std::vector<std::string> artist, artists, mbids;
     std::string gain[4], r128[2], cuesheet;
+    std::vector<std::string> lyrics[2];
     bool opus = false;
 };
+
+constexpr size_t kLyricRaw = kLrcCap + 512;
+constexpr size_t kLyricBytes = 4 * kLrcCap;
+
+size_t lyric_raw(int enc) { return enc == 1 || enc == 2 ? 2 * kLyricRaw : kLyricRaw; }
+
+void lyric(Fields& f, int k, std::string v)
+{
+    size_t kept = 0;
+    for (const std::vector<std::string>& l : f.lyrics)
+        for (const std::string& x : l)
+            kept += x.size();
+    if (f.lyrics_on && !v.empty() && v.size() <= kLrcCap && kept + v.size() <= kLyricBytes)
+        f.lyrics[k].push_back(std::move(v));
+}
+
+size_t lyrics_key(const char* k, size_t n)
+{
+    for (const char* name : {"LYRICS=", "UNSYNCEDLYRICS="}) {
+        size_t len = strlen(name);
+        if (n >= len && strncasecmp(k, name, len) == 0)
+            return len;
+    }
+    return 0;
+}
 
 const char* kGainKeys[] = {"REPLAYGAIN_TRACK_GAIN", "REPLAYGAIN_ALBUM_GAIN", "REPLAYGAIN_TRACK_PEAK",
                            "REPLAYGAIN_ALBUM_PEAK", "R128_TRACK_GAIN",       "R128_ALBUM_GAIN"};
@@ -263,6 +292,42 @@ void comment(Fields& f, const std::string& kv)
         set_if_empty(f.date, v);
     else if (k == "CUESHEET")
         set_if_empty(f.cuesheet, v);
+    else if (k == "LYRICS")
+        lyric(f, 0, v);
+    else if (k == "UNSYNCEDLYRICS")
+        lyric(f, 1, v);
+}
+
+template <class Get>
+void vorbis_block(Get& get, uint64_t n, Fields& f)
+{
+    uint8_t w[4];
+    if (n < 4 || !get(0, w, 4))
+        return;
+    uint64_t q = 4 + (uint64_t)le32(w);
+    if (q + 4 > n || !get(q, w, 4))
+        return;
+    uint32_t count = le32(w);
+    q += 4;
+    std::string kv;
+    char key[15];
+    for (uint32_t i = 0; i < count && q + 4 <= n && get(q, w, 4); i++) {
+        uint64_t cl = le32(w);
+        q += 4;
+        if (cl > n - q)
+            break;
+        size_t kn = (size_t)std::min<uint64_t>(cl, sizeof key);
+        if (f.lyrics_on && (cl > kLyricRaw || !get(q, key, kn) || !lyrics_key(key, kn))) {
+            q += cl;
+            continue;
+        }
+        kv.resize((size_t)cl);
+        if (cl && !get(q, &kv[0], (size_t)cl))
+            break;
+        q += cl;
+        if (utf8_valid(kv.data(), kv.size()))
+            comment(f, kv);
+    }
 }
 
 void finish(Fields& f, Tags& t)
@@ -287,6 +352,8 @@ void finish(Fields& f, Tags& t)
             (i ? t.album_peak : t.track_peak) = peak;
     }
     t.cue_text = f.cuesheet;
+    t.lyrics = std::move(f.lyrics[0]);
+    t.lyrics.insert(t.lyrics.end(), f.lyrics[1].begin(), f.lyrics[1].end());
 }
 
 void picture(Tags& t, ArtKind k, uint64_t off, uint64_t len, int type, int& best)
@@ -376,6 +443,135 @@ void id3_txxx(Fields& f, const std::vector<uint8_t>& b)
         mbid_tag(f, v);
 }
 
+void unsync_decode(std::vector<uint8_t>& b, size_t from)
+{
+    size_t o = from;
+    uint8_t prev = 0;
+    for (size_t i = from; i < b.size(); i++) {
+        uint8_t c = b[i];
+        if (!(i > from && prev == 0xFF && c == 0))
+            b[o++] = c;
+        prev = c;
+    }
+    b.resize(o);
+}
+
+size_t id3_extra(int ver, uint16_t flags)
+{
+    if (ver == 3)
+        return flags & 0x20 ? 1 : 0;
+    return ver == 4 ? (flags & 0x40 ? 1 : 0) + (flags & 0x01 ? 4 : 0) : 0;
+}
+
+void id3_lyrics(Fields& f, std::vector<uint8_t>& b, int ver, uint16_t flags, bool tag_unsync)
+{
+    size_t at = id3_extra(ver, flags);
+    if (ver == 4 && ((flags & 0x02) || tag_unsync))
+        unsync_decode(b, std::min(at, b.size()));
+    if (b.size() < at + 4)
+        return;
+    int enc = b[at];
+    size_t p = at + 4, used = 0;
+    id3_text(b.data() + p, b.size() - p, enc, &used);
+    p += used;
+    lyric(f, 0, id3_text(b.data() + p, b.size() - p, enc));
+}
+
+struct Unsync {
+    const Reader& r;
+    uint64_t pos, end;
+    uint8_t buf[4096];
+    size_t have = 0, at = 0;
+    bool ff = false;
+
+    bool fill()
+    {
+        size_t n = (size_t)std::min<uint64_t>(sizeof buf, end - pos);
+        if (!n || !r.get(pos, buf, n))
+            return false;
+        pos += n;
+        have = n;
+        at = 0;
+        return true;
+    }
+
+    bool byte(uint8_t& c)
+    {
+        for (;;) {
+            if (at == have && !fill())
+                return false;
+            c = buf[at++];
+            bool drop = ff && c == 0;
+            ff = c == 0xFF;
+            if (!drop)
+                return true;
+        }
+    }
+
+    bool read(uint8_t* d, size_t n)
+    {
+        for (size_t i = 0; i < n; i++)
+            if (!byte(d[i]))
+                return false;
+        return true;
+    }
+
+    bool skip(uint64_t n)
+    {
+        while (n) {
+            if (at == have && !fill())
+                return false;
+            if (ff && buf[at] == 0) {
+                ff = false;
+                at++;
+                continue;
+            }
+            size_t take = (size_t)std::min<uint64_t>(n, have - at);
+            const uint8_t* p = (const uint8_t*)memchr(buf + at, 0xFF, take);
+            size_t k = p ? (size_t)(p - (buf + at)) + 1 : take;
+            ff = p != nullptr;
+            at += k;
+            n -= k;
+        }
+        return true;
+    }
+};
+
+void id3_unsync_lyrics(const Reader& r, uint64_t pos, uint64_t end, int ver, bool ext, Fields& f)
+{
+    Unsync u{r, pos, end};
+    uint8_t fh[10];
+    if (ext && (!u.read(fh, 4) || !u.skip(be32(fh))))
+        return;
+    size_t hdr = ver == 2 ? 6 : 10;
+    std::vector<uint8_t> buf;
+    while (u.read(fh, hdr) && fh[0] != 0) {
+        uint32_t len = ver == 2 ? be24(fh + 3) : be32(fh + 4);
+        uint16_t flags = ver == 2 ? 0 : be16(fh + 8);
+        bool uslt = ver == 2 ? memcmp(fh, "ULT", 3) == 0 : memcmp(fh, "USLT", 4) == 0;
+        if (len == 0)
+            return;
+        size_t extra = id3_extra(ver, flags);
+        if (!uslt || (flags & 0xC0) || len <= extra) {
+            if (!u.skip(len))
+                return;
+            continue;
+        }
+        buf.resize(extra + 1);
+        if (!u.read(buf.data(), buf.size()))
+            return;
+        if (len > lyric_raw(buf[extra]) + extra) {
+            if (!u.skip(len - buf.size()))
+                return;
+            continue;
+        }
+        buf.resize(len);
+        if (!u.read(buf.data() + extra + 1, len - extra - 1))
+            return;
+        id3_lyrics(f, buf, ver, flags, false);
+    }
+}
+
 uint64_t parse_id3v2(const Reader& r, uint64_t base, Fields& f, Tags& t, int& best)
 {
     uint8_t h[10];
@@ -388,6 +584,10 @@ uint64_t parse_id3v2(const Reader& r, uint64_t base, Fields& f, Tags& t, int& be
     uint64_t pos = base + 10, end = base + 10 + size;
     if (end > r.size)
         end = r.size;
+    if (unsync_all && r.lyrics) {
+        id3_unsync_lyrics(r, pos, end, ver, ver == 3 && (h[5] & 0x40), f);
+        return total;
+    }
     if ((h[5] & 0x40) && ver >= 3) {
         uint8_t e[4];
         if (!r.get(pos, e, 4))
@@ -412,6 +612,17 @@ uint64_t parse_id3v2(const Reader& r, uint64_t base, Fields& f, Tags& t, int& be
         bool compressed = ver == 3 ? (flags & 0xC0) != 0 : ver == 4 ? (flags & 0x0C) != 0 : false;
         bool unsync = unsync_all || (ver == 4 && (flags & 0x02));
         if (compressed)
+            continue;
+        if (r.lyrics && (id == "USLT" || id == "ULT")) {
+            size_t extra = id3_extra(ver, flags);
+            uint8_t enc;
+            bool fu = ver == 4 && ((flags & 0x02) || (h[5] & 0x80));
+            if (len > extra && r.get(data + extra, &enc, 1) && len <= lyric_raw(enc) * (fu ? 2 : 1) + extra &&
+                r.block(data, len, buf))
+                id3_lyrics(f, buf, ver, flags, h[5] & 0x80);
+            continue;
+        }
+        if (r.lyrics)
             continue;
         bool pic = id == "APIC" || id == "PIC";
         if (pic) {
@@ -519,7 +730,7 @@ bool flac(const Reader& r, uint64_t start, Tags& t)
     uint8_t h[4];
     if (!r.get(start, h, 4) || memcmp(h, "fLaC", 4) != 0)
         return false;
-    Fields f;
+    Fields f{r.lyrics};
     int best = 0;
     uint64_t pos = start + 4;
     std::vector<uint8_t> buf;
@@ -542,27 +753,17 @@ bool flac(const Reader& r, uint64_t start, Tags& t)
                 if (rate)
                     t.dur_ms = (uint32_t)(total * 1000 / rate);
             }
+        } else if (type == 4 && r.lyrics) {
+            auto get = [&r, data](uint64_t o, void* b, size_t k) { return r.get(data + o, b, k); };
+            vorbis_block(get, len, f);
         } else if (type == 4 && r.block(data, len, buf)) {
-            const uint8_t* p = buf.data();
-            size_t n = buf.size(), q = 0;
-            if (n >= 4) {
-                uint32_t vl = le32(p);
-                q = 4 + (size_t)vl;
-                if (vl <= n - 4 && q + 4 <= n) {
-                    uint32_t count = le32(p + q);
-                    q += 4;
-                    for (uint32_t i = 0; i < count && q + 4 <= n; i++) {
-                        uint32_t cl = le32(p + q);
-                        q += 4;
-                        if (cl > n - q)
-                            break;
-                        std::string kv((const char*)p + q, cl);
-                        q += cl;
-                        if (utf8_valid(kv.data(), kv.size()))
-                            comment(f, kv);
-                    }
-                }
-            }
+            auto get = [&buf](uint64_t o, void* b, size_t k) {
+                if (o > buf.size() || k > buf.size() - o)
+                    return false;
+                memcpy(b, buf.data() + o, k);
+                return true;
+            };
+            vorbis_block(get, buf.size(), f);
         } else if (type == 5 && len <= kTextCap) {
             t.cue_block.resize(len);
             if (!r.get(data, t.cue_block.data(), len))
@@ -689,7 +890,7 @@ bool ogg(const Reader& r, Tags& t, uint64_t target, std::vector<uint8_t>* image)
     if (rate < 1 || rate > 768000)
         rate = 0;
     uint32_t preskip = opus ? le16(h + 10) : 0;
-    Fields f;
+    Fields f{r.lyrics};
     f.opus = opus;
     int best = 0;
     const char* magic = opus ? "OpusTags" : "\x03vorbis";
@@ -712,7 +913,7 @@ bool ogg(const Reader& r, Tags& t, uint64_t target, std::vector<uint8_t>* image)
                 ogg_picture_value(p, len - kn, at, t, best, target, image);
                 if (image && at == target)
                     return true;
-            } else if (image || len > kTextCap) {
+            } else if (image || len > kTextCap || (r.lyrics && (len > kLyricRaw || !lyrics_key(key, kn)))) {
                 if (!p.skip(len - kn))
                     break;
             } else {
@@ -730,7 +931,7 @@ bool ogg(const Reader& r, Tags& t, uint64_t target, std::vector<uint8_t>* image)
     t.rate = rate;
     t.codec = opus ? Codec::Opus : Codec::Vorbis;
     uint64_t g;
-    if (rate && ogg_last_granule(r.fd, r.size, p.serial(), g) && g < (1ull << 48)) {
+    if (rate && !r.lyrics && ogg_last_granule(r.fd, r.size, p.serial(), g) && g < (1ull << 48)) {
         g = opus ? (g > preskip ? g - preskip : 0) : g;
         t.dur_ms = (uint32_t)std::min<uint64_t>(g * 1000 / rate, 0xFFFFFFFFu);
     }
@@ -784,9 +985,11 @@ void mpeg_duration(const Reader& r, uint64_t start, uint64_t end, Tags& t)
     }
 }
 
+void parse_apev2(const Reader& r, uint64_t end, Fields& f, Tags& t, int& best);
+
 bool mp3(const Reader& r, Tags& t)
 {
-    Fields f;
+    Fields f{r.lyrics};
     int best = 0;
     uint64_t start = 0;
     for (int k = 0; k < 4; k++) {
@@ -800,7 +1003,10 @@ bool mp3(const Reader& r, Tags& t)
     uint8_t tail[3];
     if (r.size >= 128 && r.get(r.size - 128, tail, 3) && memcmp(tail, "TAG", 3) == 0)
         end -= 128;
-    mpeg_duration(r, start, end, t);
+    if (r.lyrics)
+        parse_apev2(r, end, f, t, best);
+    else
+        mpeg_duration(r, start, end, t);
     t.codec = Codec::Mp3;
     finish(f, t);
     return true;
@@ -900,7 +1106,8 @@ struct Mp4 {
                 return;
             }
             std::vector<uint8_t> buf;
-            if (kind != 1 || !r.block(v, (size_t)n, buf))
+            bool skip = r.lyrics && (strcmp(type, "\xA9lyr") != 0 || n > kLyricRaw);
+            if (kind != 1 || skip || !r.block(v, (size_t)n, buf))
                 return;
             std::string s = trim(std::string(buf.begin(), buf.end()));
             if (!utf8_valid(s.data(), s.size()))
@@ -918,6 +1125,8 @@ struct Mp4 {
                 set_if_empty(f.genre, s);
             else if (strcmp(type, "\xA9" "day") == 0)
                 set_if_empty(f.date, s);
+            else if (strcmp(type, "\xA9lyr") == 0)
+                lyric(f, 0, s);
             return;
         }
     }
@@ -981,7 +1190,7 @@ bool mp4(const Reader& r, Tags& t)
     uint8_t h[8];
     if (!r.get(4, h, 4) || memcmp(h, "ftyp", 4) != 0)
         return false;
-    Mp4 m{r, {}, t};
+    Mp4 m{r, {r.lyrics}, t};
     m.walk(0, r.size, 0);
     if (m.timescale)
         t.dur_ms = (uint32_t)(m.duration * 1000 / m.timescale);
@@ -994,7 +1203,7 @@ bool wav(const Reader& r, Tags& t)
     uint8_t h[12];
     if (!r.get(0, h, 12) || memcmp(h, "RIFF", 4) != 0 || memcmp(h + 8, "WAVE", 4) != 0)
         return false;
-    Fields f;
+    Fields f{r.lyrics};
     int best = 0;
     uint64_t pos = 12, data_len = 0;
     uint32_t byte_rate = 0;
@@ -1084,7 +1293,8 @@ void parse_apev2(const Reader& r, uint64_t end, Fields& f, Tags& t, int& best)
             uint64_t at = z ? vpos + (uint64_t)(z - nb) + 1 : vpos + vlen;
             if (at < vpos + vlen)
                 picture(t, sniff(r, at), at, vpos + vlen - at, 3, best);
-        } else if (((flags >> 1) & 3) == 0 && vlen <= kTextCap) {
+        } else if (((flags >> 1) & 3) == 0 && vlen <= kTextCap &&
+                   (!f.lyrics_on || ((up == "LYRICS" || up == "UNSYNCEDLYRICS") && vlen <= kLyricRaw))) {
             std::vector<uint8_t> v;
             if (r.block(vpos, vlen, v)) {
                 if (up == "TRACK")
@@ -1105,7 +1315,7 @@ void parse_apev2(const Reader& r, uint64_t end, Fields& f, Tags& t, int& best)
 
 bool ape(const Reader& r, Tags& t)
 {
-    Fields f;
+    Fields f{r.lyrics};
     int best = 0;
     uint64_t start = 0;
     for (int k = 0; k < 4; k++) {
@@ -1155,7 +1365,7 @@ bool dsf(const Reader& r, Tags& t)
     uint8_t h[80];
     if (!r.get(0, h, sizeof h) || memcmp(h, "DSD ", 4) != 0 || memcmp(h + 28, "fmt ", 4) != 0)
         return false;
-    Fields f;
+    Fields f{r.lyrics};
     int best = 0;
     t.rate = le32(h + 56);
     t.depth = 1;
@@ -1175,7 +1385,7 @@ bool dff(const Reader& r, Tags& t)
     uint8_t h[16];
     if (!r.get(0, h, 16) || memcmp(h, "FRM8", 4) != 0 || memcmp(h + 12, "DSD ", 4) != 0)
         return false;
-    Fields f;
+    Fields f{r.lyrics};
     int best = 0;
     uint64_t end = std::min<uint64_t>(12 + be64(h + 4), r.size), pos = 16, data = 0;
     uint32_t channels = 0;
@@ -1308,9 +1518,10 @@ std::vector<std::string> split_artists(const std::vector<std::string>& values, c
     return names;
 }
 
-bool read_tags(int fd, uint64_t size, Format fmt, Tags& t)
+namespace {
+
+bool parse(const Reader& r, Format fmt, Tags& t)
 {
-    Reader r{fd, size};
     switch (fmt) {
     case Format::Flac: {
         uint64_t start = 0;
@@ -1343,6 +1554,22 @@ bool read_tags(int fd, uint64_t size, Format fmt, Tags& t)
         break;
     }
     return false;
+}
+
+}
+
+bool read_tags(int fd, uint64_t size, Format fmt, Tags& t)
+{
+    Reader r{fd, size};
+    return parse(r, fmt, t);
+}
+
+std::vector<std::string> read_lyrics(int fd, uint64_t size, Format fmt)
+{
+    Reader r{fd, size, true};
+    Tags t;
+    parse(r, fmt, t);
+    return std::move(t.lyrics);
 }
 
 bool ogg_picture(int fd, uint64_t size, std::vector<uint8_t>& out)

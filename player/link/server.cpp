@@ -655,7 +655,7 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
             w.u32(q::durationMs, it.dur_ms);
         auto lf = fresh ? lyr_.find(it.id) : lyr_.end();
         if (lf != lyr_.end())
-            w.flag(q::lyrics, lf->second);
+            w.flag(q::lyrics, lf->second == LrcHave::Synced).flag(q::lyricsPlain, lf->second == LrcHave::Plain);
     }, now);
     return ok ? 0 : proto::err::busy;
 }

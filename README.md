@@ -25,8 +25,8 @@ Captured on the AP80.
 - Resume from the last track and position, the last track or nothing. Settings > Output > Resume
 - Open now playing when a song starts from a list. Settings > Output > Auto now playing
 - Favorites in `Playlists/favorites.m3u8` on the SD card
-- Synced lyrics on now playing from an `.lrc` file beside the track, or sent by the phone app
-- Lyrics mode on now playing. Plain `.lrc` text scrolls by touch
+- Lyrics on now playing from an `.lrc` file beside the track, embedded tags, or sent by the phone app. Synced lyrics win
+- Lyrics mode on now playing. Lyrics without timestamps scroll by touch
 - Current lyric line on the saver. Settings > Display > Saver lyrics
 - Playlist editing for `.m3u8`, `.m3u` read only. New playlists go to `Playlists/`
 - CUE sheets, a `.cue` in the folder or embedded in FLAC

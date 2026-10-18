@@ -20,6 +20,8 @@ uint8_t err_of(LrcCode c)
         return proto::err::noSpace;
     case LrcCode::ReadOnly:
         return proto::err::readOnly;
+    case LrcCode::Synced:
+        return proto::err::refused;
     default:
         return proto::err::busy;
     }

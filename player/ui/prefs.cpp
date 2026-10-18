@@ -125,6 +125,7 @@ std::string prefs_text(const Prefs& p)
     kv("output", kOutputs[(int)p.output]);
     kv("volumeStep", std::to_string(p.volume_step));
     kv("accentHue", std::to_string(p.accent_hue));
+    kv("brightness", std::to_string(p.brightness));
     kv("saverSeconds", std::to_string(p.saver_s));
     kv("screenOffSeconds", std::to_string(p.screen_off_s));
     kv("idleShutdownMinutes", std::to_string(p.idle_min));
@@ -280,6 +281,8 @@ Prefs parse_prefs(const std::string& text)
             p.volume_step = nearest(token_steps(tok::settings_volumeSteps), n);
         } else if (k == "accentHue") {
             p.accent_hue = hue_on_grid(n);
+        } else if (k == "brightness") {
+            p.brightness = nearest(token_steps(tok::settings_brightnessSteps), n);
         } else if (k == "saverSeconds") {
             p.saver_s = nearest(token_steps(tok::settings_saverSteps), n);
         } else if (k == "screenOffSeconds") {

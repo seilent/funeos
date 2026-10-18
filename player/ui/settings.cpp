@@ -155,6 +155,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Crossfade:
     case Key::Crossfeed:
     case Key::BtCodec:
+    case Key::Brightness:
     case Key::Accent:
     case Key::Saver:
     case Key::ScreenOff:
@@ -277,6 +278,7 @@ void SettingsPage::build(int64_t now, Key keep)
     if (info_.formattable)
         row(Key::Format, "format card", "", true);
     pv = Pivot::Display;
+    row(Key::Brightness, "brightness", std::to_string(prefs_.brightness) + "%", false);
     row(Key::Accent, "accent", "", false);
     out.back().swatch = true;
     if (board::kHasSize)
@@ -656,6 +658,9 @@ bool SettingsPage::step_value(int d, int64_t now)
         break;
     case Key::Filter:
         p.filter = wrap(p.filter + d, 0, (int)(tok::settings_filterCount >> kFxBits) - 1);
+        break;
+    case Key::Brightness:
+        p.brightness = step_in(row_steps(Key::Brightness), p.brightness, d);
         break;
     case Key::Accent:
         p.accent_hue = step_hue(p.accent_hue, d);

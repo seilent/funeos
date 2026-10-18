@@ -34,6 +34,7 @@
 #include "../lib/util.h"
 #include "../link/server.h"
 #include "../net/wifi.h"
+#include "../sys/backlight.h"
 #include "../sys/rtc.h"
 #include "../sys/sleep.h"
 #include "../sys/sleeprun.h"
@@ -992,6 +993,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                   : which == "clock"      ? K::ClockFormat
                   : which == "percent"    ? K::BatteryPercent
                   : which == "quickplay"  ? K::Quickplay
+                  : which == "brightness" ? K::Brightness
                   : which == "dre"        ? K::Dre
                   : which == "replaygain" ? K::Replaygain
                   : which == "crossfade"  ? K::Crossfade
@@ -1953,33 +1955,6 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     return 0;
 }
 
-struct Backlight {
-    std::string path;
-    int level = 0;
-
-    void open(const std::string& p)
-    {
-        path = p;
-        FILE* f = fopen(p.c_str(), "r");
-        if (f) {
-            if (fscanf(f, "%d", &level) != 1)
-                level = 0;
-            fclose(f);
-        }
-        if (level <= 0)
-            level = board::kBacklightOn;
-    }
-
-    void set(int v) const
-    {
-        FILE* f = fopen(path.c_str(), "w");
-        if (!f)
-            return;
-        fprintf(f, "%d\n", v);
-        fclose(f);
-    }
-};
-
 struct Readers : SysReaders {
     Player* player = nullptr;
     fa::Engine* engine = nullptr;
@@ -2413,9 +2388,10 @@ int main(int argc, char** argv)
     uint32_t relay_frames = 0, null_frames = 0;
     Backlight light;
     light.open(env("FUNEOS_BACKLIGHT", (std::string(board::kBacklight) + "/brightness").c_str()));
+    light.percent(prefs.get().brightness);
     std::string battery = env("FUNEOS_BATTERY", (std::string(board::kPowerSupply) + "/battery/capacity").c_str());
     p.sleep(false);
-    light.set(light.level);
+    light.on();
     bool lit = true;
     int64_t light_at = -1, log_at = 0;
     if (sys) {
@@ -2872,8 +2848,9 @@ int main(int argc, char** argv)
                 first = false;
             }
         }
+        light.percent(app.prefs().brightness);
         if (!app.screen_on() && lit && !app.animating()) {
-            light.set(0);
+            light.off();
             light_at = -1;
             p.sleep(true);
             lit = false;
@@ -2884,7 +2861,7 @@ int main(int argc, char** argv)
             lit = true;
         }
         if (light_at >= 0 && now_ns() / 1000000 >= light_at) {
-            light.set(light.level);
+            light.on();
             light_at = -1;
         }
         PanDone pd;
@@ -2909,7 +2886,7 @@ int main(int argc, char** argv)
     while (p.take_done(pd))
         st.done(pd);
     if (!lit || light_at >= 0)
-        light.set(light.level);
+        light.on();
     st.print(p, rss_kb(), anon_kb());
     if (!powered_off) {
         player.save_now();

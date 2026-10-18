@@ -27,6 +27,7 @@ struct Prefs {
     OutputPref output = OutputPref::Auto;
     int volume_step = (int)(tok::volume_stepDefault >> kFxBits);
     int accent_hue = (int)(tok::accent_hueDefault >> kFxBits);
+    int brightness = (int)(tok::settings_brightnessDefault >> kFxBits);
     int saver_s = (int)(tok::settings_saverDefault >> kFxBits);
     int screen_off_s = (int)(tok::settings_screenOffDefault >> kFxBits);
     int idle_min = (int)(tok::settings_idleDefault >> kFxBits);
@@ -62,10 +63,10 @@ struct Prefs {
 
     bool operator==(const Prefs& o) const
     {
-        return output == o.output && volume_step == o.volume_step && accent_hue == o.accent_hue && saver_s == o.saver_s &&
-               screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && lock_knob == o.lock_knob &&
-               off_keys == o.off_keys && remote == o.remote && play_through == o.play_through && clock == o.clock &&
-               battery_percent == o.battery_percent && quickplay == o.quickplay && usb_mode == o.usb_mode &&
+        return output == o.output && volume_step == o.volume_step && accent_hue == o.accent_hue && brightness == o.brightness &&
+               saver_s == o.saver_s && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle &&
+               lock_knob == o.lock_knob && off_keys == o.off_keys && remote == o.remote && play_through == o.play_through &&
+               clock == o.clock && battery_percent == o.battery_percent && quickplay == o.quickplay && usb_mode == o.usb_mode &&
                eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
                eq_graphic[1] == o.eq_graphic[1] && eq_preset[0] == o.eq_preset[0] && eq_preset[1] == o.eq_preset[1] &&
                bt_role == o.bt_role && bt_codec == o.bt_codec &&

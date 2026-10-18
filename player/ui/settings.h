@@ -102,6 +102,7 @@ public:
         Wifi,
         WhenIdle,
         Crossfeed,
+        Brightness,
         Count
     };
     enum class Pivot : uint8_t { Output, Library, Display, Power, System, Count };

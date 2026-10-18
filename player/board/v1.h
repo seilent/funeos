@@ -56,7 +56,7 @@ constexpr bool kDop = true;
 constexpr const char* kFilters[] = {"fast", "fast phase", "slow", "slow phase"};
 
 constexpr const char* kBacklight = "/sys/class/backlight/backlight_pwm0";
-constexpr int kBacklightOn = 35;
+constexpr int kBacklightMax = 101;
 constexpr const char* kPowerSupply = "/sys/class/power_supply";
 constexpr const char* kCardPresent = "/sys/bus/platform/drivers/md_ingenic,mmc/md_ingenic,mmc.1/present";
 constexpr Gadget kGadget = Gadget::Configfs;

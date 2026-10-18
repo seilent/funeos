@@ -87,6 +87,8 @@ std::vector<int> row_steps(SettingsPage::Key k)
         return token_steps(tok::settings_maxVolumeSteps);
     case K::PowerOnVolume:
         return token_steps(tok::settings_powerOnSteps);
+    case K::Brightness:
+        return token_steps(tok::settings_brightnessSteps);
     case K::Saver:
         return token_steps(tok::settings_saverSteps);
     case K::ScreenOff:
@@ -171,6 +173,8 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
     case K::Accent:
         return range("accentHue", 0, (int)((tok::accent_hueCount >> kFxBits) - 1) * (int)(tok::accent_hueStep >> kFxBits),
                      (int)(tok::accent_hueStep >> kFxBits));
+    case K::Brightness:
+        return steps("brightness", k, [](int v) { return std::to_string(v) + "%"; });
     case K::Scale:
         return fixed("scale", kind::info, {flag::readOnly});
     case K::Size: {

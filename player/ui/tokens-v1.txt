@@ -574,6 +574,8 @@ settings.maxVolumeDefault 100 pct
 settings.powerOnSteps 0,1,5,10,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100 pct
 settings.crossfadeSteps 0,1,2,3,5 s
 settings.crossfadeDefault 0 s
+settings.brightnessSteps 10,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100 pct
+settings.brightnessDefault 35 pct
 homeRingX 50 u
 homeRingY 42.9 u
 homeRingSize 28.6 u

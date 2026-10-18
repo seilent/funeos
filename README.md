@@ -38,6 +38,7 @@ Captured on the AP80.
 - Larger rows and text (TempoTec V1). Settings > Display > Size
 - ReplayGain, track or album. Settings > Output > Replaygain
 - Crossfade, off by default. Settings > Output > Crossfade
+- Crossfeed, off by default. Settings > Output > Crossfeed
 - Bluetooth in: phone audio with track info and cover art, LDAC (TempoTec V1)
 - Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC
 - EQ for Bluetooth: phone audio uses the headphones EQ, headsets their own. Bluetooth > EQ

@@ -189,6 +189,14 @@ void Player::set_balance(int half_db)
         eng_->set_balance(half_db);
 }
 
+static_assert((int)Crossfeed::JanMeier == fa::kXfeedPresets, "the CROSSFEED values and the engine presets differ");
+
+void Player::set_crossfeed(Crossfeed c)
+{
+    if (eng_)
+        eng_->set_crossfeed((int)c);
+}
+
 void Player::set_replaygain(ReplayGain mode)
 {
     if (mode == rg_)

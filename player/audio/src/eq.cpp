@@ -414,13 +414,6 @@ void eq_reset(EqState& st)
     memset(&st, 0, sizeof st);
 }
 
-static inline int32_t clamp_sig(int64_t v)
-{
-    if (uint64_t(v + kSigMax) > uint64_t(2 * kSigMax))
-        return v < 0 ? -kSigMax : kSigMax;
-    return int32_t(v);
-}
-
 template <int F>
 __attribute__((noinline)) static void direct_run(const BiquadQ& q, int32_t* st, int32_t* p, uint32_t frames, uint32_t stride)
 {

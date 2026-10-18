@@ -43,6 +43,8 @@ spng_sha=47ec02be6c0a6323044600a9221b049f63e1953faf816903e7383d4dc4234487
 zlib_ver=1.3.1
 zlib_url=https://github.com/madler/zlib/releases/download/v${zlib_ver}/zlib-${zlib_ver}.tar.gz
 zlib_sha=9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
+bs2b_url=https://sourceforge.net/projects/bs2b/files/libbs2b/3.1.0/libbs2b-3.1.0.tar.gz/download
+bs2b_sha=6aaafd81aae3898ee40148dd1349aab348db9bfae9767d0e66e0b07ddd4b2528
 jpeg_dir=$cache/src/libjpeg-turbo-$jpeg_ver
 spng_dir=$cache/src/libspng-$spng_ver
 zlib_dir=$cache/src/zlib-$zlib_ver
@@ -93,6 +95,7 @@ deps() {
     fetch "$ofl_url" "$cache/Selawik-LICENSE.txt" "$ofl_sha"
     cp "$cache/Selawik-LICENSE.txt" "$out/fonts/OFL.txt"
     fetch "$musl_url" "$cache/musl-1.2.6-COPYRIGHT" "$musl_sha"
+    fetch "$bs2b_url" "$cache/libbs2b-3.1.0.tar.gz" "$bs2b_sha"
     rm -rf "$out/licenses"
     mkdir -p "$out/licenses"
     cp "$cache/musl-1.2.6-COPYRIGHT" "$out/licenses/musl.txt"
@@ -100,6 +103,7 @@ deps() {
     cp "$jpeg_dir/README.ijg" "$out/licenses/libjpeg-turbo-ijg.txt"
     cp "$spng_dir/LICENSE" "$out/licenses/libspng.txt"
     cp "$zlib_dir/LICENSE" "$out/licenses/zlib.txt"
+    tar -xzOf "$cache/libbs2b-3.1.0.tar.gz" libbs2b-3.1.0/COPYING > "$out/licenses/bs2b.txt"
     sed -n '/^This software is available under 2 licenses/,$p' "$cache/inc/stb_truetype.h" | sed '$d' \
         > "$out/licenses/stb_truetype.txt"
 }
@@ -153,7 +157,7 @@ audio() {
     [[ $target == all ]] && return
     aobjs=()
     for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg dec_ape dec_dsd alac mp4 engine output queue session state \
-        jack resample pipesink; do
+        jack resample pipesink xfeed; do
         aobjs+=("$a/fa/$s.o")
     done
     [[ $target == mips ]] && aobjs+=("$a/fa/alsa.o")
@@ -484,7 +488,8 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     settings:500:editkey:filter:4 settings:500:editkey:filter:5 settings:500:editkey:filter:6
     settings:500:editkey:filter:7 settings:500:editkey:replaygain settings:500:editkey:replaygain:1
     settings:500:editkey:replaygain:2 settings:500:editkey:crossfade settings:500:editkey:crossfade:2
-    settings:500:editkey:crossfade:4 settings:500:editkey:resume settings:500:editkey:resume:1
+    settings:500:editkey:crossfade:4 settings:500:editkey:crossfeed settings:500:editkey:crossfeed:1
+    settings:500:editkey:crossfeed:2 settings:500:editkey:crossfeed:3 settings:500:editkey:resume settings:500:editkey:resume:1
     settings:500:editkey:autonp settings:500:editkey:autonp:1 settings:500:editkey:clock:1 settings:500:editkey:percent:1
     settings:500:editkey:quickplay:1
     clock:1000 clock:1000:12h clock:1000:percent clock:1000:12h:percent clock:1000:off:percent clock:1000:old
@@ -553,7 +558,7 @@ large_list=()
     usbdialog:500 storage:500 storage:500:leave storage:500:poweroff toast:2000 vol:3000 settings:500 settings:500:8
     settings:500:bottom settings:500:edit settings:1200:pivot:1 settings:1200:pivot:2 settings:1200:pivot:3
     settings:1200:pivot:4 settings:1200:pivot:3:sleepflag settings:500:editkey:whenidle settings:500:editkey:whenidle:2
-    settings:500:editkey:size settings:500:format:confirm
+    settings:500:editkey:size settings:500:editkey:crossfeed:3 settings:500:format:confirm
     settings:500:about settings:500:folders settings:500:clock playlists:500 playlists:500:sheet history:500
     history:500:sheet eq:500 eq:500:band eq:500:edit eq:500:graphic eq:500:bands eq:500:addband eq:500:fullbands eq:500:save
     eq:500:saved eq:500:delete eq:500:gsave eq:500:gnamed eq:500:rename eq:500:renamed eq:500:taken saver:500 bt:500:phone:active bt:500:phone:long:active

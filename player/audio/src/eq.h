@@ -69,6 +69,13 @@ struct EqState {
     int32_t s[kEqBands][kEqMaxChannels][5];
 };
 
+inline int32_t clamp_sig(int64_t v)
+{
+    if (uint64_t(v + kSigMax) > uint64_t(2 * kSigMax))
+        return v < 0 ? -kSigMax : kSigMax;
+    return int32_t(v);
+}
+
 void eq_reset(EqState& st);
 void eq_run(const EqRateRow& row, EqState& st, int32_t* buf, uint32_t frames, uint32_t channels);
 void gain_run(int32_t gain_q, int32_t* buf, uint32_t samples);

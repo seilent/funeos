@@ -35,6 +35,7 @@ SECTIONS
         */tinyalsa/snd_card_plugin.o(.text .text.* .rodata .rodata.*)
         */fa/eq.o(.text._ZN2fa6eq_run* .text._ZN2fa8gain_run* .text._ZN2fa6eq_row* .text._ZN2fa8eq_reset*
                   .text._ZN2faL10direct_run* .text._ZN2faL9delta_run* .rodata .rodata.*)
+        */fa/xfeed.o(.text._ZN2fa9xfeed_run* .text._ZN2fa11xfeed_reset* .text._ZN2fa10xfeed_step*)
         *libc.a:calloc.lo(.text .text.* .rodata .rodata.*)
         *libc.a:clock_gettime.lo(.text .text.* .rodata .rodata.*)
         *libc.a:clock_nanosleep.lo(.text .text.* .rodata .rodata.*)

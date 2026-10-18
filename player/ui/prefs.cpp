@@ -20,6 +20,7 @@ const char* kCodecs[] = {"auto", "ldac", "aptx", "aac", "sbc"};
 const char* kOffKeys[] = {"all", "play", "none"};
 const char* kClocks[] = {"24h", "12h", "off"};
 const char* kReplayGains[] = {"off", "track", "album"};
+const char* kCrossfeeds[] = {"off", "default", "chuMoy", "janMeier"};
 const char* kPlayThrough[] = {"off", "folders", "albums"};
 const char* kResumes[] = {"off", "track", "position"};
 const char* kPlayKeys[] = {"nowPlaying", "previous", "doublePrevious"};
@@ -162,6 +163,7 @@ std::string prefs_text(const Prefs& p)
     kv("powerOnVolume", std::to_string(p.power_on_volume));
     kv("replaygain", kReplayGains[(int)p.replaygain]);
     kv("crossfade", std::to_string(p.crossfade_s));
+    kv("crossfeed", kCrossfeeds[(int)p.crossfeed]);
     kv("companion", p.companion ? "on" : "off");
     if (!p.bt_last_phone.empty())
         kv("btLastPhone", p.bt_last_phone);
@@ -250,6 +252,10 @@ Prefs parse_prefs(const std::string& text)
             for (int i = 0; i < 3; i++)
                 if (v == kReplayGains[i])
                     p.replaygain = (ReplayGain)i;
+        } else if (k == "crossfeed") {
+            for (int i = 0; i <= fa::kXfeedPresets; i++)
+                if (v == kCrossfeeds[i])
+                    p.crossfeed = (Crossfeed)i;
         } else if (k == "playThrough") {
             for (int i = 0; i < 3; i++)
                 if (v == kPlayThrough[i])

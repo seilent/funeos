@@ -995,6 +995,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                   : which == "dre"        ? K::Dre
                   : which == "replaygain" ? K::Replaygain
                   : which == "crossfade"  ? K::Crossfade
+                  : which == "crossfeed"  ? K::Crossfeed
                   : which == "playthrough" ? K::PlayThrough
                   : which == "resume"     ? K::Resume
                   : which == "autonp"     ? K::AutoNp

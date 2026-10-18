@@ -97,6 +97,9 @@ Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
     stats_ = new StreamStat[kMaxStreams];
     live_in_ = new int32_t[kMaxBlock * 2];
     live_buf_ = new uint8_t[kChunkBytes + 64];
+    for (int p = 0; p < kXfeedPresets; p++)
+        for (int r = 0; r < kEqRates; r++)
+            xfeed_design(kXfeedPreset[p], kEqRateList[r], xf_table_[p][r]);
     mix_fd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (mix_fd_ < 0)
         fprintf(stderr, "funeos: mixer eventfd: %s, the mixer polls every 5 ms\n", strerror(errno));

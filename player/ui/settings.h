@@ -101,6 +101,7 @@ public:
         KeyboardTest,
         Wifi,
         WhenIdle,
+        Crossfeed,
         Count
     };
     enum class Pivot : uint8_t { Output, Library, Display, Power, System, Count };

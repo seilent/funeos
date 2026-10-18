@@ -14,6 +14,7 @@
 #include "ring.h"
 #include "sink.h"
 #include "source.h"
+#include "xfeed.h"
 
 namespace fa {
 
@@ -93,6 +94,7 @@ public:
     void set_tap(bool on) { tap_ = on; }
     void set_dop(bool on) { dop_ = on && fd::board::kDop; }
     void set_crossfade(uint32_t ms) { xfade_ms_ = ms; }
+    void set_crossfeed(int preset) { xfeed_want_ = preset >= 0 && preset <= kXfeedPresets ? preset : 0; }
     bool start(int rt_priority);
     void stop();
 
@@ -232,6 +234,8 @@ private:
     std::atomic<uint32_t> cmd_done_{0};
     std::atomic<uint32_t> xfade_ms_{0};
     std::atomic<bool> fading_{false};
+    std::atomic<int> xfeed_want_{0};
+    XfeedCoef xf_table_[kXfeedPresets][kEqRates];
     uint32_t cmd_seq_ = 0;
     Resampler live_rs_{(kRsServoPhases + 1) * kRsServoTaps};
     LiveServo servo_;

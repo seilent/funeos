@@ -11,6 +11,7 @@ output|sampleRate|-|info|SAMPLE RATE||AUTO 384000||||readOnly
 output|replaygain|replaygain|choice|REPLAYGAIN|off,track,album|OFF,TRACK,ALBUM||||
 output|crossfade|crossfade|steps|CROSSFADE|0,1,2,3,5|OFF,1 S,2 S,3 S,5 S||||
 output|eq|-|info|EQ||AUTOEQ/SENNHEISER HD 800 S PARAMETRIC EQ OPTIMIZED FOR HARMAN 2018 OVER EAR||||readOnly
+output|crossfeed|crossfeed|choice|CROSSFEED|off,default,chuMoy,janMeier|OFF,DEFAULT,CHU MOY,JAN MEIER||||
 output|playThrough|playThrough|choice|PLAY THROUGH|off,folders,albums|OFF,FOLDERS,ALBUMS||||
 output|resume|resume|choice|RESUME|off,track,position|OFF,TRACK,POSITION||||
 output|autoNowPlaying|autoNowPlaying|toggle|AUTO NOW PLAYING|off,on|OFF,ON||||

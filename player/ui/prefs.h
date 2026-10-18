@@ -18,6 +18,7 @@ enum class OutputPref : uint8_t { Auto, Headphones, Bluetooth };
 enum class OffKeys : uint8_t { All, PlayOnly, None };
 enum class ClockMode : uint8_t { H24, H12, Off };
 enum class ReplayGain : uint8_t { Off, Track, Album };
+enum class Crossfeed : uint8_t { Off, Default, ChuMoy, JanMeier };
 enum class Resume : uint8_t { Off, Track, Position };
 enum class UiSize : uint8_t { Standard, Large };
 enum class WhenIdle : uint8_t { PowerOff, Sleep };
@@ -51,6 +52,7 @@ struct Prefs {
     int power_on_volume = 0;
     ReplayGain replaygain = ReplayGain::Off;
     int crossfade_s = (int)(tok::settings_crossfadeDefault >> kFxBits);
+    Crossfeed crossfeed = Crossfeed::Off;
     Resume resume = Resume::Position;
     bool auto_np = false;
     PlayKey play_key = PlayKey::NowPlaying;
@@ -71,7 +73,7 @@ struct Prefs {
                bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name && filter == o.filter &&
                dre == o.dre && balance == o.balance && max_volume == o.max_volume &&
                power_on_volume == o.power_on_volume && replaygain == o.replaygain && crossfade_s == o.crossfade_s &&
-               resume == o.resume && auto_np == o.auto_np && play_key == o.play_key &&
+               crossfeed == o.crossfeed && resume == o.resume && auto_np == o.auto_np && play_key == o.play_key &&
                companion == o.companion && companion_phone == o.companion_phone && size == o.size;
     }
     bool operator!=(const Prefs& o) const { return !(*this == o); }

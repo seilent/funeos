@@ -352,6 +352,10 @@ void Engine::output_loop()
     eq_reset(eqst);
     Tpdf tpdf{kEngineSeed};
     EqSet* retire_pending = nullptr;
+    XfeedState xfst;
+    xfeed_reset(xfst);
+    int xf_cur = 0;
+    int32_t xf_mix = 0;
 
     bool anchored = false;
     uint64_t a_pos = 0, l_hw = 0;
@@ -375,6 +379,51 @@ void Engine::output_loop()
         row = (eq && eq->active && open && !dop) ? eq_row(eq, fmt.rate) : nullptr;
         if (row && row->count == 0 && eq->preamp_q == (1 << kCoefFrac))
             row = nullptr;
+    };
+
+    auto xf_slot = [&]() {
+        if (!open || dop || fmt.channels != 2 || info.channels != 2 || !sink_->dac())
+            return -1;
+        for (int i = 0; i < kEqRates; i++)
+            if (kEqRateList[i] == fmt.rate)
+                return i;
+        return -1;
+    };
+
+    auto xf_restart = [&]() {
+        xfeed_reset(xfst);
+        xf_cur = xf_slot() < 0 ? 0 : xfeed_want_.load(std::memory_order_relaxed);
+        xf_mix = xf_cur ? kXfeedUnity : 0;
+    };
+
+    auto xf_needed = [&]() {
+        if (xf_slot() < 0) {
+            xf_cur = 0;
+            xf_mix = 0;
+            return false;
+        }
+        return xf_cur != 0 || xfeed_want_.load(std::memory_order_relaxed) != 0;
+    };
+
+    auto xf_block = [&](int32_t* w, uint32_t frames) {
+        int slot = xf_slot();
+        if (slot < 0) {
+            xf_cur = 0;
+            xf_mix = 0;
+            return;
+        }
+        int want = xfeed_want_.load(std::memory_order_relaxed);
+        if (!xf_cur) {
+            if (!want)
+                return;
+            xfeed_reset(xfst);
+            xf_cur = want;
+            xf_mix = 0;
+        }
+        int32_t step = want != xf_cur ? -xfeed_step(fmt.rate) : xf_mix == kXfeedUnity ? 0 : xfeed_step(fmt.rate);
+        xf_mix = xfeed_run(xf_table_[xf_cur - 1][slot], xfst, w, frames, xf_mix, step);
+        if (want != xf_cur && xf_mix == 0)
+            xf_cur = 0;
     };
 
     auto close_stat = [&]() {
@@ -550,6 +599,7 @@ void Engine::output_loop()
                     gain_run(eq->preamp_q, w, samples);
                 eq_run(*row, eqst, w, frames, ch);
             }
+            xf_block(w, frames);
             if (info.format == OutFormat::S16) {
                 int16_t* o = reinterpret_cast<int16_t*>(outbuf_);
                 bool dither = !sink_->dac();
@@ -709,6 +759,7 @@ void Engine::output_loop()
         begin_stat();
         eq_reset(eqst);
         open = true;
+        xf_restart();
         if (dop)
             dop_idle(block);
         live = (r->fmt.pad & kLiveFlag) != 0;
@@ -748,6 +799,7 @@ void Engine::output_loop()
         hist_head = hist_count = 0;
         fade_at = 0;
         eq_reset(eqst);
+        xf_restart();
     };
 
     auto do_pause = [&]() {
@@ -1001,6 +1053,7 @@ void Engine::output_loop()
                 info = si;
                 block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
                 eq_reset(eqst);
+                xf_restart();
                 select_row();
                 ramp_step();
             } else {
@@ -1066,7 +1119,7 @@ void Engine::output_loop()
             }
             continue;
         }
-        bool want_bypass = dop || (row == nullptr && r->gain_q == kUnityGain);
+        bool want_bypass = dop || (row == nullptr && r->gain_q == kUnityGain && !xf_needed());
         if (fill && want_bypass != blk_bypass) {
             write_block(fill, blk_bypass);
             fill = 0;

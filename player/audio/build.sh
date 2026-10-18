@@ -227,9 +227,9 @@ build() {
     done
     local inc="-I$here/src -I$cache/inc -I$demac -I$mad -I$alac ${fdk_inc[*]} -I$tremor -I$opusfile/include -I$opus/include $ogginc"
     for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg dec_ape dec_dsd alac mp4 engine output queue session state \
-        jack resample pipesink; do
+        jack resample pipesink xfeed; do
         local x=""
-        [[ $s == output || $s == pipesink || $s == resample ]] && x="-fno-exceptions -fno-rtti"
+        [[ $s == output || $s == pipesink || $s == resample || $s == xfeed ]] && x="-fno-exceptions -fno-rtti"
         [[ $s == eq ]] && x=-fno-exceptions
         list+=("$cxx|$here/src/$s.cpp|$obj/fa/$s.o|-std=c++17 $x -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc")
     done
@@ -281,7 +281,7 @@ build() {
         "$obj/demac" -name '*.o' | sort)
     fa_objs=()
     for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg dec_ape dec_dsd alac mp4 engine output queue session state \
-        jack resample pipesink; do
+        jack resample pipesink xfeed; do
         fa_objs+=("$obj/fa/$s.o")
     done
     local ldflags=(-Wl,--gc-sections -lpthread)

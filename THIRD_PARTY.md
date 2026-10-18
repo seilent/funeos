@@ -24,6 +24,7 @@ component in `/usr/share/doc/funeos/licenses/`, copied from these sources.
 | zlib | 1.3.1 | Zlib | https://zlib.net/ | `zlib-1.3.1.tar.gz` |
 | dr_flac, dr_wav (dr_libs) | `dfe83776` | Unlicense or MIT-0 | https://github.com/mackron/dr_libs | `dr_flac.h`, `dr_wav.h` |
 | stb_truetype | `6e9f34d5` | MIT or Unlicense | https://github.com/nothings/stb | `stb_truetype.h` |
+| bs2b filter (ported) | 3.1.0 | MIT | https://sourceforge.net/projects/bs2b/ | `libbs2b-3.1.0.tar.gz` |
 | libdbus | 1.16.2 | AFL-2.1 or GPL-2.0-or-later | https://dbus.freedesktop.org/ | `dbus-1.16.2.tar.xz` |
 | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | libstdc++, libgcc, libgcc_eh | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached (the exception covers the linked runtime) |
@@ -104,6 +105,7 @@ Copyright 2015, Microsoft Corporation (www.microsoft.com), with Reserved Font Na
 - zlib: (C) 1995-2024 Jean-loup Gailly and Mark Adler.
 - dr_libs: Copyright 2023 David Reid.
 - stb_truetype: Copyright (c) 2017 Sean Barrett.
+- bs2b: Copyright (c) 2005 Boris Mikhaylov.
 - musl: Copyright © 2005-2020 Rich Felker, et al.
 - bluez-alsa: Copyright (c) 2016-2025 BlueALSA developers.
 - PCRE2: Copyright (c) 1997-2007 University of Cambridge, Copyright (c) 2007-2024 Philip Hazel, Copyright (c)
@@ -121,6 +123,7 @@ License texts in `/usr/share/doc/funeos/licenses/`:
 | `libjpeg-turbo.txt`, `libjpeg-turbo-ijg.txt` | libjpeg-turbo `LICENSE.md`, `README.ijg` |
 | `libspng.txt` | libspng `LICENSE` |
 | `zlib.txt` | zlib `LICENSE` |
+| `bs2b.txt` | libbs2b `COPYING` |
 | `stb_truetype.txt`, `dr_libs.txt` | the license section at the end of `stb_truetype.h` and `dr_flac.h` |
 | `libmad.txt` | libmad `COPYING` (GPL-2.0) |
 | `libdemac.txt` | Rockbox `COPYING` (GPL-2.0) |

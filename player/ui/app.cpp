@@ -3316,6 +3316,7 @@ void App::player_prefs(const Prefs& p)
     player_->set_dre(p.dre);
     player_->set_replaygain(p.replaygain);
     player_->set_crossfade(p.crossfade_s);
+    player_->set_crossfeed(p.crossfeed);
     player_->set_play_through(p.play_through);
 }
 

@@ -95,6 +95,7 @@ public:
     void set_balance(int half_db);
     void set_replaygain(ReplayGain mode);
     void set_crossfade(int seconds);
+    void set_crossfeed(Crossfeed c);
     bool continues(uint32_t prev, uint32_t row) const;
     void set_eq(const EqProfileI* p);
     uint32_t eq_applied() const { return eq_applied_; }

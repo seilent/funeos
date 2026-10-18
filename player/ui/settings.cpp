@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "../audio/src/xfeed.h"
 #include "../board/board.h"
 #include "accent.h"
 #include "roles.h"
@@ -23,6 +24,7 @@ const char* kUsbNames[] = {"storage", "dock", "audio"};
 const char* kOffKeyNames[] = {"all", "play only", "none"};
 const char* kClockNames[] = {"24h", "12h", "off"};
 const char* kReplayGainNames[] = {"off", "track", "album"};
+const char* kCrossfeedNames[] = {"off", "default", "chu moy", "jan meier"};
 const char* kPlayKeyNames[] = {"now playing", "previous", "double previous"};
 static_assert(sizeof board::kFilters / sizeof *board::kFilters == (size_t)(tok::settings_filterCount >> kFxBits),
               "the board filter list and settings.filterCount differ");
@@ -151,6 +153,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Dre:
     case Key::Replaygain:
     case Key::Crossfade:
+    case Key::Crossfeed:
     case Key::BtCodec:
     case Key::Accent:
     case Key::Saver:
@@ -259,6 +262,7 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::Replaygain, "replaygain", kReplayGainNames[(int)prefs_.replaygain], false);
     row(Key::Crossfade, "crossfade", off_or(prefs_.crossfade_s, "s"), false);
     row(Key::Eq, "eq", info_.eq.empty() ? "off" : info_.eq, true);
+    row(Key::Crossfeed, "crossfeed", kCrossfeedNames[(int)prefs_.crossfeed], false);
     row(Key::PlayThrough, "play through", play_through_word(prefs_.play_through), false);
     row(Key::Resume, "resume", resume_word(prefs_.resume), false);
     row(Key::AutoNp, "auto now playing", prefs_.auto_np ? "on" : "off", false);
@@ -699,6 +703,9 @@ bool SettingsPage::step_value(int d, int64_t now)
         break;
     case Key::Crossfade:
         p.crossfade_s = step_in(token_steps(tok::settings_crossfadeSteps), p.crossfade_s, d, true);
+        break;
+    case Key::Crossfeed:
+        p.crossfeed = (Crossfeed)wrap((int)p.crossfeed + d, 0, fa::kXfeedPresets);
         break;
     case Key::PlayThrough:
         p.play_through = (PlayThrough)wrap((int)p.play_through + d, 0, 2);

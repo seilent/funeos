@@ -71,7 +71,7 @@ void BtLink::hold_output(int64_t now)
     reattach_until_ = now + kBtReattachMs;
     held_ = true;
     if (engine_)
-        engine_->hold_output(true);
+        engine_->hold_output(true, fa::Hold::Link);
     if (pipe_)
         pipe_->detach();
 }
@@ -87,7 +87,7 @@ void BtLink::route_back()
         player_->pause();
     held_ = false;
     if (engine_)
-        engine_->hold_output(false);
+        engine_->hold_output(false, fa::Hold::Link);
     if (route_ && engine_) {
         route_->use_alt(false);
         engine_->reroute();
@@ -225,7 +225,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 }
                 if (held_) {
                     held_ = false;
-                    engine_->hold_output(false);
+                    engine_->hold_output(false, fa::Hold::Link);
                     if (player_ && player_->playing())
                         engine_->resume();
                 }

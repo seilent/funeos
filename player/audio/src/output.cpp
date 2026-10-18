@@ -880,6 +880,7 @@ void Engine::output_loop()
     };
 
     while (!quit_) {
+        sink_open_ = open;
         OutputCmd oc;
         while (ui_out_.pop(oc)) {
             if (oc.type == OutputCmd::Reroute) {
@@ -917,6 +918,10 @@ void Engine::output_loop()
             } else if (oc.type == OutputCmd::Resume) {
                 if (paused && !out_hold_.load() && !paused_.load())
                     do_resume();
+            }
+            if ((oc.type == OutputCmd::Pause || oc.type == OutputCmd::Resume) && oc.value) {
+                sink_open_ = open;
+                out_ack_ = (uint32_t)oc.value;
             }
         }
         if (EqSet* n = eq_next_.exchange(nullptr)) {

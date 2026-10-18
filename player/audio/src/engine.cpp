@@ -340,11 +340,13 @@ void Engine::resume()
     push_out(OutputCmd{OutputCmd::Resume, 0, 0, false, 0});
 }
 
-void Engine::hold_output(bool on)
+void Engine::hold_output(bool on, Hold who)
 {
-    if (out_hold_.exchange(on) == on)
+    hold_bits_ = on ? hold_bits_ | (uint8_t)who : hold_bits_ & (uint8_t)~(uint8_t)who;
+    bool want = hold_bits_ != 0;
+    if (out_hold_.exchange(want) == want)
         return;
-    push_out(OutputCmd{on ? OutputCmd::Pause : OutputCmd::Resume, 0, 0, false, 0});
+    push_out(OutputCmd{want ? OutputCmd::Pause : OutputCmd::Resume, 0, 0, false, (int)++out_req_});
 }
 
 void Engine::set_volume(int value, bool known)

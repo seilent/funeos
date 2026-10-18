@@ -74,6 +74,8 @@ struct DecodeCmd {
     PcmFormat fmt{};
 };
 
+enum class Hold : uint8_t { Link = 1, Sleep = 2 };
+
 struct OutputCmd {
     enum Type : uint8_t { Drop, Volume, Pause, Resume, Reroute } type;
     uint32_t lo;
@@ -102,7 +104,7 @@ public:
     void seek_key(uint64_t frame, uint32_t key);
     void pause();
     void resume();
-    void hold_output(bool on);
+    void hold_output(bool on, Hold who);
     void set_volume(int value, bool known);
     void set_filter(int value);
     void set_dre(bool on);
@@ -119,6 +121,7 @@ public:
     bool rt() const { return rt_; }
     bool paused() const { return paused_.load(); }
     bool output_held() const { return out_hold_.load(); }
+    bool sink_open() const { return out_ack_.load() != out_req_ || sink_open_.load(); }
     bool held() const { return held_ack_.load() == hold_req_ && held_.load(); }
     int output_tid() const { return out_tid_.load(); }
     int decode_tid() const { return dec_tid_.load(); }
@@ -206,6 +209,10 @@ private:
     std::atomic<bool> quit_{false};
     std::atomic<bool> paused_{false};
     std::atomic<bool> out_hold_{false};
+    std::atomic<bool> sink_open_{false};
+    std::atomic<uint32_t> out_ack_{0};
+    uint32_t out_req_ = 0;
+    uint8_t hold_bits_ = 0;
     std::atomic<bool> held_{false};
     std::atomic<uint32_t> held_ack_{0};
     uint32_t hold_req_ = 0;

@@ -44,6 +44,7 @@ void WifiPage::Rows::fill(int row, Row& out) const
     out.level = w.level;
     out.ring_toggle = !w.scan && !w.other;
     out.ring_on = w.connected;
+    out.ring_bare = true;
 }
 
 uint64_t WifiPage::Rows::key(int row, int) const

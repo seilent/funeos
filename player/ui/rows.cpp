@@ -223,8 +223,10 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         if (r.ring_scale != kOne) {
             Coverage rc, gc;
             int sd = fx_round(d * r.ring_scale);
-            scale_coverage(g->ring(d, stroke), sd, rc);
-            draw_centered(c, rc, cx, cy, kWhite, a);
+            if (!r.ring_bare) {
+                scale_coverage(g->ring(d, stroke), sd, rc);
+                draw_centered(c, rc, cx, cy, kWhite, a);
+            }
             if (!strcmp(r.glyph, "wifi")) {
                 draw_wifi(c, *g, sd / 2, cx, cy, r.level, a);
             } else {
@@ -232,7 +234,8 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
                 draw_centered(c, gc, cx, cy, kWhite, a);
             }
         } else {
-            draw_centered(c, g->ring(d, stroke), cx, cy, kWhite, a);
+            if (!r.ring_bare)
+                draw_centered(c, g->ring(d, stroke), cx, cy, kWhite, a);
             if (!strcmp(r.glyph, "wifi"))
                 draw_wifi(c, *g, d / 2, cx, cy, r.level, a);
             else

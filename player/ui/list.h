@@ -22,7 +22,7 @@ struct Row {
     Kind kind = Item;
     std::string primary, secondary, number, trailing;
     bool count_line = false, accent = false, bold = false, ring = false;
-    bool ring_toggle = false, ring_on = false;
+    bool ring_toggle = false, ring_on = false, ring_bare = false;
     const char* glyph = "play";
     int arc = 0, level = -1;
     fx ring_scale = kOne;

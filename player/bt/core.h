@@ -75,7 +75,7 @@ struct BtModel {
     std::vector<BtDevice> devices;
     std::vector<BtPcm> pcms;
     std::vector<BtPlayer> players;
-    int volume = 0;
+    int volume = 0, volume_cap = 255;
     std::string last_phone, last_headset, last_phone_name;
     uint32_t phone_forgets = 0;
     bool companion = false, profile = false;
@@ -102,7 +102,7 @@ struct BtSettings {
     BtRole role = BtRole::Receiver;
     BtCodec receiver_codec = BtCodec::Auto, headphones_codec = BtCodec::Auto;
     std::string last_phone, last_headset, last_phone_name;
-    int volume = 0;
+    int volume = 0, volume_cap = 255;
     bool live = false, companion = false;
     std::string companion_phone;
 };
@@ -150,7 +150,7 @@ public:
     void search(int64_t now);
     void pair(const std::string& dev, int64_t now);
     void close_window();
-    void set_volume(int n, int64_t now);
+    void set_volume(int n, int64_t now, int cap);
     void set_codec(BtRole r, BtCodec c, int64_t now);
     void page_action(int64_t now);
     void player(const std::string& method);
@@ -180,8 +180,8 @@ public:
     bool playing() const;
     bool transport_active() const;
     std::vector<std::string> role_args(BtRole r) const;
-    static int to_n(int v) { return (v * 255 + 63) / 127; }
-    static int to_v(int n) { return (n * 127 + 127) / 255; }
+    static int to_n(int v, int cap = 255);
+    static int to_v(int n, int cap = 255);
     static int db_n(int v);
     static int db_v(int n);
 

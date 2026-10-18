@@ -5,8 +5,10 @@
 #include <cstdio>
 #include <unistd.h>
 
+#include "../board/board.h"
 #include "../core/log.h"
 #include "../link/proto.h"
+#include "../ui/player.h"
 
 namespace fd {
 
@@ -98,6 +100,7 @@ BtCore::BtCore(BtPort& port, const BtSettings& s) : port_(port)
     m_.last_headset = s.last_headset;
     m_.last_phone_name = s.last_phone_name;
     m_.volume = s.volume;
+    m_.volume_cap = std::clamp(s.volume_cap, 1, 255);
     m_.live = s.live;
     m_.companion = s.companion;
     m_.companion_phone = s.companion ? s.companion_phone : "";
@@ -645,7 +648,7 @@ std::vector<std::string> BtCore::role_args(BtRole r) const
         a.insert(a.end(),
                  {"source", "-c", "aptx", "-c", "aptx-hd", "-c", "ldac", "--a2dp-force-audio-cd", "--ldac-abr"});
     }
-    int pct = r == BtRole::Receiver ? (std::clamp(m_.volume, 0, 255) * 100 + 127) / 255
+    int pct = r == BtRole::Receiver ? (to_v(m_.volume, m_.volume_cap) * 100 + 126) / 127
                                     : (db_v(m_.volume) * 100 + 63) / 127;
     a.push_back("--io-rt-priority=9");
     a.push_back("--initial-volume=" + std::to_string(pct));
@@ -1860,6 +1863,29 @@ int64_t BtCore::window_end(const BtPcm& c) const
     return end;
 }
 
+int BtCore::to_n(int v, int cap)
+{
+    v = std::clamp(v, 0, 127);
+    cap = std::clamp(cap, 1, 255);
+    if constexpr (board::kVolumeCurve) {
+        int top = std::max(1, volume_percent(cap));
+        return v ? std::min(cap, percent_volume(std::clamp((v * top + 63) / 127, 1, top))) : 0;
+    }
+    return (v * cap + 63) / 127;
+}
+
+int BtCore::to_v(int n, int cap)
+{
+    n = std::clamp(n, 0, 255);
+    cap = std::clamp(cap, 1, 255);
+    if constexpr (board::kVolumeCurve) {
+        int top = std::max(1, volume_percent(cap));
+        int s = volume_percent(n);
+        return s ? std::clamp((s * 127 + top / 2) / top, 1, 127) : 0;
+    }
+    return std::min(127, (n * 127 + cap / 2) / cap);
+}
+
 int BtCore::db_n(int v)
 {
     if (v <= 0)
@@ -1895,7 +1921,7 @@ std::vector<uint8_t> BtCore::volume_bytes(const BtPcm& c, int n) const
 {
     n = std::clamp(n, 0, 255);
     return std::vector<uint8_t>(c.channels ? c.channels : 2,
-                                (uint8_t)(c.transport == "A2DP-source" ? db_v(n) : to_v(n)));
+                                (uint8_t)(c.transport == "A2DP-source" ? db_v(n) : to_v(n, m_.volume_cap)));
 }
 
 void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
@@ -1912,7 +1938,7 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
         return peak;
     };
     int peak = level(v);
-    int n = c.transport == "A2DP-source" ? db_n(peak) : to_n(peak);
+    int n = c.transport == "A2DP-source" ? db_n(peak) : to_n(peak, m_.volume_cap);
     bool settled = w.settle && now - w.at < kBtVolumeSettleMs && std::abs(peak - level(w.last)) <= kBtSettleV;
     w.settle = false;
     w.last = v;
@@ -1931,9 +1957,10 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
     post(BtEvent::Volume, c.path, n);
 }
 
-void BtCore::set_volume(int n, int64_t now)
+void BtCore::set_volume(int n, int64_t now, int cap)
 {
     m_.volume = std::clamp(n, 0, 255);
+    m_.volume_cap = std::clamp(cap, 1, 255);
     dirty_ = true;
     for (auto& c : m_.pcms) {
         writes_[c.path].pending = m_.volume;

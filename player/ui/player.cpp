@@ -30,36 +30,8 @@ std::vector<uint8_t> bytes(const std::string& s) { return std::vector<uint8_t>(s
 
 }
 
-constexpr int kVolumeSpan = -board::kVolumeFloorDb2;
-static_assert(!board::kVolumeCurve || (99 <= kVolumeSpan && kVolumeSpan <= 198), "step 1 sits from -49.5 to -99 dB");
 static_assert(board::kDopCapVolume == (board::kVolumeCurve ? fa::kMaxVolume - kVolumeSpan : fa::kSafeVolume),
               "the dop cap is step 1 on a curve, 120 otherwise");
-
-constexpr std::array<uint8_t, 101> volume_table()
-{
-    std::array<uint8_t, 101> t{};
-    if (!board::kVolumeCurve)
-        return t;
-    int n = fa::kMaxVolume - kVolumeSpan;
-    for (int s = 1; s <= 100; s++) {
-        t[(size_t)s] = (uint8_t)n;
-        n += s <= kVolumeSpan - 99 ? 2 : 1;
-    }
-    return t;
-}
-
-constexpr std::array<uint8_t, 101> kVolumeSteps = volume_table();
-
-int volume_percent(int control)
-{
-    if constexpr (board::kVolumeCurve) {
-        int s = 100;
-        while (s > 0 && kVolumeSteps[(size_t)s] > control)
-            s--;
-        return s;
-    }
-    return (std::clamp(control, 0, fa::kMaxVolume) * 100 + fa::kMaxVolume / 2) / fa::kMaxVolume;
-}
 
 int snap_volume(int n, int dir)
 {
@@ -87,13 +59,6 @@ int volume_step(int control, int detents, int pct)
     if (detents < 0 && v >= control)
         v = control - 1;
     return std::clamp(v, 0, fa::kMaxVolume);
-}
-
-int percent_volume(int pct)
-{
-    if constexpr (board::kVolumeCurve)
-        return kVolumeSteps[(size_t)std::clamp(pct, 0, 100)];
-    return (std::clamp(pct, 0, 100) * fa::kMaxVolume + 50) / 100;
 }
 
 int replay_gain(const LibTrack& t, ReplayGain mode)
@@ -204,16 +169,7 @@ void Player::start_volume(bool headphones, int power_on_pct, int max_pct)
 void Player::set_max_volume(int pct)
 {
     max_ = percent_volume(pct);
-    if (!full_ && vol_ > max_)
-        set_volume(max_, now_);
-}
-
-void Player::set_full_range(bool on)
-{
-    if (on == full_)
-        return;
-    full_ = on;
-    if (!full_ && vol_ > max_)
+    if (vol_ > max_)
         set_volume(max_, now_);
 }
 
@@ -519,9 +475,7 @@ void Player::cycle_repeat()
 
 void Player::step_volume(int detents, int64_t now)
 {
-    int v = volume_step(vol_, detents, step_pct_);
-    if (!full_)
-        v = std::min(v, max_);
+    int v = std::min(volume_step(vol_, detents, step_pct_), max_);
     if (v == vol_)
         return;
     vol_ = v;
@@ -532,7 +486,7 @@ void Player::step_volume(int detents, int64_t now)
 
 void Player::set_volume(int v, int64_t now)
 {
-    v = snap_volume(std::min(v, full_ ? fa::kMaxVolume : max_), 0);
+    v = snap_volume(std::min(v, max_), 0);
     if (v == vol_)
         return;
     vol_ = v;

@@ -254,11 +254,12 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         if (!bt_audio())
             break;
         if (player_) {
-            player_->set_full_range(true);
             player_->set_volume(e.volume, now);
             last_volume_ = last_sent_ = player_->volume();
             if (!clamped_.empty())
                 bt_n_ = last_volume_;
+            if (e.volume > player_->volume_cap())
+                send_volume();
         }
         break;
     case BtEvent::Remote:
@@ -319,6 +320,7 @@ void BtLink::send_volume()
     BtCommand c;
     c.type = BtCommand::Volume;
     c.n = last_sent_;
+    c.cap = sent_cap_ = player_->volume_cap();
     bt_->post(c);
 }
 
@@ -327,7 +329,6 @@ void BtLink::update_audio(int64_t now)
     if (!player_)
         return;
     bool bt = bt_audio();
-    player_->set_full_range(bt || (m_.role == BtRole::Receiver && m_.live && !connected_.empty()));
     if (bt && !bt_prev_)
         first_audio(!live_path_.empty() ? live_path_ : !src_path_.empty() ? src_path_ : reattach_path_, now);
     bt_prev_ = bt;
@@ -379,7 +380,7 @@ void BtLink::poll(int64_t now)
         bt_->post(c);
     }
     if (connected_.empty()) {
-        if (m_.up && player_->volume() != last_sent_)
+        if ((m_.up && player_->volume() != last_sent_) || player_->volume_cap() != sent_cap_)
             send_volume();
         return;
     }
@@ -391,7 +392,7 @@ void BtLink::poll(int64_t now)
         if (!src_path_.empty() && pipe_)
             pipe_->set_gain(gain(now));
     }
-    if (peer_volume() != last_sent_)
+    if (peer_volume() != last_sent_ || player_->volume_cap() != sent_cap_)
         send_volume();
 }
 

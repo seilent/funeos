@@ -2363,6 +2363,7 @@ int main(int argc, char** argv)
         bo.settings.companion = pp.companion;
         bo.settings.companion_phone = bt_path(pp.companion_phone);
         bo.settings.volume = player.volume();
+        bo.settings.volume_cap = player.volume_cap();
         if (bo.companion_only) {
             bo.settings.role = BtRole::Receiver;
             bo.settings.live = false;

@@ -70,7 +70,7 @@ private:
     uint32_t live_rate_ = 0, sent_delay_ = UINT32_MAX, pcm_delay_ = 0;
     int live_ctl_ = -1;
     int avrcp_fd_ = -1;
-    int last_volume_ = -1, last_sent_ = -1;
+    int last_volume_ = -1, last_sent_ = -1, sent_cap_ = -1;
     std::string clamped_;
     int bt_n_ = -1;
     bool bt_prev_ = false;

@@ -1,4 +1,6 @@
 #pragma once
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <condition_variable>
 #include <memory>
@@ -10,6 +12,7 @@
 #include "../audio/src/engine.h"
 #include "../audio/src/queue.h"
 #include "../audio/src/session.h"
+#include "../board/board.h"
 #include "../core/fx.h"
 #include "../lib/folders.h"
 #include "../lib/index.h"
@@ -21,9 +24,43 @@ namespace fd {
 
 class Persist;
 
-int volume_percent(int control);
+constexpr int kVolumeSpan = -board::kVolumeFloorDb2;
+static_assert(!board::kVolumeCurve || (99 <= kVolumeSpan && kVolumeSpan <= 198), "step 1 sits from -49.5 to -99 dB");
+
+constexpr std::array<uint8_t, 101> volume_table()
+{
+    std::array<uint8_t, 101> t{};
+    if (!board::kVolumeCurve)
+        return t;
+    int n = fa::kMaxVolume - kVolumeSpan;
+    for (int s = 1; s <= 100; s++) {
+        t[(size_t)s] = (uint8_t)n;
+        n += s <= kVolumeSpan - 99 ? 2 : 1;
+    }
+    return t;
+}
+
+inline constexpr std::array<uint8_t, 101> kVolumeSteps = volume_table();
+
+inline int volume_percent(int control)
+{
+    if constexpr (board::kVolumeCurve) {
+        int s = 100;
+        while (s > 0 && kVolumeSteps[(size_t)s] > control)
+            s--;
+        return s;
+    }
+    return (std::clamp(control, 0, fa::kMaxVolume) * 100 + fa::kMaxVolume / 2) / fa::kMaxVolume;
+}
+
+inline int percent_volume(int pct)
+{
+    if constexpr (board::kVolumeCurve)
+        return kVolumeSteps[(size_t)std::clamp(pct, 0, 100)];
+    return (std::clamp(pct, 0, 100) * fa::kMaxVolume + 50) / 100;
+}
+
 int volume_step(int control, int detents, int pct);
-int percent_volume(int pct);
 int snap_volume(int n, int dir);
 int replay_gain(const LibTrack& t, ReplayGain mode);
 bool album_continues(const LibTrack& a, const LibTrack& b, const char* title);
@@ -53,7 +90,6 @@ public:
     void set_volume(int v, int64_t now);
     void set_volume_step(int pct) { step_pct_ = pct; }
     void set_max_volume(int pct);
-    void set_full_range(bool on);
     void set_filter(int value);
     void set_dre(bool on);
     void set_balance(int half_db);
@@ -87,7 +123,7 @@ public:
     bool shuffle() const { return q_.shuffle(); }
     fa::Repeat repeat() const { return q_.repeat(); }
     int volume() const { return vol_; }
-    int volume_cap() const { return full_ ? fa::kMaxVolume : max_; }
+    int volume_cap() const { return max_; }
     int percent() const { return volume_percent(vol_); }
     int volume_step_pct() const { return step_pct_; }
     uint32_t track() const;
@@ -128,7 +164,6 @@ private:
     int vol_ = fa::kSafeVolume;
     int step_pct_ = (int)(tok::volume_stepDefault >> kFxBits);
     int max_ = fa::kMaxVolume;
-    bool full_ = false;
     ReplayGain rg_ = ReplayGain::Off;
     int xfade_s_ = 0;
     std::thread eq_th_;

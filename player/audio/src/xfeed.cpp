@@ -47,7 +47,10 @@ int32_t xfeed_step(uint32_t rate)
     return n ? int32_t((uint32_t(kXfeedUnity) + n - 1) / n) : kXfeedUnity;
 }
 
-int32_t xfeed_run(const XfeedCoef& c, XfeedState& st, int32_t* p, uint32_t frames, int32_t mix_q, int32_t mix_step_q)
+namespace {
+
+template <bool Ramp>
+int32_t run(const XfeedCoef& c, XfeedState& st, int32_t* p, uint32_t frames, int32_t mix_q, int32_t mix_step_q)
 {
     constexpr int F = kXfeedFrac;
     constexpr uint32_t mask = (uint32_t(1) << F) - 1;
@@ -57,21 +60,26 @@ int32_t xfeed_run(const XfeedCoef& c, XfeedState& st, int32_t* p, uint32_t frame
     int64_t mix = mix_q;
     for (uint32_t i = 0; i < frames; i++, p += 2) {
         int32_t x0 = p[0], x1 = p[1];
-        int64_t t = le0 + la * x0 + lb * lo0;
+        int64_t t = la * x0 + lb * lo0 + le0;
         le0 = uint32_t(t) & mask;
         lo0 = clamp_sig(t >> F);
-        t = le1 + la * x1 + lb * lo1;
+        t = la * x1 + lb * lo1 + le1;
         le1 = uint32_t(t) & mask;
         lo1 = clamp_sig(t >> F);
-        t = he0 + ha * x0 + h1 * in0 + hb * hi0;
+        t = ha * x0 + h1 * in0 + hb * hi0 + he0;
         he0 = uint32_t(t) & mask;
         hi0 = clamp_sig(t >> F);
-        t = he1 + ha * x1 + h1 * in1 + hb * hi1;
+        t = ha * x1 + h1 * in1 + hb * hi1 + he1;
         he1 = uint32_t(t) & mask;
         hi1 = clamp_sig(t >> F);
         in0 = x0;
         in1 = x1;
         int32_t w0 = clamp_sig(int64_t(hi0) + lo1), w1 = clamp_sig(int64_t(hi1) + lo0);
+        if (!Ramp) {
+            p[0] = w0;
+            p[1] = w1;
+            continue;
+        }
         p[0] = int32_t(x0 + ((int64_t(w0) - x0) * mix >> F));
         p[1] = int32_t(x1 + ((int64_t(w1) - x1) * mix >> F));
         mix += mix_step_q;
@@ -88,6 +96,15 @@ int32_t xfeed_run(const XfeedCoef& c, XfeedState& st, int32_t* p, uint32_t frame
     st.hi_err[0] = he0;
     st.hi_err[1] = he1;
     return int32_t(mix);
+}
+
+}
+
+int32_t xfeed_run(const XfeedCoef& c, XfeedState& st, int32_t* p, uint32_t frames, int32_t mix_q, int32_t mix_step_q)
+{
+    if (mix_q == kXfeedUnity && mix_step_q >= 0)
+        return run<false>(c, st, p, frames, mix_q, mix_step_q);
+    return run<true>(c, st, p, frames, mix_q, mix_step_q);
 }
 
 }

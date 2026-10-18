@@ -1634,9 +1634,23 @@ void ArtService::set_artists(int w, int h, uint32_t chunk, uint32_t max_bytes, u
 void ArtService::publish_keys()
 {
     std::vector<std::pair<uint64_t, uint32_t>> k = store_.keys();
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        keys_ = std::move(k);
+        keys_new_ = true;
+    }
+    publish_entry(bd_key_);
+}
+
+void ArtService::publish_entry(uint64_t key)
+{
+    bd_key_ = key;
+    ArtistEntry e;
+    for (const ArtistEntry& x : store_.entries())
+        if (key && x.key == key)
+            e = x;
     std::lock_guard<std::mutex> l(mu_);
-    keys_ = std::move(k);
-    keys_new_ = true;
+    bd_entry_ = std::move(e);
 }
 
 void ArtService::push_busy(const PushJob& j)
@@ -1705,6 +1719,8 @@ void ArtService::push_job(PushJob& j)
     case PushJob::Begin:
         d.code = store_.begin(j.head, d.offset, d.crc);
         active_push_ = d.code == PushCode::Ok && d.offset < j.head.total ? j.push : 0;
+        if (d.code == PushCode::Ok)
+            publish_entry(bd_key_);
         break;
     case PushJob::Data:
         if (j.push != active_push_ || !active_push_) {
@@ -1747,10 +1763,12 @@ void ArtService::push_job(PushJob& j)
         push_done_.push_back(std::move(d));
 }
 
-void ArtService::backdrop(uint64_t key, uint32_t crc)
+void ArtService::backdrop(uint64_t key, uint32_t crc, uint64_t keep)
 {
     if (sync_) {
         decode_backdrop_job(key, crc);
+        if (!key && keep)
+            publish_entry(keep);
         return;
     }
     {
@@ -1758,6 +1776,7 @@ void ArtService::backdrop(uint64_t key, uint32_t crc)
         bd_want_ = key;
         bd_want_crc_ = crc;
         bd_pending_ = key != 0;
+        bd_keep_ = key ? 0 : keep;
     }
     cv_.notify_one();
 }
@@ -1779,6 +1798,8 @@ void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc)
     }
     if (d.ok)
         store_.touch(key, (int64_t)time(nullptr));
+    if (key)
+        publish_entry(key);
     if (t0)
         log_info("funeos: backdrop %016llx %s in %.1f ms\n", (unsigned long long)key, d.ok ? "decoded" : "failed",
                  ms(mono_ns() - t0));
@@ -2064,7 +2085,7 @@ void ArtService::run()
             cv_.notify_all();
             auto ready = [this] {
                 return quit_ || ((!jobs_.empty() || !reads_.empty() || !deferred_.empty() || !pushes_.empty() ||
-                                  bd_pending_ || reindex_ || stat_due_ || !lrcs_.empty() || !gets_.empty() ||
+                                  bd_pending_ || bd_keep_ || reindex_ || stat_due_ || !lrcs_.empty() || !gets_.empty() ||
                                   !upds_.empty() || upd_sweep_) &&
                                  !held_);
             };
@@ -2107,6 +2128,10 @@ void ArtService::run()
                 bc = bd_want_crc_;
                 bd_pending_ = false;
                 task = 3;
+            } else if (bd_keep_) {
+                bk = bd_keep_;
+                bd_keep_ = 0;
+                task = 8;
             }
             busy_ = true;
             if (!task) {
@@ -2137,6 +2162,8 @@ void ArtService::run()
             push_job(pj);
         } else if (task == 3) {
             decode_backdrop_job(bk, bc);
+        } else if (task == 8) {
+            publish_entry(bk);
         } else if (task == 4) {
             if (sweep)
                 upd_sweep();

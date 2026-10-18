@@ -517,7 +517,8 @@ void shot_phone_art(App& app)
     app.phone_art(e);
 }
 
-bool shot_push(ArtService& art, const std::string& name, const std::vector<uint8_t>& jpg)
+bool shot_push(ArtService& art, const std::string& name, const std::vector<uint8_t>& jpg, bool wrong = false,
+               const std::string& source = "", const std::string& credit = "")
 {
     static uint32_t push = 0;
     uint32_t chunk = (uint32_t)(proto::maxPayload - proto::imgDataReserve);
@@ -525,6 +526,9 @@ bool shot_push(ArtService& art, const std::string& name, const std::vector<uint8
     b.kind = PushJob::Begin;
     b.push = ++push;
     b.head.name = name;
+    b.head.wrong = wrong;
+    b.head.source = source;
+    b.head.credit = credit;
     b.head.total = (uint32_t)jpg.size();
     b.head.crc = crc32(jpg.data(), jpg.size());
     b.head.w = board::kBackdropW;
@@ -620,6 +624,39 @@ void shot_model(App& app, const std::vector<std::string>& fl, int t)
         shot_phone_art(app);
 }
 
+struct ShotPhone {
+    int fd[2] = {-1, -1};
+    LinkReader rd;
+    int ask = -1;
+
+    ~ShotPhone()
+    {
+        if (fd[1] >= 0)
+            close(fd[1]);
+    }
+    void drain()
+    {
+        uint8_t b[4096];
+        ssize_t n;
+        while (fd[1] >= 0 && (n = recv(fd[1], b, sizeof b, MSG_DONTWAIT)) > 0)
+            rd.feed(b, (size_t)n);
+        LinkFrame f;
+        while (rd.next(f) == 1)
+            if (f.type == proto::msg::ART_BLOCK && (f.flags & proto::flagWant))
+                ask = f.seq;
+    }
+    void send(uint8_t type, uint8_t flags, uint16_t seq, const LinkWriter& w)
+    {
+        std::vector<uint8_t> b = link_frame(type, flags, seq, w.data());
+        for (size_t at = 0; fd[1] >= 0 && at < b.size();) {
+            ssize_t n = write(fd[1], b.data() + at, b.size() - at);
+            if (n <= 0)
+                return;
+            at += (size_t)n;
+        }
+    }
+};
+
 int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
 {
     Presenter p;
@@ -662,6 +699,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     app.playlist_edits().attach(nullptr, dirs.root, dirs.data);
     app.set_prefs(&shot_prefs);
     app.start(0);
+    ShotPhone phone;
+    std::unique_ptr<LinkServer> link;
     std::string err;
     std::vector<std::string> f = split(screen);
     std::string kind = f[0];
@@ -1550,6 +1589,103 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                             }});
             end = at + 3000 + num(1, 0);
         }
+    } else if (kind == "abl") {
+        std::string how = f.size() > 2 ? f[2] : "sheet";
+        std::vector<uint8_t> jpg;
+        read_file(env("FUNEOS_SHOT_BACKDROP", ""), jpg, (size_t)proto::imgMaxBytes);
+        if (snap)
+            shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
+        LinkHello lh;
+        lh.board = board::kName;
+        lh.version = FUNEOS_VERSION;
+        lh.backdrop_w = (uint16_t)board::kBackdropW;
+        lh.backdrop_h = (uint16_t)board::kBackdropH;
+        lh.features = link_features(true);
+        link = std::make_unique<LinkServer>(app, lh);
+        app.set_link(link.get());
+        if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, phone.fd) == 0) {
+            link->open(phone.fd[0], kLinkDevDevice, false, 0);
+            namespace h = proto::tag::HELLO;
+            LinkWriter w;
+            w.u32(h::magic, (uint32_t)proto::magic)
+                .u16(h::major, (uint16_t)proto::major)
+                .u16(h::minor, (uint16_t)proto::minor)
+                .u64(h::features, 1ull << proto::feature::artBlock);
+            phone.send(proto::msg::HELLO, proto::flagWant, 1, w);
+            link->poll(0);
+            phone.drain();
+        }
+        bool one = how == "one";
+        const char* credit = one ? "" : "Jane Doe";
+        int at;
+        if (how == "bt") {
+            app.force_bt_scope(true);
+            if (!shot_push(art, "FW7", jpg, true, "Wikimedia Commons", credit))
+                fprintf(stderr, "funeos: shot backdrop push for FW7 failed\n");
+            at = now_playing(1, 1) + 1000;
+            acts.push_back({at, [&app](int t) { shot_model(app, {"active"}, t); }});
+            at += 600;
+        } else {
+            bool longname = how == "long";
+            acts.push_back({500, [&player, &snap, longname](int) {
+                                for (uint32_t i = 0; snap && i < snap->tracks(); i++) {
+                                    const LibTrack& tr = snap->track(i);
+                                    const char* artist = snap->str(tr.artist);
+                                    size_t n = strlen(artist);
+                                    bool plain = n > 0 && n <= 20 && !*snap->str(tr.mbid) && !strchr(artist, ',');
+                                    if (longname ? n > 40 : plain) {
+                                        player.play({i}, 0);
+                                        return;
+                                    }
+                                }
+                            }});
+            acts.push_back({1200, [&app](int t) { app.open_now_playing(t); }});
+            at = 1200;
+        }
+        if (how != "bt")
+            acts.push_back({at + 2200, [&art, jpg, one, credit](int) {
+                                ArtistEntry e = art.backdrop_entry();
+                                if (e.name.empty() || !shot_push(art, e.name, jpg, !one, "Wikimedia Commons", credit))
+                                    fprintf(stderr, "funeos: shot backdrop meta push failed\n");
+                            }});
+        acts.push_back({at + 2400, [&app](int t) { app.event({Ev::TouchDown, t, fx_int(200), fx_int(150)}, t); }});
+        acts.push_back({at + 2900, [&app](int t) { app.event({Ev::TouchUp, t, fx_int(200), fx_int(150)}, t); }});
+        end = at + 2900 + num(1, 500);
+        bool sheet = how == "sheet" || how == "one" || how == "long" || how == "bt";
+        if (!sheet) {
+            if (how == "wrong")
+                key(at + 3300, Ev::KnobCw);
+            key(at + 3400, Ev::KnobSelect);
+            acts.push_back({at + 3450, [&link, &phone](int t) {
+                                link->poll(t);
+                                phone.drain();
+                            }});
+            int code = how == "stale" ? proto::err::staleRev : how == "notfound" ? proto::err::notFound
+                       : how == "refused" ? proto::err::refused : how == "busy" ? proto::err::busy : 0;
+            int reply = at + 3500;
+            if (how == "timeout") {
+                reply += (int)proto::requestTimeoutMs;
+                acts.push_back({reply, [&link](int t) { link->poll(t); }});
+            } else if (how == "closed") {
+                acts.push_back({reply, [&link, &phone](int t) {
+                                    close(phone.fd[1]);
+                                    phone.fd[1] = -1;
+                                    link->poll(t);
+                                }});
+            } else {
+                acts.push_back({reply, [&link, &phone, code](int t) {
+                                    LinkWriter w;
+                                    if (code)
+                                        w.u8(proto::tag::error::code, (uint8_t)code).str(proto::tag::error::text, "x");
+                                    if (phone.ask >= 0)
+                                        phone.send(proto::msg::ART_BLOCK,
+                                                   code ? proto::flagReply | proto::flagError : proto::flagReply,
+                                                   (uint16_t)phone.ask, w);
+                                    link->poll(t);
+                                }});
+            }
+            end = reply + num(1, 500);
+        }
     } else if (kind == "np" || kind == "t8" || kind == "t9") {
         int at = now_playing(1, num(2, 1));
         if (kind == "np") {
@@ -2112,7 +2248,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, lyind:MS[:CASE], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
-                        "vol:MS[:home], toast:MS, kb:MS[:STATE[:ARGS]][:lime|yellow], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "vol:MS[:home], toast:MS, abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], kb:MS[:STATE[:ARGS]][:lime|yellow], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end or @#NUMBER\n");
         return 2;

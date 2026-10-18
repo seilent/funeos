@@ -7,19 +7,23 @@
 
 namespace fd {
 
+constexpr size_t kArtMetaBytes = 256;
+
 enum class PushCode : uint8_t { Ok, Crc, TooBig, BadValue, NoSpace, Busy, WriteError, Refused };
 
 struct ImgHead {
-    std::string name, mbid;
+    std::string name, mbid, source, credit;
     uint32_t total = 0, crc = 0;
     int w = 0, h = 0;
+    bool wrong = false;
 };
 
 struct ArtistEntry {
     uint64_t key = 0;
-    std::string name, mbid;
+    std::string name, mbid, source, credit;
     uint32_t crc = 0, size = 0;
     int64_t mtime = 0;
+    bool wrong = false;
 };
 
 uint64_t artist_key(std::string_view name);
@@ -56,6 +60,7 @@ private:
     void drop_part(uint64_t key);
     void evict(uint64_t keep);
     bool cut(Part& p, uint32_t len);
+    bool write_info(const ArtistEntry& e);
 
     std::string art_;
     int w_ = 0, h_ = 0;

@@ -113,6 +113,7 @@ public:
     void clear_title_focus();
     bool title_focused() const { return title_focus_; }
     bool title_pressed() const;
+    bool backdrop_pressed() const;
 
     static constexpr int kNoLyrics = -2;
 

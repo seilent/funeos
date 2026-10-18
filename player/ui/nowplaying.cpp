@@ -898,6 +898,25 @@ bool NowPlaying::title_pressed() const
            touch_x_ < tok::canvasW - tok::edge && touch_y_ >= title_top && touch_y_ < tok::npTitleY + tok::npNextPitch;
 }
 
+bool NowPlaying::backdrop_pressed() const
+{
+    if (!touch_down_ || seeking_)
+        return false;
+    fx x = touch_x_, y = touch_y_;
+    if (back_ring_hit(x, y))
+        return false;
+    if (x >= tok::npSeekBandX0 && x < tok::npSeekBandX1 && y >= tok::npProgressY && y < tok::npSeekBandBottom)
+        return false;
+    fx half_w = (tok::npRingX1 - tok::npRingX0) / 2, half_h = tok::npRingY - (tok::npTitleY + tok::npNextPitch);
+    for (int i = 0; i < 3; i++)
+        if (x >= kRingX[i] - half_w && x < kRingX[i] + half_w && y >= tok::npRingY - half_h && y < tok::npRingY + half_h)
+            return false;
+    fx title_top = tok::npTitleY - fx_mul(tok::capHeight, tok::type_npTitle_size);
+    if (x >= tok::npTextX && x < tok::canvasW - tok::edge && y >= title_top && y < tok::npTitleY + tok::npNextPitch)
+        return false;
+    return !lyrics_shown() || y < tok::npTextTop || y >= lyrics_bottom(sz().npAlbumPitch);
+}
+
 void NowPlaying::shuffle_key(int64_t now)
 {
     touched(now);

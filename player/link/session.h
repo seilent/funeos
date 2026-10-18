@@ -29,6 +29,14 @@ struct LinkCommand {
     bool want() const { return flags & proto::flagWant; }
 };
 
+struct LinkAnswer {
+    enum Kind : uint8_t { Reply, Error, Timeout, Closed };
+    uint8_t type = 0;
+    uint16_t seq = 0;
+    Kind kind = Reply;
+    uint8_t code = 0;
+};
+
 class LinkHandler {
 public:
     virtual ~LinkHandler() {}
@@ -54,6 +62,10 @@ public:
     uint32_t interval(int64_t now) const;
 
     bool push(uint8_t type, const LinkWriter& body, int64_t now);
+    uint16_t ask(uint8_t type, const LinkWriter& body, int64_t now);
+    bool asking() const { return ask_.type != 0; }
+    bool app_has(uint8_t type) const;
+    bool take_answer(LinkAnswer& out);
     bool reply(const LinkCommand& c, const LinkWriter& body, int64_t now);
     bool fail(const LinkCommand& c, uint8_t code, const std::string& text, int64_t now,
               const std::vector<std::string>& refused = {});
@@ -96,6 +108,7 @@ private:
     bool has(uint8_t type) const;
     void mode(int64_t now);
     void abort_push(uint8_t code, int64_t now);
+    void end_ask(LinkAnswer::Kind k, uint8_t code);
 
     int fd_;
     LinkHello hello_;
@@ -103,6 +116,9 @@ private:
     LinkReader reader_;
     std::deque<Out> out_;
     std::vector<Open> opens_;
+    Open ask_ = {0, 0, 0};
+    std::deque<LinkAnswer> answers_;
+    uint64_t app_features_ = 0;
     Image img_;
     size_t queued_ = 0;
     uint16_t seq_ = 0;

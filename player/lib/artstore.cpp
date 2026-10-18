@@ -17,7 +17,8 @@ namespace fd {
 
 namespace {
 
-constexpr char kInfoMagic[6] = {'F', 'D', 'A', 'R', 'T', '2'};
+constexpr char kInfoMagic[6] = {'F', 'D', 'A', 'R', 'T', '3'};
+constexpr char kInfoMagic2[6] = {'F', 'D', 'A', 'R', 'T', '2'};
 constexpr size_t kMaxParts = 4;
 constexpr int64_t kTouchFrom = 1735689600;
 
@@ -43,12 +44,20 @@ std::string info_bytes(const ArtistEntry& e)
     b += e.name;
     put16(e.mbid.size());
     b += e.mbid;
+    b.push_back(e.wrong ? 1 : 0);
+    put16(e.source.size());
+    b += e.source;
+    put16(e.credit.size());
+    b += e.credit;
     return b;
 }
 
 bool parse_info(const std::vector<uint8_t>& b, ArtistEntry& e)
 {
-    if (b.size() < sizeof kInfoMagic + 12 || memcmp(b.data(), kInfoMagic, sizeof kInfoMagic) != 0)
+    if (b.size() < sizeof kInfoMagic + 12)
+        return false;
+    bool v3 = memcmp(b.data(), kInfoMagic, sizeof kInfoMagic) == 0;
+    if (!v3 && memcmp(b.data(), kInfoMagic2, sizeof kInfoMagic2) != 0)
         return false;
     size_t at = sizeof kInfoMagic;
     auto get32 = [&] {
@@ -69,7 +78,29 @@ bool parse_info(const std::vector<uint8_t>& b, ArtistEntry& e)
         at += n;
         return true;
     };
-    return take(e.name) && take(e.mbid) && at == b.size();
+    if (!take(e.name) || !take(e.mbid))
+        return false;
+    if (!v3)
+        return at == b.size();
+    if (at >= b.size())
+        return false;
+    e.wrong = b[at++] != 0;
+    return take(e.source) && take(e.credit) && at == b.size();
+}
+
+std::string cap_meta(const std::string& s)
+{
+    if (s.size() <= kArtMetaBytes)
+        return s;
+    size_t n = kArtMetaBytes;
+    while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80)
+        n--;
+    return s.substr(0, n);
+}
+
+bool same_meta(const ArtistEntry& e, const ImgHead& h)
+{
+    return e.wrong == h.wrong && e.source == h.source && e.credit == h.credit;
 }
 
 bool pwrite_all(int fd, const uint8_t* p, size_t n, off_t off)
@@ -227,6 +258,9 @@ void ArtistStore::rebuild()
             if (read_file(sub + "/" + fn.substr(0, 16) + ".inf", b, 4096) && parse_info(b, info)) {
                 e.name = info.name;
                 e.mbid = info.mbid;
+                e.source = info.source;
+                e.credit = info.credit;
+                e.wrong = info.wrong;
                 e.crc = info.size == e.size ? info.crc : 0;
             }
             entries_.push_back(e);
@@ -275,10 +309,20 @@ bool ArtistStore::cut(Part& p, uint32_t len)
     return true;
 }
 
-PushCode ArtistStore::begin(const ImgHead& h, uint32_t& offset, uint32_t& prefix_crc)
+bool ArtistStore::write_info(const ArtistEntry& e)
+{
+    std::string jpg = image_path(e.key), info = jpg.substr(0, jpg.size() - 4) + ".inf";
+    std::string ib = info_bytes(e);
+    return write_atomic(info, ib.data(), ib.size(), info + ".tmp");
+}
+
+PushCode ArtistStore::begin(const ImgHead& in, uint32_t& offset, uint32_t& prefix_crc)
 {
     offset = prefix_crc = 0;
     close();
+    ImgHead h = in;
+    h.source = cap_meta(in.source);
+    h.credit = cap_meta(in.credit);
     if (trim(h.name).empty() || h.total == 0)
         return PushCode::BadValue;
     if (h.total > max_)
@@ -286,8 +330,16 @@ PushCode ArtistStore::begin(const ImgHead& h, uint32_t& offset, uint32_t& prefix
     if (h.w != w_ || h.h != h_)
         return PushCode::BadValue;
     uint64_t key = artist_key(h.name);
-    for (const ArtistEntry& e : entries_)
+    for (ArtistEntry& e : entries_)
         if (e.key == key && e.crc == h.crc && e.size == h.total) {
+            if (!same_meta(e, h)) {
+                ArtistEntry n = e;
+                n.wrong = h.wrong;
+                n.source = h.source;
+                n.credit = h.credit;
+                if (write_info(n))
+                    e = n;
+            }
             offset = h.total;
             prefix_crc = h.crc;
             return PushCode::Ok;
@@ -299,6 +351,8 @@ PushCode ArtistStore::begin(const ImgHead& h, uint32_t& offset, uint32_t& prefix
         drop_part(key);
         p = nullptr;
     }
+    if (p)
+        p->head = h;
     bool fresh = !p;
     fd_ = ::open(part_path(key).c_str(), O_RDWR | O_CREAT | O_CLOEXEC | (fresh ? O_TRUNC : 0), 0644);
     if (fd_ < 0) {
@@ -409,6 +463,9 @@ PushCode ArtistStore::end(uint32_t crc)
     e.key = key;
     e.name = head.name;
     e.mbid = head.mbid;
+    e.source = head.source;
+    e.credit = head.credit;
+    e.wrong = head.wrong;
     e.crc = head.crc;
     e.size = head.total;
     unlink(info.c_str());
@@ -417,9 +474,8 @@ PushCode ArtistStore::end(uint32_t crc)
         close();
         return err == ENOSPC ? PushCode::NoSpace : PushCode::WriteError;
     }
-    std::string ib = info_bytes(e);
     errno = 0;
-    if (!write_atomic(info, ib.data(), ib.size(), info + ".tmp")) {
+    if (!write_info(e)) {
         int err = errno;
         close();
         unlink(jpg.c_str());

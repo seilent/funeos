@@ -81,6 +81,9 @@ void LinkServer::image(Peer& p, LinkCommand& c, int64_t now)
         j.head.crc = (uint32_t)c.body.u("crc");
         j.head.w = (int)c.body.u("w");
         j.head.h = (int)c.body.u("h");
+        j.head.wrong = c.body.u("wrongArtist") != 0;
+        j.head.source = c.body.str("source");
+        j.head.credit = c.body.str("credit");
         log_info("funeos: companion IMG_BEGIN %s %u bytes, push %u\n", j.head.name.c_str(), j.head.total, j.push);
         break;
     case m::IMG_DATA: {

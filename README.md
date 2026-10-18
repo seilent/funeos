@@ -47,7 +47,7 @@ Captured on the AP80.
 - Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC
 - EQ for Bluetooth: phone audio uses the headphones EQ, headsets their own. Bluetooth > EQ
 - Android companion app over Bluetooth: playback, queue, library, settings, EQ, track art, clock and firmware images. Settings > System > Phone app, then Pair phone app
-- Artist photos from the app as the now playing backdrop. Settings > Display > Artist photo
+- Artist photos from the app as the now playing backdrop. Settings > Display > Artist photo. Long press the photo to block it
 - Wi-Fi join, 2.4 GHz, WPA2 or open (TempoTec V1). Settings > System > Wi-Fi
 - Wi-Fi networks from `wifi.txt` on the card root: `ssid=` and `password=` lines, a blank line between networks. Deleted after the import
 - USB storage, USB DAC
@@ -83,6 +83,7 @@ Touch, on both devices:
 | Heart on now playing | Add or remove the favorite |
 | Long press on a row or tile | Menu: play next, add to queue, add to playlist, pin to Quickplay, track info on songs |
 | Long press on the title on now playing | Track info: format, rate, bit depth, bitrate, size, path |
+| Long press on the artist photo on now playing | Block image, wrong artist (phone app linked) |
 | Page title tap | Back. Up one folder in folders |
 
 Hidizs AP80:

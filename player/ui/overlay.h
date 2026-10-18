@@ -27,7 +27,7 @@ class Menu {
 public:
     enum Form { Sheet, Dialog };
     void open(Form f, const std::string& title, const std::vector<std::string>& items, int64_t now,
-              bool read_only = false, int mixed_row = -1, bool mixed_title = false);
+              bool read_only = false, int mixed_row = -1, bool mixed_title = false, int lead = 0);
     Form form() const { return form_; }
     bool read_only() const { return read_only_; }
     bool step(int delta, int64_t now);
@@ -45,7 +45,7 @@ public:
 private:
     Form form_ = Dialog;
     bool read_only_ = false, mixed_title_ = false;
-    int mixed_row_ = -1;
+    int mixed_row_ = -1, lead_ = 0;
     std::string title_;
     ItemsModel model_;
     ListView list_;

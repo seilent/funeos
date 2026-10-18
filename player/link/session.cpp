@@ -30,6 +30,8 @@ int group_of(uint8_t type)
         return proto::feature::eq;
     case m::EQ_PRESET:
         return proto::feature::eqPresets;
+    case m::ART_BLOCK:
+        return proto::feature::artBlock;
     case m::LIB:
     case m::LIB_GET:
     case m::PLAY:
@@ -101,6 +103,7 @@ void LinkSession::close(const std::string& why)
     why_ = why;
     out_.clear();
     opens_.clear();
+    end_ask(LinkAnswer::Closed, 0);
     queued_ = 0;
     img_ = Image{};
 }
@@ -120,6 +123,46 @@ bool LinkSession::has(uint8_t type) const
 {
     int g = group_of(type);
     return g < 0 || ((hello_.features >> g) & 1);
+}
+
+bool LinkSession::app_has(uint8_t type) const
+{
+    int g = group_of(type);
+    return g < 0 || ((app_features_ >> g) & 1);
+}
+
+void LinkSession::end_ask(LinkAnswer::Kind k, uint8_t code)
+{
+    if (!ask_.type)
+        return;
+    LinkAnswer a;
+    a.type = ask_.type;
+    a.seq = ask_.seq;
+    a.kind = k;
+    a.code = code;
+    answers_.push_back(a);
+    ask_ = {0, 0, 0};
+}
+
+bool LinkSession::take_answer(LinkAnswer& out)
+{
+    if (answers_.empty())
+        return false;
+    out = answers_.front();
+    answers_.pop_front();
+    return true;
+}
+
+uint16_t LinkSession::ask(uint8_t type, const LinkWriter& body, int64_t now)
+{
+    const proto::Msg* m = link_msg(type);
+    if (!open() || ask_.type || !m || std::string_view(m->dir) != "dev" || std::string_view(m->mode) != "req" ||
+        !has(type) || !app_has(type) || body.size() > (size_t)proto::maxPayload)
+        return 0;
+    uint16_t seq = next_seq();
+    ask_ = {type, seq, now + proto::requestTimeoutMs};
+    send(type, proto::flagWant, seq, body.data(), now);
+    return fd_ >= 0 ? seq : 0;
 }
 
 void LinkSession::mode(int64_t now)
@@ -165,6 +208,8 @@ int LinkSession::tick(int64_t now)
     for (const Open& o : opens_)
         if (o.deadline > 0)
             t = std::min(t, o.deadline);
+    if (ask_.type)
+        t = std::min(t, ask_.deadline);
     return (int)std::min<int64_t>(INT_MAX, std::max<int64_t>(0, t - now));
 }
 
@@ -231,7 +276,7 @@ void LinkSession::write(int64_t now)
 
 void LinkSession::timers(int64_t now)
 {
-    bool b = busy_ || !opens_.empty() || !out_.empty() || img_.active;
+    bool b = busy_ || !opens_.empty() || !out_.empty() || img_.active || ask_.type;
     if (!b)
         busy_since_ = -1;
     else if (busy_since_ < 0)
@@ -257,6 +302,8 @@ void LinkSession::timers(int64_t now)
     }
     if (fd_ < 0)
         return;
+    if (ask_.type && now >= ask_.deadline)
+        end_ask(LinkAnswer::Timeout, 0);
     if (open() && now - std::max(last_rx_, last_ping_) >= iv) {
         last_ping_ = now;
         send(proto::msg::PING, proto::flagWant, next_seq(), {}, now);
@@ -278,8 +325,12 @@ void LinkSession::frame(LinkFrame& f, int64_t now)
             return hello(c, now);
         return close("before hello");
     }
-    if (f.flags & (proto::flagReply | proto::flagError))
+    if (f.flags & (proto::flagReply | proto::flagError)) {
+        if (ask_.type && f.type == ask_.type && f.seq == ask_.seq)
+            end_ask(f.flags & proto::flagError ? LinkAnswer::Error : LinkAnswer::Reply,
+                    f.flags & proto::flagError ? (uint8_t)c.body.u("code") : 0);
         return;
+    }
     dispatch(c, now);
 }
 
@@ -287,6 +338,7 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
 {
     if (c.body.u("major", UINT64_MAX) != (uint64_t)proto::major)
         return bye(proto::val::BYE_REASON::version, now);
+    app_features_ = c.body.u("features");
     namespace t = proto::tag::HELLO_reply;
     LinkWriter w;
     w.u32(t::magic, (uint32_t)proto::magic)
@@ -481,6 +533,7 @@ void LinkSession::bye(uint8_t reason, int64_t now)
     if (reason == proto::val::BYE_REASON::version)
         w.u16(t::major, (uint16_t)proto::major).u16(t::minor, (uint16_t)proto::minor);
     opens_.clear();
+    end_ask(LinkAnswer::Closed, 0);
     send(proto::msg::BYE, 0, next_seq(), w.data(), now);
     closing_ = true;
     closing_at_ = now;

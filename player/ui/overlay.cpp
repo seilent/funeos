@@ -25,16 +25,17 @@ void border(Canvas& c, Rect t, int bw, uint32_t rgb, int a)
 }
 
 void Menu::open(Form f, const std::string& title, const std::vector<std::string>& items, int64_t now, bool read_only,
-                int mixed_row, bool mixed_title)
+                int mixed_row, bool mixed_title, int lead)
 {
     form_ = f;
     read_only_ = read_only;
     mixed_title_ = mixed_title;
     mixed_row_ = mixed_row;
+    lead_ = read_only ? 0 : std::clamp(lead, 0, std::max(0, (int)items.size() - 1));
     title_ = title;
     model_.items = items;
     list_.attach(&model_, sz().settingsPitch, 0, sz().settingsPitch * (int)items.size());
-    list_.set_focus(0, 0, now, false);
+    list_.set_focus(lead_, 0, now, false);
     first_ = 0;
     shown_ = (int)items.size();
 }
@@ -86,9 +87,10 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
     for (int i = first_; i < first_ + vis; i++) {
         int rt = top + (i - first_) * pitch;
         int base = rt + (pitch - f.ascent(is.px) - f.descent(is.px)) / 2 + f.ascent(is.px);
-        fx a = read_only_ ? tok::type_dialogItem_alphaDim
-                          : list_.row_alpha(i, now, tok::type_dialogItem_alpha, tok::type_dialogItem_alphaDim);
-        if (read_only_)
+        bool line = read_only_ || i < lead_;
+        fx a = line ? tok::type_dialogItem_alphaDim
+                    : list_.row_alpha(i, now, tok::type_dialogItem_alpha, tok::type_dialogItem_alphaDim);
+        if (line)
             c.set_clip({0, rt, kPortraitW - edge, rt + pitch});
         f.draw(c, i == mixed_row_ ? ms : is, model_.items[i].c_str(), to64(tok::edge), base, kWhite, alpha256(a));
         c.set_clip(kScreen);
@@ -120,7 +122,9 @@ bool Menu::scroll_to(int first, int64_t now)
 
 bool Menu::step(int delta, int64_t now)
 {
-    return read_only_ ? scroll_to(first_ + delta, now) : list_.move(delta, now);
+    if (read_only_)
+        return scroll_to(first_ + delta, now);
+    return list_.focus_row() + delta >= lead_ && list_.move(delta, now);
 }
 
 bool Menu::title_hit(fx x, fx y) const
@@ -134,7 +138,7 @@ int Menu::hit(fx y) const
     if (read_only_ || y < items_top_)
         return -1;
     int i = (int)((y - items_top_) / sz().settingsPitch);
-    return i < shown_ ? first_ + i : -1;
+    return i < shown_ && first_ + i >= lead_ ? first_ + i : -1;
 }
 
 void JumpGrid::open(const bool avail[kSectionCount], int section)

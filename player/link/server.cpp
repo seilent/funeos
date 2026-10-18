@@ -222,6 +222,7 @@ void LinkServer::poll(int64_t now)
             settings(*p, now);
         }
     }
+    answers(now);
     for (auto it = peers_.begin(); it != peers_.end();) {
         if ((*it)->s->closed()) {
             log_info("funeos: companion session %u closed: %s\n", (*it)->gen, (*it)->s->why().c_str());
@@ -237,6 +238,67 @@ void LinkServer::poll(int64_t now)
     }
     if (art_ && connected() && (next_at_ < 0 || card_at_ + kLinkCardMs < next_at_))
         next_at_ = card_at_ + kLinkCardMs;
+}
+
+LinkServer::Peer* LinkServer::block_peer() const
+{
+    if (!feature(proto::feature::artBlock))
+        return nullptr;
+    for (auto it = peers_.rbegin(); it != peers_.rend(); ++it) {
+        Peer& p = **it;
+        if (p.hello && !p.refused && p.s->open())
+            return p.s->app_has(proto::msg::ART_BLOCK) ? &p : nullptr;
+    }
+    return nullptr;
+}
+
+bool LinkServer::art_block_ready() const { return !ask_gen_ && block_peer(); }
+
+bool LinkServer::art_block(uint8_t cmd, const std::string& name, const std::string& mbid, uint32_t crc, int64_t now)
+{
+    Peer* p = ask_gen_ ? nullptr : block_peer();
+    if (!p)
+        return false;
+    namespace t = proto::tag::ART_BLOCK;
+    LinkWriter w;
+    w.u8(t::cmd, cmd).str(t::name, name);
+    if (!mbid.empty())
+        w.str(t::mbid, mbid);
+    w.u32(t::crc, crc);
+    uint16_t seq = p->s->ask(proto::msg::ART_BLOCK, w, now);
+    if (!seq)
+        return false;
+    ask_gen_ = p->gen;
+    ask_seq_ = seq;
+    log_info("funeos: companion ART_BLOCK %s seq %u, session %u\n", name.c_str(), seq, p->gen);
+    return true;
+}
+
+void LinkServer::answers(int64_t now)
+{
+    for (auto& p : peers_) {
+        LinkAnswer a;
+        while (p->s->take_answer(a)) {
+            if (!ask_gen_ || p->gen != ask_gen_ || a.seq != ask_seq_ || a.type != proto::msg::ART_BLOCK)
+                continue;
+            ask_gen_ = 0;
+            log_info("funeos: companion ART_BLOCK seq %u, %s %u\n", a.seq,
+                     a.kind == LinkAnswer::Reply     ? "ok"
+                     : a.kind == LinkAnswer::Error   ? "error"
+                     : a.kind == LinkAnswer::Timeout ? "timeout"
+                                                     : "closed",
+                     a.code);
+            app_.link_block_done(a, now);
+        }
+    }
+    if (ask_gen_ && !peer(ask_gen_)) {
+        LinkAnswer a;
+        a.type = proto::msg::ART_BLOCK;
+        a.seq = ask_seq_;
+        a.kind = LinkAnswer::Closed;
+        ask_gen_ = 0;
+        app_.link_block_done(a, now);
+    }
 }
 
 void LinkServer::command(LinkCommand& c, int64_t now)
@@ -677,7 +739,7 @@ uint64_t link_features(bool art)
     uint64_t m = 1ull << f::settings | 1ull << f::eq | 1ull << f::library | 1ull << f::queue | 1ull << f::clockAuto |
                  1ull << f::eqPresets;
     if (art)
-        m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update;
+        m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock;
     return m;
 }
 

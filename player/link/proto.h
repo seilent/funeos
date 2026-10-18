@@ -41,7 +41,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "5"},
+    {"minor", "6"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -100,8 +100,9 @@ inline constexpr Code kFeatures[] = {
     {"update", 7},
     {"clockAuto", 8},
     {"eqPresets", 9},
+    {"artBlock", 10},
 };
-inline constexpr int kFeatureCount = 10;
+inline constexpr int kFeatureCount = 11;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -177,8 +178,10 @@ inline constexpr EnumValue kEnums[] = {
     {"EQ_PRESET_OP", 0, "save"},
     {"EQ_PRESET_OP", 1, "remove"},
     {"EQ_PRESET_OP", 2, "rename"},
+    {"BLOCK_CMD", 0, "blockImage"},
+    {"BLOCK_CMD", 1, "wrongArtist"},
 };
-inline constexpr int kEnumCount = 73;
+inline constexpr int kEnumCount = 75;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -213,14 +216,16 @@ inline constexpr Msg kMsgs[] = {
     {"IMG_DEL", 0x35, "app", "req"},
     {"IMG_ABORT", 0x36, "dev", "push"},
     {"EQ_PRESET", 0x37, "app", "req"},
+    {"ART_BLOCK", 0x38, "dev", "req"},
 };
-inline constexpr int kMsgCount = 32;
+inline constexpr int kMsgCount = 33;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
     {"HELLO", 2, "major", "u16", Kind::U16, false},
     {"HELLO", 3, "minor", "u16", Kind::U16, false},
     {"HELLO", 4, "appVersion", "str", Kind::Str, false},
+    {"HELLO", 5, "features", "u64", Kind::U64, false},
     {"HELLO.reply", 1, "magic", "u32", Kind::U32, false},
     {"HELLO.reply", 2, "major", "u16", Kind::U16, false},
     {"HELLO.reply", 3, "minor", "u16", Kind::U16, false},
@@ -379,6 +384,9 @@ inline constexpr Tag kTags[] = {
     {"IMG_BEGIN", 5, "crc", "u32", Kind::U32, false},
     {"IMG_BEGIN", 6, "w", "u16", Kind::U16, false},
     {"IMG_BEGIN", 7, "h", "u16", Kind::U16, false},
+    {"IMG_BEGIN", 8, "wrongArtist", "bool", Kind::Bool, false},
+    {"IMG_BEGIN", 9, "source", "str", Kind::Str, false},
+    {"IMG_BEGIN", 10, "credit", "str", Kind::Str, false},
     {"IMG_BEGIN.reply", 1, "offset", "u32", Kind::U32, false},
     {"IMG_BEGIN.reply", 2, "crc", "u32", Kind::U32, false},
     {"IMG_DATA", 1, "offset", "u32", Kind::U32, false},
@@ -403,6 +411,10 @@ inline constexpr Tag kTags[] = {
     {"EQ_PRESET", 5, "ints", "Profile", Kind::Rec, false},
     {"EQ_PRESET", 6, "replace", "bool", Kind::Bool, false},
     {"EQ_PRESET.reply", 1, "key", "str", Kind::Str, false},
+    {"ART_BLOCK", 1, "cmd", "BLOCK_CMD", Kind::Enum, false},
+    {"ART_BLOCK", 2, "name", "str", Kind::Str, false},
+    {"ART_BLOCK", 3, "mbid", "str", Kind::Str, false},
+    {"ART_BLOCK", 4, "crc", "u32", Kind::U32, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -442,12 +454,12 @@ inline constexpr Tag kTags[] = {
     {"ImgEntry", 1, "name", "str", Kind::Str, false},
     {"ImgEntry", 2, "mbid", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 224;
+inline constexpr int kTagCount = 232;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 5;
+inline constexpr int64_t minor = 6;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -503,6 +515,7 @@ inline constexpr int lyrics = 6;
 inline constexpr int update = 7;
 inline constexpr int clockAuto = 8;
 inline constexpr int eqPresets = 9;
+inline constexpr int artBlock = 10;
 }
 
 namespace msg {
@@ -538,6 +551,7 @@ inline constexpr uint8_t IMG_LIST = 0x34;
 inline constexpr uint8_t IMG_DEL = 0x35;
 inline constexpr uint8_t IMG_ABORT = 0x36;
 inline constexpr uint8_t EQ_PRESET = 0x37;
+inline constexpr uint8_t ART_BLOCK = 0x38;
 }
 
 namespace val {
@@ -650,6 +664,10 @@ inline constexpr uint8_t save = 0;
 inline constexpr uint8_t remove = 1;
 inline constexpr uint8_t rename = 2;
 }
+namespace BLOCK_CMD {
+inline constexpr uint8_t blockImage = 0;
+inline constexpr uint8_t wrongArtist = 1;
+}
 }
 
 namespace tag {
@@ -658,6 +676,7 @@ inline constexpr uint8_t magic = 1;
 inline constexpr uint8_t major = 2;
 inline constexpr uint8_t minor = 3;
 inline constexpr uint8_t appVersion = 4;
+inline constexpr uint8_t features = 5;
 }
 namespace HELLO_reply {
 inline constexpr uint8_t magic = 1;
@@ -874,6 +893,9 @@ inline constexpr uint8_t total = 4;
 inline constexpr uint8_t crc = 5;
 inline constexpr uint8_t w = 6;
 inline constexpr uint8_t h = 7;
+inline constexpr uint8_t wrongArtist = 8;
+inline constexpr uint8_t source = 9;
+inline constexpr uint8_t credit = 10;
 }
 namespace IMG_BEGIN_reply {
 inline constexpr uint8_t offset = 1;
@@ -916,6 +938,12 @@ inline constexpr uint8_t replace = 6;
 }
 namespace EQ_PRESET_reply {
 inline constexpr uint8_t key = 1;
+}
+namespace ART_BLOCK {
+inline constexpr uint8_t cmd = 1;
+inline constexpr uint8_t name = 2;
+inline constexpr uint8_t mbid = 3;
+inline constexpr uint8_t crc = 4;
 }
 namespace error {
 inline constexpr uint8_t code = 1;

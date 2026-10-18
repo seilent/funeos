@@ -1951,6 +1951,58 @@ bool App::sheet_target(SheetTarget& t)
     return true;
 }
 
+bool App::block_sheet(SheetTarget& t)
+{
+    t = SheetTarget{};
+    sheet_verbs_.clear();
+    if (!bd_src_ || !link_ || !prefs().artist_photo || !bd_shown_ || !np_.backdrop_image() || !link_->art_block_ready())
+        return false;
+    ArtistEntry e = bd_src_->backdrop_entry();
+    if (e.key != bd_shown_ || e.crc != bd_shown_crc_ || !e.crc || trim(e.name).empty())
+        return false;
+    bool tagged = false;
+    std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+    uint32_t track = player_ ? player_->track() : kNone;
+    if (!phone_.active && lib && track < lib->tracks()) {
+        std::vector<std::string> names, mbids;
+        link_artists(*lib, track, names, mbids);
+        for (size_t i = 0; i < names.size(); i++)
+            if (artist_key(names[i]) == bd_shown_) {
+                tagged = i < mbids.size() && !mbids[i].empty();
+                break;
+            }
+    }
+    if (!e.source.empty()) {
+        sheet_verbs_.push_back(e.credit.empty() ? e.source : e.source + ", " + e.credit);
+        t.lead = 1;
+    }
+    sheet_verbs_.push_back("block image");
+    if (e.wrong && !tagged)
+        sheet_verbs_.push_back("wrong artist");
+    t.block = true;
+    t.title = e.name;
+    block_ = std::move(e);
+    return true;
+}
+
+void App::link_block_done(const LinkAnswer& a, int64_t now)
+{
+    const char* text = "phone did not answer";
+    if (a.kind == LinkAnswer::Reply)
+        text = block_cmd_ == proto::val::BLOCK_CMD::wrongArtist ? "marked wrong artist" : "image blocked";
+    else if (a.kind == LinkAnswer::Closed)
+        text = "phone app not linked";
+    else if (a.kind == LinkAnswer::Error && a.code == proto::err::staleRev)
+        text = "photo changed";
+    else if (a.kind == LinkAnswer::Error && a.code == proto::err::notFound)
+        text = "photo not on phone";
+    else if (a.kind == LinkAnswer::Error && a.code == proto::err::refused)
+        text = "wrong artist not offered";
+    else if (a.kind == LinkAnswer::Error && a.code == proto::err::busy)
+        text = "phone busy";
+    toast_.show(now, text, block_name_);
+}
+
 bool App::list_sheet(const Playlist* pl, SheetTarget& t)
 {
     if (!pl)
@@ -2002,6 +2054,16 @@ void App::open_sheet(int64_t now)
 
 void App::run_sheet_verb(const std::string& verb, int64_t now)
 {
+    if (sheet_.block) {
+        if (verb != "block image" && verb != "wrong artist")
+            return;
+        uint8_t cmd = verb == "wrong artist" ? proto::val::BLOCK_CMD::wrongArtist : proto::val::BLOCK_CMD::blockImage;
+        block_cmd_ = cmd;
+        block_name_ = block_.name;
+        if (!link_ || !link_->art_block(cmd, block_.name, block_.mbid, block_.crc, now))
+            toast_.show(now, "phone app not linked", block_name_);
+        return;
+    }
     if (sheet_.wifi) {
         wifi_page_.sheet_verb(verb);
         return;
@@ -2127,7 +2189,18 @@ void App::seek_tick(int64_t now)
 void App::long_press(int64_t now)
 {
     lp_armed_ = false;
-    if (off_ || over_ != Over::None || !pressed_item())
+    if (off_ || over_ != Over::None)
+        return;
+    if (phase_ == Phase::Np && np_.backdrop_pressed()) {
+        if (!block_sheet(sheet_))
+            return;
+        cancel_touch();
+        np_.clear_title_focus();
+        menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, false, sheet_.lead);
+        begin_overlay(Over::Sheet, now);
+        return;
+    }
+    if (!pressed_item())
         return;
     SheetTarget t;
     if (!sheet_target(t))
@@ -3827,7 +3900,7 @@ void App::backdrop_tick(int64_t now)
             } else if (want != bd_shown_ || crc != bd_shown_crc_ || !np_.backdrop_image()) {
                 bd_src_->backdrop(want, crc);
             } else {
-                bd_src_->backdrop(0, 0);
+                bd_src_->backdrop(0, 0, bd_shown_);
             }
         }
     }

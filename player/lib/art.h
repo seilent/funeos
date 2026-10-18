@@ -203,9 +203,14 @@ public:
     void push(PushJob j);
     bool take_push(PushDone& out);
     size_t push_backlog() const { return backlog_.load(); }
-    void backdrop(uint64_t key, uint32_t crc);
+    void backdrop(uint64_t key, uint32_t crc, uint64_t keep = 0);
     bool take_backdrop(BackdropDone& out);
     bool take_keys(std::vector<std::pair<uint64_t, uint32_t>>& out);
+    ArtistEntry backdrop_entry()
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        return bd_entry_;
+    }
     uint32_t decoded() const { return decoded_.load(); }
     uint32_t backdrops_decoded() const { return bd_decoded_.load(); }
     void set_card(const std::string& root) { card_root_ = root; }
@@ -258,6 +263,7 @@ private:
     void get_busy(const GetJob& j);
     void lrc_busy(const LrcJob& j);
     void publish_keys();
+    void publish_entry(uint64_t key);
     void time_job(Timing& t, int64_t start, std::initializer_list<int64_t> parts);
     void log_timing(int64_t now, bool all);
 
@@ -297,7 +303,8 @@ private:
     std::atomic<bool> holding_{false};
     std::atomic<uint32_t> encoded_{0};
     std::vector<std::pair<uint64_t, uint32_t>> keys_;
-    uint64_t bd_want_ = 0, cap_ = 0;
+    ArtistEntry bd_entry_;
+    uint64_t bd_want_ = 0, bd_key_ = 0, bd_keep_ = 0, cap_ = 0;
     int bd_w_ = 0, bd_h_ = 0;
     uint32_t chunk_ = 0, max_bytes_ = 0, bd_want_crc_ = 0;
     uint32_t active_push_ = 0, failed_push_ = 0;

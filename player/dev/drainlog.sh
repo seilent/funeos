@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+serial=${ANDROID_SERIAL:-}
+owner=${FUNEOS_DEVLOCK_OWNER:-drainlog}
+dev=/data/funeos/dev
+bhost=${FUNEOS_ADB_HOST:-}
+
+usage() { echo "usage: drainlog.sh [--serial SERIAL] start [interval] | stop | status | pull" >&2; exit 2; }
+while (($#)); do
+    case $1 in
+        --serial) (($# > 1)) && [[ -n $2 ]] || usage; serial=$2; shift 2 ;;
+        *) break ;;
+    esac
+done
+(($#)) || usage
+cmd=$1
+shift
+case $cmd in
+    start) (($# <= 1)) || usage; iv=${1:-60}; [[ $iv =~ ^[1-9][0-9]*$ ]] || usage ;;
+    stop|status|pull) (($# == 0)) || usage ;;
+    *) usage ;;
+esac
+[[ $owner =~ ^[A-Za-z0-9._-]+$ ]] || { echo "drainlog.sh: bad FUNEOS_DEVLOCK_OWNER '$owner'" >&2; exit 2; }
+
+list() {
+    if [[ $1 == local ]]; then
+        adb devices -l < /dev/null 2>/dev/null
+    else
+        ssh -o ConnectTimeout=5 "$bhost" adb devices -l < /dev/null 2>/dev/null
+    fi | awk -v want="$serial" -v at="$1" '$2 == "device" && (want == "" ? $1 ~ /^ingenic_/ || $1 == "0123456789ABCDEF" : $1 == want) {print at, $1}'
+}
+mapfile -t found < <(list local || true; [[ -z $bhost ]] || list bhost || true)
+((${#found[@]} == 1)) || { echo "drainlog.sh: want one device on this host${bhost:+ or $bhost}, found ${#found[@]}: ${found[*]}" >&2; exit 1; }
+read -r at serial <<< "${found[0]}"
+
+a() {
+    if [[ $at == local ]]; then
+        adb -s "$serial" "$@" < /dev/null
+    else
+        ssh "$bhost" "$(printf '%q ' adb -s "$serial" "$@")" < /dev/null
+    fi
+}
+D() { a shell "$@" | tr -d '\r'; }
+
+locked=0
+cleanup() {
+    ((locked)) || return 0
+    [[ $(D "rm -rf /tmp/funeos-devlock; [ -e /tmp/funeos-devlock ] || echo ok; true") == ok ]] ||
+        echo "drainlog.sh: left to undo: adb -s $serial shell 'rm -rf /tmp/funeos-devlock'" >&2
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+lock() {
+    if [[ $(D "mkdir /tmp/funeos-devlock 2>/dev/null && echo $owner > /tmp/funeos-devlock/owner && echo ok; true") == ok ]]; then
+        locked=1
+        return
+    fi
+    held=$(D "cat /tmp/funeos-devlock/owner 2>/dev/null; true")
+    if [[ -z ${FUNEOS_DEVLOCK_OWNER:-} || $held != "$FUNEOS_DEVLOCK_OWNER" ]]; then
+        echo "drainlog.sh: device lock held by '$held'" >&2
+        exit 75
+    fi
+}
+
+push() {
+    local src=$here/drain.sh want have res
+    want=$(md5sum < "$src" | cut -c1-32)
+    if [[ $at == local ]]; then
+        a push "$src" "$dev/drain.sh.tmp" > /dev/null
+    else
+        ssh "$bhost" 'mkdir -p /tmp/funeos-drain && cat > /tmp/funeos-drain/drain.sh' < "$src"
+        ssh "$bhost" "adb -s $serial push /tmp/funeos-drain/drain.sh $dev/drain.sh.tmp > /dev/null && rm -f /tmp/funeos-drain/drain.sh" < /dev/null
+    fi
+    have=$(D "md5sum $dev/drain.sh.tmp" | cut -c1-32)
+    [[ $have == "$want" ]] || { echo "drainlog.sh: pushed md5 $have, local $want" >&2; exit 1; }
+    res=$(D "mv $dev/drain.sh.tmp $dev/drain.sh 2>&1")
+    [[ -z $res ]] || { echo "drainlog.sh: $res" >&2; exit 1; }
+}
+
+case $cmd in
+start)
+    lock
+    D "mkdir -p $dev; true"
+    [[ $(D "sh $dev/drain.sh status 2>/dev/null | head -n 1; true") != running* ]] ||
+        { echo "drainlog.sh: already running on $serial" >&2; D "sh $dev/drain.sh status"; exit 1; }
+    push
+    D "sh $dev/drain.sh start $iv"
+    ;;
+stop)
+    lock
+    D "[ -f $dev/drain.sh ] && sh $dev/drain.sh stop || echo 'drainlog.sh: no drain.sh on the device'"
+    ;;
+status)
+    echo "drainlog.sh: $serial on $at"
+    D "[ -f $dev/drain.sh ] && sh $dev/drain.sh status || echo 'no drain.sh on the device'"
+    ;;
+pull)
+    dir=$(D "sh $dev/drain.sh dir 2>/dev/null; true")
+    [[ $dir == /*/funeos/drain ]] || { echo "drainlog.sh: no card mounted on $serial" >&2; exit 1; }
+    mapfile -t csvs < <(D "ls $dir/*.csv 2>/dev/null; true")
+    ((${#csvs[@]})) || { echo "drainlog.sh: no CSV in $dir" >&2; exit 1; }
+    if [[ $at == local ]]; then
+        dest=$repo/bench/out/drain
+        mkdir -p "$dest"
+    else
+        dest=/tmp/funeos-drain/out
+        ssh "$bhost" "mkdir -p $dest" < /dev/null
+    fi
+    for f in "${csvs[@]}"; do
+        if [[ $at == local ]]; then
+            a pull "$f" "$dest/" > /dev/null
+        else
+            ssh "$bhost" "adb -s $serial pull $f $dest/ > /dev/null" < /dev/null
+        fi
+        echo "drainlog.sh: $at:$dest/${f##*/}"
+    done
+    ;;
+esac

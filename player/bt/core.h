@@ -176,6 +176,7 @@ public:
     void clean() { dirty_ = false; }
     bool take(BtEvent& e);
     bool blocks_suspend() const;
+    bool suspended() const { return suspended_; }
     bool playing() const;
     bool transport_active() const;
     std::vector<std::string> role_args(BtRole r) const;
@@ -293,6 +294,7 @@ private:
     std::deque<int64_t> restarts_;
     BtRow row_ = BtRow::Init;
     int fails_ = 0;
+    bool suspended_ = false;
     int64_t redo_at_ = -1, adapter_deadline_ = -1, poll_at_ = -1;
     std::vector<int64_t> reconnect_at_;
     std::string reconnect_dev_, allowed_headset_;

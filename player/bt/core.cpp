@@ -787,7 +787,7 @@ void BtCore::fail(BtRow row, int64_t now)
 void BtCore::redo(int64_t now)
 {
     redo_at_ = -1;
-    if (gated())
+    if (suspended_ || gated())
         return;
     restarts_.push_back(now);
     if (row_ == BtRow::Bluealsad) {
@@ -2149,11 +2149,17 @@ bool BtCore::suspend()
         return false;
     drop_stack();
     port_.run({"stop"}, nullptr);
+    suspended_ = true;
+    redo_at_ = -1;
+    fails_ = 0;
     return true;
 }
 
 void BtCore::resume(int64_t now)
 {
+    if (!suspended_)
+        return;
+    suspended_ = false;
     if (m_.safe || m_.off || !enabled() || m_.stopped || exiting_)
         return;
     if (port_.run({"init"}, nullptr) != 0) {
@@ -2169,6 +2175,8 @@ void BtCore::resume(int64_t now)
 
 void BtCore::tick(int64_t now)
 {
+    if (suspended_)
+        return;
     if (disconnect_until_ >= 0 && (now >= disconnect_until_ || !any_connected())) {
         if (any_connected())
             printf("funeos: bluetooth disconnect wait timed out after %lld ms\n", (long long)(now - exit_at_));
@@ -2246,6 +2254,8 @@ void BtCore::tick(int64_t now)
 
 int64_t BtCore::next_at() const
 {
+    if (suspended_)
+        return -1;
     int64_t t = -1;
     auto min = [&](int64_t v) {
         if (v >= 0 && (t < 0 || v < t))

@@ -131,47 +131,50 @@ bool App::link_queue_item(uint32_t slot, LinkQueueItem& out) const
     return true;
 }
 
-uint8_t App::link_action(const LinkCommand& c, int64_t now)
+LinkResult App::link_action(const LinkCommand& c, int64_t now)
 {
     namespace a = proto::val::ACTION_CMD;
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+    uint64_t cmd = c.body.u("cmd", 255);
     if (!player_ || storage_)
-        return proto::err::busy;
+        return LinkResult{proto::err::busy, storage_ && cmd == a::favorite ? kCardUnavailable : nullptr};
     idle_from_ = std::max(idle_from_, now);
-    switch (c.body.u("cmd", 255)) {
+    switch (cmd) {
     case a::rescan:
         if (!rescan_)
-            return proto::err::busy;
+            return LinkResult{proto::err::busy};
         rescan_();
-        return 0;
+        return LinkResult{};
     case a::shuffleLibrary:
         if (!lib || !lib->tracks())
-            return proto::err::noLibrary;
+            return LinkResult{proto::err::noLibrary};
         shuffle_library(now);
-        return 0;
+        return LinkResult{};
     case a::favorite: {
         if (!c.body.has("track"))
-            return proto::err::badValue;
+            return LinkResult{proto::err::badValue};
         if (!lib)
-            return proto::err::noLibrary;
+            return LinkResult{proto::err::noLibrary};
         uint32_t t = link_tracks(*lib, {c.body.u("track")})[0];
         if (t == kNone)
-            return proto::err::staleRev;
-        if (!favs_ || (sys_ && !sys_->mounted()))
-            return proto::err::busy;
+            return LinkResult{proto::err::staleRev};
+        if (!favs_)
+            return LinkResult{proto::err::busy};
+        if (sys_ && !sys_->mounted())
+            return LinkResult{proto::err::busy, kCardUnavailable};
         if (favs_->failed()) {
             favs_->retry();
-            return proto::err::busy;
+            return LinkResult{proto::err::busy, kFavsUnreadable};
         }
         bool on = false;
         if (!favs_->toggle(t, on))
-            return proto::err::busy;
+            return LinkResult{proto::err::busy, kCardUnavailable};
         if (t == np_.shown_track())
             np_.favorite_changed(now);
-        return 0;
+        return LinkResult{};
     }
     }
-    return proto::err::badValue;
+    return LinkResult{proto::err::badValue};
 }
 
 }

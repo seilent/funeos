@@ -85,6 +85,8 @@ const char* sleep_block_name(SleepBlock b);
 
 constexpr int64_t kSleepAfterMs = 60000;
 constexpr int64_t kSleepAlarmFloorMs = 15000;
+constexpr const char* kFavsUnreadable = "favorites not readable";
+constexpr const char* kCardUnavailable = "card not available";
 
 class App {
 public:
@@ -133,7 +135,7 @@ public:
     uint8_t link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now);
     uint8_t link_queue(const LinkCommand& c, int64_t now);
     bool link_queue_item(uint32_t slot, LinkQueueItem& out) const;
-    uint8_t link_action(const LinkCommand& c, int64_t now);
+    LinkResult link_action(const LinkCommand& c, int64_t now);
     bool link_hello(const std::string& device, int64_t now);
     void link_cancel(int64_t now);
     uint8_t link_set(const std::string& text, std::vector<std::string>& kept, std::vector<std::string>& refused,

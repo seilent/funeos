@@ -49,6 +49,13 @@ struct LinkSig {
     }
 };
 
+struct LinkResult {
+    uint8_t code = 0;
+    const char* text = nullptr;
+
+    explicit LinkResult(uint8_t c = 0, const char* t = nullptr) : code(c), text(t) {}
+};
+
 struct LinkQueueItem {
     uint64_t id = 0;
     std::string title, album;

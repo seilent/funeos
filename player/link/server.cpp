@@ -487,24 +487,25 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
                                                : nullptr;
     if (!name)
         return false;
-    uint8_t code;
+    LinkResult r;
     if (p.refused)
-        code = proto::err::refused;
+        r = LinkResult(proto::err::refused);
     else if (c.type == m::LIB_GET)
-        code = lib_get(p, c, now);
+        r = LinkResult(lib_get(p, c, now));
     else if (c.type == m::PLAY)
-        code = play(c, now);
+        r = LinkResult(play(c, now));
     else if (c.type == m::QUEUE_OP && c.body.u("cmd", 255) == proto::val::QUEUE_CMD::page)
-        code = queue_page(p, c, now);
+        r = LinkResult(queue_page(p, c, now));
     else if (c.type == m::QUEUE_OP)
-        code = app_.link_queue(c, now);
+        r = LinkResult(app_.link_queue(c, now));
     else
-        code = app_.link_action(c, now);
-    log_info("funeos: companion %s seq %u, %s\n", name, c.seq, code ? err_text(code) : "ok");
-    if (!code)
+        r = app_.link_action(c, now);
+    const char* text = r.text ? r.text : err_text(r.code);
+    log_info("funeos: companion %s seq %u, %s\n", name, c.seq, r.code ? text : "ok");
+    if (!r.code)
         p.s->reply(c, LinkWriter(), now);
     else
-        p.s->fail(c, code, err_text(code), now);
+        p.s->fail(c, r.code, text, now);
     return true;
 }
 

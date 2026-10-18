@@ -798,12 +798,12 @@ void App::toggle_favorite(int64_t now)
         return;
     bool on = false;
     if (!storage_ && (!sys_ || sys_->mounted()) && favs_->failed()) {
-        toast_.show(now, "favorites not readable", "");
+        toast_.show(now, kFavsUnreadable, "");
         favs_->retry();
         return;
     }
     if (storage_ || (sys_ && !sys_->mounted()) || !favs_->toggle(t, on)) {
-        toast_.show(now, "card not available", "");
+        toast_.show(now, kCardUnavailable, "");
         return;
     }
     np_.favorite_changed(now);
@@ -2176,7 +2176,7 @@ bool App::card_writable(int64_t now)
 {
     if (!storage_ && card_mounted())
         return true;
-    toast_.show(now, "card not available", "");
+    toast_.show(now, kCardUnavailable, "");
     return false;
 }
 
@@ -2253,12 +2253,12 @@ void App::run_pick(int i, int64_t now)
             return;
     } else if (favs_ && src == favs_->list().source) {
         if (favs_->failed()) {
-            toast_.show(now, "favorites not readable", "");
+            toast_.show(now, kFavsUnreadable, "");
             favs_->retry();
             return;
         }
         if (!favs_->add(tracks, n)) {
-            toast_.show(now, "card not available", "");
+            toast_.show(now, kCardUnavailable, "");
             return;
         }
     } else if (!pled_.open(src)) {
@@ -2280,7 +2280,7 @@ void App::run_entry_verb(const std::string& verb, int64_t now)
     if (verb != "remove" && !d)
         return;
     if (fav && !favs_->ready()) {
-        toast_.show(now, favs_->failed() ? "favorites not readable" : "card not available", "");
+        toast_.show(now, favs_->failed() ? kFavsUnreadable : kCardUnavailable, "");
         if (favs_->failed())
             favs_->retry();
         return;

@@ -51,10 +51,14 @@ component in `/usr/share/doc/funeos/licenses/`, copied from these sources.
 | libopenaptx | 0.2.1 | GPL-3.0-or-later | https://github.com/pali/libopenaptx | `libopenaptx-0.2.1.tar.gz` |
 | ldacBT | `6579bd58` | Apache-2.0 | https://github.com/EHfive/ldacBT | `ldacBT-6579bd58.tar.gz` (`git archive`, `gzip -n`, sha256 `167adbc52c0f6df4f70133861fa5e487a4416f00e8fae5934a1b2911af8bb116`) |
 | libldac | `82b6a1ab` | Apache-2.0 | https://android.googlesource.com/platform/external/libldac | `libldac-82b6a1ab.tar.gz` (`git archive`, `gzip -n`, sha256 `e27e0b593f40a74a3c42f68ed6109cc09c958c8f52c6628c4623cf2bdbe1fbf8`) |
+| libldac decoder (open-vela external_libldac) | `6e0474c9` | Apache-2.0 (repository LICENSE) | https://github.com/open-vela/external_libldac | `external_libldac-6e0474c9.tar.gz` (`git archive`, `gzip -n`, sha256 `77eb5898b16d9581caa16abe9516d56b82df2a0b41a87237f4303e709b1b7c09`) |
 | FDK AAC | 2.0.3 | Software License for The Fraunhofer FDK AAC Codec Library for Android | https://github.com/mstorsjo/fdk-aac | `fdk-aac-2.0.3.tar.gz` |
 | zlib | 1.3.1 | Zlib | https://zlib.net/ | `zlib-1.3.1.tar.gz` |
 | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
+
+`player/bt/build.sh source DIR` writes the three LDAC tarballs (`git archive`, `gzip -n`), copies the other source
+assets of `bluetoothd` and `bluealsad` and prints their sha256.
 
 ## TempoTec V1 Kernel (`v1.upt`)
 
@@ -106,6 +110,7 @@ Copyright 2015, Microsoft Corporation (www.microsoft.com), with Reserved Font Na
   2010-2024 Zoltan Herczeg, Copyright (c) 2009-2024 Zoltan Herczeg (SLJIT).
 - libffi: Copyright (c) 1996-2026 Anthony Green, Red Hat, Inc and others.
 - libldac: Copyright (C) 2003 - 2017 Sony Corporation.
+- libldac decoder: Copyright (C) 2003 - 2021 Sony Corporation.
 - ldacBT: Copyright 2018-2019 Huang-Huang Bao.
 
 License texts in `/usr/share/doc/funeos/licenses/`:
@@ -133,6 +138,7 @@ License texts in `/usr/share/doc/funeos/licenses/`:
 | `libopenaptx.txt`, `libopenaptx-readme.txt` | libopenaptx `COPYING` (GPL-3.0), `README` |
 | `ldacBT.txt` | ldacBT `LICENSE` (Apache-2.0) |
 | `libldac.txt`, `libldac-notice.txt` | libldac `LICENSE` (Apache-2.0), `NOTICE` |
+| `libldac-dec.txt`, `libldac-dec-notice.txt` | external_libldac `LICENSE` (Apache-2.0), `NOTICE` |
 
 ## Patents
 

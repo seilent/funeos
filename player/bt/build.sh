@@ -29,6 +29,9 @@ sources=(
 ldac_url=https://github.com/EHfive/ldacBT
 ldac_rev=6579bd585a618f2e1612b3c1650d2b7fcfb1d43f
 libldac_rev=82b6a1abee84787b8fa167efe20290073f60db2d
+vela_url=https://github.com/open-vela/external_libldac
+vela_rev=6e0474c954103ff7aefb7908b97e65522c9208fa
+V=$cache/external_libldac-${vela_rev:0:8}
 
 T=$cache/$tc_name
 P=$out/sysroot
@@ -77,6 +80,14 @@ deps() {
     [[ $(git -C "$l" rev-parse HEAD) == "$ldac_rev" ]] || { echo "bt/build.sh: ldacBT is not at $ldac_rev" >&2; exit 1; }
     [[ $(git -C "$l/libldac" rev-parse HEAD) == "$libldac_rev" ]] ||
         { echo "bt/build.sh: libldac is not at $libldac_rev" >&2; exit 1; }
+    if [[ ! -d $V ]]; then
+        rm -rf "$V.part"
+        git clone -q "$vela_url" "$V.part"
+        git -C "$V.part" checkout -q "$vela_rev"
+        mv "$V.part" "$V"
+    fi
+    [[ $(git -C "$V" rev-parse HEAD) == "$vela_rev" ]] ||
+        { echo "bt/build.sh: external_libldac is not at $vela_rev" >&2; exit 1; }
 }
 
 unpack() {
@@ -284,6 +295,50 @@ st_ldac() {
     make install
 }
 
+dec_lib() {
+    local cc=$1 tc=$2 dir=$3 f
+    shift 3
+    rm -rf "$dir" && mkdir -p "$dir"
+    for f in ldaclib ldacBT; do
+        "$cc" "$@" -D_DECODE_ONLY -D_32BIT_FIXED_POINT -I"$V/inc" -I"$V/src" -c -o "$dir/$f.o" "$V/src/$f.c" || exit 1
+    done
+    rm -f "$dir/raw.a"
+    "${tc}ar" rcs "$dir/raw.a" "$dir/ldaclib.o" "$dir/ldacBT.o"
+    "${tc}nm" -g --defined-only "$dir/raw.a" | awk 'NF == 3 {print $3, "ldacdec_" $3}' | sort -u > "$dir/syms"
+    "${tc}objcopy" --redefine-syms="$dir/syms" "$dir/raw.a" "$dir/libldacBT_dec.a"
+    ! "${tc}nm" -g --defined-only "$dir/libldacBT_dec.a" | awk 'NF == 3 {print $3}' | grep -v '^ldacdec_' ||
+        { echo "bt/build.sh: decoder globals left without the ldacdec_ prefix" >&2; exit 1; }
+    echo "bt/build.sh: $(wc -l < "$dir/syms") decoder globals renamed in $dir"
+}
+
+enc_lib() {
+    local cc=$1 dir=$2 f l=$cache/ldacBT-2.0.2.6/libldac
+    shift 2
+    mkdir -p "$dir"
+    for f in ldaclib ldacBT; do
+        "$cc" "$@" -D_32BIT_FIXED_POINT -I"$l/inc" -c -o "$dir/enc-$f.o" "$l/src/$f.c" || exit 1
+    done
+    rm -f "$dir/libldacBT_enc.a"
+    ar rcs "$dir/libldacBT_enc.a" "$dir/enc-ldaclib.o" "$dir/enc-ldacBT.o"
+}
+
+st_ldacdec() {
+    env_for $fast
+    dec_lib "$CC" "$H-" "$B/ldacdec" $fast $arch
+    install -D -m 644 "$B/ldacdec/libldacBT_dec.a" "$P/lib/libldacBT_dec.a"
+    install -D -m 644 "$here/ldacdec.h" "$P/include/ldac/ldacdec.h"
+    cat > "$P/lib/pkgconfig/ldacBT-dec.pc" <<EOF
+prefix=$P
+libdir=\${prefix}/lib
+includedir=\${prefix}/include/ldac
+Name: ldacBT-dec
+Description: LDAC decoder
+Version: 2.0.72
+Libs: -L\${libdir} -lldacBT_dec
+Cflags: -I\${includedir}
+EOF
+}
+
 st_alsa() {
     env_for $fast
     unpack alsa-lib-1.2.16.1.tar.bz2 alsa-lib-1.2.16.1
@@ -319,8 +374,17 @@ st_bluez() {
 
 st_bluealsa() {
     env_for $small
+    rm -rf "$S/bluez-alsa-5.0.0"
     unpack bluez-alsa-5.0.0.tar.gz bluez-alsa-5.0.0
-    [[ -x $S/bluez-alsa-5.0.0/configure ]] || (cd "$S/bluez-alsa-5.0.0" && autoreconf -fi)
+    local c=$S/bluez-alsa-5.0.0/src/a2dp-ldac.c
+    sed -i '/a2dp_ldac_dec_thread/,/^}/{
+s/ldacBT_\(get_handle\|free_handle\|init_handle_decode\|decode\|get_error_code\)\b/ldacdec_ldacBT_\1/g
+s/ffb_init_uint8_t(&bt, t->mtu_read)/ffb_init_uint8_t(\&bt, t->mtu_read + 1026)/
+}' "$c"
+    sed -i 's/^#include <ldacBT_abr.h>$/&\n#include <ldacdec.h>/' "$c"
+    [[ $(grep -c "ldacdec_ldacBT_" "$c") == 6 && $(grep -c "t->mtu_read + 1026" "$c") == 1 &&
+        $(grep -c "^#include <ldacdec.h>$" "$c") == 1 ]] || { echo "bt/build.sh: a2dp-ldac.c patch did not apply" >&2; exit 1; }
+    (cd "$S/bluez-alsa-5.0.0" && autoreconf -fi)
     rm -rf "$B/bluealsa" "$out/stage/bluealsa" && mkdir -p "$B/bluealsa" && cd "$B/bluealsa"
     "$S/bluez-alsa-5.0.0/configure" --host=$H --prefix=/usr --sysconfdir=/etc/funeos-bt \
         --localstatedir=/data/funeos/bt --enable-static --disable-shared --enable-aac --enable-aptx \
@@ -331,6 +395,7 @@ st_bluealsa() {
     mkdir -p "$out/map"
     rm -f src/bluealsad
     make -C src bluealsad LDFLAGS="$LDFLAGS -all-static -Wl,-Map,$out/map/bluealsad.map"
+    grep -qx "#define HAVE_LDAC_DECODE 1" config.h || { echo "bt/build.sh: HAVE_LDAC_DECODE is not set" >&2; exit 1; }
     make install DESTDIR="$out/stage/bluealsa"
 }
 
@@ -350,15 +415,44 @@ st_host() {
     ninja -C "$B/host-dbus" install
 }
 
-stages=(zlib pcre2 libffi glib expat dbus ncurses readline sbc fdk aptx ldac alsa bluez bluealsa host)
+st_ldacrt() {
+    local t0=$SECONDS h=$B/ldacrt r=0 seed=${FUNEOS_LDACRT_SEED:-1792322102} cu
+    [[ $seed != random ]] || seed=$(date +%s)
+    cu=$(awk '$1 == "#define" && $2 == "LDACBT_ERR_DEC_CONFIG_UPDATED" {print $3}' "$V/inc/ldacBT.h")
+    [[ -n $cu ]] || { echo "ldacrt: no LDACBT_ERR_DEC_CONFIG_UPDATED in $V/inc/ldacBT.h" >&2; exit 1; }
+    local inc=(-I"$cache/ldacBT-2.0.2.6/libldac/inc" -I"$here" -DLDACBT_ERR_DEC_CONFIG_UPDATED="$cu")
+    local san=(-fsanitize=address,undefined -fno-sanitize=shift,signed-integer-overflow -fno-sanitize-recover=all
+        -fno-omit-frame-pointer -g)
+    rm -rf "$h"
+    dec_lib cc "" "$h/plain" -O2
+    enc_lib cc "$h/plain" -O2
+    dec_lib cc "" "$h/san" -O1 "${san[@]}"
+    enc_lib cc "$h/san" -O1 "${san[@]}"
+    cc -O2 -Wall -Wextra "${inc[@]}" -o "$h/ldacrt-plain" "$here/tools/ldacrt.c" "$h/plain/libldacBT_dec.a" \
+        "$h/plain/libldacBT_enc.a" -lm || exit 1
+    cc -O1 "${san[@]}" -Wall -Wextra "${inc[@]}" -o "$h/ldacrt-san" "$here/tools/ldacrt.c" "$h/san/libldacBT_dec.a" \
+        "$h/san/libldacBT_enc.a" -lm || exit 1
+    export ASAN_OPTIONS=detect_leaks=0
+    "$h/ldacrt-plain" snr || exit 1
+    "$h/ldacrt-san" corrupt "$seed" || exit 1
+    "$h/ldacrt-san" switch || exit 1
+    "$h/ldacrt-san" exact > "$h/exact.log" 2>&1 || r=$?
+    ((r != 0)) && grep -q "heap-buffer-overflow" "$h/exact.log" ||
+        { cat "$h/exact.log"; echo "ldacrt: exact size buffers did not fault under ASan" >&2; exit 1; }
+    echo "ldacrt: exact size buffers fault under ASan (exit $r)"
+    echo "ldacrt: all gates passed in $((SECONDS - t0)) s"
+}
+
+stages=(zlib pcre2 libffi glib expat dbus ncurses readline sbc fdk aptx ldac ldacdec alsa bluez bluealsa ldacrt host)
 
 key() {
-    { sha256sum "$here/build.sh"; echo "$fdk_type"; } | sha256sum | cut -c1-16
+    { sha256sum "$here/build.sh" "$here/ldacdec.h"; echo "$fdk_type"
+        [[ $1 != ldacrt ]] || sha256sum "$here/tools/ldacrt.c"; } | sha256sum | cut -c1-16
 }
 
 stage() {
     local s=$1 k
-    k=$(key)
+    k=$(key "$s")
     [[ -f $out/stamp/$s && $(cat "$out/stamp/$s") == "$k" ]] && return 0
     echo "bt/build.sh: $s"
     rm -f "$out/stamp/$s"
@@ -370,7 +464,7 @@ stage() {
 }
 
 tools() {
-    local cc=$T/bin/$H-gcc cxx=$T/bin/$H-g++ dbusinc=(-I"$P/include/dbus-1.0" -I"$P/lib/dbus-1.0/include") t
+    local cc=$T/bin/$H-gcc cxx=$T/bin/$H-g++ dbusinc=(-I"$P/include/dbus-1.0" -I"$P/lib/dbus-1.0/include") t cu
     mkdir -p "$out/sd"
     "$cc" $fast $arch -static -Wall -Wextra "${dbusinc[@]}" -o "$out/sd/bt-fdprobe" "$here/tools/fdprobe.c" \
         -L"$P/lib" -ldbus-1 -Wl,--gc-sections
@@ -379,7 +473,11 @@ tools() {
         "$cxx" $arch -static -o "$out/sd/bt-aacbench-$t" "$out/tmp/aacbench-$t.o" -L"$out/fdk-$t/lib" -lfdk-aac \
             -Wl,--gc-sections
     done
-    "$T/bin/$H-strip" "$out/sd/bt-fdprobe" "$out/sd"/bt-aacbench-*
+    cu=$(awk '$1 == "#define" && $2 == "LDACBT_ERR_DEC_CONFIG_UPDATED" {print $3}' "$V/inc/ldacBT.h")
+    "$cc" $fast $arch -static -Wall -Wextra -I"$P/include/ldac" -DLDACBT_ERR_DEC_CONFIG_UPDATED="$cu" \
+        -o "$out/sd/bt-ldacrt" "$here/tools/ldacrt.c" \
+        -L"$P/lib" -lldacBT_dec -lldacBT_enc -lm -Wl,--gc-sections
+    "$T/bin/$H-strip" "$out/sd/bt-fdprobe" "$out/sd"/bt-aacbench-* "$out/sd/bt-ldacrt"
     cc -O2 -Wall -Wextra -I"$out/host/include/dbus-1.0" -I"$out/host/lib/dbus-1.0/include" \
         -o "$out/host/bt-fdprobe" "$here/tools/fdprobe.c" -L"$out/host/lib" -ldbus-1 -lpthread
 }
@@ -412,8 +510,19 @@ collect() {
     cp "$S/ldacBT/LICENSE" "$lic/ldacBT.txt"
     cp "$S/ldacBT/libldac/LICENSE" "$lic/libldac.txt"
     cp "$S/ldacBT/libldac/NOTICE" "$lic/libldac-notice.txt"
+    cp "$V/LICENSE" "$lic/libldac-dec.txt"
+    cp "$V/NOTICE" "$lic/libldac-dec-notice.txt"
     cp "$S/fdk-aac-2.0.3/NOTICE" "$lic/fdk-aac.txt"
     cp "$S/zlib-1.3.1/LICENSE" "$lic/zlib.txt"
+    strings "$bin/bluealsad" | grep -x "A2DP Sink (LDAC)" > /dev/null ||
+        { echo "bt/build.sh: bluealsad has no LDAC sink" >&2; exit 1; }
+    local map=$out/map/bluealsad.map
+    grep -q "libldacBT_dec\.a(ldaclib\.o)" "$map" && grep -q "libldacBT_enc\.a(ldaclib\.c\.o)" "$map" ||
+        { echo "bt/build.sh: bluealsad.map lacks the LDAC decoder or encoder archive" >&2; exit 1; }
+    local enc
+    enc=$("$T/bin/$H-objdump" -dr --disassemble=a2dp_ldac_enc_thread "$B/bluealsa/src/a2dp-ldac.o")
+    grep -q "R_MIPS_CALL16[[:space:]]*ldacBT_encode$" <<< "$enc" && ! grep -q "ldacdec_" <<< "$enc" ||
+        { echo "bt/build.sh: a2dp_ldac_enc_thread does not call the encoder alone" >&2; exit 1; }
     strings "$bin/bluealsad" | grep -x /data/funeos/bt/lib/bluealsa > /dev/null ||
         { echo "bt/build.sh: bluealsad storage dir is not /data/funeos/bt/lib/bluealsa" >&2; exit 1; }
     strings "$bin/bluetoothd" | grep -x /data/funeos/bt/lib/bluetooth > /dev/null ||
@@ -436,25 +545,74 @@ all() {
     for s in "${stages[@]}"; do
         stage "$s"
     done
+    grep "^ldacrt: " "$out/log/ldacrt.log"
     collect
     tools
     list
 }
 
 sd() {
-    local a=(adb -s "${ANDROID_SERIAL:-0123456789ABCDEF}") f
-    "${a[@]}" shell 'grep -q " /mnt/sd_0 " /proc/mounts && echo mounted' | grep -q mounted ||
-        { echo "bt/build.sh: /mnt/sd_0 is not mounted on the device" >&2; exit 1; }
-    "${a[@]}" shell 'mkdir -p /mnt/sd_0/funeos/bt'
+    local board=$1 mnt f owner=${FUNEOS_DEVLOCK_OWNER:-bt-build}
+    locked=0
+    case $board in
+    ap80)
+        serial=${ANDROID_SERIAL:-0123456789ABCDEF}
+        mnt=/mnt/sd_0
+        ;;
+    v1)
+        serial=${ANDROID_SERIAL:-}
+        [[ $serial == ingenic_* ]] || serial=$(adb devices -l | awk '$1 ~ /^ingenic_/ && $2 == "device" {print $1}')
+        [[ -n $serial && $serial != *$'\n'* ]] ||
+            { echo "bt/build.sh: want one ingenic_ device, found '${serial//$'\n'/ }'" >&2; exit 1; }
+        mnt=/usr/data/mnt/sd_0
+        ;;
+    *) echo "usage: bt/build.sh sd [ap80|v1]" >&2; exit 2 ;;
+    esac
+    [[ $owner =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bt/build.sh: bad FUNEOS_DEVLOCK_OWNER '$owner'" >&2; exit 2; }
+    a() { adb -s "$serial" "$@" < /dev/null; }
+    if [[ $board == v1 ]]; then
+        [[ $(a shell "grep -o x1600_halley6 /proc/cpuinfo | head -n 1" | tr -d '\r') == x1600_halley6 ]] ||
+            { echo "bt/build.sh: $serial is not an x1600_halley6 board" >&2; exit 1; }
+    fi
+    trap '((locked)) && a shell "rm -rf /tmp/funeos-devlock" > /dev/null' EXIT
+    if [[ $(a shell "mkdir /tmp/funeos-devlock 2>/dev/null && echo $owner > /tmp/funeos-devlock/owner && echo ok; true" |
+        tr -d '\r') == ok ]]; then
+        locked=1
+    else
+        echo "bt/build.sh: device lock held by '$(a shell "cat /tmp/funeos-devlock/owner 2>/dev/null; true" | tr -d '\r')'" >&2
+        exit 75
+    fi
+    [[ $(a shell "grep -q ' $mnt ' /proc/mounts && echo mounted; true" | tr -d '\r') == mounted ]] ||
+        { echo "bt/build.sh: $mnt is not mounted on the device" >&2; exit 1; }
+    a shell "mkdir -p $mnt/funeos/bt"
     for f in "$out/sd"/*; do
-        "${a[@]}" push "$f" /mnt/sd_0/funeos/bt/ > /dev/null
+        a push "$f" "$mnt/funeos/bt/" > /dev/null
     done
-    "${a[@]}" shell 'ls -l /mnt/sd_0/funeos/bt'
+    a shell "ls -l $mnt/funeos/bt"
+}
+
+source_assets() {
+    local dir=$1 e name url sha f=()
+    [[ -n $dir ]] || { echo "usage: bt/build.sh source DIR" >&2; exit 2; }
+    deps
+    mkdir -p "$dir"
+    f+=("ldacBT-${ldac_rev:0:8}.tar.gz" "libldac-${libldac_rev:0:8}.tar.gz" "external_libldac-${vela_rev:0:8}.tar.gz")
+    git -C "$cache/ldacBT-2.0.2.6" archive --prefix="ldacBT-${ldac_rev:0:8}/" "$ldac_rev" | gzip -n > "$dir/${f[0]}"
+    git -C "$cache/ldacBT-2.0.2.6/libldac" archive --prefix="libldac-${libldac_rev:0:8}/" "$libldac_rev" |
+        gzip -n > "$dir/${f[1]}"
+    git -C "$V" archive --prefix="external_libldac-${vela_rev:0:8}/" "$vela_rev" | gzip -n > "$dir/${f[2]}"
+    for e in "${sources[@]}"; do
+        read -r name url sha <<< "$e"
+        cp "$cache/$name" "$dir/"
+        f+=("$(basename "$name")")
+    done
+    (cd "$dir" && sha256sum "${f[@]}")
 }
 
 case $what in
     all) all ;;
     deps) deps ;;
-    sd) sd ;;
-    *) echo "usage: bt/build.sh [all|deps|sd]" >&2; exit 2 ;;
+    sd) sd "${2:-ap80}" ;;
+    source) source_assets "${2:-}" ;;
+    *) echo "usage: bt/build.sh [all|deps|sd [ap80|v1]|source DIR]" >&2; exit 2 ;;
 esac

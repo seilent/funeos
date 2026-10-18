@@ -2364,6 +2364,7 @@ int main(int argc, char** argv)
         bo.settings.companion_phone = bt_path(pp.companion_phone);
         bo.settings.volume = player.volume();
         bo.settings.volume_cap = player.volume_cap();
+        bo.settings.ldac_sink = board::kLdacSink && access((dev_dir + "/noldac").c_str(), F_OK) != 0;
         if (bo.companion_only) {
             bo.settings.role = BtRole::Receiver;
             bo.settings.live = false;

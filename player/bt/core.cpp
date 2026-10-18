@@ -104,6 +104,7 @@ BtCore::BtCore(BtPort& port, const BtSettings& s) : port_(port)
     m_.live = s.live;
     m_.companion = s.companion;
     m_.companion_phone = s.companion ? s.companion_phone : "";
+    ldac_sink_ = s.ldac_sink;
 }
 
 bool BtCore::candidate(const BtDevice& d) const
@@ -642,6 +643,8 @@ std::vector<std::string> BtCore::role_args(BtRole r) const
             break;
         default:
             a.insert(a.end(), {"-c", "aptx", "-c", "aptx-hd"});
+            if (ldac_sink_)
+                a.insert(a.end(), {"-c", "ldac"});
             break;
         }
     } else {

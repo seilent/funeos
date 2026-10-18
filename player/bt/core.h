@@ -103,7 +103,7 @@ struct BtSettings {
     BtCodec receiver_codec = BtCodec::Auto, headphones_codec = BtCodec::Auto;
     std::string last_phone, last_headset, last_phone_name;
     int volume = 0, volume_cap = 255;
-    bool live = false, companion = false;
+    bool live = false, companion = false, ldac_sink = false;
     std::string companion_phone;
 };
 
@@ -294,7 +294,7 @@ private:
     std::deque<int64_t> restarts_;
     BtRow row_ = BtRow::Init;
     int fails_ = 0;
-    bool suspended_ = false;
+    bool suspended_ = false, ldac_sink_ = false;
     int64_t redo_at_ = -1, adapter_deadline_ = -1, poll_at_ = -1;
     std::vector<int64_t> reconnect_at_;
     std::string reconnect_dev_, allowed_headset_;

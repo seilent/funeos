@@ -437,8 +437,10 @@ std::string BtPage::hint() const
 {
     if (down_)
         return "bluetooth unavailable";
-    return m_.window == BtWindow::Receiver ? "pair from your phone, tap bluetooth to stop"
-                                           : "tap the ring to make this device discoverable";
+    std::string h = m_.window == BtWindow::Receiver ? "pair from your phone, tap bluetooth to stop. "
+                                                    : "tap the ring to make this device discoverable. ";
+    return h + (m_.companion ? "pair the phone app from settings > system"
+                             : "for the phone app, turn it on in settings > system");
 }
 
 bool BtPage::text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip)

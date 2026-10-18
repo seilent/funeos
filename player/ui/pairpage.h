@@ -13,7 +13,8 @@ namespace fd {
 
 constexpr fx kPairNameBase = tok::contentTop + tok::btNameDrop;
 constexpr fx kPairRingY = tok::contentTop + tok::btRingDrop;
-constexpr fx kPairHintBase = kPairRingY + tok::backRing / 2 + tok::qpHintDrop;
+constexpr fx kPairHintBase =
+    fx_int(fx_round(kPairRingY + fx_mul(tok::backRing / 2, tok::motion_pulse_s2) + tok::qpHintDrop));
 
 fx pulse_scale(int64_t at, int64_t now);
 

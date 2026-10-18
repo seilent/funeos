@@ -446,6 +446,8 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
         if (has("failed"))
             m.pair_failed = bt_path("CE:CC:CC:00:00:01");
     }
+    if (has("companion"))
+        m.companion = true;
     if (has("open")) {
         m.window = m.role == BtRole::Receiver ? BtWindow::Receiver : BtWindow::Source;
         m.window_end = t + 87000;

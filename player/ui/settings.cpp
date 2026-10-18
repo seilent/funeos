@@ -618,20 +618,17 @@ bool SettingsPage::step_value(int d, int64_t now)
         if (info_.headset)
             list.push_back(OutputPref::Bluetooth);
         auto it = std::find(list.begin(), list.end(), p.output);
-        if (it == list.end()) {
-            if (d > 0)
-                return false;
-            p.output = list.back();
-        } else {
-            p.output = list[(size_t)std::clamp((int)(it - list.begin()) + d, 0, (int)list.size() - 1)];
-        }
+        if (it == list.end())
+            p.output = d > 0 ? list.front() : list.back();
+        else
+            p.output = list[(size_t)wrap((int)(it - list.begin()) + d, 0, (int)list.size() - 1)];
         break;
     }
     case Key::BtCodec: {
         std::vector<BtCodec> list = codec_steps(info_.bt_role);
         auto it = std::find(list.begin(), list.end(), codec_draft_);
         int i = it == list.end() ? 0 : (int)(it - list.begin());
-        BtCodec c = list[(size_t)std::clamp(i + d, 0, (int)list.size() - 1)];
+        BtCodec c = list[(size_t)wrap(i + d, 0, (int)list.size() - 1)];
         if (c == codec_draft_)
             return false;
         codec_draft_ = c;
@@ -639,7 +636,7 @@ bool SettingsPage::step_value(int d, int64_t now)
         return false;
     }
     case Key::VolumeStep:
-        p.volume_step = step_in(row_steps(Key::VolumeStep), p.volume_step, d);
+        p.volume_step = step_in(row_steps(Key::VolumeStep), p.volume_step, d, true);
         break;
     case Key::MaxVolume:
         p.max_volume = step_in(row_steps(Key::MaxVolume), p.max_volume, d);
@@ -651,74 +648,70 @@ bool SettingsPage::step_value(int d, int64_t now)
         p.balance = std::clamp(p.balance + d, -balance_limit(), balance_limit());
         break;
     case Key::Filter:
-        p.filter = std::clamp(p.filter + d, 0, (int)(tok::settings_filterCount >> kFxBits) - 1);
+        p.filter = wrap(p.filter + d, 0, (int)(tok::settings_filterCount >> kFxBits) - 1);
         break;
     case Key::Accent:
         p.accent_hue = step_hue(p.accent_hue, d);
         break;
     case Key::Saver:
-        p.saver_s = step_in(row_steps(Key::Saver), p.saver_s, d);
+        p.saver_s = step_in(row_steps(Key::Saver), p.saver_s, d, true);
         break;
     case Key::ScreenOff:
-        p.screen_off_s = step_in(row_steps(Key::ScreenOff), p.screen_off_s, d);
+        p.screen_off_s = step_in(row_steps(Key::ScreenOff), p.screen_off_s, d, true);
         break;
     case Key::Idle:
-        p.idle_min = step_in(row_steps(Key::Idle), p.idle_min, d);
+        p.idle_min = step_in(row_steps(Key::Idle), p.idle_min, d, true);
         break;
     case Key::LockKnob:
-        p.lock_knob = d > 0;
+        p.lock_knob = !p.lock_knob;
         break;
     case Key::Remote:
-        p.remote = d < 0;
+        p.remote = !p.remote;
         break;
     case Key::OffKeys:
-        p.off_keys = (OffKeys)std::clamp((int)p.off_keys + d, 0, 2);
+        p.off_keys = (OffKeys)wrap((int)p.off_keys + d, 0, 2);
         break;
     case Key::ClockFormat:
-        p.clock = (ClockMode)std::clamp((int)p.clock + d, 0, 2);
+        p.clock = (ClockMode)wrap((int)p.clock + d, 0, 2);
         break;
     case Key::BatteryPercent:
-        p.battery_percent = d > 0;
+        p.battery_percent = !p.battery_percent;
         break;
     case Key::Quickplay:
-        p.quickplay = d < 0;
+        p.quickplay = !p.quickplay;
         break;
     case Key::Dre:
-        p.dre = d > 0;
+        p.dre = !p.dre;
         break;
     case Key::Companion:
-        p.companion = d > 0;
+        p.companion = !p.companion;
         if (!p.companion)
             p.companion_phone.clear();
         break;
     case Key::Replaygain:
-        p.replaygain = (ReplayGain)std::clamp((int)p.replaygain + d, 0, 2);
+        p.replaygain = (ReplayGain)wrap((int)p.replaygain + d, 0, 2);
         break;
     case Key::Crossfade:
-        p.crossfade_s = step_in(token_steps(tok::settings_crossfadeSteps), p.crossfade_s, d);
+        p.crossfade_s = step_in(token_steps(tok::settings_crossfadeSteps), p.crossfade_s, d, true);
         break;
     case Key::PlayThrough:
-        p.play_through = (PlayThrough)std::clamp((int)p.play_through + d, 0, 2);
+        p.play_through = (PlayThrough)wrap((int)p.play_through + d, 0, 2);
         break;
     case Key::Resume:
-        p.resume = (Resume)std::clamp((int)p.resume + d, 0, 2);
+        p.resume = (Resume)wrap((int)p.resume + d, 0, 2);
         break;
     case Key::AutoNp:
-        p.auto_np = d > 0;
+        p.auto_np = !p.auto_np;
         break;
     case Key::PlayKey:
-        p.play_key = (fd::PlayKey)std::clamp((int)p.play_key + d, 0, 2);
+        p.play_key = (fd::PlayKey)wrap((int)p.play_key + d, 0, 2);
         break;
-    case Key::Size: {
-        UiSize z = d > 0 ? UiSize::Large : UiSize::Standard;
-        if (z == size_draft_)
-            return false;
-        size_draft_ = z;
+    case Key::Size:
+        size_draft_ = size_draft_ == UiSize::Large ? UiSize::Standard : UiSize::Large;
         build(now);
         return false;
-    }
     case Key::Sleep: {
-        int m = step_in(row_steps(Key::Sleep), sleep_draft_, d);
+        int m = step_in(row_steps(Key::Sleep), sleep_draft_, d, true);
         if (m == sleep_draft_)
             return false;
         sleep_draft_ = m;
@@ -727,7 +720,7 @@ bool SettingsPage::step_value(int d, int64_t now)
         return false;
     }
     case Key::UsbMode: {
-        UsbMode m = (UsbMode)std::clamp((int)usb_draft_ + d, 0, 2);
+        UsbMode m = (UsbMode)wrap((int)usb_draft_ + d, 0, 2);
         if (m == usb_draft_)
             return false;
         usb_draft_ = m;

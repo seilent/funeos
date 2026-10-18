@@ -77,7 +77,7 @@ struct Prefs {
 
 std::vector<int> token_steps(const char* list);
 int balance_limit();
-int step_in(const std::vector<int>& steps, int value, int delta);
+int step_in(const std::vector<int>& steps, int value, int delta, bool wrap = false);
 std::string prefs_text(const Prefs& p);
 const char* codec_word(BtCodec c);
 const char* play_through_word(PlayThrough m);

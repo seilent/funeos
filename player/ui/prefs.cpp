@@ -81,7 +81,7 @@ std::vector<int> token_steps(const char* list)
     return out;
 }
 
-int step_in(const std::vector<int>& steps, int value, int delta)
+int step_in(const std::vector<int>& steps, int value, int delta, bool wrap)
 {
     int n = (int)steps.size();
     if (n == 0)
@@ -97,6 +97,8 @@ int step_in(const std::vector<int>& steps, int value, int delta)
                 i = k;
     }
     i += delta;
+    if (wrap)
+        i = (i % n + n) % n;
     return steps[(size_t)(i < 0 ? 0 : i >= n ? n - 1 : i)];
 }
 

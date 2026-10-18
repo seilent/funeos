@@ -47,6 +47,7 @@ DIRS = {
     "v1": ["module_driver", "etc/ota_bin", "lib/firmware/bt_bcm", "lib/firmware/wifi_bcm", "etc/dbus-1"],
 }
 OVERLAYS = {"v1": "overlay-v1", "kernel": "kernel/rootfs"}
+REPLACED_OK = {"v1": {"lib/firmware/wifi_bcm/nvram_ap6212a.txt"}}
 NAMED_OK = {
     "player": {
         "usr/bin/sys_server": {"usr/bin/bt-adapter", "usr/bin/bt-connect", "usr/bin/bt-control", "usr/bin/bt-device",
@@ -170,7 +171,7 @@ bad = []
 for p in sorted(required):
     if p in deleted:
         bad.append(f"{p}: deleted")
-    elif p in overlay and sources[p] != "kernel":
+    elif p in overlay and sources[p] != "kernel" and p not in REPLACED_OK.get(variant, ()):
         bad.append(f"{p}: replaced by an overlay")
     elif p in overlay:
         continue

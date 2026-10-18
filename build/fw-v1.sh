@@ -20,6 +20,8 @@ ksets=$(echo $ksets | tr ' ' ',' | tr -s ,)
 ksets=${ksets#,}
 ksets=${ksets%,}
 chunk=524288
+nvram=lib/firmware/wifi_bcm/nvram_ap6212a.txt
+coex=(btc_mode=1 btc_params8=0x4e20 btc_params1=0x7530)
 shared=(usr/bin/funeos.sh etc/init.d/S92_03_start_music_player usr/libexec/funeos-bt/funeos-bt
     etc/funeos-bt/main.conf.in etc/funeos-bt/system.conf etc/funeos-bt/system.d/bluetooth.conf
     etc/funeos-bt/system.d/org.bluealsa.conf)
@@ -114,6 +116,11 @@ player_files() {
     for d in "$o/licenses" "$o/audio/v1/licenses" "$bt/licenses"; do
         compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
         install -D -m 664 -t "$g/usr/share/doc/funeos/licenses" "$d"/*.txt
+    done
+    [[ -f $dir/rootfs/$nvram ]] || die "no stock $nvram"
+    install -D -m 664 "$dir/rootfs/$nvram" "$g/$nvram"
+    for f in "${coex[@]}"; do
+        grep -q "^${f%%=*}=" "$g/$nvram" || printf '%s\r\n' "$f" >> "$g/$nvram"
     done
 }
 
@@ -377,6 +384,11 @@ cmd_verify() {
         sudo -n test -x "$t/rn/$p" || die "$p not executable in the image"
     done
     echo "fw-v1: S92 starts funeos.sh, the launcher runs adbon first, adb and recovery tools in place"
+    for f in "${coex[@]}"; do
+        [[ $(sudo -n grep -c "^${f%%=*}=" "$t/rn/$nvram") == 1 ]] && sudo -n grep -qx "$f"$'\r' "$t/rn/$nvram" ||
+            die "$nvram does not hold exactly one $f"
+    done
+    echo "fw-v1: $nvram holds ${coex[*]}"
     if [[ $kernel != stock ]]; then
         echo "fw-v1: kernel $(awk '$1 == "uname" {$1 = ""; print}' "$kernel/report.txt"), tree $(awk '$1 == "tree" {print $2}' "$kernel/report.txt")"
         echo "fw-v1: sets ${ksets:-none}, replaced modules: $(krows | awk -F'\t' '$3 != "-" {printf "%s ", $3}')"

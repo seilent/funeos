@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 
 #include "../audio/src/xfeed.h"
 #include "../board/board.h"
@@ -82,6 +83,15 @@ int SettingsPage::row_of(Key k) const
         if (rows_[i].key == k)
             return (int)i;
     return -1;
+}
+
+const std::string& SettingsPage::title_of(Key k) const
+{
+    static const std::string kEmpty;
+    for (const SRow& r : all_)
+        if (r.key == k)
+            return r.title;
+    return kEmpty;
 }
 
 const std::string& SettingsPage::value_of(Key k) const
@@ -820,6 +830,61 @@ std::tm SettingsPage::clock_apply(int64_t wall) const
     t.tm_mday = std::min(t.tm_mday, days_in(t.tm_year + 1900, t.tm_mon));
     t.tm_isdst = -1;
     return t;
+}
+
+std::string SettingsPage::clock_refusal(Key k, const std::string& s, int64_t wall) const
+{
+    std::tm w = local_of(wall);
+    int lo = 0, hi = 0;
+    switch (k) {
+    case Key::Year:
+        lo = tok::settings_yearMin >> kFxBits;
+        hi = tok::settings_yearMax >> kFxBits;
+        break;
+    case Key::Month:
+        lo = 1;
+        hi = 12;
+        break;
+    case Key::Day:
+        lo = 1;
+        hi = days_in(w.tm_year + 1900, w.tm_mon);
+        break;
+    case Key::Hour:
+        hi = 23;
+        break;
+    case Key::Minute:
+        hi = 59;
+        break;
+    default:
+        return "";
+    }
+    bool digits = !s.empty() && s.find_first_not_of("0123456789") == std::string::npos;
+    int v = digits ? atoi(s.c_str()) : -1;
+    return v >= lo && v <= hi ? "" : std::to_string(lo) + " to " + std::to_string(hi);
+}
+
+void SettingsPage::clock_typed(Key k, int v)
+{
+    clock_key_ = k;
+    switch (k) {
+    case Key::Year:
+        clock_.tm_year = v - 1900;
+        break;
+    case Key::Month:
+        clock_.tm_mon = v - 1;
+        break;
+    case Key::Day:
+        clock_.tm_mday = v;
+        break;
+    case Key::Hour:
+        clock_.tm_hour = v;
+        break;
+    case Key::Minute:
+        clock_.tm_min = v;
+        break;
+    default:
+        break;
+    }
 }
 
 void SettingsPage::open_sub(int from, int64_t now)

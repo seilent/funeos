@@ -1139,6 +1139,24 @@ void App::open_eq_value(int64_t now)
     open_keyboard(std::move(r), now);
 }
 
+void App::open_settings_value(int64_t now)
+{
+    SettingsPage::Key k = settings_value_;
+    if (top() != PageId::Settings || settings_.editing() || settings_.row_of(k) < 0)
+        return;
+    KbRequest r;
+    r.target = KbTarget::ClockField;
+    r.kind = KbKind::Number;
+    r.title = lower(settings_.title_of(k));
+    r.hint = settings_.value_of(k);
+    r.min = 1;
+    r.max = k == SettingsPage::Key::Year ? 4 : 2;
+    r.validate = [this, k](const std::string& s) {
+        return settings_.clock_refusal(k, s, wall_ ? wall_() : (int64_t)time(nullptr));
+    };
+    open_keyboard(std::move(r), now);
+}
+
 void App::dialog_dismiss(int64_t now)
 {
     if (dialog_ == DialogKind::Usb && sys_)
@@ -1689,15 +1707,19 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
             sys_->update_check();
         settings_.set_info(settings_info(), now);
         return;
-    case SettingsPage::Act::Clock: {
-        std::tm t = settings_.clock_apply(wall_ ? wall_() : (int64_t)time(nullptr));
-        time_t s = mktime(&t);
-        if (s != (time_t)-1 && set_clock_ && !set_clock_((int64_t)s))
-            fprintf(stderr, "funeos: set clock failed\n");
-        settings_.set_info(settings_info(), now);
+    case SettingsPage::Act::Clock:
+        apply_clock(now);
         return;
     }
-    }
+}
+
+void App::apply_clock(int64_t now)
+{
+    std::tm t = settings_.clock_apply(wall_ ? wall_() : (int64_t)time(nullptr));
+    time_t s = mktime(&t);
+    if (s == (time_t)-1 || (set_clock_ && !set_clock_((int64_t)s)))
+        fprintf(stderr, "funeos: set clock failed\n");
+    settings_.set_info(settings_info(), now);
 }
 
 void App::render_storage(Canvas& c, bool hide_focus)
@@ -1805,6 +1827,8 @@ bool App::sheet_target(SheetTarget& t)
         return false;
     if (top() == PageId::Eq || (top() == PageId::Bt && bt_page_.pivot() == BtPage::Eq))
         return eq_sheet(t);
+    if (top() == PageId::Settings)
+        return settings_sheet(t);
     if (top() == PageId::Bt) {
         std::string name;
         if (!bt_page_.headset_target(sheet_bt_path_, name))
@@ -1948,6 +1972,18 @@ bool App::eq_sheet(SheetTarget& t)
     eq_value_out_ = q->output();
     t.eq = true;
     t.title = eq_value_.kind == EqPane::ERow::Sub ? std::to_string(eq_value_.band + 1) + " " + eq_value_.title : eq_value_.title;
+    sheet_verbs_ = {"type value"};
+    return true;
+}
+
+bool App::settings_sheet(SheetTarget& t)
+{
+    SettingsPage::Key k = settings_.focus_key();
+    if (settings_.editing() || k < SettingsPage::Key::Year || k > SettingsPage::Key::Minute)
+        return false;
+    settings_value_ = k;
+    t.settings = true;
+    t.title = lower(settings_.title_of(k));
     sheet_verbs_ = {"type value"};
     return true;
 }
@@ -2202,6 +2238,11 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
                 q->apply(eq_value_, v, now))
                 eq_changed(now);
         }
+        if (target == KbTarget::ClockField && settings_value_ >= SettingsPage::Key::Year &&
+            settings_value_ <= SettingsPage::Key::Minute) {
+            settings_.clock_typed(settings_value_, atoi(text.c_str()));
+            apply_clock(now);
+        }
         return;
     }
     }
@@ -2294,6 +2335,13 @@ void App::accept_menu(int64_t now)
             over_moving_ = over_closing_ = false;
             full_redraw();
             open_eq_value(now);
+            return;
+        }
+        if (sheet_.settings && verb == "type value") {
+            over_ = Over::None;
+            over_moving_ = over_closing_ = false;
+            full_redraw();
+            open_settings_value(now);
             return;
         }
         if (verb == "open playlist" || verb == "delete playlist") {

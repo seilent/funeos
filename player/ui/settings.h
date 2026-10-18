@@ -130,6 +130,8 @@ public:
     int sleep_draft() const { return sleep_draft_; }
     const std::tm& clock_draft() const { return clock_; }
     std::tm clock_apply(int64_t wall) const;
+    std::string clock_refusal(Key k, const std::string& s, int64_t wall) const;
+    void clock_typed(Key k, int v);
     void confirm(int64_t now);
     bool cancel(int64_t now);
     std::vector<Shown> shown() const;
@@ -149,6 +151,7 @@ public:
     int row_count() const { return (int)rows_.size(); }
     int row_of(Key k) const;
     fx row_top(int i) const { return tops_[(size_t)i]; }
+    const std::string& title_of(Key k) const;
     const std::string& value_of(Key k) const;
     pos64 offset() const { return scroll_.pos(); }
 

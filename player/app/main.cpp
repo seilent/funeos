@@ -61,6 +61,7 @@ constexpr size_t kLogCap = 256 * 1024;
 constexpr size_t kNewest = (size_t)(tok::history_rows >> kFxBits);
 constexpr int64_t kShotWall = 1791726660;
 constexpr int64_t kShotOldWall = 1530590760;
+constexpr int64_t kShotNovWall = 1794405060;
 constexpr uint64_t kArtistCap = 128ull << 20;
 
 int64_t now_ns()
@@ -1146,6 +1147,29 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 key(at + 1000, Ev::KnobCw);
                 at += 1000;
             }
+        } else if (how == "type") {
+            std::string m = f.size() > 3 ? f[3] : "";
+            if (m == "day")
+                shot_wall = kShotNovWall;
+            if (m == "hour12") {
+                Prefs pr;
+                pr.clock = ClockMode::H12;
+                shot_prefs.set(pr, 0);
+                app.set_prefs(&shot_prefs);
+            }
+            K k = m == "minute" ? K::Minute : m == "day" ? K::Day : m == "hour12" ? K::Hour : K::Year;
+            open(at, K::DateTime);
+            acts.push_back({at + 300, [&app, k](int t) { app.settings_page().focus_on(k, t); }});
+            acts.push_back({at + 800, [&app](int t) { app.open_sheet(t); }});
+            at += 800;
+            if (m != "sheet") {
+                key(at + 600, Ev::KnobSelect);
+                at += 1400;
+                for (char c : std::string(m == "minute" ? "45" : m == "day" ? "31" : ""))
+                    at = flick(at, c - '0', KbDir::Tap, true);
+                if (m == "day")
+                    at = flick(at, Keyboard::Done, KbDir::Tap, true);
+            }
         } else if (how == "update" || how == "updated" || how == "updatefail") {
             app.set_sys(&shot_sys);
             open(at, K::About);
@@ -2051,7 +2075,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N[:play]]], "
                         "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
-                        "settings:MS[:N|edit[:N]|editkey:ROW[:N]|accent|folders|about|clock|bottom|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
+                        "settings:MS[:N|edit[:N]|editkey:ROW[:N]|accent|folders|about|clock|type:STATE|bottom|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
                         "playlists:MS[:N|sheet|none], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play], history:MS[:N[:play]|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs[:play]]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]]], props:MS:DIR[+DIR...][:row|np], "

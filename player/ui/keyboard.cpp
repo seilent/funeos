@@ -512,8 +512,9 @@ void Keyboard::draw_field(Canvas& c, Fonts& f, bool bare)
     int left = x0 + pad;
     int x64 = std::min(left * 64, (right - cw) * 64 - w);
     Rect clip{left, y0, right, y1};
+    const std::string& hint = req_.hint.empty() ? req_.title : req_.hint;
     if (shown.empty())
-        draw_clipped(c, f, ts, req_.title, (left + cw + px(tok::qpGutter)) * 64, base, alpha256(tok::alpha_low), clip);
+        draw_clipped(c, f, ts, hint, (left + cw + px(tok::qpGutter)) * 64, base, alpha256(tok::alpha_low), clip);
     else
         draw_clipped(c, f, ts, shown, x64, base, alpha256(tok::alpha_full), clip);
     int cx = (x64 + w) / 64;

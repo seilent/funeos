@@ -13,11 +13,11 @@ namespace fd {
 
 enum class KbDir : uint8_t { Tap, Left, Up, Right, Down };
 enum class KbKind : uint8_t { Text, Password, Number };
-enum class KbTarget : uint8_t { DevEcho, WifiPassword, WifiSsid, EqRename, EqValue };
+enum class KbTarget : uint8_t { DevEcho, WifiPassword, WifiSsid, EqRename, EqValue, ClockField };
 
 struct KbRequest {
     KbTarget target = KbTarget::DevEcho;
-    std::string title, initial;
+    std::string title, initial, hint;
     KbKind kind = KbKind::Text;
     size_t min = 0, max = 64;
     std::string extras, unit;

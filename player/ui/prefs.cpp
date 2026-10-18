@@ -127,6 +127,7 @@ std::string prefs_text(const Prefs& p)
     kv("accentHue", std::to_string(p.accent_hue));
     kv("brightness", std::to_string(p.brightness));
     kv("saverSeconds", std::to_string(p.saver_s));
+    kv("saverLyrics", p.saver_lyrics ? "on" : "off");
     kv("screenOffSeconds", std::to_string(p.screen_off_s));
     kv("idleShutdownMinutes", std::to_string(p.idle_min));
     if (board::kSleep)
@@ -230,6 +231,9 @@ Prefs parse_prefs(const std::string& text)
         } else if (k == "batteryPercent" || k == "quickplay") {
             if (v == "on" || v == "off")
                 (k == "quickplay" ? p.quickplay : p.battery_percent) = v == "on";
+        } else if (k == "saverLyrics") {
+            if (v == "on" || v == "off")
+                p.saver_lyrics = v == "on";
         } else if (k == "artistPhoto") {
             if (v == "on" || v == "off")
                 p.artist_photo = v == "on";

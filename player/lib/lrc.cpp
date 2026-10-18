@@ -68,6 +68,17 @@ bool offset(std::string_view t, int64_t& ms)
     return true;
 }
 
+bool id_tag(std::string_view t)
+{
+    size_t c = t.find(':');
+    if (c == 0 || c == std::string_view::npos)
+        return false;
+    for (size_t i = 0; i < c; i++)
+        if (!std::isalpha((unsigned char)t[i]))
+            return false;
+    return true;
+}
+
 }
 
 std::string lrc_path(const std::string& audio)
@@ -78,9 +89,11 @@ std::string lrc_path(const std::string& audio)
     return audio.substr(0, dot) + ".lrc";
 }
 
-std::vector<LrcLine> lrc_parse(const uint8_t* p, size_t n)
+std::vector<LrcLine> lrc_parse(const uint8_t* p, size_t n, std::vector<std::string>* plain)
 {
     std::vector<LrcLine> out;
+    if (plain)
+        plain->clear();
     if (!p || n > kLrcCap)
         return out;
     size_t skip = n >= 3 && p[0] == 0xEF && p[1] == 0xBB && p[2] == 0xBF ? 3 : 0;
@@ -98,6 +111,7 @@ std::vector<LrcLine> lrc_parse(const uint8_t* p, size_t n)
         size_t i = 0;
         while (i < line.size() && (line[i] == ' ' || line[i] == '\t'))
             i++;
+        size_t tags = 0, ids = 0;
         while (i < line.size() && line[i] == '[') {
             size_t e = line.find(']', i);
             if (e == std::string_view::npos)
@@ -109,9 +123,15 @@ std::vector<LrcLine> lrc_parse(const uint8_t* p, size_t n)
             else if (offset(tag, v))
                 shift = v;
             i = e + 1;
+            tags++;
+            ids += id_tag(tag);
         }
-        if (stamps.empty())
+        if (stamps.empty()) {
+            std::string rest = trim(line.substr(i));
+            if (plain && (rest.size() || ids < tags || !tags) && plain->size() < kMaxLines)
+                plain->push_back(tags ? trim(line) : rest);
             continue;
+        }
         std::string words = trim(line.substr(i));
         for (int64_t v : stamps) {
             if (out.size() >= kMaxLines || kept + words.size() > kLrcCap)
@@ -120,6 +140,12 @@ std::vector<LrcLine> lrc_parse(const uint8_t* p, size_t n)
             out.push_back({v, words});
         }
     }
+    if (plain && !out.empty())
+        plain->clear();
+    while (plain && !plain->empty() && plain->back().empty())
+        plain->pop_back();
+    if (plain)
+        plain->erase(plain->begin(), std::find_if(plain->begin(), plain->end(), [](const std::string& t) { return !t.empty(); }));
     for (LrcLine& l : out)
         l.ms = std::clamp<int64_t>(l.ms - shift, 0, kMaxStampMs);
     std::stable_sort(out.begin(), out.end(), [](const LrcLine& x, const LrcLine& y) { return x.ms < y.ms; });

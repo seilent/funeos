@@ -33,6 +33,15 @@ public:
     const std::string& artist() const { return artist_; }
     const std::string& album_title() const { return album_title_; }
     void set_clock(const std::string& c);
+    void set_lyric(const std::string& line, int64_t now);
+    void set_lyric_on(bool on)
+    {
+        if (on == lyric_on_)
+            return;
+        lyric_on_ = on;
+        text_dirty_ = true;
+    }
+    const std::string& lyric() const { return lyric_; }
     const std::string& clock() const { return clock_; }
     void render(Canvas& c, int64_t now);
     bool stale(int64_t now) const;
@@ -42,6 +51,7 @@ public:
 private:
     fx drift(int64_t now) const;
     fx dim(int64_t now) const;
+    fx lyric_alpha(int64_t now) const;
 
     Fonts& fonts_;
     TileCache& tiles_;
@@ -52,7 +62,10 @@ private:
     Tween fade_;
     int64_t shown_at_ = 0;
     uint32_t track_ = 0xFFFFFFFFu;
-    std::string title_, artist_, album_title_, clock_;
+    std::string title_, artist_, album_title_, clock_, lyric_;
+    bool lyric_on_ = false;
+    int64_t lyric_at_ = -1000000;
+    std::string lyric_old_;
     int drawn_drift_ = 1 << 30, drawn_dim_ = -1;
     bool text_dirty_ = true, retry_ = false;
 };

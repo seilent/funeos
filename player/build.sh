@@ -550,6 +550,10 @@ wifi_list=(wifi:500:row wifi:500:starting wifi:500:scanning wifi:500:none wifi:5
     nav:500:volhold hub:songs:1100 settings:1200:pivot:3:sleepflag settings:500:editkey:whenidle
     settings:500:editkey:whenidle:2 nav:500:power:sleepflag "${wifi_list[@]}")
 
+lymode_list=(lymode:1000:short lymode:1000:long lymode:1000:cjk lymode:1000:accent lymode:1000:before lymode:1000:none
+    lymode:1000:idtag lymode:1000:pending lymode:1000:plain settings:500:editkey:saverlyrics:1)
+shot_list+=("${lymode_list[@]}" lysaver:1000:short lysaver:1000:long lysaver:1000:cjk)
+
 large_list=()
 [[ $board == v1 ]] && large_list=(home qp:1000 hub hub:albums hub:songs hub:songs:9 hub:songs:1100 hub:genres hub:genres:2
     hub:playlists hub:playlists:1 hub:folders hub:folders:3 folders:500:flac
@@ -572,6 +576,8 @@ large_list=()
     bteq:500:edit bteq:500:graphic bteq:500:headphones bteq:500:saved bteq:500:delete bteq:500:rename bteq:500:type btset:500 bttoast:2000 pledit:500:many pledit:500:delete plview:500
     plview:500:sheet props:500:flac props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus nav:500:hub
     nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard "${wifi_list[@]}")
+
+[[ $board == v1 ]] && large_list+=("${lymode_list[@]}")
 
 big_list=(big-songs-9995=hub:songs:@#9997 big-songs-11110=hub:songs:@#11109 big-songs-4440=hub:songs:@#4439
     big-songs-end-play=hub:songs:@end:play big-album=album:2500:1:@end big-artist-songs=artist:2500:1:@end:songs

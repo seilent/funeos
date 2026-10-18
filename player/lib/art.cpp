@@ -1519,17 +1519,22 @@ void ArtService::get_job(GetJob& j)
     get_done_.push_back(std::move(d));
 }
 
-std::vector<LrcLine> ArtService::store_lyrics(const Snapshot& s, uint32_t t, const std::string& beside)
+std::vector<LrcLine> ArtService::store_lyrics(const Snapshot& s, uint32_t t, const std::string& beside,
+                                              std::vector<std::string>* plain)
 {
     std::vector<uint8_t> b;
     std::vector<LrcLine> lines;
+    if (plain)
+        plain->clear();
     if (read_file(beside, b, kLrcCap))
-        lines = lrc_parse(b.data(), b.size());
+        lines = lrc_parse(b.data(), b.size(), plain);
     PathRec pr;
     if (!lines.empty() || t >= s.tracks() || s.track(t).sub || !s.path(t, pr))
         return lines;
     if (read_file(lrc_store_path(card_root_, pr.path), b, kLrcCap))
         lines = lrc_parse(b.data(), b.size());
+    if (plain && !lines.empty())
+        plain->clear();
     return lines;
 }
 
@@ -2138,11 +2143,11 @@ void ArtService::run()
         FileRead fr;
         fr.path = std::move(rd.path);
         if (rd.lrc && rd.snap) {
-            fr.lines = store_lyrics(*rd.snap, rd.track, fr.path);
+            fr.lines = store_lyrics(*rd.snap, rd.track, fr.path, &fr.plain);
             fr.status = fr.lines.empty() ? 0 : 1;
         } else if (rd.lrc) {
             fr.status = read_file(fr.path, fr.bytes, kLrcCap) ? 1 : 0;
-            fr.lines = lrc_parse(fr.bytes.data(), fr.bytes.size());
+            fr.lines = lrc_parse(fr.bytes.data(), fr.bytes.size(), &fr.plain);
             fr.bytes.clear();
         } else {
             fr.status = read_or_tmp(fr.path, fr.bytes, 1u << 20);

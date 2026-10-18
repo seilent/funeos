@@ -564,6 +564,52 @@ void shot_backdrops(ArtService& art, const Snapshot& snap, const std::string& pa
             fprintf(stderr, "funeos: shot backdrop push for %s failed\n", snap.str(snap.artist(i).name));
 }
 
+#ifndef FD_ALSA
+Lyrics shot_lyric(const std::string& how)
+{
+    Lyrics l;
+    if (how == "pending") {
+        l.pending = true;
+        return l;
+    }
+    const char* lrc = "";
+    if (how == "short")
+        lrc = "[ti:demo]\n[00:00.00]Frost on the glade\n[00:02.00]Every wave sings once more\n[00:04.00]Hang on until the evening\n"
+              "[00:09.00]Under a broad dome\n[00:12.00]We were proud and the shore was kind\n[00:15.00]Sparks off\n"
+              "[00:18.00]Sew my head again\n[00:21.00]Behind the still grove\n[00:24.00]Nothing lost to rest\n";
+    else if (how == "long")
+        lrc = "[00:00.00]Frost on the glade\n[00:02.00]Every wave sings once more\n"
+              "[00:04.00]We held on dancing towards the rain until the mill flares were low\n"
+              "[00:09.00]Under a broad dome\n[00:12.00]We were proud and the shore was kind\n[00:15.00]Sparks off\n";
+    else if (how == "cjk")
+        lrc = "[00:00.00]夜明けの空\n"
+              "[00:02.00]君の声が聞こえる\n"
+              "[00:04.00]水車小屋の炎が低くなるまで、僕らは雨の方へ踊り続けた\n"
+              "[00:09.00]丸屋根の下で\n"
+              "[00:12.00]もう一度頭を縫い直す\n"
+              "[00:15.00]静かな木立\n";
+    else if (how == "accent")
+        lrc = "[00:00.00]Été à Zürich\n[00:02.00]Quelque part, jusqu'à Genève\n"
+              "[00:04.00]Jamais déjà vu, quelque part. Éve, Ångström, Ça y est\n"
+              "[00:09.00]Île de Pagny, Âme et Ugo\n[00:12.00]Östergård, Ñoño y José\n";
+    else if (how == "before")
+        lrc = "[01:00.00]Frost on the glade\n[01:04.00]Every wave sings once more\n[01:08.00]Hang on until the evening\n"
+              "[01:12.00]Under a broad dome\n[01:16.00]We were proud and the shore was kind\n";
+    else if (how == "idtag")
+        lrc = "[ar:Demo Artist]\n[ti:Demo Title]\n[al:Demo Album]\n[by:demo]\n[offset:0]\n[length:03:00]\n";
+    else if (how == "plain")
+        lrc = "[ar:Demo Artist]\n[ti:Demo Title]\nFrost on the glade, we were proud\nEvery wave sings once more\nHang on until the evening comes\nUnder a "
+              "broad dome\n\nWe held on dancing towards the rain\nUntil the mill flares were low\nSew my head again, say it "
+              "slow\nBehind the still grove\n\nNothing lost to rest tonight\nNothing lost to fear\nOne more opus before the "
+              "morn\nOne more step to take\n\nFrost on the glade, we were proud\nEvery wave sings once more\nHang on "
+              "until the evening comes\nUnder a broad dome\n\nWhen the stone falls to glass\nAnd the last ferry "
+              "leaves the bank\nI will find you at the gate\nI will not set her down\n\nFrost on the glade\nEvery "
+              "wave sings once more\n";
+    l.lines = lrc_parse((const uint8_t*)lrc, strlen(lrc), &l.plain);
+    return l;
+}
+#endif
+
 void shot_model(App& app, const std::vector<std::string>& fl, int t)
 {
     app.bt_model(shot_bt(fl, t), t);
@@ -1035,7 +1081,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at += 300;
         } else if (how == "editkey") {
             std::string which = f.size() > 3 ? f[3] : "";
-            K k = which == "usbmode" ? K::UsbMode : which == "saver" ? K::Saver : which == "screenoff" ? K::ScreenOff
+            K k = which == "usbmode" ? K::UsbMode : which == "saver" ? K::Saver : which == "saverlyrics" ? K::SaverLyrics : which == "screenoff" ? K::ScreenOff
                   : which == "idle"       ? K::Idle
                   : which == "sleep"      ? K::Sleep
                   : which == "lockknob"   ? K::LockKnob
@@ -1569,6 +1615,28 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             acts.push_back({at, [&player, to](int) { player.seek_ms(to); }});
         }
         end = at + num(1, 1000);
+#ifndef FD_ALSA
+    } else if (kind == "lymode" || kind == "lysaver") {
+        bool mode = kind == "lymode";
+        std::string how = f.size() > 2 ? f[2] : "short";
+        if (!mode) {
+            Prefs pr = shot_prefs.get();
+            pr.saver_lyrics = true;
+            shot_prefs.set(pr, 0);
+            app.set_prefs(&shot_prefs);
+        }
+        int at = now_playing(1, 3) + 1000;
+        if (!mode)
+            at += (int)(tok::settings_saverDefault >> kFxBits) * 1000;
+        acts.push_back({at, [&player](int) { player.seek_ms(5000); }});
+        acts.push_back({at + 100, [&app, how, mode](int) { app.shot_lyrics(shot_lyric(how), mode); }});
+        at += 100;
+        if (how == "plain") {
+            acts.push_back({at + 300, [&app](int) { app.shot_plain_middle(); }});
+            at += 300;
+        }
+        end = at + num(1, 1000);
+#endif
     } else if (kind == "nptitle" || kind == "npswap") {
         int at = now_playing(1, 1) + 1000;
         if (kind == "nptitle") {
@@ -2618,6 +2686,7 @@ int main(int argc, char** argv)
     int volume_seen = -1;
     while (running) {
         in.set_power_immediate(!app.screen_on());
+        in.set_power_short(app.lyrics_key());
         in.set_play_key(app.prefs().play_key);
         int64_t now = now_ns();
         int64_t nms = now / 1000000;

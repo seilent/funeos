@@ -81,6 +81,7 @@ struct FileRead {
     int status = 0;
     std::vector<uint8_t> bytes;
     std::vector<LrcLine> lines;
+    std::vector<std::string> plain;
 };
 
 struct PushJob {
@@ -255,7 +256,8 @@ private:
     void upd_sweep();
     void get_busy(const GetJob& j);
     void lrc_busy(const LrcJob& j);
-    std::vector<LrcLine> store_lyrics(const Snapshot& s, uint32_t t, const std::string& beside);
+    std::vector<LrcLine> store_lyrics(const Snapshot& s, uint32_t t, const std::string& beside,
+                                      std::vector<std::string>* plain = nullptr);
     void publish_keys();
     void time_job(Timing& t, int64_t start, std::initializer_list<int64_t> parts);
     void log_timing(int64_t now, bool all);

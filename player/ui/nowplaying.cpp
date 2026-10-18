@@ -1,6 +1,7 @@
 #include "nowplaying.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 
 #include "../core/curves.h"
@@ -206,6 +207,7 @@ void NowPlaying::step_lyrics(int64_t now)
         slot_at_ = -1;
     } else {
         slot_old_ = slot_text();
+        slot_old_line_ = slot_line_;
         slot_at_ = now;
     }
     slot_track_ = shown_.track;
@@ -224,6 +226,189 @@ fx NowPlaying::slot_alpha(int64_t now) const
     if (e < 2 * d)
         return fx_lerp(tok::motion_valueDip, kOne, (fx)((e - d) * kOne / d));
     return kOne;
+}
+
+void NowPlaying::set_lyrics_mode(bool on)
+{
+    if (on == lyrics_mode_)
+        return;
+    lyrics_mode_ = on;
+    title_focus_ = false;
+    dirty_ = true;
+}
+
+bool NowPlaying::has_lyrics() const
+{
+    return lyrics_ && lyrics_->track == shown_.track && !lyrics_->pending &&
+           (!lyrics_->lines.empty() || !lyrics_->plain.empty());
+}
+
+fx NowPlaying::lyrics_bottom(fx pitch) const
+{
+    fx room = tok::npTitleY + tok::npNextPitch - tok::npTextTop;
+    return tok::npTextTop + room / pitch * pitch;
+}
+
+void NowPlaying::draw_lyrics(Canvas& c, const Look& l, int64_t now)
+{
+    step_lyrics(now);
+    if (lyrics_ && lyrics_->track == shown_.track && lyrics_->pending)
+        return;
+    int dx = fx_round(to_px(l.shift));
+    if (slot_line_ == kNoLyrics && has_lyrics()) {
+        draw_plain(c, dx, l.alpha, now);
+        return;
+    }
+    bool old = slot_at_ >= 0 && now - slot_at_ < ms(tok::motion_valueChange);
+    int line = old ? slot_old_line_ : slot_line_;
+    if (line != kNoLyrics && (!lyrics_ || lyrics_->track != shown_.track || line >= (int)lyrics_->lines.size()))
+        return;
+    draw_synced(c, line, dx, fx_mul(l.alpha, slot_alpha(now)));
+}
+
+const std::vector<std::string>& NowPlaying::wrapped(int i, bool big)
+{
+    const SizeTable& s = sz();
+    uint32_t track = lyrics_ ? lyrics_->track : kNone;
+    if (wrap_track_ != track || wrap_size_ != &s || wrap_shown_ != shown_.track) {
+        size_t n = lyrics_ ? lyrics_->lines.size() + 1 : 1;
+        for (auto& v : wrap_)
+            v.assign(n, {});
+        for (auto& v : wrap_done_)
+            v.assign(n, 0);
+        wrap_track_ = track;
+        wrap_size_ = &s;
+        wrap_shown_ = shown_.track;
+    }
+    if (i < 0 && !big && wrap_next_ != shown_.next) {
+        wrap_next_ = shown_.next;
+        wrap_done_[0][0] = 0;
+    }
+    size_t k = (size_t)(i + 1);
+    std::vector<std::string>& out = wrap_[big][k];
+    if (!wrap_done_[big][k]) {
+        const std::string& t = i < 0 ? (big ? shown_.title : shown_.next) : lyrics_->lines[(size_t)i].text;
+        TextStyle st = (big ? s.npLyric : s.npLyricNext).style();
+        out = wrap_lines(fonts_, st, t, to64(tok::canvasW - tok::edge - tok::npTextX), SIZE_MAX);
+        wrap_done_[big][k] = 1;
+        wraps_++;
+    }
+    return out;
+}
+
+void NowPlaying::draw_synced(Canvas& c, int line, int dx, fx fade)
+{
+    const SizeTable& s = sz();
+    const Role& cr = s.npLyric;
+    const Role& nr = s.npLyricNext;
+    fx cp = s.npLyricPitch, np = s.npNextPitch;
+    TextStyle cs = cr.style(), ns = nr.style();
+    bool none = line == kNoLyrics || !lyrics_;
+    static const std::vector<std::string> kEmpty;
+    const std::vector<std::string>& cur = none ? wrapped(-1, true) : line >= 0 ? wrapped(line, true) : kEmpty;
+    size_t cur_n = std::max<size_t>(cur.size(), none || line >= 0 ? 1 : 0);
+    int after = none ? 0 : line + 1;
+    auto next_index = [&](int& i) -> int {
+        if (none)
+            return i++ == 0 && !shown_.next.empty() ? -1 : -2;
+        while (i < (int)lyrics_->lines.size()) {
+            int k = i++;
+            if (!lyrics_->lines[(size_t)k].text.empty())
+                return k;
+        }
+        return -2;
+    };
+    Rect clip{px(tok::npTextX) + dx, 0, px(tok::canvasW - tok::edge) + dx, kPortraitH};
+    int x64 = to64(tok::npTextX) + dx * 64;
+    auto row = [&](const TextStyle& st, const Role& r, const std::string& t, fx slot, fx pitch, fx a) {
+        fx base = slot + (pitch + fx_mul(tok::capHeight, r.size)) / 2;
+        draw_text(c, st, t, x64, px(base), alpha256(fx_mul(fade, a)), clip);
+    };
+    fx top = tok::npTextTop, bottom = tok::npTitleY + tok::npNextPitch, room = bottom - top;
+    cur_n = std::min(cur_n, (size_t)(room / cp));
+    fx used = (fx)cur_n * cp;
+    const std::vector<std::string>& prev = !none && line >= 1 ? wrapped(line - 1, false) : kEmpty;
+    int probe = after;
+    bool more = next_index(probe) != -2;
+    bool show_prev = !prev.empty() && used + (fx)prev.size() * np + (more ? np : 0) <= room;
+    fx slot = top;
+    for (size_t i = 0; show_prev && i < prev.size(); i++) {
+        row(ns, nr, prev[i], slot, np, tok::alpha_low);
+        slot += np;
+    }
+    for (size_t i = 0; i < cur_n; i++) {
+        if (i < cur.size())
+            row(cs, cr, cur[i], slot, cp, cr.alpha);
+        slot += cp;
+    }
+    int i = after;
+    while (slot + np <= bottom) {
+        int k = next_index(i);
+        if (k == -2)
+            break;
+        for (const std::string& w : wrapped(k, false)) {
+            if (slot + np > bottom)
+                break;
+            row(ns, nr, w, slot, np, nr.alpha);
+            slot += np;
+        }
+    }
+}
+
+void NowPlaying::wrap_plain()
+{
+    const SizeTable& s = sz();
+    if (!lyrics_ || lyrics_->pending || (plain_track_ == lyrics_->track && plain_size_ == &s))
+        return;
+    plain_lines_.clear();
+    TextStyle st = s.npPlainAlbum.style();
+    int w64 = to64(tok::canvasW - tok::edge - tok::npTextX);
+    for (const std::string& t : lyrics_->plain) {
+        if (t.empty()) {
+            plain_lines_.emplace_back();
+            continue;
+        }
+        for (std::string& w : wrap_lines(fonts_, st, t, w64, SIZE_MAX))
+            plain_lines_.push_back(std::move(w));
+    }
+    plain_track_ = lyrics_->track;
+    plain_size_ = &s;
+    wraps_++;
+    fx pitch = s.npAlbumPitch;
+    pos64 total = (pos64)plain_lines_.size() * pitch;
+    plain_scroll_.stop();
+    plain_scroll_.set_limit(std::max<pos64>(0, total - (lyrics_bottom(pitch) - tok::npTextTop)));
+    plain_scroll_.set(0);
+}
+
+void NowPlaying::lyrics_changed()
+{
+    plain_track_ = kNone;
+    plain_down_ = plain_drag_ = false;
+    wrap_track_ = kNone;
+    dirty_ = true;
+}
+
+void NowPlaying::draw_plain(Canvas& c, int dx, fx fade, int64_t now)
+{
+    wrap_plain();
+    if (plain_scroll_.step(now))
+        dirty_ = true;
+    const Role& r = sz().npPlainAlbum;
+    fx pitch = sz().npAlbumPitch, top = tok::npTextTop, bottom = lyrics_bottom(pitch);
+    TextStyle st = r.style();
+    pos64 off = plain_scroll_.pos();
+    Rect clip{px(tok::npTextX) + dx, px(top), px(tok::canvasW - tok::edge) + dx, px(bottom)};
+    int x64 = to64(tok::npTextX) + dx * 64;
+    int a = alpha256(fx_mul(fade, r.alpha));
+    fx half = (pitch + fx_mul(tok::capHeight, r.size)) / 2;
+    for (size_t i = (size_t)(off / pitch); i < plain_lines_.size(); i++) {
+        pos64 slot = top + (pos64)i * pitch - off;
+        if (slot >= bottom)
+            break;
+        if (!plain_lines_[i].empty())
+            draw_text(c, st, plain_lines_[i], x64, px((fx)slot + half), a, clip);
+    }
 }
 
 NowPlaying::Backdrop NowPlaying::backdrop(int64_t now) const
@@ -320,6 +505,8 @@ void NowPlaying::set_variant(bool v, int64_t now)
     if (v == variant_)
         return;
     variant_ = v;
+    if (v)
+        lyrics_mode_ = false;
     for (int i = 0; i < 3; i++) {
         glyph_shown_[i].clear();
         swap_at_[i] = -1000000;
@@ -415,6 +602,14 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     if (variant_)
         draw_text(c, role::sectionLabel.style(), shown_.from, to64(tok::npTextX), px(tok::npFromBaseline),
                   alpha256(role::sectionLabel.alpha), text_clip);
+    if (lyrics_shown()) {
+        draw_lyrics(c, l, now);
+        draw_rings(c, now, hide_focus);
+        draw_status_bar(c, now);
+        if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now) || slot_at_ >= 0 || backdrop_fading(now))
+            dirty_ = true;
+        return;
+    }
     draw_text(c, role::npArtist.style(), shown_.artist, to64(tok::npTextX), px(tok::npTextTop),
               alpha256(role::npArtist.alpha), text_clip);
     draw_text(c, role::npAlbum.style(), shown_.album_title, to64(tok::npTextX), px(tok::npAlbumBaseline),
@@ -458,6 +653,13 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         c.blend({bx, by, bx + px(tok::focus_barWidth), by + px(cap)}, kWhite, alpha256(l.alpha));
     }
     draw_rings(c, now, hide_focus);
+    draw_status_bar(c, now);
+    if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now) || slot_at_ >= 0 || backdrop_fading(now))
+        dirty_ = true;
+}
+
+void NowPlaying::draw_status_bar(Canvas& c, int64_t now)
+{
     PlayState ps = !player_ || player_->empty() ? PlayState::None : player_->playing() ? PlayState::Playing : PlayState::Paused;
     if (variant_ && phone_)
         ps = phone_->playing() ? PlayState::Playing : phone_->status == "paused" ? PlayState::Paused : PlayState::None;
@@ -471,8 +673,6 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     battery_drawn_ = bat;
     bt_drawn_ = bt;
     wifi_drawn_ = wifi;
-    if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now) || slot_at_ >= 0 || backdrop_fading(now))
-        dirty_ = true;
 }
 
 Rect NowPlaying::update(Canvas& c, int64_t now)
@@ -490,7 +690,7 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
         render(c, now, false);
         return kScreen;
     }
-    if (!seek_dirty_ && (!ticking() || now < next_tick_))
+    if (lyrics_shown() || (!seek_dirty_ && (!ticking() || now < next_tick_)))
         return {};
     seek_dirty_ = false;
     TextStyle ts = role::time.style();
@@ -506,7 +706,7 @@ bool NowPlaying::ticking() const
 {
     if (variant_)
         return phone_ && phone_->playing() && phone_->duration > 0;
-    return player_ && player_->playing();
+    return player_ && player_->playing() && !lyrics_shown();
 }
 
 bool NowPlaying::animating(int64_t now) const
@@ -514,15 +714,15 @@ bool NowPlaying::animating(int64_t now) const
     return dirty_ || seek_dirty_ || anim_at_ >= 0 || (ticking() && now >= next_tick_) ||
            (anim_at_ < 0 && shown_.track == slot_track_ && lyric_index() != slot_line_) ||
            (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || status_stale() || backdrop_stale(now) ||
-           backdrop_fading(now);
+           backdrop_fading(now) || (plain_shown() && plain_scroll_.moving());
 }
 
 int64_t NowPlaying::wake_at() const
 {
     int64_t idle = idle_ ? -1 : input_at_ + ms(tok::motion_idle);
     int64_t tick = ticking() ? next_tick_ : -1;
-    if (tick >= 0 && line_due_ >= 0)
-        tick = std::min(tick, line_due_);
+    if (line_due_ >= 0 && player_ && player_->playing())
+        tick = tick < 0 ? line_due_ : std::min(tick, line_due_);
     return tick < 0 ? idle : idle < 0 ? tick : std::min(tick, idle);
 }
 
@@ -586,6 +786,75 @@ void NowPlaying::toggle_ring(int i, int64_t now)
     dirty_ = true;
 }
 
+NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
+{
+    bool plain = plain_shown();
+    switch (e.kind) {
+    case Ev::TouchDown:
+        touch_down_ = true;
+        touch_x_ = e.x;
+        touch_y_ = e.y;
+        plain_down_ = plain && e.y >= tok::npTextTop && e.y < lyrics_bottom(sz().npAlbumPitch);
+        plain_drag_ = false;
+        if (plain_down_) {
+            plain_scroll_.stop();
+            plain_vel_.clear();
+            plain_vel_.add(now, e.y);
+        }
+        return Act::None;
+    case Ev::TouchMove: {
+        if (!plain_down_)
+            return Act::None;
+        plain_vel_.add(now, e.y);
+        if (!plain_drag_) {
+            int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
+            int64_t slop = tok::touchSlop;
+            if (dx * dx + dy * dy <= slop * slop)
+                return Act::None;
+            plain_drag_ = true;
+            plain_scroll_.begin(e.y);
+        }
+        plain_scroll_.drag(e.y);
+        dirty_ = true;
+        return Act::None;
+    }
+    case Ev::TouchUp: {
+        if (!touch_down_)
+            return Act::None;
+        touch_down_ = false;
+        if (plain_drag_) {
+            plain_vel_.add(now, e.y);
+            plain_scroll_.release(now, plain_vel_.per_s());
+            plain_down_ = plain_drag_ = false;
+            dirty_ = true;
+            return Act::None;
+        }
+        plain_down_ = false;
+        int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
+        int64_t slop = tok::touchSlop;
+        if (dx * dx + dy * dy > slop * slop)
+            return Act::None;
+        fx x = touch_x_, y = touch_y_;
+        if (back_ring_hit(x, y))
+            return Act::Back;
+        fx half_w = (tok::npRingX1 - tok::npRingX0) / 2, half_h = tok::npRingY - (tok::npTitleY + tok::npNextPitch);
+        for (int i = 0; i < (heart_shown() ? 3 : 2); i++)
+            if (x >= kRingX[i] - half_w && x < kRingX[i] + half_w && y >= tok::npRingY - half_h && y < tok::npRingY + half_h) {
+                ring_ = i;
+                if (i == 2) {
+                    dirty_ = true;
+                    return Act::Favorite;
+                }
+                toggle_ring(i, now);
+                return Act::None;
+            }
+        return Act::None;
+    }
+    default:
+        return Act::None;
+    }
+}
+
 int64_t NowPlaying::seek_target() const
 {
     fx x = std::clamp(seek_x_, tok::npTextX, tok::npTextX + tok::npArt);
@@ -595,7 +864,7 @@ int64_t NowPlaying::seek_target() const
 bool NowPlaying::title_pressed() const
 {
     fx title_top = tok::npTitleY - fx_mul(tok::capHeight, tok::type_npTitle_size);
-    return touch_down_ && !variant_ && shown_.track != kNone && touch_x_ >= tok::npTextX &&
+    return touch_down_ && !variant_ && !lyrics_mode_ && shown_.track != kNone && touch_x_ >= tok::npTextX &&
            touch_x_ < tok::canvasW - tok::edge && touch_y_ >= title_top && touch_y_ < tok::npTitleY + tok::npNextPitch;
 }
 
@@ -636,6 +905,8 @@ NowPlaying::Act NowPlaying::event(const Event& e, int64_t now)
         }
         return Act::None;
     }
+    if (lyrics_shown())
+        return lyrics_event(e, now);
     switch (e.kind) {
     case Ev::TouchDown: {
         if (!variant_ && player_ && shown_.track != kNone && shown_.dur > 0 && e.x >= tok::npSeekBandX0 &&

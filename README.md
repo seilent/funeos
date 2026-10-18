@@ -26,6 +26,8 @@ Captured on the AP80.
 - Open now playing when a song starts from a list. Settings > Output > Auto now playing
 - Favorites in `Playlists/favorites.m3u8` on the SD card
 - Synced lyrics on now playing from an `.lrc` file beside the track, or sent by the phone app
+- Lyrics mode on now playing. Plain `.lrc` text scrolls by touch
+- Current lyric line on the saver. Settings > Display > Saver lyrics
 - Playlist editing for `.m3u8`, `.m3u` read only. New playlists go to `Playlists/`
 - CUE sheets, a `.cue` in the folder or embedded in FLAC
 - FLAC, ALAC, MP3, AAC, Vorbis, Opus, WAV, APE, DSF, DFF. Gapless.
@@ -67,6 +69,7 @@ TempoTec V1:
 | Play hold | Menu for the focused row. Quickplay on home. Repeat on now playing |
 | Volume up / down | Previous or next pivot on pages with pivots, hold for the volume overlay. Volume elsewhere |
 | Power | Screen off and on |
+| Power hold 0.5 s on now playing | Lyrics mode on and off |
 | Power double press | Now playing, and back |
 | Power hold 2 s | Power menu |
 
@@ -87,7 +90,7 @@ Hidizs AP80:
 | Input | Action |
 |---|---|
 | Knob turn | Move focus. Volume on now playing and with the screen off (Settings > Power > Lock knob) |
-| Knob press | Select |
+| Knob press | Select. Lyrics mode on and off on now playing |
 | Knob double press | Back. Closes menus and the volume overlay, ends a settings or EQ edit |
 | Knob hold | Screen off |
 | Knob hold 2 s | Power menu |

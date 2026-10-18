@@ -3,6 +3,7 @@
 #include <string>
 
 #include "../core/input.h"
+#include "../core/scroll.h"
 #include "../core/tween.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
@@ -12,6 +13,7 @@
 #include "btstate.h"
 #include "favorites.h"
 #include "player.h"
+#include "size.h"
 #include "tiles.h"
 
 namespace fd {
@@ -75,6 +77,13 @@ public:
     void set_art(const PhoneArt* a) { art_ = a; }
     void set_favorites(const Favorites* f) { favs_ = f; }
     void set_lyrics(const Lyrics* l) { lyrics_ = l; }
+    void set_lyrics_mode(bool on);
+    bool lyrics_mode() const { return lyrics_mode_; }
+    bool lyrics_shown() const { return lyrics_mode_ && !variant_; }
+    void lyrics_changed();
+    Scroll& plain_scroll() { return plain_scroll_; }
+    pos64 plain_offset() const { return plain_scroll_.pos(); }
+    int wraps() const { return wraps_; }
     int lyric_shown() const { return slot_line_; }
     const std::string& slot_text() const { return slot_line_ == kNoLyrics ? shown_.next : slot_text_; }
     uint32_t shown_track() const { return variant_ ? kNone : shown_.track; }
@@ -116,7 +125,9 @@ private:
     Look look(int64_t now);
     void draw_times(Canvas& c, const Look& l, int64_t now);
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
+    void draw_status_bar(Canvas& c, int64_t now);
     void toggle_ring(int i, int64_t now);
+    Act lyrics_event(const Event& e, int64_t now);
     fx idle_alpha(int64_t now) const { return idle_fade_.at(now); }
     bool swapping(int64_t now) const;
     bool heart_shown() const { return variant_ || shown_.track != kNone; }
@@ -126,6 +137,14 @@ private:
     int lyric_line(int64_t now);
     void step_lyrics(int64_t now);
     fx slot_alpha(int64_t now) const;
+    bool has_lyrics() const;
+    bool plain_shown() const { return lyrics_shown() && slot_line_ == kNoLyrics && has_lyrics(); }
+    fx lyrics_bottom(fx pitch) const;
+    void draw_lyrics(Canvas& c, const Look& l, int64_t now);
+    const std::vector<std::string>& wrapped(int i, bool big);
+    void draw_synced(Canvas& c, int line, int dx, fx fade);
+    void wrap_plain();
+    void draw_plain(Canvas& c, int dx, fx fade, int64_t now);
     Backdrop backdrop(int64_t now) const;
     bool backdrop_stale(int64_t now) const;
     void paint_backdrop(Canvas& c, const Backdrop& b, Rect r);
@@ -164,7 +183,20 @@ private:
     const PhoneArt* art_ = nullptr;
     const Favorites* favs_ = nullptr;
     const Lyrics* lyrics_ = nullptr;
-    int slot_line_ = kNoLyrics;
+    int slot_line_ = kNoLyrics, slot_old_line_ = kNoLyrics;
+    bool lyrics_mode_ = false;
+    Scroll plain_scroll_;
+    Velocity plain_vel_;
+    bool plain_down_ = false, plain_drag_ = false;
+    std::vector<std::string> plain_lines_;
+    uint32_t plain_track_ = kNone;
+    const SizeTable* plain_size_ = nullptr;
+    std::vector<std::vector<std::string>> wrap_[2];
+    std::vector<uint8_t> wrap_done_[2];
+    uint32_t wrap_track_ = kNone, wrap_shown_ = kNone;
+    const SizeTable* wrap_size_ = nullptr;
+    int wraps_ = 0;
+    std::string wrap_next_;
     uint32_t slot_track_ = kNone;
     std::string slot_text_, slot_old_;
     int64_t slot_at_ = -1, line_due_ = -1;

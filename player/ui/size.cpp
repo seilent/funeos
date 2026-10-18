@@ -10,6 +10,12 @@ constexpr Role sized(Role r, fx size)
     return r;
 }
 
+constexpr Role mixed(Role r)
+{
+    r.tcase = Case::Mixed;
+    return r;
+}
+
 constexpr SizeTable kStandard{tok::rowHeight,
                               tok::rowTextInset,
                               tok::rowRing,
@@ -31,7 +37,13 @@ constexpr SizeTable kStandard{tok::rowHeight,
                               role::settingsSub,
                               role::dialogItem,
                               role::toastArtist,
-                              role::toastTitle};
+                              role::toastTitle,
+                              role::npTitle,
+                              role::npNext,
+                              mixed(role::npAlbum),
+                              tok::npLyricPitch,
+                              tok::npNextPitch,
+                              tok::npAlbumBaseline - tok::npTextTop};
 
 constexpr SizeTable kLarge{tok::large_rowHeight,
                            tok::large_rowTextInset,
@@ -54,7 +66,13 @@ constexpr SizeTable kLarge{tok::large_rowHeight,
                            sized(role::settingsSub, tok::large_type_settingsSub_size),
                            sized(role::dialogItem, tok::large_type_dialogItem_size),
                            sized(role::toastArtist, tok::large_type_toastArtist_size),
-                           sized(role::toastTitle, tok::large_type_toastTitle_size)};
+                           sized(role::toastTitle, tok::large_type_toastTitle_size),
+                           sized(role::npTitle, tok::large_type_npTitle_size),
+                           sized(role::npNext, tok::large_type_npNext_size),
+                           sized(mixed(role::npAlbum), tok::large_type_npAlbum_size),
+                           tok::large_npLyricPitch,
+                           tok::large_npNextPitch,
+                           tok::large_npAlbumPitch};
 
 const SizeTable* g_size = &kStandard;
 

@@ -9,6 +9,8 @@ struct SizeTable {
     fx toastHeight, toastArtistBaseline, toastTitleBaseline, toastTravel;
     Role listPrimary, listPlaylist, listSecondary, listCount;
     Role settingsItem, settingsValue, settingsSub, dialogItem, toastArtist, toastTitle;
+    Role npLyric, npLyricNext, npPlainAlbum;
+    fx npLyricPitch, npNextPitch, npAlbumPitch;
 };
 
 const SizeTable& sz();

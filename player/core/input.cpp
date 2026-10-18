@@ -279,8 +279,10 @@ void Input::forget(int fd, int64_t ms, std::vector<Event>* out)
             }
             vol_next_[v] = -1;
         }
-    if (power_down_ >= 0 && power_fd_ == fd)
+    if (power_down_ >= 0 && power_fd_ == fd) {
         power_down_ = -1;
+        power_tier_ = power_short_ = false;
+    }
     wake_down_.clear();
 }
 
@@ -303,10 +305,16 @@ void Input::power_key(int value, int64_t ms, std::vector<Event>& out)
         power_down_ = ms;
         power_fd_ = read_fd_;
         power_held_ = false;
+        power_short_ = false;
+        power_tier_ = board::kHasNav && power_short_on_ && !power_second_ && !power_immediate_;
     } else if (!value && power_down_ >= 0) {
         if (power_held_ || ms - power_down_ >= kHoldLongMs) {
             if (!power_held_)
                 out.push_back({Ev::PowerHold, power_down_ + kHoldLongMs});
+        } else if (power_short_ || (power_tier_ && power_short_on_ && ms - power_down_ >= kHoldMs)) {
+            if (!power_short_)
+                out.push_back({Ev::PowerHoldShort, power_down_ + kHoldMs});
+            out.push_back({Ev::PowerHoldShortEnd, ms});
         } else if (!board::kHasNav) {
             out.push_back({Ev::PowerTap, ms});
         } else if (power_immediate_) {
@@ -319,6 +327,7 @@ void Input::power_key(int value, int64_t ms, std::vector<Event>& out)
         }
         power_down_ = -1;
         power_second_ = false;
+        power_tier_ = power_short_ = false;
     }
 }
 
@@ -340,6 +349,7 @@ void Input::after_wake(int64_t now)
     }
     power_down_ = power_pending_ = power_drop_ = -1;
     power_held_ = power_second_ = false;
+    power_tier_ = power_short_ = false;
     rew_down_ = ff_down_ = rew_end_ = ff_end_ = false;
     touching_ = was_touching_ = moved_ = false;
     wake_down_.clear();
@@ -576,6 +586,14 @@ void Input::tick(int64_t now, std::vector<Event>& out)
              vol_next_[v] += kVolumeRepeatMs, vol_steps_[v]++)
             out.push_back({v ? Ev::VolDown : Ev::VolUp, vol_next_[v]});
     }
+    if (power_down_ >= 0 && power_tier_ && !power_short_ && now - power_down_ >= kHoldMs) {
+        if (power_short_on_) {
+            power_short_ = true;
+            out.push_back({Ev::PowerHoldShort, power_down_ + kHoldMs});
+        } else {
+            power_tier_ = false;
+        }
+    }
     if (power_down_ >= 0 && !power_held_ && now - power_down_ >= kHoldLongMs) {
         power_held_ = true;
         out.push_back({Ev::PowerHold, power_down_ + kHoldLongMs});
@@ -615,6 +633,8 @@ int64_t Input::deadline() const
     for (int v : {0, 1})
         if (vol_next_[v] >= 0 && vol_steps_[v] < kVolumeRepeatMax)
             take(vol_next_[v]);
+    if (power_down_ >= 0 && power_tier_ && !power_short_)
+        take(power_down_ + kHoldMs);
     if (power_down_ >= 0 && !power_held_)
         take(power_down_ + kHoldLongMs);
     if (power_pending_ >= 0)

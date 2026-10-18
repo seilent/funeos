@@ -17,6 +17,7 @@ void Saver::show(int64_t now)
         return;
     shown_ = true;
     shown_at_ = now;
+    lyric_at_ = -1000000;
     fade_.run(now, fade_.at(now), kOne, ms(tok::motion_saver), Curve::Decel);
     invalidate();
 }
@@ -56,6 +57,28 @@ void Saver::set_clock(const std::string& c)
     text_dirty_ = true;
 }
 
+void Saver::set_lyric(const std::string& line, int64_t now)
+{
+    if (line == lyric_)
+        return;
+    lyric_old_ = std::move(lyric_);
+    lyric_ = line;
+    lyric_at_ = now;
+    if (lyric_on_)
+        text_dirty_ = true;
+}
+
+fx Saver::lyric_alpha(int64_t now) const
+{
+    int d = ms(tok::motion_valueChange);
+    int64_t e = now - lyric_at_;
+    if (e < d)
+        return fx_lerp(kOne, tok::motion_valueDip, (fx)(e * kOne / d));
+    if (e < 2 * d)
+        return fx_lerp(tok::motion_valueDip, kOne, (fx)((e - d) * kOne / d));
+    return kOne;
+}
+
 fx Saver::drift(int64_t now) const
 {
     int half = ms(tok::motion_saverDrift);
@@ -81,7 +104,7 @@ fx Saver::dim(int64_t now) const
 
 bool Saver::stale(int64_t now) const
 {
-    return text_dirty_ || retry_ || px(drift(now)) != drawn_drift_ || alpha256(dim(now)) != drawn_dim_;
+    return text_dirty_ || retry_ || (lyric_on_ && now - lyric_at_ < 2 * ms(tok::motion_valueChange)) || px(drift(now)) != drawn_drift_ || alpha256(dim(now)) != drawn_dim_;
 }
 
 int64_t Saver::wake_at(int64_t now) const
@@ -130,6 +153,12 @@ void Saver::render(Canvas& c, int64_t now)
                      alpha256(role::saverArtist.alpha)) && ok;
     ok = fonts_.draw(c, role::saverAlbum.style(), album_title_.c_str(), x64, px(album), kWhite,
                      alpha256(role::saverAlbum.alpha)) && ok;
+    const std::string& line = now - lyric_at_ < ms(tok::motion_valueChange) ? lyric_old_ : lyric_;
+    if (lyric_on_ && !line.empty()) {
+        c.set_clip({px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH});
+        ok = fonts_.draw(c, role::npNext.style(), line.c_str(), to64(tok::edge), px(tok::saverLyricBaseline + dy), kWhite,
+                         alpha256(fx_mul(role::npNext.alpha, lyric_alpha(now)))) && ok;
+    }
     c.set_clip(keep);
     if (!ok)
         retry_ = true;

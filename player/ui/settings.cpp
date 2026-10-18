@@ -167,6 +167,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Remote:
     case Key::ClockFormat:
     case Key::BatteryPercent:
+    case Key::SaverLyrics:
     case Key::Quickplay:
     case Key::ArtistPhoto:
     case Key::PlayThrough:
@@ -289,6 +290,7 @@ void SettingsPage::build(int64_t now, Key keep)
     else
         row(Key::Scale, "scale", "1.5", true);
     row(Key::Saver, "saver", minutes(prefs_.saver_s), false);
+    row(Key::SaverLyrics, "saver lyrics", prefs_.saver_lyrics ? "on" : "off", false);
     row(Key::ClockFormat, "clock", kClockNames[(int)prefs_.clock], false);
     row(Key::BatteryPercent, "battery percent", prefs_.battery_percent ? "on" : "off", false);
     row(Key::Quickplay, "quickplay", prefs_.quickplay ? "on" : "off", false);
@@ -699,6 +701,9 @@ bool SettingsPage::step_value(int d, int64_t now)
         break;
     case Key::ArtistPhoto:
         p.artist_photo = !p.artist_photo;
+        break;
+    case Key::SaverLyrics:
+        p.saver_lyrics = !p.saver_lyrics;
         break;
     case Key::Dre:
         p.dre = !p.dre;

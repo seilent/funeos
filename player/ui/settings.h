@@ -87,6 +87,7 @@ public:
         Balance,
         Filter,
         Dre,
+        SaverLyrics,
         ClockFormat,
         BatteryPercent,
         Quickplay,

@@ -752,7 +752,7 @@ void App::want_lyrics()
         return;
     lyrics_ = Lyrics();
     lyrics_.track = t;
-    np_.invalidate();
+    np_.lyrics_changed();
     if (t == kNone)
         return;
     lyrics_.path = lrc_path(player_->path());
@@ -763,7 +763,80 @@ void App::want_lyrics()
     }
     std::vector<uint8_t> raw;
     if (!storage_ && (!sys_ || sys_->mounted()) && read_file(lyrics_.path, raw, kLrcCap))
-        lyrics_.lines = lrc_parse(raw.data(), raw.size());
+        lyrics_.lines = lrc_parse(raw.data(), raw.size(), &lyrics_.plain);
+    np_.lyrics_changed();
+}
+
+#ifndef FD_ALSA
+void App::shot_lyrics(Lyrics l, bool mode)
+{
+    l.track = player_ ? player_->track() : kNone;
+    lyrics_ = std::move(l);
+    np_.lyrics_changed();
+    np_.set_lyrics_mode(mode);
+}
+
+void App::shot_plain_middle()
+{
+    Scroll& s = np_.plain_scroll();
+    pos64 p = sz().npAlbumPitch;
+    s.set(s.limit() / 2 / p * p);
+    np_.invalidate();
+}
+#endif
+
+bool App::lyrics_key() const
+{
+    if (phase_ != Phase::Np || np_.variant() || (over_ != Over::None && over_ != Over::Volume) || storage_ || off_)
+        return false;
+    if (np_.lyrics_mode())
+        return true;
+    return player_ && lyrics_.track != kNone && lyrics_.track == player_->track() && !lyrics_.pending &&
+           (!lyrics_.lines.empty() || !lyrics_.plain.empty());
+}
+
+bool App::lyrics_hold() const
+{
+    return phase_ == Phase::Np && np_.lyrics_shown() && player_ && player_->playing();
+}
+
+void App::toggle_lyrics(int64_t now)
+{
+    if (over_ == Over::Volume) {
+        vol_.dismiss();
+        over_ = Over::None;
+        full_redraw();
+    }
+    np_.touched(now);
+    np_.cancel_touch();
+    np_.clear_title_focus();
+    fonts_.begin_frame(-1);
+    np_content(layer_[0], var_alpha_, now);
+    np_.set_lyrics_mode(!np_.lyrics_mode());
+    np_content(layer_[1], np_alpha_, now);
+    fonts_.begin_frame(kGlyphCap);
+    var_in_ = false;
+    var_at_ = now;
+}
+
+void App::undo_lyrics()
+{
+    np_.set_lyrics_mode(!np_.lyrics_mode());
+    var_at_ = -1;
+    std::vector<uint8_t>().swap(var_alpha_);
+    std::vector<uint8_t>().swap(np_alpha_);
+    full_redraw();
+}
+
+int64_t App::saver_line_due() const
+{
+    if (!player_ || phone_.active || lyrics_.track != player_->track() || lyrics_.pending || lyrics_.lines.empty())
+        return -1;
+    int64_t pos = player_->file_ms();
+    int i = lrc_at(lyrics_.lines, pos);
+    if (i + 1 >= (int)lyrics_.lines.size())
+        return -1;
+    return now_ + std::max<int64_t>(1, lyrics_.lines[(size_t)i + 1].ms - pos);
 }
 
 void App::link_update_ready(int64_t now)
@@ -785,8 +858,9 @@ bool App::file_read(FileRead& fr)
     if (lyrics_.path.empty() || fr.path != lyrics_.path)
         return false;
     lyrics_.lines = std::move(fr.lines);
+    lyrics_.plain = std::move(fr.plain);
     lyrics_.pending = false;
-    np_.invalidate();
+    np_.lyrics_changed();
     return true;
 }
 
@@ -1247,7 +1321,7 @@ const Playlist* App::shown_list(const std::string& source) const
 bool App::saver_armed() const
 {
     return player_ && (player_->playing() || phone_.active) && prefs().saver_s > 0 && !off_ && over_ == Over::None && page_settled() &&
-           !storage_ && !saver_.visible(now_) && !kbd_.active();
+           !storage_ && !saver_.visible(now_) && !kbd_.active() && !lyrics_hold();
 }
 
 void App::saver_text()
@@ -1263,6 +1337,14 @@ void App::saver_text()
     } else {
         saver_.set_track(kNone, "", "", "");
     }
+    std::string line;
+    if (!phone_.active && lib && t == lyrics_.track && !lyrics_.pending && !lyrics_.lines.empty()) {
+        int i = lrc_at(lyrics_.lines, player_->file_ms());
+        if (i >= 0)
+            line = lyrics_.lines[(size_t)i].text;
+    }
+    saver_.set_lyric(line, now_);
+    saver_.set_lyric_on(prefs().saver_lyrics);
     saver_.set_clock(clock_text());
 }
 
@@ -1334,6 +1416,7 @@ bool App::saver_event(const Event& e, int64_t now)
     case Ev::KnobHoldLong:
     case Ev::PowerTap:
     case Ev::PowerHold:
+    case Ev::PowerHoldShort:
     case Ev::PrevHoldEnd:
     case Ev::NextHoldEnd:
     case Ev::RemoteRew:
@@ -3012,6 +3095,10 @@ bool App::nav_event(Event& e, int64_t now)
 void App::handle(Event e, int64_t now)
 {
     now_ = now;
+    if (e.kind == Ev::PowerHoldShortEnd) {
+        lyrics_hold_at_ = -1;
+        return;
+    }
     int hb = hold_bit(e.kind);
     bool hold_end = e.kind == Ev::PrevHoldEnd || e.kind == Ev::NextHoldEnd || e.kind == Ev::RemoteRewEnd ||
                     e.kind == Ev::RemoteFfEnd;
@@ -3079,6 +3166,19 @@ void App::handle(Event e, int64_t now)
     if (hold_end) {
         end_hold(hb);
         return;
+    }
+    if (e.kind == Ev::PowerHoldShort) {
+        if (lyrics_key() && var_at_ < 0) {
+            toggle_lyrics(now);
+            lyrics_hold_at_ = e.ms;
+        }
+        return;
+    }
+    if (e.kind == Ev::PowerHold && lyrics_hold_at_ >= 0) {
+        bool same = e.ms - lyrics_hold_at_ == ms(tok::input_knobHoldLongMs) - ms(tok::input_knobHoldMs);
+        lyrics_hold_at_ = -1;
+        if (same && phase_ == Phase::Np)
+            undo_lyrics();
     }
     EqPane* q = phase_ == Phase::Page && over_ == Over::None ? eq_pane() : nullptr;
     if ((e.kind == Ev::Prev || e.kind == Ev::Next) && q && q->coarse(e.kind == Ev::Next ? 1 : -1, now)) {
@@ -3182,8 +3282,11 @@ void App::handle(Event e, int64_t now)
         open_volume(now);
         return;
     }
-    if (phase_ == Phase::Np && e.kind == Ev::KnobSelect)
+    if (phase_ == Phase::Np && e.kind == Ev::KnobSelect) {
+        if (!board::kHasNav && lyrics_key() && var_at_ < 0)
+            toggle_lyrics(now);
         return;
+    }
     if (phase_ == Phase::Np) {
         switch (np_.event(e, now)) {
         case NowPlaying::Act::Back:
@@ -3499,6 +3602,10 @@ void App::tick(int64_t now)
         eqs_.settle();
         apply_eq();
     }
+    bool lyrics_now = lyrics_hold();
+    if (lyrics_held_ && !lyrics_now)
+        last_input_ = now;
+    lyrics_held_ = lyrics_now;
     if (saver_armed() && now - last_input_ >= (int64_t)prefs().saver_s * 1000)
         show_saver(now);
     if (saver_.shown())
@@ -3513,7 +3620,7 @@ void App::tick(int64_t now)
         status_percent_ = prefs().battery_percent;
     }
     int64_t off_ms = (int64_t)prefs().screen_off_s * 1000;
-    if (!off_ && off_ms > 0 && now - last_input_ >= off_ms)
+    if (!off_ && off_ms > 0 && now - last_input_ >= off_ms && !lyrics_hold())
         screen_off(now);
     if (phase_ == Phase::Page && top() == PageId::Settings)
         settings_.set_info(settings_info(), now);
@@ -3549,13 +3656,15 @@ int64_t App::wake_at() const
         take(seek_next_);
     if (nav_rep_ && !off_)
         take(nav_rep_at_);
-    if (!off_ && prefs().screen_off_s > 0)
+    if (!off_ && prefs().screen_off_s > 0 && !lyrics_hold())
         take(last_input_ + (int64_t)prefs().screen_off_s * 1000);
     if (saver_armed())
         take(last_input_ + (int64_t)prefs().saver_s * 1000);
     if (saver_.shown() && !off_) {
         take(saver_.wake_at(now_));
         take(now_ + 1000);
+        if (prefs().saver_lyrics)
+            take(saver_line_due());
     }
     if (prefs_)
         take(prefs_->due());
@@ -3721,6 +3830,7 @@ void App::open_now_playing(int64_t now)
     cancel_touch();
     snapshot_page(now, false);
     np_.set_variant(phone_.active, now);
+    np_.set_lyrics_mode(false);
     np_.sync(now);
     np_.reset_focus(now);
     fonts_.begin_frame(-1);
@@ -3739,6 +3849,7 @@ void App::close_now_playing(int64_t now)
     stack_.pop_back();
     snapshot_page(now, false);
     np_layer(now);
+    np_.set_lyrics_mode(false);
     fonts_.begin_frame(kGlyphCap);
     phase_ = Phase::NpExit;
     phase_start_ = now;

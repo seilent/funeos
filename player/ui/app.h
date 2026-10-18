@@ -195,6 +195,13 @@ public:
     std::shared_ptr<const Snapshot> link_snapshot() const { return player_ ? player_->library() : nullptr; }
     uint32_t link_track_at(uint32_t slot) const { return player_ ? player_->track_at(slot) : kNone; }
     const Lyrics& lyrics() const { return lyrics_; }
+    bool lyrics_key() const;
+    bool lyrics_hold() const;
+    int64_t saver_line_due() const;
+#ifndef FD_ALSA
+    void shot_lyrics(Lyrics l, bool mode);
+    void shot_plain_middle();
+#endif
     void set_scan(bool scanning, int found) { hub_.set_scan(scanning, found); }
     void set_sys(SysLink* s) { sys_ = s; }
     void set_prefs(PrefStore* p);
@@ -395,6 +402,8 @@ private:
     void knob_back(int64_t now);
     void poll_player(int64_t now);
     void want_lyrics();
+    void toggle_lyrics(int64_t now);
+    void undo_lyrics();
     void backdrop_tick(int64_t now);
     void np_layer(int64_t now);
     void np_content(Buffer& b, std::vector<uint8_t>& alpha, int64_t now);
@@ -549,6 +558,8 @@ private:
     Favorites* favs_ = nullptr;
     ArtService* lyrics_src_ = nullptr;
     Lyrics lyrics_;
+    int64_t lyrics_hold_at_ = -1;
+    bool lyrics_held_ = false;
     uint32_t favs_rev_ = 0;
     std::vector<uint32_t> newest_, pending_newest_;
     uint64_t last_played_ = 0;

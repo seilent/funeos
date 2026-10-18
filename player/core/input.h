@@ -41,6 +41,8 @@ enum class Ev {
     PowerTap,
     PowerHold,
     PowerDouble,
+    PowerHoldShort,
+    PowerHoldShortEnd,
     VolUpHold,
     VolDownHold,
     VolUpRelease,
@@ -98,6 +100,7 @@ public:
     void set_remote(bool on) { remote_on_ = on; }
     void set_play_key(PlayKey k) { play_key_ = k; }
     void set_power_immediate(bool on) { power_immediate_ = on; }
+    void set_power_short(bool on) { power_short_on_ = on; }
     Knob& knob() { return knob_; }
     void after_wake(int64_t now);
     bool all_up() const;
@@ -139,6 +142,7 @@ private:
     int64_t power_down_ = -1;
     int power_fd_ = -1;
     bool power_held_ = false, power_second_ = false;
+    bool power_short_on_ = false, power_tier_ = false, power_short_ = false;
     int64_t power_pending_ = -1, power_drop_ = -1;
     int64_t play_pending_[2] = {-1, -1};
     int64_t play_first_[2] = {-1, -1};

@@ -583,6 +583,8 @@ homeRingHitBottom 64 u
 npSeekBandX0 8 u
 npSeekBandX1 100 u
 npSeekBandBottom 219.8 u
+npLyricPitch 31.2 u
+saverLyricBaseline 224 u
 large.rowHeight 54 u
 large.rowTextInset 4 u
 large.rowRing 28 u
@@ -605,5 +607,11 @@ large.type.settingsSub.size 16 u
 large.type.dialogItem.size 22 u
 large.type.toastArtist.size 14 u
 large.type.toastTitle.size 20 u
+large.type.npTitle.size 34 u
+large.type.npNext.size 17 u
+large.type.npAlbum.size 26 u
+large.npLyricPitch 40.2 u
+large.npNextPitch 23 u
+large.npAlbumPitch 31 u
 wifi.levelHigh -60 dbm
 wifi.levelMid -70 dbm

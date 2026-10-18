@@ -51,6 +51,8 @@ struct EqListing {
 
 enum class EqField { Type, Freq, Gain, Q };
 
+enum class EqRefusal { None, Busy, Name, Profile, Exists, Full, NotFound, ReadOnly };
+
 struct EqSnap {
     std::string key, preset;
     EqProfileI custom;
@@ -106,11 +108,17 @@ public:
     bool preset_missing(int out) const;
     bool device_preset(int out) const;
     std::string preset_path(int out) const;
+    bool device(const std::string& path) const;
+    bool presets_full(bool graphic) const;
+    std::string preset_taken(bool graphic, const std::string& name, const std::string& except) const;
     bool save_preset(int out, int64_t now);
-    bool delete_preset(const std::string& path, int64_t now);
+    bool save_preset(int out, const EqProfileI& p, const std::string& name, bool replace, int64_t now,
+                     EqRefusal* why = nullptr);
+    bool delete_preset(const std::string& path, int64_t now, EqRefusal* why = nullptr);
     std::string preset_name(const std::string& path) const;
     std::string rename_refusal(const std::string& path, const std::string& name) const;
-    bool rename_preset(const std::string& path, const std::string& name, int64_t now);
+    bool rename_preset(const std::string& path, const std::string& name, int64_t now, bool replace = false,
+                       EqRefusal* why = nullptr);
     bool renaming() const;
     std::vector<std::pair<std::string, std::string>> take_notes();
     const std::vector<EqGraphicSource>& graphics() const { return graphics_; }
@@ -146,6 +154,7 @@ public:
 private:
     struct Pending {
         bool save = false, graphic = false;
+        int kept = 0, saver = -1;
         uint64_t seq = 0, wait = 0;
         std::string name, from, to;
         EqProfileI profile;
@@ -155,10 +164,11 @@ private:
 
     const EqSource* source(const std::string& path) const;
     const EqGraphicSource* graphic_source(const std::string& path) const;
-    bool device(const std::string& path) const;
     bool graphic_dir(const std::string& path) const;
     std::string preset_file(bool graphic, const std::string& name) const;
     std::string next_name(bool graphic) const;
+    void store_preset(int out, bool graphic, const std::string& path, const std::string& name, const EqProfileI& p,
+                      int64_t now);
     void merge();
     EqProfileI& editable(int out, int64_t now);
     void changed(int out, bool store, int64_t now);

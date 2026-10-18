@@ -12,6 +12,7 @@ namespace fd {
 enum class LinkFault { None, Oversize, ReservedFlags, TlvOverrun, Width, Bool, Duplicate, ErrorWithoutReply, BadMagic };
 
 const char* link_fault_name(LinkFault f);
+const char* link_err_text(uint8_t code);
 
 struct LinkField {
     uint8_t tag = 0;

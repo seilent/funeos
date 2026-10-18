@@ -68,9 +68,14 @@ struct LinkPivot {
     std::vector<LinkWriter> rows;
 };
 
+struct LinkEqName {
+    std::string key, name;
+    bool preset = false;
+};
+
 struct LinkEq {
     std::string key;
-    std::vector<std::pair<std::string, std::string>> names;
+    std::vector<LinkEqName> names;
     LinkWriter ints;
 };
 

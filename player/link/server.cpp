@@ -256,7 +256,7 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         }
         return;
     }
-    if (c.type == m::SET || c.type == m::DRAFT || c.type == m::EQ_SET) {
+    if (c.type == m::SET || c.type == m::DRAFT || c.type == m::EQ_SET || c.type == m::EQ_PRESET) {
         settings_command(*p, c, now);
         return;
     }
@@ -321,8 +321,8 @@ void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due)
             eq_[o] = app_.link_eq(o);
             std::string sig = eq_[o].key + '\n';
             sig.append((const char*)eq_[o].ints.data().data(), eq_[o].ints.size());
-            for (const auto& n : eq_[o].names)
-                sig += '\n' + n.first + '\t' + n.second;
+            for (const LinkEqName& n : eq_[o].names)
+                sig += '\n' + n.key + '\t' + n.name + (n.preset ? "\t1" : "");
             eq_sig_[o] = std::move(sig);
         }
     }
@@ -369,7 +369,9 @@ void LinkServer::push_eq(Peer& p, int o, int64_t now)
         w.u8(t::output, (uint8_t)o).str(t::key, q.key);
         for (size_t i = from; i < to; i++) {
             LinkWriter n;
-            n.str(e::key, q.names[i].first).str(e::name, q.names[i].second);
+            n.str(e::key, q.names[i].key).str(e::name, q.names[i].name);
+            if (q.names[i].preset)
+                n.flag(e::preset, true);
             w.rec(t::profile, n);
         }
         w.rec(t::ints, q.ints).u32(t::offset, (uint32_t)from).u32(t::total, (uint32_t)q.names.size());
@@ -377,7 +379,7 @@ void LinkServer::push_eq(Peer& p, int o, int64_t now)
         p.s->push(proto::msg::EQ, w, now);
     };
     for (size_t i = 0; i < q.names.size(); i++) {
-        size_t sz = 9 + q.names[i].first.size() + q.names[i].second.size();
+        size_t sz = 9 + q.names[i].key.size() + q.names[i].name.size() + (q.names[i].preset ? 4 : 0);
         if (i > at && fixed + used + sz > cap) {
             page(at, i);
             at = i;
@@ -424,26 +426,33 @@ void LinkServer::settings(Peer& p, int64_t now)
 void LinkServer::settings_command(Peer& p, LinkCommand& c, int64_t now)
 {
     namespace m = proto::msg;
-    const char* name = c.type == m::SET ? "SET" : c.type == m::DRAFT ? "DRAFT" : "EQ_SET";
+    const char* name = c.type == m::SET     ? "SET"
+                       : c.type == m::DRAFT  ? "DRAFT"
+                       : c.type == m::EQ_SET ? "EQ_SET"
+                                             : "EQ_PRESET";
     std::vector<std::string> kept, refused;
+    std::string key;
     bool pending = false;
     uint8_t code = proto::err::refused;
     if (!p.refused && c.type == m::SET)
         code = c.body.has("text") ? app_.link_set(c.body.str("text"), kept, refused, now) : (uint8_t)proto::err::badValue;
     else if (!p.refused && c.type == m::DRAFT)
         code = app_.link_draft(c.body, pending, now);
-    else if (!p.refused)
+    else if (!p.refused && c.type == m::EQ_SET)
         code = app_.link_eq_set(c.body, now);
+    else if (!p.refused)
+        code = app_.link_eq_preset(c.body, key, now);
     refresh(now, false, c.type == m::DRAFT);
     if (!code && c.type == m::EQ_SET)
         push_eq(p, (int)c.body.u("output"), now);
+    for (int o = 0; o < 2 && !code && c.type == m::EQ_PRESET; o++)
+        push_eq(p, o, now);
     settings(p, now);
     if (pending)
         draft_wait_ = true;
     log_info("funeos: companion %s seq %u, %s\n", name, c.seq, code ? "refused" : pending ? "pending" : "ok");
     if (code) {
-        p.s->fail(c, code, code == proto::err::badValue ? "bad value" : code == proto::err::busy ? "busy" : "refused", now,
-                  refused);
+        p.s->fail(c, code, link_err_text(code), now, refused);
         return;
     }
     LinkWriter w;
@@ -456,6 +465,8 @@ void LinkServer::settings_command(Peer& p, LinkCommand& c, int64_t now)
     } else if (c.type == m::DRAFT) {
         w.u8(proto::tag::DRAFT_reply::status,
              pending ? proto::val::DRAFT_STATUS::pending : proto::val::DRAFT_STATUS::done);
+    } else if (!key.empty()) {
+        w.str(proto::tag::EQ_PRESET_reply::key, key);
     }
     p.s->reply(c, w, now);
 }
@@ -663,7 +674,8 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
 uint64_t link_features(bool art)
 {
     namespace f = proto::feature;
-    uint64_t m = 1ull << f::settings | 1ull << f::eq | 1ull << f::library | 1ull << f::queue | 1ull << f::clockAuto;
+    uint64_t m = 1ull << f::settings | 1ull << f::eq | 1ull << f::library | 1ull << f::queue | 1ull << f::clockAuto |
+                 1ull << f::eqPresets;
     if (art)
         m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update;
     return m;

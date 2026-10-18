@@ -43,25 +43,6 @@ uint8_t abort_of(PushCode c)
     }
 }
 
-const char* text_of(uint8_t code)
-{
-    namespace e = proto::err;
-    switch (code) {
-    case e::crc:
-        return "crc";
-    case e::tooBig:
-        return "too big";
-    case e::badValue:
-        return "bad value";
-    case e::noSpace:
-        return "no space";
-    case e::refused:
-        return "refused";
-    default:
-        return "busy";
-    }
-}
-
 }
 
 LinkServer::Peer* LinkServer::peer(uint32_t gen)
@@ -171,8 +152,8 @@ void LinkServer::image_done(PushDone& d, int64_t now)
         p->push = 0;
     if (d.code != PushCode::Ok) {
         uint8_t code = err_of(d.code);
-        log_info("funeos: companion image request seq %u failed: %s\n", q.c.seq, text_of(code));
-        p->s->fail(q.c, code, text_of(code), now);
+        log_info("funeos: companion image request seq %u failed: %s\n", q.c.seq, link_err_text(code));
+        p->s->fail(q.c, code, link_err_text(code), now);
         tick(*p, now);
         return;
     }

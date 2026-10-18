@@ -27,31 +27,6 @@ uint8_t err_of(LrcCode c)
     }
 }
 
-const char* text_of(uint8_t code)
-{
-    namespace e = proto::err;
-    switch (code) {
-    case e::badValue:
-        return "bad value";
-    case e::tooBig:
-        return "too big";
-    case e::crc:
-        return "crc";
-    case e::staleRev:
-        return "stale rev";
-    case e::noLibrary:
-        return "no library";
-    case e::noSpace:
-        return "no space";
-    case e::readOnly:
-        return "read only";
-    case e::refused:
-        return "refused";
-    default:
-        return "busy";
-    }
-}
-
 }
 
 void LinkServer::lyrics(Peer& p, LinkCommand& c, int64_t now)
@@ -82,9 +57,9 @@ void LinkServer::lyrics(Peer& p, LinkCommand& c, int64_t now)
     else if (put && snap->track(t).sub)
         code = proto::err::badValue;
     log_info("funeos: companion %s seq %u track %016llx, %s\n", put ? "LRC_PUT" : "LRC_DEL", c.seq,
-             (unsigned long long)c.body.u("track"), code ? text_of(code) : "queued");
+             (unsigned long long)c.body.u("track"), code ? link_err_text(code) : "queued");
     if (code) {
-        p.s->fail(c, code, text_of(code), now);
+        p.s->fail(c, code, link_err_text(code), now);
         return;
     }
     if (snap->track(t).sub) {
@@ -132,9 +107,9 @@ void LinkServer::lyrics_done(LrcDone& d, int64_t now)
         return;
     uint8_t code = d.code == LrcCode::Ok ? 0 : err_of(d.code);
     log_info("funeos: companion %s seq %u, %s\n", d.kind == LrcJob::Put ? "LRC_PUT" : "LRC_DEL", q.c.seq,
-             code ? text_of(code) : "ok");
+             code ? link_err_text(code) : "ok");
     if (code)
-        p->s->fail(q.c, code, text_of(code), now);
+        p->s->fail(q.c, code, link_err_text(code), now);
     else
         p->s->reply(q.c, LinkWriter(), now);
     tick(*p, now);

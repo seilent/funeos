@@ -18,6 +18,13 @@ namespace fd {
 
 namespace {
 
+bool refuse(EqRefusal* why, EqRefusal r)
+{
+    if (why)
+        *why = r;
+    return false;
+}
+
 constexpr int kPreampMin = (tok::eq_preampMin * 10) >> 16, kPreampMax = (tok::eq_preampMax * 10) >> 16;
 constexpr int kGainMin = (tok::eq_gainMin * 10) >> 16, kGainMax = (tok::eq_gainMax * 10) >> 16;
 constexpr int kQMin = (tok::eq_qMin * 100 + 32768) >> 16, kQMax = (tok::eq_qMax * 100) >> 16;
@@ -535,6 +542,7 @@ std::string EqStore::graphic_path(int out) const { return dir_ + "/eq-graphic-" 
 
 void EqStore::load(const std::string keys[kEqOutputs], const bool graphic[kEqOutputs], const std::string presets[kEqOutputs])
 {
+    listed_once_ = false;
     for (int o = 0; o < kEqOutputs; o++) {
         keys_[o] = keys[o].empty() ? "off" : keys[o];
         std::vector<uint8_t> in;
@@ -861,39 +869,60 @@ std::string EqStore::next_name(bool graphic) const
     }
 }
 
-bool EqStore::save_preset(int out, int64_t now)
+bool EqStore::presets_full(bool graphic) const
 {
-    bool g = graphic_[out];
-    if (!listed_once_ || (g ? presets_[out] : keys_[out]) != "custom")
-        return false;
     size_t n = 0;
-    if (g)
+    if (graphic)
         n = graphics_.size();
     else
         for (const EqSource& s : sources_)
             n += device(s.path);
-    if (n >= (size_t)(tok::eq_profilesMax >> 16)) {
-        notes_.push_back({"too many presets", ""});
-        return false;
-    }
-    std::string name = next_name(g);
-    if (!eq_name_ok(name))
-        return false;
-    std::string path = preset_file(g, name);
-    std::string text = g ? eq_graphic_text(gains_[out]) : eq_autoeq_text(custom_[out]);
-    Pending p;
-    p.save = true;
-    p.graphic = g;
-    p.name = name;
-    if (g) {
-        std::copy(gains_[out], gains_[out] + fa::kEqBands, p.gains);
+    return n >= (size_t)(tok::eq_profilesMax >> 16);
+}
+
+std::string EqStore::preset_taken(bool graphic, const std::string& name, const std::string& except) const
+{
+    std::string l = lower(name);
+    if (graphic) {
+        for (const EqGraphicSource& s : graphics_)
+            if (s.path != except && lower(s.name) == l)
+                return s.path;
     } else {
-        fa::EqProfile e;
-        fa::parse_autoeq(text, e, nullptr);
-        p.profile = eq_from(e);
+        for (const EqSource& s : sources_)
+            if (s.path != except && lower(s.name) == l)
+                return s.path;
     }
-    p.seq = persist_ ? persist_->write(path, std::vector<uint8_t>(text.begin(), text.end())) : 0;
-    pending_[path] = p;
+    std::string to = preset_file(graphic, name);
+    auto p = pending_.find(to);
+    if (to != except && (p != pending_.end() ? p->second.save : access(to.c_str(), F_OK) == 0))
+        return to;
+    return "";
+}
+
+void EqStore::store_preset(int out, bool g, const std::string& path, const std::string& name, const EqProfileI& p,
+                           int64_t now)
+{
+    std::string text = g ? eq_graphic_text(gains_[out]) : eq_autoeq_text(p);
+    Pending e;
+    e.save = true;
+    e.graphic = g;
+    e.saver = out;
+    e.name = name;
+    if (g) {
+        std::copy(gains_[out], gains_[out] + fa::kEqBands, e.gains);
+    } else {
+        fa::EqProfile f;
+        fa::parse_autoeq(text, f, nullptr);
+        e.profile = eq_from(f);
+    }
+    for (int o = 0; o < kEqOutputs; o++)
+        if ((g ? presets_[o] : keys_[o]) == path)
+            e.kept |= 1 << o;
+    auto was = pending_.find(path);
+    if (was != pending_.end() && was->second.save)
+        e.prior = std::make_shared<const Pending>(was->second);
+    e.seq = persist_ ? persist_->write(path, std::vector<uint8_t>(text.begin(), text.end())) : 0;
+    pending_[path] = e;
     merge();
     if (g) {
         presets_[out] = path;
@@ -902,6 +931,41 @@ bool EqStore::save_preset(int out, int64_t now)
         keys_[out] = path;
     }
     changed(out, false, now);
+}
+
+bool EqStore::save_preset(int out, int64_t now)
+{
+    bool g = graphic_[out];
+    if (!listed_once_ || (g ? presets_[out] : keys_[out]) != "custom")
+        return false;
+    if (presets_full(g)) {
+        notes_.push_back({"too many presets", ""});
+        return false;
+    }
+    std::string name = next_name(g);
+    if (!eq_name_ok(name))
+        return false;
+    store_preset(out, g, preset_file(g, name), name, custom_[out], now);
+    return true;
+}
+
+bool EqStore::save_preset(int out, const EqProfileI& p, const std::string& name, bool replace, int64_t now,
+                          EqRefusal* why)
+{
+    if (!listed_once_)
+        return refuse(why, EqRefusal::Busy);
+    std::string n = name.empty() ? next_name(false) : name;
+    if (!eq_name_ok(n))
+        return refuse(why, EqRefusal::Name);
+    if (!eq_in_range(p))
+        return refuse(why, EqRefusal::Profile);
+    std::string clash = preset_taken(false, n, "");
+    if (!clash.empty() && (!replace || !device(clash)))
+        return refuse(why, EqRefusal::Exists);
+    if (clash.empty() && presets_full(false))
+        return refuse(why, EqRefusal::Full);
+    std::string shown = preset_name(clash);
+    store_preset(out, false, clash.empty() ? preset_file(false, n) : clash, shown.empty() ? n : shown, p, now);
     return true;
 }
 
@@ -912,13 +976,15 @@ std::vector<std::pair<std::string, std::string>> EqStore::take_notes()
     return out;
 }
 
-bool EqStore::delete_preset(const std::string& path, int64_t now)
+bool EqStore::delete_preset(const std::string& path, int64_t now, EqRefusal* why)
 {
     bool g = graphic_dir(path);
     const EqGraphicSource* gs = g ? graphic_source(path) : nullptr;
     const EqSource* ps = g ? nullptr : source(path);
-    if (!(gs || ps) || !device(path))
-        return false;
+    if (!(gs || ps))
+        return refuse(why, EqRefusal::NotFound);
+    if (!device(path))
+        return refuse(why, EqRefusal::ReadOnly);
     Pending p;
     p.graphic = g;
     p.name = gs ? gs->name : ps->name;
@@ -953,35 +1019,38 @@ std::string EqStore::rename_refusal(const std::string& path, const std::string& 
         return "";
     if (!eq_name_ok(name))
         return "name not allowed";
-    bool g = graphic_dir(path);
-    std::string l = lower(name), to = preset_file(g, name);
-    bool taken = false;
-    if (g)
-        for (const EqGraphicSource& s : graphics_)
-            taken = taken || (s.path != path && lower(s.name) == l);
-    else
-        for (const EqSource& s : sources_)
-            taken = taken || (s.path != path && lower(s.name) == l);
-    auto p = pending_.find(to);
-    if (to != path && (p != pending_.end() ? p->second.save : access(to.c_str(), F_OK) == 0))
-        taken = true;
-    return taken ? "name taken" : "";
+    return preset_taken(graphic_dir(path), name, path).empty() ? "" : "name taken";
 }
 
-bool EqStore::rename_preset(const std::string& path, const std::string& name, int64_t now)
+bool EqStore::rename_preset(const std::string& path, const std::string& name, int64_t now, bool replace,
+                            EqRefusal* why)
 {
-    std::string was = preset_name(path);
-    if (was.empty() || !device(path) || !rename_refusal(path, name).empty())
-        return false;
+    std::string was = preset_name(path), refusal = rename_refusal(path, name);
+    if (was.empty())
+        return refuse(why, EqRefusal::NotFound);
+    if (!device(path))
+        return refuse(why, EqRefusal::ReadOnly);
+    if (refusal == "name not allowed")
+        return refuse(why, EqRefusal::Name);
+    if (!refusal.empty() && !replace)
+        return refuse(why, EqRefusal::Exists);
     if (name == was)
         return true;
     bool g = graphic_dir(path);
-    std::string to = preset_file(g, name), text;
+    std::string to = preset_file(g, name), clash = preset_taken(g, name, path), text;
+    if (!clash.empty() && !device(clash))
+        return refuse(why, EqRefusal::Exists);
+    std::string shown = preset_name(clash);
+    if (!clash.empty())
+        to = clash;
     Pending n;
     n.save = true;
     n.graphic = g;
-    n.name = name;
+    n.name = shown.empty() ? name : shown;
     n.from = path;
+    for (int o = 0; o < kEqOutputs; o++)
+        if ((g ? presets_[o] : keys_[o]) == to)
+            n.kept |= 1 << o;
     if (g) {
         const EqGraphicSource* gs = graphic_source(path);
         std::copy(gs->gains, gs->gains + fa::kEqBands, n.gains);
@@ -999,6 +1068,9 @@ bool EqStore::rename_preset(const std::string& path, const std::string& name, in
     auto it = pending_.find(path);
     if (it != pending_.end() && it->second.save)
         old.prior = std::make_shared<const Pending>(it->second);
+    auto prev = pending_.find(to);
+    if (prev != pending_.end() && prev->second.save)
+        n.prior = std::make_shared<const Pending>(prev->second);
     n.seq = persist_ ? persist_->write(to, std::vector<uint8_t>(text.begin(), text.end())) : 0;
     old.wait = persist_ ? n.seq : 0;
     old.seq = persist_ ? UINT64_MAX : 0;
@@ -1327,8 +1399,15 @@ bool EqStore::tick(int64_t now)
             continue;
         }
         const Pending& p = it->second;
-        std::string to = p.from.empty() ? "custom" : p.from;
+        std::string to = p.from.empty() ? "custom" : p.from, path = it->first;
+        bool stays = p.from.empty() &&
+                     (p.prior || (p.graphic ? std::any_of(glisted_.begin(), glisted_.end(),
+                                                          [&](const EqGraphicSource& g) { return g.path == path; })
+                                            : std::any_of(listed_.begin(), listed_.end(),
+                                                          [&](const EqSource& e) { return e.path == path; })));
         for (int o = 0; o < kEqOutputs && p.save; o++) {
+            if (((p.kept >> o) & 1) || (stays && o != p.saver))
+                continue;
             if (keys_[o] == it->first)
                 keys_[o] = to;
             if (presets_[o] == it->first) {

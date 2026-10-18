@@ -143,6 +143,7 @@ public:
                      int64_t now);
     uint8_t link_draft(const LinkBody& b, bool& pending, int64_t now);
     uint8_t link_eq_set(const LinkBody& b, int64_t now);
+    uint8_t link_eq_preset(const LinkBody& b, std::string& key, int64_t now);
     std::vector<LinkPivot> link_schema(int64_t now) const;
     std::string link_settings(int64_t now) const;
     LinkEq link_eq(int out) const;

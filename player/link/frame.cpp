@@ -198,6 +198,37 @@ int LinkReader::next(LinkFrame& f)
     return 1;
 }
 
+const char* link_err_text(uint8_t code)
+{
+    namespace e = proto::err;
+    switch (code) {
+    case e::unknown:
+        return "unknown";
+    case e::badValue:
+        return "bad value";
+    case e::refused:
+        return "refused";
+    case e::tooBig:
+        return "too big";
+    case e::crc:
+        return "crc";
+    case e::staleRev:
+        return "stale rev";
+    case e::noLibrary:
+        return "no library";
+    case e::noSpace:
+        return "no space";
+    case e::notFound:
+        return "not found";
+    case e::readOnly:
+        return "read only";
+    case e::exists:
+        return "exists";
+    default:
+        return "busy";
+    }
+}
+
 const proto::Msg* link_msg(uint8_t type)
 {
     for (const proto::Msg& m : proto::kMsgs)

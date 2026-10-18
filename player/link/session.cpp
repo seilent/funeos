@@ -28,6 +28,8 @@ int group_of(uint8_t type)
     case m::EQ:
     case m::EQ_SET:
         return proto::feature::eq;
+    case m::EQ_PRESET:
+        return proto::feature::eqPresets;
     case m::LIB:
     case m::LIB_GET:
     case m::PLAY:

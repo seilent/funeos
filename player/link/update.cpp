@@ -57,18 +57,7 @@ std::string text_of(UpdCode c, uint8_t code)
         return std::string("remove ") + board::kUpdateOther;
     if (c == UpdCode::Md5)
         return "md5";
-    switch (code) {
-    case proto::err::badValue:
-        return "bad value";
-    case proto::err::noSpace:
-        return "no space";
-    case proto::err::readOnly:
-        return "read only";
-    case proto::err::refused:
-        return "refused";
-    default:
-        return "busy";
-    }
+    return link_err_text(code);
 }
 
 }

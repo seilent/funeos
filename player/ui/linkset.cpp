@@ -359,6 +359,73 @@ uint8_t App::link_eq_set(const LinkBody& b, int64_t now)
     return 0;
 }
 
+uint8_t App::link_eq_preset(const LinkBody& b, std::string& key, int64_t now)
+{
+    namespace op = proto::val::EQ_PRESET_OP;
+    link_cancel(now);
+    uint64_t what = b.u("op", UINT64_MAX);
+    bool save = what == op::save, replace = b.u("replace") != 0;
+    std::string name = b.str("name"), path = b.str("key");
+    if (what > op::rename)
+        return proto::err::badValue;
+    if (save ? !b.has("output") || b.u("output") >= (uint64_t)kEqOutputs
+             : !b.has("key") || (what == op::rename && !b.has("name")))
+        return proto::err::badValue;
+    if (save && b.has("name") && name.empty())
+        return proto::err::badValue;
+    int o = save ? (int)b.u("output") : 0;
+    EqProfileI p = eqs_.custom(o);
+    const LinkField* ints = save ? b.get("ints") : nullptr;
+    if (ints && !profile_of(*ints, p))
+        return proto::err::badValue;
+    if (!save && (path == "off" || path == "custom"))
+        return proto::err::readOnly;
+    if (!eqs_.listed_once())
+        return proto::err::busy;
+    bool listed = save;
+    for (const EqSource& s : eqs_.sources())
+        listed = listed || s.path == path;
+    if (!listed)
+        return proto::err::notFound;
+    EqRefusal why = EqRefusal::None;
+    bool ok = save                ? eqs_.save_preset(o, p, name, replace, now, &why)
+              : what == op::rename ? eqs_.rename_preset(path, name, now, replace, &why)
+                                   : eqs_.delete_preset(path, now, &why);
+    if (!ok) {
+        switch (why) {
+        case EqRefusal::Busy:
+            return proto::err::busy;
+        case EqRefusal::Name:
+        case EqRefusal::Profile:
+            return proto::err::badValue;
+        case EqRefusal::Exists:
+            return proto::err::exists;
+        case EqRefusal::Full:
+            return proto::err::noSpace;
+        case EqRefusal::NotFound:
+            return proto::err::notFound;
+        case EqRefusal::ReadOnly:
+            return proto::err::readOnly;
+        default:
+            return proto::err::refused;
+        }
+    }
+    if (save && eqs_.graphic(o)) {
+        EqSnap snap = eqs_.snapshot(o);
+        snap.graphic = false;
+        eqs_.restore(o, snap, now);
+    }
+    if (save) {
+        key = eqs_.key(o);
+    } else if (what == op::rename) {
+        std::string to = eqs_.preset_taken(false, name, path);
+        key = to.empty() ? path : to;
+    }
+    eq_changed(now);
+    log_info("funeos: companion EQ_PRESET op %u, %s\n", (unsigned)what, save ? key.c_str() : path.c_str());
+    return 0;
+}
+
 std::vector<LinkPivot> App::link_schema(int64_t now) const
 {
     std::vector<LinkPivot> out;
@@ -414,7 +481,7 @@ LinkEq App::link_eq(int o) const
     e.names.push_back({"custom", "CUSTOM"});
     const EqProfileI* parametric = &eqs_.custom(o);
     for (const EqSource& s : eqs_.sources()) {
-        e.names.push_back({s.path, s.name});
+        e.names.push_back({s.path, s.name, eqs_.device(s.path)});
         if (s.path == e.key)
             parametric = &s.profile;
     }

@@ -559,7 +559,7 @@ settings.sleepSteps 0,15,30,45,60,90,120 min
 settings.idleSteps 0,5,10,30,60 min
 settings.saverDefault 30 s
 settings.screenOffDefault 300 s
-settings.idleDefault 0 min
+settings.idleDefault 30 min
 settings.writeDelay 500 ms
 settings.yearMin 2000 year
 settings.yearMax 2099 year

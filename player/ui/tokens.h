@@ -575,7 +575,7 @@ inline constexpr Token kTokens[] = {
     {"settings.idleSteps", "0,5,10,30,60", "min", 0},
     {"settings.saverDefault", "30", "s", 1966080},
     {"settings.screenOffDefault", "300", "s", 19660800},
-    {"settings.idleDefault", "0", "min", 0},
+    {"settings.idleDefault", "30", "min", 1966080},
     {"settings.writeDelay", "500", "ms", 32768000},
     {"settings.yearMin", "2000", "year", 131072000},
     {"settings.yearMax", "2099", "year", 137560064},

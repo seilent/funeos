@@ -23,13 +23,21 @@ std::string field_text(const EqBandI& b, EqField f)
     case EqField::Type:
         return eq_type_text(b.type, false);
     case EqField::Freq:
-        return eq_freq_text(b.milli_hz);
+        return eq_freq_text(b.milli_hz, b.grid);
     case EqField::Gain:
         return eq_gain_text(b.gain10, true);
     case EqField::Q:
         return eq_q_text(b.q100);
     }
     return "";
+}
+
+std::string band_value(const EqBandI& b)
+{
+    if (!size_large() || b.type == fa::BandType::Off)
+        return eq_band_text(b);
+    return eq_type_text(b.type, true) + " " + eq_freq_text(b.milli_hz, b.grid) + "\n" + eq_gain_text(b.gain10, true) + " q " +
+           eq_q_text(b.q100);
 }
 
 }
@@ -109,14 +117,14 @@ void EqPane::build(int64_t now, uint64_t focus)
             const EqProfileI& g = store_->graphic_profile(p);
             out.push_back({ERow::Auto, -1, EqField::Type, "preamp", eq_gain_text(g.preamp10, false)});
             for (int i = 0; i < fa::kEqBands; i++)
-                out.push_back({ERow::Gain, i, EqField::Gain, eq_freq_text(g.bands[i].milli_hz),
+                out.push_back({ERow::Gain, i, EqField::Gain, eq_freq_text(g.bands[i].milli_hz, g.bands[i].grid),
                                eq_gain_text(store_->gain(p, i), true)});
         }
     } else if (store_ && store_->listed(p)) {
         const EqProfileI& pr = store_->shown(p);
         out.push_back({ERow::Preamp, -1, EqField::Type, "preamp", eq_gain_text(pr.preamp10, false)});
         for (int i = 0; i < pr.count; i++) {
-            out.push_back({ERow::Band, i, EqField::Type, std::to_string(i + 1), eq_band_text(pr.bands[i])});
+            out.push_back({ERow::Band, i, EqField::Type, std::to_string(i + 1), band_value(pr.bands[i])});
             if (i != open_)
                 continue;
             for (int f = 0; f < 4; f++)
@@ -234,6 +242,54 @@ bool EqPane::edit_tap(int64_t now)
         return step_value(touch_x_ < tok::canvasW / 2 ? -1 : 1, false, now);
     confirm();
     return false;
+}
+
+bool EqPane::value_row(ERow& r) const
+{
+    int i = list_.focus_row();
+    if (editing_ || !store_ || i < 0 || i >= (int)rows().size())
+        return false;
+    const ERow& f = rows()[(size_t)i];
+    if (f.kind != ERow::Preamp && f.kind != ERow::Gain && (f.kind != ERow::Sub || f.field == EqField::Type))
+        return false;
+    r = f;
+    return true;
+}
+
+bool EqPane::value_of(const ERow& r, int& value) const
+{
+    uint64_t k = row_key(r);
+    if (!store_ || std::none_of(rows().begin(), rows().end(), [&](const ERow& w) { return row_key(w) == k; }))
+        return false;
+    const EqProfileI& p = store_->shown(output_);
+    if (r.kind == ERow::Preamp)
+        value = p.preamp10;
+    else if (r.kind == ERow::Gain)
+        value = store_->gain(output_, r.band);
+    else
+        value = r.field == EqField::Freq ? p.bands[r.band].milli_hz
+                : r.field == EqField::Gain ? p.bands[r.band].gain10
+                                           : p.bands[r.band].q100;
+    return true;
+}
+
+bool EqPane::apply(const ERow& r, int value, int64_t now)
+{
+    int cur = 0;
+    sync(now);
+    if (!value_of(r, cur))
+        return false;
+    bool ok = r.kind == ERow::Preamp ? store_->set_preamp(output_, value, now)
+              : r.kind == ERow::Gain ? store_->set_gain(output_, r.band, value, now)
+                                     : store_->set_band(output_, r.band, r.field, value, now);
+    if (!ok)
+        return false;
+    std::vector<uint64_t> was;
+    for (const ERow& w : rows())
+        was.push_back(row_key(w));
+    build(now, row_key(r));
+    enter_new(was, now);
+    return true;
 }
 
 bool EqPane::resize(bool add, int64_t now)
@@ -375,10 +431,19 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     fx a = fx_mul(fx_mul(edit ? kOne : va, swap_alpha(k, now)), enter);
     Rect keep = c.clip();
     c.set_clip(Rect{slot_x, top, kPortraitW, top + h}.intersect(keep));
-    if (!c.clip().empty())
-        ok = fonts_.draw(c, vs, v.c_str(), right64 - fonts_.width64(vs, v.c_str()), base, edit ? accent() : kWhite,
-                         alpha256(a)) &&
-             ok;
+    size_t nl = v.find('\n');
+    std::string lines[2] = {v.substr(0, nl), nl == std::string::npos ? "" : v.substr(nl + 1)};
+    int bases[2] = {base, base};
+    if (nl != std::string::npos) {
+        int pitch = px(tok::saverAlbumPitch), vasc = fonts_.ascent(vs.px);
+        bases[0] = top + (h - vasc - pitch - fonts_.descent(vs.px)) / 2 + vasc;
+        bases[1] = bases[0] + pitch;
+    }
+    for (int l = 0; l < 2 && !c.clip().empty(); l++)
+        if (!lines[l].empty())
+            ok = fonts_.draw(c, vs, lines[l].c_str(), right64 - fonts_.width64(vs, lines[l].c_str()), bases[l],
+                             edit ? accent() : kWhite, alpha256(a)) &&
+                 ok;
     c.set_clip(keep);
     return ok;
 }

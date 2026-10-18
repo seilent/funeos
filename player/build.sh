@@ -506,7 +506,9 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     history:500 history:500:3 history:500:3:play history:500:empty history:150:t5 history:500:new history:500:sheet eq:500
     eq:500:custom eq:500:band eq:500:edit eq:500:file eq:150:t5 eq:500:graphic eq:500:gband
     eq:500:gtop eq:500:gpreset eq:500:bands eq:500:addband eq:500:fullbands eq:500:save eq:500:saved eq:500:delete
-    eq:500:gsave eq:500:gnamed eq:500:rename eq:500:renamed eq:500:taken saver:200 saver:500 saver:200:dim saver:500:dim
+    eq:500:gsave eq:500:gnamed eq:500:rename eq:500:renamed eq:500:taken eqkbd:500:sheet eqkbd:500:preamp eqkbd:500:freq
+    eqkbd:500:freqtyped eqkbd:500:gain eqkbd:500:q eqkbd:500:refused eqkbd:500:offgrid eqkbd:500:graphic eqkbd:500:wide
+    saver:200 saver:500 saver:200:dim saver:500:dim
     saver:500:toast saver:500:dialog saver:500:phone saver:500:phone:long saver:500:phone:art bt:500:phone bt:500:phone:active bt:500:phone:active:ccw bt:500:phone:long:active
     bt:500:phone:last bt:500:phone:none bt:500:phone:headphones bt:500:phone:off bt:500:phone:switch bt:500:pairing:none
     bt:500:pairing:open bt:500:pairing:off bt:400:pairing:pulse bt:500:headphones:headphones
@@ -519,7 +521,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     btnp:1000:long btnp:1000:paused:shuffle:one btvar:150:in btvar:450:in btvar:200:out btvar:600:out bttoast:150
     bttoast:2000 btwrong:1000 btguard:500 btguard:500:headphones bteq:500 bteq:500:custom bteq:500:file bteq:500:band
     bteq:500:edit bteq:500:goff bteq:500:graphic bteq:150:t5 bteq:500:headphones bteq:500:headphones:edit
-    bteq:500:headphones:band bteq:500:headphones:graphic bteq:500:saved bteq:500:delete bteq:500:rename
+    bteq:500:headphones:band bteq:500:headphones:graphic bteq:500:saved bteq:500:delete bteq:500:rename bteq:500:type
     bthome:500 bthome:500:open bthome:500:headphones:open:idle bthome:500:off bthome:500:long btvol:300
     btset:500 btset:500:edit btset:500:pending btset:500:headphones:edit btset:500:pair seek:500 seek:500:200
     btpair:500:idle btpair:500:open btpair:500:code btpair:500:paired btpair:500:connected btpair:500:off
@@ -563,9 +565,11 @@ large_list=()
     settings:500:editkey:artistphoto:1 settings:500:format:confirm bd:0 bd:0:1:off
     settings:500:about settings:500:folders settings:500:clock playlists:500 playlists:500:sheet history:500
     history:500:sheet eq:500 eq:500:band eq:500:edit eq:500:graphic eq:500:bands eq:500:addband eq:500:fullbands eq:500:save
-    eq:500:saved eq:500:delete eq:500:gsave eq:500:gnamed eq:500:rename eq:500:renamed eq:500:taken saver:500 bt:500:phone:active bt:500:phone:long:active
+    eq:500:saved eq:500:delete eq:500:gsave eq:500:gnamed eq:500:rename eq:500:renamed eq:500:taken
+    eqkbd:500:sheet eqkbd:500:preamp eqkbd:500:freq eqkbd:500:freqtyped eqkbd:500:gain eqkbd:500:q
+    eqkbd:500:refused eqkbd:500:offgrid eqkbd:500:graphic eqkbd:500:wide saver:500 bt:500:phone:active bt:500:phone:long:active
     bt:500:pairing:open bt:500:headphones:headphones:many bt:500:headphones:headphones:open:foundmany bteq:500 bteq:500:band
-    bteq:500:edit bteq:500:graphic bteq:500:headphones bteq:500:saved bteq:500:delete bteq:500:rename btset:500 bttoast:2000 pledit:500:many pledit:500:delete plview:500
+    bteq:500:edit bteq:500:graphic bteq:500:headphones bteq:500:saved bteq:500:delete bteq:500:rename bteq:500:type btset:500 bttoast:2000 pledit:500:many pledit:500:delete plview:500
     plview:500:sheet props:500:flac props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus nav:500:hub
     nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard "${wifi_list[@]}")
 

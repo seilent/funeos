@@ -70,7 +70,10 @@ std::string eq_autoeq_text(const EqProfileI& p);
 bool eq_name_ok(const std::string& name);
 bool eq_name_less(const std::string& a, const std::string& b);
 bool eq_parse_custom(const std::string& text, EqProfileI& out);
-std::string eq_freq_text(int32_t milli_hz);
+std::string eq_freq_text(int32_t milli_hz, int grid);
+std::string eq_entry_text(EqField f, int value);
+bool eq_parse(EqField f, bool preamp, const std::string& text, int& value);
+std::string eq_range_text(EqField f, bool preamp);
 std::string eq_gain_text(int gain10, bool plus);
 std::string eq_q_text(int q100);
 std::string eq_type_text(fa::BandType t, bool shortform);
@@ -119,12 +122,15 @@ public:
     const EqProfileI& shown(int out) const;
     bool cycle_profile(int out, int delta, int64_t now);
     bool step_preamp(int out, int delta, bool coarse, int64_t now);
+    bool set_preamp(int out, int preamp10, int64_t now);
     bool step_band(int out, int band, EqField f, int delta, bool coarse, int64_t now);
+    bool set_band(int out, int band, EqField f, int value, int64_t now);
     bool add_band(int out, int64_t now);
     bool remove_band(int out, int64_t now);
     bool cycle_mode(int out, int64_t now);
     bool cycle_preset(int out, int delta, int64_t now);
     bool step_gain(int out, int band, int delta, bool coarse, int64_t now);
+    bool set_gain(int out, int band, int gain10, int64_t now);
     EqSnap snapshot(int out) const;
     bool settle();
     uint32_t graphs() const { return graphs_; }

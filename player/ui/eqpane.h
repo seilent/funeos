@@ -32,6 +32,9 @@ public:
     void revert(int64_t now);
     bool coarse(int delta, int64_t now);
     bool edit_tap(int64_t now);
+    bool value_row(ERow& r) const;
+    bool value_of(const ERow& r, int& value) const;
+    bool apply(const ERow& r, int value, int64_t now);
     Act event(const Event& e, int64_t now);
     bool draw_content(Canvas& c, int64_t now, bool hide_focus);
     bool animating(int64_t now, int64_t drawn_at) const;

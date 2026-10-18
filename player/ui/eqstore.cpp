@@ -384,13 +384,59 @@ bool eq_parse_custom(const std::string& text, EqProfileI& out)
     return true;
 }
 
-std::string eq_freq_text(int32_t milli_hz)
+std::string eq_freq_text(int32_t milli_hz, int grid)
 {
     int64_t hz = ((int64_t)milli_hz + 500) / 1000;
-    if (hz < 1000)
+    if (hz < 1000 || (grid < 0 && hz % 100))
         return std::to_string(hz) + " hz";
     int64_t d = ((int64_t)milli_hz + 50000) / 100000;
     return std::to_string(d / 10) + (d % 10 ? "." + std::to_string(d % 10) : "") + " khz";
+}
+
+std::string eq_entry_text(EqField f, int value)
+{
+    if (f == EqField::Freq)
+        return std::to_string(((int64_t)value + 500) / 1000);
+    return fixed_text(value, f == EqField::Q ? 2 : 1);
+}
+
+bool eq_parse(EqField f, bool preamp, const std::string& text, int& value)
+{
+    int digits = f == EqField::Q ? 2 : f == EqField::Gain ? 1 : 0;
+    size_t dot = text.find('.');
+    int64_t v = 0;
+    if (f == EqField::Type || text.empty() || text[0] == '+' || (text[0] == '-' && f != EqField::Gain) ||
+        (dot != std::string::npos && (int)(text.size() - dot - 1) > digits) || !parse_fixed(text, digits, v))
+        return false;
+    int64_t lo = f == EqField::Freq ? eq_grid_milli_hz(0) / 1000 : f == EqField::Q ? kQMin : preamp ? kPreampMin : kGainMin;
+    int64_t hi = f == EqField::Freq ? eq_grid_milli_hz(kEqGrid - 1) / 1000
+                 : f == EqField::Q  ? kQMax
+                 : preamp           ? kPreampMax
+                                    : kGainMax;
+    if (v < lo || v > hi)
+        return false;
+    value = (int)(f == EqField::Freq ? v * 1000 : v);
+    return true;
+}
+
+std::string eq_range_text(EqField f, bool preamp)
+{
+    auto num = [](int64_t v, int digits) {
+        std::string s = fixed_text(v, digits);
+        if (digits) {
+            while (s.back() == '0')
+                s.pop_back();
+            if (s.back() == '.')
+                s.pop_back();
+        }
+        return s;
+    };
+    if (f == EqField::Freq)
+        return num(eq_grid_milli_hz(0) / 1000, 0) + " to " + num(eq_grid_milli_hz(kEqGrid - 1) / 1000, 0) + " hz";
+    if (f == EqField::Q)
+        return num(kQMin, 2) + " to " + num(kQMax, 2);
+    int lo = preamp ? kPreampMin : kGainMin, hi = preamp ? kPreampMax : kGainMax;
+    return num(lo, 1) + " to " + (hi > 0 ? "+" : "") + num(hi, 1) + " db";
 }
 
 std::string eq_gain_text(int gain10, bool plus) { return (plus && gain10 > 0 ? "+" : "") + fixed_text(gain10, 1) + " db"; }
@@ -408,7 +454,7 @@ std::string eq_band_text(const EqBandI& b)
 {
     if (b.type == fa::BandType::Off)
         return "off";
-    return eq_type_text(b.type, true) + " " + eq_freq_text(b.milli_hz) + " " + eq_gain_text(b.gain10, true) + " q " +
+    return eq_type_text(b.type, true) + " " + eq_freq_text(b.milli_hz, b.grid) + " " + eq_gain_text(b.gain10, true) + " q " +
            eq_q_text(b.q100);
 }
 
@@ -1050,9 +1096,15 @@ bool EqStore::step_preamp(int out, int delta, bool coarse, int64_t now)
 {
     if (!listed(out))
         return false;
-    int was = shown(out).preamp10;
-    int v = std::clamp(snap(was, coarse ? 10 : 1, delta), kPreampMin, kPreampMax);
-    if (v == was)
+    return set_preamp(out, snap(shown(out).preamp10, coarse ? 10 : 1, delta), now);
+}
+
+bool EqStore::set_preamp(int out, int preamp10, int64_t now)
+{
+    if (!listed(out))
+        return false;
+    int v = std::clamp(preamp10, kPreampMin, kPreampMax);
+    if (v == shown(out).preamp10)
         return false;
     editable(out, now).preamp10 = v;
     changed(out, true, now);
@@ -1063,11 +1115,10 @@ bool EqStore::step_band(int out, int band, EqField f, int delta, bool coarse, in
 {
     if (!listed(out) || band < 0 || band >= shown(out).count)
         return false;
-    EqBandI b = shown(out).bands[band];
+    const EqBandI& b = shown(out).bands[band];
     switch (f) {
     case EqField::Type:
-        b.type = kTypes[((type_index(b.type) + delta) % 4 + 4) % 4];
-        break;
+        return set_band(out, band, f, ((type_index(b.type) + delta) % 4 + 4) % 4, now);
     case EqField::Freq: {
         int n = coarse ? 6 : 1;
         int g = b.grid;
@@ -1075,16 +1126,37 @@ bool EqStore::step_band(int out, int band, EqField f, int delta, bool coarse, in
             g = grid_near(b.milli_hz, delta);
             n--;
         }
-        g = std::clamp(g + (delta > 0 ? n : -n), 0, kEqGrid - 1);
-        b.grid = g;
-        b.milli_hz = eq_grid_milli_hz(g);
-        break;
+        return set_band(out, band, f, eq_grid_milli_hz(std::clamp(g + (delta > 0 ? n : -n), 0, kEqGrid - 1)), now);
     }
     case EqField::Gain:
-        b.gain10 = std::clamp(snap(b.gain10, coarse ? 10 : 1, delta), kGainMin, kGainMax);
+        return set_band(out, band, f, snap(b.gain10, coarse ? 10 : 1, delta), now);
+    case EqField::Q:
+        return set_band(out, band, f, snap(b.q100, coarse ? 100 : 10, delta), now);
+    }
+    return false;
+}
+
+bool EqStore::set_band(int out, int band, EqField f, int value, int64_t now)
+{
+    if (!listed(out) || band < 0 || band >= shown(out).count)
+        return false;
+    EqBandI b = shown(out).bands[band];
+    switch (f) {
+    case EqField::Type:
+        b.type = kTypes[std::clamp(value, 0, 3)];
+        break;
+    case EqField::Freq:
+        b.milli_hz = std::clamp(value, eq_grid_milli_hz(0), eq_grid_milli_hz(kEqGrid - 1));
+        b.grid = -1;
+        for (int g = 0; g < kEqGrid; g++)
+            if (eq_grid_milli_hz(g) == b.milli_hz)
+                b.grid = g;
+        break;
+    case EqField::Gain:
+        b.gain10 = std::clamp(value, kGainMin, kGainMax);
         break;
     case EqField::Q:
-        b.q100 = std::clamp(snap(b.q100, coarse ? 100 : 10, delta), kQMin, kQMax);
+        b.q100 = std::clamp(value, kQMin, kQMax);
         break;
     }
     const EqBandI& was = shown(out).bands[band];
@@ -1142,9 +1214,15 @@ bool EqStore::step_gain(int out, int band, int delta, bool coarse, int64_t now)
 {
     if (!graphic_[out] || presets_[out] == "off" || preset_missing(out) || band < 0 || band >= fa::kEqBands)
         return false;
-    int was = gain(out, band);
-    int v = std::clamp(snap(was, coarse ? 10 : 1, delta), kGainMin, kGainMax);
-    if (v == was)
+    return set_gain(out, band, snap(gain(out, band), coarse ? 10 : 1, delta), now);
+}
+
+bool EqStore::set_gain(int out, int band, int gain10, int64_t now)
+{
+    if (!graphic_[out] || presets_[out] == "off" || preset_missing(out) || band < 0 || band >= fa::kEqBands)
+        return false;
+    int v = std::clamp(gain10, kGainMin, kGainMax);
+    if (v == gain(out, band))
         return false;
     if (presets_[out] != "custom") {
         int base[fa::kEqBands];

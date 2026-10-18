@@ -12,14 +12,16 @@
 namespace fd {
 
 enum class KbDir : uint8_t { Tap, Left, Up, Right, Down };
-enum class KbKind : uint8_t { Text, Password };
-enum class KbTarget : uint8_t { DevEcho, WifiPassword, WifiSsid, EqRename };
+enum class KbKind : uint8_t { Text, Password, Number };
+enum class KbTarget : uint8_t { DevEcho, WifiPassword, WifiSsid, EqRename, EqValue };
 
 struct KbRequest {
     KbTarget target = KbTarget::DevEcho;
     std::string title, initial;
     KbKind kind = KbKind::Text;
     size_t min = 0, max = 64;
+    std::string extras, unit;
+    int decimals = 0;
     std::function<std::string(const std::string&)> validate;
 };
 
@@ -30,7 +32,7 @@ bool kb_find(char c, bool& symbols, int& digit, KbDir& d);
 class Keyboard {
 public:
     enum class Act { None, Redraw, Done, Back, Refused };
-    enum Code : int { Shift = 10, Symbols, Delete, Space, Done, Cancel, Toggle };
+    enum Code : int { Shift = 10, Symbols, Delete, Space, Done, Cancel, Toggle, Minus, Point };
     struct Key {
         int code;
         fx x, y, w, h;
@@ -72,6 +74,7 @@ private:
     enum Petal { PetalOff, PetalTouch, PetalKnob };
     std::string label(int code) const;
     bool password() const { return req_.kind == KbKind::Password; }
+    bool number() const { return req_.kind == KbKind::Number; }
     Key toggle_key() const;
     int hit(fx x, fx y) const;
     void type(char c);

@@ -882,6 +882,61 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         }
         return at;
     };
+    auto eq_type = [&](int at, const std::string& how, std::function<EqPane*()> pane) {
+        using R = EqPane::ERow;
+        auto focus = [&](int when, R::Kind k, EqField fl, int band) {
+            acts.push_back({when, [&app, pane, k, fl, band](int t) {
+                                EqPane* q = pane();
+                                for (int i = 0; q && i < (int)q->rows().size(); i++) {
+                                    const R& r = q->rows()[(size_t)i];
+                                    if (r.kind == k && (k != R::Sub || r.field == fl) && r.band == band) {
+                                        q->list().set_focus(i, 0, t, false);
+                                        q->list().ensure_visible(t);
+                                        q->list().scroll().set(q->list().scroll().target());
+                                        break;
+                                    }
+                                }
+                            }});
+        };
+        bool sub = how == "freq" || how == "freqtyped" || how == "offgrid" || how == "gain" || how == "q";
+        if (how == "graphic") {
+            at = eq_walk(at, "graphic", [pane] { return pane()->output(); });
+            focus(at + 600, R::Gain, EqField::Gain, 2);
+        } else {
+            at = eq_walk(at, "custom", [pane] { return pane()->output(); });
+            if (how == "wide")
+                acts.push_back({at + 300, [&app, pane](int t) {
+                                    int o = pane()->output();
+                                    app.eq_store().set_band(o, 0, EqField::Type, 2, t);
+                                    app.eq_store().set_band(o, 0, EqField::Freq, 12345000, t);
+                                    app.eq_store().set_band(o, 0, EqField::Gain, -240, t);
+                                    app.eq_store().set_band(o, 0, EqField::Q, 1000, t);
+                                }});
+            focus(at + 600, R::Band, EqField::Type, 0);
+            if (sub || how == "wide")
+                key(at + 700, Ev::KnobSelect);
+            focus(at + 1200, sub ? R::Sub : how == "wide" ? R::Band : R::Preamp,
+                  how == "gain" ? EqField::Gain : how == "q" ? EqField::Q : EqField::Freq, sub || how == "wide" ? 0 : -1);
+        }
+        at += 1300;
+        if (how == "wide")
+            return at;
+        acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
+        at += 600;
+        if (how == "sheet" || how == "graphic")
+            return at;
+        key(at, Ev::KnobSelect);
+        at += 800;
+        if (how == "freqtyped" || how == "offgrid" || how == "refused") {
+            for (int i = 0; i < 4; i++)
+                at = flick(at, Keyboard::Delete, KbDir::Tap, true);
+            for (char c : std::string(how == "refused" ? "5" : how == "offgrid" ? "1234" : "2400"))
+                at = flick(at, c - '0', KbDir::Tap, true);
+        }
+        if (how == "offgrid" || how == "refused")
+            at = flick(at, Keyboard::Done, KbDir::Tap, true) + (how == "offgrid" ? 1200 : 200);
+        return at;
+    };
     if (kind == "home") {
         seed(f.size() > 1 ? f[1] : "");
         if (f.size() > 2 && f[2] == "off") {
@@ -1126,7 +1181,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         if (has("saver"))
             at += (int)(tok::settings_saverDefault >> kFxBits) * 1000;
         end = at + num(1, 1000);
-    } else if (kind == "eq") {
+    } else if (kind == "eq" || kind == "eqkbd") {
         int at = knob(1000, 4) + 120;
         key(at, Ev::KnobSelect);
         at += 1800;
@@ -1134,7 +1189,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         key(at + 20, Ev::KnobSelect);
         at += 1800;
         std::string how = f.size() > 2 ? f[2] : "";
-        at = eq_walk(at, how, [&app] { return app.eq_page().pivot(); });
+        if (kind == "eqkbd")
+            at = eq_type(at, how, [&app] { return &app.eq_page().eq_pane(); });
+        else
+            at = eq_walk(at, how, [&app] { return app.eq_page().pivot(); });
         if (how == "t5")
             acts.push_back({at, [&app](int t) { app.eq_page().switch_pivot(1, t); }});
         end = at + num(1, 500);
@@ -1625,7 +1683,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 acts.push_back({at, [&app](int t) { app.bt_page().switch_pivot(BtPage::Eq, t); }});
             } else {
                 acts.push_back({2400, [&app](int t) { app.bt_page().open(BtPage::Eq, t); }});
-                at = eq_walk(at, how, [&app] { return app.bt_page().eq_pane().output(); });
+                if (has(fl, "type"))
+                    at = eq_type(at, "sheet", [&app] { return &app.bt_page().eq_pane(); });
+                else
+                    at = eq_walk(at, how, [&app] { return app.bt_page().eq_pane().output(); });
             }
             end = at + ms;
         } else if (kind == "bthome") {

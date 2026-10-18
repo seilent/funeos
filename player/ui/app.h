@@ -108,6 +108,7 @@ public:
     ListPage& list_page() { return list_page_; }
     PlaylistEdits& playlist_edits() { return pled_; }
     const std::vector<std::string>& sheet_verbs() const { return sheet_verbs_; }
+    const std::string& sheet_title() const { return sheet_.title; }
     HistoryPage& history_page() { return history_; }
     EqPage& eq_page() { return eq_; }
     EqPane* eq_pane();
@@ -291,7 +292,7 @@ public:
 private:
     enum class DialogKind { Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete };
     struct SheetTarget {
-        bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false;
+        bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false;
         Kind kind = Kind::Song;
         uint32_t index = kNone, slot = 0, start = 0;
         std::vector<uint32_t> tracks;
@@ -334,6 +335,7 @@ private:
     void dialog_dismiss(int64_t now);
     void open_eq_delete(int64_t now);
     void open_eq_rename(int64_t now);
+    void open_eq_value(int64_t now);
     void open_leave(UsbLeave why, int64_t now);
     void show_note(SdNote n, int64_t now);
     void render_storage(Canvas& c, bool hide_focus);
@@ -351,6 +353,7 @@ private:
     void show_lists(int64_t now);
     const Playlist* shown_list(const std::string& source) const;
     bool list_sheet(const Playlist* pl, SheetTarget& t);
+    bool eq_sheet(SheetTarget& t);
     bool card_writable(int64_t now);
     void open_picker(int64_t now);
     void open_info(int64_t now);
@@ -567,6 +570,8 @@ private:
     std::vector<std::string> dialog_items_;
     UsbLeave leave_why_ = UsbLeave::Manual;
     std::string eq_delete_, eq_rename_;
+    EqPane::ERow eq_value_;
+    int eq_value_out_ = 0;
     bool usb_pending_ = false, update_pending_ = false, storage_ = false, storage_down_ = false, storage_fmt_ = false, format_mounted_ = false;
     std::string format_card_;
     PrefStore* prefs_ = nullptr;

@@ -1038,6 +1038,33 @@ void App::open_eq_rename(int64_t now)
     open_keyboard(std::move(r), now);
 }
 
+void App::open_eq_value(int64_t now)
+{
+    EqPane* q = eq_pane();
+    int v = 0;
+    if (q)
+        q->sync(now);
+    if (!q || q->output() != eq_value_out_ || !q->value_of(eq_value_, v))
+        return;
+    EqField f = eq_value_.kind == EqPane::ERow::Sub ? eq_value_.field : EqField::Gain;
+    bool preamp = eq_value_.kind == EqPane::ERow::Preamp;
+    KbRequest r;
+    r.target = KbTarget::EqValue;
+    r.kind = KbKind::Number;
+    r.title = eq_value_.kind == EqPane::ERow::Gain ? "gain" : eq_value_.title;
+    r.initial = eq_entry_text(f, v);
+    r.min = 1;
+    r.max = 8;
+    r.extras = f == EqField::Gain ? "-." : f == EqField::Q ? "." : "";
+    r.decimals = f == EqField::Gain ? 1 : f == EqField::Q ? 2 : 0;
+    r.unit = f == EqField::Freq ? "hz" : f == EqField::Gain ? "db" : "";
+    r.validate = [f, preamp](const std::string& s) {
+        int x = 0;
+        return eq_parse(f, preamp, s, x) ? std::string() : eq_range_text(f, preamp);
+    };
+    open_keyboard(std::move(r), now);
+}
+
 void App::dialog_dismiss(int64_t now)
 {
     if (dialog_ == DialogKind::Usb && sys_)
@@ -1693,6 +1720,8 @@ bool App::sheet_target(SheetTarget& t)
     }
     if (phase_ != Phase::Page)
         return false;
+    if (top() == PageId::Eq || (top() == PageId::Bt && bt_page_.pivot() == BtPage::Eq))
+        return eq_sheet(t);
     if (top() == PageId::Bt) {
         std::string name;
         if (!bt_page_.headset_target(sheet_bt_path_, name))
@@ -1825,6 +1854,18 @@ bool App::list_sheet(const Playlist* pl, SheetTarget& t)
     sheet_verbs_.push_back("open playlist");
     if (writable_list(pl->source))
         sheet_verbs_.push_back("delete playlist");
+    return true;
+}
+
+bool App::eq_sheet(SheetTarget& t)
+{
+    EqPane* q = eq_pane();
+    if (!q || !q->value_row(eq_value_))
+        return false;
+    eq_value_out_ = q->output();
+    t.eq = true;
+    t.title = eq_value_.kind == EqPane::ERow::Sub ? std::to_string(eq_value_.band + 1) + " " + eq_value_.title : eq_value_.title;
+    sheet_verbs_ = {"type value"};
     return true;
 }
 
@@ -2053,6 +2094,7 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
     case Keyboard::Act::Done: {
         KbTarget target = kbd_.request().target;
         std::string text = kbd_.text(), title = kbd_.request().title;
+        bool edited = kbd_.edited();
         if (target == KbTarget::WifiSsid) {
             kbd_.close();
             over_ = Over::None;
@@ -2069,6 +2111,14 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
             wifi_page_.typed(target, text);
         if (target == KbTarget::EqRename && eqs_.rename_preset(eq_rename_, text, now))
             eq_changed(now);
+        if (target == KbTarget::EqValue && edited) {
+            EqPane* q = eq_pane();
+            EqField f = eq_value_.kind == EqPane::ERow::Sub ? eq_value_.field : EqField::Gain;
+            int v = 0;
+            if (q && q->output() == eq_value_out_ && eq_parse(f, eq_value_.kind == EqPane::ERow::Preamp, text, v) &&
+                q->apply(eq_value_, v, now))
+                eq_changed(now);
+        }
         return;
     }
     }
@@ -2154,6 +2204,13 @@ void App::accept_menu(int64_t now)
             full_redraw();
             if (wifi_page_.security(verb == "open") == WifiPage::Act::Keyboard)
                 open_keyboard(wifi_page_.keyboard(), now);
+            return;
+        }
+        if (sheet_.eq && verb == "type value") {
+            over_ = Over::None;
+            over_moving_ = over_closing_ = false;
+            full_redraw();
+            open_eq_value(now);
             return;
         }
         if (verb == "open playlist" || verb == "delete playlist") {

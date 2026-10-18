@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <iterator>
 
 #include "accent.h"
 #include "roles.h"
@@ -15,7 +16,7 @@ constexpr int ms(fx t) { return t >> kFxBits; }
 constexpr int kNone = -2;
 
 struct Slot {
-    int code, col, row, rows;
+    int code, col, row, rows, cols = 1;
 };
 
 const Slot kSlots[] = {{1, 0, 0, 1}, {2, 1, 0, 1}, {3, 2, 0, 1}, {Keyboard::Delete, 3, 0, 1},
@@ -128,10 +129,23 @@ void Keyboard::cancel_touch()
 
 std::vector<Keyboard::Key> Keyboard::keys() const
 {
+    std::vector<Slot> slots(std::begin(kSlots), std::end(kSlots));
+    if (number()) {
+        int minus = req_.extras.find('-') != std::string::npos, point = req_.extras.find('.') != std::string::npos;
+        slots = {{1, 0, 0, 1}, {2, 1, 0, 1}, {3, 2, 0, 1}, {Delete, 3, 0, 1},
+                 {4, 0, 1, 1}, {5, 1, 1, 1}, {6, 2, 1, 1}, {Cancel, 3, 1, 1},
+                 {7, 0, 2, 1}, {8, 1, 2, 1}, {9, 2, 2, 1}, {Done, 3, 2, 2}};
+        if (minus)
+            slots.push_back({Minus, 0, 3, 1});
+        slots.push_back({0, minus, 3, 1, 3 - minus - point});
+        if (point)
+            slots.push_back({Point, 2, 3, 1});
+    }
     std::vector<Key> out;
-    for (const Slot& sl : kSlots) {
+    for (const Slot& sl : slots) {
         fx x = tok::edge + sl.col * (tok::kb_keyW + tok::qpGutter), y = tok::kb_top + sl.row * (tok::kb_keyH + tok::qpGutter);
-        out.push_back({sl.code, x, y, tok::kb_keyW, sl.rows * tok::kb_keyH + (sl.rows - 1) * tok::qpGutter});
+        out.push_back({sl.code, x, y, sl.cols * tok::kb_keyW + (sl.cols - 1) * tok::qpGutter,
+                       sl.rows * tok::kb_keyH + (sl.rows - 1) * tok::qpGutter});
     }
     return out;
 }
@@ -179,6 +193,13 @@ void Keyboard::type(char c)
 {
     if (text_.size() >= req_.max)
         return;
+    if (number()) {
+        size_t dot = text_.find('.');
+        if (c == '-' ? !text_.empty()
+                     : c == '.' ? dot != std::string::npos
+                                : dot != std::string::npos && (int)(text_.size() - dot - 1) >= req_.decimals)
+            return;
+    }
     bool l = letter(c);
     if (shift_ && l)
         c = (char)(c - 'a' + 'A');
@@ -242,6 +263,12 @@ Keyboard::Act Keyboard::press(int code, int64_t now)
     case Toggle:
         hidden_ = !hidden_;
         return Act::Redraw;
+    case Minus:
+        type('-');
+        return Act::Redraw;
+    case Point:
+        type('.');
+        return Act::Redraw;
     case Cancel:
         return Act::Back;
     case Done:
@@ -254,6 +281,10 @@ Keyboard::Act Keyboard::press(int code, int64_t now)
         }
         return Act::Done;
     default:
+        if (number() && code >= 0 && code <= 9) {
+            type((char)('0' + code));
+            return Act::Redraw;
+        }
         return Act::None;
     }
 }
@@ -278,7 +309,7 @@ Keyboard::Act Keyboard::event(const Event& e, int64_t now)
         if (petal_ == PetalKnob)
             return commit();
         int code = focus_code();
-        if (code >= 0 && code <= 9) {
+        if (code >= 0 && code <= 9 && !number()) {
             petal_ = PetalKnob;
             petal_code_ = code;
             pick_ = KbDir::Tap;
@@ -301,7 +332,7 @@ Keyboard::Act Keyboard::event(const Event& e, int64_t now)
         down_y_ = e.y;
         if (down_ >= 0)
             focus_on(down_);
-        if (down_ >= 0 && down_ <= 9) {
+        if (down_ >= 0 && down_ <= 9 && !number()) {
             petal_ = PetalTouch;
             petal_code_ = down_;
             pick_ = KbDir::Tap;
@@ -394,6 +425,8 @@ std::vector<Keyboard::Cell> Keyboard::petal_cells() const
 
 std::string Keyboard::label(int code) const
 {
+    if (code >= 0 && code <= 9 && number())
+        return std::string(1, (char)('0' + code));
     if (code >= 0 && code <= 9) {
         std::string s = symbols_ ? kSymbols[code] : kLetters[code];
         bool spaced = symbols_ || code <= 1;
@@ -410,6 +443,8 @@ std::string Keyboard::label(int code) const
            : code == Delete  ? "delete"
            : code == Space   ? "space"
            : code == Done    ? "done"
+           : code == Minus   ? "-"
+           : code == Point   ? "."
                              : "cancel";
 }
 
@@ -426,7 +461,7 @@ void Keyboard::draw_key(Canvas& c, Fonts& f, const Key& k, bool bare)
     std::string s = label(k.code);
     if (!s.empty())
         centered(c, f, ls, s, r, locked ? accent() : kWhite, k.code == Done && !ready() ? alpha256(tok::alpha_low) : a);
-    if (k.code >= 0 && k.code <= 9) {
+    if (k.code >= 0 && k.code <= 9 && !number()) {
         TextStyle ds = role::sectionLabel.style();
         char d[2] = {(char)('0' + k.code), 0};
         int w = f.width64(ds, d);
@@ -453,10 +488,12 @@ void Keyboard::draw_field(Canvas& c, Fonts& f, bool bare)
     int pad = px(tok::kb_fieldPad);
     int box_top = px(top + tok::kb_fieldPad), base = box_top + f.ascent(ts.px);
     int right = x1 - pad;
-    if (password()) {
+    const char* word = password()                       ? (hidden_ ? "show" : "hide")
+                       : number() && !req_.unit.empty() ? req_.unit.c_str()
+                                                        : nullptr;
+    if (word) {
         Key tk = toggle_key();
         TextStyle hs = role::listCount.style();
-        const char* word = hidden_ ? "show" : "hide";
         int w = f.width64(hs, word);
         f.draw(c, hs, word, right * 64 - w, base, kWhite, alpha256(role::listCount.alpha));
         right = px(tk.x) - pad;

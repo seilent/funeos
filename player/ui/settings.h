@@ -26,6 +26,7 @@ struct SettingsInfo {
     BtRole bt_role = BtRole::Receiver;
     bool headset = false, codec_pending = false;
     int sleep_left = 0;
+    bool sleep = false;
 
     bool operator==(const SettingsInfo& o) const
     {
@@ -35,7 +36,7 @@ struct SettingsInfo {
                pcm_rate == o.pcm_rate && file_bits == o.file_bits && pcm_format == o.pcm_format &&
                version == o.version && binary == o.binary && root == o.root && eq == o.eq && wall / 60 == o.wall / 60 &&
                bt_role == o.bt_role && headset == o.headset && codec_pending == o.codec_pending &&
-               sleep_left == o.sleep_left;
+               sleep_left == o.sleep_left && sleep == o.sleep;
     }
     bool operator!=(const SettingsInfo& o) const { return !(*this == o); }
 };
@@ -99,6 +100,7 @@ public:
         Size,
         KeyboardTest,
         Wifi,
+        WhenIdle,
         Count
     };
     enum class Pivot : uint8_t { Output, Library, Display, Power, System, Count };

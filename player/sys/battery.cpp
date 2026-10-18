@@ -45,6 +45,8 @@ void Battery::read()
     ext_ = (number(p_.ac, 0) == 1 || number(p_.usb, 0) == 1) && access(p_.dev_onbatt.c_str(), F_OK) != 0;
 }
 
+bool Battery::cable() const { return number(p_.ac, -1) != 0 || number(p_.usb, -1) != 0; }
+
 void Battery::poll(int64_t now)
 {
     read();

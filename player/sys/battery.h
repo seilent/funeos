@@ -24,6 +24,7 @@ public:
     int capacity() const { return cap_; }
     bool charging() const { return status_ == "Charging" || status_ == "Full"; }
     bool external() const { return ext_; }
+    bool cable() const;
     bool take(BatteryEvent& e);
 
 private:

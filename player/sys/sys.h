@@ -73,6 +73,7 @@ public:
     int battery_capacity() const { return batt_.capacity(); }
     bool charging() const { return batt_.charging(); }
     bool external_power() const { return batt_.external(); }
+    bool cable() const { return batt_.cable() || !usb_.unplugged(); }
     bool battery_ok() const;
 
 private:

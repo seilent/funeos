@@ -35,6 +35,7 @@ public:
 
     bool receiving() const { return !live_path_.empty(); }
     bool sending() const { return !src_path_.empty(); }
+    bool holding() const { return held_; }
     bool bt_audio() const;
     int64_t paused_at() const { return paused_at_; }
 

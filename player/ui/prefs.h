@@ -20,6 +20,7 @@ enum class ClockMode : uint8_t { H24, H12, Off };
 enum class ReplayGain : uint8_t { Off, Track, Album };
 enum class Resume : uint8_t { Off, Track, Position };
 enum class UiSize : uint8_t { Standard, Large };
+enum class WhenIdle : uint8_t { PowerOff, Sleep };
 
 struct Prefs {
     OutputPref output = OutputPref::Auto;
@@ -28,6 +29,7 @@ struct Prefs {
     int saver_s = (int)(tok::settings_saverDefault >> kFxBits);
     int screen_off_s = (int)(tok::settings_screenOffDefault >> kFxBits);
     int idle_min = (int)(tok::settings_idleDefault >> kFxBits);
+    WhenIdle when_idle = WhenIdle::PowerOff;
     bool lock_knob = false;
     OffKeys off_keys = OffKeys::All;
     bool remote = true;
@@ -59,7 +61,7 @@ struct Prefs {
     bool operator==(const Prefs& o) const
     {
         return output == o.output && volume_step == o.volume_step && accent_hue == o.accent_hue && saver_s == o.saver_s &&
-               screen_off_s == o.screen_off_s && idle_min == o.idle_min && lock_knob == o.lock_knob &&
+               screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && lock_knob == o.lock_knob &&
                off_keys == o.off_keys && remote == o.remote && play_through == o.play_through && clock == o.clock &&
                battery_percent == o.battery_percent && quickplay == o.quickplay && usb_mode == o.usb_mode &&
                eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&

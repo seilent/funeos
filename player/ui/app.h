@@ -18,6 +18,7 @@
 #include "../bt/guard.h"
 #include "../link/library.h"
 #include "../link/server.h"
+#include "../sys/sleeprun.h"
 #include "btpage.h"
 #include "btstate.h"
 #include "hub.h"
@@ -46,6 +47,44 @@ enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists
 enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard };
 
 const char* phase_name(Phase p);
+
+struct SleepFacts {
+    bool flag = false, healthy = false, latched = false, disabled = false, cable = true, usb_audio = false;
+    bool link_hold = false;
+};
+
+enum class SleepBlock : uint8_t {
+    None,
+    Board,
+    Flag,
+    PowerOff,
+    Latch,
+    Disabled,
+    Healthy,
+    ScreenOn,
+    Wait,
+    Playing,
+    Phone,
+    BtScope,
+    BtSending,
+    LinkHold,
+    Bluetooth,
+    Storage,
+    Format,
+    UsbAudio,
+    Update,
+    Cable,
+    Wifi,
+    Scan,
+    Fade,
+    Keyboard,
+    Alarm
+};
+
+const char* sleep_block_name(SleepBlock b);
+
+constexpr int64_t kSleepAfterMs = 60000;
+constexpr int64_t kSleepAlarmFloorMs = 15000;
 
 class App {
 public:
@@ -212,6 +251,25 @@ public:
     void open_volume(int64_t now);
     void screen_off(int64_t now);
     void wake(int64_t now);
+    void set_sleep_facts(const SleepFacts& f) { sleep_facts_ = f; }
+    const SleepFacts& sleep_facts() const { return sleep_facts_; }
+    SleepBlock sleep_ready(int64_t now, bool menu) const;
+    int64_t sleep_alarm_ms(int64_t now, bool* timer = nullptr) const;
+    bool bt_holds_sleep() const;
+    bool sleep_log_due(SleepBlock b);
+    void note_off_input(int64_t now)
+    {
+        if (off_)
+            sleep_from_ = now;
+    }
+    void slept(int64_t d);
+    void sleep_woke(const SleepWake& w, bool cable, bool timer, int64_t now);
+    bool take_menu_sleep()
+    {
+        bool r = menu_sleep_;
+        menu_sleep_ = false;
+        return r;
+    }
     void cancel_exit();
     bool toast_visible() const { return toast_.visible(now_); }
     std::string toast_text() const { return toast_.artist() + " / " + toast_.title(); }
@@ -476,6 +534,9 @@ private:
     VolumeHud vol_;
     Toast toast_;
     bool off_ = false, black_pending_ = false;
+    SleepFacts sleep_facts_;
+    int64_t off_at_ = 0, sleep_from_ = 0;
+    bool sleep_logged_ = false, menu_sleep_ = false;
     bool toast_drawn_ = false;
 
     Quickplay qp_;

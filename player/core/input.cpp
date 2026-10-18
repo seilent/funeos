@@ -281,6 +281,7 @@ void Input::forget(int fd, int64_t ms, std::vector<Event>* out)
         }
     if (power_down_ >= 0 && power_fd_ == fd)
         power_down_ = -1;
+    wake_down_.clear();
 }
 
 void Input::power_key(int value, int64_t ms, std::vector<Event>& out)
@@ -321,10 +322,74 @@ void Input::power_key(int value, int64_t ms, std::vector<Event>& out)
     }
 }
 
+void Input::after_wake(int64_t now)
+{
+    knob_ = Knob();
+    for (int s = 0; s < 6; s++) {
+        key_down_[s] = -1;
+        key_held_[s] = false;
+    }
+    for (int p : {0, 1}) {
+        play_pending_[p] = play_first_[p] = -1;
+        play_long_[p] = false;
+    }
+    for (int v : {0, 1}) {
+        vol_next_[v] = vol_hold_at_[v] = -1;
+        vol_held_[v] = false;
+        vol_steps_[v] = 0;
+    }
+    power_down_ = power_pending_ = power_drop_ = -1;
+    power_held_ = power_second_ = false;
+    rew_down_ = ff_down_ = rew_end_ = ff_end_ = false;
+    touching_ = was_touching_ = moved_ = false;
+    wake_down_.clear();
+    waking_ = true;
+    wake_until_ = now + kWakeDropMs;
+    std::vector<Event> none;
+    std::vector<int> fds = fds_;
+    for (int fd : fds)
+        read(fd, none);
+}
+
+bool Input::all_up() const
+{
+    if (knob_.down() || power_down_ >= 0 || touching_ || rew_down_ || ff_down_ || !wake_down_.empty())
+        return false;
+    for (int s = 0; s < 6; s++)
+        if (key_down_[s] >= 0)
+            return false;
+    for (int v : {0, 1})
+        if (vol_next_[v] >= 0)
+            return false;
+    return true;
+}
+
+bool Input::wake_done(int64_t ms)
+{
+    if (waking_ && ms >= wake_until_ && wake_down_.empty() && !touching_)
+        waking_ = false;
+    return !waking_;
+}
+
+void Input::wake_track(int code, int value)
+{
+    if (code == board::kKeyRingCw || code == board::kKeyRingCcw)
+        return;
+    auto it = std::find(wake_down_.begin(), wake_down_.end(), code);
+    if (value && it == wake_down_.end())
+        wake_down_.push_back(code);
+    else if (!value && it != wake_down_.end())
+        wake_down_.erase(it);
+}
+
 void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool adc, bool avrcp)
 {
     if (value == 2)
         return;
+    if (!wake_done(ms)) {
+        wake_track(code, value);
+        return;
+    }
     if (code == board::kKeyRingCw || code == board::kKeyRingCcw) {
         if (value)
             out.push_back({code == board::kKeyRingCw ? Ev::KnobCw : Ev::KnobCcw, ms});
@@ -437,6 +502,10 @@ void Input::remote_key(int code, int value, int64_t ms, std::vector<Event>& out)
 {
     if (value == 2)
         return;
+    if (!wake_done(ms)) {
+        wake_track(code, value);
+        return;
+    }
     if (code == KEY_REWIND || code == KEY_FASTFORWARD) {
         bool ff = code == KEY_FASTFORWARD;
         bool& down = ff ? ff_down_ : rew_down_;
@@ -476,6 +545,7 @@ void Input::play_hold(int p, int64_t at, std::vector<Event>& out)
 
 void Input::tick(int64_t now, std::vector<Event>& out)
 {
+    wake_done(now);
     knob_.tick(now, out);
     if (rew_end_)
         out.push_back({Ev::RemoteRewEnd, now, 0, 0, Src::Remote});
@@ -621,6 +691,10 @@ bool Input::read(int fd, std::vector<Event>& out)
                     touching_ = e.value >= 0;
             } else if (e.type == EV_KEY && e.code == BTN_TOUCH) {
                 touching_ = e.value != 0;
+            } else if (e.type == EV_SYN && e.code == SYN_REPORT && waking_) {
+                wake_done(ms);
+                was_touching_ = touching_;
+                moved_ = false;
             } else if (e.type == EV_SYN && e.code == SYN_REPORT) {
                 touch_sync(ms, out);
             }

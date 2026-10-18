@@ -121,7 +121,7 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp b
     core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp
     gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/artstore.cpp lib/cue.cpp lib/index.cpp lib/library.cpp lib/lrc.cpp lib/lrcstore.cpp
     lib/m3u.cpp lib/persist.cpp lib/playlists.cpp lib/ogg.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp
-    sys/battery.cpp sys/rtc.cpp sys/sd.cpp sys/sys.cpp sys/uac.cpp lib/folders.cpp
+    sys/battery.cpp sys/rtc.cpp sys/sd.cpp sys/sleep.cpp sys/sleeprun.cpp sys/sys.cpp sys/uac.cpp lib/folders.cpp
     link/library.cpp ui/linklib.cpp
     sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
     ui/detail.cpp ui/eqpane.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp
@@ -131,7 +131,7 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp b
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
     tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp tests/cue_test.cpp tests/link_test.cpp tests/art_test.cpp
-    tests/linkset_test.cpp tests/linklib_test.cpp tests/kbd_test.cpp tests/wifi_test.cpp)
+    tests/linkset_test.cpp tests/linklib_test.cpp tests/kbd_test.cpp tests/wifi_test.cpp tests/sleep_test.cpp)
 tools=(tools/gen.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
@@ -538,7 +538,8 @@ wifi_list=(wifi:500:row wifi:500:starting wifi:500:scanning wifi:500:none wifi:5
 [[ $board == v1 ]] && shot_list+=(settings:500:editkey:dre settings:500:editkey:dre:1 settings:500:editkey:size
     settings:500:editkey:size:1 nav:500:home nav:500:hub nav:500:grid nav:500:quickplay nav:500:letter nav:500:jump
     nav:500:settings nav:500:settingsedit nav:500:sheet nav:500:dialog nav:500:eqedit nav:500:power nav:500:storage
-    nav:500:volhold hub:songs:1100 "${wifi_list[@]}")
+    nav:500:volhold hub:songs:1100 settings:1200:pivot:3:sleepflag settings:500:editkey:whenidle
+    settings:500:editkey:whenidle:2 nav:500:power:sleepflag "${wifi_list[@]}")
 
 large_list=()
 [[ $board == v1 ]] && large_list=(home qp:1000 hub hub:albums hub:songs hub:songs:9 hub:songs:1100 hub:genres hub:genres:2
@@ -550,7 +551,8 @@ large_list=()
     queuesheet:500:3 sheet:500:artist sheet:500:album sheet:500:songs sheet:500:playlists sheet:500:qplong t13:400
     usbdialog:500 storage:500 storage:500:leave storage:500:poweroff toast:2000 vol:3000 settings:500 settings:500:8
     settings:500:bottom settings:500:edit settings:1200:pivot:1 settings:1200:pivot:2 settings:1200:pivot:3
-    settings:1200:pivot:4 settings:500:editkey:size settings:500:format:confirm
+    settings:1200:pivot:4 settings:1200:pivot:3:sleepflag settings:500:editkey:whenidle settings:500:editkey:whenidle:2
+    settings:500:editkey:size settings:500:format:confirm
     settings:500:about settings:500:folders settings:500:clock playlists:500 playlists:500:sheet history:500
     history:500:sheet eq:500 eq:500:band eq:500:edit eq:500:graphic eq:500:bands eq:500:addband eq:500:fullbands eq:500:save
     eq:500:saved eq:500:delete eq:500:gsave eq:500:gnamed eq:500:rename eq:500:renamed eq:500:taken saver:500 bt:500:phone:active bt:500:phone:long:active

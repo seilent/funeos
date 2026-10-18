@@ -1,0 +1,85 @@
+#pragma once
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <thread>
+
+#include "sleep.h"
+
+namespace fd {
+
+class SleepPorts {
+public:
+    virtual ~SleepPorts() {}
+    virtual void save() = 0;
+    virtual void hold(bool on) = 0;
+    virtual bool sink_open() = 0;
+    virtual bool bt() = 0;
+    virtual void bt_post(bool suspend) = 0;
+    virtual void heartbeat() = 0;
+    virtual bool input_pending() = 0;
+    virtual int battery() = 0;
+};
+
+using CountRead = std::function<bool(const std::string& path, std::string& out)>;
+bool read_count(const std::string& path, std::string& out);
+
+enum class SleepStage : uint8_t { Idle, Winding, Counting };
+enum class SleepEnd : uint8_t { None, Aborted, Rtc, Other };
+
+struct SleepWake {
+    SleepEnd end = SleepEnd::None;
+    int64_t slept_ms = 0;
+};
+
+constexpr int64_t kSleepWindMs = 5000;
+constexpr int64_t kSleepCountMs = 3000;
+constexpr int kSleepFails = 3;
+
+class SleepRun {
+public:
+    SleepRun(Sleeper& s, SleepPorts& p, CountRead read = read_count);
+    ~SleepRun();
+    SleepRun(const SleepRun&) = delete;
+    SleepRun& operator=(const SleepRun&) = delete;
+
+    int event_fd() const { return efd_; }
+    SleepStage stage() const { return stage_; }
+    bool active() const { return stage_ != SleepStage::Idle; }
+    bool disabled() const { return off_boot_ || off_screen_; }
+    bool counting() const { return job_ && !job_->done.load(); }
+    int fails() const { return fails_; }
+    int64_t alarm() const { return alarm_; }
+    void screen_on();
+    bool start(int64_t now, int64_t alarm_at, bool flag);
+    void bt_suspended(bool ok);
+    SleepWake tick(int64_t now, bool gate_ok);
+    void stop();
+
+private:
+    struct Job {
+        std::atomic<bool> done{false}, abort{false};
+        bool ok = false;
+        std::string value;
+    };
+    SleepWake abort(const char* stage, int err, bool fail);
+    SleepWake enter(int64_t now, const std::string& count);
+    void finish();
+    void reap();
+
+    Sleeper& s_;
+    SleepPorts& p_;
+    CountRead read_;
+    int efd_ = -1;
+    SleepStage stage_ = SleepStage::Idle;
+    int64_t at_ = 0, alarm_at_ = -1, alarm_ = 0;
+    bool flag_ = false, posted_ = false, detached_ = false;
+    int reply_ = -1, fails_ = 0;
+    bool off_boot_ = false, off_screen_ = false;
+    std::shared_ptr<Job> job_;
+    std::thread th_;
+};
+
+}

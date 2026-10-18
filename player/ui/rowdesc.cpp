@@ -193,6 +193,11 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
     }
     case K::Idle:
         return steps("idleShutdownMinutes", k, [](int m) { return off_or(m, "MIN"); });
+    case K::WhenIdle: {
+        RowDesc d = words("whenIdle", kind::choice, true, {"sleep", "powerOff"}, {"SLEEP", "POWER OFF"});
+        d.flags = {flag::boardOnly};
+        return d;
+    }
     case K::Quickplay:
         return words("quickplay", kind::toggle, true, toggle, toggle_words);
     case K::LockKnob:

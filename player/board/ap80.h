@@ -39,6 +39,7 @@ constexpr bool kHasDre = false;
 constexpr bool kHasNav = false;
 constexpr bool kHasSize = false;
 constexpr bool kHasWifi = false;
+constexpr bool kSleep = false;
 constexpr unsigned kNumidMute = 4, kNumidPort = 5, kNumidFilter = 3;
 constexpr bool kMixerStrict = false;
 constexpr bool kMixerReadback = true;

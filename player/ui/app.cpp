@@ -987,6 +987,8 @@ void App::open_power(int64_t now)
     if (!page_settled() || over_ != Over::None)
         return;
     std::vector<std::string> items = {"screen off", "suspend", "power off"};
+    if (board::kSleep && !sleep_facts_.flag)
+        items.erase(items.begin() + 1);
     if (sys_ && sys_->usb_offered())
         items.push_back("usb storage");
     open_dialog(DialogKind::Power, "power", items, 0, now);
@@ -1055,8 +1057,12 @@ void App::dialog_accept(int64_t now)
     if (item == "screen off") {
         screen_off(now);
     } else if (item == "suspend") {
-        if (bt_connected(bt_, bt_scope()))
+        if (bt_holds_sleep()) {
             toast_.show(now, "bluetooth connected", "disconnect to suspend");
+        } else if (board::kSleep && sleep_facts_.flag) {
+            screen_off(now);
+            menu_sleep_ = off_;
+        }
     } else if (item == "power off") {
         power_off_item(now);
     } else if (item == "discard") {
@@ -1451,6 +1457,7 @@ SettingsInfo App::settings_info() const
         i.formattable = sys_->formattable();
     }
     i.jack_out = jack_out_;
+    i.sleep = sleep_facts_.flag;
     std::shared_ptr<const Snapshot> lib = hub_.library();
     i.songs = lib ? (int)lib->tracks() : 0;
     i.scanning = hub_.scanning();
@@ -2483,6 +2490,125 @@ void App::power_tick(int64_t now)
     }
 }
 
+const char* sleep_block_name(SleepBlock b)
+{
+    static const char* const names[] = {"none",     "board",   "flag",      "poweroff",  "latch",    "disabled",
+                                        "healthy",  "screen",  "wait",      "playing",   "phone",    "btscope",
+                                        "btsending", "linkhold", "bluetooth", "storage",  "format",  "usbaudio",
+                                        "update",   "cable",   "wifi",      "scan",      "fade",     "keyboard",
+                                        "alarm"};
+    return names[(int)b];
+}
+
+bool App::bt_holds_sleep() const
+{
+    return bt_connected(bt_, bt_scope()) != nullptr || (board::kSleep && link_ && link_->connected());
+}
+
+int64_t App::sleep_alarm_ms(int64_t now, bool* timer) const
+{
+    int64_t at = -1;
+    bool t = false;
+    if (prefs().idle_min > 0)
+        at = idle_start() + (int64_t)prefs().idle_min * 60000;
+    if (sleep_at_ >= 0 && (at < 0 || sleep_at_ <= at)) {
+        at = sleep_at_;
+        t = true;
+    }
+    if (timer)
+        *timer = t;
+    return at < 0 ? -1 : std::max<int64_t>(0, at - now);
+}
+
+SleepBlock App::sleep_ready(int64_t now, bool menu) const
+{
+    const SleepFacts& f = sleep_facts_;
+    if (!board::kSleep)
+        return SleepBlock::Board;
+    if (!f.flag)
+        return SleepBlock::Flag;
+    if (!menu && prefs().when_idle != WhenIdle::Sleep)
+        return SleepBlock::PowerOff;
+    if (!menu && f.latched)
+        return SleepBlock::Latch;
+    if (f.disabled)
+        return SleepBlock::Disabled;
+    if (!f.healthy)
+        return SleepBlock::Healthy;
+    if (!off_)
+        return SleepBlock::ScreenOn;
+    if (!menu && now - std::max(off_at_, sleep_from_) < kSleepAfterMs)
+        return SleepBlock::Wait;
+    if (player_ && player_->playing())
+        return SleepBlock::Playing;
+    if (phone_.active)
+        return SleepBlock::Phone;
+    if (bt_scope())
+        return SleepBlock::BtScope;
+    if (bt_sending_)
+        return SleepBlock::BtSending;
+    if (f.link_hold)
+        return SleepBlock::LinkHold;
+    if (bt_holds_sleep())
+        return SleepBlock::Bluetooth;
+    if (storage_ || (sys_ && sys_->exported()))
+        return SleepBlock::Storage;
+    if (sys_ && sys_->formatting())
+        return SleepBlock::Format;
+    if (f.usb_audio)
+        return SleepBlock::UsbAudio;
+    if (sys_ && sys_->update_checking())
+        return SleepBlock::Update;
+    if (f.cable)
+        return SleepBlock::Cable;
+    const WifiModel& w = wifi_page_.model();
+    if (w.up || w.starting)
+        return SleepBlock::Wifi;
+    if (w.scan != WifiScan::Idle || hub_.scanning())
+        return SleepBlock::Scan;
+    if (sleep_off_at_ >= 0)
+        return SleepBlock::Fade;
+    if (over_ == Over::Keyboard)
+        return SleepBlock::Keyboard;
+    int64_t a = sleep_alarm_ms(now);
+    if (a >= 0 && a < kSleepAlarmFloorMs)
+        return SleepBlock::Alarm;
+    return SleepBlock::None;
+}
+
+bool App::sleep_log_due(SleepBlock b)
+{
+    if (b <= SleepBlock::Wait || sleep_logged_)
+        return false;
+    sleep_logged_ = true;
+    return true;
+}
+
+void App::slept(int64_t d)
+{
+    if (sleep_at_ >= 0)
+        sleep_at_ -= d;
+    if (sleep_off_at_ >= 0)
+        sleep_off_at_ -= d;
+    idle_from_ -= d;
+    last_input_ -= d;
+    battery_at_ = -1;
+    status_minute_ = -1;
+}
+
+void App::sleep_woke(const SleepWake& w, bool cable, bool timer, int64_t now)
+{
+    if (w.end == SleepEnd::Aborted)
+        sleep_from_ = now;
+    if (w.end != SleepEnd::Rtc && w.end != SleepEnd::Other)
+        return;
+    slept(w.slept_ms);
+    if (w.end == SleepEnd::Other)
+        wake(now);
+    else if (!cable)
+        auto_power_off(timer ? "sleep timer" : "idle shutdown");
+}
+
 void App::auto_power_off(const char* why)
 {
     kbd_.close();
@@ -2670,6 +2796,7 @@ void App::mode_leave(int64_t now)
 
 void App::event(const Event& e, int64_t now)
 {
+    note_off_input(now);
     resume_keyboard();
     bool arm = e.kind == Ev::PlayHold && e.src == Src::Board && exit_ready() &&
                (over_ == Over::None || over_ == Over::Volume);
@@ -3400,6 +3527,8 @@ int64_t App::wake_at() const
         take(end - kIdleWarnMs);
         take(end);
     }
+    if (off_ && board::kSleep && sleep_facts_.flag && prefs().when_idle == WhenIdle::Sleep)
+        take(std::max(off_at_, sleep_from_) + kSleepAfterMs);
     if (off_)
         return w;
     if (lp_armed_)
@@ -3620,6 +3749,8 @@ void App::screen_off(int64_t now)
     bt_page_.eq_pane().confirm();
     seek_dir_ = 0;
     off_ = true;
+    off_at_ = sleep_from_ = now;
+    sleep_logged_ = false;
     black_pending_ = true;
     if (player_)
         player_->save_now();

@@ -59,6 +59,8 @@ struct Event {
     int64_t tap_at = -1;
 };
 
+constexpr int64_t kWakeDropMs = 500;
+
 struct TouchCal {
     int rx0 = 0, rx1 = board::kTouchRawW - 1, ry0 = 0, ry1 = board::kTouchRawH - 1;
     bool swap = false;
@@ -70,6 +72,7 @@ public:
     void release(int64_t ms, std::vector<Event>& out);
     void tick(int64_t now, std::vector<Event>& out);
     int64_t deadline() const;
+    bool down() const { return down_; }
 
 private:
     bool down_ = false;
@@ -96,6 +99,9 @@ public:
     void set_play_key(PlayKey k) { play_key_ = k; }
     void set_power_immediate(bool on) { power_immediate_ = on; }
     Knob& knob() { return knob_; }
+    void after_wake(int64_t now);
+    bool all_up() const;
+    bool waking() const { return waking_; }
 
 private:
     struct Dev {
@@ -110,6 +116,8 @@ private:
     void flush_play(int64_t ms, std::vector<Event>& out);
     void power_key(int value, int64_t ms, std::vector<Event>& out);
     void forget(int fd, int64_t ms, std::vector<Event>* out);
+    bool wake_done(int64_t ms);
+    void wake_track(int code, int value);
 
     std::vector<Dev> devs_;
     std::vector<int> fds_;
@@ -138,6 +146,9 @@ private:
     PlayKey play_key_ = PlayKey::NowPlaying;
     bool power_immediate_ = false;
     bool remote_on_ = true, rew_down_ = false, ff_down_ = false, rew_end_ = false, ff_end_ = false;
+    bool waking_ = false;
+    int64_t wake_until_ = -1;
+    std::vector<int> wake_down_;
 };
 
 TouchCal touch_cal(int x0, int x1, int y0, int y1);

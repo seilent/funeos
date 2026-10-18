@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <poll.h>
 #include <sys/epoll.h>
 #include <sys/socket.h>
 #include <sys/signalfd.h>
@@ -34,6 +35,8 @@
 #include "../link/server.h"
 #include "../net/wifi.h"
 #include "../sys/rtc.h"
+#include "../sys/sleep.h"
+#include "../sys/sleeprun.h"
 #include "../sys/sys.h"
 #include "../sys/uac.h"
 #include "../sys/uaclink.h"
@@ -612,6 +615,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     std::string err;
     std::vector<std::string> f = split(screen);
     std::string kind = f[0];
+    if (std::find(f.begin(), f.end(), "sleepflag") != f.end() || std::find(f.begin(), f.end(), "whenidle") != f.end()) {
+        SleepFacts sf;
+        sf.flag = true;
+        app.set_sleep_facts(sf);
+    }
     std::shared_ptr<const Snapshot> snap = kind == "scan" ? nullptr : Snapshot::load(dirs.data, &err);
     if (snap) {
         app.set_library(snap, newest_albums(*snap, dirs.data, kNewest),
@@ -992,6 +1000,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                   : which == "autonp"     ? K::AutoNp
                   : which == "playkey"    ? K::PlayKey
                   : which == "size"       ? K::Size
+                  : which == "whenidle"   ? K::WhenIdle
                                           : K::VolumeStep;
             open(at, k);
             int turns = num(4, 0);
@@ -1909,6 +1918,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "nptitle:MS, npswap:MS, lyrics:MS[:swap|long], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], toast:MS, kb:MS[:STATE[:ARGS]][:lime|yellow], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "a sleepflag field sets the sleep dev flag; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end or @#NUMBER\n");
         return 2;
     }
@@ -2070,6 +2080,46 @@ long file_kb(const std::string& p)
     struct stat st;
     return stat(p.c_str(), &st) == 0 ? (long)(st.st_size / 1024) : -1;
 }
+
+struct RunPorts : SleepPorts {
+    Player* player = nullptr;
+    PrefStore* prefs = nullptr;
+    EqStore* eq = nullptr;
+    fa::Engine* engine = nullptr;
+    Bt* bt_ = nullptr;
+    Markers* mk = nullptr;
+    Input* in = nullptr;
+    Sys* sys = nullptr;
+
+    void save() override
+    {
+        player->save_now();
+        prefs->flush();
+        eq->flush();
+    }
+    void hold(bool on) override
+    {
+        if (engine)
+            engine->hold_output(on, fa::Hold::Sleep);
+    }
+    bool sink_open() override { return engine && engine->sink_open(); }
+    bool bt() override { return bt_ != nullptr; }
+    void bt_post(bool suspend) override
+    {
+        BtCommand c;
+        c.type = suspend ? BtCommand::Suspend : BtCommand::Resume;
+        bt_->post(c);
+    }
+    void heartbeat() override { mk->heartbeat(now_ns() / 1000000); }
+    bool input_pending() override
+    {
+        std::vector<pollfd> fds;
+        for (int fd : in->fds())
+            fds.push_back({fd, POLLIN, 0});
+        return !fds.empty() && poll(fds.data(), fds.size(), 0) > 0;
+    }
+    int battery() override { return sys ? sys->battery_capacity() : -1; }
+};
 
 int run_scan(int argc, char** argv)
 {
@@ -2438,6 +2488,38 @@ int main(int argc, char** argv)
         }
     }
     app.set_link(&companion);
+    RealSleepIo sleep_io;
+    RunPorts ports;
+    std::unique_ptr<Sleeper> sleeper;
+    std::unique_ptr<SleepRun> sleep_run;
+    SleepFacts sf;
+    std::string sleep_flag = dev_dir + "/sleep";
+    int64_t sleep_flag_at = 0;
+    bool sleep_menu = false, menu_wait = false, alarm_timer = false;
+    if (board::kSleep && sys) {
+        ports.player = &player;
+        ports.prefs = &prefs;
+        ports.eq = &app.eq_store();
+        ports.engine = engine.get();
+        ports.bt_ = bt.get();
+        ports.mk = &mk;
+        ports.in = &in;
+        ports.sys = sys.get();
+        sleeper = std::make_unique<Sleeper>(SleepPaths::at(env("FUNEOS_SYS_ROOT", ""), dirs.data, dev_dir), sleep_io);
+        SleepLatch l = sleeper->check_last(sys->battery_capacity());
+        if (l == SleepLatch::Once || l == SleepLatch::Hung)
+            printf("funeos: sleep: last sleep did not return%s\n", l == SleepLatch::Hung ? ", sleep.hung set" : "");
+        sleep_run = std::make_unique<SleepRun>(*sleeper, ports);
+        if (sleep_run->event_fd() >= 0)
+            watch(sleep_run->event_fd());
+    }
+    auto start_sleep = [&](int64_t now, bool menu) {
+        int64_t ms = app.sleep_alarm_ms(now, &alarm_timer);
+        if (!sleep_run->start(now, ms < 0 ? -1 : now + ms, sf.flag))
+            return false;
+        sleep_menu = menu;
+        return true;
+    };
     printf("funeos: start %s%s, debug log %s\n", FUNEOS_VERSION, safe ? ", safe" : "", log_info_on() ? "on" : "off");
     log_info("funeos: present %s, fonts %s, library %s, healthy after %d s\n", p.describe().c_str(), font_dir.c_str(),
              dirs.root.c_str(), mk.healthy_s());
@@ -2513,6 +2595,8 @@ int main(int argc, char** argv)
             limit(sys->next_at());
         if (companion.next_at() >= 0)
             limit(companion.next_at());
+        if (sleep_run && (sleep_run->active() || menu_wait))
+            limit(nms + 20);
         epoll_event ev[8];
         int n = epoll_wait(ep, ev, 8, timeout);
         now = now_ns();
@@ -2622,6 +2706,8 @@ int main(int argc, char** argv)
                 }
                 BtEvent be;
                 while (bt->take(be)) {
+                    if (be.type == BtEvent::Suspended && sleep_run)
+                        sleep_run->bt_suspended(be.volume != 0);
                     if (companion_route(be, companion, app, nms))
                         continue;
                     bt_link.on_event(be, nms);
@@ -2635,6 +2721,7 @@ int main(int argc, char** argv)
                 else if (c >= 0)
                     companion.open(c, kLinkDevDevice, false, nms);
             } else if (companion.owns(fd)) {
+            } else if (sleep_run && fd == sleep_run->event_fd()) {
             } else if (bt_art && fd == bt_art->event_fd()) {
                 BtArtEvent ae;
                 while (bt_art->take(ae))
@@ -2664,6 +2751,7 @@ int main(int argc, char** argv)
             if (e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause)
                 app.cancel_exit();
             if ((e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause) && !app.screen_on() && !app.off_key(e.kind)) {
+                app.note_off_input(nms);
                 continue;
             } else if (e.kind == Ev::MediaPlay) {
                 if (!player.playing())
@@ -2713,6 +2801,47 @@ int main(int argc, char** argv)
         }
         if (app.battery_due(nms))
             app.set_battery(sys ? sys->battery_capacity() : read_battery(battery), nms);
+        if (sleep_run && running && !powered_off) {
+            if (nms >= sleep_flag_at) {
+                sf.flag = access(sleep_flag.c_str(), F_OK) == 0;
+                sleep_flag_at = nms + 5000;
+            }
+            sf.healthy = mk.healthy();
+            sf.latched = sleeper->latched();
+            sf.disabled = sleep_run->disabled();
+            sf.link_hold = bt_link.holding();
+            sf.usb_audio = uac.live() || sys->usb_audio();
+            sf.cable = app.screen_on() || sys->cable();
+            app.set_sleep_facts(sf);
+            if (app.screen_on()) {
+                sleep_run->screen_on();
+                menu_wait = false;
+            }
+            if (app.take_menu_sleep())
+                menu_wait = true;
+            if (menu_wait && !sleep_run->active() && in.all_up()) {
+                menu_wait = false;
+                SleepBlock b = app.sleep_ready(nms, true);
+                if (b != SleepBlock::None)
+                    sleeper->log(std::string("gate ") + sleep_block_name(b));
+                else if (start_sleep(nms, true))
+                    sleeper->clear_latch();
+            } else if (!sleep_run->active() && !app.screen_on()) {
+                SleepBlock b = app.sleep_ready(nms, false);
+                if (b == SleepBlock::None)
+                    start_sleep(nms, false);
+                else if (app.sleep_log_due(b))
+                    sleeper->log(std::string("gate ") + sleep_block_name(b));
+            } else if (sleep_run->active()) {
+                SleepWake w = sleep_run->tick(nms, app.sleep_ready(nms, sleep_menu) == SleepBlock::None);
+                int64_t t = now_ns() / 1000000;
+                if (w.end == SleepEnd::Other)
+                    in.after_wake(t);
+                app.sleep_woke(w, w.end == SleepEnd::Rtc && sys->cable(), alarm_timer, t);
+                if (w.end != SleepEnd::None)
+                    sleep_menu = false;
+            }
+        }
         if (running && !powered_off && app.restart_wanted()) {
             mk.restart();
             running = false;
@@ -2763,6 +2892,8 @@ int main(int argc, char** argv)
         if (st.log_from >= 0)
             st.log(now_ns());
     }
+    if (sleep_run)
+        sleep_run->stop();
     companion.bye(proto::val::BYE_REASON::shutdown, now_ns() / 1000000);
     if (link_dev >= 0) {
         close(link_dev);

@@ -37,6 +37,7 @@ public:
     bool leave(UsbLeave why);
     bool take(UsbEvent& e);
     bool audio_up() const { return current_ == UsbMode::Audio; }
+    bool unplugged() const { return read_state() == "DISCONNECTED"; }
 
 private:
     void apply();

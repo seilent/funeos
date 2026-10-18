@@ -1,0 +1,62 @@
+#pragma once
+#include <cstdint>
+#include <string>
+
+namespace fd {
+
+struct SleepPaths {
+    std::string state, count, epoch, alarm, log, hung;
+    static SleepPaths at(const std::string& root, const std::string& data_dir, const std::string& dev_dir);
+};
+
+class SleepIo {
+public:
+    virtual ~SleepIo() {}
+    virtual int put(const std::string& path, const std::string& data) = 0;
+    virtual std::string get(const std::string& path) = 0;
+    virtual int64_t boot_ms() = 0;
+    virtual int64_t mono_ms() = 0;
+    virtual int64_t wall() = 0;
+    virtual void sync() = 0;
+};
+
+class RealSleepIo : public SleepIo {
+public:
+    int put(const std::string& path, const std::string& data) override;
+    std::string get(const std::string& path) override;
+    int64_t boot_ms() override;
+    int64_t mono_ms() override;
+    int64_t wall() override;
+    void sync() override;
+};
+
+enum class SleepCause : uint8_t { Rtc, Other };
+enum class SleepLatch : uint8_t { None, Once, Hung, Battery };
+
+constexpr size_t kSleepLogCap = 64 * 1024;
+constexpr int kSleepBatteryDead = 5;
+
+class Sleeper {
+public:
+    Sleeper(const SleepPaths& p, SleepIo& io) : p_(p), io_(io) {}
+    const SleepPaths& paths() const { return p_; }
+    SleepIo& io() { return io_; }
+    SleepLatch check_last(int battery);
+    bool latched() const;
+    void clear_latch();
+    void returned();
+    int disarm();
+    int arm(int64_t at);
+    int64_t epoch();
+    int write_count(const std::string& count);
+    int enter();
+    SleepCause cause(int64_t alarm);
+    void log(const std::string& line);
+
+private:
+    SleepPaths p_;
+    SleepIo& io_;
+    bool boot_off_ = false;
+};
+
+}

@@ -432,6 +432,7 @@ demo() {
     "$out/host/funeos" --scan "$out/demo/root" "$out/demo/data" "$out/demo" > /dev/null
     echo 72 > "$out/demo/battery"
     echo 8 > "$out/demo/battery-low"
+    echo 100 > "$out/demo/battery-full"
 }
 
 demo_large() {
@@ -474,7 +475,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     sheet:500:album sheet:500:albums sheet:500:qp sheet:500:qplong sheet:500:songs sheet:500:genres
     sheet:500:playlists hold:300 hold:600 t13:120 t13:400
     t13x:80 t14:150:albums t14:500:albums t14:500:songs t14x:120:albums np np:1000:4 np:7000 nptitle:1000 npswap:100
-    npswap:250 lyrics:1000 lyrics:100:swap lyrics:250:swap lyrics:1000:long fav:500 fav:500:tap fav:500:off fav:500:card np:1000:1:low queue:150 queue:1500 queue:2500:7 queuex:150 queuex:500 queuesheet:500:3
+    npswap:250 fav:500 fav:500:tap fav:500:off fav:500:card np:1000:1:low queue:150 queue:1500 queue:2500:7 queuex:150 queuex:500 queuesheet:500:3
     queuesheet:500:0 queuesheet:500:1 t8:150:4 t9:250:4 t9:700:4 vol:300 vol:3000 vol:300:home usbdialog:150
     usbdialog:500 storage:500 storage:500:leave storage:500:poweroff note:500:0 note:500:1 note:500:2 note:500:3
     note:500:4 lowbatt:500 powerusb:500 toast:150 toast:2000 settings:500 settings:500:8 settings:500:bottom
@@ -555,6 +556,10 @@ wifi_list=(wifi:500:row wifi:500:starting wifi:500:scanning wifi:500:none wifi:5
 lymode_list=(lymode:1000:short lymode:1000:long lymode:1000:cjk lymode:1000:accent lymode:1000:before lymode:1000:none
     lymode:1000:idtag lymode:1000:pending lymode:1000:plain settings:500:editkey:saverlyrics:1)
 shot_list+=("${lymode_list[@]}" lysaver:1000:short lysaver:1000:long lysaver:1000:cjk)
+lyind_list=(lyind:1000:short lyind:1000:longtitle lyind:1000:longnext lyind:1000:nonext lyind:1000:pending
+    lyind:1000:plain lyind:1000:none lyind:1000:idle lyind:1000:mode lyind:1000:bt lyind:1000:white
+    lyind:1000:fullstatus lyind:1000:fullstatus:nopct)
+shot_list+=("${lyind_list[@]}")
 
 large_list=()
 [[ $board == v1 ]] && large_list=(home qp:1000 hub hub:albums hub:songs hub:songs:9 hub:songs:1100 hub:genres hub:genres:2
@@ -581,7 +586,7 @@ large_list=()
     plview:500:sheet props:500:flac props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus nav:500:hub
     nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard "${wifi_list[@]}")
 
-[[ $board == v1 ]] && large_list+=("${lymode_list[@]}")
+[[ $board == v1 ]] && large_list+=("${lymode_list[@]}" "${lyind_list[@]}")
 
 big_list=(big-songs-9995=hub:songs:@#9997 big-songs-11110=hub:songs:@#11109 big-songs-4440=hub:songs:@#4439
     big-songs-end-play=hub:songs:@end:play big-album=album:2500:1:@end big-artist-songs=artist:2500:1:@end:songs
@@ -594,16 +599,20 @@ shot() {
     local bin=$1 file=$2 screen=$3 size=${4:-}
     local bat=$out/demo/battery d=$out/demo
     [[ $screen == *:low ]] && bat=$out/demo/battery-low
+    [[ $screen == lyind:*:fullstatus* ]] && bat=$out/demo/battery-full
+    local bdimg=a
+    [[ $screen == lyind:*:white ]] && bdimg=white
     local bd=$out/fixtures/img/bd${bdw}
     [[ $screen == props:* ]] && d=$out/demo-props
     [[ $screen == big:* ]] && d=$out/demo-big screen=${screen#big:}
     d=$d$size
     local art=$d/art
     [[ $screen == bd* ]] && art=$d/art-bd
+    [[ $screen == lyind:*:white ]] && art=$d/art-white
     FUNEOS_FONTS=$out/fonts FUNEOS_FALLBACK_DIR=$fall FUNEOS_LIBRARY_ROOT=$d/root \
         FUNEOS_DATA_DIR=$d/data FUNEOS_ART_DIR=$art FUNEOS_SHOT=$file FUNEOS_SHOT_SCREEN=$screen \
         FUNEOS_BATTERY=$bat FUNEOS_SHOT_PHONE_ART=$out/fixtures/img/cover200.jpg \
-        FUNEOS_SHOT_BACKDROP=${bd}a.jpg FUNEOS_SHOT_BACKDROP2=${bd}b.jpg $bin
+        FUNEOS_SHOT_BACKDROP=${bd}${bdimg}.jpg FUNEOS_SHOT_BACKDROP2=${bd}b.jpg $bin
 }
 
 shots() {

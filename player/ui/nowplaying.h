@@ -84,8 +84,17 @@ public:
     Scroll& plain_scroll() { return plain_scroll_; }
     pos64 plain_offset() const { return plain_scroll_.pos(); }
     int wraps() const { return wraps_; }
-    int lyric_shown() const { return slot_line_; }
-    const std::string& slot_text() const { return slot_line_ == kNoLyrics ? shown_.next : slot_text_; }
+    int lyric_shown() const { return lyrics_shown() ? line_shown_ : kNoLyrics; }
+    const std::string& lyric_text() const;
+    bool mark_shown() const { return !variant_ && !lyrics_mode_ && mark_; }
+    void shot_text(const std::string& title, const std::string& next, bool set_next)
+    {
+        if (!title.empty())
+            shown_.title = title;
+        if (set_next)
+            shown_.next = next;
+        dirty_ = true;
+    }
     uint32_t shown_track() const { return variant_ ? kNone : shown_.track; }
     void favorite_changed(int64_t now)
     {
@@ -136,9 +145,10 @@ private:
     int lyric_index() const;
     int lyric_line(int64_t now);
     void step_lyrics(int64_t now);
-    fx slot_alpha(int64_t now) const;
+    fx line_alpha(int64_t now) const;
+    int draw_mark(Canvas& c, const Look& l, int base);
     bool has_lyrics() const;
-    bool plain_shown() const { return lyrics_shown() && slot_line_ == kNoLyrics && has_lyrics(); }
+    bool plain_shown() const { return lyrics_shown() && line_shown_ == kNoLyrics && has_lyrics(); }
     fx lyrics_bottom(fx pitch) const;
     void draw_lyrics(Canvas& c, const Look& l, int64_t now);
     const std::vector<std::string>& wrapped(int i, bool big);
@@ -183,7 +193,7 @@ private:
     const PhoneArt* art_ = nullptr;
     const Favorites* favs_ = nullptr;
     const Lyrics* lyrics_ = nullptr;
-    int slot_line_ = kNoLyrics, slot_old_line_ = kNoLyrics;
+    int line_shown_ = kNoLyrics, line_old_ = kNoLyrics;
     bool lyrics_mode_ = false;
     Scroll plain_scroll_;
     Velocity plain_vel_;
@@ -197,9 +207,9 @@ private:
     const SizeTable* wrap_size_ = nullptr;
     int wraps_ = 0;
     std::string wrap_next_;
-    uint32_t slot_track_ = kNone;
-    std::string slot_text_, slot_old_;
-    int64_t slot_at_ = -1, line_due_ = -1;
+    uint32_t line_track_ = kNone;
+    bool mark_ = false;
+    int64_t line_at_ = -1, line_due_ = -1;
     BtSend* send_ = nullptr;
     bool variant_ = false;
     bool dirty_ = true;

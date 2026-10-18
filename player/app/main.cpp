@@ -1633,14 +1633,6 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         acts.push_back({at, [&app, y](int t) { app.event({Ev::TouchDown, t, fx_int(30), y}, t); }});
         acts.push_back({at + 100, [&app, to, y](int t) { app.event({Ev::TouchMove, t, to, y}, t); }});
         end = at + 100 + num(1, 500);
-    } else if (kind == "lyrics") {
-        int at = now_playing(1, 3) + 1000;
-        std::string how = f.size() > 2 ? f[2] : "";
-        if (how == "swap" || how == "long") {
-            int64_t to = how == "swap" ? 5000 : 10000;
-            acts.push_back({at, [&player, to](int) { player.seek_ms(to); }});
-        }
-        end = at + num(1, 1000);
 #ifndef FD_ALSA
     } else if (kind == "lymode" || kind == "lysaver") {
         bool mode = kind == "lymode";
@@ -1661,6 +1653,44 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             acts.push_back({at + 300, [&app](int) { app.shot_plain_middle(); }});
             at += 300;
         }
+        end = at + num(1, 1000);
+    } else if (kind == "lyind") {
+        std::string how = f.size() > 2 ? f[2] : "short";
+        bool full = how == "fullstatus";
+        if (full) {
+            Prefs pr = shot_prefs.get();
+            pr.battery_percent = !(f.size() > 3 && f[3] == "nopct");
+            shot_prefs.set(pr, 0);
+            app.set_prefs(&shot_prefs);
+            if (board::kHasWifi) {
+                app.set_wifi(&shot_wifi_send);
+                acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
+            }
+            acts.push_back({500, [&app](int) { app.shot_bt_glyph(); }});
+        }
+        if (how == "white" && snap)
+            shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
+        if (how == "bt") {
+            app.set_bt(&shot_bt_send);
+            app.force_bt_scope(true);
+        }
+        int at = now_playing(1, 3) + 1000;
+        std::string lrc = how == "pending" || how == "plain" || how == "none" ? how : "short";
+        bool mode = how == "mode";
+        acts.push_back({at, [&app, lrc, mode](int) { app.shot_lyrics(shot_lyric(lrc), mode); }});
+        if (how == "longtitle")
+            acts.push_back({at + 10, [&app](int) { app.shot_np_text("Gypsy jigs in quaggy yards", "", false); }});
+        else if (how == "longnext")
+            acts.push_back({at + 10, [&app](int) {
+                                app.shot_np_text("", "A next track title long enough to run under the mark", true);
+                            }});
+        else if (how == "nonext")
+            acts.push_back({at + 10, [&app](int) { app.shot_np_text("", "", true); }});
+        else if (how == "bt")
+            acts.push_back({at + 10, [&app](int t) { shot_model(app, {"active"}, t); }});
+        at += 10;
+        if (how == "idle")
+            at += (int)((tok::motion_idle + tok::motion_idleFade) >> kFxBits) + 200;
         end = at + num(1, 1000);
 #endif
     } else if (kind == "nptitle" || kind == "npswap") {
@@ -2080,7 +2110,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
-                        "nptitle:MS, npswap:MS, lyrics:MS[:swap|long], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
+                        "nptitle:MS, npswap:MS, lyind:MS[:CASE], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], toast:MS, kb:MS[:STATE[:ARGS]][:lime|yellow], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag; "

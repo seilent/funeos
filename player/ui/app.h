@@ -202,6 +202,15 @@ public:
 #ifndef FD_ALSA
     void shot_lyrics(Lyrics l, bool mode);
     void shot_plain_middle();
+    void shot_np_text(const std::string& title, const std::string& next, bool set_next)
+    {
+        np_.shot_text(title, next, set_next);
+    }
+    void shot_bt_glyph()
+    {
+        bt_glyph_ = true;
+        np_.invalidate();
+    }
 #endif
     void set_scan(bool scanning, int found) { hub_.set_scan(scanning, found); }
     void set_sys(SysLink* s) { sys_ = s; }

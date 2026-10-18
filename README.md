@@ -1,6 +1,9 @@
 # funeos
 
-A music player firmware for the Hidizs AP80, in place of the stock HiBy OS player.
+A music player firmware for the TempoTec V1, in place of the stock player. It also builds for the Hidizs AP80.
+
+Initially developed with the AP80 in mind, but I bought a TempoTec V1 and it's simply the better device. AP80 support
+will be added after the release, and other devices once I have them.
 
 ## Screenshots
 
@@ -29,7 +32,7 @@ Captured on the AP80.
 - Parametric EQ up to 10 bands, AutoEQ profiles from the SD card
 - 10 band graphic EQ, automatic preamp. Settings > Output > EQ > Mode
 - Named EQ presets, renamed on the device. Settings > Output > EQ > Save preset, Rename preset
-- ES9218 digital filter, balance, max volume and power on volume. Settings > Output
+- DAC digital filter, balance, max volume and power on volume. Settings > Output
 - Volume steps from -66 dB, 1 dB steps, then 0.5 dB at the top (TempoTec V1)
 - DRE on or off (TempoTec V1). Settings > Output > DRE
 - Larger rows and text (TempoTec V1). Settings > Display > Size
@@ -50,6 +53,34 @@ Captured on the AP80.
 
 ## Controls
 
+TempoTec V1:
+
+| Input | Action |
+|---|---|
+| Previous / next | Move focus. Previous or next track on now playing |
+| Previous / next hold | Keep moving focus. As above on now playing |
+| Play | Select. Play/pause on now playing |
+| Play double press | Back. Closes menus and now playing, ends a settings or EQ edit |
+| Play hold | Menu for the focused row. Repeat on now playing |
+| Volume up / down | Previous or next pivot on pages with pivots, hold for the volume overlay. Volume elsewhere |
+| Power | Screen off and on |
+| Power double press | Now playing, and back |
+| Power hold 2 s | Power menu |
+
+Touch, on both devices:
+
+| Input | Action |
+|---|---|
+| Tap | Select |
+| Progress line on now playing | Tap or drag to seek |
+| Play ring on home | Shuffle the library |
+| Heart on now playing | Add or remove the favorite |
+| Long press on a row or tile | Menu: play next, add to queue, add to playlist, pin to Quickplay, track info on songs |
+| Long press on the title on now playing | Track info: format, rate, bit depth, bitrate, size, path |
+| Page title tap | Back. Up one folder in folders |
+
+Hidizs AP80:
+
 | Input | Action |
 |---|---|
 | Knob turn | Move focus. Volume on now playing and with the screen off (Settings > Power > Lock knob) |
@@ -62,28 +93,7 @@ Captured on the AP80.
 | Play hold | Volume. Repeat on now playing |
 | Previous / next | Previous or next track. Switch pivots on home and on pages with pivots, settings included except during an edit |
 | Previous / next hold | Seek. On now playing previous hold is shuffle, next hold adds or removes the favorite |
-| Progress line on now playing | Tap or drag to seek |
-| Play ring on home | Shuffle the library |
-| Heart on now playing | Add or remove the favorite |
-| Long press on a row or tile | Menu: play next, add to queue, add to playlist, pin to Quickplay, track info on songs |
-| Long press on the title on now playing | Track info: format, rate, bit depth, bitrate, size, path |
 | In-line remote | Previous, play/pause, next. Rewind and fast forward seek |
-| Page title tap | Back. Up one folder in folders |
-
-TempoTec V1, no knob. Touch works too:
-
-| Input | Action |
-|---|---|
-| Touch | Everything the knob does |
-| Previous / next | Move focus. Previous or next track on now playing |
-| Previous / next hold | Keep moving focus. As above on now playing |
-| Play | Select. Play/pause on now playing |
-| Play double press | Back. Closes menus and now playing, ends a settings or EQ edit |
-| Play hold | Menu for the focused row. Repeat on now playing |
-| Volume up / down | Previous or next pivot on pages with pivots, hold for the volume overlay. Volume elsewhere |
-| Power | Screen off and on |
-| Power double press | Now playing, and back |
-| Power hold 2 s | Power menu |
 
 With a phone or headset connected, the Bluetooth page closes only on play or the page title held 2 s, on both devices.
 
@@ -92,47 +102,65 @@ Volume with the screen off (Settings > Power > Lock knob). Settings > Power > Pl
 ## To Do
 
 - Native DSD
-- Tempotec V1 support
 
 ## Install
 
-1. Download `update.upt` from the [releases](https://github.com/seilent/funeos/releases).
-2. Copy it to the root of the SD card.
-3. Run the firmware update in the stock player.
-
-ADB is on at boot: `adb -s 0123456789ABCDEF shell`.
-
-### TempoTec V1
-
-1. Download `v1.upt` from the releases.
+1. Download `v1.upt` from the [releases](https://github.com/seilent/funeos/releases).
 2. Copy it to the root of the SD card. Keep no `update.upt` on a card used in the V1, its recovery flashes that file too.
 3. Run the firmware update in the stock player.
 
 ADB is on at boot, the serial starts with `ingenic_`.
 
+### Hidizs AP80
+
+The releases have no AP80 image. Build `update.upt` (see Build), copy it to the root of the SD card and run the
+firmware update in the stock player.
+
+ADB is on at boot: `adb -s 0123456789ABCDEF shell`.
+
 ## Back to Stock
 
-Download "AP80 V2.3 Firmware" from the [Hidizs download center](https://www.hidizs.net/pages/download-center), copy it
-to the SD card root as `update.upt` (remove any `ap80.upt` there), then Settings > System > About > Update firmware.
+Download V1.2 from the [TempoTec firmware page](https://www.tempotec.net/pages/firmware-download) (the V1.2 "Click
+here" folder holds `v1.upt`), copy `v1.upt` to the SD card root and start recovery with the hardware buttons. From
+ADB: `bootmode.sh Recovery; reboot` with the image on the card.
 
-From ADB: `echo recovery > /proc/jz/reset/reset; reboot` with the image on the card.
-
-TempoTec V1: download V1.2 from the [TempoTec firmware page](https://www.tempotec.net/pages/firmware-download) (the
-V1.2 "Click here" folder holds `v1.upt`), copy `v1.upt` to the SD card root and start recovery with the hardware
-buttons. From ADB: `bootmode.sh Recovery; reboot` with the image on the card.
+AP80: download "AP80 V2.3 Firmware" from the [Hidizs download center](https://www.hidizs.net/pages/download-center),
+copy it to the SD card root as `update.upt` (remove any `ap80.upt` there), then Settings > System > About > Update
+firmware. From ADB: `echo recovery > /proc/jz/reset/reset; reboot` with the image on the card.
 
 ## Crash Loop
 
-Three crashes in a row before funeos has run 10 minutes: the AP80 reboots into recovery, which flashes the
-`update.upt` on the SD card. With no image there it reboots and tries again, so put the stock image on the card.
+Three crashes in a row before funeos has run 10 minutes reboot the V1 into recovery once, which flashes the `v1.upt`
+on the SD card. If the same build crashes three more times, funeos stays off, ADB stays up and the screen asks for
+the stock `v1.upt` and the button recovery.
 
-TempoTec V1: three crashes in a row reboot into recovery once, which flashes the `v1.upt` on the SD card. If the same
-build crashes three more times, funeos stays off, ADB stays up and the screen asks for the stock `v1.upt` and the
-button recovery.
+AP80: three crashes in a row reboot into recovery, which flashes the `update.upt` on the SD card. With no image there
+it reboots and tries again, so put the stock image on the card.
 
 ## Build
 
-On x86 Linux with podman and the stock firmware `update.upt`:
+On x86 Linux with podman and the stock firmware `v1.upt` in `work/tempotec-v1/v1.upt`:
+
+```bash
+kernel/fetch.sh
+kernel/build.sh all
+player/bt/build.sh
+BOARD=v1 player/build.sh
+build/fw-v1.sh all
+```
+
+The scripts fetch the Bootlin musl toolchain and every source by pinned sha256 into `$FUNEOS_CACHE` (default
+`~/.cache/funeos`). `player/build.sh` builds the host and MIPS `funeos`, runs the tests on the host and writes
+screenshots to `player/out/v1/shots/`. `player/dev/device-test.sh` runs the MIPS tests on the device over ADB.
+`build/fw-v1.sh all` (passwordless `sudo -n`) writes `work/out/v1.upt` and checks it against stock.
+
+The V1 kernel builds from Ingenic's X1600 SDK (`kernel/fetch.sh` downloads it, about 1 GB) with `kernel/build.sh` in a
+podman container, output beside the checkout in `<checkout>-kernel-out` (`FUNEOS_KERNEL_OUT`). `build/fw-v1.sh`
+puts that kernel in the image with every module set of `kernel/modules.tsv`. `FUNEOS_V1_KERNEL` picks another kernel
+output, `FUNEOS_V1_SETS` the sets (`audio-card` needs `audio-core`, empty for the kernel set only).
+`FUNEOS_V1_KERNEL=stock` keeps the stock kernel and modules.
+
+AP80, with its stock `update.upt`:
 
 ```bash
 build/fw.sh image
@@ -142,20 +170,8 @@ player/build.sh
 build/fw.sh all
 ```
 
-The scripts fetch the Bootlin musl toolchain and every source by pinned sha256 into `$FUNEOS_CACHE` (default
-`~/.cache/funeos`). `player/build.sh` builds the host and MIPS `funeos`, runs the tests on the host and writes screenshots to
-`player/out/shots/`. `player/dev/device-test.sh` runs the MIPS tests on the AP80 over ADB. `build/fw.sh all` writes
-`work/out/funeos-player.upt`. `build/kverify.sh` (passwordless `sudo -n`, the `nandsim` module) mounts each image
-and checks it against stock.
-
-TempoTec V1: `kernel/fetch.sh` once, then `kernel/build.sh all`, `BOARD=v1 player/build.sh` and `build/fw-v1.sh all`
-(passwordless `sudo -n`) writes `work/out/v1.upt` from the stock `work/tempotec-v1/v1.upt` and checks it against stock.
-
-The V1 kernel builds from Ingenic's X1600 SDK (`kernel/fetch.sh` downloads it, about 1 GB) with `kernel/build.sh` in a
-podman container, output beside the checkout in `<checkout>-kernel-out` (`FUNEOS_KERNEL_OUT`). `build/fw-v1.sh`
-puts that kernel in the image with every module set of `kernel/modules.tsv`. `FUNEOS_V1_KERNEL` picks another kernel
-output, `FUNEOS_V1_SETS` the sets (`audio-card` needs `audio-core`, empty for the kernel set only).
-`FUNEOS_V1_KERNEL=stock` keeps the stock kernel and modules.
+`build/fw.sh all` writes `work/out/funeos-player.upt`, the AP80 `update.upt`. `build/kverify.sh` (passwordless
+`sudo -n`, the `nandsim` module) mounts each image and checks it against stock.
 
 ## License
 

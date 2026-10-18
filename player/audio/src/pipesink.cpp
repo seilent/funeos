@@ -130,12 +130,19 @@ bool PipeSink::open(const PcmFormat& in, SinkInfo& info)
     info.channels = 2;
     info.period = kStep;
     info.buffer = kStep * 4;
+    tpdf_.s = kPipeSeed;
     open_ = true;
     drained_ = false;
     return true;
 }
 
-uint32_t PipeSink::convert(const int32_t* q27, uint32_t frames, PipeFormat f, int32_t gain, uint8_t* out)
+Tpdf* PipeSink::dither(int32_t gain)
+{
+    return of_ == OutFormat::S16 && !rs_.active() && gain == (1 << 29) ? nullptr : &tpdf_;
+}
+
+uint32_t PipeSink::convert(const int32_t* q27, uint32_t frames, PipeFormat f, int32_t gain, uint8_t* out,
+                           Tpdf* dither)
 {
     uint32_t n = frames * 2;
     bool unity = gain == (1 << 29);
@@ -143,6 +150,8 @@ uint32_t PipeSink::convert(const int32_t* q27, uint32_t frames, PipeFormat f, in
         int16_t* o = reinterpret_cast<int16_t*>(out);
         for (uint32_t i = 0; i < n; i++) {
             int64_t v = unity ? q27[i] : (int64_t(q27[i]) * gain) >> 29;
+            if (dither)
+                v += dither->next() >> 4;
             o[i] = int16_t(sat((v + (1 << 11)) >> 12, -32768, 32767));
         }
         return n * 2;
@@ -193,7 +202,7 @@ bool PipeSink::retune(const PcmFormat& in, SinkInfo& info)
         return false;
     uint32_t m = rs_.flush(res_, kOutCap);
     if (m)
-        push(bytes_, convert(res_, m, cur_.format, gain_now_, bytes_));
+        push(bytes_, convert(res_, m, cur_.format, gain_now_, bytes_, dither(gain_now_)));
     if (!rs_.setup(in.rate, cur_.rate))
         return false;
     in_ = in;
@@ -237,7 +246,7 @@ int PipeSink::write(const void* data, uint32_t frames)
             uint32_t used = 0;
             uint32_t m = rs_.run(q27_ + size_t(at) * 2, n - at, res_, kOutCap, &used);
             at += used;
-            if (m && !push(bytes_, convert(res_, m, cur_.format, gain, bytes_))) {
+            if (m && !push(bytes_, convert(res_, m, cur_.format, gain, bytes_, dither(gain)))) {
                 uint64_t out = left_ / frame_bytes(cur_.format);
                 unsent_ = uint32_t(out * in_.rate / cur_.rate) + (frames - done - at);
                 return -1;
@@ -286,7 +295,7 @@ void PipeSink::drain()
     if (open_ && cur_.pcm >= 0 && !lost_.load()) {
         uint32_t m = rs_.flush(res_, kOutCap);
         if (m)
-            push(bytes_, convert(res_, m, cur_.format, gain_now_, bytes_));
+            push(bytes_, convert(res_, m, cur_.format, gain_now_, bytes_, dither(gain_now_)));
     }
     int64_t until = now_ms() + 3000;
     int queued = 1;

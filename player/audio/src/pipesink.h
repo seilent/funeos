@@ -2,6 +2,7 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include "dither.h"
 #include "resample.h"
 #include "sink.h"
 
@@ -42,7 +43,8 @@ public:
     void close() override;
     uint32_t xruns() const override { return xruns_; }
 
-    static uint32_t convert(const int32_t* q27, uint32_t frames, PipeFormat f, int32_t gain, uint8_t* out);
+    static uint32_t convert(const int32_t* q27, uint32_t frames, PipeFormat f, int32_t gain, uint8_t* out,
+                            Tpdf* dither);
     static uint32_t frame_bytes(PipeFormat f) { return f == PipeFormat::S16 ? 4 : 8; }
 
 private:
@@ -50,6 +52,7 @@ private:
     uint32_t pipe_delay();
     void command(const char* c);
     bool push(const uint8_t* p, size_t n);
+    Tpdf* dither(int32_t gain);
 
     std::mutex mu_;
     std::atomic<uint32_t> seq_{0};
@@ -64,6 +67,7 @@ private:
     OutFormat of_ = OutFormat::S16;
     std::atomic<int32_t> gain_{0};
     int32_t gain_now_ = 0;
+    Tpdf tpdf_{kPipeSeed};
     std::atomic<uint32_t> pcm_delay_{0}, frames_{0};
     std::atomic<bool> lost_{false};
     std::atomic<bool> attached_{false};

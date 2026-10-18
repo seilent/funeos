@@ -70,9 +70,7 @@ int replay_gain(const LibTrack& t, ReplayGain mode)
     int peak = album ? t.album_peak : t.track_peak;
     if (g == kNoGain)
         return 0;
-    if (peak)
-        g = std::min(g, (int)std::floor(-2000.0 * std::log10((double)peak / kPeakOne)));
-    return g;
+    return std::min(g, (int)std::floor(-2000.0 * std::log10((double)(peak ? peak : kPeakOne) / kPeakOne)));
 }
 
 bool album_continues(const LibTrack& a, const LibTrack& b, const char* title)

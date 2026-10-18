@@ -3,6 +3,7 @@
 #include <cstring>
 #include <sys/mman.h>
 #include <unistd.h>
+#include "dither.h"
 #include "dsdrate.h"
 #include "engine.h"
 #include "thread.h"
@@ -349,6 +350,7 @@ void Engine::output_loop()
     const EqRateRow* row = nullptr;
     EqState eqst;
     eq_reset(eqst);
+    Tpdf tpdf{kEngineSeed};
     EqSet* retire_pending = nullptr;
 
     bool anchored = false;
@@ -550,8 +552,10 @@ void Engine::output_loop()
             }
             if (info.format == OutFormat::S16) {
                 int16_t* o = reinterpret_cast<int16_t*>(outbuf_);
+                bool dither = !sink_->dac();
                 for (uint32_t i = 0; i < samples; i++)
-                    o[i] = int16_t(sat((int64_t(w[i]) + (1 << 10)) >> 11, -32768, 32767));
+                    o[i] = int16_t(sat((int64_t(w[i]) + (dither ? tpdf.next() >> 5 : 0) + (1 << 10)) >> 11, -32768,
+                                       32767));
             } else if (info.format == OutFormat::S24) {
                 int32_t* o = reinterpret_cast<int32_t*>(outbuf_);
                 for (uint32_t i = 0; i < samples; i++)
@@ -607,6 +611,7 @@ void Engine::output_loop()
             return false;
         if (!sink_->open(f, si))
             return false;
+        tpdf.s = kEngineSeed;
         if (dop && (!sink_->dac() || si.format == OutFormat::S16)) {
             sink_->close();
             return false;

@@ -69,21 +69,8 @@ static void dac_power_up(void)
 	out_set(1);
 }
 
-static int codec_board_ot_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+static void route_on(int val)
 {
-	int val = ucontrol->value.integer.value[0];
-
-	mutex_lock(&out_lock);
-	if (out_shutdown) {
-		mutex_unlock(&out_lock);
-		return 0;
-	}
-	if ((val == ROUTE_HP && codec_board_ot == ROUTE_HEADSET) ||
-	    (val == ROUTE_HEADSET && codec_board_ot == ROUTE_HP) || val == codec_board_ot) {
-		mutex_unlock(&out_lock);
-		return 0;
-	}
-
 	switch (val) {
 	case ROUTE_HP:
 	case ROUTE_HEADSET:
@@ -105,7 +92,45 @@ static int codec_board_ot_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem
 		out_set(0);
 		break;
 	}
+}
+
+static int codec_board_ot_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	int val = ucontrol->value.integer.value[0];
+
+	mutex_lock(&out_lock);
+	if (out_shutdown) {
+		mutex_unlock(&out_lock);
+		return 0;
+	}
+	if ((val == ROUTE_HP && codec_board_ot == ROUTE_HEADSET) ||
+	    (val == ROUTE_HEADSET && codec_board_ot == ROUTE_HP) || val == codec_board_ot) {
+		mutex_unlock(&out_lock);
+		return 0;
+	}
+	route_on(val);
 	codec_board_ot = val;
+	mutex_unlock(&out_lock);
+	return 0;
+}
+
+static int codec_board_suspend_pre(struct snd_soc_card *card)
+{
+	mutex_lock(&out_lock);
+	if (!out_shutdown) {
+		out_set(0);
+		msleep(20);
+		gpio_set_value(GPIO_DAC_PWR_EN, 0);
+	}
+	mutex_unlock(&out_lock);
+	return 0;
+}
+
+static int codec_board_resume_post(struct snd_soc_card *card)
+{
+	mutex_lock(&out_lock);
+	if (!out_shutdown && codec_board_ot >= ROUTE_HP && codec_board_ot <= ROUTE_SPDIF)
+		route_on(codec_board_ot);
 	mutex_unlock(&out_lock);
 	return 0;
 }
@@ -212,6 +237,8 @@ static struct snd_soc_card codec_snd_card = {
 	.num_links = ARRAY_SIZE(codec_board_dais),
 	.controls = codec_board_controls,
 	.num_controls = ARRAY_SIZE(codec_board_controls),
+	.suspend_pre = codec_board_suspend_pre,
+	.resume_post = codec_board_resume_post,
 };
 
 static int playback_xtal(void)

@@ -963,8 +963,6 @@ static int hbc3000_remove(struct platform_device *pdev)
 	return 0;
 }
 
-// The FPGA loses its power, and with it its configuration, in a suspend;
-// hbc3000_enable() at the next output change powers and loads it again.
 static int hbc3000_suspend(struct device *dev)
 {
 	struct hbc3000 *h = g_hbc3000;

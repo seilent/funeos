@@ -301,7 +301,8 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
         .u32(t::busyMs, hello_.busy_ms)
         .u64(t::features, hello_.features)
         .u32(t::libRev, hello_.lib_rev)
-        .u32(t::settingsRev, hello_.settings_rev);
+        .u32(t::settingsRev, hello_.settings_rev)
+        .u32(t::snapRev, hello_.snap_rev);
     send(c.type, proto::flagReply, c.seq, w.data(), now);
     open_ = true;
     if (handler_ && fd_ >= 0)

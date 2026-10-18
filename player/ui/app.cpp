@@ -4975,6 +4975,8 @@ LinkSig App::link_sig(int64_t now) const
         s.track = lib->track(i).id;
         if (lyrics_.track == i && !lyrics_.pending && !lib->track(i).sub)
             s.lyrics = lyrics_.lines.empty() ? 0 : 1;
+        if (favs_ && favs_->ready() && !storage_ && link_card_mounted())
+            s.favorite = favs_->has(i) ? 1 : 0;
     }
     s.playing = player_->playing();
     s.shuffle = player_->shuffle();
@@ -5031,6 +5033,8 @@ void App::link_state(LinkWriter& w, uint32_t lib_rev, int64_t now) const
     w.u32(t::sleepLeftS, sleep_at_ > now ? (uint32_t)((sleep_at_ - now + 999) / 1000) : 0);
     if (s.lyrics >= 0)
         w.flag(t::lyrics, s.lyrics != 0);
+    if (s.favorite >= 0)
+        w.flag(t::favorite, s.favorite != 0);
 }
 
 uint8_t App::link_command(const LinkCommand& c, int64_t now)

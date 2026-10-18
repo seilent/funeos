@@ -54,6 +54,7 @@ void LinkServer::open(int fd, const std::string& device, bool refused, int64_t n
     p->gen = ++gen_;
     p->fd = fd;
     hello_.lib_rev = lib_rev();
+    hello_.snap_rev = snap_rev_;
     refresh(now, false, false);
     hello_.settings_rev = settings_rev_;
     p->s = std::make_unique<LinkSession>(fd, hello_, this, now);
@@ -113,13 +114,34 @@ uint32_t LinkServer::lib_rev()
     std::shared_ptr<const Snapshot> s = app_.link_library();
     std::shared_ptr<const PlaylistSet> l = app_.link_lists();
     uint32_t f = app_.link_favorites_rev();
-    if (s != lib_.lock() || l != lists_.lock() || f != fav_rev_) {
+    bool swap = s != lib_.lock();
+    if (swap || l != lists_.lock() || f != fav_rev_) {
         lib_ = s;
         lists_ = l;
         fav_rev_ = f;
         lib_rev_++;
+        if (swap)
+            snap_rev_++;
     }
     return lib_rev_;
+}
+
+uint32_t LinkServer::snap_rev()
+{
+    lib_rev();
+    return snap_rev_;
+}
+
+uint8_t LinkServer::rev_code(const LinkBody& b, bool list, bool need)
+{
+    bool snap = b.has("snapRev");
+    if (snap && list && !b.has("libRev"))
+        return proto::err::badValue;
+    if (snap && !list)
+        return b.u("snapRev") == snap_rev() ? 0 : proto::err::staleRev;
+    if (!b.has("libRev"))
+        return need ? proto::err::staleRev : 0;
+    return b.u("libRev") == lib_rev() ? 0 : proto::err::staleRev;
 }
 
 void LinkServer::tick(Peer& p, int64_t now)
@@ -163,6 +185,7 @@ void LinkServer::state(Peer& p, int64_t now)
         return;
     LinkWriter w;
     app_.link_state(w, rev, now);
+    w.u32(proto::tag::STATE::snapRev, snap_rev_);
     if (sig.card_free >= 0)
         w.u32(proto::tag::STATE::cardFreeMiB, (uint32_t)sig.card_free)
             .u32(proto::tag::STATE::cardTotalMiB, (uint32_t)sig.card_total);
@@ -447,6 +470,11 @@ const char* err_text(uint8_t code)
     return "error";
 }
 
+bool list_view(uint8_t view)
+{
+    return view == proto::val::VIEW::playlists || view == proto::val::VIEW::favorites;
+}
+
 }
 
 bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
@@ -521,13 +549,13 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
     namespace r = proto::tag::LibRow;
     if (!c.body.has("view"))
         return proto::err::badValue;
+    uint8_t view = (uint8_t)c.body.u("view");
+    if (uint8_t e = rev_code(c.body, list_view(view), false))
+        return e;
     uint32_t rev = lib_rev();
-    if (c.body.has("libRev") && c.body.u("libRev") != rev)
-        return proto::err::staleRev;
     LinkLib lib = app_.link_lib();
     if (!lib.snap)
         return proto::err::noLibrary;
-    uint8_t view = (uint8_t)c.body.u("view");
     std::string parent = c.body.str("parent");
     LinkView v;
     if (uint8_t e = v.open(lib, view, parent))
@@ -538,7 +566,7 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
     uint64_t count = c.body.has("count") ? c.body.u("count") : v.total();
     uint32_t end = (uint32_t)std::min<uint64_t>(v.total(), offset + count);
     LinkWriter head;
-    head.u32(t::libRev, rev).u8(t::view, view).str(t::parent, parent);
+    head.u32(t::libRev, rev).u8(t::view, view).str(t::parent, parent).u32(t::snapRev, snap_rev_);
     const uint8_t tags[4] = {t::offset, t::total, t::more, t::row};
     LinkRow row;
     uint32_t at = (uint32_t)offset;
@@ -575,10 +603,11 @@ uint8_t LinkServer::play(const LinkCommand& c, int64_t now)
     } else {
         if (!c.body.has("view"))
             return proto::err::badValue;
-        if (!c.body.has("libRev") || c.body.u("libRev") != lib_rev())
-            return proto::err::staleRev;
+        uint8_t view = (uint8_t)c.body.u("view");
+        if (uint8_t e = rev_code(c.body, list_view(view), true))
+            return e;
         LinkView v;
-        if (uint8_t e = v.open(lib, (uint8_t)c.body.u("view"), c.body.str("parent")))
+        if (uint8_t e = v.open(lib, view, c.body.str("parent")))
             return e;
         tracks = v.tracks();
     }
@@ -610,7 +639,7 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
     head.u32(t::rev, sig.queue_rev);
     const uint8_t tags[4] = {t::offset, t::total, t::more, t::item};
     LinkQueueItem it;
-    bool fresh = lyr_rev_ == lib_rev();
+    bool fresh = lyr_rev_ == snap_rev();
     uint32_t at = (uint32_t)offset;
     bool ok = pages(p, proto::msg::QUEUE, head, tags, at, end, sig.slots, [&](uint32_t i, LinkWriter& w) {
         app_.link_queue_item(i, it);

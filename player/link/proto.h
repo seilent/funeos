@@ -41,7 +41,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "2"},
+    {"minor", "3"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -230,6 +230,7 @@ inline constexpr Tag kTags[] = {
     {"HELLO.reply", 13, "features", "u64", Kind::U64, false},
     {"HELLO.reply", 14, "libRev", "u32", Kind::U32, false},
     {"HELLO.reply", 15, "settingsRev", "u32", Kind::U32, false},
+    {"HELLO.reply", 16, "snapRev", "u32", Kind::U32, false},
     {"BYE", 1, "reason", "BYE_REASON", Kind::Enum, false},
     {"BYE", 2, "major", "u16", Kind::U16, false},
     {"BYE", 3, "minor", "u16", Kind::U16, false},
@@ -263,6 +264,8 @@ inline constexpr Tag kTags[] = {
     {"STATE", 28, "volumeStepPct", "u8", Kind::U8, false},
     {"STATE", 29, "lyrics", "bool", Kind::Bool, false},
     {"STATE", 30, "maxVolumePct", "u8", Kind::U8, false},
+    {"STATE", 31, "favorite", "bool", Kind::Bool, false},
+    {"STATE", 32, "snapRev", "u32", Kind::U32, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -292,6 +295,7 @@ inline constexpr Tag kTags[] = {
     {"LIB", 5, "total", "u32", Kind::U32, false},
     {"LIB", 6, "more", "bool", Kind::Bool, false},
     {"LIB", 7, "row", "LibRow", Kind::Rec, true},
+    {"LIB", 8, "snapRev", "u32", Kind::U32, false},
     {"TRANSPORT", 1, "cmd", "TRANSPORT_CMD", Kind::Enum, false},
     {"TRANSPORT", 2, "seekMs", "u32", Kind::U32, false},
     {"TRANSPORT", 3, "on", "bool", Kind::Bool, false},
@@ -320,6 +324,7 @@ inline constexpr Tag kTags[] = {
     {"PLAY", 4, "start", "u32", Kind::U32, false},
     {"PLAY", 5, "shuffle", "bool", Kind::Bool, false},
     {"PLAY", 6, "track", "u64", Kind::U64, true},
+    {"PLAY", 7, "snapRev", "u32", Kind::U32, false},
     {"QUEUE_OP", 1, "cmd", "QUEUE_CMD", Kind::Enum, false},
     {"QUEUE_OP", 2, "rev", "u32", Kind::U32, false},
     {"QUEUE_OP", 3, "offset", "u32", Kind::U32, false},
@@ -332,6 +337,7 @@ inline constexpr Tag kTags[] = {
     {"LIB_GET", 3, "offset", "u32", Kind::U32, false},
     {"LIB_GET", 4, "count", "u32", Kind::U32, false},
     {"LIB_GET", 5, "libRev", "u32", Kind::U32, false},
+    {"LIB_GET", 6, "snapRev", "u32", Kind::U32, false},
     {"ACTION", 1, "cmd", "ACTION_CMD", Kind::Enum, false},
     {"ACTION", 2, "track", "u64", Kind::U64, false},
     {"ART_GET", 1, "track", "u64", Kind::U64, false},
@@ -348,6 +354,7 @@ inline constexpr Tag kTags[] = {
     {"LRC_PUT", 2, "libRev", "u32", Kind::U32, false},
     {"LRC_PUT", 3, "text", "bytes", Kind::Bytes, false},
     {"LRC_PUT", 4, "crc", "u32", Kind::U32, false},
+    {"LRC_PUT", 5, "snapRev", "u32", Kind::U32, false},
     {"LRC_DEL", 1, "track", "u64", Kind::U64, false},
     {"UPD_BEGIN", 1, "board", "str", Kind::Str, false},
     {"UPD_BEGIN", 2, "size", "u32", Kind::U32, false},
@@ -419,12 +426,12 @@ inline constexpr Tag kTags[] = {
     {"ImgEntry", 1, "name", "str", Kind::Str, false},
     {"ImgEntry", 2, "mbid", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 207;
+inline constexpr int kTagCount = 214;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 2;
+inline constexpr int64_t minor = 3;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -644,6 +651,7 @@ inline constexpr uint8_t busyMs = 12;
 inline constexpr uint8_t features = 13;
 inline constexpr uint8_t libRev = 14;
 inline constexpr uint8_t settingsRev = 15;
+inline constexpr uint8_t snapRev = 16;
 }
 namespace BYE {
 inline constexpr uint8_t reason = 1;
@@ -681,6 +689,8 @@ inline constexpr uint8_t volumePct = 27;
 inline constexpr uint8_t volumeStepPct = 28;
 inline constexpr uint8_t lyrics = 29;
 inline constexpr uint8_t maxVolumePct = 30;
+inline constexpr uint8_t favorite = 31;
+inline constexpr uint8_t snapRev = 32;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;
@@ -720,6 +730,7 @@ inline constexpr uint8_t offset = 4;
 inline constexpr uint8_t total = 5;
 inline constexpr uint8_t more = 6;
 inline constexpr uint8_t row = 7;
+inline constexpr uint8_t snapRev = 8;
 }
 namespace TRANSPORT {
 inline constexpr uint8_t cmd = 1;
@@ -764,6 +775,7 @@ inline constexpr uint8_t libRev = 3;
 inline constexpr uint8_t start = 4;
 inline constexpr uint8_t shuffle = 5;
 inline constexpr uint8_t track = 6;
+inline constexpr uint8_t snapRev = 7;
 }
 namespace QUEUE_OP {
 inline constexpr uint8_t cmd = 1;
@@ -780,6 +792,7 @@ inline constexpr uint8_t parent = 2;
 inline constexpr uint8_t offset = 3;
 inline constexpr uint8_t count = 4;
 inline constexpr uint8_t libRev = 5;
+inline constexpr uint8_t snapRev = 6;
 }
 namespace ACTION {
 inline constexpr uint8_t cmd = 1;
@@ -804,6 +817,7 @@ inline constexpr uint8_t track = 1;
 inline constexpr uint8_t libRev = 2;
 inline constexpr uint8_t text = 3;
 inline constexpr uint8_t crc = 4;
+inline constexpr uint8_t snapRev = 5;
 }
 namespace LRC_DEL {
 inline constexpr uint8_t track = 1;

@@ -64,12 +64,13 @@ void LinkServer::lyrics(Peer& p, LinkCommand& c, int64_t now)
         code = proto::err::refused;
     else if (!art_)
         code = proto::err::busy;
-    else if (!c.body.has("track") || (put && (!text || !c.body.has("libRev") || !c.body.has("crc"))))
+    else if (!c.body.has("track") ||
+             (put && (!text || (!c.body.has("libRev") && !c.body.has("snapRev")) || !c.body.has("crc"))))
         code = proto::err::badValue;
     else if (put && text->s.size() > (size_t)proto::lrcMaxBytes)
         code = proto::err::tooBig;
-    else if (put && c.body.u("libRev") != lib_rev())
-        code = proto::err::staleRev;
+    else if (uint8_t e = put ? rev_code(c.body, false, true) : 0)
+        code = e;
     else if (put && crc32((const uint8_t*)text->s.data(), text->s.size()) != (uint32_t)c.body.u("crc"))
         code = proto::err::crc;
     else if (!snap)
@@ -108,7 +109,7 @@ void LinkServer::lyrics(Peer& p, LinkCommand& c, int64_t now)
 
 void LinkServer::lyrics_done(LrcDone& d, int64_t now)
 {
-    if (lyr_rev_ == lib_rev())
+    if (lyr_rev_ == snap_rev())
         for (const auto& f : d.flags)
             lyr_[f.first] = f.second;
     if (d.kind == LrcJob::Probe) {
@@ -147,7 +148,7 @@ void LinkServer::probe_lyrics()
         lyr_held_ = false;
         lyr_asked_.clear();
     }
-    uint32_t rev = lib_rev();
+    uint32_t rev = snap_rev();
     if (rev != lyr_rev_) {
         lyr_rev_ = rev;
         lyr_.clear();

@@ -34,7 +34,7 @@ struct LinkSig {
     bool playing = false, shuffle = false;
     uint32_t queue_rev = 0, slot = 0, slots = 0;
     int64_t position = 0, sleep_at = -1;
-    int battery = -1, lyrics = -1, volume_pct = 0, step_pct = 0, max_pct = 0;
+    int battery = -1, lyrics = -1, favorite = -1, volume_pct = 0, step_pct = 0, max_pct = 0;
     bool charging = false;
     int64_t card_free = -1, card_total = -1;
 
@@ -44,7 +44,7 @@ struct LinkSig {
                repeat == o.repeat && volume == o.volume && max_volume == o.max_volume && playing == o.playing &&
                shuffle == o.shuffle && queue_rev == o.queue_rev && slot == o.slot && slots == o.slots &&
                sleep_at == o.sleep_at && battery == o.battery && charging == o.charging &&
-               card_free == o.card_free && card_total == o.card_total && lyrics == o.lyrics &&
+               card_free == o.card_free && card_total == o.card_total && lyrics == o.lyrics && favorite == o.favorite &&
                step_pct == o.step_pct && max_pct == o.max_pct;
     }
 };
@@ -116,6 +116,8 @@ private:
     void art_reply(Peer& p, const LinkCommand& c, uint32_t offset, bool has_have, uint32_t have, int64_t now);
     Peer* peer(uint32_t gen);
     uint32_t lib_rev();
+    uint32_t snap_rev();
+    uint8_t rev_code(const LinkBody& b, bool list, bool need);
     bool feature(int bit) const { return (hello_.features >> bit) & 1; }
     void refresh(int64_t now, bool settings_due, bool schema_due);
     void settings(Peer& p, int64_t now);
@@ -130,7 +132,7 @@ private:
                uint32_t total, const std::function<void(uint32_t, LinkWriter&)>& rec, int64_t now);
 
     struct Pending {
-        uint32_t id = 0, gen = 0, offset = 0, count = 0, have = 0;
+        uint32_t id = 0, gen = 0, offset = 0, count = 0, have = 0, rev = 0;
         bool has_have = false;
         LinkCommand c;
     };
@@ -150,7 +152,7 @@ private:
     std::vector<std::unique_ptr<Peer>> peers_;
     Peer* ticking_ = nullptr;
     int ep_ = -1;
-    uint32_t gen_ = 0, lib_rev_ = 0, sent_rev_ = 0, fav_rev_ = 0;
+    uint32_t gen_ = 0, lib_rev_ = 0, snap_rev_ = 0, sent_rev_ = 0, fav_rev_ = 0;
     std::weak_ptr<const Snapshot> lib_;
     std::weak_ptr<const PlaylistSet> lists_;
     std::vector<int> gone_;

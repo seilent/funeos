@@ -17,7 +17,7 @@ struct LinkHello {
     uint16_t screen_w = 0, screen_h = 0, backdrop_w = 0, backdrop_h = 0;
     uint32_t idle_ms = (uint32_t)proto::keepaliveIdleMs, busy_ms = (uint32_t)proto::keepaliveBusyMs;
     uint64_t features = 0;
-    uint32_t lib_rev = 0, settings_rev = 0;
+    uint32_t lib_rev = 0, settings_rev = 0, snap_rev = 0;
 };
 
 struct LinkCommand {

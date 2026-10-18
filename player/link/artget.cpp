@@ -62,7 +62,7 @@ void LinkServer::art_get(Peer& p, LinkCommand& c, int64_t now)
     uint32_t offset = (uint32_t)std::min<uint64_t>(c.body.u("offset"), UINT32_MAX);
     bool has_have = c.body.has("have");
     uint32_t have = (uint32_t)c.body.u("have");
-    if (art_cache_.ok && art_cache_.track == id && art_cache_.px == px && art_cache_.rev == lib_rev()) {
+    if (art_cache_.ok && art_cache_.track == id && art_cache_.px == px && art_cache_.rev == snap_rev()) {
         art_reply(p, c, offset, has_have, have, now);
         return;
     }
@@ -77,6 +77,7 @@ void LinkServer::art_get(Peer& p, LinkCommand& c, int64_t now)
     q.offset = offset;
     q.have = have;
     q.has_have = has_have;
+    q.rev = snap_rev();
     q.c.type = c.type;
     q.c.flags = c.flags;
     q.c.seq = c.seq;
@@ -88,18 +89,18 @@ void LinkServer::art_get(Peer& p, LinkCommand& c, int64_t now)
 
 void LinkServer::art_get_done(GetDone& d, int64_t now)
 {
-    if (d.code == GetCode::Ok) {
-        art_cache_.ok = true;
-        art_cache_.track = d.track;
-        art_cache_.rev = lib_rev();
-        art_cache_.px = d.px;
-        art_cache_.jpg = std::move(d.jpg);
-    }
     auto it = std::find_if(pending_.begin(), pending_.end(), [&](const Pending& q) { return q.id == d.id; });
     if (it == pending_.end())
         return;
     Pending q = std::move(*it);
     pending_.erase(it);
+    if (d.code == GetCode::Ok) {
+        art_cache_.ok = true;
+        art_cache_.track = d.track;
+        art_cache_.rev = q.rev;
+        art_cache_.px = d.px;
+        art_cache_.jpg = std::move(d.jpg);
+    }
     Peer* p = peer(q.gen);
     if (!p)
         return;

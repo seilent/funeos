@@ -2793,10 +2793,19 @@ bool App::nav_event(Event& e, int64_t now)
         e.kind = Ev::KnobSelect;
         return false;
     case Ev::PlayDouble:
+        if (!menu && !storage_ && phase_ == Phase::Home && !qp_front_ && !pan_moving_ &&
+            strcmp(items_[focus_].name, "music") == 0) {
+            shuffle_library(now);
+            return true;
+        }
         e.kind = Ev::KnobDouble;
         return false;
     case Ev::PlayHold:
-        if (!menu && !storage_)
+        if (menu || storage_)
+            return true;
+        if (phase_ == Phase::Home && !qp_front_)
+            show_quickplay(true, now);
+        else
             open_sheet(now);
         return true;
     case Ev::PrevHold:

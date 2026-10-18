@@ -44,7 +44,7 @@ Captured on the AP80.
 - Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC
 - EQ for Bluetooth: phone audio uses the headphones EQ, headsets their own. Bluetooth > EQ
 - Android companion app over Bluetooth: playback, queue, library, settings, EQ, track art, clock and firmware images. Settings > System > Phone app, then Pair phone app
-- Artist photos from the app as the now playing backdrop
+- Artist photos from the app as the now playing backdrop. Settings > Display > Artist photo
 - Wi-Fi join, 2.4 GHz, WPA2 or open (TempoTec V1). Settings > System > Wi-Fi
 - Wi-Fi networks from `wifi.txt` on the card root: `ssid=` and `password=` lines, a blank line between networks. Deleted after the import
 - USB storage, USB DAC

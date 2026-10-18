@@ -1744,6 +1744,7 @@ void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc)
     std::string why;
     int64_t t0 = timing_ns();
     if (artists_ && key && read_file(store_.image_path(key), b, kArtArena)) {
+        bd_decoded_++;
         d.ok = decode_backdrop(b.data(), b.size(), bd_w_, bd_h_, arena_, d.img, &why) ==
                ArtStatus::Ok;
         if (!d.ok)

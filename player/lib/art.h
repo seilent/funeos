@@ -205,6 +205,7 @@ public:
     bool take_backdrop(BackdropDone& out);
     bool take_keys(std::vector<std::pair<uint64_t, uint32_t>>& out);
     uint32_t decoded() const { return decoded_.load(); }
+    uint32_t backdrops_decoded() const { return bd_decoded_.load(); }
     void set_card(const std::string& root) { card_root_ = root; }
     void card_stat();
     bool card(uint32_t& free_mib, uint32_t& total_mib);
@@ -304,7 +305,7 @@ private:
     bool artists_ = false, reindex_ = false, keys_new_ = false, bd_pending_ = false;
     bool quit_ = false, sync_ = false, held_ = false, busy_ = false;
     int efd_ = -1;
-    std::atomic<uint32_t> decoded_{0};
+    std::atomic<uint32_t> decoded_{0}, bd_decoded_{0};
     std::atomic<long> peak_anon_{0};
     Timing hits_, misses_, fails_;
 };

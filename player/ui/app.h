@@ -597,7 +597,7 @@ private:
     std::vector<std::pair<uint64_t, uint32_t>> bd_keys_;
     uint64_t bd_want_ = 0, bd_shown_ = 0;
     uint32_t bd_crc_ = 0, bd_shown_crc_ = 0, bd_track_ = kNone;
-    bool bd_phone_ = false, bd_dirty_ = false;
+    bool bd_phone_ = false, bd_dirty_ = false, bd_on_ = true;
     std::string bd_artist_, bd_title_;
     const Snapshot* bd_lib_ = nullptr;
     std::unique_ptr<Buffer> np_bd_;

@@ -3567,10 +3567,11 @@ void App::backdrop_tick(int64_t now)
     }
     if (!bd_src_)
         return;
-    bd_dirty_ = bd_src_->take_keys(bd_keys_) || bd_dirty_;
+    bd_dirty_ = bd_src_->take_keys(bd_keys_) || bd_dirty_ || prefs().artist_photo != bd_on_;
+    bd_on_ = prefs().artist_photo;
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
     uint32_t t = player_ ? player_->track() : kNone;
-    bool hold = phone_.active && bd_phone_ && phone_.artist.empty() &&
+    bool hold = bd_on_ && phone_.active && bd_phone_ && phone_.artist.empty() &&
                 (phone_.title.empty() || phone_.title == bd_title_);
     if (!hold && (bd_dirty_ || t != bd_track_ || lib.get() != bd_lib_ || phone_.active != bd_phone_ ||
                   (phone_.active && phone_.artist != bd_artist_))) {
@@ -3583,9 +3584,9 @@ void App::backdrop_tick(int64_t now)
         uint64_t want = 0;
         uint32_t crc = 0;
         std::vector<std::string> artists;
-        if (phone_.active) {
+        if (bd_on_ && phone_.active) {
             artists = split_artists({phone_.artist}, "");
-        } else if (lib && t < lib->tracks()) {
+        } else if (bd_on_ && lib && t < lib->tracks()) {
             const LibTrack& tr = lib->track(t);
             std::string album_artist = tr.album < lib->albums() ? lib->str(lib->album(tr.album).artist) : "";
             artists = split_artists({lib->str(tr.artist)}, album_artist);
@@ -3605,6 +3606,7 @@ void App::backdrop_tick(int64_t now)
             if (!want) {
                 np_.set_backdrop(nullptr, now);
                 bd_shown_ = 0;
+                bd_src_->backdrop(0, 0);
             } else if (want != bd_shown_ || crc != bd_shown_crc_ || !np_.backdrop_image()) {
                 bd_src_->backdrop(want, crc);
             } else {

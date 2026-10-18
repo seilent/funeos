@@ -491,7 +491,8 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     settings:500:editkey:crossfade:4 settings:500:editkey:crossfeed settings:500:editkey:crossfeed:1
     settings:500:editkey:crossfeed:2 settings:500:editkey:crossfeed:3 settings:500:editkey:resume settings:500:editkey:resume:1
     settings:500:editkey:autonp settings:500:editkey:autonp:1 settings:500:editkey:clock:1 settings:500:editkey:percent:1
-    settings:500:editkey:quickplay:1 settings:500:editkey:brightness settings:500:editkey:brightness:2
+    settings:500:editkey:quickplay:1 settings:500:editkey:artistphoto:1 settings:500:editkey:brightness
+    settings:500:editkey:brightness:2
     clock:1000 clock:1000:12h clock:1000:percent clock:1000:12h:percent clock:1000:off:percent clock:1000:old
     clock:1000:album clock:500:saver clock:500:saver:12h clock:500:saver:old settings:500:sleep settings:500:idle
     settings:500:format settings:500:format:confirm settings:500:format:unread settings:500:format:screen
@@ -526,7 +527,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     bt:500:phone:last:tap pledit:500:pick pledit:500:many pledit:500:new pledit:500:sheet pledit:500:delete plview:500 plview:500:play
     plview:500:sheet plview:500:fav plview:500:fav:play props:500:flac props:500:mp3 props:500:dsd
     props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus props:500:flac:np props:500:mp3:np props:500:dsd:np
-    props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:np bd:0 bdt7:100 bdt7:200
+    props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:np bd:0 bd:0:1:off bdt7:100 bdt7:200
     bdt8:150 bdt10:600 bdt10:1400)
 
 kb_list=(kb:500:empty kb:500:text kb:500:long kb:500:pass kb:500:passhidden kb:500:passshort kb:500:shift kb:500:lock
@@ -559,7 +560,7 @@ large_list=()
     settings:500:bottom settings:500:edit settings:1200:pivot:1 settings:1200:pivot:2 settings:1200:pivot:3
     settings:1200:pivot:4 settings:1200:pivot:3:sleepflag settings:500:editkey:whenidle settings:500:editkey:whenidle:2
     settings:500:editkey:size settings:500:editkey:crossfeed:3 settings:500:editkey:brightness settings:500:editkey:brightness:2
-    settings:500:format:confirm
+    settings:500:editkey:artistphoto:1 settings:500:format:confirm bd:0 bd:0:1:off
     settings:500:about settings:500:folders settings:500:clock playlists:500 playlists:500:sheet history:500
     history:500:sheet eq:500 eq:500:band eq:500:edit eq:500:graphic eq:500:bands eq:500:addband eq:500:fullbands eq:500:save
     eq:500:saved eq:500:delete eq:500:gsave eq:500:gnamed eq:500:rename eq:500:renamed eq:500:taken saver:500 bt:500:phone:active bt:500:phone:long:active

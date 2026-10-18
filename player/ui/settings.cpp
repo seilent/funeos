@@ -168,6 +168,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::ClockFormat:
     case Key::BatteryPercent:
     case Key::Quickplay:
+    case Key::ArtistPhoto:
     case Key::PlayThrough:
     case Key::Resume:
     case Key::AutoNp:
@@ -291,6 +292,7 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::ClockFormat, "clock", kClockNames[(int)prefs_.clock], false);
     row(Key::BatteryPercent, "battery percent", prefs_.battery_percent ? "on" : "off", false);
     row(Key::Quickplay, "quickplay", prefs_.quickplay ? "on" : "off", false);
+    row(Key::ArtistPhoto, "artist photo", prefs_.artist_photo ? "on" : "off", false);
     pv = Pivot::Power;
     row(Key::ScreenOff, "screen off after", off_or((prefs_.screen_off_s + 30) / 60, "min"), false);
     std::string sv = info_.sleep_left > 0 ? std::to_string(info_.sleep_left) + " min left" : "off";
@@ -694,6 +696,9 @@ bool SettingsPage::step_value(int d, int64_t now)
         break;
     case Key::Quickplay:
         p.quickplay = !p.quickplay;
+        break;
+    case Key::ArtistPhoto:
+        p.artist_photo = !p.artist_photo;
         break;
     case Key::Dre:
         p.dre = !p.dre;

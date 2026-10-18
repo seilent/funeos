@@ -994,6 +994,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                   : which == "percent"    ? K::BatteryPercent
                   : which == "quickplay"  ? K::Quickplay
                   : which == "brightness" ? K::Brightness
+                  : which == "artistphoto" ? K::ArtistPhoto
                   : which == "dre"        ? K::Dre
                   : which == "replaygain" ? K::Replaygain
                   : which == "crossfade"  ? K::Crossfade
@@ -1388,6 +1389,12 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     } else if (kind == "bd" || kind == "bdt7" || kind == "bdt8" || kind == "bdt10") {
         if (snap)
             shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
+        if (f.size() > 3 && f[3] == "off") {
+            Prefs pr = shot_prefs.get();
+            pr.artist_photo = false;
+            shot_prefs.set(pr, 0);
+            app.set_prefs(&shot_prefs);
+        }
         if (kind == "bdt7") {
             enter_hub(1);
             int sel = knob(2600, num(2, 1));

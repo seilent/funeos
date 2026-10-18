@@ -27,6 +27,7 @@ display|saverSeconds|saverSeconds|steps|SAVER|10,15,30,60,120,300|10 S,15 S,30 S
 display|clock|clock|choice|CLOCK|24h,12h,off|24H,12H,OFF||||
 display|batteryPercent|batteryPercent|toggle|BATTERY PERCENT|off,on|OFF,ON||||
 display|quickplay|quickplay|toggle|QUICKPLAY|off,on|OFF,ON||||
+display|artistPhoto|artistPhoto|toggle|ARTIST PHOTO|off,on|OFF,ON||||
 power|screenOffSeconds|screenOffSeconds|steps|SCREEN OFF AFTER|0,60,120,300,600,1800|OFF,1 MIN,2 MIN,5 MIN,10 MIN,30 MIN||||
 power|sleep|-|draft|SLEEP TIMER|0,15,30,45,60,90,120|OFF,15 MIN,30 MIN,45 MIN,60 MIN,90 MIN,120 MIN,120 MIN LEFT||||
 power|idleShutdownMinutes|idleShutdownMinutes|steps|IDLE SHUTDOWN|0,5,10,30,60|OFF,5 MIN,10 MIN,30 MIN,60 MIN||||

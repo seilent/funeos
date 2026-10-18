@@ -90,6 +90,7 @@ public:
         ClockFormat,
         BatteryPercent,
         Quickplay,
+        ArtistPhoto,
         PlayThrough,
         Resume,
         AutoNp,

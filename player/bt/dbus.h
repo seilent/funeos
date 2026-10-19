@@ -14,7 +14,7 @@ struct DBusPendingCall;
 namespace fd {
 
 struct BtInput {
-    enum Type { Name, Added, Removed, Changed, Reply, Agent, Lost, Remote, Profile } type = Name;
+    enum Type { Name, Added, Removed, Changed, Reply, Agent, Lost, Remote, Profile, Gone } type = Name;
     std::string path, iface, name, owner, device, uuid;
     BtProps props;
     BtReply reply;

@@ -19,6 +19,7 @@ const char* const kMatches[] = {
     "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged'",
     "type='signal',sender='org.bluez',interface='org.freedesktop.DBus.ObjectManager'",
     "type='signal',sender='org.bluez',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged'",
+    "type='signal',sender='org.bluez',interface='org.bluez.Device1',member='Disconnected'",
     "type='signal',sender='org.bluealsa',interface='org.freedesktop.DBus.ObjectManager'",
     "type='signal',sender='org.bluealsa',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged'",
 };
@@ -396,6 +397,12 @@ void BtDbus::on_done(Pending* p, DBusMessage* r)
     if (r && !ok) {
         const char* e = dbus_message_get_error_name(r);
         in.reply.error = e ? e : "error";
+        DBusMessageIter it;
+        const char* msg = nullptr;
+        if (dbus_message_iter_init(r, &it) && dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_STRING) {
+            dbus_message_iter_get_basic(&it, &msg);
+            in.reply.message = msg ? msg : "";
+        }
     } else if (!r) {
         in.reply.error = "no reply";
     }
@@ -442,6 +449,18 @@ void BtDbus::on_signal(DBusMessage* m)
     if (dbus_message_is_signal(m, DBUS_INTERFACE_LOCAL, "Disconnected")) {
         BtInput in;
         in.type = BtInput::Lost;
+        in_.push_back(in);
+        return;
+    }
+    if (dbus_message_is_signal(m, "org.bluez.Device1", "Disconnected")) {
+        const char *n = nullptr, *msg = nullptr;
+        if (!dbus_message_has_signature(m, "ss") ||
+            !dbus_message_get_args(m, nullptr, DBUS_TYPE_STRING, &n, DBUS_TYPE_STRING, &msg, DBUS_TYPE_INVALID))
+            return;
+        BtInput in;
+        in.type = BtInput::Gone;
+        in.path = dbus_message_get_path(m);
+        in.name = n;
         in_.push_back(in);
         return;
     }

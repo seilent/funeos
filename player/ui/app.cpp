@@ -3993,7 +3993,14 @@ void App::full_redraw()
 
 void App::poll_player(int64_t now)
 {
-    if (!player_ || !player_->tick(now))
+    if (!player_)
+        return;
+    bool changed = player_->tick(now);
+    bool playing = player_->playing();
+    if (playing && !was_playing_)
+        bt_want(false);
+    was_playing_ = playing;
+    if (!changed)
         return;
     hub_.playing_changed();
     artist_.playing_changed();
@@ -4453,6 +4460,7 @@ void App::wake(int64_t now)
     black_pending_ = false;
     exit_hold_ = false;
     last_input_ = now;
+    bt_want(false);
     np_.sync(now);
     full_redraw();
     if (over_ != Over::None)
@@ -5078,7 +5086,22 @@ void App::bt_scope_edge(int64_t now)
     c.type = BtCommand::Scope;
     c.n = s ? 1 : 0;
     bt_send_->post(c);
+    if (s)
+        bt_want(true);
     take_bt(bt_, now);
+}
+
+void App::bt_want(bool page)
+{
+    if (page) {
+        if (bt_.role != BtRole::Headphones)
+            return;
+    } else {
+        const BtDevice* d = bt_audio_peer(bt_);
+        if (prefs().output == OutputPref::Headphones || phone_.active || (d && bt_headset(*d)))
+            return;
+    }
+    bt_post(BtCommand::Want);
 }
 
 void App::bt_post(BtCommand::Type t, const std::string& path, const std::string& value)

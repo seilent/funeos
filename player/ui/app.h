@@ -496,6 +496,7 @@ private:
     void home_pan(int d, int64_t now);
     void refresh_bt_sub(int64_t now);
     void bt_scope_edge(int64_t now);
+    void bt_want(bool page);
     bool art_gated(int64_t now) const;
     void bt_stall(int64_t now);
     void stall_drop();
@@ -675,7 +676,7 @@ private:
     BtTap tap_;
     BtModel bt_;
     bool bt_present_ = false, bt_sending_ = false, bt_glyph_ = false, bt_lost_ = false;
-    bool force_scope_ = false, scope_sent_ = false;
+    bool force_scope_ = false, scope_sent_ = false, was_playing_ = false;
     BtPhone phone_;
     uint32_t phone_forgets_ = 0;
     bool bt_core_seen_ = false;

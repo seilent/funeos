@@ -124,7 +124,7 @@ toolchain() {
     fi
 }
 
-lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/link.cpp bt/sdp.cpp bt/spawn.cpp core/curves.cpp core/input.cpp
+lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/link.cpp bt/mgmt.cpp bt/sdp.cpp bt/spawn.cpp core/curves.cpp core/input.cpp
     link/artget.cpp link/frame.cpp link/image.cpp link/lyrics.cpp link/server.cpp link/update.cpp link/session.cpp
     core/clock.cpp core/log.cpp core/markers.cpp
     core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp
@@ -319,7 +319,7 @@ compile() {
     pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${aobjs[@]}" "${atest[@]}" \
         "${ld[@]}"
     pool binary "$dir/funeos-gen" "$cxx" "$@" "$ob/tools_gen.cpp.o"
-    pool binary "$dir/funeos-btcheck" "$cxx" "$@" "$ob/tools_btcheck.cpp.o" "$ob"/bt_{bt,core,dbus,spawn}.cpp.o \
+    pool binary "$dir/funeos-btcheck" "$cxx" "$@" "$ob/tools_btcheck.cpp.o" "$ob"/bt_{bt,core,dbus,mgmt,spawn}.cpp.o \
         "$ob/core_log.cpp.o" "${ld[@]}"
     pool binary "$dir/funeos-bipcheck" "$cxx" "$@" "$ob/tools_bipcheck.cpp.o" "$ob"/bt_{bip,dbus,l2cap,sdp}.cpp.o \
         "${ld[@]}"

@@ -8,13 +8,14 @@
 
 #include "core.h"
 #include "dbus.h"
+#include "mgmt.h"
 
 namespace fd {
 
 struct BtCommand {
     enum Type {
         Role, Connect, Disconnect, Forget, Pairing, Search, Pair, CloseWindow, Volume, Codec, Page, Player, PlayerSet,
-        Suspend, Resume, Open, Release, ClientDelay, Track, Scope, Companion, CompanionPair, PairConfirm
+        Suspend, Resume, Open, Release, ClientDelay, Track, Scope, Companion, CompanionPair, PairConfirm, Want
     } type = Page;
     BtRole role = BtRole::Receiver;
     BtCodec codec = BtCodec::Auto;
@@ -28,7 +29,7 @@ struct BtOptions {
     std::string tool = "/usr/libexec/funeos-bt/funeos-bt";
     std::string shell = "/bin/sh";
     std::string marker = "/tmp/funeos-bt.ok";
-    bool safe = false, companion_only = false;
+    bool safe = false, companion_only = false, mgmt = true;
     BtSettings settings;
 };
 
@@ -63,6 +64,7 @@ private:
     void player_state(const BtTrack& t) override { dbus_.player_state(t); }
     uint32_t register_player(const std::string& adapter) override { return dbus_.register_player(adapter); }
     bool queued_scope(int& n) override;
+    void fast_connectable(bool on) override;
     void loop();
     void deliver(int64_t now);
     void command(const BtCommand& c, int64_t now);
@@ -70,13 +72,14 @@ private:
 
     BtOptions o_;
     BtDbus dbus_;
+    BtMgmt mgmt_;
     BtCore core_;
     std::thread th_;
     std::mutex mu_;
     std::deque<BtCommand> cmds_;
     std::deque<BtEvent> out_;
     BtModel model_;
-    bool fresh_ = false, quit_ = false;
+    bool fresh_ = false, quit_ = false, mgmt_logged_ = false;
     int efd_ = -1, wake_ = -1;
     std::atomic<bool> blocks_{false}, playing_{false}, transport_{false};
 };

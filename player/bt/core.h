@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -30,6 +31,10 @@ constexpr int64_t kBtArtGateMs = 1000;
 constexpr int64_t kBtStallMs = 2000;
 constexpr int64_t kBtStallPlayMs = 500;
 constexpr int64_t kBtStallGapMs = 10000;
+constexpr int64_t kBtAudioWaitMs = 10000;
+constexpr int64_t kBtBusyMs = 2000;
+constexpr int64_t kBtWantGapMs = 60000;
+constexpr int64_t kBtFastMs = 120000;
 
 extern const char* const kBtSinkUuid;
 extern const char* const kBtSourceUuid;
@@ -103,7 +108,7 @@ struct BtSettings {
     BtCodec receiver_codec = BtCodec::Auto, headphones_codec = BtCodec::Auto;
     std::string last_phone, last_headset, last_phone_name;
     int volume = 0, volume_cap = 255;
-    bool live = false, companion = false, ldac_sink = false;
+    bool live = false, companion = false, ldac_sink = false, fast = true;
     std::string companion_phone;
 };
 
@@ -120,11 +125,12 @@ public:
     virtual void player_state(const BtTrack& t) = 0;
     virtual uint32_t register_player(const std::string& adapter) = 0;
     virtual bool queued_scope(int& n) = 0;
+    virtual void fast_connectable(bool on) = 0;
 };
 
 class BtCore {
 public:
-    BtCore(BtPort& port, const BtSettings& s);
+    BtCore(BtPort& port, const BtSettings& s, std::function<int64_t(int64_t)> jitter = nullptr);
 
     void start(bool safe, int64_t now);
     void on_bus_lost(int64_t now);
@@ -133,6 +139,7 @@ public:
     void on_removed(const std::string& path, const std::string& iface, int64_t now);
     void on_changed(const std::string& path, const std::string& iface, const BtProps& p, int64_t now);
     void on_reply(uint32_t id, const BtReply& r, int64_t now);
+    void on_gone(const std::string& path, const std::string& reason, int64_t now);
     void on_agent(uint32_t token, const std::string& method, const std::string& device, const std::string& uuid,
                   uint32_t passkey = 0);
     void on_profile(uint32_t token, const std::string& method, const std::string& device, int fd, int64_t now);
@@ -163,6 +170,7 @@ public:
     bool suspend();
     void resume(int64_t now);
     void scope(bool live);
+    void want(int64_t now);
     void converge(int64_t now);
     bool stop_due() const { return stop_due_; }
     void finish_exit();
@@ -205,6 +213,16 @@ private:
         std::vector<std::string> want;
         int64_t deadline = -1;
     };
+    enum class Kind { Loss, Boot, Phone, Once };
+    struct Run {
+        bool active = false, acl = false, event = false;
+        Kind kind = Kind::Loss;
+        std::string target;
+        char phase = 'A';
+        int step = 0, busy = 0;
+        uint32_t call = 0;
+        int64_t lost_at = 0, at = -1, audio_by = -1, held_at = -1;
+    };
     struct Write {
         uint32_t id = 0;
         int64_t at = -1000000;
@@ -233,7 +251,18 @@ private:
     void begin_switch(BtRole r, const std::string& target, bool boot, int64_t now);
     void switch_uuids(int64_t now);
     void switch_done(int64_t now);
-    void reconnect_boot(int64_t now);
+    void run_boot(int64_t now);
+    void run_start(Kind k, const std::string& target, int64_t at, int64_t now);
+    void run_fire(int64_t now);
+    void run_send();
+    void run_reply(const BtReply& r, int64_t now);
+    void run_gap(int64_t now, bool slow);
+    void run_quiet(int64_t now);
+    void run_done();
+    void run_check();
+    bool audio_up(const std::string& path) const;
+    void fast(bool on, int64_t now);
+    void stack_ready(int64_t now);
     void fail(BtRow row, int64_t now);
     void redo(int64_t now);
     void drop_stack(bool lost = true);
@@ -296,8 +325,12 @@ private:
     int fails_ = 0;
     bool suspended_ = false, ldac_sink_ = false;
     int64_t redo_at_ = -1, adapter_deadline_ = -1, poll_at_ = -1;
-    std::vector<int64_t> reconnect_at_;
-    std::string reconnect_dev_, allowed_headset_;
+    Run run_;
+    int unknown_acl_ = 0;
+    int64_t want_at_ = -1, fast_until_ = -1;
+    bool fast_ = false, fast_ok_ = true;
+    std::string allowed_headset_, search_resume_, phone_held_;
+    std::function<int64_t(int64_t)> jitter_;
     std::map<uint32_t, std::string> connects_, polls_, opens_, selects_, pairs_;
     std::map<std::string, std::string> transports_, states_;
     BtTrack track_;

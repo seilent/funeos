@@ -68,6 +68,7 @@ void Bt::stop()
         if (e.type == BtEvent::Companion && e.pcm_fd >= 0)
             ::close(e.pcm_fd);
     dbus_.close();
+    mgmt_.close();
     for (int* f : {&efd_, &wake_})
         if (*f >= 0) {
             ::close(*f);
@@ -120,6 +121,21 @@ bool Bt::queued_scope(int& n)
     return false;
 }
 
+void Bt::fast_connectable(bool on)
+{
+    if (!o_.mgmt)
+        return;
+    if (!mgmt_.open()) {
+        if (!mgmt_logged_)
+            printf("funeos: bluetooth mgmt socket failed\n");
+        mgmt_logged_ = true;
+        return;
+    }
+    mgmt_.want(on, bt_now_ms());
+    if (!mgmt_.waiting())
+        mgmt_.close();
+}
+
 int Bt::run(const std::vector<std::string>& args, std::string* out)
 {
     std::vector<std::string> argv = {o_.shell, o_.tool};
@@ -155,6 +171,9 @@ void Bt::deliver(int64_t now)
             break;
         case BtInput::Profile:
             core_.on_profile(in.id, in.name, in.device, in.fd, now);
+            break;
+        case BtInput::Gone:
+            core_.on_gone(in.path, in.name, now);
             break;
         case BtInput::Lost:
             core_.on_bus_lost(now);
@@ -224,6 +243,9 @@ void Bt::command(const BtCommand& c, int64_t now)
     case BtCommand::Scope:
         core_.scope(c.n != 0);
         break;
+    case BtCommand::Want:
+        core_.want(now);
+        break;
     case BtCommand::Companion:
         core_.set_companion(c.n != 0, c.path, now);
         break;
@@ -286,12 +308,18 @@ void Bt::loop()
     core_.start(o_.safe, bt_now_ms());
     publish();
     for (;;) {
-        pollfd p[2] = {{wake_, POLLIN, 0}, {dbus_.fd(), POLLIN, 0}};
-        int n = p[1].fd >= 0 ? 2 : 1;
+        pollfd p[3] = {{wake_, POLLIN, 0}, {dbus_.fd(), POLLIN, 0}, {mgmt_.fd(), POLLIN, 0}};
         int64_t now = bt_now_ms(), at = core_.next_at();
         int timeout = at < 0 ? -1 : (int)std::max<int64_t>(0, std::min<int64_t>(at - now, 60000));
-        poll(p, n, timeout);
+        poll(p, 3, timeout);
         drain(wake_);
+        if (p[2].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            mgmt_.close();
+        } else if (p[2].revents & POLLIN) {
+            mgmt_.read(bt_now_ms());
+            if (!mgmt_.waiting())
+                mgmt_.close();
+        }
         std::deque<BtCommand> cmds;
         {
             std::lock_guard<std::mutex> l(mu_);

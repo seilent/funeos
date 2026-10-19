@@ -147,7 +147,7 @@ struct BtTrack {
 
 struct BtReply {
     bool ok = false;
-    std::string error;
+    std::string error, message;
     BtValue value;
     std::vector<int> fds;
 };

@@ -233,12 +233,13 @@ build() {
         [[ $s == eq ]] && x=-fno-exceptions
         list+=("$cxx|$here/src/$s.cpp|$obj/fa/$s.o|-std=c++17 $x -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc")
     done
-    list+=("$cxx|$here/tests/audio_tests.cpp|$obj/tests/audio_tests.o|-std=c++17 -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc -I$here/tests")
+    list+=("$cxx|$here/tests/audio_tests.cpp|$obj/tests/audio_tests.o|-std=c++17 -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc -I$here/tests -I$tinyalsa/include")
     list+=("$cxx|$here/tests/memsink.cpp|$obj/tests/memsink.o|-std=c++17 -Wextra -Wno-unused-parameter $inc")
     list+=("$cxx|$here/../lib/m3u.cpp|$obj/tests/m3u.o|-std=c++17 -Wextra -Wno-unused-parameter")
 
+    local gen=$out/$target/gen
+    local psed=(-e 's/int err = pcm_sync_ptr(pcm, 0);/int err = pcm_sync_ptr(pcm, SNDRV_PCM_SYNC_PTR_APPL | SNDRV_PCM_SYNC_PTR_AVAIL_MIN);/')
     if [[ $target == mips ]]; then
-        local gen=$out/$target/gen
         mkdir -p "$gen/inc/sound"
         local sysroot
         sysroot=$("$cc" -print-sysroot)
@@ -246,12 +247,19 @@ build() {
             "$sysroot/usr/include/sound/asound.h" > "$gen/inc/sound/asound.h.tmp"
         grep -q 'struct __snd_timespec { __s32' "$gen/inc/sound/asound.h.tmp" || { echo "build.sh: asound.h patch failed" >&2; exit 1; }
         mv "$gen/inc/sound/asound.h.tmp" "$gen/inc/sound/asound.h"
-        sed -e 's/\*tstamp = pcm->mmap_status->tstamp;/tstamp->tv_sec = pcm->mmap_status->tstamp.tv_sec; tstamp->tv_nsec = pcm->mmap_status->tstamp.tv_nsec;/' \
-            "$tinyalsa/src/pcm.c" > "$gen/pcm.c.tmp"
-        [[ $(grep -c 'tstamp->tv_sec = pcm->mmap_status' "$gen/pcm.c.tmp") == 2 ]] || { echo "build.sh: pcm.c patch failed" >&2; exit 1; }
-        cmp -s "$gen/pcm.c.tmp" "$gen/pcm.c" 2>/dev/null && rm "$gen/pcm.c.tmp" || mv "$gen/pcm.c.tmp" "$gen/pcm.c"
-        local tinc="-I$gen/inc -I$tinyalsa/include -I$tinyalsa/src"
-        list+=("$cc|$gen/pcm.c|$obj/tinyalsa/pcm.o|-w $tinc")
+        psed+=(-e 's/\*tstamp = pcm->mmap_status->tstamp;/tstamp->tv_sec = pcm->mmap_status->tstamp.tv_sec; tstamp->tv_nsec = pcm->mmap_status->tstamp.tv_nsec;/')
+    fi
+    mkdir -p "$gen"
+    sed "${psed[@]}" "$tinyalsa/src/pcm.c" > "$gen/pcm.c.tmp"
+    [[ $(grep -c 'pcm_sync_ptr(pcm, SNDRV_PCM_SYNC_PTR_APPL | SNDRV_PCM_SYNC_PTR_AVAIL_MIN)' "$gen/pcm.c.tmp") == 1 ]] &&
+        [[ $target != mips || $(grep -c 'tstamp->tv_sec = pcm->mmap_status' "$gen/pcm.c.tmp") == 2 ]] ||
+        { echo "build.sh: pcm.c patch failed" >&2; exit 1; }
+    cmp -s "$gen/pcm.c.tmp" "$gen/pcm.c" 2>/dev/null && rm "$gen/pcm.c.tmp" || mv "$gen/pcm.c.tmp" "$gen/pcm.c"
+    local tinc="-I$gen/inc -I$tinyalsa/include -I$tinyalsa/src"
+    list+=("$cc|$gen/pcm.c|$obj/tinyalsa/pcm.o|-w $tinc")
+    list+=("$cc|$here/tests/fakepcm.c|$obj/tests/fakepcm.o|-Wextra -Wno-unused-parameter $tinc")
+
+    if [[ $target == mips ]]; then
         for s in pcm_hw mixer mixer_hw limits snd_card_plugin; do
             list+=("$cc|$tinyalsa/src/$s.c|$obj/tinyalsa/$s.o|-w $tinc")
         done
@@ -287,7 +295,7 @@ build() {
     local ldflags=(-Wl,--gc-sections -lpthread)
     [[ $target == mips ]] && ldflags=(-static -Wl,-T,"$here/src/rt.ld" "${ldflags[@]}")
     "$cxx" $arch_flags -o "$out/$target/audio-tests" "$obj/tests/audio_tests.o" "$obj/tests/memsink.o" "$obj/tests/m3u.o" \
-        "${fa_objs[@]}" "${libobjs[@]}" "${ldflags[@]}"
+        "$obj/tests/fakepcm.o" "$obj/tinyalsa/pcm.o" "${fa_objs[@]}" "${libobjs[@]}" "${ldflags[@]}"
     if [[ $target == mips ]]; then
         local tobjs
         mapfile -t tobjs < <(find "$obj/tinyalsa" -name '*.o' | sort)

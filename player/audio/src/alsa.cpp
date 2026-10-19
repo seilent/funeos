@@ -219,6 +219,7 @@ AlsaMixer::AlsaMixer(unsigned card)
     filter_ = find_ctl(mixer_, fd::board::kCtlFilter, fd::board::kNumidFilter);
     dop_ = *fd::board::kCtlDop ? find_ctl(mixer_, fd::board::kCtlDop, 0) : nullptr;
     dre_ = fd::board::kHasDre ? find_ctl(mixer_, fd::board::kCtlDre, 0) : nullptr;
+    fs_ = fd::board::kHasFullScale ? find_ctl(mixer_, fd::board::kCtlFullScale, 0) : nullptr;
     if (fd::board::kMixerStrict && !(left_ && right_ && (mute_ || fd::board::kMuteByVolume) && port_ && filter_ &&
                                      (dop_ || !*fd::board::kCtlDop) && (dre_ || !fd::board::kHasDre))) {
         fprintf(stderr, "funeos: mixer controls missing on %s\n", fd::board::kName);
@@ -316,6 +317,13 @@ bool AlsaMixer::set_dre(bool on)
     if (!fd::board::kPcmCleared)
         return false;
     return dre_ && mixer_ctl_set_value(dre_, 0, on ? 1 : 0) == 0;
+}
+
+bool AlsaMixer::set_full_scale(int value)
+{
+    if (!fd::board::kPcmCleared)
+        return false;
+    return fs_ && mixer_ctl_set_value(fs_, 0, value) == 0;
 }
 
 }

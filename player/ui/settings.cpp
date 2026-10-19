@@ -164,6 +164,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Balance:
     case Key::Filter:
     case Key::Dre:
+    case Key::Gain:
     case Key::Replaygain:
     case Key::Crossfade:
     case Key::Crossfeed:
@@ -266,6 +267,8 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::PowerOnVolume, "power on volume",
         prefs_.power_on_volume > 0 ? std::to_string(prefs_.power_on_volume) : "last", false);
     row(Key::Balance, "balance", balance_text(prefs_.balance), false);
+    if (board::kHasFullScale && info_.full_scale)
+        row(Key::Gain, "gain", gain_word(editing_ && edit_key_ == Key::Gain ? gain_draft_ : prefs_.output_gain), false);
     row(Key::Filter, "digital filter", board::kFilters[prefs_.filter], false);
     if (board::kHasDre)
         row(Key::Dre, "dre", prefs_.dre ? "on" : "off", false);
@@ -585,6 +588,7 @@ void SettingsPage::begin_edit(int64_t now)
     usb_draft_ = prefs_.usb_mode;
     size_draft_ = prefs_.size;
     codec_draft_ = active_codec();
+    gain_draft_ = prefs_.output_gain;
     sleep_draft_ = step_in(row_steps(Key::Sleep), info_.sleep_left, 0);
     edit_key_ = focus_key();
     if (edit_key_ >= Key::Year && edit_key_ <= Key::Minute)
@@ -653,6 +657,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::UsbMode:
     case Key::BtCodec:
     case Key::Size:
+    case Key::Gain:
     case Key::Sleep:
     case Key::Companion:
         return RowKind::Draft;
@@ -712,6 +717,8 @@ std::vector<int> SettingsPage::codes(Key k) const
         for (BtCodec b : codec_steps(info_.bt_role))
             c.push_back((int)b);
         return c;
+    case Key::Gain:
+        return {(int)OutputGain::High, (int)OutputGain::Mid, (int)OutputGain::Low};
     default:
         break;
     }
@@ -763,6 +770,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)(info_.bt_role == BtRole::Receiver ? p.bt_codec : p.bt_codec_headphones);
     case Key::Size:
         return (int)p.size;
+    case Key::Gain:
+        return (int)p.output_gain;
     case Key::Sleep:
         return info_.sleep_left;
     case Key::Companion:
@@ -923,6 +932,9 @@ void SettingsPage::set_index(Key k, int i)
     case Key::BtCodec:
         codec_draft_ = (BtCodec)v;
         break;
+    case Key::Gain:
+        gain_draft_ = (OutputGain)v;
+        break;
     case Key::Sleep:
         sleep_draft_ = v;
         break;
@@ -965,6 +977,7 @@ SettingsPage::Act SettingsPage::pick(int i, int64_t now)
     if (size)
         prefs_.size = size_draft_;
     bool codec = k == Key::BtCodec && codec_draft_ != active_codec();
+    bool gain = k == Key::Gain && gain_draft_ != prefs_.output_gain;
     bool sleep = k == Key::Sleep && (sleep_draft_ > 0 || info_.sleep_left > 0);
     end_edit(false, now);
     if (size)
@@ -973,6 +986,8 @@ SettingsPage::Act SettingsPage::pick(int i, int64_t now)
         return Act::UsbMode;
     if (codec)
         return Act::Codec;
+    if (gain)
+        return Act::FullScale;
     return sleep ? Act::Sleep : Act::None;
 }
 

@@ -61,6 +61,11 @@ int volume_step(int control, int detents, int pct)
     return std::clamp(v, 0, fa::kMaxVolume);
 }
 
+int full_scale_n(int value)
+{
+    return value >= fa::kFullScaleHigh ? 0 : value == (int)OutputGain::Mid ? -12 : -24;
+}
+
 int replay_gain(const LibTrack& t, ReplayGain mode)
 {
     if (mode == ReplayGain::Off || t.depth == 1)
@@ -142,20 +147,32 @@ void Player::attach(Persist* persist, const std::string& data_dir, const std::st
     root_ = root;
 }
 
-void Player::start_volume(bool headphones, int power_on_pct, int max_pct)
+void Player::start_volume(bool headphones, int power_on_pct, int max_pct, int gain)
 {
     max_ = percent_volume(max_pct);
-    int v = -1;
-    bool saved = fa::load_volume(dir_, v);
+    int v = -1, at = -1;
+    bool saved = fa::load_volume(dir_, v, at);
     bool fixed = power_on_pct > 0;
     if (fixed)
         v = percent_volume(power_on_pct);
     else if (!saved)
         v = fa::kSafeVolume;
+    int eff = has_full_scale() ? gain : fa::kFullScaleHigh;
+    int ref = fixed ? gain : at < 0 ? fa::kFullScaleHigh : at;
+    int lower = full_scale_n(eff) - full_scale_n(ref);
+    if (board::kHasFullScale && (saved || fixed) && lower > 0) {
+        v = std::max(0, snap_volume(v, 0) - lower);
+        vol_changed_ = now_;
+        fprintf(stderr, "funeos: volume lowered %d for gain %s (set at %s)\n", lower, gain_word((OutputGain)eff),
+                gain_word((OutputGain)ref));
+    }
     bool known = (saved || fixed) && headphones;
     vol_ = snap_volume(std::min(known ? v : std::min(v, fa::kSafeVolume), max_), 0);
-    if (eng_)
+    fs_ = eff;
+    if (eng_) {
         eng_->set_volume(vol_, true);
+        eng_->set_full_scale(fs_);
+    }
     const char* from = fixed ? "fixed" : saved ? "saved" : "stock";
     if (known)
         log_info("funeos: volume %d (%s, max %d)\n", vol_, from, max_);
@@ -181,6 +198,21 @@ void Player::set_dre(bool on)
 {
     if (eng_)
         eng_->set_dre(on);
+}
+
+void Player::set_full_scale(int value)
+{
+    if (!has_full_scale())
+        value = fa::kFullScaleHigh;
+    if (value == fs_)
+        return;
+    int raise = full_scale_n(value) - full_scale_n(fs_);
+    if (raise > 0)
+        set_volume(vol_ - raise, now_);
+    fs_ = value;
+    vol_changed_ = now_;
+    if (eng_)
+        eng_->set_full_scale(fs_);
 }
 
 void Player::set_balance(int half_db)
@@ -737,6 +769,8 @@ void Player::save_state()
     st.playing = session_.status() == fa::Session::Status::Playing;
     st.rev = q_.rev();
     st.volume = vol_;
+    if (board::kHasFullScale)
+        st.gain = fs_;
     persist_->write(dir_ + "/state.json", bytes(fa::encode_state(st)));
 }
 

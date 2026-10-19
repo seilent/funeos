@@ -215,6 +215,7 @@ uint8_t App::link_set(const std::string& text, std::vector<std::string>& kept, s
         kept.clear();
         return proto::err::refused;
     }
+    gain_raise(merged, cur);
     if (merged != cur) {
         apply_prefs(merged, now);
         settings_.set_prefs(merged, now);

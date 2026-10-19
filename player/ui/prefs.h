@@ -22,6 +22,7 @@ enum class Crossfeed : uint8_t { Off, Default, ChuMoy, JanMeier };
 enum class Resume : uint8_t { Off, Track, Position };
 enum class UiSize : uint8_t { Standard, Large };
 enum class WhenIdle : uint8_t { PowerOff, Sleep };
+enum class OutputGain : uint8_t { Low = 0, Mid = 1, High = 3 };
 
 struct Prefs {
     OutputPref output = OutputPref::Auto;
@@ -50,6 +51,7 @@ struct Prefs {
     std::string bt_last_phone, bt_last_headset, bt_last_phone_name;
     int filter = 0;
     bool dre = false;
+    OutputGain output_gain = OutputGain::High;
     int balance = 0;
     int max_volume = (int)(tok::settings_maxVolumeDefault >> kFxBits);
     int power_on_volume = 0;
@@ -74,7 +76,7 @@ struct Prefs {
                bt_role == o.bt_role && bt_codec == o.bt_codec &&
                bt_codec_headphones == o.bt_codec_headphones && bt_last_phone == o.bt_last_phone &&
                bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name && filter == o.filter &&
-               dre == o.dre && balance == o.balance && max_volume == o.max_volume &&
+               dre == o.dre && output_gain == o.output_gain && balance == o.balance && max_volume == o.max_volume &&
                power_on_volume == o.power_on_volume && replaygain == o.replaygain && crossfade_s == o.crossfade_s &&
                crossfeed == o.crossfeed && resume == o.resume && auto_np == o.auto_np && play_key == o.play_key &&
                companion == o.companion && companion_phone == o.companion_phone && size == o.size;
@@ -89,6 +91,8 @@ std::string prefs_text(const Prefs& p);
 const char* codec_word(BtCodec c);
 const char* play_through_word(PlayThrough m);
 const char* resume_word(Resume m);
+const char* gain_word(OutputGain g);
+void gain_raise(Prefs& p, const Prefs& before);
 std::vector<BtCodec> codec_steps(BtRole r);
 Prefs parse_prefs(const std::string& text);
 

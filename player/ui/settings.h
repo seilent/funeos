@@ -24,7 +24,7 @@ struct SettingsInfo {
     std::string pcm_format, version, binary, root, eq;
     int64_t wall = 0;
     BtRole bt_role = BtRole::Receiver;
-    bool headset = false, codec_pending = false;
+    bool headset = false, codec_pending = false, full_scale = false;
     int sleep_left = 0;
     bool sleep = false;
 
@@ -36,7 +36,7 @@ struct SettingsInfo {
                pcm_rate == o.pcm_rate && file_bits == o.file_bits && pcm_format == o.pcm_format &&
                version == o.version && binary == o.binary && root == o.root && eq == o.eq && wall / 60 == o.wall / 60 &&
                bt_role == o.bt_role && headset == o.headset && codec_pending == o.codec_pending &&
-               sleep_left == o.sleep_left && sleep == o.sleep;
+               full_scale == o.full_scale && sleep_left == o.sleep_left && sleep == o.sleep;
     }
     bool operator!=(const SettingsInfo& o) const { return !(*this == o); }
 };
@@ -45,7 +45,7 @@ class SettingsPage {
 public:
     enum class Act {
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, Codec, PairPhone, Sleep, Format, CompanionPair,
-        Size, KeyboardTest, Wifi, ValueSheet
+        Size, KeyboardTest, Wifi, ValueSheet, FullScale
     };
     enum class Key : uint8_t {
         None,
@@ -87,6 +87,7 @@ public:
         Balance,
         Filter,
         Dre,
+        Gain,
         SaverLyrics,
         ClockFormat,
         BatteryPercent,
@@ -133,6 +134,7 @@ public:
     const Prefs& prefs() const { return prefs_; }
     UsbMode usb_draft() const { return usb_draft_; }
     BtCodec codec_draft() const { return codec_draft_; }
+    OutputGain gain_draft() const { return gain_draft_; }
     int sleep_draft() const { return sleep_draft_; }
     const std::tm& clock_draft() const { return clock_; }
     std::tm clock_apply(int64_t wall) const;
@@ -244,6 +246,7 @@ private:
     UsbMode usb_draft_ = UsbMode::Storage;
     UiSize size_draft_ = UiSize::Standard;
     BtCodec codec_draft_ = BtCodec::Auto;
+    OutputGain gain_draft_ = OutputGain::High;
     int sleep_draft_ = 0;
     std::tm clock_{};
     Key clock_key_ = Key::None;

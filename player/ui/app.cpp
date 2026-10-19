@@ -1634,6 +1634,7 @@ SettingsInfo App::settings_info() const
     const BtDevice* d = bt_connected(bt_);
     i.headset = d && bt_.role == BtRole::Headphones;
     i.codec_pending = bt_.role == BtRole::Receiver && bt_.codec_pending;
+    i.full_scale = player_ && player_->has_full_scale();
     if (bt_.role == BtRole::Headphones && prefs().bt_codec_headphones != BtCodec::Auto) {
         std::string want = lower(codec_word(prefs().bt_codec_headphones));
         for (const BtPcm& c : bt_.pcms)
@@ -1692,6 +1693,14 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         settings_.set_prefs(p, now);
         if (bt_present_)
             bt_send_->post(c);
+        return;
+    }
+    case SettingsPage::Act::FullScale: {
+        Prefs p = prefs();
+        p.output_gain = settings_.gain_draft();
+        gain_raise(p, prefs());
+        apply_prefs(p, now);
+        settings_.set_prefs(p, now);
         return;
     }
     case SettingsPage::Act::Sleep:
@@ -3958,6 +3967,7 @@ void App::player_prefs(const Prefs& p)
     player_->set_balance(p.balance);
     player_->set_filter(p.filter);
     player_->set_dre(p.dre);
+    player_->set_full_scale((int)p.output_gain);
     player_->set_replaygain(p.replaygain);
     player_->set_crossfade(p.crossfade_s);
     player_->set_crossfeed(p.crossfeed);

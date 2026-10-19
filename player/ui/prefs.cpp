@@ -111,6 +111,20 @@ const char* play_through_word(PlayThrough m) { return kPlayThrough[(int)m]; }
 
 const char* resume_word(Resume m) { return kResumes[(int)m]; }
 
+const char* gain_word(OutputGain g) { return g == OutputGain::High ? "high" : g == OutputGain::Mid ? "mid" : "low"; }
+
+void gain_raise(Prefs& p, const Prefs& before)
+{
+    int raise = full_scale_n((int)p.output_gain) - full_scale_n((int)before.output_gain);
+    if (raise <= 0 || p.power_on_volume <= 0)
+        return;
+    int want = percent_volume(p.power_on_volume) - raise, best = -1;
+    for (int s : token_steps(tok::settings_powerOnSteps))
+        if (s > 0 && (best < 0 || percent_volume(s) <= want))
+            best = s;
+    p.power_on_volume = best;
+}
+
 std::vector<BtCodec> codec_steps(BtRole r)
 {
     if (r == BtRole::Receiver)
@@ -157,6 +171,8 @@ std::string prefs_text(const Prefs& p)
     kv("digitalFilter", std::to_string(p.filter));
     if (board::kHasDre)
         kv("dre", p.dre ? "on" : "off");
+    if (board::kHasFullScale)
+        kv("outputGain", gain_word(p.output_gain));
     if (board::kHasSize)
         kv("size", p.size == UiSize::Large ? "large" : "standard");
     kv("balance", std::to_string(p.balance));
@@ -243,6 +259,10 @@ Prefs parse_prefs(const std::string& text)
         } else if (k == "dre") {
             if (board::kHasDre && (v == "on" || v == "off"))
                 p.dre = v == "on";
+        } else if (k == "outputGain") {
+            for (OutputGain g : {OutputGain::Low, OutputGain::Mid, OutputGain::High})
+                if (board::kHasFullScale && v == gain_word(g))
+                    p.output_gain = g;
         } else if (k == "whenIdle") {
             if (board::kSleep && (v == "sleep" || v == "powerOff"))
                 p.when_idle = v == "sleep" ? WhenIdle::Sleep : WhenIdle::PowerOff;

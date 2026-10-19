@@ -374,6 +374,11 @@ void Engine::set_dre(bool on)
         mix_wake();
 }
 
+void Engine::set_full_scale(int value)
+{
+    push_out(OutputCmd{OutputCmd::FullScale, 0, 0, false, value});
+}
+
 void Engine::set_balance(int half_db)
 {
     balance_want_ = half_db;
@@ -494,6 +499,8 @@ void Engine::mixer_loop()
         } else if (op == MixDre) {
             mixer_->set_dre(arg != 0);
             dre = arg;
+        } else if (op == MixFullScale) {
+            mix_fs_ok_.store(mixer_->set_full_scale(arg), std::memory_order_relaxed);
         } else if (op == MixPort) {
             mixer_->set_port(arg);
             if (filter >= 0)

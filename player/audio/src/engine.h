@@ -20,6 +20,7 @@ namespace fa {
 
 constexpr int kSafeVolume = 120;
 constexpr int kMaxVolume = 255;
+constexpr int kFullScaleHigh = 3;
 constexpr int kOutputPort = fd::board::kOutputPortPcm;
 
 inline void balance_raw(int raw, int half_db, int& left, int& right)
@@ -78,7 +79,7 @@ struct DecodeCmd {
 enum class Hold : uint8_t { Link = 1, Sleep = 2 };
 
 struct OutputCmd {
-    enum Type : uint8_t { Drop, Volume, Pause, Resume, Reroute } type;
+    enum Type : uint8_t { Drop, Volume, Pause, Resume, Reroute, FullScale } type;
     uint32_t lo;
     uint32_t hi;
     bool flush;
@@ -110,6 +111,8 @@ public:
     void set_volume(int value, bool known);
     void set_filter(int value);
     void set_dre(bool on);
+    void set_full_scale(int value);
+    bool has_full_scale() const { return fd::board::kHasFullScale && mixer_ && mixer_->has_full_scale(); }
     void set_balance(int half_db);
     void set_eq(EqSet* set);
     void hold();
@@ -148,7 +151,7 @@ public:
     size_t locked_bytes() const { return locked_bytes_; }
 
 private:
-    enum MixOp : int { MixMute, MixPort, MixVolume, MixFade, MixDop, MixDre };
+    enum MixOp : int { MixMute, MixPort, MixVolume, MixFade, MixDop, MixDre, MixFullScale };
     enum FadeArg : int { FadeOut, FadeIn, FadeHold };
 
     static void* decode_main(void* self);
@@ -199,6 +202,7 @@ private:
     std::atomic<uint32_t> mix_req_{0};
     std::atomic<uint32_t> mix_done_{0};
     std::atomic<bool> mix_dop_ok_{false};
+    std::atomic<bool> mix_fs_ok_{false};
     std::atomic<bool> mix_quit_{false};
     int orig_volume_ = -1;
     bool started_ = false;

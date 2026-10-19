@@ -145,6 +145,11 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         d.flags = {flag::boardOnly};
         return d;
     }
+    case K::Gain: {
+        RowDesc d = words("outputGain", kind::choice, true, {"high", "mid", "low"}, {"HIGH", "MID", "LOW"});
+        d.flags = {flag::boardOnly};
+        return d;
+    }
     case K::Crossfade:
         return steps("crossfade", k, [](int v) { return off_or(v, "S"); });
     case K::Eq:

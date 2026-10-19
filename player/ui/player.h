@@ -63,6 +63,7 @@ inline int percent_volume(int pct)
 
 int volume_step(int control, int detents, int pct);
 int snap_volume(int n, int dir);
+int full_scale_n(int value);
 int replay_gain(const LibTrack& t, ReplayGain mode);
 bool album_continues(const LibTrack& a, const LibTrack& b, const char* title);
 
@@ -71,7 +72,7 @@ public:
     explicit Player(fa::Engine* eng, uint32_t seed = (uint32_t)time(nullptr));
     ~Player();
     void attach(Persist* persist, const std::string& data_dir, const std::string& root);
-    void start_volume(bool headphones, int power_on_pct = 0, int max_pct = 100);
+    void start_volume(bool headphones, int power_on_pct = 0, int max_pct = 100, int gain = fa::kFullScaleHigh);
     bool restore(Resume mode = Resume::Position);
     void set_library(std::shared_ptr<const Snapshot> s);
     void set_folders(std::shared_ptr<const Folders> f) { folders_ = std::move(f); }
@@ -93,6 +94,10 @@ public:
     void set_max_volume(int pct);
     void set_filter(int value);
     void set_dre(bool on);
+    void set_full_scale(int value);
+    int full_scale() const { return fs_; }
+    bool has_full_scale() const { return eng_ ? eng_->has_full_scale() : fs_present_; }
+    void set_full_scale_present(bool on) { fs_present_ = on; }
     void set_balance(int half_db);
     void set_replaygain(ReplayGain mode);
     void set_crossfade(int seconds);
@@ -167,6 +172,8 @@ private:
     int vol_ = fa::kSafeVolume;
     int step_pct_ = (int)(tok::volume_stepDefault >> kFxBits);
     int max_ = fa::kMaxVolume;
+    int fs_ = fa::kFullScaleHigh;
+    bool fs_present_ = false;
     ReplayGain rg_ = ReplayGain::Off;
     int xfade_s_ = 0;
     std::thread eq_th_;

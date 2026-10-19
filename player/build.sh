@@ -582,7 +582,8 @@ wifi_list=(wifi:500:row wifi:500:starting wifi:500:scanning wifi:500:none wifi:5
     wifi:500:txtone wifi:500:txtbad wifi:500:txtfail)
 [[ $board == ap80 ]] && shot_list+=(settings:500:editkey:playkey settings:500:editkey:playkey:1 settings:500:editkey:playkey:2
     settings:500:editkey:codec)
-[[ $board == v1 ]] && shot_list+=(settings:500:editkey:dre settings:500:editkey:dre:1 settings:500:editkey:size
+[[ $board == v1 ]] && shot_list+=(settings:500:editkey:dre settings:500:editkey:dre:1 settings:500:editkey:gain
+    settings:500:editkey:gain:1 settings:500:editkey:size
     settings:500:editkey:size:1 nav:500:home nav:500:hub nav:500:grid nav:500:quickplay nav:500:letter nav:500:jump
     nav:500:settings nav:500:settingsedit nav:500:sheet nav:500:dialog nav:500:eqedit nav:500:power nav:500:storage
     nav:500:volhold hub:songs:1100 settings:1200:pivot:3:sleepflag settings:500:editkey:whenidle
@@ -632,7 +633,7 @@ large_list=()
     usbdialog:500 storage:500 storage:500:leave storage:500:poweroff toast:2000 vol:3000 settings:500 settings:500:8
     settings:500:bottom settings:500:edit settings:1200:pivot:1 settings:1200:pivot:2 settings:1200:pivot:3
     settings:1200:pivot:4 settings:1200:pivot:3:sleepflag settings:500:editkey:whenidle settings:500:editkey:whenidle:2
-    settings:500:editkey:size settings:500:editkey:crossfeed:3 settings:500:editkey:brightness settings:500:editkey:brightness:2
+    settings:500:editkey:size settings:500:editkey:gain settings:500:editkey:crossfeed:3 settings:500:editkey:brightness settings:500:editkey:brightness:2
     settings:500:editkey:artistphoto:1 settings:500:format:confirm bd:0 bd:0:1:off
     abl:500:sheet abl:500:one abl:500:long abl:500:ok apk:500:photo apk:500:one apk:500:multi apk:500:artists
     apk:500:shown apk:500:refused apk:500:asking

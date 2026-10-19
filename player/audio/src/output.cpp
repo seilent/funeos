@@ -339,6 +339,7 @@ void Engine::output_loop()
     bool dop = false;
     bool last_dop = false;
     bool vol_capped = false;
+    int fs_cur = kFullScaleHigh;
     uint64_t sent = 0;
 
     int vol_target = -1;
@@ -657,6 +658,8 @@ void Engine::output_loop()
         sent = 0;
         if (fd::board::kHasDre)
             mix_sync(MixDre, dre_want_.load());
+        if (has_full_scale() && (!mix_sync(MixFullScale, fs_cur) || !mix_fs_ok_.load(std::memory_order_relaxed)))
+            return false;
         if (fd::board::kDop && mixer_ && (!mix_sync(MixDop, dop) || !mix_dop_ok_.load(std::memory_order_relaxed)))
             return false;
         if (!sink_->open(f, si))
@@ -936,27 +939,39 @@ void Engine::output_loop()
         write_block(block, false);
     };
 
+    auto reroute = [&]() {
+        if (open && !live) {
+            if (fill)
+                write_block(fill, blk_bypass);
+            fill = 0;
+            do_pause();
+            do_resume();
+        } else if (open) {
+            if (fill)
+                write_block(fill, blk_bypass);
+            fill = 0;
+            dac_close(false);
+            nb = 0;
+            last_gen = 0;
+            live = false;
+            have_playing = false;
+            anchored = false;
+        }
+    };
+
     while (!quit_) {
         sink_open_ = open;
         OutputCmd oc;
         while (ui_out_.pop(oc)) {
             if (oc.type == OutputCmd::Reroute) {
-                if (open && !live) {
-                    if (fill)
-                        write_block(fill, blk_bypass);
-                    fill = 0;
-                    do_pause();
-                    do_resume();
-                } else if (open) {
-                    if (fill)
-                        write_block(fill, blk_bypass);
-                    fill = 0;
-                    dac_close(false);
-                    nb = 0;
-                    last_gen = 0;
-                    live = false;
-                    have_playing = false;
-                    anchored = false;
+                reroute();
+                continue;
+            }
+            if (oc.type == OutputCmd::FullScale) {
+                if (oc.value != fs_cur) {
+                    fs_cur = oc.value;
+                    if (open && sink_->dac())
+                        reroute();
                 }
                 continue;
             }

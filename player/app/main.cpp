@@ -701,6 +701,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     app.set_backdrops(&art);
     Player player(nullptr, (uint32_t)kShotWall);
     player.attach(nullptr, dirs.data, dirs.root);
+    player.set_full_scale_present(board::kHasFullScale);
     std::string battery = env("FUNEOS_BATTERY", "");
     Marks marks;
     marks.attach(nullptr, dirs.data);
@@ -1161,7 +1162,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 {"resume", K::Resume},           {"autonp", K::AutoNp},       {"playkey", K::PlayKey},
                 {"size", K::Size},               {"whenidle", K::WhenIdle},   {"volume", K::VolumeStep},
                 {"output", K::Output},           {"outputbt", K::Output},     {"phoneapp", K::Companion},
-                {"codec", K::BtCodec},
+                {"codec", K::BtCodec},           {"gain", K::Gain},
             };
             K k = K::None;
             for (const auto& e : keys)
@@ -3036,7 +3037,8 @@ int main(int argc, char** argv)
     bool jack = headset.open(env("FUNEOS_JACK", "/sys/class/switch/headset/state"));
     if (headset.fd() >= 0)
         watch(headset.fd());
-    player.start_volume(jack && headset.state() == 1, prefs.get().power_on_volume, prefs.get().max_volume);
+    player.start_volume(jack && headset.state() == 1, prefs.get().power_on_volume, prefs.get().max_volume,
+                        (int)prefs.get().output_gain);
     std::string dev_play = env("FUNEOS_PLAY", "");
     if (engine && !dev_play.empty()) {
         player.set_volume(std::min(player.volume(), 60), 0);

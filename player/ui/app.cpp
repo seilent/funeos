@@ -2078,56 +2078,121 @@ bool App::sheet_target(SheetTarget& t)
     return true;
 }
 
-bool App::block_sheet(SheetTarget& t)
+bool App::art_sheet(SheetTarget& t)
 {
+    namespace m = proto::msg;
     t = SheetTarget{};
     sheet_verbs_.clear();
-    if (!bd_src_ || !link_ || !prefs().artist_photo || !bd_shown_ || !np_.backdrop_image() || !link_->art_block_ready())
+    art_names_.clear();
+    art_mbids_.clear();
+    if (!link_ || !prefs().artist_photo)
         return false;
-    ArtistEntry e = bd_src_->backdrop_entry();
-    if (e.key != bd_shown_ || e.crc != bd_shown_crc_ || !e.crc || trim(e.name).empty())
+    bool block = link_->can_ask(m::ART_BLOCK), pick = link_->can_ask(m::ART_PICK);
+    if (!block && !pick)
         return false;
-    bool tagged = false;
+    std::vector<std::string> names, mbids;
+    std::string tagged;
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
     uint32_t track = player_ ? player_->track() : kNone;
-    if (!phone_.active && lib && track < lib->tracks()) {
-        std::vector<std::string> names, mbids;
+    if (phone_.active) {
+        names = split_artists({phone_.artist}, "");
+        tagged = phone_.artist;
+    } else if (lib && track < lib->tracks()) {
         link_artists(*lib, track, names, mbids);
+        tagged = lib->str(lib->track(track).artist);
+    }
+    if (bd_src_ && bd_shown_ && np_.backdrop_image()) {
+        ArtistEntry e = bd_src_->backdrop_entry();
+        if (e.key != bd_shown_ || e.crc != bd_shown_crc_ || !e.crc || trim(e.name).empty())
+            return false;
+        std::string name = e.name, mbid;
+        bool tagged_mbid = false;
         for (size_t i = 0; i < names.size(); i++)
             if (artist_key(names[i]) == bd_shown_) {
-                tagged = i < mbids.size() && !mbids[i].empty();
+                name = names[i];
+                if (i < mbids.size())
+                    mbid = mbids[i];
+                tagged_mbid = !mbid.empty();
                 break;
             }
+        if (!e.source.empty()) {
+            sheet_verbs_.push_back(e.credit.empty() ? e.source : e.source + ", " + e.credit);
+            t.lead = 1;
+        }
+        if (block) {
+            sheet_verbs_.push_back("block image");
+            if (e.wrong && !tagged_mbid)
+                sheet_verbs_.push_back("wrong artist");
+        }
+        if (pick) {
+            sheet_verbs_.push_back("pick image");
+            art_names_ = {name};
+            art_mbids_ = {mbid};
+        }
+        t.art = true;
+        t.title = e.name;
+        art_entry_ = std::move(e);
+        return true;
     }
-    if (!e.source.empty()) {
-        sheet_verbs_.push_back(e.credit.empty() ? e.source : e.source + ", " + e.credit);
-        t.lead = 1;
-    }
-    sheet_verbs_.push_back("block image");
-    if (e.wrong && !tagged)
-        sheet_verbs_.push_back("wrong artist");
-    t.block = true;
-    t.title = e.name;
-    block_ = std::move(e);
+    if (!pick || names.empty() || trim(tagged).empty())
+        return false;
+    art_names_ = names;
+    art_mbids_ = mbids.size() == names.size() ? mbids : std::vector<std::string>(names.size());
+    sheet_verbs_.push_back("pick image");
+    t.art = true;
+    t.title = trim(tagged);
+    art_entry_ = ArtistEntry{};
     return true;
 }
 
-void App::link_block_done(const LinkAnswer& a, int64_t now)
+void App::art_ask(uint8_t type, uint8_t cmd, const std::string& name, const std::string& mbid, int64_t now)
 {
-    const char* text = "phone did not answer";
-    if (a.kind == LinkAnswer::Reply)
-        text = block_cmd_ == proto::val::BLOCK_CMD::wrongArtist ? "marked wrong artist" : "image blocked";
-    else if (a.kind == LinkAnswer::Closed)
+    if (link_ && link_->ask_open()) {
+        toast_.show(now, "phone busy", name);
+        return;
+    }
+    bool sent = link_ && (type == proto::msg::ART_PICK ? link_->art_pick(name, mbid, now)
+                                                       : link_->art_block(cmd, name, art_entry_.mbid, art_entry_.crc, now));
+    if (!sent) {
+        toast_.show(now, "phone app not linked", name);
+        return;
+    }
+    art_ask_ = {type, cmd, name};
+}
+
+void App::open_artists(int64_t now)
+{
+    sheet_.art = false;
+    sheet_.artists = true;
+    sheet_verbs_ = art_names_;
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now);
+    over_closing_ = false;
+    over_moving_ = over_dirty_ = true;
+    over_start_ = now;
+}
+
+void App::link_ask_done(const LinkAnswer& a, int64_t now)
+{
+    namespace e = proto::err;
+    std::string text = "phone did not answer", said = trim(cap_meta(a.body.str("text")));
+    bool pick = a.type == proto::msg::ART_PICK;
+    if (a.kind == LinkAnswer::Closed)
         text = "phone app not linked";
-    else if (a.kind == LinkAnswer::Error && a.code == proto::err::staleRev)
-        text = "photo changed";
-    else if (a.kind == LinkAnswer::Error && a.code == proto::err::notFound)
-        text = "photo not on phone";
-    else if (a.kind == LinkAnswer::Error && a.code == proto::err::refused)
-        text = "wrong artist not offered";
-    else if (a.kind == LinkAnswer::Error && a.code == proto::err::busy)
+    else if (a.kind == LinkAnswer::Error && a.code == e::busy)
         text = "phone busy";
-    toast_.show(now, text, block_name_);
+    else if (pick && a.kind == LinkAnswer::Reply)
+        text = a.body.u("shown") ? "pick on phone" : "see phone notification";
+    else if (pick && a.kind == LinkAnswer::Error && a.code == e::refused && !said.empty())
+        text = said;
+    else if (!pick && a.kind == LinkAnswer::Reply)
+        text = art_ask_.cmd == proto::val::BLOCK_CMD::wrongArtist ? "marked wrong artist" : "image blocked";
+    else if (!pick && a.kind == LinkAnswer::Error && a.code == e::staleRev)
+        text = "photo changed";
+    else if (!pick && a.kind == LinkAnswer::Error && a.code == e::notFound)
+        text = "photo not on phone";
+    else if (!pick && a.kind == LinkAnswer::Error && a.code == e::refused)
+        text = "wrong artist not offered";
+    toast_.show(now, text, art_ask_.name);
 }
 
 bool App::list_sheet(const Playlist* pl, SheetTarget& t)
@@ -2181,14 +2246,13 @@ void App::open_sheet(int64_t now)
 
 void App::run_sheet_verb(const std::string& verb, int64_t now)
 {
-    if (sheet_.block) {
-        if (verb != "block image" && verb != "wrong artist")
-            return;
-        uint8_t cmd = verb == "wrong artist" ? proto::val::BLOCK_CMD::wrongArtist : proto::val::BLOCK_CMD::blockImage;
-        block_cmd_ = cmd;
-        block_name_ = block_.name;
-        if (!link_ || !link_->art_block(cmd, block_.name, block_.mbid, block_.crc, now))
-            toast_.show(now, "phone app not linked", block_name_);
+    if (sheet_.art) {
+        if (verb == "pick image" && !art_names_.empty())
+            art_ask(proto::msg::ART_PICK, 0, art_names_[0], art_mbids_[0], now);
+        else if (verb == "block image" || verb == "wrong artist")
+            art_ask(proto::msg::ART_BLOCK,
+                    verb == "wrong artist" ? proto::val::BLOCK_CMD::wrongArtist : proto::val::BLOCK_CMD::blockImage,
+                    art_entry_.name, "", now);
         return;
     }
     if (sheet_.wifi) {
@@ -2319,7 +2383,7 @@ void App::long_press(int64_t now)
     if (off_ || over_ != Over::None)
         return;
     if (phase_ == Phase::Np && np_.backdrop_pressed()) {
-        if (!block_sheet(sheet_))
+        if (!art_sheet(sheet_))
             return;
         cancel_touch();
         np_.clear_title_focus();
@@ -2516,10 +2580,17 @@ void App::accept_menu(int64_t now)
     int i = menu_.focus();
     if (over_ == Over::Sheet && sheet_.pick) {
         run_pick(i, now);
+    } else if (over_ == Over::Sheet && sheet_.artists) {
+        if (i >= 0 && i < (int)art_names_.size())
+            art_ask(proto::msg::ART_PICK, 0, art_names_[(size_t)i], art_mbids_[(size_t)i], now);
     } else if (over_ == Over::Sheet && i >= 0 && i < (int)sheet_verbs_.size()) {
         const std::string& verb = sheet_verbs_[(size_t)i];
         if (verb == "add to playlist") {
             open_picker(now);
+            return;
+        }
+        if (sheet_.art && verb == "pick image" && art_names_.size() > 1) {
+            open_artists(now);
             return;
         }
         if (verb == "info") {
@@ -3822,6 +3893,8 @@ void App::tick(int64_t now)
     }
     if (format_open() && format_stale())
         close_overlay(now);
+    if (over_ == Over::Sheet && (sheet_.art || sheet_.artists) && !prefs().artist_photo)
+        close_overlay(now);
     if (pending_home_ && (over_ != Over::None || off_ || storage_))
         pending_home_ = 0;
     if (pending_home_ && phase_ == Phase::Home && !pan_moving_) {
@@ -4227,6 +4300,8 @@ bool App::animating() const
     if (over_ == Over::Keyboard && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_) || usb_pending_ ||
                                     storage_wanted() != storage_))
         return true;
+    if (over_ == Over::Sheet && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_)))
+        return true;
     if (over_ != Over::None)
         return over_moving_ || over_dirty_ || menu_moving(now_);
     if (kbd_.active() && page_settled())
@@ -4545,7 +4620,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
     if (over_moving_) {
         bool layered = over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Keyboard;
         compose_overlay(now, now - over_start_, layered ? p.draw_target() : p.warp_target(), done);
-        if (over_ == Over::Keyboard && toast_.visible(now)) {
+        if ((over_ == Over::Keyboard || over_ == Over::Sheet) && toast_.visible(now)) {
             Canvas c(p.draw_target());
             toast_.draw(c, fonts_, now);
         }
@@ -4569,12 +4644,13 @@ void App::draw_overlay(int64_t now, Presenter& p)
                 return;
         }
     }
-    bool toast = over_ == Over::Keyboard && (toast_.moving(now) || toast_drawn_ != toast_.visible(now));
-    if (over_ == Over::Keyboard && toast_drawn_ != toast_.visible(now))
+    bool toasted = over_ == Over::Keyboard || over_ == Over::Sheet;
+    bool toast = toasted && (toast_.moving(now) || toast_drawn_ != toast_.visible(now));
+    if (toasted && toast_drawn_ != toast_.visible(now))
         over_dirty_ = true;
     if (over_dirty_ || toast || menu_moving(now)) {
         compose_overlay(now, kSettled, p.draw_target(), done);
-        if (over_ == Over::Keyboard) {
+        if (toasted) {
             toast_drawn_ = toast_.visible(now);
             if (toast_drawn_) {
                 Canvas c(p.draw_target());

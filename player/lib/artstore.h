@@ -27,6 +27,7 @@ struct ArtistEntry {
 };
 
 uint64_t artist_key(std::string_view name);
+std::string cap_meta(const std::string& s);
 bool jpeg_frame(const uint8_t* p, size_t n, int& w, int& h);
 
 class ArtistStore {

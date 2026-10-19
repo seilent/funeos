@@ -546,7 +546,9 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus props:500:flac:np props:500:mp3:np props:500:dsd:np
     props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:np bd:0 bd:0:1:off bdt7:100 bdt7:200
     bdt8:150 bdt10:600 bdt10:1400 abl:500:sheet abl:500:one abl:500:long abl:500:bt abl:500:ok abl:500:wrong
-    abl:500:stale abl:500:notfound abl:500:refused abl:500:busy abl:500:timeout abl:500:closed)
+    abl:500:stale abl:500:notfound abl:500:refused abl:500:busy abl:500:timeout abl:500:closed apk:500:photo
+    apk:500:photoold apk:500:pickonly apk:500:bt apk:500:shown apk:500:posted apk:500:refused apk:500:busy
+    apk:500:timeout apk:500:closed apk:500:one apk:500:multi apk:500:artists apk:500:asking)
 
 kb_list=(kb:500:empty kb:500:text kb:500:long kb:500:pass kb:500:passhidden kb:500:passshort kb:500:shift kb:500:lock
     kb:500:symbols kb:500:sympetal kb:500:petal:7:tap kb:500:petal:7:left kb:500:petal:7:up kb:500:petal:7:right
@@ -594,7 +596,8 @@ large_list=()
     settings:1200:pivot:4 settings:1200:pivot:3:sleepflag settings:500:editkey:whenidle settings:500:editkey:whenidle:2
     settings:500:editkey:size settings:500:editkey:crossfeed:3 settings:500:editkey:brightness settings:500:editkey:brightness:2
     settings:500:editkey:artistphoto:1 settings:500:format:confirm bd:0 bd:0:1:off
-    abl:500:sheet abl:500:one abl:500:long abl:500:ok
+    abl:500:sheet abl:500:one abl:500:long abl:500:ok apk:500:photo apk:500:one apk:500:multi apk:500:artists
+    apk:500:shown apk:500:refused apk:500:asking
     settings:500:about settings:500:folders settings:500:clock settings:500:type:sheet settings:500:type:year
     settings:500:type:minute settings:500:type:day settings:500:type:hour12 playlists:500 playlists:500:sheet history:500
     history:500:sheet eq:500 eq:500:band eq:500:edit eq:500:graphic eq:500:bands eq:500:addband eq:500:fullbands eq:500:save
@@ -633,6 +636,8 @@ shot() {
     [[ $screen == bd* || $screen == abl* || $screen == lydim* ]] && art=$d/art-bd
     [[ $screen == lyind:*:white ]] && art=$d/art-white
     [[ $screen == lydim:*:none ]] && art=$d/art-none && rm -rf "$art"
+    [[ $screen == apk:* ]] && art=$d/art-apk
+    [[ $screen == apk:*:one || $screen == apk:*:multi || $screen == apk:*:artists ]] && art=$d/art-apk0 && rm -rf "$art"
     FUNEOS_FONTS=$out/fonts FUNEOS_FALLBACK_DIR=$fall FUNEOS_LIBRARY_ROOT=$d/root \
         FUNEOS_DATA_DIR=$d/data FUNEOS_ART_DIR=$art FUNEOS_SHOT=$file FUNEOS_SHOT_SCREEN=$screen \
         FUNEOS_BATTERY=$bat FUNEOS_SHOT_PHONE_ART=$out/fixtures/img/cover200.jpg \

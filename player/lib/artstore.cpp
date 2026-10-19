@@ -88,16 +88,6 @@ bool parse_info(const std::vector<uint8_t>& b, ArtistEntry& e)
     return take(e.source) && take(e.credit) && at == b.size();
 }
 
-std::string cap_meta(const std::string& s)
-{
-    if (s.size() <= kArtMetaBytes)
-        return s;
-    size_t n = kArtMetaBytes;
-    while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80)
-        n--;
-    return s.substr(0, n);
-}
-
 bool same_meta(const ArtistEntry& e, const ImgHead& h)
 {
     return e.wrong == h.wrong && e.source == h.source && e.credit == h.credit;
@@ -129,6 +119,16 @@ bool same_head(const ImgHead& a, const ImgHead& b)
 }
 
 uint64_t artist_key(std::string_view name) { return hash64(fold_lower(trim(name))); }
+
+std::string cap_meta(const std::string& s)
+{
+    if (s.size() <= kArtMetaBytes)
+        return s;
+    size_t n = kArtMetaBytes;
+    while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80)
+        n--;
+    return s.substr(0, n);
+}
 
 bool jpeg_frame(const uint8_t* b, size_t n, int& w, int& h)
 {

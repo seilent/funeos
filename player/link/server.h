@@ -99,8 +99,10 @@ public:
     int64_t next_at() const { return next_at_; }
     bool connected() const;
     size_t sessions() const { return peers_.size(); }
-    bool art_block_ready() const;
+    bool can_ask(uint8_t type) const { return ask_peer(type) != nullptr; }
+    bool ask_open() const { return ask_gen_ != 0; }
     bool art_block(uint8_t cmd, const std::string& name, const std::string& mbid, uint32_t crc, int64_t now);
+    bool art_pick(const std::string& name, const std::string& mbid, int64_t now);
     void command(LinkCommand& c, int64_t now) override;
 
 private:
@@ -135,7 +137,8 @@ private:
     void art_get_done(GetDone& d, int64_t now);
     void art_reply(Peer& p, const LinkCommand& c, uint32_t offset, bool has_have, uint32_t have, int64_t now);
     Peer* peer(uint32_t gen);
-    Peer* block_peer() const;
+    Peer* ask_peer(uint8_t type) const;
+    bool ask(uint8_t type, const LinkWriter& w, const std::string& name, int64_t now);
     void answers(int64_t now);
     uint32_t lib_rev();
     uint32_t snap_rev();
@@ -179,6 +182,7 @@ private:
     std::vector<Pending> pending_;
     uint32_t req_ = 0, push_ = 0, ask_gen_ = 0;
     uint16_t ask_seq_ = 0;
+    uint8_t ask_type_ = 0;
     std::vector<std::unique_ptr<Peer>> peers_;
     Peer* ticking_ = nullptr;
     int ep_ = -1;

@@ -41,7 +41,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "7"},
+    {"minor", "8"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -103,8 +103,9 @@ inline constexpr Code kFeatures[] = {
     {"eqPresets", 9},
     {"artBlock", 10},
     {"lyricsGet", 11},
+    {"artPick", 12},
 };
-inline constexpr int kFeatureCount = 12;
+inline constexpr int kFeatureCount = 13;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -222,8 +223,9 @@ inline constexpr Msg kMsgs[] = {
     {"EQ_PRESET", 0x37, "app", "req"},
     {"ART_BLOCK", 0x38, "dev", "req"},
     {"LYR_GET", 0x39, "app", "req"},
+    {"ART_PICK", 0x3a, "dev", "req"},
 };
-inline constexpr int kMsgCount = 34;
+inline constexpr int kMsgCount = 35;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -430,6 +432,9 @@ inline constexpr Tag kTags[] = {
     {"LYR_GET.reply", 4, "offset", "u32", Kind::U32, false},
     {"LYR_GET.reply", 5, "more", "bool", Kind::Bool, false},
     {"LYR_GET.reply", 6, "line", "LyrLine", Kind::Rec, true},
+    {"ART_PICK", 1, "name", "str", Kind::Str, false},
+    {"ART_PICK", 2, "mbid", "str", Kind::Str, false},
+    {"ART_PICK.reply", 1, "shown", "bool", Kind::Bool, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -471,12 +476,12 @@ inline constexpr Tag kTags[] = {
     {"LyrLine", 1, "ms", "u32", Kind::U32, false},
     {"LyrLine", 2, "text", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 244;
+inline constexpr int kTagCount = 247;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 7;
+inline constexpr int64_t minor = 8;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -535,6 +540,7 @@ inline constexpr int clockAuto = 8;
 inline constexpr int eqPresets = 9;
 inline constexpr int artBlock = 10;
 inline constexpr int lyricsGet = 11;
+inline constexpr int artPick = 12;
 }
 
 namespace msg {
@@ -572,6 +578,7 @@ inline constexpr uint8_t IMG_ABORT = 0x36;
 inline constexpr uint8_t EQ_PRESET = 0x37;
 inline constexpr uint8_t ART_BLOCK = 0x38;
 inline constexpr uint8_t LYR_GET = 0x39;
+inline constexpr uint8_t ART_PICK = 0x3a;
 }
 
 namespace val {
@@ -982,6 +989,13 @@ inline constexpr uint8_t total = 3;
 inline constexpr uint8_t offset = 4;
 inline constexpr uint8_t more = 5;
 inline constexpr uint8_t line = 6;
+}
+namespace ART_PICK {
+inline constexpr uint8_t name = 1;
+inline constexpr uint8_t mbid = 2;
+}
+namespace ART_PICK_reply {
+inline constexpr uint8_t shown = 1;
 }
 namespace error {
 inline constexpr uint8_t code = 1;

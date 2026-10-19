@@ -32,6 +32,8 @@ int group_of(uint8_t type)
         return proto::feature::eqPresets;
     case m::ART_BLOCK:
         return proto::feature::artBlock;
+    case m::ART_PICK:
+        return proto::feature::artPick;
     case m::LIB:
     case m::LIB_GET:
     case m::PLAY:
@@ -133,7 +135,7 @@ bool LinkSession::app_has(uint8_t type) const
     return g < 0 || ((app_features_ >> g) & 1);
 }
 
-void LinkSession::end_ask(LinkAnswer::Kind k, uint8_t code)
+void LinkSession::end_ask(LinkAnswer::Kind k, uint8_t code, LinkBody body)
 {
     if (!ask_.type)
         return;
@@ -142,6 +144,7 @@ void LinkSession::end_ask(LinkAnswer::Kind k, uint8_t code)
     a.seq = ask_.seq;
     a.kind = k;
     a.code = code;
+    a.body = std::move(body);
     answers_.push_back(a);
     ask_ = {0, 0, 0};
 }
@@ -150,16 +153,21 @@ bool LinkSession::take_answer(LinkAnswer& out)
 {
     if (answers_.empty())
         return false;
-    out = answers_.front();
+    out = std::move(answers_.front());
     answers_.pop_front();
     return true;
 }
 
-uint16_t LinkSession::ask(uint8_t type, const LinkWriter& body, int64_t now)
+bool LinkSession::can_ask(uint8_t type) const
 {
     const proto::Msg* m = link_msg(type);
-    if (!open() || ask_.type || !m || std::string_view(m->dir) != "dev" || std::string_view(m->mode) != "req" ||
-        !has(type) || !app_has(type) || body.size() > (size_t)proto::maxPayload)
+    return open() && m && std::string_view(m->dir) == "dev" && std::string_view(m->mode) == "req" && has(type) &&
+           app_has(type);
+}
+
+uint16_t LinkSession::ask(uint8_t type, const LinkWriter& body, int64_t now)
+{
+    if (ask_.type || !can_ask(type) || body.size() > (size_t)proto::maxPayload)
         return 0;
     uint16_t seq = next_seq();
     ask_ = {type, seq, now + proto::requestTimeoutMs};
@@ -328,9 +336,10 @@ void LinkSession::frame(LinkFrame& f, int64_t now)
         return close("before hello");
     }
     if (f.flags & (proto::flagReply | proto::flagError)) {
-        if (ask_.type && f.type == ask_.type && f.seq == ask_.seq)
-            end_ask(f.flags & proto::flagError ? LinkAnswer::Error : LinkAnswer::Reply,
-                    f.flags & proto::flagError ? (uint8_t)c.body.u("code") : 0);
+        if (ask_.type && f.type == ask_.type && f.seq == ask_.seq) {
+            uint8_t code = f.flags & proto::flagError ? (uint8_t)c.body.u("code") : 0;
+            end_ask(f.flags & proto::flagError ? LinkAnswer::Error : LinkAnswer::Reply, code, std::move(c.body));
+        }
         return;
     }
     dispatch(c, now);

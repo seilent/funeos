@@ -153,7 +153,7 @@ public:
     bool link_card_mounted() const { return !sys_ || sys_->mounted(); }
     bool link_battery_ok() const { return !sys_ || sys_->battery_ok(); }
     void link_update_ready(int64_t now);
-    void link_block_done(const LinkAnswer& a, int64_t now);
+    void link_ask_done(const LinkAnswer& a, int64_t now);
     void set_bt_sending(bool sending);
     void set_phone_paused(int64_t at);
     const BtPhone& phone() const { return phone_; }
@@ -314,7 +314,7 @@ private:
     enum class DialogKind { Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete };
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
-             settings = false, block = false, value = false;
+             settings = false, art = false, artists = false, value = false;
         Kind kind = Kind::Song;
         uint32_t index = kNone, slot = 0, start = 0;
         int lead = 0, mark = -1;
@@ -411,7 +411,9 @@ private:
     bool saver_event(const Event& e, int64_t now);
     void draw_saver(int64_t now, Presenter& p);
     bool sheet_target(SheetTarget& t);
-    bool block_sheet(SheetTarget& t);
+    bool art_sheet(SheetTarget& t);
+    void art_ask(uint8_t type, uint8_t cmd, const std::string& name, const std::string& mbid, int64_t now);
+    void open_artists(int64_t now);
     bool library_sheet(Kind k, uint32_t index, SheetTarget& t) const;
     void run_sheet_verb(const std::string& verb, int64_t now);
     void long_press(int64_t now);
@@ -647,9 +649,12 @@ private:
     uint32_t bd_crc_ = 0, bd_shown_crc_ = 0, bd_track_ = kNone;
     bool bd_phone_ = false, bd_dirty_ = false, bd_on_ = true;
     std::string bd_artist_, bd_title_;
-    ArtistEntry block_;
-    std::string block_name_;
-    uint8_t block_cmd_ = 0;
+    ArtistEntry art_entry_;
+    std::vector<std::string> art_names_, art_mbids_;
+    struct ArtAsk {
+        uint8_t type = 0, cmd = 0;
+        std::string name;
+    } art_ask_;
     const Snapshot* bd_lib_ = nullptr;
     std::unique_ptr<Buffer> np_bd_;
     bool np_bd_fade_ = false;

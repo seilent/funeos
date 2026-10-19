@@ -35,6 +35,7 @@ struct LinkAnswer {
     uint16_t seq = 0;
     Kind kind = Reply;
     uint8_t code = 0;
+    LinkBody body;
 };
 
 class LinkHandler {
@@ -65,6 +66,7 @@ public:
     uint16_t ask(uint8_t type, const LinkWriter& body, int64_t now);
     bool asking() const { return ask_.type != 0; }
     bool app_has(uint8_t type) const;
+    bool can_ask(uint8_t type) const;
     bool take_answer(LinkAnswer& out);
     bool reply(const LinkCommand& c, const LinkWriter& body, int64_t now);
     bool fail(const LinkCommand& c, uint8_t code, const std::string& text, int64_t now,
@@ -108,7 +110,7 @@ private:
     bool has(uint8_t type) const;
     void mode(int64_t now);
     void abort_push(uint8_t code, int64_t now);
-    void end_ask(LinkAnswer::Kind k, uint8_t code);
+    void end_ask(LinkAnswer::Kind k, uint8_t code, LinkBody body = {});
 
     int fd_;
     LinkHello hello_;

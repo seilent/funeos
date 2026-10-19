@@ -46,6 +46,7 @@ public:
     bool dirty() const { return dirty_; }
     void drawn() { dirty_ = false; }
     bool editing() const { return editing_; }
+    bool stale() const { return store_ && store_->rev() != rev_; }
     int output() const { return output_; }
     fx touch_x() const { return touch_x_; }
     fx touch_y() const { return touch_y_; }

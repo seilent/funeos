@@ -4111,6 +4111,10 @@ bool App::animating() const
         return true;
     if (phase_ == Phase::Page && top() == PageId::Playlists && playlists_.stale())
         return true;
+    if (phase_ == Phase::Page && top() == PageId::Eq && eq_.stale())
+        return true;
+    if (phase_ == Phase::Page && top() == PageId::Bt && bt_page_.pivot() == BtPage::Eq && bt_page_.eq_pane().stale())
+        return true;
     if (favs_ && favs_->rev() != favs_rev_ && page_settled())
         return true;
     if (pled_.rev() != pled_rev_ && page_settled())

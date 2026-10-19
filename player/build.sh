@@ -126,7 +126,7 @@ toolchain() {
 
 lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/link.cpp bt/sdp.cpp bt/spawn.cpp core/curves.cpp core/input.cpp
     link/artget.cpp link/frame.cpp link/image.cpp link/lyrics.cpp link/server.cpp link/update.cpp link/session.cpp
-    core/log.cpp core/markers.cpp
+    core/clock.cpp core/log.cpp core/markers.cpp
     core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp
     gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/artstore.cpp lib/cue.cpp lib/index.cpp lib/library.cpp lib/lrc.cpp lib/lrcstore.cpp
     lib/m3u.cpp lib/persist.cpp lib/playlists.cpp lib/ogg.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp

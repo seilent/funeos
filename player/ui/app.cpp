@@ -5571,15 +5571,17 @@ LinkSig App::link_sig(int64_t now) const
             s.favorite = favs_->has(i) ? 1 : 0;
     }
     s.playing = player_->playing();
+    s.held = player_->position_held();
     s.shuffle = player_->shuffle();
     s.repeat = (int)player_->repeat();
     s.position = player_->position_ms();
     return s;
 }
 
-void App::link_state(LinkWriter& w, uint32_t lib_rev, int64_t now) const
+LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at) const
 {
     namespace t = proto::tag::STATE;
+    int64_t now = at.mono;
     LinkSig s = link_sig(now);
     w.u8(t::source, (uint8_t)s.source).u8(t::output, (uint8_t)s.output);
     if (phone_.active) {
@@ -5603,7 +5605,7 @@ void App::link_state(LinkWriter& w, uint32_t lib_rev, int64_t now) const
         w.u32(t::durationMs, (uint32_t)std::max<int64_t>(0, player_->duration_ms()))
             .u32(t::positionMs, (uint32_t)std::max<int64_t>(0, s.position));
     }
-    w.u64(t::sampleMs, (uint64_t)now).u64(t::sentMs, (uint64_t)now).flag(t::playing, s.playing);
+    w.u64(t::sampleMs, (uint64_t)at.boot).flag(t::playing, s.playing).flag(t::positionHeld, s.held);
     w.flag(t::shuffle, s.shuffle).u8(t::repeat, (uint8_t)s.repeat);
     w.u16(t::volume, (uint16_t)s.volume).u16(t::maxVolume, (uint16_t)s.max_volume);
     if (player_)
@@ -5629,6 +5631,7 @@ void App::link_state(LinkWriter& w, uint32_t lib_rev, int64_t now) const
         w.u32(t::lyricsCrc, s.lyrics_crc);
     if (s.favorite >= 0)
         w.flag(t::favorite, s.favorite != 0);
+    return s;
 }
 
 uint8_t App::link_command(const LinkCommand& c, int64_t now)

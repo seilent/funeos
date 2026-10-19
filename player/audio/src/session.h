@@ -32,6 +32,7 @@ public:
 
     Status status() const { return status_; }
     uint64_t position() const;
+    bool pos_valid() const { return pos_valid_; }
     uint32_t current_key() const { return cur_key_; }
 
 private:

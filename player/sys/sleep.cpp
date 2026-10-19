@@ -9,19 +9,13 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../core/clock.h"
 #include "../lib/util.h"
 #include "sd.h"
 
 namespace fd {
 
 namespace {
-
-int64_t clock_ms(clockid_t id)
-{
-    timespec t{};
-    clock_gettime(id, &t);
-    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
-}
 
 std::string slurp(const std::string& path)
 {

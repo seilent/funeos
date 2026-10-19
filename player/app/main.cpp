@@ -754,6 +754,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     app.set_prefs(&shot_prefs);
     app.start(0);
     ShotPhone phone;
+    int64_t link_t = 0;
     std::unique_ptr<LinkServer> link;
     std::string err;
     std::vector<std::string> f = split(screen);
@@ -1676,7 +1677,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         lh.backdrop_w = (uint16_t)board::kBackdropW;
         lh.backdrop_h = (uint16_t)board::kBackdropH;
         lh.features = link_features(true);
-        link = std::make_unique<LinkServer>(app, lh);
+        link = std::make_unique<LinkServer>(app, lh, [&link_t] { return LinkTime{link_t, link_t}; });
         app.set_link(link.get());
         if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, phone.fd) == 0) {
             link->open(phone.fd[0], kLinkDevDevice, false, 0);
@@ -2527,9 +2528,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     size_t next = 0;
     for (int t = 0;; t = std::min(t + kStep, end)) {
         while (next < acts.size() && t >= acts[next].first) {
+            link_t = acts[next].first;
             acts[next].second(acts[next].first);
             next++;
         }
+        link_t = t;
         if (tiles.pump())
             app.art_ready();
         app.tick(t);
@@ -3040,7 +3043,7 @@ int main(int argc, char** argv)
     lh.backdrop_w = (uint16_t)board::kBackdropW;
     lh.backdrop_h = (uint16_t)board::kBackdropH;
     lh.features = link_features(art_up);
-    LinkServer companion(app, lh);
+    LinkServer companion(app, lh, link_time);
     companion.set_epoll(ep);
     companion.set_art(&art);
     int link_dev = -1;

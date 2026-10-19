@@ -810,6 +810,11 @@ int64_t Player::position_ms() const
     return rate ? (int64_t)(session_.position() * 1000 / rate) : 0;
 }
 
+bool Player::position_held() const
+{
+    return eng_ && playing() && !session_.pos_valid();
+}
+
 int64_t Player::file_ms() const
 {
     uint32_t t = track();

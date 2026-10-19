@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <sys/epoll.h>
+#include <time.h>
 
+#include "../core/clock.h"
 #include "../core/log.h"
 #include "../lib/art.h"
 #include "../ui/app.h"
@@ -183,14 +185,24 @@ void LinkServer::state(Peer& p, int64_t now)
         due = true;
     if (!due)
         return;
+    LinkTime at = clock_();
     LinkWriter w;
-    app_.link_state(w, rev, now);
+    LinkSig s = app_.link_state(w, rev, at);
     w.u32(proto::tag::STATE::snapRev, snap_rev_);
     if (sig.card_free >= 0)
         w.u32(proto::tag::STATE::cardFreeMiB, (uint32_t)sig.card_free)
             .u32(proto::tag::STATE::cardTotalMiB, (uint32_t)sig.card_total);
+    int64_t sent = clock_().boot;
+    w.u64(proto::tag::STATE::sentMs, (uint64_t)sent);
     if (!p.s->push(proto::msg::STATE, w, now))
         return;
+    if (log_info_on()) {
+        timespec real{};
+        clock_gettime(CLOCK_REALTIME, &real);
+        log_info("funeos: link state sample %lld sent %lld real %lld.%06ld pos %lld held %d playing %d bytes %zu\n",
+                 (long long)at.boot, (long long)sent, (long long)real.tv_sec, real.tv_nsec / 1000,
+                 (long long)s.position, (int)s.held, (int)s.playing, w.data().size());
+    }
     sent_ = sig;
     sent_rev_ = rev;
     sent_at_ = now;
@@ -218,8 +230,11 @@ void LinkServer::poll(int64_t now)
             continue;
         tick(*p, now);
         if (p->hello && !p->refused && p->s->open()) {
+            ran_ = false;
             state(*p, now);
             settings(*p, now);
+            if (ran_)
+                next_at_ = now;
         }
     }
     answers(now);
@@ -318,6 +333,7 @@ void LinkServer::command(LinkCommand& c, int64_t now)
     Peer* p = ticking_;
     if (!p)
         return;
+    ran_ = true;
     namespace m = proto::msg;
     if (c.type == m::HELLO) {
         p->hello = true;
@@ -751,11 +767,19 @@ uint64_t link_features(bool art)
 {
     namespace f = proto::feature;
     uint64_t m = 1ull << f::settings | 1ull << f::eq | 1ull << f::library | 1ull << f::queue | 1ull << f::clockAuto |
-                 1ull << f::eqPresets;
+                 1ull << f::eqPresets | 1ull << f::stateClock;
     if (art)
         m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock |
              1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin;
     return m;
+}
+
+LinkTime link_time()
+{
+    LinkTime t;
+    t.mono = clock_ms(CLOCK_MONOTONIC);
+    t.boot = clock_ms(CLOCK_BOOTTIME);
+    return t;
 }
 
 bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now)

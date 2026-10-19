@@ -131,6 +131,7 @@ public:
     uint32_t track() const;
     uint32_t next_track() const;
     int64_t position_ms() const;
+    bool position_held() const;
     int64_t file_ms() const;
     std::string path() const { return q_.empty() ? std::string() : q_.path(q_.current_row()); }
     std::shared_ptr<const Snapshot> library() const { return snap_; }

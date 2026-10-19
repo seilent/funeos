@@ -27,11 +27,17 @@ struct GetDone;
 struct UpdDone;
 struct BtEvent;
 
+struct LinkTime {
+    int64_t mono = 0, boot = 0;
+};
+
+using LinkClock = std::function<LinkTime()>;
+
 struct LinkSig {
     uint64_t track = 0;
     std::string title;
     int source = 0, output = 0, repeat = 0, volume = 0, max_volume = 0;
-    bool playing = false, shuffle = false;
+    bool playing = false, held = false, shuffle = false;
     uint32_t queue_rev = 0, slot = 0, slots = 0;
     int64_t position = 0, sleep_at = -1;
     int battery = -1, lyrics = -1, favorite = -1, volume_pct = 0, step_pct = 0, max_pct = 0;
@@ -43,7 +49,7 @@ struct LinkSig {
     {
         return track == o.track && title == o.title && source == o.source && output == o.output &&
                repeat == o.repeat && volume == o.volume && max_volume == o.max_volume && playing == o.playing &&
-               shuffle == o.shuffle && queue_rev == o.queue_rev && slot == o.slot && slots == o.slots &&
+               held == o.held && shuffle == o.shuffle && queue_rev == o.queue_rev && slot == o.slot && slots == o.slots &&
                sleep_at == o.sleep_at && battery == o.battery && charging == o.charging &&
                card_free == o.card_free && card_total == o.card_total && lyrics == o.lyrics && favorite == o.favorite &&
                step_pct == o.step_pct && max_pct == o.max_pct && lyrics_crc == o.lyrics_crc;
@@ -82,7 +88,7 @@ struct LinkEq {
 
 class LinkServer : public LinkHandler {
 public:
-    LinkServer(App& app, const LinkHello& hello) : app_(app), hello_(hello) {}
+    LinkServer(App& app, const LinkHello& hello, LinkClock clock) : app_(app), hello_(hello), clock_(std::move(clock)) {}
     ~LinkServer();
     LinkServer(const LinkServer&) = delete;
     LinkServer& operator=(const LinkServer&) = delete;
@@ -178,6 +184,7 @@ private:
 
     App& app_;
     LinkHello hello_;
+    LinkClock clock_;
     ArtService* art_ = nullptr;
     std::vector<Pending> pending_;
     uint32_t req_ = 0, push_ = 0, ask_gen_ = 0;
@@ -196,7 +203,7 @@ private:
     std::string schema_sig_, settings_text_, eq_sig_[2];
     LinkEq eq_[2];
     uint32_t schema_rev_ = 0, settings_rev_ = 0, prefs_seen_ = 0, eq_seen_ = 0;
-    bool prefs_fresh_ = false, eq_fresh_ = false, draft_wait_ = false;
+    bool prefs_fresh_ = false, eq_fresh_ = false, draft_wait_ = false, ran_ = false;
     int64_t schema_at_ = -1;
     std::map<uint64_t, LrcHave> lyr_;
     std::set<uint64_t> lyr_asked_;
@@ -209,5 +216,6 @@ private:
 
 bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now);
 uint64_t link_features(bool art);
+LinkTime link_time();
 
 }

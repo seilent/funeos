@@ -41,7 +41,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "9"},
+    {"minor", "10"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -105,8 +105,9 @@ inline constexpr Code kFeatures[] = {
     {"lyricsGet", 11},
     {"artPick", 12},
     {"imgOrigin", 13},
+    {"stateClock", 14},
 };
-inline constexpr int kFeatureCount = 14;
+inline constexpr int kFeatureCount = 15;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -290,6 +291,7 @@ inline constexpr Tag kTags[] = {
     {"STATE", 32, "snapRev", "u32", Kind::U32, false},
     {"STATE", 33, "lyricsPlain", "bool", Kind::Bool, false},
     {"STATE", 34, "lyricsCrc", "u32", Kind::U32, false},
+    {"STATE", 35, "positionHeld", "bool", Kind::Bool, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -484,12 +486,12 @@ inline constexpr Tag kTags[] = {
     {"LyrLine", 1, "ms", "u32", Kind::U32, false},
     {"LyrLine", 2, "text", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 251;
+inline constexpr int kTagCount = 252;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 9;
+inline constexpr int64_t minor = 10;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -550,6 +552,7 @@ inline constexpr int artBlock = 10;
 inline constexpr int lyricsGet = 11;
 inline constexpr int artPick = 12;
 inline constexpr int imgOrigin = 13;
+inline constexpr int stateClock = 14;
 }
 
 namespace msg {
@@ -781,6 +784,7 @@ inline constexpr uint8_t favorite = 31;
 inline constexpr uint8_t snapRev = 32;
 inline constexpr uint8_t lyricsPlain = 33;
 inline constexpr uint8_t lyricsCrc = 34;
+inline constexpr uint8_t positionHeld = 35;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;

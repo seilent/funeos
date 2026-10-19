@@ -128,7 +128,7 @@ public:
     void bt_event(const BtEvent& e, int64_t now);
     void set_link(LinkServer* s) { link_ = s; }
     uint8_t link_command(const LinkCommand& c, int64_t now);
-    void link_state(LinkWriter& w, uint32_t lib_rev, int64_t now) const;
+    LinkSig link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at) const;
     LinkSig link_sig(int64_t now) const;
     std::shared_ptr<const Snapshot> link_library() const;
     LinkLib link_lib() const;

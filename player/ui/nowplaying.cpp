@@ -187,7 +187,7 @@ int NowPlaying::lyric_index() const
         return kNoLyrics;
     if (lyrics_->pending)
         return -1;
-    return lyrics_->lines.empty() ? kNoLyrics : lrc_at(lyrics_->lines, player_->file_ms());
+    return lyrics_->lines.empty() ? kNoLyrics : lrc_at(lyrics_->lines, player_->position_ms());
 }
 
 int NowPlaying::lyric_line(int64_t now)
@@ -195,7 +195,7 @@ int NowPlaying::lyric_line(int64_t now)
     int line = lyric_index();
     line_due_ = -1;
     if (line != kNoLyrics && line + 1 < (int)lyrics_->lines.size())
-        line_due_ = now + std::max<int64_t>(1, lyrics_->lines[line + 1].ms - player_->file_ms());
+        line_due_ = now + std::max<int64_t>(1, lyrics_->lines[line + 1].ms - player_->position_ms());
     return line;
 }
 

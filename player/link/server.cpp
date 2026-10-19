@@ -326,6 +326,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         return lyrics(*p, c, now);
     if (c.type == m::ART_GET)
         return art_get(*p, c, now);
+    if (c.type == m::LYR_GET)
+        return lyr_get(*p, c, now);
     if (c.type >= m::UPD_BEGIN && c.type <= m::UPD_ABORT)
         return update(*p, c, now);
     if (library(*p, c, now))
@@ -739,7 +741,8 @@ uint64_t link_features(bool art)
     uint64_t m = 1ull << f::settings | 1ull << f::eq | 1ull << f::library | 1ull << f::queue | 1ull << f::clockAuto |
                  1ull << f::eqPresets;
     if (art)
-        m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock;
+        m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock |
+             1ull << f::lyricsGet;
     return m;
 }
 

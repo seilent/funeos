@@ -764,7 +764,16 @@ void App::want_lyrics()
     std::vector<uint8_t> raw;
     if (!storage_ && (!sys_ || sys_->mounted()) && read_file(lyrics_.path, raw, kLrcCap))
         lyrics_.lines = lrc_parse(raw.data(), raw.size(), &lyrics_.plain);
+    lyrics_loaded();
     np_.lyrics_changed();
+}
+
+void App::lyrics_loaded()
+{
+    std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+    if (lib && lyrics_.track < lib->tracks() && lib->track(lyrics_.track).sub)
+        lyrics_.lines = lyrics_span(lyrics_.lines, lib->track(lyrics_.track).begin_ms, lib->track(lyrics_.track).end_ms);
+    lyrics_.crc = lyrics_crc(lyrics_.lines, lyrics_.plain);
 }
 
 #ifndef FD_ALSA
@@ -772,6 +781,7 @@ void App::shot_lyrics(Lyrics l, bool mode)
 {
     l.track = player_ ? player_->track() : kNone;
     lyrics_ = std::move(l);
+    lyrics_loaded();
     np_.lyrics_changed();
     np_.set_lyrics_mode(mode);
     np_.set_dim(np_.lyrics_shown(), 0);
@@ -835,7 +845,7 @@ int64_t App::saver_line_due() const
 {
     if (!player_ || phone_.active || lyrics_.track != player_->track() || lyrics_.pending || lyrics_.lines.empty())
         return -1;
-    int64_t pos = player_->file_ms();
+    int64_t pos = player_->position_ms();
     int i = lrc_at(lyrics_.lines, pos);
     if (i + 1 >= (int)lyrics_.lines.size())
         return -1;
@@ -856,6 +866,15 @@ void App::link_lyrics_changed(uint64_t id)
     want_lyrics();
 }
 
+const Lyrics* App::link_lyrics(uint64_t id) const
+{
+    std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+    if (phone_.active || !lib || lyrics_.pending || lyrics_.track != player_->track() || lyrics_.track >= lib->tracks() ||
+        lib->track(lyrics_.track).id != id)
+        return nullptr;
+    return &lyrics_;
+}
+
 bool App::file_read(FileRead& fr)
 {
     if (lyrics_.path.empty() || fr.path != lyrics_.path)
@@ -863,6 +882,7 @@ bool App::file_read(FileRead& fr)
     lyrics_.lines = std::move(fr.lines);
     lyrics_.plain = std::move(fr.plain);
     lyrics_.pending = false;
+    lyrics_loaded();
     np_.lyrics_changed();
     return true;
 }
@@ -1360,7 +1380,7 @@ void App::saver_text()
     }
     std::string line;
     if (!phone_.active && lib && t == lyrics_.track && !lyrics_.pending && !lyrics_.lines.empty()) {
-        int i = lrc_at(lyrics_.lines, player_->file_ms());
+        int i = lrc_at(lyrics_.lines, player_->position_ms());
         if (i >= 0)
             line = lyrics_.lines[(size_t)i].text;
     }
@@ -5280,10 +5300,11 @@ LinkSig App::link_sig(int64_t now) const
     uint32_t i = player_->track();
     if (lib && i < lib->tracks()) {
         s.track = lib->track(i).id;
-        if (lyrics_.track == i && !lyrics_.pending && !lib->track(i).sub)
-            s.lyrics = (int)(!lyrics_.lines.empty() ? LrcHave::Synced
-                             : lyrics_.plain.empty() ? LrcHave::None
-                                                     : LrcHave::Plain);
+        LrcHave have = lrc_have(lyrics_.lines, lyrics_.plain);
+        if (lyrics_.track == i && !lyrics_.pending && (!lib->track(i).sub || have != LrcHave::None))
+            s.lyrics = (int)have;
+        if (s.lyrics > (int)LrcHave::None)
+            s.lyrics_crc = lyrics_.crc;
         if (favs_ && favs_->ready() && !storage_ && link_card_mounted())
             s.favorite = favs_->has(i) ? 1 : 0;
     }
@@ -5342,6 +5363,8 @@ void App::link_state(LinkWriter& w, uint32_t lib_rev, int64_t now) const
     w.u32(t::sleepLeftS, sleep_at_ > now ? (uint32_t)((sleep_at_ - now + 999) / 1000) : 0);
     if (s.lyrics >= 0)
         w.flag(t::lyrics, s.lyrics == (int)LrcHave::Synced).flag(t::lyricsPlain, s.lyrics == (int)LrcHave::Plain);
+    if (s.lyrics > (int)LrcHave::None)
+        w.u32(t::lyricsCrc, s.lyrics_crc);
     if (s.favorite >= 0)
         w.flag(t::favorite, s.favorite != 0);
 }

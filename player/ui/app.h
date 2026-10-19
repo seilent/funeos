@@ -194,6 +194,7 @@ public:
     void set_backdrops(ArtService* a) { bd_src_ = a; }
     bool file_read(FileRead& fr);
     void link_lyrics_changed(uint64_t id);
+    const Lyrics* link_lyrics(uint64_t id) const;
     std::shared_ptr<const Snapshot> link_snapshot() const { return player_ ? player_->library() : nullptr; }
     uint32_t link_track_at(uint32_t slot) const { return player_ ? player_->track_at(slot) : kNone; }
     const Lyrics& lyrics() const { return lyrics_; }
@@ -421,6 +422,7 @@ private:
     void knob_back(int64_t now);
     void poll_player(int64_t now);
     void want_lyrics();
+    void lyrics_loaded();
     void toggle_lyrics(int64_t now);
     void undo_lyrics();
     void backdrop_tick(int64_t now);

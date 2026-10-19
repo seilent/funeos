@@ -435,9 +435,20 @@ demo() {
     echo 100 > "$out/demo/battery-full"
 }
 
+demo_cue() {
+    rm -rf "$out/demo-cue"
+    cp -a "$out/demo" "$out/demo-cue"
+    local r=$out/demo-cue/root
+    mkdir -p "$r/cue"
+    cp "$out/fixtures/cue/long.flac" "$r/cue/"
+    printf 'FILE "long.flac" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 00:01:00\nTRACK 03 AUDIO\nINDEX 01 00:03:00\nTRACK 04 AUDIO\nINDEX 01 00:05:00\n' \
+        > "$r/cue/long.cue"
+    "$out/host/funeos" --scan "$r" "$out/demo-cue/data" "$out/demo-cue" > /dev/null
+}
+
 demo_large() {
     local d
-    for d in demo demo-props demo-big; do
+    for d in demo demo-props demo-big demo-cue; do
         rm -rf "$out/$d-large"
         cp -a "$out/$d" "$out/$d-large"
         echo size=large > "$out/$d-large/data/settings.ini"
@@ -558,7 +569,8 @@ lymode_list=(lymode:1000:short lymode:1000:long lymode:1000:cjk lymode:1000:acce
     lymode:1000:idtag lymode:1000:pending lymode:1000:plain settings:500:editkey:saverlyrics:1)
 lydim_list=(lydim:1000:short lydim:1000:plain lydim:1000:t10 lydim:40:enter lydim:40:leave lydim:1000:short:off
     lydim:1000:short:none lydim:1000:short:white lydim:1000:short:hi lydim:1000:long:hi)
-shot_list+=("${lymode_list[@]}" "${lydim_list[@]}" lysaver:1000:short lysaver:1000:long lysaver:1000:cjk)
+lycue_list=(lycue:1000:start lycue:1000:middle lycue:1000:end lycue:1000:empty lycue:1000:saver)
+shot_list+=("${lymode_list[@]}" "${lydim_list[@]}" lysaver:1000:short lysaver:1000:long lysaver:1000:cjk "${lycue_list[@]}")
 lyind_list=(lyind:1000:short lyind:1000:longtitle lyind:1000:longnext lyind:1000:nonext lyind:1000:pending
     lyind:1000:plain lyind:1000:none lyind:1000:idle lyind:1000:mode lyind:1000:bt lyind:1000:white
     lyind:1000:fullstatus lyind:1000:fullstatus:nopct)
@@ -590,7 +602,7 @@ large_list=()
     plview:500:sheet props:500:flac props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus nav:500:hub
     nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard "${wifi_list[@]}")
 
-[[ $board == v1 ]] && large_list+=("${lymode_list[@]}" "${lyind_list[@]}" "${lydim_list[@]}")
+[[ $board == v1 ]] && large_list+=("${lymode_list[@]}" "${lyind_list[@]}" "${lydim_list[@]}" "${lycue_list[@]}")
 
 big_list=(big-songs-9995=hub:songs:@#9997 big-songs-11110=hub:songs:@#11109 big-songs-4440=hub:songs:@#4439
     big-songs-end-play=hub:songs:@end:play big-album=album:2500:1:@end big-artist-songs=artist:2500:1:@end:songs
@@ -609,6 +621,7 @@ shot() {
     [[ $screen == lydim:*:white || $screen == lydim:*:hi ]] && bdimg=${screen##*:}
     local bd=$out/fixtures/img/bd${bdw}
     [[ $screen == props:* ]] && d=$out/demo-props
+    [[ $screen == lycue:* ]] && d=$out/demo-cue
     [[ $screen == big:* ]] && d=$out/demo-big screen=${screen#big:}
     d=$d$size
     local art=$d/art
@@ -626,6 +639,7 @@ shots() {
     demo
     demo_props
     demo_big
+    demo_cue
     rm -rf "$out/shots"
     mkdir -p "$out/shots"
     for s in "${shot_list[@]}"; do

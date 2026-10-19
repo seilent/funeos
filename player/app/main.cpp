@@ -602,6 +602,9 @@ Lyrics shot_lyric(const std::string& how)
     else if (how == "before")
         lrc = "[01:00.00]Frost on the glade\n[01:04.00]Every wave sings once more\n[01:08.00]Hang on until the evening\n"
               "[01:12.00]Under a broad dome\n[01:16.00]We were proud and the shore was kind\n";
+    else if (how == "cue")
+        lrc = "[00:01.50]Frost on the glade\n[00:02.50]Every wave sings once more\n[00:03.50]Hang on until the evening\n"
+              "[00:04.00]Under a broad dome\n[00:04.50]We were proud and the shore was kind\n[00:05.50]Sparks off\n";
     else if (how == "idtag")
         lrc = "[ar:Demo Artist]\n[ti:Demo Title]\n[al:Demo Album]\n[by:demo]\n[offset:0]\n[length:03:00]\n";
     else if (how == "plain")
@@ -1790,6 +1793,32 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at += 300;
         }
         end = at + num(1, 1000);
+    } else if (kind == "lycue") {
+        std::string how = f.size() > 2 ? f[2] : "start";
+        bool saver = how == "saver";
+        if (saver) {
+            Prefs pr = shot_prefs.get();
+            pr.saver_lyrics = true;
+            shot_prefs.set(pr, 0);
+            app.set_prefs(&shot_prefs);
+        }
+        uint32_t start = how == "empty" ? 0 : 2;
+        acts.push_back({500, [&player, &snap, start](int) {
+                            std::vector<uint32_t> cue;
+                            for (uint32_t i = 0; snap && i < snap->tracks(); i++)
+                                if (snap->track(i).sub)
+                                    cue.push_back(i);
+                            if (start < cue.size())
+                                player.play(cue, start);
+                        }});
+        acts.push_back({1200, [&app](int t) { app.open_now_playing(t); }});
+        int at = 2400;
+        if (saver)
+            at += (int)(tok::settings_saverDefault >> kFxBits) * 1000;
+        int64_t pos = how == "middle" || saver ? 1100 : how == "end" ? 1900 : 100;
+        acts.push_back({at, [&player, pos](int) { player.seek_ms(pos); }});
+        acts.push_back({at + 100, [&app, saver](int) { app.shot_lyrics(shot_lyric("cue"), !saver); }});
+        end = at + 100 + num(1, 1000);
     } else if (kind == "lyind") {
         std::string how = f.size() > 2 ? f[2] : "short";
         bool full = how == "fullstatus";

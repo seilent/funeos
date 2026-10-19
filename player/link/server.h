@@ -35,6 +35,7 @@ struct LinkSig {
     uint32_t queue_rev = 0, slot = 0, slots = 0;
     int64_t position = 0, sleep_at = -1;
     int battery = -1, lyrics = -1, favorite = -1, volume_pct = 0, step_pct = 0, max_pct = 0;
+    uint32_t lyrics_crc = 0;
     bool charging = false;
     int64_t card_free = -1, card_total = -1;
 
@@ -45,7 +46,7 @@ struct LinkSig {
                shuffle == o.shuffle && queue_rev == o.queue_rev && slot == o.slot && slots == o.slots &&
                sleep_at == o.sleep_at && battery == o.battery && charging == o.charging &&
                card_free == o.card_free && card_total == o.card_total && lyrics == o.lyrics && favorite == o.favorite &&
-               step_pct == o.step_pct && max_pct == o.max_pct;
+               step_pct == o.step_pct && max_pct == o.max_pct && lyrics_crc == o.lyrics_crc;
     }
 };
 
@@ -123,6 +124,11 @@ private:
     void lyrics(Peer& p, LinkCommand& c, int64_t now);
     void lyrics_done(LrcDone& d, int64_t now);
     void probe_lyrics();
+    void lyr_get(Peer& p, LinkCommand& c, int64_t now);
+    void lyr_get_done(LrcDone& d, int64_t now);
+    void lyr_reply(Peer& p, const LinkCommand& c, const std::vector<LrcLine>& lines,
+                   const std::vector<std::string>& plain, uint32_t crc, uint32_t offset, bool has_have, uint32_t have,
+                   int64_t now);
     void update(Peer& p, LinkCommand& c, int64_t now);
     void update_done(UpdDone& d, int64_t now);
     void art_get(Peer& p, LinkCommand& c, int64_t now);
@@ -159,6 +165,13 @@ private:
         int px = 0;
         ArtJpeg jpg;
     };
+    struct LyrCache {
+        bool ok = false;
+        uint64_t track = 0;
+        uint32_t rev = 0, crc = 0;
+        std::vector<LrcLine> lines;
+        std::vector<std::string> plain;
+    };
 
     App& app_;
     LinkHello hello_;
@@ -185,7 +198,9 @@ private:
     std::set<uint64_t> lyr_asked_;
     uint32_t lyr_rev_ = 0;
     bool lyr_held_ = false;
+    uint32_t lyr_get_ = 0;
     ArtCache art_cache_;
+    LyrCache lyr_cache_;
 };
 
 bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now);

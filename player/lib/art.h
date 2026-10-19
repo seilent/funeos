@@ -102,7 +102,7 @@ struct PushDone {
 };
 
 struct LrcJob {
-    enum Kind : uint8_t { Put, Del, Probe };
+    enum Kind : uint8_t { Put, Del, Probe, Get };
     Kind kind = Put;
     uint32_t id = 0;
     std::shared_ptr<const Snapshot> snap;
@@ -116,6 +116,8 @@ struct LrcDone {
     LrcCode code = LrcCode::Ok;
     std::vector<std::pair<uint64_t, LrcHave>> flags;
     std::vector<uint64_t> asked;
+    std::vector<LrcLine> lines;
+    std::vector<std::string> plain;
 };
 
 struct GetJob {

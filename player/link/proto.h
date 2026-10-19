@@ -41,7 +41,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "6"},
+    {"minor", "7"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -70,8 +70,9 @@ inline constexpr Const kConsts[] = {
     {"artMinPx", "64"},
     {"lrcMaxBytes", "15360"},
     {"updChunk", "16320"},
+    {"lyrLineMax", "4096"},
 };
-inline constexpr int kConstCount = 32;
+inline constexpr int kConstCount = 33;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -101,8 +102,9 @@ inline constexpr Code kFeatures[] = {
     {"clockAuto", 8},
     {"eqPresets", 9},
     {"artBlock", 10},
+    {"lyricsGet", 11},
 };
-inline constexpr int kFeatureCount = 11;
+inline constexpr int kFeatureCount = 12;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -180,8 +182,10 @@ inline constexpr EnumValue kEnums[] = {
     {"EQ_PRESET_OP", 2, "rename"},
     {"BLOCK_CMD", 0, "blockImage"},
     {"BLOCK_CMD", 1, "wrongArtist"},
+    {"LYRICS_KIND", 0, "synced"},
+    {"LYRICS_KIND", 1, "plain"},
 };
-inline constexpr int kEnumCount = 75;
+inline constexpr int kEnumCount = 77;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -217,8 +221,9 @@ inline constexpr Msg kMsgs[] = {
     {"IMG_ABORT", 0x36, "dev", "push"},
     {"EQ_PRESET", 0x37, "app", "req"},
     {"ART_BLOCK", 0x38, "dev", "req"},
+    {"LYR_GET", 0x39, "app", "req"},
 };
-inline constexpr int kMsgCount = 33;
+inline constexpr int kMsgCount = 34;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -278,6 +283,7 @@ inline constexpr Tag kTags[] = {
     {"STATE", 31, "favorite", "bool", Kind::Bool, false},
     {"STATE", 32, "snapRev", "u32", Kind::U32, false},
     {"STATE", 33, "lyricsPlain", "bool", Kind::Bool, false},
+    {"STATE", 34, "lyricsCrc", "u32", Kind::U32, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -415,6 +421,15 @@ inline constexpr Tag kTags[] = {
     {"ART_BLOCK", 2, "name", "str", Kind::Str, false},
     {"ART_BLOCK", 3, "mbid", "str", Kind::Str, false},
     {"ART_BLOCK", 4, "crc", "u32", Kind::U32, false},
+    {"LYR_GET", 1, "track", "u64", Kind::U64, false},
+    {"LYR_GET", 2, "offset", "u32", Kind::U32, false},
+    {"LYR_GET", 3, "have", "u32", Kind::U32, false},
+    {"LYR_GET.reply", 1, "crc", "u32", Kind::U32, false},
+    {"LYR_GET.reply", 2, "kind", "LYRICS_KIND", Kind::Enum, false},
+    {"LYR_GET.reply", 3, "total", "u32", Kind::U32, false},
+    {"LYR_GET.reply", 4, "offset", "u32", Kind::U32, false},
+    {"LYR_GET.reply", 5, "more", "bool", Kind::Bool, false},
+    {"LYR_GET.reply", 6, "line", "LyrLine", Kind::Rec, true},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -453,13 +468,15 @@ inline constexpr Tag kTags[] = {
     {"LibRow", 5, "mbid", "str", Kind::Str, false},
     {"ImgEntry", 1, "name", "str", Kind::Str, false},
     {"ImgEntry", 2, "mbid", "str", Kind::Str, false},
+    {"LyrLine", 1, "ms", "u32", Kind::U32, false},
+    {"LyrLine", 2, "text", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 232;
+inline constexpr int kTagCount = 244;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 6;
+inline constexpr int64_t minor = 7;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -488,6 +505,7 @@ inline constexpr int64_t artMaxPx = 512;
 inline constexpr int64_t artMinPx = 64;
 inline constexpr int64_t lrcMaxBytes = 15360;
 inline constexpr int64_t updChunk = 16320;
+inline constexpr int64_t lyrLineMax = 4096;
 
 namespace err {
 inline constexpr uint8_t unknown = 1;
@@ -516,6 +534,7 @@ inline constexpr int update = 7;
 inline constexpr int clockAuto = 8;
 inline constexpr int eqPresets = 9;
 inline constexpr int artBlock = 10;
+inline constexpr int lyricsGet = 11;
 }
 
 namespace msg {
@@ -552,6 +571,7 @@ inline constexpr uint8_t IMG_DEL = 0x35;
 inline constexpr uint8_t IMG_ABORT = 0x36;
 inline constexpr uint8_t EQ_PRESET = 0x37;
 inline constexpr uint8_t ART_BLOCK = 0x38;
+inline constexpr uint8_t LYR_GET = 0x39;
 }
 
 namespace val {
@@ -668,6 +688,10 @@ namespace BLOCK_CMD {
 inline constexpr uint8_t blockImage = 0;
 inline constexpr uint8_t wrongArtist = 1;
 }
+namespace LYRICS_KIND {
+inline constexpr uint8_t synced = 0;
+inline constexpr uint8_t plain = 1;
+}
 }
 
 namespace tag {
@@ -735,6 +759,7 @@ inline constexpr uint8_t maxVolumePct = 30;
 inline constexpr uint8_t favorite = 31;
 inline constexpr uint8_t snapRev = 32;
 inline constexpr uint8_t lyricsPlain = 33;
+inline constexpr uint8_t lyricsCrc = 34;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;
@@ -945,6 +970,19 @@ inline constexpr uint8_t name = 2;
 inline constexpr uint8_t mbid = 3;
 inline constexpr uint8_t crc = 4;
 }
+namespace LYR_GET {
+inline constexpr uint8_t track = 1;
+inline constexpr uint8_t offset = 2;
+inline constexpr uint8_t have = 3;
+}
+namespace LYR_GET_reply {
+inline constexpr uint8_t crc = 1;
+inline constexpr uint8_t kind = 2;
+inline constexpr uint8_t total = 3;
+inline constexpr uint8_t offset = 4;
+inline constexpr uint8_t more = 5;
+inline constexpr uint8_t line = 6;
+}
 namespace error {
 inline constexpr uint8_t code = 1;
 inline constexpr uint8_t text = 2;
@@ -998,6 +1036,10 @@ inline constexpr uint8_t mbid = 5;
 namespace ImgEntry {
 inline constexpr uint8_t name = 1;
 inline constexpr uint8_t mbid = 2;
+}
+namespace LyrLine {
+inline constexpr uint8_t ms = 1;
+inline constexpr uint8_t text = 2;
 }
 }
 

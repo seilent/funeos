@@ -49,6 +49,8 @@ int group_of(uint8_t type)
         return proto::feature::image;
     case m::ART_GET:
         return proto::feature::art;
+    case m::LYR_GET:
+        return proto::feature::lyricsGet;
     case m::LRC_PUT:
     case m::LRC_DEL:
         return proto::feature::lyrics;

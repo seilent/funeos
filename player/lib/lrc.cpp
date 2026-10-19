@@ -158,4 +158,54 @@ int lrc_at(const std::vector<LrcLine>& lines, int64_t ms)
     return (int)(it - lines.begin()) - 1;
 }
 
+LrcHave lrc_have(const std::vector<LrcLine>& lines, const std::vector<std::string>& plain)
+{
+    return !lines.empty() ? LrcHave::Synced : !plain.empty() ? LrcHave::Plain : LrcHave::None;
+}
+
+std::string_view lrc_cut(std::string_view text)
+{
+    if (text.size() <= kLrcLineMax)
+        return text;
+    size_t n = kLrcLineMax;
+    while (n > 0 && ((unsigned char)text[n] & 0xC0) == 0x80)
+        n--;
+    return text.substr(0, n ? n : kLrcLineMax);
+}
+
+std::vector<LrcLine> lyrics_span(const std::vector<LrcLine>& lines, int64_t begin, int64_t end)
+{
+    std::vector<LrcLine> out;
+    for (const LrcLine& l : lines)
+        if (l.ms >= begin && (end <= 0 || l.ms < end))
+            out.push_back({l.ms - begin, l.text});
+    int carry = lrc_at(lines, begin);
+    if (carry >= 0 && lines[(size_t)carry].ms < begin && (out.empty() || out[0].ms > 0))
+        out.insert(out.begin(), {0, lines[(size_t)carry].text});
+    return out;
+}
+
+uint32_t lyrics_crc(const std::vector<LrcLine>& lines, const std::vector<std::string>& plain)
+{
+    LrcHave have = lrc_have(lines, plain);
+    uint8_t kind = have == LrcHave::Synced ? 0 : 1;
+    uint32_t crc = crc32(&kind, 1);
+    auto line = [&crc](std::string_view text) {
+        text = lrc_cut(text);
+        crc = crc32(text.data(), text.size(), crc);
+        crc = crc32("\n", 1, crc);
+    };
+    if (have == LrcHave::Synced)
+        for (const LrcLine& l : lines) {
+            uint32_t ms = (uint32_t)l.ms;
+            uint8_t le[4] = {(uint8_t)ms, (uint8_t)(ms >> 8), (uint8_t)(ms >> 16), (uint8_t)(ms >> 24)};
+            crc = crc32(le, 4, crc);
+            line(l.text);
+        }
+    else
+        for (const std::string& t : plain)
+            line(t);
+    return crc;
+}
+
 }

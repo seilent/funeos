@@ -1519,15 +1519,6 @@ void ArtService::get_job(GetJob& j)
     get_done_.push_back(std::move(d));
 }
 
-namespace {
-
-LrcHave have_of(const LyricsFound& l)
-{
-    return !l.lines.empty() ? LrcHave::Synced : !l.plain.empty() ? LrcHave::Plain : LrcHave::None;
-}
-
-}
-
 LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::string& beside)
 {
     LyricsFound found;
@@ -1576,7 +1567,9 @@ void ArtService::lrc_job(LrcJob& j)
         uint64_t id = s->track(t).id;
         d.asked.push_back(id);
         PathRec pr;
-        if (s->track(t).sub || !s->path(t, pr)) {
+        const LibTrack& tr = s->track(t);
+        bool write = j.kind == LrcJob::Put || j.kind == LrcJob::Del;
+        if ((write && tr.sub) || !s->path(t, pr)) {
             d.code = LrcCode::BadValue;
             continue;
         }
@@ -1584,8 +1577,18 @@ void ArtService::lrc_job(LrcJob& j)
             d.code = lrc_store_put(card_root_, pr.path, j.text, kLrcStoreCap, (int64_t)time(nullptr));
         else if (j.kind == LrcJob::Del)
             lrc_store_del(card_root_, pr.path);
-        if (j.kind != LrcJob::Put || d.code == LrcCode::Ok)
-            d.flags.push_back({id, have_of(lyrics_for(*s, t, lrc_path(card_root_ + "/" + pr.path)))});
+        if (j.kind == LrcJob::Put && d.code != LrcCode::Ok)
+            continue;
+        LyricsFound f = lyrics_for(*s, t, lrc_path(card_root_ + "/" + pr.path));
+        if (tr.sub)
+            f.lines = lyrics_span(f.lines, tr.begin_ms, tr.end_ms);
+        LrcHave have = lrc_have(f.lines, f.plain);
+        if (!tr.sub || have != LrcHave::None)
+            d.flags.push_back({id, have});
+        if (j.kind == LrcJob::Get) {
+            d.lines = std::move(f.lines);
+            d.plain = std::move(f.plain);
+        }
     }
     if (j.kind == LrcJob::Put && d.code == LrcCode::Ok)
         stat_card();

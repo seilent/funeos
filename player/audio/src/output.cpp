@@ -1067,6 +1067,7 @@ void Engine::output_loop()
                 fmt = r->fmt;
                 info = si;
                 block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
+                hist_head = hist_count = 0;
                 eq_reset(eqst);
                 xf_restart();
                 select_row();

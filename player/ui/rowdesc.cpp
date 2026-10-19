@@ -196,6 +196,8 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         RowDesc d = steps("sleep", k, [](int m) { return off_or(m, "MIN"); });
         d.kind = kind::draft;
         d.ini = false;
+        d.min = 0;
+        d.max = 999;
         return d;
     }
     case K::Idle:

@@ -284,13 +284,11 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now)
     case dk::sleep: {
         if (!b.has("minutes"))
             return proto::err::badValue;
-        std::vector<int> st = row_steps(K::Sleep);
+        RowDesc d = row_desc(K::Sleep, bt_.role);
         uint64_t m = b.u("minutes");
-        if (std::find(st.begin(), st.end(), (int)std::min<uint64_t>(m, 100000)) == st.end())
+        if (m > (uint64_t)d.max)
             return proto::err::badValue;
-        sleep_at_ = m > 0 ? now + (int64_t)m * 60000 : -1;
-        sleep_off_at_ = -1;
-        settings_.set_info(settings_info(), now);
+        start_sleep((int)m, now);
         return 0;
     }
     case dk::clock: {
@@ -439,6 +437,8 @@ std::vector<LinkPivot> App::link_schema(int64_t now) const
             w.str(r::value, v);
         if (x.d.kind == kind::range)
             w.i32(r::min, x.d.min).i32(r::max, x.d.max).i32(r::step, x.d.step);
+        else if (x.d.max > x.d.min)
+            w.i32(r::min, x.d.min).i32(r::max, x.d.max);
         if (!x.d.words.empty()) {
             for (const std::string& v : x.d.words)
                 w.str(r::word, v);

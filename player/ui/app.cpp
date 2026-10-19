@@ -1664,13 +1664,9 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
             bt_send_->post(c);
         return;
     }
-    case SettingsPage::Act::Sleep: {
-        int m = settings_.sleep_draft();
-        sleep_at_ = m > 0 ? now + (int64_t)m * 60000 : -1;
-        sleep_off_at_ = -1;
-        settings_.set_info(settings_info(), now);
+    case SettingsPage::Act::Sleep:
+        start_sleep(settings_.sleep_draft(), now);
         return;
-    }
     case SettingsPage::Act::Format:
         if (!sys_ || !sys_->formattable())
             return;
@@ -1711,6 +1707,13 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         apply_clock(now);
         return;
     }
+}
+
+void App::start_sleep(int minutes, int64_t now)
+{
+    sleep_at_ = minutes > 0 ? now + (int64_t)minutes * 60000 : -1;
+    sleep_off_at_ = -1;
+    settings_.set_info(settings_info(), now);
 }
 
 void App::apply_clock(int64_t now)

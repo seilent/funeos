@@ -347,6 +347,7 @@ private:
     void open_eq_value(int64_t now);
     void open_settings_value(int64_t now);
     void apply_clock(int64_t now);
+    void start_sleep(int minutes, int64_t now);
     void open_leave(UsbLeave why, int64_t now);
     void show_note(SdNote n, int64_t now);
     void render_storage(Canvas& c, bool hide_focus);

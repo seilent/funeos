@@ -11,6 +11,7 @@ namespace fd {
 enum class SdState { Mounted, Unmounted, CardOut, Exported, Formatting };
 enum class SdStep { Rmdir, LunWrite, LunClear, Mkdir, Poweroff };
 enum class SdNote { Busy, CardOut, CardError, EjectFirst, ExportFailed, Formatted, FormatFailed };
+enum class DevMatch { Same, Different, Unknown };
 
 const char* sd_state_name(SdState s);
 const char* sd_step_name(SdStep s);
@@ -42,6 +43,7 @@ public:
     virtual int umount(const std::string& dst) = 0;
     virtual int rereadpt(const std::string& disk) = 0;
     virtual int mknod(const std::string& path, unsigned major, unsigned minor) = 0;
+    virtual int rdev(const std::string& path, unsigned* major, unsigned* minor) = 0;
     virtual int put(const std::string& path, const std::string& data) = 0;
     virtual int mkdir(const std::string& path) = 0;
     virtual int symlink(const std::string& target, const std::string& path) = 0;
@@ -59,6 +61,7 @@ public:
     int umount(const std::string& dst) override;
     int rereadpt(const std::string& disk) override;
     int mknod(const std::string& path, unsigned major, unsigned minor) override;
+    int rdev(const std::string& path, unsigned* major, unsigned* minor) override;
     int put(const std::string& path, const std::string& data) override;
     int mkdir(const std::string& path) override;
     int symlink(const std::string& target, const std::string& path) override;
@@ -115,6 +118,8 @@ private:
     bool try_mount(const std::string& src);
     bool part_ready(const std::string& disk);
     bool part_node(const std::string& disk, unsigned* maj, unsigned* min) const;
+    bool mount_dev(unsigned* maj, unsigned* min) const;
+    DevMatch dev_match(const std::string& disk) const;
     bool is_mkfs(pid_t pid, const std::string& part) const;
     pid_t find_mkfs(const std::string& part) const;
     bool orphan();

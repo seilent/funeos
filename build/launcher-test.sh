@@ -1555,6 +1555,56 @@ t_v1_card() {
     finish v1_card
 }
 
+t_v1_card_once() {
+    local lun
+    mkroot v1_card_once
+    lun=$root/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0
+    card_case
+    : > "$root/dev/mmcblk0p1"
+    plan "wait 1 exit 1" "run"
+    launch
+    expect "crash: restarted" until_true 12 starts_ge 2
+    expect "crash: one mount call, at the first start" eq "$(v1_lines mount)" 1
+    card_case
+    : > "$root/dev/mmcblk0p1"
+    plan run
+    mkdir -p "$lun"
+    echo /dev/mmcblk0p1 > "$lun/file"
+    launch
+    expect "lun set: started" until_true 8 starts_ge 1
+    expect "lun set: no mount call" test ! -e "$root/ev/mount"
+    card_case
+    : > "$root/dev/mmcblk0p1"
+    echo > "$lun/file"
+    launch
+    expect "lun newline: started" until_true 8 starts_ge 1
+    expect "lun newline: mounted" eq "$(v1_lines mount)" 1
+    rm -rf "$root/sys/kernel/config/usb_gadget/adb_demo/functions"
+    card_case
+    : > "$root/dev/mmcblk0p1"
+    : > "$root/tmp/funeos.mkfs"
+    launch
+    expect "mkfs: started" until_true 8 starts_ge 1
+    expect "mkfs: no mount call" test ! -e "$root/ev/mount"
+    card_case
+    : > "$root/dev/mmcblk0p1"
+    launch
+    expect "restart: started" until_true 8 starts_ge 1
+    bb "$launcher" restart
+    expect "restart: second start" until_true 10 starts_ge 2
+    expect "restart: one mount call" eq "$(v1_lines mount)" 1
+    card_case
+    : > "$root/dev/mmcblk0p1"
+    launch
+    expect "new launcher: started" until_true 8 starts_ge 1
+    bb "$launcher" stop
+    expect "new launcher: stopped" until_true 8 no_lock
+    bb "$launcher" restart
+    expect "new launcher: second start" until_true 10 starts_ge 2
+    expect "new launcher: one mount call" eq "$(v1_lines mount)" 1
+    finish v1_card_once
+}
+
 t_v1_same_build() {
     mkroot v1_same_build
     setn 4

@@ -196,6 +196,18 @@ int RealOps::mknod(const std::string& path, unsigned major, unsigned minor)
     return ::mknod(path.c_str(), S_IFBLK | 0660, makedev(major, minor)) == 0 ? 0 : errno;
 }
 
+int RealOps::rdev(const std::string& path, unsigned* maj, unsigned* min)
+{
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0)
+        return errno;
+    if (!S_ISBLK(st.st_mode))
+        return ENOTBLK;
+    *maj = major(st.st_rdev);
+    *min = minor(st.st_rdev);
+    return 0;
+}
+
 int RealOps::put(const std::string& path, const std::string& data)
 {
     int fd = ::open(path.c_str(), O_WRONLY | O_CLOEXEC);
@@ -377,9 +389,36 @@ bool SdMachine::part_node(const std::string& d, unsigned* maj, unsigned* min) co
 {
     std::string node = p_.dev + "/" + d + "p1", sys = p_.block + "/" + d + "/" + d + "p1";
     bool attr = sscanf(trim(read_small(sys + "/dev")).c_str(), "%u:%u", maj, min) == 2;
-    struct stat st;
-    return exists(sys) && stat(node.c_str(), &st) == 0 &&
-           (!attr || (S_ISBLK(st.st_mode) && st.st_rdev == makedev(*maj, *min)));
+    unsigned a = 0, b = 0;
+    int e = ops_.rdev(node, &a, &b);
+    return exists(sys) && (e == 0 || e == ENOTBLK) && (!attr || (e == 0 && a == *maj && b == *min));
+}
+
+bool SdMachine::mount_dev(unsigned* maj, unsigned* min) const
+{
+    std::string text = read_small(p_.proc + "/self/mountinfo");
+    size_t a = 0;
+    while (a < text.size()) {
+        size_t b = text.find('\n', a);
+        if (b == std::string::npos)
+            b = text.size();
+        char dev[64], d[1024];
+        std::string line = text.substr(a, b - a);
+        a = b + 1;
+        if (sscanf(line.c_str(), "%*s %*s %63s %*s %1023s", dev, d) != 2 || p_.mnt_name != d)
+            continue;
+        return sscanf(dev, "%u:%u", maj, min) == 2;
+    }
+    return false;
+}
+
+DevMatch SdMachine::dev_match(const std::string& d) const
+{
+    unsigned a = 0, b = 0, c = 0, e = 0;
+    if (!mount_dev(&a, &b) ||
+        sscanf(trim(read_small(p_.block + "/" + d + "/" + d + "p1/dev")).c_str(), "%u:%u", &c, &e) != 2)
+        return DevMatch::Unknown;
+    return a == c && b == e ? DevMatch::Same : DevMatch::Different;
 }
 
 bool SdMachine::part_ready(const std::string& d)
@@ -611,7 +650,7 @@ void SdMachine::check()
         }
         return;
     case SdState::Mounted:
-        if (!pres || (mt && m.src != "/dev/" + d + "p1"))
+        if (!pres || (mt && (m.src != "/dev/" + d + "p1" || dev_match(d) == DevMatch::Different)))
             pull();
         else if (!mt)
             lost();
@@ -819,7 +858,7 @@ void SdMachine::reconcile()
         set(SdState::Exported);
         return;
     }
-    if (mt && pres && m.src == "/dev/" + d + "p1") {
+    if (mt && pres && m.src == "/dev/" + d + "p1" && dev_match(d) == DevMatch::Same) {
         disk_ = d;
         set(SdState::Mounted);
         return;

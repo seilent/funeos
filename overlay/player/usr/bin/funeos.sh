@@ -196,6 +196,10 @@ crashnet() {
 
 card() {
     local dev m x
+    [ -e "$t/funeos.mkfs" ] && return 0
+    x=
+    read -r x 2>/dev/null < "$k/functions/mass_storage.0/lun.0/file"
+    [ -z "$x" ] || return 0
     while read -r x m x; do
         [ "$m" = "$sd" ] && return 0
     done < "$r/proc/mounts"
@@ -305,7 +309,7 @@ watch() {
 }
 
 launch() {
-    local n c mode bin arg p u
+    local n c mode bin arg p u first=0
     cd /
     mkdir -p "$t" "$d"
     trap '' USR1
@@ -319,7 +323,7 @@ launch() {
     rm -f "$tick"
     mkfifo "$tick"
     [ -p "$tick" ] && exec 3<> "$tick" && fifo=1
-    [ -e "$t/funeos.booted" ] || : > "$t/funeos.booted"
+    [ -e "$t/funeos.booted" ] || { first=1; : > "$t/funeos.booted"; }
     while :; do
         [ -e "$lock/stop" ] && quit stopped
         if [ -e "$lock/restart" ] || [ -e "$t/funeos.restart" ]; then
@@ -352,7 +356,8 @@ launch() {
         seen_s=0
         put_n $((n + 1))
         gadget
-        [ $board = v1 ] && card
+        [ $board = v1 ] && [ $first = 1 ] && card
+        first=0
         for p in $(pidof adbd sys_server); do
             echo -1000 2> /dev/null > "/proc/$p/oom_score_adj"
         done

@@ -444,6 +444,7 @@ demo() {
         > "$r/${song%.*}.lrc"
     mkdir -p "$r/flac/live/Encore_Sessions_Recorded_Live_In_Osaka/Bonus"
     mv "$r/flac/duo.flac" "$r/flac/live/Encore_Sessions_Recorded_Live_In_Osaka/Bonus/"
+    find "$out/demo/root" -exec touch -h -d @1791640260 {} +
     "$out/host/funeos" --scan "$out/demo/root" "$out/demo/data" "$out/demo" > /dev/null
     echo 72 > "$out/demo/battery"
     echo 8 > "$out/demo/battery-low"
@@ -458,6 +459,7 @@ demo_cue() {
     cp "$out/fixtures/cue/long.flac" "$r/cue/"
     printf 'FILE "long.flac" WAVE\nTRACK 01 AUDIO\nINDEX 01 00:00:00\nTRACK 02 AUDIO\nINDEX 01 00:01:00\nTRACK 03 AUDIO\nINDEX 01 00:03:00\nTRACK 04 AUDIO\nINDEX 01 00:05:00\n' \
         > "$r/cue/long.cue"
+    find "$r" -exec touch -h -d @1791640260 {} +
     "$out/host/funeos" --scan "$r" "$out/demo-cue/data" "$out/demo-cue" > /dev/null
 }
 
@@ -474,6 +476,7 @@ demo_big() {
     rm -rf "$out/demo-big"
     mkdir -p "$out/demo-big"
     "$out/host/funeos-gen" "$out/demo-big/root" 1 1 11120 > /dev/null
+    find "$out/demo-big/root" -exec touch -h -d @1791640260 {} +
     "$out/host/funeos" --scan "$out/demo-big/root" "$out/demo-big/data" "$out/demo-big" > /dev/null
 }
 
@@ -482,6 +485,7 @@ demo_props() {
     cp -a "$out/demo" "$out/demo-props"
     mkdir -p "$out/demo-props/root/dsd"
     cp "$out/fixtures/hires/tagged.dsf" "$out/demo-props/root/dsd/"
+    find "$out/demo-props/root" -exec touch -h -d @1791640260 {} +
     "$out/host/funeos" --scan "$out/demo-props/root" "$out/demo-props/data" "$out/demo-props" > /dev/null
 }
 
@@ -653,16 +657,18 @@ shot() {
     [[ $screen == lycue:* || $screen == lyslide:*:cue* ]] && d=$out/demo-cue
     [[ $screen == big:* ]] && d=$out/demo-big screen=${screen#big:}
     d=$d$size
-    local art=$d/art
-    [[ $screen == bd* || $screen == abl* || $screen == lydim* ]] && art=$d/art-bd
-    [[ $screen == lyind:*:white ]] && art=$d/art-white
-    [[ $screen == lydim:*:none ]] && art=$d/art-none && rm -rf "$art"
-    [[ $screen == apk:* ]] && art=$d/art-apk
-    [[ $screen == apk:*:one || $screen == apk:*:multi || $screen == apk:*:artists ]] && art=$d/art-apk0 && rm -rf "$art"
-    FUNEOS_FONTS=$out/fonts FUNEOS_FALLBACK_DIR=$fall FUNEOS_LIBRARY_ROOT=$d/root \
-        FUNEOS_DATA_DIR=$d/data FUNEOS_ART_DIR=$art FUNEOS_SHOT=$file FUNEOS_SHOT_SCREEN=$screen \
-        FUNEOS_BATTERY=$bat FUNEOS_SHOT_PHONE_ART=$out/fixtures/img/cover200.jpg \
-        FUNEOS_SHOT_BACKDROP=${bd}${bdimg}.jpg FUNEOS_SHOT_BACKDROP2=${bd}b.jpg $bin
+    local art=art
+    [[ $screen == bd* || $screen == abl* || $screen == lydim* ]] && art=art-bd
+    [[ $screen == lyind:*:white ]] && art=art-white
+    [[ $screen == lydim:*:none ]] && art=art-none
+    [[ $screen == apk:* ]] && art=art-apk
+    [[ $screen == apk:*:one || $screen == apk:*:multi || $screen == apk:*:artists ]] && art=art-apk0
+    unshare -rm sh -c 'mount -t tmpfs none /mnt && mkdir /mnt/fd /mnt/up /mnt/wk &&
+        mount -t overlay overlay -o "lowerdir=$1,upperdir=/mnt/up,workdir=/mnt/wk" /mnt/fd && shift && exec env "$@"' \
+        shot "$d" FUNEOS_FONTS="$out/fonts" FUNEOS_FALLBACK_DIR="$fall" FUNEOS_LIBRARY_ROOT=/mnt/fd/root \
+        FUNEOS_DATA_DIR=/mnt/fd/data FUNEOS_ART_DIR="/mnt/fd/$art" FUNEOS_SHOT="$file" FUNEOS_SHOT_SCREEN="$screen" \
+        FUNEOS_BATTERY="$bat" FUNEOS_SHOT_PHONE_ART="$out/fixtures/img/cover200.jpg" \
+        FUNEOS_SHOT_BACKDROP="${bd}${bdimg}.jpg" FUNEOS_SHOT_BACKDROP2="${bd}b.jpg" "$bin"
 }
 
 shots() {
@@ -671,21 +677,37 @@ shots() {
     demo_props
     demo_big
     demo_cue
+    ((${#large_list[@]})) && demo_large
     rm -rf "$out/shots"
     mkdir -p "$out/shots"
+    local jobs=() s
     for s in "${shot_list[@]}"; do
-        shot "$out/host/funeos" "$out/shots/${s//:/-}.png" "$s"
+        jobs+=("$out/shots/${s//:/-}.png|$s|")
     done
     for s in "${big_list[@]}"; do
-        shot "$out/host/funeos" "$out/shots/${s%%=*}.png" "big:${s#*=}"
+        jobs+=("$out/shots/${s%%=*}.png|big:${s#*=}|")
     done
-    ((${#large_list[@]})) && demo_large
     for s in "${large_list[@]}"; do
-        shot "$out/host/funeos" "$out/shots/large-${s//:/-}.png" "$s" -large
+        jobs+=("$out/shots/large-${s//:/-}.png|$s|-large")
     done
     for s in "${large_big_list[@]}"; do
-        shot "$out/host/funeos" "$out/shots/large-${s%%=*}.png" "big:${s#*=}" -large
+        jobs+=("$out/shots/large-${s%%=*}.png|big:${s#*=}|-large")
     done
+    local max running=0 failed=0 j file screen size
+    max=$(nproc)
+    for j in "${jobs[@]}"; do
+        IFS='|' read -r file screen size <<< "$j"
+        shot "$out/host/funeos" "$file" "$screen" "$size" &
+        if ((++running >= max)); then
+            wait -n || failed=1
+            ((running--))
+        fi
+    done
+    while ((running > 0)); do
+        wait -n || failed=1
+        ((running--))
+    done
+    ((!failed)) || { echo "build.sh: a shot failed" >&2; return 1; }
 }
 
 guard

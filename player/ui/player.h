@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <condition_variable>
+#include <ctime>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -67,7 +68,7 @@ bool album_continues(const LibTrack& a, const LibTrack& b, const char* title);
 
 class Player {
 public:
-    explicit Player(fa::Engine* eng);
+    explicit Player(fa::Engine* eng, uint32_t seed = (uint32_t)time(nullptr));
     ~Player();
     void attach(Persist* persist, const std::string& data_dir, const std::string& root);
     void start_volume(bool headphones, int power_on_pct = 0, int max_pct = 100);

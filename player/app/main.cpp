@@ -729,7 +729,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         tiles.set_service(&art, dirs.root);
     App app(fonts, tiles);
     app.set_backdrops(&art);
-    Player player(nullptr);
+    Player player(nullptr, (uint32_t)kShotWall);
     player.attach(nullptr, dirs.data, dirs.root);
     std::string battery = env("FUNEOS_BATTERY", "");
     Marks marks;

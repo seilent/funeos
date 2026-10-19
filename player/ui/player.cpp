@@ -79,7 +79,7 @@ bool album_continues(const LibTrack& a, const LibTrack& b, const char* title)
            a.track_no && b.track_no == a.track_no + 1;
 }
 
-Player::Player(fa::Engine* eng) : eng_(eng), q_((uint32_t)time(nullptr)), session_(eng, &q_), rng_((uint32_t)time(nullptr) | 1)
+Player::Player(fa::Engine* eng, uint32_t seed) : eng_(eng), q_(seed), session_(eng, &q_), rng_(seed | 1)
 {
     session_.set_gain([this](uint32_t row) { return gain_of(row); });
     session_.set_gapless([this](uint32_t prev, uint32_t row) { return continues(prev, row); });

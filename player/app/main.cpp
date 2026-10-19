@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <atomic>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -64,6 +65,7 @@ constexpr int64_t kShotWall = 1791726660;
 constexpr int64_t kShotOldWall = 1530590760;
 constexpr int64_t kShotNovWall = 1794405060;
 constexpr uint64_t kArtistCap = 128ull << 20;
+std::atomic<bool> shot_fit_go{false};
 
 int64_t now_ns()
 {
@@ -909,6 +911,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         bool rename = how == "rename" || how == "renamed" || how == "taken";
         bool cw = how == "file" || how == "bands" || how == "addband" || how == "fullbands" || how == "save" ||
                   how == "saved" || how == "delete" || rename;
+        bool fit = how == "importing" || how == "imported", imp = how == "import" || fit;
         if (cw || how == "custom" || how == "band" || how == "edit") {
             at = knob(at, 1) + 120;
             key(at, Ev::KnobSelect);
@@ -919,6 +922,34 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         if (how == "band" || how == "edit") {
             at = knob(at + 600, 2);
             key(at, Ev::KnobSelect);
+        }
+        if (imp) {
+            acts.push_back({at, [&app, output](int t) {
+                                EqStore& st = app.eq_store();
+                                while (st.listing()) {
+                                    usleep(1000);
+                                    app.tick(t);
+                                }
+                                EqSnap s = st.snapshot(output());
+                                s.key = "custom";
+                                st.restore(output(), s, t);
+                            }});
+            at = knob(at + 600, 3);
+            key(at, Ev::KnobSelect);
+        }
+        if (fit) {
+            at = knob(at + 600, 1);
+            key(at, Ev::KnobSelect);
+        }
+        if (how == "imported") {
+            acts.push_back({at + 600, [&app](int t) {
+                                shot_fit_go = true;
+                                while (!app.eq_store().importing().empty()) {
+                                    usleep(1000);
+                                    app.tick(t);
+                                }
+                            }});
+            at += 600;
         }
         if (how == "bands" || how == "addband")
             at = knob(at + 600, 3);
@@ -1339,6 +1370,29 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         key(at + 20, Ev::KnobSelect);
         at += 1800;
         std::string how = f.size() > 2 ? f[2] : "";
+        if (how == "import" || how == "importing" || how == "imported") {
+            fa::EqProfile g;
+            g.bands[0] = {fa::BandType::LowShelf, 105, 5, 0.7};
+            g.bands[1] = {fa::BandType::Peak, 2400, -3, 1.4};
+            g.bands[2] = {fa::BandType::Peak, 5500, 3, 3};
+            g.bands[3] = {fa::BandType::HighShelf, 10000, 2, 0.7};
+            double db[fa::kGraphicPoints];
+            fa::eq_response(g, 96000, fa::kGraphicFreqs, fa::kGraphicPoints, db);
+            std::string text = "GraphicEQ: ";
+            char b[48];
+            for (int i = 0; i < fa::kGraphicPoints; i++) {
+                snprintf(b, sizeof b, "%s%g %.1f", i ? "; " : "", fa::kGraphicFreqs[i], db[i]);
+                text += b;
+            }
+            text += "\n";
+            write_atomic(dirs.root + "/EQ/Demo Headphone GraphicEQ.txt", text.data(), text.size());
+            fa::EqFitOptions& fo = app.eq_store().fit_options();
+            fo.budget_ms = 600000;
+            fo.on_iteration = [](int i) {
+                while (i == 1 && !shot_fit_go)
+                    usleep(1000);
+            };
+        }
         if (kind == "eqkbd")
             at = eq_type(at, how, [&app] { return &app.eq_page().eq_pane(); });
         else
@@ -2634,7 +2688,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N[:play]]], "
                         "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N]|accent|folders|about|clock|type:STATE|bottom|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
-                        "playlists:MS[:N|sheet|none], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play], history:MS[:N[:play]|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs[:play]]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
+                        "playlists:MS[:N|sheet|none], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play], history:MS[:N[:play]|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs[:play]]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
@@ -2669,6 +2723,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         if (t >= end)
             break;
     }
+    shot_fit_go = true;
     if (!write_png(path, p.screen())) {
         fprintf(stderr, "funeos: cannot write %s\n", path.c_str());
         return 1;

@@ -161,7 +161,7 @@ audio() {
     fi
     [[ $target == all ]] && return
     aobjs=()
-    for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg dec_ape dec_dsd alac mp4 engine output queue session state \
+    for s in eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_ogg dec_ape dec_dsd alac mp4 engine output queue session state \
         jack resample pipesink xfeed; do
         aobjs+=("$a/fa/$s.o")
     done
@@ -539,7 +539,8 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     history:500 history:500:3 history:500:3:play history:500:empty history:150:t5 history:500:new history:500:sheet eq:500
     eq:500:custom eq:500:band eq:500:edit eq:500:file eq:150:t5 eq:500:graphic eq:500:gband
     eq:500:gtop eq:500:gpreset eq:500:bands eq:500:addband eq:500:fullbands eq:500:save eq:500:saved eq:500:delete
-    eq:500:gsave eq:500:gnamed eq:500:rename eq:500:renamed eq:500:taken eqkbd:500:sheet eqkbd:500:preamp eqkbd:500:freq
+    eq:500:gsave eq:500:gnamed eq:500:rename eq:500:renamed eq:500:taken eq:500:import eq:500:importing eq:500:imported
+    eqkbd:500:sheet eqkbd:500:preamp eqkbd:500:freq
     eqkbd:500:freqtyped eqkbd:500:gain eqkbd:500:q eqkbd:500:refused eqkbd:500:offgrid eqkbd:500:graphic eqkbd:500:wide
     saver:200 saver:500 saver:200:dim saver:500:dim
     saver:500:toast saver:500:dialog saver:500:phone saver:500:phone:long saver:500:phone:art bt:500:phone bt:500:phone:active bt:500:phone:active:ccw bt:500:phone:long:active
@@ -640,7 +641,8 @@ large_list=()
     settings:500:about settings:500:folders settings:500:clock settings:500:type:sheet settings:500:type:year
     settings:500:type:minute settings:500:type:day settings:500:type:hour12 playlists:500 playlists:500:sheet history:500
     history:500:sheet eq:500 eq:500:band eq:500:edit eq:500:graphic eq:500:bands eq:500:addband eq:500:fullbands eq:500:save
-    eq:500:saved eq:500:delete eq:500:gsave eq:500:gnamed eq:500:rename eq:500:renamed eq:500:taken
+    eq:500:saved eq:500:delete eq:500:gsave eq:500:gnamed eq:500:rename eq:500:renamed eq:500:taken eq:500:import
+    eq:500:importing eq:500:imported
     eqkbd:500:sheet eqkbd:500:preamp eqkbd:500:freq eqkbd:500:freqtyped eqkbd:500:gain eqkbd:500:q
     eqkbd:500:refused eqkbd:500:offgrid eqkbd:500:graphic eqkbd:500:wide saver:500 bt:500:phone:active bt:500:phone:long:active
     bt:500:pairing:none bt:500:pairing:open bt:400:pairing:pulse bt:500:pairing:none:companion

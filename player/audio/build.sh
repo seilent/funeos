@@ -226,11 +226,11 @@ build() {
         list+=("$cc|$opusfile/src/$s.c|$obj/opusfile/$s.o|-w -DOP_FIXED_POINT -DOP_DISABLE_FLOAT_API -DOP_DISABLE_HTTP -DOP_HAVE_LRINTF -I$opusfile/include -I$opus/include $ogginc")
     done
     local inc="-I$here/src -I$cache/inc -I$demac -I$mad -I$alac ${fdk_inc[*]} -I$tremor -I$opusfile/include -I$opus/include $ogginc"
-    for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg dec_ape dec_dsd alac mp4 engine output queue session state \
+    for s in eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_ogg dec_ape dec_dsd alac mp4 engine output queue session state \
         jack resample pipesink xfeed; do
         local x=""
         [[ $s == output || $s == pipesink || $s == resample || $s == xfeed ]] && x="-fno-exceptions -fno-rtti"
-        [[ $s == eq ]] && x=-fno-exceptions
+        [[ $s == eq || $s == eqfit ]] && x=-fno-exceptions
         list+=("$cxx|$here/src/$s.cpp|$obj/fa/$s.o|-std=c++17 $x -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc")
     done
     list+=("$cxx|$here/tests/audio_tests.cpp|$obj/tests/audio_tests.o|-std=c++17 -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc -I$here/tests -I$tinyalsa/include")
@@ -288,7 +288,7 @@ build() {
     mapfile -t libobjs < <(find "$obj/fdk" "$obj/mad" "$obj/alac" "$obj/ogg" "$obj/tremor" "$obj/opus" "$obj/opusfile" \
         "$obj/demac" -name '*.o' | sort)
     fa_objs=()
-    for s in eq source decoder dec_dr dec_mp3 dec_mp4 dec_ogg dec_ape dec_dsd alac mp4 engine output queue session state \
+    for s in eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_ogg dec_ape dec_dsd alac mp4 engine output queue session state \
         jack resample pipesink xfeed; do
         fa_objs+=("$obj/fa/$s.o")
     done

@@ -15,10 +15,10 @@ class EqPane {
 public:
     enum class Act { None, Changed, Tap, Delete, Rename };
     struct ERow {
-        enum Kind { Profile, Preamp, Band, Sub, Mode, Preset, Auto, Gain, AddBand, RemoveBand, SavePreset, DeletePreset, RenamePreset } kind = Profile;
+        enum Kind { Profile, Preamp, Band, Sub, Mode, Preset, Auto, Gain, AddBand, RemoveBand, SavePreset, DeletePreset, RenamePreset, Import, ImportFile } kind = Profile;
         int band = -1;
         EqField field = EqField::Type;
-        std::string title, value;
+        std::string title, value, path;
     };
 
     explicit EqPane(Fonts& f) : fonts_(f) {}
@@ -84,6 +84,7 @@ private:
     Rows rows_;
     ListView list_;
     int open_ = -1;
+    bool import_open_ = false;
     uint32_t rev_ = 0;
     std::vector<std::pair<uint64_t, Swap>> swaps_;
     int64_t enter_at_ = -1;

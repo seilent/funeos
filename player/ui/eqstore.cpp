@@ -1,6 +1,7 @@
 #include "eqstore.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -10,6 +11,7 @@
 #include <pthread.h>
 #include <unistd.h>
 
+#include "../core/log.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
 #include "tokens.h"
@@ -476,6 +478,17 @@ std::string eq_source_name(const std::string& path)
     return n;
 }
 
+std::string eq_import_name(const std::string& path)
+{
+    std::string n = base_of(path);
+    if (n.size() > 4 && lower(n.substr(n.size() - 4)) == ".txt")
+        n.resize(n.size() - 4);
+    const std::string tail = " GraphicEQ";
+    if (n.size() > tail.size() && n.compare(n.size() - tail.size(), tail.size(), tail) == 0)
+        n.resize(n.size() - tail.size());
+    return n;
+}
+
 EqProfileI eq_graphic(const int gains[fa::kEqBands])
 {
     EqProfileI p = eq_flat();
@@ -587,7 +600,7 @@ bool EqStore::settle()
 }
 
 std::vector<EqSource> eq_list(const std::string& data_dir, const std::string& root, bool card,
-                              const std::atomic<bool>* cancel)
+                              const std::atomic<bool>* cancel, std::vector<EqImport>* imports)
 {
     std::vector<EqSource> out;
     size_t cap = (size_t)(tok::eq_profilesMax >> 16), bytes = (size_t)(tok::eq_fileMaxKib >> 16) << 10;
@@ -606,14 +619,20 @@ std::vector<EqSource> eq_list(const std::string& data_dir, const std::string& ro
         }
         std::sort(names.begin(), names.end(), eq_name_less);
         for (const std::string& n : names) {
-            if (out.size() >= cap || (cancel && cancel->load()))
+            bool room = out.size() < cap, iroom = imports && imports->size() < cap;
+            if ((!room && !iroom) || (cancel && cancel->load()))
                 return out;
             std::string path = d + "/" + n;
             std::vector<uint8_t> raw;
-            fa::EqProfile p;
-            if (!read_file(path, raw, bytes) || !fa::parse_autoeq(std::string(raw.begin(), raw.end()), p, nullptr))
+            if (!read_file(path, raw, bytes))
                 continue;
-            out.push_back({path, eq_source_name(path), eq_from(p)});
+            std::string text(raw.begin(), raw.end());
+            fa::EqProfile p;
+            std::vector<double> fq, gn;
+            if (room && fa::parse_autoeq(text, p, nullptr))
+                out.push_back({path, eq_source_name(path), eq_from(p)});
+            else if (iroom && fa::parse_graphiceq(text, fq, gn, nullptr))
+                imports->push_back({path, eq_import_name(path)});
         }
     }
     return out;
@@ -647,11 +666,14 @@ std::vector<EqGraphicSource> eq_list_graphic(const std::string& data_dir, const 
     return out;
 }
 
+EqStore::EqStore() { fit_opts_.budget_ms = tok::eq_importMs >> 16; }
+
 EqStore::~EqStore()
 {
     {
         std::lock_guard<std::mutex> l(mu_);
         quit_ = true;
+        cancel_ = true;
     }
     cv_.notify_all();
     if (th_.joinable())
@@ -677,16 +699,20 @@ void EqStore::run()
     lower_priority(10, true);
     std::unique_lock<std::mutex> l(mu_);
     for (;;) {
-        cv_.wait(l, [this] { return quit_ || want_; });
+        cv_.wait(l, [this] { return quit_ || want_ || !fit_want_.empty(); });
         if (quit_)
             return;
+        if (!want_) {
+            fit(l);
+            continue;
+        }
         want_ = false;
         busy_ = true;
         bool card = card_ && !held_;
         l.unlock();
         EqListing list;
         list.below = persist_ ? persist_->done_below() : 0;
-        list.sources = eq_list(dir_, root_, card, &cancel_);
+        list.sources = eq_list(dir_, root_, card, &cancel_, &list.imports);
         list.graphics = eq_list_graphic(dir_, &cancel_);
         l.lock();
         busy_ = false;
@@ -698,6 +724,38 @@ void EqStore::run()
         }
         cv_.notify_all();
     }
+}
+
+void EqStore::fit(std::unique_lock<std::mutex>& l)
+{
+    std::string path = std::move(fit_want_);
+    fit_want_.clear();
+    busy_ = true;
+    fa::EqFitOptions opt = fit_opts_;
+    opt.cancel = &cancel_;
+    l.unlock();
+    std::vector<uint8_t> raw;
+    std::vector<double> fq, gn;
+    std::vector<std::string> log;
+    bool read = read_file(path, raw, (size_t)(tok::eq_fileMaxKib >> 16) << 10) &&
+                fa::parse_graphiceq(std::string(raw.begin(), raw.end()), fq, gn, &log);
+    fa::EqProfile p;
+    fa::EqFitStats st;
+    auto t0 = std::chrono::steady_clock::now();
+    fa::EqFitEnd end = read ? fa::fit_graphiceq(fq, gn, p, opt, &st) : fa::EqFitEnd::Cancelled;
+    long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    for (const std::string& m : log)
+        log_info("funeos: eq import %s: %s\n", path.c_str(), m.c_str());
+    if (read)
+        log_info("funeos: eq import %s: %d iterations, %d trials, %lld ms, %.2f db rms, end %d\n", path.c_str(),
+                 st.iterations, st.trials, ms, st.rms, (int)end);
+    l.lock();
+    busy_ = false;
+    fit_done_ = true;
+    fit_read_ = read;
+    fit_end_ = end;
+    fit_result_ = p;
+    cv_.notify_all();
 }
 
 void EqStore::hold(bool on)
@@ -713,6 +771,11 @@ void EqStore::hold(bool on)
         return;
     }
     cancel_ = true;
+    if (!fit_want_.empty()) {
+        fit_want_.clear();
+        fit_done_ = true;
+        fit_read_ = false;
+    }
     cv_.wait(l, [this] { return !busy_; });
     cancel_ = false;
 }
@@ -720,30 +783,45 @@ void EqStore::hold(bool on)
 bool EqStore::listing() const
 {
     std::lock_guard<std::mutex> l(mu_);
-    return want_ || busy_ || have_;
+    return want_ || busy_ || have_ || !fit_want_.empty() || fit_done_;
 }
 
 bool EqStore::poll()
 {
     EqListing list;
+    bool listed = false, done = false, read = false;
+    fa::EqFitEnd end = fa::EqFitEnd::Done;
+    fa::EqProfile p;
     {
         std::lock_guard<std::mutex> l(mu_);
-        if (!have_)
-            return false;
-        have_ = false;
-        list = std::move(ready_);
+        if (have_) {
+            have_ = false;
+            listed = true;
+            list = std::move(ready_);
+        }
+        if (fit_done_) {
+            fit_done_ = false;
+            done = true;
+            read = fit_read_;
+            end = fit_end_;
+            p = fit_result_;
+        }
     }
-    land(std::move(list));
-    return true;
+    if (listed)
+        land(std::move(list));
+    if (done)
+        imported(read, end, p);
+    return listed || done;
 }
 
-void EqStore::set_sources(std::vector<EqSource> list) { land({std::move(list), glisted_, 0}); }
+void EqStore::set_sources(std::vector<EqSource> list) { land({std::move(list), glisted_, 0, imports_}); }
 
 void EqStore::land(EqListing l)
 {
     listed_once_ = true;
     listed_ = std::move(l.sources);
     glisted_ = std::move(l.graphics);
+    imports_ = std::move(l.imports);
     for (auto it = pending_.begin(); it != pending_.end();)
         it = it->second.seq < l.below ? pending_.erase(it) : std::next(it);
     merge();
@@ -1004,6 +1082,89 @@ bool EqStore::delete_preset(const std::string& path, int64_t now, EqRefusal* why
         changed(o, false, now);
     }
     return true;
+}
+
+bool EqStore::import(int out, const std::string& path, int64_t now)
+{
+    if (!fit_path_.empty() || graphic_[out] ||
+        std::none_of(imports_.begin(), imports_.end(), [&](const EqImport& i) { return i.path == path; }))
+        return false;
+    if (presets_full(false)) {
+        notes_.push_back({"too many presets", ""});
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (held_)
+            return false;
+        fit_want_ = path;
+    }
+    if (!th_.joinable()) {
+        th_ = std::thread([this] { run(); });
+        pthread_setname_np(th_.native_handle(), "fd-eqstore");
+    }
+    cv_.notify_all();
+    fit_path_ = path;
+    fit_name_ = eq_import_name(path);
+    fit_out_ = out;
+    fit_key_ = keys_[out];
+    fit_graphic_ = graphic_[out];
+    changed(out, false, now);
+    return true;
+}
+
+std::string EqStore::import_name(const std::string& base) const
+{
+    size_t cap = (size_t)(tok::eq_profilesMax >> 16);
+    for (size_t n = 1; n <= cap + 1; n++) {
+        std::string tail = n == 1 ? "" : " " + std::to_string(n), b = base;
+        if (b.size() + tail.size() > 64) {
+            b.resize(64 - tail.size());
+            while (!b.empty() && ((unsigned char)b.back() & 0xc0) == 0x80)
+                b.pop_back();
+            if (!b.empty() && (unsigned char)b.back() >= 0xc0)
+                b.pop_back();
+        }
+        while (!b.empty() && b.back() == ' ')
+            b.pop_back();
+        std::string name = b + tail;
+        if (eq_name_ok(name) && preset_taken(false, name, "").empty())
+            return name;
+    }
+    return "";
+}
+
+void EqStore::imported(bool read, fa::EqFitEnd end, const fa::EqProfile& p)
+{
+    std::string name = fit_name_;
+    int out = fit_out_;
+    fit_path_.clear();
+    rev_++;
+    if (!read || end == fa::EqFitEnd::Cancelled) {
+        notes_.push_back({"import failed", name});
+        return;
+    }
+    if (end == fa::EqFitEnd::Boost) {
+        notes_.push_back({"import failed", "boost over 24 db"});
+        return;
+    }
+    if (presets_full(false)) {
+        notes_.push_back({"too many presets", ""});
+        return;
+    }
+    std::string n = import_name(name);
+    if (n.empty()) {
+        notes_.push_back({"import failed", name});
+        return;
+    }
+    std::string was = keys_[out], path = preset_file(false, n);
+    bool moved = was == fit_key_ && graphic_[out] == fit_graphic_;
+    store_preset(out, false, path, n, eq_from(p), 0);
+    if (moved)
+        pending_[path].back = fit_key_;
+    else
+        keys_[out] = was;
+    notes_.push_back({"imported", n});
 }
 
 std::string EqStore::preset_name(const std::string& path) const
@@ -1399,7 +1560,7 @@ bool EqStore::tick(int64_t now)
             continue;
         }
         const Pending& p = it->second;
-        std::string to = p.from.empty() ? "custom" : p.from, path = it->first;
+        std::string to = !p.from.empty() ? p.from : p.back.empty() ? "custom" : p.back, path = it->first;
         bool stays = p.from.empty() &&
                      (p.prior || (p.graphic ? std::any_of(glisted_.begin(), glisted_.end(),
                                                           [&](const EqGraphicSource& g) { return g.path == path; })

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "../lib/util.h"
 #include "accent.h"
 #include "size.h"
 
@@ -15,7 +16,12 @@ int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits)
 
 const char* kFieldTitles[4] = {"type", "frequency", "gain", "q"};
 
-uint64_t row_key(const EqPane::ERow& r) { return (uint64_t)r.kind * 1000 + (uint64_t)(r.band + 1) * 10 + (uint64_t)r.field + 1; }
+uint64_t row_key(const EqPane::ERow& r)
+{
+    if (r.kind == EqPane::ERow::ImportFile)
+        return (uint64_t)r.kind << 56 | hash64(r.path) >> 8;
+    return (uint64_t)r.kind * 1000 + (uint64_t)(r.band + 1) * 10 + (uint64_t)r.field + 1;
+}
 
 std::string field_text(const EqBandI& b, EqField f)
 {
@@ -65,6 +71,7 @@ void EqPane::open(EqStore* store, int output, int64_t now)
     enter_at_ = -1;
     editing_ = false;
     open_ = -1;
+    import_open_ = false;
     rows_.v.clear();
     build(now);
     list_.set_focus(0, 0, now, false);
@@ -84,12 +91,14 @@ void EqPane::close(int64_t now)
 {
     editing_ = false;
     open_ = -1;
+    import_open_ = false;
     build(now);
 }
 
 void EqPane::reset(int64_t now)
 {
     open_ = -1;
+    import_open_ = false;
     build(now);
     list_.set_focus(0, 0, now, false);
     list_.scroll().set(0);
@@ -110,6 +119,15 @@ void EqPane::build(int64_t now, uint64_t focus)
     else if (store_ && store_->device_preset(p)) {
         out.push_back({ERow::DeletePreset, -1, EqField::Type, "delete preset", ""});
         out.push_back({ERow::RenamePreset, -1, EqField::Type, "rename preset", ""});
+    }
+    if (!graphic && store_ && !store_->imports().empty()) {
+        out.push_back({ERow::Import, -1, EqField::Type, "import graphiceq", ""});
+        for (int i = 0; import_open_ && i < (int)store_->imports().size(); i++) {
+            const EqImport& m = store_->imports()[(size_t)i];
+            out.push_back({ERow::ImportFile, i, EqField::Type, m.name, store_->importing() == m.path ? "importing" : "", m.path});
+        }
+    } else {
+        import_open_ = false;
     }
     if (graphic) {
         open_ = -1;
@@ -167,7 +185,8 @@ void EqPane::begin_edit()
 {
     const ERow& r = rows()[(size_t)list_.focus_row()];
     if (!store_ || r.kind == ERow::Band || r.kind == ERow::Auto || r.kind == ERow::AddBand || r.kind == ERow::RemoveBand ||
-        r.kind == ERow::SavePreset || r.kind == ERow::DeletePreset || r.kind == ERow::RenamePreset)
+        r.kind == ERow::SavePreset || r.kind == ERow::DeletePreset || r.kind == ERow::RenamePreset ||
+        r.kind == ERow::Import || r.kind == ERow::ImportFile)
         return;
     edit_key_ = row_key(r);
     edit_ = store_->snapshot(output_);
@@ -345,6 +364,24 @@ EqPane::Act EqPane::activate(int64_t now)
         build(now);
         return Act::Changed;
     }
+    if (r.kind == ERow::ImportFile) {
+        if (store_ && store_->import(output_, r.path, now))
+            build(now);
+        return Act::None;
+    }
+    if (r.kind == ERow::Import) {
+        import_open_ = !import_open_;
+        build(now);
+        if (!import_open_)
+            return Act::None;
+        int at = list_.focus_row();
+        enter_skip_.clear();
+        enter_at_ = now;
+        enter_from_ = at + 1;
+        enter_to_ = at + (int)store_->imports().size();
+        list_.ensure_visible(now);
+        return Act::None;
+    }
     if (r.kind != ERow::Band) {
         begin_edit();
         return Act::None;
@@ -407,9 +444,9 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     fx enter = enter_of(i, now);
     int shift = enter < kOne ? to64(fx_mul(kOne - enter, tok::motion_listChangeShift)) : 0;
     int h = px(sz().settingsPitch);
-    bool sub = r.kind == ERow::Sub;
+    bool file = r.kind == ERow::ImportFile, sub = r.kind == ERow::Sub || file;
     TextStyle ts = sub ? sz().settingsSub.style() : sz().settingsItem.style();
-    if (sub)
+    if (sub && !file)
         ts.tcase = Case::Upper;
     fx mix = list_.row_alpha(i, now, kOne, 0);
     fx ta = sub ? fx_lerp(tok::type_settingsSub_alphaDim, tok::type_settingsSub_alpha, mix)
@@ -417,15 +454,18 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     int asc = fonts_.ascent(ts.px);
     int base = top + (h - asc - fonts_.descent(ts.px)) / 2 + asc;
     int x64 = to64(tok::hubEdge) + shift;
-    bool ok = fonts_.draw(c, ts, r.title.c_str(), x64, base, kWhite, alpha256(fx_mul(ta, enter)));
     uint64_t k = row_key(r);
     auto it = std::find_if(swaps_.begin(), swaps_.end(), [&](const auto& s) { return s.first == k; });
     const std::string& v = it != swaps_.end() && it->second.at >= 0 ? it->second.shown : r.value;
+    TextStyle vs = sz().settingsValue.style();
+    int right64 = to64(tok::canvasW - tok::hubEdge) + shift;
+    int value_x = !file || v.empty() ? right64 >> 6 : (right64 - fonts_.width64(vs, v.c_str())) >> 6;
+    bool ok = file ? draw_clipped(c, fonts_, ts, r.title, x64, base, alpha256(fx_mul(ta, enter)),
+                                  {0, top, v.empty() ? value_x : value_x - px(tok::gutter), top + h})
+                   : fonts_.draw(c, ts, r.title.c_str(), x64, base, kWhite, alpha256(fx_mul(ta, enter)));
     if (v.empty())
         return ok;
-    TextStyle vs = sz().settingsValue.style();
-    int slot_x = ((x64 + fonts_.width64(ts, r.title.c_str())) >> 6) + px(tok::eqValueGap);
-    int right64 = to64(tok::canvasW - tok::hubEdge) + shift;
+    int slot_x = file ? value_x : ((x64 + fonts_.width64(ts, r.title.c_str())) >> 6) + px(tok::eqValueGap);
     bool edit = editing_ && focused;
     fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, mix);
     fx a = fx_mul(fx_mul(edit ? kOne : va, swap_alpha(k, now)), enter);

@@ -552,6 +552,7 @@ eq.freqPoints 61 count
 eq.bands 10 count
 eq.profilesMax 200 count
 eq.fileMaxKib 64 kib
+eq.importMs 2500 ms
 volume.stepDefault 5 pct
 settings.volumeSteps 2,5,10 pct
 settings.saverSteps 10,15,30,60,120,300 s

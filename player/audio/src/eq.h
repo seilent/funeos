@@ -1,5 +1,7 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -36,6 +38,32 @@ struct BiquadCoef {
 
 bool design_biquad(const EqBand& band, double rate, BiquadCoef& out);
 double eq_boost_peak(const EqProfile& p);
+
+constexpr int kGraphicPoints = 127;
+constexpr size_t kGraphicMinPoints = 31;
+constexpr size_t kGraphicMaxPoints = 1024;
+extern const double kGraphicFreqs[kGraphicPoints];
+
+enum class EqFitEnd { Done, Cancelled, Boost };
+
+struct EqFitStats {
+    int iterations = 0, trials = 0, max_trials = 0, points = 0;
+    long evals = 0;
+    double rms = 0, boost = 0;
+};
+
+bool parse_graphiceq(const std::string& text, std::vector<double>& freqs, std::vector<double>& gains,
+                     std::vector<std::string>* log);
+void eq_response(const EqProfile& p, double rate, const double* freqs, int n, double* db);
+struct EqFitOptions {
+    const std::atomic<bool>* cancel = nullptr;
+    int budget_ms = 2500;
+    int max_iters = 200;
+    std::function<void(int)> on_iteration;
+};
+
+EqFitEnd fit_graphiceq(const std::vector<double>& freqs, const std::vector<double>& gains, EqProfile& out,
+                       const EqFitOptions& opt, EqFitStats* stats);
 
 struct BiquadQ {
     int32_t k[5];

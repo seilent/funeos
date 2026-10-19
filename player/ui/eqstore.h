@@ -43,10 +43,15 @@ struct EqGraphicSource {
     int gains[fa::kEqBands] = {};
 };
 
+struct EqImport {
+    std::string path, name;
+};
+
 struct EqListing {
     std::vector<EqSource> sources;
     std::vector<EqGraphicSource> graphics;
     uint64_t below = 0;
+    std::vector<EqImport> imports;
 };
 
 enum class EqField { Type, Freq, Gain, Q };
@@ -81,15 +86,17 @@ std::string eq_q_text(int q100);
 std::string eq_type_text(fa::BandType t, bool shortform);
 std::string eq_band_text(const EqBandI& b);
 std::string eq_source_name(const std::string& path);
+std::string eq_import_name(const std::string& path);
 EqProfileI eq_graphic(const int gains[fa::kEqBands]);
 std::string eq_graphic_text(const int gains[fa::kEqBands]);
 bool eq_parse_graphic(const std::string& text, int out[fa::kEqBands]);
 std::vector<EqSource> eq_list(const std::string& data_dir, const std::string& root, bool card,
-                              const std::atomic<bool>* cancel = nullptr);
+                              const std::atomic<bool>* cancel = nullptr, std::vector<EqImport>* imports = nullptr);
 std::vector<EqGraphicSource> eq_list_graphic(const std::string& data_dir, const std::atomic<bool>* cancel = nullptr);
 
 class EqStore {
 public:
+    EqStore();
     ~EqStore();
     void attach(Persist* p, const std::string& data_dir, const std::string& root);
     void load(const std::string keys[kEqOutputs], const bool graphic[kEqOutputs] = nullptr,
@@ -122,6 +129,11 @@ public:
     bool renaming() const;
     std::vector<std::pair<std::string, std::string>> take_notes();
     const std::vector<EqGraphicSource>& graphics() const { return graphics_; }
+    const std::vector<EqImport>& imports() const { return imports_; }
+    bool import(int out, const std::string& path, int64_t now);
+    const std::string& importing() const { return fit_path_; }
+    std::string import_name(const std::string& base) const;
+    fa::EqFitOptions& fit_options() { return fit_opts_; }
     const EqProfileI& graphic_profile(int out) const { return graphic_p_[out]; }
     bool listed(int out) const;
     bool missing(int out) const;
@@ -156,7 +168,7 @@ private:
         bool save = false, graphic = false;
         int kept = 0, saver = -1;
         uint64_t seq = 0, wait = 0;
-        std::string name, from, to;
+        std::string name, from, to, back;
         EqProfileI profile;
         int gains[fa::kEqBands] = {};
         std::shared_ptr<const Pending> prior;
@@ -176,6 +188,8 @@ private:
     std::string graphic_path(int out) const;
     void regraph(int out);
     void run();
+    void fit(std::unique_lock<std::mutex>& l);
+    void imported(bool read, fa::EqFitEnd end, const fa::EqProfile& p);
 
     Persist* persist_ = nullptr;
     std::string dir_, root_;
@@ -191,6 +205,10 @@ private:
     uint32_t graphs_ = 0;
     std::vector<EqSource> sources_, listed_;
     std::vector<EqGraphicSource> graphics_, glisted_;
+    std::vector<EqImport> imports_;
+    std::string fit_path_, fit_name_, fit_key_;
+    int fit_out_ = 0;
+    bool fit_graphic_ = false;
     std::map<std::string, Pending> pending_;
     std::vector<std::pair<std::string, std::string>> notes_;
     bool dirty_[kEqOutputs] = {false, false};
@@ -203,6 +221,11 @@ private:
     bool want_ = false, quit_ = false, card_ = false, have_ = false, busy_ = false, held_ = false, again_ = false;
     std::atomic<bool> cancel_{false};
     EqListing ready_;
+    std::string fit_want_;
+    bool fit_done_ = false, fit_read_ = false;
+    fa::EqFitEnd fit_end_ = fa::EqFitEnd::Done;
+    fa::EqProfile fit_result_;
+    fa::EqFitOptions fit_opts_;
 };
 
 }

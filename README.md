@@ -35,6 +35,7 @@ Captured on the AP80.
 - Parametric EQ up to 10 bands, AutoEQ profiles from the SD card
 - 10 band graphic EQ, automatic preamp. Settings > Output > EQ > Mode
 - Named EQ presets, renamed on the device. Settings > Output > EQ > Save preset, Rename preset
+- AutoEQ GraphicEQ import. Settings > Output > EQ > Import GraphicEQ
 - Typed EQ values, date and time. Hold the value, Type value
 - Settings values pick from a list. A turn tries the value, back undoes it
 - DAC digital filter, balance, max volume and power on volume. Settings > Output

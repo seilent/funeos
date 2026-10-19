@@ -14,7 +14,7 @@ kernel=${FUNEOS_V1_KERNEL:-${FUNEOS_KERNEL_OUT:-$repo-kernel-out}}
 if [[ $kernel == stock ]]; then
     ksets=${FUNEOS_V1_SETS:-}
 else
-    ksets=${FUNEOS_V1_SETS-base,fb,audio-core,audio-card}
+    ksets=${FUNEOS_V1_SETS-base,fb,aic,audio-core,audio-card}
 fi
 ksets=$(echo $ksets | tr ' ' ',' | tr -s ,)
 ksets=${ksets#,}
@@ -37,7 +37,7 @@ usage: fw-v1.sh unpack
        fw-v1.sh all
 Stock image: \$FUNEOS_V1_STOCK (default work/tempotec-v1/v1.upt). Output: work/out/v1.upt.
 Kernel: \$FUNEOS_V1_KERNEL, a kernel/build.sh output dir (default the kernel/build.sh default output) or
-stock, with the \$FUNEOS_V1_SETS of kernel/modules.tsv (default base,fb,audio-core,audio-card, empty for the
+stock, with the \$FUNEOS_V1_SETS of kernel/modules.tsv (default base,fb,aic,audio-core,audio-card, empty for the
 kernel set only).
 EOF
     exit 2

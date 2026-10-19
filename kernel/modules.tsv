@@ -6,6 +6,8 @@ kernel	-	-	etc/init.d/S13_funeos_cpufreq	kernel/rootfs/etc/init.d/S13_funeos_cpu
 kernel	-	-	etc/init.d/S21mount_ubifs	kernel/rootfs/etc/init.d/S21mount_ubifs
 base	-	-	etc/init.d/S22_funeos_zram	kernel/rootfs/etc/init.d/S22_funeos_zram
 base	-	-	etc/init.d/S12_funeos_adc	-
+aic	soc_aic	module_driver/soc_aic.ko	module_driver/soc_aic.ko	out:modules/soc_aic.ko
+aic	-	-	module_driver/soc_aic.sh	kernel/rootfs/module_driver/soc_aic.sh
 audio-core	sa_sound_hbc3000	module_driver/sa_sound_hbc3000.ko	module_driver/sa_sound_hbc3000.ko	out:modules/sa_sound_hbc3000.ko
 audio-core	-	-	lib/firmware/hbc3000.fw	out:firmware/hbc3000.fw
 audio-core	codec_cs43198_dual	module_driver/codec_cs43198_dual.ko	module_driver/codec_cs43198_dual.ko	out:modules/codec_cs43198_dual.ko

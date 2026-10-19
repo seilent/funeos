@@ -116,7 +116,8 @@ sets = sorted({r["set"] for r in rows})
 provides = {}
 for r in rows:
     if r["module"] in built:
-        for e in syms(built[r["module"]])[1]:
+        replaced = vsyms.get(os.path.basename(r["vendor"])[:-3], (set(), set()))[1]
+        for e in syms(built[r["module"]])[1] - replaced:
             provides.setdefault(e, set()).add(r["set"])
 needs = {s: set() for s in sets}
 for r in rows:

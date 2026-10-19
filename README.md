@@ -165,7 +165,8 @@ screenshots to `player/out/v1/shots/`. `player/dev/device-test.sh` runs the MIPS
 The V1 kernel builds from Ingenic's X1600 SDK (`kernel/fetch.sh` downloads it, about 1 GB) with `kernel/build.sh` in a
 podman container, output beside the checkout in `<checkout>-kernel-out` (`FUNEOS_KERNEL_OUT`). `build/fw-v1.sh`
 puts that kernel in the image with every module set of `kernel/modules.tsv`. `FUNEOS_V1_KERNEL` picks another kernel
-output, `FUNEOS_V1_SETS` the sets (`audio-card` needs `audio-core`, empty for the kernel set only).
+output, `FUNEOS_V1_SETS` the sets (the needs between them are in `sets-need.txt` of the kernel output, empty for the
+kernel set only).
 `FUNEOS_V1_KERNEL=stock` keeps the stock kernel and modules.
 
 AP80, with its stock `update.upt`:

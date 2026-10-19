@@ -140,11 +140,13 @@ public:
         int line, y0, y1;
         fx top, h, a_old, a_new;
         bool form_change;
+        int side;
     };
     bool sliding() const { return slide_at_ >= 0; }
     int slide_ms() const { return slide_at_ >= 0 ? slide_d_ : 0; }
     void end_slide() { slide_at_ = -1; }
     const std::vector<ColumnRow>& column_rows() const { return col_rows_; }
+    fx column_bottom() const { return col_bottom_; }
 
 private:
     struct Shown {
@@ -198,6 +200,7 @@ private:
         const LyricBlock* fa;
         const LyricBlock* fb;
         fx top, h;
+        int side = 0;
     };
     void draw_column(Canvas& c, int from, int to, fx p, int dx, fx fade);
     void wrap_plain();
@@ -261,6 +264,7 @@ private:
     std::vector<LyricBlock> col_a_, col_b_;
     std::vector<ColumnDraw> col_draws_;
     std::vector<ColumnRow> col_rows_;
+    fx col_bottom_ = 0;
     BtSend* send_ = nullptr;
     bool variant_ = false;
     bool dirty_ = true;

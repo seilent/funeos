@@ -594,6 +594,7 @@ lydim_list=(lydim:1000:short lydim:1000:plain lydim:1000:t10 lydim:40:enter lydi
     lydim:1000:short:none lydim:1000:short:white lydim:1000:short:hi lydim:1000:long:hi)
 lycue_list=(lycue:1000:start lycue:1000:middle lycue:1000:end lycue:1000:empty lycue:1000:saver)
 lyslide_list=(lyslide:50:short lyslide:50:long4 lyslide:50:fromlong lyslide:50:first lyslide:50:cjk lyslide:50:cue
+    lyslide:50:oneto2 lyslide:50:line01 lyslide:50:twoto2 lyslide:50:first2 lyslide:50:partfit
     lyslide:400:short)
 shot_list+=("${lymode_list[@]}" "${lydim_list[@]}" lysaver:1000:short lysaver:1000:long lysaver:1000:cjk "${lycue_list[@]}"
     "${lyslide_list[@]}")

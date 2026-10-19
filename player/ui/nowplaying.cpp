@@ -429,6 +429,7 @@ void NowPlaying::draw_column(Canvas& c, int from, int to, fx p, int dx, fx fade)
         return nullptr;
     };
     auto height = [](const LyricBlock& x) { return (fx)x.rows * x.pitch; };
+    fx half = kOne / 2;
     if (from == to) {
         for (const LyricBlock& x : b)
             ds.push_back({&x, &x, x.top, height(x)});
@@ -436,6 +437,28 @@ void NowPlaying::draw_column(Canvas& c, int from, int to, fx p, int dx, fx fade)
         for (const LyricBlock& x : a)
             if (const LyricBlock* y = find(b, x.line))
                 ds.push_back({&x, y, fx_lerp(x.top, y->top, p), fx_lerp(height(x), height(*y), p)});
+        ColumnDraw *in = nullptr, *nx = nullptr;
+        for (ColumnDraw& d : ds)
+            if (d.fa && d.fb && d.fb->line == to)
+                in = &d;
+            else if (d.fa && d.fb && d.fb->line > to && !nx)
+                nx = &d;
+        if (in) {
+            bool held = nx && nx->fb->top > nx->fa->top;
+            if (held)
+                for (ColumnDraw& d : ds)
+                    if (d.fa && d.fb && d.fb->line > to) {
+                        d.side = p < half ? 1 : 2;
+                        d.top = p < half ? d.fa->top : d.fb->top;
+                        d.h = height(p < half ? *d.fa : *d.fb);
+                    }
+            fx lim = tok::npTitleY + tok::npNextPitch;
+            if (held)
+                lim = p < half ? nx->fa->top : nx->fb->top;
+            else if (nx)
+                lim = fx_lerp(nx->fa->top, nx->fb->top, p);
+            in->h = std::min(in->top + height(p < half ? *in->fa : *in->fb), lim) - in->top;
+        }
         for (int i = (int)a.size() - 1; i >= 0; i--) {
             const LyricBlock& x = a[(size_t)i];
             if (find(b, x.line))
@@ -458,7 +481,8 @@ void NowPlaying::draw_column(Canvas& c, int from, int to, fx p, int dx, fx fade)
         }
     }
     auto edge = [](fx u) { return (int)((to_px(u) + kOne - 1) >> kFxBits); };
-    int col_y0 = edge(tok::npTextTop), col_y1 = edge(fx_lerp(vis_a, vis_b, p));
+    col_bottom_ = std::max(vis_a, vis_b);
+    int col_y0 = edge(tok::npTextTop), col_y1 = edge(col_bottom_);
     int x64 = to64(tok::npTextX) + dx * 64;
     auto form = [&](const LyricBlock& k, fx top, fx alpha, Rect clip) {
         int a8 = alpha256(fx_mul(fade, alpha));
@@ -473,28 +497,37 @@ void NowPlaying::draw_column(Canvas& c, int from, int to, fx p, int dx, fx fade)
             slot += k.pitch;
         }
     };
-    fx half = kOne / 2;
+    auto shown = [&](fx alpha) { return alpha256(fx_mul(fade, alpha)) > 0; };
     for (const ColumnDraw& d : ds) {
         int y0 = std::max(col_y0, edge(d.top)), y1 = std::max(y0, std::min(col_y1, edge(d.top + d.h)));
         Rect clip{px(tok::npTextX) + dx, y0, px(tok::canvasW - tok::edge) + dx, y1};
         fx ao = 0, an = 0;
-        bool change = d.fa && d.fb && d.fa->big != d.fb->big;
-        if (d.fa && d.fb && !change) {
+        bool change = d.fa && d.fb && d.fa->big != d.fb->big, swap = change || d.side;
+        int line = (d.fb ? d.fb : d.fa)->line;
+        auto row = [&](int side, fx alpha) {
+            if (shown(alpha))
+                col_rows_.push_back({line, y0, y1, d.top, d.h, ao, an, change, side});
+        };
+        if (d.fa && d.fb && !swap) {
             an = fx_lerp(d.fa->alpha, d.fb->alpha, p);
             form(*d.fb, d.top, an, clip);
-        } else if (change) {
+            row(0, an);
+        } else if (swap) {
             ao = p < half ? fx_mul(d.fa->alpha, kOne - 2 * p) : 0;
             an = p < half ? 0 : fx_mul(d.fb->alpha, 2 * p - kOne);
             form(*d.fa, d.top, ao, clip);
             form(*d.fb, d.top, an, clip);
+            row(1, ao);
+            row(2, an);
         } else if (d.fa) {
             ao = fx_mul(d.fa->alpha, kOne - p);
             form(*d.fa, d.top, ao, clip);
+            row(1, ao);
         } else {
             an = fx_mul(d.fb->alpha, p);
             form(*d.fb, d.top, an, clip);
+            row(2, an);
         }
-        col_rows_.push_back({(d.fb ? d.fb : d.fa)->line, y0, y1, d.top, d.h, ao, an, change});
     }
 }
 

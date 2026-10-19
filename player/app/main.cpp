@@ -45,6 +45,7 @@
 #include "../ui/player.h"
 #include "../ui/size.h"
 #include "../ui/tiles.h"
+#include "slidecases.h"
 #include "stats.h"
 #ifdef FD_ALSA
 #include "../audio/src/alsa.h"
@@ -621,38 +622,7 @@ Lyrics shot_lyric(const std::string& how)
 
 Lyrics slide_lyric(const std::string& how, int gap, bool large, int& from)
 {
-    std::vector<std::pair<int, std::string>> v;
-    std::string four = "We held on dancing towards the rain until the mill flares were low";
-    std::string five = four + " and the evening came slow over the still grove where nothing was lost";
-    from = 2;
-    if (how == "short")
-        v = {{0, "Frost on the glade"}, {2000, "Every wave sings once more"}, {4000, "Sparks off"},
-             {6000, "Sew my head again"}, {6000 + gap, "Under a broad dome"}, {7000 + gap, "Behind the still grove"},
-             {8000 + gap, "Nothing lost to rest"}};
-    else if (how == "long4")
-        v = {{0, "Frost on the glade"}, {2000, "Every wave sings once more"}, {4000, "Under a broad dome"},
-             {6000, large ? "We held on dancing towards the" : four}, {9000, "Sparks off"},
-             {10000, "Behind the still grove"}};
-    else if (how == "fromlong")
-        v = {{0, "Frost on the glade"}, {2000, "Every wave sings once more"}, {4000, four},
-             {6000, "Under a broad dome"}, {9000, "Sparks off"}, {10000, "Behind the still grove"}};
-    else if (how == "cjk")
-        v = {{0, "夜明けの空"}, {2000, "君の声が聞こえる"}, {4000, "丸屋根の下で"},
-             {6000, "水車小屋の炎が低くなるまで、僕らは雨の方へ踊り続けた"}, {9000, "もう一度頭を縫い直す"},
-             {12000, "静かな木立"}};
-    else if (how == "first") {
-        v = {{6000, "Frost on the glade"}, {8000, "Every wave sings once more"}, {10000, "Hang on until the evening"},
-             {12000, "Under a broad dome"}};
-        from = -1;
-    } else if (how == "empty")
-        v = {{0, "Frost on the glade"}, {2000, "Every wave sings once more"}, {4000, "Under a broad dome"},
-             {6000, ""}, {8000, "Sew my head again"}, {10000, "Behind the still grove"}};
-    else if (how == "prevhide")
-        v = {{0, "Frost on the glade"}, {2000, "Every wave sings once more"}, {4000, "Under a broad dome"},
-             {6000, five}, {9000, "Sparks off"}, {10000, "Behind the still grove"}};
-    else if (how == "last")
-        v = {{0, "Frost on the glade"}, {2000, "Every wave sings once more"}, {4000, "Under a broad dome"},
-             {6000, "Nothing lost to rest"}};
+    std::vector<std::pair<int, std::string>> v = slide_case(how, gap, large, from);
     std::string lrc;
     for (auto& [t, text] : v) {
         char b[32];

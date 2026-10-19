@@ -312,6 +312,8 @@ bool Player::restore(Resume mode)
     }
     if (mode == Resume::Track)
         st.position = 0;
+    if (!st.rate && st.position && st.index < st.paths.size())
+        st.rate = fa::dsd_pcm_file_rate(st.paths[st.index]);
     rows_.assign(st.paths.size(), kUnresolved);
     session_.restore(st, true);
     saved_rev_ = q_.rev();

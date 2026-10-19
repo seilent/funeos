@@ -235,7 +235,7 @@ bool decode_state(const std::string& t, PlayState& st, uint32_t& queue_rev)
     st.volume = find_number(t, "volume", vol) && vol <= 255 ? int(vol) : -1;
     uint64_t gain;
     st.gain = find_number(t, "gain", gain) && (gain == 0 || gain == 1 || gain == 3) ? int(gain) : -1;
-    st.rate = find_number(t, "rate", rate) && rate <= UINT32_MAX ? uint32_t(rate) : 0;
+    st.rate = find_number(t, "rate", rate) && rate >= 8000 && rate <= 768000 ? uint32_t(rate) : 0;
     queue_rev = uint32_t(rev);
     return true;
 }

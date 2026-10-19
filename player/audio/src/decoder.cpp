@@ -53,15 +53,28 @@ static bool is_dsd(const uint8_t* h)
     return !memcmp(h, "DSD ", 4) || (!memcmp(h, "FRM8", 4) && !memcmp(h + 12, "DSD ", 4));
 }
 
+static std::unique_ptr<Decoder> open_dsd(FileSource& src, bool dop)
+{
+    uint8_t h[16] = {};
+    if (!src.ok() || src.pread(h, sizeof h, 0) != int64_t(sizeof h) || !is_dsd(h))
+        return nullptr;
+    std::string err;
+    std::unique_ptr<Decoder> d = make_dsd(dop);
+    return d->open(&src, err) ? std::move(d) : nullptr;
+}
+
 bool dop_file(const std::string& path)
 {
     FileSource src(path);
-    uint8_t h[16] = {};
-    if (!src.ok() || src.pread(h, sizeof h, 0) != int64_t(sizeof h) || !is_dsd(h))
-        return false;
-    std::string err;
-    std::unique_ptr<Decoder> d = make_dsd(true);
-    return d->open(&src, err) && (d->format().pad & kDopFlag);
+    std::unique_ptr<Decoder> d = open_dsd(src, true);
+    return d && (d->format().pad & kDopFlag);
+}
+
+uint32_t dsd_pcm_file_rate(const std::string& path)
+{
+    FileSource src(path);
+    std::unique_ptr<Decoder> d = open_dsd(src, false);
+    return d ? d->format().rate : 0;
 }
 
 std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err, bool dop)

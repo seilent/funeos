@@ -30,6 +30,7 @@ protected:
 
 std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err, bool dop = false);
 bool dop_file(const std::string& path);
+uint32_t dsd_pcm_file_rate(const std::string& path);
 
 std::unique_ptr<Decoder> make_flac();
 std::unique_ptr<Decoder> make_wav();

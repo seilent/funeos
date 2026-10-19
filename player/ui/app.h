@@ -268,6 +268,7 @@ public:
     int64_t idle_start() const { return std::max(idle_from_, last_input_); }
     int64_t sleep_at() const { return sleep_at_; }
     void idle_warning(int64_t now);
+    void start_sleep(int minutes, int64_t now);
     bool off_key(Ev k) const;
     void open_now_playing(int64_t now);
     void close_now_playing(int64_t now);
@@ -313,10 +314,10 @@ private:
     enum class DialogKind { Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete };
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
-             settings = false, block = false;
+             settings = false, block = false, value = false;
         Kind kind = Kind::Song;
         uint32_t index = kNone, slot = 0, start = 0;
-        int lead = 0;
+        int lead = 0, mark = -1;
         std::vector<uint32_t> tracks;
         std::string title, source;
     };
@@ -360,7 +361,6 @@ private:
     void open_eq_value(int64_t now);
     void open_settings_value(int64_t now);
     void apply_clock(int64_t now);
-    void start_sleep(int minutes, int64_t now);
     void open_leave(UsbLeave why, int64_t now);
     void show_note(SdNote n, int64_t now);
     void render_storage(Canvas& c, bool hide_focus);
@@ -370,6 +370,14 @@ private:
     void auto_power_off(const char* why);
     static int hold_bit(Ev k);
     void settings_act(SettingsPage::Act a, int64_t now);
+    void settings_apply(int64_t now);
+    void open_value_sheet(int64_t now);
+    void value_menu(int keep, int64_t now);
+    void value_step(int d, bool hold, int64_t now);
+    void value_pick(int64_t now);
+    void value_settled(int64_t now);
+    void value_tick(int64_t now);
+    void close_value_sheet(bool revert, bool instant, int64_t now);
     void apply_prefs(const Prefs& p, int64_t now);
     void player_prefs(const Prefs& p);
     void usb_mode_to(UsbMode m, int64_t now);
@@ -605,6 +613,8 @@ private:
     EqPane::ERow eq_value_;
     int eq_value_out_ = 0;
     SettingsPage::Key settings_value_ = SettingsPage::Key::None;
+    int value_buf_ = 0;
+    bool value_back_ = false;
     bool usb_pending_ = false, update_pending_ = false, storage_ = false, storage_down_ = false, storage_fmt_ = false, format_mounted_ = false;
     std::string format_card_;
     PrefStore* prefs_ = nullptr;

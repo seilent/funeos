@@ -504,7 +504,8 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     settings:500:editkey:crossfeed:2 settings:500:editkey:crossfeed:3 settings:500:editkey:resume settings:500:editkey:resume:1
     settings:500:editkey:autonp settings:500:editkey:autonp:1 settings:500:editkey:clock:1 settings:500:editkey:percent:1
     settings:500:editkey:quickplay:1 settings:500:editkey:artistphoto:1 settings:500:editkey:brightness
-    settings:500:editkey:brightness:2
+    settings:500:editkey:brightness:2 settings:500:editkey:output settings:500:editkey:outputbt
+    settings:500:editkey:phoneapp settings:500:editkey:sleep45 settings:500:editkey:sleep999
     clock:1000 clock:1000:12h clock:1000:percent clock:1000:12h:percent clock:1000:off:percent clock:1000:old
     clock:1000:album clock:500:saver clock:500:saver:12h clock:500:saver:old settings:500:sleep settings:500:idle
     settings:500:format settings:500:format:confirm settings:500:format:unread settings:500:format:screen
@@ -558,7 +559,8 @@ wifi_list=(wifi:500:row wifi:500:starting wifi:500:scanning wifi:500:none wifi:5
     wifi:500:notconn wifi:500:noaddr wifi:500:disconnected wifi:500:other wifi:500:saved wifi:500:info wifi:500:sheet
     wifi:500:forget wifi:500:unavailable wifi:500:failed wifi:500:kb wifi:500:security wifi:1000:np wifi:500:txt
     wifi:500:txtone wifi:500:txtbad wifi:500:txtfail)
-[[ $board == ap80 ]] && shot_list+=(settings:500:editkey:playkey settings:500:editkey:playkey:1 settings:500:editkey:playkey:2)
+[[ $board == ap80 ]] && shot_list+=(settings:500:editkey:playkey settings:500:editkey:playkey:1 settings:500:editkey:playkey:2
+    settings:500:editkey:codec)
 [[ $board == v1 ]] && shot_list+=(settings:500:editkey:dre settings:500:editkey:dre:1 settings:500:editkey:size
     settings:500:editkey:size:1 nav:500:home nav:500:hub nav:500:grid nav:500:quickplay nav:500:letter nav:500:jump
     nav:500:settings nav:500:settingsedit nav:500:sheet nav:500:dialog nav:500:eqedit nav:500:power nav:500:storage

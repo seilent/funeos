@@ -45,7 +45,7 @@ class SettingsPage {
 public:
     enum class Act {
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, Codec, PairPhone, Sleep, Format, CompanionPair,
-        Size, KeyboardTest, Wifi
+        Size, KeyboardTest, Wifi, ValueSheet
     };
     enum class Key : uint8_t {
         None,
@@ -108,6 +108,12 @@ public:
         Count
     };
     enum class Pivot : uint8_t { Output, Library, Display, Power, System, Count };
+    enum class RowKind : uint8_t { None, Live, Draft, Flip, Step };
+    struct Values {
+        std::vector<std::string> words;
+        int focus = 0, mark = -1;
+        bool wrap = true;
+    };
     struct Shown {
         Pivot pivot = Pivot::Output;
         Key key = Key::None;
@@ -134,6 +140,14 @@ public:
     void clock_typed(Key k, int v);
     void confirm(int64_t now);
     bool cancel(int64_t now);
+    RowKind row_kind(Key k) const;
+    Values values(Key k) const;
+    void set_index(Key k, int i);
+    bool begin_pick(int64_t now);
+    bool pick_step(int i, int64_t now);
+    Act pick(int i, int64_t now);
+    void end_pick(bool revert, int64_t now);
+    Key edit_key() const { return edit_key_; }
     std::vector<Shown> shown() const;
     Act event(const Event& e, int64_t now);
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
@@ -184,6 +198,9 @@ private:
     Act apply_edit(int64_t now);
     Act activate(int64_t now);
     bool step_value(int delta, int64_t now);
+    std::vector<int> codes(Key k) const;
+    int get(Key k, const Prefs& p) const;
+    void put(Key k, Prefs& p, int v) const;
     bool editable(const SRow& r) const;
     bool focusable(int i) const { return i >= 0 && i < (int)rows_.size(); }
     int nearest(int from, int dir) const;
@@ -228,7 +245,6 @@ private:
     UiSize size_draft_ = UiSize::Standard;
     BtCodec codec_draft_ = BtCodec::Auto;
     int sleep_draft_ = 0;
-    bool sleep_stepped_ = false;
     std::tm clock_{};
     Key clock_key_ = Key::None;
     Swap swaps_[(int)Key::Count];

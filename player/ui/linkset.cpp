@@ -136,7 +136,8 @@ bool profile_of(const LinkField& f, EqProfileI& out)
 void App::link_cancel(int64_t now)
 {
     idle_from_ = std::max(idle_from_, now);
-    bool any = false;
+    bool any = sheet_.value;
+    close_value_sheet(true, true, now);
     if (settings_.cancel(now)) {
         any = true;
         if (settings_.prefs() != prefs())

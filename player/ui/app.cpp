@@ -654,6 +654,7 @@ void App::pop_page(int64_t now)
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
     }
+    close_value_sheet(false, true, now);
     if (top() == PageId::Settings)
         settings_.confirm(now);
     if (top() == PageId::CompanionPair)
@@ -1065,7 +1066,7 @@ void App::begin_overlay(Over k, int64_t now)
     over_moving_ = true;
     over_start_ = now;
     over_dirty_ = true;
-    snapshot_page(now, k == Over::Dialog);
+    snapshot_page(now, k == Over::Dialog || (k == Over::Sheet && sheet_.value));
 }
 
 void App::open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now)
@@ -1729,6 +1730,109 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
     case SettingsPage::Act::Clock:
         apply_clock(now);
         return;
+    case SettingsPage::Act::ValueSheet:
+        open_value_sheet(now);
+        return;
+    }
+}
+
+void App::settings_apply(int64_t now)
+{
+    if (settings_.prefs() != prefs())
+        apply_prefs(settings_.prefs(), now);
+}
+
+void App::open_value_sheet(int64_t now)
+{
+    if (!page_settled() || over_ != Over::None || !settings_.begin_pick(now))
+        return;
+    sheet_ = SheetTarget{};
+    sheet_.value = true;
+    sheet_.title = lower(settings_.title_of(settings_.edit_key()));
+    value_buf_ = 0;
+    value_back_ = false;
+    value_menu(-1, now);
+    begin_overlay(Over::Sheet, now);
+}
+
+void App::value_menu(int keep, int64_t now)
+{
+    SettingsPage::Values v = settings_.values(settings_.edit_key());
+    if (keep < 0)
+        sheet_.mark = v.mark;
+    int left = settings_.edit_key() == SettingsPage::Key::Sleep ? settings_info().sleep_left : 0;
+    sheet_verbs_.clear();
+    if (left > 0)
+        sheet_verbs_.push_back(std::to_string(left) + " min left");
+    sheet_.lead = (int)sheet_verbs_.size();
+    sheet_verbs_.insert(sheet_verbs_.end(), v.words.begin(), v.words.end());
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, false, sheet_.lead);
+    int mark = sheet_.mark < 0 ? -1 : sheet_.lead + sheet_.mark;
+    menu_.value(sheet_.lead + (keep >= 0 ? keep : v.focus), mark, v.wrap, now);
+}
+
+void App::value_step(int d, bool hold, int64_t now)
+{
+    if (!menu_.step(d, now, hold))
+        return;
+    over_dirty_ = true;
+    if (!hold && settings_.pick_step(menu_.focus() - sheet_.lead, now))
+        settings_apply(now);
+}
+
+void App::value_pick(int64_t now)
+{
+    bool draft = settings_.row_kind(settings_.edit_key()) == SettingsPage::RowKind::Draft;
+    SettingsPage::Act a = settings_.pick(menu_.focus() - sheet_.lead, now);
+    close_value_sheet(false, draft, now);
+    settings_act(a, now);
+}
+
+void App::value_settled(int64_t now)
+{
+    if (value_back_)
+        close_value_sheet(true, false, now);
+    else if (value_buf_)
+        value_step(value_buf_, false, now);
+    value_buf_ = 0;
+    value_back_ = false;
+}
+
+void App::value_tick(int64_t now)
+{
+    if (!sheet_.value)
+        return;
+    if (!settings_.editing()) {
+        close_value_sheet(false, false, now);
+        return;
+    }
+    if (settings_.edit_key() != SettingsPage::Key::Sleep)
+        return;
+    int left = settings_info().sleep_left;
+    std::string want = left > 0 ? std::to_string(left) + " min left" : "";
+    if (want == (sheet_.lead ? sheet_verbs_[0] : ""))
+        return;
+    value_menu(menu_.focus() - sheet_.lead, now);
+    over_dirty_ = true;
+}
+
+void App::close_value_sheet(bool revert, bool instant, int64_t now)
+{
+    if (!sheet_.value)
+        return;
+    sheet_.value = false;
+    value_buf_ = 0;
+    value_back_ = false;
+    settings_.end_pick(revert, now);
+    settings_apply(now);
+    if (over_ != Over::Sheet)
+        return;
+    if (instant || over_moving_) {
+        over_ = Over::None;
+        over_moving_ = over_closing_ = false;
+        full_redraw();
+    } else {
+        close_overlay(now);
     }
 }
 
@@ -2405,6 +2509,10 @@ void App::accept_menu(int64_t now)
     }
     if (over_ == Over::Sheet && sheet_.info)
         return;
+    if (over_ == Over::Sheet && sheet_.value) {
+        value_pick(now);
+        return;
+    }
     int i = menu_.focus();
     if (over_ == Over::Sheet && sheet_.pick) {
         run_pick(i, now);
@@ -2615,8 +2723,12 @@ void App::overlay_event(const Event& e, int64_t now)
         }
         return;
     }
-    if (over_moving_)
+    if (over_moving_) {
+        if (over_ == Over::Sheet && sheet_.value && !over_closing_ && !value_buf_ && !value_back_ && !nav_rep_ &&
+            (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw))
+            value_buf_ = e.kind == Ev::KnobCw ? 1 : -1;
         return;
+    }
     if (over_ == Over::Keyboard) {
         keyboard_act(kbd_.event(e, now), now);
         return;
@@ -2626,7 +2738,9 @@ void App::overlay_event(const Event& e, int64_t now)
     case Ev::KnobCw:
     case Ev::KnobCcw: {
         int d = e.kind == Ev::KnobCw ? 1 : -1;
-        if (jump ? jump_.step(d) : menu_.step(d, now))
+        if (over_ == Over::Sheet && sheet_.value)
+            value_step(d, nav_rep_ != 0, now);
+        else if (jump ? jump_.step(d) : menu_.step(d, now))
             over_dirty_ = true;
         break;
     }
@@ -2677,6 +2791,8 @@ void App::overlay_event(const Event& e, int64_t now)
                                                  : touch_y_ < fx_div(fx_int(kPortraitH - menu_.panel_h()), tok::u)) {
             if (menu_.form() == Menu::Dialog)
                 dialog_dismiss(now);
+            else if (sheet_.value)
+                close_value_sheet(true, false, now);
             else
                 close_overlay(now);
         }
@@ -2996,10 +3112,15 @@ void App::knob_back(int64_t now)
         return;
     }
     if (over_ != Over::None) {
-        if (over_moving_)
+        if (over_moving_) {
+            if (over_ == Over::Sheet && sheet_.value && !over_closing_)
+                value_back_ = true;
             return;
+        }
         if (over_ == Over::Dialog)
             dialog_dismiss(now);
+        else if (over_ == Over::Sheet && sheet_.value)
+            close_value_sheet(true, false, now);
         else
             close_overlay(now);
         return;
@@ -3772,6 +3893,7 @@ void App::tick(int64_t now)
     if (phase_ == Phase::Page && top() == PageId::Settings)
         settings_.set_info(settings_info(), now);
     power_tick(now);
+    value_tick(now);
     if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))
         long_press(lp_at_ + ms(tok::input_keyHoldMs));
     if (hdr_hold_at_ >= 0 && now - hdr_hold_at_ >= ms(tok::input_modeExitHoldMs)) {
@@ -4048,6 +4170,7 @@ void App::screen_off(int64_t now)
     var_at_ = -1;
     nav_rep_ = nav_rep_bit_ = 0;
     vol_tab_[0] = vol_tab_[1] = vol_held_[0] = vol_held_[1] = false;
+    close_value_sheet(false, true, now);
     if (over_ == Over::Volume) {
         vol_.dismiss();
         over_ = Over::None;
@@ -4439,6 +4562,11 @@ void App::draw_overlay(int64_t now, Presenter& p)
             return;
         }
         over_dirty_ = true;
+        if (sheet_.value) {
+            value_settled(now);
+            if (over_moving_)
+                return;
+        }
     }
     bool toast = over_ == Over::Keyboard && (toast_.moving(now) || toast_drawn_ != toast_.visible(now));
     if (over_ == Over::Keyboard && toast_drawn_ != toast_.visible(now))
@@ -4514,6 +4642,8 @@ void App::frame(int64_t now, Presenter& p)
                 over_moving_ = over_closing_ = false;
             }
         }
+        if (wanted)
+            close_value_sheet(true, true, now);
         saver_.land();
         storage_ = wanted;
         storage_fmt_ = wanted && sys_->formatting();
@@ -5211,6 +5341,7 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
     if (off_)
         wake(now);
     last_input_ = now;
+    close_value_sheet(true, true, now);
     if (over_ != Over::None) {
         if (over_ == Over::Volume)
             vol_.dismiss();

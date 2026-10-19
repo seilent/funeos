@@ -135,9 +135,12 @@ void SettingsPage::set_info(const SettingsInfo& info, int64_t now)
 {
     if (info == info_)
         return;
-    if (editing_ && edit_key_ == Key::BtCodec && info.bt_role != info_.bt_role)
-        end_edit(true, now);
+    RowKind r = editing_ ? row_kind(edit_key_) : RowKind::None;
+    bool pick = r == RowKind::Live || r == RowKind::Draft;
+    std::vector<std::string> was = pick ? values(edit_key_).words : std::vector<std::string>();
     info_ = info;
+    if (pick && values(edit_key_).words != was)
+        end_pick(true, now);
     build(now);
 }
 
@@ -393,8 +396,12 @@ void SettingsPage::build(int64_t now, Key keep)
         bar_from_ = bar_to_ = tops_[(size_t)focus_];
         bar_start_ = now - 1000000;
     }
-    if (editing_ && focus_key() != edit_key_)
-        end_edit(false, now);
+    if (editing_ && (focus_key() != edit_key_ || rows_[(size_t)focus_].read_only)) {
+        if (row_kind(edit_key_) == RowKind::Live)
+            end_pick(true, now);
+        else
+            end_edit(false, now);
+    }
     dirty_ = true;
 }
 
@@ -579,7 +586,6 @@ void SettingsPage::begin_edit(int64_t now)
     size_draft_ = prefs_.size;
     codec_draft_ = active_codec();
     sleep_draft_ = step_in(row_steps(Key::Sleep), info_.sleep_left, 0);
-    sleep_stepped_ = false;
     edit_key_ = focus_key();
     if (edit_key_ >= Key::Year && edit_key_ <= Key::Minute)
         clock_ = local_of(info_.wall);
@@ -623,6 +629,362 @@ bool SettingsPage::cancel(int64_t now)
     return true;
 }
 
+SettingsPage::RowKind SettingsPage::row_kind(Key k) const
+{
+    switch (k) {
+    case Key::Output:
+    case Key::VolumeStep:
+    case Key::PowerOnVolume:
+    case Key::Filter:
+    case Key::Crossfade:
+    case Key::PlayThrough:
+    case Key::Resume:
+    case Key::Brightness:
+    case Key::Saver:
+    case Key::ClockFormat:
+    case Key::ScreenOff:
+    case Key::Idle:
+    case Key::OffKeys:
+    case Key::PlayKey:
+        return RowKind::Live;
+    case Key::MaxVolume:
+    case Key::Replaygain:
+    case Key::Crossfeed:
+    case Key::UsbMode:
+    case Key::BtCodec:
+    case Key::Size:
+    case Key::Sleep:
+    case Key::Companion:
+        return RowKind::Draft;
+    case Key::Dre:
+    case Key::AutoNp:
+    case Key::SaverLyrics:
+    case Key::BatteryPercent:
+    case Key::Quickplay:
+    case Key::ArtistPhoto:
+    case Key::LockKnob:
+    case Key::Remote:
+    case Key::WhenIdle:
+        return RowKind::Flip;
+    case Key::Balance:
+    case Key::Accent:
+    case Key::Year:
+    case Key::Month:
+    case Key::Day:
+    case Key::Hour:
+    case Key::Minute:
+        return RowKind::Step;
+    default:
+        return RowKind::None;
+    }
+}
+
+std::vector<int> SettingsPage::codes(Key k) const
+{
+    std::vector<int> c = row_steps(k);
+    if (!c.empty())
+        return c;
+    int n = 0;
+    switch (k) {
+    case Key::Output:
+        n = info_.headset ? 3 : 2;
+        break;
+    case Key::Filter:
+        n = (int)(tok::settings_filterCount >> kFxBits);
+        break;
+    case Key::Crossfeed:
+        n = fa::kXfeedPresets + 1;
+        break;
+    case Key::Replaygain:
+    case Key::PlayThrough:
+    case Key::Resume:
+    case Key::ClockFormat:
+    case Key::OffKeys:
+    case Key::PlayKey:
+    case Key::UsbMode:
+        n = 3;
+        break;
+    case Key::Size:
+    case Key::Companion:
+        n = 2;
+        break;
+    case Key::BtCodec:
+        for (BtCodec b : codec_steps(info_.bt_role))
+            c.push_back((int)b);
+        return c;
+    default:
+        break;
+    }
+    for (int i = 0; i < n; i++)
+        c.push_back(i);
+    return c;
+}
+
+int SettingsPage::get(Key k, const Prefs& p) const
+{
+    switch (k) {
+    case Key::Output:
+        return (int)p.output;
+    case Key::VolumeStep:
+        return p.volume_step;
+    case Key::MaxVolume:
+        return p.max_volume;
+    case Key::PowerOnVolume:
+        return p.power_on_volume;
+    case Key::Filter:
+        return p.filter;
+    case Key::Replaygain:
+        return (int)p.replaygain;
+    case Key::Crossfade:
+        return p.crossfade_s;
+    case Key::Crossfeed:
+        return (int)p.crossfeed;
+    case Key::PlayThrough:
+        return (int)p.play_through;
+    case Key::Resume:
+        return (int)p.resume;
+    case Key::Brightness:
+        return p.brightness;
+    case Key::Saver:
+        return p.saver_s;
+    case Key::ClockFormat:
+        return (int)p.clock;
+    case Key::ScreenOff:
+        return p.screen_off_s;
+    case Key::Idle:
+        return p.idle_min;
+    case Key::OffKeys:
+        return (int)p.off_keys;
+    case Key::PlayKey:
+        return (int)p.play_key;
+    case Key::UsbMode:
+        return (int)p.usb_mode;
+    case Key::BtCodec:
+        return (int)(info_.bt_role == BtRole::Receiver ? p.bt_codec : p.bt_codec_headphones);
+    case Key::Size:
+        return (int)p.size;
+    case Key::Sleep:
+        return info_.sleep_left;
+    case Key::Companion:
+        return p.companion;
+    case Key::Dre:
+        return p.dre;
+    case Key::AutoNp:
+        return p.auto_np;
+    case Key::SaverLyrics:
+        return p.saver_lyrics;
+    case Key::BatteryPercent:
+        return p.battery_percent;
+    case Key::Quickplay:
+        return p.quickplay;
+    case Key::ArtistPhoto:
+        return p.artist_photo;
+    case Key::LockKnob:
+        return p.lock_knob;
+    case Key::Remote:
+        return p.remote;
+    case Key::WhenIdle:
+        return p.when_idle == WhenIdle::Sleep;
+    default:
+        return 0;
+    }
+}
+
+void SettingsPage::put(Key k, Prefs& p, int v) const
+{
+    switch (k) {
+    case Key::Output:
+        p.output = (OutputPref)v;
+        break;
+    case Key::VolumeStep:
+        p.volume_step = v;
+        break;
+    case Key::MaxVolume:
+        p.max_volume = v;
+        break;
+    case Key::PowerOnVolume:
+        p.power_on_volume = v;
+        break;
+    case Key::Filter:
+        p.filter = v;
+        break;
+    case Key::Replaygain:
+        p.replaygain = (ReplayGain)v;
+        break;
+    case Key::Crossfade:
+        p.crossfade_s = v;
+        break;
+    case Key::Crossfeed:
+        p.crossfeed = (Crossfeed)v;
+        break;
+    case Key::PlayThrough:
+        p.play_through = (PlayThrough)v;
+        break;
+    case Key::Resume:
+        p.resume = (Resume)v;
+        break;
+    case Key::Brightness:
+        p.brightness = v;
+        break;
+    case Key::Saver:
+        p.saver_s = v;
+        break;
+    case Key::ClockFormat:
+        p.clock = (ClockMode)v;
+        break;
+    case Key::ScreenOff:
+        p.screen_off_s = v;
+        break;
+    case Key::Idle:
+        p.idle_min = v;
+        break;
+    case Key::OffKeys:
+        p.off_keys = (OffKeys)v;
+        break;
+    case Key::PlayKey:
+        p.play_key = (fd::PlayKey)v;
+        break;
+    case Key::Companion:
+        p.companion = v != 0;
+        if (!p.companion)
+            p.companion_phone.clear();
+        break;
+    case Key::Dre:
+        p.dre = v != 0;
+        break;
+    case Key::AutoNp:
+        p.auto_np = v != 0;
+        break;
+    case Key::SaverLyrics:
+        p.saver_lyrics = v != 0;
+        break;
+    case Key::BatteryPercent:
+        p.battery_percent = v != 0;
+        break;
+    case Key::Quickplay:
+        p.quickplay = v != 0;
+        break;
+    case Key::ArtistPhoto:
+        p.artist_photo = v != 0;
+        break;
+    case Key::LockKnob:
+        p.lock_knob = v != 0;
+        break;
+    case Key::Remote:
+        p.remote = v != 0;
+        break;
+    case Key::WhenIdle:
+        p.when_idle = v ? WhenIdle::Sleep : WhenIdle::PowerOff;
+        break;
+    default:
+        break;
+    }
+}
+
+SettingsPage::Values SettingsPage::values(Key k) const
+{
+    Values out;
+    std::vector<int> c = codes(k);
+    std::vector<std::string> w = row_desc(k, info_.bt_role).words;
+    if (c.empty() || w.size() < c.size())
+        return out;
+    w.resize(c.size());
+    if (k == Key::Output && info_.jack_out)
+        w[(size_t)OutputPref::Headphones] = "NO JACK";
+    int cur = get(k, prefs_);
+    int at = (int)(std::find(c.begin(), c.end(), cur) - c.begin());
+    bool steps = !row_steps(k).empty(), listed = at < (int)c.size();
+    if (!listed)
+        at = steps ? (int)(std::find(c.begin(), c.end(), step_in(c, cur, 0)) - c.begin()) : 0;
+    if (steps) {
+        std::reverse(w.begin(), w.end());
+        at = (int)c.size() - 1 - at;
+    }
+    out.words = std::move(w);
+    out.focus = at;
+    out.mark = listed ? at : -1;
+    out.wrap = k != Key::MaxVolume && k != Key::PowerOnVolume && k != Key::Brightness;
+    return out;
+}
+
+void SettingsPage::set_index(Key k, int i)
+{
+    std::vector<int> c = codes(k);
+    if (i < 0 || i >= (int)c.size())
+        return;
+    int v = c[(size_t)(row_steps(k).empty() ? i : (int)c.size() - 1 - i)];
+    switch (k) {
+    case Key::UsbMode:
+        usb_draft_ = (UsbMode)v;
+        break;
+    case Key::Size:
+        size_draft_ = (UiSize)v;
+        break;
+    case Key::BtCodec:
+        codec_draft_ = (BtCodec)v;
+        break;
+    case Key::Sleep:
+        sleep_draft_ = v;
+        break;
+    default:
+        put(k, prefs_, v);
+        break;
+    }
+}
+
+bool SettingsPage::begin_pick(int64_t now)
+{
+    if (editing_ || !focusable(focus_) || !editable(rows_[(size_t)focus_]))
+        return false;
+    RowKind r = row_kind(focus_key());
+    if (r != RowKind::Live && r != RowKind::Draft)
+        return false;
+    begin_edit(now);
+    return true;
+}
+
+bool SettingsPage::pick_step(int i, int64_t now)
+{
+    if (!editing_ || row_kind(edit_key_) != RowKind::Live)
+        return false;
+    Prefs was = prefs_;
+    set_index(edit_key_, i);
+    if (prefs_ == was)
+        return false;
+    build(now);
+    return true;
+}
+
+SettingsPage::Act SettingsPage::pick(int i, int64_t now)
+{
+    if (!editing_)
+        return Act::None;
+    Key k = edit_key_;
+    set_index(k, i);
+    bool size = k == Key::Size && size_draft_ != prefs_.size;
+    if (size)
+        prefs_.size = size_draft_;
+    bool codec = k == Key::BtCodec && codec_draft_ != active_codec();
+    bool sleep = k == Key::Sleep && (sleep_draft_ > 0 || info_.sleep_left > 0);
+    end_edit(false, now);
+    if (size)
+        return Act::Size;
+    if (k == Key::UsbMode)
+        return Act::UsbMode;
+    if (codec)
+        return Act::Codec;
+    return sleep ? Act::Sleep : Act::None;
+}
+
+void SettingsPage::end_pick(bool revert, int64_t now)
+{
+    if (!editing_)
+        return;
+    if (revert && row_kind(edit_key_) == RowKind::Live)
+        put(edit_key_, prefs_, get(edit_key_, original_));
+    end_edit(false, now);
+}
+
 std::vector<SettingsPage::Shown> SettingsPage::shown() const
 {
     std::vector<Shown> out;
@@ -636,135 +998,12 @@ bool SettingsPage::step_value(int d, int64_t now)
 {
     Prefs p = prefs_;
     switch (edit_key_) {
-    case Key::Output: {
-        std::vector<OutputPref> list = {OutputPref::Auto, OutputPref::Headphones};
-        if (info_.headset)
-            list.push_back(OutputPref::Bluetooth);
-        auto it = std::find(list.begin(), list.end(), p.output);
-        if (it == list.end())
-            p.output = d > 0 ? list.front() : list.back();
-        else
-            p.output = list[(size_t)wrap((int)(it - list.begin()) + d, 0, (int)list.size() - 1)];
-        break;
-    }
-    case Key::BtCodec: {
-        std::vector<BtCodec> list = codec_steps(info_.bt_role);
-        auto it = std::find(list.begin(), list.end(), codec_draft_);
-        int i = it == list.end() ? 0 : (int)(it - list.begin());
-        BtCodec c = list[(size_t)wrap(i + d, 0, (int)list.size() - 1)];
-        if (c == codec_draft_)
-            return false;
-        codec_draft_ = c;
-        build(now);
-        return false;
-    }
-    case Key::VolumeStep:
-        p.volume_step = step_in(row_steps(Key::VolumeStep), p.volume_step, d, true);
-        break;
-    case Key::MaxVolume:
-        p.max_volume = step_in(row_steps(Key::MaxVolume), p.max_volume, d);
-        break;
-    case Key::PowerOnVolume:
-        p.power_on_volume = step_in(row_steps(Key::PowerOnVolume), p.power_on_volume, d);
-        break;
     case Key::Balance:
         p.balance = std::clamp(p.balance + d, -balance_limit(), balance_limit());
-        break;
-    case Key::Filter:
-        p.filter = wrap(p.filter + d, 0, (int)(tok::settings_filterCount >> kFxBits) - 1);
-        break;
-    case Key::Brightness:
-        p.brightness = step_in(row_steps(Key::Brightness), p.brightness, d);
         break;
     case Key::Accent:
         p.accent_hue = step_hue(p.accent_hue, d);
         break;
-    case Key::Saver:
-        p.saver_s = step_in(row_steps(Key::Saver), p.saver_s, d, true);
-        break;
-    case Key::ScreenOff:
-        p.screen_off_s = step_in(row_steps(Key::ScreenOff), p.screen_off_s, d, true);
-        break;
-    case Key::Idle:
-        p.idle_min = step_in(row_steps(Key::Idle), p.idle_min, d, true);
-        break;
-    case Key::LockKnob:
-        p.lock_knob = !p.lock_knob;
-        break;
-    case Key::Remote:
-        p.remote = !p.remote;
-        break;
-    case Key::OffKeys:
-        p.off_keys = (OffKeys)wrap((int)p.off_keys + d, 0, 2);
-        break;
-    case Key::ClockFormat:
-        p.clock = (ClockMode)wrap((int)p.clock + d, 0, 2);
-        break;
-    case Key::BatteryPercent:
-        p.battery_percent = !p.battery_percent;
-        break;
-    case Key::WhenIdle:
-        p.when_idle = p.when_idle == WhenIdle::Sleep ? WhenIdle::PowerOff : WhenIdle::Sleep;
-        break;
-    case Key::Quickplay:
-        p.quickplay = !p.quickplay;
-        break;
-    case Key::ArtistPhoto:
-        p.artist_photo = !p.artist_photo;
-        break;
-    case Key::SaverLyrics:
-        p.saver_lyrics = !p.saver_lyrics;
-        break;
-    case Key::Dre:
-        p.dre = !p.dre;
-        break;
-    case Key::Companion:
-        p.companion = !p.companion;
-        if (!p.companion)
-            p.companion_phone.clear();
-        break;
-    case Key::Replaygain:
-        p.replaygain = (ReplayGain)wrap((int)p.replaygain + d, 0, 2);
-        break;
-    case Key::Crossfade:
-        p.crossfade_s = step_in(token_steps(tok::settings_crossfadeSteps), p.crossfade_s, d, true);
-        break;
-    case Key::Crossfeed:
-        p.crossfeed = (Crossfeed)wrap((int)p.crossfeed + d, 0, fa::kXfeedPresets);
-        break;
-    case Key::PlayThrough:
-        p.play_through = (PlayThrough)wrap((int)p.play_through + d, 0, 2);
-        break;
-    case Key::Resume:
-        p.resume = (Resume)wrap((int)p.resume + d, 0, 2);
-        break;
-    case Key::AutoNp:
-        p.auto_np = !p.auto_np;
-        break;
-    case Key::PlayKey:
-        p.play_key = (fd::PlayKey)wrap((int)p.play_key + d, 0, 2);
-        break;
-    case Key::Size:
-        size_draft_ = size_draft_ == UiSize::Large ? UiSize::Standard : UiSize::Large;
-        build(now);
-        return false;
-    case Key::Sleep: {
-        int m = step_in(row_steps(Key::Sleep), sleep_draft_, d, true);
-        if (m == sleep_draft_)
-            return false;
-        sleep_draft_ = m;
-        sleep_stepped_ = true;
-        build(now);
-        return false;
-    }
-    case Key::UsbMode: {
-        UsbMode m = (UsbMode)wrap((int)usb_draft_ + d, 0, 2);
-        if (m == usb_draft_)
-            return false;
-        usb_draft_ = m;
-        build(now);
-        return false;
-    }
     case Key::Year:
     case Key::Month:
     case Key::Day:
@@ -786,18 +1025,7 @@ bool SettingsPage::step_value(int d, int64_t now)
 SettingsPage::Act SettingsPage::apply_edit(int64_t now)
 {
     Key k = edit_key_;
-    bool size = k == Key::Size && size_draft_ != prefs_.size;
-    if (size)
-        prefs_.size = size_draft_;
     end_edit(false, now);
-    if (size)
-        return Act::Size;
-    if (k == Key::UsbMode)
-        return Act::UsbMode;
-    if (k == Key::BtCodec)
-        return codec_draft_ == active_codec() ? Act::None : Act::Codec;
-    if (k == Key::Sleep)
-        return sleep_stepped_ ? Act::Sleep : Act::None;
     if (k >= Key::Year && k <= Key::Minute) {
         clock_key_ = k;
         return Act::Clock;
@@ -916,6 +1144,14 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         return Act::None;
     const SRow& r = rows_[(size_t)focus_];
     if (editable(r)) {
+        RowKind k = row_kind(r.key);
+        if (k == RowKind::Flip) {
+            put(r.key, prefs_, !get(r.key, prefs_));
+            build(now);
+            return Act::Changed;
+        }
+        if (k != RowKind::Step)
+            return Act::ValueSheet;
         begin_edit(now);
         return Act::None;
     }
@@ -1020,9 +1256,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         if (touch_header_ && pv < 0 && !editing_)
             return Act::Back;
         if (touch_header_ || pv >= 0) {
-            bool live = editing_ && edit_key_ != Key::UsbMode && edit_key_ != Key::Size && edit_key_ != Key::BtCodec &&
-                        edit_key_ != Key::Sleep &&
-                        (edit_key_ < Key::Year || edit_key_ > Key::Minute);
+            bool live = editing_ && (edit_key_ < Key::Year || edit_key_ > Key::Minute);
             end_edit(true, now);
             if (pv >= 0)
                 switch_pivot(pv, now);

@@ -1119,65 +1119,78 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         };
         if (how == "edit") {
             key(at, Ev::KnobSelect);
-            at = knob(at + 300, num(3, 1)) - 120;
+            at = knob(at + 500, num(3, 1)) - 120;
         } else if (how == "accent") {
             open(at, K::Accent);
             key(at + 300, Ev::KnobCw);
             at += 300;
         } else if (how == "editkey") {
             std::string which = f.size() > 3 ? f[3] : "";
-            K k = which == "usbmode" ? K::UsbMode : which == "saver" ? K::Saver : which == "saverlyrics" ? K::SaverLyrics : which == "screenoff" ? K::ScreenOff
-                  : which == "idle"       ? K::Idle
-                  : which == "sleep"      ? K::Sleep
-                  : which == "lockknob"   ? K::LockKnob
-                  : which == "offkeys"    ? K::OffKeys
-                  : which == "remote"     ? K::Remote
-                  : which == "maxvolume"  ? K::MaxVolume
-                  : which == "poweron"    ? K::PowerOnVolume
-                  : which == "balance"    ? K::Balance
-                  : which == "filter"     ? K::Filter
-                  : which == "clock"      ? K::ClockFormat
-                  : which == "percent"    ? K::BatteryPercent
-                  : which == "quickplay"  ? K::Quickplay
-                  : which == "brightness" ? K::Brightness
-                  : which == "artistphoto" ? K::ArtistPhoto
-                  : which == "dre"        ? K::Dre
-                  : which == "replaygain" ? K::Replaygain
-                  : which == "crossfade"  ? K::Crossfade
-                  : which == "crossfeed"  ? K::Crossfeed
-                  : which == "playthrough" ? K::PlayThrough
-                  : which == "resume"     ? K::Resume
-                  : which == "autonp"     ? K::AutoNp
-                  : which == "playkey"    ? K::PlayKey
-                  : which == "size"       ? K::Size
-                  : which == "whenidle"   ? K::WhenIdle
-                                          : K::VolumeStep;
+            static const std::pair<const char*, K> keys[] = {
+                {"usbmode", K::UsbMode},         {"saver", K::Saver},         {"saverlyrics", K::SaverLyrics},
+                {"screenoff", K::ScreenOff},     {"idle", K::Idle},           {"sleep", K::Sleep},
+                {"sleep45", K::Sleep},           {"sleep999", K::Sleep},      {"lockknob", K::LockKnob},
+                {"offkeys", K::OffKeys},
+                {"remote", K::Remote},           {"maxvolume", K::MaxVolume}, {"poweron", K::PowerOnVolume},
+                {"balance", K::Balance},         {"filter", K::Filter},       {"clock", K::ClockFormat},
+                {"percent", K::BatteryPercent},  {"quickplay", K::Quickplay}, {"brightness", K::Brightness},
+                {"artistphoto", K::ArtistPhoto}, {"dre", K::Dre},             {"replaygain", K::Replaygain},
+                {"crossfade", K::Crossfade},     {"crossfeed", K::Crossfeed}, {"playthrough", K::PlayThrough},
+                {"resume", K::Resume},           {"autonp", K::AutoNp},       {"playkey", K::PlayKey},
+                {"size", K::Size},               {"whenidle", K::WhenIdle},   {"volume", K::VolumeStep},
+                {"output", K::Output},           {"outputbt", K::Output},     {"phoneapp", K::Companion},
+                {"codec", K::BtCodec},
+            };
+            K k = K::None;
+            for (const auto& e : keys)
+                if (which == e.first)
+                    k = e.second;
+            if (k == K::None) {
+                fprintf(stderr, "shot: unknown settings key %s\n", which.c_str());
+                return 2;
+            }
+            if (which == "outputbt") {
+                Prefs pr = shot_prefs.get();
+                pr.output = OutputPref::Bluetooth;
+                shot_prefs.set(pr, 0);
+                app.set_prefs(&shot_prefs);
+                app.set_jack(true);
+            }
+            if (which == "sleep999")
+                acts.push_back({at - 100, [&app](int t) { app.start_sleep(999, t); }});
+            if (which == "sleep45") {
+                open(at, K::Sleep);
+                for (int i = 0; i < 3; i++)
+                    key(at + 500 + i * 120, Ev::KnobCcw);
+                key(at + 900, Ev::KnobSelect);
+                at += 1400;
+            }
             open(at, k);
             int turns = num(4, 0);
             if (turns > 0) {
                 for (int i = 0; i < turns; i++)
-                    key(at + 300 + i * 120, Ev::KnobCcw);
-                at += 300 + turns * 120;
+                    key(at + 500 + i * 120, Ev::KnobCcw);
+                at += 500 + turns * 120;
             } else {
-                key(at + 300, Ev::KnobCw);
-                at += 300;
+                key(at + 500, Ev::KnobCw);
+                at += 500;
             }
         } else if (how == "sleep") {
             open(at, K::Sleep);
-            key(at + 300, Ev::KnobCcw);
-            key(at + 400, Ev::KnobSelect);
-            at += 400;
+            key(at + 500, Ev::KnobCcw);
+            key(at + 700, Ev::KnobSelect);
+            at += 700;
         } else if (how == "idle") {
             open(at, K::Idle);
-            key(at + 300, Ev::KnobCcw);
-            key(at + 400, Ev::KnobSelect);
-            acts.push_back({at + 800, [&app](int t) { app.idle_warning(t); }});
-            at += 800;
+            key(at + 500, Ev::KnobCcw);
+            key(at + 700, Ev::KnobSelect);
+            acts.push_back({at + 1100, [&app](int t) { app.idle_warning(t); }});
+            at += 1100;
         } else if (how == "offkeys") {
             open(at, K::OffKeys);
-            key(at + 300, Ev::KnobCcw);
-            key(at + 400, Ev::KnobSelect);
-            at += 400;
+            key(at + 500, Ev::KnobCw);
+            key(at + 700, Ev::KnobSelect);
+            at += 700;
         } else if (how == "folders" || how == "about" || how == "clock") {
             open(at, how == "folders" ? K::Folders : how == "about" ? K::About : K::DateTime);
             at += 20;

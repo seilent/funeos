@@ -35,6 +35,7 @@ Captured on the AP80.
 - 10 band graphic EQ, automatic preamp. Settings > Output > EQ > Mode
 - Named EQ presets, renamed on the device. Settings > Output > EQ > Save preset, Rename preset
 - Typed EQ values, date and time. Hold the value, Type value
+- Settings values pick from a list. A turn tries the value, back undoes it
 - DAC digital filter, balance, max volume and power on volume. Settings > Output
 - Volume steps from -66 dB, 1 dB steps, then 0.5 dB at the top (TempoTec V1)
 - DRE on or off (TempoTec V1). Settings > Output > DRE

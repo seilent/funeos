@@ -30,7 +30,8 @@ public:
               bool read_only = false, int mixed_row = -1, bool mixed_title = false, int lead = 0);
     Form form() const { return form_; }
     bool read_only() const { return read_only_; }
-    bool step(int delta, int64_t now);
+    void value(int focus, int mark, bool wrap, int64_t now);
+    bool step(int delta, int64_t now, bool hold = false);
     ListView& list() { return list_; }
     int focus() const { return list_.focus_row(); }
     const std::string& title() const { return title_; }
@@ -44,12 +45,12 @@ public:
 
 private:
     Form form_ = Dialog;
-    bool read_only_ = false, mixed_title_ = false;
-    int mixed_row_ = -1, lead_ = 0;
+    bool read_only_ = false, mixed_title_ = false, value_ = false, wrap_ = false;
+    int mixed_row_ = -1, lead_ = 0, mark_ = -1;
     std::string title_;
     ItemsModel model_;
     ListView list_;
-    int panel_h_ = 0, first_ = 0, shown_ = 0;
+    int panel_h_ = 0, first_ = 0, shown_ = 0, pin_ = 0;
     fx items_top_ = 0;
     Rect title_rect_;
 };

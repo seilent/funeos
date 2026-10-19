@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "accent.h"
 #include "size.h"
 
 namespace fd {
@@ -29,6 +30,9 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
 {
     form_ = f;
     read_only_ = read_only;
+    value_ = wrap_ = false;
+    mark_ = -1;
+    pin_ = 0;
     mixed_title_ = mixed_title;
     mixed_row_ = mixed_row;
     lead_ = read_only ? 0 : std::clamp(lead, 0, std::max(0, (int)items.size() - 1));
@@ -40,9 +44,17 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     shown_ = (int)items.size();
 }
 
+void Menu::value(int focus, int mark, bool wrap, int64_t now)
+{
+    value_ = true;
+    mark_ = mark;
+    wrap_ = wrap;
+    list_.set_focus(std::clamp(focus, lead_, std::max(lead_, model_.count() - 1)), 0, now, false);
+}
+
 Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
 {
-    TextStyle ts = role::dialogTitle.style(), is = sz().dialogItem.style(), ms = is;
+    TextStyle ts = role::dialogTitle.style(), is = sz().dialogItem.style(), ms = is, vs = sz().settingsValue.style();
     ms.tcase = Case::Mixed;
     if (mixed_title_)
         ts.tcase = Case::Mixed;
@@ -52,11 +64,12 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
     int top, title_base;
     Rect bounds;
     int vis = n;
+    pin_ = form_ == Sheet && value_ ? lead_ : 0;
     if (form_ == Sheet && n > 0) {
-        vis = std::clamp((kPortraitH - 2 * edge - title_h) / pitch, 1, n);
-        int fr = std::clamp(list_.focus_row(), 0, n - 1);
+        vis = std::clamp((kPortraitH - 2 * edge - title_h) / pitch, std::min(n, pin_ + 1), n);
+        int room = vis - pin_, fr = std::clamp(list_.focus_row(), pin_, n - 1);
         first_ = read_only_ ? std::clamp(first_, 0, n - vis)
-                            : std::clamp(first_, std::max(0, fr - vis + 1), std::min(fr, n - vis));
+                            : std::clamp(first_, std::max(pin_, fr - room + 1), std::min(fr, n - room));
     } else {
         first_ = 0;
     }
@@ -84,21 +97,23 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
         title_rect_ = {x0, title_base - f.ascent(ts.px), x0 + (f.width64(ts, title_.c_str()) >> 6),
                        title_base + f.descent(ts.px)};
     }
-    for (int i = first_; i < first_ + vis; i++) {
-        int rt = top + (i - first_) * pitch;
-        int base = rt + (pitch - f.ascent(is.px) - f.descent(is.px)) / 2 + f.ascent(is.px);
-        bool line = read_only_ || i < lead_;
-        fx a = line ? tok::type_dialogItem_alphaDim
-                    : list_.row_alpha(i, now, tok::type_dialogItem_alpha, tok::type_dialogItem_alphaDim);
+    for (int row = 0; row < vis; row++) {
+        int i = row < pin_ ? row : first_ + row - pin_, rt = top + row * pitch;
+        bool line = read_only_ || i < lead_, note = value_ && i < lead_;
+        const TextStyle& s = note ? vs : i == mixed_row_ ? ms : is;
+        int base = rt + (pitch - f.ascent(s.px) - f.descent(s.px)) / 2 + f.ascent(s.px);
+        fx a = note   ? sz().settingsValue.alpha
+               : line ? tok::type_dialogItem_alphaDim
+                      : list_.row_alpha(i, now, tok::type_dialogItem_alpha, tok::type_dialogItem_alphaDim);
         if (line)
             c.set_clip({0, rt, kPortraitW - edge, rt + pitch});
-        f.draw(c, i == mixed_row_ ? ms : is, model_.items[i].c_str(), to64(tok::edge), base, kWhite, alpha256(a));
+        f.draw(c, s, model_.items[i].c_str(), to64(tok::edge), base, i == mark_ ? accent() : kWhite, alpha256(a));
         c.set_clip(kScreen);
     }
     if (n > 0 && !read_only_) {
-        int by = top + px64(list_.bar_top(now)) - first_ * pitch;
+        int by = top + px64(list_.bar_top(now)) - (first_ - pin_) * pitch;
         int bx = px(tok::edge - tok::focus_barOffset);
-        c.set_clip({0, top, kPortraitW, top + vis * pitch});
+        c.set_clip({0, top + pin_ * pitch, kPortraitW, top + vis * pitch});
         c.fill({bx, by, bx + px(tok::focus_barWidth), by + pitch}, kWhite);
         c.set_clip(kScreen);
     }
@@ -110,21 +125,27 @@ bool Menu::scroll_to(int first, int64_t now)
     int n = model_.count();
     if (form_ != Sheet || shown_ >= n)
         return false;
-    first = std::clamp(first, 0, n - shown_);
+    first = std::clamp(first, pin_, n - shown_ + pin_);
     if (first == first_)
         return false;
     first_ = first;
-    int fr = std::clamp(list_.focus_row(), first_, first_ + shown_ - 1);
+    int fr = std::clamp(list_.focus_row(), first_, first_ + shown_ - pin_ - 1);
     if (fr != list_.focus_row())
         list_.set_focus(fr, 0, now, false);
     return true;
 }
 
-bool Menu::step(int delta, int64_t now)
+bool Menu::step(int delta, int64_t now, bool hold)
 {
     if (read_only_)
         return scroll_to(first_ + delta, now);
-    return list_.focus_row() + delta >= lead_ && list_.move(delta, now);
+    int n = model_.count(), to = list_.focus_row() + delta;
+    if (to >= lead_ && to < n)
+        return list_.move(delta, now);
+    if (!wrap_ || hold || n - lead_ < 2)
+        return false;
+    list_.set_focus(delta > 0 ? lead_ : n - 1, 0, now, true);
+    return true;
 }
 
 bool Menu::title_hit(fx x, fx y) const
@@ -137,8 +158,8 @@ int Menu::hit(fx y) const
 {
     if (read_only_ || y < items_top_)
         return -1;
-    int i = (int)((y - items_top_) / sz().settingsPitch);
-    return i < shown_ && first_ + i >= lead_ ? first_ + i : -1;
+    int i = (int)((y - items_top_) / sz().settingsPitch), r = i < pin_ ? i : first_ + i - pin_;
+    return i < shown_ && r >= lead_ ? r : -1;
 }
 
 void JumpGrid::open(const bool avail[kSectionCount], int section)

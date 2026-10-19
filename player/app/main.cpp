@@ -1828,6 +1828,41 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         if (how == "idle")
             at += (int)((tok::motion_idle + tok::motion_idleFade) >> kFxBits) + 200;
         end = at + num(1, 1000);
+    } else if (kind == "lydim") {
+        std::string how = f.size() > 2 ? f[2] : "short", bd = f.size() > 3 ? f[3] : "";
+        if (snap && bd != "none")
+            shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
+        if (bd == "off") {
+            Prefs pr = shot_prefs.get();
+            pr.artist_photo = false;
+            shot_prefs.set(pr, 0);
+            app.set_prefs(&shot_prefs);
+        }
+        bool toggle = how == "enter" || how == "leave";
+        std::string text = how == "long" || how == "plain" ? how : "short";
+        int at = now_playing(1, 3) + 1000;
+        acts.push_back({at, [&player](int) { player.seek_ms(5000); }});
+        acts.push_back({at + 100, [&app, text, how](int) { app.shot_lyrics(shot_lyric(text), how != "enter"); }});
+        at += 100;
+        if (how == "plain") {
+            acts.push_back({at + 300, [&app](int) { app.shot_plain_middle(); }});
+            at += 300;
+        }
+        if (toggle) {
+            at += 600;
+            acts.push_back({at, [&app](int t) { app.shot_toggle_lyrics(t); }});
+        } else if (how == "t10") {
+            at += 600;
+            acts.push_back({at, [&art, &player, &snap](int) {
+                                std::vector<uint8_t> jpg;
+                                uint32_t t = player.track();
+                                if (snap && t < snap->tracks() &&
+                                    read_file(env("FUNEOS_SHOT_BACKDROP2", ""), jpg, (size_t)proto::imgMaxBytes) &&
+                                    !shot_push(art, snap->str(snap->track(t).artist), jpg))
+                                    fprintf(stderr, "funeos: shot backdrop second push failed\n");
+                            }});
+        }
+        end = at + num(1, 1000);
 #endif
     } else if (kind == "nptitle" || kind == "npswap") {
         int at = now_playing(1, 1) + 1000;

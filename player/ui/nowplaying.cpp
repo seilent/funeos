@@ -43,7 +43,7 @@ const Shade kShade;
 const std::string kNoText;
 constexpr int kMicInkLeft = 8, kMicInkRight = 24, kMicInkTop = 3, kMicInkBottom = 30;
 
-void backdrop_layer(Canvas& c, const Image& img, Rect clip)
+void backdrop_layer(Canvas& c, const Image& img, Rect clip, const int* shade = kShade.a)
 {
     Rect m = mem_rect(clip);
     if (m.empty() || img.w != kPortraitW || img.h != kPortraitH)
@@ -55,7 +55,7 @@ void backdrop_layer(Canvas& c, const Image& img, Rect clip)
         const uint32_t* src = img.mem.data() + (size_t)(img.w - 1 - x) * img.h;
         uint32_t* d = s.mem_row(row);
         for (int j = m.x0; j < m.x1; j++)
-            d[j] = blend_px(src[j], bg, kShade.a[j]);
+            d[j] = blend_px(src[j], bg, shade[j]);
     }
 }
 
@@ -450,6 +450,8 @@ NowPlaying::Backdrop NowPlaying::backdrop(int64_t now) const
         b.a = alpha256(f);
     if (bd_old_ && e < fade)
         b.old_a = alpha256(kOne - f);
+    if (b.a > 0 || b.old_a > 0)
+        b.dim = alpha256(fx_mul(dim_.at(now), tok::scrim_sheet_alpha));
     return b;
 }
 
@@ -461,9 +463,18 @@ void NowPlaying::paint_backdrop(Canvas& c, const Backdrop& b, Rect r)
     if (clip.empty())
         return;
     bool old = b.old_a > 0 && bd_old_;
+    uint32_t bg = tok::color_bg;
+    int k = b.dim;
     if (b.a >= 256 && bd_) {
         bd_new_.reset();
-        backdrop_layer(c, *bd_, clip);
+        if (k > 0) {
+            int shade[kPortraitH];
+            for (int y = 0; y < kPortraitH; y++)
+                shade[y] = kShade.a[y] + (((256 - kShade.a[y]) * k + 128) >> 8);
+            backdrop_layer(c, *bd_, clip, shade);
+        } else {
+            backdrop_layer(c, *bd_, clip);
+        }
     } else if (b.a > 0 && bd_) {
         if (!bd_new_) {
             bd_new_ = std::make_unique<Buffer>();
@@ -475,26 +486,32 @@ void NowPlaying::paint_backdrop(Canvas& c, const Backdrop& b, Rect r)
         for (int row = m.y0; row < m.y1; row++) {
             uint32_t* dr = d.mem_row(row);
             const uint32_t* nrow = n.mem_row(row);
-            if (old) {
+            if (old && k > 0) {
+                const uint32_t* orow = o.mem_row(row);
+                for (int j = m.x0; j < m.x1; j++)
+                    dr[j] = blend_px(blend_px(orow[j], nrow[j], b.a), bg, k);
+            } else if (old) {
                 const uint32_t* orow = o.mem_row(row);
                 for (int j = m.x0; j < m.x1; j++)
                     dr[j] = blend_px(orow[j], nrow[j], b.a);
             } else {
+                int a = (b.a * (256 - k) + 128) >> 8;
                 for (int j = m.x0; j < m.x1; j++)
-                    dr[j] = blend_px(tok::color_bg, nrow[j], b.a);
+                    dr[j] = blend_px(bg, nrow[j], a);
             }
         }
     } else if (old) {
         Rect m = mem_rect(clip);
         Surface d = c.surface(), o = bd_old_->surface();
+        int a = (b.old_a * (256 - k) + 128) >> 8;
         for (int row = m.y0; row < m.y1; row++) {
             uint32_t* dr = d.mem_row(row);
             const uint32_t* orow = o.mem_row(row);
             for (int j = m.x0; j < m.x1; j++)
-                dr[j] = blend_px(tok::color_bg, orow[j], b.old_a);
+                dr[j] = blend_px(bg, orow[j], a);
         }
     } else {
-        c.fill(clip, tok::color_bg);
+        c.fill(clip, bg);
     }
 }
 
@@ -515,6 +532,7 @@ void NowPlaying::set_backdrop(std::shared_ptr<const Image> img, int64_t now)
     if (img == bd_)
         return;
     Backdrop cur = backdrop(now);
+    cur.dim = 0;
     if (cur.a > 0 || cur.old_a > 0) {
         if (!bd_old_)
             bd_old_ = std::make_unique<Buffer>();

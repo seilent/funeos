@@ -556,7 +556,9 @@ wifi_list=(wifi:500:row wifi:500:starting wifi:500:scanning wifi:500:none wifi:5
 
 lymode_list=(lymode:1000:short lymode:1000:long lymode:1000:cjk lymode:1000:accent lymode:1000:before lymode:1000:none
     lymode:1000:idtag lymode:1000:pending lymode:1000:plain settings:500:editkey:saverlyrics:1)
-shot_list+=("${lymode_list[@]}" lysaver:1000:short lysaver:1000:long lysaver:1000:cjk)
+lydim_list=(lydim:1000:short lydim:1000:plain lydim:1000:t10 lydim:40:enter lydim:40:leave lydim:1000:short:off
+    lydim:1000:short:none lydim:1000:short:white lydim:1000:short:hi lydim:1000:long:hi)
+shot_list+=("${lymode_list[@]}" "${lydim_list[@]}" lysaver:1000:short lysaver:1000:long lysaver:1000:cjk)
 lyind_list=(lyind:1000:short lyind:1000:longtitle lyind:1000:longnext lyind:1000:nonext lyind:1000:pending
     lyind:1000:plain lyind:1000:none lyind:1000:idle lyind:1000:mode lyind:1000:bt lyind:1000:white
     lyind:1000:fullstatus lyind:1000:fullstatus:nopct)
@@ -588,7 +590,7 @@ large_list=()
     plview:500:sheet props:500:flac props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus nav:500:hub
     nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard "${wifi_list[@]}")
 
-[[ $board == v1 ]] && large_list+=("${lymode_list[@]}" "${lyind_list[@]}")
+[[ $board == v1 ]] && large_list+=("${lymode_list[@]}" "${lyind_list[@]}" "${lydim_list[@]}")
 
 big_list=(big-songs-9995=hub:songs:@#9997 big-songs-11110=hub:songs:@#11109 big-songs-4440=hub:songs:@#4439
     big-songs-end-play=hub:songs:@end:play big-album=album:2500:1:@end big-artist-songs=artist:2500:1:@end:songs
@@ -604,13 +606,15 @@ shot() {
     [[ $screen == lyind:*:fullstatus* ]] && bat=$out/demo/battery-full
     local bdimg=a
     [[ $screen == lyind:*:white ]] && bdimg=white
+    [[ $screen == lydim:*:white || $screen == lydim:*:hi ]] && bdimg=${screen##*:}
     local bd=$out/fixtures/img/bd${bdw}
     [[ $screen == props:* ]] && d=$out/demo-props
     [[ $screen == big:* ]] && d=$out/demo-big screen=${screen#big:}
     d=$d$size
     local art=$d/art
-    [[ $screen == bd* || $screen == abl* ]] && art=$d/art-bd
+    [[ $screen == bd* || $screen == abl* || $screen == lydim* ]] && art=$d/art-bd
     [[ $screen == lyind:*:white ]] && art=$d/art-white
+    [[ $screen == lydim:*:none ]] && art=$d/art-none && rm -rf "$art"
     FUNEOS_FONTS=$out/fonts FUNEOS_FALLBACK_DIR=$fall FUNEOS_LIBRARY_ROOT=$d/root \
         FUNEOS_DATA_DIR=$d/data FUNEOS_ART_DIR=$art FUNEOS_SHOT=$file FUNEOS_SHOT_SCREEN=$screen \
         FUNEOS_BATTERY=$bat FUNEOS_SHOT_PHONE_ART=$out/fixtures/img/cover200.jpg \

@@ -774,6 +774,7 @@ void App::shot_lyrics(Lyrics l, bool mode)
     lyrics_ = std::move(l);
     np_.lyrics_changed();
     np_.set_lyrics_mode(mode);
+    np_.set_dim(np_.lyrics_shown(), 0);
 }
 
 void App::shot_plain_middle()
@@ -813,6 +814,7 @@ void App::toggle_lyrics(int64_t now)
     fonts_.begin_frame(-1);
     np_content(layer_[0], var_alpha_, now);
     np_.set_lyrics_mode(!np_.lyrics_mode());
+    np_.set_dim(np_.lyrics_shown(), now, ms(tok::motion_variantFade), Curve::Decel);
     np_content(layer_[1], np_alpha_, now);
     fonts_.begin_frame(kGlyphCap);
     var_in_ = false;
@@ -822,6 +824,7 @@ void App::toggle_lyrics(int64_t now)
 void App::undo_lyrics()
 {
     np_.set_lyrics_mode(!np_.lyrics_mode());
+    np_.set_dim(np_.lyrics_shown(), 0);
     var_at_ = -1;
     std::vector<uint8_t>().swap(var_alpha_);
     std::vector<uint8_t>().swap(np_alpha_);
@@ -3955,6 +3958,7 @@ void App::open_now_playing(int64_t now)
     snapshot_page(now, false);
     np_.set_variant(phone_.active, now);
     np_.set_lyrics_mode(false);
+    np_.set_dim(false, now);
     np_.sync(now);
     np_.reset_focus(now);
     fonts_.begin_frame(-1);
@@ -3972,6 +3976,7 @@ void App::close_now_playing(int64_t now)
     var_at_ = -1;
     stack_.pop_back();
     snapshot_page(now, false);
+    np_.hold_dim(now);
     np_layer(now);
     np_.set_lyrics_mode(false);
     fonts_.begin_frame(kGlyphCap);
@@ -4926,12 +4931,15 @@ void App::take_bt(const BtModel& m, int64_t now)
             fonts_.begin_frame(-1);
             np_content(layer_[0], var_alpha_, now);
             np_.set_variant(np_.want_variant(), now);
+            np_.set_dim(np_.lyrics_shown(), now, ms(tok::motion_nowPlayingFade), Curve::Pop);
             np_content(layer_[1], np_alpha_, now);
             fonts_.begin_frame(kGlyphCap);
             var_in_ = np_.variant();
             var_at_ = now;
         } else {
             np_.set_variant(np_.want_variant(), now);
+            if (phase_ != Phase::NpExit)
+                np_.set_dim(np_.lyrics_shown(), now);
         }
     } else if (np_.variant() && phone_ != was) {
         if (phone_.title != was.title || phone_.artist != was.artist || phone_.album != was.album ||

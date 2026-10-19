@@ -80,6 +80,15 @@ public:
     void set_lyrics_mode(bool on);
     bool lyrics_mode() const { return lyrics_mode_; }
     bool lyrics_shown() const { return lyrics_mode_ && !variant_; }
+    void set_dim(bool on, int64_t now, int ms = 0, Curve c = Curve::Linear)
+    {
+        if (ms > 0)
+            dim_.retarget(now, on ? kOne : 0, ms, c);
+        else
+            dim_.set(on ? kOne : 0);
+    }
+    void hold_dim(int64_t now) { dim_.set(dim_.at(now)); }
+    fx test_dim(int64_t now) const { return dim_.at(now); }
     void lyrics_changed();
     Scroll& plain_scroll() { return plain_scroll_; }
     pos64 plain_offset() const { return plain_scroll_.pos(); }
@@ -128,8 +137,8 @@ private:
         fx shift = 0, alpha = kOne, art_alpha = kOne, art_scale = kOne;
     };
     struct Backdrop {
-        int a = 0, old_a = 0;
-        bool operator==(const Backdrop& o) const { return a == o.a && old_a == o.old_a; }
+        int a = 0, old_a = 0, dim = 0;
+        bool operator==(const Backdrop& o) const { return a == o.a && old_a == o.old_a && dim == o.dim; }
     };
     Shown current() const;
     Look look(int64_t now);
@@ -222,6 +231,7 @@ private:
     std::unique_ptr<Buffer> bd_old_, bd_new_;
     Backdrop bd_drawn_;
     int64_t bd_fade_at_ = -1;
+    Tween dim_;
     uint32_t seek_track_ = 0xFFFFFFFFu;
     fx seek_x_ = 0;
 };

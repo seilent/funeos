@@ -618,6 +618,51 @@ Lyrics shot_lyric(const std::string& how)
     l.lines = lrc_parse((const uint8_t*)lrc, strlen(lrc), &l.plain);
     return l;
 }
+
+Lyrics slide_lyric(const std::string& how, int gap, bool large, int& from)
+{
+    std::vector<std::pair<int, std::string>> v;
+    std::string four = "We held on dancing towards the rain until the mill flares were low";
+    std::string five = four + " and the evening came slow over the still grove where nothing was lost";
+    from = 2;
+    if (how == "short")
+        v = {{0, "Frost on the glade"}, {2000, "Every wave sings once more"}, {4000, "Sparks off"},
+             {6000, "Sew my head again"}, {6000 + gap, "Under a broad dome"}, {7000 + gap, "Behind the still grove"},
+             {8000 + gap, "Nothing lost to rest"}};
+    else if (how == "long4")
+        v = {{0, "Frost on the glade"}, {2000, "Every wave sings once more"}, {4000, "Under a broad dome"},
+             {6000, large ? "We held on dancing towards the" : four}, {9000, "Sparks off"},
+             {10000, "Behind the still grove"}};
+    else if (how == "fromlong")
+        v = {{0, "Frost on the glade"}, {2000, "Every wave sings once more"}, {4000, four},
+             {6000, "Under a broad dome"}, {9000, "Sparks off"}, {10000, "Behind the still grove"}};
+    else if (how == "cjk")
+        v = {{0, "夜明けの空"}, {2000, "君の声が聞こえる"}, {4000, "丸屋根の下で"},
+             {6000, "水車小屋の炎が低くなるまで、僕らは雨の方へ踊り続けた"}, {9000, "もう一度頭を縫い直す"},
+             {12000, "静かな木立"}};
+    else if (how == "first") {
+        v = {{6000, "Frost on the glade"}, {8000, "Every wave sings once more"}, {10000, "Hang on until the evening"},
+             {12000, "Under a broad dome"}};
+        from = -1;
+    } else if (how == "empty")
+        v = {{0, "Frost on the glade"}, {2000, "Every wave sings once more"}, {4000, "Under a broad dome"},
+             {6000, ""}, {8000, "Sew my head again"}, {10000, "Behind the still grove"}};
+    else if (how == "prevhide")
+        v = {{0, "Frost on the glade"}, {2000, "Every wave sings once more"}, {4000, "Under a broad dome"},
+             {6000, five}, {9000, "Sparks off"}, {10000, "Behind the still grove"}};
+    else if (how == "last")
+        v = {{0, "Frost on the glade"}, {2000, "Every wave sings once more"}, {4000, "Under a broad dome"},
+             {6000, "Nothing lost to rest"}};
+    std::string lrc;
+    for (auto& [t, text] : v) {
+        char b[32];
+        snprintf(b, sizeof b, "[%02d:%02d.%02d]", t / 60000, t / 1000 % 60, t / 10 % 100);
+        lrc += b + text + "\n";
+    }
+    Lyrics l;
+    l.lines = lrc_parse((const uint8_t*)lrc.data(), lrc.size(), &l.plain);
+    return l;
+}
 #endif
 
 void shot_model(App& app, const std::vector<std::string>& fl, int t)
@@ -1806,6 +1851,39 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at += 300;
         }
         end = at + num(1, 1000);
+    } else if (kind == "lyslide") {
+        std::string how = f.size() > 2 ? f[2] : "short";
+        bool cue = how == "cue";
+        int from = 0;
+        Lyrics lyr = cue ? shot_lyric("cue") : slide_lyric(how, num(3, 1000), shot_prefs.get().size == UiSize::Large, from);
+        std::vector<int64_t> stamps;
+        int64_t a_pos;
+        int at;
+        if (cue) {
+            acts.push_back({500, [&player, &snap](int) {
+                                std::vector<uint32_t> q;
+                                for (uint32_t i = 0; snap && i < snap->tracks(); i++)
+                                    if (snap->track(i).sub)
+                                        q.push_back(i);
+                                if (q.size() > 2)
+                                    player.play(q, 2);
+                            }});
+            acts.push_back({1200, [&app](int t) { app.open_now_playing(t); }});
+            at = 2400;
+            stamps = {500, 1000, 1500};
+            a_pos = 100;
+        } else {
+            at = now_playing(1, 3) + 1000;
+            for (size_t j = (size_t)(from + 1); j < lyr.lines.size(); j++)
+                stamps.push_back(lyr.lines[j].ms);
+            a_pos = from >= 0 ? lyr.lines[(size_t)from].ms : lyr.lines[0].ms - 1000;
+        }
+        acts.push_back({at, [&player, a_pos](int) { player.seek_ms(a_pos); }});
+        acts.push_back({at + 100, [&app, lyr](int) { app.shot_lyrics(lyr, true); }});
+        int tc = (at + 1100 + kStep - 1) / kStep * kStep;
+        for (int64_t pos : stamps)
+            acts.push_back({tc + (int)(pos - stamps[0]), [&player, pos](int) { player.seek_ms(pos); }});
+        end = tc + num(1, 0);
     } else if (kind == "lycue") {
         std::string how = f.size() > 2 ? f[2] : "start";
         bool saver = how == "saver";
@@ -2323,7 +2401,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
-                        "nptitle:MS, npswap:MS, lyind:MS[:CASE], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
+                        "nptitle:MS, npswap:MS, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], toast:MS, abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], kb:MS[:STATE[:ARGS]][:lime|yellow], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag; "

@@ -125,6 +125,15 @@ public:
     bool backdrop_pressed() const;
 
     static constexpr int kNoLyrics = -2;
+    struct ColumnRow {
+        int line, y0, y1;
+        fx top, h, a_old, a_new;
+        bool form_change;
+    };
+    bool sliding() const { return slide_at_ >= 0; }
+    int slide_ms() const { return slide_at_ >= 0 ? slide_d_ : 0; }
+    void end_slide() { slide_at_ = -1; }
+    const std::vector<ColumnRow>& column_rows() const { return col_rows_; }
 
 private:
     struct Shown {
@@ -155,14 +164,27 @@ private:
     int lyric_index() const;
     int lyric_line(int64_t now);
     void step_lyrics(int64_t now);
-    fx line_alpha(int64_t now) const;
     int draw_mark(Canvas& c, const Look& l, int base);
     bool has_lyrics() const;
     bool plain_shown() const { return lyrics_shown() && line_shown_ == kNoLyrics && has_lyrics(); }
     fx lyrics_bottom(fx pitch) const;
     void draw_lyrics(Canvas& c, const Look& l, int64_t now);
     const std::vector<std::string>& wrapped(int i, bool big);
-    void draw_synced(Canvas& c, int line, int dx, fx fade);
+    struct LyricBlock {
+        int line;
+        bool big;
+        fx top;
+        int rows;
+        fx pitch, alpha;
+    };
+    fx lyric_blocks(int line, std::vector<LyricBlock>& out);
+    void pair_blocks(std::vector<LyricBlock>& a, const std::vector<LyricBlock>& b);
+    struct ColumnDraw {
+        const LyricBlock* fa;
+        const LyricBlock* fb;
+        fx top, h;
+    };
+    void draw_column(Canvas& c, int from, int to, fx p, int dx, fx fade);
     void wrap_plain();
     void draw_plain(Canvas& c, int dx, fx fade, int64_t now);
     Backdrop backdrop(int64_t now) const;
@@ -203,7 +225,7 @@ private:
     const PhoneArt* art_ = nullptr;
     const Favorites* favs_ = nullptr;
     const Lyrics* lyrics_ = nullptr;
-    int line_shown_ = kNoLyrics, line_old_ = kNoLyrics;
+    int line_shown_ = kNoLyrics, slide_from_ = kNoLyrics, slide_d_ = 0;
     bool lyrics_mode_ = false;
     Scroll plain_scroll_;
     Velocity plain_vel_;
@@ -219,7 +241,11 @@ private:
     std::string wrap_next_;
     uint32_t line_track_ = kNone;
     bool mark_ = false;
-    int64_t line_at_ = -1, line_due_ = -1;
+    int64_t line_due_ = -1, slide_at_ = -1;
+    uint32_t slide_track_ = kNone, slide_crc_ = 0;
+    std::vector<LyricBlock> col_a_, col_b_;
+    std::vector<ColumnDraw> col_draws_;
+    std::vector<ColumnRow> col_rows_;
     BtSend* send_ = nullptr;
     bool variant_ = false;
     bool dirty_ = true;

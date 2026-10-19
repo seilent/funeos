@@ -4184,6 +4184,7 @@ void App::screen_off(int64_t now)
     }
     toast_.hide();
     toast_drawn_ = false;
+    np_.end_slide();
     cancel_touch();
     saver_.land();
     saver_touch_ = false;

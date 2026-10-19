@@ -201,19 +201,27 @@ int NowPlaying::lyric_line(int64_t now)
 
 void NowPlaying::step_lyrics(int64_t now)
 {
-    if (line_at_ >= 0 && now - line_at_ >= 2 * ms(tok::motion_valueChange))
-        line_at_ = -1;
+    if (slide_at_ >= 0 && now - slide_at_ >= slide_d_)
+        slide_at_ = -1;
     bool fresh = shown_.track != line_track_;
     if (!fresh && anim_at_ >= 0)
         return;
     int line = lyric_line(now);
     if (!fresh && line == line_shown_)
         return;
-    if (fresh) {
-        line_at_ = -1;
-    } else {
-        line_old_ = line_shown_;
-        line_at_ = now;
+    slide_at_ = -1;
+    bool drawn = !fresh && lyrics_ && !lyrics_->pending && lyrics_->track == slide_track_ && lyrics_->crc == slide_crc_;
+    if (drawn && line >= 0 && line == line_shown_ + 1) {
+        const std::vector<LrcLine>& v = lyrics_->lines;
+        int64_t stamp = v[(size_t)line].ms, late = std::max<int64_t>(0, player_->position_ms() - stamp);
+        int64_t d = ms(tok::motion_lyricSlide);
+        if (line + 1 < (int)v.size())
+            d = std::min<int64_t>(d, v[(size_t)line + 1].ms - stamp);
+        if (d - late >= ms(tok::motion_scroll)) {
+            slide_from_ = line_shown_;
+            slide_at_ = now - late;
+            slide_d_ = (int)d;
+        }
     }
     line_track_ = shown_.track;
     line_shown_ = line;
@@ -224,19 +232,6 @@ const std::string& NowPlaying::lyric_text() const
     if (!lyrics_shown() || line_shown_ < 0 || !lyrics_ || lyrics_->track != line_track_ || line_shown_ >= (int)lyrics_->lines.size())
         return kNoText;
     return lyrics_->lines[(size_t)line_shown_].text;
-}
-
-fx NowPlaying::line_alpha(int64_t now) const
-{
-    if (line_at_ < 0)
-        return kOne;
-    int d = ms(tok::motion_valueChange);
-    int64_t e = now - line_at_;
-    if (e < d)
-        return fx_lerp(kOne, tok::motion_valueDip, (fx)(e * kOne / d));
-    if (e < 2 * d)
-        return fx_lerp(tok::motion_valueDip, kOne, (fx)((e - d) * kOne / d));
-    return kOne;
 }
 
 int NowPlaying::draw_mark(Canvas& c, const Look& l, int base)
@@ -259,7 +254,7 @@ void NowPlaying::set_lyrics_mode(bool on)
         return;
     lyrics_mode_ = on;
     line_track_ = kNone;
-    line_at_ = -1;
+    slide_at_ = -1;
     title_focus_ = false;
     dirty_ = true;
 }
@@ -279,6 +274,7 @@ fx NowPlaying::lyrics_bottom(fx pitch) const
 void NowPlaying::draw_lyrics(Canvas& c, const Look& l, int64_t now)
 {
     step_lyrics(now);
+    slide_track_ = kNone;
     if (lyrics_ && lyrics_->track == shown_.track && lyrics_->pending)
         return;
     int dx = fx_round(to_px(l.shift));
@@ -286,11 +282,16 @@ void NowPlaying::draw_lyrics(Canvas& c, const Look& l, int64_t now)
         draw_plain(c, dx, l.alpha, now);
         return;
     }
-    bool old = line_at_ >= 0 && now - line_at_ < ms(tok::motion_valueChange);
-    int line = old ? line_old_ : line_shown_;
+    int line = line_shown_;
     if (line != kNoLyrics && (!lyrics_ || lyrics_->track != shown_.track || line >= (int)lyrics_->lines.size()))
         return;
-    draw_synced(c, line, dx, fx_mul(l.alpha, line_alpha(now)));
+    if (line != kNoLyrics) {
+        slide_track_ = lyrics_->track;
+        slide_crc_ = lyrics_->crc;
+    }
+    bool slide = slide_at_ >= 0 && line >= 0;
+    fx p = slide ? curve(Curve::ExpOut6, progress(now - slide_at_, slide_d_)) : kOne;
+    draw_column(c, slide ? slide_from_ : line, line, p, dx, l.alpha);
 }
 
 const std::vector<std::string>& NowPlaying::wrapped(int i, bool big)
@@ -323,18 +324,13 @@ const std::vector<std::string>& NowPlaying::wrapped(int i, bool big)
     return out;
 }
 
-void NowPlaying::draw_synced(Canvas& c, int line, int dx, fx fade)
+fx NowPlaying::lyric_blocks(int line, std::vector<LyricBlock>& out)
 {
+    out.clear();
     const SizeTable& s = sz();
-    const Role& cr = s.npLyric;
-    const Role& nr = s.npLyricNext;
     fx cp = s.npLyricPitch, np = s.npNextPitch;
-    TextStyle cs = cr.style(), ns = nr.style();
     bool none = line == kNoLyrics || !lyrics_;
-    static const std::vector<std::string> kEmpty;
-    const std::vector<std::string>& cur = none ? wrapped(-1, true) : line >= 0 ? wrapped(line, true) : kEmpty;
-    size_t cur_n = std::max<size_t>(cur.size(), none || line >= 0 ? 1 : 0);
-    int after = none ? 0 : line + 1;
+    size_t cur_n = none || line >= 0 ? std::max<size_t>(wrapped(none ? -1 : line, true).size(), 1) : 0;
     auto next_index = [&](int& i) -> int {
         if (none)
             return i++ == 0 && !shown_.next.empty() ? -1 : -2;
@@ -345,40 +341,158 @@ void NowPlaying::draw_synced(Canvas& c, int line, int dx, fx fade)
         }
         return -2;
     };
-    Rect clip{px(tok::npTextX) + dx, 0, px(tok::canvasW - tok::edge) + dx, kPortraitH};
-    int x64 = to64(tok::npTextX) + dx * 64;
-    auto row = [&](const TextStyle& st, const Role& r, const std::string& t, fx slot, fx pitch, fx a) {
-        fx base = slot + (pitch + fx_mul(tok::capHeight, r.size)) / 2;
-        draw_text(c, st, t, x64, px(base), alpha256(fx_mul(fade, a)), clip);
-    };
     fx top = tok::npTextTop, bottom = tok::npTitleY + tok::npNextPitch, room = bottom - top;
     cur_n = std::min(cur_n, (size_t)(room / cp));
     fx used = (fx)cur_n * cp;
-    const std::vector<std::string>& prev = !none && line >= 1 ? wrapped(line - 1, false) : kEmpty;
-    int probe = after;
+    int prev_n = !none && line >= 1 ? (int)wrapped(line - 1, false).size() : 0;
+    int after = none ? 0 : line + 1, probe = after;
     bool more = next_index(probe) != -2;
-    bool show_prev = !prev.empty() && used + (fx)prev.size() * np + (more ? np : 0) <= room;
     fx slot = top;
-    for (size_t i = 0; show_prev && i < prev.size(); i++) {
-        row(ns, nr, prev[i], slot, np, tok::alpha_low);
-        slot += np;
+    if (prev_n && used + (fx)prev_n * np + (more ? np : 0) <= room) {
+        out.push_back({line - 1, false, slot, prev_n, np, tok::alpha_low});
+        slot += (fx)prev_n * np;
     }
-    for (size_t i = 0; i < cur_n; i++) {
-        if (i < cur.size())
-            row(cs, cr, cur[i], slot, cp, cr.alpha);
-        slot += cp;
+    if (cur_n) {
+        out.push_back({none ? -1 : line, true, slot, (int)cur_n, cp, s.npLyric.alpha});
+        slot += (fx)cur_n * cp;
     }
     int i = after;
     while (slot + np <= bottom) {
         int k = next_index(i);
         if (k == -2)
             break;
-        for (const std::string& w : wrapped(k, false)) {
-            if (slot + np > bottom)
-                break;
-            row(ns, nr, w, slot, np, nr.alpha);
-            slot += np;
+        LyricBlock b{k, false, slot, (int)wrapped(k, false).size(), np, s.npLyricNext.alpha};
+        out.push_back(b);
+        int fit = std::min(b.rows, (int)((bottom - slot) / np));
+        if (fit < b.rows)
+            return slot + (fx)fit * np;
+        slot += (fx)b.rows * np;
+    }
+    return slot;
+}
+
+void NowPlaying::pair_blocks(std::vector<LyricBlock>& a, const std::vector<LyricBlock>& b)
+{
+    const SizeTable& s = sz();
+    auto off = [&](int line) {
+        return LyricBlock{line, false, 0, (int)wrapped(line, false).size(), s.npNextPitch, 0};
+    };
+    auto in = [](const std::vector<LyricBlock>& v, int line) {
+        for (const LyricBlock& x : v)
+            if (x.line == line)
+                return true;
+        return false;
+    };
+    if (a.empty())
+        return;
+    int first = a.front().line, last = a.back().line;
+    for (int i = (int)b.size() - 1; i >= 0; i--)
+        if (b[(size_t)i].line < first && !in(a, b[(size_t)i].line)) {
+            LyricBlock v = off(b[(size_t)i].line);
+            v.top = a.front().top - (fx)v.rows * v.pitch;
+            a.insert(a.begin(), v);
         }
+    for (const LyricBlock& x : b)
+        if (x.line > last && !in(a, x.line)) {
+            LyricBlock v = off(x.line);
+            v.top = a.back().top + (fx)a.back().rows * a.back().pitch;
+            a.push_back(v);
+        }
+}
+
+void NowPlaying::draw_column(Canvas& c, int from, int to, fx p, int dx, fx fade)
+{
+    const SizeTable& s = sz();
+    std::vector<LyricBlock>& a = col_a_;
+    std::vector<LyricBlock>& b = col_b_;
+    fx vis_b = lyric_blocks(to, b), vis_a = vis_b;
+    if (from != to) {
+        vis_a = lyric_blocks(from, a);
+        pair_blocks(a, b);
+        pair_blocks(b, a);
+    }
+    auto find = [](const std::vector<LyricBlock>& v, int line) -> const LyricBlock* {
+        for (const LyricBlock& x : v)
+            if (x.line == line)
+                return &x;
+        return nullptr;
+    };
+    col_rows_.clear();
+    std::vector<ColumnDraw>& ds = col_draws_;
+    ds.clear();
+    auto drawn = [&](int line) -> const ColumnDraw* {
+        for (const ColumnDraw& d : ds)
+            if ((d.fa && d.fa->line == line) || (d.fb && d.fb->line == line))
+                return &d;
+        return nullptr;
+    };
+    auto height = [](const LyricBlock& x) { return (fx)x.rows * x.pitch; };
+    if (from == to) {
+        for (const LyricBlock& x : b)
+            ds.push_back({&x, &x, x.top, height(x)});
+    } else {
+        for (const LyricBlock& x : a)
+            if (const LyricBlock* y = find(b, x.line))
+                ds.push_back({&x, y, fx_lerp(x.top, y->top, p), fx_lerp(height(x), height(*y), p)});
+        for (int i = (int)a.size() - 1; i >= 0; i--) {
+            const LyricBlock& x = a[(size_t)i];
+            if (find(b, x.line))
+                continue;
+            fx h = fx_mul(height(x), kOne - p), top = x.top;
+            if (i + 1 < (int)a.size())
+                top = drawn(a[(size_t)i + 1].line)->top - h;
+            ds.push_back({&x, nullptr, top, h});
+        }
+        for (size_t i = 0; i < b.size(); i++) {
+            const LyricBlock& y = b[i];
+            if (find(a, y.line))
+                continue;
+            fx top = y.top;
+            if (i > 0) {
+                const ColumnDraw* r = drawn(b[i - 1].line);
+                top = r->top + r->h + (y.top - (b[i - 1].top + height(b[i - 1])));
+            }
+            ds.push_back({nullptr, &y, top, fx_mul(height(y), p)});
+        }
+    }
+    auto edge = [](fx u) { return (int)((to_px(u) + kOne - 1) >> kFxBits); };
+    int col_y0 = edge(tok::npTextTop), col_y1 = edge(fx_lerp(vis_a, vis_b, p));
+    int x64 = to64(tok::npTextX) + dx * 64;
+    auto form = [&](const LyricBlock& k, fx top, fx alpha, Rect clip) {
+        int a8 = alpha256(fx_mul(fade, alpha));
+        if (a8 <= 0)
+            return;
+        const Role& r = k.big ? s.npLyric : s.npLyricNext;
+        TextStyle st = r.style();
+        const std::vector<std::string>& w = wrapped(k.line, k.big);
+        fx slot = top;
+        for (size_t i = 0; i < w.size() && (!k.big || (int)i < k.rows); i++) {
+            draw_text(c, st, w[i], x64, px(slot + (k.pitch + fx_mul(tok::capHeight, r.size)) / 2), a8, clip);
+            slot += k.pitch;
+        }
+    };
+    fx half = kOne / 2;
+    for (const ColumnDraw& d : ds) {
+        int y0 = std::max(col_y0, edge(d.top)), y1 = std::max(y0, std::min(col_y1, edge(d.top + d.h)));
+        Rect clip{px(tok::npTextX) + dx, y0, px(tok::canvasW - tok::edge) + dx, y1};
+        fx ao = 0, an = 0;
+        bool change = d.fa && d.fb && d.fa->big != d.fb->big;
+        if (d.fa && d.fb && !change) {
+            an = fx_lerp(d.fa->alpha, d.fb->alpha, p);
+            form(*d.fb, d.top, an, clip);
+        } else if (change) {
+            ao = p < half ? fx_mul(d.fa->alpha, kOne - 2 * p) : 0;
+            an = p < half ? 0 : fx_mul(d.fb->alpha, 2 * p - kOne);
+            form(*d.fa, d.top, ao, clip);
+            form(*d.fb, d.top, an, clip);
+        } else if (d.fa) {
+            ao = fx_mul(d.fa->alpha, kOne - p);
+            form(*d.fa, d.top, ao, clip);
+        } else {
+            an = fx_mul(d.fb->alpha, p);
+            form(*d.fb, d.top, an, clip);
+        }
+        col_rows_.push_back({(d.fb ? d.fb : d.fa)->line, y0, y1, d.top, d.h, ao, an, change});
     }
 }
 
@@ -413,6 +527,7 @@ void NowPlaying::lyrics_changed()
     plain_track_ = kNone;
     plain_down_ = plain_drag_ = false;
     wrap_track_ = kNone;
+    slide_at_ = -1;
     if (lyrics_ && lyrics_->track == shown_.track)
         mark_ = has_lyrics();
     dirty_ = true;
@@ -653,7 +768,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         draw_lyrics(c, l, now);
         draw_rings(c, now, hide_focus);
         draw_status_bar(c, now);
-        if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now) || line_at_ >= 0 || backdrop_fading(now))
+        if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now) || slide_at_ >= 0 || backdrop_fading(now))
             dirty_ = true;
         return;
     }

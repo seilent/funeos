@@ -216,8 +216,13 @@ std::string safe(std::string s)
 
 int main(int argc, char** argv)
 {
+    bool mixed = argc > 1 && strcmp(argv[1], "--mixed") == 0;
+    if (mixed) {
+        argc--;
+        argv++;
+    }
     if (argc < 5) {
-        fprintf(stderr, "usage: funeos-gen ROOT ARTISTS ALBUMS TRACKS [COVER]\n");
+        fprintf(stderr, "usage: funeos-gen [--mixed] ROOT ARTISTS ALBUMS TRACKS [COVER]\n");
         return 2;
     }
     std::string root = argv[1];
@@ -257,7 +262,9 @@ int main(int argc, char** argv)
             }
             for (int t = 0; t < tracks; t++) {
                 int id = k * tracks + t;
-                Meta m{name((uint32_t)(5000000 + id), id / 2), an, bn, kGenres[(a + b) % 8], t + 1, 1980 + (k % 45)};
+                int ta = mixed && k % 4 == 3 ? (a + t % 3) % artists : a;
+                Meta m{name((uint32_t)(5000000 + id), id / 2), ta == a ? an : name((uint32_t)ta, ta), bn,
+                       kGenres[(a + b) % 8], t + 1, 1980 + (k % 45)};
                 char num[16];
                 snprintf(num, sizeof num, "%02d", t + 1);
                 bool as_mp3 = t % 5 == 4;

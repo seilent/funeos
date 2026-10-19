@@ -181,7 +181,7 @@ public:
     void select(int64_t now);
     void back(int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest = {},
-                     std::shared_ptr<const Folders> folders = nullptr);
+                     std::shared_ptr<const Folders> folders = nullptr, const AlbumMoves& moves = {});
     bool library_pending() const { return pending_ != nullptr; }
     void art_ready()
     {
@@ -606,6 +606,7 @@ private:
     bool lyrics_held_ = false;
     uint32_t favs_rev_ = 0;
     std::vector<uint32_t> newest_, pending_newest_;
+    AlbumMoves pending_moves_;
     uint64_t last_played_ = 0;
     bool qp_front_ = false, pan_moving_ = false, front_dirty_ = true;
     Tween pan_, peek_enter_, peek_exit_;

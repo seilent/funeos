@@ -142,7 +142,7 @@ tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp
     tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp tests/cue_test.cpp tests/link_test.cpp tests/art_test.cpp
     tests/linkset_test.cpp tests/linklib_test.cpp tests/kbd_test.cpp tests/wifi_test.cpp tests/sleep_test.cpp
     tests/dsp_test.cpp)
-tools=(tools/gen.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp)
+tools=(tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
     jutils jcapimin jcapistd jccoefct jccolor jcdctmgr jchuff jcinit jcmainct jcmarker jcmaster jcparam jcphuff
@@ -319,6 +319,8 @@ compile() {
     pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${aobjs[@]}" "${atest[@]}" \
         "${ld[@]}"
     pool binary "$dir/funeos-gen" "$cxx" "$@" "$ob/tools_gen.cpp.o"
+    [[ $dir == "$out/host" ]] &&
+        pool binary "$dir/funeos-libdump" "$cxx" "$@" "$ob/tools_libdump.cpp.o" "$ob"/lib_{index,util}.cpp.o
     pool binary "$dir/funeos-btcheck" "$cxx" "$@" "$ob/tools_btcheck.cpp.o" "$ob"/bt_{bt,core,dbus,mgmt,spawn}.cpp.o \
         "$ob/core_log.cpp.o" "${ld[@]}"
     pool binary "$dir/funeos-bipcheck" "$cxx" "$@" "$ob/tools_bipcheck.cpp.o" "$ob"/bt_{bip,dbus,l2cap,sdp}.cpp.o \
@@ -465,7 +467,7 @@ demo_cue() {
 
 demo_large() {
     local d
-    for d in demo demo-props demo-big demo-cue; do
+    for d in demo demo-props demo-big demo-cue demo-group; do
         rm -rf "$out/$d-large"
         cp -a "$out/$d" "$out/$d-large"
         echo size=large > "$out/$d-large/data/settings.ini"
@@ -478,6 +480,14 @@ demo_big() {
     "$out/host/funeos-gen" "$out/demo-big/root" 1 1 11120 > /dev/null
     find "$out/demo-big/root" -exec touch -h -d @1791640260 {} +
     "$out/host/funeos" --scan "$out/demo-big/root" "$out/demo-big/data" "$out/demo-big" > /dev/null
+}
+
+demo_group() {
+    rm -rf "$out/demo-group"
+    mkdir -p "$out/demo-group"
+    cp -a "$out/fixtures/group" "$out/demo-group/root"
+    find "$out/demo-group/root" -exec touch -h -d @1791640260 {} +
+    "$out/host/funeos" --scan "$out/demo-group/root" "$out/demo-group/data" "$out/demo-group" > /dev/null
 }
 
 demo_props() {
@@ -661,6 +671,13 @@ large_big_list=()
 [[ $board == v1 ]] && large_big_list=(big-songs-9995=hub:songs:@#9998 big-songs-11110=hub:songs:@#11110
     big-songs-4440=hub:songs:@#4441 "${big_list[@]:3}")
 
+group_list=(group-hub=hub:albums group-hub-mixed=hub:albums:36 group-album-mixed=album:2500:@Mixed_Bag
+    group-album-parts=album:2500:@Anthology group-artist-parts=artist:2500:@Quebec:4 group-artist-parts2=artist:2500:@Quebec:5
+    group-album-discart=album:2500:@Art_Discs group-album-discart2=album:2500:@Art_Discs:3
+    group-album-tagdisc=album:2500:@Tagged_Discs group-album-tagdisc2=album:2500:@Tagged_Discs:3)
+large_group_list=()
+[[ $board == v1 ]] && large_group_list=("${group_list[@]}")
+
 shot() {
     local bin=$1 file=$2 screen=$3 size=${4:-}
     local bat=$out/demo/battery d=$out/demo
@@ -673,6 +690,7 @@ shot() {
     [[ $screen == props:* ]] && d=$out/demo-props
     [[ $screen == lycue:* || $screen == lyslide:*:cue* ]] && d=$out/demo-cue
     [[ $screen == big:* ]] && d=$out/demo-big screen=${screen#big:}
+    [[ $screen == group:* ]] && d=$out/demo-group screen=${screen#group:}
     d=$d$size
     local art=art
     [[ $screen == bd* || $screen == abl* || $screen == lydim* ]] && art=art-bd
@@ -694,6 +712,7 @@ shots() {
     demo_props
     demo_big
     demo_cue
+    demo_group
     ((${#large_list[@]})) && demo_large
     rm -rf "$out/shots"
     mkdir -p "$out/shots"
@@ -709,6 +728,12 @@ shots() {
     done
     for s in "${large_big_list[@]}"; do
         jobs+=("$out/shots/large-${s%%=*}.png|big:${s#*=}|-large")
+    done
+    for s in "${group_list[@]}"; do
+        jobs+=("$out/shots/${s%%=*}.png|group:${s#*=}|")
+    done
+    for s in "${large_group_list[@]}"; do
+        jobs+=("$out/shots/large-${s%%=*}.png|group:${s#*=}|-large")
     done
     local max running=0 failed=0 j file screen size
     max=$(nproc)

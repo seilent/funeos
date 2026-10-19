@@ -6,10 +6,14 @@
 
 namespace fd {
 
-constexpr uint32_t kLibVersion = 5;
+constexpr uint32_t kLibVersion = 6;
 constexpr uint32_t kNone = 0xFFFFFFFFu;
 
 constexpr const char* kUnknownAlbum = "unknown album";
+constexpr const char* kVariousArtists = "various artists";
+
+constexpr uint8_t kAlbumFixed = 1;
+constexpr uint8_t kCompilation = 2;
 
 struct LibTrack {
     uint64_t id;
@@ -22,7 +26,7 @@ struct LibTrack {
     uint16_t track_no, disc_no, year;
     int16_t track_gain, album_gain;
     uint16_t track_peak, album_peak;
-    uint8_t depth, section, art_kind, codec, sub, pad;
+    uint8_t depth, section, art_kind, codec, sub, flags;
     uint32_t artist_first;
 };
 
@@ -34,7 +38,7 @@ struct LibAlbum {
     int64_t art_mtime, art_size;
     uint16_t year;
     uint8_t art_kind, section;
-    uint8_t pad[4];
+    uint32_t scope;
 };
 
 struct LibArtist {

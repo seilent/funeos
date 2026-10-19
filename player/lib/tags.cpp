@@ -137,7 +137,7 @@ std::string genre_name(const std::string& g)
 
 struct Fields {
     bool lyrics_on = false;
-    std::string title, album, album_artist, genre, track, disc, date;
+    std::string title, album, album_artist, genre, track, disc, date, compilation;
     std::vector<std::string> artist, artists, mbids;
     std::string gain[4], r128[2], cuesheet;
     std::vector<std::string> lyrics[2];
@@ -288,6 +288,8 @@ void comment(Fields& f, const std::string& kv)
         set_if_empty(f.track, v);
     else if (k == "DISCNUMBER")
         set_if_empty(f.disc, v);
+    else if (k == "COMPILATION")
+        set_if_empty(f.compilation, v);
     else if (k == "DATE" || k == "YEAR")
         set_if_empty(f.date, v);
     else if (k == "CUESHEET")
@@ -340,6 +342,7 @@ void finish(Fields& f, Tags& t)
     t.mbids = f.mbids;
     t.track = leading_int(f.track);
     t.disc = leading_int(f.disc);
+    t.compilation = leading_int(f.compilation) != 0;
     t.year = year_of(f.date);
     for (int i = 0; i < 2; i++) {
         double v;
@@ -677,6 +680,8 @@ uint64_t parse_id3v2(const Reader& r, uint64_t base, Fields& f, Tags& t, int& be
             set_if_empty(f.track, v[0]);
         else if (id == "TPOS" || id == "TPA")
             set_if_empty(f.disc, v[0]);
+        else if (id == "TCMP" || id == "TCP")
+            set_if_empty(f.compilation, v[0]);
         else if (id == "TYER" || id == "TYE" || id == "TDRC" || id == "TDOR")
             set_if_empty(f.date, v[0]);
     }
@@ -1103,6 +1108,12 @@ struct Mp4 {
                 uint8_t d[2];
                 if (r.get(v, d, 2) && be16(d) >= 1 && be16(d) <= kGenreCount)
                     set_if_empty(f.genre, kGenres[be16(d) - 1]);
+                return;
+            }
+            if (strcmp(type, "cpil") == 0 && kind == 21 && n >= 1) {
+                uint8_t d;
+                if (r.get(v, &d, 1))
+                    set_if_empty(f.compilation, d ? "1" : "0");
                 return;
             }
             std::vector<uint8_t> buf;

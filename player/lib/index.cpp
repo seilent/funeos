@@ -83,7 +83,7 @@ std::shared_ptr<const Snapshot> Snapshot::from(std::vector<uint8_t> bytes, int p
     memcpy(&h, bytes.data(), sizeof h);
     if (memcmp(h.magic, kLibMagic, 8) != 0)
         return fail("magic");
-    if (h.version != kLibVersion || h.header_bytes != sizeof(LibHeader))
+    if ((h.version != kLibVersion && h.version != 5) || h.header_bytes != sizeof(LibHeader))
         return fail("version");
     size_t total = bytes.size();
     if (h.body_bytes != total - sizeof h || crc32(bytes.data() + sizeof h, h.body_bytes) != h.crc)
@@ -116,8 +116,8 @@ std::shared_ptr<const Snapshot> Snapshot::from(std::vector<uint8_t> bytes, int p
     }
     for (uint32_t i = 0; i < h.n_albums; i++) {
         const LibAlbum& a = s->albums_[i];
-        if (a.title >= h.n_pool || a.artist >= h.n_pool || (uint64_t)a.first + a.count > h.n_tracks ||
-            a.section >= kSectionCount ||
+        if (a.title >= h.n_pool || a.artist >= h.n_pool || a.scope >= h.n_pool ||
+            (uint64_t)a.first + a.count > h.n_tracks || a.section >= kSectionCount ||
             (a.art_track != kNone && a.art_track >= h.n_tracks) || (a.art_name != kNone && a.art_name >= h.n_pool) ||
             s->album_ord_[i] >= h.n_albums)
             return fail("album");

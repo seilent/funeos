@@ -224,8 +224,7 @@ public:
         uint32_t v = cells_[(size_t)row * kCols + col];
         if (v & kDiv)
             return kLetterKey | (v & ~kDiv);
-        const LibAlbum& a = s_->album(v);
-        return hash64(std::string(s_->str(a.title)) + "\n" + s_->str(a.artist)) >> 1;
+        return album_key(*s_, v) >> 1;
     }
     bool find(uint64_t key, int& row, int& col) const override
     {

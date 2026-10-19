@@ -3427,10 +3427,12 @@ int main(int argc, char** argv)
             } else if (fd == library.event_fd()) {
                 std::vector<uint32_t> newest;
                 std::shared_ptr<const Folders> folders;
-                if (std::shared_ptr<const Snapshot> snap = library.take(&newest, &folders)) {
+                AlbumMoves moves;
+                if (std::shared_ptr<const Snapshot> snap = library.take(&newest, &folders, &moves)) {
                     log_info("funeos: library snapshot %u tracks %u albums %u artists\n", snap->tracks(), snap->albums(),
                            snap->artists());
-                    app.set_library(snap, std::move(newest), std::move(folders));
+                    marks.move_albums(moves);
+                    app.set_library(snap, std::move(newest), std::move(folders), moves);
                 }
                 ArtistKeys keys;
                 if (library.take_done(keys))

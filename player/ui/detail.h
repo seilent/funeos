@@ -9,6 +9,7 @@
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
 #include "../lib/index.h"
+#include "../lib/scan.h"
 #include "list.h"
 #include "marks.h"
 #include "player.h"
@@ -211,6 +212,12 @@ public:
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
     uint32_t album() const { return album_; }
+    void move_key(const AlbumMoves& moves)
+    {
+        for (const auto& m : moves)
+            if (key_ == m.first)
+                key_ = m.second;
+    }
     void set_battery(const int* b) { battery_ = b; }
     void set_bluetooth(const bool* b) { bt_glyph_ = b; }
     void set_wifi(const int* level) { wifi_glyph_ = level; }

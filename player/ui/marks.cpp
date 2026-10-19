@@ -47,12 +47,6 @@ bool unframe(const std::vector<uint8_t>& in, const char* magic, size_t rec, uint
 
 }
 
-uint64_t album_key(const Snapshot& s, uint32_t album)
-{
-    const LibAlbum& a = s.album(album);
-    return hash64_join(s.str(a.title), '\n', s.str(a.artist));
-}
-
 uint64_t artist_key(const Snapshot& s, uint32_t artist) { return hash64(s.str(s.artist(artist).name)); }
 
 uint64_t mark_key(const Snapshot& s, Kind k, uint32_t index)
@@ -122,6 +116,26 @@ void Marks::pin(Kind k, uint64_t key, bool on)
         pins_.push_back({k, key});
     else
         pins_.erase(it);
+    rev_++;
+    save_pins();
+}
+
+void Marks::move_albums(const AlbumMoves& moves)
+{
+    bool moved = false;
+    for (const auto& m : moves)
+        for (Pin& p : pins_)
+            if (p.kind == Kind::Album && p.key == m.first) {
+                p.key = m.second;
+                moved = true;
+            }
+    if (!moved)
+        return;
+    std::vector<Pin> kept;
+    for (const Pin& p : pins_)
+        if (std::find(kept.begin(), kept.end(), p) == kept.end())
+            kept.push_back(p);
+    pins_.swap(kept);
     rev_++;
     save_pins();
 }

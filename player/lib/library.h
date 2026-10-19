@@ -15,6 +15,7 @@
 
 namespace fd {
 
+uint64_t album_key(const Snapshot& s, uint32_t album);
 std::vector<uint32_t> newest_albums(const Snapshot& s, const std::string& dir, size_t n);
 std::vector<std::string> old_track_artists(const Snapshot& s, uint32_t track);
 ArtistKeys artist_keys(const Snapshot& s);
@@ -37,7 +38,8 @@ public:
     void hold(bool on);
     int event_fd() const { return efd_; }
     std::shared_ptr<const Snapshot> take(std::vector<uint32_t>* newest = nullptr,
-                                         std::shared_ptr<const Folders>* folders = nullptr);
+                                         std::shared_ptr<const Folders>* folders = nullptr,
+                                         AlbumMoves* moves = nullptr);
     std::shared_ptr<const PlaylistSet> take_playlists();
     bool take_done(ArtistKeys& out);
     bool scanning() const { return scanning_.load(); }
@@ -56,6 +58,7 @@ private:
     std::shared_ptr<const Snapshot> ready_;
     std::vector<uint32_t> newest_;
     std::shared_ptr<const Folders> folders_;
+    AlbumMoves moves_;
     std::shared_ptr<const PlaylistSet> lists_;
     ScanStats last_;
     ArtistKeys done_;

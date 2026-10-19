@@ -10,9 +10,11 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#include <unordered_map>
 #include <vector>
 
 #include "cue.h"
+#include "library.h"
 #include "persist.h"
 #include "playlists.h"
 #include "section.h"
@@ -174,7 +176,7 @@ struct IdSet {
 };
 
 struct AlbumBuild {
-    uint32_t title, artist;
+    uint32_t title, artist, scope;
     uint16_t year = 0;
     bool embedded = false;
     LibAlbum rec{};
@@ -185,6 +187,42 @@ struct DirArt {
     int rank = 0;
     int64_t mtime = 0, size = 0;
 };
+
+struct Dir {
+    std::string rel;
+    DirArt art;
+    uint32_t scope = 0;
+    uint16_t disc = 0;
+};
+
+struct Pend {
+    uint32_t title, tag, dir, art, scope;
+};
+
+bool disc_dir(const std::string& rel, uint16_t& disc)
+{
+    std::string n = fold_lower(rel.substr(rel.rfind('/') + 1));
+    size_t i = n.compare(0, 2, "cd") == 0 ? 2 : n.compare(0, 4, "disc") == 0 || n.compare(0, 4, "disk") == 0 ? 4 : 0;
+    if (!i)
+        return false;
+    if (i < n.size() && (n[i] == ' ' || n[i] == '.' || n[i] == '_' || n[i] == '-'))
+        i++;
+    if (i == n.size())
+        return false;
+    uint32_t v = 0;
+    for (; i < n.size(); i++) {
+        if (n[i] < '0' || n[i] > '9')
+            return false;
+        v = std::min<uint32_t>(v * 10 + (uint32_t)(n[i] - '0'), 65535);
+    }
+    disc = (uint16_t)v;
+    return true;
+}
+
+ArtKind art_kind_named(const std::string& n)
+{
+    return n.size() >= 4 && strcasecmp(n.c_str() + n.size() - 4, ".png") == 0 ? ArtKind::Png : ArtKind::Jpeg;
+}
 
 struct Sheet {
     std::string name;
@@ -335,8 +373,11 @@ public:
 private:
     bool load_old();
     bool walk();
-    bool file(const std::string& rel, const char* name, const struct stat& st, const DirArt& art, const Sheet* sheet);
-    uint32_t album_of(uint32_t title, uint32_t artist);
+    bool file(const std::string& rel, const char* name, const struct stat& st, uint32_t dir, const Sheet* sheet);
+    void group();
+    void assign();
+    void album_moves(const Snapshot& next, const std::vector<uint32_t>& new_of);
+    uint32_t album_of(uint32_t title, uint32_t artist, uint32_t scope);
     uint32_t artist_of(uint32_t name);
     LibParts serialize();
     void sample();
@@ -368,6 +409,9 @@ private:
     std::vector<uint32_t> track_link_first_, links_;
     std::vector<AlbumBuild> albums_;
     std::vector<uint64_t> album_slots_;
+    std::vector<Dir> dirs_;
+    std::vector<Pend> pend_;
+    std::vector<std::pair<int64_t, int64_t>> pend_art_;
     std::vector<uint32_t> artist_names_;
     std::vector<uint32_t> artist_slots_;
     std::vector<uint32_t> artist_ord_input_;
@@ -403,28 +447,30 @@ bool Scan::load_old()
     return true;
 }
 
-uint32_t Scan::album_of(uint32_t title, uint32_t artist)
+uint32_t Scan::album_of(uint32_t title, uint32_t artist, uint32_t scope)
 {
+    auto slot = [](uint32_t a, uint32_t b, uint32_t c) {
+        uint32_t key[3] = {a, b, c};
+        return hash64(std::string_view((const char*)key, sizeof key));
+    };
     if ((albums_.size() + 1) * 2 > album_slots_.size()) {
         album_slots_.assign(std::max<size_t>(256, album_slots_.size() * 2), 0);
         size_t mask = album_slots_.size() - 1;
-        for (uint32_t a = 0; a < albums_.size(); a++) {
-            uint64_t key = (uint64_t)albums_[a].title << 32 | albums_[a].artist;
-            for (size_t i = hash64(std::string_view((const char*)&key, 8)) & mask;; i = (i + 1) & mask)
+        for (uint32_t a = 0; a < albums_.size(); a++)
+            for (size_t i = slot(albums_[a].title, albums_[a].artist, albums_[a].scope) & mask;; i = (i + 1) & mask)
                 if (!album_slots_[i]) {
                     album_slots_[i] = a + 1;
                     break;
                 }
-        }
     }
-    uint64_t key = (uint64_t)title << 32 | artist;
     size_t mask = album_slots_.size() - 1;
-    for (size_t i = hash64(std::string_view((const char*)&key, 8)) & mask;; i = (i + 1) & mask) {
+    for (size_t i = slot(title, artist, scope) & mask;; i = (i + 1) & mask) {
         uint64_t v = album_slots_[i];
         if (!v) {
             AlbumBuild b;
             b.title = title;
             b.artist = artist;
+            b.scope = scope;
             b.rec.art_track = kNone;
             b.rec.art_name = kNone;
             albums_.push_back(b);
@@ -432,7 +478,7 @@ uint32_t Scan::album_of(uint32_t title, uint32_t artist)
             return (uint32_t)albums_.size() - 1;
         }
         const AlbumBuild& a = albums_[v - 1];
-        if (a.title == title && a.artist == artist)
+        if (a.title == title && a.artist == artist && a.scope == scope)
             return (uint32_t)v - 1;
     }
 }
@@ -462,7 +508,7 @@ uint32_t Scan::artist_of(uint32_t name)
     }
 }
 
-bool Scan::file(const std::string& rel, const char* name, const struct stat& sb, const DirArt& dart, const Sheet* sheet)
+bool Scan::file(const std::string& rel, const char* name, const struct stat& sb, uint32_t dir, const Sheet* sheet)
 {
     Format fmt = format_of(name);
     uint64_t key = hash64(rel);
@@ -471,6 +517,8 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
     bool first = true;
     auto add = [&](LibTrack& t, uint32_t old_track, bool reuse, uint32_t album_title, uint32_t album_artist_off,
                    const std::vector<std::string>& artist_names) {
+        if (!t.disc_no)
+            t.disc_no = dirs_[dir].disc;
         if (old_track != kNone) {
             t.id = old_->track(old_track).id;
         } else {
@@ -491,29 +539,12 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
         uint32_t idx = (uint32_t)tracks_.size();
         if (old_track != kNone)
             oldt_.new_of[old_track] = reuse ? idx : (idx | kReparsed);
-        t.album = album_of(album_title, album_artist_off);
-        AlbumBuild& ab = albums_[t.album];
-        if (!ab.year && t.year)
-            ab.year = t.year;
-        if (t.art_kind && !ab.embedded) {
-            ab.embedded = true;
-            ab.rec.art_track = idx;
-            ab.rec.art_name = kNone;
-            ab.rec.art_kind = t.art_kind;
-            ab.rec.art_off = t.art_off;
-            ab.rec.art_len = t.art_len;
-            ab.rec.art_mtime = (int64_t)sb.st_mtime;
-            ab.rec.art_size = (int64_t)sb.st_size;
-        } else if (!ab.embedded && ab.rec.art_track == kNone && dart.rank) {
-            ab.rec.art_track = idx;
-            ab.rec.art_name = pool_.add(dart.name);
-            ab.rec.art_kind = (uint8_t)(strcasecmp(dart.name.c_str() + dart.name.size() - 4, ".png") == 0 ? ArtKind::Png
-                                                                                                          : ArtKind::Jpeg);
-            ab.rec.art_off = 0;
-            ab.rec.art_len = (uint32_t)std::min<int64_t>(dart.size, 0xFFFFFFFF);
-            ab.rec.art_mtime = dart.mtime;
-            ab.rec.art_size = dart.size;
+        uint32_t art = kNone;
+        if (t.art_kind) {
+            art = (uint32_t)pend_art_.size();
+            pend_art_.push_back({(int64_t)sb.st_mtime, (int64_t)sb.st_size});
         }
+        pend_.push_back({album_title, (t.flags & kAlbumFixed) ? album_artist_off : t.artist, dir, art, 0});
         track_link_first_.push_back((uint32_t)links_.size());
         for (const std::string& n : artist_names) {
             uint32_t a = artist_of(pool_.add(n));
@@ -539,7 +570,7 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
         return true;
     };
 
-    const OldRec* old = oldt_.find(key, key2, -1);
+    const OldRec* old = old_ && old_->head().version == kLibVersion ? oldt_.find(key, key2, -1) : nullptr;
     if (old && old->stamp == ((uint32_t)sb.st_mtime ^ cue_stamp(cue_mtime, cue_size)) &&
         old->size == (uint32_t)sb.st_size) {
         uint32_t off = old_->track(old->track).path;
@@ -556,7 +587,7 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
             for (uint32_t k = ot.artist_first; k < old_->track_artists_end(j); k++)
                 names.push_back(old_->str(old_->artist(old_->track_artist(k)).name));
             st_.reused++;
-            if (!add(t, j, true, album_title, pool_.add(old_->str(oa.artist)), names))
+            if (!add(t, j, true, album_title, (ot.flags & kAlbumFixed) ? pool_.add(old_->str(oa.artist)) : 0, names))
                 return false;
         }
         return true;
@@ -621,6 +652,7 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
     std::string album = tags.album.empty() ? kUnknownAlbum : tags.album;
     std::string album_artist = tags.album_artist.empty() ? join(artist_names) : tags.album_artist;
     LibTrack t{};
+    t.flags = (uint8_t)((tags.album_artist.empty() ? 0 : kAlbumFixed) | (tags.compilation ? kCompilation : 0));
     t.genre = pool_.add(tags.genre);
     t.mbid = pool_.add(mbids);
     t.track_no = (uint16_t)std::min(tags.track, 65535);
@@ -646,6 +678,7 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
         const OldRec* o = oldt_.find(key, key2, 0);
         return add(t, o ? o->track : kNone, false, album_title, pool_.add(album_artist), artist_names);
     }
+    t.flags |= kAlbumFixed;
     std::string album_tag = !cs.performer.empty() ? cs.performer : tags.album_artist;
     if (!cs.performer.empty())
         album_artist = cs.performer;
@@ -686,9 +719,175 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
     return true;
 }
 
+void Scan::group()
+{
+    uint32_t nt = (uint32_t)tracks_.size();
+    Pool folds;
+    std::unordered_map<uint32_t, uint32_t> folded;
+    auto fold = [&](uint32_t off) {
+        auto it = folded.find(off);
+        if (it != folded.end())
+            return it->second;
+        uint32_t f = folds.add(fold_lower(pool_.at(off)));
+        folded.emplace(off, f);
+        return f;
+    };
+    uint32_t unknown = folds.add(kUnknownAlbum);
+    std::vector<uint32_t> gid(nt, kNone), start;
+    {
+        std::unordered_map<uint64_t, uint32_t> groups;
+        for (uint32_t i = 0; i < nt; i++) {
+            uint32_t ft = fold(pend_[i].title);
+            if (ft == unknown)
+                continue;
+            uint64_t k = (uint64_t)dirs_[pend_[i].dir].scope << 32 | ft;
+            gid[i] = groups.emplace(k, (uint32_t)groups.size()).first->second;
+        }
+        start.assign(groups.size() + 1, 0);
+    }
+    for (uint32_t g : gid)
+        if (g != kNone)
+            start[g + 1]++;
+    for (size_t g = 1; g < start.size(); g++)
+        start[g] += start[g - 1];
+    std::vector<uint32_t> order(start.back()), at(start.begin(), start.end() - 1);
+    for (uint32_t i = 0; i < nt; i++)
+        if (gid[i] != kNone)
+            order[at[gid[i]]++] = i;
+    std::vector<uint32_t>().swap(gid);
+    std::vector<uint32_t>().swap(at);
+    uint32_t various = 0;
+    std::vector<uint32_t> members, fixed, rest;
+    std::vector<uint64_t> nums;
+    std::vector<uint8_t> hit;
+    std::unordered_map<uint32_t, uint32_t> taken;
+    std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> votes;
+    for (size_t g = 0; g + 1 < start.size(); g++) {
+        members.clear();
+        fixed.clear();
+        for (uint32_t k = start[g]; k < start[g + 1]; k++)
+            (tracks_[order[k]].flags & kAlbumFixed ? fixed : members).push_back(order[k]);
+        if (members.empty())
+            continue;
+        nums.clear();
+        auto number = [&](uint32_t i, uint32_t j) {
+            const LibTrack& t = tracks_[i];
+            if (t.track_no)
+                nums.push_back((uint64_t)((uint32_t)t.disc_no << 16 | t.track_no) << 32 | j);
+        };
+        for (uint32_t j = 0; j < members.size(); j++)
+            number(members[j], j);
+        for (uint32_t f : fixed)
+            number(f, kNone);
+        std::sort(nums.begin(), nums.end());
+        hit.assign(members.size(), 0);
+        for (size_t k = 1; k < nums.size(); k++)
+            if (nums[k] >> 32 == nums[k - 1] >> 32)
+                for (uint64_t v : {nums[k], nums[k - 1]})
+                    if ((uint32_t)v != kNone)
+                        hit[(uint32_t)v] = 1;
+        taken.clear();
+        for (uint32_t j = 0; j < members.size(); j++)
+            if (hit[j])
+                taken.emplace(pend_[members[j]].tag, pend_[members[j]].title);
+        rest.clear();
+        for (uint32_t j = 0; j < members.size(); j++) {
+            if (hit[j])
+                continue;
+            Pend& p = pend_[members[j]];
+            auto it = taken.find(p.tag);
+            if (it != taken.end())
+                p.title = it->second;
+            else
+                rest.push_back(members[j]);
+        }
+        if (rest.empty())
+            continue;
+        uint32_t tag = kNone;
+        bool one_tag = !fixed.empty();
+        for (uint32_t f : fixed) {
+            if (tag == kNone)
+                tag = fold(pend_[f].tag);
+            else if (fold(pend_[f].tag) != tag)
+                one_tag = false;
+        }
+        uint32_t title = pend_[rest[0]].title, artist = kNone, scope = 0;
+        if (one_tag) {
+            title = pend_[fixed[0]].title;
+            artist = pend_[fixed[0]].tag;
+        } else {
+            bool flagged = false, same = true;
+            for (uint32_t r : rest) {
+                flagged = flagged || (tracks_[r].flags & kCompilation);
+                same = same && pend_[r].tag == pend_[rest[0]].tag;
+            }
+            if (!flagged && same) {
+                artist = pend_[rest[0]].tag;
+            } else if (!flagged) {
+                votes.clear();
+                for (uint32_t r : rest) {
+                    uint32_t name = track_link_first_[r] < (r + 1 < nt ? track_link_first_[r + 1] : links_.size())
+                                        ? artist_names_[links_[track_link_first_[r]]]
+                                        : tracks_[r].artist;
+                    auto& v = votes.emplace(fold(name), std::make_pair(0u, name)).first->second;
+                    if (++v.first * 2 > rest.size())
+                        artist = v.second;
+                }
+            }
+            if (artist == kNone) {
+                if (!various)
+                    various = pool_.add(kVariousArtists);
+                artist = various;
+                scope = pool_.add("/" + dirs_[dirs_[pend_[rest[0]].dir].scope].rel);
+            }
+        }
+        for (uint32_t r : rest) {
+            pend_[r].title = title;
+            pend_[r].tag = artist;
+            pend_[r].scope = scope;
+        }
+    }
+}
+
+void Scan::assign()
+{
+    for (uint32_t i = 0; i < tracks_.size(); i++) {
+        LibTrack& t = tracks_[i];
+        const Pend& p = pend_[i];
+        t.album = album_of(p.title, p.tag, p.scope);
+        AlbumBuild& ab = albums_[t.album];
+        if (!ab.year && t.year)
+            ab.year = t.year;
+        const Dir& d = dirs_[p.dir];
+        const DirArt* da = d.art.rank ? &d.art : d.scope != p.dir && dirs_[d.scope].art.rank ? &dirs_[d.scope].art
+                                                                                            : nullptr;
+        if (t.art_kind && !ab.embedded) {
+            ab.embedded = true;
+            ab.rec.art_track = i;
+            ab.rec.art_name = kNone;
+            ab.rec.art_kind = t.art_kind;
+            ab.rec.art_off = t.art_off;
+            ab.rec.art_len = t.art_len;
+            ab.rec.art_mtime = pend_art_[p.art].first;
+            ab.rec.art_size = pend_art_[p.art].second;
+        } else if (!ab.embedded && ab.rec.art_track == kNone && da) {
+            ab.rec.art_track = i;
+            ab.rec.art_name = pool_.add(da == &d.art ? da->name : "../" + da->name);
+            ab.rec.art_kind = (uint8_t)art_kind_named(da->name);
+            ab.rec.art_off = 0;
+            ab.rec.art_len = (uint32_t)std::min<int64_t>(da->size, 0xFFFFFFFF);
+            ab.rec.art_mtime = da->mtime;
+            ab.rec.art_size = da->size;
+        }
+    }
+    std::vector<Pend>().swap(pend_);
+    std::vector<std::pair<int64_t, int64_t>>().swap(pend_art_);
+    std::vector<Dir>().swap(dirs_);
+}
+
 bool Scan::walk()
 {
-    std::vector<std::string> stack{""};
+    std::vector<std::pair<std::string, uint32_t>> stack{{"", kNone}};
     std::vector<std::pair<std::string, struct stat>> files, cues;
     std::vector<std::string> names, subdirs;
     std::vector<Sheet> sheets;
@@ -697,7 +896,8 @@ bool Scan::walk()
     while (!stack.empty()) {
         if (cancelled())
             return false;
-        std::string rel = stack.back();
+        std::string rel = stack.back().first;
+        uint32_t parent = stack.back().second;
         stack.pop_back();
         std::string abs = rel.empty() ? o_.root : o_.root + "/" + rel;
         DIR* d = opendir(abs.c_str());
@@ -760,8 +960,14 @@ bool Scan::walk()
             }
         }
         closedir(d);
+        uint32_t di = (uint32_t)dirs_.size();
+        Dir dr;
+        dr.rel = rel;
+        dr.art = art;
+        dr.scope = parent != kNone && disc_dir(rel, dr.disc) ? parent : di;
+        dirs_.push_back(std::move(dr));
         for (auto it = subdirs.rbegin(); it != subdirs.rend(); ++it)
-            stack.push_back(*it);
+            stack.push_back({*it, di});
         sheets.clear();
         for (auto& c : cues) {
             Sheet sh;
@@ -796,7 +1002,7 @@ bool Scan::walk()
                 o_.on_file(*o_.cancel);
             if (cancelled())
                 return false;
-            if (!file(rel.empty() ? f.first : rel + "/" + f.first, f.first.c_str(), f.second, art, sheet_of[k])) {
+            if (!file(rel.empty() ? f.first : rel + "/" + f.first, f.first.c_str(), f.second, di, sheet_of[k])) {
                 if (st_.error.empty())
                     st_.error = rel + "/" + f.first + ": read failed";
                 return false;
@@ -931,6 +1137,7 @@ LibParts Scan::serialize()
         a = b.rec;
         a.title = b.title;
         a.artist = b.artist;
+        a.scope = b.scope;
         a.first = first;
         a.count = count;
         a.section = section;
@@ -992,10 +1199,34 @@ bool Scan::unchanged() const
                     (r.art_name == kNone || strcmp(pool_.at(r.art_name), old_->str(o.art_name)) == 0);
         if (!name || n.year != o.year || r.art_kind != o.art_kind || r.art_off != o.art_off || r.art_len != o.art_len ||
             r.art_mtime != o.art_mtime || r.art_size != o.art_size || r.art_track != o.art_track ||
-            strcmp(pool_.at(n.title), old_->str(o.title)) != 0 || strcmp(pool_.at(n.artist), old_->str(o.artist)) != 0)
+            strcmp(pool_.at(n.title), old_->str(o.title)) != 0 ||
+            strcmp(pool_.at(n.artist), old_->str(o.artist)) != 0 || strcmp(pool_.at(n.scope), old_->str(o.scope)) != 0)
             return false;
     }
     return true;
+}
+
+void Scan::album_moves(const Snapshot& next, const std::vector<uint32_t>& new_of)
+{
+    if (!old_ || new_of.size() != old_->tracks())
+        return;
+    std::vector<uint64_t> keys(next.albums());
+    for (uint32_t a = 0; a < next.albums(); a++)
+        keys[a] = album_key(next, a);
+    std::sort(keys.begin(), keys.end());
+    for (uint32_t a = 0; a < old_->albums(); a++) {
+        const LibAlbum& oa = old_->album(a);
+        uint64_t k = album_key(*old_, a);
+        if (!oa.count || std::binary_search(keys.begin(), keys.end(), k))
+            continue;
+        for (uint32_t j = 0; j < oa.count; j++) {
+            uint32_t v = new_of[old_->album_track(oa.first + j)];
+            if (v == kNone)
+                continue;
+            st_.moves.push_back({k, album_key(next, next.track(v & ~kReparsed).album)});
+            break;
+        }
+    }
 }
 
 void Scan::sample()
@@ -1046,6 +1277,9 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         done(write_failed_ ? ScanStatus::Failed : ScanStatus::CardOut);
         return nullptr;
     }
+    group();
+    assign();
+    sample();
     st_.tracks = (uint32_t)tracks_.size();
     for (uint32_t v : oldt_.new_of)
         if (v == kNone)
@@ -1064,6 +1298,8 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     }
     std::vector<OldRec>().swap(oldt_.recs);
     std::vector<uint32_t>().swap(oldt_.slots);
+    std::vector<uint32_t> new_of;
+    new_of.swap(oldt_.new_of);
     oldt_ = OldTable{};
     ids_ = IdSet{};
     LibParts parts = serialize();
@@ -1086,6 +1322,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         persist->write(lib_path, snap, snap->segments());
     else if (!write_atomic(lib_path, snap->segments()))
         st_.error = lib_path + ": write failed";
+    album_moves(*snap, new_of);
     done(ScanStatus::Done);
     return snap;
 }

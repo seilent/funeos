@@ -24,6 +24,8 @@ struct ScanOptions {
 
 enum class ScanStatus { Done, CardOut, Failed };
 
+using AlbumMoves = std::vector<std::pair<uint64_t, uint64_t>>;
+
 struct ScanStats {
     ScanStatus status = ScanStatus::Failed;
     uint32_t tracks = 0, parsed = 0, reused = 0, removed = 0, skipped = 0, dirs = 0;
@@ -32,6 +34,7 @@ struct ScanStats {
     long peak_anon_kb = 0;
     std::string error;
     std::vector<std::string> playlists;
+    AlbumMoves moves;
 };
 
 std::shared_ptr<const Snapshot> scan_library(const ScanOptions& o, const std::shared_ptr<const Snapshot>& old,

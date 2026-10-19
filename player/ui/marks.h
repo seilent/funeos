@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-#include "../lib/index.h"
+#include "../lib/library.h"
 
 namespace fd {
 
@@ -17,7 +17,6 @@ struct Pin {
     bool operator==(const Pin& o) const { return kind == o.kind && key == o.key; }
 };
 
-uint64_t album_key(const Snapshot& s, uint32_t album);
 uint64_t artist_key(const Snapshot& s, uint32_t artist);
 uint64_t mark_key(const Snapshot& s, Kind k, uint32_t index);
 
@@ -28,6 +27,7 @@ public:
     void played(uint64_t track_id);
     bool pinned(Kind k, uint64_t key) const;
     void pin(Kind k, uint64_t key, bool on);
+    void move_albums(const AlbumMoves& moves);
     void clear();
     const std::vector<uint64_t>& history() const { return history_; }
     const std::vector<Pin>& pins() const { return pins_; }

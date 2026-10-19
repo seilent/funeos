@@ -139,8 +139,9 @@ void App::start(int64_t now)
 }
 
 void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest,
-                      std::shared_ptr<const Folders> folders)
+                      std::shared_ptr<const Folders> folders, const AlbumMoves& moves)
 {
+    pending_moves_.insert(pending_moves_.end(), moves.begin(), moves.end());
     pending_ = std::move(s);
     pending_newest_ = std::move(newest);
     pending_folders_ = std::move(folders);
@@ -4879,10 +4880,13 @@ void App::frame(int64_t now, Presenter& p)
             artist_.set_library(pending_, now);
         else
             artist_.release(now);
-        if (in_stack(PageId::Album))
+        if (in_stack(PageId::Album)) {
+            album_.move_key(pending_moves_);
             album_.set_library(pending_, now);
-        else
+        } else {
             album_.release(now);
+        }
+        pending_moves_.clear();
         queue_.set_library(pending_, now);
         playlists_.set_library(pending_, now);
         list_page_.set_library(pending_, now);

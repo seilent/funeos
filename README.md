@@ -21,6 +21,7 @@ Captured on the AP80.
 ## Features
 
 - Home with Quickplay, music hub (artists, albums, songs, genres, playlists, folders), artist and album pages, now playing, queue, playlists, history
+- Albums with no album artist tag group by folder. Mixed artists show as various artists, CD1 and CD2 folders are one album
 - Play through: at the end of the queue the next folder or album plays. Settings > Output > Play through
 - Resume from the last track and position, the last track or nothing. Settings > Output > Resume
 - Open now playing when a song starts from a list. Settings > Output > Auto now playing

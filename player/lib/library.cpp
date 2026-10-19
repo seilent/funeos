@@ -96,7 +96,8 @@ bool Library::take_done(ArtistKeys& out)
     return true;
 }
 
-std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest, std::shared_ptr<const Folders>* folders)
+std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest, std::shared_ptr<const Folders>* folders,
+                                              AlbumMoves* moves)
 {
     uint64_t v;
     if (efd_ >= 0) {
@@ -110,6 +111,9 @@ std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest, std
         newest->swap(newest_);
     if (folders)
         folders->swap(folders_);
+    if (moves)
+        moves->swap(moves_);
+    moves_.clear();
     return s;
 }
 
@@ -173,6 +177,8 @@ void Library::run()
         found_ = 0;
         ScanStats st;
         std::shared_ptr<const Snapshot> next = scan_library(o_, cur, persist_, &found_, st);
+        AlbumMoves moves;
+        moves.swap(st.moves);
         log_info("funeos: scan %s: %u tracks, %u parsed, %u reused, %u removed in %lld ms, peak anon %ld kB%s%s\n",
                 st.status != ScanStatus::Done ? (st.status == ScanStatus::CardOut ? "card out" : "failed")
                 : st.unchanged                ? "unchanged"
@@ -207,6 +213,7 @@ void Library::run()
                 ready_ = next;
                 newest_.swap(nw);
                 folders_ = std::move(fs);
+                moves_.insert(moves_.end(), moves.begin(), moves.end());
             }
             if (st.error == "cancelled")
                 want_ = true;
@@ -220,10 +227,28 @@ void Library::run()
     }
 }
 
+uint64_t album_key(const Snapshot& s, uint32_t album)
+{
+    const LibAlbum& a = s.album(album);
+    if (!a.scope)
+        return hash64_join(s.str(a.title), '\n', s.str(a.artist));
+    return hash64(std::string(s.str(a.title)) + '\n' + s.str(a.artist) + '\n' + s.str(a.scope));
+}
+
+namespace {
+
+uint32_t old_album_artist(const Snapshot& s, const LibTrack& tr)
+{
+    return !(tr.flags & kAlbumFixed) ? tr.artist : tr.album < s.albums() ? s.album(tr.album).artist : kNone;
+}
+
+}
+
 std::vector<std::string> old_track_artists(const Snapshot& s, uint32_t track)
 {
     const LibTrack& tr = s.track(track);
-    return split_artists({s.str(tr.artist)}, tr.album < s.albums() ? s.str(s.album(tr.album).artist) : "");
+    uint32_t a = old_album_artist(s, tr);
+    return split_artists({s.str(tr.artist)}, a != kNone ? s.str(a) : "");
 }
 
 ArtistKeys artist_keys(const Snapshot& s)
@@ -236,7 +261,7 @@ ArtistKeys artist_keys(const Snapshot& s)
     pairs.reserve(s.tracks());
     for (uint32_t i = 0; i < s.tracks(); i++) {
         const LibTrack& tr = s.track(i);
-        pairs.push_back({tr.artist, tr.album < s.albums() ? s.album(tr.album).artist : kNone, i});
+        pairs.push_back({tr.artist, old_album_artist(s, tr), i});
     }
     std::sort(pairs.begin(), pairs.end());
     pairs.erase(std::unique(pairs.begin(), pairs.end(),

@@ -361,7 +361,6 @@ private:
     IdSet ids_;
     bool ids_ready_ = false, write_failed_ = false, writing_ = false;
     std::string paths_path_;
-    std::vector<std::pair<uint32_t, uint32_t>> reused_links_;
     std::vector<std::string> skip_;
     PathsWriter paths_;
     uint64_t stamp_ = 0;
@@ -553,8 +552,11 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
             t.genre = pool_.add(old_->str(ot.genre));
             t.mbid = pool_.add(old_->str(ot.mbid));
             uint32_t album_title = pool_.add(old_->str(oa.title));
+            std::vector<std::string> names;
+            for (uint32_t k = ot.artist_first; k < old_->track_artists_end(j); k++)
+                names.push_back(old_->str(old_->artist(old_->track_artist(k)).name));
             st_.reused++;
-            if (!add(t, j, true, album_title, pool_.add(old_->str(oa.artist)), {}))
+            if (!add(t, j, true, album_title, pool_.add(old_->str(oa.artist)), names))
                 return false;
         }
         return true;
@@ -644,6 +646,7 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
         const OldRec* o = oldt_.find(key, key2, 0);
         return add(t, o ? o->track : kNone, false, album_title, pool_.add(album_artist), artist_names);
     }
+    std::string album_tag = !cs.performer.empty() ? cs.performer : tags.album_artist;
     if (!cs.performer.empty())
         album_artist = cs.performer;
     uint32_t album_title = pool_.add(cs.title.empty() ? album : cs.title);
@@ -662,8 +665,8 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
         LibTrack c = t;
         char num[16];
         snprintf(num, sizeof num, "track %02d", k.number);
-        std::vector<std::string> names = !k.performer.empty()        ? split_artists({k.performer}, album_artist)
-                                         : !cs.performer.empty()      ? split_artists({cs.performer}, album_artist)
+        std::vector<std::string> names = !k.performer.empty()        ? split_artists({k.performer}, album_tag)
+                                         : !cs.performer.empty()      ? split_artists({cs.performer}, album_tag)
                                          : !tags.album_artist.empty() ? std::vector<std::string>{tags.album_artist}
                                                                       : artist_names;
         c.title = pool_.append(k.title.empty() ? std::string(num) : k.title);
@@ -855,12 +858,14 @@ LibParts Scan::serialize()
     }
 
     std::vector<std::pair<uint32_t, uint32_t>> pairs;
-    pairs.swap(reused_links_);
-    pairs.reserve(pairs.size() + links_.size());
-    for (uint32_t t = 0; t < nt; t++)
+    pairs.reserve(links_.size());
+    for (uint32_t t = 0; t < nt; t++) {
+        tracks_[t].artist_first = track_link_first_[t];
         for (uint32_t k = track_link_first_[t]; k < track_link_first_[t + 1]; k++)
             pairs.push_back({links_[k], t});
-    std::vector<uint32_t>().swap(links_);
+    }
+    std::vector<uint32_t> track_artists;
+    track_artists.swap(links_);
     std::vector<uint32_t>().swap(track_link_first_);
     std::sort(pairs.begin(), pairs.end(), [&](const auto& p, const auto& q) {
         if (p.first != q.first)
@@ -942,6 +947,7 @@ LibParts Scan::serialize()
     q.songs.swap(songs);
     q.album_order.swap(album_ord);
     q.artist_order.swap(artist_ord);
+    q.track_artists.swap(track_artists);
     return q;
 }
 
@@ -1056,18 +1062,6 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     }
     std::vector<OldRec>().swap(oldt_.recs);
     std::vector<uint32_t>().swap(oldt_.slots);
-    for (uint32_t a = 0; old_ && !oldt_.new_of.empty() && a < old_->artists(); a++) {
-        const LibArtist& ar = old_->artist(a);
-        uint32_t na = kNone;
-        for (uint32_t k = 0; k < ar.count; k++) {
-            uint32_t v = oldt_.new_of[old_->artist_track(ar.first + k)];
-            if (v == kNone || (v & kReparsed))
-                continue;
-            if (na == kNone)
-                na = artist_of(pool_.add(old_->str(ar.name)));
-            reused_links_.push_back({na, v});
-        }
-    }
     oldt_ = OldTable{};
     ids_ = IdSet{};
     LibParts parts = serialize();
@@ -1081,6 +1075,11 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     std::string lib_path = o_.data_dir + "/" + kLibFile;
     int fd = ::open(paths_path_.c_str(), O_RDONLY | O_CLOEXEC);
     std::shared_ptr<const Snapshot> snap = Snapshot::build(std::move(parts), stamp_, fd);
+    if (!snap) {
+        st_.error = lib_path + ": inconsistent artist lists";
+        done(ScanStatus::Failed);
+        return nullptr;
+    }
     if (persist)
         persist->write(lib_path, snap, snap->segments());
     else if (!write_atomic(lib_path, snap->segments()))

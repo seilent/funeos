@@ -6,7 +6,7 @@
 
 namespace fd {
 
-constexpr uint32_t kLibVersion = 4;
+constexpr uint32_t kLibVersion = 5;
 constexpr uint32_t kNone = 0xFFFFFFFFu;
 
 constexpr const char* kUnknownAlbum = "unknown album";
@@ -22,8 +22,8 @@ struct LibTrack {
     uint16_t track_no, disc_no, year;
     int16_t track_gain, album_gain;
     uint16_t track_peak, album_peak;
-    uint8_t depth, section, art_kind, codec, sub;
-    uint8_t pad[5];
+    uint8_t depth, section, art_kind, codec, sub, pad;
+    uint32_t artist_first;
 };
 
 struct LibAlbum {
@@ -52,7 +52,7 @@ struct LibHeader {
     uint32_t off_pool, off_tracks, off_albums, off_artists;
     uint32_t off_album_tracks, off_artist_tracks;
     uint32_t off_song_order, off_album_order, off_artist_order;
-    uint32_t pad;
+    uint32_t off_track_artists;
 };
 
 struct Segment {
@@ -65,7 +65,7 @@ struct LibParts {
     std::vector<LibTrack> tracks;
     std::vector<LibAlbum> albums;
     std::vector<LibArtist> artists;
-    std::vector<uint32_t> album_tracks, artist_tracks, songs, album_order, artist_order;
+    std::vector<uint32_t> album_tracks, artist_tracks, songs, album_order, artist_order, track_artists;
 };
 
 struct PathRec {
@@ -99,6 +99,11 @@ public:
     uint32_t artist_order(uint32_t i) const { return artist_ord_[i]; }
     uint32_t album_track(uint32_t i) const { return album_tracks_[i]; }
     uint32_t artist_track(uint32_t i) const { return artist_tracks_[i]; }
+    uint32_t track_artist(uint32_t i) const { return track_artists_[i]; }
+    uint32_t track_artists_end(uint32_t track) const
+    {
+        return track + 1 < tracks() ? tracks_[track + 1].artist_first : head().n_links;
+    }
     std::vector<Segment> segments() const;
     std::vector<uint8_t> serialize() const;
 
@@ -122,6 +127,7 @@ private:
     const uint32_t* songs_ = nullptr;
     const uint32_t* album_ord_ = nullptr;
     const uint32_t* artist_ord_ = nullptr;
+    const uint32_t* track_artists_ = nullptr;
 };
 
 class PathsWriter {

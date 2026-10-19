@@ -4095,9 +4095,8 @@ void App::backdrop_tick(int64_t now)
         if (bd_on_ && phone_.active) {
             artists = split_artists({phone_.artist}, "");
         } else if (bd_on_ && lib && t < lib->tracks()) {
-            const LibTrack& tr = lib->track(t);
-            std::string album_artist = tr.album < lib->albums() ? lib->str(lib->album(tr.album).artist) : "";
-            artists = split_artists({lib->str(tr.artist)}, album_artist);
+            std::vector<std::string> mbids;
+            link_artists(*lib, t, artists, mbids);
         }
         for (const std::string& a : artists) {
             uint64_t k = artist_key(a);

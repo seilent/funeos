@@ -67,7 +67,9 @@ std::vector<std::string> link_mbids(const std::string& joined, size_t artists)
 void link_artists(const Snapshot& s, uint32_t track, std::vector<std::string>& names, std::vector<std::string>& mbids)
 {
     const LibTrack& tr = s.track(track);
-    names = split_artists({s.str(tr.artist)}, tr.album < s.albums() ? s.str(s.album(tr.album).artist) : "");
+    names.clear();
+    for (uint32_t k = tr.artist_first; k < s.track_artists_end(track); k++)
+        names.push_back(s.str(s.artist(s.track_artist(k)).name));
     mbids = link_mbids(s.str(tr.mbid), names.size());
 }
 

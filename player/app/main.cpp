@@ -1708,7 +1708,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                     const char* artist = snap->str(tr.artist);
                                     size_t n = strlen(artist);
                                     bool plain = n > 0 && n <= 20 && !*snap->str(tr.mbid) && !strchr(artist, ',');
-                                    if (split ? !strcmp(artist, "Alpha, Beta") : longname ? n > 40 : plain) {
+                                    if (split ? !strcmp(artist, "Gemma, Hal") : longname ? n > 40 : plain) {
                                         player.play({i}, 0);
                                         return;
                                     }

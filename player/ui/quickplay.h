@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "../core/input.h"
+#include "../core/press.h"
 #include "../core/scroll.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
@@ -38,6 +39,18 @@ public:
     {
         down_ = drag_ = false;
         down_tile_ = -1;
+        press_.drop();
+    }
+    int64_t press_due(int64_t now) const { return press_.due(now); }
+    void hold_presses(int64_t now) { press_.hold(now); }
+    void reset_presses() { press_.reset(); }
+    void key_down(int64_t now) { press_.key_down(focus_, focused() != nullptr, now); }
+    void key_up(int64_t now) { press_.key_up(now); }
+    const PressSlots& presses() const { return press_; }
+    void tile_center(int i, fx& x, fx& y) const
+    {
+        x = tile_x(i) + tok::qpTile / 2;
+        y = (fx)((pos64)tile_top(i) - scroll_.pos()) + tok::qpTile / 2;
     }
 
     void move(int delta, int64_t now);
@@ -76,6 +89,7 @@ private:
     bool down_ = false, drag_ = false;
     fx down_x_ = 0, down_y_ = 0;
     int down_tile_ = -1;
+    PressSlots press_;
 };
 
 }

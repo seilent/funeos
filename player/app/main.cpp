@@ -2096,6 +2096,160 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         if (up >= 0)
             acts.push_back({at + up, [&app, x, y](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
         end = at + (phase == "rest" ? 0 : phase == "down" ? 50 : phase == "held" ? 150 : phase == "tap" ? 200 : 400);
+    } else if (kind == "rowpress") {
+        std::string item = f.size() > 2 ? f[2] : "hubsongs", phase = f.size() > 3 ? f[3] : "held";
+        int at = 0;
+        std::function<void(fx&, fx&)> where;
+        auto row_y = [](const ListView& l, int r) {
+            return (fx)((pos64)l.top() + (pos64)r * l.pitch() - l.offset() + l.pitch() / 2);
+        };
+        auto list_row = [&](std::function<ListView&()> pane, int row, bool last) {
+            where = [pane, row, last, row_y](fx& x, fx& y) {
+                ListView& l = pane();
+                int r = row;
+                for (int k = l.first_visible(); r < 0 && k <= l.last_visible(); k++) {
+                    int c = last ? l.last_visible() - (k - l.first_visible()) : k;
+                    if (l.slot(c).kind == Row::Item)
+                        r = c;
+                }
+                x = tok::canvasW / 2;
+                y = row_y(l, r);
+            };
+        };
+        auto grid_cell = [&](bool letter) {
+            where = [&app, letter](fx& x, fx& y) {
+                ListView& l = app.hub().pane();
+                for (int r = l.first_visible(); r <= l.last_visible(); r++)
+                    for (int c = l.slot(r).ncells - 1; c >= 0; c--)
+                        if (l.slot(r).cells[c].letter == letter) {
+                            x = l.cell_x[(size_t)c] + tok::tileS / 2;
+                            y = (fx)((pos64)l.top() + (pos64)r * l.pitch() - l.offset()) + tok::tileS / 2;
+                            return;
+                        }
+            };
+        };
+        auto bt_open = [&](std::vector<std::string> fl, int pivot) {
+            app.set_bt(&shot_bt_send);
+            acts.push_back({0, [&app, fl](int t) { shot_model(app, fl, t); }});
+            key(900, Ev::KnobCw);
+            key(1000, Ev::KnobSelect);
+            acts.push_back({2400, [&app, pivot](int t) { app.bt_page().open(pivot, t); }});
+            return 3400;
+        };
+        auto bt_list = [&app]() -> ListView& { return app.bt_page().list(); };
+        if (item == "hubsongs" || item == "hubsongsend") {
+            enter_hub(kSongPivot);
+            at = 3000;
+            if (item == "hubsongsend")
+                acts.push_back({2600, [&app](int t) {
+                                    ListView& l = app.hub().pane();
+                                    l.set_focus(l.model()->count() - 1, 0, t, false);
+                                    l.scroll().set(l.scroll().limit());
+                                    app.hub().invalidate();
+                                }});
+            list_row([&app]() -> ListView& { return app.hub().pane(); }, -1, item == "hubsongsend");
+        } else if (item == "hubalbums" || item == "hubletter") {
+            enter_hub(1);
+            at = 3000;
+            grid_cell(item == "hubletter");
+        } else if (item == "artistsongs") {
+            at = detail(0, "1") + 1000;
+            acts.push_back({at, [&app](int) { app.artist_page().set_pivot(1); }});
+            at += 400;
+            list_row([&app]() -> ListView& { return app.artist_page().pane(); }, 1, false);
+        } else if (item == "artistart") {
+            at = detail(0, "1") + 1000;
+            where = [&app](fx& x, fx& y) {
+                const ListView& l = app.artist_page().pane();
+                x = tok::hubEdge + tok::tileL / 2;
+                y = (fx)((pos64)l.top() - l.offset()) + tok::tileL / 2;
+            };
+        } else if (item == "album") {
+            at = detail(1, "1") + 1000;
+            list_row([&app]() -> ListView& { return app.album_page().pane(); }, 0, false);
+        } else if (item == "queue") {
+            at = now_playing(1, 2) + 1000;
+            tap(at, fx_int(60), fx_int(240));
+            at += 1400;
+            list_row([&app]() -> ListView& { return app.queue_page().pane(); }, 1, false);
+        } else if (item == "playlists" || item == "favorites") {
+            at = knob(1000, 2) + 120;
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            if (item == "favorites") {
+                at = knob(at, 1);
+                acts.push_back({at, [&](int t) { app.open_sheet(t); }});
+                at = knob(at + 600, 4);
+                key(at, Ev::KnobSelect);
+                at += 1800;
+                list_row([&app]() -> ListView& { return app.list_page().pane(); }, 0, false);
+            } else {
+                list_row([&app]() -> ListView& { return app.playlists_page().pane(); }, 1, false);
+            }
+        } else if (item == "history") {
+            seed("full");
+            at = knob(1000, 3) + 120;
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            list_row([&app]() -> ListView& { return app.history_page().pane(); }, 1, false);
+        } else if (item == "btphone") {
+            at = bt_open({"active"}, BtPage::Phone);
+            where = [](fx& x, fx& y) {
+                x = tok::canvasW / 2;
+                y = tok::contentTop + sz().btRowDrop + sz().rowHeight / 2;
+            };
+        } else if (item == "bthead" || item == "btarc") {
+            at = bt_open(item == "btarc" ? std::vector<std::string>{"headphones", "open"} : std::vector<std::string>{"headphones"},
+                         BtPage::Headphones);
+            list_row(bt_list, item == "btarc" ? 0 : 1, false);
+        } else if (item == "btpulse") {
+            at = bt_open({"headphones", "idle"}, BtPage::Headphones);
+            acts.push_back({at - 100, [&app](int t) { shot_model(app, {"headphones"}, t); }});
+            list_row(bt_list, 2, false);
+        } else if (item == "wifi") {
+            app.set_wifi(&shot_wifi_send);
+            acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("starting"), t); }});
+            at = knob(1000, 4) + 120;
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::Wifi, t); }});
+            key(at + 20, Ev::KnobSelect);
+            at += 1800;
+            acts.push_back({at, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
+            at += 400;
+            list_row([&app]() -> ListView& { return app.wifi_page().list(); }, 1, false);
+        } else if (item == "home") {
+            seed("");
+            at = 1000;
+            where = [](fx& x, fx& y) {
+                x = tok::homeTextX + fx_int(20);
+                y = tok::homeFirstBaseline - tok::homeBarTop + tok::homePitch / 2;
+            };
+        } else if (item == "quickplay") {
+            seed("full");
+            tap(1000, peek_x, peek_y);
+            at = 2600;
+            where = [&app](fx& x, fx& y) { app.quickplay().tile_center(0, x, y); };
+        } else if (item == "jump") {
+            enter_hub(kSongPivot);
+            acts.push_back({2600, [&app](int t) { app.open_jump(t); }});
+            at = 3600;
+            where = [&app](fx& x, fx& y) { app.jump().cell_center(app.jump().focus(), x, y); };
+        } else {
+            fprintf(stderr, "funeos: rowpress item %s unknown\n", item.c_str());
+            return 2;
+        }
+        at += num(1, 0);
+        int up = phase == "tap" ? 50 : phase == "up" ? 150 : -1;
+        auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
+        if (phase != "rest")
+            acts.push_back({at, [&app, where, pt](int t) {
+                                where(pt->first, pt->second);
+                                app.event({Ev::TouchDown, t, pt->first, pt->second}, t);
+                            }});
+        if (up >= 0)
+            acts.push_back({at + up, [&app, pt](int t) { app.event({Ev::TouchUp, t, pt->first, pt->second}, t); }});
+        end = at + (phase == "rest" ? 0 : phase == "down" ? 50 : phase == "held" ? 150 : phase == "up" ? 650 : 200);
     } else if (kind == "nptitle" || kind == "npswap") {
         int at = now_playing(1, 1) + 1000;
         if (kind == "nptitle") {
@@ -2513,7 +2667,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
-                        "nptitle:MS, npswap:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
+                        "nptitle:MS, npswap:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, "
+                        "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], toast:MS, abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag; "

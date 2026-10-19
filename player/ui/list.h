@@ -4,10 +4,13 @@
 #include <string>
 #include <vector>
 
+#include "../core/press.h"
 #include "../core/scroll.h"
 #include "../core/tween.h"
 
 namespace fd {
+
+struct Coverage;
 
 struct Cell {
     bool letter = false;
@@ -26,6 +29,7 @@ struct Row {
     const char* glyph = "play";
     int arc = 0, level = -1;
     fx ring_scale = kOne;
+    const Coverage* arc_cv = nullptr;
     int ncells = 0;
     Cell cells[3];
 };
@@ -64,7 +68,19 @@ public:
     {
         down_ = drag_ = false;
         down_row_ = -1;
+        press_.drop();
     }
+
+    bool press_rows = false;
+    fx press_draw(int row, int col, int64_t now) { return press_.draw(item(row, col), now); }
+    fx press_scale(int row, int col, int64_t now) const { return press_.scale(item(row, col), now); }
+    bool press_stale(int64_t now) const;
+    int64_t press_due(int64_t now) const { return press_.due(now); }
+    void hold_presses(int64_t now) { press_.hold(now); }
+    void reset_presses() { press_.reset(); }
+    void key_down(int64_t now);
+    void key_up(int64_t now) { press_.key_up(now); }
+    const PressSlots& presses() const { return press_; }
 
     bool step(int64_t now);
     bool moving() const { return scroll_.moving() || drag_; }
@@ -96,6 +112,8 @@ private:
     void sync_limit();
     void focus_after_scroll(int64_t now);
     void scroll_into(pos64 top, pos64 extent, int64_t now);
+    static int item(int row, int col) { return row * 4 + col; }
+    bool pressable(int row, int col);
 
     const ListModel* m_ = nullptr;
     fx pitch_ = 0, top_ = 0, bottom_ = 0, collapse_ = 0;
@@ -112,6 +130,7 @@ private:
     std::vector<Row> slots_;
     uint32_t gen_ = 1;
     int fills_ = 0;
+    PressSlots press_;
 };
 
 }

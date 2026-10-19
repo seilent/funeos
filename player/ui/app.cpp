@@ -388,6 +388,7 @@ void App::move_focus(int to, int64_t now)
     items_[to].alpha.retarget(now, tok::type_homeItem_alpha, ms(tok::motion_focusAlpha), Curve::Linear);
     bar_y_.retarget(now, item_baseline(to) - tok::homeBarTop, ms(tok::motion_focusCursor), Curve::Sine);
     focus_ = to;
+    home_items_.focus(to, true, now);
 }
 
 void App::select(int64_t now)
@@ -1063,6 +1064,7 @@ void App::begin_overlay(Over k, int64_t now)
 {
     var_at_ = -1;
     cancel_touch();
+    reset_presses();
     ensure_sprites(now);
     over_ = k;
     over_closing_ = false;
@@ -1407,6 +1409,7 @@ std::string App::clock_text() const
 void App::show_saver(int64_t now)
 {
     cancel_touch();
+    reset_presses();
     snapshot_page(now, false);
     fonts_.begin_frame(kGlyphCap);
     saver_text();
@@ -2354,6 +2357,7 @@ void App::cancel_touch()
     np_.cancel_touch();
     kbd_.cancel_touch();
     home_press_.drop();
+    home_items_.drop();
     touch_down_ = touch_menu_ = lp_armed_ = exit_hold_ = false;
     touch_item_ = -1;
     hdr_hold_at_ = -1;
@@ -2362,29 +2366,109 @@ void App::cancel_touch()
 void App::hold_presses(int64_t now)
 {
     home_press_.hold(now);
+    home_items_.hold(now);
+    qp_.hold_presses(now);
     np_.hold_presses(now);
+    hub_.hold_presses(now);
     artist_.hold_presses(now);
     album_.hold_presses(now);
+    queue_.hold_presses(now);
+    playlists_.hold_presses(now);
+    list_page_.hold_presses(now);
+    history_.hold_presses(now);
     bt_page_.hold_presses(now);
     pair_page_.hold_presses(now);
+    wifi_page_.hold_presses(now);
+}
+
+void App::reset_presses()
+{
+    home_items_.reset();
+    qp_.reset_presses();
+    jump_.reset_presses();
+    hub_.reset_presses();
+    artist_.reset_presses();
+    album_.reset_presses();
+    queue_.reset_presses();
+    playlists_.reset_presses();
+    list_page_.reset_presses();
+    history_.reset_presses();
+    bt_page_.reset_presses();
+    wifi_page_.reset_presses();
 }
 
 void App::select_edge(bool down, int64_t now)
 {
     if (!down) {
+        home_items_.key_up(now);
+        qp_.key_up(now);
+        jump_.key_up(now);
+        hub_.key_up(now);
         artist_.key_up(now);
+        album_.key_up(now);
+        queue_.key_up(now);
+        playlists_.key_up(now);
+        list_page_.key_up(now);
+        history_.key_up(now);
         bt_page_.key_up(now);
         pair_page_.key_up(now);
+        wifi_page_.key_up(now);
         return;
     }
-    if (off_ || over_ != Over::None || storage_ || saver_.shown() || phase_ != Phase::Page || kbd_.active())
+    if (off_ || storage_ || saver_.shown() || kbd_.active())
         return;
-    if (top() == PageId::Artist)
+    if (over_ == Over::Jump && !over_moving_) {
+        jump_.key_down(now);
+        over_dirty_ = true;
+        return;
+    }
+    if (over_ != Over::None)
+        return;
+    if (phase_ == Phase::Home && !pan_moving_) {
+        if (qp_front_) {
+            qp_.key_down(now);
+            front_dirty_ = true;
+        } else {
+            home_items_.key_down(focus_, true, now);
+        }
+        return;
+    }
+    if (phase_ != Phase::Page)
+        return;
+    switch (top()) {
+    case PageId::Hub:
+        hub_.key_down(now);
+        break;
+    case PageId::Artist:
         artist_.key_down(now);
-    else if (top() == PageId::Bt)
+        break;
+    case PageId::Album:
+        album_.key_down(now);
+        break;
+    case PageId::Queue:
+        queue_.key_down(now);
+        break;
+    case PageId::Playlists:
+        playlists_.key_down(now);
+        break;
+    case PageId::List:
+        list_page_.key_down(now);
+        break;
+    case PageId::History:
+        history_.key_down(now);
+        break;
+    case PageId::Bt:
         bt_page_.key_down(now);
-    else if (top() == PageId::CompanionPair)
+        break;
+    case PageId::CompanionPair:
         pair_page_.key_down(now);
+        break;
+    case PageId::Wifi:
+        wifi_page_.key_down(now);
+        break;
+    default:
+        break;
+    }
 }
 
 void App::seek_tick(int64_t now)
@@ -2414,6 +2498,7 @@ void App::long_press(int64_t now)
     lp_armed_ = false;
     if (off_ || over_ != Over::None)
         return;
+    reset_presses();
     if (phase_ == Phase::Np && np_.backdrop_pressed()) {
         if (!art_sheet(sheet_))
             return;
@@ -2843,7 +2928,7 @@ void App::overlay_event(const Event& e, int64_t now)
         int d = e.kind == Ev::KnobCw ? 1 : -1;
         if (over_ == Over::Sheet && sheet_.value)
             value_step(d, nav_rep_ != 0, now);
-        else if (jump ? jump_.step(d) : menu_.step(d, now))
+        else if (jump ? jump_.step(d, now) : menu_.step(d, now))
             over_dirty_ = true;
         break;
     }
@@ -2863,8 +2948,15 @@ void App::overlay_event(const Event& e, int64_t now)
         touch_x_ = e.x;
         touch_y_ = e.y;
         touch_first_ = menu_.first();
+        if (jump) {
+            int was = jump_.focus();
+            jump_.touch_down(e.x, e.y, now);
+            over_dirty_ = over_dirty_ || jump_.focus() != was;
+        }
         break;
     case Ev::TouchMove:
+        if (jump && touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y))
+            jump_.cancel(now);
         if (!jump && touch_down_ && menu_.scroll_to(touch_first_ + (int)((touch_y_ - e.y) / sz().settingsPitch), now))
             over_dirty_ = true;
         break;
@@ -2874,9 +2966,12 @@ void App::overlay_event(const Event& e, int64_t now)
         touch_down_ = false;
         int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
         int64_t slop = tok::touchSlop;
-        if (dx * dx + dy * dy > slop * slop)
+        if (dx * dx + dy * dy > slop * slop) {
+            jump_.cancel(now);
             break;
+        }
         if (jump) {
+            jump_.tap(now);
             int h = jump_.hit(touch_x_, touch_y_);
             if (h >= 0) {
                 hub_.jump(h, now);
@@ -3796,16 +3891,20 @@ void App::handle(Event e, int64_t now)
         select(now);
         break;
     case Ev::TouchMove:
-        if (touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y))
+        if (touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y)) {
             home_press_.cancel(now);
+            home_items_.cancel(now);
+        }
         break;
     case Ev::TouchDown:
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
         touch_item_ = home ? home_hit(e.x, e.y) : -1;
-        if (touch_item_ >= 0)
+        if (touch_item_ >= 0) {
             move_focus(touch_item_, now);
+            home_items_.down(touch_item_, now);
+        }
         if (touch_item_ == -3)
             home_press_.down(now);
         break;
@@ -3817,9 +3916,11 @@ void App::handle(Event e, int64_t now)
         int64_t slop = tok::touchSlop;
         if (dx * dx + dy * dy > slop * slop) {
             home_press_.cancel(now);
+            home_items_.cancel(now);
             break;
         }
         home_press_.tap(now);
+        home_items_.tap(now);
         if (home && touch_item_ >= 0 && home_hit(e.x, e.y) == touch_item_)
             select(now);
         else if (phase_ == Phase::Home && touch_item_ == -2 && home_hit(e.x, e.y) == -2)
@@ -4085,11 +4186,20 @@ int64_t App::wake_at() const
     if (off_)
         return w;
     take(home_press_.due(now_));
+    take(home_items_.due(now_));
+    take(qp_.press_due(now_));
+    take(jump_.press_due(now_));
     take(np_.press_due(now_));
+    take(hub_.press_due(now_));
     take(artist_.press_due(now_));
     take(album_.press_due(now_));
+    take(queue_.press_due(now_));
+    take(playlists_.press_due(now_));
+    take(list_page_.press_due(now_));
+    take(history_.press_due(now_));
     take(bt_page_.press_due(now_));
     take(pair_page_.press_due(now_));
+    take(wifi_page_.press_due(now_));
     if (lp_armed_)
         take(lp_at_ + ms(tok::input_keyHoldMs));
     if (hdr_hold_at_ >= 0)
@@ -4308,6 +4418,7 @@ void App::screen_off(int64_t now)
     toast_drawn_ = false;
     np_.end_slide();
     cancel_touch();
+    reset_presses();
     saver_.land();
     saver_touch_ = false;
     settings_.confirm(now);
@@ -4403,7 +4514,7 @@ bool App::animating() const
         return true;
     if (qp_front_)
         return front_dirty_ || qp_.animating(now_);
-    if (home_press_.stale(now_))
+    if (home_press_.stale(now_) || home_items_.stale(now_))
         return true;
     if (alpha256(peek_alpha(now_)) != peek_drawn_)
         return true;
@@ -4476,8 +4587,9 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, cons
         const Rec& r = recs[i];
         if (r.r.intersect(dmg).empty())
             continue;
-        bool ok = fonts_.draw(c, ts, items_[i].name, r.x64, r.base, kWhite, r.a);
-        ok = fonts_.draw(c, ss, items_[i].sub, r.x64 + to64(tok::homeSubtitleX), r.base + sub_drop, kWhite, r.v) && ok;
+        Zoom z = tile_zoom(r.r, home_items_.draw((int)i, now));
+        bool ok = fonts_.draw(c, ts, items_[i].name, r.x64, r.base, kWhite, r.a, z);
+        ok = fonts_.draw(c, ss, items_[i].sub, r.x64 + to64(tok::homeSubtitleX), r.base + sub_drop, kWhite, r.v, z) && ok;
         if (!ok)
             retry_ = true;
     }
@@ -4515,6 +4627,9 @@ Rect App::draw_home(int64_t now, Presenter& p)
             dmg = dmg.unite(projected_bounds(qp_.panel(), qp_projection(0))).unite(home_ring_rect());
         if (press_step(home_press_.scale(now)) != home_press_.shown)
             dmg = dmg.unite(home_ring_rect());
+        for (size_t i = 0; i < recs.size(); i++)
+            if (home_items_.stale((int)i, now))
+                dmg = dmg.unite(recs[i].r).unite(drawn_[i].r);
     }
     if (toast_.visible(now) && !dmg.intersect(toast_.rect()).empty())
         dmg = dmg.unite(toast_.rect());
@@ -4614,7 +4729,7 @@ void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done
             kbd_.render(lc, fonts_, false, toast_.visible(now));
             layer_bounds_ = kScreen;
         } else {
-            layer_bounds_ = over_ == Over::Jump ? jump_.render(lc, fonts_) : menu_.render(lc, fonts_, now);
+            layer_bounds_ = over_ == Over::Jump ? jump_.render(lc, fonts_, now) : menu_.render(lc, fonts_, now);
         }
         fonts_.begin_frame(kGlyphCap);
         over_dirty_ = false;
@@ -4697,6 +4812,15 @@ void App::draw_overlay(int64_t now, Presenter& p)
             if (over_moving_)
                 return;
         }
+    }
+    if (over_ == Over::Jump && !over_dirty_ && jump_.animating(now)) {
+        fonts_.begin_frame(-1);
+        Canvas lc(layer_[1].surface());
+        Rect r = jump_.render_press(lc, fonts_, now);
+        fonts_.begin_frame(kGlyphCap);
+        blend_band(layer_[1].surface(), p.draw_target(), r, 0, 256);
+        p.present(r);
+        return;
     }
     bool toasted = over_ == Over::Keyboard || over_ == Over::Sheet;
     bool toast = toasted && (toast_.moving(now) || toast_drawn_ != toast_.visible(now));

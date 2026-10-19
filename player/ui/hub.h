@@ -99,6 +99,19 @@ public:
         touch_content_ = false;
         panes_[pivot_].cancel();
     }
+    void hold_presses(int64_t now) { panes_[pivot_].hold_presses(now); }
+    int64_t press_due(int64_t now) const { return panes_[pivot_].press_due(now); }
+    void reset_presses()
+    {
+        for (ListView& p : panes_)
+            p.reset_presses();
+    }
+    void key_down(int64_t now)
+    {
+        if (!motion_.active(now) && !scan_shown())
+            panes_[pivot_].key_down(now);
+    }
+    void key_up(int64_t now) { panes_[pivot_].key_up(now); }
     int pivot() const { return pivot_; }
     void set_pivot(int p);
     void open_first(int64_t now);
@@ -114,8 +127,9 @@ public:
 private:
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
     void draw_motion(Canvas& c, int64_t now);
-    void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus);
-    void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
+    void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now);
+    void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip,
+                   const Zoom& z = {});
 
     Fonts& fonts_;
     TileCache& tiles_;

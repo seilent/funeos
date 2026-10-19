@@ -66,6 +66,7 @@ void BtPage::start()
 {
     chrome_.measure(fonts_, "bluetooth", {"phone", "pairing", "headphones", "eq"});
     list_.attach(&rows_, sz().rowHeight, tok::contentTop, tok::canvasH);
+    list_.press_rows = true;
     eq_.start();
     bar_y_.set(name_cap_top());
     bar_h_.set(state_base() - name_cap_top());
@@ -250,6 +251,7 @@ void BtPage::open(int pivot, int64_t now)
     bar_target(now, false);
     cancel_touch();
     press_.reset();
+    reset_presses();
     dirty_ = true;
 }
 
@@ -272,6 +274,7 @@ void BtPage::move_phone(int to, int64_t now)
 {
     if (to == phone_focus_ || (to == 1 && !phone_.active) || (to == 0 && !block_focusable()))
         return;
+    phone_press_.cancel(now);
     phone_focus_ = to;
     bar_target(now, true);
     dirty_ = true;
@@ -288,6 +291,7 @@ void BtPage::cancel_touch()
 {
     touch_down_ = touch_list_ = false;
     press_.drop();
+    phone_press_.drop();
     list_.cancel();
     eq_.cancel_touch();
 }
@@ -315,6 +319,7 @@ void BtPage::switch_pivot(int p, int64_t now)
         eq_.close(now);
     if (p == Eq)
         eq_.open(eqs_, eq_output(), now);
+    reset_presses();
     if (!scratch_.px) {
         pivot_ = p;
         chrome_.set_active(p);
@@ -470,7 +475,7 @@ void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
         r.ring = true;
         bool f = phone_focus_ == 1;
         fx a = f ? tok::type_listPrimary_alpha : tok::type_listPrimary_alphaDim;
-        ok = draw_list_row(c, fonts_, &glyphs_, r, px(row_top()), a, f && !hide_focus) && ok;
+        ok = draw_list_row(c, fonts_, &glyphs_, r, px(row_top()), a, f && !hide_focus, phone_press_.draw(now)) && ok;
     }
     if (!hide_focus && (block_focusable() || phone_.active)) {
         int x = px(tok::hubEdge - tok::focus_barOffset);
@@ -511,7 +516,24 @@ void BtPage::draw_headphones(Canvas& c, int64_t now, bool hide_focus)
                 row.secondary = s->second.shown;
         }
         fx a = l.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim);
-        if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, !hide_focus && r == l.focus_row()))
+        bool focused = !hide_focus && r == l.focus_row();
+        fx ps = l.press_draw(r, 0, now);
+        if (row.arc > 0 && ps != kOne) {
+            int stroke = px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle), step = press_step(ps);
+            int d = px(sz().rowRing);
+            if (row.arc != arc_sweep_ || stroke != arc_stroke_ || d != arc_size_) {
+                arc_have_ = 0;
+                arc_sweep_ = row.arc;
+                arc_stroke_ = stroke;
+                arc_size_ = d;
+            }
+            if (!(arc_have_ >> step & 1)) {
+                arc_coverage(d, stroke, tok::ringArcStart >> kFxBits, row.arc, arc_[step], ps);
+                arc_have_ |= 1u << step;
+            }
+            row.arc_cv = &arc_[step];
+        }
+        if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, focused, ps))
             retry_ = true;
     }
 }
@@ -582,7 +604,7 @@ bool BtPage::animating(int64_t now) const
     if (dirty_ || retry_ || motion_.active(now) || chrome_.moving(now) || state_swap_.at >= 0)
         return true;
     if (!bar_y_.done(now) || !bar_h_.done(now) || now - ring_pulse_ < ms_of(tok::motion_pulse_t4) ||
-        (pivot_ == Pairing && press_.stale(now)))
+        (pivot_ == Pairing && press_.stale(now)) || (pivot_ == Phone && phone_.active && phone_press_.stale(now)))
         return true;
     for (const auto& h : head_swaps_)
         if (h.second.at >= 0)
@@ -600,8 +622,23 @@ bool BtPage::animating(int64_t now) const
 
 void BtPage::key_down(int64_t now)
 {
-    if (pivot_ == Pairing && !m_.switching && !starting() && !motion_.active(now))
+    if (m_.switching || starting() || motion_.active(now))
+        return;
+    if (pivot_ == Pairing)
         press_.down(now);
+    else if (pivot_ == Phone && phone_focus_ == 1 && phone_.active)
+        phone_press_.down(now);
+    else if (pivot_ == Headphones)
+        list_.key_down(now);
+}
+
+int64_t BtPage::press_due(int64_t now) const
+{
+    int64_t w = -1;
+    for (int64_t d : {press_.due(now), phone_press_.due(now), list_.press_due(now)})
+        if (d >= 0 && (w < 0 || d < w))
+            w = d;
+    return w;
 }
 
 bool BtPage::idle(int64_t now) const
@@ -708,8 +745,10 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
             list_.press(e.x, e.y, now);
         if (pivot_ == Pairing && !blocked && PairingDraw::ring_hit(e.x, e.y))
             press_.down(now);
-        if (pivot_ == Phone && !blocked && e.y >= row_top() && e.y < row_top() + sz().rowHeight && phone_.active)
+        if (pivot_ == Phone && !blocked && e.y >= row_top() && e.y < row_top() + sz().rowHeight && phone_.active) {
             move_phone(1, now);
+            phone_press_.down(now);
+        }
         else if (pivot_ == Phone && !blocked && e.x >= tok::hubEdge - tok::focus_barOffset &&
                  e.x < tok::canvasW - tok::hubEdge && e.y >= name_cap_top() && e.y < state_base())
             move_phone(0, now);
@@ -717,17 +756,22 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
     case Ev::TouchMove:
         if (touch_list_)
             list_.move_touch(e.x, e.y, now);
-        if (touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y))
+        if (touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y)) {
             press_.cancel(now);
+            phone_press_.cancel(now);
+        }
         return Act::None;
     case Ev::TouchUp: {
         if (!touch_down_)
             return Act::None;
         touch_down_ = false;
-        if (touch_tap(touch_x_, touch_y_, e.x, e.y))
+        if (touch_tap(touch_x_, touch_y_, e.x, e.y)) {
             press_.tap(now);
-        else
+            phone_press_.tap(now);
+        } else {
             press_.cancel(now);
+            phone_press_.cancel(now);
+        }
         if (touch_list_) {
             touch_list_ = false;
             int row = -1, col = 0;

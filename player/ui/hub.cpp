@@ -487,6 +487,7 @@ void Hub::set_library(std::shared_ptr<const Snapshot> s, int64_t now, std::share
         bool grid = i == 1;
         if (!models_[i]) {
             panes_[i].attach(next[i].get(), grid ? tok::tileRowPitch : sz().rowHeight, tok::contentTop, tok::canvasH);
+            panes_[i].press_rows = true;
             if (grid) {
                 panes_[i].cell_h = tok::tileCellH;
                 panes_[i].cell_x = {tok::hubEdge, tok::hubEdge + tok::tileS + tok::gutter,
@@ -622,15 +623,15 @@ void Hub::open_first(int64_t now)
     dirty_ = true;
 }
 
-void Hub::draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip)
+void Hub::draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip, const Zoom& z)
 {
-    if (!draw_clipped(c, fonts_, st, s, x64, base, a, clip))
+    if (!draw_clipped(c, fonts_, st, s, x64, base, a, clip, z))
         retry_ = true;
 }
 
-void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus)
+void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now)
 {
-    const ListView& pane = panes_[pivot_];
+    ListView& pane = panes_[pivot_];
     int tile = px(tok::tileS);
     TextStyle cs = role::gridCaption.style();
     for (int i = 0; i < r.ncells; i++) {
@@ -638,37 +639,24 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         int x = px(pane.cell_x[i]);
         bool focused = !hide_focus && row == pane.focus_row() && i == pane.focus_col();
         Rect t{x, top, x + tile, top + tile};
+        Zoom z = tile_zoom(t, pane.press_draw(row, i, now));
         if (cell.letter) {
             int bw = px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder);
             int ba = alpha256(focused ? tok::alpha_full : tok::letterTileBorderAlpha);
-            c.fill(t, tok::color_bg);
-            c.blend({t.x0, t.y0, t.x1, t.y0 + bw}, kWhite, ba);
-            c.blend({t.x0, t.y1 - bw, t.x1, t.y1}, kWhite, ba);
-            c.blend({t.x0, t.y0 + bw, t.x0 + bw, t.y1 - bw}, kWhite, ba);
-            c.blend({t.x1 - bw, t.y0 + bw, t.x1, t.y1 - bw}, kWhite, ba);
+            draw_letter_tile(c, t, bw, ba, z);
             TextStyle ls = role::letterGlyph.style();
             int w = fonts_.width64(ls, cell.title.c_str());
             draw_text(c, ls, cell.title, (x + tile - px(tok::letterInsetX)) * 64 - w, top + tile - px(tok::letterInsetBaseline),
-                      alpha256(role::letterGlyph.alpha), t);
+                      alpha256(role::letterGlyph.alpha), t, z);
             continue;
         }
         const Image* img = cell.album != kNone ? tiles_.get(cell.album, tile) : nullptr;
-        if (img && img->w == tile)
-            c.blit(*img, x, top);
-        else
-            c.fill(t, tok::color_tile);
-        if (focused) {
-            int b = px(tok::focus_border);
-            c.fill({x - b, top - b, x + tile + b, top}, kWhite);
-            c.fill({x - b, top + tile, x + tile + b, top + tile + b}, kWhite);
-            c.fill({x - b, top, x, top + tile}, kWhite);
-            c.fill({x + tile, top, x + tile + b, top + tile}, kWhite);
-        }
+        draw_art_tile(c, img, t, focused ? px(tok::focus_border) : 0, z);
         Rect cap{x, top + tile, x + tile, top + tile + px(tok::tileCaptionBand)};
         int ta = alpha256(focused ? tok::alpha_full : role::gridCaption.alpha);
-        draw_text(c, cs, cell.title, x * 64, top + tile + px(tok::tileCaptionDrop), ta, cap);
+        draw_text(c, cs, cell.title, x * 64, top + tile + px(tok::tileCaptionDrop), ta, cap, z);
         draw_text(c, cs, cell.sub, x * 64, top + tile + px(tok::tileCaptionDrop + tok::tileCaptionPitch),
-                  alpha256(role::gridCaption.alpha), cap);
+                  alpha256(role::gridCaption.alpha), cap, z);
     }
 }
 
@@ -727,7 +715,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
             Row& row = pane.slot(r);
             if (grid) {
                 c.set_clip((px64(top) >= area.y0 ? edge : area).intersect(keep));
-                draw_grid_row(c, row, px64(top), r, hide_focus);
+                draw_grid_row(c, row, px64(top), r, hide_focus, now);
                 c.set_clip(area.intersect(keep));
             } else if (row.kind == Row::Label)
                 draw_text(c, role::sectionLabel.style(),
@@ -740,7 +728,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
             else if (!draw_list_row(c, fonts_, &glyphs_, row, px64(top),
                                     row.bold ? pane.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim)
                                              : pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim),
-                                    !hide_focus && r == pane.focus_row()))
+                                    !hide_focus && r == pane.focus_row(), pane.press_draw(r, 0, now)))
                 retry_ = true;
         }
     }
@@ -757,6 +745,7 @@ void Hub::switch_pivot(int p, int64_t now)
         return;
     }
     land();
+    panes_[pivot_].reset_presses();
     Canvas sc(scratch_);
     Rect area{0, px(tok::contentTop), kPortraitW, kPortraitH};
     sc.set_clip(area);
@@ -949,7 +938,7 @@ Hub::Act Hub::event(const Event& e, int64_t now)
     case Ev::TouchDown:
         touch_x_ = e.x;
         touch_y_ = e.y;
-        touch_content_ = e.y >= tok::contentTop;
+        touch_content_ = e.y >= tok::contentTop && !scan_shown();
         if (touch_content_) {
             int was = pane.focus_row();
             pane.press(e.x, e.y, now);

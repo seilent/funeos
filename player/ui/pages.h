@@ -144,6 +144,11 @@ public:
     void land();
     void set_scratch(Surface s) { scratch_ = s; }
     bool row_target(Kind& k, uint32_t& index) const;
+    void reset_presses() override
+    {
+        panes_[0].reset_presses();
+        panes_[1].reset_presses();
+    }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus) override;

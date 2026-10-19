@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "../board/board.h"
+#include "../core/fx.h"
 
 namespace fd {
 
@@ -21,6 +22,25 @@ struct Rect {
 };
 
 constexpr Rect kScreen{0, 0, kPortraitW, kPortraitH};
+
+struct Zoom {
+    fx s = kOne;
+    int x64 = 0, y64 = 0;
+
+    bool on() const { return s != kOne; }
+    int x(int v64) const { return x64 + (int)(((int64_t)(v64 - x64) * s) >> kFxBits); }
+    int y(int v64) const { return y64 + (int)(((int64_t)(v64 - y64) * s) >> kFxBits); }
+    int px_x(int v) const { return (x(v * 64) + 32) >> 6; }
+    int px_y(int v) const { return (y(v * 64) + 32) >> 6; }
+    Rect rect(Rect r) const { return on() ? Rect{px_x(r.x0), px_y(r.y0), px_x(r.x1), px_y(r.y1)} : r; }
+};
+
+struct Rect64 {
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+
+    static Rect64 of(Rect r, const Zoom& z) { return {z.x(r.x0 * 64), z.y(r.y0 * 64), z.x(r.x1 * 64), z.y(r.y1 * 64)}; }
+    Rect outer() const { return {x0 >> 6, y0 >> 6, (x1 + 63) >> 6, (y1 + 63) >> 6}; }
+};
 
 struct Surface {
     uint32_t* px = nullptr;
@@ -95,6 +115,9 @@ public:
     void blit(const Image& img, int x, int y, int a256 = 256);
     void blit_scaled(const Image& img, int x, int y, int scale_q16, int ox, int oy, int a256);
     void coverage(const uint8_t* rot, int w, int h, int x, int y, uint32_t rgb, int a256);
+    void fill_aa(Rect64 r, uint32_t rgb, int a256);
+    void frame_aa(Rect64 outer, Rect64 inner, uint32_t rgb, int a256);
+    void blit_bilinear(const Image& img, Rect64 r, int a256, bool keep = false);
 
 private:
     Surface s_;

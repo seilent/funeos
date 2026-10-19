@@ -55,11 +55,28 @@ public:
     bool header_pressed() const;
     bool headset_target(std::string& path, std::string& name) const;
     void cancel_touch();
-    void hold_presses(int64_t now) { press_.hold(now); }
-    int64_t press_due(int64_t now) const { return press_.due(now); }
+    void hold_presses(int64_t now)
+    {
+        press_.hold(now);
+        phone_press_.hold(now);
+        list_.hold_presses(now);
+    }
+    int64_t press_due(int64_t now) const;
     const Press& press() const { return press_; }
+    const Press& phone_press() const { return phone_press_; }
+    ListView& list() { return list_; }
     void key_down(int64_t now);
-    void key_up(int64_t now) { press_.cancel(now); }
+    void key_up(int64_t now)
+    {
+        press_.cancel(now);
+        phone_press_.cancel(now);
+        list_.key_up(now);
+    }
+    void reset_presses()
+    {
+        phone_press_.reset();
+        list_.reset_presses();
+    }
     void invalidate() { dirty_ = true; }
     void land();
     int pivot() const { return pivot_; }
@@ -133,7 +150,10 @@ private:
     Rows rows_;
     ListView list_;
     PairingDraw pairing_;
-    Press press_;
+    Press press_, phone_press_;
+    Coverage arc_[kPressSteps + 1];
+    uint32_t arc_have_ = 0;
+    int arc_sweep_ = -1, arc_stroke_ = -1, arc_size_ = -1;
     EqPane eq_;
     EqStore* eqs_ = nullptr;
     int drawn_secs_ = -1;

@@ -201,6 +201,7 @@ void ArtistPage::start()
     chrome_.measure(fonts_, "artist", {"albums", "songs"});
     panes_[0].attach(&albums_, tok::detailRow, tok::detailRowsTop, tok::canvasH);
     panes_[1].attach(&songs_, sz().rowHeight, tok::detailRowsTop, tok::canvasH);
+    panes_[0].press_rows = panes_[1].press_rows = true;
 }
 
 void ArtistPage::load(uint32_t artist)
@@ -239,6 +240,7 @@ void ArtistPage::open(std::shared_ptr<const Snapshot> s, uint32_t artist, int64_
     touch_ring_ = -1;
     for (Press& pr : press_)
         pr.reset();
+    key_held_ = false;
     touch_down_ = touch_list_ = false;
     dirty_ = true;
 }
@@ -282,6 +284,7 @@ void ArtistPage::switch_pivot(int p, int64_t now)
         return;
     }
     land();
+    pane().reset_presses();
     Canvas sc(scratch_);
     Rect area = content_rect();
     sc.set_clip(area);
@@ -346,14 +349,11 @@ void ArtistPage::set_pivot(int p)
 
 Rect ArtistPage::content_rect() const { return {0, px(tok::detailRowsTop), kPortraitW, kPortraitH}; }
 
-void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused)
+void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, fx press)
 {
     int side = px(tok::tileL), x = px(tok::hubEdge);
-    const Image* img = tiles_.get(album, side);
-    if (img && img->w == side)
-        c.blit(*img, x, top);
-    else
-        c.fill({x, top, x + side, top + side}, tok::color_tile);
+    Rect art{x, top, x + side, top + side};
+    draw_art_tile(c, tiles_.get(album, side), art, 0, tile_zoom(art, press));
     int ring = px(tok::detailRing);
     draw_ring(c, "play", x + side - px(tok::detailRingInset) - ring / 2, top + px(tok::detailRingInset) + ring / 2, ring,
               focused);
@@ -389,12 +389,12 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     for (int r = p.first_visible(); r <= p.last_visible(); r++) {
         int top = px64((pos64)p.top() + (pos64)r * p.pitch() - p.offset());
         if (pivot_ == 0) {
-            draw_album_row(c, albums_.albums[r], top, r, now, bar && r == p.focus_row());
+            draw_album_row(c, albums_.albums[r], top, r, now, bar && r == p.focus_row(), p.press_draw(r, 0, now));
         } else {
             Row& row = p.slot(r);
             fx a = on_rings_ ? tok::type_listPrimary_alphaDim
                              : p.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-            if (!draw_list_row(c, fonts_, &glyphs_, row, top, a))
+            if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, false, p.press_draw(r, 0, now)))
                 retry_ = true;
         }
     }
@@ -465,7 +465,7 @@ bool ArtistPage::pressing(int64_t now) const
 
 int64_t ArtistPage::press_due(int64_t now) const
 {
-    int64_t w = -1;
+    int64_t w = DetailPage::press_due(now);
     for (const Press& p : press_) {
         int64_t d = p.due(now);
         if (d >= 0 && (w < 0 || d < w))
@@ -476,14 +476,21 @@ int64_t ArtistPage::press_due(int64_t now) const
 
 void ArtistPage::key_down(int64_t now)
 {
-    if (on_rings_ && !motion_.active(now))
+    if (motion_.active(now))
+        return;
+    key_held_ = true;
+    if (on_rings_)
         press_[ring_].down(now);
+    else
+        DetailPage::key_down(now);
 }
 
 void ArtistPage::key_up(int64_t now)
 {
+    key_held_ = false;
     for (Press& p : press_)
         p.cancel(now);
+    DetailPage::key_up(now);
 }
 
 DetailPage::Act ArtistPage::activate()
@@ -547,6 +554,10 @@ DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
         } else if (on_rings_ && n > 0) {
             on_rings_ = false;
             p.ensure_visible(now);
+            if (key_held_) {
+                press_[ring_].cancel(now);
+                p.key_down(now);
+            }
         } else if (!on_rings_) {
             p.move(1, now);
             return Act::None;
@@ -559,6 +570,10 @@ DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
         if (!on_rings_ && p.focus_row() == 0) {
             on_rings_ = true;
             ring_ = 2;
+            if (key_held_) {
+                p.key_up(now);
+                press_[ring_].down(now);
+            }
         } else if (!on_rings_) {
             p.move(-1, now);
             return Act::None;
@@ -769,7 +784,7 @@ void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
         fx a = list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a))
+        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.press_draw(r, 0, now)))
             retry_ = true;
     }
     c.set_clip(keep);
@@ -796,6 +811,12 @@ void AlbumPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     drawn_off_ = list_.offset();
     drawn_at_ = now;
     dirty_ = retry_;
+}
+
+int64_t AlbumPage::press_due(int64_t now) const
+{
+    int64_t a = back_press_.due(now), b = list_.press_due(now);
+    return a < 0 ? b : b < 0 ? a : std::min(a, b);
 }
 
 Rect AlbumPage::draw_press(Canvas& c, int64_t now)
@@ -902,6 +923,7 @@ void QueuePage::start()
 {
     chrome_.measure(fonts_, "queue", {});
     list_.attach(&rows_, sz().rowHeight, tok::queueRowsTop, tok::canvasH);
+    list_.press_rows = true;
 }
 
 std::string QueuePage::count_text() const
@@ -967,7 +989,7 @@ void QueuePage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
         fx a = list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a))
+        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.press_draw(r, 0, now)))
             retry_ = true;
     }
 }

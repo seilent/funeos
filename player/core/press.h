@@ -93,4 +93,122 @@ struct Press {
     int64_t due(int64_t now) const { return release_at > now ? release_at : -1; }
 };
 
+struct PressSlots {
+    struct Slot {
+        Press p;
+        int item = -1;
+    };
+    Slot on, back;
+    bool key = false;
+
+    static bool rest(const Slot& s, int64_t now) { return s.item < 0 || (!s.p.moving(now) && s.p.scale(now) == kOne); }
+
+    void down(int item, int64_t now)
+    {
+        if (item != on.item) {
+            Slot again;
+            if (item == back.item) {
+                again = back;
+                back = Slot{};
+            }
+            let_go(now);
+            on = again;
+            on.item = item;
+        }
+        on.p.down(now);
+    }
+
+    void let_go(int64_t now)
+    {
+        if (rest(on, now)) {
+            on = Slot{};
+            return;
+        }
+        on.p.cancel(now);
+        back = on;
+        on = Slot{};
+    }
+
+    void focus(int item, bool pressable, int64_t now)
+    {
+        if (key && on.item != item) {
+            if (pressable)
+                down(item, now);
+            else
+                let_go(now);
+            return;
+        }
+        if (on.item < 0 || on.item == item || !on.p.held())
+            return;
+        if (pressable)
+            down(item, now);
+        else
+            let_go(now);
+    }
+
+    void key_down(int item, bool pressable, int64_t now)
+    {
+        key = true;
+        if (pressable)
+            down(item, now);
+    }
+    void key_up(int64_t now) { cancel(now); }
+    void tap(int64_t now) { on.p.tap(now); }
+    void cancel(int64_t now)
+    {
+        key = false;
+        on.p.cancel(now);
+    }
+    void drop()
+    {
+        on.p.drop();
+        back.p.drop();
+    }
+    void reset()
+    {
+        on = back = Slot{};
+        key = false;
+    }
+    void hold(int64_t now)
+    {
+        on.p.hold(now);
+        back.p.hold(now);
+    }
+
+    fx draw(int item, int64_t now)
+    {
+        if (item < 0)
+            return kOne;
+        if (item == on.item)
+            return on.p.draw(now);
+        if (item == back.item)
+            return back.p.draw(now);
+        return kOne;
+    }
+
+    fx scale(int item, int64_t now) const
+    {
+        if (item >= 0 && item == on.item)
+            return on.p.scale(now);
+        if (item >= 0 && item == back.item)
+            return back.p.scale(now);
+        return kOne;
+    }
+
+    bool stale(int item, int64_t now) const
+    {
+        return (item >= 0 && item == on.item && on.p.stale(now)) || (item >= 0 && item == back.item && back.p.stale(now));
+    }
+
+    bool stale(int64_t now) const { return stale(on.item, now) || stale(back.item, now); }
+
+    int64_t due(int64_t now) const
+    {
+        int64_t a = on.item >= 0 ? on.p.due(now) : -1, b = back.item >= 0 ? back.p.due(now) : -1;
+        return a < 0 ? b : b < 0 ? a : a < b ? a : b;
+    }
+
+    bool held() const { return on.item >= 0 && on.p.held(); }
+};
+
 }

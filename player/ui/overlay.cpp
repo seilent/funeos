@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "accent.h"
+#include "rows.h"
 #include "size.h"
 
 namespace fd {
@@ -165,6 +166,7 @@ int Menu::hit(fx y) const
 void JumpGrid::open(const bool avail[kSectionCount], int section)
 {
     std::copy(avail, avail + kSectionCount, avail_);
+    press_.reset();
     focus_ = has(section) ? section : -1;
     if (focus_ < 0)
         for (int i = 0; i < kSectionCount; i++)
@@ -174,25 +176,42 @@ void JumpGrid::open(const bool avail[kSectionCount], int section)
             }
 }
 
-bool JumpGrid::step(int delta)
+bool JumpGrid::step(int delta, int64_t now)
 {
     for (int i = focus_ + delta; i >= 0 && i < kSectionCount; i += delta)
         if (avail_[i]) {
             focus_ = i;
+            press_.focus(i, true, now);
             return true;
         }
     if (delta < 0 && focus_ != -1) {
         focus_ = -1;
+        press_.focus(-1, false, now);
         return true;
     }
     return false;
+}
+
+void JumpGrid::cell_center(int i, fx& x, fx& y) const
+{
+    x = cell_x(i + kExitCells) + tok::jumpTile / 2;
+    y = cell_y(i + kExitCells) + tok::jumpTile / 2;
+}
+
+void JumpGrid::touch_down(fx x, fx y, int64_t now)
+{
+    int h = hit(x, y);
+    if (h < 0)
+        return;
+    focus_ = h;
+    press_.down(h, now);
 }
 
 fx JumpGrid::cell_x(int slot) const { return tok::edge + (slot % kSlots) * (tok::jumpTile + tok::jumpGap); }
 
 fx JumpGrid::cell_y(int slot) const { return tok::jumpTop + (slot / kSlots) * (tok::jumpTile + tok::jumpGap); }
 
-Rect JumpGrid::render(Canvas& c, Fonts& f)
+Rect JumpGrid::render(Canvas& c, Fonts& f, int64_t now)
 {
     c.set_clip(kScreen);
     c.fill(kScreen, tok::color_bg);
@@ -205,23 +224,52 @@ Rect JumpGrid::render(Canvas& c, Fonts& f)
         int bx = px(tok::edge - tok::focus_barOffset);
         c.fill({bx, ey, bx + px(tok::focus_barWidth), ey + tile}, kWhite);
     }
-    TextStyle ls = role::letterGlyph.style();
-    for (int i = 0; i < kSectionCount; i++) {
-        int slot = i + kExitCells;
-        int x = px(cell_x(slot)), y = px(cell_y(slot));
-        Rect t{x, y, x + tile, y + tile};
-        bool focused = focus_ == i;
-        border(c, t, px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder), kWhite,
-               alpha256(focused ? tok::alpha_full : tok::alpha_low));
-        const char* l = section_letter(i);
-        int w = f.width64(ls, l);
-        Rect keep = c.clip();
-        c.set_clip(t);
-        f.draw(c, ls, l, (x + tile - px(tok::letterInsetX)) * 64 - w, y + tile - px(tok::letterInsetBaseline), kWhite,
-               alpha256(avail_[i] ? role::letterGlyph.alpha : tok::alpha_low));
-        c.set_clip(keep);
-    }
+    for (int i = 0; i < kSectionCount; i++)
+        draw_cell(c, f, i, now);
     return kScreen;
+}
+
+Rect JumpGrid::cell_rect(int i) const
+{
+    int tile = px(tok::jumpTile), x = px(cell_x(i + kExitCells)), y = px(cell_y(i + kExitCells));
+    return {x, y, x + tile, y + tile};
+}
+
+void JumpGrid::draw_cell(Canvas& c, Fonts& f, int i, int64_t now)
+{
+    Rect t = cell_rect(i);
+    bool focused = focus_ == i;
+    int bw = px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder);
+    int ba = alpha256(focused ? tok::alpha_full : tok::alpha_low);
+    Zoom z = tile_zoom(t, press_.draw(i, now));
+    if (z.on())
+        c.frame_aa(Rect64::of(t, z), Rect64::of(t.grow(-bw), z), kWhite, ba);
+    else
+        border(c, t, bw, kWhite, ba);
+    TextStyle ls = role::letterGlyph.style();
+    const char* l = section_letter(i);
+    int w = f.width64(ls, l);
+    Rect keep = c.clip();
+    c.set_clip(z.rect(t).intersect(keep));
+    f.draw(c, ls, l, (t.x1 - px(tok::letterInsetX)) * 64 - w, t.y1 - px(tok::letterInsetBaseline), kWhite,
+           alpha256(avail_[i] ? role::letterGlyph.alpha : tok::alpha_low), z);
+    c.set_clip(keep);
+}
+
+Rect JumpGrid::render_press(Canvas& c, Fonts& f, int64_t now)
+{
+    Rect dmg;
+    for (int i : {press_.on.item, press_.back.item}) {
+        if (i < 0)
+            continue;
+        Rect r = cell_rect(i).grow(1);
+        c.set_clip(r);
+        c.fill(r, tok::color_bg);
+        draw_cell(c, f, i, now);
+        dmg = dmg.unite(r);
+    }
+    c.set_clip(kScreen);
+    return dmg;
 }
 
 int JumpGrid::hit(fx x, fx y) const

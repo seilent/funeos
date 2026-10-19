@@ -41,11 +41,12 @@ int row_title_x64(Fonts& f, const Row& r, bool ring)
     return to64(tok::hubEdge);
 }
 
-bool draw_clipped(Canvas& c, Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip)
+bool draw_clipped(Canvas& c, Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip,
+                  const Zoom& z)
 {
     Rect keep = c.clip();
-    c.set_clip(clip.intersect(keep));
-    bool ok = c.clip().empty() || f.draw(c, st, s.c_str(), x64, base, kWhite, a);
+    c.set_clip(z.rect(clip).intersect(keep));
+    bool ok = c.clip().empty() || f.draw(c, st, s.c_str(), x64, base, kWhite, a, z);
     c.set_clip(keep);
     return ok;
 }
@@ -193,7 +194,7 @@ void PivotMotion::compose(const Surface& layer, Canvas& c, Rect area, pos64 top,
     }
 }
 
-bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx alpha, bool focused)
+bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx alpha, bool focused, fx press)
 {
     bool ok = true;
     int h = px(sz().rowHeight);
@@ -204,6 +205,7 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         return draw_clipped(c, f, st, r.primary, to64(tok::hubEdge), top + h - px(tok::letterInsetBaseline),
                             alpha256(role::letterGlyph.alpha), band);
     }
+    Zoom z{press, kPortraitW * 32, top * 64 + h * 32};
     TextStyle ps = r.bold ? sz().listPlaylist.style() : sz().listPrimary.style();
     const Role& sr = r.count_line || r.bold ? sz().listCount : sz().listSecondary;
     TextStyle ss = sr.style();
@@ -219,61 +221,73 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         int a = alpha256(lit ? tok::alpha_full : tok::alpha_mid);
         int stroke = px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle);
         Rect keep = c.clip();
-        c.set_clip(band.intersect(keep));
+        c.set_clip(z.rect(band).intersect(keep));
+        if (z.on()) {
+            cx = z.px_x(cx);
+            cy = z.px_y(cy);
+        }
         if (r.ring_scale != kOne) {
             Coverage rc, gc;
             int sd = fx_round(d * r.ring_scale);
             if (!r.ring_bare) {
-                scale_coverage(g->ring(d, stroke), sd, rc);
+                scale_coverage(g->ring(d, stroke, press), sd, rc);
                 draw_centered(c, rc, cx, cy, kWhite, a);
             }
             if (!strcmp(r.glyph, "wifi")) {
-                draw_wifi(c, *g, sd / 2, cx, cy, r.level, a);
+                draw_wifi(c, *g, sd / 2, cx, cy, r.level, a, press);
             } else {
-                scale_coverage(g->glyph(r.glyph, d / 2), sd / 2, gc);
+                scale_coverage(g->glyph(r.glyph, d / 2, press), sd / 2, gc);
                 draw_centered(c, gc, cx, cy, kWhite, a);
             }
         } else {
             if (!r.ring_bare)
-                draw_centered(c, g->ring(d, stroke), cx, cy, kWhite, a);
+                draw_centered(c, g->ring(d, stroke, press), cx, cy, kWhite, a);
             if (!strcmp(r.glyph, "wifi"))
-                draw_wifi(c, *g, d / 2, cx, cy, r.level, a);
+                draw_wifi(c, *g, d / 2, cx, cy, r.level, a, press);
             else
-                draw_centered(c, g->glyph(r.glyph, d / 2), cx, cy, kWhite, a);
+                draw_centered(c, g->glyph(r.glyph, d / 2, press), cx, cy, kWhite, a);
         }
-        if (r.arc > 0)
-            draw_centered(c, g->arc(d, stroke, tok::ringArcStart >> kFxBits, r.arc), cx, cy, accent(), 256);
+        if (r.arc > 0) {
+            const Coverage& arc = r.arc_cv ? *r.arc_cv : g->arc(d, stroke, tok::ringArcStart >> kFxBits, r.arc);
+            if (r.ring_scale != kOne) {
+                Coverage ac;
+                scale_coverage(arc, fx_round(d * r.ring_scale), ac);
+                draw_centered(c, ac, cx, cy, accent(), 256);
+            } else {
+                draw_centered(c, arc, cx, cy, accent(), 256);
+            }
+        }
         c.set_clip(keep);
     }
     if (!r.number.empty())
         ok = draw_clipped(c, f, sz().listCount.style(), r.number, to64(tok::hubEdge), base, alpha256(sz().listCount.alpha),
-                          band) && ok;
+                          band, z) && ok;
     int primary_right = right;
     if (!r.trailing.empty()) {
         TextStyle ts = sz().listCount.style();
         int tx64 = right * 64 - f.width64(ts, r.trailing.c_str());
-        ok = draw_clipped(c, f, ts, r.trailing, tx64, base, alpha256(sz().listCount.alpha), band) && ok;
+        ok = draw_clipped(c, f, ts, r.trailing, tx64, base, alpha256(sz().listCount.alpha), band, z) && ok;
         primary_right = (tx64 >> 6) - px(tok::gutter);
     }
     Rect clip{x64 >> 6, top, primary_right, top + h};
     Rect keep = c.clip();
-    c.set_clip(clip.intersect(keep));
+    c.set_clip(z.rect(clip).intersect(keep));
     if (!c.clip().empty())
         ok = f.draw(c, ps, r.primary.c_str(), x64, base, r.accent ? accent() : kWhite,
-                    r.accent ? 256 : alpha256(alpha)) && ok;
+                    r.accent ? 256 : alpha256(alpha), z) && ok;
     c.set_clip(keep);
     if (!r.secondary.empty()) {
         int sb = top + h - px(sz().rowTextInset) - f.descent(ss.px);
-        ok = draw_clipped(c, f, ss, r.secondary, x64, sb, alpha256(sr.alpha), Rect{x64 >> 6, top, right, top + h}) && ok;
+        ok = draw_clipped(c, f, ss, r.secondary, x64, sb, alpha256(sr.alpha), Rect{x64 >> 6, top, right, top + h}, z) && ok;
     }
     return ok;
 }
 
-void draw_wifi(Canvas& c, GlyphCache& g, int size, int cx, int cy, int level, int a)
+void draw_wifi(Canvas& c, GlyphCache& g, int size, int cx, int cy, int level, int a, fx press)
 {
     static const char* const parts[] = {"wifiDot", "wifiArc1", "wifiArc2"};
     for (int i = 0; i < 3; i++)
-        draw_centered(c, g.glyph(parts[i], size), cx, cy, kWhite,
+        draw_centered(c, g.glyph(parts[i], size, press), cx, cy, kWhite,
                       level < 0 || i < level ? a : a * alpha256(tok::alpha_low) >> 8);
 }
 
@@ -303,6 +317,48 @@ void draw_focus_bar(Canvas& c, int y, fx pitch)
 {
     int x = px(tok::hubEdge - tok::focus_barOffset);
     c.fill({x, y, x + px(tok::focus_barWidth), y + px(pitch)}, kWhite);
+}
+
+Zoom tile_zoom(Rect t, fx press) { return {press, (t.x0 + t.x1) * 32, (t.y0 + t.y1) * 32}; }
+
+void draw_art_tile(Canvas& c, const Image* img, Rect t, int b, const Zoom& z)
+{
+    bool art = img && img->w == t.x1 - t.x0;
+    if (!z.on()) {
+        if (art)
+            c.blit(*img, t.x0, t.y0);
+        else
+            c.fill(t, tok::color_tile);
+        if (b) {
+            c.fill({t.x0 - b, t.y0 - b, t.x1 + b, t.y0}, kWhite);
+            c.fill({t.x0 - b, t.y1, t.x1 + b, t.y1 + b}, kWhite);
+            c.fill({t.x0 - b, t.y0, t.x0, t.y1}, kWhite);
+            c.fill({t.x1, t.y0, t.x1 + b, t.y1}, kWhite);
+        }
+        return;
+    }
+    Rect64 r = Rect64::of(t, z);
+    if (b)
+        c.fill_aa(Rect64::of(t.grow(b), z), kWhite, 256);
+    if (art)
+        c.blit_bilinear(*img, r, 256, z.s == tok::motion_pressScale);
+    else
+        c.fill_aa(r, tok::color_tile, 256);
+}
+
+void draw_letter_tile(Canvas& c, Rect t, int bw, int ba, const Zoom& z)
+{
+    if (!z.on()) {
+        c.fill(t, tok::color_bg);
+        c.blend({t.x0, t.y0, t.x1, t.y0 + bw}, kWhite, ba);
+        c.blend({t.x0, t.y1 - bw, t.x1, t.y1}, kWhite, ba);
+        c.blend({t.x0, t.y0 + bw, t.x0 + bw, t.y1 - bw}, kWhite, ba);
+        c.blend({t.x1 - bw, t.y0 + bw, t.x1, t.y1 - bw}, kWhite, ba);
+        return;
+    }
+    Rect64 r = Rect64::of(t, z);
+    c.fill_aa(r, tok::color_bg, 256);
+    c.frame_aa(r, Rect64::of(t.grow(-bw), z), kWhite, ba);
 }
 
 Rect status_rect()

@@ -4,6 +4,7 @@
 #include <unordered_map>
 
 #include "roles.h"
+#include "rows.h"
 
 namespace fd {
 
@@ -92,6 +93,7 @@ void Quickplay::build(std::shared_ptr<const Snapshot> s, const Marks* m, const s
     focus_ = std::clamp(focus_, 0, std::max(0, count() - 1));
     down_ = drag_ = false;
     down_tile_ = -1;
+    press_.reset();
     wrap_hint();
     layout();
 }
@@ -164,7 +166,6 @@ Rect Quickplay::panel() const { return {0, 0, px(tok::qpW), kPortraitH}; }
 
 void Quickplay::render(Canvas& c, int64_t now, bool active, bool hide_focus)
 {
-    (void)now;
     Rect keep = c.clip();
     c.set_clip(Rect{0, 0, kPortraitW, kPortraitH}.intersect(keep));
     pos64 off = scroll_.pos();
@@ -188,16 +189,8 @@ void Quickplay::render(Canvas& c, int64_t now, bool active, bool hide_focus)
         const Image* img = t.kind == Kind::Song ? tiles_.track(t.index, side)
                            : t.album != kNone    ? tiles_.get(t.album, side)
                                                  : nullptr;
-        if (img && img->w == side)
-            c.blit(*img, x, y);
-        else
-            c.fill({x, y, x + side, y + side}, tok::color_tile);
-        if (active && !hide_focus && i == focus_) {
-            c.fill({x - b, y - b, x + side + b, y}, kWhite);
-            c.fill({x - b, y + side, x + side + b, y + side + b}, kWhite);
-            c.fill({x - b, y, x, y + side}, kWhite);
-            c.fill({x + side, y, x + side + b, y + side}, kWhite);
-        }
+        Rect r{x, y, x + side, y + side};
+        draw_art_tile(c, img, r, active && !hide_focus && i == focus_ ? b : 0, tile_zoom(r, press_.draw(i, now)));
     }
     c.set_clip(keep);
 }
@@ -238,6 +231,7 @@ void Quickplay::move(int delta, int64_t now)
     if (to == focus_)
         return;
     focus_ = to;
+    press_.focus(to, true, now);
     ensure_visible(now, ms(tok::motion_scroll));
 }
 
@@ -286,11 +280,7 @@ bool Quickplay::step(int64_t now)
     return moved;
 }
 
-bool Quickplay::animating(int64_t now) const
-{
-    (void)now;
-    return scroll_.moving() || drag_;
-}
+bool Quickplay::animating(int64_t now) const { return scroll_.moving() || drag_ || press_.stale(now); }
 
 Quickplay::Act Quickplay::event(const Event& e, int64_t now)
 {
@@ -310,8 +300,10 @@ Quickplay::Act Quickplay::event(const Event& e, int64_t now)
         vel_.clear();
         vel_.add(now, e.y);
         down_tile_ = hit(e.x, e.y);
-        if (down_tile_ >= 0)
+        if (down_tile_ >= 0) {
             focus_ = down_tile_;
+            press_.down(down_tile_, now);
+        }
         return Act::None;
     case Ev::TouchMove: {
         if (!down_)
@@ -326,6 +318,7 @@ Quickplay::Act Quickplay::event(const Event& e, int64_t now)
         int64_t slop = tok::touchSlop;
         if (dx * dx + dy * dy <= slop * slop)
             return Act::None;
+        press_.cancel(now);
         if ((dy < 0 ? -dy : dy) < (dx < 0 ? -dx : dx)) {
             down_ = false;
             return Act::None;
@@ -347,8 +340,11 @@ Quickplay::Act Quickplay::event(const Event& e, int64_t now)
         }
         int64_t dx = (int64_t)e.x - down_x_, dy = (int64_t)e.y - down_y_;
         int64_t slop = tok::touchSlop;
-        if (dx * dx + dy * dy > slop * slop || down_tile_ < 0)
+        if (dx * dx + dy * dy > slop * slop || down_tile_ < 0) {
+            press_.cancel(now);
             return Act::None;
+        }
+        press_.tap(now);
         ensure_visible(now, ms(tok::motion_scroll));
         return Act::Play;
     }

@@ -75,14 +75,11 @@ public:
         (void)now;
         return false;
     }
-    virtual void hold_presses(int64_t now) { (void)now; }
-    virtual int64_t press_due(int64_t now) const
-    {
-        (void)now;
-        return -1;
-    }
-    virtual void key_down(int64_t now) { (void)now; }
-    virtual void key_up(int64_t now) { (void)now; }
+    virtual void hold_presses(int64_t now) { pane().hold_presses(now); }
+    virtual int64_t press_due(int64_t now) const { return pane().press_due(now); }
+    virtual void key_down(int64_t now) { pane().key_down(now); }
+    virtual void key_up(int64_t now) { pane().key_up(now); }
+    virtual void reset_presses() { pane().reset_presses(); }
 
 protected:
     virtual void draw_content(Canvas& c, int64_t now, bool hide_focus) = 0;
@@ -151,6 +148,12 @@ public:
     {
         for (Press& p : press_)
             p.hold(now);
+        DetailPage::hold_presses(now);
+    }
+    void reset_presses() override
+    {
+        panes_[0].reset_presses();
+        panes_[1].reset_presses();
     }
     int64_t press_due(int64_t now) const override;
     void key_down(int64_t now) override;
@@ -166,7 +169,7 @@ protected:
 private:
     void load(uint32_t artist);
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
-    void draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused);
+    void draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, fx press = kOne);
     Act activate();
     void draw_motion(Canvas& c, int64_t now);
 
@@ -183,6 +186,7 @@ private:
     bool on_rings_ = true;
     int ring_ = 0;
     int touch_ring_ = -1;
+    bool key_held_ = false;
     Press press_[3];
     int64_t swap_at_[3] = {-1000000, -1000000, -1000000};
     int64_t now_ = 0;
@@ -193,7 +197,11 @@ public:
     AlbumPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
     static constexpr fx kShrink = tok::tileL - tok::tileS;
     static constexpr fx kDock = tok::albumArtTop - tok::npTextTop + fx_mul(tok::capHeight, tok::type_npArtist_size);
-    void start() { list_.attach(&rows_, sz().rowHeight, tok::albumRowsTop, tok::canvasH, kShrink + kDock); }
+    void start()
+    {
+        list_.attach(&rows_, sz().rowHeight, tok::albumRowsTop, tok::canvasH, kShrink + kDock);
+        list_.press_rows = true;
+    }
     void open(std::shared_ptr<const Snapshot> s, uint32_t album, const Player* p, int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void release(int64_t now) override;
@@ -229,8 +237,12 @@ public:
         DetailPage::cancel_touch();
     }
     bool pressing(int64_t now) const override { return back_press_.stale(now); }
-    void hold_presses(int64_t now) override { back_press_.hold(now); }
-    int64_t press_due(int64_t now) const override { return back_press_.due(now); }
+    void hold_presses(int64_t now) override
+    {
+        back_press_.hold(now);
+        list_.hold_presses(now);
+    }
+    int64_t press_due(int64_t now) const override;
     const Press& back_press() const { return back_press_; }
 
 protected:

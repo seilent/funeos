@@ -165,6 +165,10 @@ public:
     bool bt_variant() const { return np_.variant(); }
     const NowPlaying& now_playing() const { return np_; }
     const Press& home_press() const { return home_press_; }
+    const PressSlots& home_items() const { return home_items_; }
+    const JumpGrid& jump() const { return jump_; }
+    const Quickplay& quickplay() const { return qp_; }
+    Surface page_layer() { return layer_[0].surface(); }
     bool bt_scope() const;
     void force_bt_scope(bool on) { force_scope_ = on; }
     bool play_held() const { return (bool)held_play_; }
@@ -423,6 +427,7 @@ private:
     bool pressed_item() const;
     void cancel_touch();
     void hold_presses(int64_t now);
+    void reset_presses();
     void select_edge(bool down, int64_t now);
     void run_queue_verb(const std::string& verb, uint32_t slot, int64_t now);
     void add_tracks(const std::vector<uint32_t>& tracks, bool next, const std::string& source, int64_t now);
@@ -452,7 +457,8 @@ private:
     void accept_menu(int64_t now);
     bool menu_moving(int64_t now) const
     {
-        return (over_ == Over::Sheet || over_ == Over::Dialog) && menu_.animating(now);
+        return ((over_ == Over::Sheet || over_ == Over::Dialog) && menu_.animating(now)) ||
+               (over_ == Over::Jump && jump_.animating(now));
     }
     bool slot_free() const { return over_ == Over::None || (over_ == Over::Keyboard && !over_moving_); }
     void keyboard_act(Keyboard::Act a, int64_t now);
@@ -532,6 +538,7 @@ private:
     std::vector<SwivelCol> cols_;
     int touch_item_ = -1;
     Press home_press_;
+    PressSlots home_items_;
     fx touch_x_ = 0, touch_y_ = 0;
     bool touch_down_ = false;
     bool retry_ = false;

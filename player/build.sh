@@ -606,6 +606,19 @@ for r in home np0 np1 np2 npbt0 lymode1 backnp backalbum artist0 artist2 pairbt 
     for ph in rest down held tap up; do ringpress_list+=("ringpress:0:$r:$ph"); done
 done
 shot_list+=("${ringpress_list[@]}")
+rowpress_list=()
+rowpress_items=(hubsongs hubsongsend hubalbums hubletter artistsongs artistart album queue playlists history favorites btphone
+    bthead btarc btpulse home quickplay jump)
+[[ $board == v1 ]] && rowpress_items+=(wifi)
+for r in "${rowpress_items[@]}"; do
+    for ph in down held tap up; do rowpress_list+=("rowpress:0:$r:$ph"); done
+done
+shot_list+=("${rowpress_list[@]}")
+rowpress_large=()
+[[ $board == v1 ]] && for r in hubsongs hubsongsend artistsongs album queue playlists history favorites btphone bthead btarc btpulse \
+    wifi; do
+    for ph in down held tap up; do rowpress_large+=("rowpress:0:$r:$ph"); done
+done
 
 large_list=()
 [[ $board == v1 ]] && large_list=(home qp:1000 hub hub:albums hub:songs hub:songs:9 hub:songs:1100 hub:genres hub:genres:2
@@ -635,7 +648,7 @@ large_list=()
     nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard "${wifi_list[@]}")
 
 [[ $board == v1 ]] && large_list+=("${lymode_list[@]}" "${lyind_list[@]}" "${lydim_list[@]}" "${lycue_list[@]}" "${lyslide_list[@]}"
-    "${ringpress_list[@]}")
+    "${ringpress_list[@]}" "${rowpress_large[@]}")
 
 big_list=(big-songs-9995=hub:songs:@#9997 big-songs-11110=hub:songs:@#11109 big-songs-4440=hub:songs:@#4439
     big-songs-end-play=hub:songs:@end:play big-album=album:2500:1:@end big-artist-songs=artist:2500:1:@end:songs

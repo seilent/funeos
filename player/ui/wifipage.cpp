@@ -72,6 +72,7 @@ void WifiPage::start()
 {
     chrome_.measure(fonts_, "wi-fi", {"networks", "saved"});
     list_.attach(&rows_, sz().rowHeight, tok::contentTop, tok::canvasH);
+    list_.press_rows = true;
 }
 
 Rect WifiPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, kPortraitH}; }
@@ -239,6 +240,7 @@ void WifiPage::switch_pivot(int p, int64_t now)
     if (p == pivot_)
         return;
     cancel_touch();
+    list_.reset_presses();
     if (!scratch_.px) {
         pivot_ = p;
         chrome_.set_active(p);
@@ -441,7 +443,7 @@ void WifiPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
         int top = px64((pos64)l.top() + (pos64)r * l.pitch() - l.offset());
         Row row = l.slot(r);
         fx a = l.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-        if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, !hide_focus && r == l.focus_row()))
+        if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, !hide_focus && r == l.focus_row(), l.press_draw(r, 0, now)))
             retry_ = true;
     }
 }

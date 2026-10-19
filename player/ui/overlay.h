@@ -59,17 +59,31 @@ class JumpGrid {
 public:
     void open(const bool avail[kSectionCount], int section);
     int focus() const { return focus_; }
-    bool step(int delta);
-    Rect render(Canvas& c, Fonts& f);
+    bool step(int delta, int64_t now);
+    Rect render(Canvas& c, Fonts& f, int64_t now);
+    Rect render_press(Canvas& c, Fonts& f, int64_t now);
     int hit(fx x, fx y) const;
     bool has(int i) const { return i >= 0 && i < kSectionCount && avail_[i]; }
+    void touch_down(fx x, fx y, int64_t now);
+    void tap(int64_t now) { press_.tap(now); }
+    void cancel(int64_t now) { press_.cancel(now); }
+    void key_down(int64_t now) { press_.key_down(focus_, focus_ >= 0, now); }
+    void key_up(int64_t now) { press_.key_up(now); }
+    bool animating(int64_t now) const { return press_.stale(now); }
+    int64_t press_due(int64_t now) const { return press_.due(now); }
+    void reset_presses() { press_.reset(); }
+    const PressSlots& presses() const { return press_; }
+    void cell_center(int i, fx& x, fx& y) const;
 
 private:
     fx cell_x(int slot) const;
     fx cell_y(int slot) const;
+    Rect cell_rect(int i) const;
+    void draw_cell(Canvas& c, Fonts& f, int i, int64_t now);
 
     bool avail_[kSectionCount] = {};
     int focus_ = -1;
+    PressSlots press_;
 };
 
 }

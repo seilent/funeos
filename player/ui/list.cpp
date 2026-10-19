@@ -29,6 +29,7 @@ void ListView::attach(const ListModel* m, fx pitch, fx top, fx bottom, fx collap
     bar_from_ = bar_to_ = (pos64)row_ * pitch_;
     alpha_in_.set(kOne);
     alpha_out_.set(0);
+    press_.reset();
     invalidate();
 }
 
@@ -74,6 +75,7 @@ void ListView::reset_model(const ListModel* m, int64_t now, uint64_t key)
     down_row_ = -1;
     bar_from_ = bar_to_ = (pos64)row_ * pitch_;
     bar_start_ = now - 1000000;
+    press_.reset();
     invalidate();
 }
 
@@ -131,6 +133,8 @@ void ListView::set_focus(int row, int col, int64_t now, bool animate)
     bar_start_ = animate ? now : now - 1000000;
     row_ = row;
     col_ = col;
+    if (press_rows && (press_.held() || press_.key))
+        press_.focus(item(row, col), pressable(row, col), now);
 }
 
 bool ListView::move(int delta, int64_t now)
@@ -216,6 +220,8 @@ void ListView::press(fx x, fx y, int64_t now)
     down_row_ = r;
     down_col_ = col;
     set_focus(r, col, now, true);
+    if (press_rows && pressable(r, col))
+        press_.down(item(r, col), now);
 }
 
 void ListView::move_touch(fx x, fx y, int64_t now)
@@ -232,6 +238,7 @@ void ListView::move_touch(fx x, fx y, int64_t now)
     int64_t slop = tok::touchSlop;
     if (dx * dx + dy * dy <= slop * slop)
         return;
+    press_.cancel(now);
     if (abs64(dy) < abs64(dx)) {
         down_ = false;
         return;
@@ -253,8 +260,11 @@ bool ListView::release(fx x, fx y, int64_t now, int& tap_row, int& tap_col)
     }
     int64_t dx = (int64_t)x - down_x_, dy = (int64_t)y - down_y_;
     int64_t slop = tok::touchSlop;
-    if (dx * dx + dy * dy > slop * slop || down_row_ < 0)
+    if (dx * dx + dy * dy > slop * slop || down_row_ < 0) {
+        press_.cancel(now);
         return false;
+    }
+    press_.tap(now);
     tap_row = down_row_;
     tap_col = down_col_;
     scroll_into((pos64)tap_row * pitch_, pitch_, now);
@@ -286,7 +296,30 @@ bool ListView::step(int64_t now)
 bool ListView::animating(int64_t now) const
 {
     return scroll_.moving() || now - bar_start_ < ms_of(tok::motion_focusCursor) || !alpha_in_.done(now) ||
-           !alpha_out_.done(now);
+           !alpha_out_.done(now) || press_stale(now);
+}
+
+bool ListView::pressable(int row, int col)
+{
+    if (!m_ || row < 0 || row >= m_->count() || col < 0 || col >= m_->cells(row))
+        return false;
+    Row::Kind k = slot(row).kind;
+    return k == Row::Item || k == Row::Grid;
+}
+
+bool ListView::press_stale(int64_t now) const
+{
+    int lo = first_visible(), hi = last_visible();
+    for (const PressSlots::Slot* s : {&press_.on, &press_.back})
+        if (s->item >= 0 && s->item / 4 >= lo && s->item / 4 <= hi && press_.stale(s->item, now))
+            return true;
+    return false;
+}
+
+void ListView::key_down(int64_t now)
+{
+    if (press_rows)
+        press_.key_down(item(row_, col_), pressable(row_, col_), now);
 }
 
 Row& ListView::slot(int row)

@@ -8,11 +8,16 @@
 
 #include "stb_truetype.h"
 
+#include <algorithm>
+
+#include "../core/press.h"
+
 namespace fd {
 
 namespace {
 
 constexpr size_t kCacheCap = 1 << 20;
+constexpr size_t kScaledCap = 256 << 10;
 
 const char* kFaceFiles[3] = {"selawkl.ttf", "selawk.ttf", "selawkb.ttf"};
 
@@ -59,7 +64,11 @@ int scale64(int fu, int px, int upem) { return (int)((int64_t)fu * px * 64 / upe
 
 }
 
-Fonts::Fonts() = default;
+Fonts::Fonts()
+{
+    plain_.cap = kCacheCap;
+    scaled_.cap = kScaledCap;
+}
 
 Fonts::~Fonts()
 {
@@ -165,22 +174,19 @@ bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid)
     return false;
 }
 
-Fonts::Glyph* Fonts::glyph(int fi, int px, int gid, bool& pending)
+Fonts::Glyph* Fonts::find(Cache& c, uint64_t key)
 {
-    uint64_t key = ((uint64_t)fi << 40) | ((uint64_t)px << 24) | (uint64_t)gid;
-    auto it = cache_.find(key);
-    if (it != cache_.end()) {
-        lru_.splice(lru_.begin(), lru_, it->second.lru);
-        return &it->second;
-    }
-    if (budget_ == 0) {
-        pending = true;
+    auto it = c.map.find(key);
+    if (it == c.map.end())
         return nullptr;
-    }
-    if (budget_ > 0)
-        budget_--;
+    c.lru.splice(c.lru.begin(), c.lru, it->second.lru);
+    return &it->second;
+}
+
+Fonts::Glyph* Fonts::raster(Cache& c, uint64_t key, int fi, int px, int gid, float factor)
+{
     Face& f = face(fi);
-    float sc = stbtt_ScaleForMappingEmToPixels(f.info, (float)px);
+    float sc = stbtt_ScaleForMappingEmToPixels(f.info, (float)px) * factor;
     int x0, y0, x1, y1;
     stbtt_GetGlyphBitmapBox(f.info, gid, sc, sc, &x0, &y0, &x1, &y1);
     Glyph g;
@@ -199,16 +205,72 @@ Fonts::Glyph* Fonts::glyph(int fi, int px, int gid, bool& pending)
         g.w = g.h = 0;
     }
     size_t cost = g.rot.size() + 64;
-    while (bytes_ + cost > kCacheCap && !lru_.empty()) {
-        auto old = cache_.find(lru_.back());
-        bytes_ -= old->second.rot.size() + 64;
-        cache_.erase(old);
-        lru_.pop_back();
+    while (c.bytes + cost > c.cap && !c.lru.empty()) {
+        auto old = c.map.find(c.lru.back());
+        c.bytes -= old->second.rot.size() + 64;
+        c.map.erase(old);
+        c.lru.pop_back();
     }
-    lru_.push_front(key);
-    g.lru = lru_.begin();
-    bytes_ += cost;
-    return &cache_.emplace(key, std::move(g)).first->second;
+    c.lru.push_front(key);
+    g.lru = c.lru.begin();
+    c.bytes += cost;
+    return &c.map.emplace(key, std::move(g)).first->second;
+}
+
+Fonts::Glyph* Fonts::glyph(int fi, int px, int gid, bool& pending)
+{
+    uint64_t key = ((uint64_t)fi << 40) | ((uint64_t)px << 24) | (uint64_t)gid;
+    if (Glyph* g = find(plain_, key))
+        return g;
+    if (budget_ == 0) {
+        pending = true;
+        return nullptr;
+    }
+    if (budget_ > 0)
+        budget_--;
+    return raster(plain_, key, fi, px, gid, 1.0f);
+}
+
+int Fonts::press_buckets(int px)
+{
+    int64_t span = (int64_t)px * (kOne - tok::motion_pressScale) * 4;
+    return std::max(1, (int)((span + kOne - 1) / kOne));
+}
+
+int Fonts::press_bucket(int px, fx s)
+{
+    int n = press_buckets(px);
+    return (press_step(s) * n + kPressSteps / 2) / kPressSteps;
+}
+
+Fonts::Glyph* Fonts::scaled(int fi, int px, int gid, int b, bool& pending)
+{
+    int n = press_buckets(px);
+    auto key = [&](int k) { return ((uint64_t)k << 56) | ((uint64_t)fi << 40) | ((uint64_t)px << 24) | (uint64_t)gid; };
+    auto factor = [&](int k) { return 1.0f - (float)(kOne - tok::motion_pressScale) / kOne * (float)k / (float)n; };
+    if (Glyph* g = find(scaled_, key(b)))
+        return g;
+    if (b != n && press_budget_ != 0 && !find(scaled_, key(n))) {
+        if (press_budget_ > 0)
+            press_budget_--;
+        raster(scaled_, key(n), fi, px, gid, factor(n));
+    }
+    if (press_budget_ != 0) {
+        if (press_budget_ > 0)
+            press_budget_--;
+        return raster(scaled_, key(b), fi, px, gid, factor(b));
+    }
+    pending = true;
+    for (int d = 1; d <= n; d++) {
+        if (b - d >= 1)
+            if (Glyph* g = find(scaled_, key(b - d)))
+                return g;
+        if (b + d <= n)
+            if (Glyph* g = find(scaled_, key(b + d)))
+                return g;
+    }
+    bool more = false;
+    return glyph(fi, px, gid, more);
 }
 
 int Fonts::width64(const TextStyle& st, const char* s)
@@ -252,6 +314,39 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
             complete = false;
         if (g && g->w > 0)
             c.coverage(g->rot.data(), g->w, g->h, ((pen + 32) >> 6) + g->xoff, baseline + g->yoff, rgb, a);
+        int adv, lsb;
+        stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
+        pen += scale64(adv, st.px, f.upem) + st.track64;
+        prev_face = fi;
+        prev_gid = gid;
+    }
+    return complete;
+}
+
+bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int baseline, uint32_t rgb, int a, const Zoom& z)
+{
+    if (!z.on())
+        return draw(c, st, s, x64, baseline, rgb, a);
+    bool complete = true;
+    int b = press_bucket(st.px, z.s);
+    int base = (z.y(baseline * 64) + 32) >> 6;
+    int pen = x64, prev_face = -1, prev_gid = 0;
+    int right = (c.clip().x1 + st.px) * 64;
+    while (*s && z.x(pen) < right) {
+        uint32_t cp = apply_case(next_cp(s), st.tcase);
+        int fi, gid;
+        resolve(st.weight, cp, fi, gid);
+        if (fi < 0)
+            continue;
+        Face& f = face(fi);
+        if (fi == prev_face)
+            pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, f.upem);
+        bool pending = false;
+        Glyph* g = a > 0 ? b ? scaled(fi, st.px, gid, b, pending) : glyph(fi, st.px, gid, pending) : nullptr;
+        if (pending)
+            complete = false;
+        if (g && g->w > 0)
+            c.coverage(g->rot.data(), g->w, g->h, ((z.x(pen) + 32) >> 6) + g->xoff, base + g->yoff, rgb, a);
         int adv, lsb;
         stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
         pen += scale64(adv, st.px, f.upem) + st.track64;

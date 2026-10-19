@@ -10,7 +10,8 @@
 
 namespace fd {
 
-bool draw_clipped(Canvas& c, Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
+bool draw_clipped(Canvas& c, Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip,
+                  const Zoom& z = {});
 
 class Chrome {
 public:
@@ -63,15 +64,19 @@ private:
 };
 
 int row_title_x64(Fonts& f, const Row& r, bool ring);
-bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx primary_alpha, bool focused = false);
+bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx primary_alpha, bool focused = false,
+                   fx press = kOne);
 void draw_focus_bar(Canvas& c, int y, fx pitch);
+Zoom tile_zoom(Rect t, fx press);
+void draw_art_tile(Canvas& c, const Image* img, Rect t, int border, const Zoom& z);
+void draw_letter_tile(Canvas& c, Rect t, int border, int border_a, const Zoom& z);
 bool touch_tap(fx x0, fx y0, fx x1, fx y1);
 
 enum class PlayState { None, Playing, Paused };
 Rect status_rect();
 bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, int a256, bool bluetooth = false,
                  const std::string& clock = "", bool percent = false, int wifi = -1);
-void draw_wifi(Canvas& c, GlyphCache& g, int size, int cx, int cy, int level, int a256);
+void draw_wifi(Canvas& c, GlyphCache& g, int size, int cx, int cy, int level, int a256, fx press = kOne);
 void draw_mic(Canvas& c, GlyphCache& g, int size, int cx, int cy, int a256);
 
 }

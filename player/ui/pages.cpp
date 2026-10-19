@@ -81,6 +81,7 @@ void PlaylistsPage::start()
 {
     chrome_.measure(fonts_, "playlists", {});
     list_.attach(&rows_, sz().rowHeight, tok::queueRowsTop, tok::canvasH);
+    list_.press_rows = true;
 }
 
 std::string PlaylistsPage::count_text() const
@@ -150,7 +151,8 @@ void PlaylistsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
         fx a = list_.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim);
-        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, !hide_focus && r == list_.focus_row()))
+        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, !hide_focus && r == list_.focus_row(),
+                           list_.press_draw(r, 0, now)))
             retry_ = true;
     }
 }
@@ -251,7 +253,11 @@ DetailPage::Act PlaylistsPage::event(const Event& e, int64_t now)
 
 int ListPage::swap_ms() { return tok::motion_valueChange >> kFxBits; }
 
-void ListPage::start() { list_.attach(&rows_, sz().rowHeight, tok::queueRowsTop, tok::canvasH); }
+void ListPage::start()
+{
+    list_.attach(&rows_, sz().rowHeight, tok::queueRowsTop, tok::canvasH);
+    list_.press_rows = true;
+}
 
 void ListPage::open(std::shared_ptr<const Snapshot> s, const Playlist& p, int64_t now)
 {
@@ -320,7 +326,7 @@ void ListPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
         fx a = list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a))
+        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.press_draw(r, 0, now)))
             retry_ = true;
     }
 }
@@ -455,8 +461,10 @@ void HistoryPage::start()
 {
     chrome_.measure(fonts_, "history", {"recent", "new"});
     rows_[1].albums = true;
-    for (int i = 0; i < 2; i++)
+    for (int i = 0; i < 2; i++) {
         panes_[i].attach(&rows_[i], sz().rowHeight, tok::contentTop, tok::canvasH);
+        panes_[i].press_rows = true;
+    }
 }
 
 void HistoryPage::load(const Marks* m, const std::vector<uint32_t>& newest)
@@ -538,6 +546,7 @@ void HistoryPage::switch_pivot(int p, int64_t now)
         return;
     }
     land();
+    pane().reset_presses();
     Canvas sc(scratch_);
     Rect area = content_rect();
     sc.set_clip(area);
@@ -609,7 +618,7 @@ void HistoryPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     for (int r = p.first_visible(); r <= p.last_visible(); r++) {
         int top = px64((pos64)p.top() + (pos64)r * p.pitch() - p.offset());
         fx a = p.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-        if (!draw_list_row(c, fonts_, &glyphs_, p.slot(r), top, a))
+        if (!draw_list_row(c, fonts_, &glyphs_, p.slot(r), top, a, false, p.press_draw(r, 0, now)))
             retry_ = true;
     }
 }

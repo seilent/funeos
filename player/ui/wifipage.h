@@ -48,6 +48,16 @@ public:
     bool idle(int64_t now) const;
     bool pressed_item() const;
     void cancel_touch();
+    void hold_presses(int64_t now) { list_.hold_presses(now); }
+    int64_t press_due(int64_t now) const { return list_.press_due(now); }
+    void reset_presses() { list_.reset_presses(); }
+    void key_down(int64_t now)
+    {
+        if (!motion_.active(now))
+            list_.key_down(now);
+    }
+    void key_up(int64_t now) { list_.key_up(now); }
+    ListView& list() { return list_; }
     void invalidate() { dirty_ = true; }
     void land();
     int pivot() const { return pivot_; }

@@ -74,17 +74,31 @@ def show(rows):
 
 
 args = sys.argv[1:]
+extra = []
+while "--extra" in args:
+    i = args.index("--extra")
+    extra.append(args[i + 1])
+    del args[i:i + 2]
 if "--" in args:
     i = args.index("--")
     a, b = table(args[:i]), table(args[i + 1:])
+    names = {r[0] for r in a}
+    only = [r for r in b if r[0] in extra and r[0] not in names]
+    b = [r for r in b if r not in only]
     if a != b:
         print("vendor:")
         show(a)
         print("open:")
         show(b)
         sys.exit("check: FAIL mixer controls differ from the vendor modules")
-    print("check: %d mixer controls equal the vendor modules" % len(a))
+    missing = sorted(set(extra) - names - {r[0] for r in only})
+    if missing:
+        sys.exit("check: FAIL open only controls missing: %s" % ", ".join(missing))
+    line = "check: %d mixer controls equal the vendor modules" % len(a)
+    if only:
+        line += ", %d open only (%s)" % (len(only), ", ".join(r[0] for r in only))
+    print(line)
 elif args:
     show(table(args))
 else:
-    sys.exit("usage: kctl.py KO... [-- KO...]")
+    sys.exit("usage: kctl.py [--extra NAME]... KO... [-- KO...]")

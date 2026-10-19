@@ -116,7 +116,7 @@ mkdir -p "$o/firmware"
 python3 "$k/hbc3000fw.py" /stock/module_driver/sa_sound_hbc3000.ko "$o/firmware/hbc3000.fw"
 python3 "$k/check.py" "$k" "$o" /stock "$o/System.map" "$level"
 if [[ $level == all ]]; then
-    python3 "$k/kctl.py" /stock/module_driver/x1600_tempotec_v1_sound_card.ko /stock/module_driver/codec_cs43198_dual.ko -- \
+    python3 "$k/kctl.py" --extra "Output Full Scale" /stock/module_driver/x1600_tempotec_v1_sound_card.ko /stock/module_driver/codec_cs43198_dual.ko -- \
         "$o/modules/x1600_tempotec_v1_sound_card.ko" "$o/modules/codec_cs43198_dual.ko"
 fi
 c=$o/cmp

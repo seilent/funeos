@@ -7,7 +7,7 @@ output|digitalFilter|digitalFilter|choice|DIGITAL FILTER|0,1,2,3,4,5,6,7|LINEAR 
 output|dre|dre|toggle|DRE|off,on|OFF,ON||||boardOnly
 output|btCodec|btCodec|draft|BLUETOOTH CODEC|auto,aptx,aac,sbc|AUTO (PENDING),APTX (PENDING),AAC (PENDING),SBC (PENDING)||||restart
 output|btCodecHeadphones|btCodecHeadphones|draft|BLUETOOTH CODEC|auto,ldac,aptx,aac,sbc|AUTO (PENDING),LDAC (PENDING),APTX (PENDING),AAC (PENDING),SBC (PENDING)||||restart
-output|sampleRate|-|info|SAMPLE RATE||AUTO 384000||||readOnly
+output|sampleRate|-|info|SAMPLE RATE||AUTO 705600 DOP||||readOnly
 output|replaygain|replaygain|choice|REPLAYGAIN|off,track,album|OFF,TRACK,ALBUM||||
 output|crossfade|crossfade|steps|CROSSFADE|0,1,2,3,5|OFF,1 S,2 S,3 S,5 S||||
 output|eq|-|info|EQ||AUTOEQ/SENNHEISER HD 800 S PARAMETRIC EQ OPTIMIZED FOR HARMAN 2018 OVER EAR||||readOnly

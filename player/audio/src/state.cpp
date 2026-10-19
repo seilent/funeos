@@ -205,14 +205,16 @@ bool decode_queue(const std::string& d, PlayState& st)
 
 std::string encode_state(const PlayState& st)
 {
-    char buf[256], vol[48] = "";
+    char buf[256], vol[48] = "", rate[32] = "";
     if (st.volume >= 0 && st.gain >= 0)
         snprintf(vol, sizeof vol, ",\"volume\":%d,\"gain\":%d", st.volume, st.gain);
     else if (st.volume >= 0)
         snprintf(vol, sizeof vol, ",\"volume\":%d", st.volume);
+    if (st.rate)
+        snprintf(rate, sizeof rate, ",\"rate\":%u", st.rate);
     snprintf(buf, sizeof buf,
-             "{\"index\":%u,\"position\":%llu,\"shuffle\":%s,\"repeat\":\"%s\",\"status\":\"%s\",\"queueRev\":%u%s}\n",
-             st.index, (unsigned long long)st.position, st.shuffle ? "true" : "false", repeat_name(st.repeat),
+             "{\"index\":%u,\"position\":%llu%s,\"shuffle\":%s,\"repeat\":\"%s\",\"status\":\"%s\",\"queueRev\":%u%s}\n",
+             st.index, (unsigned long long)st.position, rate, st.shuffle ? "true" : "false", repeat_name(st.repeat),
              st.playing ? "playing" : "paused", st.rev, vol);
     return buf;
 }
@@ -229,10 +231,11 @@ bool decode_state(const std::string& t, PlayState& st, uint32_t& queue_rev)
     st.shuffle = shuffle == "true";
     st.repeat = repeat == "all" ? Repeat::All : repeat == "one" ? Repeat::One : Repeat::Off;
     st.playing = status == "playing";
-    uint64_t vol;
+    uint64_t vol, rate;
     st.volume = find_number(t, "volume", vol) && vol <= 255 ? int(vol) : -1;
     uint64_t gain;
     st.gain = find_number(t, "gain", gain) && (gain == 0 || gain == 1 || gain == 3) ? int(gain) : -1;
+    st.rate = find_number(t, "rate", rate) && rate <= UINT32_MAX ? uint32_t(rate) : 0;
     queue_rev = uint32_t(rev);
     return true;
 }
@@ -271,6 +274,7 @@ bool load_state(const std::string& dir, PlayState& st)
         return true;
     st.index = fs.index;
     st.position = fs.position;
+    st.rate = fs.rate;
     st.playing = fs.playing;
     return true;
 }

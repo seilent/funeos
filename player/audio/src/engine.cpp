@@ -258,9 +258,11 @@ static std::vector<uint32_t>* copy_keys(const std::vector<uint32_t>* keys)
 }
 
 void Engine::play(const std::vector<QueueEntry>& queue, uint32_t index, uint64_t frame,
-                  const std::vector<uint32_t>* keys)
+                  const std::vector<uint32_t>* keys, uint32_t rate)
 {
-    push_cmd(DecodeCmd{DecodeCmd::Play, new std::vector<QueueEntry>(queue), copy_keys(keys), index, frame, 0, false});
+    DecodeCmd c{DecodeCmd::Play, new std::vector<QueueEntry>(queue), copy_keys(keys), index, frame, 0, false};
+    c.rate = rate;
+    push_cmd(c);
 }
 
 void Engine::edit(const std::vector<QueueEntry>& queue, uint32_t current, const std::vector<uint32_t>* keys)
@@ -278,9 +280,11 @@ void Engine::seek(uint64_t frame)
     push_cmd(DecodeCmd{DecodeCmd::Seek, nullptr, nullptr, 0, frame, 0, false});
 }
 
-void Engine::seek_key(uint64_t frame, uint32_t key)
+void Engine::seek_key(uint64_t frame, uint32_t key, uint32_t rate)
 {
-    push_cmd(DecodeCmd{DecodeCmd::Seek, nullptr, nullptr, 0, frame, key, true});
+    DecodeCmd c{DecodeCmd::Seek, nullptr, nullptr, 0, frame, key, true};
+    c.rate = rate;
+    push_cmd(c);
 }
 
 void Engine::hold()
@@ -567,11 +571,13 @@ void Engine::decode_loop()
     struct Hist {
         uint32_t gen, track, key;
         uint64_t at;
+        uint32_t rate;
     } hist[32] = {};
     uint32_t hn = 0;
     bool held = false;
     uint32_t held_track = 0;
     uint64_t held_frame = 0;
+    uint32_t held_rate = 0;
     bool held_moved = false;
     int live_fd = -1;
     PcmFormat live_fmt{};
@@ -667,7 +673,7 @@ void Engine::decode_loop()
         while (!dec_out_.push(go) && !quit_)
             sleep_us(1000);
         gen = next_gen++;
-        hist[hn++ % 32] = Hist{gen, kLiveTrack, kLiveTrack, 0};
+        hist[hn++ % 32] = Hist{gen, kLiveTrack, kLiveTrack, 0, 0};
         frame = 0;
         live_eof_ = false;
         live_cur_ = c.key;
@@ -731,11 +737,15 @@ void Engine::decode_loop()
                queue[i + 1].begin_ms == queue[i].end_ms;
     };
     auto at_ms = [&](uint32_t ms) { return dec ? uint64_t(ms) * dec->format().rate / 1000 : 0; };
+    auto in_dec = [&](uint64_t at, uint32_t rate) {
+        uint32_t to = dec ? dec->format().rate : 0;
+        return rate && to && rate != to ? at * to / rate : at;
+    };
     auto begin_track = [&](uint32_t i, uint64_t at) {
         cur = i;
         gen = next_gen++;
         gain_q = queue[i].gain ? db_to_q(queue[i].gain / 100.0) : kUnityGain;
-        hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at};
+        hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec ? dec->format().rate : 0};
         frame = at;
     };
     auto preload_next = [&]() {
@@ -844,7 +854,7 @@ void Engine::decode_loop()
         if (x_done >= x_len)
             drop_tail();
     };
-    auto open_track = [&](uint32_t i, uint64_t at, bool announce) {
+    auto open_track = [&](uint32_t i, uint64_t at, uint32_t at_rate, bool announce) {
         drop_tail();
         dec.reset();
         if (spare && !xfade_ms_.load()) {
@@ -870,6 +880,7 @@ void Engine::decode_loop()
             }
             std::string err;
             dec = make_decoder(ra->current(), err, dop_.load());
+            at = in_dec(at, at_rate);
             if (dec && at_ms(queue[i].begin_ms) + at && !dec->seek(at_ms(queue[i].begin_ms) + at)) {
                 dec.reset();
                 err = "seek failed";
@@ -879,6 +890,7 @@ void Engine::decode_loop()
                 event(EngineEvent::DecodeFailed, key_of(i));
                 i++;
                 at = 0;
+                at_rate = 0;
                 announce = true;
                 continue;
             }
@@ -923,6 +935,7 @@ void Engine::decode_loop()
                     Hist* g = find_hist(gen);
                     held_track = h ? h->track : cur;
                     held_frame = h ? position() : dec && g ? g->at : 0;
+                    held_rate = h ? h->rate : dec && g ? g->rate : 0;
                     drop_tail();
                     dec.reset();
                     flush_all();
@@ -940,7 +953,7 @@ void Engine::decode_loop()
                     held = false;
                     held_ = false;
                     if (held_track < queue.size())
-                        open_track(held_track, held_frame, held_moved);
+                        open_track(held_track, held_frame, held_rate, held_moved);
                 }
             } else if (held) {
                 if (c.type == DecodeCmd::Play || c.type == DecodeCmd::Edit) {
@@ -948,6 +961,7 @@ void Engine::decode_loop()
                     flush_all();
                     held_track = c.index;
                     held_frame = c.type == DecodeCmd::Play ? c.frame : 0;
+                    held_rate = c.type == DecodeCmd::Play ? c.rate : 0;
                     held_moved = true;
                 } else if (c.type == DecodeCmd::Extend) {
                     if (keys.empty() && c.keys)
@@ -960,6 +974,7 @@ void Engine::decode_loop()
                     delete c.keys;
                 } else {
                     held_frame = c.frame;
+                    held_rate = c.rate;
                     for (uint32_t i = 0; c.has_key && i < queue.size(); i++)
                         if (key_of(i) == c.key) {
                             held_track = i;
@@ -970,7 +985,7 @@ void Engine::decode_loop()
                 take(c);
                 dec.reset();
                 flush_all();
-                open_track(c.index, c.frame, true);
+                open_track(c.index, c.frame, c.rate, true);
             } else if (c.type == DecodeCmd::Edit) {
                 uint32_t w = written();
                 take(c);
@@ -982,7 +997,7 @@ void Engine::decode_loop()
                 if (!keep) {
                     dec.reset();
                     flush_all();
-                    open_track(c.index, 0, true);
+                    open_track(c.index, 0, 0, true);
                     continue;
                 }
                 drop(keep + 1, next_gen, false);
@@ -990,7 +1005,7 @@ void Engine::decode_loop()
                     h->track = c.index;
                 if (tail_gen && keep == tail_gen) {
                     tail_gen = 0;
-                    open_track(c.index, tail_frame, false);
+                    open_track(c.index, tail_frame, 0, false);
                     continue;
                 }
                 if (keep != gen)
@@ -999,7 +1014,7 @@ void Engine::decode_loop()
                     cur = c.index;
                     preload_next();
                 } else {
-                    open_track(c.index + 1, 0, true);
+                    open_track(c.index + 1, 0, 0, true);
                 }
             } else if (c.type == DecodeCmd::Extend) {
                 if (keys.empty() && c.keys)
@@ -1018,7 +1033,7 @@ void Engine::decode_loop()
                         drop(end_gen, end_gen + 1, false);
                     end_gen = 0;
                     end_pending = false;
-                    open_track(cur, 0, true);
+                    open_track(cur, 0, 0, true);
                 }
             } else if (c.type == DecodeCmd::Seek) {
                 uint32_t w = written();
@@ -1035,12 +1050,13 @@ void Engine::decode_loop()
                 }
                 drop_tail();
                 flush_all();
-                if (dec && target && gen == target && dec->seek(at_ms(queue[cur].begin_ms) + c.frame)) {
+                uint64_t at = in_dec(c.frame, c.rate);
+                if (dec && target && gen == target && dec->seek(at_ms(queue[cur].begin_ms) + at)) {
                     gen = next_gen++;
-                    hist[hn++ % 32] = Hist{gen, cur, key_of(cur), c.frame};
-                    frame = c.frame;
+                    hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec->format().rate};
+                    frame = at;
                 } else {
-                    open_track(t, c.frame, false);
+                    open_track(t, c.frame, c.rate, false);
                 }
             }
         }
@@ -1110,7 +1126,7 @@ void Engine::decode_loop()
                     event(EngineEvent::Decoding, key_of(cur));
                     preload_next();
                 } else {
-                    open_track(cur + 1, 0, true);
+                    open_track(cur + 1, 0, 0, true);
                 }
                 continue;
             }
@@ -1164,7 +1180,7 @@ void Engine::decode_loop()
                 ring_.commit(r);
                 frame += m;
             }
-            open_track(cur + 1, 0, true);
+            open_track(cur + 1, 0, 0, true);
             continue;
         }
         bool mixed = tail != nullptr;

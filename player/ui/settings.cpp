@@ -277,7 +277,9 @@ void SettingsPage::build(int64_t now, Key keep)
         row(Key::BtCodec, "bluetooth codec", std::string(codec_word(cv)) + (info_.codec_pending ? " (pending)" : ""),
             false);
     }
-    row(Key::SampleRate, "sample rate", info_.pcm_rate ? "auto " + std::to_string(info_.pcm_rate) : "auto", true);
+    row(Key::SampleRate, "sample rate",
+        info_.pcm_rate ? "auto " + std::to_string(info_.pcm_rate) + (info_.pcm_format == "DOP" ? " DOP" : "") : "auto",
+        true);
     row(Key::Replaygain, "replaygain", kReplayGainNames[(int)prefs_.replaygain], false);
     row(Key::Crossfade, "crossfade", off_or(prefs_.crossfade_s, "s"), false);
     row(Key::Eq, "eq", info_.eq.empty() ? "off" : info_.eq, true);

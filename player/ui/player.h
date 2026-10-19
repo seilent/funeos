@@ -102,13 +102,15 @@ public:
     void set_replaygain(ReplayGain mode);
     void set_crossfade(int seconds);
     void set_crossfeed(Crossfeed c);
+    bool set_dop(bool on);
+    bool dop() const { return dop_; }
     bool continues(uint32_t prev, uint32_t row) const;
     void set_eq(const EqProfileI* p);
     uint32_t eq_applied() const { return eq_applied_; }
     bool eq_busy() const { return eq_busy_.load(); }
     void seek_ms(int64_t ms);
     int64_t duration_ms() const;
-    bool output(uint32_t& rate, fa::OutFormat& format) const;
+    bool output(uint32_t& rate, fa::OutFormat& format, bool& dop) const;
 
     bool tick(int64_t now);
     void save_now();
@@ -150,6 +152,7 @@ private:
     bool move_one(uint32_t slot, int dir);
     uint32_t resolve(uint32_t row) const;
     uint32_t current_key() const;
+    uint32_t file_rate() const;
     void save_state();
     void save_queue();
     void eq_run();
@@ -186,6 +189,8 @@ private:
     std::atomic<bool> eq_busy_{false};
     uint32_t rate_ = 0, rate_key_ = 0, last_key_ = 0;
     fa::OutFormat out_format_ = fa::OutFormat::S16;
+    bool out_dop_ = false;
+    bool dop_ = false;
     uint32_t rng_ = 1;
     uint32_t saved_rev_ = 0;
     bool queue_saved_ = false;

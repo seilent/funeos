@@ -3039,6 +3039,8 @@ int main(int argc, char** argv)
         watch(headset.fd());
     player.start_volume(jack && headset.state() == 1, prefs.get().power_on_volume, prefs.get().max_volume,
                         (int)prefs.get().output_gain);
+    if (!null_sink)
+        player.set_dop(true);
     std::string dev_play = env("FUNEOS_PLAY", "");
     if (engine && !dev_play.empty()) {
         player.set_volume(std::min(player.volume(), 60), 0);

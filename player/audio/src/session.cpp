@@ -8,7 +8,7 @@ constexpr uint32_t kAhead = 16;
 
 }
 
-void Session::feed(bool fresh, uint64_t frame)
+void Session::feed(bool fresh, uint64_t frame, uint32_t rate)
 {
     if (q_->empty())
         return;
@@ -28,10 +28,11 @@ void Session::feed(bool fresh, uint64_t frame)
     }
     cur_key_ = keys[0];
     if (fresh) {
-        eng_->play(entries, 0, frame, &keys);
+        eng_->play(entries, 0, frame, &keys, rate);
         expecting_ = true;
         pos_valid_ = false;
         start_pos_ = frame;
+        start_pos_rate_ = rate;
     } else {
         eng_->edit(entries, 0, &keys);
     }
@@ -58,7 +59,7 @@ void Session::top_up()
         eng_->extend(entries, &keys);
 }
 
-void Session::play_slot(uint32_t slot, uint64_t frame, bool paused)
+void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rate)
 {
     if (!q_->select_slot(slot))
         return;
@@ -67,7 +68,7 @@ void Session::play_slot(uint32_t slot, uint64_t frame, bool paused)
     if (paused && !eng_->paused())
         eng_->pause();
     status_ = paused ? Status::Paused : Status::Playing;
-    feed(true, frame);
+    feed(true, frame, rate);
     if (!paused && eng_->paused())
         eng_->resume();
 }
@@ -85,6 +86,7 @@ void Session::yield()
     if (status_ == Status::Stopped || yielded_)
         return;
     start_pos_ = position();
+    start_pos_rate_ = position_rate();
     pos_valid_ = false;
     expecting_ = false;
     status_ = Status::Paused;
@@ -94,7 +96,7 @@ void Session::yield()
 void Session::resume()
 {
     if (yielded_) {
-        play_slot(q_->current_slot(), start_pos_, false);
+        play_slot(q_->current_slot(), start_pos_, false, start_pos_rate_);
         if (yielded_)
             stop_all();
         return;
@@ -123,6 +125,7 @@ bool Session::next()
     if (yielded_) {
         q_->select_slot(uint32_t(s));
         start_pos_ = 0;
+        start_pos_rate_ = 0;
         return true;
     }
     play_slot(uint32_t(s), 0, status_ == Status::Paused);
@@ -137,22 +140,22 @@ void Session::prev()
     } else if (yielded_) {
         q_->select_slot(uint32_t(s));
         start_pos_ = 0;
+        start_pos_rate_ = 0;
     } else {
         play_slot(uint32_t(s), 0, status_ == Status::Paused);
     }
 }
 
-void Session::seek(uint64_t frame)
+void Session::seek(uint64_t frame, uint32_t rate)
 {
     if (status_ == Status::Stopped)
         return;
-    if (yielded_) {
-        start_pos_ = frame;
-        return;
-    }
-    eng_->seek_key(frame, cur_key_);
-    pos_valid_ = false;
     start_pos_ = frame;
+    start_pos_rate_ = rate;
+    if (yielded_)
+        return;
+    eng_->seek_key(frame, cur_key_, rate);
+    pos_valid_ = false;
 }
 
 void Session::requeue()
@@ -172,7 +175,7 @@ void Session::requeue()
 void Session::regain()
 {
     if (status_ == Status::Paused && !yielded_ && !q_->empty())
-        play_slot(q_->current_slot(), position(), true);
+        play_slot(q_->current_slot(), position(), true, position_rate());
     else
         requeue();
 }
@@ -185,6 +188,7 @@ void Session::stop_all()
     expecting_ = false;
     pos_valid_ = false;
     start_pos_ = 0;
+    start_pos_rate_ = 0;
 }
 
 void Session::handle(const EngineEvent& ev)
@@ -196,6 +200,7 @@ void Session::handle(const EngineEvent& ev)
             return;
         expecting_ = false;
         pos_valid_ = true;
+        stream_rate_ = ev.fmt.rate;
         if (q_->select_key(ev.track))
             cur_key_ = ev.track;
         top_up();
@@ -221,6 +226,7 @@ void Session::handle(const EngineEvent& ev)
             status_ = Status::Stopped;
             pos_valid_ = false;
             start_pos_ = 0;
+            start_pos_rate_ = 0;
         } else {
             top_up();
         }
@@ -242,7 +248,7 @@ void Session::restore(const PlayState& st, bool paused)
     }
     q_->set_rev(st.rev);
     if (!q_->empty())
-        play_slot(q_->current_slot(), st.position, paused);
+        play_slot(q_->current_slot(), st.position, paused, st.rate);
 }
 
 PlayState Session::snapshot() const
@@ -256,6 +262,7 @@ PlayState Session::snapshot() const
         st.order = q_->order();
     st.index = q_->current_row();
     st.position = status_ == Status::Stopped ? 0 : position();
+    st.rate = status_ == Status::Stopped ? 0 : position_rate();
     st.shuffle = q_->shuffle();
     st.repeat = q_->repeat();
     st.playing = status_ == Status::Playing;

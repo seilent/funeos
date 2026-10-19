@@ -13,13 +13,13 @@ public:
 
     Session(Engine* eng, PlayQueue* q) : eng_(eng), q_(q) {}
 
-    void play_slot(uint32_t slot, uint64_t frame, bool paused);
+    void play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rate = 0);
     void toggle();
     void pause();
     void resume();
     bool next();
     void prev();
-    void seek(uint64_t frame);
+    void seek(uint64_t frame, uint32_t rate = 0);
     void requeue();
     void regain();
     void set_gain(std::function<int32_t(uint32_t)> f) { gain_ = std::move(f); }
@@ -32,11 +32,12 @@ public:
 
     Status status() const { return status_; }
     uint64_t position() const;
+    uint32_t position_rate() const { return pos_valid_ ? stream_rate_ : start_pos_rate_; }
     bool pos_valid() const { return pos_valid_; }
     uint32_t current_key() const { return cur_key_; }
 
 private:
-    void feed(bool fresh, uint64_t frame);
+    void feed(bool fresh, uint64_t frame, uint32_t rate = 0);
     void top_up();
     void stop_all();
     QueueEntry entry(uint32_t row, int64_t prev = -1) const
@@ -59,6 +60,8 @@ private:
     bool pos_valid_ = false;
     bool yielded_ = false;
     uint64_t start_pos_ = 0;
+    uint32_t start_pos_rate_ = 0;
+    uint32_t stream_rate_ = 0;
     uint32_t fails_ = 0;
     uint32_t first_fail_ = 0;
 };

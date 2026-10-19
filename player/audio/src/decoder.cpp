@@ -1,11 +1,67 @@
 #include "decoder.h"
 #include <cstring>
+#include <fcntl.h>
+#include <unistd.h>
 
 namespace fa {
+
+namespace {
+
+class FileSource : public Source {
+public:
+    explicit FileSource(const std::string& path) : fd_(::open(path.c_str(), O_RDONLY | O_CLOEXEC))
+    {
+        if (fd_ >= 0)
+            size_ = ::lseek(fd_, 0, SEEK_END);
+    }
+    ~FileSource() override
+    {
+        if (fd_ >= 0)
+            ::close(fd_);
+    }
+    bool ok() const { return fd_ >= 0 && size_ >= 0; }
+    int64_t read(void* dst, int64_t n) override
+    {
+        int64_t got = pread(dst, n, pos_);
+        if (got > 0)
+            pos_ += got;
+        return got;
+    }
+    bool seek(int64_t pos) override
+    {
+        pos_ = pos;
+        return pos >= 0 && pos <= size_;
+    }
+    int64_t tell() const override { return pos_; }
+    int64_t size() const override { return size_; }
+    int64_t pread(void* dst, int64_t n, int64_t off) override { return ::pread(fd_, dst, size_t(n), off); }
+
+private:
+    int fd_;
+    int64_t size_ = -1, pos_ = 0;
+};
+
+}
 
 static bool is_mp3_sync(const uint8_t* b)
 {
     return b[0] == 0xff && (b[1] & 0xe0) == 0xe0 && (b[1] & 0x06) == 0x02;
+}
+
+static bool is_dsd(const uint8_t* h)
+{
+    return !memcmp(h, "DSD ", 4) || (!memcmp(h, "FRM8", 4) && !memcmp(h + 12, "DSD ", 4));
+}
+
+bool dop_file(const std::string& path)
+{
+    FileSource src(path);
+    uint8_t h[16] = {};
+    if (!src.ok() || src.pread(h, sizeof h, 0) != int64_t(sizeof h) || !is_dsd(h))
+        return false;
+    std::string err;
+    std::unique_ptr<Decoder> d = make_dsd(true);
+    return d->open(&src, err) && (d->format().pad & kDopFlag);
 }
 
 std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err, bool dop)
@@ -28,7 +84,7 @@ std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err, bool dop)
     }
     if (!memcmp(h, "MAC ", 4) || !memcmp(after, "MAC ", 4))
         d = make_ape();
-    else if (!memcmp(h, "DSD ", 4) || (!memcmp(h, "FRM8", 4) && !memcmp(h + 12, "DSD ", 4)))
+    else if (is_dsd(h))
         d = make_dsd(dop);
     else if (!memcmp(h, "fLaC", 4))
         d = make_flac();

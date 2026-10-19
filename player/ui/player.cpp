@@ -8,6 +8,7 @@
 #include <ctime>
 #include <pthread.h>
 
+#include "../audio/src/decoder.h"
 #include "../audio/src/dsdrate.h"
 #include "../audio/src/state.h"
 #include "../board/board.h"
@@ -258,6 +259,31 @@ void Player::set_crossfade(int seconds)
     eng_->set_crossfade((uint32_t)seconds * 1000);
     if (was != (seconds > 0))
         session_.requeue();
+}
+
+bool Player::set_dop(bool on)
+{
+    on = on && board::kDop;
+    if (on == dop_)
+        return false;
+    uint64_t at = eng_ ? session_.position() : 0;
+    uint32_t rate = eng_ ? session_.position_rate() : 0;
+    if (!rate)
+        rate = file_rate();
+    dop_ = on;
+    if (!eng_)
+        return false;
+    eng_->set_dop(on);
+    fa::Session::Status st = session_.status();
+    if (st == fa::Session::Status::Stopped || session_.yielded() || q_.empty())
+        return false;
+    if (!fa::dop_file(path())) {
+        session_.requeue();
+        return false;
+    }
+    session_.play_slot(q_.current_slot(), at, st == fa::Session::Status::Paused, rate);
+    rate_key_ = 0;
+    return true;
 }
 
 bool Player::continues(uint32_t prev, uint32_t row) const
@@ -647,24 +673,35 @@ void Player::seek_ms(int64_t ms)
         idle_pos_ = std::max<int64_t>(0, ms);
     if (!eng_ || q_.empty() || session_.status() == fa::Session::Status::Stopped)
         return;
-    uint32_t rate = rate_key_ == current_key() ? rate_ : 0;
-    uint32_t t = track();
-    if (!rate && t != kNone && snap_)
-        rate = snap_->track(t).depth == 1 ? fa::dsd_pcm_rate(snap_->track(t).rate) : snap_->track(t).rate;
+    uint32_t rate = session_.position_rate();
+    if (!rate)
+        rate = file_rate();
     if (rate)
-        session_.seek((uint64_t)std::max<int64_t>(0, ms) * rate / 1000);
+        session_.seek((uint64_t)std::max<int64_t>(0, ms) * rate / 1000, rate);
 }
 
-bool Player::output(uint32_t& rate, fa::OutFormat& format) const
+bool Player::output(uint32_t& rate, fa::OutFormat& format, bool& dop) const
 {
     if (!rate_ || rate_key_ != current_key())
         return false;
     rate = rate_;
     format = out_format_;
+    dop = out_dop_;
     return true;
 }
 
 uint32_t Player::current_key() const { return q_.empty() ? 0 : q_.key(q_.current_row()); }
+
+uint32_t Player::file_rate() const
+{
+    uint32_t t = track();
+    if (t == kNone || !snap_)
+        return 0;
+    const LibTrack& lt = snap_->track(t);
+    if (lt.depth != 1)
+        return lt.rate;
+    return dop_ && fa::dop_rate(lt.rate) ? fa::dop_rate(lt.rate) : fa::dsd_pcm_rate(lt.rate);
+}
 
 bool Player::tick(int64_t now)
 {
@@ -705,6 +742,7 @@ bool Player::tick(int64_t now)
                 rate_ = ev.fmt.rate;
                 rate_key_ = ev.track;
                 out_format_ = ev.sink.format;
+                out_dop_ = (ev.fmt.pad & fa::kDopFlag) != 0;
             } else if (ev.type == fa::EngineEvent::VolumeCapped) {
                 vol_ = snap_volume(std::min(vol_, board::kDopCapVolume), 0);
                 eng_->set_volume(vol_, true);
@@ -712,6 +750,10 @@ bool Player::tick(int64_t now)
             } else if (ev.type == fa::EngineEvent::DecodeFailed || ev.type == fa::EngineEvent::ReadFailed) {
                 int row = q_.row_of_key(ev.track);
                 fprintf(stderr, "funeos: %s failed: %s\n", ev.type == fa::EngineEvent::ReadFailed ? "read" : "decode",
+                        row < 0 ? "?" : q_.path((uint32_t)row).c_str());
+            } else if (ev.type == fa::EngineEvent::OpenFailed) {
+                int row = ev.gen ? q_.row_of_key(ev.track) : -1;
+                fprintf(stderr, "funeos: open failed%s: %s\n", ev.fmt.pad & fa::kDopFlag ? " (dop)" : "",
                         row < 0 ? "?" : q_.path((uint32_t)row).c_str());
             }
         }
@@ -764,6 +806,7 @@ void Player::save_state()
     fa::PlayState st;
     st.index = q_.empty() ? 0 : q_.current_row();
     st.position = session_.status() == fa::Session::Status::Stopped ? 0 : session_.position();
+    st.rate = session_.status() == fa::Session::Status::Stopped ? 0 : session_.position_rate();
     st.shuffle = q_.shuffle();
     st.repeat = q_.repeat();
     st.playing = session_.status() == fa::Session::Status::Playing;
@@ -837,10 +880,9 @@ int64_t Player::position_ms() const
 {
     if (!eng_ || q_.empty())
         return q_.empty() ? 0 : idle_pos_;
-    uint32_t rate = rate_key_ == current_key() ? rate_ : 0;
-    uint32_t t = track();
-    if (!rate && t != kNone && snap_)
-        rate = snap_->track(t).depth == 1 ? fa::dsd_pcm_rate(snap_->track(t).rate) : snap_->track(t).rate;
+    uint32_t rate = session_.position_rate();
+    if (!rate)
+        rate = file_rate();
     return rate ? (int64_t)(session_.position() * 1000 / rate) : 0;
 }
 

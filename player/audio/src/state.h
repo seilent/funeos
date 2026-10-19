@@ -12,6 +12,7 @@ struct PlayState {
     std::vector<uint32_t> order;
     uint32_t index = 0;
     uint64_t position = 0;
+    uint32_t rate = 0;
     bool shuffle = false;
     Repeat repeat = Repeat::Off;
     bool playing = false;

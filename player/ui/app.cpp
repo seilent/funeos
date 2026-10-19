@@ -1626,8 +1626,9 @@ SettingsInfo App::settings_info() const
             i.file_bits = lib->track(t).depth;
         }
         fa::OutFormat f;
-        if (player_->output(i.pcm_rate, f))
-            i.pcm_format = f == fa::OutFormat::S16 ? "S16_LE" : f == fa::OutFormat::S24 ? "S24_LE" : "S32_LE";
+        bool dop = false;
+        if (player_->output(i.pcm_rate, f, dop))
+            i.pcm_format = dop ? "DOP" : f == fa::OutFormat::S16 ? "S16_LE" : f == fa::OutFormat::S24 ? "S24_LE" : "S32_LE";
     }
     i.eq = eqs_.profile_text(eq_output());
     i.bt_role = bt_.role;

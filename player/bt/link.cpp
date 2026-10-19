@@ -76,6 +76,15 @@ void BtLink::hold_output(int64_t now)
         pipe_->detach();
 }
 
+void BtLink::route(bool alt)
+{
+    if (!route_ || !engine_)
+        return;
+    route_->use_alt(alt);
+    if (!player_ || !player_->set_dop(!alt))
+        engine_->reroute();
+}
+
 void BtLink::route_back()
 {
     reattach_path_.clear();
@@ -88,10 +97,7 @@ void BtLink::route_back()
     held_ = false;
     if (engine_)
         engine_->hold_output(false, fa::Hold::Link);
-    if (route_ && engine_) {
-        route_->use_alt(false);
-        engine_->reroute();
-    }
+    route(false);
     if (pipe_)
         pipe_->detach();
     printf("funeos: bluetooth sink lost, output back to headphones\n");
@@ -219,10 +225,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 pipe_->set_gain(gain(now));
                 pipe_->set_delay(pcm_delay_ = 0);
                 pipe_->attach(fa::PipeTarget{e.pcm_fd, e.ctl_fd, e.rate, f});
-                if (!again) {
-                    route_->use_alt(true);
-                    engine_->reroute();
-                }
+                if (!again)
+                    route(true);
                 if (held_) {
                     held_ = false;
                     engine_->hold_output(false, fa::Hold::Link);
@@ -431,10 +435,7 @@ void BtLink::set_wired(bool wired, int64_t now)
         bt_->post(c);
         skipped_path_ = src_path_;
         src_path_.clear();
-        if (route_ && engine_) {
-            route_->use_alt(false);
-            engine_->reroute();
-        }
+        route(false);
         if (pipe_)
             pipe_->detach();
         log_info("funeos: bluetooth send off, output headphones\n");

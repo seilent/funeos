@@ -74,6 +74,7 @@ struct DecodeCmd {
     uint32_t key;
     bool has_key;
     PcmFormat fmt{};
+    uint32_t rate = 0;
 };
 
 enum class Hold : uint8_t { Link = 1, Sleep = 2 };
@@ -100,11 +101,11 @@ public:
     void stop();
 
     void play(const std::vector<QueueEntry>& queue, uint32_t index, uint64_t frame = 0,
-              const std::vector<uint32_t>* keys = nullptr);
+              const std::vector<uint32_t>* keys = nullptr, uint32_t rate = 0);
     void edit(const std::vector<QueueEntry>& queue, uint32_t current, const std::vector<uint32_t>* keys = nullptr);
     void extend(const std::vector<QueueEntry>& more, const std::vector<uint32_t>* keys = nullptr);
     void seek(uint64_t frame);
-    void seek_key(uint64_t frame, uint32_t key);
+    void seek_key(uint64_t frame, uint32_t key, uint32_t rate = 0);
     void pause();
     void resume();
     void hold_output(bool on, Hold who);

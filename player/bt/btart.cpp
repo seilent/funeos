@@ -240,9 +240,11 @@ struct BtArt::State {
         cur = BtArtTarget();
     }
 
+    int64_t session_ms() const { return o.clock ? o.clock() : now_ms(); }
+
     void failed(const char* why)
     {
-        if (now_ms() - opened_at >= o.steady_ms)
+        if (session_ms() - opened_at >= o.steady_ms)
             tries = 0;
         end_session(false, why);
         schedule();
@@ -328,7 +330,7 @@ struct BtArt::State {
             return Refused;
         }
         serial++;
-        opened_at = now_ms();
+        opened_at = session_ms();
         rearmed = false;
         cur = t;
         cur.handle.clear();

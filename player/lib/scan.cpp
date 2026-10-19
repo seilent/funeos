@@ -792,6 +792,8 @@ bool Scan::walk()
         }
         for (size_t k = 0; k < files.size(); k++) {
             auto& f = files[k];
+            if (o_.on_file && o_.cancel)
+                o_.on_file(*o_.cancel);
             if (cancelled())
                 return false;
             if (!file(rel.empty() ? f.first : rel + "/" + f.first, f.first.c_str(), f.second, art, sheet_of[k])) {

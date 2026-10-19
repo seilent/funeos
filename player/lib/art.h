@@ -178,6 +178,7 @@ public:
     void lyrics(LrcJob j);
     bool take_lyrics(LrcDone& out);
     uint32_t lyric_jobs() const { return lyric_jobs_.load(); }
+    bool lyrics_idle() const { return lyric_done_.load() == lyric_jobs_.load(); }
     LyricsFound lyrics_for(const Snapshot& s, uint32_t t, const std::string& beside);
     bool held()
     {
@@ -292,7 +293,7 @@ private:
     std::deque<BackdropDone> bd_done_;
     std::deque<LrcJob> lrcs_;
     std::deque<LrcDone> lrc_done_;
-    std::atomic<uint32_t> lyric_jobs_{0};
+    std::atomic<uint32_t> lyric_jobs_{0}, lyric_done_{0};
     std::deque<UpdJob> upds_;
     std::deque<UpdDone> upd_done_;
     struct Upd {

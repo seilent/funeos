@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -18,6 +19,7 @@ struct ScanOptions {
     bool require_mount = false;
     uint64_t id_mask = ~0ull;
     const std::atomic<bool>* cancel = nullptr;
+    std::function<void(const std::atomic<bool>& cancel)> on_file;
 };
 
 enum class ScanStatus { Done, CardOut, Failed };

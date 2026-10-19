@@ -49,6 +49,7 @@ struct BtArtOptions {
     int rearm_ms = 30000;
     int close_ms = 1000;
     int stop_ms = 500;
+    std::function<int64_t()> clock;
 };
 
 bool bt_bounded(int ms, const std::function<void()>& f);

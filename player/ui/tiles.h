@@ -23,6 +23,7 @@ public:
     const Image* track(uint32_t track, int px);
     bool pump();
     size_t bytes() const { return bytes_; }
+    bool pending() const { return !pending_.empty(); }
 
 private:
     struct Entry {

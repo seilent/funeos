@@ -1219,6 +1219,7 @@ void ArtService::lrc_busy(const LrcJob& j)
             if (t < j.snap->tracks())
                 d.asked.push_back(j.snap->track(t).id);
     lrc_done_.push_back(std::move(d));
+    lyric_done_++;
 }
 
 void ArtService::update(UpdJob j)
@@ -1601,6 +1602,7 @@ void ArtService::lrc_job(LrcJob& j)
         stat_card();
     std::lock_guard<std::mutex> l(mu_);
     lrc_done_.push_back(std::move(d));
+    lyric_done_++;
 }
 
 bool ArtService::take_file(FileRead& out)

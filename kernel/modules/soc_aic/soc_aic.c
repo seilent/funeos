@@ -185,6 +185,19 @@ struct aic_stream {
 	int started;
 	u32 stop_seq;
 	u32 seen;
+	u32 moved;
+	u32 part;
+	u32 period_bytes;
+	int readout;
+	ktime_t t_prepare, t_trigger, t_work, t_enable;
+	struct {
+		s64 trigger, work, enable, report;
+		long hdelta, limit;
+		u32 moved, period;
+		unsigned long base, base_after, interrupt;
+		int state;
+	} shown;
+	struct work_struct readout_work;
 	struct aic_dma_param dma;
 	struct hrtimer timer;
 	struct mutex mutex;
@@ -593,21 +606,63 @@ static void m_dma_free_coherent(void *virt, size_t size)
 
 // --- playback timer and capture thread --------------------------------------
 
-// Every period_ns: zeroes what the DMA has played since the last tick and
-// reports a period.
+static void readout_print(struct work_struct *work)
+{
+	struct aic_stream *s = container_of(work, struct aic_stream, readout_work);
+
+	pr_info("AIC: playback start prepare 0 trigger %lld work %lld enable %lld report %lld hdelta %ld limit %ld moved %u of %u base %lu to %lu interrupt %lu state %d\n",
+		s->shown.trigger, s->shown.work, s->shown.enable, s->shown.report, s->shown.hdelta, s->shown.limit,
+		s->shown.moved, s->shown.period, s->shown.base, s->shown.base_after, s->shown.interrupt, s->shown.state);
+}
+
+static void aic_period_report(struct aic_stream *s)
+{
+	struct snd_pcm_runtime *rt = s->substream->runtime;
+
+	if (!s->readout) {
+		snd_pcm_period_elapsed(s->substream);
+		return;
+	}
+	s->readout = 0;
+	s->shown.report = ktime_ms_delta(ktime_get(), s->t_prepare);
+	s->shown.trigger = ktime_ms_delta(s->t_trigger, s->t_prepare);
+	s->shown.work = ktime_ms_delta(s->t_work, s->t_prepare);
+	s->shown.enable = ktime_ms_delta(s->t_enable, s->t_prepare);
+	s->shown.hdelta = (long)(jiffies - rt->hw_ptr_jiffies);
+	s->shown.limit = (long)(rt->hw_ptr_buffer_jiffies / 2 + 1);
+	s->shown.moved = s->moved;
+	s->shown.period = s->period_bytes;
+	s->shown.base = rt->hw_ptr_base;
+	s->shown.interrupt = rt->hw_ptr_interrupt;
+	snd_pcm_period_elapsed(s->substream);
+	s->shown.base_after = rt->hw_ptr_base;
+	s->shown.state = (int)rt->status->state;
+	schedule_work(&s->readout_work);
+}
+
 static enum hrtimer_restart aic_hrtimer_callback(struct hrtimer *timer)
 {
 	struct aic_stream *s = &aic_dev.playback;
 	dma_addr_t phys = virt_to_phys(s->dma_area);
-	u32 old = s->dma_pos, pos;
+	u32 old = s->dma_pos, pos, delta;
+	bool crossed;
 
 	hrtimer_forward(timer, hrtimer_get_expires(timer), ns_to_ktime(s->period_ns));
 	pos = get_dma_addr(s->dma.chan, phys, s->dma_range, DMA_MEM_TO_DEV) - phys;
 	if (pos == old)
 		return HRTIMER_RESTART;
 	s->dma_pos = pos;
-	if (!pos)
+	delta = (pos + s->buf_bytes - old) % s->buf_bytes;
+	s->moved += delta;
+	s->part += delta;
+	crossed = s->part >= s->period_bytes;
+	if (crossed)
+		s->part %= s->period_bytes;
+	if (!pos) {
+		if (crossed)
+			aic_period_report(s);
 		return HRTIMER_RESTART;
+	}
 	if ((int)old < (int)pos) {
 		memset(s->dma_area + old, 0, pos - old);
 		dma_cache_sync(NULL, s->dma_area + old, pos - old, DMA_TO_DEVICE);
@@ -617,7 +672,8 @@ static enum hrtimer_restart aic_hrtimer_callback(struct hrtimer *timer)
 		memset(s->dma_area, 0, pos);
 		dma_cache_sync(NULL, s->dma_area, pos, DMA_TO_DEVICE);
 	}
-	snd_pcm_period_elapsed(s->substream);
+	if (crossed)
+		aic_period_report(s);
 	return HRTIMER_RESTART;
 }
 
@@ -703,10 +759,14 @@ static int playback_start(struct aic_stream *s)
 	aic_init_playback_setting(s);
 	aic_slave_stop();
 	aic_dma_submit_cyclic(&aic_dev.playback, DMA_MEM_TO_DEV);
+	s->moved = 0;
+	s->part = 0;
+	s->readout = !!(debug & 8);
 	hrtimer_forward_now(&aic_dev.playback.timer, ns_to_ktime(aic_dev.playback.period_ns));
 	hrtimer_start_expires(&aic_dev.playback.timer, HRTIMER_MODE_ABS);
 	mutex_lock(&aic_dev.mutex);
 	aic_hal_start_playback();
+	s->t_enable = ktime_get();
 	s->started = 1;
 	mutex_unlock(&aic_dev.mutex);
 	aic_slave_start();
@@ -782,6 +842,8 @@ static void stream_work(struct work_struct *work)
 	int running, started;
 	u32 seq, seen;
 
+	if (playback)
+		s->t_work = ktime_get();
 	if (debug & 2)
 		msleep(100);
 	seq = READ_ONCE(s->stop_seq);
@@ -1020,6 +1082,7 @@ static int aic_trigger(struct snd_pcm_substream *substream, int cmd, struct snd_
 	case SNDRV_PCM_TRIGGER_START:
 	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
 	case SNDRV_PCM_TRIGGER_RESUME:
+		s->t_trigger = ktime_get();
 		WRITE_ONCE(s->running, 1);
 		break;
 	case SNDRV_PCM_TRIGGER_STOP:
@@ -1206,6 +1269,8 @@ static int aic_dma_pcm_hw_params(struct snd_pcm_substream *substream,
 	}
 
 	s->period_ns = period_ns;
+	s->period_bytes = s->period_frames * s->frame_bytes;
+	s->part = 0;
 	s->dma_pos = 0;
 	s->read_pos = 0;
 	s->avail = 0;
@@ -1230,9 +1295,11 @@ static int aic_dma_pcm_hw_free(struct snd_pcm_substream *substream)
 
 static int aic_dma_pcm_prepare(struct snd_pcm_substream *substream)
 {
-	bool waited = flush_work(substream->stream == SNDRV_PCM_STREAM_PLAYBACK ?
-				 &aic_dev.playback.work : &aic_dev.capture.work);
+	bool playback = substream->stream == SNDRV_PCM_STREAM_PLAYBACK;
+	bool waited = flush_work(playback ? &aic_dev.playback.work : &aic_dev.capture.work);
 
+	if (playback)
+		aic_dev.playback.t_prepare = ktime_get();
 	if (debug & 1)
 		pr_info("AIC: prepare flush %d\n", waited);
 	return 0;
@@ -1335,6 +1402,7 @@ static int aic_probe(struct platform_device *pdev)
 	hrtimer_init(&aic_dev.capture.timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	aic_dev.capture.timer.function = aic_hrtimer_callback;
 	INIT_WORK(&aic_dev.playback.work, stream_work);
+	INIT_WORK(&aic_dev.playback.readout_work, readout_print);
 	INIT_WORK(&aic_dev.capture.work, stream_work);
 	aic_dev.wq = create_singlethread_workqueue("aic_work");
 	mutex_init(&aic_dev.mutex);
@@ -1367,6 +1435,7 @@ static int aic_remove(struct platform_device *pdev)
 
 	destroy_workqueue(aic_dev.wq);
 	hrtimer_cancel(&aic_dev.playback.timer);
+	cancel_work_sync(&aic_dev.playback.readout_work);
 	snd_soc_unregister_platform(&pdev->dev);
 	snd_soc_unregister_component(&pdev->dev);
 	m_gpio_free(PIN_RX_DATA);

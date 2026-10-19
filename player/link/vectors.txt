@@ -10,7 +10,7 @@ dec hello 0.body.minor 0
 dec hello 0.body.appVersion 0.1.0
 act hello accept
 vec hello_reply dev
-hex hello_reply 7400010101000104004644435002020001000302000a000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
+hex hello_reply 7400010101000104004644435002020001000302000b000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
 hex hello_reply 090200e0010a0400004000000b0400307500000c0400881300000d0800ff7f0000000000000e0400070000000f04000300000010040004000000
 re hello_reply hello
 dec hello_reply 0.len 116
@@ -19,7 +19,7 @@ dec hello_reply 0.flags 0x01
 dec hello_reply 0.seq 1
 dec hello_reply 0.body.magic 1346585670
 dec hello_reply 0.body.major 1
-dec hello_reply 0.body.minor 10
+dec hello_reply 0.body.minor 11
 dec hello_reply 0.body.board ap80
 dec hello_reply 0.body.version 20261016.9d125d2
 dec hello_reply 0.body.screenW 360
@@ -2483,3 +2483,29 @@ dec state_clock 0.body.cardFreeMiB 1000
 dec state_clock 0.body.cardTotalMiB 30000
 dec state_clock 0.body.sentMs 4000103
 act state_clock accept
+vec lib_album_artist dev
+hex lib_album_artist 9b0015000b00010400070000000201000103000008040004000000040400000000000504000200000006010000073400010a00476c6173732042697264020400
+hex lib_album_artist 0c000000030800c900000000000000040300323031060c004b697269652048616e616e6f073a00010d0047726561746573742048697473020400100000000308
+hex lib_album_artist 00f501000000000000040300353031060f00766172696f75732061727469737473
+dec lib_album_artist 0.len 155
+dec lib_album_artist 0.type LIB
+dec lib_album_artist 0.flags 0x00
+dec lib_album_artist 0.seq 11
+dec lib_album_artist 0.body.libRev 7
+dec lib_album_artist 0.body.view albums
+dec lib_album_artist 0.body.parent
+dec lib_album_artist 0.body.snapRev 4
+dec lib_album_artist 0.body.offset 0
+dec lib_album_artist 0.body.total 2
+dec lib_album_artist 0.body.more false
+dec lib_album_artist 0.body.row[0].name Glass Bird
+dec lib_album_artist 0.body.row[0].count 12
+dec lib_album_artist 0.body.row[0].first 201
+dec lib_album_artist 0.body.row[0].key 201
+dec lib_album_artist 0.body.row[0].artist Kirie Hanano
+dec lib_album_artist 0.body.row[1].name Greatest Hits
+dec lib_album_artist 0.body.row[1].count 16
+dec lib_album_artist 0.body.row[1].first 501
+dec lib_album_artist 0.body.row[1].key 501
+dec lib_album_artist 0.body.row[1].artist various artists
+act lib_album_artist accept

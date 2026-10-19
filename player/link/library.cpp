@@ -178,6 +178,7 @@ void LinkView::album_row(uint32_t a, LinkRow& out) const
 {
     const LibAlbum& al = s_->album(a);
     out.name = s_->str(al.title);
+    out.artist = s_->str(al.artist);
     out.count = al.count;
     out.has_first = al.count > 0;
     out.first = out.has_first ? s_->track(s_->album_track(al.first)).id : 0;

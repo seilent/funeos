@@ -41,7 +41,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "10"},
+    {"minor", "11"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -480,18 +480,19 @@ inline constexpr Tag kTags[] = {
     {"LibRow", 3, "first", "u64", Kind::U64, false},
     {"LibRow", 4, "key", "str", Kind::Str, false},
     {"LibRow", 5, "mbid", "str", Kind::Str, false},
+    {"LibRow", 6, "artist", "str", Kind::Str, false},
     {"ImgEntry", 1, "name", "str", Kind::Str, false},
     {"ImgEntry", 2, "mbid", "str", Kind::Str, false},
     {"ImgEntry", 3, "origin", "IMG_ORIGIN", Kind::Enum, true},
     {"LyrLine", 1, "ms", "u32", Kind::U32, false},
     {"LyrLine", 2, "text", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 252;
+inline constexpr int kTagCount = 253;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 10;
+inline constexpr int64_t minor = 11;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1069,6 +1070,7 @@ inline constexpr uint8_t count = 2;
 inline constexpr uint8_t first = 3;
 inline constexpr uint8_t key = 4;
 inline constexpr uint8_t mbid = 5;
+inline constexpr uint8_t artist = 6;
 }
 namespace ImgEntry {
 inline constexpr uint8_t name = 1;

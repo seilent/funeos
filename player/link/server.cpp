@@ -682,6 +682,8 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
         w.str(r::key, row.key);
         if (!row.mbid.empty())
             w.str(r::mbid, row.mbid);
+        if (!row.artist.empty())
+            w.str(r::artist, row.artist);
     }, now);
     log_info("funeos: companion LIB view %u parent '%s' rows %u to %u of %u\n", view, parent.c_str(),
              (unsigned)offset, at, v.total());

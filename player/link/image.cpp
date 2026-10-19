@@ -21,9 +21,18 @@ uint8_t err_of(PushCode c)
         return proto::err::noSpace;
     case PushCode::Refused:
         return proto::err::refused;
+    case PushCode::NotFound:
+        return proto::err::notFound;
     default:
         return proto::err::busy;
     }
+}
+
+uint8_t origin_bit(const LinkBody& b)
+{
+    if (!b.has("origin"))
+        return 0;
+    return b.u("origin") == proto::val::IMG_ORIGIN::phone ? kOriginPhone : kOriginLibrary;
 }
 
 uint8_t abort_of(PushCode c)
@@ -84,6 +93,7 @@ void LinkServer::image(Peer& p, LinkCommand& c, int64_t now)
         j.head.wrong = c.body.u("wrongArtist") != 0;
         j.head.source = c.body.str("source");
         j.head.credit = c.body.str("credit");
+        j.head.origin = origin_bit(c.body);
         log_info("funeos: companion IMG_BEGIN %s %u bytes, push %u\n", j.head.name.c_str(), j.head.total, j.push);
         break;
     case m::IMG_DATA: {
@@ -112,6 +122,15 @@ void LinkServer::image(Peer& p, LinkCommand& c, int64_t now)
         }
         j.kind = PushJob::Del;
         j.name = c.body.str("name");
+        break;
+    case m::IMG_TAG:
+        if (c.body.str("name").empty() || !c.body.has("origin")) {
+            p.s->fail(c, proto::err::badValue, "bad value", now);
+            return;
+        }
+        j.kind = PushJob::Tag;
+        j.name = c.body.str("name");
+        j.head.origin = origin_bit(c.body);
         break;
     default:
         return;
@@ -174,7 +193,8 @@ void LinkServer::image_done(PushDone& d, int64_t now)
         uint32_t total = (uint32_t)d.entries.size(), from = std::min(q.offset, total), n = 0;
         while (from + n < total && n < q.count) {
             const ArtistEntry& a = d.entries[from + n];
-            size_t size = 6 + a.name.size() + (a.mbid.empty() ? 0 : 3 + a.mbid.size());
+            size_t size = 6 + a.name.size() + (a.mbid.empty() ? 0 : 3 + a.mbid.size()) +
+                          4 * (size_t)(((a.origin & kOriginLibrary) != 0) + ((a.origin & kOriginPhone) != 0));
             if (n > 0 && used + size > cap)
                 break;
             used += size;
@@ -186,6 +206,10 @@ void LinkServer::image_done(PushDone& d, int64_t now)
             r.str(e::name, d.entries[i].name);
             if (!d.entries[i].mbid.empty())
                 r.str(e::mbid, d.entries[i].mbid);
+            if (d.entries[i].origin & kOriginLibrary)
+                r.u8(e::origin, proto::val::IMG_ORIGIN::library);
+            if (d.entries[i].origin & kOriginPhone)
+                r.u8(e::origin, proto::val::IMG_ORIGIN::phone);
             w.rec(t::entry, r);
         }
         w.u64(t::bytes, d.bytes).u64(t::cap, d.cap);

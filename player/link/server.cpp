@@ -344,7 +344,7 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         return update(*p, c, now);
     if (library(*p, c, now))
         return;
-    if (c.type >= m::IMG_BEGIN && c.type <= m::IMG_ABORT)
+    if ((c.type >= m::IMG_BEGIN && c.type <= m::IMG_ABORT) || c.type == m::IMG_TAG)
         return image(*p, c, now);
     if (c.type != m::TRANSPORT && c.type != m::VOLUME)
         return;
@@ -754,7 +754,7 @@ uint64_t link_features(bool art)
                  1ull << f::eqPresets;
     if (art)
         m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock |
-             1ull << f::lyricsGet | 1ull << f::artPick;
+             1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin;
     return m;
 }
 

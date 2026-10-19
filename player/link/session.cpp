@@ -49,6 +49,8 @@ int group_of(uint8_t type)
     case m::IMG_DEL:
     case m::IMG_ABORT:
         return proto::feature::image;
+    case m::IMG_TAG:
+        return proto::feature::imgOrigin;
     case m::ART_GET:
         return proto::feature::art;
     case m::LYR_GET:

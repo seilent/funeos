@@ -1,6 +1,8 @@
 #include "library.h"
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <climits>
 #include <cstdio>
 #include <cstring>
@@ -76,8 +78,22 @@ void Library::hold(bool on)
     held_ = on;
     cancel_ = on;
     cv_.notify_all();
-    if (on)
-        cv_.wait(l, [this] { return !scanning_.load(); });
+    if (!on)
+        return;
+    cv_.wait(l, [this] { return !scanning_.load(); });
+    done_ = ArtistKeys{};
+    done_ready_ = false;
+}
+
+bool Library::take_done(ArtistKeys& out)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (!done_ready_)
+        return false;
+    out = std::move(done_);
+    done_ = ArtistKeys{};
+    done_ready_ = false;
+    return true;
 }
 
 std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest, std::shared_ptr<const Folders>* folders)
@@ -170,11 +186,23 @@ void Library::run()
             nw = newest_albums(*next, o_.data_dir, kNewest);
             fs = Folders::build(*next, o_.data_dir + "/" + kPathsFile);
         }
-        if (next && st.status == ScanStatus::Done)
+        ArtistKeys keys;
+        bool done = next && st.status == ScanStatus::Done;
+        if (done) {
             publish_lists(build_playlists(*next, o_.data_dir, o_.root, st.playlists));
+            auto t0 = std::chrono::steady_clock::now();
+            keys = artist_keys(*next);
+            log_info("funeos: scan artist keys %zu kept, %zu old in %lld ms\n", keys.keep.size(), keys.old.size(),
+                     (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0)
+                         .count());
+        }
         {
             std::lock_guard<std::mutex> l(mu_);
             last_ = st;
+            if (done) {
+                done_ = std::move(keys);
+                done_ready_ = true;
+            }
             if (fresh) {
                 ready_ = next;
                 newest_.swap(nw);
@@ -190,6 +218,38 @@ void Library::run()
         if (fresh || (next && st.status == ScanStatus::Done))
             signal_fd(efd_);
     }
+}
+
+std::vector<std::string> old_track_artists(const Snapshot& s, uint32_t track)
+{
+    const LibTrack& tr = s.track(track);
+    return split_artists({s.str(tr.artist)}, tr.album < s.albums() ? s.str(s.album(tr.album).artist) : "");
+}
+
+ArtistKeys artist_keys(const Snapshot& s)
+{
+    ArtistKeys k;
+    k.keep.reserve(s.artists());
+    for (uint32_t i = 0; i < s.artists(); i++)
+        k.keep.push_back(artist_key(s.str(s.artist(i).name)));
+    std::vector<std::array<uint32_t, 3>> pairs;
+    pairs.reserve(s.tracks());
+    for (uint32_t i = 0; i < s.tracks(); i++) {
+        const LibTrack& tr = s.track(i);
+        pairs.push_back({tr.artist, tr.album < s.albums() ? s.album(tr.album).artist : kNone, i});
+    }
+    std::sort(pairs.begin(), pairs.end());
+    pairs.erase(std::unique(pairs.begin(), pairs.end(),
+                            [](const auto& a, const auto& b) { return a[0] == b[0] && a[1] == b[1]; }),
+                pairs.end());
+    for (const auto& p : pairs)
+        for (const std::string& n : old_track_artists(s, p[2]))
+            k.old.push_back(artist_key(n));
+    std::sort(k.keep.begin(), k.keep.end());
+    k.keep.erase(std::unique(k.keep.begin(), k.keep.end()), k.keep.end());
+    std::sort(k.old.begin(), k.old.end());
+    k.old.erase(std::unique(k.old.begin(), k.old.end()), k.old.end());
+    return k;
 }
 
 std::vector<uint32_t> newest_albums(const Snapshot& s, const std::string& dir, size_t n)

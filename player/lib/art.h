@@ -85,7 +85,7 @@ struct FileRead {
 };
 
 struct PushJob {
-    enum Kind : uint8_t { Begin, Data, End, List, Del };
+    enum Kind : uint8_t { Begin, Data, End, List, Del, Tag };
     Kind kind = Begin;
     uint32_t id = 0, push = 0, offset = 0, crc = 0;
     ImgHead head;
@@ -203,6 +203,7 @@ public:
     bool take_file(FileRead& out);
     void set_artists(int w, int h, uint32_t chunk, uint32_t max_bytes, uint64_t cap);
     void push(PushJob j);
+    void prune(ArtistKeys k);
     bool take_push(PushDone& out);
     size_t push_backlog() const { return backlog_.load(); }
     void backdrop(uint64_t key, uint32_t crc, uint64_t keep = 0);
@@ -251,6 +252,7 @@ private:
     void post(ArtResult r);
     void wake();
     void push_job(PushJob& j);
+    void prune_job(const ArtistKeys& k);
     void push_busy(const PushJob& j);
     void decode_backdrop_job(uint64_t key, uint32_t crc);
     void stat_card();
@@ -285,6 +287,7 @@ private:
     std::vector<Bad> bad_;
     ArtistStore store_;
     std::deque<PushJob> pushes_;
+    ArtistKeys prune_;
     std::deque<PushDone> push_done_;
     std::deque<BackdropDone> bd_done_;
     std::deque<LrcJob> lrcs_;
@@ -312,7 +315,8 @@ private:
     uint32_t active_push_ = 0, failed_push_ = 0;
     PushCode failed_code_ = PushCode::Ok;
     std::atomic<size_t> backlog_{0};
-    bool artists_ = false, reindex_ = false, keys_new_ = false, bd_pending_ = false;
+    bool artists_ = false, reindex_ = false, keys_new_ = false, bd_pending_ = false, prune_due_ = false;
+    bool origin_flush_ = false;
     bool quit_ = false, sync_ = false, held_ = false, busy_ = false;
     int efd_ = -1;
     std::atomic<uint32_t> decoded_{0}, bd_decoded_{0};

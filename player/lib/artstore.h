@@ -8,14 +8,20 @@
 namespace fd {
 
 constexpr size_t kArtMetaBytes = 256;
+constexpr uint8_t kOriginLibrary = 1, kOriginPhone = 2;
 
-enum class PushCode : uint8_t { Ok, Crc, TooBig, BadValue, NoSpace, Busy, WriteError, Refused };
+struct ArtistKeys {
+    std::vector<uint64_t> keep, old;
+};
+
+enum class PushCode : uint8_t { Ok, Crc, TooBig, BadValue, NoSpace, Busy, WriteError, Refused, NotFound };
 
 struct ImgHead {
     std::string name, mbid, source, credit;
     uint32_t total = 0, crc = 0;
     int w = 0, h = 0;
     bool wrong = false;
+    uint8_t origin = 0;
 };
 
 struct ArtistEntry {
@@ -24,6 +30,7 @@ struct ArtistEntry {
     uint32_t crc = 0, size = 0;
     int64_t mtime = 0;
     bool wrong = false;
+    uint8_t origin = 0;
 };
 
 uint64_t artist_key(std::string_view name);
@@ -40,6 +47,13 @@ public:
     PushCode data(uint32_t offset, const uint8_t* p, size_t n);
     PushCode end(uint32_t crc);
     bool remove(const std::string& name);
+    bool tag(const std::string& name, uint8_t bits);
+    uint8_t origin(uint64_t key) const;
+    std::vector<ArtistEntry> listed() const;
+    uint32_t prune(const std::vector<uint64_t>& keep, const std::vector<uint64_t>& old, uint64_t& bytes);
+    bool origins_dirty() const { return origins_dirty_; }
+    bool origins_due() const { return origins_dirty_ && !origins_failed_; }
+    bool flush_origins();
     void touch(uint64_t key, int64_t now_s);
     bool pushing() const { return cur_ != 0; }
     const std::vector<ArtistEntry>& entries() const { return entries_; }
@@ -62,6 +76,9 @@ private:
     void evict(uint64_t keep);
     bool cut(Part& p, uint32_t len);
     bool write_info(const ArtistEntry& e);
+    void add_origin(uint64_t key, uint8_t bits);
+    void drop_origin(uint64_t key);
+    void load_origins();
 
     std::string art_;
     int w_ = 0, h_ = 0;
@@ -70,6 +87,8 @@ private:
     int fd_ = -1;
     std::vector<Part> parts_;
     std::vector<ArtistEntry> entries_;
+    std::vector<std::pair<uint64_t, uint8_t>> origins_;
+    bool origins_dirty_ = false, origins_failed_ = false;
 };
 
 }

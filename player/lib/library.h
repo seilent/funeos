@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "folders.h"
+#include "artstore.h"
 #include "index.h"
 #include "persist.h"
 #include "playlists.h"
@@ -15,6 +16,8 @@
 namespace fd {
 
 std::vector<uint32_t> newest_albums(const Snapshot& s, const std::string& dir, size_t n);
+std::vector<std::string> old_track_artists(const Snapshot& s, uint32_t track);
+ArtistKeys artist_keys(const Snapshot& s);
 
 struct Genre {
     uint32_t name, count;
@@ -36,6 +39,7 @@ public:
     std::shared_ptr<const Snapshot> take(std::vector<uint32_t>* newest = nullptr,
                                          std::shared_ptr<const Folders>* folders = nullptr);
     std::shared_ptr<const PlaylistSet> take_playlists();
+    bool take_done(ArtistKeys& out);
     bool scanning() const { return scanning_.load(); }
     int found() const { return found_.load(); }
     ScanStats last() const;
@@ -54,6 +58,8 @@ private:
     std::shared_ptr<const Folders> folders_;
     std::shared_ptr<const PlaylistSet> lists_;
     ScanStats last_;
+    ArtistKeys done_;
+    bool done_ready_ = false;
     bool quit_ = false, want_ = false, held_ = false;
     std::atomic<bool> cancel_{false};
     std::atomic<bool> scanning_{false};

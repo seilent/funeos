@@ -19,6 +19,7 @@ namespace {
 
 constexpr char kInfoMagic[6] = {'F', 'D', 'A', 'R', 'T', '3'};
 constexpr char kInfoMagic2[6] = {'F', 'D', 'A', 'R', 'T', '2'};
+constexpr char kOriginMagic[6] = {'F', 'D', 'O', 'R', 'G', '1'};
 constexpr size_t kMaxParts = 4;
 constexpr int64_t kTouchFrom = 1735689600;
 
@@ -270,6 +271,140 @@ void ArtistStore::rebuild()
     closedir(d);
     std::sort(entries_.begin(), entries_.end(),
               [](const ArtistEntry& a, const ArtistEntry& b) { return a.key < b.key; });
+    load_origins();
+}
+
+void ArtistStore::load_origins()
+{
+    origins_.clear();
+    origins_dirty_ = origins_failed_ = false;
+    std::vector<uint8_t> b;
+    std::string path = art_ + "/origin.bin";
+    if (!read_file(path, b, 1u << 22)) {
+        if (access(path.c_str(), F_OK) == 0)
+            fprintf(stderr, "funeos: art origin read failed: %s\n", strerror(errno ? errno : EIO));
+        return;
+    }
+    uint32_t n = 0;
+    if (b.size() >= 10)
+        memcpy(&n, b.data() + 6, 4);
+    if (b.size() < 10 || memcmp(b.data(), kOriginMagic, 6) != 0 || b.size() != 10 + (size_t)n * 9) {
+        fprintf(stderr, "funeos: art origin read failed: %zu bytes, not an FDORG1 table\n", b.size());
+        return;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        uint64_t key;
+        memcpy(&key, b.data() + 10 + (size_t)i * 9, 8);
+        uint8_t bits = b[10 + (size_t)i * 9 + 8] & (kOriginLibrary | kOriginPhone);
+        auto at = std::lower_bound(entries_.begin(), entries_.end(), key,
+                                   [](const ArtistEntry& e, uint64_t k) { return e.key < k; });
+        bool stored = at != entries_.end() && at->key == key;
+        if (!bits || !stored) {
+            origins_dirty_ = true;
+            continue;
+        }
+        origins_.push_back({key, bits});
+    }
+    std::sort(origins_.begin(), origins_.end());
+}
+
+void ArtistStore::add_origin(uint64_t key, uint8_t bits)
+{
+    if (!bits)
+        return;
+    auto it = std::lower_bound(origins_.begin(), origins_.end(), std::make_pair(key, (uint8_t)0));
+    if (it != origins_.end() && it->first == key) {
+        if ((it->second | bits) == it->second)
+            return;
+        it->second |= bits;
+    } else {
+        origins_.insert(it, {key, bits});
+    }
+    origins_dirty_ = true;
+    origins_failed_ = false;
+}
+
+void ArtistStore::drop_origin(uint64_t key)
+{
+    auto it = std::lower_bound(origins_.begin(), origins_.end(), std::make_pair(key, (uint8_t)0));
+    if (it == origins_.end() || it->first != key)
+        return;
+    origins_.erase(it);
+    origins_dirty_ = true;
+    origins_failed_ = false;
+}
+
+uint8_t ArtistStore::origin(uint64_t key) const
+{
+    auto it = std::lower_bound(origins_.begin(), origins_.end(), std::make_pair(key, (uint8_t)0));
+    return it != origins_.end() && it->first == key ? it->second : 0;
+}
+
+std::vector<ArtistEntry> ArtistStore::listed() const
+{
+    std::vector<ArtistEntry> v = entries_;
+    for (ArtistEntry& e : v)
+        e.origin = origin(e.key);
+    return v;
+}
+
+bool ArtistStore::flush_origins()
+{
+    if (!origins_dirty_)
+        return true;
+    std::vector<uint8_t> b(kOriginMagic, kOriginMagic + 6);
+    uint32_t n = (uint32_t)origins_.size();
+    b.resize(10 + (size_t)n * 9);
+    memcpy(b.data() + 6, &n, 4);
+    for (uint32_t i = 0; i < n; i++) {
+        memcpy(b.data() + 10 + (size_t)i * 9, &origins_[i].first, 8);
+        b[10 + (size_t)i * 9 + 8] = origins_[i].second;
+    }
+    std::string path = art_ + "/origin.bin";
+    errno = 0;
+    if (!mkdirs(art_) || !write_atomic(path, b.data(), b.size(), path + ".tmp")) {
+        fprintf(stderr, "funeos: art origin write failed: %s\n", strerror(errno ? errno : EIO));
+        origins_failed_ = true;
+        return false;
+    }
+    origins_dirty_ = origins_failed_ = false;
+    return true;
+}
+
+bool ArtistStore::tag(const std::string& name, uint8_t bits)
+{
+    uint64_t key = artist_key(name);
+    auto it = std::lower_bound(entries_.begin(), entries_.end(), key,
+                               [](const ArtistEntry& e, uint64_t k) { return e.key < k; });
+    if (it == entries_.end() || it->key != key)
+        return false;
+    add_origin(key, bits);
+    return true;
+}
+
+uint32_t ArtistStore::prune(const std::vector<uint64_t>& keep, const std::vector<uint64_t>& old, uint64_t& bytes)
+{
+    uint32_t n = 0;
+    bytes = 0;
+    for (auto it = entries_.begin(); it != entries_.end();) {
+        uint8_t bits = origin(it->key);
+        bool kept = std::binary_search(keep.begin(), keep.end(), it->key);
+        bool gone = !trim(it->name).empty() && !kept &&
+                    (bits == kOriginLibrary || (!bits && std::binary_search(old.begin(), old.end(), it->key)));
+        if (!gone) {
+            ++it;
+            continue;
+        }
+        std::string jpg = image_path(it->key);
+        unlink(jpg.c_str());
+        unlink((jpg.substr(0, jpg.size() - 4) + ".inf").c_str());
+        fsync_dir(dir_of(jpg));
+        drop_origin(it->key);
+        bytes += it->size;
+        n++;
+        it = entries_.erase(it);
+    }
+    return n;
 }
 
 ArtistStore::Part* ArtistStore::part(uint64_t key)
@@ -330,6 +465,8 @@ PushCode ArtistStore::begin(const ImgHead& in, uint32_t& offset, uint32_t& prefi
     if (h.w != w_ || h.h != h_)
         return PushCode::BadValue;
     uint64_t key = artist_key(h.name);
+    if (std::any_of(entries_.begin(), entries_.end(), [&](const ArtistEntry& e) { return e.key == key; }))
+        add_origin(key, h.origin);
     for (ArtistEntry& e : entries_)
         if (e.key == key && e.crc == h.crc && e.size == h.total) {
             if (!same_meta(e, h)) {
@@ -497,6 +634,7 @@ PushCode ArtistStore::end(uint32_t crc)
     entries_.insert(std::upper_bound(entries_.begin(), entries_.end(), e,
                                      [](const ArtistEntry& a, const ArtistEntry& b) { return a.key < b.key; }),
                     e);
+    add_origin(key, head.origin);
     evict(key);
     return PushCode::Ok;
 }
@@ -516,6 +654,7 @@ void ArtistStore::evict(uint64_t keep)
         unlink(jpg.c_str());
         unlink((jpg.substr(0, jpg.size() - 4) + ".inf").c_str());
         total -= old->size;
+        drop_origin(old->key);
         entries_.erase(old);
     }
 }
@@ -544,6 +683,7 @@ bool ArtistStore::remove(const std::string& name)
     unlink(jpg.c_str());
     unlink((jpg.substr(0, jpg.size() - 4) + ".inf").c_str());
     fsync_dir(dir_of(jpg));
+    drop_origin(key);
     entries_.erase(it);
     return true;
 }

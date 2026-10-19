@@ -3162,6 +3162,9 @@ int main(int argc, char** argv)
                            snap->artists());
                     app.set_library(snap, std::move(newest), std::move(folders));
                 }
+                ArtistKeys keys;
+                if (library.take_done(keys))
+                    art.prune(std::move(keys));
                 if (std::shared_ptr<const PlaylistSet> pl = library.take_playlists()) {
                     log_info("funeos: %zu playlists\n", pl->lists.size());
                     app.set_playlists(pl);

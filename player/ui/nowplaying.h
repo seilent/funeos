@@ -3,6 +3,7 @@
 #include <string>
 
 #include "../core/input.h"
+#include "../core/press.h"
 #include "../core/scroll.h"
 #include "../core/tween.h"
 #include "../gfx/canvas.h"
@@ -57,6 +58,8 @@ public:
     bool idle() const { return idle_; }
     void cancel_touch()
     {
+        for (Press& p : press_)
+            p.drop();
         touch_down_ = swallow_ = false;
         seek_dirty_ = seek_dirty_ || seeking_;
         seeking_ = false;
@@ -123,6 +126,14 @@ public:
     bool title_focused() const { return title_focus_; }
     bool title_pressed() const;
     bool backdrop_pressed() const;
+    void hold_presses(int64_t now)
+    {
+        for (Press& p : press_)
+            p.hold(now);
+    }
+    const Press& press(int i) const { return press_[i]; }
+    int64_t press_due(int64_t now) const;
+    static constexpr int kBackPress = 3;
 
     static constexpr int kNoLyrics = -2;
     struct ColumnRow {
@@ -155,6 +166,10 @@ private:
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
     void draw_status_bar(Canvas& c, int64_t now);
     void toggle_ring(int i, int64_t now);
+    int ring_hit(fx x, fx y) const;
+    void press_down(fx x, fx y, int64_t now);
+    void release_presses(bool tap, int64_t now);
+    bool pressing(int64_t now) const;
     Act lyrics_event(const Event& e, int64_t now);
     fx idle_alpha(int64_t now) const { return idle_fade_.at(now); }
     bool swapping(int64_t now) const;
@@ -252,6 +267,7 @@ private:
     int64_t next_tick_ = -1;
     bool touch_down_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
+    Press press_[4];
     bool seeking_ = false, seek_dirty_ = false;
     std::shared_ptr<const Image> bd_;
     std::unique_ptr<Buffer> bd_old_, bd_new_;

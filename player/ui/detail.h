@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "../core/input.h"
+#include "../core/press.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
@@ -69,11 +70,31 @@ public:
         touch_list_ = touch_down_ = false;
         pane().cancel();
     }
+    virtual bool pressing(int64_t now) const
+    {
+        (void)now;
+        return false;
+    }
+    virtual void hold_presses(int64_t now) { (void)now; }
+    virtual int64_t press_due(int64_t now) const
+    {
+        (void)now;
+        return -1;
+    }
+    virtual void key_down(int64_t now) { (void)now; }
+    virtual void key_up(int64_t now) { (void)now; }
 
 protected:
     virtual void draw_content(Canvas& c, int64_t now, bool hide_focus) = 0;
     virtual Rect content_rect() const = 0;
-    void draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused, int64_t swap_e = 1 << 30);
+    virtual Rect draw_press(Canvas& c, int64_t now)
+    {
+        (void)c;
+        (void)now;
+        return {};
+    }
+    void draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused, int64_t swap_e = 1 << 30,
+                   fx press = kOne);
     Act list_touch(const Event& e, int64_t now, int& row);
 
     Fonts& fonts_;
@@ -121,16 +142,30 @@ public:
     void cancel_touch() override
     {
         touch_ring_ = -1;
+        for (Press& p : press_)
+            p.drop();
         DetailPage::cancel_touch();
     }
+    bool pressing(int64_t now) const override;
+    void hold_presses(int64_t now) override
+    {
+        for (Press& p : press_)
+            p.hold(now);
+    }
+    int64_t press_due(int64_t now) const override;
+    void key_down(int64_t now) override;
+    void key_up(int64_t now) override;
+    const Press& press(int i) const { return press_[i]; }
     bool row_target(Kind& k, uint32_t& index) const;
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
     Rect content_rect() const override;
+    Rect draw_press(Canvas& c, int64_t now) override;
 
 private:
     void load(uint32_t artist);
+    void draw_rings(Canvas& c, int64_t now, bool hide_focus);
     void draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused);
     Act activate();
     void draw_motion(Canvas& c, int64_t now);
@@ -148,6 +183,7 @@ private:
     bool on_rings_ = true;
     int ring_ = 0;
     int touch_ring_ = -1;
+    Press press_[3];
     int64_t swap_at_[3] = {-1000000, -1000000, -1000000};
     int64_t now_ = 0;
 };
@@ -186,10 +222,21 @@ public:
     pos64 text_rise() const;
     pos64 text_x() const;
     pos64 rows_top() const { return art_top() + art_side() + tok::albumRowsGap; }
+    void cancel_touch() override
+    {
+        touch_back_ = false;
+        back_press_.drop();
+        DetailPage::cancel_touch();
+    }
+    bool pressing(int64_t now) const override { return back_press_.stale(now); }
+    void hold_presses(int64_t now) override { back_press_.hold(now); }
+    int64_t press_due(int64_t now) const override { return back_press_.due(now); }
+    const Press& back_press() const { return back_press_; }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
     Rect content_rect() const override;
+    Rect draw_press(Canvas& c, int64_t now) override;
 
 private:
     void load(uint32_t album);
@@ -202,6 +249,7 @@ private:
     uint64_t key_ = 0;
     const int* battery_ = nullptr;
     int battery_drawn_ = -2;
+    PlayState ps_drawn_ = PlayState::None;
     const bool* bt_glyph_ = nullptr;
     bool bt_drawn_ = false;
     const int* wifi_glyph_ = nullptr;
@@ -213,6 +261,7 @@ private:
     TrackRows rows_;
     ListView list_;
     bool touch_back_ = false;
+    Press back_press_;
 };
 
 class QueueRows : public ListModel {
@@ -261,7 +310,7 @@ private:
     int64_t count_at_ = -1;
 };
 
-void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus);
+void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus, fx press = kOne);
 bool back_ring_hit(fx x, fx y);
 std::vector<std::string> wrap_lines(Fonts& f, const TextStyle& st, const std::string& s, int width64, size_t max_lines);
 

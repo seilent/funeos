@@ -40,7 +40,7 @@ bool PairingDraw::ring_hit(fx x, fx y)
            y < kPairRingY + half;
 }
 
-bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::string& h, int sweep, fx scale)
+bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::string& h, int sweep, fx scale, fx press)
 {
     Rect clip{px(tok::hubEdge), px(tok::contentTop), px(tok::canvasW - tok::hubEdge), kPortraitH};
     auto text = [&](const TextStyle& st, const std::string& s, int x64, int base, int a) {
@@ -56,25 +56,30 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
     int d = fx_round(base * scale);
     int cx = px(tok::canvasW / 2), cy = px(kPairRingY);
     if (scale == kOne) {
-        draw_centered(c, glyphs.ring(d, stroke), cx, cy, kWhite, 256);
-        draw_centered(c, glyphs.glyph("bluetooth", d / 2), cx, cy, kWhite, 256);
+        draw_centered(c, glyphs.ring(d, stroke, press), cx, cy, kWhite, 256);
+        draw_centered(c, glyphs.glyph("bluetooth", d / 2, press), cx, cy, kWhite, 256);
     } else {
         Coverage rc, gc;
-        scale_coverage(glyphs.ring(base, stroke), d, rc);
-        scale_coverage(glyphs.glyph("bluetooth", base / 2), d / 2, gc);
+        scale_coverage(glyphs.ring(base, stroke, press), d, rc);
+        scale_coverage(glyphs.glyph("bluetooth", base / 2, press), d / 2, gc);
         draw_centered(c, rc, cx, cy, kWhite, 256);
         draw_centered(c, gc, cx, cy, kWhite, 256);
     }
     if (sweep > 0) {
         if (sweep != arc_sweep_) {
-            arc_coverage(base, stroke, tok::ringArcStart >> kFxBits, sweep, arc_);
+            arc_have_ = 0;
             arc_sweep_ = sweep;
         }
+        int step = press_step(press);
+        if (!(arc_have_ >> step & 1)) {
+            arc_coverage(base, stroke, tok::ringArcStart >> kFxBits, sweep, arc_[step], press);
+            arc_have_ |= 1u << step;
+        }
         if (d == base) {
-            draw_centered(c, arc_, cx, cy, accent(), 256);
+            draw_centered(c, arc_[step], cx, cy, accent(), 256);
         } else {
             Coverage a;
-            scale_coverage(arc_, d, a);
+            scale_coverage(arc_[step], d, a);
             draw_centered(c, a, cx, cy, accent(), 256);
         }
     }
@@ -121,6 +126,8 @@ void PairPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
     m_ = m;
     present_ = present;
     down_ = bt_down(m_, present_, lost);
+    if (blocked())
+        press_.reset();
     if (shut && m_.companion_phone.empty())
         paired_ = connected_ = false;
     if (count() != was || bt_seconds(m_, now) != drawn_secs_)
@@ -148,6 +155,7 @@ void PairPage::open(int64_t now)
     now_ = now;
     shown_count_ = next_count_ = count();
     touch_down_ = false;
+    press_.reset();
     dirty_ = true;
     post(BtCommand::CompanionPair, 1);
 }
@@ -260,7 +268,7 @@ void PairPage::draw_count(Canvas& c, int64_t now)
 void PairPage::draw_content(Canvas& c, int64_t now)
 {
     int sweep = m_.window == BtWindow::Companion ? 360 * bt_seconds(m_, now) / (tok::bt_pairingS >> kFxBits) : 0;
-    if (!pairing_.draw(c, fonts_, glyphs_, hint(), sweep, pulse_scale(ring_pulse_, now)))
+    if (!pairing_.draw(c, fonts_, glyphs_, hint(), sweep, pulse_scale(ring_pulse_, now), press_.draw(now)))
         retry_ = true;
 }
 
@@ -296,7 +304,7 @@ Rect PairPage::update(Canvas& c, int64_t now)
 
 bool PairPage::animating(int64_t now) const
 {
-    if (dirty_ || retry_ || chrome_.moving(now) || now - ring_pulse_ < ms_of(tok::motion_pulse_t4))
+    if (dirty_ || retry_ || chrome_.moving(now) || now - ring_pulse_ < ms_of(tok::motion_pulse_t4) || press_.stale(now))
         return true;
     if (count_at_ >= 0)
         return true;
@@ -315,7 +323,6 @@ int64_t PairPage::wake_at(int64_t now) const
 
 PairPage::Act PairPage::event(const Event& e, int64_t now)
 {
-    (void)now;
     switch (e.kind) {
     case Ev::KnobSelect:
         ring_action();
@@ -324,13 +331,22 @@ PairPage::Act PairPage::event(const Event& e, int64_t now)
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
+        if (!blocked() && PairingDraw::ring_hit(e.x, e.y))
+            press_.down(now);
+        return Act::None;
+    case Ev::TouchMove:
+        if (touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y))
+            press_.cancel(now);
         return Act::None;
     case Ev::TouchUp: {
         if (!touch_down_)
             return Act::None;
         touch_down_ = false;
-        if (!touch_tap(touch_x_, touch_y_, e.x, e.y))
+        if (!touch_tap(touch_x_, touch_y_, e.x, e.y)) {
+            press_.cancel(now);
             return Act::None;
+        }
+        press_.tap(now);
         if (chrome_.header_hit(touch_x_, touch_y_))
             return header_action();
         if (PairingDraw::ring_hit(touch_x_, touch_y_))

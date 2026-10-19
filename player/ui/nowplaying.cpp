@@ -253,6 +253,8 @@ void NowPlaying::set_lyrics_mode(bool on)
     if (on == lyrics_mode_)
         return;
     lyrics_mode_ = on;
+    for (Press& p : press_)
+        p.reset();
     line_track_ = kNone;
     slide_at_ = -1;
     title_focus_ = false;
@@ -669,6 +671,8 @@ void NowPlaying::set_variant(bool v, int64_t now)
     variant_ = v;
     if (v)
         lyrics_mode_ = false;
+    for (Press& p : press_)
+        p.reset();
     for (int i = 0; i < 3; i++) {
         glyph_shown_[i].clear();
         swap_at_[i] = -1000000;
@@ -737,7 +741,8 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus)
         bool lit = variant_ && i == 0 ? focused : on[i];
         fx ra = fx_mul(lit ? tok::alpha_full : tok::alpha_mid, focused ? kOne : idle);
         int cx = px(kRingX[i]);
-        draw_centered(c, glyphs_.ring(size, px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle)), cx, cy, kWhite,
+        fx ps = press_[i].draw(now);
+        draw_centered(c, glyphs_.ring(size, px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle), ps), cx, cy, kWhite,
                       alpha256(ra));
         int64_t e = now - swap_at_[i];
         fx scale = kOne, ga = kOne;
@@ -745,7 +750,7 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus)
             scale = fx_lerp(tok::motion_toggleScale, kOne, curve(Curve::BezierPop, progress(e, ms(tok::motion_toggle))));
             ga = progress(e, ms(tok::motion_toggleSwap));
         }
-        draw_centered(c, glyphs_.glyph(names[i], fx_round((size / 2) * scale)), cx, cy, kWhite, alpha256(fx_mul(ra, ga)));
+        draw_centered(c, glyphs_.glyph(names[i], fx_round((size / 2) * scale), ps), cx, cy, kWhite, alpha256(fx_mul(ra, ga)));
     }
 }
 
@@ -759,7 +764,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         draw_backdrop(c, now, kScreen);
     else
         c.fill(kScreen, under);
-    draw_back_ring(c, glyphs_, hide_focus);
+    draw_back_ring(c, glyphs_, hide_focus, press_[kBackPress].draw(now));
     Rect text_clip{px(tok::npTextX), 0, px(tok::canvasW - tok::edge), kPortraitH};
     if (variant_)
         draw_text(c, role::sectionLabel.style(), shown_.from, to64(tok::npTextX), px(tok::npFromBaseline),
@@ -768,7 +773,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         draw_lyrics(c, l, now);
         draw_rings(c, now, hide_focus);
         draw_status_bar(c, now);
-        if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now) || slide_at_ >= 0 || backdrop_fading(now))
+        if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now) || slide_at_ >= 0 || backdrop_fading(now) || pressing(now))
             dirty_ = true;
         return;
     }
@@ -817,7 +822,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     }
     draw_rings(c, now, hide_focus);
     draw_status_bar(c, now);
-    if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now) || backdrop_fading(now))
+    if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now) || backdrop_fading(now) || pressing(now))
         dirty_ = true;
 }
 
@@ -849,7 +854,7 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
         dirty_ = true;
     if (!dirty_ && lyrics_shown() && anim_at_ < 0 && shown_.track == line_track_ && lyric_line(now) != line_shown_)
         dirty_ = true;
-    if (dirty_ || anim_at_ >= 0) {
+    if (dirty_ || anim_at_ >= 0 || pressing(now)) {
         render(c, now, false);
         return kScreen;
     }
@@ -877,7 +882,59 @@ bool NowPlaying::animating(int64_t now) const
     return dirty_ || seek_dirty_ || anim_at_ >= 0 || (ticking() && now >= next_tick_) ||
            (lyrics_shown() && anim_at_ < 0 && shown_.track == line_track_ && lyric_index() != line_shown_) ||
            (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || status_stale() || backdrop_stale(now) ||
-           backdrop_fading(now) || (plain_shown() && plain_scroll_.moving());
+           backdrop_fading(now) || (plain_shown() && plain_scroll_.moving()) || pressing(now);
+}
+
+bool NowPlaying::pressing(int64_t now) const
+{
+    for (const Press& p : press_)
+        if (p.stale(now))
+            return true;
+    return false;
+}
+
+int64_t NowPlaying::press_due(int64_t now) const
+{
+    int64_t w = -1;
+    for (const Press& p : press_) {
+        int64_t d = p.due(now);
+        if (d >= 0 && (w < 0 || d < w))
+            w = d;
+    }
+    return w;
+}
+
+int NowPlaying::ring_hit(fx x, fx y) const
+{
+    fx half_w = (tok::npRingX1 - tok::npRingX0) / 2, half_h = tok::npRingY - (tok::npTitleY + tok::npNextPitch);
+    for (int i = 0; i < (heart_shown() ? 3 : 2); i++)
+        if (x >= kRingX[i] - half_w && x < kRingX[i] + half_w && y >= tok::npRingY - half_h && y < tok::npRingY + half_h)
+            return i;
+    return -1;
+}
+
+void NowPlaying::press_down(fx x, fx y, int64_t now)
+{
+    if (back_ring_hit(x, y)) {
+        press_[kBackPress].down(now);
+        return;
+    }
+    int i = ring_hit(x, y);
+    if (i < 0)
+        return;
+    press_[i].down(now);
+    ring_ = i;
+    title_focus_ = false;
+    dirty_ = true;
+}
+
+void NowPlaying::release_presses(bool tap, int64_t now)
+{
+    for (Press& p : press_)
+        if (tap)
+            p.tap(now);
+        else
+            p.cancel(now);
 }
 
 int64_t NowPlaying::wake_at() const
@@ -957,6 +1014,7 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
+        press_down(e.x, e.y, now);
         plain_down_ = plain && e.y >= tok::npTextTop && e.y < lyrics_bottom(sz().npAlbumPitch);
         plain_drag_ = false;
         if (plain_down_) {
@@ -966,6 +1024,8 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
         }
         return Act::None;
     case Ev::TouchMove: {
+        if (touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y))
+            release_presses(false, now);
         if (!plain_down_)
             return Act::None;
         plain_vel_.add(now, e.y);
@@ -985,6 +1045,7 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
         if (!touch_down_)
             return Act::None;
         touch_down_ = false;
+        release_presses(touch_tap(touch_x_, touch_y_, e.x, e.y), now);
         if (plain_drag_) {
             plain_vel_.add(now, e.y);
             plain_scroll_.release(now, plain_vel_.per_s());
@@ -1000,17 +1061,15 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
         fx x = touch_x_, y = touch_y_;
         if (back_ring_hit(x, y))
             return Act::Back;
-        fx half_w = (tok::npRingX1 - tok::npRingX0) / 2, half_h = tok::npRingY - (tok::npTitleY + tok::npNextPitch);
-        for (int i = 0; i < (heart_shown() ? 3 : 2); i++)
-            if (x >= kRingX[i] - half_w && x < kRingX[i] + half_w && y >= tok::npRingY - half_h && y < tok::npRingY + half_h) {
-                ring_ = i;
-                if (i == 2) {
-                    dirty_ = true;
-                    return Act::Favorite;
-                }
-                toggle_ring(i, now);
-                return Act::None;
-            }
+        int i = ring_hit(x, y);
+        if (i < 0)
+            return Act::None;
+        ring_ = i;
+        if (i == 2) {
+            dirty_ = true;
+            return Act::Favorite;
+        }
+        toggle_ring(i, now);
         return Act::None;
     }
     default:
@@ -1101,6 +1160,7 @@ NowPlaying::Act NowPlaying::event(const Event& e, int64_t now)
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
+        press_down(e.x, e.y, now);
         fx title_top = tok::npTitleY - fx_mul(tok::capHeight, tok::type_npTitle_size);
         if (e.x >= tok::npTextX && e.x < tok::canvasW - tok::edge && e.y >= title_top &&
             e.y < tok::npTitleY + tok::npNextPitch && !title_focus_) {
@@ -1109,31 +1169,34 @@ NowPlaying::Act NowPlaying::event(const Event& e, int64_t now)
         }
         return Act::None;
     }
+    case Ev::TouchMove:
+        if (touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y))
+            release_presses(false, now);
+        return Act::None;
     case Ev::TouchUp: {
         if (!touch_down_)
             return Act::None;
         touch_down_ = false;
-        int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
-        int64_t slop = tok::touchSlop;
-        if (dx * dx + dy * dy > slop * slop) {
+        bool tap = touch_tap(touch_x_, touch_y_, e.x, e.y);
+        release_presses(tap, now);
+        if (!tap) {
             clear_title_focus();
             return Act::None;
         }
         fx x = touch_x_, y = touch_y_;
         if (back_ring_hit(x, y))
             return Act::Back;
-        fx half_w = (tok::npRingX1 - tok::npRingX0) / 2, half_h = tok::npRingY - (tok::npTitleY + tok::npNextPitch);
-        for (int i = 0; i < (heart_shown() ? 3 : 2); i++)
-            if (x >= kRingX[i] - half_w && x < kRingX[i] + half_w && y >= tok::npRingY - half_h && y < tok::npRingY + half_h) {
-                ring_ = i;
-                title_focus_ = false;
-                if (i == 2 && !variant_) {
-                    dirty_ = true;
-                    return Act::Favorite;
-                }
-                toggle_ring(i, now);
-                return Act::None;
+        int i = ring_hit(x, y);
+        if (i >= 0) {
+            ring_ = i;
+            title_focus_ = false;
+            if (i == 2 && !variant_) {
+                dirty_ = true;
+                return Act::Favorite;
             }
+            toggle_ring(i, now);
+            return Act::None;
+        }
         fx title_top = tok::npTitleY - fx_mul(tok::capHeight, tok::type_npTitle_size);
         if (x >= tok::npTextX && x < tok::canvasW - tok::edge && y >= title_top && y < tok::npTitleY + tok::npNextPitch)
             return Act::Queue;

@@ -633,6 +633,7 @@ void App::push_page(PageId id, int64_t now)
     cancel_touch();
     toast_.hide();
     land_pages();
+    hold_presses(now);
     fonts_.begin_frame(-1);
     Canvas c(layer_[0].surface());
     render_page(top(), c, now, 0, false);
@@ -664,6 +665,7 @@ void App::pop_page(int64_t now)
     cancel_touch();
     toast_.hide();
     land_pages();
+    hold_presses(now);
     fonts_.begin_frame(-1);
     Canvas c(layer_[0].surface());
     render_page(top(), c, now, 0, false);
@@ -1024,6 +1026,7 @@ int App::home_hit(fx x, fx y) const
 void App::snapshot_page(int64_t now, bool hide_focus)
 {
     land_pages();
+    hold_presses(now);
     if (stack_.empty())
         ensure_sprites(now);
     fonts_.begin_frame(-1);
@@ -2350,9 +2353,38 @@ void App::cancel_touch()
     wifi_page_.cancel_touch();
     np_.cancel_touch();
     kbd_.cancel_touch();
+    home_press_.drop();
     touch_down_ = touch_menu_ = lp_armed_ = exit_hold_ = false;
     touch_item_ = -1;
     hdr_hold_at_ = -1;
+}
+
+void App::hold_presses(int64_t now)
+{
+    home_press_.hold(now);
+    np_.hold_presses(now);
+    artist_.hold_presses(now);
+    album_.hold_presses(now);
+    bt_page_.hold_presses(now);
+    pair_page_.hold_presses(now);
+}
+
+void App::select_edge(bool down, int64_t now)
+{
+    if (!down) {
+        artist_.key_up(now);
+        bt_page_.key_up(now);
+        pair_page_.key_up(now);
+        return;
+    }
+    if (off_ || over_ != Over::None || storage_ || saver_.shown() || phase_ != Phase::Page || kbd_.active())
+        return;
+    if (top() == PageId::Artist)
+        artist_.key_down(now);
+    else if (top() == PageId::Bt)
+        bt_page_.key_down(now);
+    else if (top() == PageId::CompanionPair)
+        pair_page_.key_down(now);
 }
 
 void App::seek_tick(int64_t now)
@@ -3275,6 +3307,11 @@ void App::mode_leave(int64_t now)
 
 void App::event(const Event& e, int64_t now)
 {
+    if (e.kind == Ev::SelectDown || e.kind == Ev::SelectUp) {
+        now_ = now;
+        select_edge(e.kind == Ev::SelectDown, now);
+        return;
+    }
     note_off_input(now);
     resume_keyboard();
     bool arm = e.kind == Ev::PlayHold && e.src == Src::Board && exit_ready() &&
@@ -3759,6 +3796,8 @@ void App::handle(Event e, int64_t now)
         select(now);
         break;
     case Ev::TouchMove:
+        if (touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y))
+            home_press_.cancel(now);
         break;
     case Ev::TouchDown:
         touch_down_ = true;
@@ -3767,6 +3806,8 @@ void App::handle(Event e, int64_t now)
         touch_item_ = home ? home_hit(e.x, e.y) : -1;
         if (touch_item_ >= 0)
             move_focus(touch_item_, now);
+        if (touch_item_ == -3)
+            home_press_.down(now);
         break;
     case Ev::TouchUp: {
         if (!touch_down_)
@@ -3774,8 +3815,11 @@ void App::handle(Event e, int64_t now)
         touch_down_ = false;
         int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
         int64_t slop = tok::touchSlop;
-        if (dx * dx + dy * dy > slop * slop)
+        if (dx * dx + dy * dy > slop * slop) {
+            home_press_.cancel(now);
             break;
+        }
+        home_press_.tap(now);
         if (home && touch_item_ >= 0 && home_hit(e.x, e.y) == touch_item_)
             select(now);
         else if (phase_ == Phase::Home && touch_item_ == -2 && home_hit(e.x, e.y) == -2)
@@ -4040,6 +4084,12 @@ int64_t App::wake_at() const
         take(std::max(off_at_, sleep_from_) + kSleepAfterMs);
     if (off_)
         return w;
+    take(home_press_.due(now_));
+    take(np_.press_due(now_));
+    take(artist_.press_due(now_));
+    take(album_.press_due(now_));
+    take(bt_page_.press_due(now_));
+    take(pair_page_.press_due(now_));
     if (lp_armed_)
         take(lp_at_ + ms(tok::input_keyHoldMs));
     if (hdr_hold_at_ >= 0)
@@ -4353,6 +4403,8 @@ bool App::animating() const
         return true;
     if (qp_front_)
         return front_dirty_ || qp_.animating(now_);
+    if (home_press_.stale(now_))
+        return true;
     if (alpha256(peek_alpha(now_)) != peek_drawn_)
         return true;
     if (marks_ && marks_->rev() != qp_.built_rev())
@@ -4414,8 +4466,9 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, cons
         fx shown = fx_mul(peek_enter_.at(now), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
         int a = alpha256(fx_mul(tok::alpha_mid, shown)), size = px(tok::homeRingSize);
         int cx = px(tok::homeRingX), cy = px(tok::homeRingY);
-        draw_centered(c, glyphs_.ring(size, px(tok::ringStrokeIdle)), cx, cy, kWhite, a);
-        draw_centered(c, glyphs_.glyph("play", size / 2), cx, cy, kWhite, a);
+        fx ps = home_press_.draw(now);
+        draw_centered(c, glyphs_.ring(size, px(tok::ringStrokeIdle), ps), cx, cy, kWhite, a);
+        draw_centered(c, glyphs_.glyph("play", size / 2, ps), cx, cy, kWhite, a);
     }
     TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style();
     int sub_drop = px(tok::homeSubtitleDrop + fx_mul(tok::capHeight, role::homeSubtitle.size));
@@ -4460,6 +4513,8 @@ Rect App::draw_home(int64_t now, Presenter& p)
             dmg = dmg.unite(bar.r).unite(bar_drawn_.r);
         if (pa != peek_drawn_)
             dmg = dmg.unite(projected_bounds(qp_.panel(), qp_projection(0))).unite(home_ring_rect());
+        if (press_step(home_press_.scale(now)) != home_press_.shown)
+            dmg = dmg.unite(home_ring_rect());
     }
     if (toast_.visible(now) && !dmg.intersect(toast_.rect()).empty())
         dmg = dmg.unite(toast_.rect());

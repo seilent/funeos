@@ -597,6 +597,11 @@ lyind_list=(lyind:1000:short lyind:1000:longtitle lyind:1000:longnext lyind:1000
     lyind:1000:plain lyind:1000:none lyind:1000:idle lyind:1000:mode lyind:1000:bt lyind:1000:white
     lyind:1000:fullstatus lyind:1000:fullstatus:nopct)
 shot_list+=("${lyind_list[@]}")
+ringpress_list=()
+for r in home np0 np1 np2 npbt0 lymode1 backnp backalbum artist0 artist2 pairbt pairapp; do
+    for ph in rest down held tap up; do ringpress_list+=("ringpress:0:$r:$ph"); done
+done
+shot_list+=("${ringpress_list[@]}")
 
 large_list=()
 [[ $board == v1 ]] && large_list=(home qp:1000 hub hub:albums hub:songs hub:songs:9 hub:songs:1100 hub:genres hub:genres:2
@@ -625,7 +630,8 @@ large_list=()
     plview:500:sheet props:500:flac props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus nav:500:hub
     nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard "${wifi_list[@]}")
 
-[[ $board == v1 ]] && large_list+=("${lymode_list[@]}" "${lyind_list[@]}" "${lydim_list[@]}" "${lycue_list[@]}" "${lyslide_list[@]}")
+[[ $board == v1 ]] && large_list+=("${lymode_list[@]}" "${lyind_list[@]}" "${lydim_list[@]}" "${lycue_list[@]}" "${lyslide_list[@]}"
+    "${ringpress_list[@]}")
 
 big_list=(big-songs-9995=hub:songs:@#9997 big-songs-11110=hub:songs:@#11109 big-songs-4440=hub:songs:@#4439
     big-songs-end-play=hub:songs:@end:play big-album=album:2500:1:@end big-artist-songs=artist:2500:1:@end:songs

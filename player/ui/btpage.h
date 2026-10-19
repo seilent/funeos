@@ -5,6 +5,7 @@
 
 #include "../bt/bt.h"
 #include "../core/input.h"
+#include "../core/press.h"
 #include "../core/tween.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
@@ -54,6 +55,11 @@ public:
     bool header_pressed() const;
     bool headset_target(std::string& path, std::string& name) const;
     void cancel_touch();
+    void hold_presses(int64_t now) { press_.hold(now); }
+    int64_t press_due(int64_t now) const { return press_.due(now); }
+    const Press& press() const { return press_; }
+    void key_down(int64_t now);
+    void key_up(int64_t now) { press_.cancel(now); }
     void invalidate() { dirty_ = true; }
     void land();
     int pivot() const { return pivot_; }
@@ -127,6 +133,7 @@ private:
     Rows rows_;
     ListView list_;
     PairingDraw pairing_;
+    Press press_;
     EqPane eq_;
     EqStore* eqs_ = nullptr;
     int drawn_secs_ = -1;

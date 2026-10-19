@@ -47,6 +47,8 @@ enum class Ev {
     VolDownHold,
     VolUpRelease,
     VolDownRelease,
+    SelectDown,
+    SelectUp,
 };
 
 enum class PlayKey : uint8_t { NowPlaying, Previous, DoublePrevious };

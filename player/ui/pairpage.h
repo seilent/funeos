@@ -4,6 +4,7 @@
 
 #include "../bt/bt.h"
 #include "../core/input.h"
+#include "../core/press.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
@@ -20,13 +21,14 @@ fx pulse_scale(int64_t at, int64_t now);
 
 class PairingDraw {
 public:
-    bool draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::string& hint, int sweep, fx scale);
+    bool draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::string& hint, int sweep, fx scale, fx press = kOne);
     static bool ring_hit(fx x, fx y);
 
 private:
     std::vector<std::string> hint_lines_;
     std::string hint_for_;
-    Coverage arc_;
+    Coverage arc_[kPressSteps + 1];
+    uint32_t arc_have_ = 0;
     int arc_sweep_ = -1;
 };
 
@@ -49,12 +51,28 @@ public:
     Rect update(Canvas& c, int64_t now);
     bool animating(int64_t now) const;
     bool idle(int64_t now) const { return !touch_down_ && !chrome_.moving(now); }
+    void hold_presses(int64_t now) { press_.hold(now); }
+    int64_t press_due(int64_t now) const { return press_.due(now); }
+    const Press& press() const { return press_; }
+    void key_down(int64_t now)
+    {
+        if (blocked())
+            return;
+        press_.down(now);
+        dirty_ = true;
+    }
+    void key_up(int64_t now) { press_.cancel(now); }
     int64_t wake_at(int64_t now) const;
     void land() { chrome_.land(); }
-    void cancel_touch() { touch_down_ = false; }
+    void cancel_touch()
+    {
+        touch_down_ = false;
+        press_.drop();
+    }
     void invalidate() { dirty_ = true; }
     bool window_open() const { return m_.window == BtWindow::Companion || m_.pending == BtWindow::Companion; }
     bool starting() const { return !m_.up && !down_; }
+    bool blocked() const { return m_.switching || starting(); }
     std::string count() const;
     std::string hint() const;
 
@@ -75,6 +93,7 @@ private:
     int64_t now_ = 0;
     Chrome chrome_;
     PairingDraw pairing_;
+    Press press_;
     int64_t ring_pulse_ = -1000000, count_at_ = -1;
     std::string shown_count_, next_count_;
     int drawn_secs_ = -1;

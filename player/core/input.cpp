@@ -65,6 +65,7 @@ void Knob::press(int64_t ms, std::vector<Event>& out)
     down_ = true;
     down_at_ = ms;
     held_fired_ = 0;
+    out.push_back({Ev::SelectDown, ms});
     second_ = pending_ >= 0 && ms - pending_ <= kDoubleMs;
     if (second_)
         pending_ = -1;
@@ -75,6 +76,7 @@ void Knob::release(int64_t ms, std::vector<Event>& out)
     if (!down_)
         return;
     down_ = false;
+    out.push_back({Ev::SelectUp, ms});
     if (!held_fired_ && ms - down_at_ >= kHoldMs) {
         out.push_back({Ev::KnobHold, down_at_ + kHoldMs});
         held_fired_ = 1;
@@ -254,6 +256,8 @@ void Input::forget(int fd, int64_t ms, std::vector<Event>* out)
 {
     static const Ev end[3] = {Ev::PrevHoldEnd, Ev::PlayHold, Ev::NextHoldEnd};
     if (knob_fd_ == fd) {
+        if (out && knob_.down())
+            out->push_back({Ev::SelectUp, ms});
         knob_ = Knob();
         knob_fd_ = -1;
     }
@@ -264,6 +268,8 @@ void Input::forget(int fd, int64_t ms, std::vector<Event>* out)
                 out->push_back({end[k], ms, 0, 0, p ? Src::Avrcp : Src::Board});
             key_down_[s] = -1;
             key_held_[s] = false;
+            if (out && k == 1 && !p && board::kHasNav)
+                out->push_back({Ev::SelectUp, ms});
             if (k == 1) {
                 play_long_[p] = false;
                 play_pending_[p] = play_first_[p];
@@ -476,11 +482,15 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
             key_held_[s] = false;
             key_hold_ms_[s] = adc ? board::kAdcHoldMs : kKeyHoldMs;
             key_fd_[s] = read_fd_;
+            if (k == 1 && !avrcp && board::kHasNav)
+                out.push_back({Ev::SelectDown, ms});
         }
         return;
     }
     if (key_down_[s] < 0)
         return;
+    if (k == 1 && !avrcp && board::kHasNav)
+        out.push_back({Ev::SelectUp, ms});
     bool hold = ms - key_down_[s] >= key_hold_ms_[s];
     int64_t at = key_down_[s] + key_hold_ms_[s], down = key_down_[s];
     key_down_[s] = -1;

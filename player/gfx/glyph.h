@@ -4,6 +4,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "../core/fx.h"
 #include "canvas.h"
 
 namespace fd {
@@ -13,16 +14,17 @@ struct Coverage {
     std::vector<uint8_t> rot;
 };
 
-bool glyph_coverage(const char* name, int px, Coverage& out);
-void ring_coverage(int px, int stroke_px, Coverage& out);
-void arc_coverage(int px, int stroke_px, int start_deg, int sweep_deg, Coverage& out);
+bool glyph_coverage(const char* name, int px, Coverage& out, fx scale = kOne);
+void ring_coverage(int px, int stroke_px, Coverage& out, fx scale = kOne);
+void arc_coverage(int px, int stroke_px, int start_deg, int sweep_deg, Coverage& out, fx scale = kOne);
 void scale_coverage(const Coverage& src, int px, Coverage& out);
 
 class GlyphCache {
 public:
-    const Coverage& glyph(const char* name, int px);
-    const Coverage& ring(int px, int stroke_px);
+    const Coverage& glyph(const char* name, int px, fx scale = kOne);
+    const Coverage& ring(int px, int stroke_px, fx scale = kOne);
     const Coverage& arc(int px, int stroke_px, int start_deg, int sweep_deg);
+    size_t size() const { return map_.size(); }
 
 private:
     std::unordered_map<std::string, Coverage> map_;

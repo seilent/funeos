@@ -2013,6 +2013,88 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         }
         end = at + num(1, 1000);
 #endif
+    } else if (kind == "ringpress") {
+        std::string ring = f.size() > 2 ? f[2] : "np0", phase = f.size() > 3 ? f[3] : "held";
+        int at = 0;
+        fx x = 0, y = 0;
+        const fx np_x[3] = {tok::npRingX0, tok::npRingX1, tok::npRingX2};
+        const fx detail_x[3] = {tok::detailRingX0, tok::detailRingX1, tok::detailRingX2};
+        fx back_x = tok::backRingX + tok::backRing / 2, back_y = (tok::backRingY + tok::backRing) / 2;
+        if (ring == "home") {
+            seed("");
+            at = 1000;
+            x = tok::homeRingX;
+            y = tok::homeRingY;
+        } else if (ring.rfind("npbt", 0) == 0) {
+            app.set_bt(&shot_bt_send);
+            acts.push_back({0, [&app](int t) { shot_model(app, {"active"}, t); }});
+            key(900, Ev::KnobCw);
+            key(1000, Ev::KnobSelect);
+            key(2600, Ev::PlayDouble);
+            at = 3600;
+            x = np_x[ring.back() - '0'];
+            y = tok::npRingY;
+        } else if (ring.rfind("np", 0) == 0 || ring == "backnp") {
+            at = now_playing(1, 1) + 1000;
+            x = ring == "backnp" ? back_x : np_x[ring.back() - '0'];
+            y = ring == "backnp" ? back_y : tok::npRingY;
+#ifndef FD_ALSA
+        } else if (ring.rfind("lymode", 0) == 0) {
+            at = now_playing(1, 3) + 1000;
+            acts.push_back({at, [&player](int) { player.seek_ms(5000); }});
+            acts.push_back({at + 100, [&app](int) { app.shot_lyrics(shot_lyric("short"), true); }});
+            at += 1100;
+            x = np_x[ring.back() - '0'];
+            y = tok::npRingY;
+#endif
+        } else if (ring == "backalbum") {
+            at = detail(1, "1") + 1000;
+            x = back_x;
+            y = back_y;
+        } else if (ring.rfind("artist", 0) == 0) {
+            at = detail(0, "1") + 1000;
+            x = detail_x[ring.back() - '0'] + tok::detailRing / 2;
+            y = tok::detailRingTop + tok::detailRing / 2;
+        } else if (ring == "pairbt") {
+            app.set_bt(&shot_bt_send);
+            acts.push_back({0, [&app](int t) { shot_model(app, {"none"}, t); }});
+            key(900, Ev::KnobCw);
+            key(1000, Ev::KnobSelect);
+            acts.push_back({2400, [&app](int t) { app.bt_page().open(BtPage::Pairing, t); }});
+            at = 3400;
+            x = tok::canvasW / 2;
+            y = kPairRingY;
+        } else if (ring == "pairapp") {
+            app.set_bt(&shot_bt_send);
+            Prefs pr;
+            pr.companion = true;
+            shot_prefs.set(pr, 0);
+            app.set_prefs(&shot_prefs);
+            app.set_sys(&shot_sys);
+            acts.push_back({0, [&app](int t) {
+                                BtModel m = shot_bt({"none"}, t);
+                                m.companion = true;
+                                app.bt_model(m, t);
+                            }});
+            at = knob(1000, 4) + 120;
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::CompanionPair, t); }});
+            key(at + 20, Ev::KnobSelect);
+            at += 2800;
+            x = tok::canvasW / 2;
+            y = kPairRingY;
+        } else {
+            fprintf(stderr, "funeos: ringpress ring %s unknown\n", ring.c_str());
+            return 2;
+        }
+        at += num(1, 0);
+        int up = phase == "tap" ? 50 : phase == "up" ? 150 : -1;
+        if (phase != "rest")
+            acts.push_back({at, [&app, x, y](int t) { app.event({Ev::TouchDown, t, x, y}, t); }});
+        if (up >= 0)
+            acts.push_back({at + up, [&app, x, y](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
+        end = at + (phase == "rest" ? 0 : phase == "down" ? 50 : phase == "held" ? 150 : phase == "tap" ? 200 : 400);
     } else if (kind == "nptitle" || kind == "npswap") {
         int at = now_playing(1, 1) + 1000;
         if (kind == "nptitle") {
@@ -2430,7 +2512,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
-                        "nptitle:MS, npswap:MS, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
+                        "nptitle:MS, npswap:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], toast:MS, abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag; "

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "../core/input.h"
+#include "../core/press.h"
 #include "../core/tween.h"
 #include "../gfx/canvas.h"
 #include "../gfx/compose.h"
@@ -163,6 +164,7 @@ public:
     const PhoneArt* shown_art() const { return art_.matches(phone_) ? &art_ : nullptr; }
     bool bt_variant() const { return np_.variant(); }
     const NowPlaying& now_playing() const { return np_; }
+    const Press& home_press() const { return home_press_; }
     bool bt_scope() const;
     void force_bt_scope(bool on) { force_scope_ = on; }
     bool play_held() const { return (bool)held_play_; }
@@ -420,6 +422,8 @@ private:
     void seek_tick(int64_t now);
     bool pressed_item() const;
     void cancel_touch();
+    void hold_presses(int64_t now);
+    void select_edge(bool down, int64_t now);
     void run_queue_verb(const std::string& verb, uint32_t slot, int64_t now);
     void add_tracks(const std::vector<uint32_t>& tracks, bool next, const std::string& source, int64_t now);
     void toggle_favorite(int64_t now);
@@ -527,6 +531,7 @@ private:
     std::vector<WarpRow> rows_;
     std::vector<SwivelCol> cols_;
     int touch_item_ = -1;
+    Press home_press_;
     fx touch_x_ = 0, touch_y_ = 0;
     bool touch_down_ = false;
     bool retry_ = false;

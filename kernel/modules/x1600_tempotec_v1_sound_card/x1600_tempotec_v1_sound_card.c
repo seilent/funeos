@@ -19,6 +19,11 @@ extern int hbc3000_set_power_down(int xtal, int down);
 extern int hbc3000_set_samplerate(int rate, int mode);
 extern int hbc3000_set_spdif_mode(int spdif);
 extern void cs43198_set_dsd_en(int en);
+extern void cs43198_clk_start(void);
+extern void cs43198_clk_stop(void);
+extern void cs43198_hp_down(void);
+extern void cs43198_rail_on(void);
+extern void cs43198_rail_off(void);
 extern void aic_slave_trigger(void (*start)(void *data), void (*stop)(void *data));
 
 #define GPIO_DAC_PWR_EN		11
@@ -59,14 +64,23 @@ static void out_set(int on)
 	hbc3000_set_gpo(GPO_OUT_B, on);
 }
 
-static void dac_power_up(void)
+static void dac_off(void)
 {
+	cs43198_hp_down();
+	cs43198_clk_stop();
+	cs43198_rail_off();
+	out_set(0);
+	msleep(20);
 	gpio_set_value(GPIO_DAC_PWR_EN, 0);
+}
+
+static void dac_on(void)
+{
 	udelay(2000);
 	gpio_set_value(GPIO_DAC_PWR_EN, 1);
-	out_set(0);
 	mdelay(10);
 	out_set(1);
+	cs43198_rail_on();
 }
 
 static void route_on(int val)
@@ -75,21 +89,20 @@ static void route_on(int val)
 	case ROUTE_HP:
 	case ROUTE_HEADSET:
 	case ROUTE_BALANCED:
+		dac_off();
 		hbc3000_set_spdif_mode(0);
 		hbc3000_enable();
-		dac_power_up();
+		dac_on();
 		break;
 	case ROUTE_SPDIF:
+		dac_off();
 		hbc3000_set_spdif_mode(1);
 		hbc3000_enable();
-		gpio_set_value(GPIO_DAC_PWR_EN, 0);
-		out_set(0);
 		break;
 	default:
+		dac_off();
 		hbc3000_set_spdif_mode(1);
 		hbc3000_disable();
-		gpio_set_value(GPIO_DAC_PWR_EN, 0);
-		out_set(0);
 		break;
 	}
 }
@@ -117,11 +130,8 @@ static int codec_board_ot_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem
 static int codec_board_suspend_pre(struct snd_soc_card *card)
 {
 	mutex_lock(&out_lock);
-	if (!out_shutdown) {
-		out_set(0);
-		msleep(20);
-		gpio_set_value(GPIO_DAC_PWR_EN, 0);
-	}
+	if (!out_shutdown)
+		dac_off();
 	mutex_unlock(&out_lock);
 	return 0;
 }
@@ -159,6 +169,7 @@ static int codec_board_i2s_hw_params(struct snd_pcm_substream *substream, struct
 	int ret;
 
 	mutex_lock(&out_lock);
+	cs43198_clk_stop();
 	current_samplerate = rate;
 	if (rate >= DOP_MIN_RATE && dop_en == 1) {
 		hbc3000_set_samplerate(rate, HBC3000_RATE_DOP);
@@ -176,6 +187,16 @@ static int codec_board_i2s_hw_params(struct snd_pcm_substream *substream, struct
 	if (ret)
 		return ret;
 	hbc3000_start();
+	cs43198_clk_start();
+	return 0;
+}
+
+static int codec_board_i2s_prepare(struct snd_pcm_substream *substream)
+{
+	mutex_lock(&out_lock);
+	hbc3000_start();
+	cs43198_clk_start();
+	mutex_unlock(&out_lock);
 	return 0;
 }
 
@@ -203,6 +224,7 @@ static int codec_board_i2s_trigger(struct snd_pcm_substream *substream, int cmd)
 
 static struct snd_soc_ops i2s_ops = {
 	.hw_params = codec_board_i2s_hw_params,
+	.prepare = codec_board_i2s_prepare,
 	.hw_free = codec_board_i2s_hw_free,
 	.trigger = codec_board_i2s_trigger,
 };
@@ -256,12 +278,14 @@ static void aic_trigger_start(void *data)
 	if (dop_en)
 		mdelay(10);
 	hbc3000_start();
+	cs43198_clk_start();
 	cancel_delayed_work_sync(&snd_card_delay_work);
 	queue_delayed_work(snd_card_wq, &snd_card_delay_work, HZ);
 }
 
 static void aic_trigger_stop(void *data)
 {
+	cs43198_clk_stop();
 	cancel_delayed_work_sync(&snd_card_delay_work);
 	hbc3000_set_power_down(playback_xtal(), 0);
 	if (dop_en)
@@ -290,6 +314,7 @@ static int codec_board_probe(struct platform_device *pdev)
 	INIT_DELAYED_WORK(&snd_card_delay_work, snd_card_work_schedule);
 
 	hbc3000_set_codec_type(HBC3000_CODEC_CS43198);
+	cs43198_rail_off();
 	aic_slave_trigger(aic_trigger_start, aic_trigger_stop);
 
 	codec_snd_card.dev = &pdev->dev;
@@ -299,6 +324,7 @@ static int codec_board_probe(struct platform_device *pdev)
 	return 0;
 
 err_hooks:
+	cs43198_rail_off();
 	aic_slave_trigger(NULL, NULL);
 	cancel_delayed_work_sync(&snd_card_delay_work);
 	destroy_workqueue(snd_card_wq);
@@ -311,6 +337,7 @@ err_gpio:
 static int codec_board_remove(struct platform_device *pdev)
 {
 	snd_soc_unregister_card(&codec_snd_card);
+	cs43198_rail_off();
 	aic_slave_trigger(NULL, NULL);
 	cancel_delayed_work_sync(&snd_card_delay_work);
 	destroy_workqueue(snd_card_wq);
@@ -324,9 +351,7 @@ static void codec_board_shutdown(struct platform_device *pdev)
 {
 	mutex_lock(&out_lock);
 	out_shutdown = true;
-	out_set(0);
-	msleep(20);
-	gpio_set_value(GPIO_DAC_PWR_EN, 0);
+	dac_off();
 	msleep(20);
 	mutex_unlock(&out_lock);
 	cancel_delayed_work_sync(&snd_card_delay_work);

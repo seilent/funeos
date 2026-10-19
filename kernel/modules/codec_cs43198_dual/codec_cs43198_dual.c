@@ -11,12 +11,6 @@
 //   cs43198_pwr_gpio      power of both DACs, active high (-1: none)
 //   cs43198_*_en_level, cs43198_mute_gpio, cs43198_po_sel_gpio   not read
 //
-// The DACs answer at 0x30 (right channel) and 0x33 (left channel) on the
-// same bus; the I2C device is the one at 0x30. Every stream start powers
-// them up and every prepare loads the whole register set again, for PCM or
-// for DSD as x1600_hiby_r3proii_sound_card.ko says through
-// cs43198_set_dsd_en(). Registers are written only while a stream is open.
-//
 // Mixer controls (reading any of them returns 0):
 //   Left/Right Playback Volume   0..255, the attenuation register value
 //   Digital Filter   PCM filter 0..3 (fast/slow roll-off, low latency or
@@ -39,6 +33,7 @@
 #include <linux/gpio.h>
 #include <linux/i2c.h>
 #include <linux/kernel.h>
+#include <linux/ktime.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/mutex.h>
@@ -55,12 +50,20 @@ extern struct i2c_client *i2c_register_device(struct i2c_board_info *info, int b
 #define CS43198_ADDR_RIGHT	0x30
 #define CS43198_ADDR_LEFT	0x33
 
-// Registers, 24-bit addresses.
+#define CS43198_POWER		0x020000
 #define CS43198_DSD_VOL_B	0x070000
 #define CS43198_DSD_VOL_A	0x070001
 #define CS43198_PCM_FILTER	0x090000
 #define CS43198_PCM_VOL_B	0x090001
 #define CS43198_PCM_VOL_A	0x090002
+#define CS43198_INT_STATUS	0x0f0000
+#define CS43198_ASP_STATUS	0x0f0001
+#define CS43198_DSD_STATUS	0x0f0004
+
+#define CS43198_PDN_HP		0x10
+#define CS43198_PDN_IFACE	0xe0
+#define CS43198_PDN_DONE	0x01
+#define CS43198_PDN_MS		72
 
 #define CS43198_REG_END		0xffffff
 
@@ -77,9 +80,13 @@ struct cs43198_pdata {
 struct cs43198_priv {
 	struct cs43198_pdata *pdata;
 	struct mutex reg_mutex;
-	struct snd_pcm_hw_params params;	// of the last hw_params
+	struct snd_pcm_hw_params params;
 	int dsd_en;
-	int powered;				// a stream is open
+	int powered;
+	int card_rail;
+	int rail;
+	int loaded;
+	int clocked;
 };
 
 static int cs43198_i2c_bus_num = -1;
@@ -91,6 +98,7 @@ static int cs43198_mute_gpio = -1;
 static int cs43198_mute_en_level = 1;
 static int cs43198_po_sel_gpio = -1;
 static int cs43198_po_sel_en_level;
+static int antipop_trace;
 
 module_param(cs43198_i2c_bus_num, int, 0644);
 module_param_cb(cs43198_pwr_gpio, &param_gpio_ops, &cs43198_pwr_gpio, 0644);
@@ -101,6 +109,7 @@ module_param_cb(cs43198_mute_gpio, &param_gpio_ops, &cs43198_mute_gpio, 0644);
 module_param(cs43198_mute_en_level, int, 0644);
 module_param_cb(cs43198_po_sel_gpio, &param_gpio_ops, &cs43198_po_sel_gpio, 0644);
 module_param(cs43198_po_sel_en_level, int, 0644);
+module_param(antipop_trace, int, 0644);
 
 static struct cs43198_pdata cs43198_data = {
 	.reset_gpio = -1,
@@ -116,23 +125,32 @@ static struct i2c_client *cs43198_i2c_dev;
 static struct i2c_client *this_i2c;
 static struct cs43198_priv *g_cs43198;
 
+static const u16 cs43198_addrs[] = { CS43198_ADDR_RIGHT, CS43198_ADDR_LEFT };
+static const unsigned int cs43198_vol_regs[] = {
+	CS43198_PCM_VOL_A, CS43198_PCM_VOL_B, CS43198_DSD_VOL_A, CS43198_DSD_VOL_B,
+};
+
 static int lr_flag;
 static int nos_enable;
 static int dre_enable = 1;
 static u8 filter_value = 0x02;
 static u8 user_volume_left = 0xff;
 static u8 user_volume_right = 0xff;
+static int vol_dirty_left;
+static int vol_dirty_right;
 
-// Loaded on every prepare, then patched by the PCM or DSD set below.
-// CS43198_PCM_FILTER here follows the Digital Filter and NOS_EN controls.
 static struct cs43198_reg cs43198_default_regs[] = {
 	{ 0x010006, 0x04 }, { 0x020052, 0x06 }, { 0x01000b, 0x01 },
 	{ 0x01000c, 0x00 }, { 0x05000a, 0x07 }, { 0x05000b, 0x0f },
 	{ 0x06000a, 0x07 }, { 0x06000b, 0x0f }, { 0x070000, 0xff },
 	{ 0x070001, 0xff }, { 0x070004, 0x02 }, { 0x070006, 0x40 },
 	{ 0x090000, 0x02 }, { 0x090001, 0xff }, { 0x090002, 0xff },
-	{ 0x090003, 0x90 }, { 0x090004, 0x00 }, { 0x0b0000, 0x06 },
-	{ 0x080000, 0x31 }, { 0x070002, 0xa0 }, { 0x020000, 0xae },
+	{ 0x090003, 0xa0 }, { 0x090004, 0x00 }, { 0x0b0000, 0x06 },
+	{ 0x080000, 0x31 }, { 0x070002, 0xa0 },
+	{ CS43198_REG_END, 0x00 },
+};
+
+static const struct cs43198_reg cs43198_default_tail_regs[] = {
 	{ 0x09000a, 0xf0 }, { 0x09000b, 0x0c },
 	{ CS43198_REG_END, 0x00 },
 };
@@ -161,8 +179,11 @@ static const struct cs43198_reg cs43198_pcm_regs[] = {
 	{ CS43198_REG_END, 0xff },
 };
 
-// One register write: the address MSB first, a zero byte, the value.
-// -ENODEV while no stream is open.
+static int cs43198_live(struct cs43198_priv *c)
+{
+	return c->card_rail ? c->rail : c->powered;
+}
+
 static int cs43198_i2c_write_reg(u16 addr, unsigned int reg, u8 val)
 {
 	struct i2c_client *client = this_i2c;
@@ -175,7 +196,7 @@ static int cs43198_i2c_write_reg(u16 addr, unsigned int reg, u8 val)
 	};
 	int ret;
 
-	if (!client || !g_cs43198 || !g_cs43198->powered)
+	if (!client || !g_cs43198 || !cs43198_live(g_cs43198))
 		return -ENODEV;
 
 	buf[0] = reg >> 16;
@@ -186,83 +207,242 @@ static int cs43198_i2c_write_reg(u16 addr, unsigned int reg, u8 val)
 	ret = i2c_transfer(client->adapter, &msg, 1);
 	if (ret == 1)
 		return 0;
-	return ret < 0 ? ret : -EIO;
-}
-
-static int cs43198_write_reg_right(unsigned int reg, u8 val)
-{
-	int ret;
-
-	mutex_lock(&g_cs43198->reg_mutex);
-	ret = cs43198_i2c_write_reg(CS43198_ADDR_RIGHT, reg, val);
-	mutex_unlock(&g_cs43198->reg_mutex);
+	ret = ret < 0 ? ret : -EIO;
+	printk(KERN_ERR "[CS43198_DUAL] write %#x = %#x at %#x failed: %d\n", reg, val, addr, ret);
 	return ret;
 }
 
-static int cs43198_write_reg_left(unsigned int reg, u8 val)
+static int __cs43198_read_reg(u16 addr, unsigned int reg, u8 *val)
 {
+	struct i2c_client *client = this_i2c;
+	u8 buf[3];
+	struct i2c_msg msgs[2] = {
+		{ .addr = addr, .flags = 0, .len = sizeof(buf), .buf = buf },
+		{ .addr = addr, .flags = I2C_M_RD, .len = 1, .buf = val },
+	};
 	int ret;
 
-	mutex_lock(&g_cs43198->reg_mutex);
-	ret = cs43198_i2c_write_reg(CS43198_ADDR_LEFT, reg, val);
-	mutex_unlock(&g_cs43198->reg_mutex);
+	if (!client || !g_cs43198 || !cs43198_live(g_cs43198))
+		return -ENODEV;
+
+	buf[0] = reg >> 16;
+	buf[1] = reg >> 8;
+	buf[2] = reg;
+	ret = i2c_transfer(client->adapter, msgs, 2);
+	if (ret == 2)
+		return 0;
+	ret = ret < 0 ? ret : -EIO;
+	printk(KERN_ERR "[CS43198_DUAL] read %#x at %#x failed: %d\n", reg, addr, ret);
 	return ret;
+}
+
+static int __cs43198_write_both(unsigned int reg, u8 val)
+{
+	int ret = cs43198_i2c_write_reg(CS43198_ADDR_LEFT, reg, val);
+	int right = cs43198_i2c_write_reg(CS43198_ADDR_RIGHT, reg, val);
+
+	return ret ? ret : right;
 }
 
 static int cs43198_write_reg_both(unsigned int reg, u8 val)
 {
-	cs43198_write_reg_left(reg, val);
-	return cs43198_write_reg_right(reg, val);
+	int ret;
+
+	mutex_lock(&g_cs43198->reg_mutex);
+	ret = __cs43198_write_both(reg, val);
+	mutex_unlock(&g_cs43198->reg_mutex);
+	return ret;
 }
 
-static void cs43198_write_reg_array(const struct cs43198_reg *r)
+static int __cs43198_write_array(const struct cs43198_reg *r)
 {
-	for (; r->reg != CS43198_REG_END; r++)
-		cs43198_write_reg_both(r->reg, r->val);
+	int ret = 0;
+
+	for (; r->reg != CS43198_REG_END && !ret; r++)
+		ret = __cs43198_write_both(r->reg, r->val);
+	return ret;
 }
 
-// Sets the PCM filter now and in the default set.
 static void cs43198_set_pcm_filter(u8 val)
 {
 	struct cs43198_reg *r;
 
+	mutex_lock(&g_cs43198->reg_mutex);
 	for (r = cs43198_default_regs; r->reg != CS43198_REG_END; r++)
 		if (r->reg == CS43198_PCM_FILTER)
 			r->val = val;
-	cs43198_write_reg_both(CS43198_PCM_FILTER, val);
+	__cs43198_write_both(CS43198_PCM_FILTER, val);
+	mutex_unlock(&g_cs43198->reg_mutex);
 }
 
-static int cs43198_write_left_vol(u8 vol)
+static int __cs43198_write_vol(u16 addr, u8 vol)
 {
-	cs43198_write_reg_left(CS43198_PCM_VOL_A, vol);
-	cs43198_write_reg_left(CS43198_PCM_VOL_B, vol);
-	cs43198_write_reg_left(CS43198_DSD_VOL_A, vol);
-	cs43198_write_reg_left(CS43198_DSD_VOL_B, vol);
-	return 0;
-}
+	int i, ret = 0, err;
 
-static int cs43198_write_right_vol(u8 vol)
-{
-	cs43198_write_reg_right(CS43198_PCM_VOL_A, vol);
-	cs43198_write_reg_right(CS43198_PCM_VOL_B, vol);
-	cs43198_write_reg_right(CS43198_DSD_VOL_A, vol);
-	cs43198_write_reg_right(CS43198_DSD_VOL_B, vol);
-	return 0;
-}
-
-static int cs43198_dre_enable(int en)
-{
-	cs43198_write_reg_both(0x010010, 0x99);
-	if (en) {
-		cs43198_write_reg_both(0x0c0001, 1);
-		cs43198_write_reg_both(0x010010, 0);
-		cs43198_write_reg_both(0x010010, 0x99);
-		cs43198_write_reg_both(0x0c0056, 0x2f);
-	} else {
-		cs43198_write_reg_both(0x0c0001, 0);
+	for (i = 0; i < ARRAY_SIZE(cs43198_vol_regs); i++) {
+		err = cs43198_i2c_write_reg(addr, cs43198_vol_regs[i], vol);
+		ret = ret ?: err;
 	}
-	return cs43198_write_reg_both(0x010010, 0);
+	return ret;
 }
+
+static int __cs43198_dre_enable(int en)
+{
+	int ret = __cs43198_write_both(0x010010, 0x99);
+
+	if (en) {
+		ret = ret ?: __cs43198_write_both(0x0c0001, 1);
+		ret = ret ?: __cs43198_write_both(0x010010, 0);
+		ret = ret ?: __cs43198_write_both(0x010010, 0x99);
+		ret = ret ?: __cs43198_write_both(0x0c0056, 0x2f);
+	} else {
+		ret = ret ?: __cs43198_write_both(0x0c0001, 0);
+	}
+	return ret ?: __cs43198_write_both(0x010010, 0);
+}
+
+static int __cs43198_hp_up(int dsd)
+{
+	u8 iface = dsd ? 0xde : 0xbe, v[6];
+	int i, ret, restore;
+
+	ret = __cs43198_write_both(0x010010, 0x99);
+	ret = ret ?: __cs43198_write_both(0x080032, 0x20);
+	ret = ret ?: __cs43198_write_both(CS43198_POWER, iface);
+	ret = ret ?: __cs43198_write_both(CS43198_POWER, iface & ~CS43198_PDN_HP);
+	usleep_range(12000, 13000);
+	restore = __cs43198_write_both(0x080032, 0x00);
+	restore = __cs43198_write_both(0x010010, 0x00) ?: restore;
+	if (ret || restore)
+		printk(KERN_ERR "[CS43198_DUAL] power up failed: %d\n", ret ?: restore);
+	if (antipop_trace)
+		for (i = 0; i < ARRAY_SIZE(cs43198_addrs); i++)
+			if (!__cs43198_read_reg(cs43198_addrs[i], CS43198_POWER, &v[0]) &&
+			    !__cs43198_read_reg(cs43198_addrs[i], 0x080032, &v[1]) &&
+			    !__cs43198_read_reg(cs43198_addrs[i], 0x010010, &v[2]) &&
+			    !__cs43198_read_reg(cs43198_addrs[i], CS43198_PCM_VOL_B, &v[3]) &&
+			    !__cs43198_read_reg(cs43198_addrs[i], CS43198_PCM_VOL_A, &v[4]) &&
+			    !__cs43198_read_reg(cs43198_addrs[i], dsd ? CS43198_DSD_STATUS : CS43198_ASP_STATUS, &v[5]))
+				printk(KERN_INFO "[CS43198_DUAL] up %#x in prepare: power %#x 80032 %#x 10010 %#x vol %#x %#x, %s status %#x\n",
+				       cs43198_addrs[i], v[0], v[1], v[2], v[3], v[4], dsd ? "dsd" : "asp", v[5]);
+	return ret ?: restore;
+}
+
+void cs43198_clk_start(void)
+{
+	struct cs43198_priv *c = g_cs43198;
+
+	if (!c)
+		return;
+	mutex_lock(&c->reg_mutex);
+	c->clocked = 1;
+	if (antipop_trace)
+		printk(KERN_INFO "[CS43198_DUAL] clk start\n");
+	mutex_unlock(&c->reg_mutex);
+}
+EXPORT_SYMBOL(cs43198_clk_start);
+
+void cs43198_clk_stop(void)
+{
+	struct cs43198_priv *c = g_cs43198;
+
+	if (!c)
+		return;
+	mutex_lock(&c->reg_mutex);
+	c->clocked = 0;
+	mutex_unlock(&c->reg_mutex);
+}
+EXPORT_SYMBOL(cs43198_clk_stop);
+
+void cs43198_hp_down(void)
+{
+	struct cs43198_priv *c = g_cs43198;
+	u8 pwr[ARRAY_SIZE(cs43198_addrs)], st;
+	s64 us[ARRAY_SIZE(cs43198_addrs)] = { -1, -1 };
+	int i, set = 0, done = 0, failed = 0;
+	ktime_t t0;
+
+	if (!c)
+		return;
+	mutex_lock(&c->reg_mutex);
+	if (!c->rail || !c->loaded || !c->clocked)
+		goto out;
+	for (i = 0; i < ARRAY_SIZE(cs43198_addrs); i++) {
+		if (__cs43198_read_reg(cs43198_addrs[i], CS43198_POWER, &pwr[i]))
+			failed |= 1 << i;
+		else if (!(pwr[i] & CS43198_PDN_HP))
+			set |= 1 << i;
+	}
+	for (i = 0; i < ARRAY_SIZE(cs43198_addrs); i++)
+		if (set & 1 << i && __cs43198_read_reg(cs43198_addrs[i], CS43198_INT_STATUS, &st))
+			failed |= 1 << i;
+	set &= ~failed;
+	for (i = 0; i < ARRAY_SIZE(cs43198_addrs); i++)
+		if (set & 1 << i &&
+		    cs43198_i2c_write_reg(cs43198_addrs[i], CS43198_POWER, pwr[i] | CS43198_PDN_HP))
+			failed |= 1 << i;
+	set &= ~failed;
+	t0 = ktime_get();
+	while (set & ~done & ~failed) {
+		for (i = 0; i < ARRAY_SIZE(cs43198_addrs); i++) {
+			if (!(set & ~done & ~failed & 1 << i))
+				continue;
+			if (__cs43198_read_reg(cs43198_addrs[i], CS43198_INT_STATUS, &st))
+				failed |= 1 << i;
+			else if (st & CS43198_PDN_DONE) {
+				done |= 1 << i;
+				us[i] = ktime_us_delta(ktime_get(), t0);
+			}
+		}
+		if (!(set & ~done & ~failed) || ktime_us_delta(ktime_get(), t0) > CS43198_PDN_MS * 1000)
+			break;
+		usleep_range(1000, 2000);
+	}
+	for (i = 0; i < ARRAY_SIZE(cs43198_addrs); i++) {
+		if (!(set & 1 << i) || failed & 1 << i)
+			continue;
+		if (!(done & 1 << i)) {
+			printk(KERN_ERR "[CS43198_DUAL] power down of %#x timed out\n", cs43198_addrs[i]);
+			failed |= 1 << i;
+		} else if (cs43198_i2c_write_reg(cs43198_addrs[i], CS43198_POWER,
+						 pwr[i] | CS43198_PDN_HP | CS43198_PDN_IFACE)) {
+			failed |= 1 << i;
+		}
+	}
+	if (antipop_trace && (set || failed))
+		printk(KERN_INFO "[CS43198_DUAL] down by %pS: %#x %lld us, %#x %lld us, failed %#x\n",
+		       __builtin_return_address(0), cs43198_addrs[0], us[0], cs43198_addrs[1], us[1], failed);
+out:
+	mutex_unlock(&c->reg_mutex);
+}
+EXPORT_SYMBOL(cs43198_hp_down);
+
+void cs43198_rail_on(void)
+{
+	struct cs43198_priv *c = g_cs43198;
+
+	if (!c)
+		return;
+	mutex_lock(&c->reg_mutex);
+	c->card_rail = 1;
+	c->rail = 1;
+	mutex_unlock(&c->reg_mutex);
+}
+EXPORT_SYMBOL(cs43198_rail_on);
+
+void cs43198_rail_off(void)
+{
+	struct cs43198_priv *c = g_cs43198;
+
+	if (!c)
+		return;
+	mutex_lock(&c->reg_mutex);
+	c->card_rail = 1;
+	c->loaded = 0;
+	c->rail = 0;
+	mutex_unlock(&c->reg_mutex);
+}
+EXPORT_SYMBOL(cs43198_rail_off);
 
 // --- mixer controls ---------------------------------------------------------
 
@@ -275,10 +455,12 @@ static int cs43198_vol_left_put(struct snd_kcontrol *kcontrol, struct snd_ctl_el
 {
 	long v = ucontrol->value.integer.value[0];
 
-	if (v != user_volume_left) {
+	mutex_lock(&g_cs43198->reg_mutex);
+	if (v != user_volume_left || vol_dirty_left) {
 		user_volume_left = v;
-		cs43198_write_left_vol(v);
+		vol_dirty_left = !!__cs43198_write_vol(CS43198_ADDR_LEFT, v);
 	}
+	mutex_unlock(&g_cs43198->reg_mutex);
 	return 0;
 }
 
@@ -286,10 +468,12 @@ static int cs43198_vol_right_put(struct snd_kcontrol *kcontrol, struct snd_ctl_e
 {
 	long v = ucontrol->value.integer.value[0];
 
-	if (v != user_volume_right) {
+	mutex_lock(&g_cs43198->reg_mutex);
+	if (v != user_volume_right || vol_dirty_right) {
 		user_volume_right = v;
-		cs43198_write_right_vol(v);
+		vol_dirty_right = !!__cs43198_write_vol(CS43198_ADDR_RIGHT, v);
 	}
+	mutex_unlock(&g_cs43198->reg_mutex);
 	return 0;
 }
 
@@ -334,7 +518,9 @@ static int cs43198_dre_en_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem
 
 	if (v >= 2)
 		v = 0;
-	cs43198_dre_enable(v);
+	mutex_lock(&g_cs43198->reg_mutex);
+	__cs43198_dre_enable(v);
+	mutex_unlock(&g_cs43198->reg_mutex);
 	dre_enable = v;
 	return 0;
 }
@@ -374,7 +560,9 @@ static int cs43198_dai_startup(struct snd_pcm_substream *substream, struct snd_s
 		gpio_set_value(pdata->reset_gpio, 1);
 		mdelay(20);
 	}
+	mutex_lock(&cs43198->reg_mutex);
 	cs43198->powered = 1;
+	mutex_unlock(&cs43198->reg_mutex);
 	return 0;
 }
 
@@ -383,7 +571,9 @@ static void cs43198_dai_shutdown(struct snd_pcm_substream *substream, struct snd
 	struct cs43198_priv *cs43198 = snd_soc_codec_get_drvdata(dai->codec);
 	struct cs43198_pdata *pdata = cs43198->pdata;
 
+	mutex_lock(&cs43198->reg_mutex);
 	cs43198->powered = 0;
+	mutex_unlock(&cs43198->reg_mutex);
 	if (gpio_is_valid(pdata->power_gpio))
 		gpio_set_value(pdata->power_gpio, 0);
 	if (gpio_is_valid(pdata->reset_gpio))
@@ -422,12 +612,13 @@ static unsigned int cs43198_pcm_speed(unsigned int rate)
 	}
 }
 
-// Resets the DACs and loads the register set for the stream.
 static int cs43198_dai_prepare(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
 {
 	struct cs43198_priv *cs43198 = g_cs43198;
 	unsigned int rate = params_rate(&cs43198->params);
 	unsigned int speed;
+	int i, ret, hold = 0;
+	u8 pwr;
 
 	if (gpio_is_valid(cs43198->pdata->reset_gpio)) {
 		gpio_set_value(cs43198->pdata->reset_gpio, 0);
@@ -436,37 +627,60 @@ static int cs43198_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 		mdelay(20);
 	}
 
-	cs43198_write_reg_array(cs43198_default_regs);
+	mutex_lock(&cs43198->reg_mutex);
+	cs43198->loaded = 0;
+	if (cs43198->card_rail) {
+		if (!cs43198->rail)
+			goto out;
+		hold = 1;
+		for (i = 0; i < ARRAY_SIZE(cs43198_addrs); i++)
+			if (__cs43198_read_reg(cs43198_addrs[i], CS43198_POWER, &pwr) ||
+			    !(pwr & CS43198_PDN_HP))
+				hold = 0;
+	}
+
+	ret = __cs43198_write_array(cs43198_default_regs);
+	ret = ret ?: __cs43198_write_both(CS43198_POWER, hold ? 0xfe : 0xae);
+	ret = ret ?: __cs43198_write_array(cs43198_default_tail_regs);
 
 	if (cs43198->dsd_en) {
 		printk("cs43198_dai_prepare dsd\n");
-		cs43198_write_reg_array(cs43198_dsd_regs);
-		cs43198_dre_enable(dre_enable);
-		cs43198_write_reg_left(0x070006, 0x89);
-		cs43198_write_reg_right(0x070006, 0x89);
-		// The speed setting for the frame rate of the DSD stream.
+		ret = ret ?: __cs43198_write_array(cs43198_dsd_regs);
+		ret = ret ?: __cs43198_dre_enable(dre_enable);
+		ret = ret ?: __cs43198_write_both(0x070006, 0x89);
 		if (rate == 352800)
 			speed = 1;
 		else if (rate == 705600)
 			speed = 2;
 		else
 			speed = 0;
-		cs43198_write_reg_both(0x010006, 0x04);
-		cs43198_write_reg_both(0x070004, (speed << 2) | 0x12);
-		cs43198_write_reg_both(0x020000, 0xce);
+		ret = ret ?: __cs43198_write_both(0x010006, 0x04);
+		ret = ret ?: __cs43198_write_both(0x070004, (speed << 2) | 0x12);
+		if (!hold)
+			ret = ret ?: __cs43198_write_both(CS43198_POWER, 0xce);
 	} else {
 		printk("cs43198_dai_prepare pcm\n");
-		cs43198_write_reg_array(cs43198_pcm_regs);
-		cs43198_dre_enable(dre_enable);
-		cs43198_write_reg_left(0x090004, 0);
-		cs43198_write_reg_right(0x090004, 0);
+		ret = ret ?: __cs43198_write_array(cs43198_pcm_regs);
+		ret = ret ?: __cs43198_dre_enable(dre_enable);
+		ret = ret ?: __cs43198_write_both(0x090004, 0);
 		speed = cs43198_pcm_speed(rate);
-		cs43198_write_reg_both(0x070004, 0x02);
-		cs43198_write_reg_both(0x01000b, speed);
+		ret = ret ?: __cs43198_write_both(0x070004, 0x02);
+		ret = ret ?: __cs43198_write_both(0x01000b, speed);
 	}
 
-	cs43198_write_left_vol(user_volume_left);
-	cs43198_write_right_vol(user_volume_right);
+	if (!ret)
+		ret = __cs43198_write_vol(CS43198_ADDR_LEFT, user_volume_left);
+	vol_dirty_left = !!ret;
+	if (!ret)
+		ret = __cs43198_write_vol(CS43198_ADDR_RIGHT, user_volume_right);
+	vol_dirty_right = !!ret;
+	if (hold && !ret && !cs43198->clocked)
+		printk(KERN_ERR "[CS43198_DUAL] held load with the clocks stopped\n");
+	else if (hold && !ret)
+		ret = __cs43198_hp_up(cs43198->dsd_en);
+	cs43198->loaded = !ret;
+out:
+	mutex_unlock(&cs43198->reg_mutex);
 	return 0;
 }
 
@@ -739,6 +953,7 @@ static int cs43198_i2c_probe(struct i2c_client *client, const struct i2c_device_
 		goto err_free;
 	}
 
+	mutex_init(&cs43198->reg_mutex);
 	sysfs_create_group(&dev->kobj, &sys_codec_group);
 
 	ret = snd_soc_register_codec(dev, &cs43198_codec_drv, &cs43198_dai_drv, 1);
@@ -750,8 +965,6 @@ static int cs43198_i2c_probe(struct i2c_client *client, const struct i2c_device_
 	}
 
 	g_cs43198 = cs43198;
-	mutex_init(&cs43198->reg_mutex);
-	cs43198->powered = 0;
 	return 0;
 
 err_free:

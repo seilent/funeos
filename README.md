@@ -39,6 +39,7 @@ Captured on the AP80.
 - DAC digital filter, balance, max volume and power on volume. Settings > Output
 - Volume steps from -66 dB, 1 dB steps, then 0.5 dB at the top (TempoTec V1)
 - DRE on or off (TempoTec V1). Settings > Output > DRE
+- DAC power up in the datasheet order, no pop at the first track (TempoTec V1)
 - Brightness, 10 to 100%. Settings > Display > Brightness
 - Larger rows and text (TempoTec V1). Settings > Display > Size
 - ReplayGain, track or album. Settings > Output > Replaygain

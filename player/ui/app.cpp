@@ -1335,9 +1335,9 @@ void App::sys_event(const SysEvent& e, int64_t now)
         break;
     case SysEvent::UpdateFailed: {
         if (e.update == UpdateNote::Missing)
-            toast_.show(now, "no update", "put update.upt on the card");
+            toast_.show(now, "no update", std::string("put ") + board::kUpdateFile + " on the card");
         else if (e.update == UpdateNote::Bad)
-            toast_.show(now, "update failed", "update.upt did not check");
+            toast_.show(now, "update failed", std::string(board::kUpdateFile) + " did not check");
         else
             toast_.show(now, "battery under " + std::to_string(update_battery_min()) + "%", "charge or plug in first");
         break;

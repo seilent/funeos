@@ -1,4 +1,4 @@
-# funeos
+# funeOS
 
 A music player firmware for the TempoTec V1, in place of the stock player. It also builds for the Hidizs AP80.
 
@@ -148,8 +148,8 @@ firmware. From ADB: `echo recovery > /proc/jz/reset/reset; reboot` with the imag
 
 ## Crash Loop
 
-Three crashes in a row before funeos has run 10 minutes reboot the V1 into recovery once, which flashes the `v1.upt`
-on the SD card. If the same build crashes three more times, funeos stays off, ADB stays up and the screen asks for
+Three crashes in a row before funeOS has run 10 minutes reboot the V1 into recovery once, which flashes the `v1.upt`
+on the SD card. If the same build crashes three more times, funeOS stays off, ADB stays up and the screen asks for
 the stock `v1.upt` and the button recovery.
 
 AP80: three crashes in a row reboot into recovery, which flashes the `update.upt` on the SD card. With no image there

@@ -313,7 +313,7 @@ static int __cs43198_dre_enable(int en)
 		ret = ret ?: __cs43198_write_both(0x0c0001, 1);
 		ret = ret ?: __cs43198_write_both(0x010010, 0);
 		ret = ret ?: __cs43198_write_both(0x010010, 0x99);
-		ret = ret ?: __cs43198_write_both(0x0c0056, 0x2f);
+		ret = ret ?: __cs43198_write_both(0x0c0056, 0x0f);
 	} else {
 		ret = ret ?: __cs43198_write_both(0x0c0001, 0);
 	}

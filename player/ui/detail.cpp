@@ -668,7 +668,7 @@ void AlbumPage::load(uint32_t album)
     }
 }
 
-void AlbumPage::open(std::shared_ptr<const Snapshot> s, uint32_t album, const Player* p, int64_t now)
+void AlbumPage::open(std::shared_ptr<const Snapshot> s, uint32_t album, const Player* p, int64_t now, uint32_t track)
 {
     snap_ = std::move(s);
     rows_.player = p;
@@ -678,6 +678,11 @@ void AlbumPage::open(std::shared_ptr<const Snapshot> s, uint32_t album, const Pl
     list_.reset_model(&rows_, now, 0);
     list_.set_focus(0, 0, now, false);
     list_.scroll().set(0);
+    auto at = std::find(rows_.tracks.begin(), rows_.tracks.end(), track);
+    if (at != rows_.tracks.end()) {
+        list_.set_focus((int)(at - rows_.tracks.begin()), 0, now, false);
+        list_.ensure_visible(now);
+    }
     dirty_ = true;
 }
 

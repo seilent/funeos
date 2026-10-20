@@ -128,6 +128,7 @@ public:
     uint32_t queue_rev() const { return q_.rev(); }
     void play_at(uint32_t slot);
     bool remove_at(uint32_t slot);
+    void drop_track(uint32_t track);
     void clear();
     bool move_at(uint32_t slot, int dir);
     bool move_to(uint32_t slot, uint32_t to);

@@ -612,6 +612,13 @@ bool Player::remove_at(uint32_t slot)
     return true;
 }
 
+void Player::drop_track(uint32_t track)
+{
+    for (uint32_t s = q_.count(); s-- > 0;)
+        if (track_at(s) == track)
+            remove_at(s);
+}
+
 void Player::clear()
 {
     q_.set({}, 0, false);

@@ -9,6 +9,7 @@
 
 #include "../core/log.h"
 #include "../lib/library.h"
+#include "../lib/persist.h"
 #include "../lib/tags.h"
 #include "../lib/util.h"
 #include "accent.h"
@@ -23,6 +24,7 @@ constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int64_t kSettled = 1 << 30;
 constexpr int64_t kSleepFadeMs = 500;
 constexpr int64_t kIdleWarnMs = 60000;
+constexpr int64_t kDeleteRescanMs = 2000;
 constexpr int kVolUpPivot = -1;
 
 std::string lower(std::string s)
@@ -1075,13 +1077,13 @@ void App::begin_overlay(Over k, int64_t now)
     snapshot_page(now, k == Over::Dialog || (k == Over::Sheet && sheet_.value));
 }
 
-void App::open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now)
+void App::open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now, int lead)
 {
     saver_.land();
     saver_touch_ = false;
     dialog_ = k;
     dialog_items_ = std::move(items);
-    menu_.open(Menu::Dialog, title, dialog_items_, now);
+    menu_.open(Menu::Dialog, title, dialog_items_, now, false, lead ? 0 : -1, false, lead);
     menu_.list().set_focus(focus, 0, now, false);
     begin_overlay(Over::Dialog, now);
 }
@@ -1229,6 +1231,8 @@ void App::dialog_accept(int64_t now)
     } else if (item == "delete playlist") {
         if (card_writable(now) && pled_.drop(sheet_.source))
             show_lists(now);
+    } else if (item == "delete song") {
+        delete_song(now);
     } else if (item == "format card") {
         if (!format_stale()) {
             if (player_)
@@ -2091,8 +2095,12 @@ bool App::sheet_target(SheetTarget& t)
         sheet_verbs_.push_back("add to playlist");
     if (marks_)
         sheet_verbs_.push_back(pinned ? "unpin from quickplay" : "pin to quickplay");
-    if (t.kind == Kind::Song)
+    if (t.kind == Kind::Song) {
         sheet_verbs_.push_back("info");
+        if (top() != PageId::Album)
+            sheet_verbs_.push_back("go to album");
+        sheet_verbs_.push_back("delete");
+    }
     return true;
 }
 
@@ -2751,6 +2759,18 @@ void App::accept_menu(int64_t now)
             open_settings_value(now);
             return;
         }
+        if (verb == "go to album" || verb == "delete") {
+            over_ = Over::None;
+            over_moving_ = over_closing_ = false;
+            full_redraw();
+            if (verb == "go to album") {
+                go_to_album(sheet_.index, now);
+            } else {
+                delete_track_ = sheet_.index;
+                open_dialog(DialogKind::DeleteSong, "delete song?", {sheet_.title, "delete song", "keep song"}, 2, now, 1);
+            }
+            return;
+        }
         if (verb == "open playlist" || verb == "delete playlist") {
             over_ = Over::None;
             over_moving_ = over_closing_ = false;
@@ -2765,6 +2785,56 @@ void App::accept_menu(int64_t now)
         snapshot_page(now, false);
     }
     close_overlay(now);
+}
+
+void App::go_to_album(uint32_t track, int64_t now)
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    if (!lib || track >= lib->tracks() || lib->track(track).album >= lib->albums())
+        return;
+    album_.open(lib, lib->track(track).album, player_, now, track);
+    push_page(PageId::Album, now);
+}
+
+void App::delete_song(int64_t now)
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    uint32_t track = delete_track_;
+    delete_track_ = kNone;
+    PathRec rec;
+    if (!persist_ || !lib || track >= lib->tracks() || !lib->path(track, rec))
+        return;
+    std::string title = lib->str(lib->track(track).title);
+    if (lib->track(track).sub) {
+        toast_.show(now, "song not deleted", "part of a cue image");
+        return;
+    }
+    if (player_)
+        player_->drop_track(track);
+    std::string path = root_ + "/" + rec.path;
+    deletes_.push_back({persist_->remove(path, dir_of(path)), title});
+}
+
+void App::delete_tick(int64_t now)
+{
+    if (!persist_ || deletes_.empty())
+        return;
+    uint64_t below = persist_->done_below();
+    std::vector<uint64_t> seqs;
+    for (const auto& d : deletes_)
+        seqs.push_back(d.first);
+    std::vector<uint64_t> failed = persist_->take_failed(seqs);
+    for (auto it = deletes_.begin(); it != deletes_.end();) {
+        if (std::find(failed.begin(), failed.end(), it->first) != failed.end()) {
+            toast_.show(now, "song not deleted", it->second);
+        } else if (it->first < below) {
+            rescan_at_ = now + kDeleteRescanMs;
+        } else {
+            ++it;
+            continue;
+        }
+        it = deletes_.erase(it);
+    }
 }
 
 bool App::card_writable(int64_t now)
@@ -4094,6 +4164,12 @@ void App::tick(int64_t now)
     if (prefs_)
         prefs_->tick(now);
     eqs_.tick(now);
+    delete_tick(now);
+    if (rescan_at_ >= 0 && now >= rescan_at_) {
+        rescan_at_ = -1;
+        if (rescan_)
+            rescan_();
+    }
     std::vector<std::pair<std::string, std::string>> notes = eqs_.take_notes();
     for (const auto& n : notes)
         toast_.show(now, n.first, n.second);
@@ -4193,6 +4269,9 @@ int64_t App::wake_at() const
     if (stall_at_ >= 0 && stall_armed_)
         take(std::max(stall_at_ + kBtStallMs, stall_last_ >= 0 ? stall_last_ + kBtStallGapMs : 0));
     take(eqs_.due());
+    take(rescan_at_);
+    if (!deletes_.empty())
+        take(now_ + 50);
     if (eqs_.listing() || eqs_.renaming())
         take(now_ + 50);
     if (player_ && player_->eq_busy())

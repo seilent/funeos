@@ -240,9 +240,13 @@ public:
         set_clock_ = std::move(set);
     }
     void set_rescan(std::function<void()> f) { rescan_ = std::move(f); }
+    void set_persist(Persist* p) { persist_ = p; }
     void sys_event(const SysEvent& e, int64_t now);
     bool storage_shown() const { return storage_; }
     bool usb_dialog_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Usb; }
+    bool delete_song_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::DeleteSong; }
+    const std::vector<std::string>& dialog_items() const { return dialog_items_; }
+    const std::string& menu_title() const { return menu_.title(); }
     bool confirm_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Leave; }
     bool delete_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Delete; }
     bool eq_delete_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::EqDelete; }
@@ -319,7 +323,7 @@ public:
     const std::string& status_clock() const { return status_clock_; }
 
 private:
-    enum class DialogKind { Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete };
+    enum class DialogKind { Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong };
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
              settings = false, art = false, artists = false, value = false;
@@ -361,7 +365,11 @@ private:
     void hub_select(int64_t now);
     void detail_act(DetailPage& pg, DetailPage::Act a, int64_t now);
     void open_queue(int64_t now);
-    void open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now);
+    void open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now,
+                     int lead = 0);
+    void go_to_album(uint32_t track, int64_t now);
+    void delete_song(int64_t now);
+    void delete_tick(int64_t now);
     void dialog_accept(int64_t now);
     void dialog_dismiss(int64_t now);
     void open_eq_delete(int64_t now);
@@ -644,6 +652,10 @@ private:
     std::function<int64_t()> wall_;
     std::function<bool(int64_t)> set_clock_;
     std::function<void()> rescan_;
+    Persist* persist_ = nullptr;
+    uint32_t delete_track_ = kNone;
+    std::vector<std::pair<uint64_t, std::string>> deletes_;
+    int64_t rescan_at_ = -1;
     BtPage bt_page_;
     PairPage pair_page_;
     WifiPage wifi_page_;

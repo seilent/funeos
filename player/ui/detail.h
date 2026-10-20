@@ -203,7 +203,7 @@ public:
         list_.attach(&rows_, sz().rowHeight, tok::albumRowsTop, tok::canvasH, kShrink + kDock);
         list_.press_rows = true;
     }
-    void open(std::shared_ptr<const Snapshot> s, uint32_t album, const Player* p, int64_t now);
+    void open(std::shared_ptr<const Snapshot> s, uint32_t album, const Player* p, int64_t now, uint32_t track = kNone);
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void release(int64_t now) override;
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;

@@ -572,9 +572,9 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     btpair:500:idle btpair:500:open btpair:500:code btpair:500:paired btpair:500:connected btpair:500:off
     btpair:500:refused
     bt:500:phone:last:tap pledit:500:pick pledit:500:many pledit:500:new pledit:500:sheet pledit:500:delete plview:500 plview:500:play
-    plview:500:sheet plview:500:fav plview:500:fav:play props:500:flac props:500:mp3 props:500:dsd
+    plview:500:sheet plview:500:fav plview:500:fav:play songdel:500 songdel:500:sheet songdel:500:long props:500:flac props:500:mp3 props:500:dsd
     props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus props:500:flac:np props:500:mp3:np props:500:dsd:np
-    props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:np bd:0 bd:0:1:off bdt7:100 bdt7:200
+    props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:np props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:end bd:0 bd:0:1:off bdt7:100 bdt7:200
     bdt8:150 bdt10:600 bdt10:1400 abl:500:sheet abl:500:one abl:500:long abl:500:bt abl:500:ok abl:500:wrong
     abl:500:stale abl:500:notfound abl:500:refused abl:500:busy abl:500:timeout abl:500:closed apk:500:photo
     apk:500:photoold apk:500:pickonly apk:500:bt apk:500:shown apk:500:posted apk:500:refused apk:500:busy
@@ -657,8 +657,8 @@ large_list=()
     eqkbd:500:refused eqkbd:500:offgrid eqkbd:500:graphic eqkbd:500:wide saver:500 bt:500:phone:active bt:500:phone:long:active
     bt:500:pairing:none bt:500:pairing:open bt:400:pairing:pulse bt:500:pairing:none:companion
     bt:500:pairing:open:companion bt:400:pairing:pulse:companion bt:500:headphones:headphones:many bt:500:headphones:headphones:open:foundmany bteq:500 bteq:500:band
-    bteq:500:edit bteq:500:graphic bteq:500:headphones bteq:500:saved bteq:500:delete bteq:500:rename bteq:500:type btset:500 bttoast:2000 pledit:500:many pledit:500:delete plview:500
-    plview:500:sheet props:500:flac props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus nav:500:hub
+    bteq:500:edit bteq:500:graphic bteq:500:headphones bteq:500:saved bteq:500:delete bteq:500:rename bteq:500:type btset:500 bttoast:2000 pledit:500:many pledit:500:delete songdel:500:sheet songdel:500:long plview:500
+    plview:500:sheet props:500:flac props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:end nav:500:hub
     nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard "${wifi_list[@]}")
 
 [[ $board == v1 ]] && large_list+=("${lymode_list[@]}" "${lyind_list[@]}" "${lydim_list[@]}" "${lycue_list[@]}" "${lyslide_list[@]}"

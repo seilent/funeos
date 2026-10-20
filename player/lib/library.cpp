@@ -367,6 +367,12 @@ std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::stri
     if (track >= s.tracks())
         return out;
     const LibTrack& t = s.track(track);
+    if (t.album < s.albums() && *s.str(s.album(t.album).title))
+        out.push_back(s.str(s.album(t.album).title));
+    if (t.genre && *s.str(t.genre))
+        out.push_back(s.str(t.genre));
+    if (t.year)
+        out.push_back(std::to_string(t.year));
     if (t.codec && t.codec < sizeof kCodec / sizeof *kCodec)
         out.push_back(kCodec[t.codec]);
     if (t.rate)
@@ -389,6 +395,11 @@ std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::stri
         }
     if (file_ms && rec.size > 0)
         out.push_back(std::to_string(((uint64_t)rec.size * 8 + file_ms / 2) / file_ms) + " kbps");
+    if (t.dur_ms) {
+        char d[32];
+        snprintf(d, sizeof d, "%u:%02u", t.dur_ms / 60000, t.dur_ms / 1000 % 60);
+        out.push_back(d);
+    }
     if (rec.size >= 0) {
         uint64_t tenths = ((uint64_t)rec.size + 50000) / 100000;
         out.push_back(std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " mb");

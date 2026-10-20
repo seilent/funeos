@@ -1460,6 +1460,40 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             }
         }
         end = at + num(1, 500);
+    } else if (kind == "songdel") {
+        enter_hub(pivot_of("songs"));
+        int at = 2600;
+        if (f.size() > 2 && f[2] == "long") {
+            acts.push_back({at, [&app](int t) {
+                ListView& l = app.hub().pane();
+                int best = -1;
+                size_t len = 0;
+                for (int r = 0; r < l.model()->count(); r++)
+                    if (l.slot(r).primary.size() > len) {
+                        len = l.slot(r).primary.size();
+                        best = r;
+                    }
+                if (best >= 0) {
+                    l.set_focus(best, 0, t, false);
+                    l.ensure_visible(t);
+                }
+            }});
+            at += 600;
+        } else {
+            at = knob(at, 3);
+        }
+        at += 200;
+        acts.push_back({at, [&](int t) { app.open_sheet(t); }});
+        bool sheet = f.size() > 2 && f[2] == "sheet";
+        acts.push_back({at + 600, [&app, sheet](int t) {
+            const std::vector<std::string>& v = app.sheet_verbs();
+            size_t n = (size_t)(std::find(v.begin(), v.end(), "delete") - v.begin());
+            for (size_t i = 0; i < n && n < v.size(); i++)
+                app.event({Ev::KnobCw, t}, t);
+            if (!sheet)
+                app.event({Ev::KnobSelect, t}, t);
+        }});
+        end = at + 600 + num(1, 500);
     } else if (kind == "added") {
         int at = detail(0, "1") + 1200;
         knob(at, 1);
@@ -1602,11 +1636,20 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         } else {
             acts.push_back({at, [&](int t) { app.open_sheet(t); }});
             acts.push_back({at + 600, [&app](int t) {
-                                for (size_t i = 1; i < app.sheet_verbs().size(); i++)
+                                const std::vector<std::string>& v = app.sheet_verbs();
+                                size_t n = (size_t)(std::find(v.begin(), v.end(), "info") - v.begin());
+                                for (size_t i = 0; i < n && n < v.size(); i++)
                                     app.event({Ev::KnobCw, t}, t);
                             }});
             key(at + 800, Ev::KnobSelect);
             at += 800;
+            if (f.size() > 3 && f[3] == "end") {
+                at += 600;
+                acts.push_back({at, [&app](int t) {
+                                    for (int i = 0; i < 12; i++)
+                                        app.event({Ev::KnobCw, t}, t);
+                                }});
+            }
         }
         end = at + num(1, 500);
     } else if (kind == "t2") {
@@ -3226,6 +3269,7 @@ int main(int argc, char** argv)
     app.set_dev_keyboard(access((dev_dir + "/kbd").c_str(), F_OK) == 0);
     app.set_jack(jack && headset.state() == 0);
     app.set_rescan([&library] { library.rescan(); });
+    app.set_persist(&persist);
     app.set_clock([] { return (int64_t)time(nullptr); },
                   [](int64_t s) { return set_wall(s, "/dev/rtc0", clock_settime, rtc_ioctl); });
     app.start(start_ms);

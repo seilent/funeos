@@ -3082,6 +3082,8 @@ int main(int argc, char** argv)
             engine.reset();
     }
     Player player(engine.get());
+    if (engine && engine->event_fd() >= 0)
+        watch(engine->event_fd());
     player.attach(&persist, dirs.data, dirs.root);
     rd.player = &player;
     rd.engine = engine.get();
@@ -3335,6 +3337,9 @@ int main(int argc, char** argv)
     arm(t0);
 
     uint32_t xruns_seen = 0;
+    uint32_t late_seen[3] = {};
+    size_t streams_seen = 0;
+    static const char* const kThreadNames[3] = {"output", "decode", "mixer"};
     int volume_seen = -1;
     while (running) {
         in.set_power_immediate(!app.screen_on());
@@ -3363,6 +3368,8 @@ int main(int argc, char** argv)
             limit(sys->next_at());
         if (companion.next_at() >= 0)
             limit(companion.next_at());
+        if (bt && bt_link.next_at(nms) >= 0)
+            limit(bt_link.next_at(nms));
         if (sleep_run && (sleep_run->active() || menu_wait))
             limit(nms + 20);
         epoll_event ev[8];
@@ -3402,7 +3409,7 @@ int main(int argc, char** argv)
                 if (read(tfd, &x, sizeof x) > 0)
                     frame = true;
                 armed = false;
-            } else if (fd == p.event_fd()) {
+            } else if (fd == p.event_fd() || (engine && fd == engine->event_fd())) {
                 uint64_t x;
                 ssize_t r = read(fd, &x, sizeof x);
                 (void)r;
@@ -3426,6 +3433,23 @@ int main(int argc, char** argv)
                 if (engine && engine->xruns() != xruns_seen) {
                     xruns_seen = engine->xruns();
                     printf("funeos: xruns %u\n", xruns_seen);
+                }
+                for (int t = 0; engine && t < 3; t++) {
+                    uint32_t late = engine->wait_stats(fa::EngineThread(t)).late;
+                    if (late != late_seen[t]) {
+                        late_seen[t] = late;
+                        printf("funeos: engine late wakes %s %u\n", kThreadNames[t], late);
+                    }
+                }
+                if (engine && log_info_on()) {
+                    std::vector<fa::StreamStat> ss = engine->streams();
+                    for (; streams_seen < ss.size(); streams_seen++) {
+                        const fa::StreamStat& s = ss[streams_seen];
+                        log_info("funeos: stream %u Hz %.1f s closed, %u ms open with an empty ring, waits and timeouts "
+                                 "output %u %u decode %u %u mixer %u %u\n",
+                                 s.fmt.rate, s.seconds, s.empty_ms, s.waits[0], s.timeouts[0], s.waits[1], s.timeouts[1],
+                                 s.waits[2], s.timeouts[2]);
+                    }
                 }
                 if (player.volume() != volume_seen) {
                     volume_seen = player.volume();

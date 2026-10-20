@@ -6,7 +6,6 @@
 #include <cstring>
 #include <fcntl.h>
 #include <link.h>
-#include <poll.h>
 #include <memory>
 #include <new>
 #include <pthread.h>
@@ -32,6 +31,7 @@ constexpr long kFadeStepUs = 1000;
 constexpr int kMixPriority = 5;
 constexpr double kPi = 3.14159265358979323846;
 constexpr uint32_t kXfadeEofMs = 5;
+constexpr int64_t kSinkCushionNs = 93000000;
 
 size_t lock_range(const void* lo, const void* hi)
 {
@@ -100,9 +100,10 @@ Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
     for (int p = 0; p < kXfeedPresets; p++)
         for (int r = 0; r < kEqRates; r++)
             xfeed_design(kXfeedPreset[p], kEqRateList[r], xf_table_[p][r]);
-    mix_fd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    if (mix_fd_ < 0)
-        fprintf(stderr, "funeos: mixer eventfd: %s, the mixer polls every 5 ms\n", strerror(errno));
+    ring_.set_wakers(&out_w_, &dec_w_);
+    ev_fd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (!out_w_.ok() || !dec_w_.ok() || !mix_w_.ok() || ev_fd_ < 0)
+        fprintf(stderr, "funeos: engine eventfd: %s, the engine threads poll\n", strerror(errno));
 }
 
 Engine::~Engine()
@@ -119,8 +120,8 @@ Engine::~Engine()
         delete c.queue;
         delete c.keys;
     }
-    if (mix_fd_ >= 0)
-        close(mix_fd_);
+    if (ev_fd_ >= 0)
+        close(ev_fd_);
     delete[] work_;
     delete[] outbuf_;
     delete[] hist_;
@@ -171,7 +172,7 @@ bool Engine::start(int rt_priority)
     if (pthread_create(&dec_thread_, nullptr, decode_main, this) != 0) {
         mix_quit_ = true;
         if (mix_started_) {
-            mix_wake();
+            mix_w_.wake_all();
             pthread_join(mix_thread_, nullptr);
         }
         mix_started_ = false;
@@ -197,10 +198,11 @@ bool Engine::start(int rt_priority)
         if (pthread_create(&out_thread_, &attr, output_main, this) != 0) {
             pthread_attr_destroy(&attr);
             quit_ = true;
+            dec_w_.wake_all();
             pthread_join(dec_thread_, nullptr);
             mix_quit_ = true;
             if (mix_started_) {
-                mix_wake();
+                mix_w_.wake_all();
                 pthread_join(mix_thread_, nullptr);
             }
             mix_started_ = false;
@@ -218,11 +220,13 @@ void Engine::stop()
     if (!started_)
         return;
     quit_ = true;
+    dec_w_.wake_all();
+    out_w_.wake_all();
     pthread_join(dec_thread_, nullptr);
     pthread_join(out_thread_, nullptr);
     mix_quit_ = true;
     if (mix_started_) {
-        mix_wake();
+        mix_w_.wake_all();
         pthread_join(mix_thread_, nullptr);
     }
     mix_started_ = false;
@@ -238,6 +242,7 @@ void Engine::push_cmd(const DecodeCmd& c)
     cmd_seq_++;
     while (!dec_cmds_.push(c))
         sleep_us(1000);
+    dec_w_.wake(WakeCmd);
 }
 
 bool Engine::final_end(uint32_t gen) const
@@ -333,6 +338,7 @@ void Engine::push_out(const OutputCmd& c)
 {
     while (!ui_out_.push(c))
         sleep_us(1000);
+    out_w_.wake(WakeCmd);
 }
 
 void Engine::pause()
@@ -367,15 +373,13 @@ void Engine::set_volume(int value, bool known)
 void Engine::set_filter(int value)
 {
     filter_want_ = value;
-    if (mix_started_)
-        mix_wake();
+    mix_w_.wake(WakePrefs);
 }
 
 void Engine::set_dre(bool on)
 {
     dre_want_ = on;
-    if (mix_started_)
-        mix_wake();
+    mix_w_.wake(WakePrefs);
 }
 
 void Engine::set_full_scale(int value)
@@ -386,21 +390,26 @@ void Engine::set_full_scale(int value)
 void Engine::set_balance(int half_db)
 {
     balance_want_ = half_db;
-    if (mix_started_)
-        mix_wake();
+    mix_w_.wake(WakePrefs);
 }
 
 void Engine::free_retired()
 {
     EqSet* e;
-    while (retired_.pop(e))
+    bool popped = false;
+    while (retired_.pop(e)) {
         delete e;
+        popped = true;
+    }
+    if (popped)
+        out_w_.wake(WakeCmd);
 }
 
 void Engine::set_eq(EqSet* set)
 {
     free_retired();
     delete eq_next_.exchange(set);
+    out_w_.wake(WakeCmd);
 }
 
 bool Engine::poll(EngineEvent& ev)
@@ -420,6 +429,24 @@ uint64_t Engine::position() const
         if (s0 == s1 && !(s0 & 1))
             return uint64_t(hi) << 32 | lo;
     }
+}
+
+WaitStats Engine::wait_stats(EngineThread t) const
+{
+    return t == EngineThread::Output ? out_w_.stats() : t == EngineThread::Decode ? dec_w_.stats() : mix_w_.stats();
+}
+
+int64_t Engine::room_backstop(uint32_t need, uint64_t rate) const
+{
+    if (paused_.load() || out_hold_.load() || !rate)
+        return second_backstop();
+    uint32_t cap = ring_.capacity();
+    uint32_t free_b = cap - std::min(cap, ring_.used_bytes());
+    uint64_t short_b = need > free_b ? need - free_b : 0;
+    uint64_t left = cap > need ? cap - need : 0;
+    int64_t to_need = int64_t(short_b * 1000000000ull / rate);
+    int64_t cushion = int64_t(left * 1000000000ull / rate) + kSinkCushionNs;
+    return backstop(to_need + cushion / 2);
 }
 
 std::vector<StreamStat> Engine::streams() const
@@ -446,16 +473,23 @@ void Engine::mixer_loop()
     int filter = -1;
     int dre = -1;
     int balance = 0;
+    auto prefs_moved = [&]() {
+        int f = filter_want_.load();
+        return (f >= 0 && f != filter) || (fd::board::kHasDre && int(dre_want_.load()) != dre) ||
+               balance_want_.load() != balance;
+    };
     auto dac_prefs = [&]() {
         int f = filter_want_.load();
         if (f >= 0 && f != filter) {
             mixer_->set_filter(f);
             filter = f;
+            mix_w_.worked();
         }
         int d = dre_want_.load();
         if (fd::board::kHasDre && d != dre) {
             mixer_->set_dre(d != 0);
             dre = d;
+            mix_w_.worked();
         }
         int b = balance_want_.load();
         if (b != balance) {
@@ -463,6 +497,7 @@ void Engine::mixer_loop()
             balance = b;
             if (last > 0)
                 mixer_->set_volume(last);
+            mix_w_.worked();
         }
     };
     auto backlog = [&]() { return mix_req_.load(std::memory_order_acquire) - mix_done_.load() > 1; };
@@ -529,15 +564,15 @@ void Engine::mixer_loop()
             last = arg;
         }
         mix_done_.store(mix_done_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+        out_w_.wake(WakeAck);
+        mix_w_.worked();
     };
     int cmd = 0;
     while (!mix_quit_) {
-        pollfd p{mix_fd_, POLLIN, 0};
-        if (::poll(&p, 1, 5) > 0) {
-            uint64_t n;
-            ssize_t r = read(mix_fd_, &n, sizeof n);
-            (void)r;
-        }
+        mix_w_.wait(WakeCmd | WakePrefs, second_backstop(), 5000, [&]() {
+            int v = mix_want_.load();
+            return mix_quit_.load() || !mix_q_.empty() || prefs_moved() || (!gated && v >= 0 && v != last);
+        });
         dac_prefs();
         while (mix_q_.pop(cmd))
             run(cmd);
@@ -545,6 +580,7 @@ void Engine::mixer_loop()
         if (!gated && v >= 0 && v != last) {
             mixer_->set_volume(v);
             last = v;
+            mix_w_.worked();
         }
     }
     while (mix_q_.pop(cmd))
@@ -584,6 +620,7 @@ void Engine::decode_loop()
     uint32_t live_carry = 0, live_cap = 0, live_target = 0;
     bool live_pace = false;
     bool live_end_pending = false;
+    uint64_t ring_rate = 0;
     ReadAhead* ra = &ra_;
     std::unique_ptr<ReadAhead> spare;
     uint64_t spare_bytes = 0, spare_reads = 0;
@@ -613,6 +650,21 @@ void Engine::decode_loop()
         OutputCmd c{OutputCmd::Drop, lo, hi, flush, 0};
         while (!dec_out_.push(c) && !quit_)
             sleep_us(1000);
+        out_w_.wake(WakeCmd);
+    };
+    auto cmd_ready = [&]() { return !dec_cmds_.empty() || quit_.load(); };
+    auto idle_wait = [&]() { dec_w_.wait(WakeCmd, second_backstop(), 5000, cmd_ready); };
+    auto room_wait = [&](uint32_t need, uint64_t rate) {
+        ring_.want_room(need);
+        dec_w_.wait(WakeCmd | WakeRoom, room_backstop(need, rate), 2000,
+                    [&]() { return cmd_ready() || ring_.has_room(need); });
+        ring_.want_room(0);
+    };
+    auto put = [&](RecHeader* r) {
+        ring_.commit(r);
+        if (r->frames)
+            ring_rate = uint64_t(r->fmt.rate) * frame_bytes(r->fmt);
+        dec_w_.worked();
     };
     auto flush_all = [&]() {
         drop(0, next_gen, true);
@@ -629,6 +681,7 @@ void Engine::decode_loop()
         ev.type = t;
         ev.track = track;
         events_dec_.push(ev);
+        note_event();
     };
     auto find_hist = [&](uint32_t g) -> Hist* {
         for (Hist& h : hist)
@@ -651,6 +704,7 @@ void Engine::decode_loop()
         live_on_ = false;
         live_cur_ = 0;
         live_eof_ = true;
+        out_w_.wake(WakeCmd);
     };
     auto start_live = [&](DecodeCmd& c) {
         end_live();
@@ -672,6 +726,7 @@ void Engine::decode_loop()
         OutputCmd go{OutputCmd::Resume, 0, 0, false, 0};
         while (!dec_out_.push(go) && !quit_)
             sleep_us(1000);
+        out_w_.wake(WakeCmd);
         gen = next_gen++;
         hist[hn++ % 32] = Hist{gen, kLiveTrack, kLiveTrack, 0, 0};
         frame = 0;
@@ -686,21 +741,27 @@ void Engine::decode_loop()
         uint32_t ring_bytes = live_fmt.bytes == 2 ? 2 : 4;
         uint32_t ring_fb = uint32_t(live_fmt.channels) * ring_bytes;
         uint32_t room = (kChunkBytes / ring_fb) * in_fb;
+        uint64_t rate = uint64_t(live_fmt.rate) * ring_fb;
+        auto below = [&](uint32_t frames) { return ring_.capacity() - std::min(ring_.capacity(), frames * ring_fb) + 1; };
         if (live_pace) {
             uint32_t have = ring_.used_bytes() / ring_fb;
             if (have >= live_target) {
-                uint64_t us = uint64_t(have - live_target + 1) * 1000000 / std::max(1u, live_fmt.rate);
-                sleep_us(long(std::min<uint64_t>(std::max<uint64_t>(us, 1000), 20000)));
+                room_wait(below(live_target), rate);
                 return;
             }
             room = std::min(room, (live_cap - have) * in_fb);
             if (room <= live_carry) {
-                sleep_us(2000);
+                room_wait(below(have), rate);
                 return;
             }
         }
-        pollfd p{live_fd, POLLIN, 0};
-        if (::poll(&p, 1, 10) <= 0)
+        WaitEnd e = dec_w_.wait(WakeCmd, second_backstop(), 10000, cmd_ready, live_fd);
+        if (e == WaitEnd::FdError) {
+            end_live();
+            live_end_pending = true;
+            return;
+        }
+        if (e != WaitEnd::Fd)
             return;
         ssize_t n = ::read(live_fd, live_buf_ + live_carry, room - live_carry);
         if (n < 0 && (errno == EAGAIN || errno == EINTR))
@@ -727,7 +788,7 @@ void Engine::decode_loop()
             r->frames = whole;
             r->gain_q = kUnityGain;
             r->start_frame = frame;
-            ring_.commit(r);
+            put(r);
             frame += whole;
         }
         memmove(live_buf_, live_buf_ + size_t(whole) * in_fb, live_carry);
@@ -906,6 +967,7 @@ void Engine::decode_loop()
     while (!quit_) {
         DecodeCmd c;
         while (dec_cmds_.pop(c)) {
+            dec_w_.worked();
             done++;
             last_end_ = 0;
             if (c.type == DecodeCmd::Live) {
@@ -927,6 +989,7 @@ void Engine::decode_loop()
                 ev.type = EngineEvent::LiveEnded;
                 ev.track = kLiveTrack;
                 events_dec_.push(ev);
+                note_event();
             }
             if (c.type == DecodeCmd::Hold) {
                 if (!held) {
@@ -1067,7 +1130,7 @@ void Engine::decode_loop()
         if (live_end_pending) {
             RecHeader* r = ring_.reserve(0);
             if (!r) {
-                sleep_us(2000);
+                room_wait(ring_.room_need(0), ring_rate);
                 continue;
             }
             r->kind = REC_END;
@@ -1076,12 +1139,13 @@ void Engine::decode_loop()
             r->fmt = PcmFormat{};
             r->frames = 0;
             r->start_frame = 0;
-            ring_.commit(r);
+            put(r);
             live_end_pending = false;
             EngineEvent ev;
             ev.type = EngineEvent::LiveEnded;
             ev.track = kLiveTrack;
             events_dec_.push(ev);
+            note_event();
             continue;
         }
         if (live_fd >= 0) {
@@ -1091,7 +1155,7 @@ void Engine::decode_loop()
         if (end_pending) {
             RecHeader* r = ring_.reserve(0);
             if (!r) {
-                sleep_us(2000);
+                room_wait(ring_.room_need(0), ring_rate);
                 continue;
             }
             r->kind = REC_END;
@@ -1101,7 +1165,7 @@ void Engine::decode_loop()
             r->fmt = PcmFormat{};
             r->frames = 0;
             r->start_frame = 0;
-            ring_.commit(r);
+            put(r);
             end_pending = false;
             continue;
         }
@@ -1111,8 +1175,10 @@ void Engine::decode_loop()
             spare.reset();
         }
         if (!dec) {
-            if (!ra->pump())
-                sleep_us(5000);
+            if (ra->pump())
+                dec_w_.worked();
+            else
+                idle_wait();
             continue;
         }
         const PcmFormat& f = dec->format();
@@ -1150,8 +1216,10 @@ void Engine::decode_loop()
         }
         RecHeader* r = ring_.reserve(frames * fb);
         if (!r) {
-            if (!ra->pump())
-                sleep_us(2000);
+            if (ra->pump())
+                dec_w_.worked();
+            else
+                room_wait(ring_.room_need(frames * fb), uint64_t(f.rate) * fb);
             continue;
         }
         int64_t n = dec->read(rec_payload(r), frames);
@@ -1177,7 +1245,7 @@ void Engine::decode_loop()
                 r->frames = m;
                 r->gain_q = kXfadeGain;
                 r->start_frame = frame;
-                ring_.commit(r);
+                put(r);
                 frame += m;
             }
             open_track(cur + 1, 0, 0, true);
@@ -1193,7 +1261,7 @@ void Engine::decode_loop()
         r->frames = uint32_t(n);
         r->gain_q = mixed ? kXfadeGain : gain_q;
         r->start_frame = frame;
-        ring_.commit(r);
+        put(r);
         frame += uint64_t(n);
     }
     end_live();

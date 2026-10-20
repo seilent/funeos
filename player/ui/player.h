@@ -113,6 +113,8 @@ public:
     bool output(uint32_t& rate, fa::OutFormat& format, bool& dop) const;
 
     bool tick(int64_t now);
+    int64_t due() const;
+    bool event_wakes() const { return eng_ && eng_->event_fd() >= 0; }
     void save_now();
 
     bool empty() const { return q_.empty(); }

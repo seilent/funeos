@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "format.h"
+#include "waker.h"
 
 namespace fa {
 
@@ -29,6 +30,8 @@ public:
         tail_.store(t + 1, std::memory_order_release);
         return true;
     }
+    bool empty() const { return head_.load(std::memory_order_acquire) == tail_.load(std::memory_order_relaxed); }
+    bool full() const { return head_.load(std::memory_order_relaxed) - tail_.load(std::memory_order_acquire) == N; }
 
 private:
     T items_[N];
@@ -51,16 +54,23 @@ struct RecHeader {
 
 static_assert(sizeof(RecHeader) <= 64, "record header fits the record alignment");
 
-class PcmRing {
+template <typename W>
+class PcmRingT {
 public:
-    explicit PcmRing(uint32_t capacity = 1u << 20) : cap_(capacity)
+    explicit PcmRingT(uint32_t capacity = 1u << 20) : cap_(capacity)
     {
         buf_ = static_cast<uint8_t*>(aligned_alloc(64, cap_));
         memset(buf_, 0, cap_);
     }
-    ~PcmRing() { free(buf_); }
-    PcmRing(const PcmRing&) = delete;
-    PcmRing& operator=(const PcmRing&) = delete;
+    ~PcmRingT() { free(buf_); }
+    PcmRingT(const PcmRingT&) = delete;
+    PcmRingT& operator=(const PcmRingT&) = delete;
+
+    void set_wakers(W* data, W* room)
+    {
+        data_w_ = data;
+        room_w_ = room;
+    }
 
     uint8_t* data() { return buf_; }
     uint32_t capacity() const { return cap_; }
@@ -99,7 +109,25 @@ public:
     {
         uint32_t h = head_.load(std::memory_order_relaxed);
         head_.store(h + r->size, std::memory_order_release);
+        if (data_w_)
+            data_w_->wake(WakeData);
     }
+
+    uint32_t room_need(uint32_t payload) const
+    {
+        uint32_t need = record_size(payload);
+        uint32_t contig = cap_ - head_.load(std::memory_order_relaxed) % cap_;
+        return contig < need ? contig + need : need;
+    }
+
+    bool has_room(uint32_t n) const
+    {
+        return cap_ - (head_.load(std::memory_order_acquire) - tail_.load(std::memory_order_acquire)) >= n;
+    }
+
+    bool has_data() const { return head_.load(std::memory_order_acquire) != tail_.load(std::memory_order_relaxed); }
+
+    void want_room(uint32_t n) { need_.store(n, std::memory_order_release); }
 
     uint32_t used_bytes() const
     {
@@ -116,6 +144,7 @@ public:
             if (r->kind != REC_PAD)
                 return r;
             tail_.store(t + r->size, std::memory_order_release);
+            note_room();
         }
     }
 
@@ -124,14 +153,34 @@ public:
         uint32_t t = tail_.load(std::memory_order_relaxed);
         const RecHeader* r = reinterpret_cast<const RecHeader*>(buf_ + t % cap_);
         tail_.store(t + r->size, std::memory_order_release);
+        note_room();
     }
 
 private:
+    void note_room()
+    {
+        if (!room_w_)
+            return;
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        uint32_t n = need_.load(std::memory_order_acquire);
+        while (n && has_room(n)) {
+            if (need_.compare_exchange_strong(n, 0, std::memory_order_acq_rel, std::memory_order_acquire)) {
+                room_w_->wake(WakeRoom);
+                return;
+            }
+        }
+    }
+
     uint8_t* buf_;
     uint32_t cap_;
+    W* data_w_ = nullptr;
+    W* room_w_ = nullptr;
+    std::atomic<uint32_t> need_{0};
     alignas(64) std::atomic<uint32_t> head_{0};
     alignas(64) std::atomic<uint32_t> tail_{0};
 };
+
+using PcmRing = PcmRingT<Waker>;
 
 inline const uint8_t* rec_payload(const RecHeader* r)
 {

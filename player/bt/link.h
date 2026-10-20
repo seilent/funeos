@@ -17,6 +17,7 @@ constexpr int64_t kBtReattachMs = 2000;
 constexpr uint32_t kBtDelayStep = 50;
 constexpr int64_t kBtAbsHoldMs = 1000;
 constexpr int kBtAbsHoldSteps = 24;
+constexpr int64_t kBtAbsPollMs = 250;
 
 class BtLink {
 public:
@@ -28,6 +29,7 @@ public:
     void on_model(const BtModel& m, int64_t);
     void on_event(BtEvent& e, int64_t now);
     void poll(int64_t now);
+    int64_t next_at(int64_t now) const;
     int tick();
     void dropped(int fd);
     void set_wired(bool wired, int64_t now);

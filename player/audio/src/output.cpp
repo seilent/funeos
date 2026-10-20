@@ -231,13 +231,26 @@ void* Engine::output_main(void* self)
 void Engine::post(const EngineEvent& ev)
 {
     events_out_.push(ev);
+    note_event();
 }
 
-void Engine::mix_wake()
+void Engine::want_volume(int v)
 {
-    uint64_t one = 1;
-    ssize_t n = write(mix_fd_, &one, sizeof one);
-    (void)n;
+    mix_want_ = v;
+    mix_w_.wake(WakePrefs);
+}
+
+int64_t Engine::backstop(int64_t ns)
+{
+    uint32_t o = backstop_ms_.load(std::memory_order_relaxed);
+    return mono_ns() + (o ? int64_t(o) * 1000000 : ns);
+}
+
+int64_t Engine::second_backstop()
+{
+    uint32_t o = backstop_ms_.load(std::memory_order_relaxed);
+    int64_t now = mono_ns();
+    return o ? now + int64_t(o) * 1000000 : (now / 1000000000 + 1) * 1000000000;
 }
 
 bool Engine::mix_sync(MixOp op, int arg)
@@ -253,11 +266,13 @@ bool Engine::mix_sync(MixOp op, int arg)
         mix_req_.store(seq - 1, std::memory_order_release);
         return false;
     }
-    mix_wake();
-    for (int waited = 0; waited < kMixWaitUs && int32_t(mix_done_.load(std::memory_order_acquire) - seq) < 0;
-         waited += 100)
-        sleep_us(100);
-    return int32_t(mix_done_.load(std::memory_order_acquire) - seq) >= 0;
+    mix_w_.wake(WakeCmd);
+    auto acked = [&]() { return int32_t(mix_done_.load(std::memory_order_acquire) - seq) >= 0; };
+    int64_t until = mono_ns() + int64_t(kMixWaitUs) * 1000;
+    while (!acked())
+        if (out_w_.wait_deadline(WakeAck | WakeCmd, until, 100, acked) == WaitEnd::TimedOut)
+            return acked();
+    return true;
 }
 
 void Engine::output_loop()
@@ -330,6 +345,8 @@ void Engine::output_loop()
     uint32_t last_gen = 0;
     uint32_t consumed = 0;
     uint32_t xr_base = 0;
+    WaitStats wait_base[3];
+    int64_t empty_ns = 0;
     bool blk_bypass = true;
     uint32_t hist_head = 0;
     uint32_t hist_count = 0;
@@ -432,6 +449,13 @@ void Engine::output_loop()
             return;
         cur_stat.frames = stat_frames;
         cur_stat.xruns = sink_->xruns() - xr_base;
+        const Waker* ws[3] = {&out_w_, &dec_w_, &mix_w_};
+        for (int i = 0; i < 3; i++) {
+            WaitStats w = ws[i]->stats();
+            cur_stat.waits[i] = w.waits - wait_base[i].waits;
+            cur_stat.timeouts[i] = w.timeouts - wait_base[i].timeouts;
+        }
+        cur_stat.empty_ms = uint32_t(empty_ns / 1000000);
         if (anchored && l_sec > 1.0 && fit_ts.n > 16) {
             cur_stat.seconds = l_sec;
             cur_stat.ppm = (fit_ts.slope() / double(fmt.rate) - 1.0) * 1e6;
@@ -468,9 +492,7 @@ void Engine::output_loop()
             vol_cur = std::min(vol_target, vol_cur + vol_step);
         else
             vol_cur = std::max(vol_target, vol_cur - vol_step);
-        mix_want_ = vol_cur;
-        if (mix_started_)
-            mix_wake();
+        want_volume(vol_cur);
     };
 
     auto hw_frames = [&]() -> uint64_t {
@@ -482,6 +504,7 @@ void Engine::output_loop()
     };
 
     auto advance_to = [&](uint64_t hw) {
+        bool started = false;
         while (nb && hw >= bounds[0].pos) {
             playing = bounds[0];
             have_playing = true;
@@ -495,11 +518,13 @@ void Engine::output_loop()
             ev.track = playing.track;
             ev.fmt = playing.fmt;
             ev.sink = info;
-            if (playing.track != kLiveTrack)
-                post(ev);
+            if (playing.track != kLiveTrack && events_out_.push(ev))
+                started = true;
         }
         if (have_playing && hw >= playing.pos)
             publish_pos(playing.start_frame + (hw - playing.pos));
+        if (started)
+            note_event();
     };
 
     auto update_position = [&]() {
@@ -687,7 +712,7 @@ void Engine::output_loop()
         if (vol_cur < 0 && vol_target >= 0)
             vol_cur = 0;
         if (vol_cur >= 0)
-            mix_want_ = vol_cur;
+            want_volume(vol_cur);
         sink_->prepare();
         return true;
     };
@@ -716,6 +741,10 @@ void Engine::output_loop()
         anchored = false;
         stat_frames = 0;
         xr_base = sink_->xruns();
+        wait_base[0] = out_w_.stats();
+        wait_base[1] = dec_w_.stats();
+        wait_base[2] = mix_w_.stats();
+        empty_ns = 0;
         cur_stat = StreamStat{};
         cur_stat.fmt = fmt;
         cur_stat.sink = info;
@@ -957,10 +986,17 @@ void Engine::output_loop()
         }
     };
 
+    auto cmd_ready = [&]() {
+        return !ui_out_.empty() || !dec_out_.empty() || eq_next_.load() || (retire_pending && !retired_.full()) ||
+               quit_.load();
+    };
+    auto period_ns = [&]() { return int64_t(block) * 1000000000 / std::max(1u, fmt.rate); };
+
     while (!quit_) {
         sink_open_ = open;
         OutputCmd oc;
         while (ui_out_.pop(oc)) {
+            out_w_.worked();
             if (oc.type == OutputCmd::Reroute) {
                 reroute();
                 continue;
@@ -979,7 +1015,7 @@ void Engine::output_loop()
                 if (vol_cur >= 0 && (fade_at || !open) && !(live && open)) {
                     vol_cur = vol_target;
                     if (fade_at)
-                        mix_want_ = vol_cur;
+                        want_volume(vol_cur);
                 }
                 ramp_step();
             } else if (oc.type == OutputCmd::Pause) {
@@ -995,6 +1031,7 @@ void Engine::output_loop()
             }
         }
         if (EqSet* n = eq_next_.exchange(nullptr)) {
+            out_w_.worked();
             if (retire_pending) {
                 if (retired_.push(retire_pending))
                     retire_pending = nullptr;
@@ -1008,11 +1045,13 @@ void Engine::output_loop()
             select_row();
         } else if (retire_pending && retired_.push(retire_pending)) {
             retire_pending = nullptr;
+            out_w_.worked();
         }
 
         const RecHeader* r = ring_.peek();
         bool got_cmd = false;
         while (dec_out_.pop(oc)) {
+            out_w_.worked();
             if (oc.type == OutputCmd::Resume) {
                 if (!out_hold_.load())
                     paused = false;
@@ -1024,7 +1063,8 @@ void Engine::output_loop()
         if (got_cmd)
             r = ring_.peek();
         if (paused) {
-            sleep_us(5000);
+            sink_open_ = open;
+            out_w_.wait(WakeCmd, second_backstop(), 5000, cmd_ready);
             continue;
         }
         if (!r) {
@@ -1035,16 +1075,23 @@ void Engine::output_loop()
                 silence();
                 continue;
             }
-            sleep_us(open ? 1000 : 5000);
+            int64_t t0 = open ? mono_ns() : 0;
+            sink_open_ = open;
+            out_w_.wait(WakeCmd | WakeData, open ? backstop(period_ns()) : second_backstop(), open ? 1000 : 5000,
+                        [&]() { return cmd_ready() || ring_.has_data(); });
+            if (open)
+                empty_ns += mono_ns() - t0;
             continue;
         }
         prune_drops(r->gen);
         if (dead(r->gen)) {
+            out_w_.worked();
             ring_.release();
             consumed = 0;
             continue;
         }
         if (r->kind == REC_END) {
+            out_w_.worked();
             EngineEvent ev;
             ev.type = EngineEvent::Ended;
             ev.gen = r->gen;
@@ -1097,16 +1144,23 @@ void Engine::output_loop()
             ring_frames = ring_frames > consumed ? ring_frames - consumed : 0;
             if (live_wait) {
                 if (ring_frames < servo_.prebuffer() && !live_eof_.load()) {
-                    if (written)
+                    if (written) {
                         silence();
-                    else
-                        sleep_us(2000);
+                        continue;
+                    }
+                    uint32_t fbr = frame_bytes(r->fmt);
+                    sink_open_ = open;
+                    out_w_.wait(WakeCmd | WakeData, backstop(period_ns()), 2000, [&]() {
+                        uint32_t have = ring_.used_bytes() / fbr;
+                        return cmd_ready() || live_eof_.load() || (have > consumed && have - consumed >= servo_.prebuffer());
+                    });
                     continue;
                 }
                 live_wait = false;
                 while (written < info.buffer)
                     silence();
             }
+            out_w_.worked();
             copy_work(src, r->fmt, n, live_in_, ch);
             uint32_t used = 0;
             fill += live_rs_.run(live_in_, n, work_ + size_t(fill) * ch, block - fill, &used);
@@ -1133,6 +1187,7 @@ void Engine::output_loop()
             }
             continue;
         }
+        out_w_.worked();
         bool want_bypass = dop || (row == nullptr && r->gain_q == kUnityGain && !xf_needed());
         if (fill && want_bypass != blk_bypass) {
             write_block(fill, blk_bypass);

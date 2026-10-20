@@ -5,6 +5,7 @@
 #include <memory>
 #include <pthread.h>
 #include <string>
+#include <unistd.h>
 #include <vector>
 #include "../../board/board.h"
 #include "eq.h"
@@ -14,6 +15,7 @@
 #include "ring.h"
 #include "sink.h"
 #include "source.h"
+#include "waker.h"
 #include "xfeed.h"
 
 namespace fa {
@@ -53,6 +55,9 @@ struct StreamStat {
     uint32_t xruns = 0;
     uint8_t tap[16] = {};
     bool tapped = false;
+    uint32_t empty_ms = 0;
+    uint32_t waits[3] = {};
+    uint32_t timeouts[3] = {};
 };
 
 struct QueueEntry {
@@ -78,6 +83,8 @@ struct DecodeCmd {
 };
 
 enum class Hold : uint8_t { Link = 1, Sleep = 2 };
+
+enum class EngineThread : uint8_t { Output, Decode, Mixer };
 
 struct OutputCmd {
     enum Type : uint8_t { Drop, Volume, Pause, Resume, Reroute, FullScale } type;
@@ -123,6 +130,9 @@ public:
     uint32_t live_owner() const;
     void reroute();
     bool poll(EngineEvent& ev);
+    int event_fd() const { return ev_fd_; }
+    WaitStats wait_stats(EngineThread t) const;
+    static void set_wait_backstop_ms(uint32_t ms) { backstop_ms_ = ms; }
 
     bool rt() const { return rt_; }
     bool paused() const { return paused_.load(); }
@@ -162,16 +172,32 @@ private:
     void output_loop();
     void mixer_loop();
     bool mix_sync(MixOp op, int arg);
-    void mix_wake();
+    void want_volume(int v);
     void push_out(const OutputCmd& c);
     void push_cmd(const DecodeCmd& c);
+    static int64_t backstop(int64_t ns);
+    static int64_t second_backstop();
+    int64_t room_backstop(uint32_t need, uint64_t rate) const;
 
     void post(const EngineEvent& ev);
+    void note_event()
+    {
+        if (ev_fd_ < 0)
+            return;
+        uint64_t one = 1;
+        ssize_t n = write(ev_fd_, &one, sizeof one);
+        (void)n;
+    }
     void free_retired();
     void lock_image();
 
     Sink* sink_;
     Mixer* mixer_;
+    Waker out_w_;
+    Waker dec_w_;
+    Waker mix_w_;
+    int ev_fd_ = -1;
+    inline static std::atomic<uint32_t> backstop_ms_{0};
     PcmRing ring_;
     ReadAhead ra_;
     SpscQueue<DecodeCmd, 32> dec_cmds_;
@@ -193,7 +219,6 @@ private:
     pthread_t out_thread_{};
     pthread_t mix_thread_{};
     bool mix_started_ = false;
-    int mix_fd_ = -1;
     std::atomic<int> mix_want_{-1};
     std::atomic<int> filter_want_{-1};
     std::atomic<bool> dre_want_{false};

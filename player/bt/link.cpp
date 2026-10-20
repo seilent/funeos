@@ -338,6 +338,20 @@ void BtLink::update_audio(int64_t now)
     bt_prev_ = bt;
 }
 
+int64_t BtLink::next_at(int64_t now) const
+{
+    int64_t at = -1;
+    auto take = [&](int64_t t) {
+        if (t >= 0 && (at < 0 || t < at))
+            at = t;
+    };
+    take(reattach_until_);
+    take(abs_hold_until_);
+    if (abs_pending_ && !src_path_.empty() && pipe_)
+        take(now + kBtAbsPollMs);
+    return at;
+}
+
 void BtLink::poll(int64_t now)
 {
     if (!src_path_.empty() && pipe_ && pipe_->lost())

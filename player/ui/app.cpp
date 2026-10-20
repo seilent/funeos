@@ -4157,8 +4157,10 @@ int64_t App::wake_at() const
         if (t > now_ && (w < 0 || t < w))
             w = t;
     };
-    if (player_ && player_->playing())
+    if (player_ && player_->playing() && (!off_ || !player_->event_wakes()))
         take(now_ + ms(tok::motion_progress));
+    if (player_)
+        take(player_->due());
     if (seek_dir_)
         take(seek_next_);
     if (nav_rep_ && !off_)

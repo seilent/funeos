@@ -782,6 +782,14 @@ bool Player::tick(int64_t now)
     return changed;
 }
 
+int64_t Player::due() const
+{
+    int64_t at = playing() ? last_save_ + kSaveEveryMs : -1;
+    if (vol_changed_ >= 0)
+        at = at < 0 ? vol_changed_ + kVolumeSaveMs : std::min(at, vol_changed_ + kVolumeSaveMs);
+    return at;
+}
+
 void Player::save_now()
 {
     save_queue();

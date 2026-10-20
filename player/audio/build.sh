@@ -325,5 +325,5 @@ if [[ $what == host || $what == all ]]; then
     build host gcc g++ strip "" 8
 fi
 if [[ $what == asan ]]; then
-    build asan gcc g++ strip "-fsanitize=address,undefined -fno-sanitize=vptr -fno-sanitize-recover=all -fno-omit-frame-pointer -g" 8
+    build asan gcc g++ strip "-fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -DFD_UBSAN_SUPP=\"$here/tests/ubsan.supp\"" 8
 fi

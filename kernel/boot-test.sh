@@ -4,6 +4,7 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(dirname "$here")
 init=$here/rootfs/etc/init.d
+data=$repo/overlay/player/etc/init.d/S35_funeos_data
 bbdir=$(BOARD=v1 "$repo/build/busybox.sh") || exit 1
 
 stub() {
@@ -24,7 +25,8 @@ mkroot() {
     printf 'tree abc123\nuname 4.4.94+ #1\nxImage 0f\nsets base\n' > "$root/etc/funeos-kernel"
     : > "$root/ev/calls"
     mkdir -p "$root/etc/init.d"
-    cp "$init"/* "$root/etc/init.d/"
+    cp "$init"/* "$data" "$root/etc/init.d/"
+    ln -s usr/data "$root/data"
     : > "$root/module_driver/v1_cpufreq.ko"
     stub ubiattach 'mkdir -p "$FUNEOS_ROOT/sys/class/ubi/ubi1"; : > "$FUNEOS_ROOT/dev/ubi1_0"'
     stub mount 'echo "$5 $6 ubifs rw,sync 0 0" >> "$FUNEOS_ROOT/proc/mounts"'
@@ -56,7 +58,9 @@ expect() {
     "$@" || fails+=("$what")
 }
 eq() { [[ $1 == "$2" ]]; }
+newboot() { rm -f "$root/tmp/funeos-data-done"; }
 boot() {
+    newboot
     run "$init/S10z_funeos_boot" start
     rc=$?
 }
@@ -374,6 +378,203 @@ t_s22_off() {
     run "$init/S22_funeos_zram" start
     expect "no state exit 0" eq "$?" 0
     finish s22_off
+}
+
+olddir() {
+    mkdir -p "$root/usr/data/flatdap/eq" "$root/usr/data/flatdap/bt/lib/bluetooth"
+    echo "$1" > "$root/usr/data/flatdap/kboot"
+    echo 'volume=60' > "$root/usr/data/flatdap/settings.ini"
+    echo '{"track":4}' > "$root/usr/data/flatdap/state.json"
+    echo 'preamp -3' > "$root/usr/data/flatdap/eq/HD 650.txt"
+    echo '[General]' > "$root/usr/data/flatdap/bt/lib/bluetooth/settings"
+}
+sums() { (cd "$1" 2> /dev/null && find . -type f ! -name kboot ! -name .funeos-dir -exec md5sum {} + | LC_ALL=C sort -k2); }
+link() { [[ -L $root/usr/data/flatdap && $(readlink "$root/usr/data/flatdap") == funeos ]]; }
+marked() { [[ -f $root/usr/data/funeos/.funeos-dir ]]; }
+s35() {
+    run "$root/etc/init.d/S35_funeos_data" start
+    rc=$?
+}
+
+t_data_move() {
+    local want
+    mkroot data_move
+    olddir 1
+    want=$(sums "$root/usr/data/flatdap")
+    boot
+    expect "exit 0" eq "$rc" 0
+    expect "moved before kboot, kboot 2" eq "$(kboot)" 2
+    expect "state kboot 1" eq "$(state kboot)" 1
+    expect "open set" eq "$(state vendor)" no
+    expect "files kept" eq "$(sums "$root/usr/data/funeos")" "$want"
+    expect "marker" marked
+    expect "link to funeos" link
+    expect "no kmsg" test ! -e "$root/dev/kmsg"
+    boot
+    expect "second boot kboot 3" eq "$(kboot)" 3
+    expect "second boot link kept" link
+    expect "second boot no stray" test ! -e "$root/usr/data/funeos.stray.1"
+    finish data_move
+}
+
+t_data_late() {
+    local want
+    mkroot data_late
+    stub ubiattach 'mkdir -p "$FUNEOS_ROOT/sys/class/ubi/ubi1"'
+    olddir 0
+    want=$(sums "$root/usr/data/flatdap")
+    boot
+    expect "first try failed" eq "$(state data)" failed
+    expect "not moved while unmounted" test -d "$root/usr/data/flatdap" -a ! -L "$root/usr/data/flatdap"
+    expect "no new dir" test ! -e "$root/usr/data/funeos"
+    : > "$root/dev/ubi1_0"
+    s21
+    expect "exit 0" eq "$rc" 0
+    expect "state data late" eq "$(state data)" late
+    expect "moved on the retry" eq "$(sums "$root/usr/data/funeos")" "$want"
+    expect "kboot carried" eq "$(kboot)" 0
+    expect "link" link
+    finish data_late
+}
+
+t_data_slip() {
+    local want
+    mkroot data_slip
+    olddir 1
+    want=$(sums "$root/usr/data/flatdap")
+    mv "$root/etc/init.d/S35_funeos_data" "$root/S35"
+    boot
+    expect "slip: stray kboot 1" eq "$(kboot)" 1
+    echo '{"track":1}' > "$root/usr/data/funeos/state.json"
+    echo 'volume=0' > "$root/usr/data/funeos/settings.ini"
+    mv "$root/S35" "$root/etc/init.d/S35_funeos_data"
+    s35
+    expect "exit 0" eq "$rc" 0
+    expect "the old dir wins" eq "$(sums "$root/usr/data/funeos")" "$want"
+    expect "old kboot" eq "$(kboot)" 1
+    expect "stray kept aside" eq "$(cat "$root/usr/data/funeos.stray.1/settings.ini" 2> /dev/null)" volume=0
+    expect "marker" marked
+    expect "link" link
+    expect "logged" kmsg "moved to /data/funeos.stray.1"
+    finish data_slip
+}
+
+t_data_wayback() {
+    local want old
+    mkroot data_wayback
+    olddir 0
+    boot
+    rm -f "$root/usr/data/flatdap"
+    mkdir -p "$root/usr/data/flatdap"
+    echo 'volume=10' > "$root/usr/data/flatdap/settings.ini"
+    want=$(sums "$root/usr/data/funeos")
+    old=$(sums "$root/usr/data/flatdap")
+    boot
+    expect "exit 0" eq "$rc" 0
+    expect "new dir kept" eq "$(sums "$root/usr/data/funeos")" "$want"
+    expect "old dir untouched" eq "$(sums "$root/usr/data/flatdap")" "$old"
+    expect "no stray" test ! -e "$root/usr/data/funeos.stray.1"
+    expect "logged" kmsg "both present, /data/funeos kept"
+    rm -f "$root/dev/kmsg"
+    s35
+    expect "the slot run after S10z does nothing" test ! -e "$root/dev/kmsg"
+    newboot
+    s35
+    expect "logged every boot" kmsg "both present, /data/funeos kept"
+    finish data_wayback
+}
+
+t_data_cut() {
+    mkroot data_cut
+    olddir 0
+    boot
+    rm -f "$root/usr/data/flatdap"
+    boot
+    expect "link after a cut before it" link
+    rm -f "$root/usr/data/flatdap" "$root/usr/data/funeos/.funeos-dir"
+    newboot
+    s35
+    expect "cut before the marker: marker" marked
+    expect "cut before the marker: link" link
+    finish data_cut
+}
+
+t_data_readonly() {
+    local want
+    mkroot data_readonly
+    olddir 1
+    want=$(sums "$root/usr/data/flatdap")
+    chmod 555 "$root/usr/data"
+    boot
+    chmod 755 "$root/usr/data"
+    expect "exit 0" eq "$rc" 0
+    expect "nothing moved" eq "$(sums "$root/usr/data/flatdap")" "$want"
+    expect "no new dir" test ! -e "$root/usr/data/funeos"
+    expect "mounted" eq "$(state data)" mounted
+    boot
+    expect "moved on the next boot" eq "$(sums "$root/usr/data/funeos")" "$want"
+    finish data_readonly
+}
+
+t_data_notdir() {
+    local want
+    mkroot data_notdir
+    olddir 0
+    want=$(sums "$root/usr/data/flatdap")
+    ln -s gone "$root/usr/data/funeos"
+    boot
+    expect "dangling: exit 0" eq "$rc" 0
+    expect "dangling: not moved into the link" eq "$(sums "$root/usr/data/flatdap")" "$want"
+    expect "dangling: link left" eq "$(readlink "$root/usr/data/funeos")" gone
+    expect "dangling: logged" kmsg "not a directory"
+    rm -f "$root/usr/data/funeos" "$root/dev/kmsg"
+    mkdir "$root/usr/data/other"
+    ln -s other "$root/usr/data/funeos"
+    newboot
+    s35
+    expect "live link: exit 0" eq "$rc" 0
+    expect "live link: old dir unchanged" eq "$(sums "$root/usr/data/flatdap")" "$want"
+    expect "live link: target stays empty" eq "$(ls -A "$root/usr/data/other")" ""
+    expect "live link: logged" kmsg "not a directory"
+    rm -f "$root/usr/data/funeos" "$root/dev/kmsg"
+    echo x > "$root/usr/data/funeos"
+    newboot
+    s35
+    expect "file: exit 0" eq "$rc" 0
+    expect "file: old dir unchanged" eq "$(sums "$root/usr/data/flatdap")" "$want"
+    expect "file: kept" eq "$(cat "$root/usr/data/funeos")" x
+    expect "file: logged" kmsg "not a directory"
+    finish data_notdir
+}
+
+t_data_marker_fails() {
+    mkroot data_marker_fails
+    boot
+    chmod 555 "$root/usr/data/funeos"
+    newboot
+    s35
+    chmod 755 "$root/usr/data/funeos"
+    expect "exit 0" eq "$rc" 0
+    expect "logged" kmsg "marker not written"
+    expect "no link without the marker" test ! -e "$root/usr/data/flatdap" -a ! -L "$root/usr/data/flatdap"
+    finish data_marker_fails
+}
+
+t_data_mountpoint() {
+    local want
+    mkroot data_mountpoint
+    olddir 0
+    want=$(sums "$root/usr/data/flatdap")
+    echo "ubi1_0 $root/data ubifs rw,sync 0 0" > "$root/proc/mounts"
+    s35
+    expect "a /data line does not count on the V1" eq "$(sums "$root/usr/data/flatdap")" "$want"
+    echo "/dev/ubi1_0 $root/usr/data vfat rw 0 0" > "$root/proc/mounts"
+    s35
+    expect "not ubifs, nothing" test ! -e "$root/usr/data/funeos"
+    echo "/dev/ubi1_0 $root/usr/data ubifs rw,sync 0 0" > "$root/proc/mounts"
+    s35
+    expect "moved at /usr/data" eq "$(sums "$root/usr/data/funeos")" "$want"
+    finish data_mountpoint
 }
 
 tests=$(declare -F | awk '{print $3}' | grep '^t_' | sed 's/^t_//')

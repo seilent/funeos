@@ -46,6 +46,7 @@ DIRS = {
     "player": ["firmware"],
     "v1": ["module_driver", "etc/ota_bin", "lib/firmware/bt_bcm", "lib/firmware/wifi_bcm", "etc/dbus-1"],
 }
+BOOT = {"player": ["etc/init.d/S35_funeos_data"], "v1": ["etc/init.d/S35_funeos_data"]}
 OVERLAYS = {"v1": "overlay-v1", "kernel": "kernel/rootfs"}
 REPLACED_OK = {"v1": {"lib/firmware/wifi_bcm/nvram_ap6212a.txt", "module_driver/leds_sgm31324_add.sh"}}
 NAMED_OK = {
@@ -179,6 +180,9 @@ for p in sorted(required):
         bad.append(f"{p}: missing from the image")
     elif image[p][1:3] != orig[p][1:3] or image_sha.get(p) != orig_sha.get(p):
         bad.append(f"{p}: differs from stock")
+for p in BOOT.get(variant, ()):
+    if p not in overlay or p not in image or image[p][1] != "f" or not int(image[p][2], 8) & 0o111:
+        bad.append(f"{p}: boot script not an executable overlay file in the image")
 
 texts = {}
 for p in sorted(required | {q for q in scripts if q not in overlay and q not in deleted}):

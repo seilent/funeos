@@ -22,9 +22,9 @@ ksets=${ksets%,}
 chunk=524288
 nvram=lib/firmware/wifi_bcm/nvram_ap6212a.txt
 coex=(btc_mode=1 btc_params8=0x4e20 btc_params1=0x7530)
-shared=(usr/bin/funeos.sh etc/init.d/S92_03_start_music_player usr/libexec/funeos-bt/funeos-bt
-    etc/funeos-bt/main.conf.in etc/funeos-bt/system.conf etc/funeos-bt/system.d/bluetooth.conf
-    etc/funeos-bt/system.d/org.bluealsa.conf)
+shared=(usr/bin/funeos.sh etc/init.d/S35_funeos_data etc/init.d/S92_03_start_music_player
+    usr/libexec/funeos-bt/funeos-bt etc/funeos-bt/main.conf.in etc/funeos-bt/system.conf
+    etc/funeos-bt/system.d/bluetooth.conf etc/funeos-bt/system.d/org.bluealsa.conf)
 
 die() {
     echo "fw-v1: $*" >&2

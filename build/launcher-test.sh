@@ -9,6 +9,7 @@ rootfs=$(realpath "$work/stock/rootfs")
 launcher=$repo/overlay/player/usr/bin/funeos.sh
 s92=$repo/overlay/player/etc/init.d/S92_03_start_music_player
 s40=$repo/overlay/player/etc/init.d/S40bt_init
+s35=$repo/overlay/player/etc/init.d/S35_funeos_data
 fbt=$repo/overlay/player/usr/libexec/funeos-bt/funeos-bt
 [[ -x $rootfs/bin/busybox ]] || { echo "launcher-test: no stock rootfs in $rootfs" >&2; exit 1; }
 bbdir=$("$repo/build/busybox.sh") || exit 1
@@ -2041,6 +2042,194 @@ t_v1_wifi_quit() {
     expect "crash net: the radio down" until_true 4 wifi_down
     finish v1_wifi_quit
 }
+
+data_root() {
+    rm -rf "$root/data"
+    if [[ $board == v1 ]]; then
+        mkdir -p "$root/usr/data"
+        ln -s usr/data "$root/data"
+    else
+        mkdir -p "$root/data"
+    fi
+    mkdir -p "$root/dev"
+    cp "$s35" "$root/etc/init.d/S35"
+    dat=$(readlink -f "$root/data")
+    echo "ubi1_0 $dat ubifs rw,sync 0 0" > "$root/proc/mounts"
+}
+
+old_dir() {
+    local o=$dat/flatdap
+    mkdir -p "$o/eq/graphic" "$o/bt/lib/bluetooth/02:11:22:33:44:55" "$o/bt/lib/bluealsa" "$o/wifi" "$o/dev"
+    printf 'eqHeadphones=%s\nvolume=60\n' "/data/flatdap/eq/HD 650.txt" > "$o/settings.ini"
+    echo '{"track":4,"position":1200}' > "$o/state.json"
+    printf 'preamp -3\n' > "$o/eq/HD 650.txt"
+    printf '[General]\nName=DT 770\n' > "$o/bt/lib/bluetooth/02:11:22:33:44:55/info"
+    printf 'ctrl_interface=/run/flatdap-wifi/ctrl\n' > "$o/wifi/wpa_supplicant.conf"
+    head -c 4096 /dev/urandom > "$o/library.bin"
+    head -c 512 /dev/urandom > "$o/playlists.bin"
+    : > "$o/dev/log"
+}
+
+dsums() { (cd "$1" 2> /dev/null && find . -type f ! -name .funeos-dir -exec md5sum {} + | LC_ALL=C sort -k2); }
+dlist() { (cd "$dat" && find . -printf '%p %y %l\n' | LC_ALL=C sort); }
+dlink() { [[ -L $dat/flatdap && $(readlink "$dat/flatdap") == funeos ]]; }
+dmarked() { [[ -f $dat/funeos/.funeos-dir ]]; }
+dreal() { [[ -d $1 && ! -L $1 ]]; }
+dkmsg() { grep -q "$1" "$root/dev/kmsg" 2> /dev/null; }
+s35_run() {
+    rm -f "$root/tmp/funeos-data-done"
+    bb "$root/etc/init.d/S35" start
+}
+
+data_move() {
+    local want before rc
+    mkroot "$1"
+    data_root
+    old_dir
+    want=$(dsums "$dat/flatdap")
+    s35_run
+    rc=$?
+    expect "O: exit 0" eq "$rc" 0
+    expect "O: files moved" eq "$(dsums "$dat/funeos")" "$want"
+    expect "O: marker" dmarked
+    expect "O: link" dlink
+    expect "O: no kmsg" test ! -e "$root/dev/kmsg"
+    before=$(dlist)
+    s35_run
+    expect "second run: no change" eq "$(dlist)" "$before"
+    expect "second run: no kmsg" test ! -e "$root/dev/kmsg"
+    rm -rf "$dat/funeos" "$dat/flatdap"
+    s35_run
+    expect "X: nothing made" eq "$(ls -A "$dat")" ""
+    mkdir "$dat/funeos"
+    echo volume=5 > "$dat/funeos/settings.ini"
+    s35_run
+    expect "N: marker" dmarked
+    expect "N: link" dlink
+    before=$(dlist)
+    s35_run
+    expect "L: no change" eq "$(dlist)" "$before"
+    rm -rf "$dat/funeos" "$dat/flatdap"
+    old_dir
+    want=$(dsums "$dat/flatdap")
+    : > "$root/proc/mounts"
+    s35_run
+    rc=$?
+    expect "unmounted: exit 0" eq "$rc" 0
+    expect "unmounted: not moved" dreal "$dat/flatdap"
+    expect "unmounted: no new dir" test ! -e "$dat/funeos"
+    finish "$1"
+}
+
+data_both() {
+    local want old
+    mkroot "$1"
+    data_root
+    old_dir
+    want=$(dsums "$dat/flatdap")
+    mkdir -p "$dat/funeos"
+    echo 1 > "$dat/funeos/runs"
+    echo '{"track":1}' > "$dat/funeos/state.json"
+    echo volume=0 > "$dat/funeos/settings.ini"
+    s35_run
+    expect "B unmarked: the old dir wins" eq "$(dsums "$dat/funeos")" "$want"
+    expect "B unmarked: stray aside" eq "$(cat "$dat/funeos.stray.1/settings.ini" 2> /dev/null)" volume=0
+    expect "B unmarked: marker" dmarked
+    expect "B unmarked: link" dlink
+    expect "B unmarked: logged" dkmsg "moved to /data/funeos.stray.1"
+    rm -f "$dat/flatdap" "$root/dev/kmsg"
+    mkdir "$dat/flatdap"
+    echo volume=10 > "$dat/flatdap/settings.ini"
+    old=$(dsums "$dat/flatdap")
+    s35_run
+    expect "B marked: new dir kept" eq "$(dsums "$dat/funeos")" "$want"
+    expect "B marked: old dir kept" eq "$(dsums "$dat/flatdap")" "$old"
+    expect "B marked: no second stray" test ! -e "$dat/funeos.stray.2"
+    expect "B marked: logged" dkmsg "both present, /data/funeos kept"
+    rm -rf "$dat/flatdap"
+    s35_run
+    expect "cut before the link: link" dlink
+    expect "cut before the link: files kept" eq "$(dsums "$dat/funeos")" "$want"
+    rm -rf "$dat/funeos" "$dat/flatdap" "$dat/funeos.stray.1" "$root/dev/kmsg"
+    old_dir
+    want=$(dsums "$dat/flatdap")
+    mkdir "$dat/other"
+    ln -s other "$dat/funeos"
+    s35_run
+    expect "live link: old dir unchanged" eq "$(dsums "$dat/flatdap")" "$want"
+    expect "live link: target stays empty" eq "$(ls -A "$dat/other")" ""
+    expect "live link: logged" dkmsg "not a directory"
+    rm -f "$dat/funeos" "$root/dev/kmsg"
+    echo x > "$dat/funeos"
+    s35_run
+    expect "file: old dir unchanged" eq "$(dsums "$dat/flatdap")" "$want"
+    expect "file: kept" eq "$(cat "$dat/funeos")" x
+    expect "file: logged" dkmsg "not a directory"
+    finish "$1"
+}
+
+data_early() {
+    local want
+    mkroot "$1"
+    data_root
+    old_dir
+    if [[ $board == v1 ]]; then
+        echo "1 $(v1_id)" > "$dat/flatdap/runs"
+    else
+        echo 1 > "$dat/flatdap/runs"
+    fi
+    want=$(dsums "$dat/flatdap")
+    launch
+    expect "launcher first: started" until_true 8 starts_ge 1
+    expect "launcher first: fresh runs" eq "$(started_with 1 | sed 's/.* runs=\([0-9]*\) .*/\1/')" 1
+    expect "launcher first: a new dir" test -f "$dat/funeos/runs"
+    new_boot
+    s35_run
+    expect "stray aside" test -f "$dat/funeos.stray.1/runs"
+    expect "the old dir moved" eq "$(dsums "$dat/funeos")" "$want"
+    launch
+    expect "next boot: started" until_true 8 starts_ge 2
+    expect "next boot: runs read from the moved dir" eq "$(started_with 2 | sed 's/.* runs=\([0-9]*\) .*/\1/')" 2
+    finish "$1"
+}
+
+data_v020() {
+    local want
+    mkroot "$1"
+    data_root
+    old_dir
+    if [[ $board == v1 ]]; then
+        echo "3 $(v1_id)" > "$dat/flatdap/runs"
+        echo "$(v1_id) 3" > "$dat/flatdap/crashnet"
+        echo 0 > "$dat/flatdap/kboot"
+    else
+        echo 1 > "$dat/flatdap/runs"
+    fi
+    want=$(dsums "$dat/flatdap")
+    s35_run
+    expect "v0.2.0 dir moved" eq "$(dsums "$dat/funeos")" "$want"
+    expect "link" dlink
+    launch
+    if [[ $board == v1 ]]; then
+        expect "crash net read: logged" until_true 8 grep -q "crashed again after recovery, no funeos" "$root/tmp/funeos.log"
+        expect "crash net read: launcher ended" until_true 8 no_lock
+        expect "crash net read: no start" eq "$(starts)" 0
+        expect "crash net read: record kept" eq "$(cat "$dat/funeos/crashnet")" "$(v1_id) 3"
+    else
+        expect "runs read: started" until_true 8 starts_ge 1
+        expect "runs read: n 2" eq "$(started_with 1 | sed 's/.* runs=\([0-9]*\) .*/\1/')" 2
+    fi
+    finish "$1"
+}
+
+t_data_move() { data_move data_move; }
+t_v1_data_move() { data_move v1_data_move; }
+t_data_both() { data_both data_both; }
+t_v1_data_both() { data_both v1_data_both; }
+t_data_early() { data_early data_early; }
+t_v1_data_early() { data_early v1_data_early; }
+t_data_v020() { data_v020 data_v020; }
+t_v1_data_v020() { data_v020 v1_data_v020; }
 
 tests=$(declare -F | awk '{print $3}' | grep '^t_' | sed 's/^t_//' | if [[ $board == v1 ]]; then grep '^v1_'; else grep -v '^v1_'; fi)
 [[ $# -gt 0 ]] && tests="$*"

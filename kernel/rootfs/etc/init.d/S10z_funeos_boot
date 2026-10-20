@@ -33,6 +33,10 @@ data() {
     mounted
 }
 
+migrate() {
+    [ ! -e "$r/etc/init.d/S35_funeos_data" ] || sh "$r/etc/init.d/S35_funeos_data" start
+}
+
 num() {
     v=$(cat "$1" 2> /dev/null)
     case "$v" in
@@ -53,6 +57,7 @@ start() {
     [ -e "$r/etc/init.d/S22_funeos_zram" ] && zram=yes
     [ -e "$r/module_driver/v1_cpufreq.ko" ] && cpufreq=yes
     if data; then
+        migrate
         mount=mounted
         kboot=$(num "$f/kboot")
         mkdir -p "$f" && echo $((kboot + 1)) > "$f/kboot.tmp" && mv -f "$f/kboot.tmp" "$f/kboot"
@@ -80,6 +85,7 @@ start() {
 retry() {
     w=200
     if data; then
+        migrate
         sed -i 's/^data failed$/data late/' "$s" 2> /dev/null
         echo "funeos-kernel: userdata mounted on the retry" > "$r/dev/kmsg"
     else

@@ -916,16 +916,25 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         bool cw = how == "file" || how == "bands" || how == "addband" || how == "fullbands" || how == "save" ||
                   how == "saved" || how == "delete" || rename;
         bool fit = how == "importing" || how == "imported", imp = how == "import" || fit;
-        if (cw || how == "custom" || how == "band" || how == "edit") {
+        bool picker = how == "type" || how == "typestep";
+        if (cw || picker || how == "custom" || how == "band" || how == "edit") {
             at = knob(at, 1) + 120;
             key(at, Ev::KnobSelect);
             key(at + 120, cw ? Ev::KnobCw : Ev::KnobCcw);
             key(at + 240, Ev::KnobSelect);
             at += 240;
         }
-        if (how == "band" || how == "edit") {
+        if (picker || how == "band" || how == "edit") {
             at = knob(at + 600, 2);
             key(at, Ev::KnobSelect);
+        }
+        if (picker) {
+            key(at + 600, Ev::KnobSelect);
+            at += 600;
+        }
+        if (how == "typestep") {
+            key(at + 600, Ev::KnobCw);
+            at += 600;
         }
         if (imp) {
             acts.push_back({at, [&app, output](int t) {
@@ -942,7 +951,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             key(at, Ev::KnobSelect);
         }
         if (fit) {
-            at = knob(at + 600, 1);
+            at += 600;
             key(at, Ev::KnobSelect);
         }
         if (how == "imported") {
@@ -984,7 +993,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at = knob(at + 720, 12);
         }
         if (how == "edit") {
-            at = knob(at + 600, 3);
+            at = knob(at + 600, 2);
             key(at, Ev::KnobSelect);
             key(at + 120, Ev::KnobCw);
             key(at + 240, Ev::Next);
@@ -1064,18 +1073,26 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             focus(at + 600, R::Band, EqField::Type, 0);
             if (sub || how == "wide")
                 key(at + 700, Ev::KnobSelect);
-            focus(at + 1200, sub ? R::Sub : how == "wide" ? R::Band : R::Preamp,
-                  how == "gain" ? EqField::Gain : how == "q" ? EqField::Q : EqField::Freq, sub || how == "wide" ? 0 : -1);
+            else
+                focus(at + 1200, R::Preamp, EqField::Type, -1);
+            if (sub)
+                for (int i = 0, n = how == "gain" ? 2 : how == "q" ? 3 : 1; i < n; i++)
+                    key(at + 1200 + i * 30, Ev::KnobCw);
         }
         at += 1300;
         if (how == "wide")
             return at;
-        acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
-        at += 600;
-        if (how == "sheet" || how == "graphic")
-            return at;
-        key(at, Ev::KnobSelect);
-        at += 800;
+        if (sub) {
+            acts.push_back({at, [&app](int t) { app.shot_row_keyboard(t); }});
+            at += 800;
+        } else {
+            acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
+            at += 600;
+            if (how == "sheet" || how == "graphic")
+                return at;
+            key(at, Ev::KnobSelect);
+            at += 800;
+        }
         if (how == "freqtyped" || how == "offgrid" || how == "refused") {
             for (int i = 0; i < 4; i++)
                 at = flick(at, Keyboard::Delete, KbDir::Tap, true);
@@ -1569,7 +1586,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 key(at + 240, Ev::Play);
                 at = keys(at + 840, Ev::Next, 2);
                 key(at, Ev::Play);
-                at = keys(at + 600, Ev::Next, 3);
+                at = keys(at + 600, Ev::Next, 2);
                 key(at, Ev::Play);
                 key(at + 120, Ev::Next);
                 at = vol_tap(at + 240, true);

@@ -1083,7 +1083,7 @@ void App::begin_overlay(Over k, int64_t now)
     over_moving_ = true;
     over_start_ = now;
     over_dirty_ = true;
-    snapshot_page(now, k == Over::Dialog || (k == Over::Sheet && (sheet_.value || sheet_.row)));
+    snapshot_page(now, k == Over::Dialog || (k == Over::Sheet && (sheet_.value || rows_open())));
 }
 
 void App::open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now, int lead)
@@ -1902,10 +1902,55 @@ void App::close_value_sheet(bool revert, bool instant, int64_t now)
 std::vector<std::string> App::sheet_values() const
 {
     std::vector<std::string> out;
-    if (sheet_.row)
-        for (const SettingsPage::Item& it : row_items_)
+    if (rows_open() && !sheet_.type)
+        for (const RowItem& it : row_items_)
             out.push_back(it.value);
     return out;
+}
+
+std::vector<App::RowItem> App::row_group()
+{
+    std::vector<RowItem> out;
+    if (sheet_.row) {
+        for (const SettingsPage::Item& i : settings_.group(sheet_.row_key))
+            out.push_back({i.key, EqField::Type, i.title, i.value, "", i.line, i.mixed});
+        return out;
+    }
+    EqPane* q = band_pane();
+    if (!q)
+        return out;
+    if (sheet_.band)
+        for (const EqPane::ERow& r : q->band_items(sheet_.band_no))
+            out.push_back({SettingsPage::Key::None, r.field, r.title, r.value});
+    if (sheet_.import)
+        for (const EqImport& m : eqs_.imports())
+            out.push_back({SettingsPage::Key::None, EqField::Type, m.name, eqs_.importing() == m.path ? "importing" : "",
+                           m.path, false, true});
+    return out;
+}
+
+int App::row_edit(const std::vector<RowItem>& items)
+{
+    EqPane* q = sheet_.band ? band_pane() : nullptr;
+    const EqPane::ERow* f = q ? q->field() : nullptr;
+    for (size_t i = 0; i < items.size(); i++) {
+        if (items[i].line)
+            continue;
+        if (sheet_.row && settings_.field() != SettingsPage::Key::None && items[i].key == settings_.field())
+            return (int)i;
+        if (f && items[i].field == f->field)
+            return (int)i;
+    }
+    return -1;
+}
+
+void App::begin_rows(const RowItem& focus, int64_t now)
+{
+    row_back_ = false;
+    row_lp_ = -1;
+    row_items_ = row_group();
+    row_menu(focus, now);
+    begin_overlay(Over::Sheet, now);
 }
 
 void App::open_row_sheet(SettingsPage::Key opener, SettingsPage::Key focus, int64_t now)
@@ -1916,51 +1961,94 @@ void App::open_row_sheet(SettingsPage::Key opener, SettingsPage::Key focus, int6
     sheet_.row = true;
     sheet_.row_key = opener;
     sheet_.title = lower(settings_.title_of(opener));
-    row_back_ = false;
-    row_lp_ = -1;
-    row_items_ = settings_.group(opener);
-    row_menu(focus, now);
-    begin_overlay(Over::Sheet, now);
+    begin_rows({focus}, now);
 }
 
-void App::row_menu(SettingsPage::Key focus, int64_t now)
+void App::open_band_sheet(int band, int out, EqField focus, int64_t now)
+{
+    EqPane* q = eq_pane();
+    if (!page_settled() || over_ != Over::None || !q || q->output() != out || !q->has_band(band))
+        return;
+    sheet_ = SheetTarget{};
+    sheet_.band = true;
+    sheet_.band_no = band;
+    sheet_.band_out = out;
+    sheet_.title = std::to_string(band + 1);
+    begin_rows({SettingsPage::Key::None, focus}, now);
+}
+
+void App::open_import_sheet(int64_t now)
+{
+    EqPane* q = eq_pane();
+    if (!page_settled() || over_ != Over::None || !q || eqs_.imports().empty())
+        return;
+    sheet_ = SheetTarget{};
+    sheet_.import = true;
+    sheet_.band_out = q->output();
+    sheet_.title = "import graphiceq";
+    begin_rows({}, now);
+}
+
+void App::eq_sheet_act(EqPane::Act a, int64_t now)
+{
+    EqPane* q = eq_pane();
+    if (!q)
+        return;
+    if (a == EqPane::Act::BandAdded)
+        eq_changed(now);
+    if (a == EqPane::Act::Import)
+        open_import_sheet(now);
+    else
+        open_band_sheet(q->focus_band(), q->output(), EqField::Type, now);
+}
+
+void App::row_menu(const RowItem& focus, int64_t now)
 {
     std::vector<std::string> values;
     std::vector<bool> mixed;
     sheet_verbs_.clear();
-    int lines = 0, at = -1, edit = -1;
+    int lines = 0, at = -1;
     for (size_t i = 0; i < row_items_.size(); i++) {
-        const SettingsPage::Item& it = row_items_[i];
+        const RowItem& it = row_items_[i];
         sheet_verbs_.push_back(it.title);
         values.push_back(it.value);
         mixed.push_back(it.mixed);
         lines += it.line;
-        if (!it.line && it.key == focus)
+        if (!it.line && it.same(focus))
             at = (int)i;
-        if (!it.line && it.key == settings_.field())
-            edit = (int)i;
     }
     bool ro = lines == (int)row_items_.size();
     sheet_.lead = ro ? 0 : lines;
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, ro, -1, false, sheet_.lead);
-    menu_.cells(std::move(values), std::move(mixed), edit);
+    menu_.cells(std::move(values), std::move(mixed), row_edit(row_items_));
     if (at >= 0)
         menu_.list().set_focus(at, 0, now, false);
 }
 
 void App::row_tick(int64_t now)
 {
-    if (!sheet_.row || over_ != Over::Sheet || over_closing_)
+    if (!rows_open() || over_ != Over::Sheet || over_closing_)
         return;
-    std::vector<SettingsPage::Item> items = settings_.group(sheet_.row_key);
+    if (sheet_.band || sheet_.import) {
+        EqPane* q = band_pane();
+        if (!q || (sheet_.band && !q->has_band(sheet_.band_no))) {
+            bool band = sheet_.band;
+            close_row_sheet(false, now);
+            if (band)
+                eq_changed(now);
+            return;
+        }
+        if (sheet_.type)
+            return;
+    }
+    std::vector<RowItem> items = row_group();
+    if (items.empty()) {
+        close_row_sheet(false, now);
+        return;
+    }
     int f = menu_.focus();
-    bool on = f >= 0 && f < (int)row_items_.size() && !row_items_[(size_t)f].line;
-    SettingsPage::Key k = on ? row_items_[(size_t)f].key : SettingsPage::Key::None;
-    int edit = -1;
-    for (size_t i = 0; i < items.size(); i++)
-        if (!items[i].line && items[i].key == settings_.field())
-            edit = (int)i;
-    if (items == row_items_ && edit == menu_.edit())
+    RowItem k = f >= 0 && f < (int)row_items_.size() && !row_items_[(size_t)f].line ? row_items_[(size_t)f] : RowItem{};
+    if (items == row_items_ && row_edit(items) == menu_.edit())
         return;
     row_items_ = std::move(items);
     row_menu(k, now);
@@ -1969,10 +2057,13 @@ void App::row_tick(int64_t now)
 
 void App::close_row_sheet(bool instant, int64_t now)
 {
-    if (!sheet_.row)
+    if (!rows_open())
         return;
     settings_.end_field();
-    sheet_.row = false;
+    EqPane* q = sheet_.band ? band_pane() : nullptr;
+    if (q && q->end_field(now))
+        eq_changed(now);
+    sheet_.row = sheet_.band = sheet_.import = sheet_.type = false;
     row_back_ = false;
     row_lp_ = -1;
     if (over_ != Over::Sheet)
@@ -1986,79 +2077,210 @@ void App::close_row_sheet(bool instant, int64_t now)
     }
 }
 
-bool App::row_field() const { return sheet_.row && settings_.field() != SettingsPage::Key::None; }
+EqPane* App::band_pane()
+{
+    EqPane* q = (sheet_.band || sheet_.import) ? eq_pane() : nullptr;
+    return q && q->output() == sheet_.band_out ? q : nullptr;
+}
+
+bool App::row_field()
+{
+    if (sheet_.row)
+        return settings_.field() != SettingsPage::Key::None;
+    EqPane* q = sheet_.band && !sheet_.type ? band_pane() : nullptr;
+    return q && q->field();
+}
 
 void App::row_drop(int64_t now)
 {
     settings_.end_field();
+    EqPane* q = sheet_.band ? band_pane() : nullptr;
+    if (q && q->end_field(now))
+        eq_changed(now);
     row_tick(now);
 }
 
 void App::row_accept(int64_t now)
 {
+    if (sheet_.type) {
+        type_close(true, true, now);
+        return;
+    }
+    EqPane* q = band_pane();
     if (row_field()) {
-        settings_act(settings_.apply_field(), now);
+        if (sheet_.row)
+            settings_act(settings_.apply_field(), now);
+        else if (q)
+            q->apply_field();
         row_tick(now);
         return;
     }
     int i = menu_.focus();
     if (i < 0 || i >= (int)row_items_.size() || row_items_[(size_t)i].line)
         return;
-    SettingsPage::Key k = row_items_[(size_t)i].key;
-    if (k == SettingsPage::Key::Update) {
+    RowItem it = row_items_[(size_t)i];
+    if (sheet_.import) {
+        close_row_sheet(false, now);
+        if (q && eqs_.import(q->output(), it.path, now))
+            q->sync(now);
+        return;
+    }
+    if (sheet_.band) {
+        if (it.field == EqField::Type)
+            open_type_sheet(now);
+        else if (q)
+            q->begin_field({EqPane::ERow::Sub, sheet_.band_no, it.field, it.title, it.value});
+        row_tick(now);
+        return;
+    }
+    if (it.key == SettingsPage::Key::Update) {
         if (!settings_info().updating)
             settings_act(SettingsPage::Act::Update, now);
     } else {
-        settings_.begin_field(k);
+        settings_.begin_field(it.key);
     }
     row_tick(now);
 }
 
 void App::row_step(int d, int64_t now)
 {
+    if (sheet_.type) {
+        type_step(d, nav_rep_ != 0, now);
+        return;
+    }
     if (row_field()) {
-        settings_.field_step(-d);
+        if (sheet_.row) {
+            settings_.field_step(-d);
+        } else if (EqPane* q = band_pane(); q && q->field_step(-d, false, now)) {
+            eq_changed(now);
+        }
         row_tick(now);
     } else if (menu_.step(d, now, nav_rep_ != 0)) {
         over_dirty_ = true;
     }
 }
 
+bool App::band_coarse() { return over_ == Over::Sheet && !over_moving_ && sheet_.band && row_field(); }
+
+void App::row_coarse(int d, int64_t now)
+{
+    if (EqPane* q = band_pane(); q && q->field_step(d, true, now))
+        eq_changed(now);
+    row_tick(now);
+}
+
 void App::row_tap(int i, int64_t now)
 {
     if (i == menu_.edit()) {
-        settings_.field_step(touch_x_ < tok::canvasW / 2 ? -1 : 1);
+        int d = touch_x_ < tok::canvasW / 2 ? -1 : 1;
+        if (sheet_.row)
+            settings_.field_step(d);
+        else if (EqPane* q = band_pane(); q && q->field_step(d, false, now))
+            eq_changed(now);
     } else {
         menu_.list().set_focus(i, 0, now, false);
-        settings_act(settings_.apply_field(), now);
+        if (sheet_.row)
+            settings_act(settings_.apply_field(), now);
+        else if (EqPane* q = band_pane())
+            q->apply_field();
     }
     row_tick(now);
 }
 
 bool App::row_typed(int i) const
 {
-    if (!sheet_.row || i < 0 || i >= (int)row_items_.size() || row_items_[(size_t)i].line)
+    if (!rows_open() || sheet_.import || sheet_.type || i < 0 || i >= (int)row_items_.size() ||
+        row_items_[(size_t)i].line)
         return false;
-    SettingsPage::Key k = row_items_[(size_t)i].key;
-    return k >= SettingsPage::Key::Year && k <= SettingsPage::Key::Minute;
+    const RowItem& it = row_items_[(size_t)i];
+    if (sheet_.band)
+        return it.field != EqField::Type;
+    return it.key >= SettingsPage::Key::Year && it.key <= SettingsPage::Key::Minute;
 }
 
 void App::row_keyboard(int i, int64_t now)
 {
     if (!row_typed(i))
         return;
-    SettingsPage::Key k = row_items_[(size_t)i].key;
+    RowItem it = row_items_[(size_t)i];
+    if (sheet_.row) {
+        close_row_sheet(true, now);
+        row_return_ = {1, it.key};
+        open_clock_keyboard(it.key, now);
+        return;
+    }
+    int band = sheet_.band_no, out = sheet_.band_out;
     close_row_sheet(true, now);
-    row_return_ = {1, k};
-    open_clock_keyboard(k, now);
+    row_return_ = {2, SettingsPage::Key::None, band, out, it.field};
+    eq_value_ = {EqPane::ERow::Sub, band, it.field, it.title, it.value};
+    eq_value_out_ = out;
+    open_eq_value(now);
 }
 
 void App::row_back(int64_t now)
 {
-    if (row_field())
+    if (sheet_.type)
+        type_close(false, true, now);
+    else if (row_field())
         row_drop(now);
     else
         close_row_sheet(false, now);
+}
+
+void App::open_type_sheet(int64_t now)
+{
+    EqPane* q = band_pane();
+    if (!q || !q->begin_field({EqPane::ERow::Sub, sheet_.band_no, EqField::Type, "type", ""}))
+        return;
+    sheet_.type = true;
+    sheet_.title = "type";
+    sheet_verbs_.clear();
+    for (fa::BandType b : {fa::BandType::Off, fa::BandType::Peak, fa::BandType::LowShelf, fa::BandType::HighShelf})
+        sheet_verbs_.push_back(eq_type_text(b, false));
+    int cur = q->type_of(sheet_.band_no);
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now);
+    menu_.value(cur < 0 ? 1 : cur, cur, true, now);
+    over_closing_ = false;
+    over_moving_ = over_dirty_ = true;
+    over_start_ = now;
+}
+
+void App::type_step(int d, bool hold, int64_t now)
+{
+    if (!menu_.step(d, now, hold))
+        return;
+    over_dirty_ = true;
+    EqPane* q = band_pane();
+    if (!hold && q && q->field_set(menu_.focus(), now))
+        eq_changed(now);
+}
+
+void App::type_close(bool keep, bool motion, int64_t now)
+{
+    EqPane* q = band_pane();
+    sheet_.type = false;
+    bool changed = false;
+    if (q && keep) {
+        changed = q->field_set(menu_.focus(), now);
+        q->apply_field();
+    } else if (q) {
+        changed = q->end_field(now);
+    }
+    if (changed)
+        eq_changed(now);
+    if (!q || !q->has_band(sheet_.band_no)) {
+        close_row_sheet(false, now);
+        return;
+    }
+    sheet_.title = std::to_string(sheet_.band_no + 1);
+    row_items_ = row_group();
+    row_menu({SettingsPage::Key::None, EqField::Type}, now);
+    over_dirty_ = true;
+    if (motion) {
+        over_closing_ = false;
+        over_moving_ = true;
+        over_start_ = now;
+    }
 }
 
 bool App::clock_busy() const
@@ -2451,7 +2673,7 @@ bool App::eq_sheet(SheetTarget& t)
         return false;
     eq_value_out_ = q->output();
     t.eq = true;
-    t.title = eq_value_.kind == EqPane::ERow::Sub ? std::to_string(eq_value_.band + 1) + " " + eq_value_.title : eq_value_.title;
+    t.title = eq_value_.title;
     sheet_verbs_ = {"type value"};
     return true;
 }
@@ -2912,7 +3134,7 @@ void App::accept_menu(int64_t now)
         dialog_accept(now);
         return;
     }
-    if (over_ == Over::Sheet && sheet_.row) {
+    if (over_ == Over::Sheet && rows_open()) {
         row_accept(now);
         return;
     }
@@ -3215,7 +3437,7 @@ void App::overlay_event(const Event& e, int64_t now)
         int d = e.kind == Ev::KnobCw ? 1 : -1;
         if (over_ == Over::Sheet && sheet_.value)
             value_step(d, nav_rep_ != 0, now);
-        else if (over_ == Over::Sheet && sheet_.row)
+        else if (over_ == Over::Sheet && rows_open())
             row_step(d, now);
         else if (jump ? jump_.step(d, now) : menu_.step(d, now))
             over_dirty_ = true;
@@ -3301,8 +3523,8 @@ void App::overlay_event(const Event& e, int64_t now)
                 dialog_dismiss(now);
             else if (sheet_.value)
                 close_value_sheet(true, false, now);
-            else if (sheet_.row)
-                close_row_sheet(false, now);
+            else if (rows_open())
+                row_back(now);
             else
                 close_overlay(now);
         }
@@ -3629,7 +3851,7 @@ void App::knob_back(int64_t now)
         if (over_moving_) {
             if (over_ == Over::Sheet && sheet_.value && !over_closing_)
                 value_back_ = true;
-            if (over_ == Over::Sheet && sheet_.row && !over_closing_)
+            if (over_ == Over::Sheet && rows_open() && !over_closing_)
                 row_back_ = true;
             return;
         }
@@ -3637,7 +3859,7 @@ void App::knob_back(int64_t now)
             dialog_dismiss(now);
         else if (over_ == Over::Sheet && sheet_.value)
             close_value_sheet(true, false, now);
-        else if (over_ == Over::Sheet && sheet_.row)
+        else if (over_ == Over::Sheet && rows_open())
             row_back(now);
         else
             close_overlay(now);
@@ -3777,6 +3999,10 @@ void App::vol_key(const Event& e, int64_t now)
     vol_tab_[v] = vol_held_[v] = false;
     if (!tap)
         return;
+    if (band_coarse()) {
+        row_coarse(v ? -1 : 1, now);
+        return;
+    }
     EqPane* q = phase_ == Phase::Page && over_ == Over::None ? eq_pane() : nullptr;
     if (q && q->editing()) {
         if (q->coarse(v ? -1 : 1, now))
@@ -3804,7 +4030,7 @@ bool App::nav_event(Event& e, int64_t now)
         int v = e.kind == Ev::VolDown;
         if (!e.nav)
             return vol_tab_[v];
-        vol_tab_[v] = board::kHasNav && tab_context();
+        vol_tab_[v] = board::kHasNav && (tab_context() || band_coarse());
         vol_held_[v] = false;
         return vol_tab_[v];
     }
@@ -3981,6 +4207,10 @@ void App::handle(Event e, int64_t now)
     EqPane* q = phase_ == Phase::Page && over_ == Over::None ? eq_pane() : nullptr;
     if ((e.kind == Ev::Prev || e.kind == Ev::Next) && q && q->coarse(e.kind == Ev::Next ? 1 : -1, now)) {
         eq_changed(now);
+        return;
+    }
+    if ((e.kind == Ev::Prev || e.kind == Ev::Next) && band_coarse()) {
+        row_coarse(e.kind == Ev::Next ? 1 : -1, now);
         return;
     }
     if (np_hold(e, now) || pivot_key(e, now) || phone_key(e))
@@ -4183,6 +4413,15 @@ void App::handle(Event e, int64_t now)
         case BtPage::Act::Codec:
             open_codec_sheet(now);
             break;
+        case BtPage::Act::EqBand:
+            eq_sheet_act(EqPane::Act::Band, now);
+            break;
+        case BtPage::Act::EqBandAdded:
+            eq_sheet_act(EqPane::Act::BandAdded, now);
+            break;
+        case BtPage::Act::EqImport:
+            eq_sheet_act(EqPane::Act::Import, now);
+            break;
         case BtPage::Act::None:
             break;
         }
@@ -4210,6 +4449,15 @@ void App::handle(Event e, int64_t now)
             break;
         case EqPage::Act::Rename:
             open_eq_rename(now);
+            break;
+        case EqPage::Act::Band:
+            eq_sheet_act(EqPane::Act::Band, now);
+            break;
+        case EqPage::Act::BandAdded:
+            eq_sheet_act(EqPane::Act::BandAdded, now);
+            break;
+        case EqPage::Act::Import:
+            eq_sheet_act(EqPane::Act::Import, now);
             break;
         case EqPage::Act::None:
             break;
@@ -5420,7 +5668,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
             if (over_moving_)
                 return;
         }
-        if (sheet_.row && row_back_) {
+        if (rows_open() && row_back_) {
             row_back_ = false;
             row_back(now);
             if (over_moving_)
@@ -5539,6 +5787,8 @@ void App::frame(int64_t now, Presenter& p)
         row_return_ = {};
         if (r.kind == 1 && phase_ == Phase::Page && top() == PageId::Settings)
             open_row_sheet(SettingsPage::Key::DateTime, r.key, now);
+        if (r.kind == 2 && phase_ == Phase::Page)
+            open_band_sheet(r.band, r.out, r.field, now);
     }
     if (update_pending_ && over_ == Over::None && page_settled()) {
         update_pending_ = false;

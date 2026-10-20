@@ -14,7 +14,7 @@ namespace fd {
 
 class EqPage {
 public:
-    enum class Act { None, Back, Changed, Delete, Rename };
+    enum class Act { None, Back, Changed, Delete, Rename, Band, BandAdded, Import };
     using ERow = EqPane::ERow;
 
     explicit EqPage(Fonts& f) : fonts_(f), panes_{EqPane(f), EqPane(f)} {}
@@ -44,7 +44,6 @@ public:
     ListView& pane() { return eq_pane().list(); }
     const ListView& pane() const { return eq_pane().list(); }
     const std::vector<ERow>& rows() const { return eq_pane().rows(); }
-    int open_band() const { return eq_pane().open_band(); }
 
 private:
     void draw_motion(Canvas& c, int64_t now);

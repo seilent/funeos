@@ -177,6 +177,9 @@ EqPage::Act EqPage::event(const Event& e, int64_t now)
         return a == EqPane::Act::Changed  ? Act::Changed
                : a == EqPane::Act::Delete ? Act::Delete
                : a == EqPane::Act::Rename ? Act::Rename
+               : a == EqPane::Act::Band   ? Act::Band
+               : a == EqPane::Act::BandAdded ? Act::BandAdded
+               : a == EqPane::Act::Import ? Act::Import
                                           : Act::None;
     fx x = q.touch_x(), y = q.touch_y();
     if (q.editing()) {

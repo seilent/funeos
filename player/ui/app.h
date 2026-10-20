@@ -115,7 +115,7 @@ public:
     int sheet_edit() const { return menu_.edit(); }
     bool menu_read_only() const { return menu_.read_only(); }
     void shot_row_keyboard(int64_t now) { row_keyboard(menu_.focus(), now); }
-    bool row_sheet() const { return over_ == Over::Sheet && sheet_.row; }
+    bool row_sheet() const { return over_ == Over::Sheet && rows_open(); }
     HistoryPage& history_page() { return history_; }
     EqPage& eq_page() { return eq_; }
     EqPane* eq_pane();
@@ -334,17 +334,32 @@ private:
     enum class DialogKind { Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong };
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
-             art = false, artists = false, value = false, row = false;
+             art = false, artists = false, value = false, row = false, band = false, import = false, type = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
+        int band_no = -1, band_out = 0;
         uint32_t index = kNone, slot = 0, start = 0;
         int lead = 0, mark = -1;
         std::vector<uint32_t> tracks;
         std::string title, source;
     };
+    struct RowItem {
+        SettingsPage::Key key = SettingsPage::Key::None;
+        EqField field = EqField::Type;
+        std::string title, value, path;
+        bool line = false, mixed = false;
+        bool operator==(const RowItem& o) const
+        {
+            return key == o.key && field == o.field && title == o.title && value == o.value && path == o.path &&
+                   line == o.line && mixed == o.mixed;
+        }
+        bool same(const RowItem& o) const { return key == o.key && field == o.field && path == o.path; }
+    };
     struct RowReturn {
         int kind = 0;
         SettingsPage::Key key = SettingsPage::Key::None;
+        int band = -1, out = 0;
+        EqField field = EqField::Type;
     };
     struct Item {
         const char* name;
@@ -411,18 +426,31 @@ private:
     void value_settled(int64_t now);
     void value_tick(int64_t now);
     void close_value_sheet(bool revert, bool instant, int64_t now);
+    bool rows_open() const { return sheet_.row || sheet_.band || sheet_.import; }
+    std::vector<RowItem> row_group();
+    int row_edit(const std::vector<RowItem>& items);
+    void begin_rows(const RowItem& focus, int64_t now);
     void open_row_sheet(SettingsPage::Key opener, SettingsPage::Key focus, int64_t now);
-    void row_menu(SettingsPage::Key focus, int64_t now);
+    void open_band_sheet(int band, int out, EqField focus, int64_t now);
+    void open_import_sheet(int64_t now);
+    void eq_sheet_act(EqPane::Act a, int64_t now);
+    void row_menu(const RowItem& focus, int64_t now);
     void row_tick(int64_t now);
     void close_row_sheet(bool instant, int64_t now);
-    bool row_field() const;
+    EqPane* band_pane();
+    bool row_field();
     void row_drop(int64_t now);
     void row_accept(int64_t now);
     void row_step(int d, int64_t now);
+    void row_coarse(int d, int64_t now);
+    bool band_coarse();
     void row_tap(int i, int64_t now);
     bool row_typed(int i) const;
     void row_keyboard(int i, int64_t now);
     void row_back(int64_t now);
+    void open_type_sheet(int64_t now);
+    void type_step(int d, bool hold, int64_t now);
+    void type_close(bool keep, bool motion, int64_t now);
     bool clock_busy() const;
     void apply_prefs(const Prefs& p, int64_t now);
     void player_prefs(const Prefs& p);
@@ -682,7 +710,7 @@ private:
     SettingsPage::Key settings_value_ = SettingsPage::Key::None;
     int value_buf_ = 0;
     bool value_back_ = false;
-    std::vector<SettingsPage::Item> row_items_;
+    std::vector<RowItem> row_items_;
     RowReturn row_return_;
     int row_lp_ = -1;
     bool row_back_ = false;

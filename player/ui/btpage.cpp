@@ -710,6 +710,9 @@ BtPage::Act BtPage::eq_event(const Event& e, int64_t now)
         return a == EqPane::Act::Changed  ? Act::EqChanged
                : a == EqPane::Act::Delete ? Act::EqDelete
                : a == EqPane::Act::Rename ? Act::EqRename
+               : a == EqPane::Act::Band   ? Act::EqBand
+               : a == EqPane::Act::BandAdded ? Act::EqBandAdded
+               : a == EqPane::Act::Import ? Act::EqImport
                                           : Act::None;
     fx x = eq_.touch_x(), y = eq_.touch_y();
     if (eq_.editing()) {

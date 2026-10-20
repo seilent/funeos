@@ -13,9 +13,9 @@ namespace fd {
 
 class EqPane {
 public:
-    enum class Act { None, Changed, Tap, Delete, Rename };
+    enum class Act { None, Changed, Tap, Delete, Rename, Band, BandAdded, Import };
     struct ERow {
-        enum Kind { Profile, Preamp, Band, Sub, Mode, Preset, Auto, Gain, AddBand, RemoveBand, SavePreset, DeletePreset, RenamePreset, Import, ImportFile } kind = Profile;
+        enum Kind { Profile, Preamp, Band, Sub, Mode, Preset, Auto, Gain, AddBand, RemoveBand, SavePreset, DeletePreset, RenamePreset, Import } kind = Profile;
         int band = -1;
         EqField field = EqField::Type;
         std::string title, value, path;
@@ -35,6 +35,16 @@ public:
     bool value_row(ERow& r) const;
     bool value_of(const ERow& r, int& value) const;
     bool apply(const ERow& r, int value, int64_t now);
+    std::vector<ERow> band_items(int band) const;
+    bool has_band(int band) const;
+    int type_of(int band) const;
+    int focus_band() const;
+    bool begin_field(const ERow& r);
+    bool field_step(int delta, bool coarse, int64_t now);
+    bool field_set(int value, int64_t now);
+    void apply_field() { field_on_ = false; }
+    bool end_field(int64_t now);
+    const ERow* field() const { return field_on_ ? &field_row_ : nullptr; }
     Act event(const Event& e, int64_t now);
     bool draw_content(Canvas& c, int64_t now, bool hide_focus);
     bool animating(int64_t now, int64_t drawn_at) const;
@@ -53,7 +63,6 @@ public:
     ListView& list() { return list_; }
     const ListView& list() const { return list_; }
     const std::vector<ERow>& rows() const { return rows_.v; }
-    int open_band() const { return open_; }
 
 private:
     struct Rows : ListModel {
@@ -83,8 +92,6 @@ private:
     int output_ = 0;
     Rows rows_;
     ListView list_;
-    int open_ = -1;
-    bool import_open_ = false;
     uint32_t rev_ = 0;
     std::vector<std::pair<uint64_t, Swap>> swaps_;
     int64_t enter_at_ = -1;
@@ -92,7 +99,9 @@ private:
     std::vector<uint64_t> enter_skip_;
     bool editing_ = false;
     uint64_t edit_key_ = 0;
-    EqSnap edit_;
+    EqSnap edit_, field_snap_;
+    ERow field_row_;
+    bool field_on_ = false;
     bool dirty_ = true;
     bool touch_list_ = false, touch_down_ = false;
     fx touch_x_ = 0, touch_y_ = 0;

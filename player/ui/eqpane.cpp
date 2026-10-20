@@ -2,7 +2,6 @@
 
 #include <algorithm>
 
-#include "../lib/util.h"
 #include "accent.h"
 #include "size.h"
 
@@ -18,8 +17,6 @@ const char* kFieldTitles[4] = {"type", "frequency", "gain", "q"};
 
 uint64_t row_key(const EqPane::ERow& r)
 {
-    if (r.kind == EqPane::ERow::ImportFile)
-        return (uint64_t)r.kind << 56 | hash64(r.path) >> 8;
     return (uint64_t)r.kind * 1000 + (uint64_t)(r.band + 1) * 10 + (uint64_t)r.field + 1;
 }
 
@@ -65,13 +62,13 @@ void EqPane::start() { list_.attach(&rows_, sz().settingsPitch, tok::contentTop,
 
 void EqPane::open(EqStore* store, int output, int64_t now)
 {
+    if (store_ && output != output_)
+        end_field(now);
     store_ = store;
     output_ = output;
     swaps_.clear();
     enter_at_ = -1;
-    editing_ = false;
-    open_ = -1;
-    import_open_ = false;
+    editing_ = field_on_ = false;
     rows_.v.clear();
     build(now);
     list_.set_focus(0, 0, now, false);
@@ -89,16 +86,12 @@ void EqPane::sync(int64_t now)
 
 void EqPane::close(int64_t now)
 {
-    editing_ = false;
-    open_ = -1;
-    import_open_ = false;
+    editing_ = field_on_ = false;
     build(now);
 }
 
 void EqPane::reset(int64_t now)
 {
-    open_ = -1;
-    import_open_ = false;
     build(now);
     list_.set_focus(0, 0, now, false);
     list_.scroll().set(0);
@@ -120,17 +113,9 @@ void EqPane::build(int64_t now, uint64_t focus)
         out.push_back({ERow::DeletePreset, -1, EqField::Type, "delete preset", ""});
         out.push_back({ERow::RenamePreset, -1, EqField::Type, "rename preset", ""});
     }
-    if (!graphic && store_ && !store_->imports().empty()) {
+    if (!graphic && store_ && !store_->imports().empty())
         out.push_back({ERow::Import, -1, EqField::Type, "import graphiceq", ""});
-        for (int i = 0; import_open_ && i < (int)store_->imports().size(); i++) {
-            const EqImport& m = store_->imports()[(size_t)i];
-            out.push_back({ERow::ImportFile, i, EqField::Type, m.name, store_->importing() == m.path ? "importing" : "", m.path});
-        }
-    } else {
-        import_open_ = false;
-    }
     if (graphic) {
-        open_ = -1;
         if (store_->preset(p) != "off" && !store_->preset_missing(p)) {
             const EqProfileI& g = store_->graphic_profile(p);
             out.push_back({ERow::Auto, -1, EqField::Type, "preamp", eq_gain_text(g.preamp10, false)});
@@ -141,19 +126,12 @@ void EqPane::build(int64_t now, uint64_t focus)
     } else if (store_ && store_->listed(p)) {
         const EqProfileI& pr = store_->shown(p);
         out.push_back({ERow::Preamp, -1, EqField::Type, "preamp", eq_gain_text(pr.preamp10, false)});
-        for (int i = 0; i < pr.count; i++) {
+        for (int i = 0; i < pr.count; i++)
             out.push_back({ERow::Band, i, EqField::Type, std::to_string(i + 1), band_value(pr.bands[i])});
-            if (i != open_)
-                continue;
-            for (int f = 0; f < 4; f++)
-                out.push_back({ERow::Sub, i, (EqField)f, kFieldTitles[f], field_text(pr.bands[i], (EqField)f)});
-        }
         if (pr.count < fa::kEqBands)
             out.push_back({ERow::AddBand, -1, EqField::Type, "add band", ""});
         if (pr.count > 1)
             out.push_back({ERow::RemoveBand, -1, EqField::Type, "remove band", std::to_string(pr.count)});
-    } else {
-        open_ = -1;
     }
     swaps_.erase(std::remove_if(swaps_.begin(), swaps_.end(),
                                 [&](const auto& s) {
@@ -186,7 +164,7 @@ void EqPane::begin_edit()
     const ERow& r = rows()[(size_t)list_.focus_row()];
     if (!store_ || r.kind == ERow::Band || r.kind == ERow::Auto || r.kind == ERow::AddBand || r.kind == ERow::RemoveBand ||
         r.kind == ERow::SavePreset || r.kind == ERow::DeletePreset || r.kind == ERow::RenamePreset ||
-        r.kind == ERow::Import || r.kind == ERow::ImportFile)
+        r.kind == ERow::Import)
         return;
     edit_key_ = row_key(r);
     edit_ = store_->snapshot(output_);
@@ -234,8 +212,6 @@ bool EqPane::step_value(int delta, bool coarse, int64_t now)
         ok = !coarse && store_->cycle_profile(p, delta, now);
     else if (r.kind == ERow::Preamp)
         ok = store_->step_preamp(p, delta, coarse, now);
-    else if (r.kind == ERow::Sub)
-        ok = store_->step_band(p, r.band, r.field, delta, coarse, now);
     if (!ok)
         return false;
     std::vector<uint64_t> was;
@@ -269,7 +245,7 @@ bool EqPane::value_row(ERow& r) const
     if (editing_ || !store_ || i < 0 || i >= (int)rows().size())
         return false;
     const ERow& f = rows()[(size_t)i];
-    if (f.kind != ERow::Preamp && f.kind != ERow::Gain && (f.kind != ERow::Sub || f.field == EqField::Type))
+    if (f.kind != ERow::Preamp && f.kind != ERow::Gain)
         return false;
     r = f;
     return true;
@@ -278,7 +254,9 @@ bool EqPane::value_row(ERow& r) const
 bool EqPane::value_of(const ERow& r, int& value) const
 {
     uint64_t k = row_key(r);
-    if (!store_ || std::none_of(rows().begin(), rows().end(), [&](const ERow& w) { return row_key(w) == k; }))
+    bool listed = r.kind == ERow::Sub ? has_band(r.band) && r.field != EqField::Type
+                                      : std::any_of(rows().begin(), rows().end(), [&](const ERow& w) { return row_key(w) == k; });
+    if (!store_ || !listed)
         return false;
     const EqProfileI& p = store_->shown(output_);
     if (r.kind == ERow::Preamp)
@@ -311,6 +289,78 @@ bool EqPane::apply(const ERow& r, int value, int64_t now)
     return true;
 }
 
+std::vector<EqPane::ERow> EqPane::band_items(int band) const
+{
+    std::vector<ERow> out;
+    if (!has_band(band))
+        return out;
+    const EqBandI& b = store_->shown(output_).bands[band];
+    for (int f = 0; f < 4; f++)
+        out.push_back({ERow::Sub, band, (EqField)f, kFieldTitles[f], field_text(b, (EqField)f)});
+    return out;
+}
+
+bool EqPane::has_band(int band) const
+{
+    return store_ && !store_->graphic(output_) && store_->listed(output_) && band >= 0 &&
+           band < store_->shown(output_).count;
+}
+
+int EqPane::type_of(int band) const
+{
+    if (!has_band(band))
+        return -1;
+    fa::BandType t = store_->shown(output_).bands[band].type;
+    const fa::BandType kTypes[] = {fa::BandType::Off, fa::BandType::Peak, fa::BandType::LowShelf, fa::BandType::HighShelf};
+    for (int i = 0; i < 4; i++)
+        if (kTypes[i] == t)
+            return i;
+    return -1;
+}
+
+int EqPane::focus_band() const
+{
+    int i = list_.focus_row();
+    return i >= 0 && i < (int)rows().size() && rows()[(size_t)i].kind == ERow::Band ? rows()[(size_t)i].band : -1;
+}
+
+bool EqPane::begin_field(const ERow& r)
+{
+    if (!has_band(r.band))
+        return false;
+    field_snap_ = store_->snapshot(output_);
+    field_row_ = r;
+    field_on_ = true;
+    return true;
+}
+
+bool EqPane::field_step(int delta, bool coarse, int64_t now)
+{
+    if (!field_on_ || !has_band(field_row_.band) ||
+        !store_->step_band(output_, field_row_.band, field_row_.field, delta, coarse, now))
+        return false;
+    build(now);
+    return true;
+}
+
+bool EqPane::field_set(int value, int64_t now)
+{
+    if (!field_on_ || !has_band(field_row_.band) || !store_->set_band(output_, field_row_.band, field_row_.field, value, now))
+        return false;
+    build(now);
+    return true;
+}
+
+bool EqPane::end_field(int64_t now)
+{
+    if (!field_on_)
+        return false;
+    field_on_ = false;
+    store_->restore(output_, field_snap_, now);
+    build(now);
+    return true;
+}
+
 bool EqPane::resize(bool add, int64_t now)
 {
     int n = store_->shown(output_).count;
@@ -319,7 +369,6 @@ bool EqPane::resize(bool add, int64_t now)
     std::vector<uint64_t> was;
     for (const ERow& r : rows())
         was.push_back(row_key(r));
-    open_ = add ? n : open_ == n - 1 ? -1 : open_;
     ERow to{add ? ERow::Band : n - 1 > 1 ? ERow::RemoveBand : ERow::AddBand, add ? n : -1, EqField::Type, "", ""};
     build(now, row_key(to));
     enter_new(was, now);
@@ -352,8 +401,11 @@ void EqPane::enter_new(const std::vector<uint64_t>& was, int64_t now)
 EqPane::Act EqPane::activate(int64_t now)
 {
     const ERow& r = rows()[(size_t)list_.focus_row()];
-    if (r.kind == ERow::AddBand || r.kind == ERow::RemoveBand)
-        return store_ && resize(r.kind == ERow::AddBand, now) ? Act::Changed : Act::None;
+    if (r.kind == ERow::AddBand || r.kind == ERow::RemoveBand) {
+        if (!store_ || !resize(r.kind == ERow::AddBand, now))
+            return Act::None;
+        return r.kind == ERow::AddBand ? Act::BandAdded : Act::Changed;
+    }
     if (r.kind == ERow::DeletePreset)
         return Act::Delete;
     if (r.kind == ERow::RenamePreset)
@@ -364,42 +416,11 @@ EqPane::Act EqPane::activate(int64_t now)
         build(now);
         return Act::Changed;
     }
-    if (r.kind == ERow::ImportFile) {
-        if (store_ && store_->import(output_, r.path, now))
-            build(now);
-        return Act::None;
-    }
-    if (r.kind == ERow::Import) {
-        import_open_ = !import_open_;
-        build(now);
-        if (!import_open_)
-            return Act::None;
-        int at = list_.focus_row();
-        enter_skip_.clear();
-        enter_at_ = now;
-        enter_from_ = at + 1;
-        enter_to_ = at + (int)store_->imports().size();
-        list_.ensure_visible(now);
-        return Act::None;
-    }
-    if (r.kind != ERow::Band) {
-        begin_edit();
-        return Act::None;
-    }
-    int b = r.band;
-    if (open_ == b) {
-        open_ = -1;
-        build(now);
-        return Act::None;
-    }
-    open_ = b;
-    build(now);
-    int at = list_.focus_row();
-    enter_skip_.clear();
-    enter_at_ = now;
-    enter_from_ = at + 1;
-    enter_to_ = at + 4;
-    list_.ensure_visible(now);
+    if (r.kind == ERow::Import)
+        return Act::Import;
+    if (r.kind == ERow::Band)
+        return Act::Band;
+    begin_edit();
     return Act::None;
 }
 
@@ -444,13 +465,9 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     fx enter = enter_of(i, now);
     int shift = enter < kOne ? to64(fx_mul(kOne - enter, tok::motion_listChangeShift)) : 0;
     int h = px(sz().settingsPitch);
-    bool file = r.kind == ERow::ImportFile, sub = r.kind == ERow::Sub || file;
-    TextStyle ts = sub ? sz().settingsSub.style() : sz().settingsItem.style();
-    if (sub && !file)
-        ts.tcase = Case::Upper;
+    TextStyle ts = sz().settingsItem.style();
     fx mix = list_.row_alpha(i, now, kOne, 0);
-    fx ta = sub ? fx_lerp(tok::type_settingsSub_alphaDim, tok::type_settingsSub_alpha, mix)
-                : fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix);
+    fx ta = fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix);
     int asc = fonts_.ascent(ts.px);
     int base = top + (h - asc - fonts_.descent(ts.px)) / 2 + asc;
     int x64 = to64(tok::hubEdge) + shift;
@@ -459,13 +476,10 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     const std::string& v = it != swaps_.end() && it->second.at >= 0 ? it->second.shown : r.value;
     TextStyle vs = sz().settingsValue.style();
     int right64 = to64(tok::canvasW - tok::hubEdge) + shift;
-    int value_x = !file || v.empty() ? right64 >> 6 : (right64 - fonts_.width64(vs, v.c_str())) >> 6;
-    bool ok = file ? draw_clipped(c, fonts_, ts, r.title, x64, base, alpha256(fx_mul(ta, enter)),
-                                  {0, top, v.empty() ? value_x : value_x - px(tok::gutter), top + h})
-                   : fonts_.draw(c, ts, r.title.c_str(), x64, base, kWhite, alpha256(fx_mul(ta, enter)));
+    bool ok = fonts_.draw(c, ts, r.title.c_str(), x64, base, kWhite, alpha256(fx_mul(ta, enter)));
     if (v.empty())
         return ok;
-    int slot_x = file ? value_x : ((x64 + fonts_.width64(ts, r.title.c_str())) >> 6) + px(tok::eqValueGap);
+    int slot_x = ((x64 + fonts_.width64(ts, r.title.c_str())) >> 6) + px(tok::eqValueGap);
     bool edit = editing_ && focused;
     fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, mix);
     fx a = fx_mul(fx_mul(edit ? kOne : va, swap_alpha(k, now)), enter);

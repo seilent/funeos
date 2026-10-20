@@ -62,6 +62,7 @@ Captured on the AP80.
 - Sleep timer, idle shutdown
 - Status clock, 24 or 12 hour, battery percent and volume. Settings > Display
 - Quickplay panel on or off. Settings > Display > Quickplay
+- Shortcut panel: drag down from the status row. Bluetooth, Wi-Fi, gain, sleep timer, brightness and playback
 
 ## Controls
 

@@ -31,6 +31,7 @@
 #include "overlay.h"
 #include "pages.h"
 #include "pledit.h"
+#include "pulldown.h"
 #include "marks.h"
 #include "player.h"
 #include "prefs.h"
@@ -45,7 +46,7 @@ namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
 enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi };
-enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard };
+enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown };
 
 const char* phase_name(Phase p);
 
@@ -285,6 +286,8 @@ public:
     void open_now_playing(int64_t now);
     void close_now_playing(int64_t now);
     void open_volume(int64_t now);
+    void open_pulldown(int64_t now);
+    const PullDown& pulldown() const { return pull_; }
     void screen_off(int64_t now);
     void wake(int64_t now);
     void set_sleep_facts(const SleepFacts& f) { sleep_facts_ = f; }
@@ -464,6 +467,12 @@ private:
     void draw_overlay(int64_t now, Presenter& p);
     void compose_overlay(int64_t now, int64_t elapsed, const Surface& dst, bool& done);
     void overlay_event(const Event& e, int64_t now);
+    bool pull_event(const Event& e, int64_t now);
+    void pulldown_event(const Event& e, int64_t now);
+    void pulldown_act(int item, int64_t now);
+    void pd_page(PageId id, int64_t now);
+    void leave_home(PageId id, int64_t now);
+    PullDown::Info pulldown_info(int64_t now) const;
     void accept_menu(int64_t now);
     bool menu_moving(int64_t now) const
     {
@@ -600,6 +609,11 @@ private:
     fx lp_x_ = 0, lp_y_ = 0;
     bool lp_armed_ = false;
     VolumeHud vol_;
+    PullDown pull_;
+    bool pd_arm_ = false, pd_replay_ = false;
+    SettingsPage::Key pd_value_ = SettingsPage::Key::None;
+    fx pd_x_ = 0, pd_y_ = 0;
+    int64_t pd_at_ = 0;
     Toast toast_;
     bool off_ = false, black_pending_ = false;
     SleepFacts sleep_facts_;

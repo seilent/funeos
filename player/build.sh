@@ -134,7 +134,7 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp b
     link/library.cpp ui/linklib.cpp
     sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
     ui/detail.cpp ui/eqpane.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp
-    ui/keyboard.cpp ui/overlay.cpp ui/pages.cpp ui/pairpage.cpp ui/player.cpp ui/pledit.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
+    ui/keyboard.cpp ui/overlay.cpp ui/pages.cpp ui/pairpage.cpp ui/player.cpp ui/pledit.cpp ui/pulldown.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
     ui/saver.cpp ui/settings.cpp ui/size.cpp ui/tiles.cpp ui/wifipage.cpp
     ui/linkset.cpp ui/rowdesc.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
@@ -574,6 +574,12 @@ for r in "${rowpress_items[@]}"; do
     for ph in down held tap up; do rowpress_list+=("rowpress:0:$r:$ph"); done
 done
 shot_list+=("${rowpress_list[@]}")
+pd_items=(bt sleep dim bright prev play next)
+[[ $board == v1 ]] && pd_items+=(wifi gain)
+pd_list=(pulldown:100 pulldown:500 pulldown:500:home pulldown:500:bt pulldown:500:sleep)
+[[ $board == v1 ]] && pd_list+=(pulldown:500:wifi)
+for r in "${pd_items[@]}"; do pd_list+=("pulldown:500:press:$r"); done
+shot_list+=("${pd_list[@]}")
 rowpress_large=()
 [[ $board == v1 ]] && for r in hubsongs hubsongsend artistsongs album queue playlists history favorites btphone bthead btarc btpulse \
     wifi; do
@@ -610,7 +616,7 @@ large_list=()
     nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard "${wifi_list[@]}")
 
 [[ $board == v1 ]] && large_list+=("${lymode_list[@]}" "${lyind_list[@]}" "${lydim_list[@]}" "${lycue_list[@]}" "${lyslide_list[@]}"
-    "${ringpress_list[@]}" "${rowpress_large[@]}")
+    "${ringpress_list[@]}" "${rowpress_large[@]}" "${pd_list[@]}")
 
 big_list=(big-songs-9995=hub:songs:@#9997 big-songs-11110=hub:songs:@#11109 big-songs-4440=hub:songs:@#4439
     big-songs-end-play=hub:songs:@end:play big-album=album:2500:1:@end big-artist-songs=artist:2500:1:@end:songs

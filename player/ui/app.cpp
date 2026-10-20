@@ -420,6 +420,11 @@ void App::select(int64_t now)
         hub_.sync_lists(player_);
     if (id == PageId::Hub)
         hub_.open_first(now);
+    leave_home(id, now);
+}
+
+void App::leave_home(PageId id, int64_t now)
+{
     for (size_t i = 0; i < items_.size(); i++)
         items_[i].exit.run(now, 0, kOne, ms(tok::motion_homeOut), Curve::Linear,
                            std::abs((int)i - focus_) * ms(tok::motion_homeOutStagger));
@@ -660,6 +665,7 @@ void App::pop_page(int64_t now)
         over_moving_ = over_closing_ = false;
     }
     close_value_sheet(false, true, now);
+    pd_value_ = SettingsPage::Key::None;
     if (top() == PageId::Settings)
         settings_.confirm(now);
     if (top() == PageId::CompanionPair)
@@ -2979,6 +2985,10 @@ void App::open_list_page(int64_t now)
 
 void App::overlay_event(const Event& e, int64_t now)
 {
+    if (over_ == Over::PullDown) {
+        pulldown_event(e, now);
+        return;
+    }
     if (over_ == Over::Volume) {
         if (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw) {
             player_->step_volume(e.kind == Ev::KnobCcw ? 1 : -1, now);
@@ -3382,6 +3392,10 @@ void App::end_hold(int hb)
 
 void App::knob_back(int64_t now)
 {
+    if (over_ == Over::PullDown) {
+        pull_.close(now);
+        return;
+    }
     if (over_ == Over::Volume) {
         vol_.hide(now);
         return;
@@ -3587,7 +3601,7 @@ bool App::nav_event(Event& e, int64_t now)
         close_now_playing(now);
         return true;
     }
-    bool menu = over_ != Over::None && over_ != Over::Volume;
+    bool menu = over_ != Over::None && over_ != Over::Volume && over_ != Over::PullDown;
     bool acts = e.kind == Ev::Prev || e.kind == Ev::Next || e.kind == Ev::Play || e.kind == Ev::PlayDouble ||
                 e.kind == Ev::PlayHold || e.kind == Ev::PrevHold || e.kind == Ev::NextHold ||
                 e.kind == Ev::PowerDouble;
@@ -3597,8 +3611,11 @@ bool App::nav_event(Event& e, int64_t now)
             open_sheet(now);
         if (e.kind != Ev::PowerDouble)
             return true;
-    } else if (!menu && !storage_ && over_ == Over::Volume && acts) {
-        vol_.dismiss();
+    } else if (!menu && !storage_ && (over_ == Over::Volume || over_ == Over::PullDown) && acts) {
+        if (over_ == Over::Volume)
+            vol_.dismiss();
+        else
+            pull_.dismiss();
         over_ = Over::None;
         full_redraw();
     }
@@ -3778,6 +3795,11 @@ void App::handle(Event e, int64_t now)
         return;
     case Ev::KnobHold:
     case Ev::PowerTap:
+        if (over_ == Over::PullDown) {
+            pull_.dismiss();
+            over_ = Over::None;
+            full_redraw();
+        }
         if (over_ == Over::None || over_ == Over::Volume)
             screen_off(now);
         return;
@@ -3803,6 +3825,8 @@ void App::handle(Event e, int64_t now)
         overlay_event(e, now);
         return;
     }
+    if (!storage_ && pull_event(e, now))
+        return;
     if (e.kind == Ev::TouchDown) {
         lp_armed_ = true;
         lp_at_ = now;
@@ -4170,6 +4194,20 @@ void App::tick(int64_t now)
         if (rescan_)
             rescan_();
     }
+    if (over_ == Over::PullDown) {
+        PullDown::Info i = pulldown_info(now);
+        if (!(i == pull_.info())) {
+            pull_.set(i);
+            over_dirty_ = true;
+        }
+    }
+    if (pd_value_ != SettingsPage::Key::None && phase_ == Phase::Page && top() == PageId::Settings && page_settled() &&
+        over_ == Over::None) {
+        SettingsPage::Key k = pd_value_;
+        pd_value_ = SettingsPage::Key::None;
+        if (settings_.focus_on(k, now))
+            open_value_sheet(now);
+    }
     std::vector<std::pair<std::string, std::string>> notes = eqs_.take_notes();
     for (const auto& n : notes)
         toast_.show(now, n.first, n.second);
@@ -4279,6 +4317,11 @@ int64_t App::wake_at() const
         take(now_ + 16);
     take(sleep_at_);
     take(sleep_off_at_);
+    if (over_ == Over::PullDown && !off_) {
+        take(pull_.press_due(now_));
+        if (sleep_at_ > now_)
+            take(now_ + (sleep_at_ - now_) % 1000);
+    }
     if (prefs().idle_min > 0) {
         int64_t end = idle_start() + (int64_t)prefs().idle_min * 60000;
         take(end - kIdleWarnMs);
@@ -4499,6 +4542,206 @@ void App::open_volume(int64_t now)
     over_dirty_ = true;
 }
 
+PullDown::Info App::pulldown_info(int64_t now) const
+{
+    PullDown::Info i;
+    i.bt = bt_glyph_;
+    i.wifi = wifi_glyph_;
+    if (board::kHasFullScale && player_ && player_->has_full_scale())
+        i.gain = gain_word(prefs().output_gain);
+    if (sleep_at_ >= 0) {
+        int64_t s = (std::max<int64_t>(0, sleep_at_ - now) + 999) / 1000;
+        i.sleep = std::to_string(s / 60) + (s % 60 < 10 ? ":0" : ":") + std::to_string(s % 60);
+    } else {
+        i.sleep = "off";
+    }
+    std::vector<int> steps = token_steps(tok::settings_brightnessSteps);
+    i.brightness = prefs().brightness;
+    i.dimmer = !steps.empty() && i.brightness > steps.front();
+    i.brighter = !steps.empty() && i.brightness < steps.back();
+    i.playing = phone_.active ? phone_.playing() : player_ && player_->playing();
+    if (player_)
+        track_text(i.artist, i.title);
+    return i;
+}
+
+void App::open_pulldown(int64_t now)
+{
+    if (over_ != Over::None || storage_ || !page_settled())
+        return;
+    var_at_ = -1;
+    cancel_touch();
+    reset_presses();
+    toast_drawn_ = false;
+    over_ = Over::PullDown;
+    over_closing_ = over_moving_ = false;
+    over_start_ = now;
+    snapshot_page(now, false);
+    pull_.set(pulldown_info(now));
+    pull_.open(now);
+    over_dirty_ = true;
+}
+
+bool App::pull_event(const Event& e, int64_t now)
+{
+    if (pd_replay_)
+        return false;
+    if (e.kind == Ev::TouchDown) {
+        pd_arm_ = page_settled() && e.y < tok::statusTop + tok::statusHeight &&
+                  e.x >= tok::backRingX + tok::backRing + tok::statusGap;
+        pd_x_ = e.x;
+        pd_y_ = e.y;
+        pd_at_ = e.ms;
+        return pd_arm_;
+    }
+    if (!pd_arm_)
+        return false;
+    if (e.kind == Ev::TouchMove) {
+        if (e.y - pd_y_ > tok::touchSlop) {
+            pd_arm_ = false;
+            open_pulldown(now);
+        }
+        return true;
+    }
+    if (e.kind == Ev::TouchUp) {
+        pd_arm_ = false;
+        if (touch_tap(pd_x_, pd_y_, e.x, e.y) && e.ms - pd_at_ < ms(tok::input_keyHoldMs)) {
+            pd_replay_ = true;
+            handle({Ev::TouchDown, e.ms, pd_x_, pd_y_}, now);
+            handle(e, now);
+            pd_replay_ = false;
+        }
+        return true;
+    }
+    return false;
+}
+
+void App::pd_page(PageId id, int64_t now)
+{
+    if (phase_ == Phase::Home) {
+        leave_home(id, now);
+        return;
+    }
+    bool np = phase_ == Phase::Np;
+    int n = (int)stack_.size(), at = -1;
+    for (int i = np ? n - 2 : n - 1; i >= 0 && at < 0; i--)
+        if (stack_[(size_t)i] == id)
+            at = i;
+    if (at < 0) {
+        push_page(id, now);
+        return;
+    }
+    if (!np && at == n - 1)
+        return;
+    for (int i = at + 1; i < n - 1; i++) {
+        if (stack_[(size_t)i] == PageId::Settings)
+            settings_.confirm(now);
+        if (stack_[(size_t)i] == PageId::CompanionPair)
+            pair_page_.close();
+    }
+    stack_.erase(stack_.begin() + at + 1, stack_.end() - 1);
+    if (np)
+        close_now_playing(now);
+    else
+        pop_page(now);
+}
+
+void App::pulldown_act(int item, int64_t now)
+{
+    switch (item) {
+    case PullDown::Bluetooth:
+    case PullDown::Wifi:
+        pull_.close(now);
+        if (item == PullDown::Wifi && !wifi_send_)
+            return;
+        if (item == PullDown::Bluetooth)
+            bt_page_.open(bt_.role == BtRole::Headphones ? BtPage::Headphones : BtPage::Phone, now);
+        else
+            wifi_page_.open(now);
+        pull_.dismiss();
+        over_ = Over::None;
+        full_redraw();
+        pd_page(item == PullDown::Bluetooth ? PageId::Bt : PageId::Wifi, now);
+        return;
+    case PullDown::Gain:
+    case PullDown::Sleep:
+        pull_.dismiss();
+        over_ = Over::None;
+        full_redraw();
+        if (std::find(stack_.begin(), stack_.end(), PageId::Settings) == stack_.end())
+            settings_.open(prefs(), settings_info(), now);
+        pd_page(PageId::Settings, now);
+        pd_value_ = item == PullDown::Gain ? SettingsPage::Key::Gain : SettingsPage::Key::Sleep;
+        return;
+    case PullDown::Dimmer:
+    case PullDown::Brighter: {
+        std::vector<int> steps = token_steps(tok::settings_brightnessSteps);
+        Prefs p = prefs();
+        int k = item == PullDown::Brighter
+                    ? (int)(std::upper_bound(steps.begin(), steps.end(), p.brightness) - steps.begin())
+                    : (int)(std::lower_bound(steps.begin(), steps.end(), p.brightness) - steps.begin()) - 1;
+        if (steps.empty() || k < 0 || k >= (int)steps.size())
+            return;
+        p.brightness = steps[(size_t)k];
+        apply_prefs(p, now);
+        settings_.set_prefs(p, now);
+        return;
+    }
+    case PullDown::Prev:
+    case PullDown::Play:
+    case PullDown::Next:
+    {
+        Event ev{item == PullDown::Play ? Ev::Play : item == PullDown::Prev ? Ev::Prev : Ev::Next, now};
+        if (!phone_key(ev))
+            transport(ev, now);
+        return;
+    }
+    default:
+        return;
+    }
+}
+
+void App::pulldown_event(const Event& e, int64_t now)
+{
+    if (pull_.closing())
+        return;
+    switch (e.kind) {
+    case Ev::TouchDown: {
+        touch_down_ = true;
+        touch_x_ = e.x;
+        touch_y_ = e.y;
+        touch_item_ = pull_.hit(e.x, e.y);
+        if (touch_item_ >= 0)
+            pull_.touch_down(touch_item_, now);
+        over_dirty_ = true;
+        return;
+    }
+    case Ev::TouchMove:
+        if (!touch_down_ || touch_tap(touch_x_, touch_y_, e.x, e.y))
+            return;
+        pull_.cancel(now);
+        touch_down_ = false;
+        if (touch_y_ - e.y > tok::touchSlop)
+            pull_.close(now);
+        over_dirty_ = true;
+        return;
+    case Ev::TouchUp:
+        if (!touch_down_)
+            return;
+        touch_down_ = false;
+        over_dirty_ = true;
+        if (touch_item_ < 0) {
+            pull_.close(now);
+            return;
+        }
+        pull_.tap(now);
+        pulldown_act(touch_item_, now);
+        return;
+    default:
+        return;
+    }
+}
+
 void App::screen_off(int64_t now)
 {
     if (off_ || !page_settled())
@@ -4562,6 +4805,8 @@ bool App::animating() const
         return true;
     if (over_ == Over::Volume)
         return over_dirty_ || vol_.moving(now_) || !vol_.visible(now_);
+    if (over_ == Over::PullDown)
+        return over_dirty_ || pull_.moving(now_) || !pull_.visible(now_);
     if (over_ == Over::Keyboard && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_) || usb_pending_ ||
                                     storage_wanted() != storage_))
         return true;
@@ -4874,6 +5119,23 @@ void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done
 
 void App::draw_overlay(int64_t now, Presenter& p)
 {
+    if (over_ == Over::PullDown) {
+        if (!pull_.visible(now)) {
+            pull_.dismiss();
+            over_ = Over::None;
+            full_redraw();
+            frame(now, p);
+            return;
+        }
+        if (over_dirty_ || pull_.moving(now)) {
+            fonts_.begin_frame(-1);
+            pull_.compose(fonts_, glyphs_, layer_[0].surface(), p.draw_target(), now);
+            fonts_.begin_frame(kGlyphCap);
+            p.present(kScreen);
+            over_dirty_ = false;
+        }
+        return;
+    }
     if (over_ == Over::Volume) {
         if (!vol_.visible(now)) {
             over_ = Over::None;
@@ -5007,6 +5269,10 @@ void App::frame(int64_t now, Presenter& p)
         }
         if (wanted)
             close_value_sheet(true, true, now);
+        if (wanted && over_ == Over::PullDown) {
+            pull_.dismiss();
+            over_ = Over::None;
+        }
         saver_.land();
         storage_ = wanted;
         storage_fmt_ = wanted && sys_->formatting();
@@ -5723,6 +5989,8 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
     if (over_ != Over::None) {
         if (over_ == Over::Volume)
             vol_.dismiss();
+        if (over_ == Over::PullDown)
+            pull_.dismiss();
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
         full_redraw();

@@ -135,6 +135,8 @@ std::string stats_label(App& app)
 {
     if (app.overlay() == Over::Volume)
         return "vol";
+    if (app.overlay() == Over::PullDown)
+        return "pd";
     if (app.overlay() != Over::None) {
         std::string k = app.overlay() == Over::Sheet      ? "t12"
                         : app.overlay() == Over::Dialog   ? "t13"
@@ -2730,6 +2732,45 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             key(at, Ev::PlayHold);
         knob(at + 200, 2);
         end = at + 200 + num(1, 0);
+#ifndef FD_ALSA
+    } else if (kind == "pulldown") {
+        std::string how = f.size() > 2 ? f[2] : "rest", item = f.size() > 3 ? f[3] : "";
+        int at = how == "home" ? 1000 : now_playing(1, 1) + 1000;
+        if (how == "bt")
+            acts.push_back({at - 100, [&app](int) { app.shot_bt_glyph(); }});
+        if (how == "wifi" && board::kHasWifi) {
+            app.set_wifi(&shot_wifi_send);
+            acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
+        }
+        if (how == "sleep")
+            acts.push_back({at - 100, [&app](int t) { app.start_sleep(45, t); }});
+        fx x = tok::canvasW / 2;
+        const fx ys[] = {fx_int(8), fx_int(40), fx_int(90)};
+        for (int i = 0; i < 3; i++)
+            acts.push_back({at + i * 20, [&app, x, y = ys[i], i](int t) {
+                                app.event({i ? Ev::TouchMove : Ev::TouchDown, t, x, y}, t);
+                            }});
+        acts.push_back({at + 60, [&app, x, y = ys[2]](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
+        at += 60 + num(1, 500);
+        if (how == "press") {
+            static const char* const names[] = {"bt", "wifi", "gain", "sleep", "dim", "bright", "prev", "play", "next"};
+            int it = -1;
+            for (int i = 0; i < PullDown::kItems; i++)
+                if (item == names[i])
+                    it = i;
+            if (it < 0) {
+                fprintf(stderr, "funeos: pulldown item %s unknown\n", item.c_str());
+                return 2;
+            }
+            acts.push_back({at, [&app, it](int t) {
+                                fx cx = 0, cy = 0;
+                                if (app.pulldown().center(it, cx, cy))
+                                    app.event({Ev::TouchDown, t, cx, cy}, t);
+                            }});
+            at += 150;
+        }
+        end = at;
+#endif
     } else if (kind == "toast") {
         enter_hub(2);
         int at = knob(2600, 3);
@@ -2746,7 +2787,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "nptitle:MS, npswap:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
-                        "vol:MS[:home], toast:MS, abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "vol:MS[:home], pulldown:MS[:rest|home|bt|wifi|sleep|press:ITEM], toast:MS, abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end or @#NUMBER\n");
         return 2;

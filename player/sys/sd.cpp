@@ -21,6 +21,7 @@
 #include "../bt/spawn.h"
 #include "../core/log.h"
 #include "../lib/util.h"
+#include "carddir.h"
 
 namespace fd {
 
@@ -29,6 +30,12 @@ namespace {
 constexpr const auto& kMkfs = board::kMkfs;
 
 bool exists(const std::string& p) { return access(p.c_str(), F_OK) == 0; }
+
+bool is_dir(const std::string& p)
+{
+    struct stat st;
+    return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
 
 std::string link_of(const std::string& p)
 {
@@ -264,7 +271,22 @@ int RealOps::symlink(const std::string& target, const std::string& path)
 
 int RealOps::unlink(const std::string& path) { return ::unlink(path.c_str()) == 0 ? 0 : errno; }
 
+int RealOps::rename(const std::string& from, const std::string& to)
+{
+    return ::rename(from.c_str(), to.c_str()) == 0 ? 0 : errno;
+}
+
 void RealOps::sync() { ::sync(); }
+
+void RealOps::syncfs(const std::string& path)
+{
+    int fd = ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0)
+        return;
+    if (::syncfs(fd) != 0)
+        fprintf(stderr, "funeos: sd syncfs %s: %s\n", path.c_str(), strerror(errno));
+    ::close(fd);
+}
 
 pid_t RealOps::spawn(const std::vector<std::string>& argv, int keep) { return fd::spawn(argv, -1, keep); }
 
@@ -289,7 +311,9 @@ void RealOps::kill(pid_t pid)
     }
 }
 
-SdMachine::SdMachine(const SdPaths& p, SysOps& ops, SdHooks& hooks) : p_(p), ops_(ops), hooks_(hooks) {}
+SdMachine::SdMachine(const SdPaths& p, SysOps& ops, SdHooks& hooks) : p_(p), ops_(ops), hooks_(hooks), dir_(kCardDir)
+{
+}
 
 bool SdMachine::observe()
 {
@@ -303,6 +327,8 @@ void SdMachine::set(SdState s)
 {
     if (s != state_)
         log_info("funeos: sd %s -> %s\n", sd_state_name(state_), sd_state_name(s));
+    if (s != SdState::Mounted)
+        dir_key_.clear();
     state_ = s;
 }
 
@@ -546,6 +572,7 @@ bool SdMachine::mount()
     disk_ = d;
     set(ok ? SdState::Mounted : SdState::Unmounted);
     if (ok) {
+        resolve();
         hooks_.resume();
         hooks_.rescan();
     }
@@ -658,6 +685,55 @@ bool SdMachine::unexport(bool remount, bool quiet)
     return true;
 }
 
+void SdMachine::resolve()
+{
+    MountLine m;
+    std::string d = disk();
+    if (lun_empty() && mounted(&m) && present(d) && m.src == "/dev/" + d + "p1" && dev_match(d) == DevMatch::Same)
+        resolve(m, false);
+}
+
+void SdMachine::resolve(const MountLine& m, bool live)
+{
+    bool rw = !(mount_opts(m.opts).flags & MS_RDONLY);
+    std::string key = m.src + (rw ? " rw" : " ro");
+    if (key == dir_key_)
+        return;
+    dir_key_ = key;
+    std::string n = p_.mnt + "/" + kCardDir, o = p_.mnt + "/" + kOldCardDir;
+    bool old = is_dir(o), only = old && !is_dir(n);
+    const char* name = only && !rw ? kOldCardDir : kCardDir;
+    bool hold = (only && rw) || strcmp(name, dir_) != 0;
+    if (hold)
+        hooks_.quiesce();
+    if (only) {
+        int e = rw ? ops_.rename(o, n) : EROFS;
+        if (e == 0) {
+            ops_.syncfs(p_.mnt);
+            log_info("funeos: sd card %s renamed to %s\n", kOldCardDir, kCardDir);
+        } else {
+            name = kOldCardDir;
+            fprintf(stderr, "funeos: sd card %s rename: %s, %s used on this mount\n", kOldCardDir, strerror(e),
+                    kOldCardDir);
+        }
+    }
+    if (strcmp(name, dir_) != 0) {
+        dir_ = name;
+        hooks_.card_dir(name);
+    }
+    if (hold && live)
+        hooks_.resume();
+    if (old && !only && rw) {
+        int sh = card_dirs_shared(n, o);
+        if (sh < 0)
+            fprintf(stderr, "funeos: sd probe in %s: %s\n", n.c_str(), strerror(errno));
+        else if (sh)
+            fprintf(stderr, "funeos: sd card %s and %s share clusters, run a card check\n", kOldCardDir, kCardDir);
+        else
+            log_info("funeos: sd card %s and %s both present, %s used\n", kOldCardDir, kCardDir, kCardDir);
+    }
+}
+
 void SdMachine::pull()
 {
     hooks_.quiesce();
@@ -734,12 +810,15 @@ void SdMachine::check()
             fprintf(stderr, "funeos: sd %s mounted read only\n", m.src.c_str());
             hooks_.note(SdNote::ReadOnly);
         }
+        if (state_ == SdState::Mounted)
+            resolve(m, true);
         return;
     case SdState::Unmounted:
         if (mt && pres && m.src == "/dev/" + d + "p1" && dev_match(d) == DevMatch::Same && !exists(p_.marker)) {
             disk_ = d;
             ro_noted_ = false;
             set(SdState::Mounted);
+            resolve();
             hooks_.resume();
             hooks_.rescan();
         } else if (mt)
@@ -960,6 +1039,7 @@ void SdMachine::reconcile()
     if (mt && pres && m.src == "/dev/" + d + "p1" && dev_match(d) == DevMatch::Same) {
         disk_ = d;
         set(SdState::Mounted);
+        resolve();
         return;
     }
     if (mt) {

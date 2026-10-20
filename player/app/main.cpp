@@ -279,7 +279,7 @@ Paths paths()
     Paths p;
     p.root = env("FUNEOS_LIBRARY_ROOT", board::kMount);
     p.data = env("FUNEOS_DATA_DIR", "/data/funeos");
-    p.art = env("FUNEOS_ART_DIR", (p.root + "/.funeos/art").c_str());
+    p.art = env("FUNEOS_ART_DIR", (p.root + "/" + kCardDir + "/art").c_str());
     p.run = env("FUNEOS_RUN_DIR", "/tmp");
     return p;
 }
@@ -3011,6 +3011,12 @@ struct Readers : SysReaders {
             library->rescan();
     }
 
+    void card_dir(const std::string& name) override
+    {
+        if (!stopped)
+            art->set_card_dir(prefix + name);
+    }
+
     void pause_at(SdStep s) override
     {
         if (trim(read_small(pause_file)) != sd_step_name(s))
@@ -3246,6 +3252,10 @@ int main(int argc, char** argv)
     art.set_artists(board::kBackdropW, board::kBackdropH, (uint32_t)(proto::maxPayload - proto::imgDataReserve),
                     (uint32_t)proto::imgMaxBytes, kArtistCap);
     art.set_card(dirs.root);
+    if (sys)
+        sys->sd().resolve();
+    if (!getenv("FUNEOS_ART_DIR"))
+        dirs.art = art.card_dir() + "/art";
     bool art_up = art.start(dirs.art, dirs.data, &persist, &hold);
     if (art_up) {
         tiles.set_service(&art, dirs.root);

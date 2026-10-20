@@ -217,7 +217,9 @@ public:
     }
     uint32_t decoded() const { return decoded_.load(); }
     uint32_t backdrops_decoded() const { return bd_decoded_.load(); }
-    void set_card(const std::string& root) { card_root_ = root; }
+    void set_card(const std::string& root);
+    void set_card_dir(const std::string& dir);
+    std::string card_dir();
     void card_stat();
     bool card(uint32_t& free_mib, uint32_t& total_mib);
     long peak_anon_kb() const { return peak_anon_.load(); }
@@ -263,7 +265,7 @@ private:
     void upd_busy(const UpdJob& j);
     UpdCode upd_begin(const UpdJob& j, uint32_t& offset);
     UpdCode upd_md5(const std::string& path, std::string& out);
-    std::string upd_dir() const { return card_root_ + "/.funeos/update"; }
+    std::string upd_dir() const { return card_dir_ + "/update"; }
     void upd_sweep();
     void get_busy(const GetJob& j);
     void lrc_busy(const LrcJob& j);
@@ -272,7 +274,7 @@ private:
     void time_job(Timing& t, int64_t start, std::initializer_list<int64_t> parts);
     void log_timing(int64_t now, bool all);
 
-    std::string root_, data_, card_root_;
+    std::string root_, data_, card_root_, card_dir_;
     uint32_t card_free_ = 0, card_total_ = 0;
     bool card_known_ = false, stat_due_ = true;
     Persist* persist_ = nullptr;

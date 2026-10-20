@@ -1085,6 +1085,34 @@ void ArtService::clear_requests()
     deferred_.clear();
 }
 
+void ArtService::set_card(const std::string& root)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    card_root_ = root;
+    card_dir_ = root + "/" + kCardDir;
+}
+
+void ArtService::set_card_dir(const std::string& dir)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (dir == card_dir_)
+        return;
+    if (!root_.empty() && root_ == card_dir_ + "/art") {
+        root_ = dir + "/art";
+        if (artists_) {
+            store_.close();
+            store_.open(root_, bd_w_, bd_h_, chunk_, max_bytes_, cap_);
+        }
+    }
+    card_dir_ = dir;
+}
+
+std::string ArtService::card_dir()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return card_dir_;
+}
+
 void ArtService::hold(bool on)
 {
     std::unique_lock<std::mutex> l(mu_);
@@ -1558,7 +1586,7 @@ LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::str
     for (const std::string& v : values)
         if (take((const uint8_t*)v.data(), v.size(), LrcSource::Tag))
             return found;
-    if (read_file(lrc_store_path(card_root_, pr.path), b, kLrcCap))
+    if (read_file(lrc_store_path(card_dir_, pr.path), b, kLrcCap))
         take(b.data(), b.size(), LrcSource::Store);
     return found;
 }
@@ -1582,9 +1610,9 @@ void ArtService::lrc_job(LrcJob& j)
             continue;
         }
         if (j.kind == LrcJob::Put)
-            d.code = lrc_store_put(card_root_, pr.path, j.text, kLrcStoreCap, (int64_t)time(nullptr));
+            d.code = lrc_store_put(card_dir_, pr.path, j.text, kLrcStoreCap, (int64_t)time(nullptr));
         else if (j.kind == LrcJob::Del)
-            lrc_store_del(card_root_, pr.path);
+            lrc_store_del(card_dir_, pr.path);
         if (j.kind == LrcJob::Put && d.code != LrcCode::Ok)
             continue;
         LyricsFound f = lyrics_for(*s, t, lrc_path(card_root_ + "/" + pr.path));

@@ -18,6 +18,7 @@ public:
     virtual void resume() = 0;
     virtual void rescan() = 0;
     virtual void pause_at(SdStep s) = 0;
+    virtual void card_dir(const std::string& name) = 0;
 };
 
 enum class UpdateNote { Missing, Bad, Battery };
@@ -89,6 +90,7 @@ private:
     void drain() override;
     void step(SdStep s) override { r_.pause_at(s); }
     void note(SdNote n) override;
+    void card_dir(const std::string& name) override { r_.card_dir(name); }
     void push(const SysEvent& e);
     void dispatch(const Uevent& e);
     void collect();

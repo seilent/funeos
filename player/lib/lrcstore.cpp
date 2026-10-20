@@ -14,24 +14,24 @@
 
 namespace fd {
 
-std::string lrc_store_dir(const std::string& root) { return root + "/.funeos/lyrics"; }
+std::string lrc_store_dir(const std::string& dir) { return dir + "/lyrics"; }
 
-std::string lrc_store_path(const std::string& root, const std::string& rel)
+std::string lrc_store_path(const std::string& dir, const std::string& rel)
 {
     uint64_t key = hash64(rel);
     char b[40];
     snprintf(b, sizeof b, "/%02x/%016llx.lrc", (unsigned)(key & 0xFF), (unsigned long long)key);
-    return lrc_store_dir(root) + b;
+    return lrc_store_dir(dir) + b;
 }
 
-LrcCode lrc_store_put(const std::string& root, const std::string& rel, const std::string& text, uint64_t cap,
+LrcCode lrc_store_put(const std::string& dir, const std::string& rel, const std::string& text, uint64_t cap,
                       int64_t now_s)
 {
     std::vector<std::string> plain;
     bool synced = !lrc_parse((const uint8_t*)text.data(), text.size(), &plain).empty();
     if (!synced && plain.empty())
         return LrcCode::BadValue;
-    std::string path = lrc_store_path(root, rel);
+    std::string path = lrc_store_path(dir, rel);
     std::vector<uint8_t> old;
     if (!synced && read_file(path, old, kLrcCap) && !lrc_parse(old.data(), old.size()).empty())
         return LrcCode::Synced;
@@ -41,20 +41,20 @@ LrcCode lrc_store_put(const std::string& root, const std::string& rel, const std
         unlink((path + ".part").c_str());
         return err == EROFS ? LrcCode::ReadOnly : err == ENOSPC ? LrcCode::NoSpace : LrcCode::WriteError;
     }
-    lrc_store_evict(root, cap, path, now_s);
+    lrc_store_evict(dir, cap, path, now_s);
     return LrcCode::Ok;
 }
 
-bool lrc_store_del(const std::string& root, const std::string& rel)
+bool lrc_store_del(const std::string& dir, const std::string& rel)
 {
-    std::string path = lrc_store_path(root, rel);
+    std::string path = lrc_store_path(dir, rel);
     if (unlink(path.c_str()) != 0)
         return false;
     fsync_dir(dir_of(path));
     return true;
 }
 
-void lrc_store_evict(const std::string& root, uint64_t cap, const std::string& keep, int64_t now_s)
+void lrc_store_evict(const std::string& dir, uint64_t cap, const std::string& keep, int64_t now_s)
 {
     struct Entry {
         std::string path;
@@ -63,7 +63,7 @@ void lrc_store_evict(const std::string& root, uint64_t cap, const std::string& k
     };
     std::vector<Entry> all;
     uint64_t total = 0;
-    std::string top = lrc_store_dir(root);
+    std::string top = lrc_store_dir(dir);
     DIR* d = opendir(top.c_str());
     if (!d)
         return;

@@ -51,7 +51,9 @@ public:
     virtual int mkdir(const std::string& path) = 0;
     virtual int symlink(const std::string& target, const std::string& path) = 0;
     virtual int unlink(const std::string& path) = 0;
+    virtual int rename(const std::string& from, const std::string& to) = 0;
     virtual void sync() = 0;
+    virtual void syncfs(const std::string& path) = 0;
     virtual pid_t spawn(const std::vector<std::string>& argv, int keep) = 0;
     virtual bool reap(pid_t pid, int* code) = 0;
     virtual void kill(pid_t pid) = 0;
@@ -72,7 +74,9 @@ public:
     int mkdir(const std::string& path) override;
     int symlink(const std::string& target, const std::string& path) override;
     int unlink(const std::string& path) override;
+    int rename(const std::string& from, const std::string& to) override;
     void sync() override;
+    void syncfs(const std::string& path) override;
     pid_t spawn(const std::vector<std::string>& argv, int keep) override;
     bool reap(pid_t pid, int* code) override;
     void kill(pid_t pid) override;
@@ -87,6 +91,7 @@ public:
     virtual void drain() = 0;
     virtual void step(SdStep s) = 0;
     virtual void note(SdNote n) = 0;
+    virtual void card_dir(const std::string& name) = 0;
 };
 
 class SdMachine {
@@ -112,6 +117,8 @@ public:
     bool lun_empty(std::string* value = nullptr) const;
     bool mounted(MountLine* m = nullptr) const;
     bool busy() const;
+    void resolve();
+    const char* card_dir() const { return dir_; }
 
 private:
     bool observe();
@@ -120,6 +127,7 @@ private:
     void tidy();
     void pull();
     void lost();
+    void resolve(const MountLine& m, bool live);
     void dead_retry(bool present);
     int try_mount(const std::string& src);
     bool part_ready(const std::string& disk);
@@ -136,7 +144,8 @@ private:
     SysOps& ops_;
     SdHooks& hooks_;
     SdState state_ = SdState::CardOut;
-    std::string disk_, last_disk_;
+    std::string disk_, last_disk_, dir_key_;
+    const char* dir_;
     MountLine cap_;
     bool have_cap_ = false, parked_ = false, kick_ = false, last_present_ = false, mount_failed_ = false;
     bool busy_logged_ = false, ro_noted_ = false;

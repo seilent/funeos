@@ -26,8 +26,11 @@ struct KbRequest {
 };
 
 KbDir kb_dir(fx dx, fx dy);
-char kb_char(bool symbols, int digit, KbDir d);
-bool kb_find(char c, bool& symbols, int& digit, KbDir& d);
+enum KbPage : int { KbLetters, KbKana, KbSymbols };
+
+uint32_t kb_char(int page, int digit, KbDir d);
+bool kb_find(uint32_t c, int& page, int& digit, KbDir& d);
+uint32_t kb_mark(uint32_t c);
 
 class Keyboard {
 public:
@@ -57,7 +60,7 @@ public:
 
     struct Cell {
         Key k;
-        char ch;
+        uint32_t ch;
         KbDir d;
     };
     std::vector<Key> keys() const;
@@ -69,7 +72,8 @@ public:
     KbDir pick() const { return pick_; }
     int petal_code() const { return petal_code_; }
     int shift() const { return shift_; }
-    bool symbols() const { return symbols_; }
+    bool symbols() const { return page_ == KbSymbols; }
+    int page() const { return page_; }
     bool hidden() const { return hidden_; }
 
 private:
@@ -79,7 +83,9 @@ private:
     bool number() const { return req_.kind == KbKind::Number; }
     Key toggle_key() const;
     int hit(fx x, fx y) const;
-    void type(char c);
+    void type(uint32_t c);
+    void mark();
+    bool kana() const { return page_ == KbKana; }
     void erase();
     Act press(int code, int64_t now);
     Act commit();
@@ -90,7 +96,8 @@ private:
 
     KbRequest req_;
     std::string text_, refusal_, word_;
-    bool open_ = false, symbols_ = false, hidden_ = false;
+    bool open_ = false, hidden_ = false;
+    int page_ = KbLetters;
     int shift_ = 0;
     int64_t shift_at_ = -1;
     std::vector<int> order_;

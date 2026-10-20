@@ -791,26 +791,28 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         return at + 60;
     };
     auto type = [&](int at, const std::string& s) {
-        bool sym = false;
+        int page = KbLetters;
+        auto to = [&](int want) {
+            for (; page != want; page = (page + 1) % 3)
+                at = flick(at, Keyboard::Symbols, KbDir::Tap, true);
+        };
         for (char c : s) {
-            bool want = false;
+            int want = 0;
             int digit = 0;
             KbDir d = KbDir::Tap;
             if (c == ' ') {
                 at = flick(at, Keyboard::Space, KbDir::Tap, true);
                 continue;
             }
-            if (!kb_find(c, want, digit, d))
+            if (!kb_find((unsigned char)c, want, digit, d))
                 continue;
-            if (want != sym) {
-                at = flick(at, Keyboard::Symbols, KbDir::Tap, true);
-                sym = want;
-            }
+            to(want);
             if (c >= 'A' && c <= 'Z')
                 at = flick(at, Keyboard::Shift, KbDir::Tap, true);
             at = flick(at, digit, d, true);
         }
-        return sym ? flick(at, Keyboard::Symbols, KbDir::Tap, true) : at;
+        to(KbLetters);
+        return at;
     };
     auto seed = [&](const std::string& how) {
         if (!snap || how.empty() || how == "empty")
@@ -2693,11 +2695,20 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 at = flick(at, Keyboard::Shift, KbDir::Tap, true);
             if (how == "lock")
                 at = flick(at, Keyboard::Shift, KbDir::Tap, true);
+            if (how == "symbols" || how == "sympetal" || how == "kana" || how == "kanapetal")
+                at = flick(at, Keyboard::Symbols, KbDir::Tap, true);
             if (how == "symbols" || how == "sympetal")
                 at = flick(at, Keyboard::Symbols, KbDir::Tap, true);
-            if (how == "petal" || how == "sympetal") {
-                int digit = how == "sympetal" ? 6 : fl.size() > 1 ? atoi(fl[1].c_str()) : 7;
-                std::string dir = how == "sympetal" ? "left" : fl.size() > 2 ? fl[2] : "tap";
+            if (how == "kana" || how == "kanapetal") {
+                at = flick(at, 8, KbDir::Down, true);
+                at = flick(at, 1, KbDir::Tap, true);
+                at = flick(at, 3, KbDir::Down, true);
+                at = flick(at, 6, KbDir::Left, true);
+                at = flick(at, Keyboard::Shift, KbDir::Tap, true);
+            }
+            if (how == "petal" || how == "sympetal" || how == "kanapetal") {
+                int digit = how == "sympetal" || how == "kanapetal" ? 6 : fl.size() > 1 ? atoi(fl[1].c_str()) : 7;
+                std::string dir = how == "sympetal" || how == "kanapetal" ? "left" : fl.size() > 2 ? fl[2] : "tap";
                 KbDir d = dir == "left"    ? KbDir::Left
                           : dir == "up"    ? KbDir::Up
                           : dir == "right" ? KbDir::Right
@@ -2799,11 +2810,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 Keyboard& kb = app.keyboard();
                 for (char ch : std::string("lab")) {
                     acts.push_back({at, [&app, &kb, ch](int t) {
-                                        bool sym = false;
+                                        int page = 0;
                                         int digit = 0;
                                         KbDir d = KbDir::Tap;
                                         fx x, y, o = fx_int(40);
-                                        if (!kb_find(ch, sym, digit, d) || !kb.center(digit, x, y))
+                                        if (!kb_find((unsigned char)ch, page, digit, d) || !kb.center(digit, x, y))
                                             return;
                                         fx dx = d == KbDir::Left ? -o : d == KbDir::Right ? o : 0;
                                         fx dy = d == KbDir::Up ? -o : d == KbDir::Down ? o : 0;

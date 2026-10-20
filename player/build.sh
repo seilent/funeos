@@ -539,7 +539,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     apk:500:timeout apk:500:closed apk:500:one apk:500:multi apk:500:artists apk:500:asking)
 
 kb_list=(kb:500:empty kb:500:text kb:500:long kb:500:pass kb:500:passhidden kb:500:passshort kb:500:shift kb:500:lock
-    kb:500:symbols kb:500:sympetal kb:500:petal:7:tap kb:500:petal:7:left kb:500:petal:7:up kb:500:petal:7:right
+    kb:500:symbols kb:500:sympetal kb:500:kana kb:500:kanapetal kb:500:petal:7:tap kb:500:petal:7:left kb:500:petal:7:up kb:500:petal:7:right
     kb:500:petal:7:down kb:500:petal:1:up kb:500:petal:3:left kb:500:petal:9:right kb:500:knob kb:500:knobpetal
     kb:500:discard kb:500:paircode kb:500:usb kb:500:refused kb:500:row kb:500:devecho kb:500:petal:7:left:lime
     kb:500:petal:7:left:yellow kb:500:lock:lime)
@@ -630,7 +630,7 @@ large_list=()
     bt:500:pairing:open:companion bt:400:pairing:pulse:companion bt:500:headphones:headphones:many bt:500:headphones:headphones:open:foundmany bteq:500 bteq:500:band
     bteq:500:edit bteq:500:graphic bteq:500:headphones bteq:500:saved bteq:500:delete bteq:500:rename bteq:500:type bt:500:settings bt:500:settings:pending:aptx bt:500:settings:headphones:ldac bt:500:settings:edit bttoast:2000 pledit:500:many pledit:500:delete songdel:500:sheet songdel:500:long plview:500
     plview:500:sheet props:500:flac props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:end nav:500:hub
-    nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard "${wifi_list[@]}")
+    nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard kb:500:kana kb:500:kanapetal "${wifi_list[@]}")
 
 [[ $board == v1 ]] && large_list+=("${search_list[@]}" "${lymode_list[@]}" "${lyind_list[@]}" "${lydim_list[@]}" "${lycue_list[@]}" "${lyslide_list[@]}"
     "${ringpress_list[@]}" "${rowpress_large[@]}" "${pd_list[@]}")

@@ -4,6 +4,7 @@
 #include <cstring>
 #include <iterator>
 
+#include "../lib/util.h"
 #include "accent.h"
 #include "roles.h"
 #include "rows.h"
@@ -13,7 +14,7 @@ namespace fd {
 namespace {
 
 constexpr int ms(fx t) { return t >> kFxBits; }
-constexpr int kNone = -2;
+constexpr int kNoKey = -2;
 
 struct Slot {
     int code, col, row, rows, cols = 1;
@@ -26,8 +27,28 @@ const Slot kSlots[] = {{1, 0, 0, 1}, {2, 1, 0, 1}, {3, 2, 0, 1}, {Keyboard::Dele
 
 const char* const kLetters[10] = {"@-_/", ".,?!", "abc", "def", "ghi", "jkl", "mno", "pqrs", "tuv", "wxyz"};
 const char* const kSymbols[10] = {"", "\"#$", "%&'", "()*", "+:;", "<=>", "[\\]", "^`{", "|}~", ""};
+const char* const kKana[10][5] = {{"わ", "を", "ん", "ー", ""},     {"あ", "い", "う", "え", "お"}, {"か", "き", "く", "け", "こ"},
+                                  {"さ", "し", "す", "せ", "そ"}, {"た", "ち", "つ", "て", "と"}, {"な", "に", "ぬ", "ね", "の"},
+                                  {"は", "ひ", "ふ", "へ", "ほ"}, {"ま", "み", "む", "め", "も"}, {"や", "", "ゆ", "", "よ"},
+                                  {"ら", "り", "る", "れ", "ろ"}};
+const char* const kMarks[] = {"あぁ", "いぃ", "うぅゔ", "えぇ", "おぉ", "かが", "きぎ", "くぐ", "けげ", "こご", "さざ",
+                              "しじ", "すず", "せぜ", "そぞ", "ただ", "ちぢ", "つっづ", "てで", "とど", "はばぱ", "ひびぴ",
+                              "ふぶぷ", "へべぺ", "ほぼぽ", "やゃ", "ゆゅ", "よょ", "わゎ"};
 
-bool letter(char c) { return c >= 'a' && c <= 'z'; }
+bool letter(uint32_t c) { return c >= 'a' && c <= 'z'; }
+
+uint32_t first(const char* s)
+{
+    const char* end = s + strlen(s);
+    return *s ? utf8_next(s, end) : 0;
+}
+
+std::string utf8(uint32_t c)
+{
+    std::string s;
+    utf8_put(s, c);
+    return s;
+}
 
 void border(Canvas& c, Rect t, int bw, uint32_t rgb, int a)
 {
@@ -63,33 +84,49 @@ KbDir kb_dir(fx dx, fx dy)
     return y < 0 ? KbDir::Up : KbDir::Down;
 }
 
-char kb_char(bool symbols, int digit, KbDir d)
+uint32_t kb_char(int page, int digit, KbDir d)
 {
     if (digit < 0 || digit > 9)
         return 0;
+    if (page == KbKana)
+        return first(kKana[digit][(size_t)d]);
     if (d == KbDir::Down)
-        return (char)('0' + digit);
-    const char* s = symbols ? kSymbols[digit] : kLetters[digit];
+        return (uint32_t)('0' + digit);
+    const char* s = page == KbSymbols ? kSymbols[digit] : kLetters[digit];
     if (!*s)
-        return d == KbDir::Tap ? (char)('0' + digit) : 0;
+        return d == KbDir::Tap ? (uint32_t)('0' + digit) : 0;
     size_t i = (size_t)d;
-    return i < strlen(s) ? s[i] : 0;
+    return i < strlen(s) ? (uint32_t)(unsigned char)s[i] : 0;
 }
 
-bool kb_find(char c, bool& symbols, int& digit, KbDir& d)
+bool kb_find(uint32_t c, int& page, int& digit, KbDir& d)
 {
     if (c >= 'A' && c <= 'Z')
-        c = (char)(c - 'A' + 'a');
-    for (int page = 0; page < 2; page++)
+        c = c - 'A' + 'a';
+    for (int pg : {KbLetters, KbSymbols, KbKana})
         for (int k = 0; k < 10; k++)
             for (int i = 0; i < 5; i++)
-                if (kb_char(page == 1, k, (KbDir)i) == c) {
-                    symbols = page == 1;
+                if (kb_char(pg, k, (KbDir)i) == c) {
+                    page = pg;
                     digit = k;
                     d = (KbDir)i;
                     return true;
                 }
     return false;
+}
+
+uint32_t kb_mark(uint32_t c)
+{
+    for (const char* m : kMarks) {
+        const char* p = m;
+        const char* end = m + strlen(m);
+        uint32_t head = utf8_next(p, end), cur = head;
+        while (cur != c && p < end)
+            cur = utf8_next(p, end);
+        if (cur == c)
+            return p < end ? utf8_next(p, end) : head;
+    }
+    return c;
 }
 
 void Keyboard::open(KbRequest r)
@@ -101,7 +138,8 @@ void Keyboard::open(KbRequest r)
     refusal_.clear();
     word_.clear();
     open_ = true;
-    symbols_ = hidden_ = false;
+    hidden_ = false;
+    page_ = KbLetters;
     shift_ = 0;
     shift_at_ = -1;
     order_.clear();
@@ -123,7 +161,7 @@ void Keyboard::cancel_touch()
 {
     petal_ = PetalOff;
     petal_code_ = -1;
-    down_ = kNone;
+    down_ = kNoKey;
     rep_at_ = -1;
     reps_ = 0;
 }
@@ -187,12 +225,12 @@ int Keyboard::hit(fx x, fx y) const
             return k.code;
     if (password() && inside(toggle_key(), x, y))
         return Toggle;
-    return kNone;
+    return kNoKey;
 }
 
-void Keyboard::type(char c)
+void Keyboard::type(uint32_t c)
 {
-    if (text_.size() >= req_.max)
+    if (text_.size() + utf8(c).size() > req_.max)
         return;
     if (number()) {
         size_t dot = text_.find('.');
@@ -203,10 +241,26 @@ void Keyboard::type(char c)
     }
     bool l = letter(c);
     if (shift_ && l)
-        c = (char)(c - 'a' + 'A');
+        c = c - 'a' + 'A';
     if (shift_ == 1 && l)
         shift_ = 0;
-    text_ += c;
+    text_ += utf8(c);
+}
+
+void Keyboard::mark()
+{
+    const char* p = text_.data();
+    const char* end = p + text_.size();
+    size_t at = 0;
+    uint32_t last = 0;
+    while (p < end) {
+        at = (size_t)(p - text_.data());
+        last = utf8_next(p, end);
+    }
+    uint32_t to = kb_mark(last);
+    if (text_.empty() || to == last || text_.size() - utf8(last).size() + utf8(to).size() > req_.max)
+        return;
+    text_ = text_.substr(0, at) + utf8(to);
 }
 
 void Keyboard::erase()
@@ -219,7 +273,7 @@ void Keyboard::erase()
 
 Keyboard::Act Keyboard::commit()
 {
-    char c = kb_char(symbols_, petal_code_, pick_);
+    uint32_t c = kb_char(page_, petal_code_, pick_);
     petal_ = PetalOff;
     petal_code_ = -1;
     if (c)
@@ -232,7 +286,7 @@ void Keyboard::step_pick(int d)
     int i = (int)pick_;
     for (int n = 0; n < 5; n++) {
         i = (i + d + 5) % 5;
-        if (kb_char(symbols_, petal_code_, (KbDir)i)) {
+        if (kb_char(page_, petal_code_, (KbDir)i)) {
             pick_ = (KbDir)i;
             return;
         }
@@ -243,6 +297,10 @@ Keyboard::Act Keyboard::press(int code, int64_t now)
 {
     switch (code) {
     case Shift:
+        if (kana()) {
+            mark();
+            return Act::Redraw;
+        }
         if (shift_ == 0) {
             shift_ = 1;
             shift_at_ = now;
@@ -253,7 +311,7 @@ Keyboard::Act Keyboard::press(int code, int64_t now)
         }
         return Act::Redraw;
     case Symbols:
-        symbols_ = !symbols_;
+        page_ = password() ? (page_ == KbLetters ? KbSymbols : KbLetters) : (page_ + 1) % 3;
         return Act::Redraw;
     case Delete:
         erase();
@@ -283,7 +341,7 @@ Keyboard::Act Keyboard::press(int code, int64_t now)
         return Act::Done;
     default:
         if (number() && code >= 0 && code <= 9) {
-            type((char)('0' + code));
+            type((uint32_t)('0' + code));
             return Act::Redraw;
         }
         return Act::None;
@@ -314,6 +372,10 @@ Keyboard::Act Keyboard::event(const Event& e, int64_t now)
             petal_ = PetalKnob;
             petal_code_ = code;
             pick_ = KbDir::Tap;
+            return Act::Redraw;
+        }
+        if (code == Shift && kana()) {
+            mark();
             return Act::Redraw;
         }
         if (code == Shift) {
@@ -355,7 +417,7 @@ Keyboard::Act Keyboard::event(const Event& e, int64_t now)
         int code = down_;
         bool tap = kb_dir(e.x - down_x_, e.y - down_y_) == KbDir::Tap;
         bool repeated = reps_ > 0;
-        down_ = kNone;
+        down_ = kNoKey;
         rep_at_ = -1;
         reps_ = 0;
         if (petal_ == PetalTouch) {
@@ -401,11 +463,11 @@ std::vector<Keyboard::Cell> Keyboard::petal_cells() const
     fx cx[5] = {k->x, k->x - sx, k->x, k->x + sx, k->x}, cy[5] = {k->y, k->y, k->y - sy, k->y, k->y + sy};
     fx x0 = k->x, x1 = k->x + k->w, y0 = k->y, y1 = k->y + k->h;
     for (int i = 0; i < 5; i++) {
-        char ch = kb_char(symbols_, petal_code_, (KbDir)i);
+        uint32_t ch = kb_char(page_, petal_code_, (KbDir)i);
         if (!ch)
             continue;
         if (shift_ && letter(ch))
-            ch = (char)(ch - 'a' + 'A');
+            ch = ch - 'a' + 'A';
         out.push_back({{k->code, cx[i], cy[i], k->w, k->h}, ch, (KbDir)i});
         x0 = std::min(x0, cx[i]);
         x1 = std::max(x1, cx[i] + k->w);
@@ -428,19 +490,22 @@ std::string Keyboard::label(int code) const
 {
     if (code >= 0 && code <= 9 && number())
         return std::string(1, (char)('0' + code));
+    if (code >= 0 && code <= 9 && kana())
+        return kKana[code][0];
     if (code >= 0 && code <= 9) {
-        std::string s = symbols_ ? kSymbols[code] : kLetters[code];
-        bool spaced = symbols_ || code <= 1;
+        std::string s = symbols() ? kSymbols[code] : kLetters[code];
+        bool spaced = symbols() || code <= 1;
         std::string out;
         for (char ch : s) {
             if (spaced && !out.empty())
                 out += ' ';
-            out += shift_ && !symbols_ && letter(ch) ? (char)(ch - 'a' + 'A') : ch;
+            out += shift_ && !symbols() && letter((unsigned char)ch) ? (char)(ch - 'a' + 'A') : ch;
         }
         return out;
     }
-    return code == Shift     ? (shift_ ? "SHIFT" : "shift")
-           : code == Symbols ? (symbols_ ? "abc" : "#+=")
+    return code == Shift && kana() ? "゛゜小"
+           : code == Shift         ? (shift_ ? "SHIFT" : "shift")
+           : code == Symbols       ? (page_ == KbLetters ? (password() ? "#+=" : "かな") : page_ == KbKana ? "#+=" : "abc")
            : code == Delete  ? "delete"
            : code == Space   ? "space"
            : code == Done    ? "done"
@@ -452,7 +517,7 @@ std::string Keyboard::label(int code) const
 void Keyboard::draw_key(Canvas& c, Fonts& f, const Key& k, bool bare)
 {
     Rect r = px_rect(k);
-    bool locked = k.code == Shift && shift_ == 2;
+    bool locked = k.code == Shift && shift_ == 2 && !kana();
     c.fill(r, down_ == k.code || locked ? tok::color_tilePressed : tok::color_tile);
     if (bare)
         return;
@@ -462,7 +527,7 @@ void Keyboard::draw_key(Canvas& c, Fonts& f, const Key& k, bool bare)
     std::string s = label(k.code);
     if (!s.empty())
         centered(c, f, ls, s, r, locked ? accent() : kWhite, k.code == Done && !ready() ? alpha256(tok::alpha_low) : a);
-    if (k.code >= 0 && k.code <= 9 && !number()) {
+    if (k.code >= 0 && k.code <= 9 && !number() && !kana()) {
         TextStyle ds = role::sectionLabel.style();
         char d[2] = {(char)('0' + k.code), 0};
         int w = f.width64(ds, d);
@@ -536,8 +601,7 @@ void Keyboard::draw_petal(Canvas& c, Fonts& f, const std::vector<Cell>& cells)
         Rect r = px_rect(cell.k);
         bool pick = cell.d == pick_;
         c.fill(r, pick ? accent() : tok::color_tilePressed);
-        char s[2] = {cell.ch, 0};
-        centered(c, f, gs, s, r, kWhite, alpha256(role::letterGlyph.alpha));
+        centered(c, f, gs, utf8(cell.ch), r, kWhite, alpha256(role::letterGlyph.alpha));
     }
 }
 

@@ -284,6 +284,8 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::Folders, "library folders", "1 on", true);
     row(Key::Rescan, "rescan library",
         info_.scanning ? "scanning" : std::to_string(info_.songs) + (info_.songs == 1 ? " song" : " songs"), true);
+    if (info_.card_checkable || info_.card_checking)
+        row(Key::CheckCard, "check card", info_.card_checking ? "checking" : "", true);
     if (info_.formattable)
         row(Key::Format, "format card", "", true);
     pv = Pivot::Display;
@@ -1220,6 +1222,8 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         return Act::UsbStorage;
     if (r.key == Key::Format)
         return Act::Format;
+    if (r.key == Key::CheckCard)
+        return info_.card_checking ? Act::None : Act::CheckCard;
     if (r.key == Key::CompanionPair)
         return Act::CompanionPair;
     if (r.key == Key::KeyboardTest)

@@ -191,6 +191,8 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         return fixed("rescan", kind::action, {});
     case K::Format:
         return fixed("format", kind::action, {flag::readOnly});
+    case K::CheckCard:
+        return fixed("checkCard", kind::action, {flag::readOnly});
     case K::Accent:
         return range("accentHue", 0, (int)((tok::accent_hueCount >> kFxBits) - 1) * (int)(tok::accent_hueStep >> kFxBits),
                      (int)(tok::accent_hueStep >> kFxBits));

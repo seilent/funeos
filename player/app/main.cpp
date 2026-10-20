@@ -267,7 +267,10 @@ struct ShotSys : SysLink {
     std::string card_id() const override { return "mmcblk0"; }
     bool formatting() const override { return fmt; }
     int format() override { return 0; }
-    bool checking = false, fmt = false;
+    bool card_checkable() const override { return !exp && !fmt && !card_check; }
+    bool card_checking() const override { return card_check; }
+    int check_card() override { return 0; }
+    bool checking = false, fmt = false, card_check = false;
 };
 
 struct Paths {
@@ -1377,6 +1380,17 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                     app.sys_event({SysEvent::Toast, m == "done" ? SdNote::Formatted : SdNote::FormatFailed},
                                                   t);
                                 }});
+        } else if (how == "check") {
+            app.set_sys(&shot_sys);
+            std::string m = f.size() > 3 ? f[3] : "";
+            key(at, Ev::Next);
+            at += 1000;
+            acts.push_back({at, [&app](int t) { app.settings_page().focus_on(K::CheckCard, t); }});
+            at += 300;
+            if (m == "confirm")
+                key(at, Ev::KnobSelect);
+            else if (m == "checking")
+                acts.push_back({at, [&](int) { shot_sys.card_check = true; }});
         } else if (how == "bottom") {
             at = knob(at, 30);
         } else if (how == "pivot") {
@@ -3005,6 +3019,12 @@ struct Readers : SysReaders {
         log_info("funeos: sd readers resumed\n");
     }
 
+    void append_ok(bool ok) override
+    {
+        if (art)
+            art->set_append(ok);
+    }
+
     void rescan() override
     {
         if (!safe && !stopped)
@@ -3239,7 +3259,7 @@ int main(int argc, char** argv)
     RealOps ops;
     std::unique_ptr<Sys> sys;
     if (sys_on) {
-        sys = std::make_unique<Sys>(env("FUNEOS_SYS_ROOT", ""), dirs.run, dev_dir, ops, rd);
+        sys = std::make_unique<Sys>(env("FUNEOS_SYS_ROOT", ""), dirs.run, dev_dir, dirs.data, ops, rd);
         if (sys->open())
             watch(sys->fd());
         rd.quiesce();
@@ -3540,8 +3560,8 @@ int main(int argc, char** argv)
         rd.pause_at(SdStep::Poweroff);
         mk.stop();
         sync();
-        if (sys->sd_state() == SdState::Mounted)
-            sys->sd().release(true);
+        if (sys->sd_state() == SdState::Mounted && sys->sd().release(true) == 0)
+            sys->sd().closed();
         sys->sd().park();
         powered_off = true;
     };

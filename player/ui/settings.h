@@ -16,7 +16,7 @@ namespace fd {
 
 struct SettingsInfo {
     bool usb_offered = false, dock_file = false, card_out = false, jack_out = false, updating = false, sys = false;
-    bool formattable = false, kbd_test = false;
+    bool formattable = false, kbd_test = false, card_checkable = false, card_checking = false;
     int songs = 0, wifi_saved = -1;
     bool scanning = false;
     uint32_t pcm_rate = 0;
@@ -31,6 +31,7 @@ struct SettingsInfo {
     {
         return usb_offered == o.usb_offered && dock_file == o.dock_file && card_out == o.card_out &&
                jack_out == o.jack_out && updating == o.updating && sys == o.sys && formattable == o.formattable &&
+               card_checkable == o.card_checkable && card_checking == o.card_checking &&
                kbd_test == o.kbd_test && songs == o.songs && wifi_saved == o.wifi_saved && scanning == o.scanning &&
                pcm_rate == o.pcm_rate && pcm_format == o.pcm_format &&
                version == o.version && binary == o.binary && root == o.root && eq == o.eq && wall / 60 == o.wall / 60 &&
@@ -44,7 +45,7 @@ class SettingsPage {
 public:
     enum class Act {
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, Codec, Sleep, Format, CompanionPair,
-        Size, KeyboardTest, Wifi, ValueSheet, FullScale, RowSheet
+        Size, KeyboardTest, Wifi, ValueSheet, FullScale, RowSheet, CheckCard
     };
     enum class Key : uint8_t {
         None,
@@ -109,6 +110,7 @@ public:
         Led,
         DsdOutput,
         Width,
+        CheckCard,
         Count
     };
     enum class Pivot : uint8_t { Output, Library, Display, Power, System, Count };

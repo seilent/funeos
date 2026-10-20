@@ -171,6 +171,7 @@ public:
     void request(const ArtSource& s, int px, const ArtSource* alt = nullptr);
     void clear_requests();
     void hold(bool on);
+    void set_append(bool ok) { append_ok_ = ok; }
     int event_fd() const { return efd_; }
     bool take(ArtResult& r);
     void fetch(const std::string& path);
@@ -308,7 +309,7 @@ private:
     int64_t upd_free_ = -1;
     std::deque<GetJob> gets_;
     std::deque<GetDone> get_done_;
-    std::atomic<bool> holding_{false};
+    std::atomic<bool> holding_{false}, append_ok_{true};
     std::atomic<uint32_t> encoded_{0};
     std::vector<std::pair<uint64_t, uint32_t>> keys_;
     ArtistEntry bd_entry_;

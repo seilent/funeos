@@ -190,6 +190,7 @@ crashnet() {
         return
     fi
     say "n $1, crash net, $build crashed again after recovery, no funeos"
+    card force
     echo 35 2> /dev/null > "$r/sys/class/backlight/backlight_pwm0/brightness"
     "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." \
         "Put the stock v1.upt on the card" "and flash it with the button recovery." < /dev/null >> "$log" 2>&1
@@ -197,8 +198,9 @@ crashnet() {
 }
 
 card() {
-    local dev m x
+    local dev m x rc
     [ -e "$t/funeos.mkfs" ] && return 0
+    [ -e "$t/funeos.fatck" ] && return 0
     x=
     read -r x 2>/dev/null < "$k/functions/mass_storage.0/lun.0/file"
     [ -z "$x" ] || return 0
@@ -209,20 +211,32 @@ card() {
     [ -e "$dev" ] || dev=$r/dev/mmcblk0
     [ -e "$dev" ] || return 0
     [ $hung = 0 ] || return 0
+    x=
+    read -r x 2>/dev/null < "$r/sys/block/mmcblk0/ro"
+    if [ "$1" != force ] && [ "$dev" = "$r/dev/mmcblk0p1" ] && [ "$x" != 1 ]; then
+        rc=0
+        bounded "$r/usr/bin/funeos-fatck" --probe "$dev" --record "$d/fatcheck.vol" || rc=$?
+        [ $hung = 0 ] || return 0
+        if [ $rc = 5 ]; then
+            say "card $dev needs a check, left to funeos"
+            return 0
+        fi
+    fi
     mkdir -p "$sd"
-    bounded -t vfat -o codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro "$dev" "$sd" && return 0
-    [ $hung = 0 ] && bounded -t exfat "$dev" "$sd" && return 0
+    bounded "$r/bin/mount" -t vfat -o codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro "$dev" "$sd" && return 0
+    [ $hung = 0 ] && bounded "$r/bin/mount" -t exfat "$dev" "$sd" && return 0
     say "card $dev not mounted"
 }
 
 bounded() {
-    local p i=0 a b st x
-    "$r/bin/mount" "$@" < /dev/null >> "$log" 2>&1 &
+    local c=$1 p i=0 a b st x
+    shift
+    "$c" "$@" < /dev/null >> "$log" 2>&1 &
     p=$!
     while read -r a b st x 2>/dev/null < "/proc/$p/stat" && [ "$st" != Z ]; do
         if [ $i -ge 50 ]; then
             hung=1
-            say "mount $* still running after 10 s, left running"
+            say "${c##*/} $* still running after 10 s, left running"
             return 1
         fi
         sleep 0.2

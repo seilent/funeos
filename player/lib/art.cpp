@@ -1323,7 +1323,7 @@ UpdCode ArtService::upd_begin(const UpdJob& j, uint32_t& offset)
     std::string want = std::to_string(j.size) + " " + j.md5 + "\n";
     std::vector<uint8_t> have;
     struct stat st;
-    bool resume = read_file(inf, have, 256) && std::string(have.begin(), have.end()) == want &&
+    bool resume = append_ok_.load() && read_file(inf, have, 256) && std::string(have.begin(), have.end()) == want &&
                   stat(part.c_str(), &st) == 0 && (uint64_t)st.st_size <= j.size;
     uint32_t len = resume ? (uint32_t)st.st_size : 0;
     if (!resume) {

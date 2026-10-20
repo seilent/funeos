@@ -80,7 +80,8 @@ enum class SleepBlock : uint8_t {
     Scan,
     Fade,
     Keyboard,
-    Alarm
+    Alarm,
+    Check
 };
 
 const char* sleep_block_name(SleepBlock b);
@@ -274,6 +275,7 @@ public:
     bool eq_delete_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::EqDelete; }
     bool update_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Update; }
     bool format_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Format; }
+    bool check_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Check; }
     bool pair_code_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::PairCode; }
     bool discard_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Discard; }
     const std::string& dialog_title() const { return menu_.title(); }
@@ -347,7 +349,7 @@ public:
     const std::string& status_clock() const { return status_clock_; }
 
 private:
-    enum class DialogKind { Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong };
+    enum class DialogKind { Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check };
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
              art = false, artists = false, value = false, row = false, band = false, import = false, type = false,
@@ -503,6 +505,10 @@ private:
     bool format_stale() const
     {
         return !sys_ || !sys_->formattable() || sys_->mounted() != format_mounted_ || sys_->card_id() != format_card_;
+    }
+    bool check_stale() const
+    {
+        return !sys_ || !sys_->card_checkable() || sys_->mounted() != format_mounted_ || sys_->card_id() != format_card_;
     }
     void land_pages();
     bool saver_armed() const;

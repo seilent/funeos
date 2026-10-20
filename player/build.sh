@@ -151,7 +151,7 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp b
     core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp
     gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/artstore.cpp lib/cue.cpp lib/index.cpp lib/library.cpp lib/lrc.cpp lib/lrcstore.cpp
     lib/m3u.cpp lib/persist.cpp lib/playlists.cpp lib/ogg.cpp lib/scan.cpp lib/search.cpp lib/section.cpp lib/tags.cpp lib/util.cpp
-    sys/backlight.cpp sys/battery.cpp sys/carddir.cpp sys/led.cpp sys/memgate.cpp sys/rtc.cpp sys/sd.cpp sys/sleep.cpp
+    sys/backlight.cpp sys/battery.cpp sys/carddir.cpp sys/fat.cpp sys/led.cpp sys/memgate.cpp sys/rtc.cpp sys/sd.cpp sys/sleep.cpp
     sys/sleeprun.cpp sys/sys.cpp sys/uac.cpp lib/folders.cpp
     link/library.cpp ui/linklib.cpp
     sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
@@ -163,8 +163,8 @@ tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
     tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp tests/cue_test.cpp tests/link_test.cpp tests/art_test.cpp
     tests/linkset_test.cpp tests/linklib_test.cpp tests/kbd_test.cpp tests/wifi_test.cpp tests/sleep_test.cpp
-    tests/dsp_test.cpp tests/led_test.cpp tests/search_test.cpp)
-tools=(tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp)
+    tests/dsp_test.cpp tests/led_test.cpp tests/search_test.cpp tests/fat_test.cpp)
+tools=(tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp tools/fatck.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
     jutils jcapimin jcapistd jccoefct jccolor jcdctmgr jchuff jcinit jcmainct jcmarker jcmaster jcparam jcphuff
@@ -295,6 +295,7 @@ compile() {
     pool binary "$dir/funeos-fbprobe" "$cxx" "$@" "$ob/tools_fbprobe.cpp.o"
     pool binary "$dir/funeos-fbband" "$cxx" "$@" "$ob/tools_fbband.cpp.o"
     pool binary "$dir/funeos-fbmsg" "$cxx" "$@" "$ob/tools_fbmsg.cpp.o" "$ob/gfx_stb.cpp.o"
+    pool binary "$dir/funeos-fatck" "$cxx" "$@" "$ob/tools_fatck.cpp.o" "$ob"/sys_fat.cpp.o "$ob"/lib_util.cpp.o
     drain
 }
 
@@ -324,7 +325,7 @@ build_mips() {
     python3 "$here/audio/tests/rtcheck.py" "$aout/mips/rt-probe.map" "$out/mips/funeos.map"
     "$bin/mipsel-linux-strip" "$out/mips/funeos" "$out/mips/funeos-test" "$out/mips/funeos-gen" \
         "$out/mips/funeos-btcheck" "$out/mips/funeos-bipcheck" "$out/mips/funeos-fbprobe" "$out/mips/funeos-fbband" \
-        "$out/mips/funeos-fbmsg"
+        "$out/mips/funeos-fbmsg" "$out/mips/funeos-fatck"
     echo "build.sh: $out/mips/funeos $(stat -c %s "$out/mips/funeos") bytes"
 }
 
@@ -334,6 +335,11 @@ fixtures() {
     if [[ ! -f $out/fixtures/.stamp || $(cat "$out/fixtures/.stamp") != "$stamp" ]]; then
         "$here/tests/fixtures.sh" "$out/fixtures"
         echo "$stamp" > "$out/fixtures/.stamp"
+    fi
+    stamp=$(cat "$here/tests/fatfix.sh" "$here/tests/fatfix.py" | sha256sum | cut -c1-16)
+    if [[ ! -f $out/fixtures/fat/.stamp || $(cat "$out/fixtures/fat/.stamp") != "$stamp" ]]; then
+        "$here/tests/fatfix.sh" "$out/fixtures/fat"
+        echo "$stamp" > "$out/fixtures/fat/.stamp"
     fi
 }
 
@@ -347,6 +353,7 @@ suite() {
 
 run_tests() {
     fixtures
+    "$here/tests/cardwrite.sh"
     local names t sum list rc n=0 f=0 bad=()
     guard
     [[ -x $host/funeos-test ]] || { echo "build.sh: no $host/funeos-test, run build.sh host" >&2; return 1; }
@@ -505,7 +512,8 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     clock:1000:album clock:1000:vol clock:1000:percent:vol clock:1000:album:vol clock:1000:album:percent:vol
     settings:500:editkey:statvol:1 clock:500:saver clock:500:saver:12h clock:500:saver:old settings:500:sleep settings:500:idle
     settings:500:format settings:500:format:confirm settings:500:format:unread settings:500:format:screen
-    settings:500:format:done settings:500:format:fail
+    settings:500:format:done settings:500:format:fail settings:500:check settings:500:check:confirm
+    settings:500:check:checking note:500:8 note:500:9 note:500:10
     settings:500:offkeys settings:110:folders
     home:full:slide:50 home:full:slideup:50
     settings:500:folders settings:500:about settings:500:clock settings:500:type:sheet settings:500:type:year
@@ -624,7 +632,7 @@ large_list=()
     settings:500:bottom settings:500:edit settings:1200:pivot:1 settings:1200:pivot:2 settings:1200:pivot:3
     settings:1200:pivot:4 settings:1200:pivot:3:sleepflag settings:500:editkey:whenidle settings:500:editkey:whenidle:2
     settings:500:editkey:size settings:500:editkey:gain settings:500:editkey:led settings:500:editkey:dsdoutput settings:500:editkey:crossfeed:3 settings:500:editkey:width:1 settings:500:editkey:filter:1 settings:500:editkey:brightness settings:500:editkey:brightness:2
-    settings:500:editkey:artistphoto:1 settings:500:format:confirm bd:0 bd:0:1:off clock:1000:vol clock:1000:percent:vol
+    settings:500:editkey:artistphoto:1 settings:500:format:confirm settings:500:check:confirm settings:500:check:checking bd:0 bd:0:1:off clock:1000:vol clock:1000:percent:vol
     clock:1000:album:vol clock:1000:album:percent:vol
     abl:500:sheet abl:500:one abl:500:long abl:500:ok apk:500:photo apk:500:one apk:500:multi apk:500:artists
     apk:500:shown apk:500:refused apk:500:asking

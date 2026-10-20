@@ -298,6 +298,16 @@ rc=$(sed -n "${n}p" "$r/ev/rc.mount" 2>/dev/null)
 exit "${rc:-0}"
 EOF
     chmod 755 "$root/bin/mount"
+    cat > "$root/usr/bin/funeos-fatck" <<'EOF'
+#!/bin/bash
+r=$(readlink -f "$0")
+r=${r%/usr/bin/funeos-fatck}
+echo "$*" >> "$r/ev/fatck"
+rc=$(cat "$r/ev/rc.fatck" 2>/dev/null)
+[[ $rc == hang ]] && exec sleep 62
+exit "${rc:-0}"
+EOF
+    chmod 755 "$root/usr/bin/funeos-fatck"
 }
 
 plan() { printf '%s\n' "$@" > "$root/plan"; }
@@ -1407,6 +1417,14 @@ t_v1_crashnet() {
     expect "next boot: message again" eq "$(v1_lines funeos-fbmsg)" 2
     expect "next boot: no funeos start" eq "$(starts)" 6
     expect "next boot: mtd5 not written" eq "$(v1_lines bootmode.sh)" 1
+    new_boot
+    : > "$root/dev/mmcblk0p1"
+    echo 5 > "$root/ev/rc.fatck"
+    rm -f "$root/ev/mount" "$root/ev/fatck"
+    launch
+    expect "crash net: the card mounts" until_true 8 v1_lines_are mount 1
+    expect "crash net: launcher ended" until_true 8 no_lock
+    expect "crash net: no probe" eq "$(v1_lines fatck)" 0
     finish v1_crashnet
 }
 
@@ -1465,7 +1483,8 @@ t_v1_no_board() {
 
 card_case() {
     new_boot
-    rm -f "$root/ev/mount" "$root/ev/rc.mount" "$root/ev/starts" "$root/ev/starts.log" "$root/dev/mmcblk0" "$root/dev/mmcblk0p1"
+    rm -f "$root/ev/mount" "$root/ev/rc.mount" "$root/ev/starts" "$root/ev/starts.log" "$root/dev/mmcblk0" "$root/dev/mmcblk0p1" \
+        "$root/ev/fatck" "$root/ev/rc.fatck" "$root/tmp/funeos.fatck"
     : > "$root/proc/mounts"
     setn 0
 }
@@ -1619,6 +1638,68 @@ t_v1_card() {
     expect "no card: started" until_true 8 starts_ge 1
     expect "no card: no mount call" test ! -e "$root/ev/mount"
     finish v1_card
+}
+
+t_v1_card_check() {
+    local sd rc t0 vf="-t vfat -o codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro"
+    mkroot v1_card_check
+    sd=$root/usr/data/mnt/sd_0
+    card_case
+    : > "$root/dev/mmcblk0p1"
+    echo 5 > "$root/ev/rc.fatck"
+    launch
+    expect "probe 5: started" until_true 8 starts_ge 1
+    expect "probe 5: probed p1 with the record" eq "$(cat "$root/ev/fatck")" \
+        "--probe $root/dev/mmcblk0p1 --record $root/data/funeos/fatcheck.vol"
+    expect "probe 5: left unmounted" test ! -e "$root/ev/mount"
+    expect "probe 5: logged" grep -q "card $root/dev/mmcblk0p1 needs a check, left to funeos" "$root/tmp/funeos.log"
+    card_case
+    : > "$root/dev/mmcblk0p1"
+    echo hang > "$root/ev/rc.fatck"
+    t0=$(uptime_now)
+    launch
+    expect "hung probe: started without the card" until_true 16 starts_ge 1
+    expect "hung probe: no mount" test ! -e "$root/ev/mount"
+    expect "hung probe: start about 10 s later" awk -v a="$(v1_at 1)" -v b="$t0" 'BEGIN {exit !(a - b >= 9.5 && a - b < 14)}'
+    expect "hung probe: logged" grep -q "funeos-fatck --probe $root/dev/mmcblk0p1 --record $root/data/funeos/fatcheck.vol still running after 10 s, left running" "$root/tmp/funeos.log"
+    expect "hung probe: left running" test -n "$(hung_mount)"
+    kill -9 $(hung_mount) 2>/dev/null
+    for rc in 0 4; do
+        card_case
+        : > "$root/dev/mmcblk0p1"
+        echo $rc > "$root/ev/rc.fatck"
+        launch
+        expect "probe $rc: started" until_true 8 starts_ge 1
+        expect "probe $rc: mounted as today" eq "$(cat "$root/ev/mount")" "$vf $root/dev/mmcblk0p1 $sd"
+    done
+    card_case
+    : > "$root/dev/mmcblk0p1"
+    : > "$root/tmp/funeos.fatck"
+    launch
+    expect "check marker: started" until_true 8 starts_ge 1
+    expect "check marker: no probe, no mount" eq "$(v1_lines fatck) $(v1_lines mount)" "0 0"
+    card_case
+    : > "$root/dev/mmcblk0"
+    echo 5 > "$root/ev/rc.fatck"
+    launch
+    expect "no partition: started" until_true 8 starts_ge 1
+    expect "no partition: no probe, mounted" eq "$(v1_lines fatck) $(v1_lines mount)" "0 1"
+    card_case
+    : > "$root/dev/mmcblk0p1"
+    mkdir -p "$root/sys/block/mmcblk0"
+    echo 1 > "$root/sys/block/mmcblk0/ro"
+    echo 5 > "$root/ev/rc.fatck"
+    launch
+    expect "write protected: started" until_true 8 starts_ge 1
+    expect "write protected: no probe, mounted" eq "$(v1_lines fatck) $(v1_lines mount)" "0 1"
+    rm -rf "$root/sys/block/mmcblk0"
+    card_case
+    : > "$root/dev/mmcblk0p1"
+    rm -f "$root/usr/bin/funeos-fatck"
+    launch
+    expect "no checker: started" until_true 8 starts_ge 1
+    expect "no checker: mounted" eq "$(v1_lines mount)" 1
+    finish v1_card_check
 }
 
 t_v1_card_once() {

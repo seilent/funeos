@@ -19,6 +19,7 @@ public:
     virtual void rescan() = 0;
     virtual void pause_at(SdStep s) = 0;
     virtual void card_dir(const std::string& name) = 0;
+    virtual void append_ok(bool ok) = 0;
 };
 
 enum class UpdateNote { Missing, Bad, Battery };
@@ -34,7 +35,8 @@ enum class PowerOff { Started, NeedConfirm, Refused };
 
 class Sys : private SdHooks {
 public:
-    Sys(const std::string& root, const std::string& run_dir, const std::string& dev_dir, SysOps& ops, SysReaders& r);
+    Sys(const std::string& root, const std::string& run_dir, const std::string& dev_dir, const std::string& data_dir,
+        SysOps& ops, SysReaders& r);
     bool open();
     int fd() const { return sock_.fd(); }
     void start(int64_t now_ms);
@@ -63,6 +65,9 @@ public:
     std::string card_id() const { return sd_.card_id(); }
     bool formatting() const { return sd_.state() == SdState::Formatting; }
     int format() { return sd_.format(); }
+    bool checkable() const { return sd_.checkable(); }
+    bool checking() const { return sd_.checking(); }
+    int check_card() { return sd_.check_card(); }
     void on_child() { sd_.child(); }
     PowerOff power_off(bool confirmed);
     void power_off_now(bool battery);
@@ -89,6 +94,7 @@ private:
     void rescan() override { r_.rescan(); }
     void drain() override;
     void step(SdStep s) override { r_.pause_at(s); }
+    void append_ok(bool ok) override { r_.append_ok(ok); }
     void note(SdNote n) override;
     void card_dir(const std::string& name) override { r_.card_dir(name); }
     void push(const SysEvent& e);

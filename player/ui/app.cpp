@@ -1260,6 +1260,15 @@ void App::dialog_accept(int64_t now)
             show_lists(now);
     } else if (item == "delete song") {
         delete_song(now);
+    } else if (item == "check card") {
+        if (!check_stale()) {
+            bool was = player_ && player_->playing();
+            sys_->check_card();
+            if (was && player_ && !player_->playing())
+                player_->toggle();
+        } else if (sys_ && sys_->card_out()) {
+            show_note(SdNote::CardOut, now);
+        }
     } else if (item == "format card") {
         if (!format_stale()) {
             if (player_)
@@ -1297,7 +1306,10 @@ void App::show_note(SdNote n, int64_t now)
                                      {"storage failed", "the card stays on the player"},
                                      {"formatted", ""},
                                      {"formatting failed", ""},
-                                     {"card read only", "check it on a computer"}};
+                                     {"card read only", "check it on a computer"},
+                                     {"card has errors", "check it on a computer"},
+                                     {"card checked", "no errors"},
+                                     {"card not checked", "check it on a computer"}};
     int k = (int)n;
     toast_.show(now, kNote[k][0], kNote[k][1]);
 }
@@ -1646,6 +1658,8 @@ SettingsInfo App::settings_info() const
         i.card_out = sys_->card_out();
         i.updating = sys_->update_checking();
         i.formattable = sys_->formattable();
+        i.card_checkable = sys_->card_checkable();
+        i.card_checking = sys_->card_checking();
     }
     i.jack_out = jack_out_;
     i.sleep = sleep_facts_.flag;
@@ -1778,6 +1792,13 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
     }
     case SettingsPage::Act::Sleep:
         start_sleep(settings_.sleep_draft(), now);
+        return;
+    case SettingsPage::Act::CheckCard:
+        if (!sys_ || !sys_->card_checkable())
+            return;
+        format_mounted_ = sys_->mounted();
+        format_card_ = sys_->card_id();
+        open_dialog(DialogKind::Check, "check micro sd card?", {"check card", "keep card"}, 1, now);
         return;
     case SettingsPage::Act::Format:
         if (!sys_ || !sys_->formattable())
@@ -3896,7 +3917,7 @@ const char* sleep_block_name(SleepBlock b)
                                         "healthy",  "screen",  "wait",      "playing",   "phone",    "btscope",
                                         "btsending", "linkhold", "bluetooth", "storage",  "format",  "usbaudio",
                                         "update",   "cable",   "wifi",      "scan",      "fade",     "keyboard",
-                                        "alarm"};
+                                        "alarm",    "check"};
     return names[(int)b];
 }
 
@@ -3955,6 +3976,8 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::Storage;
     if (sys_ && sys_->formatting())
         return SleepBlock::Format;
+    if (sys_ && sys_->card_checking())
+        return SleepBlock::Check;
     if (f.usb_audio)
         return SleepBlock::UsbAudio;
     if (sys_ && sys_->update_checking())
@@ -4909,7 +4932,7 @@ void App::tick(int64_t now)
         c.n = held ? 1 : 0;
         wifi_send_->post(c);
     }
-    if (format_open() && format_stale())
+    if ((format_open() && format_stale()) || (check_open() && check_stale()))
         close_overlay(now);
     if (over_ == Over::Sheet && (sheet_.art || sheet_.artists) && !prefs().artist_photo)
         close_overlay(now);

@@ -2,4 +2,5 @@ FROM docker.io/library/archlinux:base@sha256:b860afd5823683f7ea389ba5f00d812f4fe
 RUN echo 'Server = https://archive.archlinux.org/repos/2026/08/27/$repo/os/$arch' > /etc/pacman.d/mirrorlist \
     && pacman -Syyuu --noconfirm --needed gcc make patch diffutils which ffmpeg imagemagick libjpeg-turbo flac python \
         cmake meson ninja autoconf automake libtool pkgconf gettext perl git curl xz bzip2 unzip bc util-linux \
+        dosfstools mtools \
     && pacman -Scc --noconfirm

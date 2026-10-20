@@ -28,6 +28,9 @@ public:
     virtual std::string card_id() const = 0;
     virtual bool formatting() const = 0;
     virtual int format() = 0;
+    virtual bool card_checkable() const = 0;
+    virtual bool card_checking() const = 0;
+    virtual int check_card() = 0;
 };
 
 class SysAdapter : public SysLink {
@@ -55,6 +58,9 @@ public:
     std::string card_id() const override { return s_.card_id(); }
     bool formatting() const override { return s_.formatting(); }
     int format() override { return s_.format(); }
+    bool card_checkable() const override { return s_.checkable(); }
+    bool card_checking() const override { return s_.checking(); }
+    int check_card() override { return s_.check_card(); }
 
 private:
     Sys& s_;

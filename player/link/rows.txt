@@ -17,6 +17,7 @@ output|resume|resume|choice|RESUME|off,track,position|OFF,TRACK,POSITION||||
 output|autoNowPlaying|autoNowPlaying|toggle|AUTO NOW PLAYING|off,on|OFF,ON||||
 library|folders|-|info|LIBRARY FOLDERS||1 ON||||readOnly
 library|rescan|-|action|RESCAN LIBRARY||SCANNING,123456 SONGS||||
+library|checkCard|-|action|CHECK CARD||CHECKING||||readOnly
 library|format|-|info|FORMAT CARD||||||readOnly
 display|brightness|brightness|steps|BRIGHTNESS|10,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100|10%,15%,20%,25%,30%,35%,40%,45%,50%,55%,60%,65%,70%,75%,80%,85%,90%,95%,100%||||
 display|led|led|choice|LED|off,low,mid,high|OFF,LOW,MID,HIGH||||boardOnly

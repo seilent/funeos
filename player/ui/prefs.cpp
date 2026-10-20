@@ -173,6 +173,8 @@ std::string prefs_text(const Prefs& p)
         kv("dre", p.dre ? "on" : "off");
     if (board::kHasFullScale)
         kv("outputGain", gain_word(p.output_gain));
+    if (board::kDop)
+        kv("dsdOutput", p.dsd_output == DsdOutput::Pcm ? "pcm" : "dop");
     if (board::kHasSize)
         kv("size", p.size == UiSize::Large ? "large" : "standard");
     kv("balance", std::to_string(p.balance));
@@ -263,6 +265,9 @@ Prefs parse_prefs(const std::string& text)
             for (OutputGain g : {OutputGain::Low, OutputGain::Mid, OutputGain::High})
                 if (board::kHasFullScale && v == gain_word(g))
                     p.output_gain = g;
+        } else if (k == "dsdOutput") {
+            if (board::kDop && (v == "dop" || v == "pcm"))
+                p.dsd_output = v == "pcm" ? DsdOutput::Pcm : DsdOutput::Dop;
         } else if (k == "whenIdle") {
             if (board::kSleep && (v == "sleep" || v == "powerOff"))
                 p.when_idle = v == "sleep" ? WhenIdle::Sleep : WhenIdle::PowerOff;

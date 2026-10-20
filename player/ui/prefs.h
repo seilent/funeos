@@ -23,6 +23,7 @@ enum class Resume : uint8_t { Off, Track, Position };
 enum class UiSize : uint8_t { Standard, Large };
 enum class WhenIdle : uint8_t { PowerOff, Sleep };
 enum class OutputGain : uint8_t { Low = 0, Mid = 1, High = 3 };
+enum class DsdOutput : uint8_t { Dop, Pcm };
 
 struct Prefs {
     OutputPref output = OutputPref::Auto;
@@ -52,6 +53,7 @@ struct Prefs {
     int filter = 0;
     bool dre = false;
     OutputGain output_gain = OutputGain::High;
+    DsdOutput dsd_output = DsdOutput::Dop;
     int balance = 0;
     int max_volume = (int)(tok::settings_maxVolumeDefault >> kFxBits);
     int power_on_volume = 0;
@@ -76,8 +78,8 @@ struct Prefs {
                bt_role == o.bt_role && bt_codec == o.bt_codec &&
                bt_codec_headphones == o.bt_codec_headphones && bt_last_phone == o.bt_last_phone &&
                bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name && filter == o.filter &&
-               dre == o.dre && output_gain == o.output_gain && balance == o.balance && max_volume == o.max_volume &&
-               power_on_volume == o.power_on_volume && replaygain == o.replaygain && crossfade_s == o.crossfade_s &&
+               dre == o.dre && output_gain == o.output_gain && dsd_output == o.dsd_output && balance == o.balance &&
+               max_volume == o.max_volume && power_on_volume == o.power_on_volume && replaygain == o.replaygain && crossfade_s == o.crossfade_s &&
                crossfeed == o.crossfeed && resume == o.resume && auto_np == o.auto_np && play_key == o.play_key &&
                companion == o.companion && companion_phone == o.companion_phone && size == o.size;
     }

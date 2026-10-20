@@ -1195,7 +1195,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 {"resume", K::Resume},           {"autonp", K::AutoNp},       {"playkey", K::PlayKey},
                 {"size", K::Size},               {"whenidle", K::WhenIdle},   {"volume", K::VolumeStep},
                 {"output", K::Output},           {"outputbt", K::Output},     {"phoneapp", K::Companion},
-                {"codec", K::BtCodec},           {"gain", K::Gain},
+                {"codec", K::BtCodec},           {"gain", K::Gain},           {"dsdoutput", K::DsdOutput},
             };
             K k = K::None;
             for (const auto& e : keys)
@@ -3102,6 +3102,7 @@ int main(int argc, char** argv)
         watch(headset.fd());
     player.start_volume(jack && headset.state() == 1, prefs.get().power_on_volume, prefs.get().max_volume,
                         (int)prefs.get().output_gain);
+    player.set_dsd_output(prefs.get().dsd_output);
     if (!null_sink)
         player.set_dop(true);
     std::string dev_play = env("FUNEOS_PLAY", "");

@@ -3971,6 +3971,7 @@ void App::player_prefs(const Prefs& p)
     player_->set_filter(p.filter);
     player_->set_dre(p.dre);
     player_->set_full_scale((int)p.output_gain);
+    player_->set_dsd_output(p.dsd_output);
     player_->set_replaygain(p.replaygain);
     player_->set_crossfade(p.crossfade_s);
     player_->set_crossfeed(p.crossfeed);

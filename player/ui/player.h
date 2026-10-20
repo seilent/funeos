@@ -103,6 +103,8 @@ public:
     void set_crossfade(int seconds);
     void set_crossfeed(Crossfeed c);
     bool set_dop(bool on);
+    bool set_dsd_output(DsdOutput o);
+    bool dop_wanted() const;
     bool dop() const { return dop_; }
     bool continues(uint32_t prev, uint32_t row) const;
     void set_eq(const EqProfileI* p);
@@ -147,6 +149,7 @@ public:
     uint32_t resolves() const { return resolves_; }
 
 private:
+    bool apply_dop();
     uint32_t track_of_row(uint32_t row) const;
     int32_t gain_of(uint32_t row) const;
     void paths_of(const std::vector<uint32_t>& tracks, std::vector<std::string>& paths, std::vector<fa::Span>& spans,
@@ -192,7 +195,8 @@ private:
     uint32_t rate_ = 0, rate_key_ = 0, last_key_ = 0;
     fa::OutFormat out_format_ = fa::OutFormat::S16;
     bool out_dop_ = false;
-    bool dop_ = false;
+    bool dop_ = false, dop_route_ = false;
+    DsdOutput dsd_output_ = DsdOutput::Dop;
     uint32_t rng_ = 1;
     uint32_t saved_rev_ = 0;
     bool queue_saved_ = false;

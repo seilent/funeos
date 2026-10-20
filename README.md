@@ -32,7 +32,7 @@ Captured on the AP80.
 - Playlist editing for `.m3u8`, `.m3u` read only. New playlists go to `Playlists/`
 - CUE sheets, a `.cue` in the folder or embedded in FLAC. An `.lrc` beside the image is cut to each track
 - FLAC, ALAC, MP3, AAC, Vorbis, Opus, WAV, AIFF, APE, DSF, DFF. Gapless.
-- DSD plays as DoP on the V1, EQ off for DSD
+- DSD plays as DoP on the V1, or as PCM with EQ. Settings > Output > DSD output
 - Parametric EQ up to 10 bands, AutoEQ profiles from the SD card
 - 10 band graphic EQ, automatic preamp. Settings > Output > EQ > Mode
 - Named EQ presets, renamed on the device. Settings > Output > EQ > Save preset, Rename preset

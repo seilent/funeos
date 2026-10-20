@@ -165,6 +165,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Filter:
     case Key::Dre:
     case Key::Gain:
+    case Key::DsdOutput:
     case Key::Replaygain:
     case Key::Crossfade:
     case Key::Crossfeed:
@@ -270,6 +271,8 @@ void SettingsPage::build(int64_t now, Key keep)
     if (board::kHasFullScale && info_.full_scale)
         row(Key::Gain, "gain", gain_word(editing_ && edit_key_ == Key::Gain ? gain_draft_ : prefs_.output_gain), false);
     row(Key::Filter, "digital filter", board::kFilters[prefs_.filter], false);
+    if (board::kDop)
+        row(Key::DsdOutput, "dsd output", prefs_.dsd_output == DsdOutput::Pcm ? "pcm" : "dop", false);
     if (board::kHasDre)
         row(Key::Dre, "dre", prefs_.dre ? "on" : "off", false);
     if (board::kBtRows) {
@@ -660,6 +663,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::BtCodec:
     case Key::Size:
     case Key::Gain:
+    case Key::DsdOutput:
     case Key::Sleep:
     case Key::Companion:
         return RowKind::Draft;
@@ -713,6 +717,7 @@ std::vector<int> SettingsPage::codes(Key k) const
         break;
     case Key::Size:
     case Key::Companion:
+    case Key::DsdOutput:
         n = 2;
         break;
     case Key::BtCodec:
@@ -774,6 +779,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.size;
     case Key::Gain:
         return (int)p.output_gain;
+    case Key::DsdOutput:
+        return (int)p.dsd_output;
     case Key::Sleep:
         return info_.sleep_left;
     case Key::Companion:
@@ -862,6 +869,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::Dre:
         p.dre = v != 0;
+        break;
+    case Key::DsdOutput:
+        p.dsd_output = (DsdOutput)v;
         break;
     case Key::AutoNp:
         p.auto_np = v != 0;

@@ -261,9 +261,23 @@ void Player::set_crossfade(int seconds)
         session_.requeue();
 }
 
+bool Player::dop_wanted() const { return board::kDop && dop_route_ && dsd_output_ == DsdOutput::Dop; }
+
 bool Player::set_dop(bool on)
 {
-    on = on && board::kDop;
+    dop_route_ = on;
+    return apply_dop();
+}
+
+bool Player::set_dsd_output(DsdOutput o)
+{
+    dsd_output_ = o;
+    return apply_dop();
+}
+
+bool Player::apply_dop()
+{
+    bool on = dop_wanted();
     if (on == dop_)
         return false;
     uint64_t at = eng_ ? session_.position() : 0;

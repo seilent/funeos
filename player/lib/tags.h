@@ -5,9 +5,9 @@
 
 namespace fd {
 
-enum class Format { None, Flac, Mp3, Mp4, Wav, Ape, Dsf, Dff, Ogg };
+enum class Format { None, Flac, Mp3, Mp4, Wav, Ape, Dsf, Dff, Ogg, Aiff };
 enum class ArtKind : uint8_t { None, Jpeg, Png, Ogg };
-enum class Codec : uint8_t { None, Flac, Alac, Mp3, Aac, Wav, Ape, Dsf, Dff, Vorbis, Opus };
+enum class Codec : uint8_t { None, Flac, Alac, Mp3, Aac, Wav, Ape, Dsf, Dff, Vorbis, Opus, WavPack, Aiff, Caf };
 
 constexpr int16_t kNoGain = INT16_MIN;
 constexpr int kPeakOne = 1 << 14;

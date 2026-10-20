@@ -103,6 +103,8 @@ std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err, bool dop)
         d = make_flac();
     else if ((!memcmp(h, "RIFF", 4) || !memcmp(h, "RF64", 4)) && !memcmp(h + 8, "WAVE", 4))
         d = make_wav();
+    else if (!memcmp(h, "FORM", 4) && (!memcmp(h + 8, "AIFF", 4) || !memcmp(h + 8, "AIFC", 4)))
+        d = make_wav();
     else if (!memcmp(h + 4, "ftyp", 4))
         d = make_mp4();
     else if (!memcmp(h, "OggS", 4) && 27u + h[26] + 8 <= sizeof h) {

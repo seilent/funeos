@@ -1268,6 +1268,57 @@ bool wav(const Reader& r, Tags& t)
     return true;
 }
 
+uint32_t aiff_rate(const uint8_t* p)
+{
+    uint32_t e = be16(p);
+    if (e < 16383 || e > 16383 + 31)
+        return 0;
+    return (uint32_t)(be64(p + 2) >> (63 - (e - 16383)));
+}
+
+bool aiff(const Reader& r, Tags& t)
+{
+    uint8_t h[12];
+    if (!r.get(0, h, 12) || memcmp(h, "FORM", 4) != 0 ||
+        (memcmp(h + 8, "AIFF", 4) != 0 && memcmp(h + 8, "AIFC", 4) != 0))
+        return false;
+    Fields f{r.lyrics};
+    int best = 0;
+    uint64_t pos = 12, frames = 0;
+    std::string name, auth;
+    std::vector<uint8_t> buf;
+    for (int guard = 0; guard < 1024 && pos + 8 <= r.size; guard++) {
+        uint8_t c[8];
+        if (!r.get(pos, c, 8))
+            break;
+        uint32_t len = be32(c + 4);
+        uint64_t body = pos + 8;
+        if (memcmp(c, "COMM", 4) == 0 && len >= 18) {
+            uint8_t cm[18];
+            if (r.get(body, cm, 18)) {
+                frames = be32(cm + 2);
+                t.depth = (uint8_t)std::min<uint32_t>(be16(cm + 6), 255);
+                t.rate = aiff_rate(cm + 8);
+            }
+        } else if (memcmp(c, "NAME", 4) == 0 && r.block(body, len, buf)) {
+            name = text8((const char*)buf.data(), buf.size());
+        } else if (memcmp(c, "AUTH", 4) == 0 && r.block(body, len, buf)) {
+            auth = text8((const char*)buf.data(), buf.size());
+        } else if (memcmp(c, "ID3 ", 4) == 0 || memcmp(c, "id3 ", 4) == 0) {
+            parse_id3v2(r, body, f, t, best);
+        }
+        pos = body + len + (len & 1);
+    }
+    set_if_empty(f.title, name);
+    if (f.artist.empty() && !auth.empty())
+        f.artist.push_back(auth);
+    if (t.rate)
+        t.dur_ms = (uint32_t)(frames * 1000 / t.rate);
+    t.codec = Codec::Aiff;
+    finish(f, t);
+    return true;
+}
+
 void parse_apev2(const Reader& r, uint64_t end, Fields& f, Tags& t, int& best)
 {
     uint8_t ft[32];
@@ -1467,6 +1518,8 @@ Format format_of(const char* name)
         return Format::Mp4;
     if (strcasecmp(dot, "wav") == 0)
         return Format::Wav;
+    if (strcasecmp(dot, "aif") == 0 || strcasecmp(dot, "aiff") == 0 || strcasecmp(dot, "aifc") == 0)
+        return Format::Aiff;
     if (strcasecmp(dot, "ape") == 0)
         return Format::Ape;
     if (strcasecmp(dot, "dsf") == 0)
@@ -1553,6 +1606,8 @@ bool parse(const Reader& r, Format fmt, Tags& t)
         return mp4(r, t);
     case Format::Wav:
         return wav(r, t);
+    case Format::Aiff:
+        return aiff(r, t);
     case Format::Ape:
         return ape(r, t);
     case Format::Dsf:

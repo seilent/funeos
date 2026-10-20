@@ -87,13 +87,19 @@ public:
     }
     bool open(Source* src, std::string& err) override
     {
-        if (!drwav_init(&w_, src_read, wav_seek, wav_tell, src, nullptr)) {
-            err = "wav open failed";
+        bool ok = drwav_init(&w_, src_read, wav_seek, wav_tell, src, nullptr);
+        std::string name = w_.container == drwav_container_aiff ? "aiff" : "wav";
+        if (!ok) {
+            err = name + " open failed";
             return false;
         }
         open_ = true;
+        if (w_.translatedFormatTag == DR_WAVE_FORMAT_IEEE_FLOAT) {
+            err = name + " is float pcm";
+            return false;
+        }
         if (w_.translatedFormatTag != DR_WAVE_FORMAT_PCM) {
-            err = "wav is not integer pcm";
+            err = name + " is not integer pcm";
             return false;
         }
         fmt_.rate = w_.sampleRate;

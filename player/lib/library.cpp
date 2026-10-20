@@ -360,7 +360,8 @@ std::vector<uint32_t> genre_tracks(const Snapshot& s, uint32_t name)
 
 std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::string& path)
 {
-    static const char* const kCodec[] = {"", "flac", "alac", "mp3", "aac", "wav", "ape", "dsf", "dff", "vorbis", "opus"};
+    static const char* const kCodec[] = {"", "flac", "alac", "mp3", "aac", "wav", "ape", "dsf", "dff", "vorbis",
+                                         "opus", "wavpack", "aiff", "caf"};
     std::vector<std::string> out;
     path.clear();
     if (track >= s.tracks())
@@ -373,7 +374,8 @@ std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::stri
     Codec c = (Codec)t.codec;
     if ((c == Codec::Dsf || c == Codec::Dff) && t.rate >= 44100)
         out.push_back("dsd" + std::to_string(t.rate / 44100));
-    else if ((c == Codec::Flac || c == Codec::Alac || c == Codec::Wav || c == Codec::Ape) && t.depth)
+    else if ((c == Codec::Flac || c == Codec::Alac || c == Codec::Wav || c == Codec::Ape || c == Codec::Aiff) &&
+             t.depth)
         out.push_back(std::to_string(t.depth) + " bit");
     PathRec rec;
     if (!s.path(track, rec))

@@ -151,10 +151,10 @@ void copy_work(const uint8_t* src, const PcmFormat& f, uint32_t n, int32_t* w, u
         const int16_t* s = reinterpret_cast<const int16_t*>(src);
         if (f.channels == ch) {
             for (uint32_t i = 0; i < n * ch; i++)
-                w[i] = int32_t(s[i]) * (1 << 11);
+                w[i] = int32_t(s[i]) * (1 << 12);
         } else {
             for (uint32_t i = 0; i < n; i++)
-                w[2 * i] = w[2 * i + 1] = int32_t(s[i]) * (1 << 11);
+                w[2 * i] = w[2 * i + 1] = int32_t(s[i]) * (1 << 12);
         }
     } else {
         const int32_t* s = reinterpret_cast<const int32_t*>(src);
@@ -603,10 +603,8 @@ void Engine::output_loop()
             xf_block(w, frames);
             if (info.format == OutFormat::S16) {
                 int16_t* o = reinterpret_cast<int16_t*>(outbuf_);
-                bool dither = !sink_->dac();
                 for (uint32_t i = 0; i < samples; i++)
-                    o[i] = int16_t(sat((int64_t(w[i]) + (dither ? tpdf.next() >> 5 : 0) + (1 << 10)) >> 11, -32768,
-                                       32767));
+                    o[i] = int16_t(sat((int64_t(w[i]) + (tpdf.next() >> 4) + (1 << 11)) >> 12, -32768, 32767));
             } else if (info.format == OutFormat::S24) {
                 int32_t* o = reinterpret_cast<int32_t*>(outbuf_);
                 for (uint32_t i = 0; i < samples; i++)

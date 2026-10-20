@@ -56,4 +56,12 @@ inline uint32_t out_bytes(OutFormat f)
     return f == OutFormat::S16 ? 2 : 4;
 }
 
+inline int out_candidates(const PcmFormat& in, OutFormat out[3])
+{
+    out[0] = OutFormat::S32;
+    out[1] = OutFormat::S24;
+    out[2] = OutFormat::S16;
+    return in.pad & kDopFlag ? 2 : 3;
+}
+
 }

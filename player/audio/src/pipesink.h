@@ -52,7 +52,7 @@ private:
     uint32_t pipe_delay();
     void command(const char* c);
     bool push(const uint8_t* p, size_t n);
-    Tpdf* dither(int32_t gain);
+    Tpdf* dither(int32_t gain, uint32_t frames);
 
     std::mutex mu_;
     std::atomic<uint32_t> seq_{0};
@@ -64,7 +64,6 @@ private:
     int32_t* res_ = nullptr;
     uint8_t* bytes_ = nullptr;
     PcmFormat in_{};
-    OutFormat of_ = OutFormat::S16;
     std::atomic<int32_t> gain_{0};
     int32_t gain_now_ = 0;
     Tpdf tpdf_{kPipeSeed};

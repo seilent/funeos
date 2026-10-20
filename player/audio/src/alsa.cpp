@@ -75,26 +75,21 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info)
         set_error("channels not supported");
         return false;
     }
-    struct Cand {
-        enum pcm_format f;
-        OutFormat o;
-    };
-    Cand c16[] = {{PCM_FORMAT_S16_LE, OutFormat::S16}, {PCM_FORMAT_S32_LE, OutFormat::S32},
-                  {PCM_FORMAT_S24_LE, OutFormat::S24}};
-    Cand c32[] = {{PCM_FORMAT_S32_LE, OutFormat::S32}, {PCM_FORMAT_S24_LE, OutFormat::S24}};
-    Cand* cands = in.bytes == 2 ? c16 : c32;
-    int ncand = in.bytes == 2 ? 3 : 2;
+    const enum pcm_format pcm_formats[] = {PCM_FORMAT_S16_LE, PCM_FORMAT_S24_LE, PCM_FORMAT_S32_LE};
+    OutFormat cands[3];
+    int ncand = out_candidates(in, cands);
     uint32_t period = pick(pow2_near(std::max(256u, in.rate / 43)), pmin, pmax);
     uint32_t count = pick(4, cmin, cmax);
     for (int i = 0; i < ncand && !pcm_; i++) {
-        if (pp && !pcm_params_format_test(pp, cands[i].f))
+        enum pcm_format pf = pcm_formats[int(cands[i])];
+        if (pp && !pcm_params_format_test(pp, pf))
             continue;
         struct pcm_config cfg{};
         cfg.channels = channels;
         cfg.rate = in.rate;
         cfg.period_size = period;
         cfg.period_count = count;
-        cfg.format = cands[i].f;
+        cfg.format = pf;
         struct pcm* p = pcm_open(card_, device_, PCM_OUT | PCM_MONOTONIC | PCM_NORESTART, &cfg);
         if (p && pcm_is_ready(p)) {
             if (pcm_get_rate(p) != in.rate) {
@@ -103,7 +98,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info)
                 continue;
             }
             pcm_ = p;
-            info_.format = cands[i].o;
+            info_.format = cands[i];
             info_.channels = channels;
             info_.period = pcm_get_config(p)->period_size;
             info_.buffer = pcm_get_buffer_size(p);

@@ -14,6 +14,7 @@
 #include "../gfx/canvas.h"
 #include "arena.h"
 #include "artstore.h"
+#include "hold.h"
 #include "lrc.h"
 #include "lrcstore.h"
 #include "tags.h"
@@ -170,7 +171,10 @@ public:
     void stop();
     void request(const ArtSource& s, int px, const ArtSource* alt = nullptr);
     void clear_requests();
-    void hold(bool on);
+    void hold(bool on, HoldKind kind = HoldKind::Release, bool left = true);
+    bool held() const { return holding_.load() && ack_.load() == gen_.load(); }
+    pid_t tid() const { return tid_.load(); }
+    void set_options(const ArtOptions& o) { opts_ = o; }
     void set_append(bool ok) { append_ok_ = ok; }
     int event_fd() const { return efd_; }
     bool take(ArtResult& r);
@@ -181,7 +185,7 @@ public:
     uint32_t lyric_jobs() const { return lyric_jobs_.load(); }
     bool lyrics_idle() const { return lyric_done_.load() == lyric_jobs_.load(); }
     LyricsFound lyrics_for(const Snapshot& s, uint32_t t, const std::string& beside);
-    bool held()
+    bool holding()
     {
         std::lock_guard<std::mutex> l(mu_);
         return held_;
@@ -253,6 +257,8 @@ private:
     bool write_inflight(const ArtSource& s);
     void clear_inflight();
     void recover();
+    bool settle();
+    void apply_dir();
     void post(ArtResult r);
     void wake();
     void push_job(PushJob& j);
@@ -320,7 +326,11 @@ private:
     PushCode failed_code_ = PushCode::Ok;
     std::atomic<size_t> backlog_{0};
     bool artists_ = false, reindex_ = false, keys_new_ = false, bd_pending_ = false, prune_due_ = false;
-    bool origin_flush_ = false;
+    bool gone_ = false, clear_ = false, rerun_ = false, dir_pending_ = false, incomplete_logged_ = false;
+    std::string want_dir_;
+    std::atomic<uint32_t> gen_{0}, ack_{0};
+    std::atomic<pid_t> tid_{0};
+    ArtOptions opts_;
     bool quit_ = false, sync_ = false, held_ = false, busy_ = false;
     int efd_ = -1;
     std::atomic<uint32_t> decoded_{0}, bd_decoded_{0};

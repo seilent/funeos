@@ -300,9 +300,11 @@ bool mkdirs(const std::string& path)
     return mkdir(path.c_str(), 0755) == 0 || errno == EEXIST;
 }
 
+pid_t self_tid() { return (pid_t)syscall(SYS_gettid); }
+
 void lower_priority(int nice_value, bool io_idle)
 {
-    pid_t tid = (pid_t)syscall(SYS_gettid);
+    pid_t tid = self_tid();
     setpriority(PRIO_PROCESS, (id_t)tid, nice_value);
     if (io_idle)
         syscall(SYS_ioprio_set, 1, (int)tid, 3 << 13);

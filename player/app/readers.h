@@ -1,0 +1,56 @@
+#pragma once
+#include <string>
+#include <vector>
+
+#include "../sys/sys.h"
+
+namespace fa {
+class Engine;
+}
+
+namespace fd {
+
+class ArtService;
+class EqStore;
+class Favorites;
+class Library;
+class Markers;
+class Persist;
+class Player;
+class PlaylistEdits;
+class Wifi;
+
+struct Readers : SysReaders {
+    Player* player = nullptr;
+    fa::Engine* engine = nullptr;
+    Library* library = nullptr;
+    ArtService* art = nullptr;
+    Persist* persist = nullptr;
+    EqStore* eq = nullptr;
+    Favorites* favs = nullptr;
+    PlaylistEdits* edits = nullptr;
+    Markers* mk = nullptr;
+    Wifi* wifi = nullptr;
+    std::string prefix, pause_file;
+    bool safe = false, holding = false, stopped = false;
+
+    void hold(HoldKind k) override;
+    bool held() override;
+    std::vector<SdTask> unheld() override;
+    void resume(bool left) override;
+    void poll() override;
+    void hold_engine();
+    void append_ok(bool ok) override;
+    void rescan() override;
+    void card_dir(const std::string& name) override;
+    void pause_at(SdStep s) override;
+
+private:
+    bool acked(int r) const;
+    void release(int r);
+
+    unsigned late_ = 0;
+    bool left_ = false;
+};
+
+}

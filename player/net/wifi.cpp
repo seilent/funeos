@@ -146,10 +146,8 @@ void Wifi::post(const WifiCommand& c)
 void Wifi::card(bool in)
 {
     card_ = in;
-    if (!in) {
-        std::lock_guard<std::mutex> l(card_mu_);
+    if (!in)
         return;
-    }
     WifiCommand c;
     c.type = WifiCommand::Import;
     post(c);
@@ -940,14 +938,16 @@ void Wifi::import_txt()
     txt_ = false;
     std::string text;
     off_t size = 0;
-    {
-        std::lock_guard<std::mutex> l(card_mu_);
-        struct stat st;
-        if (!card_ || o_.txt.empty() || stat(o_.txt.c_str(), &st) != 0)
-            return;
+    reading_ = true;
+    struct stat st;
+    bool got = card_ && !o_.txt.empty() && stat(o_.txt.c_str(), &st) == 0;
+    if (got) {
         text = slurp(o_.txt);
         size = st.st_size;
     }
+    reading_ = false;
+    if (!got)
+        return;
     std::vector<WifiTxtNet> nets;
     int bad = wifi_txt(text, nets);
     if (!bad && (off_t)text.size() != size)
@@ -971,8 +971,10 @@ void Wifi::import_txt()
     m_.txt = WifiImport::Saved;
     m_.txt_n = (int)seen.size();
     line("wifi.txt %zu networks saved", seen.size());
-    std::lock_guard<std::mutex> l(card_mu_);
-    if (!card_ || unlink(o_.txt.c_str()) != 0 || !fsync_dir(dir_of(o_.txt)))
+    reading_ = true;
+    bool gone = card_ && unlink(o_.txt.c_str()) == 0 && fsync_dir(dir_of(o_.txt));
+    reading_ = false;
+    if (!gone)
         line("wifi.txt not removed");
 }
 
@@ -1051,6 +1053,7 @@ void Wifi::publish()
 
 void Wifi::loop()
 {
+    tid_ = self_tid();
     if (DIR* d = opendir(o_.run.c_str())) {
         while (dirent* e = readdir(d))
             if (!strncmp(e->d_name, "funeos-", sizeof("funeos-") - 1))

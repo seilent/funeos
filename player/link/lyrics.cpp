@@ -128,7 +128,7 @@ void LinkServer::lyrics_done(LrcDone& d, int64_t now)
 
 void LinkServer::probe_lyrics()
 {
-    if (!app_.link_card_mounted() || art_->held()) {
+    if (!app_.link_card_mounted() || art_->holding()) {
         lyr_held_ = true;
         lyr_cache_ = LyrCache();
         return;
@@ -235,7 +235,7 @@ void LinkServer::lyr_get(Peer& p, LinkCommand& c, int64_t now)
         lyr_reply(p, c, mem->lines, mem->plain, mem->crc, offset, has_have, have, now);
         return;
     }
-    bool held = !code && (!app_.link_card_mounted() || art_->held());
+    bool held = !code && (!app_.link_card_mounted() || art_->holding());
     if (held) {
         lyr_cache_ = LyrCache();
         code = proto::err::busy;

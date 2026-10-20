@@ -1,5 +1,7 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -37,12 +39,21 @@ uint64_t artist_key(std::string_view name);
 std::string cap_meta(const std::string& s);
 bool jpeg_frame(const uint8_t* p, size_t n, int& w, int& h);
 
+struct ArtOptions {
+    std::function<void(const std::atomic<bool>&)> on_dir;
+    std::function<int(const std::string&)> fail_dir;
+};
+
+enum class Rebuild { Complete, Cut, Incomplete };
+
 class ArtistStore {
 public:
     ~ArtistStore() { close(); }
     void open(const std::string& art, int w, int h, uint32_t chunk, uint32_t max_bytes, uint64_t cap);
-    void reset();
+    Rebuild reset(const std::atomic<bool>* stop = nullptr, const ArtOptions* o = nullptr);
     void close();
+    void clear();
+    const std::string& error() const { return error_; }
     PushCode begin(const ImgHead& h, uint32_t& offset, uint32_t& prefix_crc);
     PushCode data(uint32_t offset, const uint8_t* p, size_t n);
     PushCode end(uint32_t crc);
@@ -70,7 +81,7 @@ private:
         uint32_t len = 0, crc = 0;
     };
 
-    void rebuild();
+    Rebuild rebuild(const std::atomic<bool>* stop, const ArtOptions* o);
     Part* part(uint64_t key);
     void drop_part(uint64_t key);
     void evict(uint64_t keep);
@@ -89,6 +100,7 @@ private:
     std::vector<ArtistEntry> entries_;
     std::vector<std::pair<uint64_t, uint8_t>> origins_;
     bool origins_dirty_ = false, origins_failed_ = false;
+    std::string error_;
 };
 
 }

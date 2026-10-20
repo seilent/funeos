@@ -49,6 +49,7 @@
 #include "../ui/player.h"
 #include "../ui/size.h"
 #include "../ui/tiles.h"
+#include "readers.h"
 #include "slidecases.h"
 #include "stats.h"
 #ifdef FD_ALSA
@@ -247,7 +248,10 @@ struct ShotSys : SysLink {
     bool exp = false, offered = false, unread = false;
     bool exported() const override { return exp; }
     bool card_out() const override { return false; }
-    bool mounted() const override { return !exp && !unread && !fmt; }
+    bool mounted() const override { return !exp && !unread && !fmt && !rel; }
+    bool releasing() const override { return rel; }
+    SdThen releasing_then() const override { return rel_then; }
+    bool card_changing() const override { return rel; }
     bool usb_offered() const override { return offered; }
     bool usb_storage(bool) override { return true; }
     void keep_playing() override {}
@@ -271,7 +275,8 @@ struct ShotSys : SysLink {
     bool card_checkable() const override { return !exp && !fmt && !card_check; }
     bool card_checking() const override { return card_check; }
     int check_card() override { return 0; }
-    bool checking = false, fmt = false, card_check = false;
+    bool checking = false, fmt = false, card_check = false, rel = false;
+    SdThen rel_then = SdThen::Export;
 };
 
 struct Paths {
@@ -1174,7 +1179,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             acts.push_back({1000, [&](int t) { app.sys_event({SysEvent::UsbDialog}, t); }});
             end = 1000 + ms;
         } else if (kind == "storage") {
-            acts.push_back({1000, [&](int) { shot_sys.exp = true; }});
+            bool work = f.size() > 2 && f[2] == "working";
+            if (work && f.size() > 3 && f[3] == "card")
+                shot_sys.rel_then = SdThen::Format;
+            acts.push_back({1000, [&, work](int) { (work ? shot_sys.rel : shot_sys.exp) = true; }});
             end = 1000 + ms;
             if (f.size() > 2 && f[2] == "leave") {
                 key(1800, Ev::KnobSelect);
@@ -3063,100 +3071,6 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     return 0;
 }
 
-struct Readers : SysReaders {
-    Player* player = nullptr;
-    fa::Engine* engine = nullptr;
-    Library* library = nullptr;
-    ArtService* art = nullptr;
-    Persist* persist = nullptr;
-    EqStore* eq = nullptr;
-    Favorites* favs = nullptr;
-    PlaylistEdits* edits = nullptr;
-    Markers* mk = nullptr;
-    Wifi* wifi = nullptr;
-    std::string prefix, pause_file;
-    bool safe = false, held = false, stopped = false;
-
-    void hold_engine()
-    {
-        if (!engine)
-            return;
-        engine->hold();
-        for (int i = 0; i < 600 && !engine->held(); i++)
-            usleep(5000);
-        if (!engine->held())
-            fprintf(stderr, "funeos: engine hold not acknowledged\n");
-    }
-
-    void quiesce() override
-    {
-        if (wifi)
-            wifi->card(false);
-        if (held || stopped)
-            return;
-        if (player)
-            player->pause();
-        library->hold(true);
-        art->hold(true);
-        if (eq)
-            eq->hold(true);
-        persist->hold(prefix);
-        hold_engine();
-        held = true;
-        log_info("funeos: sd readers held\n");
-    }
-
-    void resume() override
-    {
-        if (!held || stopped)
-            return;
-        if (engine)
-            engine->reopen();
-        persist->hold("");
-        if (eq)
-            eq->hold(false);
-        art->hold(false);
-        if (favs)
-            favs->reread(art);
-        if (edits)
-            edits->reread();
-        library->hold(false);
-        held = false;
-        if (wifi)
-            wifi->card(true);
-        log_info("funeos: sd readers resumed\n");
-    }
-
-    void append_ok(bool ok) override
-    {
-        if (art)
-            art->set_append(ok);
-    }
-
-    void rescan() override
-    {
-        if (!safe && !stopped)
-            library->rescan();
-    }
-
-    void card_dir(const std::string& name) override
-    {
-        if (!stopped)
-            art->set_card_dir(prefix + name);
-    }
-
-    void pause_at(SdStep s) override
-    {
-        if (trim(read_small(pause_file)) != sd_step_name(s))
-            return;
-        log_info("funeos: sd_pause at %s, 30 s\n", sd_step_name(s));
-        for (int i = 0; i < 15; i++) {
-            sleep(2);
-            mk->heartbeat(now_ns() / 1000000);
-        }
-    }
-};
-
 long hwm_kb()
 {
     FILE* f = fopen("/proc/self/status", "r");
@@ -3364,13 +3278,13 @@ int main(int argc, char** argv)
     rd.prefix = dirs.root + "/";
     rd.pause_file = dev_dir + "/sd_pause";
     rd.safe = safe;
-    RealOps ops;
+    static RealOps ops;
     std::unique_ptr<Sys> sys;
     if (sys_on) {
         sys = std::make_unique<Sys>(env("FUNEOS_SYS_ROOT", ""), dirs.run, dev_dir, dirs.data, ops, rd);
         if (sys->open())
             watch(sys->fd());
-        rd.quiesce();
+        rd.hold(HoldKind::Release);
     }
     ScanOptions so{dirs.root, dirs.data, dirs.run, env("FUNEOS_REQUIRE_MOUNT", "1") != "0", ~0ull};
     bool scan_now = env("FUNEOS_NO_SCAN", "0") == "0";
@@ -3380,8 +3294,6 @@ int main(int argc, char** argv)
     art.set_artists(board::kBackdropW, board::kBackdropH, (uint32_t)(proto::maxPayload - proto::imgDataReserve),
                     (uint32_t)proto::imgMaxBytes, kArtistCap);
     art.set_card(dirs.root);
-    if (sys)
-        sys->sd().resolve();
     if (!getenv("FUNEOS_ART_DIR"))
         dirs.art = art.card_dir() + "/art";
     bool art_up = art.start(dirs.art, dirs.data, &persist, &hold);
@@ -3563,7 +3475,7 @@ int main(int argc, char** argv)
     rd.eq = &app.eq_store();
     app.playlist_edits().attach(&persist, dirs.root, dirs.data);
     rd.edits = &app.playlist_edits();
-    if (rd.held)
+    if (rd.holding)
         app.eq_store().hold(true);
     app.set_prefs(&prefs);
     app.force_bt_scope(bt_scope);
@@ -3650,6 +3562,10 @@ int main(int argc, char** argv)
     bool powered_off = false;
     auto power_off = [&]() {
         printf("funeos: power off\n");
+        if (sys->recovery_wanted())
+            mk.recovery();
+        else
+            mk.poweroff();
         p.flush();
         player.pause();
         player.save_now();
@@ -3662,16 +3578,10 @@ int main(int argc, char** argv)
         prefs.flush();
         app.eq_store().flush();
         persist.stop();
-        if (sys->recovery_wanted())
-            mk.recovery();
-        else
-            mk.poweroff();
         rd.pause_at(SdStep::Poweroff);
         mk.stop();
         sync();
-        if (sys->sd_state() == SdState::Mounted && sys->sd().release(true) == 0)
-            sys->sd().closed();
-        sys->sd().park();
+        sys->sd().power_release(3000);
         powered_off = true;
     };
     auto arm = [&](int64_t now) {

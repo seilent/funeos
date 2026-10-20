@@ -77,6 +77,8 @@ public:
     void post(const WifiCommand& c) override;
     bool take(WifiModel& m);
     void card(bool in);
+    bool card_idle() const { return !reading_.load(); }
+    pid_t tid() const { return tid_.load(); }
 
 private:
     struct Sock {
@@ -132,8 +134,8 @@ private:
     std::deque<WifiCommand> cmds_;
     WifiModel shown_, m_;
     bool fresh_ = false, quit_ = false, first_ = true;
-    std::atomic<bool> stopping_{false}, card_{false};
-    std::mutex card_mu_;
+    std::atomic<bool> stopping_{false}, card_{false}, reading_{false};
+    std::atomic<pid_t> tid_{0};
     bool txt_ = false;
     int efd_ = -1, wake_ = -1;
     Sock cmd_, ev_;

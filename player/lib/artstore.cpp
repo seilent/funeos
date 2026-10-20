@@ -177,18 +177,30 @@ void ArtistStore::close()
     cur_ = 0;
 }
 
-void ArtistStore::reset()
+Rebuild ArtistStore::reset(const std::atomic<bool>* stop, const ArtOptions* o)
 {
     close();
     parts_.clear();
     std::string dir = art_ + "/push";
     if (DIR* d = opendir(dir.c_str())) {
-        while (dirent* e = readdir(d))
+        while (dirent* e = readdir(d)) {
+            if (stop && stop->load()) {
+                closedir(d);
+                return Rebuild::Cut;
+            }
             if (e->d_name[0] != '.')
                 unlink((dir + "/" + e->d_name).c_str());
+        }
         closedir(d);
     }
-    rebuild();
+    return rebuild(stop, o);
+}
+
+void ArtistStore::clear()
+{
+    entries_.clear();
+    origins_.clear();
+    origins_dirty_ = origins_failed_ = false;
 }
 
 std::string ArtistStore::image_path(uint64_t key) const
@@ -218,25 +230,71 @@ uint64_t ArtistStore::bytes() const
     return n;
 }
 
-void ArtistStore::rebuild()
+Rebuild ArtistStore::rebuild(const std::atomic<bool>* stop, const ArtOptions* o)
 {
-    entries_.clear();
+    std::vector<ArtistEntry> found;
     std::string root = art_ + "/artist";
+    error_.clear();
+    auto fail = [&](int e, const std::string& path) {
+        if (error_.empty())
+            error_ = path + ": " + strerror(e);
+    };
+    auto cut = [&] { return stop && stop->load(); };
     DIR* d = opendir(root.c_str());
-    if (!d)
-        return;
-    while (dirent* s = readdir(d)) {
-        if (strlen(s->d_name) != 2)
+    if (!d) {
+        if (errno != ENOENT) {
+            fail(errno, root);
+            return Rebuild::Incomplete;
+        }
+        entries_.clear();
+        return Rebuild::Complete;
+    }
+    int n = 0;
+    for (;;) {
+        if (++n % 32 == 0 && cut())
+            break;
+        errno = 0;
+        dirent* s = readdir(d);
+        if (!s) {
+            if (errno)
+                fail(errno, root);
+            break;
+        }
+        if (strlen(s->d_name) != 2 || s->d_name[0] == '.')
             continue;
+        if (cut())
+            break;
+        if (o && o->on_dir && stop)
+            o->on_dir(*stop);
+        if (cut())
+            break;
         std::string sub = root + "/" + s->d_name;
-        DIR* sd = opendir(sub.c_str());
-        if (!sd)
+        int fe = o && o->fail_dir ? o->fail_dir(s->d_name) : 0;
+        DIR* sd = fe ? nullptr : opendir(sub.c_str());
+        if (!sd) {
+            int e = fe ? fe : errno;
+            if (e != ENOENT)
+                fail(e, sub);
             continue;
-        while (dirent* f = readdir(sd)) {
+        }
+        for (int m = 1;; m++) {
+            if (m % 32 == 0 && cut())
+                break;
+            errno = 0;
+            dirent* f = readdir(sd);
+            if (!f) {
+                if (errno)
+                    fail(errno, sub);
+                break;
+            }
             std::string fn = f->d_name;
             if (fn.size() == 20 && fn.compare(16, 4, ".inf") == 0) {
-                if (access((sub + "/" + fn.substr(0, 16) + ".jpg").c_str(), F_OK) != 0)
-                    unlink((sub + "/" + fn).c_str());
+                if (access((sub + "/" + fn.substr(0, 16) + ".jpg").c_str(), F_OK) != 0) {
+                    if (errno == ENOENT)
+                        unlink((sub + "/" + fn).c_str());
+                    else
+                        fail(errno, sub + "/" + fn.substr(0, 16) + ".jpg");
+                }
                 continue;
             }
             if (fn.size() > 4 && fn.compare(fn.size() - 4, 4, ".tmp") == 0) {
@@ -249,9 +307,14 @@ void ArtistStore::rebuild()
             char* end = nullptr;
             std::string hex = fn.substr(0, 16);
             e.key = strtoull(hex.c_str(), &end, 16);
-            struct stat st;
-            if (!end || *end || stat((sub + "/" + fn).c_str(), &st) != 0)
+            if (!end || *end)
                 continue;
+            struct stat st;
+            if (stat((sub + "/" + fn).c_str(), &st) != 0) {
+                if (errno != ENOENT)
+                    fail(errno, sub + "/" + fn);
+                continue;
+            }
             e.size = (uint32_t)st.st_size;
             e.mtime = (int64_t)st.st_mtime;
             std::vector<uint8_t> b;
@@ -264,14 +327,21 @@ void ArtistStore::rebuild()
                 e.wrong = info.wrong;
                 e.crc = info.size == e.size ? info.crc : 0;
             }
-            entries_.push_back(e);
+            found.push_back(e);
         }
         closedir(sd);
+        if (cut())
+            break;
     }
     closedir(d);
-    std::sort(entries_.begin(), entries_.end(),
-              [](const ArtistEntry& a, const ArtistEntry& b) { return a.key < b.key; });
+    if (cut())
+        return Rebuild::Cut;
+    if (!error_.empty())
+        return Rebuild::Incomplete;
+    std::sort(found.begin(), found.end(), [](const ArtistEntry& a, const ArtistEntry& b) { return a.key < b.key; });
+    entries_.swap(found);
     load_origins();
+    return Rebuild::Complete;
 }
 
 void ArtistStore::load_origins()

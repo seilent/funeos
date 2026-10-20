@@ -703,6 +703,7 @@ void EqStore::relist(bool card)
 
 void EqStore::run()
 {
+    tid_ = self_tid();
     lower_priority(10, true);
     std::unique_lock<std::mutex> l(mu_);
     for (;;) {
@@ -724,11 +725,15 @@ void EqStore::run()
         l.lock();
         busy_ = false;
         if (cancel_.load()) {
-            again_ = true;
+            if (held_)
+                again_ = true;
+            else
+                want_ = true;
         } else {
             ready_ = std::move(list);
             have_ = true;
         }
+        acknowledge();
         cv_.notify_all();
     }
 }
@@ -762,13 +767,15 @@ void EqStore::fit(std::unique_lock<std::mutex>& l)
     fit_read_ = read;
     fit_end_ = end;
     fit_result_ = p;
+    acknowledge();
     cv_.notify_all();
 }
 
 void EqStore::hold(bool on)
 {
-    std::unique_lock<std::mutex> l(mu_);
+    std::lock_guard<std::mutex> l(mu_);
     held_ = on;
+    holding_ = on;
     if (!on) {
         if (again_) {
             again_ = false;
@@ -777,14 +784,24 @@ void EqStore::hold(bool on)
         }
         return;
     }
-    cancel_ = true;
+    gen_++;
     if (!fit_want_.empty()) {
         fit_want_.clear();
         fit_done_ = true;
         fit_read_ = false;
     }
-    cv_.wait(l, [this] { return !busy_; });
-    cancel_ = false;
+    if (busy_)
+        cancel_ = true;
+    else
+        ack_ = gen_.load();
+}
+
+void EqStore::acknowledge()
+{
+    if (!quit_)
+        cancel_ = false;
+    if (held_)
+        ack_ = gen_.load();
 }
 
 bool EqStore::listing() const

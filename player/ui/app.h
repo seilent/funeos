@@ -48,6 +48,7 @@ namespace fd {
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
 enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac };
 enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown };
+enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard };
 
 const char* phase_name(Phase p);
 
@@ -286,7 +287,11 @@ public:
     bool discard_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Discard; }
     const std::string& dialog_title() const { return menu_.title(); }
     int dialog_focus() const { return menu_.focus(); }
-    bool formatting_shown() const { return storage_ && storage_fmt_; }
+    bool formatting_shown() const { return storage_ && storage_form_ == StoreForm::Formatting; }
+    bool working_shown() const
+    {
+        return storage_ && (storage_form_ == StoreForm::WorkingUsb || storage_form_ == StoreForm::WorkingCard);
+    }
     bool quickplay_front() const { return qp_front_; }
     bool saver_shown() const { return saver_.shown(); }
     const Saver& saver() const { return saver_; }
@@ -515,7 +520,18 @@ private:
     void eq_changed(int64_t now);
     void apply_eq();
     bool card_mounted() const { return !sys_ || sys_->mounted(); }
-    bool storage_wanted() const { return sys_ && (sys_->exported() || sys_->formatting()); }
+    bool working() const
+    {
+        return sys_ && sys_->releasing() &&
+               (sys_->releasing_then() == SdThen::Export || sys_->releasing_then() == SdThen::Format);
+    }
+    bool storage_wanted() const { return sys_ && (sys_->exported() || sys_->formatting() || working()); }
+    StoreForm storage_form() const
+    {
+        if (working())
+            return sys_->releasing_then() == SdThen::Format ? StoreForm::WorkingCard : StoreForm::WorkingUsb;
+        return sys_ && sys_->formatting() ? StoreForm::Formatting : StoreForm::Usb;
+    }
     bool format_stale() const
     {
         return !sys_ || !sys_->formattable() || sys_->mounted() != format_mounted_ || sys_->card_id() != format_card_;
@@ -776,7 +792,9 @@ private:
     RowReturn row_return_;
     int row_lp_ = -1;
     bool row_back_ = false;
-    bool usb_pending_ = false, update_pending_ = false, storage_ = false, storage_down_ = false, storage_fmt_ = false, format_mounted_ = false;
+    bool usb_pending_ = false, update_pending_ = false, storage_ = false, storage_down_ = false, format_mounted_ = false;
+    bool check_play_ = false;
+    StoreForm storage_form_ = StoreForm::Usb;
     std::string format_card_;
     PrefStore* prefs_ = nullptr;
     Prefs local_prefs_;

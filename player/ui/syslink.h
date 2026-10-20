@@ -9,6 +9,9 @@ public:
     virtual bool exported() const = 0;
     virtual bool card_out() const = 0;
     virtual bool mounted() const = 0;
+    virtual bool releasing() const = 0;
+    virtual SdThen releasing_then() const = 0;
+    virtual bool card_changing() const = 0;
     virtual bool usb_offered() const = 0;
     virtual bool usb_storage(bool from_dialog) = 0;
     virtual void keep_playing() = 0;
@@ -40,6 +43,9 @@ public:
     bool exported() const override { return s_.sd_state() == SdState::Exported; }
     bool card_out() const override { return s_.sd_state() == SdState::CardOut; }
     bool mounted() const override { return s_.sd_state() == SdState::Mounted; }
+    bool releasing() const override { return s_.releasing(); }
+    SdThen releasing_then() const override { return s_.releasing_then(); }
+    bool card_changing() const override { return s_.card_changing(); }
     bool usb_offered() const override { return s_.usb_offered(); }
     bool usb_storage(bool from_dialog) override { return s_.usb_storage(from_dialog); }
     void keep_playing() override { s_.keep_playing(); }

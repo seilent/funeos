@@ -73,6 +73,7 @@ constexpr long kMemGateKb = 24576;
 constexpr bool kBtCleared = true;
 constexpr bool kCompanionCleared = true;
 constexpr const char* kMount = "/usr/data/mnt/sd_0";
+constexpr const char* kVfatData = "codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro";
 constexpr char kMkfs[] = "/sbin/mkdosfs";
 constexpr const char* kMkfsLabel = "V1";
 constexpr bool kMkfsExcl = false;

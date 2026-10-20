@@ -139,10 +139,12 @@ void Usb::poll()
         if (sd_.state() == SdState::Exported)
             ev_.push_back({UsbEvent::ConfirmClose});
     }
-    if (gone_ >= 3 && sd_.state() == SdState::Exported) {
-        if (sd_.unexport(true, true)) {
-            unplug_error_ = false;
-        } else if (!unplug_error_) {
+    if (gone_ >= 3)
+        sd_.cancel();
+    if (gone_ >= 3 && sd_.state() == SdState::Exported && !sd_.clearing()) {
+        bool was = sd_.clear_refused();
+        bool ok = sd_.unexport(true, true) && !sd_.clear_refused();
+        if ((!ok || was) && !unplug_error_) {
             unplug_error_ = true;
             ev_.push_back({UsbEvent::Note, SdNote::CardError});
         }
@@ -183,8 +185,9 @@ void Usb::feedback()
 
 bool Usb::offered() const
 {
-    return configured() && mode() == UsbMode::Storage && sd_.state() != SdState::Exported &&
-           sd_.state() != SdState::Formatting && gadget_ready() && current() == UsbMode::Storage;
+    SdState s = sd_.state();
+    return row_set_ && configured() && mode() == UsbMode::Storage && s != SdState::Exported && s != SdState::Formatting &&
+           s != SdState::Releasing && s != SdState::Mounting && gadget_ready() && current() == UsbMode::Storage;
 }
 
 void Usb::keep_playing()
@@ -221,6 +224,9 @@ bool Usb::set_row(UsbMode m, bool user)
         tries_ = 0;
     failed_ = false;
     row_ = armed_ ? m : UsbMode::Dock;
+    row_set_ = true;
+    if (row_ != UsbMode::Storage)
+        sd_.cancel();
     apply();
     return true;
 }

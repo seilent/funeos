@@ -6,6 +6,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <sys/types.h>
 #include <thread>
 #include <vector>
 
@@ -105,6 +106,8 @@ public:
               const std::string presets[kEqOutputs] = nullptr);
     void relist(bool card);
     void hold(bool on);
+    bool held() const { return holding_.load() && ack_.load() == gen_.load(); }
+    pid_t tid() const { return tid_.load(); }
     bool poll();
     bool listing() const;
     void set_sources(std::vector<EqSource> list);
@@ -196,6 +199,7 @@ private:
     void regraph(int out);
     void run();
     void fit(std::unique_lock<std::mutex>& l);
+    void acknowledge();
     void imported(bool read, fa::EqFitEnd end, const fa::EqProfile& p);
 
     Persist* persist_ = nullptr;
@@ -226,7 +230,9 @@ private:
     mutable std::mutex mu_;
     std::condition_variable cv_;
     bool want_ = false, quit_ = false, card_ = false, have_ = false, busy_ = false, held_ = false, again_ = false;
-    std::atomic<bool> cancel_{false};
+    std::atomic<bool> cancel_{false}, holding_{false};
+    std::atomic<uint32_t> gen_{0}, ack_{0};
+    std::atomic<pid_t> tid_{0};
     EqListing ready_;
     std::string fit_want_;
     bool fit_done_ = false, fit_read_ = false;

@@ -1310,8 +1310,12 @@ void App::dialog_accept(int64_t now)
         if (!check_stale()) {
             bool was = player_ && player_->playing();
             sys_->check_card();
-            if (was && player_ && !player_->playing())
-                player_->toggle();
+            if (was && player_ && !player_->playing()) {
+                if (sys_->card_changing())
+                    check_play_ = true;
+                else
+                    player_->toggle();
+            }
         } else if (sys_ && sys_->card_out()) {
             show_note(SdNote::CardOut, now);
         }
@@ -2627,12 +2631,13 @@ void App::render_storage(Canvas& c, bool hide_focus)
     c.vgradient(kScreen, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
     Rect band{0, 0, kPortraitW, px(tok::headerBand)};
     c.set_clip(band);
-    fonts_.draw(c, role::hubHeader.style(), storage_fmt_ ? "card" : "usb", to64(tok::hubEdge),
-                px(tok::headerXHeightBottom), kWhite, alpha256(role::hubHeader.alpha));
+    bool card = storage_form_ == StoreForm::Formatting || storage_form_ == StoreForm::WorkingCard;
+    fonts_.draw(c, role::hubHeader.style(), card ? "card" : "usb", to64(tok::hubEdge), px(tok::headerXHeightBottom),
+                kWhite, alpha256(role::hubHeader.alpha));
     c.set_clip(kScreen);
-    if (storage_fmt_) {
-        fonts_.draw(c, role::listCount.style(), "formatting", to64(tok::hubEdge), px(tok::queueCountBaseline), kWhite,
-                    alpha256(role::listCount.alpha));
+    if (storage_form_ != StoreForm::Usb) {
+        fonts_.draw(c, role::listCount.style(), storage_form_ == StoreForm::Formatting ? "formatting" : "working",
+                    to64(tok::hubEdge), px(tok::queueCountBaseline), kWhite, alpha256(role::listCount.alpha));
         return;
     }
     fonts_.draw(c, role::listCount.style(), "the host has the card", to64(tok::hubEdge), px(tok::queueCountBaseline),
@@ -2647,7 +2652,7 @@ void App::render_storage(Canvas& c, bool hide_focus)
 
 void App::storage_event(const Event& e, int64_t now)
 {
-    if (storage_fmt_)
+    if (storage_form_ != StoreForm::Usb)
         return;
     fx top = tok::contentTop, bottom = tok::contentTop + sz().settingsPitch;
     switch (e.kind) {
@@ -4111,7 +4116,8 @@ void App::idle_warning(int64_t now) { toast_.show(now, "idle shutdown", "powerin
 
 void App::power_tick(int64_t now)
 {
-    if (sleep_off_at_ >= 0 && now >= sleep_off_at_ && !(sys_ && (sys_->exported() || sys_->formatting()))) {
+    if (sleep_off_at_ >= 0 && now >= sleep_off_at_ &&
+        !(sys_ && (sys_->exported() || sys_->formatting() || sys_->card_changing()))) {
         sleep_off_at_ = -1;
         auto_power_off("sleep timer");
     }
@@ -4122,7 +4128,7 @@ void App::power_tick(int64_t now)
         sleep_off_at_ = now + kSleepFadeMs;
     }
     if ((player_ && player_->playing()) || phone_.active || idle_hold_ || hub_.scanning() ||
-        (sys_ && sys_->formatting()))
+        (sys_ && (sys_->formatting() || sys_->card_changing())))
         idle_from_ = now;
     int64_t idle_ms = (int64_t)prefs().idle_min * 60000;
     if (idle_ms <= 0 || sleep_off_at_ >= 0)
@@ -4198,7 +4204,7 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::LinkHold;
     if (bt_holds_sleep())
         return SleepBlock::Bluetooth;
-    if (storage_ || (sys_ && sys_->exported()))
+    if (storage_ || (sys_ && (sys_->exported() || sys_->card_changing())))
         return SleepBlock::Storage;
     if (sys_ && sys_->formatting())
         return SleepBlock::Format;
@@ -5191,7 +5197,7 @@ void App::tick(int64_t now)
         c.n = held ? 1 : 0;
         wifi_send_->post(c);
     }
-    if ((format_open() && format_stale()) || (check_open() && check_stale()))
+    if (!(sys_ && sys_->card_changing()) && ((format_open() && format_stale()) || (check_open() && check_stale())))
         close_overlay(now);
     if (over_ == Over::Sheet && (sheet_.art || sheet_.artists) && !prefs().artist_photo)
         close_overlay(now);
@@ -5278,7 +5284,7 @@ void App::tick(int64_t now)
         eq_changed(now);
     if (eqs_.settle())
         apply_eq();
-    if (card_mounted() != eq_card_) {
+    if (card_mounted() != eq_card_ && !(sys_ && sys_->card_changing())) {
         eq_card_ = card_mounted();
         eqs_.relist(eq_card_);
     }
@@ -5923,6 +5929,8 @@ bool App::animating() const
         return true;
     if (over_ == Over::Sheet && storage_wanted() != storage_ && page_settled())
         return true;
+    if ((storage_ && storage_form() != storage_form_) || (check_play_ && sys_ && !sys_->card_changing()))
+        return true;
     if (over_ != Over::None)
         return over_moving_ || over_dirty_ || menu_moving(now_);
     if (lift_)
@@ -6431,10 +6439,20 @@ void App::frame(int64_t now, Presenter& p)
         }
         saver_.land();
         storage_ = wanted;
-        storage_fmt_ = wanted && sys_->formatting();
+        storage_form_ = storage_form();
         storage_down_ = false;
         cancel_touch();
         full_redraw();
+    } else if (storage_ && storage_form() != storage_form_) {
+        storage_form_ = storage_form();
+        storage_down_ = false;
+        cancel_touch();
+        full_redraw();
+    }
+    if (check_play_ && sys_ && !sys_->card_changing()) {
+        check_play_ = false;
+        if (sys_->mounted() && player_ && !player_->playing())
+            player_->toggle();
     }
     if (usb_dac_leave_ && !in_stack(PageId::UsbDac) && !usb_dac_scope())
         usb_dac_leave_ = false;

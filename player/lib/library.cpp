@@ -84,15 +84,20 @@ void Library::rescan()
 
 void Library::hold(bool on)
 {
-    std::unique_lock<std::mutex> l(mu_);
-    held_ = on;
-    cancel_ = on;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        held_ = on;
+        cancel_ = on;
+        holding_ = on;
+        if (on) {
+            gen_++;
+            done_ = ArtistKeys{};
+            done_ready_ = false;
+            if (!scanning_.load())
+                ack_ = gen_.load();
+        }
+    }
     cv_.notify_all();
-    if (!on)
-        return;
-    cv_.wait(l, [this] { return !scanning_.load(); });
-    done_ = ArtistKeys{};
-    done_ready_ = false;
 }
 
 bool Library::take_done(ArtistKeys& out)
@@ -158,6 +163,7 @@ ScanStats Library::last() const
 
 void Library::run()
 {
+    tid_ = self_tid();
     lower_priority(19, true);
     std::string err;
     std::shared_ptr<const Snapshot> cur = Snapshot::load(o_.data_dir, &err);
@@ -220,7 +226,7 @@ void Library::run()
         {
             std::lock_guard<std::mutex> l(mu_);
             last_ = st;
-            if (done) {
+            if (done && !held_) {
                 done_ = std::move(keys);
                 done_ready_ = true;
             }
@@ -234,6 +240,8 @@ void Library::run()
             if (st.error == "cancelled")
                 want_ = true;
             scanning_ = false;
+            if (held_)
+                ack_ = gen_.load();
         }
         cv_.notify_all();
         if (fresh)

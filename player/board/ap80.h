@@ -74,6 +74,7 @@ constexpr long kMemGateKb = 24576;
 constexpr bool kBtCleared = true;
 constexpr bool kCompanionCleared = true;
 constexpr const char* kMount = "/mnt/sd_0";
+constexpr const char* kVfatData = "codepage=936,iocharset=utf8,shortname=mixed";
 constexpr char kMkfs[] = "/bin/mkfs.fat";
 constexpr const char* kMkfsLabel = "AP80";
 constexpr bool kMkfsExcl = true;

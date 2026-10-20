@@ -356,8 +356,10 @@ void UptChecker::stop()
 
 bool UptChecker::start(const std::string& path)
 {
-    if (th_.joinable())
+    if (th_.joinable() && !done_.load())
         return false;
+    if (th_.joinable())
+        th_.join();
     done_ = false;
     cancel_ = false;
     th_ = std::thread([this, path] {

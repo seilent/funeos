@@ -1,0 +1,200 @@
+#include "readers.h"
+
+#include <cstdio>
+#include <unistd.h>
+
+#include "../audio/src/engine.h"
+#include "../core/clock.h"
+#include "../core/log.h"
+#include "../core/markers.h"
+#include "../lib/art.h"
+#include "../lib/library.h"
+#include "../lib/persist.h"
+#include "../lib/util.h"
+#include "../net/wifi.h"
+#include "../ui/eqstore.h"
+#include "../ui/favorites.h"
+#include "../ui/player.h"
+#include "../ui/pledit.h"
+
+namespace fd {
+
+namespace {
+
+enum { kEngine, kPersist, kEq, kArt, kLibrary, kWifi, kReaders };
+
+const char* const kNames[kReaders] = {"engine", "persist", "eq", "art", "library", "wifi"};
+
+}
+
+void Readers::hold(HoldKind k)
+{
+    if (stopped)
+        return;
+    if (wifi)
+        wifi->card(false);
+    if (player && !holding)
+        player->pause();
+    holding = true;
+    late_ = 0;
+    library->hold(true);
+    art->hold(true, k);
+    if (eq)
+        eq->hold(true);
+    persist->hold(prefix, k);
+    if (engine)
+        engine->hold();
+    log_info("funeos: sd readers hold%s\n", k == HoldKind::Gone ? ", card gone" : "");
+}
+
+void Readers::hold_engine()
+{
+    if (holding && engine)
+        engine->hold();
+}
+
+bool Readers::acked(int r) const
+{
+    switch (r) {
+    case kEngine:
+        return !engine || engine->held();
+    case kPersist:
+        return persist->held();
+    case kEq:
+        return !eq || eq->held();
+    case kArt:
+        return art->held();
+    case kLibrary:
+        return library->held();
+    case kWifi:
+        return !wifi || wifi->card_idle();
+    }
+    return true;
+}
+
+bool Readers::held()
+{
+    if (stopped)
+        return true;
+    for (int r = 0; r < kReaders; r++)
+        if (!acked(r))
+            return false;
+    return true;
+}
+
+std::vector<SdTask> Readers::unheld()
+{
+    std::vector<SdTask> v;
+    if (stopped)
+        return v;
+    for (int r = 0; r < kReaders; r++) {
+        if (acked(r))
+            continue;
+        pid_t tid = r == kPersist ? persist->tid()
+                    : r == kEq    ? eq->tid()
+                    : r == kArt   ? art->tid()
+                    : r == kLibrary ? library->tid()
+                    : r == kWifi    ? wifi->tid()
+                                    : 0;
+        v.push_back({kNames[r], tid});
+    }
+    return v;
+}
+
+void Readers::release(int r)
+{
+    switch (r) {
+    case kEngine:
+        if (engine)
+            engine->reopen();
+        return;
+    case kPersist:
+        persist->hold("");
+        return;
+    case kEq:
+        if (eq)
+            eq->hold(false);
+        return;
+    case kArt:
+        art->hold(false, HoldKind::Release, left_);
+        left_ = false;
+        if (favs)
+            favs->reread(art);
+        if (edits)
+            edits->reread();
+        return;
+    case kLibrary:
+        library->hold(false);
+        return;
+    case kWifi:
+        if (wifi)
+            wifi->card(true);
+        return;
+    }
+}
+
+void Readers::resume(bool left)
+{
+    if (!holding || stopped)
+        return;
+    holding = false;
+    left_ = left_ || left;
+    late_ = 0;
+    std::string late;
+    for (int r = 0; r < kReaders; r++) {
+        if (acked(r)) {
+            release(r);
+            continue;
+        }
+        late_ |= 1u << r;
+        late += (late.empty() ? "" : ", ") + std::string(kNames[r]);
+    }
+    if (late.empty())
+        log_info("funeos: sd readers resumed\n");
+    else
+        fprintf(stderr, "funeos: sd readers resumed, %s later\n", late.c_str());
+}
+
+void Readers::poll()
+{
+    if (!late_ || holding || stopped)
+        return;
+    for (int r = 0; r < kReaders; r++) {
+        if (!(late_ & (1u << r)) || !acked(r))
+            continue;
+        late_ &= ~(1u << r);
+        release(r);
+        fprintf(stderr, "funeos: sd reader %s resumed late\n", kNames[r]);
+    }
+}
+
+void Readers::append_ok(bool ok)
+{
+    if (art)
+        art->set_append(ok);
+}
+
+void Readers::rescan()
+{
+    if (!safe && !stopped)
+        library->rescan();
+}
+
+void Readers::card_dir(const std::string& name)
+{
+    if (!stopped)
+        art->set_card_dir(prefix + name);
+}
+
+void Readers::pause_at(SdStep s)
+{
+    if (trim(read_small(pause_file)) != sd_step_name(s))
+        return;
+    log_info("funeos: sd_pause at %s, 30 s\n", sd_step_name(s));
+    for (int i = 0; i < 15; i++) {
+        sleep(2);
+        mk->heartbeat(clock_ms(CLOCK_MONOTONIC));
+    }
+}
+
+}

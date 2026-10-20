@@ -1,15 +1,22 @@
 #pragma once
+#include <atomic>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <memory>
 #include <string>
 #include <sys/types.h>
 #include <vector>
 
 #include "../board/board.h"
+#include "../lib/hold.h"
 #include "fat.h"
 #include "uevent.h"
 
 namespace fd {
 
-enum class SdState { Mounted, Unmounted, CardOut, Exported, Formatting };
+enum class SdState { Mounted, Unmounted, CardOut, Exported, Formatting, Releasing, Mounting };
+enum class SdThen { Export, Format, Check, Rename };
 enum class SdStep { Rmdir, LunWrite, LunClear, Mkdir, Poweroff };
 enum class SdNote {
     Busy,
@@ -28,10 +35,11 @@ enum class DevMatch { Same, Different, Unknown };
 
 const char* sd_state_name(SdState s);
 const char* sd_step_name(SdStep s);
+const char* sd_then_name(SdThen t);
 
 struct SdPaths {
     std::string root, present, block, mounts, filesystems, proc, mnt, dev, lun, marker;
-    std::string check_marker, check_out, check_seen, record;
+    std::string check_marker, check_out, check_seen, record, release;
     std::string mnt_name = board::kMount;
     static SdPaths at(const std::string& root, const std::string& run_dir, const std::string& data_dir);
 };
@@ -70,7 +78,6 @@ public:
     virtual void syncfs(const std::string& path) = 0;
     virtual pid_t spawn(const std::vector<std::string>& argv, int keep) = 0;
     virtual bool reap(pid_t pid, int* code) = 0;
-    virtual void kill(pid_t pid) = 0;
     virtual void stop(pid_t pid) = 0;
     virtual int open_ro(const std::string& path, int* fd) = 0;
     virtual int remount(const std::string& dst, unsigned long flags, const std::string& data) = 0;
@@ -98,7 +105,6 @@ public:
     void syncfs(const std::string& path) override;
     pid_t spawn(const std::vector<std::string>& argv, int keep) override;
     bool reap(pid_t pid, int* code) override;
-    void kill(pid_t pid) override;
     void stop(pid_t pid) override;
     int open_ro(const std::string& path, int* fd) override;
     int remount(const std::string& dst, unsigned long flags, const std::string& data) override;
@@ -106,11 +112,51 @@ public:
     int64_t now_ms() override;
 };
 
+struct SdJob {
+    const char* name = "";
+    std::function<void(SysOps&, SdJob&)> run;
+    std::vector<int> rc;
+    std::vector<bool> ok;
+    FatVolume vol;
+    std::string text;
+    bool dir_new = false, dir_old = false;
+    int shared = 0, shared_err = 0;
+    std::atomic<bool> done{false};
+};
+
+class SdIo {
+public:
+    enum class Mode { Thread, Inline, Parked };
+    explicit SdIo(SysOps& ops) : ops_(&ops) {}
+    void set_mode(Mode m) { mode_ = m; }
+    Mode mode() const { return mode_; }
+    void start(const std::shared_ptr<SdJob>& j);
+    bool busy() const { return job_ != nullptr; }
+    bool running() const { return job_ && !job_->done.load(); }
+    std::shared_ptr<SdJob> take();
+    const char* name() const { return job_ ? job_->name : ""; }
+    bool unpark();
+    bool parked() const { return parked_; }
+
+private:
+    SysOps* ops_;
+    Mode mode_ = Mode::Thread;
+    std::shared_ptr<SdJob> job_;
+    bool parked_ = false;
+};
+
+struct SdTask {
+    std::string name;
+    pid_t tid = 0;
+};
+
 class SdHooks {
 public:
     virtual ~SdHooks() {}
-    virtual void quiesce() = 0;
-    virtual void resume() = 0;
+    virtual void hold(HoldKind k) = 0;
+    virtual bool held() = 0;
+    virtual std::vector<SdTask> unheld() = 0;
+    virtual void resume(bool left) = 0;
     virtual void rescan() = 0;
     virtual void drain() = 0;
     virtual void step(SdStep s) = 0;
@@ -124,12 +170,17 @@ public:
     SdMachine(const SdPaths& p, SysOps& ops, SdHooks& hooks);
     SdState state() const { return state_; }
     const SdPaths& paths() const { return p_; }
+    SdIo& io() { return io_; }
+    void set_clock(std::function<int64_t()> c) { clock_ = std::move(c); }
     void reconcile();
     bool mount();
-    int release(bool force);
     bool export_card();
     bool unexport(bool remount, bool quiet);
+    bool clearing() const { return clearing_; }
+    bool clear_refused() const { return clear_refused_; }
     void check();
+    void poll();
+    bool pending() const { return state_ == SdState::Releasing || state_ == SdState::Mounting || io_.busy(); }
     void uevent(const Uevent& e);
     void retry();
     int format();
@@ -139,7 +190,9 @@ public:
     bool checkable() const { return formattable() && !checking(); }
     int check_card();
     void stop_check();
-    void closed();
+    void cancel();
+    void abort();
+    void power_release(int64_t bound_ms);
     std::string card_id() const;
     void park() { parked_ = true; }
     std::string disk() const;
@@ -147,31 +200,62 @@ public:
     bool lun_empty(std::string* value = nullptr) const;
     bool mounted(MountLine* m = nullptr) const;
     bool busy() const;
-    void resolve();
+    bool releasing() const;
+    SdThen releasing_then() const { return then_; }
     const char* card_dir() const { return dir_; }
 
 private:
+    enum class Phase { Hold, Flush, Tail, Lun, Rename };
+    enum class Mstep { Wait, Probe, Node, Volume, Mount, Tail };
+    enum class Adopt { None, Boot, Check, Kept };
+
     bool observe();
     void set(SdState s);
     int dir_kind() const;
     void tidy();
     void pull();
     void lost();
-    void resolve(const MountLine& m, bool live);
+    void io(const char* name, std::function<void(SysOps&, SdJob&)> run, std::function<void(SdJob&)> after);
+    void io_done();
+    void abandon();
+    void stray_lun();
+    int64_t now() const { return clock_(); }
+    bool begin_release(SdThen t);
+    void advance_release();
+    void release_timeout();
+    void flush_done(SdJob& j);
+    void release_tail();
+    void lun_done(SdJob& j, const std::string& v);
+    int format_tail();
+    void back_mounted();
+    void then_note();
+    void begin_mount(Adopt a = Adopt::None);
+    void advance_mount();
+    void mount_prepare();
+    void probe_done(SdJob& j);
+    void node_ready();
+    void volume_done(SdJob& j);
+    void mount_done(SdJob& j, const std::vector<std::pair<std::string, MountOpts>>& tries, bool need);
+    void adopt_done(SdJob& j, bool rw);
+    void dirs(bool rw, bool n_dir, bool o_dir, int shared, int err, bool live);
+    void rename_done(int e);
+    void format_note(bool ok);
+    void finish_mount();
+    void mount_exit(SdState s);
+    bool reader_in_d();
+    void resolve_live(const MountLine& m);
     void dead_retry(bool present);
-    int try_mount(const std::string& src, unsigned long flags);
-    bool part_ready(const std::string& disk);
     bool part_node(const std::string& disk, unsigned* maj, unsigned* min) const;
     bool mount_dev(unsigned* maj, unsigned* min) const;
     DevMatch dev_match(const std::string& disk) const;
     bool is_child(pid_t pid, const char* bin, const std::string& part) const;
     pid_t find_child(const char* bin, const std::string& part) const;
     bool is_mkfs(pid_t pid, const std::string& part) const { return is_child(pid, board::kMkfs, part); }
-    bool wants_check(const std::string& disk, const std::string& part);
+    bool wants_check(const std::string& disk, int vol_rc, const FatVolume& v);
     bool start_check(const std::string& part);
     void reap_checks();
     void check_end();
-    bool remount_rw();
+    void remount_rw(std::function<void(bool)> after);
     void opened();
     bool appendable() const;
     void record(const std::string& rest);
@@ -181,22 +265,41 @@ private:
     void check_note(SdNote n, bool always);
     bool orphan();
     void formatted(int code);
-    bool board_label() const;
 
     SdPaths p_;
     SysOps& ops_;
     SdHooks& hooks_;
+    SdIo io_;
+    std::function<int64_t()> clock_;
+    std::function<void(SdJob&)> after_;
+    std::deque<std::pair<std::shared_ptr<SdJob>, std::function<void(SdJob&)>>> waiting_;
+    int64_t io_at_ = 0;
+    bool io_late_ = false;
     SdState state_ = SdState::CardOut;
-    std::string disk_, last_disk_, dir_key_;
+    std::string disk_, last_disk_, dir_key_, saved_key_, rename_key_;
     const char* dir_;
     MountLine cap_;
     bool have_cap_ = false, parked_ = false, kick_ = false, last_present_ = false, mount_failed_ = false;
     bool busy_logged_ = false, ro_noted_ = false, ro_by_check_ = false, forced_ = false, check_own_ = false;
-    bool have_vol_ = false;
+    bool have_vol_ = false, left_ = true, clearing_ = false, clear_refused_ = false, detaching_ = false;
+    bool detached_present_ = false, held_logged_ = false;
     FatVolume vol_;
     pid_t mkfs_ = 0, orphan_ = 0, check_ = 0;
     int64_t check_until_ = 0;
+    bool restart_check_ = false;
     std::vector<pid_t> stopped_;
+    SdThen then_ = SdThen::Export;
+    Phase phase_ = Phase::Hold;
+    int64_t deadline_ = 0;
+    bool ui_end_ = false, cancel_ = false;
+    Mstep mstep_ = Mstep::Wait;
+    Adopt adopt_ = Adopt::None;
+    pid_t boot_run_ = 0;
+    int64_t mount_at_ = 0, d_at_ = 0, node_at_ = 0;
+    bool d_logged_ = false, d_wait_ = false, mount_logged_ = false, label_ok_ = false, boot_end_ = false;
+    int part_tries_ = 0;
+    int fmt_note_ = -1;
+    std::string part_;
 };
 
 }

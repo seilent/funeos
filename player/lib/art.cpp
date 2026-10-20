@@ -1051,6 +1051,7 @@ void ArtService::stop()
     {
         std::lock_guard<std::mutex> l(mu_);
         quit_ = true;
+        holding_ = true;
     }
     cv_.notify_all();
     if (th_.joinable())
@@ -1089,50 +1090,86 @@ void ArtService::set_card(const std::string& root)
 {
     std::lock_guard<std::mutex> l(mu_);
     card_root_ = root;
-    card_dir_ = root + "/" + kCardDir;
+    card_dir_ = want_dir_ = root + "/" + kCardDir;
 }
 
 void ArtService::set_card_dir(const std::string& dir)
 {
-    std::lock_guard<std::mutex> l(mu_);
-    if (dir == card_dir_)
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        want_dir_ = dir;
+        if (!th_.joinable() || sync_) {
+            apply_dir();
+            return;
+        }
+        dir_pending_ = true;
+    }
+    cv_.notify_all();
+}
+
+void ArtService::apply_dir()
+{
+    dir_pending_ = false;
+    if (want_dir_ == card_dir_)
         return;
     if (!root_.empty() && root_ == card_dir_ + "/art") {
-        root_ = dir + "/art";
+        root_ = want_dir_ + "/art";
         if (artists_) {
             store_.close();
             store_.open(root_, bd_w_, bd_h_, chunk_, max_bytes_, cap_);
+            reindex_ = true;
         }
     }
-    card_dir_ = dir;
+    card_dir_ = want_dir_;
 }
 
 std::string ArtService::card_dir()
 {
     std::lock_guard<std::mutex> l(mu_);
-    return card_dir_;
+    return want_dir_;
 }
 
-void ArtService::hold(bool on)
+void ArtService::hold(bool on, HoldKind kind, bool left)
 {
-    std::unique_lock<std::mutex> l(mu_);
-    origin_flush_ = on && !held_ && artists_ && th_.joinable();
-    held_ = on;
-    holding_ = on;
-    if (on) {
-        prune_due_ = false;
-        prune_ = ArtistKeys{};
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        held_ = on;
+        holding_ = on || quit_;
+        if (!on) {
+            if (left) {
+                clear_ = reindex_ = artists_;
+                rerun_ = incomplete_logged_ = false;
+            } else if (rerun_) {
+                reindex_ = artists_;
+                rerun_ = false;
+            }
+            stat_due_ = upd_sweep_ = true;
+        } else {
+            gen_++;
+            gone_ = kind == HoldKind::Gone;
+            prune_due_ = false;
+            prune_ = ArtistKeys{};
+            card_known_ = false;
+            if (!th_.joinable() || sync_) {
+                bool posted = settle();
+                if (artists_) {
+                    if (sync_ && !gone_)
+                        store_.flush_origins();
+                    store_.close();
+                }
+                active_push_ = 0;
+                ack_ = gen_.load();
+                if (posted)
+                    wake();
+            }
+        }
     }
     cv_.notify_all();
-    if (!on) {
-        reindex_ = artists_;
-        stat_due_ = upd_sweep_ = true;
-        return;
-    }
-    cv_.wait(l, [this] { return !busy_ && !origin_flush_; });
-    if (sync_ && artists_)
-        store_.flush_origins();
-    card_known_ = false;
+}
+
+bool ArtService::settle()
+{
+    bool posted = false;
     if (!lrcs_.empty() || !gets_.empty() || !upds_.empty()) {
         for (const LrcJob& j : lrcs_)
             lrc_busy(j);
@@ -1146,17 +1183,17 @@ void ArtService::hold(bool on)
             upd_busy(j);
         }
         upds_.clear();
-        wake();
+        posted = true;
     }
     if (upd_.active) {
         UpdJob a;
         a.kind = UpdJob::Data;
         upd_busy(a);
-        wake();
+        posted = true;
     }
     if (!artists_)
-        return;
-    bool posted = !pushes_.empty() || store_.pushing();
+        return posted;
+    posted = posted || !pushes_.empty() || store_.pushing();
     for (const PushJob& j : pushes_)
         if (j.kind != PushJob::Data)
             push_busy(j);
@@ -1168,11 +1205,7 @@ void ArtService::hold(bool on)
         a.push = active_push_;
         push_busy(a);
     }
-    store_.close();
-    active_push_ = 0;
-    l.unlock();
-    if (posted)
-        wake();
+    return posted;
 }
 
 bool ArtService::take(ArtResult& r)
@@ -2125,25 +2158,27 @@ void ArtService::log_timing(int64_t now, bool all)
 
 void ArtService::run()
 {
+    tid_ = self_tid();
     lower_priority(10, true);
     {
         std::unique_lock<std::mutex> l(mu_);
         for (;;) {
-            cv_.wait(l, [this] { return quit_ || !held_ || origin_flush_; });
+            if (dir_pending_)
+                apply_dir();
+            if (held_)
+                ack_ = gen_.load();
             if (quit_)
                 return;
             if (!held_)
                 break;
-            origin_flush_ = false;
-            cv_.notify_all();
+            cv_.wait(l, [this] { return quit_ || !held_ || ack_.load() != gen_.load() || dir_pending_; });
         }
         busy_ = true;
     }
     recover();
-    if (artists_) {
-        store_.reset();
-        publish_keys();
-        wake();
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        reindex_ = reindex_ || artists_;
     }
     for (;;) {
         Job j;
@@ -2156,7 +2191,7 @@ void ArtService::run()
         uint64_t bk = 0;
         uint32_t bc = 0;
         int task = 0;
-        bool read = false, scan = false;
+        bool read = false, scan = false, clear = false;
         ArtistKeys pk;
         if (hits_.n || misses_.n || fails_.n)
             log_timing(mono_ns(), false);
@@ -2166,7 +2201,7 @@ void ArtService::run()
             busy_ = false;
             cv_.notify_all();
             auto ready = [this] {
-                return quit_ || (held_ && origin_flush_) ||
+                return quit_ || dir_pending_ || (held_ && ack_.load() != gen_.load()) ||
                        ((!jobs_.empty() || !reads_.empty() || !deferred_.empty() || !pushes_.empty() || bd_pending_ ||
                          bd_keep_ || reindex_ || prune_due_ || stat_due_ || !lrcs_.empty() || !gets_.empty() ||
                          !upds_.empty() || upd_sweep_) &&
@@ -2183,8 +2218,27 @@ void ArtService::run()
             }
             if (quit_)
                 break;
-            if ((held_ && origin_flush_) || (idle && !held_)) {
-                origin_flush_ = false;
+            if (dir_pending_)
+                apply_dir();
+            if (held_ && ack_.load() != gen_.load()) {
+                uint32_t g = gen_.load();
+                bool release = !gone_;
+                bool posted = settle();
+                busy_ = true;
+                l.unlock();
+                if (posted)
+                    wake();
+                if (artists_) {
+                    if (release)
+                        store_.flush_origins();
+                    store_.close();
+                }
+                l.lock();
+                active_push_ = 0;
+                ack_ = g;
+                continue;
+            }
+            if (idle && !held_) {
                 busy_ = true;
                 l.unlock();
                 store_.flush_origins();
@@ -2192,6 +2246,8 @@ void ArtService::run()
             }
             if (reindex_) {
                 reindex_ = false;
+                clear = clear_;
+                clear_ = false;
                 task = 1;
             } else if (prune_due_) {
                 pk = std::move(prune_);
@@ -2255,8 +2311,24 @@ void ArtService::run()
             }
         }
         if (task == 1) {
-            store_.reset();
-            publish_keys();
+            if (clear && !store_.entries().empty()) {
+                store_.clear();
+                publish_keys();
+            }
+            Rebuild r = store_.reset(&holding_, &opts_);
+            if (r == Rebuild::Complete) {
+                publish_keys();
+            } else {
+                std::lock_guard<std::mutex> l(mu_);
+                if (r == Rebuild::Cut && !held_ && !quit_)
+                    reindex_ = true;
+                else
+                    rerun_ = true;
+                if (r == Rebuild::Incomplete && !incomplete_logged_) {
+                    incomplete_logged_ = true;
+                    fprintf(stderr, "funeos: art index incomplete: %s\n", store_.error().c_str());
+                }
+            }
         } else if (task == 2) {
             push_job(pj);
         } else if (task == 3) {

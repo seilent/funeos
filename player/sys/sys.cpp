@@ -1,9 +1,12 @@
 #include "sys.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <unistd.h>
 
 #include "../board/board.h"
 #include "../core/log.h"
+#include "../lib/util.h"
 
 namespace fd {
 
@@ -52,11 +55,37 @@ bool Sys::open() { return sock_.open(); }
 void Sys::start(int64_t now)
 {
     batt_.start(now);
+    std::string rel = trim(read_small(sd_.paths().release));
+    ::unlink(sd_.paths().release.c_str());
     sd_.reconcile();
-    if (sd_.state() == SdState::Mounted)
-        r_.resume();
     log_info("funeos: sd start %s, disk %s\n", sd_state_name(sd_.state()), sd_.disk().c_str());
+    if (!rel.empty())
+        died(rel.substr(0, rel.find(' ')));
     tick(now);
+}
+
+void Sys::died(const std::string& then)
+{
+    if (sd_.state() == SdState::Exported || sd_.state() == SdState::Formatting)
+        return;
+    fprintf(stderr, "funeos: sd release died in the previous run (%s)\n", then.c_str());
+    if (then == sd_then_name(SdThen::Export)) {
+        note(SdNote::ExportFailed);
+        if (usb_.answer().empty())
+            usb_.keep_playing();
+    } else if (then == sd_then_name(SdThen::Format)) {
+        note(SdNote::FormatFailed);
+    } else if (then == sd_then_name(SdThen::Check)) {
+        note(SdNote::NotChecked);
+    }
+}
+
+std::vector<SdTask> Sys::unheld()
+{
+    std::vector<SdTask> v = r_.unheld();
+    if (upt_.running())
+        v.push_back({"update", 0});
+    return v;
 }
 
 void Sys::push(const SysEvent& e)
@@ -90,6 +119,7 @@ void Sys::dispatch(const Uevent& e)
 
 void Sys::on_uevent()
 {
+    next_ = 0;
     Uevent e;
     while (sock_.next(e))
         dispatch(e);
@@ -168,12 +198,14 @@ void Sys::poll_update()
 bool Sys::update_check()
 {
     upt_ok_ = false;
+    if (card_changing())
+        return false;
     return upt_.start(upt_path_);
 }
 
 bool Sys::update_run()
 {
-    if (sd_.state() == SdState::Exported || poweroff_)
+    if (sd_.state() == SdState::Exported || card_changing() || poweroff_)
         return false;
     UptStamp now;
     if (!upt_ok_ || !upt_stamp(upt_path_, now) || !(now == upt_stamp_)) {
@@ -192,18 +224,33 @@ bool Sys::update_run()
 void Sys::tick(int64_t now)
 {
     poll_update();
-    if (now < next_ || poweroff_)
+    if (poweroff_)
         return;
-    next_ = now + 1000;
-    sd_.check();
-    usb_.poll();
-    if (polls_++ % 5 == 0)
-        batt_.poll(now);
+    r_.poll();
+    if (sd_.pending())
+        sd_.poll();
+    if (power_wait_ && !sd_.clearing()) {
+        power_wait_ = false;
+        if (sd_.state() != SdState::Exported) {
+            sd_.abort();
+            poweroff_ = true;
+            return;
+        }
+    }
+    if (now >= check_at_) {
+        check_at_ = now + 1000;
+        sd_.check();
+        usb_.poll();
+        if (polls_++ % 5 == 0)
+            batt_.poll(now);
+    }
     collect();
+    next_ = sd_.pending() || power_wait_ ? std::min(check_at_, now + 50) : check_at_;
 }
 
 bool Sys::usb_storage(bool from_dialog)
 {
+    next_ = 0;
     bool ok = usb_.storage(from_dialog);
     collect();
     return ok;
@@ -211,6 +258,7 @@ bool Sys::usb_storage(bool from_dialog)
 
 bool Sys::set_usb_mode(UsbMode m, bool user)
 {
+    next_ = 0;
     bool ok = usb_.set_row(m, user);
     collect();
     return ok;
@@ -218,6 +266,7 @@ bool Sys::set_usb_mode(UsbMode m, bool user)
 
 bool Sys::leave_storage(UsbLeave why)
 {
+    next_ = 0;
     bool ok = usb_.leave(why);
     collect();
     return ok;
@@ -232,7 +281,13 @@ PowerOff Sys::power_off(bool confirmed)
             return PowerOff::NeedConfirm;
         if (!usb_.leave(UsbLeave::PowerOff))
             return PowerOff::Refused;
+        if (sd_.clearing()) {
+            power_wait_ = true;
+            next_ = 0;
+            return PowerOff::Started;
+        }
     }
+    sd_.abort();
     poweroff_ = true;
     return PowerOff::Started;
 }
@@ -243,6 +298,7 @@ void Sys::power_off_now(bool battery)
         return;
     if (sd_.state() == SdState::Exported)
         sd_.unexport(false, true);
+    sd_.abort();
     poweroff_ = true;
 }
 

@@ -52,22 +52,26 @@ void Persist::stop()
         th_.join();
 }
 
-bool Persist::held(const std::string& path) const
+bool Persist::under(const std::string& path) const
 {
     return !held_.empty() && path.compare(0, held_.size(), held_) == 0;
 }
 
-void Persist::hold(const std::string& prefix)
+void Persist::hold(const std::string& prefix, HoldKind kind)
 {
-    std::unique_lock<std::mutex> l(mu_);
+    std::lock_guard<std::mutex> l(mu_);
     held_ = prefix;
+    holding_ = !prefix.empty();
     if (prefix.empty())
         return;
+    gen_++;
+    gone_ = kind == HoldKind::Gone;
     for (const Job& j : q_)
-        if (held(j.path))
+        if (under(j.path))
             fail(j);
-    q_.erase(std::remove_if(q_.begin(), q_.end(), [this](const Job& j) { return held(j.path); }), q_.end());
-    cv_.wait(l, [this] { return !held(busy_); });
+    q_.erase(std::remove_if(q_.begin(), q_.end(), [this](const Job& j) { return under(j.path); }), q_.end());
+    if (!under(busy_))
+        ack_ = gen_.load();
 }
 
 uint64_t Persist::push(Job j)
@@ -76,7 +80,7 @@ uint64_t Persist::push(Job j)
     {
         std::lock_guard<std::mutex> l(mu_);
         seq = j.seq = next_++;
-        if (held(j.path)) {
+        if (under(j.path)) {
             fail(j);
             return seq;
         }
@@ -159,6 +163,7 @@ uint64_t Persist::remove(const std::string& path, const std::string& keep)
 
 void Persist::run()
 {
+    tid_ = self_tid();
     lower_priority(5, false);
     std::unique_lock<std::mutex> l(mu_);
     for (;;) {
@@ -197,10 +202,12 @@ void Persist::run()
             }
         }
         l.lock();
-        if (!ok)
+        if (!ok || (gone_ && under(j.path)))
             fail(j);
         busy_.clear();
         busy_seq_ = 0;
+        if (!held_.empty())
+            ack_ = gen_.load();
         cv_.notify_all();
     }
 }

@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <deque>
 #include <string>
+#include <vector>
 
 #include "battery.h"
 #include "sd.h"
@@ -14,8 +15,11 @@ namespace fd {
 class SysReaders {
 public:
     virtual ~SysReaders() {}
-    virtual void quiesce() = 0;
-    virtual void resume() = 0;
+    virtual void hold(HoldKind k) = 0;
+    virtual bool held() = 0;
+    virtual std::vector<SdTask> unheld() = 0;
+    virtual void resume(bool left) = 0;
+    virtual void poll() = 0;
     virtual void rescan() = 0;
     virtual void pause_at(SdStep s) = 0;
     virtual void card_dir(const std::string& name) = 0;
@@ -46,6 +50,12 @@ public:
     bool take(SysEvent& e);
 
     SdState sd_state() const { return sd_.state(); }
+    bool releasing() const { return sd_.releasing(); }
+    SdThen releasing_then() const { return sd_.releasing_then(); }
+    bool card_changing() const
+    {
+        return sd_.state() == SdState::Releasing || sd_.state() == SdState::Mounting;
+    }
     SdMachine& sd() { return sd_; }
     bool usb_configured() const { return usb_.configured(); }
     bool usb_offered() const { return usb_.offered(); }
@@ -62,14 +72,26 @@ public:
     bool usb_armed() const { return usb_.armed(); }
     bool needs_confirm() const { return sd_.state() == SdState::Exported; }
     bool leave_storage(UsbLeave why);
-    void retry() { sd_.retry(); }
+    void retry()
+    {
+        sd_.retry();
+        next_ = 0;
+    }
     bool formattable() const { return sd_.formattable(); }
     std::string card_id() const { return sd_.card_id(); }
     bool formatting() const { return sd_.state() == SdState::Formatting; }
-    int format() { return sd_.format(); }
+    int format()
+    {
+        next_ = 0;
+        return sd_.format();
+    }
     bool checkable() const { return sd_.checkable(); }
     bool checking() const { return sd_.checking(); }
-    int check_card() { return sd_.check_card(); }
+    int check_card()
+    {
+        next_ = 0;
+        return sd_.check_card();
+    }
     void on_child() { sd_.child(); }
     PowerOff power_off(bool confirmed);
     void power_off_now(bool battery);
@@ -86,13 +108,15 @@ public:
     bool battery_ok() const;
 
 private:
-    void quiesce() override
+    void hold(HoldKind k) override
     {
-        upt_.stop();
+        upt_.cancel();
         upt_ok_ = false;
-        r_.quiesce();
+        r_.hold(k);
     }
-    void resume() override { r_.resume(); }
+    bool held() override { return !upt_.running() && r_.held(); }
+    std::vector<SdTask> unheld() override;
+    void resume(bool left) override { r_.resume(left); }
     void rescan() override { r_.rescan(); }
     void drain() override;
     void step(SdStep s) override { r_.pause_at(s); }
@@ -104,6 +128,7 @@ private:
     void collect();
     void poll_update();
     void update_note(UpdateNote n, const char* why);
+    void died(const std::string& then);
 
     SysReaders& r_;
     SdMachine sd_;
@@ -112,9 +137,9 @@ private:
     UeventSocket sock_;
     std::deque<Uevent> pending_;
     std::deque<SysEvent> ev_;
-    int64_t next_ = 0;
+    int64_t next_ = 0, check_at_ = 0;
     int polls_ = 0;
-    bool poweroff_ = false, recovery_ = false;
+    bool poweroff_ = false, recovery_ = false, power_wait_ = false;
     std::string upt_path_;
     UptChecker upt_;
     UptStamp upt_stamp_;

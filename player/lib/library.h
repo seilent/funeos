@@ -37,6 +37,8 @@ public:
     void stop();
     void rescan();
     void hold(bool on);
+    bool held() const { return holding_.load() && ack_.load() == gen_.load(); }
+    pid_t tid() const { return tid_.load(); }
     int event_fd() const { return efd_; }
     std::shared_ptr<const Snapshot> take(std::vector<uint32_t>* newest = nullptr,
                                          std::shared_ptr<const Folders>* folders = nullptr,
@@ -71,6 +73,9 @@ private:
     std::atomic<bool> cancel_{false};
     std::atomic<bool> scanning_{false};
     std::atomic<int> found_{0};
+    std::atomic<bool> holding_{false};
+    std::atomic<uint32_t> gen_{0}, ack_{0};
+    std::atomic<pid_t> tid_{0};
     int efd_ = -1;
 };
 

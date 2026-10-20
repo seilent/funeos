@@ -61,7 +61,7 @@ private:
     UsbMode row_;
     std::string state_;
     int gone_ = 0;
-    bool dialog_ = false, dock_file_ = false, unplug_error_ = false, failed_ = false;
+    bool dialog_ = false, dock_file_ = false, unplug_error_ = false, failed_ = false, row_set_ = false;
     bool fb_want_ = true, fb_failed_ = false;
     int fb_written_ = -1;
     int tries_ = 0, watch_ = 0;

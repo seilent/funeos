@@ -385,6 +385,10 @@ void PrefStore::load()
 {
     std::vector<uint8_t> in;
     p_ = read_file(path(), in, 1u << 16) ? parse_prefs(std::string(in.begin(), in.end())) : Prefs{};
+    const std::string old = "/data/flatdap/";
+    for (std::string* v : {&p_.eq[0], &p_.eq[1], &p_.eq_preset[0], &p_.eq_preset[1]})
+        if (v->compare(0, old.size(), old) == 0)
+            *v = dir_ + "/" + v->substr(old.size());
     dirty_ = false;
 }
 

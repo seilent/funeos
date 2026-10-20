@@ -41,7 +41,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "12"},
+    {"minor", "13"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -71,8 +71,9 @@ inline constexpr Const kConsts[] = {
     {"lrcMaxBytes", "15360"},
     {"updChunk", "16320"},
     {"lyrLineMax", "4096"},
+    {"searchMaxBytes", "256"},
 };
-inline constexpr int kConstCount = 33;
+inline constexpr int kConstCount = 34;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -111,8 +112,9 @@ inline constexpr Code kFeatures[] = {
     {"eqPass", 17},
     {"outputKinds", 18},
     {"rowConfirm", 19},
+    {"search", 20},
 };
-inline constexpr int kFeatureCount = 20;
+inline constexpr int kFeatureCount = 21;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -161,6 +163,9 @@ inline constexpr EnumValue kEnums[] = {
     {"VIEW", 5, "playlists"},
     {"VIEW", 6, "folders"},
     {"VIEW", 7, "favorites"},
+    {"VIEW", 8, "searchArtists"},
+    {"VIEW", 9, "searchAlbums"},
+    {"VIEW", 10, "searchSongs"},
     {"TRANSPORT_CMD", 0, "toggle"},
     {"TRANSPORT_CMD", 1, "play"},
     {"TRANSPORT_CMD", 2, "pause"},
@@ -204,7 +209,7 @@ inline constexpr EnumValue kEnums[] = {
     {"IMG_ORIGIN", 0, "library"},
     {"IMG_ORIGIN", 1, "phone"},
 };
-inline constexpr int kEnumCount = 88;
+inline constexpr int kEnumCount = 91;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -531,7 +536,7 @@ inline constexpr int kTagCount = 278;
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 12;
+inline constexpr int64_t minor = 13;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -561,6 +566,7 @@ inline constexpr int64_t artMinPx = 64;
 inline constexpr int64_t lrcMaxBytes = 15360;
 inline constexpr int64_t updChunk = 16320;
 inline constexpr int64_t lyrLineMax = 4096;
+inline constexpr int64_t searchMaxBytes = 256;
 
 namespace err {
 inline constexpr uint8_t unknown = 1;
@@ -598,6 +604,7 @@ inline constexpr int eqGraphic = 16;
 inline constexpr int eqPass = 17;
 inline constexpr int outputKinds = 18;
 inline constexpr int rowConfirm = 19;
+inline constexpr int search = 20;
 }
 
 namespace msg {
@@ -705,6 +712,9 @@ inline constexpr uint8_t albumTracks = 4;
 inline constexpr uint8_t playlists = 5;
 inline constexpr uint8_t folders = 6;
 inline constexpr uint8_t favorites = 7;
+inline constexpr uint8_t searchArtists = 8;
+inline constexpr uint8_t searchAlbums = 9;
+inline constexpr uint8_t searchSongs = 10;
 }
 namespace TRANSPORT_CMD {
 inline constexpr uint8_t toggle = 0;

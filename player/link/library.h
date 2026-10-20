@@ -1,11 +1,13 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "../lib/folders.h"
 #include "../lib/playlists.h"
+#include "../lib/search.h"
 
 namespace fd {
 
@@ -17,6 +19,7 @@ struct LinkLib {
     std::shared_ptr<const Folders> folders;
     std::shared_ptr<const PlaylistSet> lists;
     std::vector<uint32_t> favorites;
+    std::function<std::shared_ptr<const SearchHits>(const std::string&)> search;
 };
 
 struct LinkRow {
@@ -36,6 +39,7 @@ public:
 private:
     void track_row(uint32_t t, LinkRow& out) const;
     void album_row(uint32_t a, LinkRow& out) const;
+    void artist_row(uint32_t a, LinkRow& out) const;
     void group_row(const std::string& name, const std::string& key, const std::vector<uint32_t>& tracks,
                    LinkRow& out) const;
 
@@ -45,6 +49,7 @@ private:
     uint32_t total_ = 0, item_ = kNone;
     const Playlist* list_ = nullptr;
     std::vector<uint32_t> albums_, tracks_;
+    std::shared_ptr<const SearchHits> hits_;
 };
 
 std::string link_id(uint64_t id);

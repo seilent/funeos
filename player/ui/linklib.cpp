@@ -13,6 +13,7 @@ LinkLib App::link_lib() const
         return l;
     l.snap = player_->library();
     l.folders = hub_.folders();
+    l.search = [this](const std::string& q) { return search_hits(q); };
     l.lists = shown_lists_;
     if (favs_ && favs_->ready())
         l.favorites = favs_->list().tracks;

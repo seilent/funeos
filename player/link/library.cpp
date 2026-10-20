@@ -83,6 +83,7 @@ uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& pare
     list_ = nullptr;
     albums_.clear();
     tracks_.clear();
+    hits_.reset();
     if (!s_)
         return proto::err::noLibrary;
     const Snapshot& s = *s_;
@@ -154,6 +155,18 @@ uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& pare
         total_ = f->dir(item_).children + f->dir(item_).own;
         return 0;
     }
+    case v::searchArtists:
+    case v::searchAlbums:
+    case v::searchSongs:
+        if (parent.size() > (size_t)proto::searchMaxBytes)
+            return proto::err::badValue;
+        hits_ = lib.search ? lib.search(parent) : nullptr;
+        if (!hits_)
+            return proto::err::busy;
+        total_ = (uint32_t)(view == v::searchArtists  ? hits_->artists.size()
+                            : view == v::searchAlbums ? hits_->albums.size()
+                                                      : hits_->songs.size());
+        return 0;
     case v::favorites:
         for (uint32_t t : lib.favorites)
             if (t < s.tracks())
@@ -185,6 +198,24 @@ void LinkView::album_row(uint32_t a, LinkRow& out) const
     out.key = out.has_first ? link_id(out.first) : std::string();
 }
 
+void LinkView::artist_row(uint32_t ai, LinkRow& out) const
+{
+    const Snapshot& s = *s_;
+    const LibArtist& a = s.artist(ai);
+    out.name = out.key = s.str(a.name);
+    out.count = a.count;
+    out.has_first = a.count > 0;
+    out.first = out.has_first ? s.track(s.artist_track(a.first)).id : 0;
+    if (out.has_first) {
+        std::vector<std::string> names, mbids;
+        link_artists(s, s.artist_track(a.first), names, mbids);
+        uint64_t key = artist_key(out.name);
+        for (size_t k = 0; k < mbids.size() && out.mbid.empty(); k++)
+            if (artist_key(names[k]) == key)
+                out.mbid = mbids[k];
+    }
+}
+
 void LinkView::group_row(const std::string& name, const std::string& key, const std::vector<uint32_t>& tracks,
                          LinkRow& out) const
 {
@@ -209,22 +240,18 @@ void LinkView::row(uint32_t i, LinkRow& out) const
         return;
     const Snapshot& s = *s_;
     switch (view_) {
-    case v::artists: {
-        const LibArtist& a = s.artist(s.artist_order(i));
-        out.name = out.key = s.str(a.name);
-        out.count = a.count;
-        out.has_first = a.count > 0;
-        out.first = out.has_first ? s.track(s.artist_track(a.first)).id : 0;
-        if (out.has_first) {
-            std::vector<std::string> names, mbids;
-            link_artists(s, s.artist_track(a.first), names, mbids);
-            uint64_t key = artist_key(out.name);
-            for (size_t k = 0; k < mbids.size() && out.mbid.empty(); k++)
-                if (artist_key(names[k]) == key)
-                    out.mbid = mbids[k];
-        }
+    case v::artists:
+        artist_row(s.artist_order(i), out);
         return;
-    }
+    case v::searchArtists:
+        artist_row(hits_->artists[i], out);
+        return;
+    case v::searchAlbums:
+        album_row(hits_->albums[i], out);
+        return;
+    case v::searchSongs:
+        track_row(hits_->songs[i], out);
+        return;
     case v::albums:
         album_row(s.album_order(i), out);
         return;
@@ -294,6 +321,22 @@ std::vector<uint32_t> LinkView::tracks() const
         return out;
     case v::folders:
         return item_ == kNone ? out : lib_->folders->tracks(item_);
+    case v::searchArtists:
+        for (uint32_t ai : hits_->artists) {
+            const LibArtist& a = s.artist(ai);
+            for (uint32_t k = 0; k < a.count; k++)
+                out.push_back(s.artist_track(a.first + k));
+        }
+        return out;
+    case v::searchAlbums:
+        for (uint32_t al : hits_->albums) {
+            const LibAlbum& a = s.album(al);
+            for (uint32_t k = 0; k < a.count; k++)
+                out.push_back(s.album_track(a.first + k));
+        }
+        return out;
+    case v::searchSongs:
+        return hits_->songs;
     default:
         return tracks_;
     }

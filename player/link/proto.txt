@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 12
+const minor 13
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -31,6 +31,7 @@ const artMinPx 64
 const lrcMaxBytes 15360
 const updChunk 16320
 const lyrLineMax 4096
+const searchMaxBytes 256
 err unknown 1
 err badValue 2
 err busy 3
@@ -63,6 +64,7 @@ feature eqGraphic 16
 feature eqPass 17
 feature outputKinds 18
 feature rowConfirm 19
+feature search 20
 enum SOURCE 0 local
 enum SOURCE 1 phone
 enum OUTPUT 0 wired
@@ -109,6 +111,9 @@ enum VIEW 4 albumTracks
 enum VIEW 5 playlists
 enum VIEW 6 folders
 enum VIEW 7 favorites
+enum VIEW 8 searchArtists
+enum VIEW 9 searchAlbums
+enum VIEW 10 searchSongs
 enum TRANSPORT_CMD 0 toggle
 enum TRANSPORT_CMD 1 play
 enum TRANSPORT_CMD 2 pause

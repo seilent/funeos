@@ -41,6 +41,7 @@ UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const
     p.dock = dev_dir + "/dock";
     p.armed = dev_dir + "/usbswitch";
     p.start_ok = root + "/tmp/start.ok";
+    p.feedback = root + "/sys/class/uac_sa/uac_sa/dynamic_feedback";
     return p;
 }
 
@@ -71,6 +72,7 @@ void Usb::watchdog()
     if (!watch_ || --watch_ > 0 || bound())
         return;
     tries_ = 2;
+    failed_ = failed_ || mode() == UsbMode::Audio;
     fprintf(stderr, "funeos: usb udc unbound after the switch, adb alone\n");
     bind_set(UsbMode::Dock);
     if (bound() || guard_ > 0)
@@ -150,6 +152,33 @@ void Usb::poll()
         ev_.push_back({UsbEvent::Dialog});
     }
     apply();
+    feedback();
+}
+
+void Usb::set_feedback(bool on)
+{
+    fb_want_ = on;
+    feedback();
+}
+
+void Usb::feedback()
+{
+    if (!board::kUacFeedback)
+        return;
+    if (current() != UsbMode::Audio || !bound() || !exists(p_.feedback)) {
+        fb_written_ = -1;
+        fb_failed_ = false;
+        return;
+    }
+    int want = fb_want_ ? 1 : 0;
+    if (fb_written_ == want || fb_failed_)
+        return;
+    if (ops_.put(p_.feedback, want ? "1" : "0")) {
+        fb_failed_ = true;
+        fprintf(stderr, "funeos: usb dac feedback write failed\n");
+        return;
+    }
+    fb_written_ = want;
 }
 
 bool Usb::offered() const
@@ -190,6 +219,7 @@ bool Usb::set_row(UsbMode m, bool user)
     armed_ = armed_ || user || exists(p_.armed);
     if (user)
         tries_ = 0;
+    failed_ = false;
     row_ = armed_ ? m : UsbMode::Dock;
     apply();
     return true;
@@ -199,8 +229,8 @@ bool Usb::leave(UsbLeave why)
 {
     if (sd_.state() == SdState::Exported && !sd_.unexport(why != UsbLeave::PowerOff, false))
         return false;
-    if (why == UsbLeave::Dock || why == UsbLeave::Audio) {
-        row_ = why == UsbLeave::Dock ? UsbMode::Dock : UsbMode::Audio;
+    if (why == UsbLeave::Dock) {
+        row_ = UsbMode::Dock;
         apply();
     }
     return true;
@@ -229,6 +259,8 @@ int Usb::bind_set(UsbMode to)
     std::string g = p_.gadget, c = g + "/configs/c.1/", udc = udc_name();
     bool audio = to == UsbMode::Audio;
     int e = 0;
+    fb_written_ = -1;
+    fb_failed_ = false;
     if (fn && !exists(g + "/functions/" + fn))
         e = ops_.mkdir(g + "/functions/" + fn);
     if (fn && !exists(c + fn))
@@ -271,6 +303,7 @@ void Usb::gadget(UsbMode to, bool cls)
         watch_ = 3;
     if (cfs ? bind_set(to) : write_set(functions_of(to), cls, to == UsbMode::Audio)) {
         fprintf(stderr, "funeos: usb switch failed, falling back to adb\n");
+        failed_ = failed_ || to == UsbMode::Audio;
         if (cfs)
             bind_set(UsbMode::Dock);
         else
@@ -288,6 +321,7 @@ void Usb::apply()
     bool change = (current_ != mode() || !cls_ok) && (current_ != UsbMode::Storage || sd_.lun_empty());
     if (!change) {
         tries_ = 0;
+        failed_ = failed_ && mode() != UsbMode::Audio;
         return;
     }
     if (tried_mode_ != mode())

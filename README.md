@@ -58,7 +58,8 @@ Captured on the AP80.
 - Artist photos from the app as the now playing backdrop. Settings > Display > Artist photo. Long press the backdrop to block the photo or pick one on the phone
 - Wi-Fi join, 2.4 GHz, WPA2 or open (TempoTec V1). Settings > System > Wi-Fi
 - Wi-Fi networks from `wifi.txt` on the card root: `ssid=` and `password=` lines, a blank line between networks. Deleted after the import
-- USB storage, USB DAC
+- USB storage
+- USB DAC page: host rate and EQ, gain and USB DAC feedback on the TempoTec V1. Settings > System > USB mode > Audio
 - Format the SD card as FAT32. Settings > Library > Format card
 - The card is checked after an unclean removal, read only until the check ends. Settings > Library > Check card
 - A read only card shows CARD READ ONLY; repair it on a computer (USB STORAGE)
@@ -115,6 +116,7 @@ Hidizs AP80:
 | In-line remote | Previous, play/pause, next. Rewind and fast forward seek |
 
 With a phone or headset connected, the Bluetooth page closes only on play or the page title held 2 s, on both devices.
+The USB DAC page does the same with a host connected.
 
 Volume with the screen off (Settings > Power > Lock knob). Settings > Power > Play key is AP80 only.
 

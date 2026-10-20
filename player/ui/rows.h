@@ -67,6 +67,7 @@ int row_title_x64(Fonts& f, const Row& r, bool ring);
 bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx primary_alpha, bool focused = false,
                    fx press = kOne);
 void draw_focus_bar(Canvas& c, int y, fx pitch);
+bool draw_settings_row(Canvas& c, Fonts& f, const std::string& title, const std::string& value, int top, fx focus);
 Zoom tile_zoom(Rect t, fx press);
 void draw_art_tile(Canvas& c, const Image* img, Rect t, int border, const Zoom& z);
 void draw_letter_tile(Canvas& c, Rect t, int border, int border_a, const Zoom& z);

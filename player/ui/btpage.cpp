@@ -546,18 +546,10 @@ bool BtPage::settings_hit(fx x, fx y) const
 
 void BtPage::draw_settings(Canvas& c, bool hide_focus)
 {
-    int top = px(tok::contentTop), h = px(sz().settingsPitch);
+    int top = px(tok::contentTop);
     if (!hide_focus)
         draw_focus_bar(c, top, sz().settingsPitch);
-    TextStyle ts = sz().settingsItem.style(), vs = sz().settingsValue.style();
-    int asc = fonts_.ascent(ts.px);
-    int base = top + (h - asc - fonts_.descent(ts.px)) / 2 + asc;
-    int right64 = to64(tok::canvasW - tok::hubEdge);
-    int vx64 = right64 - fonts_.width64(vs, codec_.c_str());
-    bool ok = fonts_.draw(c, vs, codec_.c_str(), vx64, base, kWhite, alpha256(tok::settingsValueFocused));
-    ok = draw_clipped(c, fonts_, ts, "codec", to64(tok::hubEdge), base, alpha256(tok::type_settingsItem_alpha),
-                      {0, top, (vx64 >> 6) - px(tok::gutter), top + h}) && ok;
-    if (!ok)
+    if (!draw_settings_row(c, fonts_, "codec", codec_, top, kOne))
         retry_ = true;
 }
 

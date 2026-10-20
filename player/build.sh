@@ -157,13 +157,13 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp b
     sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
     ui/detail.cpp ui/eqpane.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp
     ui/keyboard.cpp ui/overlay.cpp ui/pages.cpp ui/pairpage.cpp ui/player.cpp ui/pledit.cpp ui/pulldown.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
-    ui/saver.cpp ui/settings.cpp ui/size.cpp ui/tiles.cpp ui/wifipage.cpp
+    ui/saver.cpp ui/settings.cpp ui/size.cpp ui/tiles.cpp ui/usbdacpage.cpp ui/wifipage.cpp
     ui/linkset.cpp ui/rowdesc.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
     tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp tests/cue_test.cpp tests/link_test.cpp tests/art_test.cpp
     tests/linkset_test.cpp tests/linklib_test.cpp tests/kbd_test.cpp tests/wifi_test.cpp tests/sleep_test.cpp
-    tests/dsp_test.cpp tests/led_test.cpp tests/search_test.cpp tests/fat_test.cpp)
+    tests/dsp_test.cpp tests/led_test.cpp tests/search_test.cpp tests/fat_test.cpp tests/usbdac_test.cpp)
 tools=(tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp tools/fatck.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
@@ -614,6 +614,10 @@ pd_list=(pulldown:100 pulldown:500 pulldown:500:home pulldown:500:bt pulldown:50
 [[ $board == v1 ]] && pd_list+=(pulldown:500:wifi)
 for r in "${pd_items[@]}"; do pd_list+=("pulldown:500:press:$r"); done
 shot_list+=("${pd_list[@]}")
+usbdac_list=(usbdac:500:host:none usbdac:500:host:connected usbdac:500:host:active usbdac:500:host:active:384000
+    usbdac:500:host:dop usbdac:500:host:failed usbdac:500:host:guard usbdac:500:pull:guard usbdac:500:eq usbdac:500:eq:edit)
+[[ $board == v1 ]] && usbdac_list+=(usbdac:500:settings usbdac:500:settings:gain usbdac:500:settings:feedback)
+shot_list+=("${usbdac_list[@]}")
 rowpress_large=()
 [[ $board == v1 ]] && for r in hubsongs hubsongsend artistsongs album queue playlists history favorites btphone bthead btarc btpulse \
     wifi; do
@@ -653,7 +657,7 @@ large_list=()
     nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard kb:500:kana kb:500:kanapetal "${wifi_list[@]}")
 
 [[ $board == v1 ]] && large_list+=("${search_list[@]}" "${lymode_list[@]}" "${lyind_list[@]}" "${lydim_list[@]}" "${lycue_list[@]}" "${lyslide_list[@]}"
-    "${ringpress_list[@]}" "${rowpress_large[@]}" "${pd_list[@]}")
+    "${ringpress_list[@]}" "${rowpress_large[@]}" "${pd_list[@]}" "${usbdac_list[@]}")
 
 big_list=(big-songs-9995=hub:songs:@#9997 big-songs-11110=hub:songs:@#11109 big-songs-4440=hub:songs:@#4439
     big-songs-end-play=hub:songs:@end:play big-album=album:2500:1:@end big-artist-songs=artist:2500:1:@end:songs

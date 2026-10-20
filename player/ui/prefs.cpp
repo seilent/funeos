@@ -166,6 +166,8 @@ std::string prefs_text(const Prefs& p)
     if (!board::kHasNav)
         kv("playKey", kPlayKeys[(int)p.play_key]);
     kv("usbMode", kUsbModes[(int)p.usb_mode]);
+    if (board::kUacFeedback)
+        kv("usbFeedback", p.usb_feedback ? "on" : "off");
     kv("eqHeadphones", p.eq[0]);
     kv("eqBluetooth", p.eq[1]);
     kv("eqModeHeadphones", p.eq_graphic[0] ? "graphic" : "parametric");
@@ -324,9 +326,12 @@ Prefs parse_prefs(const std::string& text)
                 if (v == kPlayKeys[i])
                     p.play_key = (PlayKey)i;
         } else if (k == "usbMode") {
-            for (int i = 0; i < 3; i++)
-                if (v == kUsbModes[i])
-                    p.usb_mode = (UsbMode)i;
+            for (UsbMode m : {UsbMode::Storage, UsbMode::Dock})
+                if (v == kUsbModes[(int)m])
+                    p.usb_mode = m;
+        } else if (k == "usbFeedback") {
+            if (board::kUacFeedback && (v == "on" || v == "off"))
+                p.usb_feedback = v == "on";
         } else if (k == "volumeLaw") {
             steps = v == "steps";
         } else if (!parse_int(v, n)) {

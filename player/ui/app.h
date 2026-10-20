@@ -40,12 +40,13 @@
 #include "settings.h"
 #include "syslink.h"
 #include "tiles.h"
+#include "usbdacpage.h"
 #include "wifipage.h"
 
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search };
+enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac };
 enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown };
 
 const char* phase_name(Phase p);
@@ -122,6 +123,10 @@ public:
     EqPage& eq_page() { return eq_; }
     EqPane* eq_pane();
     BtPage& bt_page() { return bt_page_; }
+    UsbDacPage& usb_dac_page() { return usb_dac_page_; }
+    void set_usb_dac(const UsbDacState& s) { usb_dac_ = s; }
+    bool usb_dac_scope() const;
+    bool usb_dac_on() const;
     PairPage& pair_page() { return pair_page_; }
     WifiPage& wifi_page() { return wifi_page_; }
     void set_wifi(WifiSend* s)
@@ -335,7 +340,7 @@ public:
     void cancel_exit();
     bool toast_visible() const { return toast_.visible(now_); }
     std::string toast_text() const { return toast_.artist() + " / " + toast_.title(); }
-    bool guarded(PageId id) const { return id == PageId::Bt; }
+    bool guarded(PageId id) const { return id == PageId::Bt || id == PageId::UsbDac; }
     bool exit_gated(PageId id) const;
     bool bt_glyph() const { return bt_glyph_; }
     bool battery_due(int64_t now) const { return status_shown() && (battery_at_ < 0 || now - battery_at_ >= kBatteryMs); }
@@ -484,7 +489,15 @@ private:
     bool clock_busy() const;
     void apply_prefs(const Prefs& p, int64_t now);
     void player_prefs(const Prefs& p);
-    void usb_mode_to(UsbMode m, int64_t now);
+    bool usb_mode_to(UsbMode m, int64_t now);
+    bool enter_usb_dac(int64_t now);
+    void usb_dac_take(int64_t now);
+    void leave_usb_dac(int64_t now);
+    void usb_dac_edge(int64_t now);
+    void usb_dac_act(UsbDacPage::Act a, int64_t now);
+    void usb_dac_rows();
+    void open_usb_dac_sheet(SettingsPage::Key k, int64_t now);
+    void guard_toast(PageId id, int64_t now);
     SettingsInfo settings_info() const;
     void apply_lists(int64_t now);
     void show_lists(int64_t now);
@@ -775,6 +788,10 @@ private:
     std::vector<std::pair<uint64_t, std::string>> deletes_;
     int64_t rescan_at_ = -1;
     BtPage bt_page_;
+    UsbDacPage usb_dac_page_;
+    UsbDacState usb_dac_;
+    bool usb_dac_sent_ = false, pending_usb_dac_ = false, usb_dac_leave_ = false;
+    int64_t usb_dac_rise_ = -1;
     PairPage pair_page_;
     WifiPage wifi_page_;
     WifiSend* wifi_send_ = nullptr;

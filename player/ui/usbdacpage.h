@@ -1,0 +1,111 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "../core/input.h"
+#include "../core/tween.h"
+#include "../gfx/canvas.h"
+#include "../gfx/font.h"
+#include "eqpane.h"
+#include "rows.h"
+
+namespace fd {
+
+struct UsbDacState {
+    bool configured = false, up = false, live = false, dop = false, failed = false;
+    uint32_t rate = 0;
+    bool operator==(const UsbDacState& o) const
+    {
+        return configured == o.configured && up == o.up && live == o.live && dop == o.dop && failed == o.failed &&
+               rate == o.rate;
+    }
+    bool operator!=(const UsbDacState& o) const { return !(*this == o); }
+};
+
+constexpr int64_t kUsbDacSwitchMs = 3000;
+
+class UsbDacPage {
+public:
+    enum class Act { None, Back, EqChanged, EqDelete, EqRename, EqBand, EqBandAdded, EqImport, EqPick, Gain, Feedback };
+    enum Pivot { Host, Eq, Settings };
+    struct SRow {
+        Act act = Act::None;
+        std::string title, value;
+        bool operator==(const SRow& o) const { return act == o.act && title == o.title && value == o.value; }
+    };
+
+    explicit UsbDacPage(Fonts& f) : fonts_(f), eq_(f) {}
+    void start();
+    void set_eq(EqStore* s) { eqs_ = s; }
+    void set_scratch(Surface s) { scratch_ = s; }
+    void open(int64_t now);
+    void set_state(const UsbDacState& s, int64_t rise, int64_t now);
+    void set_rows(const std::vector<SRow>& rows);
+    Act event(const Event& e, int64_t now);
+    void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
+    Rect update(Canvas& c, int64_t now);
+    bool step(int64_t now);
+    bool animating(int64_t now) const;
+    bool idle(int64_t now) const;
+    int64_t wake_at(int64_t now) const;
+    bool pressed_item() const { return pivot_ == Eq && eq_.pressed_item(); }
+    bool header_pressed() const;
+    void cancel_touch();
+    void land();
+    void invalidate() { dirty_ = true; }
+    int pivot() const { return pivot_; }
+    int pivots() const { return chrome_.pivots(); }
+    void switch_pivot(int p, int64_t now);
+    bool focus_on(Act a);
+    Act focus_act() const;
+    const std::vector<SRow>& rows() const { return rows_; }
+    const std::string& name() const { return name_; }
+    const std::string& state() const { return state_; }
+    EqPane& eq_pane() { return eq_; }
+    const EqPane& eq_pane() const { return eq_; }
+
+private:
+    struct Swap {
+        std::string shown, next;
+        int64_t at = -1;
+    };
+
+    void build(int64_t now);
+    void swap(const std::string& v, int64_t now);
+    fx swap_alpha(int64_t now) const;
+    void settle_swap(int64_t now);
+    bool unavailable(int64_t now) const;
+    Act eq_event(const Event& e, int64_t now);
+    void move_row(int to, int64_t now);
+    int row_hit(fx x, fx y) const;
+    void draw_content(Canvas& c, int64_t now, bool hide_focus);
+    void draw_host(Canvas& c, int64_t now, bool hide_focus);
+    void draw_settings(Canvas& c, int64_t now, bool hide_focus);
+    void draw_motion(Canvas& c, int64_t now);
+    pos64 list_offset() const { return pivot_ == Eq ? eq_.list().offset() : 0; }
+    Rect content_rect() const;
+
+    Fonts& fonts_;
+    Chrome chrome_;
+    PivotMotion motion_;
+    Surface scratch_;
+    int pivot_ = Host;
+    UsbDacState s_;
+    int64_t rise_ = -1;
+    bool shown_unavailable_ = false;
+    std::string name_, state_;
+    Swap state_swap_;
+    std::vector<SRow> rows_;
+    int focus_ = 0, prev_focus_ = -1;
+    Tween bar_y_, mix_;
+    EqPane eq_;
+    EqStore* eqs_ = nullptr;
+    bool dirty_ = true, retry_ = false;
+    int64_t drawn_at_ = -1;
+    pos64 drawn_off_ = 0;
+    bool touch_down_ = false;
+    fx touch_x_ = 0, touch_y_ = 0;
+};
+
+}

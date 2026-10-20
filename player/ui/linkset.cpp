@@ -46,6 +46,9 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
             d.words.pop_back();
         }
         out.push_back({(int)s.pivot, std::move(d), s.title, s.value});
+        if (s.key == K::UsbMode && board::kUacFeedback)
+            out.push_back({(int)s.pivot, row_desc(K::UsbFeedback, info.bt_role), "usb dac feedback",
+                           p.usb_feedback ? "on" : "off"});
     }
     BtCodec c = info.bt_role == BtRole::Receiver ? p.bt_codec : p.bt_codec_headphones;
     out.push_back({kBluetoothPivot, row_desc(K::BtCodec, info.bt_role), "codec",
@@ -192,6 +195,7 @@ void App::link_cancel(int64_t now)
     }
     bool eq = eq_.cancel(now);
     eq = bt_page_.eq_pane().cancel(now) || eq;
+    eq = usb_dac_page_.eq_pane().cancel(now) || eq;
     if (eq) {
         any = true;
         eq_changed(now);
@@ -291,12 +295,16 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now)
             return proto::err::badValue;
         if (sys_ && sys_->dock_file())
             return proto::err::refused;
-        usb_mode_to((UsbMode)m, now);
+        if ((UsbMode)m == UsbMode::Audio && !usb_dac_on() && in_stack(PageId::Bt) && exit_gated(PageId::Bt))
+            return proto::err::refused;
+        if (!usb_mode_to((UsbMode)m, now))
+            return proto::err::refused;
         if (link_draft_open()) {
             pending = true;
             return 0;
         }
-        return prefs().usb_mode == (UsbMode)m ? 0 : (uint8_t)proto::err::busy;
+        UsbMode shown = usb_dac_on() ? UsbMode::Audio : prefs().usb_mode;
+        return shown == (UsbMode)m ? 0 : (uint8_t)proto::err::busy;
     }
     case dk::btCodec: {
         BtRole r = b.has("role") ? (b.u("role") == proto::val::BT_ROLE::headphones ? BtRole::Headphones : BtRole::Receiver)
@@ -527,7 +535,10 @@ std::string App::link_settings(int64_t now) const
     for (const LiveRow& x : live_rows(fonts_, prefs(), settings_info(), now))
         if (x.d.ini)
             keys.push_back(x.d.id);
-    std::string out, all = prefs_text(prefs());
+    Prefs shown = prefs();
+    if (usb_dac_on())
+        shown.usb_mode = UsbMode::Audio;
+    std::string out, all = prefs_text(shown);
     size_t at = 0;
     while (at < all.size()) {
         size_t nl = all.find('\n', at);

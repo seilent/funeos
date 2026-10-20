@@ -224,6 +224,7 @@ void UacRelay::run()
         size_t chunk = (size_t(in.rate) * 8 / 100 + 7) & ~size_t(7);
         buf.resize(chunk / 4);
         streams_++;
+        dop_now_ = false;
         log_info("funeos: usb audio stream format %d rate %d bits %d\n", in.format, in.rate, in.bits);
         post({UacEvent::Start, p[0], uint32_t(in.rate), in.bits});
         bool dop_rate = in.rate == 176400 || in.rate == 352800, gone = false;
@@ -245,7 +246,9 @@ void UacRelay::run()
                 break;
             zero_since = -1;
             size_t frames = size_t(n) / 8;
-            if (dop_rate && uac_dop(buf.data(), frames)) {
+            bool dop = dop_rate && uac_dop(buf.data(), frames);
+            dop_now_ = dop;
+            if (dop) {
                 std::fill(buf.begin(), buf.begin() + frames * 2, 0);
                 if (!muted_++)
                     log_info("funeos: usb audio DoP muted, PCM only\n");
@@ -258,6 +261,7 @@ void UacRelay::run()
             frames_ += uint32_t(frames);
         }
         ::close(p[1]);
+        dop_now_ = false;
         post({UacEvent::End, -1, uint32_t(in.rate), in.bits});
         log_info("funeos: usb audio stream end%s\n",
                 gone ? ", taken over, waiting for the host to restart" : "");

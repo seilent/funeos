@@ -255,6 +255,7 @@ struct ShotSys : SysLink {
     UsbMode usb_row() const override { return UsbMode::Storage; }
     bool dock_file() const override { return false; }
     bool set_usb_mode(UsbMode) override { return true; }
+    void set_usb_feedback(bool) override {}
     PowerOff power_off(bool confirmed) override { return confirmed || !exp ? PowerOff::Started : PowerOff::NeedConfirm; }
     void power_off_now() override {}
     int battery() const override { return 72; }
@@ -2906,6 +2907,68 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         int at = knob(2600, 3);
         key(at + 200, Ev::KnobSelect);
         end = at + 200 + num(1, 0);
+    } else if (kind == "usbdac") {
+        std::string how = f.size() > 2 ? f[2] : "host", state = f.size() > 3 ? f[3] : "none";
+        app.set_sys(&shot_sys);
+        UsbDacState s;
+        s.failed = state == "failed";
+        s.up = !s.failed;
+        s.live = state == "active" || state == "dop";
+        s.configured = s.live || state == "connected" || state == "guard";
+        s.dop = state == "dop";
+        s.rate = s.dop ? 176400 : num(4, 44100);
+        acts.push_back({4000, [&app, s](int) { app.set_usb_dac(s); }});
+        int at = knob(1000, 4) + 120;
+        key(at, Ev::KnobSelect);
+        at += 1800;
+        acts.push_back({at, [&app](int t) { app.settings_page().switch_pivot(4, t); }});
+        at += 1200;
+        acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::UsbMode, t); }});
+        key(at + 20, Ev::KnobSelect);
+        at += 600;
+        key(at, Ev::KnobCw);
+        key(at + 20, Ev::KnobCw);
+        key(at + 200, Ev::KnobSelect);
+        at += 1800;
+        if (how == "host" && state == "guard") {
+            tap(at, fx_int(40), fx_int(20));
+            at += 50;
+        } else if (how == "pull") {
+            fx x = tok::canvasW / 2;
+            const fx ys[] = {fx_int(8), fx_int(40), fx_int(90)};
+            for (int i = 0; i < 3; i++)
+                acts.push_back({at + i * 20, [&app, x, y = ys[i], i](int t) {
+                                    app.event({i ? Ev::TouchMove : Ev::TouchDown, t, x, y}, t);
+                                }});
+            acts.push_back({at + 60, [&app, x, y = ys[2]](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
+            at += 800;
+            acts.push_back({at, [&app](int t) {
+                                fx cx = 0, cy = 0;
+                                if (app.pulldown().center(PullDown::Bluetooth, cx, cy))
+                                    app.event({Ev::TouchDown, t, cx, cy}, t);
+                            }});
+            acts.push_back({at + 50, [&app](int t) {
+                                fx cx = 0, cy = 0;
+                                if (app.pulldown().center(PullDown::Bluetooth, cx, cy))
+                                    app.event({Ev::TouchUp, t, cx, cy}, t);
+                            }});
+            at += 50;
+        } else if (how == "eq") {
+            acts.push_back({at, [&app](int t) { app.usb_dac_page().switch_pivot(UsbDacPage::Eq, t); }});
+            at += 1000;
+            if (state == "edit")
+                at = eq_walk(at, "edit", [&app] { return app.usb_dac_page().eq_pane().output(); });
+        } else if (how == "settings") {
+            acts.push_back({at, [&app](int t) { app.usb_dac_page().switch_pivot(UsbDacPage::Settings, t); }});
+            at += 1000;
+            if (state == "feedback")
+                key(at, Ev::KnobCw);
+            if (state == "gain" || state == "feedback") {
+                key(at + 300, Ev::KnobSelect);
+                at += 300;
+            }
+        }
+        end = at + num(1, 500);
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N[:play]]], "
                         "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
@@ -2917,7 +2980,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "nptitle:MS, npswap:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
-                        "vol:MS[:home], pulldown:MS[:rest|home|bt|wifi|sleep|press:ITEM], toast:MS, abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "vol:MS[:home], pulldown:MS[:rest|home|bt|wifi|sleep|press:ITEM], toast:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end or @#NUMBER\n");
         return 2;
@@ -3426,6 +3489,7 @@ int main(int argc, char** argv)
     if (sys) {
         sys->start(now_ns() / 1000000);
         sys->set_usb_mode(prefs.get().usb_mode, false);
+        sys->set_usb_feedback(prefs.get().usb_feedback);
         if (!sys->usb_armed() && prefs.get().usb_mode != sys->usb_row()) {
             Prefs pp = prefs.get();
             pp.usb_mode = sys->usb_row();
@@ -3788,6 +3852,16 @@ int main(int argc, char** argv)
             app.set_phone_paused(bt_link.paused_at());
         }
         app.set_idle_hold(uac.live() || (sys && sys->external_power()));
+        if (sys) {
+            UsbDacState us;
+            us.configured = sys->usb_configured();
+            us.up = sys->usb_audio();
+            us.failed = sys->usb_failed();
+            us.live = uac.live();
+            us.dop = uac.dop();
+            us.rate = uac.rate();
+            app.set_usb_dac(us);
+        }
         in.set_remote(app.prefs().remote);
         in.tick(nms, evs);
         while (next_step < script.size() && nms >= start_ms + script[next_step].at) {

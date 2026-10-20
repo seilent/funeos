@@ -319,6 +319,20 @@ void draw_focus_bar(Canvas& c, int y, fx pitch)
     c.fill({x, y, x + px(tok::focus_barWidth), y + px(pitch)}, kWhite);
 }
 
+bool draw_settings_row(Canvas& c, Fonts& f, const std::string& title, const std::string& value, int top, fx focus)
+{
+    int h = px(sz().settingsPitch);
+    TextStyle ts = sz().settingsItem.style(), vs = sz().settingsValue.style();
+    int asc = f.ascent(ts.px);
+    int base = top + (h - asc - f.descent(ts.px)) / 2 + asc;
+    int vx64 = to64(tok::canvasW - tok::hubEdge) - f.width64(vs, value.c_str());
+    fx ta = fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, focus);
+    fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, focus);
+    bool ok = f.draw(c, vs, value.c_str(), vx64, base, kWhite, alpha256(va));
+    Rect clip{0, top, (vx64 >> 6) - px(tok::gutter), top + h};
+    return draw_clipped(c, f, ts, title, to64(tok::hubEdge), base, alpha256(ta), clip) && ok;
+}
+
 Zoom tile_zoom(Rect t, fx press) { return {press, (t.x0 + t.x1) * 32, (t.y0 + t.y1) * 32}; }
 
 void draw_art_tile(Canvas& c, const Image* img, Rect t, int b, const Zoom& z)

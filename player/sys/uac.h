@@ -62,6 +62,7 @@ public:
     uint32_t streams() const { return streams_.load(); }
     uint32_t frames() const { return frames_.load(); }
     uint32_t muted() const { return muted_.load(); }
+    bool dop_now() const { return dop_now_.load(); }
 
 private:
     void run();
@@ -72,7 +73,7 @@ private:
 
     UacDev& dev_;
     std::thread th_;
-    std::atomic<bool> quit_{false}, host_{true};
+    std::atomic<bool> quit_{false}, host_{true}, dop_now_{false};
     std::mutex mu_;
     std::deque<UacEvent> ev_;
     int efd_ = -1, wake_ = -1;

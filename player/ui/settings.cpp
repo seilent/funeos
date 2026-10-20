@@ -144,9 +144,12 @@ void SettingsPage::set_info(const SettingsInfo& info, int64_t now)
 
 void SettingsPage::set_prefs(const Prefs& p, int64_t now)
 {
-    if (p == prefs_)
+    Prefs q = p;
+    if (q.usb_mode == UsbMode::Audio)
+        q.usb_mode = prefs_.usb_mode;
+    if (q == prefs_)
         return;
-    prefs_ = p;
+    prefs_ = q;
     build(now);
 }
 
@@ -320,7 +323,7 @@ void SettingsPage::build(int64_t now, Key keep)
     if (!board::kHasNav)
         row(Key::PlayKey, "play key", kPlayKeyNames[(int)prefs_.play_key], false);
     pv = Pivot::System;
-    UsbMode um = editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : prefs_.usb_mode;
+    UsbMode um = editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : info_.usb_dac ? UsbMode::Audio : prefs_.usb_mode;
     row(Key::UsbMode, "usb mode", info_.dock_file ? "dock" : kUsbNames[(int)um], info_.dock_file);
     if (info_.usb_offered)
         row(Key::UsbStorage, "usb storage", "", true);
@@ -651,6 +654,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::Led:
     case Key::Sleep:
     case Key::Companion:
+    case Key::UsbFeedback:
         return RowKind::Draft;
     case Key::Balance:
         return RowKind::Step;
@@ -686,6 +690,7 @@ std::vector<int> SettingsPage::codes(Key k) const
         break;
     case Key::Size:
     case Key::Companion:
+    case Key::UsbFeedback:
     case Key::DsdOutput:
     case Key::StatusVolume:
     case Key::Dre:
@@ -778,6 +783,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return info_.sleep_left;
     case Key::Companion:
         return p.companion;
+    case Key::UsbFeedback:
+        return p.usb_feedback;
     case Key::Dre:
         return p.dre;
     case Key::AutoNp:
@@ -872,6 +879,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::Dre:
         p.dre = v != 0;
+        break;
+    case Key::UsbFeedback:
+        p.usb_feedback = v != 0;
         break;
     case Key::DsdOutput:
         p.dsd_output = (DsdOutput)v;

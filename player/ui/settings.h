@@ -16,7 +16,7 @@ namespace fd {
 
 struct SettingsInfo {
     bool usb_offered = false, dock_file = false, card_out = false, jack_out = false, updating = false, sys = false;
-    bool formattable = false, kbd_test = false, card_checkable = false, card_checking = false;
+    bool formattable = false, kbd_test = false, card_checkable = false, card_checking = false, usb_dac = false;
     int songs = 0, wifi_saved = -1;
     bool scanning = false;
     uint32_t pcm_rate = 0;
@@ -31,7 +31,7 @@ struct SettingsInfo {
     {
         return usb_offered == o.usb_offered && dock_file == o.dock_file && card_out == o.card_out &&
                jack_out == o.jack_out && updating == o.updating && sys == o.sys && formattable == o.formattable &&
-               card_checkable == o.card_checkable && card_checking == o.card_checking &&
+               card_checkable == o.card_checkable && card_checking == o.card_checking && usb_dac == o.usb_dac &&
                kbd_test == o.kbd_test && songs == o.songs && wifi_saved == o.wifi_saved && scanning == o.scanning &&
                pcm_rate == o.pcm_rate && pcm_format == o.pcm_format &&
                version == o.version && binary == o.binary && root == o.root && eq == o.eq && wall / 60 == o.wall / 60 &&
@@ -111,6 +111,7 @@ public:
         DsdOutput,
         Width,
         CheckCard,
+        UsbFeedback,
         Count
     };
     enum class Pivot : uint8_t { Output, Library, Display, Power, System, Count };

@@ -20,6 +20,7 @@ public:
     void on_event(int64_t now);
     bool live() const { return live_; }
     uint32_t rate() const { return live_ ? rate_ : 0; }
+    bool dop() const { return live_ && relay_.dop_now(); }
 
 private:
     void clamp(int64_t now);

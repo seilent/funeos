@@ -68,6 +68,7 @@ constexpr const char* kCardPresent = "/sys/bus/platform/drivers/jzmmc_v1.2/jzmmc
 constexpr Gadget kGadget = Gadget::AndroidUsb;
 constexpr const char* kGadgetPath = "/sys/class/android_usb/android0";
 constexpr const char* kGadgetLun = "/sys/class/android_usb/android0/f_mass_storage/lun/file";
+constexpr bool kUacFeedback = false;
 constexpr bool kSdManaged = true;
 constexpr long kMemGateKb = 24576;
 constexpr bool kBtCleared = true;

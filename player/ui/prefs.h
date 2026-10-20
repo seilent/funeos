@@ -47,6 +47,7 @@ struct Prefs {
     bool artist_photo = true;
     PlayThrough play_through = PlayThrough::Off;
     UsbMode usb_mode = UsbMode::Storage;
+    bool usb_feedback = true;
     std::string eq[2] = {"off", "off"};
     bool eq_graphic[2] = {false, false};
     std::string eq_preset[2] = {"off", "off"};
@@ -78,7 +79,7 @@ struct Prefs {
                saver_s == o.saver_s && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle &&
                lock_knob == o.lock_knob && off_keys == o.off_keys && remote == o.remote && play_through == o.play_through &&
                clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && saver_lyrics == o.saver_lyrics && quickplay == o.quickplay &&
-               artist_photo == o.artist_photo && usb_mode == o.usb_mode && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
+               artist_photo == o.artist_photo && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
                eq_graphic[1] == o.eq_graphic[1] && eq_preset[0] == o.eq_preset[0] && eq_preset[1] == o.eq_preset[1] &&
                bt_role == o.bt_role && bt_codec == o.bt_codec &&
                bt_codec_headphones == o.bt_codec_headphones && bt_last_phone == o.bt_last_phone &&

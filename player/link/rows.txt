@@ -40,6 +40,7 @@ power|screenOffKeys|screenOffKeys|choice|SCREEN OFF KEYS|all,play,none|ALL,PLAY 
 power|inlineRemote|inlineRemote|toggle|IN-LINE REMOTE|off,on|OFF,ON||||
 power|playKey|playKey|choice|PLAY KEY|nowPlaying,previous,doublePrevious|NOW PLAYING,PREVIOUS,DOUBLE PREVIOUS||||
 system|usbMode|usbMode|draft|USB MODE|storage,dock,audio|STORAGE,DOCK,AUDIO||||
+system|usbFeedback|usbFeedback|toggle|USB DAC FEEDBACK|off,on|OFF,ON||||boardOnly
 system|usbStorage|-|action|USB STORAGE||||||
 system|dateTime|-|draft|DATE/TIME||2026-10-16 23:59||||
 system|wifi|-|info|WI-FI||12 SAVED||||readOnly,boardOnly

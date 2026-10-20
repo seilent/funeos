@@ -170,6 +170,7 @@ build/fw-v1.sh all
 The scripts fetch the Bootlin musl toolchain and every source by pinned sha256 into `$FUNEOS_CACHE` (default
 `~/.cache/funeos`). `player/build.sh` builds the host and MIPS `funeos`, runs the tests on the host and writes
 screenshots to `player/out/v1/shots/`. `player/dev/device-test.sh` runs the MIPS tests on the device over ADB.
+`FUNEOS_ASAN=1 player/build.sh` builds the host tests with ASan and UBSan in `player/out/v1/asan/` and runs them.
 `build/fw-v1.sh all` (passwordless `sudo -n`) writes `work/out/v1.upt` and checks it against stock.
 
 The V1 kernel builds from Ingenic's X1600 SDK (`kernel/fetch.sh` downloads it, about 1 GB) with `kernel/build.sh` in a

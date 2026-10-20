@@ -23,6 +23,15 @@ suite_secs=${FUNEOS_TEST_SUITE_SECS:-300}
     { echo "build.sh: FUNEOS_TEST_SUITE_SECS $suite_secs, want seconds above 0" >&2; exit 2; }
 only=${FUNEOS_TEST_SUITE:-}
 [[ $only =~ ^[a-z0-9]*$ ]] || { echo "build.sh: FUNEOS_TEST_SUITE $only, want a suite name" >&2; exit 2; }
+asan=${FUNEOS_ASAN:-0}
+[[ $asan == 0 || $asan == 1 ]] || { echo "build.sh: FUNEOS_ASAN $asan, want 0 or 1" >&2; exit 2; }
+host=$out/host htarget=host san=() senv=() tests_dir=$out/tmp/tests
+if [[ $asan == 1 ]]; then
+    host=$out/asan htarget=asan tests_dir=$out/tmp/asan-tests
+    san=(-fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g)
+    senv=(FUNEOS_TEST_NO_RSS=1 "ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1}"
+        "UBSAN_OPTIONS=${UBSAN_OPTIONS:-halt_on_error=1:print_stacktrace=1:suppressions=$here/audio/tests/ubsan.supp}")
+fi
 mkdir -p "$out/tmp"
 exec 9> "$out/.lock"
 flock -n 9 || { echo "build.sh: waiting for the other build in $out" >&2; flock 9; }
@@ -276,7 +285,7 @@ compile() {
     pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${aobjs[@]}" "${atest[@]}" \
         "${ld[@]}"
     pool binary "$dir/funeos-gen" "$cxx" "$@" "$ob/tools_gen.cpp.o"
-    [[ $dir == "$out/host" ]] &&
+    [[ $dir == "$host" ]] &&
         pool binary "$dir/funeos-libdump" "$cxx" "$@" "$ob/tools_libdump.cpp.o" "$ob"/lib_{index,util}.cpp.o
     pool binary "$dir/funeos-btcheck" "$cxx" "$@" "$ob/tools_btcheck.cpp.o" "$ob"/bt_{bt,core,dbus,mgmt,spawn}.cpp.o \
         "$ob/core_log.cpp.o" "${ld[@]}"
@@ -298,10 +307,10 @@ dbus_for() {
 }
 
 build_host() {
-    audio host
+    audio "$htarget"
     dbus_for "$bt_out/host"
-    compile g++ "$out/host" "" "${dbus_inc[@]}"
-    echo "build.sh: $out/host/funeos"
+    compile g++ "$host" "" "${san[@]}" "${dbus_inc[@]}"
+    echo "build.sh: $host/funeos"
 }
 
 build_mips() {
@@ -328,10 +337,10 @@ fixtures() {
 }
 
 suite() {
-    local t=$1 d=$out/tmp/tests/$1 rc=0
+    local t=$1 d=$tests_dir/$1 rc=0
     mkdir -p "$d"
-    TMPDIR=$d FUNEOS_TEST_SUITE=$t FUNEOS_TEST_DBUS=$bt_out/host/bin/dbus-daemon timeout -k 10 "$suite_secs" \
-        "$out/host/funeos-test" "$tokens" "$out/fonts" "$fall" "$out/fixtures" "$here/link" > "$d.log" 2>&1 || rc=$?
+    env "${senv[@]}" TMPDIR="$d" FUNEOS_TEST_SUITE="$t" FUNEOS_TEST_DBUS="$bt_out/host/bin/dbus-daemon" timeout -k 10 "$suite_secs" \
+        "$host/funeos-test" "$tokens" "$out/fonts" "$fall" "$out/fixtures" "$here/link" > "$d.log" 2>&1 || rc=$?
     echo "$rc" > "$d.rc"
 }
 
@@ -339,8 +348,8 @@ run_tests() {
     fixtures
     local names t sum list rc n=0 f=0 bad=()
     guard
-    [[ -x $out/host/funeos-test ]] || { echo "build.sh: no $out/host/funeos-test, run build.sh host" >&2; return 1; }
-    list=$(FUNEOS_TEST_SUITE=list "$out/host/funeos-test") ||
+    [[ -x $host/funeos-test ]] || { echo "build.sh: no $host/funeos-test, run build.sh host" >&2; return 1; }
+    list=$(env "${senv[@]}" FUNEOS_TEST_SUITE=list "$host/funeos-test") ||
         { echo "build.sh: funeos-test list failed" >&2; return 1; }
     [[ -n $list ]] || { echo "build.sh: funeos-test lists no suites" >&2; return 1; }
     mapfile -t names <<<"$list"
@@ -349,27 +358,27 @@ run_tests() {
         [[ " ${names[*]} " == *" $only "* ]] || { echo "build.sh: FUNEOS_TEST_SUITE $only names no suite" >&2; return 1; }
         names=("$only")
     fi
-    rm -rf "$out/tmp/tests"
+    rm -rf "$tests_dir"
     for t in "${names[@]}"; do
         pool suite "$t"
     done
     drain
     for t in "${names[@]}"; do
-        grep -vE '^(PASS|FAIL): [0-9]+ checks' "$out/tmp/tests/$t.log" || true
-        sum=$(grep -E '^(PASS|FAIL): [0-9]+ checks, [0-9]+ failed$' "$out/tmp/tests/$t.log" | tail -n 1) || true
-        if [[ -z $sum || $(cat "$out/tmp/tests/$t.rc") != 0 ]]; then
+        grep -vE '^(PASS|FAIL): [0-9]+ checks' "$tests_dir/$t.log" || true
+        sum=$(grep -E '^(PASS|FAIL): [0-9]+ checks, [0-9]+ failed$' "$tests_dir/$t.log" | tail -n 1) || true
+        if [[ -z $sum || $(cat "$tests_dir/$t.rc") != 0 ]]; then
             bad+=("$t")
         fi
         [[ $sum =~ ([0-9]+)\ checks,\ ([0-9]+)\ failed ]] && n=$((n + BASH_REMATCH[1])) f=$((f + BASH_REMATCH[2]))
     done
     for t in "${bad[@]}"; do
-        rc=$(cat "$out/tmp/tests/$t.rc")
+        rc=$(cat "$tests_dir/$t.rc")
         if ((rc == 124)); then
-            echo "build.sh: suite $t hung, killed after $suite_secs s (FUNEOS_TEST_SUITE_SECS), log $out/tmp/tests/$t.log" >&2
+            echo "build.sh: suite $t hung, killed after $suite_secs s (FUNEOS_TEST_SUITE_SECS), log $tests_dir/$t.log" >&2
         else
-            echo "build.sh: suite $t failed, exit $rc, log $out/tmp/tests/$t.log" >&2
+            echo "build.sh: suite $t failed, exit $rc, log $tests_dir/$t.log" >&2
         fi
-        grep -E '^FAIL' "$out/tmp/tests/$t.log" >&2 || tail -n 20 "$out/tmp/tests/$t.log" >&2
+        grep -E '^FAIL' "$tests_dir/$t.log" >&2 || tail -n 20 "$tests_dir/$t.log" >&2
     done
     if ((${#bad[@]} == 0 && f == 0 && n > 0)); then
         echo "PASS: $n checks, $f failed"
@@ -726,6 +735,15 @@ shots() {
 }
 
 guard
+if [[ $asan == 1 ]]; then
+    case $what in
+        host) deps; build_host ;;
+        test) run_tests ;;
+        all) deps; fixtures; (build_host); run_tests ;;
+        *) echo "usage: FUNEOS_ASAN=1 build.sh [all|host|test]" >&2; exit 2 ;;
+    esac
+    exit 0
+fi
 case $what in
     host) deps; build_host ;;
     mips) deps; build_mips ;;

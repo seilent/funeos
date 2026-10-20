@@ -254,11 +254,9 @@ int Usb::bind_set(UsbMode to)
     attr("strings/0x409/manufacturer", audio ? "TempoTec" : "ingenic");
     attr("strings/0x409/product", audio ? "V1" : "composite-adb");
     int b = udc.empty() ? ENODEV : ops_.put(g + "/UDC", udc);
-    if (b == EBUSY) {
+    if (b == EBUSY)
         ops_.put(g + "/UDC", "\n");
-        b = ops_.put(g + "/UDC", udc);
-    }
-    bool adbd = b == ENODEV && !udc.empty();
+    bool adbd = (b == ENODEV || b == EBUSY) && !udc.empty();
     if (e || (b && !adbd))
         fprintf(stderr, "funeos: usb functions %s, write failed\n", functions_of(to));
     else

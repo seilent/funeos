@@ -2034,13 +2034,13 @@ dec eq_preset_save 0.body.ints.band[0].q100 141
 dec eq_preset_save 0.body.replace true
 act eq_preset_save accept
 vec eq_preset_save_reply dev
-hex eq_preset_save_reply 1e0037013c00011b002f646174612f666c61746461702f65712f4844203635302e747874
+hex eq_preset_save_reply 1d0037013c00011a002f646174612f66756e656f732f65712f4844203635302e747874
 re eq_preset_save_reply eq_preset_save
-dec eq_preset_save_reply 0.len 30
+dec eq_preset_save_reply 0.len 29
 dec eq_preset_save_reply 0.type EQ_PRESET
 dec eq_preset_save_reply 0.flags 0x01
 dec eq_preset_save_reply 0.seq 60
-dec eq_preset_save_reply 0.body.key /data/flatdap/eq/HD 650.txt
+dec eq_preset_save_reply 0.body.key /data/funeos/eq/HD 650.txt
 act eq_preset_save_reply accept
 vec eq_preset_save_error2 dev
 hex eq_preset_save_error2 100037033c00010100020209006261642076616c7565
@@ -2083,13 +2083,13 @@ dec eq_preset_save_error12 0.body.code 12
 dec eq_preset_save_error12 0.body.text exists
 act eq_preset_save_error12 accept
 vec eq_preset_remove app
-hex eq_preset_remove 240037043d0001010001031d002f646174612f666c61746461702f65712f50726573657420312e747874
-dec eq_preset_remove 0.len 36
+hex eq_preset_remove 230037043d0001010001031c002f646174612f66756e656f732f65712f50726573657420312e747874
+dec eq_preset_remove 0.len 35
 dec eq_preset_remove 0.type EQ_PRESET
 dec eq_preset_remove 0.flags 0x04
 dec eq_preset_remove 0.seq 61
 dec eq_preset_remove 0.body.op remove
-dec eq_preset_remove 0.body.key /data/flatdap/eq/Preset 1.txt
+dec eq_preset_remove 0.body.key /data/funeos/eq/Preset 1.txt
 act eq_preset_remove accept
 vec eq_preset_remove_reply dev
 hex eq_preset_remove_reply 000037013d00
@@ -2120,23 +2120,23 @@ dec eq_preset_remove_error11 0.body.code 11
 dec eq_preset_remove_error11 0.body.text read only
 act eq_preset_remove_error11 accept
 vec eq_preset_rename app
-hex eq_preset_rename 310037043e0001010002031d002f646174612f666c61746461702f65712f50726573657420312e747874040a0053656e6e686569736572
-dec eq_preset_rename 0.len 49
+hex eq_preset_rename 300037043e0001010002031c002f646174612f66756e656f732f65712f50726573657420312e747874040a0053656e6e686569736572
+dec eq_preset_rename 0.len 48
 dec eq_preset_rename 0.type EQ_PRESET
 dec eq_preset_rename 0.flags 0x04
 dec eq_preset_rename 0.seq 62
 dec eq_preset_rename 0.body.op rename
-dec eq_preset_rename 0.body.key /data/flatdap/eq/Preset 1.txt
+dec eq_preset_rename 0.body.key /data/funeos/eq/Preset 1.txt
 dec eq_preset_rename 0.body.name Sennheiser
 act eq_preset_rename accept
 vec eq_preset_rename_reply dev
-hex eq_preset_rename_reply 220037013e00011f002f646174612f666c61746461702f65712f53656e6e6865697365722e747874
+hex eq_preset_rename_reply 210037013e00011e002f646174612f66756e656f732f65712f53656e6e6865697365722e747874
 re eq_preset_rename_reply eq_preset_rename
-dec eq_preset_rename_reply 0.len 34
+dec eq_preset_rename_reply 0.len 33
 dec eq_preset_rename_reply 0.type EQ_PRESET
 dec eq_preset_rename_reply 0.flags 0x01
 dec eq_preset_rename_reply 0.seq 62
-dec eq_preset_rename_reply 0.body.key /data/flatdap/eq/Sennheiser.txt
+dec eq_preset_rename_reply 0.body.key /data/funeos/eq/Sennheiser.txt
 act eq_preset_rename_reply accept
 vec eq_preset_rename_error12 dev
 hex eq_preset_rename_error12 0d0037033e000101000c020600657869737473
@@ -2149,18 +2149,18 @@ dec eq_preset_rename_error12 0.body.code 12
 dec eq_preset_rename_error12 0.body.text exists
 act eq_preset_rename_error12 accept
 vec eq_presets dev
-hex eq_presets 9e0013003f0001010001021b002f646174612f666c61746461702f65712f4844203635302e747874030c000103006f66660203004f4646032b00011b002f6461
-hex eq_presets 74612f666c61746461702f65712f4844203635302e74787402060048442036353003010001042a00010400d8ffffff0220000101000102040022000000030400
-hex eq_presets 40420f00040400e2ffffff0504008d000000050400000000000604000200000007010000
-dec eq_presets 0.len 158
+hex eq_presets 9c0013003f0001010001021a002f646174612f66756e656f732f65712f4844203635302e747874030c000103006f66660203004f4646032a00011a002f646174
+hex eq_presets 612f66756e656f732f65712f4844203635302e74787402060048442036353003010001042a00010400d8ffffff02200001010001020400220000000304004042
+hex eq_presets 0f00040400e2ffffff0504008d000000050400000000000604000200000007010000
+dec eq_presets 0.len 156
 dec eq_presets 0.type EQ
 dec eq_presets 0.flags 0x00
 dec eq_presets 0.seq 63
 dec eq_presets 0.body.output bt
-dec eq_presets 0.body.key /data/flatdap/eq/HD 650.txt
+dec eq_presets 0.body.key /data/funeos/eq/HD 650.txt
 dec eq_presets 0.body.profile[0].key off
 dec eq_presets 0.body.profile[0].name OFF
-dec eq_presets 0.body.profile[1].key /data/flatdap/eq/HD 650.txt
+dec eq_presets 0.body.profile[1].key /data/funeos/eq/HD 650.txt
 dec eq_presets 0.body.profile[1].name HD 650
 dec eq_presets 0.body.profile[1].preset true
 dec eq_presets 0.body.ints.preamp10 -40
@@ -2667,13 +2667,13 @@ dec eq_preset_slot 0.body.name HD 650
 dec eq_preset_slot 0.body.slot headphones
 act eq_preset_slot accept
 vec eq_preset_slot_reply dev
-hex eq_preset_slot_reply 1e0037014a00011b002f646174612f666c61746461702f65712f4844203635302e747874
+hex eq_preset_slot_reply 1d0037014a00011a002f646174612f66756e656f732f65712f4844203635302e747874
 re eq_preset_slot_reply eq_preset_slot
-dec eq_preset_slot_reply 0.len 30
+dec eq_preset_slot_reply 0.len 29
 dec eq_preset_slot_reply 0.type EQ_PRESET
 dec eq_preset_slot_reply 0.flags 0x01
 dec eq_preset_slot_reply 0.seq 74
-dec eq_preset_slot_reply 0.body.key /data/flatdap/eq/HD 650.txt
+dec eq_preset_slot_reply 0.body.key /data/funeos/eq/HD 650.txt
 act eq_preset_slot_reply accept
 vec state_eq_slot dev
 hex state_eq_slot 180010004b0001010000020100010c010000240900626c7565746f6f7468
@@ -2778,13 +2778,13 @@ hex eq_graphic 6f65712f4844203630302e747874020600484420363030042a00010400e2fffff
 hex eq_graphic 8d000000050400000000000604000300000007010001090100010a0600637573746f6d0cb100010400c0ffffff020e000104000400000002040028000000020e
 hex eq_graphic 000104000a0000000204001e000000020e00010400100000000204000a000000020e000104001600000002040000000000020e000104001c000000020400f6ff
 hex eq_graphic ffff020e0001040022000000020400ecffffff020e000104002800000002040000000000020e000104002e0000000204000a000000020e000104003400000002
-hex eq_graphic 04001e000000020e000104003a0000000204003c00000082011300500001010000020600637573746f6d042a00010400e2ffffff022000010100010204002200
+hex eq_graphic 04001e000000020e000104003a0000000204003c00000081011300500001010000020600637573746f6d042a00010400e2ffffff022000010100010204002200
 hex eq_graphic 000003040040420f00040400ecffffff0504008d000000050400030000000604000300000007010000090100010a0600637573746f6d0cb100010400c0ffffff
 hex eq_graphic 020e000104000400000002040028000000020e000104000a0000000204001e000000020e00010400100000000204000a000000020e0001040016000000020400
 hex eq_graphic 00000000020e000104001c000000020400f6ffffff020e0001040022000000020400ecffffff020e000104002800000002040000000000020e000104002e0000
 hex eq_graphic 000204000a000000020e00010400340000000204001e000000020e000104003a0000000204003c0000000b0c000103006f66660203004f46460b0e0001040066
-hex eq_graphic 6c6174020400464c41540b2f000121002f646174612f666c61746461702f65712f677261706869632f526f636b2e696e69020400526f636b030100010b120001
-hex eq_graphic 0600637573746f6d020600435553544f4d0d0400000000000e040004000000
+hex eq_graphic 6c6174020400464c41540b2e000120002f646174612f66756e656f732f65712f677261706869632f526f636b2e696e69020400526f636b030100010b12000106
+hex eq_graphic 00637573746f6d020600435553544f4d0d0400000000000e040004000000
 dec eq_graphic 0.len 337
 dec eq_graphic 0.type EQ
 dec eq_graphic 0.flags 0x00
@@ -2829,7 +2829,7 @@ dec eq_graphic 0.body.gains.band[8].grid 52
 dec eq_graphic 0.body.gains.band[8].gain10 30
 dec eq_graphic 0.body.gains.band[9].grid 58
 dec eq_graphic 0.body.gains.band[9].gain10 60
-dec eq_graphic 1.len 386
+dec eq_graphic 1.len 385
 dec eq_graphic 1.type EQ
 dec eq_graphic 1.flags 0x00
 dec eq_graphic 1.seq 80
@@ -2871,7 +2871,7 @@ dec eq_graphic 1.body.graphicName[0].key off
 dec eq_graphic 1.body.graphicName[0].name OFF
 dec eq_graphic 1.body.graphicName[1].key flat
 dec eq_graphic 1.body.graphicName[1].name FLAT
-dec eq_graphic 1.body.graphicName[2].key /data/flatdap/eq/graphic/Rock.ini
+dec eq_graphic 1.body.graphicName[2].key /data/funeos/eq/graphic/Rock.ini
 dec eq_graphic 1.body.graphicName[2].name Rock
 dec eq_graphic 1.body.graphicName[2].preset true
 dec eq_graphic 1.body.graphicName[3].key custom
@@ -3058,13 +3058,13 @@ dec eq_preset_graphic_save 0.body.gains.band[9].grid 58
 dec eq_preset_graphic_save 0.body.gains.band[9].gain10 60
 act eq_preset_graphic_save accept
 vec eq_preset_graphic_save_reply dev
-hex eq_preset_graphic_save_reply 2400370156000121002f646174612f666c61746461702f65712f677261706869632f526f636b2e696e69
+hex eq_preset_graphic_save_reply 2300370156000120002f646174612f66756e656f732f65712f677261706869632f526f636b2e696e69
 re eq_preset_graphic_save_reply eq_preset_graphic_save
-dec eq_preset_graphic_save_reply 0.len 36
+dec eq_preset_graphic_save_reply 0.len 35
 dec eq_preset_graphic_save_reply 0.type EQ_PRESET
 dec eq_preset_graphic_save_reply 0.flags 0x01
 dec eq_preset_graphic_save_reply 0.seq 86
-dec eq_preset_graphic_save_reply 0.body.key /data/flatdap/eq/graphic/Rock.ini
+dec eq_preset_graphic_save_reply 0.body.key /data/funeos/eq/graphic/Rock.ini
 act eq_preset_graphic_save_reply accept
 vec eq_preset_graphic_flat app
 hex eq_preset_graphic_flat 0f003704570001010001030400666c617408010001
@@ -3087,13 +3087,13 @@ dec eq_preset_graphic_flat_error 0.body.code 11
 dec eq_preset_graphic_flat_error 0.body.text read only
 act eq_preset_graphic_flat_error accept
 vec eq_preset_graphic_mismatch app
-hex eq_preset_graphic_mismatch 26003704580001010001031b002f646174612f666c61746461702f65712f4844203635302e74787408010001
-dec eq_preset_graphic_mismatch 0.len 38
+hex eq_preset_graphic_mismatch 25003704580001010001031a002f646174612f66756e656f732f65712f4844203635302e74787408010001
+dec eq_preset_graphic_mismatch 0.len 37
 dec eq_preset_graphic_mismatch 0.type EQ_PRESET
 dec eq_preset_graphic_mismatch 0.flags 0x04
 dec eq_preset_graphic_mismatch 0.seq 88
 dec eq_preset_graphic_mismatch 0.body.op remove
-dec eq_preset_graphic_mismatch 0.body.key /data/flatdap/eq/HD 650.txt
+dec eq_preset_graphic_mismatch 0.body.key /data/funeos/eq/HD 650.txt
 dec eq_preset_graphic_mismatch 0.body.mode graphic
 act eq_preset_graphic_mismatch accept
 vec eq_preset_graphic_mismatch_error dev

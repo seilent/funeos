@@ -869,7 +869,9 @@ void NowPlaying::draw_status_bar(Canvas& c, int64_t now)
     int wifi = wifi_glyph_ ? *wifi_glyph_ : -1;
     clock_drawn_ = clock_ ? *clock_ : "";
     percent_drawn_ = percent_ && *percent_;
-    if (!draw_status(c, fonts_, glyphs_, bat, ps, alpha256(idle_alpha(now)), bt, clock_drawn_, percent_drawn_, wifi))
+    volume_drawn_ = volume_ ? *volume_ : -1;
+    if (!draw_status(c, fonts_, glyphs_, bat, ps, alpha256(idle_alpha(now)), bt, clock_drawn_, percent_drawn_, wifi,
+                     volume_drawn_))
         dirty_ = true;
     battery_drawn_ = bat;
     bt_drawn_ = bt;

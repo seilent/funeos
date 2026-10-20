@@ -151,6 +151,7 @@ std::string prefs_text(const Prefs& p)
     kv("inlineRemote", p.remote ? "on" : "off");
     kv("clock", kClocks[(int)p.clock]);
     kv("batteryPercent", p.battery_percent ? "on" : "off");
+    kv("statusVolume", p.status_volume ? "on" : "off");
     kv("quickplay", p.quickplay ? "on" : "off");
     kv("artistPhoto", p.artist_photo ? "on" : "off");
     kv("playThrough", kPlayThrough[(int)p.play_through]);
@@ -249,6 +250,9 @@ Prefs parse_prefs(const std::string& text)
         } else if (k == "batteryPercent" || k == "quickplay") {
             if (v == "on" || v == "off")
                 (k == "quickplay" ? p.quickplay : p.battery_percent) = v == "on";
+        } else if (k == "statusVolume") {
+            if (v == "on" || v == "off")
+                p.status_volume = v == "on";
         } else if (k == "saverLyrics") {
             if (v == "on" || v == "off")
                 p.saver_lyrics = v == "on";

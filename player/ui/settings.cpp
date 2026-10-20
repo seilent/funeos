@@ -182,6 +182,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Remote:
     case Key::ClockFormat:
     case Key::BatteryPercent:
+    case Key::StatusVolume:
     case Key::SaverLyrics:
     case Key::Quickplay:
     case Key::ArtistPhoto:
@@ -314,6 +315,7 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::SaverLyrics, "saver lyrics", prefs_.saver_lyrics ? "on" : "off", false);
     row(Key::ClockFormat, "clock", kClockNames[(int)prefs_.clock], false);
     row(Key::BatteryPercent, "battery percent", prefs_.battery_percent ? "on" : "off", false);
+    row(Key::StatusVolume, "status volume", prefs_.status_volume ? "on" : "off", false);
     row(Key::Quickplay, "quickplay", prefs_.quickplay ? "on" : "off", false);
     row(Key::ArtistPhoto, "artist photo", prefs_.artist_photo ? "on" : "off", false);
     pv = Pivot::Power;
@@ -655,6 +657,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::Idle:
     case Key::OffKeys:
     case Key::PlayKey:
+    case Key::StatusVolume:
         return RowKind::Live;
     case Key::MaxVolume:
     case Key::Replaygain:
@@ -718,6 +721,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::Size:
     case Key::Companion:
     case Key::DsdOutput:
+    case Key::StatusVolume:
         n = 2;
         break;
     case Key::BtCodec:
@@ -793,6 +797,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.saver_lyrics;
     case Key::BatteryPercent:
         return p.battery_percent;
+    case Key::StatusVolume:
+        return p.status_volume;
     case Key::Quickplay:
         return p.quickplay;
     case Key::ArtistPhoto:
@@ -881,6 +887,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::BatteryPercent:
         p.battery_percent = v != 0;
+        break;
+    case Key::StatusVolume:
+        p.status_volume = v != 0;
         break;
     case Key::Quickplay:
         p.quickplay = v != 0;

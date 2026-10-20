@@ -1189,7 +1189,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 {"offkeys", K::OffKeys},
                 {"remote", K::Remote},           {"maxvolume", K::MaxVolume}, {"poweron", K::PowerOnVolume},
                 {"balance", K::Balance},         {"filter", K::Filter},       {"clock", K::ClockFormat},
-                {"percent", K::BatteryPercent},  {"quickplay", K::Quickplay}, {"brightness", K::Brightness},
+                {"percent", K::BatteryPercent},  {"statvol", K::StatusVolume}, {"quickplay", K::Quickplay}, {"brightness", K::Brightness},
                 {"artistphoto", K::ArtistPhoto}, {"dre", K::Dre},             {"replaygain", K::Replaygain},
                 {"crossfade", K::Crossfade},     {"crossfeed", K::Crossfeed}, {"playthrough", K::PlayThrough},
                 {"resume", K::Resume},           {"autonp", K::AutoNp},       {"playkey", K::PlayKey},
@@ -1356,6 +1356,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         Prefs pr;
         pr.clock = has("12h") ? ClockMode::H12 : has("off") ? ClockMode::Off : ClockMode::H24;
         pr.battery_percent = has("percent");
+        pr.status_volume = has("vol");
+        if (pr.status_volume)
+            player.set_volume(200, 0);
         shot_prefs.set(pr, 0);
         app.set_prefs(&shot_prefs);
         if (has("old"))
@@ -2015,7 +2018,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         bool full = how == "fullstatus";
         if (full) {
             Prefs pr = shot_prefs.get();
-            pr.battery_percent = !(f.size() > 3 && f[3] == "nopct");
+            pr.battery_percent = std::find(f.begin() + 3, f.end(), "nopct") == f.end();
+            pr.status_volume = std::find(f.begin() + 3, f.end(), "vol") != f.end();
+            if (pr.status_volume)
+                player.set_volume(255, 0);
             shot_prefs.set(pr, 0);
             app.set_prefs(&shot_prefs);
             if (board::kHasWifi) {

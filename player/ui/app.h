@@ -629,6 +629,7 @@ private:
     int64_t status_minute_ = INT64_MIN;
     ClockMode status_mode_ = ClockMode::H24;
     bool status_percent_ = false;
+    int status_volume_ = -1;
     int64_t battery_at_ = -1;
     int play_state_ = -1;
     SysLink* sys_ = nullptr;

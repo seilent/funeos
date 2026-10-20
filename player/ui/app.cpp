@@ -113,8 +113,8 @@ void App::start(int64_t now)
     np_.set_wifi(&wifi_glyph_);
     album_.set_wifi(&wifi_glyph_);
     album_.set_bluetooth(&bt_glyph_);
-    np_.set_clock(&status_clock_, &status_percent_);
-    album_.set_clock(&status_clock_, &status_percent_);
+    np_.set_clock(&status_clock_, &status_percent_, &status_volume_);
+    album_.set_clock(&status_clock_, &status_percent_, &status_volume_);
     np_.set_phone(&phone_, bt_present_ ? &tap_ : nullptr);
     np_.set_art(&art_);
     np_.set_lyrics(&lyrics_);
@@ -4201,6 +4201,7 @@ void App::tick(int64_t now)
             status_clock_ = clock_text();
         }
         status_percent_ = prefs().battery_percent;
+        status_volume_ = prefs().status_volume && player_ && over_ != Over::Volume ? player_->percent() : -1;
     }
     int64_t off_ms = (int64_t)prefs().screen_off_s * 1000;
     if (!off_ && off_ms > 0 && now - last_input_ >= off_ms && !lyrics_hold())
@@ -4489,6 +4490,7 @@ void App::open_volume(int64_t now)
         vol_.invalidate();
         toast_drawn_ = false;
         over_ = Over::Volume;
+        status_volume_ = -1;
         over_closing_ = false;
         over_start_ = now;
         snapshot_page(now, false);

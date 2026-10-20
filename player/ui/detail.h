@@ -221,15 +221,17 @@ public:
     void set_battery(const int* b) { battery_ = b; }
     void set_bluetooth(const bool* b) { bt_glyph_ = b; }
     void set_wifi(const int* level) { wifi_glyph_ = level; }
-    void set_clock(const std::string* clock, const bool* percent)
+    void set_clock(const std::string* clock, const bool* percent, const int* volume = nullptr)
     {
         clock_ = clock;
         percent_ = percent;
+        volume_ = volume;
     }
     bool status_stale() const
     {
         return (battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_) || (wifi_glyph_ && *wifi_glyph_ != wifi_drawn_) ||
-               (clock_ && *clock_ != clock_drawn_) || (percent_ && *percent_ != percent_drawn_);
+               (clock_ && *clock_ != clock_drawn_) || (percent_ && *percent_ != percent_drawn_) ||
+               (volume_ && *volume_ != volume_drawn_);
     }
     pos64 dock() const { return std::max<pos64>(0, list_.lift() - kShrink); }
     pos64 art_side() const { return (pos64)tok::tileL - std::min<pos64>(list_.lift(), kShrink); }
@@ -275,6 +277,8 @@ private:
     int wifi_drawn_ = -1;
     const std::string* clock_ = nullptr;
     const bool* percent_ = nullptr;
+    const int* volume_ = nullptr;
+    int volume_drawn_ = -1;
     std::string clock_drawn_;
     bool percent_drawn_ = false;
     TrackRows rows_;

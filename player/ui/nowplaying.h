@@ -72,10 +72,11 @@ public:
     void set_battery(const int* battery) { battery_ = battery; }
     void set_bluetooth(const bool* glyph) { bt_glyph_ = glyph; }
     void set_wifi(const int* level) { wifi_glyph_ = level; }
-    void set_clock(const std::string* clock, const bool* percent)
+    void set_clock(const std::string* clock, const bool* percent, const int* volume = nullptr)
     {
         clock_ = clock;
         percent_ = percent;
+        volume_ = volume;
     }
     void set_art(const PhoneArt* a) { art_ = a; }
     void set_favorites(const Favorites* f) { favs_ = f; }
@@ -232,12 +233,15 @@ private:
     int wifi_drawn_ = -1;
     const std::string* clock_ = nullptr;
     const bool* percent_ = nullptr;
+    const int* volume_ = nullptr;
+    int volume_drawn_ = -1;
     std::string clock_drawn_;
     bool percent_drawn_ = false;
     bool status_stale() const
     {
         return (battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_) || (wifi_glyph_ && *wifi_glyph_ != wifi_drawn_) ||
-               (clock_ && *clock_ != clock_drawn_) || (percent_ && *percent_ != percent_drawn_);
+               (clock_ && *clock_ != clock_drawn_) || (percent_ && *percent_ != percent_drawn_) ||
+               (volume_ && *volume_ != volume_drawn_);
     }
     const BtPhone* phone_ = nullptr;
     const PhoneArt* art_ = nullptr;

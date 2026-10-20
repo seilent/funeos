@@ -91,6 +91,7 @@ public:
         SaverLyrics,
         ClockFormat,
         BatteryPercent,
+        StatusVolume,
         Quickplay,
         ArtistPhoto,
         PlayThrough,

@@ -367,7 +367,7 @@ Rect status_rect()
 }
 
 bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, int a, bool bluetooth,
-                 const std::string& clock, bool percent, int wifi)
+                 const std::string& clock, bool percent, int wifi, int volume)
 {
     int size = px(tok::statusHeight), top = px(tok::statusTop), gap = px(tok::statusGap);
     int right = px(tok::canvasW - tok::edge);
@@ -376,21 +376,22 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
     int ta = alpha256(role::time.alpha) * a >> 8;
     bool ok = true;
     if (battery >= 0) {
-        int x0 = right - size;
         bool low = battery < (tok::batteryLowPercent >> kFxBits);
         uint32_t rgb = low ? accent() : kWhite;
-        draw_centered(c, g.glyph("battery", size), x0 + size / 2, top + size / 2, rgb, a);
-        int box = fx_round(tok::glyphBox);
-        int bx = fx_round(tok::statusBatteryX), by = fx_round(tok::statusBatteryY);
-        int bw = fx_round(tok::statusBatteryW), bh = fx_round(tok::statusBatteryH);
-        int lx = x0 + bx * size / box, lw = bw * size * std::min(battery, 100) / (box * 100);
-        c.blend({lx, top + by * size / box, lx + lw, top + (by + bh) * size / box}, rgb, a);
-        right = x0 - gap;
         if (percent) {
             std::string n = std::to_string(std::min(battery, 100)) + "%";
             int w64 = f.width64(ts, n.c_str());
-            ok = f.draw(c, ts, n.c_str(), right * 64 - w64, base, kWhite, ta) && ok;
+            ok = f.draw(c, ts, n.c_str(), right * 64 - w64, base, rgb, ta) && ok;
             right -= (w64 + 63) / 64 + gap;
+        } else {
+            int x0 = right - size;
+            draw_centered(c, g.glyph("battery", size), x0 + size / 2, top + size / 2, rgb, a);
+            int box = fx_round(tok::glyphBox);
+            int bx = fx_round(tok::statusBatteryX), by = fx_round(tok::statusBatteryY);
+            int bw = fx_round(tok::statusBatteryW), bh = fx_round(tok::statusBatteryH);
+            int lx = x0 + bx * size / box, lw = bw * size * std::min(battery, 100) / (box * 100);
+            c.blend({lx, top + by * size / box, lx + lw, top + (by + bh) * size / box}, rgb, a);
+            right = x0 - gap;
         }
     }
     if (bluetooth) {
@@ -406,8 +407,20 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
         draw_wifi(c, g, size, right - size / 2, top + size / 2, wifi, a);
         right -= size + gap;
     }
-    if (!clock.empty())
-        ok = f.draw(c, ts, clock.c_str(), right * 64 - f.width64(ts, clock.c_str()), base, kWhite, ta) && ok;
+    if (!clock.empty()) {
+        int w64 = f.width64(ts, clock.c_str());
+        ok = f.draw(c, ts, clock.c_str(), right * 64 - w64, base, kWhite, ta) && ok;
+        right -= (w64 + 63) / 64 + gap;
+    }
+    int left = px(tok::backRingX + tok::backRing) + gap;
+    std::string n = volume >= 0 ? std::to_string(volume) : "";
+    int w64 = n.empty() ? 0 : f.width64(ts, n.c_str());
+    if (!n.empty() && right - (w64 + 63) / 64 - gap - size >= left) {
+        ok = f.draw(c, ts, n.c_str(), right * 64 - w64, base, kWhite, ta) && ok;
+        right -= (w64 + 63) / 64 + gap;
+        draw_centered(c, g.glyph("speaker", size), right - size / 2, top + size / 2, kWhite, a);
+        draw_centered(c, g.glyph("speakerWaves", size), right - size / 2, top + size / 2, kWhite, a);
+    }
     return ok;
 }
 

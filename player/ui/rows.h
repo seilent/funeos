@@ -75,7 +75,7 @@ bool touch_tap(fx x0, fx y0, fx x1, fx y1);
 enum class PlayState { None, Playing, Paused };
 Rect status_rect();
 bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, int a256, bool bluetooth = false,
-                 const std::string& clock = "", bool percent = false, int wifi = -1);
+                 const std::string& clock = "", bool percent = false, int wifi = -1, int volume = -1);
 void draw_wifi(Canvas& c, GlyphCache& g, int size, int cx, int cy, int level, int a256, fx press = kOne);
 void draw_mic(Canvas& c, GlyphCache& g, int size, int cx, int cy, int a256);
 

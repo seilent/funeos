@@ -536,7 +536,8 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     settings:500:editkey:brightness:2 settings:500:editkey:output settings:500:editkey:outputbt
     settings:500:editkey:phoneapp settings:500:editkey:sleep45 settings:500:editkey:sleep999
     clock:1000 clock:1000:12h clock:1000:percent clock:1000:12h:percent clock:1000:off:percent clock:1000:old
-    clock:1000:album clock:500:saver clock:500:saver:12h clock:500:saver:old settings:500:sleep settings:500:idle
+    clock:1000:album clock:1000:vol clock:1000:percent:vol clock:1000:album:vol clock:1000:album:percent:vol
+    settings:500:editkey:statvol:1 clock:500:saver clock:500:saver:12h clock:500:saver:old settings:500:sleep settings:500:idle
     settings:500:format settings:500:format:confirm settings:500:format:unread settings:500:format:screen
     settings:500:format:done settings:500:format:fail
     settings:500:offkeys settings:110:folders
@@ -612,7 +613,8 @@ shot_list+=("${lymode_list[@]}" "${lydim_list[@]}" lysaver:1000:short lysaver:10
     "${lyslide_list[@]}")
 lyind_list=(lyind:1000:short lyind:1000:longtitle lyind:1000:longnext lyind:1000:nonext lyind:1000:pending
     lyind:1000:plain lyind:1000:none lyind:1000:idle lyind:1000:mode lyind:1000:bt lyind:1000:white
-    lyind:1000:fullstatus lyind:1000:fullstatus:nopct)
+    lyind:1000:fullstatus lyind:1000:fullstatus:nopct lyind:1000:fullstatus:vol
+    lyind:1000:fullstatus:vol:nopct)
 shot_list+=("${lyind_list[@]}")
 ringpress_list=()
 for r in home np0 np1 np2 npbt0 lymode1 backnp backalbum artist0 artist2 pairbt pairapp; do
@@ -645,7 +647,8 @@ large_list=()
     settings:500:bottom settings:500:edit settings:1200:pivot:1 settings:1200:pivot:2 settings:1200:pivot:3
     settings:1200:pivot:4 settings:1200:pivot:3:sleepflag settings:500:editkey:whenidle settings:500:editkey:whenidle:2
     settings:500:editkey:size settings:500:editkey:gain settings:500:editkey:dsdoutput settings:500:editkey:crossfeed:3 settings:500:editkey:brightness settings:500:editkey:brightness:2
-    settings:500:editkey:artistphoto:1 settings:500:format:confirm bd:0 bd:0:1:off
+    settings:500:editkey:artistphoto:1 settings:500:format:confirm bd:0 bd:0:1:off clock:1000:vol clock:1000:percent:vol
+    clock:1000:album:vol clock:1000:album:percent:vol
     abl:500:sheet abl:500:one abl:500:long abl:500:ok apk:500:photo apk:500:one apk:500:multi apk:500:artists
     apk:500:shown apk:500:refused apk:500:asking
     settings:500:about settings:500:folders settings:500:clock settings:500:type:sheet settings:500:type:year

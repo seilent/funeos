@@ -200,6 +200,8 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         return words("clock", kind::choice, true, {"24h", "12h", "off"}, {"24H", "12H", "OFF"});
     case K::BatteryPercent:
         return words("batteryPercent", kind::toggle, true, toggle, toggle_words);
+    case K::StatusVolume:
+        return words("statusVolume", kind::toggle, true, toggle, toggle_words);
     case K::ScreenOff:
         return steps("screenOffSeconds", k, [](int s) { return off_or((s + 30) / 60, "MIN"); });
     case K::Sleep: {

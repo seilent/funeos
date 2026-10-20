@@ -60,7 +60,7 @@ Captured on the AP80.
 - Format the SD card as FAT32. Settings > Library > Format card
 - A read only card shows CARD READ ONLY; repair it on a computer (USB STORAGE)
 - Sleep timer, idle shutdown
-- Status clock, 24 or 12 hour, and battery percent. Settings > Display
+- Status clock, 24 or 12 hour, battery percent and volume. Settings > Display
 - Quickplay panel on or off. Settings > Display > Quickplay
 
 ## Controls

@@ -809,7 +809,9 @@ void AlbumPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     wifi_drawn_ = wifi_glyph_ ? *wifi_glyph_ : -1;
     clock_drawn_ = clock_ ? *clock_ : "";
     percent_drawn_ = percent_ && *percent_;
-    if (!draw_status(c, fonts_, glyphs_, battery_drawn_, ps_drawn_, 256, bt_drawn_, clock_drawn_, percent_drawn_, wifi_drawn_))
+    volume_drawn_ = volume_ ? *volume_ : -1;
+    if (!draw_status(c, fonts_, glyphs_, battery_drawn_, ps_drawn_, 256, bt_drawn_, clock_drawn_, percent_drawn_, wifi_drawn_,
+                     volume_drawn_))
         retry_ = true;
     draw_content(c, now, hide_focus);
     c.set_clip(kScreen);
@@ -831,7 +833,8 @@ Rect AlbumPage::draw_press(Canvas& c, int64_t now)
     c.set_clip(area);
     c.fill(area, tok::color_bg);
     draw_back_ring(c, glyphs_, false, back_press_.draw(now));
-    if (!draw_status(c, fonts_, glyphs_, battery_drawn_, ps_drawn_, 256, bt_drawn_, clock_drawn_, percent_drawn_, wifi_drawn_))
+    if (!draw_status(c, fonts_, glyphs_, battery_drawn_, ps_drawn_, 256, bt_drawn_, clock_drawn_, percent_drawn_, wifi_drawn_,
+                     volume_drawn_))
         retry_ = true;
     c.set_clip(keep);
     return area;

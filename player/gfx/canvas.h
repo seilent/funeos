@@ -113,7 +113,6 @@ public:
     void blend(Rect r, uint32_t rgb, int a256);
     void vgradient(Rect r, uint32_t base, uint32_t over, int a_top, int a_bottom, int y_top, int y_bottom);
     void blit(const Image& img, int x, int y, int a256 = 256);
-    void blit_scaled(const Image& img, int x, int y, int scale_q16, int ox, int oy, int a256);
     void coverage(const uint8_t* rot, int w, int h, int x, int y, uint32_t rgb, int a256);
     void fill_aa(Rect64 r, uint32_t rgb, int a256);
     void frame_aa(Rect64 outer, Rect64 inner, uint32_t rgb, int a256);

@@ -826,10 +826,11 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         int ox = (side * tok::motion_trackArtOriginX) >> kFxBits, oy = (side * tok::motion_trackArtOriginY) >> kFxBits;
         const Image* img = variant_ ? phone_art : tiles_.track(shown_.track, side);
         if (img && img->w == side) {
-            if (l.art_scale == kOne && aa >= 256)
-                c.blit(*img, ax, ay);
+            if (l.art_scale == kOne)
+                c.blit(*img, ax, ay, aa);
             else
-                c.blit_scaled(*img, ax, ay, l.art_scale, ox, oy, aa);
+                c.blit_bilinear(
+                    *img, Rect64::of({ax, ay, ax + side, ay + side}, {l.art_scale, (ax + ox) * 64, (ay + oy) * 64}), aa);
         } else {
             auto sc = [&](int v, int o) { return o + (int)(((int64_t)(v - o) * l.art_scale) >> kFxBits); };
             int cx = ax + ox, cy = ay + oy;

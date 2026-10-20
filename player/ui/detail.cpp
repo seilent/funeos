@@ -771,7 +771,7 @@ void AlbumPage::draw_art(Canvas& c)
     else if (img->w == side)
         c.blit(*img, ax, ay);
     else
-        c.blit_scaled(*img, ax, ay, (int)(((int64_t)side << 16) / img->w), 0, 0, 256);
+        c.blit_bilinear(*img, Rect64{ax * 64, ay * 64, (ax + side) * 64, (ay + side) * 64}, 256);
     c.set_clip(keep);
 }
 

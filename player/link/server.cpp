@@ -422,6 +422,12 @@ void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due)
             sig.append((const char*)eq_[o].ints.data().data(), eq_[o].ints.size());
             for (const LinkEqName& n : eq_[o].names)
                 sig += '\n' + n.key + '\t' + n.name + (n.preset ? "\t1" : "");
+            if (feature(proto::feature::eqGraphic)) {
+                sig += std::string("\n") + (eq_[o].graphic ? "g" : "p") + eq_[o].graphic_key + '\n';
+                sig.append((const char*)eq_[o].gains.data().data(), eq_[o].gains.size());
+                for (const LinkEqName& n : eq_[o].graphic_names)
+                    sig += '\n' + n.key + '\t' + n.name;
+            }
             eq_sig_[o] = std::move(sig);
         }
     }
@@ -461,37 +467,63 @@ void LinkServer::push_eq(Peer& p, int o, int64_t now)
     namespace t = proto::tag::EQ;
     namespace e = proto::tag::EqName;
     const LinkEq& q = eq_[o];
+    bool graphic = feature(proto::feature::eqGraphic);
     size_t cap = (size_t)proto::maxPayload * proto::pageFillPct / 100;
-    size_t fixed = q.key.size() + q.ints.size() + 48 + (slots(p) ? hello_.eq_slots[(size_t)o].key.size() : 0), at = 0,
-           used = 0;
-    auto page = [&](size_t from, size_t to) {
-        LinkWriter w;
+    size_t fixed = q.key.size() + q.ints.size() + 48 + (slots(p) ? hello_.eq_slots[(size_t)o].key.size() : 0) +
+                   (graphic ? q.graphic_key.size() + q.gains.size() + 32 : 0);
+    auto name = [&](LinkWriter& w, uint8_t tag, const LinkEqName& x) {
+        LinkWriter n;
+        n.str(e::key, x.key).str(e::name, x.name);
+        if (x.preset)
+            n.flag(e::preset, true);
+        w.rec(tag, n);
+    };
+    auto head = [&](LinkWriter& w) {
         if (slots(p))
             w.str(t::slot, hello_.eq_slots[(size_t)o].key);
         else
             w.u8(t::output, (uint8_t)o);
         w.str(t::key, q.key);
-        for (size_t i = from; i < to; i++) {
-            LinkWriter n;
-            n.str(e::key, q.names[i].key).str(e::name, q.names[i].name);
-            if (q.names[i].preset)
-                n.flag(e::preset, true);
-            w.rec(t::profile, n);
-        }
-        w.rec(t::ints, q.ints).u32(t::offset, (uint32_t)from).u32(t::total, (uint32_t)q.names.size());
-        w.flag(t::more, to < q.names.size());
-        p.s->push(proto::msg::EQ, w, now);
     };
-    for (size_t i = 0; i < q.names.size(); i++) {
-        size_t sz = 9 + q.names[i].key.size() + q.names[i].name.size() + (q.names[i].preset ? 4 : 0);
-        if (i > at && fixed + used + sz > cap) {
-            page(at, i);
-            at = i;
-            used = 0;
+    auto tail = [&](LinkWriter& w, uint32_t offset, bool more) {
+        w.rec(t::ints, q.ints).u32(t::offset, offset).u32(t::total, (uint32_t)q.names.size()).flag(t::more, more);
+        if (!graphic)
+            return;
+        w.u8(t::mode, q.graphic ? proto::val::EQ_MODE::graphic : proto::val::EQ_MODE::parametric).str(t::graphicKey, q.graphic_key);
+        if (q.gains.size())
+            w.rec(t::gains, q.gains);
+    };
+    auto run = [&](const std::vector<LinkEqName>& names, const std::function<void(size_t, size_t)>& page) {
+        size_t at = 0, used = 0;
+        for (size_t i = 0; i < names.size(); i++) {
+            size_t sz = 9 + names[i].key.size() + names[i].name.size() + (names[i].preset ? 4 : 0);
+            if (i > at && fixed + used + sz > cap) {
+                page(at, i);
+                at = i;
+                used = 0;
+            }
+            used += sz;
         }
-        used += sz;
-    }
-    page(at, q.names.size());
+        page(at, names.size());
+    };
+    run(q.names, [&](size_t from, size_t to) {
+        LinkWriter w;
+        head(w);
+        for (size_t i = from; i < to; i++)
+            name(w, t::profile, q.names[i]);
+        tail(w, (uint32_t)from, to < q.names.size() || graphic);
+        p.s->push(proto::msg::EQ, w, now);
+    });
+    if (graphic)
+        run(q.graphic_names, [&](size_t from, size_t to) {
+            LinkWriter w;
+            head(w);
+            tail(w, (uint32_t)q.names.size(), to < q.graphic_names.size());
+            for (size_t i = from; i < to; i++)
+                name(w, t::graphicName, q.graphic_names[i]);
+            w.u32(t::graphicOffset, (uint32_t)from).u32(t::graphicTotal, (uint32_t)q.graphic_names.size());
+            p.s->push(proto::msg::EQ, w, now);
+        });
     p.eq[o] = eq_sig_[o];
 }
 
@@ -806,7 +838,7 @@ uint64_t link_features(bool art)
 {
     namespace f = proto::feature;
     uint64_t m = 1ull << f::settings | 1ull << f::eq | 1ull << f::library | 1ull << f::queue | 1ull << f::clockAuto |
-                 1ull << f::eqPresets | 1ull << f::stateClock | 1ull << f::eqSlots;
+                 1ull << f::eqPresets | 1ull << f::stateClock | 1ull << f::eqSlots | 1ull << f::eqGraphic;
     if (art)
         m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock |
              1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin;

@@ -70,6 +70,7 @@ EqProfileI eq_flat();
 EqProfileI eq_fresh();
 bool eq_same_sound(const EqProfileI& a, const EqProfileI& b);
 bool eq_in_range(const EqProfileI& p);
+bool eq_graphic_in_range(const int gains[fa::kEqBands]);
 const char* eq_output_key(int out);
 EqProfileI eq_from(const fa::EqProfile& p);
 fa::EqProfile eq_to(const EqProfileI& p);
@@ -122,6 +123,8 @@ public:
     bool save_preset(int out, int64_t now);
     bool save_preset(int out, const EqProfileI& p, const std::string& name, bool replace, int64_t now,
                      EqRefusal* why = nullptr);
+    bool save_graphic(int out, const int gains[fa::kEqBands], const std::string& name, bool replace, int64_t now,
+                      EqRefusal* why = nullptr);
     bool delete_preset(const std::string& path, int64_t now, EqRefusal* why = nullptr);
     std::string preset_name(const std::string& path) const;
     std::string rename_refusal(const std::string& path, const std::string& name) const;
@@ -167,7 +170,7 @@ public:
 private:
     struct Pending {
         bool save = false, graphic = false;
-        int kept = 0, saver = -1;
+        int kept = 0, saver = -1, mode = -1;
         uint64_t seq = 0, wait = 0;
         std::string name, from, to, back;
         EqProfileI profile;
@@ -181,7 +184,7 @@ private:
     std::string preset_file(bool graphic, const std::string& name) const;
     std::string next_name(bool graphic) const;
     void store_preset(int out, bool graphic, const std::string& path, const std::string& name, const EqProfileI& p,
-                      int64_t now);
+                      const int gains[fa::kEqBands], int64_t now);
     void merge();
     EqProfileI& editable(int out, int64_t now);
     void changed(int out, bool store, int64_t now);

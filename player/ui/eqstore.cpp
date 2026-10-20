@@ -215,6 +215,11 @@ bool eq_in_range(const EqProfileI& p)
     return true;
 }
 
+bool eq_graphic_in_range(const int gains[fa::kEqBands])
+{
+    return std::all_of(gains, gains + fa::kEqBands, [](int g) { return g >= kGainMin && g <= kGainMax; });
+}
+
 const char* eq_output_key(int out) { return kOutNames[out]; }
 
 EqProfileI eq_from(const fa::EqProfile& p)
@@ -980,16 +985,16 @@ std::string EqStore::preset_taken(bool graphic, const std::string& name, const s
 }
 
 void EqStore::store_preset(int out, bool g, const std::string& path, const std::string& name, const EqProfileI& p,
-                           int64_t now)
+                           const int gains[fa::kEqBands], int64_t now)
 {
-    std::string text = g ? eq_graphic_text(gains_[out]) : eq_autoeq_text(p);
+    std::string text = g ? eq_graphic_text(gains) : eq_autoeq_text(p);
     Pending e;
     e.save = true;
     e.graphic = g;
     e.saver = out;
     e.name = name;
     if (g) {
-        std::copy(gains_[out], gains_[out] + fa::kEqBands, e.gains);
+        std::copy(gains, gains + fa::kEqBands, e.gains);
     } else {
         fa::EqProfile f;
         fa::parse_autoeq(text, f, nullptr);
@@ -1025,7 +1030,7 @@ bool EqStore::save_preset(int out, int64_t now)
     std::string name = next_name(g);
     if (!eq_name_ok(name))
         return false;
-    store_preset(out, g, preset_file(g, name), name, custom_[out], now);
+    store_preset(out, g, preset_file(g, name), name, custom_[out], gains_[out], now);
     return true;
 }
 
@@ -1044,8 +1049,35 @@ bool EqStore::save_preset(int out, const EqProfileI& p, const std::string& name,
         return refuse(why, EqRefusal::Exists);
     if (clash.empty() && presets_full(false))
         return refuse(why, EqRefusal::Full);
-    std::string shown = preset_name(clash);
-    store_preset(out, false, clash.empty() ? preset_file(false, n) : clash, shown.empty() ? n : shown, p, now);
+    std::string shown = preset_name(clash), path = clash.empty() ? preset_file(false, n) : clash;
+    int mode = graphic_[out];
+    graphic_[out] = false;
+    store_preset(out, false, path, shown.empty() ? n : shown, p, gains_[out], now);
+    pending_[path].mode = mode;
+    return true;
+}
+
+bool EqStore::save_graphic(int out, const int gains[fa::kEqBands], const std::string& name, bool replace, int64_t now,
+                           EqRefusal* why)
+{
+    if (!listed_once_)
+        return refuse(why, EqRefusal::Busy);
+    std::string n = name.empty() ? next_name(true) : name;
+    if (!eq_name_ok(n))
+        return refuse(why, EqRefusal::Name);
+    if (!eq_graphic_in_range(gains))
+        return refuse(why, EqRefusal::Profile);
+    std::string clash = preset_taken(true, n, "");
+    if (!clash.empty() && (!replace || !device(clash)))
+        return refuse(why, EqRefusal::Exists);
+    if (clash.empty() && presets_full(true))
+        return refuse(why, EqRefusal::Full);
+    std::string shown = preset_name(clash), path = clash.empty() ? preset_file(true, n) : clash, back = presets_[out];
+    int mode = graphic_[out];
+    graphic_[out] = true;
+    store_preset(out, true, path, shown.empty() ? n : shown, custom_[out], gains, now);
+    pending_[path].back = back;
+    pending_[path].mode = mode;
     return true;
 }
 
@@ -1161,7 +1193,7 @@ void EqStore::imported(bool read, fa::EqFitEnd end, const fa::EqProfile& p)
     }
     std::string was = keys_[out], path = preset_file(false, n);
     bool moved = was == fit_key_ && graphic_[out] == fit_graphic_;
-    store_preset(out, false, path, n, eq_from(p), 0);
+    store_preset(out, false, path, n, eq_from(p), gains_[out], 0);
     if (moved)
         pending_[path].back = fit_key_;
     else
@@ -1571,12 +1603,15 @@ bool EqStore::tick(int64_t now)
         for (int o = 0; o < kEqOutputs && p.save; o++) {
             if (((p.kept >> o) & 1) || (stays && o != p.saver))
                 continue;
+            bool moved = keys_[o] == it->first || presets_[o] == it->first;
             if (keys_[o] == it->first)
                 keys_[o] = to;
             if (presets_[o] == it->first) {
                 presets_[o] = to;
                 stale_[o] = true;
             }
+            if (moved && o == p.saver && p.mode >= 0)
+                graphic_[o] = p.mode != 0;
         }
         std::string was = p.from.empty() ? "" : preset_name(p.from);
         if (!p.from.empty())

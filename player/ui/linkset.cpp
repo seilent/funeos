@@ -134,6 +134,39 @@ bool profile_of(const LinkField& f, EqProfileI& out)
     return true;
 }
 
+bool gains_of(const LinkField& f, int out[fa::kEqBands])
+{
+    LinkBody gb{f.rec};
+    std::vector<const LinkField*> bands = gb.all("band");
+    if (bands.size() != (size_t)fa::kEqBands)
+        return false;
+    const EqProfileI flat = eq_flat();
+    int g[fa::kEqBands];
+    for (size_t i = 0; i < bands.size(); i++) {
+        LinkBody b{bands[i]->rec};
+        if (b.i("grid", -1) != flat.bands[i].grid)
+            return false;
+        g[i] = (int)b.i("gain10");
+    }
+    if (!eq_graphic_in_range(g))
+        return false;
+    std::copy(g, g + fa::kEqBands, out);
+    return true;
+}
+
+void graphic_wire(const int gains[fa::kEqBands], LinkWriter& w)
+{
+    namespace gt = proto::tag::Graphic;
+    namespace gb = proto::tag::GraphicBand;
+    const EqProfileI flat = eq_flat();
+    w.i32(gt::preamp10, eq_graphic(gains).preamp10);
+    for (int i = 0; i < fa::kEqBands; i++) {
+        LinkWriter b;
+        b.i32(gb::grid, flat.bands[i].grid).i32(gb::gain10, gains[i]);
+        w.rec(gt::band, b);
+    }
+}
+
 }
 
 void App::link_cancel(int64_t now)
@@ -323,13 +356,16 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now)
 
 uint8_t App::link_eq_set(const LinkBody& b, int o, int64_t now)
 {
+    namespace md = proto::val::EQ_MODE;
     link_cancel(now);
     if (o < 0)
         return proto::err::badValue;
-    bool has_key = b.has("key");
-    std::string key = b.str("key");
+    bool has_key = b.has("key"), has_gkey = b.has("graphicKey"), has_mode = b.has("mode");
+    std::string key = b.str("key"), gkey = b.str("graphicKey");
     const LinkField* ints = b.get("ints");
-    if (!has_key && !ints)
+    const LinkField* gains = b.get("gains");
+    bool para = has_key || ints, graph = has_gkey || gains;
+    if (has_mode ? b.u("mode") > md::graphic : para == graph)
         return proto::err::badValue;
     if (has_key && key != "off" && key != "custom") {
         if (!eqs_.listed_once())
@@ -340,24 +376,38 @@ uint8_t App::link_eq_set(const LinkBody& b, int o, int64_t now)
         if (!found)
             return proto::err::badValue;
     }
+    if (has_gkey && gkey != "off" && gkey != "flat" && gkey != "custom") {
+        if (!eqs_.listed_once())
+            return proto::err::busy;
+        bool found = false;
+        for (const EqGraphicSource& g : eqs_.graphics())
+            found = found || g.path == gkey;
+        if (!found)
+            return proto::err::badValue;
+    }
     EqProfileI p;
     if (ints && !profile_of(*ints, p))
         return proto::err::badValue;
+    int g[fa::kEqBands];
+    if (gains && !gains_of(*gains, g))
+        return proto::err::badValue;
+    EqSnap snap = eqs_.snapshot(o);
+    snap.graphic = has_mode ? b.u("mode") == md::graphic : graph;
     if (ints) {
-        EqSnap snap = eqs_.snapshot(o);
         snap.key = "custom";
         snap.custom = p;
-        snap.graphic = false;
-        eqs_.restore(o, snap, now);
     }
-    if (has_key) {
-        EqSnap snap = eqs_.snapshot(o);
+    if (has_key)
         snap.key = key;
-        snap.graphic = false;
-        eqs_.restore(o, snap, now);
+    if (gains) {
+        std::copy(g, g + fa::kEqBands, snap.gains);
+        snap.preset = "custom";
     }
+    if (has_gkey)
+        snap.preset = gkey;
+    eqs_.restore(o, snap, now);
     eq_changed(now);
-    log_info("funeos: companion EQ_SET output %d, %s\n", o, eqs_.key(o).c_str());
+    log_info("funeos: companion EQ_SET output %d, %s\n", o, snap.graphic ? eqs_.preset(o).c_str() : eqs_.key(o).c_str());
     return 0;
 }
 
@@ -367,29 +417,41 @@ uint8_t App::link_eq_preset(const LinkBody& b, int o, std::string& key, int64_t 
     link_cancel(now);
     uint64_t what = b.u("op", UINT64_MAX);
     bool save = what == op::save, replace = b.u("replace") != 0;
+    bool graphic = b.u("mode") == proto::val::EQ_MODE::graphic;
     std::string name = b.str("name"), path = b.str("key");
-    if (what > op::rename || o == -1)
+    if (what > op::rename || b.u("mode") > proto::val::EQ_MODE::graphic || o == -1)
         return proto::err::badValue;
     if (save ? o < 0 : !b.has("key") || (what == op::rename && !b.has("name")))
         return proto::err::badValue;
-    if (save && b.has("name") && name.empty())
+    if ((save && b.has("name") && name.empty()) || b.has(graphic ? "ints" : "gains"))
         return proto::err::badValue;
     int out = save ? o : 0;
     EqProfileI p = eqs_.custom(out);
-    const LinkField* ints = save ? b.get("ints") : nullptr;
+    EqSnap cur = eqs_.snapshot(out);
+    int g[fa::kEqBands];
+    std::copy(cur.gains, cur.gains + fa::kEqBands, g);
+    const LinkField* ints = save && !graphic ? b.get("ints") : nullptr;
+    const LinkField* gains = save && graphic ? b.get("gains") : nullptr;
     if (ints && !profile_of(*ints, p))
         return proto::err::badValue;
-    if (!save && (path == "off" || path == "custom"))
+    if (gains && !gains_of(*gains, g))
+        return proto::err::badValue;
+    if (!save && (path == "off" || path == "custom" || (graphic && path == "flat")))
         return proto::err::readOnly;
     if (!eqs_.listed_once())
         return proto::err::busy;
     bool listed = save;
-    for (const EqSource& s : eqs_.sources())
-        listed = listed || s.path == path;
+    if (graphic)
+        for (const EqGraphicSource& s : eqs_.graphics())
+            listed = listed || s.path == path;
+    else
+        for (const EqSource& s : eqs_.sources())
+            listed = listed || s.path == path;
     if (!listed)
         return proto::err::notFound;
     EqRefusal why = EqRefusal::None;
-    bool ok = save                ? eqs_.save_preset(out, p, name, replace, now, &why)
+    bool ok = save && graphic   ? eqs_.save_graphic(out, g, name, replace, now, &why)
+              : save               ? eqs_.save_preset(out, p, name, replace, now, &why)
               : what == op::rename ? eqs_.rename_preset(path, name, now, replace, &why)
                                    : eqs_.delete_preset(path, now, &why);
     if (!ok) {
@@ -411,15 +473,10 @@ uint8_t App::link_eq_preset(const LinkBody& b, int o, std::string& key, int64_t 
             return proto::err::refused;
         }
     }
-    if (save && eqs_.graphic(out)) {
-        EqSnap snap = eqs_.snapshot(out);
-        snap.graphic = false;
-        eqs_.restore(out, snap, now);
-    }
     if (save) {
-        key = eqs_.key(out);
+        key = graphic ? eqs_.preset(out) : eqs_.key(out);
     } else if (what == op::rename) {
-        std::string to = eqs_.preset_taken(false, name, path);
+        std::string to = eqs_.preset_taken(graphic, name, path);
         key = to.empty() ? path : to;
     }
     eq_changed(now);
@@ -489,6 +546,19 @@ LinkEq App::link_eq(int o) const
             parametric = &s.profile;
     }
     const EqProfileI& p = *parametric;
+    e.graphic = eqs_.graphic(o);
+    e.graphic_key = eqs_.preset(o);
+    e.graphic_names.push_back({"off", "OFF"});
+    e.graphic_names.push_back({"flat", "FLAT"});
+    for (const EqGraphicSource& g : eqs_.graphics())
+        e.graphic_names.push_back({g.path, g.name, true});
+    e.graphic_names.push_back({"custom", "CUSTOM"});
+    if (e.graphic_key != "off" && !eqs_.preset_missing(o)) {
+        int g[fa::kEqBands];
+        for (int i = 0; i < fa::kEqBands; i++)
+            g[i] = eqs_.gain(o, i);
+        graphic_wire(g, e.gains);
+    }
     e.ints.i32(pt::preamp10, p.preamp10);
     for (int i = 0; i < p.count; i++) {
         const EqBandI& b = p.bands[i];

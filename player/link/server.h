@@ -81,9 +81,10 @@ struct LinkEqName {
 };
 
 struct LinkEq {
-    std::string key;
-    std::vector<LinkEqName> names;
-    LinkWriter ints;
+    std::string key, graphic_key;
+    std::vector<LinkEqName> names, graphic_names;
+    LinkWriter ints, gains;
+    bool graphic = false;
 };
 
 class LinkServer : public LinkHandler {

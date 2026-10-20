@@ -31,6 +31,8 @@ public:
     Form form() const { return form_; }
     bool read_only() const { return read_only_; }
     void value(int focus, int mark, bool wrap, int64_t now);
+    void cells(std::vector<std::string> values, std::vector<bool> mixed, int edit);
+    int edit() const { return edit_; }
     bool step(int delta, int64_t now, bool hold = false);
     ListView& list() { return list_; }
     int focus() const { return list_.focus_row(); }
@@ -46,7 +48,10 @@ public:
 private:
     Form form_ = Dialog;
     bool read_only_ = false, mixed_title_ = false, value_ = false, wrap_ = false;
-    int mixed_row_ = -1, lead_ = 0, mark_ = -1;
+    int mixed_row_ = -1, lead_ = 0, mark_ = -1, edit_ = -1;
+    bool cells_ = false;
+    std::vector<std::string> values_;
+    std::vector<bool> mixed_;
     std::string title_;
     ItemsModel model_;
     ListView list_;

@@ -107,12 +107,10 @@ void SettingsPage::open(const Prefs& p, const SettingsInfo& info, int64_t now)
 {
     prefs_ = p;
     info_ = info;
-    folders_open_ = about_open_ = clock_open_ = false;
     editing_ = false;
-    edit_key_ = Key::None;
+    edit_key_ = field_ = Key::None;
     for (Swap& s : swaps_)
         s = Swap{};
-    enter_at_ = -1;
     motion_.end();
     pivot_ = 0;
     chrome_.set_active(0);
@@ -193,11 +191,6 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Size:
     case Key::UsbMode:
     case Key::Companion:
-    case Key::Year:
-    case Key::Month:
-    case Key::Day:
-    case Key::Hour:
-    case Key::Minute:
         return true;
     default:
         return false;
@@ -206,7 +199,7 @@ bool SettingsPage::editable(const SRow& r) const
 
 std::string SettingsPage::clock_value(Key k) const
 {
-    std::tm t = editing_ && edit_key_ >= Key::Year && edit_key_ <= Key::Minute ? clock_ : local_of(info_.wall);
+    std::tm t = k == field_ ? clock_ : local_of(info_.wall);
     switch (k) {
     case Key::Year:
         return std::to_string(t.tm_year + 1900);
@@ -252,9 +245,7 @@ void SettingsPage::build(int64_t now, Key keep)
 {
     std::vector<SRow> out;
     Pivot pv = Pivot::Output;
-    auto row = [&](Key k, const char* t, std::string v, bool ro) { out.push_back({SRow::Value, pv, k, t, std::move(v), ro}); };
-    auto sub = [&](Key k, std::string t, std::string v, bool ro) { out.push_back({SRow::Sub, pv, k, std::move(t), std::move(v), ro}); };
-    auto info = [&](Key k, const char* t, std::string v) { out.push_back({SRow::Info, pv, k, t, std::move(v), true}); };
+    auto row = [&](Key k, const char* t, std::string v, bool ro) { out.push_back({pv, k, t, std::move(v), ro}); };
 
     std::string ov = kOutputNames[(int)prefs_.output];
     if (prefs_.output == OutputPref::Headphones && info_.jack_out)
@@ -288,8 +279,6 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::AutoNp, "auto now playing", prefs_.auto_np ? "on" : "off", false);
     pv = Pivot::Library;
     row(Key::Folders, "library folders", "1 on", true);
-    if (folders_open_)
-        sub(Key::Folder, info_.card_out ? info_.root + " (not present)" : info_.root, "on", true);
     row(Key::Rescan, "rescan library",
         info_.scanning ? "scanning" : std::to_string(info_.songs) + (info_.songs == 1 ? " song" : " songs"), true);
     if (info_.formattable)
@@ -332,13 +321,6 @@ void SettingsPage::build(int64_t now, Key keep)
     char dt[64];
     snprintf(dt, sizeof dt, "%04d-%02d-%02d %02d:%02d", w.tm_year + 1900, w.tm_mon + 1, w.tm_mday, w.tm_hour, w.tm_min);
     row(Key::DateTime, "date/time", dt, true);
-    if (clock_open_) {
-        const char* names[] = {"YEAR", "MONTH", "DAY", "HOUR", "MINUTE"};
-        for (int i = 0; i < 5; i++) {
-            Key k = (Key)((int)Key::Year + i);
-            sub(k, names[i], clock_value(k), false);
-        }
-    }
     if (board::kHasWifi && info_.wifi_saved >= 0)
         row(Key::Wifi, "wi-fi", info_.wifi_saved > 0 ? std::to_string(info_.wifi_saved) + " saved" : "", true);
     if (board::kCompanionCleared)
@@ -348,17 +330,6 @@ void SettingsPage::build(int64_t now, Key keep)
     if (info_.kbd_test)
         row(Key::KeyboardTest, "keyboard test", "", true);
     row(Key::About, "about", info_.version, true);
-    if (about_open_) {
-        sub(Key::Binary, info_.binary, "", true);
-        if (info_.file_rate)
-            info(Key::Track, "track",
-                 std::to_string(info_.file_rate) + " hz" +
-                     (info_.file_bits > 0 ? " " + std::to_string(info_.file_bits) + " bit" : ""));
-        if (info_.pcm_rate && !info_.pcm_format.empty())
-            info(Key::Pcm, "output", std::to_string(info_.pcm_rate) + " " + info_.pcm_format);
-        if (info_.sys)
-            sub(Key::Update, "UPDATE FIRMWARE", info_.updating ? "checking" : "", true);
-    }
 
     for (SRow& r : out) {
         if (r.swatch)
@@ -438,7 +409,6 @@ void SettingsPage::show_pivot(int p, int64_t now)
     Spot s = spots_[p];
     scroll_.stop();
     focus_ = s.row;
-    enter_at_ = -1;
     build(now, s.key);
     pos64 top = tops_[(size_t)focus_];
     scroll_.set(std::clamp<pos64>(std::clamp<pos64>(s.off, top + sz().settingsPitch - view(), top), 0, scroll_.limit()));
@@ -591,8 +561,6 @@ void SettingsPage::begin_edit(int64_t now, Key k)
     gain_draft_ = prefs_.output_gain;
     sleep_draft_ = step_in(row_steps(Key::Sleep), info_.sleep_left, 0);
     edit_key_ = k == Key::None ? focus_key() : k;
-    if (edit_key_ >= Key::Year && edit_key_ <= Key::Minute)
-        clock_ = local_of(info_.wall);
     editing_ = true;
     build(now);
 }
@@ -676,11 +644,6 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
         return RowKind::Flip;
     case Key::Balance:
     case Key::Accent:
-    case Key::Year:
-    case Key::Month:
-    case Key::Day:
-    case Key::Hour:
-    case Key::Minute:
         return RowKind::Step;
     default:
         return RowKind::None;
@@ -1028,8 +991,7 @@ std::vector<SettingsPage::Shown> SettingsPage::shown() const
 {
     std::vector<Shown> out;
     for (const SRow& r : all_)
-        if (r.kind == SRow::Value)
-            out.push_back({r.pivot, r.key, r.title, r.value, r.read_only});
+        out.push_back({r.pivot, r.key, r.title, r.value, r.read_only});
     return out;
 }
 
@@ -1043,14 +1005,6 @@ bool SettingsPage::step_value(int d, int64_t now)
     case Key::Accent:
         p.accent_hue = step_hue(p.accent_hue, d);
         break;
-    case Key::Year:
-    case Key::Month:
-    case Key::Day:
-    case Key::Hour:
-    case Key::Minute:
-        clock_step(edit_key_, d);
-        build(now);
-        return false;
     default:
         return false;
     }
@@ -1063,13 +1017,65 @@ bool SettingsPage::step_value(int d, int64_t now)
 
 SettingsPage::Act SettingsPage::apply_edit(int64_t now)
 {
-    Key k = edit_key_;
     end_edit(false, now);
-    if (k >= Key::Year && k <= Key::Minute) {
-        clock_key_ = k;
-        return Act::Clock;
-    }
     return Act::None;
+}
+
+std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
+{
+    std::vector<Item> out;
+    switch (opener) {
+    case Key::Folders:
+        out.push_back({Key::Folder, info_.card_out ? info_.root + " (not present)" : info_.root, "on", true, true});
+        break;
+    case Key::About:
+        out.push_back({Key::Binary, info_.binary, "", true, true});
+        if (info_.file_rate)
+            out.push_back({Key::Track, "track",
+                           std::to_string(info_.file_rate) + " hz" +
+                               (info_.file_bits > 0 ? " " + std::to_string(info_.file_bits) + " bit" : ""),
+                           true});
+        if (info_.pcm_rate && !info_.pcm_format.empty())
+            out.push_back({Key::Pcm, "output", std::to_string(info_.pcm_rate) + " " + info_.pcm_format, true});
+        if (info_.sys)
+            out.push_back({Key::Update, info_.updating ? "checking" : "update firmware", ""});
+        break;
+    case Key::DateTime: {
+        const char* names[] = {"year", "month", "day", "hour", "minute"};
+        for (int i = 0; i < 5; i++) {
+            Key k = (Key)((int)Key::Year + i);
+            out.push_back({k, names[i], clock_value(k)});
+        }
+        break;
+    }
+    default:
+        break;
+    }
+    return out;
+}
+
+bool SettingsPage::begin_field(Key k)
+{
+    if (k < Key::Year || k > Key::Minute)
+        return false;
+    clock_ = local_of(info_.wall);
+    field_ = k;
+    return true;
+}
+
+void SettingsPage::field_step(int d)
+{
+    if (field_ != Key::None)
+        clock_step(field_, d);
+}
+
+SettingsPage::Act SettingsPage::apply_field()
+{
+    if (field_ == Key::None)
+        return Act::None;
+    clock_key_ = field_;
+    field_ = Key::None;
+    return Act::Clock;
 }
 
 std::tm SettingsPage::clock_apply(int64_t wall) const
@@ -1154,29 +1160,6 @@ void SettingsPage::clock_typed(Key k, int v)
     }
 }
 
-void SettingsPage::open_sub(int from, int64_t now)
-{
-    enter_at_ = now;
-    enter_from_ = from;
-    enter_to_ = from;
-    while (enter_to_ + 1 < (int)rows_.size() && rows_[(size_t)enter_to_ + 1].kind != SRow::Value)
-        enter_to_++;
-}
-
-fx SettingsPage::enter_of(int row, int64_t now) const
-{
-    if (enter_at_ < 0 || row < enter_from_ || row > enter_to_)
-        return kOne;
-    int64_t e = now - enter_at_ - (int64_t)std::min(row - enter_from_, ms_of(tok::motion_listChangeCap)) *
-                                      ms_of(tok::motion_listChangeStagger);
-    int d = ms_of(tok::motion_listChange);
-    if (e <= 0)
-        return 0;
-    if (e >= d)
-        return kOne;
-    return curve(Curve::Decel, (fx)(e * kOne / d));
-}
-
 SettingsPage::Act SettingsPage::activate(int64_t now)
 {
     if (!focusable(focus_))
@@ -1194,17 +1177,8 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         begin_edit(now);
         return Act::None;
     }
-    bool* open = r.key == Key::Folders ? &folders_open_ : r.key == Key::About ? &about_open_
-                 : r.key == Key::DateTime                 ? &clock_open_
-                                                          : nullptr;
-    if (open) {
-        *open = !*open;
-        int at = focus_ + 1;
-        build(now);
-        if (*open && at < (int)rows_.size() && rows_[(size_t)at].kind != SRow::Value)
-            open_sub(at, now);
-        return Act::None;
-    }
+    if (r.key == Key::Folders || r.key == Key::About || r.key == Key::DateTime)
+        return Act::RowSheet;
     if (r.key == Key::Eq)
         return Act::Eq;
     if (r.key == Key::Rescan)
@@ -1219,8 +1193,6 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         return Act::KeyboardTest;
     if (r.key == Key::Wifi)
         return Act::Wifi;
-    if (r.key == Key::Update)
-        return info_.updating ? Act::None : Act::Update;
     return Act::None;
 }
 
@@ -1293,7 +1265,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         if (touch_header_ && pv < 0 && !editing_)
             return Act::Back;
         if (touch_header_ || pv >= 0) {
-            bool live = editing_ && (edit_key_ < Key::Year || edit_key_ > Key::Minute);
+            bool live = editing_;
             end_edit(true, now);
             if (pv >= 0)
                 switch_pivot(pv, now);
@@ -1346,7 +1318,7 @@ bool SettingsPage::animating(int64_t now) const
     for (const Swap& s : swaps_)
         if (s.at >= 0)
             return true;
-    return enter_at_ >= 0;
+    return false;
 }
 
 bool SettingsPage::idle(int64_t now) const { return !scroll_.moving() && !down_ && !animating(now); }
@@ -1354,26 +1326,21 @@ bool SettingsPage::idle(int64_t now) const { return !scroll_.moving() && !down_ 
 bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
 {
     const SRow& r = rows_[(size_t)i];
-    fx enter = enter_of(i, now);
-    int shift = enter < kOne ? to64(fx_mul(kOne - enter, tok::motion_listChangeShift)) : 0;
     int h = px(sz().settingsPitch);
-    int x64 = to64(tok::hubEdge) + shift;
+    int x64 = to64(tok::hubEdge);
     fx mix = focus_mix(i, now);
-    bool sub = r.kind == SRow::Sub;
-    const Role& tr = sub ? sz().settingsSub : r.kind == SRow::Info ? sz().settingsValue : sz().settingsItem;
-    TextStyle ts = tr.style();
-    fx ta = sub ? fx_lerp(tok::type_settingsSub_alphaDim, tok::type_settingsSub_alpha, mix)
-                : fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix);
+    TextStyle ts = sz().settingsItem.style();
+    fx ta = fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix);
     fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, mix);
     int asc = fonts_.ascent(ts.px);
     int base = top + (h - asc - fonts_.descent(ts.px)) / 2 + asc;
-    int right64 = to64(tok::canvasW - tok::hubEdge) + shift;
+    int right64 = to64(tok::canvasW - tok::hubEdge);
     int clip_x = right64 >> 6;
     bool ok = true;
     if (r.swatch) {
         int s = px(tok::settingsSwatch);
         int sx = (right64 >> 6) - s, sy = top + (h - s) / 2;
-        c.blend({sx, sy, sx + s, sy + s}, accent(), alpha256(fx_mul(fx_div(va, tok::settingsValueFocused), enter)));
+        c.blend({sx, sy, sx + s, sy + s}, accent(), alpha256(fx_div(va, tok::settingsValueFocused)));
         clip_x = sx - px(tok::gutter);
     } else {
         const Swap& sw = swaps_[(int)r.key];
@@ -1382,12 +1349,12 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
             TextStyle vs = sz().settingsValue.style();
             int vx64 = right64 - fonts_.width64(vs, v.c_str());
             bool edit = editing_ && r.key == edit_key_;
-            fx a = fx_mul(fx_mul(edit ? kOne : va, swap_alpha(r.key, now)), enter);
+            fx a = fx_mul(edit ? kOne : va, swap_alpha(r.key, now));
             ok = fonts_.draw(c, vs, v.c_str(), vx64, base, edit ? accent() : kWhite, alpha256(a)) && ok;
             clip_x = (vx64 >> 6) - px(tok::gutter);
         }
     }
-    return draw_clipped(c, fonts_, ts, r.title, x64, base, alpha256(fx_mul(ta, enter)), {0, top, clip_x, top + h}) && ok;
+    return draw_clipped(c, fonts_, ts, r.title, x64, base, alpha256(ta), {0, top, clip_x, top + h}) && ok;
 }
 
 void SettingsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
@@ -1399,8 +1366,6 @@ void SettingsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
             if (now - s.at >= 2 * ms_of(tok::motion_valueChange))
                 s.at = -1;
         }
-    if (enter_at_ >= 0 && enter_of(enter_to_, now) >= kOne)
-        enter_at_ = -1;
     if (rows_.empty())
         return;
     pos64 off = scroll_.pos();

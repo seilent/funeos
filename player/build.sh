@@ -488,7 +488,8 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     settings:500:offkeys settings:110:folders
     home:full:slide:50 home:full:slideup:50
     settings:500:folders settings:500:about settings:500:clock settings:500:type:sheet settings:500:type:year
-    settings:500:type:minute settings:500:type:day settings:500:type:hour12
+    settings:500:type:minute settings:500:type:day settings:500:type:hour12 settings:500:about:full
+    settings:500:about:checking settings:500:clock:edit settings:500:clock:tapstep settings:500:type:return
     settings:500:update settings:500:updated settings:500:updatefail:0 settings:500:updatefail:1
     settings:500:updatefail:2 settings:1200:pivot:1 settings:1200:pivot:2 settings:1200:pivot:3 settings:1200:pivot:4
     settings:150:pivot:1 settings:450:pivot:1 playlists:500 playlists:500:1 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
@@ -604,7 +605,9 @@ large_list=()
     abl:500:sheet abl:500:one abl:500:long abl:500:ok apk:500:photo apk:500:one apk:500:multi apk:500:artists
     apk:500:shown apk:500:refused apk:500:asking
     settings:500:about settings:500:folders settings:500:clock settings:500:type:sheet settings:500:type:year
-    settings:500:type:minute settings:500:type:day settings:500:type:hour12 playlists:500 playlists:500:sheet history:500
+    settings:500:type:minute settings:500:type:day settings:500:type:hour12 settings:500:about:full
+    settings:500:about:checking settings:500:clock:edit settings:500:clock:tapstep settings:500:type:return
+    settings:500:update settings:500:updatefail:0 playlists:500 playlists:500:sheet history:500
     history:500:sheet eq:500 eq:500:band eq:500:edit eq:500:graphic eq:500:bands eq:500:addband eq:500:fullbands eq:500:save
     eq:500:saved eq:500:delete eq:500:gsave eq:500:gnamed eq:500:rename eq:500:renamed eq:500:taken eq:500:import
     eq:500:importing eq:500:imported

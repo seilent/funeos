@@ -31,8 +31,10 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
 {
     form_ = f;
     read_only_ = read_only;
-    value_ = wrap_ = false;
-    mark_ = -1;
+    value_ = wrap_ = cells_ = false;
+    mark_ = edit_ = -1;
+    values_.clear();
+    mixed_.clear();
     pin_ = 0;
     mixed_title_ = mixed_title;
     mixed_row_ = mixed_row;
@@ -53,6 +55,14 @@ void Menu::value(int focus, int mark, bool wrap, int64_t now)
     list_.set_focus(std::clamp(focus, lead_, std::max(lead_, model_.count() - 1)), 0, now, false);
 }
 
+void Menu::cells(std::vector<std::string> values, std::vector<bool> mixed, int edit)
+{
+    cells_ = true;
+    values_ = std::move(values);
+    mixed_ = std::move(mixed);
+    edit_ = edit;
+}
+
 Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
 {
     TextStyle ts = role::dialogTitle.style(), is = sz().dialogItem.style(), ms = is, vs = sz().settingsValue.style();
@@ -65,7 +75,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
     int top, title_base;
     Rect bounds;
     int vis = n;
-    pin_ = form_ == Sheet && value_ ? lead_ : 0;
+    pin_ = form_ == Sheet && (value_ || cells_) ? lead_ : 0;
     if (form_ == Sheet && n > 0) {
         vis = std::clamp((kPortraitH - 2 * edge - title_h) / pitch, std::min(n, pin_ + 1), n);
         int room = vis - pin_, fr = std::clamp(list_.focus_row(), pin_, n - 1);
@@ -101,13 +111,25 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
     for (int row = 0; row < vis; row++) {
         int i = row < pin_ ? row : first_ + row - pin_, rt = top + row * pitch;
         bool line = read_only_ || i < lead_, note = value_ && i < lead_;
-        const TextStyle& s = note ? vs : i == mixed_row_ ? ms : is;
+        bool mixed = i == mixed_row_ || ((size_t)i < mixed_.size() && mixed_[(size_t)i]);
+        const TextStyle& s = note ? vs : mixed ? ms : is;
         int base = rt + (pitch - f.ascent(s.px) - f.descent(s.px)) / 2 + f.ascent(s.px);
         fx a = note   ? sz().settingsValue.alpha
                : line ? tok::type_dialogItem_alphaDim
                       : list_.row_alpha(i, now, tok::type_dialogItem_alpha, tok::type_dialogItem_alphaDim);
-        if (line)
-            c.set_clip({0, rt, kPortraitW - edge, rt + pitch});
+        int clip_x = kPortraitW - edge;
+        if ((size_t)i < values_.size() && !values_[(size_t)i].empty()) {
+            const std::string& v = values_[(size_t)i];
+            int vx64 = to64(tok::canvasW - tok::edge) - f.width64(vs, v.c_str());
+            int vb = rt + (pitch - f.ascent(vs.px) - f.descent(vs.px)) / 2 + f.ascent(vs.px);
+            fx va = i == edit_ ? kOne
+                    : line     ? tok::settingsValueDim
+                               : list_.row_alpha(i, now, tok::settingsValueFocused, tok::settingsValueDim);
+            f.draw(c, vs, v.c_str(), vx64, vb, i == edit_ ? accent() : kWhite, alpha256(va));
+            clip_x = (vx64 >> 6) - px(tok::gutter);
+        }
+        if (line || cells_)
+            c.set_clip({0, rt, clip_x, rt + pitch});
         f.draw(c, s, model_.items[i].c_str(), to64(tok::edge), base, i == mark_ ? accent() : kWhite, alpha256(a));
         c.set_clip(kScreen);
     }

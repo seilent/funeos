@@ -1250,15 +1250,41 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             key(at + 700, Ev::KnobSelect);
             at += 700;
         } else if (how == "folders" || how == "about" || how == "clock") {
+            std::string m = f.size() > 3 ? f[3] : "";
+            if (how == "about" && (m == "full" || m == "checking")) {
+                app.set_sys(&shot_sys);
+                acts.push_back({600, [&player](int) { player.play({0}, 0); }});
+                acts.push_back({700, [&player](int) { player.shot_output(44100, fa::OutFormat::S24); }});
+                at = std::max(at, 5000);
+                if (m == "checking")
+                    acts.push_back({at - 100, [&](int) { shot_sys.checking = true; }});
+            }
             open(at, how == "folders" ? K::Folders : how == "about" ? K::About : K::DateTime);
             at += 20;
-            if (how != "clock")
-                at = knob(at + 20, how == "about" ? 3 : 1) - 120;
             if (how == "clock") {
                 key(at + 600, Ev::KnobCw);
                 key(at + 720, Ev::KnobSelect);
                 key(at + 1000, Ev::KnobCw);
                 at += 1000;
+                if (m == "edit" || m == "tapstep") {
+                    key(at + 100, Ev::KnobDouble);
+                    key(at + 220, Ev::KnobCcw);
+                    key(at + 340, Ev::KnobSelect);
+                    at += 340;
+                }
+                if (m == "edit") {
+                    key(at + 120, Ev::KnobCcw);
+                    at += 120;
+                } else if (m == "tapstep") {
+                    acts.push_back({at + 120, [&app](int t) {
+                                        fx y = fx_div(fx_int(kPortraitH - px(tok::edge) - 5 * px(sz().settingsPitch) +
+                                                             px(sz().settingsPitch) / 2),
+                                                      tok::u);
+                                        app.event({Ev::TouchDown, t, fx_int(200), y}, t);
+                                        app.event({Ev::TouchUp, t + 50, fx_int(200), y}, t + 50);
+                                    }});
+                    at += 300;
+                }
             }
         } else if (how == "type") {
             std::string m = f.size() > 3 ? f[3] : "";
@@ -1270,23 +1296,24 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 shot_prefs.set(pr, 0);
                 app.set_prefs(&shot_prefs);
             }
-            K k = m == "minute" ? K::Minute : m == "day" ? K::Day : m == "hour12" ? K::Hour : K::Year;
+            int field = m == "minute" || m == "return" ? 4 : m == "day" ? 2 : m == "hour12" ? 3 : 0;
             open(at, K::DateTime);
-            acts.push_back({at + 300, [&app, k](int t) { app.settings_page().focus_on(k, t); }});
-            acts.push_back({at + 800, [&app](int t) { app.open_sheet(t); }});
-            at += 800;
+            for (int i = 0; i < field; i++)
+                key(at + 600 + i * 120, Ev::KnobCw);
+            at += 600 + field * 120;
             if (m != "sheet") {
-                key(at + 600, Ev::KnobSelect);
-                at += 1400;
-                for (char c : std::string(m == "minute" ? "45" : m == "day" ? "31" : ""))
+                acts.push_back({at + 200, [&app](int t) { app.shot_row_keyboard(t); }});
+                at += 1000;
+                for (char c : std::string(m == "minute" || m == "return" ? "45" : m == "day" ? "31" : ""))
                     at = flick(at, c - '0', KbDir::Tap, true);
-                if (m == "day")
+                if (m == "day" || m == "return")
                     at = flick(at, Keyboard::Done, KbDir::Tap, true);
+                if (m == "return")
+                    at += 800;
             }
         } else if (how == "update" || how == "updated" || how == "updatefail") {
             app.set_sys(&shot_sys);
             open(at, K::About);
-            acts.push_back({at + 300, [&app](int t) { app.settings_page().focus_on(K::Update, t); }});
             at += 300;
             if (how == "update") {
                 key(at + 300, Ev::KnobSelect);

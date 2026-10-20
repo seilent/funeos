@@ -45,7 +45,7 @@ class SettingsPage {
 public:
     enum class Act {
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, Codec, Sleep, Format, CompanionPair,
-        Size, KeyboardTest, Wifi, ValueSheet, FullScale
+        Size, KeyboardTest, Wifi, ValueSheet, FullScale, RowSheet
     };
     enum class Key : uint8_t {
         None,
@@ -116,6 +116,15 @@ public:
         int focus = 0, mark = -1;
         bool wrap = true;
     };
+    struct Item {
+        Key key = Key::None;
+        std::string title, value;
+        bool line = false, mixed = false;
+        bool operator==(const Item& o) const
+        {
+            return key == o.key && title == o.title && value == o.value && line == o.line && mixed == o.mixed;
+        }
+    };
     struct Shown {
         Pivot pivot = Pivot::Output;
         Key key = Key::None;
@@ -152,6 +161,12 @@ public:
     Act pick(int i, int64_t now);
     void end_pick(bool revert, int64_t now);
     Key edit_key() const { return edit_key_; }
+    std::vector<Item> group(Key opener) const;
+    bool begin_field(Key k);
+    void field_step(int d);
+    Act apply_field();
+    void end_field() { field_ = Key::None; }
+    Key field() const { return field_; }
     std::vector<Shown> shown() const;
     Act event(const Event& e, int64_t now);
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
@@ -163,7 +178,6 @@ public:
     void cancel_touch();
     void invalidate() { dirty_ = true; }
     bool editing() const { return editing_; }
-    bool clock_open() const { return clock_open_; }
     Key focus_key() const { return focus_ < (int)rows_.size() ? rows_[(size_t)focus_].key : Key::None; }
     bool focus_on(Key k, int64_t now);
     int row_count() const { return (int)rows_.size(); }
@@ -175,13 +189,11 @@ public:
 
 private:
     struct SRow {
-        enum Kind { Value, Sub, Info } kind = Value;
         Pivot pivot = Pivot::Output;
         Key key = Key::None;
         std::string title, value;
         bool read_only = false;
         bool swatch = false;
-        int sub = -1;
     };
     struct Swap {
         std::string shown, next;
@@ -216,8 +228,6 @@ private:
     pos64 bar_top(int64_t now) const;
     fx focus_mix(int row, int64_t now) const;
     fx swap_alpha(Key k, int64_t now) const;
-    void open_sub(int from, int64_t now);
-    fx enter_of(int row, int64_t now) const;
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
     bool draw_row(Canvas& c, int i, int top, int64_t now);
     std::string clock_value(Key k) const;
@@ -242,7 +252,6 @@ private:
     std::vector<SRow> all_, rows_;
     std::vector<fx> tops_;
     fx content_h_ = 0;
-    bool folders_open_ = false, about_open_ = false, clock_open_ = false;
     bool editing_ = false, keyed_ = false;
     Key edit_key_ = Key::None;
     UsbMode usb_draft_ = UsbMode::Storage;
@@ -251,10 +260,8 @@ private:
     OutputGain gain_draft_ = OutputGain::High;
     int sleep_draft_ = 0;
     std::tm clock_{};
-    Key clock_key_ = Key::None;
+    Key clock_key_ = Key::None, field_ = Key::None;
     Swap swaps_[(int)Key::Count];
-    int64_t enter_at_ = -1;
-    int enter_from_ = -1, enter_to_ = -1;
     Scroll scroll_;
     Velocity vel_;
     int focus_ = 0, prev_focus_ = -1;

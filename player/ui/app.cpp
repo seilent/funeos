@@ -667,6 +667,8 @@ void App::pop_page(int64_t now)
     }
     close_value_sheet(false, true, now);
     pd_value_ = SettingsPage::Key::None;
+    close_row_sheet(true, now);
+    row_return_ = {};
     if (top() == PageId::Settings)
         settings_.confirm(now);
     if (top() == PageId::CompanionPair)
@@ -1081,7 +1083,7 @@ void App::begin_overlay(Over k, int64_t now)
     over_moving_ = true;
     over_start_ = now;
     over_dirty_ = true;
-    snapshot_page(now, k == Over::Dialog || (k == Over::Sheet && sheet_.value));
+    snapshot_page(now, k == Over::Dialog || (k == Over::Sheet && (sheet_.value || sheet_.row)));
 }
 
 void App::open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now, int lead)
@@ -1178,16 +1180,20 @@ void App::open_eq_value(int64_t now)
     open_keyboard(std::move(r), now);
 }
 
-void App::open_settings_value(int64_t now)
+void App::open_clock_keyboard(SettingsPage::Key k, int64_t now)
 {
-    SettingsPage::Key k = settings_value_;
-    if (top() != PageId::Settings || settings_.editing() || settings_.row_of(k) < 0)
+    if (top() != PageId::Settings || settings_.field() != SettingsPage::Key::None)
         return;
+    std::vector<SettingsPage::Item> g = settings_.group(SettingsPage::Key::DateTime);
+    auto it = std::find_if(g.begin(), g.end(), [k](const SettingsPage::Item& i) { return i.key == k; });
+    if (it == g.end())
+        return;
+    settings_value_ = k;
     KbRequest r;
     r.target = KbTarget::ClockField;
     r.kind = KbKind::Number;
-    r.title = lower(settings_.title_of(k));
-    r.hint = settings_.value_of(k);
+    r.title = it->title;
+    r.hint = it->value;
     r.min = 1;
     r.max = k == SettingsPage::Key::Year ? 4 : 2;
     r.validate = [this, k](const std::string& s) {
@@ -1782,6 +1788,9 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
     case SettingsPage::Act::ValueSheet:
         open_value_sheet(now);
         return;
+    case SettingsPage::Act::RowSheet:
+        open_row_sheet(settings_.focus_key(), SettingsPage::Key::None, now);
+        return;
     }
 }
 
@@ -1888,6 +1897,174 @@ void App::close_value_sheet(bool revert, bool instant, int64_t now)
     } else {
         close_overlay(now);
     }
+}
+
+std::vector<std::string> App::sheet_values() const
+{
+    std::vector<std::string> out;
+    if (sheet_.row)
+        for (const SettingsPage::Item& it : row_items_)
+            out.push_back(it.value);
+    return out;
+}
+
+void App::open_row_sheet(SettingsPage::Key opener, SettingsPage::Key focus, int64_t now)
+{
+    if (!page_settled() || over_ != Over::None)
+        return;
+    sheet_ = SheetTarget{};
+    sheet_.row = true;
+    sheet_.row_key = opener;
+    sheet_.title = lower(settings_.title_of(opener));
+    row_back_ = false;
+    row_lp_ = -1;
+    row_items_ = settings_.group(opener);
+    row_menu(focus, now);
+    begin_overlay(Over::Sheet, now);
+}
+
+void App::row_menu(SettingsPage::Key focus, int64_t now)
+{
+    std::vector<std::string> values;
+    std::vector<bool> mixed;
+    sheet_verbs_.clear();
+    int lines = 0, at = -1, edit = -1;
+    for (size_t i = 0; i < row_items_.size(); i++) {
+        const SettingsPage::Item& it = row_items_[i];
+        sheet_verbs_.push_back(it.title);
+        values.push_back(it.value);
+        mixed.push_back(it.mixed);
+        lines += it.line;
+        if (!it.line && it.key == focus)
+            at = (int)i;
+        if (!it.line && it.key == settings_.field())
+            edit = (int)i;
+    }
+    bool ro = lines == (int)row_items_.size();
+    sheet_.lead = ro ? 0 : lines;
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, ro, -1, false, sheet_.lead);
+    menu_.cells(std::move(values), std::move(mixed), edit);
+    if (at >= 0)
+        menu_.list().set_focus(at, 0, now, false);
+}
+
+void App::row_tick(int64_t now)
+{
+    if (!sheet_.row || over_ != Over::Sheet || over_closing_)
+        return;
+    std::vector<SettingsPage::Item> items = settings_.group(sheet_.row_key);
+    int f = menu_.focus();
+    bool on = f >= 0 && f < (int)row_items_.size() && !row_items_[(size_t)f].line;
+    SettingsPage::Key k = on ? row_items_[(size_t)f].key : SettingsPage::Key::None;
+    int edit = -1;
+    for (size_t i = 0; i < items.size(); i++)
+        if (!items[i].line && items[i].key == settings_.field())
+            edit = (int)i;
+    if (items == row_items_ && edit == menu_.edit())
+        return;
+    row_items_ = std::move(items);
+    row_menu(k, now);
+    over_dirty_ = true;
+}
+
+void App::close_row_sheet(bool instant, int64_t now)
+{
+    if (!sheet_.row)
+        return;
+    settings_.end_field();
+    sheet_.row = false;
+    row_back_ = false;
+    row_lp_ = -1;
+    if (over_ != Over::Sheet)
+        return;
+    if (instant || over_moving_) {
+        over_ = Over::None;
+        over_moving_ = over_closing_ = false;
+        full_redraw();
+    } else {
+        close_overlay(now);
+    }
+}
+
+bool App::row_field() const { return sheet_.row && settings_.field() != SettingsPage::Key::None; }
+
+void App::row_drop(int64_t now)
+{
+    settings_.end_field();
+    row_tick(now);
+}
+
+void App::row_accept(int64_t now)
+{
+    if (row_field()) {
+        settings_act(settings_.apply_field(), now);
+        row_tick(now);
+        return;
+    }
+    int i = menu_.focus();
+    if (i < 0 || i >= (int)row_items_.size() || row_items_[(size_t)i].line)
+        return;
+    SettingsPage::Key k = row_items_[(size_t)i].key;
+    if (k == SettingsPage::Key::Update) {
+        if (!settings_info().updating)
+            settings_act(SettingsPage::Act::Update, now);
+    } else {
+        settings_.begin_field(k);
+    }
+    row_tick(now);
+}
+
+void App::row_step(int d, int64_t now)
+{
+    if (row_field()) {
+        settings_.field_step(-d);
+        row_tick(now);
+    } else if (menu_.step(d, now, nav_rep_ != 0)) {
+        over_dirty_ = true;
+    }
+}
+
+void App::row_tap(int i, int64_t now)
+{
+    if (i == menu_.edit()) {
+        settings_.field_step(touch_x_ < tok::canvasW / 2 ? -1 : 1);
+    } else {
+        menu_.list().set_focus(i, 0, now, false);
+        settings_act(settings_.apply_field(), now);
+    }
+    row_tick(now);
+}
+
+bool App::row_typed(int i) const
+{
+    if (!sheet_.row || i < 0 || i >= (int)row_items_.size() || row_items_[(size_t)i].line)
+        return false;
+    SettingsPage::Key k = row_items_[(size_t)i].key;
+    return k >= SettingsPage::Key::Year && k <= SettingsPage::Key::Minute;
+}
+
+void App::row_keyboard(int i, int64_t now)
+{
+    if (!row_typed(i))
+        return;
+    SettingsPage::Key k = row_items_[(size_t)i].key;
+    close_row_sheet(true, now);
+    row_return_ = {1, k};
+    open_clock_keyboard(k, now);
+}
+
+void App::row_back(int64_t now)
+{
+    if (row_field())
+        row_drop(now);
+    else
+        close_row_sheet(false, now);
+}
+
+bool App::clock_busy() const
+{
+    return (over_ == Over::Sheet && sheet_.row && sheet_.row_key == SettingsPage::Key::DateTime) ||
+           row_return_.kind == 1 || (kbd_.active() && kbd_.request().target == KbTarget::ClockField);
 }
 
 void App::start_sleep(int minutes, int64_t now)
@@ -2011,8 +2188,6 @@ bool App::sheet_target(SheetTarget& t)
         return false;
     if (top() == PageId::Eq || (top() == PageId::Bt && bt_page_.pivot() == BtPage::Eq))
         return eq_sheet(t);
-    if (top() == PageId::Settings)
-        return settings_sheet(t);
     if (top() == PageId::Bt) {
         std::string name;
         if (!bt_page_.headset_target(sheet_bt_path_, name))
@@ -2281,18 +2456,6 @@ bool App::eq_sheet(SheetTarget& t)
     return true;
 }
 
-bool App::settings_sheet(SheetTarget& t)
-{
-    SettingsPage::Key k = settings_.focus_key();
-    if (settings_.editing() || k < SettingsPage::Key::Year || k > SettingsPage::Key::Minute)
-        return false;
-    settings_value_ = k;
-    t.settings = true;
-    t.title = lower(settings_.title_of(k));
-    sheet_verbs_ = {"type value"};
-    return true;
-}
-
 void App::open_sheet(int64_t now)
 {
     if (!page_settled() || over_ != Over::None || !sheet_target(sheet_))
@@ -2412,6 +2575,7 @@ void App::cancel_touch()
     home_items_.drop();
     touch_down_ = touch_menu_ = lp_armed_ = exit_hold_ = false;
     touch_item_ = -1;
+    row_lp_ = -1;
     hdr_hold_at_ = -1;
 }
 
@@ -2548,6 +2712,15 @@ void App::seek_tick(int64_t now)
 void App::long_press(int64_t now)
 {
     lp_armed_ = false;
+    if (row_lp_ >= 0) {
+        int i = row_lp_;
+        row_lp_ = -1;
+        if (!off_ && over_ == Over::Sheet && !over_moving_ && row_typed(i)) {
+            touch_down_ = false;
+            row_keyboard(i, now);
+        }
+        return;
+    }
     if (off_ || over_ != Over::None)
         return;
     reset_presses();
@@ -2674,8 +2847,7 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
                 q->apply(eq_value_, v, now))
                 eq_changed(now);
         }
-        if (target == KbTarget::ClockField && settings_value_ >= SettingsPage::Key::Year &&
-            settings_value_ <= SettingsPage::Key::Minute) {
+        if (target == KbTarget::ClockField && settings_value_ != SettingsPage::Key::None) {
             settings_.clock_typed(settings_value_, atoi(text.c_str()));
             apply_clock(now);
         }
@@ -2740,6 +2912,10 @@ void App::accept_menu(int64_t now)
         dialog_accept(now);
         return;
     }
+    if (over_ == Over::Sheet && sheet_.row) {
+        row_accept(now);
+        return;
+    }
     if (over_ == Over::Sheet && sheet_.info)
         return;
     if (over_ == Over::Sheet && sheet_.value) {
@@ -2782,13 +2958,6 @@ void App::accept_menu(int64_t now)
             over_moving_ = over_closing_ = false;
             full_redraw();
             open_eq_value(now);
-            return;
-        }
-        if (sheet_.settings && verb == "type value") {
-            over_ = Over::None;
-            over_moving_ = over_closing_ = false;
-            full_redraw();
-            open_settings_value(now);
             return;
         }
         if (verb == "go to album" || verb == "delete") {
@@ -3046,6 +3215,8 @@ void App::overlay_event(const Event& e, int64_t now)
         int d = e.kind == Ev::KnobCw ? 1 : -1;
         if (over_ == Over::Sheet && sheet_.value)
             value_step(d, nav_rep_ != 0, now);
+        else if (over_ == Over::Sheet && sheet_.row)
+            row_step(d, now);
         else if (jump ? jump_.step(d, now) : menu_.step(d, now))
             over_dirty_ = true;
         break;
@@ -3066,6 +3237,13 @@ void App::overlay_event(const Event& e, int64_t now)
         touch_x_ = e.x;
         touch_y_ = e.y;
         touch_first_ = menu_.first();
+        if (over_ == Over::Sheet && row_typed(menu_.hit(e.y))) {
+            lp_armed_ = true;
+            lp_at_ = now;
+            lp_x_ = e.x;
+            lp_y_ = e.y;
+            row_lp_ = menu_.hit(e.y);
+        }
         if (jump) {
             int was = jump_.focus();
             jump_.touch_down(e.x, e.y, now);
@@ -3073,12 +3251,20 @@ void App::overlay_event(const Event& e, int64_t now)
         }
         break;
     case Ev::TouchMove:
+        if (row_lp_ >= 0 && !touch_tap(lp_x_, lp_y_, e.x, e.y)) {
+            lp_armed_ = false;
+            row_lp_ = -1;
+        }
         if (jump && touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y))
             jump_.cancel(now);
-        if (!jump && touch_down_ && menu_.scroll_to(touch_first_ + (int)((touch_y_ - e.y) / sz().settingsPitch), now))
+        if (!jump && touch_down_ && !row_field() && menu_.scroll_to(touch_first_ + (int)((touch_y_ - e.y) / sz().settingsPitch), now))
             over_dirty_ = true;
         break;
     case Ev::TouchUp: {
+        if (row_lp_ >= 0) {
+            lp_armed_ = false;
+            row_lp_ = -1;
+        }
         if (!touch_down_)
             break;
         touch_down_ = false;
@@ -3100,15 +3286,23 @@ void App::overlay_event(const Event& e, int64_t now)
             break;
         }
         int i = menu_.hit(touch_y_);
-        if (i >= 0) {
+        bool scrim = menu_.form() == Menu::Dialog ? !menu_.title_hit(touch_x_, touch_y_)
+                                                  : touch_y_ < fx_div(fx_int(kPortraitH - menu_.panel_h()), tok::u);
+        if (row_field()) {
+            if (i >= 0)
+                row_tap(i, now);
+            else if (scrim)
+                row_drop(now);
+        } else if (i >= 0) {
             menu_.list().set_focus(i, 0, now, false);
             accept_menu(now);
-        } else if (menu_.form() == Menu::Dialog ? !menu_.title_hit(touch_x_, touch_y_)
-                                                 : touch_y_ < fx_div(fx_int(kPortraitH - menu_.panel_h()), tok::u)) {
+        } else if (scrim) {
             if (menu_.form() == Menu::Dialog)
                 dialog_dismiss(now);
             else if (sheet_.value)
                 close_value_sheet(true, false, now);
+            else if (sheet_.row)
+                close_row_sheet(false, now);
             else
                 close_overlay(now);
         }
@@ -3435,12 +3629,16 @@ void App::knob_back(int64_t now)
         if (over_moving_) {
             if (over_ == Over::Sheet && sheet_.value && !over_closing_)
                 value_back_ = true;
+            if (over_ == Over::Sheet && sheet_.row && !over_closing_)
+                row_back_ = true;
             return;
         }
         if (over_ == Over::Dialog)
             dialog_dismiss(now);
         else if (over_ == Over::Sheet && sheet_.value)
             close_value_sheet(true, false, now);
+        else if (over_ == Over::Sheet && sheet_.row)
+            row_back(now);
         else
             close_overlay(now);
         return;
@@ -3664,6 +3862,10 @@ bool App::nav_event(Event& e, int64_t now)
         e.kind = Ev::KnobDouble;
         return false;
     case Ev::PlayHold:
+        if (over_ == Over::Sheet && !over_moving_ && row_typed(menu_.focus())) {
+            row_keyboard(menu_.focus(), now);
+            return true;
+        }
         if (menu || storage_)
             return true;
         if (phase_ == Phase::Home && !qp_front_)
@@ -4282,6 +4484,9 @@ void App::tick(int64_t now)
         settings_.set_info(settings_info(), now);
     power_tick(now);
     value_tick(now);
+    if (update_pending_ && over_ == Over::Sheet && sheet_.row && sheet_.row_key == SettingsPage::Key::About)
+        close_row_sheet(true, now);
+    row_tick(now);
     if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))
         long_press(lp_at_ + ms(tok::input_keyHoldMs));
     if (hdr_hold_at_ >= 0 && now - hdr_hold_at_ >= ms(tok::input_modeExitHoldMs)) {
@@ -4784,6 +4989,8 @@ void App::screen_off(int64_t now)
     nav_rep_ = nav_rep_bit_ = 0;
     vol_tab_[0] = vol_tab_[1] = vol_held_[0] = vol_held_[1] = false;
     close_value_sheet(false, true, now);
+    close_row_sheet(true, now);
+    row_return_ = {};
     if (over_ == Over::Volume) {
         vol_.dismiss();
         over_ = Over::None;
@@ -4857,7 +5064,7 @@ bool App::animating() const
         return true;
     if (storage_wanted() != storage_ && page_settled())
         return true;
-    if ((usb_pending_ || update_pending_) && page_settled())
+    if ((usb_pending_ || update_pending_ || row_return_.kind) && page_settled())
         return true;
     if (saver_.visible(now_))
         return saver_.moving(now_) || saver_.stale(now_) || toast_.moving(now_) ||
@@ -5213,6 +5420,12 @@ void App::draw_overlay(int64_t now, Presenter& p)
             if (over_moving_)
                 return;
         }
+        if (sheet_.row && row_back_) {
+            row_back_ = false;
+            row_back(now);
+            if (over_moving_)
+                return;
+        }
     }
     if (over_ == Over::Jump && !over_dirty_ && jump_.animating(now)) {
         fonts_.begin_frame(-1);
@@ -5301,8 +5514,11 @@ void App::frame(int64_t now, Presenter& p)
                 over_moving_ = over_closing_ = false;
             }
         }
-        if (wanted)
+        if (wanted) {
             close_value_sheet(true, true, now);
+            close_row_sheet(true, now);
+            row_return_ = {};
+        }
         if (wanted && over_ == Over::PullDown) {
             pull_.dismiss();
             over_ = Over::None;
@@ -5317,6 +5533,12 @@ void App::frame(int64_t now, Presenter& p)
     if (usb_pending_ && slot_free() && page_settled()) {
         usb_pending_ = false;
         open_dialog(DialogKind::Usb, "usb", {"usb storage", "keep playing"}, player_ && player_->playing() ? 1 : 0, now);
+    }
+    if (row_return_.kind && over_ == Over::None && !kbd_.active() && page_settled()) {
+        RowReturn r = row_return_;
+        row_return_ = {};
+        if (r.kind == 1 && phase_ == Phase::Page && top() == PageId::Settings)
+            open_row_sheet(SettingsPage::Key::DateTime, r.key, now);
     }
     if (update_pending_ && over_ == Over::None && page_settled()) {
         update_pending_ = false;
@@ -6020,6 +6242,8 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
         wake(now);
     last_input_ = now;
     close_value_sheet(true, true, now);
+    close_row_sheet(true, now);
+    row_return_ = {};
     if (over_ != Over::None) {
         if (over_ == Over::Volume)
             vol_.dismiss();

@@ -176,8 +176,13 @@ void graphic_wire(const int gains[fa::kEqBands], LinkWriter& w)
 void App::link_cancel(int64_t now)
 {
     idle_from_ = std::max(idle_from_, now);
-    bool any = sheet_.value;
+    bool any = sheet_.value || row_field();
     close_value_sheet(true, true, now);
+    if (row_field()) {
+        settings_.end_field();
+        row_tick(now);
+    }
+    row_return_ = {};
     if (settings_.cancel(now)) {
         any = true;
         if (settings_.prefs() != prefs())
@@ -340,7 +345,7 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now)
         if (!gmtime_r(&ts, &t) || t.tm_year + 1900 < (tok::settings_yearMin >> kFxBits) ||
             t.tm_year + 1900 > (tok::settings_yearMax >> kFxBits))
             return proto::err::badValue;
-        if (automatic && in_stack(PageId::Settings) && settings_.clock_open())
+        if (automatic && clock_busy())
             return proto::err::refused;
         if (automatic && wall_ && std::llabs(s - wall_()) < 2) {
             log_info("funeos: companion clock within 2 s, not set\n");

@@ -113,6 +113,12 @@ public:
     void seek_ms(int64_t ms);
     int64_t duration_ms() const;
     bool output(uint32_t& rate, fa::OutFormat& format, bool& dop) const;
+    void shot_output(uint32_t rate, fa::OutFormat format)
+    {
+        rate_ = rate;
+        out_format_ = format;
+        rate_key_ = current_key();
+    }
 
     bool tick(int64_t now);
     int64_t due() const;

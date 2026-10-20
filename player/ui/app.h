@@ -111,6 +111,11 @@ public:
     PlaylistEdits& playlist_edits() { return pled_; }
     const std::vector<std::string>& sheet_verbs() const { return sheet_verbs_; }
     const std::string& sheet_title() const { return sheet_.title; }
+    std::vector<std::string> sheet_values() const;
+    int sheet_edit() const { return menu_.edit(); }
+    bool menu_read_only() const { return menu_.read_only(); }
+    void shot_row_keyboard(int64_t now) { row_keyboard(menu_.focus(), now); }
+    bool row_sheet() const { return over_ == Over::Sheet && sheet_.row; }
     HistoryPage& history_page() { return history_; }
     EqPage& eq_page() { return eq_; }
     EqPane* eq_pane();
@@ -329,12 +334,17 @@ private:
     enum class DialogKind { Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong };
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
-             settings = false, art = false, artists = false, value = false;
+             art = false, artists = false, value = false, row = false;
         Kind kind = Kind::Song;
+        SettingsPage::Key row_key = SettingsPage::Key::None;
         uint32_t index = kNone, slot = 0, start = 0;
         int lead = 0, mark = -1;
         std::vector<uint32_t> tracks;
         std::string title, source;
+    };
+    struct RowReturn {
+        int kind = 0;
+        SettingsPage::Key key = SettingsPage::Key::None;
     };
     struct Item {
         const char* name;
@@ -378,7 +388,7 @@ private:
     void open_eq_delete(int64_t now);
     void open_eq_rename(int64_t now);
     void open_eq_value(int64_t now);
-    void open_settings_value(int64_t now);
+    void open_clock_keyboard(SettingsPage::Key k, int64_t now);
     void apply_clock(int64_t now);
     void open_leave(UsbLeave why, int64_t now);
     void show_note(SdNote n, int64_t now);
@@ -401,6 +411,19 @@ private:
     void value_settled(int64_t now);
     void value_tick(int64_t now);
     void close_value_sheet(bool revert, bool instant, int64_t now);
+    void open_row_sheet(SettingsPage::Key opener, SettingsPage::Key focus, int64_t now);
+    void row_menu(SettingsPage::Key focus, int64_t now);
+    void row_tick(int64_t now);
+    void close_row_sheet(bool instant, int64_t now);
+    bool row_field() const;
+    void row_drop(int64_t now);
+    void row_accept(int64_t now);
+    void row_step(int d, int64_t now);
+    void row_tap(int i, int64_t now);
+    bool row_typed(int i) const;
+    void row_keyboard(int i, int64_t now);
+    void row_back(int64_t now);
+    bool clock_busy() const;
     void apply_prefs(const Prefs& p, int64_t now);
     void player_prefs(const Prefs& p);
     void usb_mode_to(UsbMode m, int64_t now);
@@ -410,7 +433,6 @@ private:
     const Playlist* shown_list(const std::string& source) const;
     bool list_sheet(const Playlist* pl, SheetTarget& t);
     bool eq_sheet(SheetTarget& t);
-    bool settings_sheet(SheetTarget& t);
     bool card_writable(int64_t now);
     void open_picker(int64_t now);
     void open_info(int64_t now);
@@ -660,6 +682,10 @@ private:
     SettingsPage::Key settings_value_ = SettingsPage::Key::None;
     int value_buf_ = 0;
     bool value_back_ = false;
+    std::vector<SettingsPage::Item> row_items_;
+    RowReturn row_return_;
+    int row_lp_ = -1;
+    bool row_back_ = false;
     bool usb_pending_ = false, update_pending_ = false, storage_ = false, storage_down_ = false, storage_fmt_ = false, format_mounted_ = false;
     std::string format_card_;
     PrefStore* prefs_ = nullptr;

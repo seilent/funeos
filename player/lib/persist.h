@@ -5,6 +5,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <sys/types.h>
 #include <thread>
 #include <vector>
 
@@ -47,6 +48,7 @@ private:
     std::string held_, busy_;
     uint64_t next_ = 1, busy_seq_ = 0;
     std::vector<uint64_t> failed_;
+    std::vector<dev_t> rofs_;
     int gate_ = -1;
     bool quit_ = false;
 };

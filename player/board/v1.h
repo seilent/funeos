@@ -72,6 +72,7 @@ constexpr bool kCompanionCleared = true;
 constexpr const char* kMount = "/usr/data/mnt/sd_0";
 constexpr char kMkfs[] = "/sbin/mkdosfs";
 constexpr const char* kMkfsLabel = "V1";
+constexpr bool kMkfsExcl = false;
 constexpr UpdateKind kUpdateKind = UpdateKind::V1Ota;
 constexpr const char* kUpdateFile = "v1.upt";
 constexpr const char* kUpdateOther = "update.upt";

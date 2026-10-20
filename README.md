@@ -58,6 +58,7 @@ Captured on the AP80.
 - Wi-Fi networks from `wifi.txt` on the card root: `ssid=` and `password=` lines, a blank line between networks. Deleted after the import
 - USB storage, USB DAC
 - Format the SD card as FAT32. Settings > Library > Format card
+- A read only card shows CARD READ ONLY; repair it on a computer (USB STORAGE)
 - Sleep timer, idle shutdown
 - Status clock, 24 or 12 hour, and battery percent. Settings > Display
 - Quickplay panel on or off. Settings > Display > Quickplay

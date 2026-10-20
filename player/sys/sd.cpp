@@ -39,6 +39,21 @@ std::string link_of(const std::string& p)
     return std::string(buf, (size_t)n);
 }
 
+std::string rw_opts(const std::string& opts)
+{
+    std::string out;
+    size_t a = 0;
+    while (a <= opts.size()) {
+        size_t b = opts.find(',', a);
+        if (b == std::string::npos)
+            b = opts.size();
+        std::string w = opts.substr(a, b - a);
+        a = b + 1;
+        out += (out.empty() ? "" : ",") + (w == "ro" ? std::string("rw") : w);
+    }
+    return out;
+}
+
 bool numeric(const char* s)
 {
     if (!*s)
@@ -181,6 +196,26 @@ int RealOps::mount(const std::string& src, const std::string& dst, const std::st
 
 int RealOps::umount(const std::string& dst) { return umount2(dst.c_str(), 0) == 0 ? 0 : errno; }
 
+int RealOps::detach(const std::string& dst) { return umount2(dst.c_str(), MNT_DETACH) == 0 ? 0 : errno; }
+
+int RealOps::claim(const std::string& path, int* fd)
+{
+    int f = ::open(path.c_str(), O_RDONLY | O_EXCL | O_CLOEXEC);
+    if (f < 0)
+        return errno;
+    if (fd)
+        *fd = f;
+    else
+        ::close(f);
+    return 0;
+}
+
+void RealOps::drop(int fd)
+{
+    if (fd >= 0)
+        ::close(fd);
+}
+
 int RealOps::rereadpt(const std::string& disk)
 {
     int fd = ::open(disk.c_str(), O_RDONLY | O_CLOEXEC);
@@ -231,7 +266,7 @@ int RealOps::unlink(const std::string& path) { return ::unlink(path.c_str()) == 
 
 void RealOps::sync() { ::sync(); }
 
-pid_t RealOps::spawn(const std::vector<std::string>& argv) { return fd::spawn(argv); }
+pid_t RealOps::spawn(const std::vector<std::string>& argv, int keep) { return fd::spawn(argv, -1, keep); }
 
 bool RealOps::reap(pid_t pid, int* code)
 {
@@ -365,7 +400,7 @@ void SdMachine::tidy()
         ::rmdir(p_.mnt.c_str());
 }
 
-bool SdMachine::try_mount(const std::string& src)
+int SdMachine::try_mount(const std::string& src)
 {
     std::vector<std::pair<std::string, MountOpts>> tries;
     if (have_cap_)
@@ -373,16 +408,25 @@ bool SdMachine::try_mount(const std::string& src)
     tries.push_back({"vfat", MountOpts{}});
     if (read_small(p_.filesystems).find("\texfat") != std::string::npos)
         tries.push_back({"exfat", MountOpts{}});
+    int last = EINVAL;
+    bool busy = true;
     for (const auto& t : tries) {
         int e = ops_.mount(src, p_.mnt, t.first, t.second.flags, t.second.data);
         if (e == 0) {
             log_info("funeos: sd mounted %s %s%s%s\n", src.c_str(), t.first.c_str(),
                     t.second.data.empty() ? "" : " ", t.second.data.c_str());
-            return true;
+            busy_logged_ = false;
+            return 0;
         }
-        fprintf(stderr, "funeos: sd mount %s %s: %s\n", src.c_str(), t.first.c_str(), strerror(e));
+        last = e;
+        busy = busy && e == EBUSY;
+        if (e != EBUSY || !busy_logged_)
+            fprintf(stderr, "funeos: sd mount %s %s: %s\n", src.c_str(), t.first.c_str(), strerror(e));
     }
-    return false;
+    if (!busy)
+        return last;
+    busy_logged_ = true;
+    return EBUSY;
 }
 
 bool SdMachine::part_node(const std::string& d, unsigned* maj, unsigned* min) const
@@ -470,7 +514,7 @@ bool SdMachine::mount()
     if (k == 1)
         ::rmdir(p_.mnt.c_str());
     int e = ops_.rereadpt(p_.dev + "/" + d);
-    if (e)
+    if (e && !busy_logged_)
         fprintf(stderr, "funeos: sd BLKRRPART %s: %s\n", d.c_str(), strerror(e));
     bool ok = false;
     std::string part = p_.dev + "/" + d + "p1";
@@ -480,10 +524,23 @@ bool SdMachine::mount()
         fprintf(stderr, "funeos: sd mkdir %s: %s\n", p_.mnt.c_str(), strerror(errno));
     } else {
         hooks_.step(SdStep::Mkdir);
-        ok = try_mount(part);
-        if (!ok) {
+        int te = try_mount(part);
+        ok = te == 0;
+        if (ok) {
+            ro_noted_ = false;
+        } else {
             ::rmdir(p_.mnt.c_str());
-            mount_failed_ = true;
+            if (te == EBUSY) {
+                kick_ = true;
+            } else if (trim(read_small(p_.block + "/" + d + "/ro")) == "1") {
+                if (!ro_noted_) {
+                    ro_noted_ = true;
+                    fprintf(stderr, "funeos: sd %s is read only\n", d.c_str());
+                    hooks_.note(SdNote::ReadOnly);
+                }
+            } else {
+                mount_failed_ = true;
+            }
         }
     }
     disk_ = d;
@@ -518,6 +575,7 @@ int SdMachine::release(bool force)
     MountLine m;
     if (mounted(&m)) {
         cap_ = m;
+        cap_.opts = rw_opts(m.opts);
         have_cap_ = true;
     }
     ops_.sync();
@@ -550,6 +608,13 @@ bool SdMachine::export_card()
     if (release(false) != 0)
         return false;
     if (mounted() || !lun_empty()) {
+        mount();
+        return false;
+    }
+    int c = ops_.claim(p_.dev + "/" + disk(), nullptr);
+    if (c) {
+        fprintf(stderr, "funeos: sd export: claim %s: %s\n", disk().c_str(), strerror(c));
+        hooks_.note(c == EBUSY ? SdNote::Busy : SdNote::CardError);
         mount();
         return false;
     }
@@ -618,6 +683,13 @@ void SdMachine::lost()
 void SdMachine::dead_retry(bool pres)
 {
     int e = ops_.umount(p_.mnt);
+    if (e == EBUSY) {
+        e = ops_.detach(p_.mnt);
+        if (e)
+            fprintf(stderr, "funeos: sd detach: %s\n", strerror(e));
+        else
+            fprintf(stderr, "funeos: sd dead mount detached\n");
+    }
     if (e)
         return;
     tidy();
@@ -635,8 +707,11 @@ void SdMachine::check()
         return;
     std::string d = disk();
     bool pres = present(d);
-    bool kick = kick_ || pres != last_present_ || d != last_disk_;
+    bool changed = pres != last_present_ || d != last_disk_;
+    bool kick = kick_ || changed;
     kick_ = false;
+    if (changed)
+        busy_logged_ = ro_noted_ = false;
     last_present_ = pres;
     last_disk_ = d;
     MountLine m;
@@ -650,13 +725,24 @@ void SdMachine::check()
         }
         return;
     case SdState::Mounted:
-        if (!pres || (mt && (m.src != "/dev/" + d + "p1" || dev_match(d) == DevMatch::Different)))
+        if (!pres || (mt && (m.src != "/dev/" + d + "p1" || dev_match(d) == DevMatch::Different))) {
             pull();
-        else if (!mt)
+        } else if (!mt) {
             lost();
+        } else if (!ro_noted_ && (mount_opts(m.opts).flags & MS_RDONLY)) {
+            ro_noted_ = true;
+            fprintf(stderr, "funeos: sd %s mounted read only\n", m.src.c_str());
+            hooks_.note(SdNote::ReadOnly);
+        }
         return;
     case SdState::Unmounted:
-        if (mt)
+        if (mt && pres && m.src == "/dev/" + d + "p1" && dev_match(d) == DevMatch::Same && !exists(p_.marker)) {
+            disk_ = d;
+            ro_noted_ = false;
+            set(SdState::Mounted);
+            hooks_.resume();
+            hooks_.rescan();
+        } else if (mt)
             dead_retry(pres);
         else if (!pres) {
             tidy();
@@ -763,7 +849,16 @@ int SdMachine::format()
     } else {
         hooks_.quiesce();
     }
-    pid_t pid = ops_.spawn({kMkfs, "-F", "32", "-n", board::kMkfsLabel, part});
+    int claim = -1;
+    int ce = ops_.claim(part, board::kMkfsExcl ? nullptr : &claim);
+    if (ce) {
+        fprintf(stderr, "funeos: sd format: claim %s: %s\n", part.c_str(), strerror(ce));
+        hooks_.note(ce == EBUSY ? SdNote::Busy : SdNote::FormatFailed);
+        mount();
+        return ce;
+    }
+    pid_t pid = ops_.spawn({kMkfs, "-F", "32", "-n", board::kMkfsLabel, part}, claim);
+    ops_.drop(claim);
     if (pid <= 0) {
         fprintf(stderr, "funeos: sd format: spawn %s failed\n", kMkfs);
         hooks_.note(SdNote::FormatFailed);

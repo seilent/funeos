@@ -10,7 +10,7 @@ namespace fd {
 
 enum class SdState { Mounted, Unmounted, CardOut, Exported, Formatting };
 enum class SdStep { Rmdir, LunWrite, LunClear, Mkdir, Poweroff };
-enum class SdNote { Busy, CardOut, CardError, EjectFirst, ExportFailed, Formatted, FormatFailed };
+enum class SdNote { Busy, CardOut, CardError, EjectFirst, ExportFailed, Formatted, FormatFailed, ReadOnly };
 enum class DevMatch { Same, Different, Unknown };
 
 const char* sd_state_name(SdState s);
@@ -41,6 +41,9 @@ public:
     virtual int mount(const std::string& src, const std::string& dst, const std::string& type, unsigned long flags,
                       const std::string& data) = 0;
     virtual int umount(const std::string& dst) = 0;
+    virtual int detach(const std::string& dst) = 0;
+    virtual int claim(const std::string& path, int* fd) = 0;
+    virtual void drop(int fd) = 0;
     virtual int rereadpt(const std::string& disk) = 0;
     virtual int mknod(const std::string& path, unsigned major, unsigned minor) = 0;
     virtual int rdev(const std::string& path, unsigned* major, unsigned* minor) = 0;
@@ -49,7 +52,7 @@ public:
     virtual int symlink(const std::string& target, const std::string& path) = 0;
     virtual int unlink(const std::string& path) = 0;
     virtual void sync() = 0;
-    virtual pid_t spawn(const std::vector<std::string>& argv) = 0;
+    virtual pid_t spawn(const std::vector<std::string>& argv, int keep) = 0;
     virtual bool reap(pid_t pid, int* code) = 0;
     virtual void kill(pid_t pid) = 0;
 };
@@ -59,6 +62,9 @@ public:
     int mount(const std::string& src, const std::string& dst, const std::string& type, unsigned long flags,
               const std::string& data) override;
     int umount(const std::string& dst) override;
+    int detach(const std::string& dst) override;
+    int claim(const std::string& path, int* fd) override;
+    void drop(int fd) override;
     int rereadpt(const std::string& disk) override;
     int mknod(const std::string& path, unsigned major, unsigned minor) override;
     int rdev(const std::string& path, unsigned* major, unsigned* minor) override;
@@ -67,7 +73,7 @@ public:
     int symlink(const std::string& target, const std::string& path) override;
     int unlink(const std::string& path) override;
     void sync() override;
-    pid_t spawn(const std::vector<std::string>& argv) override;
+    pid_t spawn(const std::vector<std::string>& argv, int keep) override;
     bool reap(pid_t pid, int* code) override;
     void kill(pid_t pid) override;
 };
@@ -115,7 +121,7 @@ private:
     void pull();
     void lost();
     void dead_retry(bool present);
-    bool try_mount(const std::string& src);
+    int try_mount(const std::string& src);
     bool part_ready(const std::string& disk);
     bool part_node(const std::string& disk, unsigned* maj, unsigned* min) const;
     bool mount_dev(unsigned* maj, unsigned* min) const;
@@ -133,6 +139,7 @@ private:
     std::string disk_, last_disk_;
     MountLine cap_;
     bool have_cap_ = false, parked_ = false, kick_ = false, last_present_ = false, mount_failed_ = false;
+    bool busy_logged_ = false, ro_noted_ = false;
     pid_t mkfs_ = 0, orphan_ = 0;
 };
 

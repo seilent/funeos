@@ -21,7 +21,7 @@ void spawn_limit()
     }
 }
 
-pid_t spawn(const std::vector<std::string>& argv, int out_fd)
+pid_t spawn(const std::vector<std::string>& argv, int out_fd, int keep_fd)
 {
     posix_spawn_file_actions_t fa;
     posix_spawnattr_t at;
@@ -46,9 +46,11 @@ pid_t spawn(const std::vector<std::string>& argv, int out_fd)
     else
         posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0);
     posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
+    if (keep_fd >= 0)
+        posix_spawn_file_actions_adddup2(&fa, keep_fd, 3);
     rlimit rl;
     int top = getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY ? (int)rl.rlim_cur : 4096;
-    for (int f = 3; f < top; f++)
+    for (int f = keep_fd >= 0 ? 4 : 3; f < top; f++)
         posix_spawn_file_actions_addclose(&fa, f);
     std::vector<char*> args;
     for (auto& a : argv)

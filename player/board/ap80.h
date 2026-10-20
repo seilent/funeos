@@ -73,6 +73,7 @@ constexpr bool kCompanionCleared = true;
 constexpr const char* kMount = "/mnt/sd_0";
 constexpr char kMkfs[] = "/bin/mkfs.fat";
 constexpr const char* kMkfsLabel = "AP80";
+constexpr bool kMkfsExcl = true;
 constexpr UpdateKind kUpdateKind = UpdateKind::Ap80Iso;
 constexpr const char* kUpdateFile = "update.upt";
 constexpr const char* kUpdateOther = "ap80.upt";

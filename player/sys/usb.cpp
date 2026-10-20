@@ -78,7 +78,8 @@ void Usb::watchdog()
     fprintf(stderr, "funeos: usb udc still unbound, restarting adb\n");
     guard_ = ops_.spawn({"/bin/sh", "-c",
                          "echo -1000 2> /dev/null > /proc/self/oom_score_adj; killall adbserver.sh adbd; "
-                         "/etc/init.d/adb/S440adb stop; /usr/bin/adbon"});
+                         "/etc/init.d/adb/S440adb stop; /usr/bin/adbon"},
+                        -1);
 }
 
 std::string Usb::udc_name() const

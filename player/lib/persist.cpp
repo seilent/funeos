@@ -14,6 +14,22 @@
 
 namespace fd {
 
+namespace {
+
+dev_t fs_dev(const std::string& path)
+{
+    struct stat st;
+    std::string p = path;
+    do {
+        p = dir_of(p);
+        if (stat(p.c_str(), &st) == 0)
+            return st.st_dev;
+    } while (p != "/" && p != ".");
+    return 0;
+}
+
+}
+
 Persist::~Persist() { stop(); }
 
 void Persist::start()
@@ -164,9 +180,21 @@ void Persist::run()
                 fsync_dir(dir_of(j.path));
             else if (ok)
                 ok = errno == ENOENT;
-        } else if (!(mkdirs(dir_of(j.path)) && write_atomic(j.path, j.segs, j.tmp))) {
-            fprintf(stderr, "funeos: persist %s failed\n", j.path.c_str());
-            ok = false;
+        } else {
+            errno = 0;
+            ok = mkdirs(dir_of(j.path)) && write_atomic(j.path, j.segs, j.tmp);
+            int err = errno;
+            if (ok && !rofs_.empty()) {
+                rofs_.erase(std::remove(rofs_.begin(), rofs_.end(), fs_dev(j.path)), rofs_.end());
+            } else if (!ok && err != EROFS) {
+                fprintf(stderr, "funeos: persist %s failed\n", j.path.c_str());
+            } else if (!ok) {
+                dev_t dv = fs_dev(j.path);
+                if (std::find(rofs_.begin(), rofs_.end(), dv) == rofs_.end()) {
+                    fprintf(stderr, "funeos: persist %s failed, read only\n", j.path.c_str());
+                    rofs_.push_back(dv);
+                }
+            }
         }
         l.lock();
         if (!ok)

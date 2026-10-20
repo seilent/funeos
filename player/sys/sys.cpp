@@ -26,6 +26,8 @@ const char* note_name(SdNote n)
         return "formatted";
     case SdNote::FormatFailed:
         return "formatting failed";
+    case SdNote::ReadOnly:
+        return "card read only";
     }
     return "?";
 }

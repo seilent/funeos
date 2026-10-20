@@ -1265,7 +1265,8 @@ void App::show_note(SdNote n, int64_t now)
                                      {"eject on the host first", "the card stays in storage"},
                                      {"storage failed", "the card stays on the player"},
                                      {"formatted", ""},
-                                     {"formatting failed", ""}};
+                                     {"formatting failed", ""},
+                                     {"card read only", "check it on a computer"}};
     int k = (int)n;
     toast_.show(now, kNote[k][0], kNote[k][1]);
 }

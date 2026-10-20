@@ -372,8 +372,13 @@ void Engine::set_volume(int value, bool known)
 
 void Engine::set_filter(int value)
 {
-    filter_want_ = value;
-    mix_w_.wake(WakePrefs);
+    bool nos = fd::board::kNosFilter >= 0 && value == fd::board::kNosFilter;
+    if (!nos) {
+        filter_want_ = value;
+        mix_w_.wake(WakePrefs);
+    }
+    if (fd::board::kNosFilter >= 0)
+        push_out(OutputCmd{OutputCmd::Nos, 0, 0, false, nos ? 1 : 0});
 }
 
 void Engine::set_dre(bool on)
@@ -540,6 +545,9 @@ void Engine::mixer_loop()
             dre = arg;
         } else if (op == MixFullScale) {
             mix_fs_ok_.store(mixer_->set_full_scale(arg), std::memory_order_relaxed);
+        } else if (op == MixNos) {
+            dac_prefs();
+            mixer_->set_nos(arg != 0);
         } else if (op == MixPort) {
             mixer_->set_port(arg);
             if (filter >= 0)

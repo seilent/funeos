@@ -40,7 +40,7 @@ Captured on the AP80.
 - AutoEQ GraphicEQ import. Settings > Output > EQ > Import GraphicEQ
 - Typed EQ values, date and time. Hold the value
 - Settings values pick from a list. A turn tries the value, back undoes it
-- DAC digital filter, balance, max volume and power on volume. Settings > Output
+- DAC digital filter (NOS on the TempoTec V1), balance, max volume and power on volume. Settings > Output
 - Volume steps from -66 dB, 1 dB steps, then 0.5 dB at the top (TempoTec V1)
 - DRE on or off (TempoTec V1). Settings > Output > DRE
 - Gain, HIGH, MID, LOW (TempoTec V1). Settings > Output > Gain

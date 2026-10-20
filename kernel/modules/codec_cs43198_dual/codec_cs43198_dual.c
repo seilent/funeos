@@ -267,16 +267,14 @@ static int __cs43198_write_array(const struct cs43198_reg *r)
 	return ret;
 }
 
-static void cs43198_set_pcm_filter(u8 val)
+static void __cs43198_set_pcm_filter(u8 val)
 {
 	struct cs43198_reg *r;
 
-	mutex_lock(&g_cs43198->reg_mutex);
 	for (r = cs43198_default_regs; r->reg != CS43198_REG_END; r++)
 		if (r->reg == CS43198_PCM_FILTER)
 			r->val = val;
 	__cs43198_write_both(CS43198_PCM_FILTER, val);
-	mutex_unlock(&g_cs43198->reg_mutex);
 }
 
 static u8 cs43198_fs_byte(int v)
@@ -509,21 +507,28 @@ static int cs43198_mute_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_v
 	return 0;
 }
 
-// Bits 7..6 of the PCM filter register; bit 1 stays set.
 static int cs43198_digital_filter_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
 {
 	unsigned long v = ucontrol->value.integer.value[0];
 
 	if (v >= 4)
 		v = 0;
+	mutex_lock(&g_cs43198->reg_mutex);
 	filter_value = (v << 6) | 0x02;
 	if (!nos_enable)
-		cs43198_set_pcm_filter(filter_value);
+		__cs43198_set_pcm_filter(filter_value);
+	mutex_unlock(&g_cs43198->reg_mutex);
 	return 0;
 }
 
 static int cs43198_soft_mute_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
 {
+	return 0;
+}
+
+static int cs43198_nos_en_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] = nos_enable;
 	return 0;
 }
 
@@ -533,9 +538,10 @@ static int cs43198_nos_en_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem
 
 	if (v >= 2)
 		v = 0;
-	mdelay(150);
-	cs43198_set_pcm_filter(v ? 0x22 : filter_value);
+	mutex_lock(&g_cs43198->reg_mutex);
+	__cs43198_set_pcm_filter(v ? 0x22 : filter_value);
 	nos_enable = v;
+	mutex_unlock(&g_cs43198->reg_mutex);
 	return 0;
 }
 
@@ -576,7 +582,7 @@ static const struct snd_kcontrol_new cs43198_snd_controls[] = {
 	SOC_SINGLE_EXT("Mute Output", 0, 0, 1, 0, cs43198_dummy_get, cs43198_mute_put),
 	SOC_SINGLE_EXT("Digital Filter", 0, 0, 4, 0, cs43198_dummy_get, cs43198_digital_filter_put),
 	SOC_SINGLE_EXT("Soft Mute", 0, 0, 1, 0, cs43198_dummy_get, cs43198_soft_mute_put),
-	SOC_SINGLE_EXT("NOS_EN", 0, 0, 1, 0, cs43198_dummy_get, cs43198_nos_en_put),
+	SOC_SINGLE_EXT("NOS_EN", 0, 0, 1, 0, cs43198_nos_en_get, cs43198_nos_en_put),
 	SOC_SINGLE_EXT("DRE_EN", 0, 0, 1, 0, cs43198_dummy_get, cs43198_dre_en_put),
 	SOC_SINGLE_EXT("Output Full Scale", 0, 0, 3, 0, cs43198_fs_get, cs43198_fs_put),
 };

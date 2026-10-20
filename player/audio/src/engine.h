@@ -92,7 +92,7 @@ enum class Hold : uint8_t { Link = 1, Sleep = 2 };
 enum class EngineThread : uint8_t { Output, Decode, Mixer };
 
 struct OutputCmd {
-    enum Type : uint8_t { Drop, Volume, Pause, Resume, Reroute, FullScale } type;
+    enum Type : uint8_t { Drop, Volume, Pause, Resume, Reroute, FullScale, Nos } type;
     uint32_t lo;
     uint32_t hi;
     bool flush;
@@ -168,7 +168,7 @@ public:
     size_t locked_bytes() const { return locked_bytes_; }
 
 private:
-    enum MixOp : int { MixMute, MixPort, MixVolume, MixFade, MixDop, MixDre, MixFullScale };
+    enum MixOp : int { MixMute, MixPort, MixVolume, MixFade, MixDop, MixDre, MixFullScale, MixNos };
     enum FadeArg : int { FadeOut, FadeIn, FadeHold };
 
     static void* decode_main(void* self);

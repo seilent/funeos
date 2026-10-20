@@ -583,7 +583,7 @@ inline constexpr Token kTokens[] = {
     {"settings.clockYearMin", "2025", "year", 132710400},
     {"update.batteryMin", "50", "pct", 3276800},
     {"volume.percentDbDivisor", "60", "db", 3932160},
-    {"settings.filterCount", "4", "count", 262144},
+    {"settings.filterCount", "5", "count", 327680},
     {"settings.balanceMax", "10", "db", 655360},
     {"settings.balanceStep", "0.5", "db", 32768},
     {"settings.maxVolumeSteps", "5,10,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100", "pct", 0},

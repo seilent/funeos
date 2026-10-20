@@ -16,6 +16,7 @@ constexpr uint32_t kMaxDrops = 32;
 constexpr uint32_t kMaxBounds = 32;
 constexpr int kRampMs = 300;
 constexpr int kMixWaitUs = 200000;
+constexpr uint32_t kNosMaxRate = 352800;
 
 __attribute__((noinline)) void lock_stack()
 {
@@ -357,6 +358,8 @@ void Engine::output_loop()
     bool last_dop = false;
     bool vol_capped = false;
     int fs_cur = kFullScaleHigh;
+    int nos_cur = 0, nos_set = -1;
+    bool nos_moved = false;
     uint64_t sent = 0;
 
     int vol_target = -1;
@@ -735,6 +738,9 @@ void Engine::output_loop()
             return false;
         if (!sink_->open(f, si))
             return false;
+        if (fd::board::kNosFilter >= 0 && nos_cur != nos_set && mixer_ && !dop && f.rate < kNosMaxRate && sink_->dac() &&
+            mix_sync(MixNos, nos_cur))
+            nos_set = nos_cur;
         tpdf.s = kEngineSeed;
         if (dop && (!sink_->dac() || si.format == OutFormat::S16)) {
             sink_->close();
@@ -1051,6 +1057,11 @@ void Engine::output_loop()
                 reroute();
                 continue;
             }
+            if (oc.type == OutputCmd::Nos) {
+                nos_moved = nos_moved || oc.value != nos_cur;
+                nos_cur = oc.value;
+                continue;
+            }
             if (oc.type == OutputCmd::FullScale) {
                 if (oc.value != fs_cur) {
                     fs_cur = oc.value;
@@ -1079,6 +1090,11 @@ void Engine::output_loop()
                 sink_open_ = open;
                 out_ack_ = (uint32_t)oc.value;
             }
+        }
+        if (nos_moved) {
+            nos_moved = false;
+            if (nos_cur != nos_set && mixer_ && open && sink_->dac() && !dop && fmt.rate < kNosMaxRate)
+                reroute();
         }
         if (EqSet* n = eq_next_.exchange(nullptr)) {
             out_w_.worked();

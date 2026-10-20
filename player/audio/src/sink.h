@@ -46,6 +46,7 @@ public:
     virtual bool set_filter(int value) = 0;
     virtual bool set_dop(bool on) = 0;
     virtual bool set_dre(bool on) = 0;
+    virtual bool set_nos(bool on) = 0;
     virtual bool has_full_scale() const = 0;
     virtual bool set_full_scale(int value) = 0;
     virtual void set_balance(int half_db) = 0;

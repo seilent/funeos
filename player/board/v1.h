@@ -35,6 +35,8 @@ constexpr const char* kCtlPort = "Output Port Switch";
 constexpr const char* kCtlFilter = "Digital Filter";
 constexpr const char* kCtlDop = "DOP_EN";
 constexpr const char* kCtlDre = "DRE_EN";
+constexpr const char* kCtlNos = "NOS_EN";
+constexpr int kNosFilter = 4;
 constexpr bool kHasDre = true;
 constexpr const char* kCtlFullScale = "Output Full Scale";
 constexpr bool kHasFullScale = true;
@@ -55,7 +57,7 @@ constexpr bool kPcmCleared = true;
 constexpr int kOutputPortPcm = 2;
 constexpr int kOutputPortDop = 2;
 constexpr bool kDop = true;
-constexpr const char* kFilters[] = {"fast", "fast phase", "slow", "slow phase"};
+constexpr const char* kFilters[] = {"fast", "fast phase", "slow", "slow phase", "nos"};
 
 constexpr const char* kBacklight = "/sys/class/backlight/backlight_pwm0";
 constexpr int kBacklightMax = 101;

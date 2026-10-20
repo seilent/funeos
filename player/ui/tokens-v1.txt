@@ -157,7 +157,7 @@ type.dialogItem.alpha 1.0 alpha
 type.dialogItem.alphaDim 0.6 alpha
 type.watermark.size 14 u
 type.watermark.style Light style
-type.watermark.case lower case
+type.watermark.case mixed case
 type.watermark.alpha 0.08 alpha
 color.bg #111111 rgb
 color.bgElevated #181818 rgb

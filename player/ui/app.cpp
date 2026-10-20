@@ -98,7 +98,7 @@ void App::start(int64_t now)
         fonts_.draw(warm, ts, it.name, 0, 100, kWhite, 256);
         fonts_.draw(warm, ss, it.sub, 0, 100, kWhite, 256);
     }
-    fonts_.draw(warm, role::watermark.style(), "funeos", 0, 100, kWhite, 256);
+    fonts_.draw(warm, role::watermark.style(), "funeOS", 0, 100, kWhite, 256);
     hub_.start();
     hub_.set_scratch(layer_[0].surface());
     search_hub_.start();
@@ -268,10 +268,10 @@ void App::draw_pan(int64_t now, Presenter& p)
     Canvas lc(layer_[1].surface());
     TextStyle ws = role::watermark.style();
     int wx = px(tok::homeTextX), wb = px(tok::homeWatermarkBaseline);
-    Rect wr{wx, wb - fonts_.ascent(ws.px), wx + (fonts_.width64(ws, "funeos") >> 6) + 2, wb + fonts_.descent(ws.px)};
+    Rect wr{wx, wb - fonts_.ascent(ws.px), wx + (fonts_.width64(ws, "funeOS") >> 6) + 2, wb + fonts_.descent(ws.px)};
     lc.set_clip(wr);
     lc.fill(wr, tok::color_bg);
-    fonts_.draw(lc, ws, "funeos", to64(tok::homeTextX), wb, kWhite, alpha256(fx_mul(role::watermark.alpha, kOne - t)));
+    fonts_.draw(lc, ws, "funeOS", to64(tok::homeTextX), wb, kWhite, alpha256(fx_mul(role::watermark.alpha, kOne - t)));
     Canvas c(p.draw_target());
     c.set_clip(kScreen);
     c.fill(kScreen, tok::color_bg);
@@ -5699,7 +5699,7 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, cons
     c.fill(dmg, tok::color_bg);
     if (peek && prefs().quickplay)
         draw_sprite(c, peek_sprite_, alpha256(peek_alpha(now)));
-    fonts_.draw(c, role::watermark.style(), "funeos", to64(tok::homeTextX), px(tok::homeWatermarkBaseline), kWhite,
+    fonts_.draw(c, role::watermark.style(), "funeOS", to64(tok::homeTextX), px(tok::homeWatermarkBaseline), kWhite,
                 watermark_a);
     if (show_bar && bar.a > 0)
         c.blend(bar.r, kWhite, bar.a);

@@ -170,7 +170,7 @@ inline constexpr Token kTokens[] = {
     {"type.dialogItem.alphaDim", "0.6", "alpha", 39322},
     {"type.watermark.size", "14", "u", 917504},
     {"type.watermark.style", "Light", "style", 0},
-    {"type.watermark.case", "lower", "case", 0},
+    {"type.watermark.case", "mixed", "case", 0},
     {"type.watermark.alpha", "0.08", "alpha", 5243},
     {"color.bg", "#111111", "rgb", 0x111111},
     {"color.bgElevated", "#181818", "rgb", 0x181818},

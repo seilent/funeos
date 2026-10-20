@@ -25,7 +25,7 @@ namespace {
 
 constexpr uint32_t kUnresolved = 0xFFFFFFFEu;
 constexpr int64_t kRestartMs = 3000;
-constexpr int64_t kSaveEveryMs = 60000;
+constexpr int64_t kSaveEveryMs = 10000;
 constexpr int64_t kVolumeSaveMs = 500;
 std::vector<uint8_t> bytes(const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); }
 

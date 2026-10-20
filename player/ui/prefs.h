@@ -52,7 +52,7 @@ struct Prefs {
     BtCodec bt_codec = BtCodec::Auto, bt_codec_headphones = BtCodec::Auto;
     std::string bt_last_phone, bt_last_headset, bt_last_phone_name;
     int filter = 0;
-    bool dre = false;
+    bool dre = true;
     OutputGain output_gain = OutputGain::High;
     DsdOutput dsd_output = DsdOutput::Dop;
     int balance = 0;

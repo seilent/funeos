@@ -33,6 +33,7 @@ trap 'echo "$n term $(up)" >> "$r/ev/events"; : > "$t/funeos.stop"; : > "$r/data
 echo "$n $self args=[$*] runs=$(cut -d' ' -f1 "$r/data/funeos/runs" 2>/dev/null) c=$(cat "$t/funeos.crashes" 2>/dev/null) at=$(cut -d' ' -f1 /proc/uptime) $plan" >> "$r/ev/starts.log"
 echo $$ > "$r/ev/pid.$$"
 echo "${FUNEOS_SYS:-}" > "$r/ev/sys.$n"
+cat "$r/proc/self/oom_score_adj" > "$r/ev/adj.$n" 2>/dev/null
 echo $n > "$r/ev/starts"
 if [[ " $* " == *" --safe "* && -e $r/usr/libexec/funeos-bt/funeos-bt ]]; then
     "$FUNEOS_TEST_BUSYBOX" sh "$r/usr/libexec/funeos-bt/funeos-bt" stop
@@ -52,6 +53,8 @@ while (($#)); do
     case $1 in
         nohb) hb=0 ;;
         healthy) : > "$t/funeos.healthy" ;;
+        adj) echo -1000 > "$r/proc/self/oom_score_adj" ;;
+        gate) : > "$t/funeos.memgate.exit" ;;
         wait) for ((i = 0; i < $2; i++)); do tick; done; shift ;;
         run) while :; do tick; done ;;
         hang) echo "$n hang $(up)" >> "$r/ev/events"; hb=0; while :; do tick; done ;;
@@ -249,7 +252,8 @@ EOF
 mkroot() {
     root=$base/$1
     rm -rf "$root"
-    mkdir -p "$root"/{tmp,data/funeos,usr/bin,sbin,ev,etc/init.d,proc/jz/reset,mnt}
+    mkdir -p "$root"/{tmp,data/funeos,usr/bin,sbin,ev,etc/init.d,proc/jz/reset,proc/self,mnt}
+    echo 0 > "$root/proc/self/oom_score_adj"
     local gd=$root/sys/class/android_usb/android0
     mkdir -p "$gd/f_mass_storage/lun" "$root/sys/class/power_supply/usb"
     echo mass_storage,adb > "$gd/functions"
@@ -535,6 +539,64 @@ t_sys_env() {
     expect "started" until_true 8 starts_ge 1
     expect "FUNEOS_SYS=1" eq "$(cat "$root/ev/sys.1")" 1
     finish sys_env
+}
+
+oom_reset() {
+    mkroot "$1"
+    plan "adj wait 1 exit 1" "adj run"
+    launch
+    expect "second start" until_true 10 starts_ge 2
+    expect "adj 0 at the first start" eq "$(cat "$root/ev/adj.1")" 0
+    expect "adj 0 again after the player set -1000" eq "$(cat "$root/ev/adj.2")" 0
+    finish "$1"
+}
+
+t_row_oom() { oom_reset row_oom; }
+
+t_v1_oom() { oom_reset v1_oom; }
+
+oom_fail() {
+    mkroot "$1"
+    chmod 444 "$root/proc/self/oom_score_adj"
+    launch
+    expect "a failed reset counts a crash" until_true 10 grep -q "exit 125, healthy 0, c 1" "$root/tmp/funeos.log"
+    expect "the player never ran" eq "$(starts)" 0
+    finish "$1"
+}
+
+t_row_oom_fail() { oom_fail row_oom_fail; }
+
+t_v1_oom_fail() { oom_fail v1_oom_fail; }
+
+gate_exit() {
+    mkroot "$1"
+    plan "healthy wait 3 gate exit 3" "run"
+    setn 1
+    launch
+    expect "second start" until_true 12 starts_ge 2
+    expect "logged as a memory gate exit" grep -q "exit 3, memory gate, c 1" "$root/tmp/funeos.log"
+    expect "n 1 at second start" eq "$(started_with 2 | cut -d' ' -f4)" "runs=1"
+    expect "c 1" eq "$(crashes)" 1
+    expect "flag removed" test ! -e "$root/tmp/funeos.memgate.exit"
+    finish "$1"
+}
+
+t_row_gate_exit() { gate_exit row_gate_exit; }
+
+t_v1_gate_exit() { gate_exit v1_gate_exit; }
+
+t_v1_gate_three() {
+    mkroot v1_gate_three
+    plan "healthy wait 3 gate exit 3" "healthy wait 3 gate exit 3" "healthy wait 3 gate exit 3" "run"
+    setn 1
+    launch
+    expect "fourth start" until_true 30 starts_ge 4
+    expect "three gate exits" eq "$(grep -c "exit 3, memory gate" "$root/tmp/funeos.log")" 3
+    expect "n 1 at the fourth start" eq "$(started_with 4 | cut -d' ' -f4)" "runs=1"
+    expect "no --safe at c 3" eq "$(started_with 4 | cut -d' ' -f3)" "args=[]"
+    expect "no crash net" test ! -e "$root/data/funeos/crashnet"
+    expect "no reboot" test ! -e "$root/ev/reboot"
+    finish v1_gate_three
 }
 
 t_row_stop_cmd() {

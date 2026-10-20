@@ -770,6 +770,10 @@ int SdMachine::format()
         mount();
         return EIO;
     }
+    std::string pd = p_.proc + "/" + std::to_string(pid);
+    bool adj = is_mkfs(pid, part) && ops_.put(pd + "/oom_score_adj", "-1000\n") == 0;
+    if (!adj && !read_small(pd + "/cmdline").empty())
+        fprintf(stderr, "funeos: sd format: oom_score_adj of %d not set\n", (int)pid);
     std::string text = std::to_string(pid) + "\n";
     if (!write_atomic(p_.marker, text.data(), text.size())) {
         fprintf(stderr, "funeos: sd format: marker %s not written, mkfs stopped\n", p_.marker.c_str());

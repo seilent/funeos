@@ -1,0 +1,92 @@
+#include "memgate.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <unistd.h>
+
+#include "../lib/util.h"
+#include "sd.h"
+
+namespace fd {
+
+namespace {
+
+constexpr int kEvery = 3;
+constexpr int kOverReads = 2;
+constexpr int64_t kGapMs = 15000;
+constexpr int kMaxExits = 3;
+
+}
+
+void MemGate::start(const MemGatePaths& p, long gate_kb)
+{
+    p_ = p;
+    gate_kb_ = gate_kb;
+    std::string adj = trim(read_small(p_.proc + "/oom_score_adj"));
+    if (!adj.empty() && adj != "0")
+        fprintf(stderr, "funeos: oom_score_adj %s, not 0\n", adj.c_str());
+    int exits = atoi(trim(read_small(p_.run_dir + "/funeos.memgate")).c_str());
+    if (exits >= kMaxExits) {
+        off_ = true;
+        fprintf(stderr, "funeos: memory gate off, %d exits this boot\n", exits);
+    }
+    long dev = atol(trim(read_small(p_.dev_dir + "/anongate")).c_str());
+    if (dev > 0) {
+        gate_kb_ = dev;
+        dev_ = true;
+    }
+}
+
+bool MemGate::read(long* anon, long* swap) const
+{
+    long size, resident, shared;
+    FILE* f = fopen((p_.proc + "/statm").c_str(), "r");
+    if (!f)
+        return false;
+    int n = fscanf(f, "%ld %ld %ld", &size, &resident, &shared);
+    fclose(f);
+    if (n != 3 || resident < shared)
+        return false;
+    *anon = (resident - shared) * (sysconf(_SC_PAGESIZE) / 1024);
+    *swap = 0;
+    f = fopen((p_.proc + "/status").c_str(), "r");
+    if (!f)
+        return false;
+    char line[256];
+    while (fgets(line, sizeof line, f))
+        if (sscanf(line, "VmSwap: %ld", swap) == 1)
+            break;
+    fclose(f);
+    return true;
+}
+
+bool MemGate::tick(int64_t boot_ms, bool healthy)
+{
+    if (off_ || !healthy || ++beats_ % kEvery != 0)
+        return false;
+    if (last_ >= 0 && boot_ms - last_ > kGapMs)
+        over_ = 0;
+    last_ = boot_ms;
+    long anon = 0, swap = 0;
+    if (!read(&anon, &swap)) {
+        over_ = 0;
+        return false;
+    }
+    if (anon + swap <= gate_kb_) {
+        over_ = 0;
+        return false;
+    }
+    if (++over_ < kOverReads)
+        return false;
+    fprintf(stderr, "funeos: anon %ld kB swap %ld kB over %ld kB, exit\n", anon, swap, gate_kb_);
+    int exits = atoi(trim(read_small(p_.run_dir + "/funeos.memgate")).c_str()) + 1;
+    std::string text = std::to_string(exits) + "\n";
+    write_atomic(p_.run_dir + "/funeos.memgate", text.data(), text.size());
+    write_atomic(p_.run_dir + "/funeos.memgate.exit", "", 0);
+    if (dev_)
+        unlink((p_.dev_dir + "/anongate").c_str());
+    off_ = true;
+    return true;
+}
+
+}

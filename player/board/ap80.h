@@ -66,6 +66,7 @@ constexpr Gadget kGadget = Gadget::AndroidUsb;
 constexpr const char* kGadgetPath = "/sys/class/android_usb/android0";
 constexpr const char* kGadgetLun = "/sys/class/android_usb/android0/f_mass_storage/lun/file";
 constexpr bool kSdManaged = true;
+constexpr long kMemGateKb = 24576;
 constexpr bool kBtCleared = true;
 constexpr bool kBtRows = true;
 constexpr bool kCompanionCleared = true;

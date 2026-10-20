@@ -23,6 +23,7 @@
 #include "../bt/bt.h"
 #include "../bt/btart.h"
 #include "../bt/link.h"
+#include "../core/clock.h"
 #include "../core/input.h"
 #include "../core/log.h"
 #include "../core/markers.h"
@@ -36,6 +37,7 @@
 #include "../link/server.h"
 #include "../net/wifi.h"
 #include "../sys/backlight.h"
+#include "../sys/memgate.h"
 #include "../sys/rtc.h"
 #include "../sys/sleep.h"
 #include "../sys/sleeprun.h"
@@ -2967,6 +2969,10 @@ int main(int argc, char** argv)
     Markers mk;
     mk.start(env("FUNEOS_RUN_DIR", "/tmp"), env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/healthy_s",
              env("FUNEOS_DATA_DIR", "/data/funeos") + "/clean");
+    MemGate gate;
+    gate.start({"/proc/self", env("FUNEOS_RUN_DIR", "/tmp"), env("FUNEOS_DEV_DIR", "/data/funeos/dev")},
+               board::kMemGateKb);
+    bool gate_exit = false;
 
     int cycles = atoi(env("FUNEOS_AUTO", "0").c_str());
     bool bt_scope = env("FUNEOS_BT_SCOPE", "0") == "1";
@@ -3402,8 +3408,13 @@ int main(int argc, char** argv)
                 (void)r;
             } else if (fd == hfd) {
                 uint64_t x;
-                if (read(hfd, &x, sizeof x) > 0)
+                if (read(hfd, &x, sizeof x) > 0) {
                     mk.heartbeat(nms);
+                    if (gate.tick(clock_ms(CLOCK_BOOTTIME), mk.healthy())) {
+                        gate_exit = true;
+                        running = false;
+                    }
+                }
                 if (bt) {
                     int afd = bt_link.tick();
                     if (afd >= 0)
@@ -3688,5 +3699,5 @@ int main(int argc, char** argv)
     }
     printf("funeos: exit, heartbeat %u, art decoded %u, art peak anon %ld kB\n", mk.seq(), art.decoded(),
            art.peak_anon_kb());
-    return 0;
+    return gate_exit ? 3 : 0;
 }

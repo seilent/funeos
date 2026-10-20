@@ -65,6 +65,7 @@ constexpr Gadget kGadget = Gadget::Configfs;
 constexpr const char* kGadgetPath = "/sys/kernel/config/usb_gadget/adb_demo";
 constexpr const char* kGadgetLun = "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0/file";
 constexpr bool kSdManaged = true;
+constexpr long kMemGateKb = 24576;
 constexpr bool kBtCleared = true;
 constexpr bool kBtRows = false;
 constexpr bool kCompanionCleared = true;

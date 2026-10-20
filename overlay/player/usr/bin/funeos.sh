@@ -318,6 +318,7 @@ launch() {
         [ -n "$u" ] || "$r/usr/bin/adbon" < /dev/null > /dev/null 2>&1
     fi
     lock_take || exit 0
+    echo -1000 2> /dev/null > "$r/proc/self/oom_score_adj"
     trap on_term TERM
     trap on_req USR1
     rm -f "$tick"
@@ -351,7 +352,7 @@ launch() {
             mode=safe
         fi
         rm -f "$t/funeos.stop" "$t/funeos.healthy" "$t/funeos.n0" "$t/funeos.poweroff" \
-            "$t/funeos.recovery" "$t/funeos.hb"
+            "$t/funeos.recovery" "$t/funeos.hb" "$t/funeos.memgate.exit"
         seen_h=0
         seen_s=0
         put_n $((n + 1))
@@ -367,7 +368,12 @@ launch() {
         [ $mode = safe ] && arg=--safe
         p=$(wc -c 2> /dev/null < "$log")
         [ "${p:-0}" -gt 262144 ] && mv -f "$log" "$log.1"
-        FUNEOS_SYS=1 "$bin" $arg 3>&- < /dev/null >> "$log" 2>&1 &
+        (
+            echo 0 2> /dev/null > "$r/proc/self/oom_score_adj" || exit 125
+            FUNEOS_SYS=1
+            export FUNEOS_SYS
+            exec "$bin" $arg
+        ) 3>&- < /dev/null >> "$log" 2>&1 &
         child=$!
         asked=0
         put "$lock/child" "$child"
@@ -399,7 +405,12 @@ launch() {
         fi
         c=$((c + 1))
         put "$crashes" "$c"
-        say "exit $status, healthy $seen_h, c $c"
+        if [ -e "$t/funeos.memgate.exit" ]; then
+            rm -f "$t/funeos.memgate.exit"
+            say "exit $status, memory gate, c $c"
+        else
+            say "exit $status, healthy $seen_h, c $c"
+        fi
     done
 }
 

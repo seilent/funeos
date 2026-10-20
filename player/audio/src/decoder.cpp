@@ -107,6 +107,8 @@ std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err, bool dop)
         d = make_wav();
     else if (!memcmp(h + 4, "ftyp", 4))
         d = make_mp4();
+    else if (!memcmp(h, "caff", 4))
+        d = make_caf();
     else if (!memcmp(h, "OggS", 4) && 27u + h[26] + 8 <= sizeof h) {
         const uint8_t* p = h + 27 + h[26];
         if (!memcmp(p, "\x01vorbis", 7))

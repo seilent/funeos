@@ -380,8 +380,8 @@ std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::stri
     Codec c = (Codec)t.codec;
     if ((c == Codec::Dsf || c == Codec::Dff) && t.rate >= 44100)
         out.push_back("dsd" + std::to_string(t.rate / 44100));
-    else if ((c == Codec::Flac || c == Codec::Alac || c == Codec::Wav || c == Codec::Ape || c == Codec::Aiff) &&
-             t.depth)
+    else if ((c == Codec::Flac || c == Codec::Alac || c == Codec::Wav || c == Codec::Ape || c == Codec::Aiff ||
+              c == Codec::Caf) && t.depth)
         out.push_back(std::to_string(t.depth) + " bit");
     PathRec rec;
     if (!s.path(track, rec))

@@ -36,6 +36,7 @@ std::unique_ptr<Decoder> make_flac();
 std::unique_ptr<Decoder> make_wav();
 std::unique_ptr<Decoder> make_mp3();
 std::unique_ptr<Decoder> make_mp4();
+std::unique_ptr<Decoder> make_caf();
 std::unique_ptr<Decoder> make_vorbis();
 std::unique_ptr<Decoder> make_opus();
 std::unique_ptr<Decoder> make_ape(bool any_level = false);

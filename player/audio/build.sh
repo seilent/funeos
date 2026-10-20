@@ -224,7 +224,7 @@ build() {
         list+=("$cc|$opusfile/src/$s.c|$obj/opusfile/$s.o|-w -DOP_FIXED_POINT -DOP_DISABLE_FLOAT_API -DOP_DISABLE_HTTP -DOP_HAVE_LRINTF -I$opusfile/include -I$opus/include $ogginc")
     done
     local inc="-I$here/src -I$cache/inc -I$demac -I$mad -I$alac ${fdk_inc[*]} -I$tremor -I$opusfile/include -I$opus/include $ogginc"
-    for s in eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_ogg dec_ape dec_dsd alac mp4 engine output queue session state \
+    for s in eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_caf dec_ogg dec_ape dec_dsd alac mp4 caf engine output queue session state \
         jack resample pipesink xfeed width; do
         local x=""
         [[ $s == output || $s == pipesink || $s == resample || $s == xfeed || $s == width ]] && x="-fno-exceptions -fno-rtti"
@@ -278,7 +278,7 @@ build() {
     mapfile -t libobjs < <(find "$obj/fdk" "$obj/mad" "$obj/alac" "$obj/ogg" "$obj/tremor" "$obj/opus" "$obj/opusfile" \
         "$obj/demac" -name '*.o' | sort)
     fa_objs=()
-    for s in eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_ogg dec_ape dec_dsd alac mp4 engine output queue session state \
+    for s in eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_caf dec_ogg dec_ape dec_dsd alac mp4 caf engine output queue session state \
         jack resample pipesink xfeed width; do
         fa_objs+=("$obj/fa/$s.o")
     done

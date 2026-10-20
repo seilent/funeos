@@ -616,7 +616,7 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
             if (io_failed(err))
                 return false;
         }
-        if (fmt == Format::Ogg && !ok)
+        if ((fmt == Format::Ogg || fmt == Format::Caf) && !ok)
             return true;
         st_.parsed++;
     }

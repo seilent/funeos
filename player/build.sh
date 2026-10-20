@@ -161,7 +161,7 @@ audio() {
     fi
     [[ $target == all ]] && return
     aobjs=()
-    for s in eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_ogg dec_ape dec_dsd alac mp4 engine output queue session state \
+    for s in eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_caf dec_ogg dec_ape dec_dsd alac mp4 caf engine output queue session state \
         jack resample pipesink xfeed width; do
         aobjs+=("$a/fa/$s.o")
     done

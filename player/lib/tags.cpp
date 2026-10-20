@@ -1334,6 +1334,85 @@ bool aiff(const Reader& r, Tags& t)
     return true;
 }
 
+bool caf(const Reader& r, Tags& t)
+{
+    uint8_t h[32];
+    if (!r.get(0, h, 8) || memcmp(h, "caff", 4) != 0)
+        return false;
+    Fields f{r.lyrics};
+    uint64_t pos = 8, data = 0, frames = 0;
+    uint32_t bpp = 0, flags = 0, bits = 0, cookie_bits = 0;
+    bool alac = false, lpcm = false, pakt = false;
+    std::vector<uint8_t> buf;
+    for (int guard = 0; guard < 1024 && pos + 12 <= r.size; guard++) {
+        if (!r.get(pos, h, 12))
+            break;
+        int64_t size = (int64_t)be64(h + 4);
+        uint64_t body = pos + 12, left = r.size - body;
+        if (size < -1)
+            break;
+        uint64_t len = size < 0 ? left : (uint64_t)size;
+        if (memcmp(h, "desc", 4) == 0 && len >= 32 && r.get(body, h, 32)) {
+            uint64_t rb = be64(h);
+            double rate;
+            memcpy(&rate, &rb, sizeof rate);
+            t.rate = rate >= 1 && rate <= 1e7 ? (uint32_t)(rate + 0.5) : 0;
+            alac = memcmp(h + 8, "alac", 4) == 0;
+            flags = be32(h + 12);
+            lpcm = memcmp(h + 8, "lpcm", 4) == 0 && !(flags & 1);
+            bpp = be32(h + 16);
+            bits = be32(h + 28);
+        } else if (memcmp(h, "kuki", 4) == 0 && r.block(body, std::min<uint64_t>(len, 48), buf)) {
+            size_t at = 0;
+            for (const char* atom : {"frma", "alac"})
+                if (buf.size() >= at + 12 && memcmp(&buf[at + 4], atom, 4) == 0)
+                    at += 12;
+            if (buf.size() >= at + 24)
+                cookie_bits = buf[at + 5];
+        } else if (memcmp(h, "pakt", 4) == 0 && len >= 24 && r.get(body, h, 24)) {
+            int64_t valid = (int64_t)be64(h + 8);
+            pakt = valid >= 0;
+            frames = pakt ? (uint64_t)valid : 0;
+        } else if (memcmp(h, "data", 4) == 0 && len >= 4) {
+            data = std::min(len, left) - 4;
+        } else if (memcmp(h, "info", 4) == 0 && len >= 4 && r.block(body, len, buf)) {
+            uint32_t count = be32(buf.data());
+            size_t q = 4;
+            for (uint32_t i = 0; i < count && q < buf.size(); i++) {
+                size_t k = strnlen((const char*)&buf[q], buf.size() - q);
+                if (q + k + 1 >= buf.size())
+                    break;
+                size_t v = strnlen((const char*)&buf[q + k + 1], buf.size() - q - k - 1);
+                std::string key((const char*)&buf[q], k), value = text8((const char*)&buf[q + k + 1], v);
+                if (key == "track number" || key == "track")
+                    key = "TRACKNUMBER";
+                else if (key == "recorded date")
+                    key = "DATE";
+                comment(f, key + "=" + value);
+                q += k + v + 2;
+            }
+        }
+        if (size < 0 || len >= left)
+            break;
+        pos = body + len;
+    }
+    if (!alac && !lpcm)
+        return false;
+    if (alac) {
+        static const uint8_t kAlacBits[] = {0, 16, 20, 24, 32};
+        t.depth = (uint8_t)(cookie_bits ? cookie_bits : flags <= 4 ? kAlacBits[flags] : 0);
+    } else {
+        t.depth = (uint8_t)std::min<uint32_t>(bits, 255);
+        if (!pakt && bpp)
+            frames = data / bpp;
+    }
+    if (t.rate)
+        t.dur_ms = (uint32_t)std::min<uint64_t>(std::min<uint64_t>(frames, 1ull << 40) * 1000 / t.rate, UINT32_MAX);
+    t.codec = alac ? Codec::Alac : Codec::Caf;
+    finish(f, t);
+    return true;
+}
+
 void parse_apev2(const Reader& r, uint64_t end, Fields& f, Tags& t, int& best)
 {
     uint8_t ft[32];
@@ -1535,6 +1614,8 @@ Format format_of(const char* name)
         return Format::Wav;
     if (strcasecmp(dot, "aif") == 0 || strcasecmp(dot, "aiff") == 0 || strcasecmp(dot, "aifc") == 0)
         return Format::Aiff;
+    if (strcasecmp(dot, "caf") == 0)
+        return Format::Caf;
     if (strcasecmp(dot, "ape") == 0)
         return Format::Ape;
     if (strcasecmp(dot, "dsf") == 0)
@@ -1623,6 +1704,8 @@ bool parse(const Reader& r, Format fmt, Tags& t)
         return wav(r, t);
     case Format::Aiff:
         return aiff(r, t);
+    case Format::Caf:
+        return caf(r, t);
     case Format::Ape:
         return ape(r, t);
     case Format::Dsf:

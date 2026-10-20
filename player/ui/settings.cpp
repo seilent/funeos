@@ -462,9 +462,10 @@ bool SettingsPage::focus_on(Key k, int64_t now)
 {
     for (const SRow& r : all_)
         if (r.key == k && (int)r.pivot != pivot_) {
+            int p = (int)r.pivot;
             end_edit(true, now);
             motion_.end();
-            show_pivot((int)r.pivot, now);
+            show_pivot(p, now);
             chrome_.set_active(pivot_);
             break;
         }

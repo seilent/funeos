@@ -1656,11 +1656,6 @@ SettingsInfo App::settings_info() const
     i.songs = lib ? (int)lib->tracks() : 0;
     i.scanning = hub_.scanning();
     if (player_) {
-        uint32_t t = player_->track();
-        if (lib && t < lib->tracks()) {
-            i.file_rate = lib->track(t).rate;
-            i.file_bits = lib->track(t).depth;
-        }
         fa::OutFormat f;
         bool dop = false;
         if (player_->output(i.pcm_rate, f, dop))

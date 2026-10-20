@@ -59,8 +59,8 @@ private:
     std::string title_;
     ItemsModel model_;
     ListView list_;
-    int panel_h_ = 0, first_ = 0, shown_ = 0, pin_ = 0;
-    fx items_top_ = 0;
+    int panel_h_ = 0, first_ = 0, shown_ = 0, pin_ = 0, max_first_ = 0;
+    fx items_top_ = 0, pin_extra_ = 0;
     Rect title_rect_;
 };
 

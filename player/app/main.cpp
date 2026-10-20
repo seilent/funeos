@@ -1280,7 +1280,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at += 700;
         } else if (how == "folders" || how == "about" || how == "clock") {
             std::string m = f.size() > 3 ? f[3] : "";
-            if (how == "about" && (m == "full" || m == "checking")) {
+            if (how == "about" && (m == "full" || m == "checking" || m == "long")) {
+                if (m == "long")
+                    app.set_about("v0.2.0-96-g09282bc-dirty", "/usr/bin/funeos", dirs.root);
                 app.set_sys(&shot_sys);
                 acts.push_back({600, [&player](int) { player.play({0}, 0); }});
                 acts.push_back({700, [&player](int) { player.shot_output(44100, fa::OutFormat::S24); }});

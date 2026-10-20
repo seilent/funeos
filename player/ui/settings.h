@@ -19,8 +19,7 @@ struct SettingsInfo {
     bool formattable = false, kbd_test = false;
     int songs = 0, wifi_saved = -1;
     bool scanning = false;
-    uint32_t file_rate = 0, pcm_rate = 0;
-    int file_bits = 0;
+    uint32_t pcm_rate = 0;
     std::string pcm_format, version, binary, root, eq;
     int64_t wall = 0;
     BtRole bt_role = BtRole::Receiver;
@@ -32,8 +31,8 @@ struct SettingsInfo {
     {
         return usb_offered == o.usb_offered && dock_file == o.dock_file && card_out == o.card_out &&
                jack_out == o.jack_out && updating == o.updating && sys == o.sys && formattable == o.formattable &&
-               kbd_test == o.kbd_test && songs == o.songs && wifi_saved == o.wifi_saved && scanning == o.scanning && file_rate == o.file_rate &&
-               pcm_rate == o.pcm_rate && file_bits == o.file_bits && pcm_format == o.pcm_format &&
+               kbd_test == o.kbd_test && songs == o.songs && wifi_saved == o.wifi_saved && scanning == o.scanning &&
+               pcm_rate == o.pcm_rate && pcm_format == o.pcm_format &&
                version == o.version && binary == o.binary && root == o.root && eq == o.eq && wall / 60 == o.wall / 60 &&
                bt_role == o.bt_role && headset == o.headset && codec_pending == o.codec_pending &&
                full_scale == o.full_scale && led == o.led && sleep_left == o.sleep_left && sleep == o.sleep;
@@ -73,8 +72,9 @@ public:
         Hour,
         Minute,
         About,
+        Version,
+        Credit,
         Binary,
-        Track,
         Pcm,
         Update,
         Sleep,

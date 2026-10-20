@@ -13,7 +13,8 @@ struct AlacConfig {
 struct AlacCtx;
 
 AlacCtx* alac_new(const uint8_t* cookie, uint32_t size, AlacConfig& cfg);
-bool alac_decode(AlacCtx* ctx, uint8_t* packet, uint32_t size, uint8_t* out, uint32_t& frames);
+uint32_t alac_max_packet(const AlacConfig& cfg);
+bool alac_decode(AlacCtx* ctx, const uint8_t* packet, uint32_t size, const uint8_t*& pcm, uint32_t& frames);
 void alac_free(AlacCtx* ctx);
 
 }

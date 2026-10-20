@@ -72,17 +72,10 @@ public:
                 return false;
             }
             const AlacConfig& c = alac_cfg_;
-            if (c.channels < 1 || c.channels > 2 || c.frame_length == 0 || c.frame_length > 65536 ||
-                (c.bit_depth != 16 && c.bit_depth != 20 && c.bit_depth != 24 && c.bit_depth != 32)) {
-                err = "alac config unsupported";
-                return false;
-            }
             fmt_.rate = c.sample_rate;
             fmt_.channels = uint8_t(c.channels);
             fmt_.bits = uint8_t(c.bit_depth);
             fmt_.bytes = c.bit_depth <= 16 ? 2 : 4;
-            raw_.resize(size_t(c.frame_length) * c.channels * 4);
-            pcm_.resize(size_t(c.frame_length) * c.channels * 4);
             if (!decode_packet()) {
                 err = "alac first frame failed";
                 return false;
@@ -215,22 +208,8 @@ private:
             return true;
         }
         uint32_t n = 0;
-        const AlacConfig& c = alac_cfg_;
-        if (!alac_decode(alac_, packet_.data(), size, raw_.data(), n) || n > c.frame_length)
+        if (!alac_decode(alac_, packet_.data(), size, pend_, n))
             return false;
-        uint32_t samples = n * c.channels;
-        if (c.bit_depth == 16 || c.bit_depth == 32) {
-            pend_ = raw_.data();
-        } else {
-            uint32_t shift = c.bit_depth == 20 ? 12 : 8;
-            const uint8_t* s = raw_.data();
-            int32_t* d = reinterpret_cast<int32_t*>(pcm_.data());
-            for (uint32_t i = 0; i < samples; i++, s += 3) {
-                uint32_t v = uint32_t(s[0]) | uint32_t(s[1]) << 8 | uint32_t(s[2]) << 16;
-                d[i] = int32_t(v << shift);
-            }
-            pend_ = pcm_.data();
-        }
         pend_frames_ = n;
         pend_pos_ = 0;
         return true;
@@ -243,7 +222,6 @@ private:
     AlacConfig alac_cfg_{};
     std::vector<uint8_t> packet_;
     std::vector<uint8_t> pcm_;
-    std::vector<uint8_t> raw_;
     const uint8_t* pend_ = nullptr;
     uint32_t pend_frames_ = 0;
     uint32_t pend_pos_ = 0;

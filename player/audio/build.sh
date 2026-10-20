@@ -175,10 +175,17 @@ build() {
     for s in bit fixed frame huffman layer12 layer3 stream synth timer version; do
         list+=("$cc|$mad/$s.c|$obj/mad/$s.o|-w -include stdlib.h -DFPM_64BIT -DOPT_ACCURACY -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 -I$mad")
     done
-    for s in ALACDecoder.cpp ALACBitUtilities.c ag_dec.c dp_dec.c matrix_dec.c EndianPortable.c; do
-        local c=$cc
-        [[ $s == *.cpp ]] && c=$cxx
-        list+=("$c|$alac/$s|$obj/alac/$s.o|-w -DTARGET_RT_LITTLE_ENDIAN=1 -I$alac")
+    local agen=$out/$target/gen/alac
+    mkdir -p "$agen"
+    sed -e 's/numSamples |= BitBufferRead( bits, 16 );/&\n\t\t\t\t\tRequireAction( numSamples <= mConfig.frameLength, status = kALAC_ParamError; goto Exit; );/' \
+        "$alac/ALACDecoder.cpp" > "$agen/ALACDecoder.cpp.tmp"
+    [[ $(grep -c 'RequireAction( numSamples <= mConfig.frameLength' "$agen/ALACDecoder.cpp.tmp") == 2 ]] ||
+        { echo "build.sh: ALACDecoder.cpp patch failed" >&2; exit 1; }
+    cmp -s "$agen/ALACDecoder.cpp.tmp" "$agen/ALACDecoder.cpp" 2>/dev/null && rm "$agen/ALACDecoder.cpp.tmp" ||
+        mv "$agen/ALACDecoder.cpp.tmp" "$agen/ALACDecoder.cpp"
+    list+=("$cxx|$agen/ALACDecoder.cpp|$obj/alac/ALACDecoder.cpp.o|-w -DTARGET_RT_LITTLE_ENDIAN=1 -I$alac")
+    for s in ALACBitUtilities.c ag_dec.c dp_dec.c matrix_dec.c EndianPortable.c; do
+        list+=("$cc|$alac/$s|$obj/alac/$s.o|-w -DTARGET_RT_LITTLE_ENDIAN=1 -I$alac")
     done
     local dgen=$out/$target/gen/demac
     mkdir -p "$dgen"

@@ -11,9 +11,9 @@ component in `/usr/share/doc/funeos/licenses/`, copied from these sources.
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
 | libmad | 0.15.1b with Debian 0.15.1b-11 `md_size.diff` and `length-check.patch` | GPL-2.0-or-later | https://deb.debian.org/debian/pool/main/libm/libmad/ | `libmad-0.15.1b.tar.gz` (Debian `libmad_0.15.1b.orig.tar.gz`), `libmad_0.15.1b-11.debian.tar.xz` |
-| libdemac (Rockbox) | `a6b7321d` | GPL-2.0-or-later | https://github.com/Rockbox/rockbox/tree/a6b7321d9f8b2ec4d4b810391d5eb377b25d850d/lib/rbcodec/codecs/demac/libdemac | `libdemac-a6b7321d.tar.gz` (the 20 files `player/audio/build.sh` pins) |
+| libdemac (Rockbox) | `a6b7321d`, `entropy.c` patched by `player/audio/build.sh` | GPL-2.0-or-later | https://github.com/Rockbox/rockbox/tree/a6b7321d9f8b2ec4d4b810391d5eb377b25d850d/lib/rbcodec/codecs/demac/libdemac | `libdemac-a6b7321d.tar.gz` (the 20 files `player/audio/build.sh` pins) |
 | FDK AAC | 2.0.3 | Software License for The Fraunhofer FDK AAC Codec Library for Android | https://github.com/mstorsjo/fdk-aac | `fdk-aac-2.0.3.tar.gz` |
-| ALAC | `c38887c5` | Apache-2.0 | https://github.com/macosforge/alac | `alac-c38887c5c5e64a4b31108733bd79ca9b2496d987.tar.gz` |
+| ALAC | `c38887c5`, `ALACDecoder.cpp` patched by `player/audio/build.sh` | Apache-2.0 | https://github.com/macosforge/alac | `alac-c38887c5c5e64a4b31108733bd79ca9b2496d987.tar.gz` |
 | libogg | 1.3.5 | BSD-3-Clause | https://xiph.org/ogg/ | `libogg-1.3.5.tar.gz` |
 | Tremor | `820fb323` | BSD-3-Clause | https://gitlab.xiph.org/xiph/tremor | `tremor-820fb3237ea81af44c9cc468c8b4e20128e3e5ad.tar.gz` |
 | Opus | 1.5.2 | BSD-3-Clause | https://opus-codec.org/ | `opus-1.5.2.tar.gz` |

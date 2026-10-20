@@ -147,22 +147,13 @@ for l in "${fdk_libs[@]}"; do
     fdk_inc+=("-I$fdk/$l/include")
 done
 
-jobs=$(nproc 2>/dev/null || echo 4)
+. "$here/../objects.sh"
 
 compile() {
-    local cc=$1 src=$2 obj=$3 own=$4
-    shift 4
-    if [[ $obj -nt $src ]]; then
-        local stale=0 h
-        if [[ $own == 1 ]]; then
-            for h in "$here"/src/*.h "$here"/tests/*.h "$here/../lib/m3u.h" "$here"/../board/*.h "$here/build.sh"; do
-                [[ $h -nt $obj ]] && stale=1
-            done
-        fi
-        ((stale)) || return 0
-    fi
-    mkdir -p "$(dirname "$obj")"
-    "$cc" "$@" -c "$src" -o "$obj.tmp" && mv "$obj.tmp" "$obj"
+    local o=$1
+    shift
+    mkdir -p "$(dirname "$o")"
+    object "$o" "$@"
 }
 
 build() {
@@ -267,22 +258,14 @@ build() {
         list+=("$cxx|$here/src/play.cpp|$obj/fa/play.o|-std=c++17 -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
     fi
 
-    local pids=() item c src o flags own
+    local item c src o flags ver
+    ver="$("$cxx" --version | head -n 1) $("$cc" --version | head -n 1)"
     for item in "${list[@]}"; do
         IFS='|' read -r c src o flags <<<"$item"
         read -r -a fl <<<"$flags"
-        own=0
-        [[ $o == "$obj"/fa/* || $o == "$obj"/tests/* ]] && own=1
-        compile "$c" "$src" "$o" "$own" "${base[@]}" "${fl[@]}" &
-        pids+=($!)
-        if ((${#pids[@]} >= jobs)); then
-            wait "${pids[0]}"
-            pids=("${pids[@]:1}")
-        fi
+        pool compile "$o" "$c" "${base[@]}" "${fl[@]}" -c "$src"
     done
-    for p in "${pids[@]}"; do
-        wait "$p"
-    done
+    drain
 
     local libobjs fa_objs
     mapfile -t libobjs < <(find "$obj/fdk" "$obj/mad" "$obj/alac" "$obj/ogg" "$obj/tremor" "$obj/opus" "$obj/opusfile" \

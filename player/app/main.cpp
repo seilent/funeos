@@ -746,7 +746,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     std::shared_ptr<const Snapshot> snap = kind == "scan" ? nullptr : Snapshot::load(dirs.data, &err);
     if (snap) {
         app.set_library(snap, newest_albums(*snap, dirs.data, kNewest),
-                        Folders::build(*snap, dirs.data + "/" + kPathsFile));
+                        Folders::build(*snap, dirs.data + "/" + kPathsFile), {}, SearchIndex::build(snap));
         PlaylistSet lists;
         bool none = kind == "playlists" && f.size() > 2 && f[2] == "none";
         if (!none && load_playlists(dirs.data, snap->head().paths_stamp, lists))
@@ -1742,6 +1742,60 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         if (kind == "t13x") {
             acts.push_back({1600, [&](int t) { app.close_overlay(t); }});
             end = 1600 + num(1, 0);
+        }
+    } else if (kind == "search") {
+        std::string how = f.size() > 2 ? f[2] : "tile";
+        enter_hub(0);
+        int at = 2600;
+        if (how == "tile") {
+            acts.push_back({at, [&](int t) { app.open_jump(t); }});
+            for (int i = 0; i < 60; i++)
+                key(at + 800, Ev::KnobCcw);
+            key(at + 900, Ev::KnobCw);
+            end = at + 900 + num(1, 500);
+        } else {
+            std::string q = how == "kblong" || how == "longq" ? "an artist name long enough to clip at the right edge"
+                            : how == "kana"                   ? "よるかぜ"
+                            : how == "empty"                  ? "zzqx"
+                            : how == "long" || how == "longalbums" ? "long"
+                            : how == "kb"                     ? "fixture"
+                                                              : "alpha";
+            acts.push_back({at, [&app, q](int t) {
+                                app.shot_query(q);
+                                app.open_search(t);
+                            }});
+            at += 1600;
+            bool kb = how == "kb" || how == "kblong" || how == "kana";
+            if (!kb) {
+                key(at, Ev::KnobDouble);
+                int pv = how == "albums" || how == "longalbums" ? 1 : how == "songs" || how == "sheet" || how == "sheetend" ? 2 : 0;
+                acts.push_back({at + 400, [&app, pv](int) { app.search_hub().set_pivot(pv); }});
+                at += 800;
+                if (how == "sheet" || how == "sheetend") {
+                    acts.push_back({at, [&app](int t) {
+                                        ListView& l = app.search_hub().pane();
+                                        Kind k;
+                                        uint32_t idx;
+                                        for (int r = 0; r < l.model()->count(); r++)
+                                            if (app.search_hub().model()->item(r, 0, k, idx)) {
+                                                l.set_focus(r, 0, t, false);
+                                                break;
+                                            }
+                                    }});
+                    acts.push_back({at + 300, [&](int t) { app.open_sheet(t); }});
+                    at += 300;
+                    if (how == "sheetend") {
+                        acts.push_back({at + 600, [&app](int t) {
+                                            const std::vector<std::string>& v = app.sheet_verbs();
+                                            size_t n = (size_t)(std::find(v.begin(), v.end(), "go to artist") - v.begin());
+                                            for (size_t i = 0; i < n && n < v.size(); i++)
+                                                app.event({Ev::KnobCw, t}, t);
+                                        }});
+                        at += 600;
+                    }
+                }
+            }
+            end = at + num(1, 500);
         }
     } else if (kind == "t14" || kind == "t14x") {
         int pivot = f.size() > 2 ? pivot_of(f[2]) : 1;
@@ -2836,7 +2890,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "nptitle:MS, npswap:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
-                        "vol:MS[:home], pulldown:MS[:rest|home|bt|wifi|sleep|press:ITEM], toast:MS, abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "vol:MS[:home], pulldown:MS[:rest|home|bt|wifi|sleep|press:ITEM], toast:MS, abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end or @#NUMBER\n");
         return 2;
@@ -3371,6 +3425,8 @@ int main(int argc, char** argv)
     app.set_clock([] { return (int64_t)time(nullptr); },
                   [](int64_t s) { return set_wall(s, "/dev/rtc0", clock_settime, rtc_ioctl); });
     app.start(start_ms);
+    if (app.search_fd() >= 0)
+        watch(app.search_fd());
     LinkHello lh;
     lh.board = board::kName;
     lh.version = FUNEOS_VERSION;
@@ -3606,11 +3662,14 @@ int main(int argc, char** argv)
                 std::vector<uint32_t> newest;
                 std::shared_ptr<const Folders> folders;
                 AlbumMoves moves;
-                if (std::shared_ptr<const Snapshot> snap = library.take(&newest, &folders, &moves)) {
+                std::shared_ptr<const SearchIndex> search;
+                if (std::shared_ptr<const Snapshot> snap = library.take(&newest, &folders, &moves, &search)) {
                     log_info("funeos: library snapshot %u tracks %u albums %u artists\n", snap->tracks(), snap->albums(),
                            snap->artists());
                     marks.move_albums(moves);
-                    app.set_library(snap, std::move(newest), std::move(folders), moves);
+                    app.set_library(snap, std::move(newest), std::move(folders), moves, std::move(search));
+                } else if (search) {
+                    app.set_search_index(std::move(search));
                 }
                 ArtistKeys keys;
                 if (library.take_done(keys))
@@ -3619,6 +3678,8 @@ int main(int argc, char** argv)
                     log_info("funeos: %zu playlists\n", pl->lists.size());
                     app.set_playlists(pl);
                 }
+            } else if (fd == app.search_fd()) {
+                app.search_poll(nms);
             } else if (fd == art.event_fd()) {
                 if (tiles.pump())
                     app.art_ready();

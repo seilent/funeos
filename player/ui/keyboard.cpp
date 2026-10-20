@@ -99,6 +99,7 @@ void Keyboard::open(KbRequest r)
     while (text_.size() > req_.max)
         erase();
     refusal_.clear();
+    word_.clear();
     open_ = true;
     symbols_ = hidden_ = false;
     shift_ = 0;
@@ -490,13 +491,14 @@ void Keyboard::draw_field(Canvas& c, Fonts& f, bool bare)
     int right = x1 - pad;
     const char* word = password()                       ? (hidden_ ? "show" : "hide")
                        : number() && !req_.unit.empty() ? req_.unit.c_str()
+                       : !word_.empty()                 ? word_.c_str()
                                                         : nullptr;
     if (word) {
         Key tk = toggle_key();
         TextStyle hs = role::listCount.style();
         int w = f.width64(hs, word);
         f.draw(c, hs, word, right * 64 - w, base, kWhite, alpha256(role::listCount.alpha));
-        right = px(tk.x) - pad;
+        right = std::min(px(tk.x), right - (w + 63) / 64) - pad;
         if (focus_code() == Toggle)
             border(c, px_rect(tk), px(tok::focus_border), kWhite, alpha256(tok::alpha_full));
     }

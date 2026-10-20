@@ -2,6 +2,7 @@
 
 #include <vector>
 
+#include "kana.h"
 #include "util.h"
 
 namespace fd {
@@ -24,45 +25,8 @@ constexpr uint16_t kHalfKana[59] = {0x30FB, 0x30F2, 0x30A1, 0x30A3, 0x30A5, 0x30
 
 constexpr int kHashRank = 1, kLatinRank = 2, kKanaRank = 28, kKanjiRank = 38;
 
-uint32_t lower(uint32_t c)
-{
-    if (c >= 'A' && c <= 'Z')
-        return c + 32;
-    if (c >= 0xC0 && c <= 0xDE && c != 0xD7)
-        return c + 32;
-    if (c >= 0x391 && c <= 0x3A9 && c != 0x3A2)
-        return c + 32;
-    if (c >= 0x410 && c <= 0x42F)
-        return c + 32;
-    if (c >= 0x400 && c <= 0x40F)
-        return c + 80;
-    return c;
-}
-
-uint32_t nfkc(uint32_t c)
-{
-    if (c >= 0xFF01 && c <= 0xFF5E)
-        return c - 0xFF01 + 0x21;
-    if (c >= 0xFF65 && c <= 0xFF9F)
-        return kHalfKana[c - 0xFF65];
-    if (c == 0x3000)
-        return ' ';
-    return c;
-}
-
 bool kana_mark(uint32_t c) { return (c >= 0x3099 && c <= 0x309E) || (c >= 0x30FB && c <= 0x30FE); }
 bool hiragana(uint32_t c) { return c >= 0x3041 && c <= 0x3096; }
-
-uint32_t to_hiragana(uint32_t c)
-{
-    if (c >= 0x30A1 && c <= 0x30F6)
-        return c - 0x60;
-    if (c >= 0x30F7 && c <= 0x30FA)
-        return 0x308F + (c - 0x30F7);
-    if (c >= 0x31F0 && c <= 0x31FF)
-        return kSmallKatakanaExt[c - 0x31F0];
-    return c;
-}
 
 uint32_t base_hiragana(uint32_t c)
 {
@@ -101,12 +65,6 @@ int kana_row(uint32_t base)
     return 0;
 }
 
-bool han(uint32_t c)
-{
-    return (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3400 && c <= 0x4DBF) || (c >= 0xF900 && c <= 0xFAFF) ||
-           (c >= 0x20000 && c <= 0x3FFFF) || c == 0x3005 || c == 0x3007;
-}
-
 std::vector<uint32_t> decode(std::string_view s)
 {
     std::vector<uint32_t> out;
@@ -125,6 +83,49 @@ std::string encode(const std::vector<uint32_t>& v, size_t from)
     return out;
 }
 
+}
+
+uint32_t lower(uint32_t c)
+{
+    if (c >= 'A' && c <= 'Z')
+        return c + 32;
+    if (c >= 0xC0 && c <= 0xDE && c != 0xD7)
+        return c + 32;
+    if (c >= 0x391 && c <= 0x3A9 && c != 0x3A2)
+        return c + 32;
+    if (c >= 0x410 && c <= 0x42F)
+        return c + 32;
+    if (c >= 0x400 && c <= 0x40F)
+        return c + 80;
+    return c;
+}
+
+uint32_t nfkc(uint32_t c)
+{
+    if (c >= 0xFF01 && c <= 0xFF5E)
+        return c - 0xFF01 + 0x21;
+    if (c >= 0xFF65 && c <= 0xFF9F)
+        return kHalfKana[c - 0xFF65];
+    if (c == 0x3000)
+        return ' ';
+    return c;
+}
+
+bool han(uint32_t c)
+{
+    return (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3400 && c <= 0x4DBF) || (c >= 0xF900 && c <= 0xFAFF) ||
+           (c >= 0x20000 && c <= 0x3FFFF) || c == 0x3005 || c == 0x3007;
+}
+
+uint32_t to_hiragana(uint32_t c)
+{
+    if (c >= 0x30A1 && c <= 0x30F6)
+        return c - 0x60;
+    if (c >= 0x30F7 && c <= 0x30FA)
+        return 0x308F + (c - 0x30F7);
+    if (c >= 0x31F0 && c <= 0x31FF)
+        return kSmallKatakanaExt[c - 0x31F0];
+    return c;
 }
 
 std::string fold_lower(std::string_view s)

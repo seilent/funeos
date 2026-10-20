@@ -14,6 +14,7 @@ namespace {
 
 constexpr uint32_t kDiv = 0x80000000u;
 constexpr uint64_t kLetterKey = 1ull << 63;
+constexpr uint64_t kQueryKey = kLetterKey | (1ull << 62);
 
 const char* kPivotNames[kPivots] = {"artists", "albums", "songs", "genres", "playlists", "folders"};
 
@@ -81,11 +82,12 @@ protected:
 
 class ArtistModel : public Sectioned {
 public:
-    explicit ArtistModel(std::shared_ptr<const Snapshot> s) : Sectioned(std::move(s))
+    ArtistModel(std::shared_ptr<const Snapshot> s, std::shared_ptr<const SearchHits> h = nullptr) : Sectioned(std::move(s))
     {
         int prev = -1;
-        for (uint32_t i = 0; i < s_->artists(); i++) {
-            uint32_t a = s_->artist_order(i);
+        uint32_t n = h ? (uint32_t)h->artists.size() : s_->artists();
+        for (uint32_t i = 0; i < n; i++) {
+            uint32_t a = h ? h->artists[i] : s_->artist_order(i);
             push(s_->artist(a).section, a, prev);
         }
     }
@@ -125,11 +127,13 @@ public:
 
 class SongModel : public Sectioned {
 public:
-    SongModel(std::shared_ptr<const Snapshot> s, const Player* p) : Sectioned(std::move(s)), player_(p)
+    SongModel(std::shared_ptr<const Snapshot> s, const Player* p, std::shared_ptr<const SearchHits> h = nullptr)
+        : Sectioned(std::move(s)), player_(p), hits_(std::move(h))
     {
         int prev = -1;
-        for (uint32_t i = 0; i < s_->tracks(); i++)
-            push(s_->track(s_->song_order(i)).section, i, prev);
+        uint32_t n = hits_ ? (uint32_t)hits_->songs.size() : s_->tracks();
+        for (uint32_t i = 0; i < n; i++)
+            push(s_->track(at(i)).section, i, prev);
     }
     void fill(int row, Row& out) const override
     {
@@ -139,54 +143,62 @@ public:
             out.primary = section_letter((int)(v & ~kDiv));
             return;
         }
-        const LibTrack& t = s_->track(s_->song_order(v));
+        const LibTrack& t = s_->track(at(v));
         out.kind = Row::Item;
         out.number = std::to_string(v + 1);
         out.primary = s_->str(t.title);
         out.secondary = s_->str(t.artist);
-        out.accent = player_ && player_->track() == s_->song_order(v);
+        out.accent = player_ && player_->track() == at(v);
     }
     uint64_t key(int row, int) const override
     {
         uint32_t v = rows_[row];
-        return v & kDiv ? kLetterKey | (v & ~kDiv) : s_->track(s_->song_order(v)).id >> 1;
+        return v & kDiv ? kLetterKey | (v & ~kDiv) : s_->track(at(v)).id >> 1;
     }
     int section_at(int row, int) const override
     {
         uint32_t v = rows_[row];
-        return v & kDiv ? (int)(v & ~kDiv) : s_->track(s_->song_order(v)).section;
+        return v & kDiv ? (int)(v & ~kDiv) : s_->track(at(v)).section;
     }
     bool item(int row, int, Kind& k, uint32_t& index) const override
     {
         if (row < 0 || row >= count() || (rows_[row] & kDiv))
             return false;
         k = Kind::Song;
-        index = s_->song_order(rows_[row]);
+        index = at(rows_[row]);
         return true;
     }
     bool tracks(int row, int, std::vector<uint32_t>& out, uint32_t& start) const override
     {
         if (row < 0 || row >= count() || (rows_[row] & kDiv))
             return false;
-        out.resize(s_->tracks());
-        for (uint32_t i = 0; i < s_->tracks(); i++)
-            out[i] = s_->song_order(i);
+        if (hits_) {
+            out = hits_->songs;
+        } else {
+            out.resize(s_->tracks());
+            for (uint32_t i = 0; i < s_->tracks(); i++)
+                out[i] = s_->song_order(i);
+        }
         start = rows_[row];
         return true;
     }
 
 private:
+    uint32_t at(uint32_t v) const { return hits_ ? hits_->songs[v] : s_->song_order(v); }
+
     const Player* player_;
+    std::shared_ptr<const SearchHits> hits_;
 };
 
 class AlbumModel : public SectionModel {
 public:
-    explicit AlbumModel(std::shared_ptr<const Snapshot> s) : s_(std::move(s))
+    AlbumModel(std::shared_ptr<const Snapshot> s, std::shared_ptr<const SearchHits> h = nullptr) : s_(std::move(s))
     {
         std::fill(first_, first_ + kSectionCount, -1);
         int prev = -1;
-        for (uint32_t i = 0; i < s_->albums(); i++) {
-            uint32_t a = s_->album_order(i);
+        uint32_t n = h ? (uint32_t)h->albums.size() : s_->albums();
+        for (uint32_t i = 0; i < n; i++) {
+            uint32_t a = h ? h->albums[i] : s_->album_order(i);
             int sec = s_->album(a).section;
             if (sec != prev) {
                 if (first_[sec] < 0)
@@ -239,7 +251,7 @@ public:
     }
     bool has(int sec) const override { return sec >= 0 && sec < kSectionCount && first_[sec] >= 0; }
     int row_of(int sec) const override { return has(sec) ? first_[sec] / kCols : -1; }
-    int col_of(int sec) const { return has(sec) ? first_[sec] % kCols : 0; }
+    int col_of(int sec) const override { return has(sec) ? first_[sec] % kCols : 0; }
     int section_at(int row, int col) const override
     {
         uint32_t v = cells_[(size_t)row * kCols + col];
@@ -433,15 +445,67 @@ private:
     const Player* player_;
 };
 
+class QueryModel : public SectionModel {
+public:
+    QueryModel(std::unique_ptr<SectionModel> in, std::string query) : in_(std::move(in)), query_(std::move(query)) {}
+    int hits() const { return in_->count(); }
+    int count() const override { return in_->count() + 1; }
+    int cells(int row) const override { return row == 0 ? 1 : in_->cells(row - 1); }
+    void fill(int row, Row& out) const override
+    {
+        if (row > 0) {
+            in_->fill(row - 1, out);
+            return;
+        }
+        out.kind = Row::Item;
+        out.primary = query_;
+    }
+    uint64_t key(int row, int col) const override { return row == 0 ? kQueryKey : in_->key(row - 1, col); }
+    bool find(uint64_t key, int& row, int& col) const override
+    {
+        if (key == kQueryKey) {
+            row = col = 0;
+            return true;
+        }
+        if (!in_->find(key, row, col))
+            return false;
+        row++;
+        return true;
+    }
+    bool has(int sec) const override { return in_->has(sec); }
+    int row_of(int sec) const override { return in_->has(sec) ? in_->row_of(sec) + 1 : -1; }
+    int col_of(int sec) const override { return in_->col_of(sec); }
+    int section_at(int row, int col) const override
+    {
+        if (row > 0)
+            return in_->section_at(row - 1, col);
+        return in_->count() ? in_->section_at(0, 0) : 0;
+    }
+    bool is_letter(int row, int col) const override { return row > 0 && in_->is_letter(row - 1, col); }
+    bool item(int row, int col, Kind& k, uint32_t& index) const override
+    {
+        return row > 0 && in_->item(row - 1, col, k, index);
+    }
+    bool tracks(int row, int col, std::vector<uint32_t>& out, uint32_t& start) const override
+    {
+        return row > 0 && in_->tracks(row - 1, col, out, start);
+    }
+
+private:
+    std::unique_ptr<SectionModel> in_;
+    std::string query_;
+};
+
 }
 
-Hub::Hub(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g) {}
+Hub::Hub(Fonts& f, TileCache& t, GlyphCache& g, HubSet set) : fonts_(f), tiles_(t), glyphs_(g), set_(set) {}
 
 Hub::~Hub() = default;
 
 void Hub::start()
 {
-    chrome_.measure(fonts_, "music", std::vector<const char*>(kPivotNames, kPivotNames + kPivots));
+    chrome_.measure(fonts_, set_ == HubSet::Search ? "search" : "music",
+                    std::vector<const char*>(kPivotNames, kPivotNames + pivots()));
     chrome_.set_active(pivot_);
     if (!snap_)
         set_library(Snapshot::empty(), 0);
@@ -449,6 +513,10 @@ void Hub::start()
 
 void Hub::set_library(std::shared_ptr<const Snapshot> s, int64_t now, std::shared_ptr<const Folders> f)
 {
+    if (set_ == HubSet::Search) {
+        set_search(std::move(s), nullptr, query_, now);
+        return;
+    }
     snap_ = std::move(s);
     if (f && f->stamp() != snap_->head().paths_stamp)
         f.reset();
@@ -471,18 +539,32 @@ void Hub::set_library(std::shared_ptr<const Snapshot> s, int64_t now, std::share
             k++;
         land = (int)std::min(k, p.children ? p.children - 1 : 0);
     }
+    build(now);
+    if (land >= 0)
+        show_folder(folder_, land, now);
+}
+
+void Hub::build(int64_t now, const uint64_t* keys)
+{
     std::unique_ptr<SectionModel> next[kPivots];
-    next[0] = std::make_unique<ArtistModel>(snap_);
-    next[1] = std::make_unique<AlbumModel>(snap_);
-    next[kSongPivot] = std::make_unique<SongModel>(snap_, playing_);
-    next[kGenrePivot] = std::make_unique<GenreModel>(snap_);
-    auto lists = std::make_unique<ListsModel>();
-    lists->rows.set = lists_;
-    lists->rows.player = player_;
-    lists->rows.favs = favs_;
-    next[kListPivot] = std::move(lists);
-    next[kFolderPivot] = std::make_unique<FolderModel>(snap_, folders_, folder_, playing_);
-    for (int i = 0; i < kPivots; i++) {
+    if (set_ == HubSet::Search) {
+        std::shared_ptr<const SearchHits> h = hits_ ? hits_ : std::make_shared<const SearchHits>();
+        next[0] = std::make_unique<QueryModel>(std::make_unique<ArtistModel>(snap_, h), query_);
+        next[1] = std::make_unique<QueryModel>(std::make_unique<AlbumModel>(snap_, h), query_);
+        next[kSongPivot] = std::make_unique<QueryModel>(std::make_unique<SongModel>(snap_, playing_, h), query_);
+    } else {
+        next[0] = std::make_unique<ArtistModel>(snap_);
+        next[1] = std::make_unique<AlbumModel>(snap_);
+        next[kSongPivot] = std::make_unique<SongModel>(snap_, playing_);
+        next[kGenrePivot] = std::make_unique<GenreModel>(snap_);
+        auto lists = std::make_unique<ListsModel>();
+        lists->rows.set = lists_;
+        lists->rows.player = player_;
+        lists->rows.favs = favs_;
+        next[kListPivot] = std::move(lists);
+        next[kFolderPivot] = std::make_unique<FolderModel>(snap_, folders_, folder_, playing_);
+    }
+    for (int i = 0; i < pivots(); i++) {
         bool grid = i == 1;
         if (!models_[i]) {
             panes_[i].attach(next[i].get(), grid ? tok::tileRowPitch : sz().rowHeight, tok::contentTop, tok::canvasH);
@@ -492,14 +574,41 @@ void Hub::set_library(std::shared_ptr<const Snapshot> s, int64_t now, std::share
                 panes_[i].cell_x = {tok::hubEdge, tok::hubEdge + tok::tileS + tok::gutter,
                                     tok::hubEdge + 2 * (tok::tileS + tok::gutter)};
             }
+        } else if (keys) {
+            panes_[i].reset_model(next[i].get(), now, keys[i]);
         } else {
             panes_[i].reset_model(next[i].get(), now);
         }
         models_[i] = std::move(next[i]);
     }
-    if (land >= 0)
-        show_folder(folder_, land, now);
     dirty_ = true;
+}
+
+void Hub::set_search(std::shared_ptr<const Snapshot> s, std::shared_ptr<const SearchHits> h, const std::string& query,
+                     int64_t now)
+{
+    if (!h && hits_ && query == query_) {
+        for (int i = 0; i < pivots(); i++)
+            keep_[i] = panes_[i].focus_key();
+        kept_ = true;
+    }
+    bool keep = h && kept_ && query == query_;
+    if (h || query != query_)
+        kept_ = false;
+    snap_ = std::move(s);
+    hits_ = std::move(h);
+    query_ = query;
+    build(now, keep ? keep_ : nullptr);
+}
+
+bool Hub::on_query() const { return set_ == HubSet::Search && models_[pivot_] && panes_[pivot_].focus_row() == 0; }
+
+int Hub::hit_pivot() const
+{
+    for (int i = 0; set_ == HubSet::Search && i < pivots(); i++)
+        if (models_[i] && static_cast<const QueryModel*>(models_[i].get())->hits())
+            return i;
+    return -1;
 }
 
 bool Hub::on_folder() const
@@ -605,7 +714,7 @@ void Hub::playing_changed()
 
 void Hub::set_pivot(int p)
 {
-    p = std::clamp(p, 0, kPivots - 1);
+    p = std::clamp(p, 0, pivots() - 1);
     if (p == pivot_)
         return;
     motion_.end();
@@ -702,7 +811,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
     if (n > 0) {
         int first = pane.first_visible(), last = pane.last_visible();
         bool grid = pivot_ == 1;
-        if (!grid && !hide_focus) {
+        if ((!grid || on_query()) && !hide_focus) {
             pos64 bar = (pos64)tok::contentTop + pane.bar_top(now) - pane.offset();
             int by = px64(bar);
             c.fill({px(tok::hubEdge - tok::focus_barOffset), by, px(tok::hubEdge - tok::focus_barOffset + tok::focus_barWidth),
@@ -712,7 +821,12 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
         for (int r = first; r <= last; r++) {
             pos64 top = (pos64)tok::contentTop + (pos64)r * pane.pitch() - pane.offset();
             Row& row = pane.slot(r);
-            if (grid) {
+            if (set_ == HubSet::Search && r == 0) {
+                if (!draw_list_row(c, fonts_, &glyphs_, row, px64(top),
+                                   pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim),
+                                   !hide_focus && r == pane.focus_row(), pane.press_draw(r, 0, now)))
+                    retry_ = true;
+            } else if (grid) {
                 c.set_clip((px64(top) >= area.y0 ? edge : area).intersect(keep));
                 draw_grid_row(c, row, px64(top), r, hide_focus, now);
                 c.set_clip(area.intersect(keep));
@@ -730,13 +844,19 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
                                     !hide_focus && r == pane.focus_row(), pane.press_draw(r, 0, now)))
                 retry_ = true;
         }
+        if (set_ == HubSet::Search && hits_ && !static_cast<const QueryModel*>(pane.model())->hits()) {
+            std::string word = std::string("no ") + kPivotNames[pivot_] + " found";
+            pos64 top = (pos64)tok::contentTop + pane.pitch() - pane.offset();
+            draw_text(c, role::quickplayHint.style(), word, to64(tok::hubEdge), px64(top + tok::qpHintDrop),
+                      alpha256(role::quickplayHint.alpha), area);
+        }
     }
     c.set_clip(keep);
 }
 
 void Hub::switch_pivot(int p, int64_t now)
 {
-    p = std::clamp(p, 0, kPivots - 1);
+    p = std::clamp(p, 0, pivots() - 1);
     if (p == pivot_)
         return;
     if (!scratch_.px) {
@@ -883,7 +1003,8 @@ bool Hub::pressed_item() const
 {
     const ListView& pane = panes_[pivot_];
     const SectionModel* m = models_[pivot_].get();
-    return touch_content_ && !scan_shown() && pane.pressed_row() >= 0 && !on_label(pane.pressed_row()) && m &&
+    return touch_content_ && !scan_shown() && pane.pressed_row() >= 0 && !on_label(pane.pressed_row()) &&
+           !(set_ == HubSet::Search && pane.pressed_row() == 0) && m &&
            !m->is_letter(pane.focus_row(), pane.focus_col());
 }
 
@@ -906,9 +1027,7 @@ void Hub::jump(int section, int64_t now)
     int row = m ? m->row_of(section) : -1;
     if (row < 0)
         return;
-    int col = 0;
-    if (pivot_ == 1)
-        col = static_cast<AlbumModel*>(m)->col_of(section);
+    int col = m->col_of(section);
     pane.set_focus(row, col, now, false);
     pane.scroll().set((pos64)row * pane.pitch());
     dirty_ = true;
@@ -931,6 +1050,8 @@ Hub::Act Hub::event(const Event& e, int64_t now)
             pane.scroll().animate(now, 0, tok::motion_scroll >> kFxBits, Curve::EaseIn);
         return Act::None;
     case Ev::KnobSelect:
+        if (m && on_query())
+            return Act::Query;
         if (m && m->count() && m->is_letter(pane.focus_row(), pane.focus_col()))
             return Act::Jump;
         return m && m->count() ? Act::Select : Act::None;
@@ -959,6 +1080,8 @@ Hub::Act Hub::event(const Event& e, int64_t now)
             }
             if (!pane.release(e.x, e.y, now, r, c) || !m)
                 return Act::None;
+            if (set_ == HubSet::Search && r == 0)
+                return Act::Query;
             return m->is_letter(r, c) ? Act::Jump : Act::Select;
         }
         int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;

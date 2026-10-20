@@ -4,6 +4,7 @@
 
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
+#include "../gfx/glyph.h"
 #include "../lib/section.h"
 #include "list.h"
 
@@ -65,6 +66,9 @@ private:
 
 class JumpGrid {
 public:
+    static constexpr int kExit = -1;
+    static constexpr int kSearch = kSectionCount;
+
     void open(const bool avail[kSectionCount], int section);
     int focus() const { return focus_; }
     bool step(int delta, int64_t now);
@@ -75,7 +79,8 @@ public:
     void touch_down(fx x, fx y, int64_t now);
     void tap(int64_t now) { press_.tap(now); }
     void cancel(int64_t now) { press_.cancel(now); }
-    void key_down(int64_t now) { press_.key_down(focus_, focus_ >= 0, now); }
+    void key_down(int64_t now) { press_.key_down(focus_, focus_ != kExit, now); }
+    void set_glyphs(GlyphCache* g) { glyphs_ = g; }
     void key_up(int64_t now) { press_.key_up(now); }
     bool animating(int64_t now) const { return press_.stale(now); }
     int64_t press_due(int64_t now) const { return press_.due(now); }
@@ -88,7 +93,9 @@ private:
     fx cell_y(int slot) const;
     Rect cell_rect(int i) const;
     void draw_cell(Canvas& c, Fonts& f, int i, int64_t now);
+    void draw_search(Canvas& c, int64_t now);
 
+    GlyphCache* glyphs_ = nullptr;
     bool avail_[kSectionCount] = {};
     int focus_ = -1;
     PressSlots press_;

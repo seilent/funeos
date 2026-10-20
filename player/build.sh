@@ -140,7 +140,7 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp b
     core/clock.cpp core/log.cpp core/markers.cpp
     core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp
     gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/artstore.cpp lib/cue.cpp lib/index.cpp lib/library.cpp lib/lrc.cpp lib/lrcstore.cpp
-    lib/m3u.cpp lib/persist.cpp lib/playlists.cpp lib/ogg.cpp lib/scan.cpp lib/section.cpp lib/tags.cpp lib/util.cpp
+    lib/m3u.cpp lib/persist.cpp lib/playlists.cpp lib/ogg.cpp lib/scan.cpp lib/search.cpp lib/section.cpp lib/tags.cpp lib/util.cpp
     sys/backlight.cpp sys/battery.cpp sys/led.cpp sys/memgate.cpp sys/rtc.cpp sys/sd.cpp sys/sleep.cpp sys/sleeprun.cpp sys/sys.cpp sys/uac.cpp lib/folders.cpp
     link/library.cpp ui/linklib.cpp
     sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
@@ -152,7 +152,7 @@ tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
     tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp tests/cue_test.cpp tests/link_test.cpp tests/art_test.cpp
     tests/linkset_test.cpp tests/linklib_test.cpp tests/kbd_test.cpp tests/wifi_test.cpp tests/sleep_test.cpp
-    tests/dsp_test.cpp tests/led_test.cpp)
+    tests/dsp_test.cpp tests/led_test.cpp tests/search_test.cpp)
 tools=(tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
@@ -544,6 +544,9 @@ kb_list=(kb:500:empty kb:500:text kb:500:long kb:500:pass kb:500:passhidden kb:5
     kb:500:discard kb:500:paircode kb:500:usb kb:500:refused kb:500:row kb:500:devecho kb:500:petal:7:left:lime
     kb:500:petal:7:left:yellow kb:500:lock:lime)
 shot_list+=("${kb_list[@]}")
+search_list=(search:500:tile search:500:kb search:500:kblong search:500:kana search:500:artists search:500:albums
+    search:500:songs search:500:empty search:500:long search:500:longalbums search:500:longq search:500:sheet search:500:sheetend)
+shot_list+=("${search_list[@]}")
 
 wifi_list=(wifi:500:row wifi:500:starting wifi:500:scanning wifi:500:none wifi:500:list wifi:500:connecting wifi:500:wrong
     wifi:500:notconn wifi:500:noaddr wifi:500:disconnected wifi:500:other wifi:500:saved wifi:500:info wifi:500:sheet
@@ -629,7 +632,7 @@ large_list=()
     plview:500:sheet props:500:flac props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:end nav:500:hub
     nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard "${wifi_list[@]}")
 
-[[ $board == v1 ]] && large_list+=("${lymode_list[@]}" "${lyind_list[@]}" "${lydim_list[@]}" "${lycue_list[@]}" "${lyslide_list[@]}"
+[[ $board == v1 ]] && large_list+=("${search_list[@]}" "${lymode_list[@]}" "${lyind_list[@]}" "${lydim_list[@]}" "${lycue_list[@]}" "${lyslide_list[@]}"
     "${ringpress_list[@]}" "${rowpress_large[@]}" "${pd_list[@]}")
 
 big_list=(big-songs-9995=hub:songs:@#9997 big-songs-11110=hub:songs:@#11109 big-songs-4440=hub:songs:@#4439

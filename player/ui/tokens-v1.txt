@@ -361,6 +361,7 @@ jumpCells 38 count
 jumpRows 8 count
 jumpGridH 288 u
 jumpTop 16 u
+jumpSearchGlyph 17 u
 kb.fieldTop 16 u
 kb.fieldH 37 u
 kb.fieldPad 10 u
@@ -529,6 +530,7 @@ input.knobDoubleMs 350 ms
 input.knobHoldMs 500 ms
 input.knobHoldLongMs 2000 ms
 input.modeExitHoldMs 2000 ms
+input.searchDebounceMs 150 ms
 power.screenOffDefaultS 300 s
 power.saverDefaultS 30 s
 history.rows 100 count

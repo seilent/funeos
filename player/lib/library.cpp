@@ -22,6 +22,16 @@ namespace {
 
 constexpr size_t kNewest = (size_t)(tok::history_rows >> 16);
 
+std::shared_ptr<const SearchIndex> search_index(const std::shared_ptr<const Snapshot>& s)
+{
+    auto t0 = std::chrono::steady_clock::now();
+    std::shared_ptr<const SearchIndex> x = SearchIndex::build(s);
+    log_info("funeos: search index %u tracks in %lld ms, %zu kB\n", s->tracks(),
+             (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(),
+             x->bytes() / 1024);
+    return x;
+}
+
 void signal_fd(int fd)
 {
     uint64_t one = 1;
@@ -97,7 +107,7 @@ bool Library::take_done(ArtistKeys& out)
 }
 
 std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest, std::shared_ptr<const Folders>* folders,
-                                              AlbumMoves* moves)
+                                              AlbumMoves* moves, std::shared_ptr<const SearchIndex>* search)
 {
     uint64_t v;
     if (efd_ >= 0) {
@@ -113,7 +123,10 @@ std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest, std
         folders->swap(folders_);
     if (moves)
         moves->swap(moves_);
+    if (search)
+        search->swap(search_);
     moves_.clear();
+    search_.reset();
     return s;
 }
 
@@ -163,8 +176,10 @@ void Library::run()
     } else {
         fprintf(stderr, "funeos: library.bin %s, scanning from scratch\n", err.c_str());
     }
-    if (cur)
+    if (cur) {
         signal_fd(efd_);
+        publish_index(cur);
+    }
     for (;;) {
         {
             std::unique_lock<std::mutex> l(mu_);
@@ -213,6 +228,7 @@ void Library::run()
                 ready_ = next;
                 newest_.swap(nw);
                 folders_ = std::move(fs);
+                search_.reset();
                 moves_.insert(moves_.end(), moves.begin(), moves.end());
             }
             if (st.error == "cancelled")
@@ -224,7 +240,19 @@ void Library::run()
             cur = next;
         if (fresh || (next && st.status == ScanStatus::Done))
             signal_fd(efd_);
+        if (fresh)
+            publish_index(next);
     }
+}
+
+void Library::publish_index(const std::shared_ptr<const Snapshot>& s)
+{
+    std::shared_ptr<const SearchIndex> x = search_index(s);
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        search_ = std::move(x);
+    }
+    signal_fd(efd_);
 }
 
 uint64_t album_key(const Snapshot& s, uint32_t album)

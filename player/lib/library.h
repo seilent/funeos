@@ -12,6 +12,7 @@
 #include "persist.h"
 #include "playlists.h"
 #include "scan.h"
+#include "search.h"
 
 namespace fd {
 
@@ -39,7 +40,8 @@ public:
     int event_fd() const { return efd_; }
     std::shared_ptr<const Snapshot> take(std::vector<uint32_t>* newest = nullptr,
                                          std::shared_ptr<const Folders>* folders = nullptr,
-                                         AlbumMoves* moves = nullptr);
+                                         AlbumMoves* moves = nullptr,
+                                         std::shared_ptr<const SearchIndex>* search = nullptr);
     std::shared_ptr<const PlaylistSet> take_playlists();
     bool take_done(ArtistKeys& out);
     bool scanning() const { return scanning_.load(); }
@@ -49,6 +51,7 @@ public:
 private:
     void run();
     void publish_lists(PlaylistSet set);
+    void publish_index(const std::shared_ptr<const Snapshot>& s);
 
     ScanOptions o_;
     Persist* persist_ = nullptr;
@@ -58,6 +61,7 @@ private:
     std::shared_ptr<const Snapshot> ready_;
     std::vector<uint32_t> newest_;
     std::shared_ptr<const Folders> folders_;
+    std::shared_ptr<const SearchIndex> search_;
     AlbumMoves moves_;
     std::shared_ptr<const PlaylistSet> lists_;
     ScanStats last_;

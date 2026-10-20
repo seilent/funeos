@@ -208,15 +208,25 @@ void JumpGrid::open(const bool avail[kSectionCount], int section)
 
 bool JumpGrid::step(int delta, int64_t now)
 {
-    for (int i = focus_ + delta; i >= 0 && i < kSectionCount; i += delta)
+    if (focus_ == kExit && delta > 0) {
+        focus_ = kSearch;
+        press_.focus(kSearch, true, now);
+        return true;
+    }
+    if (focus_ == kSearch && delta < 0) {
+        focus_ = kExit;
+        press_.focus(-1, false, now);
+        return true;
+    }
+    for (int i = (focus_ == kSearch ? kExit : focus_) + delta; i >= 0 && i < kSectionCount; i += delta)
         if (avail_[i]) {
             focus_ = i;
             press_.focus(i, true, now);
             return true;
         }
-    if (delta < 0 && focus_ != -1) {
-        focus_ = -1;
-        press_.focus(-1, false, now);
+    if (delta < 0 && focus_ >= 0) {
+        focus_ = kSearch;
+        press_.focus(kSearch, true, now);
         return true;
     }
     return false;
@@ -224,8 +234,9 @@ bool JumpGrid::step(int delta, int64_t now)
 
 void JumpGrid::cell_center(int i, fx& x, fx& y) const
 {
-    x = cell_x(i + kExitCells) + tok::jumpTile / 2;
-    y = cell_y(i + kExitCells) + tok::jumpTile / 2;
+    int slot = i == kSearch ? 1 : i + kExitCells;
+    x = cell_x(slot) + tok::jumpTile / 2;
+    y = cell_y(slot) + tok::jumpTile / 2;
 }
 
 void JumpGrid::touch_down(fx x, fx y, int64_t now)
@@ -254,6 +265,7 @@ Rect JumpGrid::render(Canvas& c, Fonts& f, int64_t now)
         int bx = px(tok::edge - tok::focus_barOffset);
         c.fill({bx, ey, bx + px(tok::focus_barWidth), ey + tile}, kWhite);
     }
+    draw_search(c, now);
     for (int i = 0; i < kSectionCount; i++)
         draw_cell(c, f, i, now);
     return kScreen;
@@ -261,8 +273,33 @@ Rect JumpGrid::render(Canvas& c, Fonts& f, int64_t now)
 
 Rect JumpGrid::cell_rect(int i) const
 {
-    int tile = px(tok::jumpTile), x = px(cell_x(i + kExitCells)), y = px(cell_y(i + kExitCells));
+    int slot = i == kSearch ? 1 : i + kExitCells;
+    int tile = px(tok::jumpTile), x = px(cell_x(slot)), y = px(cell_y(slot));
     return {x, y, x + tile, y + tile};
+}
+
+void JumpGrid::draw_search(Canvas& c, int64_t now)
+{
+    Rect t = cell_rect(kSearch);
+    bool focused = focus_ == kSearch;
+    int bw = px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder);
+    int ba = alpha256(focused ? tok::alpha_full : tok::alpha_low);
+    Zoom z = tile_zoom(t, press_.draw(kSearch, now));
+    if (z.on())
+        c.frame_aa(Rect64::of(t, z), Rect64::of(t.grow(-bw), z), kWhite, ba);
+    else
+        border(c, t, bw, kWhite, ba);
+    int g = px(tok::jumpSearchGlyph);
+    int cx = t.x1 - px(tok::letterInsetX) - g * 27 / 64, cy = t.y1 - px(tok::letterInsetBaseline) - g * 27 / 64;
+    if (z.on()) {
+        cx = z.px_x(cx);
+        cy = z.px_y(cy);
+    }
+    int a = alpha256(role::letterGlyph.alpha);
+    if (!glyphs_)
+        return;
+    draw_centered(c, glyphs_->glyph("searchRing", g, z.s), cx, cy, kWhite, a);
+    draw_centered(c, glyphs_->glyph("searchHandle", g, z.s), cx, cy, kWhite, a);
 }
 
 void JumpGrid::draw_cell(Canvas& c, Fonts& f, int i, int64_t now)
@@ -295,7 +332,10 @@ Rect JumpGrid::render_press(Canvas& c, Fonts& f, int64_t now)
         Rect r = cell_rect(i).grow(1);
         c.set_clip(r);
         c.fill(r, tok::color_bg);
-        draw_cell(c, f, i, now);
+        if (i == kSearch)
+            draw_search(c, now);
+        else
+            draw_cell(c, f, i, now);
         dmg = dmg.unite(r);
     }
     c.set_clip(kScreen);
@@ -305,12 +345,14 @@ Rect JumpGrid::render_press(Canvas& c, Fonts& f, int64_t now)
 int JumpGrid::hit(fx x, fx y) const
 {
     for (int slot = 0; slot < kSectionCount + kExitCells; slot++) {
-        if (slot > 0 && slot < kExitCells)
+        if (slot > 1 && slot < kExitCells)
             continue;
         fx x0 = cell_x(slot), y0 = cell_y(slot);
         if (x >= x0 && x < x0 + tok::jumpTile && y >= y0 && y < y0 + tok::jumpTile) {
             if (slot == 0)
-                return -1;
+                return kExit;
+            if (slot == 1)
+                return kSearch;
             int i = slot - kExitCells;
             return avail_[i] ? i : -2;
         }

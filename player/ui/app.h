@@ -45,7 +45,7 @@
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi };
+enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search };
 enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown };
 
 const char* phase_name(Phase p);
@@ -190,7 +190,8 @@ public:
     void select(int64_t now);
     void back(int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest = {},
-                     std::shared_ptr<const Folders> folders = nullptr, const AlbumMoves& moves = {});
+                     std::shared_ptr<const Folders> folders = nullptr, const AlbumMoves& moves = {},
+                     std::shared_ptr<const SearchIndex> search = nullptr);
     bool library_pending() const { return pending_ != nullptr; }
     void art_ready()
     {
@@ -202,6 +203,18 @@ public:
         qp_dirty();
     }
     Hub& hub() { return hub_; }
+    Hub& search_hub() { return search_hub_; }
+    const std::string& search_query() const { return search_query_; }
+    void shot_query(const std::string& q) { search_query_ = q; }
+    std::shared_ptr<const SearchIndex> search_index() const { return search_index_; }
+    void set_search_index(std::shared_ptr<const SearchIndex> index) { pending_search_ = std::move(index); }
+    void open_search(int64_t now);
+    int search_fd() const { return search_worker_.event_fd(); }
+    void search_poll(int64_t now);
+    bool search_idle() const { return search_worker_.idle(); }
+    SearchWorker& search_worker() { return search_worker_; }
+    uint32_t search_dropped() const { return search_dropped_; }
+    std::shared_ptr<const SearchHits> search_hits(const std::string& query) const;
     Quickplay& quickplay() { return qp_; }
     void set_marks(Marks* m) { marks_ = m; }
     void set_favorites(Favorites* f);
@@ -338,7 +351,7 @@ private:
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
              art = false, artists = false, value = false, row = false, band = false, import = false, type = false,
-             choice = false;
+             choice = false, go_artist = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
@@ -395,6 +408,15 @@ private:
     void begin_enter(Turn t, int64_t now);
     void settle_phase();
     void hub_select(int64_t now);
+    Hub& hub_at(PageId id) { return id == PageId::Search ? search_hub_ : hub_; }
+    const Hub& hub_at(PageId id) const { return id == PageId::Search ? search_hub_ : hub_; }
+    static bool hub_page(PageId id) { return id == PageId::Hub || id == PageId::Search; }
+    void search_keyboard(int64_t now);
+    void run_search(int64_t now);
+    void search_tick(int64_t now);
+    std::string search_word(const SearchHits& h) const;
+    static constexpr size_t kSearchCache = 4;
+    void open_track_artists(int64_t now);
     void detail_act(DetailPage& pg, DetailPage::Act a, int64_t now);
     void open_queue(int64_t now);
     void open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now,
@@ -598,6 +620,16 @@ private:
     Fonts& fonts_;
     TileCache& tiles_;
     Hub hub_;
+    Hub search_hub_;
+    std::shared_ptr<const SearchIndex> search_index_, pending_search_;
+    mutable SearchWorker search_worker_;
+    mutable std::vector<std::pair<std::string, std::shared_ptr<const SearchHits>>> search_cache_;
+    bool search_land_ = false;
+    uint32_t search_dropped_ = 0;
+    std::string search_query_, search_typed_;
+    int64_t search_due_ = -1;
+    bool search_kbd_ = false;
+    std::vector<uint32_t> go_artists_;
     std::vector<Item> items_;
     Phase phase_ = Phase::HomeEnter;
     int focus_ = 0;

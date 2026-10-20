@@ -10,6 +10,7 @@
 #include "../lib/folders.h"
 #include "../lib/index.h"
 #include "../lib/playlists.h"
+#include "../lib/search.h"
 #include "../lib/section.h"
 #include "list.h"
 #include "marks.h"
@@ -24,6 +25,11 @@ public:
     virtual int row_of(int section) const = 0;
     virtual int section_at(int row, int col) const = 0;
     virtual bool is_letter(int row, int col) const = 0;
+    virtual int col_of(int section) const
+    {
+        (void)section;
+        return 0;
+    }
     virtual bool item(int row, int col, Kind& k, uint32_t& index) const
     {
         (void)row;
@@ -50,18 +56,28 @@ constexpr int kSongPivot = 2;
 constexpr int kGenrePivot = 3;
 constexpr int kListPivot = 4;
 constexpr int kFolderPivot = 5;
+constexpr int kSearchPivots = 3;
+
+enum class HubSet : uint8_t { Music, Search };
 
 class Favorites;
 class Player;
 
 class Hub {
 public:
-    enum class Act { None, Back, Jump, Select };
+    enum class Act { None, Back, Jump, Select, Query };
 
-    Hub(Fonts& f, TileCache& t, GlyphCache& g);
+    Hub(Fonts& f, TileCache& t, GlyphCache& g, HubSet set = HubSet::Music);
     ~Hub();
     void start();
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now, std::shared_ptr<const Folders> f = nullptr);
+    void set_search(std::shared_ptr<const Snapshot> s, std::shared_ptr<const SearchHits> h, const std::string& query,
+                    int64_t now);
+    const std::string& query() const { return query_; }
+    std::shared_ptr<const SearchHits> hits() const { return hits_; }
+    bool on_query() const;
+    int hit_pivot() const;
+    int pivots() const { return set_ == HubSet::Search ? kSearchPivots : kPivots; }
     std::shared_ptr<const Folders> folders() const { return folders_; }
     uint32_t folder() const { return folder_; }
     bool on_folder() const;
@@ -134,6 +150,11 @@ private:
     Fonts& fonts_;
     TileCache& tiles_;
     GlyphCache& glyphs_;
+    HubSet set_;
+    std::shared_ptr<const SearchHits> hits_;
+    std::string query_;
+    uint64_t keep_[kPivots] = {};
+    bool kept_ = false;
     std::shared_ptr<const Snapshot> snap_;
     std::shared_ptr<const PlaylistSet> lists_;
     std::shared_ptr<const Folders> folders_;
@@ -149,6 +170,7 @@ private:
     void show_folder(uint32_t d, int row, int64_t now);
     bool skip_label(int64_t now);
     bool on_label(int row) const;
+    void build(int64_t now, const uint64_t* keys = nullptr);
 
     Chrome chrome_;
     PivotMotion motion_;

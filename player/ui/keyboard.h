@@ -13,7 +13,7 @@ namespace fd {
 
 enum class KbDir : uint8_t { Tap, Left, Up, Right, Down };
 enum class KbKind : uint8_t { Text, Password, Number };
-enum class KbTarget : uint8_t { DevEcho, WifiPassword, WifiSsid, EqRename, EqValue, ClockField };
+enum class KbTarget : uint8_t { DevEcho, WifiPassword, WifiSsid, EqRename, EqValue, ClockField, Search };
 
 struct KbRequest {
     KbTarget target = KbTarget::DevEcho;
@@ -44,6 +44,8 @@ public:
     const KbRequest& request() const { return req_; }
     const std::string& text() const { return text_; }
     const std::string& refusal() const { return refusal_; }
+    const std::string& word() const { return word_; }
+    void set_word(std::string w) { word_ = std::move(w); }
     bool edited() const { return !text_.empty() && text_ != req_.initial; }
     bool ready() const { return text_.size() >= req_.min && text_.size() <= req_.max; }
     Act event(const Event& e, int64_t now);
@@ -87,7 +89,7 @@ private:
     void draw_petal(Canvas& c, Fonts& f, const std::vector<Cell>& cells);
 
     KbRequest req_;
-    std::string text_, refusal_;
+    std::string text_, refusal_, word_;
     bool open_ = false, symbols_ = false, hidden_ = false;
     int shift_ = 0;
     int64_t shift_at_ = -1;

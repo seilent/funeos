@@ -67,7 +67,8 @@ const char* phase_name(Phase p)
 }
 
 App::App(Fonts& fonts, TileCache& tiles)
-    : fonts_(fonts), tiles_(tiles), hub_(fonts, tiles, glyphs_), rows_(kMemH), cols_(kMemW), np_(fonts, tiles, glyphs_),
+    : fonts_(fonts), tiles_(tiles), hub_(fonts, tiles, glyphs_), search_hub_(fonts, tiles, glyphs_, HubSet::Search),
+      rows_(kMemH), cols_(kMemW), np_(fonts, tiles, glyphs_),
       artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), settings_(fonts),
       playlists_(fonts, tiles, glyphs_), list_page_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
       saver_(fonts, tiles, glyphs_), qp_(fonts, tiles), bt_page_(fonts, glyphs_), pair_page_(fonts, glyphs_),
@@ -100,6 +101,10 @@ void App::start(int64_t now)
     fonts_.draw(warm, role::watermark.style(), "funeos", 0, 100, kWhite, 256);
     hub_.start();
     hub_.set_scratch(layer_[0].surface());
+    search_hub_.start();
+    search_hub_.set_scratch(layer_[0].surface());
+    search_worker_.start();
+    jump_.set_glyphs(&glyphs_);
     artist_.set_scratch(layer_[0].surface());
     history_.set_scratch(layer_[0].surface());
     eq_.set_scratch(layer_[0].surface());
@@ -141,8 +146,10 @@ void App::start(int64_t now)
 }
 
 void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest,
-                      std::shared_ptr<const Folders> folders, const AlbumMoves& moves)
+                      std::shared_ptr<const Folders> folders, const AlbumMoves& moves,
+                      std::shared_ptr<const SearchIndex> search)
 {
+    pending_search_ = std::move(search);
     pending_moves_.insert(pending_moves_.end(), moves.begin(), moves.end());
     pending_ = std::move(s);
     pending_newest_ = std::move(newest);
@@ -441,7 +448,7 @@ void App::back(int64_t now)
 {
     if (phase_ == Phase::Np)
         close_now_playing(now);
-    else if (phase_ == Phase::Page && over_ == Over::None && !(top() == PageId::Hub && hub_.up(now)))
+    else if (phase_ == Phase::Page && over_ == Over::None && !(hub_page(top()) && hub_at(top()).up(now)))
         pop_page(now);
 }
 
@@ -476,6 +483,8 @@ const char* App::page_name() const
         return "pairphone";
     case PageId::Wifi:
         return "wifi";
+    case PageId::Search:
+        return "search";
     }
     return "?";
 }
@@ -484,7 +493,8 @@ void App::render_page(PageId id, Canvas& c, int64_t now, fx fly, bool hide_focus
 {
     switch (id) {
     case PageId::Hub:
-        hub_.render(c, now, fly, hide_focus);
+    case PageId::Search:
+        hub_at(id).render(c, now, fly, hide_focus);
         break;
     case PageId::Artist:
         artist_.render(c, now, fly, hide_focus);
@@ -529,8 +539,9 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
 {
     switch (id) {
     case PageId::Hub:
-        hub_.step(now);
-        return hub_.update(c, now);
+    case PageId::Search:
+        hub_at(id).step(now);
+        return hub_at(id).update(c, now);
     case PageId::Artist:
         artist_.step(now);
         return artist_.update(c, now);
@@ -573,7 +584,8 @@ bool App::page_animating(PageId id, int64_t now) const
 {
     switch (id) {
     case PageId::Hub:
-        return hub_.animating(now);
+    case PageId::Search:
+        return hub_at(id).animating(now);
     case PageId::Artist:
         return artist_.animating(now);
     case PageId::Album:
@@ -606,7 +618,8 @@ bool App::page_idle(PageId id, int64_t now) const
 {
     switch (id) {
     case PageId::Hub:
-        return hub_.idle(now);
+    case PageId::Search:
+        return hub_at(id).idle(now);
     case PageId::Artist:
         return artist_.idle(now);
     case PageId::Album:
@@ -695,6 +708,7 @@ void App::pop_page(int64_t now)
 void App::land_pages()
 {
     hub_.land();
+    search_hub_.land();
     artist_.land();
     history_.land();
     eq_.land();
@@ -732,11 +746,12 @@ void App::hub_select(int64_t now)
 {
     Kind k;
     uint32_t idx;
-    std::shared_ptr<const Snapshot> lib = hub_.library();
-    if (!lib || hub_.enter(now))
+    Hub& hub = hub_at(top());
+    std::shared_ptr<const Snapshot> lib = hub.library();
+    if (!lib || hub.enter(now))
         return;
-    if (!hub_.target(k, idx)) {
-        if (hub_.on_now_playing())
+    if (!hub.target(k, idx)) {
+        if (hub.on_now_playing())
             open_now_playing(now);
         else
             hub_play(now);
@@ -2534,27 +2549,28 @@ bool App::sheet_target(SheetTarget& t)
     }
     Kind k;
     uint32_t idx;
-    if (top() == PageId::Hub && hub_.pivot() == kListPivot)
-        return list_sheet(hub_.focused_list(), t);
-    if (top() == PageId::Hub && (hub_.pivot() == kGenrePivot || hub_.on_folder())) {
+    Hub& hub = hub_at(top());
+    if (top() == PageId::Hub && hub.pivot() == kListPivot)
+        return list_sheet(hub.focused_list(), t);
+    if (top() == PageId::Hub && (hub.pivot() == kGenrePivot || hub.on_folder())) {
         uint32_t start = 0;
-        if (!hub_.selection(t.tracks, start))
+        if (!hub.selection(t.tracks, start))
             return false;
         t.kind = Kind::Album;
-        t.title = hub_.pane().slot(hub_.pane().focus_row()).primary;
-        if (hub_.pivot() == kGenrePivot)
+        t.title = hub.pane().slot(hub.pane().focus_row()).primary;
+        if (hub.pivot() == kGenrePivot)
             sheet_verbs_ = {"play", "add to queue"};
         else
             sheet_verbs_ = {"play", "play next", "add to queue", "shuffle"};
         sheet_verbs_.push_back("add to playlist");
         return true;
     }
-    if (top() == PageId::Hub) {
-        if (!hub_.target(k, idx) || !library_sheet(k, idx, t))
+    if (hub_page(top())) {
+        if (!hub.target(k, idx) || !library_sheet(k, idx, t))
             return false;
         if (k == Kind::Song) {
             uint32_t start = 0;
-            t.startable = hub_.selection(t.tracks, start);
+            t.startable = hub.selection(t.tracks, start);
             t.start = start;
         }
     } else if (top() == PageId::Artist) {
@@ -2596,6 +2612,8 @@ bool App::sheet_target(SheetTarget& t)
         sheet_verbs_.push_back("info");
         if (top() != PageId::Album)
             sheet_verbs_.push_back("go to album");
+        if (top() == PageId::Search)
+            sheet_verbs_.push_back("go to artist");
         sheet_verbs_.push_back("delete");
     }
     return true;
@@ -2816,7 +2834,8 @@ bool App::pressed_item() const
         return false;
     switch (top()) {
     case PageId::Hub:
-        return hub_.pressed_item();
+    case PageId::Search:
+        return hub_at(top()).pressed_item();
     case PageId::Artist:
         return artist_.pressed_item();
     case PageId::Album:
@@ -2848,6 +2867,7 @@ void App::cancel_touch()
 {
     qp_.cancel();
     hub_.cancel_touch();
+    search_hub_.cancel_touch();
     artist_.cancel_touch();
     album_.cancel_touch();
     queue_.cancel_touch();
@@ -2876,6 +2896,7 @@ void App::hold_presses(int64_t now)
     qp_.hold_presses(now);
     np_.hold_presses(now);
     hub_.hold_presses(now);
+    search_hub_.hold_presses(now);
     artist_.hold_presses(now);
     album_.hold_presses(now);
     queue_.hold_presses(now);
@@ -2893,6 +2914,7 @@ void App::reset_presses()
     qp_.reset_presses();
     jump_.reset_presses();
     hub_.reset_presses();
+    search_hub_.reset_presses();
     artist_.reset_presses();
     album_.reset_presses();
     queue_.reset_presses();
@@ -2910,6 +2932,7 @@ void App::select_edge(bool down, int64_t now)
         qp_.key_up(now);
         jump_.key_up(now);
         hub_.key_up(now);
+        search_hub_.key_up(now);
         artist_.key_up(now);
         album_.key_up(now);
         queue_.key_up(now);
@@ -2943,7 +2966,8 @@ void App::select_edge(bool down, int64_t now)
         return;
     switch (top()) {
     case PageId::Hub:
-        hub_.key_down(now);
+    case PageId::Search:
+        hub_at(top()).key_down(now);
         break;
     case PageId::Artist:
         artist_.key_down(now);
@@ -3036,11 +3060,11 @@ void App::long_press(int64_t now)
 
 void App::open_jump(int64_t now)
 {
-    if (phase_ != Phase::Page || top() != PageId::Hub || over_ != Over::None)
+    if (phase_ != Phase::Page || !hub_page(top()) || over_ != Over::None)
         return;
     bool avail[kSectionCount];
-    hub_.sections(avail);
-    jump_.open(avail, hub_.focus_section());
+    hub_at(top()).sections(avail);
+    jump_.open(avail, hub_at(top()).focus_section());
     begin_overlay(Over::Jump, now);
 }
 
@@ -3104,6 +3128,14 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
         over_dirty_ = true;
         return;
     case Keyboard::Act::Back:
+        if (kbd_.request().target == KbTarget::Search) {
+            search_due_ = -1;
+            if (search_query_.empty())
+                pop_page(now);
+            else
+                close_keyboard(now);
+            return;
+        }
         if (kbd_.edited())
             open_dialog(DialogKind::Discard, "discard text?", {"discard", "keep"}, 1, now);
         else
@@ -3113,6 +3145,14 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
         KbTarget target = kbd_.request().target;
         std::string text = kbd_.text(), title = kbd_.request().title;
         bool edited = kbd_.edited();
+        if (target == KbTarget::Search) {
+            search_query_ = text;
+            search_due_ = -1;
+            search_land_ = true;
+            run_search(now);
+            close_keyboard(now);
+            return;
+        }
         if (target == KbTarget::WifiSsid) {
             kbd_.close();
             over_ = Over::None;
@@ -3215,6 +3255,16 @@ void App::accept_menu(int64_t now)
     int i = menu_.focus();
     if (over_ == Over::Sheet && sheet_.pick) {
         run_pick(i, now);
+    } else if (over_ == Over::Sheet && sheet_.go_artist) {
+        std::shared_ptr<const Snapshot> lib = hub_.library();
+        if (lib && i >= 0 && i < (int)go_artists_.size() && go_artists_[(size_t)i] < lib->artists()) {
+            over_ = Over::None;
+            over_moving_ = over_closing_ = false;
+            full_redraw();
+            artist_.open(lib, go_artists_[(size_t)i], now);
+            push_page(PageId::Artist, now);
+            return;
+        }
     } else if (over_ == Over::Sheet && sheet_.artists) {
         if (i >= 0 && i < (int)art_names_.size())
             art_ask(proto::msg::ART_PICK, 0, art_names_[(size_t)i], art_mbids_[(size_t)i], now);
@@ -3248,6 +3298,10 @@ void App::accept_menu(int64_t now)
             over_moving_ = over_closing_ = false;
             full_redraw();
             open_eq_value(now);
+            return;
+        }
+        if (verb == "go to artist") {
+            open_track_artists(now);
             return;
         }
         if (verb == "go to album" || verb == "delete") {
@@ -3285,6 +3339,150 @@ void App::go_to_album(uint32_t track, int64_t now)
         return;
     album_.open(lib, lib->track(track).album, player_, now, track);
     push_page(PageId::Album, now);
+}
+
+void App::open_track_artists(int64_t now)
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    uint32_t track = sheet_.index;
+    if (!lib || track >= lib->tracks())
+        return;
+    go_artists_.clear();
+    std::vector<std::string> names;
+    for (uint32_t k = lib->track(track).artist_first; k < lib->track_artists_end(track); k++) {
+        go_artists_.push_back(lib->track_artist(k));
+        names.push_back(lib->str(lib->artist(lib->track_artist(k)).name));
+    }
+    if (go_artists_.size() == 1) {
+        over_ = Over::None;
+        over_moving_ = over_closing_ = false;
+        full_redraw();
+        artist_.open(lib, go_artists_[0], now);
+        push_page(PageId::Artist, now);
+        return;
+    }
+    if (go_artists_.empty())
+        return;
+    sheet_.go_artist = true;
+    sheet_verbs_ = names;
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now);
+    over_closing_ = false;
+    over_moving_ = over_dirty_ = true;
+    over_start_ = now;
+}
+
+void App::open_search(int64_t now)
+{
+    if (over_ == Over::Jump) {
+        over_ = Over::None;
+        over_moving_ = over_closing_ = false;
+        full_redraw();
+    }
+    if (phase_ != Phase::Page || !hub_page(top()) || over_ != Over::None)
+        return;
+    search_kbd_ = true;
+    if (top() == PageId::Search)
+        return;
+    run_search(now);
+    search_hub_.open_first(now);
+    push_page(PageId::Search, now);
+}
+
+void App::search_keyboard(int64_t now)
+{
+    search_kbd_ = false;
+    KbRequest r;
+    r.target = KbTarget::Search;
+    r.title = "search";
+    r.initial = search_query_;
+    r.min = 1;
+    r.max = kSearchMaxBytes;
+    open_keyboard(std::move(r), now);
+    if (!kbd_.active())
+        return;
+    kbd_.set_word("");
+    search_typed_ = search_query_;
+    search_due_ = now;
+}
+
+void App::run_search(int64_t now)
+{
+    std::shared_ptr<const SearchHits> h = search_hits(search_query_);
+    search_hub_.set_search(hub_.library(), h, search_query_, now);
+    if (h && search_land_) {
+        search_land_ = false;
+        int pv = search_hub_.hit_pivot();
+        search_hub_.set_pivot(pv < 0 ? 0 : pv);
+        search_hub_.pane().set_focus(0, 0, now, false);
+        search_hub_.pane().scroll().set(0);
+    }
+}
+
+std::shared_ptr<const SearchHits> App::search_hits(const std::string& query) const
+{
+    if (!search_index_ || !hub_.library())
+        return nullptr;
+    for (const auto& c : search_cache_)
+        if (c.first == query)
+            return c.second;
+    search_worker_.submit(search_index_, hub_.library(), query);
+    return nullptr;
+}
+
+std::string App::search_word(const SearchHits& h) const
+{
+    size_t n = h.songs.size();
+    return n == 0 ? "no results" : n == 1 ? "1 song" : std::to_string(n) + " songs";
+}
+
+void App::search_poll(int64_t now)
+{
+    SearchJob j;
+    while (search_worker_.take(j)) {
+        if (j.index != search_index_ || !j.index->of(hub_.library())) {
+            search_dropped_++;
+            continue;
+        }
+        if (search_cache_.size() >= kSearchCache)
+            search_cache_.erase(search_cache_.begin());
+        search_cache_.push_back({j.query, j.hits});
+        if (j.query == search_query_ && !search_hub_.hits())
+            run_search(now);
+        if (over_ == Over::Keyboard && kbd_.active() && kbd_.request().target == KbTarget::Search && search_due_ < 0 &&
+            !search_typed_.empty() && j.query == search_typed_ && kbd_.word() != search_word(*j.hits)) {
+            kbd_.set_word(search_word(*j.hits));
+            over_dirty_ = true;
+        }
+    }
+}
+
+void App::search_tick(int64_t now)
+{
+    search_poll(now);
+    if (search_kbd_ && phase_ == Phase::Page && top() != PageId::Search)
+        search_kbd_ = false;
+    if (search_kbd_ && phase_ == Phase::Page && over_ == Over::None && !storage_)
+        search_keyboard(now);
+    if (over_ != Over::Keyboard || !kbd_.active() || kbd_.request().target != KbTarget::Search)
+        return;
+    if (kbd_.text() != search_typed_) {
+        search_typed_ = kbd_.text();
+        search_due_ = now + ms(tok::input_searchDebounceMs);
+    }
+    if (search_due_ < 0 || now < search_due_)
+        return;
+    search_due_ = -1;
+    std::string word;
+    if (!search_typed_.empty()) {
+        std::shared_ptr<const SearchHits> h = search_hits(search_typed_);
+        if (!h)
+            return;
+        word = search_word(*h);
+    }
+    if (word != kbd_.word()) {
+        kbd_.set_word(word);
+        over_dirty_ = true;
+    }
 }
 
 void App::delete_song(int64_t now)
@@ -3515,9 +3713,11 @@ void App::overlay_event(const Event& e, int64_t now)
     case Ev::KnobSelect:
         if (!jump) {
             accept_menu(now);
+        } else if (jump_.focus() == JumpGrid::kSearch) {
+            open_search(now);
         } else {
             if (jump_.focus() >= 0) {
-                hub_.jump(jump_.focus(), now);
+                hub_at(top()).jump(jump_.focus(), now);
                 snapshot_page(now, false);
             }
             close_overlay(now);
@@ -3568,11 +3768,15 @@ void App::overlay_event(const Event& e, int64_t now)
         if (jump) {
             jump_.tap(now);
             int h = jump_.hit(touch_x_, touch_y_);
+            if (h == JumpGrid::kSearch) {
+                open_search(now);
+                break;
+            }
             if (h >= 0) {
-                hub_.jump(h, now);
+                hub_at(top()).jump(h, now);
                 snapshot_page(now, false);
             }
-            if (h >= -1)
+            if (h >= JumpGrid::kExit)
                 close_overlay(now);
             break;
         }
@@ -3829,11 +4033,12 @@ void App::hub_play(int64_t now)
 {
     std::vector<uint32_t> tracks;
     uint32_t start = 0;
-    if (!player_ || !hub_.selection(tracks, start))
+    Hub& hub = hub_at(top());
+    if (!player_ || !hub.selection(tracks, start))
         return;
     Kind k;
     uint32_t idx;
-    bool whole = !hub_.target(k, idx);
+    bool whole = !hub.target(k, idx);
     PageId from = top();
     size_t deep = depth();
     local_play([this, whole, tracks, start, from, deep](int64_t at) {
@@ -3961,7 +4166,7 @@ void App::knob_back(int64_t now)
         return;
     if (top() == PageId::CompanionPair && pair_page_.back_key() != PairPage::Act::Back)
         return;
-    if (top() == PageId::Hub && hub_.up(now))
+    if (hub_page(top()) && hub_at(top()).up(now))
         return;
     user_back(now);
 }
@@ -4407,8 +4612,8 @@ void App::handle(Event e, int64_t now)
         }
         return;
     }
-    if (phase_ == Phase::Page && top() == PageId::Hub) {
-        switch (hub_.event(e, now)) {
+    if (phase_ == Phase::Page && hub_page(top())) {
+        switch (hub_at(top()).event(e, now)) {
         case Hub::Act::Back:
             back(now);
             break;
@@ -4417,6 +4622,9 @@ void App::handle(Event e, int64_t now)
             break;
         case Hub::Act::Select:
             hub_select(now);
+            break;
+        case Hub::Act::Query:
+            search_keyboard(now);
             break;
         case Hub::Act::None:
             break;
@@ -4600,6 +4808,7 @@ void App::set_player(Player* p)
     player_ = p;
     np_.set_player(p);
     hub_.set_player(p);
+    search_hub_.set_player(p);
     artist_.set_player(p);
     list_page_.set_player(p);
     history_.set_player(p);
@@ -4631,6 +4840,7 @@ void App::full_redraw()
 {
     full_ = page_full_ = front_dirty_ = true;
     hub_.invalidate();
+    search_hub_.invalidate();
     np_.invalidate();
     artist_.invalidate();
     album_.invalidate();
@@ -4655,6 +4865,7 @@ void App::poll_player(int64_t now)
     if (!changed)
         return;
     hub_.playing_changed();
+    search_hub_.playing_changed();
     artist_.playing_changed();
     album_.playing_changed();
     list_page_.playing_changed();
@@ -4733,6 +4944,7 @@ void App::tick(int64_t now)
     seek_tick(now);
     if (over_ == Over::Keyboard && !off_ && kbd_.tick(now))
         over_dirty_ = true;
+    search_tick(now);
     if ((phase_ == Phase::Np || phase_ == Phase::NpEnter || phase_ == Phase::NpExit) &&
         (over_ == Over::None || over_ == Over::Volume) && !storage_)
         nav_rep_ = nav_rep_bit_ = 0;
@@ -4900,6 +5112,10 @@ int64_t App::wake_at() const
     take(jump_.press_due(now_));
     take(np_.press_due(now_));
     take(hub_.press_due(now_));
+    take(search_hub_.press_due(now_));
+    take(search_due_);
+    if (search_kbd_ && phase_ == Phase::Page && top() == PageId::Search && over_ == Over::None && !storage_)
+        take(now_ + 1);
     take(artist_.press_due(now_));
     take(album_.press_due(now_));
     take(queue_.press_due(now_));
@@ -5584,7 +5800,7 @@ void App::draw_warp(int64_t now, Presenter& p)
         fx to = turn_ == Turn::Out50 ? tok::motion_turnstileOutAngle : tok::motion_turnstileInAngle;
         angle = fx_lerp(0, to, curve(Curve::ExpIn6, t));
         a = e < ms(tok::motion_turnstileOutHold) ? 256 : 0;
-        if (turn_ == Turn::Out80 && (top() == PageId::Hub || top() == PageId::Artist || top() == PageId::Queue ||
+        if (turn_ == Turn::Out80 && (hub_page(top()) || top() == PageId::Artist || top() == PageId::Queue ||
                                      top() == PageId::Settings || top() == PageId::Playlists || top() == PageId::History ||
                                      top() == PageId::Eq || top() == PageId::List)) {
             fx fly = curve(Curve::ExpOut6, progress(e, ms(tok::motion_headerOut)));
@@ -5804,6 +6020,10 @@ void App::frame(int64_t now, Presenter& p)
         ((phase_ == Phase::Home && !pan_moving_) || phase_ == Phase::Np ||
          (phase_ == Phase::Page && page_idle(top(), now)))) {
         hub_.set_library(pending_, now, std::move(pending_folders_));
+        search_index_ = pending_search_ && pending_search_->of(pending_) ? std::move(pending_search_) : nullptr;
+        pending_search_.reset();
+        search_cache_.clear();
+        run_search(now);
         if (in_stack(PageId::Artist))
             artist_.set_library(pending_, now);
         else
@@ -5835,6 +6055,16 @@ void App::frame(int64_t now, Presenter& p)
             for (Pin pin : std::vector<Pin>(qp_.unresolved()))
                 marks_->pin(pin.kind, pin.key, false);
         page_full_ = true;
+    }
+    if (!pending_ && pending_search_ && over_ == Over::None &&
+        ((phase_ == Phase::Home && !pan_moving_) || phase_ == Phase::Np ||
+         (phase_ == Phase::Page && page_idle(top(), now)))) {
+        if (pending_search_->of(hub_.library())) {
+            search_index_ = std::move(pending_search_);
+            search_cache_.clear();
+            run_search(now);
+        }
+        pending_search_.reset();
     }
     if (marks_ && marks_->rev() != qp_.built_rev() && over_ == Over::None && !pan_moving_ &&
         (phase_ != Phase::Home || !qp_.pressed()))
@@ -6108,7 +6338,7 @@ void App::local_play(std::function<void(int64_t)> f, int64_t now)
 
 bool App::pivot_page(PageId id) const
 {
-    return id == PageId::Hub || id == PageId::Artist || id == PageId::History || id == PageId::Eq || id == PageId::Bt ||
+    return hub_page(id) || id == PageId::Artist || id == PageId::History || id == PageId::Eq || id == PageId::Bt ||
            id == PageId::Wifi || (id == PageId::Settings && !settings_.editing());
 }
 
@@ -6143,7 +6373,8 @@ bool App::switch_pivot_of(PageId id, int d, int64_t now)
     cancel_touch();
     switch (id) {
     case PageId::Hub:
-        hub_.switch_pivot(hub_.pivot() + d, now);
+    case PageId::Search:
+        hub_at(id).switch_pivot(hub_at(id).pivot() + d, now);
         break;
     case PageId::Artist:
         artist_.switch_pivot(artist_.pivot() + d, now);

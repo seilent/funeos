@@ -186,6 +186,7 @@ std::string prefs_text(const Prefs& p)
     kv("replaygain", kReplayGains[(int)p.replaygain]);
     kv("crossfade", std::to_string(p.crossfade_s));
     kv("crossfeed", kCrossfeeds[(int)p.crossfeed]);
+    kv("stereoWidth", p.width == kWidths[0] ? "off" : std::to_string(p.width));
     kv("companion", p.companion ? "on" : "off");
     if (!p.bt_last_phone.empty())
         kv("btLastPhone", p.bt_last_phone);
@@ -294,6 +295,10 @@ Prefs parse_prefs(const std::string& text)
             for (int i = 0; i <= fa::kXfeedPresets; i++)
                 if (v == kCrossfeeds[i])
                     p.crossfeed = (Crossfeed)i;
+        } else if (k == "stereoWidth") {
+            for (int w : kWidths)
+                if (v == (w == kWidths[0] ? "off" : std::to_string(w)))
+                    p.width = w;
         } else if (k == "playThrough") {
             for (int i = 0; i < 3; i++)
                 if (v == kPlayThrough[i])

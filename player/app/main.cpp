@@ -1222,6 +1222,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 {"size", K::Size},               {"whenidle", K::WhenIdle},   {"volume", K::VolumeStep},
                 {"output", K::Output},           {"outputbt", K::Output},     {"phoneapp", K::Companion},
                 {"codec", K::BtCodec},           {"gain", K::Gain},           {"dsdoutput", K::DsdOutput},
+                {"width", K::Width},
             };
             K k = K::None;
             for (const auto& e : keys)

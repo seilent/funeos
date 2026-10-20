@@ -107,6 +107,7 @@ public:
         Crossfeed,
         Brightness,
         DsdOutput,
+        Width,
         Count
     };
     enum class Pivot : uint8_t { Output, Library, Display, Power, System, Count };

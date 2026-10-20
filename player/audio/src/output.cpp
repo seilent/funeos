@@ -374,6 +374,9 @@ void Engine::output_loop()
     xfeed_reset(xfst);
     int xf_cur = 0;
     int32_t xf_mix = 0;
+    WidthCoef wd_from = width_coef(kWidthOff), wd_to = wd_from;
+    int wd_cur = kWidthOff;
+    int32_t wd_mix = kWidthUnity;
 
     bool anchored = false;
     uint64_t a_pos = 0, l_hw = 0;
@@ -442,6 +445,41 @@ void Engine::output_loop()
         xf_mix = xfeed_run(xf_table_[xf_cur - 1][slot], xfst, w, frames, xf_mix, step);
         if (want != xf_cur && xf_mix == 0)
             xf_cur = 0;
+    };
+
+    auto wd_ok = [&]() { return open && !dop && fmt.channels == 2 && info.channels == 2 && sink_->dac(); };
+
+    auto wd_restart = [&]() {
+        wd_cur = wd_ok() ? width_want_.load(std::memory_order_relaxed) : kWidthOff;
+        wd_from = wd_to = width_coef(wd_cur);
+        wd_mix = kWidthUnity;
+    };
+
+    auto wd_needed = [&]() {
+        if (!wd_ok()) {
+            wd_restart();
+            return false;
+        }
+        return wd_cur != kWidthOff || wd_mix != kWidthUnity || width_want_.load(std::memory_order_relaxed) != kWidthOff;
+    };
+
+    auto wd_block = [&](int32_t* w, uint32_t frames) {
+        if (!wd_ok()) {
+            wd_restart();
+            return;
+        }
+        int want = width_want_.load(std::memory_order_relaxed);
+        if (want != wd_cur) {
+            wd_from = width_between(wd_from, wd_to, wd_mix);
+            wd_to = width_coef(want);
+            wd_cur = want;
+            wd_mix = 0;
+        }
+        if (wd_mix == kWidthUnity && wd_cur == kWidthOff)
+            return;
+        wd_mix = width_run(wd_from, wd_to, w, frames, wd_mix, wd_mix == kWidthUnity ? 0 : width_step(fmt.rate));
+        if (wd_mix == kWidthUnity)
+            wd_from = wd_to;
     };
 
     auto close_stat = [&]() {
@@ -625,6 +663,7 @@ void Engine::output_loop()
                     gain_run(eq->preamp_q, w, samples);
                 eq_run(*row, eqst, w, frames, ch);
             }
+            wd_block(w, frames);
             xf_block(w, frames);
             if (tapping) {
                 for (uint32_t i = 0; i < samples; i++) {
@@ -799,6 +838,7 @@ void Engine::output_loop()
         eq_reset(eqst);
         open = true;
         xf_restart();
+        wd_restart();
         if (dop)
             dop_idle(block);
         live = (r->fmt.pad & kLiveFlag) != 0;
@@ -839,6 +879,7 @@ void Engine::output_loop()
         fade_at = 0;
         eq_reset(eqst);
         xf_restart();
+        wd_restart();
     };
 
     auto do_pause = [&]() {
@@ -1124,6 +1165,7 @@ void Engine::output_loop()
                 hist_head = hist_count = 0;
                 eq_reset(eqst);
                 xf_restart();
+                wd_restart();
                 select_row();
                 ramp_step();
             } else {
@@ -1197,7 +1239,7 @@ void Engine::output_loop()
             continue;
         }
         out_w_.worked();
-        bool want_bypass = dop || (row == nullptr && r->gain_q == kUnityGain && !xf_needed());
+        bool want_bypass = dop || (row == nullptr && r->gain_q == kUnityGain && !xf_needed() && !wd_needed());
         if (fill && want_bypass != blk_bypass) {
             write_block(fill, blk_bypass);
             fill = 0;

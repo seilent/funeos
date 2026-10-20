@@ -167,6 +167,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Replaygain:
     case Key::Crossfade:
     case Key::Crossfeed:
+    case Key::Width:
     case Key::BtCodec:
     case Key::Brightness:
     case Key::Accent:
@@ -274,6 +275,7 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::Crossfade, "crossfade", off_or(prefs_.crossfade_s, "s"), false);
     row(Key::Eq, "eq", info_.eq.empty() ? "off" : info_.eq, true);
     row(Key::Crossfeed, "crossfeed", kCrossfeedNames[(int)prefs_.crossfeed], false);
+    row(Key::Width, "stereo width", prefs_.width == kWidths[0] ? "off" : std::to_string(prefs_.width) + "%", false);
     row(Key::PlayThrough, "play through", play_through_word(prefs_.play_through), false);
     row(Key::Resume, "resume", resume_word(prefs_.resume), false);
     row(Key::AutoNp, "auto now playing", prefs_.auto_np ? "on" : "off", false);
@@ -634,6 +636,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::MaxVolume:
     case Key::Replaygain:
     case Key::Crossfeed:
+    case Key::Width:
     case Key::UsbMode:
     case Key::BtCodec:
     case Key::Size:
@@ -700,6 +703,8 @@ std::vector<int> SettingsPage::codes(Key k) const
         return c;
     case Key::Gain:
         return {(int)OutputGain::High, (int)OutputGain::Mid, (int)OutputGain::Low};
+    case Key::Width:
+        return std::vector<int>(std::begin(kWidths), std::end(kWidths));
     default:
         break;
     }
@@ -727,6 +732,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.crossfade_s;
     case Key::Crossfeed:
         return (int)p.crossfeed;
+    case Key::Width:
+        return p.width;
     case Key::PlayThrough:
         return (int)p.play_through;
     case Key::Resume:
@@ -812,6 +819,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::Crossfeed:
         p.crossfeed = (Crossfeed)v;
+        break;
+    case Key::Width:
+        p.width = v;
         break;
     case Key::PlayThrough:
         p.play_through = (PlayThrough)v;

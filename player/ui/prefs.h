@@ -24,6 +24,7 @@ enum class UiSize : uint8_t { Standard, Large };
 enum class WhenIdle : uint8_t { PowerOff, Sleep };
 enum class OutputGain : uint8_t { Low = 0, Mid = 1, High = 3 };
 enum class DsdOutput : uint8_t { Dop, Pcm };
+constexpr int kWidths[] = {100, 50, 75, 125, 150, 200};
 
 struct Prefs {
     OutputPref output = OutputPref::Auto;
@@ -61,6 +62,7 @@ struct Prefs {
     ReplayGain replaygain = ReplayGain::Off;
     int crossfade_s = (int)(tok::settings_crossfadeDefault >> kFxBits);
     Crossfeed crossfeed = Crossfeed::Off;
+    int width = kWidths[0];
     Resume resume = Resume::Position;
     bool auto_np = false;
     PlayKey play_key = PlayKey::NowPlaying;
@@ -81,7 +83,7 @@ struct Prefs {
                bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name && filter == o.filter &&
                dre == o.dre && output_gain == o.output_gain && dsd_output == o.dsd_output && balance == o.balance &&
                max_volume == o.max_volume && power_on_volume == o.power_on_volume && replaygain == o.replaygain && crossfade_s == o.crossfade_s &&
-               crossfeed == o.crossfeed && resume == o.resume && auto_np == o.auto_np && play_key == o.play_key &&
+               crossfeed == o.crossfeed && width == o.width && resume == o.resume && auto_np == o.auto_np && play_key == o.play_key &&
                companion == o.companion && companion_phone == o.companion_phone && size == o.size;
     }
     bool operator!=(const Prefs& o) const { return !(*this == o); }

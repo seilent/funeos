@@ -162,6 +162,14 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
     case K::Crossfeed:
         return words("crossfeed", kind::choice, true, {"off", "default", "chuMoy", "janMeier"},
                      {"OFF", "DEFAULT", "CHU MOY", "JAN MEIER"});
+    case K::Width: {
+        std::vector<std::string> v, w;
+        for (int n : kWidths) {
+            v.push_back(n == kWidths[0] ? "off" : std::to_string(n));
+            w.push_back(n == kWidths[0] ? "OFF" : std::to_string(n) + "%");
+        }
+        return words("stereoWidth", kind::choice, true, v, w);
+    }
     case K::PlayThrough:
         return words("playThrough", kind::choice, true, {"off", "folders", "albums"}, {"OFF", "FOLDERS", "ALBUMS"});
     case K::Resume:

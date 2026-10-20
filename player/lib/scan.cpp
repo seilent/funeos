@@ -570,7 +570,10 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
         return true;
     };
 
-    const OldRec* old = old_ && old_->head().version == kLibVersion ? oldt_.find(key, key2, -1) : nullptr;
+    uint32_t old_version = old_ ? old_->head().version : 0;
+    bool id3_free = fmt == Format::Flac || fmt == Format::Mp4 || fmt == Format::Ogg;
+    const OldRec* old =
+        old_version == kLibVersion || (old_version == 6 && id3_free) ? oldt_.find(key, key2, -1) : nullptr;
     if (old && old->stamp == ((uint32_t)sb.st_mtime ^ cue_stamp(cue_mtime, cue_size)) &&
         old->size == (uint32_t)sb.st_size) {
         uint32_t off = old_->track(old->track).path;

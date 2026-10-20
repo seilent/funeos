@@ -480,6 +480,40 @@ void id3_lyrics(Fields& f, std::vector<uint8_t>& b, int ver, uint16_t flags, boo
     lyric(f, 0, id3_text(b.data() + p, b.size() - p, enc));
 }
 
+void id3_frame(Fields& f, const std::string& id, std::vector<uint8_t>& b, int ver, uint16_t flags, bool tag_unsync)
+{
+    size_t at = std::min(id3_extra(ver, flags), b.size());
+    if (ver == 4 && ((flags & 0x02) || tag_unsync))
+        unsync_decode(b, at);
+    b.erase(b.begin(), b.begin() + (long)at);
+    if (id == "TXXX" || id == "TXX") {
+        id3_txxx(f, b);
+        return;
+    }
+    std::vector<std::string> v = id3_values(b.data(), b.size());
+    if (v.empty())
+        return;
+    if (id == "TIT2" || id == "TT2")
+        set_if_empty(f.title, v[0]);
+    else if (id == "TPE1" || id == "TP1") {
+        if (f.artist.empty())
+            f.artist = v;
+    } else if (id == "TPE2" || id == "TP2")
+        set_if_empty(f.album_artist, v[0]);
+    else if (id == "TALB" || id == "TAL")
+        set_if_empty(f.album, v[0]);
+    else if (id == "TCON" || id == "TCO")
+        set_if_empty(f.genre, genre_name(v[0]));
+    else if (id == "TRCK" || id == "TRK")
+        set_if_empty(f.track, v[0]);
+    else if (id == "TPOS" || id == "TPA")
+        set_if_empty(f.disc, v[0]);
+    else if (id == "TCMP" || id == "TCP")
+        set_if_empty(f.compilation, v[0]);
+    else if (id == "TYER" || id == "TYE" || id == "TDRC" || id == "TDOR")
+        set_if_empty(f.date, v[0]);
+}
+
 struct Unsync {
     const Reader& r;
     uint64_t pos, end;
@@ -540,7 +574,7 @@ struct Unsync {
     }
 };
 
-void id3_unsync_lyrics(const Reader& r, uint64_t pos, uint64_t end, int ver, bool ext, Fields& f)
+void id3_unsync_frames(const Reader& r, uint64_t pos, uint64_t end, int ver, bool ext, Fields& f)
 {
     Unsync u{r, pos, end};
     uint8_t fh[10];
@@ -551,13 +585,21 @@ void id3_unsync_lyrics(const Reader& r, uint64_t pos, uint64_t end, int ver, boo
     while (u.read(fh, hdr) && fh[0] != 0) {
         uint32_t len = ver == 2 ? be24(fh + 3) : be32(fh + 4);
         uint16_t flags = ver == 2 ? 0 : be16(fh + 8);
-        bool uslt = ver == 2 ? memcmp(fh, "ULT", 3) == 0 : memcmp(fh, "USLT", 4) == 0;
+        std::string id((const char*)fh, ver == 2 ? 3 : 4);
         if (len == 0)
             return;
         size_t extra = id3_extra(ver, flags);
-        if (!uslt || (flags & 0xC0) || len <= extra) {
+        bool want = r.lyrics ? id == "USLT" || id == "ULT" : id[0] == 'T' && len <= kTextCap;
+        if (!want || (flags & 0xC0) || len <= extra) {
             if (!u.skip(len))
                 return;
+            continue;
+        }
+        if (!r.lyrics) {
+            buf.resize(len);
+            if (!u.read(buf.data(), len))
+                return;
+            id3_frame(f, id, buf, ver, flags, false);
             continue;
         }
         buf.resize(extra + 1);
@@ -587,8 +629,8 @@ uint64_t parse_id3v2(const Reader& r, uint64_t base, Fields& f, Tags& t, int& be
     uint64_t pos = base + 10, end = base + 10 + size;
     if (end > r.size)
         end = r.size;
-    if (unsync_all && r.lyrics) {
-        id3_unsync_lyrics(r, pos, end, ver, ver == 3 && (h[5] & 0x40), f);
+    if (unsync_all) {
+        id3_unsync_frames(r, pos, end, ver, ver == 3 && (h[5] & 0x40), f);
         return total;
     }
     if ((h[5] & 0x40) && ver >= 3) {
@@ -613,7 +655,6 @@ uint64_t parse_id3v2(const Reader& r, uint64_t base, Fields& f, Tags& t, int& be
             break;
         pos = data + len;
         bool compressed = ver == 3 ? (flags & 0xC0) != 0 : ver == 4 ? (flags & 0x0C) != 0 : false;
-        bool unsync = unsync_all || (ver == 4 && (flags & 0x02));
         if (compressed)
             continue;
         if (r.lyrics && (id == "USLT" || id == "ULT")) {
@@ -631,7 +672,7 @@ uint64_t parse_id3v2(const Reader& r, uint64_t base, Fields& f, Tags& t, int& be
         if (pic) {
             uint8_t ph[512];
             size_t n = std::min<size_t>(sizeof ph, len);
-            if (!r.get(data, ph, n) || n < 4 || unsync)
+            if (!r.get(data, ph, n) || n < 4 || (ver == 4 && (flags & 0x02)))
                 continue;
             int enc = ph[0];
             size_t p = 1;
@@ -653,37 +694,11 @@ uint64_t parse_id3v2(const Reader& r, uint64_t base, Fields& f, Tags& t, int& be
             picture(t, sniff(r, data + p), data + p, len - p, type, best);
             continue;
         }
-        bool txxx = id == "TXXX" || id == "TXX";
-        if (id[0] != 'T' || len > kTextCap || unsync)
+        if (id[0] != 'T' || len > kTextCap)
             continue;
         if (!r.block(data, len, buf))
             break;
-        if (txxx) {
-            id3_txxx(f, buf);
-            continue;
-        }
-        std::vector<std::string> v = id3_values(buf.data(), buf.size());
-        if (v.empty())
-            continue;
-        if (id == "TIT2" || id == "TT2")
-            set_if_empty(f.title, v[0]);
-        else if (id == "TPE1" || id == "TP1") {
-            if (f.artist.empty())
-                f.artist = v;
-        } else if (id == "TPE2" || id == "TP2")
-            set_if_empty(f.album_artist, v[0]);
-        else if (id == "TALB" || id == "TAL")
-            set_if_empty(f.album, v[0]);
-        else if (id == "TCON" || id == "TCO")
-            set_if_empty(f.genre, genre_name(v[0]));
-        else if (id == "TRCK" || id == "TRK")
-            set_if_empty(f.track, v[0]);
-        else if (id == "TPOS" || id == "TPA")
-            set_if_empty(f.disc, v[0]);
-        else if (id == "TCMP" || id == "TCP")
-            set_if_empty(f.compilation, v[0]);
-        else if (id == "TYER" || id == "TYE" || id == "TDRC" || id == "TDOR")
-            set_if_empty(f.date, v[0]);
+        id3_frame(f, id, buf, ver, flags, h[5] & 0x80);
     }
     return total;
 }

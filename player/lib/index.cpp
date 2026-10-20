@@ -83,7 +83,7 @@ std::shared_ptr<const Snapshot> Snapshot::from(std::vector<uint8_t> bytes, int p
     memcpy(&h, bytes.data(), sizeof h);
     if (memcmp(h.magic, kLibMagic, 8) != 0)
         return fail("magic");
-    if ((h.version != kLibVersion && h.version != 5) || h.header_bytes != sizeof(LibHeader))
+    if ((h.version < 5 || h.version > kLibVersion) || h.header_bytes != sizeof(LibHeader))
         return fail("version");
     size_t total = bytes.size();
     if (h.body_bytes != total - sizeof h || crc32(bytes.data() + sizeof h, h.body_bytes) != h.crc)

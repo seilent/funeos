@@ -6,7 +6,7 @@
 
 namespace fd {
 
-constexpr uint32_t kLibVersion = 6;
+constexpr uint32_t kLibVersion = 7;
 constexpr uint32_t kNone = 0xFFFFFFFFu;
 
 constexpr const char* kUnknownAlbum = "unknown album";

@@ -52,7 +52,7 @@ public:
     }
     Rect update(Canvas& c, int64_t now);
     bool animating(int64_t now) const;
-    int64_t wake_at() const;
+    int64_t wake_at(int64_t pos, int64_t seen_at, int64_t now) const;
     Act event(const Event& e, int64_t now);
     int ring_focus() const { return title_focus_ ? -1 : ring_; }
     bool idle() const { return idle_; }
@@ -180,7 +180,7 @@ private:
     bool ticking() const;
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
     int lyric_index() const;
-    int lyric_line(int64_t now);
+    int64_t line_due(int64_t pos, int64_t seen_at, int64_t now) const;
     void step_lyrics(int64_t now);
     int draw_mark(Canvas& c, const Look& l, int base);
     bool has_lyrics() const;
@@ -263,7 +263,7 @@ private:
     std::string wrap_next_;
     uint32_t line_track_ = kNone;
     bool mark_ = false;
-    int64_t line_due_ = -1, slide_at_ = -1;
+    int64_t slide_at_ = -1;
     uint32_t slide_track_ = kNone, slide_crc_ = 0;
     std::vector<LyricBlock> col_a_, col_b_;
     std::vector<ColumnDraw> col_draws_;

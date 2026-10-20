@@ -158,6 +158,17 @@ int lrc_at(const std::vector<LrcLine>& lines, int64_t ms)
     return (int)(it - lines.begin()) - 1;
 }
 
+int64_t lrc_due(const std::vector<LrcLine>& lines, int64_t pos, int64_t seen_at, int64_t now)
+{
+    int i = lrc_at(lines, pos);
+    if (i + 1 >= (int)lines.size())
+        return -1;
+    int64_t due = seen_at + std::max<int64_t>(1, lines[(size_t)i + 1].ms - pos);
+    if (due > now)
+        return due;
+    return due + kLrcWakeSlackMs > now ? due + kLrcWakeSlackMs : -1;
+}
+
 LrcHave lrc_have(const std::vector<LrcLine>& lines, const std::vector<std::string>& plain)
 {
     return !lines.empty() ? LrcHave::Synced : !plain.empty() ? LrcHave::Plain : LrcHave::None;

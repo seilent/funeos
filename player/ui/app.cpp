@@ -876,13 +876,10 @@ void App::undo_lyrics()
 
 int64_t App::saver_line_due() const
 {
-    if (!player_ || phone_.active || lyrics_.track != player_->track() || lyrics_.pending || lyrics_.lines.empty())
+    if (!player_ || phone_.active || !player_->playing() || player_->position_held() || lyrics_.track != player_->track() ||
+        lyrics_.pending || lyrics_.lines.empty())
         return -1;
-    int64_t pos = player_->position_ms();
-    int i = lrc_at(lyrics_.lines, pos);
-    if (i + 1 >= (int)lyrics_.lines.size())
-        return -1;
-    return now_ + std::max<int64_t>(1, lyrics_.lines[(size_t)i + 1].ms - pos);
+    return lrc_due(lyrics_.lines, pos_seen_, pos_seen_at_, now_);
 }
 
 void App::link_update_ready(int64_t now)
@@ -4927,6 +4924,10 @@ void App::tick(int64_t now)
     if (nudge_ != Nudge::Idle)
         nudge(now);
     poll_player(now);
+    if (player_ && player_->position_ms() != pos_seen_) {
+        pos_seen_ = player_->position_ms();
+        pos_seen_at_ = now;
+    }
     want_lyrics();
     backdrop_tick(now);
     record_play();
@@ -5139,7 +5140,7 @@ int64_t App::wake_at() const
         take(toast_.wake_at(now_));
     }
     if (phase_ == Phase::Np && over_ == Over::None)
-        take(np_.wake_at());
+        take(np_.wake_at(pos_seen_, pos_seen_at_, now_));
     if (phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np)
         take(toast_.wake_at(now_));
     return w;

@@ -190,13 +190,11 @@ int NowPlaying::lyric_index() const
     return lyrics_->lines.empty() ? kNoLyrics : lrc_at(lyrics_->lines, player_->position_ms());
 }
 
-int NowPlaying::lyric_line(int64_t now)
+int64_t NowPlaying::line_due(int64_t pos, int64_t seen_at, int64_t now) const
 {
-    int line = lyric_index();
-    line_due_ = -1;
-    if (line != kNoLyrics && line + 1 < (int)lyrics_->lines.size())
-        line_due_ = now + std::max<int64_t>(1, lyrics_->lines[line + 1].ms - player_->position_ms());
-    return line;
+    if (!lyrics_shown() || !player_ || !player_->playing() || player_->position_held() || lyric_index() == kNoLyrics)
+        return -1;
+    return lrc_due(lyrics_->lines, pos, seen_at, now);
 }
 
 void NowPlaying::step_lyrics(int64_t now)
@@ -206,7 +204,7 @@ void NowPlaying::step_lyrics(int64_t now)
     bool fresh = shown_.track != line_track_;
     if (!fresh && anim_at_ >= 0)
         return;
-    int line = lyric_line(now);
+    int line = lyric_index();
     if (!fresh && line == line_shown_)
         return;
     slide_at_ = -1;
@@ -888,7 +886,7 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
     }
     if (status_stale() || backdrop_stale(now))
         dirty_ = true;
-    if (!dirty_ && lyrics_shown() && anim_at_ < 0 && shown_.track == line_track_ && lyric_line(now) != line_shown_)
+    if (!dirty_ && lyrics_shown() && anim_at_ < 0 && shown_.track == line_track_ && lyric_index() != line_shown_)
         dirty_ = true;
     if (dirty_ || anim_at_ >= 0 || pressing(now)) {
         render(c, now, false);
@@ -973,12 +971,13 @@ void NowPlaying::release_presses(bool tap, int64_t now)
             p.cancel(now);
 }
 
-int64_t NowPlaying::wake_at() const
+int64_t NowPlaying::wake_at(int64_t pos, int64_t seen_at, int64_t now) const
 {
     int64_t idle = idle_ ? -1 : input_at_ + ms(tok::motion_idle);
     int64_t tick = ticking() ? next_tick_ : -1;
-    if (line_due_ >= 0 && lyrics_shown() && player_ && player_->playing())
-        tick = tick < 0 ? line_due_ : std::min(tick, line_due_);
+    int64_t due = line_due(pos, seen_at, now);
+    if (due >= 0)
+        tick = tick < 0 ? due : std::min(tick, due);
     return tick < 0 ? idle : idle < 0 ? tick : std::min(tick, idle);
 }
 

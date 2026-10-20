@@ -719,6 +719,7 @@ private:
     ArtService* lyrics_src_ = nullptr;
     Lyrics lyrics_;
     int64_t lyrics_hold_at_ = -1;
+    int64_t pos_seen_ = -1, pos_seen_at_ = -1;
     bool lyrics_held_ = false;
     uint32_t favs_rev_ = 0;
     std::vector<uint32_t> newest_, pending_newest_;

@@ -3,6 +3,7 @@ work/
 player/out/
 overlay/player/usr/bin/funeos
 overlay/player/usr/bin/funeos-fatck
+overlay/player/usr/bin/funeos-syncfs
 overlay/player/usr/share/funeos/fonts/
 player/bt/out/
 overlay/player/usr/libexec/funeos-bt/bluetoothd

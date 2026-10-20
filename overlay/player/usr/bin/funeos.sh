@@ -1,6 +1,7 @@
 #!/bin/sh
 
 r=${FUNEOS_ROOT:-}
+pr=${FUNEOS_PROC:-/proc}
 t=$r/tmp
 d=$r/data/funeos
 lock=$t/funeos.launcher.lock
@@ -27,6 +28,11 @@ asked=0
 seen_h=0
 seen_s=0
 fifo=0
+checked=0
+killed=0
+dkill=0
+ms=
+mw=
 
 say() {
     local up x
@@ -66,11 +72,126 @@ alive() {
 }
 
 alive_child() {
-    local a b s x
+    local a b s p x
     [ -n "$1" ] && [ -r "/proc/$1/stat" ] || return 1
-    read -r a b s x < "/proc/$1/stat" || return 1
-    [ "$s" != Z ] || return 1
-    [ -z "$(tr -d '\0' < "/proc/$1/cmdline")" ] || alive "$1"
+    read -r a b s p x < "/proc/$1/stat" || return 1
+    [ "$s" != Z ] && [ "$p" = $$ ] || return 1
+    [ $checked = 0 ] || return 0
+    checked=1
+    case $(tr '\0' ' ' 2> /dev/null < "$pr/$1/cmdline") in
+        ''|*funeos*) return 0 ;;
+    esac
+    return 1
+}
+
+main_task() {
+    local a b x
+    ms=
+    mw=
+    read -r a b ms x 2> /dev/null < "$pr/$child/task/$child/stat" || return 1
+    read -r mw 2> /dev/null < "$pr/$child/task/$child/wchan"
+    return 0
+}
+
+hsay() {
+    say "$*"
+    echo "$*" >> "$d/hang.log"
+}
+
+hang_dump() {
+    local x a b s y w l n=0
+    [ -e "$d/hang.log" ] && mv -f "$d/hang.log" "$d/hang.log.1"
+    tail -n 200 "$log" > "$d/hang.log" 2> /dev/null
+    for x in "$pr/$child/task/"*; do
+        read -r a b s y 2> /dev/null < "$x/stat" || continue
+        w=
+        read -r w 2> /dev/null < "$x/wchan"
+        hsay "hang task ${x##*/} $b $s ${w:-?}"
+        [ "$s" = D ] && n=$((n + 1))
+        [ -r "$x/stack" ] || continue
+        while read -r l; do
+            hsay "hang stack ${x##*/} $l"
+        done 2> /dev/null < "$x/stack"
+    done
+    hsay "hang d_tasks $n"
+}
+
+group() {
+    local x a b s y
+    for x in "$pr/$child/task/"*; do
+        read -r a b s y 2> /dev/null < "$x/stat" || continue
+        [ "$s" = Z ] || return 0
+    done
+    return 1
+}
+
+group_states() {
+    local x a b s y w out=
+    for x in "$pr/$child/task/"*; do
+        read -r a b s y 2> /dev/null < "$x/stat" || continue
+        w=
+        read -r w 2> /dev/null < "$x/wchan"
+        out="$out ${x##*/} $s ${w:-?}"
+    done
+    echo "$out"
+}
+
+d_wchan() {
+    local x a b s y w out=
+    for x in "$pr/$child/task/"*; do
+        read -r a b s y 2> /dev/null < "$x/stat" || continue
+        [ "$s" = D ] || continue
+        w=
+        read -r w 2> /dev/null < "$x/wchan"
+        out="$out ${x##*/}:${w:-?}"
+    done
+    echo "$out"
+}
+
+dreboot() {
+    local now last=0 x
+    now=$(date +%s 2> /dev/null)
+    read -r last x 2> /dev/null < "$d/dreboot"
+    case $last in ''|*[!0-9]*) last=0 ;; esac
+    if [ -z "$now" ] || [ $last -gt $now ] || [ $((now - last)) -lt 1800 ]; then
+        say "child $child in D, reboot held off (last $last, now ${now:-?})"
+        return 1
+    fi
+    put "$d/dreboot" "$now"
+    say "child $child in D for 60 s, rebooting"
+    [ -x "$r/usr/bin/funeos-fbmsg" ] &&
+        "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "card not responding, restarting" \
+            < /dev/null >> "$log" 2>&1
+    "$r/usr/bin/funeos-syncfs" "$r/data" < /dev/null >> "$log" 2>&1
+    if [ -e "$t/funeos.poweroff" ]; then
+        "$r/sbin/poweroff" -n -f
+    else
+        "$r/sbin/reboot" -n -f
+    fi
+    return 0
+}
+
+group_wait() {
+    local i=0 next=10 w pw= since=0
+    while group; do
+        sleep 1
+        i=$((i + 1))
+        w=$(d_wchan)
+        if [ -n "$w" ] && [ "$w" = "$pw" ]; then
+            since=$((since + 1))
+        else
+            since=0
+        fi
+        pw=$w
+        if [ $i -ge $next ]; then
+            say "child $child alive after kill:$(group_states)"
+            next=$((next + 60))
+        fi
+        if [ $since -ge 60 ]; then
+            dreboot
+            since=0
+        fi
+    done
 }
 
 live_launcher() {
@@ -294,7 +415,9 @@ gadget() {
 }
 
 watch() {
-    local last= polls=0 limit=10 seq rc a b s p x
+    local last= polls=0 limit=10 seq rc a b s p x pw= dn=0 dk=0
+    killed=0
+    dkill=0
     while alive_child "$child"; do
         poll
         rc=$?
@@ -307,12 +430,32 @@ watch() {
             last=$seq
             polls=0
             limit=5
+            dn=0
+            pw=
         else
             polls=$((polls + 1))
+            main_task
+            if [ "$ms" = D ] && [ "$mw" = "$pw" ]; then
+                dn=$((dn + 1))
+            elif [ "$ms" = D ]; then
+                dn=1
+            else
+                dn=0
+            fi
+            pw=$mw
         fi
         if [ $polls -ge $limit ]; then
+            hang_dump
             say "no heartbeat for $polls polls, killing $child"
-            kill -9 "$child"
+            dk=0
+            [ "$ms" = D ] && dk=1
+            "$r/bin/kill" -9 "$child"
+            killed=1
+            [ $dk = 1 ] && [ $dn -ge 3 ] && dkill=1
+            sleep 2
+            [ $dk = 1 ] && main_task && [ "$ms" != Z ] && dkill=1
+            group_wait
+            break
         fi
     done
     wait "$child"
@@ -392,6 +535,7 @@ launch() {
         ) 3>&- < /dev/null >> "$log" 2>&1 &
         child=$!
         asked=0
+        checked=0
         put "$lock/child" "$child"
         say "start $child $bin $arg n $((n + 1)) c $c"
         watch
@@ -424,6 +568,9 @@ launch() {
         if [ -e "$t/funeos.memgate.exit" ]; then
             rm -f "$t/funeos.memgate.exit"
             say "exit $status, memory gate, c $c"
+        elif [ $killed = 1 ] && [ $dkill = 1 ]; then
+            put_n $n
+            say "exit $status, hang in D, c $c, not counted for the crash net"
         else
             say "exit $status, healthy $seen_h, c $c"
         fi

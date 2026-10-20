@@ -158,6 +158,10 @@ the stock `v1.upt` and the button recovery.
 AP80: three crashes in a row reboot into recovery, which flashes the `update.upt` on the SD card. With no image there
 it reboots and tries again, so put the stock image on the card.
 
+A freeze where funeOS waits on the card does not count toward the recovery flash. The log of the last freeze is kept in
+`/data/funeos/hang.log`. If the card still does not answer a minute later, the device reboots, at most once every
+30 minutes.
+
 ## Build
 
 On x86 Linux with podman and the stock firmware `v1.upt` in `work/tempotec-v1/v1.upt`:

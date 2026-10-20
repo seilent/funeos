@@ -14,8 +14,11 @@ fbt=$repo/overlay/player/usr/libexec/funeos-bt/funeos-bt
 [[ -x $rootfs/bin/busybox ]] || { echo "launcher-test: no stock rootfs in $rootfs" >&2; exit 1; }
 bbdir=$("$repo/build/busybox.sh") || exit 1
 
+lproc=
+
 bb() {
-    env -i HOME=/ FUNEOS_ROOT="$root" FUNEOS_TEST_BUSYBOX="$bbdir/busybox" PATH="$bbdir" "$bbdir/busybox" sh "$@"
+    env -i HOME=/ FUNEOS_ROOT="$root" FUNEOS_TEST_BUSYBOX="$bbdir/busybox" PATH="$bbdir" ${lproc:+FUNEOS_PROC="$lproc"} \
+        "$bbdir/busybox" sh "$@"
 }
 
 fake_player() {
@@ -228,6 +231,7 @@ fake_poweroff() {
 r=$(readlink -f "$0")
 r=${r%/sbin/poweroff}
 cut -d' ' -f1 /proc/uptime >> "$r/ev/poweroff"
+echo "$*" >> "$r/ev/poweroff.args"
 EOF
 }
 
@@ -247,13 +251,31 @@ fake_reboot() {
 r=$(readlink -f "$0")
 r=${r%/sbin/reboot}
 echo "$(cat "$r/proc/jz/reset/reset" 2>/dev/null)" >> "$r/ev/reboot"
+echo "$*" >> "$r/ev/reboot.args"
+EOF
+}
+
+fake_args() {
+    cat <<'EOF'
+#!/bin/bash
+r=$(readlink -f "$0")
+name=${r##*/}
+r=${r%/usr/bin/$name}
+echo "$*" >> "$r/ev/$name.args"
+EOF
+}
+
+fake_kill() {
+    cat <<'EOF'
+#!/bin/bash
+kill "$@"
 EOF
 }
 
 mkroot() {
     root=$base/$1
     rm -rf "$root"
-    mkdir -p "$root"/{tmp,data/funeos,usr/bin,sbin,ev,etc/init.d,proc/jz/reset,proc/self,mnt}
+    mkdir -p "$root"/{tmp,data/funeos,usr/bin,sbin,bin,ev,etc/init.d,proc/jz/reset,proc/self,mnt}
     echo 0 > "$root/proc/self/oom_score_adj"
     local gd=$root/sys/class/android_usb/android0
     mkdir -p "$gd/f_mass_storage/lun" "$root/sys/class/power_supply/usb"
@@ -266,7 +288,10 @@ mkroot() {
     fake_player > "$root/usr/bin/funeos"
     fake_poweroff > "$root/sbin/poweroff"
     fake_reboot > "$root/sbin/reboot"
-    chmod 755 "$root/usr/bin/funeos" "$root/sbin/poweroff" "$root/sbin/reboot"
+    fake_kill > "$root/bin/kill"
+    fake_args > "$root/usr/bin/funeos-syncfs"
+    chmod 755 "$root/usr/bin/funeos" "$root/sbin/poweroff" "$root/sbin/reboot" "$root/bin/kill" \
+        "$root/usr/bin/funeos-syncfs"
     sed "s|/usr/bin/funeos.sh|sh $launcher|" "$s92" > "$root/etc/init.d/S92"
     printf '%s\n' "${2:-run}" > "$root/plan"
     if [[ $board == v1 ]]; then
@@ -2311,6 +2336,280 @@ t_data_early() { data_early data_early; }
 t_v1_data_early() { data_early v1_data_early; }
 t_data_v020() { data_v020 data_v020; }
 t_v1_data_v020() { data_v020 v1_data_v020; }
+
+child_pids() {
+    local f
+    for f in "$root"/ev/pid.*; do
+        [[ -e $f ]] && alive "$(cat "$f")" && cat "$f"
+    done
+}
+
+view_task() {
+    local v=$1 p=$2 tid=$3 st=$4 w=$5
+    mkdir -p "$v/$p/task/$tid"
+    echo "$tid (funeos) $st 1 1 1" > "$v/$p/task/$tid/stat.tmp" && mv "$v/$p/task/$tid/stat.tmp" "$v/$p/task/$tid/stat"
+    printf '%s' "$w" > "$v/$p/task/$tid/wchan"
+}
+
+tasks_feeder() {
+    local mode=$1 keep=${2:-0} v=$root/view k=0 p q w gone
+    declare -A since
+    mkdir -p "$v"
+    while [[ -e $root/ev/feed ]]; do
+        k=$((k + 1))
+        for p in $(child_pids); do
+            since[$p]=0
+            w=vfat_lookup
+            [[ $mode == moving ]] && w=fat_wchan_$k
+            [[ $mode == slow && $(((k / 300) % 2)) == 1 ]] && w=fat_get_cluster
+            case $mode in
+                d|moving|slow)
+                    view_task "$v" "$p" "$p" D "$w"
+                    view_task "$v" "$p" $((p + 1000000)) S futex_wait_queue_me
+                    ;;
+                other|stuck)
+                    view_task "$v" "$p" "$p" S futex_wait_queue_me
+                    view_task "$v" "$p" $((p + 1000000)) D vfat_lookup
+                    ;;
+                rs)
+                    view_task "$v" "$p" "$p" S do_wait
+                    view_task "$v" "$p" $((p + 1000000)) R 0
+                    ;;
+            esac
+            [[ -e $v/$p/task/$p/stack ]] ||
+                printf '[<0>] vfat_lookup+0x1/0x2\n[<0>] lookup_slow+0x3/0x4\n' > "$v/$p/task/$p/stack"
+        done
+        for q in "$v"/*; do
+            [[ -d $q/task ]] || continue
+            q=${q##*/}
+            alive "$q" && continue
+            if [[ $mode == stuck ]]; then
+                view_task "$v" "$q" "$q" Z 0
+                continue
+            fi
+            if [[ $mode == slow ]]; then
+                w=vfat_lookup
+                [[ $(((k / 300) % 2)) == 1 ]] && w=fat_get_cluster
+                view_task "$v" "$q" "$q" D "$w"
+            fi
+            gone=${since[$q]:-0}
+            since[$q]=$((gone + 1))
+            ((gone >= keep * 10)) && rm -rf "${v:?}/$q"
+        done
+        sleep 0.1
+    done
+}
+
+feed() {
+    : > "$root/ev/feed"
+    lproc=$root/view
+    (tasks_feeder "$@") &
+}
+
+unfeed() { rm -f "$root/ev/feed"; }
+logged() {
+    local n
+    n=$(grep -c -- "$1" "$root/tmp/funeos.log" 2>/dev/null)
+    echo "${n:-0}"
+}
+logged_ge() { (($(logged "$1") >= $2)); }
+
+hang_dump_t() {
+    local name=$1 l
+    mkroot "$name"
+    plan "wait 2 hang" "wait 2 hang" "run"
+    setn 0
+    feed other
+    launch
+    expect "second start" until_true 30 starts_ge 2
+    l=$root/tmp/funeos.log
+    expect "a hang task line per task before the kill" awk '/hang task/ {h++} /killing/ && h >= 2 {ok = 1} END {exit !ok}' "$l"
+    expect "the main task with its comm, state and wchan" grep -q "hang task [0-9]* (funeos) S futex_wait_queue_me" "$l"
+    expect "the D task counted" grep -q "hang d_tasks 1" "$l"
+    expect "stack lines" grep -q "hang stack [0-9]* \[<0>\] vfat_lookup" "$l"
+    expect "hang.log holds the dump" grep -q "hang d_tasks 1" "$root/data/funeos/hang.log"
+    expect "hang.log holds the log tail" grep -q "start [0-9]* .* n 1" "$root/data/funeos/hang.log"
+    expect "third start" until_true 30 starts_ge 3
+    expect "a second hang moves the first to hang.log.1" test -s "$root/data/funeos/hang.log.1"
+    expect "hang.log.1 holds the first dump" grep -q "hang d_tasks 1" "$root/data/funeos/hang.log.1"
+    unfeed
+    finish "$name"
+}
+t_hang_dump() { hang_dump_t hang_dump; }
+t_v1_hang_dump() { hang_dump_t v1_hang_dump; }
+
+hang_d() {
+    local name=$1
+    mkroot "$name"
+    plan "wait 2 hang"
+    setn 0
+    feed d
+    launch
+    expect "second start" until_true 30 starts_ge 2
+    expect "runs unchanged at the second start" eq "$(started_with 2 | cut -d' ' -f4)" "runs=1"
+    expect "crashes raised" eq "$(crashes)" 1
+    expect "the hang in D line" grep -q "exit [0-9]*, hang in D, c 1, not counted for the crash net" "$root/tmp/funeos.log"
+    expect "fourth start" until_true 50 starts_ge 4
+    expect "three hangs in D never reach the crash net" eq "$(logged "n [0-9]*, crash net\|n [0-9]*, recovery")" 0
+    expect "no reboot" test ! -e "$root/ev/reboot"
+    expect "sixth start" until_true 50 starts_ge 6
+    expect "five give --safe" eq "$(started_with 6 | cut -d' ' -f3)" "args=[--safe]"
+    unfeed
+    finish "$name"
+}
+t_hang_d() { hang_d hang_d; }
+t_v1_hang_d() { hang_d v1_hang_d; }
+
+hang_counted() {
+    local name=$1 mode=$2 keep=$3
+    mkroot "$name"
+    plan "wait 2 hang" "run"
+    setn 0
+    feed "$mode" "$keep"
+    launch
+    expect "second start" until_true 30 starts_ge 2
+    expect "runs raised" eq "$(started_with 2 | cut -d' ' -f4)" "runs=2"
+    expect "no hang in D line" eq "$(logged "hang in D")" 0
+    unfeed
+    finish "$name"
+}
+t_hang_d_transient() { hang_counted hang_d_transient moving 0; }
+t_v1_hang_d_transient() { hang_counted v1_hang_d_transient moving 0; }
+t_hang_s_other_d() { hang_counted hang_s_other_d other 0; }
+t_v1_hang_s_other_d() { hang_counted v1_hang_s_other_d other 0; }
+t_hang_r() { hang_counted hang_r rs 0; }
+t_v1_hang_r() { hang_counted v1_hang_r rs 0; }
+
+hang_d_after() {
+    local name=$1
+    mkroot "$name"
+    plan "wait 2 hang" "run"
+    setn 0
+    feed moving 4
+    launch
+    expect "second start" until_true 40 starts_ge 2
+    expect "runs unchanged" eq "$(started_with 2 | cut -d' ' -f4)" "runs=1"
+    expect "the hang in D line" eq "$(logged "hang in D")" 1
+    unfeed
+    finish "$name"
+}
+t_hang_d_after() { hang_d_after hang_d_after; }
+t_v1_hang_d_after() { hang_d_after v1_hang_d_after; }
+
+exit_137_d() {
+    local name=$1
+    mkroot "$name"
+    plan "wait 2 exit 137" "run"
+    setn 0
+    feed d
+    launch
+    expect "second start" until_true 30 starts_ge 2
+    expect "runs raised" eq "$(started_with 2 | cut -d' ' -f4)" "runs=2"
+    expect "no hang in D line" eq "$(logged "hang in D")" 0
+    unfeed
+    finish "$name"
+}
+t_exit_137_d() { exit_137_d exit_137_d; }
+t_v1_exit_137_d() { exit_137_d v1_exit_137_d; }
+
+dreboot_t() {
+    local name=$1 how=$2 mode=d which=reboot
+    mkroot "$name"
+    plan "wait 2 hang" "run"
+    setn 0
+    [[ $how == bound ]] && echo $(($(date +%s) - 600)) > "$root/data/funeos/dreboot"
+    [[ $how == wchan ]] && mode=slow
+    [[ $how == off ]] && which=poweroff
+    feed "$mode" 9999
+    launch
+    expect "killed" until_true 30 logged_ge "killing" 1
+    [[ $how == off ]] && : > "$root/tmp/funeos.poweroff"
+    expect "alive after kill at 10 s" until_true 25 logged_ge "alive after kill" 1
+    case $how in
+        reboot|off)
+            expect "a $which after 60 s in D" until_true 80 test -s "$root/ev/$which.args"
+            expect "$which -n -f once" eq "$(cat "$root/ev/$which.args" 2>/dev/null)" "-n -f"
+            [[ $how == off ]] && expect "no reboot" test ! -e "$root/ev/reboot.args"
+            expect "/data synced" eq "$(cat "$root/ev/funeos-syncfs.args" 2>/dev/null)" "$root/data"
+            expect "the stamp written" test -s "$root/data/funeos/dreboot"
+            [[ $board == v1 ]] && expect "the message" grep -qF "card not responding, restarting" "$root/ev/funeos-fbmsg"
+            ;;
+        bound)
+            expect "held off" until_true 80 logged_ge "reboot held off" 1
+            expect "no reboot" test ! -e "$root/ev/reboot.args"
+            expect "the 60 s lines go on" until_true 70 logged_ge "alive after kill" 2
+            ;;
+        wchan)
+            sleep 70
+            expect "a wchan change restarts the count: no reboot" test ! -e "$root/ev/reboot.args"
+            ;;
+    esac
+    unfeed
+    rm -rf "$root/view"
+    if [[ $how == off ]]; then
+        expect "the task gone: the poweroff path ends the launcher" until_true 20 no_lock
+    else
+        expect "the task gone: the child restarts" until_true 20 starts_ge 2
+    fi
+    finish "$name"
+}
+t_dreboot() { dreboot_t dreboot reboot; }
+t_v1_dreboot() { dreboot_t v1_dreboot reboot; }
+t_dreboot_off() { dreboot_t dreboot_off off; }
+t_v1_dreboot_off() { dreboot_t v1_dreboot_off off; }
+t_dreboot_bound() { dreboot_t dreboot_bound bound; }
+t_v1_dreboot_bound() { dreboot_t v1_dreboot_bound bound; }
+t_dreboot_wchan() { dreboot_t dreboot_wchan wchan; }
+t_v1_dreboot_wchan() { dreboot_t v1_dreboot_wchan wchan; }
+
+kill_stuck_leader() {
+    local name=$1 p
+    mkroot "$name"
+    plan "wait 2 hang" "run"
+    setn 0
+    printf '#!/bin/bash\nexit 0\n' > "$root/bin/kill"
+    feed stuck
+    launch
+    expect "killed" until_true 30 logged_ge "killing" 1
+    expect "alive after kill at 10 s" until_true 25 logged_ge "alive after kill" 1
+    expect "no restart while a task lives" eq "$(starts)" 1
+    unfeed
+    sleep 0.3
+    rm -rf "$root/view"
+    for p in $(child_pids); do kill -9 "$p"; done
+    expect "the task gone: the child restarts" until_true 20 starts_ge 2
+    finish "$name"
+}
+t_kill_stuck_leader() { kill_stuck_leader kill_stuck_leader; }
+t_v1_kill_stuck_leader() { kill_stuck_leader v1_kill_stuck_leader; }
+
+alive_no_cmdline() {
+    local name=$1 p
+    mkroot "$name"
+    plan "wait 4 hang" "run"
+    setn 0
+    lproc=$root/view
+    mkdir -p "$lproc"
+    launch
+    expect "started" until_true 8 starts_ge 1
+    for p in $(child_pids); do
+        mkdir -p "$lproc/$p"
+        mkfifo "$lproc/$p/cmdline"
+    done
+    expect "the watch loop kills on the missing heartbeat with cmdline a fifo" until_true 40 starts_ge 2
+    finish "$name"
+}
+t_alive_no_cmdline() { alive_no_cmdline alive_no_cmdline; }
+t_v1_alive_no_cmdline() { alive_no_cmdline v1_alive_no_cmdline; }
+
+t_v1_vfat_opts() {
+    local h l
+    mkroot v1_vfat_opts
+    h=$(sed -n 's/.*kVfatData = "\(.*\)";/\1/p' "$repo/player/board/v1.h")
+    l=$(sed -n 's/.*bounded "$r\/bin\/mount" -t vfat -o \([^ ]*\) .*/\1/p' "$launcher")
+    expect "the V1 kVfatData equals the launcher mount options: [$h] [$l]" eq "$h" "$l"
+    finish v1_vfat_opts
+}
 
 tests=$(declare -F | awk '{print $3}' | grep '^t_' | sed 's/^t_//' | if [[ $board == v1 ]]; then grep '^v1_'; else grep -v '^v1_'; fi)
 [[ $# -gt 0 ]] && tests="$*"

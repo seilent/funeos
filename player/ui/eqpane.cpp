@@ -465,9 +465,10 @@ EqPane::Act EqPane::activate(int64_t now)
 {
     const ERow& r = rows()[(size_t)list_.focus_row()];
     if (r.kind == ERow::AddBand || r.kind == ERow::RemoveBand) {
-        if (!store_ || !resize(r.kind == ERow::AddBand, now))
+        bool add = r.kind == ERow::AddBand;
+        if (!store_ || !resize(add, now))
             return Act::None;
-        return r.kind == ERow::AddBand ? Act::BandAdded : Act::Changed;
+        return add ? Act::BandAdded : Act::Changed;
     }
     if (r.kind == ERow::DeletePreset)
         return Act::Delete;

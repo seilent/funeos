@@ -52,6 +52,10 @@ struct StreamStat {
     uint32_t hw_step_min = 0;
     uint32_t hw_step_max = 0;
     bool measured = false;
+    uint32_t peak = 0;
+    uint64_t clips = 0;
+    uint64_t sat = 0;
+    uint64_t dsp_frames = 0;
     uint32_t xruns = 0;
     uint8_t tap[16] = {};
     bool tapped = false;

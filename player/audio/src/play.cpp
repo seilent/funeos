@@ -1,3 +1,4 @@
+#include <cmath>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -344,7 +345,13 @@ int main(int argc, char** argv)
             printf("TAP rate %u frames %llu md5 ", s.fmt.rate, (unsigned long long)s.frames);
             for (uint8_t b : s.tap)
                 printf("%02x", b);
-            printf("\n");
+            if (s.dsp_frames && s.peak)
+                printf(" peak %.2f dBFS clips %llu sat %llu dsp %llu\n", 20 * std::log10(double(s.peak) / (1 << 27)),
+                       (unsigned long long)s.clips, (unsigned long long)s.sat, (unsigned long long)s.dsp_frames);
+            else if (s.dsp_frames)
+                printf(" peak silent clips 0 sat 0 dsp %llu\n", (unsigned long long)s.dsp_frames);
+            else
+                printf(" peak none\n");
         }
     }
     printf("RESULT wall %.1f s xruns %u cpu %.1f%% decode %.1f%% output %.1f%% output majflt %lu read %u KiB in %u reads\n",

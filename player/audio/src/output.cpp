@@ -626,6 +626,15 @@ void Engine::output_loop()
                 eq_run(*row, eqst, w, frames, ch);
             }
             xf_block(w, frames);
+            if (tapping) {
+                for (uint32_t i = 0; i < samples; i++) {
+                    int32_t v = w[i];
+                    cur_stat.peak = std::max(cur_stat.peak, v < 0 ? uint32_t(-int64_t(v)) : uint32_t(v));
+                    cur_stat.clips += v < -(1 << 27) || v > (1 << 27) - 1;
+                    cur_stat.sat += v == kSigMax || v == -kSigMax;
+                }
+                cur_stat.dsp_frames += frames;
+            }
             if (info.format == OutFormat::S16) {
                 int16_t* o = reinterpret_cast<int16_t*>(outbuf_);
                 for (uint32_t i = 0; i < samples; i++)

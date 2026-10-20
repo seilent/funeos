@@ -47,7 +47,7 @@ DIRS = {
     "v1": ["module_driver", "etc/ota_bin", "lib/firmware/bt_bcm", "lib/firmware/wifi_bcm", "etc/dbus-1"],
 }
 OVERLAYS = {"v1": "overlay-v1", "kernel": "kernel/rootfs"}
-REPLACED_OK = {"v1": {"lib/firmware/wifi_bcm/nvram_ap6212a.txt"}}
+REPLACED_OK = {"v1": {"lib/firmware/wifi_bcm/nvram_ap6212a.txt", "module_driver/leds_sgm31324_add.sh"}}
 NAMED_OK = {
     "player": {
         "usr/bin/sys_server": {"usr/bin/bt-adapter", "usr/bin/bt-connect", "usr/bin/bt-control", "usr/bin/bt-device",

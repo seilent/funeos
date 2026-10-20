@@ -142,6 +142,8 @@ on_req() {
 
 quit() {
     say "$1"
+    led=$r/sys/class/leds/sgm31324-leds/led_pattern
+    [ -w "$led" ] && echo 0 2> /dev/null > "$led"
     [ $board = v1 ] && [ -f "$r/usr/libexec/funeos-wifi/funeos-wifi" ] &&
         sh "$r/usr/libexec/funeos-wifi/funeos-wifi" down < /dev/null > /dev/null 2>&1
     rm -f "$t/funeos.restart"

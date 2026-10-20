@@ -1657,6 +1657,7 @@ SettingsInfo App::settings_info() const
     i.headset = d && bt_.role == BtRole::Headphones;
     i.codec_pending = codec_pending();
     i.full_scale = player_ && player_->has_full_scale();
+    i.led = led_ok_;
     i.version = version_;
     i.binary = binary_;
     i.root = root_;
@@ -1695,6 +1696,25 @@ void App::open_codec_sheet(int64_t now)
     if (!settings_.begin_key_pick(SettingsPage::Key::BtCodec, now))
         return;
     show_value_sheet(now, "codec");
+}
+
+LedState App::led_state() const
+{
+    LedState s;
+    s.level = prefs().led;
+    s.playing = player_ && player_->playing();
+    s.dsd = player_ && player_->dsd_source();
+    s.rate = player_ ? player_->track_rate() : 0;
+    s.phone = phone_.active && phone_.playing();
+    for (const BtPcm& p : bt_.pcms) {
+        if (!p.opened)
+            continue;
+        if (p.transport == "A2DP-source")
+            s.bt_codec = p.codec;
+        else if (p.transport == "A2DP-sink")
+            s.phone_rate = p.rate;
+    }
+    return s;
 }
 
 void App::settings_act(SettingsPage::Act a, int64_t now)

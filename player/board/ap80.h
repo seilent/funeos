@@ -60,6 +60,7 @@ constexpr const char* kFilters[] = {"linear fast", "linear slow", "min fast",   
 
 constexpr const char* kBacklight = "/sys/class/backlight/pwm-backlight.0";
 constexpr int kBacklightMax = 255;
+constexpr const char* kLed = "";
 constexpr const char* kPowerSupply = "/sys/class/power_supply";
 constexpr const char* kCardPresent = "/sys/bus/platform/drivers/jzmmc_v1.2/jzmmc_v1.2.0/present";
 constexpr Gadget kGadget = Gadget::AndroidUsb;

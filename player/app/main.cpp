@@ -37,6 +37,7 @@
 #include "../link/server.h"
 #include "../net/wifi.h"
 #include "../sys/backlight.h"
+#include "../sys/led.h"
 #include "../sys/memgate.h"
 #include "../sys/rtc.h"
 #include "../sys/sleep.h"
@@ -730,6 +731,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     app.playlist_edits().attach(nullptr, dirs.root, dirs.data);
     app.set_prefs(&shot_prefs);
     app.start(0);
+    app.set_led(*board::kLed != 0);
     ShotPhone phone;
     int64_t link_t = 0;
     std::unique_ptr<LinkServer> link;
@@ -1219,7 +1221,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 {"artistphoto", K::ArtistPhoto}, {"dre", K::Dre},             {"replaygain", K::Replaygain},
                 {"crossfade", K::Crossfade},     {"crossfeed", K::Crossfeed}, {"playthrough", K::PlayThrough},
                 {"resume", K::Resume},           {"autonp", K::AutoNp},       {"playkey", K::PlayKey},
-                {"size", K::Size},               {"whenidle", K::WhenIdle},   {"volume", K::VolumeStep},
+                {"size", K::Size},               {"whenidle", K::WhenIdle},   {"led", K::Led},   {"volume", K::VolumeStep},
                 {"output", K::Output},           {"outputbt", K::Output},     {"phoneapp", K::Companion},
                 {"codec", K::BtCodec},           {"gain", K::Gain},           {"dsdoutput", K::DsdOutput},
                 {"width", K::Width},
@@ -3316,6 +3318,8 @@ int main(int argc, char** argv)
     uint32_t relay_frames = 0, null_frames = 0;
     Backlight light;
     light.open(env("FUNEOS_BACKLIGHT", (std::string(board::kBacklight) + "/brightness").c_str()));
+    Led led;
+    led.open(env("FUNEOS_LED", board::kLed));
     light.percent(prefs.get().brightness);
     std::string battery = env("FUNEOS_BATTERY", (std::string(board::kPowerSupply) + "/battery/capacity").c_str());
     p.sleep(false);
@@ -3742,6 +3746,12 @@ int main(int argc, char** argv)
         }
         if (app.battery_due(nms))
             app.set_battery(sys ? sys->battery_capacity() : read_battery(battery), nms);
+        app.set_led(led.writable());
+        LedState ls = app.led_state();
+        ls.charging = sys && sys->charging_now();
+        ls.usb_live = uac.live();
+        ls.usb_rate = uac.rate();
+        led.show(led_id(ls));
         if (sleep_run && running && !powered_off) {
             if (nms >= sleep_flag_at) {
                 sf.flag = access(sleep_flag.c_str(), F_OK) == 0;
@@ -3849,6 +3859,7 @@ int main(int argc, char** argv)
         st.done(pd);
     if (!lit || light_at >= 0)
         light.on();
+    led.close(0);
     st.print(p, rss_kb(), anon_kb());
     if (!powered_off) {
         player.save_now();

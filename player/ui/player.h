@@ -155,6 +155,8 @@ public:
     std::string path() const { return q_.empty() ? std::string() : q_.path(q_.current_row()); }
     std::shared_ptr<const Snapshot> library() const { return snap_; }
     uint32_t resolves() const { return resolves_; }
+    uint32_t track_rate() const;
+    bool dsd_source() const;
 
 private:
     bool apply_dop();

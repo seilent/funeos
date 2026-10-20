@@ -111,6 +111,12 @@ const char* play_through_word(PlayThrough m) { return kPlayThrough[(int)m]; }
 
 const char* resume_word(Resume m) { return kResumes[(int)m]; }
 
+const char* led_word(LedLevel l)
+{
+    static const char* const w[] = {"off", "low", "mid", "high"};
+    return w[(int)l];
+}
+
 const char* gain_word(OutputGain g) { return g == OutputGain::High ? "high" : g == OutputGain::Mid ? "mid" : "low"; }
 
 void gain_raise(Prefs& p, const Prefs& before)
@@ -174,6 +180,8 @@ std::string prefs_text(const Prefs& p)
         kv("dre", p.dre ? "on" : "off");
     if (board::kHasFullScale)
         kv("outputGain", gain_word(p.output_gain));
+    if (*board::kLed)
+        kv("led", led_word(p.led));
     if (board::kDop)
         kv("dsdOutput", p.dsd_output == DsdOutput::Pcm ? "pcm" : "dop");
     if (board::kHasSize)
@@ -266,6 +274,10 @@ Prefs parse_prefs(const std::string& text)
         } else if (k == "dre") {
             if (board::kHasDre && (v == "on" || v == "off"))
                 p.dre = v == "on";
+        } else if (k == "led") {
+            for (LedLevel l : {LedLevel::Off, LedLevel::Low, LedLevel::Mid, LedLevel::High})
+                if (*board::kLed && v == led_word(l))
+                    p.led = l;
         } else if (k == "outputGain") {
             for (OutputGain g : {OutputGain::Low, OutputGain::Mid, OutputGain::High})
                 if (board::kHasFullScale && v == gain_word(g))

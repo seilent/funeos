@@ -7,6 +7,7 @@
 #include "../core/input.h"
 #include "../core/fx.h"
 #include "../lib/folders.h"
+#include "../sys/ledstate.h"
 #include "../sys/usb.h"
 #include "tokens.h"
 
@@ -55,6 +56,7 @@ struct Prefs {
     int filter = 0;
     bool dre = true;
     OutputGain output_gain = OutputGain::High;
+    LedLevel led = LedLevel::High;
     DsdOutput dsd_output = DsdOutput::Dop;
     int balance = 0;
     int max_volume = (int)(tok::settings_maxVolumeDefault >> kFxBits);
@@ -81,7 +83,7 @@ struct Prefs {
                bt_role == o.bt_role && bt_codec == o.bt_codec &&
                bt_codec_headphones == o.bt_codec_headphones && bt_last_phone == o.bt_last_phone &&
                bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name && filter == o.filter &&
-               dre == o.dre && output_gain == o.output_gain && dsd_output == o.dsd_output && balance == o.balance &&
+               dre == o.dre && output_gain == o.output_gain && led == o.led && dsd_output == o.dsd_output && balance == o.balance &&
                max_volume == o.max_volume && power_on_volume == o.power_on_volume && replaygain == o.replaygain && crossfade_s == o.crossfade_s &&
                crossfeed == o.crossfeed && width == o.width && resume == o.resume && auto_np == o.auto_np && play_key == o.play_key &&
                companion == o.companion && companion_phone == o.companion_phone && size == o.size;
@@ -97,6 +99,7 @@ const char* codec_word(BtCodec c);
 const char* play_through_word(PlayThrough m);
 const char* resume_word(Resume m);
 const char* gain_word(OutputGain g);
+const char* led_word(LedLevel l);
 void gain_raise(Prefs& p, const Prefs& before);
 std::vector<BtCodec> codec_steps(BtRole r);
 Prefs parse_prefs(const std::string& text);

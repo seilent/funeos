@@ -19,6 +19,7 @@ public:
     void tick(bool audio, bool configured, int64_t now);
     void on_event(int64_t now);
     bool live() const { return live_; }
+    uint32_t rate() const { return live_ ? rate_ : 0; }
 
 private:
     void clamp(int64_t now);
@@ -27,6 +28,7 @@ private:
     fa::Engine* eng_;
     Player* player_;
     bool live_ = false, clamp_ = false, was_audio_ = false, was_conf_ = false;
+    uint32_t rate_ = 0;
     uint32_t token_ = 0;
 };
 

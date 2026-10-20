@@ -723,6 +723,18 @@ bool Player::output(uint32_t& rate, fa::OutFormat& format, bool& dop) const
 
 uint32_t Player::current_key() const { return q_.empty() ? 0 : q_.key(q_.current_row()); }
 
+uint32_t Player::track_rate() const
+{
+    uint32_t t = track();
+    return t == kNone || !snap_ || t >= snap_->tracks() ? 0 : snap_->track(t).rate;
+}
+
+bool Player::dsd_source() const
+{
+    uint32_t t = track();
+    return t != kNone && snap_ && t < snap_->tracks() && snap_->track(t).depth == 1;
+}
+
 uint32_t Player::file_rate() const
 {
     uint32_t t = track();

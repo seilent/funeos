@@ -62,6 +62,7 @@ Captured on the AP80.
 - A read only card shows CARD READ ONLY; repair it on a computer (USB STORAGE)
 - Sleep timer, idle shutdown
 - Status clock, 24 or 12 hour, battery percent and volume. Settings > Display
+- Status LED by stream rate, codec and charging (TempoTec V1). Settings > Display > LED
 - Quickplay panel on or off. Settings > Display > Quickplay
 - Shortcut panel: drag down from the status row. Bluetooth, Wi-Fi, gain, sleep timer, brightness and playback
 

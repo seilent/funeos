@@ -72,6 +72,7 @@ public:
     bool recovery_wanted() const { return recovery_; }
     int battery_capacity() const { return batt_.capacity(); }
     bool charging() const { return batt_.charging(); }
+    bool charging_now() const { return batt_.charging_now(); }
     bool external_power() const { return batt_.external(); }
     bool cable() const { return batt_.cable() || !usb_.unplugged(); }
     bool battery_ok() const;

@@ -241,6 +241,8 @@ public:
         root_ = std::move(root);
     }
     void set_jack(bool out) { jack_out_ = out; }
+    void set_led(bool writable) { led_ok_ = writable; }
+    LedState led_state() const;
     void set_clock(std::function<int64_t()> wall, std::function<bool(int64_t)> set)
     {
         wall_ = std::move(wall);
@@ -673,7 +675,7 @@ private:
     fx pd_x_ = 0, pd_y_ = 0;
     int64_t pd_at_ = 0;
     Toast toast_;
-    bool off_ = false, black_pending_ = false;
+    bool off_ = false, black_pending_ = false, led_ok_ = false;
     SleepFacts sleep_facts_;
     int64_t off_at_ = 0, sleep_from_ = 0;
     bool sleep_logged_ = false, menu_sleep_ = false;

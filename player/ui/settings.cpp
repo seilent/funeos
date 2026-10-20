@@ -170,6 +170,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Width:
     case Key::BtCodec:
     case Key::Brightness:
+    case Key::Led:
     case Key::Accent:
     case Key::Saver:
     case Key::ScreenOff:
@@ -287,6 +288,8 @@ void SettingsPage::build(int64_t now, Key keep)
         row(Key::Format, "format card", "", true);
     pv = Pivot::Display;
     row(Key::Brightness, "brightness", std::to_string(prefs_.brightness) + "%", false);
+    if (*board::kLed && info_.led)
+        row(Key::Led, "led", led_word(prefs_.led), false);
     row(Key::Accent, "accent", "", false);
     out.back().swatch = true;
     if (board::kHasSize)
@@ -642,6 +645,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::Size:
     case Key::Gain:
     case Key::DsdOutput:
+    case Key::Led:
     case Key::Sleep:
     case Key::Companion:
         return RowKind::Draft;
@@ -705,6 +709,9 @@ std::vector<int> SettingsPage::codes(Key k) const
         return {(int)OutputGain::High, (int)OutputGain::Mid, (int)OutputGain::Low};
     case Key::Width:
         return std::vector<int>(std::begin(kWidths), std::end(kWidths));
+    case Key::Led:
+        n = 4;
+        break;
     default:
         break;
     }
@@ -760,6 +767,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.size;
     case Key::Gain:
         return (int)p.output_gain;
+    case Key::Led:
+        return (int)p.led;
     case Key::DsdOutput:
         return (int)p.dsd_output;
     case Key::Sleep:
@@ -828,6 +837,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::Resume:
         p.resume = (Resume)v;
+        break;
+    case Key::Led:
+        p.led = (LedLevel)v;
         break;
     case Key::Brightness:
         p.brightness = v;

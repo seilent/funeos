@@ -145,6 +145,11 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         d.flags = {flag::boardOnly};
         return d;
     }
+    case K::Led: {
+        RowDesc d = words("led", kind::choice, true, {"off", "low", "mid", "high"}, {"OFF", "LOW", "MID", "HIGH"});
+        d.flags = {flag::boardOnly};
+        return d;
+    }
     case K::Gain: {
         RowDesc d = words("outputGain", kind::choice, true, {"high", "mid", "low"}, {"HIGH", "MID", "LOW"});
         d.flags = {flag::boardOnly};

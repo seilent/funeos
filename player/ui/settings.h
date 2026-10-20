@@ -24,7 +24,7 @@ struct SettingsInfo {
     std::string pcm_format, version, binary, root, eq;
     int64_t wall = 0;
     BtRole bt_role = BtRole::Receiver;
-    bool headset = false, codec_pending = false, full_scale = false;
+    bool headset = false, codec_pending = false, full_scale = false, led = false;
     int sleep_left = 0;
     bool sleep = false;
 
@@ -36,7 +36,7 @@ struct SettingsInfo {
                pcm_rate == o.pcm_rate && file_bits == o.file_bits && pcm_format == o.pcm_format &&
                version == o.version && binary == o.binary && root == o.root && eq == o.eq && wall / 60 == o.wall / 60 &&
                bt_role == o.bt_role && headset == o.headset && codec_pending == o.codec_pending &&
-               full_scale == o.full_scale && sleep_left == o.sleep_left && sleep == o.sleep;
+               full_scale == o.full_scale && led == o.led && sleep_left == o.sleep_left && sleep == o.sleep;
     }
     bool operator!=(const SettingsInfo& o) const { return !(*this == o); }
 };
@@ -106,6 +106,7 @@ public:
         WhenIdle,
         Crossfeed,
         Brightness,
+        Led,
         DsdOutput,
         Width,
         Count

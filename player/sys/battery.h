@@ -23,6 +23,7 @@ public:
     void poll(int64_t now_ms);
     int capacity() const { return cap_; }
     bool charging() const { return status_ == "Charging" || status_ == "Full"; }
+    bool charging_now() const { return status_ == "Charging"; }
     bool external() const { return ext_; }
     bool cable() const;
     bool take(BatteryEvent& e);

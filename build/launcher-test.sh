@@ -1386,8 +1386,11 @@ t_v1_crashnet() {
     expect "no message" test ! -e "$root/ev/funeos-fbmsg"
     new_boot
     rm -f "$root/ev/reboot"
+    mkdir -p "$root/sys/class/leds/sgm31324-leds"
+    echo 9 > "$root/sys/class/leds/sgm31324-leds/led_pattern"
     launch
     expect "3 more starts, launcher ended" until_true 30 no_lock_after 6
+    expect "status LED off when the launcher stops" eq "$(cat "$root/sys/class/leds/sgm31324-leds/led_pattern")" 0
     expect "6 starts" eq "$(starts)" 6
     expect "mtd5 not written again" eq "$(v1_lines bootmode.sh)" 1
     expect "no reboot" test ! -e "$root/ev/reboot"

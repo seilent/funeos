@@ -164,7 +164,7 @@ Rect projected_bounds(Rect s, const Projection& pr)
             int64_t w = kOne + X0 * sn / pr.d;
             if (w <= 0)
                 return kScreen;
-            int64_t lx = ((int64_t)pr.hinge << kFxBits) + ((X0 * c) << kFxBits) / w;
+            int64_t lx = ((int64_t)pr.hinge << kFxBits) + X0 * c * kOne / w;
             int64_t ly = ((int64_t)y << (2 * kFxBits)) / w;
             int dx = (int)((pr.x + (lx * pr.scale >> kFxBits)) >> kFxBits);
             int dy = (int)((pr.y + (ly * pr.scale >> kFxBits)) >> kFxBits);
@@ -197,7 +197,7 @@ template <class Out> void project_core(const Surface& src, Rect s, Rect d, const
             int64_t den = c - ((xp * sn) >> kFxBits) / pr.d;
             if (den <= 0)
                 continue;
-            int v = pr.hinge + (int)(((xp << kFxBits) / den) >> kFxBits);
+            int v = pr.hinge + (int)((xp * kOne / den) >> kFxBits);
             if (v < s.x0 || v >= s.x1)
                 continue;
             sx[i] = v;
@@ -307,7 +307,7 @@ void swivel_cols(fx angle, int hinge, int d, SwivelCol* cols)
             k.src = -1;
             continue;
         }
-        int sy = hinge + (int)((((int64_t)ys << (2 * kFxBits)) / den + kHalf) >> kFxBits);
+        int sy = hinge + (int)(((int64_t)ys * kOne * kOne / den + kHalf) >> kFxBits);
         if (sy < 0 || sy >= kMemW) {
             k.src = -1;
             continue;

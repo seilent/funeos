@@ -114,9 +114,44 @@ pos64 fling_travel(int64_t v0) { return (v0 << kQ) / kDecayQ; }
 
 void Scroll::set_limit(pos64 limit)
 {
-    limit_ = std::max<pos64>(0, limit);
+    base_ = std::max<pos64>(0, limit);
+    limit_ = std::max(base_, reach_);
     if (pos_ > limit_)
         pos_ = limit_;
+}
+
+void Scroll::lift(int64_t now, pos64 by, int ms, Curve c)
+{
+    dropping_ = false;
+    reach_ = target() + by;
+    set_limit(base_);
+    animate(now, reach_, ms, c);
+}
+
+void Scroll::drop(int64_t now, int ms, Curve c)
+{
+    if (!reach_)
+        return;
+    if (std::max(pos_, target()) <= base_) {
+        reach_ = 0;
+        set_limit(base_);
+        return;
+    }
+    dropping_ = true;
+    animate(now, std::min(target(), base_), ms, c);
+    if (!anim_)
+        settle();
+}
+
+bool Scroll::settle()
+{
+    if (!dropping_)
+        return false;
+    pos64 was = pos_;
+    dropping_ = false;
+    reach_ = 0;
+    set_limit(base_);
+    return pos_ != was;
 }
 
 bool Scroll::write(pos64 p)
@@ -129,6 +164,7 @@ bool Scroll::write(pos64 p)
 void Scroll::set(pos64 p)
 {
     stop();
+    settle();
     write(p);
 }
 
@@ -142,6 +178,7 @@ void Scroll::stop()
 void Scroll::begin(fx finger)
 {
     stop();
+    settle();
     start_pos_ = pos_;
     start_finger_ = finger;
 }
@@ -182,6 +219,7 @@ bool Scroll::step(int64_t now)
         if (e >= anim_ms_) {
             pos_ = to_;
             anim_ = false;
+            settle();
         } else if (e > 0) {
             fx t = (fx)(e * kOne / anim_ms_);
             pos_ = from_ + (((to_ - from_) * curve(curve_, t)) >> kFxBits);
@@ -189,7 +227,7 @@ bool Scroll::step(int64_t now)
         return true;
     }
     if (!fling_)
-        return false;
+        return settle();
     int dt = (int)std::clamp<int64_t>(now - last_, 0, kMaxStep);
     last_ = now;
     if (dt == 0)

@@ -185,6 +185,8 @@ public:
     bool editing() const { return editing_; }
     Key focus_key() const { return focus_ < (int)rows_.size() ? rows_[(size_t)focus_].key : Key::None; }
     bool focus_on(Key k, int64_t now);
+    bool lift_focus(fx y, int64_t now);
+    Scroll& scroll() { return scroll_; }
     int row_count() const { return (int)rows_.size(); }
     int row_of(Key k) const;
     fx row_top(int i) const { return tops_[(size_t)i]; }

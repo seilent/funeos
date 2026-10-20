@@ -37,6 +37,8 @@ public:
     void drag(fx finger);
     void release(int64_t now, int64_t v_finger);
     void animate(int64_t now, pos64 to, int ms, Curve c);
+    void lift(int64_t now, pos64 by, int ms, Curve c);
+    void drop(int64_t now, int ms, Curve c);
     bool step(int64_t now);
     void stop();
 
@@ -48,8 +50,10 @@ public:
 
 private:
     bool write(pos64 p);
+    bool settle();
 
-    pos64 pos_ = 0, limit_ = 0;
+    pos64 pos_ = 0, limit_ = 0, base_ = 0, reach_ = 0;
+    bool dropping_ = false;
     pos64 start_pos_ = 0;
     fx start_finger_ = 0;
     bool fling_ = false, anim_ = false;

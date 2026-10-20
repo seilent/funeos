@@ -1114,7 +1114,35 @@ void App::begin_overlay(Over k, int64_t now)
     over_moving_ = true;
     over_start_ = now;
     over_dirty_ = true;
+    lift_open_ = k == Over::Sheet && (sheet_.value || sheet_.choice || sheet_.eq);
+    lifting_ = false;
     snapshot_page(now, k == Over::Dialog || (k == Over::Sheet && (sheet_.value || rows_open())));
+}
+
+void App::lift_opener(int64_t now)
+{
+    lift_open_ = false;
+    if (phase_ != Phase::Page)
+        return;
+    fonts_.begin_frame(-1);
+    Canvas lc(layer_[1].surface());
+    layer_bounds_ = menu_.render(lc, fonts_, now);
+    fonts_.begin_frame(kGlyphCap);
+    over_dirty_ = false;
+    fx y = tok::canvasH - fx_div(fx_int(menu_.panel_h()), tok::u) - tok::gutter;
+    EqPane* q = eq_pane();
+    Scroll* s = nullptr;
+    if (top() == PageId::Settings && settings_.lift_focus(y, now))
+        s = &settings_.scroll();
+    else if (q && q->list().lift_focus(y, now))
+        s = &q->list().scroll();
+    if (!s)
+        return;
+    if (lift_ && lift_ != s)
+        lift_->drop(now, ms(tok::motion_scroll), Curve::EaseIn);
+    lift_ = s;
+    lifting_ = true;
+    over_start_ = now + ms(tok::motion_scroll);
 }
 
 void App::open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now, int lead)
@@ -5881,6 +5909,8 @@ bool App::animating() const
         return true;
     if (over_ != Over::None)
         return over_moving_ || over_dirty_ || menu_moving(now_);
+    if (lift_)
+        return true;
     if (kbd_.active() && page_settled())
         return true;
     if (pending_ && page_settled())
@@ -6229,6 +6259,13 @@ void App::draw_overlay(int64_t now, Presenter& p)
     bool done = false;
     if (over_moving_) {
         bool layered = over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Keyboard;
+        if (lift_open_ && !over_closing_)
+            lift_opener(now);
+        if (lifting_ && lift_) {
+            lifting_ = lift_->step(now) && lift_->moving();
+            snapshot_page(now, sheet_.value || rows_open());
+            fonts_.begin_frame(kGlyphCap);
+        }
         compose_overlay(now, now - over_start_, layered ? p.draw_target() : p.warp_target(), done);
         if ((over_ == Over::Keyboard || over_ == Over::Sheet) && toast_.visible(now)) {
             Canvas c(p.draw_target());
@@ -6431,6 +6468,11 @@ void App::frame(int64_t now, Presenter& p)
     if (phase_ == Phase::Page && top() == PageId::History && history_.stale(marks_) && history_.idle(now))
         history_.refresh(marks_, newest_, now);
     resume_keyboard();
+    if (lift_ && over_ == Over::None) {
+        lift_->drop(now, ms(tok::motion_scroll), Curve::EaseIn);
+        lift_ = nullptr;
+        lifting_ = false;
+    }
     if (over_ != Over::None) {
         draw_overlay(now, p);
         return;

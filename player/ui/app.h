@@ -115,6 +115,7 @@ public:
     const std::string& sheet_title() const { return sheet_.title; }
     std::vector<std::string> sheet_values() const;
     int sheet_edit() const { return menu_.edit(); }
+    int sheet_panel_h() const { return menu_.panel_h(); }
     bool menu_read_only() const { return menu_.read_only(); }
     const std::vector<uint32_t>& sheet_swatches() const { return menu_.swatches(); }
     void shot_row_keyboard(int64_t now) { row_keyboard(menu_.focus(), now); }
@@ -565,6 +566,7 @@ private:
     void full_redraw();
     void snapshot_page(int64_t now, bool hide_focus);
     void begin_overlay(Over k, int64_t now);
+    void lift_opener(int64_t now);
     void draw_overlay(int64_t now, Presenter& p);
     void compose_overlay(int64_t now, int64_t elapsed, const Surface& dst, bool& done);
     void overlay_event(const Event& e, int64_t now);
@@ -678,6 +680,8 @@ private:
     Over over_ = Over::None;
     bool over_closing_ = false, over_moving_ = false, over_dirty_ = false;
     int64_t over_start_ = 0;
+    bool lift_open_ = false, lifting_ = false;
+    Scroll* lift_ = nullptr;
     Menu menu_;
     JumpGrid jump_;
     Keyboard kbd_;

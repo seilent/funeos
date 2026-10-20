@@ -170,6 +170,17 @@ bool ListView::move(int delta, int64_t now)
 
 void ListView::ensure_visible(int64_t now) { scroll_into((pos64)row_ * pitch_, pitch_, now); }
 
+bool ListView::lift_focus(fx y, int64_t now)
+{
+    pos64 top = (pos64)row_ * pitch_, off = scroll_.target();
+    pos64 by = (pos64)top_ + top + pitch_ - off - y;
+    if (!m_ || row_ >= m_->count() || by <= 0 || top - off < by)
+        return false;
+    pos64 to = (off + by + pitch_ - 1) / pitch_ * pitch_;
+    scroll_.lift(now, to - off, ms_of(tok::motion_scroll), Curve::EaseIn);
+    return true;
+}
+
 void ListView::focus_after_scroll(int64_t now)
 {
     int n = m_ ? m_->count() : 0;

@@ -723,7 +723,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     app.set_favorites(&favs);
     setenv("TZ", "UTC0", 1);
     tzset();
-    app.set_about(FUNEOS_VERSION, "/usr/bin/funeos", dirs.root);
+    app.set_about("shot", "/usr/bin/funeos", dirs.root);
     int64_t shot_wall = kShotWall;
     app.set_clock([&shot_wall] { return shot_wall; }, [](int64_t) { return true; });
     app.eq_store().attach(nullptr, dirs.data, dirs.root);

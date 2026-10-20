@@ -50,16 +50,22 @@ zlib_url=https://github.com/madler/zlib/releases/download/v${zlib_ver}/zlib-${zl
 zlib_sha=9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
 bs2b_url=https://sourceforge.net/projects/bs2b/files/libbs2b/3.1.0/libbs2b-3.1.0.tar.gz/download
 bs2b_sha=6aaafd81aae3898ee40148dd1349aab348db9bfae9767d0e66e0b07ddd4b2528
+cjk_url=https://raw.githubusercontent.com/googlefonts/noto-cjk/a384263c8b32e184c824cd1a2d2b87db06e8455d/NotoSansHans-DemiLight.otf
+cjk_sha=f3e035dbcb69d828d6b61f9ea42f87f361977252ec398b8afaed484b50723472
+hangul_url=https://sources.debian.org/data/main/f/fonts-nanum/20140930-1/NanumGothicBold.ttf
+hangul_sha=9a83877e343381d01b0b39a83be28fa4ece1309e73583663feb656a3da2a0ad2
 jpeg_dir=$cache/src/libjpeg-turbo-$jpeg_ver
 spng_dir=$cache/src/libspng-$spng_ver
 zlib_dir=$cache/src/zlib-$zlib_ver
+fall=${FUNEOS_FALLBACK_DIR:-$stock_root/usr/resource/fonts}
+[[ -n ${FUNEOS_FALLBACK_DIR:-} || -f $fall/default.otf ]] || fall=$cache/fallback
 
 fetch() {
     local url=$1 dst=$2 sha=$3
     if [[ -f $dst ]] && echo "$sha  $dst" | sha256sum -c --status; then
         return
     fi
-    curl -sSfL -o "$dst.part" "$url"
+    curl -sSfL -o "$dst.part" "$url" || { echo "build.sh: download failed for $url" >&2; exit 1; }
     echo "$sha  $dst.part" | sha256sum -c --status || { echo "build.sh: sha256 mismatch for $url" >&2; exit 1; }
     mv "$dst.part" "$dst"
 }
@@ -101,6 +107,11 @@ deps() {
     cp "$cache/Selawik-LICENSE.txt" "$out/fonts/OFL.txt"
     fetch "$musl_url" "$cache/musl-1.2.6-COPYRIGHT" "$musl_sha"
     fetch "$bs2b_url" "$cache/libbs2b-3.1.0.tar.gz" "$bs2b_sha"
+    if [[ $fall == "$cache/fallback" ]]; then
+        mkdir -p "$fall"
+        fetch "$cjk_url" "$fall/default.otf" "$cjk_sha"
+        fetch "$hangul_url" "$fall/Korean.ttf" "$hangul_sha"
+    fi
     rm -rf "$out/licenses"
     mkdir -p "$out/licenses"
     cp "$cache/musl-1.2.6-COPYRIGHT" "$out/licenses/musl.txt"
@@ -305,8 +316,6 @@ build_mips() {
         "$out/mips/funeos-fbmsg"
     echo "build.sh: $out/mips/funeos $(stat -c %s "$out/mips/funeos") bytes"
 }
-
-fall=${FUNEOS_FALLBACK_DIR:-$stock_root/usr/resource/fonts}
 
 fixtures() {
     local stamp

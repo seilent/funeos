@@ -412,7 +412,9 @@ st_host() {
         meson setup "$B/host-dbus" "$S/dbus-1.16.2" --prefix="$h" --libdir=lib --buildtype=plain \
         -Dc_args=-O2 -Ddefault_library=static -Dmessage_bus=true -Dtools=true "${dbus_opts[@]}"
     ninja -C "$B/host-dbus"
-    ninja -C "$B/host-dbus" install
+    rm -rf "$out/stage/host-dbus"
+    DESTDIR=$out/stage/host-dbus ninja -C "$B/host-dbus" install
+    cp -a "$out/stage/host-dbus$h/." "$h/"
 }
 
 st_ldacrt() {

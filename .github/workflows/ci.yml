@@ -1,0 +1,251 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  IMAGE_TAR: /home/runner/ci-image.tar
+  FUNEOS_CACHE: /home/runner/.cache/funeos
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      img: ${{ steps.key.outputs.img }}
+      pins: ${{ steps.key.outputs.pins }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: key
+        run: |
+          echo "img=$(sha256sum < build/ci/Containerfile | cut -c1-12)" >> "$GITHUB_OUTPUT"
+          echo "pins=$(grep -hoE '[0-9a-f]{64}|https?://[^ "]+' player/build.sh player/audio/build.sh player/bt/build.sh \
+            player/audio/tests/fixtures.sh | sort -u | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - id: hit
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.IMAGE_TAR }}
+          key: image-${{ steps.key.outputs.img }}
+          lookup-only: true
+      - if: steps.hit.outputs.cache-hit != 'true'
+        run: |
+          s=$(date +%s)
+          FUNEOS_CI_ENGINE=docker build/ci.sh image
+          FUNEOS_CI_ENGINE=docker build/ci.sh save "$IMAGE_TAR"
+          echo "image build $(($(date +%s) - s)) s, tarball $(du -h "$IMAGE_TAR" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+      - if: steps.hit.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.IMAGE_TAR }}
+          key: image-${{ steps.key.outputs.img }}
+
+  bt:
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: bt
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: player/bt/out
+          key: bt-${{ needs.image.outputs.img }}-${{ hashFiles('player/bt/build.sh', 'player/bt/ldacdec.h', 'player/bt/tools/*.c') }}
+          lookup-only: true
+      - if: steps.bt.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.IMAGE_TAR }}
+          key: image-${{ needs.image.outputs.img }}
+          fail-on-cache-miss: true
+      - if: steps.bt.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.FUNEOS_CACHE }}
+          key: src-${{ needs.image.outputs.img }}-${{ needs.image.outputs.pins }}
+          restore-keys: src-${{ needs.image.outputs.img }}-
+      - if: steps.bt.outputs.cache-hit != 'true'
+        run: |
+          FUNEOS_CI_ENGINE=docker build/ci.sh load "$IMAGE_TAR"
+          rm -f "$IMAGE_TAR"
+          FUNEOS_CI_ENGINE=docker build/ci.sh player/bt/build.sh
+      - if: steps.bt.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: player/bt/out
+          key: bt-${{ needs.image.outputs.img }}-${{ hashFiles('player/bt/build.sh', 'player/bt/ldacdec.h', 'player/bt/tools/*.c') }}
+
+  player:
+    needs: [image, bt]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [ap80, v1]
+    env:
+      BOARD: ${{ matrix.board }}
+      FUNEOS_CI_ENGINE: docker
+      IMG: ${{ needs.image.outputs.img }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 50
+      - id: dirs
+        run: |
+          o=player/out
+          [[ $BOARD == v1 ]] && o=player/out/v1
+          a=$o/audio
+          [[ $BOARD == v1 ]] && a=$o/audio/v1
+          {
+            echo "out=$o"
+            echo "audio=$a"
+            echo "objs<<EOF"
+            printf '%s\n' "$o/host/obj" "$o/mips/obj" "$a/host/obj" "$a/mips/obj"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ steps.dirs.outputs.objs }}
+          key: obj-${{ matrix.board }}-${{ env.IMG }}-${{ github.sha }}
+          restore-keys: obj-${{ matrix.board }}-${{ env.IMG }}-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.IMAGE_TAR }}
+          key: image-${{ env.IMG }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: player/bt/out
+          key: bt-${{ env.IMG }}-${{ hashFiles('player/bt/build.sh', 'player/bt/ldacdec.h', 'player/bt/tools/*.c') }}
+          fail-on-cache-miss: true
+      - id: src
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.FUNEOS_CACHE }}
+          key: src-${{ env.IMG }}-${{ needs.image.outputs.pins }}
+          restore-keys: src-${{ env.IMG }}-
+      - id: afx
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: player/out/afx
+          key: afx-${{ env.IMG }}-${{ hashFiles('player/audio/tests/fixtures.sh', 'player/audio/tests/eq10.txt', 'player/audio/tests/smpb.py') }}
+      - run: |
+          build/ci.sh load "$IMAGE_TAR"
+          rm -f "$IMAGE_TAR"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - id: player
+        name: player
+        run: |
+          s=$(date +%s)
+          FUNEOS_VERSION=ci build/ci.sh player/build.sh all 2>&1 | tee "$RUNNER_TEMP/pb.log"
+          rc=${PIPESTATUS[0]}
+          {
+            echo "pb all $(($(date +%s) - s)) s, rc $rc"
+            echo '```'
+            grep -E 'FAIL|hung|rtcheck|checks' "$RUNNER_TEMP/pb.log" | head -n 60 || true
+            ls "${{ steps.dirs.outputs.out }}/mips/funeos" > /dev/null 2>&1 &&
+              build/ci.sh sh -c "\$FUNEOS_CACHE/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-size ${{ steps.dirs.outputs.out }}/mips/funeos"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - if: failure() && steps.player.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        continue-on-error: true
+        with:
+          name: test-logs-${{ matrix.board }}
+          path: ${{ steps.dirs.outputs.out }}/tmp/tests/*.log
+          retention-days: 2
+          if-no-files-found: ignore
+      - if: steps.afx.outputs.cache-hit != 'true'
+        run: build/ci.sh player/audio/tests/fixtures.sh player/out/afx
+      - if: steps.afx.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: player/out/afx
+          key: afx-${{ env.IMG }}-${{ hashFiles('player/audio/tests/fixtures.sh', 'player/audio/tests/eq10.txt', 'player/audio/tests/smpb.py') }}
+      - name: audio
+        run: |
+          s=$(date +%s)
+          build/ci.sh "${{ steps.dirs.outputs.audio }}/host/audio-tests" player/out/afx 2>&1 | tee "$RUNNER_TEMP/at.log"
+          rc=${PIPESTATUS[0]}
+          [[ $(tail -n 1 "$RUNNER_TEMP/at.log") == "0 failed, 0 skipped" ]] || rc=1
+          {
+            echo "audio-tests $(($(date +%s) - s)) s, rc $rc"
+            echo '```'
+            grep -E 'FAIL|failed|skipped' "$RUNNER_TEMP/at.log" | head -n 60 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - if: ${{ !cancelled() && steps.player.outcome == 'success' && steps.src.outputs.cache-hit != 'true' && matrix.board == 'ap80' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        continue-on-error: true
+        with:
+          path: ${{ env.FUNEOS_CACHE }}
+          key: src-${{ env.IMG }}-${{ needs.image.outputs.pins }}
+      - if: ${{ !cancelled() }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        continue-on-error: true
+        with:
+          path: ${{ steps.dirs.outputs.objs }}
+          key: obj-${{ matrix.board }}-${{ env.IMG }}-${{ github.sha }}
+      - id: base
+        if: ${{ !cancelled() && steps.player.outcome == 'success' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: shots-base.md5
+          key: shots-${{ matrix.board }}-${{ env.IMG }}-${{ github.sha }}
+          restore-keys: shots-${{ matrix.board }}-${{ env.IMG }}-
+      - name: shots
+        if: ${{ !cancelled() && steps.player.outcome == 'success' }}
+        run: |
+          d=${{ steps.dirs.outputs.out }}/shots
+          { echo "$GITHUB_SHA"; (cd "$d" && md5sum -- *.png); } > "$RUNNER_TEMP/shots.md5"
+          mkdir -p "$RUNNER_TEMP/changed"
+          {
+            if [[ ! -f shots-base.md5 ]]; then
+              echo "shots: no baseline"
+            else
+              b=$(head -n 1 shots-base.md5)
+              rel="not an ancestor of HEAD"
+              git merge-base --is-ancestor "$b" HEAD 2> /dev/null && rel="an ancestor of HEAD"
+              echo "shots against $b ($rel)"
+              mapfile -t changed < <(awk 'NR == FNR { if (FNR > 1) h[$2] = $1; next }
+                FNR > 1 && h[$2] != $1 { print $2 }' shots-base.md5 "$RUNNER_TEMP/shots.md5")
+              mapfile -t gone < <(awk 'NR == FNR { if (FNR > 1) h[$2] = 1; next }
+                FNR > 1 && !($2 in h) { print $2 }' "$RUNNER_TEMP/shots.md5" shots-base.md5)
+              echo "${#changed[@]} changed, ${#gone[@]} removed"
+              echo '```'
+              printf '%s\n' "${changed[@]}" "${gone[@]/#/removed }" | sed '/^$/d; /^removed $/d'
+              echo '```'
+              for f in "${changed[@]:0:40}"; do cp "$d/$f" "$RUNNER_TEMP/changed/"; done
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          cp "$RUNNER_TEMP/shots.md5" shots-base.md5
+          df -h / >> "$GITHUB_STEP_SUMMARY"
+      - if: ${{ !cancelled() && steps.player.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        continue-on-error: true
+        with:
+          name: shots-changed-${{ matrix.board }}
+          path: ${{ runner.temp }}/changed
+          retention-days: 2
+          if-no-files-found: ignore
+      - if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: shots-base.md5
+          key: shots-${{ matrix.board }}-${{ env.IMG }}-${{ github.sha }}

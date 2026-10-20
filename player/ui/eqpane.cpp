@@ -68,7 +68,7 @@ void EqPane::open(EqStore* store, int output, int64_t now)
     output_ = output;
     swaps_.clear();
     enter_at_ = -1;
-    editing_ = field_on_ = false;
+    editing_ = field_on_ = pick_on_ = false;
     rows_.v.clear();
     build(now);
     list_.set_focus(0, 0, now, false);
@@ -86,7 +86,7 @@ void EqPane::sync(int64_t now)
 
 void EqPane::close(int64_t now)
 {
-    editing_ = field_on_ = false;
+    editing_ = field_on_ = pick_on_ = false;
     build(now);
 }
 
@@ -202,14 +202,8 @@ bool EqPane::step_value(int delta, bool coarse, int64_t now)
     const ERow r = rows()[(size_t)list_.focus_row()];
     int p = output_;
     bool ok = false;
-    if (r.kind == ERow::Mode)
-        ok = !coarse && store_->cycle_mode(p, now);
-    else if (r.kind == ERow::Preset)
-        ok = !coarse && store_->cycle_preset(p, delta, now);
-    else if (r.kind == ERow::Gain)
+    if (r.kind == ERow::Gain)
         ok = store_->step_gain(p, r.band, delta, coarse, now);
-    else if (r.kind == ERow::Profile)
-        ok = !coarse && store_->cycle_profile(p, delta, now);
     else if (r.kind == ERow::Preamp)
         ok = store_->step_preamp(p, delta, coarse, now);
     if (!ok)
@@ -361,6 +355,75 @@ bool EqPane::end_field(int64_t now)
     return true;
 }
 
+bool EqPane::begin_pick()
+{
+    int i = list_.focus_row();
+    if (!store_ || i < 0 || i >= (int)rows().size())
+        return false;
+    const ERow& r = rows()[(size_t)i];
+    if (r.kind != ERow::Mode && r.kind != ERow::Profile && r.kind != ERow::Preset)
+        return false;
+    field_snap_ = store_->snapshot(output_);
+    pick_row_ = r;
+    pick_on_ = true;
+    pick_moved_ = false;
+    if (r.kind == ERow::Mode)
+        pick_choices_ = {{"parametric", "parametric"}, {"graphic", "graphic"}};
+    else
+        pick_choices_ = r.kind == ERow::Profile ? store_->profile_choices() : store_->preset_choices();
+    return true;
+}
+
+std::vector<std::string> EqPane::pick_words(int& current, std::vector<bool>& mixed) const
+{
+    std::vector<std::string> out;
+    current = -1;
+    mixed.clear();
+    if (!store_)
+        return out;
+    std::string cur = pick_row_.kind == ERow::Mode      ? (store_->graphic(output_) ? "graphic" : "parametric")
+                      : pick_row_.kind == ERow::Profile ? store_->key(output_)
+                                                        : store_->preset(output_);
+    for (const auto& c : pick_choices_) {
+        if (c.first == cur)
+            current = (int)out.size();
+        out.push_back(c.second);
+        mixed.push_back(c.first.find('/') != std::string::npos);
+    }
+    return out;
+}
+
+bool EqPane::pick_set(int i, int64_t now)
+{
+    if (!pick_on_ || !store_ || i < 0 || i >= (int)pick_choices_.size())
+        return false;
+    const std::string& key = pick_choices_[(size_t)i].first;
+    bool ok = pick_row_.kind == ERow::Mode      ? store_->set_mode(output_, key == "graphic", now)
+              : pick_row_.kind == ERow::Profile ? store_->set_profile(output_, key, now)
+                                                : store_->set_preset(output_, key, now);
+    if (!ok)
+        return false;
+    pick_moved_ = true;
+    std::vector<uint64_t> was;
+    for (const ERow& w : rows())
+        was.push_back(row_key(w));
+    build(now);
+    enter_new(was, now);
+    return true;
+}
+
+bool EqPane::end_pick(int64_t now)
+{
+    if (!pick_on_)
+        return false;
+    pick_on_ = false;
+    if (!pick_moved_)
+        return false;
+    store_->restore(output_, field_snap_, now);
+    build(now);
+    return true;
+}
+
 bool EqPane::resize(bool add, int64_t now)
 {
     int n = store_->shown(output_).count;
@@ -420,6 +483,8 @@ EqPane::Act EqPane::activate(int64_t now)
         return Act::Import;
     if (r.kind == ERow::Band)
         return Act::Band;
+    if (r.kind == ERow::Mode || r.kind == ERow::Profile || r.kind == ERow::Preset)
+        return Act::Pick;
     begin_edit();
     return Act::None;
 }

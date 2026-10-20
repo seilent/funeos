@@ -13,7 +13,7 @@ namespace fd {
 
 class EqPane {
 public:
-    enum class Act { None, Changed, Tap, Delete, Rename, Band, BandAdded, Import };
+    enum class Act { None, Changed, Tap, Delete, Rename, Band, BandAdded, Import, Pick };
     struct ERow {
         enum Kind { Profile, Preamp, Band, Sub, Mode, Preset, Auto, Gain, AddBand, RemoveBand, SavePreset, DeletePreset, RenamePreset, Import } kind = Profile;
         int band = -1;
@@ -45,6 +45,12 @@ public:
     void apply_field() { field_on_ = false; }
     bool end_field(int64_t now);
     const ERow* field() const { return field_on_ ? &field_row_ : nullptr; }
+    bool begin_pick();
+    std::vector<std::string> pick_words(int& current, std::vector<bool>& mixed) const;
+    bool pick_set(int i, int64_t now);
+    void keep_pick() { pick_on_ = false; }
+    bool end_pick(int64_t now);
+    const std::string& pick_title() const { return pick_row_.title; }
     Act event(const Event& e, int64_t now);
     bool draw_content(Canvas& c, int64_t now, bool hide_focus);
     bool animating(int64_t now, int64_t drawn_at) const;
@@ -100,8 +106,9 @@ private:
     bool editing_ = false;
     uint64_t edit_key_ = 0;
     EqSnap edit_, field_snap_;
-    ERow field_row_;
-    bool field_on_ = false;
+    ERow field_row_, pick_row_;
+    bool field_on_ = false, pick_on_ = false, pick_moved_ = false;
+    std::vector<std::pair<std::string, std::string>> pick_choices_;
     bool dirty_ = true;
     bool touch_list_ = false, touch_down_ = false;
     fx touch_x_ = 0, touch_y_ = 0;

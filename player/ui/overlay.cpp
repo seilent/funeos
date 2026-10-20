@@ -35,6 +35,7 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     mark_ = edit_ = -1;
     values_.clear();
     mixed_.clear();
+    swatches_.clear();
     pin_ = 0;
     mixed_title_ = mixed_title;
     mixed_row_ = mixed_row;
@@ -130,7 +131,14 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
         }
         if (line || cells_)
             c.set_clip({0, rt, clip_x, rt + pitch});
-        f.draw(c, s, model_.items[i].c_str(), to64(tok::edge), base, i == mark_ ? accent() : kWhite, alpha256(a));
+        int si = i - lead_;
+        if (si >= 0 && (size_t)si < swatches_.size()) {
+            int side = s.px, sx = px(tok::edge), sy = rt + (pitch - side) / 2;
+            c.set_clip(kScreen);
+            c.fill({sx, sy, sx + side, sy + side}, swatches_[(size_t)si]);
+        } else {
+            f.draw(c, s, model_.items[i].c_str(), to64(tok::edge), base, i == mark_ ? accent() : kWhite, alpha256(a));
+        }
         c.set_clip(kScreen);
     }
     if (n > 0 && !read_only_) {

@@ -1329,23 +1329,48 @@ void EqStore::changed(int out, bool store, int64_t now)
     }
 }
 
-bool EqStore::cycle_profile(int out, int delta, int64_t now)
+std::vector<std::pair<std::string, std::string>> EqStore::profile_choices() const
 {
-    std::vector<std::string> cycle{"off"};
+    std::vector<std::pair<std::string, std::string>> out{{"off", "off"}};
     for (const EqSource& s : sources_)
-        cycle.push_back(s.path);
-    cycle.push_back("custom");
-    int n = (int)cycle.size();
-    int at = -1;
-    for (int i = 0; i < n; i++)
-        if (cycle[(size_t)i] == keys_[out])
-            at = i;
-    int next = at < 0 ? (delta > 0 ? 0 : n - 1) : ((at + delta) % n + n) % n;
-    if (cycle[(size_t)next] == keys_[out])
+        out.push_back({s.path, s.name});
+    out.push_back({"custom", "custom"});
+    return out;
+}
+
+std::vector<std::pair<std::string, std::string>> EqStore::preset_choices() const
+{
+    std::vector<std::pair<std::string, std::string>> out{{"off", "off"}, {"flat", "flat"}};
+    for (const EqGraphicSource& g : graphics_)
+        out.push_back({g.path, g.name});
+    out.push_back({"custom", "custom"});
+    return out;
+}
+
+bool EqStore::set_profile(int out, const std::string& key, int64_t now)
+{
+    if (key == keys_[out])
         return false;
-    keys_[out] = cycle[(size_t)next];
+    keys_[out] = key;
     changed(out, false, now);
     return true;
+}
+
+bool EqStore::set_preset(int out, const std::string& key, int64_t now)
+{
+    if (key == presets_[out])
+        return false;
+    presets_[out] = key;
+    stale_[out] = true;
+    changed(out, false, now);
+    return true;
+}
+
+bool EqStore::set_mode(int out, bool graphic, int64_t now)
+{
+    if (graphic == graphic_[out])
+        return false;
+    return cycle_mode(out, now);
 }
 
 EqProfileI& EqStore::editable(int out, int64_t now)
@@ -1457,22 +1482,6 @@ bool EqStore::remove_band(int out, int64_t now)
 bool EqStore::cycle_mode(int out, int64_t now)
 {
     graphic_[out] = !graphic_[out];
-    changed(out, false, now);
-    return true;
-}
-
-bool EqStore::cycle_preset(int out, int delta, int64_t now)
-{
-    std::vector<std::string> cycle{"off", "flat"};
-    for (const EqGraphicSource& g : graphics_)
-        cycle.push_back(g.path);
-    cycle.push_back("custom");
-    int n = (int)cycle.size(), at = -1;
-    for (int i = 0; i < n; i++)
-        if (cycle[(size_t)i] == presets_[out])
-            at = i;
-    presets_[out] = cycle[(size_t)(at < 0 ? (delta > 0 ? 0 : n - 1) : ((at + delta) % n + n) % n)];
-    stale_[out] = true;
     changed(out, false, now);
     return true;
 }

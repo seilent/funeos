@@ -144,7 +144,11 @@ public:
     std::string profile_text(int out) const;
     const EqProfileI* active(int out) const;
     const EqProfileI& shown(int out) const;
-    bool cycle_profile(int out, int delta, int64_t now);
+    std::vector<std::pair<std::string, std::string>> profile_choices() const;
+    std::vector<std::pair<std::string, std::string>> preset_choices() const;
+    bool set_profile(int out, const std::string& key, int64_t now);
+    bool set_preset(int out, const std::string& key, int64_t now);
+    bool set_mode(int out, bool graphic, int64_t now);
     bool step_preamp(int out, int delta, bool coarse, int64_t now);
     bool set_preamp(int out, int preamp10, int64_t now);
     bool step_band(int out, int band, EqField f, int delta, bool coarse, int64_t now);
@@ -152,7 +156,6 @@ public:
     bool add_band(int out, int64_t now);
     bool remove_band(int out, int64_t now);
     bool cycle_mode(int out, int64_t now);
-    bool cycle_preset(int out, int delta, int64_t now);
     bool step_gain(int out, int band, int delta, bool coarse, int64_t now);
     bool set_gain(int out, int band, int gain10, int64_t now);
     EqSnap snapshot(int out) const;

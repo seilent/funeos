@@ -110,7 +110,7 @@ public:
         Count
     };
     enum class Pivot : uint8_t { Output, Library, Display, Power, System, Count };
-    enum class RowKind : uint8_t { None, Live, Draft, Flip, Step };
+    enum class RowKind : uint8_t { None, Live, Draft, Step };
     struct Values {
         std::vector<std::string> words;
         int focus = 0, mark = -1;

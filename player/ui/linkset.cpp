@@ -176,9 +176,11 @@ void graphic_wire(const int gains[fa::kEqBands], LinkWriter& w)
 void App::link_cancel(int64_t now)
 {
     idle_from_ = std::max(idle_from_, now);
-    bool any = sheet_.value || sheet_.type || row_field();
+    bool any = sheet_.value || sheet_.type || sheet_.choice || row_field();
     close_value_sheet(true, true, now);
-    if (sheet_.type)
+    if (sheet_.choice)
+        close_row_sheet(true, now);
+    else if (sheet_.type)
         type_close(false, false, now);
     else if (row_field())
         row_drop(now);

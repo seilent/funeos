@@ -667,6 +667,8 @@ void App::pop_page(int64_t now)
     }
     close_value_sheet(false, true, now);
     pd_value_ = SettingsPage::Key::None;
+    if (EqPane* q = sheet_.choice ? band_pane() : nullptr)
+        q->keep_pick();
     close_row_sheet(true, now);
     row_return_ = {};
     if (top() == PageId::Settings)
@@ -1832,6 +1834,12 @@ void App::value_menu(int keep, int64_t now)
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, false, sheet_.lead);
     int mark = sheet_.mark < 0 ? -1 : sheet_.lead + sheet_.mark;
     menu_.value(sheet_.lead + (keep >= 0 ? keep : v.focus), mark, v.wrap, now);
+    if (settings_.edit_key() == SettingsPage::Key::Accent) {
+        std::vector<uint32_t> colors;
+        for (const std::string& w : v.words)
+            colors.push_back(accent_for(atoi(w.c_str())));
+        menu_.swatches(std::move(colors));
+    }
 }
 
 void App::value_step(int d, bool hold, int64_t now)
@@ -1902,7 +1910,7 @@ void App::close_value_sheet(bool revert, bool instant, int64_t now)
 std::vector<std::string> App::sheet_values() const
 {
     std::vector<std::string> out;
-    if (rows_open() && !sheet_.type)
+    if (rows_open() && !sheet_.type && !sheet_.choice)
         for (const RowItem& it : row_items_)
             out.push_back(it.value);
     return out;
@@ -1996,7 +2004,9 @@ void App::eq_sheet_act(EqPane::Act a, int64_t now)
         return;
     if (a == EqPane::Act::BandAdded)
         eq_changed(now);
-    if (a == EqPane::Act::Import)
+    if (a == EqPane::Act::Pick)
+        open_choice_sheet(now);
+    else if (a == EqPane::Act::Import)
         open_import_sheet(now);
     else
         open_band_sheet(q->focus_band(), q->output(), EqField::Type, now);
@@ -2029,7 +2039,7 @@ void App::row_tick(int64_t now)
 {
     if (!rows_open() || over_ != Over::Sheet || over_closing_)
         return;
-    if (sheet_.band || sheet_.import) {
+    if (sheet_.band || sheet_.import || sheet_.choice) {
         EqPane* q = band_pane();
         if (!q || (sheet_.band && !q->has_band(sheet_.band_no))) {
             bool band = sheet_.band;
@@ -2038,7 +2048,7 @@ void App::row_tick(int64_t now)
                 eq_changed(now);
             return;
         }
-        if (sheet_.type)
+        if (sheet_.type || sheet_.choice)
             return;
     }
     std::vector<RowItem> items = row_group();
@@ -2060,10 +2070,10 @@ void App::close_row_sheet(bool instant, int64_t now)
     if (!rows_open())
         return;
     settings_.end_field();
-    EqPane* q = sheet_.band ? band_pane() : nullptr;
-    if (q && q->end_field(now))
+    EqPane* q = sheet_.band || sheet_.choice ? band_pane() : nullptr;
+    if (q && (sheet_.choice ? q->end_pick(now) : q->end_field(now)))
         eq_changed(now);
-    sheet_.row = sheet_.band = sheet_.import = sheet_.type = false;
+    sheet_.row = sheet_.band = sheet_.import = sheet_.type = sheet_.choice = false;
     row_back_ = false;
     row_lp_ = -1;
     if (over_ != Over::Sheet)
@@ -2079,7 +2089,7 @@ void App::close_row_sheet(bool instant, int64_t now)
 
 EqPane* App::band_pane()
 {
-    EqPane* q = (sheet_.band || sheet_.import) ? eq_pane() : nullptr;
+    EqPane* q = (sheet_.band || sheet_.import || sheet_.choice) ? eq_pane() : nullptr;
     return q && q->output() == sheet_.band_out ? q : nullptr;
 }
 
@@ -2104,6 +2114,10 @@ void App::row_accept(int64_t now)
 {
     if (sheet_.type) {
         type_close(true, true, now);
+        return;
+    }
+    if (sheet_.choice) {
+        choice_close(true, now);
         return;
     }
     EqPane* q = band_pane();
@@ -2144,7 +2158,7 @@ void App::row_accept(int64_t now)
 
 void App::row_step(int d, int64_t now)
 {
-    if (sheet_.type) {
+    if (sheet_.type || sheet_.choice) {
         type_step(d, nav_rep_ != 0, now);
         return;
     }
@@ -2189,7 +2203,7 @@ void App::row_tap(int i, int64_t now)
 
 bool App::row_typed(int i) const
 {
-    if (!rows_open() || sheet_.import || sheet_.type || i < 0 || i >= (int)row_items_.size() ||
+    if (!rows_open() || sheet_.import || sheet_.type || sheet_.choice || i < 0 || i >= (int)row_items_.size() ||
         row_items_[(size_t)i].line)
         return false;
     const RowItem& it = row_items_[(size_t)i];
@@ -2221,6 +2235,8 @@ void App::row_back(int64_t now)
 {
     if (sheet_.type)
         type_close(false, true, now);
+    else if (sheet_.choice)
+        choice_close(false, now);
     else if (row_field())
         row_drop(now);
     else
@@ -2240,6 +2256,7 @@ void App::open_type_sheet(int64_t now)
     int cur = q->type_of(sheet_.band_no);
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now);
     menu_.value(cur < 0 ? 1 : cur, cur, true, now);
+    value_buf_ = 0;
     over_closing_ = false;
     over_moving_ = over_dirty_ = true;
     over_start_ = now;
@@ -2251,7 +2268,7 @@ void App::type_step(int d, bool hold, int64_t now)
         return;
     over_dirty_ = true;
     EqPane* q = band_pane();
-    if (!hold && q && q->field_set(menu_.focus(), now))
+    if (!hold && q && (sheet_.choice ? q->pick_set(menu_.focus(), now) : q->field_set(menu_.focus(), now)))
         eq_changed(now);
 }
 
@@ -2281,6 +2298,37 @@ void App::type_close(bool keep, bool motion, int64_t now)
         over_moving_ = true;
         over_start_ = now;
     }
+}
+
+void App::open_choice_sheet(int64_t now)
+{
+    EqPane* q = eq_pane();
+    if (!page_settled() || over_ != Over::None || !q || !q->begin_pick())
+        return;
+    sheet_ = SheetTarget{};
+    sheet_.choice = true;
+    sheet_.band_out = q->output();
+    sheet_.title = q->pick_title();
+    int cur = -1;
+    std::vector<bool> mixed;
+    sheet_verbs_ = q->pick_words(cur, mixed);
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now);
+    menu_.value(cur < 0 ? 0 : cur, cur, true, now);
+    menu_.cells({}, std::move(mixed), -1);
+    row_back_ = false;
+    value_buf_ = 0;
+    begin_overlay(Over::Sheet, now);
+}
+
+void App::choice_close(bool keep, int64_t now)
+{
+    EqPane* q = band_pane();
+    if (q && keep) {
+        if (q->pick_set(menu_.focus(), now))
+            eq_changed(now);
+        q->keep_pick();
+    }
+    close_row_sheet(false, now);
 }
 
 bool App::clock_busy() const
@@ -3421,7 +3469,8 @@ void App::overlay_event(const Event& e, int64_t now)
         return;
     }
     if (over_moving_) {
-        if (over_ == Over::Sheet && sheet_.value && !over_closing_ && !value_buf_ && !value_back_ && !nav_rep_ &&
+        if (over_ == Over::Sheet && (sheet_.value || sheet_.type || sheet_.choice) && !over_closing_ && !value_buf_ &&
+            !value_back_ && !row_back_ && !nav_rep_ &&
             (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw))
             value_buf_ = e.kind == Ev::KnobCw ? 1 : -1;
         return;
@@ -4422,6 +4471,9 @@ void App::handle(Event e, int64_t now)
         case BtPage::Act::EqImport:
             eq_sheet_act(EqPane::Act::Import, now);
             break;
+        case BtPage::Act::EqPick:
+            eq_sheet_act(EqPane::Act::Pick, now);
+            break;
         case BtPage::Act::None:
             break;
         }
@@ -4458,6 +4510,9 @@ void App::handle(Event e, int64_t now)
             break;
         case EqPage::Act::Import:
             eq_sheet_act(EqPane::Act::Import, now);
+            break;
+        case EqPage::Act::Pick:
+            eq_sheet_act(EqPane::Act::Pick, now);
             break;
         case EqPage::Act::None:
             break;
@@ -5237,6 +5292,8 @@ void App::screen_off(int64_t now)
     nav_rep_ = nav_rep_bit_ = 0;
     vol_tab_[0] = vol_tab_[1] = vol_held_[0] = vol_held_[1] = false;
     close_value_sheet(false, true, now);
+    if (EqPane* q = sheet_.choice ? band_pane() : nullptr)
+        q->keep_pick();
     close_row_sheet(true, now);
     row_return_ = {};
     if (over_ == Over::Volume) {
@@ -5300,6 +5357,8 @@ bool App::animating() const
                                     storage_wanted() != storage_))
         return true;
     if (over_ == Over::Sheet && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_)))
+        return true;
+    if (over_ == Over::Sheet && storage_wanted() != storage_ && page_settled())
         return true;
     if (over_ != Over::None)
         return over_moving_ || over_dirty_ || menu_moving(now_);
@@ -5670,9 +5729,15 @@ void App::draw_overlay(int64_t now, Presenter& p)
         }
         if (rows_open() && row_back_) {
             row_back_ = false;
+            value_buf_ = 0;
             row_back(now);
             if (over_moving_)
                 return;
+        }
+        if ((sheet_.type || sheet_.choice) && value_buf_) {
+            int d = value_buf_;
+            value_buf_ = 0;
+            type_step(d, false, now);
         }
     }
     if (over_ == Over::Jump && !over_dirty_ && jump_.animating(now)) {

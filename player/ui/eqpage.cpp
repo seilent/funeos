@@ -180,6 +180,7 @@ EqPage::Act EqPage::event(const Event& e, int64_t now)
                : a == EqPane::Act::Band   ? Act::Band
                : a == EqPane::Act::BandAdded ? Act::BandAdded
                : a == EqPane::Act::Import ? Act::Import
+               : a == EqPane::Act::Pick   ? Act::Pick
                                           : Act::None;
     fx x = q.touch_x(), y = q.touch_y();
     if (q.editing()) {

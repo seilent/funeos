@@ -620,6 +620,16 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::OffKeys:
     case Key::PlayKey:
     case Key::StatusVolume:
+    case Key::Accent:
+    case Key::Dre:
+    case Key::AutoNp:
+    case Key::SaverLyrics:
+    case Key::BatteryPercent:
+    case Key::Quickplay:
+    case Key::ArtistPhoto:
+    case Key::LockKnob:
+    case Key::Remote:
+    case Key::WhenIdle:
         return RowKind::Live;
     case Key::MaxVolume:
     case Key::Replaygain:
@@ -632,18 +642,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::Sleep:
     case Key::Companion:
         return RowKind::Draft;
-    case Key::Dre:
-    case Key::AutoNp:
-    case Key::SaverLyrics:
-    case Key::BatteryPercent:
-    case Key::Quickplay:
-    case Key::ArtistPhoto:
-    case Key::LockKnob:
-    case Key::Remote:
-    case Key::WhenIdle:
-        return RowKind::Flip;
     case Key::Balance:
-    case Key::Accent:
         return RowKind::Step;
     default:
         return RowKind::None;
@@ -679,8 +678,22 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::Companion:
     case Key::DsdOutput:
     case Key::StatusVolume:
+    case Key::Dre:
+    case Key::AutoNp:
+    case Key::SaverLyrics:
+    case Key::BatteryPercent:
+    case Key::Quickplay:
+    case Key::ArtistPhoto:
+    case Key::LockKnob:
+    case Key::Remote:
         n = 2;
         break;
+    case Key::WhenIdle:
+        return {1, 0};
+    case Key::Accent:
+        for (int i = 0; i < (int)(tok::accent_hueCount >> kFxBits); i++)
+            c.push_back(i * (int)(tok::accent_hueStep >> kFxBits));
+        return c;
     case Key::BtCodec:
         for (BtCodec b : codec_steps(info_.bt_role))
             c.push_back((int)b);
@@ -766,6 +779,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.remote;
     case Key::WhenIdle:
         return p.when_idle == WhenIdle::Sleep;
+    case Key::Accent:
+        return p.accent_hue;
     default:
         return 0;
     }
@@ -863,6 +878,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
     case Key::WhenIdle:
         p.when_idle = v ? WhenIdle::Sleep : WhenIdle::PowerOff;
         break;
+    case Key::Accent:
+        p.accent_hue = v;
+        break;
     default:
         break;
     }
@@ -873,6 +891,9 @@ SettingsPage::Values SettingsPage::values(Key k) const
     Values out;
     std::vector<int> c = codes(k);
     std::vector<std::string> w = row_desc(k, info_.bt_role).words;
+    if (k == Key::Accent)
+        for (int h : c)
+            w.push_back(std::to_string(h));
     if (c.empty() || w.size() < c.size())
         return out;
     w.resize(c.size());
@@ -1001,9 +1022,6 @@ bool SettingsPage::step_value(int d, int64_t now)
     switch (edit_key_) {
     case Key::Balance:
         p.balance = std::clamp(p.balance + d, -balance_limit(), balance_limit());
-        break;
-    case Key::Accent:
-        p.accent_hue = step_hue(p.accent_hue, d);
         break;
     default:
         return false;
@@ -1167,11 +1185,6 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
     const SRow& r = rows_[(size_t)focus_];
     if (editable(r)) {
         RowKind k = row_kind(r.key);
-        if (k == RowKind::Flip) {
-            put(r.key, prefs_, !get(r.key, prefs_));
-            build(now);
-            return Act::Changed;
-        }
         if (k != RowKind::Step)
             return Act::ValueSheet;
         begin_edit(now);

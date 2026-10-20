@@ -33,6 +33,8 @@ public:
     void value(int focus, int mark, bool wrap, int64_t now);
     void cells(std::vector<std::string> values, std::vector<bool> mixed, int edit);
     int edit() const { return edit_; }
+    void swatches(std::vector<uint32_t> colors) { swatches_ = std::move(colors); }
+    const std::vector<uint32_t>& swatches() const { return swatches_; }
     bool step(int delta, int64_t now, bool hold = false);
     ListView& list() { return list_; }
     int focus() const { return list_.focus_row(); }
@@ -52,6 +54,7 @@ private:
     bool cells_ = false;
     std::vector<std::string> values_;
     std::vector<bool> mixed_;
+    std::vector<uint32_t> swatches_;
     std::string title_;
     ItemsModel model_;
     ListView list_;

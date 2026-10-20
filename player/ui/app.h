@@ -114,6 +114,7 @@ public:
     std::vector<std::string> sheet_values() const;
     int sheet_edit() const { return menu_.edit(); }
     bool menu_read_only() const { return menu_.read_only(); }
+    const std::vector<uint32_t>& sheet_swatches() const { return menu_.swatches(); }
     void shot_row_keyboard(int64_t now) { row_keyboard(menu_.focus(), now); }
     bool row_sheet() const { return over_ == Over::Sheet && rows_open(); }
     HistoryPage& history_page() { return history_; }
@@ -334,7 +335,8 @@ private:
     enum class DialogKind { Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong };
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
-             art = false, artists = false, value = false, row = false, band = false, import = false, type = false;
+             art = false, artists = false, value = false, row = false, band = false, import = false, type = false,
+             choice = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
@@ -426,7 +428,7 @@ private:
     void value_settled(int64_t now);
     void value_tick(int64_t now);
     void close_value_sheet(bool revert, bool instant, int64_t now);
-    bool rows_open() const { return sheet_.row || sheet_.band || sheet_.import; }
+    bool rows_open() const { return sheet_.row || sheet_.band || sheet_.import || sheet_.choice; }
     std::vector<RowItem> row_group();
     int row_edit(const std::vector<RowItem>& items);
     void begin_rows(const RowItem& focus, int64_t now);
@@ -451,6 +453,8 @@ private:
     void open_type_sheet(int64_t now);
     void type_step(int d, bool hold, int64_t now);
     void type_close(bool keep, bool motion, int64_t now);
+    void open_choice_sheet(int64_t now);
+    void choice_close(bool keep, int64_t now);
     bool clock_busy() const;
     void apply_prefs(const Prefs& p, int64_t now);
     void player_prefs(const Prefs& p);

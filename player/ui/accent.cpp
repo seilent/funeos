@@ -53,8 +53,6 @@ int hue_on_grid(int hue)
     return (n + kCount) % kCount * kStep;
 }
 
-int step_hue(int hue, int delta) { return hue_on_grid(hue_on_grid(hue) + delta * kStep); }
-
 uint32_t accent_for(int hue) { return kHues.rgb[hue_on_grid(hue) / kStep]; }
 
 uint32_t accent() { return accent_for(g_hue); }

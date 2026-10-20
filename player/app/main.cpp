@@ -920,9 +920,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         if (cw || picker || how == "custom" || how == "band" || how == "edit") {
             at = knob(at, 1) + 120;
             key(at, Ev::KnobSelect);
-            key(at + 120, cw ? Ev::KnobCw : Ev::KnobCcw);
-            key(at + 240, Ev::KnobSelect);
-            at += 240;
+            key(at + 120, cw ? Ev::KnobCcw : Ev::KnobCw);
+            key(at + 600, Ev::KnobSelect);
+            at += 600;
         }
         if (picker || how == "band" || how == "edit") {
             at = knob(at + 600, 2);
@@ -999,22 +999,29 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             key(at + 240, Ev::Next);
             at += 240;
         }
+        if (how == "pick" || how == "modepick") {
+            if (how == "pick")
+                at = knob(at, 1) + 120;
+            key(at, Ev::KnobSelect);
+            key(at + 600, Ev::KnobCw);
+            at += 600;
+        }
         if (how == "goff") {
             key(at, Ev::KnobSelect);
             key(at + 120, Ev::KnobCw);
-            key(at + 240, Ev::KnobSelect);
-            at += 240;
+            key(at + 600, Ev::KnobSelect);
+            at += 1200;
         }
         bool named = how == "gsave" || how == "gnamed";
         if (how == "graphic" || how == "gband" || how == "gtop" || how == "gpreset" || named) {
             key(at, Ev::KnobSelect);
             key(at + 120, Ev::KnobCw);
-            key(at + 240, Ev::KnobSelect);
-            at = knob(at + 600, 1) + 120;
+            key(at + 600, Ev::KnobSelect);
+            at = knob(at + 1200, 1) + 120;
             key(at, Ev::KnobSelect);
-            key(at + 120, Ev::KnobCw);
-            key(at + 240, Ev::KnobSelect);
-            at += 600;
+            key(at + 120, Ev::KnobCcw);
+            key(at + 600, Ev::KnobSelect);
+            at += 1200;
             acts.push_back({at, [&app, output](int t) {
                                 static const int kCurve[fa::kEqBands] = {40, 30, 15, 0, -10, -10, 0, 15, 30, 45};
                                 for (int b = 0; b < fa::kEqBands; b++)
@@ -1582,9 +1589,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 key(at + 20, Ev::Play);
                 at = keys(at + 1800, Ev::Next, 1);
                 key(at, Ev::Play);
-                key(at + 120, Ev::Prev);
-                key(at + 240, Ev::Play);
-                at = keys(at + 840, Ev::Next, 2);
+                key(at + 120, Ev::Next);
+                key(at + 600, Ev::Play);
+                at = keys(at + 1200, Ev::Next, 2);
                 key(at, Ev::Play);
                 at = keys(at + 600, Ev::Next, 2);
                 key(at, Ev::Play);

@@ -20,7 +20,9 @@ namespace fd {
 
 class BtPage {
 public:
-    enum class Act { None, Back, NowPlaying, NoPhone, EqChanged, EqDelete, EqRename, Codec, EqBand, EqBandAdded, EqImport };
+    enum class Act {
+        None, Back, NowPlaying, NoPhone, EqChanged, EqDelete, EqRename, Codec, EqBand, EqBandAdded, EqImport, EqPick
+    };
     enum Pivot { Phone, Pairing, Headphones, Eq, Settings };
     struct HRow {
         std::string path, name, state;

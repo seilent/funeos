@@ -168,8 +168,6 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         return words("resume", kind::choice, true, {"off", "track", "position"}, {"OFF", "TRACK", "POSITION"});
     case K::AutoNp:
         return words("autoNowPlaying", kind::toggle, true, toggle, toggle_words);
-    case K::PairPhone:
-        return fixed("pairPhone", kind::action, {flag::readOnly});
     case K::CompanionPair:
         return fixed("companionPair", kind::action, {flag::readOnly});
     case K::Wifi:

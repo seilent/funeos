@@ -64,7 +64,7 @@ bool BtPage::Rows::find(uint64_t k, int& row, int& col) const
 
 void BtPage::start()
 {
-    chrome_.measure(fonts_, "bluetooth", {"phone", "pairing", "headphones", "eq"});
+    chrome_.measure(fonts_, "bluetooth", {"phone", "pairing", "headphones", "eq", "settings"});
     list_.attach(&rows_, sz().rowHeight, tok::contentTop, tok::canvasH);
     list_.press_rows = true;
     eq_.start();
@@ -241,7 +241,7 @@ void BtPage::build(int64_t now)
 
 void BtPage::open(int pivot, int64_t now)
 {
-    pivot_ = std::clamp(pivot, (int)Phone, (int)Eq);
+    pivot_ = std::clamp(pivot, (int)Phone, (int)Settings);
     eq_.open(eqs_, eq_output(), now);
     motion_.end();
     chrome_.set_active(pivot_);
@@ -311,7 +311,7 @@ bool BtPage::header_pressed() const
 
 void BtPage::switch_pivot(int p, int64_t now)
 {
-    p = std::clamp(p, (int)Phone, (int)Eq);
+    p = std::clamp(p, (int)Phone, (int)Settings);
     if (p == pivot_)
         return;
     cancel_touch();
@@ -538,6 +538,29 @@ void BtPage::draw_headphones(Canvas& c, int64_t now, bool hide_focus)
     }
 }
 
+bool BtPage::settings_hit(fx x, fx y) const
+{
+    return x >= tok::hubEdge - tok::focus_barOffset && x < tok::canvasW - tok::hubEdge && y >= tok::contentTop &&
+           y < tok::contentTop + sz().settingsPitch;
+}
+
+void BtPage::draw_settings(Canvas& c, bool hide_focus)
+{
+    int top = px(tok::contentTop), h = px(sz().settingsPitch);
+    if (!hide_focus)
+        draw_focus_bar(c, top, sz().settingsPitch);
+    TextStyle ts = sz().settingsItem.style(), vs = sz().settingsValue.style();
+    int asc = fonts_.ascent(ts.px);
+    int base = top + (h - asc - fonts_.descent(ts.px)) / 2 + asc;
+    int right64 = to64(tok::canvasW - tok::hubEdge);
+    int vx64 = right64 - fonts_.width64(vs, codec_.c_str());
+    bool ok = fonts_.draw(c, vs, codec_.c_str(), vx64, base, kWhite, alpha256(tok::settingsValueFocused));
+    ok = draw_clipped(c, fonts_, ts, "codec", to64(tok::hubEdge), base, alpha256(tok::type_settingsItem_alpha),
+                      {0, top, (vx64 >> 6) - px(tok::gutter), top + h}) && ok;
+    if (!ok)
+        retry_ = true;
+}
+
 void BtPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     settle_swaps(now);
@@ -549,6 +572,8 @@ void BtPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
         retry_ = true;
     else if (pivot_ == Headphones)
         draw_headphones(c, now, hide_focus);
+    else if (pivot_ == Settings)
+        draw_settings(c, hide_focus);
     drawn_secs_ = bt_seconds(m_, now);
 }
 
@@ -732,6 +757,8 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
             return block_action();
         } else if (pivot_ == Pairing) {
             ring_action();
+        } else if (pivot_ == Settings) {
+            return Act::Codec;
         } else {
             headset_action(list_.focus_row());
         }
@@ -800,6 +827,8 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
                 return block_action();
         } else if (pivot_ == Pairing && PairingDraw::ring_hit(x, y)) {
             ring_action();
+        } else if (pivot_ == Settings && settings_hit(x, y)) {
+            return Act::Codec;
         }
         return Act::None;
     }

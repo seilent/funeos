@@ -391,6 +391,10 @@ private:
     void settings_act(SettingsPage::Act a, int64_t now);
     void settings_apply(int64_t now);
     void open_value_sheet(int64_t now);
+    void show_value_sheet(int64_t now, const std::string& title = "");
+    void open_codec_sheet(int64_t now);
+    bool codec_pending() const;
+    std::string codec_value() const;
     void value_menu(int keep, int64_t now);
     void value_step(int d, bool hold, int64_t now);
     void value_pick(int64_t now);

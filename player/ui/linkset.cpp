@@ -18,13 +18,14 @@ namespace kind = proto::val::ROW_KIND;
 namespace flag = proto::val::ROW_FLAG;
 using K = SettingsPage::Key;
 
-const char* kLinkPivots[] = {"output", "library", "display", "power", "system"};
+const char* kLinkPivots[] = {"output", "library", "display", "power", "system", "bluetooth"};
+constexpr int kBluetoothPivot = 5;
 const char* kUsbWords[] = {"storage", "dock", "audio"};
 const uint8_t kBandTypes[] = {proto::val::BAND_TYPE::off, proto::val::BAND_TYPE::peak, proto::val::BAND_TYPE::lowShelf,
                               proto::val::BAND_TYPE::highShelf};
 
 struct LiveRow {
-    SettingsPage::Pivot pivot;
+    int pivot;
     RowDesc d;
     std::string title, value;
 };
@@ -44,8 +45,11 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
             d.values.pop_back();
             d.words.pop_back();
         }
-        out.push_back({s.pivot, std::move(d), s.title, s.value});
+        out.push_back({(int)s.pivot, std::move(d), s.title, s.value});
     }
+    BtCodec c = info.bt_role == BtRole::Receiver ? p.bt_codec : p.bt_codec_headphones;
+    out.push_back({kBluetoothPivot, row_desc(K::BtCodec, info.bt_role), "codec",
+                   std::string(codec_word(c)) + (info.codec_pending ? " (pending)" : "")});
     return out;
 }
 
@@ -288,8 +292,6 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now)
         return prefs().usb_mode == (UsbMode)m ? 0 : (uint8_t)proto::err::busy;
     }
     case dk::btCodec: {
-        if (!board::kBtRows)
-            return proto::err::refused;
         BtRole r = b.has("role") ? (b.u("role") == proto::val::BT_ROLE::headphones ? BtRole::Headphones : BtRole::Receiver)
                                  : bt_.role;
         if (r != bt_.role)

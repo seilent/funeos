@@ -44,7 +44,7 @@ struct SettingsInfo {
 class SettingsPage {
 public:
     enum class Act {
-        None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, Codec, PairPhone, Sleep, Format, CompanionPair,
+        None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, Codec, Sleep, Format, CompanionPair,
         Size, KeyboardTest, Wifi, ValueSheet, FullScale
     };
     enum class Key : uint8_t {
@@ -56,7 +56,6 @@ public:
         Replaygain,
         Crossfade,
         Eq,
-        PairPhone,
         Folders,
         Folder,
         Rescan,
@@ -148,6 +147,7 @@ public:
     Values values(Key k) const;
     void set_index(Key k, int i);
     bool begin_pick(int64_t now);
+    bool begin_key_pick(Key k, int64_t now);
     bool pick_step(int i, int64_t now);
     Act pick(int i, int64_t now);
     void end_pick(bool revert, int64_t now);
@@ -197,7 +197,7 @@ private:
     void build(int64_t now, Key keep);
     void show_pivot(int p, int64_t now);
     void draw_motion(Canvas& c, int64_t now);
-    void begin_edit(int64_t now);
+    void begin_edit(int64_t now, Key k = Key::None);
     void end_edit(bool revert, int64_t now);
     Act apply_edit(int64_t now);
     Act activate(int64_t now);
@@ -243,7 +243,7 @@ private:
     std::vector<fx> tops_;
     fx content_h_ = 0;
     bool folders_open_ = false, about_open_ = false, clock_open_ = false;
-    bool editing_ = false;
+    bool editing_ = false, keyed_ = false;
     Key edit_key_ = Key::None;
     UsbMode usb_draft_ = UsbMode::Storage;
     UiSize size_draft_ = UiSize::Standard;

@@ -67,7 +67,6 @@ constexpr const char* kGadgetLun = "/sys/kernel/config/usb_gadget/adb_demo/funct
 constexpr bool kSdManaged = true;
 constexpr long kMemGateKb = 24576;
 constexpr bool kBtCleared = true;
-constexpr bool kBtRows = false;
 constexpr bool kCompanionCleared = true;
 constexpr const char* kMount = "/usr/data/mnt/sd_0";
 constexpr char kMkfs[] = "/sbin/mkdosfs";

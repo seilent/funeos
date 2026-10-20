@@ -68,7 +68,6 @@ constexpr const char* kGadgetLun = "/sys/class/android_usb/android0/f_mass_stora
 constexpr bool kSdManaged = true;
 constexpr long kMemGateKb = 24576;
 constexpr bool kBtCleared = true;
-constexpr bool kBtRows = true;
 constexpr bool kCompanionCleared = true;
 constexpr const char* kMount = "/mnt/sd_0";
 constexpr char kMkfs[] = "/bin/mkfs.fat";

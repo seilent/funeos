@@ -412,6 +412,7 @@ void App::select(int64_t now)
     } else if (strcmp(name, "bluetooth") == 0) {
         id = PageId::Bt;
         bt_page_.open(bt_.role == BtRole::Headphones ? BtPage::Headphones : BtPage::Phone, now);
+        bt_page_.set_codec(codec_value());
     } else if (focus_ != 0) {
         log_info("funeos: %s has no page yet\n", items_[focus_].name);
         return;
@@ -1646,14 +1647,8 @@ SettingsInfo App::settings_info() const
     i.bt_role = bt_.role;
     const BtDevice* d = bt_connected(bt_);
     i.headset = d && bt_.role == BtRole::Headphones;
-    i.codec_pending = bt_.role == BtRole::Receiver && bt_.codec_pending;
+    i.codec_pending = codec_pending();
     i.full_scale = player_ && player_->has_full_scale();
-    if (bt_.role == BtRole::Headphones && prefs().bt_codec_headphones != BtCodec::Auto) {
-        std::string want = lower(codec_word(prefs().bt_codec_headphones));
-        for (const BtPcm& c : bt_.pcms)
-            if (c.transport == "A2DP-source" && c.opened && lower(c.codec).rfind(want, 0) != 0)
-                i.codec_pending = true;
-    }
     i.version = version_;
     i.binary = binary_;
     i.root = root_;
@@ -1662,6 +1657,36 @@ SettingsInfo App::settings_info() const
     i.wifi_saved = wifi_send_ ? wifi_page_.model().saved_count : -1;
     i.sleep_left = sleep_at_ > now_ ? (int)((sleep_at_ - now_ + 59999) / 60000) : 0;
     return i;
+}
+
+bool App::codec_pending() const
+{
+    if (bt_.role == BtRole::Receiver)
+        return bt_.codec_pending;
+    if (prefs().bt_codec_headphones == BtCodec::Auto)
+        return false;
+    std::string want = lower(codec_word(prefs().bt_codec_headphones));
+    for (const BtPcm& c : bt_.pcms)
+        if (c.transport == "A2DP-source" && c.opened && lower(c.codec).rfind(want, 0) != 0)
+            return true;
+    return false;
+}
+
+std::string App::codec_value() const
+{
+    BtCodec c = bt_.role == BtRole::Receiver ? prefs().bt_codec : prefs().bt_codec_headphones;
+    return std::string(codec_word(c)) + (codec_pending() ? " (pending)" : "");
+}
+
+void App::open_codec_sheet(int64_t now)
+{
+    if (!page_settled() || over_ != Over::None)
+        return;
+    settings_.set_prefs(prefs(), now);
+    settings_.set_info(settings_info(), now);
+    if (!settings_.begin_key_pick(SettingsPage::Key::BtCodec, now))
+        return;
+    show_value_sheet(now, "codec");
 }
 
 void App::settings_act(SettingsPage::Act a, int64_t now)
@@ -1727,10 +1752,6 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         open_dialog(DialogKind::Format, format_mounted_ ? "format micro sd card?" : "the card did not mount",
                     {"format card", "keep card"}, 1, now);
         return;
-    case SettingsPage::Act::PairPhone:
-        bt_page_.open(BtPage::Pairing, now);
-        push_page(PageId::Bt, now);
-        return;
     case SettingsPage::Act::CompanionPair:
         if (phase_ != Phase::Page || over_ != Over::None)
             return;
@@ -1774,9 +1795,14 @@ void App::open_value_sheet(int64_t now)
 {
     if (!page_settled() || over_ != Over::None || !settings_.begin_pick(now))
         return;
+    show_value_sheet(now);
+}
+
+void App::show_value_sheet(int64_t now, const std::string& title)
+{
     sheet_ = SheetTarget{};
     sheet_.value = true;
-    sheet_.title = lower(settings_.title_of(settings_.edit_key()));
+    sheet_.title = title.empty() ? lower(settings_.title_of(settings_.edit_key())) : title;
     value_buf_ = 0;
     value_back_ = false;
     value_menu(-1, now);
@@ -3952,6 +3978,9 @@ void App::handle(Event e, int64_t now)
         case BtPage::Act::EqRename:
             open_eq_rename(now);
             break;
+        case BtPage::Act::Codec:
+            open_codec_sheet(now);
+            break;
         case BtPage::Act::None:
             break;
         }
@@ -4207,6 +4236,11 @@ void App::tick(int64_t now)
         pd_value_ = SettingsPage::Key::None;
         if (settings_.focus_on(k, now))
             open_value_sheet(now);
+    }
+    if (!stack_.empty() && top() == PageId::Bt) {
+        bt_page_.set_codec(codec_value());
+        if (over_ == Over::Sheet && sheet_.value)
+            settings_.set_info(settings_info(), now);
     }
     std::vector<std::pair<std::string, std::string>> notes = eqs_.take_notes();
     for (const auto& n : notes)

@@ -2348,13 +2348,22 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         auto has = [&](const std::vector<std::string>& v, const char* x) { return std::find(v.begin(), v.end(), x) != v.end(); };
         if (kind == "bt" || kind == "btsheet") {
             std::string pv = f.size() > 2 ? f[2] : "phone";
-            int pivot = pv == "pairing" ? 1 : pv == "headphones" ? 2 : 0;
+            int pivot = pv == "pairing" ? 1 : pv == "headphones" ? 2 : pv == "settings" ? 4 : 0;
             std::vector<std::string> fl = rest(3);
             if (kind == "btsheet") {
                 pivot = 2;
                 fl = {"headphones"};
             }
             model(0, has(fl, "pulse") ? std::vector<std::string>{"none"} : fl);
+            if (has(fl, "aptx") || has(fl, "ldac")) {
+                Prefs pr = shot_prefs.get();
+                if (has(fl, "aptx"))
+                    pr.bt_codec = BtCodec::Aptx;
+                if (has(fl, "ldac"))
+                    pr.bt_codec_headphones = BtCodec::Ldac;
+                shot_prefs.set(pr, 0);
+                app.set_prefs(&shot_prefs);
+            }
             key(900, Ev::KnobCw);
             key(1000, Ev::KnobSelect);
             if (has(fl, "t5")) {
@@ -2370,6 +2379,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 on.erase(std::remove(on.begin(), on.end(), std::string("pulse")), on.end());
                 model(2600, on);
                 end = 2600 + ms;
+            }
+            if (pivot == 4 && has(fl, "edit")) {
+                key(2600, Ev::KnobSelect);
+                key(2740, Ev::KnobCw);
+                end = 2740 + ms;
             }
             if (has(fl, "row")) {
                 knob(2600, 1);
@@ -2459,25 +2473,6 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                 app.bt_event(e, t);
                             }});
             end = 1000 + ms;
-        } else if (kind == "btset") {
-            std::vector<std::string> fl = rest(2);
-            model(0, fl);
-            int at = knob(1000, 4) + 120;
-            key(at, Ev::KnobSelect);
-            at += 1800;
-            using K = SettingsPage::Key;
-            K k = has(fl, "output") ? K::Output : has(fl, "pair") ? K::PairPhone : K::BtCodec;
-            acts.push_back({at, [&app, k](int t) { app.settings_page().focus_on(k, t); }});
-            if (has(fl, "edit")) {
-                key(at + 20, Ev::KnobSelect);
-                key(at + 140, Ev::KnobCw);
-                at += 140;
-            }
-            if (has(fl, "pair")) {
-                key(at + 20, Ev::KnobSelect);
-                at += 1800;
-            }
-            end = at + ms;
         } else if (kind == "btpair") {
             std::string how = f.size() > 2 ? f[2] : "idle";
             Prefs pr;

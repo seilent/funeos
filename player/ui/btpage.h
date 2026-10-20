@@ -20,8 +20,8 @@ namespace fd {
 
 class BtPage {
 public:
-    enum class Act { None, Back, NowPlaying, NoPhone, EqChanged, EqDelete, EqRename };
-    enum Pivot { Phone, Pairing, Headphones, Eq };
+    enum class Act { None, Back, NowPlaying, NoPhone, EqChanged, EqDelete, EqRename, Codec };
+    enum Pivot { Phone, Pairing, Headphones, Eq, Settings };
     struct HRow {
         std::string path, name, state;
         bool connected = false, search = false, found = false;
@@ -78,6 +78,14 @@ public:
         list_.reset_presses();
     }
     void invalidate() { dirty_ = true; }
+    void set_codec(const std::string& v)
+    {
+        if (v != codec_) {
+            codec_ = v;
+            dirty_ = true;
+        }
+    }
+    const std::string& codec() const { return codec_; }
     void land();
     int pivot() const { return pivot_; }
     bool switching() const { return m_.switching; }
@@ -126,6 +134,8 @@ private:
     void draw_phone(Canvas& c, int64_t now, bool hide_focus);
     void draw_pairing(Canvas& c, int64_t now);
     void draw_headphones(Canvas& c, int64_t now, bool hide_focus);
+    void draw_settings(Canvas& c, bool hide_focus);
+    bool settings_hit(fx x, fx y) const;
     void draw_motion(Canvas& c, int64_t now);
     bool text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
     Rect content_rect() const;
@@ -139,7 +149,7 @@ private:
     PivotMotion motion_;
     Surface scratch_;
     int pivot_ = Phone, from_pivot_ = Phone;
-    std::string name_, state_, path_;
+    std::string name_, state_, path_, codec_;
     BtPhone phone_;
     Swap state_swap_;
     std::map<std::string, Swap> head_swaps_;

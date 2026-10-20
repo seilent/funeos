@@ -276,11 +276,6 @@ void SettingsPage::build(int64_t now, Key keep)
         row(Key::DsdOutput, "dsd output", prefs_.dsd_output == DsdOutput::Pcm ? "pcm" : "dop", false);
     if (board::kHasDre)
         row(Key::Dre, "dre", prefs_.dre ? "on" : "off", false);
-    if (board::kBtRows) {
-        BtCodec cv = editing_ && edit_key_ == Key::BtCodec ? codec_draft_ : active_codec();
-        row(Key::BtCodec, "bluetooth codec", std::string(codec_word(cv)) + (info_.codec_pending ? " (pending)" : ""),
-            false);
-    }
     row(Key::SampleRate, "sample rate",
         info_.pcm_rate ? "auto " + std::to_string(info_.pcm_rate) + (info_.pcm_format == "DOP" ? " DOP" : "") : "auto",
         true);
@@ -291,8 +286,6 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::PlayThrough, "play through", play_through_word(prefs_.play_through), false);
     row(Key::Resume, "resume", resume_word(prefs_.resume), false);
     row(Key::AutoNp, "auto now playing", prefs_.auto_np ? "on" : "off", false);
-    if (board::kBtRows)
-        row(Key::PairPhone, "pair a phone", "", true);
     pv = Pivot::Library;
     row(Key::Folders, "library folders", "1 on", true);
     if (folders_open_)
@@ -406,7 +399,7 @@ void SettingsPage::build(int64_t now, Key keep)
         bar_from_ = bar_to_ = tops_[(size_t)focus_];
         bar_start_ = now - 1000000;
     }
-    if (editing_ && (focus_key() != edit_key_ || rows_[(size_t)focus_].read_only)) {
+    if (editing_ && !keyed_ && (focus_key() != edit_key_ || rows_[(size_t)focus_].read_only)) {
         if (row_kind(edit_key_) == RowKind::Live)
             end_pick(true, now);
         else
@@ -589,7 +582,7 @@ void SettingsPage::clamp_focus_to_view(int64_t now)
         set_focus(t, now, false);
 }
 
-void SettingsPage::begin_edit(int64_t now)
+void SettingsPage::begin_edit(int64_t now, Key k)
 {
     original_ = prefs_;
     usb_draft_ = prefs_.usb_mode;
@@ -597,7 +590,7 @@ void SettingsPage::begin_edit(int64_t now)
     codec_draft_ = active_codec();
     gain_draft_ = prefs_.output_gain;
     sleep_draft_ = step_in(row_steps(Key::Sleep), info_.sleep_left, 0);
-    edit_key_ = focus_key();
+    edit_key_ = k == Key::None ? focus_key() : k;
     if (edit_key_ >= Key::Year && edit_key_ <= Key::Minute)
         clock_ = local_of(info_.wall);
     editing_ = true;
@@ -609,6 +602,7 @@ void SettingsPage::end_edit(bool revert, int64_t now)
     if (!editing_)
         return;
     editing_ = false;
+    keyed_ = false;
     if (revert) {
         Prefs keep = prefs_;
         prefs_ = original_;
@@ -976,6 +970,15 @@ bool SettingsPage::begin_pick(int64_t now)
     return true;
 }
 
+bool SettingsPage::begin_key_pick(Key k, int64_t now)
+{
+    if (editing_ || row_kind(k) != RowKind::Draft)
+        return false;
+    keyed_ = true;
+    begin_edit(now, k);
+    return true;
+}
+
 bool SettingsPage::pick_step(int i, int64_t now)
 {
     if (!editing_ || row_kind(edit_key_) != RowKind::Live)
@@ -1210,8 +1213,6 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         return Act::UsbStorage;
     if (r.key == Key::Format)
         return Act::Format;
-    if (r.key == Key::PairPhone)
-        return Act::PairPhone;
     if (r.key == Key::CompanionPair)
         return Act::CompanionPair;
     if (r.key == Key::KeyboardTest)

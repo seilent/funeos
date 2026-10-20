@@ -1907,7 +1907,7 @@ within() { awk -v a="$1" -v b="$2" -v m="$3" 'BEGIN {exit !(b - a < m)}'; }
 script_env() { env -i HOME=/ FUNEOS_ROOT="$root" PATH="$bbdir" "$@"; }
 
 t_v1_wifi_helper() {
-    local t0 t1 out w u u2 m
+    local t0 t1 out w u u2 m c
     mkroot v1_wifi_helper
     wifi_root
     v1_gadget 13500000.otg_new ""
@@ -1947,6 +1947,30 @@ t_v1_wifi_helper() {
     expect "down with dead pids" eq "$(wifi_run down)" "down done"
     expect "down with dead pids: pid files removed" test ! -e "$root/run/funeos-wifi/wpa_supplicant.pid" -a ! -e "$root/run/funeos-wifi/udhcpc.pid"
     expect "the gadget untouched" test -z "$(find "$root/sys/kernel" -newer "$m")"
+    c=$root/data/funeos/wifi/wpa_supplicant.conf
+    printf 'ctrl_interface=/run/flatdap-wifi/ctrl\nupdate_config=1\nbss_max_count=64\n\nnetwork={\n\tssid="Test Home"\n\tpsk="not a real key"\n\tctrl_interface=/run/flatdap-wifi/ctrl\n}\n\nnetwork={\n\tssid="ctrl_interface=/run/flatdap-wifi/ctrl"\n\tkey_mgmt=NONE\n}\n' > "$c"
+    { echo "ctrl_interface=$root/run/funeos-wifi/ctrl"; tail -n +2 "$c"; } > "$root/ev/conf.want"
+    echo stale > "$c.seed.tmp"
+    expect "old ctrl conf: up done" eq "$(wifi_run up)" "up done"
+    expect "old ctrl conf: ctrl_interface follows the run dir, networks and indented lines kept" cmp -s "$c" "$root/ev/conf.want"
+    expect "old ctrl conf: still 600" eq "$(stat -c %a "$c")" 600
+    expect "old ctrl conf: stale temp file removed, none left" eq "$(ls "$root/data/funeos/wifi")" wpa_supplicant.conf
+    expect "old ctrl conf: rewrite logged" grep -q "conf: ctrl_interface $root/run/funeos-wifi/ctrl\$" "$root/tmp/funeos-wifi.log"
+    cp "$c" "$root/ev/conf.kept"
+    wifi_run down > /dev/null
+    expect "current ctrl conf: up done" eq "$(wifi_run up)" "up done"
+    expect "current ctrl conf: unchanged" cmp -s "$c" "$root/ev/conf.kept"
+    wifi_run down > /dev/null
+    printf 'ctrl_interface=%s\nupdate_config=1\nctrl_interface=/run/flatdap-wifi/ctrl\n\nnetwork={\n\tssid="Test Home"\n\tkey_mgmt=NONE\n}\n' "$root/run/funeos-wifi/ctrl" > "$c"
+    sed "s|^ctrl_interface=.*|ctrl_interface=$root/run/funeos-wifi/ctrl|" "$c" > "$root/ev/conf.want"
+    expect "two ctrl lines, the last old: up done" eq "$(wifi_run up)" "up done"
+    expect "two ctrl lines, the last old: both follow the run dir" cmp -s "$c" "$root/ev/conf.want"
+    wifi_run down > /dev/null
+    printf 'update_config=1\n\nnetwork={\n\tssid="Test Home"\n\tkey_mgmt=NONE\n}\n' > "$c"
+    cp "$c" "$root/ev/conf.kept"
+    wifi_run up > /dev/null
+    expect "no ctrl line: conf left as it is" cmp -s "$c" "$root/ev/conf.kept"
+    wifi_run down > /dev/null
     sed 's/udhcpc" -f -i/udhcpc" -i/' "$root/usr/libexec/funeos-wifi/funeos-wifi" > "$root/usr/libexec/funeos-wifi/nof"
     bb "$root/usr/libexec/funeos-wifi/nof" up > /dev/null
     u=$(grep "start udhcpc" "$root/tmp/funeos-wifi.log" | tail -n 1 | awk '{print $NF}')

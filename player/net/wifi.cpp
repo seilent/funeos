@@ -1053,7 +1053,7 @@ void Wifi::loop()
 {
     if (DIR* d = opendir(o_.run.c_str())) {
         while (dirent* e = readdir(d))
-            if (!strncmp(e->d_name, "funeos-", 8))
+            if (!strncmp(e->d_name, "funeos-", sizeof("funeos-") - 1))
                 unlink((o_.run + "/" + e->d_name).c_str());
         closedir(d);
     }

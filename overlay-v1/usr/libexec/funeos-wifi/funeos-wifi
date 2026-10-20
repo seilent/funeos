@@ -132,9 +132,23 @@ rf() {
 }
 
 seed() {
+    local t=$conf.seed.tmp last
     mkdir -p "$(dirname "$conf")"
     chmod 700 "$(dirname "$conf")"
-    [ -f "$conf" ] || printf 'ctrl_interface=%s/ctrl\nupdate_config=1\nbss_max_count=64\n' "$run" > "$conf"
+    rm -f "$t"
+    if [ ! -f "$conf" ]; then
+        printf 'ctrl_interface=%s/ctrl\nupdate_config=1\nbss_max_count=64\n' "$run" > "$conf"
+    else
+        last=$(grep '^ctrl_interface=' "$conf" | tail -n 1)
+        if [ -n "$last" ] && [ "$last" != "ctrl_interface=$run/ctrl" ]; then
+            if sed "s|^ctrl_interface=.*|ctrl_interface=$run/ctrl|" "$conf" > "$t" && sync && mv -f "$t" "$conf" && sync; then
+                say "conf: ctrl_interface $run/ctrl"
+            else
+                rm -f "$t"
+                say "conf: ctrl_interface rewrite failed"
+            fi
+        fi
+    fi
     chmod 600 "$conf"
 }
 

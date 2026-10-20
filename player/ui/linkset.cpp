@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <ctime>
+#include <iterator>
 #include <map>
 
 #include "../board/board.h"
@@ -19,6 +20,8 @@ using K = SettingsPage::Key;
 
 const char* kLinkPivots[] = {"output", "library", "display", "power", "system"};
 const char* kUsbWords[] = {"storage", "dock", "audio"};
+const uint8_t kBandTypes[] = {proto::val::BAND_TYPE::off, proto::val::BAND_TYPE::peak, proto::val::BAND_TYPE::lowShelf,
+                              proto::val::BAND_TYPE::highShelf};
 
 struct LiveRow {
     SettingsPage::Pivot pivot;
@@ -105,7 +108,7 @@ bool profile_of(const LinkField& f, EqProfileI& out)
         o = fresh;
         if (bb.has("type")) {
             uint64_t t = bb.u("type");
-            if (t > bt::highShelf)
+            if (std::find(std::begin(kBandTypes), std::end(kBandTypes), t) == std::end(kBandTypes))
                 return false;
             o.type = t == bt::off        ? fa::BandType::Off
                      : t == bt::lowShelf ? fa::BandType::LowShelf
@@ -318,12 +321,11 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now)
     }
 }
 
-uint8_t App::link_eq_set(const LinkBody& b, int64_t now)
+uint8_t App::link_eq_set(const LinkBody& b, int o, int64_t now)
 {
     link_cancel(now);
-    if (!b.has("output") || b.u("output") >= (uint64_t)kEqOutputs)
+    if (o < 0)
         return proto::err::badValue;
-    int o = (int)b.u("output");
     bool has_key = b.has("key");
     std::string key = b.str("key");
     const LinkField* ints = b.get("ints");
@@ -359,22 +361,21 @@ uint8_t App::link_eq_set(const LinkBody& b, int64_t now)
     return 0;
 }
 
-uint8_t App::link_eq_preset(const LinkBody& b, std::string& key, int64_t now)
+uint8_t App::link_eq_preset(const LinkBody& b, int o, std::string& key, int64_t now)
 {
     namespace op = proto::val::EQ_PRESET_OP;
     link_cancel(now);
     uint64_t what = b.u("op", UINT64_MAX);
     bool save = what == op::save, replace = b.u("replace") != 0;
     std::string name = b.str("name"), path = b.str("key");
-    if (what > op::rename)
+    if (what > op::rename || o == -1)
         return proto::err::badValue;
-    if (save ? !b.has("output") || b.u("output") >= (uint64_t)kEqOutputs
-             : !b.has("key") || (what == op::rename && !b.has("name")))
+    if (save ? o < 0 : !b.has("key") || (what == op::rename && !b.has("name")))
         return proto::err::badValue;
     if (save && b.has("name") && name.empty())
         return proto::err::badValue;
-    int o = save ? (int)b.u("output") : 0;
-    EqProfileI p = eqs_.custom(o);
+    int out = save ? o : 0;
+    EqProfileI p = eqs_.custom(out);
     const LinkField* ints = save ? b.get("ints") : nullptr;
     if (ints && !profile_of(*ints, p))
         return proto::err::badValue;
@@ -388,7 +389,7 @@ uint8_t App::link_eq_preset(const LinkBody& b, std::string& key, int64_t now)
     if (!listed)
         return proto::err::notFound;
     EqRefusal why = EqRefusal::None;
-    bool ok = save                ? eqs_.save_preset(o, p, name, replace, now, &why)
+    bool ok = save                ? eqs_.save_preset(out, p, name, replace, now, &why)
               : what == op::rename ? eqs_.rename_preset(path, name, now, replace, &why)
                                    : eqs_.delete_preset(path, now, &why);
     if (!ok) {
@@ -410,13 +411,13 @@ uint8_t App::link_eq_preset(const LinkBody& b, std::string& key, int64_t now)
             return proto::err::refused;
         }
     }
-    if (save && eqs_.graphic(o)) {
-        EqSnap snap = eqs_.snapshot(o);
+    if (save && eqs_.graphic(out)) {
+        EqSnap snap = eqs_.snapshot(out);
         snap.graphic = false;
-        eqs_.restore(o, snap, now);
+        eqs_.restore(out, snap, now);
     }
     if (save) {
-        key = eqs_.key(o);
+        key = eqs_.key(out);
     } else if (what == op::rename) {
         std::string to = eqs_.preset_taken(false, name, path);
         key = to.empty() ? path : to;
@@ -498,5 +499,15 @@ LinkEq App::link_eq(int o) const
     }
     return e;
 }
+
+std::vector<LinkEqSlot> App::link_eq_slots() const
+{
+    std::vector<LinkEqSlot> out;
+    for (int o = 0; o < kEqOutputs; o++)
+        out.push_back({eq_output_key(o), row_upper(eq_output_key(o))});
+    return out;
+}
+
+std::vector<uint8_t> App::link_band_types() const { return {std::begin(kBandTypes), std::end(kBandTypes)}; }
 
 }

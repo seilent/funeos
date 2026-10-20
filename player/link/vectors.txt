@@ -10,10 +10,12 @@ dec hello 0.body.minor 0
 dec hello 0.body.appVersion 0.1.0
 act hello accept
 vec hello_reply dev
-hex hello_reply 7400010101000104004644435002020001000302000c000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
-hex hello_reply 090200e0010a0400004000000b0400307500000c0400881300000d0800ff7f0000000000000e0400070000000f04000300000010040004000000
+hex hello_reply bc00010101000104004644435002020001000302000c000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
+hex hello_reply 090200e0010a0400004000000b0400307500000c0400881300000d0800ffff0000000000000e0400070000000f04000300000010040004000000111a00010a00
+hex hello_reply 6865616470686f6e6573020a004845414450484f4e4553111800010900626c7565746f6f7468020900424c5545544f4f54481201000012010001120100021201
+hex hello_reply 0003
 re hello_reply hello
-dec hello_reply 0.len 116
+dec hello_reply 0.len 188
 dec hello_reply 0.type HELLO
 dec hello_reply 0.flags 0x01
 dec hello_reply 0.seq 1
@@ -29,10 +31,18 @@ dec hello_reply 0.body.backdropH 480
 dec hello_reply 0.body.maxPayload 16384
 dec hello_reply 0.body.idleMs 30000
 dec hello_reply 0.body.busyMs 5000
-dec hello_reply 0.body.features 32767
+dec hello_reply 0.body.features 65535
 dec hello_reply 0.body.libRev 7
 dec hello_reply 0.body.settingsRev 3
 dec hello_reply 0.body.snapRev 4
+dec hello_reply 0.body.eqSlot[0].key headphones
+dec hello_reply 0.body.eqSlot[0].label HEADPHONES
+dec hello_reply 0.body.eqSlot[1].key bluetooth
+dec hello_reply 0.body.eqSlot[1].label BLUETOOTH
+dec hello_reply 0.body.bandTypes[0] off
+dec hello_reply 0.body.bandTypes[1] peak
+dec hello_reply 0.body.bandTypes[2] lowShelf
+dec hello_reply 0.body.bandTypes[3] highShelf
 act hello_reply accept
 vec ping app
 hex ping 000002040200

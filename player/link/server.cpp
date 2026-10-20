@@ -59,6 +59,11 @@ void LinkServer::open(int fd, const std::string& device, bool refused, int64_t n
     hello_.snap_rev = snap_rev_;
     refresh(now, false, false);
     hello_.settings_rev = settings_rev_;
+    if (feature(proto::feature::eq)) {
+        hello_.band_types = app_.link_band_types();
+        if (feature(proto::feature::eqSlots))
+            hello_.eq_slots = app_.link_eq_slots();
+    }
     p->s = std::make_unique<LinkSession>(fd, hello_, this, now);
     p->s->on_close([this](int f) { unwatch(f); });
     log_info("funeos: companion session %u from %s%s\n", p->gen, device.c_str(), refused ? ", refused" : "");
@@ -188,6 +193,8 @@ void LinkServer::state(Peer& p, int64_t now)
     LinkTime at = clock_();
     LinkWriter w;
     LinkSig s = app_.link_state(w, rev, at);
+    if (slots(p) && (size_t)s.eq_out < hello_.eq_slots.size())
+        w.str(proto::tag::STATE::eqSlot, hello_.eq_slots[(size_t)s.eq_out].key);
     w.u32(proto::tag::STATE::snapRev, snap_rev_);
     if (sig.card_free >= 0)
         w.u32(proto::tag::STATE::cardFreeMiB, (uint32_t)sig.card_free)
@@ -455,10 +462,15 @@ void LinkServer::push_eq(Peer& p, int o, int64_t now)
     namespace e = proto::tag::EqName;
     const LinkEq& q = eq_[o];
     size_t cap = (size_t)proto::maxPayload * proto::pageFillPct / 100;
-    size_t fixed = q.key.size() + q.ints.size() + 48, at = 0, used = 0;
+    size_t fixed = q.key.size() + q.ints.size() + 48 + (slots(p) ? hello_.eq_slots[(size_t)o].key.size() : 0), at = 0,
+           used = 0;
     auto page = [&](size_t from, size_t to) {
         LinkWriter w;
-        w.u8(t::output, (uint8_t)o).str(t::key, q.key);
+        if (slots(p))
+            w.str(t::slot, hello_.eq_slots[(size_t)o].key);
+        else
+            w.u8(t::output, (uint8_t)o);
+        w.str(t::key, q.key);
         for (size_t i = from; i < to; i++) {
             LinkWriter n;
             n.str(e::key, q.names[i].key).str(e::name, q.names[i].name);
@@ -481,6 +493,31 @@ void LinkServer::push_eq(Peer& p, int o, int64_t now)
     }
     page(at, q.names.size());
     p.eq[o] = eq_sig_[o];
+}
+
+bool LinkServer::slots(const Peer& p) const
+{
+    return feature(proto::feature::eqSlots) && p.s->app_bit(proto::feature::eqSlots) &&
+           hello_.eq_slots.size() >= (size_t)kEqOutputs;
+}
+
+int LinkServer::eq_out(const Peer& p, const LinkBody& b) const
+{
+    if (!slots(p)) {
+        if (b.has("slot"))
+            return -1;
+        if (!b.has("output"))
+            return -2;
+        return b.u("output") < (uint64_t)kEqOutputs ? (int)b.u("output") : -1;
+    }
+    if (b.has("output"))
+        return -1;
+    if (!b.has("slot"))
+        return -2;
+    for (size_t i = 0; i < hello_.eq_slots.size() && i < (size_t)kEqOutputs; i++)
+        if (hello_.eq_slots[i].key == b.str("slot"))
+            return (int)i;
+    return -1;
 }
 
 void LinkServer::settings(Peer& p, int64_t now)
@@ -531,12 +568,12 @@ void LinkServer::settings_command(Peer& p, LinkCommand& c, int64_t now)
     else if (!p.refused && c.type == m::DRAFT)
         code = app_.link_draft(c.body, pending, now);
     else if (!p.refused && c.type == m::EQ_SET)
-        code = app_.link_eq_set(c.body, now);
+        code = app_.link_eq_set(c.body, eq_out(p, c.body), now);
     else if (!p.refused)
-        code = app_.link_eq_preset(c.body, key, now);
+        code = app_.link_eq_preset(c.body, eq_out(p, c.body), key, now);
     refresh(now, false, c.type == m::DRAFT);
     if (!code && c.type == m::EQ_SET)
-        push_eq(p, (int)c.body.u("output"), now);
+        push_eq(p, eq_out(p, c.body), now);
     for (int o = 0; o < 2 && !code && c.type == m::EQ_PRESET; o++)
         push_eq(p, o, now);
     settings(p, now);
@@ -769,7 +806,7 @@ uint64_t link_features(bool art)
 {
     namespace f = proto::feature;
     uint64_t m = 1ull << f::settings | 1ull << f::eq | 1ull << f::library | 1ull << f::queue | 1ull << f::clockAuto |
-                 1ull << f::eqPresets | 1ull << f::stateClock;
+                 1ull << f::eqPresets | 1ull << f::stateClock | 1ull << f::eqSlots;
     if (art)
         m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock |
              1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin;

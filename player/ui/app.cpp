@@ -5702,6 +5702,7 @@ LinkSig App::link_sig(int64_t now) const
     }
     s.output = phone_.active ? proto::val::OUTPUT::phoneReceiver
                              : bt_sending_ ? proto::val::OUTPUT::btHeadset : proto::val::OUTPUT::wired;
+    s.eq_out = eq_output();
     if (player_) {
         s.volume = player_->volume();
         s.max_volume = player_->volume_cap();

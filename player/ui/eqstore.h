@@ -70,6 +70,7 @@ EqProfileI eq_flat();
 EqProfileI eq_fresh();
 bool eq_same_sound(const EqProfileI& a, const EqProfileI& b);
 bool eq_in_range(const EqProfileI& p);
+const char* eq_output_key(int out);
 EqProfileI eq_from(const fa::EqProfile& p);
 fa::EqProfile eq_to(const EqProfileI& p);
 std::string eq_custom_text(const EqProfileI& p);

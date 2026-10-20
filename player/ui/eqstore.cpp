@@ -215,6 +215,8 @@ bool eq_in_range(const EqProfileI& p)
     return true;
 }
 
+const char* eq_output_key(int out) { return kOutNames[out]; }
+
 EqProfileI eq_from(const fa::EqProfile& p)
 {
     EqProfileI out;

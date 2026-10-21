@@ -108,7 +108,7 @@ struct BtSettings {
     BtCodec receiver_codec = BtCodec::Auto, headphones_codec = BtCodec::Auto;
     std::string last_phone, last_headset, last_phone_name;
     int volume = 0, volume_cap = 255;
-    bool live = false, companion = false, ldac_sink = false, fast = true, output_bt = true;
+    bool live = false, companion = false, ldac_sink = false, fast = true, output_bt = true, report_ready = false;
     std::string companion_phone;
 };
 
@@ -232,8 +232,8 @@ private:
     struct Write {
         uint32_t id = 0;
         int64_t at = -1000000;
-        int pending = -1, sent = -1;
-        bool settle = false, arm = false, retry = false, retried = false;
+        int pending = -1, sent = -1, written = -1;
+        bool settle = false, arm = false, armed = false, retry = false, retried = false;
         std::vector<uint8_t> last;
     };
 
@@ -336,7 +336,7 @@ private:
     std::deque<int64_t> restarts_;
     BtRow row_ = BtRow::Init;
     int fails_ = 0;
-    bool suspended_ = false, ldac_sink_ = false;
+    bool suspended_ = false, ldac_sink_ = false, report_ready_ = false;
     int64_t redo_at_ = -1, adapter_deadline_ = -1, poll_at_ = -1;
     Run run_;
     int unknown_acl_ = 0;

@@ -3585,6 +3585,7 @@ int main(int argc, char** argv)
         bo.settings.volume_cap = player.volume_cap();
         bo.settings.ldac_sink = board::kLdacSink && access((dev_dir + "/noldac").c_str(), F_OK) != 0;
         bo.settings.fast = access((dev_dir + "/nofastconn").c_str(), F_OK) != 0;
+        bo.settings.report_ready = access((dev_dir + "/btreport").c_str(), F_OK) == 0;
         if (bo.companion_only) {
             bo.settings.role = BtRole::Receiver;
             bo.settings.live = false;

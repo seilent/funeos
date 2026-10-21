@@ -121,6 +121,7 @@ BtCore::BtCore(BtPort& port, const BtSettings& s, std::function<int64_t(int64_t)
     m_.companion = s.companion;
     m_.companion_phone = s.companion ? s.companion_phone : "";
     ldac_sink_ = s.ldac_sink;
+    report_ready_ = s.report_ready;
 }
 
 bool BtCore::candidate(const BtDevice& d) const
@@ -2301,8 +2302,6 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
     if (v.empty() || (sink_gated() && c.transport == "A2DP-sink"))
         return;
     Write& w = writes_[c.path];
-    if (v == w.last)
-        return;
     auto level = [](const std::vector<uint8_t>& bytes) {
         int peak = 0;
         for (uint8_t b : bytes)
@@ -2310,8 +2309,22 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
         return peak;
     };
     int peak = level(v);
+    bool inside = now - w.at < kBtVolumeSettleMs;
+    bool near = w.settle && inside && std::abs(peak - level(w.last)) <= kBtSettleV;
+    bool echo = w.armed && inside && w.written >= 0 && std::abs(peak - w.written) <= kBtSettleV;
+    if (echo && !c.volume_ready && c.transport == "A2DP-source") {
+        log_info("funeos: bluetooth volume report matches the write%s\n", report_ready_ ? ", ready" : "");
+        if (report_ready_) {
+            c.volume_ready = true;
+            dirty_ = true;
+        }
+    }
+    if (echo || !inside)
+        w.armed = false;
+    if (v == w.last)
+        return;
     int n = c.transport == "A2DP-source" ? to_n(peak) : to_n(peak, m_.volume_cap);
-    bool settled = w.settle && now - w.at < kBtVolumeSettleMs && std::abs(peak - level(w.last)) <= kBtSettleV;
+    bool settled = near;
     w.settle = false;
     w.last = v;
     if (settled)
@@ -2359,7 +2372,8 @@ void BtCore::write_volume(int64_t now)
         w.pending = -1;
         w.at = now;
         w.settle = true;
-        w.arm = !c.volume_ready;
+        w.arm = w.armed = !c.volume_ready;
+        w.written = w.last.empty() ? -1 : (w.last[0] & 0x80) ? 0 : (int)(w.last[0] & 0x7f);
         w.id = set(kBluealsa, c.path, "org.bluealsa.PCM1", "Volume", BtArg::var(w.last));
     }
 }

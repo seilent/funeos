@@ -92,6 +92,7 @@ Touch, on both devices:
 | Input | Action |
 |---|---|
 | Tap | Select |
+| Swipe left or right on now playing | Next or previous track |
 | Progress line on now playing | Tap or drag to seek |
 | Play ring on home | Shuffle the library |
 | Heart on now playing | Add or remove the favorite |

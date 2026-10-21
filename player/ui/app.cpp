@@ -251,6 +251,7 @@ void App::show_quickplay(bool front, int64_t now)
     if (phase_ != Phase::Home || over_ != Over::None || pan_moving_ || front == qp_front_ ||
         (front && !prefs().quickplay))
         return;
+    turns_++;
     toast_.hide();
     if (front)
         qp_.ensure_visible(now, 0);
@@ -668,6 +669,7 @@ void App::push_page(PageId id, int64_t now)
 {
     if ((phase_ != Phase::Page && phase_ != Phase::Np) || over_ != Over::None)
         return;
+    turns_++;
     kbd_.close();
     cancel_touch();
     toast_.hide();
@@ -689,6 +691,7 @@ void App::pop_page(int64_t now)
 {
     if (stack_.empty())
         return;
+    turns_++;
     kbd_.close();
     if (over_ == Over::Keyboard) {
         over_ = Over::None;
@@ -3173,6 +3176,7 @@ void App::cancel_touch()
     touch_item_ = -1;
     row_lp_ = -1;
     hdr_hold_at_ = -1;
+    swipe_.cancel();
 }
 
 void App::hold_presses(int64_t now)
@@ -4543,6 +4547,9 @@ void App::event(const Event& e, int64_t now)
     if (hdr_hold_at_ >= 0 && !(tap && e.tap_at < hdr_hold_at_) &&
         !(e.kind == Ev::TouchMove && touch_tap(hdr_x_, hdr_y_, e.x, e.y)))
         hdr_hold_at_ = -1;
+    bool touch = e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp;
+    if (touch)
+        swipe_seen_ = swipe_watched_ = false;
     handle(e, now);
     if (arm && exit_ready()) {
         exit_hold_ = true;
@@ -4555,6 +4562,8 @@ void App::event(const Event& e, int64_t now)
         hdr_x_ = e.x;
         hdr_y_ = e.y;
     }
+    if (touch && !swipe_watched_)
+        swipe_watch(e, now);
     bt_scope_edge(now);
     usb_dac_edge(now);
 }
@@ -4802,14 +4811,16 @@ void App::handle(Event e, int64_t now)
     }
     if (np_hold(e, now) || pivot_key(e, now) || phone_key(e))
         return;
-    bool dac = in_stack(PageId::UsbDac) || usb_dac_scope();
+    bool dac = dac_held();
     switch (e.kind) {
     case Ev::Play:
     case Ev::PlayPrev:
-    case Ev::Prev:
-    case Ev::Next:
         if (!dac)
             transport(e, now);
+        return;
+    case Ev::Prev:
+    case Ev::Next:
+        np_skip(e, now);
         return;
     case Ev::PlayHold:
         if (over_ == Over::None && !storage_)
@@ -4893,6 +4904,8 @@ void App::handle(Event e, int64_t now)
     }
     if (phase_ == Phase::Home && pan_moving_)
         return;
+    if (touch)
+        swipe_seen_ = true;
     if (phase_ == Phase::Home && qp_front_) {
         quickplay_event(e, now);
         return;
@@ -5624,6 +5637,7 @@ void App::open_now_playing(int64_t now)
         return;
     if (phase_ == Phase::Page && top() == PageId::Bt)
         bt_page_.eq_pane().confirm();
+    turns_++;
     toast_.hide();
     cancel_touch();
     snapshot_page(now, false);
@@ -5644,6 +5658,7 @@ void App::close_now_playing(int64_t now)
 {
     if (phase_ != Phase::Np || over_ != Over::None)
         return;
+    turns_++;
     var_at_ = -1;
     stack_.pop_back();
     snapshot_page(now, false);
@@ -6898,6 +6913,57 @@ bool App::pivot_key(const Event& e, int64_t now)
         return true;
     }
     return pivot_page(top()) && switch_pivot_of(top(), d, now);
+}
+
+bool App::dac_held() const { return in_stack(PageId::UsbDac) || usb_dac_scope(); }
+
+void App::np_skip(const Event& e, int64_t now)
+{
+    if (!phone_key(e) && !dac_held())
+        transport(e, now);
+}
+
+bool App::swipe_ok()
+{
+    if (phase_ == Phase::Np)
+        return !np_.seeking();
+    return false;
+}
+
+void App::swipe_watch(const Event& e, int64_t now)
+{
+    swipe_watched_ = true;
+    if (e.kind == Ev::TouchDown) {
+        swipe_.reset();
+        if (!swipe_seen_ || pd_arm_ || !page_settled() || !swipe_ok() ||
+            (phase_ == Phase::Np && np_.seek_band_hit(e.x, e.y)))
+            return;
+        swipe_.arm(e.x, e.y);
+        swipe_phase_ = phase_;
+        swipe_variant_ = np_.variant();
+        swipe_qp_ = qp_front_;
+        swipe_turns_ = turns_;
+        return;
+    }
+    if (!swipe_seen_)
+        swipe_.cancel();
+    if (e.kind == Ev::TouchMove) {
+        if (swipe_.move(e.x, e.y) && !swipe_ok())
+            swipe_.cancel();
+        return;
+    }
+    Swipe s = swipe_.up(e.x, e.y);
+    if (s == Swipe::None || over_ != Over::None || saver_touch_ || !page_settled() || phase_ != swipe_phase_ ||
+        np_.variant() != swipe_variant_ || qp_front_ != swipe_qp_ || turns_ != swipe_turns_ || !swipe_ok())
+        return;
+    swipe_act(s, now);
+}
+
+void App::swipe_act(Swipe s, int64_t now)
+{
+    int d = s == Swipe::Left ? 1 : -1;
+    if (phase_ == Phase::Np)
+        np_skip({d > 0 ? Ev::Next : Ev::Prev, now}, now);
 }
 
 void App::home_pan(int d, int64_t now)

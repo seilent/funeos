@@ -481,11 +481,4 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
     return ok;
 }
 
-bool touch_tap(fx x0, fx y0, fx x1, fx y1)
-{
-    int64_t dx = (int64_t)x1 - x0, dy = (int64_t)y1 - y0;
-    int64_t slop = tok::touchSlop;
-    return dx * dx + dy * dy <= slop * slop;
-}
-
 }

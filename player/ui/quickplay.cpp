@@ -328,7 +328,7 @@ Quickplay::Act Quickplay::event(const Event& e, int64_t now)
         if (dx * dx + dy * dy <= slop * slop)
             return Act::None;
         press_.cancel(now);
-        if ((dy < 0 ? -dy : dy) < (dx < 0 ? -dx : dx)) {
+        if (axis_of(dx, dy) == Axis::Horizontal) {
             down_ = false;
             return Act::None;
         }

@@ -120,6 +120,7 @@ public:
     void cancel_touch()
     {
         touch_content_ = false;
+        touch_x_ = touch_y_ = INT32_MIN / 2;
         panes_[pivot_].cancel();
     }
     void hold_presses(int64_t now) { panes_[pivot_].hold_presses(now); }

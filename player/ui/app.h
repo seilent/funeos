@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "../core/gesture.h"
 #include "../core/input.h"
 #include "../core/press.h"
 #include "../core/tween.h"
@@ -240,6 +241,11 @@ public:
     bool lyrics_hold() const;
     int64_t saver_line_due() const;
 #ifndef FD_ALSA
+    void shot_full_redraw()
+    {
+        menu_stale_ = peek_stale_ = true;
+        full_redraw();
+    }
     void shot_lyrics(Lyrics l, bool mode);
     void shot_plain_middle();
     void shot_np_text(const std::string& title, const std::string& next, bool set_next)
@@ -295,6 +301,7 @@ public:
         return storage_ && (storage_form_ == StoreForm::WorkingUsb || storage_form_ == StoreForm::WorkingCard);
     }
     bool quickplay_front() const { return qp_front_; }
+    bool page_idle(PageId id, int64_t now) const;
     bool saver_shown() const { return saver_.shown(); }
     const Saver& saver() const { return saver_; }
     void show_quickplay(bool front, int64_t now);
@@ -416,7 +423,6 @@ private:
     void render_page(PageId id, Canvas& c, int64_t now, fx fly, bool hide_focus);
     Rect update_page(PageId id, Canvas& c, int64_t now);
     bool page_animating(PageId id, int64_t now) const;
-    bool page_idle(PageId id, int64_t now) const;
     void push_page(PageId id, int64_t now);
     void pop_page(int64_t now);
     enum class Turn { In80, In50, Out50, Out80 };
@@ -637,6 +643,11 @@ private:
     bool turn_target(PageId& id) const;
     bool switch_pivot_of(PageId id, int d, int64_t now);
     void home_pan(int d, int64_t now);
+    bool dac_held() const;
+    void np_skip(const Event& e, int64_t now);
+    bool swipe_ok();
+    void swipe_watch(const Event& e, int64_t now);
+    void swipe_act(Swipe s, int64_t now);
     void refresh_bt_sub(int64_t now);
     void bt_scope_edge(int64_t now);
     void bt_want(bool page);
@@ -755,6 +766,10 @@ private:
     SettingsPage::Key pd_value_ = SettingsPage::Key::None;
     fx pd_x_ = 0, pd_y_ = 0;
     int64_t pd_at_ = 0;
+    Gesture swipe_;
+    bool swipe_seen_ = false, swipe_watched_ = false, swipe_variant_ = false, swipe_qp_ = false;
+    Phase swipe_phase_ = Phase::Home;
+    uint32_t turns_ = 0, swipe_turns_ = 0;
     Toast toast_;
     bool off_ = false, black_pending_ = false, led_ok_ = false;
     SleepFacts sleep_facts_;

@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "../core/fx.h"
+#include "../core/gesture.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
@@ -74,7 +75,6 @@ bool draw_settings_row(Canvas& c, Fonts& f, const std::string& title, const std:
 Zoom tile_zoom(Rect t, fx press);
 void draw_art_tile(Canvas& c, const Image* img, Rect t, int border, const Zoom& z);
 void draw_letter_tile(Canvas& c, Rect t, int border, int border_a, const Zoom& z);
-bool touch_tap(fx x0, fx y0, fx x1, fx y1);
 
 enum class PlayState { None, Playing, Paused };
 Rect status_rect();

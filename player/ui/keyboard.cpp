@@ -79,7 +79,7 @@ KbDir kb_dir(fx dx, fx dy)
     int64_t x = dx, y = dy, slop = tok::touchSlop;
     if (x * x + y * y <= slop * slop)
         return KbDir::Tap;
-    if ((y < 0 ? -y : y) < (x < 0 ? -x : x))
+    if (axis_of(x, y) == Axis::Horizontal)
         return x < 0 ? KbDir::Left : KbDir::Right;
     return y < 0 ? KbDir::Up : KbDir::Down;
 }

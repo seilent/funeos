@@ -619,3 +619,4 @@ large.npNextPitch 23 u
 large.npAlbumPitch 31 u
 wifi.levelHigh -60 dbm
 wifi.levelMid -70 dbm
+gesture.swipe 45 u

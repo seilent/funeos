@@ -1069,6 +1069,10 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
             int64_t slop = tok::touchSlop;
             if (dx * dx + dy * dy <= slop * slop)
                 return Act::None;
+            if (axis_of(dx, dy) == Axis::Horizontal) {
+                plain_down_ = false;
+                return Act::None;
+            }
             plain_drag_ = true;
             plain_scroll_.begin(e.y);
         }
@@ -1116,6 +1120,12 @@ int64_t NowPlaying::seek_target() const
 {
     fx x = std::clamp(seek_x_, tok::npTextX, tok::npTextX + tok::npArt);
     return (int64_t)shown_.dur * (x - tok::npTextX) / tok::npArt;
+}
+
+bool NowPlaying::seek_band_hit(fx x, fx y) const
+{
+    return !lyrics_shown() && !variant_ && player_ && shown_.track != kNone && shown_.dur > 0 &&
+           x >= tok::npSeekBandX0 && x < tok::npSeekBandX1 && y >= tok::npProgressY && y < tok::npSeekBandBottom;
 }
 
 bool NowPlaying::title_pressed() const
@@ -1185,8 +1195,7 @@ NowPlaying::Act NowPlaying::event(const Event& e, int64_t now)
         return lyrics_event(e, now);
     switch (e.kind) {
     case Ev::TouchDown: {
-        if (!variant_ && player_ && shown_.track != kNone && shown_.dur > 0 && e.x >= tok::npSeekBandX0 &&
-            e.x < tok::npSeekBandX1 && e.y >= tok::npProgressY && e.y < tok::npSeekBandBottom) {
+        if (seek_band_hit(e.x, e.y)) {
             seeking_ = seek_dirty_ = true;
             seek_x_ = e.x;
             seek_track_ = shown_.track;

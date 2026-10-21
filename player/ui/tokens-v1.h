@@ -632,8 +632,9 @@ inline constexpr Token kTokens[] = {
     {"large.npAlbumPitch", "31", "u", 2031616},
     {"wifi.levelHigh", "-60", "dbm", -3932160},
     {"wifi.levelMid", "-70", "dbm", -4587520},
+    {"gesture.swipe", "45", "u", 2949120},
 };
-inline constexpr int kTokenCount = 621;
+inline constexpr int kTokenCount = 622;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -1256,5 +1257,6 @@ inline constexpr int32_t large_npNextPitch = (int32_t)kTokens[617].num;
 inline constexpr int32_t large_npAlbumPitch = (int32_t)kTokens[618].num;
 inline constexpr int32_t wifi_levelHigh = (int32_t)kTokens[619].num;
 inline constexpr int32_t wifi_levelMid = (int32_t)kTokens[620].num;
+inline constexpr int32_t gesture_swipe = (int32_t)kTokens[621].num;
 
 }

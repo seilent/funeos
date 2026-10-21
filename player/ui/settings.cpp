@@ -1301,7 +1301,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
             clamp_focus_to_view(now);
         } else if (!touch_tap(down_x_, down_y_, e.x, e.y)) {
             int64_t dx = (int64_t)e.x - down_x_, dy = (int64_t)e.y - down_y_;
-            if (editing_ || (dy < 0 ? -dy : dy) < (dx < 0 ? -dx : dx)) {
+            if (editing_ || axis_of(dx, dy) == Axis::Horizontal) {
                 down_ = false;
                 return Act::None;
             }

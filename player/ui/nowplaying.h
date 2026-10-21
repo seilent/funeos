@@ -65,6 +65,7 @@ public:
         seeking_ = false;
     }
     bool seeking() const { return seeking_; }
+    bool seek_band_hit(fx x, fx y) const;
     int64_t seek_target() const;
     void shuffle_key(int64_t now);
     void repeat_key(int64_t now);

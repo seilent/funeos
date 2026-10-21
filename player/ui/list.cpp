@@ -2,13 +2,13 @@
 
 #include <algorithm>
 
+#include "../core/gesture.h"
+
 namespace fd {
 
 namespace {
 
 constexpr int ms_of(fx t) { return t >> kFxBits; }
-
-int64_t abs64(int64_t v) { return v < 0 ? -v : v; }
 
 }
 
@@ -250,7 +250,7 @@ void ListView::move_touch(fx x, fx y, int64_t now)
     if (dx * dx + dy * dy <= slop * slop)
         return;
     press_.cancel(now);
-    if (abs64(dy) < abs64(dx)) {
+    if (axis_of(dx, dy) == Axis::Horizontal) {
         down_ = false;
         return;
     }

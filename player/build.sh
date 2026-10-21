@@ -580,6 +580,13 @@ wifi_list=(wifi:500:row wifi:500:starting wifi:500:scanning wifi:500:none wifi:5
     nav:500:volhold hub:songs:1100 settings:1200:pivot:3:sleepflag settings:500:editkey:whenidle
     settings:500:editkey:whenidle:2 nav:500:power:sleepflag "${wifi_list[@]}")
 
+rate_list=(settings:500:rate:44100:pcm settings:500:rate:352800:dop settings:500:rate:705600:dop settings:500:rate:384000:pcm
+    settings:500:rate:768000:pcm settings:500:rate:705600:dop:unf settings:500:rate:44100:pcm:unf)
+row_list=(settings:500:row:btnp settings:500:row:eq settings:500:row:sleep999 settings:500:row:sleep9)
+shot_list+=("${row_list[@]}")
+[[ $board == ap80 ]] && shot_list+=(settings:500:rate:352800:pcm)
+[[ $board == v1 ]] && shot_list+=("${rate_list[@]}" settings:150:rate:705600:dop:swap settings:450:rate:705600:dop:swap)
+
 lymode_list=(lymode:1000:short lymode:1000:long lymode:1000:cjk lymode:1000:accent lymode:1000:before lymode:1000:none
     lymode:1000:idtag lymode:1000:pending lymode:1000:plain settings:500:editkey:saverlyrics:1)
 lydim_list=(lydim:1000:short lydim:1000:plain lydim:1000:t10 lydim:40:enter lydim:40:leave lydim:1000:short:off
@@ -657,7 +664,8 @@ large_list=()
     nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard kb:500:kana kb:500:kanapetal "${wifi_list[@]}")
 
 [[ $board == v1 ]] && large_list+=("${search_list[@]}" "${lymode_list[@]}" "${lyind_list[@]}" "${lydim_list[@]}" "${lycue_list[@]}" "${lyslide_list[@]}"
-    "${ringpress_list[@]}" "${rowpress_large[@]}" "${pd_list[@]}" "${usbdac_list[@]}")
+    "${ringpress_list[@]}" "${rowpress_large[@]}" "${pd_list[@]}" "${usbdac_list[@]}" "${rate_list[@]}" "${row_list[@]}"
+    settings:150:rate:44100:pcm:swap settings:450:rate:44100:pcm:swap)
 
 big_list=(big-songs-9995=hub:songs:@#9997 big-songs-11110=hub:songs:@#11109 big-songs-4440=hub:songs:@#4439
     big-songs-end-play=hub:songs:@end:play big-album=album:2500:1:@end big-artist-songs=artist:2500:1:@end:songs

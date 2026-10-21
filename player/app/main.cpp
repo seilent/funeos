@@ -1266,6 +1266,51 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 key(at + 500, Ev::KnobCw);
                 at += 500;
             }
+        } else if (how == "row") {
+            std::string which = f.size() > 3 ? f[3] : "";
+            K fk = K::Output;
+            if (which == "eq") {
+                std::string path = dirs.root + "/EQ/Sennheiser HD 800 S Oratory1990 ParametricEQ.txt";
+                const std::string text = "Preamp: -3.0 dB\nFilter 1: ON PK Fc 2400 Hz Gain -3.0 dB Q 1.41\n";
+                write_atomic(path, text.data(), text.size());
+                acts.push_back({at - 100, [&app, path](int t) {
+                                    EqStore& st = app.eq_store();
+                                    st.relist(true);
+                                    while (st.listing()) {
+                                        usleep(1000);
+                                        app.tick(t);
+                                    }
+                                    EqSnap s = st.snapshot(0);
+                                    s.key = path;
+                                    st.restore(0, s, t);
+                                }});
+                fk = K::Eq;
+            } else if (which == "sleep999" || which == "sleep9") {
+                int m = which == "sleep9" ? 9 : 999;
+                acts.push_back({at - 100, [&app, m](int t) { app.start_sleep(m, t); }});
+                fk = K::Sleep;
+            } else if (which == "btnp") {
+                Prefs pr = shot_prefs.get();
+                pr.output = OutputPref::Bluetooth;
+                shot_prefs.set(pr, 0);
+                app.set_prefs(&shot_prefs);
+            } else {
+                fprintf(stderr, "shot: unknown settings row %s\n", which.c_str());
+                return 2;
+            }
+            acts.push_back({at, [&app, fk](int t) { app.settings_page().focus_on(fk, t); }});
+            at += 600;
+        } else if (how == "rate") {
+            uint32_t rate = (uint32_t)num(3, 44100);
+            bool dop = f.size() > 4 && f[4] == "dop";
+            std::string mode = f.size() > 5 ? f[5] : "";
+            at = std::max(at, 3000);
+            int out_at = mode == "swap" ? at + 1000 : 700;
+            acts.push_back({600, [&player](int) { player.play({0}, 0); }});
+            acts.push_back({out_at, [&player, rate, dop](int) { player.shot_output(rate, fa::OutFormat::S24, dop); }});
+            K fk = mode == "unf" ? K::Replaygain : K::SampleRate;
+            acts.push_back({at, [&app, fk](int t) { app.settings_page().focus_on(fk, t); }});
+            at = mode == "swap" ? out_at : at + 600;
         } else if (how == "sleep") {
             open(at, K::Sleep);
             key(at + 500, Ev::KnobCcw);
@@ -2972,7 +3017,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N[:play]]], "
                         "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
-                        "settings:MS[:N|edit[:N]|editkey:ROW[:N]|accent|folders|about|clock|type:STATE|bottom|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
+                        "settings:MS[:N|edit[:N]|editkey:ROW[:N]|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
                         "playlists:MS[:N|sheet|none], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play], history:MS[:N[:play]|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs[:play]]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]]], props:MS:DIR[+DIR...][:row|np], "

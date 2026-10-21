@@ -319,18 +319,61 @@ void draw_focus_bar(Canvas& c, int y, fx pitch)
     c.fill({x, y, x + px(tok::focus_barWidth), y + px(pitch)}, kWhite);
 }
 
-bool draw_settings_row(Canvas& c, Fonts& f, const std::string& title, const std::string& value, int top, fx focus)
+std::vector<std::string> settings_value_lines(Fonts& f, const std::string& title, const std::string& value)
+{
+    TextStyle ts = sz().settingsItem.style(), vs = sz().settingsValue.style();
+    int right64 = to64(tok::canvasW - tok::hubEdge), end64 = to64(tok::hubEdge) + f.width64(ts, title.c_str());
+    auto fits = [&](int w64) { return end64 + (px(tok::gutter) << 6) + w64 <= right64; };
+    if (fits(f.width64(vs, value.c_str())))
+        return {value};
+    std::vector<std::string> best{value};
+    int narrow = 0;
+    for (size_t sp = value.find(' '); sp != std::string::npos; sp = value.find(' ', sp + 1)) {
+        std::string l0 = value.substr(0, sp), l1 = value.substr(sp + 1);
+        if (l0.empty() || l1.empty() || l0.back() == ' ' || l1[0] == ' ')
+            continue;
+        int w = std::max(f.width64(vs, l0.c_str()), f.width64(vs, l1.c_str()));
+        if (fits(w) && (best.size() < 2 || w < narrow)) {
+            narrow = w;
+            best = {l0, l1};
+        }
+    }
+    return best;
+}
+
+bool draw_settings_value(Canvas& c, Fonts& f, const std::string& title, const std::string& value, int top, uint32_t rgb,
+                         int a256, int& clip_x)
 {
     int h = px(sz().settingsPitch);
     TextStyle ts = sz().settingsItem.style(), vs = sz().settingsValue.style();
+    int right64 = to64(tok::canvasW - tok::hubEdge);
+    std::vector<std::string> lines = settings_value_lines(f, title, value);
+    int vasc = f.ascent(vs.px), vdesc = f.descent(vs.px);
+    int pitch = lines.size() < 2 ? 0 : size_large() ? px(tok::saverAlbumPitch) : vasc + vdesc;
+    int asc = lines.size() < 2 ? f.ascent(ts.px) : vasc, desc = lines.size() < 2 ? f.descent(ts.px) : vdesc;
+    int base = top + (h - asc - pitch - desc) / 2 + asc;
+    int left64 = right64;
+    bool ok = true;
+    for (size_t l = 0; l < lines.size(); l++) {
+        int vx64 = right64 - f.width64(vs, lines[l].c_str());
+        left64 = std::min(left64, vx64);
+        ok = f.draw(c, vs, lines[l].c_str(), vx64, base + (int)l * pitch, rgb, a256) && ok;
+    }
+    clip_x = (left64 >> 6) - px(tok::gutter);
+    return ok;
+}
+
+bool draw_settings_row(Canvas& c, Fonts& f, const std::string& title, const std::string& value, int top, fx focus)
+{
+    int h = px(sz().settingsPitch);
+    TextStyle ts = sz().settingsItem.style();
     int asc = f.ascent(ts.px);
     int base = top + (h - asc - f.descent(ts.px)) / 2 + asc;
-    int vx64 = to64(tok::canvasW - tok::hubEdge) - f.width64(vs, value.c_str());
     fx ta = fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, focus);
     fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, focus);
-    bool ok = f.draw(c, vs, value.c_str(), vx64, base, kWhite, alpha256(va));
-    Rect clip{0, top, (vx64 >> 6) - px(tok::gutter), top + h};
-    return draw_clipped(c, f, ts, title, to64(tok::hubEdge), base, alpha256(ta), clip) && ok;
+    int clip_x = 0;
+    bool ok = draw_settings_value(c, f, title, value, top, kWhite, alpha256(va), clip_x);
+    return draw_clipped(c, f, ts, title, to64(tok::hubEdge), base, alpha256(ta), {0, top, clip_x, top + h}) && ok;
 }
 
 Zoom tile_zoom(Rect t, fx press) { return {press, (t.x0 + t.x1) * 32, (t.y0 + t.y1) * 32}; }

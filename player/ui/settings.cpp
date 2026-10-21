@@ -1406,12 +1406,9 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
         const Swap& sw = swaps_[(int)r.key];
         const std::string& v = sw.at >= 0 ? sw.shown : r.value;
         if (!v.empty()) {
-            TextStyle vs = sz().settingsValue.style();
-            int vx64 = right64 - fonts_.width64(vs, v.c_str());
             bool edit = editing_ && r.key == edit_key_;
             fx a = fx_mul(edit ? kOne : va, swap_alpha(r.key, now));
-            ok = fonts_.draw(c, vs, v.c_str(), vx64, base, edit ? accent() : kWhite, alpha256(a)) && ok;
-            clip_x = (vx64 >> 6) - px(tok::gutter);
+            ok = draw_settings_value(c, fonts_, r.title, v, top, edit ? accent() : kWhite, alpha256(a), clip_x) && ok;
         }
     }
     return draw_clipped(c, fonts_, ts, r.title, x64, base, alpha256(ta), {0, top, clip_x, top + h}) && ok;

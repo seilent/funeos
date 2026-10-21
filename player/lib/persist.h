@@ -16,6 +16,12 @@
 
 namespace fd {
 
+struct PersistMade {
+    uint64_t seq = 0;
+    std::string name;
+    int err = 0;
+};
+
 class Persist {
 public:
     ~Persist();
@@ -25,6 +31,9 @@ public:
     uint64_t write(const std::string& path, std::shared_ptr<const void> owner, std::vector<Segment> segs);
     uint64_t remove(const std::string& path, const std::string& keep);
     uint64_t call(std::function<void()> fn);
+    uint64_t write_new(const std::string& dir, const std::string& base, const std::string& ext, std::vector<uint8_t> data);
+    std::vector<PersistMade> take_made(const std::vector<uint64_t>& seqs);
+    void fail_made(int err) { fail_made_ = err; }
     void hold(const std::string& prefix, HoldKind kind = HoldKind::Release);
     bool held() const { return holding_.load() && ack_.load() == gen_.load(); }
     pid_t tid() const { return tid_.load(); }
@@ -34,8 +43,8 @@ public:
 
 private:
     struct Job {
-        std::string path, tmp, keep;
-        bool unlink = false;
+        std::string path, tmp, keep, dir, base, ext;
+        bool unlink = false, made = false;
         std::function<void()> fn;
         std::vector<uint8_t> data;
         std::shared_ptr<const void> owner;
@@ -55,14 +64,18 @@ private:
     std::string held_, busy_;
     uint64_t next_ = 1, busy_seq_ = 0;
     std::vector<uint64_t> failed_;
+    std::vector<PersistMade> made_;
     std::vector<dev_t> rofs_;
     int gate_ = -1;
     bool quit_ = false, gone_ = false;
     std::atomic<bool> holding_{false};
+    std::atomic<int> fail_made_{0};
     std::atomic<uint32_t> gen_{0}, ack_{0};
     std::atomic<pid_t> tid_{0};
 };
 
 void remove_tmp(const std::string& dir);
+std::string write_new_file(const std::string& dir, const std::string& base, const std::string& ext,
+                           const std::vector<uint8_t>& data, int& err);
 
 }

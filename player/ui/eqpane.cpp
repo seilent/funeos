@@ -112,9 +112,10 @@ void EqPane::build(int64_t now, uint64_t focus)
     else if (store_ && store_->device_preset(p)) {
         out.push_back({ERow::DeletePreset, -1, EqField::Type, "delete preset", ""});
         out.push_back({ERow::RenamePreset, -1, EqField::Type, "rename preset", ""});
+        out.push_back({ERow::ExportPreset, -1, EqField::Type, "export preset", ""});
     }
-    if (!graphic && store_ && !store_->imports().empty())
-        out.push_back({ERow::Import, -1, EqField::Type, "import graphiceq", ""});
+    if (store_ && store_->importable(graphic))
+        out.push_back({ERow::Import, -1, EqField::Type, "import", ""});
     if (graphic) {
         if (store_->preset(p) != "off" && !store_->preset_missing(p)) {
             const EqProfileI& g = store_->graphic_profile(p);
@@ -166,7 +167,7 @@ void EqPane::begin_edit()
     const ERow& r = rows()[(size_t)list_.focus_row()];
     if (!store_ || r.kind == ERow::Band || r.kind == ERow::Auto || r.kind == ERow::AddBand || r.kind == ERow::RemoveBand ||
         r.kind == ERow::SavePreset || r.kind == ERow::DeletePreset || r.kind == ERow::RenamePreset ||
-        r.kind == ERow::Import)
+        r.kind == ERow::Import || r.kind == ERow::ExportPreset)
         return;
     edit_key_ = row_key(r);
     edit_ = store_->snapshot(output_);
@@ -476,6 +477,8 @@ EqPane::Act EqPane::activate(int64_t now)
         return Act::Delete;
     if (r.kind == ERow::RenamePreset)
         return Act::Rename;
+    if (r.kind == ERow::ExportPreset)
+        return Act::Export;
     if (r.kind == ERow::SavePreset) {
         if (!store_ || !store_->save_preset(output_, now))
             return Act::None;

@@ -383,6 +383,7 @@ UsbDacPage::Act UsbDacPage::eq_event(const Event& e, int64_t now)
                : a == EqPane::Act::BandAdded ? Act::EqBandAdded
                : a == EqPane::Act::Import    ? Act::EqImport
                : a == EqPane::Act::Pick      ? Act::EqPick
+               : a == EqPane::Act::Export    ? Act::EqExport
                                              : Act::None;
     fx x = eq_.touch_x(), y = eq_.touch_y();
     if (eq_.editing()) {

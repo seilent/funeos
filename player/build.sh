@@ -411,8 +411,6 @@ demo() {
     mkdir -p "$r/Playlists" "$r/EQ"
     { printf '#EXTM3U\n'; (cd "$r" && find . -name '*.flac' | sort | sed -n 20,24p | sed 's|^\./|../|'); } \
         > "$r/Playlists/favorites.m3u8"
-    printf 'Preamp: -6.4 dB\nFilter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.70\nFilter 2: ON PK Fc 2400 Hz Gain -3.2 dB Q 1.41\nFilter 3: ON HSC Fc 10000 Hz Gain 2.0 dB Q 0.70\n' \
-        > "$r/EQ/Demo Headphone ParametricEQ.txt"
     local song
     song=$(cd "$r" && find . -path '*/46 Leli 0/01 *.flac' | head -n 1)
     [[ -n $song ]] || { echo "build.sh: demo lyrics track missing" >&2; exit 1; }
@@ -422,6 +420,9 @@ demo() {
     mv "$r/flac/duo.flac" "$r/flac/live/Encore_Sessions_Recorded_Live_In_Osaka/Bonus/"
     find "$out/demo/root" -exec touch -h -d @1791640260 {} +
     "$out/host/funeos" --scan "$out/demo/root" "$out/demo/data" "$out/demo" > /dev/null
+    mkdir -p "$out/demo/data/eq"
+    printf 'Preamp: -6.4 dB\nFilter 1: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.70\nFilter 2: ON PK Fc 2400 Hz Gain -3.2 dB Q 1.41\nFilter 3: ON HSC Fc 10000 Hz Gain 2.0 dB Q 0.70\n' \
+        > "$out/demo/data/eq/Demo Headphone.txt"
     echo 72 > "$out/demo/battery"
     echo 8 > "$out/demo/battery-low"
     echo 100 > "$out/demo/battery-full"
@@ -529,6 +530,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     eq:500:custom eq:500:pick eq:500:modepick eq:500:band eq:500:type eq:500:typestep eq:500:edit eq:500:file eq:150:t5 eq:500:graphic eq:500:gband
     eq:500:gtop eq:500:gpreset eq:500:bands eq:500:addband eq:500:fullbands eq:500:save eq:500:saved eq:500:delete
     eq:500:gsave eq:500:gnamed eq:500:rename eq:500:renamed eq:500:taken eq:500:import eq:500:importing eq:500:imported
+    eq:500:gimport eq:500:export
     eqkbd:500:sheet eqkbd:500:preamp eqkbd:500:freq
     eqkbd:500:freqtyped eqkbd:500:gain eqkbd:500:q eqkbd:500:refused eqkbd:500:offgrid eqkbd:500:graphic eqkbd:500:wide
     saver:200 saver:500 saver:200:dim saver:500:dim
@@ -662,7 +664,7 @@ large_list=()
     playlists:500:sheet history:500
     history:500:sheet eq:500 eq:500:pick eq:500:modepick eq:500:band eq:500:type eq:500:typestep eq:500:edit eq:500:graphic eq:500:bands eq:500:addband eq:500:fullbands eq:500:save
     eq:500:saved eq:500:delete eq:500:gsave eq:500:gnamed eq:500:rename eq:500:renamed eq:500:taken eq:500:import
-    eq:500:importing eq:500:imported
+    eq:500:importing eq:500:imported eq:500:gimport eq:500:export
     eqkbd:500:sheet eqkbd:500:preamp eqkbd:500:freq eqkbd:500:freqtyped eqkbd:500:gain eqkbd:500:q
     eqkbd:500:refused eqkbd:500:offgrid eqkbd:500:graphic eqkbd:500:wide saver:500 bt:500:phone:active bt:500:phone:long:active
     bt:500:pairing:none bt:500:pairing:open bt:400:pairing:pulse bt:500:pairing:none:companion

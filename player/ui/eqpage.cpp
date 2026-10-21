@@ -181,6 +181,7 @@ EqPage::Act EqPage::event(const Event& e, int64_t now)
                : a == EqPane::Act::BandAdded ? Act::BandAdded
                : a == EqPane::Act::Import ? Act::Import
                : a == EqPane::Act::Pick   ? Act::Pick
+               : a == EqPane::Act::Export ? Act::Export
                                           : Act::None;
     fx x = q.touch_x(), y = q.touch_y();
     if (q.editing()) {

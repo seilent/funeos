@@ -34,10 +34,10 @@ Captured on the AP80.
 - CUE sheets, a `.cue` in the folder or embedded in FLAC. An `.lrc` beside the image is cut to each track
 - FLAC, ALAC, MP3, AAC, Vorbis, Opus, WAV, AIFF, CAF, APE, DSF, DFF. Gapless.
 - DSD plays as DoP on the V1, or as PCM with EQ. Settings > Output > DSD output
-- Parametric EQ up to 10 bands, AutoEQ profiles from the SD card
+- Parametric EQ up to 10 bands
 - 10 band graphic EQ, automatic preamp. Settings > Output > EQ > Mode
 - Named EQ presets, renamed on the device. Settings > Output > EQ > Save preset, Rename preset
-- AutoEQ GraphicEQ import. Settings > Output > EQ > Import GraphicEQ
+- AutoEQ ParametricEQ and GraphicEQ import from the SD card `EQ` folder, preset export to it. Settings > Output > EQ > Import, Export preset
 - Typed EQ values, date and time. Hold the value
 - Settings values pick from a list. A turn tries the value, back undoes it
 - DAC digital filter (NOS on the TempoTec V1), balance, max volume and power on volume. Settings > Output

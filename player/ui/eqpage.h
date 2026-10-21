@@ -14,7 +14,7 @@ namespace fd {
 
 class EqPage {
 public:
-    enum class Act { None, Back, Changed, Delete, Rename, Band, BandAdded, Import, Pick };
+    enum class Act { None, Back, Changed, Delete, Rename, Band, BandAdded, Import, Pick, Export };
     using ERow = EqPane::ERow;
 
     explicit EqPage(Fonts& f) : fonts_(f), panes_{EqPane(f), EqPane(f)} {}

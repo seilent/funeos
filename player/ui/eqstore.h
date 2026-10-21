@@ -44,8 +44,14 @@ struct EqGraphicSource {
     int gains[fa::kEqBands] = {};
 };
 
+enum class EqFile : uint8_t { Parametric, GraphicEq, Graphic };
+
 struct EqImport {
     std::string path, name;
+    EqFile kind = EqFile::GraphicEq;
+    EqProfileI profile;
+    int gains[fa::kEqBands] = {};
+    bool graphic() const { return kind == EqFile::Graphic; }
 };
 
 struct EqListing {
@@ -53,6 +59,7 @@ struct EqListing {
     std::vector<EqGraphicSource> graphics;
     uint64_t below = 0;
     std::vector<EqImport> imports;
+    bool card = false;
 };
 
 enum class EqField { Type, Freq, Gain, Q };
@@ -96,6 +103,9 @@ bool eq_parse_graphic(const std::string& text, int out[fa::kEqBands]);
 std::vector<EqSource> eq_list(const std::string& data_dir, const std::string& root, bool card,
                               const std::atomic<bool>* cancel = nullptr, std::vector<EqImport>* imports = nullptr);
 std::vector<EqGraphicSource> eq_list_graphic(const std::string& data_dir, const std::atomic<bool>* cancel = nullptr);
+std::vector<EqImport> eq_list_card(const std::string& root, const std::atomic<bool>* cancel = nullptr);
+std::string eq_export_base(const std::string& name);
+std::pair<std::string, std::string> eq_card_note(int err);
 
 class EqStore {
 public:
@@ -137,9 +147,16 @@ public:
     std::vector<std::pair<std::string, std::string>> take_notes();
     const std::vector<EqGraphicSource>& graphics() const { return graphics_; }
     const std::vector<EqImport>& imports() const { return imports_; }
+    std::vector<EqImport> import_list(bool graphic) const;
+    bool importable(bool graphic) const;
     bool import(int out, const std::string& path, int64_t now);
     const std::string& importing() const { return fit_path_; }
-    std::string import_name(const std::string& base) const;
+    std::string import_name(const std::string& base, bool graphic = false) const;
+    std::string adopt(bool graphic, const std::string& name, const EqProfileI& p, const int gains[fa::kEqBands],
+                      const std::string& back, int64_t now);
+    bool export_preset(int out);
+    bool exporting() const { return !exports_.empty(); }
+    bool card_key(const std::string& key) const;
     fa::EqFitOptions& fit_options() { return fit_opts_; }
     const EqProfileI& graphic_profile(int out) const { return graphic_p_[out]; }
     bool listed(int out) const;
@@ -192,6 +209,7 @@ private:
     void store_preset(int out, bool graphic, const std::string& path, const std::string& name, const EqProfileI& p,
                       const int gains[fa::kEqBands], int64_t now);
     void merge();
+    void migrate();
     EqProfileI& editable(int out, int64_t now);
     void changed(int out, bool store, int64_t now);
     std::string store_path(int out) const;
@@ -222,6 +240,8 @@ private:
     bool fit_graphic_ = false;
     std::map<std::string, Pending> pending_;
     std::vector<std::pair<std::string, std::string>> notes_;
+    std::vector<uint64_t> exports_;
+    bool full_noted_ = false;
     bool dirty_[kEqOutputs] = {false, false};
     int64_t changed_[kEqOutputs] = {0, 0};
     uint32_t rev_ = 1;

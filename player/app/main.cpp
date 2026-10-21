@@ -709,6 +709,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     set_size(shot_prefs.get().size == UiSize::Large);
     ArtService art;
     TileCache tiles;
+    Persist shot_persist;
     art.set_artists(board::kBackdropW, board::kBackdropH, (uint32_t)(proto::maxPayload - proto::imgDataReserve),
                     (uint32_t)proto::imgMaxBytes, kArtistCap);
     if (art.start_sync(dirs.art, dirs.data))
@@ -736,7 +737,13 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     app.set_about("shot", "/usr/bin/funeos", dirs.root);
     int64_t shot_wall = kShotWall;
     app.set_clock([&shot_wall] { return shot_wall; }, [](int64_t) { return true; });
-    app.eq_store().attach(nullptr, dirs.data, dirs.root);
+    std::vector<std::string> sf = split(screen);
+    bool writes = sf.size() > 2 && sf[0] == "eq" && sf[2] == "export";
+    if (writes) {
+        shot_persist.start();
+        app.set_persist(&shot_persist);
+    }
+    app.eq_store().attach(writes ? &shot_persist : nullptr, dirs.data, dirs.root);
     app.playlist_edits().attach(nullptr, dirs.root, dirs.data);
     app.set_prefs(&shot_prefs);
     app.start(0);
@@ -951,7 +958,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                   how == "saved" || how == "delete" || rename;
         bool fit = how == "importing" || how == "imported", imp = how == "import" || fit;
         bool picker = how == "type" || how == "typestep";
-        if (cw || picker || how == "custom" || how == "band" || how == "edit") {
+        if (cw || picker || how == "custom" || how == "band" || how == "edit" || how == "export") {
             at = knob(at, 1) + 120;
             key(at, Ev::KnobSelect);
             key(at + 120, cw ? Ev::KnobCcw : Ev::KnobCw);
@@ -959,7 +966,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at += 600;
         }
         if (picker || how == "band" || how == "edit") {
-            at = knob(at + 600, 2);
+            at = knob(at + 600, 5);
             key(at, Ev::KnobSelect);
         }
         if (picker) {
@@ -987,6 +994,29 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         if (fit) {
             at += 600;
             key(at, Ev::KnobSelect);
+        }
+        if (how == "gimport") {
+            acts.push_back({at, [&app, output](int t) {
+                                EqStore& st = app.eq_store();
+                                for (int i = 0; i < 5000 && st.listing(); i++) {
+                                    usleep(1000);
+                                    app.tick(t);
+                                }
+                                st.set_mode(output(), true, t);
+                            }});
+            at = knob(at + 600, 2);
+            key(at, Ev::KnobSelect);
+        }
+        if (how == "export") {
+            at = knob(at + 600, 3);
+            key(at, Ev::KnobSelect);
+            acts.push_back({at + 100, [&app](int t) {
+                                for (int i = 0; i < 5000 && app.eq_store().exporting(); i++) {
+                                    usleep(1000);
+                                    app.tick(t);
+                                }
+                            }});
+            at += 100;
         }
         if (how == "imported") {
             acts.push_back({at + 600, [&app](int t) {
@@ -1299,7 +1329,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             std::string which = f.size() > 3 ? f[3] : "";
             K fk = K::Output;
             if (which == "eq") {
-                std::string path = dirs.root + "/EQ/Sennheiser HD 800 S Oratory1990 ParametricEQ.txt";
+                std::string path = dirs.data + "/eq/Sennheiser HD 800 S Oratory1990 ParametricEQ.txt";
                 const std::string text = "Preamp: -3.0 dB\nFilter 1: ON PK Fc 2400 Hz Gain -3.0 dB Q 1.41\n";
                 write_atomic(path, text.data(), text.size());
                 acts.push_back({at - 100, [&app, path](int t) {
@@ -1540,12 +1570,19 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             }
             text += "\n";
             write_atomic(dirs.root + "/EQ/Demo Headphone GraphicEQ.txt", text.data(), text.size());
+            const std::string studio = "Preamp: -2.0 dB\nFilter 1: ON PK Fc 3000 Hz Gain -2.0 dB Q 1.00\n";
+            write_atomic(dirs.root + "/EQ/Studio Monitor ParametricEQ.txt", studio.data(), studio.size());
             fa::EqFitOptions& fo = app.eq_store().fit_options();
             fo.budget_ms = 600000;
             fo.on_iteration = [](int i) {
                 while (i == 1 && !shot_fit_go)
                     usleep(1000);
             };
+        }
+        if (how == "gimport") {
+            int g[fa::kEqBands] = {30, 20, 10, 0, -10, -10, 0, 10, 20, 30};
+            std::string ini = eq_graphic_text(g);
+            write_atomic(dirs.root + "/EQ/Demo Warm.ini", ini.data(), ini.size());
         }
         if (kind == "eqkbd")
             at = eq_type(at, how, [&app] { return &app.eq_page().eq_pane(); });
@@ -1687,7 +1724,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 key(at, Ev::Play);
                 key(at + 120, Ev::Next);
                 key(at + 600, Ev::Play);
-                at = keys(at + 1200, Ev::Next, 2);
+                at = keys(at + 1200, Ev::Next, 5);
                 key(at, Ev::Play);
                 at = keys(at + 600, Ev::Next, 2);
                 key(at, Ev::Play);

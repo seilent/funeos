@@ -449,6 +449,7 @@ private:
     void dialog_accept(int64_t now);
     void dialog_dismiss(int64_t now);
     void open_eq_delete(int64_t now);
+    void eq_export(int64_t now);
     void open_eq_rename(int64_t now);
     void open_eq_value(int64_t now);
     void open_clock_keyboard(SettingsPage::Key k, int64_t now);

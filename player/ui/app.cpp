@@ -1281,6 +1281,13 @@ void App::open_eq_delete(int64_t now)
         open_dialog(DialogKind::EqDelete, "delete preset?", {"delete preset", "keep preset"}, 1, now);
 }
 
+void App::eq_export(int64_t now)
+{
+    EqPane* q = eq_pane();
+    if (q && !eqs_.preset_path(q->output()).empty() && card_writable(now))
+        eqs_.export_preset(q->output());
+}
+
 void App::open_eq_rename(int64_t now)
 {
     EqPane* q = eq_pane();
@@ -1945,6 +1952,9 @@ void App::usb_dac_act(UsbDacPage::Act a, int64_t now)
     case UsbDacPage::Act::EqPick:
         eq_sheet_act(EqPane::Act::Pick, now);
         return;
+    case UsbDacPage::Act::EqExport:
+        eq_export(now);
+        return;
     case UsbDacPage::Act::Gain:
         open_usb_dac_sheet(SettingsPage::Key::Gain, now);
         return;
@@ -2286,7 +2296,7 @@ std::vector<App::RowItem> App::row_group()
         for (const EqPane::ERow& r : q->band_items(sheet_.band_no))
             out.push_back({SettingsPage::Key::None, r.field, r.title, r.value});
     if (sheet_.import)
-        for (const EqImport& m : eqs_.imports())
+        for (const EqImport& m : eqs_.import_list(eqs_.graphic(q->output())))
             out.push_back({SettingsPage::Key::None, EqField::Type, m.name, eqs_.importing() == m.path ? "importing" : "",
                            m.path, false, true});
     return out;
@@ -2343,12 +2353,12 @@ void App::open_band_sheet(int band, int out, EqField focus, int64_t now)
 void App::open_import_sheet(int64_t now)
 {
     EqPane* q = eq_pane();
-    if (!page_settled() || over_ != Over::None || !q || eqs_.imports().empty())
+    if (!page_settled() || over_ != Over::None || !q || !eqs_.importable(eqs_.graphic(q->output())))
         return;
     sheet_ = SheetTarget{};
     sheet_.import = true;
     sheet_.band_out = q->output();
-    sheet_.title = "import graphiceq";
+    sheet_.title = "import";
     begin_rows({}, now);
 }
 
@@ -5071,6 +5081,9 @@ void App::handle(Event e, int64_t now)
         case BtPage::Act::EqPick:
             eq_sheet_act(EqPane::Act::Pick, now);
             break;
+        case BtPage::Act::EqExport:
+            eq_export(now);
+            break;
         case BtPage::Act::None:
             break;
         }
@@ -5118,6 +5131,9 @@ void App::handle(Event e, int64_t now)
             break;
         case EqPage::Act::Pick:
             eq_sheet_act(EqPane::Act::Pick, now);
+            break;
+        case EqPage::Act::Export:
+            eq_export(now);
             break;
         case EqPage::Act::None:
             break;
@@ -5414,7 +5430,7 @@ void App::tick(int64_t now)
         card_gone(now);
     if (eqs_.poll()) {
         eqs_.settle();
-        apply_eq();
+        eq_changed(now);
     }
     bool lyrics_now = lyrics_hold();
     if (lyrics_held_ && !lyrics_now)
@@ -5510,7 +5526,7 @@ int64_t App::wake_at() const
     take(rescan_at_);
     if (!deletes_.empty())
         take(now_ + 50);
-    if (eqs_.listing() || eqs_.renaming())
+    if (eqs_.listing() || eqs_.renaming() || eqs_.exporting())
         take(now_ + 50);
     if (player_ && player_->eq_busy())
         take(now_ + 16);

@@ -56,21 +56,6 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
     return out;
 }
 
-std::map<std::string, std::string> ini_map(const std::string& text)
-{
-    std::map<std::string, std::string> m;
-    size_t at = 0;
-    while (at < text.size()) {
-        size_t nl = text.find('\n', at);
-        std::string line = text.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
-        at = nl == std::string::npos ? text.size() : nl + 1;
-        size_t eq = line.find('=');
-        if (eq != std::string::npos)
-            m[line.substr(0, eq)] = line.substr(eq + 1);
-    }
-    return m;
-}
-
 bool whole(const std::string& v)
 {
     size_t i = !v.empty() && v[0] == '-' ? 1 : 0;
@@ -212,12 +197,11 @@ void App::link_cancel(int64_t now)
         log_info("funeos: companion cancels the local edit\n");
 }
 
-uint8_t App::link_set(const std::string& text, std::vector<std::string>& kept, std::vector<std::string>& refused,
-                      int64_t now)
+uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>& extra, std::vector<std::string>& kept,
+                         std::vector<std::string>& refused, int64_t now, bool apply)
 {
     kept.clear();
     refused.clear();
-    link_cancel(now);
     Prefs cur = prefs();
     std::vector<LiveRow> rows = live_rows(fonts_, cur, settings_info(), now);
     std::string lines;
@@ -234,8 +218,9 @@ uint8_t App::link_set(const std::string& text, std::vector<std::string>& kept, s
         for (const LiveRow& x : rows)
             if (x.d.id == k)
                 r = &x;
-        bool ok = eq != std::string::npos && r && r->d.settable();
-        if (ok) {
+        bool more = std::find(extra.begin(), extra.end(), k) != extra.end();
+        bool ok = eq != std::string::npos && (more || (r && r->d.settable()));
+        if (ok && !more) {
             std::string v = trim(std::string_view(line).substr(eq + 1));
             if (r->d.kind == kind::choice || r->d.kind == kind::toggle)
                 ok = std::find(r->d.values.begin(), r->d.values.end(), v) != r->d.values.end();
@@ -267,12 +252,21 @@ uint8_t App::link_set(const std::string& text, std::vector<std::string>& kept, s
         return proto::err::refused;
     }
     gain_raise(merged, cur);
-    if (merged != cur) {
+    if (apply && merged != cur) {
         apply_prefs(merged, now);
         settings_.set_prefs(merged, now);
     }
-    log_info("funeos: companion SET %zu kept, %zu refused\n", kept.size(), refused.size());
     return 0;
+}
+
+uint8_t App::link_set(const std::string& text, std::vector<std::string>& kept, std::vector<std::string>& refused,
+                      int64_t now)
+{
+    link_cancel(now);
+    uint8_t r = merge_prefs(text, {}, kept, refused, now);
+    if (!r)
+        log_info("funeos: companion SET %zu kept, %zu refused\n", kept.size(), refused.size());
+    return r;
 }
 
 uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now)

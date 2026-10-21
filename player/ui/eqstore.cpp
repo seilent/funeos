@@ -15,6 +15,7 @@
 #include "../core/log.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
+#include "prefs.h"
 #include "tokens.h"
 
 namespace fd {
@@ -707,6 +708,75 @@ std::string eq_export_base(const std::string& name)
     return out;
 }
 
+std::vector<EqBackup> eq_list_backups(const std::string& root, const std::atomic<bool>* cancel)
+{
+    std::vector<EqBackup> out;
+    size_t cap = (size_t)(tok::settings_backupsMax >> 16);
+    std::string d = root + "/Backup";
+    std::vector<std::string> names;
+    if (DIR* dp = opendir(d.c_str())) {
+        while (dirent* e = readdir(dp)) {
+            std::string n = e->d_name;
+            if (n[0] != '.' && !(n.size() > 4 && n.compare(n.size() - 4, 4, ".tmp") == 0))
+                names.push_back(n);
+        }
+        closedir(dp);
+    }
+    std::sort(names.begin(), names.end(), eq_name_less);
+    for (const std::string& n : names) {
+        if (cancel && cancel->load())
+            break;
+        std::vector<uint8_t> raw;
+        if (!read_file(d + "/" + n + "/backup.ini", raw, 4096))
+            continue;
+        std::map<std::string, std::string> head = ini_map(std::string(raw.begin(), raw.end()));
+        if (!head.count("format"))
+            continue;
+        out.push_back({n, atoll(head["seq"].c_str())});
+    }
+    std::stable_sort(out.begin(), out.end(), [](const EqBackup& a, const EqBackup& b) {
+        return a.seq != b.seq ? a.seq > b.seq : eq_name_less(b.name, a.name);
+    });
+    if (out.size() > cap)
+        out.resize(cap);
+    return out;
+}
+
+EqBackupRead eq_read_backup(const std::string& root, const std::string& name, const std::atomic<bool>* cancel)
+{
+    EqBackupRead r;
+    r.name = name;
+    if (name.empty() || name.find('/') != std::string::npos || name == "." || name == "..")
+        return r;
+    size_t cap = (size_t)(tok::eq_profilesMax >> 16), bytes = (size_t)(tok::eq_fileMaxKib >> 16) << 10;
+    std::string d = root + "/Backup/" + name;
+    std::vector<std::string> rels{"backup.ini", "settings.ini"};
+    for (int o = 0; o < kEqOutputs; o++) {
+        rels.push_back(std::string("eq-") + eq_output_key(o) + ".ini");
+        rels.push_back(std::string("eq-graphic-") + eq_output_key(o) + ".ini");
+    }
+    std::vector<std::string> txt = sorted_names(d + "/eq", ".txt"), ini = sorted_names(d + "/eq/graphic", ".ini");
+    for (size_t i = 0; i < txt.size() && i < cap; i++)
+        rels.push_back("eq/" + txt[i]);
+    for (size_t i = 0; i < ini.size() && i < cap; i++)
+        rels.push_back("eq/graphic/" + ini[i]);
+    size_t total = 0, most = (size_t)(tok::settings_backupMaxKib >> 16) << 10;
+    for (const std::string& rel : rels) {
+        if (cancel && cancel->load())
+            break;
+        std::vector<uint8_t> raw;
+        if (!read_file(d + "/" + rel, raw, bytes))
+            continue;
+        total += raw.size();
+        if (total > most) {
+            r.files.clear();
+            break;
+        }
+        r.files[rel] = std::string(raw.begin(), raw.end());
+    }
+    return r;
+}
+
 std::vector<EqGraphicSource> eq_list_graphic(const std::string& data_dir, const std::atomic<bool>* cancel)
 {
     std::vector<EqGraphicSource> out;
@@ -739,6 +809,15 @@ EqStore::~EqStore()
         th_.join();
 }
 
+void EqStore::start_thread()
+{
+    if (!th_.joinable()) {
+        th_ = std::thread([this] { run(); });
+        pthread_setname_np(th_.native_handle(), "fd-eqstore");
+    }
+    cv_.notify_all();
+}
+
 void EqStore::relist(bool card)
 {
     {
@@ -746,11 +825,28 @@ void EqStore::relist(bool card)
         want_ = true;
         card_ = card;
     }
-    if (!th_.joinable()) {
-        th_ = std::thread([this] { run(); });
-        pthread_setname_np(th_.native_handle(), "fd-eqstore");
+    start_thread();
+}
+
+bool EqStore::read_backup(const std::string& name)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (held_ || !backup_want_.empty() || backup_done_)
+            return false;
+        backup_want_ = name;
     }
-    cv_.notify_all();
+    start_thread();
+    return true;
+}
+
+bool EqStore::take_backup(EqBackupRead& out)
+{
+    if (!backup_have_)
+        return false;
+    backup_have_ = false;
+    out = std::move(backup_ready_);
+    return true;
 }
 
 void EqStore::run()
@@ -759,11 +855,14 @@ void EqStore::run()
     lower_priority(10, true);
     std::unique_lock<std::mutex> l(mu_);
     for (;;) {
-        cv_.wait(l, [this] { return quit_ || want_ || !fit_want_.empty(); });
+        cv_.wait(l, [this] { return quit_ || want_ || !fit_want_.empty() || !backup_want_.empty(); });
         if (quit_)
             return;
         if (!want_) {
-            fit(l);
+            if (!fit_want_.empty())
+                fit(l);
+            else
+                read(l);
             continue;
         }
         want_ = false;
@@ -775,6 +874,8 @@ void EqStore::run()
         list.below = persist_ ? persist_->done_below() : 0;
         list.sources = eq_list(dir_, root_, card, &cancel_, &list.imports);
         list.graphics = eq_list_graphic(dir_, &cancel_);
+        if (card)
+            list.backups = eq_list_backups(root_, &cancel_);
         l.lock();
         busy_ = false;
         if (cancel_.load()) {
@@ -824,6 +925,26 @@ void EqStore::fit(std::unique_lock<std::mutex>& l)
     cv_.notify_all();
 }
 
+void EqStore::read(std::unique_lock<std::mutex>& l)
+{
+    std::string name = std::move(backup_want_);
+    backup_want_.clear();
+    busy_ = true;
+    bool card = card_ && !held_;
+    l.unlock();
+    EqBackupRead r;
+    if (card)
+        r = eq_read_backup(root_, name, &cancel_);
+    r.name = name;
+    l.lock();
+    busy_ = false;
+    r.held = !card || cancel_.load();
+    backup_got_ = std::move(r);
+    backup_done_ = true;
+    acknowledge();
+    cv_.notify_all();
+}
+
 void EqStore::hold(bool on)
 {
     std::lock_guard<std::mutex> l(mu_);
@@ -843,6 +964,13 @@ void EqStore::hold(bool on)
         fit_done_ = true;
         fit_read_ = false;
     }
+    if (!backup_want_.empty()) {
+        backup_got_ = EqBackupRead{};
+        backup_got_.name = backup_want_;
+        backup_got_.held = true;
+        backup_want_.clear();
+        backup_done_ = true;
+    }
     if (busy_)
         cancel_ = true;
     else
@@ -860,7 +988,7 @@ void EqStore::acknowledge()
 bool EqStore::listing() const
 {
     std::lock_guard<std::mutex> l(mu_);
-    return want_ || busy_ || have_ || !fit_want_.empty() || fit_done_;
+    return want_ || busy_ || have_ || !fit_want_.empty() || fit_done_ || !backup_want_.empty() || backup_done_;
 }
 
 bool EqStore::poll()
@@ -883,15 +1011,23 @@ bool EqStore::poll()
             end = fit_end_;
             p = fit_result_;
         }
+        if (backup_done_) {
+            backup_done_ = false;
+            backup_have_ = true;
+            backup_ready_ = std::move(backup_got_);
+        }
     }
     if (listed)
         land(std::move(list));
     if (done)
         imported(read, end, p);
-    return listed || done;
+    return listed || done || backup_have_;
 }
 
-void EqStore::set_sources(std::vector<EqSource> list) { land({std::move(list), glisted_, 0, imports_, !imports_.empty()}); }
+void EqStore::set_sources(std::vector<EqSource> list)
+{
+    land({std::move(list), glisted_, 0, imports_, !imports_.empty() || !backups_.empty(), backups_});
+}
 
 void EqStore::land(EqListing l)
 {
@@ -899,6 +1035,7 @@ void EqStore::land(EqListing l)
     listed_ = std::move(l.sources);
     glisted_ = std::move(l.graphics);
     imports_ = std::move(l.imports);
+    backups_ = std::move(l.backups);
     if (!l.card)
         full_noted_ = false;
     for (auto it = pending_.begin(); it != pending_.end();)
@@ -1057,6 +1194,64 @@ std::string EqStore::next_name(bool graphic) const
         if (std::find(taken.begin(), taken.end(), lower(name)) == taken.end() && gone)
             return name;
     }
+}
+
+std::string EqStore::find_equal(bool g, const EqProfileI& p, const int gains[fa::kEqBands]) const
+{
+    if (g) {
+        for (const EqGraphicSource& s : graphics_)
+            if (std::equal(gains, gains + fa::kEqBands, s.gains))
+                return s.path;
+        return "";
+    }
+    fa::EqProfile f;
+    if (!fa::parse_autoeq(eq_autoeq_text(p), f, nullptr))
+        return "";
+    EqProfileI norm = eq_from(f);
+    for (const EqSource& s : sources_)
+        if (device(s.path) && s.profile == norm)
+            return s.path;
+    return "";
+}
+
+bool EqStore::snap_profile(const EqSnap& s, EqProfileI& out) const
+{
+    if (s.graphic) {
+        if (s.preset == "off")
+            return false;
+        int g[fa::kEqBands] = {};
+        if (s.preset == "custom") {
+            std::copy(s.gains, s.gains + fa::kEqBands, g);
+        } else if (s.preset != "flat") {
+            const EqGraphicSource* gs = graphic_source(s.preset);
+            if (!gs)
+                return false;
+            std::copy(gs->gains, gs->gains + fa::kEqBands, g);
+        }
+        out = eq_graphic(g);
+        return true;
+    }
+    if (s.key == "off")
+        return false;
+    if (s.key == "custom") {
+        out = s.custom;
+        return true;
+    }
+    const EqSource* p = source(s.key);
+    if (p)
+        out = p->profile;
+    return p != nullptr;
+}
+
+int EqStore::preset_room(bool graphic) const
+{
+    int n = 0;
+    if (graphic)
+        n = (int)graphics_.size();
+    else
+        for (const EqSource& s : sources_)
+            n += device(s.path);
+    return std::max(0, (int)(tok::eq_profilesMax >> 16) - n);
 }
 
 bool EqStore::presets_full(bool graphic) const
@@ -1281,11 +1476,7 @@ bool EqStore::import(int out, const std::string& path, int64_t now)
                 return false;
             fit_want_ = path;
         }
-        if (!th_.joinable()) {
-            th_ = std::thread([this] { run(); });
-            pthread_setname_np(th_.native_handle(), "fd-eqstore");
-        }
-        cv_.notify_all();
+        start_thread();
         fit_path_ = path;
         fit_name_ = m->name;
         fit_out_ = out;

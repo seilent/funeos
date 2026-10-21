@@ -738,7 +738,17 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     int64_t shot_wall = kShotWall;
     app.set_clock([&shot_wall] { return shot_wall; }, [](int64_t) { return true; });
     std::vector<std::string> sf = split(screen);
-    bool writes = sf.size() > 2 && sf[0] == "eq" && sf[2] == "export";
+    bool writes = sf.size() > 2 && (sf[0] == "eq" || sf[0] == "settings") && sf[2] == "export";
+    if (sf.size() > 2 && sf[0] == "settings" && sf[2].compare(0, 6, "import") == 0)
+        for (int seq : {1, 2}) {
+            std::string b = dirs.root + "/Backup/" + (seq == 2 ? "funeOS 2026-10-18 2130" : "funeOS 2026-10-12 0905");
+            std::string head = "format=1\nversion=shot\nboard=" + std::string(board::kName) + "\nseq=" +
+                               std::to_string(seq) + "\n",
+                        set = "accentHue=200\n";
+            mkdirs(b);
+            write_atomic(b + "/backup.ini", head.data(), head.size());
+            write_atomic(b + "/settings.ini", set.data(), set.size());
+        }
     if (writes) {
         shot_persist.start();
         app.set_persist(&shot_persist);
@@ -1386,6 +1396,29 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             key(at + 500, Ev::KnobCw);
             key(at + 700, Ev::KnobSelect);
             at += 700;
+        } else if (how == "export" || how == "importsheet" || how == "importconfirm" || how == "imported") {
+            auto settle = [&app](int t) {
+                for (int i = 0; i < 5000 && (app.eq_store().listing() || app.exporting_settings()); i++) {
+                    usleep(1000);
+                    app.tick(t);
+                }
+            };
+            acts.push_back({at - 100, settle});
+            open(at, how == "export" ? K::ExportSettings : K::ImportSettings);
+            at += 20;
+            if (how == "export") {
+                acts.push_back({at + 100, settle});
+                at += 100;
+            } else if (how != "importsheet") {
+                key(at + 600, Ev::KnobSelect);
+                at += 600;
+            }
+            if (how == "imported") {
+                key(at + 900, Ev::KnobCcw);
+                key(at + 1000, Ev::KnobSelect);
+                acts.push_back({at + 1100, settle});
+                at += 1100;
+            }
         } else if (how == "folders" || how == "about" || how == "clock") {
             std::string m = f.size() > 3 ? f[3] : "";
             if (how == "about" && (m == "full" || m == "checking" || m == "long")) {

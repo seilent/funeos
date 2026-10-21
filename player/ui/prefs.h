@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -96,6 +97,8 @@ std::vector<int> token_steps(const char* list);
 int balance_limit();
 int step_in(const std::vector<int>& steps, int value, int delta, bool wrap = false);
 std::string prefs_text(const Prefs& p);
+std::string prefs_backup_text(const Prefs& p);
+std::map<std::string, std::string> ini_map(const std::string& text);
 const char* codec_word(BtCodec c);
 const char* play_through_word(PlayThrough m);
 const char* resume_word(Resume m);

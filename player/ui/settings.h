@@ -25,7 +25,7 @@ struct SettingsInfo {
     BtRole bt_role = BtRole::Receiver;
     bool headset = false, codec_pending = false, full_scale = false, led = false;
     int sleep_left = 0;
-    bool sleep = false;
+    bool sleep = false, card = false, backups = false;
 
     bool operator==(const SettingsInfo& o) const
     {
@@ -36,7 +36,8 @@ struct SettingsInfo {
                pcm_rate == o.pcm_rate && pcm_format == o.pcm_format &&
                version == o.version && binary == o.binary && root == o.root && eq == o.eq && wall / 60 == o.wall / 60 &&
                bt_role == o.bt_role && headset == o.headset && codec_pending == o.codec_pending &&
-               full_scale == o.full_scale && led == o.led && sleep_left == o.sleep_left && sleep == o.sleep;
+               full_scale == o.full_scale && led == o.led && sleep_left == o.sleep_left && sleep == o.sleep &&
+               card == o.card && backups == o.backups;
     }
     bool operator!=(const SettingsInfo& o) const { return !(*this == o); }
 };
@@ -45,7 +46,7 @@ class SettingsPage {
 public:
     enum class Act {
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, Codec, Sleep, Format, CompanionPair,
-        Size, KeyboardTest, Wifi, ValueSheet, FullScale, RowSheet, CheckCard
+        Size, KeyboardTest, Wifi, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings
     };
     enum class Key : uint8_t {
         None,
@@ -112,6 +113,8 @@ public:
         Width,
         CheckCard,
         UsbFeedback,
+        ExportSettings,
+        ImportSettings,
         Count
     };
     enum class Pivot : uint8_t { Output, Library, Display, Power, System, Count };

@@ -22,6 +22,8 @@ struct PersistMade {
     int err = 0;
 };
 
+using PersistFiles = std::vector<std::pair<std::string, std::vector<uint8_t>>>;
+
 class Persist {
 public:
     ~Persist();
@@ -32,6 +34,7 @@ public:
     uint64_t remove(const std::string& path, const std::string& keep);
     uint64_t call(std::function<void()> fn);
     uint64_t write_new(const std::string& dir, const std::string& base, const std::string& ext, std::vector<uint8_t> data);
+    uint64_t write_dir(const std::string& dir, const std::string& base, PersistFiles files);
     std::vector<PersistMade> take_made(const std::vector<uint64_t>& seqs);
     void fail_made(int err) { fail_made_ = err; }
     void hold(const std::string& prefix, HoldKind kind = HoldKind::Release);
@@ -44,8 +47,9 @@ public:
 private:
     struct Job {
         std::string path, tmp, keep, dir, base, ext;
-        bool unlink = false, made = false;
+        bool unlink = false, made = false, tree = false;
         std::function<void()> fn;
+        PersistFiles files;
         std::vector<uint8_t> data;
         std::shared_ptr<const void> owner;
         std::vector<Segment> segs;
@@ -77,5 +81,8 @@ private:
 void remove_tmp(const std::string& dir);
 std::string write_new_file(const std::string& dir, const std::string& base, const std::string& ext,
                            const std::vector<uint8_t>& data, int& err);
+std::string commit_dir(const std::string& tmp, const std::string& base, int& err,
+                       const std::function<void(const std::string&)>& before = {});
+void remove_tmp_backups(const std::string& dir);
 
 }

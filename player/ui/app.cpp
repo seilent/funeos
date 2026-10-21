@@ -1391,6 +1391,9 @@ void App::dialog_accept(int64_t now)
     } else if (item == "delete preset") {
         if (eqs_.delete_preset(eq_delete_, now))
             eq_changed(now);
+    } else if (item == "import settings") {
+        if (card_writable(now) && !eqs_.read_backup(backup_pick_))
+            toast_.show(now, kCardUnavailable, "");
     } else if (item == "delete playlist") {
         if (card_writable(now) && pled_.drop(sheet_.source))
             show_lists(now);
@@ -2002,6 +2005,8 @@ SettingsInfo App::settings_info() const
     i.wall = wall_ ? wall_() : (int64_t)time(nullptr);
     i.kbd_test = dev_kbd_;
     i.wifi_saved = wifi_send_ ? wifi_page_.model().saved_count : -1;
+    i.card = !storage_ && card_mounted();
+    i.backups = !eqs_.backups().empty();
     i.sleep_left = sleep_at_ > now_ ? (int)((sleep_at_ - now_ + 59999) / 60000) : 0;
     return i;
 }
@@ -2077,6 +2082,12 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
     case SettingsPage::Act::UsbStorage:
         if (sys_)
             sys_->usb_storage(false);
+        return;
+    case SettingsPage::Act::ExportSettings:
+        export_settings(now);
+        return;
+    case SettingsPage::Act::ImportSettings:
+        open_backup_sheet(now);
         return;
     case SettingsPage::Act::UsbMode:
         usb_mode_to(settings_.usb_draft(), now);
@@ -2289,6 +2300,12 @@ std::vector<App::RowItem> App::row_group()
             out.push_back({i.key, EqField::Type, i.title, i.value, "", i.line, i.mixed});
         return out;
     }
+    if (sheet_.backups) {
+        for (const EqBackup& b : eqs_.backups())
+            out.push_back({SettingsPage::Key::None, EqField::Type,
+                           b.name.compare(0, 7, "funeOS ") == 0 ? b.name.substr(7) : b.name, "", b.name, false, true});
+        return out;
+    }
     EqPane* q = band_pane();
     if (!q)
         return out;
@@ -2438,7 +2455,7 @@ void App::close_row_sheet(bool instant, int64_t now)
     EqPane* q = sheet_.band || sheet_.choice ? band_pane() : nullptr;
     if (q && (sheet_.choice ? q->end_pick(now) : q->end_field(now)))
         eq_changed(now);
-    sheet_.row = sheet_.band = sheet_.import = sheet_.type = sheet_.choice = false;
+    sheet_.row = sheet_.band = sheet_.import = sheet_.type = sheet_.choice = sheet_.backups = false;
     row_back_ = false;
     row_lp_ = -1;
     if (over_ != Over::Sheet)
@@ -2498,6 +2515,11 @@ void App::row_accept(int64_t now)
     if (i < 0 || i >= (int)row_items_.size() || row_items_[(size_t)i].line)
         return;
     RowItem it = row_items_[(size_t)i];
+    if (sheet_.backups) {
+        close_row_sheet(false, now);
+        backup_ask_ = it.path;
+        return;
+    }
     if (sheet_.import) {
         close_row_sheet(false, now);
         if (q && eqs_.import(q->output(), it.path, now))
@@ -2568,8 +2590,8 @@ void App::row_tap(int i, int64_t now)
 
 bool App::row_typed(int i) const
 {
-    if (!rows_open() || sheet_.import || sheet_.type || sheet_.choice || i < 0 || i >= (int)row_items_.size() ||
-        row_items_[(size_t)i].line)
+    if (!rows_open() || sheet_.import || sheet_.backups || sheet_.type || sheet_.choice || i < 0 ||
+        i >= (int)row_items_.size() || row_items_[(size_t)i].line)
         return false;
     const RowItem& it = row_items_[(size_t)i];
     if (sheet_.band)
@@ -5432,6 +5454,20 @@ void App::tick(int64_t now)
         eqs_.settle();
         eq_changed(now);
     }
+    EqBackupRead backup;
+    if (eqs_.take_backup(backup))
+        apply_backup(backup, now);
+    if (backup_seq_ && persist_)
+        for (const PersistMade& m : persist_->take_made({backup_seq_})) {
+            backup_seq_ = 0;
+            if (m.err) {
+                std::pair<std::string, std::string> n = eq_card_note(m.err);
+                toast_.show(now, n.first, n.second);
+            } else {
+                toast_.show(now, "settings exported", m.name);
+                eqs_.relist(card_mounted());
+            }
+        }
     bool lyrics_now = lyrics_hold();
     if (lyrics_held_ && !lyrics_now)
         last_input_ = now;
@@ -5526,7 +5562,7 @@ int64_t App::wake_at() const
     take(rescan_at_);
     if (!deletes_.empty())
         take(now_ + 50);
-    if (eqs_.listing() || eqs_.renaming() || eqs_.exporting())
+    if (eqs_.listing() || eqs_.renaming() || eqs_.exporting() || backup_seq_)
         take(now_ + 50);
     if (player_ && player_->eq_busy())
         take(now_ + 16);
@@ -6628,6 +6664,11 @@ void App::frame(int64_t now, Presenter& p)
             open_row_sheet(SettingsPage::Key::DateTime, r.key, now);
         if (r.kind == 2 && phase_ == Phase::Page)
             open_band_sheet(r.band, r.out, r.field, now);
+    }
+    if (!backup_ask_.empty() && over_ == Over::None && page_settled()) {
+        backup_pick_ = std::move(backup_ask_);
+        backup_ask_.clear();
+        open_dialog(DialogKind::ImportSettings, "import settings?", {"import settings", "keep settings"}, 1, now);
     }
     if (update_pending_ && over_ == Over::None && page_settled()) {
         update_pending_ = false;

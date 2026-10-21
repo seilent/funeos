@@ -304,6 +304,40 @@ double eq_boost_peak(const EqProfile& p)
     return 10 * log10(peak);
 }
 
+static double response_db(const EqProfile* p, uint32_t rate, double w)
+{
+    if (!p)
+        return 0;
+    double m = 1, cr = cos(w), sn = sin(w);
+    for (int i = 0; i < p->count && i < kEqBands; i++) {
+        BiquadCoef c;
+        if (p->bands[i].type != BandType::Off && design_biquad(p->bands[i], rate, c))
+            m *= mag2(c, cr, -sn, 2 * cr * cr - 1, -2 * sn * cr);
+    }
+    return p->preamp + 10 * log10(m);
+}
+
+bool eq_louder(const EqProfile* a, const EqProfile* b, double margin_db)
+{
+    const double pi = 3.14159265358979323846;
+    for (uint32_t rate : kEqRateList) {
+        std::vector<double> ws;
+        double lo = 2 * pi * 10 / rate;
+        int steps = int(ceil(24 * log2(pi / lo)));
+        double ratio = pow(pi / lo, 1.0 / steps), w = lo;
+        for (int i = 0; i <= steps; i++, w *= ratio)
+            ws.push_back(std::min(w, pi));
+        for (const EqProfile* p : {a, b})
+            for (int i = 0; p && i < p->count && i < kEqBands; i++)
+                if (p->bands[i].type != BandType::Off && p->bands[i].freq < rate / 2.0)
+                    ws.push_back(2 * pi * p->bands[i].freq / rate);
+        for (double x : ws)
+            if (response_db(a, rate, x) > response_db(b, rate, x) + margin_db)
+                return true;
+    }
+    return false;
+}
+
 static bool direct_ok(const BiquadCoef& c, const BiquadCoef& d, double w0)
 {
     const double ws[] = {w0, w0 / 2, w0 * 2, w0 / 8, 1e-3, 1.0, 2.0};

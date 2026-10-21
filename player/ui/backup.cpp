@@ -1,0 +1,371 @@
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <iterator>
+#include <set>
+
+#include "../board/board.h"
+#include "../core/log.h"
+#include "../lib/persist.h"
+#include "../lib/util.h"
+#include "app.h"
+
+namespace fd {
+
+namespace {
+
+const char* kSecretKeys[] = {"btLastPhone", "btLastPhoneName", "btLastHeadset", "companionPhone"};
+const char* kLoudKeys[] = {"replaygain", "crossfeed", "dre", "output", "dsdOutput"};
+const char* kBoardKeys[] = {"maxVolume", "powerOnVolume", "balance", "outputGain", "digitalFilter", "dre", "size", "led"};
+const std::vector<std::string> kImportKeys = {"eqHeadphones",        "eqBluetooth",        "eqModeHeadphones",
+                                              "eqModeBluetooth",     "eqGraphicHeadphones", "eqGraphicBluetooth",
+                                              "size",                "btCodec",             "btCodecHeadphones"};
+
+std::string folded(std::string s)
+{
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z')
+            c = (char)(c - 'A' + 'a');
+    return s;
+}
+
+bool listed(const char* const* keys, size_t n, const std::string& k)
+{
+    return std::any_of(keys, keys + n, [&](const char* x) { return k == x; });
+}
+
+std::string stem(const std::string& path)
+{
+    std::string n = base_of(path);
+    size_t dot = n.rfind('.');
+    return dot == std::string::npos ? n : n.substr(0, dot);
+}
+
+std::string backup_rel(const std::string& key, bool graphic)
+{
+    std::string dir = dir_of(key), want = graphic ? "/eq/graphic" : "/eq";
+    if (dir.size() < want.size() || dir.compare(dir.size() - want.size(), want.size(), want) != 0)
+        return "";
+    return (graphic ? "eq/graphic/" : "eq/") + eq_export_base(stem(key)) + (graphic ? ".ini" : ".txt");
+}
+
+std::vector<std::pair<std::string, std::string>> backup_lines(const std::string& text)
+{
+    std::vector<std::pair<std::string, std::string>> out;
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t nl = text.find('\n', at);
+        std::string line = text.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+        at = nl == std::string::npos ? text.size() : nl + 1;
+        size_t eq = line.find('=');
+        if (eq != std::string::npos)
+            out.push_back({trim(std::string_view(line).substr(0, eq)), trim(std::string_view(line).substr(eq + 1))});
+    }
+    return out;
+}
+
+bool louder_balance(const std::string& was, const std::string& to)
+{
+    int a = atoi(was.c_str()), b = atoi(to.c_str());
+    return a != 0 && (b == 0 || (a < 0) != (b < 0) || std::abs(b) < std::abs(a));
+}
+
+bool eq_louder(const EqProfileI* to, const EqProfileI* was)
+{
+    fa::EqProfile a, b;
+    if (to)
+        a = eq_to(*to);
+    if (was)
+        b = eq_to(*was);
+    return fa::eq_louder(to ? &a : nullptr, was ? &b : nullptr, 0.01);
+}
+
+int power_cap(int power, int max)
+{
+    if (power <= max)
+        return power;
+    int best = 0;
+    for (int s : token_steps(tok::settings_powerOnSteps))
+        if (s > 0 && s <= max && s > best)
+            best = s;
+    return best;
+}
+
+}
+
+void App::export_settings(int64_t now)
+{
+    if (!persist_ || backup_seq_ || !card_writable(now))
+        return;
+    PersistFiles files;
+    auto add = [&](const std::string& rel, const std::string& text) {
+        files.push_back({rel, std::vector<uint8_t>(text.begin(), text.end())});
+    };
+    int64_t seq = 1;
+    for (const EqBackup& b : eqs_.backups())
+        seq = std::max(seq, b.seq + 1);
+    add("backup.ini", "format=1\nversion=" + version_ + "\nboard=" + board::kName + "\nseq=" + std::to_string(seq) + "\n");
+    for (int o = 0; o < kEqOutputs; o++) {
+        add(std::string("eq-") + eq_output_key(o) + ".ini", eq_custom_text(eqs_.custom(o)));
+        add(std::string("eq-graphic-") + eq_output_key(o) + ".ini", eq_graphic_text(eqs_.snapshot(o).gains));
+    }
+    std::set<std::string> taken;
+    std::map<std::string, std::string> rels;
+    auto place = [&](const std::string& path, bool graphic, const std::string& text) {
+        std::string rel = backup_rel(path, graphic);
+        if (rel.empty())
+            return;
+        std::string base = rel.substr(0, rel.size() - 4), ext = rel.substr(rel.size() - 4);
+        for (int n = 2; !taken.insert(folded(rel)).second; n++)
+            rel = base + " " + std::to_string(n) + ext;
+        rels[path] = rel;
+        add(rel, text);
+    };
+    for (const EqSource& s : eqs_.sources())
+        place(s.path, false, eq_autoeq_text(s.profile));
+    for (const EqGraphicSource& g : eqs_.graphics())
+        place(g.path, true, eq_graphic_text(g.gains));
+    Prefs saved = prefs();
+    for (std::string* k : {&saved.eq[0], &saved.eq[1], &saved.eq_preset[0], &saved.eq_preset[1]}) {
+        auto it = rels.find(*k);
+        if (it != rels.end())
+            *k = dir_of(*k) + "/" + base_of(it->second);
+    }
+    add("settings.ini", prefs_backup_text(saved));
+    time_t wall = (time_t)(wall_ ? wall_() : (int64_t)time(nullptr));
+    std::tm w{};
+    localtime_r(&wall, &w);
+    char name[64];
+    if (w.tm_year + 1900 >= 2025)
+        snprintf(name, sizeof name, "funeOS %04d-%02d-%02d %02d%02d", w.tm_year + 1900, w.tm_mon + 1, w.tm_mday, w.tm_hour,
+                 w.tm_min);
+    else
+        snprintf(name, sizeof name, "funeOS backup %lld", (long long)seq);
+    backup_seq_ = persist_->write_dir(root_ + "/Backup", name, std::move(files));
+}
+
+void App::open_backup_sheet(int64_t now)
+{
+    if (!page_settled() || over_ != Over::None || eqs_.backups().empty())
+        return;
+    sheet_ = SheetTarget{};
+    sheet_.backups = true;
+    sheet_.title = "import settings";
+    begin_rows({}, now);
+}
+
+void App::apply_backup(const EqBackupRead& b, int64_t now)
+{
+    if (b.held) {
+        toast_.show(now, kCardUnavailable, "");
+        return;
+    }
+    auto file = [&](const std::string& rel) {
+        auto it = b.files.find(rel);
+        return it == b.files.end() ? std::string() : it->second;
+    };
+    std::map<std::string, std::string> head = ini_map(file("backup.ini"));
+    if (head["format"] != "1" || !b.files.count("settings.ini")) {
+        toast_.show(now, "import failed", "backup not readable");
+        return;
+    }
+    bool same = head["board"] == board::kName;
+    struct Preset {
+        std::string rel, name, path;
+        bool graphic = false, skip = false;
+        EqProfileI profile;
+        int gains[fa::kEqBands] = {};
+    };
+    std::vector<Preset> presets;
+    for (const auto& f : b.files) {
+        Preset q;
+        q.rel = f.first;
+        q.graphic = f.first.compare(0, 11, "eq/graphic/") == 0;
+        if (q.graphic) {
+            if (!eq_parse_graphic(f.second, q.gains))
+                continue;
+            q.name = stem(f.first);
+        } else if (f.first.compare(0, 3, "eq/") == 0) {
+            fa::EqProfile e;
+            if (!fa::parse_autoeq(f.second, e, nullptr))
+                continue;
+            q.profile = eq_from(e);
+            q.name = eq_source_name(f.first);
+        } else {
+            continue;
+        }
+        q.path = eqs_.find_equal(q.graphic, q.profile, q.gains);
+        presets.push_back(q);
+    }
+    std::map<std::string, std::string> moved;
+    for (const Preset& q : presets)
+        moved[q.rel] = q.path;
+    auto remap = [&](const std::string& v, bool graphic, bool plan) {
+        if (v == "off" || v == "custom" || (graphic && v == "flat"))
+            return v;
+        if (plan)
+            return std::string("off");
+        auto it = moved.find(backup_rel(v, graphic));
+        return it == moved.end() || it->second.empty() ? std::string("off") : it->second;
+    };
+    Prefs cur = prefs();
+    std::map<std::string, std::string> known = ini_map(prefs_text(cur));
+    std::vector<std::pair<std::string, std::string>> lines;
+    int unknown = 0;
+    bool stayed = false;
+    for (auto& kv : backup_lines(file("settings.ini"))) {
+        const std::string& k = kv.first;
+        if (k == "volumeLaw" || listed(kSecretKeys, std::size(kSecretKeys), k))
+            continue;
+        if (!known.count(k)) {
+            unknown++;
+            stayed = true;
+            continue;
+        }
+        bool differs = known[k] != kv.second;
+        bool keep = !same && listed(kBoardKeys, std::size(kBoardKeys), k);
+        keep = keep || (listed(kLoudKeys, std::size(kLoudKeys), k) && differs);
+        keep = keep || (k == "stereoWidth" && differs && known[k] != "off");
+        keep = keep || (k == "balance" && differs && louder_balance(known[k], kv.second));
+        if (keep) {
+            stayed = stayed || differs;
+            continue;
+        }
+        lines.push_back(kv);
+    }
+    std::map<std::string, std::string> line(lines.begin(), lines.end());
+    auto backup_preset = [&](const std::string& v, bool graphic) -> const Preset* {
+        std::string rel = backup_rel(v, graphic);
+        for (const Preset& q : presets)
+            if (q.rel == rel)
+                return &q;
+        return nullptr;
+    };
+    const char* kKey[kEqOutputs] = {"eqHeadphones", "eqBluetooth"};
+    const char* kMode[kEqOutputs] = {"eqModeHeadphones", "eqModeBluetooth"};
+    const char* kGraph[kEqOutputs] = {"eqGraphicHeadphones", "eqGraphicBluetooth"};
+    bool keep_eq[kEqOutputs] = {false, false};
+    EqSnap snaps[kEqOutputs];
+    std::set<std::string> used, dropped;
+    for (int o = 0; o < kEqOutputs; o++) {
+        EqSnap& es = snaps[o];
+        es = eqs_.snapshot(o);
+        EqProfileI c;
+        if (eq_parse_custom(file(std::string("eq-") + eq_output_key(o) + ".ini"), c))
+            es.custom = c;
+        eq_parse_graphic(file(std::string("eq-graphic-") + eq_output_key(o) + ".ini"), es.gains);
+        if (line.count(kMode[o]))
+            es.graphic = line[kMode[o]] == "graphic";
+        bool by_key = line.count(kKey[o]) && line[kKey[o]] != "off" && line[kKey[o]] != "custom";
+        bool by_graph = line.count(kGraph[o]) && line[kGraph[o]] != "off" && line[kGraph[o]] != "custom" &&
+                        line[kGraph[o]] != "flat";
+        if (line.count(kKey[o]))
+            es.key = line[kKey[o]];
+        if (line.count(kGraph[o]))
+            es.preset = line[kGraph[o]];
+        const Preset* pk = by_key ? backup_preset(es.key, false) : nullptr;
+        const Preset* pg = by_graph ? backup_preset(es.preset, true) : nullptr;
+        EqProfileI np;
+        bool on;
+        if (es.graphic && by_graph) {
+            on = pg != nullptr;
+            if (pg)
+                np = eq_graphic(pg->gains);
+        } else if (!es.graphic && by_key) {
+            on = pk != nullptr;
+            if (pk)
+                np = pk->profile;
+        } else {
+            on = eqs_.snap_profile(es, np);
+        }
+        keep_eq[o] = eq_louder(on ? &np : nullptr, eqs_.active(o));
+        stayed = stayed || keep_eq[o];
+        for (const Preset* q : {pk, pg})
+            if (q)
+                (keep_eq[o] ? dropped : used).insert(q->rel);
+    }
+    int fresh[2] = {0, 0};
+    for (Preset& q : presets) {
+        q.skip = dropped.count(q.rel) && !used.count(q.rel);
+        fresh[q.graphic] += q.path.empty() && !q.skip;
+    }
+    if (fresh[0] > eqs_.preset_room(false) || fresh[1] > eqs_.preset_room(true)) {
+        toast_.show(now, "too many presets", "");
+        return;
+    }
+    std::string text;
+    for (const auto& kv : lines)
+        text += kv.first + "=" + kv.second + "\n";
+    Prefs want = parse_prefs(prefs_text(cur) + text);
+    int max = std::min(want.max_volume, cur.max_volume), power = cur.power_on_volume;
+    if (cur.power_on_volume > 0 && want.power_on_volume > 0 && want.power_on_volume < cur.power_on_volume)
+        power = want.power_on_volume;
+    power = power_cap(power, max);
+    OutputGain gain = (int)want.output_gain < (int)cur.output_gain ? want.output_gain : cur.output_gain;
+    for (const auto& kv : lines)
+        stayed = stayed || (kv.first == "maxVolume" && want.max_volume != max) ||
+                 (kv.first == "powerOnVolume" && want.power_on_volume != power) ||
+                 (kv.first == "outputGain" && want.output_gain != gain);
+    auto render = [&](bool plan) {
+        std::string t;
+        for (const auto& kv : lines) {
+            const std::string& k = kv.first;
+            if (k == "maxVolume" || k == "powerOnVolume" || k == "outputGain")
+                continue;
+            bool para = k == "eqHeadphones" || k == "eqBluetooth", graph = k == "eqGraphicHeadphones" || k == "eqGraphicBluetooth";
+            t += k + "=" + (para || graph ? remap(kv.second, graph, plan) : kv.second) + "\n";
+        }
+        if (same) {
+            t += "maxVolume=" + std::to_string(max) + "\npowerOnVolume=" + std::to_string(power) + "\n";
+            if (known.count("outputGain"))
+                t += std::string("outputGain=") + gain_word(gain) + "\n";
+        }
+        return t;
+    };
+    std::vector<std::string> kept, refused;
+    std::string plan = render(true);
+    uint8_t r = plan.empty() ? 0 : merge_prefs(plan, kImportKeys, kept, refused, now, false);
+    log_info("funeos: settings import %s: %zu kept, %zu refused, %d unknown, rc %d\n", b.name.c_str(), kept.size(),
+             refused.size(), unknown, (int)r);
+    if (r) {
+        toast_.show(now, "import failed", "backup not readable");
+        return;
+    }
+    for (Preset& q : presets)
+        if (q.path.empty() && !q.skip) {
+            moved[q.rel] = q.path = eqs_.adopt(q.graphic, q.name, q.profile, q.gains, "off", now);
+            stayed = stayed || q.path.empty();
+        }
+    text = render(false);
+    if (!text.empty())
+        merge_prefs(text, kImportKeys, kept, refused, now);
+    stayed = stayed || !refused.empty();
+    for (int o = 0; o < kEqOutputs; o++) {
+        if (keep_eq[o])
+            continue;
+        EqSnap es = snaps[o];
+        es.key = prefs().eq[o];
+        es.graphic = prefs().eq_graphic[o];
+        es.preset = prefs().eq_preset[o];
+        eqs_.restore(o, es, now);
+    }
+    eq_changed(now);
+    if (prefs().size != cur.size)
+        restart_ = true;
+    BtCodec was = bt_.role == BtRole::Receiver ? cur.bt_codec : cur.bt_codec_headphones,
+            now_codec = bt_.role == BtRole::Receiver ? prefs().bt_codec : prefs().bt_codec_headphones;
+    if (now_codec != was && bt_present_ && bt_send_) {
+        BtCommand c;
+        c.type = BtCommand::Codec;
+        c.role = bt_.role;
+        c.codec = now_codec;
+        bt_send_->post(c);
+    }
+    if (stayed)
+        toast_.show(now, "settings imported", "some settings stay as they are");
+    else
+        toast_.show(now, "settings imported", b.name);
+}
+
+}

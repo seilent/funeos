@@ -327,6 +327,10 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::UsbMode, "usb mode", info_.dock_file ? "dock" : kUsbNames[(int)um], info_.dock_file);
     if (info_.usb_offered)
         row(Key::UsbStorage, "usb storage", "", true);
+    if (info_.card)
+        row(Key::ExportSettings, "export settings", "", true);
+    if (info_.card && info_.backups)
+        row(Key::ImportSettings, "import settings", "", true);
     std::tm w = local_of(info_.wall);
     char dt[64];
     snprintf(dt, sizeof dt, "%04d-%02d-%02d %02d:%02d", w.tm_year + 1900, w.tm_mon + 1, w.tm_mday, w.tm_hour, w.tm_min);
@@ -1243,6 +1247,10 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         return info_.scanning ? Act::None : Act::Rescan;
     if (r.key == Key::UsbStorage)
         return Act::UsbStorage;
+    if (r.key == Key::ExportSettings)
+        return Act::ExportSettings;
+    if (r.key == Key::ImportSettings)
+        return Act::ImportSettings;
     if (r.key == Key::Format)
         return Act::Format;
     if (r.key == Key::CheckCard)

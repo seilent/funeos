@@ -158,7 +158,7 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp b
     ui/detail.cpp ui/eqpane.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp
     ui/keyboard.cpp ui/overlay.cpp ui/pages.cpp ui/pairpage.cpp ui/player.cpp ui/pledit.cpp ui/pulldown.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
     ui/saver.cpp ui/settings.cpp ui/size.cpp ui/tiles.cpp ui/usbdacpage.cpp ui/wifipage.cpp
-    ui/linkset.cpp ui/rowdesc.cpp)
+    ui/linkset.cpp ui/rowdesc.cpp ui/backup.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
     tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp tests/cue_test.cpp tests/link_test.cpp tests/art_test.cpp
@@ -518,7 +518,8 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     settings:500:format settings:500:format:confirm settings:500:format:unread settings:500:format:screen
     settings:500:format:done settings:500:format:fail settings:500:check settings:500:check:confirm
     settings:500:check:checking note:500:8 note:500:9 note:500:10
-    settings:500:offkeys settings:110:folders
+    settings:500:offkeys settings:110:folders settings:500:export settings:500:importsheet settings:500:importconfirm
+    settings:500:imported
     home:full:slide:50 home:full:slideup:50
     settings:500:folders settings:500:about settings:500:clock settings:500:type:sheet settings:500:type:year
     settings:500:type:minute settings:500:type:day settings:500:type:hour12 settings:500:about:full
@@ -658,6 +659,7 @@ large_list=()
     abl:500:sheet abl:500:one abl:500:long abl:500:ok apk:500:photo apk:500:one apk:500:multi apk:500:artists
     apk:500:shown apk:500:refused apk:500:asking
     settings:500:accent settings:500:about settings:500:folders settings:500:clock settings:500:type:sheet settings:500:type:year
+    settings:500:export settings:500:importsheet settings:500:importconfirm settings:500:imported
     settings:500:type:minute settings:500:type:day settings:500:type:hour12 settings:500:about:full
     settings:500:about:checking settings:500:about:long settings:500:clock:edit settings:500:clock:tapstep settings:500:type:return
     settings:500:update settings:500:updatefail:0 settings:500:updatefail:1 settings:500:updatefail:2 playlists:500

@@ -54,12 +54,24 @@ struct EqImport {
     bool graphic() const { return kind == EqFile::Graphic; }
 };
 
+struct EqBackup {
+    std::string name;
+    int64_t seq = 0;
+};
+
+struct EqBackupRead {
+    std::string name;
+    bool held = false;
+    std::map<std::string, std::string> files;
+};
+
 struct EqListing {
     std::vector<EqSource> sources;
     std::vector<EqGraphicSource> graphics;
     uint64_t below = 0;
     std::vector<EqImport> imports;
     bool card = false;
+    std::vector<EqBackup> backups;
 };
 
 enum class EqField { Type, Freq, Gain, Q };
@@ -106,6 +118,8 @@ std::vector<EqGraphicSource> eq_list_graphic(const std::string& data_dir, const 
 std::vector<EqImport> eq_list_card(const std::string& root, const std::atomic<bool>* cancel = nullptr);
 std::string eq_export_base(const std::string& name);
 std::pair<std::string, std::string> eq_card_note(int err);
+std::vector<EqBackup> eq_list_backups(const std::string& root, const std::atomic<bool>* cancel = nullptr);
+EqBackupRead eq_read_backup(const std::string& root, const std::string& name, const std::atomic<bool>* cancel = nullptr);
 
 class EqStore {
 public:
@@ -154,9 +168,15 @@ public:
     std::string import_name(const std::string& base, bool graphic = false) const;
     std::string adopt(bool graphic, const std::string& name, const EqProfileI& p, const int gains[fa::kEqBands],
                       const std::string& back, int64_t now);
+    std::string find_equal(bool graphic, const EqProfileI& p, const int gains[fa::kEqBands]) const;
+    int preset_room(bool graphic) const;
+    bool snap_profile(const EqSnap& s, EqProfileI& out) const;
     bool export_preset(int out);
     bool exporting() const { return !exports_.empty(); }
     bool card_key(const std::string& key) const;
+    const std::vector<EqBackup>& backups() const { return backups_; }
+    bool read_backup(const std::string& name);
+    bool take_backup(EqBackupRead& out);
     fa::EqFitOptions& fit_options() { return fit_opts_; }
     const EqProfileI& graphic_profile(int out) const { return graphic_p_[out]; }
     bool listed(int out) const;
@@ -217,6 +237,8 @@ private:
     void regraph(int out);
     void run();
     void fit(std::unique_lock<std::mutex>& l);
+    void read(std::unique_lock<std::mutex>& l);
+    void start_thread();
     void acknowledge();
     void imported(bool read, fa::EqFitEnd end, const fa::EqProfile& p);
 
@@ -235,6 +257,10 @@ private:
     std::vector<EqSource> sources_, listed_;
     std::vector<EqGraphicSource> graphics_, glisted_;
     std::vector<EqImport> imports_;
+    std::vector<EqBackup> backups_;
+    EqBackupRead backup_got_, backup_ready_;
+    std::string backup_want_;
+    bool backup_done_ = false, backup_have_ = false;
     std::string fit_path_, fit_name_, fit_key_;
     int fit_out_ = 0;
     bool fit_graphic_ = false;

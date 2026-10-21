@@ -554,6 +554,8 @@ eq.freqPoints 61 count
 eq.bands 10 count
 eq.profilesMax 200 count
 eq.importsMax 200 count
+settings.backupsMax 200 count
+settings.backupMaxKib 2048 kib
 eq.fileMaxKib 64 kib
 eq.importMs 2500 ms
 volume.stepDefault 5 pct

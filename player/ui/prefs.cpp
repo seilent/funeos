@@ -209,6 +209,31 @@ std::string prefs_text(const Prefs& p)
     return o;
 }
 
+std::string prefs_backup_text(const Prefs& p)
+{
+    Prefs q = p;
+    q.bt_last_phone.clear();
+    q.bt_last_phone_name.clear();
+    q.bt_last_headset.clear();
+    q.companion_phone.clear();
+    return prefs_text(q);
+}
+
+std::map<std::string, std::string> ini_map(const std::string& text)
+{
+    std::map<std::string, std::string> m;
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t nl = text.find('\n', at);
+        std::string line = text.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+        at = nl == std::string::npos ? text.size() : nl + 1;
+        size_t eq = line.find('=');
+        if (eq != std::string::npos)
+            m[line.substr(0, eq)] = line.substr(eq + 1);
+    }
+    return m;
+}
+
 Prefs parse_prefs(const std::string& text)
 {
     Prefs p;

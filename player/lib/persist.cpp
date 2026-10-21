@@ -55,6 +55,64 @@ bool create_file(const std::string& path, const std::vector<uint8_t>& data, int&
     return !err;
 }
 
+void remove_tree(const std::string& path)
+{
+    struct stat st;
+    if (lstat(path.c_str(), &st) != 0)
+        return;
+    if (!S_ISDIR(st.st_mode)) {
+        ::unlink(path.c_str());
+        return;
+    }
+    std::vector<std::string> names;
+    if (DIR* d = opendir(path.c_str())) {
+        while (dirent* e = readdir(d))
+            if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0)
+                names.push_back(e->d_name);
+        closedir(d);
+    }
+    for (const std::string& n : names)
+        remove_tree(path + "/" + n);
+    ::rmdir(path.c_str());
+}
+
+std::string write_tree(const std::string& dir, const std::string& base, const PersistFiles& files, int& err,
+                       const std::function<bool()>& stop)
+{
+    remove_tmp_backups(dir);
+    std::string tmp = dir + "/" + base + ".tmp";
+    errno = 0;
+    if (!mkdirs(tmp)) {
+        err = errno ? errno : EIO;
+        return "";
+    }
+    std::vector<std::string> dirs{tmp};
+    err = 0;
+    for (const auto& f : files) {
+        if (stop()) {
+            err = EBUSY;
+            return "";
+        }
+        std::string p = tmp + "/" + f.first;
+        errno = 0;
+        if (!mkdirs(dir_of(p))) {
+            err = errno ? errno : EIO;
+            break;
+        }
+        if (!create_file(p, f.second, err))
+            break;
+        if (std::find(dirs.begin(), dirs.end(), dir_of(p)) == dirs.end())
+            dirs.push_back(dir_of(p));
+    }
+    for (const std::string& d : dirs)
+        if (!err && !fsync_dir(d))
+            err = errno ? errno : EIO;
+    std::string name = err ? "" : commit_dir(tmp, base, err);
+    if (name.empty())
+        remove_tree(tmp);
+    return name;
+}
+
 dev_t fs_dev(const std::string& path)
 {
     struct stat st;
@@ -220,6 +278,17 @@ uint64_t Persist::write_new(const std::string& dir, const std::string& base, con
     return push(std::move(j));
 }
 
+uint64_t Persist::write_dir(const std::string& dir, const std::string& base, PersistFiles files)
+{
+    Job j;
+    j.path = dir + "/" + base;
+    j.dir = dir;
+    j.base = base;
+    j.made = j.tree = true;
+    j.files = std::move(files);
+    return push(std::move(j));
+}
+
 uint64_t Persist::remove(const std::string& path, const std::string& keep)
 {
     Job j;
@@ -258,10 +327,15 @@ void Persist::run()
         if (j.fn) {
             j.fn();
         } else if (j.made) {
+            auto stop = [this, &j] {
+                std::lock_guard<std::mutex> g(mu_);
+                return under(j.path);
+            };
             if (int e = fail_made_.load())
                 made.err = e;
             else
-                made.name = write_new_file(j.dir, j.base, j.ext, j.data, made.err);
+                made.name = j.tree ? write_tree(j.dir, j.base, j.files, made.err, stop)
+                                   : write_new_file(j.dir, j.base, j.ext, j.data, made.err);
             if (made.name.empty() && !made.err)
                 made.err = EIO;
             if (made.err)
@@ -348,6 +422,55 @@ std::string write_new_file(const std::string& dir, const std::string& base, cons
     }
     err = EEXIST;
     return "";
+}
+
+std::string commit_dir(const std::string& tmp, const std::string& base, int& err,
+                       const std::function<void(const std::string&)>& before)
+{
+    std::string dir = dir_of(tmp);
+    for (int n = 1; n <= kNameTries; n++) {
+        std::string name = numbered(base, n), path = dir + "/" + name;
+        if (::mkdir(path.c_str(), 0755) != 0) {
+            if (errno == EEXIST)
+                continue;
+            err = errno;
+            return "";
+        }
+        if (before)
+            before(path);
+        if (::rename(tmp.c_str(), path.c_str()) == 0) {
+            fsync_dir(dir);
+            err = 0;
+            return name;
+        }
+        err = errno;
+        if (err != ENOTEMPTY && err != EEXIST) {
+            ::rmdir(path.c_str());
+            return "";
+        }
+    }
+    err = EEXIST;
+    return "";
+}
+
+void remove_tmp_backups(const std::string& dir)
+{
+    std::vector<std::string> names;
+    if (DIR* d = opendir(dir.c_str())) {
+        while (dirent* e = readdir(d)) {
+            std::string n = e->d_name;
+            if (n.size() > 11 && n.compare(0, 7, "funeOS ") == 0 && n.compare(n.size() - 4, 4, ".tmp") == 0)
+                names.push_back(n);
+        }
+        closedir(d);
+    }
+    for (const std::string& n : names) {
+        struct stat st;
+        if (lstat((dir + "/" + n).c_str(), &st) == 0 && S_ISDIR(st.st_mode))
+            remove_tree(dir + "/" + n);
+    }
+    if (!names.empty())
+        fsync_dir(dir);
 }
 
 }

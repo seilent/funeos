@@ -38,6 +38,7 @@ struct BiquadCoef {
 
 bool design_biquad(const EqBand& band, double rate, BiquadCoef& out);
 double eq_boost_peak(const EqProfile& p);
+bool eq_louder(const EqProfile* a, const EqProfile* b, double margin_db);
 
 constexpr int kGraphicPoints = 127;
 constexpr size_t kGraphicMinPoints = 31;

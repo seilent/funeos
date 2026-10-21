@@ -158,6 +158,10 @@ public:
     void link_cancel(int64_t now);
     uint8_t link_set(const std::string& text, std::vector<std::string>& kept, std::vector<std::string>& refused,
                      int64_t now);
+    uint8_t merge_prefs(const std::string& text, const std::vector<std::string>& extra, std::vector<std::string>& kept,
+                        std::vector<std::string>& refused, int64_t now, bool apply = true);
+    bool backup_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::ImportSettings; }
+    bool exporting_settings() const { return backup_seq_ != 0; }
     uint8_t link_draft(const LinkBody& b, bool& pending, int64_t now);
     uint8_t link_eq_set(const LinkBody& b, int out, int64_t now);
     uint8_t link_eq_preset(const LinkBody& b, int out, std::string& key, int64_t now);
@@ -370,11 +374,13 @@ public:
     const std::string& status_clock() const { return status_clock_; }
 
 private:
-    enum class DialogKind { Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check };
+    enum class DialogKind {
+        Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings
+    };
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
              art = false, artists = false, value = false, row = false, band = false, import = false, type = false,
-             choice = false, go_artist = false;
+             choice = false, go_artist = false, backups = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
@@ -475,13 +481,16 @@ private:
     void value_settled(int64_t now);
     void value_tick(int64_t now);
     void close_value_sheet(bool revert, bool instant, int64_t now);
-    bool rows_open() const { return sheet_.row || sheet_.band || sheet_.import || sheet_.choice; }
+    bool rows_open() const { return sheet_.row || sheet_.band || sheet_.import || sheet_.choice || sheet_.backups; }
     std::vector<RowItem> row_group();
     int row_edit(const std::vector<RowItem>& items);
     void begin_rows(const RowItem& focus, int64_t now);
     void open_row_sheet(SettingsPage::Key opener, SettingsPage::Key focus, int64_t now);
     void open_band_sheet(int band, int out, EqField focus, int64_t now);
     void open_import_sheet(int64_t now);
+    void open_backup_sheet(int64_t now);
+    void export_settings(int64_t now);
+    void apply_backup(const EqBackupRead& b, int64_t now);
     void eq_sheet_act(EqPane::Act a, int64_t now);
     void row_menu(const RowItem& focus, int64_t now);
     void row_tick(int64_t now);
@@ -817,7 +826,8 @@ private:
     DialogKind dialog_ = DialogKind::Power;
     std::vector<std::string> dialog_items_;
     UsbLeave leave_why_ = UsbLeave::Manual;
-    std::string eq_delete_, eq_rename_;
+    std::string eq_delete_, eq_rename_, backup_pick_, backup_ask_;
+    uint64_t backup_seq_ = 0;
     EqPane::ERow eq_value_;
     int eq_value_out_ = 0;
     SettingsPage::Key settings_value_ = SettingsPage::Key::None;

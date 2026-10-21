@@ -1561,7 +1561,8 @@ void BtCore::on_gone(const std::string& path, const std::string& reason, int64_t
 void BtCore::want(int64_t now)
 {
     const std::string& h = m_.last_headset;
-    if (m_.role != BtRole::Headphones || !ready_ || sw_.active || gated() || m_.window == BtWindow::Source || h.empty())
+    if (m_.role != BtRole::Headphones || !ready_ || sw_.active || gated() || suspending() ||
+        m_.window == BtWindow::Source || h.empty())
         return;
     if ((!allowed_headset_.empty() && allowed_headset_ != h) || !dev(h) || audio_up(h) || (run_.active && run_.call))
         return;
@@ -2462,22 +2463,44 @@ bool BtCore::blocks_suspend() const
     return false;
 }
 
-bool BtCore::suspend()
+bool BtCore::suspend(int64_t now)
 {
-    if (m_.stopped || exiting_)
+    if (m_.stopped || exiting_ || suspending())
         return true;
-    if (blocks_suspend())
+    if (blocks_suspend() && m_.role != BtRole::Headphones)
         return false;
+    if (blocks_suspend()) {
+        run_ = Run();
+        search_resume_.clear();
+        for (auto& d : m_.devices)
+            if (d.connected && has(d.uuids, kBtSinkUuid))
+                call(kBluez, d.path, "org.bluez.Device1", "Disconnect");
+        suspend_until_ = now + kBtDisconnectMs;
+        log_info("funeos: bluetooth suspend, headset disconnect\n");
+        return true;
+    }
+    finish_suspend();
+    return true;
+}
+
+void BtCore::finish_suspend()
+{
+    suspend_until_ = -1;
     drop_stack();
     port_.run({"stop"}, nullptr);
     suspended_ = true;
     redo_at_ = -1;
     fails_ = 0;
-    return true;
 }
 
 void BtCore::resume(int64_t now)
 {
+    if (suspending()) {
+        suspend_until_ = -1;
+        log_info("funeos: bluetooth suspend cancelled\n");
+        run_boot(now);
+        return;
+    }
     if (!suspended_)
         return;
     suspended_ = false;
@@ -2498,6 +2521,15 @@ void BtCore::tick(int64_t now)
 {
     if (suspended_)
         return;
+    if (suspending()) {
+        if (blocks_suspend() && now < suspend_until_)
+            return;
+        if (blocks_suspend())
+            printf("funeos: bluetooth suspend disconnect timed out\n");
+        finish_suspend();
+        post(BtEvent::Suspended, "", 1);
+        return;
+    }
     if (disconnect_until_ >= 0 && (now >= disconnect_until_ || !any_connected())) {
         if (any_connected())
             printf("funeos: bluetooth disconnect wait timed out after %lld ms\n", (long long)(now - exit_at_));
@@ -2582,6 +2614,8 @@ int64_t BtCore::next_at() const
     };
     if (disconnect_until_ >= 0)
         min(any_connected() ? disconnect_until_ : 0);
+    if (suspending())
+        min(blocks_suspend() ? suspend_until_ : 0);
     min(redo_at_);
     min(adapter_deadline_);
     if (pol_.phase != 0)

@@ -1371,8 +1371,10 @@ void App::dialog_accept(int64_t now)
     if (item == "screen off") {
         screen_off(now);
     } else if (item == "suspend") {
-        if (bt_holds_sleep()) {
+        if (bt_link_holds()) {
             toast_.show(now, "bluetooth connected", "disconnect to suspend");
+        } else if (bt_holds_sleep()) {
+            toast_.show(now, "bluetooth playing", "pause to suspend");
         } else if (board::kSleep && sleep_facts_.flag) {
             screen_off(now);
             menu_sleep_ = off_;
@@ -1840,6 +1842,26 @@ bool App::usb_dac_on() const
     if (usb_dac_leave_ || (phase_ == Phase::PageExit && popping_ && top() == PageId::UsbDac))
         return false;
     return usb_dac_scope();
+}
+
+bool App::bt_wired() const
+{
+    return prefs().output == OutputPref::Headphones || usb_dac_on() || usb_dac_.feeding;
+}
+
+void App::media_key(const Event& e, int64_t now)
+{
+    cancel_exit();
+    if (!screen_on() && !off_key(e.kind)) {
+        note_off_input(now);
+        return;
+    }
+    if (!player_ || dac_held())
+        return;
+    if (e.kind == Ev::MediaPause)
+        player_->pause();
+    else if (!player_->playing())
+        player_->toggle();
 }
 
 bool App::enter_usb_dac(int64_t now)
@@ -4278,17 +4300,24 @@ void App::power_tick(int64_t now)
 
 const char* sleep_block_name(SleepBlock b)
 {
-    static const char* const names[] = {"none",     "board",   "flag",      "poweroff",  "latch",    "disabled",
-                                        "healthy",  "screen",  "wait",      "playing",   "phone",    "btscope",
-                                        "btsending", "linkhold", "bluetooth", "storage",  "format",  "usbaudio",
-                                        "update",   "cable",   "wifi",      "scan",      "fade",     "keyboard",
-                                        "alarm",    "check"};
+    static const char* const names[] = {"none",     "board",    "flag",    "poweroff",  "latch",   "disabled",
+                                        "healthy",  "screen",   "wait",    "playing",   "phone",   "btscope",
+                                        "linkhold", "bluetooth", "storage", "format",   "usbaudio", "update",
+                                        "cable",    "wifi",     "scan",    "fade",      "keyboard", "alarm",
+                                        "check"};
     return names[(int)b];
+}
+
+bool App::bt_link_holds() const
+{
+    const BtDevice* d = bt_connected(bt_, bt_scope());
+    return (d && bt_.role == BtRole::Receiver) || (board::kSleep && link_ && link_->connected());
 }
 
 bool App::bt_holds_sleep() const
 {
-    return bt_connected(bt_, bt_scope()) != nullptr || (board::kSleep && link_ && link_->connected());
+    bool streaming = bt_sending_ && player_ && player_->playing();
+    return bt_link_holds() || (bt_.role == BtRole::Headphones && streaming && bt_connected(bt_, bt_scope()));
 }
 
 int64_t App::sleep_alarm_ms(int64_t now, bool* timer) const
@@ -4329,10 +4358,8 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::Playing;
     if (phone_.active)
         return SleepBlock::Phone;
-    if (bt_scope())
+    if (bt_scope() && bt_.role == BtRole::Receiver)
         return SleepBlock::BtScope;
-    if (bt_sending_)
-        return SleepBlock::BtSending;
     if (f.link_hold)
         return SleepBlock::LinkHold;
     if (bt_holds_sleep())
@@ -4557,7 +4584,7 @@ bool App::exit_gated(PageId id) const
 {
     switch (id) {
     case PageId::Bt:
-        return bt_audio_peer(bt_) != nullptr;
+        return bt_.role == BtRole::Receiver && bt_audio_peer(bt_) != nullptr;
     case PageId::UsbDac:
         return usb_dac_.configured;
     default:
@@ -6908,6 +6935,7 @@ void App::set_bt_sending(bool sending)
         return;
     bt_sending_ = sending;
     apply_eq();
+    usb_dac_page_.set_eq_output(eq_output(), now_);
 }
 
 void App::local_play(std::function<void(int64_t)> f, int64_t now)

@@ -256,9 +256,12 @@ void Bt::command(const BtCommand& c, int64_t now)
         core_.pair_confirm((uint32_t)std::strtoul(c.value.c_str(), nullptr, 10), c.n != 0, now);
         break;
     case BtCommand::Suspend: {
+        bool ok = core_.suspend(now);
+        if (core_.suspending())
+            break;
         BtEvent e;
         e.type = BtEvent::Suspended;
-        e.volume = core_.suspend() ? 1 : 0;
+        e.volume = ok ? 1 : 0;
         std::lock_guard<std::mutex> l(mu_);
         out_.push_back(e);
         break;

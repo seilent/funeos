@@ -13,12 +13,12 @@
 namespace fd {
 
 struct UsbDacState {
-    bool configured = false, up = false, live = false, dop = false, failed = false;
+    bool configured = false, up = false, live = false, dop = false, failed = false, feeding = false;
     uint32_t rate = 0;
     bool operator==(const UsbDacState& o) const
     {
         return configured == o.configured && up == o.up && live == o.live && dop == o.dop && failed == o.failed &&
-               rate == o.rate;
+               feeding == o.feeding && rate == o.rate;
     }
     bool operator!=(const UsbDacState& o) const { return !(*this == o); }
 };
@@ -38,6 +38,7 @@ public:
     explicit UsbDacPage(Fonts& f) : fonts_(f), eq_(f) {}
     void start();
     void set_eq(EqStore* s) { eqs_ = s; }
+    void set_eq_output(int out, int64_t now);
     void set_scratch(Surface s) { scratch_ = s; }
     void open(int64_t now);
     void set_state(const UsbDacState& s, int64_t rise, int64_t now);
@@ -101,6 +102,7 @@ private:
     Tween bar_y_, mix_;
     EqPane eq_;
     EqStore* eqs_ = nullptr;
+    int eq_out_ = 0;
     bool dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;

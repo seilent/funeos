@@ -19,6 +19,7 @@ public:
     void tick(bool audio, bool configured, int64_t now);
     void on_event(int64_t now);
     bool live() const { return live_; }
+    bool feeding() const { return live_ || relay_.running(); }
     uint32_t rate() const { return live_ ? rate_ : 0; }
     bool dop() const { return live_ && relay_.dop_now(); }
 

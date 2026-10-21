@@ -36,7 +36,7 @@ Rect UsbDacPage::content_rect() const { return {0, px(tok::contentTop), kPortrai
 void UsbDacPage::open(int64_t now)
 {
     pivot_ = Host;
-    eq_.open(eqs_, 0, now);
+    eq_.open(eqs_, eq_out_, now);
     motion_.end();
     chrome_.set_active(Host);
     focus_ = 0;
@@ -47,6 +47,17 @@ void UsbDacPage::open(int64_t now)
     build(now);
     cancel_touch();
     dirty_ = true;
+}
+
+void UsbDacPage::set_eq_output(int out, int64_t now)
+{
+    if (out == eq_out_)
+        return;
+    eq_out_ = out;
+    if (eqs_ && eq_.output() != out) {
+        eq_.open(eqs_, out, now);
+        dirty_ = true;
+    }
 }
 
 bool UsbDacPage::unavailable(int64_t now) const
@@ -208,7 +219,7 @@ void UsbDacPage::switch_pivot(int p, int64_t now)
     if (pivot_ == Eq)
         eq_.close(now);
     if (p == Eq)
-        eq_.open(eqs_, 0, now);
+        eq_.open(eqs_, eq_out_, now);
     if (!scratch_.px) {
         pivot_ = p;
         chrome_.set_active(p);

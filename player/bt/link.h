@@ -33,6 +33,7 @@ public:
     int tick();
     void dropped(int fd);
     void set_wired(bool wired, int64_t now);
+    void set_transport_blocked(bool on) { blocked_ = on; }
     bool phone_active() const;
 
     bool receiving() const { return !live_path_.empty(); }
@@ -48,7 +49,7 @@ public:
 private:
     void hold_output(int64_t now);
     void route(bool alt);
-    void route_back();
+    void route_back(bool quiet = false);
     void end_live(bool pause_phone, const char* why, int64_t now);
     bool headset_absolute() const;
     int32_t gain(int64_t now) const;
@@ -78,7 +79,7 @@ private:
     std::string clamped_;
     int bt_n_ = -1;
     bool bt_prev_ = false;
-    bool last_playing_ = false, last_absolute_ = false, live_seen_ = false, wired_ = false;
+    bool last_playing_ = false, last_absolute_ = false, live_seen_ = false, wired_ = false, blocked_ = false;
     uint32_t live_token_ = 0;
     uint32_t last_track_ = UINT32_MAX;
 };

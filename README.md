@@ -125,7 +125,7 @@ Hidizs AP80:
 | Previous / next hold | Seek. On now playing previous hold is shuffle, next hold adds or removes the favorite |
 | In-line remote | Previous, play/pause, next. Rewind and fast forward seek |
 
-With a phone or headset connected, the Bluetooth page closes only on play or the page title held 2 s, on both devices.
+With a phone connected, the Bluetooth page closes only on play or the page title held 2 s, on both devices.
 The USB DAC page does the same with a host connected.
 
 Volume with the screen off (Settings > Power > Lock knob). Settings > Power > Play key is AP80 only.

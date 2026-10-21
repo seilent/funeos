@@ -71,7 +71,6 @@ enum class SleepBlock : uint8_t {
     Playing,
     Phone,
     BtScope,
-    BtSending,
     LinkHold,
     Bluetooth,
     Storage,
@@ -130,6 +129,9 @@ public:
     void set_usb_dac(const UsbDacState& s) { usb_dac_ = s; }
     bool usb_dac_scope() const;
     bool usb_dac_on() const;
+    bool bt_wired() const;
+    bool dac_held() const;
+    void media_key(const Event& e, int64_t now);
     PairPage& pair_page() { return pair_page_; }
     WifiPage& wifi_page() { return wifi_page_; }
     void set_wifi(WifiSend* s)
@@ -343,6 +345,7 @@ public:
     SleepBlock sleep_ready(int64_t now, bool menu) const;
     int64_t sleep_alarm_ms(int64_t now, bool* timer = nullptr) const;
     bool bt_holds_sleep() const;
+    bool bt_link_holds() const;
     bool sleep_log_due(SleepBlock b);
     void note_off_input(int64_t now)
     {
@@ -659,7 +662,6 @@ private:
     bool switch_pivot_of(PageId id, int d, int64_t now);
     void home_pan(int d, int64_t now);
     void key_pan(bool front, int64_t now);
-    bool dac_held() const;
     void np_skip(const Event& e, int64_t now);
     bool swipe_ok();
     bool edge_ok();

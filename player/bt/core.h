@@ -167,7 +167,7 @@ public:
     void client_delay(const std::string& path, uint32_t tenth_ms);
     void track(const BtTrack& t);
     void on_remote(const std::string& method);
-    bool suspend();
+    bool suspend(int64_t now);
     void resume(int64_t now);
     void scope(bool live);
     void want(int64_t now);
@@ -185,6 +185,7 @@ public:
     bool take(BtEvent& e);
     bool blocks_suspend() const;
     bool suspended() const { return suspended_; }
+    bool suspending() const { return suspend_until_ >= 0; }
     bool playing() const;
     bool transport_active() const;
     std::vector<std::string> role_args(BtRole r) const;
@@ -303,6 +304,7 @@ private:
     std::vector<uint8_t> volume_bytes(const BtPcm& c, int n) const;
     int64_t window_end(const BtPcm& c) const;
     void transport_ended(int64_t now);
+    void finish_suspend();
     void pcm_ready(BtPcm& c);
     static const char* codec_name(BtCodec c);
 
@@ -339,7 +341,7 @@ private:
     int64_t approved_at_ = -1;
     std::set<std::string> bonded_at_open_, removing_;
     std::map<uint32_t, std::string> removes_;
-    int64_t start_at_ = 0, exit_at_ = 0, disconnect_until_ = -1;
+    int64_t start_at_ = 0, exit_at_ = 0, disconnect_until_ = -1, suspend_until_ = -1;
 };
 
 }

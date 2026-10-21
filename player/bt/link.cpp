@@ -92,7 +92,7 @@ void BtLink::route(bool alt)
         engine_->reroute();
 }
 
-void BtLink::route_back()
+void BtLink::route_back(bool quiet)
 {
     reattach_path_.clear();
     reattach_until_ = -1;
@@ -100,7 +100,7 @@ void BtLink::route_back()
         return;
     src_path_.clear();
     full_range();
-    if (player_)
+    if (player_ && !quiet)
         player_->pause();
     held_ = false;
     if (engine_)
@@ -108,7 +108,8 @@ void BtLink::route_back()
     route(false);
     if (pipe_)
         pipe_->detach();
-    printf("funeos: bluetooth sink lost, output back to headphones\n");
+    if (!quiet)
+        printf("funeos: bluetooth sink lost, output back to headphones\n");
 }
 
 void BtLink::end_live(bool pause_phone, const char* why, int64_t now)
@@ -278,6 +279,10 @@ void BtLink::on_event(BtEvent& e, int64_t now)
     case BtEvent::Remote:
         if (!player_)
             break;
+        if (blocked_) {
+            log_info("funeos: bluetooth remote %s dropped, usb dac\n", e.value.c_str());
+            break;
+        }
         if ((e.value == "Play" || e.value == "PlayPause") && phone_active())
             break;
         if (e.value == "Play" && !player_->playing())
@@ -453,6 +458,13 @@ void BtLink::set_wired(bool wired, int64_t now)
         return;
     wired_ = wired;
     BtCommand c;
+    if (wired && reattach_until_ >= 0) {
+        skipped_path_ = reattach_path_;
+        src_path_ = reattach_path_;
+        route_back(true);
+        log_info("funeos: bluetooth hold ended, output headphones\n");
+        return;
+    }
     if (wired && !src_path_.empty()) {
         c.type = BtCommand::Release;
         c.path = src_path_;

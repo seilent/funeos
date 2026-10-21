@@ -3112,6 +3112,25 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         }
         end = at;
 #endif
+    } else if (kind == "suspendbt") {
+        bool phone = f.size() > 2 && f[2] == "phone";
+        SleepFacts sf;
+        sf.flag = true;
+        app.set_sleep_facts(sf);
+        if (phone)
+            app.force_bt_scope(true);
+        std::vector<std::string> bf;
+        if (!phone)
+            bf.push_back("headphones");
+        acts.push_back({300, [&app, bf](int t) { app.bt_model(shot_bt(bf, t), t); }});
+        if (!phone) {
+            acts.push_back({600, [&player](int) { player.play({0}, 0); }});
+            acts.push_back({700, [&app](int) { app.set_bt_sending(true); }});
+        }
+        acts.push_back({1000, [&app](int t) { app.open_power(t); }});
+        acts.push_back({1800, [&app](int t) { app.event({Ev::KnobCw, t}, t); }});
+        acts.push_back({2200, [&app](int t) { app.event({Ev::KnobSelect, t}, t); }});
+        end = 2800 + num(1, 0);
     } else if (kind == "toast") {
         enter_hub(2);
         int at = knob(2600, 3);
@@ -3983,23 +4002,25 @@ int main(int argc, char** argv)
                 bt_link.dropped(fd);
             }
         }
-        if (bt) {
-            bt_link.set_wired(app.prefs().output == OutputPref::Headphones, nms);
-            bt_link.poll(nms);
-            app.set_bt_sending(bt_link.sending());
-            app.set_phone_paused(bt_link.paused_at());
-        }
-        app.set_idle_hold(uac.live() || (sys && sys->external_power()));
         if (sys) {
             UsbDacState us;
             us.configured = sys->usb_configured();
             us.up = sys->usb_audio();
             us.failed = sys->usb_failed();
             us.live = uac.live();
+            us.feeding = uac.feeding();
             us.dop = uac.dop();
             us.rate = uac.rate();
             app.set_usb_dac(us);
         }
+        if (bt) {
+            bt_link.set_wired(app.bt_wired(), nms);
+            bt_link.set_transport_blocked(app.dac_held());
+            bt_link.poll(nms);
+            app.set_bt_sending(bt_link.sending());
+            app.set_phone_paused(bt_link.paused_at());
+        }
+        app.set_idle_hold(uac.live() || (sys && sys->external_power()));
         in.set_remote(app.prefs().remote);
         in.tick(nms, evs);
         while (next_step < script.size() && nms >= start_ms + script[next_step].at) {
@@ -4012,18 +4033,9 @@ int main(int argc, char** argv)
             player.set_card_ready(sys->sd_state() == SdState::Mounted);
         for (const Event& e : evs) {
             if (e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause)
-                app.cancel_exit();
-            if ((e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause) && !app.screen_on() && !app.off_key(e.kind)) {
-                app.note_off_input(nms);
-                continue;
-            } else if (e.kind == Ev::MediaPlay) {
-                if (!player.playing())
-                    player.toggle();
-            } else if (e.kind == Ev::MediaPause) {
-                player.pause();
-            } else {
+                app.media_key(e, nms);
+            else
                 app.event(e, nms);
-            }
         }
         evs.clear();
         app.tick(nms);

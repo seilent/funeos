@@ -52,7 +52,7 @@ Captured on the AP80.
 - Crossfeed, off by default. Settings > Output > Crossfeed
 - Stereo width, 50% to 200%, off by default. Settings > Output > Stereo width
 - Bluetooth in: phone audio with track info and cover art, LDAC (TempoTec V1)
-- Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC, reconnects after a dropout
+- Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC, reconnects after a dropout. Off with Settings > Output > Output set to Headphones
 - EQ for Bluetooth: phone audio uses the headphones EQ, headsets their own. Bluetooth > EQ
 - Android companion app over Bluetooth: playback, queue, library, settings, EQ, track art, lyrics, clock and firmware images. Settings > System > Phone app, then Pair phone app
 - Artist photos from the app as the now playing backdrop. Settings > Display > Artist photo. Long press the backdrop to block the photo or pick one on the phone

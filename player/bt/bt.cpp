@@ -246,6 +246,9 @@ void Bt::command(const BtCommand& c, int64_t now)
     case BtCommand::Want:
         core_.want(now);
         break;
+    case BtCommand::Output:
+        core_.set_output(c.n != 0, now);
+        break;
     case BtCommand::Companion:
         core_.set_companion(c.n != 0, c.path, now);
         break;

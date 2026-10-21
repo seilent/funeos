@@ -91,7 +91,7 @@ public:
     void land();
     int pivot() const { return pivot_; }
     bool switching() const { return m_.switching; }
-    bool starting() const { return m_.role == BtRole::Receiver && !m_.up && !m_.switching && !down_; }
+    bool starting() const { return !m_.up && !m_.switching && !down_; }
     void switch_pivot(int p, int64_t now);
     const std::vector<HRow>& headsets() const { return rows_.v; }
     int phone_focus() const { return phone_focus_; }

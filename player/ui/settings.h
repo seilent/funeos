@@ -151,6 +151,7 @@ public:
     void switch_pivot(int p, int64_t now);
     void land();
     const Prefs& prefs() const { return prefs_; }
+    const Prefs& original() const { return original_; }
     UsbMode usb_draft() const { return usb_draft_; }
     BtCodec codec_draft() const { return codec_draft_; }
     OutputGain gain_draft() const { return gain_draft_; }

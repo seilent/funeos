@@ -68,7 +68,7 @@ struct BtPlayer {
 
 struct BtModel {
     bool safe = false, up = false, off = false, switching = false, codec_pending = false;
-    bool live = false, stopped = false;
+    bool live = false, stopped = false, output_bt = true;
     BtRole role = BtRole::Receiver;
     BtCodec receiver_codec = BtCodec::Auto, headphones_codec = BtCodec::Auto;
     std::string adapter, address, alias;
@@ -108,7 +108,7 @@ struct BtSettings {
     BtCodec receiver_codec = BtCodec::Auto, headphones_codec = BtCodec::Auto;
     std::string last_phone, last_headset, last_phone_name;
     int volume = 0, volume_cap = 255;
-    bool live = false, companion = false, ldac_sink = false, fast = true;
+    bool live = false, companion = false, ldac_sink = false, fast = true, output_bt = true;
     std::string companion_phone;
 };
 
@@ -171,11 +171,17 @@ public:
     void resume(int64_t now);
     void scope(bool live);
     void want(int64_t now);
+    void set_output(bool on, int64_t now);
     void converge(int64_t now);
     bool stop_due() const { return stop_due_; }
     void finish_exit();
     bool take_ready(int64_t& since);
-    bool enabled() const { return !m_.safe && (m_.role == BtRole::Headphones || m_.live || m_.companion); }
+    bool enabled() const
+    {
+        bool source = m_.role == BtRole::Headphones && m_.output_bt && paired_headset();
+        return !m_.safe && (source || m_.live || m_.companion);
+    }
+    bool paired_headset() const;
     bool candidate(const BtDevice& d) const;
     std::vector<std::string> allow_list() const;
 
@@ -213,6 +219,7 @@ private:
         int64_t deadline = -1;
     };
     enum class Kind { Loss, Boot, Phone, Once };
+    enum class Kept { None, Connect, Search, Pair };
     struct Run {
         bool active = false, acl = false, event = false;
         Kind kind = Kind::Loss;
@@ -272,7 +279,13 @@ private:
     void remove_device(const std::string& path, const char* why);
     void companion_bond(BtDevice& d);
     bool gated() const { return !enabled() || exiting_; }
-    bool none_role() const { return m_.role == BtRole::Receiver && !m_.live; }
+    bool none_role() const
+    {
+        return (m_.role == BtRole::Receiver && !m_.live) || (m_.role == BtRole::Headphones && !m_.output_bt);
+    }
+    bool source_busy() const;
+    bool keep(Kept k, const std::string& path);
+    void run_kept(int64_t now);
     bool sink_gated() const { return gated() || none_role(); }
     bool trust_phones() const { return m_.role == BtRole::Receiver && m_.live; }
     bool phone(const BtDevice& d) const;
@@ -342,6 +355,9 @@ private:
     std::set<std::string> bonded_at_open_, removing_;
     std::map<uint32_t, std::string> removes_;
     int64_t start_at_ = 0, exit_at_ = 0, disconnect_until_ = -1, suspend_until_ = -1;
+    bool headsets_ = false;
+    Kept kept_ = Kept::None;
+    std::string kept_path_;
 };
 
 }

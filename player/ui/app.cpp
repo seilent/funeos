@@ -1786,6 +1786,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
     }
     if (p.usb_feedback != feedback && sys_)
         sys_->set_usb_feedback(p.usb_feedback);
+    post_output();
     player_prefs(p);
     if (p.accent_hue != accent_hue()) {
         set_accent_hue(p.accent_hue);
@@ -1846,7 +1847,7 @@ bool App::usb_dac_on() const
 
 bool App::bt_wired() const
 {
-    return prefs().output == OutputPref::Headphones ||
+    return output_committed() == OutputPref::Headphones ||
            ((usb_dac_on() || usb_dac_.feeding) && prefs().usb_output != UsbOutput::Bluetooth);
 }
 
@@ -5377,6 +5378,7 @@ void App::wifi_model(const WifiModel& m, int64_t now)
 
 void App::tick(int64_t now)
 {
+    post_output();
     bool held = wifi_send_ && in_stack(PageId::Wifi) && !storage_;
     if (held != wifi_held_) {
         wifi_held_ = held;
@@ -6855,6 +6857,7 @@ void App::set_bt(BtSend* s, bool page)
 {
     bt_send_ = s;
     tap_.app = this;
+    output_sent_ = prefs().output != OutputPref::Headphones;
     bt_present_ = s != nullptr && page;
     bt_page_.set_send(bt_present_ ? &tap_ : nullptr);
     pair_page_.set_send(bt_send_ ? &tap_ : nullptr);
@@ -6915,8 +6918,41 @@ void App::bt_post(BtCommand::Type t, const std::string& path, const std::string&
     tap_.post(c);
 }
 
+OutputPref App::output_committed() const
+{
+    if (settings_.editing() && settings_.edit_key() == SettingsPage::Key::Output)
+        return settings_.original().output;
+    return prefs().output;
+}
+
+void App::post_output()
+{
+    bool on = output_committed() != OutputPref::Headphones;
+    if (on == output_sent_ || !bt_send_)
+        return;
+    output_sent_ = on;
+    BtCommand c;
+    c.type = BtCommand::Output;
+    c.n = on ? 1 : 0;
+    bt_send_->post(c);
+}
+
+void App::headset_tap(const BtCommand& c)
+{
+    const BtDevice* d = bt_device(bt_, c.path);
+    bool headset = c.type == BtCommand::Pair || (c.type == BtCommand::Connect && d && bt_headset(*d));
+    if (!headset || prefs().output != OutputPref::Headphones)
+        return;
+    Prefs p = prefs();
+    p.output = OutputPref::Auto;
+    log_info("funeos: bluetooth headset tap, output auto\n");
+    apply_prefs(p, now_);
+    settings_.set_prefs(p, now_);
+}
+
 void App::BtTap::post(const BtCommand& c)
 {
+    app->headset_tap(c);
     app->phone_sent(c);
     app->bt_send_->post(c);
 }

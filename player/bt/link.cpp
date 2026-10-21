@@ -71,8 +71,9 @@ void BtLink::full_range()
         player_->set_full_range(sending(), reattach_until_ >= 0);
 }
 
-void BtLink::hold_output(int64_t now)
+void BtLink::hold_output(int64_t now, const char* why)
 {
+    log_info("funeos: bluetooth hold at %lld ms, %s, N %d\n", (long long)now, why, player_ ? player_->volume() : -1);
     reattach_path_ = src_path_;
     src_path_.clear();
     reattach_until_ = now + kBtReattachMs;
@@ -83,16 +84,25 @@ void BtLink::hold_output(int64_t now)
         pipe_->detach();
 }
 
-void BtLink::route(bool alt)
+void BtLink::route(bool alt, int64_t now, const char* why)
 {
     if (!route_ || !engine_)
         return;
+    int was = player_ ? player_->volume() : -1;
+    if (!alt && player_) {
+        int v = std::min({player_->volume(), player_->volume_cap(), jack_n_ < 0 ? fa::kSafeVolume : jack_n_});
+        if (v < player_->volume())
+            player_->set_volume(v, now);
+    }
+    log_info("funeos: bluetooth route %s at %lld ms, %s, N %d to %d, jack %d, cap %d, %s\n", alt ? "headset" : "jack",
+             (long long)now, why, was, player_ ? player_->volume() : -1, jack_n_, player_ ? player_->volume_cap() : -1,
+             player_ && player_->playing() ? "playing" : "paused");
     route_->use_alt(alt);
     if (!player_ || !player_->set_dop(!alt))
         engine_->reroute();
 }
 
-void BtLink::route_back(bool quiet)
+void BtLink::route_back(int64_t now, const char* why, bool quiet)
 {
     reattach_path_.clear();
     reattach_until_ = -1;
@@ -102,10 +112,10 @@ void BtLink::route_back(bool quiet)
     full_range();
     if (player_ && !quiet)
         player_->pause();
+    route(false, now, why);
     held_ = false;
     if (engine_)
         engine_->hold_output(false, fa::Hold::Link);
-    route(false);
     if (pipe_)
         pipe_->detach();
     if (!quiet)
@@ -236,7 +246,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 pipe_->set_delay(pcm_delay_ = 0);
                 pipe_->attach(fa::PipeTarget{e.pcm_fd, e.ctl_fd, e.rate, f});
                 if (!again)
-                    route(true);
+                    route(true, now, "headset attached");
                 if (held_) {
                     held_ = false;
                     engine_->hold_output(false, fa::Hold::Link);
@@ -261,7 +271,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 engine_->live_end(live_token_);
             end_live(false, e.value.empty() ? "closed" : e.value.c_str(), now);
         } else if (e.path == src_path_) {
-            hold_output(now);
+            hold_output(now, e.value.empty() ? "pcm closed" : e.value.c_str());
         }
         break;
     case BtEvent::Volume:
@@ -368,11 +378,13 @@ int64_t BtLink::next_at(int64_t now) const
 
 void BtLink::poll(int64_t now)
 {
+    if (player_ && route_ && !route_->alt() && src_path_.empty() && reattach_until_ < 0)
+        jack_n_ = player_->volume();
     if (!src_path_.empty() && pipe_ && pipe_->lost())
-        hold_output(now);
+        hold_output(now, "pipe lost");
     if (reattach_until_ >= 0 && now >= reattach_until_) {
         src_path_ = reattach_path_;
-        route_back();
+        route_back(now, "hold window ended");
     }
     if (abs_pending_ && !src_path_.empty() && pipe_ && pipe_->frames() != abs_frames_) {
         abs_pending_ = false;
@@ -461,7 +473,7 @@ void BtLink::set_wired(bool wired, int64_t now)
     if (wired && reattach_until_ >= 0) {
         skipped_path_ = reattach_path_;
         src_path_ = reattach_path_;
-        route_back(true);
+        route_back(now, "wired in the hold", true);
         log_info("funeos: bluetooth hold ended, output headphones\n");
         return;
     }
@@ -472,7 +484,7 @@ void BtLink::set_wired(bool wired, int64_t now)
         skipped_path_ = src_path_;
         src_path_.clear();
         full_range();
-        route(false);
+        route(false, now, "wired while sending");
         if (pipe_)
             pipe_->detach();
         log_info("funeos: bluetooth send off, output headphones\n");

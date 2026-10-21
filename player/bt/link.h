@@ -47,9 +47,9 @@ public:
     static int32_t gain_q29(int n);
 
 private:
-    void hold_output(int64_t now);
-    void route(bool alt);
-    void route_back(bool quiet = false);
+    void hold_output(int64_t now, const char* why);
+    void route(bool alt, int64_t now, const char* why);
+    void route_back(int64_t now, const char* why, bool quiet = false);
     void end_live(bool pause_phone, const char* why, int64_t now);
     bool headset_absolute() const;
     int32_t gain(int64_t now) const;
@@ -78,6 +78,7 @@ private:
     int last_volume_ = -1, last_sent_ = -1, sent_cap_ = -1;
     std::string clamped_;
     int bt_n_ = -1;
+    int jack_n_ = -1;
     bool bt_prev_ = false;
     bool last_playing_ = false, last_absolute_ = false, live_seen_ = false, wired_ = false, blocked_ = false;
     uint32_t live_token_ = 0;

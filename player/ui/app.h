@@ -91,8 +91,11 @@ const char* sleep_block_name(SleepBlock b);
 
 constexpr int64_t kSleepAfterMs = 60000;
 constexpr int64_t kSleepAlarmFloorMs = 15000;
+constexpr int64_t kEqWaitMs = 3000;
 constexpr const char* kFavsUnreadable = "favorites not readable";
 constexpr const char* kCardUnavailable = "card not available";
+constexpr const char* kEqNotFound = "eq not found";
+constexpr const char* kVolumeLowered = "volume lowered";
 
 class App {
 public:
@@ -543,6 +546,7 @@ private:
     void open_list_page(int64_t now);
     void eq_changed(int64_t now);
     void apply_eq();
+    void cap_jack(int64_t now);
     bool card_mounted() const { return !sys_ || sys_->mounted(); }
     bool working() const
     {
@@ -764,13 +768,18 @@ private:
     HistoryPage history_;
     EqPage eq_;
     EqStore eqs_;
-    bool eq_sent_ = false, eq_sent_on_ = false, eq_card_ = false, back_wait_ = false;
+    bool eq_sent_[kEqOutputs] = {}, eq_sent_on_[kEqOutputs] = {};
+    bool eq_card_ = false, back_wait_ = false, eq_waiting_ = false, eq_wait_over_ = false;
+    int64_t eq_wait_at_ = -1;
+    std::string eq_capped_key_;
+    uint32_t eq_gone_rev_ = UINT32_MAX;
+    bool eq_gone_ = false;
     uint32_t mounts_seen_ = 0, back_gen_ = 0, lib_gen_ = 0;
     CardView pending_card_;
     std::string card_dir_, status_;
     bool gone_pop_ = false;
     std::function<uint32_t()> card_gen_;
-    EqProfileI eq_sent_p_;
+    EqProfileI eq_sent_p_[kEqOutputs];
     Saver saver_;
     int64_t last_input_ = 0;
     int64_t sleep_at_ = -1, sleep_off_at_ = -1, idle_from_ = 0, idle_warned_ = -1;

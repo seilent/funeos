@@ -118,7 +118,11 @@ public:
     bool dop_wanted() const;
     bool dop() const { return dop_; }
     bool continues(uint32_t prev, uint32_t row) const;
-    void set_eq(const EqProfileI* p);
+    void set_eq(int out, const EqProfileI* p);
+    void wait_dac_eq(bool on);
+    bool dac_eq_waiting() const { return eng_ && eng_->dac_eq_gated(); }
+    bool dac_playing() const;
+    void lower_volume_now(int v, int64_t now);
     uint32_t eq_applied() const { return eq_applied_; }
     bool eq_busy() const { return eq_busy_.load(); }
     void seek_ms(int64_t ms);
@@ -210,12 +214,16 @@ private:
     std::thread eq_th_;
     std::mutex eq_mu_;
     std::condition_variable eq_cv_;
-    bool eq_want_ = false, eq_quit_ = false, eq_on_ = false;
-    EqProfileI eq_next_;
-    fa::EqSet* eq_ready_ = nullptr;
+    bool eq_want_[fa::kEqOuts] = {}, eq_on_[fa::kEqOuts] = {};
+    bool eq_quit_ = false, eq_building_ = false;
+    int eq_last_ = 1;
+    EqProfileI eq_next_[fa::kEqOuts];
+    fa::EqSet* eq_ready_[fa::kEqOuts] = {};
     uint32_t eq_applied_ = 0;
     std::atomic<bool> eq_busy_{false};
     uint32_t rate_ = 0, rate_key_ = 0, last_key_ = 0;
+    int out_seen_ = -1;
+    uint32_t rerenders_seen_ = 0;
     fa::OutFormat out_format_ = fa::OutFormat::S16;
     bool out_dop_ = false;
     bool dop_ = false, dop_route_ = false;

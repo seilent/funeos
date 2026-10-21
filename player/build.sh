@@ -494,7 +494,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     queuesheet:500:0 queuesheet:500:1 t8:150:4 t9:250:4 t9:700:4 vol:300 vol:3000 vol:300:home usbdialog:150
     usbdialog:500 storage:500 storage:500:leave storage:500:poweroff storage:500:working storage:500:working:card
     note:500:0 note:500:1 note:500:2 note:500:3
-    note:500:4 note:500:7 lowbatt:500 powerusb:500 toast:150 toast:2000 settings:500 settings:500:8 settings:500:bottom
+    note:500:4 note:500:7 lowbatt:500 powerusb:500 toast:150 toast:2000 eqmissing:1000 settings:500 settings:500:8 settings:500:bottom
     settings:120:edit settings:500:edit settings:500:edit:2 settings:500:accent settings:500:editkey:volume
     settings:500:editkey:usbmode settings:500:editkey:saver settings:500:editkey:screenoff
     settings:500:editkey:idle settings:500:editkey:sleep settings:500:editkey:lockknob settings:500:editkey:offkeys

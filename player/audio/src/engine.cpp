@@ -94,6 +94,7 @@ Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
     work_ = new int32_t[kMaxBlock * 2];
     outbuf_ = new uint8_t[kMaxBlock * 2 * 4];
     hist_ = new uint8_t[kHistFrames * 2 * 4];
+    hist_in_ = new int32_t[kHistFrames * 2];
     stats_ = new StreamStat[kMaxStreams];
     live_in_ = new int32_t[kMaxBlock * 2];
     live_buf_ = new uint8_t[kChunkBytes + 64];
@@ -112,9 +113,11 @@ Engine::~Engine()
     EqSet* e;
     while (retired_.pop(e))
         delete e;
-    delete eq_next_.exchange(nullptr);
-    delete eq_out_;
-    eq_out_ = nullptr;
+    for (int i = 0; i < kEqOuts; i++) {
+        delete eq_next_[i].exchange(nullptr);
+        delete eq_out_[i];
+        eq_out_[i] = nullptr;
+    }
     DecodeCmd c;
     while (dec_cmds_.pop(c)) {
         delete c.queue;
@@ -125,6 +128,7 @@ Engine::~Engine()
     delete[] work_;
     delete[] outbuf_;
     delete[] hist_;
+    delete[] hist_in_;
     delete[] stats_;
     delete[] live_in_;
     delete[] live_buf_;
@@ -143,6 +147,7 @@ void Engine::lock_image()
     locked_bytes_ += lock_range(work_, work_ + kMaxBlock * 2);
     locked_bytes_ += lock_range(outbuf_, outbuf_ + kMaxBlock * 2 * 4);
     locked_bytes_ += lock_range(hist_, hist_ + kHistFrames * 2 * 4);
+    locked_bytes_ += lock_range(hist_in_, hist_in_ + kHistFrames * 2);
     locked_bytes_ += lock_range(stats_, stats_ + kMaxStreams);
     locked_bytes_ += lock_range(live_in_, live_in_ + kMaxBlock * 2);
     locked_bytes_ += live_rs_.lock();
@@ -370,6 +375,11 @@ void Engine::set_volume(int value, bool known)
     push_out(OutputCmd{OutputCmd::Volume, 0, 0, false, v});
 }
 
+void Engine::lower_volume_now(int value)
+{
+    push_out(OutputCmd{OutputCmd::Volume, 0, 0, true, std::max(0, std::min(kMaxVolume, value))});
+}
+
 void Engine::set_dac_cap(int value) { dac_cap_ = std::max(0, std::min(kMaxVolume, value)); }
 
 void Engine::set_filter(int value)
@@ -418,11 +428,20 @@ void Engine::set_refill_batch(bool screen_off)
     dec_w_.wake(WakeCmd);
 }
 
-void Engine::set_eq(EqSet* set)
+void Engine::set_eq(EqSet* set, EqOut out)
 {
     free_retired();
-    delete eq_next_.exchange(set);
+    delete eq_next_[int(out)].exchange(set);
+    if (out == EqOut::Dac)
+        dac_gate_.store(false, std::memory_order_release);
     out_w_.wake(WakeCmd);
+}
+
+void Engine::gate_dac_eq(bool on)
+{
+    dac_gate_.store(on, std::memory_order_release);
+    if (!on)
+        out_w_.wake(WakeCmd);
 }
 
 bool Engine::poll(EngineEvent& ev)

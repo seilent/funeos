@@ -336,7 +336,7 @@ void Engine::output_loop()
 
     bool open = false;
     bool paused = false;
-    bool have_resume = false;
+    bool have_resume = false, replay_dac = false;
     uint32_t replay = 0;
     PcmFormat fmt{};
     SinkInfo info{};
@@ -367,6 +367,7 @@ void Engine::output_loop()
     int vol_step = 1;
     uint64_t fade_at = 0;
 
+    EqSet* eqs[kEqOuts] = {};
     EqSet* eq = nullptr;
     const EqRateRow* row = nullptr;
     EqState eqst;
@@ -400,6 +401,7 @@ void Engine::output_loop()
     };
 
     auto select_row = [&]() {
+        eq = eqs[int(open && !sink_->dac() ? EqOut::Pipe : EqOut::Dac)];
         row = (eq && eq->active && open && !dop) ? eq_row(eq, fmt.rate) : nullptr;
         if (row && row->count == 0 && eq->preamp_q == (1 << kCoefFrac))
             row = nullptr;
@@ -615,6 +617,36 @@ void Engine::output_loop()
         hist_count = std::min(kHistFrames, hist_count + frames);
     };
 
+    auto out_work = [&](const uint8_t* o, uint32_t samples, int32_t* w) {
+        if (info.format == OutFormat::S16) {
+            const int16_t* s = reinterpret_cast<const int16_t*>(o);
+            for (uint32_t i = 0; i < samples; i++)
+                w[i] = int32_t(s[i]) * 4096;
+        } else {
+            const int32_t* s = reinterpret_cast<const int32_t*>(o);
+            bool s24 = info.format == OutFormat::S24;
+            for (uint32_t i = 0; i < samples; i++)
+                w[i] = s24 ? s[i] * 16 : s[i] >> 4;
+        }
+    };
+
+    auto keep_input = [&](const int32_t* w, uint32_t frames) {
+        uint32_t ch = info.channels;
+        uint32_t skip = frames > kHistFrames ? frames - kHistFrames : 0;
+        frames -= skip;
+        uint32_t at = hist_head;
+        for (uint32_t done = 0; done < frames;) {
+            uint32_t m = std::min(frames - done, kHistFrames - at);
+            size_t from = size_t(skip + done) * ch;
+            if (w)
+                memcpy(hist_in_ + size_t(at) * ch, w + from, size_t(m) * ch * sizeof(int32_t));
+            else
+                out_work(outbuf_ + from * out_bytes(info.format), m * ch, hist_in_ + size_t(at) * ch);
+            done += m;
+            at = (at + m) % kHistFrames;
+        }
+    };
+
     auto arm_fade = [&]() {
         fade_at = sink_->dac() ? written + std::max(1u, info.buffer) : 0;
     };
@@ -660,6 +692,8 @@ void Engine::output_loop()
         uint32_t ch = info.channels;
         uint32_t samples = frames * ch;
         int32_t* w = work_;
+        if (!dop)
+            keep_input(bypass ? nullptr : w, frames);
         if (!bypass) {
             if (row) {
                 if (eq->preamp_q != (1 << kCoefFrac))
@@ -724,6 +758,40 @@ void Engine::output_loop()
         n = std::min(n, hist_count);
         hist_head = (hist_head + kHistFrames - n) % kHistFrames;
         hist_count -= n;
+    };
+
+    auto rerender = [&](uint32_t n) {
+        rerendered_.store(n, std::memory_order_relaxed);
+        rerenders_.fetch_add(1, std::memory_order_release);
+        uint32_t ch = info.channels, keep = fill;
+        if (keep && blk_bypass)
+            out_work(outbuf_, keep * ch, live_in_);
+        else if (keep)
+            memcpy(live_in_, work_, size_t(keep) * ch * sizeof(int32_t));
+        cut_history(n);
+        eq_reset(eqst);
+        xf_restart();
+        wd_restart();
+        uint32_t at = hist_head;
+        while (n) {
+            uint32_t m = std::min(std::min(n, block), kHistFrames - at);
+            memcpy(work_, hist_in_ + size_t(at) * ch, size_t(m) * ch * sizeof(int32_t));
+            write_block(m, false);
+            n -= m;
+            at = (at + m) % kHistFrames;
+        }
+        memcpy(work_, live_in_, size_t(keep) * ch * sizeof(int32_t));
+        blk_bypass = false;
+    };
+
+    auto fit_fill = [&]() {
+        size_t fb = size_t(info.channels) * (blk_bypass ? out_bytes(info.format) : sizeof(int32_t));
+        uint8_t* p = blk_bypass ? outbuf_ : reinterpret_cast<uint8_t*>(work_);
+        while (fill >= block) {
+            write_block(block, blk_bypass);
+            fill -= block;
+            memmove(p, p + block * fb, fill * fb);
+        }
     };
 
     auto dac_open = [&](const PcmFormat& f, SinkInfo& si) {
@@ -905,6 +973,7 @@ void Engine::output_loop()
         if (!sink_->position(delay, ts))
             delay = 0;
         replay = uint32_t(std::min<uint64_t>(std::min(delay, hist_count), written));
+        replay_dac = sink_->dac();
         mix_sync(MixMute, 1);
         written -= replay;
         stat_frames -= std::min<uint64_t>(stat_frames, replay);
@@ -946,7 +1015,11 @@ void Engine::output_loop()
         arm_fade();
         if (dop)
             dop_idle(block);
-        rewrite(n);
+        if (!dop && sink_->dac() != replay_dac)
+            rerender(n);
+        else
+            rewrite(n);
+        fit_fill();
     };
 
     auto handle_drop = [&](const OutputCmd& c) {
@@ -1029,13 +1102,40 @@ void Engine::output_loop()
         write_block(block, false);
     };
 
+    auto take_eq = [&]() {
+        for (int i = 0; i < kEqOuts; i++) {
+            if (retire_pending && retired_.push(retire_pending)) {
+                retire_pending = nullptr;
+                out_w_.worked();
+            }
+            if (retire_pending)
+                break;
+            EqSet* n = eq_next_[i].exchange(nullptr);
+            if (!n)
+                continue;
+            out_w_.worked();
+            if (eqs[i] && !retired_.push(eqs[i]))
+                retire_pending = eqs[i];
+            eqs[i] = n;
+            eq_out_[i] = n;
+            select_row();
+        }
+    };
+    auto dac_gated = [&]() { return dac_gate_.load(std::memory_order_acquire) && sink_->next_dac(); };
+    bool resume_gated = false;
+
     auto reroute = [&]() {
         if (open && !live) {
             if (fill)
                 write_block(fill, blk_bypass);
             fill = 0;
             do_pause();
-            do_resume();
+            if (dac_gated()) {
+                resume_gated = true;
+            } else {
+                take_eq();
+                do_resume();
+            }
         } else if (open) {
             if (fill)
                 write_block(fill, blk_bypass);
@@ -1050,13 +1150,20 @@ void Engine::output_loop()
     };
 
     auto cmd_ready = [&]() {
-        return !ui_out_.empty() || !dec_out_.empty() || eq_next_.load() || (retire_pending && !retired_.full()) ||
-               quit_.load();
+        bool eq_due = !retire_pending && (eq_next_[0].load() || eq_next_[1].load());
+        return !ui_out_.empty() || !dec_out_.empty() || eq_due || (retire_pending && !retired_.full()) || quit_.load();
     };
     auto period_ns = [&]() { return int64_t(block) * 1000000000 / std::max(1u, fmt.rate); };
 
     while (!quit_) {
         sink_open_ = open;
+        take_eq();
+        if (resume_gated && !dac_gated()) {
+            resume_gated = false;
+            take_eq();
+            if (paused && !out_hold_.load() && !paused_.load())
+                do_resume();
+        }
         OutputCmd oc;
         while (ui_out_.pop(oc)) {
             out_w_.worked();
@@ -1086,14 +1193,22 @@ void Engine::output_loop()
                     vol_cur = vol_target;
                     if (fade_at)
                         want_volume(vol_cur);
+                } else if (oc.flush && vol_cur > vol_target) {
+                    vol_cur = vol_target;
+                    want_volume(vol_cur);
                 }
                 ramp_step();
             } else if (oc.type == OutputCmd::Pause) {
+                resume_gated = false;
                 if (!paused)
                     do_pause();
             } else if (oc.type == OutputCmd::Resume) {
-                if (paused && !out_hold_.load() && !paused_.load())
+                if (paused && !out_hold_.load() && !paused_.load() && dac_gated()) {
+                    resume_gated = true;
+                } else if (paused && !out_hold_.load() && !paused_.load()) {
+                    take_eq();
                     do_resume();
+                }
             }
             if ((oc.type == OutputCmd::Pause || oc.type == OutputCmd::Resume) && oc.value) {
                 sink_open_ = open;
@@ -1105,24 +1220,6 @@ void Engine::output_loop()
             if (nos_cur != nos_set && mixer_ && open && sink_->dac() && !dop && fmt.rate < kNosMaxRate)
                 reroute();
         }
-        if (EqSet* n = eq_next_.exchange(nullptr)) {
-            out_w_.worked();
-            if (retire_pending) {
-                if (retired_.push(retire_pending))
-                    retire_pending = nullptr;
-            }
-            if (eq) {
-                if (!retired_.push(eq))
-                    retire_pending = eq;
-            }
-            eq = n;
-            eq_out_ = n;
-            select_row();
-        } else if (retire_pending && retired_.push(retire_pending)) {
-            retire_pending = nullptr;
-            out_w_.worked();
-        }
-
         const RecHeader* r = ring_.peek();
         bool got_cmd = false;
         while (dec_out_.pop(oc)) {
@@ -1199,6 +1296,13 @@ void Engine::output_loop()
         } else if (open && (want_live != live || !joinable(fmt, r->fmt))) {
             drain_close();
         }
+        if (!open && dac_gated()) {
+            sink_open_ = open;
+            out_w_.wait(WakeCmd, second_backstop(), 5000, cmd_ready);
+            continue;
+        }
+        if (!open)
+            take_eq();
         if (!open && !open_stream(r)) {
             add_drop(r->gen, r->gen + 1);
             continue;

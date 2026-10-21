@@ -89,6 +89,9 @@ struct DecodeCmd {
 
 enum class Hold : uint8_t { Link = 1, Sleep = 2 };
 
+enum class EqOut : uint8_t { Dac, Pipe };
+constexpr int kEqOuts = 2;
+
 enum class EngineThread : uint8_t { Output, Decode, Mixer };
 
 struct OutputCmd {
@@ -129,7 +132,11 @@ public:
     void set_full_scale(int value);
     bool has_full_scale() const { return fd::board::kHasFullScale && mixer_ && mixer_->has_full_scale(); }
     void set_balance(int half_db);
-    void set_eq(EqSet* set);
+    void set_eq(EqSet* set, EqOut out = EqOut::Dac);
+    void gate_dac_eq(bool on);
+    bool dac_eq_gated() const { return dac_gate_.load(); }
+    bool next_dac() const { return sink_->next_dac(); }
+    void lower_volume_now(int value);
     void set_refill_batch(bool screen_off);
     void hold();
     void reopen();
@@ -153,6 +160,9 @@ public:
     bool paused() const { return paused_.load(); }
     bool output_held() const { return out_hold_.load(); }
     bool sink_open() const { return out_ack_.load() != out_req_ || sink_open_.load(); }
+    bool dac_route() const { return dac_route_.load(); }
+    uint32_t rerenders() const { return rerenders_.load(); }
+    uint32_t rerendered() const { return rerendered_.load(); }
     bool held() const { return held_ack_.load() == hold_req_ && held_.load(); }
     int output_tid() const { return out_tid_.load(); }
     int decode_tid() const { return dec_tid_.load(); }
@@ -220,6 +230,8 @@ private:
     inline static std::atomic<void (*)(const RecHeader&)> record_fn_{nullptr};
     std::atomic<bool> screen_off_{false};
     std::atomic<bool> dac_route_{false};
+    std::atomic<uint32_t> rerenders_{0}, rerendered_{0};
+    std::atomic<bool> dac_gate_{false};
     std::atomic<int> dac_cap_{kMaxVolume};
     std::atomic<uint32_t> catchups_{0};
     std::atomic<uint32_t> catchup_low_ms_{UINT32_MAX};
@@ -231,12 +243,13 @@ private:
     SpscQueue<EngineEvent, 256> events_out_;
     SpscQueue<EngineEvent, 64> events_dec_;
     SpscQueue<EqSet*, 16> retired_;
-    std::atomic<EqSet*> eq_next_{nullptr};
-    EqSet* eq_out_ = nullptr;
+    std::atomic<EqSet*> eq_next_[kEqOuts] = {};
+    EqSet* eq_out_[kEqOuts] = {};
 
     int32_t* work_ = nullptr;
     uint8_t* outbuf_ = nullptr;
     uint8_t* hist_ = nullptr;
+    int32_t* hist_in_ = nullptr;
     StreamStat* stats_ = nullptr;
     std::atomic<uint32_t> nstats_{0};
 

@@ -1735,20 +1735,64 @@ void App::set_prefs(PrefStore* p)
     apply_eq();
 }
 
+void App::cap_jack(int64_t now)
+{
+    if (!player_ || !eqs_.listed_once())
+        return;
+    bool g = eqs_.graphic(0);
+    if (eqs_.rev() != eq_gone_rev_) {
+        eq_gone_rev_ = eqs_.rev();
+        eq_gone_ = g ? eqs_.preset_missing(0) : eqs_.missing(0);
+    }
+    if (!eq_gone_) {
+        if (!eq_capped_key_.empty())
+            eq_capped_key_.clear();
+        return;
+    }
+    if (!player_->dac_playing())
+        return;
+    const std::string& pick = g ? eqs_.preset(0) : eqs_.key(0);
+    if (eq_capped_key_ == pick)
+        return;
+    eq_capped_key_ = pick;
+    int safe = snap_volume(fa::kSafeVolume, 0);
+    if (player_->volume() <= safe)
+        return;
+    player_->lower_volume_now(safe, now);
+    toast_.show(now, kEqNotFound, kVolumeLowered);
+    printf("funeos: headphones eq %s missing, volume lowered to %d\n", pick.c_str(), player_->volume());
+}
+
 void App::apply_eq()
 {
-    const std::string& key = eqs_.key(eq_output());
-    bool graphic = eqs_.graphic(eq_output());
-    if (!eqs_.listed_once() && (graphic ? eqs_.preset(eq_output()).find('/') != std::string::npos : key != "off" && key != "custom"))
-        return;
-    const EqProfileI* p = eqs_.active(eq_output());
-    if (!player_ || (eq_sent_ && eq_sent_on_ == (p != nullptr) && (!p || eq_same_sound(*p, eq_sent_p_))))
-        return;
-    eq_sent_ = true;
-    eq_sent_on_ = p != nullptr;
-    if (p)
-        eq_sent_p_ = *p;
-    player_->set_eq(p);
+    eq_gone_rev_ = UINT32_MAX;
+    for (int o = 0; o < kEqOutputs && player_; o++) {
+        const std::string& key = eqs_.key(o);
+        bool graphic = eqs_.graphic(o);
+        bool unlisted = !eqs_.listed_once() &&
+                        (graphic ? eqs_.preset(o).find('/') != std::string::npos : key != "off" && key != "custom");
+        if (o == 0 && unlisted && !eq_sent_[0] && !eq_wait_over_ && !eq_waiting_) {
+            eq_waiting_ = true;
+            eq_wait_at_ = -1;
+            player_->wait_dac_eq(true);
+        } else if (o == 0 && !unlisted && eq_waiting_) {
+            eq_waiting_ = false;
+            if (!eqs_.active(0))
+                player_->wait_dac_eq(false);
+        }
+        if (unlisted)
+            continue;
+        const EqProfileI* p = eqs_.active(o);
+        if (eq_sent_[o] ? eq_sent_on_[o] == (p != nullptr) && (!p || eq_same_sound(*p, eq_sent_p_[o])) : !p)
+            continue;
+        if (o == 0 && !p)
+            cap_jack(now_);
+        eq_sent_[o] = true;
+        eq_sent_on_[o] = p != nullptr;
+        if (p)
+            eq_sent_p_[o] = *p;
+        player_->set_eq(o, p);
+    }
 }
 
 void App::eq_changed(int64_t now)
@@ -5386,6 +5430,17 @@ void App::wifi_model(const WifiModel& m, int64_t now)
 void App::tick(int64_t now)
 {
     post_output();
+    if (eq_waiting_ && eq_wait_at_ < 0) {
+        eq_wait_at_ = now;
+    } else if (eq_waiting_ && now - eq_wait_at_ >= kEqWaitMs && player_) {
+        eq_waiting_ = false;
+        eq_wait_over_ = true;
+        if (!bt_sending_)
+            player_->lower_volume_now(snap_volume(fa::kSafeVolume, 0), now);
+        player_->wait_dac_eq(false);
+        printf("funeos: headphones eq not listed after %lld ms, playing at volume %d\n", (long long)kEqWaitMs,
+               player_->volume());
+    }
     bool held = wifi_send_ && in_stack(PageId::Wifi) && !storage_;
     if (held != wifi_held_) {
         wifi_held_ = held;
@@ -5409,6 +5464,7 @@ void App::tick(int64_t now)
     if (nudge_ != Nudge::Idle)
         nudge(now);
     poll_player(now);
+    cap_jack(now);
     if (player_ && player_->position_ms() != pos_seen_) {
         pos_seen_ = player_->position_ms();
         pos_seen_at_ = now;
@@ -5626,6 +5682,8 @@ int64_t App::wake_at() const
     if (player_ && player_->eq_busy())
         take(now_ + 16);
     take(sleep_at_);
+    if (eq_waiting_)
+        take(eq_wait_at_ < 0 ? now_ : eq_wait_at_ + kEqWaitMs);
     take(sleep_off_at_);
     if (over_ == Over::PullDown && !off_) {
         take(pull_.press_due(now_));
@@ -7001,7 +7059,6 @@ void App::set_bt_sending(bool sending)
     if (sending == bt_sending_)
         return;
     bt_sending_ = sending;
-    apply_eq();
     usb_dac_page_.set_eq_output(eq_output(), now_);
 }
 

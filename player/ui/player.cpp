@@ -102,19 +102,20 @@ Player::~Player()
     eq_cv_.notify_all();
     if (eq_th_.joinable())
         eq_th_.join();
-    delete eq_ready_;
+    for (fa::EqSet* r : eq_ready_)
+        delete r;
 }
 
-void Player::set_eq(const EqProfileI* p)
+void Player::set_eq(int out, const EqProfileI* p)
 {
-    if (!eng_)
+    if (!eng_ || out < 0 || out >= fa::kEqOuts)
         return;
     {
         std::lock_guard<std::mutex> l(eq_mu_);
-        eq_on_ = p != nullptr;
+        eq_on_[out] = p != nullptr;
         if (p)
-            eq_next_ = *p;
-        eq_want_ = true;
+            eq_next_[out] = *p;
+        eq_want_[out] = true;
     }
     eq_busy_ = true;
     if (!eq_th_.joinable()) {
@@ -124,22 +125,50 @@ void Player::set_eq(const EqProfileI* p)
     eq_cv_.notify_all();
 }
 
+void Player::wait_dac_eq(bool on)
+{
+    if (eng_)
+        eng_->gate_dac_eq(on);
+}
+
+bool Player::dac_playing() const
+{
+    if (!eng_)
+        return playing();
+    return (playing() || eng_->live_owner() != 0) && eng_->next_dac() && !eng_->output_held();
+}
+
+void Player::lower_volume_now(int v, int64_t now)
+{
+    v = snap_volume(v, 0);
+    if (v >= vol_)
+        return;
+    vol_ = v;
+    vol_changed_ = now;
+    if (eng_)
+        eng_->lower_volume_now(vol_);
+}
+
 void Player::eq_run()
 {
     std::unique_lock<std::mutex> l(eq_mu_);
     for (;;) {
-        eq_cv_.wait(l, [this] { return eq_quit_ || eq_want_; });
+        eq_cv_.wait(l, [this] { return eq_quit_ || eq_want_[0] || eq_want_[1]; });
         if (eq_quit_)
             return;
-        eq_want_ = false;
-        bool on = eq_on_;
-        EqProfileI p = eq_next_;
+        int o = eq_want_[1 - eq_last_] ? 1 - eq_last_ : eq_last_;
+        eq_last_ = o;
+        eq_want_[o] = false;
+        eq_building_ = true;
+        bool on = eq_on_[o];
+        EqProfileI p = eq_next_[o];
         l.unlock();
         fa::EqProfile prof = eq_to(p);
         fa::EqSet* set = fa::build_eq_set(on ? &prof : nullptr);
         l.lock();
-        delete eq_ready_;
-        eq_ready_ = set;
+        eq_building_ = false;
+        delete eq_ready_[o];
+        eq_ready_[o] = set;
     }
 }
 
@@ -235,6 +264,7 @@ void Player::set_balance(int half_db)
 }
 
 static_assert((int)Crossfeed::JanMeier == fa::kXfeedPresets, "the CROSSFEED values and the engine presets differ");
+static_assert(kEqOutputs == fa::kEqOuts, "the EQ outputs and the engine EQ outputs differ");
 
 void Player::set_crossfeed(Crossfeed c)
 {
@@ -860,17 +890,18 @@ bool Player::tick(int64_t now)
         }
     }
     if (eng_) {
-        fa::EqSet* set = nullptr;
+        fa::EqSet* sets[fa::kEqOuts] = {};
         {
             std::lock_guard<std::mutex> l(eq_mu_);
-            std::swap(set, eq_ready_);
-            if (set && !eq_want_)
+            std::swap(sets, eq_ready_);
+            if ((sets[0] || sets[1]) && !eq_want_[0] && !eq_want_[1] && !eq_building_)
                 eq_busy_ = false;
         }
-        if (set) {
-            eng_->set_eq(set);
-            eq_applied_++;
-        }
+        for (int o = 0; o < fa::kEqOuts; o++)
+            if (sets[o]) {
+                eng_->set_eq(sets[o], fa::EqOut(o));
+                eq_applied_++;
+            }
         fa::EngineEvent ev;
         while (eng_->poll(ev)) {
             session_.handle(ev);
@@ -879,6 +910,11 @@ bool Player::tick(int64_t now)
                 rate_key_ = ev.track;
                 out_format_ = ev.sink.format;
                 out_dop_ = (ev.fmt.pad & fa::kDopFlag) != 0;
+                log_info("funeos: engine started %u at %u Hz, out %d bit %u ch%s\n", ev.track, ev.fmt.rate,
+                         ev.sink.format == fa::OutFormat::S16 ? 16 : ev.sink.format == fa::OutFormat::S24 ? 24 : 32,
+                         ev.sink.channels, out_dop_ ? " dop" : "");
+            } else if (ev.type == fa::EngineEvent::SinkLost) {
+                log_info("funeos: engine sink lost\n");
             } else if (ev.type == fa::EngineEvent::VolumeCapped) {
                 vol_ = snap_volume(std::min(vol_, board::kDopCapVolume), 0);
                 eng_->set_volume(vol_, true);
@@ -900,6 +936,20 @@ bool Player::tick(int64_t now)
     last_key_ = key;
     if (changed)
         idle_pos_ = 0;
+    if (eng_) {
+        int out = eng_->sink_open() | eng_->dac_route() << 1 | eng_->paused() << 2 | eng_->output_held() << 3;
+        if (out != out_seen_) {
+            out_seen_ = out;
+            log_info("funeos: engine sink %s on the %s (eq %s), engine %s, output %s\n", out & 1 ? "open" : "closed",
+                     out & 2 ? "dac" : "pipe", out & 2 ? "headphones" : "bluetooth", out & 4 ? "paused" : "running",
+                     out & 8 ? "held" : "free");
+        }
+        uint32_t rr = eng_->rerenders();
+        if (rr != rerenders_seen_) {
+            rerenders_seen_ = rr;
+            log_info("funeos: engine resume on the other output rendered %u frames again\n", eng_->rerendered());
+        }
+    }
     fa::Session::Status st = eng_ ? session_.status() : shown_;
     if (changed && !q_.empty())
         log_info("funeos: track %u of %u: %s\n", q_.current_slot() + 1, q_.count(), q_.path(q_.current_row()).c_str());

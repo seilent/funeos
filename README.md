@@ -38,6 +38,7 @@ Captured on the AP80.
 - Parametric EQ up to 10 bands
 - 10 band graphic EQ, automatic preamp. Settings > Output > EQ > Mode
 - Named EQ presets, renamed on the device. Settings > Output > EQ > Save preset, Rename preset
+- Volume drops to a safe level when the headphones EQ file is missing
 - AutoEQ ParametricEQ and GraphicEQ import from the SD card `EQ` folder, preset export to it. Settings > Output > EQ > Import, Export preset
 - Typed EQ values, date and time. Hold the value
 - Settings values pick from a list. A turn tries the value, back undoes it

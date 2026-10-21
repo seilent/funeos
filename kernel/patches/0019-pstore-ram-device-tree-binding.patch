@@ -1,0 +1,175 @@
+From: seilent <github@seilent.net>
+Subject: [PATCH] pstore/ram: device tree binding under /reserved-memory
+
+Parse the ramoops properties of a /reserved-memory child node as mainline
+does (35da60941e44 "pstore/ram: add Device Tree bindings", 529182e204db
+"ramoops: use DT reserved-memory bindings"): reg gives the region,
+unbuffered selects mem_type 1. 4.4 has no populate initcall that creates
+the device for that node, so the ramoops init creates it. The probe
+refuses a DT region unless every page of it is reserved, so a
+reservation that did not happen never maps pages the kernel uses.
+---
+--- a/fs/pstore/ram.c
++++ b/fs/pstore/ram.c
+@@ -34,6 +34,10 @@
+ #include <linux/slab.h>
+ #include <linux/compiler.h>
+ #include <linux/pstore_ram.h>
++#include <linux/of.h>
++#include <linux/of_platform.h>
++#include <linux/mm.h>
++#include <linux/pfn.h>
+ 
+ #define RAMOOPS_KERNMSG_HDR "===="
+ #define MIN_MEM_SIZE 4096UL
+@@ -467,6 +471,81 @@
+ 	return 0;
+ }
+ 
++static int ramoops_parse_dt_size(struct platform_device *pdev,
++				 const char *propname, u32 *value)
++{
++	u32 val32 = 0;
++	int ret;
++
++	ret = of_property_read_u32(pdev->dev.of_node, propname, &val32);
++	if (ret < 0 && ret != -EINVAL) {
++		dev_err(&pdev->dev, "failed to parse property %s: %d\n",
++			propname, ret);
++		return ret;
++	}
++
++	if (val32 > INT_MAX) {
++		dev_err(&pdev->dev, "%s %u > INT_MAX\n", propname, val32);
++		return -EOVERFLOW;
++	}
++
++	*value = val32;
++	return 0;
++}
++
++static int ramoops_parse_dt(struct platform_device *pdev,
++			    struct ramoops_platform_data *pdata)
++{
++	struct device_node *of_node = pdev->dev.of_node;
++	struct resource *res;
++	u32 value;
++	int ret;
++
++	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
++	if (!res) {
++		dev_err(&pdev->dev,
++			"failed to locate DT /reserved-memory resource\n");
++		return -EINVAL;
++	}
++
++	pdata->mem_size = resource_size(res);
++	pdata->mem_address = res->start;
++	pdata->mem_type = of_property_read_bool(of_node, "unbuffered");
++	pdata->dump_oops = !of_property_read_bool(of_node, "no-dump-oops");
++
++#define parse_size(name, field) {					\
++		ret = ramoops_parse_dt_size(pdev, name, &value);	\
++		if (ret < 0)						\
++			return ret;					\
++		field = value;						\
++	}
++
++	parse_size("record-size", pdata->record_size);
++	parse_size("console-size", pdata->console_size);
++	parse_size("ftrace-size", pdata->ftrace_size);
++	parse_size("pmsg-size", pdata->pmsg_size);
++	parse_size("ecc-size", pdata->ecc_info.ecc_size);
++
++#undef parse_size
++
++	return 0;
++}
++
++static int ramoops_check_reserved(struct device *dev, phys_addr_t start,
++				  unsigned long size)
++{
++	unsigned long pfn;
++
++	for (pfn = PFN_DOWN(start); pfn < PFN_UP(start + size); pfn++) {
++		if (!pfn_valid(pfn) || !PageReserved(pfn_to_page(pfn))) {
++			dev_err(dev, "refused 0x%lx@0x%llx: pfn 0x%lx is not reserved memory\n",
++				size, (unsigned long long)start, pfn);
++			return -EBUSY;
++		}
++	}
++	return 0;
++}
++
+ static int ramoops_probe(struct platform_device *pdev)
+ {
+ 	struct device *dev = &pdev->dev;
+@@ -482,6 +561,23 @@
+ 	if (cxt->max_dump_cnt)
+ 		goto fail_out;
+ 
++	if (dev->of_node && !pdata) {
++		pdata = devm_kzalloc(dev, sizeof(*pdata), GFP_KERNEL);
++		if (!pdata) {
++			err = -ENOMEM;
++			goto fail_out;
++		}
++
++		err = ramoops_parse_dt(pdev, pdata);
++		if (err < 0)
++			goto fail_out;
++
++		err = ramoops_check_reserved(dev, pdata->mem_address,
++					     pdata->mem_size);
++		if (err)
++			goto fail_out;
++	}
++
+ 	if (!pdata->mem_size || (!pdata->record_size && !pdata->console_size &&
+ 			!pdata->ftrace_size && !pdata->pmsg_size)) {
+ 		pr_err("The memory size and the record/console size must be "
+@@ -604,14 +700,35 @@
+ 	return 0;
+ }
+ 
++static const struct of_device_id dt_match[] = {
++	{ .compatible = "ramoops" },
++	{}
++};
++
+ static struct platform_driver ramoops_driver = {
+ 	.probe		= ramoops_probe,
+ 	.remove		= ramoops_remove,
+ 	.driver		= {
+-		.name	= "ramoops",
++		.name		= "ramoops",
++		.of_match_table	= dt_match,
+ 	},
+ };
+ 
++static void __init ramoops_register_of(void)
++{
++	struct device_node *rmem, *np;
++
++	rmem = of_find_node_by_path("/reserved-memory");
++	if (!rmem)
++		return;
++
++	np = of_find_compatible_node(of_node_get(rmem), NULL, "ramoops");
++	if (np && np->parent == rmem)
++		of_platform_device_create(np, NULL, NULL);
++	of_node_put(np);
++	of_node_put(rmem);
++}
++
+ static void ramoops_register_dummy(void)
+ {
+ 	if (!mem_size)
+@@ -649,6 +766,7 @@
+ 
+ static int __init ramoops_init(void)
+ {
++	ramoops_register_of();
+ 	ramoops_register_dummy();
+ 	return platform_driver_register(&ramoops_driver);
+ }

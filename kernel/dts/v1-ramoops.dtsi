@@ -1,0 +1,17 @@
+/ {
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		ramoops@3ff0000 {
+			compatible = "ramoops";
+			reg = <0x03ff0000 0x10000>;
+			record-size = <0x4000>;
+			console-size = <0x4000>;
+			pmsg-size = <0x4000>;
+			ecc-size = <16>;
+			unbuffered;
+		};
+	};
+};

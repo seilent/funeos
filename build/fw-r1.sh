@@ -20,7 +20,7 @@ epoch=${SOURCE_DATE_EPOCH:-${FUNEOS_BUILD_UTC:-$(git -C "$repo" log -1 --format=
 [[ $epoch =~ ^[0-9]+$ ]] || { echo "fw-r1: SOURCE_DATE_EPOCH $epoch, want seconds" >&2; exit 2; }
 mtd2=47185920
 chunk=524288
-ximax=3731520
+ximax=4980736
 load=80f00000
 table=$repo/kernel/boards/r1/modules.tsv
 kernel=${FUNEOS_R1_KERNEL:-${FUNEOS_KERNEL_OUT:-$repo-kernel-out}}

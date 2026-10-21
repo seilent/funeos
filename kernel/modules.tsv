@@ -2,6 +2,7 @@ set	module	vendor	file	source
 base	v1_cpufreq	-	module_driver/v1_cpufreq.ko	out:modules/v1_cpufreq.ko
 base	-	-	module_driver/keyboard_adc.sh	kernel/rootfs/module_driver/keyboard_adc.sh
 kernel	-	-	etc/init.d/S10z_funeos_boot	kernel/rootfs/etc/init.d/S10z_funeos_boot
+kernel	-	-	etc/init.d/S10z_funeos_pstore	kernel/rootfs/etc/init.d/S10z_funeos_pstore
 kernel	-	-	etc/init.d/S13_funeos_cpufreq	kernel/rootfs/etc/init.d/S13_funeos_cpufreq
 kernel	-	-	etc/init.d/S21mount_ubifs	kernel/rootfs/etc/init.d/S21mount_ubifs
 base	-	-	etc/init.d/S22_funeos_zram	kernel/rootfs/etc/init.d/S22_funeos_zram

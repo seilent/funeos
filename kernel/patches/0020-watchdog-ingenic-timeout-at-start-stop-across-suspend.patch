@@ -1,0 +1,142 @@
+From: seilent <github@seilent.net>
+Subject: [PATCH] watchdog: ingenic: program the timeout at start, stop the
+ counter across suspend
+
+Start programs the timeout before it enables the counter, and a later
+WDIOC_SETTIMEOUT takes the new value: set_timeout compares the
+programmed timeout against the new one, not against the core's copy.
+
+Stop the counter at PM_SUSPEND_PREPARE, before the freezer, and at
+PM_POST_SUSPEND, also after a failed suspend, program the timeout again
+and restart it. While the notifier holds it, the resume callback leaves
+the counter stopped. The resume callback restarts the counter only while
+the watchdog is open, so a magic close is not undone by a later resume.
+---
+--- a/module_drivers/drivers/watchdog/ingenic_wdt.h
++++ b/module_drivers/drivers/watchdog/ingenic_wdt.h
+@@ -60,6 +60,8 @@
+ 	struct clk *tcu_clk;
+ 	unsigned int timeout;
+ 	struct notifier_block restart_handler;
++	struct notifier_block pm_nb;
++	bool pm_held;
+ 	spinlock_t lock;
+ };
+ 
+--- a/module_drivers/drivers/watchdog/ingenic_wdt.c
++++ b/module_drivers/drivers/watchdog/ingenic_wdt.c
+@@ -28,6 +28,7 @@
+ #include <linux/slab.h>
+ #include <linux/err.h>
+ #include <linux/interrupt.h>
++#include <linux/suspend.h>
+ #include "ingenic_wdt.h"
+ 
+ #define IRQ_SWITCH	0
+@@ -104,6 +105,14 @@
+ 	return 0;
+ }
+ 
++static void ingenic_wdt_restart_counter(struct ingenic_wdt_drvdata *drvdata)
++{
++	writel(INGENIC_WDT_TIMER_FLAG, drvdata->base + INGENIC_REG_WDT_TIMER_FLAG_CLR);
++	writeb(0x1, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
++	writel(readl(drvdata->base + INGENIC_REG_WDT_TIMER_CONTROL) | INGENIC_WDT_CLOCK_CLRZ,
++	       drvdata->base + INGENIC_REG_WDT_TIMER_CONTROL);
++}
++
+ static  void wdt_set_half_and_full(struct ingenic_wdt_drvdata *drvdata, unsigned int value,char ch)
+ {
+ 	int tmp ;
+@@ -129,7 +138,7 @@
+ 	unsigned int timeout_value;
+ 	short clock_div = INGENIC_WDT_CLOCK_DIV_1;
+ 
+-	if(drvdata->timeout != wdt_dev->timeout){
++	if (drvdata->timeout != new_timeout) {
+ 
+ 		writeb(0x0, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
+ 		rtc_clk_rate = clk_get_rate(drvdata->wdt_clk);
+@@ -163,10 +172,10 @@
+ static int ingenic_wdt_start(struct watchdog_device *wdt_dev)
+ {
+ 	struct ingenic_wdt_drvdata *drvdata = watchdog_get_drvdata(wdt_dev);
+-	writel(INGENIC_WDT_TIMER_FLAG,drvdata->base + INGENIC_REG_WDT_TIMER_FLAG_CLR);
+-	writeb(0x1, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
+-	//ingenic_wdt_set_timeout(wdt_dev, wdt_dev->timeout);
+ 
++	if (drvdata->timeout != wdt_dev->timeout)
++		return ingenic_wdt_set_timeout(wdt_dev, wdt_dev->timeout);
++	ingenic_wdt_restart_counter(drvdata);
+ 	return 0;
+ }
+ 
+@@ -198,6 +207,30 @@
+ MODULE_DEVICE_TABLE(of, ingenic_wdt_of_matches)
+ 
+ #ifdef CONFIG_PM_SLEEP
++static int ingenic_wdt_pm_notify(struct notifier_block *nb, unsigned long event, void *unused)
++{
++	struct ingenic_wdt_drvdata *drvdata = container_of(nb, struct ingenic_wdt_drvdata, pm_nb);
++
++	switch (event) {
++	case PM_SUSPEND_PREPARE:
++		if (watchdog_active(&drvdata->wdt) && drvdata->timeout) {
++			writeb(0x0, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
++			drvdata->pm_held = true;
++		}
++		break;
++	case PM_POST_SUSPEND:
++		if (drvdata->pm_held) {
++			drvdata->pm_held = false;
++			if (watchdog_active(&drvdata->wdt)) {
++				drvdata->timeout = 0;
++				ingenic_wdt_set_timeout(&drvdata->wdt, drvdata->wdt.timeout);
++			}
++		}
++		break;
++	}
++	return NOTIFY_DONE;
++}
++
+ static int ingenic_wdt_suspend(struct device *dev)
+ {
+ 	struct ingenic_wdt_drvdata *drvdata = dev_get_drvdata(dev);
+@@ -208,12 +241,8 @@
+ static int ingenic_wdt_resume(struct device *dev)
+ {
+ 	struct ingenic_wdt_drvdata *drvdata = dev_get_drvdata(dev);
+-	if(drvdata->timeout){
+-		writel(INGENIC_WDT_TIMER_FLAG,drvdata->base + INGENIC_REG_WDT_TIMER_FLAG_CLR);
+-		writeb(0x1, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
+-		//ping
+-		writel(readl(drvdata->base + INGENIC_REG_WDT_TIMER_CONTROL) | INGENIC_WDT_CLOCK_CLRZ , drvdata->base + INGENIC_REG_WDT_TIMER_CONTROL);
+-	}
++	if (drvdata->timeout && !drvdata->pm_held && watchdog_active(&drvdata->wdt))
++		ingenic_wdt_restart_counter(drvdata);
+ 	return 0;
+ }
+ 
+@@ -293,6 +322,12 @@
+ 	ret = register_restart_handler(&drvdata->restart_handler);
+ 	if (ret)
+ 		dev_err(&pdev->dev, "cannot register restart handler\n");
++#ifdef CONFIG_PM_SLEEP
++	drvdata->pm_nb.notifier_call = ingenic_wdt_pm_notify;
++	ret = register_pm_notifier(&drvdata->pm_nb);
++	if (ret)
++		dev_err(&pdev->dev, "cannot register pm notifier\n");
++#endif
+ 
+ 	writel(INGENIC_WDT_TIMER_MASK,drvdata->base + INGENIC_REG_WDT_TIMER_MASK_SET);
+ 	writel(INGENIC_WDT_TIMER_FLAG,drvdata->base + INGENIC_REG_WDT_TIMER_FLAG_CLR);
+@@ -328,6 +363,9 @@
+ 	struct ingenic_wdt_drvdata *drvdata = platform_get_drvdata(pdev);
+ 
+ 	ingenic_wdt_stop(&drvdata->wdt);
++#ifdef CONFIG_PM_SLEEP
++	unregister_pm_notifier(&drvdata->pm_nb);
++#endif
+ 	unregister_restart_handler(&drvdata->restart_handler);
+ #if IRQ_SWITCH
+ 	free_irq(drvdata->irq,drvdata);

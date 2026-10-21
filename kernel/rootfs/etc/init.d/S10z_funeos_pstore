@@ -1,0 +1,294 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+f=$r/usr/data/funeos
+kc=$f/kcrash
+ks=$r/tmp/funeos-kernel-state
+s=$r/tmp/funeos-pstore-state
+ps=$r/sys/fs/pstore
+pid=$r/tmp/funeos/funeos-wdt.pid
+wdt=$r/usr/bin/funeos-wdt
+rsr_a=0x10000008
+cpspr_a=0x10000034
+cpsppr_a=0x10000038
+rsr_wdt=2
+window=60
+
+say() {
+    echo "funeos-pstore: $*" >> "$r/dev/kmsg" 2> /dev/null
+}
+
+reg() {
+    v=$(devmem "$1" 32 2> /dev/null | tr 'A-F' 'a-f')
+    case "$v" in
+        0x[0-9a-f]*) echo "$v" ;;
+        *) echo none ;;
+    esac
+}
+
+bit() {
+    case "$rsr" in
+        none) return 1 ;;
+    esac
+    [ $((rsr & $1)) -ne 0 ]
+}
+
+num() {
+    v=$(cat "$1" 2> /dev/null)
+    case "$v" in
+        '' | *[!0-9]*) echo 0 ;;
+        *) echo "$v" ;;
+    esac
+}
+
+put() {
+    echo "$2" > "$1.tmp" && mv -f "$1.tmp" "$1" && sync
+}
+
+data_ok() {
+    grep -qx -e 'data mounted' -e 'data late' "$ks" 2> /dev/null
+}
+
+is_wdt() {
+    [ -n "$1" ] || return 1
+    [ "$(cat "/proc/$1/comm" 2> /dev/null)" = funeos-wdt ]
+}
+
+dsum() {
+    for x in "$ps"/dmesg-ramoops-*; do
+        [ -f "$x" ] && cat "$ps"/dmesg-ramoops-* | md5sum | cut -c1-32 && return 0
+    done
+    return 1
+}
+
+has() {
+    for x in "$ps"/$1; do
+        [ -f "$x" ] && grep -q "$2" "$x" && return 0
+    done
+    return 1
+}
+
+classify() {
+    reset=
+    if bit $rsr_wdt; then
+        case "$cpspr" in
+            0x00003535) kind=reboot ;;
+            0x00001a1a) kind=recovery ;;
+            *) kind=wdt ;;
+        esac
+        [ $kind = reboot ] && has 'pmsg-ramoops-*' ' funeos\.sh\[[0-9]*]: dreboot$' && kind=dreboot
+    elif [ "$cpspr" = 0x00001a1a ]; then
+        kind=recovery
+    elif [ "$rsr" = 0x00000001 ]; then
+        kind=poweron
+    else
+        kind=unknown
+    fi
+    [ $pst = mounted ] && seen=$(dsum) || return 0
+    [ "$seen" != "$(cat "$kc/seen" 2> /dev/null)" ] || return 0
+    new=1
+    if has 'dmesg-ramoops-*' '^Panic#'; then
+        kind=panic
+        has 'dmesg-ramoops-*' 'soft lockup' && kind=lockup
+    elif has 'dmesg-ramoops-*' '^Oops#'; then
+        reset=$kind
+        kind=oops
+    else
+        case $kind in
+            poweron | reboot | dreboot) kind=unknown ;;
+        esac
+    fi
+}
+
+save() {
+    last=$(ls -d "$kc"/k[0-9][0-9][0-9][0-9][0-9][0-9] 2> /dev/null | tail -n 1)
+    n=1
+    [ -z "$last" ] || n=$((1${last##*/k} - 999999))
+    if [ $n -gt 999999 ]; then
+        n=1
+        rm -rf "$kc"/k[0-9][0-9][0-9][0-9][0-9][0-9]
+    fi
+    rec=$(printf 'k%06d' $n)
+    t=$kc/.tmp
+    rm -rf "$t"
+    mkdir -p "$t" || return 1
+    for x in "$ps"/*; do
+        [ -f "$x" ] || continue
+        cp "$x" "$t/" || return 1
+    done
+    {
+        echo "kind $kind"
+        [ -z "$reset" ] || echo "reset $reset"
+        echo "rsr $rsr"
+        echo "cpspr $cpspr"
+        echo "uptime $(cut -d' ' -f1 "$r/proc/uptime" 2> /dev/null)"
+    } > "$t/info" || return 1
+    cp "$ks" "$t/kernel-state" 2> /dev/null
+    mv "$t" "$kc/$rec" && sync || return 1
+    set -- $(ls -d "$kc"/k[0-9][0-9][0-9][0-9][0-9][0-9])
+    while [ $# -gt 4 ]; do
+        rm -rf "${1:?}"
+        shift
+    done
+    sync
+}
+
+strikes() {
+    k=$(num "$f/kstrike")
+    case $kind in
+        poweron) k=0 ;;
+        reboot) [ $be = no ] || [ $pst != mounted ] || k=0 ;;
+        panic | lockup | wdt | unknown) k=$((k + 1)) ;;
+        oops)
+            case "$reset" in
+                wdt | unknown) k=$((k + 1)) ;;
+            esac
+            ;;
+    esac
+    if ! put "$f/kstrike" "$k" 2> /dev/null || [ "$(cat "$f/kstrike" 2> /dev/null)" != "$k" ]; then
+        armed="no (readback)"
+    elif [ "$k" -ge 2 ]; then
+        armed="no (strikes $k)"
+    elif [ -e "$f/dev/nopstorearm" ]; then
+        armed="no (flag)"
+    else
+        armed=yes
+    fi
+}
+
+arm() {
+    if [ $be = yes ]; then
+        echo 1 > "$r/proc/sys/kernel/softlockup_panic" 2> /dev/null
+    else
+        armed="yes, no backend"
+    fi
+    wd=waiting
+}
+
+waiting() {
+    grep -q '^wdt waiting$' "$s" 2> /dev/null
+}
+
+petter() {
+    waiting || return 0
+    if [ -e "$r/tmp/funeos/funeos.poweroff" ]; then
+        wd=stopped
+    elif [ -e "$f/dev/nowdt" ]; then
+        wd=off
+    elif [ ! -x "$wdt" ]; then
+        wd=missing
+    else
+        is_wdt "$(cat "$pid" 2> /dev/null)" || setsid "$wdt" < /dev/null > /dev/null 2>&1 &
+        n=0
+        while [ ! -s "$pid" ] && [ $n -lt 50 ]; do
+            n=$((n + 1))
+            sleep 0.1
+        done
+        wd=started
+        [ -s "$pid" ] || wd="start failed"
+        if ! waiting || [ -e "$r/tmp/funeos/funeos.poweroff" ]; then
+            p=$(cat "$pid" 2> /dev/null)
+            ! is_wdt "$p" || kill -TERM "$p"
+            wd=stopped
+        fi
+    fi
+    sed -i "s/^wdt waiting$/wdt $wd/" "$s" 2> /dev/null
+    say "wdt $wd"
+}
+
+start() {
+    rec=none
+    k=
+    wd=none
+    pst=none
+    seen=
+    new=
+    be=no
+    [ ! -e "$r/dev/pmsg0" ] || be=yes
+    rsr=$(reg $rsr_a)
+    cpspr=$(reg $cpspr_a)
+    if [ "$cpspr" != none ]; then
+        devmem $cpsppr_a 32 0x5a5a && devmem $cpspr_a 32 0 && devmem $cpsppr_a 32 0
+    fi > /dev/null 2>&1
+    if mount -t pstore -o kmsg_bytes=16384 pstore "$ps" > /dev/null 2>&1; then
+        pst=mounted
+    else
+        say "pstore not mounted"
+    fi
+    classify
+    if ! data_ok; then
+        armed="no (nodata)"
+    else
+        case $kind in
+            panic | lockup | oops | wdt | dreboot | unknown)
+                if [ $pst = mounted ] && { [ $kind != unknown ] || [ -n "$new" ]; } && ! save 2> /dev/null; then
+                    rec=none
+                    say "$kind: record not written"
+                fi
+                ;;
+        esac
+        strikes
+        [ -z "$seen" ] || [ $rec != none ] || { mkdir -p "$kc" && put "$kc/seen" "$seen"; } 2> /dev/null
+    fi
+    [ $rec = none ] || rm -f "$ps"/dmesg-ramoops-* "$ps"/pmsg-ramoops-* 2> /dev/null
+    echo 5 > "$r/proc/sys/kernel/watchdog_thresh" 2> /dev/null
+    [ "$armed" != yes ] || arm
+    {
+        echo "kind $kind"
+        [ -z "$reset" ] || echo "reset $reset"
+        echo "record $rec"
+        echo "rsr $rsr"
+        echo "cpspr $cpspr"
+        echo "pstore $pst"
+        [ -z "$k" ] || echo "strikes $k"
+        echo "armed $armed"
+        echo "wdt $wd"
+    } > "$s.tmp" && mv -f "$s.tmp" "$s"
+    if [ $rec = none ]; then
+        say "$kind, armed $armed"
+    else
+        say "$rec $kind, armed $armed"
+    fi
+    ( setsid sh "$0" wait < /dev/null > /dev/null 2>&1 & )
+}
+
+waiter() {
+    n=0
+    while [ ! -e "$r/tmp/funeos/funeos.booted" ]; do
+        n=$((n + 1))
+        [ $n -le 600 ] || break
+        sleep 1
+    done
+    [ "$(reg $rsr_a)" = none ] || devmem $rsr_a 32 0 > /dev/null 2>&1
+    if grep -q '^wdt waiting$' "$s" 2> /dev/null; then
+        sleep $window
+        petter
+    fi
+    n=0
+    while :; do
+        up=$(cut -d. -f1 "$r/proc/uptime" 2> /dev/null)
+        case "$up" in
+            '' | *[!0-9]*) return 0 ;;
+        esac
+        [ "$up" -lt 1800 ] || break
+        n=$((n + 1))
+        [ $n -le 100 ] || return 0
+        sleep $((1800 - up))
+    done
+    [ "$(num "$f/kstrike")" != 0 ] && data_ok || return 0
+    put "$f/kstrike" 0 2> /dev/null
+}
+
+stop() {
+    sed -i 's/^wdt waiting$/wdt stopped/' "$s" 2> /dev/null
+    p=$(cat "$pid" 2> /dev/null)
+    ! is_wdt "$p" || kill -TERM "$p"
+}
+
+case "$1" in
+    start) start ;;
+    wait) waiter ;;
+    stop) stop ;;
+esac
+
+exit 0

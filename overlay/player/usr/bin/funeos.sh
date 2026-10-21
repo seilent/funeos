@@ -181,10 +181,8 @@ wdt_pid() {
     local p
     p=$(cat "$t/funeos-wdt.pid" 2> /dev/null)
     [ -n "$p" ] || return 1
-    case $(tr '\0' ' ' 2> /dev/null < "/proc/$p/cmdline") in
-        *funeos-wdt*) echo "$p" ;;
-        *) return 1 ;;
-    esac
+    [ "$(cat "/proc/$p/comm" 2> /dev/null)" = funeos-wdt ] || return 1
+    echo "$p"
 }
 
 wdt_stop() {

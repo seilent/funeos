@@ -211,6 +211,8 @@ A freeze where fune waits on the card does not count toward the recovery flash. 
 `/data/funeos/hang.log`. If the card still does not answer a minute later, the device reboots, at most once every
 30 minutes.
 
+After a kernel freeze or panic the V1 restarts by itself and keeps the kernel log in `/data/funeos/kcrash/`.
+
 ## Build
 
 On x86 Linux with podman and the stock firmware `v1.upt` in `work/tempotec-v1/v1.upt`:

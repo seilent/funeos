@@ -1,0 +1,40 @@
+From: seilent <github@seilent.net>
+Subject: [PATCH] MIPS: mark memblock reserved pages PageReserved
+
+Since 92923ca3aace "mm: meminit: only set page reserved in the memblock
+region" the struct page init no longer sets PG_reserved; only the
+nobootmem path marks the memblock reserved ranges. MIPS 4.4 still frees
+memory through bootmem, so a /reserved-memory region is kept out of the
+buddy allocator by reserve_bootmem but its pages read !PageReserved.
+Mark them in mem_init as the nobootmem path does: after max_mapnr is
+set, so pfn_valid holds, and before free_all_bootmem.
+---
+--- a/arch/mips/mm/init.c
++++ b/arch/mips/mm/init.c
+@@ -23,6 +23,7 @@
+ #include <linux/mman.h>
+ #include <linux/mm.h>
+ #include <linux/bootmem.h>
++#include <linux/memblock.h>
+ #include <linux/highmem.h>
+ #include <linux/swap.h>
+ #include <linux/proc_fs.h>
+@@ -450,6 +451,8 @@
+ 
+ void __init mem_init(void)
+ {
++	struct memblock_region *reg;
++
+ #ifdef CONFIG_HIGHMEM
+ #ifdef CONFIG_DISCONTIGMEM
+ #error "CONFIG_HIGHMEM and CONFIG_DISCONTIGMEM dont work together yet"
+@@ -461,6 +464,9 @@
+ 	high_memory = (void *) __va(max_low_pfn << PAGE_SHIFT);
+ 
+ 	maar_init();
++	for_each_memblock(reserved, reg)
++		if (reg->size != 0)
++			reserve_bootmem_region(reg->base, reg->base + reg->size);
+ 	free_all_bootmem();
+ 	setup_zero_pages();	/* Setup zeroed pages.  */
+ 	mem_init_free_highmem();

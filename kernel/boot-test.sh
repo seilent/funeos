@@ -1642,6 +1642,644 @@ until_gone() {
     return 1
 }
 
+psroot() {
+    mkroot "$1"
+    mkdir -p "$root/sys/fs/pstore" "$root/proc/sys/kernel" "$root/usr/bin" "$root/ev/reg"
+    : > "$root/tmp/funeos/funeos.booted"
+    stub devmem 'f=$FUNEOS_ROOT/ev/reg/$1
+if [ $# -ge 3 ]; then echo "$3" > "$f"; exit 0; fi
+[ -f "$f" ] && cat "$f"'
+    stub mount '[ "$2" = pstore ] && exit "$(cat "$FUNEOS_ROOT/ev/rc.pstore" 2> /dev/null || echo 0)"
+echo "$5 $6 ubifs rw,sync 0 0" >> "$FUNEOS_ROOT/proc/mounts"'
+    printf '#!/bin/sh\necho "funeos-wdt $*" >> "$FUNEOS_ROOT/ev/calls"\necho $$ > "$FUNEOS_ROOT/tmp/funeos/funeos-wdt.pid"\n' \
+        > "$root/usr/bin/funeos-wdt"
+    chmod 755 "$root/usr/bin/funeos-wdt"
+    stub sleep '/bin/sleep 0.01'
+    : > "$root/dev/pmsg0"
+    regs 0x00000001 0xACD4C23C
+}
+no_waiter() {
+    local p
+    for p in $(pgrep -f "S10z_funeos_pstore wait"); do
+        grep -qzx "FUNEOS_ROOT=$root" "/proc/$p/environ" 2> /dev/null && return 1
+    done
+    return 0
+}
+regs() {
+    until_ok no_waiter
+    echo "$1" > "$root/ev/reg/0x10000008"
+    echo "$2" > "$root/ev/reg/0x10000034"
+}
+psfile() { printf '%b' "$2" > "$root/sys/fs/pstore/$1"; }
+panic_rec() { psfile dmesg-ramoops-0 'Panic#1 Part1\n<0>[ 12.3] Kernel panic - not syncing: sysrq triggered crash\n'; }
+pstore() {
+    run "$init/S10z_funeos_pstore" "${1:-start}"
+    rc=$?
+}
+psboot() {
+    until_ok no_waiter
+    boot
+    pstore
+}
+ps() { grep "^$1 " "$root/tmp/funeos-pstore-state" 2> /dev/null | cut -d' ' -f2-; }
+kc() { ls "$root/usr/data/funeos/kcrash" 2> /dev/null | grep '^k' | tr '\n' ' '; }
+strike() { cat "$root/usr/data/funeos/kstrike" 2> /dev/null || echo missing; }
+petted() { until_ok called "funeos-wdt"; }
+wdt_is() { [[ $(ps wdt) == "$1" ]]; }
+unpetted() { /bin/sleep 0.5; ! called "funeos-wdt"; }
+until_ok() {
+    local n
+    for n in $(seq 1 100); do
+        "$@" && return 0
+        /bin/sleep 0.05
+    done
+    return 1
+}
+kv() { cat "$root/proc/sys/kernel/$1" 2> /dev/null; }
+info() { grep "^$2 " "$root/usr/data/funeos/kcrash/$1/info" 2> /dev/null | cut -d' ' -f2-; }
+
+t_ps_poweron() {
+    psroot ps_poweron
+    psboot
+    expect "exit 0" eq "$rc" 0
+    expect "kind poweron" eq "$(ps kind)" poweron
+    expect "no record" eq "$(ps record)" none
+    expect "no kcrash" eq "$(kc)" ""
+    expect "raw registers" eq "$(ps rsr) $(ps cpspr)" "0x00000001 0xacd4c23c"
+    expect "pstore mounted" eq "$(ps pstore)" mounted
+    expect "strikes 0" eq "$(strike)" 0
+    expect "armed" eq "$(ps armed)" yes
+    expect "softlockup_panic 1" eq "$(kv softlockup_panic)" 1
+    expect "watchdog_thresh 5" eq "$(kv watchdog_thresh)" 5
+    expect "the petter started" petted
+    expect "kmsg line" kmsg "funeos-pstore: poweron, armed yes"
+    finish ps_poweron
+}
+
+t_ps_reboot() {
+    psroot ps_reboot
+    regs 0x00000002 0x00003535
+    psfile pmsg-ramoops-0 '1.5 funeos.sh[300]: start 301\n2.0 funeos.sh[300]: dreboot held\n'
+    psboot
+    expect "kind reboot" eq "$(ps kind)" reboot
+    expect "no record for a reboot" eq "$(kc)" ""
+    expect "armed" eq "$(ps armed)" yes
+    finish ps_reboot
+}
+
+t_ps_dreboot() {
+    psroot ps_dreboot
+    regs 0x00000002 0x00003535
+    psfile pmsg-ramoops-0 '81.2 funeos.sh[300]: child 301 in D for 60 s, rebooting\n81.9 funeos.sh[300]: dreboot\n'
+    psboot
+    expect "kind dreboot" eq "$(ps kind)" dreboot
+    expect "record k000001" eq "$(ps record)" k000001
+    expect "the record holds the pmsg file" grep -q ": dreboot$" "$root/usr/data/funeos/kcrash/k000001/pmsg-ramoops-0"
+    expect "info kind" eq "$(info k000001 kind)" dreboot
+    expect "a dreboot is no strike" eq "$(strike)" 0
+    expect "kmsg names the record" kmsg "funeos-pstore: k000001 dreboot, armed yes"
+    finish ps_dreboot
+}
+
+t_ps_recovery() {
+    psroot ps_recovery
+    regs 0x00000002 0x00001A1A
+    psboot
+    expect "kind recovery" eq "$(ps kind)" recovery
+    expect "no record" eq "$(kc)" ""
+    regs 0x00000000 0x00001A1A
+    psboot
+    expect "the recovery signature without a watchdog reset" eq "$(ps kind)" recovery
+    finish ps_recovery
+}
+
+t_ps_panic() {
+    psroot ps_panic
+    regs 0x00000002 0x00003535
+    panic_rec
+    psfile console-ramoops-0 '<4>[ 12.2] sysrq: SysRq : Trigger a crash\n'
+    psboot
+    expect "kind panic" eq "$(ps kind)" panic
+    expect "record" eq "$(ps record)" k000001
+    expect "the dmesg record kept" grep -q "sysrq triggered crash" "$root/usr/data/funeos/kcrash/k000001/dmesg-ramoops-0"
+    expect "the console kept" test -s "$root/usr/data/funeos/kcrash/k000001/console-ramoops-0"
+    expect "info registers" eq "$(info k000001 rsr) $(info k000001 cpspr)" "0x00000002 0x00003535"
+    expect "kernel state copied" grep -q "^data mounted$" "$root/usr/data/funeos/kcrash/k000001/kernel-state"
+    expect "strike 1" eq "$(strike)" 1
+    expect "still armed at 1" eq "$(ps armed)" yes
+    finish ps_panic
+}
+
+t_ps_lockup() {
+    psroot ps_lockup
+    regs 0x00000002 0x00003535
+    psfile dmesg-ramoops-0 'Panic#1 Part1\n<0>[ 40.1] BUG: soft lockup - CPU#0 stuck for 11s! [insmod:812]\n<0>[ 40.2] Kernel panic - not syncing: softlockup: hung tasks\n'
+    psboot
+    expect "kind lockup" eq "$(ps kind)" lockup
+    expect "record" eq "$(info k000001 kind)" lockup
+    expect "strike 1" eq "$(strike)" 1
+    finish ps_lockup
+}
+
+t_ps_oops() {
+    psroot ps_oops
+    regs 0x00000002 0x00000000
+    psfile dmesg-ramoops-0 'Oops#1 Part1\n<1>[ 5.0] CPU 0 Unable to handle kernel paging request at virtual address 00000000\n'
+    psboot
+    expect "kind oops" eq "$(ps kind)" oops
+    expect "the reset beside it" eq "$(ps reset)" wdt
+    expect "info reset" eq "$(info k000001 reset)" wdt
+    expect "the watchdog reset counts" eq "$(strike)" 1
+    regs 0x00000002 0x00003535
+    psfile dmesg-ramoops-1 'Oops#2 Part1\n<1>[ 5.0] oops\n'
+    psboot
+    expect "oops then a reboot" eq "$(ps kind) $(ps reset)" "oops reboot"
+    expect "an oops with a reboot leaves the strikes" eq "$(strike)" 1
+    finish ps_oops
+}
+
+t_ps_wdt() {
+    psroot ps_wdt
+    regs 0x00000002 0xACD4C23C
+    psfile console-ramoops-0 '<3>[ 900.1] last line\n'
+    psfile pmsg-ramoops-0 '899.0 devtest tap start\n'
+    psboot
+    expect "kind wdt" eq "$(ps kind)" wdt
+    expect "record" eq "$(ps record)" k000001
+    expect "console in the record" grep -q "last line" "$root/usr/data/funeos/kcrash/k000001/console-ramoops-0"
+    expect "pmsg in the record" grep -q "devtest tap start" "$root/usr/data/funeos/kcrash/k000001/pmsg-ramoops-0"
+    expect "strike 1" eq "$(strike)" 1
+    expect "kmsg" kmsg "funeos-pstore: k000001 wdt, armed yes"
+    finish ps_wdt
+}
+
+t_ps_panic_then_wdt() {
+    psroot ps_panic_then_wdt
+    regs 0x00000002 0x00000000
+    panic_rec
+    psboot
+    expect "a panic record wins over the watchdog reset" eq "$(ps kind)" panic
+    finish ps_panic_then_wdt
+}
+
+t_ps_ring() {
+    local n
+    psroot ps_ring
+    for n in 1 2 3 4; do
+        mkdir -p "$root/usr/data/funeos/kcrash/k00000$n"
+        echo "kind wdt" > "$root/usr/data/funeos/kcrash/k00000$n/info"
+    done
+    regs 0x00000002 0x00000000
+    psboot
+    expect "a fifth made, the oldest gone" eq "$(kc)" "k000002 k000003 k000004 k000005 "
+    regs 0x00000002 0x00003535
+    psboot
+    expect "a reboot makes none" eq "$(kc)" "k000002 k000003 k000004 k000005 "
+    regs 0x00000001 0x00000000
+    psboot
+    expect "a power on makes none" eq "$(kc)" "k000002 k000003 k000004 k000005 "
+    finish ps_ring
+}
+
+t_ps_erase() {
+    psroot ps_erase
+    regs 0x00000002 0x00003535
+    panic_rec
+    psfile dmesg-ramoops-1 'Oops#1 Part1\nx\n'
+    psfile console-ramoops-0 'console\n'
+    psfile pmsg-ramoops-0 'pmsg\n'
+    psboot
+    expect "dmesg removed" eq "$(ls "$root/sys/fs/pstore" | grep -c dmesg)" 0
+    expect "pmsg removed" test ! -e "$root/sys/fs/pstore/pmsg-ramoops-0"
+    expect "console kept" test -s "$root/sys/fs/pstore/console-ramoops-0"
+    finish ps_erase
+}
+
+regwrites() { grep "^devmem 0x[0-9a-f]* 32 " "$root/ev/calls" | cut -d' ' -f2,4 | tr '\n' ';'; }
+
+t_ps_clear_regs() {
+    psroot ps_clear_regs
+    regs 0x00000002 0x00003535
+    psboot
+    expect "CPSPR cleared through the unlock, RSR cleared after" until_ok rsr_cleared
+    finish ps_clear_regs
+}
+rsr_cleared() { [[ $(regwrites) == "0x10000038 0x5a5a;0x10000034 0;0x10000038 0;0x10000008 0;" ]]; }
+
+t_ps_rsr_late() {
+    psroot ps_rsr_late
+    stub sleep '/bin/sleep 0.02'
+    rm -f "$root/tmp/funeos/funeos.booted"
+    regs 0x00000002 0x00003535
+    psboot
+    expect "CPSPR cleared at boot" eq "$(regwrites)" "0x10000038 0x5a5a;0x10000034 0;0x10000038 0;"
+    /bin/sleep 0.5
+    expect "RSR not cleared before the launcher started" eq "$(regwrites)" "0x10000038 0x5a5a;0x10000034 0;0x10000038 0;"
+    : > "$root/tmp/funeos/funeos.booted"
+    expect "RSR cleared by the waiter after it" until_ok rsr_cleared
+    finish ps_rsr_late
+}
+
+t_ps_nodata() {
+    psroot ps_nodata
+    stub ubiattach 'exit 1'
+    regs 0x00000002 0x00000000
+    psfile console-ramoops-0 'c\n'
+    psfile pmsg-ramoops-0 '9.0 devtest tap start\n'
+    panic_rec
+    psboot
+    expect "exit 0" eq "$rc" 0
+    expect "armed no (nodata)" eq "$(ps armed)" "no (nodata)"
+    expect "no counter" eq "$(strike)" missing
+    expect "no record" eq "$(ps record)" none
+    expect "the dmesg record kept for the next boot" test -s "$root/sys/fs/pstore/dmesg-ramoops-0"
+    expect "pmsg kept" test -s "$root/sys/fs/pstore/pmsg-ramoops-0"
+    expect "no petter" unpetted
+    expect "no softlockup panic" eq "$(kv softlockup_panic)" ""
+    finish ps_nodata
+}
+
+t_ps_readonly() {
+    psroot ps_readonly
+    regs 0x00000002 0x00000000
+    panic_rec
+    psfile pmsg-ramoops-0 '9.0 devtest tap start\n'
+    boot
+    chmod 555 "$root/usr/data/funeos"
+    pstore
+    chmod 755 "$root/usr/data/funeos"
+    expect "exit 0" eq "$rc" 0
+    expect "armed no" eq "$(ps armed)" "no (readback)"
+    expect "no record" eq "$(ps record)" none
+    expect "logged" kmsg "panic: record not written"
+    expect "the dmesg record kept" test -s "$root/sys/fs/pstore/dmesg-ramoops-0"
+    expect "pmsg kept" test -s "$root/sys/fs/pstore/pmsg-ramoops-0"
+    expect "no petter" unpetted
+    finish ps_readonly
+}
+
+t_ps_readback() {
+    psroot ps_readback
+    stub cat 'case "$1" in */kstrike) echo 7 ;; *) exec busybox cat "$@" ;; esac'
+    psboot
+    expect "the counter written" eq "$(cat "$root/usr/data/funeos/kstrike")" 0
+    expect "a readback that differs: armed no" eq "$(ps armed)" "no (readback)"
+    expect "no petter" unpetted
+    finish ps_readback
+}
+
+t_ps_strikes() {
+    psroot ps_strikes
+    mkdir -p "$root/usr/data/funeos"
+    echo 2 > "$root/usr/data/funeos/kstrike"
+    regs 0x00000000 0x00001A1A
+    psboot
+    expect "kind recovery" eq "$(ps kind)" recovery
+    expect "strikes 2 kept" eq "$(strike)" 2
+    expect "armed no (strikes 2)" eq "$(ps armed)" "no (strikes 2)"
+    expect "no petter" unpetted
+    expect "no softlockup panic" eq "$(kv softlockup_panic)" ""
+    expect "kmsg" kmsg "funeos-pstore: recovery, armed no (strikes 2)"
+    expect "wdt none" eq "$(ps wdt)" none
+    finish ps_strikes
+}
+
+t_ps_strike_add() {
+    psroot ps_strike_add
+    mkdir -p "$root/usr/data/funeos"
+    echo 1 > "$root/usr/data/funeos/kstrike"
+    regs 0x00000002 0x00000000
+    psboot
+    expect "a wdt boot adds one" eq "$(strike)" 2
+    expect "two disarm" eq "$(ps armed)" "no (strikes 2)"
+    expect "the record still made" eq "$(ps record)" k000001
+    finish ps_strike_add
+}
+
+t_ps_strike_clear() {
+    psroot ps_strike_clear
+    boot
+    mkdir -p "$root/usr/data/funeos"
+    echo 1 > "$root/usr/data/funeos/kstrike"
+    stub sleep 'exit 0'
+    echo "1799.90 1700.00" > "$root/proc/uptime"
+    pstore wait
+    expect "the waiter sleeps the rest of the 1800 s" called "sleep 1"
+    expect "kept before 1800 s" eq "$(strike)" 1
+    echo "1800.10 1700.00" > "$root/proc/uptime"
+    pstore wait
+    expect "cleared at 1800 s" eq "$(strike)" 0
+    finish ps_strike_clear
+}
+
+t_ps_strike_clear_unarmed() {
+    psroot ps_strike_clear_unarmed
+    mkdir -p "$root/usr/data/funeos"
+    echo 2 > "$root/usr/data/funeos/kstrike"
+    regs 0x00000000 0x00001A1A
+    psboot
+    expect "unarmed" eq "$(ps armed)" "no (strikes 2)"
+    echo "1800.50 1700.00" > "$root/proc/uptime"
+    pstore wait
+    expect "the waiter clears on an unarmed boot" eq "$(strike)" 0
+    psboot
+    expect "the next boot arms" eq "$(ps armed)" yes
+    finish ps_strike_clear_unarmed
+}
+
+t_ps_strike_clear_poweron() {
+    psroot ps_strike_clear_poweron
+    mkdir -p "$root/usr/data/funeos"
+    echo 2 > "$root/usr/data/funeos/kstrike"
+    regs 0x00000001 0x00000000
+    psboot
+    expect "a power on clears" eq "$(strike)" 0
+    expect "and arms" eq "$(ps armed)" yes
+    echo 2 > "$root/usr/data/funeos/kstrike"
+    regs 0x00000002 0x00003535
+    psboot
+    expect "a reboot clears" eq "$(strike)" 0
+    expect "and arms again" eq "$(ps armed)" yes
+    finish ps_strike_clear_poweron
+}
+
+t_ps_wdt_missing() {
+    psroot ps_wdt_missing
+    rm -f "$root/usr/bin/funeos-wdt"
+    psboot
+    expect "armed yes" eq "$(ps armed)" yes
+    expect "wdt missing" until_ok wdt_is missing
+    expect "softlockup panic armed" eq "$(kv softlockup_panic)" 1
+    expect "no petter" unpetted
+    finish ps_wdt_missing
+}
+
+t_ps_flags() {
+    psroot ps_flags
+    mkdir -p "$root/usr/data/funeos/dev"
+    : > "$root/usr/data/funeos/dev/nopstorearm"
+    regs 0x00000002 0x00000000
+    psboot
+    expect "nopstorearm: armed no (flag)" eq "$(ps armed)" "no (flag)"
+    expect "nopstorearm: still collected" eq "$(ps record)" k000001
+    expect "nopstorearm: no petter" unpetted
+    expect "nopstorearm: no softlockup panic" eq "$(kv softlockup_panic)" ""
+    rm -f "$root/usr/data/funeos/dev/nopstorearm"
+    : > "$root/usr/data/funeos/dev/nowdt"
+    regs 0x00000001 0x00000000
+    psboot
+    expect "nowdt: armed yes" eq "$(ps armed)" yes
+    expect "nowdt: wdt off" until_ok wdt_is off
+    expect "nowdt: softlockup panic armed" eq "$(kv softlockup_panic)" 1
+    expect "nowdt: no petter" unpetted
+    finish ps_flags
+}
+
+t_ps_nomount() {
+    psroot ps_nomount
+    echo 1 > "$root/ev/rc.pstore"
+    regs 0x00000002 0x00000000
+    psfile console-ramoops-0 'c\n'
+    psboot
+    expect "exit 0" eq "$rc" 0
+    expect "pstore none" eq "$(ps pstore)" none
+    expect "classified from the registers" eq "$(ps kind)" wdt
+    expect "no record" eq "$(ps record)" none
+    expect "strike counted" eq "$(strike)" 1
+    expect "arming goes on" eq "$(ps armed)" yes
+    expect "logged" kmsg "funeos-pstore: pstore not mounted"
+    finish ps_nomount
+}
+
+t_ps_tmp() {
+    psroot ps_tmp
+    mkdir -p "$root/usr/data/funeos/kcrash/.tmp"
+    echo half > "$root/usr/data/funeos/kcrash/.tmp/console-ramoops-0"
+    regs 0x00000002 0x00000000
+    psboot
+    expect "state file" test -s "$root/tmp/funeos-pstore-state"
+    expect "no state .tmp" test ! -e "$root/tmp/funeos-pstore-state.tmp"
+    expect "no kstrike .tmp" test ! -e "$root/usr/data/funeos/kstrike.tmp"
+    expect "a cut record dir does not linger" test ! -e "$root/usr/data/funeos/kcrash/.tmp"
+    expect "the new record has no stale file" test ! -e "$root/usr/data/funeos/kcrash/k000001/console-ramoops-0"
+    finish ps_tmp
+}
+
+t_ps_stop() {
+    local p n
+    psroot ps_stop
+    mkdir -p "$root/run"
+    for n in funeos-wdt funeos-wdt2 other; do
+        printf '#!/bin/bash\nwhile :; do sleep 1 & wait $!; done\n' > "$root/run/$n"
+        chmod 755 "$root/run/$n"
+    done
+    "$root/run/funeos-wdt" &
+    p=$!
+    echo "$p" > "$root/tmp/funeos/funeos-wdt.pid"
+    pstore stop
+    expect "exit 0" eq "$rc" 0
+    expect "stop TERMs the petter" until_ok eval "! kill -0 $p 2> /dev/null"
+    "$root/run/funeos-wdt2" &
+    p=$!
+    echo "$p" > "$root/tmp/funeos/funeos-wdt.pid"
+    pstore stop
+    expect "a name that only starts with funeos-wdt is left alone" kill -0 "$p"
+    kill "$p"
+    "$root/run/other" &
+    p=$!
+    echo "$p" > "$root/tmp/funeos/funeos-wdt.pid"
+    pstore stop
+    expect "a pid that is not the petter is left alone" kill -0 "$p"
+    kill "$p"
+    finish ps_stop
+}
+
+
+t_ps_unknown_strike() {
+    psroot ps_unknown_strike
+    regs 0x00000000 0x00000000
+    psboot
+    expect "kind unknown" eq "$(ps kind)" unknown
+    expect "an unknown reset is a strike" eq "$(strike)" 1
+    regs 0x00000000 0x00000000
+    psboot
+    expect "two unknown resets disarm" eq "$(ps armed)" "no (strikes 2)"
+    finish ps_unknown_strike
+}
+
+t_ps_por_sticky() {
+    local v
+    psroot ps_por_sticky
+    for v in 0x00000005 0x00000009; do
+        mkdir -p "$root/usr/data/funeos"
+        echo 0 > "$root/usr/data/funeos/kstrike"
+        regs $v 0x00000000
+        psboot
+        expect "$v: not poweron" eq "$(ps kind)" unknown
+        expect "$v: a strike" eq "$(strike)" 1
+    done
+    regs 0x00000003 0x00000000
+    psboot
+    expect "the power on bit with the watchdog bit: wdt" eq "$(ps kind)" wdt
+    finish ps_por_sticky
+}
+
+t_ps_nobackend() {
+    psroot ps_nobackend
+    rm -f "$root/dev/pmsg0"
+    mkdir -p "$root/usr/data/funeos"
+    echo 1 > "$root/usr/data/funeos/kstrike"
+    regs 0x00000002 0x00003535
+    psboot
+    expect "kind reboot" eq "$(ps kind)" reboot
+    expect "a reboot with no backend keeps the strikes" eq "$(strike)" 1
+    expect "armed yes, no backend" eq "$(ps armed)" "yes, no backend"
+    expect "no softlockup panic" eq "$(kv softlockup_panic)" ""
+    expect "the petter still started" petted
+    regs 0x00000001 0x00000000
+    psboot
+    expect "a power on still clears" eq "$(strike)" 0
+    : > "$root/dev/pmsg0"
+    echo 1 > "$root/usr/data/funeos/kstrike"
+    regs 0x00000002 0x00003535
+    psboot
+    expect "with the backend a reboot clears" eq "$(strike)" 0
+    expect "and arms the lockup panic" eq "$(kv softlockup_panic)" 1
+    finish ps_nobackend
+}
+
+t_ps_stale() {
+    psroot ps_stale
+    stub cp 'case "$1" in */sys/fs/pstore/*) exit 1 ;; *) exec busybox cp "$@" ;; esac'
+    regs 0x00000002 0x00003535
+    panic_rec
+    psboot
+    expect "kind panic" eq "$(ps kind)" panic
+    expect "no record written" eq "$(ps record)" none
+    expect "the dmesg file kept" test -s "$root/sys/fs/pstore/dmesg-ramoops-0"
+    expect "strike 1" eq "$(strike)" 1
+    regs 0x00000001 0x00000000
+    psboot
+    expect "a kept dmesg file does not classify again" eq "$(ps kind)" poweron
+    expect "no second strike" eq "$(strike)" 0
+    psfile dmesg-ramoops-1 'Panic#2 Part1\n<0>[ 3.0] Kernel panic - not syncing: again\n'
+    regs 0x00000002 0x00003535
+    psboot
+    expect "a new dmesg file classifies" eq "$(ps kind)" panic
+    finish ps_stale
+}
+
+t_ps_nomount_panic() {
+    psroot ps_nomount_panic
+    mkdir -p "$root/usr/data/funeos"
+    echo 1 > "$root/usr/data/funeos/kstrike"
+    echo 1 > "$root/ev/rc.pstore"
+    regs 0x00000002 0x00003535
+    panic_rec
+    psboot
+    expect "pstore none" eq "$(ps pstore)" none
+    expect "the signature reads reboot" eq "$(ps kind)" reboot
+    expect "a reboot with pstore unmounted keeps the strikes" eq "$(strike)" 1
+    regs 0x00000002 0x00003535
+    psboot
+    expect "still kept on the next boot" eq "$(strike)" 1
+    finish ps_nomount_panic
+}
+
+t_ps_enc_record() {
+    psroot ps_enc_record
+    mkdir -p "$root/usr/data/funeos"
+    echo 1 > "$root/usr/data/funeos/kstrike"
+    regs 0x00000002 0x00003535
+    psfile dmesg-ramoops-0.enc.z 'enc\n'
+    psboot
+    expect "a new record with no known header: unknown" eq "$(ps kind)" unknown
+    expect "one strike" eq "$(strike)" 2
+    expect "the record kept" eq "$(ps record)" k000001
+    expect "the file in it" test -s "$root/usr/data/funeos/kcrash/k000001/dmesg-ramoops-0.enc.z"
+    expect "disarmed at two" eq "$(ps armed)" "no (strikes 2)"
+    regs 0x00000002 0x00003535
+    psboot
+    expect "the kept file does not classify again" eq "$(ps kind)" reboot
+    finish ps_enc_record
+}
+
+t_ps_wrap() {
+    psroot ps_wrap
+    mkdir -p "$root/usr/data/funeos/kcrash/k999998" "$root/usr/data/funeos/kcrash/k999999"
+    regs 0x00000002 0x00000000
+    psboot
+    expect "past k999999 the sequence starts again" eq "$(kc)" "k000001 "
+    regs 0x00000002 0x00000000
+    psboot
+    expect "and goes on" eq "$(kc)" "k000001 k000002 "
+    finish ps_wrap
+}
+
+
+t_ps_wdt_late() {
+    psroot ps_wdt_late
+    stub sleep '/bin/sleep 0.02'
+    rm -f "$root/tmp/funeos/funeos.booted"
+    psboot
+    expect "armed" eq "$(ps armed)" yes
+    expect "the petter waits for the launcher" eq "$(ps wdt)" waiting
+    /bin/sleep 0.5
+    expect "no petter before adbd" eval '! called funeos-wdt'
+    : > "$root/tmp/funeos/funeos.booted"
+    expect "the petter after the launcher started" petted
+    expect "the ADB window first" eval 'grep -n "^sleep 60$\|^funeos-wdt" "$root/ev/calls" | head -n 1 | grep -q "sleep 60"'
+    expect "state started" until_ok wdt_is started
+    expect "kmsg" until_ok kmsg "funeos-pstore: wdt started"
+    finish ps_wdt_late
+}
+
+t_ps_wdt_window() {
+    psroot ps_wdt_window
+    stub sleep '[ "$1" = 60 ] && mkdir -p "$FUNEOS_ROOT/usr/data/funeos/dev" && : > "$FUNEOS_ROOT/usr/data/funeos/dev/nowdt"; exit 0'
+    psboot
+    expect "nowdt set over ADB in the window: no petter" until_ok wdt_is off
+    expect "no petter" unpetted
+    finish ps_wdt_window
+}
+
+
+t_ps_wdt_stop_window() {
+    psroot ps_wdt_stop_window
+    stub sleep '[ "$1" = 60 ] && sh "$FUNEOS_ROOT/etc/init.d/S10z_funeos_pstore" stop; exit 0'
+    psboot
+    expect "rcK in the window cancels the start" until_ok wdt_is stopped
+    expect "no petter" unpetted
+    finish ps_wdt_stop_window
+}
+
+t_ps_wdt_poweroff() {
+    psroot ps_wdt_poweroff
+    stub sleep '[ "$1" = 60 ] && : > "$FUNEOS_ROOT/tmp/funeos/funeos.poweroff"; exit 0'
+    psboot
+    /bin/sleep 0.5
+    expect "a power off mark in the window: no petter" unpetted
+    expect "wdt stopped" until_ok wdt_is stopped
+    finish ps_wdt_poweroff
+}
+
+t_ps_wdt_failed() {
+    psroot ps_wdt_failed
+    printf '#!/bin/sh\necho "funeos-wdt $*" >> "$FUNEOS_ROOT/ev/calls"\n' > "$root/usr/bin/funeos-wdt"
+    psboot
+    expect "no pidfile: wdt start failed" until_ok wdt_is "start failed"
+    expect "kmsg" until_ok kmsg "funeos-pstore: wdt start failed"
+    finish ps_wdt_failed
+}
+
+t_ps_wdt_started() {
+    psroot ps_wdt_started
+    psboot
+    expect "started once the pidfile is there" until_ok wdt_is started
+    expect "the pidfile" test -s "$root/tmp/funeos/funeos-wdt.pid"
+    finish ps_wdt_started
+}
+
 tests=$(declare -F | awk '{print $3}' | grep '^t_' | sed 's/^t_//')
 [[ $# -gt 0 ]] && tests="$*"
 mkdir -p "$repo/bench/out"

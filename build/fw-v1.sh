@@ -18,7 +18,7 @@ fi
 stock_md5=d3301d3930309b5433331a2aed741652
 epoch=${SOURCE_DATE_EPOCH:-${FUNEOS_BUILD_UTC:-$(git -C "$repo" log -1 --format=%ct 2> /dev/null || date +%s)}}
 [[ $epoch =~ ^[0-9]+$ ]] || { echo "fw-v1: SOURCE_DATE_EPOCH $epoch, want seconds" >&2; exit 2; }
-mtd1=5242880
+ximax=4980736
 mtd2=47185920
 kernel=${FUNEOS_V1_KERNEL:-${FUNEOS_KERNEL_OUT:-$repo-kernel-out}}
 [[ $kernel == stock || ! -d $kernel ]] || kernel=$(cd "$kernel" && pwd)
@@ -137,7 +137,7 @@ player_files() {
     local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} id
     local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/OFL.txt")
     for f in "$o/mips/funeos" "$o/mips/funeos-fbmsg" "$o/mips/funeos-fatck" "$o/mips/funeos-syncfs" \
-        "$o/mips/funeos-fwsig" "$o/seq" "${fonts[@]}" \
+        "$o/mips/funeos-fwsig" "$o/mips/funeos-wdt" "$o/seq" "${fonts[@]}" \
         "$o/ca/ca.der" "$o/ca/ca.idx"; do
         [[ -f $f ]] || die "no $f, run BOARD=v1 player/build.sh mips"
     done
@@ -153,7 +153,7 @@ player_files() {
         die "gid $id or the name mtp is taken in the stock /etc/group"
     rm -rf "$g"
     install -D -m 775 -t "$g/usr/bin" "$o/mips/funeos" "$o/mips/funeos-fbmsg" "$o/mips/funeos-fatck" \
-        "$o/mips/funeos-syncfs" "$o/mips/funeos-fwsig"
+        "$o/mips/funeos-syncfs" "$o/mips/funeos-fwsig" "$o/mips/funeos-wdt"
     install -D -m 664 -t "$g/usr/share/funeos/fonts" "${fonts[@]}"
     install -D -m 664 -t "$g/usr/share/funeos" "$o/ca/ca.der" "$o/ca/ca.idx"
     install -D -m 664 -t "$g/usr/share/doc/funeos" "$repo/LICENSE" "$repo/THIRD_PARTY.md"
@@ -269,7 +269,7 @@ cmd_pack() {
     [[ $(cat "$dir/stock.md5" 2> /dev/null) == "$stock_md5" || -n ${FUNEOS_V1_STOCK:-} ]] ||
         die "$dir was not unpacked from the stock image $stock_md5, run fw-v1.sh unpack"
     kernel_check
-    (( $(stat -c %s "$(ximage)") <= mtd1 )) || die "xImage $(stat -c %s "$(ximage)") bytes, mtd1 holds $mtd1"
+    (( $(stat -c %s "$(ximage)") <= ximax )) || die "xImage $(stat -c %s "$(ximage)") bytes, the V1 limit is $ximax"
     player_files
     kernel_files
     while IFS= read -r p; do
@@ -393,7 +393,7 @@ cmd_verify() {
     walk "$t/iso/ota_v0" xImage "$t/xImage"
     walk "$t/iso/ota_v0" rootfs.squashfs "$t/rootfs.squashfs"
     cmp -s "$t/xImage" "$(ximage)" || die "xImage differs from $(ximage)"
-    (( $(stat -c %s "$t/xImage") <= mtd1 )) || die "xImage above $mtd1 bytes"
+    (( $(stat -c %s "$t/xImage") <= ximax )) || die "xImage above $ximax bytes"
     (( $(stat -c %s "$t/rootfs.squashfs") <= mtd2 )) || die "rootfs above $mtd2 bytes"
     sb() { od -An -tu2 -j20 -N2 "$1" | tr -d ' '; od -An -tu4 -j12 -N4 "$1" | tr -d ' '; }
     [[ $(sb "$t/rootfs.squashfs") == "$(sb "$dir/rootfs.squashfs")" ]] || die "squashfs compression or block size differs from stock"
@@ -465,8 +465,8 @@ cmd_verify() {
     [[ -z $(sudo -n find "$t/rn/etc/init.d" -maxdepth 1 -name 'S92*' ! -name S92_03_start_music_player) ]] ||
         die "another S92 script"
     for p in usr/bin/adbon etc/init.d/adb/S440adb sbin/adbserver.sh usr/bin/adbd usr/bin/bootmode.sh usr/bin/funeos \
-        usr/bin/funeos-fbmsg usr/bin/funeos-fatck usr/bin/funeos-syncfs usr/bin/funeos-fwsig bin/kill sbin/reboot \
-        sbin/poweroff usr/bin/tail usr/bin/umtprd; do
+        usr/bin/funeos-fbmsg usr/bin/funeos-fatck usr/bin/funeos-syncfs usr/bin/funeos-fwsig usr/bin/funeos-wdt bin/kill \
+        sbin/reboot sbin/poweroff usr/bin/tail usr/bin/umtprd bin/dmesg sbin/devmem usr/bin/setsid; do
         sudo -n test -x "$t/rn/$p" || die "$p not executable in the image"
     done
     id=$(mtp_id)

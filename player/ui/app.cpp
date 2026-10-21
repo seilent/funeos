@@ -4486,8 +4486,12 @@ void App::knob_back(int64_t now)
             key_pan(false, now);
         return;
     }
-    if (phase_ != Phase::Page)
-        return;
+    if (phase_ == Phase::Page)
+        page_back(now);
+}
+
+void App::page_back(int64_t now)
+{
     if (top() == PageId::Settings && settings_.editing()) {
         settings_act(settings_.event({Ev::KnobSelect, now}, now), now);
         return;
@@ -6976,16 +6980,25 @@ bool App::swipe_ok()
     return top() != PageId::Wifi || !wifi_page_.starting();
 }
 
+bool App::edge_ok()
+{
+    if (phase_ != Phase::Page || (top() == PageId::Settings && settings_.editing()))
+        return false;
+    EqPane* q = eq_pane();
+    return !q || !q->editing();
+}
+
 void App::swipe_watch(const Event& e, int64_t now)
 {
     swipe_watched_ = true;
     if (e.kind == Ev::TouchDown) {
         pan_end(false, now);
         swipe_.reset();
-        if (!swipe_seen_ || pd_arm_ || !page_settled() || !swipe_ok() ||
+        bool edge = e.x < tok::gesture_edge && edge_ok();
+        if (!swipe_seen_ || pd_arm_ || !page_settled() || !(swipe_ok() || edge) ||
             (phase_ == Phase::Np && np_.seek_band_hit(e.x, e.y)))
             return;
-        swipe_.arm(e.x, e.y);
+        swipe_.arm(e.x, e.y, edge);
         swipe_phase_ = phase_;
         swipe_variant_ = np_.variant();
         swipe_qp_ = qp_front_;
@@ -6997,7 +7010,7 @@ void App::swipe_watch(const Event& e, int64_t now)
         swipe_.cancel();
     if (e.kind == Ev::TouchMove) {
         if (swipe_.move(e.x, e.y)) {
-            if (!swipe_ok())
+            if (!swipe_ok() && !(swipe_.edge() && edge_ok()))
                 swipe_.cancel();
             else if (phase_ == Phase::Home && swipe_.state() == Gesture::State::Horizontal &&
                      (qp_front_ ? e.x < swipe_x_ : e.x > swipe_x_))
@@ -7008,14 +7021,18 @@ void App::swipe_watch(const Event& e, int64_t now)
         return;
     }
     Swipe s = swipe_.up(e.x, e.y);
+    bool back = swipe_.edge() && s == Swipe::Right && edge_ok();
     bool ok = s != Swipe::None && over_ == Over::None && !saver_touch_ && page_settled() && phase_ == swipe_phase_ &&
-              np_.variant() == swipe_variant_ && qp_front_ == swipe_qp_ && turns_ == swipe_turns_ && swipe_ok();
+              np_.variant() == swipe_variant_ && qp_front_ == swipe_qp_ && turns_ == swipe_turns_ &&
+              (back || swipe_ok());
     if (pan_drag_) {
         pan_drag(e.x);
         pan_end(ok && (s == Swipe::Right) != qp_front_, now);
         return;
     }
-    if (ok)
+    if (ok && back)
+        page_back(now);
+    else if (ok)
         swipe_act(s, now);
 }
 

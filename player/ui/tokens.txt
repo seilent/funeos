@@ -620,3 +620,4 @@ large.npAlbumPitch 31 u
 wifi.levelHigh -60 dbm
 wifi.levelMid -70 dbm
 gesture.swipe 45 u
+gesture.edge 16 u

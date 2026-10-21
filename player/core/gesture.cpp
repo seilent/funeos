@@ -24,11 +24,12 @@ Swipe swipe_of(int64_t dx, int64_t dy)
     return dx < 0 ? Swipe::Left : Swipe::Right;
 }
 
-void Gesture::arm(fx x, fx y)
+void Gesture::arm(fx x, fx y, bool edge)
 {
     state_ = State::Pending;
     x0_ = x;
     y0_ = y;
+    edge_ = edge;
 }
 
 bool Gesture::move(fx x, fx y)

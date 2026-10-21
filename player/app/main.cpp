@@ -1833,6 +1833,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 drag(at, 190, 200, line(190, 200, 70, 200, 4));
             else
                 drag(at, 150, 200, line(150, 200, 110, 200, 4));
+        } else if (how == "edge") {
+            enter_hub(2);
+            drag(at, 6, 200, line(6, 200, 126, 200, 4));
         } else if (how == "np") {
             now_playing(1, 4);
             at = 5328;
@@ -3103,7 +3106,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "playlists:MS[:N|sheet|none], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play], history:MS[:N[:play]|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs[:play]]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]]], props:MS:DIR[+DIR...][:row|np], "
-                        "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|np|follow|followback], scan:N[:PIVOT], "
+                        "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|np|follow|followback], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "

@@ -652,6 +652,8 @@ private:
     bool dac_held() const;
     void np_skip(const Event& e, int64_t now);
     bool swipe_ok();
+    bool edge_ok();
+    void page_back(int64_t now);
     void swipe_watch(const Event& e, int64_t now);
     void swipe_act(Swipe s, int64_t now);
     void refresh_bt_sub(int64_t now);

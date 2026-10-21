@@ -19,7 +19,7 @@ public:
     enum class State : uint8_t { Idle, Pending, Vertical, Horizontal, NoCommit };
 
     void reset() { state_ = State::Idle; }
-    void arm(fx x, fx y);
+    void arm(fx x, fx y, bool edge = false);
     bool move(fx x, fx y);
     Swipe up(fx x, fx y);
     void cancel()
@@ -28,10 +28,12 @@ public:
             state_ = State::NoCommit;
     }
     State state() const { return state_; }
+    bool edge() const { return edge_; }
 
 private:
     State state_ = State::Idle;
     fx x0_ = 0, y0_ = 0;
+    bool edge_ = false;
 };
 
 }

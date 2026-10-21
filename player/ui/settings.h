@@ -113,6 +113,7 @@ public:
         Width,
         CheckCard,
         UsbFeedback,
+        UsbOutput,
         ExportSettings,
         ImportSettings,
         Count

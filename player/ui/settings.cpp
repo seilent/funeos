@@ -672,6 +672,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::Sleep:
     case Key::Companion:
     case Key::UsbFeedback:
+    case Key::UsbOutput:
         return RowKind::Draft;
     case Key::Balance:
         return RowKind::Step;
@@ -689,6 +690,9 @@ std::vector<int> SettingsPage::codes(Key k) const
     switch (k) {
     case Key::Output:
         n = info_.headset ? 3 : 2;
+        break;
+    case Key::UsbOutput:
+        n = info_.headset ? 2 : 1;
         break;
     case Key::Filter:
         n = (int)(tok::settings_filterCount >> kFxBits);
@@ -804,6 +808,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.companion;
     case Key::UsbFeedback:
         return p.usb_feedback;
+    case Key::UsbOutput:
+        return (int)p.usb_output;
     case Key::Dre:
         return p.dre;
     case Key::AutoNp:
@@ -901,6 +907,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::UsbFeedback:
         p.usb_feedback = v != 0;
+        break;
+    case Key::UsbOutput:
+        p.usb_output = (UsbOutput)v;
         break;
     case Key::DsdOutput:
         p.dsd_output = (DsdOutput)v;

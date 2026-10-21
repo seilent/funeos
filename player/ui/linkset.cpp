@@ -46,9 +46,17 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
             d.words.pop_back();
         }
         out.push_back({(int)s.pivot, std::move(d), s.title, s.value});
-        if (s.key == K::UsbMode && board::kUacFeedback)
+        if (s.key == K::UsbMode && board::kUacFeedback) {
             out.push_back({(int)s.pivot, row_desc(K::UsbFeedback, info.bt_role), "usb dac feedback",
                            p.usb_feedback ? "on" : "off"});
+            RowDesc o = row_desc(K::UsbOutput, info.bt_role);
+            bool bt = p.usb_output == UsbOutput::Bluetooth;
+            if (!info.headset && !bt) {
+                o.values.pop_back();
+                o.words.pop_back();
+            }
+            out.push_back({(int)s.pivot, std::move(o), "usb dac output", usb_output_word(p, info.headset)});
+        }
     }
     BtCodec c = info.bt_role == BtRole::Receiver ? p.bt_codec : p.bt_codec_headphones;
     out.push_back({kBluetoothPivot, row_desc(K::BtCodec, info.bt_role), "codec",

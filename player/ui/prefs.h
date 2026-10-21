@@ -26,6 +26,7 @@ enum class UiSize : uint8_t { Standard, Large };
 enum class WhenIdle : uint8_t { PowerOff, Sleep };
 enum class OutputGain : uint8_t { Low = 0, Mid = 1, High = 3 };
 enum class DsdOutput : uint8_t { Dop, Pcm };
+enum class UsbOutput : uint8_t { Headphones, Bluetooth };
 constexpr int kWidths[] = {100, 50, 75, 125, 150, 200};
 
 struct Prefs {
@@ -49,6 +50,7 @@ struct Prefs {
     PlayThrough play_through = PlayThrough::Off;
     UsbMode usb_mode = UsbMode::Storage;
     bool usb_feedback = true;
+    UsbOutput usb_output = UsbOutput::Headphones;
     std::string eq[2] = {"off", "off"};
     bool eq_graphic[2] = {false, false};
     std::string eq_preset[2] = {"off", "off"};
@@ -80,7 +82,7 @@ struct Prefs {
                saver_s == o.saver_s && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle &&
                lock_knob == o.lock_knob && off_keys == o.off_keys && remote == o.remote && play_through == o.play_through &&
                clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && saver_lyrics == o.saver_lyrics && quickplay == o.quickplay &&
-               artist_photo == o.artist_photo && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
+               artist_photo == o.artist_photo && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && usb_output == o.usb_output && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
                eq_graphic[1] == o.eq_graphic[1] && eq_preset[0] == o.eq_preset[0] && eq_preset[1] == o.eq_preset[1] &&
                bt_role == o.bt_role && bt_codec == o.bt_codec &&
                bt_codec_headphones == o.bt_codec_headphones && bt_last_phone == o.bt_last_phone &&
@@ -103,6 +105,7 @@ const char* codec_word(BtCodec c);
 const char* play_through_word(PlayThrough m);
 const char* resume_word(Resume m);
 const char* gain_word(OutputGain g);
+const char* usb_output_word(const Prefs& p, bool headset);
 const char* led_word(LedLevel l);
 void gain_raise(Prefs& p, const Prefs& before);
 std::vector<BtCodec> codec_steps(BtRole r);

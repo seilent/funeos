@@ -41,6 +41,7 @@ power|inlineRemote|inlineRemote|toggle|IN-LINE REMOTE|off,on|OFF,ON||||
 power|playKey|playKey|choice|PLAY KEY|nowPlaying,previous,doublePrevious|NOW PLAYING,PREVIOUS,DOUBLE PREVIOUS||||
 system|usbMode|usbMode|draft|USB MODE|storage,dock,audio,mtp|STORAGE,DOCK,AUDIO,MTP||||
 system|usbFeedback|usbFeedback|toggle|USB DAC FEEDBACK|off,on|OFF,ON||||boardOnly
+system|usbOutput|usbOutput|choice|USB DAC OUTPUT|headphones,bluetooth|HEADPHONES,BLUETOOTH (NOT PRESENT)||||boardOnly
 system|usbStorage|-|action|USB STORAGE||||||
 system|dateTime|-|draft|DATE/TIME||2026-10-16 23:59||||
 system|wifi|-|info|WI-FI||12 SAVED||||readOnly,boardOnly

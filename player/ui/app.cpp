@@ -1846,7 +1846,8 @@ bool App::usb_dac_on() const
 
 bool App::bt_wired() const
 {
-    return prefs().output == OutputPref::Headphones || usb_dac_on() || usb_dac_.feeding;
+    return prefs().output == OutputPref::Headphones ||
+           ((usb_dac_on() || usb_dac_.feeding) && prefs().usb_output != UsbOutput::Bluetooth);
 }
 
 void App::media_key(const Event& e, int64_t now)
@@ -1937,7 +1938,10 @@ void App::usb_dac_edge(int64_t now)
 void App::usb_dac_rows()
 {
     bool gain = board::kHasFullScale && player_ && player_->has_full_scale();
-    int key = (gain ? 1 + (int)prefs().output_gain : 0) * 2 + (prefs().usb_feedback ? 1 : 0);
+    const BtDevice* d = bt_connected(bt_);
+    bool headset = d && bt_.role == BtRole::Headphones;
+    int key = (((gain ? 1 + (int)prefs().output_gain : 0) * 2 + (prefs().usb_feedback ? 1 : 0)) * 2 +
+               (int)prefs().usb_output) * 2 + (headset ? 1 : 0);
     if (key == usb_dac_rows_key_)
         return;
     usb_dac_rows_key_ = key;
@@ -1946,6 +1950,8 @@ void App::usb_dac_rows()
         r.push_back({UsbDacPage::Act::Gain, "gain", gain_word(prefs().output_gain)});
     if (board::kUacFeedback)
         r.push_back({UsbDacPage::Act::Feedback, "usb dac feedback", prefs().usb_feedback ? "on" : "off"});
+    if (board::kUacFeedback)
+        r.push_back({UsbDacPage::Act::Output, "output", usb_output_word(prefs(), headset)});
     usb_dac_page_.set_rows(r);
 }
 
@@ -1957,7 +1963,9 @@ void App::open_usb_dac_sheet(SettingsPage::Key k, int64_t now)
     settings_.set_info(settings_info(), now);
     if (!settings_.begin_key_pick(k, now))
         return;
-    show_value_sheet(now, k == SettingsPage::Key::Gain ? "gain" : "usb dac feedback");
+    show_value_sheet(now, k == SettingsPage::Key::Gain           ? "gain"
+                          : k == SettingsPage::Key::UsbFeedback ? "usb dac feedback"
+                                                                : "output");
 }
 
 void App::usb_dac_act(UsbDacPage::Act a, int64_t now)
@@ -1997,6 +2005,9 @@ void App::usb_dac_act(UsbDacPage::Act a, int64_t now)
         return;
     case UsbDacPage::Act::Feedback:
         open_usb_dac_sheet(SettingsPage::Key::UsbFeedback, now);
+        return;
+    case UsbDacPage::Act::Output:
+        open_usb_dac_sheet(SettingsPage::Key::UsbOutput, now);
         return;
     }
 }

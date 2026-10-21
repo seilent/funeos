@@ -61,7 +61,7 @@ Captured on the AP80.
 - Wi-Fi networks from `wifi.txt` on the card root: `ssid=` and `password=` lines, a blank line between networks. Deleted after the import
 - USB storage
 - MTP on the TempoTec V1: the card stays on the player and keeps playing. Settings > System > USB mode > MTP, or MTP in the plug dialog. A plug in MTP mode reconnects once
-- USB DAC page: host rate and EQ, gain and USB DAC feedback on the TempoTec V1. Settings > System > USB mode > Audio
+- USB DAC page: host rate and EQ, gain, USB DAC feedback and output (jack or Bluetooth headset) on the TempoTec V1. Settings > System > USB mode > Audio
 - Each SD card keeps its own library, queue, history and pins. With no card the lists show NO CARD
 - Format the SD card as FAT32. Settings > Library > Format card
 - The card is checked after an unclean removal, read only until the check ends. Settings > Library > Check card

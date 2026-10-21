@@ -3188,11 +3188,22 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             if (state == "edit")
                 at = eq_walk(at, "edit", [&app] { return app.usb_dac_page().eq_pane().output(); });
         } else if (how == "settings") {
+            std::string out = f.size() > 4 ? f[4] : "";
+            if (state == "output") {
+                Prefs pr = shot_prefs.get();
+                pr.usb_output = out == "bt" || out == "np" ? UsbOutput::Bluetooth : UsbOutput::Headphones;
+                shot_prefs.set(pr, 0);
+                app.set_prefs(&shot_prefs);
+                if (out == "bt" || out == "sheet2")
+                    acts.push_back({at - 500, [&app](int t) { app.bt_model(shot_bt({"headphones"}, t), t); }});
+            }
             acts.push_back({at, [&app](int t) { app.usb_dac_page().switch_pivot(UsbDacPage::Settings, t); }});
             at += 1000;
             if (state == "feedback")
                 key(at, Ev::KnobCw);
-            if (state == "gain" || state == "feedback") {
+            if (state == "output")
+                acts.push_back({at, [&app](int) { app.usb_dac_page().focus_on(UsbDacPage::Act::Output); }});
+            if (state == "gain" || state == "feedback" || out == "sheet" || out == "sheet2") {
                 key(at + 300, Ev::KnobSelect);
                 at += 300;
             }

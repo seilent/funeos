@@ -119,6 +119,13 @@ const char* led_word(LedLevel l)
 
 const char* gain_word(OutputGain g) { return g == OutputGain::High ? "high" : g == OutputGain::Mid ? "mid" : "low"; }
 
+const char* usb_output_word(const Prefs& p, bool headset)
+{
+    if (p.usb_output != UsbOutput::Bluetooth)
+        return "headphones";
+    return headset ? "bluetooth" : "bluetooth (not present)";
+}
+
 void gain_raise(Prefs& p, const Prefs& before)
 {
     int raise = full_scale_n((int)p.output_gain) - full_scale_n((int)before.output_gain);
@@ -166,8 +173,10 @@ std::string prefs_text(const Prefs& p)
     if (!board::kHasNav)
         kv("playKey", kPlayKeys[(int)p.play_key]);
     kv("usbMode", kUsbModes[(int)p.usb_mode]);
-    if (board::kUacFeedback)
+    if (board::kUacFeedback) {
         kv("usbFeedback", p.usb_feedback ? "on" : "off");
+        kv("usbOutput", p.usb_output == UsbOutput::Bluetooth ? "bluetooth" : "headphones");
+    }
     kv("eqHeadphones", p.eq[0]);
     kv("eqBluetooth", p.eq[1]);
     kv("eqModeHeadphones", p.eq_graphic[0] ? "graphic" : "parametric");
@@ -357,6 +366,9 @@ Prefs parse_prefs(const std::string& text)
         } else if (k == "usbFeedback") {
             if (board::kUacFeedback && (v == "on" || v == "off"))
                 p.usb_feedback = v == "on";
+        } else if (k == "usbOutput") {
+            if (board::kUacFeedback && (v == "headphones" || v == "bluetooth"))
+                p.usb_output = v == "bluetooth" ? UsbOutput::Bluetooth : UsbOutput::Headphones;
         } else if (k == "volumeLaw") {
             steps = v == "steps";
         } else if (!parse_int(v, n)) {

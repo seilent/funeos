@@ -257,6 +257,11 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         d.flags = {flag::boardOnly};
         return d;
     }
+    case K::UsbOutput: {
+        RowDesc d = words("usbOutput", kind::choice, true, {"headphones", "bluetooth"}, {"HEADPHONES", "BLUETOOTH"});
+        d.flags = {flag::boardOnly};
+        return d;
+    }
     case K::UsbStorage:
         return fixed("usbStorage", kind::action, {flag::readOnly});
     case K::DateTime:

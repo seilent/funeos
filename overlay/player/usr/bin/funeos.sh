@@ -345,10 +345,46 @@ crashnet() {
     quit "crash net"
 }
 
+fixing() {
+    local f c
+    for f in "$pr"/[0-9]*/cmdline; do
+        c=$(tr '\0' ' ' 2>/dev/null < "$f")
+        case "$c" in "/usr/bin/funeos-fatck --repair "*) return 0 ;; esac
+    done
+    return 1
+}
+
+pending() {
+    [ -e "$d/fatfix.pend" ] || return 1
+    [ -r "$d/fatfix.pend" ] || return 0
+    [ -n "$(cat "$d/fatfix.pend" 2>/dev/null)" ]
+}
+
+fix_card() {
+    local part vol start x src rc
+    [ -e "$t/funeos.fatfix.want" ] || return 0
+    read -r part vol start x 2>/dev/null < "$t/funeos.fatfix.want"
+    rm -f "$t/funeos.fatfix.want"
+    case $part in /dev/mmcblk*p1) ;; *) return 0 ;; esac
+    case $start in ''|*[!0-9]*) return 0 ;; esac
+    [ -e "$r$part" ] || return 0
+    while read -r src x; do
+        [ "$src" = "$part" ] && return 0
+    done < "$r/proc/mounts"
+    echo 35 2> /dev/null > "$r/sys/class/backlight/backlight_pwm0/brightness"
+    [ -x "$r/usr/bin/funeos-fbmsg" ] &&
+        bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "checking the card, keep it in"
+    rc=0
+    bounded_for 90 "$r/usr/bin/funeos-fatck" --repair --claim "$r$part" --vol "$vol" --start "$start" \
+        --out "$d/fatfix.out" --log "$d/fatfix.log" --pend "$d/fatfix.pend" --side "$d" || rc=$?
+    say "card repair $part exit $rc"
+}
+
 card() {
-    local dev m x rc o
+    local dev m x rc o i
     [ -e "$t/funeos.mkfs" ] && return 0
     [ -e "$t/funeos.fatck" ] && return 0
+    [ "$1" != force ] && [ -e "$t/funeos.fatfix" ] && return 0
     x=
     read -r x 2>/dev/null < "$k/functions/mass_storage.0/lun.0/file"
     [ -z "$x" ] || return 0
@@ -363,30 +399,45 @@ card() {
     read -r x 2>/dev/null < "$r/sys/block/mmcblk0/ro"
     if [ "$1" != force ] && [ "$dev" = "$r/dev/mmcblk0p1" ] && [ "$x" != 1 ]; then
         rc=0
-        bounded "$r/usr/bin/funeos-fatck" --probe "$dev" --record "$d/fatcheck.vol" || rc=$?
+        bounded "$r/usr/bin/funeos-fatck" --probe "$dev" --record "$d/fatcheck.vol" --pend "$d/fatfix.pend" || rc=$?
         [ $hung = 0 ] || return 0
         if [ $rc = 5 ]; then
             say "card $dev needs a check, left to funeos"
             return 0
         fi
     fi
+    if [ "$1" = force ]; then
+        i=0
+        while fixing && [ $i -lt 650 ]; do
+            sleep 0.2
+            i=$((i + 1))
+        done
+    fi
     mkdir -p "$sd"
     o=
     read -r o 2>/dev/null < "$r/etc/funeos/vfat.opts"
+    if [ "$1" = force ] && pending; then
+        say "card $dev has a repair pending, mounted read only"
+        o=${o:+$o,}ro
+    fi
     bounded "$r/bin/mount" -t vfat ${o:+-o "$o"} "$dev" "$sd" && return 0
     [ $hung = 0 ] && bounded "$r/bin/mount" -t exfat "$dev" "$sd" && return 0
     say "card $dev not mounted"
 }
 
 bounded() {
-    local c=$1 p i=0 a b st x
-    shift
+    bounded_for 10 "$@"
+}
+
+bounded_for() {
+    local s=$1 c=$2 p i=0 a b st x
+    shift 2
     "$c" "$@" < /dev/null >> "$log" 2>&1 &
     p=$!
     while read -r a b st x 2>/dev/null < "/proc/$p/stat" && [ "$st" != Z ]; do
-        if [ $i -ge 50 ]; then
+        if [ $i -ge $((s * 5)) ]; then
             hung=1
-            say "${c##*/} $* still running after 10 s, left running"
+            say "${c##*/} $* still running after $s s, left running"
             return 1
         fi
         sleep 0.2
@@ -579,6 +630,7 @@ launch() {
         if [ -e "$t/funeos.poweroff" ]; then
             put_n 0
             say "exit $status, poweroff"
+            fix_card
             rm -rf "$lock"
             wdt_stop
             "$r/sbin/poweroff"

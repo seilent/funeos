@@ -2499,6 +2499,8 @@ std::string fat_results(const FatCheck& c)
         o += "redo_drop " + c.redo_drop + "\n";
     if (!c.fp.empty())
         o += "fp " + c.fp + "\n";
+    if (!c.vol.empty())
+        o += "vol " + c.vol + "\n";
     snprintf(b, sizeof b, "walk %llu files %llu dirs %llu bytes %llu reads\nms %lld %lld %lld %lld\nheap %zu\n",
              (unsigned long long)c.files, (unsigned long long)c.dirs, (unsigned long long)c.walk_bytes,
              (unsigned long long)c.walk_reads, (long long)c.ms_f, (long long)c.ms_d, (long long)c.ms_l,
@@ -2571,6 +2573,64 @@ int fat_volume(FatReader& r, uint64_t size, FatVolume* v)
         return kFatIo;
     v->fp = fat_fingerprint(s, info ? fsinfo : nullptr);
     return kFatClean;
+}
+
+int fat_backup_volume(FatReader& r, uint64_t size, FatVolume* v)
+{
+    *v = FatVolume{};
+    uint8_t s[512];
+    if (r.read(6 * 512, s, 512))
+        return kFatIo;
+    FatGeom g;
+    std::string why;
+    int rc = fat_geom(s, size, &g, &why);
+    if (rc != kFatClean || g.bits != 32)
+        return rc == kFatClean ? kFatNotChecked : rc;
+    v->serial = g.serial;
+    v->total = g.total;
+    v->has_serial = true;
+    return kFatClean;
+}
+
+FatRecord fat_record(const std::string& rest)
+{
+    FatRecord r;
+    auto w = words(rest);
+    for (size_t i = 0; i < w.size(); i++) {
+        if (i == 0)
+            r.cls = w[i];
+        else if (w[i] == "fix")
+            r.fix = true;
+        else if (w[i] == "torn")
+            r.torn = true;
+        else if (w[i] == "fixfail" && i + 1 < w.size())
+            r.fixfail = atoi(w[++i].c_str());
+        else if (w[i] == "veto" && i + 2 < w.size()) {
+            r.veto = w[i + 1];
+            r.veto_crc = w[i + 2];
+            i += 2;
+        } else if (w[i] == "closed" && i + 1 < w.size())
+            r.closed = w[++i];
+    }
+    return r;
+}
+
+std::string fat_record_text(const FatRecord& r)
+{
+    if (r.cls.empty())
+        return "";
+    std::string o = r.cls;
+    if (r.fix)
+        o += " fix";
+    if (r.fixfail > 0)
+        o += " fixfail " + std::to_string(r.fixfail);
+    if (r.torn)
+        o += " torn";
+    if (!r.veto.empty())
+        o += " veto " + r.veto + " " + r.veto_crc;
+    if (!r.closed.empty())
+        o += " closed " + r.closed;
+    return o;
 }
 
 std::string fat_key(const FatVolume& v)
@@ -2868,6 +2928,7 @@ FatCheck fat_repair(FatReader& r, FatWriter& w, FatStore& s, uint64_t size, FatA
         a.limit = r.read(0, b, 512) == 0 && fat_geom(b, size, &g, &why) == kFatClean ? g.repair_need()
                                                                                          : fat_repair_bound(size);
     }
+    c.vol = fat_vol(o.serial, o.total);
     Repair(r, w, s, size, a, o, c).run();
     a.limit = limit;
     c.heap_peak = a.peak;
@@ -2898,6 +2959,19 @@ bool fat_repairable(const std::string& results)
 }
 
 std::string fat_vol(uint32_t serial, uint32_t total) { return hex32(serial) + ":" + num(total); }
+
+std::string fat_pend_drop(const std::string& pend, const FatVolume& v, std::vector<uint64_t>* runs)
+{
+    std::vector<std::string> bad;
+    std::vector<Pend> keep;
+    for (auto& p : pend_parse(pend, &bad)) {
+        if (p.vol == fat_vol(v.serial, v.total))
+            runs->push_back(p.run);
+        else
+            keep.push_back(p);
+    }
+    return pend_text(keep, bad);
+}
 
 bool fat_pend_has(const std::string& pend, const FatVolume& v)
 {

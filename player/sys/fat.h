@@ -79,7 +79,7 @@ struct FatCheck {
     uint32_t fat_crc = 0;
     uint32_t fix_lost = 0, fix_mirror = 0, redo = 0, restored = 0, writes = 0, guard = 0;
     bool fix_dirty_state = false, fix_dirty_fat1 = false, fix_fsinfo_free = false, fix_fsinfo_next = false;
-    std::string redo_drop, fp;
+    std::string redo_drop, fp, vol;
     bool dirty() const { return dirty_state || dirty_fat1; }
     bool blocking() const;
     bool report() const;
@@ -155,8 +155,19 @@ struct FatVolume {
 };
 
 int fat_volume(FatReader& r, uint64_t size, FatVolume* v);
+int fat_backup_volume(FatReader& r, uint64_t size, FatVolume* v);
+
+struct FatRecord {
+    std::string cls, veto, veto_crc, closed;
+    bool fix = false, torn = false;
+    int fixfail = 0;
+};
+
+FatRecord fat_record(const std::string& rest);
+std::string fat_record_text(const FatRecord& r);
 int fat_probe(const FatVolume& v, const std::string& record, const std::string& pend = "");
 bool fat_pend_has(const std::string& pend, const FatVolume& v);
+std::string fat_pend_drop(const std::string& pend, const FatVolume& v, std::vector<uint64_t>* runs);
 std::string fat_vol(uint32_t serial, uint32_t total);
 std::string fat_key(const FatVolume& v);
 std::string fat_line(const std::string& record, const FatVolume& v);

@@ -517,7 +517,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     settings:500:editkey:statvol:1 clock:500:saver clock:500:saver:12h clock:500:saver:old settings:500:sleep settings:500:idle
     settings:500:format settings:500:format:confirm settings:500:format:unread settings:500:format:screen
     settings:500:format:done settings:500:format:fail settings:500:check settings:500:check:confirm
-    settings:500:check:checking note:500:8 note:500:9 note:500:10
+    settings:500:check:checking note:500:8 note:500:9 note:500:10 note:500:11
     settings:500:offkeys settings:110:folders settings:500:export settings:500:importsheet settings:500:importconfirm
     settings:500:imported
     home:full:slide:50 home:full:slideup:50

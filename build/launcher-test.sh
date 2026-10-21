@@ -359,6 +359,11 @@ r=$(readlink -f "$0")
 r=${r%/usr/bin/funeos-fatck}
 echo "$*" >> "$r/ev/fatck"
 rc=$(cat "$r/ev/rc.fatck" 2>/dev/null)
+if [[ $1 == --repair ]]; then
+    cut -d' ' -f1 /proc/uptime >> "$r/ev/fatfix.at"
+    rc=$(cat "$r/ev/rc.fatfix" 2>/dev/null)
+    [[ $rc == hang ]] && exec sleep 120
+fi
 [[ $rc == hang ]] && exec sleep 62
 exit "${rc:-0}"
 EOF
@@ -1480,6 +1485,40 @@ t_v1_crashnet() {
     expect "crash net: the card mounts" until_true 8 v1_lines_are mount 1
     expect "crash net: launcher ended" until_true 8 no_lock
     expect "crash net: no probe" eq "$(v1_lines fatck)" 0
+    expect "crash net: rw with no pend entry" eq "$(grep -c ',ro ' "$root/ev/mount")" 0
+    new_boot
+    rm -f "$root/ev/mount"
+    echo "1234abcd:4000000 5 0 00000000" > "$root/data/funeos/fatfix.pend"
+    launch
+    expect "crash net pend: the card mounts" until_true 8 v1_lines_are mount 1
+    expect "crash net pend: read only" grep -q ',ro ' "$root/ev/mount"
+    expect "crash net pend: logged" grep -q "has a repair pending, mounted read only" "$root/tmp/funeos.log"
+    until_true 8 no_lock
+    new_boot
+    rm -f "$root/ev/mount"
+    : > "$root/data/funeos/fatfix.pend"
+    chmod 000 "$root/data/funeos/fatfix.pend"
+    launch
+    expect "crash net unreadable pend: read only" until_true 8 grep -q ',ro ' "$root/ev/mount"
+    until_true 8 no_lock
+    chmod 644 "$root/data/funeos/fatfix.pend"
+    rm -f "$root/data/funeos/fatfix.pend"
+    new_boot
+    rm -f "$root/ev/mount"
+    perl -e '$0 = "/usr/bin/funeos-fatck --repair x"; sleep 3' &
+    local live=$!
+    echo "$live" > "$root/tmp/funeos.fatfix"
+    launch
+    expect "crash net live repair: the card mounts after it" until_true 12 v1_lines_are mount 1
+    expect "crash net live repair: waited for it" gone_cmd "$live"
+    wait "$live" 2>/dev/null
+    until_true 8 no_lock
+    new_boot
+    rm -f "$root/ev/mount"
+    echo 999999 > "$root/tmp/funeos.fatfix"
+    launch
+    expect "crash net stale repair marker: the card mounts" until_true 8 v1_lines_are mount 1
+    until_true 8 no_lock
     finish v1_crashnet
 }
 
@@ -1704,8 +1743,8 @@ t_v1_card_check() {
     echo 5 > "$root/ev/rc.fatck"
     launch
     expect "probe 5: started" until_true 8 starts_ge 1
-    expect "probe 5: probed p1 with the record" eq "$(cat "$root/ev/fatck")" \
-        "--probe $root/dev/mmcblk0p1 --record $root/data/funeos/fatcheck.vol"
+    expect "probe 5: probed p1 with the record and the pend file" eq "$(cat "$root/ev/fatck")" \
+        "--probe $root/dev/mmcblk0p1 --record $root/data/funeos/fatcheck.vol --pend $root/data/funeos/fatfix.pend"
     expect "probe 5: left unmounted" test ! -e "$root/ev/mount"
     expect "probe 5: logged" grep -q "card $root/dev/mmcblk0p1 needs a check, left to funeos" "$root/tmp/funeos.log"
     card_case
@@ -1716,7 +1755,7 @@ t_v1_card_check() {
     expect "hung probe: started without the card" until_true 16 starts_ge 1
     expect "hung probe: no mount" test ! -e "$root/ev/mount"
     expect "hung probe: start about 10 s later" awk -v a="$(v1_at 1)" -v b="$t0" 'BEGIN {exit !(a - b >= 9.5 && a - b < 14)}'
-    expect "hung probe: logged" grep -q "funeos-fatck --probe $root/dev/mmcblk0p1 --record $root/data/funeos/fatcheck.vol still running after 10 s, left running" "$root/tmp/funeos.log"
+    expect "hung probe: logged" grep -q "funeos-fatck --probe $root/dev/mmcblk0p1 --record $root/data/funeos/fatcheck.vol --pend $root/data/funeos/fatfix.pend still running after 10 s, left running" "$root/tmp/funeos.log"
     expect "hung probe: left running" test -n "$(hung_mount)"
     kill -9 $(hung_mount) 2>/dev/null
     for rc in 0 4; do
@@ -1755,6 +1794,97 @@ t_v1_card_check() {
     expect "no checker: started" until_true 8 starts_ge 1
     expect "no checker: mounted" eq "$(v1_lines mount)" 1
     finish v1_card_check
+}
+
+fix_case() {
+    card_case
+    rm -f "$root/ev/fatfix.at" "$root/ev/rc.fatfix" "$root/ev/poweroff" "$root/ev/funeos-fbmsg" "$root/ev/reboot" \
+        "$root/sys/class/backlight/backlight_pwm0/brightness" "$root/tmp/funeos.fatfix" "$root/data/funeos/fatfix.pend"
+    : > "$root/dev/mmcblk0p1"
+    echo "/dev/mmcblk0p1 1234abcd:4000000 2048" > "$root/tmp/funeos.fatfix.want"
+}
+
+gone_cmd() { [[ -z $(tr -d '\0' < "/proc/$1/cmdline" 2>/dev/null) ]]; }
+repairs() {
+    local n
+    n=$(grep -c -- '^--repair' "$root/ev/fatck" 2>/dev/null)
+    echo "${n:-0}"
+}
+
+t_v1_card_fix() {
+    local d p
+    mkroot v1_card_fix "wait 2 poweroff"
+    d=$root/data/funeos
+    fix_case
+    launch
+    expect "P: started" until_true 8 starts_ge 1
+    expect "P: launcher ended" until_true 16 no_lock
+    until_true 5 test -s "$root/ev/poweroff"
+    expect "P: poweroff once" eq "$(wc -l < "$root/ev/poweroff" 2>/dev/null)" 1
+    expect "P: the repair child ran with the claim and the want file's volume and start" eq \
+        "$(grep -- '^--repair' "$root/ev/fatck")" \
+        "--repair --claim $root/dev/mmcblk0p1 --vol 1234abcd:4000000 --start 2048 --out $d/fatfix.out --log $d/fatfix.log --pend $d/fatfix.pend --side $d"
+    expect "P: the repair before the poweroff" awk -v a="$(cat "$root/ev/fatfix.at")" -v b="$(cat "$root/ev/poweroff")" \
+        'BEGIN {exit !(a <= b)}'
+    expect "P: backlight on" eq "$(cat "$root/sys/class/backlight/backlight_pwm0/brightness" 2>/dev/null)" 35
+    expect "P: the keep it in line before the child" grep -qF "$root/usr/share/funeos/fonts/selawk.ttf checking the card, keep it in" "$root/ev/funeos-fbmsg"
+    expect "P: the want file removed" test ! -e "$root/tmp/funeos.fatfix.want"
+    expect "P: logged" grep -q "card repair /dev/mmcblk0p1 exit 0" "$root/tmp/funeos.log"
+    fix_case
+    rm -f "$root/tmp/funeos.fatfix.want"
+    launch
+    expect "no want: started" until_true 8 starts_ge 1
+    expect "no want: launcher ended" until_true 16 no_lock
+    until_true 5 test -s "$root/ev/poweroff"
+    expect "no want: no repair, poweroff" eq "$(repairs) $(wc -l < "$root/ev/poweroff" 2>/dev/null)" "0 1"
+    fix_case
+    echo "/dev/mmcblk0p1 /usr/data/mnt/sd_0 vfat rw 0 0" > "$root/proc/mounts"
+    launch
+    expect "mounted: started" until_true 8 starts_ge 1
+    expect "mounted: launcher ended" until_true 16 no_lock
+    until_true 5 test -s "$root/ev/poweroff"
+    expect "mounted: no repair, poweroff" eq "$(repairs) $(wc -l < "$root/ev/poweroff" 2>/dev/null)" "0 1"
+    fix_case
+    echo "/dev/sda1 1234abcd:4000000 2048" > "$root/tmp/funeos.fatfix.want"
+    launch
+    expect "not a card partition: started" until_true 8 starts_ge 1
+    expect "not a card partition: launcher ended" until_true 16 no_lock
+    until_true 5 test -s "$root/ev/poweroff"
+    expect "not a card partition: no repair" eq "$(repairs)" 0
+    fix_case
+    echo "/dev/mmcblk0p1 1234abcd:4000000" > "$root/tmp/funeos.fatfix.want"
+    launch
+    expect "no start: started" until_true 8 starts_ge 1
+    expect "no start: launcher ended" until_true 16 no_lock
+    until_true 5 test -s "$root/ev/poweroff"
+    expect "no start: no repair" eq "$(repairs)" 0
+    fix_case
+    plan "wait 2 recovery"
+    launch
+    expect "recovery: started" until_true 8 starts_ge 1
+    expect "recovery: launcher ended" until_true 16 no_lock
+    until_true 5 test -s "$root/ev/reboot"
+    expect "recovery: no repair, recovery boot" eq "$(repairs) $(v1_lines bootmode.sh) $(v1_lines reboot)" "0 1 1"
+    plan "wait 2 poweroff"
+    fix_case
+    echo hang > "$root/ev/rc.fatfix"
+    launch
+    expect "hung repair: poweroff after about 90 s" until_true 110 test -s "$root/ev/poweroff"
+    expect "hung repair: 90 s bound" awk -v a="$(cat "$root/ev/fatfix.at")" -v b="$(cat "$root/ev/poweroff")" \
+        'BEGIN {d = b - a; exit !(d >= 89 && d < 100)}'
+    expect "hung repair: logged" grep -q "still running after 90 s, left running" "$root/tmp/funeos.log"
+    for p in $(in_root "$root"); do
+        [[ $(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null) == "sleep 120 " ]] && kill -9 "$p"
+    done
+    card_case
+    : > "$root/dev/mmcblk0p1"
+    : > "$root/tmp/funeos.fatfix"
+    plan run
+    launch
+    expect "repair marker: started" until_true 8 starts_ge 1
+    expect "repair marker: no probe, no mount" eq "$(v1_lines fatck) $(v1_lines mount)" "0 0"
+    rm -f "$root/tmp/funeos.fatfix"
+    finish v1_card_fix
 }
 
 t_v1_card_once() {

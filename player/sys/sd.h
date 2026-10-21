@@ -29,7 +29,9 @@ enum class SdNote {
     ReadOnly,
     CheckErrors,
     Checked,
-    NotChecked
+    NotChecked,
+    Repaired,
+    RepairBattery
 };
 enum class DevMatch { Same, Different, Unknown };
 
@@ -40,6 +42,7 @@ const char* sd_then_name(SdThen t);
 struct SdPaths {
     std::string root, present, block, mounts, filesystems, proc, mnt, dev, lun, marker;
     std::string check_marker, check_out, check_seen, record, release;
+    std::string fix_marker, fix_out, fix_want, fix_fold, fix_log, fix_pend, fix_side;
     std::string mnt_name = board::kMount;
     static SdPaths at(const std::string& root, const std::string& run_dir, const std::string& data_dir);
 };
@@ -66,6 +69,7 @@ public:
     virtual int umount(const std::string& dst) = 0;
     virtual int detach(const std::string& dst) = 0;
     virtual int claim(const std::string& path, int* fd) = 0;
+    virtual int claim_rw(const std::string& path, int* fd) = 0;
     virtual void drop(int fd) = 0;
     virtual int rereadpt(const std::string& disk) = 0;
     virtual int mknod(const std::string& path, unsigned major, unsigned minor) = 0;
@@ -83,6 +87,7 @@ public:
     virtual int open_ro(const std::string& path, int* fd) = 0;
     virtual int remount(const std::string& dst, unsigned long flags, const std::string& data) = 0;
     virtual int volume(const std::string& part, FatVolume* v) = 0;
+    virtual int backup_volume(const std::string& part, FatVolume* v) = 0;
     virtual int64_t now_ms() = 0;
 };
 
@@ -93,6 +98,7 @@ public:
     int umount(const std::string& dst) override;
     int detach(const std::string& dst) override;
     int claim(const std::string& path, int* fd) override;
+    int claim_rw(const std::string& path, int* fd) override;
     void drop(int fd) override;
     int rereadpt(const std::string& disk) override;
     int mknod(const std::string& path, unsigned major, unsigned minor) override;
@@ -110,6 +116,7 @@ public:
     int open_ro(const std::string& path, int* fd) override;
     int remount(const std::string& dst, unsigned long flags, const std::string& data) override;
     int volume(const std::string& part, FatVolume* v) override;
+    int backup_volume(const std::string& part, FatVolume* v) override;
     int64_t now_ms() override;
 };
 
@@ -118,10 +125,11 @@ struct SdJob {
     std::function<void(SysOps&, SdJob&)> run;
     std::vector<int> rc;
     std::vector<bool> ok;
-    FatVolume vol;
+    FatVolume vol, vol2;
     std::string text, cid;
     bool dir_new = false, dir_old = false;
     int shared = 0, shared_err = 0;
+    int fd = -1;
     std::atomic<bool> done{false};
 };
 
@@ -164,6 +172,7 @@ public:
     virtual void note(SdNote n) = 0;
     virtual void card_dir(const std::string& name) = 0;
     virtual void append_ok(bool ok) = 0;
+    virtual bool power_ok() { return true; }
     virtual void card_ident(const FatVolume* v, const std::string& cid)
     {
         (void)v;
@@ -208,7 +217,9 @@ public:
     void stop_check();
     void cancel();
     void abort();
-    void power_release(int64_t bound_ms);
+    void power_release(int64_t bound_ms, bool repair = false);
+    bool repairing() const { return fix_ > 0; }
+    bool card_repairing() const { return fix_card_ && state_ == SdState::Mounting && mstep_ == Mstep::Repair; }
     std::string card_id() const;
     void park() { parked_ = true; }
     std::string disk() const;
@@ -223,7 +234,7 @@ public:
 
 private:
     enum class Phase { Hold, Flush, Tail, Lun, Rename };
-    enum class Mstep { Wait, Probe, Node, Volume, Mount, Tail };
+    enum class Mstep { Wait, Probe, Node, Volume, Repair, Mount, Tail };
     enum class Adopt { None, Boot, Check, Kept };
 
     bool observe();
@@ -252,7 +263,19 @@ private:
     void probe_done(SdJob& j);
     void node_ready();
     void volume_done(SdJob& j);
-    void mount_done(SdJob& j, const std::vector<std::pair<std::string, MountOpts>>& tries, bool need);
+    void mount_now(bool need, bool ro_only);
+    void mount_done(SdJob& j, const std::vector<std::pair<std::string, MountOpts>>& tries, bool need, bool ro_only);
+    int repair_wanted(SdJob& j);
+    void read_volume();
+    void repair_claimed(SdJob& j);
+    void repair_poll();
+    void repair_end();
+    int fold(const std::string& res, const FatVolume& v, bool* ro_only, bool* need);
+    void stop_fix();
+    void fold_launcher();
+    bool adopt_fix();
+    bool pend_has(const FatVolume& v) const;
+    bool fix_child(pid_t pid) const;
     void adopt_done(SdJob& j, bool rw);
     void dirs(bool rw, bool n_dir, bool o_dir, int shared, int err, bool live);
     void rename_done(int e);
@@ -277,6 +300,7 @@ private:
     void opened();
     bool appendable() const;
     void record(const std::string& rest);
+    void rec(const FatVolume& v, const std::function<void(FatRecord&)>& edit);
     std::string record_line() const;
     int seen(const std::string& what) const;
     void see(const std::string& what);
@@ -322,6 +346,11 @@ private:
     std::string ident_cid_;
     bool ident_on_ = false, ident_quiet_ = false, absent_ = false;
     uint32_t mounts_ = 0;
+    pid_t fix_ = 0;
+    bool fix_own_ = false, fix_card_ = false, fix_need_ = false, fix_adopted_ = false, pend_tried_ = false;
+    bool reread_ = false, reread_need_ = false, reread_ro_ = false, rerun_ = false;
+    int64_t fix_until_ = 0;
+    FatVolume fix_vol_;
 };
 
 }

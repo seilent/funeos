@@ -3742,7 +3742,7 @@ int main(int argc, char** argv)
         rd.pause_at(SdStep::Poweroff);
         mk.stop();
         sync();
-        sys->sd().power_release(3000);
+        sys->sd().power_release(3000, sys->power_repair());
         powered_off = true;
     };
     auto arm = [&](int64_t now) {

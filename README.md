@@ -64,7 +64,9 @@ Captured on the AP80.
 - Each SD card keeps its own library, queue, history and pins. With no card the lists show NO CARD
 - Format the SD card as FAT32. Settings > Library > Format card
 - The card is checked after an unclean removal, read only until the check ends. Settings > Library > Check card
-- A read only card shows CARD READ ONLY; repair it on a computer (USB STORAGE)
+- A dirty flag or lost clusters are repaired when the card is not in use: at power off, before the next mount, or with
+  Check card. Other damage keeps the card read only: repair it on a computer (USB STORAGE)
+- A read only card shows CARD READ ONLY
 - Sleep timer, idle shutdown
 - Status clock, 24 or 12 hour, battery percent and volume. Settings > Display
 - Status LED by stream rate, codec and charging (TempoTec V1). Settings > Display > LED

@@ -1456,7 +1456,12 @@ void App::show_note(SdNote n, int64_t now)
                                      {"card read only", "check it on a computer"},
                                      {"card has errors", "check it on a computer"},
                                      {"card checked", "no errors"},
-                                     {"card not checked", "check it on a computer"}};
+                                     {"card not checked", "check it on a computer"},
+                                     {"card repaired", "no errors"}};
+    if (n == SdNote::RepairBattery) {
+        toast_.show(now, "battery under " + std::to_string(update_battery_min()) + "%", "charge or plug in first");
+        return;
+    }
     int k = (int)n;
     toast_.show(now, kNote[k][0], kNote[k][1]);
 }

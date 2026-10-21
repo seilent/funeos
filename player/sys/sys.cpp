@@ -37,6 +37,10 @@ const char* note_name(SdNote n)
         return "card checked";
     case SdNote::NotChecked:
         return "card not checked";
+    case SdNote::Repaired:
+        return "card repaired";
+    case SdNote::RepairBattery:
+        return "battery low, card checked only";
     }
     return "?";
 }
@@ -55,6 +59,7 @@ bool Sys::open() { return sock_.open(); }
 void Sys::start(int64_t now)
 {
     batt_.start(now);
+    batt_.poll(now);
     std::string rel = trim(read_small(sd_.paths().release));
     ::unlink(sd_.paths().release.c_str());
     sd_.reconcile();
@@ -296,6 +301,7 @@ void Sys::power_off_now(bool battery)
 {
     if (!battery && sd_.state() == SdState::Formatting)
         return;
+    battery_off_ = battery_off_ || battery;
     if (sd_.state() == SdState::Exported)
         sd_.unexport(false, true);
     sd_.abort();

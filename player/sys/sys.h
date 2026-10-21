@@ -102,7 +102,7 @@ public:
         return sd_.format();
     }
     bool checkable() const { return sd_.checkable(); }
-    bool checking() const { return sd_.checking(); }
+    bool checking() const { return sd_.checking() || sd_.card_repairing(); }
     int check_card()
     {
         next_ = 0;
@@ -116,6 +116,7 @@ public:
     bool update_checking() const { return upt_.running(); }
     bool update_run();
     bool recovery_wanted() const { return recovery_; }
+    bool power_repair() const { return !battery_off_ && !recovery_ && battery_ok(); }
     int battery_capacity() const { return batt_.capacity(); }
     bool charging() const { return batt_.charging(); }
     bool charging_now() const { return batt_.charging_now(); }
@@ -137,6 +138,7 @@ private:
     void drain() override;
     void step(SdStep s) override { r_.pause_at(s); }
     void append_ok(bool ok) override { r_.append_ok(ok); }
+    bool power_ok() override { return battery_ok(); }
     void note(SdNote n) override;
     void card_dir(const std::string& name) override { r_.card_dir(name); }
     void card_ident(const FatVolume* v, const std::string& cid) override { r_.card_ident(v, cid); }
@@ -158,7 +160,7 @@ private:
     std::deque<SysEvent> ev_;
     int64_t next_ = 0, check_at_ = 0;
     int polls_ = 0;
-    bool poweroff_ = false, recovery_ = false, power_wait_ = false;
+    bool poweroff_ = false, recovery_ = false, power_wait_ = false, battery_off_ = false;
     std::string upt_path_;
     UptChecker upt_;
     UptStamp upt_stamp_;

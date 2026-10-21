@@ -6998,7 +6998,8 @@ void App::swipe_watch(const Event& e, int64_t now)
         if (!swipe_seen_ || pd_arm_ || !page_settled() || !(swipe_ok() || edge) ||
             (phase_ == Phase::Np && np_.seek_band_hit(e.x, e.y)))
             return;
-        swipe_.arm(e.x, e.y, edge);
+        bool bottom = phase_ == Phase::Np && e.y >= tok::canvasH - tok::gesture_bottom && !np_.lyrics_shown();
+        swipe_.arm(e.x, e.y, edge, bottom);
         swipe_phase_ = phase_;
         swipe_variant_ = np_.variant();
         swipe_qp_ = qp_front_;
@@ -7039,7 +7040,10 @@ void App::swipe_watch(const Event& e, int64_t now)
 void App::swipe_act(Swipe s, int64_t now)
 {
     int d = s == Swipe::Left ? 1 : -1;
-    if (phase_ == Phase::Np)
+    if (phase_ == Phase::Np && s == Swipe::Up) {
+        if (!np_.lyrics_shown())
+            open_queue(now);
+    } else if (phase_ == Phase::Np)
         np_skip({d > 0 ? Ev::Next : Ev::Prev, now}, now);
     else if (phase_ == Phase::Page && pivot_page(top()))
         switch_pivot_of(top(), d, now);

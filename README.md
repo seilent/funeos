@@ -96,6 +96,7 @@ Touch, on both devices:
 | Swipe left or right on a page with pivots | Next or previous pivot |
 | Swipe right on home | Quickplay. Swipe left to go back |
 | Swipe right from the left edge | Back |
+| Swipe up from the bottom edge on now playing | Queue |
 | Progress line on now playing | Tap or drag to seek |
 | Play ring on home | Shuffle the library |
 | Heart on now playing | Add or remove the favorite |

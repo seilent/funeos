@@ -621,3 +621,4 @@ wifi.levelHigh -60 dbm
 wifi.levelMid -70 dbm
 gesture.swipe 45 u
 gesture.edge 16 u
+gesture.bottom 14 u

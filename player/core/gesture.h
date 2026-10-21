@@ -10,16 +10,17 @@ enum class Axis : uint8_t { Vertical, Horizontal };
 Axis axis_of(int64_t dx, int64_t dy);
 bool touch_tap(fx x0, fx y0, fx x1, fx y1);
 
-enum class Swipe : uint8_t { None, Left, Right };
+enum class Swipe : uint8_t { None, Left, Right, Up };
 
 Swipe swipe_of(int64_t dx, int64_t dy);
+Swipe swipe_up_of(int64_t dx, int64_t dy);
 
 class Gesture {
 public:
     enum class State : uint8_t { Idle, Pending, Vertical, Horizontal, NoCommit };
 
     void reset() { state_ = State::Idle; }
-    void arm(fx x, fx y, bool edge = false);
+    void arm(fx x, fx y, bool edge = false, bool bottom = false);
     bool move(fx x, fx y);
     Swipe up(fx x, fx y);
     void cancel()
@@ -33,7 +34,7 @@ public:
 private:
     State state_ = State::Idle;
     fx x0_ = 0, y0_ = 0;
-    bool edge_ = false;
+    bool edge_ = false, bottom_ = false;
 };
 
 }

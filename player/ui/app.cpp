@@ -6927,7 +6927,14 @@ bool App::swipe_ok()
 {
     if (phase_ == Phase::Np)
         return !np_.seeking();
-    return false;
+    if (phase_ != Phase::Page || !pivot_page(top()))
+        return false;
+    EqPane* q = eq_pane();
+    if (q && q->editing())
+        return false;
+    if (top() == PageId::Bt)
+        return !bt_page_.switching() && !bt_page_.starting();
+    return top() != PageId::Wifi || !wifi_page_.starting();
 }
 
 void App::swipe_watch(const Event& e, int64_t now)
@@ -6964,6 +6971,8 @@ void App::swipe_act(Swipe s, int64_t now)
     int d = s == Swipe::Left ? 1 : -1;
     if (phase_ == Phase::Np)
         np_skip({d > 0 ? Ev::Next : Ev::Prev, now}, now);
+    else if (phase_ == Phase::Page && pivot_page(top()))
+        switch_pivot_of(top(), d, now);
 }
 
 void App::home_pan(int d, int64_t now)

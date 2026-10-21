@@ -41,15 +41,24 @@ public:
         lyric_on_ = on;
         text_dirty_ = true;
     }
+    void set_drift_on(bool on)
+    {
+        if (on == drift_on_)
+            return;
+        drift_on_ = on;
+        text_dirty_ = true;
+    }
     const std::string& lyric() const { return lyric_; }
     const std::string& clock() const { return clock_; }
     void render(Canvas& c, int64_t now);
     bool stale(int64_t now) const;
     int64_t wake_at(int64_t now) const;
     void invalidate() { drawn_drift_ = 1 << 30; }
+    int drawn_drift() const { return drawn_drift_; }
 
 private:
     fx drift(int64_t now) const;
+    int64_t dim_start() const;
     fx dim(int64_t now) const;
     fx lyric_alpha(int64_t now) const;
 
@@ -63,7 +72,7 @@ private:
     int64_t shown_at_ = 0;
     uint32_t track_ = 0xFFFFFFFFu;
     std::string title_, artist_, album_title_, clock_, lyric_;
-    bool lyric_on_ = false;
+    bool lyric_on_ = false, drift_on_ = true;
     int64_t lyric_at_ = -1000000;
     std::string lyric_old_;
     int drawn_drift_ = 1 << 30, drawn_dim_ = -1;

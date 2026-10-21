@@ -764,6 +764,13 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     std::string err;
     std::vector<std::string> f = split(screen);
     std::string kind = f[0];
+    bool still = false;
+    if (kind == "saver" || kind == "lysaver") {
+        auto it = std::find(f.begin(), f.end(), "still");
+        still = it != f.end();
+        if (still)
+            f.erase(it);
+    }
     if (std::find(f.begin(), f.end(), "sleepflag") != f.end() || std::find(f.begin(), f.end(), "whenidle") != f.end()) {
         SleepFacts sf;
         sf.flag = true;
@@ -1288,6 +1295,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             static const std::pair<const char*, K> keys[] = {
                 {"usbmode", K::UsbMode},         {"usbmodemtp", K::UsbMode},  {"saver", K::Saver},
                 {"saverlyrics", K::SaverLyrics},
+                {"saverdrift", K::SaverDrift},
                 {"screenoff", K::ScreenOff},     {"idle", K::Idle},           {"sleep", K::Sleep},
                 {"sleep45", K::Sleep},           {"sleep999", K::Sleep},      {"lockknob", K::LockKnob},
                 {"offkeys", K::OffKeys},
@@ -1548,6 +1556,12 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         }
         end = at + num(1, 500);
     } else if (kind == "saver") {
+        if (still) {
+            Prefs pr = shot_prefs.get();
+            pr.saver_drift = false;
+            shot_prefs.set(pr, 0);
+            app.set_prefs(&shot_prefs);
+        }
         int at = now_playing(1, 1) + (int)(tok::settings_saverDefault >> kFxBits) * 1000;
         std::string how = f.size() > 2 ? f[2] : "";
         end = at + num(1, 500);
@@ -2279,6 +2293,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         if (!mode) {
             Prefs pr = shot_prefs.get();
             pr.saver_lyrics = true;
+            pr.saver_drift = !still;
             shot_prefs.set(pr, 0);
             app.set_prefs(&shot_prefs);
         }

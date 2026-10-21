@@ -30,6 +30,7 @@ Captured on the AP80.
 - Lyrics on now playing from an `.lrc` file beside the track, embedded tags, or sent by the phone app. Synced lyrics win
 - Lyrics mode on now playing. Lyrics without timestamps scroll by touch
 - Current lyric line on the saver. Settings > Display > Saver lyrics
+- Saver drift on or off. Settings > Display > Saver drift
 - Playlist editing for `.m3u8`, `.m3u` read only. New playlists go to `Playlists/`
 - CUE sheets, a `.cue` in the folder or embedded in FLAC. An `.lrc` beside the image is cut to each track
 - FLAC, ALAC, MP3, AAC, Vorbis, Opus, WAV, AIFF, CAF, APE, DSF, DFF. Gapless.

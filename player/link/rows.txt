@@ -26,6 +26,7 @@ display|scale|-|info|SCALE||1.5||||readOnly
 display|size|size|choice|SIZE|small,medium,large|SMALL,MEDIUM,LARGE||||boardOnly,restart
 display|saverSeconds|saverSeconds|steps|SAVER|10,15,30,60,120,300|10 S,15 S,30 S,1 MIN,2 MIN,5 MIN||||
 display|saverLyrics|saverLyrics|toggle|SAVER LYRICS|off,on|OFF,ON||||
+display|saverDrift|saverDrift|toggle|SAVER DRIFT|off,on|OFF,ON||||
 display|clock|clock|choice|CLOCK|24h,12h,off|24H,12H,OFF||||
 display|batteryPercent|batteryPercent|toggle|BATTERY PERCENT|off,on|OFF,ON||||
 display|statusVolume|statusVolume|toggle|STATUS VOLUME|off,on|OFF,ON||||

@@ -90,6 +90,7 @@ public:
         Dre,
         Gain,
         SaverLyrics,
+        SaverDrift,
         ClockFormat,
         BatteryPercent,
         StatusVolume,

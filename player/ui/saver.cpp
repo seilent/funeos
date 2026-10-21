@@ -81,6 +81,8 @@ fx Saver::lyric_alpha(int64_t now) const
 
 fx Saver::drift(int64_t now) const
 {
+    if (!drift_on_)
+        return 0;
     int half = ms(tok::motion_saverDrift);
     int64_t t = (now - shown_at_) % (2 * (int64_t)half);
     if (t < 0)
@@ -90,11 +92,15 @@ fx Saver::drift(int64_t now) const
     return fx_lerp(tok::motion_saverDriftFrom, tok::motion_saverDriftTo, (fx)(t * kOne / half));
 }
 
+int64_t Saver::dim_start() const
+{
+    return shown_at_ + ms(tok::motion_saver) + ms(tok::motion_dimDelay);
+}
+
 fx Saver::dim(int64_t now) const
 {
-    int64_t start = shown_at_ + ms(tok::motion_saver) + ms(tok::motion_dimDelay);
     int d = ms(tok::motion_dim);
-    int64_t e = now - start;
+    int64_t e = now - dim_start();
     if (e <= 0)
         return 0;
     if (e >= d)
@@ -104,7 +110,10 @@ fx Saver::dim(int64_t now) const
 
 bool Saver::stale(int64_t now) const
 {
-    return text_dirty_ || retry_ || (lyric_on_ && now - lyric_at_ < 2 * ms(tok::motion_valueChange)) || px(drift(now)) != drawn_drift_ || alpha256(dim(now)) != drawn_dim_;
+    int64_t start = dim_start();
+    return text_dirty_ || retry_ || (lyric_on_ && now - lyric_at_ < 2 * ms(tok::motion_valueChange)) ||
+           (now >= start && now < start + ms(tok::motion_dim)) || px(drift(now)) != drawn_drift_ ||
+           alpha256(dim(now)) != drawn_dim_;
 }
 
 int64_t Saver::wake_at(int64_t now) const
@@ -112,11 +121,12 @@ int64_t Saver::wake_at(int64_t now) const
     int span = px(tok::motion_saverDriftFrom) - px(tok::motion_saverDriftTo);
     int64_t step = span > 0 ? ms(tok::motion_saverDrift) / (2 * span) : 1000;
     int64_t w = now + (step > 0 ? step : 1);
-    int64_t dim_end = shown_at_ + ms(tok::motion_saver) + ms(tok::motion_dimDelay) + ms(tok::motion_dim);
-    int64_t dim_start = dim_end - ms(tok::motion_dim);
-    if (now < dim_start && dim_start < w)
-        w = dim_start;
-    return w;
+    int64_t start = dim_start();
+    if (now < start)
+        return drift_on_ && w < start ? w : start;
+    if (drift_on_ || now < start + ms(tok::motion_dim))
+        return w;
+    return -1;
 }
 
 void Saver::render(Canvas& c, int64_t now)
@@ -130,7 +140,8 @@ void Saver::render(Canvas& c, int64_t now)
         !fonts_.draw(c, cs, clock_.c_str(), right64 - fonts_.width64(cs, clock_.c_str()), px(tok::saverClockBaseline),
                      kWhite, alpha256(role::saverClock.alpha)))
         retry_ = true;
-    int side = px(tok::saverArt), ax = px(tok::edge), ay = px(tok::saverArtY);
+    int d = px(drift(now));
+    int side = px(tok::saverArt), ax = px(tok::edge), ay = px(tok::saverArtY) + d;
     const Image* img = track_ != 0xFFFFFFFFu && !bluetooth_ ? tiles_.track(track_, side) : nullptr;
     if (bluetooth_ && art_ && phone_ && art_->matches(*phone_) && art_->saver.w == side)
         c.blit(art_->saver, ax, ay);
@@ -141,22 +152,22 @@ void Saver::render(Canvas& c, int64_t now)
         c.blit(*img, ax, ay);
     else
         c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);
-    fx dy = drift(now);
     Rect clip{px(tok::saverTextX), 0, px(tok::canvasW - tok::edge), kPortraitH};
     Rect keep = c.clip();
     c.set_clip(clip);
     int x64 = to64(tok::saverTextX);
-    fx title = tok::saverArtY + tok::saverTitleDrop + dy;
+    fx title = tok::saverArtY + tok::saverTitleDrop;
     fx artist = title + tok::saverArtistPitch, album = artist + tok::saverAlbumPitch;
-    bool ok = fonts_.draw(c, role::saverTitle.style(), title_.c_str(), x64, px(title), kWhite, alpha256(role::saverTitle.alpha));
-    ok = fonts_.draw(c, role::saverArtist.style(), artist_.c_str(), x64, px(artist), kWhite,
+    bool ok = fonts_.draw(c, role::saverTitle.style(), title_.c_str(), x64, px(title) + d, kWhite,
+                          alpha256(role::saverTitle.alpha));
+    ok = fonts_.draw(c, role::saverArtist.style(), artist_.c_str(), x64, px(artist) + d, kWhite,
                      alpha256(role::saverArtist.alpha)) && ok;
-    ok = fonts_.draw(c, role::saverAlbum.style(), album_title_.c_str(), x64, px(album), kWhite,
+    ok = fonts_.draw(c, role::saverAlbum.style(), album_title_.c_str(), x64, px(album) + d, kWhite,
                      alpha256(role::saverAlbum.alpha)) && ok;
     const std::string& line = now - lyric_at_ < ms(tok::motion_valueChange) ? lyric_old_ : lyric_;
     if (lyric_on_ && !line.empty()) {
         c.set_clip({px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH});
-        ok = fonts_.draw(c, role::npNext.style(), line.c_str(), to64(tok::edge), px(tok::saverLyricBaseline + dy), kWhite,
+        ok = fonts_.draw(c, role::npNext.style(), line.c_str(), to64(tok::edge), px(tok::saverLyricBaseline) + d, kWhite,
                          alpha256(fx_mul(role::npNext.alpha, lyric_alpha(now)))) && ok;
     }
     c.set_clip(keep);
@@ -165,7 +176,7 @@ void Saver::render(Canvas& c, int64_t now)
     int da = alpha256(dim(now));
     if (da > 0)
         c.blend(kScreen, tok::color_black, da);
-    drawn_drift_ = px(dy);
+    drawn_drift_ = d;
     drawn_dim_ = da;
     text_dirty_ = false;
 }

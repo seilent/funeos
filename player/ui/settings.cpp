@@ -187,6 +187,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::BatteryPercent:
     case Key::StatusVolume:
     case Key::SaverLyrics:
+    case Key::SaverDrift:
     case Key::Quickplay:
     case Key::ArtistPhoto:
     case Key::PlayThrough:
@@ -305,6 +306,7 @@ void SettingsPage::build(int64_t now, Key keep)
         row(Key::Scale, "scale", "1.5", true);
     row(Key::Saver, "saver", minutes(prefs_.saver_s), false);
     row(Key::SaverLyrics, "saver lyrics", prefs_.saver_lyrics ? "on" : "off", false);
+    row(Key::SaverDrift, "saver drift", prefs_.saver_drift ? "on" : "off", false);
     row(Key::ClockFormat, "clock", kClockNames[(int)prefs_.clock], false);
     row(Key::BatteryPercent, "battery percent", prefs_.battery_percent ? "on" : "off", false);
     row(Key::StatusVolume, "status volume", prefs_.status_volume ? "on" : "off", false);
@@ -652,6 +654,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::Dre:
     case Key::AutoNp:
     case Key::SaverLyrics:
+    case Key::SaverDrift:
     case Key::BatteryPercent:
     case Key::Quickplay:
     case Key::ArtistPhoto:
@@ -719,6 +722,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::Dre:
     case Key::AutoNp:
     case Key::SaverLyrics:
+    case Key::SaverDrift:
     case Key::BatteryPercent:
     case Key::Quickplay:
     case Key::ArtistPhoto:
@@ -816,6 +820,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.auto_np;
     case Key::SaverLyrics:
         return p.saver_lyrics;
+    case Key::SaverDrift:
+        return p.saver_drift;
     case Key::BatteryPercent:
         return p.battery_percent;
     case Key::StatusVolume:
@@ -919,6 +925,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::SaverLyrics:
         p.saver_lyrics = v != 0;
+        break;
+    case Key::SaverDrift:
+        p.saver_drift = v != 0;
         break;
     case Key::BatteryPercent:
         p.battery_percent = v != 0;

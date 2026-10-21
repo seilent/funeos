@@ -236,6 +236,8 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         return words("quickplay", kind::toggle, true, toggle, toggle_words);
     case K::SaverLyrics:
         return words("saverLyrics", kind::toggle, true, toggle, toggle_words);
+    case K::SaverDrift:
+        return words("saverDrift", kind::toggle, true, toggle, toggle_words);
     case K::ArtistPhoto:
         return words("artistPhoto", kind::toggle, true, toggle, toggle_words);
     case K::LockKnob:

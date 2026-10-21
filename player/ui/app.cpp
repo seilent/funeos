@@ -1598,6 +1598,7 @@ void App::saver_text()
     }
     saver_.set_lyric(line, now_);
     saver_.set_lyric_on(prefs().saver_lyrics);
+    saver_.set_drift_on(prefs().saver_drift);
     saver_.set_clock(clock_text());
 }
 

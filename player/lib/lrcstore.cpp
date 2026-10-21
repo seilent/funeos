@@ -45,13 +45,13 @@ LrcCode lrc_store_put(const std::string& dir, const std::string& rel, const std:
     return LrcCode::Ok;
 }
 
-bool lrc_store_del(const std::string& dir, const std::string& rel)
+LrcCode lrc_store_del(const std::string& dir, const std::string& rel)
 {
     std::string path = lrc_store_path(dir, rel);
     if (unlink(path.c_str()) != 0)
-        return false;
+        return errno == ENOENT ? LrcCode::Ok : errno == EROFS ? LrcCode::ReadOnly : LrcCode::WriteError;
     fsync_dir(dir_of(path));
-    return true;
+    return LrcCode::Ok;
 }
 
 void lrc_store_evict(const std::string& dir, uint64_t cap, const std::string& keep, int64_t now_s)

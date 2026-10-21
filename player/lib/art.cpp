@@ -1659,8 +1659,8 @@ void ArtService::lrc_job(LrcJob& j)
         if (j.kind == LrcJob::Put)
             d.code = lrc_store_put(card_dir_, pr.path, j.text, kLrcStoreCap, (int64_t)time(nullptr));
         else if (j.kind == LrcJob::Del)
-            lrc_store_del(card_dir_, pr.path);
-        if (j.kind == LrcJob::Put && d.code != LrcCode::Ok)
+            d.code = lrc_store_del(card_dir_, pr.path);
+        if (write && d.code != LrcCode::Ok)
             continue;
         LyricsFound f = lyrics_for(*s, t, lrc_path(card_root_ + "/" + pr.path));
         if (tr.sub)

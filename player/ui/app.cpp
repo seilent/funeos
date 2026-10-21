@@ -220,7 +220,7 @@ void App::render_menu_layer(int64_t now, int watermark_a)
 
 void App::ensure_sprites(int64_t now)
 {
-    if (over_ != Over::None || pan_moving_ || (!peek_stale_ && !menu_stale_))
+    if (over_ != Over::None || pan_moving_ || pan_drag_ || (!peek_stale_ && !menu_stale_))
         return;
     fonts_.begin_frame(-1);
     if (qp_front_ && menu_stale_) {
@@ -246,12 +246,11 @@ void App::render_front(Canvas& c, int64_t now, bool hide_focus)
     draw_sprite(c, menu_sprite_, alpha256(tok::motion_quickplayAlpha));
 }
 
-void App::show_quickplay(bool front, int64_t now)
+bool App::pan_layers(bool front, int64_t now)
 {
-    if (phase_ != Phase::Home || over_ != Over::None || pan_moving_ || front == qp_front_ ||
+    if (phase_ != Phase::Home || over_ != Over::None || pan_moving_ || pan_drag_ || front == qp_front_ ||
         (front && !prefs().quickplay))
-        return;
-    turns_++;
+        return false;
     toast_.hide();
     if (front)
         qp_.ensure_visible(now, 0);
@@ -262,9 +261,48 @@ void App::show_quickplay(bool front, int64_t now)
     c.fill(kScreen, tok::color_bg);
     qp_.render(c, now, front, false);
     fonts_.begin_frame(kGlyphCap);
+    return true;
+}
+
+void App::show_quickplay(bool front, int64_t now)
+{
+    if (!pan_layers(front, now))
+        return;
+    turns_++;
     qp_front_ = front;
     pan_moving_ = true;
     pan_.run(now, front ? 0 : kOne, front ? kOne : 0, ms(tok::motion_quickplay), Curve::Decel);
+}
+
+void App::pan_begin(fx x, int64_t now)
+{
+    if (!pan_layers(!qp_front_, now))
+        return;
+    pan_x0_ = x;
+    pan_drag_ = true;
+    pan_drawn_ = -1;
+    pan_.set(qp_front_ ? kOne : 0);
+}
+
+void App::pan_drag(fx x)
+{
+    int64_t dx = (int64_t)x - pan_x0_;
+    fx base = qp_front_ ? kOne : 0;
+    pan_.set(std::clamp(base + (fx)(dx * kOne / tok::motion_quickplayMenuX), (fx)0, kOne));
+}
+
+void App::pan_end(bool commit, int64_t now)
+{
+    if (!pan_drag_)
+        return;
+    pan_drag_ = false;
+    fx t = pan_.at(now), to = commit != qp_front_ ? kOne : 0;
+    if (commit)
+        turns_++;
+    qp_front_ = to == kOne;
+    pan_moving_ = true;
+    int64_t d = to > t ? to - t : t - to;
+    pan_.run(now, t, to, (int)((int64_t)ms(tok::motion_quickplay) * d / kOne), Curve::Decel);
 }
 
 void App::draw_pan(int64_t now, Presenter& p)
@@ -286,7 +324,8 @@ void App::draw_pan(int64_t now, Presenter& p)
     project(layer_[1].surface(), kScreen, c.surface(), kScreen, menu_projection(t), tok::color_bg,
             alpha256(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne)));
     p.present(kScreen);
-    if (now < pan_.end())
+    pan_drawn_ = t;
+    if (pan_drag_ || now < pan_.end())
         return;
     pan_moving_ = false;
     front_dirty_ = true;
@@ -384,7 +423,7 @@ void App::begin_home_enter(int64_t now, int stagger)
     }
     peek_enter_.run(now, 0, kOne, ms(tok::motion_homeEnterPeek), Curve::Decel);
     peek_exit_.set(0);
-    qp_front_ = pan_moving_ = false;
+    qp_front_ = pan_moving_ = pan_drag_ = false;
     pan_.set(0);
     phase_end_ = now + end;
     full_ = true;
@@ -3176,6 +3215,7 @@ void App::cancel_touch()
     row_lp_ = -1;
     hdr_hold_at_ = -1;
     swipe_.cancel();
+    pan_end(false, now_);
 }
 
 void App::hold_presses(int64_t now)
@@ -4442,10 +4482,8 @@ void App::knob_back(int64_t now)
         return;
     }
     if (phase_ == Phase::Home) {
-        if (qp_front_) {
-            cancel_touch();
-            show_quickplay(false, now);
-        }
+        if (qp_front_)
+            key_pan(false, now);
         return;
     }
     if (phase_ != Phase::Page)
@@ -4689,7 +4727,7 @@ bool App::nav_event(Event& e, int64_t now)
         if (menu || storage_)
             return true;
         if (phase_ == Phase::Home && !qp_front_)
-            show_quickplay(true, now);
+            key_pan(true, now);
         else
             open_sheet(now);
         return true;
@@ -6072,7 +6110,7 @@ bool App::animating() const
         return true;
     if (phase_ == Phase::Page || phase_ == Phase::Np)
         return page_full_ || page_animating(top(), now_);
-    if (phase_ != Phase::Home || full_ || retry_ || pan_moving_)
+    if (phase_ != Phase::Home || full_ || retry_ || pan_moving_ || (pan_drag_ && pan_.at(now_) != pan_drawn_))
         return true;
     if (qp_front_)
         return front_dirty_ || qp_.animating(now_);
@@ -6452,7 +6490,7 @@ void App::frame(int64_t now, Presenter& p)
         return;
     }
     if (pending_ && over_ == Over::None &&
-        ((phase_ == Phase::Home && !pan_moving_) || phase_ == Phase::Np ||
+        ((phase_ == Phase::Home && !pan_moving_ && !pan_drag_) || phase_ == Phase::Np ||
          (phase_ == Phase::Page && page_idle(top(), now)))) {
         hub_.set_library(pending_, now, std::move(pending_folders_));
         search_index_ = pending_search_ && pending_search_->of(pending_) ? std::move(pending_search_) : nullptr;
@@ -6505,7 +6543,7 @@ void App::frame(int64_t now, Presenter& p)
         page_full_ = true;
     }
     if (!pending_ && pending_search_ && over_ == Over::None &&
-        ((phase_ == Phase::Home && !pan_moving_) || phase_ == Phase::Np ||
+        ((phase_ == Phase::Home && !pan_moving_ && !pan_drag_) || phase_ == Phase::Np ||
          (phase_ == Phase::Page && page_idle(top(), now)))) {
         if (pending_search_->of(hub_.library())) {
             search_index_ = std::move(pending_search_);
@@ -6514,7 +6552,7 @@ void App::frame(int64_t now, Presenter& p)
         }
         pending_search_.reset();
     }
-    if (marks_ && marks_->rev() != qp_.built_rev() && over_ == Over::None && !pan_moving_ &&
+    if (marks_ && marks_->rev() != qp_.built_rev() && over_ == Over::None && !pan_moving_ && !pan_drag_ &&
         (phase_ != Phase::Home || !qp_.pressed()))
         rebuild_quickplay();
     bool wanted = storage_wanted();
@@ -6657,7 +6695,7 @@ void App::frame(int64_t now, Presenter& p)
         case Phase::HomeEnter:
         case Phase::Home:
         case Phase::HomeExit:
-            if (pan_moving_) {
+            if (pan_moving_ || pan_drag_) {
                 draw_pan(now, p);
                 return;
             }
@@ -6942,6 +6980,7 @@ void App::swipe_watch(const Event& e, int64_t now)
 {
     swipe_watched_ = true;
     if (e.kind == Ev::TouchDown) {
+        pan_end(false, now);
         swipe_.reset();
         if (!swipe_seen_ || pd_arm_ || !page_settled() || !swipe_ok() ||
             (phase_ == Phase::Np && np_.seek_band_hit(e.x, e.y)))
@@ -6951,20 +6990,33 @@ void App::swipe_watch(const Event& e, int64_t now)
         swipe_variant_ = np_.variant();
         swipe_qp_ = qp_front_;
         swipe_turns_ = turns_;
+        swipe_x_ = e.x;
         return;
     }
     if (!swipe_seen_)
         swipe_.cancel();
     if (e.kind == Ev::TouchMove) {
-        if (swipe_.move(e.x, e.y) && !swipe_ok())
-            swipe_.cancel();
+        if (swipe_.move(e.x, e.y)) {
+            if (!swipe_ok())
+                swipe_.cancel();
+            else if (phase_ == Phase::Home && swipe_.state() == Gesture::State::Horizontal &&
+                     (qp_front_ ? e.x < swipe_x_ : e.x > swipe_x_))
+                pan_begin(e.x, now);
+        }
+        if (pan_drag_)
+            pan_drag(e.x);
         return;
     }
     Swipe s = swipe_.up(e.x, e.y);
-    if (s == Swipe::None || over_ != Over::None || saver_touch_ || !page_settled() || phase_ != swipe_phase_ ||
-        np_.variant() != swipe_variant_ || qp_front_ != swipe_qp_ || turns_ != swipe_turns_ || !swipe_ok())
+    bool ok = s != Swipe::None && over_ == Over::None && !saver_touch_ && page_settled() && phase_ == swipe_phase_ &&
+              np_.variant() == swipe_variant_ && qp_front_ == swipe_qp_ && turns_ == swipe_turns_ && swipe_ok();
+    if (pan_drag_) {
+        pan_drag(e.x);
+        pan_end(ok && (s == Swipe::Right) != qp_front_, now);
         return;
-    swipe_act(s, now);
+    }
+    if (ok)
+        swipe_act(s, now);
 }
 
 void App::swipe_act(Swipe s, int64_t now)
@@ -6984,13 +7036,18 @@ void App::home_pan(int d, int64_t now)
 {
     if (d < 0 && !prefs().quickplay)
         return;
-    if (d < 0 && !qp_front_) {
-        cancel_touch();
-        show_quickplay(true, now);
-    } else if (d > 0 && qp_front_) {
-        cancel_touch();
-        show_quickplay(false, now);
+    if ((d < 0 && !qp_front_) || (d > 0 && qp_front_))
+        key_pan(d < 0, now);
+}
+
+void App::key_pan(bool front, int64_t now)
+{
+    if (pan_drag_) {
+        swipe_.cancel();
+        pan_end(front != qp_front_, now);
     }
+    cancel_touch();
+    show_quickplay(front, now);
 }
 
 bool App::phone_key(const Event& e)

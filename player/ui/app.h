@@ -302,6 +302,7 @@ public:
     }
     bool quickplay_front() const { return qp_front_; }
     bool page_idle(PageId id, int64_t now) const;
+    fx pan_at(int64_t now) const { return pan_.at(now); }
     bool saver_shown() const { return saver_.shown(); }
     const Saver& saver() const { return saver_; }
     void show_quickplay(bool front, int64_t now);
@@ -630,6 +631,10 @@ private:
     fx peek_alpha(int64_t now) const;
     void render_front(Canvas& c, int64_t now, bool hide_focus);
     void draw_pan(int64_t now, Presenter& p);
+    bool pan_layers(bool front, int64_t now);
+    void pan_begin(fx x, int64_t now);
+    void pan_drag(fx x);
+    void pan_end(bool commit, int64_t now);
     void quickplay_event(const Event& e, int64_t now);
     void play_tile(int64_t now);
     void record_play();
@@ -643,6 +648,7 @@ private:
     bool turn_target(PageId& id) const;
     bool switch_pivot_of(PageId id, int d, int64_t now);
     void home_pan(int d, int64_t now);
+    void key_pan(bool front, int64_t now);
     bool dac_held() const;
     void np_skip(const Event& e, int64_t now);
     bool swipe_ok();
@@ -789,7 +795,8 @@ private:
     std::vector<uint32_t> newest_, pending_newest_;
     AlbumMoves pending_moves_;
     uint64_t last_played_ = 0;
-    bool qp_front_ = false, pan_moving_ = false, front_dirty_ = true;
+    bool qp_front_ = false, pan_moving_ = false, pan_drag_ = false, front_dirty_ = true;
+    fx pan_drawn_ = -1, pan_x0_ = 0, swipe_x_ = 0;
     Tween pan_, peek_enter_, peek_exit_;
     int peek_drawn_ = -1;
     Sprite peek_sprite_, menu_sprite_;

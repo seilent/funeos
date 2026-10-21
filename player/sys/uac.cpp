@@ -246,7 +246,7 @@ void UacRelay::run()
                 break;
             zero_since = -1;
             size_t frames = size_t(n) / 8;
-            bool dop = dop_rate && uac_dop(buf.data(), frames);
+            bool dop = dop_rate && (frames < 32 ? dop_now_.load() : uac_dop(buf.data(), frames));
             dop_now_ = dop;
             if (dop) {
                 std::fill(buf.begin(), buf.begin() + frames * 2, 0);

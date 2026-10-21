@@ -1168,12 +1168,13 @@ void App::open_power(int64_t now)
     open_dialog(DialogKind::Power, "power", items, 0, now);
 }
 
-void App::open_leave(UsbLeave why, int64_t now)
+bool App::open_leave(UsbLeave why, int64_t now)
 {
     if (!page_settled() || over_ != Over::None)
-        return;
+        return false;
     leave_why_ = why;
     open_dialog(DialogKind::Leave, "storage", {"leave storage", "keep storage"}, 1, now);
+    return true;
 }
 
 void App::power_off_item(int64_t now)
@@ -1702,10 +1703,8 @@ bool App::usb_mode_to(UsbMode m, int64_t now)
             sys_->set_usb_mode(m);
         return true;
     }
-    if (sys_ && m != UsbMode::Storage && sys_->exported()) {
-        open_leave(UsbLeave::Dock, now);
-        return true;
-    }
+    if (sys_ && m != UsbMode::Storage && sys_->exported())
+        return open_leave(UsbLeave::Dock, now);
     if (sys_ && !sys_->set_usb_mode(m))
         return true;
     p.usb_mode = m;
@@ -1736,7 +1735,7 @@ bool App::usb_dac_on() const
 
 bool App::enter_usb_dac(int64_t now)
 {
-    if (usb_dac_on())
+    if (usb_dac_on() || (phase_ == Phase::PageExit && popping_ && top() == PageId::UsbDac))
         return true;
     if (sys_ && sys_->dock_file())
         return false;
@@ -1744,10 +1743,8 @@ bool App::enter_usb_dac(int64_t now)
         guard_toast(PageId::Bt, now);
         return false;
     }
-    if (sys_ && sys_->exported()) {
-        open_leave(UsbLeave::Audio, now);
-        return true;
-    }
+    if (sys_ && sys_->exported())
+        return open_leave(UsbLeave::Audio, now);
     pending_usb_dac_ = true;
     usb_dac_leave_ = false;
     usb_dac_take(now);
@@ -1808,8 +1805,13 @@ void App::usb_dac_edge(int64_t now)
 
 void App::usb_dac_rows()
 {
+    bool gain = board::kHasFullScale && player_ && player_->has_full_scale();
+    int key = (gain ? 1 + (int)prefs().output_gain : 0) * 2 + (prefs().usb_feedback ? 1 : 0);
+    if (key == usb_dac_rows_key_)
+        return;
+    usb_dac_rows_key_ = key;
     std::vector<UsbDacPage::SRow> r;
-    if (board::kHasFullScale && player_ && player_->has_full_scale())
+    if (gain)
         r.push_back({UsbDacPage::Act::Gain, "gain", gain_word(prefs().output_gain)});
     if (board::kUacFeedback)
         r.push_back({UsbDacPage::Act::Feedback, "usb dac feedback", prefs().usb_feedback ? "on" : "off"});
@@ -4457,6 +4459,14 @@ void App::mode_leave(int64_t now)
 {
     if (over_ == Over::Volume)
         vol_.dismiss();
+    else if (over_ == Over::PullDown)
+        pull_.dismiss();
+    else if (over_ == Over::Dialog)
+        dialog_dismiss(now);
+    if (kbd_.active())
+        kbd_.close();
+    close_value_sheet(true, true, now);
+    close_row_sheet(true, now);
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
     hide_saver(now);

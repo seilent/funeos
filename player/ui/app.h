@@ -439,7 +439,7 @@ private:
     void open_eq_value(int64_t now);
     void open_clock_keyboard(SettingsPage::Key k, int64_t now);
     void apply_clock(int64_t now);
-    void open_leave(UsbLeave why, int64_t now);
+    bool open_leave(UsbLeave why, int64_t now);
     void show_note(SdNote n, int64_t now);
     void render_storage(Canvas& c, bool hide_focus);
     void storage_event(const Event& e, int64_t now);
@@ -796,6 +796,7 @@ private:
     UsbDacState usb_dac_;
     bool usb_dac_sent_ = false, pending_usb_dac_ = false, usb_dac_leave_ = false;
     int64_t usb_dac_rise_ = -1;
+    int usb_dac_rows_key_ = -1;
     PairPage pair_page_;
     WifiPage wifi_page_;
     WifiSend* wifi_send_ = nullptr;

@@ -48,6 +48,11 @@ struct FatGeom {
 };
 
 int fat_geom(const uint8_t* sector, uint64_t size, FatGeom* g, std::string* why);
+#if defined(__SANITIZE_ADDRESS__)
+constexpr bool kFatRlimits = false;
+#else
+constexpr bool kFatRlimits = true;
+#endif
 int fat_limit(size_t need);
 
 struct FatCheck {

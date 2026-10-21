@@ -604,6 +604,8 @@ void FatAlloc::put(void* p, size_t n)
 
 int fat_limit(size_t need)
 {
+    if (!kFatRlimits)
+        return 0;
     unsigned long size = 0, data = 0, skip;
     FILE* f = fopen("/proc/self/statm", "r");
     if (!f)

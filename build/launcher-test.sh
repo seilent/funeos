@@ -232,6 +232,8 @@ r=$(readlink -f "$0")
 r=${r%/sbin/poweroff}
 cut -d' ' -f1 /proc/uptime >> "$r/ev/poweroff"
 echo "$*" >> "$r/ev/poweroff.args"
+p=$(cat "$r/tmp/funeos-wdt.pid" 2>/dev/null)
+echo "poweroff petter:$([[ -n $p && $(awk '{print $3}' "/proc/$p/stat" 2>/dev/null) =~ ^[RSD]$ ]] && echo alive || echo dead)" >> "$r/ev/order"
 EOF
 }
 
@@ -252,6 +254,8 @@ r=$(readlink -f "$0")
 r=${r%/sbin/reboot}
 echo "$(cat "$r/proc/jz/reset/reset" 2>/dev/null)" >> "$r/ev/reboot"
 echo "$*" >> "$r/ev/reboot.args"
+p=$(cat "$r/tmp/funeos-wdt.pid" 2>/dev/null)
+echo "reboot petter:$([[ -n $p && $(awk '{print $3}' "/proc/$p/stat" 2>/dev/null) =~ ^[RSD]$ ]] && echo alive || echo dead)" >> "$r/ev/order"
 EOF
 }
 
@@ -262,6 +266,28 @@ r=$(readlink -f "$0")
 name=${r##*/}
 r=${r%/usr/bin/$name}
 echo "$*" >> "$r/ev/$name.args"
+echo "$name pmsg:$(tail -n 1 "$r/dev/pmsg0" 2>/dev/null | cut -d' ' -f2-)" >> "$r/ev/order"
+EOF
+}
+
+fake_dmesg() {
+    cat <<'EOF'
+#!/bin/bash
+r=$(readlink -f "$0")
+r=${r%/bin/dmesg}
+echo "dmesg sysrq:$(cat "$r/proc/sysrq-trigger" 2>/dev/null)" >> "$r/ev/order"
+echo "fake kernel log"
+EOF
+}
+
+fake_wdt() {
+    cat <<'EOF'
+#!/bin/bash
+r=$(readlink -f "$0")
+r=${r%/usr/bin/funeos-wdt}
+trap 'echo term >> "$r/ev/wdt"; rm -f "$r/tmp/funeos-wdt.pid"; exit 0' TERM
+echo $$ > "$r/tmp/funeos-wdt.pid"
+while :; do sleep 1 & wait $!; done
 EOF
 }
 
@@ -290,8 +316,11 @@ mkroot() {
     fake_reboot > "$root/sbin/reboot"
     fake_kill > "$root/bin/kill"
     fake_args > "$root/usr/bin/funeos-syncfs"
+    fake_dmesg > "$root/bin/dmesg"
+    fake_wdt > "$root/usr/bin/funeos-wdt"
+    : > "$root/proc/sysrq-trigger"
     chmod 755 "$root/usr/bin/funeos" "$root/sbin/poweroff" "$root/sbin/reboot" "$root/bin/kill" \
-        "$root/usr/bin/funeos-syncfs"
+        "$root/usr/bin/funeos-syncfs" "$root/bin/dmesg" "$root/usr/bin/funeos-wdt"
     sed "s|/usr/bin/funeos.sh|sh $launcher|" "$s92" > "$root/etc/init.d/S92"
     printf '%s\n' "${2:-run}" > "$root/plan"
     if [[ $board == v1 ]]; then
@@ -2610,6 +2639,115 @@ t_v1_vfat_opts() {
     expect "the V1 kVfatData equals the launcher mount options: [$h] [$l]" eq "$h" "$l"
     finish v1_vfat_opts
 }
+
+
+petter() {
+    ("$root/usr/bin/funeos-wdt" < /dev/null > /dev/null 2>&1 &)
+    until_true 5 test -s "$root/tmp/funeos-wdt.pid"
+    wdt=$(cat "$root/tmp/funeos-wdt.pid")
+}
+same_lines() { [[ $(grep "funeos.sh\[[0-9]*\]: " "$root/dev/pmsg0" 2>/dev/null) == "$(grep "funeos.sh\[[0-9]*\]: " "$root/tmp/funeos.log")" ]]; }
+order_is() { [[ $(cut -d' ' -f1 "$root/ev/order" 2>/dev/null | tr '\n' ' ') == "$1" ]]; }
+
+pmsg_say() {
+    local name=$1
+    mkroot "$name"
+    mkdir -p "$root/dev"
+    : > "$root/dev/pmsg0"
+    setn 0
+    launch
+    expect "started" until_true 8 starts_ge 1
+    expect "the start line in pmsg" until_true 8 grep -q "funeos.sh\[[0-9]*\]: start [0-9]* " "$root/dev/pmsg0"
+    expect "pmsg holds every log line" until_true 5 same_lines
+    finish "$name"
+}
+t_pmsg_say() { pmsg_say pmsg_say; }
+t_v1_pmsg_say() { pmsg_say v1_pmsg_say; }
+
+pmsg_absent() {
+    local name=$1
+    mkroot "$name"
+    rm -f "$root/dev/pmsg0"
+    setn 0
+    launch
+    expect "started" until_true 8 starts_ge 1
+    expect "the start line in the log" until_true 8 grep -q "funeos.sh\[[0-9]*\]: start [0-9]* " "$root/tmp/funeos.log"
+    expect "no pmsg file made" test ! -e "$root/dev/pmsg0"
+    finish "$name"
+}
+t_pmsg_absent() { pmsg_absent pmsg_absent; }
+t_v1_pmsg_absent() { pmsg_absent v1_pmsg_absent; }
+
+dreboot_trail() {
+    local name=$1 how=$2 which=reboot other
+    mkroot "$name"
+    mkdir -p "$root/dev"
+    : > "$root/dev/pmsg0"
+    plan "wait 2 hang" "run"
+    setn 0
+    case $how in
+        petter|off) petter ;;
+        other)
+            bash -c 'exec -a funeos-other sleep 300' &
+            other=$!
+            echo "$other" > "$root/tmp/funeos-wdt.pid"
+            ;;
+    esac
+    [[ $how == off ]] && which=poweroff
+    feed d 9999
+    launch
+    expect "killed" until_true 30 logged_ge "killing" 1
+    [[ $how == off ]] && : > "$root/tmp/funeos.poweroff"
+    expect "a $which after 60 s in D" until_true 100 test -s "$root/ev/$which.args"
+    expect "$which -n -f" eq "$(cat "$root/ev/$which.args" 2>/dev/null)" "-n -f"
+    expect "sysrq w written" eq "$(cat "$root/proc/sysrq-trigger")" w
+    expect "dmesg appended to hang.log" grep -q "^fake kernel log$" "$root/data/funeos/hang.log"
+    expect "the dreboot line in pmsg" grep -q " funeos.sh\[[0-9]*\]: dreboot$" "$root/dev/pmsg0"
+    expect "order: dmesg after sysrq, syncfs, then $which" order_is "dmesg funeos-syncfs $which "
+    expect "dmesg ran after the sysrq write" grep -qx "dmesg sysrq:w" "$root/ev/order"
+    expect "the pmsg line before the sync" grep -q "^funeos-syncfs pmsg:funeos.sh\[[0-9]*\]: dreboot$" "$root/ev/order"
+    case $how in
+        petter)
+            expect "the petter killed before the reboot" grep -qx "reboot petter:dead" "$root/ev/order"
+            expect "KILL, not TERM" test ! -e "$root/ev/wdt"
+            expect "the pidfile left by the KILL" test -s "$root/tmp/funeos-wdt.pid"
+            ;;
+        off)
+            expect "the petter stopped before the poweroff" grep -qx "poweroff petter:dead" "$root/ev/order"
+            expect "TERM, not KILL" grep -qx term "$root/ev/wdt"
+            expect "no reboot" test ! -e "$root/ev/reboot.args"
+            ;;
+        other)
+            expect "a pid that is not funeos-wdt is left alone" alive "$other"
+            kill "$other"
+            ;;
+    esac
+    unfeed
+    finish "$name"
+}
+t_dreboot_order() { dreboot_trail dreboot_order petter; }
+t_v1_dreboot_order() { dreboot_trail v1_dreboot_order petter; }
+t_dreboot_nopetter() { dreboot_trail dreboot_nopetter other; }
+t_v1_dreboot_nopetter() { dreboot_trail v1_dreboot_nopetter other; }
+t_dreboot_poweroff_term() { dreboot_trail dreboot_poweroff_term off; }
+t_v1_dreboot_poweroff_term() { dreboot_trail v1_dreboot_poweroff_term off; }
+
+poweroff_petter() {
+    local name=$1
+    mkroot "$name" "wait 2 poweroff"
+    setn 1
+    petter
+    launch
+    expect "started" until_true 8 starts_ge 1
+    expect "launcher ended" until_true 12 no_lock
+    expect "poweroff run" until_true 5 test -s "$root/ev/poweroff"
+    expect "the petter stopped first" grep -qx "poweroff petter:dead" "$root/ev/order"
+    expect "TERM, not KILL" grep -qx term "$root/ev/wdt"
+    expect "an orderly poweroff" eq "$(cat "$root/ev/poweroff.args")" ""
+    finish "$name"
+}
+t_poweroff_petter() { poweroff_petter poweroff_petter; }
+t_v1_poweroff_petter() { poweroff_petter v1_poweroff_petter; }
 
 tests=$(declare -F | awk '{print $3}' | grep '^t_' | sed 's/^t_//' | if [[ $board == v1 ]]; then grep '^v1_'; else grep -v '^v1_'; fi)
 [[ $# -gt 0 ]] && tests="$*"

@@ -13,6 +13,7 @@ crashes=$t/funeos.crashes
 g=$r/sys/class/android_usb/android0
 k=$r/sys/kernel/config/usb_gadget/adb_demo
 sd=$r/usr/data/mnt/sd_0
+pm=$r/dev/pmsg0
 board=$(cat "$r/etc/funeos/board" 2>/dev/null)
 [ -z "$board" ] && [ -e "$r/usr/bin/bootmode.sh" ] && board=v1
 [ "$board" = v1 ] || board=ap80
@@ -38,6 +39,7 @@ say() {
     local up x
     read up x < /proc/uptime
     echo "$up funeos.sh[$$]: $*" >> "$log"
+    [ ! -e "$pm" ] || echo "$up funeos.sh[$$]: $*" 2> /dev/null >> "$pm"
 }
 
 num() {
@@ -148,8 +150,28 @@ d_wchan() {
     echo "$out"
 }
 
+wdt_pid() {
+    local p
+    p=$(cat "$t/funeos-wdt.pid" 2> /dev/null)
+    [ -n "$p" ] || return 1
+    case $(tr '\0' ' ' 2> /dev/null < "/proc/$p/cmdline") in
+        *funeos-wdt*) echo "$p" ;;
+        *) return 1 ;;
+    esac
+}
+
+wdt_stop() {
+    local p a b s x i=0
+    p=$(wdt_pid) || return 0
+    kill -TERM "$p"
+    while [ $i -lt 20 ] && read -r a b s x 2> /dev/null < "/proc/$p/stat" && [ "$s" != Z ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+}
+
 dreboot() {
-    local now last=0 x
+    local now last=0 x p
     now=$(date +%s 2> /dev/null)
     read -r last x 2> /dev/null < "$d/dreboot"
     case $last in ''|*[!0-9]*) last=0 ;; esac
@@ -162,10 +184,15 @@ dreboot() {
     [ -x "$r/usr/bin/funeos-fbmsg" ] &&
         "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "card not responding, restarting" \
             < /dev/null >> "$log" 2>&1
+    [ -w "$r/proc/sysrq-trigger" ] && echo w 2> /dev/null > "$r/proc/sysrq-trigger"
+    "$r/bin/dmesg" < /dev/null >> "$d/hang.log" 2> /dev/null
+    say dreboot
     "$r/usr/bin/funeos-syncfs" "$r/data" < /dev/null >> "$log" 2>&1
     if [ -e "$t/funeos.poweroff" ]; then
+        wdt_stop
         "$r/sbin/poweroff" -n -f
     else
+        p=$(wdt_pid) && kill -9 "$p"
         "$r/sbin/reboot" -n -f
     fi
     return 0
@@ -551,6 +578,7 @@ launch() {
             put_n 0
             say "exit $status, poweroff"
             rm -rf "$lock"
+            wdt_stop
             "$r/sbin/poweroff"
             exit 0
         fi

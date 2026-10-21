@@ -854,7 +854,10 @@ void App::want_lyrics()
         return;
     }
     std::vector<uint8_t> raw;
-    if (!storage_ && (!sys_ || sys_->mounted()) && read_file(lyrics_.path, raw, kLrcCap))
+    std::shared_ptr<const Snapshot> lib = player_->library();
+    lyrics_.span = lib && t < lib->tracks() && lib->track(t).sub;
+    lyrics_.unread = storage_ || (sys_ && !sys_->mounted());
+    if (!lyrics_.unread && read_file(lyrics_.path, raw, kLrcCap))
         lyrics_.lines = lrc_parse(raw.data(), raw.size(), &lyrics_.plain);
     lyrics_loaded();
     np_.lyrics_changed();
@@ -904,7 +907,7 @@ void App::card_gone(int64_t now)
 void App::lyrics_loaded()
 {
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
-    if (lib && lyrics_.track < lib->tracks() && lib->track(lyrics_.track).sub)
+    if (lyrics_.span && lib && lyrics_.track < lib->tracks())
         lyrics_.lines = lyrics_span(lyrics_.lines, lib->track(lyrics_.track).begin_ms, lib->track(lyrics_.track).end_ms);
     lyrics_.crc = lyrics_crc(lyrics_.lines, lyrics_.plain);
 }
@@ -999,18 +1002,21 @@ void App::link_lyrics_changed(uint64_t id)
 const Lyrics* App::link_lyrics(uint64_t id) const
 {
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
-    if (phone_.active || !lib || lyrics_.pending || lyrics_.track != player_->track() || lyrics_.track >= lib->tracks() ||
-        lib->track(lyrics_.track).id != id)
+    if (phone_.active || !lib || lyrics_.pending || lyrics_.unread || lyrics_.track != player_->track() ||
+        lyrics_.track >= lib->tracks() || lib->track(lyrics_.track).id != id)
         return nullptr;
     return &lyrics_;
 }
 
 bool App::file_read(FileRead& fr)
 {
-    if (lyrics_.path.empty() || fr.path != lyrics_.path)
+    std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+    uint64_t id = lib && lyrics_.track < lib->tracks() ? lib->track(lyrics_.track).id : 0;
+    if (lyrics_.path.empty() || fr.path != lyrics_.path || (fr.track && fr.track != id))
         return false;
     lyrics_.lines = std::move(fr.lines);
     lyrics_.plain = std::move(fr.plain);
+    lyrics_.span = fr.span;
     lyrics_.pending = false;
     lyrics_loaded();
     np_.lyrics_changed();
@@ -7693,7 +7699,7 @@ LinkSig App::link_sig(int64_t now) const
     if (lib && i < lib->tracks()) {
         s.track = lib->track(i).id;
         LrcHave have = lrc_have(lyrics_.lines, lyrics_.plain);
-        if (lyrics_.track == i && !lyrics_.pending && (!lib->track(i).sub || have != LrcHave::None))
+        if (lyrics_.track == i && !lyrics_.pending && !lyrics_.unread)
             s.lyrics = (int)have;
         if (s.lyrics > (int)LrcHave::None)
             s.lyrics_crc = lyrics_.crc;

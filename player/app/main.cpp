@@ -633,6 +633,7 @@ Lyrics shot_lyric(const std::string& how)
               "leaves the bank\nI will find you at the gate\nI will not set her down\n\nFrost on the glade\nEvery "
               "wave sings once more\n";
     l.lines = lrc_parse((const uint8_t*)lrc, strlen(lrc), &l.plain);
+    l.span = how == "cue";
     return l;
 }
 

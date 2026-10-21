@@ -346,8 +346,12 @@ tag LRC_PUT 2 libRev u32 one
 tag LRC_PUT 3 text bytes one
 tag LRC_PUT 4 crc u32 one
 tag LRC_PUT 5 snapRev u32 one
+tag LRC_PUT.reply 1 lyrics bool one
+tag LRC_PUT.reply 2 lyricsPlain bool one
 msg LRC_DEL 0x2b app req
 tag LRC_DEL 1 track u64 one
+tag LRC_DEL.reply 1 lyrics bool one
+tag LRC_DEL.reply 2 lyricsPlain bool one
 msg UPD_BEGIN 0x2c app req
 tag UPD_BEGIN 1 board str one
 tag UPD_BEGIN 2 size u32 one

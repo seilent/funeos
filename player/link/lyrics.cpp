@@ -56,16 +56,10 @@ void LinkServer::lyrics(Peer& p, LinkCommand& c, int64_t now)
         code = proto::err::noLibrary;
     else if ((t = link_tracks(*snap, {c.body.u("track")})[0]) == kNone)
         code = proto::err::staleRev;
-    else if (put && snap->track(t).sub)
-        code = proto::err::badValue;
     log_info("funeos: companion %s seq %u track %016llx, %s\n", put ? "LRC_PUT" : "LRC_DEL", c.seq,
              (unsigned long long)c.body.u("track"), code ? link_err_text(code) : "queued");
     if (code) {
         p.s->fail(c, code, link_err_text(code), now);
-        return;
-    }
-    if (snap->track(t).sub) {
-        p.s->reply(c, LinkWriter(), now);
         return;
     }
     LrcJob j;
@@ -119,10 +113,18 @@ void LinkServer::lyrics_done(LrcDone& d, int64_t now)
     uint8_t code = d.code == LrcCode::Ok ? 0 : err_of(d.code);
     log_info("funeos: companion %s seq %u, %s\n", d.kind == LrcJob::Put ? "LRC_PUT" : "LRC_DEL", q.c.seq,
              code ? link_err_text(code) : "ok");
+    LinkWriter w;
+    if (!code && !d.flags.empty()) {
+        bool put = d.kind == LrcJob::Put;
+        LrcHave have = d.flags[0].second;
+        w.flag(put ? proto::tag::LRC_PUT_reply::lyrics : proto::tag::LRC_DEL_reply::lyrics, have == LrcHave::Synced)
+            .flag(put ? proto::tag::LRC_PUT_reply::lyricsPlain : proto::tag::LRC_DEL_reply::lyricsPlain,
+                  have == LrcHave::Plain);
+    }
     if (code)
         p->s->fail(q.c, code, link_err_text(code), now);
     else
-        p->s->reply(q.c, LinkWriter(), now);
+        p->s->reply(q.c, w, now);
     tick(*p, now);
 }
 

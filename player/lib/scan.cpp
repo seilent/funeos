@@ -544,7 +544,7 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
                 for (uint32_t i = 0; old_ && i < old_->tracks(); i++)
                     ids_.insert(old_->track(i).id & o_.id_mask);
             }
-            std::string name_key = t.sub ? rel + "#" + std::to_string(t.sub) : rel;
+            std::string name_key = track_key(rel, t.sub);
             for (uint64_t salt = 0;; salt++) {
                 t.id = hash64(name_key, salt) & o_.id_mask;
                 if (t.id == 0)

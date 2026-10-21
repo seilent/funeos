@@ -175,6 +175,7 @@ private:
 };
 
 bool read_path_rec(int fd, uint32_t off, PathRec& out);
+std::string track_key(const std::string& rel, uint8_t sub);
 constexpr const char* kLibFile = "library.bin";
 constexpr const char* kPathsFile = "paths.bin";
 

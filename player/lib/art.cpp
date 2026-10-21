@@ -1617,10 +1617,26 @@ LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::str
         return false;
     };
     std::vector<uint8_t> b;
+    PathRec pr;
+    if (t < s.tracks() && s.track(t).sub) {
+        const LibTrack& tr = s.track(t);
+        std::vector<std::string> plain;
+        std::vector<LrcLine> lines;
+        if (read_file(beside, b, kLrcCap))
+            lines = lrc_parse(b.data(), b.size(), &plain);
+        if (std::any_of(lines.begin(), lines.end(), [&tr](const LrcLine& l) {
+                return l.ms >= tr.begin_ms && (tr.end_ms == 0 || l.ms < tr.end_ms);
+            }))
+            return {std::move(lines), {}, LrcSource::Beside, true};
+        if (!plain.empty())
+            found = {{}, std::move(plain), LrcSource::Beside, true};
+        if (s.path(t, pr) && read_file(lrc_store_path(card_dir_, track_key(pr.path, tr.sub)), b, kLrcCap))
+            take(b.data(), b.size(), LrcSource::Store);
+        return found;
+    }
     if (read_file(beside, b, kLrcCap) && take(b.data(), b.size(), LrcSource::Beside))
         return found;
-    PathRec pr;
-    if (t >= s.tracks() || s.track(t).sub || !s.path(t, pr))
+    if (t >= s.tracks() || !s.path(t, pr))
         return found;
     std::string audio = card_root_ + "/" + pr.path;
     int fd = ::open(audio.c_str(), O_RDONLY | O_CLOEXEC);
@@ -1652,22 +1668,20 @@ void ArtService::lrc_job(LrcJob& j)
         PathRec pr;
         const LibTrack& tr = s->track(t);
         bool write = j.kind == LrcJob::Put || j.kind == LrcJob::Del;
-        if ((write && tr.sub) || !s->path(t, pr)) {
+        if (!s->path(t, pr)) {
             d.code = LrcCode::BadValue;
             continue;
         }
         if (j.kind == LrcJob::Put)
-            d.code = lrc_store_put(card_dir_, pr.path, j.text, kLrcStoreCap, (int64_t)time(nullptr));
+            d.code = lrc_store_put(card_dir_, track_key(pr.path, tr.sub), j.text, kLrcStoreCap, (int64_t)time(nullptr));
         else if (j.kind == LrcJob::Del)
-            d.code = lrc_store_del(card_dir_, pr.path);
+            d.code = lrc_store_del(card_dir_, track_key(pr.path, tr.sub));
         if (write && d.code != LrcCode::Ok)
             continue;
         LyricsFound f = lyrics_for(*s, t, lrc_path(card_root_ + "/" + pr.path));
-        if (tr.sub)
+        if (f.span)
             f.lines = lyrics_span(f.lines, tr.begin_ms, tr.end_ms);
-        LrcHave have = lrc_have(f.lines, f.plain);
-        if (!tr.sub || have != LrcHave::None)
-            d.flags.push_back({id, have});
+        d.flags.push_back({id, lrc_have(f.lines, f.plain)});
         if (j.kind == LrcJob::Get) {
             d.lines = std::move(f.lines);
             d.plain = std::move(f.plain);
@@ -2441,6 +2455,9 @@ void ArtService::run()
             LyricsFound l = lyrics_for(*rd.snap, rd.track, fr.path);
             fr.lines = std::move(l.lines);
             fr.plain = std::move(l.plain);
+            fr.span = l.span;
+            if (rd.track < rd.snap->tracks())
+                fr.track = rd.snap->track(rd.track).id;
             fr.status = fr.lines.empty() ? 0 : 1;
         } else if (rd.lrc) {
             fr.status = read_file(fr.path, fr.bytes, kLrcCap) ? 1 : 0;

@@ -323,6 +323,11 @@ std::shared_ptr<const Snapshot> Snapshot::load(const std::string& dir, std::stri
     return from(std::move(bytes), fd, err);
 }
 
+std::string track_key(const std::string& rel, uint8_t sub)
+{
+    return sub ? rel + "#" + std::to_string(sub) : rel;
+}
+
 bool read_path_rec(int fd, uint32_t off, PathRec& out)
 {
     uint8_t h[kRecHead];

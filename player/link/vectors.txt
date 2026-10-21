@@ -1568,6 +1568,16 @@ dec lrc_put_reply 0.type LRC_PUT
 dec lrc_put_reply 0.flags 0x01
 dec lrc_put_reply 0.seq 47
 act lrc_put_reply accept
+vec lrc_put_reply_flags dev
+hex lrc_put_reply_flags 08002a012f000101000102010000
+re lrc_put_reply_flags lrc_put
+dec lrc_put_reply_flags 0.len 8
+dec lrc_put_reply_flags 0.type LRC_PUT
+dec lrc_put_reply_flags 0.flags 0x01
+dec lrc_put_reply_flags 0.seq 47
+dec lrc_put_reply_flags 0.body.lyrics true
+dec lrc_put_reply_flags 0.body.lyricsPlain false
+act lrc_put_reply_flags accept
 vec lrc_put_readonly dev
 hex lrc_put_readonly 10002a032f000101000b02090072656164206f6e6c79
 re lrc_put_readonly lrc_put
@@ -1855,6 +1865,16 @@ dec lrc_del_reply 0.type LRC_DEL
 dec lrc_del_reply 0.flags 0x01
 dec lrc_del_reply 0.seq 49
 act lrc_del_reply accept
+vec lrc_del_reply_flags dev
+hex lrc_del_reply_flags 08002b0131000101000002010000
+re lrc_del_reply_flags lrc_del
+dec lrc_del_reply_flags 0.len 8
+dec lrc_del_reply_flags 0.type LRC_DEL
+dec lrc_del_reply_flags 0.flags 0x01
+dec lrc_del_reply_flags 0.seq 49
+dec lrc_del_reply_flags 0.body.lyrics false
+dec lrc_del_reply_flags 0.body.lyricsPlain false
+act lrc_del_reply_flags accept
 vec upd_begin app
 hex upd_begin 2f002c043200010200763102040000e8ab010320003965313037643964333732626236383236626438316433353432613431396436
 dec upd_begin 0.len 47

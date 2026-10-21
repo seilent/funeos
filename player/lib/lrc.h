@@ -26,12 +26,15 @@ struct Lyrics {
     std::vector<std::string> plain;
     uint32_t crc = 0;
     bool pending = false;
+    bool span = false;
+    bool unread = false;
 };
 
 struct LyricsFound {
     std::vector<LrcLine> lines;
     std::vector<std::string> plain;
     LrcSource source = LrcSource::None;
+    bool span = false;
 };
 
 std::string lrc_path(const std::string& audio);

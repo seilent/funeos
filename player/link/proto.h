@@ -423,7 +423,11 @@ inline constexpr Tag kTags[] = {
     {"LRC_PUT", 3, "text", "bytes", Kind::Bytes, false},
     {"LRC_PUT", 4, "crc", "u32", Kind::U32, false},
     {"LRC_PUT", 5, "snapRev", "u32", Kind::U32, false},
+    {"LRC_PUT.reply", 1, "lyrics", "bool", Kind::Bool, false},
+    {"LRC_PUT.reply", 2, "lyricsPlain", "bool", Kind::Bool, false},
     {"LRC_DEL", 1, "track", "u64", Kind::U64, false},
+    {"LRC_DEL.reply", 1, "lyrics", "bool", Kind::Bool, false},
+    {"LRC_DEL.reply", 2, "lyricsPlain", "bool", Kind::Bool, false},
     {"UPD_BEGIN", 1, "board", "str", Kind::Str, false},
     {"UPD_BEGIN", 2, "size", "u32", Kind::U32, false},
     {"UPD_BEGIN", 3, "md5", "str", Kind::Str, false},
@@ -544,7 +548,7 @@ inline constexpr Tag kTags[] = {
     {"GraphicBand", 1, "grid", "i32", Kind::I32, false},
     {"GraphicBand", 2, "gain10", "i32", Kind::I32, false},
 };
-inline constexpr int kTagCount = 284;
+inline constexpr int kTagCount = 288;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -1017,8 +1021,16 @@ inline constexpr uint8_t text = 3;
 inline constexpr uint8_t crc = 4;
 inline constexpr uint8_t snapRev = 5;
 }
+namespace LRC_PUT_reply {
+inline constexpr uint8_t lyrics = 1;
+inline constexpr uint8_t lyricsPlain = 2;
+}
 namespace LRC_DEL {
 inline constexpr uint8_t track = 1;
+}
+namespace LRC_DEL_reply {
+inline constexpr uint8_t lyrics = 1;
+inline constexpr uint8_t lyricsPlain = 2;
 }
 namespace UPD_BEGIN {
 inline constexpr uint8_t board = 1;

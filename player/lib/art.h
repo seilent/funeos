@@ -83,6 +83,8 @@ struct FileRead {
     std::vector<uint8_t> bytes;
     std::vector<LrcLine> lines;
     std::vector<std::string> plain;
+    uint64_t track = 0;
+    bool span = false;
 };
 
 struct PushJob {

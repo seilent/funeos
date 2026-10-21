@@ -1631,6 +1631,8 @@ void App::lyrics_loaded()
     if (lyrics_.span && lib && lyrics_.track < lib->tracks())
         lyrics_.lines = lyrics_span(lyrics_.lines, lib->track(lyrics_.track).begin_ms, lib->track(lyrics_.track).end_ms);
     lyrics_.crc = lyrics_crc(lyrics_.lines, lyrics_.plain);
+    if (lyr_hand_track_ == lyrics_.track && !lyrics_any())
+        lyr_hand_track_ = kNone;
 }
 
 #ifndef FD_ALSA
@@ -1642,6 +1644,8 @@ void App::shot_lyrics(Lyrics l, bool mode)
     np_.lyrics_changed();
     np_.set_lyrics_mode(mode);
     np_.set_dim(np_.lyrics_shown(), 0);
+    set_lyrics_want(mode, now_);
+    lyr_hand_track_ = mode && !lyrics_timed() ? lyrics_.track : kNone;
 }
 
 void App::shot_plain_middle()
@@ -1655,12 +1659,22 @@ void App::shot_plain_middle()
 
 bool App::lyrics_key() const
 {
-    if (phase_ != Phase::Np || np_.variant() || (over_ != Over::None && over_ != Over::Volume) || storage_ || off_)
-        return false;
-    if (np_.lyrics_mode())
-        return true;
-    return player_ && lyrics_.track != kNone && lyrics_.track == player_->track() && !lyrics_.pending &&
-           (!lyrics_.lines.empty() || !lyrics_.plain.empty());
+    return phase_ == Phase::Np && !np_.variant() && (over_ == Over::None || over_ == Over::Volume) && !storage_ && !off_;
+}
+
+bool App::lyrics_read() const
+{
+    return !phone_.active && player_ && lyrics_.track != kNone && lyrics_.track == player_->track() && !lyrics_.pending;
+}
+
+bool App::lyrics_timed() const
+{
+    return lyrics_read() && !lyrics_.lines.empty();
+}
+
+bool App::lyrics_any() const
+{
+    return lyrics_read() && (!lyrics_.lines.empty() || !lyrics_.plain.empty());
 }
 
 bool App::lyrics_hold() const
@@ -1668,16 +1682,24 @@ bool App::lyrics_hold() const
     return phase_ == Phase::Np && np_.lyrics_shown() && player_ && player_->playing();
 }
 
-void App::toggle_lyrics(int64_t now)
+void App::set_lyrics_want(bool on, int64_t now)
 {
-    if (over_ == Over::Volume) {
-        vol_.dismiss();
-        over_ = Over::None;
-        full_redraw();
+    lyr_want_hold_ = -1;
+    if (prefs().lyrics_mode == on)
+        return;
+    Prefs p = prefs();
+    p.lyrics_mode = on;
+    apply_prefs(p, now);
+    settings_.set_prefs(p, now);
+}
+
+void App::lyrics_fade(int64_t now, bool key)
+{
+    if (key) {
+        np_.touched(now);
+        np_.cancel_touch();
+        np_.clear_title_focus();
     }
-    np_.touched(now);
-    np_.cancel_touch();
-    np_.clear_title_focus();
     fonts_.begin_frame(-1);
     np_content(layer_[0], var_alpha_, now);
     np_.set_lyrics_mode(!np_.lyrics_mode());
@@ -1690,8 +1712,38 @@ void App::toggle_lyrics(int64_t now)
     lyr_back_at_ = -1;
 }
 
+bool App::lyrics_follow_due() const
+{
+    return phase_ == Phase::Np && !np_.variant() && lyr_hand_track_ == kNone && lyrics_read() && var_at_ < 0 &&
+           lyrics_hold_at_ < 0 && over_ == Over::None && !storage_ && (saver_.shown() || !saver_.visible(now_)) &&
+           np_.lyrics_mode() != lyrics_target();
+}
+
+void App::lyrics_follow(int64_t now)
+{
+    lyr_art_wait_ = false;
+    if (lyr_hand_track_ != kNone && (np_.variant() || !player_ || player_->track() != lyr_hand_track_))
+        lyr_hand_track_ = kNone;
+    bool art = true;
+    if (phase_ == Phase::Np && np_.lyrics_shown() && player_)
+        art = tiles_.track(player_->track(), px(tok::npArt)) || !tiles_.pending();
+    if (!lyrics_follow_due())
+        return;
+    if (off_ || saver_.shown()) {
+        np_.set_lyrics_mode(!np_.lyrics_mode());
+        np_.set_dim(np_.lyrics_shown(), 0);
+        return;
+    }
+    if (np_.track_moving(now) || np_.touching())
+        return;
+    lyr_art_wait_ = !art;
+    if (art)
+        lyrics_fade(now, false);
+}
+
 void App::reverse_lyrics(int64_t now)
 {
+    lyr_hand_track_ = kNone;
     np_.touched(now);
     np_.cancel_touch();
     np_.clear_title_focus();
@@ -1700,14 +1752,39 @@ void App::reverse_lyrics(int64_t now)
     lyr_back_at_ = now;
 }
 
-bool App::lyrics_toggle_key(int64_t now)
+bool App::lyrics_toggle_key(int64_t now, bool hold)
 {
     if (!lyrics_key() || (var_at_ >= 0 && !(lyr_fade_ && np_.lyrics_mode())))
         return false;
-    if (var_at_ >= 0)
+    if (over_ == Over::Volume) {
+        vol_.dismiss();
+        over_ = Over::None;
+        full_redraw();
+    }
+    uint32_t hand = lyr_hand_track_;
+    bool want = !prefs().lyrics_mode, toast = false;
+    if (var_at_ >= 0) {
         reverse_lyrics(now);
-    else
-        toggle_lyrics(now);
+        want = false;
+    } else if (np_.lyrics_mode()) {
+        lyrics_fade(now, true);
+        lyr_hand_track_ = kNone;
+        want = false;
+    } else if (lyrics_any()) {
+        lyrics_fade(now, true);
+        lyr_hand_track_ = lyrics_timed() ? kNone : lyrics_.track;
+        want = true;
+    } else {
+        toast_.show(now, want ? "lyrics mode on" : "lyrics mode off", "");
+        toast = true;
+    }
+    if (!hold) {
+        set_lyrics_want(want, now);
+        return true;
+    }
+    lyr_hold_hand_ = hand;
+    lyr_hold_toast_ = toast;
+    lyr_want_hold_ = want;
     return true;
 }
 
@@ -1719,12 +1796,15 @@ void App::np_back(int64_t now)
         if (np_.lyrics_mode()) {
             lyrics_hold_at_ = -1;
             reverse_lyrics(now);
+            set_lyrics_want(false, now);
         }
         return;
     }
     if (np_.lyrics_shown()) {
         lyrics_hold_at_ = -1;
-        toggle_lyrics(now);
+        lyr_hand_track_ = kNone;
+        lyrics_fade(now, true);
+        set_lyrics_want(false, now);
         return;
     }
     close_now_playing(now);
@@ -1742,9 +1822,15 @@ void App::end_np_fade()
 
 void App::undo_lyrics()
 {
-    np_.set_lyrics_mode(!np_.lyrics_mode());
-    np_.set_dim(np_.lyrics_shown(), 0);
-    end_np_fade();
+    lyr_hand_track_ = lyr_hold_hand_;
+    if (lyr_hold_toast_) {
+        if (toast_.artist().compare(0, 11, "lyrics mode") == 0)
+            toast_.hide();
+    } else {
+        np_.set_lyrics_mode(!np_.lyrics_mode());
+        np_.set_dim(np_.lyrics_shown(), 0);
+        end_np_fade();
+    }
     full_redraw();
 }
 
@@ -6010,6 +6096,8 @@ void App::handle(Event e, int64_t now)
         e.kind = Ev::Play;
     if (e.kind == Ev::PowerHoldShortEnd) {
         lyrics_hold_at_ = -1;
+        if (lyr_want_hold_ >= 0)
+            set_lyrics_want(lyr_want_hold_ > 0, now);
         return;
     }
     int hb = hold_bit(e.kind);
@@ -6076,13 +6164,14 @@ void App::handle(Event e, int64_t now)
         return;
     }
     if (e.kind == Ev::PowerHoldShort) {
-        if (lyrics_toggle_key(now))
+        if (lyrics_toggle_key(now, true))
             lyrics_hold_at_ = e.ms;
         return;
     }
     if (e.kind == Ev::PowerHold && lyrics_hold_at_ >= 0) {
         bool same = e.ms - lyrics_hold_at_ == ms(tok::input_knobHoldLongMs) - ms(tok::input_knobHoldMs);
         lyrics_hold_at_ = -1;
+        lyr_want_hold_ = -1;
         if (same && phase_ == Phase::Np)
             undo_lyrics();
     }
@@ -6211,7 +6300,7 @@ void App::handle(Event e, int64_t now)
     }
     if (phase_ == Phase::Np && e.kind == Ev::KnobSelect) {
         if (!board::kHasNav)
-            lyrics_toggle_key(now);
+            lyrics_toggle_key(now, false);
         return;
     }
     if (phase_ == Phase::Np) {
@@ -6657,6 +6746,7 @@ void App::tick(int64_t now)
     }
     want_lyrics();
     backdrop_tick(now);
+    lyrics_follow(now);
     record_play();
     track_play();
     if (playlog_)
@@ -7091,8 +7181,8 @@ void App::open_now_playing(int64_t now)
     cancel_touch();
     snapshot_page(now, false);
     np_.set_variant(phone_track_, now);
-    np_.set_lyrics_mode(false);
-    np_.set_dim(false, now);
+    np_.set_lyrics_mode(lyrics_target());
+    np_.set_dim(np_.lyrics_shown(), now);
     np_.sync(now);
     np_.reset_focus(now);
     fonts_.begin_frame(-1);
@@ -7115,6 +7205,7 @@ void App::close_now_playing(int64_t now)
     np_.hold_dim(now);
     np_layer(now);
     np_.set_lyrics_mode(false);
+    lyr_hand_track_ = kNone;
     fonts_.begin_frame(kGlyphCap);
     phase_ = Phase::NpExit;
     phase_start_ = now;
@@ -7585,6 +7676,8 @@ bool App::animating() const
     if (storage_ && page_settled())
         return page_full_ || mount_due(now_);
     if (phase_ == Phase::NpEnter || phase_ == Phase::NpExit || (phase_ == Phase::Np && var_at_ >= 0))
+        return true;
+    if (lyrics_follow_due() && !np_.touching() && !lyr_art_wait_)
         return true;
     if (phase_ == Phase::Page && top() == PageId::Queue && queue_.stale())
         return true;

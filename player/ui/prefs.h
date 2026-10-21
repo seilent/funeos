@@ -89,6 +89,7 @@ struct Prefs {
     std::string companion_phone;
     Scrobble scrobble = Scrobble::Phone;
     UiSize size = UiSize::Standard;
+    bool lyrics_mode = false;
 
     bool operator==(const Prefs& o) const
     {
@@ -106,7 +107,7 @@ struct Prefs {
                max_volume == o.max_volume && power_on_volume == o.power_on_volume && replaygain == o.replaygain && crossfade_s == o.crossfade_s &&
                crossfeed == o.crossfeed && tube == o.tube && width == o.width && resume == o.resume && auto_np == o.auto_np &&
                companion == o.companion && companion_phone == o.companion_phone && scrobble == o.scrobble &&
-               size == o.size;
+               size == o.size && lyrics_mode == o.lyrics_mode;
     }
     bool operator!=(const Prefs& o) const { return !(*this == o); }
 };

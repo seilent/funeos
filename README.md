@@ -28,7 +28,7 @@ Captured on the AP80.
 - Open now playing when a song starts from a list. Settings > Output > Auto now playing
 - Favorites in `Playlists/favorites.m3u8` on the SD card
 - Lyrics on now playing from an `.lrc` file beside the track, embedded tags, or sent by the phone app. Synced lyrics win
-- Lyrics mode on now playing. Lyrics without timestamps scroll by touch
+- Lyrics mode on now playing. It stays on across songs and restarts until the lyrics key or back turns it off. Lyrics without timestamps scroll by touch
 - Current lyric line on the saver. Settings > Display > Saver lyrics
 - Saver drift on or off. Settings > Display > Saver drift
 - Playlist editing for `.m3u8`, `.m3u` read only. New playlists go to `Playlists/`

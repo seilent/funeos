@@ -225,7 +225,7 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
     }
     for (auto& kv : backup_lines(file("settings.ini"))) {
         const std::string& k = kv.first;
-        if (k == "volumeLaw" || listed(kSecretKeys, std::size(kSecretKeys), k) || off_board.count(k))
+        if (k == "volumeLaw" || k == "lyricsMode" || listed(kSecretKeys, std::size(kSecretKeys), k) || off_board.count(k))
             continue;
         if (!known.count(k)) {
             unknown++;

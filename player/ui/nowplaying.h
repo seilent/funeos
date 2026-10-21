@@ -66,6 +66,8 @@ public:
         seeking_ = false;
     }
     bool seeking() const { return seeking_; }
+    bool touching() const { return touch_down_; }
+    bool track_moving(int64_t now) const;
     bool seek_band_hit(fx x, fx y) const;
     int64_t seek_target() const;
     void shuffle_key(int64_t now);

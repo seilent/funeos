@@ -2814,6 +2814,89 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at += 300;
         }
         end = at + num(1, 1000);
+    } else if (kind == "lystick") {
+        std::string how = f.size() > 2 ? f[2] : "next-none";
+        const int ev = 4000;
+        Prefs pr = shot_prefs.get();
+        pr.lyrics_mode = how != "toast-on-a" && how != "toast-on-b" && how != "hold-menu";
+        shot_prefs.set(pr, 0);
+        app.set_prefs(&shot_prefs);
+        if (snap)
+            shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
+        std::vector<uint32_t> q;
+        for (uint32_t i = 0; snap && i < snap->tracks() && q.size() < 4; i++)
+            if (!snap->track(i).sub)
+                q.push_back(i);
+        auto lrc = [&snap, &dirs](uint32_t track, const Lyrics& l) {
+            PathRec rec;
+            if (!snap || !snap->path(track, rec))
+                return;
+            std::string text = "[ti:demo]\n";
+            for (const LrcLine& x : l.lines) {
+                char b[32];
+                snprintf(b, sizeof b, "[%02d:%02d.%02d]", (int)(x.ms / 60000), (int)(x.ms / 1000 % 60), (int)(x.ms / 10 % 100));
+                text += b + x.text + "\n";
+            }
+            for (const std::string& x : l.plain)
+                text += x + "\n";
+            write_atomic(lrc_path(dirs.root + "/" + rec.path), text.data(), text.size());
+        };
+        bool lm1 = how == "next-none" || how == "next-plain" || how == "open" || how == "btback" || how == "btback-back";
+        if (q.size() == 4) {
+            if (lm1)
+                lrc(q[0], shot_lyric("short"));
+            if (how == "next-plain")
+                lrc(q[1], shot_lyric("plain"));
+            if (how == "next-lyrics" || how == "back-follow")
+                lrc(q[1], shot_lyric("short"));
+            if (how == "skip3")
+                lrc(q[3], shot_lyric("short"));
+        }
+        acts.push_back({500, [&player, q](int) {
+                            if (q.size() == 4)
+                                player.play(q, 0);
+                        }});
+        acts.push_back({600, [&player](int) { player.seek_ms(5000); }});
+        if (how != "open")
+            acts.push_back({1200, [&app](int t) { app.open_now_playing(t); }});
+        auto next = [&](int at) { acts.push_back({at, [&app](int t) { app.event({Ev::Next, t}, t); }}); };
+        if (how == "next-none" || how == "next-plain" || how == "next-lyrics" || how == "late" || how == "back-follow") {
+            next(ev);
+        } else if (how == "skip3") {
+            next(ev);
+            next(ev + 304);
+            next(ev + 608);
+        } else if (how == "open") {
+            acts.push_back({ev, [&app](int t) { app.open_now_playing(t); }});
+        } else if (how == "btback" || how == "btback-back") {
+            app.set_bt(&shot_bt_send);
+            app.force_bt_scope(true);
+            acts.push_back({ev - 1600, [&app](int t) { shot_model(app, {"active"}, t); }});
+            acts.push_back({ev, [&app](int t) { shot_model(app, {"none"}, t); }});
+            if (how == "btback-back")
+                acts.push_back({ev + 160, [&app](int t) { app.back(t); }});
+        } else if (how == "toast-on-b") {
+            acts.push_back({ev, [&app](int t) { app.shot_toast(t, "lyrics mode on", "shows on songs with synced lyrics"); }});
+        } else if (how == "hold-menu") {
+            acts.push_back({ev + 500, [&app](int t) { app.event({Ev::PowerHoldShort, t}, t); }});
+            acts.push_back({ev + 2000, [&app](int t) { app.event({Ev::PowerHold, t}, t); }});
+        } else {
+            acts.push_back({ev, [&app](int t) {
+                                app.event({board::kHasNav ? Ev::PowerHoldShort : Ev::KnobSelect, t}, t);
+                                if (board::kHasNav)
+                                    app.event({Ev::PowerHoldShortEnd, t}, t);
+                            }});
+        }
+        if (how == "late")
+            acts.push_back({ev + 1504, [&app, &snap, lrc, q](int) {
+                                if (q.size() < 4)
+                                    return;
+                                lrc(q[1], shot_lyric("short"));
+                                app.link_lyrics_changed(snap->track(q[1]).id);
+                            }});
+        if (how == "back-follow")
+            acts.push_back({ev + 912 + 304, [&app](int t) { app.back(t); }});
+        end = ev + num(1, 0);
     } else if (kind == "lyslide") {
         std::string how = f.size() > 2 ? f[2] : "short";
         bool cue = how == "cue";
@@ -3825,7 +3908,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "folders:MS[:DIR[+DIR...][:N[:play]]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|follow|followback], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, "
-                        "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
+                        "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], pulldown:MS[:rest|home|bt|wifi|sleep|press:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V; "

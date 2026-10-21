@@ -275,6 +275,8 @@ std::string prefs_text(const Prefs& p)
     }
     if (!p.companion_phone.empty())
         kv("companionPhone", p.companion_phone);
+    if (p.lyrics_mode)
+        kv("lyricsMode", "on");
     return o;
 }
 
@@ -286,6 +288,7 @@ std::string prefs_backup_text(const Prefs& p)
     q.bt_last_headset.clear();
     q.bt_phones_a2dp.clear();
     q.companion_phone.clear();
+    q.lyrics_mode = false;
     return prefs_text(q);
 }
 
@@ -359,6 +362,8 @@ Prefs parse_prefs(const std::string& text)
         } else if (k == "companionPhone") {
             if (address(v))
                 p.companion_phone = v;
+        } else if (k == "lyricsMode") {
+            p.lyrics_mode = v == "on";
         } else if (k == "companion") {
             if (v == "on" || v == "off")
                 p.companion = v == "on";

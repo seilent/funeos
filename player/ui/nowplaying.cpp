@@ -149,6 +149,11 @@ void NowPlaying::track_changed(int64_t now)
     has_pending_ = true;
 }
 
+bool NowPlaying::track_moving(int64_t now) const
+{
+    return has_pending_ || (anim_at_ >= 0 && now - anim_at_ < ms(tok::motion_trackHide) + ms(tok::motion_trackShow));
+}
+
 NowPlaying::Look NowPlaying::look(int64_t now)
 {
     Look l;

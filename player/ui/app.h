@@ -323,7 +323,8 @@ public:
         bt_glyph_ = true;
         np_.invalidate();
     }
-    void shot_toggle_lyrics(int64_t now) { toggle_lyrics(now); }
+    void shot_toggle_lyrics(int64_t now) { lyrics_toggle_key(now, false); }
+    void shot_toast(int64_t now, const std::string& title, const std::string& body) { toast_.show(now, title, body); }
     void shot_show_saver(int64_t now) { show_saver(now); }
     void shot_nav_strip(int64_t now) { strip_.show(now); }
 #endif
@@ -726,9 +727,16 @@ private:
     std::string card_status() const;
     void card_gone(int64_t now);
     void lyrics_loaded();
-    void toggle_lyrics(int64_t now);
+    bool lyrics_read() const;
+    bool lyrics_timed() const;
+    bool lyrics_any() const;
+    bool lyrics_target() const { return prefs().lyrics_mode && lyrics_timed(); }
+    void set_lyrics_want(bool on, int64_t now);
+    void lyrics_fade(int64_t now, bool key);
+    bool lyrics_follow_due() const;
+    void lyrics_follow(int64_t now);
     void reverse_lyrics(int64_t now);
-    bool lyrics_toggle_key(int64_t now);
+    bool lyrics_toggle_key(int64_t now, bool hold);
     void undo_lyrics();
     void end_np_fade();
     void np_back(int64_t now);
@@ -1041,6 +1049,9 @@ private:
     UptInfo upd_info_;
     Lyrics lyrics_;
     int64_t lyrics_hold_at_ = -1;
+    uint32_t lyr_hand_track_ = kNone, lyr_hold_hand_ = kNone;
+    int lyr_want_hold_ = -1;
+    bool lyr_hold_toast_ = false, lyr_art_wait_ = false;
     int64_t pos_seen_ = -1, pos_seen_at_ = -1;
     bool lyrics_held_ = false;
     uint32_t favs_rev_ = 0;

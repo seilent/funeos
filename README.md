@@ -95,7 +95,7 @@ Touch, on both devices:
 | Play ring on home | Shuffle the library |
 | Heart on now playing | Add or remove the favorite |
 | Long press on a row or tile | Menu: play next, add to queue, add to playlist, pin to Quickplay; on songs track info, go to album, delete |
-| Long press on the title on now playing | Track info: album, genre, year, format, rate, bit depth, bitrate, duration, size, path |
+| Long press on the title on now playing | Track info: album, genre, year, format, rate, bit depth, channels, bitrate, duration, size, path |
 | Long press on the now playing backdrop | Block image, wrong artist, pick image (phone app linked) |
 | Page title tap | Back. Up one folder in folders |
 

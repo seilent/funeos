@@ -24,7 +24,7 @@ struct Tags {
     int track = 0, disc = 0, year = 0;
     bool compilation = false;
     uint32_t dur_ms = 0, rate = 0;
-    uint8_t depth = 0;
+    uint8_t depth = 0, channels = 0;
     Codec codec = Codec::None;
     int16_t track_gain = kNoGain, album_gain = kNoGain;
     uint16_t track_peak = 0, album_peak = 0;

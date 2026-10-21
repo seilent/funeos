@@ -67,6 +67,7 @@ uint16_t be16(const uint8_t* p) { return (uint16_t)(p[0] << 8 | p[1]); }
 uint32_t le32(const uint8_t* p) { return (uint32_t)p[3] << 24 | p[2] << 16 | p[1] << 8 | p[0]; }
 uint16_t le16(const uint8_t* p) { return (uint16_t)(p[1] << 8 | p[0]); }
 uint64_t be64(const uint8_t* p) { return (uint64_t)be32(p) << 32 | be32(p + 4); }
+uint8_t channel_count(uint32_t n) { return (uint8_t)std::min<uint32_t>(n, 255); }
 uint32_t syncsafe(const uint8_t* p) { return (uint32_t)(p[0] & 0x7F) << 21 | (p[1] & 0x7F) << 14 | (p[2] & 0x7F) << 7 | (p[3] & 0x7F); }
 
 int leading_int(const std::string& s)
@@ -770,6 +771,7 @@ bool flac(const Reader& r, uint64_t start, Tags& t)
                 uint64_t total = (uint64_t)(s[13] & 0x0F) << 32 | be32(s + 14);
                 t.rate = rate;
                 t.depth = (uint8_t)bps;
+                t.channels = (uint8_t)(((s[12] >> 1) & 7) + 1);
                 if (rate)
                     t.dur_ms = (uint32_t)(total * 1000 / rate);
             }
@@ -906,6 +908,7 @@ bool ogg(const Reader& r, Tags& t, uint64_t target, std::vector<uint8_t>* image)
     bool opus = hn >= 19 && memcmp(h, "OpusHead", 8) == 0 && (h[8] >> 4) == 0;
     if (!opus && (hn < 16 || memcmp(h, "\x01vorbis", 7) != 0))
         return false;
+    uint8_t channels = opus ? h[9] : h[11];
     uint32_t rate = opus ? 48000 : le32(h + 12);
     if (rate < 1 || rate > 768000)
         rate = 0;
@@ -949,6 +952,7 @@ bool ogg(const Reader& r, Tags& t, uint64_t target, std::vector<uint8_t>* image)
     if (image)
         return true;
     t.rate = rate;
+    t.channels = channels;
     t.codec = opus ? Codec::Opus : Codec::Vorbis;
     uint64_t g;
     if (rate && !r.lyrics && ogg_last_granule(r.fd, r.size, p.serial(), g) && g < (1ull << 48)) {
@@ -989,6 +993,7 @@ void mpeg_duration(const Reader& r, uint64_t start, uint64_t end, Tags& t)
         bool mono = (p[3] >> 6) == 3;
         size_t side = lay == 2 ? (v1 ? (mono ? 17 : 32) : (mono ? 9 : 17)) : 0;
         t.rate = (uint32_t)rate;
+        t.channels = mono ? 1 : 2;
         size_t x = i + 4 + side;
         uint32_t frames = 0;
         if (x + 12 <= buf.size() && (memcmp(&buf[x], "Xing", 4) == 0 || memcmp(&buf[x], "Info", 4) == 0)) {
@@ -1171,8 +1176,99 @@ struct Mp4 {
                     t.depth = (uint8_t)be16(e + 18);
                 if (!t.rate)
                     t.rate = be32(e + 24) >> 16;
+                if (!t.channels && be16(e + 8) == 0)
+                    t.channels = entry_channels(strcmp(ty, "alac") == 0, b + 28, next, be16(e + 16));
             }
         }
+    }
+
+    uint8_t entry_channels(bool alac, uint64_t pos, uint64_t end, uint16_t entry) const
+    {
+        uint64_t b, next;
+        char ty[5];
+        for (int guard = 0; guard < 16 && atom(pos, end, b, next, ty); guard++, pos = next) {
+            if (alac && strcmp(ty, "alac") == 0) {
+                uint8_t c;
+                if (next - b >= 14 && r.get(b + 13, &c, 1) && c)
+                    return c;
+                break;
+            }
+            if (!alac && strcmp(ty, "esds") == 0) {
+                std::vector<uint8_t> d;
+                if (next - b > 4 && r.block(b + 4, (size_t)std::min<uint64_t>(next - b - 4, 256), d))
+                    if (uint8_t n = esds_channels(d, entry))
+                        return n;
+                break;
+            }
+        }
+        return channel_count(entry);
+    }
+
+    static bool descriptor(const std::vector<uint8_t>& d, size_t& at, uint8_t tag, size_t& end)
+    {
+        if (at >= end || d[at] != tag)
+            return false;
+        at++;
+        size_t len = 0;
+        for (int i = 0; i < 4; i++) {
+            if (at >= end)
+                return false;
+            uint8_t c = d[at++];
+            len = len << 7 | (c & 0x7F);
+            if (!(c & 0x80))
+                break;
+        }
+        if (len > end - at)
+            return false;
+        end = at + len;
+        return true;
+    }
+
+    static uint8_t esds_channels(const std::vector<uint8_t>& d, uint16_t entry)
+    {
+        size_t at = 0, end = d.size();
+        if (!descriptor(d, at, 3, end) || end - at < 3)
+            return 0;
+        uint8_t flags = d[at + 2];
+        at += 3;
+        if (flags & 0x80)
+            at += 2;
+        if ((flags & 0x40) && at < end)
+            at += 1 + d[at];
+        if (flags & 0x20)
+            at += 2;
+        if (at > end || !descriptor(d, at, 4, end) || end - at < 13)
+            return 0;
+        at += 13;
+        if (!descriptor(d, at, 5, end))
+            return 0;
+        uint64_t bits = 0;
+        int have = 0;
+        auto take = [&](int n) {
+            while (have < n && at < end) {
+                bits = bits << 8 | d[at++];
+                have += 8;
+            }
+            if (have < n)
+                return -1;
+            have -= n;
+            return (int)(bits >> have & ((1u << n) - 1));
+        };
+        int aot = take(5);
+        if (aot == 31) {
+            int x = take(6);
+            aot = x < 0 ? -1 : 32 + x;
+        }
+        int freq = aot < 0 ? -1 : take(4);
+        if (freq == 15 && take(24) < 0)
+            return 0;
+        int config = freq < 0 ? -1 : take(4);
+        if (config < 0)
+            return 0;
+        if (aot == 29 || (config == 1 && entry == 2))
+            return 2;
+        static const uint8_t kConfig[16] = {0, 1, 2, 3, 4, 5, 6, 8, 0, 0, 0, 7, 8, 24, 8, 0};
+        return kConfig[config];
     }
 
     void walk(uint64_t pos, uint64_t end, int depth)
@@ -1243,6 +1339,7 @@ bool wav(const Reader& r, Tags& t)
         if (memcmp(c, "fmt ", 4) == 0 && len >= 16) {
             uint8_t fm[16];
             if (r.get(body, fm, 16)) {
+                t.channels = channel_count(le16(fm + 2));
                 t.rate = le32(fm + 4);
                 byte_rate = le32(fm + 8);
                 t.depth = (uint8_t)le16(fm + 14);
@@ -1311,6 +1408,7 @@ bool aiff(const Reader& r, Tags& t)
         if (memcmp(c, "COMM", 4) == 0 && len >= 18) {
             uint8_t cm[18];
             if (r.get(body, cm, 18)) {
+                t.channels = channel_count(be16(cm));
                 frames = be32(cm + 2);
                 t.depth = (uint8_t)std::min<uint32_t>(be16(cm + 6), 255);
                 t.rate = aiff_rate(cm + 8);
@@ -1361,6 +1459,7 @@ bool caf(const Reader& r, Tags& t)
             flags = be32(h + 12);
             lpcm = memcmp(h + 8, "lpcm", 4) == 0 && !(flags & 1);
             bpp = be32(h + 16);
+            t.channels = channel_count(be32(h + 24));
             bits = be32(h + 28);
         } else if (memcmp(h, "kuki", 4) == 0 && r.block(body, std::min<uint64_t>(len, 48), buf)) {
             size_t at = 0;
@@ -1494,9 +1593,11 @@ bool ape(const Reader& r, Tags& t)
         final = le32(hd + 8);
         frames = le32(hd + 12);
         t.depth = (uint8_t)le16(hd + 16);
+        t.channels = channel_count(le16(hd + 18));
         t.rate = le32(hd + 20);
     } else {
         uint16_t comp = le16(h + 6), flags = le16(h + 8);
+        t.channels = channel_count(le16(h + 10));
         t.rate = le32(h + 12);
         frames = le32(h + 24);
         final = le32(h + 28);
@@ -1523,6 +1624,7 @@ bool dsf(const Reader& r, Tags& t)
         return false;
     Fields f{r.lyrics};
     int best = 0;
+    t.channels = channel_count(le32(h + 52));
     t.rate = le32(h + 56);
     t.depth = 1;
     uint64_t samples = (uint64_t)le32(h + 64) | (uint64_t)le32(h + 68) << 32;
@@ -1589,6 +1691,7 @@ bool dff(const Reader& r, Tags& t)
         }
         pos = body + len + (len & 1);
     }
+    t.channels = channel_count(channels);
     if (data && channels && t.rate)
         t.dur_ms = (uint32_t)(data / channels * 8 * 1000 / t.rate);
     t.codec = Codec::Dff;

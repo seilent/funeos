@@ -411,6 +411,8 @@ std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::stri
     else if ((c == Codec::Flac || c == Codec::Alac || c == Codec::Wav || c == Codec::Ape || c == Codec::Aiff ||
               c == Codec::Caf) && t.depth)
         out.push_back(std::to_string(t.depth) + " bit");
+    if (t.channels)
+        out.push_back(std::to_string(t.channels) + " ch");
     PathRec rec;
     if (!s.path(track, rec))
         return out;

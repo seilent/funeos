@@ -6,7 +6,7 @@
 
 namespace fd {
 
-constexpr uint32_t kLibVersion = 7;
+constexpr uint32_t kLibVersion = 8;
 constexpr uint32_t kNone = 0xFFFFFFFFu;
 
 constexpr const char* kUnknownAlbum = "unknown album";
@@ -28,6 +28,8 @@ struct LibTrack {
     uint16_t track_peak, album_peak;
     uint8_t depth, section, art_kind, codec, sub, flags;
     uint32_t artist_first;
+    uint8_t channels;
+    uint8_t pad[7];
 };
 
 struct LibAlbum {
@@ -121,6 +123,7 @@ private:
     LibHeader head_{};
     std::vector<uint8_t> bytes_;
     std::unique_ptr<LibParts> parts_;
+    std::vector<LibTrack> wide_;
     int paths_fd_ = -1;
     const char* pool_ = nullptr;
     const LibTrack* tracks_ = nullptr;

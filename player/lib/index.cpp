@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstddef>
 #include <cstring>
 #include <fcntl.h>
 #include <unistd.h>
@@ -11,7 +12,8 @@
 
 namespace fd {
 
-static_assert(sizeof(LibTrack) == 80, "LibTrack layout");
+static_assert(sizeof(LibTrack) == 88, "LibTrack layout");
+static_assert(offsetof(LibTrack, channels) == 80, "LibTrack v7 prefix");
 static_assert(sizeof(LibAlbum) == 56, "LibAlbum layout");
 static_assert(sizeof(LibArtist) == 20, "LibArtist layout");
 static_assert(sizeof(LibHeader) == 96, "LibHeader layout");
@@ -23,6 +25,7 @@ constexpr char kPathMagic[8] = {'F', 'D', 'P', 'A', 'T', 'H', 'S', '2'};
 constexpr char kPathEnd[8] = {'F', 'D', 'P', 'A', 'T', 'H', 'E', 'N'};
 constexpr size_t kPathHead = 24, kPathTail = 16, kRecHead = 42;
 constexpr size_t kLibCap = 64u << 20;
+constexpr size_t kTrackV7 = 80;
 
 bool range(uint32_t off, uint64_t count, size_t elem, size_t total)
 {
@@ -86,9 +89,10 @@ std::shared_ptr<const Snapshot> Snapshot::from(std::vector<uint8_t> bytes, int p
     if ((h.version < 5 || h.version > kLibVersion) || h.header_bytes != sizeof(LibHeader))
         return fail("version");
     size_t total = bytes.size();
+    size_t stride = h.version < 8 ? kTrackV7 : sizeof(LibTrack);
     if (h.body_bytes != total - sizeof h || crc32(bytes.data() + sizeof h, h.body_bytes) != h.crc)
         return fail("crc");
-    if (!range(h.off_pool, h.n_pool, 1, total) || !range(h.off_tracks, h.n_tracks, sizeof(LibTrack), total) ||
+    if (!range(h.off_pool, h.n_pool, 1, total) || !range(h.off_tracks, h.n_tracks, stride, total) ||
         !range(h.off_albums, h.n_albums, sizeof(LibAlbum), total) ||
         !range(h.off_artists, h.n_artists, sizeof(LibArtist), total) ||
         !range(h.off_album_tracks, h.n_tracks, 4, total) || !range(h.off_artist_tracks, h.n_links, 4, total) ||
@@ -106,6 +110,12 @@ std::shared_ptr<const Snapshot> Snapshot::from(std::vector<uint8_t> bytes, int p
     s->paths_fd_ = paths_fd;
     s->head_ = h;
     s->point();
+    if (stride != sizeof(LibTrack)) {
+        s->wide_.assign(h.n_tracks, LibTrack{});
+        for (uint32_t i = 0; i < h.n_tracks; i++)
+            memcpy(&s->wide_[i], s->bytes_.data() + h.off_tracks + (size_t)i * stride, stride);
+        s->tracks_ = s->wide_.data();
+    }
     for (uint32_t i = 0; i < h.n_tracks; i++) {
         const LibTrack& t = s->tracks_[i];
         if (t.album >= h.n_albums || t.title >= h.n_pool || t.artist >= h.n_pool || t.genre >= h.n_pool ||

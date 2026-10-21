@@ -322,6 +322,7 @@ inline constexpr Tag kTags[] = {
     {"STATE", 35, "positionHeld", "bool", Kind::Bool, false},
     {"STATE", 36, "eqSlot", "str", Kind::Str, false},
     {"STATE", 37, "card", "CARD", Kind::Enum, false},
+    {"STATE", 38, "lyricsOffsetMs", "i32", Kind::I32, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -543,7 +544,7 @@ inline constexpr Tag kTags[] = {
     {"GraphicBand", 1, "grid", "i32", Kind::I32, false},
     {"GraphicBand", 2, "gain10", "i32", Kind::I32, false},
 };
-inline constexpr int kTagCount = 283;
+inline constexpr int kTagCount = 284;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -876,6 +877,7 @@ inline constexpr uint8_t lyricsCrc = 34;
 inline constexpr uint8_t positionHeld = 35;
 inline constexpr uint8_t eqSlot = 36;
 inline constexpr uint8_t card = 37;
+inline constexpr uint8_t lyricsOffsetMs = 38;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;

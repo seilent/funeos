@@ -3560,3 +3560,19 @@ dec lyr_get_offset 0.body.line[1].ms 3500
 dec lyr_get_offset 0.body.line[1].text Every wave sings once more
 dec lyr_get_offset 0.body.offsetMs -1500
 act lyr_get_offset accept
+vec state_lyrics_offset dev
+hex state_lyrics_offset 34001000070001010000020100000308006700000000000000090400dc0500000c0100011d010001210100002204009b6ab13f26040024faffff
+dec state_lyrics_offset 0.len 52
+dec state_lyrics_offset 0.type STATE
+dec state_lyrics_offset 0.flags 0x00
+dec state_lyrics_offset 0.seq 7
+dec state_lyrics_offset 0.body.source local
+dec state_lyrics_offset 0.body.output wired
+dec state_lyrics_offset 0.body.track 103
+dec state_lyrics_offset 0.body.positionMs 1500
+dec state_lyrics_offset 0.body.playing true
+dec state_lyrics_offset 0.body.lyrics true
+dec state_lyrics_offset 0.body.lyricsPlain false
+dec state_lyrics_offset 0.body.lyricsCrc 1068591771
+dec state_lyrics_offset 0.body.lyricsOffsetMs -1500
+act state_lyrics_offset accept

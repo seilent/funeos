@@ -173,6 +173,7 @@ void Player::start_volume(bool headphones, int power_on_pct, int max_pct, int ga
     vol_ = snap_volume(std::min(known ? v : std::min(v, fa::kSafeVolume), max_), 0);
     fs_ = eff;
     if (eng_) {
+        eng_->set_dac_cap(max_);
         eng_->set_volume(vol_, true);
         eng_->set_full_scale(fs_);
     }
@@ -187,7 +188,16 @@ void Player::start_volume(bool headphones, int power_on_pct, int max_pct, int ga
 void Player::set_max_volume(int pct)
 {
     max_ = percent_volume(pct);
-    if (vol_ > max_)
+    if (eng_)
+        eng_->set_dac_cap(max_);
+    if (vol_ > volume_cap())
+        set_volume(max_, now_);
+}
+
+void Player::set_full_range(bool on, bool keep)
+{
+    full_ = on;
+    if (!keep && vol_ > volume_cap())
         set_volume(max_, now_);
 }
 
@@ -645,7 +655,7 @@ void Player::cycle_repeat()
 
 void Player::step_volume(int detents, int64_t now)
 {
-    int v = std::min(volume_step(vol_, detents, step_pct_), max_);
+    int v = std::min(volume_step(vol_, detents, step_pct_), std::max(vol_, volume_cap()));
     if (v == vol_)
         return;
     vol_ = v;
@@ -656,7 +666,7 @@ void Player::step_volume(int detents, int64_t now)
 
 void Player::set_volume(int v, int64_t now)
 {
-    v = snap_volume(std::min(v, max_), 0);
+    v = snap_volume(std::min(v, std::max(vol_, volume_cap())), 0);
     if (v == vol_)
         return;
     vol_ = v;

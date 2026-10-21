@@ -370,6 +370,8 @@ void Engine::set_volume(int value, bool known)
     push_out(OutputCmd{OutputCmd::Volume, 0, 0, false, v});
 }
 
+void Engine::set_dac_cap(int value) { dac_cap_ = std::max(0, std::min(kMaxVolume, value)); }
+
 void Engine::set_filter(int value)
 {
     bool nos = fd::board::kNosFilter >= 0 && value == fd::board::kNosFilter;

@@ -56,6 +56,7 @@ private:
     std::string clamp_key(const std::string& path) const;
     void first_audio(const std::string& path, int64_t now);
     void send_volume();
+    void full_range();
     int peer_volume() const;
 
     BtSend* bt_;

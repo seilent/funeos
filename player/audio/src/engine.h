@@ -123,6 +123,7 @@ public:
     void resume();
     void hold_output(bool on, Hold who);
     void set_volume(int value, bool known);
+    void set_dac_cap(int value);
     void set_filter(int value);
     void set_dre(bool on);
     void set_full_scale(int value);
@@ -219,6 +220,7 @@ private:
     inline static std::atomic<void (*)(const RecHeader&)> record_fn_{nullptr};
     std::atomic<bool> screen_off_{false};
     std::atomic<bool> dac_route_{false};
+    std::atomic<int> dac_cap_{kMaxVolume};
     std::atomic<uint32_t> catchups_{0};
     std::atomic<uint32_t> catchup_low_ms_{UINT32_MAX};
     PcmRing ring_;

@@ -190,8 +190,6 @@ public:
     std::vector<std::string> role_args(BtRole r) const;
     static int to_n(int v, int cap = 255);
     static int to_v(int n, int cap = 255);
-    static int db_n(int v);
-    static int db_v(int n);
 
 private:
     struct Switch {

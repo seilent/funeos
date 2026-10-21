@@ -668,7 +668,7 @@ std::vector<std::string> BtCore::role_args(BtRole r) const
                  {"source", "-c", "aptx", "-c", "aptx-hd", "-c", "ldac", "--a2dp-force-audio-cd", "--ldac-abr"});
     }
     int pct = r == BtRole::Receiver ? (to_v(m_.volume, m_.volume_cap) * 100 + 126) / 127
-                                    : (db_v(m_.volume) * 100 + 63) / 127;
+                                    : (to_v(m_.volume) * 100 + 63) / 127;
     a.push_back("--io-rt-priority=9");
     a.push_back("--initial-volume=" + std::to_string(pct));
     return a;
@@ -2194,20 +2194,6 @@ int BtCore::to_v(int n, int cap)
     return std::min(127, (n * 127 + cap / 2) / cap);
 }
 
-int BtCore::db_n(int v)
-{
-    if (v <= 0)
-        return 0;
-    return std::clamp((int)std::lround(255 + 40 * std::log10(std::min(v, 127) / 127.0)), 0, 255);
-}
-
-int BtCore::db_v(int n)
-{
-    if (n <= 0)
-        return 0;
-    return std::max(1, (int)std::lround(127 * std::pow(10.0, (std::min(n, 255) - 255) / 40.0)));
-}
-
 void BtCore::set_absolute(BtDevice& d, bool on, int64_t now)
 {
     bool fresh = on && !d.absolute;
@@ -2229,7 +2215,7 @@ std::vector<uint8_t> BtCore::volume_bytes(const BtPcm& c, int n) const
 {
     n = std::clamp(n, 0, 255);
     return std::vector<uint8_t>(c.channels ? c.channels : 2,
-                                (uint8_t)(c.transport == "A2DP-source" ? db_v(n) : to_v(n, m_.volume_cap)));
+                                (uint8_t)(c.transport == "A2DP-source" ? to_v(n) : to_v(n, m_.volume_cap)));
 }
 
 void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
@@ -2246,7 +2232,7 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
         return peak;
     };
     int peak = level(v);
-    int n = c.transport == "A2DP-source" ? db_n(peak) : to_n(peak, m_.volume_cap);
+    int n = c.transport == "A2DP-source" ? to_n(peak) : to_n(peak, m_.volume_cap);
     bool settled = w.settle && now - w.at < kBtVolumeSettleMs && std::abs(peak - level(w.last)) <= kBtSettleV;
     w.settle = false;
     w.last = v;

@@ -60,8 +60,15 @@ int32_t BtLink::gain(int64_t now) const
     for (auto& c : m_.pcms)
         ready = ready || (c.path == path && c.volume_ready);
     int n = player_ ? player_->volume() : 0;
-    bool held = abs_pending_ || (abs_hold_until_ >= 0 && now < abs_hold_until_) || !ready;
-    return held ? gain_q29(std::min(n, fa::kMaxVolume - kBtAbsHoldSteps)) : (1 << 29);
+    if (abs_pending_ || (abs_hold_until_ >= 0 && now < abs_hold_until_))
+        return gain_q29(std::min(n, fa::kMaxVolume - kBtAbsHoldSteps));
+    return ready ? (1 << 29) : gain_q29(n);
+}
+
+void BtLink::full_range()
+{
+    if (player_)
+        player_->set_full_range(sending(), reattach_until_ >= 0);
 }
 
 void BtLink::hold_output(int64_t now)
@@ -92,6 +99,7 @@ void BtLink::route_back()
     if (src_path_.empty())
         return;
     src_path_.clear();
+    full_range();
     if (player_)
         player_->pause();
     held_ = false;
@@ -221,6 +229,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 src_path_ = e.path;
                 reattach_path_.clear();
                 reattach_until_ = -1;
+                full_range();
                 update_audio(now);
                 pipe_->set_gain(gain(now));
                 pipe_->set_delay(pcm_delay_ = 0);
@@ -366,6 +375,7 @@ void BtLink::poll(int64_t now)
     }
     if (abs_hold_until_ >= 0 && now >= abs_hold_until_)
         abs_hold_until_ = -1;
+    full_range();
     if (!src_path_.empty() && pipe_ && pipe_->gain() != gain(now))
         pipe_->set_gain(gain(now));
     if (!live_path_.empty() && engine_) {
@@ -449,6 +459,7 @@ void BtLink::set_wired(bool wired, int64_t now)
         bt_->post(c);
         skipped_path_ = src_path_;
         src_path_.clear();
+        full_range();
         route(false);
         if (pipe_)
             pipe_->detach();

@@ -753,6 +753,10 @@ void Engine::output_loop()
         mix_sync(MixFade, FadeHold);
         if (!silent_)
             mix_sync(MixMute, 0);
+        if (on_dac) {
+            vol_target = std::min(vol_target, dac_cap_.load());
+            vol_cur = std::min(vol_cur, dac_cap_.load());
+        }
         if (vol_target >= 0)
             vol_cur = std::min(vol_cur, vol_target);
         if (last_dop != dop && std::max(vol_target, vol_cur) > fd::board::kDopCapVolume) {
@@ -1076,6 +1080,8 @@ void Engine::output_loop()
             if (oc.type == OutputCmd::Volume) {
                 vol_capped = vol_capped && oc.value > fd::board::kDopCapVolume;
                 vol_target = vol_capped ? fd::board::kDopCapVolume : oc.value;
+                if (open && sink_->dac())
+                    vol_target = std::min(vol_target, dac_cap_.load());
                 if (vol_cur >= 0 && (fade_at || !open) && !(live && open)) {
                     vol_cur = vol_target;
                     if (fade_at)

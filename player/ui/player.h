@@ -96,6 +96,7 @@ public:
     void set_volume(int v, int64_t now);
     void set_volume_step(int pct) { step_pct_ = pct; }
     void set_max_volume(int pct);
+    void set_full_range(bool on, bool keep = false);
     void set_filter(int value);
     void set_dre(bool on);
     void set_full_scale(int value);
@@ -154,7 +155,7 @@ public:
     bool shuffle() const { return q_.shuffle(); }
     fa::Repeat repeat() const { return q_.repeat(); }
     int volume() const { return vol_; }
-    int volume_cap() const { return max_; }
+    int volume_cap() const { return full_ ? fa::kMaxVolume : max_; }
     int percent() const { return volume_percent(vol_); }
     int volume_step_pct() const { return step_pct_; }
     uint32_t track() const;
@@ -201,6 +202,7 @@ private:
     int vol_ = fa::kSafeVolume;
     int step_pct_ = (int)(tok::volume_stepDefault >> kFxBits);
     int max_ = fa::kMaxVolume;
+    bool full_ = false;
     int fs_ = fa::kFullScaleHigh;
     bool fs_present_ = false;
     ReplayGain rg_ = ReplayGain::Off;

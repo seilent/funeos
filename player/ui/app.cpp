@@ -490,7 +490,7 @@ void App::leave_home(PageId id, int64_t now)
 void App::back(int64_t now)
 {
     if (phase_ == Phase::Np)
-        close_now_playing(now);
+        np_back(now);
     else if (phase_ == Phase::Page && over_ == Over::None && !(hub_page(top()) && hub_at(top()).up(now)))
         pop_page(now);
 }
@@ -965,15 +965,65 @@ void App::toggle_lyrics(int64_t now)
     fonts_.begin_frame(kGlyphCap);
     var_in_ = false;
     var_at_ = now;
+    lyr_fade_ = true;
+    lyr_back_at_ = -1;
+}
+
+void App::reverse_lyrics(int64_t now)
+{
+    np_.touched(now);
+    np_.cancel_touch();
+    np_.clear_title_focus();
+    np_.set_lyrics_mode(false);
+    np_.mirror_dim(now);
+    lyr_back_at_ = now;
+}
+
+bool App::lyrics_toggle_key(int64_t now)
+{
+    if (!lyrics_key() || (var_at_ >= 0 && !(lyr_fade_ && np_.lyrics_mode())))
+        return false;
+    if (var_at_ >= 0)
+        reverse_lyrics(now);
+    else
+        toggle_lyrics(now);
+    return true;
+}
+
+void App::np_back(int64_t now)
+{
+    if (phase_ != Phase::Np || over_ != Over::None)
+        return;
+    if (var_at_ >= 0 && lyr_fade_) {
+        if (np_.lyrics_mode()) {
+            lyrics_hold_at_ = -1;
+            reverse_lyrics(now);
+        }
+        return;
+    }
+    if (np_.lyrics_shown()) {
+        lyrics_hold_at_ = -1;
+        toggle_lyrics(now);
+        return;
+    }
+    close_now_playing(now);
+}
+
+void App::end_np_fade()
+{
+    var_at_ = -1;
+    lyr_fade_ = false;
+    lyr_back_at_ = -1;
+    std::vector<uint8_t>().swap(var_alpha_);
+    if (phase_ == Phase::Np)
+        std::vector<uint8_t>().swap(np_alpha_);
 }
 
 void App::undo_lyrics()
 {
     np_.set_lyrics_mode(!np_.lyrics_mode());
     np_.set_dim(np_.lyrics_shown(), 0);
-    var_at_ = -1;
-    std::vector<uint8_t>().swap(var_alpha_);
-    std::vector<uint8_t>().swap(np_alpha_);
+    end_np_fade();
     full_redraw();
 }
 
@@ -1194,7 +1244,7 @@ void App::snapshot_page(int64_t now, bool hide_focus)
 
 void App::begin_overlay(Over k, int64_t now)
 {
-    var_at_ = -1;
+    end_np_fade();
     cancel_touch();
     reset_presses();
     ensure_sprites(now);
@@ -1669,9 +1719,11 @@ bool App::saver_event(const Event& e, int64_t now)
         }
         hide_saver(now);
         return false;
+    case Ev::PlayDouble:
+        hide_saver(now);
+        return phase_ == Phase::Np;
     case Ev::Play:
     case Ev::PlayHold:
-    case Ev::PlayDouble:
     case Ev::PlayPrev:
     case Ev::KnobHold:
     case Ev::KnobHoldLong:
@@ -4612,7 +4664,7 @@ void App::knob_back(int64_t now)
     if (storage_)
         return;
     if (phase_ == Phase::Np) {
-        close_now_playing(now);
+        np_back(now);
         return;
     }
     if (phase_ == Phase::Home) {
@@ -4818,7 +4870,7 @@ bool App::nav_event(Event& e, int64_t now)
             over_ = Over::None;
             full_redraw();
         }
-        close_now_playing(now);
+        np_back(now);
         return true;
     }
     bool menu = over_ != Over::None && over_ != Over::Volume && over_ != Over::PullDown;
@@ -4963,10 +5015,8 @@ void App::handle(Event e, int64_t now)
         return;
     }
     if (e.kind == Ev::PowerHoldShort) {
-        if (lyrics_key() && var_at_ < 0) {
-            toggle_lyrics(now);
+        if (lyrics_toggle_key(now))
             lyrics_hold_at_ = e.ms;
-        }
         return;
     }
     if (e.kind == Ev::PowerHold && lyrics_hold_at_ >= 0) {
@@ -5004,7 +5054,7 @@ void App::handle(Event e, int64_t now)
     case Ev::PlayDouble:
         if (over_ == Over::None && !storage_) {
             if (phase_ == Phase::Np)
-                close_now_playing(now);
+                np_back(now);
             else if (phase_ == Phase::Page && top() == PageId::Queue)
                 pop_page(now);
             else if (!dac)
@@ -5095,14 +5145,14 @@ void App::handle(Event e, int64_t now)
         return;
     }
     if (phase_ == Phase::Np && e.kind == Ev::KnobSelect) {
-        if (!board::kHasNav && lyrics_key() && var_at_ < 0)
-            toggle_lyrics(now);
+        if (!board::kHasNav)
+            lyrics_toggle_key(now);
         return;
     }
     if (phase_ == Phase::Np) {
         switch (np_.event(e, now)) {
         case NowPlaying::Act::Back:
-            close_now_playing(now);
+            np_back(now);
             break;
         case NowPlaying::Act::Queue:
             open_queue(now);
@@ -5869,7 +5919,7 @@ void App::close_now_playing(int64_t now)
     if (phase_ != Phase::Np || over_ != Over::None)
         return;
     turns_++;
-    var_at_ = -1;
+    end_np_fade();
     stack_.pop_back();
     snapshot_page(now, false);
     np_.hold_dim(now);
@@ -5903,7 +5953,7 @@ void App::open_volume(int64_t now)
     std::string artist, title;
     track_text(artist, title);
     if (over_ == Over::None) {
-        var_at_ = -1;
+        end_np_fade();
         cancel_touch();
         ensure_sprites(now);
         vol_.invalidate();
@@ -5945,7 +5995,7 @@ void App::open_pulldown(int64_t now)
 {
     if (over_ != Over::None || storage_ || !page_settled())
         return;
-    var_at_ = -1;
+    end_np_fade();
     cancel_touch();
     reset_presses();
     toast_drawn_ = false;
@@ -6147,7 +6197,7 @@ void App::screen_off(int64_t now)
 {
     if (off_ || !page_settled())
         return;
-    var_at_ = -1;
+    end_np_fade();
     nav_rep_ = nav_rep_bit_ = 0;
     vol_tab_[0] = vol_tab_[1] = vol_held_[0] = vol_held_[1] = false;
     close_value_sheet(false, true, now);
@@ -7407,6 +7457,8 @@ void App::take_bt(const BtModel& m, int64_t now)
             fonts_.begin_frame(kGlyphCap);
             var_in_ = np_.variant();
             var_at_ = now;
+            lyr_fade_ = false;
+            lyr_back_at_ = -1;
         } else {
             np_.set_variant(np_.want_variant(), now);
             if (phase_ != Phase::NpExit)
@@ -7915,7 +7967,7 @@ uint8_t App::link_command(const LinkCommand& c, int64_t now)
 
 void App::draw_np_variant(int64_t now, Presenter& p)
 {
-    int64_t e = now - var_at_;
+    int64_t e = lyr_back_at_ < 0 ? now - var_at_ : 2 * lyr_back_at_ - var_at_ - now;
     Surface dst = p.warp_target();
     int cx = fx_round(kPortraitW * tok::motion_nowPlayingOriginX), cy = fx_round(kPortraitH * tok::motion_nowPlayingOriginY);
     Canvas dc(dst);
@@ -7941,13 +7993,11 @@ void App::draw_np_variant(int64_t now, Presenter& p)
         else
             blend_scaled_premul(to, np_alpha_.data(), dst, kOne, cx, cy,
                                 alpha256(curve(Curve::Decel, progress(e - d, d))));
-        done = e >= 2 * d;
+        done = lyr_back_at_ < 0 ? e >= 2 * d : e <= 0;
     }
     p.present_warp();
     if (done) {
-        var_at_ = -1;
-        std::vector<uint8_t>().swap(var_alpha_);
-        std::vector<uint8_t>().swap(np_alpha_);
+        end_np_fade();
         full_redraw();
     }
 }

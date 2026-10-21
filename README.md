@@ -85,7 +85,7 @@ TempoTec V1:
 | Previous / next | Move focus. Previous or next track on now playing |
 | Previous / next hold | Keep moving focus. As above on now playing |
 | Play | Select. Play/pause on now playing |
-| Play double press | Back. Closes menus and now playing, ends a settings or EQ edit. Shuffles the library on home with music focused |
+| Play double press | Back. Closes menus, lyrics mode and now playing, ends a settings or EQ edit. Shuffles the library on home with music focused |
 | Play hold | Menu for the focused row. Quickplay on home. Repeat on now playing |
 | Volume up / down | Previous or next pivot on pages with pivots, hold for the volume overlay. Volume elsewhere |
 | Power | Screen off and on |
@@ -117,7 +117,7 @@ Hidizs AP80:
 |---|---|
 | Knob turn | Move focus. Volume on now playing and with the screen off (Settings > Power > Lock knob) |
 | Knob press | Select. Lyrics mode on and off on now playing |
-| Knob double press | Back. Closes menus and the volume overlay, ends a settings or EQ edit |
+| Knob double press | Back. Closes menus, the volume overlay and lyrics mode, ends a settings or EQ edit |
 | Knob hold | Screen off |
 | Knob hold 2 s | Power menu |
 | Play | Play/pause. Previous track with Settings > Power > Play key > Previous |

@@ -269,6 +269,7 @@ public:
         np_.invalidate();
     }
     void shot_toggle_lyrics(int64_t now) { toggle_lyrics(now); }
+    void shot_show_saver(int64_t now) { show_saver(now); }
 #endif
     void set_scan(bool scanning, int found) { hub_.set_scan(scanning, found); }
     void set_sys(SysLink* s) { sys_ = s; }
@@ -315,6 +316,7 @@ public:
     bool page_idle(PageId id, int64_t now) const;
     fx pan_at(int64_t now) const { return pan_.at(now); }
     bool saver_shown() const { return saver_.shown(); }
+    size_t fade_alpha_bytes() const { return var_alpha_.capacity() + np_alpha_.capacity(); }
     const Saver& saver() const { return saver_; }
     void show_quickplay(bool front, int64_t now);
 
@@ -605,7 +607,11 @@ private:
     void card_gone(int64_t now);
     void lyrics_loaded();
     void toggle_lyrics(int64_t now);
+    void reverse_lyrics(int64_t now);
+    bool lyrics_toggle_key(int64_t now);
     void undo_lyrics();
+    void end_np_fade();
+    void np_back(int64_t now);
     void backdrop_tick(int64_t now);
     void np_layer(int64_t now);
     void np_content(Buffer& b, std::vector<uint8_t>& alpha, int64_t now);
@@ -930,8 +936,8 @@ private:
     PlayGuard guard_;
     std::function<void(int64_t)> held_play_;
     std::string bt_sub_;
-    int64_t var_at_ = -1;
-    bool var_in_ = false;
+    int64_t var_at_ = -1, lyr_back_at_ = -1;
+    bool var_in_ = false, lyr_fade_ = false;
     std::string sheet_bt_path_;
     int pending_pivot_ = 0, pending_home_ = 0;
     bool vol_tab_[2] = {}, vol_held_[2] = {};

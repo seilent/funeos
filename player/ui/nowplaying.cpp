@@ -599,7 +599,7 @@ NowPlaying::Backdrop NowPlaying::backdrop(int64_t now) const
     if (bd_old_ && e < fade)
         b.old_a = alpha256(kOne - f);
     if (b.a > 0 || b.old_a > 0)
-        b.dim = alpha256(fx_mul(dim_.at(now), tok::scrim_sheet_alpha));
+        b.dim = alpha256(fx_mul(dim_at(now), tok::scrim_sheet_alpha));
     return b;
 }
 

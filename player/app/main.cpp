@@ -2444,6 +2444,23 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                             }});
         }
         end = at + num(1, 1000);
+    } else if (kind == "lyfade") {
+        std::string how = f.size() > 2 ? f[2] : "forward";
+        if (snap)
+            shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
+        int at = now_playing(1, 3) + 1000;
+        acts.push_back({at, [&player](int) { player.seek_ms(5000); }});
+        acts.push_back({at + 100, [&app](int) { app.shot_lyrics(shot_lyric("short"), false); }});
+        at += 100 + (int)(tok::motion_backdropFade >> kFxBits) + 400;
+        acts.push_back({at, [&app](int t) { app.shot_toggle_lyrics(t); }});
+        int back = at + num(3, 380);
+        if (how == "back")
+            acts.push_back({back, [&app](int t) { app.back(t); }});
+        else if (how == "key")
+            acts.push_back({back, [&app](int t) {
+                                app.event({board::kHasNav ? Ev::PowerHoldShort : Ev::KnobSelect, t}, t);
+                            }});
+        end = at + num(1, 0);
 #endif
     } else if (kind == "ringpress") {
         std::string ring = f.size() > 2 ? f[2] : "np0", phase = f.size() > 3 ? f[3] : "held";

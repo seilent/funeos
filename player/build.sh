@@ -604,12 +604,13 @@ lymode_list=(lymode:1000:short lymode:1000:long lymode:1000:cjk lymode:1000:acce
     settings:500:editkey:saverdrift:1)
 lydim_list=(lydim:1000:short lydim:1000:plain lydim:1000:t10 lydim:40:enter lydim:40:leave lydim:1000:short:off
     lydim:1000:short:none lydim:1000:short:white lydim:1000:short:hi lydim:1000:long:hi)
+lyfade_list=(lyfade:150:back:100 lyfade:500:key:380)
 lycue_list=(lycue:1000:start lycue:1000:middle lycue:1000:end lycue:1000:empty lycue:1000:saver)
 lyslide_list=(lyslide:50:short lyslide:50:long4 lyslide:50:fromlong lyslide:50:first lyslide:50:cjk lyslide:50:cue
     lyslide:50:oneto2 lyslide:50:line01 lyslide:50:twoto2 lyslide:50:first2 lyslide:50:partfit
     lyslide:400:short)
-shot_list+=("${lymode_list[@]}" "${lydim_list[@]}" lysaver:1000:short lysaver:1000:long lysaver:1000:cjk "${lycue_list[@]}"
-    "${lyslide_list[@]}")
+shot_list+=("${lymode_list[@]}" "${lydim_list[@]}" "${lyfade_list[@]}" lysaver:1000:short lysaver:1000:long lysaver:1000:cjk
+    "${lycue_list[@]}" "${lyslide_list[@]}")
 lyind_list=(lyind:1000:short lyind:1000:longtitle lyind:1000:longnext lyind:1000:nonext lyind:1000:pending
     lyind:1000:plain lyind:1000:none lyind:1000:idle lyind:1000:mode lyind:1000:bt lyind:1000:white
     lyind:1000:fullstatus lyind:1000:fullstatus:nopct lyind:1000:fullstatus:vol
@@ -718,7 +719,7 @@ shot() {
     [[ $screen == group:* ]] && d=$out/demo-group screen=${screen#group:}
     d=$d$size
     local art=art
-    [[ $screen == bd* || $screen == abl* || $screen == lydim* ]] && art=art-bd
+    [[ $screen == bd* || $screen == abl* || $screen == lydim* || $screen == lyfade* ]] && art=art-bd
     [[ $screen == lyind:*:white ]] && art=art-white
     [[ $screen == lydim:*:none ]] && art=art-none
     [[ $screen == apk:* ]] && art=art-apk

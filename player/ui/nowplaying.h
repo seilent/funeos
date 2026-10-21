@@ -88,12 +88,18 @@ public:
     void set_dim(bool on, int64_t now, int ms = 0, Curve c = Curve::Linear)
     {
         if (ms > 0)
-            dim_.retarget(now, on ? kOne : 0, ms, c);
+            dim_.run(now, dim_at(now), on ? kOne : 0, ms, c);
         else
             dim_.set(on ? kOne : 0);
+        dim_back_ = -1;
     }
-    void hold_dim(int64_t now) { dim_.set(dim_.at(now)); }
-    fx test_dim(int64_t now) const { return dim_.at(now); }
+    void mirror_dim(int64_t now) { dim_back_ = now; }
+    void hold_dim(int64_t now)
+    {
+        dim_.set(dim_at(now));
+        dim_back_ = -1;
+    }
+    fx test_dim(int64_t now) const { return dim_at(now); }
     void lyrics_changed();
     Scroll& plain_scroll() { return plain_scroll_; }
     pos64 plain_offset() const { return plain_scroll_.pos(); }
@@ -283,6 +289,8 @@ private:
     Backdrop bd_drawn_;
     int64_t bd_fade_at_ = -1;
     Tween dim_;
+    int64_t dim_back_ = -1;
+    fx dim_at(int64_t now) const { return dim_.at(dim_back_ < 0 ? now : 2 * dim_back_ - now); }
     uint32_t seek_track_ = 0xFFFFFFFFu;
     fx seek_x_ = 0;
 };

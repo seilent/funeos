@@ -2387,6 +2387,8 @@ void ArtService::run()
             }
             if (r == Rebuild::Complete) {
                 publish_keys();
+                if (opts_.on_walk)
+                    opts_.on_walk();
             } else {
                 std::lock_guard<std::mutex> l(mu_);
                 if (r == Rebuild::Cut && !held_ && !quit_)

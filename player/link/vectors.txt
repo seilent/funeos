@@ -10,7 +10,7 @@ dec hello 0.body.minor 0
 dec hello 0.body.appVersion 0.1.0
 act hello accept
 vec hello_reply dev
-hex hello_reply bc00010101000104004644435002020001000302000e000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
+hex hello_reply bc00010101000104004644435002020001000302000f000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
 hex hello_reply 090200e0010a0400004000000b0400307500000c0400881300000d0800ffff0000000000000e0400070000000f04000300000010040004000000111a00010a00
 hex hello_reply 6865616470686f6e6573020a004845414450484f4e4553111800010900626c7565746f6f7468020900424c5545544f4f54481201000012010001120100021201
 hex hello_reply 0003
@@ -21,7 +21,7 @@ dec hello_reply 0.flags 0x01
 dec hello_reply 0.seq 1
 dec hello_reply 0.body.magic 1346585670
 dec hello_reply 0.body.major 1
-dec hello_reply 0.body.minor 14
+dec hello_reply 0.body.minor 15
 dec hello_reply 0.body.board ap80
 dec hello_reply 0.body.version 20261016.9d125d2
 dec hello_reply 0.body.screenW 360
@@ -3488,3 +3488,75 @@ dec play_search 0.body.parent tomes
 dec play_search 0.body.libRev 7
 dec play_search 0.body.start 0
 act play_search accept
+vec lyr_offset_read app
+hex lyr_offset_read 0b003c0448000108006700000000000000
+dec lyr_offset_read 0.len 11
+dec lyr_offset_read 0.type LYR_OFFSET
+dec lyr_offset_read 0.flags 0x04
+dec lyr_offset_read 0.seq 72
+dec lyr_offset_read 0.body.track 103
+act lyr_offset_read accept
+vec lyr_offset_read_reply dev
+hex lyr_offset_read_reply 00003c014800
+re lyr_offset_read_reply lyr_offset_read
+dec lyr_offset_read_reply 0.len 0
+dec lyr_offset_read_reply 0.type LYR_OFFSET
+dec lyr_offset_read_reply 0.flags 0x01
+dec lyr_offset_read_reply 0.seq 72
+act lyr_offset_read_reply accept
+vec lyr_offset_set app
+hex lyr_offset_set 12003c044900010800670000000000000002040024faffff
+dec lyr_offset_set 0.len 18
+dec lyr_offset_set 0.type LYR_OFFSET
+dec lyr_offset_set 0.flags 0x04
+dec lyr_offset_set 0.seq 73
+dec lyr_offset_set 0.body.track 103
+dec lyr_offset_set 0.body.ms -1500
+act lyr_offset_set accept
+vec lyr_offset_set_reply dev
+hex lyr_offset_set_reply 07003c01490001040024faffff
+re lyr_offset_set_reply lyr_offset_set
+dec lyr_offset_set_reply 0.len 7
+dec lyr_offset_set_reply 0.type LYR_OFFSET
+dec lyr_offset_set_reply 0.flags 0x01
+dec lyr_offset_set_reply 0.seq 73
+dec lyr_offset_set_reply 0.body.ms -1500
+act lyr_offset_set_reply accept
+vec lyr_offset_bad app
+hex lyr_offset_bad 12003c044a00010800670000000000000002040061ea0000
+dec lyr_offset_bad 0.len 18
+dec lyr_offset_bad 0.type LYR_OFFSET
+dec lyr_offset_bad 0.flags 0x04
+dec lyr_offset_bad 0.seq 74
+dec lyr_offset_bad 0.body.track 103
+dec lyr_offset_bad 0.body.ms 60001
+act lyr_offset_bad accept
+vec lyr_offset_bad_error dev
+hex lyr_offset_bad_error 10003c034a00010100020209006261642076616c7565
+re lyr_offset_bad_error lyr_offset_bad
+dec lyr_offset_bad_error 0.len 16
+dec lyr_offset_bad_error 0.type LYR_OFFSET
+dec lyr_offset_bad_error 0.flags 0x03
+dec lyr_offset_bad_error 0.seq 74
+dec lyr_offset_bad_error 0.body.code 2
+dec lyr_offset_bad_error 0.body.text bad value
+act lyr_offset_bad_error accept
+vec lyr_get_offset dev
+hex lyr_get_offset 6a0039014600010400794fd82102010000030400020000000404000000000005010000061c00010400dc05000002120046726f7374206f6e2074686520676c61
+hex lyr_get_offset 6465062400010400ac0d0000021a00457665727920776176652073696e6773206f6e6365206d6f726507040024faffff
+re lyr_get_offset lyr_get
+dec lyr_get_offset 0.len 106
+dec lyr_get_offset 0.type LYR_GET
+dec lyr_get_offset 0.flags 0x01
+dec lyr_get_offset 0.seq 70
+dec lyr_get_offset 0.body.crc 567824249
+dec lyr_get_offset 0.body.kind synced
+dec lyr_get_offset 0.body.total 2
+dec lyr_get_offset 0.body.offset 0
+dec lyr_get_offset 0.body.more false
+dec lyr_get_offset 0.body.line[0].ms 1500
+dec lyr_get_offset 0.body.line[0].text Frost on the glade
+dec lyr_get_offset 0.body.line[1].ms 3500
+dec lyr_get_offset 0.body.line[1].text Every wave sings once more
+dec lyr_get_offset 0.body.offsetMs -1500
+act lyr_get_offset accept

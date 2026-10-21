@@ -41,7 +41,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "14"},
+    {"minor", "15"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -72,8 +72,9 @@ inline constexpr Const kConsts[] = {
     {"updChunk", "16320"},
     {"lyrLineMax", "4096"},
     {"searchMaxBytes", "256"},
+    {"lyrOffsetMaxMs", "60000"},
 };
-inline constexpr int kConstCount = 34;
+inline constexpr int kConstCount = 35;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -113,8 +114,9 @@ inline constexpr Code kFeatures[] = {
     {"outputKinds", 18},
     {"rowConfirm", 19},
     {"search", 20},
+    {"lyricsOffset", 21},
 };
-inline constexpr int kFeatureCount = 21;
+inline constexpr int kFeatureCount = 22;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -252,8 +254,9 @@ inline constexpr Msg kMsgs[] = {
     {"LYR_GET", 0x39, "app", "req"},
     {"ART_PICK", 0x3a, "dev", "req"},
     {"IMG_TAG", 0x3b, "app", "req"},
+    {"LYR_OFFSET", 0x3c, "app", "req"},
 };
-inline constexpr int kMsgCount = 36;
+inline constexpr int kMsgCount = 37;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -482,11 +485,15 @@ inline constexpr Tag kTags[] = {
     {"LYR_GET.reply", 4, "offset", "u32", Kind::U32, false},
     {"LYR_GET.reply", 5, "more", "bool", Kind::Bool, false},
     {"LYR_GET.reply", 6, "line", "LyrLine", Kind::Rec, true},
+    {"LYR_GET.reply", 7, "offsetMs", "i32", Kind::I32, false},
     {"ART_PICK", 1, "name", "str", Kind::Str, false},
     {"ART_PICK", 2, "mbid", "str", Kind::Str, false},
     {"ART_PICK.reply", 1, "shown", "bool", Kind::Bool, false},
     {"IMG_TAG", 1, "name", "str", Kind::Str, false},
     {"IMG_TAG", 2, "origin", "IMG_ORIGIN", Kind::Enum, false},
+    {"LYR_OFFSET", 1, "track", "u64", Kind::U64, false},
+    {"LYR_OFFSET", 2, "ms", "i32", Kind::I32, false},
+    {"LYR_OFFSET.reply", 1, "ms", "i32", Kind::I32, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -536,12 +543,12 @@ inline constexpr Tag kTags[] = {
     {"GraphicBand", 1, "grid", "i32", Kind::I32, false},
     {"GraphicBand", 2, "gain10", "i32", Kind::I32, false},
 };
-inline constexpr int kTagCount = 279;
+inline constexpr int kTagCount = 283;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 14;
+inline constexpr int64_t minor = 15;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -572,6 +579,7 @@ inline constexpr int64_t lrcMaxBytes = 15360;
 inline constexpr int64_t updChunk = 16320;
 inline constexpr int64_t lyrLineMax = 4096;
 inline constexpr int64_t searchMaxBytes = 256;
+inline constexpr int64_t lyrOffsetMaxMs = 60000;
 
 namespace err {
 inline constexpr uint8_t unknown = 1;
@@ -610,6 +618,7 @@ inline constexpr int eqPass = 17;
 inline constexpr int outputKinds = 18;
 inline constexpr int rowConfirm = 19;
 inline constexpr int search = 20;
+inline constexpr int lyricsOffset = 21;
 }
 
 namespace msg {
@@ -649,6 +658,7 @@ inline constexpr uint8_t ART_BLOCK = 0x38;
 inline constexpr uint8_t LYR_GET = 0x39;
 inline constexpr uint8_t ART_PICK = 0x3a;
 inline constexpr uint8_t IMG_TAG = 0x3b;
+inline constexpr uint8_t LYR_OFFSET = 0x3c;
 }
 
 namespace val {
@@ -1105,6 +1115,7 @@ inline constexpr uint8_t total = 3;
 inline constexpr uint8_t offset = 4;
 inline constexpr uint8_t more = 5;
 inline constexpr uint8_t line = 6;
+inline constexpr uint8_t offsetMs = 7;
 }
 namespace ART_PICK {
 inline constexpr uint8_t name = 1;
@@ -1116,6 +1127,13 @@ inline constexpr uint8_t shown = 1;
 namespace IMG_TAG {
 inline constexpr uint8_t name = 1;
 inline constexpr uint8_t origin = 2;
+}
+namespace LYR_OFFSET {
+inline constexpr uint8_t track = 1;
+inline constexpr uint8_t ms = 2;
+}
+namespace LYR_OFFSET_reply {
+inline constexpr uint8_t ms = 1;
 }
 namespace error {
 inline constexpr uint8_t code = 1;

@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 14
+const minor 15
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -32,6 +32,7 @@ const lrcMaxBytes 15360
 const updChunk 16320
 const lyrLineMax 4096
 const searchMaxBytes 256
+const lyrOffsetMaxMs 60000
 err unknown 1
 err badValue 2
 err busy 3
@@ -65,6 +66,7 @@ feature eqPass 17
 feature outputKinds 18
 feature rowConfirm 19
 feature search 20
+feature lyricsOffset 21
 enum SOURCE 0 local
 enum SOURCE 1 phone
 enum OUTPUT 0 wired
@@ -420,6 +422,7 @@ tag LYR_GET.reply 3 total u32 one
 tag LYR_GET.reply 4 offset u32 one
 tag LYR_GET.reply 5 more bool one
 tag LYR_GET.reply 6 line LyrLine list
+tag LYR_GET.reply 7 offsetMs i32 one
 msg ART_PICK 0x3a dev req
 tag ART_PICK 1 name str one
 tag ART_PICK 2 mbid str one
@@ -427,6 +430,10 @@ tag ART_PICK.reply 1 shown bool one
 msg IMG_TAG 0x3b app req
 tag IMG_TAG 1 name str one
 tag IMG_TAG 2 origin IMG_ORIGIN one
+msg LYR_OFFSET 0x3c app req
+tag LYR_OFFSET 1 track u64 one
+tag LYR_OFFSET 2 ms i32 one
+tag LYR_OFFSET.reply 1 ms i32 one
 tag error 1 code u8 one
 tag error 2 text str one
 tag error 3 refused str list

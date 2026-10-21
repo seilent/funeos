@@ -818,6 +818,17 @@ void App::want_lyrics()
     np_.lyrics_changed();
 }
 
+void App::card_back()
+{
+    tiles_.reload();
+    lyrics_.track = kNone;
+    bd_want_ = 0;
+    bd_crc_ = 0;
+    bd_dirty_ = true;
+    art_ready();
+    want_lyrics();
+}
+
 void App::lyrics_loaded()
 {
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
@@ -5287,6 +5298,11 @@ void App::tick(int64_t now)
     if (card_mounted() != eq_card_ && !(sys_ && sys_->card_changing())) {
         eq_card_ = card_mounted();
         eqs_.relist(eq_card_);
+    }
+    if (card_mounted() != card_in_ && !(sys_ && sys_->card_changing())) {
+        card_in_ = card_mounted();
+        if (card_in_)
+            card_back();
     }
     if (eqs_.poll()) {
         eqs_.settle();

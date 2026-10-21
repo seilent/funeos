@@ -19,6 +19,7 @@ public:
         root_ = root;
     }
     void set_library(std::shared_ptr<const Snapshot> s);
+    void reload();
     const Image* get(uint32_t album, int px);
     const Image* track(uint32_t track, int px);
     bool pump();

@@ -45,6 +45,18 @@ void TileCache::set_library(std::shared_ptr<const Snapshot> s)
         svc_->clear_requests();
 }
 
+void TileCache::reload()
+{
+    map_.clear();
+    lru_.clear();
+    bytes_ = 0;
+    sources_.clear();
+    tracks_.clear();
+    pending_.clear();
+    if (svc_)
+        svc_->clear_requests();
+}
+
 bool TileCache::source(uint32_t album, ArtSource& out)
 {
     auto it = sources_.find(album);

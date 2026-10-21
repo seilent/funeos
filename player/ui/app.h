@@ -572,6 +572,7 @@ private:
     void knob_back(int64_t now);
     void poll_player(int64_t now);
     void want_lyrics();
+    void card_back();
     void lyrics_loaded();
     void toggle_lyrics(int64_t now);
     void undo_lyrics();
@@ -723,7 +724,7 @@ private:
     HistoryPage history_;
     EqPage eq_;
     EqStore eqs_;
-    bool eq_sent_ = false, eq_sent_on_ = false, eq_card_ = false;
+    bool eq_sent_ = false, eq_sent_on_ = false, eq_card_ = false, card_in_ = true;
     EqProfileI eq_sent_p_;
     Saver saver_;
     int64_t last_input_ = 0;

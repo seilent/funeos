@@ -47,14 +47,9 @@
 #include <asm/addrspace.h>
 #include <soc/gpio.h>
 
-// Exported by utils.ko.
 extern int gpio_set_func(int gpio, int func);
 extern char *gpio_to_str(int gpio, char *buf);
 extern u64 local_clock_us(void);
-extern void __assert(const char *expr, const char *file, int line, const char *func);
-
-#define AIC_ASSERT(x) \
-	do { if (!(x)) __assert(#x, __FILE__, __LINE__, __func__); } while (0)
 
 // --- registers --------------------------------------------------------------
 
@@ -317,21 +312,31 @@ static void m_gpio_free(int gpio)
 	gpio_status &= ~(1 << (gpio & 31));
 }
 
-static void aic_clk_start(const char *name, unsigned long rate)
+static int aic_clk_start(const char *name, unsigned long rate)
 {
 	struct clk *clk = clk_get(NULL, name);
+	int ret;
 
-	BUG_ON(IS_ERR(clk));
-	clk_set_rate(clk, rate);
-	clk_prepare_enable(clk);
-	clk_put(clk);
+	if (IS_ERR(clk)) {
+		ret = PTR_ERR(clk);
+	} else {
+		clk_set_rate(clk, rate);
+		ret = clk_prepare_enable(clk);
+		clk_put(clk);
+	}
+	if (ret)
+		pr_err("AIC: clock %s failed %d\n", name, ret);
+	return ret;
 }
 
 static void aic_clk_stop(const char *name)
 {
 	struct clk *clk = clk_get(NULL, name);
 
-	BUG_ON(IS_ERR(clk));
+	if (IS_ERR(clk)) {
+		pr_err("AIC: clock %s stop failed %ld\n", name, PTR_ERR(clk));
+		return;
+	}
 	clk_disable_unprepare(clk);
 	clk_put(clk);
 }
@@ -589,13 +594,15 @@ static dma_addr_t get_dma_addr(struct dma_chan *chan, dma_addr_t start, size_t s
 	return start;
 }
 
-// Coherent memory as a KSEG0 address.
 static void *m_dma_alloc_coherent(size_t size)
 {
 	dma_addr_t handle;
 	void *mem = dma_alloc_coherent(NULL, size, &handle, GFP_KERNEL);
 
-	AIC_ASSERT(mem);
+	if (!mem) {
+		pr_err("AIC: no coherent memory for %zu bytes\n", size);
+		return NULL;
+	}
 	return (void *)CKSEG0ADDR(mem);
 }
 
@@ -1032,8 +1039,11 @@ static int aic_hw_params(struct snd_pcm_substream *substream, struct snd_pcm_hw_
 	if (div & 1)
 		div--;
 	s->div = div;
-	for (i = 0; i < ARRAY_SIZE(aic_tx_clk_table); i++)
-		aic_clk_start(clks[i], mclk);
+	for (i = 0; i < ARRAY_SIZE(aic_tx_clk_table); i++) {
+		ret = aic_clk_start(clks[i], mclk);
+		if (ret)
+			goto out;
+	}
 
 	ret = 0;
 	if (playback) {
@@ -1194,12 +1204,12 @@ static int aic_dma_pcm_close(struct snd_pcm_substream *substream)
 	return 0;
 }
 
-// Plays aic_send_invalid_data_time_ms of silence, one period long, to
-// settle the line before the first playback.
-static void aic_send_invalid_data(struct aic_stream *s)
+static int aic_send_invalid_data(struct aic_stream *s)
 {
 	void *mem = m_dma_alloc_coherent(s->period_frames);
 
+	if (!mem)
+		return -ENOMEM;
 	memset(mem, 0, s->period_frames);
 	dma_cache_sync(NULL, mem, s->period_frames, DMA_TO_DEVICE);
 	mutex_lock(&s->mutex);
@@ -1216,6 +1226,7 @@ static void aic_send_invalid_data(struct aic_stream *s)
 	m_dma_free_coherent(mem, s->period_frames);
 	if (!aic_if_send_invalid_data_everytime)
 		aic_if_send_invalid_data = 0;
+	return 0;
 }
 
 static int aic_dma_pcm_hw_params(struct snd_pcm_substream *substream,
@@ -1260,12 +1271,21 @@ static int aic_dma_pcm_hw_params(struct snd_pcm_substream *substream,
 		return ret;
 
 	if (playback) {
-		if (aic_if_send_invalid_data)
-			aic_send_invalid_data(s);
+		if (aic_if_send_invalid_data) {
+			ret = aic_send_invalid_data(s);
+			if (ret) {
+				snd_pcm_lib_free_pages(substream);
+				return ret;
+			}
+		}
 		s->dma_area = (void *)CKSEG0ADDR(substream->dma_buffer.area);
 	} else {
 		s->area = (void *)CKSEG0ADDR(substream->dma_buffer.area);
 		s->dma_area = m_dma_alloc_coherent(s->buf_bytes);
+		if (!s->dma_area) {
+			snd_pcm_lib_free_pages(substream);
+			return -ENOMEM;
+		}
 	}
 
 	s->period_ns = period_ns;
@@ -1382,12 +1402,26 @@ static int aic_probe(struct platform_device *pdev)
 	int i, ret;
 
 	gate = clk_get(NULL, "gate_audio");
+	if (IS_ERR(gate)) {
+		pr_err("AIC: clock gate_audio failed %ld\n", PTR_ERR(gate));
+		return PTR_ERR(gate);
+	}
+	ret = clk_prepare_enable(gate);
+	if (ret) {
+		pr_err("AIC: clock gate_audio failed %d\n", ret);
+		clk_put(gate);
+		return ret;
+	}
 	aic_dev.gate = gate;
-	BUG_ON(IS_ERR(gate));
-	clk_prepare_enable(gate);
 	for (i = 0; i < ARRAY_SIZE(aic_tx_clk_table); i++) {
-		aic_clk_start(aic_tx_clk_table[i], AIC_CLK_RATE);
-		aic_clk_start(aic_rx_clk_table[i], AIC_CLK_RATE);
+		ret = aic_clk_start(aic_tx_clk_table[i], AIC_CLK_RATE);
+		if (ret)
+			goto clk_err;
+		ret = aic_clk_start(aic_rx_clk_table[i], AIC_CLK_RATE);
+		if (ret) {
+			aic_clk_stop(aic_tx_clk_table[i]);
+			goto clk_err;
+		}
 	}
 
 	aic_dev.dev = &pdev->dev;
@@ -1427,6 +1461,16 @@ static int aic_probe(struct platform_device *pdev)
 	if (ret)
 		panic("AIC: aic snd_soc_register_platform failed ret = %d!\n", ret);
 	return 0;
+
+clk_err:
+	while (i--) {
+		aic_clk_stop(aic_tx_clk_table[i]);
+		aic_clk_stop(aic_rx_clk_table[i]);
+	}
+	clk_disable_unprepare(gate);
+	clk_put(gate);
+	aic_dev.gate = NULL;
+	return ret;
 }
 
 static int aic_remove(struct platform_device *pdev)

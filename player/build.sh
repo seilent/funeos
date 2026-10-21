@@ -543,7 +543,8 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     bt:500:headphones:headphones:empty bt:500:headphones:headphones:row bt:500:headphones:headphones:open:found
     bt:500:headphones:headphones:open:foundmany bt:500:headphones:headphones:open:found:long
     bt:500:headphones:headphones:open:found:pairing bt:500:headphones:headphones:open:found:failed
-    bt:500:headphones:headphones:open:empty bt:500:headphones:off bt:150:headphones:t5
+    bt:500:headphones:headphones:open:empty bt:500:headphones:off bt:150:headphones:t5 bt:500:headphones:headphones:idle
+    suspendbt:0 suspendbt:0:phone
     bt:450:pairing:t5 bt:500:phone:start bt:500:phone:start:long btsheet:500 btnp:1000 btnp:1000:nodur btnp:1000:art btnp:1000:artother
     btnp:1000:long btnp:1000:paused:shuffle:one btvar:150:in btvar:450:in btvar:200:out btvar:600:out bttoast:150
     bttoast:2000 btwrong:1000 btguard:500 btguard:500:headphones bteq:500 bteq:500:custom bteq:500:file bteq:500:band
@@ -675,6 +676,9 @@ large_list=()
     eqkbd:500:refused eqkbd:500:offgrid eqkbd:500:graphic eqkbd:500:wide saver:500 bt:500:phone:active bt:500:phone:long:active
     bt:500:pairing:none bt:500:pairing:open bt:400:pairing:pulse bt:500:pairing:none:companion
     bt:500:pairing:open:companion bt:400:pairing:pulse:companion bt:500:headphones:headphones:many bt:500:headphones:headphones:open:foundmany bteq:500 bteq:500:band
+    bt:500:headphones:headphones bt:500:headphones:headphones:idle bt:500:headphones:headphones:active
+    bt:500:headphones:headphones:open bt:500:headphones:headphones:open:found bt:500:headphones:headphones:open:found:failed
+    bt:500:headphones:headphones:open:found:long suspendbt:0
     bteq:500:edit bteq:500:graphic bteq:500:headphones bteq:500:saved bteq:500:delete bteq:500:rename bteq:500:type bt:500:settings bt:500:settings:pending:aptx bt:500:settings:headphones:ldac bt:500:settings:edit bttoast:2000 pledit:500:many pledit:500:delete songdel:500:sheet songdel:500:long plview:500
     plview:500:sheet props:500:flac props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:end nav:500:hub
     nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard kb:500:kana kb:500:kanapetal "${wifi_list[@]}")

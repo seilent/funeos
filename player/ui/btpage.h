@@ -155,7 +155,6 @@ private:
     BtPhone phone_;
     Swap state_swap_;
     std::map<std::string, Swap> head_swaps_;
-    std::map<std::string, int64_t> head_pulse_;
     int64_t ring_pulse_ = -1000000;
     int phone_focus_ = 0;
     Tween bar_y_, bar_h_;
@@ -163,9 +162,6 @@ private:
     ListView list_;
     PairingDraw pairing_;
     Press press_, phone_press_;
-    Coverage arc_[kPressSteps + 1];
-    uint32_t arc_have_ = 0;
-    int arc_sweep_ = -1, arc_stroke_ = -1, arc_size_ = -1;
     EqPane eq_;
     EqStore* eqs_ = nullptr;
     int drawn_secs_ = -1;

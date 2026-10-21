@@ -43,10 +43,6 @@ void BtPage::Rows::fill(int row, Row& out) const
     out.primary = h.name;
     out.secondary = h.state;
     out.bold = true;
-    out.ring = true;
-    out.glyph = "bluetooth";
-    out.ring_toggle = !h.search;
-    out.ring_on = h.connected;
 }
 
 uint64_t BtPage::Rows::key(int row, int) const { return v[(size_t)row].search ? 1 : hash_path(v[(size_t)row].path) + 1; }
@@ -119,10 +115,6 @@ void BtPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
 {
     BtPhone was = phone_;
     bool had_window = m_.window == BtWindow::Receiver;
-    std::map<std::string, bool> head_was;
-    for (const HRow& h : rows_.v)
-        if (!h.search)
-            head_was[h.path] = h.connected;
     m_ = m;
     present_ = present;
     down_ = bt_down(m_, present_, lost);
@@ -138,11 +130,6 @@ void BtPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
     if (phone_.active && !was.active)
         phone_focus_ = 1;
     build(now);
-    for (const HRow& h : rows_.v) {
-        auto it = head_was.find(h.path);
-        if (!h.search && h.connected && it != head_was.end() && !it->second)
-            head_pulse_[h.path] = now;
-    }
     if (had_window && m_.window == BtWindow::None && phone_.connected && pivot_ == Pairing) {
         if (visible_) {
             switch_pivot(Phone, now);
@@ -223,8 +210,6 @@ void BtPage::build(int64_t now)
     for (auto it = head_swaps_.begin(); it != head_swaps_.end();)
         it = std::any_of(v.begin(), v.end(), [&](const HRow& h) { return h.path == it->first; }) ? std::next(it)
                                                                                                  : head_swaps_.erase(it);
-    for (auto it = head_pulse_.begin(); it != head_pulse_.end();)
-        it = now - it->second < ms_of(tok::motion_pulse_t4) ? std::next(it) : head_pulse_.erase(it);
     rows_changed_ = v != rows_.v;
     if (rows_changed_) {
         uint64_t key = list_.model() && list_.model()->count() ? list_.focus_key() : 0;
@@ -503,14 +488,9 @@ void BtPage::draw_headphones(Canvas& c, int64_t now, bool hide_focus)
         int top = px64((pos64)l.top() + (pos64)r * l.pitch() - l.offset());
         Row row = l.slot(r);
         const HRow& h = rows_.v[(size_t)r];
-        if (h.search && m_.window == BtWindow::Source && !down_) {
-            row.arc = 360 * bt_seconds(m_, now) / (tok::bt_discoverS >> kFxBits);
+        if (h.search && m_.window == BtWindow::Source && !down_)
             row.secondary = "searching " + std::to_string(bt_seconds(m_, now));
-        }
         if (!h.search) {
-            auto p = head_pulse_.find(h.path);
-            if (p != head_pulse_.end())
-                row.ring_scale = pulse_scale(p->second, now);
             auto s = head_swaps_.find(h.path);
             if (s != head_swaps_.end() && s->second.at >= 0)
                 row.secondary = s->second.shown;
@@ -518,21 +498,6 @@ void BtPage::draw_headphones(Canvas& c, int64_t now, bool hide_focus)
         fx a = l.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim);
         bool focused = !hide_focus && r == l.focus_row();
         fx ps = l.press_draw(r, 0, now);
-        if (row.arc > 0 && ps != kOne) {
-            int stroke = px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle), step = press_step(ps);
-            int d = px(sz().rowRing);
-            if (row.arc != arc_sweep_ || stroke != arc_stroke_ || d != arc_size_) {
-                arc_have_ = 0;
-                arc_sweep_ = row.arc;
-                arc_stroke_ = stroke;
-                arc_size_ = d;
-            }
-            if (!(arc_have_ >> step & 1)) {
-                arc_coverage(d, stroke, tok::ringArcStart >> kFxBits, row.arc, arc_[step], ps);
-                arc_have_ |= 1u << step;
-            }
-            row.arc_cv = &arc_[step];
-        }
         if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, focused, ps))
             retry_ = true;
     }
@@ -625,9 +590,6 @@ bool BtPage::animating(int64_t now) const
         return true;
     for (const auto& h : head_swaps_)
         if (h.second.at >= 0)
-            return true;
-    for (const auto& h : head_pulse_)
-        if (now - h.second < ms_of(tok::motion_pulse_t4))
             return true;
     if (pivot_ != Eq && m_.window != BtWindow::None && bt_seconds(m_, now) != drawn_secs_)
         return true;

@@ -94,6 +94,7 @@ Touch, on both devices:
 | Tap | Select |
 | Swipe left or right on now playing | Next or previous track |
 | Swipe left or right on a page with pivots | Next or previous pivot |
+| Swipe right on home | Quickplay. Swipe left to go back |
 | Progress line on now playing | Tap or drag to seek |
 | Play ring on home | Shuffle the library |
 | Heart on now playing | Add or remove the favorite |

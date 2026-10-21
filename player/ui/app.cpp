@@ -291,8 +291,7 @@ void App::draw_pan(int64_t now, Presenter& p)
     pan_moving_ = false;
     front_dirty_ = true;
     if (qp_front_) {
-        project_sprite(layer_[1].surface(), kScreen, menu_projection(kOne), tok::color_bg, menu_sprite_);
-        menu_stale_ = false;
+        menu_stale_ = true;
     } else {
         peek_stale_ = true;
         full_ = true;
@@ -6927,6 +6926,8 @@ bool App::swipe_ok()
 {
     if (phase_ == Phase::Np)
         return !np_.seeking();
+    if (phase_ == Phase::Home)
+        return !pan_moving_ && (qp_front_ || prefs().quickplay);
     if (phase_ != Phase::Page || !pivot_page(top()))
         return false;
     EqPane* q = eq_pane();
@@ -6973,6 +6974,10 @@ void App::swipe_act(Swipe s, int64_t now)
         np_skip({d > 0 ? Ev::Next : Ev::Prev, now}, now);
     else if (phase_ == Phase::Page && pivot_page(top()))
         switch_pivot_of(top(), d, now);
+    else if (phase_ == Phase::Home) {
+        pending_home_ = 0;
+        home_pan(d, now);
+    }
 }
 
 void App::home_pan(int d, int64_t now)

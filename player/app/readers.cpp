@@ -116,7 +116,7 @@ void Readers::release(int r)
             eq->hold(false);
         return;
     case kArt:
-        art->hold(false, HoldKind::Release, left_);
+        art->hold(false, HoldKind::Release, left_, left_ && same_);
         left_ = false;
         if (favs)
             favs->reread(art);
@@ -185,6 +185,39 @@ void Readers::card_dir(const std::string& name)
     if (!stopped)
         art->set_card_dir(prefix + name);
 }
+
+namespace {
+
+CardId card_of(const FatVolume& v, const std::string& cid)
+{
+    CardId c;
+    c.fs = v.fs;
+    c.label = v.label;
+    c.cid = cid;
+    c.serial = v.serial;
+    c.has_serial = v.has_serial;
+    c.sectors = v.sectors;
+    return c;
+}
+
+}
+
+void Readers::card_ident(const FatVolume* v, const std::string& cid)
+{
+    CardReq r;
+    if (v) {
+        r.present = true;
+        r.id = card_of(*v, cid);
+        std::string key = card_key(r.id) + " " + r.id.cid;
+        same_ = key == card_;
+        card_ = key;
+    }
+    library->card(r);
+}
+
+void Readers::card_mounted(const std::string& names, bool canonical) { library->mounted(names, canonical); }
+
+void Readers::card_formatted(const FatVolume& v, const std::string& cid) { library->formatted(card_of(v, cid)); }
 
 void Readers::pause_at(SdStep s)
 {

@@ -150,8 +150,9 @@ void App::start(int64_t now)
 
 void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest,
                       std::shared_ptr<const Folders> folders, const AlbumMoves& moves,
-                      std::shared_ptr<const SearchIndex> search)
+                      std::shared_ptr<const SearchIndex> search, const CardView& card)
 {
+    pending_card_ = card;
     pending_search_ = std::move(search);
     pending_moves_.insert(pending_moves_.end(), moves.begin(), moves.end());
     pending_ = std::move(s);
@@ -827,6 +828,36 @@ void App::card_back()
     bd_dirty_ = true;
     art_ready();
     want_lyrics();
+}
+
+std::string App::card_status() const
+{
+    if (!sys_ || sys_->mounted() || sys_->exported() || sys_->formatting() || sys_->card_changing())
+        return "";
+    return sys_->card_out() ? "no card" : "card error";
+}
+
+void App::card_gone(int64_t now)
+{
+    auto music = [](PageId p) {
+        return p == PageId::Artist || p == PageId::Album || p == PageId::List || p == PageId::Search;
+    };
+    if (stack_.empty() || !music(top())) {
+        gone_pop_ = false;
+        return;
+    }
+    if (phase_ != Phase::Page || over_ != Over::None || !page_settled())
+        return;
+    gone_pop_ = false;
+    size_t i = stack_.size() - 1;
+    while (i > 0 && music(stack_[i - 1]))
+        i--;
+    if (i > 0) {
+        pd_page(stack_[i - 1], now);
+        return;
+    }
+    stack_.erase(stack_.begin(), stack_.end() - 1);
+    pop_page(now);
 }
 
 void App::lyrics_loaded()
@@ -4067,6 +4098,10 @@ void App::transport(const Event& e, int64_t now)
 {
     if (!player_)
         return;
+    if (!player_->card_ready() && !(e.kind == Ev::Play && player_->playing())) {
+        toast_.show(now, kCardUnavailable, "");
+        return;
+    }
     if (e.kind == Ev::Play)
         player_->toggle();
     else if (e.kind == Ev::Prev || e.kind == Ev::PlayPrev)
@@ -5295,15 +5330,34 @@ void App::tick(int64_t now)
         eq_changed(now);
     if (eqs_.settle())
         apply_eq();
-    if (card_mounted() != eq_card_ && !(sys_ && sys_->card_changing())) {
+    uint32_t mounts = sys_ ? sys_->mounts() : 0;
+    bool settled = !(sys_ && sys_->card_changing());
+    if ((card_mounted() != eq_card_ || mounts != mounts_seen_) && settled) {
         eq_card_ = card_mounted();
         eqs_.relist(eq_card_);
     }
-    if (card_mounted() != card_in_ && !(sys_ && sys_->card_changing())) {
-        card_in_ = card_mounted();
-        if (card_in_)
-            card_back();
+    if (mounts != mounts_seen_ && settled) {
+        mounts_seen_ = mounts;
+        back_wait_ = true;
+        back_gen_ = card_gen_ ? card_gen_() : 0;
     }
+    if (back_wait_ && !pending_ && lib_gen_ >= back_gen_ && settled) {
+        back_wait_ = false;
+        card_back();
+    }
+    std::string status = card_status();
+    if (status != status_) {
+        status_ = status;
+        hub_.set_status(status);
+        playlists_.set_status(status);
+        history_.set_status(status);
+        queue_.set_status(status);
+        qp_.set_status(status);
+        qp_dirty();
+        gone_pop_ = !status.empty();
+    }
+    if (gone_pop_)
+        card_gone(now);
     if (eqs_.poll()) {
         eqs_.settle();
         apply_eq();
@@ -6400,6 +6454,19 @@ void App::frame(int64_t now, Presenter& p)
         } else {
             album_.release(now);
         }
+        if (pending_card_.gen && (pending_card_.dir != card_dir_ || pending_card_.adopted)) {
+            card_dir_ = pending_card_.dir;
+            if (marks_)
+                marks_->attach_card(card_dir_);
+            if (favs_)
+                favs_->attach_card(card_dir_);
+            pled_.attach_card(card_dir_);
+            if (player_)
+                player_->attach_card(card_dir_, pending_card_.adopted);
+        }
+        lib_gen_ = pending_card_.gen;
+        if (marks_)
+            marks_->move_albums(pending_moves_);
         pending_moves_.clear();
         queue_.set_library(pending_, now);
         playlists_.set_library(pending_, now);
@@ -6417,7 +6484,7 @@ void App::frame(int64_t now, Presenter& p)
         newest_ = std::move(pending_newest_);
         history_.refresh(marks_, newest_, now);
         rebuild_quickplay();
-        if (marks_ && hub_.library()->tracks() > 0)
+        if (marks_ && hub_.library()->tracks() > 0 && (!pending_card_.gen || pending_card_.scanned))
             for (Pin pin : std::vector<Pin>(qp_.unresolved()))
                 marks_->pin(pin.kind, pin.key, false);
         page_full_ = true;
@@ -6716,6 +6783,10 @@ void App::set_bt_sending(bool sending)
 
 void App::local_play(std::function<void(int64_t)> f, int64_t now)
 {
+    if (player_ && !player_->card_ready()) {
+        toast_.show(now, kCardUnavailable, "");
+        return;
+    }
     if (guard_.request(phone_.active, now)) {
         held_play_ = nullptr;
         f(now);
@@ -7273,6 +7344,8 @@ LinkSig App::link_sig(int64_t now) const
     if (sys_) {
         s.battery = std::min(sys_->battery(), 100);
         s.charging = sys_->charging();
+        namespace c = proto::val::CARD;
+        s.card = sys_->mounted() ? c::ready : sys_->card_out() ? c::out : card_status().empty() ? c::busy : c::error;
     }
     s.output = phone_.active ? proto::val::OUTPUT::phoneReceiver
                              : bt_sending_ ? proto::val::OUTPUT::btHeadset : proto::val::OUTPUT::wired;
@@ -7368,6 +7441,8 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at) con
         w.u32(t::lyricsCrc, s.lyrics_crc);
     if (s.favorite >= 0)
         w.flag(t::favorite, s.favorite != 0);
+    if (s.card >= 0)
+        w.u8(t::card, (uint8_t)s.card);
     return s;
 }
 

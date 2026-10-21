@@ -1,0 +1,60 @@
+#pragma once
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace fd {
+
+class Persist;
+
+constexpr const char* kCardsDir = "cards";
+constexpr const char* kCardIdFile = "card.id";
+constexpr const char* kSpotFile = "spot.json";
+constexpr const char* kLegacySpot = "legacy.spot";
+constexpr size_t kCardSample = 16, kCardSampleHits = 12;
+
+extern const char* const kCardFiles[9];
+
+struct CardId {
+    std::string fs, label, cid, names;
+    uint32_t serial = 0;
+    bool has_serial = false;
+    uint64_t sectors = 0, used = 0;
+};
+
+std::string card_key(const CardId& c);
+bool card_same(const CardId& a, const CardId& b);
+std::string card_text(const CardId& c);
+bool card_parse(const std::string& text, CardId& c);
+int card_sample(const std::string& dir, const std::string& card_root);
+
+class CardStore {
+public:
+    void attach(const std::string& data_dir, Persist* p);
+    void keep_spot();
+    const std::string& root() const { return root_; }
+    std::string find(const CardId& c) const;
+    bool read(const std::string& dir, CardId& c) const;
+    bool claim(const std::string& dir, CardId& c);
+    void finish_tmp();
+    bool adopt(const std::string& dir, const CardId& c, const std::string& card_root);
+    void prune(const std::string& keep);
+    void drop(const CardId& c);
+    void wipe(const std::string& dir);
+    void tidy();
+    std::function<uint64_t()> free_bytes;
+    uint64_t floor = 4u << 20, margin = 2u << 20;
+
+private:
+    std::vector<std::string> entries() const;
+    bool move_in(const std::string& from, const std::string& to, bool spot);
+    std::string orphan_name() const;
+    void remove(const std::string& dir);
+
+    std::string data_, root_, spot_;
+    Persist* persist_ = nullptr;
+    std::vector<std::string> gone_;
+};
+
+}

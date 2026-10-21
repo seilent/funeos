@@ -59,6 +59,13 @@ public:
     bool animating(int64_t now) const;
     virtual bool idle(int64_t now) const;
     void invalidate() { dirty_ = true; }
+    void set_status(const std::string& s)
+    {
+        if (s != status_)
+            dirty_ = true;
+        status_ = s;
+    }
+    const std::string& status() const { return status_; }
     virtual void playing_changed()
     {
         pane().invalidate();
@@ -94,11 +101,13 @@ protected:
     void draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused, int64_t swap_e = 1 << 30,
                    fx press = kOne);
     Act list_touch(const Event& e, int64_t now, int& row);
+    void draw_card_status(Canvas& c, pos64 top);
 
     Fonts& fonts_;
     TileCache& tiles_;
     GlyphCache& glyphs_;
     std::shared_ptr<const Snapshot> snap_;
+    std::string status_;
     bool dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;

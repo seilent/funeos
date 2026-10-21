@@ -199,8 +199,10 @@ public:
     void back(int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest = {},
                      std::shared_ptr<const Folders> folders = nullptr, const AlbumMoves& moves = {},
-                     std::shared_ptr<const SearchIndex> search = nullptr);
+                     std::shared_ptr<const SearchIndex> search = nullptr, const CardView& card = {});
     bool library_pending() const { return pending_ != nullptr; }
+    void set_card_gen(std::function<uint32_t()> f) { card_gen_ = std::move(f); }
+    const std::string& card_dir() const { return card_dir_; }
     void art_ready()
     {
         hub_.invalidate();
@@ -573,6 +575,8 @@ private:
     void poll_player(int64_t now);
     void want_lyrics();
     void card_back();
+    std::string card_status() const;
+    void card_gone(int64_t now);
     void lyrics_loaded();
     void toggle_lyrics(int64_t now);
     void undo_lyrics();
@@ -724,7 +728,12 @@ private:
     HistoryPage history_;
     EqPage eq_;
     EqStore eqs_;
-    bool eq_sent_ = false, eq_sent_on_ = false, eq_card_ = false, card_in_ = true;
+    bool eq_sent_ = false, eq_sent_on_ = false, eq_card_ = false, back_wait_ = false;
+    uint32_t mounts_seen_ = 0, back_gen_ = 0, lib_gen_ = 0;
+    CardView pending_card_;
+    std::string card_dir_, status_;
+    bool gone_pop_ = false;
+    std::function<uint32_t()> card_gen_;
     EqProfileI eq_sent_p_;
     Saver saver_;
     int64_t last_input_ = 0;

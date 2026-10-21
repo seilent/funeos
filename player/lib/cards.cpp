@@ -1,0 +1,432 @@
+#include "cards.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <unistd.h>
+
+#include "../core/log.h"
+#include "index.h"
+#include "persist.h"
+#include "util.h"
+
+namespace fd {
+
+const char* const kCardFiles[9] = {"library.bin", "playlists.bin", "scan.inflight", "scan.skip", "history.bin",
+                                   "pins.bin",    "queue.bin",     kSpotFile,       "paths.bin"};
+
+namespace {
+
+bool exists(const std::string& p) { return access(p.c_str(), F_OK) == 0; }
+
+uint64_t size_of(const std::string& p)
+{
+    struct stat st;
+    return stat(p.c_str(), &st) == 0 ? (uint64_t)st.st_size : 0;
+}
+
+std::vector<std::string> names_in(const std::string& dir, bool dirs)
+{
+    std::vector<std::string> out;
+    DIR* d = opendir(dir.c_str());
+    if (!d)
+        return out;
+    while (dirent* e = readdir(d)) {
+        if (e->d_name[0] == '.')
+            continue;
+        struct stat st;
+        std::string p = dir + "/" + e->d_name;
+        if (stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode) == dirs)
+            out.push_back(e->d_name);
+    }
+    closedir(d);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+bool ends_with(const std::string& s, const char* tail)
+{
+    size_t n = strlen(tail);
+    return s.size() >= n && s.compare(s.size() - n, n, tail) == 0;
+}
+
+uint64_t tree_bytes(const std::string& dir)
+{
+    uint64_t n = 0;
+    for (const std::string& f : names_in(dir, false))
+        n += size_of(dir + "/" + f);
+    return n;
+}
+
+void rm_flat(const std::string& dir)
+{
+    for (const std::string& f : names_in(dir, false))
+        ::unlink((dir + "/" + f).c_str());
+    if (::rmdir(dir.c_str()) != 0 && errno != ENOENT)
+        fprintf(stderr, "funeos: cards: remove %s: %s\n", dir.c_str(), strerror(errno));
+    fsync_dir(dir_of(dir));
+}
+
+bool line_of(const std::string& text, const char* key, std::string& out)
+{
+    std::string k = std::string(key) + " ";
+    for (size_t a = 0; a < text.size();) {
+        size_t b = text.find('\n', a);
+        if (b == std::string::npos)
+            b = text.size();
+        if (text.compare(a, k.size(), k) == 0) {
+            out = text.substr(a + k.size(), b - a - k.size());
+            return true;
+        }
+        if (b - a == k.size() - 1 && text.compare(a, k.size() - 1, key) == 0) {
+            out.clear();
+            return true;
+        }
+        a = b + 1;
+    }
+    return false;
+}
+
+}
+
+std::string card_key(const CardId& c)
+{
+    if (c.fs.empty())
+        return "noid";
+    char b[32];
+    uint32_t h = (uint32_t)hash64(c.fs + " " + std::to_string(c.sectors) + " " + c.cid);
+    if (c.has_serial)
+        snprintf(b, sizeof b, "%08x-%08x", c.serial, h);
+    else
+        snprintf(b, sizeof b, "none-%08x", h);
+    return b;
+}
+
+bool card_same(const CardId& a, const CardId& b)
+{
+    return a.fs == b.fs && a.has_serial == b.has_serial && (!a.has_serial || a.serial == b.serial) &&
+           a.sectors == b.sectors && a.cid == b.cid;
+}
+
+std::string card_text(const CardId& c)
+{
+    char serial[16] = "none";
+    if (c.has_serial)
+        snprintf(serial, sizeof serial, "%08x", c.serial);
+    return "fs " + c.fs + "\nserial " + serial + "\nsectors " + std::to_string(c.sectors) + "\ncid " + c.cid +
+           "\nlabel " + c.label + "\nnames " + c.names + "\nused " + std::to_string(c.used) + "\n";
+}
+
+bool card_parse(const std::string& text, CardId& c)
+{
+    std::string serial, sectors, used;
+    c = CardId{};
+    if (!line_of(text, "fs", c.fs) || !line_of(text, "serial", serial) || !line_of(text, "sectors", sectors))
+        return false;
+    line_of(text, "cid", c.cid);
+    line_of(text, "label", c.label);
+    line_of(text, "names", c.names);
+    line_of(text, "used", used);
+    c.has_serial = serial != "none";
+    c.serial = c.has_serial ? (uint32_t)strtoul(serial.c_str(), nullptr, 16) : 0;
+    c.sectors = strtoull(sectors.c_str(), nullptr, 10);
+    c.used = strtoull(used.c_str(), nullptr, 10);
+    return true;
+}
+
+int card_sample(const std::string& dir, const std::string& card_root)
+{
+    std::string path = dir + "/" + kPathsFile;
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    uint8_t h[24];
+    uint64_t stamp = 0;
+    bool head = pread(fd, h, sizeof h, 0) == (ssize_t)sizeof h;
+    if (head)
+        memcpy(&stamp, h + 16, 8);
+    PathsReader r;
+    std::vector<uint32_t> offs;
+    PathRec rec;
+    uint32_t off;
+    if (head && r.open(path, stamp))
+        while (r.next(rec, off))
+            offs.push_back(off);
+    size_t n = std::min(kCardSample, offs.size()), hits = 0;
+    bool unsure = false;
+    for (size_t i = 0; i < n && !unsure; i++) {
+        struct stat st;
+        if (!read_path_rec(fd, offs[i * offs.size() / n], rec))
+            continue;
+        if (stat((card_root + "/" + rec.path).c_str(), &st) != 0)
+            unsure = errno != ENOENT && errno != ENOTDIR;
+        else if ((int64_t)st.st_mtime == rec.mtime && (int64_t)st.st_size == rec.size)
+            hits++;
+    }
+    ::close(fd);
+    if (!n)
+        return -1;
+    if (unsure)
+        return -2;
+    return hits * kCardSample >= kCardSampleHits * n ? 1 : 0;
+}
+
+void CardStore::attach(const std::string& data_dir, Persist* p)
+{
+    data_ = data_dir;
+    root_ = data_dir + "/" + kCardsDir;
+    persist_ = p;
+    if (!free_bytes)
+        free_bytes = [d = data_]() -> uint64_t {
+            struct statvfs v;
+            return statvfs(d.c_str(), &v) == 0 ? (uint64_t)v.f_bavail * v.f_frsize : UINT64_MAX;
+        };
+}
+
+void CardStore::keep_spot()
+{
+    std::vector<uint8_t> b;
+    std::string kept = root_ + "/" + kLegacySpot;
+    spot_.clear();
+    if (!exists(data_ + "/queue.bin")) {
+        ::unlink(kept.c_str());
+        return;
+    }
+    if (read_file(kept, b, 4096) || read_file(data_ + "/state.json", b, 4096))
+        spot_.assign(b.begin(), b.end());
+    if (!spot_.empty() && !exists(kept) && (!mkdirs(root_) || !write_atomic(kept, spot_.data(), spot_.size())))
+        fprintf(stderr, "funeos: cards: %s not written\n", kept.c_str());
+}
+
+bool CardStore::read(const std::string& dir, CardId& c) const
+{
+    std::vector<uint8_t> b;
+    return read_file(dir + "/" + kCardIdFile, b, 4096) && card_parse(std::string(b.begin(), b.end()), c);
+}
+
+std::string CardStore::find(const CardId& c) const
+{
+    std::string key = card_key(c);
+    if (c.fs.empty())
+        return root_ + "/" + key;
+    for (int n = 1; n < 100; n++) {
+        std::string d = root_ + "/" + key + (n > 1 ? "-" + std::to_string(n) : "");
+        CardId have;
+        if (!exists(d) || !exists(d + "/" + kCardIdFile) || (read(d, have) && card_same(have, c)))
+            return d;
+    }
+    return root_ + "/" + key + "-99";
+}
+
+std::vector<std::string> CardStore::entries() const
+{
+    std::vector<std::string> out;
+    for (const std::string& e : names_in(root_, true))
+        if (!ends_with(e, ".tmp"))
+            out.push_back(e);
+    return out;
+}
+
+bool CardStore::claim(const std::string& dir, CardId& c)
+{
+    uint64_t used = 0;
+    for (const std::string& e : entries()) {
+        CardId o;
+        if (read(root_ + "/" + e, o))
+            used = std::max(used, o.used);
+    }
+    c.used = used + 1;
+    std::string text = card_text(c);
+    if (!mkdirs(dir) || !write_atomic(dir + "/" + kCardIdFile, text.data(), text.size())) {
+        fprintf(stderr, "funeos: cards: %s/%s not written\n", dir.c_str(), kCardIdFile);
+        return false;
+    }
+    return true;
+}
+
+bool CardStore::move_in(const std::string& from, const std::string& to, bool spot)
+{
+    bool moved = false;
+    if (spot && exists(from + "/queue.bin") && !exists(from + "/" + kSpotFile) && !spot_.empty())
+        write_atomic(to + "/" + kSpotFile, spot_.data(), spot_.size());
+    if (spot && exists(from + "/" + kLibFile) && !exists(from + "/queue.bin")) {
+        ::unlink((to + "/queue.bin").c_str());
+        ::unlink((to + "/" + kSpotFile).c_str());
+    }
+    for (const char* f : kCardFiles) {
+        std::string a = from + "/" + f, b = to + "/" + f;
+        if (!exists(a))
+            continue;
+        if (::rename(a.c_str(), b.c_str()) == 0)
+            moved = true;
+        else
+            fprintf(stderr, "funeos: cards: move %s: %s\n", a.c_str(), strerror(errno));
+    }
+    if (spot && !exists(from + "/queue.bin"))
+        ::unlink((root_ + "/" + kLegacySpot).c_str());
+    fsync_dir(to);
+    fsync_dir(from);
+    return moved;
+}
+
+std::string CardStore::orphan_name() const
+{
+    for (int n = 1;; n++) {
+        std::string d = root_ + "/orphan-" + std::to_string(n);
+        if (!exists(d) && !exists(d + ".tmp"))
+            return d;
+    }
+}
+
+void CardStore::finish_tmp()
+{
+    for (const std::string& e : names_in(root_, true)) {
+        if (!ends_with(e, ".tmp"))
+            continue;
+        std::string t = root_ + "/" + e, to = t.substr(0, t.size() - 4);
+        CardId id;
+        if (read(t, id) && !exists(to) && ::rename(t.c_str(), to.c_str()) == 0) {
+            fsync_dir(root_);
+            log_info("funeos: cards: %s finished\n", to.c_str());
+            continue;
+        }
+        if (read(t, id) && exists(to)) {
+            move_in(t, to, false);
+        } else {
+            for (const char* f : kCardFiles) {
+                std::string a = t + "/" + f, b = data_ + "/" + f;
+                if (exists(a) && (exists(b) || ::rename(a.c_str(), b.c_str()) != 0))
+                    ::unlink(a.c_str());
+            }
+            fsync_dir(data_);
+            fprintf(stderr, "funeos: cards: %s had no %s, files back in %s\n", t.c_str(), kCardIdFile, data_.c_str());
+        }
+        ::unlink((t + "/" + kCardIdFile).c_str());
+        rm_flat(t);
+    }
+}
+
+bool CardStore::adopt(const std::string& dir, const CardId& c, const std::string& card_root)
+{
+    auto into = [&](const std::string& from, bool spot) {
+        if (exists(dir))
+            return move_in(from, dir, spot);
+        std::string t = dir + ".tmp", text = card_text(c);
+        if (!mkdirs(t) || !write_atomic(t + "/" + kCardIdFile, text.data(), text.size()))
+            return false;
+        bool moved = move_in(from, t, spot);
+        if (::rename(t.c_str(), dir.c_str()) != 0) {
+            move_in(t, dir, false);
+            ::unlink((t + "/" + kCardIdFile).c_str());
+            rm_flat(t);
+        }
+        fsync_dir(root_);
+        return moved;
+    };
+    bool got = false, any = false;
+    for (const char* f : kCardFiles)
+        any = any || exists(data_ + "/" + f);
+    if (any) {
+        int m = card_sample(data_, card_root);
+        if (m == -2) {
+            fprintf(stderr, "funeos: cards: the card did not answer the sample, library files in %s left\n",
+                    data_.c_str());
+        } else if (m == 1) {
+            got = into(data_, true);
+            log_info("funeos: cards: library files in %s adopted by %s\n", data_.c_str(), dir.c_str());
+        } else {
+            std::string o = orphan_name(), t = o + ".tmp";
+            if (mkdirs(t)) {
+                move_in(data_, t, true);
+                if (::rename(t.c_str(), o.c_str()) != 0)
+                    fprintf(stderr, "funeos: cards: rename %s: %s\n", t.c_str(), strerror(errno));
+                fsync_dir(root_);
+            }
+            fprintf(stderr, "funeos: cards: library files in %s do not match the card, kept in %s\n", data_.c_str(),
+                    o.c_str());
+        }
+    }
+    for (const std::string& e : entries()) {
+        std::string o = root_ + "/" + e;
+        if (e.compare(0, 7, "orphan-") != 0 || o == dir || card_sample(o, card_root) != 1)
+            continue;
+        got = into(o, false) || got;
+        rm_flat(o);
+        log_info("funeos: cards: %s adopted by %s\n", o.c_str(), dir.c_str());
+    }
+    return got;
+}
+
+void CardStore::remove(const std::string& dir)
+{
+    if (persist_)
+        persist_->call([dir] { rm_flat(dir); });
+    else
+        rm_flat(dir);
+}
+
+void CardStore::prune(const std::string& keep)
+{
+    auto stale = [this](const std::string& g) { return !exists(root_ + "/" + g); };
+    gone_.erase(std::remove_if(gone_.begin(), gone_.end(), stale), gone_.end());
+    uint64_t free = free_bytes ? free_bytes() : UINT64_MAX;
+    uint64_t need = std::max(floor, size_of(keep + "/" + kLibFile) + size_of(keep + "/" + kPathsFile) +
+                                        size_of(keep + "/queue.bin") + margin);
+    if (free >= need)
+        return;
+    struct Entry {
+        uint64_t used;
+        std::string name;
+    };
+    std::vector<Entry> all;
+    for (const std::string& e : entries()) {
+        std::string d = root_ + "/" + e;
+        if (d == keep || std::find(gone_.begin(), gone_.end(), e) != gone_.end())
+            continue;
+        CardId id;
+        all.push_back({read(d, id) ? id.used : 0, e});
+    }
+    std::stable_sort(all.begin(), all.end(), [](const Entry& a, const Entry& b) { return a.used < b.used; });
+    for (const Entry& e : all) {
+        if (free >= need)
+            break;
+        std::string d = root_ + "/" + e.name;
+        uint64_t n = tree_bytes(d);
+        remove(d);
+        gone_.push_back(e.name);
+        free += n;
+        fprintf(stderr, "funeos: cards: %s dropped, %llu kB, %llu kB free of %llu kB wanted\n", d.c_str(),
+                (unsigned long long)(n >> 10), (unsigned long long)(free >> 10), (unsigned long long)(need >> 10));
+    }
+}
+
+void CardStore::drop(const CardId& c)
+{
+    std::string d = find(c);
+    CardId have;
+    if (!exists(d) || (!c.fs.empty() && !(read(d, have) && card_same(have, c))))
+        return;
+    remove(d);
+    log_info("funeos: cards: %s dropped, the card was formatted\n", d.c_str());
+}
+
+void CardStore::tidy()
+{
+    for (const std::string& e : entries())
+        remove_tmp(root_ + "/" + e);
+}
+
+void CardStore::wipe(const std::string& dir)
+{
+    for (const std::string& f : names_in(dir, false))
+        if (f != kCardIdFile)
+            ::unlink((dir + "/" + f).c_str());
+    fsync_dir(dir);
+}
+
+}

@@ -14,6 +14,7 @@ class Persist;
 class PlaylistEdits {
 public:
     void attach(Persist* p, const std::string& root, const std::string& data_dir);
+    void attach_card(const std::string& dir);
     void set_library(std::shared_ptr<const Snapshot> s);
     void reread();
     uint32_t rev() const { return rev_; }

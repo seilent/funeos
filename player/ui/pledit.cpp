@@ -28,6 +28,13 @@ void PlaylistEdits::attach(Persist* p, const std::string& root, const std::strin
     data_ = data_dir;
 }
 
+void PlaylistEdits::attach_card(const std::string& dir)
+{
+    data_ = dir;
+    edits_.clear();
+    rev_++;
+}
+
 void PlaylistEdits::set_library(std::shared_ptr<const Snapshot> s)
 {
     snap_ = std::move(s);

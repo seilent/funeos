@@ -146,6 +146,10 @@ Rect PlaylistsPage::content_rect() const { return {0, px(tok::queueRowsTop), kPo
 void PlaylistsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     c.vgradient(content_rect(), tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    if (!status_.empty()) {
+        draw_card_status(c, (pos64)list_.top());
+        return;
+    }
     if (!hide_focus)
         draw_focus_bar(c, px64((pos64)list_.top() + list_.bar_top(now) - list_.offset()), list_.pitch());
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
@@ -611,6 +615,10 @@ void HistoryPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     ListView& p = pane();
     int n = p.model() ? p.model()->count() : 0;
+    if (!status_.empty()) {
+        draw_card_status(c, (pos64)p.top());
+        return;
+    }
     if (n == 0)
         return;
     if (!hide_focus)

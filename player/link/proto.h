@@ -41,7 +41,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "13"},
+    {"minor", "14"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -127,6 +127,10 @@ inline constexpr EnumValue kEnums[] = {
     {"REPEAT", 0, "off"},
     {"REPEAT", 1, "all"},
     {"REPEAT", 2, "one"},
+    {"CARD", 0, "out"},
+    {"CARD", 1, "error"},
+    {"CARD", 2, "busy"},
+    {"CARD", 3, "ready"},
     {"BYE_REASON", 0, "version"},
     {"BYE_REASON", 1, "replaced"},
     {"BYE_REASON", 2, "refused"},
@@ -209,7 +213,7 @@ inline constexpr EnumValue kEnums[] = {
     {"IMG_ORIGIN", 0, "library"},
     {"IMG_ORIGIN", 1, "phone"},
 };
-inline constexpr int kEnumCount = 91;
+inline constexpr int kEnumCount = 95;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -314,6 +318,7 @@ inline constexpr Tag kTags[] = {
     {"STATE", 34, "lyricsCrc", "u32", Kind::U32, false},
     {"STATE", 35, "positionHeld", "bool", Kind::Bool, false},
     {"STATE", 36, "eqSlot", "str", Kind::Str, false},
+    {"STATE", 37, "card", "CARD", Kind::Enum, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -531,12 +536,12 @@ inline constexpr Tag kTags[] = {
     {"GraphicBand", 1, "grid", "i32", Kind::I32, false},
     {"GraphicBand", 2, "gain10", "i32", Kind::I32, false},
 };
-inline constexpr int kTagCount = 278;
+inline constexpr int kTagCount = 279;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 13;
+inline constexpr int64_t minor = 14;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -662,6 +667,12 @@ namespace REPEAT {
 inline constexpr uint8_t off = 0;
 inline constexpr uint8_t all = 1;
 inline constexpr uint8_t one = 2;
+}
+namespace CARD {
+inline constexpr uint8_t out = 0;
+inline constexpr uint8_t error = 1;
+inline constexpr uint8_t busy = 2;
+inline constexpr uint8_t ready = 3;
 }
 namespace BYE_REASON {
 inline constexpr uint8_t version = 0;
@@ -854,6 +865,7 @@ inline constexpr uint8_t lyricsPlain = 33;
 inline constexpr uint8_t lyricsCrc = 34;
 inline constexpr uint8_t positionHeld = 35;
 inline constexpr uint8_t eqSlot = 36;
+inline constexpr uint8_t card = 37;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;

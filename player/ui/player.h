@@ -72,6 +72,10 @@ public:
     explicit Player(fa::Engine* eng, uint32_t seed = (uint32_t)time(nullptr));
     ~Player();
     void attach(Persist* persist, const std::string& data_dir, const std::string& root);
+    void use_cards() { cards_ = true; }
+    void attach_card(const std::string& dir, bool adopted);
+    void set_card_ready(bool on);
+    bool card_ready() const { return !cards_ || card_ready_; }
     void start_volume(bool headphones, int power_on_pct = 0, int max_pct = 100, int gain = fa::kFullScaleHigh);
     bool restore(Resume mode = Resume::Position);
     void set_library(std::shared_ptr<const Snapshot> s);
@@ -176,12 +180,13 @@ private:
     uint32_t file_rate() const;
     void save_state();
     void save_queue();
+    void restore_spot(fa::PlayState st);
     void eq_run();
     void play_through();
 
     fa::Engine* eng_ = nullptr;
     Persist* persist_ = nullptr;
-    std::string dir_, root_;
+    std::string dir_, root_, card_;
     fa::PlayQueue q_;
     fa::Session session_;
     std::shared_ptr<const Snapshot> snap_;
@@ -216,6 +221,9 @@ private:
     uint32_t rng_ = 1;
     uint32_t saved_rev_ = 0;
     bool queue_saved_ = false;
+    bool cards_ = false, card_ready_ = false, first_ = true, stashed_ = false, legacy_on_ = false;
+    Resume resume_ = Resume::Position;
+    fa::PlayState stash_, legacy_;
     int64_t now_ = 0, last_save_ = 0, vol_changed_ = -1, idle_pos_ = 0;
     fa::Session::Status last_status_ = fa::Session::Status::Stopped;
 };

@@ -245,12 +245,12 @@ bool save_queue(const std::string& dir, const PlayState& st)
     return write_atomic(dir + "/queue.bin", encode_queue(st));
 }
 
-bool save_state(const std::string& dir, const PlayState& st)
+bool save_state(const std::string& dir, const PlayState& st, const char* name)
 {
-    return write_atomic(dir + "/state.json", encode_state(st));
+    return write_atomic(dir + "/" + name, encode_state(st));
 }
 
-bool load_state(const std::string& dir, PlayState& st)
+bool load_state(const std::string& dir, PlayState& st, const char* name)
 {
     std::string q, s;
     PlayState fromq;
@@ -258,7 +258,7 @@ bool load_state(const std::string& dir, PlayState& st)
         return false;
     PlayState fs;
     uint32_t qrev = 0;
-    bool have_state = read_all(dir + "/state.json", s) && decode_state(s, fs, qrev);
+    bool have_state = read_all(dir + "/" + name, s) && decode_state(s, fs, qrev);
     st = fromq;
     st.shuffle = !fromq.order.empty();
     st.repeat = Repeat::Off;

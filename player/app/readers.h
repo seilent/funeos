@@ -44,13 +44,17 @@ struct Readers : SysReaders {
     void rescan() override;
     void card_dir(const std::string& name) override;
     void pause_at(SdStep s) override;
+    void card_ident(const FatVolume* v, const std::string& cid) override;
+    void card_mounted(const std::string& names, bool canonical) override;
+    void card_formatted(const FatVolume& v, const std::string& cid) override;
 
 private:
     bool acked(int r) const;
     void release(int r);
 
     unsigned late_ = 0;
-    bool left_ = false;
+    bool left_ = false, same_ = false;
+    std::string card_;
 };
 
 }

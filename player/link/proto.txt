@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 13
+const minor 14
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -75,6 +75,10 @@ enum OUTPUT 4 usbDac
 enum REPEAT 0 off
 enum REPEAT 1 all
 enum REPEAT 2 one
+enum CARD 0 out
+enum CARD 1 error
+enum CARD 2 busy
+enum CARD 3 ready
 enum BYE_REASON 0 version
 enum BYE_REASON 1 replaced
 enum BYE_REASON 2 refused
@@ -222,6 +226,7 @@ tag STATE 33 lyricsPlain bool one
 tag STATE 34 lyricsCrc u32 one
 tag STATE 35 positionHeld bool one
 tag STATE 36 eqSlot str one
+tag STATE 37 card CARD one
 msg SCHEMA 0x11 dev push
 tag SCHEMA 1 pivot str one
 tag SCHEMA 2 offset u32 one

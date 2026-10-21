@@ -768,7 +768,7 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
     }
 }
 
-bool Hub::scan_shown() const { return scanning_ && snap_ && snap_->tracks() == 0; }
+bool Hub::scan_shown() const { return scanning_ && snap_ && snap_->tracks() == 0 && status_.empty(); }
 
 void Hub::set_scan(bool scanning, int found)
 {
@@ -796,6 +796,12 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
     c.set_clip(edge.intersect(keep));
     c.vgradient(edge, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
     c.set_clip(area.intersect(keep));
+    if (!status_.empty() && set_ != HubSet::Search) {
+        draw_text(c, role::quickplayHint.style(), status_, to64(tok::hubEdge),
+                  px64((pos64)tok::contentTop + tok::qpHintDrop), alpha256(role::quickplayHint.alpha), area);
+        c.set_clip(keep);
+        return;
+    }
     if (scan_shown()) {
         Row r;
         r.bold = true;

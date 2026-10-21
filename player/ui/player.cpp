@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <ctime>
 #include <pthread.h>
+#include <unistd.h>
 
 #include "../audio/src/decoder.h"
 #include "../audio/src/dsdrate.h"
@@ -14,6 +15,7 @@
 #include "../board/board.h"
 #include "../core/fx.h"
 #include "../core/log.h"
+#include "../lib/cards.h"
 #include "../lib/persist.h"
 #include "../lib/tags.h"
 #include "../lib/util.h"
@@ -325,6 +327,19 @@ bool Player::continues(uint32_t prev, uint32_t row) const
 bool Player::restore(Resume mode)
 {
     fa::PlayState st;
+    if (cards_) {
+        resume_ = mode;
+        std::vector<uint8_t> b;
+        uint32_t rev = 0;
+        if (eng_ && read_file(dir_ + "/state.json", b, 4096) &&
+            fa::decode_state(std::string(b.begin(), b.end()), st, rev)) {
+            q_.set_repeat(st.repeat);
+            st.rev = rev;
+            legacy_ = st;
+            legacy_on_ = access((dir_ + "/queue.bin").c_str(), F_OK) == 0;
+        }
+        return false;
+    }
     if (!eng_ || !fa::load_state(dir_, st))
         return false;
     if (mode == Resume::Off) {
@@ -344,6 +359,73 @@ bool Player::restore(Resume mode)
     log_info("funeos: restored %u tracks at %u, %llu frames, paused\n", q_.count(), q_.current_row(),
            (unsigned long long)st.position);
     return true;
+}
+
+void Player::attach_card(const std::string& dir, bool adopted)
+{
+    if (!cards_ || (dir == card_ && !(adopted && q_.empty() && !stashed_)))
+        return;
+    if (dir != card_) {
+        if (!card_.empty())
+            first_ = false;
+        if (!card_.empty() && !q_.empty()) {
+            save_queue();
+            save_state();
+        }
+        stashed_ = false;
+        if (!q_.empty()) {
+            q_.set({}, 0, false);
+            rows_.clear();
+            if (eng_)
+                session_.requeue();
+            else
+                shown_ = fa::Session::Status::Stopped;
+        }
+        card_ = dir;
+        queue_saved_ = false;
+    }
+    fa::PlayState st;
+    if (card_.empty() || !eng_ || !fa::load_state(card_, st, kSpotFile)) {
+        save_state();
+        return;
+    }
+    if (card_ready_) {
+        restore_spot(std::move(st));
+        return;
+    }
+    stash_ = std::move(st);
+    stashed_ = true;
+}
+
+void Player::set_card_ready(bool on)
+{
+    card_ready_ = on;
+    if (on && stashed_)
+        restore_spot(std::move(stash_));
+}
+
+void Player::restore_spot(fa::PlayState st)
+{
+    stashed_ = false;
+    Resume mode = first_ ? resume_ : Resume::Position;
+    first_ = false;
+    st.repeat = q_.repeat();
+    if (mode == Resume::Off) {
+        q_.set_shuffle(st.shuffle);
+        return;
+    }
+    if (mode == Resume::Track)
+        st.position = 0;
+    st.playing = false;
+    if (!st.rate && st.position && st.index < st.paths.size())
+        st.rate = fa::dsd_pcm_file_rate(st.paths[st.index]);
+    rows_.assign(st.paths.size(), kUnresolved);
+    session_.restore(st, true);
+    saved_rev_ = q_.rev();
+    queue_saved_ = true;
+    last_key_ = current_key();
+    log_info("funeos: restored %u tracks at %u, %llu frames, paused, %s\n", q_.count(), q_.current_row(),
+             (unsigned long long)st.position, card_.c_str());
 }
 
 void Player::set_library(std::shared_ptr<const Snapshot> s)
@@ -413,7 +495,7 @@ void Player::paths_of(const std::vector<uint32_t>& tracks, std::vector<std::stri
 
 bool Player::play_source(const std::vector<uint32_t>& tracks, bool shuffle)
 {
-    if (tracks.empty())
+    if (tracks.empty() || !card_ready())
         return false;
     uint32_t start = 0;
     if (shuffle || q_.shuffle()) {
@@ -427,7 +509,7 @@ bool Player::play_source(const std::vector<uint32_t>& tracks, bool shuffle)
 
 int Player::add(const std::vector<uint32_t>& tracks, bool next)
 {
-    if (!snap_ || tracks.empty())
+    if (!snap_ || tracks.empty() || !card_ready())
         return 0;
     std::vector<std::string> paths;
     std::vector<fa::Span> spans;
@@ -460,7 +542,7 @@ int Player::add(const std::vector<uint32_t>& tracks, bool next)
 
 bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuffle)
 {
-    if (!snap_ || tracks.empty() || start >= tracks.size())
+    if (!snap_ || tracks.empty() || start >= tracks.size() || !card_ready())
         return false;
     std::vector<std::string> paths;
     std::vector<fa::Span> spans;
@@ -484,7 +566,7 @@ bool Player::playing() const
 
 void Player::toggle()
 {
-    if (q_.empty())
+    if (q_.empty() || (!playing() && !card_ready()))
         return;
     if (eng_)
         session_.toggle();
@@ -514,7 +596,7 @@ void Player::pause()
 
 void Player::next()
 {
-    if (q_.empty())
+    if (q_.empty() || !card_ready())
         return;
     if (eng_) {
         session_.next();
@@ -527,7 +609,7 @@ void Player::next()
 
 void Player::prev()
 {
-    if (q_.empty())
+    if (q_.empty() || !card_ready())
         return;
     if (eng_) {
         if (session_.status() != fa::Session::Status::Stopped && position_ms() >= kRestartMs)
@@ -591,7 +673,7 @@ int Player::slot_of_key(uint32_t key) const
 
 void Player::play_at(uint32_t slot)
 {
-    if (slot >= q_.count())
+    if (slot >= q_.count() || !card_ready())
         return;
     if (eng_) {
         session_.play_slot(slot, 0, false);
@@ -635,8 +717,9 @@ void Player::clear()
         session_.requeue();
     else
         shown_ = fa::Session::Status::Stopped;
-    if (persist_ && eng_)
-        persist_->remove(dir_ + "/queue.bin", dir_);
+    std::string qd = cards_ ? card_ : dir_;
+    if (persist_ && eng_ && !qd.empty())
+        persist_->remove(qd + "/queue.bin", qd);
     save_state();
 }
 
@@ -839,11 +922,12 @@ void Player::save_now()
 
 void Player::save_queue()
 {
-    if (!persist_ || !eng_ || q_.empty())
+    std::string qd = cards_ ? card_ : dir_;
+    if (!persist_ || !eng_ || q_.empty() || qd.empty())
         return;
     if (queue_saved_ && q_.rev() == saved_rev_)
         return;
-    persist_->write(dir_ + "/queue.bin", bytes(fa::encode_queue(session_.snapshot())));
+    persist_->write(qd + "/queue.bin", bytes(fa::encode_queue(session_.snapshot())));
     saved_rev_ = q_.rev();
     queue_saved_ = true;
 }
@@ -862,6 +946,19 @@ void Player::save_state()
     st.repeat = q_.repeat();
     st.playing = session_.status() == fa::Session::Status::Playing;
     st.rev = q_.rev();
+    if (cards_ && !card_.empty())
+        persist_->write(card_ + "/" + kSpotFile, bytes(fa::encode_state(st)));
+    legacy_on_ = legacy_on_ && access((dir_ + "/queue.bin").c_str(), F_OK) == 0;
+    if (cards_ && legacy_on_) {
+        st.index = legacy_.index;
+        st.position = legacy_.position;
+        st.rate = legacy_.rate;
+        st.shuffle = legacy_.shuffle;
+        st.playing = false;
+        st.rev = legacy_.rev;
+    } else if (cards_ && card_.empty()) {
+        st.rev = 0;
+    }
     st.volume = vol_;
     if (board::kHasFullScale)
         st.gain = fs_;

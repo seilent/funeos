@@ -15,6 +15,7 @@ class Persist;
 class Favorites {
 public:
     void attach(Persist* p, const std::string& root, const std::string& data_dir);
+    void attach_card(const std::string& dir) { data_ = dir; }
     std::string file() const { return root_ + "/" + kFavoritesFile; }
     void reread(ArtService* art);
     void retry() { reread(art_); }

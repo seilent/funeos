@@ -171,7 +171,7 @@ public:
     void stop();
     void request(const ArtSource& s, int px, const ArtSource* alt = nullptr);
     void clear_requests();
-    void hold(bool on, HoldKind kind = HoldKind::Release, bool left = true);
+    void hold(bool on, HoldKind kind = HoldKind::Release, bool left = true, bool same = false);
     bool held() const { return holding_.load() && ack_.load() == gen_.load(); }
     pid_t tid() const { return tid_.load(); }
     void set_options(const ArtOptions& o) { opts_ = o; }

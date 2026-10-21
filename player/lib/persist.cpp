@@ -85,7 +85,7 @@ uint64_t Persist::push(Job j)
             return seq;
         }
         for (Job& q : q_)
-            if (q.path == j.path) {
+            if (!j.fn && !q.fn && q.path == j.path) {
                 j.replaced = std::move(q.replaced);
                 j.replaced.push_back(q.seq);
                 q = std::move(j);
@@ -161,6 +161,13 @@ uint64_t Persist::remove(const std::string& path, const std::string& keep)
     return push(std::move(j));
 }
 
+uint64_t Persist::call(std::function<void()> fn)
+{
+    Job j;
+    j.fn = std::move(fn);
+    return push(std::move(j));
+}
+
 void Persist::run()
 {
     tid_ = self_tid();
@@ -179,7 +186,9 @@ void Persist::run()
         l.unlock();
         struct stat st;
         bool ok = true;
-        if (j.unlink) {
+        if (j.fn) {
+            j.fn();
+        } else if (j.unlink) {
             ok = stat(j.keep.c_str(), &st) == 0;
             if (ok && ::unlink(j.path.c_str()) == 0)
                 fsync_dir(dir_of(j.path));

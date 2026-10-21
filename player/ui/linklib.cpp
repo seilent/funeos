@@ -22,7 +22,7 @@ LinkLib App::link_lib() const
 
 uint8_t App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now)
 {
-    if (!player_ || storage_)
+    if (!player_ || storage_ || !player_->card_ready())
         return proto::err::busy;
     idle_from_ = std::max(idle_from_, now);
     std::shared_ptr<const Snapshot> lib = player_->library();
@@ -54,6 +54,8 @@ uint8_t App::link_queue(const LinkCommand& c, int64_t now)
     case q::playAt:
         if (!in)
             return proto::err::badValue;
+        if (!player_->card_ready())
+            return proto::err::busy;
         local_play([this, slot, rev = player_->queue_rev()](int64_t at) {
             if (player_->queue_rev() != rev) {
                 log_info("funeos: companion play at dropped, the queue changed\n");
@@ -149,6 +151,8 @@ LinkResult App::link_action(const LinkCommand& c, int64_t now)
     case a::shuffleLibrary:
         if (!lib || !lib->tracks())
             return LinkResult{proto::err::noLibrary};
+        if (!player_->card_ready())
+            return LinkResult{proto::err::busy, kCardUnavailable};
         shuffle_library(now);
         return LinkResult{};
     case a::favorite: {

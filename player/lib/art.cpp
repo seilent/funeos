@@ -1129,7 +1129,7 @@ std::string ArtService::card_dir()
     return want_dir_;
 }
 
-void ArtService::hold(bool on, HoldKind kind, bool left)
+void ArtService::hold(bool on, HoldKind kind, bool left, bool same)
 {
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -1137,7 +1137,8 @@ void ArtService::hold(bool on, HoldKind kind, bool left)
         holding_ = on || quit_;
         if (!on) {
             if (left) {
-                clear_ = reindex_ = artists_;
+                reindex_ = artists_;
+                clear_ = artists_ && !same;
                 rerun_ = incomplete_logged_ = false;
             } else if (rerun_) {
                 reindex_ = artists_;
@@ -2086,8 +2087,10 @@ void ArtService::work(const Job& j)
     int64_t t4 = stamp();
     decoded_++;
     if (st != ArtStatus::Ok) {
-        fprintf(stderr, "funeos: art %s: %s\n", src.path.c_str(), why.c_str());
-        mark_bad(src);
+        bool cut = holding_.load() || access(src.path.c_str(), F_OK) != 0;
+        fprintf(stderr, "funeos: art %s: %s%s\n", src.path.c_str(), why.c_str(), cut ? ", card going" : "");
+        if (!cut)
+            mark_bad(src);
         failed();
         return;
     }
@@ -2311,11 +2314,11 @@ void ArtService::run()
             }
         }
         if (task == 1) {
-            if (clear && !store_.entries().empty()) {
+            Rebuild r = store_.reset(&holding_, &opts_);
+            if (r != Rebuild::Complete && clear && !store_.entries().empty()) {
                 store_.clear();
                 publish_keys();
             }
-            Rebuild r = store_.reset(&holding_, &opts_);
             if (r == Rebuild::Complete) {
                 publish_keys();
             } else {

@@ -43,11 +43,18 @@ void signal_fd(int fd)
 
 Library::~Library() { stop(); }
 
-bool Library::start(const ScanOptions& o, Persist* persist, bool scan_now)
+bool Library::start(const ScanOptions& o, Persist* persist, bool scan_now, bool cards)
 {
     o_ = o;
     o_.cancel = &cancel_;
     persist_ = persist;
+    cards_ = cards;
+    scan_ok_ = !cards;
+    if (cards) {
+        store_.attach(o.data_dir, persist);
+        store_.keep_spot();
+        store_.tidy();
+    }
     efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (efd_ < 0)
         return false;
@@ -93,11 +100,57 @@ void Library::hold(bool on)
             gen_++;
             done_ = ArtistKeys{};
             done_ready_ = false;
-            if (!scanning_.load())
+            if (!scanning_.load() && !touching_)
                 ack_ = gen_.load();
         }
     }
     cv_.notify_all();
+}
+
+void Library::card(const CardReq& r)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        card_gen_++;
+        req_ = r;
+        card_want_ = true;
+        mount_want_ = false;
+        scan_ok_ = false;
+        cancel_ = true;
+        ready_.reset();
+        search_.reset();
+        moves_.clear();
+        lists_.reset();
+        done_ = ArtistKeys{};
+        done_ready_ = false;
+    }
+    cv_.notify_all();
+}
+
+void Library::mounted(const std::string& names, bool canonical)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        names_ = names;
+        canonical_ = canonical;
+        mount_want_ = true;
+    }
+    cv_.notify_all();
+}
+
+void Library::formatted(const CardId& c)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        formatted_.push_back(c);
+    }
+    cv_.notify_all();
+}
+
+uint32_t Library::card_gen() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return card_gen_;
 }
 
 bool Library::take_done(ArtistKeys& out)
@@ -112,7 +165,8 @@ bool Library::take_done(ArtistKeys& out)
 }
 
 std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest, std::shared_ptr<const Folders>* folders,
-                                              AlbumMoves* moves, std::shared_ptr<const SearchIndex>* search)
+                                              AlbumMoves* moves, std::shared_ptr<const SearchIndex>* search,
+                                              CardView* card)
 {
     uint64_t v;
     if (efd_ >= 0) {
@@ -122,6 +176,10 @@ std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest, std
     std::lock_guard<std::mutex> l(mu_);
     std::shared_ptr<const Snapshot> s;
     s.swap(ready_);
+    if (card) {
+        *card = ready_card_;
+        card->latest = card_gen_;
+    }
     if (newest)
         newest->swap(newest_);
     if (folders)
@@ -140,10 +198,10 @@ std::shared_ptr<const PlaylistSet> Library::take_playlists()
     std::lock_guard<std::mutex> l(mu_);
     std::shared_ptr<const PlaylistSet> p;
     p.swap(lists_);
-    return p;
+    return lists_gen_ == card_gen_ ? p : nullptr;
 }
 
-void Library::publish_lists(PlaylistSet set)
+void Library::publish_lists(PlaylistSet set, uint32_t gen)
 {
     std::vector<uint8_t> b = playlists_bytes(set);
     std::string path = o_.data_dir + "/" + kPlaylistsFile;
@@ -152,7 +210,10 @@ void Library::publish_lists(PlaylistSet set)
     else
         write_atomic(path, b.data(), b.size());
     std::lock_guard<std::mutex> l(mu_);
+    if (gen != card_gen_)
+        return;
     lists_ = std::make_shared<const PlaylistSet>(std::move(set));
+    lists_gen_ = gen;
 }
 
 ScanStats Library::last() const
@@ -161,40 +222,164 @@ ScanStats Library::last() const
     return last_;
 }
 
+bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bool adopted)
+{
+    std::vector<uint32_t> nw;
+    std::shared_ptr<const Folders> fs;
+    PlaylistSet set;
+    bool lists = false;
+    if (s->tracks() && !dir_.empty()) {
+        nw = newest_albums(*s, dir_, kNewest);
+        fs = Folders::build(*s, dir_ + "/" + kPathsFile);
+        lists = load_playlists(dir_, s->head().paths_stamp, set);
+    }
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (gen != card_gen_)
+            return false;
+        ready_ = s;
+        ready_card_ = CardView{gen, gen, dir_, false, adopted};
+        newest_.swap(nw);
+        folders_ = std::move(fs);
+        search_.reset();
+        if (lists || cards_) {
+            lists_ = std::make_shared<const PlaylistSet>(std::move(set));
+            lists_gen_ = gen;
+        }
+    }
+    signal_fd(efd_);
+    if (s->tracks())
+        publish_index(s);
+    return true;
+}
+
+std::shared_ptr<const Snapshot> Library::switch_to(const CardReq& r, uint32_t gen)
+{
+    id_ = r.id;
+    dir_ = r.present ? store_.find(r.id) : "";
+    o_.data_dir = dir_.empty() ? store_.root() : dir_;
+    std::string err;
+    std::shared_ptr<const Snapshot> s;
+    if (!dir_.empty() && !id_.fs.empty())
+        s = Snapshot::load(dir_, &err);
+    if (s)
+        log_info("funeos: library %u tracks from %s\n", s->tracks(), dir_.c_str());
+    else if (!dir_.empty())
+        log_info("funeos: library none in %s, %s\n", dir_.c_str(), id_.fs.empty() ? "no card id" : err.c_str());
+    if (!publish(s ? s : Snapshot::empty(), gen, false))
+        return nullptr;
+    return s;
+}
+
+void Library::mount_card(const std::string& names, bool canonical, uint32_t gen, std::shared_ptr<const Snapshot>& cur)
+{
+    if (dir_.empty())
+        return;
+    store_.finish_tmp();
+    CardId have;
+    if (store_.read(dir_, have) && !have.names.empty() && have.names != names) {
+        if (!canonical) {
+            fprintf(stderr, "funeos: sd mounted with names %s, index kept\n", names.c_str());
+            return;
+        }
+        fprintf(stderr, "funeos: sd names %s replaced by %s, the index is scanned again\n", have.names.c_str(),
+                names.c_str());
+    }
+    if (id_.fs.empty())
+        store_.wipe(dir_);
+    bool adopted = !id_.fs.empty() && store_.adopt(dir_, id_, o_.root);
+    CardId c = id_;
+    c.names = names;
+    store_.claim(dir_, c);
+    store_.prune(dir_);
+    if (adopted) {
+        std::string err;
+        std::shared_ptr<const Snapshot> s = Snapshot::load(dir_, &err);
+        if (publish(s ? s : Snapshot::empty(), gen, true))
+            cur = s;
+    }
+    std::lock_guard<std::mutex> l(mu_);
+    if (gen == card_gen_)
+        scan_ok_ = true;
+}
+
 void Library::run()
 {
     tid_ = self_tid();
     lower_priority(19, true);
     std::string err;
-    std::shared_ptr<const Snapshot> cur = Snapshot::load(o_.data_dir, &err);
-    if (cur) {
-        log_info("funeos: library %u tracks from %s\n", cur->tracks(), o_.data_dir.c_str());
-        std::vector<uint32_t> nw = newest_albums(*cur, o_.data_dir, kNewest);
-        std::shared_ptr<const Folders> fs = Folders::build(*cur, o_.data_dir + "/" + kPathsFile);
-        PlaylistSet set;
-        bool lists = load_playlists(o_.data_dir, cur->head().paths_stamp, set);
-        std::lock_guard<std::mutex> l(mu_);
-        ready_ = cur;
-        newest_.swap(nw);
-        folders_ = std::move(fs);
-        if (lists)
-            lists_ = std::make_shared<const PlaylistSet>(std::move(set));
-    } else {
-        fprintf(stderr, "funeos: library.bin %s, scanning from scratch\n", err.c_str());
-    }
-    if (cur) {
-        signal_fd(efd_);
-        publish_index(cur);
+    std::shared_ptr<const Snapshot> cur;
+    if (cards_)
+        store_.finish_tmp();
+    if (!cards_) {
+        dir_ = o_.data_dir;
+        cur = Snapshot::load(o_.data_dir, &err);
+        if (cur) {
+            log_info("funeos: library %u tracks from %s\n", cur->tracks(), o_.data_dir.c_str());
+            publish(cur, 0, false);
+        } else {
+            fprintf(stderr, "funeos: library.bin %s, scanning from scratch\n", err.c_str());
+        }
     }
     for (;;) {
+        enum class Job { Card, Formatted, Mount, Scan } job;
+        CardReq req;
+        std::string names;
+        bool canonical = true;
+        std::vector<CardId> fmt;
+        uint32_t gen;
         {
             std::unique_lock<std::mutex> l(mu_);
-            cv_.wait(l, [this] { return quit_ || (want_ && !held_); });
+            cv_.wait(l, [this] {
+                return quit_ || card_want_ || !formatted_.empty() || (mount_want_ && !held_) ||
+                       (want_ && !held_ && scan_ok_);
+            });
             if (quit_)
                 return;
-            want_ = false;
-            scanning_ = true;
+            gen = card_gen_;
+            if (card_want_) {
+                job = Job::Card;
+                req = req_;
+                card_want_ = false;
+            } else if (!formatted_.empty()) {
+                job = Job::Formatted;
+                fmt.swap(formatted_);
+            } else if (mount_want_) {
+                job = Job::Mount;
+                names = names_;
+                canonical = canonical_;
+                mount_want_ = false;
+                touching_ = true;
+            } else {
+                job = Job::Scan;
+                want_ = false;
+                cancel_ = false;
+                scanning_ = true;
+            }
         }
+        if (job == Job::Card) {
+            cur.reset();
+            cur = switch_to(req, gen);
+            continue;
+        }
+        if (job == Job::Formatted) {
+            for (const CardId& c : fmt)
+                store_.drop(c);
+            continue;
+        }
+        if (job == Job::Mount) {
+            mount_card(names, canonical, gen, cur);
+            {
+                std::lock_guard<std::mutex> l(mu_);
+                touching_ = false;
+                if (held_)
+                    ack_ = gen_.load();
+            }
+            cv_.notify_all();
+            continue;
+        }
+        if (cards_)
+            store_.prune(dir_);
         found_ = 0;
         ScanStats st;
         std::shared_ptr<const Snapshot> next = scan_library(o_, cur, persist_, &found_, st);
@@ -216,28 +401,32 @@ void Library::run()
         ArtistKeys keys;
         bool done = next && st.status == ScanStatus::Done;
         if (done) {
-            publish_lists(build_playlists(*next, o_.data_dir, o_.root, st.playlists));
+            publish_lists(build_playlists(*next, o_.data_dir, o_.root, st.playlists), gen);
             auto t0 = std::chrono::steady_clock::now();
             keys = artist_keys(*next);
             log_info("funeos: scan artist keys %zu kept, %zu old in %lld ms\n", keys.keep.size(), keys.old.size(),
                      (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0)
                          .count());
         }
+        bool now_card;
         {
             std::lock_guard<std::mutex> l(mu_);
+            now_card = gen == card_gen_;
+            fresh = fresh && now_card;
             last_ = st;
-            if (done && !held_) {
+            if (done && !held_ && now_card) {
                 done_ = std::move(keys);
                 done_ready_ = true;
             }
             if (fresh) {
                 ready_ = next;
+                ready_card_ = CardView{gen, gen, dir_, true, false};
                 newest_.swap(nw);
                 folders_ = std::move(fs);
                 search_.reset();
                 moves_.insert(moves_.end(), moves.begin(), moves.end());
             }
-            if (st.error == "cancelled")
+            if (st.error == "cancelled" && now_card)
                 want_ = true;
             scanning_ = false;
             if (held_)
@@ -246,7 +435,7 @@ void Library::run()
         cv_.notify_all();
         if (fresh)
             cur = next;
-        if (fresh || (next && st.status == ScanStatus::Done))
+        if (fresh || (done && now_card))
             signal_fd(efd_);
         if (fresh)
             publish_index(next);

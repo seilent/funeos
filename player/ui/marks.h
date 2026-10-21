@@ -23,6 +23,7 @@ uint64_t mark_key(const Snapshot& s, Kind k, uint32_t index);
 class Marks {
 public:
     void attach(Persist* p, const std::string& dir);
+    void attach_card(const std::string& dir);
     void load();
     void played(uint64_t track_id);
     bool pinned(Kind k, uint64_t key) const;

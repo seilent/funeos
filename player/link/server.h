@@ -40,7 +40,7 @@ struct LinkSig {
     bool playing = false, held = false, shuffle = false;
     uint32_t queue_rev = 0, slot = 0, slots = 0;
     int64_t position = 0, sleep_at = -1;
-    int battery = -1, lyrics = -1, favorite = -1, volume_pct = 0, step_pct = 0, max_pct = 0, eq_out = 0;
+    int battery = -1, lyrics = -1, favorite = -1, volume_pct = 0, step_pct = 0, max_pct = 0, eq_out = 0, card = -1;
     uint32_t lyrics_crc = 0;
     bool charging = false;
     int64_t card_free = -1, card_total = -1;
@@ -52,7 +52,8 @@ struct LinkSig {
                held == o.held && shuffle == o.shuffle && queue_rev == o.queue_rev && slot == o.slot && slots == o.slots &&
                sleep_at == o.sleep_at && battery == o.battery && charging == o.charging &&
                card_free == o.card_free && card_total == o.card_total && lyrics == o.lyrics && favorite == o.favorite &&
-               step_pct == o.step_pct && max_pct == o.max_pct && lyrics_crc == o.lyrics_crc && eq_out == o.eq_out;
+               step_pct == o.step_pct && max_pct == o.max_pct && lyrics_crc == o.lyrics_crc && eq_out == o.eq_out &&
+               card == o.card;
     }
 };
 

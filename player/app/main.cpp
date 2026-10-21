@@ -245,10 +245,10 @@ void apply_step(const Step& st, int64_t ms, Input& in, App& app, std::vector<Eve
 }
 
 struct ShotSys : SysLink {
-    bool exp = false, offered = false, unread = false;
+    bool exp = false, offered = false, unread = false, out = false;
     bool exported() const override { return exp; }
-    bool card_out() const override { return false; }
-    bool mounted() const override { return !exp && !unread && !fmt && !rel; }
+    bool card_out() const override { return out; }
+    bool mounted() const override { return !exp && !unread && !fmt && !rel && !out; }
     bool releasing() const override { return rel; }
     SdThen releasing_then() const override { return rel_then; }
     bool card_changing() const override { return rel; }
@@ -752,7 +752,12 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         sf.flag = true;
         app.set_sleep_facts(sf);
     }
-    std::shared_ptr<const Snapshot> snap = kind == "scan" ? nullptr : Snapshot::load(dirs.data, &err);
+    bool nocard = kind == "nocard" || kind == "cardbad";
+    std::string target = nocard && f.size() > 2 ? f[2] : "";
+    bool keep_lib = !nocard || target == "queue";
+    std::shared_ptr<const Snapshot> snap = kind == "scan" || !keep_lib ? nullptr : Snapshot::load(dirs.data, &err);
+    if (!keep_lib)
+        app.set_library(Snapshot::empty());
     if (snap) {
         app.set_library(snap, newest_albums(*snap, dirs.data, kNewest),
                         Folders::build(*snap, dirs.data + "/" + kPathsFile), {}, SearchIndex::build(snap));
@@ -2069,6 +2074,33 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 end = k + 200 + num(1, 0);
             }
         }
+    } else if (nocard) {
+        app.set_sys(&shot_sys);
+        bool* state = kind == "nocard" ? &shot_sys.out : &shot_sys.unread;
+        if (target == "queue") {
+            int at = now_playing(1, 2) + 1000;
+            tap(at, fx_int(60), fx_int(240));
+            acts.push_back({at + 1000, [&app, &player, state](int) {
+                                *state = true;
+                                player.clear();
+                                app.set_library(Snapshot::empty());
+                            }});
+            end = at + 1000 + num(1, 500);
+        } else {
+            *state = true;
+            if (target == "qp") {
+                tap(1000, peek_x, peek_y);
+                end = 1050 + num(1, 1000);
+            } else if (target == "plpage" || target == "history") {
+                int at = knob(1000, target == "history" ? 3 : 2) + 120;
+                key(at, Ev::KnobSelect);
+                end = at + 1800 + num(1, 500);
+            } else {
+                int pivot = pivot_of(target);
+                enter_hub(pivot < 0 ? 0 : pivot);
+                end = 2600 + num(1, 500);
+            }
+        }
     } else if (kind == "scan") {
         int pivot = f.size() > 2 ? pivot_of(f[2]) : 0;
         enter_hub(pivot < 0 ? 0 : pivot);
@@ -3288,7 +3320,7 @@ int main(int argc, char** argv)
     }
     ScanOptions so{dirs.root, dirs.data, dirs.run, env("FUNEOS_REQUIRE_MOUNT", "1") != "0", ~0ull};
     bool scan_now = env("FUNEOS_NO_SCAN", "0") == "0";
-    if (library.start(so, &persist, scan_now))
+    if (library.start(so, &persist, scan_now, sys_on))
         watch(library.event_fd());
     std::atomic<bool> hold{false};
     art.set_artists(board::kBackdropW, board::kBackdropH, (uint32_t)(proto::maxPayload - proto::imgDataReserve),
@@ -3341,13 +3373,18 @@ int main(int argc, char** argv)
     if (engine && engine->event_fd() >= 0)
         watch(engine->event_fd());
     player.attach(&persist, dirs.data, dirs.root);
+    if (sys)
+        player.use_cards();
     rd.player = &player;
     rd.engine = engine.get();
     if (sys)
         rd.hold_engine();
     Marks marks;
     marks.attach(&persist, dirs.data);
-    marks.load();
+    if (sys)
+        marks.attach_card("");
+    else
+        marks.load();
     PrefStore prefs;
     prefs.attach(&persist, dirs.data);
     prefs.load();
@@ -3461,6 +3498,8 @@ int main(int argc, char** argv)
     app.set_marks(&marks);
     Favorites favs;
     favs.attach(&persist, dirs.root, dirs.data);
+    if (sys)
+        favs.attach_card("");
     app.set_favorites(&favs);
     app.set_lyrics_source(&art);
     app.set_backdrops(&art);
@@ -3474,6 +3513,8 @@ int main(int argc, char** argv)
     app.eq_store().attach(&persist, dirs.data, dirs.root);
     rd.eq = &app.eq_store();
     app.playlist_edits().attach(&persist, dirs.root, dirs.data);
+    if (sys)
+        app.playlist_edits().attach_card("");
     rd.edits = &app.playlist_edits();
     if (rd.holding)
         app.eq_store().hold(true);
@@ -3485,6 +3526,8 @@ int main(int argc, char** argv)
     app.set_dev_keyboard(access((dev_dir + "/kbd").c_str(), F_OK) == 0);
     app.set_jack(jack && headset.state() == 0);
     app.set_rescan([&library] { library.rescan(); });
+    if (sys)
+        app.set_card_gen([&library] { return library.card_gen(); });
     app.set_persist(&persist);
     app.set_clock([] { return (int64_t)time(nullptr); },
                   [](int64_t s) { return set_wall(s, "/dev/rtc0", clock_settime, rtc_ioctl); });
@@ -3732,11 +3775,14 @@ int main(int argc, char** argv)
                 std::shared_ptr<const Folders> folders;
                 AlbumMoves moves;
                 std::shared_ptr<const SearchIndex> search;
-                if (std::shared_ptr<const Snapshot> snap = library.take(&newest, &folders, &moves, &search)) {
-                    log_info("funeos: library snapshot %u tracks %u albums %u artists\n", snap->tracks(), snap->albums(),
-                           snap->artists());
-                    marks.move_albums(moves);
-                    app.set_library(snap, std::move(newest), std::move(folders), moves, std::move(search));
+                CardView cv;
+                std::shared_ptr<const Snapshot> snap = library.take(&newest, &folders, &moves, &search, &cv);
+                if (snap && cv.gen == cv.latest) {
+                    log_info("funeos: library snapshot %u tracks %u albums %u artists%s%s\n", snap->tracks(),
+                             snap->albums(), snap->artists(), cv.dir.empty() ? "" : ", ", cv.dir.c_str());
+                    app.set_library(snap, std::move(newest), std::move(folders), moves, std::move(search), cv);
+                } else if (snap) {
+                    log_info("funeos: library snapshot of card %u dropped, card %u requested\n", cv.gen, cv.latest);
                 } else if (search) {
                     app.set_search_index(std::move(search));
                 }
@@ -3832,6 +3878,8 @@ int main(int argc, char** argv)
         }
         hold = library.scanning();
         app.set_scan(library.scanning(), library.found());
+        if (sys)
+            player.set_card_ready(sys->sd_state() == SdState::Mounted);
         for (const Event& e : evs) {
             if (e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause)
                 app.cancel_exit();

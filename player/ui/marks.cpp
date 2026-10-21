@@ -68,6 +68,12 @@ void Marks::attach(Persist* p, const std::string& dir)
     dir_ = dir;
 }
 
+void Marks::attach_card(const std::string& dir)
+{
+    dir_ = dir;
+    load();
+}
+
 void Marks::load()
 {
     std::vector<uint8_t> in;
@@ -75,11 +81,12 @@ void Marks::load()
     const uint8_t* body;
     history_.clear();
     pins_.clear();
-    if (read_file(dir_ + "/history.bin", in, 16 + kHistCap * 8) && unframe(in, kHistMagic, 8, n, body)) {
+    if (!dir_.empty() && read_file(dir_ + "/history.bin", in, 16 + kHistCap * 8) &&
+        unframe(in, kHistMagic, 8, n, body)) {
         history_.resize(n);
         memcpy(history_.data(), body, (size_t)n * 8);
     }
-    if (read_file(dir_ + "/pins.bin", in, 1u << 20) && unframe(in, kPinMagic, 9, n, body)) {
+    if (!dir_.empty() && read_file(dir_ + "/pins.bin", in, 1u << 20) && unframe(in, kPinMagic, 9, n, body)) {
         for (uint32_t i = 0; i < n; i++) {
             Pin p;
             p.kind = (Kind)body[i * 9];
@@ -151,7 +158,7 @@ void Marks::clear()
 
 void Marks::save_history()
 {
-    if (!persist_)
+    if (!persist_ || dir_.empty())
         return;
     std::vector<uint8_t> body(history_.size() * 8);
     memcpy(body.data(), history_.data(), body.size());
@@ -160,7 +167,7 @@ void Marks::save_history()
 
 void Marks::save_pins()
 {
-    if (!persist_)
+    if (!persist_ || dir_.empty())
         return;
     std::vector<uint8_t> body;
     for (const Pin& p : pins_) {

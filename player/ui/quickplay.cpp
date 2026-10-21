@@ -104,7 +104,7 @@ void Quickplay::wrap_hint()
     TextStyle st = role::quickplayHint.style();
     int limit = to64(tok::qpHintW);
     std::string line, word;
-    std::string text = kHint;
+    std::string text = status_.empty() ? kHint : status_;
     for (size_t i = 0; i <= text.size(); i++) {
         if (i < text.size() && text[i] != ' ') {
             word += text[i];
@@ -121,6 +121,15 @@ void Quickplay::wrap_hint()
     }
     if (!line.empty())
         hint_.push_back(line);
+}
+
+void Quickplay::set_status(const std::string& s)
+{
+    if (s == status_)
+        return;
+    status_ = s;
+    wrap_hint();
+    layout();
 }
 
 fx Quickplay::section_height(int s) const

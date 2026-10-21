@@ -28,6 +28,8 @@ public:
     Quickplay(Fonts& f, TileCache& t) : fonts_(f), tiles_(t) {}
     void build(std::shared_ptr<const Snapshot> s, const Marks* m, const std::vector<uint32_t>& newest);
     uint32_t built_rev() const { return rev_; }
+    void set_status(const std::string& s);
+    const std::string& status() const { return status_; }
 
     void render(Canvas& c, int64_t now, bool active, bool hide_focus);
     Rect panel() const;
@@ -81,6 +83,7 @@ private:
     std::vector<QpTile> tiles_v_;
     int counts_[3] = {};
     std::vector<std::string> hint_;
+    std::string status_;
     std::vector<Pin> unresolved_;
     uint32_t rev_ = 0;
     int focus_ = 0;

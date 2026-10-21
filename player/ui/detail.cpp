@@ -164,6 +164,13 @@ bool DetailPage::idle(int64_t now) const
     return !p.moving() && !p.animating(now) && !p.pressed() && !touch_down_;
 }
 
+void DetailPage::draw_card_status(Canvas& c, pos64 top)
+{
+    if (!draw_clipped(c, fonts_, role::quickplayHint.style(), status_, to64(tok::hubEdge), px64(top + tok::qpHintDrop),
+                      alpha256(role::quickplayHint.alpha), content_rect()))
+        retry_ = true;
+}
+
 void DetailPage::draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused, int64_t e, fx press)
 {
     fx a = focused ? tok::alpha_full : tok::alpha_mid;
@@ -990,6 +997,10 @@ void QueuePage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     c.vgradient(content_rect(), tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
     int n = rows_.count();
+    if (!status_.empty()) {
+        draw_card_status(c, (pos64)list_.top());
+        return;
+    }
     if (n == 0)
         return;
     if (!hide_focus)

@@ -99,6 +99,13 @@ public:
     void land();
     bool switching(int64_t now) const { return motion_.active(now); }
     void set_scan(bool scanning, int found);
+    void set_status(const std::string& s)
+    {
+        if (s != status_)
+            dirty_ = true;
+        status_ = s;
+    }
+    const std::string& status() const { return status_; }
     bool scanning() const { return scanning_; }
     bool scan_stale(int64_t now) const;
     int64_t scan_wake() const;
@@ -176,6 +183,7 @@ private:
     PivotMotion motion_;
     bool scanning_ = false;
     int found_ = 0, found_drawn_ = -1;
+    std::string status_;
     int64_t scan_at_ = -1000000;
     Surface scratch_;
     int from_pivot_ = 0;

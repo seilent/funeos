@@ -29,8 +29,8 @@ bool decode_queue(const std::string& data, PlayState& st);
 std::string encode_state(const PlayState& st);
 bool decode_state(const std::string& text, PlayState& st, uint32_t& queue_rev);
 bool save_queue(const std::string& dir, const PlayState& st);
-bool save_state(const std::string& dir, const PlayState& st);
-bool load_state(const std::string& dir, PlayState& st);
+bool save_state(const std::string& dir, const PlayState& st, const char* name = "state.json");
+bool load_state(const std::string& dir, PlayState& st, const char* name = "state.json");
 bool load_volume(const std::string& dir, int& volume, int& gain);
 
 }

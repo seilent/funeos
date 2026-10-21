@@ -8,6 +8,7 @@
 
 #include "folders.h"
 #include "artstore.h"
+#include "cards.h"
 #include "index.h"
 #include "persist.h"
 #include "playlists.h"
@@ -30,20 +31,37 @@ std::vector<Genre> genres(const Snapshot& s);
 std::vector<uint32_t> genre_tracks(const Snapshot& s, uint32_t name);
 std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::string& path);
 
+struct CardReq {
+    bool present = false;
+    CardId id;
+};
+
+struct CardView {
+    uint32_t gen = 0, latest = 0;
+    std::string dir;
+    bool scanned = false, adopted = false;
+};
+
 class Library {
 public:
     ~Library();
-    bool start(const ScanOptions& o, Persist* persist, bool scan_now);
+    bool start(const ScanOptions& o, Persist* persist, bool scan_now, bool cards = false);
     void stop();
     void rescan();
     void hold(bool on);
+    void card(const CardReq& r);
+    void mounted(const std::string& names, bool canonical = true);
+    void formatted(const CardId& c);
+    uint32_t card_gen() const;
+    CardStore& store() { return store_; }
     bool held() const { return holding_.load() && ack_.load() == gen_.load(); }
     pid_t tid() const { return tid_.load(); }
     int event_fd() const { return efd_; }
     std::shared_ptr<const Snapshot> take(std::vector<uint32_t>* newest = nullptr,
                                          std::shared_ptr<const Folders>* folders = nullptr,
                                          AlbumMoves* moves = nullptr,
-                                         std::shared_ptr<const SearchIndex>* search = nullptr);
+                                         std::shared_ptr<const SearchIndex>* search = nullptr,
+                                         CardView* card = nullptr);
     std::shared_ptr<const PlaylistSet> take_playlists();
     bool take_done(ArtistKeys& out);
     bool scanning() const { return scanning_.load(); }
@@ -52,7 +70,10 @@ public:
 
 private:
     void run();
-    void publish_lists(PlaylistSet set);
+    std::shared_ptr<const Snapshot> switch_to(const CardReq& r, uint32_t gen);
+    void mount_card(const std::string& names, bool canonical, uint32_t gen, std::shared_ptr<const Snapshot>& cur);
+    bool publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bool adopted);
+    void publish_lists(PlaylistSet set, uint32_t gen);
     void publish_index(const std::shared_ptr<const Snapshot>& s);
 
     ScanOptions o_;
@@ -70,6 +91,16 @@ private:
     ArtistKeys done_;
     bool done_ready_ = false;
     bool quit_ = false, want_ = false, held_ = false;
+    bool cards_ = false, card_want_ = false, mount_want_ = false, touching_ = false, scan_ok_ = true;
+    CardReq req_;
+    std::string names_;
+    bool canonical_ = true;
+    std::vector<CardId> formatted_;
+    uint32_t card_gen_ = 0, lists_gen_ = 0;
+    CardView ready_card_;
+    CardStore store_;
+    std::string dir_;
+    CardId id_;
     std::atomic<bool> cancel_{false};
     std::atomic<bool> scanning_{false};
     std::atomic<int> found_{0};

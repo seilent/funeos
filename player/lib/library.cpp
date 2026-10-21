@@ -21,6 +21,7 @@ namespace fd {
 namespace {
 
 constexpr size_t kNewest = (size_t)(tok::history_rows >> 16);
+constexpr size_t kTouchedMax = 4096;
 
 std::shared_ptr<const SearchIndex> search_index(const std::shared_ptr<const Snapshot>& s)
 {
@@ -84,6 +85,32 @@ void Library::rescan()
 {
     {
         std::lock_guard<std::mutex> l(mu_);
+        want_ = full_ = true;
+        touched_.clear();
+    }
+    cv_.notify_all();
+}
+
+void Library::rescan_paths(const std::vector<std::string>& paths)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (!full_) {
+            for (const std::string& p : paths) {
+                if (p.size() <= o_.root.size() || p.compare(0, o_.root.size(), o_.root) != 0 || p[o_.root.size()] != '/')
+                    continue;
+                std::string rel = p.substr(o_.root.size() + 1);
+                if (rel.empty() || rel[0] == '.' || rel.find("/.") != std::string::npos)
+                    continue;
+                touched_.push_back(rel);
+            }
+            if (touched_.size() > kTouchedMax) {
+                full_ = true;
+                touched_.clear();
+            } else if (touched_.empty() && !want_) {
+                return;
+            }
+        }
         want_ = true;
     }
     cv_.notify_all();
@@ -116,6 +143,8 @@ void Library::card(const CardReq& r)
         card_want_ = true;
         mount_want_ = false;
         scan_ok_ = false;
+        touched_.clear();
+        full_ = false;
         cancel_ = true;
         ready_.reset();
         search_.reset();
@@ -323,6 +352,7 @@ void Library::run()
     }
     for (;;) {
         enum class Job { Card, Formatted, Mount, Scan } job;
+        ScanOptions so;
         CardReq req;
         std::string names;
         bool canonical = true;
@@ -355,6 +385,15 @@ void Library::run()
                 want_ = false;
                 cancel_ = false;
                 scanning_ = true;
+                so = o_;
+                so.partial = !full_ && !touched_.empty();
+                if (so.partial) {
+                    so.touched.swap(touched_);
+                    std::sort(so.touched.begin(), so.touched.end());
+                    so.touched.erase(std::unique(so.touched.begin(), so.touched.end()), so.touched.end());
+                }
+                touched_.clear();
+                full_ = false;
             }
         }
         if (job == Job::Card) {
@@ -382,10 +421,12 @@ void Library::run()
             store_.prune(dir_);
         found_ = 0;
         ScanStats st;
-        std::shared_ptr<const Snapshot> next = scan_library(o_, cur, persist_, &found_, st);
+        std::shared_ptr<const Snapshot> next = scan_library(so, cur, persist_, &found_, st);
         AlbumMoves moves;
         moves.swap(st.moves);
-        log_info("funeos: scan %s: %u tracks, %u parsed, %u reused, %u removed in %lld ms, peak anon %ld kB%s%s\n",
+        std::string of = so.partial ? " of " + std::to_string(so.touched.size()) + " paths" : "";
+        log_info("funeos: scan%s %s: %u tracks, %u parsed, %u reused, %u removed in %lld ms, peak anon %ld kB%s%s\n",
+                of.c_str(),
                 st.status != ScanStatus::Done ? (st.status == ScanStatus::CardOut ? "card out" : "failed")
                 : st.unchanged                ? "unchanged"
                                               : "done",
@@ -426,8 +467,13 @@ void Library::run()
                 search_.reset();
                 moves_.insert(moves_.end(), moves.begin(), moves.end());
             }
-            if (st.error == "cancelled" && now_card)
+            if (st.error == "cancelled" && now_card) {
                 want_ = true;
+                if (so.partial && !full_)
+                    touched_.insert(touched_.end(), so.touched.begin(), so.touched.end());
+                else if (!so.partial)
+                    full_ = true;
+            }
             scanning_ = false;
             if (held_)
                 ack_ = gen_.load();

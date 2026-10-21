@@ -31,6 +31,10 @@ die() {
     exit 1
 }
 
+mtp_id() {
+    sed -n 's/^constexpr int kMtpId = \([0-9]*\);$/\1/p' "$repo/player/board/v1.h"
+}
+
 usage() {
     cat >&2 <<EOF
 usage: fw-v1.sh unpack
@@ -103,11 +107,19 @@ cmd_unpack() {
 
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/v1 bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} g=$dir/gen d f
+    local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} id
     local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/OFL.txt")
     for f in "$o/mips/funeos" "$o/mips/funeos-fbmsg" "$o/mips/funeos-fatck" "$o/mips/funeos-syncfs" "${fonts[@]}"; do
         [[ -f $f ]] || die "no $f, run BOARD=v1 player/build.sh mips"
     done
     [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad ]] || die "no Bluetooth build in $bt/bin, run player/bt/build.sh"
+    [[ -f $mtp/mips/umtprd ]] || die "no $mtp/mips/umtprd, run player/mtp/build.sh mips"
+    id=$(mtp_id)
+    [[ -n $id ]] || die "no kMtpId in player/board/v1.h"
+    awk -F: -v id="$id" '$1 == "mtp" || $3 == id {f = 1} END {exit f}' "$dir/rootfs/etc/passwd" ||
+        die "uid $id or the name mtp is taken in the stock /etc/passwd"
+    awk -F: -v id="$id" '$1 == "mtp" || $3 == id {f = 1} END {exit f}' "$dir/rootfs/etc/group" ||
+        die "gid $id or the name mtp is taken in the stock /etc/group"
     rm -rf "$g"
     install -D -m 775 -t "$g/usr/bin" "$o/mips/funeos" "$o/mips/funeos-fbmsg" "$o/mips/funeos-fatck" \
         "$o/mips/funeos-syncfs"
@@ -116,7 +128,11 @@ player_files() {
     mkdir -p "$g/etc/funeos"
     "$repo/build/vfatopts.sh" v1 > "$g/etc/funeos/vfat.opts"
     install -D -m 775 -t "$g/usr/libexec/funeos-bt" "$bt/bin/bluetoothd" "$bt/bin/bluealsad"
-    for d in "$o/licenses" "$o/audio/v1/licenses" "$bt/licenses"; do
+    install -D -m 775 -t "$g/usr/bin" "$mtp/mips/umtprd"
+    { cat "$dir/rootfs/etc/passwd"; echo "mtp:x:$id:$id:mtp:/:/bin/false"; } > "$g/etc/passwd"
+    { cat "$dir/rootfs/etc/group"; echo "mtp:x:$id:"; } > "$g/etc/group"
+    chmod 664 "$g/etc/passwd" "$g/etc/group"
+    for d in "$o/licenses" "$o/audio/v1/licenses" "$bt/licenses" "$mtp/licenses"; do
         compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
         install -D -m 664 -t "$g/usr/share/doc/funeos/licenses" "$d"/*.txt
     done
@@ -296,7 +312,7 @@ listing() {
 }
 
 cmd_verify() {
-    local bad s92 p type mode from base want have got
+    local bad s92 p type mode from base want have got id
     t=$dir/verify
     [[ -f $out ]] || die "no $out, run fw-v1.sh pack"
     kernel_check
@@ -383,9 +399,18 @@ cmd_verify() {
     [[ -z $(sudo -n find "$t/rn/etc/init.d" -maxdepth 1 -name 'S92*' ! -name S92_03_start_music_player) ]] ||
         die "another S92 script"
     for p in usr/bin/adbon etc/init.d/adb/S440adb sbin/adbserver.sh usr/bin/adbd usr/bin/bootmode.sh usr/bin/funeos \
-        usr/bin/funeos-fbmsg usr/bin/funeos-fatck usr/bin/funeos-syncfs bin/kill sbin/reboot sbin/poweroff usr/bin/tail; do
+        usr/bin/funeos-fbmsg usr/bin/funeos-fatck usr/bin/funeos-syncfs bin/kill sbin/reboot sbin/poweroff usr/bin/tail \
+        usr/bin/umtprd; do
         sudo -n test -x "$t/rn/$p" || die "$p not executable in the image"
     done
+    id=$(mtp_id)
+    sudo -n grep -qx "mtp:x:$id:$id:mtp:/:/bin/false" "$t/rn/etc/passwd" && sudo -n grep -qx "mtp:x:$id:" "$t/rn/etc/group" ||
+        die "no mtp user and group $id in the image"
+    [[ $(sudo -n awk -F: -v id="$id" '$3 == id' "$t/rn/etc/passwd" "$t/rn/etc/group" | wc -l) == 2 ]] ||
+        die "id $id is used more than once in /etc/passwd or /etc/group"
+    [[ $(sudo -n cat "$t/rn/etc/funeos/vfat.opts") == "$("$repo/build/vfatopts.sh" v1)" ]] ||
+        die "vfat.opts differs from kVfatData"
+    [[ ,$("$repo/build/vfatopts.sh" v1), == *,gid=$id,* ]] || die "the card mount options do not carry gid=$id"
     echo "fw-v1: S92 starts funeos.sh, the launcher runs adbon first, adb and recovery tools in place"
     for f in "${coex[@]}"; do
         [[ $(sudo -n grep -c "^${f%%=*}=" "$t/rn/$nvram") == 1 ]] && sudo -n grep -qx "$f"$'\r' "$t/rn/$nvram" ||

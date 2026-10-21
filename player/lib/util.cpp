@@ -206,9 +206,22 @@ bool fsync_dir(const std::string& dir)
 bool write_atomic(const std::string& path, const std::vector<Segment>& segs, const std::string& tmp_path, mode_t mode)
 {
     std::string tmp = tmp_path.empty() ? path + ".tmp" : tmp_path;
-    int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode);
+    struct stat ls;
+    bool own_link = false;
+    if (lstat(tmp.c_str(), &ls) == 0) {
+        own_link = S_ISLNK(ls.st_mode) && ls.st_uid == geteuid();
+        if (!own_link && (ls.st_uid != geteuid() || (S_ISREG(ls.st_mode) && ls.st_nlink > 1)))
+            unlink(tmp.c_str());
+    }
+    int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | (own_link ? 0 : O_NOFOLLOW) | O_CLOEXEC, mode);
     if (fd < 0)
         return false;
+    struct stat fs;
+    if (fstat(fd, &fs) != 0 || (!own_link && (fs.st_uid != geteuid() || (S_ISREG(fs.st_mode) && fs.st_nlink != 1))) ||
+        (S_ISREG(fs.st_mode) && ftruncate(fd, 0) != 0)) {
+        ::close(fd);
+        return false;
+    }
     bool ok = mode == 0644 || fchmod(fd, mode) == 0;
     for (const Segment& g : segs) {
         const char* p = (const char*)g.p;

@@ -5,11 +5,11 @@ fb=$r/usr/libexec/funeos-bt/funeos-bt
 
 case "$1" in
     start)
-        mkdir -p "$r/tmp"
+        mkdir -p "$r/tmp/funeos"
         ( setsid sh "$fb" init < /dev/null > /dev/null 2>&1 & )
         ;;
     stop)
-        if [ -e "$r/tmp/funeos-bt.ok" ]; then
+        if [ -e "$r/tmp/funeos/funeos-bt.ok" ]; then
             FUNEOS_BT_WAIT=1 sh "$fb" stop < /dev/null > /dev/null 2>&1
         fi
         ;;

@@ -1,0 +1,642 @@
+#include "mtp.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <strings.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "../board/board.h"
+#include "../core/clock.h"
+#include "../core/log.h"
+#include "../lib/util.h"
+
+namespace fd {
+
+namespace {
+
+constexpr int kReadyMs = 3000;
+constexpr int kHoldCloseMs = 5000;
+constexpr int kHoldKillMs = 7000;
+constexpr int kGoneKillMs = 2000;
+constexpr int kBatchQuietMs = 2000;
+constexpr int kBatchCapMs = 30000;
+constexpr long kFloorKb = 8192;
+constexpr size_t kReadBytes = 65536;
+constexpr int kReadLines = 512;
+constexpr size_t kBatchMax = 4096;
+
+bool private_dir(const std::string& dir)
+{
+    struct stat st;
+    return lstat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 022);
+}
+
+bool under(const std::string& path, const std::string& dir)
+{
+    return path.size() > dir.size() && strncasecmp(path.c_str(), dir.c_str(), dir.size()) == 0 &&
+           path[dir.size()] == '/';
+}
+
+long mem_available_kb(const std::string& meminfo)
+{
+    std::string t = read_small(meminfo);
+    size_t at = t.find("MemAvailable:");
+    return at == std::string::npos ? -1 : strtol(t.c_str() + at + 13, nullptr, 10);
+}
+
+}
+
+MtpPaths MtpPaths::at(const std::string& root, const std::string& run_dir)
+{
+    MtpPaths p;
+    p.root = root;
+    p.gadget = root + board::kGadgetPath;
+    p.ffs = p.gadget + "/functions/ffs.mtp";
+    p.ffs_mount = root + "/dev/ffs-mtp";
+    p.mounts = root + "/proc/mounts";
+    p.dir = run_dir + "/funeos-mtp";
+    p.conf = p.dir + "/umtprd.conf";
+    p.pidfile = p.dir + "/umtprd.pid";
+    p.bin = root + "/usr/bin/umtprd";
+    p.meminfo = root + "/proc/meminfo";
+    p.proc = root + "/proc";
+    p.mount = root + board::kMount;
+    return p;
+}
+
+bool CardGate::begin(int timeout_ms)
+{
+    std::unique_lock<std::mutex> l(mu_);
+    want_++;
+    uint64_t g = ++asked_;
+    if (cv_.wait_for(l, std::chrono::milliseconds(timeout_ms), [&] { return granted_ >= g || !live_; }))
+        return true;
+    want_--;
+    return false;
+}
+
+void CardGate::end()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (want_ > 0)
+        want_--;
+}
+
+bool CardGate::want() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return want_ > 0;
+}
+
+void CardGate::live(bool on)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        live_ = on;
+    }
+    cv_.notify_all();
+}
+
+void CardGate::grant()
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (granted_ == asked_)
+            return;
+        granted_ = asked_;
+    }
+    cv_.notify_all();
+}
+
+Mtp::Mtp(const MtpPaths& p, SysOps& ops) : p_(p), ops_(ops) {}
+
+Mtp::~Mtp() { close_fd(); }
+
+void Mtp::close_fd()
+{
+    if (fd_ >= 0)
+        ::close(fd_);
+    fd_ = -1;
+}
+
+void Mtp::sweep(const std::string& card_dir) const
+{
+    if (card_dir.empty())
+        return;
+    std::string dir = p_.mount + "/" + card_dir + "/mtp";
+    DIR* d = opendir(dir.c_str());
+    if (!d)
+        return;
+    std::vector<std::string> names;
+    while (dirent* e = readdir(d))
+        if (e->d_name[0] != '.' && e->d_type != DT_DIR)
+            names.push_back(e->d_name);
+    closedir(d);
+    for (const std::string& n : names)
+        if (ops_.unlink(dir + "/" + n) == 0)
+            log_info("funeos: mtp part file %s removed\n", n.c_str());
+}
+
+int Mtp::start(int64_t now, const std::string& serial, const std::string& card_dir)
+{
+    if (pid_ > 0)
+        return 0;
+    long avail = mem_available_kb(p_.meminfo);
+    if (avail >= 0 && avail < kFloorKb) {
+        fprintf(stderr, "funeos: mtp not started, MemAvailable %ld kB under %ld kB\n", avail, kFloorKb);
+        return ENOMEM;
+    }
+    int e = 0;
+    if (access(p_.ffs.c_str(), F_OK) != 0)
+        e = ops_.mkdir(p_.ffs);
+    if (!e && !find_mount(read_small(p_.mounts), p_.ffs_mount.substr(p_.root.size()), nullptr)) {
+        if (access(p_.ffs_mount.c_str(), F_OK) != 0)
+            e = ops_.mkdir(p_.ffs_mount);
+        std::string id = std::to_string(board::kMtpId);
+        e = e ? e
+              : ops_.mount("mtp", p_.ffs_mount, "functionfs", 0, "uid=" + id + ",gid=" + id + ",rmode=0550,fmode=0660");
+    }
+    if (e) {
+        fprintf(stderr, "funeos: mtp functionfs setup failed: %s\n", strerror(e));
+        return e;
+    }
+    std::string run = dir_of(p_.dir);
+    if (!private_dir(run)) {
+        fprintf(stderr, "funeos: mtp run dir %s is not a private directory, not started\n", run.c_str());
+        return EPERM;
+    }
+    if (::mkdir(p_.dir.c_str(), 0755) != 0 && errno != EEXIST)
+        return errno;
+    if (!private_dir(p_.dir)) {
+        fprintf(stderr, "funeos: mtp run dir %s is not a private directory, not started\n", p_.dir.c_str());
+        return EPERM;
+    }
+    kill_strays();
+    card_dir_ = card_dir;
+    part_sent_ = card_dir;
+    if (card_mounted_ && !card_ro_)
+        sweep(card_dir);
+    std::string mnt = board::kMount;
+    std::string conf = "storage \"" + mnt +
+                       "\" \"SD card\" \"rw,removable,notmounted\"\n"
+                       "usb_functionfs_mode 0x1\n"
+                       "usb_dev_path \"/dev/ffs-mtp/ep0\"\n"
+                       "usb_epin_path \"/dev/ffs-mtp/ep1\"\n"
+                       "usb_epout_path \"/dev/ffs-mtp/ep2\"\n"
+                       "usb_epint_path \"/dev/ffs-mtp/ep3\"\n"
+                       "usb_max_packet_size 0x200\n"
+                       "usb_max_rd_buffer_size 0x10000\n"
+                       "usb_max_wr_buffer_size 0x10000\n"
+                       "read_buffer_cache_size 0x10000\n"
+                       "manufacturer \"TempoTec\"\n"
+                       "product \"V1\"\n"
+                       "serial \"" + serial + "\"\n"
+                       "firmware_version \"funeOS\"\n"
+                       "interface \"MTP\"\n"
+                       "wait 0x1\n"
+                       "loop_on_disconnect 0x0\n"
+                       "show_hidden_files 0x0\n"
+                       "sync_when_close 0x1\n"
+                       "part_dir \"" + mnt + "/" + card_dir +
+                       "/mtp\"\n";
+    if (!write_atomic(p_.conf, conf.data(), conf.size(), "", 0644)) {
+        fprintf(stderr, "funeos: mtp config %s not written\n", p_.conf.c_str());
+        return EIO;
+    }
+    int sv[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) != 0)
+        return errno;
+    std::string id = std::to_string(board::kMtpId);
+    pid_t pid = ops_.spawn({p_.bin, "-user", id + ":" + id, "-conf", p_.conf, "-fd", "3"}, sv[1]);
+    ::close(sv[1]);
+    if (pid <= 0) {
+        ::close(sv[0]);
+        fprintf(stderr, "funeos: mtp umtprd did not start\n");
+        return EIO;
+    }
+    fcntl(sv[0], F_SETFL, fcntl(sv[0], F_GETFL) | O_NONBLOCK);
+    setpriority(PRIO_PROCESS, (id_t)pid, 10);
+    ops_.put(p_.proc + "/" + std::to_string(pid) + "/oom_score_adj", "500");
+    std::string ps = std::to_string(pid) + "\n";
+    if (!write_atomic(p_.pidfile, ps.data(), ps.size()))
+        fprintf(stderr, "funeos: mtp pid file %s not written\n", p_.pidfile.c_str());
+    pid_ = pid;
+    fd_ = sv[0];
+    buf_.clear();
+    ready_ = stopping_ = failed_ = exited_ = false;
+    store_on_ = unmounted_ = false;
+    card_ro_sent_ = gate_sent_ = ro_acked_ = false;
+    busy_ = 0;
+    busy_after_ = -1;
+    start_at_ = now;
+    kill_at_ = hold_close_at_ = hold_kill_at_ = -1;
+    touched_eq_ = touched_art_ = false;
+    gate_.live(true);
+    log_info("funeos: mtp umtprd started, pid %d\n", (int)pid);
+    return 0;
+}
+
+void Mtp::stop(int64_t now, int kill_ms)
+{
+    if (pid_ <= 0)
+        return;
+    if (!stopping_)
+        log_info("funeos: mtp umtprd stop\n");
+    stopping_ = true;
+    close_fd();
+    int64_t at = now + kill_ms;
+    if (kill_at_ < 0 || at < kill_at_)
+        kill_at_ = at;
+    if (kill_ms <= 0) {
+        ops_.stop(pid_);
+        kill_at_ = -1;
+    }
+}
+
+void Mtp::off(int64_t bound_ms)
+{
+    if (pid_ <= 0)
+        return;
+    int64_t end = clock_ms(CLOCK_MONOTONIC) + bound_ms;
+    stop(clock_ms(CLOCK_MONOTONIC), (int)bound_ms);
+    int code = 0;
+    bool reaped = false;
+    while (clock_ms(CLOCK_MONOTONIC) < end && !(reaped = ops_.reap(pid_, &code)))
+        usleep(20000);
+    if (!reaped) {
+        ops_.stop(pid_);
+        for (int i = 0; i < 50 && !ops_.reap(pid_, &code); i++)
+            usleep(20000);
+    }
+    log_info("funeos: mtp umtprd stopped\n");
+    ::unlink(p_.pidfile.c_str());
+    pid_ = 0;
+    kill_strays();
+    ready_ = stopping_ = false;
+    store_on_ = false;
+    gate_.live(false);
+}
+
+void Mtp::send(const std::string& l)
+{
+    if (fd_ < 0)
+        return;
+    std::string s = l + "\n";
+    ssize_t n = ::send(fd_, s.data(), s.size(), MSG_NOSIGNAL | MSG_DONTWAIT);
+    if (n != (ssize_t)s.size())
+        fprintf(stderr, "funeos: mtp command %s not sent\n", l.c_str());
+    sent_ = l;
+}
+
+void Mtp::change(const std::string& path)
+{
+    std::string mnt = board::kMount;
+    if (!under(path, mnt))
+        return;
+    std::string rel = path.substr(mnt.size());
+    if (under(rel, "/EQ") || strcasecmp(rel.c_str(), "/EQ") == 0 || under(rel, "/Backup") ||
+        strcasecmp(rel.c_str(), "/Backup") == 0)
+        touched_eq_ = true;
+    if (!card_dir_.empty() && (under(rel, "/" + card_dir_ + "/art/artist") ||
+                               strcasecmp(rel.c_str(), ("/" + card_dir_ + "/art/artist").c_str()) == 0))
+        touched_art_ = true;
+    if (batch_all_)
+        return;
+    if (batch_.size() >= kBatchMax) {
+        fprintf(stderr, "funeos: mtp more than %zu changes in one batch, full rescan\n", kBatchMax);
+        batch_all_ = true;
+        std::vector<std::string>().swap(batch_);
+        return;
+    }
+    batch_.push_back(p_.root + path);
+}
+
+void Mtp::line(const std::string& l, int64_t now)
+{
+    if (l == "ready") {
+        if (!ready_)
+            log_info("funeos: mtp umtprd ready\n");
+        ready_ = true;
+        return;
+    }
+    if (l == "mounted" || l == "unmounted") {
+        unmounted_ = l == "unmounted";
+        log_info("funeos: mtp store %s\n", l.c_str());
+        return;
+    }
+    if (l == "part") {
+        log_info("funeos: mtp part dir moved\n");
+        return;
+    }
+    if (l == "ro on" || l == "ro off") {
+        ro_acked_ = l == "ro on";
+        busy_after_ = -1;
+        return;
+    }
+    if (l.compare(0, 5, "busy ") == 0) {
+        busy_ = atoi(l.c_str() + 5);
+        if (ro_acked_)
+            busy_after_ = busy_;
+        return;
+    }
+    if (l.compare(0, 4, "log ") == 0) {
+        fprintf(stderr, "funeos: mtp umtprd: %s\n", l.c_str() + 4);
+        return;
+    }
+    size_t tab = l.find('\t');
+    bool any = false;
+    if (l.compare(0, 4, "add ") == 0 || l.compare(0, 4, "del ") == 0) {
+        change(l.substr(4));
+        any = true;
+    } else if (l.compare(0, 5, "move ") == 0 && tab != std::string::npos) {
+        change(l.substr(5, tab - 5));
+        change(l.substr(tab + 1));
+        any = true;
+    }
+    if (!any) {
+        fprintf(stderr, "funeos: mtp umtprd line not known: %s\n", l.c_str());
+        return;
+    }
+    if (batch_first_ < 0)
+        batch_first_ = now;
+    batch_last_ = now;
+}
+
+void Mtp::card(bool mounted, bool ro, const std::string& card_dir)
+{
+    card_mounted_ = mounted;
+    card_ro_ = ro;
+    if (!card_dir.empty())
+        card_dir_ = card_dir;
+    sync_store();
+}
+
+void Mtp::sync_store()
+{
+    if (pid_ <= 0 || fd_ < 0 || !ready_)
+        return;
+    if (!card_dir_.empty() && card_dir_ != part_sent_) {
+        send(std::string("part ") + board::kMount + "/" + card_dir_ + "/mtp");
+        part_sent_ = card_dir_;
+    }
+    bool want = card_mounted_ && !holding_;
+    bool gate = gate_.want();
+    if (want && (!store_on_ || card_ro_sent_ != card_ro_)) {
+        send(std::string("mount ") + board::kMount + (card_ro_ ? " ro" : " rw"));
+        store_on_ = true;
+        unmounted_ = false;
+        card_ro_sent_ = card_ro_;
+    } else if (!want && store_on_) {
+        send("unmount");
+        store_on_ = false;
+    }
+    if (gate != gate_sent_) {
+        send(gate ? "ro on" : "ro off");
+        gate_sent_ = gate;
+        ro_acked_ = false;
+        busy_after_ = -1;
+    }
+}
+
+void Mtp::poll(int64_t now)
+{
+    if (pid_ <= 0) {
+        gate_.grant();
+        return;
+    }
+    size_t got = 0;
+    int lines = 0;
+    more_ = false;
+    while (fd_ >= 0) {
+        if (got >= kReadBytes || lines >= kReadLines) {
+            more_ = true;
+            break;
+        }
+        char b[1024];
+        ssize_t n = ::read(fd_, b, sizeof b);
+        if (n > 0) {
+            got += (size_t)n;
+            buf_.append(b, (size_t)n);
+            size_t at;
+            while ((at = buf_.find('\n')) != std::string::npos) {
+                std::string l = buf_.substr(0, at);
+                buf_.erase(0, at + 1);
+                line(l, now);
+                lines++;
+            }
+            if (buf_.size() > 16384)
+                buf_.clear();
+            continue;
+        }
+        if (n < 0 && (errno == EAGAIN || errno == EINTR))
+            break;
+        log_info("funeos: mtp channel closed by umtprd\n");
+        close_fd();
+    }
+    if (!ready_ && !stopping_ && now - start_at_ >= kReadyMs) {
+        fprintf(stderr, "funeos: mtp umtprd not ready in %d ms\n", kReadyMs);
+        failed_ = true;
+        stop(now, 0);
+    }
+    if (holding_ && hold_close_at_ >= 0) {
+        if (held()) {
+            hold_close_at_ = hold_kill_at_ = -1;
+        } else if (now >= hold_kill_at_) {
+            fprintf(stderr, "funeos: mtp umtprd still on the card at the release deadline, killed\n");
+            hold_close_at_ = hold_kill_at_ = -1;
+            stop(now, 0);
+        } else if (now >= hold_close_at_ && fd_ >= 0) {
+            fprintf(stderr, "funeos: mtp umtprd still on the card, channel closed\n");
+            stop(now, (int)(hold_kill_at_ - now));
+        }
+    }
+    if (kill_at_ >= 0 && now >= kill_at_) {
+        ops_.stop(pid_);
+        kill_at_ = -1;
+    }
+    int code = 0;
+    if (ops_.reap(pid_, &code)) {
+        log_info("funeos: mtp umtprd exited %d%s\n", code, stopping_ && !failed_ ? "" : ", unexpected");
+        exit_.expected = stopping_ && !failed_;
+        exit_.ready = ready_;
+        exited_ = true;
+        if (exit_.ready)
+            ends_.push_back({touched_eq_ || !exit_.expected, touched_art_ || !exit_.expected, !exit_.expected});
+        pid_ = 0;
+        ::unlink(p_.pidfile.c_str());
+        close_fd();
+        ready_ = stopping_ = false;
+        kill_at_ = hold_close_at_ = hold_kill_at_ = -1;
+        store_on_ = false;
+        more_ = false;
+        gate_.live(false);
+        kill_strays();
+        return;
+    }
+    sync_store();
+    if (!gate_.want())
+        return;
+    if (!store_on_ || (gate_sent_ && ro_acked_ && busy_after_ == 0))
+        gate_.grant();
+}
+
+bool Mtp::take_exit(MtpExit& x)
+{
+    if (!exited_)
+        return false;
+    exited_ = false;
+    x = exit_;
+    return true;
+}
+
+void Mtp::hold(HoldKind k, int64_t now)
+{
+    holding_ = true;
+    if (pid_ <= 0)
+        return;
+    if (fd_ >= 0 && store_on_) {
+        send("unmount");
+        store_on_ = false;
+    } else if (!store_on_) {
+        unmounted_ = true;
+    }
+    if (k == HoldKind::Gone) {
+        stop(now, kGoneKillMs);
+        return;
+    }
+    hold_close_at_ = now + kHoldCloseMs;
+    hold_kill_at_ = now + kHoldKillMs;
+}
+
+bool Mtp::held() const
+{
+    if (pid_ > 0 && fd_ >= 0 && !unmounted_)
+        return false;
+    std::vector<pid_t> ps = uid_pids();
+    if (pid_ > 0 && std::find(ps.begin(), ps.end(), pid_) == ps.end())
+        ps.push_back(pid_);
+    for (pid_t p : ps)
+        if (on_card(p))
+            return false;
+    return true;
+}
+
+bool Mtp::on_card(pid_t pid) const
+{
+    std::string dir = p_.proc + "/" + std::to_string(pid) + "/fd";
+    DIR* d = opendir(dir.c_str());
+    if (!d)
+        return false;
+    bool on = false;
+    std::string mnt = board::kMount;
+    while (dirent* e = readdir(d)) {
+        if (e->d_name[0] == '.')
+            continue;
+        char t[4096];
+        ssize_t n = readlink((dir + "/" + e->d_name).c_str(), t, sizeof t - 1);
+        if (n <= 0)
+            continue;
+        t[n] = 0;
+        std::string target(t);
+        if (target == mnt || under(target, mnt)) {
+            on = true;
+            break;
+        }
+    }
+    closedir(d);
+    return on;
+}
+
+std::vector<pid_t> Mtp::uid_pids() const
+{
+    std::vector<pid_t> out;
+    if (board::kMtpId <= 0)
+        return out;
+    DIR* d = opendir(p_.proc.c_str());
+    if (!d)
+        return out;
+    while (dirent* e = readdir(d)) {
+        char* end = nullptr;
+        long n = strtol(e->d_name, &end, 10);
+        if (n <= 0 || *end)
+            continue;
+        std::string s = read_small(p_.proc + "/" + e->d_name + "/status");
+        size_t at = s.find("\nUid:");
+        if (at != std::string::npos && strtol(s.c_str() + at + 5, nullptr, 10) == board::kMtpId)
+            out.push_back((pid_t)n);
+    }
+    closedir(d);
+    return out;
+}
+
+void Mtp::kill_strays()
+{
+    bool any = false;
+    for (pid_t p : uid_pids()) {
+        if (p == pid_)
+            continue;
+        fprintf(stderr, "funeos: mtp uid process %d killed\n", (int)p);
+        ops_.stop(p);
+        any = true;
+    }
+    if (any && pid_ <= 0)
+        ops_.kill_uid(board::kMtpId);
+}
+
+void Mtp::resume()
+{
+    holding_ = false;
+    hold_close_at_ = hold_kill_at_ = -1;
+    sync_store();
+}
+
+bool Mtp::take_batch(int64_t now, std::vector<std::string>& paths, bool& all)
+{
+    if (!pending())
+        return false;
+    bool session = pid_ <= 0;
+    if (!session && now - batch_last_ < kBatchQuietMs && now - batch_first_ < kBatchCapMs)
+        return false;
+    paths.swap(batch_);
+    batch_.clear();
+    all = batch_all_;
+    batch_all_ = false;
+    batch_first_ = batch_last_ = -1;
+    return true;
+}
+
+bool Mtp::take_end(MtpEnd& e)
+{
+    if (ends_.empty() || pending())
+        return false;
+    e = ends_.front();
+    ends_.pop_front();
+    return true;
+}
+
+int64_t Mtp::next_at(int64_t now) const
+{
+    if (pid_ <= 0)
+        return pending() ? now : ends_.empty() ? INT64_MAX : now + 1000;
+    if (more_)
+        return now;
+    int64_t t = now + 1000;
+    if (!ready_)
+        t = std::min(t, now + 100);
+    if (gate_.want() || holding_ || stopping_)
+        t = std::min(t, now + 50);
+    if (pending())
+        t = std::min(t, std::min(batch_last_ + kBatchQuietMs, batch_first_ + kBatchCapMs));
+    return std::max(t, now);
+}
+
+}

@@ -1,0 +1,893 @@
+diff --git a/inc/funeos_chan.h b/inc/funeos_chan.h
+new file mode 100644
+index 0000000..9ed1b46
+--- /dev/null
++++ b/inc/funeos_chan.h
+@@ -0,0 +1,16 @@
++#ifndef _INC_FUNEOS_CHAN_H_
++#define _INC_FUNEOS_CHAN_H_
++
++#include <sys/types.h>
++
++void fn_chan_set(int fd);
++int fn_chan(void);
++int fn_drop(uid_t uid, gid_t gid);
++int fn_chan_start(mtp_ctx * ctx);
++void fn_chan_line(const char * fmt, ...);
++void fn_event(const char * kind, const char * path);
++void fn_event_move(const char * from, const char * to);
++void fn_busy(int delta);
++int fn_push(mtp_ctx * ctx, const unsigned char * buf, int size);
++
++#endif
+diff --git a/inc/logs_out.h b/inc/logs_out.h
+index 29d3bf3..d0eab9c 100644
+--- a/inc/logs_out.h
++++ b/inc/logs_out.h
+@@ -72,14 +72,9 @@ void timestamp(char * timestr, int maxsize);
+ 										fflush(stdout);                 \
+ 									} while (0)
+ 
+-#define PRINT_ERROR(fmt, args...)   do {                                \
+-										char timestr[32];               \
+-										timestamp((char*)&timestr, sizeof(timestr)); \
+-										fprintf(stderr,                 \
+-											"[uMTPrd - %s - Error] " fmt "\n",(char*)&timestr, \
+-											## args);                   \
+-										fflush(stderr);                 \
+-									} while (0)
++void fn_log(const char * fmt, ...);
++
++#define PRINT_ERROR(fmt, args...)   fn_log(fmt, ## args)
+ 
+ #define PRINT_WARN(fmt, args...)    do {                                \
+ 										char timestr[32];               \
+diff --git a/src/funeos_chan.c b/src/funeos_chan.c
+new file mode 100644
+index 0000000..7d10a5f
+--- /dev/null
++++ b/src/funeos_chan.c
+@@ -0,0 +1,479 @@
++#include "buildconf.h"
++
++#include <errno.h>
++#include <grp.h>
++#include <inttypes.h>
++#include <limits.h>
++#include <poll.h>
++#include <pthread.h>
++#include <signal.h>
++#include <stdarg.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/prctl.h>
++#include <sys/resource.h>
++#include <sys/socket.h>
++#include <time.h>
++#include <unistd.h>
++
++#include "mtp.h"
++#include "mtp_constant.h"
++#include "mtp_ops_helpers.h"
++#include "usb_gadget.h"
++#include "usb_gadget_fct.h"
++#include "funeos_chan.h"
++#include "funeos_ops.h"
++#include "logs_out.h"
++
++#define EV_SLOTS 64
++#define FN_NPROC 12
++#define FN_AS_BYTES (32UL * 1024 * 1024)
++#define EV_KICK_MS 100
++
++typedef struct
++{
++	unsigned char buf[64];
++	int size;
++} ev_slot;
++
++static int chan_fd = -1;
++static pthread_mutex_t chan_lock = PTHREAD_MUTEX_INITIALIZER;
++static int busy_count;
++
++static ev_slot ev_queue[EV_SLOTS];
++static int ev_head;
++static int ev_count;
++static pthread_mutex_t ev_lock = PTHREAD_MUTEX_INITIALIZER;
++static pthread_cond_t ev_cond = PTHREAD_COND_INITIALIZER;
++static uint32_t ev_since;
++static pthread_t ev_thread;
++static pthread_t chan_thread;
++
++static int want_store = -1;
++static int want_ro;
++static int card_ro;
++static int gate_ro;
++static int part_pending;
++static char part_path[MAX_CFG_STRING_SIZE + 1];
++
++static int64_t now_ms(void)
++{
++	struct timespec ts;
++
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++
++	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
++}
++
++void fn_chan_set(int fd)
++{
++	chan_fd = fd;
++}
++
++int fn_chan(void)
++{
++	return chan_fd;
++}
++
++int fn_drop(uid_t uid, gid_t gid)
++{
++	struct rlimit rl;
++	int same;
++
++	if( uid == 0 || gid == 0 )
++	{
++		errno = EINVAL;
++		return -1;
++	}
++
++	same = getuid() == uid && geteuid() == uid && getgid() == gid && getegid() == gid;
++	if( !same )
++	{
++		if( setgroups(0, NULL) || setgid(gid) || setuid(uid) )
++			return -1;
++
++		rl.rlim_cur = rl.rlim_max = FN_NPROC;
++		if( setrlimit(RLIMIT_NPROC, &rl) )
++			return -1;
++
++		rl.rlim_cur = rl.rlim_max = FN_AS_BYTES;
++		if( setrlimit(RLIMIT_AS, &rl) )
++			return -1;
++	}
++
++	if( prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) )
++		return -1;
++
++	if( getuid() != uid || geteuid() != uid || getgid() != gid || getegid() != gid ||
++		(!same && getgroups(0, NULL) != 0) )
++	{
++		errno = EPERM;
++		return -1;
++	}
++
++	if( !setuid(0) )
++	{
++		errno = EPERM;
++		return -1;
++	}
++
++	return 0;
++}
++
++static void put_line(char * line, int n)
++{
++	ssize_t w;
++	int i;
++
++	for( i = 0; i < n; i++ )
++	{
++		if( line[i] == '\n' || line[i] == '\r' )
++			line[i] = ' ';
++	}
++
++	line[n++] = '\n';
++
++	pthread_mutex_lock(&chan_lock);
++	i = 0;
++	while( i < n )
++	{
++		w = send(chan_fd, line + i, n - i, MSG_NOSIGNAL);
++		if( w < 0 && errno == EINTR )
++			continue;
++
++		if( w <= 0 )
++			break;
++
++		i += w;
++	}
++	pthread_mutex_unlock(&chan_lock);
++}
++
++void fn_chan_line(const char * fmt, ...)
++{
++	char line[2 * PATH_MAX + 64];
++	va_list ap;
++	int n;
++
++	if( chan_fd < 0 )
++		return;
++
++	va_start(ap, fmt);
++	n = vsnprintf(line, sizeof(line) - 1, fmt, ap);
++	va_end(ap);
++
++	if( n < 0 )
++		return;
++
++	if( n > (int)sizeof(line) - 2 )
++		n = sizeof(line) - 2;
++
++	put_line(line, n);
++}
++
++void fn_log(const char * fmt, ...)
++{
++	char text[1024];
++	va_list ap;
++
++	va_start(ap, fmt);
++	vsnprintf(text, sizeof(text), fmt, ap);
++	va_end(ap);
++
++	if( chan_fd >= 0 )
++	{
++		fn_chan_line("log %s", text);
++		return;
++	}
++
++	fprintf(stderr, "[uMTPrd - Error] %s\n", text);
++	fflush(stderr);
++}
++
++void fn_event(const char * kind, const char * path)
++{
++	fn_chan_line("%s %s", kind, path);
++}
++
++void fn_event_move(const char * from, const char * to)
++{
++	fn_chan_line("move %s\t%s", from, to);
++}
++
++void fn_busy(int delta)
++{
++	int n;
++
++	n = __atomic_add_fetch(&busy_count, delta, __ATOMIC_SEQ_CST);
++	fn_chan_line("busy %d", n);
++}
++
++int fn_push(mtp_ctx * ctx, const unsigned char * buf, int size)
++{
++	ev_slot * slot;
++
++	if( size <= 0 || size > (int)sizeof(ev_queue[0].buf) )
++		return -1;
++
++	pthread_mutex_lock(&ev_lock);
++	if( ev_count == EV_SLOTS )
++	{
++		ev_head = (ev_head + 1) % EV_SLOTS;
++		ev_count--;
++	}
++
++	slot = &ev_queue[(ev_head + ev_count) % EV_SLOTS];
++	memcpy(slot->buf, buf, size);
++	slot->size = size;
++	ev_count++;
++	pthread_cond_signal(&ev_cond);
++	pthread_mutex_unlock(&ev_lock);
++
++	return size;
++}
++
++static void kicked(int sig)
++{
++	(void)sig;
++}
++
++static void * ev_main(void * arg)
++{
++	mtp_ctx * ctx;
++	ev_slot slot;
++
++	prctl(PR_SET_NAME, (unsigned long)"fn_events");
++
++	ctx = (mtp_ctx *)arg;
++
++	for(;;)
++	{
++		pthread_mutex_lock(&ev_lock);
++		while( !ev_count )
++			pthread_cond_wait(&ev_cond, &ev_lock);
++
++		slot = ev_queue[ev_head];
++		ev_head = (ev_head + 1) % EV_SLOTS;
++		ev_count--;
++		pthread_mutex_unlock(&ev_lock);
++
++		if( !ctx->usb_ctx )
++			continue;
++
++		__atomic_store_n(&ev_since, (uint32_t)now_ms() | 1, __ATOMIC_SEQ_CST);
++		write_usb(ctx->usb_ctx, EP_DESCRIPTOR_INT_IN, slot.buf, slot.size);
++		__atomic_store_n(&ev_since, 0, __ATOMIC_SEQ_CST);
++	}
++
++	return NULL;
++}
++
++static void push_store(mtp_ctx * ctx, uint32_t event)
++{
++	uint32_t id;
++
++	if( !ctx->fs_db )
++		return;
++
++	id = ctx->storages[0].storage_id;
++	mtp_push_event(ctx, event, 1, &id);
++}
++
++static void apply_ro(mtp_ctx * ctx)
++{
++	if( __atomic_load_n(&card_ro, __ATOMIC_SEQ_CST) || __atomic_load_n(&gate_ro, __ATOMIC_SEQ_CST) )
++		__atomic_or_fetch(&ctx->storages[0].flags, UMTP_STORAGE_READONLY, __ATOMIC_SEQ_CST);
++	else
++		__atomic_and_fetch(&ctx->storages[0].flags, ~UMTP_STORAGE_READONLY, __ATOMIC_SEQ_CST);
++}
++
++static void command(mtp_ctx * ctx, char * line)
++{
++	char * mode;
++	size_t n;
++
++	if( !strncmp(line, "mount ", 6) )
++	{
++		mode = strrchr(line + 6, ' ');
++		n = mode ? (size_t)(mode - (line + 6)) : 0;
++		if( !mode || (strcmp(mode + 1, "ro") && strcmp(mode + 1, "rw")) )
++		{
++			fn_log("bad command: %s", line);
++			return;
++		}
++
++		*mode = 0;
++		if( !ctx->storages[0].root_path || strcmp(line + 6, ctx->storages[0].root_path) )
++		{
++			fn_log("mount path %s is not the store", line + 6);
++			return;
++		}
++
++		want_ro = !strcmp(mode + 1, "ro");
++		want_store = 1;
++		return;
++	}
++
++	if( !strcmp(line, "unmount") )
++	{
++		__atomic_or_fetch(&ctx->storages[0].flags, UMTP_STORAGE_NOTMOUNTED, __ATOMIC_SEQ_CST);
++		want_store = 0;
++		return;
++	}
++
++	if( !strcmp(line, "ro on") || !strcmp(line, "ro off") )
++	{
++		__atomic_store_n(&gate_ro, line[4] == 'n', __ATOMIC_SEQ_CST);
++		apply_ro(ctx);
++		fn_chan_line("%s", line);
++		fn_chan_line("busy %d", __atomic_load_n(&busy_count, __ATOMIC_SEQ_CST));
++		push_store(ctx, MTP_EVENT_STORAGE_INFO_CHANGED);
++		return;
++	}
++
++	if( !strncmp(line, "part ", 5) )
++	{
++		n = strlen(line + 5);
++		if( !n || n >= sizeof(part_path) || line[5] != '/' )
++		{
++			fn_log("bad command: %s", line);
++			return;
++		}
++
++		memcpy(part_path, line + 5, n + 1);
++		part_pending = 1;
++		return;
++	}
++
++	fn_log("bad command: %s", line);
++}
++
++static void apply_ops(mtp_ctx * ctx)
++{
++	mtp_storage * st;
++	uint32_t ev;
++	int store;
++
++	st = &ctx->storages[0];
++
++	if( want_store < 0 && !part_pending )
++		return;
++
++	if( pthread_mutex_trylock(&ctx->inotify_mutex) )
++		return;
++
++	if( part_pending )
++	{
++		fn_part_drop(ctx);
++		memcpy(ctx->usb_cfg.part_dir, part_path, sizeof(part_path));
++		part_pending = 0;
++		fn_chan_line("part");
++	}
++
++	store = want_store;
++	want_store = -1;
++	ev = MTP_EVENT_STORE_REMOVED;
++	if( store == 0 )
++	{
++		fn_part_drop(ctx);
++		umount_store(ctx, 0, 1);
++	}
++	else if( store == 1 )
++	{
++		if( !(__atomic_load_n(&st->flags, __ATOMIC_SEQ_CST) & UMTP_STORAGE_NOTMOUNTED) )
++			ev = MTP_EVENT_STORAGE_INFO_CHANGED;
++		else
++			ev = MTP_EVENT_STORE_ADDED;
++
++		__atomic_store_n(&card_ro, want_ro, __ATOMIC_SEQ_CST);
++		apply_ro(ctx);
++		mount_store(ctx, 0, 1);
++		__atomic_and_fetch(&st->flags, ~UMTP_STORAGE_NOTMOUNTED, __ATOMIC_SEQ_CST);
++	}
++
++	pthread_mutex_unlock(&ctx->inotify_mutex);
++
++	if( store < 0 )
++		return;
++
++	fn_chan_line(store ? "mounted" : "unmounted");
++	push_store(ctx, ev);
++}
++
++static void * chan_main(void * arg)
++{
++	mtp_ctx * ctx;
++	struct pollfd pfd;
++	char buf[2 * PATH_MAX];
++	char * nl;
++	uint32_t since;
++	ssize_t n;
++	int len;
++
++	prctl(PR_SET_NAME, (unsigned long)"fn_chan");
++
++	ctx = (mtp_ctx *)arg;
++	len = 0;
++
++	for(;;)
++	{
++		pfd.fd = chan_fd;
++		pfd.events = POLLIN;
++		pfd.revents = 0;
++
++		if( poll(&pfd, 1, 50) > 0 )
++		{
++			n = read(chan_fd, buf + len, sizeof(buf) - 1 - len);
++			if( n == 0 || (n < 0 && errno != EINTR && errno != EAGAIN) )
++				_exit(0);
++
++			if( n > 0 )
++			{
++				len += n;
++				buf[len] = 0;
++				while( (nl = memchr(buf, '\n', len)) )
++				{
++					*nl = 0;
++					command(ctx, buf);
++					len -= (nl + 1) - buf;
++					memmove(buf, nl + 1, len);
++				}
++
++				if( len == (int)sizeof(buf) - 1 )
++					len = 0;
++			}
++		}
++
++		since = __atomic_load_n(&ev_since, __ATOMIC_SEQ_CST);
++		if( since && (uint32_t)now_ms() - since > EV_KICK_MS )
++			pthread_kill(ev_thread, SIGUSR2);
++
++		apply_ops(ctx);
++	}
++
++	return NULL;
++}
++
++int fn_chan_start(mtp_ctx * ctx)
++{
++	struct sigaction sa;
++
++	if( chan_fd < 0 )
++		return 0;
++
++	memset(&sa, 0, sizeof(sa));
++	sa.sa_handler = kicked;
++	sigemptyset(&sa.sa_mask);
++	sa.sa_flags = 0;
++	if( sigaction(SIGUSR2, &sa, NULL) )
++		return -1;
++
++	if( pthread_create(&ev_thread, NULL, ev_main, ctx) )
++		return -1;
++
++	if( pthread_create(&chan_thread, NULL, chan_main, ctx) )
++		return -1;
++
++	return 0;
++}
+diff --git a/src/funeos_ops.c b/src/funeos_ops.c
+index 398ea75..897be7a 100644
+--- a/src/funeos_ops.c
++++ b/src/funeos_ops.c
+@@ -22,6 +22,7 @@
+ #include "inotify.h"
+ #include "funeos_name.h"
+ #include "funeos_ops.h"
++#include "funeos_chan.h"
+ #include "logs_out.h"
+ 
+ void fn_entry_gone(mtp_ctx * ctx, fs_entry * entry)
+@@ -96,6 +97,7 @@ void fn_part_drop(mtp_ctx * ctx)
+ 		ctx->SendObjInfoHandle = 0xFFFFFFFF;
+ 
+ 	ctx->part_handle = 0xFFFFFFFF;
++	fn_busy(-1);
+ }
+ 
+ void fn_rehash(fs_handles_db * db, fs_entry * entry, const char * oldname)
+@@ -255,6 +257,7 @@ uint32_t fn_send_info(mtp_ctx * ctx, uint32_t storage_id, uint32_t parent_handle
+ 	}
+ 	close(fd);
+ 
++	fn_busy(1);
+ 	ctx->part_handle = entry->handle;
+ 	ctx->SendObjInfoHandle = entry->handle;
+ 	ctx->SendObjInfoSize = size;
+@@ -281,6 +284,7 @@ uint32_t fn_make_dir(mtp_ctx * ctx, uint32_t storage_id, uint32_t parent_handle,
+ 		return errno == EEXIST ? MTP_RESPONSE_ACCESS_DENIED : fn_write_error(errno);
+ 	}
+ 
++	fn_event("add", path);
+ 	free(path);
+ 
+ 	entry = fresh_entry(ctx, name, 1, 0, parent_handle, storage_id);
+@@ -349,10 +353,12 @@ uint32_t fn_send_finish(mtp_ctx * ctx, fs_entry * entry, int fd, int err, int ca
+ 	if( !stat64(path, &st) )
+ 		entry->size = st.st_size;
+ 
++	fn_event("add", path);
+ 	free(path);
+ 
+ 	ctx->part_handle = 0xFFFFFFFF;
+ 	ctx->SendObjInfoHandle = 0xFFFFFFFF;
++	fn_busy(-1);
+ 
+ 	return MTP_RESPONSE_OK;
+ }
+diff --git a/src/mtp.c b/src/mtp.c
+index 9b58678..8d6d0d7 100644
+--- a/src/mtp.c
++++ b/src/mtp.c
+@@ -50,6 +50,7 @@
+ #include "inotify.h"
+ #include "msgqueue.h"
+ #include "funeos_ops.h"
++#include "funeos_chan.h"
+ 
+ #include "logs_out.h"
+ 
+@@ -102,7 +103,10 @@ mtp_ctx * mtp_init_responder()
+ 			goto init_error;
+ 
+ 		inotify_handler_init( ctx );
+-		msgqueue_handler_init( ctx );
++
++		ctx->msgqueue_id = -1;
++		if( fn_chan() < 0 )
++			msgqueue_handler_init( ctx );
+ 
+ 		// Cancel request mutex
+ 		if( pthread_mutexattr_init( &ctx->cancel_mutex_attr ) )
+@@ -318,6 +322,7 @@ int process_in_packet(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, int raws
+ 	int params_size;
+ 	uint32_t response_code;
+ 	int size;
++	int busy;
+ 
+ 	params[0] = 0x000000;
+ 	params[1] = 0x000000;
+@@ -329,6 +334,21 @@ int process_in_packet(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, int raws
+ 
+ 	size = rawsize;
+ 
++	switch( mtp_packet_hdr->code )
++	{
++		case MTP_OPERATION_SEND_OBJECT_INFO:
++		case MTP_OPERATION_SEND_OBJECT:
++		case MTP_OPERATION_DELETE_OBJECT:
++		case MTP_OPERATION_SET_OBJECT_PROP_VALUE:
++			busy = 1;
++			fn_busy(1);
++		break;
++
++		default:
++			busy = 0;
++		break;
++	}
++
+ 	switch( mtp_packet_hdr->code )
+ 	{
+ 		case MTP_OPERATION_OPEN_SESSION:
+@@ -421,6 +441,9 @@ int process_in_packet(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, int raws
+ 		break;
+ 	}
+ 
++	if( busy )
++		fn_busy(-1);
++
+ 	// Send the status response
+ 	if(response_code != MTP_RESPONSE_NO_RESPONSE)
+ 	{
+@@ -754,7 +777,10 @@ int mtp_push_event(mtp_ctx * ctx, uint32_t event, int nbparams, uint32_t * param
+ 	PRINT_DEBUG("mtp_push_event : Event packet buffer - %d Bytes :",size);
+ 	PRINT_DEBUG_BUF(event_buffer, size);
+ 
+-	ret = write_usb(ctx->usb_ctx,EP_DESCRIPTOR_INT_IN,event_buffer,size);
++	if( fn_chan() >= 0 )
++		ret = fn_push(ctx, event_buffer, size);
++	else
++		ret = write_usb(ctx->usb_ctx,EP_DESCRIPTOR_INT_IN,event_buffer,size);
+ 
+ 	PRINT_DEBUG("write_usb return: %d", ret );
+ 
+diff --git a/src/mtp_operations/mtp_op_closesession.c b/src/mtp_operations/mtp_op_closesession.c
+index cb11c81..3389deb 100644
+--- a/src/mtp_operations/mtp_op_closesession.c
++++ b/src/mtp_operations/mtp_op_closesession.c
+@@ -33,6 +33,8 @@
+ #include "mtp_constant.h"
+ #include "mtp_operations.h"
+ 
++#include "funeos_ops.h"
++
+ #include "logs_out.h"
+ 
+ uint32_t mtp_op_CloseSession(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, int * size,uint32_t * ret_params, int * ret_params_size)
+@@ -40,9 +42,16 @@ uint32_t mtp_op_CloseSession(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, i
+ 	if(!ctx->fs_db)
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+ 
++	if( pthread_mutex_lock( &ctx->inotify_mutex ) )
++		return MTP_RESPONSE_GENERAL_ERROR;
++
++	fn_part_drop(ctx);
++
+ 	deinit_fs_db(ctx->fs_db);
+ 
+ 	ctx->fs_db = 0;
+ 
++	pthread_mutex_unlock( &ctx->inotify_mutex );
++
+ 	return MTP_RESPONSE_OK;
+ }
+diff --git a/src/mtp_operations/mtp_op_opensession.c b/src/mtp_operations/mtp_op_opensession.c
+index d199fa1..66caa9f 100644
+--- a/src/mtp_operations/mtp_op_opensession.c
++++ b/src/mtp_operations/mtp_op_opensession.c
+@@ -69,7 +69,8 @@ uint32_t mtp_op_OpenSession(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, in
+ 		if( pthread_mutex_lock( &ctx->inotify_mutex ) )
+ 			return MTP_RESPONSE_GENERAL_ERROR;
+ 
+-		alloc_root_entry(ctx->fs_db, ctx->storages[i].storage_id);
++		if( !(ctx->storages[i].flags & UMTP_STORAGE_NOTMOUNTED) )
++			alloc_root_entry(ctx->fs_db, ctx->storages[i].storage_id);
+ 
+ 		pthread_mutex_unlock( &ctx->inotify_mutex );
+ 
+diff --git a/src/mtp_operations/mtp_ops_helpers.c b/src/mtp_operations/mtp_ops_helpers.c
+index 080b147..9d18ae6 100644
+--- a/src/mtp_operations/mtp_ops_helpers.c
++++ b/src/mtp_operations/mtp_ops_helpers.c
+@@ -39,6 +39,7 @@
+ #include "usb_gadget_fct.h"
+ #include "inotify.h"
+ #include "funeos_ops.h"
++#include "funeos_chan.h"
+ 
+ #include "logs_out.h"
+ 
+@@ -247,6 +248,8 @@ int delete_tree(mtp_ctx * ctx,uint32_t handle)
+ 				}
+ 			}
+ 
++			fn_event("del", path);
++
+ 			free(path);
+ 		}
+ 	}
+diff --git a/src/mtp_properties.c b/src/mtp_properties.c
+index f81cf50..25dca06 100644
+--- a/src/mtp_properties.c
++++ b/src/mtp_properties.c
+@@ -46,6 +46,7 @@
+ #include "usb_gadget_fct.h"
+ #include "funeos_name.h"
+ #include "funeos_ops.h"
++#include "funeos_chan.h"
+ 
+ #include "logs_out.h"
+ 
+@@ -538,6 +539,8 @@ int setObjectPropValue(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, int siz
+ 				fn_rehash(ctx->fs_db, entry, old_filename);
+ 				free(old_filename);
+ 
++				fn_event_move(path, path2);
++
+ 				free(path);
+ 				free(path2);
+ 				return MTP_RESPONSE_OK;
+diff --git a/src/umtprd.c b/src/umtprd.c
+index ecf9aae..d2b9489 100644
+--- a/src/umtprd.c
++++ b/src/umtprd.c
+@@ -32,6 +32,8 @@
+ #include <string.h>
+ #include <sys/prctl.h>
+ #include <sys/file.h>
++#include <errno.h>
++#include <unistd.h>
+ 
+ #ifdef SYSTEMD_NOTIFY
+ #include <systemd/sd-login.h>
+@@ -49,6 +51,8 @@
+ 
+ #include "default_cfg.h"
+ 
++#include "funeos_chan.h"
++
+ mtp_ctx * mtp_context;
+ 
+ void* io_thread(void* arg)
+@@ -86,6 +90,13 @@ static int main_thread(const char *conffile)
+ 
+ 	mtp_load_config_file(mtp_context, conffile);
+ 
++	if( fn_chan_start(mtp_context) )
++	{
++		PRINT_ERROR("channel start failed");
++		mtp_deinit_responder(mtp_context);
++		return -1;
++	}
++
+ 	loop_continue = mtp_context->usb_cfg.loop_on_disconnect;
+ 
+ 	do
+@@ -95,6 +106,8 @@ static int main_thread(const char *conffile)
+ 		{
+ 			mtp_set_usb_handle(mtp_context, usb_ctx, mtp_context->usb_cfg.usb_max_packet_size);
+ 
++			fn_chan_line("ready");
++
+ #ifdef SYSTEMD_NOTIFY
+ 			/* Tell systemd that we are ready */
+ 			sd_notify(0, "READY=1");
+@@ -135,13 +148,45 @@ static int main_thread(const char *conffile)
+ 
+ #define PARAMETER_IPCCMD "-cmd:"
+ #define PARAMETER_CONF "-conf"
++#define PARAMETER_USER "-user"
++#define PARAMETER_FD "-fd"
+ 
+ int main(int argc, char *argv[])
+ {
+ 	const char *conffile = UMTPR_CONF_FILE;
+-	int retcode;
++	int retcode = 0;
+ 	mqd_t fd = -1;
+ 	int already_running = 0;
++	unsigned long uid = 0, gid = 0;
++	int drop = 0;
++	char *end;
++	int i;
++
++	for( i = 1; i + 1 < argc; i++ )
++	{
++		if( !strcmp(argv[i], PARAMETER_FD) )
++		{
++			fn_chan_set(atoi(argv[i + 1]));
++		}
++		else if( !strcmp(argv[i], PARAMETER_USER) )
++		{
++			uid = strtoul(argv[i + 1], &end, 10);
++			gid = *end == ':' ? strtoul(end + 1, &end, 10) : 0;
++			drop = 1;
++		}
++	}
++
++	if( fn_chan() >= 0 && !drop )
++	{
++		PRINT_ERROR("-fd needs -user");
++		return 1;
++	}
++
++	if( drop && fn_drop((uid_t)uid, (gid_t)gid) )
++	{
++		PRINT_ERROR("privilege drop to %lu:%lu failed: %s", uid, gid, strerror(errno));
++		return 1;
++	}
+ 
+ 	PRINT_MSG("uMTP Responder");
+ 	PRINT_MSG("Version: %s compiled %s@%s", APP_VERSION,
+@@ -149,16 +194,18 @@ int main(int argc, char *argv[])
+ 
+ 	PRINT_MSG("(c) 2018 - 2025 Viveris Technologies");
+ 
+-	fd = get_message_queue();
+-	if (fd < 0)
++	if( fn_chan() < 0 )
+ 	{
+-		exit(1);
+-	}
+-	retcode = flock(fd, LOCK_EX | LOCK_NB);
+-	if (retcode)
+-	{
+-		// lock failed, umtprd is already running
+-		already_running = 1;
++		fd = get_message_queue();
++		if (fd < 0)
++		{
++			exit(1);
++		}
++		retcode = flock(fd, LOCK_EX | LOCK_NB);
++		if (retcode)
++		{
++			already_running = 1;
++		}
+ 	}
+ 
+ 	if (argc <= 1 && already_running)
+@@ -199,6 +246,11 @@ int main(int argc, char *argv[])
+ 			argc -= 2;
+ 			argv += 2;
+ 		}
++		else if((!strcmp(argv[1], PARAMETER_USER) || !strcmp(argv[1], PARAMETER_FD)) && argc >= 3)
++		{
++			argc -= 2;
++			argv += 2;
++		}
+ 		else
+ 		{
+ 			PRINT_ERROR("Unknown command line option: %s", argv[1]);
+diff --git a/src/usb_gadget.c b/src/usb_gadget.c
+index c4b31b9..614f89a 100644
+--- a/src/usb_gadget.c
++++ b/src/usb_gadget.c
+@@ -58,6 +58,8 @@
+ 
+ #include "usb_gadget_fct.h"
+ 
++#include "funeos_ops.h"
++
+ #include "logs_out.h"
+ 
+ #define CONFIG_VALUE 1
+@@ -817,6 +819,7 @@ int handle_ffs_ep0(usb_gadget * ctx)
+ 				// Drop the file system db
+ 				if ( !pthread_mutex_lock( &mtp_context->inotify_mutex ) )
+ 				{
++					fn_part_drop(mtp_context);
+ 					deinit_fs_db(mtp_context->fs_db);
+ 					mtp_context->fs_db = 0;
+ 					if ( pthread_mutex_unlock( &mtp_context->inotify_mutex ) )

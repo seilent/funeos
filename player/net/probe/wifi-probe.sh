@@ -609,11 +609,11 @@ btstate() {
 btinit() {
     local i=0
     ( setsid sh $BT init < /dev/null > /dev/null 2>&1 & )
-    while [ ! -e /tmp/funeos-bt.ok ] && [ $i -lt 150 ]; do
+    while [ ! -e /tmp/funeos/funeos-bt.ok ] && [ $i -lt 150 ]; do
         sleep 0.1
         i=$((i + 1))
     done
-    echo "bt init $([ -e /tmp/funeos-bt.ok ] && echo ok || echo failed) after $((i * 100)) ms"
+    echo "bt init $([ -e /tmp/funeos/funeos-bt.ok ] && echo ok || echo failed) after $((i * 100)) ms"
 }
 
 p5() {

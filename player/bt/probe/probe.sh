@@ -4,7 +4,7 @@ P=/data/funeos/bt-probe
 SD=/mnt/sd_0/funeos/bt
 L=$P/log
 FB=$P/funeos-bt
-run=/tmp/funeos-bt
+run=/tmp/funeos/funeos-bt
 export FUNEOS_BT_BIN=$P/bin FUNEOS_BT_ETC=$P/etc
 export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/var/run/dbus/system_bus_socket
 
@@ -101,7 +101,7 @@ p_init() {
     sleep 1
     c sh $FB init
     sleep 2
-    cat /tmp/funeos-bt.log | tail -n 12
+    cat /tmp/funeos/funeos-bt.log | tail -n 12
     pids
     bt_ps
     ctl show
@@ -177,7 +177,7 @@ p_restart() {
         ctl show | grep Powered
     done
     say "timings"
-    grep -E 'start bus|bus socket|start hciattach|hci0 up|start bluetoothd|init done|failed' /tmp/funeos-bt.log | tail -n 40
+    grep -E 'start bus|bus socket|start hciattach|hci0 up|start bluetoothd|init done|failed' /tmp/funeos/funeos-bt.log | tail -n 40
 }
 
 p_reused() {
@@ -334,7 +334,7 @@ p_btcheck() {
     wait $b
     cat $L/btcheck.txt
     bt_ps
-    grep -E 'start|term|kill|init done|failed' /tmp/funeos-bt.log | tail -n 30
+    grep -E 'start|term|kill|init done|failed' /tmp/funeos/funeos-bt.log | tail -n 30
     c sh $FB stop
 }
 

@@ -15,7 +15,7 @@ namespace {
 bool put(const std::string& path, const std::string& body)
 {
     std::string tmp = path + ".tmp";
-    int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
     if (fd < 0)
         return false;
     bool ok = write(fd, body.data(), body.size()) == (ssize_t)body.size();

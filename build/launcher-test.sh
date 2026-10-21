@@ -28,7 +28,7 @@ PATH=/usr/bin:/bin
 self=$(readlink -f "$0")
 r=${self%/usr/bin/funeos}
 r=${r%/data/funeos/dev/funeos}
-t=$r/tmp
+t=${FUNEOS_RUN_DIR:?}
 n=$(( $(cat "$r/ev/starts" 2>/dev/null || echo 0) + 1 ))
 plan=$(sed -n "${n}p" "$r/plan")
 [[ -n $plan ]] || plan=$(tail -n 1 "$r/plan")
@@ -37,6 +37,7 @@ trap 'echo "$n term $(up)" >> "$r/ev/events"; : > "$t/funeos.stop"; : > "$r/data
 echo "$n $self args=[$*] runs=$(cut -d' ' -f1 "$r/data/funeos/runs" 2>/dev/null) c=$(cat "$t/funeos.crashes" 2>/dev/null) at=$(cut -d' ' -f1 /proc/uptime) $plan" >> "$r/ev/starts.log"
 echo $$ > "$r/ev/pid.$$"
 echo "${FUNEOS_SYS:-}" > "$r/ev/sys.$n"
+echo "$FUNEOS_RUN_DIR" > "$r/ev/run.$n"
 cat "$r/proc/self/oom_score_adj" > "$r/ev/adj.$n" 2>/dev/null
 echo $n > "$r/ev/starts"
 if [[ " $* " == *" --safe "* && -e $r/usr/libexec/funeos-bt/funeos-bt ]]; then
@@ -171,23 +172,23 @@ btlog() { cat "$root/ev/bt.log" 2>/dev/null; }
 btcount() { btlog | grep -c -- "$1"; }
 rfk() { cat "$root/sys/class/rfkill/rfkill2/state"; }
 wlan_rfk() { cat "$root/sys/class/rfkill/rfkill0/state"; }
-btpid() { cut -d' ' -f1 "$root/tmp/funeos-bt/$1.pid" 2>/dev/null; }
-bt_up() { [[ -e $root/tmp/funeos-bt.ok ]] && alive "$(btpid bluetoothd)"; }
+btpid() { cut -d' ' -f1 "$root/tmp/funeos/funeos-bt/$1.pid" 2>/dev/null; }
+bt_up() { [[ -e $root/tmp/funeos/funeos-bt.ok ]] && alive "$(btpid bluetoothd)"; }
 bt_down() {
     local n
     for n in bus hciattach bluetoothd bluealsad; do
-        [[ -e $root/tmp/funeos-bt/$n.pid ]] && return 1
+        [[ -e $root/tmp/funeos/funeos-bt/$n.pid ]] && return 1
     done
-    [[ ! -e $root/tmp/funeos-bt.ok && $(rfk) == 0 && ! -e $root/var/run/dbus/system_bus_socket ]]
+    [[ ! -e $root/tmp/funeos/funeos-bt.ok && $(rfk) == 0 && ! -e $root/var/run/dbus/system_bus_socket ]]
 }
 bt_fakes() { pgrep -f "$root/usr/(bin/(dbus-daemon|hciattach)|libexec/funeos-bt/(bluetoothd|bluealsad))" | wc -l; }
 order() { btlog | awk -v a="$1" -v b="$2" 'index($0, a) && !x {x = NR} index($0, b) {y = NR} END {exit !(x && y && x < y)}'; }
-termed() { awk -v a="] term $1 " -v b="] term $2 " 'index($0, a) && !x {x = NR} index($0, b) {y = NR} END {exit !(x && y && x < y)}' "$root/tmp/funeos-bt.log"; }
+termed() { awk -v a="] term $1 " -v b="] term $2 " 'index($0, a) && !x {x = NR} index($0, b) {y = NR} END {exit !(x && y && x < y)}' "$root/tmp/funeos/funeos-bt.log"; }
 holder() {
     bash -c 'exec -a funeos-bt-holder sleep 100' &
     holder_pid=$!
-    mkdir -p "$root/tmp/funeos-bt.lock"
-    echo $holder_pid > "$root/tmp/funeos-bt.lock/pid"
+    mkdir -p "$root/tmp/funeos/funeos-bt.lock"
+    echo $holder_pid > "$root/tmp/funeos/funeos-bt.lock/pid"
 }
 
 
@@ -232,7 +233,7 @@ r=$(readlink -f "$0")
 r=${r%/sbin/poweroff}
 cut -d' ' -f1 /proc/uptime >> "$r/ev/poweroff"
 echo "$*" >> "$r/ev/poweroff.args"
-p=$(cat "$r/tmp/funeos-wdt.pid" 2>/dev/null)
+p=$(cat "$r/tmp/funeos/funeos-wdt.pid" 2>/dev/null)
 echo "poweroff petter:$([[ -n $p && $(awk '{print $3}' "/proc/$p/stat" 2>/dev/null) =~ ^[RSD]$ ]] && echo alive || echo dead)" >> "$r/ev/order"
 EOF
 }
@@ -254,7 +255,7 @@ r=$(readlink -f "$0")
 r=${r%/sbin/reboot}
 echo "$(cat "$r/proc/jz/reset/reset" 2>/dev/null)" >> "$r/ev/reboot"
 echo "$*" >> "$r/ev/reboot.args"
-p=$(cat "$r/tmp/funeos-wdt.pid" 2>/dev/null)
+p=$(cat "$r/tmp/funeos/funeos-wdt.pid" 2>/dev/null)
 echo "reboot petter:$([[ -n $p && $(awk '{print $3}' "/proc/$p/stat" 2>/dev/null) =~ ^[RSD]$ ]] && echo alive || echo dead)" >> "$r/ev/order"
 EOF
 }
@@ -285,8 +286,8 @@ fake_wdt() {
 #!/bin/bash
 r=$(readlink -f "$0")
 r=${r%/usr/bin/funeos-wdt}
-trap 'echo term >> "$r/ev/wdt"; rm -f "$r/tmp/funeos-wdt.pid"; exit 0' TERM
-echo $$ > "$r/tmp/funeos-wdt.pid"
+trap 'echo term >> "$r/ev/wdt"; rm -f "$r/tmp/funeos/funeos-wdt.pid"; exit 0' TERM
+echo $$ > "$r/tmp/funeos/funeos-wdt.pid"
 while :; do sleep 1 & wait $!; done
 EOF
 }
@@ -302,6 +303,7 @@ mkroot() {
     root=$base/$1
     rm -rf "$root"
     mkdir -p "$root"/{tmp,data/funeos,usr/bin,sbin,bin,ev,etc/init.d,proc/jz/reset,proc/self,mnt}
+    mkdir -m 755 "$root/tmp/funeos"
     echo 0 > "$root/proc/self/oom_score_adj"
     local gd=$root/sys/class/android_usb/android0
     mkdir -p "$gd/f_mass_storage/lun" "$root/sys/class/power_supply/usb"
@@ -378,11 +380,11 @@ setn() {
         echo "$1" > "$root/data/funeos/runs"
     fi
 }
-setc() { echo "$1" > "$root/tmp/funeos.crashes"; }
+setc() { echo "$1" > "$root/tmp/funeos/funeos.crashes"; }
 runs() { cut -d' ' -f1 "$root/data/funeos/runs" 2>/dev/null || echo missing; }
-crashes() { cat "$root/tmp/funeos.crashes" 2>/dev/null || echo 0; }
+crashes() { cat "$root/tmp/funeos/funeos.crashes" 2>/dev/null || echo 0; }
 starts() { cat "$root/ev/starts" 2>/dev/null || echo 0; }
-lockpid() { cat "$root/tmp/funeos.launcher.lock/pid" 2>/dev/null; }
+lockpid() { cat "$root/tmp/funeos/funeos.launcher.lock/pid" 2>/dev/null; }
 in_root() { grep -lzx "FUNEOS_ROOT=$1\(/.*\)\?" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3; }
 alive() { [[ -n ${1:-} ]] && kill -0 "$1" 2>/dev/null && [[ $(awk '{print $3}' "/proc/$1/stat" 2>/dev/null) != Z ]]; }
 fakes() {
@@ -412,10 +414,10 @@ until_true() {
 starts_ge() { (($(starts) >= $1)); }
 runs_is() { [[ $(runs) == "$1" ]]; }
 not_alive() { ! alive "$1"; }
-no_lock() { [[ ! -e $root/tmp/funeos.launcher.lock ]]; }
+no_lock() { [[ ! -e $root/tmp/funeos/funeos.launcher.lock ]]; }
 launchers() { pgrep -f "$launcher\$" | while read -r p; do grep -qz "FUNEOS_ROOT=$root\$" "/proc/$p/environ" 2>/dev/null && echo "$p"; done | wc -l; }
-settled() { alive "$(lockpid)" && [[ ! -e $root/tmp/funeos.launcher.lock/restart && $(fakes) == 1 && $(launchers) == 1 ]]; }
-one_or_restarted() { (($(starts) == 1)) || { (($(starts) == 2)) && grep -q "exit [0-9]*, restart" "$root/tmp/funeos.log"; }; }
+settled() { alive "$(lockpid)" && [[ ! -e $root/tmp/funeos/funeos.launcher.lock/restart && $(fakes) == 1 && $(launchers) == 1 ]]; }
+one_or_restarted() { (($(starts) == 1)) || { (($(starts) == 2)) && grep -q "exit [0-9]*, restart" "$root/tmp/funeos/funeos.log"; }; }
 ignoring() { grep -qx "$1 ignoreterm" "$root/ev/events" 2>/dev/null; }
 
 expect() {
@@ -442,6 +444,7 @@ new_boot() {
     reap
     rm -rf "$root/tmp"
     mkdir -p "$root/tmp"
+    mkdir -m 755 "$root/tmp/funeos"
 }
 
 started_with() {
@@ -500,7 +503,7 @@ t_row_healthy() {
     setn 1
     launch
     expect "started" until_true 8 starts_ge 1
-    expect "n0 marker" until_true 8 test -e "$root/tmp/funeos.n0"
+    expect "n0 marker" until_true 8 test -e "$root/tmp/funeos/funeos.n0"
     expect "n 0 after healthy" eq "$(runs)" 0
     expect "funeos still runs" eq "$(fakes)" 1
     finish row_healthy
@@ -521,7 +524,7 @@ t_row_shutdown() {
     t1=$(date +%s.%N)
     expect "funeos gone when S92 stop returns" not_alive "$p"
     expect "n 0 when S92 stop returns" eq "$(runs)" 0
-    expect "stop marker" test -e "$root/tmp/funeos.stop"
+    expect "stop marker" test -e "$root/tmp/funeos/funeos.stop"
     expect "clean marker" test -e "$root/data/funeos/clean"
     expect "S92 stop under 6 s" awk -v a="$t0" -v b="$t1" 'BEGIN {exit !(b - a < 6)}'
     sleep 4
@@ -596,7 +599,7 @@ t_poweroff_crash() {
 t_poweroff_stale() {
     mkroot poweroff_stale
     plan "wait 1 segv" "run"
-    : > "$root/tmp/funeos.poweroff"
+    : > "$root/tmp/funeos/funeos.poweroff"
     launch
     expect "second start" until_true 10 starts_ge 2
     expect "a marker from before the start is deleted" test ! -e "$root/ev/poweroff"
@@ -609,6 +612,7 @@ t_sys_env() {
     launch
     expect "started" until_true 8 starts_ge 1
     expect "FUNEOS_SYS=1" eq "$(cat "$root/ev/sys.1")" 1
+    expect "FUNEOS_RUN_DIR is the run dir" eq "$(cat "$root/ev/run.1")" "$root/tmp/funeos"
     finish sys_env
 }
 
@@ -630,7 +634,7 @@ oom_fail() {
     mkroot "$1"
     chmod 444 "$root/proc/self/oom_score_adj"
     launch
-    expect "a failed reset counts a crash" until_true 10 grep -q "exit 125, healthy 0, c 1" "$root/tmp/funeos.log"
+    expect "a failed reset counts a crash" until_true 10 grep -q "exit 125, healthy 0, c 1" "$root/tmp/funeos/funeos.log"
     expect "the player never ran" eq "$(starts)" 0
     finish "$1"
 }
@@ -645,10 +649,10 @@ gate_exit() {
     setn 1
     launch
     expect "second start" until_true 12 starts_ge 2
-    expect "logged as a memory gate exit" grep -q "exit 3, memory gate, c 1" "$root/tmp/funeos.log"
+    expect "logged as a memory gate exit" grep -q "exit 3, memory gate, c 1" "$root/tmp/funeos/funeos.log"
     expect "n 1 at second start" eq "$(started_with 2 | cut -d' ' -f4)" "runs=1"
     expect "c 1" eq "$(crashes)" 1
-    expect "flag removed" test ! -e "$root/tmp/funeos.memgate.exit"
+    expect "flag removed" test ! -e "$root/tmp/funeos/funeos.memgate.exit"
     finish "$1"
 }
 
@@ -662,7 +666,7 @@ t_v1_gate_three() {
     setn 1
     launch
     expect "fourth start" until_true 30 starts_ge 4
-    expect "three gate exits" eq "$(grep -c "exit 3, memory gate" "$root/tmp/funeos.log")" 3
+    expect "three gate exits" eq "$(grep -c "exit 3, memory gate" "$root/tmp/funeos/funeos.log")" 3
     expect "n 1 at the fourth start" eq "$(started_with 4 | cut -d' ' -f4)" "runs=1"
     expect "no --safe at c 3" eq "$(started_with 4 | cut -d' ' -f3)" "args=[]"
     expect "no crash net" test ! -e "$root/data/funeos/crashnet"
@@ -674,11 +678,11 @@ t_row_stop_cmd() {
     mkroot row_stop_cmd
     launch
     expect "started" until_true 8 starts_ge 1
-    : > "$root/tmp/funeos.restart"
+    : > "$root/tmp/funeos/funeos.restart"
     bb "$launcher" stop
     expect "launcher ended" until_true 8 no_lock
     expect "n 0" eq "$(runs)" 0
-    expect "restart marker removed" test ! -e "$root/tmp/funeos.restart"
+    expect "restart marker removed" test ! -e "$root/tmp/funeos/funeos.restart"
     sleep 3
     expect "no new start" eq "$(starts)" 1
     finish row_stop_cmd
@@ -726,11 +730,11 @@ size_restart() {
     setc 3
     launch
     expect "second start" until_true 12 starts_ge 2
-    expect "exit logged as a restart" grep -q "exit 0, restart" "$root/tmp/funeos.log"
-    expect "not logged as a crash" test -z "$(grep "exit 0, healthy" "$root/tmp/funeos.log")"
+    expect "exit logged as a restart" grep -q "exit 0, restart" "$root/tmp/funeos/funeos.log"
+    expect "not logged as a crash" test -z "$(grep "exit 0, healthy" "$root/tmp/funeos/funeos.log")"
     expect "n 1 at second start" eq "$(started_with 2 | cut -d' ' -f4)" "runs=1"
     expect "c 0" eq "$(crashes)" 0
-    expect "marker cleared" test ! -e "$root/tmp/funeos.restart"
+    expect "marker cleared" test ! -e "$root/tmp/funeos/funeos.restart"
     expect "one funeos" eq "$(fakes)" 1
     finish "$1"
 }
@@ -817,7 +821,7 @@ t_row_rec_n3() {
     expect "no funeos start" eq "$(starts)" 0
     expect "n 0 before the reboot" eq "$(runs)" 0
     expect "launcher ended" until_true 4 no_lock
-    expect "logged" grep -q "n 3, recovery" "$root/tmp/funeos.log"
+    expect "logged" grep -q "n 3, recovery" "$root/tmp/funeos/funeos.log"
     new_boot
     rm -f "$root/ev/reboot"
     setn 7
@@ -835,7 +839,7 @@ t_row_rec_dev() {
     expect "started" until_true 8 starts_ge 1
     expect "dev binary --safe, n 4" eq "$(started_with 1 | cut -d' ' -f2-4)" "$root/data/funeos/dev/funeos args=[--safe] runs=4"
     expect "no recovery with a dev binary" test ! -e "$root/ev/reboot"
-    expect "logged" grep -q "n 3, dev binary, no recovery" "$root/tmp/funeos.log"
+    expect "logged" grep -q "n 3, dev binary, no recovery" "$root/tmp/funeos/funeos.log"
     finish row_rec_dev
 }
 
@@ -848,7 +852,7 @@ t_row_rec_nowrite() {
     expect "--safe" eq "$(started_with 1 | cut -d' ' -f3)" "args=[--safe]"
     expect "no recovery when n 0 is not written" test ! -e "$root/ev/reboot"
     expect "n still 3" eq "$(runs)" 3
-    expect "logged" grep -q "n 3, runs not written, no recovery" "$root/tmp/funeos.log"
+    expect "logged" grep -q "n 3, runs not written, no recovery" "$root/tmp/funeos/funeos.log"
     chmod 755 "$root/data/funeos"
     finish row_rec_nowrite
 }
@@ -939,7 +943,7 @@ t_stop_during_restart() {
     expect "launcher ended after the child" until_true 10 no_lock
     sleep 3
     expect "stop ends the restart" eq "$(starts)" 1
-    expect "stopped logged" grep -q "exit 0, stopped" "$root/tmp/funeos.log"
+    expect "stopped logged" grep -q "exit 0, stopped" "$root/tmp/funeos/funeos.log"
     expect "no funeos left" eq "$(fakes)" 0
     finish stop_during_restart
 }
@@ -980,7 +984,7 @@ t_exec_window_stop() {
     expect "launcher ended" until_true 10 no_lock
     expect "child got TERM" grep -qx "blank term" "$root/ev/events"
     expect "child gone" not_alive "$p"
-    expect "its exit logged" grep -q "exit 0, stopped" "$root/tmp/funeos.log"
+    expect "its exit logged" grep -q "exit 0, stopped" "$root/tmp/funeos/funeos.log"
     expect "no start after the stop" eq "$(starts)" 0
     finish exec_window_stop
 }
@@ -997,7 +1001,7 @@ t_exec_window_restart() {
     expect "funeos after the restart" until_true 10 starts_ge 1
     expect "child got TERM" grep -qx "blank term" "$root/ev/events"
     expect "child gone" not_alive "$p"
-    expect "its exit logged before the restart" grep -q "exit 0, restart" "$root/tmp/funeos.log"
+    expect "its exit logged before the restart" grep -q "exit 0, restart" "$root/tmp/funeos/funeos.log"
     expect "one funeos" eq "$(fakes)" 1
     expect "launcher live" alive "$(lockpid)"
     finish exec_window_restart
@@ -1051,7 +1055,7 @@ t_stale_lock() {
     sleep 2
     expect "one funeos" eq "$(fakes)" 1
     expect "new lock pid live" alive "$(lockpid)"
-    expect "stale dirs removed" eq "$(ls -d "$root"/tmp/funeos.launcher.lock.stale.* 2>/dev/null | wc -l)" 0
+    expect "stale dirs removed" eq "$(ls -d "$root"/tmp/funeos/funeos.launcher.lock.stale.* 2>/dev/null | wc -l)" 0
     finish stale_lock
 }
 
@@ -1072,8 +1076,8 @@ t_fifo_guard() {
     mkroot fifo_guard
     launch
     expect "started" until_true 8 starts_ge 1
-    rm -f "$root/tmp/funeos.tick"
-    : > "$root/tmp/funeos.tick"
+    rm -f "$root/tmp/funeos/funeos.tick"
+    : > "$root/tmp/funeos/funeos.tick"
     sleep 16
     expect "no kill" eq "$(starts)" 1
     expect "funeos runs" eq "$(fakes)" 1
@@ -1086,7 +1090,7 @@ t_poll_timing() {
     launch
     expect "killed and restarted" until_true 25 starts_ge 2
     h=$(awk '/hang/ {print $3}' "$root/ev/events")
-    k=$(awk '/no heartbeat/ {print $1; exit}' "$root/tmp/funeos.log")
+    k=$(awk '/no heartbeat/ {print $1; exit}' "$root/tmp/funeos/funeos.log")
     expect "kill 5 polls after last beat (9 to 13 s, got $h to $k)" awk -v a="$h" -v b="$k" 'BEGIN {d = b - a; exit !(d >= 9 && d <= 13)}'
     finish poll_timing
 }
@@ -1096,8 +1100,8 @@ t_first_hb_timing() {
     mkroot first_hb_timing "nohb run"
     launch
     expect "killed and restarted" until_true 35 starts_ge 2
-    s=$(awk '/start/ {print $1; exit}' "$root/tmp/funeos.log")
-    k=$(awk '/no heartbeat/ {print $1; exit}' "$root/tmp/funeos.log")
+    s=$(awk '/start/ {print $1; exit}' "$root/tmp/funeos/funeos.log")
+    k=$(awk '/no heartbeat/ {print $1; exit}' "$root/tmp/funeos/funeos.log")
     expect "kill 10 polls after start (19 to 24 s, got $s to $k)" awk -v a="$s" -v b="$k" 'BEGIN {d = b - a; exit !(d >= 19 && d <= 24)}'
     expect "c 1" eq "$(crashes)" 1
     finish first_hb_timing
@@ -1122,7 +1126,7 @@ t_fifo_rc0() {
     mkroot fifo_rc0 "wait 1 hang"
     launch
     expect "started" until_true 8 starts_ge 1
-    (while :; do echo x > "$root/tmp/funeos.tick"; sleep 0.5; done) &
+    (while :; do echo x > "$root/tmp/funeos/funeos.tick"; sleep 0.5; done) &
     w=$!
     sleep 16
     expect "rc 0 polls not counted" eq "$(starts)" 1
@@ -1178,7 +1182,7 @@ t_shutdown_after_crash() {
     lp=$(lockpid)
     kill -STOP "$lp"
     kill -9 "$(cat "$root"/ev/pid.*)"
-    rm -f "$root"/ev/pid.* "$root/tmp/funeos.launcher.lock/child"
+    rm -f "$root"/ev/pid.* "$root/tmp/funeos/funeos.launcher.lock/child"
     bb "$root/etc/init.d/S92" stop &
     sleep 0.5
     kill -CONT "$lp"
@@ -1217,7 +1221,7 @@ t_dev_binary() {
 t_garbage_runs() {
     mkroot garbage_runs
     echo 08x > "$root/data/funeos/runs"
-    echo junk > "$root/tmp/funeos.crashes"
+    echo junk > "$root/tmp/funeos/funeos.crashes"
     launch
     expect "started" until_true 8 starts_ge 1
     expect "unparsable n reads 0" eq "$(runs)" 1
@@ -1243,9 +1247,9 @@ t_bt_s40_funeos() {
     expect "hciattach before bluetoothd" order "hciattach start" "bluetoothd start"
     expect "hciattach -n" btlog_has "hciattach start [0-9]* -n -s 115200 ttyS0 any 3000000"
     expect "bus nofork nopidfile" btlog_has "dbus-daemon start [0-9]* --config-file=$root/etc/funeos-bt/system.conf --nofork --nopidfile"
-    expect "main.conf name" grep -qx "Name = Hidizs AP80" "$root/tmp/funeos-bt/main.conf"
-    expect "psr name" grep -qx "&0108 = 6948 6964 737a 4120 3850 0030" "$root/tmp/funeos-bt/csr8811.psr"
-    expect "psr address" grep -qx "&0001 = 0033 4455 0022 0211" "$root/tmp/funeos-bt/csr8811.psr"
+    expect "main.conf name" grep -qx "Name = Hidizs AP80" "$root/tmp/funeos/funeos-bt/main.conf"
+    expect "psr name" grep -qx "&0108 = 6948 6964 737a 4120 3850 0030" "$root/tmp/funeos/funeos-bt/csr8811.psr"
+    expect "psr address" grep -qx "&0001 = 0033 4455 0022 0211" "$root/tmp/funeos/funeos-bt/csr8811.psr"
     expect "rootfs psr untouched" cmp -s "$rootfs/etc/csr8811.psr" "$root/etc/csr8811.psr"
     expect "3 daemons" eq "$(bt_fakes)" 3
     fbt_run init
@@ -1279,14 +1283,14 @@ t_bt_s40_stop() {
 
 t_bt_stale_lock() {
     mkroot bt_stale_lock
-    mkdir -p "$root/tmp/funeos-bt.lock"
+    mkdir -p "$root/tmp/funeos/funeos-bt.lock"
     bash -c 'exit 0' &
     wait $!
-    echo $! > "$root/tmp/funeos-bt.lock/pid"
+    echo $! > "$root/tmp/funeos/funeos-bt.lock/pid"
     fbt_run init
     expect "init rc 0 over a dead holder" eq $? 0
     expect "stack up" bt_up
-    expect "lock released" test ! -e "$root/tmp/funeos-bt.lock"
+    expect "lock released" test ! -e "$root/tmp/funeos/funeos-bt.lock"
     finish bt_stale_lock
 }
 
@@ -1319,7 +1323,7 @@ t_bt_reused_pid() {
     sleep 100 &
     s=$!
     kill -TERM "$(btpid hciattach)"
-    echo "$s $root/usr/bin/hciattach -n -s 115200 ttyS0 any 3000000" > "$root/tmp/funeos-bt/hciattach.pid"
+    echo "$s $root/usr/bin/hciattach -n -s 115200 ttyS0 any 3000000" > "$root/tmp/funeos/funeos-bt/hciattach.pid"
     fbt_run stop
     expect "unrelated pid alive" alive "$s"
     expect "rest stopped" eq "$(bt_fakes)" 0
@@ -1363,8 +1367,8 @@ group_holder() {
     setsid bash -c 'exec -a funeos-bt-holder bash -c "sleep 200 & echo \$! > '"$root"'/ev/holder.child; wait"' &
     holder_pid=$!
     until_true 3 test -s "$root/ev/holder.child"
-    mkdir -p "$root/tmp/funeos-bt.lock"
-    echo $holder_pid > "$root/tmp/funeos-bt.lock/pid"
+    mkdir -p "$root/tmp/funeos/funeos-bt.lock"
+    echo $holder_pid > "$root/tmp/funeos/funeos-bt.lock/pid"
 }
 
 t_bt_stop_kills_group() {
@@ -1389,7 +1393,7 @@ t_bt_name_escapes() {
     mkroot bt_name_escapes
     printf '#!/bin/bash\n[[ $1 == bt_csr_name ]] && echo 5c61 6226\nexit 0\n' > "$root/usr/bin/sa_config"
     fbt_run init
-    expect "name with a backslash and an ampersand kept" grep -qxF 'Name = a\&b' "$root/tmp/funeos-bt/main.conf"
+    expect "name with a backslash and an ampersand kept" grep -qxF 'Name = a\&b' "$root/tmp/funeos/funeos-bt/main.conf"
     finish bt_name_escapes
 }
 
@@ -1414,10 +1418,10 @@ t_bt_rfkill_off() {
 t_bt_log_rotate() {
     mkroot bt_log_rotate
     mkdir -p "$root/tmp"
-    head -c 300000 /dev/zero > "$root/tmp/funeos-bt.log"
+    head -c 300000 /dev/zero > "$root/tmp/funeos/funeos-bt.log"
     fbt_run role --query
-    expect "big log rotated" test -e "$root/tmp/funeos-bt.log.1"
-    expect "fresh log small" awk -v n="$(wc -c < "$root/tmp/funeos-bt.log")" 'BEGIN {exit !(n < 1000)}'
+    expect "big log rotated" test -e "$root/tmp/funeos/funeos-bt.log.1"
+    expect "fresh log small" awk -v n="$(wc -c < "$root/tmp/funeos/funeos-bt.log")" 'BEGIN {exit !(n < 1000)}'
     finish bt_log_rotate
 }
 
@@ -1468,7 +1472,7 @@ t_v1_crashnet() {
     expect "message shown" eq "$(v1_lines funeos-fbmsg)" 1
     expect "message font and text" grep -qF "$root/usr/share/funeos/fonts/selawk.ttf funeos does not start. Put the stock v1.upt on the card and flash it with the button recovery." "$root/ev/funeos-fbmsg"
     expect "backlight on" eq "$(cat "$root/sys/class/backlight/backlight_pwm0/brightness" 2>/dev/null)" 35
-    expect "logged" grep -q "crashed again after recovery, no funeos" "$root/tmp/funeos.log"
+    expect "logged" grep -q "crashed again after recovery, no funeos" "$root/tmp/funeos/funeos.log"
     expect "record kept" eq "$(v1_net)" "$(v1_id) 3"
     new_boot
     launch
@@ -1492,7 +1496,7 @@ t_v1_crashnet() {
     launch
     expect "crash net pend: the card mounts" until_true 8 v1_lines_are mount 1
     expect "crash net pend: read only" grep -q ',ro ' "$root/ev/mount"
-    expect "crash net pend: logged" grep -q "has a repair pending, mounted read only" "$root/tmp/funeos.log"
+    expect "crash net pend: logged" grep -q "has a repair pending, mounted read only" "$root/tmp/funeos/funeos.log"
     until_true 8 no_lock
     new_boot
     rm -f "$root/ev/mount"
@@ -1507,7 +1511,7 @@ t_v1_crashnet() {
     rm -f "$root/ev/mount"
     perl -e '$0 = "/usr/bin/funeos-fatck --repair x"; sleep 3' &
     local live=$!
-    echo "$live" > "$root/tmp/funeos.fatfix"
+    echo "$live" > "$root/tmp/funeos/funeos.fatfix"
     launch
     expect "crash net live repair: the card mounts after it" until_true 12 v1_lines_are mount 1
     expect "crash net live repair: waited for it" gone_cmd "$live"
@@ -1515,7 +1519,7 @@ t_v1_crashnet() {
     until_true 8 no_lock
     new_boot
     rm -f "$root/ev/mount"
-    echo 999999 > "$root/tmp/funeos.fatfix"
+    echo 999999 > "$root/tmp/funeos/funeos.fatfix"
     launch
     expect "crash net stale repair marker: the card mounts" until_true 8 v1_lines_are mount 1
     until_true 8 no_lock
@@ -1578,7 +1582,7 @@ t_v1_no_board() {
 card_case() {
     new_boot
     rm -f "$root/ev/mount" "$root/ev/rc.mount" "$root/ev/starts" "$root/ev/starts.log" "$root/dev/mmcblk0" "$root/dev/mmcblk0p1" \
-        "$root/ev/fatck" "$root/ev/rc.fatck" "$root/tmp/funeos.fatck"
+        "$root/ev/fatck" "$root/ev/rc.fatck" "$root/tmp/funeos/funeos.fatck"
     : > "$root/proc/mounts"
     setn 0
 }
@@ -1628,9 +1632,9 @@ t_v1_bt() {
     expect "chip before bluetoothd" order "brcm_patchram_plus start" "bluetoothd start"
     expect "vendor 0x00: 1030 hcd, stored address" eq "$(v1_patch)" \
         "$(v1_patch_args BCM4343A1_001.002.009.1010.1030.hcd 02:AB:CD:01:23:45)"
-    expect "main.conf name" grep -qx "Name = TempoTec V1" "$root/tmp/funeos-bt/main.conf"
+    expect "main.conf name" grep -qx "Name = TempoTec V1" "$root/tmp/funeos/funeos-bt/main.conf"
     expect "address file kept" eq "$(cat "$root/usr/data/bt_macaddr.txt")" 02:AB:CD:01:23:45
-    expect "no psr" test ! -e "$root/tmp/funeos-bt/csr8811.psr"
+    expect "no psr" test ! -e "$root/tmp/funeos/funeos-bt/csr8811.psr"
     fbt_run role sink -c aptx
     expect "role sink rc 0" eq $? 0
     fbt_run stop
@@ -1673,7 +1677,7 @@ t_v1_bt() {
     expect "unwritable data: init rc 0" eq $? 0
     a=$(v1_patch | awk '{print $NF}')
     expect "unwritable data: generated address used ($a)" v1_addr_ok "$a"
-    expect "unwritable data: not stored" grep -q "bd address $a not stored" "$root/tmp/funeos-bt.log"
+    expect "unwritable data: not stored" grep -q "bd address $a not stored" "$root/tmp/funeos/funeos-bt.log"
     expect "unwritable data: no file" test ! -e "$root/usr/data/bt_macaddr.txt" -a ! -e "$root/usr/data/bt_macaddr.txt.new"
     chmod 755 "$root/usr/data"
     fbt_run stop
@@ -1704,7 +1708,7 @@ t_v1_card() {
     launch
     expect "both fail: funeos still starts" until_true 8 starts_ge 1
     expect "both fail: two tries" eq "$(v1_lines mount)" 2
-    expect "both fail: logged" grep -q "card $root/dev/mmcblk0p1 not mounted" "$root/tmp/funeos.log"
+    expect "both fail: logged" grep -q "card $root/dev/mmcblk0p1 not mounted" "$root/tmp/funeos/funeos.log"
     card_case
     : > "$root/dev/mmcblk0"
     launch
@@ -1724,7 +1728,7 @@ t_v1_card() {
     expect "hung vfat: started without the card" until_true 16 starts_ge 1
     expect "hung vfat: no exfat try" eq "$(v1_lines mount)" 1
     expect "hung vfat: start about 10 s later" awk -v a="$(v1_at 1)" -v b="$t0" 'BEGIN {exit !(a - b >= 9.5 && a - b < 14)}'
-    expect "hung vfat: logged" grep -q "still running after 10 s, left running" "$root/tmp/funeos.log"
+    expect "hung vfat: logged" grep -q "still running after 10 s, left running" "$root/tmp/funeos/funeos.log"
     expect "hung vfat: mount left running" test -n "$(hung_mount)"
     kill -9 $(hung_mount) 2>/dev/null
     card_case
@@ -1735,7 +1739,7 @@ t_v1_card() {
 }
 
 t_v1_card_check() {
-    local sd rc t0 vf="-t vfat -o codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro"
+    local sd rc t0 vf="-t vfat -o $("$repo/build/vfatopts.sh" v1)"
     mkroot v1_card_check
     sd=$root/usr/data/mnt/sd_0
     card_case
@@ -1746,7 +1750,7 @@ t_v1_card_check() {
     expect "probe 5: probed p1 with the record and the pend file" eq "$(cat "$root/ev/fatck")" \
         "--probe $root/dev/mmcblk0p1 --record $root/data/funeos/fatcheck.vol --pend $root/data/funeos/fatfix.pend"
     expect "probe 5: left unmounted" test ! -e "$root/ev/mount"
-    expect "probe 5: logged" grep -q "card $root/dev/mmcblk0p1 needs a check, left to funeos" "$root/tmp/funeos.log"
+    expect "probe 5: logged" grep -q "card $root/dev/mmcblk0p1 needs a check, left to funeos" "$root/tmp/funeos/funeos.log"
     card_case
     : > "$root/dev/mmcblk0p1"
     echo hang > "$root/ev/rc.fatck"
@@ -1755,7 +1759,7 @@ t_v1_card_check() {
     expect "hung probe: started without the card" until_true 16 starts_ge 1
     expect "hung probe: no mount" test ! -e "$root/ev/mount"
     expect "hung probe: start about 10 s later" awk -v a="$(v1_at 1)" -v b="$t0" 'BEGIN {exit !(a - b >= 9.5 && a - b < 14)}'
-    expect "hung probe: logged" grep -q "funeos-fatck --probe $root/dev/mmcblk0p1 --record $root/data/funeos/fatcheck.vol --pend $root/data/funeos/fatfix.pend still running after 10 s, left running" "$root/tmp/funeos.log"
+    expect "hung probe: logged" grep -q "funeos-fatck --probe $root/dev/mmcblk0p1 --record $root/data/funeos/fatcheck.vol --pend $root/data/funeos/fatfix.pend still running after 10 s, left running" "$root/tmp/funeos/funeos.log"
     expect "hung probe: left running" test -n "$(hung_mount)"
     kill -9 $(hung_mount) 2>/dev/null
     for rc in 0 4; do
@@ -1768,7 +1772,7 @@ t_v1_card_check() {
     done
     card_case
     : > "$root/dev/mmcblk0p1"
-    : > "$root/tmp/funeos.fatck"
+    : > "$root/tmp/funeos/funeos.fatck"
     launch
     expect "check marker: started" until_true 8 starts_ge 1
     expect "check marker: no probe, no mount" eq "$(v1_lines fatck) $(v1_lines mount)" "0 0"
@@ -1799,9 +1803,9 @@ t_v1_card_check() {
 fix_case() {
     card_case
     rm -f "$root/ev/fatfix.at" "$root/ev/rc.fatfix" "$root/ev/poweroff" "$root/ev/funeos-fbmsg" "$root/ev/reboot" \
-        "$root/sys/class/backlight/backlight_pwm0/brightness" "$root/tmp/funeos.fatfix" "$root/data/funeos/fatfix.pend"
+        "$root/sys/class/backlight/backlight_pwm0/brightness" "$root/tmp/funeos/funeos.fatfix" "$root/data/funeos/fatfix.pend"
     : > "$root/dev/mmcblk0p1"
-    echo "/dev/mmcblk0p1 1234abcd:4000000 2048" > "$root/tmp/funeos.fatfix.want"
+    echo "/dev/mmcblk0p1 1234abcd:4000000 2048" > "$root/tmp/funeos/funeos.fatfix.want"
 }
 
 gone_cmd() { [[ -z $(tr -d '\0' < "/proc/$1/cmdline" 2>/dev/null) ]]; }
@@ -1828,10 +1832,10 @@ t_v1_card_fix() {
         'BEGIN {exit !(a <= b)}'
     expect "P: backlight on" eq "$(cat "$root/sys/class/backlight/backlight_pwm0/brightness" 2>/dev/null)" 35
     expect "P: the keep it in line before the child" grep -qF "$root/usr/share/funeos/fonts/selawk.ttf checking the card, keep it in" "$root/ev/funeos-fbmsg"
-    expect "P: the want file removed" test ! -e "$root/tmp/funeos.fatfix.want"
-    expect "P: logged" grep -q "card repair /dev/mmcblk0p1 exit 0" "$root/tmp/funeos.log"
+    expect "P: the want file removed" test ! -e "$root/tmp/funeos/funeos.fatfix.want"
+    expect "P: logged" grep -q "card repair /dev/mmcblk0p1 exit 0" "$root/tmp/funeos/funeos.log"
     fix_case
-    rm -f "$root/tmp/funeos.fatfix.want"
+    rm -f "$root/tmp/funeos/funeos.fatfix.want"
     launch
     expect "no want: started" until_true 8 starts_ge 1
     expect "no want: launcher ended" until_true 16 no_lock
@@ -1845,14 +1849,14 @@ t_v1_card_fix() {
     until_true 5 test -s "$root/ev/poweroff"
     expect "mounted: no repair, poweroff" eq "$(repairs) $(wc -l < "$root/ev/poweroff" 2>/dev/null)" "0 1"
     fix_case
-    echo "/dev/sda1 1234abcd:4000000 2048" > "$root/tmp/funeos.fatfix.want"
+    echo "/dev/sda1 1234abcd:4000000 2048" > "$root/tmp/funeos/funeos.fatfix.want"
     launch
     expect "not a card partition: started" until_true 8 starts_ge 1
     expect "not a card partition: launcher ended" until_true 16 no_lock
     until_true 5 test -s "$root/ev/poweroff"
     expect "not a card partition: no repair" eq "$(repairs)" 0
     fix_case
-    echo "/dev/mmcblk0p1 1234abcd:4000000" > "$root/tmp/funeos.fatfix.want"
+    echo "/dev/mmcblk0p1 1234abcd:4000000" > "$root/tmp/funeos/funeos.fatfix.want"
     launch
     expect "no start: started" until_true 8 starts_ge 1
     expect "no start: launcher ended" until_true 16 no_lock
@@ -1872,18 +1876,18 @@ t_v1_card_fix() {
     expect "hung repair: poweroff after about 90 s" until_true 110 test -s "$root/ev/poweroff"
     expect "hung repair: 90 s bound" awk -v a="$(cat "$root/ev/fatfix.at")" -v b="$(cat "$root/ev/poweroff")" \
         'BEGIN {d = b - a; exit !(d >= 89 && d < 100)}'
-    expect "hung repair: logged" grep -q "still running after 90 s, left running" "$root/tmp/funeos.log"
+    expect "hung repair: logged" grep -q "still running after 90 s, left running" "$root/tmp/funeos/funeos.log"
     for p in $(in_root "$root"); do
         [[ $(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null) == "sleep 120 " ]] && kill -9 "$p"
     done
     card_case
     : > "$root/dev/mmcblk0p1"
-    : > "$root/tmp/funeos.fatfix"
+    : > "$root/tmp/funeos/funeos.fatfix"
     plan run
     launch
     expect "repair marker: started" until_true 8 starts_ge 1
     expect "repair marker: no probe, no mount" eq "$(v1_lines fatck) $(v1_lines mount)" "0 0"
-    rm -f "$root/tmp/funeos.fatfix"
+    rm -f "$root/tmp/funeos/funeos.fatfix"
     finish v1_card_fix
 }
 
@@ -1914,7 +1918,7 @@ t_v1_card_once() {
     rm -rf "$root/sys/kernel/config/usb_gadget/adb_demo/functions"
     card_case
     : > "$root/dev/mmcblk0p1"
-    : > "$root/tmp/funeos.mkfs"
+    : > "$root/tmp/funeos/funeos.mkfs"
     launch
     expect "mkfs: started" until_true 8 starts_ge 1
     expect "mkfs: no mount call" test ! -e "$root/ev/mount"
@@ -1960,7 +1964,7 @@ t_v1_healthy_clear() {
     echo "$(v1_id) 3" > "$root/data/funeos/crashnet"
     launch
     expect "started" until_true 8 starts_ge 1
-    expect "n0 marker" until_true 8 test -e "$root/tmp/funeos.n0"
+    expect "n0 marker" until_true 8 test -e "$root/tmp/funeos/funeos.n0"
     expect "record cleared after healthy" test ! -e "$root/data/funeos/crashnet"
     expect "n 0" eq "$(runs)" 0
     finish v1_healthy_clear
@@ -1979,7 +1983,7 @@ t_v1_dev_override() {
     expect "n 3 with a dev binary: started" until_true 8 starts_ge 2
     expect "image binary, n 1, normal" eq "$(started_with 2 | cut -d' ' -f2-4)" "$root/usr/bin/funeos args=[] runs=1"
     expect "no mtd5 write" test ! -e "$root/ev/bootmode.sh"
-    expect "logged" grep -q "n 3, dev binary off until the next boot" "$root/tmp/funeos.log"
+    expect "logged" grep -q "n 3, dev binary off until the next boot" "$root/tmp/funeos/funeos.log"
     finish v1_dev_override
 }
 
@@ -2009,9 +2013,73 @@ t_v1_nowrite() {
     expect "started" until_true 8 starts_ge 1
     expect "--safe" eq "$(started_with 1 | cut -d' ' -f3)" "args=[--safe]"
     expect "no mtd5 write" test ! -e "$root/ev/bootmode.sh"
-    expect "logged" grep -q "n 3, crash net not written, no recovery" "$root/tmp/funeos.log"
+    expect "logged" grep -q "n 3, crash net not written, no recovery" "$root/tmp/funeos/funeos.log"
     chmod 755 "$root/data/funeos"
     finish v1_nowrite
+}
+
+run_dir_t() {
+    local name=$1
+    mkroot "$name"
+    setn 0
+    chmod 777 "$root/tmp/funeos"
+    launch
+    expect "world writable: started" until_true 8 starts_ge 1
+    expect "world writable: made again 755" eq "$(stat -c %a "$root/tmp/funeos")" 755
+    expect "world writable: logged" grep -q "run dir $root/tmp/funeos was not a private directory, moved to" \
+        "$root/tmp/funeos/funeos.log"
+    new_boot
+    setn 0
+    rmdir "$root/tmp/funeos"
+    mkdir -p "$root/elsewhere"
+    ln -s ../elsewhere "$root/tmp/funeos"
+    launch
+    expect "symlink: started" until_true 8 starts_ge 2
+    expect "symlink: a real dir in its place" test -d "$root/tmp/funeos" -a ! -L "$root/tmp/funeos"
+    expect "symlink: nothing written through it" eq "$(ls -A "$root/elsewhere")" ""
+    new_boot
+    setn 0
+    rmdir "$root/tmp/funeos"
+    : > "$root/tmp/funeos"
+    launch
+    expect "file: started" until_true 8 starts_ge 3
+    expect "file: a dir in its place" test -d "$root/tmp/funeos"
+    new_boot
+    setn 0
+    rmdir "$root/tmp/funeos"
+    launch
+    expect "missing: started" until_true 8 starts_ge 4
+    expect "missing: made 755" eq "$(stat -c %a "$root/tmp/funeos")" 755
+    finish "$name"
+}
+t_run_dir() { run_dir_t run_dir; }
+t_v1_run_dir() { run_dir_t v1_run_dir; }
+
+t_v1_mtp_strays() {
+    local k s1 s2
+    mkroot v1_mtp_strays
+    k=$root/sys/kernel/config/usb_gadget/adb_demo
+    setn 0
+    v1_gadget 13500000.otg_new ""
+    mkdir -p "$k/functions/ffs.mtp"
+    echo "mtp:x:1010:1010:mtp:/:/bin/false" > "$root/etc/passwd"
+    sleep 60 < /dev/null > /dev/null 2>&1 &
+    s1=$!
+    sleep 60 < /dev/null > /dev/null 2>&1 &
+    s2=$!
+    lproc=$root/view
+    mkdir -p "$lproc/$s1" "$lproc/$s2"
+    printf 'Name:\tsleep\nUid:\t1010\t1010\t1010\t1010\n' > "$lproc/$s1/status"
+    printf 'Name:\tsleep\nUid:\t0\t0\t0\t0\n' > "$lproc/$s2/status"
+    launch
+    expect "started" until_true 12 starts_ge 1
+    expect "a process with the mtp uid is killed" until_true 6 not_alive "$s1"
+    expect "a process of another uid is left" alive "$s2"
+    expect "logged" grep -q "mtp uid process $s1 killed" "$root/tmp/funeos/funeos.log"
+    kill -9 "$s2" 2> /dev/null
+    alive "$s1" && kill -9 "$s1"
+    lproc=
+    finish v1_mtp_strays
 }
 
 v1_gadget() {
@@ -2047,21 +2115,21 @@ t_v1_gadget() {
     launch
     expect "uac left: started" until_true 8 starts_ge 1
     expect "uac left: adb alone, 18d1:d002, class 0, adb strings, bound" eq "$(v1_desc)" "13500000.otg_new 0x18d1 0xd002 0 0 0 ingenic composite-adb adb"
-    expect "uac left: logged" grep -q "gadget restored" "$root/tmp/funeos.log"
+    expect "uac left: logged" grep -q "gadget restored" "$root/tmp/funeos/funeos.log"
     new_boot
     setn 0
     v1_gadget "" ""
     launch
     expect "unbound: started" until_true 12 starts_ge 2
     expect "unbound: bound to the listed udc" eq "$(v1_desc)" "13500000.otg_new 0x18d1 0xd002 0 0 0 ingenic composite-adb adb"
-    expect "unbound: logged restored" grep -q "gadget restored" "$root/tmp/funeos.log"
+    expect "unbound: logged restored" grep -q "gadget restored" "$root/tmp/funeos/funeos.log"
     new_boot
     setn 0
     v1_gadget 13500000.otg_new ""
     launch
     expect "bound, no uac: started" until_true 8 starts_ge 3
     expect "bound, no uac: untouched" eq "$(v1_desc)" "13500000.otg_new 0x22e1 0xf008 239 2 1 TempoTec V1 adb"
-    expect "bound, no uac: nothing logged" test -z "$(grep "gadget [rb]" "$root/tmp/funeos.log")"
+    expect "bound, no uac: nothing logged" test -z "$(grep "gadget [rb]" "$root/tmp/funeos/funeos.log")"
     new_boot
     setn 0
     v1_gadget "" ""
@@ -2069,7 +2137,7 @@ t_v1_gadget() {
     launch
     expect "adbd binds 1 s late: started" until_true 12 starts_ge 4
     expect "adbd binds 1 s late: descriptors untouched" eq "$(v1_desc)" "13500000.otg_new 0x22e1 0xf008 239 2 1 TempoTec V1 adb"
-    expect "adbd binds 1 s late: nothing logged" test -z "$(grep "gadget [rb]" "$root/tmp/funeos.log")"
+    expect "adbd binds 1 s late: nothing logged" test -z "$(grep "gadget [rb]" "$root/tmp/funeos/funeos.log")"
     new_boot
     setn 0
     v1_gadget "" uac
@@ -2077,9 +2145,72 @@ t_v1_gadget() {
     launch
     expect "bind fails: started" until_true 12 starts_ge 5
     expect "bind fails: uac link removed" eq "$(v1_desc)" " 0x18d1 0xd002 0 0 0 ingenic composite-adb adb"
-    expect "bind fails: logged as failed" grep -q "gadget bind failed" "$root/tmp/funeos.log"
-    expect "bind fails: not logged as restored" test -z "$(grep "gadget restored" "$root/tmp/funeos.log")"
+    expect "bind fails: logged as failed" grep -q "gadget bind failed" "$root/tmp/funeos/funeos.log"
+    expect "bind fails: not logged as restored" test -z "$(grep "gadget restored" "$root/tmp/funeos/funeos.log")"
     chmod 644 "$root/sys/kernel/config/usb_gadget/adb_demo/UDC"
+    local k=$root/sys/kernel/config/usb_gadget/adb_demo u1 u2
+    new_boot
+    setn 0
+    v1_gadget "" ""
+    rm -f "$k/configs/c.1/ffs.adb"
+    mkdir -p "$k/functions/ffs.mtp"
+    ln -s "$k/functions/ffs.mtp" "$k/configs/c.1/ffs.mtp"
+    ln -s "$k/functions/ffs.adb" "$k/configs/c.1/ffs.adb"
+    bash -c "trap '' TERM; exec -a umtprd sleep 60" < /dev/null > /dev/null 2>&1 &
+    u1=$!
+    mkdir -p "$root/tmp/funeos/funeos-mtp"
+    echo "$u1" > "$root/tmp/funeos/funeos-mtp/umtprd.pid"
+    launch
+    expect "mtp left: started" until_true 12 starts_ge 6
+    expect "mtp left: the umtprd that ignores TERM is killed" until_true 6 not_alive "$u1"
+    expect "mtp left: ffs.mtp unlinked and removed, pid file gone" test ! -e "$k/configs/c.1/ffs.mtp" -a \
+        ! -e "$k/functions/ffs.mtp" -a ! -e "$root/tmp/funeos/funeos-mtp/umtprd.pid"
+    expect "mtp left: adb alone, 18d1:d002, adb strings, bound" eq "$(v1_desc)" \
+        "13500000.otg_new 0x18d1 0xd002 0 0 0 ingenic composite-adb adb"
+    expect "mtp left: logged" grep -q "umtprd $u1 stopped" "$root/tmp/funeos/funeos.log"
+    new_boot
+    setn 0
+    v1_gadget 13500000.otg_new ""
+    mkdir -p "$k/functions/ffs.mtp"
+    bash -c "exec -a umtprd sleep 60" < /dev/null > /dev/null 2>&1 &
+    u2=$!
+    mkdir -p "$root/tmp/funeos/funeos-mtp"
+    echo "$u2" > "$root/tmp/funeos/funeos-mtp/umtprd.pid"
+    launch
+    expect "mtp unlinked: started" until_true 12 starts_ge 7
+    expect "mtp unlinked: TERM stops umtprd" until_true 4 not_alive "$u2"
+    expect "mtp unlinked: the function dir is removed, adb restored and bound" eq "$(test -e "$k/functions/ffs.mtp" &&
+        echo dir)$(v1_desc)" "13500000.otg_new 0x18d1 0xd002 0 0 0 ingenic composite-adb adb"
+    alive "$u1" && kill -9 "$u1"
+    alive "$u2" && kill -9 "$u2"
+    new_boot
+    setn 0
+    v1_gadget 13500000.otg_new ""
+    mkdir -p "$root/data/funeos/dev" "$root/usr/data"
+    chmod 777 "$root/data/funeos" "$root/data/funeos/dev"
+    : > "$root/data/funeos/dev/open"
+    chmod 666 "$root/data/funeos/dev/open"
+    echo "network={}" > "$root/usr/data/wpa_supplicant.conf"
+    chmod 644 "$root/usr/data/wpa_supplicant.conf"
+    launch
+    expect "data modes: started" until_true 12 starts_ge 8
+    expect "data modes: nothing under the data dir is group or world writable" eq \
+        "$(stat -c %a "$root/data/funeos" "$root/data/funeos/dev" "$root/data/funeos/dev/open" | tr '\n' ' ')" \
+        "755 755 644 "
+    expect "data modes: the stock Wi-Fi config is 600" eq "$(stat -c %a "$root/usr/data/wpa_supplicant.conf")" 600
+    new_boot
+    setn 0
+    v1_gadget 13500000.otg_new ""
+    launch
+    expect "mtp stop: started" until_true 12 starts_ge 9
+    echo > "$k/UDC"
+    mkdir -p "$k/functions/ffs.mtp"
+    ln -s "$k/functions/ffs.mtp" "$k/configs/c.1/ffs.mtp"
+    bb "$launcher" stop
+    expect "mtp stop: launcher ended" until_true 12 no_lock
+    expect "mtp stop: adb alone, 18d1:d002, adb strings, bound" eq "$(v1_desc)" \
+        "13500000.otg_new 0x18d1 0xd002 0 0 0 ingenic composite-adb adb"
+    expect "mtp stop: ffs.mtp unlinked and removed" test ! -e "$k/configs/c.1/ffs.mtp" -a ! -e "$k/functions/ffs.mtp"
     finish v1_gadget
 }
 
@@ -2190,7 +2321,7 @@ t_v1_wifi_helper() {
     u=$(wpid udhcpc)
     expect "wpa_supplicant alive" alive "$w"
     expect "udhcpc alive" alive "$u"
-    expect "udhcpc pid is the one started" grep -q "start udhcpc $u\$" "$root/tmp/funeos-wifi.log"
+    expect "udhcpc pid is the one started" grep -q "start udhcpc $u\$" "$root/tmp/funeos/funeos-wifi.log"
     expect "udhcpc runs with -f and the script" grep -qF "udhcpc start $u -f -i wlan0 -p $root/run/funeos-wifi/udhcpc.pid -s $root/usr/libexec/funeos-wifi/udhcpc.script -x hostname:funeos" "$root/ev/wifi.log"
     expect "only wlan switches unblocked, bluetooth kept" eq "$(rfstates)" 111
     expect "mac filled from macaddr.txt" eq "$(cat "$root/sys/module/cywdhd/parameters/bcm_mac_address")" 42:fd:f3:00:00:01
@@ -2222,7 +2353,7 @@ t_v1_wifi_helper() {
     expect "old ctrl conf: ctrl_interface follows the run dir, networks and indented lines kept" cmp -s "$c" "$root/ev/conf.want"
     expect "old ctrl conf: still 600" eq "$(stat -c %a "$c")" 600
     expect "old ctrl conf: stale temp file removed, none left" eq "$(ls "$root/data/funeos/wifi")" wpa_supplicant.conf
-    expect "old ctrl conf: rewrite logged" grep -q "conf: ctrl_interface $root/run/funeos-wifi/ctrl\$" "$root/tmp/funeos-wifi.log"
+    expect "old ctrl conf: rewrite logged" grep -q "conf: ctrl_interface $root/run/funeos-wifi/ctrl\$" "$root/tmp/funeos/funeos-wifi.log"
     cp "$c" "$root/ev/conf.kept"
     wifi_run down > /dev/null
     expect "current ctrl conf: up done" eq "$(wifi_run up)" "up done"
@@ -2240,7 +2371,7 @@ t_v1_wifi_helper() {
     wifi_run down > /dev/null
     sed 's/udhcpc" -f -i/udhcpc" -i/' "$root/usr/libexec/funeos-wifi/funeos-wifi" > "$root/usr/libexec/funeos-wifi/nof"
     bb "$root/usr/libexec/funeos-wifi/nof" up > /dev/null
-    u=$(grep "start udhcpc" "$root/tmp/funeos-wifi.log" | tail -n 1 | awk '{print $NF}')
+    u=$(grep "start udhcpc" "$root/tmp/funeos/funeos-wifi.log" | tail -n 1 | awk '{print $NF}')
     sleep 1.5
     expect "control: without -f the fake forks and rewrites its pid file" test "$(wpid udhcpc)" != "$u"
     wifi_run down > /dev/null
@@ -2257,7 +2388,7 @@ t_v1_wifi_slow() {
     expect "down done" eq "$(wifi_run down)" "down done"
     sleep 5
     expect "after down no daemon starts" wifi_down
-    expect "the up group was killed" grep -q "lock holder group" "$root/tmp/funeos-wifi.log"
+    expect "the up group was killed" grep -q "lock holder group" "$root/tmp/funeos/funeos-wifi.log"
     finish v1_wifi_slow
 }
 
@@ -2304,7 +2435,7 @@ t_v1_wifi_quit() {
     wifi_run up > /dev/null
     launch
     expect "crash net: launcher ended" until_true 30 no_lock_after 3
-    expect "crash net: no funeos after" grep -q "crashed again after recovery, no funeos" "$root/tmp/funeos.log"
+    expect "crash net: no funeos after" grep -q "crashed again after recovery, no funeos" "$root/tmp/funeos/funeos.log"
     expect "crash net: the radio down" until_true 4 wifi_down
     finish v1_wifi_quit
 }
@@ -2319,6 +2450,10 @@ data_root() {
     fi
     mkdir -p "$root/dev"
     cp "$s35" "$root/etc/init.d/S35"
+    mkdir -p "$root/proc/sys/fs"
+    echo 0 > "$root/proc/sys/fs/protected_symlinks"
+    echo 0 > "$root/proc/sys/fs/protected_hardlinks"
+    rm -rf "$root/tmp/funeos"
     dat=$(readlink -f "$root/data")
     echo "ubi1_0 $dat ubifs rw,sync 0 0" > "$root/proc/mounts"
 }
@@ -2343,7 +2478,7 @@ dmarked() { [[ -f $dat/funeos/.funeos-dir ]]; }
 dreal() { [[ -d $1 && ! -L $1 ]]; }
 dkmsg() { grep -q "$1" "$root/dev/kmsg" 2> /dev/null; }
 s35_run() {
-    rm -f "$root/tmp/funeos-data-done"
+    rm -f "$root/tmp/funeos/funeos-data-done"
     bb "$root/etc/init.d/S35" start
 }
 
@@ -2356,6 +2491,9 @@ data_move() {
     s35_run
     rc=$?
     expect "O: exit 0" eq "$rc" 0
+    expect "O: symlink and hardlink protection on" eq "$(cat "$root/proc/sys/fs/protected_symlinks" \
+        "$root/proc/sys/fs/protected_hardlinks" | tr '\n' ' ')" "1 1 "
+    expect "O: the run dir is made 755" eq "$(stat -c %a "$root/tmp/funeos")" 755
     expect "O: files moved" eq "$(dsums "$dat/funeos")" "$want"
     expect "O: marker" dmarked
     expect "O: link" dlink
@@ -2477,7 +2615,7 @@ data_v020() {
     expect "link" dlink
     launch
     if [[ $board == v1 ]]; then
-        expect "crash net read: logged" until_true 8 grep -q "crashed again after recovery, no funeos" "$root/tmp/funeos.log"
+        expect "crash net read: logged" until_true 8 grep -q "crashed again after recovery, no funeos" "$root/tmp/funeos/funeos.log"
         expect "crash net read: launcher ended" until_true 8 no_lock
         expect "crash net read: no start" eq "$(starts)" 0
         expect "crash net read: record kept" eq "$(cat "$dat/funeos/crashnet")" "$(v1_id) 3"
@@ -2569,7 +2707,7 @@ feed() {
 unfeed() { rm -f "$root/ev/feed"; }
 logged() {
     local n
-    n=$(grep -c -- "$1" "$root/tmp/funeos.log" 2>/dev/null)
+    n=$(grep -c -- "$1" "$root/tmp/funeos/funeos.log" 2>/dev/null)
     echo "${n:-0}"
 }
 logged_ge() { (($(logged "$1") >= $2)); }
@@ -2582,7 +2720,7 @@ hang_dump_t() {
     feed other
     launch
     expect "second start" until_true 30 starts_ge 2
-    l=$root/tmp/funeos.log
+    l=$root/tmp/funeos/funeos.log
     expect "a hang task line per task before the kill" awk '/hang task/ {h++} /killing/ && h >= 2 {ok = 1} END {exit !ok}' "$l"
     expect "the main task with its comm, state and wchan" grep -q "hang task [0-9]* (funeos) S futex_wait_queue_me" "$l"
     expect "the D task counted" grep -q "hang d_tasks 1" "$l"
@@ -2608,7 +2746,7 @@ hang_d() {
     expect "second start" until_true 30 starts_ge 2
     expect "runs unchanged at the second start" eq "$(started_with 2 | cut -d' ' -f4)" "runs=1"
     expect "crashes raised" eq "$(crashes)" 1
-    expect "the hang in D line" grep -q "exit [0-9]*, hang in D, c 1, not counted for the crash net" "$root/tmp/funeos.log"
+    expect "the hang in D line" grep -q "exit [0-9]*, hang in D, c 1, not counted for the crash net" "$root/tmp/funeos/funeos.log"
     expect "fourth start" until_true 50 starts_ge 4
     expect "three hangs in D never reach the crash net" eq "$(logged "n [0-9]*, crash net\|n [0-9]*, recovery")" 0
     expect "no reboot" test ! -e "$root/ev/reboot"
@@ -2683,7 +2821,7 @@ dreboot_t() {
     feed "$mode" 9999
     launch
     expect "killed" until_true 30 logged_ge "killing" 1
-    [[ $how == off ]] && : > "$root/tmp/funeos.poweroff"
+    [[ $how == off ]] && : > "$root/tmp/funeos/funeos.poweroff"
     expect "alive after kill at 10 s" until_true 25 logged_ge "alive after kill" 1
     case $how in
         reboot|off)
@@ -2794,10 +2932,10 @@ t_v1_vfat_opts() {
 
 petter() {
     ("$root/usr/bin/funeos-wdt" < /dev/null > /dev/null 2>&1 &)
-    until_true 5 test -s "$root/tmp/funeos-wdt.pid"
-    wdt=$(cat "$root/tmp/funeos-wdt.pid")
+    until_true 5 test -s "$root/tmp/funeos/funeos-wdt.pid"
+    wdt=$(cat "$root/tmp/funeos/funeos-wdt.pid")
 }
-same_lines() { [[ $(grep "funeos.sh\[[0-9]*\]: " "$root/dev/pmsg0" 2>/dev/null) == "$(grep "funeos.sh\[[0-9]*\]: " "$root/tmp/funeos.log")" ]]; }
+same_lines() { [[ $(grep "funeos.sh\[[0-9]*\]: " "$root/dev/pmsg0" 2>/dev/null) == "$(grep "funeos.sh\[[0-9]*\]: " "$root/tmp/funeos/funeos.log")" ]]; }
 order_is() { [[ $(cut -d' ' -f1 "$root/ev/order" 2>/dev/null | tr '\n' ' ') == "$1" ]]; }
 
 pmsg_say() {
@@ -2822,7 +2960,7 @@ pmsg_absent() {
     setn 0
     launch
     expect "started" until_true 8 starts_ge 1
-    expect "the start line in the log" until_true 8 grep -q "funeos.sh\[[0-9]*\]: start [0-9]* " "$root/tmp/funeos.log"
+    expect "the start line in the log" until_true 8 grep -q "funeos.sh\[[0-9]*\]: start [0-9]* " "$root/tmp/funeos/funeos.log"
     expect "no pmsg file made" test ! -e "$root/dev/pmsg0"
     finish "$name"
 }
@@ -2841,14 +2979,14 @@ dreboot_trail() {
         other)
             bash -c 'exec -a funeos-other sleep 300' &
             other=$!
-            echo "$other" > "$root/tmp/funeos-wdt.pid"
+            echo "$other" > "$root/tmp/funeos/funeos-wdt.pid"
             ;;
     esac
     [[ $how == off ]] && which=poweroff
     feed d 9999
     launch
     expect "killed" until_true 30 logged_ge "killing" 1
-    [[ $how == off ]] && : > "$root/tmp/funeos.poweroff"
+    [[ $how == off ]] && : > "$root/tmp/funeos/funeos.poweroff"
     expect "a $which after 60 s in D" until_true 100 test -s "$root/ev/$which.args"
     expect "$which -n -f" eq "$(cat "$root/ev/$which.args" 2>/dev/null)" "-n -f"
     expect "sysrq w written" eq "$(cat "$root/proc/sysrq-trigger")" w
@@ -2861,7 +2999,7 @@ dreboot_trail() {
         petter)
             expect "the petter killed before the reboot" grep -qx "reboot petter:dead" "$root/ev/order"
             expect "KILL, not TERM" test ! -e "$root/ev/wdt"
-            expect "the pidfile left by the KILL" test -s "$root/tmp/funeos-wdt.pid"
+            expect "the pidfile left by the KILL" test -s "$root/tmp/funeos/funeos-wdt.pid"
             ;;
         off)
             expect "the petter stopped before the poweroff" grep -qx "poweroff petter:dead" "$root/ev/order"

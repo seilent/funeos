@@ -15,7 +15,7 @@ case $step in
 esac
 for i in $(seq 1 20); do since | grep -q "sd_pause at $step" && break; sleep 1; done
 since | grep -E "sd |sd_pause|toast"
-p=$(D "pidof funeos"); s0=$(D "cat /tmp/funeos.hb"); sleep 6; s1=$(D "cat /tmp/funeos.hb"); echo "in pause: pid $p hb $s0 -> $s1"
+p=$(D "pidof funeos"); s0=$(D "cat /tmp/funeos/funeos.hb"); sleep 6; s1=$(D "cat /tmp/funeos/funeos.hb"); echo "in pause: pid $p hb $s0 -> $s1"
 st
 D "kill -9 $p; rm -f /data/funeos/dev/sd_pause"; echo "kill -9 $p"
 if [ $step = lun ]; then gad && sudo -n eject $G && echo "host eject in the restart gap"; fi

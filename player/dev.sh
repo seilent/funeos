@@ -52,6 +52,8 @@ else
     fi
 fi
 
+[[ $(a shell "[ -d /tmp/funeos ] && echo ok; true" | tr -d '\r') == ok ]] ||
+    { echo "dev.sh: $serial has no /tmp/funeos, its image is older than this binary's run dir; flash a newer image first" >&2; exit 1; }
 BOARD=$board "$here/build.sh" mips
 want=$(md5sum < "$out/mips/funeos" | cut -c1-32)
 a shell "mkdir -p $dev"
@@ -69,4 +71,4 @@ res=$(a shell "chmod 755 $dev/funeos.tmp && mv $dev/funeos.tmp $dev/funeos && /u
 res=${res//$'\r'/}
 [[ -z $res ]] || { echo "dev.sh: $res" >&2; exit 1; }
 sleep 3
-a shell "echo runs \$(cat /data/funeos/runs) crashes \$(cat /tmp/funeos.crashes 2>/dev/null); tail -n 3 /tmp/funeos.log"
+a shell "echo runs \$(cat /data/funeos/runs) crashes \$(cat /tmp/funeos/funeos.crashes 2>/dev/null); tail -n 3 /tmp/funeos/funeos.log"

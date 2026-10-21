@@ -248,6 +248,9 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         return words("playKey", kind::choice, true, {"nowPlaying", "previous", "doublePrevious"},
                      {"NOW PLAYING", "PREVIOUS", "DOUBLE PREVIOUS"});
     case K::UsbMode:
+        if (board::kMtp)
+            return words("usbMode", kind::draft, true, {"storage", "dock", "audio", "mtp"},
+                         {"STORAGE", "DOCK", "AUDIO", "MTP"});
         return words("usbMode", kind::draft, true, {"storage", "dock", "audio"}, {"STORAGE", "DOCK", "AUDIO"});
     case K::UsbFeedback: {
         RowDesc d = words("usbFeedback", kind::toggle, true, toggle, toggle_words);

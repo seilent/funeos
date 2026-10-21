@@ -20,7 +20,7 @@ start() {
 
 waiter() {
     n=0
-    while [ ! -e "$r/tmp/funeos.booted" ]; do
+    while [ ! -e "$r/tmp/funeos/funeos.booted" ]; do
         n=$((n + 1))
         [ $n -le 600 ] || return 0
         sleep 1

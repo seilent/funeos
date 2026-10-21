@@ -413,6 +413,20 @@ bool RealOps::reap(pid_t pid, int* code)
 
 void RealOps::stop(pid_t pid) { ::kill(pid, SIGKILL); }
 
+void RealOps::kill_uid(int uid)
+{
+    if (uid <= 0 || geteuid() != 0)
+        return;
+    pid_t p = fork();
+    if (p == 0) {
+        if (setgid((gid_t)uid) == 0 && setuid((uid_t)uid) == 0 && getuid() == (uid_t)uid)
+            ::kill(-1, SIGKILL);
+        _exit(0);
+    }
+    while (p > 0 && waitpid(p, nullptr, 0) < 0 && errno == EINTR) {
+    }
+}
+
 int RealOps::open_ro(const std::string& path, int* fd)
 {
     int f = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
@@ -970,7 +984,7 @@ void SdMachine::mount_now(bool need, bool ro_only)
                                         : std::make_pair(std::string("vfat"), mount_opts(board::kVfatData)));
     tries.push_back({"vfat", MountOpts{}});
     if (read_small(p_.filesystems).find("\texfat") != std::string::npos)
-        tries.push_back({"exfat", MountOpts{}});
+        tries.push_back({"exfat", mount_opts(board::kCardGroup)});
     unsigned long flags = need || ro_only ? (unsigned long)MS_RDONLY : 0ul;
     std::string part = part_, mnt = p_.mnt;
     mstep_ = Mstep::Mount;

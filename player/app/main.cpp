@@ -289,7 +289,7 @@ Paths paths()
     p.root = env("FUNEOS_LIBRARY_ROOT", board::kMount);
     p.data = env("FUNEOS_DATA_DIR", "/data/funeos");
     p.art = env("FUNEOS_ART_DIR", (p.root + "/" + kCardDir + "/art").c_str());
-    p.run = env("FUNEOS_RUN_DIR", "/tmp");
+    p.run = env("FUNEOS_RUN_DIR", "/tmp/funeos");
     return p;
 }
 
@@ -1286,7 +1286,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         } else if (how == "editkey") {
             std::string which = f.size() > 3 ? f[3] : "";
             static const std::pair<const char*, K> keys[] = {
-                {"usbmode", K::UsbMode},         {"saver", K::Saver},         {"saverlyrics", K::SaverLyrics},
+                {"usbmode", K::UsbMode},         {"usbmodemtp", K::UsbMode},  {"saver", K::Saver},
+                {"saverlyrics", K::SaverLyrics},
                 {"screenoff", K::ScreenOff},     {"idle", K::Idle},           {"sleep", K::Sleep},
                 {"sleep45", K::Sleep},           {"sleep999", K::Sleep},      {"lockknob", K::LockKnob},
                 {"offkeys", K::OffKeys},
@@ -1308,6 +1309,12 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             if (k == K::None) {
                 fprintf(stderr, "shot: unknown settings key %s\n", which.c_str());
                 return 2;
+            }
+            if (which == "usbmodemtp") {
+                Prefs pr = shot_prefs.get();
+                pr.usb_mode = UsbMode::Mtp;
+                shot_prefs.set(pr, 0);
+                app.set_prefs(&shot_prefs);
             }
             if (which == "outputbt") {
                 Prefs pr = shot_prefs.get();
@@ -3371,10 +3378,10 @@ int main(int argc, char** argv)
     Input in;
     in.open_all(getenv("FUNEOS_TOUCHLOG") != nullptr);
     Markers mk;
-    mk.start(env("FUNEOS_RUN_DIR", "/tmp"), env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/healthy_s",
+    mk.start(env("FUNEOS_RUN_DIR", "/tmp/funeos"), env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/healthy_s",
              env("FUNEOS_DATA_DIR", "/data/funeos") + "/clean");
     MemGate gate;
-    gate.start({"/proc/self", env("FUNEOS_RUN_DIR", "/tmp"), env("FUNEOS_DEV_DIR", "/data/funeos/dev")},
+    gate.start({"/proc/self", env("FUNEOS_RUN_DIR", "/tmp/funeos"), env("FUNEOS_DEV_DIR", "/data/funeos/dev")},
                board::kMemGateKb);
     bool gate_exit = false;
 
@@ -3434,6 +3441,10 @@ int main(int argc, char** argv)
         sys = std::make_unique<Sys>(env("FUNEOS_SYS_ROOT", ""), dirs.run, dev_dir, dirs.data, ops, rd);
         if (sys->open())
             watch(sys->fd());
+        if (board::kMtp) {
+            CardGate* cg = &sys->mtp_gate();
+            persist.set_card_gate([cg] { return cg->begin(10000); }, [cg] { cg->end(); });
+        }
         rd.hold(HoldKind::Release);
     }
     ScanOptions so{dirs.root, dirs.data, dirs.run, env("FUNEOS_REQUIRE_MOUNT", "1") != "0", ~0ull};
@@ -3738,6 +3749,7 @@ int main(int argc, char** argv)
         library.stop();
         prefs.flush();
         app.eq_store().flush();
+        sys->mtp_off(1000);
         persist.stop();
         rd.pause_at(SdStep::Poweroff);
         mk.stop();
@@ -4168,6 +4180,8 @@ int main(int argc, char** argv)
     led.close(0);
     st.print(p, rss_kb(), anon_kb());
     if (!powered_off) {
+        if (sys)
+            sys->mtp_quit(1000);
         player.save_now();
         if (engine)
             engine->stop();

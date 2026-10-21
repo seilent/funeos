@@ -339,7 +339,7 @@ public:
     void name(const std::string& rel)
     {
         if (fd_ < 0)
-            fd_ = ::open(path_.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+            fd_ = ::open(path_.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
         if (fd_ < 0)
             return;
         std::string line = rel + "\n";
@@ -364,14 +364,22 @@ private:
 class Scan {
 public:
     Scan(const ScanOptions& o, const std::shared_ptr<const Snapshot>& old, ScanStats& st)
-        : o_(o), old_(old), st_(st), marker_(o.run_dir)
+        : o_(o), old_(old), st_(st), marker_(o.run_dir), touched_(o.touched)
     {
+        for (const std::string& t : touched_) {
+            size_t cut = t.rfind('/');
+            parents_.push_back(cut == std::string::npos ? std::string() : t.substr(0, cut));
+        }
+        std::sort(touched_.begin(), touched_.end());
+        std::sort(parents_.begin(), parents_.end());
     }
 
     std::shared_ptr<const Snapshot> run(Persist* persist, std::atomic<int>* found);
 
 private:
     bool load_old();
+    bool touched(const std::string& rel) const;
+    bool known(const std::string& rel, struct stat& sb) const;
     bool walk();
     bool file(const std::string& rel, const char* name, const struct stat& st, uint32_t dir, const Sheet* sheet);
     void group();
@@ -396,6 +404,7 @@ private:
     std::shared_ptr<const Snapshot> old_;
     ScanStats& st_;
     Marker marker_;
+    std::vector<std::string> touched_, parents_;
     std::atomic<int>* found_ = nullptr;
     Pool pool_;
     OldTable oldt_;
@@ -415,6 +424,7 @@ private:
     std::vector<uint32_t> artist_names_;
     std::vector<uint32_t> artist_slots_;
     std::vector<uint32_t> artist_ord_input_;
+    std::vector<std::pair<int64_t, int64_t>> old_stat_;
 };
 
 bool Scan::load_old()
@@ -428,19 +438,26 @@ bool Scan::load_old()
     uint32_t off;
     uint32_t i = 0;
     oldt_.recs.reserve(old_->tracks());
+    if (o_.partial)
+        old_stat_.reserve(old_->tracks());
     while (r.next(rec, off)) {
         if (i >= old_->tracks() || old_->track(i).path != off || old_->track(i).id != rec.id) {
             oldt_.recs.clear();
+            old_stat_.clear();
             return false;
         }
         uint64_t key = hash64(rec.path);
         uint32_t key2 = (uint32_t)hash64(rec.path, kKey2Salt) & ~0xFFu;
         uint32_t stamp = (uint32_t)rec.mtime ^ cue_stamp(rec.cue_mtime, rec.cue_size);
-        for (; i < old_->tracks() && old_->track(i).path == off; i++)
+        for (; i < old_->tracks() && old_->track(i).path == off; i++) {
             oldt_.recs.push_back({key, key2 | old_->track(i).sub, stamp, (uint32_t)rec.size, i});
+            if (o_.partial)
+                old_stat_.push_back({rec.mtime, rec.size});
+        }
     }
     if (!r.verified() || i != old_->tracks()) {
         oldt_.recs.clear();
+        old_stat_.clear();
         return false;
     }
     oldt_.build();
@@ -887,11 +904,37 @@ void Scan::assign()
     std::vector<Dir>().swap(dirs_);
 }
 
+bool Scan::touched(const std::string& rel) const
+{
+    if (std::binary_search(parents_.begin(), parents_.end(), rel) ||
+        std::binary_search(touched_.begin(), touched_.end(), rel))
+        return true;
+    for (size_t at = rel.find('/'); at != std::string::npos; at = rel.find('/', at + 1))
+        if (std::binary_search(touched_.begin(), touched_.end(), rel.substr(0, at)))
+            return true;
+    return false;
+}
+
+bool Scan::known(const std::string& rel, struct stat& sb) const
+{
+    if (old_stat_.empty())
+        return false;
+    const OldRec* r = oldt_.find(hash64(rel), (uint32_t)hash64(rel, kKey2Salt) & ~0xFFu, -1);
+    if (!r || r->track >= old_stat_.size())
+        return false;
+    memset(&sb, 0, sizeof sb);
+    sb.st_mode = S_IFREG | 0644;
+    sb.st_mtime = (time_t)old_stat_[r->track].first;
+    sb.st_size = (off_t)old_stat_[r->track].second;
+    return true;
+}
+
 bool Scan::walk()
 {
     std::vector<std::pair<std::string, uint32_t>> stack{{"", kNone}};
     std::vector<std::pair<std::string, struct stat>> files, cues;
     std::vector<std::string> names, subdirs;
+    std::vector<std::pair<std::string, unsigned char>> typed;
     std::vector<Sheet> sheets;
     std::vector<const Sheet*> sheet_of;
     std::vector<uint8_t> raw;
@@ -912,11 +955,15 @@ bool Scan::walk()
         }
         st_.dirs++;
         names.clear();
+        typed.clear();
+        bool trust = o_.partial && !touched(rel);
         errno = 0;
         while (dirent* e = readdir(d)) {
             if (e->d_name[0] == '.')
                 continue;
             names.push_back(e->d_name);
+            if (trust)
+                typed.push_back({e->d_name, e->d_type});
         }
         int rerr = errno;
         int dfd = dirfd(d);
@@ -926,13 +973,24 @@ bool Scan::walk()
             return false;
         }
         std::sort(names.begin(), names.end());
+        std::sort(typed.begin(), typed.end());
         files.clear();
         cues.clear();
         subdirs.clear();
         DirArt art;
-        for (const std::string& n : names) {
+        for (size_t k = 0; k < names.size(); k++) {
+            const std::string& n = names[k];
             struct stat sb;
-            if (fstatat(dfd, n.c_str(), &sb, AT_SYMLINK_NOFOLLOW) != 0) {
+            unsigned char type = trust ? typed[k].second : (unsigned char)DT_UNKNOWN;
+            bool have = false;
+            if (type == DT_DIR) {
+                memset(&sb, 0, sizeof sb);
+                sb.st_mode = S_IFDIR | 0755;
+                have = true;
+            } else if (type == DT_REG && format_of(n.c_str()) != Format::None) {
+                have = known(rel.empty() ? n : rel + "/" + n, sb);
+            }
+            if (!have && fstatat(dfd, n.c_str(), &sb, AT_SYMLINK_NOFOLLOW) != 0) {
                 int err = errno;
                 if (io_failed(err)) {
                     closedir(d);
@@ -1241,6 +1299,7 @@ void Scan::sample()
 std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* found)
 {
     found_ = found;
+    st_.partial = o_.partial;
     struct timespec t0;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     auto done = [&](ScanStatus s) {

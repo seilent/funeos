@@ -39,6 +39,16 @@ public:
         (void)v;
         (void)cid;
     }
+    virtual void mtp_paths(const std::vector<std::string>& paths, bool all)
+    {
+        (void)paths;
+        (void)all;
+    }
+    virtual void mtp_end(const MtpEnd& e, bool mounted)
+    {
+        (void)e;
+        (void)mounted;
+    }
 };
 
 enum class UpdateNote { Missing, Bad, Battery };
@@ -84,6 +94,11 @@ public:
     bool usb_dock_file() const { return usb_.dock_file(); }
     void keep_playing() { usb_.keep_playing(); }
     bool usb_storage(bool from_dialog);
+    bool usb_mtp(bool from_dialog);
+    bool usb_mtp_up() const { return usb_.mtp_up(); }
+    CardGate& mtp_gate() { return mtp_.gate(); }
+    void mtp_off(int64_t bound_ms) { mtp_.off(bound_ms); }
+    void mtp_quit(int64_t bound_ms) { usb_.mtp_quit(bound_ms); }
     bool set_usb_mode(UsbMode m, bool user = true);
     bool usb_armed() const { return usb_.armed(); }
     bool needs_confirm() const { return sd_.state() == SdState::Exported; }
@@ -108,7 +123,11 @@ public:
         next_ = 0;
         return sd_.check_card();
     }
-    void on_child() { sd_.child(); }
+    void on_child()
+    {
+        sd_.child();
+        next_ = 0;
+    }
     PowerOff power_off(bool confirmed);
     void power_off_now(bool battery);
     bool poweroff_wanted() const { return poweroff_; }
@@ -129,11 +148,12 @@ private:
     {
         upt_.cancel();
         upt_ok_ = false;
+        mtp_.hold(k, ops_.now_ms());
         r_.hold(k);
     }
-    bool held() override { return !upt_.running() && r_.held(); }
+    bool held() override { return !upt_.running() && mtp_.held() && r_.held(); }
     std::vector<SdTask> unheld() override;
-    void resume(bool left) override { r_.resume(left); }
+    void resume(bool left) override;
     void rescan() override { r_.rescan(); }
     void drain() override;
     void step(SdStep s) override { r_.pause_at(s); }
@@ -150,9 +170,13 @@ private:
     void poll_update();
     void update_note(UpdateNote n, const char* why);
     void died(const std::string& then);
+    void mtp_card();
+    void mtp_events(int64_t now);
 
     SysReaders& r_;
+    SysOps& ops_;
     SdMachine sd_;
+    Mtp mtp_;
     Usb usb_;
     Battery batt_;
     UeventSocket sock_;
@@ -165,6 +189,7 @@ private:
     UptChecker upt_;
     UptStamp upt_stamp_;
     bool upt_ok_ = false;
+    bool mtp_ro_logged_ = false;
 };
 
 }

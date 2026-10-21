@@ -25,10 +25,13 @@ aside() {
 }
 
 start() {
-    [ ! -e "$r/tmp/funeos-data-done" ] || return
+    echo 1 > "$r/proc/sys/fs/protected_symlinks"
+    echo 1 > "$r/proc/sys/fs/protected_hardlinks"
+    mkdir -m 755 "$r/tmp/funeos"
+    [ ! -e "$r/tmp/funeos/funeos-data-done" ] || return
     d=$(readlink -f "$r/data") || return
     grep -q "^[^ ]* $d ubifs " "$r/proc/mounts" || return
-    true > "$r/tmp/funeos-data-done"
+    true > "$r/tmp/funeos/funeos-data-done"
     o=$d/flatdap
     n=$d/funeos
     if real "$o"; then

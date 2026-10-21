@@ -21,5 +21,5 @@ for mode in ${MODES:-copy+kick warp+kick direct+kick copy}; do
     wait $pid
     echo "exit $?"
     kill $guard $cap 2>/dev/null
-    ls /tmp/funeos.hb /tmp/funeos.stop 2>/dev/null
+    ls /tmp/funeos/funeos.hb /tmp/funeos/funeos.stop 2>/dev/null
 done

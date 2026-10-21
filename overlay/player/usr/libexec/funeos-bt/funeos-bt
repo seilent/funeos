@@ -1,7 +1,7 @@
 #!/bin/sh
 
 r=${FUNEOS_ROOT:-}
-t=$r/tmp
+t=$r/tmp/funeos
 run=$t/funeos-bt
 lock=$t/funeos-bt.lock
 ok=$t/funeos-bt.ok

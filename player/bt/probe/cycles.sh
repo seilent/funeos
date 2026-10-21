@@ -3,7 +3,7 @@
 o=${O:-/mnt/sd_0/funeos/bt-probe}
 b=/mnt/sd_0/funeos/bt
 fb=${FB:-/usr/libexec/funeos-bt/funeos-bt}
-run=/tmp/funeos-bt
+run=/tmp/funeos/funeos-bt
 log=$o/probe.log
 n=${N:-50}
 mkdir -p $o
@@ -86,14 +86,14 @@ for w in 20 1; do
     t1=$(cs)
     l0=$(left)
     sleep 2
-    say "stop during init wait $w: stop $((t1 - t0)) rfkill $(cat /sys/class/rfkill/rfkill0/state) left [$l0] after 2 s [$(left)] ok $([ -e /tmp/funeos-bt.ok ] && echo 1 || echo 0) lock $([ -d /tmp/funeos-bt.lock ] && echo 1 || echo 0)"
+    say "stop during init wait $w: stop $((t1 - t0)) rfkill $(cat /sys/class/rfkill/rfkill0/state) left [$l0] after 2 s [$(left)] ok $([ -e /tmp/funeos/funeos-bt.ok ] && echo 1 || echo 0) lock $([ -d /tmp/funeos/funeos-bt.lock ] && echo 1 || echo 0)"
     for p in $(pidof hciattach); do kill -9 $p; done
 done
 
 kinit() {
     local m0 at bc t0 t1 l0 r
     m0=$(tmo)
-    at=$(tail -1 /tmp/funeos-bt.log | cut -d' ' -f3-)
+    at=$(tail -1 /tmp/funeos/funeos-bt.log | cut -d' ' -f3-)
     bc=0
     pidof bccmd > /dev/null && bc=1
     t0=$(cs)

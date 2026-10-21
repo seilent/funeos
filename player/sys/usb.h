@@ -2,11 +2,13 @@
 #include <deque>
 #include <string>
 
+#include "mtp.h"
 #include "sd.h"
 
 namespace fd {
 
-enum class UsbMode { Storage, Dock, Audio };
+enum class UsbMode { Storage, Dock, Audio, Mtp };
+constexpr int kUsbModeCount = 4;
 enum class UsbLeave { Manual, Dock, PowerOff, Other, Audio };
 
 struct UsbPaths {
@@ -21,8 +23,13 @@ struct UsbEvent {
 
 class Usb {
 public:
-    Usb(const UsbPaths& p, SdMachine& sd, SysOps& ops);
+    Usb(const UsbPaths& p, SdMachine& sd, SysOps& ops, Mtp* mtp = nullptr);
     void poll();
+    void mtp_poll();
+    void mtp_quit(int64_t bound_ms);
+    UsbMode effective() const;
+    bool mtp(bool from_dialog);
+    bool mtp_up() const { return current_ == UsbMode::Mtp; }
     bool configured() const { return state_ == "CONFIGURED"; }
     UsbMode mode() const { return dock_file_ ? UsbMode::Dock : row_; }
     UsbMode row() const { return row_; }
@@ -53,16 +60,25 @@ private:
     bool bound() const;
     void watchdog();
     void feedback();
+    UsbMode target() const;
+    UsbMode fallback() const;
+    void mtp_step();
+    int bind_mtp();
+    void mtp_failed();
+    std::string serial() const;
 
     UsbPaths p_;
     SdMachine& sd_;
     SysOps& ops_;
+    Mtp* mtp_;
     bool armed_;
     UsbMode row_;
     std::string state_;
     int gone_ = 0;
     bool dialog_ = false, dock_file_ = false, unplug_error_ = false, failed_ = false, row_set_ = false;
     bool fb_want_ = true, fb_failed_ = false;
+    bool plugged_ = false, mtp_blocked_ = false, mtp_noted_ = false;
+    int mtp_tries_ = 0;
     int fb_written_ = -1;
     int tries_ = 0, watch_ = 0;
     pid_t guard_ = 0;

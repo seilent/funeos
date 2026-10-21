@@ -237,6 +237,13 @@ std::vector<PersistMade> Persist::take_made(const std::vector<uint64_t>& seqs)
     return out;
 }
 
+void Persist::set_card_gate(std::function<bool()> begin, std::function<void()> end)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    card_begin_ = std::move(begin);
+    card_end_ = std::move(end);
+}
+
 void Persist::gate(int jobs)
 {
     std::unique_lock<std::mutex> l(mu_);
@@ -331,11 +338,19 @@ void Persist::run()
                 std::lock_guard<std::mutex> g(mu_);
                 return under(j.path);
             };
-            if (int e = fail_made_.load())
+            bool gated = card_begin_ && !fail_made_.load();
+            if (int e = fail_made_.load()) {
                 made.err = e;
-            else
+            } else if (gated && !card_begin_()) {
+                made.err = EBUSY;
+                gated = false;
+                fprintf(stderr, "funeos: persist %s waited for the computer's card writes\n", j.path.c_str());
+            } else {
                 made.name = j.tree ? write_tree(j.dir, j.base, j.files, made.err, stop)
                                    : write_new_file(j.dir, j.base, j.ext, j.data, made.err);
+            }
+            if (gated && card_end_)
+                card_end_();
             if (made.name.empty() && !made.err)
                 made.err = EIO;
             if (made.err)

@@ -219,6 +219,30 @@ void Readers::card_mounted(const std::string& names, bool canonical) { library->
 
 void Readers::card_formatted(const FatVolume& v, const std::string& cid) { library->formatted(card_of(v, cid)); }
 
+void Readers::mtp_paths(const std::vector<std::string>& paths, bool all)
+{
+    if (safe || stopped)
+        return;
+    if (all)
+        library->rescan();
+    else
+        library->rescan_paths(paths);
+}
+
+void Readers::mtp_end(const MtpEnd& e, bool mounted)
+{
+    if (stopped)
+        return;
+    log_info("funeos: mtp session end%s%s%s\n", e.unexpected ? ", unexpected" : "", e.eq ? ", eq relist" : "",
+             e.art ? ", artist walk" : "");
+    if (e.unexpected && !safe)
+        library->rescan();
+    if (e.eq && eq)
+        eq->relist(mounted);
+    if (e.art)
+        art->reindex();
+}
+
 void Readers::pause_at(SdStep s)
 {
     if (trim(read_small(pause_file)) != sd_step_name(s))

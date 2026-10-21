@@ -16,7 +16,7 @@ stub() {
 mkroot() {
     root=$base/$1
     rm -rf "$root"
-    mkdir -p "$root"/{stub,ev,tmp,proc,dev,etc,usr/data,module_driver,sys/class/ubi,sys/block/zram0,proc/sys/vm}
+    mkdir -p "$root"/{stub,ev,tmp/funeos,proc,dev,etc,usr/data,module_driver,sys/class/ubi,sys/block/zram0,proc/sys/vm}
     mkdir -p "$root"/sys/devices/system/cpu/cpu0/cpufreq "$root"/sys/devices/system/cpu/cpufreq/ondemand
     printf 'dev:    size   erasesize  name\nmtd5: 00080000 00020000 "ota"\nmtd6: 02d00000 00020000 "userdata"\n' > "$root/proc/mtd"
     : > "$root/proc/mounts"
@@ -58,7 +58,7 @@ expect() {
     "$@" || fails+=("$what")
 }
 eq() { [[ $1 == "$2" ]]; }
-newboot() { rm -f "$root/tmp/funeos-data-done"; }
+newboot() { rm -f "$root/tmp/funeos/funeos-data-done"; }
 boot() {
     newboot
     run "$init/S10z_funeos_boot" start
@@ -286,7 +286,7 @@ t_s13() {
     mkroot s13
     boot
     echo performance > "$root/$c/scaling_governor"
-    : > "$root/tmp/funeos.booted"
+    : > "$root/tmp/funeos/funeos.booted"
     run "$init/S13_funeos_cpufreq" start
     expect "exit 0" eq "$?" 0
     expect "loads v1_cpufreq" called "insmod $root/module_driver/v1_cpufreq.ko"
@@ -302,7 +302,7 @@ t_s13_tripped() {
     mkdir -p "$root/usr/data/funeos"
     echo 2 > "$root/usr/data/funeos/kboot"
     boot
-    : > "$root/tmp/funeos.booted"
+    : > "$root/tmp/funeos/funeos.booted"
     run "$init/S13_funeos_cpufreq" wait
     expect "exit 0" eq "$?" 0
     expect "no insmod on a tripped boot" eval '! called insmod'
@@ -317,7 +317,7 @@ t_s13_off() {
     : > "$root/usr/data/funeos/dev/nocpufreq"
     boot
     echo performance > "$root/$c/scaling_governor"
-    : > "$root/tmp/funeos.booted"
+    : > "$root/tmp/funeos/funeos.booted"
     run "$init/S13_funeos_cpufreq" start
     expect "exit 0" eq "$?" 0
     expect "no insmod" eval '! called insmod'
@@ -330,11 +330,11 @@ t_s13_no_funeos() {
     mkroot s13_no_funeos
     stub pidof 'exit 1'
     boot
-    : > "$root/tmp/funeos.booted"
+    : > "$root/tmp/funeos/funeos.booted"
     run "$init/S13_funeos_cpufreq" wait
     expect "exit 0" eq "$?" 0
     expect "kboot kept" eq "$(kboot)" 1
-    rm -f "$root/tmp/funeos.booted"
+    rm -f "$root/tmp/funeos/funeos.booted"
     stub pidof 'exit 0'
     run "$init/S13_funeos_cpufreq" wait
     expect "never booted, kboot kept" eq "$(kboot)" 1

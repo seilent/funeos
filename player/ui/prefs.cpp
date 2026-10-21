@@ -15,7 +15,7 @@ namespace fd {
 namespace {
 
 const char* kOutputs[] = {"auto", "headphones", "bluetooth"};
-const char* kUsbModes[] = {"storage", "dock", "audio"};
+const char* kUsbModes[] = {"storage", "dock", "audio", "mtp"};
 const char* kCodecs[] = {"auto", "ldac", "aptx", "aac", "sbc"};
 const char* kOffKeys[] = {"all", "play", "none"};
 const char* kClocks[] = {"24h", "12h", "off"};
@@ -351,8 +351,8 @@ Prefs parse_prefs(const std::string& text)
                 if (v == kPlayKeys[i])
                     p.play_key = (PlayKey)i;
         } else if (k == "usbMode") {
-            for (UsbMode m : {UsbMode::Storage, UsbMode::Dock})
-                if (v == kUsbModes[(int)m])
+            for (UsbMode m : {UsbMode::Storage, UsbMode::Dock, UsbMode::Mtp})
+                if (v == kUsbModes[(int)m] && (m != UsbMode::Mtp || board::kMtp))
                     p.usb_mode = m;
         } else if (k == "usbFeedback") {
             if (board::kUacFeedback && (v == "on" || v == "off"))

@@ -6,6 +6,7 @@ overlay/player/usr/bin/funeos-fatck
 overlay/player/usr/bin/funeos-syncfs
 overlay/player/usr/share/funeos/fonts/
 player/bt/out/
+player/mtp/out/
 overlay/player/usr/libexec/funeos-bt/bluetoothd
 overlay/player/usr/libexec/funeos-bt/bluealsad
 overlay/player/usr/share/doc/funeos/

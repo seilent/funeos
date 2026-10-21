@@ -1131,6 +1131,15 @@ std::string ArtService::card_dir()
     return want_dir_;
 }
 
+void ArtService::reindex()
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        reindex_ = artists_;
+    }
+    cv_.notify_all();
+}
+
 void ArtService::hold(bool on, HoldKind kind, bool left, bool same)
 {
     {

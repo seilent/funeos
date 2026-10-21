@@ -48,7 +48,7 @@ bool log_rotate(size_t cap)
     bool both = fstat(2, &err) == 0 && err.st_dev == out.st_dev && err.st_ino == out.st_ino;
     if (rename(path.c_str(), (path + ".1").c_str()) != 0)
         return false;
-    int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0644);
     if (fd < 0) {
         rename((path + ".1").c_str(), path.c_str());
         return false;

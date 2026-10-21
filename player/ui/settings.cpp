@@ -21,7 +21,7 @@ int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits)
 
 const char* kPivotNames[] = {"output", "library", "display", "power", "system"};
 const char* kOutputNames[] = {"auto", "headphones", "bluetooth"};
-const char* kUsbNames[] = {"storage", "dock", "audio"};
+const char* kUsbNames[] = {"storage", "dock", "audio", "mtp"};
 const char* kOffKeyNames[] = {"all", "play only", "none"};
 const char* kClockNames[] = {"24h", "12h", "off"};
 const char* kReplayGainNames[] = {"off", "track", "album"};
@@ -702,8 +702,10 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::ClockFormat:
     case Key::OffKeys:
     case Key::PlayKey:
-    case Key::UsbMode:
         n = 3;
+        break;
+    case Key::UsbMode:
+        n = board::kMtp ? kUsbModeCount : kUsbModeCount - 1;
         break;
     case Key::Size:
     case Key::Companion:

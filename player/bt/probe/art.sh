@@ -66,5 +66,5 @@ trap finish EXIT
     echo "== $(up) bipcheck $*"
     $P/funeos-bipcheck "$@" < /dev/null
     echo "bipcheck rc $?"
-    tail -n 20 /tmp/funeos-bt/bluetoothd.log 2> /dev/null
+    tail -n 20 /tmp/funeos/funeos-bt/bluetoothd.log 2> /dev/null
 } >> $log 2>&1

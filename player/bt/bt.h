@@ -28,7 +28,7 @@ struct BtOptions {
     std::string address = "unix:path=/var/run/dbus/system_bus_socket";
     std::string tool = "/usr/libexec/funeos-bt/funeos-bt";
     std::string shell = "/bin/sh";
-    std::string marker = "/tmp/funeos-bt.ok";
+    std::string marker = "/tmp/funeos/funeos-bt.ok";
     bool safe = false, companion_only = false, mgmt = true;
     BtSettings settings;
 };

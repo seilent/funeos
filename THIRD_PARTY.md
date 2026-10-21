@@ -1,9 +1,9 @@
 # Third Party Components
 
 funeOS's own code is GPL-3.0-or-later with the additional permission in [LICENSE](LICENSE). The `player` image and
-its binaries contain the components below, taken from the link maps of `funeos`, `bluetoothd` and `bluealsad`.
-Each release attaches the source asset named in the tables; `player/build.sh`, `player/audio/build.sh` and
-`player/bt/build.sh` fetch the same files and check them by sha256. The image carries the license text of each
+its binaries contain the components below, taken from the link maps of `funeos`, `bluetoothd`, `bluealsad` and
+`umtprd`. Each release attaches the source asset named in the tables; `player/build.sh`, `player/audio/build.sh`,
+`player/bt/build.sh` and `player/mtp/build.sh` fetch the same files and check them by sha256. The image carries the license text of each
 component in `/usr/share/doc/funeos/licenses/`, copied from these sources.
 
 ## funeos (`/usr/bin/funeos`)
@@ -61,6 +61,18 @@ component in `/usr/share/doc/funeos/licenses/`, copied from these sources.
 `player/bt/build.sh source DIR` writes the three LDAC tarballs (`git archive`, `gzip -n`), copies the other source
 assets of `bluetoothd` and `bluealsad` and prints their sha256.
 
+## umtprd (`/usr/bin/umtprd`, TempoTec V1)
+
+| Component | Version | License | Upstream | Source asset |
+|---|---|---|---|---|
+| uMTP-Responder | 1.8.1 with `player/mtp/patches/0001-names-part-files-write-errors.patch` and `0002-funeos-channel.patch` | GPL-3.0-or-later | https://github.com/viveris/uMTP-Responder | `umtprd-1.8.1-funeos-src.tar.gz` (the upstream `umtprd-1.8.1.tar.gz`, the patches, the tests and `player/mtp/build.sh`) |
+| musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
+| libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
+
+`player/mtp/build.sh src` writes `umtprd-1.8.1-funeos-src.tar.gz` (`gzip`, fixed tar order, owner and times). Its
+`build.sh mips` builds the same static binary from it; the image installs from the card through the recovery with no
+signature check, so a rebuilt `umtprd` installs the same way.
+
 ## TempoTec V1 Kernel (`v1.upt`)
 
 | Component | Version | License | Upstream | Source asset |
@@ -114,6 +126,7 @@ Copyright 2015, Microsoft Corporation (www.microsoft.com), with Reserved Font Na
 - libldac: Copyright (C) 2003 - 2017 Sony Corporation.
 - libldac decoder: Copyright (C) 2003 - 2021 Sony Corporation.
 - ldacBT: Copyright 2018-2019 Huang-Huang Bao.
+- uMTP-Responder: Copyright (c) 2018 - 2025 Viveris Technologies.
 
 License texts in `/usr/share/doc/funeos/licenses/`:
 
@@ -142,6 +155,7 @@ License texts in `/usr/share/doc/funeos/licenses/`:
 | `ldacBT.txt` | ldacBT `LICENSE` (Apache-2.0) |
 | `libldac.txt`, `libldac-notice.txt` | libldac `LICENSE` (Apache-2.0), `NOTICE` |
 | `libldac-dec.txt`, `libldac-dec-notice.txt` | external_libldac `LICENSE` (Apache-2.0), `NOTICE` |
+| `umtprd.txt` | uMTP-Responder `LICENSE` (GPL-3.0) |
 
 ## Patents
 

@@ -1,4 +1,4 @@
-L=/tmp/funeos.log
+L=/tmp/funeos/funeos.log
 V=/data/funeos/dev
 O=/data/funeos/dev/pwguard.out
 n0=$(wc -l < $L)
@@ -20,12 +20,12 @@ while [ $i -lt 200 ]; do
   usleep 100000; i=$((i + 1))
 done
 echo "pause line after $i ticks"
-ls -l /tmp/funeos.poweroff /tmp/funeos.stop 2>&1
-rm -f /tmp/funeos.poweroff
-[ -e /tmp/funeos.poweroff ] && echo "MARKER STILL PRESENT"
+ls -l /tmp/funeos/funeos.poweroff /tmp/funeos/funeos.stop 2>&1
+rm -f /tmp/funeos/funeos.poweroff
+[ -e /tmp/funeos/funeos.poweroff ] && echo "MARKER STILL PRESENT"
 kill -9 $p
 rm -f $V/capacity $V/onbatt $V/sd_pause
 echo "killed $p $(cat /proc/uptime)"
-ls -l /tmp/funeos.poweroff 2>&1
+ls -l /tmp/funeos/funeos.poweroff 2>&1
 tail -n +$((n0 + 1)) $L | grep -E "battery|power|sd_pause|sd "
 echo done

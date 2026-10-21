@@ -15,6 +15,11 @@ public:
     virtual uint32_t mounts() const { return 0; }
     virtual bool usb_offered() const = 0;
     virtual bool usb_storage(bool from_dialog) = 0;
+    virtual bool usb_mtp(bool from_dialog)
+    {
+        (void)from_dialog;
+        return false;
+    }
     virtual void keep_playing() = 0;
     virtual bool leave_storage(UsbLeave why) = 0;
     virtual UsbMode usb_row() const = 0;
@@ -50,6 +55,7 @@ public:
     uint32_t mounts() const override { return s_.mounts(); }
     bool usb_offered() const override { return s_.usb_offered(); }
     bool usb_storage(bool from_dialog) override { return s_.usb_storage(from_dialog); }
+    bool usb_mtp(bool from_dialog) override { return s_.usb_mtp(from_dialog); }
     void keep_playing() override { s_.keep_playing(); }
     bool leave_storage(UsbLeave why) override { return s_.leave_storage(why); }
     UsbMode usb_row() const override { return s_.usb_row(); }

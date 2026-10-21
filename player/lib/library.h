@@ -48,6 +48,7 @@ public:
     bool start(const ScanOptions& o, Persist* persist, bool scan_now, bool cards = false);
     void stop();
     void rescan();
+    void rescan_paths(const std::vector<std::string>& paths);
     void hold(bool on);
     void card(const CardReq& r);
     void mounted(const std::string& names, bool canonical = true);
@@ -90,7 +91,8 @@ private:
     ScanStats last_;
     ArtistKeys done_;
     bool done_ready_ = false;
-    bool quit_ = false, want_ = false, held_ = false;
+    bool quit_ = false, want_ = false, held_ = false, full_ = false;
+    std::vector<std::string> touched_;
     bool cards_ = false, card_want_ = false, mount_want_ = false, touching_ = false, scan_ok_ = true;
     CardReq req_;
     std::string names_;

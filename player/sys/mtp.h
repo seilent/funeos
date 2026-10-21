@@ -1,0 +1,103 @@
+#pragma once
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <sys/types.h>
+#include <vector>
+
+#include "../lib/hold.h"
+#include "sd.h"
+
+namespace fd {
+
+struct MtpPaths {
+    std::string root, gadget, ffs, ffs_mount, mounts, dir, conf, pidfile, bin, meminfo, proc, mount;
+    static MtpPaths at(const std::string& root, const std::string& run_dir);
+};
+
+struct MtpEnd {
+    bool eq = false, art = false, unexpected = false;
+};
+
+struct MtpExit {
+    bool expected = false, ready = false;
+};
+
+class CardGate {
+public:
+    bool begin(int timeout_ms);
+    void end();
+    bool want() const;
+    void grant();
+    void live(bool on);
+
+private:
+    mutable std::mutex mu_;
+    std::condition_variable cv_;
+    bool live_ = false;
+    int want_ = 0;
+    uint64_t asked_ = 0, granted_ = 0;
+};
+
+class Mtp {
+public:
+    Mtp(const MtpPaths& p, SysOps& ops);
+    ~Mtp();
+    Mtp(const Mtp&) = delete;
+    Mtp& operator=(const Mtp&) = delete;
+
+    bool running() const { return pid_ > 0; }
+    bool ready() const { return ready_; }
+    bool stopping() const { return stopping_; }
+    pid_t pid() const { return pid_; }
+    int start(int64_t now, const std::string& serial, const std::string& card_dir);
+    void stop(int64_t now, int kill_ms);
+    void poll(int64_t now);
+    bool take_exit(MtpExit& x);
+    void card(bool mounted, bool ro, const std::string& card_dir);
+    void hold(HoldKind k, int64_t now);
+    bool held() const;
+    void resume();
+    bool holding() const { return holding_; }
+    void sweep(const std::string& card_dir) const;
+    bool take_batch(int64_t now, std::vector<std::string>& paths, bool& all);
+    bool take_end(MtpEnd& e);
+    int64_t next_at(int64_t now) const;
+    void off(int64_t bound_ms);
+    CardGate& gate() { return gate_; }
+    const std::string& last_sent() const { return sent_; }
+
+private:
+    void line(const std::string& l, int64_t now);
+    void send(const std::string& l);
+    void change(const std::string& path);
+    void close_fd();
+    void sync_store();
+    std::vector<pid_t> uid_pids() const;
+    bool on_card(pid_t pid) const;
+    void kill_strays();
+    bool pending() const { return !batch_.empty() || batch_all_; }
+
+    MtpPaths p_;
+    SysOps& ops_;
+    CardGate gate_;
+    pid_t pid_ = 0;
+    int fd_ = -1;
+    std::string buf_, sent_, card_dir_, part_sent_;
+    bool ready_ = false, stopping_ = false, failed_ = false, holding_ = false;
+    bool card_mounted_ = false, card_ro_ = false;
+    bool store_on_ = false, unmounted_ = false;
+    bool card_ro_sent_ = false, gate_sent_ = false, ro_acked_ = false;
+    int busy_ = 0, busy_after_ = -1;
+    int64_t start_at_ = -1, kill_at_ = -1, hold_close_at_ = -1, hold_kill_at_ = -1;
+    bool exited_ = false, more_ = false, batch_all_ = false;
+    MtpExit exit_;
+    std::vector<std::string> batch_;
+    int64_t batch_first_ = -1, batch_last_ = -1;
+    bool touched_eq_ = false, touched_art_ = false;
+    std::deque<MtpEnd> ends_;
+};
+
+}

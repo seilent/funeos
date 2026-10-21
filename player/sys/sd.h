@@ -31,7 +31,8 @@ enum class SdNote {
     Checked,
     NotChecked,
     Repaired,
-    RepairBattery
+    RepairBattery,
+    MtpUnavailable
 };
 enum class DevMatch { Same, Different, Unknown };
 
@@ -84,6 +85,7 @@ public:
     virtual pid_t spawn(const std::vector<std::string>& argv, int keep) = 0;
     virtual bool reap(pid_t pid, int* code) = 0;
     virtual void stop(pid_t pid) = 0;
+    virtual void kill_uid(int uid) { (void)uid; }
     virtual int open_ro(const std::string& path, int* fd) = 0;
     virtual int remount(const std::string& dst, unsigned long flags, const std::string& data) = 0;
     virtual int volume(const std::string& part, FatVolume* v) = 0;
@@ -113,6 +115,7 @@ public:
     pid_t spawn(const std::vector<std::string>& argv, int keep) override;
     bool reap(pid_t pid, int* code) override;
     void stop(pid_t pid) override;
+    void kill_uid(int uid) override;
     int open_ro(const std::string& path, int* fd) override;
     int remount(const std::string& dst, unsigned long flags, const std::string& data) override;
     int volume(const std::string& part, FatVolume* v) override;

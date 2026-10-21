@@ -2,7 +2,7 @@
 
 r=${FUNEOS_ROOT:-}
 pr=${FUNEOS_PROC:-/proc}
-t=$r/tmp
+t=$r/tmp/funeos
 d=$r/data/funeos
 lock=$t/funeos.launcher.lock
 tick=$t/funeos.tick
@@ -290,6 +290,7 @@ on_req() {
 
 quit() {
     say "$1"
+    [ $board = v1 ] && gadget_v1
     led=$r/sys/class/leds/sgm31324-leds/led_pattern
     [ -w "$led" ] && echo 0 2> /dev/null > "$led"
     [ $board = v1 ] && [ -f "$r/usr/libexec/funeos-wifi/funeos-wifi" ] &&
@@ -414,6 +415,7 @@ card() {
         done
     fi
     mkdir -p "$sd"
+    chmod 755 "$sd"
     o=
     read -r o 2>/dev/null < "$r/etc/funeos/vfat.opts"
     if [ "$1" = force ] && pending; then
@@ -446,21 +448,105 @@ bounded_for() {
     wait "$p"
 }
 
+own_dir() {
+    set -- $(ls -ldn "$t" 2> /dev/null)
+    [ "$1" = drwxr-xr-x ] && [ "$3" = "$(id -u)" ] && [ "$4" = "$(id -g)" ]
+}
+
+run_dir() {
+    local m=
+    own_dir && return 0
+    if [ -e "$t" ] || [ -L "$t" ]; then
+        mv -f "$t" "$t.bad.$$" 2> /dev/null || return 1
+        m=1
+    fi
+    mkdir -m 755 "$t" 2> /dev/null
+    own_dir || return 1
+    [ -z "$m" ] || say "run dir $t was not a private directory, moved to $t.bad.$$"
+}
+
+mtp_strays() {
+    local id s n u x i=0 k=1
+    id=$(awk -F: '$1 == "mtp" {print $3; exit}' "$r/etc/passwd" 2> /dev/null)
+    case $id in ''|0|*[!0-9]*) return 0 ;; esac
+    while [ $k = 1 ] && [ $i -lt 5 ]; do
+        k=0
+        i=$((i + 1))
+        for s in "$pr"/[0-9]*/status; do
+            u=
+            while read -r n u x; do
+                [ "$n" = Uid: ] && break
+                u=
+            done 2> /dev/null < "$s"
+            [ "$u" = "$id" ] || continue
+            n=${s%/status}
+            n=${n##*/}
+            kill -9 "$n" 2> /dev/null && k=1 && say "mtp uid process $n killed"
+        done
+    done
+}
+
+ffs_mounted() {
+    local x m
+    while read -r x m x; do
+        [ "$m" = /dev/ffs-mtp ] && return 0
+    done < "$pr/mounts"
+    return 1
+}
+
+mtp_v1() {
+    local p x m i=0
+    rm -f "$k/configs/c.1/ffs.mtp"
+    p=
+    [ -r "$t/funeos-mtp/umtprd.pid" ] && read -r p x < "$t/funeos-mtp/umtprd.pid"
+    case $p in
+        ''|*[!0-9]*) p= ;;
+    esac
+    if [ -n "$p" ] && tr '\0' ' ' 2> /dev/null < "$pr/$p/cmdline" | grep -q umtprd; then
+        kill "$p" 2> /dev/null
+        while [ -d "$pr/$p" ] && [ $i -lt 10 ]; do
+            sleep 0.2
+            i=$((i + 1))
+        done
+        if [ -d "$pr/$p" ]; then
+            kill -9 "$p" 2> /dev/null
+            i=0
+            while [ -d "$pr/$p" ] && [ $i -lt 10 ]; do
+                sleep 0.2
+                i=$((i + 1))
+            done
+        fi
+        say "umtprd $p stopped"
+    fi
+    rm -f "$t/funeos-mtp/umtprd.pid"
+    mtp_strays
+    ffs_mounted && umount "$r/dev/ffs-mtp" 2> /dev/null
+    if ffs_mounted; then
+        say "mtp functionfs still mounted, function kept"
+    else
+        [ -d "$k/functions/ffs.mtp" ] && rmdir "$k/functions/ffs.mtp" 2> /dev/null
+        say "mtp function removed"
+    fi
+}
+
 gadget_v1() {
-    local u x i=0
+    local u x i=0 mtp=0
     [ -d "$k/functions/ffs.adb" ] || return 0
+    [ -e "$k/configs/c.1/ffs.mtp" ] || [ -d "$k/functions/ffs.mtp" ] || [ -e "$t/funeos-mtp/umtprd.pid" ] && mtp=1
     read -r u x 2>/dev/null < "$k/UDC"
-    while [ -z "$u" ] && [ $i -lt 25 ]; do
+    while [ -z "$u" ] && [ $mtp = 0 ] && [ $i -lt 25 ]; do
         sleep 0.2
         i=$((i + 1))
         read -r u x 2>/dev/null < "$k/UDC"
     done
-    [ -n "$u" ] && [ ! -e "$k/configs/c.1/uac_sa.a" ] && return 0
+    [ -n "$u" ] && [ ! -e "$k/configs/c.1/uac_sa.a" ] && [ $mtp = 0 ] && return 0
     if [ -n "$u" ]; then
         echo 2> /dev/null > "$k/UDC"
     else
         u=$(ls "$r/sys/class/udc" 2>/dev/null | head -n 1)
     fi
+    [ $mtp = 1 ] && mtp_v1
+    [ -e "$k/configs/c.1/ffs.adb" ] || ln -s "$k/functions/ffs.adb" "$k/configs/c.1/ffs.adb"
     rm -f "$k/configs/c.1/uac_sa.a"
     echo 0x18d1 > "$k/idVendor"
     echo 0xd002 > "$k/idProduct"
@@ -550,12 +636,18 @@ watch() {
 launch() {
     local n c mode bin arg p u first=0
     cd /
-    mkdir -p "$t" "$d"
+    umask 022
+    echo 1 2> /dev/null > "$r/proc/sys/fs/protected_symlinks"
+    echo 1 2> /dev/null > "$r/proc/sys/fs/protected_hardlinks"
     trap '' USR1
     if [ -x "$r/usr/bin/adbon" ]; then
         read -r u 2>/dev/null < "$r/sys/kernel/config/usb_gadget/adb_demo/UDC"
         [ -n "$u" ] || "$r/usr/bin/adbon" < /dev/null > /dev/null 2>&1
     fi
+    run_dir || { mtp_strays; run_dir; } || { say "run dir $t not usable, not started"; exit 1; }
+    mkdir -p "$d"
+    chmod -R go-w "$d" 2> /dev/null
+    [ $board = v1 ] && [ -f "$r/usr/data/wpa_supplicant.conf" ] && chmod 600 "$r/usr/data/wpa_supplicant.conf"
     lock_take || exit 0
     echo -1000 2> /dev/null > "$r/proc/self/oom_score_adj"
     trap on_term TERM
@@ -610,7 +702,8 @@ launch() {
         (
             echo 0 2> /dev/null > "$r/proc/self/oom_score_adj" || exit 125
             FUNEOS_SYS=1
-            export FUNEOS_SYS
+            FUNEOS_RUN_DIR=$t
+            export FUNEOS_SYS FUNEOS_RUN_DIR
             exec "$bin" $arg
         ) 3>&- < /dev/null >> "$log" 2>&1 &
         child=$!
@@ -642,6 +735,7 @@ launch() {
         fi
         if [ -e "$t/funeos.stop" ]; then
             say "exit $status, stopped"
+            [ $board = v1 ] && gadget_v1
             rm -rf "$lock"
             exit 0
         fi
@@ -683,7 +777,7 @@ launcher_gone() {
 
 cmd_restart() {
     local i
-    mkdir -p "$t"
+    run_dir || { echo "funeos.sh: run dir $t not usable" >&2; exit 1; }
     if live_launcher; then
         if [ ! -e "$lock/stop" ]; then
             ask restart

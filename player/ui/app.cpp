@@ -1385,6 +1385,9 @@ void App::dialog_accept(int64_t now)
         kbd_.close();
         if (sys_)
             sys_->usb_storage(dialog_ == DialogKind::Usb);
+    } else if (item == "mtp") {
+        if (sys_)
+            sys_->usb_mtp(dialog_ == DialogKind::Usb);
     } else if (item == "update firmware") {
         if (sys_ && !sys_->update_run())
             fprintf(stderr, "funeos: update refused\n");
@@ -1460,6 +1463,10 @@ void App::show_note(SdNote n, int64_t now)
                                      {"card repaired", "no errors"}};
     if (n == SdNote::RepairBattery) {
         toast_.show(now, "battery under " + std::to_string(update_battery_min()) + "%", "charge or plug in first");
+        return;
+    }
+    if (n == SdNote::MtpUnavailable) {
+        toast_.show(now, "usb", "mtp unavailable");
         return;
     }
     int k = (int)n;
@@ -6660,7 +6667,10 @@ void App::frame(int64_t now, Presenter& p)
     usb_dac_take(now);
     if (usb_pending_ && slot_free() && page_settled()) {
         usb_pending_ = false;
-        open_dialog(DialogKind::Usb, "usb", {"usb storage", "keep playing"}, player_ && player_->playing() ? 1 : 0, now);
+        std::vector<std::string> items = {"usb storage", "keep playing"};
+        if (board::kMtp)
+            items.insert(items.begin() + 1, "mtp");
+        open_dialog(DialogKind::Usb, "usb", items, player_ && player_->playing() ? (int)items.size() - 1 : 0, now);
     }
     if (row_return_.kind && over_ == Over::None && !kbd_.active() && page_settled()) {
         RowReturn r = row_return_;

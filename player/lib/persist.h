@@ -43,6 +43,7 @@ public:
     uint64_t done_below();
     std::vector<uint64_t> take_failed(const std::vector<uint64_t>& seqs);
     void gate(int jobs);
+    void set_card_gate(std::function<bool()> begin, std::function<void()> end);
 
 private:
     struct Job {
@@ -70,6 +71,8 @@ private:
     std::vector<uint64_t> failed_;
     std::vector<PersistMade> made_;
     std::vector<dev_t> rofs_;
+    std::function<bool()> card_begin_;
+    std::function<void()> card_end_;
     int gate_ = -1;
     bool quit_ = false, gone_ = false;
     std::atomic<bool> holding_{false};

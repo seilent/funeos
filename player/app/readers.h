@@ -47,6 +47,8 @@ struct Readers : SysReaders {
     void card_ident(const FatVolume* v, const std::string& cid) override;
     void card_mounted(const std::string& names, bool canonical) override;
     void card_formatted(const FatVolume& v, const std::string& cid) override;
+    void mtp_paths(const std::vector<std::string>& paths, bool all) override;
+    void mtp_end(const MtpEnd& e, bool mounted) override;
 
 private:
     bool acked(int r) const;

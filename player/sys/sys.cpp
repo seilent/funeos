@@ -41,6 +41,8 @@ const char* note_name(SdNote n)
         return "card repaired";
     case SdNote::RepairBattery:
         return "battery low, card checked only";
+    case SdNote::MtpUnavailable:
+        return "mtp unavailable";
     }
     return "?";
 }
@@ -49,7 +51,8 @@ const char* note_name(SdNote n)
 
 Sys::Sys(const std::string& root, const std::string& run_dir, const std::string& dev_dir, const std::string& data_dir,
          SysOps& ops, SysReaders& r)
-    : r_(r), sd_(SdPaths::at(root, run_dir, data_dir), ops, *this), usb_(UsbPaths::at(root, run_dir, dev_dir), sd_, ops),
+    : r_(r), ops_(ops), sd_(SdPaths::at(root, run_dir, data_dir), ops, *this), mtp_(MtpPaths::at(root, run_dir), ops),
+      usb_(UsbPaths::at(root, run_dir, dev_dir), sd_, ops, &mtp_),
       batt_(BatteryPaths::at(root, dev_dir)), upt_path_(root + board::kMount + "/" + board::kUpdateFile)
 {
 }
@@ -90,7 +93,50 @@ std::vector<SdTask> Sys::unheld()
     std::vector<SdTask> v = r_.unheld();
     if (upt_.running())
         v.push_back({"update", 0});
+    if (!mtp_.held())
+        v.push_back({"mtp", mtp_.pid()});
     return v;
+}
+
+void Sys::resume(bool left)
+{
+    if (sd_.state() == SdState::Mounted)
+        mtp_.sweep(sd_.card_dir());
+    mtp_.resume();
+    r_.resume(left);
+}
+
+void Sys::mtp_card()
+{
+    if (!board::kMtp)
+        return;
+    MountLine m;
+    bool mounted = sd_.state() == SdState::Mounted && sd_.mounted(&m);
+    bool ro = mounted && (m.opts.compare(0, 2, "ro") == 0 && (m.opts.size() == 2 || m.opts[2] == ','));
+    std::string gid = "gid=" + std::to_string(board::kMtpId);
+    if (mounted && !ro && ("," + m.opts + ",").find("," + gid + ",") == std::string::npos) {
+        ro = true;
+        if (!mtp_ro_logged_) {
+            fprintf(stderr, "funeos: mtp card mounted without %s, served read only\n", gid.c_str());
+            mtp_ro_logged_ = true;
+        }
+    }
+    mtp_.card(mounted, ro, mounted ? sd_.card_dir() : "");
+}
+
+void Sys::mtp_events(int64_t now)
+{
+    if (!board::kMtp)
+        return;
+    std::vector<std::string> paths;
+    bool all = false;
+    if (mtp_.take_batch(now, paths, all))
+        r_.mtp_paths(paths, all);
+    if (mtp_.holding() || card_changing())
+        return;
+    MtpEnd e;
+    while (mtp_.take_end(e))
+        r_.mtp_end(e, sd_.state() == SdState::Mounted);
 }
 
 void Sys::push(const SysEvent& e)
@@ -242,21 +288,34 @@ void Sys::tick(int64_t now)
             return;
         }
     }
+    usb_.mtp_poll();
     if (now >= check_at_) {
         check_at_ = now + 1000;
         sd_.check();
+        mtp_card();
         usb_.poll();
         if (polls_++ % 5 == 0)
             batt_.poll(now);
     }
+    mtp_events(now);
     collect();
     next_ = sd_.pending() || power_wait_ ? std::min(check_at_, now + 50) : check_at_;
+    if (board::kMtp)
+        next_ = std::min(next_, mtp_.next_at(now));
 }
 
 bool Sys::usb_storage(bool from_dialog)
 {
     next_ = 0;
     bool ok = usb_.storage(from_dialog);
+    collect();
+    return ok;
+}
+
+bool Sys::usb_mtp(bool from_dialog)
+{
+    next_ = 0;
+    bool ok = usb_.mtp(from_dialog);
     collect();
     return ok;
 }

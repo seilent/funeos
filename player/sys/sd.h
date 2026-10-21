@@ -55,6 +55,7 @@ struct MountOpts {
 
 bool find_mount(const std::string& text, const std::string& dst, MountLine* out);
 MountOpts mount_opts(const std::string& opts);
+std::string names_key(const MountLine& m);
 std::string read_small(const std::string& path);
 
 class SysOps {
@@ -118,7 +119,7 @@ struct SdJob {
     std::vector<int> rc;
     std::vector<bool> ok;
     FatVolume vol;
-    std::string text;
+    std::string text, cid;
     bool dir_new = false, dir_old = false;
     int shared = 0, shared_err = 0;
     std::atomic<bool> done{false};
@@ -163,6 +164,21 @@ public:
     virtual void note(SdNote n) = 0;
     virtual void card_dir(const std::string& name) = 0;
     virtual void append_ok(bool ok) = 0;
+    virtual void card_ident(const FatVolume* v, const std::string& cid)
+    {
+        (void)v;
+        (void)cid;
+    }
+    virtual void card_mounted(const std::string& names, bool canonical)
+    {
+        (void)names;
+        (void)canonical;
+    }
+    virtual void card_formatted(const FatVolume& v, const std::string& cid)
+    {
+        (void)v;
+        (void)cid;
+    }
 };
 
 class SdMachine {
@@ -203,6 +219,7 @@ public:
     bool releasing() const;
     SdThen releasing_then() const { return then_; }
     const char* card_dir() const { return dir_; }
+    uint32_t mounts() const { return mounts_; }
 
 private:
     enum class Phase { Hold, Flush, Tail, Lun, Rename };
@@ -241,6 +258,7 @@ private:
     void rename_done(int e);
     void format_note(bool ok);
     void finish_mount();
+    void landed(SdJob& j);
     void mount_exit(SdState s);
     bool reader_in_d();
     void resolve_live(const MountLine& m);
@@ -300,6 +318,10 @@ private:
     int part_tries_ = 0;
     int fmt_note_ = -1;
     std::string part_;
+    FatVolume ident_;
+    std::string ident_cid_;
+    bool ident_on_ = false, ident_quiet_ = false, absent_ = false;
+    uint32_t mounts_ = 0;
 };
 
 }

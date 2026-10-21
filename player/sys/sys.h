@@ -24,6 +24,21 @@ public:
     virtual void pause_at(SdStep s) = 0;
     virtual void card_dir(const std::string& name) = 0;
     virtual void append_ok(bool ok) = 0;
+    virtual void card_ident(const FatVolume* v, const std::string& cid)
+    {
+        (void)v;
+        (void)cid;
+    }
+    virtual void card_mounted(const std::string& names, bool canonical)
+    {
+        (void)names;
+        (void)canonical;
+    }
+    virtual void card_formatted(const FatVolume& v, const std::string& cid)
+    {
+        (void)v;
+        (void)cid;
+    }
 };
 
 enum class UpdateNote { Missing, Bad, Battery };
@@ -57,6 +72,7 @@ public:
         return sd_.state() == SdState::Releasing || sd_.state() == SdState::Mounting;
     }
     SdMachine& sd() { return sd_; }
+    uint32_t mounts() const { return sd_.mounts(); }
     bool usb_configured() const { return usb_.configured(); }
     bool usb_offered() const { return usb_.offered(); }
     bool usb_dialog() const { return usb_.dialog(); }
@@ -123,6 +139,9 @@ private:
     void append_ok(bool ok) override { r_.append_ok(ok); }
     void note(SdNote n) override;
     void card_dir(const std::string& name) override { r_.card_dir(name); }
+    void card_ident(const FatVolume* v, const std::string& cid) override { r_.card_ident(v, cid); }
+    void card_mounted(const std::string& names, bool canonical) override { r_.card_mounted(names, canonical); }
+    void card_formatted(const FatVolume& v, const std::string& cid) override { r_.card_formatted(v, cid); }
     void push(const SysEvent& e);
     void dispatch(const Uevent& e);
     void collect();

@@ -32,6 +32,9 @@ player_files() {
     install -D -m 775 "$o/mips/funeos-syncfs" "$dst/usr/bin/funeos-syncfs"
     install -D -m 664 -t "$dst/usr/share/funeos/fonts" "${fonts[@]}"
     install -D -m 664 -t "$dst/usr/share/doc/funeos" "$repo/LICENSE" "$repo/THIRD_PARTY.md"
+    mkdir -p "$dst/etc/funeos"
+    "$repo/build/vfatopts.sh" ap80 > "$dst/etc/funeos/vfat.opts"
+    chmod 664 "$dst/etc/funeos/vfat.opts"
     local bt=${FUNEOS_BT_OUT:-$repo/player/bt/out}
     [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad ]] ||
         { echo "fw: no Bluetooth build in $bt/bin, run player/bt/build.sh" >&2; exit 1; }

@@ -336,6 +336,7 @@ v1_root() {
     rm -rf "$root/sys/class/android_usb"
     mkdir -p "$root/etc/funeos" "$root/sys/class/backlight/backlight_pwm0"
     echo v1 > "$root/etc/funeos/board"
+    "$repo/build/vfatopts.sh" v1 > "$root/etc/funeos/vfat.opts"
     for f in usr/bin/bootmode.sh usr/bin/adbon usr/bin/funeos-fbmsg; do
         fake_v1 > "$root/$f"
         chmod 755 "$root/$f"
@@ -1642,7 +1643,7 @@ t_v1_bt() {
 }
 
 t_v1_card() {
-    local t0 sd vf="-t vfat -o codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro"
+    local t0 sd vf="-t vfat -o $("$repo/build/vfatopts.sh" v1)"
     mkroot v1_card
     sd=$root/usr/data/mnt/sd_0
     card_case
@@ -2631,12 +2632,32 @@ alive_no_cmdline() {
 t_alive_no_cmdline() { alive_no_cmdline alive_no_cmdline; }
 t_v1_alive_no_cmdline() { alive_no_cmdline v1_alive_no_cmdline; }
 
+vfat_opts() {
+    local b=$1 h o
+    h=$(sed -n 's/.*kVfatData = "\(.*\)";/\1/p' "$repo/player/board/$b.h")
+    o=$("$repo/build/vfatopts.sh" "$b")
+    expect "the $b vfat.opts equals kVfatData: [$h] [$o]" eq "$h" "$o"
+    expect "the $b vfat.opts names a codepage and iocharset" grep -q "codepage=.*iocharset=" <<< "$o"
+}
+
+t_vfat_opts() {
+    mkroot vfat_opts
+    vfat_opts ap80
+    finish vfat_opts
+}
+
 t_v1_vfat_opts() {
-    local h l
+    local sd
     mkroot v1_vfat_opts
-    h=$(sed -n 's/.*kVfatData = "\(.*\)";/\1/p' "$repo/player/board/v1.h")
-    l=$(sed -n 's/.*bounded "$r\/bin\/mount" -t vfat -o \([^ ]*\) .*/\1/p' "$launcher")
-    expect "the V1 kVfatData equals the launcher mount options: [$h] [$l]" eq "$h" "$l"
+    vfat_opts v1
+    sd=$root/usr/data/mnt/sd_0
+    card_case
+    : > "$root/dev/mmcblk0"
+    : > "$root/dev/mmcblk0p1"
+    launch
+    expect "vfat.opts: started" until_true 8 starts_ge 1
+    expect "the launcher mounts with vfat.opts" eq "$(cat "$root/ev/mount")" \
+        "-t vfat -o $(cat "$root/etc/funeos/vfat.opts") $root/dev/mmcblk0p1 $sd"
     finish v1_vfat_opts
 }
 

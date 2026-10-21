@@ -346,7 +346,7 @@ crashnet() {
 }
 
 card() {
-    local dev m x rc
+    local dev m x rc o
     [ -e "$t/funeos.mkfs" ] && return 0
     [ -e "$t/funeos.fatck" ] && return 0
     x=
@@ -371,7 +371,9 @@ card() {
         fi
     fi
     mkdir -p "$sd"
-    bounded "$r/bin/mount" -t vfat -o codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro "$dev" "$sd" && return 0
+    o=
+    read -r o 2>/dev/null < "$r/etc/funeos/vfat.opts"
+    bounded "$r/bin/mount" -t vfat ${o:+-o "$o"} "$dev" "$sd" && return 0
     [ $hung = 0 ] && bounded "$r/bin/mount" -t exfat "$dev" "$sd" && return 0
     say "card $dev not mounted"
 }

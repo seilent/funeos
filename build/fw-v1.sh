@@ -113,6 +113,8 @@ player_files() {
         "$o/mips/funeos-syncfs"
     install -D -m 664 -t "$g/usr/share/funeos/fonts" "${fonts[@]}"
     install -D -m 664 -t "$g/usr/share/doc/funeos" "$repo/LICENSE" "$repo/THIRD_PARTY.md"
+    mkdir -p "$g/etc/funeos"
+    "$repo/build/vfatopts.sh" v1 > "$g/etc/funeos/vfat.opts"
     install -D -m 775 -t "$g/usr/libexec/funeos-bt" "$bt/bin/bluetoothd" "$bt/bin/bluealsad"
     for d in "$o/licenses" "$o/audio/v1/licenses" "$bt/licenses"; do
         compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"

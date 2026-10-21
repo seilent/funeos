@@ -255,6 +255,33 @@ MountOpts mount_opts(const std::string& opts)
     return o;
 }
 
+std::string names_key(const MountLine& m)
+{
+    if (m.type == "exfat")
+        return "exfat";
+    std::string cp = "default", io = "default", sn = "default";
+    bool utf8 = false;
+    size_t a = 0;
+    while (a <= m.opts.size()) {
+        size_t b = m.opts.find(',', a);
+        if (b == std::string::npos)
+            b = m.opts.size();
+        std::string w = m.opts.substr(a, b - a);
+        a = b + 1;
+        if (w.compare(0, 9, "codepage=") == 0)
+            cp = w.compare(9, 2, "cp") == 0 ? w.substr(11) : w.substr(9);
+        else if (w.compare(0, 10, "iocharset=") == 0)
+            io = w.substr(10);
+        else if (w.compare(0, 10, "shortname=") == 0)
+            sn = w.substr(10);
+        else if (w == "utf8" || w == "utf8=1")
+            utf8 = true;
+    }
+    if (utf8)
+        io = "utf8";
+    return m.type + " " + cp + " " + io + " " + sn;
+}
+
 int RealOps::mount(const std::string& src, const std::string& dst, const std::string& type, unsigned long flags,
                    const std::string& data)
 {
@@ -468,6 +495,13 @@ void SdMachine::set(SdState s)
         log_info("funeos: sd %s -> %s\n", sd_state_name(state_), sd_state_name(s));
     if (s != SdState::Mounted)
         dir_key_.clear();
+    if (s == SdState::CardOut || s == SdState::Unmounted || s == SdState::Exported || s == SdState::Formatting) {
+        absent_ = true;
+        if (ident_on_) {
+            ident_on_ = false;
+            hooks_.card_ident(nullptr, "");
+        }
+    }
     if (state_ == SdState::Releasing && s != SdState::Releasing)
         ::unlink(p_.release.c_str());
     state_ = s;
@@ -756,12 +790,13 @@ void SdMachine::mount_prepare()
             disk_ = d;
             if (adopt_ == Adopt::None)
                 adopt_ = Adopt::Check;
-            bool rw = !(mount_opts(m.opts).flags & MS_RDONLY), boot = adopt_ == Adopt::Boot;
-            std::string part = p_.dev + "/" + d + "p1", mnt = p_.mnt;
+            bool rw = !(mount_opts(m.opts).flags & MS_RDONLY);
+            std::string part = p_.dev + "/" + d + "p1", mnt = p_.mnt, cid = p_.block + "/" + d + "/device/cid";
             mstep_ = Mstep::Tail;
             io("adopt",
-               [part, mnt, rw, boot](SysOps& ops, SdJob& j) {
-                   j.rc = {boot ? ops.volume(part, &j.vol) : kFatIo};
+               [part, mnt, rw, cid](SysOps& ops, SdJob& j) {
+                   j.rc = {ops.volume(part, &j.vol)};
+                   j.cid = trim(read_small(cid));
                    probe_dirs(mnt, rw, j);
                },
                [this, rw](SdJob& j) { adopt_done(j, rw); });
@@ -826,11 +861,12 @@ void SdMachine::node_ready()
     }
     hooks_.step(SdStep::Mkdir);
     mstep_ = Mstep::Volume;
-    std::string part = part_;
-    bool ro = trim(read_small(p_.block + "/" + disk_ + "/ro")) == "1", label = fmt_note_ == 2;
+    std::string part = part_, cid = p_.block + "/" + disk_ + "/device/cid";
+    bool label = fmt_note_ == 2;
     io("volume",
-       [part, ro, label](SysOps& ops, SdJob& j) {
-           j.rc = {ro ? kFatIo : ops.volume(part, &j.vol)};
+       [part, label, cid](SysOps& ops, SdJob& j) {
+           j.rc = {ops.volume(part, &j.vol)};
+           j.cid = trim(read_small(cid));
            j.ok = {label && board_label_of(part)};
        },
        [this](SdJob& j) { volume_done(j); });
@@ -840,11 +876,12 @@ void SdMachine::volume_done(SdJob& j)
 {
     if (state_ != SdState::Mounting)
         return;
+    landed(j);
     label_ok_ = j.ok[0];
     bool need = wants_check(disk_, j.rc[0], j.vol) && !detached_present_;
     std::vector<std::pair<std::string, MountOpts>> tries;
-    tries.push_back(have_cap_ ? std::make_pair(cap_.type, mount_opts(cap_.opts))
-                              : std::make_pair(std::string("vfat"), mount_opts(board::kVfatData)));
+    tries.push_back(have_cap_ && !left_ ? std::make_pair(cap_.type, mount_opts(cap_.opts))
+                                        : std::make_pair(std::string("vfat"), mount_opts(board::kVfatData)));
     tries.push_back({"vfat", MountOpts{}});
     if (read_small(p_.filesystems).find("\texfat") != std::string::npos)
         tries.push_back({"exfat", MountOpts{}});
@@ -928,6 +965,7 @@ void SdMachine::adopt_done(SdJob& j, bool rw)
 {
     if (state_ != SdState::Mounting)
         return;
+    landed(j);
     if (adopt_ == Adopt::Boot) {
         have_vol_ = j.rc[0] == kFatClean;
         if (have_vol_)
@@ -1024,19 +1062,43 @@ void SdMachine::rename_done(int e)
     }
 }
 
+void SdMachine::landed(SdJob& j)
+{
+    bool same = ident_on_ && j.vol.fs == ident_.fs && j.vol.has_serial == ident_.has_serial &&
+                j.vol.serial == ident_.serial && j.vol.sectors == ident_.sectors && j.cid == ident_cid_;
+    ident_quiet_ = adopt_ == Adopt::Kept && ident_on_ && (same || j.vol.fs.empty());
+    if (ident_quiet_ || same)
+        return;
+    ident_ = j.vol;
+    ident_cid_ = j.cid;
+    ident_on_ = true;
+    hooks_.card_ident(&ident_, ident_cid_);
+}
+
 void SdMachine::finish_mount()
 {
     Adopt a = adopt_;
     adopt_ = Adopt::None;
+    bool quiet = ident_quiet_;
+    ident_quiet_ = false;
     set(SdState::Mounted);
     MountLine m;
-    if (mounted(&m))
+    bool mt = mounted(&m);
+    if (mt)
         dir_key_ = key_of(m);
     if (!check_)
         forced_ = false;
     bool left = left_;
     left_ = false;
+    if (absent_) {
+        absent_ = false;
+        mounts_++;
+    }
     hooks_.resume(left);
+    if (!quiet) {
+        std::string names = mt ? names_key(m) : "";
+        hooks_.card_mounted(names, names == "exfat" || names == names_key(MountLine{"", "", "vfat", board::kVfatData}));
+    }
     if (a != Adopt::Boot && a != Adopt::Kept)
         hooks_.rescan();
     hooks_.drain();
@@ -1057,6 +1119,7 @@ void SdMachine::finish_mount()
 void SdMachine::mount_exit(SdState s)
 {
     adopt_ = Adopt::None;
+    ident_quiet_ = false;
     boot_run_ = 0;
     boot_end_ = false;
     if (!check_)
@@ -1764,6 +1827,8 @@ void SdMachine::formatted(int code)
 {
     log_info("funeos: sd format ended, %s %d\n", mkfs_ > 0 ? "exit" : "orphan", code);
     bool own = mkfs_ > 0;
+    if (own && code == 0)
+        hooks_.card_formatted(ident_, ident_cid_);
     ::unlink(p_.marker.c_str());
     mkfs_ = orphan_ = 0;
     fmt_note_ = own ? (code == 0 ? 1 : 0) : 2;

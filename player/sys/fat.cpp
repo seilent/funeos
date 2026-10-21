@@ -2506,6 +2506,48 @@ std::string fat_results(const FatCheck& c)
     return o + b;
 }
 
+namespace {
+
+std::string label_of(const uint8_t* p)
+{
+    std::string l((const char*)p, 11);
+    while (!l.empty() && (l.back() == ' ' || l.back() == '\0'))
+        l.pop_back();
+    return l == "NO NAME" ? "" : l;
+}
+
+void ident(const uint8_t* s, FatVolume* v)
+{
+    if (!memcmp(s + 3, "EXFAT   ", 8)) {
+        v->fs = "exfat";
+        v->sectors = (uint64_t)le32(s + 72) | (uint64_t)le32(s + 76) << 32;
+        v->serial = le32(s + 100);
+        v->has_serial = true;
+        return;
+    }
+    if (s[510] != 0x55 || s[511] != 0xAA || le16(s + 11) < 512 || !s[13])
+        return;
+    bool f32 = !le16(s + 22) && le32(s + 36);
+    v->sectors = le16(s + 19) ? le16(s + 19) : le32(s + 32);
+    if (f32) {
+        v->fs = "fat32";
+    } else {
+        uint64_t root = ((uint64_t)le16(s + 17) * 32 + le16(s + 11) - 1) / le16(s + 11);
+        uint64_t meta = (uint64_t)le16(s + 14) + (uint64_t)s[16] * le16(s + 22) + root;
+        uint64_t clusters = v->sectors > meta ? (v->sectors - meta) / s[13] : 0;
+        v->fs = clusters < 4085 ? "fat12" : "fat16";
+    }
+    const uint8_t* ext = s + (f32 ? 66 : 38);
+    if (ext[0] == 0x28 || ext[0] == 0x29) {
+        v->has_serial = true;
+        v->serial = le32(ext + 1);
+        if (ext[0] == 0x29)
+            v->label = label_of(ext + 5);
+    }
+}
+
+}
+
 int fat_volume(FatReader& r, uint64_t size, FatVolume* v)
 {
     *v = FatVolume{};
@@ -2515,7 +2557,9 @@ int fat_volume(FatReader& r, uint64_t size, FatVolume* v)
     FatGeom g;
     std::string why;
     int rc = fat_geom(s, size, &g, &why);
-    v->serial = g.serial;
+    ident(s, v);
+    if (!v->has_serial)
+        v->serial = g.serial;
     v->total = g.total;
     if (rc != kFatClean)
         return rc;

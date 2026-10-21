@@ -149,8 +149,9 @@ size_t fat_repair_bound(uint64_t size);
 
 struct FatVolume {
     uint32_t serial = 0, total = 0;
-    bool dirty = false;
-    std::string fp;
+    bool dirty = false, has_serial = false;
+    uint64_t sectors = 0;
+    std::string fp, fs, label;
 };
 
 int fat_volume(FatReader& r, uint64_t size, FatVolume* v);

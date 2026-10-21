@@ -6212,7 +6212,8 @@ void App::draw_warp(int64_t now, Presenter& p)
         fx t = progress(e, ms(tok::motion_turnstileOut));
         fx to = turn_ == Turn::Out50 ? tok::motion_turnstileOutAngle : tok::motion_turnstileInAngle;
         angle = fx_lerp(0, to, curve(Curve::ExpIn6, t));
-        a = e < ms(tok::motion_turnstileOutHold) ? 256 : 0;
+        int64_t hold = ms(tok::motion_turnstileOutHold), out = ms(tok::motion_turnstileOut);
+        a = e < hold ? 256 : e >= out ? 0 : (int)((out - e) * 256 / (out - hold));
         if (turn_ == Turn::Out80 && (hub_page(top()) || top() == PageId::Artist || top() == PageId::Queue ||
                                      top() == PageId::Settings || top() == PageId::Playlists || top() == PageId::History ||
                                      top() == PageId::Eq || top() == PageId::List)) {

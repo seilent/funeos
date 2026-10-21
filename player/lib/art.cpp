@@ -32,6 +32,7 @@ namespace fd {
 
 namespace {
 
+constexpr int64_t kWalkEveryNs = 200000000;
 constexpr char kThumbMagic[8] = {'F', 'D', 'T', 'H', 'U', 'M', 'B', '1'};
 constexpr size_t kThumbHead = 40;
 constexpr size_t kSrcBuf = 16 * 1024;
@@ -1115,9 +1116,10 @@ void ArtService::apply_dir()
     if (!root_.empty() && root_ == card_dir_ + "/art") {
         root_ = want_dir_ + "/art";
         if (artists_) {
+            store_.walk_stop();
             store_.close();
             store_.open(root_, bd_w_, bd_h_, chunk_, max_bytes_, cap_);
-            reindex_ = true;
+            reindex_ = clear_ = true;
         }
     }
     card_dir_ = want_dir_;
@@ -1154,8 +1156,10 @@ void ArtService::hold(bool on, HoldKind kind, bool left, bool same)
             if (!th_.joinable() || sync_) {
                 bool posted = settle();
                 if (artists_) {
-                    if (sync_ && !gone_)
+                    if (sync_ && !gone_) {
                         store_.flush_origins();
+                        store_.flush_index();
+                    }
                     store_.close();
                 }
                 active_push_ = 0;
@@ -1897,12 +1901,15 @@ void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc)
     std::vector<uint8_t> b;
     std::string why;
     int64_t t0 = timing_ns();
+    errno = 0;
     if (artists_ && key && read_file(store_.image_path(key), b, kArtArena)) {
         bd_decoded_++;
         d.ok = decode_backdrop(b.data(), b.size(), bd_w_, bd_h_, arena_, d.img, &why) ==
                ArtStatus::Ok;
         if (!d.ok)
             fprintf(stderr, "funeos: backdrop %016llx: %s\n", (unsigned long long)key, why.c_str());
+    } else if (artists_ && key && errno == ENOENT && store_.drop(key)) {
+        publish_keys();
     }
     if (d.ok)
         store_.touch(key, (int64_t)time(nullptr));
@@ -2182,8 +2189,14 @@ void ArtService::run()
     {
         std::lock_guard<std::mutex> l(mu_);
         reindex_ = reindex_ || artists_;
+        clear_ = clear_ || artists_;
     }
+    int64_t mark = 0;
     for (;;) {
+        if (mark) {
+            work_ns_ += mono_ns() - mark;
+            mark = 0;
+        }
         Job j;
         Read rd;
         PushJob pj;
@@ -2198,7 +2211,8 @@ void ArtService::run()
         ArtistKeys pk;
         if (hits_.n || misses_.n || fails_.n)
             log_timing(mono_ns(), false);
-        bool due = artists_ && store_.origins_due();
+        bool due = artists_ && (store_.origins_due() || store_.index_due());
+        bool walking = artists_ && store_.walking();
         {
             std::unique_lock<std::mutex> l(mu_);
             busy_ = false;
@@ -2207,7 +2221,7 @@ void ArtService::run()
                 return quit_ || dir_pending_ || (held_ && ack_.load() != gen_.load()) ||
                        ((!jobs_.empty() || !reads_.empty() || !deferred_.empty() || !pushes_.empty() || bd_pending_ ||
                          bd_keep_ || reindex_ || prune_due_ || stat_due_ || !lrcs_.empty() || !gets_.empty() ||
-                         !upds_.empty() || upd_sweep_) &&
+                         !upds_.empty() || upd_sweep_ || (artists_ && store_.walking())) &&
                         !held_);
             };
             bool idle = false;
@@ -2231,12 +2245,20 @@ void ArtService::run()
                 l.unlock();
                 if (posted)
                     wake();
+                bool cut = false;
                 if (artists_) {
-                    if (release)
+                    if (release) {
                         store_.flush_origins();
+                        store_.flush_index();
+                    }
+                    cut = store_.walking();
+                    store_.walk_stop();
                     store_.close();
                 }
                 l.lock();
+                if (cut)
+                    rerun_ = true;
+                walk_rush_ = false;
                 active_push_ = 0;
                 ack_ = g;
                 continue;
@@ -2245,14 +2267,28 @@ void ArtService::run()
                 busy_ = true;
                 l.unlock();
                 store_.flush_origins();
+                store_.flush_index();
                 continue;
             }
+            auto blocked = [this] {
+                if (pushes_.empty())
+                    return false;
+                PushJob::Kind k = pushes_.front().kind;
+                return !((k == PushJob::List || k == PushJob::Tag) && store_.trusted());
+            };
+            if (walking && (prune_due_ || blocked()))
+                walk_rush_ = true;
+            bool others = !jobs_.empty() || !reads_.empty() || !lrcs_.empty() || !gets_.empty() || !upds_.empty() ||
+                          bd_pending_ || bd_keep_ || (!pushes_.empty() && !blocked()) ||
+                          (!deferred_.empty() && !(hold_ && hold_->load()));
             if (reindex_) {
                 reindex_ = false;
                 clear = clear_;
                 clear_ = false;
                 task = 1;
-            } else if (prune_due_) {
+            } else if (walking && (walk_rush_ || !others || work_ns_ >= kWalkEveryNs)) {
+                task = 10;
+            } else if (prune_due_ && !walking) {
                 pk = std::move(prune_);
                 prune_ = ArtistKeys{};
                 prune_due_ = false;
@@ -2271,7 +2307,7 @@ void ArtService::run()
                 lj = std::move(lrcs_.front());
                 lrcs_.pop_front();
                 task = 5;
-            } else if (!pushes_.empty()) {
+            } else if (!pushes_.empty() && !(walking && blocked())) {
                 pj = std::move(pushes_.front());
                 pushes_.pop_front();
                 if (pj.kind == PushJob::Data)
@@ -2313,11 +2349,32 @@ void ArtService::run()
                 }
             }
         }
+        if (task != 10)
+            mark = mono_ns();
         if (task == 1) {
-            Rebuild r = store_.reset(&holding_, &opts_);
-            if (r != Rebuild::Complete && clear && !store_.entries().empty()) {
+            work_ns_ = 0;
+            if (clear) {
+                bool had = !store_.entries().empty();
                 store_.clear();
-                publish_keys();
+                if (store_.load_index() || had)
+                    publish_keys();
+            }
+            if (!store_.start_walk(&holding_)) {
+                store_.walk_stop();
+                std::lock_guard<std::mutex> l(mu_);
+                if (!held_ && !quit_)
+                    reindex_ = true;
+                else
+                    rerun_ = true;
+            }
+        } else if (task == 10) {
+            work_ns_ = 0;
+            if (store_.walk_step(&holding_, &opts_))
+                continue;
+            Rebuild r = store_.walk_end(&holding_);
+            {
+                std::lock_guard<std::mutex> l(mu_);
+                walk_rush_ = false;
             }
             if (r == Rebuild::Complete) {
                 publish_keys();
@@ -2357,6 +2414,8 @@ void ArtService::run()
         }
         if (!read) {
             int64_t t0 = scan && log_info_on() ? mono_ns() : 0;
+            if (!scan && opts_.on_job)
+                opts_.on_job();
             if (!scan)
                 work(j);
             else if (!try_hit(j.src, j, t0) && !(same_picture(j.src, j.alt) && try_hit(j.alt, j, t0))) {
@@ -2394,8 +2453,10 @@ void ArtService::run()
         std::lock_guard<std::mutex> l(mu_);
         held = held_;
     }
-    if (artists_ && !held)
+    if (artists_ && !held) {
         store_.flush_origins();
+        store_.flush_index();
+    }
 }
 
 }

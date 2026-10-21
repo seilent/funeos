@@ -327,6 +327,8 @@ private:
     std::atomic<size_t> backlog_{0};
     bool artists_ = false, reindex_ = false, keys_new_ = false, bd_pending_ = false, prune_due_ = false;
     bool gone_ = false, clear_ = false, rerun_ = false, dir_pending_ = false, incomplete_logged_ = false;
+    bool walk_rush_ = false;
+    int64_t work_ns_ = 0;
     std::string want_dir_;
     std::atomic<uint32_t> gen_{0}, ack_{0};
     std::atomic<pid_t> tid_{0};

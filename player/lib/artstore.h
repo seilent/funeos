@@ -9,7 +9,7 @@
 
 namespace fd {
 
-constexpr size_t kArtMetaBytes = 256;
+constexpr size_t kArtMetaBytes = 256, kIndexCap = 4u << 20, kIndexEntries = 65536;
 constexpr uint8_t kOriginLibrary = 1, kOriginPhone = 2;
 
 struct ArtistKeys {
@@ -42,9 +42,13 @@ bool jpeg_frame(const uint8_t* p, size_t n, int& w, int& h);
 struct ArtOptions {
     std::function<void(const std::atomic<bool>&)> on_dir;
     std::function<int(const std::string&)> fail_dir;
+    std::function<void()> on_job;
 };
 
 enum class Rebuild { Complete, Cut, Incomplete };
+
+std::vector<uint8_t> index_bytes(const std::vector<ArtistEntry>& entries);
+bool parse_index(const std::vector<uint8_t>& b, std::vector<ArtistEntry>& out);
 
 class ArtistStore {
 public:
@@ -65,6 +69,19 @@ public:
     bool origins_dirty() const { return origins_dirty_; }
     bool origins_due() const { return origins_dirty_ && !origins_failed_; }
     bool flush_origins();
+    bool load_index();
+    bool flush_index();
+    bool index_dirty() const { return index_dirty_; }
+    bool index_due() const { return index_dirty_ && !index_failed_; }
+    std::string index_path() const;
+    bool start_walk(const std::atomic<bool>* stop);
+    bool walk_begin(const std::atomic<bool>* stop);
+    bool walk_step(const std::atomic<bool>* stop, const ArtOptions* o);
+    Rebuild walk_end(const std::atomic<bool>* stop);
+    void walk_stop();
+    bool walking() const { return walking_; }
+    bool trusted() const { return trusted_; }
+    bool drop(uint64_t key);
     void touch(uint64_t key, int64_t now_s);
     bool pushing() const { return cur_ != 0; }
     const std::vector<ArtistEntry>& entries() const { return entries_; }
@@ -81,7 +98,7 @@ private:
         uint32_t len = 0, crc = 0;
     };
 
-    Rebuild rebuild(const std::atomic<bool>* stop, const ArtOptions* o);
+    void fail(int e, const std::string& path);
     Part* part(uint64_t key);
     void drop_part(uint64_t key);
     void evict(uint64_t keep);
@@ -89,7 +106,7 @@ private:
     bool write_info(const ArtistEntry& e);
     void add_origin(uint64_t key, uint8_t bits);
     void drop_origin(uint64_t key);
-    void load_origins();
+    void load_origins(bool all = false);
 
     std::string art_;
     int w_ = 0, h_ = 0;
@@ -100,6 +117,11 @@ private:
     std::vector<ArtistEntry> entries_;
     std::vector<std::pair<uint64_t, uint8_t>> origins_;
     bool origins_dirty_ = false, origins_failed_ = false;
+    bool index_dirty_ = false, index_failed_ = false, walking_ = false, walk_cut_ = false, trusted_ = false;
+    std::vector<std::string> walk_names_;
+    size_t walk_at_ = 0;
+    std::vector<ArtistEntry> found_;
+    std::vector<uint64_t> touched_;
     std::string error_;
 };
 

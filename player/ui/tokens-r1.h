@@ -319,7 +319,7 @@ inline constexpr Token kTokens[] = {
     {"queueRowsTop", "98", "u", 6422528},
     {"backRing", "64", "u", 4194304},
     {"backRingStroke", "4", "u", 262144},
-    {"backRingX", "0", "u", 0},
+    {"backRingX", "-6", "u", -393216},
     {"backRingY", "-15", "u", -983040},
     {"touchSlop", "25", "u", 1638400},
     {"flingCap", "2000", "u_per_s", 131072000},

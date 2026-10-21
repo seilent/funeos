@@ -306,7 +306,7 @@ queueCountBaseline 79 u
 queueRowsTop 98 u
 backRing 64 u
 backRingStroke 4 u
-backRingX 0 u
+backRingX -6 u
 backRingY -15 u
 touchSlop 25 u
 flingCap 2000 u_per_s

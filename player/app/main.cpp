@@ -788,6 +788,22 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         acts.push_back({at, [&app, x, y](int t) { app.event({Ev::TouchDown, t, x, y}, t); }});
         acts.push_back({at + 50, [&app, x, y](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
     };
+    auto drag = [&](int at, int x0, int y0, std::vector<std::pair<int, int>> pts) {
+        acts.push_back({at, [&app, x0, y0](int t) { app.event({Ev::TouchDown, t, fx_int(x0), fx_int(y0)}, t); }});
+        for (size_t i = 0; i < pts.size(); i++) {
+            fx x = fx_int(pts[i].first), y = fx_int(pts[i].second);
+            Ev k = i + 1 < pts.size() ? Ev::TouchMove : Ev::TouchUp;
+            acts.push_back({at + (int)(i + 1) * kStep, [&app, k, x, y](int t) { app.event({k, t, x, y}, t); }});
+        }
+        return at + (int)pts.size() * kStep;
+    };
+    auto line = [](int x0, int y0, int x1, int y1, int n) {
+        std::vector<std::pair<int, int>> v;
+        for (int i = 1; i <= n; i++)
+            v.push_back({x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n});
+        v.push_back({x1, y1});
+        return v;
+    };
     Keyboard& kb = app.keyboard();
     auto flick = [&](int at, int code, KbDir d, bool up) {
         acts.push_back({at, [&app, &kb, code, d, up](int t) {
@@ -1808,6 +1824,32 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         fx yu = y - fx_int(160);
         acts.push_back({t0 + 80, [&app, x, yu](int t) { app.event({Ev::TouchUp, t, x, yu}, t); }});
         end = t0 + 80 + num(2, 0);
+    } else if (kind == "gswipe") {
+        std::string how = f.size() > 2 ? f[2] : "hub";
+        int at = 2800;
+        if (how == "hub" || how == "cancel") {
+            enter_hub(0);
+            if (how == "hub")
+                drag(at, 190, 200, line(190, 200, 70, 200, 4));
+            else
+                drag(at, 150, 200, line(150, 200, 110, 200, 4));
+        } else if (how == "np") {
+            now_playing(1, 4);
+            at = 5328;
+            drag(at, 190, 150, line(190, 150, 70, 150, 4));
+        } else if (how == "follow" || how == "followback") {
+            seed("full");
+            at = 1008;
+            std::vector<std::pair<int, int>> pts = line(40, 200, 196, 200, 12);
+            if (how == "followback") {
+                pts = line(40, 200, 140, 200, 8);
+                std::vector<std::pair<int, int>> back = line(140, 200, 70, 200, 6);
+                pts.pop_back();
+                pts.insert(pts.end(), back.begin(), back.end());
+            }
+            drag(at, 40, 200, pts);
+        }
+        end = at + num(1, 0);
     } else if (kind == "t12") {
         enter_hub(2);
         int at = knob(2600, 3);
@@ -3061,7 +3103,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "playlists:MS[:N|sheet|none], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play], history:MS[:N[:play]|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs[:play]]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]]], props:MS:DIR[+DIR...][:row|np], "
-                        "t5:MS[:PIVOT], t5artist:MS, scan:N[:PIVOT], "
+                        "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|np|follow|followback], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "

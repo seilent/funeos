@@ -1,11 +1,13 @@
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <linux/fs.h>
 #include <string>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 #include <vector>
 
@@ -17,7 +19,9 @@ namespace {
 int usage()
 {
     fprintf(stderr, "usage: funeos-fatck [--claim PATH] [--out FILE]\n"
-                    "       funeos-fatck --probe PATH --record FILE\n");
+                    "       funeos-fatck --repair --vol SERIAL:TOTAL [--start SECTOR] --log FILE --pend FILE\n"
+                    "                    --side DIR [--claim PATH] [--out FILE]\n"
+                    "       funeos-fatck --probe PATH --record FILE [--pend FILE]\n");
     return 64;
 }
 
@@ -59,7 +63,16 @@ int size_of(int fd, uint64_t* size, bool need_blk)
     finish(out, c);
 }
 
-int probe(const std::string& path, const std::string& record)
+int pend_text(const std::string& path, std::string* text)
+{
+    if (path.empty())
+        return 0;
+    fd::FatFileStore s;
+    int e = s.get(path, text);
+    return e == ENOENT ? 0 : e;
+}
+
+int probe(const std::string& path, const std::string& record, const std::string& pend)
 {
     int f = open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (f < 0)
@@ -82,41 +95,134 @@ int probe(const std::string& path, const std::string& record)
         return fd::kFatProbeCheck;
     std::vector<uint8_t> text;
     fd::read_file(record, text, 64 << 10);
-    return fd::fat_probe(v, std::string(text.begin(), text.end()));
+    std::string p;
+    if (pend_text(pend, &p))
+        return fd::kFatProbeCheck;
+    return fd::fat_probe(v, std::string(text.begin(), text.end()), p);
+}
+
+bool read_only(int f)
+{
+    int ro = 0;
+    if (ioctl(f, BLKROGET, &ro) != 0 || ro)
+        return true;
+    struct stat st;
+    if (fstat(f, &st) != 0)
+        return true;
+    char path[96];
+    snprintf(path, sizeof path, "/sys/dev/block/%u:%u/ro", major(st.st_rdev), minor(st.st_rdev));
+    std::vector<uint8_t> b;
+    return fd::read_file(path, b, 64) && !b.empty() && b[0] == '1';
+}
+
+[[noreturn]] void repair(int f, bool own, const std::string& out, const std::string& vol, const std::string& start,
+                         fd::FatRepairOpts o)
+{
+    unsigned long long total = 0;
+    char tail = 0;
+    if (sscanf(vol.c_str(), "%8x:%llu%c", &o.serial, &total, &tail) != 2 || total > 0xFFFFFFFFull)
+        stop(out, fd::kFatNotChecked, "volume");
+    o.total = (uint32_t)total;
+    struct stat st;
+    if (fstat(f, &st) != 0)
+        stop(out, fd::kFatIo, "io");
+    bool blk = S_ISBLK(st.st_mode);
+    if (!blk && !S_ISREG(st.st_mode))
+        stop(out, fd::kFatNotChecked, "device");
+    if (blk && start.empty())
+        stop(out, fd::kFatNotChecked, "start");
+    if (!start.empty() && (start.size() > 19 || start.find_first_not_of("0123456789") != std::string::npos))
+        stop(out, fd::kFatNotChecked, "start");
+    o.start = start.empty() ? 0 : strtoull(start.c_str(), nullptr, 10);
+    int mode = fcntl(f, F_GETFL);
+    if (mode < 0 || (mode & O_ACCMODE) != O_RDWR)
+        stop(out, fd::kFatNotChecked, "mode");
+    uint64_t size = 0;
+    int rc = size_of(f, &size, blk || !own);
+    if (rc)
+        stop(out, rc, rc == fd::kFatIo ? "io" : "device");
+    if (blk && read_only(f))
+        stop(out, fd::kFatNotChecked, "ro");
+    int fl = fcntl(f, F_GETFL);
+    if (blk && (fl < 0 || fcntl(f, F_SETFL, fl | O_DIRECT) != 0 || fcntl(f, F_SETFL, fl) != 0))
+        stop(out, fd::kFatIo, "direct");
+    uint8_t s[512];
+    fd::FatFdReader r(f);
+    if (r.read(0, s, sizeof s))
+        stop(out, fd::kFatIo, "io");
+    fd::FatGeom g;
+    std::string why;
+    size_t need = fd::fat_geom(s, size, &g, &why) == fd::kFatClean ? g.repair_need() : fd::fat_repair_bound(size);
+    if (fd::fat_limit(need))
+        stop(out, fd::kFatIo, "limit");
+    if (FILE* adj = fopen("/proc/self/oom_score_adj", "we")) {
+        fputs("-1000\n", adj);
+        fclose(adj);
+    }
+    fd::FatFdWriter w(f, blk);
+    fd::FatFileStore store;
+    fd::FatAlloc a;
+    finish(out, fd::fat_repair(r, w, store, size, a, o));
 }
 
 }
 
 int main(int argc, char** argv)
 {
-    std::string claim, out, probe_path, record;
+    std::string claim, out, probe_path, record, vol, start, pend, log, side;
+    bool fix = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
+        if (a == "--repair") {
+            fix = true;
+            continue;
+        }
         if (i + 1 >= argc)
             return usage();
+        std::string v = argv[++i];
         if (a == "--claim")
-            claim = argv[++i];
+            claim = v;
         else if (a == "--out")
-            out = argv[++i];
+            out = v;
         else if (a == "--probe")
-            probe_path = argv[++i];
+            probe_path = v;
         else if (a == "--record")
-            record = argv[++i];
+            record = v;
+        else if (a == "--vol")
+            vol = v;
+        else if (a == "--start")
+            start = v;
+        else if (a == "--pend")
+            pend = v;
+        else if (a == "--log")
+            log = v;
+        else if (a == "--side")
+            side = v;
         else
             return usage();
     }
     if (!probe_path.empty()) {
-        if (record.empty() || !claim.empty() || !out.empty())
+        if (fix || record.empty() || !claim.empty() || !out.empty() || !vol.empty() || !log.empty() || !side.empty())
             return usage();
-        return probe(probe_path, record);
+        return probe(probe_path, record, pend);
     }
     if (!record.empty())
         return usage();
+    if (fix != !vol.empty() || (fix && (log.empty() || pend.empty() || side.empty())) ||
+        (!fix && (!start.empty() || !pend.empty() || !log.empty() || !side.empty())))
+        return usage();
     int f = 3;
     if (!claim.empty()) {
-        f = open(claim.c_str(), O_RDONLY | O_EXCL | O_CLOEXEC);
+        f = open(claim.c_str(), (fix ? O_RDWR : O_RDONLY) | O_EXCL | O_CLOEXEC);
         if (f < 0)
             stop(out, fd::kFatIo, errno == EBUSY ? "busy" : "open");
+    }
+    if (fix) {
+        fd::FatRepairOpts o;
+        o.log = log;
+        o.pend = pend;
+        o.side = side;
+        repair(f, !claim.empty(), out, vol, start, o);
     }
     uint64_t size = 0;
     int rc = size_of(f, &size, claim.empty());

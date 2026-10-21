@@ -2,11 +2,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace fd {
 
 constexpr int kFatClean = 0, kFatBlocking = 2, kFatNotChecked = 3, kFatIo = 4, kFatProbeCheck = 5, kFatReport = 6,
-              kFatMismatch = 8;
+              kFatRepaired = 7, kFatMismatch = 8;
+constexpr uint32_t kFatFixClusters = 8192, kFatFixHeads = 8, kFatFixSectors = 128, kFatPendLines = 4;
+constexpr size_t kFatLogRotate = 256 << 10, kFatLogCap = 2 << 20;
 constexpr uint32_t kFatClusterCap = 12u << 20;
 constexpr size_t kFatRecordLines = 16;
 
@@ -45,6 +48,7 @@ struct FatGeom {
     uint64_t cluster_off(uint32_t c) const { return ((uint64_t)data_start + (uint64_t)(c - 2) * spc) * 512; }
     uint32_t csize() const { return spc * 512; }
     size_t need() const;
+    size_t repair_need() const;
 };
 
 int fat_geom(const uint8_t* sector, uint64_t size, FatGeom* g, std::string* why);
@@ -69,8 +73,13 @@ struct FatCheck {
     uint32_t range[64] = {};
     uint32_t range_n = 0;
     uint64_t walk_bytes = 0, walk_reads = 0, budget = 0, files = 0, dirs = 0;
-    int64_t ms_f = 0, ms_d = 0, ms_l = 0;
+    int64_t ms_f = 0, ms_d = 0, ms_l = 0, ms_w = 0;
     size_t heap_peak = 0;
+    bool has_crc = false;
+    uint32_t fat_crc = 0;
+    uint32_t fix_lost = 0, fix_mirror = 0, redo = 0, restored = 0, writes = 0, guard = 0;
+    bool fix_dirty_state = false, fix_dirty_fat1 = false, fix_fsinfo_free = false, fix_fsinfo_next = false;
+    std::string redo_drop, fp;
     bool dirty() const { return dirty_state || dirty_fat1; }
     bool blocking() const;
     bool report() const;
@@ -78,6 +87,65 @@ struct FatCheck {
 
 FatCheck fat_check(FatReader& r, uint64_t size, FatAlloc& a);
 std::string fat_results(const FatCheck& c);
+bool fat_repairable(const std::string& results);
+
+struct FatWriter {
+    virtual ~FatWriter() = default;
+    virtual int write(uint64_t off, const void* buf, size_t n) = 0;
+    virtual int read_direct(uint64_t off, void* buf, size_t n) = 0;
+};
+
+struct FatFdWriter : FatWriter {
+    FatFdWriter(int fd, bool direct);
+    ~FatFdWriter() override;
+    int write(uint64_t off, const void* buf, size_t n) override;
+    int read_direct(uint64_t off, void* buf, size_t n) override;
+    int fd;
+    bool direct;
+    uint8_t* bounce = nullptr;
+};
+
+struct FatStore {
+    virtual ~FatStore() = default;
+    virtual int get(const std::string& path, std::string* out) = 0;
+    virtual int read(const std::string& path, char* buf, size_t cap, size_t* n) = 0;
+    virtual long long size(const std::string& path) = 0;
+    virtual bool put(const std::string& path, const std::string& data) = 0;
+    virtual bool append(const std::string& path, const std::string& data, bool sync) = 0;
+    virtual bool remove(const std::string& path) = 0;
+    virtual bool rename(const std::string& from, const std::string& to) = 0;
+    virtual std::vector<std::string> list(const std::string& dir) = 0;
+};
+
+struct FatFileStore : FatStore {
+    int get(const std::string& path, std::string* out) override;
+    int read(const std::string& path, char* buf, size_t cap, size_t* n) override;
+    long long size(const std::string& path) override;
+    bool put(const std::string& path, const std::string& data) override;
+    bool append(const std::string& path, const std::string& data, bool sync) override;
+    bool remove(const std::string& path) override;
+    bool rename(const std::string& from, const std::string& to) override;
+    std::vector<std::string> list(const std::string& dir) override;
+};
+
+struct FatGuard {
+    FatGeom g;
+    std::vector<uint32_t> entries;
+    std::vector<std::pair<uint64_t, uint64_t>> windows;
+    bool entry1 = false;
+    uint32_t fires = 0;
+    bool change(uint64_t sector, const uint8_t* before, const uint8_t* after);
+    bool restore(uint64_t sector, const uint8_t* data, uint32_t logged, const uint8_t* other);
+};
+
+struct FatRepairOpts {
+    uint32_t serial = 0, total = 0;
+    uint64_t start = 0, run = 0;
+    std::string log, pend, side;
+};
+
+FatCheck fat_repair(FatReader& r, FatWriter& w, FatStore& s, uint64_t size, FatAlloc& a, const FatRepairOpts& o);
+size_t fat_repair_bound(uint64_t size);
 
 struct FatVolume {
     uint32_t serial = 0, total = 0;
@@ -86,7 +154,9 @@ struct FatVolume {
 };
 
 int fat_volume(FatReader& r, uint64_t size, FatVolume* v);
-int fat_probe(const FatVolume& v, const std::string& record);
+int fat_probe(const FatVolume& v, const std::string& record, const std::string& pend = "");
+bool fat_pend_has(const std::string& pend, const FatVolume& v);
+std::string fat_vol(uint32_t serial, uint32_t total);
 std::string fat_key(const FatVolume& v);
 std::string fat_line(const std::string& record, const FatVolume& v);
 std::string fat_put(const std::string& record, const FatVolume& v, const std::string& rest);

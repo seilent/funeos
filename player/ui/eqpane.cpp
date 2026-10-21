@@ -150,9 +150,11 @@ void EqPane::build(int64_t now, uint64_t focus)
             it->second.at = now;
         }
     }
-    uint64_t keep = list_.focus_key();
+    uint64_t key = focus ? focus : list_.focus_key();
+    int was = rows_.count();
     rows_.v = std::move(out);
-    list_.reset_model(&rows_, now, focus ? focus : keep);
+    if (!list_.keep_motion(&rows_, was, key))
+        list_.reset_model(&rows_, now, key);
     if (editing_ && list_.focus_key() != edit_key_)
         editing_ = false;
     rev_ = store_ ? store_->rev() : 0;

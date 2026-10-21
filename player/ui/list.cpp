@@ -57,6 +57,17 @@ void ListView::invalidate()
         r.index = -1;
 }
 
+bool ListView::keep_motion(const ListModel* m, int was, uint64_t key)
+{
+    int r = 0, c = 0;
+    if (!scroll_.moving() || !key || m->count() < was || !m->find(key, r, c) || r != row_ || c != col_)
+        return false;
+    m_ = m;
+    sync_limit();
+    invalidate();
+    return true;
+}
+
 void ListView::reset_model(const ListModel* m, int64_t now, uint64_t key)
 {
     pos64 screen = (pos64)row_ * pitch_ - scroll_.pos();

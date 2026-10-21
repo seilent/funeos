@@ -49,6 +49,7 @@ public:
     void attach(const ListModel* m, fx pitch, fx top, fx bottom, fx collapse = 0);
     void reset_model(const ListModel* m, int64_t now) { reset_model(m, now, focus_key()); }
     void reset_model(const ListModel* m, int64_t now, uint64_t key);
+    bool keep_motion(const ListModel* m, int was, uint64_t key);
     uint64_t focus_key() const { return m_ && row_ < m_->count() ? m_->key(row_, col_) : 0; }
     const ListModel* model() const { return m_; }
 

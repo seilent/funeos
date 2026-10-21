@@ -44,7 +44,7 @@ struct Prefs {
     ClockMode clock = ClockMode::H24;
     bool battery_percent = false;
     bool status_volume = false;
-    bool saver_lyrics = false;
+    bool saver_lyrics = true;
     bool quickplay = true;
     bool artist_photo = true;
     PlayThrough play_through = PlayThrough::Off;

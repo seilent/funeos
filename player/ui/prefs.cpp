@@ -155,6 +155,7 @@ std::string prefs_text(const Prefs& p)
     kv("brightness", std::to_string(p.brightness));
     kv("saverSeconds", std::to_string(p.saver_s));
     kv("saverLyrics", p.saver_lyrics ? "on" : "off");
+    kv("saverLyricsDefault", "on");
     kv("screenOffSeconds", std::to_string(p.screen_off_s));
     kv("idleShutdownMinutes", std::to_string(p.idle_min));
     if (board::kSleep)
@@ -246,7 +247,7 @@ std::map<std::string, std::string> ini_map(const std::string& text)
 Prefs parse_prefs(const std::string& text)
 {
     Prefs p;
-    bool steps = false, has_max = false, has_power = false;
+    bool steps = false, has_max = false, has_power = false, lyrics_default = false;
     int max_in = 0, power_in = 0;
     size_t at = 0;
     while (at < text.size()) {
@@ -371,6 +372,8 @@ Prefs parse_prefs(const std::string& text)
                 p.usb_output = v == "bluetooth" ? UsbOutput::Bluetooth : UsbOutput::Headphones;
         } else if (k == "volumeLaw") {
             steps = v == "steps";
+        } else if (k == "saverLyricsDefault") {
+            lyrics_default = v == "on";
         } else if (!parse_int(v, n)) {
             continue;
         } else if (k == "volumeStep") {
@@ -410,6 +413,8 @@ Prefs parse_prefs(const std::string& text)
                 best = s;
         return best < 0 ? nearest(l, v) : best;
     };
+    if (!lyrics_default)
+        p.saver_lyrics = true;
     if (has_max)
         p.max_volume = volume_in(tok::settings_maxVolumeSteps, max_in);
     if (has_power)

@@ -129,6 +129,7 @@ public:
     bool has_full_scale() const { return fd::board::kHasFullScale && mixer_ && mixer_->has_full_scale(); }
     void set_balance(int half_db);
     void set_eq(EqSet* set);
+    void set_refill_batch(bool screen_off);
     void hold();
     void reopen();
     uint32_t live(int fd, const PcmFormat& f, const LiveParams& p);
@@ -139,6 +140,13 @@ public:
     int event_fd() const { return ev_fd_; }
     WaitStats wait_stats(EngineThread t) const;
     static void set_wait_backstop_ms(uint32_t ms) { backstop_ms_ = ms; }
+    static void set_refill_keep_ms(uint32_t ms) { keep_ms_ = ms; }
+    static void set_nice_hook(int (*fn)(int tid, int nice)) { nice_fn_ = fn; }
+    static void set_record_hook(void (*fn)(const RecHeader& r)) { record_fn_ = fn; }
+    uint32_t ring_used() const { return ring_.used_bytes(); }
+    uint32_t room_wanted() const { return ring_.wanted(); }
+    uint32_t catchups() const { return catchups_.load(); }
+    uint32_t take_catchup_low_ms() { return catchup_low_ms_.exchange(UINT32_MAX); }
 
     bool rt() const { return rt_; }
     bool paused() const { return paused_.load(); }
@@ -184,6 +192,8 @@ private:
     static int64_t backstop(int64_t ns);
     static int64_t second_backstop();
     int64_t room_backstop(uint32_t need, uint64_t rate) const;
+    uint32_t refill_mark(uint64_t rate) const;
+    bool batch_on() const { return screen_off_.load() && dac_route_.load(); }
 
     void post(const EngineEvent& ev);
     void note_event()
@@ -204,6 +214,13 @@ private:
     Waker mix_w_;
     int ev_fd_ = -1;
     inline static std::atomic<uint32_t> backstop_ms_{0};
+    inline static std::atomic<uint32_t> keep_ms_{0};
+    inline static std::atomic<int (*)(int, int)> nice_fn_{nullptr};
+    inline static std::atomic<void (*)(const RecHeader&)> record_fn_{nullptr};
+    std::atomic<bool> screen_off_{false};
+    std::atomic<bool> dac_route_{false};
+    std::atomic<uint32_t> catchups_{0};
+    std::atomic<uint32_t> catchup_low_ms_{UINT32_MAX};
     PcmRing ring_;
     ReadAhead ra_;
     SpscQueue<DecodeCmd, 32> dec_cmds_;

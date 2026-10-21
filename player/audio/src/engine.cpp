@@ -410,6 +410,12 @@ void Engine::free_retired()
         out_w_.wake(WakeCmd);
 }
 
+void Engine::set_refill_batch(bool screen_off)
+{
+    screen_off_ = screen_off;
+    dec_w_.wake(WakeCmd);
+}
+
 void Engine::set_eq(EqSet* set)
 {
     free_retired();
@@ -452,6 +458,19 @@ int64_t Engine::room_backstop(uint32_t need, uint64_t rate) const
     int64_t to_need = int64_t(short_b * 1000000000ull / rate);
     int64_t cushion = int64_t(left * 1000000000ull / rate) + kSinkCushionNs;
     return backstop(to_need + cushion / 2);
+}
+
+uint32_t Engine::refill_mark(uint64_t rate) const
+{
+    if (!rate)
+        return 0;
+    int64_t cap = ring_.capacity();
+    int64_t lo = 2 * int64_t(PcmRing::record_size(kChunkBytes));
+    uint32_t ms = keep_ms_.load(std::memory_order_relaxed);
+    int64_t keep = ms ? int64_t(rate) * ms / 1000 : std::min<int64_t>(int64_t(rate), cap * 3 / 4);
+    if (keep > cap - lo)
+        return 0;
+    return uint32_t(std::clamp(cap - keep, lo, cap / 2));
 }
 
 std::vector<StreamStat> Engine::streams() const
@@ -598,7 +617,32 @@ void Engine::mixer_loop()
 void Engine::decode_loop()
 {
     dec_tid_ = thread_id();
-    setpriority(PRIO_PROCESS, id_t(dec_tid_.load()), -5);
+    auto renice = [&](int n) {
+        int (*fn)(int, int) = nice_fn_.load();
+        if (fn)
+            return fn(dec_tid_.load(), n);
+        return setpriority(PRIO_PROCESS, id_t(dec_tid_.load()), n) == 0 ? 0 : errno;
+    };
+    int nice = -5;
+    bool slow_ok = renice(-5) == 0;
+    auto set_nice = [&](int n) {
+        if (!slow_ok || n == nice)
+            return;
+        int e = renice(n);
+        if (e == 0) {
+            nice = n;
+            return;
+        }
+        slow_ok = false;
+        if (n != -5)
+            return;
+        if (renice(0) == 0)
+            nice = 0;
+        fprintf(stderr, "funeos: decode nice -5 failed: %s, decode stays at nice %d\n", strerror(e), nice);
+    };
+    bool refill = true;
+    uint32_t turn_at = 0;
+    uint64_t turn_from = 0;
     std::vector<QueueEntry> queue;
     std::vector<uint32_t> keys;
     std::unique_ptr<Decoder> dec;
@@ -662,19 +706,29 @@ void Engine::decode_loop()
     };
     auto cmd_ready = [&]() { return !dec_cmds_.empty() || quit_.load(); };
     auto idle_wait = [&]() { dec_w_.wait(WakeCmd, second_backstop(), 5000, cmd_ready); };
-    auto room_wait = [&](uint32_t need, uint64_t rate) {
+    auto room_wait = [&](uint32_t need, uint64_t rate, bool batch) {
         ring_.want_room(need);
         dec_w_.wait(WakeCmd | WakeRoom, room_backstop(need, rate), 2000,
-                    [&]() { return cmd_ready() || ring_.has_room(need); });
+                    [&]() { return cmd_ready() || batch_on() != batch || ring_.has_room(need); });
         ring_.want_room(0);
     };
     auto put = [&](RecHeader* r) {
+        if (r->frames) {
+            uint64_t rb = uint64_t(r->fmt.rate) * frame_bytes(r->fmt);
+            if (rb != ring_rate) {
+                turn_at = ring_.head();
+                turn_from = ring_rate;
+            }
+            ring_rate = rb;
+        }
         ring_.commit(r);
-        if (r->frames)
-            ring_rate = uint64_t(r->fmt.rate) * frame_bytes(r->fmt);
+        if (void (*fn)(const RecHeader&) = record_fn_.load())
+            fn(*r);
         dec_w_.worked();
     };
     auto flush_all = [&]() {
+        refill = true;
+        set_nice(-5);
         drop(0, next_gen, true);
         floor_gen = next_gen;
         end_pending = false;
@@ -730,6 +784,7 @@ void Engine::decode_loop()
         live_target = sv.prebuffer() + sv.band();
         live_pace = (c.fmt.pad & kLivePaced) != 0;
         live_fmt.pad = 0;
+        set_nice(-5);
         paused_ = false;
         OutputCmd go{OutputCmd::Resume, 0, 0, false, 0};
         while (!dec_out_.push(go) && !quit_)
@@ -754,12 +809,12 @@ void Engine::decode_loop()
         if (live_pace) {
             uint32_t have = ring_.used_bytes() / ring_fb;
             if (have >= live_target) {
-                room_wait(below(live_target), rate);
+                room_wait(below(live_target), rate, batch_on());
                 return;
             }
             room = std::min(room, (live_cap - have) * in_fb);
             if (room <= live_carry) {
-                room_wait(below(have), rate);
+                room_wait(below(have), rate, batch_on());
                 return;
             }
         }
@@ -1138,7 +1193,7 @@ void Engine::decode_loop()
         if (live_end_pending) {
             RecHeader* r = ring_.reserve(0);
             if (!r) {
-                room_wait(ring_.room_need(0), ring_rate);
+                room_wait(ring_.room_need(0), ring_rate, batch_on());
                 continue;
             }
             r->kind = REC_END;
@@ -1163,7 +1218,7 @@ void Engine::decode_loop()
         if (end_pending) {
             RecHeader* r = ring_.reserve(0);
             if (!r) {
-                room_wait(ring_.room_need(0), ring_rate);
+                room_wait(ring_.room_need(0), ring_rate, batch_on());
                 continue;
             }
             r->kind = REC_END;
@@ -1222,12 +1277,39 @@ void Engine::decode_loop()
                 }
             }
         }
-        RecHeader* r = ring_.reserve(frames * fb);
-        if (!r) {
+        uint64_t rate = uint64_t(f.rate) * fb;
+        uint32_t mark = refill_mark(rate);
+        uint32_t cap = ring_.capacity();
+        bool turned = rate == ring_rate && ring_.passed(turn_at);
+        uint64_t nice_rate = turned ? rate : std::max(rate, rate != ring_rate ? ring_rate : turn_from);
+        uint32_t nice_mark = refill_mark(nice_rate);
+        if (slow_ok && nice == 10 && (!nice_mark || ring_.used_bytes() <= cap - nice_mark)) {
+            set_nice(-5);
+            uint32_t left = uint32_t(uint64_t(std::min(cap, ring_.used_bytes())) * 1000 / nice_rate);
+            if (left < catchup_low_ms_.load())
+                catchup_low_ms_ = left;
+            catchups_.fetch_add(1, std::memory_order_release);
+        }
+        bool batch = batch_on();
+        uint32_t need = std::max(batch && turned ? mark : 0u, ring_.room_need(frames * fb));
+        if (!refill && !ring_.has_room(need)) {
             if (ra->pump())
                 dec_w_.worked();
             else
-                room_wait(ring_.room_need(frames * fb), uint64_t(f.rate) * fb);
+                room_wait(need, rate, batch);
+            continue;
+        }
+        refill = true;
+        RecHeader* r = ring_.reserve(frames * fb);
+        if (!r) {
+            if (ra->pump()) {
+                dec_w_.worked();
+            } else {
+                refill = false;
+                if (mark)
+                    set_nice(10);
+                room_wait(need, rate, batch);
+            }
             continue;
         }
         int64_t n = dec->read(rec_payload(r), frames);

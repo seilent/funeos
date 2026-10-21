@@ -5083,8 +5083,10 @@ void App::set_player(Player* p)
     artist_.set_player(p);
     list_page_.set_player(p);
     history_.set_player(p);
-    if (p)
+    if (p) {
         p->set_folders(hub_.folders());
+        p->set_screen_off(off_);
+    }
     if (prefs_)
         player_prefs(prefs());
 }
@@ -5879,8 +5881,10 @@ void App::screen_off(int64_t now)
     off_at_ = sleep_from_ = now;
     sleep_logged_ = false;
     black_pending_ = true;
-    if (player_)
+    if (player_) {
         player_->save_now();
+        player_->set_screen_off(true);
+    }
     log_info("funeos: screen off at %lld\n", (long long)now);
 }
 
@@ -5891,6 +5895,8 @@ void App::wake(int64_t now)
     off_ = false;
     black_pending_ = false;
     exit_hold_ = false;
+    if (player_)
+        player_->set_screen_off(false);
     last_input_ = now;
     bt_want(false);
     np_.sync(now);

@@ -81,8 +81,8 @@ const char* out_name(OutFormat f)
 
 void usage()
 {
-    fprintf(stderr, "usage: funeos-play FILE... [--vol N] [--eq FILE] [--seconds S] [--silent] [--tap] [--dop] [--params] [--shuffle]\n"
-                    "       [--repeat off|all|one] [--seed N] [--state DIR] [--jack PATH] [--crossfade MS]\n");
+    fprintf(stderr, "usage: funeos-play FILE... [--vol N] [--eq FILE] [--seconds S] [--silent] [--tap] [--dop] [--batch] [--params]\n"
+                    "       [--shuffle] [--repeat off|all|one] [--seed N] [--state DIR] [--jack PATH] [--crossfade MS]\n");
 }
 
 }
@@ -100,6 +100,7 @@ int main(int argc, char** argv)
     bool silent = false;
     bool tap = false;
     bool dop = false;
+    bool batch = false;
     bool shuffle = false;
     Repeat repeat = Repeat::Off;
     uint32_t seed = uint32_t(time(nullptr));
@@ -131,6 +132,8 @@ int main(int argc, char** argv)
             tap = true;
         else if (!strcmp(argv[i], "--dop"))
             dop = true;
+        else if (!strcmp(argv[i], "--batch"))
+            batch = true;
         else if (argv[i][0] == '-') {
             usage();
             return 2;
@@ -192,6 +195,7 @@ int main(int argc, char** argv)
     eng.set_silent(silent);
     eng.set_tap(tap);
     eng.set_dop(dop);
+    eng.set_refill_batch(batch);
     if (dop && !fd::board::kDop)
         printf("dop: not on %s, dsd plays as pcm\n", fd::board::kName);
     eng.set_crossfade(crossfade);

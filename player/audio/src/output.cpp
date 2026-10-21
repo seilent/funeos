@@ -738,6 +738,9 @@ void Engine::output_loop()
             return false;
         if (!sink_->open(f, si))
             return false;
+        bool on_dac = sink_->dac();
+        if (dac_route_.exchange(on_dac) != on_dac)
+            dec_w_.wake(WakeCmd);
         if (fd::board::kNosFilter >= 0 && nos_cur != nos_set && mixer_ && !dop && f.rate < kNosMaxRate && sink_->dac() &&
             mix_sync(MixNos, nos_cur))
             nos_set = nos_cur;

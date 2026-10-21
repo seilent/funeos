@@ -103,6 +103,11 @@ public:
     void set_crossfade(int seconds);
     void set_crossfeed(Crossfeed c);
     void set_width(int percent);
+    void set_screen_off(bool off)
+    {
+        if (eng_)
+            eng_->set_refill_batch(off);
+    }
     bool set_dop(bool on);
     bool set_dsd_output(DsdOutput o);
     bool dop_wanted() const;

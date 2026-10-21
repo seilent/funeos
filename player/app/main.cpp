@@ -3689,6 +3689,7 @@ int main(int argc, char** argv)
 
     uint32_t xruns_seen = 0;
     uint32_t late_seen[3] = {};
+    uint32_t catchups_seen = 0;
     size_t streams_seen = 0;
     static const char* const kThreadNames[3] = {"output", "decode", "mixer"};
     int volume_seen = -1;
@@ -3791,6 +3792,12 @@ int main(int argc, char** argv)
                         late_seen[t] = late;
                         printf("funeos: engine late wakes %s %u\n", kThreadNames[t], late);
                     }
+                }
+                if (engine && log_info_on() && engine->catchups() != catchups_seen) {
+                    catchups_seen = engine->catchups();
+                    uint32_t low = engine->take_catchup_low_ms();
+                    if (low != UINT32_MAX)
+                        log_info("funeos: decode catch up %u, lowest ring %u ms\n", catchups_seen, low);
                 }
                 if (engine && log_info_on()) {
                     std::vector<fa::StreamStat> ss = engine->streams();

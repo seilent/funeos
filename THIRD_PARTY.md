@@ -66,7 +66,7 @@ assets of `bluetoothd` and `bluealsad` and prints their sha256.
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
 | Linux, Ingenic X1600 SDK v6.0 (`xImage`) | 4.4.94 | GPL-2.0-only | ftp://ftp.ingenic.com.cn/DevSupport/X1600/01_SW/06_kernel4.4.94_X1600-sdk_v6.0-20240606/ (user `ingenic_public`, password `BFdg2f9B12`) | `ingenic-linux-kernel4.4.94-x1600-v6.0-20240606-kernel.tar.gz` (the SDK `kernel/kernel-4.4.94` tree) |
-| hiby-custom-kernel patches 0001 to 0018, `compare.py`, `Containerfile`, modules `sa_sound_hbc3000`, `codec_cs43198_dual` and `soc_fb`; module `soc_aic` from `e1c5915` | `4c7d47e` | GPL-2.0-only | https://github.com/Jepl4r/hiby-custom-kernel | `funeos-kernel-<tree hash>.tar.gz` (`kernel/`: patches, configs, build scripts, and `kernel/dts/` with the device tree source the xImage was built from, decompiled from the stock V1 kernel) |
+| hiby-custom-kernel patches 0001 to 0018, `compare.py`, `Containerfile`, modules `sa_sound_hbc3000`, `codec_cs43198_dual` and `soc_fb`; module `soc_aic` from `e1c5915`; module `soc_msc` with changes | `4c7d47e` | GPL-2.0-only | https://github.com/Jepl4r/hiby-custom-kernel | `funeos-kernel-<tree hash>.tar.gz` (`kernel/`: patches, configs, build scripts, and `kernel/dts/` with the device tree source the xImage was built from, decompiled from the stock V1 kernel) |
 | funeOS kernel modules (`kernel/modules/`) | this repo | GPL-2.0-only | this repo | `funeos-kernel-<tree hash>.tar.gz` |
 | `hbc3000.fw` (HBC3000 FPGA image) | from the stock V1 `sa_sound_hbc3000.ko` | TempoTec, no license stated | stock V1 firmware | not attached (taken from the stock image at build) |
 

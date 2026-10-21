@@ -380,6 +380,256 @@ t_s22_off() {
     finish s22_off
 }
 
+mscroot() {
+    mkroot "$1"
+    mkdir -p "$root/module_driver/vendor" "$root/sys/devices/platform/md_ingenic,mmc.1" "$root/sys/block"
+    : > "$root/module_driver/soc_msc.ko"
+    : > "$root/module_driver/vendor/soc_msc.ko"
+    echo Y > "$root/sys/devices/platform/md_ingenic,mmc.1/present"
+}
+mscfail() { cat "$root/usr/data/funeos/mscfail" 2> /dev/null || echo missing; }
+setfail() { mkdir -p "$root/usr/data/funeos" && echo "$1" > "$root/usr/data/funeos/mscfail"; }
+present() { echo "$1" > "$root/sys/devices/platform/md_ingenic,mmc.1/present"; }
+disk() { mkdir -p "$root/sys/block/mmcblk0"; }
+again() {
+    rm -f "$root/usr/data/funeos/kboot"
+    : > "$root/proc/mounts"
+    boot
+}
+s14() {
+    run "$init/S14_funeos_msc" "${1:-wait}"
+    rc=$?
+}
+
+t_msc_first_boot() {
+    mscroot msc_first_boot
+    boot
+    expect "exit 0" eq "$rc" 0
+    expect "msc yes" eq "$(state msc)" yes
+    expect "open set" eq "$(state vendor)" no
+    expect "zram on" eq "$(state zram)" yes
+    expect "no mscfail written" eq "$(mscfail)" missing
+    finish msc_first_boot
+}
+
+t_msc_flag() {
+    mscroot msc_flag
+    mkdir -p "$root/usr/data/funeos/dev"
+    : > "$root/usr/data/funeos/dev/nomsc"
+    boot
+    expect "nomsc msc no" eq "$(state msc)" no
+    expect "nomsc open set" eq "$(state vendor)" no
+    expect "nomsc zram" eq "$(state zram)" yes
+    expect "nomsc cpufreq" eq "$(state cpufreq)" yes
+    rm -f "$root/usr/data/funeos/dev/nomsc"
+    again
+    expect "flag removed msc yes" eq "$(state msc)" yes
+    finish msc_flag
+}
+
+t_msc_tripped() {
+    mscroot msc_tripped
+    setfail 0
+    echo 2 > "$root/usr/data/funeos/kboot"
+    boot
+    expect "tripped vendor" eq "$(state vendor)" yes
+    expect "tripped msc no" eq "$(state msc)" no
+    mkroot msc_tripped
+    : > "$root/module_driver/soc_msc.ko"
+    mkdir -p "$root/module_driver/vendor"
+    : > "$root/module_driver/vendor/soc_msc.ko"
+    stub ubiattach 'exit 1'
+    boot
+    expect "data failed msc no" eq "$(state msc)" no
+    finish msc_tripped
+}
+
+t_msc_absent() {
+    mkroot msc_absent
+    boot
+    expect "no module msc no" eq "$(state msc)" no
+    : > "$root/module_driver/soc_msc.ko"
+    again
+    expect "stock module only msc no" eq "$(state msc)" no
+    rm -f "$root/module_driver/soc_msc.ko"
+    mkdir -p "$root/module_driver/vendor"
+    : > "$root/module_driver/vendor/soc_msc.ko"
+    again
+    expect "vendor copy only msc no" eq "$(state msc)" no
+    finish msc_absent
+}
+
+t_msc_kvendor() {
+    mscroot msc_kvendor
+    mkdir -p "$root/usr/data/funeos/dev"
+    : > "$root/usr/data/funeos/dev/kvendor"
+    boot
+    expect "kvendor vendor" eq "$(state vendor)" yes
+    expect "kvendor msc no" eq "$(state msc)" no
+    finish msc_kvendor
+}
+
+t_msc_strikes() {
+    local k want
+    mscroot msc_strikes
+    for k in 0 1 2 5 garbage; do
+        setfail $k
+        rm -f "$root/usr/data/funeos/kboot"
+        : > "$root/proc/mounts"
+        boot
+        want=yes
+        [[ $k == 2 || $k == 5 ]] && want=no
+        expect "mscfail $k msc $want" eq "$(state msc)" $want
+        expect "mscfail $k open set" eq "$(state vendor)" no
+        expect "mscfail $k zram" eq "$(state zram)" yes
+        expect "mscfail $k cpufreq" eq "$(state cpufreq)" yes
+        expect "mscfail $k kept" eq "$(mscfail)" $k
+    done
+    finish msc_strikes
+}
+
+t_msc_wait_seen() {
+    mscroot msc_wait_seen
+    setfail 1
+    boot
+    disk
+    : > "$root/ev/calls"
+    s14
+    expect "exit 0" eq "$rc" 0
+    expect "seen clears" eq "$(mscfail)" 0
+    expect "no kmsg" test ! -e "$root/dev/kmsg"
+    expect "no wait with the disk" eval '! called sleep'
+    rm -f "$root/usr/data/funeos/mscfail"
+    s14
+    expect "seen writes 0" eq "$(mscfail)" 0
+    finish msc_wait_seen
+}
+
+t_msc_wait_missing() {
+    mscroot msc_wait_missing
+    boot
+    : > "$root/ev/calls"
+    s14
+    expect "exit 0" eq "$rc" 0
+    expect "first strike" eq "$(mscfail)" 1
+    expect "waited 30 s" eq "$(grep -c '^sleep' "$root/ev/calls")" 30
+    expect "logged" kmsg "no mmcblk0 in 30 s, mscfail 1"
+    again
+    expect "one strike msc yes" eq "$(state msc)" yes
+    s14
+    expect "second strike" eq "$(mscfail)" 2
+    again
+    expect "two strikes msc no" eq "$(state msc)" no
+    expect "two strikes open set" eq "$(state vendor)" no
+    rm -f "$root/sys/devices/platform/md_ingenic,mmc.1/present"
+    setfail 0
+    again
+    s14
+    expect "no host counts" eq "$(mscfail)" 1
+    finish msc_wait_missing
+}
+
+t_msc_wait_nocard() {
+    mscroot msc_wait_nocard
+    setfail 1
+    present N
+    boot
+    s14
+    expect "exit 0" eq "$rc" 0
+    expect "no card keeps" eq "$(mscfail)" 1
+    expect "no kmsg" test ! -e "$root/dev/kmsg"
+    : > "$root/ev/calls"
+    stub sleep 'echo N > "$FUNEOS_ROOT/sys/devices/platform/md_ingenic,mmc.1/present"'
+    present Y
+    s14
+    expect "pulled while waiting keeps" eq "$(mscfail)" 1
+    expect "stopped at the pull" eq "$(grep -c '^sleep' "$root/ev/calls")" 1
+    finish msc_wait_nocard
+}
+
+t_msc_vendor_dead_card() {
+    mscroot msc_vendor_dead_card
+    setfail 2
+    boot
+    expect "struck off" eq "$(state msc)" no
+    s14
+    expect "exit 0" eq "$rc" 0
+    expect "dead on vendor clears" eq "$(mscfail)" 0
+    expect "no kmsg" test ! -e "$root/dev/kmsg"
+    again
+    expect "back on" eq "$(state msc)" yes
+    mkdir -p "$root/usr/data/funeos/dev"
+    : > "$root/usr/data/funeos/dev/nomsc"
+    setfail 1
+    disk
+    again
+    s14
+    expect "vendor boot with a disk keeps" eq "$(mscfail)" 1
+    present N
+    rm -rf "$root/sys/block/mmcblk0"
+    s14
+    expect "vendor boot no card keeps" eq "$(mscfail)" 1
+    finish msc_vendor_dead_card
+}
+
+t_msc_start() {
+    mscroot msc_start
+    boot
+    disk
+    s14 start
+    expect "exit 0" eq "$rc" 0
+    expect "background waiter clears" waitfail 0
+    rm -f "$root/tmp/funeos-kernel-state" "$root/usr/data/funeos/mscfail"
+    s14 start
+    expect "no state exit 0" eq "$rc" 0
+    /bin/sleep 0.3
+    expect "no state no waiter" eq "$(mscfail)" missing
+    finish msc_start
+}
+
+t_msc_load() {
+    local sh=$here/rootfs/module_driver/soc_msc.sh
+    mscroot msc_load
+    sed "s|/tmp/funeos-kernel-state|$root/tmp/funeos-kernel-state|" "$sh" > "$root/module_driver/soc_msc.sh"
+    loaded() {
+        : > "$root/ev/calls"
+        (cd "$root/module_driver" && run soc_msc.sh)
+        grep '^insmod ' "$root/ev/calls" | cut -d' ' -f2
+    }
+    boot
+    expect "msc yes loads the open module" eq "$(loaded)" ./soc_msc.ko
+    expect "stock params" called "insmod ./soc_msc.ko wifi_power_on=-1"
+    mkdir -p "$root/usr/data/funeos/dev"
+    : > "$root/usr/data/funeos/dev/nomsc"
+    again
+    expect "nomsc state" eq "$(state msc)" no
+    expect "nomsc loads vendor" eq "$(loaded)" vendor/soc_msc.ko
+    rm -f "$root/usr/data/funeos/dev/nomsc"
+    : > "$root/usr/data/funeos/dev/kvendor"
+    again
+    expect "kvendor loads vendor" eq "$(loaded)" vendor/soc_msc.ko
+    rm -f "$root/tmp/funeos-kernel-state"
+    expect "no state loads vendor" eq "$(loaded)" vendor/soc_msc.ko
+    echo 'msc yes ' > "$root/tmp/funeos-kernel-state"
+    expect "only the exact line opens" eq "$(loaded)" vendor/soc_msc.ko
+    printf 'vendor no\nmsc yes\n' > "$root/tmp/funeos-kernel-state"
+    expect "written msc yes loads the open module" eq "$(loaded)" ./soc_msc.ko
+    printf 'vendor no\nmsc no\n' > "$root/tmp/funeos-kernel-state"
+    expect "written msc no loads vendor" eq "$(loaded)" vendor/soc_msc.ko
+    printf 'vendor yes\n' > "$root/tmp/funeos-kernel-state"
+    expect "written vendor yes loads vendor" eq "$(loaded)" vendor/soc_msc.ko
+    finish msc_load
+}
+
+waitfail() {
+    local n
+    for n in $(seq 1 100); do
+        [[ $(mscfail) == "$1" ]] && return 0
+        /bin/sleep 0.05
+    done
+    return 1
+}
+
 olddir() {
     mkdir -p "$root/usr/data/flatdap/eq" "$root/usr/data/flatdap/bt/lib/bluetooth"
     echo "$1" > "$root/usr/data/flatdap/kboot"

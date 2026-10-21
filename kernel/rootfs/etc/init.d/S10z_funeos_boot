@@ -54,8 +54,10 @@ start() {
     vendor=no
     zram=no
     cpufreq=no
+    msc=no
     [ -e "$r/etc/init.d/S22_funeos_zram" ] && zram=yes
     [ -e "$r/module_driver/v1_cpufreq.ko" ] && cpufreq=yes
+    [ -e "$r/module_driver/soc_msc.ko" ] && [ -e "$r/module_driver/vendor/soc_msc.ko" ] && msc=yes
     if data; then
         migrate
         mount=mounted
@@ -64,6 +66,8 @@ start() {
         [ -e "$f/dev/kvendor" ] && vendor=yes
         zram=$(flag $zram nozram)
         cpufreq=$(flag $cpufreq nocpufreq)
+        msc=$(flag $msc nomsc)
+        [ "$(num "$f/mscfail")" -lt 2 ] || msc=no
     else
         mount=failed
     fi
@@ -72,6 +76,7 @@ start() {
         zram=no
         cpufreq=no
     fi
+    [ $vendor = no ] || msc=no
     {
         grep '^tree \|^sets ' "$r/etc/funeos-kernel" 2> /dev/null
         echo "kboot $kboot"
@@ -79,6 +84,7 @@ start() {
         echo "vendor $vendor"
         echo "zram $zram"
         echo "cpufreq $cpufreq"
+        echo "msc $msc"
     } > "$s.tmp" && mv -f "$s.tmp" "$s"
 }
 

@@ -18,3 +18,6 @@ audio-card	-	-	module_driver/x1600_tempotec_v1_sound_card.sh	kernel/rootfs/modul
 fb	soc_fb	module_driver/soc_fb.ko	module_driver/soc_fb.ko	out:modules/soc_fb.ko
 fb	-	-	module_driver/soc_fb.sh	kernel/rootfs/module_driver/soc_fb.sh
 fb	-	-	module_driver/lcd_st7789_8080_8bit.sh	kernel/rootfs/module_driver/lcd_st7789_8080_8bit.sh
+msc	soc_msc	module_driver/soc_msc.ko	module_driver/soc_msc.ko	out:modules/soc_msc.ko
+msc	-	-	module_driver/soc_msc.sh	kernel/rootfs/module_driver/soc_msc.sh
+msc	-	-	etc/init.d/S14_funeos_msc	kernel/rootfs/etc/init.d/S14_funeos_msc

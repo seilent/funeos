@@ -2027,7 +2027,7 @@ SettingsInfo App::settings_info() const
         i.card_checking = sys_->card_checking();
     }
     i.usb_dac = usb_dac_on();
-    i.jack_out = jack_out_;
+    i.jack_out = jack_ == JackState::Out;
     i.sleep = sleep_facts_.flag;
     std::shared_ptr<const Snapshot> lib = hub_.library();
     i.songs = lib ? (int)lib->tracks() : 0;
@@ -6974,6 +6974,19 @@ void App::set_phone_paused(int64_t at)
     pause_at_ = at;
     if (stall_play_ >= 0)
         stall_drop();
+}
+
+void App::jack_edge(JackState s, int64_t now)
+{
+    now_ = now;
+    JackState was = jack_;
+    jack_ = s;
+    if (was != JackState::In || s != JackState::Out)
+        return;
+    if (phone_.active)
+        bt_post(BtCommand::Player, "", "Pause");
+    else if (player_ && !bt_sending_ && !bt_holding_)
+        player_->pause();
 }
 
 void App::set_bt_sending(bool sending)

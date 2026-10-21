@@ -20,6 +20,7 @@
 #include "../bt/guard.h"
 #include "../link/library.h"
 #include "../link/server.h"
+#include "../sys/jackwatch.h"
 #include "../sys/sleeprun.h"
 #include "btpage.h"
 #include "btstate.h"
@@ -180,6 +181,7 @@ public:
     void link_update_ready(int64_t now);
     void link_ask_done(const LinkAnswer& a, int64_t now);
     void set_bt_sending(bool sending);
+    void set_bt_holding(bool holding) { bt_holding_ = holding; }
     void set_phone_paused(int64_t at);
     const BtPhone& phone() const { return phone_; }
     BtArtTarget art_target();
@@ -275,7 +277,7 @@ public:
         binary_ = std::move(binary);
         root_ = std::move(root);
     }
-    void set_jack(bool out) { jack_out_ = out; }
+    void jack_edge(JackState s, int64_t now);
     void set_led(bool writable) { led_ok_ = writable; }
     LedState led_state() const;
     void set_clock(std::function<int64_t()> wall, std::function<bool(int64_t)> set)
@@ -850,7 +852,7 @@ private:
     Prefs local_prefs_;
     uint32_t prefs_rev_ = 0;
     std::string version_, binary_, root_;
-    bool jack_out_ = false;
+    JackState jack_ = JackState::Unknown;
     bool restart_ = false;
     std::function<int64_t()> wall_;
     std::function<bool(int64_t)> set_clock_;
@@ -898,7 +900,7 @@ private:
     std::string bind_;
     BtTap tap_;
     BtModel bt_;
-    bool bt_present_ = false, bt_sending_ = false, bt_glyph_ = false, bt_lost_ = false;
+    bool bt_present_ = false, bt_sending_ = false, bt_holding_ = false, bt_glyph_ = false, bt_lost_ = false;
     bool force_scope_ = false, scope_sent_ = false, was_playing_ = false, output_sent_ = true;
     BtPhone phone_;
     uint32_t phone_forgets_ = 0;

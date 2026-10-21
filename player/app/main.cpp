@@ -18,7 +18,6 @@
 #include <unistd.h>
 #include <vector>
 
-#include "../audio/src/jack.h"
 #include "../board/board.h"
 #include "../bt/bt.h"
 #include "../bt/btart.h"
@@ -37,6 +36,7 @@
 #include "../link/server.h"
 #include "../net/wifi.h"
 #include "../sys/backlight.h"
+#include "../sys/jackwatch.h"
 #include "../sys/led.h"
 #include "../sys/memgate.h"
 #include "../sys/rtc.h"
@@ -1321,7 +1321,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 pr.output = OutputPref::Bluetooth;
                 shot_prefs.set(pr, 0);
                 app.set_prefs(&shot_prefs);
-                app.set_jack(true);
+                app.jack_edge(JackState::Out, 0);
             }
             if (which == "sleep999")
                 acts.push_back({at - 100, [&app](int t) { app.start_sleep(999, t); }});
@@ -3548,11 +3548,11 @@ int main(int argc, char** argv)
     prefs.attach(&persist, dirs.data);
     prefs.load();
     set_size(prefs.get().size == UiSize::Large);
-    fa::Headset headset;
-    bool jack = headset.open(env("FUNEOS_JACK", "/sys/class/switch/headset/state"));
-    if (headset.fd() >= 0)
-        watch(headset.fd());
-    player.start_volume(jack && headset.state() == 1, prefs.get().power_on_volume, prefs.get().max_volume,
+    JackWatch jack;
+    jack.open(env("FUNEOS_JACK", "/sys/class/switch/headset/state"));
+    if (jack.fd() >= 0)
+        watch(jack.fd());
+    player.start_volume(jack.state() == JackState::In, prefs.get().power_on_volume, prefs.get().max_volume,
                         (int)prefs.get().output_gain);
     player.set_dsd_output(prefs.get().dsd_output);
     if (!null_sink)
@@ -3685,7 +3685,7 @@ int main(int argc, char** argv)
     app.set_wifi(wifi.get());
     app.set_about(FUNEOS_VERSION, exe_path(), dirs.root);
     app.set_dev_keyboard(access((dev_dir + "/kbd").c_str(), F_OK) == 0);
-    app.set_jack(jack && headset.state() == 0);
+    app.jack_edge(jack.state(), start_ms);
     app.set_rescan([&library] { library.rescan(); });
     if (sys)
         app.set_card_gen([&library] { return library.card_gen(); });
@@ -3894,9 +3894,8 @@ int main(int argc, char** argv)
                     if (afd >= 0)
                         watch(afd);
                 }
-                if (jack && headset.reread() && headset.state() == 0)
-                    player.pause();
-                app.set_jack(jack && headset.state() == 0);
+                if (jack.reread())
+                    app.jack_edge(jack.state(), nms);
                 if (engine && engine->xruns() != xruns_seen) {
                     xruns_seen = engine->xruns();
                     printf("funeos: xruns %u\n", xruns_seen);
@@ -3928,10 +3927,9 @@ int main(int argc, char** argv)
                     volume_seen = player.volume();
                     log_info("funeos: volume %d\n", volume_seen);
                 }
-            } else if (fd == headset.fd()) {
-                if (headset.handle() && headset.state() == 0)
-                    player.pause();
-                app.set_jack(jack && headset.state() == 0);
+            } else if (fd == jack.fd()) {
+                if (jack.handle())
+                    app.jack_edge(jack.state(), nms);
             } else if (fd == library.event_fd()) {
                 std::vector<uint32_t> newest;
                 std::shared_ptr<const Folders> folders;
@@ -4031,6 +4029,7 @@ int main(int argc, char** argv)
             bt_link.set_transport_blocked(app.dac_held());
             bt_link.poll(nms);
             app.set_bt_sending(bt_link.sending());
+            app.set_bt_holding(bt_link.holding());
             app.set_phone_paused(bt_link.paused_at());
         }
         app.set_idle_hold(uac.live() || (sys && sys->external_power()));
@@ -4131,6 +4130,8 @@ int main(int argc, char** argv)
                 int64_t t = now_ns() / 1000000;
                 if (w.end == SleepEnd::Other)
                     in.after_wake(t);
+                if (w.end != SleepEnd::None && jack.reread())
+                    app.jack_edge(jack.state(), t);
                 app.sleep_woke(w, w.end == SleepEnd::Rtc && sys->cable(), alarm_timer, t);
                 if (w.end != SleepEnd::None)
                     sleep_menu = false;

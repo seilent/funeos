@@ -116,6 +116,7 @@ public:
         UsbFeedback,
         UsbOutput,
         OutputPriority,
+        Scrobble,
         ExportSettings,
         ImportSettings,
         Count

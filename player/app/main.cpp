@@ -1309,7 +1309,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 {"size", K::Size},               {"whenidle", K::WhenIdle},   {"led", K::Led},   {"volume", K::VolumeStep},
                 {"output", K::Output},           {"outputbt", K::Output},     {"phoneapp", K::Companion},
                 {"codec", K::BtCodec},           {"gain", K::Gain},           {"dsdoutput", K::DsdOutput},
-                {"width", K::Width},             {"priority", K::OutputPriority},
+                {"width", K::Width},             {"priority", K::OutputPriority}, {"scrobble", K::Scrobble},
             };
             K k = K::None;
             for (const auto& e : keys)
@@ -1569,6 +1569,12 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             app.set_prefs(&shot_prefs);
             if (which == "headphones" || which == "outputbt")
                 app.jack_edge(JackState::Out, 0);
+        } else if (how == "scrobble") {
+            Prefs pr = shot_prefs.get();
+            pr.scrobble = Scrobble::Card;
+            shot_prefs.set(pr, 0);
+            app.set_prefs(&shot_prefs);
+            acts.push_back({at, [&app](int t) { app.settings_page().focus_on(K::Scrobble, t); }});
         } else if (how == "bottom") {
             at = knob(at, 30);
         } else if (how == "pivot") {
@@ -3306,7 +3312,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N[:play]]], "
                         "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
-                        "settings:MS[:N|edit[:N]|editkey:ROW[:N]|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
+                        "settings:MS[:N|edit[:N]|editkey:ROW[:N]|scrobble|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
                         "playlists:MS[:N|sheet|none], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play], history:MS[:N[:play]|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs[:play]]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]]], props:MS:DIR[+DIR...][:row|np], "

@@ -281,6 +281,8 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         d.flags = {flag::readOnly, flag::boardOnly};
         return d;
     }
+    case K::Scrobble:
+        return words("scrobble", kind::choice, true, {"phone", "card", "off"}, {"PHONE", "CARD LOG", "OFF"});
     case K::About:
         return fixed("about", kind::info, {flag::readOnly});
     default:

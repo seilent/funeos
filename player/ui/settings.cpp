@@ -198,6 +198,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Size:
     case Key::UsbMode:
     case Key::Companion:
+    case Key::Scrobble:
         return true;
     default:
         return false;
@@ -346,6 +347,7 @@ void SettingsPage::build(int64_t now, Key keep)
         row(Key::Companion, "phone app", prefs_.companion ? "on" : "off", false);
     if (board::kCompanionCleared && prefs_.companion)
         row(Key::CompanionPair, "pair phone app", "", true);
+    row(Key::Scrobble, "scrobble", scrobble_shown(prefs_.scrobble), false);
     if (info_.kbd_test)
         row(Key::KeyboardTest, "keyboard test", "", true);
     row(Key::About, "about", info_.version, true);
@@ -693,6 +695,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::UsbFeedback:
     case Key::UsbOutput:
     case Key::OutputPriority:
+    case Key::Scrobble:
         return RowKind::Draft;
     case Key::Balance:
         return RowKind::Step;
@@ -721,6 +724,7 @@ std::vector<int> SettingsPage::codes(Key k) const
         n = fa::kXfeedPresets + 1;
         break;
     case Key::OutputPriority:
+    case Key::Scrobble:
     case Key::Replaygain:
     case Key::PlayThrough:
     case Key::Resume:
@@ -834,6 +838,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.usb_output;
     case Key::OutputPriority:
         return (int)p.output_priority;
+    case Key::Scrobble:
+        return (int)p.scrobble;
     case Key::Dre:
         return p.dre;
     case Key::AutoNp:
@@ -939,6 +945,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::OutputPriority:
         p.output_priority = (OutputPriority)v;
+        break;
+    case Key::Scrobble:
+        p.scrobble = (Scrobble)v;
         break;
     case Key::DsdOutput:
         p.dsd_output = (DsdOutput)v;

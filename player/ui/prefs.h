@@ -28,6 +28,7 @@ enum class OutputGain : uint8_t { Low = 0, Mid = 1, High = 3 };
 enum class DsdOutput : uint8_t { Dop, Pcm };
 enum class UsbOutput : uint8_t { Headphones, Bluetooth };
 enum class OutputPriority : uint8_t { Newest, Headphones, Bluetooth };
+enum class Scrobble : uint8_t { Phone, Card, Off };
 constexpr int kWidths[] = {100, 50, 75, 125, 150, 200};
 
 struct Prefs {
@@ -77,6 +78,7 @@ struct Prefs {
     PlayKey play_key = PlayKey::NowPlaying;
     bool companion = false;
     std::string companion_phone;
+    Scrobble scrobble = Scrobble::Phone;
     UiSize size = UiSize::Standard;
 
     bool operator==(const Prefs& o) const
@@ -93,7 +95,8 @@ struct Prefs {
                dre == o.dre && output_gain == o.output_gain && led == o.led && dsd_output == o.dsd_output && balance == o.balance &&
                max_volume == o.max_volume && power_on_volume == o.power_on_volume && replaygain == o.replaygain && crossfade_s == o.crossfade_s &&
                crossfeed == o.crossfeed && width == o.width && resume == o.resume && auto_np == o.auto_np && play_key == o.play_key &&
-               companion == o.companion && companion_phone == o.companion_phone && size == o.size;
+               companion == o.companion && companion_phone == o.companion_phone && scrobble == o.scrobble &&
+               size == o.size;
     }
     bool operator!=(const Prefs& o) const { return !(*this == o); }
 };
@@ -111,6 +114,8 @@ const char* gain_word(OutputGain g);
 const char* usb_output_word(const Prefs& p, bool headset);
 const char* priority_word(OutputPriority v);
 const char* priority_shown(OutputPriority v);
+const char* scrobble_word(Scrobble v);
+const char* scrobble_shown(Scrobble v);
 bool output_bt(const Prefs& p, bool jack_in);
 const char* led_word(LedLevel l);
 void gain_raise(Prefs& p, const Prefs& before);

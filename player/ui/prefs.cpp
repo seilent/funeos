@@ -132,6 +132,18 @@ const char* priority_word(OutputPriority v)
     return w[(int)v];
 }
 
+const char* scrobble_word(Scrobble v)
+{
+    static const char* const w[] = {"phone", "card", "off"};
+    return w[(int)v];
+}
+
+const char* scrobble_shown(Scrobble v)
+{
+    static const char* const w[] = {"phone", "card log", "off"};
+    return w[(int)v];
+}
+
 const char* priority_shown(OutputPriority v)
 {
     static const char* const w[] = {"newest", "jack", "bluetooth"};
@@ -229,6 +241,7 @@ std::string prefs_text(const Prefs& p)
     kv("crossfeed", kCrossfeeds[(int)p.crossfeed]);
     kv("stereoWidth", p.width == kWidths[0] ? "off" : std::to_string(p.width));
     kv("companion", p.companion ? "on" : "off");
+    kv("scrobble", scrobble_word(p.scrobble));
     if (!p.bt_last_phone.empty())
         kv("btLastPhone", p.bt_last_phone);
     if (!p.bt_last_phone_name.empty())
@@ -315,6 +328,10 @@ Prefs parse_prefs(const std::string& text)
         } else if (k == "companion") {
             if (v == "on" || v == "off")
                 p.companion = v == "on";
+        } else if (k == "scrobble") {
+            for (Scrobble x : {Scrobble::Phone, Scrobble::Card, Scrobble::Off})
+                if (v == scrobble_word(x))
+                    p.scrobble = x;
         } else if (k == "lockKnob" || k == "inlineRemote") {
             if (v == "on" || v == "off")
                 (k == "lockKnob" ? p.lock_knob : p.remote) = v == "on";

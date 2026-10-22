@@ -92,6 +92,7 @@ const char* sleep_block_name(SleepBlock b);
 constexpr int64_t kSleepAfterMs = 60000;
 constexpr int64_t kSleepAlarmFloorMs = 15000;
 constexpr int64_t kEqWaitMs = 3000;
+constexpr int64_t kJackSettleMs = 500;
 constexpr const char* kFavsUnreadable = "favorites not readable";
 constexpr const char* kCardUnavailable = "card not available";
 constexpr const char* kEqNotFound = "eq not found";
@@ -134,6 +135,7 @@ public:
     bool usb_dac_scope() const;
     bool usb_dac_on() const;
     bool bt_wired() const;
+    OutputPref output_effective() const;
     bool dac_held() const;
     void media_key(const Event& e, int64_t now);
     PairPage& pair_page() { return pair_page_; }
@@ -282,6 +284,7 @@ public:
         root_ = std::move(root);
     }
     void jack_edge(JackState s, int64_t now);
+    void jack_wake(JackState s, int64_t now);
     void set_led(bool writable) { led_ok_ = writable; }
     LedState led_state() const;
     void set_clock(std::function<int64_t()> wall, std::function<bool(int64_t)> set)
@@ -687,7 +690,10 @@ private:
     void bt_want(bool page);
     void post_output();
     OutputPref output_committed() const;
+    bool jack_first(bool in, bool pick) const;
+    void settle_jack();
     void headset_tap(const BtCommand& c);
+    void headset_edges(const BtModel& m);
     bool art_gated(int64_t now) const;
     void bt_stall(int64_t now);
     void stall_drop();
@@ -869,7 +875,10 @@ private:
     Prefs local_prefs_;
     uint32_t prefs_rev_ = 0;
     std::string version_, binary_, root_;
-    JackState jack_ = JackState::Unknown;
+    JackState jack_ = JackState::Unknown, jack_settled_ = JackState::Unknown;
+    int64_t jack_at_ = -1;
+    bool newest_jack_ = false, pick_up_ = false, pick_gone_ = false;
+    std::string pick_path_;
     bool restart_ = false;
     std::function<int64_t()> wall_;
     std::function<bool(int64_t)> set_clock_;

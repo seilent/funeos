@@ -159,6 +159,7 @@ bool SettingsPage::editable(const SRow& r) const
         return false;
     switch (r.key) {
     case Key::Output:
+    case Key::OutputPriority:
     case Key::VolumeStep:
     case Key::MaxVolume:
     case Key::PowerOnVolume:
@@ -261,6 +262,8 @@ void SettingsPage::build(int64_t now, Key keep)
     if (prefs_.output == OutputPref::Bluetooth && info_.headset)
         ov = "bluetooth";
     row(Key::Output, "output", ov, false);
+    if ((editing_ && edit_key_ == Key::Output ? original_.output : prefs_.output) == OutputPref::Auto)
+        row(Key::OutputPriority, "output priority", priority_word(prefs_.output_priority), false);
     row(Key::VolumeStep, "volume step", std::to_string(prefs_.volume_step) + "%", false);
     row(Key::MaxVolume, "max volume", std::to_string(prefs_.max_volume), false);
     row(Key::PowerOnVolume, "power on volume",
@@ -676,6 +679,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::Companion:
     case Key::UsbFeedback:
     case Key::UsbOutput:
+    case Key::OutputPriority:
         return RowKind::Draft;
     case Key::Balance:
         return RowKind::Step;
@@ -703,6 +707,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::Crossfeed:
         n = fa::kXfeedPresets + 1;
         break;
+    case Key::OutputPriority:
     case Key::Replaygain:
     case Key::PlayThrough:
     case Key::Resume:
@@ -814,6 +819,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.usb_feedback;
     case Key::UsbOutput:
         return (int)p.usb_output;
+    case Key::OutputPriority:
+        return (int)p.output_priority;
     case Key::Dre:
         return p.dre;
     case Key::AutoNp:
@@ -916,6 +923,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::UsbOutput:
         p.usb_output = (UsbOutput)v;
+        break;
+    case Key::OutputPriority:
+        p.output_priority = (OutputPriority)v;
         break;
     case Key::DsdOutput:
         p.dsd_output = (DsdOutput)v;

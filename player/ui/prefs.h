@@ -27,10 +27,12 @@ enum class WhenIdle : uint8_t { PowerOff, Sleep };
 enum class OutputGain : uint8_t { Low = 0, Mid = 1, High = 3 };
 enum class DsdOutput : uint8_t { Dop, Pcm };
 enum class UsbOutput : uint8_t { Headphones, Bluetooth };
+enum class OutputPriority : uint8_t { Newest, Headphones, Bluetooth };
 constexpr int kWidths[] = {100, 50, 75, 125, 150, 200};
 
 struct Prefs {
     OutputPref output = OutputPref::Auto;
+    OutputPriority output_priority = OutputPriority::Headphones;
     int volume_step = (int)(tok::volume_stepDefault >> kFxBits);
     int accent_hue = (int)(tok::accent_hueDefault >> kFxBits);
     int brightness = (int)(tok::settings_brightnessDefault >> kFxBits);
@@ -79,7 +81,7 @@ struct Prefs {
 
     bool operator==(const Prefs& o) const
     {
-        return output == o.output && volume_step == o.volume_step && accent_hue == o.accent_hue && brightness == o.brightness &&
+        return output == o.output && output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && brightness == o.brightness &&
                saver_s == o.saver_s && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle &&
                lock_knob == o.lock_knob && off_keys == o.off_keys && remote == o.remote && play_through == o.play_through &&
                clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && saver_lyrics == o.saver_lyrics && saver_drift == o.saver_drift && quickplay == o.quickplay &&
@@ -107,6 +109,8 @@ const char* play_through_word(PlayThrough m);
 const char* resume_word(Resume m);
 const char* gain_word(OutputGain g);
 const char* usb_output_word(const Prefs& p, bool headset);
+const char* priority_word(OutputPriority v);
+bool output_bt(const Prefs& p, bool jack_in);
 const char* led_word(LedLevel l);
 void gain_raise(Prefs& p, const Prefs& before);
 std::vector<BtCodec> codec_steps(BtRole r);

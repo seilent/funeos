@@ -1587,6 +1587,7 @@ void BtCore::run_boot(int64_t now)
 
 void BtCore::run_start(Kind k, const std::string& target, int64_t at, int64_t now)
 {
+    user_connect_.clear();
     uint32_t call = run_.active && run_.target == target ? run_.call : 0;
     run_ = Run();
     run_.active = true;
@@ -1639,6 +1640,7 @@ void BtCore::want(int64_t now)
         return;
     want_at_ = now;
     allowed_headset_ = h;
+    user_connect_.clear();
     if (run_.active && run_.target == h) {
         run_.event = true;
         run_.held_at = run_.at;
@@ -1851,6 +1853,7 @@ void BtCore::set_role(BtRole r, const std::string& target, int64_t now)
 void BtCore::connect(const std::string& path, int64_t now)
 {
     BtDevice* d = dev(path);
+    user_connect_ = path;
     if ((!d || has(d->uuids, kBtSinkUuid)) && keep(Kept::Connect, path))
         return;
     if (!d || refused("connect"))
@@ -2086,6 +2089,9 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
     if (d.connected && !was_conn) {
         d.connected_at = now;
         d.checked = false;
+        d.by_run = run_.active && run_.target == d.path && user_connect_ != d.path;
+        if (user_connect_ == d.path)
+            user_connect_.clear();
         if (run_.active && run_.call && d.path == run_.target)
             run_.acl = true;
         if (sink_gated() && !candidate(d))
@@ -2093,6 +2099,7 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
     }
     if (!d.connected) {
         d.connected_at = -1;
+        d.by_run = false;
         d.avrcp = false;
         d.checked = false;
     }

@@ -115,6 +115,7 @@ public:
         CheckCard,
         UsbFeedback,
         UsbOutput,
+        OutputPriority,
         ExportSettings,
         ImportSettings,
         Count

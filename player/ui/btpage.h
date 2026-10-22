@@ -43,6 +43,7 @@ public:
     void open(int pivot, int64_t now);
     void set_scratch(Surface s) { scratch_ = s; }
     void set_visible(bool v) { visible_ = v; }
+    void set_jack_first(bool on, int64_t now);
     Act event(const Event& e, int64_t now);
     bool play_key();
     bool prev_key();
@@ -168,7 +169,7 @@ private:
     BtWindow shown_window_ = BtWindow::None;
     bool shown_switching_ = false, shown_down_ = false, rows_changed_ = true, visible_ = false;
     std::string shown_name_;
-    bool dirty_ = true, retry_ = false;
+    bool dirty_ = true, retry_ = false, jack_first_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
     bool touch_down_ = false, touch_list_ = false;

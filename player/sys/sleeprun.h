@@ -21,6 +21,7 @@ public:
     virtual void heartbeat() = 0;
     virtual bool input_pending() = 0;
     virtual int battery() = 0;
+    virtual void woke() {}
 };
 
 using CountRead = std::function<bool(const std::string& path, std::string& out)>;

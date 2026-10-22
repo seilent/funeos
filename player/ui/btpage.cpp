@@ -149,6 +149,14 @@ void BtPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
     shown_name_ = name_;
 }
 
+void BtPage::set_jack_first(bool on, int64_t now)
+{
+    if (on == jack_first_)
+        return;
+    jack_first_ = on;
+    build(now);
+}
+
 void BtPage::build(int64_t now)
 {
     if (phone_.connected) {
@@ -186,7 +194,7 @@ void BtPage::build(int64_t now)
         bool open = false;
         for (const BtPcm& c : m_.pcms)
             open = open || (c.device == d.path && c.transport == "A2DP-source" && c.opened);
-        h.state = open ? "audio active" : h.connected ? "connected" : "disconnected";
+        h.state = open ? "audio active" : h.connected ? "connected" : jack_first_ ? "headphones in" : "disconnected";
         heads.push_back(h);
     }
     std::stable_sort(heads.begin(), heads.end(), [](const HRow& a, const HRow& b) { return lower(a.name) < lower(b.name); });

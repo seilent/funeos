@@ -93,6 +93,7 @@ void SleepRun::bt_suspended(bool ok)
 
 void SleepRun::finish()
 {
+    p_.woke();
     if (posted_)
         p_.bt_post(false);
     posted_ = false;

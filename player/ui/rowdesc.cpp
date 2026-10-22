@@ -110,6 +110,9 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
     switch (k) {
     case K::Output:
         return words("output", kind::choice, true, {"auto", "headphones", "bluetooth"}, {"AUTO", "HEADPHONES", "BLUETOOTH"});
+    case K::OutputPriority:
+        return words("outputPriority", kind::choice, true, {"newest", "headphones", "bluetooth"},
+                     {"NEWEST", "HEADPHONES", "BLUETOOTH"});
     case K::VolumeStep:
         return steps("volumeStep", k, [](int v) { return std::to_string(v) + "%"; });
     case K::MaxVolume:

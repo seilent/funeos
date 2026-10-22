@@ -126,6 +126,19 @@ const char* usb_output_word(const Prefs& p, bool headset)
     return headset ? "bluetooth" : "bluetooth (not present)";
 }
 
+const char* priority_word(OutputPriority v)
+{
+    static const char* const w[] = {"newest", "headphones", "bluetooth"};
+    return w[(int)v];
+}
+
+bool output_bt(const Prefs& p, bool jack_in)
+{
+    if (p.output != OutputPref::Auto)
+        return p.output == OutputPref::Bluetooth;
+    return !jack_in || p.output_priority != OutputPriority::Headphones;
+}
+
 void gain_raise(Prefs& p, const Prefs& before)
 {
     int raise = full_scale_n((int)p.output_gain) - full_scale_n((int)before.output_gain);
@@ -150,6 +163,7 @@ std::string prefs_text(const Prefs& p)
     std::string o;
     auto kv = [&](const char* k, const std::string& v) { o += std::string(k) + "=" + v + "\n"; };
     kv("output", kOutputs[(int)p.output]);
+    kv("outputPriority", priority_word(p.output_priority));
     kv("volumeStep", std::to_string(p.volume_step));
     kv("accentHue", std::to_string(p.accent_hue));
     kv("brightness", std::to_string(p.brightness));
@@ -264,6 +278,10 @@ Prefs parse_prefs(const std::string& text)
             for (int i = 0; i < 3; i++)
                 if (v == kOutputs[i])
                     p.output = (OutputPref)i;
+        } else if (k == "outputPriority") {
+            for (OutputPriority o : {OutputPriority::Newest, OutputPriority::Headphones, OutputPriority::Bluetooth})
+                if (v == priority_word(o))
+                    p.output_priority = o;
         } else if (k == "eqHeadphones" || k == "eqBluetooth") {
             if (!v.empty() && v.find('\n') == std::string::npos)
                 p.eq[k == "eqBluetooth"] = v;

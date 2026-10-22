@@ -1309,7 +1309,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 {"size", K::Size},               {"whenidle", K::WhenIdle},   {"led", K::Led},   {"volume", K::VolumeStep},
                 {"output", K::Output},           {"outputbt", K::Output},     {"phoneapp", K::Companion},
                 {"codec", K::BtCodec},           {"gain", K::Gain},           {"dsdoutput", K::DsdOutput},
-                {"width", K::Width},
+                {"width", K::Width},             {"priority", K::OutputPriority},
             };
             K k = K::None;
             for (const auto& e : keys)
@@ -1545,6 +1545,21 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 key(at, Ev::KnobSelect);
             else if (m == "checking")
                 acts.push_back({at, [&](int) { shot_sys.card_check = true; }});
+        } else if (how == "priority") {
+            std::string which = f.size() > 3 ? f[3] : "";
+            Prefs pr = shot_prefs.get();
+            if (which == "newest")
+                pr.output_priority = OutputPriority::Newest;
+            else if (which == "bluetooth")
+                pr.output_priority = OutputPriority::Bluetooth;
+            else if (which == "headphones")
+                pr.output = OutputPref::Headphones;
+            else if (which == "outputbt")
+                pr.output = OutputPref::Bluetooth;
+            shot_prefs.set(pr, 0);
+            app.set_prefs(&shot_prefs);
+            if (which == "headphones" || which == "outputbt")
+                app.jack_edge(JackState::Out, 0);
         } else if (how == "bottom") {
             at = knob(at, 30);
         } else if (how == "pivot") {
@@ -2725,6 +2740,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 fl = {"headphones"};
             }
             model(0, has(fl, "pulse") ? std::vector<std::string>{"none"} : fl);
+            if (has(fl, "jackin"))
+                acts.push_back({0, [&app](int t) { app.jack_edge(JackState::In, t); }});
             if (has(fl, "aptx") || has(fl, "ldac")) {
                 Prefs pr = shot_prefs.get();
                 if (has(fl, "aptx"))
@@ -2788,6 +2805,16 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             int at = now_playing(1, 1) + 1000;
             model(at, in ? std::vector<std::string>{"active"} : std::vector<std::string>{});
             end = at + ms;
+        } else if (kind == "btwired") {
+            model(0, {"headphones", "active"});
+            acts.push_back({0, [&app](int t) { app.jack_edge(JackState::Out, t); }});
+            int at = now_playing(1, 1) + 1000;
+            acts.push_back({at - 500, [&app](int) { app.set_bt_sending(true); }});
+            acts.push_back({at, [&app](int t) {
+                                app.jack_edge(JackState::In, t);
+                                app.set_bt_sending(false);
+                            }});
+            end = at + (int)kJackSettleMs + ms;
         } else if (kind == "bttoast") {
             app.force_bt_scope(true);
             model(500, {});
@@ -3357,6 +3384,12 @@ struct RunPorts : SleepPorts {
         return !fds.empty() && poll(fds.data(), fds.size(), 0) > 0;
     }
     int battery() override { return sys ? sys->battery_capacity() : -1; }
+    void woke() override
+    {
+        if (on_woke)
+            on_woke();
+    }
+    std::function<void()> on_woke;
 };
 
 int run_scan(int argc, char** argv)
@@ -3618,7 +3651,7 @@ int main(int argc, char** argv)
         bo.settings.last_phone = bt_path(pp.bt_last_phone);
         bo.settings.last_phone_name = pp.bt_last_phone_name;
         bo.settings.live = bt_scope;
-        bo.settings.output_bt = pp.output != OutputPref::Headphones;
+        bo.settings.output_bt = output_bt(pp, jack.state() == JackState::In);
         bo.settings.last_headset = bt_path(pp.bt_last_headset);
         bo.settings.companion = pp.companion;
         bo.settings.companion_phone = bt_path(pp.companion_phone);
@@ -3722,11 +3755,11 @@ int main(int argc, char** argv)
         app.eq_store().hold(true);
     app.set_prefs(&prefs);
     app.force_bt_scope(bt_scope);
+    app.jack_edge(jack.state(), start_ms);
     app.set_bt(bt.get(), board::kBtCleared);
     app.set_wifi(wifi.get());
     app.set_about(FUNEOS_VERSION, exe_path(), dirs.root);
     app.set_dev_keyboard(access((dev_dir + "/kbd").c_str(), F_OK) == 0);
-    app.jack_edge(jack.state(), start_ms);
     app.set_rescan([&library] { library.rescan(); });
     if (sys)
         app.set_card_gen([&library] { return library.card_gen(); });
@@ -3782,6 +3815,10 @@ int main(int argc, char** argv)
         ports.mk = &mk;
         ports.in = &in;
         ports.sys = sys.get();
+        ports.on_woke = [&] {
+            if (jack.reread())
+                app.jack_wake(jack.state(), now_ns() / 1000000);
+        };
         sleeper = std::make_unique<Sleeper>(SleepPaths::at(env("FUNEOS_SYS_ROOT", ""), dirs.data, dev_dir), sleep_io);
         SleepLatch l = sleeper->check_last(sys->battery_capacity());
         if (l == SleepLatch::Once || l == SleepLatch::Hung)
@@ -4171,8 +4208,6 @@ int main(int argc, char** argv)
                 int64_t t = now_ns() / 1000000;
                 if (w.end == SleepEnd::Other)
                     in.after_wake(t);
-                if (w.end != SleepEnd::None && jack.reread())
-                    app.jack_edge(jack.state(), t);
                 app.sleep_woke(w, w.end == SleepEnd::Rtc && sys->cable(), alarm_timer, t);
                 if (w.end != SleepEnd::None)
                     sleep_menu = false;

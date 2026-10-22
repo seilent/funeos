@@ -1868,6 +1868,8 @@ void App::apply_prefs(const Prefs& in, int64_t now)
     if (p.usb_mode == UsbMode::Audio)
         p.usb_mode = prefs().usb_mode;
     bool was = prefs().companion, feedback = prefs().usb_feedback;
+    if (p.output_priority == OutputPriority::Newest && prefs().output_priority != OutputPriority::Newest)
+        newest_jack_ = !bt_sending_ && !bt_holding_;
     if (p != prefs())
         prefs_rev_++;
     if (prefs_)
@@ -1950,8 +1952,31 @@ bool App::usb_dac_on() const
 
 bool App::bt_wired() const
 {
-    return output_committed() == OutputPref::Headphones ||
-           ((usb_dac_on() || usb_dac_.feeding) && prefs().usb_output != UsbOutput::Bluetooth);
+    OutputPref o = output_committed();
+    if (o == OutputPref::Headphones)
+        return true;
+    if (usb_dac_on() || usb_dac_.feeding)
+        return prefs().usb_output != UsbOutput::Bluetooth;
+    if (o != OutputPref::Auto)
+        return false;
+    bool in = jack_ == JackState::In || jack_settled_ == JackState::In;
+    bool pick = !pick_path_.empty() && (!pick_gone_ || bt_sending_ || bt_holding_);
+    if (jack_first(in, pick))
+        return true;
+    return prefs().output_priority == OutputPriority::Newest && in && newest_jack_;
+}
+
+bool App::jack_first(bool in, bool pick) const
+{
+    if (!in || pick || output_committed() != OutputPref::Auto || prefs().output_priority != OutputPriority::Headphones)
+        return false;
+    return !((usb_dac_on() || usb_dac_.feeding) && prefs().usb_output == UsbOutput::Bluetooth);
+}
+
+OutputPref App::output_effective() const
+{
+    bool pick = !pick_path_.empty() && !pick_gone_;
+    return jack_first(jack_settled_ == JackState::In, pick) ? OutputPref::Headphones : output_committed();
 }
 
 void App::media_key(const Event& e, int64_t now)
@@ -5479,7 +5504,16 @@ void App::wifi_model(const WifiModel& m, int64_t now)
 
 void App::tick(int64_t now)
 {
+    now_ = now;
+    if (jack_at_ >= 0 && now - jack_at_ >= kJackSettleMs)
+        settle_jack();
+    if (pick_gone_ && !bt_sending_ && !bt_holding_)
+        pick_path_.clear();
+    if (pick_path_.empty())
+        pick_up_ = pick_gone_ = false;
     post_output();
+    bt_page_.set_jack_first(output_committed() != OutputPref::Headphones && output_effective() == OutputPref::Headphones,
+                            now);
     if (eq_waiting_ && eq_wait_at_ < 0) {
         eq_wait_at_ = now;
     } else if (eq_waiting_ && now - eq_wait_at_ >= kEqWaitMs && player_) {
@@ -5707,6 +5741,8 @@ int64_t App::wake_at() const
     }
     if (prefs_)
         take(prefs_->due());
+    if (jack_at_ >= 0)
+        take(jack_at_ + kJackSettleMs);
     if (held_play_)
         take(guard_.deadline());
     if (bt_.window != BtWindow::None)
@@ -7004,7 +7040,7 @@ void App::set_bt(BtSend* s, bool page)
 {
     bt_send_ = s;
     tap_.app = this;
-    output_sent_ = prefs().output != OutputPref::Headphones;
+    output_sent_ = output_bt(prefs(), jack_ == JackState::In);
     bt_present_ = s != nullptr && page;
     bt_page_.set_send(bt_present_ ? &tap_ : nullptr);
     pair_page_.set_send(bt_send_ ? &tap_ : nullptr);
@@ -7048,7 +7084,9 @@ void App::bt_want(bool page)
             return;
     } else {
         const BtDevice* d = bt_audio_peer(bt_);
-        if (prefs().output == OutputPref::Headphones || phone_.active || (d && bt_headset(*d)))
+        bool pick = !pick_path_.empty() && !pick_gone_;
+        if (output_effective() == OutputPref::Headphones || jack_first(jack_ == JackState::In, pick) ||
+            phone_.active || (d && bt_headset(*d)))
             return;
     }
     bt_post(BtCommand::Want);
@@ -7074,10 +7112,16 @@ OutputPref App::output_committed() const
 
 void App::post_output()
 {
-    bool on = output_committed() != OutputPref::Headphones;
+    bool on = output_effective() != OutputPref::Headphones;
     if (on == output_sent_ || !bt_send_)
         return;
     output_sent_ = on;
+    if (!on && output_committed() != OutputPref::Headphones && bt_.role == BtRole::Headphones)
+        for (const BtDevice& d : bt_.devices)
+            if (d.connected && bt_headset(d)) {
+                toast_.show(now_, d.alias.empty() ? d.address : d.alias, "headphones in");
+                break;
+            }
     BtCommand c;
     c.type = BtCommand::Output;
     c.n = on ? 1 : 0;
@@ -7088,13 +7132,39 @@ void App::headset_tap(const BtCommand& c)
 {
     const BtDevice* d = bt_device(bt_, c.path);
     bool headset = c.type == BtCommand::Pair || (c.type == BtCommand::Connect && d && bt_headset(*d));
-    if (!headset || prefs().output != OutputPref::Headphones)
+    if (!headset)
         return;
-    Prefs p = prefs();
-    p.output = OutputPref::Auto;
-    log_info("funeos: bluetooth headset tap, output auto\n");
-    apply_prefs(p, now_);
-    settings_.set_prefs(p, now_);
+    if (prefs().output == OutputPref::Headphones) {
+        Prefs p = prefs();
+        p.output = OutputPref::Auto;
+        log_info("funeos: bluetooth headset tap, output auto\n");
+        apply_prefs(p, now_);
+        settings_.set_prefs(p, now_);
+    }
+    if (!jack_first(jack_ == JackState::In || jack_settled_ == JackState::In, false))
+        return;
+    pick_path_ = c.path;
+    pick_up_ = pick_gone_ = false;
+    log_info("funeos: bluetooth headset picked with the jack in\n");
+    post_output();
+}
+
+void App::headset_edges(const BtModel& m)
+{
+    if (m.role != BtRole::Headphones)
+        return;
+    for (const BtDevice& d : m.devices) {
+        if (!d.connected || !bt_headset(d))
+            continue;
+        const BtDevice* o = bt_device(bt_, d.path);
+        if ((!o || !o->connected) && !d.by_run)
+            newest_jack_ = false;
+        if (d.path == pick_path_)
+            pick_up_ = true;
+    }
+    const BtDevice* p = pick_up_ ? bt_device(m, pick_path_) : nullptr;
+    if (pick_up_ && (!p || !p->connected))
+        pick_gone_ = true;
 }
 
 void App::BtTap::post(const BtCommand& c)
@@ -7128,12 +7198,37 @@ void App::jack_edge(JackState s, int64_t now)
     now_ = now;
     JackState was = jack_;
     jack_ = s;
+    if (was == JackState::Unknown) {
+        jack_settled_ = s;
+    } else if (s != was) {
+        jack_at_ = now;
+        if (s == JackState::In)
+            pick_path_.clear();
+    }
+    if (s == JackState::In)
+        newest_jack_ = true;
     if (was != JackState::In || s != JackState::Out)
         return;
     if (phone_.active)
         bt_post(BtCommand::Player, "", "Pause");
     else if (player_ && !bt_sending_ && !bt_holding_)
         player_->pause();
+}
+
+void App::settle_jack()
+{
+    jack_at_ = -1;
+    jack_settled_ = jack_;
+    if (jack_settled_ != JackState::In)
+        pick_path_.clear();
+}
+
+void App::jack_wake(JackState s, int64_t now)
+{
+    jack_edge(s, now);
+    if (jack_at_ >= 0)
+        settle_jack();
+    post_output();
 }
 
 void App::set_bt_sending(bool sending)
@@ -7460,6 +7555,7 @@ void App::take_bt(const BtModel& m, int64_t now)
     now_ = now;
     BtPhone was = phone_;
     bool had_glyph = bt_glyph_;
+    headset_edges(m);
     bt_ = m;
     if (!bt_.companion_phone.empty())
         bind_.clear();

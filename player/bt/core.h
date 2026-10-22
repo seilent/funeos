@@ -46,7 +46,7 @@ struct BtDevice {
     std::vector<std::string> uuids;
     int64_t connected_at = -1, paired_at = -1, avrcp_at = -1;
     bool window_paired = false, checked = false;
-    bool absolute = false;
+    bool absolute = false, by_run = false;
 };
 
 struct BtPcm {
@@ -345,6 +345,7 @@ private:
     std::string allowed_headset_, search_resume_, phone_held_;
     std::function<int64_t(int64_t)> jitter_;
     std::map<uint32_t, std::string> connects_, polls_, opens_, selects_, pairs_;
+    std::string user_connect_;
     std::map<std::string, std::string> transports_, states_;
     BtTrack track_;
     bool player_up_ = false;

@@ -33,6 +33,7 @@ public:
     uint64_t write(const std::string& path, std::shared_ptr<const void> owner, std::vector<Segment> segs);
     uint64_t remove(const std::string& path, const std::string& keep);
     uint64_t call(std::function<void()> fn);
+    uint64_t call(const std::string& path, std::function<void()> fn, std::function<void()> failed);
     uint64_t write_new(const std::string& dir, const std::string& base, const std::string& ext, std::vector<uint8_t> data);
     uint64_t write_dir(const std::string& dir, const std::string& base, PersistFiles files);
     std::vector<PersistMade> take_made(const std::vector<uint64_t>& seqs);
@@ -49,7 +50,7 @@ private:
     struct Job {
         std::string path, tmp, keep, dir, base, ext;
         bool unlink = false, made = false, tree = false;
-        std::function<void()> fn;
+        std::function<void()> fn, failed;
         PersistFiles files;
         std::vector<uint8_t> data;
         std::shared_ptr<const void> owner;

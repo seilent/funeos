@@ -64,6 +64,7 @@ public:
     uint32_t append(PlayEntry e);
     void tick(int64_t now);
     int64_t due(int64_t now) const;
+    bool retrying(int64_t now) const { return retry_at_ >= 0 && now < retry_at_; }
     void clock_set(int64_t wall_s, int64_t boot_ms, bool has_zone, int32_t zone);
     void zone(bool has, int32_t zone);
     bool has_zone() const { return zone_known_; }

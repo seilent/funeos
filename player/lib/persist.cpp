@@ -196,6 +196,8 @@ uint64_t Persist::push(Job j)
 
 void Persist::fail(const Job& j)
 {
+    if (j.failed)
+        j.failed();
     if (j.made) {
         made_.push_back({j.seq, "", EBUSY});
         if (made_.size() > kMadeKept)
@@ -312,6 +314,15 @@ uint64_t Persist::call(std::function<void()> fn)
     return push(std::move(j));
 }
 
+uint64_t Persist::call(const std::string& path, std::function<void()> fn, std::function<void()> failed)
+{
+    Job j;
+    j.path = path;
+    j.fn = std::move(fn);
+    j.failed = std::move(failed);
+    return push(std::move(j));
+}
+
 void Persist::run()
 {
     tid_ = self_tid();
@@ -331,7 +342,17 @@ void Persist::run()
         struct stat st;
         bool ok = true;
         PersistMade made{j.seq, "", 0};
-        if (j.fn) {
+        if (j.fn && !j.path.empty()) {
+            bool gated = (bool)card_begin_;
+            if (gated && !card_begin_()) {
+                ok = gated = false;
+                fprintf(stderr, "funeos: persist %s waited for the computer's card writes\n", j.path.c_str());
+            } else {
+                j.fn();
+            }
+            if (gated && card_end_)
+                card_end_();
+        } else if (j.fn) {
             j.fn();
         } else if (j.made) {
             auto stop = [this, &j] {

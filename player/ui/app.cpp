@@ -3506,7 +3506,8 @@ void App::cancel_touch()
     kbd_.cancel_touch();
     home_press_.drop();
     home_items_.drop();
-    touch_down_ = touch_menu_ = lp_armed_ = exit_hold_ = false;
+    touch_down_ = touch_menu_ = lp_armed_ = exit_hold_ = toast_touch_ = false;
+    toast_.reset();
     touch_item_ = -1;
     row_lp_ = -1;
     hdr_hold_at_ = -1;
@@ -3536,6 +3537,7 @@ void App::hold_presses(int64_t now)
 void App::reset_presses()
 {
     home_items_.reset();
+    toast_.reset();
     qp_.reset_presses();
     jump_.reset_presses();
     hub_.reset_presses();
@@ -5225,6 +5227,8 @@ void App::handle(Event e, int64_t now)
     }
     if (!storage_ && pull_event(e, now))
         return;
+    if (!storage_ && toast_event(e, now))
+        return;
     if (e.kind == Ev::TouchDown) {
         lp_armed_ = true;
         lp_at_ = now;
@@ -5565,7 +5569,7 @@ void App::poll_player(int64_t now)
     if (off_ || (phase_ != Phase::Home && phase_ != Phase::Page) || !lib || i >= lib->tracks())
         return;
     const LibTrack& t = lib->track(i);
-    toast_.show(now, lib->str(t.artist), lib->str(t.title));
+    toast_.show(now, lib->str(t.artist), lib->str(t.title), true);
 }
 
 void App::wifi_model(const WifiModel& m, int64_t now)
@@ -6161,11 +6165,15 @@ bool App::pull_event(const Event& e, int64_t now)
         pd_x_ = e.x;
         pd_y_ = e.y;
         pd_at_ = e.ms;
+        if (pd_arm_ && toast_.hit(now, e.x, e.y))
+            toast_.down(now);
         return pd_arm_;
     }
     if (!pd_arm_)
         return false;
     if (e.kind == Ev::TouchMove) {
+        if (!touch_tap(pd_x_, pd_y_, e.x, e.y))
+            toast_.cancel(now);
         if (e.y - pd_y_ > tok::touchSlop) {
             pd_arm_ = false;
             open_pulldown(now);
@@ -6179,6 +6187,8 @@ bool App::pull_event(const Event& e, int64_t now)
             handle({Ev::TouchDown, e.ms, pd_x_, pd_y_}, now);
             handle(e, now);
             pd_replay_ = false;
+        } else {
+            toast_.cancel(now);
         }
         return true;
     }
@@ -6215,11 +6225,68 @@ void App::pd_page(PageId id, int64_t now)
         pop_page(now);
 }
 
+bool App::toast_event(const Event& e, int64_t now)
+{
+    if (e.kind == Ev::TouchDown) {
+        toast_touch_ = page_settled() && !back_box(e.x, e.y) && (pd_replay_ ? toast_.target() : toast_.hit(now, e.x, e.y));
+        if (!toast_touch_)
+            return false;
+        toast_.down(now);
+        toast_x_ = e.x;
+        toast_y_ = e.y;
+        toast_at_ = e.ms;
+        swipe_seen_ = true;
+        return true;
+    }
+    if (!toast_touch_ || (e.kind != Ev::TouchMove && e.kind != Ev::TouchUp))
+        return false;
+    swipe_seen_ = true;
+    if (e.kind == Ev::TouchMove) {
+        if (!touch_tap(toast_x_, toast_y_, e.x, e.y))
+            toast_.cancel(now);
+        return true;
+    }
+    toast_touch_ = false;
+    if (touch_tap(toast_x_, toast_y_, e.x, e.y) && e.ms - toast_at_ < ms(tok::input_keyHoldMs)) {
+        if (toast_.tap(now))
+            go_np(now);
+    } else {
+        toast_.cancel(now);
+    }
+    return true;
+}
+
+bool App::back_box(fx x, fx y) const
+{
+    if (phase_ != Phase::Page || !back_ring_hit(x, y))
+        return false;
+    switch (top()) {
+    case PageId::Settings:
+        return !settings_.editing();
+    case PageId::Eq:
+        return !eq_.editing();
+    case PageId::CompanionPair:
+        return !pair_page_.window_open();
+    case PageId::Bt:
+        return !exit_gated(PageId::Bt) && !bt_page_.header_closes() &&
+               !(bt_page_.pivot() == BtPage::Eq && bt_page_.eq_pane().editing());
+    case PageId::UsbDac:
+        return !exit_gated(PageId::UsbDac) && !(usb_dac_page_.pivot() == UsbDacPage::Eq && usb_dac_page_.eq_pane().editing());
+    default:
+        return true;
+    }
+}
+
 void App::pd_np(int64_t now)
 {
     pull_.dismiss();
     over_ = Over::None;
     full_redraw();
+    go_np(now);
+}
+
+void App::go_np(int64_t now)
+{
     if (phase_ == Phase::Np)
         return;
     if (in_stack(PageId::UsbDac) && exit_gated(PageId::UsbDac)) {
@@ -7681,7 +7748,7 @@ void App::take_bt(const BtModel& m, int64_t now)
     apply_bt_prefs(now);
     bool page = phase_ == Phase::Home || (phase_ == Phase::Page && top() != PageId::Bt);
     if (phone_.active && (!was.active || phone_.title != was.title) && !off_ && page)
-        toast_.show(now, "from " + phone_.name, phone_.title);
+        toast_.show(now, "from " + phone_.name, phone_.title, true);
     if (np_.want_variant() != np_.variant()) {
         if (phase_ == Phase::Np && over_ == Over::None && !off_) {
             fonts_.begin_frame(-1);

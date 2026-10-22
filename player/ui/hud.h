@@ -2,6 +2,7 @@
 #include <string>
 
 #include "../core/fx.h"
+#include "../core/press.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
@@ -44,11 +45,41 @@ private:
 
 class Toast {
 public:
-    void show(int64_t now, const std::string& artist, const std::string& title);
-    void hide() { phase_ = Hidden; }
+    void show(int64_t now, const std::string& artist, const std::string& title, bool track = false);
+    void hide()
+    {
+        phase_ = Hidden;
+        reset();
+    }
     bool visible(int64_t now) const { return phase(now) != Hidden; }
     const std::string& artist() const { return swap_at_ >= 0 ? next_artist_ : artist_; }
     const std::string& title() const { return swap_at_ >= 0 ? next_title_ : title_; }
+    bool track() const { return swap_at_ >= 0 ? next_track_ : track_; }
+    bool hit(int64_t now, fx x, fx y) const;
+    bool target() const { return target_; }
+    bool pressed() const { return press_.held(); }
+    void down(int64_t now)
+    {
+        press_.down(now);
+        target_ = true;
+    }
+    bool tap(int64_t now)
+    {
+        press_.tap(now);
+        bool t = target_;
+        target_ = false;
+        return t;
+    }
+    void cancel(int64_t now)
+    {
+        press_.cancel(now);
+        target_ = false;
+    }
+    void reset()
+    {
+        press_.reset();
+        target_ = false;
+    }
     bool moving(int64_t now) const;
     int64_t wake_at(int64_t now) const;
     Rect rect() const;
@@ -66,6 +97,8 @@ private:
     int64_t hold_at_ = 0;
     int64_t swap_at_ = -1;
     std::string artist_, title_, next_artist_, next_title_;
+    bool track_ = false, next_track_ = false, target_ = false;
+    Press press_;
 };
 
 }

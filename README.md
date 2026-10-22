@@ -112,6 +112,7 @@ Touch, on both devices:
 | Long press on the title on now playing | Track info: album, genre, year, format, rate, bit depth, channels, bitrate, duration, size, path |
 | Long press on the now playing backdrop | Block image, wrong artist, pick image (phone app linked) |
 | Page title tap | Back. Up one folder in folders |
+| Track toast tap | Now playing |
 
 Hidizs AP80:
 

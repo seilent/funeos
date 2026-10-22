@@ -91,6 +91,7 @@ public:
     const std::string& codec() const { return codec_; }
     void land();
     int pivot() const { return pivot_; }
+    bool header_closes() const;
     bool switching() const { return m_.switching; }
     bool starting() const { return !m_.up && !m_.switching && !down_; }
     void switch_pivot(int p, int64_t now);

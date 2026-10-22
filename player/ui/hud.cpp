@@ -4,6 +4,7 @@
 
 #include "../core/curves.h"
 #include "../gfx/compose.h"
+#include "rows.h"
 #include "size.h"
 
 namespace fd {
@@ -17,12 +18,13 @@ fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * k
 
 int mul_a(fx a, fx b) { return alpha256(fx_mul(a, b)); }
 
-void text(Canvas& c, Fonts& f, const Role& r, const std::string& s, int x64, int base, int a, Rect clip)
+void text(Canvas& c, Fonts& f, const Role& r, const std::string& s, int x64, int base, int a, Rect clip,
+          const Zoom& z = {})
 {
     Rect keep = c.clip();
-    c.set_clip(clip.intersect(keep));
+    c.set_clip(z.rect(clip).intersect(keep));
     if (!c.clip().empty())
-        f.draw(c, r.style(), s.c_str(), x64, base, kWhite, a);
+        f.draw(c, r.style(), s.c_str(), x64, base, kWhite, a, z);
     c.set_clip(keep);
 }
 
@@ -127,12 +129,17 @@ void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
     coverage_scaled(layer, dst, num_rect_, s, ncx, ncy, kWhite, lit);
 }
 
-void Toast::show(int64_t now, const std::string& artist, const std::string& title)
+void Toast::show(int64_t now, const std::string& artist, const std::string& title, bool track)
 {
     Phase p = phase(now);
     if (p == In || p == Hold) {
         next_artist_ = artist;
         next_title_ = title;
+        next_track_ = track;
+        if (!track) {
+            press_.drop();
+            target_ = false;
+        }
         swap_at_ = now;
         if (p == Hold)
             hold_at_ = now;
@@ -144,6 +151,8 @@ void Toast::show(int64_t now, const std::string& artist, const std::string& titl
     swap_at_ = -1;
     artist_ = artist;
     title_ = title;
+    track_ = track;
+    reset();
     phase_ = In;
 }
 
@@ -190,13 +199,24 @@ fx Toast::text_alpha(int64_t now) const
 bool Toast::moving(int64_t now) const
 {
     Phase p = phase(now);
-    return p == In || p == Out || (swap_at_ >= 0 && now < swap_at_ + 2 * ms(tok::motion_valueChange));
+    return p == In || p == Out || (swap_at_ >= 0 && now < swap_at_ + 2 * ms(tok::motion_valueChange)) ||
+           (p != Hidden && press_.stale(now));
 }
 
 int64_t Toast::wake_at(int64_t now) const
 {
     Phase p = phase(now);
-    return p == Hold ? hold_at_ + ms(tok::motion_toastHold) : -1;
+    int64_t w = p == Hold ? hold_at_ + ms(tok::motion_toastHold) : -1, d = press_.due(now);
+    return w < 0 ? d : d < 0 ? w : std::min(w, d);
+}
+
+bool Toast::hit(int64_t now, fx x, fx y) const
+{
+    fx e = eased(now);
+    if (e <= 0 || !track())
+        return false;
+    fx top = fx_mul(-sz().toastTravel, kOne - e);
+    return x >= 0 && x < tok::canvasW && y >= top && y < top + sz().toastHeight;
 }
 
 Rect Toast::rect() const { return {0, 0, kPortraitW, px(sz().toastHeight)}; }
@@ -206,6 +226,7 @@ void Toast::draw(Canvas& c, Fonts& f, int64_t now)
     if (swap_at_ >= 0 && now >= swap_at_ + ms(tok::motion_valueChange)) {
         artist_ = next_artist_;
         title_ = next_title_;
+        track_ = next_track_;
     }
     fx ta = text_alpha(now);
     if (swap_at_ >= 0 && now >= swap_at_ + 2 * ms(tok::motion_valueChange))
@@ -219,8 +240,9 @@ void Toast::draw(Canvas& c, Fonts& f, int64_t now)
     c.blend(strip, tok::color_black, mul_a(e, tok::scrim_overlay_alpha));
     Rect clip = Rect{px(tok::edge), y, px(tok::canvasW - tok::edge), strip.y1};
     fx a = fx_mul(e, ta);
-    text(c, f, sz().toastArtist, artist_, to64(tok::edge), y + px(sz().toastArtistBaseline), mul_a(a, sz().toastArtist.alpha), clip);
-    text(c, f, sz().toastTitle, title_, to64(tok::edge), y + px(sz().toastTitleBaseline), mul_a(a, sz().toastTitle.alpha), clip);
+    Zoom z = tile_zoom(clip, press_.draw(now));
+    text(c, f, sz().toastArtist, artist_, to64(tok::edge), y + px(sz().toastArtistBaseline), mul_a(a, sz().toastArtist.alpha), clip, z);
+    text(c, f, sz().toastTitle, title_, to64(tok::edge), y + px(sz().toastTitleBaseline), mul_a(a, sz().toastTitle.alpha), clip, z);
     c.set_clip(keep);
 }
 

@@ -380,6 +380,8 @@ public:
     void cancel_exit();
     bool toast_visible() const { return toast_.visible(now_); }
     std::string toast_text() const { return toast_.artist() + " / " + toast_.title(); }
+    bool toast_track() const { return toast_.track(); }
+    bool toast_pressed() const { return toast_.pressed(); }
     bool guarded(PageId id) const { return id == PageId::Bt || id == PageId::UsbDac; }
     bool exit_gated(PageId id) const;
     bool bt_glyph() const { return bt_glyph_; }
@@ -638,6 +640,9 @@ private:
     void pulldown_act(int item, int64_t now);
     void pd_page(PageId id, int64_t now);
     void pd_np(int64_t now);
+    void go_np(int64_t now);
+    bool toast_event(const Event& e, int64_t now);
+    bool back_box(fx x, fx y) const;
     bool np_target() const;
     void leave_home(PageId id, int64_t now);
     PullDown::Info pulldown_info(int64_t now) const;
@@ -829,6 +834,9 @@ private:
     Phase swipe_phase_ = Phase::Home;
     uint32_t turns_ = 0, swipe_turns_ = 0;
     Toast toast_;
+    bool toast_touch_ = false;
+    fx toast_x_ = 0, toast_y_ = 0;
+    int64_t toast_at_ = 0;
     bool off_ = false, black_pending_ = false, led_ok_ = false;
     SleepFacts sleep_facts_;
     int64_t off_at_ = 0, sleep_from_ = 0;

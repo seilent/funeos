@@ -396,11 +396,16 @@ void BtPage::headset_action(int row)
     post(h.connected ? BtCommand::Disconnect : BtCommand::Connect, h.path);
 }
 
-BtPage::Act BtPage::header_action()
+bool BtPage::header_closes() const
 {
     bool receiver = m_.window == BtWindow::Receiver || m_.pending == BtWindow::Receiver;
     bool source = m_.window == BtWindow::Source || m_.pending == BtWindow::Source;
-    if ((pivot_ == Pairing && receiver) || (pivot_ == Headphones && source)) {
+    return (pivot_ == Pairing && receiver) || (pivot_ == Headphones && source);
+}
+
+BtPage::Act BtPage::header_action()
+{
+    if (header_closes()) {
         post(BtCommand::CloseWindow);
         return Act::None;
     }

@@ -664,7 +664,7 @@ large_list=()
     settings:1200:pivot:4 settings:1200:pivot:3:sleepflag settings:500:editkey:whenidle settings:500:editkey:whenidle:2
     settings:500:editkey:usbmode settings:500:editkey:usbmode:1 settings:500:editkey:usbmodemtp note:500:13
     settings:500:priority:newest settings:500:editkey:priority:3 btwired:1000 bt:500:headphones:headphones:idle:jackin
-    settings:500:editkey:size settings:500:editkey:gain settings:500:editkey:led settings:500:editkey:dsdoutput settings:500:editkey:crossfeed:3 settings:500:editkey:width:1 settings:500:editkey:filter:1 settings:500:editkey:brightness settings:500:editkey:brightness:2
+    settings:500:editkey:size settings:500:editkey:gain settings:500:editkey:led settings:500:editkey:dsdoutput settings:500:editkey:crossfeed:3 settings:500:editkey:width:1 settings:500:editkey:filter:1 settings:500:focus:playthrough settings:500:focus:statvol settings:500:editkey:brightness settings:500:editkey:brightness:2
     settings:500:editkey:artistphoto:1 settings:500:format:confirm settings:500:check:confirm settings:500:check:checking bd:0 bd:0:1:off clock:1000:vol clock:1000:percent:vol
     clock:1000:album:vol clock:1000:album:percent:vol
     abl:500:sheet abl:500:one abl:500:long abl:500:ok apk:500:photo apk:500:one apk:500:multi apk:500:artists

@@ -34,7 +34,11 @@ public:
     struct SRow {
         Act act = Act::None;
         std::string title, value;
-        bool operator==(const SRow& o) const { return act == o.act && title == o.title && value == o.value; }
+        std::vector<std::string> words;
+        bool operator==(const SRow& o) const
+        {
+            return act == o.act && title == o.title && value == o.value && words == o.words;
+        }
     };
 
     explicit UsbDacPage(Fonts& f) : fonts_(f), eq_(f) {}

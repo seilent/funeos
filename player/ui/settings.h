@@ -208,6 +208,7 @@ private:
         std::string title, value;
         bool read_only = false;
         bool swatch = false;
+        std::vector<std::string> words, lines;
     };
     struct Swap {
         std::string shown, next;

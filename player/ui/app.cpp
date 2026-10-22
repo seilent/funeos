@@ -13,6 +13,7 @@
 #include "../lib/tags.h"
 #include "../lib/util.h"
 #include "accent.h"
+#include "rowdesc.h"
 #include "size.h"
 
 namespace fd {
@@ -2075,12 +2076,15 @@ void App::usb_dac_rows()
         return;
     usb_dac_rows_key_ = key;
     std::vector<UsbDacPage::SRow> r;
+    using K = SettingsPage::Key;
     if (gain)
-        r.push_back({UsbDacPage::Act::Gain, "gain", gain_word(prefs().output_gain)});
+        r.push_back({UsbDacPage::Act::Gain, "gain", gain_word(prefs().output_gain), row_desc(K::Gain, bt_.role).words});
     if (board::kUacFeedback)
-        r.push_back({UsbDacPage::Act::Feedback, "usb dac feedback", prefs().usb_feedback ? "on" : "off"});
+        r.push_back({UsbDacPage::Act::Feedback, "usb dac feedback", prefs().usb_feedback ? "on" : "off",
+                     row_desc(K::UsbFeedback, bt_.role).words});
     if (board::kUacFeedback)
-        r.push_back({UsbDacPage::Act::Output, "output", usb_output_word(prefs(), headset)});
+        r.push_back({UsbDacPage::Act::Output, "output", usb_output_word(prefs(), headset),
+                     row_desc(K::UsbOutput, bt_.role).words});
     usb_dac_page_.set_rows(r);
 }
 

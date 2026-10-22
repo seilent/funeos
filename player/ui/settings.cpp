@@ -351,8 +351,14 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::About, "about", info_.version, true);
 
     for (SRow& r : out) {
+        r.lines = {r.title};
         if (r.swatch)
             continue;
+        r.words = values(r.key).words;
+        if (r.key == Key::CheckCard)
+            r.words.push_back("checking");
+        else if (r.key == Key::Rescan)
+            r.words.push_back("scanning");
         Swap& s = swaps_[(int)r.key];
         if (s.at < 0 && s.shown.empty() && s.next.empty()) {
             s.shown = r.value;
@@ -362,6 +368,13 @@ void SettingsPage::build(int64_t now, Key keep)
             s.next = r.value;
             s.at = now;
         }
+        std::vector<std::string> cands = r.words;
+        cands.push_back(r.value);
+        if (s.at >= 0) {
+            cands.push_back(s.shown);
+            cands.push_back(s.next);
+        }
+        r.lines = settings_title_lines(fonts_, r.title, cands);
     }
     all_ = std::move(out);
     rows_.clear();
@@ -1425,13 +1438,9 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
 {
     const SRow& r = rows_[(size_t)i];
     int h = px(sz().settingsPitch);
-    int x64 = to64(tok::hubEdge);
     fx mix = focus_mix(i, now);
-    TextStyle ts = sz().settingsItem.style();
     fx ta = fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix);
     fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, mix);
-    int asc = fonts_.ascent(ts.px);
-    int base = top + (h - asc - fonts_.descent(ts.px)) / 2 + asc;
     int right64 = to64(tok::canvasW - tok::hubEdge);
     int clip_x = right64 >> 6;
     bool ok = true;
@@ -1446,10 +1455,12 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
         if (!v.empty()) {
             bool edit = editing_ && r.key == edit_key_;
             fx a = fx_mul(edit ? kOne : va, swap_alpha(r.key, now));
-            ok = draw_settings_value(c, fonts_, r.title, v, top, edit ? accent() : kWhite, alpha256(a), clip_x) && ok;
+            ok = draw_settings_value(c, fonts_, r.title, v, top, edit ? accent() : kWhite, alpha256(a), clip_x,
+                                     r.lines.size() < 2) &&
+                 ok;
         }
     }
-    return draw_clipped(c, fonts_, ts, r.title, x64, base, alpha256(ta), {0, top, clip_x, top + h}) && ok;
+    return draw_settings_title(c, fonts_, r.lines, top, alpha256(ta), clip_x) && ok;
 }
 
 void SettingsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)

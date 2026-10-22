@@ -294,6 +294,7 @@ settingsPitch 43 u
 settingsLabelBaselineInset 8 u
 settingsSwatch 12 u
 settingsSwatchGap 4 u
+settingsTitlePitch 17 u
 settingsValueFocused 0.85 alpha
 settingsValueDim 0.4 alpha
 eqValueGap 8 u
@@ -598,6 +599,7 @@ large.rowRing 28 u
 large.songIndent 35 u
 large.settingsPitch 49 u
 large.settingsLabelBaselineInset 8 u
+large.settingsTitlePitch 22 u
 large.btStateDrop 41 u
 large.btRowDrop 66 u
 large.toastHeight 52 u

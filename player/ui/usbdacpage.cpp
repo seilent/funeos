@@ -271,7 +271,8 @@ void UsbDacPage::draw_settings(Canvas& c, int64_t now, bool hide_focus)
     for (int i = 0; i < (int)rows_.size(); i++) {
         fx f = i == focus_ ? m : i == prev_focus_ ? kOne - m : 0;
         int top = px(tok::contentTop + fx_mul(sz().settingsPitch, fx_int(i)));
-        if (!draw_settings_row(c, fonts_, rows_[(size_t)i].title, rows_[(size_t)i].value, top, f))
+        const SRow& r = rows_[(size_t)i];
+        if (!draw_settings_row(c, fonts_, r.title, r.value, top, f, r.words))
             retry_ = true;
     }
 }

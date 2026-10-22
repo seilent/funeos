@@ -1396,6 +1396,15 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             K fk = mode == "unf" ? K::Replaygain : K::SampleRate;
             acts.push_back({at, [&app, fk](int t) { app.settings_page().focus_on(fk, t); }});
             at = mode == "swap" ? out_at : at + 600;
+        } else if (how == "focus") {
+            std::string which = f.size() > 3 ? f[3] : "";
+            K fk = which == "playthrough" ? K::PlayThrough : which == "statvol" ? K::StatusVolume : K::None;
+            if (fk == K::None) {
+                fprintf(stderr, "shot: unknown settings focus %s\n", which.c_str());
+                return 2;
+            }
+            acts.push_back({at, [&app, fk](int t) { app.settings_page().focus_on(fk, t); }});
+            at += 600;
         } else if (how == "sleep") {
             open(at, K::Sleep);
             key(at + 500, Ev::KnobCcw);

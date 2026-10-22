@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "../bt/bt.h"
+
 namespace fd {
 
 int64_t BtPhone::position_ms(int64_t now) const
@@ -16,7 +18,8 @@ bool BtPhone::operator==(const BtPhone& o) const
 {
     return connected == o.connected && active == o.active && path == o.path && address == o.address &&
            name == o.name && title == o.title && artist == o.artist && album == o.album && status == o.status &&
-           shuffle == o.shuffle && repeat == o.repeat && img == o.img && track == o.track && tracks == o.tracks &&
+           shuffle == o.shuffle && repeat == o.repeat && has_shuffle == o.has_shuffle && has_repeat == o.has_repeat &&
+           img == o.img && track == o.track && tracks == o.tracks &&
            duration == o.duration && position == o.position && psm == o.psm && position_at == o.position_at;
 }
 
@@ -93,9 +96,11 @@ BtPhone bt_phone(const BtModel& m, bool scope)
             p.status = pl.status;
             p.img = pl.img;
             p.psm = pl.obex_port;
-            if (!pl.shuffle.empty())
+            p.has_shuffle = !pl.shuffle.empty();
+            p.has_repeat = !pl.repeat.empty();
+            if (p.has_shuffle)
                 p.shuffle = pl.shuffle;
-            if (!pl.repeat.empty())
+            if (p.has_repeat)
                 p.repeat = pl.repeat;
             p.track = pl.track;
             p.tracks = pl.tracks;
@@ -153,6 +158,24 @@ std::string bt_path(const std::string& address)
     std::string a = address;
     std::replace(a.begin(), a.end(), ':', '_');
     return "/org/bluez/hci0/dev_" + a;
+}
+
+void bt_phone_set(BtSend& s, const std::string& prop, const std::string& value)
+{
+    BtCommand c;
+    c.type = BtCommand::PlayerSet;
+    c.path = prop;
+    c.value = value;
+    s.post(c);
+}
+
+bool bt_shuffle_on(const std::string& v) { return !v.empty() && v != "off"; }
+
+int bt_repeat_mode(const std::string& v)
+{
+    if (v == "singletrack")
+        return 2;
+    return v == "alltracks" || v == "group" ? 1 : 0;
 }
 
 }

@@ -333,6 +333,10 @@ inline constexpr Tag kTags[] = {
     {"STATE", 38, "lyricsOffsetMs", "i32", Kind::I32, false},
     {"STATE", 39, "receiver", "bool", Kind::Bool, false},
     {"STATE", 40, "playLogSeq", "u32", Kind::U32, false},
+    {"STATE", 41, "phoneName", "str", Kind::Str, false},
+    {"STATE", 42, "phoneArtCrc", "u32", Kind::U32, false},
+    {"STATE", 43, "phoneTrackNo", "u32", Kind::U32, false},
+    {"STATE", 44, "phoneTracks", "u32", Kind::U32, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -587,7 +591,7 @@ inline constexpr Tag kTags[] = {
     {"PlayEntry", 13, "zoneS", "i32", Kind::I32, false},
     {"PlayEntry", 14, "liveSeen", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 319;
+inline constexpr int kTagCount = 323;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -931,6 +935,10 @@ inline constexpr uint8_t card = 37;
 inline constexpr uint8_t lyricsOffsetMs = 38;
 inline constexpr uint8_t receiver = 39;
 inline constexpr uint8_t playLogSeq = 40;
+inline constexpr uint8_t phoneName = 41;
+inline constexpr uint8_t phoneArtCrc = 42;
+inline constexpr uint8_t phoneTrackNo = 43;
+inline constexpr uint8_t phoneTracks = 44;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;

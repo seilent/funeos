@@ -137,6 +137,37 @@ bool bt_bounded(int ms, const std::function<void()>& f)
     return armed;
 }
 
+bool bt_jpeg_size(const uint8_t* d, size_t n, int& w, int& h)
+{
+    if (n < 4 || d[0] != 0xFF || d[1] != 0xD8)
+        return false;
+    size_t i = 2;
+    for (;;) {
+        while (i < n && d[i] != 0xFF)
+            i++;
+        while (i < n && d[i] == 0xFF)
+            i++;
+        if (i >= n)
+            return false;
+        uint8_t m = d[i++];
+        if (m == 0x01 || (m >= 0xD0 && m <= 0xD8))
+            continue;
+        if (m == 0xD9 || m == 0xDA || i + 2 > n)
+            return false;
+        size_t len = (size_t)d[i] << 8 | d[i + 1];
+        if (len < 2 || i + len > n)
+            return false;
+        if (m == 0xC0 || m == 0xC1 || m == 0xC2) {
+            if (len < 7)
+                return false;
+            h = d[i + 3] << 8 | d[i + 4];
+            w = d[i + 5] << 8 | d[i + 6];
+            return w > 0 && h > 0;
+        }
+        i += len;
+    }
+}
+
 struct BtArt::State {
     BtArtOptions o;
     std::mutex mu;
@@ -149,6 +180,9 @@ struct BtArt::State {
     struct Cached {
         std::string handle;
         Image np, saver;
+        std::vector<uint8_t> jpg;
+        uint32_t crc = 0;
+        int w = 0, h = 0;
     };
 
     int fd = -1;
@@ -383,6 +417,10 @@ struct BtArt::State {
         if (c) {
             e.np = c->np;
             e.saver = c->saver;
+            e.jpg = c->jpg;
+            e.crc = c->crc;
+            e.w = c->w;
+            e.h = c->h;
         }
         posted = h;
         post(std::move(e));
@@ -408,6 +446,13 @@ struct BtArt::State {
         c.np.mem = std::move(th.mem[a]);
         c.saver.w = c.saver.h = th.px[b];
         c.saver.mem = std::move(th.mem[b]);
+        const std::vector<uint8_t>& body = bip->body();
+        if (bt_jpeg_size(body.data(), body.size(), c.w, c.h)) {
+            c.jpg = body;
+            c.crc = crc32(c.jpg.data(), c.jpg.size());
+        } else {
+            c.w = c.h = 0;
+        }
         if (cache.size() >= kCacheSize)
             cache.pop_front();
         cache.push_back(std::move(c));

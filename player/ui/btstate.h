@@ -1,14 +1,17 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "../bt/core.h"
 #include "../gfx/canvas.h"
 
 namespace fd {
 
+class BtSend;
+
 struct BtPhone {
-    bool connected = false, active = false;
+    bool connected = false, active = false, has_shuffle = false, has_repeat = false;
     std::string path, address, name, title, artist, album, status, shuffle = "off", repeat = "off", img;
     uint32_t track = 0, tracks = 0, duration = 0, position = 0, psm = 0;
     int64_t position_at = 0;
@@ -23,6 +26,9 @@ struct PhoneArt {
     uint32_t serial = 0;
     std::string address, handle;
     Image np, saver;
+    std::vector<uint8_t> jpg;
+    uint32_t crc = 0;
+    int w = 0, h = 0;
 
     bool matches(const std::string& addr, const std::string& img) const
     {
@@ -43,5 +49,8 @@ int bt_seconds(const BtModel& m, int64_t now);
 std::string bt_home_sub(const BtModel& m, bool present, bool lost, int64_t now, bool scope = true);
 std::string bt_address(const std::string& path);
 std::string bt_path(const std::string& address);
+void bt_phone_set(BtSend& s, const std::string& prop, const std::string& value);
+bool bt_shuffle_on(const std::string& v);
+int bt_repeat_mode(const std::string& v);
 
 }

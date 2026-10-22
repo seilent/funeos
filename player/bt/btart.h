@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "../gfx/canvas.h"
 #include "bip.h"
@@ -29,6 +30,9 @@ struct BtArtEvent {
     std::string address, handle;
     bool ok = false;
     Image np, saver;
+    std::vector<uint8_t> jpg;
+    uint32_t crc = 0;
+    int w = 0, h = 0;
 };
 
 class BtArtPort {
@@ -53,6 +57,7 @@ struct BtArtOptions {
 };
 
 bool bt_bounded(int ms, const std::function<void()>& f);
+bool bt_jpeg_size(const uint8_t* d, size_t n, int& w, int& h);
 
 class BtArt {
 public:

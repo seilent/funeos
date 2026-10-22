@@ -165,6 +165,10 @@ void LinkServer::tick(Peer& p, int64_t now)
 LinkSig LinkServer::sig(int64_t now)
 {
     LinkSig s = app_.link_sig(now);
+    if (!(hello_.features >> proto::feature::art & 1)) {
+        s.art = false;
+        s.art_crc = 0;
+    }
     uint32_t free_mib = 0, total_mib = 0;
     if (art_ && app_.link_card_mounted() && art_->card(free_mib, total_mib)) {
         s.card_free = free_mib;
@@ -196,6 +200,8 @@ void LinkServer::state(Peer& p, int64_t now)
     if (slots(p) && (size_t)s.eq_out < hello_.eq_slots.size())
         w.str(proto::tag::STATE::eqSlot, hello_.eq_slots[(size_t)s.eq_out].key);
     w.u32(proto::tag::STATE::snapRev, snap_rev_);
+    if (sig.art)
+        w.u32(proto::tag::STATE::phoneArtCrc, sig.art_crc);
     if (s.play_log)
         w.u32(proto::tag::STATE::playLogSeq, s.play_log);
     if (sig.card_free >= 0)

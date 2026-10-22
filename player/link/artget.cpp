@@ -12,23 +12,28 @@ namespace fd {
 void LinkServer::art_reply(Peer& p, const LinkCommand& c, uint32_t offset, bool has_have, uint32_t have,
                            int64_t now)
 {
-    namespace t = proto::tag::ART_GET_reply;
     const ArtJpeg& j = art_cache_.jpg;
-    uint32_t total = (uint32_t)j.bytes.size();
+    art_reply(p, c, j.bytes, j.crc, j.side, j.side, offset, has_have, have, now);
+}
+
+void LinkServer::art_reply(Peer& p, const LinkCommand& c, const std::vector<uint8_t>& bytes, uint32_t crc, int wpx,
+                           int hpx, uint32_t offset, bool has_have, uint32_t have, int64_t now)
+{
+    namespace t = proto::tag::ART_GET_reply;
+    uint32_t total = (uint32_t)bytes.size();
+    if (offset > 0 && has_have && have != crc)
+        offset = 0;
     if (offset > total) {
         p.s->fail(c, proto::err::badValue, "bad value", now);
         return;
     }
-    bool restart = offset > 0 && has_have && have != j.crc;
-    if (restart)
-        offset = 0;
     LinkWriter w;
     if (offset == 0)
-        w.u32(t::crc, j.crc).u32(t::total, total).u16(t::w, (uint16_t)j.side).u16(t::h, (uint16_t)j.side);
+        w.u32(t::crc, crc).u32(t::total, total).u16(t::w, (uint16_t)wpx).u16(t::h, (uint16_t)hpx);
     w.u32(t::offset, offset);
-    if (!(offset == 0 && has_have && have == j.crc)) {
+    if (!(offset == 0 && has_have && have == crc)) {
         size_t n = std::min<size_t>((size_t)proto::artChunk, total - offset);
-        w.bytes(t::data, j.bytes.data() + offset, n);
+        w.bytes(t::data, bytes.data() + offset, n);
     }
     p.s->reply(c, w, now);
 }
@@ -38,9 +43,22 @@ void LinkServer::art_get(Peer& p, LinkCommand& c, int64_t now)
     std::shared_ptr<const Snapshot> snap = app_.link_snapshot();
     uint8_t code = 0;
     uint32_t t = kNone;
-    if (p.refused)
+    if (p.refused) {
         code = proto::err::refused;
-    else if (!art_)
+    } else if (c.body.has("track") && c.body.u("track") == 0) {
+        const PhoneArt* a = app_.link_phone_art();
+        if (!c.body.has("px"))
+            code = proto::err::badValue;
+        else if (!app_.link_phone())
+            code = proto::err::staleRev;
+        else if (!a)
+            code = proto::err::notFound;
+        if (!code) {
+            uint32_t offset = (uint32_t)std::min<uint64_t>(c.body.u("offset"), UINT32_MAX);
+            art_reply(p, c, a->jpg, a->crc, a->w, a->h, offset, c.body.has("have"), (uint32_t)c.body.u("have"), now);
+            return;
+        }
+    } else if (!art_)
         code = proto::err::busy;
     else if (!c.body.has("track") || !c.body.has("px"))
         code = proto::err::badValue;
@@ -53,6 +71,7 @@ void LinkServer::art_get(Peer& p, LinkCommand& c, int64_t now)
                            : code == proto::err::refused   ? "refused"
                            : code == proto::err::noLibrary ? "no library"
                            : code == proto::err::staleRev  ? "stale rev"
+                           : code == proto::err::notFound  ? "not found"
                                                            : "busy",
                   now);
         return;

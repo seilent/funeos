@@ -1013,17 +1013,16 @@ void NowPlaying::toggle_ring(int i, int64_t now)
     if (variant_ && phone_) {
         if (!send_)
             return;
-        BtCommand c;
         if (i == 0) {
+            BtCommand c;
             c.type = BtCommand::Player;
             c.value = phone_->playing() ? "Pause" : "Play";
+            send_->post(c);
         } else {
-            c.type = BtCommand::PlayerSet;
-            c.path = i == 1 ? "Shuffle" : "Repeat";
             const std::string& v = i == 1 ? phone_->shuffle : phone_->repeat;
-            c.value = v == "off" ? "alltracks" : i == 2 && v == "alltracks" ? "singletrack" : "off";
+            bt_phone_set(*send_, i == 1 ? "Shuffle" : "Repeat",
+                         v == "off" ? "alltracks" : i == 2 && v == "alltracks" ? "singletrack" : "off");
         }
-        send_->post(c);
         swap_at_[i] = now;
         dirty_ = true;
         return;

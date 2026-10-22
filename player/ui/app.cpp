@@ -7278,6 +7278,12 @@ void App::bt_want(bool page)
     bt_post(BtCommand::Want);
 }
 
+void App::phone_set(const std::string& prop, const std::string& value)
+{
+    if (bt_present_)
+        bt_phone_set(tap_, prop, value);
+}
+
 void App::bt_post(BtCommand::Type t, const std::string& path, const std::string& value)
 {
     if (!bt_present_)
@@ -7964,6 +7970,10 @@ void App::phone_art(BtArtEvent e)
         art_.handle = e.handle;
         art_.np = std::move(e.np);
         art_.saver = std::move(e.saver);
+        art_.jpg = std::move(e.jpg);
+        art_.crc = e.crc;
+        art_.w = e.w;
+        art_.h = e.h;
     }
     np_.invalidate();
     saver_.invalidate();
@@ -8135,6 +8145,11 @@ bool App::link_hello(const std::string& device, int64_t now)
     return true;
 }
 
+const PhoneArt* App::link_phone_art() const
+{
+    return link_phone() && art_.matches(phone_) && !art_.jpg.empty() ? &art_ : nullptr;
+}
+
 LinkSig App::link_sig(int64_t now) const
 {
     LinkSig s;
@@ -8166,7 +8181,16 @@ LinkSig App::link_sig(int64_t now) const
         s.artist = phone_.artist;
         s.album = phone_.album;
         s.duration = phone_.duration;
+        s.phone_name = phone_.name;
+        if (const PhoneArt* a = link_phone_art()) {
+            s.art = true;
+            s.art_crc = a->crc;
+        }
+        s.track_no = phone_.track;
+        s.tracks = phone_.tracks;
         s.playing = phone_.playing();
+        s.shuffle = bt_shuffle_on(phone_.shuffle);
+        s.repeat = bt_repeat_mode(phone_.repeat);
         s.position = phone_.position_ms(now);
         return s;
     }
@@ -8231,7 +8255,11 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at) con
         w.flag(t::charging, s.charging);
     w.u32(t::queueRev, s.queue_rev).u32(t::slot, s.slot).u32(t::slots, s.slots).u32(t::libRev, lib_rev);
     if (phone_.active) {
-        w.str(t::album, phone_.album);
+        w.str(t::album, phone_.album).str(t::phoneName, s.phone_name);
+        if (s.track_no)
+            w.u32(t::phoneTrackNo, s.track_no);
+        if (s.tracks)
+            w.u32(t::phoneTracks, s.tracks);
     } else if (player_) {
         std::shared_ptr<const Snapshot> lib = player_->library();
         uint32_t i = player_->track();
@@ -8330,19 +8358,30 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
         player_->seek_ms((int64_t)c.body.u("seekMs"));
         break;
     case v::TRANSPORT_CMD::shuffle:
-        if (phone_.active)
+        if (phone_.active && !phone_.has_shuffle)
             return LinkResult(proto::err::refused);
         if (!c.body.has("on"))
             return LinkResult(proto::err::badValue);
+        if (phone_.active) {
+            bool on = c.body.u("on") != 0;
+            if (bt_shuffle_on(phone_.shuffle) != on)
+                phone_set("Shuffle", on ? "alltracks" : "off");
+            return LinkResult();
+        }
         if (player_->shuffle() != (c.body.u("on") != 0))
             player_->toggle_shuffle();
         break;
     case v::TRANSPORT_CMD::repeat: {
-        if (phone_.active)
+        if (phone_.active && !phone_.has_repeat)
             return LinkResult(proto::err::refused);
         uint64_t want = c.body.u("repeat", 3);
         if (want > 2)
             return LinkResult(proto::err::badValue);
+        if (phone_.active) {
+            if ((uint64_t)bt_repeat_mode(phone_.repeat) != want)
+                phone_set("Repeat", want == 0 ? "off" : want == 1 ? "alltracks" : "singletrack");
+            return LinkResult();
+        }
         for (int k = 0; k < 3 && (uint64_t)player_->repeat() != want; k++)
             player_->cycle_repeat();
         break;

@@ -3718,3 +3718,49 @@ dec state_receiver 0.body.output wired
 dec state_receiver 0.body.playing false
 dec state_receiver 0.body.receiver true
 act state_receiver accept
+vec state_phone dev
+hex state_phone 61001000c90001010001020100020308000000000000000000040400536f6e6705040042616e64080400d847030009040048ee00000c0100010d0100010e0100
+hex state_phone 021606005265636f7264290500506978656c2a0400dec0175a2b0400040000002c04000c000000
+dec state_phone 0.len 97
+dec state_phone 0.type STATE
+dec state_phone 0.flags 0x00
+dec state_phone 0.seq 201
+dec state_phone 0.body.source phone
+dec state_phone 0.body.output phoneReceiver
+dec state_phone 0.body.track 0
+dec state_phone 0.body.title Song
+dec state_phone 0.body.artist Band
+dec state_phone 0.body.durationMs 215000
+dec state_phone 0.body.positionMs 61000
+dec state_phone 0.body.playing true
+dec state_phone 0.body.shuffle true
+dec state_phone 0.body.repeat one
+dec state_phone 0.body.album Record
+dec state_phone 0.body.phoneName Pixel
+dec state_phone 0.body.phoneArtCrc 1511506142
+dec state_phone 0.body.phoneTrackNo 4
+dec state_phone 0.body.phoneTracks 12
+act state_phone accept
+vec art_get_phone app
+hex art_get_phone 10002904ca000108000000000000000000020200c800
+dec art_get_phone 0.len 16
+dec art_get_phone 0.type ART_GET
+dec art_get_phone 0.flags 0x04
+dec art_get_phone 0.seq 202
+dec art_get_phone 0.body.track 0
+dec art_get_phone 0.body.px 200
+act art_get_phone accept
+vec art_get_phone_reply dev
+hex art_get_phone_reply 3a002901ca00010400dec0175a02040043180000030200c800040200c80005040000000000061800ffd8ffe000104a46494600010100000100010000ffdb0043
+re art_get_phone_reply art_get_phone
+dec art_get_phone_reply 0.len 58
+dec art_get_phone_reply 0.type ART_GET
+dec art_get_phone_reply 0.flags 0x01
+dec art_get_phone_reply 0.seq 202
+dec art_get_phone_reply 0.body.crc 1511506142
+dec art_get_phone_reply 0.body.total 6211
+dec art_get_phone_reply 0.body.w 200
+dec art_get_phone_reply 0.body.h 200
+dec art_get_phone_reply 0.body.offset 0
+dec art_get_phone_reply 0.body.data ffd8ffe000104a46494600010100000100010000ffdb0043
+act art_get_phone_reply accept

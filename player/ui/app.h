@@ -256,6 +256,8 @@ public:
     void link_lyrics_changed(uint64_t id);
     const Lyrics* link_lyrics(uint64_t id) const;
     std::shared_ptr<const Snapshot> link_snapshot() const { return player_ ? player_->library() : nullptr; }
+    bool link_phone() const { return phone_.active; }
+    const PhoneArt* link_phone_art() const;
     uint32_t link_track_at(uint32_t slot) const { return player_ ? player_->track_at(slot) : kNone; }
     const Lyrics& lyrics() const { return lyrics_; }
     bool lyrics_key() const;
@@ -690,6 +692,7 @@ private:
     void local_play(std::function<void(int64_t)> f, int64_t now);
     void auto_now_playing(bool played, PageId page, size_t depth, int64_t now);
     void bt_post(BtCommand::Type t, const std::string& path = "", const std::string& value = "");
+    void phone_set(const std::string& prop, const std::string& value);
     bool phone_key(const Event& e);
     bool pivot_key(const Event& e, int64_t now);
     bool pivot_page(PageId id) const;

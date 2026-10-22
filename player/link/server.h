@@ -37,21 +37,22 @@ using LinkClock = std::function<LinkTime()>;
 
 struct LinkSig {
     uint64_t track = 0;
-    std::string title, artist, album;
-    uint32_t duration = 0;
+    std::string title, artist, album, phone_name;
+    uint32_t duration = 0, art_crc = 0, track_no = 0, tracks = 0;
     int source = 0, output = 0, repeat = 0, volume = 0, max_volume = 0;
     bool playing = false, held = false, shuffle = false;
     uint32_t queue_rev = 0, slot = 0, slots = 0;
     int64_t position = 0, sleep_at = -1;
     int battery = -1, lyrics = -1, favorite = -1, volume_pct = 0, step_pct = 0, max_pct = 0, eq_out = 0, card = -1;
     uint32_t lyrics_crc = 0, play_log = 0;
-    bool charging = false, receiver = false;
+    bool charging = false, receiver = false, art = false;
     int64_t card_free = -1, card_total = -1;
 
     bool same(const LinkSig& o) const
     {
         return track == o.track && title == o.title && artist == o.artist && album == o.album &&
-               duration == o.duration && source == o.source && output == o.output &&
+               duration == o.duration && phone_name == o.phone_name && art == o.art && art_crc == o.art_crc &&
+               track_no == o.track_no && tracks == o.tracks && source == o.source && output == o.output &&
                repeat == o.repeat && volume == o.volume && max_volume == o.max_volume && playing == o.playing &&
                held == o.held && shuffle == o.shuffle && queue_rev == o.queue_rev && slot == o.slot && slots == o.slots &&
                sleep_at == o.sleep_at && battery == o.battery && charging == o.charging &&
@@ -149,6 +150,8 @@ private:
     void art_get(Peer& p, LinkCommand& c, int64_t now);
     void art_get_done(GetDone& d, int64_t now);
     void art_reply(Peer& p, const LinkCommand& c, uint32_t offset, bool has_have, uint32_t have, int64_t now);
+    void art_reply(Peer& p, const LinkCommand& c, const std::vector<uint8_t>& bytes, uint32_t crc, int w, int h,
+                   uint32_t offset, bool has_have, uint32_t have, int64_t now);
     Peer* peer(uint32_t gen);
     Peer* ask_peer(uint8_t type) const;
     bool ask(uint8_t type, const LinkWriter& w, const std::string& name, int64_t now);

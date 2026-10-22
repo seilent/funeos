@@ -238,6 +238,10 @@ tag STATE 37 card CARD one
 tag STATE 38 lyricsOffsetMs i32 one
 tag STATE 39 receiver bool one
 tag STATE 40 playLogSeq u32 one
+tag STATE 41 phoneName str one
+tag STATE 42 phoneArtCrc u32 one
+tag STATE 43 phoneTrackNo u32 one
+tag STATE 44 phoneTracks u32 one
 msg SCHEMA 0x11 dev push
 tag SCHEMA 1 pivot str one
 tag SCHEMA 2 offset u32 one

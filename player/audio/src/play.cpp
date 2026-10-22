@@ -278,6 +278,10 @@ int main(int argc, char** argv)
             case EngineEvent::LiveEnded:
             case EngineEvent::SinkLost:
             case EngineEvent::Decoding:
+            case EngineEvent::Buffering:
+            case EngineEvent::BufferingEnd:
+            case EngineEvent::StallTimeout:
+            case EngineEvent::Parked:
                 break;
             case EngineEvent::VolumeCapped:
                 printf("volume capped at %d for the dop switch\n", fd::board::kDopCapVolume);

@@ -1,7 +1,10 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <string>
+#include "waker.h"
 
 namespace fa {
 
@@ -15,6 +18,52 @@ public:
     virtual int64_t pread(void* dst, int64_t n, int64_t off) = 0;
 };
 
+enum class Ready : uint8_t { Yes, Wait, End, Failed };
+
+class StreamSource;
+
+class StreamWaiter {
+public:
+    virtual ~StreamWaiter() {}
+    virtual bool wait(StreamSource& s, int64_t off, int64_t n) = 0;
+};
+
+class StreamSource : public Source {
+public:
+    int64_t read(void* dst, int64_t n) override;
+    bool seek(int64_t pos) override;
+    int64_t tell() const override { return pos_; }
+    int64_t pread(void* dst, int64_t n, int64_t off) override;
+
+    virtual Ready ready_at(int64_t off, int64_t n) = 0;
+    virtual int64_t copy_at(void* dst, int64_t n, int64_t off) = 0;
+    virtual void want_at(int64_t off, int64_t n, Waker* w) = 0;
+    virtual bool in_window(int64_t off) const = 0;
+    virtual bool timed() const = 0;
+    virtual uint64_t ahead() const = 0;
+    virtual bool full() const = 0;
+    virtual uint32_t rate() const = 0;
+
+    Ready ready(int64_t n) { return ready_at(pos_, n); }
+    void set_waiter(StreamWaiter* w) { waiter_ = w; }
+    bool aborted() const { return aborted_; }
+    void clear_abort() { aborted_ = false; }
+
+protected:
+    int64_t pos_ = 0;
+
+private:
+    StreamWaiter* waiter_ = nullptr;
+    bool aborted_ = false;
+};
+
+using SourceOpener = std::function<std::shared_ptr<StreamSource>(const std::string& path)>;
+
+void register_stream(const std::string& prefix, SourceOpener opener);
+void unregister_stream(const std::string& prefix);
+bool stream_claimed(const std::string& path);
+std::shared_ptr<StreamSource> open_stream(const std::string& path);
+
 class ReadAhead {
 public:
     explicit ReadAhead(uint32_t capacity = 1u << 20, uint32_t chunk = 256u << 10);
@@ -27,16 +76,19 @@ public:
     bool ok() const { return buf_ != nullptr; }
     bool open_current(const std::string& path);
     bool open_next(const std::string& path);
-    bool has_next() const { return slot_[1].fd >= 0; }
+    void adopt_current(const std::string& path, std::shared_ptr<StreamSource> s);
+    bool has_next() const { return slot_[1].kind != Slot::Kind::None; }
     bool rotate();
     void close_all();
     bool pump();
-    Source* current() { return &stream_; }
+    Source* current();
+    StreamSource* current_stream() { return slot_[0].stream.get(); }
     uint64_t bytes_read() const { return bytes_read_; }
     uint64_t reads() const { return reads_; }
 
 private:
     struct Slot {
+        enum class Kind : uint8_t { None, File, Stream } kind = Kind::None;
         int fd = -1;
         int64_t size = 0;
         int64_t pos = 0;
@@ -44,6 +96,8 @@ private:
         int64_t file_hi = 0;
         uint64_t ring_lo = 0;
         bool started = false;
+        std::string path;
+        std::shared_ptr<StreamSource> stream;
     };
     class Stream : public Source {
     public:

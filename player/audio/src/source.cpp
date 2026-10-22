@@ -4,11 +4,130 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <mutex>
 #include <new>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
+#include <vector>
 
 namespace fa {
+
+namespace {
+
+struct Streams {
+    std::mutex mu;
+    std::vector<std::pair<std::string, SourceOpener>> list;
+};
+
+Streams& streams()
+{
+    static Streams* s = new Streams;
+    return *s;
+}
+
+bool has_prefix(const std::string& path, const std::string& prefix)
+{
+    return path.size() > prefix.size() && !path.compare(0, prefix.size(), prefix);
+}
+
+}
+
+void register_stream(const std::string& prefix, SourceOpener opener)
+{
+    Streams& st = streams();
+    std::lock_guard<std::mutex> g(st.mu);
+    for (auto& e : st.list)
+        if (e.first == prefix) {
+            e.second = std::move(opener);
+            return;
+        }
+    st.list.emplace_back(prefix, std::move(opener));
+}
+
+void unregister_stream(const std::string& prefix)
+{
+    Streams& st = streams();
+    std::lock_guard<std::mutex> g(st.mu);
+    for (size_t i = 0; i < st.list.size(); i++)
+        if (st.list[i].first == prefix) {
+            st.list.erase(st.list.begin() + long(i));
+            return;
+        }
+}
+
+bool stream_claimed(const std::string& path)
+{
+    Streams& st = streams();
+    std::lock_guard<std::mutex> g(st.mu);
+    for (const auto& e : st.list)
+        if (has_prefix(path, e.first))
+            return true;
+    return false;
+}
+
+std::shared_ptr<StreamSource> open_stream(const std::string& path)
+{
+    Streams& st = streams();
+    SourceOpener fn;
+    {
+        std::lock_guard<std::mutex> g(st.mu);
+        for (const auto& e : st.list)
+            if (has_prefix(path, e.first))
+                fn = e.second;
+    }
+    return fn ? fn(path) : nullptr;
+}
+
+int64_t StreamSource::read(void* dst, int64_t n)
+{
+    int64_t got = pread(dst, n, pos_);
+    if (got > 0)
+        pos_ += got;
+    return got;
+}
+
+bool StreamSource::seek(int64_t pos)
+{
+    if (pos < 0 || (size() >= 0 && pos > size()))
+        return false;
+    if (timed() && !in_window(pos))
+        return false;
+    pos_ = pos;
+    return true;
+}
+
+int64_t StreamSource::pread(void* dst, int64_t n, int64_t off)
+{
+    if (aborted_ || off < 0 || n < 0)
+        return -1;
+    if (timed() && !in_window(off))
+        return -1;
+    int64_t sz = size();
+    if (sz >= 0)
+        n = std::max<int64_t>(0, std::min(n, sz - off));
+    uint8_t* out = static_cast<uint8_t*>(dst);
+    int64_t done = 0;
+    while (done < n) {
+        int64_t got = copy_at(out + done, n - done, off + done);
+        if (got > 0) {
+            done += got;
+            continue;
+        }
+        Ready r = ready_at(off + done, n - done);
+        if (r == Ready::End)
+            break;
+        if (r == Ready::Failed)
+            return done ? done : -1;
+        if (r == Ready::Yes)
+            continue;
+        if (!waiter_ || !waiter_->wait(*this, off + done, n - done)) {
+            aborted_ = true;
+            return -1;
+        }
+    }
+    return done;
+}
 
 std::atomic<int> ReadAhead::inject_fail{0};
 
@@ -33,6 +152,13 @@ void ReadAhead::close_slot(Slot& s)
     s = Slot{};
 }
 
+Source* ReadAhead::current()
+{
+    if (slot_[0].kind == Slot::Kind::Stream)
+        return slot_[0].stream.get();
+    return &stream_;
+}
+
 void ReadAhead::close_all()
 {
     close_slot(slot_[0]);
@@ -55,31 +181,66 @@ static int open_file(const std::string& path, int64_t& size)
 
 bool ReadAhead::open_current(const std::string& path)
 {
-    close_all();
     Slot& s = slot_[0];
+    if (s.kind == Slot::Kind::Stream && s.path == path && s.stream && !s.stream->timed()) {
+        close_slot(slot_[1]);
+        s.stream->clear_abort();
+        s.stream->seek(0);
+        return true;
+    }
+    close_all();
+    if (stream_claimed(path)) {
+        s.stream = open_stream(path);
+        if (!s.stream)
+            return false;
+        s.kind = Slot::Kind::Stream;
+        s.path = path;
+        return true;
+    }
     s.fd = open_file(path, s.size);
     if (s.fd < 0)
         return false;
+    s.kind = Slot::Kind::File;
+    s.path = path;
     s.started = true;
     return true;
+}
+
+void ReadAhead::adopt_current(const std::string& path, std::shared_ptr<StreamSource> st)
+{
+    close_all();
+    Slot& s = slot_[0];
+    s.kind = Slot::Kind::Stream;
+    s.path = path;
+    s.stream = std::move(st);
+    if (s.stream)
+        s.stream->clear_abort();
 }
 
 bool ReadAhead::open_next(const std::string& path)
 {
     close_slot(slot_[1]);
+    if (stream_claimed(path))
+        return false;
     Slot& s = slot_[1];
     s.fd = open_file(path, s.size);
-    return s.fd >= 0;
+    if (s.fd < 0)
+        return false;
+    s.kind = Slot::Kind::File;
+    s.path = path;
+    return true;
 }
 
 bool ReadAhead::rotate()
 {
     close_slot(slot_[0]);
-    slot_[0] = slot_[1];
+    slot_[0] = std::move(slot_[1]);
     slot_[1] = Slot{};
     Slot& s = slot_[0];
-    if (s.fd < 0)
+    if (s.kind == Slot::Kind::None)
         return false;
+    if (s.kind == Slot::Kind::Stream)
+        return true;
     if (!s.started) {
         s.started = true;
         s.ring_lo = 0;
@@ -135,12 +296,12 @@ bool ReadAhead::fill(Slot& s, uint64_t at)
 bool ReadAhead::pump()
 {
     Slot& a = slot_[0];
-    if (a.fd < 0)
+    if (a.kind == Slot::Kind::None)
         return false;
     reclaim();
     if (end_abs() - a.ring_lo + chunk_ > cap_)
         return false;
-    if (a.file_hi < a.size)
+    if (a.kind == Slot::Kind::File && a.file_hi < a.size)
         return fill(a, end_abs());
     Slot& b = slot_[1];
     if (b.fd < 0)

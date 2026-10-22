@@ -1,8 +1,10 @@
 #pragma once
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <pthread.h>
 #include <string>
 #include <unistd.h>
@@ -36,7 +38,7 @@ inline void balance_raw(int raw, int half_db, int& left, int& right)
 struct EngineEvent {
     enum Type : uint8_t {
         Opened, OpenFailed, Started, Ended, Decoding, DecodeFailed, ReadFailed, LiveEnded, SinkLost, VolumeCapped,
-        LiveDelay
+        LiveDelay, Buffering, BufferingEnd, StallTimeout, Parked
     } type;
     uint32_t gen = 0;
     uint32_t track = 0;
@@ -100,13 +102,15 @@ constexpr int kEqOuts = 2;
 enum class EngineThread : uint8_t { Output, Decode, Mixer };
 
 struct OutputCmd {
-    enum Type : uint8_t { Drop, Volume, Pause, Resume, Reroute, FullScale, Nos } type;
+    enum Type : uint8_t { Drop, Volume, Pause, Resume, Reroute, FullScale, Nos, Stall, Unstall } type;
     uint32_t lo;
     uint32_t hi;
     bool flush;
     int value;
     uint32_t order = 0;
 };
+
+class Decoder;
 
 class Engine {
 public:
@@ -160,6 +164,12 @@ public:
     static void set_record_hook(void (*fn)(const RecHeader& r)) { record_fn_ = fn; }
     static void set_drain_hook(void (*fn)()) { drain_fn_ = fn; }
     static void set_live_hook(void (*fn)()) { live_fn_ = fn; }
+    static void set_stall_ms(uint32_t ms) { stall_ms_ = ms; }
+    bool stalled() const { return stalled_.load(); }
+    uint32_t stalls() const { return stalls_.load(); }
+    uint32_t primes() const { return primes_.load(); }
+    uint32_t primed() const { return primed_.load(); }
+    int prime_tid() const { return prime_tid_.load(); }
     uint32_t ring_used() const { return ring_.used_bytes(); }
     uint32_t room_wanted() const { return ring_.wanted(); }
     uint32_t catchups() const { return catchups_.load(); }
@@ -209,7 +219,14 @@ private:
     static void* decode_main(void* self);
     static void* output_main(void* self);
     static void* mixer_main(void* self);
+    static void* prime_main(void* self);
     void decode_loop();
+    void prime_loop();
+    void stop_prime();
+    void prime_post(uint32_t id, std::shared_ptr<StreamSource> src, uint32_t begin_ms, bool dop);
+    void prime_cancel();
+    bool prime_peek(uint32_t id, PcmFormat& fmt, uint64_t& length, bool& dsd);
+    std::unique_ptr<Decoder> prime_take(uint32_t id);
     void output_loop();
     void mixer_loop();
     bool mix_sync(MixOp op, int arg);
@@ -246,6 +263,7 @@ private:
     inline static std::atomic<void (*)(const RecHeader&)> record_fn_{nullptr};
     inline static std::atomic<void (*)()> drain_fn_{nullptr};
     inline static std::atomic<void (*)()> live_fn_{nullptr};
+    inline static std::atomic<uint32_t> stall_ms_{60000};
     std::atomic<bool> screen_off_{false};
     std::atomic<bool> dac_route_{false};
     std::atomic<uint32_t> rerenders_{0}, rerendered_{0};
@@ -296,6 +314,25 @@ private:
     size_t locked_bytes_ = 0;
     std::atomic<bool> quit_{false};
     std::atomic<bool> paused_{false};
+    std::atomic<uint32_t> resume_seq_{0};
+    std::atomic<bool> stalled_{false};
+    std::atomic<uint32_t> stalls_{0};
+    Waker prime_w_;
+    pthread_t prime_thread_{};
+    bool prime_started_ = false;
+    std::atomic<int> prime_tid_{0};
+    std::mutex prime_mu_;
+    std::condition_variable prime_cv_;
+    std::atomic<uint32_t> prime_want_{0};
+    uint32_t prime_next_ = 0;
+    uint32_t prime_busy_ = 0;
+    uint32_t prime_done_ = 0;
+    std::shared_ptr<StreamSource> prime_src_;
+    uint32_t prime_begin_ms_ = 0;
+    bool prime_dop_ = false;
+    std::unique_ptr<Decoder> prime_dec_;
+    std::atomic<uint32_t> primes_{0};
+    std::atomic<uint32_t> primed_{0};
     std::atomic<bool> out_hold_{false};
     std::atomic<bool> sink_open_{false};
     std::atomic<uint32_t> out_ack_{0};

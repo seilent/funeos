@@ -336,6 +336,7 @@ void Engine::output_loop()
 
     bool open = false;
     bool paused = false;
+    bool stalled = false;
     bool have_resume = false, replay_dac = false;
     uint32_t replay = 0;
     PcmFormat fmt{};
@@ -1209,7 +1210,9 @@ void Engine::output_loop()
                 write_block(fill, blk_bypass);
             fill = 0;
             do_pause();
-            if (dac_gated()) {
+            if (stalled) {
+                resume_gated = false;
+            } else if (dac_gated()) {
                 resume_gated = true;
             } else {
                 take_eq();
@@ -1240,7 +1243,7 @@ void Engine::output_loop()
         if (resume_gated && !dac_gated()) {
             resume_gated = false;
             take_eq();
-            if (paused && !out_hold_.load() && !paused_.load())
+            if (paused && !stalled && !out_hold_.load() && !paused_.load())
                 do_resume();
         }
         OutputCmd oc;
@@ -1283,9 +1286,9 @@ void Engine::output_loop()
                 if (!paused)
                     do_pause();
             } else if (oc.type == OutputCmd::Resume) {
-                if (paused && !out_hold_.load() && !paused_.load() && dac_gated()) {
+                if (paused && !stalled && !out_hold_.load() && !paused_.load() && dac_gated()) {
                     resume_gated = true;
-                } else if (paused && !out_hold_.load() && !paused_.load()) {
+                } else if (paused && !stalled && !out_hold_.load() && !paused_.load()) {
                     take_eq();
                     do_resume();
                 }
@@ -1308,6 +1311,7 @@ void Engine::output_loop()
             out_w_.worked();
             if (oc.type == OutputCmd::Resume) {
                 live_from = oc.order;
+                stalled = false;
                 if (!out_hold_.load() && int32_t(oc.order - pause_at) > 0)
                     paused = false;
                 if (oc.hi) {
@@ -1316,6 +1320,25 @@ void Engine::output_loop()
                     live_dtok_ = 0;
                     live_delay_ = 0;
                     live_under_ = 0;
+                }
+                continue;
+            }
+            if (oc.type == OutputCmd::Stall) {
+                stalled = true;
+                resume_gated = false;
+                if (!paused)
+                    do_pause();
+                continue;
+            }
+            if (oc.type == OutputCmd::Unstall) {
+                stalled = false;
+                if (paused && !out_hold_.load() && !paused_.load()) {
+                    if (dac_gated()) {
+                        resume_gated = true;
+                    } else {
+                        take_eq();
+                        do_resume();
+                    }
                 }
                 continue;
             }

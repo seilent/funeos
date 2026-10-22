@@ -313,11 +313,13 @@ static int lcd_is_inited;
 static int spi_send_delay;		// us after each smart panel word
 static u32 m_pins;			// port A pins requested
 static int band = 1;
+static int funeos = 1;
 
 module_param(lcd_is_inited, int, 0644);
 module_param_named(pan_display_sync, jzfb.pan_display_sync, int, 0644);
 module_param_named(frame_num, jzfb.par.frame_num, int, 0644);
 module_param(band, int, 0444);
+module_param(funeos, int, 0444);
 
 // JZFB_SET_ROTATE: an int, passed to the set_rotate of the panel.
 #define JZFB_SET_ROTATE		_IOW('F', 0x62, int)

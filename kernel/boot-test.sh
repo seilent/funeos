@@ -827,6 +827,112 @@ t_data_mountpoint() {
     finish data_mountpoint
 }
 
+r1root() {
+    mkroot "$1"
+    rm -f "$root/etc/init.d/S14_funeos_msc" "$root/etc/init.d/S22_funeos_zram" "$root/module_driver/v1_cpufreq.ko"
+    printf 'tree abc123\nxImage 0f stock\nmodule soc_fb.ko 1d\nsets fb\n' > "$root/etc/funeos-kernel"
+}
+
+t_r1_state() {
+    local k want
+    r1root r1_state
+    boot
+    expect "exit 0" eq "$rc" 0
+    expect "kboot 1" eq "$(kboot)" 1
+    expect "open soc_fb" eq "$(state vendor)" no
+    expect "no zram" eq "$(state zram)" no
+    expect "no cpufreq" eq "$(state cpufreq)" no
+    expect "no msc" eq "$(state msc)" no
+    expect "sets fb" eq "$(state sets)" fb
+    expect "kernel id" eq "$(state tree)" abc123
+    : > "$root/tmp/funeos/funeos.booted"
+    run "$init/S13_funeos_cpufreq" start
+    expect "S13 exit 0" eq "$?" 0
+    expect "no insmod from S13" eval '! called insmod'
+    expect "kboot 0 after funeos ran" waited 0
+    for k in 1 2 3; do
+        echo $k > "$root/usr/data/funeos/kboot"
+        : > "$root/proc/mounts"
+        boot
+        want=no
+        ((k >= 2)) && want=yes
+        expect "kboot $k vendor $want" eq "$(state vendor)" $want
+    done
+    rm -f "$root/usr/data/funeos/kboot"
+    mkdir -p "$root/usr/data/funeos/dev"
+    : > "$root/usr/data/funeos/dev/kvendor"
+    : > "$root/proc/mounts"
+    boot
+    expect "kvendor vendor" eq "$(state vendor)" yes
+    finish r1_state
+}
+
+lcd() {
+    : > "$root/ev/calls"
+    (cd "$root/module_driver" && run "$repo/overlay-r1/module_driver/lcd_lg35583.sh")
+    rc=$?
+    grep -v '^sleep ' "$root/ev/calls" > "$root/ev/lcd"
+}
+
+t_r1_lcd() {
+    local panel='insmod lcd_lg35583.ko gpio_lcd_power_en=-1 gpio_lcd_rst=PA31 gpio_spi_cs=PA30 gpio_spi_sck=PA00 gpio_spi_mosi=PA01 spi_bus_num=5 vcc_regulator_name=bldo1 vccio_regulator_name=bldo2'
+    local fb0='case "$1" in lcd_lg35583.ko) mkdir -p "$FUNEOS_ROOT/sys/class/graphics/fb0" ;; esac'
+    local open=sys/module/soc_fb/parameters
+    r1root r1_lcd
+    stub rmmod '[ "$1" != soc_fb ] || rm -rf "$FUNEOS_ROOT/sys/module/soc_fb"'
+    stub insmod "$fb0"
+    mkdir -p "$root/$open"
+    : > "$root/$open/funeos"
+    lcd
+    expect "panel up exit 0" eq "$rc" 0
+    expect "panel up: one insmod" eq "$(cat "$root/ev/lcd")" "$panel"
+    rm -rf "$root/sys/class/graphics"
+    stub insmod 'case "$1" in vendor/soc_fb.ko) : > "$FUNEOS_ROOT/ev/vendor" ;; lcd_lg35583.ko) [ ! -e "$FUNEOS_ROOT/ev/vendor" ] || mkdir -p "$FUNEOS_ROOT/sys/class/graphics/fb0" ;; esac'
+    lcd
+    expect "no fb0 exit 0" eq "$rc" 0
+    expect "no fb0: the stock soc_fb and the panel again" eq "$(cat "$root/ev/lcd")" "$(printf '%s\n' "$panel" \
+        'rmmod lcd_lg35583' 'rmmod soc_fb' 'insmod vendor/soc_fb.ko lcd_is_inited=0 frame_num=2 pan_display_sync=1' "$panel")"
+    expect "fb0 on the stock soc_fb" test -d "$root/sys/class/graphics/fb0"
+    rm -rf "$root/sys/class/graphics" "$root/ev/vendor"
+    stub insmod 'exit 0'
+    lcd
+    expect "stock soc_fb, no fb0: exit 0" eq "$rc" 0
+    expect "stock soc_fb, no fb0: no retry" eq "$(cat "$root/ev/lcd")" "$panel"
+    mkdir -p "$root/$open"
+    : > "$root/$open/funeos"
+    stub rmmod '[ "$1" != soc_fb ]'
+    lcd
+    expect "rmmod fails exit 0" eq "$rc" 0
+    expect "rmmod fails: no stock insmod" eq "$(cat "$root/ev/lcd")" "$(printf '%s\n' "$panel" 'rmmod lcd_lg35583' 'rmmod soc_fb')"
+    finish r1_lcd
+}
+
+t_r1_socfb() {
+    local sh=$here/rootfs/module_driver/soc_fb.sh p='lcd_is_inited=0 frame_num=2 pan_display_sync=1'
+    r1root r1_socfb
+    sed "s|/tmp/funeos-kernel-state|$root/tmp/funeos-kernel-state|" "$sh" > "$root/module_driver/soc_fb.sh"
+    socfb() {
+        : > "$root/ev/calls"
+        (cd "$root/module_driver" && run soc_fb.sh)
+        rc=$?
+    }
+    printf 'vendor yes\n' > "$root/tmp/funeos-kernel-state"
+    socfb
+    expect "vendor yes exit 0" eq "$rc" 0
+    expect "vendor yes: the stock module only" eq "$(cat "$root/ev/calls")" "insmod vendor/soc_fb.ko $p"
+    printf 'vendor no\n' > "$root/tmp/funeos-kernel-state"
+    stub insmod '[ "$1" != soc_fb.ko ]'
+    socfb
+    expect "open insmod fails exit 0" eq "$rc" 0
+    expect "open insmod fails: the stock module after it" eq "$(cat "$root/ev/calls")" \
+        "$(printf '%s\n' "insmod soc_fb.ko $p" "insmod vendor/soc_fb.ko $p")"
+    stub insmod 'exit 0'
+    socfb
+    expect "open insmod exit 0" eq "$rc" 0
+    expect "open insmod: the open module only" eq "$(cat "$root/ev/calls")" "insmod soc_fb.ko $p"
+    finish r1_socfb
+}
+
 tests=$(declare -F | awk '{print $3}' | grep '^t_' | sed 's/^t_//')
 [[ $# -gt 0 ]] && tests="$*"
 mkdir -p "$repo/bench/out"

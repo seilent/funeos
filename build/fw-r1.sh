@@ -11,6 +11,11 @@ image=funeos-fw
 mtd1=5242880
 mtd2=47185920
 chunk=524288
+kernel=${FUNEOS_R1_KERNEL:-${FUNEOS_KERNEL_OUT:-$repo-kernel-out}}
+[[ ! -d $kernel ]] || kernel=$(cd "$kernel" && pwd)
+ksets=${FUNEOS_R1_SETS-fb}
+kfiles=(etc/init.d/S10z_funeos_boot etc/init.d/S13_funeos_cpufreq etc/init.d/S21mount_ubifs module_driver/soc_fb.ko
+    module_driver/soc_fb.sh)
 shared=(usr/bin/funeos.sh etc/init.d/S35_funeos_data etc/init.d/S92_03_start_music_player
     usr/libexec/funeos-bt/funeos-bt etc/funeos-bt/main.conf.in etc/funeos-bt/system.conf
     etc/funeos-bt/system.d/bluetooth.conf etc/funeos-bt/system.d/org.bluealsa.conf)
@@ -32,7 +37,8 @@ usage: fw-r1.sh unpack
        fw-r1.sh all
 Stock image: \$FUNEOS_R1_STOCK (default work/r1/stock-v1.6-r1.upt), unpacked once to \$FUNEOS_R1_UNPACK
 (default work/hiby-r1). Scratch: \$FUNEOS_R1_SCRATCH (default \$FUNEOS_WORK/r1-fw). Output: \$FUNEOS_WORK/out/r1.upt.
-Stock kernel.
+Stock kernel. \$FUNEOS_R1_SETS fb (default) installs soc_fb.ko from \$FUNEOS_R1_KERNEL (default the kernel/build.sh
+default output) over the stock one, kept as module_driver/vendor/soc_fb.ko; empty keeps the stock modules.
 EOF
     exit 2
 }
@@ -93,6 +99,75 @@ unpack_check() {
     done
     rm -f "$f"
     echo "fw-r1: stock unpack $u as $o/ota_update.in"
+}
+
+vermagic() {
+    tr '\0' '\n' < "$1" | sed -n 's/^vermagic=//p'
+}
+
+kernel_check() {
+    local want have f
+    want=$(head -n 1 "$u/rootfs/module_driver/lcd_lg35583.sh")
+    [[ $want == "insmod lcd_lg35583.ko "* &&
+        $(grep -cF "$want" "$repo/overlay-r1/module_driver/lcd_lg35583.sh") == 2 ]] ||
+        die "overlay-r1/module_driver/lcd_lg35583.sh does not load the panel as the stock lcd_lg35583.sh"
+    [[ -n $ksets ]] || return 0
+    [[ $ksets == fb ]] || die "FUNEOS_R1_SETS '$ksets', the R1 takes fb or nothing"
+    for f in etc/init.d/S21mount_ubifs:4b52acacb89452b916bc81b94420e8b9 usr/bin/mount_ubifs.sh:d6fc73f39cb43dac2b477bc214817bc5; do
+        have=$(md5sum < "$u/rootfs/${f%%:*}" | cut -c1-32)
+        [[ $have == "${f#*:}" ]] || die "stock ${f%%:*} md5 $have, the fb set is built for ${f#*:}"
+    done
+    [[ -f $kernel/report.txt && -f $kernel/modules/soc_fb.ko ]] ||
+        die "no soc_fb.ko in $kernel, run kernel/build.sh all (FUNEOS_R1_SETS= for the stock modules)"
+    want=$("$repo/kernel/build.sh" hash)
+    have=$(awk '$1 == "tree" {print $2}' "$kernel/report.txt")
+    [[ $have == "$want" ]] || die "kernel $kernel built from kernel/ tree $have, this tree is $want"
+    want=$(awk '$1 == "module" && $2 == "soc_fb.ko" {print $3}' "$kernel/report.txt")
+    have=$(md5sum < "$kernel/modules/soc_fb.ko" | cut -c1-32)
+    [[ $have == "$want" ]] || die "$kernel/modules/soc_fb.ko md5 $have, report.txt has $want"
+    want=$(vermagic "$u/rootfs/module_driver/soc_fb.ko")
+    have=$(vermagic "$kernel/modules/soc_fb.ko")
+    [[ -n $want && $have == "$want" ]] || die "soc_fb.ko vermagic '$have', the stock R1 module has '$want'"
+    want=$(sed -n 's/^insmod soc_fb\.ko \(.*[^ ]\) *$/\1/p' "$u/rootfs/module_driver/soc_fb.sh")
+    [[ -n $want ]] && grep -qF "insmod soc_fb.ko $want" "$repo/kernel/rootfs/module_driver/soc_fb.sh" ||
+        die "kernel/rootfs/module_driver/soc_fb.sh does not load soc_fb.ko as the stock R1 soc_fb.sh ('$want')"
+    for f in "${kfiles[@]}"; do
+        [[ $(awk -F'\t' -v f="$f" 'NR > 1 && $4 == f' "$repo/kernel/modules.tsv" | wc -l) == 1 ]] ||
+            die "kernel/modules.tsv has no single row for $f"
+    done
+}
+
+krows() {
+    local f
+    for f in "${kfiles[@]}"; do
+        awk -F'\t' -v f="$f" 'NR > 1 && $4 == f' "$repo/kernel/modules.tsv"
+    done
+}
+
+kernel_files() {
+    local g=$dir/kgen set module vendor file src from
+    rm -rf "$g"
+    [[ -n $ksets ]] || return 0
+    while IFS=$'\t' read -r set module vendor file src; do
+        case $src in
+            out:*) from=$kernel/${src#out:} ;;
+            kernel/*) from=$repo/$src ;;
+            *) die "modules.tsv $file: source $src" ;;
+        esac
+        [[ -f $from ]] || die "modules.tsv $file: no $from"
+        install -D -m "$( [[ -x $from ]] && echo 775 || echo 664)" "$from" "$g/$file"
+        if [[ $vendor != - ]]; then
+            [[ -f $u/rootfs/$vendor ]] || die "modules.tsv $file: no stock $vendor"
+            install -D -m 664 "$u/rootfs/$vendor" "$g/module_driver/vendor/$(basename "$vendor")"
+        fi
+    done < <(krows)
+    mkdir -p "$g/etc"
+    {
+        awk '$1 == "tree"' "$kernel/report.txt"
+        echo "xImage $(md5sum < "$u/xImage" | cut -c1-32) stock"
+        awk '$1 == "module" && $2 == "soc_fb.ko"' "$kernel/report.txt"
+        echo "sets $ksets"
+    } > "$g/etc/funeos-kernel"
 }
 
 release() {
@@ -165,12 +240,17 @@ sources() {
     done
     (cd "$repo/overlay-r1" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | sed "s|^|$repo/overlay-r1 |; s|$| r1|"
     (cd "$dir/gen" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | sed "s|^|$dir/gen |; s|$| build|"
+    if [[ -d $dir/kgen ]]; then
+        (cd "$dir/kgen" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | sed "s|^|$dir/kgen |; s|$| kernel|"
+    fi
 }
 
 cmd_pack() {
     local stage=$dir/stage iso=$dir/isotree p t from base src d part parts mode
     (( $(stat -c %s "$u/xImage") <= mtd1 )) || die "xImage $(stat -c %s "$u/xImage") bytes, mtd1 holds $mtd1"
+    kernel_check
     player_files
+    kernel_files
     release "$dir"
     sudo -n rm -rf "$stage" "$iso"
     sudo -n cp -a "$u/rootfs" "$stage"
@@ -237,7 +317,7 @@ cmd_pack() {
     rm -f "$dir/r1.iso"
     podman run --rm -v "$dir:/w" "$image" genisoimage -quiet -J -r -V CDROM -sysid LINUX -o /w/r1.iso /w/isotree
     mv "$dir/r1.iso" "$out"
-    echo "fw-r1: $out stock kernel, rootfs $(stat -c %s "$t") of $mtd2 bytes, md5 $(md5sum < "$out" | cut -c1-32)"
+    echo "fw-r1: $out stock kernel${ksets:+ sets $ksets}, rootfs $(stat -c %s "$t") of $mtd2 bytes, md5 $(md5sum < "$out" | cut -c1-32)"
 }
 
 listing() {
@@ -249,6 +329,10 @@ cmd_verify() {
     local bad s92 p type mode from base want have got id
     t=$dir/verify
     [[ -f $out ]] || die "no $out, run fw-r1.sh pack"
+    kernel_check
+    have=
+    [[ ! -f $dir/kgen/etc/funeos-kernel ]] || have=$(awk '$1 == "sets" {print $2}' "$dir/kgen/etc/funeos-kernel")
+    [[ $have == "$ksets" ]] || die "$out packed with sets '$have', FUNEOS_R1_SETS gives '$ksets'"
     release "$dir"
     sudo -n rm -rf "$t"
     mkdir -p "$t/iso" "$t/rs" "$t/rn"
@@ -336,6 +420,22 @@ cmd_verify() {
         die "vfat.opts differs from kVfatData"
     [[ ,$("$repo/build/vfatopts.sh" r1), == *,gid=$id,* ]] || die "the card mount options do not carry gid=$id"
     echo "fw-r1: S92 starts funeos.sh, the launcher runs adbon first, adb and recovery tools in place"
+    if [[ -n $ksets ]]; then
+        want=$(sha256sum < "$kernel/modules/soc_fb.ko" | cut -c1-64)
+        have=$(awk '$2 == "./module_driver/soc_fb.ko" {print $1}' "$t/r1.sha")
+        [[ $have == "$want" ]] || die "module_driver/soc_fb.ko is not $kernel/modules/soc_fb.ko"
+        want=$(sha256sum < "$u/rootfs/module_driver/soc_fb.ko" | cut -c1-64)
+        have=$(awk '$2 == "./module_driver/vendor/soc_fb.ko" {print $1}' "$t/r1.sha")
+        [[ $have == "$want" ]] || die "module_driver/vendor/soc_fb.ko is not the stock soc_fb.ko"
+        sudo -n cmp -s "$t/rn/etc/funeos-kernel" "$dir/kgen/etc/funeos-kernel" || die "/etc/funeos-kernel differs from the build"
+        echo "fw-r1: sets $ksets, module_driver/soc_fb.ko open ($(md5sum < "$kernel/modules/soc_fb.ko" | cut -c1-8))," \
+            "stock kept as module_driver/vendor/soc_fb.ko ($(md5sum < "$u/rootfs/module_driver/soc_fb.ko" | cut -c1-8))"
+    else
+        want=$(sha256sum < "$u/rootfs/module_driver/soc_fb.ko" | cut -c1-64)
+        have=$(awk '$2 == "./module_driver/soc_fb.ko" {print $1}' "$t/r1.sha")
+        [[ $have == "$want" ]] || die "module_driver/soc_fb.ko is not the stock soc_fb.ko"
+        echo "fw-r1: no sets, stock modules"
+    fi
     echo "fw-r1: verify ok $out md5 $(md5sum < "$out" | cut -c1-32)"
 }
 

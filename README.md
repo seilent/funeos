@@ -231,10 +231,14 @@ R1, with the stock v1.6 `r1.upt` in `work/r1/stock-v1.6-r1.upt`:
 ```bash
 build/fw-r1.sh unpack
 BOARD=r1 player/build.sh
+kernel/fetch.sh
+kernel/build.sh all
 build/fw-r1.sh all
 ```
 
-`build/fw-r1.sh all` (passwordless `sudo -n`) writes `work/out/r1.upt` with the stock kernel.
+`kernel/build.sh` needs the stock V1 unpack (`xImage` and `rootfs`) in `work/tempotec-v1`.
+`build/fw-r1.sh all` (passwordless `sudo -n`) writes `work/out/r1.upt` with the stock kernel and funeOS's `soc_fb.ko`,
+the stock one kept in `module_driver/vendor/`. `FUNEOS_R1_SETS=` packs the stock modules.
 
 AP80, with its stock `update.upt`:
 

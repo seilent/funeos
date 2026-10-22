@@ -33,6 +33,11 @@ const updChunk 16320
 const lyrLineMax 4096
 const searchMaxBytes 256
 const lyrOffsetMaxMs 60000
+const streamChunk 16320
+const streamWindowMax 32
+const streamStallMs 60000
+const phoneItemMaxBytes 1024
+const phoneListMs 30000
 err unknown 1
 err badValue 2
 err busy 3
@@ -45,6 +50,7 @@ err noSpace 9
 err notFound 10
 err readOnly 11
 err exists 12
+err cancelled 13
 feature settings 0
 feature eq 1
 feature library 2
@@ -71,8 +77,10 @@ feature receiver 22
 feature playLog 23
 feature genres 24
 feature queueAdd 25
+feature phoneFiles 26
 enum SOURCE 0 local
 enum SOURCE 1 phone
+enum SOURCE 2 phoneFile
 enum OUTPUT 0 wired
 enum OUTPUT 1 btHeadset
 enum OUTPUT 2 phoneReceiver
@@ -90,6 +98,7 @@ enum BYE_REASON 1 replaced
 enum BYE_REASON 2 refused
 enum BYE_REASON 3 companionOff
 enum BYE_REASON 4 shutdown
+enum BYE_REASON 5 streaming
 enum ROW_KIND 0 choice
 enum ROW_KIND 1 steps
 enum ROW_KIND 2 range
@@ -192,6 +201,9 @@ tag HELLO.reply 15 settingsRev u32 one
 tag HELLO.reply 16 snapRev u32 one
 tag HELLO.reply 17 eqSlot EqSlot list
 tag HELLO.reply 18 bandTypes BAND_TYPE list
+tag HELLO.reply 19 phoneMime str list
+tag HELLO.reply 20 phoneMaxRate u32 one
+tag HELLO.reply 21 phoneMaxBits u8 one
 msg PING 0x02 both req
 msg BYE 0x03 dev push
 tag BYE 1 reason BYE_REASON one
@@ -242,6 +254,11 @@ tag STATE 41 phoneName str one
 tag STATE 42 phoneArtCrc u32 one
 tag STATE 43 phoneTrackNo u32 one
 tag STATE 44 phoneTracks u32 one
+tag STATE 45 phoneFile u64 one
+tag STATE 46 buffering bool one
+tag STATE 47 aheadMs u32 one
+tag STATE 48 imgHold bool one
+tag STATE 49 updHold bool one
 msg SCHEMA 0x11 dev push
 tag SCHEMA 1 pivot str one
 tag SCHEMA 2 offset u32 one
@@ -323,6 +340,7 @@ tag PLAY 4 start u32 one
 tag PLAY 5 shuffle bool one
 tag PLAY 6 track u64 list
 tag PLAY 7 snapRev u32 one
+tag PLAY 8 phoneList u32 one
 msg QUEUE_OP 0x26 app req
 tag QUEUE_OP 1 cmd QUEUE_CMD one
 tag QUEUE_OP 2 rev u32 one
@@ -335,6 +353,7 @@ tag QUEUE_OP 8 view VIEW one
 tag QUEUE_OP 9 parent str one
 tag QUEUE_OP 10 libRev u32 one
 tag QUEUE_OP 11 snapRev u32 one
+tag QUEUE_OP 12 phoneList u32 one
 tag QUEUE_OP.reply 1 added u32 one
 tag QUEUE_OP.reply 2 rev u32 one
 msg LIB_GET 0x27 app req
@@ -364,10 +383,12 @@ tag LRC_PUT 2 libRev u32 one
 tag LRC_PUT 3 text bytes one
 tag LRC_PUT 4 crc u32 one
 tag LRC_PUT 5 snapRev u32 one
+tag LRC_PUT 6 phoneFile u64 one
 tag LRC_PUT.reply 1 lyrics bool one
 tag LRC_PUT.reply 2 lyricsPlain bool one
 msg LRC_DEL 0x2b app req
 tag LRC_DEL 1 track u64 one
+tag LRC_DEL 2 phoneFile u64 one
 tag LRC_DEL.reply 1 lyrics bool one
 tag LRC_DEL.reply 2 lyricsPlain bool one
 msg UPD_BEGIN 0x2c app req
@@ -439,6 +460,7 @@ msg LYR_GET 0x39 app req
 tag LYR_GET 1 track u64 one
 tag LYR_GET 2 offset u32 one
 tag LYR_GET 3 have u32 one
+tag LYR_GET 4 phoneFile u64 one
 tag LYR_GET.reply 1 crc u32 one
 tag LYR_GET.reply 2 kind LYRICS_KIND one
 tag LYR_GET.reply 3 total u32 one
@@ -468,6 +490,32 @@ tag PLAYLOG_GET.reply 5 first u32 one
 msg PLAYLOG_ACK 0x3e app req
 tag PLAYLOG_ACK 1 log u64 one
 tag PLAYLOG_ACK 2 upTo u32 one
+msg STREAM_READ 0x3f dev req
+tag STREAM_READ 1 file u64 one
+tag STREAM_READ 2 rev u64 one
+tag STREAM_READ 3 offset u64 one
+tag STREAM_READ 4 len u32 one
+tag STREAM_READ.reply 1 offset u64 one
+tag STREAM_READ.reply 2 size u64 one
+tag STREAM_READ.reply 3 data bytes one
+msg STREAM_CANCEL 0x40 dev push
+tag STREAM_CANCEL 1 seq u16 list
+msg PHONE_LIST 0x41 app req
+tag PHONE_LIST 1 list u32 one
+tag PHONE_LIST 2 offset u32 one
+tag PHONE_LIST 3 total u32 one
+tag PHONE_LIST 4 item PhoneItem list
+msg PHONE_ART 0x42 dev req
+tag PHONE_ART 1 art str one
+tag PHONE_ART 2 px u16 one
+tag PHONE_ART 3 offset u32 one
+tag PHONE_ART 4 have u32 one
+tag PHONE_ART.reply 1 crc u32 one
+tag PHONE_ART.reply 2 total u32 one
+tag PHONE_ART.reply 3 w u16 one
+tag PHONE_ART.reply 4 h u16 one
+tag PHONE_ART.reply 5 offset u32 one
+tag PHONE_ART.reply 6 data bytes one
 tag error 1 code u8 one
 tag error 2 text str one
 tag error 3 refused str list
@@ -499,6 +547,7 @@ tag QueueItem 5 album str one
 tag QueueItem 6 durationMs u32 one
 tag QueueItem 7 lyrics bool one
 tag QueueItem 8 lyricsPlain bool one
+tag QueueItem 9 phoneFile u64 one
 tag LibRow 1 name str one
 tag LibRow 2 count u32 one
 tag LibRow 3 first u64 one
@@ -530,3 +579,23 @@ tag PlayEntry 11 albumArtist str one
 tag PlayEntry 12 trackNo u16 one
 tag PlayEntry 13 zoneS i32 one
 tag PlayEntry 14 liveSeen bool one
+tag PlayEntry 15 phoneFile u64 one
+tag PhoneItem 1 file u64 one
+tag PhoneItem 2 rev u64 one
+tag PhoneItem 3 size u64 one
+tag PhoneItem 4 mime str one
+tag PhoneItem 5 durationMs u32 one
+tag PhoneItem 6 title str one
+tag PhoneItem 7 artists str list
+tag PhoneItem 8 album str one
+tag PhoneItem 9 albumArtist str one
+tag PhoneItem 10 trackNo u16 one
+tag PhoneItem 11 discNo u16 one
+tag PhoneItem 12 art str one
+tag PhoneItem 13 mbids str list
+tag PhoneItem 15 trackGain i32 one
+tag PhoneItem 16 albumGain i32 one
+tag PhoneItem 17 trackPeak u32 one
+tag PhoneItem 18 albumPeak u32 one
+tag PhoneItem 19 rate u32 one
+tag PhoneItem 20 bits u8 one

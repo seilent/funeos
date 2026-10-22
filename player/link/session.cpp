@@ -58,6 +58,11 @@ int group_of(uint8_t type)
     case m::PLAYLOG_GET:
     case m::PLAYLOG_ACK:
         return proto::feature::playLog;
+    case m::STREAM_READ:
+    case m::STREAM_CANCEL:
+    case m::PHONE_LIST:
+    case m::PHONE_ART:
+        return proto::feature::phoneFiles;
     case m::LRC_PUT:
     case m::LRC_DEL:
         return proto::feature::lyrics;

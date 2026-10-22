@@ -73,8 +73,13 @@ inline constexpr Const kConsts[] = {
     {"lyrLineMax", "4096"},
     {"searchMaxBytes", "256"},
     {"lyrOffsetMaxMs", "60000"},
+    {"streamChunk", "16320"},
+    {"streamWindowMax", "32"},
+    {"streamStallMs", "60000"},
+    {"phoneItemMaxBytes", "1024"},
+    {"phoneListMs", "30000"},
 };
-inline constexpr int kConstCount = 35;
+inline constexpr int kConstCount = 40;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -89,8 +94,9 @@ inline constexpr Code kErrs[] = {
     {"notFound", 10},
     {"readOnly", 11},
     {"exists", 12},
+    {"cancelled", 13},
 };
-inline constexpr int kErrCount = 12;
+inline constexpr int kErrCount = 13;
 
 inline constexpr Code kFeatures[] = {
     {"settings", 0},
@@ -119,12 +125,14 @@ inline constexpr Code kFeatures[] = {
     {"playLog", 23},
     {"genres", 24},
     {"queueAdd", 25},
+    {"phoneFiles", 26},
 };
-inline constexpr int kFeatureCount = 26;
+inline constexpr int kFeatureCount = 27;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
     {"SOURCE", 1, "phone"},
+    {"SOURCE", 2, "phoneFile"},
     {"OUTPUT", 0, "wired"},
     {"OUTPUT", 1, "btHeadset"},
     {"OUTPUT", 2, "phoneReceiver"},
@@ -142,6 +150,7 @@ inline constexpr EnumValue kEnums[] = {
     {"BYE_REASON", 2, "refused"},
     {"BYE_REASON", 3, "companionOff"},
     {"BYE_REASON", 4, "shutdown"},
+    {"BYE_REASON", 5, "streaming"},
     {"ROW_KIND", 0, "choice"},
     {"ROW_KIND", 1, "steps"},
     {"ROW_KIND", 2, "range"},
@@ -221,7 +230,7 @@ inline constexpr EnumValue kEnums[] = {
     {"IMG_ORIGIN", 0, "library"},
     {"IMG_ORIGIN", 1, "phone"},
 };
-inline constexpr int kEnumCount = 97;
+inline constexpr int kEnumCount = 99;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -263,8 +272,12 @@ inline constexpr Msg kMsgs[] = {
     {"LYR_OFFSET", 0x3c, "app", "req"},
     {"PLAYLOG_GET", 0x3d, "app", "req"},
     {"PLAYLOG_ACK", 0x3e, "app", "req"},
+    {"STREAM_READ", 0x3f, "dev", "req"},
+    {"STREAM_CANCEL", 0x40, "dev", "push"},
+    {"PHONE_LIST", 0x41, "app", "req"},
+    {"PHONE_ART", 0x42, "dev", "req"},
 };
-inline constexpr int kMsgCount = 39;
+inline constexpr int kMsgCount = 43;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -290,6 +303,9 @@ inline constexpr Tag kTags[] = {
     {"HELLO.reply", 16, "snapRev", "u32", Kind::U32, false},
     {"HELLO.reply", 17, "eqSlot", "EqSlot", Kind::Rec, true},
     {"HELLO.reply", 18, "bandTypes", "BAND_TYPE", Kind::Enum, true},
+    {"HELLO.reply", 19, "phoneMime", "str", Kind::Str, true},
+    {"HELLO.reply", 20, "phoneMaxRate", "u32", Kind::U32, false},
+    {"HELLO.reply", 21, "phoneMaxBits", "u8", Kind::U8, false},
     {"BYE", 1, "reason", "BYE_REASON", Kind::Enum, false},
     {"BYE", 2, "major", "u16", Kind::U16, false},
     {"BYE", 3, "minor", "u16", Kind::U16, false},
@@ -337,6 +353,11 @@ inline constexpr Tag kTags[] = {
     {"STATE", 42, "phoneArtCrc", "u32", Kind::U32, false},
     {"STATE", 43, "phoneTrackNo", "u32", Kind::U32, false},
     {"STATE", 44, "phoneTracks", "u32", Kind::U32, false},
+    {"STATE", 45, "phoneFile", "u64", Kind::U64, false},
+    {"STATE", 46, "buffering", "bool", Kind::Bool, false},
+    {"STATE", 47, "aheadMs", "u32", Kind::U32, false},
+    {"STATE", 48, "imgHold", "bool", Kind::Bool, false},
+    {"STATE", 49, "updHold", "bool", Kind::Bool, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -407,6 +428,7 @@ inline constexpr Tag kTags[] = {
     {"PLAY", 5, "shuffle", "bool", Kind::Bool, false},
     {"PLAY", 6, "track", "u64", Kind::U64, true},
     {"PLAY", 7, "snapRev", "u32", Kind::U32, false},
+    {"PLAY", 8, "phoneList", "u32", Kind::U32, false},
     {"QUEUE_OP", 1, "cmd", "QUEUE_CMD", Kind::Enum, false},
     {"QUEUE_OP", 2, "rev", "u32", Kind::U32, false},
     {"QUEUE_OP", 3, "offset", "u32", Kind::U32, false},
@@ -418,6 +440,7 @@ inline constexpr Tag kTags[] = {
     {"QUEUE_OP", 9, "parent", "str", Kind::Str, false},
     {"QUEUE_OP", 10, "libRev", "u32", Kind::U32, false},
     {"QUEUE_OP", 11, "snapRev", "u32", Kind::U32, false},
+    {"QUEUE_OP", 12, "phoneList", "u32", Kind::U32, false},
     {"QUEUE_OP.reply", 1, "added", "u32", Kind::U32, false},
     {"QUEUE_OP.reply", 2, "rev", "u32", Kind::U32, false},
     {"LIB_GET", 1, "view", "VIEW", Kind::Enum, false},
@@ -443,9 +466,11 @@ inline constexpr Tag kTags[] = {
     {"LRC_PUT", 3, "text", "bytes", Kind::Bytes, false},
     {"LRC_PUT", 4, "crc", "u32", Kind::U32, false},
     {"LRC_PUT", 5, "snapRev", "u32", Kind::U32, false},
+    {"LRC_PUT", 6, "phoneFile", "u64", Kind::U64, false},
     {"LRC_PUT.reply", 1, "lyrics", "bool", Kind::Bool, false},
     {"LRC_PUT.reply", 2, "lyricsPlain", "bool", Kind::Bool, false},
     {"LRC_DEL", 1, "track", "u64", Kind::U64, false},
+    {"LRC_DEL", 2, "phoneFile", "u64", Kind::U64, false},
     {"LRC_DEL.reply", 1, "lyrics", "bool", Kind::Bool, false},
     {"LRC_DEL.reply", 2, "lyricsPlain", "bool", Kind::Bool, false},
     {"UPD_BEGIN", 1, "board", "str", Kind::Str, false},
@@ -504,6 +529,7 @@ inline constexpr Tag kTags[] = {
     {"LYR_GET", 1, "track", "u64", Kind::U64, false},
     {"LYR_GET", 2, "offset", "u32", Kind::U32, false},
     {"LYR_GET", 3, "have", "u32", Kind::U32, false},
+    {"LYR_GET", 4, "phoneFile", "u64", Kind::U64, false},
     {"LYR_GET.reply", 1, "crc", "u32", Kind::U32, false},
     {"LYR_GET.reply", 2, "kind", "LYRICS_KIND", Kind::Enum, false},
     {"LYR_GET.reply", 3, "total", "u32", Kind::U32, false},
@@ -528,6 +554,28 @@ inline constexpr Tag kTags[] = {
     {"PLAYLOG_GET.reply", 5, "first", "u32", Kind::U32, false},
     {"PLAYLOG_ACK", 1, "log", "u64", Kind::U64, false},
     {"PLAYLOG_ACK", 2, "upTo", "u32", Kind::U32, false},
+    {"STREAM_READ", 1, "file", "u64", Kind::U64, false},
+    {"STREAM_READ", 2, "rev", "u64", Kind::U64, false},
+    {"STREAM_READ", 3, "offset", "u64", Kind::U64, false},
+    {"STREAM_READ", 4, "len", "u32", Kind::U32, false},
+    {"STREAM_READ.reply", 1, "offset", "u64", Kind::U64, false},
+    {"STREAM_READ.reply", 2, "size", "u64", Kind::U64, false},
+    {"STREAM_READ.reply", 3, "data", "bytes", Kind::Bytes, false},
+    {"STREAM_CANCEL", 1, "seq", "u16", Kind::U16, true},
+    {"PHONE_LIST", 1, "list", "u32", Kind::U32, false},
+    {"PHONE_LIST", 2, "offset", "u32", Kind::U32, false},
+    {"PHONE_LIST", 3, "total", "u32", Kind::U32, false},
+    {"PHONE_LIST", 4, "item", "PhoneItem", Kind::Rec, true},
+    {"PHONE_ART", 1, "art", "str", Kind::Str, false},
+    {"PHONE_ART", 2, "px", "u16", Kind::U16, false},
+    {"PHONE_ART", 3, "offset", "u32", Kind::U32, false},
+    {"PHONE_ART", 4, "have", "u32", Kind::U32, false},
+    {"PHONE_ART.reply", 1, "crc", "u32", Kind::U32, false},
+    {"PHONE_ART.reply", 2, "total", "u32", Kind::U32, false},
+    {"PHONE_ART.reply", 3, "w", "u16", Kind::U16, false},
+    {"PHONE_ART.reply", 4, "h", "u16", Kind::U16, false},
+    {"PHONE_ART.reply", 5, "offset", "u32", Kind::U32, false},
+    {"PHONE_ART.reply", 6, "data", "bytes", Kind::Bytes, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -559,6 +607,7 @@ inline constexpr Tag kTags[] = {
     {"QueueItem", 6, "durationMs", "u32", Kind::U32, false},
     {"QueueItem", 7, "lyrics", "bool", Kind::Bool, false},
     {"QueueItem", 8, "lyricsPlain", "bool", Kind::Bool, false},
+    {"QueueItem", 9, "phoneFile", "u64", Kind::U64, false},
     {"LibRow", 1, "name", "str", Kind::Str, false},
     {"LibRow", 2, "count", "u32", Kind::U32, false},
     {"LibRow", 3, "first", "u64", Kind::U64, false},
@@ -590,8 +639,28 @@ inline constexpr Tag kTags[] = {
     {"PlayEntry", 12, "trackNo", "u16", Kind::U16, false},
     {"PlayEntry", 13, "zoneS", "i32", Kind::I32, false},
     {"PlayEntry", 14, "liveSeen", "bool", Kind::Bool, false},
+    {"PlayEntry", 15, "phoneFile", "u64", Kind::U64, false},
+    {"PhoneItem", 1, "file", "u64", Kind::U64, false},
+    {"PhoneItem", 2, "rev", "u64", Kind::U64, false},
+    {"PhoneItem", 3, "size", "u64", Kind::U64, false},
+    {"PhoneItem", 4, "mime", "str", Kind::Str, false},
+    {"PhoneItem", 5, "durationMs", "u32", Kind::U32, false},
+    {"PhoneItem", 6, "title", "str", Kind::Str, false},
+    {"PhoneItem", 7, "artists", "str", Kind::Str, true},
+    {"PhoneItem", 8, "album", "str", Kind::Str, false},
+    {"PhoneItem", 9, "albumArtist", "str", Kind::Str, false},
+    {"PhoneItem", 10, "trackNo", "u16", Kind::U16, false},
+    {"PhoneItem", 11, "discNo", "u16", Kind::U16, false},
+    {"PhoneItem", 12, "art", "str", Kind::Str, false},
+    {"PhoneItem", 13, "mbids", "str", Kind::Str, true},
+    {"PhoneItem", 15, "trackGain", "i32", Kind::I32, false},
+    {"PhoneItem", 16, "albumGain", "i32", Kind::I32, false},
+    {"PhoneItem", 17, "trackPeak", "u32", Kind::U32, false},
+    {"PhoneItem", 18, "albumPeak", "u32", Kind::U32, false},
+    {"PhoneItem", 19, "rate", "u32", Kind::U32, false},
+    {"PhoneItem", 20, "bits", "u8", Kind::U8, false},
 };
-inline constexpr int kTagCount = 323;
+inline constexpr int kTagCount = 379;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -628,6 +697,11 @@ inline constexpr int64_t updChunk = 16320;
 inline constexpr int64_t lyrLineMax = 4096;
 inline constexpr int64_t searchMaxBytes = 256;
 inline constexpr int64_t lyrOffsetMaxMs = 60000;
+inline constexpr int64_t streamChunk = 16320;
+inline constexpr int64_t streamWindowMax = 32;
+inline constexpr int64_t streamStallMs = 60000;
+inline constexpr int64_t phoneItemMaxBytes = 1024;
+inline constexpr int64_t phoneListMs = 30000;
 
 namespace err {
 inline constexpr uint8_t unknown = 1;
@@ -642,6 +716,7 @@ inline constexpr uint8_t noSpace = 9;
 inline constexpr uint8_t notFound = 10;
 inline constexpr uint8_t readOnly = 11;
 inline constexpr uint8_t exists = 12;
+inline constexpr uint8_t cancelled = 13;
 }
 
 namespace feature {
@@ -671,6 +746,7 @@ inline constexpr int receiver = 22;
 inline constexpr int playLog = 23;
 inline constexpr int genres = 24;
 inline constexpr int queueAdd = 25;
+inline constexpr int phoneFiles = 26;
 }
 
 namespace msg {
@@ -713,12 +789,17 @@ inline constexpr uint8_t IMG_TAG = 0x3b;
 inline constexpr uint8_t LYR_OFFSET = 0x3c;
 inline constexpr uint8_t PLAYLOG_GET = 0x3d;
 inline constexpr uint8_t PLAYLOG_ACK = 0x3e;
+inline constexpr uint8_t STREAM_READ = 0x3f;
+inline constexpr uint8_t STREAM_CANCEL = 0x40;
+inline constexpr uint8_t PHONE_LIST = 0x41;
+inline constexpr uint8_t PHONE_ART = 0x42;
 }
 
 namespace val {
 namespace SOURCE {
 inline constexpr uint8_t local = 0;
 inline constexpr uint8_t phone = 1;
+inline constexpr uint8_t phoneFile = 2;
 }
 namespace OUTPUT {
 inline constexpr uint8_t wired = 0;
@@ -744,6 +825,7 @@ inline constexpr uint8_t replaced = 1;
 inline constexpr uint8_t refused = 2;
 inline constexpr uint8_t companionOff = 3;
 inline constexpr uint8_t shutdown = 4;
+inline constexpr uint8_t streaming = 5;
 }
 namespace ROW_KIND {
 inline constexpr uint8_t choice = 0;
@@ -888,6 +970,9 @@ inline constexpr uint8_t settingsRev = 15;
 inline constexpr uint8_t snapRev = 16;
 inline constexpr uint8_t eqSlot = 17;
 inline constexpr uint8_t bandTypes = 18;
+inline constexpr uint8_t phoneMime = 19;
+inline constexpr uint8_t phoneMaxRate = 20;
+inline constexpr uint8_t phoneMaxBits = 21;
 }
 namespace BYE {
 inline constexpr uint8_t reason = 1;
@@ -939,6 +1024,11 @@ inline constexpr uint8_t phoneName = 41;
 inline constexpr uint8_t phoneArtCrc = 42;
 inline constexpr uint8_t phoneTrackNo = 43;
 inline constexpr uint8_t phoneTracks = 44;
+inline constexpr uint8_t phoneFile = 45;
+inline constexpr uint8_t buffering = 46;
+inline constexpr uint8_t aheadMs = 47;
+inline constexpr uint8_t imgHold = 48;
+inline constexpr uint8_t updHold = 49;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;
@@ -1035,6 +1125,7 @@ inline constexpr uint8_t start = 4;
 inline constexpr uint8_t shuffle = 5;
 inline constexpr uint8_t track = 6;
 inline constexpr uint8_t snapRev = 7;
+inline constexpr uint8_t phoneList = 8;
 }
 namespace QUEUE_OP {
 inline constexpr uint8_t cmd = 1;
@@ -1048,6 +1139,7 @@ inline constexpr uint8_t view = 8;
 inline constexpr uint8_t parent = 9;
 inline constexpr uint8_t libRev = 10;
 inline constexpr uint8_t snapRev = 11;
+inline constexpr uint8_t phoneList = 12;
 }
 namespace QUEUE_OP_reply {
 inline constexpr uint8_t added = 1;
@@ -1085,6 +1177,7 @@ inline constexpr uint8_t libRev = 2;
 inline constexpr uint8_t text = 3;
 inline constexpr uint8_t crc = 4;
 inline constexpr uint8_t snapRev = 5;
+inline constexpr uint8_t phoneFile = 6;
 }
 namespace LRC_PUT_reply {
 inline constexpr uint8_t lyrics = 1;
@@ -1092,6 +1185,7 @@ inline constexpr uint8_t lyricsPlain = 2;
 }
 namespace LRC_DEL {
 inline constexpr uint8_t track = 1;
+inline constexpr uint8_t phoneFile = 2;
 }
 namespace LRC_DEL_reply {
 inline constexpr uint8_t lyrics = 1;
@@ -1186,6 +1280,7 @@ namespace LYR_GET {
 inline constexpr uint8_t track = 1;
 inline constexpr uint8_t offset = 2;
 inline constexpr uint8_t have = 3;
+inline constexpr uint8_t phoneFile = 4;
 }
 namespace LYR_GET_reply {
 inline constexpr uint8_t crc = 1;
@@ -1229,6 +1324,40 @@ namespace PLAYLOG_ACK {
 inline constexpr uint8_t log = 1;
 inline constexpr uint8_t upTo = 2;
 }
+namespace STREAM_READ {
+inline constexpr uint8_t file = 1;
+inline constexpr uint8_t rev = 2;
+inline constexpr uint8_t offset = 3;
+inline constexpr uint8_t len = 4;
+}
+namespace STREAM_READ_reply {
+inline constexpr uint8_t offset = 1;
+inline constexpr uint8_t size = 2;
+inline constexpr uint8_t data = 3;
+}
+namespace STREAM_CANCEL {
+inline constexpr uint8_t seq = 1;
+}
+namespace PHONE_LIST {
+inline constexpr uint8_t list = 1;
+inline constexpr uint8_t offset = 2;
+inline constexpr uint8_t total = 3;
+inline constexpr uint8_t item = 4;
+}
+namespace PHONE_ART {
+inline constexpr uint8_t art = 1;
+inline constexpr uint8_t px = 2;
+inline constexpr uint8_t offset = 3;
+inline constexpr uint8_t have = 4;
+}
+namespace PHONE_ART_reply {
+inline constexpr uint8_t crc = 1;
+inline constexpr uint8_t total = 2;
+inline constexpr uint8_t w = 3;
+inline constexpr uint8_t h = 4;
+inline constexpr uint8_t offset = 5;
+inline constexpr uint8_t data = 6;
+}
 namespace error {
 inline constexpr uint8_t code = 1;
 inline constexpr uint8_t text = 2;
@@ -1271,6 +1400,7 @@ inline constexpr uint8_t album = 5;
 inline constexpr uint8_t durationMs = 6;
 inline constexpr uint8_t lyrics = 7;
 inline constexpr uint8_t lyricsPlain = 8;
+inline constexpr uint8_t phoneFile = 9;
 }
 namespace LibRow {
 inline constexpr uint8_t name = 1;
@@ -1316,6 +1446,28 @@ inline constexpr uint8_t albumArtist = 11;
 inline constexpr uint8_t trackNo = 12;
 inline constexpr uint8_t zoneS = 13;
 inline constexpr uint8_t liveSeen = 14;
+inline constexpr uint8_t phoneFile = 15;
+}
+namespace PhoneItem {
+inline constexpr uint8_t file = 1;
+inline constexpr uint8_t rev = 2;
+inline constexpr uint8_t size = 3;
+inline constexpr uint8_t mime = 4;
+inline constexpr uint8_t durationMs = 5;
+inline constexpr uint8_t title = 6;
+inline constexpr uint8_t artists = 7;
+inline constexpr uint8_t album = 8;
+inline constexpr uint8_t albumArtist = 9;
+inline constexpr uint8_t trackNo = 10;
+inline constexpr uint8_t discNo = 11;
+inline constexpr uint8_t art = 12;
+inline constexpr uint8_t mbids = 13;
+inline constexpr uint8_t trackGain = 15;
+inline constexpr uint8_t albumGain = 16;
+inline constexpr uint8_t trackPeak = 17;
+inline constexpr uint8_t albumPeak = 18;
+inline constexpr uint8_t rate = 19;
+inline constexpr uint8_t bits = 20;
 }
 }
 

@@ -156,11 +156,12 @@ public:
     LinkSig link_sig(int64_t now) const;
     std::shared_ptr<const Snapshot> link_library() const;
     PlayLog* link_play_log() const { return playlog_; }
+    std::shared_ptr<const GenreList> genres(const std::shared_ptr<const Snapshot>& s) const { return genre_cache_.get(s); }
     LinkLib link_lib() const;
     std::shared_ptr<const PlaylistSet> link_lists() const { return shown_lists_; }
     uint32_t link_favorites_rev() const { return favs_ && favs_->ready() ? favs_->rev() : 0; }
     uint8_t link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now);
-    uint8_t link_queue(const LinkCommand& c, int64_t now);
+    uint8_t link_queue(const LinkCommand& c, const std::vector<uint32_t>* tracks, uint32_t& added, int64_t now);
     bool link_queue_item(uint32_t slot, LinkQueueItem& out) const;
     LinkResult link_action(const LinkCommand& c, int64_t now);
     bool link_hello(const std::string& device, int64_t now);
@@ -835,6 +836,7 @@ private:
     Marks* marks_ = nullptr;
     PlayLog* playlog_ = nullptr;
     PlayTracker tracker_;
+    mutable GenreCache genre_cache_;
     std::function<int64_t()> boot_;
     Favorites* favs_ = nullptr;
     ArtService* lyrics_src_ = nullptr;

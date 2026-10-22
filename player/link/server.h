@@ -165,6 +165,8 @@ private:
     bool play_log(Peer& p, LinkCommand& c, int64_t now);
     uint8_t lib_get(Peer& p, const LinkCommand& c, int64_t now);
     uint8_t play(const LinkCommand& c, int64_t now);
+    uint8_t source(const LinkCommand& c, std::vector<uint32_t>& tracks);
+    uint8_t queue_add(Peer& p, const LinkCommand& c, int64_t now);
     uint8_t queue_page(Peer& p, const LinkCommand& c, int64_t now);
     bool pages(Peer& p, uint8_t type, const LinkWriter& head, const uint8_t tags[4], uint32_t& at, uint32_t end,
                uint32_t total, const std::function<void(uint32_t, LinkWriter&)>& rec, int64_t now);

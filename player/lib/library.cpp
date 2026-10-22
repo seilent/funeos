@@ -616,6 +616,24 @@ std::vector<Genre> genres(const Snapshot& s)
     return sorted;
 }
 
+std::shared_ptr<const GenreList> genre_list(const std::shared_ptr<const Snapshot>& s)
+{
+    auto l = std::make_shared<GenreList>();
+    l->snap = s;
+    if (s)
+        l->rows = genres(*s);
+    return l;
+}
+
+std::shared_ptr<const GenreList> GenreCache::get(const std::shared_ptr<const Snapshot>& s)
+{
+    if (!s)
+        return nullptr;
+    if (!list_ || list_->snap.lock() != s)
+        list_ = genre_list(s);
+    return list_;
+}
+
 std::vector<uint32_t> genre_tracks(const Snapshot& s, uint32_t name)
 {
     std::vector<uint32_t> out;

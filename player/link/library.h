@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "../lib/folders.h"
+#include "../lib/library.h"
 #include "../lib/playlists.h"
 #include "../lib/playlog.h"
 #include "../lib/search.h"
@@ -21,6 +22,7 @@ struct LinkLib {
     std::shared_ptr<const PlaylistSet> lists;
     std::vector<uint32_t> favorites;
     std::function<std::shared_ptr<const SearchHits>(const std::string&)> search;
+    std::shared_ptr<const GenreList> genres;
 };
 
 struct LinkRow {
@@ -51,6 +53,8 @@ private:
     const Playlist* list_ = nullptr;
     std::vector<uint32_t> albums_, tracks_;
     std::shared_ptr<const SearchHits> hits_;
+    std::shared_ptr<const GenreList> genres_;
+    std::vector<uint64_t> genre_first_;
 };
 
 std::string link_id(uint64_t id);

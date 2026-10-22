@@ -89,6 +89,7 @@ public:
     bool lists_stale(const Player* pl) const;
     void sync_lists(const Player* pl);
     void set_player(const Player* p) { playing_ = p; }
+    void set_genres(GenreCache* c) { genres_ = c; }
     void playing_changed();
     bool on_now_playing() const { return pivot_ == kListPivot && panes_[pivot_].focus_row() == 0; }
     const Playlist* focused_list() const;
@@ -170,6 +171,7 @@ private:
     const Player* player_ = nullptr;
     const Player* playing_ = nullptr;
     const Favorites* favs_ = nullptr;
+    GenreCache* genres_ = nullptr;
     uint32_t slots_ = 0, fav_rev_ = 0;
     std::unique_ptr<SectionModel> models_[kPivots];
     ListView panes_[kPivots];

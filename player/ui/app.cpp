@@ -76,6 +76,7 @@ App::App(Fonts& fonts, TileCache& tiles)
       saver_(fonts, tiles, glyphs_), qp_(fonts, tiles), bt_page_(fonts, glyphs_), usb_dac_page_(fonts),
       pair_page_(fonts, glyphs_), wifi_page_(fonts, glyphs_)
 {
+    hub_.set_genres(&genre_cache_);
     items_ = {
         {"music", "artists albums songs genres playlists"},
         {"bluetooth", "not connected"},

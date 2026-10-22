@@ -29,6 +29,21 @@ struct Genre {
 
 std::vector<Genre> genres(const Snapshot& s);
 std::vector<uint32_t> genre_tracks(const Snapshot& s, uint32_t name);
+
+struct GenreList {
+    std::weak_ptr<const Snapshot> snap;
+    std::vector<Genre> rows;
+};
+
+std::shared_ptr<const GenreList> genre_list(const std::shared_ptr<const Snapshot>& s);
+
+class GenreCache {
+public:
+    std::shared_ptr<const GenreList> get(const std::shared_ptr<const Snapshot>& s);
+
+private:
+    std::shared_ptr<const GenreList> list_;
+};
 std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::string& path);
 
 struct CardReq {

@@ -293,11 +293,14 @@ private:
 
 class GenreModel : public Sectioned {
 public:
-    explicit GenreModel(std::shared_ptr<const Snapshot> s) : Sectioned(std::move(s)), genres_(genres(*s_))
+    GenreModel(std::shared_ptr<const Snapshot> s, std::shared_ptr<const GenreList> list)
+        : Sectioned(std::move(s)), list_(std::move(list))
     {
+        if (!list_ || list_->snap.lock() != s_)
+            list_ = genre_list(s_);
         int prev = -1;
-        for (uint32_t i = 0; i < genres_.size(); i++)
-            push(genres_[i].section, i, prev);
+        for (uint32_t i = 0; i < list_->rows.size(); i++)
+            push(list_->rows[i].section, i, prev);
     }
     void fill(int row, Row& out) const override
     {
@@ -309,30 +312,30 @@ public:
         }
         out.kind = Row::Item;
         out.bold = true;
-        out.primary = s_->str(genres_[v].name);
-        out.secondary = count_label(genres_[v].count, "song", "songs");
+        out.primary = s_->str(list_->rows[v].name);
+        out.secondary = count_label(list_->rows[v].count, "song", "songs");
     }
     uint64_t key(int row, int) const override
     {
         uint32_t v = rows_[row];
-        return v & kDiv ? kLetterKey | (v & ~kDiv) : hash64(s_->str(genres_[v].name)) >> 1;
+        return v & kDiv ? kLetterKey | (v & ~kDiv) : hash64(s_->str(list_->rows[v].name)) >> 1;
     }
     int section_at(int row, int) const override
     {
         uint32_t v = rows_[row];
-        return v & kDiv ? (int)(v & ~kDiv) : genres_[v].section;
+        return v & kDiv ? (int)(v & ~kDiv) : list_->rows[v].section;
     }
     bool tracks(int row, int, std::vector<uint32_t>& out, uint32_t& start) const override
     {
         if (row < 0 || row >= count() || (rows_[row] & kDiv))
             return false;
-        out = genre_tracks(*s_, genres_[rows_[row]].name);
+        out = genre_tracks(*s_, list_->rows[rows_[row]].name);
         start = 0;
         return !out.empty();
     }
 
 private:
-    std::vector<Genre> genres_;
+    std::shared_ptr<const GenreList> list_;
 };
 
 class ListsModel : public SectionModel {
@@ -556,7 +559,7 @@ void Hub::build(int64_t now, const uint64_t* keys)
         next[0] = std::make_unique<ArtistModel>(snap_);
         next[1] = std::make_unique<AlbumModel>(snap_);
         next[kSongPivot] = std::make_unique<SongModel>(snap_, playing_);
-        next[kGenrePivot] = std::make_unique<GenreModel>(snap_);
+        next[kGenrePivot] = std::make_unique<GenreModel>(snap_, genres_ ? genres_->get(snap_) : nullptr);
         auto lists = std::make_unique<ListsModel>();
         lists->rows.set = lists_;
         lists->rows.player = player_;

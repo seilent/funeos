@@ -657,6 +657,8 @@ const char* err_text(uint8_t code)
     return "error";
 }
 
+constexpr uint8_t kReplied = 255;
+
 bool list_view(uint8_t view)
 {
     return view == proto::val::VIEW::playlists || view == proto::val::VIEW::favorites;
@@ -683,17 +685,74 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
         r = LinkResult(play(c, now));
     else if (c.type == m::QUEUE_OP && c.body.u("cmd", 255) == proto::val::QUEUE_CMD::page)
         r = LinkResult(queue_page(p, c, now));
-    else if (c.type == m::QUEUE_OP)
-        r = LinkResult(app_.link_queue(c, now));
-    else
+    else if (c.type == m::QUEUE_OP && (c.body.u("cmd", 255) == proto::val::QUEUE_CMD::add ||
+                                       c.body.u("cmd", 255) == proto::val::QUEUE_CMD::playNext))
+        r = LinkResult(queue_add(p, c, now));
+    else if (c.type == m::QUEUE_OP) {
+        uint32_t added;
+        r = LinkResult(app_.link_queue(c, nullptr, added, now));
+    } else
         r = app_.link_action(c, now);
+    bool replied = r.code == kReplied;
+    if (replied)
+        r.code = 0;
     const char* text = r.text ? r.text : err_text(r.code);
     log_info("funeos: companion %s seq %u, %s\n", name, c.seq, r.code ? text : "ok");
+    if (replied)
+        return true;
     if (!r.code)
         p.s->reply(c, LinkWriter(), now);
     else
         p.s->fail(c, r.code, text, now);
     return true;
+}
+
+uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks)
+{
+    LinkLib lib = app_.link_lib();
+    if (!lib.snap)
+        return proto::err::noLibrary;
+    std::vector<const LinkField*> ids = c.body.all("track");
+    if (!ids.empty()) {
+        if (ids.size() > (size_t)proto::playMaxTracks)
+            return proto::err::tooBig;
+        std::vector<uint64_t> want;
+        for (const LinkField* f : ids)
+            want.push_back(f->u);
+        tracks = link_tracks(*lib.snap, want);
+        if (std::find(tracks.begin(), tracks.end(), kNone) != tracks.end())
+            return proto::err::staleRev;
+        return 0;
+    }
+    if (!c.body.has("view"))
+        return proto::err::badValue;
+    uint8_t view = (uint8_t)c.body.u("view");
+    if (uint8_t e = rev_code(c.body, list_view(view), true))
+        return e;
+    LinkView v;
+    if (uint8_t e = v.open(lib, view, c.body.str("parent")))
+        return e;
+    tracks = v.tracks();
+    return 0;
+}
+
+uint8_t LinkServer::queue_add(Peer& p, const LinkCommand& c, int64_t now)
+{
+    namespace t = proto::tag::QUEUE_OP_reply;
+    std::vector<uint32_t> tracks;
+    bool from = c.body.has("track") || c.body.has("view");
+    if (from)
+        if (uint8_t e = source(c, tracks))
+            return e;
+    uint32_t added = 0;
+    if (uint8_t e = app_.link_queue(c, from ? &tracks : nullptr, added, now))
+        return e;
+    LinkWriter w;
+    if (from)
+        w.u32(t::added, added);
+    w.u32(t::rev, app_.link_sig(now).queue_rev);
+    p.s->reply(c, w, now);
+    return kReplied;
 }
 
 bool LinkServer::pages(Peer& p, uint8_t type, const LinkWriter& head, const uint8_t tags[4], uint32_t& at,
@@ -776,37 +835,15 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
 
 uint8_t LinkServer::play(const LinkCommand& c, int64_t now)
 {
-    LinkLib lib = app_.link_lib();
-    if (!lib.snap)
-        return proto::err::noLibrary;
     std::vector<uint32_t> tracks;
-    std::vector<const LinkField*> ids = c.body.all("track");
-    if (!ids.empty()) {
-        if (ids.size() > (size_t)proto::playMaxTracks)
-            return proto::err::tooBig;
-        std::vector<uint64_t> want;
-        for (const LinkField* f : ids)
-            want.push_back(f->u);
-        tracks = link_tracks(*lib.snap, want);
-        if (std::find(tracks.begin(), tracks.end(), kNone) != tracks.end())
-            return proto::err::staleRev;
-    } else {
-        if (!c.body.has("view"))
-            return proto::err::badValue;
-        uint8_t view = (uint8_t)c.body.u("view");
-        if (uint8_t e = rev_code(c.body, list_view(view), true))
-            return e;
-        LinkView v;
-        if (uint8_t e = v.open(lib, view, c.body.str("parent")))
-            return e;
-        tracks = v.tracks();
-    }
+    if (uint8_t e = source(c, tracks))
+        return e;
     uint64_t start = c.body.u("start");
     if (tracks.empty() || start >= tracks.size())
         return proto::err::badValue;
     if (log_info_on()) {
         PathRec pr;
-        lib.snap->path(tracks[start], pr);
+        app_.link_lib().snap->path(tracks[start], pr);
         log_info("funeos: companion PLAY %zu tracks, start %llu %s\n", tracks.size(), (unsigned long long)start,
                  pr.path.c_str());
     }
@@ -946,7 +983,7 @@ uint64_t link_features(bool art)
     namespace f = proto::feature;
     uint64_t m = 1ull << f::settings | 1ull << f::eq | 1ull << f::library | 1ull << f::queue | 1ull << f::clockAuto |
                  1ull << f::eqPresets | 1ull << f::stateClock | 1ull << f::eqSlots | 1ull << f::eqGraphic |
-                 1ull << f::search | 1ull << f::playLog;
+                 1ull << f::search | 1ull << f::playLog | 1ull << f::genres | 1ull << f::queueAdd;
     if (art)
         m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock |
              1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin;

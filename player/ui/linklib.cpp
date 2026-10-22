@@ -17,6 +17,7 @@ LinkLib App::link_lib() const
     l.lists = shown_lists_;
     if (favs_ && favs_->ready())
         l.favorites = favs_->list().tracks;
+    l.genres = genre_cache_.get(l.snap);
     return l;
 }
 
@@ -40,17 +41,19 @@ uint8_t App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffl
     return 0;
 }
 
-uint8_t App::link_queue(const LinkCommand& c, int64_t now)
+uint8_t App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* tracks, uint32_t& added, int64_t now)
 {
     namespace q = proto::val::QUEUE_CMD;
+    added = 0;
     if (!player_ || storage_)
         return proto::err::busy;
-    if (!c.body.has("rev") || c.body.u("rev") != player_->queue_rev())
+    uint64_t cmd = c.body.u("cmd", 255);
+    if (cmd != q::add && (!c.body.has("rev") || c.body.u("rev") != player_->queue_rev()))
         return proto::err::staleRev;
     idle_from_ = std::max(idle_from_, now);
     uint64_t slot = c.body.u("slot", UINT64_MAX);
     bool in = slot < player_->slots();
-    switch (c.body.u("cmd", 255)) {
+    switch (cmd) {
     case q::playAt:
         if (!in)
             return proto::err::badValue;
@@ -75,26 +78,21 @@ uint8_t App::link_queue(const LinkCommand& c, int64_t now)
             !player_->move_to((uint32_t)slot, (uint32_t)c.body.u("to")))
             return proto::err::badValue;
         break;
-    case q::playNext: {
-        std::vector<const LinkField*> ids = c.body.all("track");
-        if (ids.empty()) {
-            if (!in || !player_->play_next_at((uint32_t)slot))
+    case q::playNext:
+    case q::add: {
+        if (!tracks) {
+            if (cmd == q::add || !in || !player_->play_next_at((uint32_t)slot))
                 return proto::err::badValue;
             break;
         }
-        std::shared_ptr<const Snapshot> lib = player_->library();
-        if (!lib)
-            return proto::err::noLibrary;
-        if (ids.size() > (size_t)proto::playMaxTracks)
-            return proto::err::tooBig;
-        std::vector<uint64_t> want;
-        for (const LinkField* f : ids)
-            want.push_back(f->u);
-        std::vector<uint32_t> tracks = link_tracks(*lib, want);
-        if (std::find(tracks.begin(), tracks.end(), kNone) != tracks.end())
-            return proto::err::staleRev;
-        if (player_->add(tracks, true) <= 0)
+        if (tracks->empty())
             return proto::err::badValue;
+        if (!player_->card_ready())
+            return proto::err::busy;
+        int n = player_->add(*tracks, cmd == q::playNext);
+        if (n <= 0)
+            return proto::err::badValue;
+        added = (uint32_t)n;
         break;
     }
     case q::clear:

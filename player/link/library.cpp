@@ -121,6 +121,8 @@ uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& pare
     albums_.clear();
     tracks_.clear();
     hits_.reset();
+    genres_.reset();
+    genre_first_.clear();
     if (!s_)
         return proto::err::noLibrary;
     const Snapshot& s = *s_;
@@ -204,6 +206,35 @@ uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& pare
                             : view == v::searchAlbums ? hits_->albums.size()
                                                       : hits_->songs.size());
         return 0;
+    case v::genres: {
+        genres_ = lib.genres && lib.genres->snap.lock() == lib.snap ? lib.genres : genre_list(lib.snap);
+        const std::vector<Genre>& rows = genres_->rows;
+        if (parent.empty()) {
+            std::unordered_map<uint32_t, size_t> at;
+            for (size_t i = 0; i < rows.size(); i++)
+                at.emplace(rows[i].name, i);
+            genre_first_.assign(rows.size(), 0);
+            size_t left = rows.size();
+            for (uint32_t i = 0; i < s.tracks() && left; i++) {
+                const LibTrack& tr = s.track(s.song_order(i));
+                auto it = tr.genre ? at.find(tr.genre) : at.end();
+                if (it != at.end() && !genre_first_[it->second]) {
+                    genre_first_[it->second] = tr.id;
+                    left--;
+                }
+            }
+            total_ = (uint32_t)rows.size();
+            return 0;
+        }
+        for (uint32_t g = 0; g < rows.size() && item_ == kNone; g++)
+            if (parent == s.str(rows[g].name))
+                item_ = g;
+        if (item_ == kNone)
+            return proto::err::staleRev;
+        tracks_ = genre_tracks(s, rows[item_].name);
+        total_ = (uint32_t)tracks_.size();
+        return 0;
+    }
     case v::favorites:
         for (uint32_t t : lib.favorites)
             if (t < s.tracks())
@@ -304,6 +335,17 @@ void LinkView::row(uint32_t i, LinkRow& out) const
         } else {
             const Playlist& p = lib_->lists->lists[i];
             group_row(p.name, p.source, p.tracks, out);
+        }
+        return;
+    case v::genres:
+        if (item_ == kNone) {
+            const Genre& g = genres_->rows[i];
+            out.name = out.key = s.str(g.name);
+            out.count = g.count;
+            out.first = genre_first_[i];
+            out.has_first = true;
+        } else {
+            track_row(tracks_[i], out);
         }
         return;
     case v::folders: {

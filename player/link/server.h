@@ -16,6 +16,7 @@ namespace fd {
 constexpr const char* kLinkDevDevice = "dev";
 constexpr int64_t kLinkCardMs = 60000;
 constexpr uint32_t kLinkLyricsAhead = 16;
+constexpr const char* kLinkReceiver = "bluetooth receiver";
 
 class App;
 class ArtService;
@@ -43,7 +44,7 @@ struct LinkSig {
     int64_t position = 0, sleep_at = -1;
     int battery = -1, lyrics = -1, favorite = -1, volume_pct = 0, step_pct = 0, max_pct = 0, eq_out = 0, card = -1;
     uint32_t lyrics_crc = 0, play_log = 0;
-    bool charging = false;
+    bool charging = false, receiver = false;
     int64_t card_free = -1, card_total = -1;
 
     bool same(const LinkSig& o) const
@@ -54,7 +55,7 @@ struct LinkSig {
                sleep_at == o.sleep_at && battery == o.battery && charging == o.charging &&
                card_free == o.card_free && card_total == o.card_total && lyrics == o.lyrics && favorite == o.favorite &&
                step_pct == o.step_pct && max_pct == o.max_pct && lyrics_crc == o.lyrics_crc && eq_out == o.eq_out &&
-               card == o.card && play_log == o.play_log;
+               card == o.card && play_log == o.play_log && receiver == o.receiver;
     }
 };
 
@@ -164,7 +165,7 @@ private:
     bool library(Peer& p, LinkCommand& c, int64_t now);
     bool play_log(Peer& p, LinkCommand& c, int64_t now);
     uint8_t lib_get(Peer& p, const LinkCommand& c, int64_t now);
-    uint8_t play(const LinkCommand& c, int64_t now);
+    LinkResult play(const LinkCommand& c, int64_t now);
     uint8_t source(const LinkCommand& c, std::vector<uint32_t>& tracks);
     uint8_t queue_add(Peer& p, const LinkCommand& c, int64_t now);
     uint8_t queue_page(Peer& p, const LinkCommand& c, int64_t now);

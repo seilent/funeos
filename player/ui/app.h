@@ -152,7 +152,7 @@ public:
     void bt_model(const BtModel& m, int64_t now);
     void bt_event(const BtEvent& e, int64_t now);
     void set_link(LinkServer* s) { link_ = s; }
-    uint8_t link_command(const LinkCommand& c, int64_t now);
+    LinkResult link_command(const LinkCommand& c, int64_t now);
     LinkSig link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at) const;
     LinkSig link_sig(int64_t now) const;
     std::shared_ptr<const Snapshot> link_library() const;
@@ -161,7 +161,7 @@ public:
     LinkLib link_lib() const;
     std::shared_ptr<const PlaylistSet> link_lists() const { return shown_lists_; }
     uint32_t link_favorites_rev() const { return favs_ && favs_->ready() ? favs_->rev() : 0; }
-    uint8_t link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now);
+    LinkResult link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now);
     uint8_t link_queue(const LinkCommand& c, const std::vector<uint32_t>* tracks, uint32_t& added, int64_t now);
     bool link_queue_item(uint32_t slot, LinkQueueItem& out) const;
     LinkResult link_action(const LinkCommand& c, int64_t now);
@@ -204,6 +204,7 @@ public:
     const Quickplay& quickplay() const { return qp_; }
     Surface page_layer() { return layer_[0].surface(); }
     bool bt_scope() const;
+    bool receiver_hold() const;
     void force_bt_scope(bool on) { force_scope_ = on; }
     bool play_held() const { return (bool)held_play_; }
     int seek_dir() const { return seek_dir_; }

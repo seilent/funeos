@@ -67,6 +67,7 @@ feature outputKinds 18
 feature rowConfirm 19
 feature search 20
 feature lyricsOffset 21
+feature receiver 22
 feature playLog 23
 feature genres 24
 feature queueAdd 25
@@ -235,6 +236,7 @@ tag STATE 35 positionHeld bool one
 tag STATE 36 eqSlot str one
 tag STATE 37 card CARD one
 tag STATE 38 lyricsOffsetMs i32 one
+tag STATE 39 receiver bool one
 tag STATE 40 playLogSeq u32 one
 msg SCHEMA 0x11 dev push
 tag SCHEMA 1 pivot str one

@@ -21,10 +21,10 @@ LinkLib App::link_lib() const
     return l;
 }
 
-uint8_t App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now)
+LinkResult App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now)
 {
     if (!player_ || storage_ || !player_->card_ready())
-        return proto::err::busy;
+        return LinkResult(proto::err::busy);
     idle_from_ = std::max(idle_from_, now);
     std::shared_ptr<const Snapshot> lib = player_->library();
     local_play([this, lib, tracks = std::move(tracks), start, shuffle](int64_t at) {
@@ -38,7 +38,7 @@ uint8_t App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffl
         queue_.sync(at);
     }, now);
     np_.invalidate();
-    return 0;
+    return LinkResult();
 }
 
 uint8_t App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* tracks, uint32_t& added, int64_t now)
@@ -139,6 +139,8 @@ LinkResult App::link_action(const LinkCommand& c, int64_t now)
         rescan_();
         return LinkResult{};
     case a::shuffleLibrary:
+        if (receiver_hold())
+            return LinkResult{proto::err::refused, kLinkReceiver};
         if (!lib || !lib->tracks())
             return LinkResult{proto::err::noLibrary};
         if (!player_->card_ready())

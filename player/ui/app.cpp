@@ -7229,6 +7229,8 @@ void App::set_bt(BtSend* s, bool page)
     bt_scope_edge(now_);
 }
 
+bool App::receiver_hold() const { return bt_present_ && bt_.role == BtRole::Receiver && bt_scope(); }
+
 bool App::bt_scope() const
 {
     if (force_scope_ || std::find(stack_.begin(), stack_.end(), PageId::Bt) != stack_.end())
@@ -8095,6 +8097,7 @@ LinkSig App::link_sig(int64_t now) const
     LinkSig s;
     s.sleep_at = sleep_at_;
     s.play_log = playlog_ ? playlog_->newest() : 0;
+    s.receiver = receiver_hold();
     s.source = phone_.active ? proto::val::SOURCE::phone : proto::val::SOURCE::local;
     if (sys_) {
         s.battery = std::min(sys_->battery(), 100);
@@ -8198,15 +8201,17 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at) con
         w.flag(t::favorite, s.favorite != 0);
     if (s.card >= 0)
         w.u8(t::card, (uint8_t)s.card);
+    if (s.receiver)
+        w.flag(t::receiver, true);
     return s;
 }
 
-uint8_t App::link_command(const LinkCommand& c, int64_t now)
+LinkResult App::link_command(const LinkCommand& c, int64_t now)
 {
     namespace m = proto::msg;
     namespace v = proto::val;
     if (!player_)
-        return proto::err::busy;
+        return LinkResult(proto::err::busy);
     idle_from_ = std::max(idle_from_, now);
     if (c.type == m::VOLUME) {
         if (c.body.has("set")) {
@@ -8219,13 +8224,32 @@ uint8_t App::link_command(const LinkCommand& c, int64_t now)
             if (c.body.i("step") != 0)
                 player_->step_volume((int)c.body.i("step"), now);
         } else {
-            return proto::err::badValue;
+            return LinkResult(proto::err::badValue);
         }
-        return 0;
+        return LinkResult();
     }
     if (c.type != m::TRANSPORT || !c.body.has("cmd"))
-        return proto::err::badValue;
+        return LinkResult(proto::err::badValue);
     uint64_t cmd = c.body.u("cmd");
+    if (receiver_hold() && !phone_.active && !player_->playing()) {
+        namespace tc = v::TRANSPORT_CMD;
+        bool player = false, sink = false;
+        const std::string& sel = bt_.last_phone.empty() ? phone_.path : bt_.last_phone;
+        for (const BtPlayer& pl : bt_.players)
+            player = player || (!sel.empty() && pl.device == sel);
+        for (const BtPcm& pc : bt_.pcms)
+            sink = sink || (!sel.empty() && pc.device == sel && pc.transport == "A2DP-sink");
+        if (cmd == tc::toggle || cmd == tc::play) {
+            if (!player || !sink)
+                return LinkResult(proto::err::refused, kLinkReceiver);
+            bt_post(BtCommand::Player, "", "Play");
+            return LinkResult();
+        }
+        if (player && (cmd == tc::pause || cmd == tc::next || cmd == tc::prev)) {
+            bt_post(BtCommand::Player, "", cmd == tc::pause ? "Pause" : cmd == tc::next ? "Next" : "Previous");
+            return LinkResult();
+        }
+    }
     Event e{};
     switch (cmd) {
     case v::TRANSPORT_CMD::toggle:
@@ -8236,10 +8260,10 @@ uint8_t App::link_command(const LinkCommand& c, int64_t now)
         if (phone_.active) {
             if (const char* pm = phone_method(e.kind, phone_.playing()))
                 bt_post(BtCommand::Player, "", pm);
-            return 0;
+            return LinkResult();
         }
         transport(e, now);
-        return 0;
+        return LinkResult();
     case v::TRANSPORT_CMD::play:
         if (phone_.active)
             bt_post(BtCommand::Player, "", "Play");
@@ -8254,35 +8278,35 @@ uint8_t App::link_command(const LinkCommand& c, int64_t now)
         break;
     case v::TRANSPORT_CMD::seek:
         if (phone_.active)
-            return proto::err::refused;
+            return LinkResult(proto::err::refused);
         if (!c.body.has("seekMs"))
-            return proto::err::badValue;
+            return LinkResult(proto::err::badValue);
         player_->seek_ms((int64_t)c.body.u("seekMs"));
         break;
     case v::TRANSPORT_CMD::shuffle:
         if (phone_.active)
-            return proto::err::refused;
+            return LinkResult(proto::err::refused);
         if (!c.body.has("on"))
-            return proto::err::badValue;
+            return LinkResult(proto::err::badValue);
         if (player_->shuffle() != (c.body.u("on") != 0))
             player_->toggle_shuffle();
         break;
     case v::TRANSPORT_CMD::repeat: {
         if (phone_.active)
-            return proto::err::refused;
+            return LinkResult(proto::err::refused);
         uint64_t want = c.body.u("repeat", 3);
         if (want > 2)
-            return proto::err::badValue;
+            return LinkResult(proto::err::badValue);
         for (int k = 0; k < 3 && (uint64_t)player_->repeat() != want; k++)
             player_->cycle_repeat();
         break;
     }
     default:
-        return proto::err::badValue;
+        return LinkResult(proto::err::badValue);
     }
     poll_player(now);
     np_.invalidate();
-    return 0;
+    return LinkResult();
 }
 
 void App::draw_np_variant(int64_t now, Presenter& p)

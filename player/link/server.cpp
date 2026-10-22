@@ -386,13 +386,16 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         return image(*p, c, now);
     if (c.type != m::TRANSPORT && c.type != m::VOLUME)
         return;
-    uint8_t code = p->refused ? (uint8_t)proto::err::refused : app_.link_command(c, now);
-    log_info("funeos: companion %s seq %u, %s\n", c.type == m::TRANSPORT ? "TRANSPORT" : "VOLUME", c.seq,
-             code ? "refused" : "ok");
-    if (!code)
+    LinkResult r = p->refused ? LinkResult(proto::err::refused) : app_.link_command(c, now);
+    const char* name = c.type == m::TRANSPORT ? "TRANSPORT" : "VOLUME";
+    if (r.text == kLinkReceiver)
+        printf("funeos: companion %s refused, %s\n", name, kLinkReceiver);
+    else
+        log_info("funeos: companion %s seq %u, %s\n", name, c.seq, r.code ? "refused" : "ok");
+    if (!r.code)
         p->s->reply(c, LinkWriter(), now);
     else
-        p->s->fail(c, code, code == proto::err::badValue ? "bad value" : "refused", now);
+        p->s->fail(c, r.code, r.text ? r.text : r.code == proto::err::badValue ? "bad value" : "refused", now);
 }
 
 void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due)
@@ -682,12 +685,14 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
     else if (c.type == m::LIB_GET)
         r = LinkResult(lib_get(p, c, now));
     else if (c.type == m::PLAY)
-        r = LinkResult(play(c, now));
+        r = play(c, now);
     else if (c.type == m::QUEUE_OP && c.body.u("cmd", 255) == proto::val::QUEUE_CMD::page)
         r = LinkResult(queue_page(p, c, now));
     else if (c.type == m::QUEUE_OP && (c.body.u("cmd", 255) == proto::val::QUEUE_CMD::add ||
                                        c.body.u("cmd", 255) == proto::val::QUEUE_CMD::playNext))
         r = LinkResult(queue_add(p, c, now));
+    else if (c.type == m::QUEUE_OP && c.body.u("cmd", 255) == proto::val::QUEUE_CMD::playAt && app_.receiver_hold())
+        r = LinkResult(proto::err::refused, kLinkReceiver);
     else if (c.type == m::QUEUE_OP) {
         uint32_t added;
         r = LinkResult(app_.link_queue(c, nullptr, added, now));
@@ -697,7 +702,10 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
     if (replied)
         r.code = 0;
     const char* text = r.text ? r.text : err_text(r.code);
-    log_info("funeos: companion %s seq %u, %s\n", name, c.seq, r.code ? text : "ok");
+    if (r.text == kLinkReceiver)
+        printf("funeos: companion %s refused, %s\n", name, kLinkReceiver);
+    else
+        log_info("funeos: companion %s seq %u, %s\n", name, c.seq, r.code ? text : "ok");
     if (replied)
         return true;
     if (!r.code)
@@ -833,14 +841,16 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
     return ok ? 0 : proto::err::busy;
 }
 
-uint8_t LinkServer::play(const LinkCommand& c, int64_t now)
+LinkResult LinkServer::play(const LinkCommand& c, int64_t now)
 {
+    if (app_.receiver_hold())
+        return LinkResult(proto::err::refused, kLinkReceiver);
     std::vector<uint32_t> tracks;
     if (uint8_t e = source(c, tracks))
-        return e;
+        return LinkResult(e);
     uint64_t start = c.body.u("start");
     if (tracks.empty() || start >= tracks.size())
-        return proto::err::badValue;
+        return LinkResult(proto::err::badValue);
     if (log_info_on()) {
         PathRec pr;
         app_.link_lib().snap->path(tracks[start], pr);
@@ -983,7 +993,8 @@ uint64_t link_features(bool art)
     namespace f = proto::feature;
     uint64_t m = 1ull << f::settings | 1ull << f::eq | 1ull << f::library | 1ull << f::queue | 1ull << f::clockAuto |
                  1ull << f::eqPresets | 1ull << f::stateClock | 1ull << f::eqSlots | 1ull << f::eqGraphic |
-                 1ull << f::search | 1ull << f::playLog | 1ull << f::genres | 1ull << f::queueAdd;
+                 1ull << f::search | 1ull << f::receiver | 1ull << f::playLog | 1ull << f::genres |
+                 1ull << f::queueAdd;
     if (art)
         m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock |
              1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin;

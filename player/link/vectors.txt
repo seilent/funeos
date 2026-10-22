@@ -3707,3 +3707,14 @@ dec queue_op_add_view_reply 0.seq 83
 dec queue_op_add_view_reply 0.body.added 12
 dec queue_op_add_view_reply 0.body.rev 9
 act queue_op_add_view_reply accept
+vec state_receiver dev
+hex state_receiver 10001000c10001010000020100000c01000027010001
+dec state_receiver 0.len 16
+dec state_receiver 0.type STATE
+dec state_receiver 0.flags 0x00
+dec state_receiver 0.seq 193
+dec state_receiver 0.body.source local
+dec state_receiver 0.body.output wired
+dec state_receiver 0.body.playing false
+dec state_receiver 0.body.receiver true
+act state_receiver accept

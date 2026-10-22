@@ -115,11 +115,12 @@ inline constexpr Code kFeatures[] = {
     {"rowConfirm", 19},
     {"search", 20},
     {"lyricsOffset", 21},
+    {"receiver", 22},
     {"playLog", 23},
     {"genres", 24},
     {"queueAdd", 25},
 };
-inline constexpr int kFeatureCount = 25;
+inline constexpr int kFeatureCount = 26;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -330,6 +331,7 @@ inline constexpr Tag kTags[] = {
     {"STATE", 36, "eqSlot", "str", Kind::Str, false},
     {"STATE", 37, "card", "CARD", Kind::Enum, false},
     {"STATE", 38, "lyricsOffsetMs", "i32", Kind::I32, false},
+    {"STATE", 39, "receiver", "bool", Kind::Bool, false},
     {"STATE", 40, "playLogSeq", "u32", Kind::U32, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
@@ -585,7 +587,7 @@ inline constexpr Tag kTags[] = {
     {"PlayEntry", 13, "zoneS", "i32", Kind::I32, false},
     {"PlayEntry", 14, "liveSeen", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 318;
+inline constexpr int kTagCount = 319;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -661,6 +663,7 @@ inline constexpr int outputKinds = 18;
 inline constexpr int rowConfirm = 19;
 inline constexpr int search = 20;
 inline constexpr int lyricsOffset = 21;
+inline constexpr int receiver = 22;
 inline constexpr int playLog = 23;
 inline constexpr int genres = 24;
 inline constexpr int queueAdd = 25;
@@ -926,6 +929,7 @@ inline constexpr uint8_t positionHeld = 35;
 inline constexpr uint8_t eqSlot = 36;
 inline constexpr uint8_t card = 37;
 inline constexpr uint8_t lyricsOffsetMs = 38;
+inline constexpr uint8_t receiver = 39;
 inline constexpr uint8_t playLogSeq = 40;
 }
 namespace SCHEMA {

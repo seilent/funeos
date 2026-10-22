@@ -5354,7 +5354,7 @@ void App::handle(Event e, int64_t now)
             open_now_playing(now);
             break;
         case BtPage::Act::NoPhone:
-            toast_.show(now, "connect from your phone", "");
+            bt_post(BtCommand::PhoneSelect, bt_.last_phone);
             break;
         case BtPage::Act::EqChanged:
             eq_changed(now);
@@ -6490,6 +6490,8 @@ void App::wake(int64_t now)
     if (player_)
         player_->set_screen_off(false);
     last_input_ = now;
+    if (bt_.role == BtRole::Receiver && bt_scope())
+        bt_post(BtCommand::PhoneWake);
     bt_want(false);
     np_.sync(now);
     full_redraw();
@@ -7711,6 +7713,10 @@ void App::apply_bt_prefs(int64_t now)
         p.bt_last_phone = phone;
     }
     p.bt_last_headset = bt_address(bt_.last_headset);
+    p.bt_phones_a2dp.clear();
+    for (const std::string& path : bt_.phones_a2dp)
+        if (!bt_address(path).empty())
+            p.bt_phones_a2dp.push_back(bt_address(path));
     if (bt_.companion == p.companion)
         p.companion_phone = bt_address(bt_.companion_phone);
     if (p == prefs())
@@ -7983,11 +7989,14 @@ void App::bt_event(const BtEvent& e, int64_t now)
             open_volume(now);
         return;
     }
-    if (e.type != BtEvent::WrongRole || off_)
+    if ((e.type != BtEvent::WrongRole && e.type != BtEvent::PhoneWaits) || off_)
         return;
     const BtDevice* d = bt_device(bt_, e.path);
     std::string name = d ? (d->alias.empty() ? d->address : d->alias) : bt_address(e.path);
-    toast_.show(now, name, bt_.role == BtRole::Receiver ? "use the headphones pivot" : "use the phone pivot");
+    if (e.type == BtEvent::PhoneWaits)
+        toast_.show(now, name, "connect from your phone");
+    else
+        toast_.show(now, name, bt_.role == BtRole::Receiver ? "use the headphones pivot" : "use the phone pivot");
 }
 
 void App::pair_confirm(const BtEvent& e, int64_t now)

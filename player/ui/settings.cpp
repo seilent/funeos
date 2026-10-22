@@ -636,6 +636,7 @@ void SettingsPage::end_edit(bool revert, int64_t now)
         prefs_.bt_last_phone = keep.bt_last_phone;
         prefs_.bt_last_phone_name = keep.bt_last_phone_name;
         prefs_.bt_last_headset = keep.bt_last_headset;
+        prefs_.bt_phones_a2dp = keep.bt_phones_a2dp;
         prefs_.companion = keep.companion;
         prefs_.companion_phone = keep.companion_phone;
     }

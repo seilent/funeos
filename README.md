@@ -55,6 +55,7 @@ Captured on the AP80.
 - Tube stage, off by default. Settings > Output > Tube
 - Stereo width, 50% to 200%, off by default. Settings > Output > Stereo width
 - Bluetooth in: phone audio with track info and cover art, LDAC (TempoTec V1)
+- The Bluetooth page connects the last used phone. Some phones stop a stream the V1 starts; the V1 then waits for the phone to connect. A stream the V1 starts runs at 48 kHz or lower
 - Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC, reconnects after a dropout. Off with Settings > Output > Output set to Jack
 - Plugged in headphones take over from a Bluetooth headset and turn Bluetooth off, or the last plugged or connected plays, or the headset stays. Settings > Output > Output priority
 - EQ for Bluetooth: phone audio uses the headphones EQ, headsets their own. Bluetooth > EQ

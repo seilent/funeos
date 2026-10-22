@@ -3709,6 +3709,9 @@ int main(int argc, char** argv)
         bo.settings.ldac_sink = board::kLdacSink && access((dev_dir + "/noldac").c_str(), F_OK) != 0;
         bo.settings.fast = access((dev_dir + "/nofastconn").c_str(), F_OK) != 0;
         bo.settings.report_ready = access((dev_dir + "/btreport").c_str(), F_OK) == 0;
+        bo.settings.rx_a2dp = access((dev_dir + "/rxa2dp").c_str(), F_OK) == 0;
+        for (const std::string& a : pp.bt_phones_a2dp)
+            bo.settings.phones_a2dp.push_back(bt_path(a));
         if (bo.companion_only) {
             bo.settings.role = BtRole::Receiver;
             bo.settings.live = false;

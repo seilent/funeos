@@ -35,6 +35,9 @@ constexpr int64_t kBtAudioWaitMs = 10000;
 constexpr int64_t kBtBusyMs = 2000;
 constexpr int64_t kBtWantGapMs = 60000;
 constexpr int64_t kBtFastMs = 120000;
+constexpr int64_t kBtRxSuspendMs = 500;
+constexpr int64_t kBtRxStallMs = 3000;
+constexpr int64_t kBtRxStatusMs = 1000;
 
 extern const char* const kBtSinkUuid;
 extern const char* const kBtSourceUuid;
@@ -87,12 +90,13 @@ struct BtModel {
     std::string companion_phone;
     std::vector<std::string> allow;
     uint32_t trust_writes = 0;
+    std::vector<std::string> phones_a2dp;
 };
 
 struct BtEvent {
     enum Type {
         Volume, Paired, Unsupported, Lost, Suspended, Resumed, Ready, Opened, OpenFailed, Closed, Remote, WrongRole,
-        Companion, CompanionEnd, Confirm, ConfirmEnd, Rebind
+        Companion, CompanionEnd, Confirm, ConfirmEnd, Rebind, PhoneWaits
     };
     Type type = Volume;
     int volume = 0;
@@ -109,7 +113,9 @@ struct BtSettings {
     std::string last_phone, last_headset, last_phone_name;
     int volume = 0, volume_cap = 255;
     bool live = false, companion = false, ldac_sink = false, fast = true, output_bt = true, report_ready = false;
+    bool rx_a2dp = false;
     std::string companion_phone;
+    std::vector<std::string> phones_a2dp;
 };
 
 class BtPort {
@@ -172,6 +178,8 @@ public:
     void scope(bool live);
     void want(int64_t now);
     void set_output(bool on, int64_t now);
+    void phone_select(const std::string& path, int64_t now);
+    void phone_wake(int64_t now);
     void converge(int64_t now);
     bool stop_due() const { return stop_due_; }
     void finish_exit();
@@ -204,7 +212,7 @@ private:
         int phase = 0;
         BtRole role = BtRole::Receiver;
         std::string target;
-        bool boot = false;
+        bool boot = false, reconnect = false;
         BtWindow window = BtWindow::None;
         std::string pair;
         int64_t deadline = 0, settle_at = 0;
@@ -212,17 +220,31 @@ private:
     };
     struct Policy {
         int phase = 0;
-        bool boot = false, trust = false;
+        bool boot = false;
+        std::string trust;
         uint32_t off = 0, set = 0, get = 0;
-        std::map<uint32_t, std::string> trusts;
+        std::map<uint32_t, std::pair<std::string, bool>> trusts;
         std::vector<std::string> want;
         int64_t deadline = -1;
     };
+    struct Trust {
+        std::map<uint32_t, std::pair<std::string, bool>> calls;
+        std::map<std::string, int> fails;
+        std::map<std::string, int64_t> due;
+        std::set<std::string> given;
+    };
+    struct Watch {
+        std::string dev, transport;
+        bool busy = false;
+        int64_t until = -1, a2dp_at = -1, started = -1, suspended = -1, playing_at = -1, ran = 0;
+    };
     enum class Kind { Loss, Boot, Phone, Once };
+    enum class Origin { Loss, Entry, Tap, Wake };
     enum class Kept { None, Connect, Search, Pair };
     struct Run {
-        bool active = false, acl = false, event = false;
+        bool active = false, acl = false, event = false, a2dp = false, tried = false, once = false;
         Kind kind = Kind::Loss;
+        Origin origin = Origin::Loss;
         std::string target;
         char phase = 'A';
         int step = 0, busy = 0;
@@ -266,6 +288,18 @@ private:
     void run_quiet(int64_t now);
     void run_done();
     void run_check();
+    bool phone_run(Origin o, int64_t now, bool a2dp = false);
+    void run_entry(int64_t now);
+    bool learned(const std::string& path) const;
+    void select_phone(const BtDevice& d);
+    void sink_up(const BtPcm& c);
+    bool blocked(const BtPcm& c) const;
+    void arm(const std::string& path, bool busy, int64_t now);
+    void watch_start(const std::string& dev, int64_t now);
+    void watch_stop(const std::string& dev, int64_t now);
+    void watch_status(const BtPlayer& pl, const std::string& was, int64_t now);
+    int64_t stall_at() const;
+    void phone_waits(int64_t now);
     bool audio_up(const std::string& path) const;
     void fast(bool on, int64_t now);
     void stack_ready(int64_t now);
@@ -274,7 +308,8 @@ private:
     void drop_stack(bool lost = true);
     void open_companion(int64_t now);
     void close_companion(const std::string& keep, bool live = true);
-    int64_t companion_end() const;
+    int64_t window_due() const;
+    void drop_held();
     bool kept(const std::string& path) const;
     void remove_device(const std::string& path, const char* why);
     void companion_bond(BtDevice& d);
@@ -294,11 +329,20 @@ private:
     void send_list(int64_t now);
     void policy_reply(uint32_t id, const BtReply& r, int64_t now);
     void policy_done(int64_t now);
+    bool trust_want(const BtDevice& d) const;
+    std::string trust_target() const { return trust_phones() ? m_.last_phone : std::string(); }
+    bool list_targeted() const;
+    bool trust_targeted() const;
+    bool trust_ready() const;
+    void trust_sync(int64_t now);
+    void trust_reply(uint32_t id, const BtReply& r, int64_t now);
+    int64_t trust_due() const;
+    void trust_drop(const std::string& path);
+    void sink_again();
     void retarget(int64_t now);
     void after_retarget(int64_t now);
     void go_none(int64_t now);
     void profile(bool on);
-    bool targeted() const;
     bool refused(const char* what) const;
     bool wanted(int64_t now);
     void start_stack(int64_t now);
@@ -327,7 +371,11 @@ private:
     std::string bluealsa_owner_;
     Switch sw_;
     Policy pol_;
-    bool admin_ = false, applied_ = false, applied_trust_ = false, none_ = false;
+    bool admin_ = false, applied_ = false, none_ = false;
+    std::string applied_trust_;
+    Trust trust_;
+    Watch watch_;
+    std::map<uint32_t, std::string> drops_;
     std::vector<std::string> applied_list_;
     uint32_t profile_call_ = 0, power_call_ = 0;
     std::deque<int64_t> conns_;
@@ -340,7 +388,8 @@ private:
     int64_t redo_at_ = -1, adapter_deadline_ = -1, poll_at_ = -1;
     Run run_;
     int unknown_acl_ = 0;
-    int64_t want_at_ = -1, fast_until_ = -1;
+    int64_t want_at_ = -1, fast_until_ = -1, wake_at_ = -1;
+    bool entry_ = false, rx_a2dp_ = false;
     bool fast_ = false, fast_ok_ = true;
     std::string allowed_headset_, search_resume_, phone_held_;
     std::function<int64_t(int64_t)> jitter_;

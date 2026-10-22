@@ -16,7 +16,7 @@ struct BtCommand {
     enum Type {
         Role, Connect, Disconnect, Forget, Pairing, Search, Pair, CloseWindow, Volume, Codec, Page, Player, PlayerSet,
         Suspend, Resume, Open, Release, ClientDelay, Track, Scope, Companion, CompanionPair, PairConfirm, Want,
-        Output
+        Output, PhoneSelect, PhoneWake
     } type = Page;
     BtRole role = BtRole::Receiver;
     BtCodec codec = BtCodec::Auto;

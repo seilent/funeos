@@ -63,6 +63,7 @@ struct Prefs {
     BtRole bt_role = BtRole::Receiver;
     BtCodec bt_codec = BtCodec::Auto, bt_codec_headphones = BtCodec::Auto;
     std::string bt_last_phone, bt_last_headset, bt_last_phone_name;
+    std::vector<std::string> bt_phones_a2dp;
     int filter = 0;
     bool dre = true;
     OutputGain output_gain = OutputGain::High;
@@ -94,7 +95,8 @@ struct Prefs {
                eq_graphic[1] == o.eq_graphic[1] && eq_preset[0] == o.eq_preset[0] && eq_preset[1] == o.eq_preset[1] &&
                bt_role == o.bt_role && bt_codec == o.bt_codec &&
                bt_codec_headphones == o.bt_codec_headphones && bt_last_phone == o.bt_last_phone &&
-               bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name && filter == o.filter &&
+               bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name &&
+               bt_phones_a2dp == o.bt_phones_a2dp && filter == o.filter &&
                dre == o.dre && output_gain == o.output_gain && led == o.led && dsd_output == o.dsd_output && balance == o.balance &&
                max_volume == o.max_volume && power_on_volume == o.power_on_volume && replaygain == o.replaygain && crossfade_s == o.crossfade_s &&
                crossfeed == o.crossfeed && tube == o.tube && width == o.width && resume == o.resume && auto_np == o.auto_np && play_key == o.play_key &&

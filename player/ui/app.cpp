@@ -7,6 +7,7 @@
 #include <cstring>
 #include <ctime>
 
+#include "../core/clock.h"
 #include "../core/log.h"
 #include "../lib/library.h"
 #include "../lib/persist.h"
@@ -410,6 +411,63 @@ void App::record_play()
         return;
     last_played_ = id;
     marks_->played(id);
+}
+
+int64_t App::boot_now() const { return boot_ ? boot_() : clock_ms(CLOCK_BOOTTIME); }
+
+void App::track_play()
+{
+    if (!playlog_ || !player_)
+        return;
+    for (const PlayEdge& e : player_->take_edges())
+        tracker_.edge(e);
+    std::shared_ptr<const Snapshot> lib = player_->library();
+    uint32_t t = player_->track();
+    PlaySample s;
+    s.boot_ms = boot_now();
+    s.key = player_->key();
+    s.track = lib && t < lib->tracks() ? lib->track(t).id : 0;
+    s.pos_ms = player_->position_ms();
+    s.dur_ms = player_->duration_ms();
+    s.playing = player_->playing();
+    s.held = player_->position_held();
+    s.local = !phone_.active;
+    s.live = link_ && link_->live_peer(bt_.companion_phone);
+    tracker_.sample(s);
+    if (tracker_.need_text()) {
+        PlayEntry& e = tracker_.text();
+        if (!s.track || !link_play_entry(*lib, t, e))
+            e.track = 0;
+    }
+    for (PlayEntry& e : tracker_.take()) {
+        if (!e.track) {
+            log_info("funeos: play past the rule with no artist tag, not logged\n");
+            continue;
+        }
+        e.this_boot = true;
+        int64_t wall = wall_ ? wall_() : (int64_t)time(nullptr);
+        std::tm w{};
+        time_t ws = (time_t)wall;
+        localtime_r(&ws, &w);
+        if (w.tm_year + 1900 >= (tok::settings_clockYearMin >> kFxBits)) {
+            e.timed = true;
+            e.start_local_s = wall - (s.boot_ms - e.boot_open) / 1000;
+            e.has_zone = playlog_->has_zone();
+            e.zone_s = playlog_->zone_s();
+        }
+        uint32_t seq = playlog_->append(e);
+        log_info("funeos: play log %u: %s, %u of %u ms%s%s\n", seq, e.title.c_str(), e.played_ms, e.dur_ms,
+                 e.timed ? "" : ", no clock", e.live_seen ? ", live seen" : "");
+    }
+}
+
+bool App::clock_to(int64_t s, bool has_zone, int32_t zone)
+{
+    if (!set_clock_ || !set_clock_(s))
+        return false;
+    if (playlog_)
+        playlog_->clock_set(s, boot_now(), has_zone, zone);
+    return true;
 }
 
 void App::begin_home_enter(int64_t now, int stagger)
@@ -2913,7 +2971,7 @@ void App::apply_clock(int64_t now)
 {
     std::tm t = settings_.clock_apply(wall_ ? wall_() : (int64_t)time(nullptr));
     time_t s = mktime(&t);
-    if (s == (time_t)-1 || (set_clock_ && !set_clock_((int64_t)s)))
+    if (s == (time_t)-1 || (set_clock_ && !clock_to((int64_t)s, false, 0)))
         fprintf(stderr, "funeos: set clock failed\n");
     settings_.set_info(settings_info(), now);
 }
@@ -5561,6 +5619,9 @@ void App::tick(int64_t now)
     want_lyrics();
     backdrop_tick(now);
     record_play();
+    track_play();
+    if (playlog_)
+        playlog_->tick(now);
     int st = !player_ || player_->empty() ? 0 : player_->playing() ? 1 : 2;
     if (st != play_state_) {
         play_state_ = st;
@@ -5730,6 +5791,9 @@ int64_t App::wake_at() const
         take(now_ + ms(tok::motion_progress));
     if (player_)
         take(player_->due());
+    take(tracker_.due(now_));
+    if (playlog_)
+        take(playlog_->due(now_));
     if (seek_dir_)
         take(seek_next_);
     if (nav_rep_ && !off_)

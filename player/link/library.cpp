@@ -73,6 +73,43 @@ void link_artists(const Snapshot& s, uint32_t track, std::vector<std::string>& n
     mbids = link_mbids(s.str(tr.mbid), names.size());
 }
 
+void link_item_artists(const Snapshot& s, uint32_t track, std::vector<std::string>& artists,
+                       std::vector<std::string>& mbids)
+{
+    std::vector<std::string> names, ids;
+    link_artists(s, track, names, ids);
+    artists.clear();
+    mbids.clear();
+    for (size_t i = 0; i < names.size() && artists.size() < kLinkQueueArtists; i++) {
+        if (names[i].size() > kLinkNameMax)
+            continue;
+        artists.push_back(names[i]);
+        if (!ids.empty())
+            mbids.push_back(ids[i]);
+    }
+}
+
+bool link_play_entry(const Snapshot& s, uint32_t track, PlayEntry& e)
+{
+    const LibTrack& tr = s.track(track);
+    if (strcmp(s.str(tr.artist), kUnknownArtist) == 0)
+        return false;
+    e.track = tr.id;
+    e.title = play_text(s.str(tr.title));
+    e.artist = play_text(s.str(tr.artist));
+    e.dur_ms = tr.dur_ms;
+    e.track_no = tr.track_no;
+    link_item_artists(s, track, e.artists, e.mbids);
+    if (tr.album < s.albums()) {
+        const LibAlbum& al = s.album(tr.album);
+        if (strcmp(s.str(al.title), kUnknownAlbum) != 0)
+            e.album = play_text(s.str(al.title));
+        if (tr.flags & kAlbumFixed)
+            e.album_artist = play_text(s.str(al.artist));
+    }
+    return true;
+}
+
 uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& parent)
 {
     lib_ = &lib;

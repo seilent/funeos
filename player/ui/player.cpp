@@ -13,6 +13,7 @@
 #include "../audio/src/dsdrate.h"
 #include "../audio/src/state.h"
 #include "../board/board.h"
+#include "../core/clock.h"
 #include "../core/fx.h"
 #include "../core/log.h"
 #include "../lib/cards.h"
@@ -29,6 +30,7 @@ constexpr uint32_t kUnresolved = 0xFFFFFFFEu;
 constexpr int64_t kRestartMs = 3000;
 constexpr int64_t kSaveEveryMs = 10000;
 constexpr int64_t kVolumeSaveMs = 500;
+constexpr size_t kEdgesKept = 16;
 std::vector<uint8_t> bytes(const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); }
 
 }
@@ -647,11 +649,19 @@ void Player::next()
     }
 }
 
+void Player::edge(PlayEdge::Kind k, uint32_t key, int64_t pos)
+{
+    if (edges_.size() >= kEdgesKept)
+        edges_.erase(edges_.begin());
+    edges_.push_back({k, key, pos, boot_ ? boot_() : clock_ms(CLOCK_BOOTTIME)});
+}
+
 void Player::prev()
 {
     if (q_.empty() || !card_ready())
         return;
     if (eng_) {
+        edge(PlayEdge::Seek, current_key(), position_ms());
         if (session_.status() != fa::Session::Status::Stopped && position_ms() >= kRestartMs)
             session_.seek(0);
         else
@@ -830,8 +840,10 @@ void Player::seek_ms(int64_t ms)
     uint32_t rate = session_.position_rate();
     if (!rate)
         rate = file_rate();
-    if (rate)
-        session_.seek((uint64_t)std::max<int64_t>(0, ms) * rate / 1000, rate);
+    if (!rate)
+        return;
+    edge(PlayEdge::Seek, current_key(), position_ms());
+    session_.seek((uint64_t)std::max<int64_t>(0, ms) * rate / 1000, rate);
 }
 
 bool Player::output(uint32_t& rate, fa::OutFormat& format, bool& dop) const
@@ -906,6 +918,7 @@ bool Player::tick(int64_t now)
         while (eng_->poll(ev)) {
             session_.handle(ev);
             if (ev.type == fa::EngineEvent::Started) {
+                edge(PlayEdge::Started, ev.track, current_key() == ev.track ? position_ms() : 0);
                 rate_ = ev.fmt.rate;
                 rate_key_ = ev.track;
                 out_format_ = ev.sink.format;

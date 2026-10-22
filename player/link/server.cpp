@@ -262,6 +262,17 @@ void LinkServer::poll(int64_t now)
         next_at_ = card_at_ + kLinkCardMs;
 }
 
+bool LinkServer::live_peer(const std::string& device) const
+{
+    if (device.empty())
+        return false;
+    for (const auto& p : peers_)
+        if (p->device == device && p->hello && !p->refused && p->s->open() &&
+            !p->s->app_bit(proto::feature::playLog))
+            return true;
+    return false;
+}
+
 LinkServer::Peer* LinkServer::ask_peer(uint8_t type) const
 {
     for (auto it = peers_.rbegin(); it != peers_.rend(); ++it) {

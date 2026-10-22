@@ -10,6 +10,7 @@ constexpr uint32_t kLibVersion = 8;
 constexpr uint32_t kNone = 0xFFFFFFFFu;
 
 constexpr const char* kUnknownAlbum = "unknown album";
+constexpr const char* kUnknownArtist = "unknown artist";
 constexpr const char* kVariousArtists = "various artists";
 
 constexpr uint8_t kAlbumFixed = 1;

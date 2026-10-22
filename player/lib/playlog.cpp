@@ -81,6 +81,16 @@ uint64_t random_id()
 
 }
 
+std::string play_text(const std::string& s)
+{
+    if (s.size() <= kPlayTextMax)
+        return s;
+    size_t n = kPlayTextMax;
+    while (n > 0 && ((uint8_t)s[n] & 0xC0) == 0x80)
+        n--;
+    return s.substr(0, n);
+}
+
 std::vector<uint8_t> play_record(const PlayEntry& e)
 {
     std::vector<uint8_t> b;
@@ -462,6 +472,101 @@ void PlayLog::set_meta(std::vector<uint8_t> m)
         return;
     meta_ = std::move(m);
     want_rewrite();
+}
+
+void PlayTracker::start(uint32_t key, uint64_t track, int64_t pos, int64_t boot)
+{
+    open_ = need_text_ = true;
+    crossed_ = counting_ = rebase_ = seek_ = live_ = false;
+    key_ = key;
+    track_ = track;
+    played_ = 0;
+    linked_ = 0;
+    pos_ = pos;
+    boot_ = boot;
+    boot_open_ = boot;
+    entry_ = PlayEntry();
+}
+
+void PlayTracker::add(int64_t pos, int64_t boot, bool live)
+{
+    int64_t n = std::clamp<int64_t>(pos - pos_, 0, boot - boot_ + 50);
+    played_ += (uint32_t)n;
+    if (live)
+        linked_ += n;
+}
+
+void PlayTracker::cross(int64_t pos, bool live)
+{
+    if (crossed_ || dur_ <= 30000 || (int64_t)played_ < rule_ms(dur_))
+        return;
+    crossed_ = true;
+    PlayEntry e = entry_;
+    e.played_ms = played_;
+    e.live_seen = live && linked_ + std::max<int64_t>(0, dur_ - pos) >= rule_ms(dur_);
+    e.boot_open = boot_open_;
+    done_.push_back(std::move(e));
+}
+
+void PlayTracker::edge(const PlayEdge& e)
+{
+    bool same = open_ && e.key == key_;
+    if (open_ && counting_ && !rebase_ && (e.kind == PlayEdge::Seek ? same : true)) {
+        int64_t to = e.kind == PlayEdge::Seek || (same && e.pos_ms >= 2000) ? e.pos_ms : dur_;
+        add(to, e.boot_ms, live_);
+        cross(to, live_);
+    }
+    if (e.kind == PlayEdge::Seek) {
+        if (same) {
+            rebase_ = true;
+            seek_ = true;
+        }
+        return;
+    }
+    if (same && (e.pos_ms >= 2000 || seek_)) {
+        seek_ = false;
+        rebase_ = true;
+        return;
+    }
+    start(e.key, 0, e.pos_ms, e.boot_ms);
+}
+
+void PlayTracker::sample(const PlaySample& s)
+{
+    if (!s.local || !s.key || !s.track) {
+        open_ = false;
+        return;
+    }
+    if (open_ && (s.key != key_ || (track_ && s.track != track_)))
+        open_ = false;
+    if (!open_) {
+        if (!s.playing)
+            return;
+        start(s.key, s.track, s.pos_ms, s.boot_ms);
+    }
+    track_ = s.track;
+    dur_ = s.dur_ms;
+    live_ = s.live;
+    if (s.held || rebase_) {
+        rebase_ = s.held;
+        pos_ = s.pos_ms;
+        boot_ = s.boot_ms;
+        counting_ = s.playing && !s.held;
+        return;
+    }
+    if (s.playing || counting_)
+        add(s.pos_ms, s.boot_ms, s.live);
+    pos_ = s.pos_ms;
+    boot_ = s.boot_ms;
+    counting_ = s.playing;
+    cross(s.pos_ms, s.live);
+}
+
+int64_t PlayTracker::due(int64_t now) const
+{
+    if (!open_ || crossed_ || !counting_ || dur_ <= 30000)
+        return -1;
+    return now + std::max<int64_t>(0, rule_ms(dur_) - (int64_t)played_);
 }
 
 }

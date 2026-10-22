@@ -1,10 +1,12 @@
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <deque>
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fd {
@@ -33,6 +35,7 @@ struct PlayEntry {
     uint32_t stamp = 0;
 };
 
+std::string play_text(const std::string& s);
 std::vector<uint8_t> play_record(const PlayEntry& e);
 bool play_parse(const uint8_t* p, size_t n, PlayEntry& e);
 
@@ -107,6 +110,49 @@ private:
     std::shared_ptr<Disk> disk_;
     std::shared_ptr<std::atomic<uint32_t>> durable_, landed_;
     std::shared_ptr<std::atomic<bool>> dirty_, ok_;
+};
+
+struct PlayEdge {
+    enum Kind : uint8_t { Started, Seek };
+    Kind kind = Started;
+    uint32_t key = 0;
+    int64_t pos_ms = 0, boot_ms = 0;
+};
+
+struct PlaySample {
+    int64_t boot_ms = 0, pos_ms = 0, dur_ms = 0;
+    uint32_t key = 0;
+    uint64_t track = 0;
+    bool playing = false, held = false, local = true, live = false;
+};
+
+class PlayTracker {
+public:
+    void edge(const PlayEdge& e);
+    void sample(const PlaySample& s);
+    int64_t due(int64_t now) const;
+    bool open() const { return open_; }
+    bool need_text() const { return open_ && need_text_; }
+    PlayEntry& text()
+    {
+        need_text_ = false;
+        return entry_;
+    }
+    std::vector<PlayEntry> take() { return std::exchange(done_, {}); }
+
+private:
+    void start(uint32_t key, uint64_t track, int64_t pos, int64_t boot);
+    void add(int64_t pos, int64_t boot, bool live);
+    void cross(int64_t pos, bool live);
+    static int64_t rule_ms(int64_t dur) { return std::min<int64_t>(dur / 2, 240000); }
+
+    bool open_ = false, crossed_ = false, counting_ = false, rebase_ = false, seek_ = false, need_text_ = false;
+    bool live_ = false;
+    uint32_t key_ = 0, played_ = 0;
+    uint64_t track_ = 0;
+    int64_t boot_open_ = -1, pos_ = 0, boot_ = 0, dur_ = 0, linked_ = 0;
+    PlayEntry entry_;
+    std::vector<PlayEntry> done_;
 };
 
 }

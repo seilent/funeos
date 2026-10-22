@@ -4,10 +4,12 @@
 #include <atomic>
 #include <condition_variable>
 #include <ctime>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "../audio/src/engine.h"
@@ -17,6 +19,7 @@
 #include "../core/fx.h"
 #include "../lib/folders.h"
 #include "../lib/index.h"
+#include "../lib/playlog.h"
 #include "eqstore.h"
 #include "prefs.h"
 #include "tokens.h"
@@ -138,6 +141,9 @@ public:
 
     bool tick(int64_t now);
     int64_t due() const;
+    std::vector<PlayEdge> take_edges() { return std::exchange(edges_, {}); }
+    void set_boot_clock(std::function<int64_t()> f) { boot_ = std::move(f); }
+    uint32_t key() const { return current_key(); }
     bool event_wakes() const { return eng_ && eng_->event_fd() >= 0; }
     void save_now();
 
@@ -188,6 +194,7 @@ private:
     void restore_spot(fa::PlayState st);
     void eq_run();
     void play_through();
+    void edge(PlayEdge::Kind k, uint32_t key, int64_t pos);
 
     fa::Engine* eng_ = nullptr;
     Persist* persist_ = nullptr;
@@ -236,6 +243,8 @@ private:
     fa::PlayState stash_, legacy_;
     int64_t now_ = 0, last_save_ = 0, vol_changed_ = -1, idle_pos_ = 0;
     fa::Session::Status last_status_ = fa::Session::Status::Stopped;
+    std::vector<PlayEdge> edges_;
+    std::function<int64_t()> boot_;
 };
 
 }

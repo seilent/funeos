@@ -657,7 +657,7 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
     }
     std::vector<std::string> artist_names = tags.artists;
     if (artist_names.empty())
-        artist_names.push_back("unknown artist");
+        artist_names.push_back(kUnknownArtist);
     auto join = [](const std::vector<std::string>& v) {
         std::string joined;
         for (size_t i = 0; i < v.size(); i++)

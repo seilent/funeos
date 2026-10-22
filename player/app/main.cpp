@@ -3644,6 +3644,9 @@ int main(int argc, char** argv)
         marks.attach_card("");
     else
         marks.load();
+    PlayLog playlog;
+    playlog.attach(&persist, dirs.data + "/" + kPlayLogFile);
+    playlog.load();
     PrefStore prefs;
     prefs.attach(&persist, dirs.data);
     prefs.load();
@@ -3790,6 +3793,7 @@ int main(int argc, char** argv)
     if (sys)
         app.set_card_gen([&library] { return library.card_gen(); });
     app.set_persist(&persist);
+    app.set_play_log(&playlog);
     app.set_clock([] { return (int64_t)time(nullptr); },
                   [](int64_t s) { return set_wall(s, "/dev/rtc0", clock_settime, rtc_ioctl); });
     app.start(start_ms);

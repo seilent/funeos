@@ -361,9 +361,11 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now)
             return proto::err::refused;
         if (automatic && wall_ && std::llabs(s - wall_()) < 2) {
             log_info("funeos: companion clock within 2 s, not set\n");
+            if (playlog_)
+                playlog_->zone(b.has("zoneS"), (int32_t)b.i("zoneS"));
             return 0;
         }
-        if (!set_clock_ || !set_clock_(s))
+        if (!clock_to(s, b.has("zoneS"), (int32_t)b.i("zoneS")))
             return proto::err::busy;
         settings_.set_info(settings_info(), now);
         return 0;

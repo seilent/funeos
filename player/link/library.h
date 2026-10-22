@@ -7,6 +7,7 @@
 
 #include "../lib/folders.h"
 #include "../lib/playlists.h"
+#include "../lib/playlog.h"
 #include "../lib/search.h"
 
 namespace fd {
@@ -57,5 +58,8 @@ bool link_parse_id(const std::string& key, uint64_t& id);
 std::vector<uint32_t> link_tracks(const Snapshot& s, const std::vector<uint64_t>& ids);
 std::vector<std::string> link_mbids(const std::string& joined, size_t artists);
 void link_artists(const Snapshot& s, uint32_t track, std::vector<std::string>& names, std::vector<std::string>& mbids);
+void link_item_artists(const Snapshot& s, uint32_t track, std::vector<std::string>& artists,
+                       std::vector<std::string>& mbids);
+bool link_play_entry(const Snapshot& s, uint32_t track, PlayEntry& e);
 
 }

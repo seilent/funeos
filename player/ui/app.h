@@ -241,6 +241,9 @@ public:
     std::shared_ptr<const SearchHits> search_hits(const std::string& query) const;
     Quickplay& quickplay() { return qp_; }
     void set_marks(Marks* m) { marks_ = m; }
+    void set_play_log(PlayLog* l) { playlog_ = l; }
+    void set_boot_clock(std::function<int64_t()> f) { boot_ = std::move(f); }
+    bool clock_to(int64_t s, bool has_zone, int32_t zone);
     void set_favorites(Favorites* f);
     void set_lyrics_source(ArtService* a) { lyrics_src_ = a; }
     void set_backdrops(ArtService* a) { bd_src_ = a; }
@@ -668,6 +671,8 @@ private:
     void quickplay_event(const Event& e, int64_t now);
     void play_tile(int64_t now);
     void record_play();
+    void track_play();
+    int64_t boot_now() const;
     void rebuild_quickplay();
     void local_play(std::function<void(int64_t)> f, int64_t now);
     void auto_now_playing(bool played, PageId page, size_t depth, int64_t now);
@@ -827,6 +832,9 @@ private:
 
     Quickplay qp_;
     Marks* marks_ = nullptr;
+    PlayLog* playlog_ = nullptr;
+    PlayTracker tracker_;
+    std::function<int64_t()> boot_;
     Favorites* favs_ = nullptr;
     ArtService* lyrics_src_ = nullptr;
     Lyrics lyrics_;

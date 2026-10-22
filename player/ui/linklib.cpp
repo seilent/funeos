@@ -122,15 +122,7 @@ bool App::link_queue_item(uint32_t slot, LinkQueueItem& out) const
     if (tr.album < lib->albums())
         out.album = lib->str(lib->album(tr.album).title);
     out.dur_ms = tr.dur_ms;
-    std::vector<std::string> names, ids;
-    link_artists(*lib, t, names, ids);
-    for (size_t i = 0; i < names.size() && out.artists.size() < kLinkQueueArtists; i++) {
-        if (names[i].size() > kLinkNameMax)
-            continue;
-        out.artists.push_back(names[i]);
-        if (!ids.empty())
-            out.mbids.push_back(ids[i]);
-    }
+    link_item_artists(*lib, t, out.artists, out.mbids);
     return true;
 }
 

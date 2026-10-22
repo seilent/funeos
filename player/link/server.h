@@ -106,6 +106,7 @@ public:
     void poll(int64_t now);
     int64_t next_at() const { return next_at_; }
     bool connected() const;
+    bool live_peer(const std::string& device) const;
     size_t sessions() const { return peers_.size(); }
     bool can_ask(uint8_t type) const { return ask_peer(type) != nullptr; }
     bool ask_open() const { return ask_gen_ != 0; }

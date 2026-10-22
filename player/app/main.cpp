@@ -3127,7 +3127,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         acts.push_back({at + 60, [&app, x, y = ys[2]](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
         at += 60 + num(1, 500);
         if (how == "press") {
-            static const char* const names[] = {"bt", "wifi", "gain", "sleep", "dim", "bright", "prev", "play", "next"};
+            static const char* const names[] = {"bt", "wifi", "gain", "sleep", "dim", "bright", "prev", "play", "next", "track"};
             int it = -1;
             for (int i = 0; i < PullDown::kItems; i++)
                 if (item == names[i])

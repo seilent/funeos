@@ -5887,9 +5887,16 @@ void App::np_layer(int64_t now)
     np_bd_fade_ = np_.backdrop_fading(now);
 }
 
-void App::open_now_playing(int64_t now)
+bool App::np_target() const
 {
     if ((!player_ || player_->empty()) && !phone_.active)
+        return false;
+    return !in_stack(PageId::UsbDac) || exit_gated(PageId::UsbDac) || in_stack(PageId::Np);
+}
+
+void App::open_now_playing(int64_t now)
+{
+    if (!np_target())
         return;
     if (over_ != Over::None || (phase_ != Phase::Home && phase_ != Phase::Page) || (phase_ == Phase::Home && pan_moving_))
         return;
@@ -5988,6 +5995,7 @@ PullDown::Info App::pulldown_info(int64_t now) const
     i.playing = phone_.active ? phone_.playing() : player_ && player_->playing();
     if (player_)
         track_text(i.artist, i.title);
+    i.np = np_target();
     return i;
 }
 
@@ -6072,6 +6080,27 @@ void App::pd_page(PageId id, int64_t now)
         pop_page(now);
 }
 
+void App::pd_np(int64_t now)
+{
+    pull_.dismiss();
+    over_ = Over::None;
+    full_redraw();
+    if (phase_ == Phase::Np)
+        return;
+    if (in_stack(PageId::UsbDac) && exit_gated(PageId::UsbDac)) {
+        guard_toast(PageId::UsbDac, now);
+        return;
+    }
+    auto last = [this](PageId id) {
+        return (int)(std::find(stack_.rbegin(), stack_.rend(), id).base() - stack_.begin()) - 1;
+    };
+    int np = last(PageId::Np), bt = last(PageId::Bt);
+    if (np >= 0 && !(bt > np && exit_gated(PageId::Bt)))
+        pd_page(PageId::Np, now);
+    else
+        open_now_playing(now);
+}
+
 void App::pulldown_act(int item, int64_t now)
 {
     bool jump =
@@ -6147,6 +6176,9 @@ void App::pulldown_act(int item, int64_t now)
             transport(ev, now);
         return;
     }
+    case PullDown::Track:
+        pd_np(now);
+        return;
     default:
         return;
     }

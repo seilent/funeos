@@ -86,6 +86,8 @@ bool PullDown::has(int item) const
         return board::kHasWifi;
     case Gain:
         return !info_.gain.empty();
+    case Track:
+        return info_.np;
     default:
         return item >= 0 && item < kItems;
     }
@@ -119,6 +121,10 @@ Rect PullDown::cell(int item) const
         return box(col_x(0), row2, col_x(0) + w, row2 + w);
     case Brighter:
         return box(col_x(kCols - 1), row2, col_x(kCols - 1) + w, row2 + w);
+    case Track: {
+        fx y1 = ring_y() - tok::overlayRing / 2 - tok::gutter;
+        return box(tok::edge, y1 - tok::overlayTextPitch - role::toastTitle.size, tok::canvasW - tok::edge, y1);
+    }
     default: {
         fx cx = tok::canvasW / 2 + (item - Play) * tok::overlayGlyphOffset, r = tok::overlayRing / 2;
         return box(cx - r, ring_y() - r, cx + r, ring_y() + r);
@@ -197,11 +203,12 @@ void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int a, int64_t no
     draw_centered(c, g.glyph(info_.playing ? "pause" : "play", px(tok::overlayRing) / 2, press), cx, ry, kWhite, a);
     TextStyle ts = role::toastTitle.style(), as = role::toastArtist.style();
     int tb = px(ring_y() - tok::overlayRing / 2 - tok::gutter) - f.descent(ts.px);
+    Zoom z = tile_zoom(cell(Track), press_.draw(Track, now));
     Rect keep = c.clip();
-    c.set_clip(Rect{px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH}.intersect(keep));
-    f.draw(c, ts, info_.title.c_str(), to64(tok::edge), tb, kWhite, mul_a(a, role::toastTitle.alpha));
+    c.set_clip(z.rect(Rect{px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH}).intersect(keep));
+    f.draw(c, ts, info_.title.c_str(), to64(tok::edge), tb, kWhite, mul_a(a, role::toastTitle.alpha), z);
     f.draw(c, as, info_.artist.c_str(), to64(tok::edge), tb - px(tok::overlayTextPitch), kWhite,
-           mul_a(a, role::toastArtist.alpha));
+           mul_a(a, role::toastArtist.alpha), z);
     c.set_clip(keep);
 }
 

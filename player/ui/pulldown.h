@@ -10,7 +10,7 @@ namespace fd {
 
 class PullDown {
 public:
-    enum Item { Bluetooth, Wifi, Gain, Sleep, Dimmer, Brighter, Prev, Play, Next, kItems };
+    enum Item { Bluetooth, Wifi, Gain, Sleep, Dimmer, Brighter, Prev, Play, Next, Track, kItems };
 
     struct Info {
         bool bt = false;
@@ -18,13 +18,13 @@ public:
         std::string gain, sleep;
         int brightness = 0;
         bool dimmer = true, brighter = true;
-        bool playing = false;
+        bool playing = false, np = false;
         std::string artist, title;
         bool operator==(const Info& o) const
         {
             return bt == o.bt && wifi == o.wifi && gain == o.gain && sleep == o.sleep && brightness == o.brightness &&
-                   dimmer == o.dimmer && brighter == o.brighter && playing == o.playing && artist == o.artist &&
-                   title == o.title;
+                   dimmer == o.dimmer && brighter == o.brighter && playing == o.playing && np == o.np &&
+                   artist == o.artist && title == o.title;
         }
     };
 

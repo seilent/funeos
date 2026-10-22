@@ -629,7 +629,7 @@ for r in "${rowpress_items[@]}"; do
     for ph in down held tap up; do rowpress_list+=("rowpress:0:$r:$ph"); done
 done
 shot_list+=("${rowpress_list[@]}")
-pd_items=(bt sleep dim bright prev play next)
+pd_items=(bt sleep dim bright prev play next track)
 [[ $board == v1 ]] && pd_items+=(wifi gain)
 pd_list=(pulldown:100 pulldown:500 pulldown:500:home pulldown:500:bt pulldown:500:sleep)
 [[ $board == v1 ]] && pd_list+=(pulldown:500:wifi)

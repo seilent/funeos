@@ -627,6 +627,8 @@ private:
     void pulldown_event(const Event& e, int64_t now);
     void pulldown_act(int item, int64_t now);
     void pd_page(PageId id, int64_t now);
+    void pd_np(int64_t now);
+    bool np_target() const;
     void leave_home(PageId id, int64_t now);
     PullDown::Info pulldown_info(int64_t now) const;
     void accept_menu(int64_t now);

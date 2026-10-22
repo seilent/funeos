@@ -17,7 +17,10 @@ wait=${FUNEOS_BT_WAIT:-20}
 own=0
 board=$(cat "$r/etc/funeos/board" 2>/dev/null)
 [ -z "$board" ] && [ -e "$r/usr/bin/bootmode.sh" ] && board=v1
-[ "$board" = v1 ] || board=ap80
+case $board in
+    v1 | r1) fam=x1600 ;;
+    *) board=ap80; fam=ap80 ;;
+esac
 for f in "$r"/sys/class/rfkill/rfkill*/type; do
     [ "$(cat "$f" 2>/dev/null)" = bluetooth ] && rfkill=${f%/type}/state && break
 done
@@ -264,7 +267,7 @@ cmd_init() {
     start bus "$r/usr/bin/dbus-daemon" --config-file="$etc/system.conf" --nofork --nopidfile
     wait_for 2 bus_up || failed "no bus socket"
     say "bus socket up"
-    chip_$board
+    if [ $fam = x1600 ]; then chip_v1; else chip_ap80; fi
     wait_for 10 hci_up || failed "no hci0"
     say "hci0 up"
     start bluetoothd "$bin/bluetoothd" -n -E -f "$run/main.conf" -P hostname,battery,deviceinfo,scanparam,gap,rap

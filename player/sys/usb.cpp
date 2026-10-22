@@ -49,8 +49,8 @@ UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const
 }
 
 Usb::Usb(const UsbPaths& p, SdMachine& sd, SysOps& ops, Mtp* mtp)
-    : p_(p), sd_(sd), ops_(ops), mtp_(board::kMtp ? mtp : nullptr),
-      armed_(board::kGadget == board::Gadget::AndroidUsb || exists(p.armed)),
+    : p_(p), sd_(sd), ops_(ops), mtp_(board::kMtp && board::kUsbCleared ? mtp : nullptr),
+      armed_(board::kUsbCleared && (board::kGadget == board::Gadget::AndroidUsb || exists(p.armed))),
       row_(armed_ ? UsbMode::Storage : UsbMode::Dock)
 {
 }
@@ -344,7 +344,7 @@ void Usb::set_feedback(bool on)
 
 void Usb::feedback()
 {
-    if (!board::kUacFeedback)
+    if (!board::kUacFeedback || !board::kUsbCleared)
         return;
     if (current() != UsbMode::Audio || !bound() || !exists(p_.feedback)) {
         fb_written_ = -1;
@@ -378,6 +378,8 @@ void Usb::keep_playing()
 
 bool Usb::storage(bool from_dialog)
 {
+    if (!board::kUsbCleared)
+        return false;
     state_ = read_state();
     if ((from_dialog || dialog_ || answer().empty()) && configured()) {
         dialog_ = false;
@@ -399,7 +401,7 @@ bool Usb::set_row(UsbMode m, bool user)
 {
     if (m != UsbMode::Storage && sd_.state() == SdState::Exported)
         return false;
-    armed_ = armed_ || user || exists(p_.armed);
+    armed_ = board::kUsbCleared && (armed_ || user || exists(p_.armed));
     if (user) {
         tries_ = 0;
         mtp_blocked_ = false;
@@ -506,7 +508,7 @@ void Usb::gadget(UsbMode to, bool cls)
 
 void Usb::apply()
 {
-    if (!gadget_ready())
+    if (!board::kUsbCleared || !gadget_ready())
         return;
     current_ = current();
     UsbMode want = target();

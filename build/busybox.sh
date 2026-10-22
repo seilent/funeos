@@ -9,7 +9,9 @@ case ${BOARD:-ap80} in
         bb_sha=5a0fe06885ee1b805fb459ab6aaa023fe4f2eccee4fb8c0fd9a6c17c0daca2fc ;;
     v1) stock=$work/tempotec-v1/rootfs/bin/busybox bb_ver=1.31.1 dst=$cache/busybox-v1-1.31.1 skip=tc
         bb_sha=d0f940a72f648943c1f2211e0e3117387c31d765137d92bd8284a3fb9752a998 ;;
-    *) echo "busybox.sh: BOARD ${BOARD}, want ap80 or v1" >&2; exit 2 ;;
+    r1) stock=${FUNEOS_R1_UNPACK:-$repo/work/hiby-r1}/rootfs/bin/busybox bb_ver=1.31.1 dst=$cache/busybox-v1-1.31.1 skip=tc
+        bb_sha=d0f940a72f648943c1f2211e0e3117387c31d765137d92bd8284a3fb9752a998 ;;
+    *) echo "busybox.sh: BOARD ${BOARD}, want ap80, v1 or r1" >&2; exit 2 ;;
 esac
 bb_url=https://busybox.net/downloads/busybox-${bb_ver}.tar.bz2
 src=$cache/src/${dst##*/}

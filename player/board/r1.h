@@ -1,0 +1,96 @@
+#pragma once
+#include <cstddef>
+#include <linux/input-event-codes.h>
+
+#include "kinds.h"
+
+namespace fd::board {
+
+constexpr const char* kName = "r1";
+
+constexpr int kScreenW = 480;
+constexpr int kScreenH = 800;
+constexpr int kBackdropW = kScreenW, kBackdropH = kScreenH;
+constexpr int kFbBpp = 16;
+constexpr int kFbRed = 11, kFbGreen = 5, kFbBlue = 0;
+constexpr bool kFbRotated = false;
+
+constexpr const char* kInputTouch = "hyn_ts";
+constexpr const char* kInputKeys = "md-gpio-keys";
+constexpr const char* kInputAdcKeys = "jz adc keyboard";
+constexpr const char* kInputRing = "";
+constexpr const char* kInputRemote = "earpods_adc";
+constexpr bool kTouchAbsinfo = false;
+constexpr int kTouchRawW = 480, kTouchRawH = 800;
+constexpr int kKeyKnob = -1;
+constexpr int kKeyRingCw = -1, kKeyRingCcw = -1;
+constexpr int kKeyPrev = KEY_PLAYPAUSE, kKeyPlay = -1, kKeyNext = KEY_NEXTSONG;
+constexpr int kKeyPower = KEY_POWER;
+constexpr int kKeyVolUp = KEY_VOLUMEUP, kKeyVolDown = KEY_VOLUMEDOWN;
+constexpr KeyMap kKeyMap = KeyMap::Icons;
+constexpr int kAdcHoldMs = 500;
+
+constexpr const char* kCtlLeft = "Left Playback Volume";
+constexpr const char* kCtlRight = "Right Playback Volume";
+constexpr const char* kCtlMute = "";
+constexpr const char* kCtlPort = "Output Port Switch";
+constexpr const char* kCtlFilter = "Digital Filter";
+constexpr const char* kCtlDop = "DOP_EN";
+constexpr const char* kCtlDre = "";
+constexpr const char* kCtlNos = "";
+constexpr int kNosFilter = -1;
+constexpr bool kHasDre = false;
+constexpr const char* kCtlFullScale = "";
+constexpr bool kHasFullScale = false;
+constexpr bool kHasNav = false;
+constexpr bool kHasSize = true;
+constexpr bool kHasWifi = false;
+constexpr bool kSleep = false;
+constexpr bool kLdacSink = true;
+constexpr unsigned kNumidMute = 0, kNumidPort = 0, kNumidFilter = 0;
+constexpr bool kMixerStrict = true;
+constexpr bool kMixerReadback = false;
+constexpr bool kMuteByVolume = true;
+constexpr VolumeLaw kVolumeLaw = VolumeLaw::Attenuation;
+constexpr bool kVolumeCurve = true;
+constexpr int kVolumeFloorDb2 = -132;
+constexpr int kDopCapVolume = 123;
+constexpr bool kPcmCleared = false;
+constexpr bool kUsbCleared = false;
+constexpr int kOutputPortPcm = 2;
+constexpr int kOutputPortDop = 2;
+constexpr bool kDop = true;
+constexpr const char* kFilters[] = {"fast", "fast phase", "slow", "slow phase"};
+
+constexpr const char* kBacklight = "/sys/class/backlight/backlight_pwm0";
+constexpr int kBacklightMax = 101;
+constexpr const char* kLed = "";
+constexpr const char* kPowerSupply = "/sys/class/power_supply";
+constexpr const char* kAxpReg = "";
+constexpr const char* kAxpVoltage = "";
+constexpr const char* kCardPresent = "/sys/bus/platform/drivers/md_ingenic,mmc/md_ingenic,mmc.1/present";
+constexpr Gadget kGadget = Gadget::Configfs;
+constexpr const char* kGadgetPath = "/sys/kernel/config/usb_gadget/adb_demo";
+constexpr const char* kGadgetLun = "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0/file";
+constexpr bool kUacFeedback = true;
+constexpr bool kSdManaged = true;
+constexpr long kMemGateKb = 24576;
+constexpr size_t kTileCapBytes = 2796202;
+constexpr size_t kArtSourceBytes = 3937428;
+constexpr size_t kBtArtSourceBytes = 791700;
+constexpr bool kBtCleared = false;
+constexpr bool kCompanionCleared = false;
+constexpr const char* kMount = "/usr/data/mnt/sd_0";
+constexpr const char* kVfatData = "codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro,gid=1010,fmask=0002,dmask=0002";
+constexpr const char* kCardGroup = "gid=1010,fmask=0002,dmask=0002";
+constexpr bool kMtp = true;
+constexpr int kMtpId = 1010;
+constexpr char kMkfs[] = "/sbin/mkdosfs";
+constexpr const char* kMkfsLabel = "R1";
+constexpr bool kMkfsExcl = false;
+constexpr UpdateKind kUpdateKind = UpdateKind::V1Ota;
+constexpr const char* kUpdateFile = "r1.upt";
+constexpr const char* kUpdateOther = "update.upt";
+constexpr const char* kUpdateProduct = "";
+
+}

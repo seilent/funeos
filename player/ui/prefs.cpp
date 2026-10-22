@@ -206,7 +206,7 @@ std::string prefs_text(const Prefs& p)
     kv("playThrough", kPlayThrough[(int)p.play_through]);
     kv("resume", kResumes[(int)p.resume]);
     kv("autoNowPlaying", p.auto_np ? "on" : "off");
-    if (!board::kHasNav)
+    if (!board::kHasNav && board::kKeyPlay >= 0)
         kv("playKey", kPlayKeys[(int)p.play_key]);
     kv("usbMode", kUsbModes[(int)p.usb_mode]);
     if (board::kUacFeedback) {
@@ -406,7 +406,7 @@ Prefs parse_prefs(const std::string& text)
                 if (v == kResumes[i])
                     p.resume = (Resume)i;
         } else if (k == "playKey") {
-            for (int i = 0; i < 3 && !board::kHasNav; i++)
+            for (int i = 0; i < 3 && !board::kHasNav && board::kKeyPlay >= 0; i++)
                 if (v == kPlayKeys[i])
                     p.play_key = (PlayKey)i;
         } else if (k == "usbMode") {

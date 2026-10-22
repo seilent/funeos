@@ -32,7 +32,6 @@ namespace fd {
 
 namespace {
 
-const size_t kArtArenaBytes = 1u << 20;
 const size_t kCacheSize = 4;
 const int kConnectMs = 5000;
 const int kSdpMs = 5000;
@@ -317,7 +316,7 @@ struct BtArt::State {
             return Down;
         }
         fd = f;
-        if (!arena.cap() && !arena.init(kArtArenaBytes)) {
+        if (!arena.cap() && !arena.init(kBtArtArena)) {
             close_fd();
             return Down;
         }

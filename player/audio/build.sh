@@ -8,7 +8,8 @@ board=${BOARD:-ap80}
 case $board in
     ap80) board_flags=() out=${2:-$here/out} ;;
     v1) board_flags=(-DFD_BOARD_V1) out=${2:-$here/out}/v1 ;;
-    *) echo "build.sh: BOARD $board, want ap80 or v1" >&2; exit 2 ;;
+    r1) board_flags=(-DFD_BOARD_R1) out=${2:-$here/out}/r1 ;;
+    *) echo "build.sh: BOARD $board, want ap80, v1 or r1" >&2; exit 2 ;;
 esac
 
 tc_name=mips32el--musl--stable-2026.08-1

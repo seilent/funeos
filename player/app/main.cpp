@@ -511,7 +511,7 @@ void shot_phone_art(App& app)
     for (int i = 0; i < kThumbCount; i++)
         if (kThumbSizes[i] == px(tok::npArt) || kThumbSizes[i] == px(tok::saverArt))
             th.want |= 1u << i;
-    if (path.empty() || !read_file(path, b, 1 << 20) || !a.init(1 << 20) ||
+    if (path.empty() || !read_file(path, b, 1 << 20) || !a.init(kBtArtArena) ||
         decode_art_mem(b.data(), b.size(), a, th, &why) != ArtStatus::Ok) {
         fprintf(stderr, "funeos: shot phone art %s: %s\n", path.c_str(), why.c_str());
         return;
@@ -1913,7 +1913,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             key(at, Ev::KnobSelect);
             key(at + 1000, Ev::PlayDouble);
             at += 2400;
-            acts.push_back({at, [&app](int t) { app.event({Ev::TouchDown, t, fx_int(120), fx_int(230)}, t); }});
+            acts.push_back({at, [&app](int t) { app.event({Ev::TouchDown, t, fx_int(120), tok::npTitleY - fx_int(8)}, t); }});
             at += 400;
         } else {
             acts.push_back({at, [&](int t) { app.open_sheet(t); }});
@@ -2256,7 +2256,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         end = at + num(1, 500);
     } else if (kind == "queue" || kind == "queuex" || kind == "queuesheet") {
         int at = now_playing(1, 2) + 1000;
-        tap(at, fx_int(60), fx_int(240));
+        tap(at, fx_int(60), tok::npTitleY + fx_int(2));
         end = at + 50 + num(1, 1000);
         if (kind == "queuex") {
             tap(at + 1200, fx_int(40), fx_int(30));
@@ -2274,7 +2274,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         bool* state = kind == "nocard" ? &shot_sys.out : &shot_sys.unread;
         if (target == "queue") {
             int at = now_playing(1, 2) + 1000;
-            tap(at, fx_int(60), fx_int(240));
+            tap(at, fx_int(60), tok::npTitleY + fx_int(2));
             acts.push_back({at + 1000, [&app, &player, state](int) {
                                 *state = true;
                                 player.clear();
@@ -2338,7 +2338,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         end = 2800 + num(1, 500);
     } else if (kind == "seek") {
         int at = now_playing(1, 4) + 1000;
-        fx to = fx_int(num(2, 70)), y = fx_int(205);
+        fx to = fx_int(num(2, 70)), y = tok::npProgressY + fx_int(5);
         acts.push_back({at, [&app, y](int t) { app.event({Ev::TouchDown, t, fx_int(30), y}, t); }});
         acts.push_back({at + 100, [&app, to, y](int t) { app.event({Ev::TouchMove, t, to, y}, t); }});
         end = at + 100 + num(1, 500);
@@ -2672,7 +2672,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             list_row([&app]() -> ListView& { return app.album_page().pane(); }, 0, false);
         } else if (item == "queue") {
             at = now_playing(1, 2) + 1000;
-            tap(at, fx_int(60), fx_int(240));
+            tap(at, fx_int(60), tok::npTitleY + fx_int(2));
             at += 1400;
             list_row([&app]() -> ListView& { return app.queue_page().pane(); }, 1, false);
         } else if (item == "playlists" || item == "favorites") {
@@ -2756,11 +2756,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     } else if (kind == "nptitle" || kind == "npswap") {
         int at = now_playing(1, 1) + 1000;
         if (kind == "nptitle") {
-            acts.push_back({at, [&app](int t) { app.event({Ev::TouchDown, t, fx_int(120), fx_int(230)}, t); }});
+            acts.push_back({at, [&app](int t) { app.event({Ev::TouchDown, t, fx_int(120), tok::npTitleY - fx_int(8)}, t); }});
             end = at + num(1, 1000);
         } else {
-            tap(at, fx_int(120), fx_int(280));
-            tap(at + 600, fx_int(120), fx_int(280));
+            tap(at, fx_int(120), tok::npRingY);
+            tap(at + 600, fx_int(120), tok::npRingY);
             end = at + 650 + num(1, 0);
         }
     } else if (kind.rfind("bt", 0) == 0) {

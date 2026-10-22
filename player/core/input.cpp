@@ -27,6 +27,7 @@ constexpr int kModeExitMs = (int)(tok::input_modeExitHoldMs >> kFxBits);
 constexpr int kVolumeHoldMs = (int)(tok::input_volumeHoldMs >> kFxBits);
 constexpr int kVolumeRepeatMs = (int)(tok::input_volumeRepeatMs >> kFxBits);
 constexpr int kVolumeRepeatMax = 50;
+constexpr bool kPowerDouble = board::kHasNav || board::kKeyMap == board::KeyMap::Icons;
 
 enum { DevOther, DevTouch, DevKeys, DevRing, DevRemote };
 
@@ -301,7 +302,7 @@ void Input::power_key(int value, int64_t ms, std::vector<Event>& out)
         power_second_ = false;
         flush_play(ms, out);
         if (power_pending_ >= 0) {
-            if (board::kHasNav && ms - power_pending_ <= kDoubleMs)
+            if (kPowerDouble && ms - power_pending_ <= kDoubleMs)
                 power_second_ = true;
             else
                 out.push_back(
@@ -321,9 +322,9 @@ void Input::power_key(int value, int64_t ms, std::vector<Event>& out)
             if (!power_short_)
                 out.push_back({Ev::PowerHoldShort, power_down_ + kHoldMs});
             out.push_back({Ev::PowerHoldShortEnd, ms});
-        } else if (!board::kHasNav) {
+        } else if (!kPowerDouble) {
             out.push_back({Ev::PowerTap, ms});
-        } else if (power_immediate_) {
+        } else if (power_immediate_ && board::kHasNav) {
             out.push_back({Ev::PowerTap, ms});
             power_drop_ = ms + kDoubleMs;
         } else if (power_second_) {

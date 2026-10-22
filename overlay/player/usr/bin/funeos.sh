@@ -16,9 +16,12 @@ sd=$r/usr/data/mnt/sd_0
 pm=$r/dev/pmsg0
 board=$(cat "$r/etc/funeos/board" 2>/dev/null)
 [ -z "$board" ] && [ -e "$r/usr/bin/bootmode.sh" ] && board=v1
-[ "$board" = v1 ] || board=ap80
+case $board in
+    v1 | r1) fam=x1600 ;;
+    *) board=ap80; fam=ap80 ;;
+esac
 build=
-if [ $board = v1 ]; then
+if [ $fam = x1600 ]; then
     build=$(md5sum 2>/dev/null < "$r/usr/bin/funeos")
     build=${build%% *}
 fi
@@ -290,10 +293,10 @@ on_req() {
 
 quit() {
     say "$1"
-    [ $board = v1 ] && gadget_v1
+    [ $fam = x1600 ] && gadget_v1
     led=$r/sys/class/leds/sgm31324-leds/led_pattern
     [ -w "$led" ] && echo 0 2> /dev/null > "$led"
-    [ $board = v1 ] && [ -f "$r/usr/libexec/funeos-wifi/funeos-wifi" ] &&
+    [ $fam = x1600 ] && [ -f "$r/usr/libexec/funeos-wifi/funeos-wifi" ] &&
         sh "$r/usr/libexec/funeos-wifi/funeos-wifi" down < /dev/null > /dev/null 2>&1
     rm -f "$t/funeos.restart"
     rm -rf "$lock"
@@ -311,7 +314,7 @@ on_term() {
 
 recovery() {
     rm -rf "$lock"
-    if [ $board = v1 ]; then
+    if [ $fam = x1600 ]; then
         "$r/usr/bin/bootmode.sh" Recovery >> "$log" 2>&1
     else
         echo recovery > "$r/proc/jz/reset/reset"
@@ -342,7 +345,7 @@ crashnet() {
     card force
     echo 35 2> /dev/null > "$r/sys/class/backlight/backlight_pwm0/brightness"
     "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." \
-        "Put the stock v1.upt on the card" "and flash it with the button recovery." < /dev/null >> "$log" 2>&1
+        "Put the stock $board.upt on the card" "and flash it with the button recovery." < /dev/null >> "$log" 2>&1
     quit "crash net"
 }
 
@@ -381,6 +384,25 @@ fix_card() {
     say "card repair $part exit $rc"
 }
 
+sd_strays() {
+    local x m i
+    [ -e "$sd" ] || [ -L "$sd" ] || return 0
+    while read -r x m x; do
+        case $m in "$sd" | "$sd"/*) return 0 ;; esac
+    done < "$r/proc/mounts"
+    [ -d "$sd" ] && [ ! -L "$sd" ] && [ -z "$(ls -A "$sd" 2>/dev/null)" ] && return 0
+    i=1
+    while [ -e "$d/sdmnt-stray.$i" ] || [ -L "$d/sdmnt-stray.$i" ]; do
+        i=$((i + 1))
+    done
+    if mv "$sd" "$d/sdmnt-stray.$i" 2>> "$log"; then
+        [ -L "$d/sdmnt-stray.$i" ] || chmod -R go-w "$d/sdmnt-stray.$i" 2> /dev/null
+        say "card mount point $sd not empty, moved to $d/sdmnt-stray.$i"
+    else
+        say "card mount point $sd not empty, not moved"
+    fi
+}
+
 card() {
     local dev m x rc o i
     [ -e "$t/funeos.mkfs" ] && return 0
@@ -389,6 +411,7 @@ card() {
     x=
     read -r x 2>/dev/null < "$k/functions/mass_storage.0/lun.0/file"
     [ -z "$x" ] || return 0
+    sd_strays
     while read -r x m x; do
         [ "$m" = "$sd" ] && return 0
     done < "$r/proc/mounts"
@@ -416,6 +439,10 @@ card() {
     fi
     mkdir -p "$sd"
     chmod 755 "$sd"
+    if [ -L "$sd" ] || [ ! -d "$sd" ] || [ -n "$(ls -A "$sd" 2>/dev/null)" ]; then
+        say "card mount point $sd not empty, not mounted"
+        return 0
+    fi
     o=
     read -r o 2>/dev/null < "$r/etc/funeos/vfat.opts"
     if [ "$1" = force ] && pending; then
@@ -563,7 +590,7 @@ gadget_v1() {
 }
 
 gadget() {
-    [ $board = v1 ] && { gadget_v1; return 0; }
+    [ $fam = x1600 ] && { gadget_v1; return 0; }
     [ -w "$g/functions" ] || return 0
     case $(cat "$g/functions") in
         *uac_sa*) ;;
@@ -646,8 +673,12 @@ launch() {
     fi
     run_dir || { mtp_strays; run_dir; } || { say "run dir $t not usable, not started"; exit 1; }
     mkdir -p "$d"
-    chmod -R go-w "$d" 2> /dev/null
-    [ $board = v1 ] && [ -f "$r/usr/data/wpa_supplicant.conf" ] && chmod 600 "$r/usr/data/wpa_supplicant.conf"
+    chmod go-w "$d" 2> /dev/null
+    for p in "$d"/* "$d"/.[!.]* "$d"/..?*; do
+        case $p in "$d"/sdmnt-stray.*) continue ;; esac
+        [ -L "$p" ] || chmod -R go-w "$p" 2> /dev/null
+    done
+    [ $fam = x1600 ] && [ -f "$r/usr/data/wpa_supplicant.conf" ] && chmod 600 "$r/usr/data/wpa_supplicant.conf"
     lock_take || exit 0
     echo -1000 2> /dev/null > "$r/proc/self/oom_score_adj"
     trap on_term TERM
@@ -665,7 +696,7 @@ launch() {
         fi
         n=$(num "$runs")
         c=$(num "$crashes")
-        if [ $n -ge 3 ] && [ $board = v1 ]; then
+        if [ $n -ge 3 ] && [ $fam = x1600 ]; then
             crashnet $n
             n=$(num "$runs")
         elif [ $n -ge 3 ]; then
@@ -688,7 +719,7 @@ launch() {
         seen_s=0
         put_n $((n + 1))
         gadget
-        [ $board = v1 ] && [ $first = 1 ] && card
+        [ $fam = x1600 ] && [ $first = 1 ] && card
         first=0
         for p in $(pidof adbd sys_server); do
             echo -1000 2> /dev/null > "/proc/$p/oom_score_adj"
@@ -735,7 +766,7 @@ launch() {
         fi
         if [ -e "$t/funeos.stop" ]; then
             say "exit $status, stopped"
-            [ $board = v1 ] && gadget_v1
+            [ $fam = x1600 ] && gadget_v1
             rm -rf "$lock"
             exit 0
         fi

@@ -1,14 +1,17 @@
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <deque>
 #include <initializer_list>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "../board/board.h"
 #include "../core/fx.h"
 #include "../core/monocond.h"
 #include "../gfx/canvas.h"
@@ -24,10 +27,20 @@ namespace fd {
 class Persist;
 class Snapshot;
 
-constexpr size_t kArtArena = 4u << 20;
 constexpr int kArtMaxWidth = 8192;
 constexpr int kThumbSizes[] = {px(tok::tileL), px(tok::qpTile), px(tok::npArt), px(tok::saverArt), px(tok::tileS)};
 constexpr int kThumbCount = (int)(sizeof kThumbSizes / sizeof kThumbSizes[0]);
+constexpr int kThumbMax = *std::max_element(std::begin(kThumbSizes), std::end(kThumbSizes));
+constexpr size_t thumb_work(int top)
+{
+    int most = 0;
+    for (int s : kThumbSizes)
+        if (s < top)
+            most = std::max(most, s);
+    return (size_t)top * top * 12 + (size_t)top * 2 + (size_t)most * most * 16 + (size_t)most * 4;
+}
+constexpr size_t kArtArena = board::kArtSourceBytes + thumb_work(kThumbMax);
+constexpr size_t kBtArtArena = board::kBtArtSourceBytes + thumb_work(kThumbMax);
 
 enum class ArtStatus { Ok, Capped, Failed };
 enum class GetCode { Ok, NotFound, Busy };

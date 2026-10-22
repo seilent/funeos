@@ -6,7 +6,6 @@ namespace fd {
 
 namespace {
 
-constexpr size_t kTileCap = 3u << 19;
 constexpr size_t kTrackSources = 64;
 
 constexpr uint32_t track_sizes()
@@ -176,7 +175,7 @@ bool TileCache::pump()
         if (!found)
             continue;
         size_t cost = r.img.mem.size() * 4 + 64;
-        while (bytes_ + cost > kTileCap && !lru_.empty()) {
+        while (bytes_ + cost > board::kTileCapBytes && !lru_.empty()) {
             auto old = map_.find(lru_.back());
             bytes_ -= old->second.img.mem.size() * 4 + 64;
             map_.erase(old);

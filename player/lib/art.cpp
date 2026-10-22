@@ -37,7 +37,12 @@ constexpr char kThumbMagic[8] = {'F', 'D', 'T', 'H', 'U', 'M', 'B', '1'};
 constexpr size_t kThumbHead = 40;
 constexpr size_t kSrcBuf = 16 * 1024;
 constexpr uint32_t kTileBg = tok::color_tile;
-#ifdef FD_BOARD_V1
+#ifndef FD_BOARD_R1
+static_assert(kArtArena == 4u << 20 && kBtArtArena == 1u << 20, "art arenas");
+#endif
+#ifdef FD_BOARD_R1
+static_assert(kThumbSizes[0] == 232 && kThumbSizes[4] == 106, "thumbnail sizes");
+#elif defined(FD_BOARD_V1)
 static_assert(kThumbSizes[0] == 116 && kThumbSizes[4] == 53, "thumbnail sizes");
 #else
 static_assert(kThumbSizes[0] == 174 && kThumbSizes[4] == 80, "thumbnail sizes");
@@ -358,7 +363,7 @@ ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why)
         jpeg_destroy_decompress(&c);
         return ArtStatus::Capped;
     }
-    int target = kThumbSizes[0];
+    int target = kThumbMax;
     c.out_color_space = JCS_EXT_BGRX;
     c.dct_method = JDCT_IFAST;
     c.do_fancy_upsampling = FALSE;
@@ -515,7 +520,7 @@ ArtStatus png(Stream& s, Arena& arena, Thumbs& out, std::string* why)
     Sizes z;
     uint8_t* raw = (uint8_t*)arena.alloc(row_bytes);
     uint32_t* row = (uint32_t*)arena.alloc(row_bytes);
-    if (!raw || !row || !acc.init(arena, w, h, kThumbSizes[0]) || !z.init(arena, acc, out.want))
+    if (!raw || !row || !acc.init(arena, w, h, kThumbMax) || !z.init(arena, acc, out.want))
         return fail(ArtStatus::Failed, "arena");
     r = spng_decode_image(ctx, nullptr, 0, SPNG_FMT_RGBA8, SPNG_DECODE_PROGRESSIVE | SPNG_DECODE_TRNS);
     if (r)
@@ -924,7 +929,7 @@ GetCode encode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, int px, Are
             return GetCode::NotFound;
         }
     }
-    for (int want : {px, 256, kThumbSizes[0]}) {
+    for (int want : {px, 256, kThumbMax}) {
         if (want > px || (out.side && want >= out.side))
             continue;
         Stream s = mem.empty() ? Stream{fd, off, len, 0} : Stream{-1, 0, mem.size(), 0, mem.data()};

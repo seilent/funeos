@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <linux/input-event-codes.h>
 
 #include "kinds.h"
@@ -26,6 +27,7 @@ constexpr int kKeyRingCw = KEY_LEFT, kKeyRingCcw = KEY_RIGHT;
 constexpr int kKeyPrev = KEY_PREVIOUSSONG, kKeyPlay = KEY_PLAYPAUSE, kKeyNext = KEY_NEXTSONG;
 constexpr int kKeyPower = -1;
 constexpr int kKeyVolUp = -1, kKeyVolDown = -1;
+constexpr KeyMap kKeyMap = KeyMap::Ap80;
 constexpr int kAdcHoldMs = 400;
 
 constexpr const char* kCtlLeft = "Left Playback Volume";
@@ -54,6 +56,7 @@ constexpr bool kVolumeCurve = false;
 constexpr int kVolumeFloorDb2 = 0;
 constexpr int kDopCapVolume = 120;
 constexpr bool kPcmCleared = true;
+constexpr bool kUsbCleared = true;
 constexpr int kOutputPortPcm = 2;
 constexpr int kOutputPortDop = 2;
 constexpr bool kDop = false;
@@ -73,6 +76,9 @@ constexpr const char* kGadgetLun = "/sys/class/android_usb/android0/f_mass_stora
 constexpr bool kUacFeedback = false;
 constexpr bool kSdManaged = true;
 constexpr long kMemGateKb = 24576;
+constexpr size_t kTileCapBytes = 1572864;
+constexpr size_t kArtSourceBytes = 3614884;
+constexpr size_t kBtArtSourceBytes = 469156;
 constexpr bool kBtCleared = true;
 constexpr bool kCompanionCleared = true;
 constexpr const char* kMount = "/mnt/sd_0";

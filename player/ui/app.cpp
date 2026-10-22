@@ -4715,7 +4715,8 @@ void App::shuffle_library(int64_t now)
 
 bool App::np_hold(const Event& e, int64_t now)
 {
-    if ((phase_ != Phase::Np && phase_ != Phase::NpEnter) || storage_)
+    if ((phase_ != Phase::Np && phase_ != Phase::NpEnter) || storage_ ||
+        (board::kKeyMap == board::KeyMap::Icons && e.kind != Ev::PlayHold))
         return false;
     switch (e.kind) {
     case Ev::PrevHold:
@@ -5061,6 +5062,8 @@ bool App::nav_event(Event& e, int64_t now)
 void App::handle(Event e, int64_t now)
 {
     now_ = now;
+    if (board::kKeyMap == board::KeyMap::Icons && e.kind == Ev::PowerDouble)
+        e.kind = Ev::Play;
     if (e.kind == Ev::PowerHoldShortEnd) {
         lyrics_hold_at_ = -1;
         return;
@@ -7503,7 +7506,8 @@ bool App::switch_pivot_of(PageId id, int d, int64_t now)
 
 bool App::pivot_key(const Event& e, int64_t now)
 {
-    if ((e.kind != Ev::Prev && e.kind != Ev::Next) || over_ != Over::None || storage_)
+    if (board::kKeyMap == board::KeyMap::Icons || (e.kind != Ev::Prev && e.kind != Ev::Next) || over_ != Over::None ||
+        storage_)
         return false;
     int d = e.kind == Ev::Next ? 1 : -1;
     if (phase_ == Phase::Home && !pan_moving_) {

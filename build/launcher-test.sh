@@ -6,6 +6,9 @@ work=${FUNEOS_WORK:-$repo/work}
 board=${BOARD:-ap80}
 rootfs=$(realpath "$work/stock/rootfs")
 [[ $board == v1 ]] && rootfs=$(realpath "$work/tempotec-v1/rootfs")
+[[ $board == r1 ]] && rootfs=$(realpath "${FUNEOS_R1_UNPACK:-$repo/work/hiby-r1}/rootfs")
+fam=ap80
+[[ $board == v1 || $board == r1 ]] && fam=x1600
 launcher=$repo/overlay/player/usr/bin/funeos.sh
 s92=$repo/overlay/player/etc/init.d/S92_03_start_music_player
 s40=$repo/overlay/player/etc/init.d/S40bt_init
@@ -325,7 +328,7 @@ mkroot() {
         "$root/usr/bin/funeos-syncfs" "$root/bin/dmesg" "$root/usr/bin/funeos-wdt"
     sed "s|/usr/bin/funeos.sh|sh $launcher|" "$s92" > "$root/etc/init.d/S92"
     printf '%s\n' "${2:-run}" > "$root/plan"
-    if [[ $board == v1 ]]; then
+    if [[ $fam == x1600 ]]; then
         v1_root
     else
         bt_root
@@ -337,8 +340,8 @@ v1_root() {
     local f
     rm -rf "$root/sys/class/android_usb"
     mkdir -p "$root/etc/funeos" "$root/sys/class/backlight/backlight_pwm0"
-    echo v1 > "$root/etc/funeos/board"
-    "$repo/build/vfatopts.sh" v1 > "$root/etc/funeos/vfat.opts"
+    echo "$board" > "$root/etc/funeos/board"
+    "$repo/build/vfatopts.sh" "$board" > "$root/etc/funeos/vfat.opts"
     for f in usr/bin/bootmode.sh usr/bin/adbon usr/bin/funeos-fbmsg; do
         fake_v1 > "$root/$f"
         chmod 755 "$root/$f"
@@ -374,7 +377,7 @@ EOF
 
 plan() { printf '%s\n' "$@" > "$root/plan"; }
 setn() {
-    if [[ $board == v1 ]]; then
+    if [[ $fam == x1600 ]]; then
         echo "$1 $(v1_id)" > "$root/data/funeos/runs"
     else
         echo "$1" > "$root/data/funeos/runs"
@@ -1470,7 +1473,7 @@ t_v1_crashnet() {
     expect "mtd5 not written again" eq "$(v1_lines bootmode.sh)" 1
     expect "no reboot" test ! -e "$root/ev/reboot"
     expect "message shown" eq "$(v1_lines funeos-fbmsg)" 1
-    expect "message font and text" grep -qF "$root/usr/share/funeos/fonts/selawk.ttf funeos does not start. Put the stock v1.upt on the card and flash it with the button recovery." "$root/ev/funeos-fbmsg"
+    expect "message font and text" grep -qF "$root/usr/share/funeos/fonts/selawk.ttf funeos does not start. Put the stock $board.upt on the card and flash it with the button recovery." "$root/ev/funeos-fbmsg"
     expect "backlight on" eq "$(cat "$root/sys/class/backlight/backlight_pwm0/brightness" 2>/dev/null)" 35
     expect "logged" grep -q "crashed again after recovery, no funeos" "$root/tmp/funeos/funeos.log"
     expect "record kept" eq "$(v1_net)" "$(v1_id) 3"
@@ -1632,7 +1635,7 @@ t_v1_bt() {
     expect "chip before bluetoothd" order "brcm_patchram_plus start" "bluetoothd start"
     expect "vendor 0x00: 1030 hcd, stored address" eq "$(v1_patch)" \
         "$(v1_patch_args BCM4343A1_001.002.009.1010.1030.hcd 02:AB:CD:01:23:45)"
-    expect "main.conf name" grep -qx "Name = TempoTec V1" "$root/tmp/funeos/funeos-bt/main.conf"
+    expect "main.conf name" grep -qx "Name = $(cat "$rootfs/usr/resource/bt_name")" "$root/tmp/funeos/funeos-bt/main.conf"
     expect "address file kept" eq "$(cat "$root/usr/data/bt_macaddr.txt")" 02:AB:CD:01:23:45
     expect "no psr" test ! -e "$root/tmp/funeos/funeos-bt/csr8811.psr"
     fbt_run role sink -c aptx
@@ -1686,7 +1689,7 @@ t_v1_bt() {
 }
 
 t_v1_card() {
-    local t0 sd vf="-t vfat -o $("$repo/build/vfatopts.sh" v1)"
+    local t0 sd vf="-t vfat -o $("$repo/build/vfatopts.sh" "$board")"
     mkroot v1_card
     sd=$root/usr/data/mnt/sd_0
     card_case
@@ -1738,8 +1741,95 @@ t_v1_card() {
     finish v1_card
 }
 
+t_v1_card_strays() {
+    local sd st vf="-t vfat -o $("$repo/build/vfatopts.sh" "$board")"
+    mkroot v1_card_strays
+    sd=$root/usr/data/mnt/sd_0
+    st=$root/data/funeos/sdmnt-stray
+    card_case
+    mkdir -p "$sd/.hiby/cache"
+    echo db > "$sd/usrlocal_media.db"
+    chmod 777 "$sd/.hiby/cache"
+    chmod 666 "$sd/usrlocal_media.db"
+    : > "$root/dev/mmcblk0p1"
+    launch
+    expect "stock files: started" until_true 8 starts_ge 1
+    expect "stock files: not group or world writable once moved" eq \
+        "$(stat -c %a "$st.1/.hiby/cache" "$st.1/usrlocal_media.db" | tr '\n' ' ')" "755 644 "
+    expect "stock files: moved" eq "$(cat "$st.1/usrlocal_media.db")" db
+    expect "stock files: dirs moved" test -d "$st.1/.hiby/cache"
+    expect "stock files: logged" grep -qF "card mount point $sd not empty, moved to $st.1" "$root/tmp/funeos/funeos.log"
+    expect "stock files: empty mount point" eq "$(ls -A "$sd")" ""
+    expect "stock files: mounted" eq "$(cat "$root/ev/mount")" "$vf $root/dev/mmcblk0p1 $sd"
+    card_case
+    echo log > "$sd/battery_log.txt"
+    launch
+    expect "no card: started" until_true 8 starts_ge 1
+    expect "no card: moved to the next free name" eq "$(cat "$st.2/battery_log.txt")" log
+    expect "no card: first move kept" eq "$(cat "$st.1/usrlocal_media.db")" db
+    expect "no card: no mount point" test ! -e "$sd"
+    expect "no card: no mount call" test ! -e "$root/ev/mount"
+    card_case
+    chmod 666 "$st.1/usrlocal_media.db"
+    : > "$root/data/funeos/open"
+    chmod 666 "$root/data/funeos/open"
+    mkdir -p "$sd"
+    echo card > "$sd/song.flac"
+    echo "/dev/mmcblk0p1 $sd vfat rw 0 0" > "$root/proc/mounts"
+    : > "$root/dev/mmcblk0p1"
+    launch
+    expect "mounted: started" until_true 8 starts_ge 1
+    expect "mounted: nothing moved" test ! -e "$st.3" -a -e "$sd/song.flac"
+    expect "mounted: the data dir walk leaves the strays alone" eq \
+        "$(stat -c %a "$root/data/funeos/open" "$st.1/usrlocal_media.db" | tr '\n' ' ')" "644 666 "
+    rm -f "$root/data/funeos/open"
+    card_case
+    mkdir -p "$sd/sub"
+    echo "/dev/sda1 $sd/sub vfat rw 0 0" > "$root/proc/mounts"
+    launch
+    expect "mount below: started" until_true 8 starts_ge 1
+    expect "mount below: nothing moved" test ! -e "$st.3" -a -e "$sd/song.flac"
+    rm -rf "$sd"
+    card_case
+    mkdir -p "$sd"
+    : > "$root/dev/mmcblk0p1"
+    launch
+    expect "empty: started" until_true 8 starts_ge 1
+    expect "empty: nothing moved" test ! -e "$st.3"
+    expect "empty: mounted" eq "$(cat "$root/ev/mount")" "$vf $root/dev/mmcblk0p1 $sd"
+    rmdir "$sd"
+    card_case
+    echo file > "$sd"
+    : > "$root/dev/mmcblk0p1"
+    launch
+    expect "a file: started" until_true 8 starts_ge 1
+    expect "a file: moved" eq "$(cat "$st.3")" file
+    expect "a file: mounted on a new dir" eq "$(cat "$root/ev/mount")" "$vf $root/dev/mmcblk0p1 $sd"
+    expect "a file: mount point a dir" test -d "$sd"
+    card_case
+    echo left > "$sd/x"
+    chmod 555 "$root/usr/data/mnt"
+    : > "$root/dev/mmcblk0p1"
+    launch
+    expect "move fails: started" until_true 8 starts_ge 1
+    chmod 755 "$root/usr/data/mnt"
+    expect "move fails: logged" grep -qF "card mount point $sd not empty, not moved" "$root/tmp/funeos/funeos.log"
+    expect "move fails: not mounted" test ! -e "$root/ev/mount"
+    expect "move fails: guard logged" grep -qF "card mount point $sd not empty, not mounted" "$root/tmp/funeos/funeos.log"
+    expect "move fails: files kept" eq "$(cat "$sd/x")" left
+    card_case
+    : > "$root/dev/mmcblk0p1"
+    : > "$root/tmp/funeos/funeos.mkfs"
+    launch
+    expect "mkfs: started" until_true 8 starts_ge 1
+    expect "mkfs: nothing moved" test -e "$sd/x" -a ! -e "$st.4"
+    expect "mkfs: no mount call" test ! -e "$root/ev/mount"
+    rm -f "$root/tmp/funeos/funeos.mkfs"
+    finish v1_card_strays
+}
+
 t_v1_card_check() {
-    local sd rc t0 vf="-t vfat -o $("$repo/build/vfatopts.sh" v1)"
+    local sd rc t0 vf="-t vfat -o $("$repo/build/vfatopts.sh" "$board")"
     mkroot v1_card_check
     sd=$root/usr/data/mnt/sd_0
     card_case
@@ -2442,7 +2532,7 @@ t_v1_wifi_quit() {
 
 data_root() {
     rm -rf "$root/data"
-    if [[ $board == v1 ]]; then
+    if [[ $fam == x1600 ]]; then
         mkdir -p "$root/usr/data"
         ln -s usr/data "$root/data"
     else
@@ -2577,7 +2667,7 @@ data_early() {
     mkroot "$1"
     data_root
     old_dir
-    if [[ $board == v1 ]]; then
+    if [[ $fam == x1600 ]]; then
         echo "1 $(v1_id)" > "$dat/flatdap/runs"
     else
         echo 1 > "$dat/flatdap/runs"
@@ -2602,7 +2692,7 @@ data_v020() {
     mkroot "$1"
     data_root
     old_dir
-    if [[ $board == v1 ]]; then
+    if [[ $fam == x1600 ]]; then
         echo "3 $(v1_id)" > "$dat/flatdap/runs"
         echo "$(v1_id) 3" > "$dat/flatdap/crashnet"
         echo 0 > "$dat/flatdap/kboot"
@@ -2614,7 +2704,7 @@ data_v020() {
     expect "v0.2.0 dir moved" eq "$(dsums "$dat/funeos")" "$want"
     expect "link" dlink
     launch
-    if [[ $board == v1 ]]; then
+    if [[ $fam == x1600 ]]; then
         expect "crash net read: logged" until_true 8 grep -q "crashed again after recovery, no funeos" "$root/tmp/funeos/funeos.log"
         expect "crash net read: launcher ended" until_true 8 no_lock
         expect "crash net read: no start" eq "$(starts)" 0
@@ -2830,7 +2920,7 @@ dreboot_t() {
             [[ $how == off ]] && expect "no reboot" test ! -e "$root/ev/reboot.args"
             expect "/data synced" eq "$(cat "$root/ev/funeos-syncfs.args" 2>/dev/null)" "$root/data"
             expect "the stamp written" test -s "$root/data/funeos/dreboot"
-            [[ $board == v1 ]] && expect "the message" grep -qF "card not responding, restarting" "$root/ev/funeos-fbmsg"
+            [[ $fam == x1600 ]] && expect "the message" grep -qF "card not responding, restarting" "$root/ev/funeos-fbmsg"
             ;;
         bound)
             expect "held off" until_true 80 logged_ge "reboot held off" 1
@@ -2917,7 +3007,7 @@ t_vfat_opts() {
 t_v1_vfat_opts() {
     local sd
     mkroot v1_vfat_opts
-    vfat_opts v1
+    vfat_opts "$board"
     sd=$root/usr/data/mnt/sd_0
     card_case
     : > "$root/dev/mmcblk0"
@@ -3038,7 +3128,7 @@ poweroff_petter() {
 t_poweroff_petter() { poweroff_petter poweroff_petter; }
 t_v1_poweroff_petter() { poweroff_petter v1_poweroff_petter; }
 
-tests=$(declare -F | awk '{print $3}' | grep '^t_' | sed 's/^t_//' | if [[ $board == v1 ]]; then grep '^v1_'; else grep -v '^v1_'; fi)
+tests=$(declare -F | awk '{print $3}' | grep '^t_' | sed 's/^t_//' | if [[ $fam == x1600 ]]; then grep '^v1_'; else grep -v '^v1_'; fi)
 [[ $# -gt 0 ]] && tests="$*"
 mkdir -p "$repo/bench/out"
 base=$(mktemp -d "$repo/bench/out/launcher.XXXXXX") || exit 1

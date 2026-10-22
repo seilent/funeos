@@ -39,22 +39,42 @@ ROOTS = {
         "usr/bin/uac_device_config.sh", "usr/resource/fonts/default.otf", "usr/resource/fonts/Korean.ttf",
         "usr/resource/fonts/Thai.ttf", "usr/resource/bt_name",
     ],
+    "r1": [
+        "bin/busybox", "linuxrc", "etc/inittab", "etc/profile", "etc/init.d/adb/S440adb", "sbin/adbserver.sh",
+        "usr/bin/adbd", "usr/bin/adbon", "usr/bin/adboff", "usr/bin/usb_dev_mass_storage.sh", "usr/bin/bootmode.sh",
+        "usr/bin/recovery_all.sh", "usr/sbin/flash_erase", "usr/sbin/nandwrite", "usr/bin/mount_ubifs.sh",
+        "usr/sbin/ubiattach", "usr/sbin/ubimkvol", "usr/bin/brcm_patchram_plus", "usr/sbin/wpa_supplicant",
+        "usr/sbin/wpa_cli", "etc/wpa_supplicant.conf", "usr/bin/dbus-daemon", "usr/bin/cmd_jpeg_display",
+        "usr/bin/amixer", "usr/sbin/alsactl", "sbin/mkdosfs", "usr/bin/md5sum", "lib/libgcc_s.so.1",
+        "usr/bin/uac_device_config.sh", "usr/resource/fonts/default.otf", "usr/resource/fonts/Korean.ttf",
+        "usr/resource/fonts/Thai.ttf", "usr/resource/bt_name",
+    ],
 }
 DIRS = {
     "adb": ["usr/resource/fonts", "usr/resource/litegui", "usr/resource/str", "usr/resource/layout",
             "usr/lib/alsa-lib", "etc/dbus-1", "etc/bluetooth"],
     "player": ["firmware"],
     "v1": ["module_driver", "etc/ota_bin", "lib/firmware/bt_bcm", "lib/firmware/wifi_bcm", "etc/dbus-1"],
+    "r1": ["module_driver", "etc/ota_bin", "lib/firmware/bt_bcm", "lib/firmware/wifi_bcm", "etc/dbus-1"],
 }
-BOOT = {"player": ["etc/init.d/S35_funeos_data"], "v1": ["etc/init.d/S35_funeos_data"]}
-OVERLAYS = {"v1": "overlay-v1", "kernel": "kernel/rootfs"}
-REPLACED_OK = {"v1": {"lib/firmware/wifi_bcm/nvram_ap6212a.txt", "module_driver/leds_sgm31324_add.sh"}}
+BOOT = {
+    "player": ["etc/init.d/S35_funeos_data"], "v1": ["etc/init.d/S35_funeos_data"],
+    "r1": ["etc/init.d/S35_funeos_data"],
+}
+OVERLAYS = {"v1": "overlay-v1", "r1": "overlay-r1", "kernel": "kernel/rootfs"}
+REPLACED_OK = {
+    "v1": {"lib/firmware/wifi_bcm/nvram_ap6212a.txt", "module_driver/leds_sgm31324_add.sh"},
+    "r1": {"etc/profile.d/env_setup.sh", "etc/logo.jpeg"},
+}
 NAMED_OK = {
     "player": {
         "usr/bin/sys_server": {"usr/bin/bt-adapter", "usr/bin/bt-connect", "usr/bin/bt-control", "usr/bin/bt-device",
                                "usr/bin/bt_deamon", "usr/bin/bt_disable", "usr/bin/bt_enable"},
     },
     "v1": {
+        "overlay usr/libexec/funeos-bt/funeos-bt": {"usr/bin/hciattach"},
+    },
+    "r1": {
         "overlay usr/libexec/funeos-bt/funeos-bt": {"usr/bin/hciattach"},
     },
 }
@@ -108,7 +128,7 @@ scripts = sorted(os.path.join(d, n) for d in ("etc/init.d", "sbin") for n in os.
 deleted = {}
 with open(deleted_file) as f:
     for line in f:
-        p, t = line.split()
+        p, t = line.rstrip("\n").rsplit(" ", 1)
         deleted[p[2:]] = t
 required = set()
 todo = [p for p in scripts if p not in overlay and p not in deleted and os.path.isfile(full(p))]
@@ -218,7 +238,7 @@ def named(runs):
 
 words = {q: named(runs) for q, runs in texts.items()}
 for p, t in sorted(deleted.items()):
-    if t == "d" or variant == "v1" and os.path.dirname(p) in deleted:
+    if t == "d" or variant in ("v1", "r1") and os.path.dirname(p) in deleted:
         continue
     b = os.path.basename(p).encode()
     for q, runs in texts.items():

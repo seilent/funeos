@@ -41,12 +41,16 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
             continue;
         if (s.key == K::UsbMode && s.read_only && !d.has(flag::readOnly))
             d.flags.insert(d.flags.begin(), flag::readOnly);
+        if (s.key == K::UsbMode && !board::kUsbCleared) {
+            d.values = {"dock"};
+            d.words = {"DOCK"};
+        }
         if (s.key == K::Output && !info.headset && p.output != OutputPref::Bluetooth) {
             d.values.pop_back();
             d.words.pop_back();
         }
         out.push_back({(int)s.pivot, std::move(d), s.title, s.value});
-        if (s.key == K::UsbMode && board::kUacFeedback) {
+        if (s.key == K::UsbMode && board::kUacFeedback && board::kUsbCleared) {
             out.push_back({(int)s.pivot, row_desc(K::UsbFeedback, info.bt_role), "usb dac feedback",
                            p.usb_feedback ? "on" : "off"});
             RowDesc o = row_desc(K::UsbOutput, info.bt_role);
@@ -288,6 +292,8 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now)
         return proto::err::badValue;
     switch (b.u("kind")) {
     case dk::usbMode: {
+        if (!board::kUsbCleared)
+            return proto::err::refused;
         std::string v = b.str("value");
         int m = -1;
         for (int i = 0; i < (board::kMtp ? kUsbModeCount : kUsbModeCount - 1); i++)
@@ -544,6 +550,8 @@ std::string App::link_settings(int64_t now) const
     Prefs shown = prefs();
     if (usb_dac_on())
         shown.usb_mode = UsbMode::Audio;
+    if (!board::kUsbCleared)
+        shown.usb_mode = UsbMode::Dock;
     std::string out, all = prefs_text(shown);
     size_t at = 0;
     while (at < all.size()) {

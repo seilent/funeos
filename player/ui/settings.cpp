@@ -329,11 +329,12 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::LockKnob, "lock knob", prefs_.lock_knob ? "on" : "off", false);
     row(Key::OffKeys, "screen off keys", kOffKeyNames[(int)prefs_.off_keys], false);
     row(Key::Remote, "in-line remote", prefs_.remote ? "on" : "off", false);
-    if (!board::kHasNav)
+    if (!board::kHasNav && board::kKeyPlay >= 0)
         row(Key::PlayKey, "play key", kPlayKeyNames[(int)prefs_.play_key], false);
     pv = Pivot::System;
     UsbMode um = editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : info_.usb_dac ? UsbMode::Audio : prefs_.usb_mode;
-    row(Key::UsbMode, "usb mode", info_.dock_file ? "dock" : kUsbNames[(int)um], info_.dock_file);
+    bool dock = !board::kUsbCleared || info_.dock_file;
+    row(Key::UsbMode, "usb mode", dock ? "dock" : kUsbNames[(int)um], dock);
     if (info_.usb_offered)
         row(Key::UsbStorage, "usb storage", "", true);
     if (info_.card)

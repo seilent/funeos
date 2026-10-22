@@ -1,6 +1,6 @@
 # funeOS
 
-A music player firmware for the TempoTec V1, in place of the stock player. It also builds for the Hidizs AP80.
+A music player firmware for the TempoTec V1, in place of the stock player. It also builds for the HiBy R1 and the Hidizs AP80.
 
 Initially developed with the AP80 in mind, but I bought a TempoTec V1 and it's simply the better device. AP80 support
 will be added after the release, and other devices once I have them.
@@ -96,7 +96,7 @@ TempoTec V1:
 | Power double press | Now playing, and back |
 | Power hold 2 s | Power menu |
 
-Touch, on both devices:
+Touch, on every device:
 
 | Input | Action |
 |---|---|
@@ -114,6 +114,19 @@ Touch, on both devices:
 | Long press on the now playing backdrop | Block image, wrong artist, pick image (phone app linked) |
 | Page title tap | Back. Up one folder in folders |
 | Track toast tap | Now playing |
+
+HiBy R1:
+
+| Input | Action |
+|---|---|
+| Previous (the previous icon key) | Previous track |
+| Previous hold | Seek back |
+| Next | Next track |
+| Next hold | Seek forward |
+| Volume up / down | Volume |
+| Power | Screen off and on |
+| Power double press | Play/pause |
+| Power hold 2 s | Power menu |
 
 Hidizs AP80:
 
@@ -147,6 +160,14 @@ Volume with the screen off (Settings > Power > Lock knob). Settings > Power > Pl
 3. Run the firmware update in the stock player.
 
 ADB is on at boot, the serial starts with `ingenic_`.
+
+### HiBy R1
+
+The releases have no R1 image. Build `r1.upt` (see Build) and copy it to the root of the SD card. Keep no other
+`.upt` there, the R1 recovery flashes `update.upt` too. Hold Volume Up at power on for the recovery, or run the SD
+update in the stock player. From ADB: `bootmode.sh Recovery; reboot`.
+
+Audio output is not enabled on the R1 yet. ADB is on at boot, the serial starts with `r1_`.
 
 ### Hidizs AP80
 
@@ -202,6 +223,16 @@ puts that kernel in the image with every module set of `kernel/modules.tsv`. `FU
 output, `FUNEOS_V1_SETS` the sets (the needs between them are in `sets-need.txt` of the kernel output, empty for the
 kernel set only).
 `FUNEOS_V1_KERNEL=stock` keeps the stock kernel and modules.
+
+R1, with the stock v1.6 `r1.upt` in `work/r1/stock-v1.6-r1.upt`:
+
+```bash
+build/fw-r1.sh unpack
+BOARD=r1 player/build.sh
+build/fw-r1.sh all
+```
+
+`build/fw-r1.sh all` (passwordless `sudo -n`) writes `work/out/r1.upt` with the stock kernel.
 
 AP80, with its stock `update.upt`:
 

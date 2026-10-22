@@ -1,0 +1,16 @@
+#!/bin/sh
+
+jpeg_display() {
+    while [ ! -e /dev/fb0 ]; do
+        sleep 0.02
+    done
+    cmd_jpeg_display /etc/logo.jpeg
+    sleep 0.1
+    echo 60 > /sys/class/backlight/backlight_pwm0/brightness
+}
+
+case "$1" in
+    start) jpeg_display > /dev/null 2>&1 & ;;
+esac
+
+exit 0

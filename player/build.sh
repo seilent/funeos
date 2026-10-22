@@ -10,11 +10,14 @@ case $board in
         stock_root=$repo/work/stock/rootfs ;;
     v1) board_flags=(-DFD_BOARD_V1) bdw=240 tokens=$here/ui/tokens-v1.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/v1
         stock_root=$repo/work/tempotec-v1/rootfs ;;
-    *) echo "build.sh: BOARD $board, want ap80 or v1" >&2; exit 2 ;;
+    r1) board_flags=(-DFD_BOARD_R1) bdw=480 tokens=$here/ui/tokens-r1.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/r1
+        stock_root=$repo/work/hiby-r1/rootfs ;;
+    *) echo "build.sh: BOARD $board, want ap80, v1 or r1" >&2; exit 2 ;;
 esac
 export BOARD=$board
 aout=$out/audio
 [[ $board == v1 ]] && aout=$aout/v1
+[[ $board == r1 ]] && aout=$aout/r1
 what=${1:-all}
 version=${FUNEOS_VERSION:-dev}
 [[ $version =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "build.sh: FUNEOS_VERSION $version, want [A-Za-z0-9._+-]" >&2; exit 2; }
@@ -166,7 +169,7 @@ tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp
     tests/dsp_test.cpp tests/led_test.cpp tests/charge_test.cpp tests/search_test.cpp tests/fat_test.cpp
     tests/usbdac_test.cpp tests/cards_test.cpp tests/gesture_test.cpp tests/jack_test.cpp tests/playlog_test.cpp
     tests/cardlog_test.cpp)
-tools=(tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp tools/fatck.cpp tools/syncfs.cpp)
+tools=(tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp tools/fatck.cpp tools/syncfs.cpp tools/gfxbench.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
     jutils jcapimin jcapistd jccoefct jccolor jcdctmgr jchuff jcinit jcmainct jcmarker jcmaster jcparam jcphuff
@@ -299,6 +302,8 @@ compile() {
     pool binary "$dir/funeos-fbmsg" "$cxx" "$@" "$ob/tools_fbmsg.cpp.o" "$ob/gfx_stb.cpp.o"
     pool binary "$dir/funeos-fatck" "$cxx" "$@" "$ob/tools_fatck.cpp.o" "$ob"/sys_fat.cpp.o "$ob"/lib_util.cpp.o
     pool binary "$dir/funeos-syncfs" "$cxx" "$@" "$ob/tools_syncfs.cpp.o"
+    pool binary "$dir/funeos-gfxbench" "$cxx" "$@" "$ob/tools_gfxbench.cpp.o" "$ob"/gfx_{canvas,compose,present,warp}.cpp.o \
+        "$ob/core_curves.cpp.o" -lpthread
     drain
 }
 
@@ -328,7 +333,7 @@ build_mips() {
     python3 "$here/audio/tests/rtcheck.py" "$aout/mips/rt-probe.map" "$out/mips/funeos.map"
     "$bin/mipsel-linux-strip" "$out/mips/funeos" "$out/mips/funeos-test" "$out/mips/funeos-gen" \
         "$out/mips/funeos-btcheck" "$out/mips/funeos-bipcheck" "$out/mips/funeos-fbprobe" "$out/mips/funeos-fbband" \
-        "$out/mips/funeos-fbmsg" "$out/mips/funeos-fatck"
+        "$out/mips/funeos-fbmsg" "$out/mips/funeos-fatck" "$out/mips/funeos-gfxbench"
     echo "build.sh: $out/mips/funeos $(stat -c %s "$out/mips/funeos") bytes"
 }
 
@@ -597,6 +602,7 @@ wifi_list=(wifi:500:row wifi:500:starting wifi:500:scanning wifi:500:none wifi:5
     settings:500:editkey:whenidle:2 settings:1200:pivot:3:chargeon settings:500:editkey:chargelimit
     nav:500:power:sleepflag settings:500:editkey:usbmode:1 settings:500:editkey:usbmodemtp
     note:500:13 "${wifi_list[@]}")
+[[ $board == r1 ]] && shot_list+=(settings:500:editkey:dsdoutput settings:500:editkey:size settings:500:editkey:size:1)
 
 rate_list=(settings:500:rate:44100:pcm settings:500:rate:352800:dop settings:500:rate:705600:dop settings:500:rate:384000:pcm
     settings:500:rate:768000:pcm settings:500:rate:705600:dop:unf settings:500:rate:44100:pcm:unf)
@@ -604,8 +610,9 @@ row_list=(settings:500:row:btnp settings:500:row:eq settings:500:row:sleep999 se
 shot_list+=("${row_list[@]}")
 [[ $board == ap80 ]] && shot_list+=(settings:500:rate:352800:pcm)
 [[ $board == v1 ]] && shot_list+=("${rate_list[@]}" settings:150:rate:705600:dop:swap settings:450:rate:705600:dop:swap)
-[[ $board == v1 ]] && shot_list+=(jump:500:top jump:500:mid jump:500:end jump:500:exit)
-[[ $board == v1 ]] && shot_list+=(toast:500:press)
+[[ $board == v1 || $board == r1 ]] && shot_list+=(jump:500:top jump:500:mid jump:500:end jump:500:exit)
+[[ $board == v1 || $board == r1 ]] && shot_list+=(toast:500:press)
+[[ $board == r1 ]] && shot_list+=("${rate_list[@]}")
 
 lymode_list=(lymode:1000:short lymode:1000:long lymode:1000:cjk lymode:1000:accent lymode:1000:before lymode:1000:none
     lymode:1000:idtag lymode:1000:pending lymode:1000:plain settings:500:editkey:saverlyrics:1

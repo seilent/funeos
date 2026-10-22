@@ -3596,3 +3596,114 @@ dec state_lyrics_offset 0.body.lyricsPlain false
 dec state_lyrics_offset 0.body.lyricsCrc 1068591771
 dec state_lyrics_offset 0.body.lyricsOffsetMs -1500
 act state_lyrics_offset accept
+vec playlog_get app
+hex playlog_get 0e003d0450000104002900000002040032000000
+dec playlog_get 0.len 14
+dec playlog_get 0.type PLAYLOG_GET
+dec playlog_get 0.flags 0x04
+dec playlog_get 0.seq 80
+dec playlog_get 0.body.after 41
+dec playlog_get 0.body.count 50
+act playlog_get accept
+vec playlog_get_reply dev
+hex playlog_get_reply 13013d015000010800f1d2440be9c3175a0204002b000000030100000487000104002a000000030400c0d4010004040068ad03000508002d0100000000000006
+hex playlog_get_reply 110053616c7477696e64204f76657274757265070500546f6d6573080500546f6d657309240031613463316537302d356432622d346638332d623665312d3363
+hex playlog_get_reply 376430613935663265380a140041204d6f6e7468206174207468652051756179730c02000b000469000104002b00000002080080c2d96a0000000003040080a9
+hex playlog_get_reply 030004040000d007000508002e010000000000000608004c61726b73707572070500546f6d6573080500546f6d65730a08004c61726b737075720b0500546f6d
+hex playlog_get_reply 65730c020001000d0400907e00000e0100010504002a000000
+re playlog_get_reply playlog_get
+dec playlog_get_reply 0.len 275
+dec playlog_get_reply 0.type PLAYLOG_GET
+dec playlog_get_reply 0.flags 0x01
+dec playlog_get_reply 0.seq 80
+dec playlog_get_reply 0.body.log 6491872793561715441
+dec playlog_get_reply 0.body.newest 43
+dec playlog_get_reply 0.body.more false
+dec playlog_get_reply 0.body.entry[0].seq 42
+dec playlog_get_reply 0.body.entry[0].playedMs 120000
+dec playlog_get_reply 0.body.entry[0].durationMs 241000
+dec playlog_get_reply 0.body.entry[0].track 301
+dec playlog_get_reply 0.body.entry[0].title Saltwind Overture
+dec playlog_get_reply 0.body.entry[0].artist Tomes
+dec playlog_get_reply 0.body.entry[0].artists[0] Tomes
+dec playlog_get_reply 0.body.entry[0].mbids[0] 1a4c1e70-5d2b-4f83-b6e1-3c7d0a95f2e8
+dec playlog_get_reply 0.body.entry[0].album A Month at the Quays
+dec playlog_get_reply 0.body.entry[0].trackNo 11
+dec playlog_get_reply 0.body.entry[1].seq 43
+dec playlog_get_reply 0.body.entry[1].startLocalS 1792656000
+dec playlog_get_reply 0.body.entry[1].playedMs 240000
+dec playlog_get_reply 0.body.entry[1].durationMs 512000
+dec playlog_get_reply 0.body.entry[1].track 302
+dec playlog_get_reply 0.body.entry[1].title Larkspur
+dec playlog_get_reply 0.body.entry[1].artist Tomes
+dec playlog_get_reply 0.body.entry[1].artists[0] Tomes
+dec playlog_get_reply 0.body.entry[1].album Larkspur
+dec playlog_get_reply 0.body.entry[1].albumArtist Tomes
+dec playlog_get_reply 0.body.entry[1].trackNo 1
+dec playlog_get_reply 0.body.entry[1].zoneS 32400
+dec playlog_get_reply 0.body.entry[1].liveSeen true
+dec playlog_get_reply 0.body.first 42
+act playlog_get_reply accept
+vec playlog_ack app
+hex playlog_ack 12003e045100010800f1d2440be9c3175a0204002b000000
+dec playlog_ack 0.len 18
+dec playlog_ack 0.type PLAYLOG_ACK
+dec playlog_ack 0.flags 0x04
+dec playlog_ack 0.seq 81
+dec playlog_ack 0.body.log 6491872793561715441
+dec playlog_ack 0.body.upTo 43
+act playlog_ack accept
+vec playlog_ack_reply dev
+hex playlog_ack_reply 00003e015100
+re playlog_ack_reply playlog_ack
+dec playlog_ack_reply 0.len 0
+dec playlog_ack_reply 0.type PLAYLOG_ACK
+dec playlog_ack_reply 0.flags 0x01
+dec playlog_ack_reply 0.seq 81
+act playlog_ack_reply accept
+vec state_playlog_seq dev
+hex state_playlog_seq 25001000080001010000020100000308006700000000000000090400dc0500000c0100012804002b000000
+dec state_playlog_seq 0.len 37
+dec state_playlog_seq 0.type STATE
+dec state_playlog_seq 0.flags 0x00
+dec state_playlog_seq 0.seq 8
+dec state_playlog_seq 0.body.source local
+dec state_playlog_seq 0.body.output wired
+dec state_playlog_seq 0.body.track 103
+dec state_playlog_seq 0.body.positionMs 1500
+dec state_playlog_seq 0.body.playing true
+dec state_playlog_seq 0.body.playLogSeq 43
+act state_playlog_seq accept
+vec lib_get_genres app
+hex lib_get_genres 1900270452000101000b030400000000000404006400000005040007000000
+dec lib_get_genres 0.len 25
+dec lib_get_genres 0.type LIB_GET
+dec lib_get_genres 0.flags 0x04
+dec lib_get_genres 0.seq 82
+dec lib_get_genres 0.body.view genres
+dec lib_get_genres 0.body.offset 0
+dec lib_get_genres 0.body.count 100
+dec lib_get_genres 0.body.libRev 7
+act lib_get_genres accept
+vec queue_op_add_view app
+hex queue_op_add_view 1d0026045300010100060801000b090400526f636b0a0400070000000b040004000000
+dec queue_op_add_view 0.len 29
+dec queue_op_add_view 0.type QUEUE_OP
+dec queue_op_add_view 0.flags 0x04
+dec queue_op_add_view 0.seq 83
+dec queue_op_add_view 0.body.cmd add
+dec queue_op_add_view 0.body.view genres
+dec queue_op_add_view 0.body.parent Rock
+dec queue_op_add_view 0.body.libRev 7
+dec queue_op_add_view 0.body.snapRev 4
+act queue_op_add_view accept
+vec queue_op_add_view_reply dev
+hex queue_op_add_view_reply 0e00260153000104000c00000002040009000000
+re queue_op_add_view_reply queue_op_add_view
+dec queue_op_add_view_reply 0.len 14
+dec queue_op_add_view_reply 0.type QUEUE_OP
+dec queue_op_add_view_reply 0.flags 0x01
+dec queue_op_add_view_reply 0.seq 83
+dec queue_op_add_view_reply 0.body.added 12
+dec queue_op_add_view_reply 0.body.rev 9
+act queue_op_add_view_reply accept

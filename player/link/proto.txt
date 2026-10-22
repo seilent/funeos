@@ -67,6 +67,9 @@ feature outputKinds 18
 feature rowConfirm 19
 feature search 20
 feature lyricsOffset 21
+feature playLog 23
+feature genres 24
+feature queueAdd 25
 enum SOURCE 0 local
 enum SOURCE 1 phone
 enum OUTPUT 0 wired
@@ -120,6 +123,7 @@ enum VIEW 7 favorites
 enum VIEW 8 searchArtists
 enum VIEW 9 searchAlbums
 enum VIEW 10 searchSongs
+enum VIEW 11 genres
 enum TRANSPORT_CMD 0 toggle
 enum TRANSPORT_CMD 1 play
 enum TRANSPORT_CMD 2 pause
@@ -142,6 +146,7 @@ enum QUEUE_CMD 2 remove
 enum QUEUE_CMD 3 move
 enum QUEUE_CMD 4 playNext
 enum QUEUE_CMD 5 clear
+enum QUEUE_CMD 6 add
 enum ACTION_CMD 0 rescan
 enum ACTION_CMD 1 shuffleLibrary
 enum ACTION_CMD 2 favorite
@@ -230,6 +235,7 @@ tag STATE 35 positionHeld bool one
 tag STATE 36 eqSlot str one
 tag STATE 37 card CARD one
 tag STATE 38 lyricsOffsetMs i32 one
+tag STATE 40 playLogSeq u32 one
 msg SCHEMA 0x11 dev push
 tag SCHEMA 1 pivot str one
 tag SCHEMA 2 offset u32 one
@@ -319,6 +325,12 @@ tag QUEUE_OP 4 count u32 one
 tag QUEUE_OP 5 slot u32 one
 tag QUEUE_OP 6 to u32 one
 tag QUEUE_OP 7 track u64 list
+tag QUEUE_OP 8 view VIEW one
+tag QUEUE_OP 9 parent str one
+tag QUEUE_OP 10 libRev u32 one
+tag QUEUE_OP 11 snapRev u32 one
+tag QUEUE_OP.reply 1 added u32 one
+tag QUEUE_OP.reply 2 rev u32 one
 msg LIB_GET 0x27 app req
 tag LIB_GET 1 view VIEW one
 tag LIB_GET 2 parent str one
@@ -439,6 +451,17 @@ msg LYR_OFFSET 0x3c app req
 tag LYR_OFFSET 1 track u64 one
 tag LYR_OFFSET 2 ms i32 one
 tag LYR_OFFSET.reply 1 ms i32 one
+msg PLAYLOG_GET 0x3d app req
+tag PLAYLOG_GET 1 after u32 one
+tag PLAYLOG_GET 2 count u32 one
+tag PLAYLOG_GET.reply 1 log u64 one
+tag PLAYLOG_GET.reply 2 newest u32 one
+tag PLAYLOG_GET.reply 3 more bool one
+tag PLAYLOG_GET.reply 4 entry PlayEntry list
+tag PLAYLOG_GET.reply 5 first u32 one
+msg PLAYLOG_ACK 0x3e app req
+tag PLAYLOG_ACK 1 log u64 one
+tag PLAYLOG_ACK 2 upTo u32 one
 tag error 1 code u8 one
 tag error 2 text str one
 tag error 3 refused str list
@@ -487,3 +510,17 @@ tag Graphic 1 preamp10 i32 one
 tag Graphic 2 band GraphicBand list
 tag GraphicBand 1 grid i32 one
 tag GraphicBand 2 gain10 i32 one
+tag PlayEntry 1 seq u32 one
+tag PlayEntry 2 startLocalS i64 one
+tag PlayEntry 3 playedMs u32 one
+tag PlayEntry 4 durationMs u32 one
+tag PlayEntry 5 track u64 one
+tag PlayEntry 6 title str one
+tag PlayEntry 7 artist str one
+tag PlayEntry 8 artists str list
+tag PlayEntry 9 mbids str list
+tag PlayEntry 10 album str one
+tag PlayEntry 11 albumArtist str one
+tag PlayEntry 12 trackNo u16 one
+tag PlayEntry 13 zoneS i32 one
+tag PlayEntry 14 liveSeen bool one

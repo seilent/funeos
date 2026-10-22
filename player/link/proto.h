@@ -115,8 +115,11 @@ inline constexpr Code kFeatures[] = {
     {"rowConfirm", 19},
     {"search", 20},
     {"lyricsOffset", 21},
+    {"playLog", 23},
+    {"genres", 24},
+    {"queueAdd", 25},
 };
-inline constexpr int kFeatureCount = 22;
+inline constexpr int kFeatureCount = 25;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -172,6 +175,7 @@ inline constexpr EnumValue kEnums[] = {
     {"VIEW", 8, "searchArtists"},
     {"VIEW", 9, "searchAlbums"},
     {"VIEW", 10, "searchSongs"},
+    {"VIEW", 11, "genres"},
     {"TRANSPORT_CMD", 0, "toggle"},
     {"TRANSPORT_CMD", 1, "play"},
     {"TRANSPORT_CMD", 2, "pause"},
@@ -194,6 +198,7 @@ inline constexpr EnumValue kEnums[] = {
     {"QUEUE_CMD", 3, "move"},
     {"QUEUE_CMD", 4, "playNext"},
     {"QUEUE_CMD", 5, "clear"},
+    {"QUEUE_CMD", 6, "add"},
     {"ACTION_CMD", 0, "rescan"},
     {"ACTION_CMD", 1, "shuffleLibrary"},
     {"ACTION_CMD", 2, "favorite"},
@@ -215,7 +220,7 @@ inline constexpr EnumValue kEnums[] = {
     {"IMG_ORIGIN", 0, "library"},
     {"IMG_ORIGIN", 1, "phone"},
 };
-inline constexpr int kEnumCount = 95;
+inline constexpr int kEnumCount = 97;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -255,8 +260,10 @@ inline constexpr Msg kMsgs[] = {
     {"ART_PICK", 0x3a, "dev", "req"},
     {"IMG_TAG", 0x3b, "app", "req"},
     {"LYR_OFFSET", 0x3c, "app", "req"},
+    {"PLAYLOG_GET", 0x3d, "app", "req"},
+    {"PLAYLOG_ACK", 0x3e, "app", "req"},
 };
-inline constexpr int kMsgCount = 37;
+inline constexpr int kMsgCount = 39;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -323,6 +330,7 @@ inline constexpr Tag kTags[] = {
     {"STATE", 36, "eqSlot", "str", Kind::Str, false},
     {"STATE", 37, "card", "CARD", Kind::Enum, false},
     {"STATE", 38, "lyricsOffsetMs", "i32", Kind::I32, false},
+    {"STATE", 40, "playLogSeq", "u32", Kind::U32, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -400,6 +408,12 @@ inline constexpr Tag kTags[] = {
     {"QUEUE_OP", 5, "slot", "u32", Kind::U32, false},
     {"QUEUE_OP", 6, "to", "u32", Kind::U32, false},
     {"QUEUE_OP", 7, "track", "u64", Kind::U64, true},
+    {"QUEUE_OP", 8, "view", "VIEW", Kind::Enum, false},
+    {"QUEUE_OP", 9, "parent", "str", Kind::Str, false},
+    {"QUEUE_OP", 10, "libRev", "u32", Kind::U32, false},
+    {"QUEUE_OP", 11, "snapRev", "u32", Kind::U32, false},
+    {"QUEUE_OP.reply", 1, "added", "u32", Kind::U32, false},
+    {"QUEUE_OP.reply", 2, "rev", "u32", Kind::U32, false},
     {"LIB_GET", 1, "view", "VIEW", Kind::Enum, false},
     {"LIB_GET", 2, "parent", "str", Kind::Str, false},
     {"LIB_GET", 3, "offset", "u32", Kind::U32, false},
@@ -499,6 +513,15 @@ inline constexpr Tag kTags[] = {
     {"LYR_OFFSET", 1, "track", "u64", Kind::U64, false},
     {"LYR_OFFSET", 2, "ms", "i32", Kind::I32, false},
     {"LYR_OFFSET.reply", 1, "ms", "i32", Kind::I32, false},
+    {"PLAYLOG_GET", 1, "after", "u32", Kind::U32, false},
+    {"PLAYLOG_GET", 2, "count", "u32", Kind::U32, false},
+    {"PLAYLOG_GET.reply", 1, "log", "u64", Kind::U64, false},
+    {"PLAYLOG_GET.reply", 2, "newest", "u32", Kind::U32, false},
+    {"PLAYLOG_GET.reply", 3, "more", "bool", Kind::Bool, false},
+    {"PLAYLOG_GET.reply", 4, "entry", "PlayEntry", Kind::Rec, true},
+    {"PLAYLOG_GET.reply", 5, "first", "u32", Kind::U32, false},
+    {"PLAYLOG_ACK", 1, "log", "u64", Kind::U64, false},
+    {"PLAYLOG_ACK", 2, "upTo", "u32", Kind::U32, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -547,8 +570,22 @@ inline constexpr Tag kTags[] = {
     {"Graphic", 2, "band", "GraphicBand", Kind::Rec, true},
     {"GraphicBand", 1, "grid", "i32", Kind::I32, false},
     {"GraphicBand", 2, "gain10", "i32", Kind::I32, false},
+    {"PlayEntry", 1, "seq", "u32", Kind::U32, false},
+    {"PlayEntry", 2, "startLocalS", "i64", Kind::I64, false},
+    {"PlayEntry", 3, "playedMs", "u32", Kind::U32, false},
+    {"PlayEntry", 4, "durationMs", "u32", Kind::U32, false},
+    {"PlayEntry", 5, "track", "u64", Kind::U64, false},
+    {"PlayEntry", 6, "title", "str", Kind::Str, false},
+    {"PlayEntry", 7, "artist", "str", Kind::Str, false},
+    {"PlayEntry", 8, "artists", "str", Kind::Str, true},
+    {"PlayEntry", 9, "mbids", "str", Kind::Str, true},
+    {"PlayEntry", 10, "album", "str", Kind::Str, false},
+    {"PlayEntry", 11, "albumArtist", "str", Kind::Str, false},
+    {"PlayEntry", 12, "trackNo", "u16", Kind::U16, false},
+    {"PlayEntry", 13, "zoneS", "i32", Kind::I32, false},
+    {"PlayEntry", 14, "liveSeen", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 288;
+inline constexpr int kTagCount = 318;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -624,6 +661,9 @@ inline constexpr int outputKinds = 18;
 inline constexpr int rowConfirm = 19;
 inline constexpr int search = 20;
 inline constexpr int lyricsOffset = 21;
+inline constexpr int playLog = 23;
+inline constexpr int genres = 24;
+inline constexpr int queueAdd = 25;
 }
 
 namespace msg {
@@ -664,6 +704,8 @@ inline constexpr uint8_t LYR_GET = 0x39;
 inline constexpr uint8_t ART_PICK = 0x3a;
 inline constexpr uint8_t IMG_TAG = 0x3b;
 inline constexpr uint8_t LYR_OFFSET = 0x3c;
+inline constexpr uint8_t PLAYLOG_GET = 0x3d;
+inline constexpr uint8_t PLAYLOG_ACK = 0x3e;
 }
 
 namespace val {
@@ -741,6 +783,7 @@ inline constexpr uint8_t favorites = 7;
 inline constexpr uint8_t searchArtists = 8;
 inline constexpr uint8_t searchAlbums = 9;
 inline constexpr uint8_t searchSongs = 10;
+inline constexpr uint8_t genres = 11;
 }
 namespace TRANSPORT_CMD {
 inline constexpr uint8_t toggle = 0;
@@ -773,6 +816,7 @@ inline constexpr uint8_t remove = 2;
 inline constexpr uint8_t move = 3;
 inline constexpr uint8_t playNext = 4;
 inline constexpr uint8_t clear = 5;
+inline constexpr uint8_t add = 6;
 }
 namespace ACTION_CMD {
 inline constexpr uint8_t rescan = 0;
@@ -882,6 +926,7 @@ inline constexpr uint8_t positionHeld = 35;
 inline constexpr uint8_t eqSlot = 36;
 inline constexpr uint8_t card = 37;
 inline constexpr uint8_t lyricsOffsetMs = 38;
+inline constexpr uint8_t playLogSeq = 40;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;
@@ -987,6 +1032,14 @@ inline constexpr uint8_t count = 4;
 inline constexpr uint8_t slot = 5;
 inline constexpr uint8_t to = 6;
 inline constexpr uint8_t track = 7;
+inline constexpr uint8_t view = 8;
+inline constexpr uint8_t parent = 9;
+inline constexpr uint8_t libRev = 10;
+inline constexpr uint8_t snapRev = 11;
+}
+namespace QUEUE_OP_reply {
+inline constexpr uint8_t added = 1;
+inline constexpr uint8_t rev = 2;
 }
 namespace LIB_GET {
 inline constexpr uint8_t view = 1;
@@ -1149,6 +1202,21 @@ inline constexpr uint8_t ms = 2;
 namespace LYR_OFFSET_reply {
 inline constexpr uint8_t ms = 1;
 }
+namespace PLAYLOG_GET {
+inline constexpr uint8_t after = 1;
+inline constexpr uint8_t count = 2;
+}
+namespace PLAYLOG_GET_reply {
+inline constexpr uint8_t log = 1;
+inline constexpr uint8_t newest = 2;
+inline constexpr uint8_t more = 3;
+inline constexpr uint8_t entry = 4;
+inline constexpr uint8_t first = 5;
+}
+namespace PLAYLOG_ACK {
+inline constexpr uint8_t log = 1;
+inline constexpr uint8_t upTo = 2;
+}
 namespace error {
 inline constexpr uint8_t code = 1;
 inline constexpr uint8_t text = 2;
@@ -1220,6 +1288,22 @@ inline constexpr uint8_t band = 2;
 namespace GraphicBand {
 inline constexpr uint8_t grid = 1;
 inline constexpr uint8_t gain10 = 2;
+}
+namespace PlayEntry {
+inline constexpr uint8_t seq = 1;
+inline constexpr uint8_t startLocalS = 2;
+inline constexpr uint8_t playedMs = 3;
+inline constexpr uint8_t durationMs = 4;
+inline constexpr uint8_t track = 5;
+inline constexpr uint8_t title = 6;
+inline constexpr uint8_t artist = 7;
+inline constexpr uint8_t artists = 8;
+inline constexpr uint8_t mbids = 9;
+inline constexpr uint8_t album = 10;
+inline constexpr uint8_t albumArtist = 11;
+inline constexpr uint8_t trackNo = 12;
+inline constexpr uint8_t zoneS = 13;
+inline constexpr uint8_t liveSeen = 14;
 }
 }
 

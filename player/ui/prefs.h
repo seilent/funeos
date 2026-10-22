@@ -41,6 +41,7 @@ struct Prefs {
     int screen_off_s = (int)(tok::settings_screenOffDefault >> kFxBits);
     int idle_min = (int)(tok::settings_idleDefault >> kFxBits);
     WhenIdle when_idle = WhenIdle::PowerOff;
+    bool charge_limit = false;
     bool lock_knob = false;
     OffKeys off_keys = OffKeys::All;
     bool remote = true;
@@ -84,7 +85,7 @@ struct Prefs {
     bool operator==(const Prefs& o) const
     {
         return output == o.output && output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && brightness == o.brightness &&
-               saver_s == o.saver_s && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle &&
+               saver_s == o.saver_s && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && charge_limit == o.charge_limit &&
                lock_knob == o.lock_knob && off_keys == o.off_keys && remote == o.remote && play_through == o.play_through &&
                clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && saver_lyrics == o.saver_lyrics && saver_drift == o.saver_drift && quickplay == o.quickplay &&
                artist_photo == o.artist_photo && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && usb_output == o.usb_output && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&

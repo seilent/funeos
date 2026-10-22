@@ -759,6 +759,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     app.set_prefs(&shot_prefs);
     app.start(0);
     app.set_led(*board::kLed != 0);
+    app.set_charge(*board::kAxpReg != 0);
     ShotPhone phone;
     int64_t link_t = 0;
     std::unique_ptr<LinkServer> link;
@@ -771,6 +772,12 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         still = it != f.end();
         if (still)
             f.erase(it);
+    }
+    if (std::find(f.begin(), f.end(), "chargeon") != f.end()) {
+        Prefs pr = shot_prefs.get();
+        pr.charge_limit = true;
+        shot_prefs.set(pr, 0);
+        app.set_prefs(&shot_prefs);
     }
     if (std::find(f.begin(), f.end(), "sleepflag") != f.end() || std::find(f.begin(), f.end(), "whenidle") != f.end()) {
         SleepFacts sf;
@@ -1310,6 +1317,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 {"output", K::Output},           {"outputbt", K::Output},     {"phoneapp", K::Companion},
                 {"codec", K::BtCodec},           {"gain", K::Gain},           {"dsdoutput", K::DsdOutput},
                 {"width", K::Width},             {"priority", K::OutputPriority}, {"scrobble", K::Scrobble},
+                {"chargelimit", K::ChargeLimit},
             };
             K k = K::None;
             for (const auto& e : keys)
@@ -3323,7 +3331,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], pulldown:MS[:rest|home|bt|wifi|sleep|press:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
-                        "a sleepflag field sets the sleep dev flag; "
+                        "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end or @#NUMBER\n");
         return 2;
     }
@@ -3757,6 +3765,7 @@ int main(int argc, char** argv)
     bool lit = true;
     int64_t light_at = -1, log_at = 0;
     if (sys) {
+        sys->set_charge_limit(prefs.get().charge_limit);
         sys->start(now_ns() / 1000000);
         sys->set_usb_mode(prefs.get().usb_mode, false);
         sys->set_usb_feedback(prefs.get().usb_feedback);
@@ -3785,6 +3794,7 @@ int main(int argc, char** argv)
     if (sys) {
         link = std::make_unique<SysAdapter>(*sys);
         app.set_sys(link.get());
+        app.set_charge(sys->charge_available());
     }
     app.eq_store().attach(&persist, dirs.data, dirs.root);
     rd.eq = &app.eq_store();

@@ -17,7 +17,8 @@ namespace {
 
 const char* kSecretKeys[] = {"btLastPhone", "btLastPhoneName", "btLastHeadset", "companionPhone"};
 const char* kLoudKeys[] = {"replaygain", "crossfeed", "dre", "output", "outputPriority", "dsdOutput", "usbOutput"};
-const char* kBoardKeys[] = {"maxVolume", "powerOnVolume", "balance", "outputGain", "digitalFilter", "dre", "size", "led"};
+const char* kBoardKeys[] = {"maxVolume", "powerOnVolume", "balance", "outputGain", "digitalFilter",
+                            "dre",       "size",          "led",     "chargeLimit"};
 const std::vector<std::string> kImportKeys = {"eqHeadphones",        "eqBluetooth",        "eqModeHeadphones",
                                               "eqModeBluetooth",     "eqGraphicHeadphones", "eqGraphicBluetooth",
                                               "size",                "btCodec",             "btCodecHeadphones"};
@@ -227,6 +228,7 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         bool keep = !same && listed(kBoardKeys, std::size(kBoardKeys), k);
         keep = keep || (listed(kLoudKeys, std::size(kLoudKeys), k) && differs);
         keep = keep || (k == "stereoWidth" && differs && known[k] != "off");
+        keep = keep || (k == "chargeLimit" && differs && kv.second != "4200");
         keep = keep || (k == "balance" && differs && louder_balance(known[k], kv.second));
         if (keep) {
             stayed = stayed || differs;

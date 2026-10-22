@@ -594,7 +594,8 @@ wifi_list=(wifi:500:row wifi:500:starting wifi:500:scanning wifi:500:none wifi:5
     settings:500:editkey:size:1 nav:500:home nav:500:hub nav:500:grid nav:500:quickplay nav:500:letter nav:500:jump
     nav:500:settings nav:500:settingsedit nav:500:sheet nav:500:dialog nav:500:eqedit nav:500:power nav:500:storage
     nav:500:volhold hub:songs:1100 settings:1200:pivot:3:sleepflag settings:500:editkey:whenidle
-    settings:500:editkey:whenidle:2 nav:500:power:sleepflag settings:500:editkey:usbmode:1 settings:500:editkey:usbmodemtp
+    settings:500:editkey:whenidle:2 settings:1200:pivot:3:chargeon settings:500:editkey:chargelimit
+    nav:500:power:sleepflag settings:500:editkey:usbmode:1 settings:500:editkey:usbmodemtp
     note:500:13 "${wifi_list[@]}")
 
 rate_list=(settings:500:rate:44100:pcm settings:500:rate:352800:dop settings:500:rate:705600:dop settings:500:rate:384000:pcm
@@ -666,6 +667,7 @@ large_list=()
     toast:2000 vol:3000 settings:500 settings:500:8
     settings:500:bottom settings:500:edit settings:1200:pivot:1 settings:1200:pivot:2 settings:1200:pivot:3
     settings:1200:pivot:4 settings:1200:pivot:3:sleepflag settings:500:editkey:whenidle settings:500:editkey:whenidle:2
+    settings:1200:pivot:3:chargeon settings:500:editkey:chargelimit
     settings:500:editkey:usbmode settings:500:editkey:usbmode:1 settings:500:editkey:usbmodemtp note:500:13
     settings:500:priority:newest settings:500:editkey:priority:3 btwired:1000 bt:500:headphones:headphones:idle:jackin
     settings:1200:scrobble settings:500:editkey:scrobble settings:500:editkey:scrobble:1

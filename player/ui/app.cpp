@@ -1953,7 +1953,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
     Prefs p = in;
     if (p.usb_mode == UsbMode::Audio)
         p.usb_mode = prefs().usb_mode;
-    bool was = prefs().companion, feedback = prefs().usb_feedback;
+    bool was = prefs().companion, feedback = prefs().usb_feedback, charge = prefs().charge_limit;
     if (p.output_priority == OutputPriority::Newest && prefs().output_priority != OutputPriority::Newest)
         newest_jack_ = !bt_sending_ && !bt_holding_;
     if (p != prefs())
@@ -1977,6 +1977,8 @@ void App::apply_prefs(const Prefs& in, int64_t now)
     }
     if (p.usb_feedback != feedback && sys_)
         sys_->set_usb_feedback(p.usb_feedback);
+    if (p.charge_limit != charge && sys_)
+        sys_->set_charge_limit(p.charge_limit);
     post_output();
     player_prefs(p);
     if (p.accent_hue != accent_hue()) {
@@ -2262,6 +2264,7 @@ SettingsInfo App::settings_info() const
     i.codec_pending = codec_pending();
     i.full_scale = player_ && player_->has_full_scale();
     i.led = led_ok_;
+    i.charge = charge_ok_;
     i.version = version_;
     i.binary = binary_;
     i.root = root_;

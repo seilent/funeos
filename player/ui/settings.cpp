@@ -181,6 +181,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Sleep:
     case Key::Idle:
     case Key::WhenIdle:
+    case Key::ChargeLimit:
     case Key::LockKnob:
     case Key::OffKeys:
     case Key::Remote:
@@ -323,6 +324,8 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::Idle, "idle shutdown", off_or(prefs_.idle_min, "min"), false);
     if (board::kSleep && info_.sleep)
         row(Key::WhenIdle, "when idle", prefs_.when_idle == WhenIdle::Sleep ? "sleep" : "power off", false);
+    if (*board::kAxpReg && info_.charge)
+        row(Key::ChargeLimit, "charge limit", prefs_.charge_limit ? "4.20 v" : "off", false);
     row(Key::LockKnob, "lock knob", prefs_.lock_knob ? "on" : "off", false);
     row(Key::OffKeys, "screen off keys", kOffKeyNames[(int)prefs_.off_keys], false);
     row(Key::Remote, "in-line remote", prefs_.remote ? "on" : "off", false);
@@ -696,6 +699,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::UsbOutput:
     case Key::OutputPriority:
     case Key::Scrobble:
+    case Key::ChargeLimit:
         return RowKind::Draft;
     case Key::Balance:
         return RowKind::Step;
@@ -750,6 +754,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::ArtistPhoto:
     case Key::LockKnob:
     case Key::Remote:
+    case Key::ChargeLimit:
         n = 2;
         break;
     case Key::WhenIdle:
@@ -862,6 +867,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.remote;
     case Key::WhenIdle:
         return p.when_idle == WhenIdle::Sleep;
+    case Key::ChargeLimit:
+        return p.charge_limit;
     case Key::Accent:
         return p.accent_hue;
     default:
@@ -981,6 +988,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::WhenIdle:
         p.when_idle = v ? WhenIdle::Sleep : WhenIdle::PowerOff;
+        break;
+    case Key::ChargeLimit:
+        p.charge_limit = v != 0;
         break;
     case Key::Accent:
         p.accent_hue = v;

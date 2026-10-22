@@ -25,7 +25,7 @@ struct SettingsInfo {
     BtRole bt_role = BtRole::Receiver;
     bool headset = false, codec_pending = false, full_scale = false, led = false;
     int sleep_left = 0;
-    bool sleep = false, card = false, backups = false;
+    bool sleep = false, card = false, backups = false, charge = false;
 
     bool operator==(const SettingsInfo& o) const
     {
@@ -37,7 +37,7 @@ struct SettingsInfo {
                version == o.version && binary == o.binary && root == o.root && eq == o.eq && wall / 60 == o.wall / 60 &&
                bt_role == o.bt_role && headset == o.headset && codec_pending == o.codec_pending &&
                full_scale == o.full_scale && led == o.led && sleep_left == o.sleep_left && sleep == o.sleep &&
-               card == o.card && backups == o.backups;
+               card == o.card && backups == o.backups && charge == o.charge;
     }
     bool operator!=(const SettingsInfo& o) const { return !(*this == o); }
 };
@@ -119,6 +119,7 @@ public:
         Scrobble,
         ExportSettings,
         ImportSettings,
+        ChargeLimit,
         Count
     };
     enum class Pivot : uint8_t { Output, Library, Display, Power, System, Count };

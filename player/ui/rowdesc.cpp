@@ -235,6 +235,11 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         d.flags = {flag::boardOnly};
         return d;
     }
+    case K::ChargeLimit: {
+        RowDesc d = words("chargeLimit", kind::choice, true, {"off", "4200"}, {"OFF", "4.20 V"});
+        d.flags = {flag::boardOnly};
+        return d;
+    }
     case K::Quickplay:
         return words("quickplay", kind::toggle, true, toggle, toggle_words);
     case K::SaverLyrics:

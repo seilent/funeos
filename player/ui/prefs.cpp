@@ -193,6 +193,8 @@ std::string prefs_text(const Prefs& p)
     kv("idleShutdownMinutes", std::to_string(p.idle_min));
     if (board::kSleep)
         kv("whenIdle", p.when_idle == WhenIdle::Sleep ? "sleep" : "powerOff");
+    if (*board::kAxpReg)
+        kv("chargeLimit", p.charge_limit ? "4200" : "off");
     kv("lockKnob", p.lock_knob ? "on" : "off");
     kv("screenOffKeys", kOffKeys[(int)p.off_keys]);
     kv("inlineRemote", p.remote ? "on" : "off");
@@ -370,6 +372,8 @@ Prefs parse_prefs(const std::string& text)
         } else if (k == "whenIdle") {
             if (board::kSleep && (v == "sleep" || v == "powerOff"))
                 p.when_idle = v == "sleep" ? WhenIdle::Sleep : WhenIdle::PowerOff;
+        } else if (k == "chargeLimit") {
+            p.charge_limit = *board::kAxpReg && v == "4200";
         } else if (k == "size") {
             if (board::kHasSize && (v == "standard" || v == "large"))
                 p.size = v == "large" ? UiSize::Large : UiSize::Standard;

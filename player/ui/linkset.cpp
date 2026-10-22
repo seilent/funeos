@@ -363,6 +363,8 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now)
             log_info("funeos: companion clock within 2 s, not set\n");
             if (playlog_)
                 playlog_->zone(b.has("zoneS"), (int32_t)b.i("zoneS"));
+            if (cardlog_)
+                cardlog_->store().zone(b.has("zoneS"), (int32_t)b.i("zoneS"));
             return 0;
         }
         if (!clock_to(s, b.has("zoneS"), (int32_t)b.i("zoneS")))

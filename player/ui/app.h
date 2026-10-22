@@ -18,6 +18,7 @@
 #include "../gfx/glyph.h"
 #include "../bt/btart.h"
 #include "../bt/guard.h"
+#include "../lib/cardlog.h"
 #include "../link/library.h"
 #include "../link/server.h"
 #include "../sys/jackwatch.h"
@@ -244,6 +245,7 @@ public:
     Quickplay& quickplay() { return qp_; }
     void set_marks(Marks* m) { marks_ = m; }
     void set_play_log(PlayLog* l) { playlog_ = l; }
+    void set_card_log(CardLog* l) { cardlog_ = l; }
     void set_boot_clock(std::function<int64_t()> f) { boot_ = std::move(f); }
     bool clock_to(int64_t s, bool has_zone, int32_t zone);
     void set_favorites(Favorites* f);
@@ -674,6 +676,7 @@ private:
     void play_tile(int64_t now);
     void record_play();
     void track_play();
+    void card_log_tick(int64_t now);
     int64_t boot_now() const;
     void rebuild_quickplay();
     void local_play(std::function<void(int64_t)> f, int64_t now);
@@ -835,6 +838,7 @@ private:
     Quickplay qp_;
     Marks* marks_ = nullptr;
     PlayLog* playlog_ = nullptr;
+    CardLog* cardlog_ = nullptr;
     PlayTracker tracker_;
     mutable GenreCache genre_cache_;
     std::function<int64_t()> boot_;

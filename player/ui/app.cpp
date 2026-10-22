@@ -418,7 +418,7 @@ int64_t App::boot_now() const { return boot_ ? boot_() : clock_ms(CLOCK_BOOTTIME
 
 void App::track_play()
 {
-    if (!playlog_ || !player_)
+    if ((!playlog_ && !cardlog_) || !player_)
         return;
     for (const PlayEdge& e : player_->take_edges())
         tracker_.edge(e);
@@ -445,6 +445,16 @@ void App::track_play()
             log_info("funeos: play past the rule with no artist tag, not logged\n");
             continue;
         }
+        Scrobble to = prefs().scrobble;
+        PlayLog* log = to == Scrobble::Phone ? playlog_ : to == Scrobble::Card && cardlog_ ? &cardlog_->store() : nullptr;
+        if (!log) {
+            log_info("funeos: play past the rule, scrobble off\n");
+            continue;
+        }
+        if (to == Scrobble::Card && e.live_seen) {
+            log_info("funeos: play past the rule seen live by the phone app, not queued for the card\n");
+            continue;
+        }
         e.this_boot = true;
         int64_t wall = wall_ ? wall_() : (int64_t)time(nullptr);
         std::tm w{};
@@ -453,13 +463,27 @@ void App::track_play()
         if (w.tm_year + 1900 >= (tok::settings_clockYearMin >> kFxBits)) {
             e.timed = true;
             e.start_local_s = wall - (s.boot_ms - e.boot_open) / 1000;
-            e.has_zone = playlog_->has_zone();
-            e.zone_s = playlog_->zone_s();
+            e.has_zone = log->has_zone();
+            e.zone_s = log->zone_s();
         }
-        uint32_t seq = playlog_->append(e);
-        log_info("funeos: play log %u: %s, %u of %u ms%s%s\n", seq, e.title.c_str(), e.played_ms, e.dur_ms,
-                 e.timed ? "" : ", no clock", e.live_seen ? ", live seen" : "");
+        if (to == Scrobble::Card)
+            e.card = base_of(card_dir_);
+        uint32_t seq = log->append(e);
+        log_info("funeos: %s %u: %s, %u of %u ms%s%s\n", to == Scrobble::Card ? "scrobbler log" : "play log", seq,
+                 e.title.c_str(), e.played_ms, e.dur_ms, e.timed ? "" : ", no clock", e.live_seen ? ", live seen" : "");
     }
+}
+
+void App::card_log_tick(int64_t now)
+{
+    if (!cardlog_)
+        return;
+    CardState st;
+    st.ready = card_mounted() && !storage_ && !(sys_ && (sys_->releasing() || sys_->card_changing())) &&
+               (!player_ || player_->card_ready());
+    st.key = base_of(card_dir_);
+    st.mounts = sys_ ? sys_->mounts() : 0;
+    cardlog_->tick(now, st);
 }
 
 bool App::clock_to(int64_t s, bool has_zone, int32_t zone)
@@ -468,6 +492,8 @@ bool App::clock_to(int64_t s, bool has_zone, int32_t zone)
         return false;
     if (playlog_)
         playlog_->clock_set(s, boot_now(), has_zone, zone);
+    if (cardlog_)
+        cardlog_->store().clock_set(s, boot_now(), has_zone, zone);
     return true;
 }
 
@@ -5623,6 +5649,7 @@ void App::tick(int64_t now)
     track_play();
     if (playlog_)
         playlog_->tick(now);
+    card_log_tick(now);
     int st = !player_ || player_->empty() ? 0 : player_->playing() ? 1 : 2;
     if (st != play_state_) {
         play_state_ = st;
@@ -5795,6 +5822,8 @@ int64_t App::wake_at() const
     take(tracker_.due(now_));
     if (playlog_)
         take(playlog_->due(now_));
+    if (cardlog_)
+        take(cardlog_->due(now_));
     if (seek_dir_)
         take(seek_next_);
     if (nav_rep_ && !off_)

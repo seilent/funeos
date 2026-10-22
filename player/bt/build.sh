@@ -555,6 +555,7 @@ all() {
 
 sd() {
     local board=$1 mnt f owner=${FUNEOS_DEVLOCK_OWNER:-bt-build}
+    . "$here/../dev/boardid.sh"
     locked=0
     case $board in
     ap80)
@@ -563,7 +564,7 @@ sd() {
         ;;
     v1)
         serial=${ANDROID_SERIAL:-}
-        [[ $serial == ingenic_* ]] || serial=$(adb devices -l | awk '$1 ~ /^ingenic_/ && $2 == "device" {print $1}')
+        [[ $serial == ingenic_* || $serial == usb:?* ]] || serial=$(adb devices -l | awk '$1 ~ /^ingenic_/ && $2 == "device" {print $1}')
         [[ -n $serial && $serial != *$'\n'* ]] ||
             { echo "bt/build.sh: want one ingenic_ device, found '${serial//$'\n'/ }'" >&2; exit 1; }
         mnt=/usr/data/mnt/sd_0
@@ -575,6 +576,8 @@ sd() {
     if [[ $board == v1 ]]; then
         [[ $(a shell "grep -o x1600_halley6 /proc/cpuinfo | head -n 1" | tr -d '\r') == x1600_halley6 ]] ||
             { echo "bt/build.sh: $serial is not an x1600_halley6 board" >&2; exit 1; }
+        id=$(a shell "$boardid" | tr -d '\r' | head -n 1)
+        [[ $id == v1 ]] || { echo "bt/build.sh: $serial is board '$id', not the v1" >&2; exit 1; }
     fi
     trap '((locked)) && a shell "rm -rf /tmp/funeos-devlock" > /dev/null' EXIT
     if [[ $(a shell "mkdir /tmp/funeos-devlock 2>/dev/null && echo $owner > /tmp/funeos-devlock/owner && echo ok; true" |

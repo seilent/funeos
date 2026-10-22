@@ -4,6 +4,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 board=${1:-ap80}
 owner=${FUNEOS_DEVLOCK_OWNER:-dev.sh}
+. "$here/dev/boardid.sh"
 
 case $board in
 ap80)
@@ -19,8 +20,16 @@ v1)
     dev=/usr/data/funeos/dev
     out=${FUNEOS_PLAYER_OUT:-$here/out/v1}
     ;;
+r1)
+    serial=${2:-}
+    [[ -n $serial ]] || case ${ANDROID_SERIAL:-} in usb:?*|r1_?*) serial=$ANDROID_SERIAL ;; esac
+    serial=${serial:-usb:${FUNEOS_R1_USB:-5-2}}
+    [[ $serial == usb:?* || $serial == r1_?* ]] || { echo "dev.sh: want usb:PATH or an r1_ serial for the r1, got '$serial'" >&2; exit 1; }
+    dev=/usr/data/funeos/dev
+    out=${FUNEOS_PLAYER_OUT:-$here/out/r1}
+    ;;
 *)
-    echo "usage: dev.sh [ap80|v1] [SERIAL]" >&2
+    echo "usage: dev.sh [ap80|v1|r1] [SERIAL]" >&2
     exit 2
     ;;
 esac
@@ -28,9 +37,12 @@ esac
 
 a() { adb -s "$serial" "$@" < /dev/null; }
 
-if [[ $board == v1 ]]; then
+if [[ $board != ap80 ]]; then
+    [[ $(a get-state 2>/dev/null) == device ]] || { echo "dev.sh: no device $serial" >&2; exit 1; }
     soc=$(a shell "grep -o x1600_halley6 /proc/cpuinfo | head -n 1" | tr -d '\r')
     [[ $soc == x1600_halley6 ]] || { echo "dev.sh: $serial is not an x1600_halley6 board" >&2; exit 1; }
+    id=$(a shell "$boardid" | tr -d '\r' | head -n 1)
+    [[ $id == "$board" ]] || { echo "dev.sh: $serial is board '$id', not the $board" >&2; exit 1; }
 fi
 
 locked=0
@@ -60,7 +72,7 @@ a shell "mkdir -p $dev"
 a push "$out/mips/funeos" "$dev/funeos.tmp"
 have=$(a shell "md5sum $dev/funeos.tmp" | cut -c1-32)
 [[ $have == "$want" ]] || { echo "dev.sh: pushed md5 $have, local $want" >&2; exit 1; }
-if [[ $board == v1 ]]; then
+if [[ $board != ap80 ]]; then
     res=$(a shell "chmod 755 $dev/funeos.tmp && mv $dev/funeos.tmp $dev/funeos 2>&1")
     res=${res//$'\r'/}
     [[ -z $res ]] || { echo "dev.sh: $res" >&2; exit 1; }

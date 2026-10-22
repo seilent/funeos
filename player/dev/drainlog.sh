@@ -3,6 +3,7 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
+. "$here/boardid.sh"
 serial=${ANDROID_SERIAL:-}
 owner=${FUNEOS_DEVLOCK_OWNER:-drainlog}
 dev=/data/funeos/dev
@@ -30,7 +31,7 @@ list() {
         adb devices -l < /dev/null 2>/dev/null
     else
         ssh -o ConnectTimeout=5 "$bhost" adb devices -l < /dev/null 2>/dev/null
-    fi | awk -v want="$serial" -v at="$1" '$2 == "device" && (want == "" ? $1 ~ /^ingenic_/ || $1 == "0123456789ABCDEF" : $1 == want) {print at, $1}'
+    fi | awk -v want="$serial" -v at="$1" '$2 == "device" && (want == "" ? $1 ~ /^ingenic_/ || $1 == "0123456789ABCDEF" : $1 == want || (want ~ /^usb:/ && index(" " $0 " ", " " want " "))) {print at, want == "" ? $1 : want}'
 }
 mapfile -t found < <(list local || true; [[ -z $bhost ]] || list bhost || true)
 ((${#found[@]} == 1)) || { echo "drainlog.sh: want one device on this host${bhost:+ or $bhost}, found ${#found[@]}: ${found[*]}" >&2; exit 1; }
@@ -44,6 +45,8 @@ a() {
     fi
 }
 D() { a shell "$@" | tr -d '\r'; }
+id=$(D "$boardid" | head -n 1)
+[[ $serial == 0123456789ABCDEF || $id == v1 ]] || { echo "drainlog.sh: $serial on $at is board '$id', not a v1 or the AP80" >&2; exit 1; }
 
 locked=0
 cleanup() {

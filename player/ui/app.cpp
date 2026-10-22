@@ -7980,6 +7980,7 @@ LinkSig App::link_sig(int64_t now) const
 {
     LinkSig s;
     s.sleep_at = sleep_at_;
+    s.play_log = playlog_ ? playlog_->newest() : 0;
     s.source = phone_.active ? proto::val::SOURCE::phone : proto::val::SOURCE::local;
     if (sys_) {
         s.battery = std::min(sys_->battery(), 100);

@@ -26,6 +26,7 @@ struct LrcDone;
 struct GetDone;
 struct UpdDone;
 struct BtEvent;
+struct PlayEntry;
 
 struct LinkTime {
     int64_t mono = 0, boot = 0;
@@ -41,7 +42,7 @@ struct LinkSig {
     uint32_t queue_rev = 0, slot = 0, slots = 0;
     int64_t position = 0, sleep_at = -1;
     int battery = -1, lyrics = -1, favorite = -1, volume_pct = 0, step_pct = 0, max_pct = 0, eq_out = 0, card = -1;
-    uint32_t lyrics_crc = 0;
+    uint32_t lyrics_crc = 0, play_log = 0;
     bool charging = false;
     int64_t card_free = -1, card_total = -1;
 
@@ -53,7 +54,7 @@ struct LinkSig {
                sleep_at == o.sleep_at && battery == o.battery && charging == o.charging &&
                card_free == o.card_free && card_total == o.card_total && lyrics == o.lyrics && favorite == o.favorite &&
                step_pct == o.step_pct && max_pct == o.max_pct && lyrics_crc == o.lyrics_crc && eq_out == o.eq_out &&
-               card == o.card;
+               card == o.card && play_log == o.play_log;
     }
 };
 
@@ -161,6 +162,7 @@ private:
     void push_schema(Peer& p, int64_t now);
     void push_eq(Peer& p, int out, int64_t now);
     bool library(Peer& p, LinkCommand& c, int64_t now);
+    bool play_log(Peer& p, LinkCommand& c, int64_t now);
     uint8_t lib_get(Peer& p, const LinkCommand& c, int64_t now);
     uint8_t play(const LinkCommand& c, int64_t now);
     uint8_t queue_page(Peer& p, const LinkCommand& c, int64_t now);
@@ -221,6 +223,7 @@ private:
 
 bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now);
 uint64_t link_features(bool art);
+void link_play_entry_rec(const PlayEntry& e, LinkWriter& w);
 LinkTime link_time();
 
 }

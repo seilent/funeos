@@ -196,6 +196,8 @@ void LinkServer::state(Peer& p, int64_t now)
     if (slots(p) && (size_t)s.eq_out < hello_.eq_slots.size())
         w.str(proto::tag::STATE::eqSlot, hello_.eq_slots[(size_t)s.eq_out].key);
     w.u32(proto::tag::STATE::snapRev, snap_rev_);
+    if (s.play_log)
+        w.u32(proto::tag::STATE::playLogSeq, s.play_log);
     if (sig.card_free >= 0)
         w.u32(proto::tag::STATE::cardFreeMiB, (uint32_t)sig.card_free)
             .u32(proto::tag::STATE::cardTotalMiB, (uint32_t)sig.card_total);
@@ -377,6 +379,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
     if (c.type >= m::UPD_BEGIN && c.type <= m::UPD_ABORT)
         return update(*p, c, now);
     if (library(*p, c, now))
+        return;
+    if (play_log(*p, c, now))
         return;
     if ((c.type >= m::IMG_BEGIN && c.type <= m::IMG_ABORT) || c.type == m::IMG_TAG)
         return image(*p, c, now);
@@ -845,12 +849,104 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
     return ok ? 0 : proto::err::busy;
 }
 
+void link_play_entry_rec(const PlayEntry& e, LinkWriter& w)
+{
+    namespace t = proto::tag::PlayEntry;
+    w.u32(t::seq, e.seq);
+    if (e.timed)
+        w.i64(t::startLocalS, e.start_local_s);
+    w.u32(t::playedMs, e.played_ms).u32(t::durationMs, e.dur_ms).u64(t::track, e.track).str(t::title, e.title);
+    w.str(t::artist, e.artist);
+    for (const std::string& a : e.artists)
+        w.str(t::artists, a);
+    for (const std::string& m : e.mbids)
+        w.str(t::mbids, m);
+    if (!e.album.empty())
+        w.str(t::album, e.album);
+    if (!e.album_artist.empty())
+        w.str(t::albumArtist, e.album_artist);
+    if (e.track_no)
+        w.u16(t::trackNo, e.track_no);
+    if (e.timed && e.has_zone)
+        w.i32(t::zoneS, e.zone_s);
+    if (e.live_seen)
+        w.flag(t::liveSeen, true);
+}
+
+bool LinkServer::play_log(Peer& p, LinkCommand& c, int64_t now)
+{
+    namespace m = proto::msg;
+    if (c.type != m::PLAYLOG_GET && c.type != m::PLAYLOG_ACK)
+        return false;
+    const char* name = c.type == m::PLAYLOG_GET ? "PLAYLOG_GET" : "PLAYLOG_ACK";
+    PlayLog* log = app_.link_play_log();
+    uint8_t code = p.refused ? (uint8_t)proto::err::refused : !log ? (uint8_t)proto::err::busy : 0;
+    if (!code && c.type == m::PLAYLOG_ACK) {
+        if (!c.body.has("log") || !c.body.has("upTo")) {
+            code = proto::err::badValue;
+        } else {
+            PlayAck a = log->ack(c.body.u("log"), (uint32_t)std::min<uint64_t>(c.body.u("upTo"), UINT32_MAX));
+            code = a == PlayAck::WrongLog ? proto::err::staleRev : a == PlayAck::BadValue ? proto::err::badValue : 0;
+        }
+        log_info("funeos: companion %s seq %u up to %llu, %s\n", name, c.seq, (unsigned long long)c.body.u("upTo"),
+                 code ? err_text(code) : "ok");
+        if (code)
+            p.s->fail(c, code, err_text(code), now);
+        else
+            p.s->reply(c, LinkWriter(), now);
+        return true;
+    }
+    if (code) {
+        p.s->fail(c, code, err_text(code), now);
+        return true;
+    }
+    namespace t = proto::tag::PLAYLOG_GET_reply;
+    const size_t fill = (size_t)proto::maxPayload * proto::pageFillPct / 100;
+    uint64_t after = c.body.u("after"), count = c.body.has("count") ? c.body.u("count") : UINT64_MAX;
+    uint32_t newest = log->newest(), first = log->first();
+    LinkWriter w;
+    w.u64(t::log, log->id());
+    if (newest)
+        w.u32(t::newest, newest);
+    if (first)
+        w.u32(t::first, first);
+    size_t used = w.size() + proto::tlvHeaderBytes + 1;
+    uint32_t sent = 0, last = (uint32_t)after;
+    bool more = false;
+    for (const PlayEntry& e : log->entries()) {
+        if (!newest || e.seq > newest)
+            break;
+        if (e.seq <= after)
+            continue;
+        if (sent >= count) {
+            more = true;
+            break;
+        }
+        LinkWriter r;
+        link_play_entry_rec(e, r);
+        size_t n = proto::tlvHeaderBytes + r.size();
+        if (sent && used + n > fill) {
+            more = true;
+            break;
+        }
+        used += n;
+        w.rec(t::entry, r);
+        sent++;
+        last = e.seq;
+    }
+    w.flag(t::more, more);
+    log_info("funeos: companion PLAYLOG_GET seq %u after %llu: %u entries to %u of %u\n", c.seq,
+             (unsigned long long)after, sent, last, newest);
+    p.s->reply(c, w, now);
+    return true;
+}
+
 uint64_t link_features(bool art)
 {
     namespace f = proto::feature;
     uint64_t m = 1ull << f::settings | 1ull << f::eq | 1ull << f::library | 1ull << f::queue | 1ull << f::clockAuto |
                  1ull << f::eqPresets | 1ull << f::stateClock | 1ull << f::eqSlots | 1ull << f::eqGraphic |
-                 1ull << f::search;
+                 1ull << f::search | 1ull << f::playLog;
     if (art)
         m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock |
              1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin;

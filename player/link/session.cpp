@@ -55,6 +55,9 @@ int group_of(uint8_t type)
         return proto::feature::art;
     case m::LYR_GET:
         return proto::feature::lyricsGet;
+    case m::PLAYLOG_GET:
+    case m::PLAYLOG_ACK:
+        return proto::feature::playLog;
     case m::LRC_PUT:
     case m::LRC_DEL:
         return proto::feature::lyrics;

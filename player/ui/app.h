@@ -155,6 +155,7 @@ public:
     LinkSig link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at) const;
     LinkSig link_sig(int64_t now) const;
     std::shared_ptr<const Snapshot> link_library() const;
+    PlayLog* link_play_log() const { return playlog_; }
     LinkLib link_lib() const;
     std::shared_ptr<const PlaylistSet> link_lists() const { return shown_lists_; }
     uint32_t link_favorites_rev() const { return favs_ && favs_->ready() ? favs_->rev() : 0; }

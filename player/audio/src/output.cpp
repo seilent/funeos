@@ -354,6 +354,20 @@ void Engine::output_loop()
     uint64_t stat_frames = 0;
 
     bool live = false, live_wait = false, live_paced = false;
+    uint32_t live_tok = 0, tok_gen = 0, tok_val = 0, live_planned = 0;
+    LiveDelayEma dly;
+    bool dly_post = false;
+    auto live_publish = [&](uint32_t frames, bool event) {
+        live_delay_ = frames;
+        live_dtok_ = live_tok;
+        if (!event || live_paced)
+            return;
+        EngineEvent ev;
+        ev.type = EngineEvent::LiveDelay;
+        ev.token = live_tok;
+        ev.delay = frames;
+        post(ev);
+    };
     bool dop = false;
     bool last_dop = false;
     bool vol_capped = false;
@@ -977,9 +991,15 @@ void Engine::output_loop()
         live = (r->fmt.pad & kLiveFlag) != 0;
         live_paced = (r->fmt.pad & kLivePaced) != 0;
         if (live) {
+            LiveParams lp{live_p_ms_.load(), live_b_ms_.load()};
             live_rs_.setup_servo(fmt.rate);
-            servo_.start(fmt.rate, LiveParams{live_p_ms_.load(), live_b_ms_.load()});
+            servo_.start(fmt.rate, lp);
             live_wait = true;
+            live_tok = r->gen == tok_gen ? tok_val : 0;
+            live_planned = live_plan(fmt.rate, lp, info.buffer);
+            dly.start(fmt.rate);
+            dly_post = false;
+            live_publish(live_planned, true);
         }
         select_row();
         if (live && mixer_ && vol_target > 0) {
@@ -1073,6 +1093,10 @@ void Engine::output_loop()
         else
             rewrite(n);
         fit_fill();
+        if (live) {
+            dly.reseed();
+            dly_post = true;
+        }
     };
 
     auto handle_drop = [&](const OutputCmd& c) {
@@ -1286,6 +1310,13 @@ void Engine::output_loop()
                 live_from = oc.order;
                 if (!out_hold_.load() && int32_t(oc.order - pause_at) > 0)
                     paused = false;
+                if (oc.hi) {
+                    tok_gen = oc.lo;
+                    tok_val = oc.hi;
+                    live_dtok_ = 0;
+                    live_delay_ = 0;
+                    live_under_ = 0;
+                }
                 continue;
             }
             handle_drop(oc);
@@ -1300,8 +1331,12 @@ void Engine::output_loop()
         }
         if (!r) {
             if (open && live && !live_eof_.load()) {
-                if (!live_wait)
+                if (!live_wait) {
                     live_under_.fetch_add(1);
+                    dly.reseed();
+                    dly_post = false;
+                    live_publish(live_planned, true);
+                }
                 live_wait = true;
                 silence();
                 continue;
@@ -1425,7 +1460,11 @@ void Engine::output_loop()
                 uint32_t delay = 0;
                 timespec ts{};
                 sink_->position(delay, ts);
-                live_delay_ = ring_frames + delay + live_rs_.buffered();
+                bool seed = dly.seeding();
+                live_publish(dly.update(ring_frames + delay + live_rs_.buffered() + live_pipe_.load(), block),
+                             seed && dly_post);
+                if (seed)
+                    dly_post = false;
             }
             continue;
         }

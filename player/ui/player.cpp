@@ -924,6 +924,11 @@ bool Player::tick(int64_t now)
             }
         fa::EngineEvent ev;
         while (eng_->poll(ev)) {
+            if (ev.type == fa::EngineEvent::LiveDelay) {
+                live_tok_ = ev.token;
+                live_frames_ = ev.delay;
+                continue;
+            }
             session_.handle(ev);
             if (ev.type == fa::EngineEvent::Started) {
                 edge(PlayEdge::Started, ev.track, current_key() == ev.track ? position_ms() : 0);

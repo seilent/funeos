@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <cstring>
+#include "resample.h"
 
 namespace fa {
 
@@ -8,11 +9,45 @@ constexpr uint8_t kLiveFlag = 1;
 constexpr uint8_t kLivePaced = 2;
 constexpr uint32_t kLiveTrack = 0xffffffffu;
 constexpr int32_t kLiveClampPpb = 1000000;
+constexpr uint32_t kLiveSinkFrames = 4096;
+constexpr uint32_t kLiveDelaySeconds = 3;
 
 struct LiveParams {
     uint32_t prebuffer_ms = 200;
     uint32_t band_ms = 60;
     bool paced = false;
+};
+
+inline uint32_t live_plan(uint32_t rate, const LiveParams& p, uint32_t buffer)
+{
+    return rate * p.prebuffer_ms / 1000 + buffer + kRsServoTaps / 2;
+}
+
+class LiveDelayEma {
+public:
+    void start(uint32_t rate)
+    {
+        tau_ = int64_t(rate ? rate : 1) * kLiveDelaySeconds;
+        seed_ = true;
+    }
+
+    void reseed() { seed_ = true; }
+    bool seeding() const { return seed_; }
+
+    uint32_t update(uint32_t frames, uint32_t block)
+    {
+        int64_t x = int64_t(frames) << 16;
+        if (seed_)
+            q_ = x;
+        else
+            q_ += (x - q_) * (int64_t(block) < tau_ ? int64_t(block) : tau_) / tau_;
+        seed_ = false;
+        return uint32_t((q_ + (1 << 15)) >> 16);
+    }
+
+private:
+    int64_t tau_ = 44100 * kLiveDelaySeconds, q_ = 0;
+    bool seed_ = true;
 };
 
 inline void live_to_ring(const uint8_t* in, uint32_t samples, uint8_t bytes, uint8_t bits, uint8_t* out)

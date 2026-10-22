@@ -179,6 +179,8 @@ public:
     uint32_t resolves() const { return resolves_; }
     uint32_t track_rate() const;
     bool dsd_source() const;
+    uint32_t live_delay(uint32_t token) const { return token && token == live_tok_ ? live_frames_ : UINT32_MAX; }
+    void clear_live_delay() { live_tok_ = 0; }
 
 private:
     bool apply_dop();
@@ -230,6 +232,7 @@ private:
     uint32_t eq_applied_ = 0;
     std::atomic<bool> eq_busy_{false};
     uint32_t rate_ = 0, rate_key_ = 0, last_key_ = 0;
+    uint32_t live_tok_ = 0, live_frames_ = 0;
     int out_seen_ = -1;
     uint32_t rerenders_seen_ = 0;
     fa::OutFormat out_format_ = fa::OutFormat::S16;

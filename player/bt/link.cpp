@@ -218,7 +218,10 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             live_rate_ = e.rate;
             live_seen_ = false;
             update_audio(now);
-            live_token_ = engine_->live(e.pcm_fd, pcm_format(e.format, e.rate, e.channels), fa::LiveParams{});
+            fa::LiveParams lp;
+            if (live_rate_)
+                send_delay(fa::live_plan(live_rate_, lp, fa::kLiveSinkFrames));
+            live_token_ = engine_->live(e.pcm_fd, pcm_format(e.format, e.rate, e.channels), lp);
             last_volume_ = last_sent_ = -1;
             log_info("funeos: bluetooth receive %s, format 0x%04x, %u Hz at %lld ms\n", e.path.c_str(), e.format, e.rate,
                    (long long)now);
@@ -352,6 +355,16 @@ void BtLink::send_volume()
     bt_->post(c);
 }
 
+void BtLink::send_delay(uint32_t frames)
+{
+    sent_delay_ = uint32_t(uint64_t(frames) * 10000 / live_rate_);
+    BtCommand c;
+    c.type = BtCommand::ClientDelay;
+    c.path = live_path_;
+    c.n = int(sent_delay_);
+    bt_->post(c);
+}
+
 void BtLink::update_audio(int64_t now)
 {
     if (!player_)
@@ -373,6 +386,8 @@ int64_t BtLink::next_at(int64_t now) const
     take(abs_hold_until_);
     if (abs_pending_ && !src_path_.empty() && pipe_)
         take(now + kBtAbsPollMs);
+    if (player_ && !live_path_.empty() && player_->live_delay(live_token_) != UINT32_MAX)
+        take(now);
     return at;
 }
 
@@ -395,6 +410,12 @@ void BtLink::poll(int64_t now)
     full_range();
     if (!src_path_.empty() && pipe_ && pipe_->gain() != gain(now))
         pipe_->set_gain(gain(now));
+    if (!live_path_.empty() && player_) {
+        uint32_t f = player_->live_delay(live_token_);
+        player_->clear_live_delay();
+        if (f != UINT32_MAX && engine_ && live_rate_ && uint32_t(uint64_t(f) * 10000 / live_rate_) != sent_delay_)
+            send_delay(f);
+    }
     if (!live_path_.empty() && engine_) {
         if (engine_->live_owner() == live_token_)
             live_seen_ = true;
@@ -444,15 +465,10 @@ void BtLink::poll(int64_t now)
 int BtLink::tick()
 {
     if (!live_path_.empty() && engine_ && live_rate_) {
-        uint32_t d = uint32_t(uint64_t(engine_->live_delay()) * 10000 / live_rate_);
-        if (sent_delay_ == UINT32_MAX || uint32_t(std::abs(int64_t(d) - int64_t(sent_delay_))) >= kBtDelayStep) {
-            sent_delay_ = d;
-            BtCommand c;
-            c.type = BtCommand::ClientDelay;
-            c.path = live_path_;
-            c.n = int(d);
-            bt_->post(c);
-        }
+        uint32_t f = engine_->live_delay(live_token_);
+        int64_t d = int64_t(uint64_t(f) * 10000 / live_rate_);
+        if (f != UINT32_MAX && (sent_delay_ == UINT32_MAX || std::abs(d - int64_t(sent_delay_)) >= kBtDelayStep))
+            send_delay(f);
     }
     bool headset = false;
     if (m_.role == BtRole::Headphones)

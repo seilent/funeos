@@ -35,10 +35,13 @@ inline void balance_raw(int raw, int half_db, int& left, int& right)
 
 struct EngineEvent {
     enum Type : uint8_t {
-        Opened, OpenFailed, Started, Ended, Decoding, DecodeFailed, ReadFailed, LiveEnded, SinkLost, VolumeCapped
+        Opened, OpenFailed, Started, Ended, Decoding, DecodeFailed, ReadFailed, LiveEnded, SinkLost, VolumeCapped,
+        LiveDelay
     } type;
     uint32_t gen = 0;
     uint32_t track = 0;
+    uint32_t token = 0;
+    uint32_t delay = 0;
     PcmFormat fmt;
     SinkInfo sink;
 };
@@ -189,6 +192,13 @@ public:
     int32_t live_drift() const { return live_drift_.load(); }
     uint32_t live_fill() const { return live_fill_.load(); }
     uint32_t live_delay() const { return live_delay_.load(); }
+    uint32_t live_delay(uint32_t token) const
+    {
+        uint32_t t = live_dtok_.load();
+        uint32_t d = live_delay_.load();
+        return token && t == token && live_dtok_.load() == t ? d : UINT32_MAX;
+    }
+    uint32_t live_pipe() const { return live_pipe_.load(); }
     size_t rt_bytes() const { return rt_bytes_; }
     size_t locked_bytes() const { return locked_bytes_; }
 
@@ -338,6 +348,8 @@ private:
     std::atomic<int32_t> live_drift_{0};
     std::atomic<uint32_t> live_fill_{0};
     std::atomic<uint32_t> live_delay_{0};
+    std::atomic<uint32_t> live_dtok_{0};
+    std::atomic<uint32_t> live_pipe_{0};
 };
 
 constexpr int32_t kXfadeGain = 2 * kUnityGain;

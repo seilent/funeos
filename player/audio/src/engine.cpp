@@ -11,6 +11,7 @@
 #include <pthread.h>
 #include <sched.h>
 #include <sys/eventfd.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include "decoder.h"
@@ -817,12 +818,15 @@ void Engine::decode_loop()
         set_nice(-5);
         if (void (*fn)() = live_fn_.load())
             fn();
-        OutputCmd go{OutputCmd::Resume, 0, 0, false, 0};
+        live_drops_ = 0;
+        live_fill_ = 0;
+        live_pipe_ = 0;
+        gen = next_gen++;
+        OutputCmd go{OutputCmd::Resume, gen, c.key, false, 0};
         go.order = c.order;
         while (!dec_out_.push(go) && !quit_)
             sleep_us(1000);
         out_w_.wake(WakeCmd);
-        gen = next_gen++;
         hist[hn++ % 32] = Hist{gen, kLiveTrack, kLiveTrack, 0, 0};
         frame = 0;
         live_eof_ = false;
@@ -858,6 +862,9 @@ void Engine::decode_loop()
         }
         if (e != WaitEnd::Fd)
             return;
+        int pending = 0;
+        if (ioctl(live_fd, FIONREAD, &pending) < 0)
+            pending = 0;
         ssize_t n = ::read(live_fd, live_buf_ + live_carry, room - live_carry);
         if (n < 0 && (errno == EAGAIN || errno == EINTR))
             return;
@@ -866,6 +873,7 @@ void Engine::decode_loop()
             live_end_pending = true;
             return;
         }
+        live_pipe_ = pending > n ? uint32_t(pending - n) / in_fb : 0;
         uint32_t total = live_carry + uint32_t(n), whole = total / in_fb;
         live_carry = total % in_fb;
         uint32_t fill = ring_.used_bytes() / ring_fb;

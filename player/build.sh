@@ -746,12 +746,22 @@ shot() {
     [[ $screen == lydim:*:none ]] && art=art-none
     [[ $screen == apk:* ]] && art=art-apk
     [[ $screen == apk:*:one || $screen == apk:*:multi || $screen == apk:*:artists ]] && art=art-apk0
-    unshare -rm sh -c 'mount -t tmpfs none /mnt && mkdir /mnt/fd /mnt/up /mnt/wk &&
-        mount -t overlay overlay -o "lowerdir=$1,upperdir=/mnt/up,workdir=/mnt/wk" /mnt/fd && shift && exec env "$@"' \
-        shot "$d" FUNEOS_FONTS="$out/fonts" FUNEOS_FALLBACK_DIR="$fall" FUNEOS_LIBRARY_ROOT=/mnt/fd/root \
+    local mt rc=0
+    mt=$(mktemp -d "$out/tmp/mnt.XXXXXX")
+    unshare -rm sh -c 'mount -t tmpfs none "$1" || exit 1
+        for e in /mnt/*; do
+            case ${e##*/} in fd | up | wk) continue ;; esac
+            [ -d "$e" ] || continue
+            mkdir "$1/${e##*/}" && mount --rbind "$e" "$1/${e##*/}" || exit 1
+        done
+        mount --move "$1" /mnt && mkdir /mnt/fd /mnt/up /mnt/wk &&
+        mount -t overlay overlay -o "lowerdir=$2,upperdir=/mnt/up,workdir=/mnt/wk" /mnt/fd && shift 2 && exec env "$@"' \
+        shot "$mt" "$d" FUNEOS_FONTS="$out/fonts" FUNEOS_FALLBACK_DIR="$fall" FUNEOS_LIBRARY_ROOT=/mnt/fd/root \
         FUNEOS_DATA_DIR=/mnt/fd/data FUNEOS_ART_DIR="/mnt/fd/$art" FUNEOS_SHOT="$file" FUNEOS_SHOT_SCREEN="$screen" \
         FUNEOS_BATTERY="$bat" FUNEOS_SHOT_PHONE_ART="$out/fixtures/img/cover200.jpg" \
-        FUNEOS_SHOT_BACKDROP="${bd}${bdimg}.jpg" FUNEOS_SHOT_BACKDROP2="${bd}b.jpg" "$bin"
+        FUNEOS_SHOT_BACKDROP="${bd}${bdimg}.jpg" FUNEOS_SHOT_BACKDROP2="${bd}b.jpg" "$bin" || rc=$?
+    rmdir "$mt"
+    return $rc
 }
 
 shots() {
@@ -762,7 +772,7 @@ shots() {
     demo_cue
     demo_group
     ((${#large_list[@]})) && demo_large
-    rm -rf "$out/shots"
+    rm -rf "$out/shots" "${out:?}"/tmp/mnt.*
     mkdir -p "$out/shots"
     local jobs=() s
     for s in "${shot_list[@]}"; do

@@ -86,6 +86,7 @@ struct DecodeCmd {
     bool has_key;
     PcmFormat fmt{};
     uint32_t rate = 0;
+    uint32_t order = 0;
 };
 
 enum class Hold : uint8_t { Link = 1, Sleep = 2 };
@@ -101,6 +102,7 @@ struct OutputCmd {
     uint32_t hi;
     bool flush;
     int value;
+    uint32_t order = 0;
 };
 
 class Engine {
@@ -153,6 +155,8 @@ public:
     static void set_refill_keep_ms(uint32_t ms) { keep_ms_ = ms; }
     static void set_nice_hook(int (*fn)(int tid, int nice)) { nice_fn_ = fn; }
     static void set_record_hook(void (*fn)(const RecHeader& r)) { record_fn_ = fn; }
+    static void set_drain_hook(void (*fn)()) { drain_fn_ = fn; }
+    static void set_live_hook(void (*fn)()) { live_fn_ = fn; }
     uint32_t ring_used() const { return ring_.used_bytes(); }
     uint32_t room_wanted() const { return ring_.wanted(); }
     uint32_t catchups() const { return catchups_.load(); }
@@ -230,6 +234,8 @@ private:
     inline static std::atomic<uint32_t> keep_ms_{0};
     inline static std::atomic<int (*)(int, int)> nice_fn_{nullptr};
     inline static std::atomic<void (*)(const RecHeader&)> record_fn_{nullptr};
+    inline static std::atomic<void (*)()> drain_fn_{nullptr};
+    inline static std::atomic<void (*)()> live_fn_{nullptr};
     std::atomic<bool> screen_off_{false};
     std::atomic<bool> dac_route_{false};
     std::atomic<uint32_t> rerenders_{0}, rerendered_{0};
@@ -319,6 +325,13 @@ private:
     std::atomic<bool> live_on_{false};
     std::atomic<uint32_t> live_pend_{0}, live_cur_{0};
     uint32_t live_seq_ = 0;
+    std::atomic<uint32_t> order_{0};
+    uint32_t next_order()
+    {
+        uint32_t n = ++order_;
+        return n ? n : ++order_;
+    }
+    static_assert(std::atomic<uint32_t>::is_always_lock_free);
     std::atomic<bool> live_eof_{false};
     std::atomic<uint32_t> live_drops_{0};
     std::atomic<uint32_t> live_under_{0};

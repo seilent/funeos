@@ -320,6 +320,8 @@ uint32_t Engine::live(int fd, const PcmFormat& f, const LiveParams& p)
     DecodeCmd c{DecodeCmd::Live, nullptr, nullptr, uint32_t(fd), 0, live_seq_, false};
     c.fmt = f;
     c.fmt.pad = p.paced ? kLivePaced : 0;
+    paused_ = false;
+    c.order = next_order();
     push_cmd(c);
     return live_seq_;
 }
@@ -352,7 +354,9 @@ void Engine::push_out(const OutputCmd& c)
 void Engine::pause()
 {
     paused_ = true;
-    push_out(OutputCmd{OutputCmd::Pause, 0, 0, false, 0});
+    OutputCmd c{OutputCmd::Pause, 0, 0, false, 0};
+    c.order = next_order();
+    push_out(c);
 }
 
 void Engine::resume()
@@ -367,7 +371,9 @@ void Engine::hold_output(bool on, Hold who)
     bool want = hold_bits_ != 0;
     if (out_hold_.exchange(want) == want)
         return;
-    push_out(OutputCmd{want ? OutputCmd::Pause : OutputCmd::Resume, 0, 0, false, (int)++out_req_});
+    OutputCmd c{want ? OutputCmd::Pause : OutputCmd::Resume, 0, 0, false, (int)++out_req_};
+    c.order = next_order();
+    push_out(c);
 }
 
 void Engine::set_volume(int value, bool known)
@@ -809,8 +815,10 @@ void Engine::decode_loop()
         live_pace = (c.fmt.pad & kLivePaced) != 0;
         live_fmt.pad = 0;
         set_nice(-5);
-        paused_ = false;
+        if (void (*fn)() = live_fn_.load())
+            fn();
         OutputCmd go{OutputCmd::Resume, 0, 0, false, 0};
+        go.order = c.order;
         while (!dec_out_.push(go) && !quit_)
             sleep_us(1000);
         out_w_.wake(WakeCmd);

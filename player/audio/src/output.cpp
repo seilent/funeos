@@ -1176,6 +1176,8 @@ void Engine::output_loop()
     };
     auto dac_gated = [&]() { return dac_gate_.load(std::memory_order_acquire) && sink_->next_dac(); };
     bool resume_gated = false;
+    uint32_t live_from = 0, pause_at = 0;
+    auto stale = [&](const OutputCmd& c) { return live_from && int32_t(c.order - live_from) < 0 && !out_hold_.load(); };
 
     auto reroute = [&]() {
         if (open && !live) {
@@ -1251,7 +1253,8 @@ void Engine::output_loop()
                     want_volume(vol_cur);
                 }
                 ramp_step();
-            } else if (oc.type == OutputCmd::Pause) {
+            } else if (oc.type == OutputCmd::Pause && !stale(oc)) {
+                pause_at = oc.order;
                 resume_gated = false;
                 if (!paused)
                     do_pause();
@@ -1273,12 +1276,15 @@ void Engine::output_loop()
             if (nos_cur != nos_set && mixer_ && open && sink_->dac() && !dop && fmt.rate < kNosMaxRate)
                 reroute();
         }
+        if (void (*fn)() = drain_fn_.load(std::memory_order_relaxed))
+            fn();
         const RecHeader* r = ring_.peek();
         bool got_cmd = false;
         while (dec_out_.pop(oc)) {
             out_w_.worked();
             if (oc.type == OutputCmd::Resume) {
-                if (!out_hold_.load())
+                live_from = oc.order;
+                if (!out_hold_.load() && int32_t(oc.order - pause_at) > 0)
                     paused = false;
                 continue;
             }
@@ -1325,6 +1331,8 @@ void Engine::output_loop()
             consumed = 0;
             if (r->track != kLiveTrack)
                 post(ev);
+            else
+                live_from = 0;
             continue;
         }
         bool want_live = (r->fmt.pad & kLiveFlag) != 0;

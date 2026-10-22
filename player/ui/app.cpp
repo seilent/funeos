@@ -3402,6 +3402,7 @@ bool App::pressed_item() const
 void App::cancel_touch()
 {
     qp_.cancel();
+    jump_.cancel_touch();
     hub_.cancel_touch();
     search_hub_.cancel_touch();
     artist_.cancel_touch();
@@ -3611,6 +3612,8 @@ void App::close_overlay(int64_t now)
 {
     if (over_ == Over::None || over_closing_)
         return;
+    if (over_ == Over::Jump)
+        jump_.stop_scroll();
     over_closing_ = true;
     over_moving_ = true;
     over_start_ = now;
@@ -3913,6 +3916,7 @@ void App::open_track_artists(int64_t now)
 void App::open_search(int64_t now)
 {
     if (over_ == Over::Jump) {
+        jump_.stop_scroll();
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
         full_redraw();
@@ -4276,7 +4280,7 @@ void App::overlay_event(const Event& e, int64_t now)
         }
         if (jump) {
             int was = jump_.focus();
-            jump_.touch_down(e.x, e.y, now);
+            jump_.press(e.x, e.y, now);
             over_dirty_ = over_dirty_ || jump_.focus() != was;
         }
         break;
@@ -4285,8 +4289,8 @@ void App::overlay_event(const Event& e, int64_t now)
             lp_armed_ = false;
             row_lp_ = -1;
         }
-        if (jump && touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y))
-            jump_.cancel(now);
+        if (jump && touch_down_ && jump_.move_touch(e.x, e.y, now))
+            over_dirty_ = true;
         if (!jump && touch_down_ && !row_field() && menu_.scroll_to(touch_first_ + (int)((touch_y_ - e.y) / sz().settingsPitch), now))
             over_dirty_ = true;
         break;
@@ -4298,15 +4302,8 @@ void App::overlay_event(const Event& e, int64_t now)
         if (!touch_down_)
             break;
         touch_down_ = false;
-        int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
-        int64_t slop = tok::touchSlop;
-        if (dx * dx + dy * dy > slop * slop) {
-            jump_.cancel(now);
-            break;
-        }
         if (jump) {
-            jump_.tap(now);
-            int h = jump_.hit(touch_x_, touch_y_);
+            int h = jump_.release(e.x, e.y, now);
             if (h == JumpGrid::kSearch) {
                 open_search(now);
                 break;
@@ -4319,6 +4316,10 @@ void App::overlay_event(const Event& e, int64_t now)
                 close_overlay(now);
             break;
         }
+        int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
+        int64_t slop = tok::touchSlop;
+        if (dx * dx + dy * dy > slop * slop)
+            break;
         int i = menu_.hit(touch_y_);
         bool scrim = menu_.form() == Menu::Dialog ? !menu_.title_hit(touch_x_, touch_y_)
                                                   : touch_y_ < fx_div(fx_int(kPortraitH - menu_.panel_h()), tok::u);
@@ -6665,6 +6666,8 @@ void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done
 
 void App::draw_overlay(int64_t now, Presenter& p)
 {
+    if (over_ == Over::Jump && jump_.advance(now))
+        over_dirty_ = true;
     if (over_ == Over::PullDown) {
         if (!pull_.visible(now)) {
             pull_.dismiss();
@@ -6745,7 +6748,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
             type_step(d, false, now);
         }
     }
-    if (over_ == Over::Jump && !over_dirty_ && jump_.animating(now)) {
+    if (over_ == Over::Jump && !over_dirty_ && !jump_.moving() && jump_.animating(now)) {
         fonts_.begin_frame(-1);
         Canvas lc(layer_[1].surface());
         Rect r = jump_.render_press(lc, fonts_, now);

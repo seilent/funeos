@@ -601,6 +601,7 @@ row_list=(settings:500:row:btnp settings:500:row:eq settings:500:row:sleep999 se
 shot_list+=("${row_list[@]}")
 [[ $board == ap80 ]] && shot_list+=(settings:500:rate:352800:pcm)
 [[ $board == v1 ]] && shot_list+=("${rate_list[@]}" settings:150:rate:705600:dop:swap settings:450:rate:705600:dop:swap)
+[[ $board == v1 ]] && shot_list+=(jump:500:top jump:500:mid jump:500:end jump:500:exit)
 
 lymode_list=(lymode:1000:short lymode:1000:long lymode:1000:cjk lymode:1000:accent lymode:1000:before lymode:1000:none
     lymode:1000:idtag lymode:1000:pending lymode:1000:plain settings:500:editkey:saverlyrics:1

@@ -76,9 +76,16 @@ public:
     Rect render_press(Canvas& c, Fonts& f, int64_t now);
     int hit(fx x, fx y) const;
     bool has(int i) const { return i >= 0 && i < kSectionCount && avail_[i]; }
-    void touch_down(fx x, fx y, int64_t now);
-    void tap(int64_t now) { press_.tap(now); }
-    void cancel(int64_t now) { press_.cancel(now); }
+    void press(fx x, fx y, int64_t now);
+    bool move_touch(fx x, fx y, int64_t now);
+    int release(fx x, fx y, int64_t now);
+    bool advance(int64_t now);
+    bool moving() const { return scroll_.moving(); }
+    bool dragging() const { return drag_; }
+    void stop_scroll();
+    void cancel_touch();
+    pos64 offset() const { return scroll_.pos(); }
+    pos64 limit() const { return scroll_.limit(); }
     void key_down(int64_t now) { press_.key_down(focus_, focus_ != kExit, now); }
     void set_glyphs(GlyphCache* g) { glyphs_ = g; }
     void key_up(int64_t now) { press_.key_up(now); }
@@ -94,11 +101,20 @@ private:
     Rect cell_rect(int i) const;
     void draw_cell(Canvas& c, Fonts& f, int i, int64_t now);
     void draw_search(Canvas& c, int64_t now);
+    bool step_focus(int delta, int64_t now);
+    void set_focus(int i, int64_t now);
+    pos64 offset_for(int i, pos64 off) const;
+    bool in_band(int slot, pos64 off) const;
+    void focus_after_scroll(int64_t now);
 
     GlyphCache* glyphs_ = nullptr;
     bool avail_[kSectionCount] = {};
     int focus_ = -1;
     PressSlots press_;
+    Scroll scroll_;
+    Velocity vel_;
+    bool down_ = false, drag_ = false, caught_ = false;
+    fx down_x_ = 0, down_y_ = 0;
 };
 
 }

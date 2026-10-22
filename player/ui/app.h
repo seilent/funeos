@@ -638,7 +638,7 @@ private:
     bool menu_moving(int64_t now) const
     {
         return ((over_ == Over::Sheet || over_ == Over::Dialog) && menu_.animating(now)) ||
-               (over_ == Over::Jump && jump_.animating(now));
+               (over_ == Over::Jump && (jump_.animating(now) || jump_.moving()));
     }
     bool slot_free() const { return over_ == Over::None || (over_ == Over::Keyboard && !over_moving_); }
     void keyboard_act(Keyboard::Act a, int64_t now);

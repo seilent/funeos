@@ -2050,6 +2050,20 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             acts.push_back({3200, [&](int t) { app.close_overlay(t); }});
             end = 3200 + num(1, 0);
         }
+    } else if (kind == "jump") {
+        std::string how = f.size() > 2 ? f[2] : "top";
+        enter_hub(pivot_of("songs"));
+        acts.push_back({2500, [&app, how](int t) { app.hub().jump(how == "mid" ? 19 : 1, t); }});
+        acts.push_back({2600, [&](int t) { app.open_jump(t); }});
+        int at = 3600;
+        if (how == "end") {
+            at = drag(at, 120, 300, line(120, 300, 120, 0, 10));
+        } else if (how == "exit") {
+            for (int k = 0; k < 3; k++)
+                key(at + 200 * k, Ev::KnobCcw);
+            at += 400;
+        }
+        end = at + num(1, 0);
     } else if (kind == "bd" || kind == "bdt7" || kind == "bdt8" || kind == "bdt10") {
         if (snap)
             shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
@@ -3299,7 +3313,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|follow|followback], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
-                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
+                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], pulldown:MS[:rest|home|bt|wifi|sleep|press:ITEM], toast:MS, eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end or @#NUMBER\n");

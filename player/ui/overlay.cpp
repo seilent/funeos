@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <climits>
 
+#include "../core/gesture.h"
 #include "../lib/util.h"
 #include "accent.h"
 #include "detail.h"
@@ -16,6 +17,16 @@ namespace {
 constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int kSlots = tok::jumpCols >> kFxBits;
 constexpr int kExitCells = tok::jumpExitCells >> kFxBits;
+constexpr int kSlotCount = kSectionCount + kExitCells;
+constexpr int kRows = (kSlotCount + kSlots - 1) / kSlots;
+constexpr fx kPitch = tok::tileS + tok::jumpGap;
+constexpr fx kLeft = (tok::canvasW - kSlots * tok::tileS - (kSlots - 1) * tok::jumpGap) / 2;
+constexpr pos64 kLimit = (pos64)tok::jumpTop + (pos64)(kRows - 1) * kPitch + tok::tileS + tok::edge - tok::canvasH;
+constexpr int ms_of(fx t) { return t >> kFxBits; }
+
+int slot_of(int i) { return i == JumpGrid::kExit ? 0 : i == JumpGrid::kSearch ? 1 : i + kExitCells; }
+
+pos64 row_top(int slot) { return (pos64)tok::jumpTop + (pos64)(slot / kSlots) * kPitch; }
 
 int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
 
@@ -284,6 +295,7 @@ void JumpGrid::open(const bool avail[kSectionCount], int section)
 {
     std::copy(avail, avail + kSectionCount, avail_);
     press_.reset();
+    down_ = drag_ = caught_ = false;
     focus_ = has(section) ? section : -1;
     if (focus_ < 0)
         for (int i = 0; i < kSectionCount; i++)
@@ -291,43 +303,102 @@ void JumpGrid::open(const bool avail[kSectionCount], int section)
                 focus_ = i;
                 break;
             }
+    scroll_.set_limit(kLimit);
+    scroll_.set(offset_for(focus_, 0));
 }
 
 bool JumpGrid::step(int delta, int64_t now)
 {
+    bool moved = step_focus(delta, now);
+    pos64 off = scroll_.target(), to = offset_for(focus_, off);
+    if (drag_ || to == off)
+        return moved;
+    scroll_.animate(now, to, ms_of(tok::motion_scroll), Curve::EaseIn);
+    return true;
+}
+
+bool JumpGrid::step_focus(int delta, int64_t now)
+{
     if (focus_ == kExit && delta > 0) {
-        focus_ = kSearch;
-        press_.focus(kSearch, true, now);
+        set_focus(kSearch, now);
         return true;
     }
     if (focus_ == kSearch && delta < 0) {
-        focus_ = kExit;
-        press_.focus(-1, false, now);
+        set_focus(kExit, now);
         return true;
     }
     for (int i = (focus_ == kSearch ? kExit : focus_) + delta; i >= 0 && i < kSectionCount; i += delta)
         if (avail_[i]) {
-            focus_ = i;
-            press_.focus(i, true, now);
+            set_focus(i, now);
             return true;
         }
     if (delta < 0 && focus_ >= 0) {
-        focus_ = kSearch;
-        press_.focus(kSearch, true, now);
+        set_focus(kSearch, now);
         return true;
     }
     return false;
 }
 
-void JumpGrid::cell_center(int i, fx& x, fx& y) const
+void JumpGrid::set_focus(int i, int64_t now)
 {
-    int slot = i == kSearch ? 1 : i + kExitCells;
-    x = cell_x(slot) + tok::jumpTile / 2;
-    y = cell_y(slot) + tok::jumpTile / 2;
+    focus_ = i;
+    press_.focus(i, i != kExit, now);
 }
 
-void JumpGrid::touch_down(fx x, fx y, int64_t now)
+pos64 JumpGrid::offset_for(int i, pos64 off) const
 {
+    pos64 top = row_top(slot_of(i)), bottom = top + tok::tileS;
+    if (top - off < tok::edge)
+        off = top - tok::edge;
+    else if (bottom - off > tok::canvasH - tok::edge)
+        off = bottom - (tok::canvasH - tok::edge);
+    return std::clamp<pos64>(off, 0, kLimit);
+}
+
+bool JumpGrid::in_band(int slot, pos64 off) const
+{
+    pos64 top = row_top(slot) - off;
+    return top >= tok::edge && top + tok::tileS <= tok::canvasH - tok::edge;
+}
+
+void JumpGrid::focus_after_scroll(int64_t now)
+{
+    pos64 off = scroll_.pos();
+    int fs = slot_of(focus_);
+    if (in_band(fs, off))
+        return;
+    int d = row_top(fs) - off < tok::edge ? 1 : -1;
+    for (int s = d > 0 ? 0 : kSlotCount - 1; s >= 0 && s < kSlotCount; s += d) {
+        if (!in_band(s, off))
+            continue;
+        int i = s == 0 ? kExit : s == 1 ? kSearch : s - kExitCells;
+        if (i == kExit || i == kSearch || avail_[i]) {
+            if (i != focus_)
+                set_focus(i, now);
+            return;
+        }
+    }
+}
+
+void JumpGrid::cell_center(int i, fx& x, fx& y) const
+{
+    int slot = slot_of(i);
+    x = cell_x(slot) + tok::tileS / 2;
+    y = cell_y(slot) + tok::tileS / 2;
+}
+
+void JumpGrid::press(fx x, fx y, int64_t now)
+{
+    caught_ = scroll_.moving();
+    scroll_.stop();
+    down_ = true;
+    drag_ = false;
+    down_x_ = x;
+    down_y_ = y;
+    vel_.clear();
+    vel_.add(now, y);
+    if (caught_)
+        return;
     int h = hit(x, y);
     if (h < 0)
         return;
@@ -335,33 +406,111 @@ void JumpGrid::touch_down(fx x, fx y, int64_t now)
     press_.down(h, now);
 }
 
-fx JumpGrid::cell_x(int slot) const { return tok::edge + (slot % kSlots) * (tok::jumpTile + tok::jumpGap); }
+bool JumpGrid::move_touch(fx x, fx y, int64_t now)
+{
+    if (!down_)
+        return false;
+    vel_.add(now, y);
+    if (drag_) {
+        pos64 was = scroll_.pos();
+        int f = focus_;
+        scroll_.drag(y);
+        focus_after_scroll(now);
+        return scroll_.pos() != was || focus_ != f;
+    }
+    int64_t dx = (int64_t)x - down_x_, dy = (int64_t)y - down_y_;
+    int64_t slop = tok::touchSlop;
+    if (dx * dx + dy * dy <= slop * slop)
+        return false;
+    press_.cancel(now);
+    if (axis_of(dx, dy) == Axis::Horizontal) {
+        down_ = false;
+        return false;
+    }
+    drag_ = true;
+    scroll_.begin(y);
+    return false;
+}
 
-fx JumpGrid::cell_y(int slot) const { return tok::jumpTop + (slot / kSlots) * (tok::jumpTile + tok::jumpGap); }
+int JumpGrid::release(fx x, fx y, int64_t now)
+{
+    if (!down_)
+        return -2;
+    down_ = false;
+    vel_.add(now, y);
+    if (drag_) {
+        drag_ = false;
+        scroll_.release(now, vel_.per_s());
+        return -2;
+    }
+    int64_t dx = (int64_t)x - down_x_, dy = (int64_t)y - down_y_;
+    int64_t slop = tok::touchSlop;
+    if (caught_ || dx * dx + dy * dy > slop * slop) {
+        press_.cancel(now);
+        return -2;
+    }
+    press_.tap(now);
+    return hit(down_x_, down_y_);
+}
+
+bool JumpGrid::advance(int64_t now)
+{
+    if (!scroll_.moving())
+        return false;
+    bool fl = scroll_.flinging();
+    pos64 was = scroll_.pos();
+    int f = focus_;
+    scroll_.step(now);
+    if (fl)
+        focus_after_scroll(now);
+    return scroll_.pos() != was || focus_ != f;
+}
+
+void JumpGrid::stop_scroll()
+{
+    scroll_.stop();
+    down_ = drag_ = false;
+}
+
+void JumpGrid::cancel_touch()
+{
+    stop_scroll();
+    caught_ = false;
+    press_.drop();
+}
+
+fx JumpGrid::cell_x(int slot) const { return kLeft + (slot % kSlots) * kPitch; }
+
+fx JumpGrid::cell_y(int slot) const { return (fx)(row_top(slot) - scroll_.pos()); }
 
 Rect JumpGrid::render(Canvas& c, Fonts& f, int64_t now)
 {
     c.set_clip(kScreen);
     c.fill(kScreen, tok::color_bg);
-    int tile = px(tok::jumpTile);
-    TextStyle es = role::overlayLabel.style();
-    int ey = px(tok::jumpTop);
-    int ebase = ey + (tile - f.ascent(es.px) - f.descent(es.px)) / 2 + f.ascent(es.px);
-    f.draw(c, es, "exit", to64(tok::edge), ebase, kWhite, alpha256(focus_ == -1 ? tok::alpha_full : role::overlayLabel.alpha));
-    if (focus_ == -1) {
-        int bx = px(tok::edge - tok::focus_barOffset);
-        c.fill({bx, ey, bx + px(tok::focus_barWidth), ey + tile}, kWhite);
+    Rect e = cell_rect(kExit);
+    if (e.y1 > 0) {
+        TextStyle es = role::jumpExit.style();
+        int ebase = e.y0 + (e.y1 - e.y0 - f.ascent(es.px) - f.descent(es.px)) / 2 + f.ascent(es.px);
+        f.draw(c, es, "exit", to64(tok::edge), ebase, kWhite, alpha256(focus_ == kExit ? tok::alpha_full : role::jumpExit.alpha));
+        if (focus_ == kExit) {
+            int bx = px(tok::edge - tok::focus_barOffset);
+            c.fill({bx, e.y0, bx + px(tok::focus_barWidth), e.y1}, kWhite);
+        }
     }
-    draw_search(c, now);
-    for (int i = 0; i < kSectionCount; i++)
-        draw_cell(c, f, i, now);
+    if (cell_rect(kSearch).y1 > 0)
+        draw_search(c, now);
+    for (int i = 0; i < kSectionCount; i++) {
+        Rect t = cell_rect(i);
+        if (t.y1 > 0 && t.y0 < kPortraitH)
+            draw_cell(c, f, i, now);
+    }
     return kScreen;
 }
 
 Rect JumpGrid::cell_rect(int i) const
 {
-    int slot = i == kSearch ? 1 : i + kExitCells;
-    int tile = px(tok::jumpTile), x = px(cell_x(slot)), y = px(cell_y(slot));
+    int slot = slot_of(i);
+    int tile = px(tok::tileS), x = px(cell_x(slot)), y = px(cell_y(slot));
     return {x, y, x + tile, y + tile};
 }
 
@@ -398,7 +547,7 @@ void JumpGrid::draw_cell(Canvas& c, Fonts& f, int i, int64_t now)
     Zoom z = tile_zoom(t, press_.draw(i, now));
     if (z.on())
         c.frame_aa(Rect64::of(t, z), Rect64::of(t.grow(-bw), z), kWhite, ba);
-    else
+    else if (avail_[i])
         border(c, t, bw, kWhite, ba);
     TextStyle ls = role::letterGlyph.style();
     const char* l = section_letter(i);
@@ -416,7 +565,9 @@ Rect JumpGrid::render_press(Canvas& c, Fonts& f, int64_t now)
     for (int i : {press_.on.item, press_.back.item}) {
         if (i < 0)
             continue;
-        Rect r = cell_rect(i).grow(1);
+        Rect r = cell_rect(i).grow(1).intersect(kScreen);
+        if (r.empty())
+            continue;
         c.set_clip(r);
         c.fill(r, tok::color_bg);
         if (i == kSearch)
@@ -431,20 +582,19 @@ Rect JumpGrid::render_press(Canvas& c, Fonts& f, int64_t now)
 
 int JumpGrid::hit(fx x, fx y) const
 {
-    for (int slot = 0; slot < kSectionCount + kExitCells; slot++) {
-        if (slot > 1 && slot < kExitCells)
-            continue;
-        fx x0 = cell_x(slot), y0 = cell_y(slot);
-        if (x >= x0 && x < x0 + tok::jumpTile && y >= y0 && y < y0 + tok::jumpTile) {
-            if (slot == 0)
-                return kExit;
-            if (slot == 1)
-                return kSearch;
-            int i = slot - kExitCells;
-            return avail_[i] ? i : -2;
-        }
-    }
-    return -2;
+    pos64 cx = (pos64)x - (kLeft - tok::jumpGap / 2);
+    pos64 cy = (pos64)y + scroll_.pos() - (tok::jumpTop - tok::jumpGap / 2);
+    if (cx < 0 || cy < 0)
+        return -2;
+    int col = (int)(cx / kPitch), row = (int)(cy / kPitch), slot = row * kSlots + col;
+    if (col >= kSlots || slot >= kSlotCount)
+        return -2;
+    if (slot == 0)
+        return kExit;
+    if (slot == 1)
+        return kSearch;
+    int i = slot - kExitCells;
+    return avail_[i] ? i : -2;
 }
 
 }

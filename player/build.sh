@@ -150,7 +150,7 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp b
     core/clock.cpp core/log.cpp core/markers.cpp
     core/gesture.cpp core/scroll.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp
     gfx/warp.cpp lib/arena.cpp lib/art.cpp lib/artstore.cpp lib/cards.cpp lib/cue.cpp lib/index.cpp lib/library.cpp lib/lrc.cpp lib/lrcstore.cpp
-    lib/m3u.cpp lib/persist.cpp lib/playlists.cpp lib/ogg.cpp lib/scan.cpp lib/search.cpp lib/section.cpp lib/tags.cpp lib/util.cpp
+    lib/m3u.cpp lib/persist.cpp lib/playlists.cpp lib/playlog.cpp lib/ogg.cpp lib/scan.cpp lib/search.cpp lib/section.cpp lib/tags.cpp lib/util.cpp
     sys/backlight.cpp sys/battery.cpp sys/carddir.cpp sys/fat.cpp sys/led.cpp sys/memgate.cpp sys/rtc.cpp sys/sd.cpp sys/sleep.cpp
     sys/sleeprun.cpp sys/sys.cpp sys/mtp.cpp sys/uac.cpp lib/folders.cpp app/readers.cpp
     link/library.cpp ui/linklib.cpp
@@ -164,7 +164,7 @@ tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp
     tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp tests/cue_test.cpp tests/link_test.cpp tests/art_test.cpp
     tests/linkset_test.cpp tests/linklib_test.cpp tests/kbd_test.cpp tests/wifi_test.cpp tests/sleep_test.cpp
     tests/dsp_test.cpp tests/led_test.cpp tests/search_test.cpp tests/fat_test.cpp tests/usbdac_test.cpp
-    tests/cards_test.cpp tests/gesture_test.cpp tests/jack_test.cpp)
+    tests/cards_test.cpp tests/gesture_test.cpp tests/jack_test.cpp tests/playlog_test.cpp)
 tools=(tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp tools/fatck.cpp tools/syncfs.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none

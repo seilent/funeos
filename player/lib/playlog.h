@@ -1,0 +1,112 @@
+#pragma once
+#include <atomic>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace fd {
+
+class Persist;
+
+constexpr const char* kPlayLogFile = "playlog.bin";
+constexpr size_t kPlayLogEntries = 1000;
+constexpr size_t kPlayLogBytes = 256 * 1024;
+constexpr size_t kPlayTextMax = 1024;
+constexpr int64_t kPlayLogRetryMs = 30000;
+constexpr int64_t kPlayLogRetryMaxMs = 600000;
+
+struct PlayEntry {
+    uint32_t seq = 0;
+    bool timed = false, has_zone = false, live_seen = false;
+    int64_t start_local_s = 0;
+    int32_t zone_s = 0;
+    uint32_t played_ms = 0, dur_ms = 0;
+    uint64_t track = 0;
+    uint16_t track_no = 0;
+    std::string title, artist, album, album_artist, card;
+    std::vector<std::string> artists, mbids;
+    int64_t boot_open = -1;
+    bool this_boot = false;
+    uint32_t stamp = 0;
+};
+
+std::vector<uint8_t> play_record(const PlayEntry& e);
+bool play_parse(const uint8_t* p, size_t n, PlayEntry& e);
+
+enum class PlayAck : uint8_t { Ok, BadValue, WrongLog };
+
+struct PlayLogIo {
+    std::function<ssize_t(int, const void*, size_t)> write;
+    std::function<bool(const std::string&, const std::vector<uint8_t>&)> rewrite;
+};
+
+class PlayLog {
+public:
+    PlayLog();
+    ~PlayLog();
+    PlayLog(const PlayLog&) = delete;
+    PlayLog& operator=(const PlayLog&) = delete;
+
+    void attach(Persist* p, const std::string& path, const char* name = "play log");
+    void set_io(PlayLogIo io) { io_ = std::move(io); }
+    void set_caps(size_t entries, size_t bytes)
+    {
+        cap_entries_ = entries;
+        cap_bytes_ = bytes;
+    }
+    void load();
+    uint32_t append(PlayEntry e);
+    void tick(int64_t now);
+    int64_t due(int64_t now) const;
+    void clock_set(int64_t wall_s, int64_t boot_ms, bool has_zone, int32_t zone);
+    void zone(bool has, int32_t zone);
+    bool has_zone() const { return zone_known_; }
+    int32_t zone_s() const { return zone_; }
+
+    uint64_t id() const { return id_; }
+    size_t served_count() const;
+    uint32_t durable() const { return durable_->load(); }
+    bool served(const PlayEntry& e) const;
+    uint32_t newest() const;
+    uint32_t first() const;
+    const std::deque<PlayEntry>& entries() const { return entries_; }
+    PlayAck ack(uint64_t log, uint32_t up_to);
+    void drop(const std::vector<uint32_t>& seqs);
+    const std::vector<uint8_t>& meta() const { return meta_; }
+    void set_meta(std::vector<uint8_t> m);
+    size_t file_bytes() const { return bytes_; }
+    bool rewriting() const { return job_ != 0; }
+
+private:
+    struct Disk {
+        int64_t size = -1;
+    };
+    std::vector<uint8_t> header() const;
+    std::vector<uint8_t> image(uint32_t& newest) const;
+    void want_rewrite() { want_ = true; }
+    void cap();
+    void new_log();
+
+    Persist* persist_ = nullptr;
+    std::string path_, name_ = "play log";
+    PlayLogIo io_;
+    size_t cap_entries_ = kPlayLogEntries, cap_bytes_ = kPlayLogBytes;
+    uint64_t id_ = 0;
+    uint32_t next_ = 1, gen_ = 0;
+    bool zone_known_ = false;
+    int32_t zone_ = 0;
+    std::vector<uint8_t> meta_;
+    std::deque<PlayEntry> entries_;
+    size_t bytes_ = 0;
+    bool want_ = false, failing_ = false;
+    uint64_t job_ = 0;
+    int64_t retry_at_ = -1, retry_ms_ = kPlayLogRetryMs;
+    std::shared_ptr<Disk> disk_;
+    std::shared_ptr<std::atomic<uint32_t>> durable_, landed_;
+    std::shared_ptr<std::atomic<bool>> dirty_, ok_;
+};
+
+}

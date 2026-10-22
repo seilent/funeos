@@ -1,0 +1,467 @@
+#include "playlog.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <fcntl.h>
+#include <unistd.h>
+
+#include "persist.h"
+#include "util.h"
+
+namespace fd {
+
+namespace {
+
+constexpr char kMagic[8] = {'F', 'D', 'P', 'L', 'O', 'G', '1', 0};
+constexpr size_t kHeadFixed = 8 + 8 + 4 + 4 + 4 + 1 + 4;
+constexpr size_t kReadCap = 4u << 20;
+constexpr size_t kRecordMax = 1u << 20;
+constexpr int64_t kJobPollMs = 1000;
+
+template <class T> void put(std::vector<uint8_t>& out, const T& v)
+{
+    const uint8_t* p = (const uint8_t*)&v;
+    out.insert(out.end(), p, p + sizeof v);
+}
+
+void put_str(std::vector<uint8_t>& out, const std::string& s)
+{
+    put(out, (uint32_t)s.size());
+    out.insert(out.end(), s.begin(), s.end());
+}
+
+struct Cursor {
+    const uint8_t* p;
+    size_t n, at = 0;
+    bool ok = true;
+
+    template <class T> T get()
+    {
+        T v{};
+        if (!ok || n - at < sizeof v) {
+            ok = false;
+            return v;
+        }
+        memcpy(&v, p + at, sizeof v);
+        at += sizeof v;
+        return v;
+    }
+    std::string str()
+    {
+        uint32_t len = get<uint32_t>();
+        if (!ok || n - at < len) {
+            ok = false;
+            return {};
+        }
+        std::string s((const char*)p + at, len);
+        at += len;
+        return s;
+    }
+};
+
+uint64_t random_id()
+{
+    uint64_t v = 0;
+    int fd = ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        if (::read(fd, &v, sizeof v) != (ssize_t)sizeof v)
+            v = 0;
+        ::close(fd);
+    }
+    if (!v) {
+        timespec t;
+        clock_gettime(CLOCK_REALTIME, &t);
+        v = hash64(std::to_string(t.tv_sec) + "." + std::to_string(t.tv_nsec), (uint64_t)getpid());
+    }
+    return v ? v : 1;
+}
+
+}
+
+std::vector<uint8_t> play_record(const PlayEntry& e)
+{
+    std::vector<uint8_t> b;
+    put(b, e.seq);
+    put(b, (uint8_t)((e.timed ? 1 : 0) | (e.has_zone ? 2 : 0) | (e.live_seen ? 4 : 0)));
+    put(b, e.start_local_s);
+    put(b, e.zone_s);
+    put(b, e.played_ms);
+    put(b, e.dur_ms);
+    put(b, e.track);
+    put(b, e.track_no);
+    for (const std::string* s : {&e.title, &e.artist, &e.album, &e.album_artist, &e.card})
+        put_str(b, *s);
+    for (const std::vector<std::string>* v : {&e.artists, &e.mbids}) {
+        put(b, (uint32_t)v->size());
+        for (const std::string& s : *v)
+            put_str(b, s);
+    }
+    std::vector<uint8_t> out;
+    put(out, (uint32_t)b.size());
+    out.insert(out.end(), b.begin(), b.end());
+    put(out, crc32(b.data(), b.size()));
+    return out;
+}
+
+bool play_parse(const uint8_t* p, size_t n, PlayEntry& e)
+{
+    Cursor c{p, n};
+    e = PlayEntry();
+    e.seq = c.get<uint32_t>();
+    uint8_t f = c.get<uint8_t>();
+    e.timed = f & 1;
+    e.has_zone = f & 2;
+    e.live_seen = f & 4;
+    e.start_local_s = c.get<int64_t>();
+    e.zone_s = c.get<int32_t>();
+    e.played_ms = c.get<uint32_t>();
+    e.dur_ms = c.get<uint32_t>();
+    e.track = c.get<uint64_t>();
+    e.track_no = c.get<uint16_t>();
+    for (std::string* s : {&e.title, &e.artist, &e.album, &e.album_artist, &e.card})
+        *s = c.str();
+    for (std::vector<std::string>* v : {&e.artists, &e.mbids}) {
+        uint32_t k = c.get<uint32_t>();
+        for (uint32_t i = 0; c.ok && i < k; i++)
+            v->push_back(c.str());
+    }
+    return c.ok && c.at == n;
+}
+
+PlayLog::PlayLog()
+    : disk_(std::make_shared<Disk>()), durable_(std::make_shared<std::atomic<uint32_t>>(0)),
+      landed_(std::make_shared<std::atomic<uint32_t>>(0)), dirty_(std::make_shared<std::atomic<bool>>(false)),
+      ok_(std::make_shared<std::atomic<bool>>(false))
+{
+}
+
+PlayLog::~PlayLog() {}
+
+void PlayLog::attach(Persist* p, const std::string& path, const char* name)
+{
+    persist_ = p;
+    path_ = path;
+    name_ = name;
+}
+
+void PlayLog::new_log()
+{
+    id_ = random_id();
+    next_ = 1;
+    entries_.clear();
+    disk_->size = -1;
+    dirty_->store(true);
+    durable_->store(0);
+    want_rewrite();
+}
+
+void PlayLog::load()
+{
+    entries_.clear();
+    meta_.clear();
+    zone_known_ = false;
+    zone_ = 0;
+    std::vector<uint8_t> in;
+    bool have = !path_.empty() && read_file(path_, in, kReadCap);
+    size_t at = 0;
+    uint32_t first = 0, next = 0;
+    bool head = have && in.size() >= kHeadFixed + 4 && memcmp(in.data(), kMagic, 8) == 0;
+    if (head) {
+        Cursor c{in.data(), in.size()};
+        c.at = 8;
+        id_ = c.get<uint64_t>();
+        first = c.get<uint32_t>();
+        next = c.get<uint32_t>();
+        zone_ = c.get<int32_t>();
+        zone_known_ = c.get<uint8_t>() != 0;
+        uint32_t ml = c.get<uint32_t>();
+        head = c.ok && in.size() - c.at >= (size_t)ml + 4 && id_ != 0 && first != 0 && next >= first;
+        if (head) {
+            meta_.assign(in.begin() + (long)c.at, in.begin() + (long)(c.at + ml));
+            c.at += ml;
+            uint32_t crc;
+            memcpy(&crc, in.data() + c.at, 4);
+            head = crc == crc32(in.data(), c.at);
+            at = c.at + 4;
+        }
+    }
+    if (!head) {
+        if (have)
+            fprintf(stderr, "funeos: %s header bad, a new log starts\n", name_.c_str());
+        zone_known_ = false;
+        zone_ = 0;
+        meta_.clear();
+        new_log();
+        bytes_ = header().size();
+        return;
+    }
+    uint32_t low = first;
+    while (in.size() - at >= 8) {
+        uint32_t len;
+        memcpy(&len, in.data() + at, 4);
+        if (len > kRecordMax || in.size() - at - 8 < len)
+            break;
+        uint32_t crc;
+        memcpy(&crc, in.data() + at + 4 + len, 4);
+        PlayEntry e;
+        if (crc != crc32(in.data() + at + 4, len) || !play_parse(in.data() + at + 4, len, e) || e.seq < low)
+            break;
+        low = e.seq + 1;
+        entries_.push_back(std::move(e));
+        at += 8 + len;
+    }
+    next_ = std::max(next, low);
+    durable_->store(next_ - 1);
+    if (at != in.size()) {
+        fprintf(stderr, "funeos: %s cut at byte %zu of %zu, %zu entries kept\n", name_.c_str(), at, in.size(),
+                entries_.size());
+        disk_->size = -1;
+        dirty_->store(true);
+        want_rewrite();
+    } else {
+        disk_->size = (int64_t)in.size();
+        dirty_->store(false);
+    }
+    bytes_ = at;
+    cap();
+}
+
+std::vector<uint8_t> PlayLog::header() const
+{
+    std::vector<uint8_t> h(kMagic, kMagic + 8);
+    put(h, id_);
+    put(h, entries_.empty() ? next_ : entries_.front().seq);
+    put(h, next_);
+    put(h, zone_);
+    put(h, (uint8_t)(zone_known_ ? 1 : 0));
+    put(h, (uint32_t)meta_.size());
+    h.insert(h.end(), meta_.begin(), meta_.end());
+    put(h, crc32(h.data(), h.size()));
+    return h;
+}
+
+std::vector<uint8_t> PlayLog::image(uint32_t& newest) const
+{
+    std::vector<uint8_t> out = header();
+    for (const PlayEntry& e : entries_) {
+        std::vector<uint8_t> r = play_record(e);
+        out.insert(out.end(), r.begin(), r.end());
+    }
+    newest = next_ - 1;
+    return out;
+}
+
+void PlayLog::cap()
+{
+    if (entries_.size() <= cap_entries_ && bytes_ <= cap_bytes_)
+        return;
+    size_t drop = std::max<size_t>(1, entries_.size() / 10);
+    while (entries_.size() > cap_entries_ + drop)
+        drop++;
+    entries_.erase(entries_.begin(), entries_.begin() + (long)std::min(drop, entries_.size()));
+    bytes_ = header().size();
+    for (const PlayEntry& e : entries_)
+        bytes_ += play_record(e).size();
+    fprintf(stderr, "funeos: %s full, the oldest %zu entries dropped\n", name_.c_str(), drop);
+    want_rewrite();
+}
+
+uint32_t PlayLog::append(PlayEntry e)
+{
+    e.seq = next_++;
+    e.stamp = 0;
+    std::vector<uint8_t> rec = play_record(e);
+    bytes_ += rec.size();
+    entries_.push_back(std::move(e));
+    uint32_t seq = entries_.back().seq;
+    auto job = [rec = std::move(rec), seq, path = path_, io = io_, disk = disk_, durable = durable_,
+                dirty = dirty_]() {
+        if (dirty->load())
+            return;
+        int fd = ::open(path.c_str(), O_WRONLY | O_CLOEXEC);
+        bool ok = fd >= 0 && disk->size >= 0 && lseek(fd, 0, SEEK_END) == (off_t)disk->size;
+        if (ok) {
+            ssize_t n = io.write ? io.write(fd, rec.data(), rec.size()) : ::write(fd, rec.data(), rec.size());
+            ok = n == (ssize_t)rec.size() && fdatasync(fd) == 0;
+            if (!ok && ftruncate(fd, (off_t)disk->size) != 0)
+                disk->size = -1;
+        }
+        if (fd >= 0)
+            ::close(fd);
+        if (!ok) {
+            dirty->store(true);
+            return;
+        }
+        disk->size += (int64_t)rec.size();
+        if (durable->load() < seq)
+            durable->store(seq);
+    };
+    if (persist_)
+        persist_->call(std::move(job));
+    else
+        job();
+    cap();
+    return seq;
+}
+
+void PlayLog::tick(int64_t now)
+{
+    if (job_ && (!persist_ || persist_->done_below() > job_)) {
+        job_ = 0;
+        if (ok_->load()) {
+            if (failing_)
+                fprintf(stderr, "funeos: %s written again\n", name_.c_str());
+            failing_ = false;
+            retry_ms_ = kPlayLogRetryMs;
+            retry_at_ = -1;
+        } else {
+            if (!failing_)
+                fprintf(stderr, "funeos: %s write failed, retry in %lld s\n", name_.c_str(),
+                        (long long)(retry_ms_ / 1000));
+            failing_ = true;
+            retry_at_ = now + retry_ms_;
+            retry_ms_ = std::min(retry_ms_ * 2, kPlayLogRetryMaxMs);
+            want_ = true;
+        }
+    }
+    if (dirty_->load() && !job_)
+        want_ = true;
+    if (!want_ || job_ || path_.empty() || (retry_at_ >= 0 && now < retry_at_))
+        return;
+    want_ = false;
+    uint32_t newest;
+    std::vector<uint8_t> img = image(newest);
+    bytes_ = img.size();
+    ok_->store(false);
+    auto job = [img = std::move(img), newest, gen = gen_, path = path_, io = io_, disk = disk_, durable = durable_,
+                landed = landed_, dirty = dirty_, ok = ok_]() {
+        bool done;
+        if (io.rewrite) {
+            done = io.rewrite(path, img);
+        } else {
+            errno = 0;
+            done = mkdirs(dir_of(path)) && write_atomic(path, img.data(), img.size());
+        }
+        if (!done) {
+            ok->store(false);
+            return;
+        }
+        disk->size = (int64_t)img.size();
+        if (durable->load() < newest)
+            durable->store(newest);
+        if (landed->load() < gen)
+            landed->store(gen);
+        dirty->store(false);
+        ok->store(true);
+    };
+    if (persist_) {
+        job_ = persist_->call(std::move(job));
+    } else {
+        job();
+        job_ = 1;
+        tick(now);
+    }
+}
+
+int64_t PlayLog::due(int64_t now) const
+{
+    if (job_)
+        return now + kJobPollMs;
+    if (want_ || dirty_->load())
+        return retry_at_ >= 0 ? std::max(now, retry_at_) : now;
+    return -1;
+}
+
+void PlayLog::zone(bool has, int32_t z)
+{
+    if (has == zone_known_ && (!has || z == zone_))
+        return;
+    zone_known_ = has;
+    zone_ = has ? z : 0;
+    want_rewrite();
+}
+
+void PlayLog::clock_set(int64_t wall_s, int64_t boot_ms, bool has_zone, int32_t z)
+{
+    zone(has_zone, z);
+    uint32_t stamp = 0;
+    for (PlayEntry& e : entries_) {
+        if (!e.this_boot || e.timed || e.boot_open < 0)
+            continue;
+        if (!stamp)
+            stamp = ++gen_;
+        e.timed = true;
+        e.start_local_s = wall_s - (boot_ms - e.boot_open) / 1000;
+        e.has_zone = has_zone;
+        e.zone_s = has_zone ? z : 0;
+        e.stamp = stamp;
+    }
+    if (stamp)
+        want_rewrite();
+}
+
+size_t PlayLog::served_count() const
+{
+    uint32_t d = durable_->load(), l = landed_->load();
+    size_t n = 0;
+    for (const PlayEntry& x : entries_) {
+        if (x.seq > d || (x.this_boot && (!x.timed || x.stamp > l)))
+            break;
+        n++;
+    }
+    return n;
+}
+
+bool PlayLog::served(const PlayEntry& e) const
+{
+    size_t n = served_count();
+    return n && e.seq >= entries_.front().seq && e.seq <= entries_[n - 1].seq;
+}
+
+uint32_t PlayLog::newest() const
+{
+    size_t n = served_count();
+    return n ? entries_[n - 1].seq : 0;
+}
+
+uint32_t PlayLog::first() const { return newest() ? entries_.front().seq : 0; }
+
+PlayAck PlayLog::ack(uint64_t log, uint32_t up_to)
+{
+    if (log != id_)
+        return PlayAck::WrongLog;
+    uint32_t low = entries_.empty() ? next_ : entries_.front().seq, top = newest();
+    if (up_to < low)
+        return PlayAck::Ok;
+    if (!top || up_to > top)
+        return PlayAck::BadValue;
+    while (!entries_.empty() && entries_.front().seq <= up_to)
+        entries_.pop_front();
+    want_rewrite();
+    return PlayAck::Ok;
+}
+
+void PlayLog::drop(const std::vector<uint32_t>& seqs)
+{
+    size_t n = entries_.size();
+    entries_.erase(std::remove_if(entries_.begin(), entries_.end(),
+                                  [&](const PlayEntry& e) {
+                                      return std::find(seqs.begin(), seqs.end(), e.seq) != seqs.end();
+                                  }),
+                   entries_.end());
+    if (entries_.size() != n)
+        want_rewrite();
+}
+
+void PlayLog::set_meta(std::vector<uint8_t> m)
+{
+    if (m == meta_)
+        return;
+    meta_ = std::move(m);
+    want_rewrite();
+}
+
+}

@@ -640,9 +640,10 @@ inline constexpr Token kTokens[] = {
     {"wifi.levelMid", "-70", "dbm", -4587520},
     {"gesture.swipe", "45", "u", 2949120},
     {"gesture.edge", "16", "u", 1048576},
+    {"gesture.edgeRight", "22", "u", 1441792},
     {"gesture.bottom", "14", "u", 917504},
 };
-inline constexpr int kTokenCount = 627;
+inline constexpr int kTokenCount = 628;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -1270,7 +1271,8 @@ inline constexpr int32_t wifi_levelHigh = (int32_t)kTokens[622].num;
 inline constexpr int32_t wifi_levelMid = (int32_t)kTokens[623].num;
 inline constexpr int32_t gesture_swipe = (int32_t)kTokens[624].num;
 inline constexpr int32_t gesture_edge = (int32_t)kTokens[625].num;
-inline constexpr int32_t gesture_bottom = (int32_t)kTokens[626].num;
+inline constexpr int32_t gesture_edgeRight = (int32_t)kTokens[626].num;
+inline constexpr int32_t gesture_bottom = (int32_t)kTokens[627].num;
 
 }
 #endif

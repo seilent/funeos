@@ -31,7 +31,7 @@ Swipe swipe_up_of(int64_t dx, int64_t dy)
     return Swipe::Up;
 }
 
-void Gesture::arm(fx x, fx y, bool edge, bool bottom)
+void Gesture::arm(fx x, fx y, Edge edge, bool bottom)
 {
     state_ = State::Pending;
     x0_ = x;

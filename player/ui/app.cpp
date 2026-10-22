@@ -7395,8 +7395,12 @@ void App::swipe_watch(const Event& e, int64_t now)
     if (e.kind == Ev::TouchDown) {
         pan_end(false, now);
         swipe_.reset();
-        bool edge = e.x < tok::gesture_edge && edge_ok();
-        if (!swipe_seen_ || pd_arm_ || !page_settled() || !(swipe_ok() || edge) ||
+        Gesture::Edge edge = Gesture::Edge::None;
+        if (edge_ok() && e.x < tok::gesture_edge)
+            edge = Gesture::Edge::Left;
+        else if (edge_ok() && e.x >= tok::canvasW - tok::gesture_edgeRight)
+            edge = Gesture::Edge::Right;
+        if (!swipe_seen_ || pd_arm_ || !page_settled() || !(swipe_ok() || edge != Gesture::Edge::None) ||
             (phase_ == Phase::Np && np_.seek_band_hit(e.x, e.y)))
             return;
         bool bottom = phase_ == Phase::Np && e.y >= tok::canvasH - tok::gesture_bottom && !np_.lyrics_shown();
@@ -7412,7 +7416,7 @@ void App::swipe_watch(const Event& e, int64_t now)
         swipe_.cancel();
     if (e.kind == Ev::TouchMove) {
         if (swipe_.move(e.x, e.y)) {
-            if (!swipe_ok() && !(swipe_.edge() && edge_ok()))
+            if (!swipe_ok() && !(swipe_.edge() != Gesture::Edge::None && edge_ok()))
                 swipe_.cancel();
             else if (phase_ == Phase::Home && swipe_.state() == Gesture::State::Horizontal &&
                      (qp_front_ ? e.x < swipe_x_ : e.x > swipe_x_))
@@ -7423,7 +7427,9 @@ void App::swipe_watch(const Event& e, int64_t now)
         return;
     }
     Swipe s = swipe_.up(e.x, e.y);
-    bool back = swipe_.edge() && s == Swipe::Right && edge_ok();
+    bool back = ((swipe_.edge() == Gesture::Edge::Left && s == Swipe::Right) ||
+                 (swipe_.edge() == Gesture::Edge::Right && s == Swipe::Left)) &&
+                edge_ok();
     bool ok = s != Swipe::None && over_ == Over::None && !saver_touch_ && page_settled() && phase_ == swipe_phase_ &&
               np_.variant() == swipe_variant_ && qp_front_ == swipe_qp_ && turns_ == swipe_turns_ &&
               (back || swipe_ok());

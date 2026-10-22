@@ -50,10 +50,11 @@ const char* note_name(SdNote n)
 }
 
 Sys::Sys(const std::string& root, const std::string& run_dir, const std::string& dev_dir, const std::string& data_dir,
-         SysOps& ops, SysReaders& r)
+         SysOps& ops, SysReaders& r, ChargeOps* charge)
     : r_(r), ops_(ops), sd_(SdPaths::at(root, run_dir, data_dir), ops, *this), mtp_(MtpPaths::at(root, run_dir), ops),
       usb_(UsbPaths::at(root, run_dir, dev_dir), sd_, ops, &mtp_),
-      batt_(BatteryPaths::at(root, dev_dir)), upt_path_(root + board::kMount + "/" + board::kUpdateFile)
+      batt_(BatteryPaths::at(root, dev_dir)), axp_(root + board::kAxpReg, root + board::kAxpVoltage),
+      charge_(charge ? *charge : axp_), upt_path_(root + board::kMount + "/" + board::kUpdateFile)
 {
 }
 
@@ -63,6 +64,9 @@ void Sys::start(int64_t now)
 {
     batt_.start(now);
     batt_.poll(now);
+    cable_ = cable();
+    if (*board::kAxpReg)
+        charge_.start(cable_);
     std::string rel = trim(read_small(sd_.paths().release));
     ::unlink(sd_.paths().release.c_str());
     sd_.reconcile();
@@ -164,8 +168,21 @@ void Sys::dispatch(const Uevent& e)
 {
     if (e.subsystem == "block")
         sd_.uevent(e);
-    else if (e.subsystem == "power_supply")
+    else if (e.subsystem == "power_supply") {
         batt_.read();
+        if (charge_.active())
+            charge_cable();
+    }
+}
+
+bool Sys::charge_cable()
+{
+    bool c = cable();
+    if (c == cable_)
+        return false;
+    cable_ = c;
+    charge_.cable(c);
+    return true;
 }
 
 void Sys::on_uevent()
@@ -210,7 +227,7 @@ void Sys::collect()
 
 bool Sys::battery_ok() const
 {
-    return batt_.capacity() >= update_battery_min() || batt_.charging() || batt_.external();
+    return batt_.capacity() >= update_battery_min() || charging() || batt_.external();
 }
 
 void Sys::update_note(UpdateNote n, const char* why)
@@ -294,8 +311,12 @@ void Sys::tick(int64_t now)
         sd_.check();
         mtp_card();
         usb_.poll();
-        if (polls_++ % 5 == 0)
+        bool changed = charge_.active() && charge_cable();
+        if (polls_++ % 5 == 0) {
             batt_.poll(now);
+            if (!changed && cable_)
+                charge_.poll(true);
+        }
     }
     mtp_events(now);
     collect();

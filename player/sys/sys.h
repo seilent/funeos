@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "battery.h"
+#include "charge.h"
 #include "sd.h"
 #include "uevent.h"
 #include "update.h"
@@ -65,7 +66,7 @@ enum class PowerOff { Started, NeedConfirm, Refused };
 class Sys : private SdHooks {
 public:
     Sys(const std::string& root, const std::string& run_dir, const std::string& dev_dir, const std::string& data_dir,
-        SysOps& ops, SysReaders& r);
+        SysOps& ops, SysReaders& r, ChargeOps* charge = nullptr);
     bool open();
     int fd() const { return sock_.fd(); }
     void start(int64_t now_ms);
@@ -137,13 +138,22 @@ public:
     bool recovery_wanted() const { return recovery_; }
     bool power_repair() const { return !battery_off_ && !recovery_ && battery_ok(); }
     int battery_capacity() const { return batt_.capacity(); }
-    bool charging() const { return batt_.charging(); }
-    bool charging_now() const { return batt_.charging_now(); }
+    bool charging() const { return batt_.charging() || charge_full(); }
+    bool charging_now() const { return batt_.charging_now() && !charge_full(); }
     bool external_power() const { return batt_.external(); }
     bool cable() const { return batt_.cable() || !usb_.unplugged(); }
     bool battery_ok() const;
+    void dispatch(const Uevent& e);
+    bool charge_available() const { return charge_.available(); }
+    void set_charge_limit(bool on)
+    {
+        cable_ = cable();
+        charge_.set(on, cable_);
+    }
 
 private:
+    bool charge_full() const { return charge_.done() && cable_ && cable(); }
+    bool charge_cable();
     void hold(HoldKind k) override
     {
         upt_.cancel();
@@ -165,7 +175,6 @@ private:
     void card_mounted(const std::string& names, bool canonical) override { r_.card_mounted(names, canonical); }
     void card_formatted(const FatVolume& v, const std::string& cid) override { r_.card_formatted(v, cid); }
     void push(const SysEvent& e);
-    void dispatch(const Uevent& e);
     void collect();
     void poll_update();
     void update_note(UpdateNote n, const char* why);
@@ -179,12 +188,14 @@ private:
     Mtp mtp_;
     Usb usb_;
     Battery batt_;
+    AxpOps axp_;
+    Charge charge_;
     UeventSocket sock_;
     std::deque<Uevent> pending_;
     std::deque<SysEvent> ev_;
     int64_t next_ = 0, check_at_ = 0;
     int polls_ = 0;
-    bool poweroff_ = false, recovery_ = false, power_wait_ = false, battery_off_ = false;
+    bool poweroff_ = false, recovery_ = false, power_wait_ = false, battery_off_ = false, cable_ = false;
     std::string upt_path_;
     UptChecker upt_;
     UptStamp upt_stamp_;

@@ -485,6 +485,7 @@ void BtCore::retarget(int64_t now)
             }
         run_ = Run();
         watch_ = Watch();
+        handoff_ = Handoff();
         fast(false, now);
         close_sinks("scope exit");
         for (auto& d : m_.devices)
@@ -931,6 +932,7 @@ void BtCore::drop_stack(bool lost)
     transports_.clear();
     trust_ = Trust();
     watch_ = Watch();
+    handoff_ = Handoff();
     drops_.clear();
     player_up_ = false;
     adapter_deadline_ = poll_at_ = -1;
@@ -1136,6 +1138,7 @@ void BtCore::begin_exit(int64_t now)
     sw_ = Switch();
     run_ = Run();
     watch_ = Watch();
+    handoff_ = Handoff();
     search_resume_.clear();
     fast(false, now);
     redo_at_ = adapter_deadline_ = -1;
@@ -1403,7 +1406,7 @@ void BtCore::sink_again()
     if (m_.role != BtRole::Receiver || sink_gated() || audio_up(m_.last_phone))
         return;
     for (BtPcm& c : m_.pcms)
-        if (c.transport == "A2DP-sink" && c.device != m_.last_phone && audio_up(c.device)) {
+        if (c.transport == "A2DP-sink" && c.device != m_.last_phone && c.device != handoff_.old && audio_up(c.device)) {
             sink_up(c);
             pcm_ready(c);
             return;
@@ -1502,6 +1505,12 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
     }
     if (id && trust_.calls.count(id)) {
         trust_reply(id, r, now);
+        return;
+    }
+    if (id && id == handoff_.call) {
+        handoff_.call = 0;
+        if (handoff_.stage == 1 && audio_up(handoff_.old))
+            handoff_step(now);
         return;
     }
     auto drop = drops_.find(id);
@@ -1912,11 +1921,38 @@ void BtCore::phone_select(const std::string& path, int64_t now)
     if (refused("phone select"))
         return;
     const BtDevice* d = dev(path.empty() ? m_.last_phone : path);
-    if (!d || m_.role != BtRole::Receiver || has(d->uuids, kBtSinkUuid))
+    if (!d || has(d->uuids, kBtSinkUuid))
         return;
+    if (m_.role != BtRole::Receiver) {
+        std::string target = d->path;
+        select_phone(*d);
+        phone_held_.clear();
+        set_role(BtRole::Receiver, "", now);
+        if (m_.role != BtRole::Receiver)
+            return;
+        entry_ = false;
+        handoff_ = Handoff();
+        handoff_.target = target;
+        return;
+    }
+    std::string old = m_.last_phone;
     select_phone(*d);
     phone_held_.clear();
     const std::string& p = m_.last_phone;
+    if (!old.empty() && old != p && audio_up(old)) {
+        const BtDevice* o = dev(old);
+        handoff_ = Handoff();
+        handoff_.old = old;
+        handoff_.target = p;
+        handoff_.stage = 1;
+        handoff_.until = now + kBtHandoffMs;
+        log_info("funeos: bluetooth phone handoff from %s\n", o && !o->address.empty() ? o->address.c_str() : old.c_str());
+        if (o && candidate(*o))
+            handoff_.call = call(kBluez, old, "org.bluez.Device1", "DisconnectProfile", {BtArg::str(kBtSourceUuid)});
+        else
+            call(kBluez, old, "org.bluez.Device1", "Disconnect");
+        return;
+    }
     if (run_.active && run_.kind == Kind::Phone && run_.target == p) {
         if (run_.call || run_.a2dp || run_.audio_by >= 0)
             return;
@@ -1931,6 +1967,62 @@ void BtCore::phone_select(const std::string& path, int64_t now)
         return;
     }
     phone_run(Origin::Tap, now, avrcp);
+}
+
+void BtCore::handoff_step(int64_t now)
+{
+    handoff_.until = now + kBtHandoffMs;
+    if (handoff_.stage == 1) {
+        handoff_.stage = 2;
+        handoff_.call = call(kBluez, handoff_.old, "org.bluez.Device1", "DisconnectProfile", {BtArg::str(kBtSourceUuid)});
+        return;
+    }
+    handoff_.stage = 3;
+    call(kBluez, handoff_.old, "org.bluez.Device1", "Disconnect");
+}
+
+void BtCore::handoff_tick(int64_t now)
+{
+    if (handoff_.target.empty() || !ready_ || sw_.active)
+        return;
+    if (m_.role != BtRole::Receiver) {
+        handoff_ = Handoff();
+        return;
+    }
+    if (!handoff_.old.empty() && audio_up(handoff_.old)) {
+        if (now < handoff_.until)
+            return;
+        const BtDevice* o = dev(handoff_.old);
+        if ((handoff_.stage == 1 && o && candidate(*o)) || handoff_.stage == 2) {
+            handoff_step(now);
+            return;
+        }
+        if (handoff_.stage == 1) {
+            handoff_.stage = 3;
+            handoff_.until = now + kBtHandoffMs;
+            call(kBluez, handoff_.old, "org.bluez.Device1", "Disconnect");
+            return;
+        }
+        printf("funeos: bluetooth phone handoff from %s timed out, it still streams\n",
+               o && !o->address.empty() ? o->address.c_str() : handoff_.old.c_str());
+        std::string t = handoff_.target;
+        handoff_ = Handoff();
+        if (o)
+            select_phone(*o);
+        BtEvent e;
+        e.type = BtEvent::PickAgain;
+        e.path = t;
+        e.value = o ? (o->alias.empty() ? o->address : o->alias) : "";
+        ev_.push_back(e);
+        return;
+    }
+    if (pol_.phase != 0 || !list_targeted())
+        return;
+    std::string t = handoff_.target;
+    handoff_ = Handoff();
+    const BtDevice* d = dev(t);
+    if (d && t == m_.last_phone)
+        phone_run(Origin::Tap, now, d->connected && d->avrcp);
 }
 
 void BtCore::phone_wake(int64_t now)
@@ -2098,8 +2190,9 @@ void BtCore::sink_up(const BtPcm& c)
     if (!d)
         return;
     if (c.device != m_.last_phone) {
+        bool old = !handoff_.old.empty() && c.device == handoff_.old;
         for (const BtPcm& o : m_.pcms)
-            if (o.transport == "A2DP-sink" && o.device != c.device && audio_up(o.device)) {
+            if (old || (o.transport == "A2DP-sink" && o.device != c.device && audio_up(o.device))) {
                 printf("funeos: bluetooth phone %s audio refused, another phone streams\n",
                        d->address.empty() ? d->path.c_str() : d->address.c_str());
                 call(kBluez, c.device, "org.bluez.Device1", "DisconnectProfile", {BtArg::str(kBtSourceUuid)});
@@ -2327,6 +2420,8 @@ void BtCore::forget(const std::string& path, const char* why)
         removing_.insert(path);
     }
     trust_drop(path);
+    if (handoff_.target == path)
+        handoff_ = Handoff();
     auto learned_at = std::find(m_.phones_a2dp.begin(), m_.phones_a2dp.end(), path);
     if (learned_at != m_.phones_a2dp.end())
         m_.phones_a2dp.erase(learned_at);
@@ -2473,7 +2568,8 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
         const auto& allow = m_.role == BtRole::Receiver ? kReceiverAllow : kHeadphonesAllow;
         const BtDevice* d = dev(device);
         bool saved = m_.output_bt && (device == allowed_headset_ || device == m_.last_headset);
-        bool other = !m_.last_phone.empty() && device != m_.last_phone && audio_up(m_.last_phone);
+        bool other = (!m_.last_phone.empty() && device != m_.last_phone && audio_up(m_.last_phone)) ||
+                     (!handoff_.old.empty() && device == handoff_.old);
         bool who = m_.role == BtRole::Receiver
                        ? !none_role() && !other && !(d && has(d->uuids, kBtSinkUuid) && !has(d->uuids, kBtSourceUuid))
                        : !device.empty() && (saved || device == m_.pair_target);
@@ -2500,6 +2596,8 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
         e.value = d ? (d->alias.empty() ? d->address : d->alias) : "";
         e.token = token;
         e.passkey = passkey;
+        e.code = method == "RequestConfirmation";
+        e.window = m_.window;
         ev_.push_back(e);
         log_info("funeos: bluetooth %s confirm %06u from %s\n", receiver ? "pairing" : "companion", passkey,
                  d && !d->address.empty() ? d->address.c_str() : device.c_str());
@@ -3151,6 +3249,7 @@ void BtCore::tick(int64_t now)
     if (stall >= 0 && now >= stall)
         phone_waits(now);
     run_entry(now);
+    handoff_tick(now);
     if (run_.active && ready_ && !sw_.active) {
         if (run_.audio_by >= 0 && now >= run_.audio_by)
             run_quiet(now);
@@ -3203,6 +3302,12 @@ int64_t BtCore::next_at() const
     min(window_due());
     if (trust_ready() && !trust_targeted())
         min(trust_due());
+    if (!handoff_.target.empty() && ready_ && !sw_.active) {
+        if (!handoff_.old.empty() && audio_up(handoff_.old))
+            min(handoff_.until);
+        else if (pol_.phase == 0 && list_targeted())
+            min(0);
+    }
     min(stall_at());
     if (fast_)
         min(fast_until_);

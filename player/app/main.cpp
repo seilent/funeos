@@ -416,6 +416,15 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
             }
             m.players.push_back(pl);
         }
+        if (has("two") || has("phones")) {
+            const char* names[] = {"Galaxy S24", "iPhone 15", "Pixel 7a", "OnePlus 12", "Xperia 1 VI", "Moto Edge 50"};
+            int n = has("phones") ? 6 : 1;
+            for (int i = 0; i < n; i++) {
+                char a[32];
+                snprintf(a, sizeof a, "AA:BB:CC:00:00:%02d", i + 2);
+                dev(a, names[i], false, i == 0 && has("other"));
+            }
+        }
     }
     if (m.role == BtRole::Headphones && !has("empty")) {
         int n = has("many") ? 7 : 2;
@@ -2823,6 +2832,50 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             if (has(fl, "tap")) {
                 tap(2600, fx_int(60), fx_int(110));
                 end = 2650 + ms;
+            }
+            if (has(fl, "waits")) {
+                acts.push_back({2600, [&app](int t) {
+                                    BtEvent e;
+                                    e.type = BtEvent::PhoneWaits;
+                                    e.path = bt_path("AA:BB:CC:00:00:01");
+                                    app.bt_event(e, t);
+                                }});
+                end = 2600 + ms;
+            }
+            if (has(fl, "pickagain")) {
+                acts.push_back({2600, [&app](int t) {
+                                    BtEvent e;
+                                    e.type = BtEvent::PickAgain;
+                                    e.path = bt_path("AA:BB:CC:00:00:02");
+                                    e.value = "Pixel 8";
+                                    app.bt_event(e, t);
+                                }});
+                end = 2600 + ms;
+            }
+            if (has(fl, "rowsheet")) {
+                fx hx = fx_int(120), hy = tok::contentTop + sz().btRowDrop + (has(fl, "active") ? sz().rowHeight : 0) +
+                                          sz().rowHeight / 2;
+                acts.push_back({2600, [&app, hx, hy](int t) { app.event({Ev::TouchDown, t, hx, hy}, t); }});
+                end = 2600 + (int)(tok::input_keyHoldMs >> kFxBits) + ms;
+            }
+            if (has(fl, "code") || has(fl, "nocode") || has(fl, "refused")) {
+                BtEvent cf;
+                cf.type = BtEvent::Confirm;
+                cf.token = 7;
+                cf.passkey = has(fl, "nocode") ? 0 : 42719;
+                cf.code = !has(fl, "nocode");
+                cf.window = BtWindow::Receiver;
+                cf.path = bt_path("AA:BB:CC:00:00:02");
+                cf.value = "Galaxy S24";
+                acts.push_back({2600, [&app, cf](int t) { app.bt_event(cf, t); }});
+                end = 2600 + ms;
+                if (has(fl, "refused")) {
+                    BtEvent again = cf;
+                    again.token = 8;
+                    acts.push_back({2900, [&app, again](int t) { app.bt_event(again, t); }});
+                    tap(3000, fx_int(120), fx_int(20));
+                    end = 3050 + ms;
+                }
             }
             if (kind == "btsheet") {
                 fx hx = fx_int(120), hy = fx_int(98 + 40 + 20);

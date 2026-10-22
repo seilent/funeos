@@ -54,15 +54,17 @@ public:
     bool animating(int64_t now) const;
     bool idle(int64_t now) const;
     int64_t wake_at(int64_t now) const;
-    bool pressed_item() const { return pivot_ == Eq ? eq_.pressed_item() : touch_list_ && list_.pressed_row() > 0; }
+    bool pressed_item() const;
     bool header_pressed() const;
     bool headset_target(std::string& path, std::string& name) const;
+    bool phone_target(std::string& path, std::string& name) const;
     void cancel_touch();
     void hold_presses(int64_t now)
     {
         press_.hold(now);
         phone_press_.hold(now);
         list_.hold_presses(now);
+        phones_list_.hold_presses(now);
     }
     int64_t press_due(int64_t now) const;
     const Press& press() const { return press_; }
@@ -74,11 +76,13 @@ public:
         press_.cancel(now);
         phone_press_.cancel(now);
         list_.key_up(now);
+        phones_list_.key_up(now);
     }
     void reset_presses()
     {
         phone_press_.reset();
         list_.reset_presses();
+        phones_list_.reset_presses();
     }
     void invalidate() { dirty_ = true; }
     void set_codec(const std::string& v)
@@ -96,6 +100,8 @@ public:
     bool starting() const { return !m_.up && !m_.switching && !down_; }
     void switch_pivot(int p, int64_t now);
     const std::vector<HRow>& headsets() const { return rows_.v; }
+    const std::vector<HRow>& phones() const { return phones_.v; }
+    ListView& phones_list() { return phones_list_; }
     int phone_focus() const { return phone_focus_; }
     bool block_focusable() const { return !name_.empty(); }
     const std::string& phone_name() const { return name_; }
@@ -127,10 +133,15 @@ private:
     Act block_action();
     void ring_action();
     void headset_action(int row);
+    void phone_action(int row);
+    fx phones_top() const;
     Act header_action();
     Act eq_event(const Event& e, int64_t now);
     int eq_output() const { return m_.role == BtRole::Receiver ? 0 : 1; }
-    pos64 list_offset() const { return pivot_ == Eq ? eq_.list().offset() : list_.offset(); }
+    pos64 list_offset() const
+    {
+        return pivot_ == Eq ? eq_.list().offset() : pivot_ == Phone ? phones_list_.offset() : list_.offset();
+    }
     bool retry();
     void move_phone(int to, int64_t now);
     void bar_target(int64_t now, bool animate);
@@ -160,8 +171,8 @@ private:
     int64_t ring_pulse_ = -1000000;
     int phone_focus_ = 0;
     Tween bar_y_, bar_h_;
-    Rows rows_;
-    ListView list_;
+    Rows rows_, phones_;
+    ListView list_, phones_list_;
     PairingDraw pairing_;
     Press press_, phone_press_;
     EqPane eq_;
@@ -173,7 +184,7 @@ private:
     bool dirty_ = true, retry_ = false, jack_first_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
-    bool touch_down_ = false, touch_list_ = false;
+    bool touch_down_ = false, touch_list_ = false, touch_phones_ = false, touch_block_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
 };
 

@@ -3117,7 +3117,7 @@ bool App::sheet_target(SheetTarget& t)
         return false;
     if (top() == PageId::Bt) {
         std::string name;
-        if (!bt_page_.headset_target(sheet_bt_path_, name))
+        if (!bt_page_.headset_target(sheet_bt_path_, name) && !bt_page_.phone_target(sheet_bt_path_, name))
             return false;
         t.title = name;
         sheet_verbs_ = {"forget"};
@@ -7991,12 +7991,14 @@ void App::bt_event(const BtEvent& e, int64_t now)
             open_volume(now);
         return;
     }
-    if ((e.type != BtEvent::WrongRole && e.type != BtEvent::PhoneWaits) || off_)
+    if ((e.type != BtEvent::WrongRole && e.type != BtEvent::PhoneWaits && e.type != BtEvent::PickAgain) || off_)
         return;
     const BtDevice* d = bt_device(bt_, e.path);
     std::string name = d ? (d->alias.empty() ? d->address : d->alias) : bt_address(e.path);
     if (e.type == BtEvent::PhoneWaits)
         toast_.show(now, name, "connect from your phone");
+    else if (e.type == BtEvent::PickAgain)
+        toast_.show(now, name, e.value + " still playing");
     else
         toast_.show(now, name, bt_.role == BtRole::Receiver ? "use the headphones pivot" : "use the phone pivot");
 }
@@ -8022,11 +8024,13 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
         if (bt_send_)
             bt_send_->post(c);
         if (!off_)
-            toast_.show(now, "phone app", "pairing refused");
+            toast_.show(now, e.window == BtWindow::Receiver ? "bluetooth" : "phone app", "pairing refused");
         return;
     }
     pair_token_ = e.token;
     pair_passkey_ = e.passkey;
+    pair_code_ = e.code || e.window != BtWindow::Receiver;
+    pair_name_ = e.value;
     pair_wait_ = true;
     if (off_)
         wake(now);
@@ -8054,7 +8058,7 @@ void App::open_pair_code(int64_t now)
         return;
     char t[32];
     snprintf(t, sizeof t, "code %06u", pair_passkey_);
-    pair_title_ = t;
+    pair_title_ = pair_code_ || pair_name_.empty() ? t : pair_name_;
     open_dialog(DialogKind::PairCode, pair_title_.c_str(), {"pair phone", "keep unpaired"}, 1, now);
 }
 

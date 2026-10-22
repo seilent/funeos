@@ -924,6 +924,8 @@ private:
     bool wifi_held_ = false;
     int wifi_glyph_ = -1, wifi_txt_ = 0;
     uint32_t pair_token_ = 0, pair_passkey_ = 0;
+    bool pair_code_ = true;
+    std::string pair_name_;
     bool pair_wait_ = false;
     std::string pair_title_;
     struct BtTap : BtSend {

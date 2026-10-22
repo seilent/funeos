@@ -38,6 +38,7 @@ constexpr int64_t kBtFastMs = 120000;
 constexpr int64_t kBtRxSuspendMs = 500;
 constexpr int64_t kBtRxStallMs = 3000;
 constexpr int64_t kBtRxStatusMs = 1000;
+constexpr int64_t kBtHandoffMs = 3000;
 
 extern const char* const kBtSinkUuid;
 extern const char* const kBtSourceUuid;
@@ -96,7 +97,7 @@ struct BtModel {
 struct BtEvent {
     enum Type {
         Volume, Paired, Unsupported, Lost, Suspended, Resumed, Ready, Opened, OpenFailed, Closed, Remote, WrongRole,
-        Companion, CompanionEnd, Confirm, ConfirmEnd, Rebind, PhoneWaits
+        Companion, CompanionEnd, Confirm, ConfirmEnd, Rebind, PhoneWaits, PickAgain
     };
     Type type = Volume;
     int volume = 0;
@@ -104,7 +105,8 @@ struct BtEvent {
     uint32_t token = 0, passkey = 0;
     int pcm_fd = -1, ctl_fd = -1;
     uint32_t format = 0, rate = 0, channels = 0;
-    bool sink = false;
+    bool sink = false, code = false;
+    BtWindow window = BtWindow::None;
 };
 
 struct BtSettings {
@@ -238,6 +240,12 @@ private:
         bool busy = false;
         int64_t until = -1, a2dp_at = -1, started = -1, suspended = -1, playing_at = -1, ran = 0;
     };
+    struct Handoff {
+        std::string old, target;
+        int stage = 0;
+        uint32_t call = 0;
+        int64_t until = -1;
+    };
     enum class Kind { Loss, Boot, Phone, Once };
     enum class Origin { Loss, Entry, Tap, Wake };
     enum class Kept { None, Connect, Search, Pair };
@@ -300,6 +308,8 @@ private:
     void watch_status(const BtPlayer& pl, const std::string& was, int64_t now);
     int64_t stall_at() const;
     void phone_waits(int64_t now);
+    void handoff_step(int64_t now);
+    void handoff_tick(int64_t now);
     bool audio_up(const std::string& path) const;
     void fast(bool on, int64_t now);
     void stack_ready(int64_t now);
@@ -375,6 +385,7 @@ private:
     std::string applied_trust_;
     Trust trust_;
     Watch watch_;
+    Handoff handoff_;
     std::map<uint32_t, std::string> drops_;
     std::vector<std::string> applied_list_;
     uint32_t profile_call_ = 0, power_call_ = 0;

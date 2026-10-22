@@ -205,6 +205,7 @@ public:
     bool playing() const;
     bool transport_active() const;
     std::vector<std::string> role_args(BtRole r) const;
+    bool bals_window() const { return bals_window_; }
     static int to_n(int v, int cap = 255);
     static int to_v(int n, int cap = 255);
 
@@ -214,11 +215,12 @@ private:
         int phase = 0;
         BtRole role = BtRole::Receiver;
         std::string target;
-        bool boot = false, reconnect = false;
+        bool boot = false, reconnect = false, bals = false;
         BtWindow window = BtWindow::None;
         std::string pair;
         int64_t deadline = 0, settle_at = 0;
         uint32_t get = 0;
+        const char* want = nullptr;
     };
     struct Policy {
         int phase = 0;
@@ -284,7 +286,9 @@ private:
     void bring_up(int64_t now);
     void role_setup(int64_t now);
     bool query_matches(const std::string& out) const;
-    void begin_switch(BtRole r, const std::string& target, bool boot, int64_t now);
+    void begin_switch(BtRole r, const std::string& target, bool boot, int64_t now, bool bals = false);
+    std::vector<std::string> window_args() const;
+    void companion_open(int64_t now);
     void switch_uuids(int64_t now);
     void switch_done(int64_t now);
     void run_boot(int64_t now);
@@ -381,7 +385,7 @@ private:
     std::string bluealsa_owner_;
     Switch sw_;
     Policy pol_;
-    bool admin_ = false, applied_ = false, none_ = false;
+    bool admin_ = false, applied_ = false, none_ = false, bals_window_ = false, bals_restore_ = false;
     std::string applied_trust_;
     Trust trust_;
     Watch watch_;

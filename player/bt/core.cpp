@@ -217,7 +217,8 @@ void BtCore::run_kept(int64_t now)
 
 bool BtCore::list_targeted() const
 {
-    return applied_ && applied_list_ == allow_list() && none_ == none_role() && m_.profile == m_.companion;
+    return applied_ && applied_list_ == allow_list() && (none_ == none_role() || bals_window_ || bals_restore_) &&
+           m_.profile == m_.companion;
 }
 
 bool BtCore::trust_want(const BtDevice& d) const
@@ -504,7 +505,7 @@ void BtCore::retarget(int64_t now)
 
 void BtCore::after_retarget(int64_t now)
 {
-    if (none_role() && !none_) {
+    if (none_role() && !none_ && !bals_window_) {
         go_none(now);
         return;
     }
@@ -520,6 +521,7 @@ void BtCore::go_none(int64_t now)
         return;
     }
     none_ = true;
+    bals_window_ = false;
     ready_ = true;
     m_.up = true;
     m_.switching = false;
@@ -530,7 +532,7 @@ void BtCore::go_none(int64_t now)
     stack_ready(now);
     if (m_.pending == BtWindow::Companion) {
         m_.pending = BtWindow::None;
-        open_companion(now);
+        companion_open(now);
     }
 }
 
@@ -556,7 +558,28 @@ void BtCore::companion_pairing(bool open, int64_t now)
         dirty_ = true;
         return;
     }
-    open_companion(now);
+    companion_open(now);
+}
+
+std::vector<std::string> BtCore::window_args() const
+{
+    if (m_.role == BtRole::Headphones && !none_role()) {
+        std::vector<std::string> a = role_args(BtRole::Headphones);
+        a.insert(a.begin() + 2, {"-p", "a2dp-sink"});
+        return a;
+    }
+    return role_args(BtRole::Receiver);
+}
+
+void BtCore::companion_open(int64_t now)
+{
+    if (has(m_.uuids, kBtSinkUuid) || bals_window_) {
+        open_companion(now);
+        return;
+    }
+    log_info("funeos: bluetooth companion window, sink record first\n");
+    m_.pending = BtWindow::Companion;
+    begin_switch(m_.role, "", false, now, true);
 }
 
 void BtCore::open_companion(int64_t now)
@@ -582,6 +605,10 @@ void BtCore::close_companion(const std::string& keep, bool live)
     if (m_.pending == BtWindow::Companion) {
         m_.pending = BtWindow::None;
         dirty_ = true;
+    }
+    if (bals_window_) {
+        bals_window_ = false;
+        bals_restore_ = live;
     }
     drop_held();
     bonded_at_open_.clear();
@@ -937,7 +964,7 @@ void BtCore::drop_stack(bool lost)
     player_up_ = false;
     adapter_deadline_ = poll_at_ = -1;
     pol_ = Policy();
-    admin_ = applied_ = none_ = false;
+    admin_ = applied_ = none_ = bals_window_ = bals_restore_ = false;
     applied_trust_.clear();
     applied_list_.clear();
     profile_call_ = power_call_ = 0;
@@ -980,6 +1007,7 @@ void BtCore::fail(BtRow row, int64_t now)
             post(BtEvent::Lost, "");
     }
     if (light) {
+        bals_window_ = bals_restore_ = false;
         ready_ = m_.up = false;
         m_.pcms.clear();
         writes_.clear();
@@ -1546,7 +1574,7 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
     }
     if (sw_.active && id == sw_.get && sw_.phase == 1) {
         sw_.get = 0;
-        if (r.ok && r.value.type == BtValue::List && !has(r.value.list, role_uuid(sw_.role)))
+        if (r.ok && r.value.type == BtValue::List && !has(r.value.list, sw_.want))
             sw_.phase = 2;
         return;
     }
@@ -1683,7 +1711,7 @@ bool BtCore::take_ready(int64_t& since)
     return true;
 }
 
-void BtCore::begin_switch(BtRole r, const std::string& target, bool boot, int64_t now)
+void BtCore::begin_switch(BtRole r, const std::string& target, bool boot, int64_t now, bool bals)
 {
     sw_ = Switch();
     sw_.active = true;
@@ -1692,7 +1720,10 @@ void BtCore::begin_switch(BtRole r, const std::string& target, bool boot, int64_
     sw_.boot = boot;
     const BtDevice* sel = dev(m_.last_phone);
     sw_.reconnect = !boot && r == BtRole::Receiver && m_.role == BtRole::Receiver && m_.live && sel && sel->connected;
+    sw_.bals = bals;
+    sw_.want = bals ? kBtSinkUuid : role_uuid(r);
     sw_.phase = 1;
+    bals_window_ = bals_restore_ = false;
     none_ = false;
     ready_ = false;
     m_.up = false;
@@ -1701,7 +1732,7 @@ void BtCore::begin_switch(BtRole r, const std::string& target, bool boot, int64_
     dirty_ = true;
     if (!m_.adapter.empty())
         sw_.get = call(kBluez, m_.adapter, kProps, "Get", {BtArg::str("org.bluez.Adapter1"), BtArg::str("UUIDs")});
-    int rc = port_.run(role_args(r), nullptr);
+    int rc = port_.run(bals ? window_args() : role_args(r), nullptr);
     if (!wanted(now))
         return;
     if (rc != 0) {
@@ -1718,7 +1749,7 @@ void BtCore::switch_uuids(int64_t now)
 {
     if (!sw_.active)
         return;
-    bool in = has(m_.uuids, role_uuid(sw_.role));
+    bool in = has(m_.uuids, sw_.want);
     if (sw_.phase == 1 && !in)
         sw_.phase = 2;
     else if (sw_.phase == 3 && in) {
@@ -1744,10 +1775,14 @@ void BtCore::switch_done(int64_t now)
         entry_ = true;
         phone_held_.clear();
     }
+    if (s.bals) {
+        bals_window_ = comp;
+        bals_restore_ = !comp;
+    }
     ready();
     stack_ready(now);
     if (comp)
-        open_companion(now);
+        companion_open(now);
     if (s.window == BtWindow::Receiver)
         open_pairing(now);
     else if (s.window == BtWindow::Source)
@@ -3250,6 +3285,13 @@ void BtCore::tick(int64_t now)
         phone_waits(now);
     run_entry(now);
     handoff_tick(now);
+    if (bals_restore_ && ready_ && !sw_.active && pol_.phase == 0 && !exiting_) {
+        bals_restore_ = false;
+        if (none_role() && !none_)
+            go_none(now);
+        else if (!none_role() && m_.role == BtRole::Headphones)
+            begin_switch(BtRole::Headphones, "", false, now);
+    }
     if (run_.active && ready_ && !sw_.active) {
         if (run_.audio_by >= 0 && now >= run_.audio_by)
             run_quiet(now);
@@ -3302,6 +3344,8 @@ int64_t BtCore::next_at() const
     min(window_due());
     if (trust_ready() && !trust_targeted())
         min(trust_due());
+    if (bals_restore_ && ready_ && !sw_.active && pol_.phase == 0 && !exiting_ && !suspending())
+        min(0);
     if (!handoff_.target.empty() && ready_ && !sw_.active) {
         if (!handoff_.old.empty() && audio_up(handoff_.old))
             min(handoff_.until);

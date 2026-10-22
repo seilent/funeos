@@ -219,15 +219,15 @@ void PairPage::post(BtCommand::Type t, int n)
     send_->post(c);
 }
 
-void PairPage::ring_action()
+PairPage::Act PairPage::ring_action()
 {
     if (down_) {
         post(BtCommand::Page, 0);
-        return;
+        return Act::None;
     }
     if (starting() || window_open())
-        return;
-    post(BtCommand::CompanionPair, 1);
+        return Act::None;
+    return Act::Open;
 }
 
 PairPage::Act PairPage::header_action()
@@ -325,8 +325,7 @@ PairPage::Act PairPage::event(const Event& e, int64_t now)
 {
     switch (e.kind) {
     case Ev::KnobSelect:
-        ring_action();
-        return Act::None;
+        return ring_action();
     case Ev::TouchDown:
         touch_down_ = true;
         touch_x_ = e.x;
@@ -350,7 +349,7 @@ PairPage::Act PairPage::event(const Event& e, int64_t now)
         if (chrome_.header_hit(touch_x_, touch_y_))
             return header_action();
         if (PairingDraw::ring_hit(touch_x_, touch_y_))
-            ring_action();
+            return ring_action();
         return Act::None;
     }
     default:

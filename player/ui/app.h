@@ -399,7 +399,8 @@ public:
 
 private:
     enum class DialogKind {
-        Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings
+        Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
+        PairAsk
     };
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
@@ -726,6 +727,9 @@ private:
     void pair_confirm(const BtEvent& e, int64_t now);
     void pair_answer(bool yes);
     void open_pair_code(int64_t now);
+    bool headset_streams() const;
+    void pair_window(bool ring, int64_t now);
+    void pair_start(bool ring, int64_t now);
     void take_bt(const BtModel& m, int64_t now);
     void draw_np_variant(int64_t now, Presenter& p);
     int eq_output() const { return bt_sending_ ? 1 : 0; }
@@ -924,7 +928,7 @@ private:
     bool wifi_held_ = false;
     int wifi_glyph_ = -1, wifi_txt_ = 0;
     uint32_t pair_token_ = 0, pair_passkey_ = 0;
-    bool pair_code_ = true;
+    bool pair_code_ = true, pair_ask_ring_ = false;
     std::string pair_name_;
     bool pair_wait_ = false;
     std::string pair_title_;

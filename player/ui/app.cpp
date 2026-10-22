@@ -1510,6 +1510,11 @@ void App::dialog_accept(int64_t now)
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
     full_redraw();
+    if (dialog_ == DialogKind::PairAsk) {
+        if (item == "pair phone app")
+            pair_start(pair_ask_ring_, now);
+        return;
+    }
     if (item == "screen off") {
         screen_off(now);
     } else if (item == "suspend") {
@@ -2405,8 +2410,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
     case SettingsPage::Act::CompanionPair:
         if (phase_ != Phase::Page || over_ != Over::None)
             return;
-        pair_page_.open(now);
-        push_page(PageId::CompanionPair, now);
+        pair_window(false, now);
         return;
     case SettingsPage::Act::Wifi:
         if (phase_ != Phase::Page || over_ != Over::None || !wifi_send_)
@@ -5397,8 +5401,11 @@ void App::handle(Event e, int64_t now)
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::CompanionPair) {
-        if (pair_page_.event(e, now) == PairPage::Act::Back)
+        PairPage::Act a = pair_page_.event(e, now);
+        if (a == PairPage::Act::Back)
             pop_page(now);
+        else if (a == PairPage::Act::Open)
+            pair_window(true, now);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::Wifi) {
@@ -8049,6 +8056,38 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
     }
     if (page_settled())
         open_pair_code(now);
+}
+
+bool App::headset_streams() const
+{
+    for (const BtPcm& c : bt_.pcms)
+        if (c.transport == "A2DP-source" && c.running)
+            return true;
+    return false;
+}
+
+void App::pair_window(bool ring, int64_t now)
+{
+    if (!headset_streams()) {
+        pair_start(ring, now);
+        return;
+    }
+    pair_ask_ring_ = ring;
+    open_dialog(DialogKind::PairAsk, "headset stops briefly", {"pair phone app", "keep playing"}, 1, now);
+}
+
+void App::pair_start(bool ring, int64_t now)
+{
+    if (ring) {
+        BtCommand c;
+        c.type = BtCommand::CompanionPair;
+        c.n = 1;
+        if (bt_send_)
+            bt_send_->post(c);
+        return;
+    }
+    pair_page_.open(now);
+    push_page(PageId::CompanionPair, now);
 }
 
 void App::open_pair_code(int64_t now)

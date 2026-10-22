@@ -34,7 +34,7 @@ private:
 
 class PairPage {
 public:
-    enum class Act { None, Back };
+    enum class Act { None, Back, Open };
 
     PairPage(Fonts& f, GlyphCache& g) : fonts_(f), glyphs_(g) {}
     void start();
@@ -78,7 +78,7 @@ public:
 
 private:
     void post(BtCommand::Type t, int n);
-    void ring_action();
+    Act ring_action();
     Act header_action();
     void refresh_count(int64_t now);
     void draw_count(Canvas& c, int64_t now);

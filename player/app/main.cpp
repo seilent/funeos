@@ -442,6 +442,7 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
                     c.device = hp;
                     c.transport = "A2DP-source";
                     c.opened = true;
+                    c.running = has("running");
                     m.pcms.push_back(c);
                 }
             }
@@ -2970,9 +2971,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             shot_prefs.set(pr, 0);
             app.set_prefs(&shot_prefs);
             app.set_sys(&shot_sys);
+            bool ask = how == "ask";
             auto pair_model = [&](int at, bool open, bool off, bool bound) {
-                acts.push_back({at, [&app, open, off, bound](int t) {
-                                    BtModel m = shot_bt({"none"}, t);
+                acts.push_back({at, [&app, open, off, bound, ask](int t) {
+                                    BtModel m = ask ? shot_bt({"headphones", "active", "running"}, t)
+                                                    : shot_bt({"none"}, t);
                                     m.companion = true;
                                     m.off = off;
                                     if (open) {

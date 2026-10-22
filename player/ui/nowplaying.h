@@ -126,7 +126,8 @@ public:
         phone_ = p;
         send_ = send;
     }
-    bool want_variant() const { return phone_ && phone_->active; }
+    void set_phone_track(bool on) { phone_track_ = on; }
+    bool want_variant() const { return phone_ && phone_track_; }
     bool variant() const { return variant_; }
     void set_variant(bool v, int64_t now);
     void reset_focus(int64_t now);
@@ -277,6 +278,7 @@ private:
     std::vector<ColumnRow> col_rows_;
     fx col_bottom_ = 0;
     BtSend* send_ = nullptr;
+    bool phone_track_ = false;
     bool variant_ = false;
     bool dirty_ = true;
     int64_t next_tick_ = -1;

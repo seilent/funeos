@@ -205,6 +205,7 @@ public:
     Surface page_layer() { return layer_[0].surface(); }
     bool bt_scope() const;
     bool receiver_hold() const;
+    bool phone_track() const;
     void force_bt_scope(bool on) { force_scope_ = on; }
     bool play_held() const { return (bool)held_play_; }
     int seek_dir() const { return seek_dir_; }
@@ -256,7 +257,7 @@ public:
     void link_lyrics_changed(uint64_t id);
     const Lyrics* link_lyrics(uint64_t id) const;
     std::shared_ptr<const Snapshot> link_snapshot() const { return player_ ? player_->library() : nullptr; }
-    bool link_phone() const { return phone_.active; }
+    bool link_phone() const { return phone_track(); }
     const PhoneArt* link_phone_art() const;
     uint32_t link_track_at(uint32_t slot) const { return player_ ? player_->track_at(slot) : kNone; }
     const Lyrics& lyrics() const { return lyrics_; }
@@ -962,7 +963,9 @@ private:
     BtModel bt_;
     bool bt_present_ = false, bt_sending_ = false, bt_holding_ = false, bt_glyph_ = false, bt_lost_ = false;
     bool force_scope_ = false, scope_sent_ = false, was_playing_ = false, output_sent_ = true;
-    BtPhone phone_;
+    BtPhone phone_, phone_view_, nudge_phone_;
+    bool phone_track_ = false;
+    std::string toast_title_;
     uint32_t phone_forgets_ = 0;
     bool bt_core_seen_ = false;
     PhoneArt art_;

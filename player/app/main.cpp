@@ -2885,7 +2885,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             }
         } else if (kind == "btnp") {
             std::vector<std::string> fl = rest(2);
-            fl.push_back("active");
+            if (!has(fl, "nostream"))
+                fl.push_back("active");
             model(0, fl);
             key(900, Ev::KnobCw);
             key(1000, Ev::KnobSelect);
@@ -2911,7 +2912,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             end = at + (int)kJackSettleMs + ms;
         } else if (kind == "bttoast") {
             app.force_bt_scope(true);
-            model(500, {});
+            model(500, {"last"});
             model(1000, {"active"});
             end = 1000 + ms;
         } else if (kind == "btwrong") {

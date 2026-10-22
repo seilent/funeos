@@ -557,7 +557,8 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     bt:500:headphones:headphones:open:empty bt:500:headphones:off bt:150:headphones:t5 bt:500:headphones:headphones:idle
     suspendbt:0 suspendbt:0:phone
     bt:450:pairing:t5 bt:500:phone:start bt:500:phone:start:long btsheet:500 btnp:1000 btnp:1000:nodur btnp:1000:art btnp:1000:artother
-    btnp:1000:long btnp:1000:paused:shuffle:one btvar:150:in btvar:450:in btvar:200:out btvar:600:out bttoast:150
+    btnp:1000:long btnp:1000:paused:shuffle:one btnp:1000:paused:nostream:art btvar:150:in btvar:450:in btvar:200:out
+    btvar:600:out bttoast:150
     bttoast:2000 btwrong:1000 btguard:500 btguard:500:headphones bteq:500 bteq:500:custom bteq:500:file bteq:500:band
     bteq:500:edit bteq:500:goff bteq:500:graphic bteq:150:t5 bteq:500:headphones bteq:500:headphones:edit
     bteq:500:headphones:band bteq:500:headphones:graphic bteq:500:saved bteq:500:delete bteq:500:rename bteq:500:type

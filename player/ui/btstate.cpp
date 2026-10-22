@@ -16,7 +16,7 @@ int64_t BtPhone::position_ms(int64_t now) const
 
 bool BtPhone::operator==(const BtPhone& o) const
 {
-    return connected == o.connected && active == o.active && path == o.path && address == o.address &&
+    return connected == o.connected && active == o.active && player == o.player && path == o.path && address == o.address &&
            name == o.name && title == o.title && artist == o.artist && album == o.album && status == o.status &&
            shuffle == o.shuffle && repeat == o.repeat && has_shuffle == o.has_shuffle && has_repeat == o.has_repeat &&
            img == o.img && track == o.track && tracks == o.tracks &&
@@ -90,6 +90,7 @@ BtPhone bt_phone(const BtModel& m, bool scope)
             p.active = true;
     for (const BtPlayer& pl : m.players)
         if (pl.device == d->path) {
+            p.player = true;
             p.title = pl.title;
             p.artist = pl.artist;
             p.album = pl.album;

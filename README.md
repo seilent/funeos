@@ -52,6 +52,7 @@ Captured on the AP80.
 - ReplayGain, track or album. Settings > Output > Replaygain
 - Crossfade, off by default. Settings > Output > Crossfade
 - Crossfeed, off by default. Settings > Output > Crossfeed
+- Tube stage, off by default. Settings > Output > Tube
 - Stereo width, 50% to 200%, off by default. Settings > Output > Stereo width
 - Bluetooth in: phone audio with track info and cover art, LDAC (TempoTec V1)
 - Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC, reconnects after a dropout. Off with Settings > Output > Output set to Jack

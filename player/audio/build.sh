@@ -157,6 +157,21 @@ compile() {
     object "$o" "$@"
 }
 
+tubegen() {
+    local g=$out/gen ver
+    ver=$(g++ --version | head -n 1)
+    mkdir -p "$g/obj"
+    object "$g/obj/tubegen.o" g++ -std=c++17 -O2 -Wall -Wextra -I"$here/src" -c "$here/tools/tubegen.cpp"
+    object "$g/obj/eq.o" g++ -std=c++17 -O2 -Wall -fno-exceptions -c "$here/src/eq.cpp"
+    [[ -f $g/tube_tables.h && -f $g/tubegen.stamp && ! $g/obj/tubegen.o -nt $g/tubegen.stamp &&
+        ! $g/obj/eq.o -nt $g/tubegen.stamp ]] && return
+    g++ -o "$g/tubegen" "$g/obj/tubegen.o" "$g/obj/eq.o"
+    "$g/tubegen" > "$g/tube_tables.h.tmp"
+    cmp -s "$g/tube_tables.h.tmp" "$g/tube_tables.h" 2>/dev/null && rm "$g/tube_tables.h.tmp" ||
+        mv "$g/tube_tables.h.tmp" "$g/tube_tables.h"
+    touch "$g/tubegen.stamp"
+}
+
 build() {
     local target=$1 cc=$2 cxx=$3 strip=$4 arch_flags=$5 sizeof_long=$6
     local obj=$out/$target/obj
@@ -226,13 +241,14 @@ build() {
     done
     local inc="-I$here/src -I$cache/inc -I$demac -I$mad -I$alac ${fdk_inc[*]} -I$tremor -I$opusfile/include -I$opus/include $ogginc"
     for s in eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_caf dec_ogg dec_ape dec_dsd alac mp4 caf engine output queue session state \
-        jack resample pipesink xfeed width; do
+        jack resample pipesink xfeed width tube; do
         local x=""
-        [[ $s == output || $s == pipesink || $s == resample || $s == xfeed || $s == width ]] && x="-fno-exceptions -fno-rtti"
+        [[ $s == output || $s == pipesink || $s == resample || $s == xfeed || $s == width || $s == tube ]] && x="-fno-exceptions -fno-rtti"
+        [[ $s == tube ]] && x+=" -I$out/gen"
         [[ $s == eq || $s == eqfit ]] && x=-fno-exceptions
         list+=("$cxx|$here/src/$s.cpp|$obj/fa/$s.o|-std=c++17 $x -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc")
     done
-    list+=("$cxx|$here/tests/audio_tests.cpp|$obj/tests/audio_tests.o|-std=c++17 -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc -I$here/tests -I$tinyalsa/include")
+    list+=("$cxx|$here/tests/audio_tests.cpp|$obj/tests/audio_tests.o|-std=c++17 -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc -I$out/gen -I$here/tests -I$tinyalsa/include")
     list+=("$cxx|$here/tests/memsink.cpp|$obj/tests/memsink.o|-std=c++17 -Wextra -Wno-unused-parameter $inc")
     list+=("$cxx|$here/../lib/m3u.cpp|$obj/tests/m3u.o|-std=c++17 -Wextra -Wno-unused-parameter")
 
@@ -280,7 +296,7 @@ build() {
         "$obj/demac" -name '*.o' | sort)
     fa_objs=()
     for s in eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_caf dec_ogg dec_ape dec_dsd alac mp4 caf engine output queue session state \
-        jack resample pipesink xfeed width; do
+        jack resample pipesink xfeed width tube; do
         fa_objs+=("$obj/fa/$s.o")
     done
     local ldflags=(-Wl,--gc-sections -lpthread)
@@ -310,6 +326,7 @@ build() {
     echo "build.sh: $out/$target"
 }
 
+tubegen
 if [[ $what == mips || $what == all ]]; then
     fetch "$tc_url" "$cache/$tc_name.tar.xz" "$tc_sha"
     if [[ ! -d $cache/$tc_name ]]; then

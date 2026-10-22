@@ -378,6 +378,10 @@ void Engine::output_loop()
     xfeed_reset(xfst);
     int xf_cur = 0;
     int32_t xf_mix = 0;
+    TubeState tbst;
+    tube_reset(tbst);
+    int tb_cur = 0;
+    int32_t tb_mix = 0;
     WidthCoef wd_from = width_coef(kWidthOff), wd_to = wd_from;
     int wd_cur = kWidthOff;
     int32_t wd_mix = kWidthUnity;
@@ -450,6 +454,51 @@ void Engine::output_loop()
         xf_mix = xfeed_run(xf_table_[xf_cur - 1][slot], xfst, w, frames, xf_mix, step);
         if (want != xf_cur && xf_mix == 0)
             xf_cur = 0;
+    };
+
+    auto tb_slot = [&]() {
+        if (!open || dop || info.channels != 2 || !sink_->dac())
+            return -1;
+        for (int i = 0; i < kEqRates; i++)
+            if (kEqRateList[i] == fmt.rate)
+                return i;
+        return -1;
+    };
+
+    auto tb_restart = [&]() {
+        tube_reset(tbst);
+        tb_cur = tb_slot() < 0 ? 0 : tube_want_.load(std::memory_order_relaxed);
+        tb_mix = tb_cur ? kTubeUnity : 0;
+    };
+
+    auto tb_needed = [&]() {
+        if (tb_slot() < 0) {
+            tb_cur = 0;
+            tb_mix = 0;
+            return false;
+        }
+        return tb_cur != 0 || tube_want_.load(std::memory_order_relaxed) != 0;
+    };
+
+    auto tb_block = [&](int32_t* w, uint32_t frames) {
+        int slot = tb_slot();
+        if (slot < 0) {
+            tb_cur = 0;
+            tb_mix = 0;
+            return;
+        }
+        int want = tube_want_.load(std::memory_order_relaxed);
+        if (!tb_cur) {
+            if (!want)
+                return;
+            tube_reset(tbst);
+            tb_cur = want;
+            tb_mix = 0;
+        }
+        int32_t step = want != tb_cur ? -tube_step(fmt.rate) : tb_mix == kTubeUnity ? 0 : tube_step(fmt.rate);
+        tb_mix = tube_run(tb_coef_[tb_cur - 1][slot], tbst, w, frames, tb_mix, step);
+        if (want != tb_cur && tb_mix == 0)
+            tb_cur = 0;
     };
 
     auto wd_ok = [&]() { return open && !dop && fmt.channels == 2 && info.channels == 2 && sink_->dac(); };
@@ -695,6 +744,7 @@ void Engine::output_loop()
         if (!dop)
             keep_input(bypass ? nullptr : w, frames);
         if (!bypass) {
+            tb_block(w, frames);
             if (row) {
                 if (eq->preamp_q != (1 << kCoefFrac))
                     gain_run(eq->preamp_q, w, samples);
@@ -771,6 +821,7 @@ void Engine::output_loop()
         cut_history(n);
         eq_reset(eqst);
         xf_restart();
+        tb_restart();
         wd_restart();
         uint32_t at = hist_head;
         while (n) {
@@ -919,6 +970,7 @@ void Engine::output_loop()
         eq_reset(eqst);
         open = true;
         xf_restart();
+        tb_restart();
         wd_restart();
         if (dop)
             dop_idle(block);
@@ -960,6 +1012,7 @@ void Engine::output_loop()
         fade_at = 0;
         eq_reset(eqst);
         xf_restart();
+        tb_restart();
         wd_restart();
     };
 
@@ -1287,6 +1340,7 @@ void Engine::output_loop()
                 hist_head = hist_count = 0;
                 eq_reset(eqst);
                 xf_restart();
+                tb_restart();
                 wd_restart();
                 select_row();
                 ramp_step();
@@ -1368,7 +1422,7 @@ void Engine::output_loop()
             continue;
         }
         out_w_.worked();
-        bool want_bypass = dop || (row == nullptr && r->gain_q == kUnityGain && !xf_needed() && !wd_needed());
+        bool want_bypass = dop || (row == nullptr && r->gain_q == kUnityGain && !xf_needed() && !wd_needed() && !tb_needed());
         if (fill && want_bypass != blk_bypass) {
             write_block(fill, blk_bypass);
             fill = 0;

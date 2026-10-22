@@ -170,6 +170,8 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
     case K::Crossfeed:
         return words("crossfeed", kind::choice, true, {"off", "default", "chuMoy", "janMeier"},
                      {"OFF", "DEFAULT", "CHU MOY", "JAN MEIER"});
+    case K::Tube:
+        return words("tube", kind::choice, true, {"off", "low", "mid", "high"}, {"OFF", "LOW", "MID", "HIGH"});
     case K::Width: {
         std::vector<std::string> v, w;
         for (int n : kWidths) {

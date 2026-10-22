@@ -17,6 +17,7 @@
 #include "source.h"
 #include "waker.h"
 #include "width.h"
+#include "tube.h"
 #include "xfeed.h"
 
 namespace fa {
@@ -113,6 +114,7 @@ public:
     void set_crossfade(uint32_t ms) { xfade_ms_ = ms; }
     void set_crossfeed(int preset) { xfeed_want_ = preset >= 0 && preset <= kXfeedPresets ? preset : 0; }
     void set_width(int percent) { width_want_ = percent >= 0 && percent <= kWidthMax ? percent : kWidthOff; }
+    void set_tube(int drive) { tube_want_ = drive >= 0 && drive <= kTubeDrives ? drive : 0; }
     bool start(int rt_priority);
     void stop();
 
@@ -305,6 +307,8 @@ private:
     std::atomic<int> xfeed_want_{0};
     std::atomic<int> width_want_{kWidthOff};
     XfeedCoef xf_table_[kXfeedPresets][kEqRates];
+    std::atomic<int> tube_want_{0};
+    TubeCoef tb_coef_[kTubeDrives][kEqRates] = {};
     uint32_t cmd_seq_ = 0;
     Resampler live_rs_{(kRsServoPhases + 1) * kRsServoTaps};
     LiveServo servo_;

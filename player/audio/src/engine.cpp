@@ -101,6 +101,9 @@ Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
     for (int p = 0; p < kXfeedPresets; p++)
         for (int r = 0; r < kEqRates; r++)
             xfeed_design(kXfeedPreset[p], kEqRateList[r], xf_table_[p][r]);
+    for (int d = 0; d < kTubeDrives; d++)
+        for (int r = 0; r < kEqRates; r++)
+            tube_coef(d, kEqRateList[r], tb_coef_[d][r]);
     ring_.set_wakers(&out_w_, &dec_w_);
     ev_fd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (!out_w_.ok() || !dec_w_.ok() || !mix_w_.ok() || ev_fd_ < 0)

@@ -110,6 +110,7 @@ public:
     void set_replaygain(ReplayGain mode);
     void set_crossfade(int seconds);
     void set_crossfeed(Crossfeed c);
+    void set_tube(Tube t);
     void set_width(int percent);
     void set_screen_off(bool off)
     {

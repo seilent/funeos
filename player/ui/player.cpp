@@ -274,6 +274,14 @@ void Player::set_crossfeed(Crossfeed c)
         eng_->set_crossfeed((int)c);
 }
 
+static_assert((int)Tube::High == fa::kTubeDrives, "the TUBE values and the engine drives differ");
+
+void Player::set_tube(Tube t)
+{
+    if (eng_)
+        eng_->set_tube((int)t);
+}
+
 static_assert(kWidths[0] == fa::kWidthOff, "STEREO WIDTH OFF and the engine bypass differ");
 
 void Player::set_width(int percent)

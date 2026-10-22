@@ -39,6 +39,7 @@ SECTIONS
         */fa/engine.o(.text._ZN2fa6WakerT*)
         */fa/xfeed.o(.text._ZN2fa9xfeed_run* .text._ZN2fa11xfeed_reset* .text._ZN2fa10xfeed_step*)
         */fa/width.o(.text._ZN2fa9width_run* .text._ZN2fa10width_coef* .text._ZN2fa13width_between* .text._ZN2fa10width_step*)
+        */fa/tube.o(.text .text.* .rodata .rodata.*)
         *libc.a:calloc.lo(.text .text.* .rodata .rodata.*)
         *libc.a:clock_gettime.lo(.text .text.* .rodata .rodata.*)
         *libc.a:clock_nanosleep.lo(.text .text.* .rodata .rodata.*)

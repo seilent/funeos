@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 
+#include "../audio/src/tube.h"
 #include "../audio/src/xfeed.h"
 #include "../board/board.h"
 #include "accent.h"
@@ -26,6 +27,7 @@ const char* kOffKeyNames[] = {"all", "play only", "none"};
 const char* kClockNames[] = {"24h", "12h", "off"};
 const char* kReplayGainNames[] = {"off", "track", "album"};
 const char* kCrossfeedNames[] = {"off", "default", "chu moy", "jan meier"};
+const char* kTubeNames[] = {"off", "low", "mid", "high"};
 const char* kPlayKeyNames[] = {"now playing", "previous", "double previous"};
 static_assert(sizeof board::kFilters / sizeof *board::kFilters == (size_t)(tok::settings_filterCount >> kFxBits),
               "the board filter list and settings.filterCount differ");
@@ -171,6 +173,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Replaygain:
     case Key::Crossfade:
     case Key::Crossfeed:
+    case Key::Tube:
     case Key::Width:
     case Key::BtCodec:
     case Key::Brightness:
@@ -285,6 +288,7 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::Crossfade, "crossfade", off_or(prefs_.crossfade_s, "s"), false);
     row(Key::Eq, "eq", info_.eq.empty() ? "off" : info_.eq, true);
     row(Key::Crossfeed, "crossfeed", kCrossfeedNames[(int)prefs_.crossfeed], false);
+    row(Key::Tube, "tube", kTubeNames[(int)prefs_.tube], false);
     row(Key::Width, "stereo width", prefs_.width == kWidths[0] ? "off" : std::to_string(prefs_.width) + "%", false);
     row(Key::PlayThrough, "play through", play_through_word(prefs_.play_through), false);
     row(Key::Resume, "resume", resume_word(prefs_.resume), false);
@@ -687,6 +691,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::MaxVolume:
     case Key::Replaygain:
     case Key::Crossfeed:
+    case Key::Tube:
     case Key::Width:
     case Key::UsbMode:
     case Key::BtCodec:
@@ -727,6 +732,9 @@ std::vector<int> SettingsPage::codes(Key k) const
         break;
     case Key::Crossfeed:
         n = fa::kXfeedPresets + 1;
+        break;
+    case Key::Tube:
+        n = fa::kTubeDrives + 1;
         break;
     case Key::OutputPriority:
     case Key::Scrobble:
@@ -802,6 +810,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.crossfade_s;
     case Key::Crossfeed:
         return (int)p.crossfeed;
+    case Key::Tube:
+        return (int)p.tube;
     case Key::Width:
         return p.width;
     case Key::PlayThrough:
@@ -903,6 +913,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::Crossfeed:
         p.crossfeed = (Crossfeed)v;
+        break;
+    case Key::Tube:
+        p.tube = (Tube)v;
         break;
     case Key::Width:
         p.width = v;

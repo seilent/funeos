@@ -1311,7 +1311,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 {"balance", K::Balance},         {"filter", K::Filter},       {"clock", K::ClockFormat},
                 {"percent", K::BatteryPercent},  {"statvol", K::StatusVolume}, {"quickplay", K::Quickplay}, {"brightness", K::Brightness},
                 {"artistphoto", K::ArtistPhoto}, {"dre", K::Dre},             {"replaygain", K::Replaygain},
-                {"crossfade", K::Crossfade},     {"crossfeed", K::Crossfeed}, {"playthrough", K::PlayThrough},
+                {"crossfade", K::Crossfade},     {"crossfeed", K::Crossfeed}, {"tube", K::Tube}, {"playthrough", K::PlayThrough},
                 {"resume", K::Resume},           {"autonp", K::AutoNp},       {"playkey", K::PlayKey},
                 {"size", K::Size},               {"whenidle", K::WhenIdle},   {"led", K::Led},   {"volume", K::VolumeStep},
                 {"output", K::Output},           {"outputbt", K::Output},     {"phoneapp", K::Companion},

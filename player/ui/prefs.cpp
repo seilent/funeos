@@ -21,6 +21,7 @@ const char* kOffKeys[] = {"all", "play", "none"};
 const char* kClocks[] = {"24h", "12h", "off"};
 const char* kReplayGains[] = {"off", "track", "album"};
 const char* kCrossfeeds[] = {"off", "default", "chuMoy", "janMeier"};
+const char* kTubes[] = {"off", "low", "mid", "high"};
 const char* kPlayThrough[] = {"off", "folders", "albums"};
 const char* kResumes[] = {"off", "track", "position"};
 const char* kPlayKeys[] = {"nowPlaying", "previous", "doublePrevious"};
@@ -241,6 +242,7 @@ std::string prefs_text(const Prefs& p)
     kv("replaygain", kReplayGains[(int)p.replaygain]);
     kv("crossfade", std::to_string(p.crossfade_s));
     kv("crossfeed", kCrossfeeds[(int)p.crossfeed]);
+    kv("tube", kTubes[(int)p.tube]);
     kv("stereoWidth", p.width == kWidths[0] ? "off" : std::to_string(p.width));
     kv("companion", p.companion ? "on" : "off");
     kv("scrobble", scrobble_word(p.scrobble));
@@ -393,6 +395,10 @@ Prefs parse_prefs(const std::string& text)
             for (int i = 0; i <= fa::kXfeedPresets; i++)
                 if (v == kCrossfeeds[i])
                     p.crossfeed = (Crossfeed)i;
+        } else if (k == "tube") {
+            for (int i = 0; i <= fa::kTubeDrives; i++)
+                if (v == kTubes[i])
+                    p.tube = (Tube)i;
         } else if (k == "stereoWidth") {
             for (int w : kWidths)
                 if (v == (w == kWidths[0] ? "off" : std::to_string(w)))

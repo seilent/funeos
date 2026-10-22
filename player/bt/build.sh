@@ -384,6 +384,9 @@ s/ffb_init_uint8_t(&bt, t->mtu_read)/ffb_init_uint8_t(\&bt, t->mtu_read + 1026)/
     sed -i 's/^#include <ldacBT_abr.h>$/&\n#include <ldacdec.h>/' "$c"
     [[ $(grep -c "ldacdec_ldacBT_" "$c") == 6 && $(grep -c "t->mtu_read + 1026" "$c") == 1 &&
         $(grep -c "^#include <ldacdec.h>$" "$c") == 1 ]] || { echo "bt/build.sh: a2dp-ldac.c patch did not apply" >&2; exit 1; }
+    local v=$S/bluez-alsa-5.0.0/src/ba-transport-pcm.c
+    sed -i '/^int ba_transport_pcm_volume_range_to_level(int value, int max) {$/a\	if (value <= 0)\n\t\treturn -9600;' "$v"
+    [[ $(grep -c "^	if (value <= 0)$" "$v") == 1 ]] || { echo "bt/build.sh: ba-transport-pcm.c patch did not apply" >&2; exit 1; }
     (cd "$S/bluez-alsa-5.0.0" && autoreconf -fi)
     rm -rf "$B/bluealsa" "$out/stage/bluealsa" && mkdir -p "$B/bluealsa" && cd "$B/bluealsa"
     "$S/bluez-alsa-5.0.0/configure" --host=$H --prefix=/usr --sysconfdir=/etc/funeos-bt \

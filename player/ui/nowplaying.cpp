@@ -41,7 +41,6 @@ struct Shade {
 const Shade kShade;
 
 const std::string kNoText;
-constexpr int kMicInkLeft = 8, kMicInkRight = 24, kMicInkTop = 3, kMicInkBottom = 30;
 
 void backdrop_layer(Canvas& c, const Image& img, Rect clip, const int* shade = kShade.a)
 {
@@ -232,18 +231,19 @@ const std::string& NowPlaying::lyric_text() const
     return lyrics_->lines[(size_t)line_shown_].text;
 }
 
-int NowPlaying::draw_mark(Canvas& c, const Look& l, int base)
+void NowPlaying::draw_mark(Canvas& c, const Look& l, int ax, int ay, int side)
 {
-    int dx = fx_round(to_px(l.shift));
-    int right = px(tok::canvasW - tok::edge) + dx;
-    int a = alpha256(fx_mul(l.alpha, role::npNext.alpha));
-    fx cap = to_px(fx_mul(tok::capHeight, role::npNext.size));
-    int glyph = fx_round(tok::glyphBox);
-    int box = fx_round(cap * glyph / (kMicInkBottom - kMicInkTop));
-    int x0 = right - (kMicInkRight * box + glyph / 2) / glyph;
-    int y0 = base - (kMicInkBottom * box + glyph / 2) / glyph;
-    draw_mic(c, glyphs_, box, x0 + box / 2, y0 + box / 2, a);
-    return x0 + (kMicInkLeft * box + glyph / 2) / glyph - px(tok::statusGap);
+    int a = alpha256(fx_mul(l.art_alpha, tok::alpha_mid));
+    if (a <= 0)
+        return;
+    int ring = px(tok::npRing);
+    int ox = ax + ((side * tok::motion_trackArtOriginX) >> kFxBits), oy = ay + ((side * tok::motion_trackArtOriginY) >> kFxBits);
+    auto sc = [&](int v, int o) { return o + (int)(((int64_t)(v - o) * l.art_scale) >> kFxBits); };
+    int cx = sc(ax + side + px(tok::tileLGutter) + ring / 2, ox), cy = sc(ay + side - ring / 2, oy);
+    int s = std::max(2, (int)(((int64_t)ring * l.art_scale + kOne / 2) >> kFxBits));
+    int stroke = std::max(1, (int)(((int64_t)px(tok::ringStrokeIdle) * l.art_scale + kOne / 2) >> kFxBits));
+    draw_centered(c, glyphs_.ring(s, stroke), cx, cy, kWhite, a);
+    draw_mic(c, glyphs_, s / 2, cx, cy, a);
 }
 
 void NowPlaying::set_lyrics_mode(bool on)
@@ -835,6 +835,8 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
             c.blend({sc(ax, cx), sc(ay, cy), sc(ax + side, cx), sc(ay + side, cy)}, tok::color_tile, aa);
         }
     }
+    if (mark_shown())
+        draw_mark(c, l, ax, ay, side);
     draw_times(c, l, now);
     int a = alpha256(fx_mul(l.alpha, role::npTitle.alpha));
     int dx = fx_round(to_px(l.shift));
@@ -842,11 +844,8 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     draw_text(c, role::npTitle.style(), shown_.title, to64(tok::npTextX + l.shift), px(tok::npTitleY), a, group_clip);
     const Role& nr = variant_ ? role::npCount : role::npNext;
     int next_base = px(tok::npTitleY + tok::npNextPitch);
-    Rect next_clip = group_clip;
-    if (mark_shown())
-        next_clip.x1 = std::min(next_clip.x1, draw_mark(c, l, next_base));
     draw_text(c, nr.style(), shown_.next, to64(tok::npTextX + tok::npNextIndent + l.shift), next_base,
-              alpha256(fx_mul(l.alpha, nr.alpha)), next_clip);
+              alpha256(fx_mul(l.alpha, nr.alpha)), group_clip);
     if (title_focus_ && !hide_focus) {
         fx cap = fx_mul(tok::capHeight, tok::type_npTitle_size);
         int bx = px(tok::npTextX - tok::focus_barOffset) + dx, by = px(tok::npTitleY - cap);

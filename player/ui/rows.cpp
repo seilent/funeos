@@ -293,22 +293,6 @@ void draw_wifi(Canvas& c, GlyphCache& g, int size, int cx, int cy, int level, in
 
 void draw_mic(Canvas& c, GlyphCache& g, int size, int cx, int cy, int a)
 {
-    if (size == 11) {
-        static const char* const rows[] = {"...........", "....88.....", "....99.....", "....99.....", "..9.99.9...",
-                                           "..9.99.9...", "..9....9...", "..599995...", "....55.....", "...9999....",
-                                           "..........."};
-        static Coverage cv;
-        if (!cv.w) {
-            cv.w = cv.h = 11;
-            cv.rot.assign(121, 0);
-            for (int y = 0; y < 11; y++)
-                for (int x = 0; x < 11; x++)
-                    if (rows[y][x] != '.')
-                        cv.rot[(size_t)(10 - x) * 11 + y] = (uint8_t)((rows[y][x] - '0') * 255 / 9);
-        }
-        draw_centered(c, cv, cx, cy, kWhite, a);
-        return;
-    }
     draw_centered(c, g.glyph("micHead", size), cx, cy, kWhite, a);
     draw_centered(c, g.glyph("micBase", size), cx, cy, kWhite, a);
 }

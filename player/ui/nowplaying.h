@@ -189,7 +189,7 @@ private:
     int lyric_index() const;
     int64_t line_due(int64_t pos, int64_t seen_at, int64_t now) const;
     void step_lyrics(int64_t now);
-    int draw_mark(Canvas& c, const Look& l, int base);
+    void draw_mark(Canvas& c, const Look& l, int ax, int ay, int side);
     bool has_lyrics() const;
     bool plain_shown() const { return lyrics_shown() && line_shown_ == kNoLyrics && has_lyrics(); }
     fx lyrics_bottom(fx pitch) const;

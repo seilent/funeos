@@ -249,6 +249,10 @@ build/fw.sh all
 `build/fw.sh all` writes `work/out/funeos-player.upt`, the AP80 `update.upt`. `build/kverify.sh` (passwordless
 `sudo -n`, the `nandsim` module) mounts each image and checks it against stock.
 
+## Issues and Pull Requests
+
+Issues and pull requests are off for now. funeOS is still in active development, with bugs and optimization left to do. Bug reports open once development slows down.
+
 ## License
 
 GPL-3.0-or-later with an additional permission for linking with fdk-aac and libdbus, see [LICENSE](LICENSE).

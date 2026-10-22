@@ -54,7 +54,7 @@ Captured on the AP80.
 - Crossfeed, off by default. Settings > Output > Crossfeed
 - Stereo width, 50% to 200%, off by default. Settings > Output > Stereo width
 - Bluetooth in: phone audio with track info and cover art, LDAC (TempoTec V1)
-- Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC, reconnects after a dropout. Off with Settings > Output > Output set to Headphones
+- Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC, reconnects after a dropout. Off with Settings > Output > Output set to Jack
 - Plugged in headphones take over from a Bluetooth headset and turn Bluetooth off, or the last plugged or connected plays, or the headset stays. Settings > Output > Output priority
 - EQ for Bluetooth: phone audio uses the headphones EQ, headsets their own. Bluetooth > EQ
 - Android companion app over Bluetooth: playback, queue, library, settings, EQ, track art, lyrics, clock and firmware images. Settings > System > Phone app, then Pair phone app

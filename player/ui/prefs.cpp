@@ -122,13 +122,19 @@ const char* gain_word(OutputGain g) { return g == OutputGain::High ? "high" : g 
 const char* usb_output_word(const Prefs& p, bool headset)
 {
     if (p.usb_output != UsbOutput::Bluetooth)
-        return "headphones";
+        return "jack";
     return headset ? "bluetooth" : "bluetooth (not present)";
 }
 
 const char* priority_word(OutputPriority v)
 {
     static const char* const w[] = {"newest", "headphones", "bluetooth"};
+    return w[(int)v];
+}
+
+const char* priority_shown(OutputPriority v)
+{
+    static const char* const w[] = {"newest", "jack", "bluetooth"};
     return w[(int)v];
 }
 

@@ -109,10 +109,10 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
     const std::vector<std::string> toggle = {"off", "on"}, toggle_words = {"OFF", "ON"};
     switch (k) {
     case K::Output:
-        return words("output", kind::choice, true, {"auto", "headphones", "bluetooth"}, {"AUTO", "HEADPHONES", "BLUETOOTH"});
+        return words("output", kind::choice, true, {"auto", "headphones", "bluetooth"}, {"AUTO", "JACK", "BLUETOOTH"});
     case K::OutputPriority:
         return words("outputPriority", kind::choice, true, {"newest", "headphones", "bluetooth"},
-                     {"NEWEST", "HEADPHONES", "BLUETOOTH"});
+                     {"NEWEST", "JACK", "BLUETOOTH"});
     case K::VolumeStep:
         return steps("volumeStep", k, [](int v) { return std::to_string(v) + "%"; });
     case K::MaxVolume:
@@ -263,7 +263,7 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         return d;
     }
     case K::UsbOutput: {
-        RowDesc d = words("usbOutput", kind::choice, true, {"headphones", "bluetooth"}, {"HEADPHONES", "BLUETOOTH"});
+        RowDesc d = words("usbOutput", kind::choice, true, {"headphones", "bluetooth"}, {"JACK", "BLUETOOTH"});
         d.flags = {flag::boardOnly};
         return d;
     }

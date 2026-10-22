@@ -110,6 +110,7 @@ const char* resume_word(Resume m);
 const char* gain_word(OutputGain g);
 const char* usb_output_word(const Prefs& p, bool headset);
 const char* priority_word(OutputPriority v);
+const char* priority_shown(OutputPriority v);
 bool output_bt(const Prefs& p, bool jack_in);
 const char* led_word(LedLevel l);
 void gain_raise(Prefs& p, const Prefs& before);

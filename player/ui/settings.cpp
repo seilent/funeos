@@ -20,7 +20,7 @@ constexpr int ms_of(fx t) { return t >> kFxBits; }
 int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
 
 const char* kPivotNames[] = {"output", "library", "display", "power", "system"};
-const char* kOutputNames[] = {"auto", "headphones", "bluetooth"};
+const char* kOutputNames[] = {"auto", "jack", "bluetooth"};
 const char* kUsbNames[] = {"storage", "dock", "audio", "mtp"};
 const char* kOffKeyNames[] = {"all", "play only", "none"};
 const char* kClockNames[] = {"24h", "12h", "off"};
@@ -263,7 +263,7 @@ void SettingsPage::build(int64_t now, Key keep)
         ov = "bluetooth";
     row(Key::Output, "output", ov, false);
     if ((editing_ && edit_key_ == Key::Output ? original_.output : prefs_.output) == OutputPref::Auto)
-        row(Key::OutputPriority, "output priority", priority_word(prefs_.output_priority), false);
+        row(Key::OutputPriority, "output priority", priority_shown(prefs_.output_priority), false);
     row(Key::VolumeStep, "volume step", std::to_string(prefs_.volume_step) + "%", false);
     row(Key::MaxVolume, "max volume", std::to_string(prefs_.max_volume), false);
     row(Key::PowerOnVolume, "power on volume",

@@ -2809,6 +2809,10 @@ void BtCore::apply_player(BtPlayer& pl, const BtProps& p, int64_t now)
     for (auto& kv : p)
         if (kv.first.compare(0, 6, "Track.") == 0) {
             pl.img.clear();
+            pl.title.clear();
+            pl.artist.clear();
+            pl.album.clear();
+            pl.track = pl.tracks = pl.duration = 0;
             str(p, "Track.ImgHandle", pl.img);
             break;
         }

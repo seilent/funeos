@@ -37,7 +37,8 @@ using LinkClock = std::function<LinkTime()>;
 
 struct LinkSig {
     uint64_t track = 0;
-    std::string title;
+    std::string title, artist, album;
+    uint32_t duration = 0;
     int source = 0, output = 0, repeat = 0, volume = 0, max_volume = 0;
     bool playing = false, held = false, shuffle = false;
     uint32_t queue_rev = 0, slot = 0, slots = 0;
@@ -49,7 +50,8 @@ struct LinkSig {
 
     bool same(const LinkSig& o) const
     {
-        return track == o.track && title == o.title && source == o.source && output == o.output &&
+        return track == o.track && title == o.title && artist == o.artist && album == o.album &&
+               duration == o.duration && source == o.source && output == o.output &&
                repeat == o.repeat && volume == o.volume && max_volume == o.max_volume && playing == o.playing &&
                held == o.held && shuffle == o.shuffle && queue_rev == o.queue_rev && slot == o.slot && slots == o.slots &&
                sleep_at == o.sleep_at && battery == o.battery && charging == o.charging &&

@@ -8163,6 +8163,9 @@ LinkSig App::link_sig(int64_t now) const
     }
     if (phone_.active) {
         s.title = phone_.title;
+        s.artist = phone_.artist;
+        s.album = phone_.album;
+        s.duration = phone_.duration;
         s.playing = phone_.playing();
         s.position = phone_.position_ms(now);
         return s;

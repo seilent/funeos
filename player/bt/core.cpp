@@ -2242,10 +2242,13 @@ void BtCore::apply_pcm(BtPcm& c, const BtProps& p, int64_t now)
     num(p, "Format", c.format);
     num(p, "Rate", c.rate);
     num(p, "Channels", c.channels);
-    bool sink = c.transport == "A2DP-sink";
-    c.supported = c.format == 0x8210 || c.format == 0x8418 || (!sink && c.format == 0x8420);
-    if (!c.supported && c.format != 0 && (before || c.format != f))
+    c.supported = c.format == 0x8210 || c.format == 0x8418 || c.format == 0x8420;
+    if (!c.supported && c.format != 0 && (before || c.format != f)) {
+        const BtDevice* d = dev(c.device);
+        printf("funeos: bluetooth %s pcm format 0x%04x unsupported, %s\n", c.transport.c_str(), c.format,
+               d && !d->address.empty() ? d->address.c_str() : c.device.empty() ? "?" : c.device.c_str());
         post(BtEvent::Unsupported, c.path);
+    }
 }
 
 int64_t BtCore::window_end(const BtPcm& c) const

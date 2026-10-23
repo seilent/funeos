@@ -29,6 +29,9 @@ uint8_t err_of(UpdCode c)
         return proto::err::readOnly;
     case UpdCode::Md5:
         return proto::err::crc;
+    case UpdCode::Signature:
+    case UpdCode::Older:
+        return proto::err::badSignature;
     default:
         return proto::err::busy;
     }
@@ -51,12 +54,27 @@ uint8_t abort_of(UpdCode c)
     }
 }
 
+std::string sig_reason(const std::string& bytes, const std::string& board, uint64_t size)
+{
+    if (bytes.empty())
+        return "unsigned";
+    sig::FwStatement st;
+    if (!sig::parse_fw((const uint8_t*)bytes.data(), bytes.size(), st))
+        return "signature";
+    sig::FwCheck c = sig::check_fw(st, board.c_str(), size);
+    return c == sig::FwCheck::Ok ? "" : sig::fw_reason(c);
+}
+
 std::string text_of(UpdCode c, uint8_t code)
 {
     if (c == UpdCode::Other)
         return std::string("remove ") + board::kUpdateOther;
     if (c == UpdCode::Md5)
         return "md5";
+    if (c == UpdCode::Signature)
+        return "signature";
+    if (c == UpdCode::Older)
+        return "older";
     return link_err_text(code);
 }
 
@@ -89,6 +107,7 @@ void LinkServer::update(Peer& p, LinkCommand& c, int64_t now)
         return;
     }
     uint8_t code = 0;
+    std::string why;
     if (p.refused)
         code = proto::err::refused;
     else if (!art_)
@@ -99,26 +118,37 @@ void LinkServer::update(Peer& p, LinkCommand& c, int64_t now)
         return;
     }
     if (c.type == m::UPD_BEGIN && !code) {
-        if (c.body.str("board") != hello_.board || !c.body.has("size") || c.body.u("size") == 0 ||
-            c.body.u("size") > UINT32_MAX || !hex32(c.body.str("md5")))
+        const LinkField* sf = c.body.get("sig");
+        if (sf)
+            j.sig.assign(sf->s.begin(), sf->s.end());
+        if (art_->update_held())
+            code = proto::err::busy;
+        else if (c.body.str("board") != hello_.board || !c.body.has("size") || c.body.u("size") == 0 ||
+                 c.body.u("size") > UINT32_MAX || !hex32(c.body.str("md5")))
             code = proto::err::badValue;
+        else if (!(why = sig_reason(j.sig, hello_.board, c.body.u("size"))).empty())
+            code = proto::err::badSignature;
         else if (!app_.link_battery_ok())
             code = proto::err::refused;
         j.kind = UpdJob::Begin;
         j.size = (uint32_t)c.body.u("size");
         j.md5 = c.body.str("md5");
     } else if (c.type == m::UPD_END && !code) {
-        if (!p.upd || !hex32(c.body.str("md5")))
+        if (art_->update_held())
+            code = proto::err::busy;
+        else if (!p.upd || !hex32(c.body.str("md5")))
             code = proto::err::badValue;
         j.kind = UpdJob::End;
         j.md5 = c.body.str("md5");
     }
+    if (code && why.empty())
+        why = text_of(UpdCode::Ok, code);
     log_info("funeos: companion %s seq %u, %s\n", c.type == m::UPD_BEGIN ? "UPD_BEGIN" : "UPD_END", c.seq,
-             code ? text_of(UpdCode::Ok, code).c_str() : "queued");
+             code ? why.c_str() : "queued");
     if (code) {
         if (c.type == m::UPD_BEGIN)
             p.upd = false;
-        p.s->fail(c, code, text_of(UpdCode::Ok, code), now);
+        p.s->fail(c, code, why, now);
         return;
     }
     p.upd = c.type == m::UPD_BEGIN;

@@ -165,6 +165,9 @@ Volume with the screen off (Settings > Power > Lock knob). Settings > Power > Pl
 2. Copy it to the root of the SD card. Keep no `update.upt` on a card used in the V1, its recovery flashes that file too.
 3. Run the firmware update in the stock player.
 
+Releases carry `v1.upt.sig` beside the image. The phone app sends both, and funeOS stores no image whose signature
+does not check.
+
 ADB is on at boot, the serial is `funeos_v1_` and the first 4 hex digits of the chip ID.
 
 ### HiBy R1

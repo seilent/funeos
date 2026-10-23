@@ -34,6 +34,7 @@ only=${FUNEOS_TEST_SUITE:-}
 asan=${FUNEOS_ASAN:-0}
 testkey=${FUNEOS_SIG_TESTKEY:-0}
 [[ $testkey == 0 || $testkey == 1 ]] || { echo "build.sh: FUNEOS_SIG_TESTKEY $testkey, want 0 or 1" >&2; exit 2; }
+seq=$("$repo/build/fwseq.sh" "$version")
 [[ $testkey == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
     { echo "build.sh: FUNEOS_SIG_TESTKEY=1 with the release version $version" >&2; exit 2; }
 [[ $asan == 0 || $asan == 1 ]] || { echo "build.sh: FUNEOS_ASAN $asan, want 0 or 1" >&2; exit 2; }
@@ -155,6 +156,7 @@ deps() {
     fi
     mkdir -p "$out/sig"
     python3 "$here/sig/keys.py" "$repo/build" "$out/sig/keys.inc"
+    echo "$seq" > "$out/seq"
     if ((net)); then
         fetch "$mpl_url" "$cache/MPL-2.0.txt" "$mpl_sha"
         "$repo/build/cacerts.sh" "$out/ca"
@@ -352,11 +354,11 @@ compile() {
     fi
     local skey=()
     [[ $testkey == 1 ]] && skey=(-DFD_SIG_TESTKEY)
-    pool object "$dir/obj/sig0_sig.cpp.o" "$cxx" "${flags[@]}" "${sflags[@]}" -I"$out/sig" -DFD_NET_TEST=0 "${skey[@]}" \
+    pool object "$dir/obj/sig0_sig.cpp.o" "$cxx" "${flags[@]}" "${sflags[@]}" -I"$out/sig" -DFD_NET_TEST=0 -DFUNEOS_SEQ="$seq" "${skey[@]}" \
         "$@" -c "$here/sig/sig.cpp"
     for s in sig/sig.cpp tests/sig_test.cpp; do
         pool object "$dir/obj/sig1_${s//\//_}.o" "$cxx" "${flags[@]}" "${sflags[@]}" -I"$out/sig" -DFD_NET_TEST=1 \
-            -DFD_SIG_TESTKEY "$@" -c "$here/$s"
+            -DFUNEOS_SEQ=0 -DFD_SIG_TESTKEY "$@" -c "$here/$s"
     done
     local sobj0=("$dir/obj/sig0_sig.cpp.o") sobj1=("$dir/obj/sig1_sig_sig.cpp.o")
     nobj+=("${sobj0[@]}" "${mobj0[@]}")

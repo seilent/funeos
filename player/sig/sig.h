@@ -25,6 +25,7 @@ bool known(Purpose p, const uint8_t* id);
 bool test_key(Purpose p, const uint8_t* id);
 Verdict verify(Purpose p, const uint8_t* id, const uint8_t* body, size_t n, const uint8_t* sig);
 void key_id(const uint8_t* point, uint8_t* id);
+uint32_t running_seq();
 
 class Sha256 {
 public:

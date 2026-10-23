@@ -15,6 +15,7 @@
 #include "../core/fx.h"
 #include "../core/monocond.h"
 #include "../gfx/canvas.h"
+#include "../sig/sig.h"
 #include "arena.h"
 #include "artstore.h"
 #include "hold.h"
@@ -153,13 +154,13 @@ struct GetDone {
     ArtJpeg jpg;
 };
 
-enum class UpdCode : uint8_t { Ok, BadValue, Other, NoSpace, ReadOnly, WriteError, Busy, Md5, Offset };
+enum class UpdCode : uint8_t { Ok, BadValue, Other, NoSpace, ReadOnly, WriteError, Busy, Md5, Offset, Signature, Older };
 
 struct UpdJob {
-    enum Kind : uint8_t { Begin, Data, End };
+    enum Kind : uint8_t { Begin, Data, End, Hold };
     Kind kind = Begin;
     uint32_t id = 0, size = 0, offset = 0;
-    std::string md5;
+    std::string md5, sig;
     std::vector<uint8_t> bytes;
 };
 
@@ -220,6 +221,12 @@ public:
         upd_free_ = bytes;
     }
     bool take_update(UpdDone& out);
+    uint32_t set_update_hold(bool on);
+    bool update_hold_acked(uint32_t mark) const { return upd_ack_.load() >= mark || !th_.joinable(); }
+    bool update_held() const { return upd_hold_.load(); }
+    void set_update_floor(uint32_t seq) { upd_floor_ = seq; }
+    uint32_t update_floor() const { return upd_floor_.load(); }
+    uint32_t update_verifies() const { return upd_verifies_.load(); }
     void art_get(GetJob j);
     bool take_get(GetDone& out);
     uint32_t encoded() const { return encoded_.load(); }
@@ -290,7 +297,11 @@ private:
     void upd_job(UpdJob& j);
     void upd_busy(const UpdJob& j);
     UpdCode upd_begin(const UpdJob& j, uint32_t& offset);
-    UpdCode upd_md5(const std::string& path, std::string& out);
+    UpdCode upd_sums(const std::string& path, std::string& md5, uint8_t* sha);
+    UpdCode upd_store(const std::string& sig);
+    void upd_drop();
+    bool upd_other() const;
+    void upd_recover();
     std::string upd_dir() const { return card_dir_ + "/update"; }
     void upd_sweep();
     void get_busy(const GetJob& j);
@@ -326,8 +337,14 @@ private:
     struct Upd {
         bool active = false;
         uint32_t size = 0, len = 0;
-        std::string md5;
+        std::string md5, sig;
+        sig::FwStatement st;
     } upd_;
+    std::string upd_verified_;
+    std::atomic<bool> upd_hold_{false};
+    std::atomic<uint32_t> upd_mark_{0}, upd_ack_{0};
+    void upd_acked(uint32_t mark);
+    std::atomic<uint32_t> upd_floor_{sig::running_seq()}, upd_verifies_{0};
     bool upd_sweep_ = true;
     uint64_t upd_reserve_ = kUpdReserve;
     int64_t upd_free_ = -1;

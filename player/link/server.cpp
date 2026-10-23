@@ -1047,7 +1047,7 @@ uint64_t link_features(bool art)
                  1ull << f::queueAdd;
     if (art)
         m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock |
-             1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin;
+             1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin | 1ull << f::updSig;
     return m;
 }
 

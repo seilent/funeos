@@ -160,6 +160,8 @@ Verdict verify(Purpose p, const uint8_t* id, const uint8_t* body, size_t n, cons
     return ok ? Verdict::Ok : Verdict::Bad;
 }
 
+uint32_t running_seq() { return FUNEOS_SEQ; }
+
 void key_id(const uint8_t* point, uint8_t* id)
 {
     uint8_t h[kShaLen];

@@ -354,8 +354,9 @@ t_s22() {
     run "$init/S22_funeos_zram" start
     expect "exit 0" eq "$?" 0
     expect "lz4" eq "$(cat "$root/$z/comp_algorithm")" lz4
-    expect "24 MB" eq "$(cat "$root/$z/disksize")" 25165824
+    expect "10 MB" eq "$(cat "$root/$z/disksize")" 10485760
     expect "mem_limit 8 MB" eq "$(cat "$root/$z/mem_limit")" 8388608
+    expect "disk fits the limit" eval '[ "$(cat "$root/$z/disksize")" -le $(( $(cat "$root/$z/mem_limit") * 5 / 4 )) ]'
     expect "page-cluster 0" eq "$(cat "$root/$v/page-cluster")" 0
     expect "min_free_kbytes 2048" eq "$(cat "$root/$v/min_free_kbytes")" 2048
     expect "swappiness 100" eq "$(cat "$root/$v/swappiness")" 100

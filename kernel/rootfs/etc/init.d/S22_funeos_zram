@@ -10,7 +10,7 @@ start() {
     [ -e "$z/disksize" ] || return 0
     {
         echo lz4 > "$z/comp_algorithm"
-        echo 25165824 > "$z/disksize"
+        echo 10485760 > "$z/disksize"
         echo 8388608 > "$z/mem_limit"
         echo 0 > "$v/page-cluster"
         echo 2048 > "$v/min_free_kbytes"

@@ -31,7 +31,7 @@ list() {
         adb devices -l < /dev/null 2>/dev/null
     else
         ssh -o ConnectTimeout=5 "$bhost" adb devices -l < /dev/null 2>/dev/null
-    fi | awk -v want="$serial" -v at="$1" '$2 == "device" && (want == "" ? $1 ~ /^ingenic_/ || $1 == "0123456789ABCDEF" : $1 == want || (want ~ /^usb:/ && index(" " $0 " ", " " want " "))) {print at, want == "" ? $1 : want}'
+    fi | awk -v want="$serial" -v at="$1" '$2 == "device" && (want == "" ? $1 ~ /^(funeos_v1|ingenic)_/ || $1 == "0123456789ABCDEF" : $1 == want || (want ~ /^usb:/ && index(" " $0 " ", " " want " "))) {print at, want == "" ? $1 : want}'
 }
 mapfile -t found < <(list local || true; [[ -z $bhost ]] || list bhost || true)
 ((${#found[@]} == 1)) || { echo "drainlog.sh: want one device on this host${bhost:+ or $bhost}, found ${#found[@]}: ${found[*]}" >&2; exit 1; }

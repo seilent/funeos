@@ -624,10 +624,11 @@ sd() {
         mnt=/mnt/sd_0
         ;;
     v1)
-        serial=${ANDROID_SERIAL:-}
-        [[ $serial == ingenic_* || $serial == usb:?* ]] || serial=$(adb devices -l | awk '$1 ~ /^ingenic_/ && $2 == "device" {print $1}')
+        serial=
+        case ${ANDROID_SERIAL:-} in funeos_v1_?*|ingenic_?*|usb:?*) serial=$ANDROID_SERIAL ;; esac
+        [[ -n $serial ]] || serial=$(adb devices -l | awk '$1 ~ /^(funeos_v1|ingenic)_/ && $2 == "device" {print $1}')
         [[ -n $serial && $serial != *$'\n'* ]] ||
-            { echo "bt/build.sh: want one ingenic_ device, found '${serial//$'\n'/ }'" >&2; exit 1; }
+            { echo "bt/build.sh: want one funeos_v1_ or ingenic_ device, found '${serial//$'\n'/ }'" >&2; exit 1; }
         mnt=/usr/data/mnt/sd_0
         ;;
     *) echo "usage: bt/build.sh sd [ap80|v1]" >&2; exit 2 ;;

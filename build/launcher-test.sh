@@ -14,6 +14,7 @@ s92=$repo/overlay/player/etc/init.d/S92_03_start_music_player
 s40=$repo/overlay/player/etc/init.d/S40bt_init
 s35=$repo/overlay/player/etc/init.d/S35_funeos_data
 fbt=$repo/overlay/player/usr/libexec/funeos-bt/funeos-bt
+s440=$repo/overlay-v1/etc/init.d/adb/S440adb
 [[ -x $rootfs/bin/busybox ]] || { echo "launcher-test: no stock rootfs in $rootfs" >&2; exit 1; }
 bbdir=$("$repo/build/busybox.sh") || exit 1
 
@@ -2373,6 +2374,44 @@ t_v1_gadget() {
         "13500000.otg_new 0x18d1 0xd002 0 0 0 ingenic composite-adb adb"
     expect "mtp stop: ffs.mtp unlinked and removed" test ! -e "$k/configs/c.1/ffs.mtp" -a ! -e "$k/functions/ffs.mtp"
     finish v1_gadget
+}
+
+adb_serial_run() {
+    local k=$root/sys/kernel/config
+    rm -rf "$k" "$root/dev/usb-ffs" "$root/ev/adbserver.sh"
+    mkdir -p "$k"
+    env -i HOME=/ FUNEOS_ROOT="$root" PATH="$root/bin:$bbdir" "$bbdir/busybox" sh "$s440" start > /dev/null 2>&1
+    until_true 5 test -s "$root/ev/adbserver.sh"
+    cat "$k/usb_gadget/adb_demo/strings/0x409/serialnumber" 2>/dev/null
+}
+
+t_v1_adb_serial() {
+    local f
+    mkroot v1_adb_serial
+    for f in bin/killall sbin/adbserver.sh; do
+        printf '#!/bin/sh\necho "$*" >> %s/ev/%s\n' "$root" "${f##*/}" > "$root/$f"
+        chmod 755 "$root/$f"
+    done
+    printf '#!/bin/sh\necho "$*" >> %s/ev/mount\ng=$4/usb_gadget/adb_demo\n[ "$2" = configfs ] && mkdir -p "$g/strings" "$g/configs" "$g/functions"\nexit 0\n' "$root" > "$root/bin/mount"
+    mkdir -p "$root/proc/jz/efuse" "$root/sys/class/net/wlan0"
+    echo 02:de:ad:be:ef:01 > "$root/sys/class/net/wlan0/address"
+    echo "CHIP_ID: 5a3c0e11d2b44f6c9a8e7b1004000001" > "$root/proc/jz/efuse/efuse_chip_id"
+    expect "chip id: the first 4 hex of CHIP_ID, not the MAC" eq "$(adb_serial_run)" "funeos_${board}_5a3c"
+    expect "chip id: adbserver.sh 440" eq "$(cat "$root/ev/adbserver.sh")" 440
+    expect "chip id: configfs mounted" grep -qx -- "-t configfs none $root/sys/kernel/config" "$root/ev/mount"
+    echo "CHIP_ID: 5a3" > "$root/proc/jz/efuse/efuse_chip_id"
+    expect "short chip id: dev" eq "$(adb_serial_run)" "funeos_${board}_dev"
+    rm -rf "$root/proc/jz/efuse"
+    expect "no efuse: dev" eq "$(adb_serial_run)" "funeos_${board}_dev"
+    rm -f "$root/etc/funeos/board"
+    expect "no board file: dev board" eq "$(adb_serial_run)" "funeos_dev_dev"
+    mkdir -p "$root/usr/data"
+    : > "$root/usr/data/disableadb"
+    rm -rf "$root/sys/kernel/config"
+    mkdir -p "$root/sys/kernel/config"
+    env -i HOME=/ FUNEOS_ROOT="$root" PATH="$root/bin:$bbdir" "$bbdir/busybox" sh "$s440" start > /dev/null 2>&1
+    expect "disableadb: no gadget" test ! -e "$root/sys/kernel/config/usb_gadget"
+    finish v1_adb_serial
 }
 
 t_v1_update() {

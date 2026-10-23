@@ -1,0 +1,93 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+g=$r/sys/kernel/config/usb_gadget/adb_demo
+ffs=$r/dev/usb-ffs
+
+serial() {
+    local b id
+    b=$(cat "$r/etc/funeos/board" 2>/dev/null)
+    id=$(sed -n 's/^CHIP_ID: *\([0-9a-f]\{4\}\)[0-9a-f]*$/\1/p' "$r/proc/jz/efuse/efuse_chip_id" 2>/dev/null)
+    echo "funeos_${b:-dev}_${id:-dev}"
+}
+
+adb_start() {
+    mount -t configfs none "$r/sys/kernel/config"
+    mkdir "$g"
+    cd "$g" || return 1
+    echo 0x18d1 > idVendor
+    echo 0xd002 > idProduct
+    echo 0x200 > bcdUSB
+    echo 0x100 > bcdDevice
+    mkdir strings/0x409
+    echo ingenic > strings/0x409/manufacturer
+    echo composite-adb > strings/0x409/product
+    mkdir configs/c.1
+    echo 120 > configs/c.1/MaxPower
+    mkdir configs/c.1/strings/0x409
+    echo adb > configs/c.1/strings/0x409/configuration
+    killall adbd
+    mkdir functions/ffs.adb
+    ln -s functions/ffs.adb configs/c.1
+    mkdir -p "$ffs/adb"
+    echo -n "$(serial)" > strings/0x409/serialnumber
+    echo "Starting adb ..."
+    if [ ! -f "$r/sbin/adbserver.sh" ]; then
+        "$r/usr/bin/adbd" &
+    else
+        "$r/sbin/adbserver.sh" 440 &
+    fi
+}
+
+adb_stop() {
+    cd "$g" || return 1
+    echo none > UDC
+    killall adbserver.sh
+    killall adbd
+    rm configs/c.1/ffs.adb
+    rmdir functions/ffs.adb
+    rmdir configs/c.1/strings/0x409
+    rmdir configs/c.1
+    rmdir strings/0x409
+    cd /
+    rmdir "$g"
+    umount "$r/sys/kernel/config"
+    umount "$ffs/adb"
+    rmdir "$ffs/adb"
+    rmdir "$ffs"
+}
+
+case "$1" in
+    start)
+        if [ "$#" != 1 ]; then
+            echo "Usage: $0 start"
+            exit 1
+        fi
+        if [ -f "$r/usr/data/disableadb" ]; then
+            echo "Not start adb"
+            exit 1
+        fi
+        if [ -d "$r/sys/kernel/config/usb_gadget" ]; then
+            echo "Usage: usb configfs already mounted"
+            exit 1
+        fi
+        adb_start
+        ;;
+    stop)
+        if [ "$#" != 1 ]; then
+            echo "Usage: $0 stop"
+            exit 1
+        fi
+        if [ ! -d "$g" ]; then
+            echo "Error: usb configfs adb_demo uninitialized"
+            exit 1
+        fi
+        adb_stop
+        ;;
+    *)
+        echo "Usage: $0 {start|stop}"
+        exit 1
+        ;;
+esac
+
+exit $?

@@ -25,6 +25,7 @@ fi
 shared=(usr/bin/funeos.sh etc/init.d/S35_funeos_data etc/init.d/S92_03_start_music_player
     usr/libexec/funeos-bt/funeos-bt etc/funeos-bt/main.conf.in etc/funeos-bt/system.conf
     etc/funeos-bt/system.d/bluetooth.conf etc/funeos-bt/system.d/org.bluealsa.conf)
+fromv1=(etc/init.d/adb/S440adb)
 
 die() {
     echo "fw-r1: $*" >&2
@@ -285,6 +286,9 @@ sources() {
     local p
     for p in "${shared[@]}"; do
         echo "$repo/overlay/player $p player"
+    done
+    for p in "${fromv1[@]}"; do
+        echo "$repo/overlay-v1 $p v1"
     done
     (cd "$repo/overlay-r1" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | sed "s|^|$repo/overlay-r1 |; s|$| r1|"
     (cd "$dir/gen" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | sed "s|^|$dir/gen |; s|$| build|"

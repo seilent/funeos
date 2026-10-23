@@ -163,7 +163,7 @@ Volume with the screen off (Settings > Power > Lock knob). Settings > Power > Pl
 2. Copy it to the root of the SD card. Keep no `update.upt` on a card used in the V1, its recovery flashes that file too.
 3. Run the firmware update in the stock player.
 
-ADB is on at boot, the serial starts with `ingenic_`.
+ADB is on at boot, the serial is `funeos_v1_` and the first 4 hex digits of the chip ID.
 
 ### HiBy R1
 
@@ -171,7 +171,8 @@ The releases have no R1 image. Build `r1.upt` (see Build) and copy it to the roo
 `.upt` there, the R1 recovery flashes `update.upt` too. Hold Volume Up at power on for the recovery, or run the SD
 update in the stock player. From ADB: `bootmode.sh Recovery; reboot`.
 
-Audio output is not enabled on the R1 yet. ADB is on at boot, the serial starts with `r1_`.
+Audio output is not enabled on the R1 yet. ADB is on at boot, the serial is `funeos_r1_` and the first 4 hex digits
+of the chip ID.
 
 ### Hidizs AP80
 

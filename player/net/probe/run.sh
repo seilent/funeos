@@ -15,7 +15,7 @@ me=${FUNEOS_DEVLOCK_OWNER:-wifiprobe}
 . "$repo/player/dev/boardid.sh"
 
 serial() {
-    adb devices -l | awk '$1 ~ /^ingenic_/ && $2 == "device" {print $1; exit}'
+    adb devices -l | awk '$1 ~ /^(funeos_v1|ingenic)_/ && $2 == "device" {print $1; exit}'
 }
 
 take() {

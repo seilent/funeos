@@ -11,7 +11,8 @@ namespace fa {
 
 namespace {
 
-const char kQueueMagic[4] = {'F', 'D', 'Q', '2'};
+const char kQueueMagic[4] = {'F', 'D', 'Q', '3'};
+const char kQueueMagic2[4] = {'F', 'D', 'Q', '2'};
 const char kQueueMagic1[4] = {'F', 'D', 'Q', '1'};
 
 void put32(std::string& s, uint32_t v)
@@ -26,6 +27,11 @@ bool get32(const std::string& s, size_t& at, uint32_t& v)
     memcpy(&v, s.data() + at, 4);
     at += 4;
     return true;
+}
+
+void put16(std::string& s, uint16_t v)
+{
+    s.append(reinterpret_cast<const char*>(&v), 2);
 }
 
 bool read_all(const std::string& path, std::string& out)
@@ -162,13 +168,32 @@ std::string encode_queue(const PlayState& st)
     put32(s, uint32_t(st.order.size()));
     for (uint32_t v : st.order)
         put32(s, v);
+    std::vector<uint16_t> remap(st.origins.size(), kNoOrigin);
+    std::vector<const std::string*> table;
+    for (size_t i = 0; i < st.paths.size(); i++) {
+        uint16_t o = i < st.entry_origin.size() ? st.entry_origin[i] : kNoOrigin;
+        if (o < st.origins.size() && !st.origins[o].empty() && remap[o] == kNoOrigin) {
+            remap[o] = uint16_t(table.size());
+            table.push_back(&st.origins[o]);
+        }
+    }
+    put32(s, uint32_t(table.size()));
+    for (const std::string* t : table) {
+        put32(s, uint32_t(t->size()));
+        s += *t;
+    }
+    for (size_t i = 0; i < st.paths.size(); i++) {
+        uint16_t o = i < st.entry_origin.size() ? st.entry_origin[i] : kNoOrigin;
+        put16(s, o < remap.size() ? remap[o] : kNoOrigin);
+    }
     put32(s, crc32(s.data(), s.size()));
     return s;
 }
 
 bool decode_queue(const std::string& d, PlayState& st)
 {
-    bool spans = d.size() >= 4 && !memcmp(d.data(), kQueueMagic, 4);
+    bool tagged = d.size() >= 4 && !memcmp(d.data(), kQueueMagic, 4);
+    bool spans = tagged || (d.size() >= 4 && !memcmp(d.data(), kQueueMagic2, 4));
     if (d.size() < 24 || (!spans && memcmp(d.data(), kQueueMagic1, 4)))
         return false;
     uint32_t crc;
@@ -193,11 +218,33 @@ bool decode_queue(const std::string& d, PlayState& st)
         if (spans)
             st.spans.push_back(sp);
     }
-    if (!get32(body, at, n) || (body.size() - at) % 4 || n != (body.size() - at) / 4)
+    if (!get32(body, at, n) || n > (body.size() - at) / 4 || (!tagged && n * 4 != body.size() - at))
         return false;
     st.order.resize(n);
     for (uint32_t i = 0; i < n; i++)
         get32(body, at, st.order[i]);
+    st.origins.clear();
+    st.entry_origin.clear();
+    if (tagged) {
+        uint32_t items;
+        if (!get32(body, at, items) || items > kMaxOrigins)
+            return false;
+        for (uint32_t i = 0; i < items; i++) {
+            if (!get32(body, at, n) || n > body.size() - at)
+                return false;
+            st.origins.push_back(body.substr(at, n));
+            at += n;
+        }
+        if (body.size() - at != size_t(count) * 2)
+            return false;
+        st.entry_origin.resize(count);
+        for (uint32_t i = 0; i < count; i++) {
+            memcpy(&st.entry_origin[i], body.data() + at, 2);
+            at += 2;
+            if (st.entry_origin[i] != kNoOrigin && st.entry_origin[i] >= items)
+                return false;
+        }
+    }
     if (st.index >= count)
         st.index = 0;
     return true;

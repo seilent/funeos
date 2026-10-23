@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -6,6 +7,9 @@
 namespace fa {
 
 enum class Repeat : uint8_t { Off, All, One };
+
+constexpr uint16_t kNoOrigin = 0xFFFF;
+constexpr size_t kMaxOrigins = 0xFFFE;
 
 struct Span {
     uint32_t begin_ms = 0, end_ms = 0;
@@ -16,12 +20,17 @@ class PlayQueue {
 public:
     explicit PlayQueue(uint32_t seed = 1) : rng_(seed ? seed : 1) {}
 
-    void set(const std::vector<std::string>& paths, int start, bool shuffle, const std::vector<Span>& spans = {});
+    void set(const std::vector<std::string>& paths, int start, bool shuffle, const std::vector<Span>& spans = {},
+             const std::string& origin = {});
     void set_shuffle(bool on);
     void set_repeat(Repeat r) { repeat_ = r; }
     bool set_order(const std::vector<uint32_t>& order);
-    uint32_t enqueue(const std::vector<std::string>& paths, const std::vector<Span>& spans = {});
-    uint32_t play_next(const std::vector<std::string>& paths, const std::vector<Span>& spans = {});
+    uint32_t enqueue(const std::vector<std::string>& paths, const std::vector<Span>& spans = {},
+                     const std::string& origin = {});
+    uint32_t play_next(const std::vector<std::string>& paths, const std::vector<Span>& spans = {},
+                       const std::string& origin = {});
+    bool set_origins(const std::vector<std::string>& table, const std::vector<uint16_t>& per_entry);
+    bool clear_origin(const std::string& origin);
     bool remove_slot(uint32_t slot);
     bool move_slot(uint32_t slot, int dir);
     bool select_slot(uint32_t slot);
@@ -49,6 +58,9 @@ public:
         rev_++;
     }
     uint32_t key(uint32_t row) const { return entries_[row].key; }
+    uint16_t origin_index(uint32_t row) const { return entries_[row].origin; }
+    const std::string& origin(uint32_t row) const;
+    const std::vector<std::string>& origins() const { return origins_; }
     const std::vector<uint32_t>& order() const { return order_; }
     uint32_t rev() const { return rev_; }
     void set_rev(uint32_t r) { rev_ = r; }
@@ -58,17 +70,20 @@ private:
         std::string path;
         uint32_t key;
         Span span;
+        uint16_t origin;
     };
     uint32_t random(uint32_t n);
     void identity();
     void shuffle_after(uint32_t first);
-    Entry make(const std::vector<std::string>& paths, const std::vector<Span>& spans, size_t i)
+    uint16_t intern(const std::string& origin);
+    Entry make(const std::vector<std::string>& paths, const std::vector<Span>& spans, size_t i, uint16_t origin)
     {
-        return Entry{paths[i], next_key_++, i < spans.size() ? spans[i] : Span{}};
+        return Entry{paths[i], next_key_++, i < spans.size() ? spans[i] : Span{}, origin};
     }
 
     std::vector<Entry> entries_;
     std::vector<uint32_t> order_;
+    std::vector<std::string> origins_;
     uint32_t slot_ = 0;
     bool shuffle_ = false;
     Repeat repeat_ = Repeat::Off;

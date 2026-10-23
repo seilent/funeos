@@ -241,6 +241,8 @@ uint64_t Session::position() const
 void Session::restore(const PlayState& st, bool paused)
 {
     q_->set(st.paths, int(st.index), false, st.spans);
+    if (!st.entry_origin.empty())
+        q_->set_origins(st.origins, st.entry_origin);
     q_->set_repeat(st.repeat);
     if (st.shuffle) {
         q_->set_shuffle(true);
@@ -257,7 +259,9 @@ PlayState Session::snapshot() const
     for (uint32_t r = 0; r < q_->count(); r++) {
         st.paths.push_back(q_->path(r));
         st.spans.push_back(q_->span(r));
+        st.entry_origin.push_back(q_->origin_index(r));
     }
+    st.origins = q_->origins();
     if (q_->shuffle())
         st.order = q_->order();
     st.index = q_->current_row();

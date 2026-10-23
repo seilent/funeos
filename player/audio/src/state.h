@@ -10,6 +10,8 @@ struct PlayState {
     std::vector<std::string> paths;
     std::vector<Span> spans;
     std::vector<uint32_t> order;
+    std::vector<std::string> origins;
+    std::vector<uint16_t> entry_origin;
     uint32_t index = 0;
     uint64_t position = 0;
     uint32_t rate = 0;

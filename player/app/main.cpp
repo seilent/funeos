@@ -832,12 +832,14 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     }
     bool nocard = kind == "nocard" || kind == "cardbad";
     std::string target = nocard && f.size() > 2 ? f[2] : "";
-    bool keep_lib = !nocard || target == "queue";
+    bool empty_hub = kind == "hub" && f.size() > 3 && f[2] == "empty";
+    bool keep_lib = (!nocard || target == "queue") && !empty_hub;
     std::shared_ptr<const Snapshot> snap = kind == "scan" || !keep_lib ? nullptr : Snapshot::load(dirs.data, &err);
     if (!keep_lib)
         app.set_library(Snapshot::empty());
     if (snap) {
-        app.set_library(snap, newest_albums(*snap, dirs.data, kNewest),
+        bool no_new = kind == "history" && f.size() > 3 && f[3] == "new";
+        app.set_library(snap, no_new ? std::vector<uint32_t>{} : newest_albums(*snap, dirs.data, kNewest),
                         Folders::build(*snap, dirs.data + "/" + kPathsFile), {}, SearchIndex::build(snap));
         PlaylistSet lists;
         bool none = kind == "playlists" && f.size() > 2 && f[2] == "none";
@@ -1795,9 +1797,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         key(at, Ev::KnobSelect);
         at += 1800;
         std::string how = f.size() > 2 ? f[2] : "";
-        if (how == "new" || how == "t5") {
+        if (how == "new" || how == "t5" || (how == "empty" && f.size() > 3 && f[3] == "new")) {
             acts.push_back({at, [&app](int t) { app.history_page().switch_pivot(1, t); }});
-            if (how == "new")
+            if (how != "t5")
                 at += 1000;
         } else if (how == "sheet") {
             at = knob(at, 1);
@@ -1843,6 +1845,13 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 at = knob(at, kind == "plview" ? 4 : 5);
                 key(at, Ev::KnobSelect);
                 at += kind == "plview" ? 1800 : 0;
+            }
+            if (kind == "plview" && how == "empty") {
+                acts.push_back({at, [&app](int t) {
+                                    Playlist none;
+                                    app.list_page().refresh(&none, t);
+                                }});
+                at += 600;
             }
             if (kind == "plview" && how == "sheet") {
                 at = knob(at, 1) + 300;
@@ -1967,7 +1976,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         }
         end = at + num(1, 500);
     } else if (kind == "hub") {
-        int pivot = f.size() > 1 ? pivot_of(f[1]) : 0;
+        int pivot = f.size() > 1 ? pivot_of(empty_hub ? f[3] : f[1]) : 0;
         if (pivot < 0) {
             fprintf(stderr, "funeos: hub pivot %s unknown\n", f[1].c_str());
             return 2;
@@ -2404,7 +2413,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         int at = now_playing(1, 2) + 1000;
         tap(at, fx_int(60), tok::npTitleY + fx_int(2));
         end = at + 50 + num(1, 1000);
-        if (kind == "queuex") {
+        if (kind == "queue" && f.size() > 2 && f[2] == "empty") {
+            acts.push_back({at + 1000, [&player](int) { player.clear(); }});
+            end = at + 1000 + num(1, 1000);
+        } else if (kind == "queuex") {
             tap(at + 1200, fx_int(40), fx_int(30));
             end = at + 1250 + num(1, 0);
         } else {
@@ -3513,11 +3525,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         }
         end = at + num(1, 500);
     } else {
-        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N[:play]|:play]], "
+        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N[:play]|:play]], hub:MS:empty:PIVOT, "
                         "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N]|scrobble|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
-                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play], history:MS[:N[:play]|new[:play]|t5|sheet|empty], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
-                        "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
+                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
+                        "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|follow|followback], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, "

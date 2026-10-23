@@ -171,9 +171,9 @@ bool DetailPage::idle(int64_t now) const
     return !p.moving() && !p.animating(now) && !p.pressed() && !touch_down_;
 }
 
-void DetailPage::draw_card_status(Canvas& c, pos64 top)
+void DetailPage::draw_line(Canvas& c, pos64 top, const std::string& text)
 {
-    if (!draw_clipped(c, fonts_, role::quickplayHint.style(), status_, to64(tok::hubEdge), px64(top + tok::qpHintDrop),
+    if (!draw_clipped(c, fonts_, role::quickplayHint.style(), text, to64(tok::hubEdge), px64(top + tok::qpHintDrop),
                       alpha256(role::quickplayHint.alpha), content_rect()))
         retry_ = true;
 }
@@ -1016,8 +1016,11 @@ void QueuePage::draw_content(Canvas& c, int64_t now, bool hide_focus)
         draw_card_status(c, (pos64)list_.top());
         return;
     }
-    if (n == 0)
+    if (n == 0) {
+        if (ready_)
+            draw_line(c, (pos64)list_.top(), "nothing here");
         return;
+    }
     if (!hide_focus)
         draw_focus_bar(c, px64((pos64)list_.top() + list_.bar_top(now) - list_.offset()), list_.pitch());
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
@@ -1045,6 +1048,8 @@ void QueuePage::draw_count(Canvas& c, int64_t now)
         else
             count_at_ = -1;
     }
+    if (!status_.empty() || (ready_ && rows_.count() == 0))
+        return;
     if (!fonts_.draw(c, role::listCount.style(), shown_count_.c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline),
                      kWhite, alpha256(fx_mul(a, role::listCount.alpha))))
         retry_ = true;

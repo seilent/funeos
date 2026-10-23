@@ -54,7 +54,7 @@ struct CardReq {
 struct CardView {
     uint32_t gen = 0, latest = 0;
     std::string dir;
-    bool scanned = false, adopted = false;
+    bool scanned = false, adopted = false, indexed = false;
 };
 
 enum class MountOutcome : uint8_t { None, Index };
@@ -98,7 +98,7 @@ private:
     void run();
     std::shared_ptr<const Snapshot> switch_to(const CardReq& r, uint32_t gen);
     void mount_card(const std::string& names, bool canonical, uint32_t gen, std::shared_ptr<const Snapshot>& cur);
-    bool publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bool adopted);
+    bool publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bool adopted, bool indexed);
     void publish_lists(PlaylistSet set, uint32_t gen);
     void publish_index(const std::shared_ptr<const Snapshot>& s);
 

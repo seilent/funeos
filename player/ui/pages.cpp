@@ -182,6 +182,8 @@ void PlaylistsPage::draw_count(Canvas& c, int64_t now)
         else
             count_at_ = -1;
     }
+    if (!status_.empty())
+        return;
     if (!fonts_.draw(c, role::listCount.style(), shown_count_.c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline),
                      kWhite, alpha256(fx_mul(a, role::listCount.alpha))))
         retry_ = true;
@@ -327,8 +329,11 @@ Rect ListPage::content_rect() const { return {0, px(tok::queueRowsTop), kPortrai
 void ListPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     c.vgradient(content_rect(), tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
-    if (rows_.count() == 0)
+    if (rows_.count() == 0) {
+        if (ready_)
+            draw_line(c, (pos64)list_.top(), "nothing here");
         return;
+    }
     if (!hide_focus)
         draw_focus_bar(c, px64((pos64)list_.top() + list_.bar_top(now) - list_.offset()), list_.pitch());
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
@@ -356,6 +361,8 @@ void ListPage::draw_count(Canvas& c, int64_t now)
         else
             count_at_ = -1;
     }
+    if (ready_ && rows_.count() == 0)
+        return;
     if (!fonts_.draw(c, role::listCount.style(), shown_count_.c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline),
                      kWhite, alpha256(fx_mul(a, role::listCount.alpha))))
         retry_ = true;
@@ -614,6 +621,8 @@ void HistoryPage::draw_motion(Canvas& c, int64_t now)
     const ListView& p = panes_[motion_.entering(now) ? pivot_ : from_pivot_];
     if (p.model() && p.model()->count())
         motion_.compose(scratch_, c, area, p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), now);
+    else if (status_.empty() && ready_)
+        motion_.compose(scratch_, c, area, p.top(), p.pitch(), 0, 0, 0, now);
     c.set_clip(keep);
 }
 
@@ -627,8 +636,11 @@ void HistoryPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
         draw_card_status(c, (pos64)p.top());
         return;
     }
-    if (n == 0)
+    if (n == 0) {
+        if (ready_)
+            draw_line(c, (pos64)p.top(), pivot_ == 0 ? "nothing played yet" : "nothing here");
         return;
+    }
     if (!hide_focus)
         draw_focus_bar(c, px64((pos64)p.top() + p.bar_top(now) - p.offset()), p.pitch());
     for (int r = p.first_visible(); r <= p.last_visible(); r++) {

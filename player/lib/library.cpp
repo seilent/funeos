@@ -262,7 +262,7 @@ ScanStats Library::last() const
     return last_;
 }
 
-bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bool adopted)
+bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bool adopted, bool indexed)
 {
     std::vector<uint32_t> nw;
     std::shared_ptr<const Folders> fs;
@@ -278,7 +278,7 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
         if (gen != card_gen_)
             return false;
         ready_ = s;
-        ready_card_ = CardView{gen, gen, dir_, false, adopted};
+        ready_card_ = CardView{gen, gen, dir_, false, adopted, indexed};
         newest_.swap(nw);
         folders_ = std::move(fs);
         search_.reset();
@@ -306,7 +306,7 @@ std::shared_ptr<const Snapshot> Library::switch_to(const CardReq& r, uint32_t ge
         log_info("funeos: library %u tracks from %s\n", s->tracks(), dir_.c_str());
     else if (!dir_.empty())
         log_info("funeos: library none in %s, %s\n", dir_.c_str(), id_.fs.empty() ? "no card id" : err.c_str());
-    if (!publish(s ? s : Snapshot::empty(), gen, false))
+    if (!publish(s ? s : Snapshot::empty(), gen, false, s != nullptr))
         return nullptr;
     return s;
 }
@@ -335,7 +335,7 @@ void Library::mount_card(const std::string& names, bool canonical, uint32_t gen,
     if (adopted) {
         std::string err;
         std::shared_ptr<const Snapshot> s = Snapshot::load(dir_, &err);
-        if (publish(s ? s : Snapshot::empty(), gen, true))
+        if (publish(s ? s : Snapshot::empty(), gen, true, s != nullptr))
             cur = s;
     }
     std::lock_guard<std::mutex> l(mu_);
@@ -356,7 +356,7 @@ void Library::run()
         cur = Snapshot::load(o_.data_dir, &err);
         if (cur) {
             log_info("funeos: library %u tracks from %s\n", cur->tracks(), o_.data_dir.c_str());
-            publish(cur, 0, false);
+            publish(cur, 0, false, true);
         } else {
             fprintf(stderr, "funeos: library.bin %s, scanning from scratch\n", err.c_str());
         }
@@ -477,7 +477,7 @@ void Library::run()
             }
             if (fresh) {
                 ready_ = next;
-                ready_card_ = CardView{gen, gen, dir_, true, false};
+                ready_card_ = CardView{gen, gen, dir_, true, false, true};
                 newest_.swap(nw);
                 folders_ = std::move(fs);
                 search_.reset();

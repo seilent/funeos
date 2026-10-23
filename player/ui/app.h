@@ -867,6 +867,7 @@ private:
     uint32_t eq_gone_rev_ = UINT32_MAX;
     bool eq_gone_ = false;
     uint32_t mounts_seen_ = 0, back_gen_ = 0, lib_gen_ = 0;
+    bool lib_ready_ = false;
     CardView pending_card_;
     std::string card_dir_, status_;
     bool gone_pop_ = false;

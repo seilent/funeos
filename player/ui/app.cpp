@@ -6087,6 +6087,11 @@ void App::tick(int64_t now)
         qp_dirty();
         gone_pop_ = !status.empty();
     }
+    bool mounted = !sys_ || sys_->mounted();
+    hub_.set_ready(mounted && lib_ready_);
+    history_.set_ready(mounted && lib_ready_);
+    queue_.set_ready(mounted);
+    list_page_.set_ready(mounted && lib_ready_);
     if (gone_pop_)
         card_gone(now);
     if (eqs_.poll()) {
@@ -7341,6 +7346,12 @@ void App::frame(int64_t now, Presenter& p)
                 player_->attach_card(card_dir_, pending_card_.adopted);
         }
         lib_gen_ = pending_card_.gen;
+        lib_ready_ = !pending_card_.gen || pending_card_.indexed;
+        if (!lib_ready_) {
+            hub_.set_ready(false);
+            history_.set_ready(false);
+            list_page_.set_ready(false);
+        }
         if (marks_)
             marks_->move_albums(pending_moves_);
         pending_moves_.clear();

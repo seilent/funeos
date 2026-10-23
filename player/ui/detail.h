@@ -69,6 +69,12 @@ public:
         status_ = s;
     }
     const std::string& status() const { return status_; }
+    void set_ready(bool r)
+    {
+        if (r != ready_)
+            dirty_ = true;
+        ready_ = r;
+    }
     virtual void playing_changed()
     {
         pane().invalidate();
@@ -104,14 +110,15 @@ protected:
     void draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused, int64_t swap_e = 1 << 30,
                    fx press = kOne);
     Act list_touch(const Event& e, int64_t now, int& row);
-    void draw_card_status(Canvas& c, pos64 top);
+    void draw_card_status(Canvas& c, pos64 top) { draw_line(c, top, status_); }
+    void draw_line(Canvas& c, pos64 top, const std::string& text);
 
     Fonts& fonts_;
     TileCache& tiles_;
     GlyphCache& glyphs_;
     std::shared_ptr<const Snapshot> snap_;
     std::string status_;
-    bool dirty_ = true, retry_ = false;
+    bool ready_ = false, dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
     bool touch_list_ = false, touch_down_ = false;

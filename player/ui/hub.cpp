@@ -792,6 +792,18 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
 
 bool Hub::scan_shown() const { return scanning_ && snap_ && snap_->tracks() == 0 && status_.empty(); }
 
+std::string Hub::line(int p) const
+{
+    if (scan_shown())
+        return "scanning " + count_label((uint32_t)found_, "song", "songs");
+    if (!status_.empty() || set_ != HubSet::Music || !ready_ || !snap_ || p == kListPivot)
+        return "";
+    int n = panes_[p].model() ? panes_[p].model()->count() : 0;
+    if (n || (p != kGenrePivot && snap_->tracks()))
+        return "";
+    return std::string("no ") + kPivotNames[p];
+}
+
 void Hub::set_scan(bool scanning, int found)
 {
     if (scanning != scanning_)
@@ -824,15 +836,14 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
         c.set_clip(keep);
         return;
     }
-    if (scan_shown()) {
-        Row r;
-        r.bold = true;
-        r.primary = "scanning";
-        r.secondary = count_label((uint32_t)found_, "song", "songs");
-        if (!draw_list_row(c, fonts_, nullptr, r, px(tok::contentTop), tok::type_listPlaylist_alpha))
-            retry_ = true;
-        found_drawn_ = found_;
-        scan_at_ = now;
+    std::string text = line(pivot_);
+    if (!text.empty()) {
+        draw_text(c, role::quickplayHint.style(), text, to64(tok::hubEdge),
+                  px64((pos64)tok::contentTop + tok::qpHintDrop), alpha256(role::quickplayHint.alpha), area);
+        if (scan_shown()) {
+            found_drawn_ = found_;
+            scan_at_ = now;
+        }
     }
     ListView& pane = panes_[pivot_];
     int n = pane.model() && !scan_shown() ? pane.model()->count() : 0;
@@ -932,10 +943,13 @@ void Hub::draw_motion(Canvas& c, int64_t now)
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
     c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
-    const ListView& pane = panes_[motion_.entering(now) ? pivot_ : from_pivot_];
+    int shown = motion_.entering(now) ? pivot_ : from_pivot_;
+    const ListView& pane = panes_[shown];
     if (pane.model() && pane.model()->count())
         motion_.compose(scratch_, c, area, tok::contentTop, pane.pitch(), pane.offset(), pane.first_visible(),
                         pane.last_visible(), now);
+    else if (!line(shown).empty())
+        motion_.compose(scratch_, c, area, tok::contentTop, pane.pitch(), 0, 0, 0, now);
     c.set_clip(keep);
 }
 

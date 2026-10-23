@@ -112,6 +112,13 @@ public:
         status_ = s;
     }
     const std::string& status() const { return status_; }
+    void set_ready(bool r)
+    {
+        if (r != ready_)
+            dirty_ = true;
+        ready_ = r;
+    }
+    std::string line(int pivot) const;
     bool scanning() const { return scanning_; }
     int found() const { return found_; }
     bool scan_stale(int64_t now) const;
@@ -193,7 +200,7 @@ private:
 
     Chrome chrome_;
     PivotMotion motion_;
-    bool scanning_ = false;
+    bool scanning_ = false, ready_ = false;
     int found_ = 0, found_drawn_ = -1;
     std::string status_;
     int64_t scan_at_ = -1000000;

@@ -230,6 +230,123 @@ struct Sheet {
     CueSheet cue;
 };
 
+constexpr char kTreeMagic[8] = {'F', 'D', 'T', 'R', 'E', 'E', 'S', '2'};
+constexpr uint32_t kTreeVersion = 2;
+constexpr size_t kTreeCap = 8u << 20;
+
+struct TreeSum {
+    uint64_t stamp = 0, mask = 0;
+    uint32_t lib = 0, dirs = 0;
+    std::string rules, env;
+    std::vector<std::pair<uint64_t, uint64_t>> keys;
+    std::vector<std::string> playlists;
+    std::vector<std::pair<std::string, uint64_t>> cues;
+};
+
+void put_u32(std::vector<uint8_t>& b, uint32_t v) { b.insert(b.end(), (const uint8_t*)&v, (const uint8_t*)&v + 4); }
+
+void put_u64(std::vector<uint8_t>& b, uint64_t v) { b.insert(b.end(), (const uint8_t*)&v, (const uint8_t*)&v + 8); }
+
+void put_str(std::vector<uint8_t>& b, const std::string& v)
+{
+    put_u32(b, (uint32_t)v.size());
+    b.insert(b.end(), v.begin(), v.end());
+}
+
+std::vector<uint8_t> tree_bytes(const TreeSum& t)
+{
+    std::vector<uint8_t> b(kTreeMagic, kTreeMagic + 8);
+    put_u32(b, kTreeVersion);
+    put_u32(b, t.lib);
+    put_u64(b, t.stamp);
+    put_u64(b, t.mask);
+    put_str(b, t.rules);
+    put_str(b, t.env);
+    put_u32(b, (uint32_t)t.keys.size());
+    for (const auto& k : t.keys) {
+        put_u64(b, k.first);
+        put_u64(b, k.second);
+    }
+    put_u32(b, t.dirs);
+    put_u32(b, (uint32_t)t.playlists.size());
+    for (const std::string& p : t.playlists)
+        put_str(b, p);
+    put_u32(b, (uint32_t)t.cues.size());
+    for (const auto& c : t.cues) {
+        put_str(b, c.first);
+        put_u64(b, c.second);
+    }
+    put_u32(b, crc32(b.data(), b.size()));
+    return b;
+}
+
+bool tree_parse(const std::vector<uint8_t>& b, TreeSum& t)
+{
+    if (b.size() < 12 || memcmp(b.data(), kTreeMagic, 8) != 0)
+        return false;
+    uint32_t crc;
+    memcpy(&crc, b.data() + b.size() - 4, 4);
+    if (crc32(b.data(), b.size() - 4) != crc)
+        return false;
+    size_t at = 8, end = b.size() - 4;
+    auto u32 = [&](uint32_t& v) {
+        if (end - at < 4)
+            return false;
+        memcpy(&v, b.data() + at, 4);
+        at += 4;
+        return true;
+    };
+    auto u64 = [&](uint64_t& v) {
+        if (end - at < 8)
+            return false;
+        memcpy(&v, b.data() + at, 8);
+        at += 8;
+        return true;
+    };
+    auto str = [&](std::string& v) {
+        uint32_t n;
+        if (!u32(n) || end - at < n)
+            return false;
+        v.assign((const char*)b.data() + at, n);
+        at += n;
+        return true;
+    };
+    uint32_t ver, n;
+    if (!u32(ver) || ver != kTreeVersion || !u32(t.lib) || !u64(t.stamp) || !u64(t.mask) || !str(t.rules) ||
+        !str(t.env) || !u32(n) || n > (end - at) / 16)
+        return false;
+    t.keys.resize(n);
+    for (auto& k : t.keys)
+        if (!u64(k.first) || !u64(k.second))
+            return false;
+    if (!u32(t.dirs) || !u32(n) || n > (end - at) / 4)
+        return false;
+    t.playlists.resize(n);
+    for (std::string& p : t.playlists)
+        if (!str(p))
+            return false;
+    if (!u32(n) || n > (end - at) / 12)
+        return false;
+    t.cues.resize(n);
+    for (auto& c : t.cues)
+        if (!str(c.first) || !u64(c.second))
+            return false;
+    return at == end;
+}
+
+std::vector<std::string> dir_names(const std::string& abs, bool& ok)
+{
+    std::vector<std::string> out;
+    DIR* d = opendir(abs.c_str());
+    ok = d != nullptr;
+    while (dirent* e = d ? readdir(d) : nullptr)
+        if (e->d_name[0] != '.')
+            out.push_back(e->d_name);
+    if (d)
+        closedir(d);
+    return out;
+}
+
 uint32_t cue_stamp(int64_t mtime, int64_t size)
 {
     if (!mtime && !size)
@@ -364,20 +481,22 @@ private:
 class Scan {
 public:
     Scan(const ScanOptions& o, const std::shared_ptr<const Snapshot>& old, ScanStats& st)
-        : o_(o), old_(old), st_(st), marker_(o.run_dir), touched_(o.touched)
+        : o_(o), old_(old), st_(st), marker_(o.run_dir)
     {
-        for (const std::string& t : touched_) {
-            size_t cut = t.rfind('/');
-            parents_.push_back(cut == std::string::npos ? std::string() : t.substr(0, cut));
-        }
-        std::sort(touched_.begin(), touched_.end());
-        std::sort(parents_.begin(), parents_.end());
+        set_touched();
     }
 
     std::shared_ptr<const Snapshot> run(Persist* persist, std::atomic<int>* found);
 
 private:
+    void set_touched();
     bool load_old();
+    bool read_sum(const std::string& env, TreeSum& t) const;
+    int raw_changed(const TreeSum& t, std::vector<std::string>& touched);
+    bool cues_equal(const TreeSum& t) const;
+    void close_window(uint64_t stamp, Persist* persist);
+    uint64_t card_gen() const { return o_.card_gen ? o_.card_gen() : 0; }
+    bool card_busy() const { return o_.card_busy && o_.card_busy(); }
     bool touched(const std::string& rel) const;
     bool known(const std::string& rel, struct stat& sb) const;
     bool walk();
@@ -400,8 +519,12 @@ private:
         return true;
     }
 
-    const ScanOptions& o_;
+    ScanOptions o_;
     std::shared_ptr<const Snapshot> old_;
+    TreePass pass_a_;
+    bool have_a_ = false, busy0_ = false;
+    uint64_t gen0_ = 0;
+    std::vector<std::pair<std::string, uint64_t>> cues_;
     ScanStats& st_;
     Marker marker_;
     std::vector<std::string> touched_, parents_;
@@ -904,6 +1027,119 @@ void Scan::assign()
     std::vector<Dir>().swap(dirs_);
 }
 
+void Scan::set_touched()
+{
+    touched_ = o_.touched;
+    parents_.clear();
+    for (const std::string& t : touched_) {
+        size_t cut = t.rfind('/');
+        parents_.push_back(cut == std::string::npos ? std::string() : t.substr(0, cut));
+    }
+    std::sort(touched_.begin(), touched_.end());
+    std::sort(parents_.begin(), parents_.end());
+}
+
+bool Scan::read_sum(const std::string& env, TreeSum& t) const
+{
+    std::vector<uint8_t> b;
+    char rules[17] = {};
+    strncpy(rules, scan_rules(), 16);
+    return read_file(o_.data_dir + "/" + kTreeFile, b, kTreeCap) && tree_parse(b, t) && t.lib == kLibVersion &&
+           old_->head().version == kLibVersion && t.stamp == old_->head().paths_stamp && t.mask == o_.id_mask &&
+           t.rules == rules && t.env == env;
+}
+
+int Scan::raw_changed(const TreeSum& t, std::vector<std::string>& touched)
+{
+    const std::vector<TreeDir>& d = pass_a_.dirs;
+    std::vector<std::string> rel(d.size());
+    std::vector<bool> made(d.size(), false);
+    std::function<const std::string&(uint32_t)> path = [&](uint32_t i) -> const std::string& {
+        if (!made[i]) {
+            made[i] = true;
+            if (d[i].parent != ~0u) {
+                const std::string& up = path(d[i].parent);
+                rel[i] = up.empty() ? d[i].name : up + "/" + d[i].name;
+            }
+        }
+        return rel[i];
+    };
+    std::vector<uint32_t> changed;
+    for (uint32_t i = 0; i < d.size(); i++) {
+        auto it = std::lower_bound(t.keys.begin(), t.keys.end(), std::make_pair(d[i].key, (uint64_t)0));
+        if (it == t.keys.end() || it->first != d[i].key || it->second != d[i].digest)
+            changed.push_back(i);
+    }
+    st_.changed_dirs = (uint32_t)changed.size();
+    if (changed.empty())
+        return d.size() == t.keys.size() ? 0 : 2;
+    if (changed.size() > o_.raw_touched_max)
+        return 2;
+    std::vector<int8_t> checked(d.size(), 0);
+    auto names_ok = [&](uint32_t i) {
+        if (!checked[i]) {
+            bool ok;
+            std::vector<std::string> names = dir_names(path(i).empty() ? o_.root : o_.root + "/" + path(i), ok);
+            checked[i] = ok && tree_names_hash(std::move(names)) == d[i].names ? 1 : -1;
+        }
+        return checked[i] > 0;
+    };
+    for (uint32_t i : changed) {
+        for (uint32_t up = d[i].parent; up != ~0u; up = d[up].parent)
+            if (!names_ok(up))
+                return 2;
+        touched.push_back(path(i));
+    }
+    return 1;
+}
+
+bool Scan::cues_equal(const TreeSum& t) const
+{
+    std::vector<uint8_t> raw;
+    for (const auto& c : t.cues)
+        if (!read_file(o_.root + "/" + c.first, raw, kCueCap + 3) ||
+            hash64(std::string_view((const char*)raw.data(), raw.size())) != c.second)
+            return false;
+    return true;
+}
+
+void Scan::close_window(uint64_t stamp, Persist* persist)
+{
+    if (!have_a_ || st_.skipped || !st_.error.empty() || busy0_)
+        return;
+    TreePass b;
+    bool ok = o_.tree_pass(o_.root, o_.cancel, b);
+    st_.raw_ms += b.ms;
+    st_.raw_sync_ms += b.sync_ms;
+    if (!ok || (o_.cancel && o_.cancel->load()) || b.env != pass_a_.env || card_gen() != gen0_ || card_busy() ||
+        b.dirs.size() != pass_a_.dirs.size())
+        return;
+    for (size_t i = 0; i < b.dirs.size(); i++)
+        if (b.dirs[i].key != pass_a_.dirs[i].key || b.dirs[i].digest != pass_a_.dirs[i].digest)
+            return;
+    TreeSum t;
+    char rules[17] = {};
+    strncpy(rules, scan_rules(), 16);
+    t.stamp = stamp;
+    t.mask = o_.id_mask;
+    t.lib = kLibVersion;
+    t.rules = rules;
+    t.env = pass_a_.env;
+    for (const TreeDir& d : pass_a_.dirs)
+        t.keys.push_back({d.key, d.digest});
+    std::sort(t.keys.begin(), t.keys.end());
+    t.dirs = st_.dirs;
+    t.playlists = st_.playlists;
+    t.cues = cues_;
+    std::vector<uint8_t> bytes = tree_bytes(t);
+    std::string path = o_.data_dir + "/" + kTreeFile;
+    if (persist)
+        persist->write(path, std::move(bytes));
+    else if (!write_atomic(path, bytes.data(), bytes.size()))
+        return;
+    st_.sum_written = true;
+}
+
 bool Scan::touched(const std::string& rel) const
 {
     if (std::binary_search(parents_.begin(), parents_.end(), rel) ||
@@ -1042,6 +1278,8 @@ bool Scan::walk()
                 }
                 continue;
             }
+            cues_.push_back({rel.empty() ? c.first : rel + "/" + c.first,
+                             hash64(std::string_view((const char*)raw.data(), raw.size()))});
             if (!parse_cue(raw.data(), raw.size(), sh.cue))
                 continue;
             if (sh.cue.files > 1)
@@ -1299,7 +1537,6 @@ void Scan::sample()
 std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* found)
 {
     found_ = found;
-    st_.partial = o_.partial;
     struct timespec t0;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     auto done = [&](ScanStatus s) {
@@ -1322,7 +1559,46 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         return nullptr;
     }
     marker_.recover(skip_);
-    if (!load_old())
+    int loaded = -1;
+    if (o_.confirm && o_.tree_pass && !o_.partial && skip_.empty()) {
+        gen0_ = card_gen();
+        busy0_ = card_busy();
+        if (found_ && old_)
+            found_->store((int)old_->tracks(), std::memory_order_relaxed);
+        have_a_ = o_.tree_pass(o_.root, o_.cancel, pass_a_);
+        st_.raw_ms = pass_a_.ms;
+        st_.raw_sync_ms = pass_a_.sync_ms;
+        if (cancelled()) {
+            done(ScanStatus::CardOut);
+            return nullptr;
+        }
+        if (!have_a_)
+            st_.raw_why = pass_a_.why;
+        TreeSum t;
+        std::vector<std::string> touched;
+        if (have_a_ && old_ && read_sum(pass_a_.env, t)) {
+            int r = raw_changed(t, touched);
+            if (r == 1 && o_.raw_partial) {
+                o_.partial = true;
+                o_.touched = std::move(touched);
+                set_touched();
+            } else if (r == 0 && cues_equal(t)) {
+                loaded = load_old();
+                if (loaded) {
+                    st_.tracks = old_->tracks();
+                    st_.dirs = t.dirs;
+                    st_.playlists = t.playlists;
+                    st_.unchanged = st_.confirmed = true;
+                    done(ScanStatus::Done);
+                    return old_;
+                }
+            }
+        }
+    }
+    st_.partial = o_.partial;
+    if (loaded < 0)
+        loaded = load_old();
+    if (!loaded)
         fprintf(stderr, "funeos: scan: old paths.bin unusable, parsing every file\n");
     stamp_ = new_stamp();
     paths_path_ = o_.data_dir + "/" + kPathsFile;
@@ -1349,6 +1625,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         st_.removed = old_->tracks() > st_.reused ? old_->tracks() - st_.reused : 0;
     if (!writing_ && unchanged()) {
         st_.unchanged = true;
+        close_window(old_->head().paths_stamp, persist);
         done(ScanStatus::Done);
         return old_;
     }
@@ -1383,6 +1660,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         persist->write(lib_path, snap, snap->segments());
     else if (!write_atomic(lib_path, snap->segments()))
         st_.error = lib_path + ": write failed";
+    close_window(snap->head().paths_stamp, persist);
     album_moves(*snap, new_of);
     done(ScanStatus::Done);
     return snap;

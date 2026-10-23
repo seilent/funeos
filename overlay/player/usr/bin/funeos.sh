@@ -392,6 +392,10 @@ fix_card() {
     while read -r src x; do
         [ "$src" = "$part" ] && return 0
     done < "$r/proc/mounts"
+    x=
+    read -r x 2>/dev/null < "$d/sd.writer"
+    case $x in ''|*[!0-9]*) x=0 ;; esac
+    echo $((x + 1)) > "$d/sd.writer.tmp" && mv -f "$d/sd.writer.tmp" "$d/sd.writer" && sync
     echo 35 2> /dev/null > "$r/sys/class/backlight/backlight_pwm0/brightness"
     [ -x "$r/usr/bin/funeos-fbmsg" ] &&
         bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "checking the card, keep it in"

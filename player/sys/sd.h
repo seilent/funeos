@@ -58,7 +58,7 @@ const char* run_step_name(RunStep s);
 struct SdPaths {
     std::string root, present, block, mounts, filesystems, proc, mnt, dev, lun, marker;
     std::string check_marker, check_out, check_seen, record, release;
-    std::string fix_marker, fix_out, fix_prog, fix_want, fix_fold, fix_log, fix_pend, fix_side, run_off;
+    std::string fix_marker, fix_out, fix_prog, fix_want, fix_fold, fix_log, fix_pend, fix_side, run_off, writer;
     std::string mnt_name = board::kMount;
     static SdPaths at(const std::string& root, const std::string& run_dir, const std::string& data_dir);
 };
@@ -191,6 +191,7 @@ public:
     virtual void card_dir(const std::string& name) = 0;
     virtual void append_ok(bool ok) = 0;
     virtual void card_writable(bool on) { (void)on; }
+    virtual void raw_ok(bool ok) { (void)ok; }
     virtual bool power_ok() { return true; }
     virtual void card_ident(const FatVolume* v, const std::string& cid)
     {
@@ -301,6 +302,8 @@ private:
     int fold(const std::string& res, const FatVolume& v, bool* ro_only, bool* need);
     void stop_fix();
     void fold_launcher();
+    void lend();
+    bool hw_ro() const;
     bool adopt_fix();
     bool pend_has(const FatVolume& v) const;
     bool fix_child(pid_t pid) const;

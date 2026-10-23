@@ -209,6 +209,7 @@ SdPaths SdPaths::at(const std::string& root, const std::string& run_dir, const s
     p.fix_pend = data_dir + "/fatfix.pend";
     p.fix_side = data_dir;
     p.run_off = data_dir + "/dev/nomountscreen";
+    p.writer = data_dir + "/sd.writer";
     return p;
 }
 
@@ -567,6 +568,8 @@ void SdMachine::set(SdState s)
     }
     if (s == SdState::CardOut)
         pend_tried_ = false;
+    if (s == SdState::Exported)
+        lend();
     if (s == SdState::CardOut || s == SdState::Unmounted || s == SdState::Exported || s == SdState::Formatting) {
         absent_ = true;
         hooks_.card_writable(false);
@@ -1242,6 +1245,7 @@ void SdMachine::finish_mount()
         std::string names = mt ? names_key(m) : "";
         hooks_.card_mounted(names, names == "exfat" || names == names_key(MountLine{"", "", "vfat", board::kVfatData}));
     }
+    hooks_.raw_ok(!mt || !(mount_opts(m.opts).flags & MS_RDONLY) || ro_by_check_ || hw_ro());
     if (a != Adopt::Boot && a != Adopt::Kept)
         hooks_.rescan();
     hooks_.drain();
@@ -1809,8 +1813,11 @@ void SdMachine::check()
             fprintf(stderr, "funeos: sd %s mounted read only\n", m.src.c_str());
             hooks_.note(SdNote::ReadOnly);
             hooks_.card_writable(false);
-            if (!ro_by_check_ && have_vol_ && trim(read_small(p_.block + "/" + d + "/ro")) != "1")
-                record("deep");
+            if (!ro_by_check_ && trim(read_small(p_.block + "/" + d + "/ro")) != "1") {
+                hooks_.raw_ok(false);
+                if (have_vol_)
+                    record("deep");
+            }
         }
         if (state_ == SdState::Mounted && mt)
             resolve_live(m);
@@ -2515,6 +2522,7 @@ void SdMachine::repair_claimed(SdJob& j)
         mount_now(fix_need_, false);
         return;
     }
+    lend();
     std::vector<std::string> argv = {kFatck,     "--repair", "--vol",  fat_vol(fix_vol_.serial, fix_vol_.total),
                                      "--start",  j.text,     "--out",  p_.fix_out,
                                      "--log",    p_.fix_log, "--pend", p_.fix_pend,
@@ -2723,6 +2731,7 @@ void SdMachine::fold_launcher()
     std::string res = read_small(p_.fix_fold);
     if (res.empty() && !exists(p_.fix_fold))
         return;
+    lend();
     size_t at = res.find("\nvol ");
     unsigned serial = 0;
     unsigned long long total = 0;
@@ -2736,6 +2745,18 @@ void SdMachine::fold_launcher()
         fprintf(stderr, "funeos: sd repair at power off: no volume in %s\n", p_.fix_fold.c_str());
     }
     ::unlink(p_.fix_fold.c_str());
+}
+
+void SdMachine::lend()
+{
+    std::string n = std::to_string(strtoull(read_small(p_.writer).c_str(), nullptr, 10) + 1) + "\n";
+    if (!write_atomic(p_.writer, n.data(), n.size()))
+        fprintf(stderr, "funeos: sd %s not written\n", p_.writer.c_str());
+}
+
+bool SdMachine::hw_ro() const
+{
+    return trim(read_small(p_.block + "/" + disk_ + "/ro")) == "1";
 }
 
 bool SdMachine::adopt_fix()
@@ -2775,6 +2796,7 @@ bool SdMachine::adopt_fix()
     fix_ = pid;
     fix_own_ = false;
     fix_adopted_ = true;
+    lend();
     fix_card_ = fix_need_ = false;
     fix_until_ = ops_.now_ms() + kRepairMs;
     disk_ = d;

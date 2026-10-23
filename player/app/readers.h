@@ -1,4 +1,6 @@
 #pragma once
+#include <atomic>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -33,6 +35,8 @@ struct Readers : SysReaders {
     Wifi* wifi = nullptr;
     std::string prefix, pause_file;
     bool safe = false, holding = false, stopped = false;
+    std::atomic<bool> raw_ok_{true};
+    std::atomic<uint32_t> mtp_events{0};
 
     void hold(HoldKind k) override;
     bool held() override;
@@ -43,6 +47,7 @@ struct Readers : SysReaders {
     void append_ok(bool ok) override;
     void card_writable(bool on) override;
     void rescan() override;
+    void raw_ok(bool ok) override { raw_ok_ = ok; }
     void card_dir(const std::string& name) override;
     void pause_at(SdStep s) override;
     void card_ident(const FatVolume* v, const std::string& cid) override;

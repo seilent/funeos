@@ -37,6 +37,7 @@
 #include "../net/net.h"
 #include "../net/wifi.h"
 #include "../sys/backlight.h"
+#include "../sys/fatdir.h"
 #include "../sys/jackwatch.h"
 #include "../sys/led.h"
 #include "../sys/memgate.h"
@@ -3644,13 +3645,22 @@ struct RunPorts : SleepPorts {
 int run_scan(int argc, char** argv)
 {
     if (argc < 4) {
-        fprintf(stderr, "usage: funeos --scan ROOT DATA_DIR [RUN_DIR] [--mount]\n");
+        fprintf(stderr, "usage: funeos --scan ROOT DATA_DIR [RUN_DIR] [--mount] [--confirm]\n");
         return 2;
     }
     ScanOptions o{argv[2], argv[3], argc > 4 && argv[4][0] != '-' ? argv[4] : "/tmp", false, ~0ull};
     for (int i = 4; i < argc; i++)
         if (strcmp(argv[i], "--mount") == 0)
             o.require_mount = true;
+        else if (strcmp(argv[i], "--confirm") == 0)
+            o.confirm = true;
+    o.tree_pass = [](const std::string& root, const std::atomic<bool>* cancel, TreePass& out) {
+        MountLine m;
+        if (find_mount(read_small("/proc/mounts"), root, &m) && m.type == "vfat")
+            return fat_tree_mounted(root, m.src, m.opts, cancel, out);
+        out.why = "not vfat";
+        return false;
+    };
     std::string err;
     std::shared_ptr<const Snapshot> old = Snapshot::load(o.data_dir, &err);
     printf("SCAN old library %s, anon %ld kB before scanning\n",
@@ -3660,14 +3670,18 @@ int run_scan(int argc, char** argv)
         std::atomic<int> found{0};
         std::shared_ptr<const Snapshot> s = scan_library(o, old, nullptr, &found, st);
         printf("SCAN pass %d: %s, %u tracks, %u albums, %u artists, parsed %u, reused %u, removed %u, skipped %u, "
-               "dirs %u, %lld ms, peak anon %ld kB, VmHWM %ld kB, library.bin %ld kB, paths.bin %ld kB%s%s\n",
+               "dirs %u, raw %lld ms, syncfs %lld ms, changed dirs %u, tree.sum %s, %lld ms, peak anon %ld kB, VmHWM %ld kB, "
+               "library.bin %ld kB, paths.bin %ld kB%s%s%s%s\n",
                pass + 1,
                st.status != ScanStatus::Done ? (st.status == ScanStatus::CardOut ? "card out" : "failed")
+               : st.confirmed                ? "unchanged (confirmed)"
                : st.unchanged                ? "unchanged"
                                              : "done",
                st.tracks, s ? s->albums() : 0, s ? s->artists() : 0, st.parsed, st.reused, st.removed, st.skipped,
-               st.dirs, (long long)st.ms, st.peak_anon_kb, hwm_kb(), file_kb(o.data_dir + "/" + kLibFile),
-               file_kb(o.data_dir + "/" + kPathsFile), st.error.empty() ? "" : ", ", st.error.c_str());
+               st.dirs, (long long)st.raw_ms, (long long)st.raw_sync_ms, st.changed_dirs, st.sum_written ? "written" : "kept", (long long)st.ms,
+               st.peak_anon_kb, hwm_kb(), file_kb(o.data_dir + "/" + kLibFile), file_kb(o.data_dir + "/" + kPathsFile),
+               st.raw_why.empty() ? "" : ", no raw pass: ", st.raw_why.c_str(), st.error.empty() ? "" : ", ",
+               st.error.c_str());
         if (!s)
             return 1;
         if (FILE* cr = fopen("/proc/self/clear_refs", "w")) {
@@ -3774,6 +3788,7 @@ int main(int argc, char** argv)
     Paths dirs = paths();
     remove_tmp(dirs.data);
     Persist persist;
+    persist.set_card_root(dirs.root);
     persist.start();
     Library library;
     ArtService art;
@@ -3801,7 +3816,24 @@ int main(int argc, char** argv)
         rd.hold(HoldKind::Release);
     }
     ScanOptions so{dirs.root, dirs.data, dirs.run, env("FUNEOS_REQUIRE_MOUNT", "1") != "0", ~0ull};
+    std::atomic<bool> card_up{false}, mtp_up{false};
+    so.card_gen = [&persist, &rd] { return persist.card_writes() + rd.mtp_events.load(); };
+    so.card_busy = [&mtp_up] { return mtp_up.load(); };
+    if (sys_on) {
+        so.writer_mark = dirs.data + "/sd.writer";
+        so.tree_pass = [&card_up, &rd](const std::string& root, const std::atomic<bool>* cancel, TreePass& out) {
+            MountLine m;
+            if (!card_up.load() || !rd.raw_ok_.load())
+                out.why = card_up.load() ? "read only" : "not mounted";
+            else if (!find_mount(read_small("/proc/mounts"), root, &m) || m.type != "vfat")
+                out.why = "not vfat";
+            else
+                return fat_tree_mounted(root, m.src, m.opts, cancel, out);
+            return false;
+        };
+    }
     bool scan_now = env("FUNEOS_NO_SCAN", "0") == "0";
+    card_up = sys && sys->sd_state() == SdState::Mounted;
     if (library.start(so, &persist, scan_now, sys_on))
         watch(library.event_fd());
     art.set_artists(board::kBackdropW, board::kBackdropH, (uint32_t)(proto::maxPayload - proto::imgDataReserve),
@@ -4417,8 +4449,11 @@ int main(int argc, char** argv)
             next_step++;
         }
         app.set_scan(library.scanning(), library.found());
-        if (sys)
+        if (sys) {
             player.set_card_ready(sys->sd_state() == SdState::Mounted);
+            card_up = sys->sd_state() == SdState::Mounted;
+            mtp_up = sys->usb_mtp_up();
+        }
         for (const Event& e : evs) {
             if (e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause)
                 app.media_key(e, nms);

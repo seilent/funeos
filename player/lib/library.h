@@ -71,7 +71,7 @@ public:
     ~Library();
     bool start(const ScanOptions& o, Persist* persist, bool scan_now, bool cards = false);
     void stop();
-    void rescan();
+    void rescan(bool confirm = false);
     void rescan_paths(const std::vector<std::string>& paths);
     void hold(bool on);
     void card(const CardReq& r);
@@ -116,7 +116,12 @@ private:
     ScanStats last_;
     ArtistKeys done_;
     bool done_ready_ = false;
-    bool quit_ = false, want_ = false, held_ = false, full_ = false;
+    void want(bool confirm);
+    static bool mark_id(const std::string& path, std::string& id);
+    static bool lent_mark(const std::string& mark, std::string& id);
+    static void drop_mark(const std::string& mark, const std::string& seen);
+
+    bool quit_ = false, want_ = false, held_ = false, full_ = false, confirm_ = false;
     std::vector<std::string> touched_;
     bool cards_ = false, card_want_ = false, mount_want_ = false, touching_ = false, scan_ok_ = true;
     CardReq req_;

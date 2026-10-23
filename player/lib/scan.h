@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "index.h"
+#include "treepass.h"
 
 namespace fd {
 
@@ -21,7 +22,14 @@ struct ScanOptions {
     const std::atomic<bool>* cancel = nullptr;
     std::function<void(const std::atomic<bool>& cancel)> on_file;
     bool partial = false;
+    bool confirm = false;
     std::vector<std::string> touched;
+    TreePassFn tree_pass;
+    std::function<uint64_t()> card_gen;
+    std::function<bool()> card_busy;
+    bool raw_partial = true;
+    size_t raw_touched_max = 4096;
+    std::string writer_mark;
 };
 
 enum class ScanStatus { Done, CardOut, Failed };
@@ -31,13 +39,20 @@ using AlbumMoves = std::vector<std::pair<uint64_t, uint64_t>>;
 struct ScanStats {
     ScanStatus status = ScanStatus::Failed;
     uint32_t tracks = 0, parsed = 0, reused = 0, removed = 0, skipped = 0, dirs = 0;
-    bool unchanged = false, partial = false;
+    bool unchanged = false, partial = false, confirmed = false, sum_written = false;
+    uint32_t changed_dirs = 0;
+    int64_t raw_ms = 0, raw_sync_ms = 0;
+    std::string raw_why;
     int64_t ms = 0;
     long peak_anon_kb = 0;
     std::string error;
     std::vector<std::string> playlists;
     AlbumMoves moves;
 };
+
+constexpr const char* kTreeFile = "tree.sum";
+
+const char* scan_rules();
 
 std::shared_ptr<const Snapshot> scan_library(const ScanOptions& o, const std::shared_ptr<const Snapshot>& old,
                                              Persist* persist, std::atomic<int>* found, ScanStats& st);

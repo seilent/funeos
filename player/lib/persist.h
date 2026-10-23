@@ -45,6 +45,8 @@ public:
     std::vector<uint64_t> take_failed(const std::vector<uint64_t>& seqs);
     void gate(int jobs);
     void set_card_gate(std::function<bool()> begin, std::function<void()> end);
+    void set_card_root(const std::string& root) { card_root_ = root; }
+    uint64_t card_writes() const { return card_writes_.load(); }
 
 private:
     struct Job {
@@ -62,6 +64,7 @@ private:
     void fail(const Job& j);
     void run();
     bool under(const std::string& path) const;
+    bool card_job(const Job& j) const;
 
     std::thread th_;
     std::mutex mu_;
@@ -79,6 +82,8 @@ private:
     std::atomic<bool> holding_{false};
     std::atomic<int> fail_made_{0};
     std::atomic<uint32_t> gen_{0}, ack_{0};
+    std::atomic<uint32_t> card_writes_{0};
+    std::string card_root_;
     std::atomic<pid_t> tid_{0};
 };
 

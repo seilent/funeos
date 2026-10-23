@@ -13,12 +13,13 @@
 #include "../core/log.h"
 #include "index.h"
 #include "persist.h"
+#include "scan.h"
 #include "util.h"
 
 namespace fd {
 
-const char* const kCardFiles[9] = {"library.bin", "playlists.bin", "scan.inflight", "scan.skip", "history.bin",
-                                   "pins.bin",    "queue.bin",     kSpotFile,       "paths.bin"};
+const char* const kCardFiles[10] = {"library.bin", "playlists.bin", "scan.inflight", "scan.skip", "history.bin",
+                                    "pins.bin",    "queue.bin",     kSpotFile,       "paths.bin", kTreeFile};
 
 namespace {
 

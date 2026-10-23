@@ -26,6 +26,7 @@ public:
     virtual void card_dir(const std::string& name) = 0;
     virtual void append_ok(bool ok) = 0;
     virtual void card_writable(bool on) { (void)on; }
+    virtual void raw_ok(bool ok) { (void)ok; }
     virtual void card_ident(const FatVolume* v, const std::string& cid)
     {
         (void)v;
@@ -177,6 +178,7 @@ private:
     void step(SdStep s) override { r_.pause_at(s); }
     void append_ok(bool ok) override { r_.append_ok(ok); }
     void card_writable(bool on) override { r_.card_writable(on); }
+    void raw_ok(bool ok) override { r_.raw_ok(ok); }
     bool power_ok() override { return battery_ok(); }
     void note(SdNote n) override;
     void card_dir(const std::string& name) override { r_.card_dir(name); }

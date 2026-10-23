@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cerrno>
 #include <climits>
 #include <cstdio>
 #include <cstring>
 #include <pthread.h>
 #include <sys/eventfd.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "../core/log.h"
@@ -59,7 +61,7 @@ bool Library::start(const ScanOptions& o, Persist* persist, bool scan_now, bool 
     efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (efd_ < 0)
         return false;
-    want_ = scan_now;
+    want_ = confirm_ = scan_now;
     th_ = std::thread([this] { run(); });
     pthread_setname_np(th_.native_handle(), "fd-library");
     return true;
@@ -81,11 +83,54 @@ void Library::stop()
     }
 }
 
-void Library::rescan()
+bool Library::mark_id(const std::string& path, std::string& id)
+{
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0)
+        return false;
+    id = std::to_string(st.st_ino) + " " + std::to_string(st.st_size) + " " + std::to_string(st.st_mtim.tv_sec) + "." +
+         std::to_string(st.st_mtim.tv_nsec);
+    std::vector<uint8_t> b;
+    if (read_file(path, b, 64))
+        id.append(" ").append(b.begin(), b.end());
+    return true;
+}
+
+bool Library::lent_mark(const std::string& mark, std::string& id)
+{
+    std::string held = mark + ".done";
+    if (access(mark.c_str(), F_OK) != 0 && ::rename(held.c_str(), mark.c_str()) == 0)
+        fsync_dir(dir_of(mark));
+    return mark_id(mark, id);
+}
+
+void Library::drop_mark(const std::string& mark, const std::string& seen)
+{
+    std::string held = mark + ".done", now;
+    if (::rename(mark.c_str(), held.c_str()) != 0)
+        return;
+    if (!mark_id(held, now) || now != seen) {
+        if (::link(held.c_str(), mark.c_str()) != 0 && errno != EEXIST)
+            fprintf(stderr, "funeos: library %s not put back: %s\n", mark.c_str(), strerror(errno));
+        else
+            fsync_dir(dir_of(mark));
+    }
+    ::unlink(held.c_str());
+    fsync_dir(dir_of(mark));
+}
+
+void Library::want(bool confirm)
+{
+    confirm_ = want_ ? confirm_ && confirm : confirm;
+    want_ = true;
+}
+
+void Library::rescan(bool confirm)
 {
     {
         std::lock_guard<std::mutex> l(mu_);
-        want_ = full_ = true;
+        want(confirm);
+        full_ = true;
         touched_.clear();
     }
     cv_.notify_all();
@@ -111,7 +156,7 @@ void Library::rescan_paths(const std::vector<std::string>& paths)
                 return;
             }
         }
-        want_ = true;
+        want(false);
     }
     cv_.notify_all();
 }
@@ -145,6 +190,7 @@ void Library::card(const CardReq& r)
             mseq_.done = mseq_.want;
         mount_want_ = false;
         scan_ok_ = false;
+        confirm_ = true;
         touched_.clear();
         full_ = false;
         cancel_ = true;
@@ -369,6 +415,8 @@ void Library::run()
         bool canonical = true;
         std::vector<CardId> fmt;
         uint32_t gen, want = 0;
+        bool lent = false;
+        std::string mark0;
         {
             std::unique_lock<std::mutex> l(mu_);
             cv_.wait(l, [this] {
@@ -399,6 +447,8 @@ void Library::run()
                 scanning_ = true;
                 so = o_;
                 so.partial = !full_ && !touched_.empty();
+                lent = !so.partial && !so.writer_mark.empty() && lent_mark(so.writer_mark, mark0);
+                so.confirm = confirm_ && !so.partial && !lent;
                 if (so.partial) {
                     so.touched.swap(touched_);
                     std::sort(so.touched.begin(), so.touched.end());
@@ -441,13 +491,17 @@ void Library::run()
         AlbumMoves moves;
         moves.swap(st.moves);
         std::string of = so.partial ? " of " + std::to_string(so.touched.size()) + " paths" : "";
-        log_info("funeos: scan%s %s: %u tracks, %u parsed, %u reused, %u removed in %lld ms, peak anon %ld kB%s%s\n",
+        log_info("funeos: scan%s %s: %u tracks, %u parsed, %u reused, %u removed in %lld ms, raw %lld ms, %u changed "
+                 "dirs, peak anon %ld kB%s%s%s%s%s\n",
                 of.c_str(),
                 st.status != ScanStatus::Done ? (st.status == ScanStatus::CardOut ? "card out" : "failed")
+                : st.confirmed                ? "unchanged (confirmed)"
                 : st.unchanged                ? "unchanged"
                                               : "done",
-                st.tracks, st.parsed, st.reused, st.removed, (long long)st.ms, st.peak_anon_kb,
-                st.error.empty() ? "" : ", ", st.error.c_str());
+                st.tracks, st.parsed, st.reused, st.removed, (long long)st.ms, (long long)st.raw_ms, st.changed_dirs,
+                st.peak_anon_kb, st.sum_written ? ", tree.sum written" : "",
+                st.raw_why.empty() ? "" : ", no raw pass: ", st.raw_why.c_str(), st.error.empty() ? "" : ", ",
+                st.error.c_str());
         bool fresh = next && next != cur;
         std::vector<uint32_t> nw;
         std::shared_ptr<const Folders> fs;
@@ -457,6 +511,8 @@ void Library::run()
         }
         ArtistKeys keys;
         bool done = next && st.status == ScanStatus::Done;
+        if (lent && done && st.error.empty())
+            drop_mark(so.writer_mark, mark0);
         if (done) {
             publish_lists(build_playlists(*next, o_.data_dir, o_.root, st.playlists), gen);
             auto t0 = std::chrono::steady_clock::now();
@@ -489,7 +545,7 @@ void Library::run()
                 mseq_.scan_end = st.status;
             }
             if (again) {
-                want_ = true;
+                this->want(so.confirm);
                 if (so.partial && !full_)
                     touched_.insert(touched_.end(), so.touched.begin(), so.touched.end());
                 else if (!so.partial)

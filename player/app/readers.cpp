@@ -183,7 +183,7 @@ void Readers::card_writable(bool on)
 void Readers::rescan()
 {
     if (!safe && !stopped)
-        library->rescan();
+        library->rescan(true);
 }
 
 void Readers::card_dir(const std::string& name)
@@ -227,6 +227,7 @@ void Readers::card_formatted(const FatVolume& v, const std::string& cid) { libra
 
 void Readers::mtp_paths(const std::vector<std::string>& paths, bool all)
 {
+    mtp_events++;
     if (safe || stopped)
         return;
     if (all)
@@ -237,6 +238,7 @@ void Readers::mtp_paths(const std::vector<std::string>& paths, bool all)
 
 void Readers::mtp_end(const MtpEnd& e, bool mounted)
 {
+    mtp_events++;
     if (stopped)
         return;
     log_info("funeos: mtp session end%s%s%s\n", e.unexpected ? ", unexpected" : "", e.eq ? ", eq relist" : "",

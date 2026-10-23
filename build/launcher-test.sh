@@ -1894,7 +1894,8 @@ t_v1_card_check() {
 fix_case() {
     card_case
     rm -f "$root/ev/fatfix.at" "$root/ev/rc.fatfix" "$root/ev/poweroff" "$root/ev/funeos-fbmsg" "$root/ev/reboot" \
-        "$root/sys/class/backlight/backlight_pwm0/brightness" "$root/tmp/funeos/funeos.fatfix" "$root/data/funeos/fatfix.pend"
+        "$root/sys/class/backlight/backlight_pwm0/brightness" "$root/tmp/funeos/funeos.fatfix" "$root/data/funeos/fatfix.pend" \
+        "$root/data/funeos/sd.writer"
     : > "$root/dev/mmcblk0p1"
     echo "/dev/mmcblk0p1 1234abcd:4000000 2048" > "$root/tmp/funeos/funeos.fatfix.want"
 }
@@ -1925,6 +1926,7 @@ t_v1_card_fix() {
     expect "P: the keep it in line before the child" grep -qF "$root/usr/share/funeos/fonts/selawk.ttf checking the card, keep it in" "$root/ev/funeos-fbmsg"
     expect "P: the want file removed" test ! -e "$root/tmp/funeos/funeos.fatfix.want"
     expect "P: logged" grep -q "card repair /dev/mmcblk0p1 exit 0" "$root/tmp/funeos/funeos.log"
+    expect "P: the writer mark left for the next boot's scan, count 1" eq "$(cat "$d/sd.writer" 2>/dev/null)" 1
     fix_case
     rm -f "$root/tmp/funeos/funeos.fatfix.want"
     launch
@@ -1932,6 +1934,7 @@ t_v1_card_fix() {
     expect "no want: launcher ended" until_true 16 no_lock
     until_true 5 test -s "$root/ev/poweroff"
     expect "no want: no repair, poweroff" eq "$(repairs) $(wc -l < "$root/ev/poweroff" 2>/dev/null)" "0 1"
+    expect "no want: no writer mark" test ! -e "$d/sd.writer"
     fix_case
     echo "/dev/mmcblk0p1 /usr/data/mnt/sd_0 vfat rw 0 0" > "$root/proc/mounts"
     launch
@@ -1939,6 +1942,7 @@ t_v1_card_fix() {
     expect "mounted: launcher ended" until_true 16 no_lock
     until_true 5 test -s "$root/ev/poweroff"
     expect "mounted: no repair, poweroff" eq "$(repairs) $(wc -l < "$root/ev/poweroff" 2>/dev/null)" "0 1"
+    expect "mounted: no writer mark" test ! -e "$d/sd.writer"
     fix_case
     echo "/dev/sda1 1234abcd:4000000 2048" > "$root/tmp/funeos/funeos.fatfix.want"
     launch

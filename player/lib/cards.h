@@ -14,7 +14,7 @@ constexpr const char* kSpotFile = "spot.json";
 constexpr const char* kLegacySpot = "legacy.spot";
 constexpr size_t kCardSample = 16, kCardSampleHits = 12;
 
-extern const char* const kCardFiles[9];
+extern const char* const kCardFiles[10];
 
 struct CardId {
     std::string fs, label, cid, names;

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "../lib/section.h"
 #include "../lib/util.h"
 #include "accent.h"
 #include "marks.h"
@@ -86,9 +87,14 @@ void TrackRows::fill(int row, Row& out) const
     out.kind = Row::Item;
     out.number = std::to_string(row + 1);
     out.primary = s->str(t.title);
-    if (album) {
+    if (mode == Mode::Album) {
         if (t.dur_ms > 0)
             out.trailing = format_time(t.dur_ms);
+    } else if (mode == Mode::Artist) {
+        std::string name = s->str(t.artist);
+        out.secondary = t.album < s->albums() ? s->str(s->album(t.album).title) : "";
+        if (fold_lower(trim(name)) != artist)
+            out.secondary = out.secondary.empty() ? name : name + ", " + out.secondary;
     } else {
         out.secondary = s->str(t.artist);
     }
@@ -211,6 +217,7 @@ void ArtistPage::start()
     panes_[1].attach(&songs_, sz().rowHeight, tok::detailRowsTop, tok::canvasH);
     panes_[0].press_rows = panes_[1].press_rows = true;
     albums_.lit = &lit_;
+    songs_.mode = TrackRows::Mode::Artist;
 }
 
 void ArtistPage::load(uint32_t artist)
@@ -219,8 +226,10 @@ void ArtistPage::load(uint32_t artist)
     albums_.s = songs_.s = snap_;
     albums_.albums.clear();
     songs_.tracks.clear();
+    songs_.artist.clear();
     if (snap_ && artist < snap_->artists()) {
         const LibArtist& a = snap_->artist(artist);
+        songs_.artist = fold_lower(trim(snap_->str(a.name)));
         for (uint32_t k = 0; k < a.count; k++) {
             uint32_t t = snap_->artist_track(a.first + k);
             songs_.tracks.push_back(t);
@@ -671,7 +680,7 @@ void AlbumPage::load(uint32_t album)
 {
     album_ = album;
     rows_.s = snap_;
-    rows_.album = true;
+    rows_.mode = TrackRows::Mode::Album;
     rows_.tracks.clear();
     if (snap_ && album < snap_->albums()) {
         const LibAlbum& a = snap_->album(album);

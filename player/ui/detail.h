@@ -24,7 +24,8 @@ class TrackRows : public ListModel {
 public:
     std::shared_ptr<const Snapshot> s;
     std::vector<uint32_t> tracks;
-    bool album = false;
+    enum class Mode : uint8_t { List, Album, Artist } mode = Mode::List;
+    std::string artist;
     const Player* player = nullptr;
     int count() const override { return (int)tracks.size(); }
     void fill(int row, Row& out) const override;

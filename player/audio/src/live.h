@@ -11,11 +11,14 @@ constexpr uint32_t kLiveTrack = 0xffffffffu;
 constexpr int32_t kLiveClampPpb = 1000000;
 constexpr uint32_t kLiveSinkFrames = 4096;
 constexpr uint32_t kLiveDelaySeconds = 3;
+constexpr uint32_t kLiveSettleMs = 2500;
+constexpr uint32_t kLiveRampMs = 5;
 
 struct LiveParams {
     uint32_t prebuffer_ms = 200;
     uint32_t band_ms = 60;
     bool paced = false;
+    uint32_t margin_ms = 120;
 };
 
 inline uint32_t live_plan(uint32_t rate, const LiveParams& p, uint32_t buffer)
@@ -74,17 +77,21 @@ public:
         b_ = rate * p.band_ms / 1000;
         if (!b_)
             b_ = 1;
+        m_ = rate * p.margin_ms / 1000;
         ema_ = int64_t(p_) << 8;
         integ_ = 0;
     }
 
-    int32_t update(uint32_t fill, uint32_t block)
+    void restart(uint32_t fill) { ema_ = int64_t(fill) << 8; }
+
+    int32_t update(uint32_t fill, uint32_t block, bool integrate = true)
     {
         ema_ += ((int64_t(fill) << 8) - ema_) >> 7;
         int64_t err = (ema_ >> 8) - int64_t(p_);
         int64_t ti = int64_t(rate_) * kTiSeconds;
         int64_t lim = int64_t(kLiveClampPpb) * b_ * ti / kKpPpb;
-        integ_ += err * block;
+        if (integrate)
+            integ_ += err * block;
         integ_ = integ_ > lim ? lim : integ_ < -lim ? -lim : integ_;
         int64_t e = (err * kKpPpb + integ_ * kKpPpb / ti) / b_;
         return int32_t(e > kLiveClampPpb ? kLiveClampPpb : e < -kLiveClampPpb ? -kLiveClampPpb : e);
@@ -92,10 +99,10 @@ public:
 
     uint32_t prebuffer() const { return p_; }
     uint32_t band() const { return b_; }
-    uint32_t cap() const { return p_ + 2 * b_; }
+    uint32_t cap() const { return p_ + m_; }
 
 private:
-    uint32_t rate_ = 44100, p_ = 0, b_ = 1;
+    uint32_t rate_ = 44100, p_ = 0, b_ = 1, m_ = 0;
     int64_t ema_ = 0, integ_ = 0;
 };
 

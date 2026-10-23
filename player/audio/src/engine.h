@@ -92,6 +92,7 @@ struct DecodeCmd {
     PcmFormat fmt{};
     uint32_t rate = 0;
     uint32_t order = 0;
+    LiveParams live{};
 };
 
 enum class Hold : uint8_t { Link = 1, Sleep = 2 };
@@ -108,6 +109,7 @@ struct OutputCmd {
     bool flush;
     int value;
     uint32_t order = 0;
+    LiveParams live{};
 };
 
 class Decoder;
@@ -199,6 +201,8 @@ public:
     bool fading() const { return fading_.load(); }
     uint32_t live_drops() const { return live_drops_.load(); }
     uint32_t live_underruns() const { return live_under_.load(); }
+    uint32_t live_trim() const { return live_trim_.load(); }
+    uint32_t live_cap_trim() const { return live_cap_trim_.load(); }
     int32_t live_drift() const { return live_drift_.load(); }
     uint32_t live_fill() const { return live_fill_.load(); }
     uint32_t live_delay() const { return live_delay_.load(); }
@@ -367,8 +371,6 @@ private:
     LiveServo servo_;
     int32_t* live_in_ = nullptr;
     uint8_t* live_buf_ = nullptr;
-    std::atomic<uint32_t> live_p_ms_{200};
-    std::atomic<uint32_t> live_b_ms_{60};
     std::atomic<bool> live_on_{false};
     std::atomic<uint32_t> live_pend_{0}, live_cur_{0};
     uint32_t live_seq_ = 0;
@@ -382,11 +384,23 @@ private:
     std::atomic<bool> live_eof_{false};
     std::atomic<uint32_t> live_drops_{0};
     std::atomic<uint32_t> live_under_{0};
+    std::atomic<uint32_t> live_trim_{0};
+    std::atomic<uint32_t> live_cap_trim_{0};
     std::atomic<int32_t> live_drift_{0};
     std::atomic<uint32_t> live_fill_{0};
     std::atomic<uint32_t> live_delay_{0};
     std::atomic<uint32_t> live_dtok_{0};
     std::atomic<uint32_t> live_pipe_{0};
+    std::atomic<uint32_t> live_put_{0};
+    std::atomic<uint32_t> live_took_{0};
+    std::atomic<int> live_fd_{-1};
+    std::atomic<uint32_t> live_splices_{0};
+    std::atomic<uint32_t> live_in_fb_{4};
+    static_assert(std::atomic<int>::is_always_lock_free);
+    uint32_t live_frames() const
+    {
+        return live_put_.load(std::memory_order_acquire) - live_took_.load(std::memory_order_acquire);
+    }
 };
 
 constexpr int32_t kXfadeGain = 2 * kUnityGain;

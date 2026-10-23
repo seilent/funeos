@@ -1,6 +1,8 @@
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include "dither.h"
@@ -354,8 +356,11 @@ void Engine::output_loop()
     uint32_t hist_count = 0;
     uint64_t stat_frames = 0;
 
-    bool live = false, live_wait = false, live_paced = false;
+    bool live = false, live_wait = false, live_paced = false, cap_logged = false, live_start = false, ramp_in = false;
     uint32_t live_tok = 0, tok_gen = 0, tok_val = 0, live_planned = 0;
+    uint32_t live_gen = 0, live_rate = 0, live_t = 0, live_cap = 0, splices_seen = 0;
+    uint64_t prime_to = 0, settle_to = 0;
+    LiveParams tok_lp{}, live_lp{};
     LiveDelayEma dly;
     bool dly_post = false;
     auto live_publish = [&](uint32_t frames, bool event) {
@@ -961,9 +966,98 @@ void Engine::output_loop()
         live = false;
     };
 
+    auto live_open = [&](const PcmFormat& f, SinkInfo& si, uint32_t gen, uint64_t at) {
+        if (!dac_open(f, si))
+            return false;
+        uint32_t tok = gen == tok_gen ? tok_val : 0;
+        live_paced = (f.pad & kLivePaced) != 0;
+        if (!tok || tok != live_tok || f.rate != live_rate) {
+            live_tok = tok;
+            live_rate = f.rate;
+            live_lp = gen == tok_gen ? tok_lp : LiveParams{};
+            servo_.start(f.rate, live_lp);
+            live_t = servo_.prebuffer();
+            live_cap = servo_.cap();
+            cap_logged = false;
+            live_start = true;
+            settle_to = 0;
+        } else if (!live_start) {
+            settle_to = 0;
+        }
+        live_gen = gen;
+        ramp_in = false;
+        live_rs_.setup_servo(f.rate);
+        live_wait = true;
+        prime_to = at + si.buffer;
+        live_planned = live_plan(f.rate, live_lp, si.buffer);
+        dly.start(f.rate);
+        dly_post = false;
+        live_publish(live_planned, true);
+        return true;
+    };
+
+    auto took = [&](const RecHeader* h, uint32_t n) {
+        if (h->kind == REC_DATA && (h->fmt.pad & kLiveFlag))
+            live_took_.store(live_took_.load(std::memory_order_relaxed) + n, std::memory_order_release);
+    };
+
+    auto live_pipe_now = [&]() {
+        int fd = live_fd_.load(), n = 0;
+        uint32_t fb = std::max(1u, live_in_fb_.load());
+        if (fd < 0 || ioctl(fd, FIONREAD, &n) < 0 || live_fd_.load() != fd || n < 0)
+            return live_pipe_.load();
+        return uint32_t(n) / fb;
+    };
+
+    auto live_skip = [&](uint32_t keep) {
+        uint32_t cut = 0, short_by = 0, delay = 0, pipe = live_pipe_now();
+        timespec ts{};
+        if (keep && sink_->position(delay, ts) && delay < info.buffer)
+            short_by = info.buffer - delay;
+        if (keep) {
+            keep += block + short_by;
+            keep = keep > pipe + block + kRsServoTaps ? keep - pipe : block + kRsServoTaps;
+        }
+        while (const RecHeader* h = ring_.peek()) {
+            if (h->kind != REC_DATA || h->gen != live_gen)
+                break;
+            uint32_t have = live_frames();
+            if (have <= keep)
+                break;
+            uint32_t left = h->frames - consumed, over = have - keep;
+            if (over < left) {
+                consumed += over;
+                took(h, over);
+                cut += over;
+                break;
+            }
+            cut += left;
+            took(h, left);
+            ring_.release();
+            consumed = 0;
+        }
+        live_rs_.reset();
+        uint32_t fill_now = live_frames();
+        live_fill_ = fill_now;
+        fill_now = fill_now + pipe > short_by + block ? fill_now + pipe - short_by - block : 0;
+        servo_.restart(fill_now);
+        return cut;
+    };
+
+    auto ramp = [&](bool up) {
+        uint32_t ch = info.channels, len = std::min(block, std::max(1u, fmt.rate * kLiveRampMs / 1000));
+        int32_t* w = work_ + size_t(up ? 0 : block - len) * ch;
+        for (uint32_t i = 0; i < len; i++) {
+            int64_t g = up ? i : len - 1 - i;
+            for (uint32_t c = 0; c < ch; c++)
+                w[size_t(i) * ch + c] = int32_t(int64_t(w[size_t(i) * ch + c]) * g / len);
+        }
+    };
+
     auto open_stream = [&](const RecHeader* r) {
         SinkInfo si;
-        if (!dac_open(r->fmt, si)) {
+        bool lv = (r->fmt.pad & kLiveFlag) != 0;
+        if (!(lv ? live_open(r->fmt, si, r->gen, 0) : dac_open(r->fmt, si))) {
             EngineEvent ev;
             ev.type = EngineEvent::OpenFailed;
             ev.gen = r->gen;
@@ -989,19 +1083,8 @@ void Engine::output_loop()
         wd_restart();
         if (dop)
             dop_idle(block);
-        live = (r->fmt.pad & kLiveFlag) != 0;
+        live = lv;
         live_paced = (r->fmt.pad & kLivePaced) != 0;
-        if (live) {
-            LiveParams lp{live_p_ms_.load(), live_b_ms_.load()};
-            live_rs_.setup_servo(fmt.rate);
-            servo_.start(fmt.rate, lp);
-            live_wait = true;
-            live_tok = r->gen == tok_gen ? tok_val : 0;
-            live_planned = live_plan(fmt.rate, lp, info.buffer);
-            dly.start(fmt.rate);
-            dly_post = false;
-            live_publish(live_planned, true);
-        }
         select_row();
         if (live && mixer_ && vol_target > 0) {
             mix_sync(MixVolume, 0);
@@ -1047,6 +1130,11 @@ void Engine::output_loop()
         if (!sink_->position(delay, ts))
             delay = 0;
         replay = uint32_t(std::min<uint64_t>(std::min(delay, hist_count), written));
+        if (live && !live_paced) {
+            replay = 0;
+            fill = 0;
+            hist_head = hist_count = 0;
+        }
         replay_dac = sink_->dac();
         mix_sync(MixMute, 1);
         written -= replay;
@@ -1064,7 +1152,8 @@ void Engine::output_loop()
             return;
         have_resume = false;
         SinkInfo si;
-        bool ok = dac_open(fmt, si);
+        bool lv = live && !live_paced;
+        bool ok = lv ? live_open(fmt, si, live_gen, written) : dac_open(fmt, si);
         if (ok && (si.format != info.format || si.channels != info.channels)) {
             mix_sync(MixMute, 1);
             sink_->close();
@@ -1094,7 +1183,7 @@ void Engine::output_loop()
         else
             rewrite(n);
         fit_fill();
-        if (live) {
+        if (live && live_paced) {
             dly.reseed();
             dly_post = true;
         }
@@ -1317,9 +1406,13 @@ void Engine::output_loop()
                 if (oc.hi) {
                     tok_gen = oc.lo;
                     tok_val = oc.hi;
+                    tok_lp = oc.live;
                     live_dtok_ = 0;
                     live_delay_ = 0;
                     live_under_ = 0;
+                    live_trim_ = 0;
+                    live_cap_trim_ = 0;
+                    splices_seen = 0;
                 }
                 continue;
             }
@@ -1375,6 +1468,7 @@ void Engine::output_loop()
         prune_drops(r->gen);
         if (dead(r->gen)) {
             out_w_.worked();
+            took(r, r->frames > consumed ? r->frames - consumed : 0);
             ring_.release();
             consumed = 0;
             continue;
@@ -1440,43 +1534,84 @@ void Engine::output_loop()
         uint32_t ch = info.channels;
         const uint8_t* src = rec_payload(r) + size_t(consumed) * frame_bytes(r->fmt);
         if (live) {
-            uint32_t ring_frames = ring_.used_bytes() / frame_bytes(r->fmt);
-            ring_frames = ring_frames > consumed ? ring_frames - consumed : 0;
+            uint32_t ring_frames = live_frames();
             if (live_wait) {
-                if (ring_frames < servo_.prebuffer() && !live_eof_.load()) {
+                uint32_t want = live_paced ? live_t : live_t + block;
+                if (ring_frames < want && !live_eof_.load()) {
                     if (written) {
                         silence();
                         continue;
                     }
-                    uint32_t fbr = frame_bytes(r->fmt);
                     sink_open_ = open;
                     out_w_.wait(WakeCmd | WakeData, backstop(period_ns()), 2000, [&]() {
-                        uint32_t have = ring_.used_bytes() / fbr;
-                        return cmd_ready() || live_eof_.load() || (have > consumed && have - consumed >= servo_.prebuffer());
+                        return cmd_ready() || live_eof_.load() || live_frames() >= want;
                     });
                     continue;
                 }
+                if (!live_paced) {
+                    uint32_t d = live_splices_.load();
+                    if (d != splices_seen) {
+                        splices_seen = d;
+                        live_trim_.fetch_add(live_skip(0));
+                        continue;
+                    }
+                }
                 live_wait = false;
-                while (written < info.buffer)
+                while (written < prime_to)
                     silence();
+                if (!live_paced) {
+                    live_trim_.fetch_add(live_skip(live_start ? live_cap : live_t));
+                    if (live_start)
+                        settle_to = written + uint64_t(fmt.rate) * kLiveSettleMs / 1000;
+                    live_start = false;
+                    continue;
+                }
             }
             out_w_.worked();
             copy_work(src, r->fmt, n, live_in_, ch);
             uint32_t used = 0;
             fill += live_rs_.run(live_in_, n, work_ + size_t(fill) * ch, block - fill, &used);
             consumed += used;
+            took(r, used);
             if (consumed >= r->frames) {
                 ring_.release();
                 consumed = 0;
             }
             if (fill == block) {
                 fill = 0;
+                bool settled = settle_to && written >= settle_to;
+                uint32_t over = live_frames() + live_pipe_.load();
+                bool cap = !live_paced && !settle_to && over > live_cap;
+                bool trim = cap || (!live_paced && settled && over > live_t + block);
+                if (ramp_in)
+                    ramp(true);
+                ramp_in = false;
+                if (trim)
+                    ramp(false);
                 write_block(block, false);
                 if (sink_->stalled()) {
                     sink_lost();
                     continue;
                 }
-                int32_t e = live_paced ? 0 : servo_.update(ring_frames, block);
+                if (settled)
+                    settle_to = 0;
+                if (!live_paced)
+                    splices_seen = live_splices_.load();
+                if (trim) {
+                    uint32_t cut = live_skip(live_t);
+                    ramp_in = true;
+                    dly.reseed();
+                    if (!cap) {
+                        live_trim_.fetch_add(cut);
+                        continue;
+                    }
+                    live_cap_trim_.fetch_add(1);
+                    if (!cap_logged)
+                        fprintf(stderr, "funeos: live ring past %u frames, trimmed %u to %u\n", live_cap, cut, live_t);
+                    cap_logged = true;
+                    continue;
+                }
+                int32_t e = live_paced ? 0 : servo_.update(ring_frames, block, !settle_to);
                 live_rs_.set_drift(e);
                 live_drift_ = e;
                 live_fill_ = ring_frames;

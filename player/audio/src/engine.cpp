@@ -352,14 +352,13 @@ void Engine::reopen()
 
 uint32_t Engine::live(int fd, const PcmFormat& f, const LiveParams& p)
 {
-    live_p_ms_ = p.prebuffer_ms;
-    live_b_ms_ = p.band_ms;
     if (!++live_seq_)
         ++live_seq_;
     live_pend_ = live_seq_;
     DecodeCmd c{DecodeCmd::Live, nullptr, nullptr, uint32_t(fd), 0, live_seq_, false};
     c.fmt = f;
     c.fmt.pad = p.paced ? kLivePaced : 0;
+    c.live = p;
     paused_ = false;
     c.order = next_order();
     push_cmd(c);
@@ -1091,6 +1090,7 @@ void Engine::decode_loop()
     auto end_live = [&]() {
         if (live_fd < 0)
             return;
+        live_fd_ = -1;
         ::close(live_fd);
         live_fd = -1;
         live_on_ = false;
@@ -1107,12 +1107,12 @@ void Engine::decode_loop()
         flush_all();
         live_fd = int(c.index);
         fcntl(live_fd, F_SETFL, fcntl(live_fd, F_GETFL) | O_NONBLOCK);
+        live_fd_ = live_fd;
         live_fmt = c.fmt;
         live_carry = 0;
         live_end_pending = false;
         LiveServo sv;
-        LiveParams lp{live_p_ms_.load(), live_b_ms_.load()};
-        sv.start(live_fmt.rate, lp);
+        sv.start(live_fmt.rate, c.live);
         live_cap = sv.cap();
         live_target = sv.prebuffer() + sv.band();
         live_pace = (c.fmt.pad & kLivePaced) != 0;
@@ -1121,11 +1121,14 @@ void Engine::decode_loop()
         if (void (*fn)() = live_fn_.load())
             fn();
         live_drops_ = 0;
+        live_splices_ = 0;
+        live_in_fb_ = uint32_t(live_fmt.channels) * live_fmt.bytes;
         live_fill_ = 0;
         live_pipe_ = 0;
         gen = next_gen++;
         OutputCmd go{OutputCmd::Resume, gen, c.key, false, 0};
         go.order = c.order;
+        go.live = c.live;
         while (!dec_out_.push(go) && !quit_)
             sleep_us(1000);
         out_w_.wake(WakeCmd);
@@ -1143,16 +1146,18 @@ void Engine::decode_loop()
         uint32_t ring_fb = uint32_t(live_fmt.channels) * ring_bytes;
         uint32_t room = (kChunkBytes / ring_fb) * in_fb;
         uint64_t rate = uint64_t(live_fmt.rate) * ring_fb;
-        auto below = [&](uint32_t frames) { return ring_.capacity() - std::min(ring_.capacity(), frames * ring_fb) + 1; };
         if (live_pace) {
-            uint32_t have = ring_.used_bytes() / ring_fb;
+            uint32_t have = live_frames(), used = ring_.used_bytes();
+            auto freed = [&](uint32_t frames) {
+                return ring_.capacity() - (used - std::min(used, frames * ring_fb)) + 1;
+            };
             if (have >= live_target) {
-                room_wait(below(live_target), rate, batch_on());
+                room_wait(freed(have - live_target + 1), rate, batch_on());
                 return;
             }
             room = std::min(room, (live_cap - have) * in_fb);
             if (room <= live_carry) {
-                room_wait(below(have), rate, batch_on());
+                room_wait(freed(1), rate, batch_on());
                 return;
             }
         }
@@ -1178,11 +1183,13 @@ void Engine::decode_loop()
         live_pipe_ = pending > n ? uint32_t(pending - n) / in_fb : 0;
         uint32_t total = live_carry + uint32_t(n), whole = total / in_fb;
         live_carry = total % in_fb;
-        uint32_t fill = ring_.used_bytes() / ring_fb;
-        live_fill_ = fill;
-        RecHeader* r = whole && fill + whole <= live_cap ? ring_.reserve(whole * ring_fb) : nullptr;
+        uint32_t fill = live_frames();
+        RecHeader* r = whole && (!live_pace || fill + whole <= live_cap) ? ring_.reserve(whole * ring_fb) : nullptr;
         if (whole && !r) {
-            live_drops_.fetch_add(whole);
+            if (!live_drops_.fetch_add(whole) && !live_pace)
+                fprintf(stderr, "funeos: live ring full at %u frames, dropping reads\n", fill);
+            if (fill)
+                live_splices_.fetch_add(1);
         } else if (r) {
             live_to_ring(live_buf_, whole * live_fmt.channels, live_fmt.bytes, live_fmt.bits, rec_payload(r));
             r->kind = REC_DATA;
@@ -1193,9 +1200,11 @@ void Engine::decode_loop()
             r->frames = whole;
             r->gain_q = kUnityGain;
             r->start_frame = frame;
+            live_put_.store(live_put_.load(std::memory_order_relaxed) + whole, std::memory_order_release);
             put(r);
             frame += whole;
         }
+        live_fill_ = live_frames();
         memmove(live_buf_, live_buf_ + size_t(whole) * in_fb, live_carry);
     };
     auto joins = [&](uint32_t i) {

@@ -54,7 +54,7 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
     : r_(r), ops_(ops), sd_(SdPaths::at(root, run_dir, data_dir), ops, *this), mtp_(MtpPaths::at(root, run_dir), ops),
       usb_(UsbPaths::at(root, run_dir, dev_dir), sd_, ops, &mtp_),
       batt_(BatteryPaths::at(root, dev_dir)), axp_(root + board::kAxpReg, root + board::kAxpVoltage),
-      charge_(charge ? *charge : axp_), upt_path_(root + board::kMount + "/" + board::kUpdateFile)
+      charge_(charge ? *charge : axp_), upt_root_(root + board::kMount)
 {
 }
 
@@ -230,11 +230,12 @@ bool Sys::battery_ok() const
     return batt_.capacity() >= update_battery_min() || charging() || batt_.external();
 }
 
-void Sys::update_note(UpdateNote n, const char* why)
+void Sys::update_note(UpdateNote n, const char* why, const UptInfo& info)
 {
     fprintf(stderr, "funeos: update %s\n", why);
     SysEvent e{SysEvent::UpdateFailed};
     e.update = n;
+    e.upt = info;
     push(e);
 }
 
@@ -242,10 +243,15 @@ void Sys::poll_update()
 {
     UptCheck r;
     UptStamp stamp;
-    if (!upt_.take(r, stamp))
+    UptInfo info;
+    if (!upt_.take(r, stamp, info))
         return;
     if (r == UptCheck::Cancelled) {
         log_info("funeos: update check cancelled\n");
+        return;
+    }
+    if (r == UptCheck::Other) {
+        update_note(UpdateNote::Other, "two recovery images", info);
         return;
     }
     if (r != UptCheck::Ok) {
@@ -257,10 +263,14 @@ void Sys::poll_update()
         update_note(UpdateNote::Battery, "battery low");
         return;
     }
-    log_info("funeos: update check ok\n");
+    log_info("funeos: update check ok, %s %s\n", info.name.c_str(), upt_sign_name(info.sign));
     upt_ok_ = true;
     upt_stamp_ = stamp;
-    push({SysEvent::UpdateReady});
+    upt_info_ = info;
+    upt_path_ = upt_root_ + "/" + info.name;
+    SysEvent e{SysEvent::UpdateReady};
+    e.upt = info;
+    push(e);
 }
 
 bool Sys::update_check()
@@ -268,7 +278,7 @@ bool Sys::update_check()
     upt_ok_ = false;
     if (card_changing() || card_run())
         return false;
-    return upt_.start(upt_path_);
+    return upt_.start(upt_root_, upt_floor_);
 }
 
 bool Sys::update_run()
@@ -276,6 +286,11 @@ bool Sys::update_run()
     if (sd_.state() == SdState::Exported || card_changing() || card_run() || poweroff_)
         return false;
     UptStamp now;
+    if (upt_ok_ && recovery_pick(upt_root_) != std::vector<std::string>{upt_info_.name}) {
+        upt_ok_ = false;
+        update_note(UpdateNote::Other, "recovery images changed since the check", upt_info_);
+        return false;
+    }
     if (!upt_ok_ || !upt_stamp(upt_path_, now) || !(now == upt_stamp_)) {
         upt_ok_ = false;
         update_note(upt_stamp(upt_path_, now) ? UpdateNote::Bad : UpdateNote::Missing, "file changed since the check");

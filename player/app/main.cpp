@@ -1629,12 +1629,21 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             if (how == "update") {
                 key(at + 300, Ev::KnobSelect);
             } else if (how == "updated") {
-                acts.push_back({at + 300, [&app](int t) { app.sys_event({SysEvent::UpdateReady}, t); }});
+                int n = num(3, 1);
+                acts.push_back({at + 300, [&app, n](int t) {
+                                    SysEvent e{SysEvent::UpdateReady};
+                                    e.upt.sign = (UptSign)n;
+                                    e.upt.name = board::kUpdateFile;
+                                    e.upt.version = "v0.4.0";
+                                    app.sys_event(e, t);
+                                }});
             } else {
                 int n = num(3, 0);
                 acts.push_back({at + 300, [&app, n](int t) {
                                     SysEvent e{SysEvent::UpdateFailed};
                                     e.update = (UpdateNote)n;
+                                    e.upt.name = board::kUpdateFile;
+                                    e.upt.other = board::kUpdateOther;
                                     app.sys_event(e, t);
                                 }});
             }
@@ -4053,6 +4062,7 @@ int main(int argc, char** argv)
     app.set_favorites(&favs);
     app.set_lyrics_source(&art);
     app.set_backdrops(&art);
+    app.set_update_art(&art);
     rd.favs = &favs;
     favs.reread(&art);
     std::unique_ptr<SysAdapter> link;

@@ -650,8 +650,9 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     settings:500:folders settings:500:about settings:500:clock settings:500:type:sheet settings:500:type:year
     settings:500:type:minute settings:500:type:day settings:500:type:hour12 settings:500:about:full
     settings:500:about:checking settings:500:about:long settings:500:clock:edit settings:500:clock:tapstep settings:500:type:return
-    settings:500:update settings:500:updated settings:500:updatefail:0 settings:500:updatefail:1
-    settings:500:updatefail:2 settings:1200:pivot:1 settings:1200:pivot:2 settings:1200:pivot:3 settings:1200:pivot:4
+    settings:500:update settings:500:updated settings:500:updated:0 settings:500:updated:2 settings:500:updated:3
+    settings:500:updatefail:0 settings:500:updatefail:1 settings:500:updatefail:2 settings:500:updatefail:3
+    settings:1200:pivot:1 settings:1200:pivot:2 settings:1200:pivot:3 settings:1200:pivot:4
     settings:150:pivot:1 settings:450:pivot:1 settings:500:autobt playlists:500 playlists:500:1 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
     playlists:500:play artist:2500:1:play
     history:500 history:500:3 history:500:3:play history:500:empty history:500:empty:new history:150:t5 history:500:new history:500:new:play history:500:sheet

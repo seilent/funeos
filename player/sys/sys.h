@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "../sig/sig.h"
 #include "battery.h"
 #include "charge.h"
 #include "sd.h"
@@ -54,13 +55,14 @@ public:
     }
 };
 
-enum class UpdateNote { Missing, Bad, Battery };
+enum class UpdateNote { Missing, Bad, Battery, Other };
 
 struct SysEvent {
     enum Type { Toast, LowBattery, UsbDialog, UsbDialogClose, ConfirmClose, UpdateReady, UpdateFailed } type;
     SdNote note = SdNote::CardError;
     int capacity = 0;
     UpdateNote update = UpdateNote::Missing;
+    UptInfo upt;
 };
 
 enum class PowerOff { Started, NeedConfirm, Refused };
@@ -143,6 +145,8 @@ public:
     bool poweroff_wanted() const { return poweroff_; }
     bool update_check();
     bool update_checking() const { return upt_.running(); }
+    bool update_busy() const { return upt_.busy(); }
+    void set_update_floor(uint32_t seq) { upt_floor_ = seq; }
     bool update_run();
     bool recovery_wanted() const { return recovery_; }
     bool power_repair() const { return !battery_off_ && !recovery_ && battery_ok(); }
@@ -188,7 +192,7 @@ private:
     void push(const SysEvent& e);
     void collect();
     void poll_update();
-    void update_note(UpdateNote n, const char* why);
+    void update_note(UpdateNote n, const char* why, const UptInfo& info = UptInfo());
     void died(const std::string& then);
     void mtp_card();
     void mtp_events(int64_t now);
@@ -207,9 +211,11 @@ private:
     int64_t next_ = 0, check_at_ = 0;
     int polls_ = 0;
     bool poweroff_ = false, recovery_ = false, power_wait_ = false, battery_off_ = false, cable_ = false;
-    std::string upt_path_;
+    std::string upt_root_, upt_path_;
     UptChecker upt_;
     UptStamp upt_stamp_;
+    UptInfo upt_info_;
+    uint32_t upt_floor_ = sig::running_seq();
     bool upt_ok_ = false;
     bool mtp_ro_logged_ = false;
 };

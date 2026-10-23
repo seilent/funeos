@@ -199,6 +199,21 @@ fx App::peek_alpha(int64_t now) const
 
 namespace {
 
+std::string update_title(const UptInfo& u)
+{
+    switch (u.sign) {
+    case UptSign::Signed:
+        return "update " + u.version;
+    case UptSign::TestSigned:
+        return "test signed " + u.version;
+    case UptSign::Older:
+        return "older " + u.version;
+    case UptSign::Unsigned:
+        break;
+    }
+    return "unsigned firmware";
+}
+
 Projection qp_projection(fx p)
 {
     Projection pr;
@@ -1667,8 +1682,12 @@ void App::dialog_accept(int64_t now)
         if (sys_)
             sys_->usb_mtp(dialog_ == DialogKind::Usb);
     } else if (item == "update firmware") {
-        if (sys_ && !sys_->update_run())
+        if (sys_ && sys_->update_run()) {
+            upd_confirmed_ = true;
+        } else {
             fprintf(stderr, "funeos: update refused\n");
+            upd_hold_ = false;
+        }
     } else if (item == "delete preset") {
         if (eqs_.delete_preset(eq_delete_, now))
             eq_changed(now);
@@ -1784,9 +1803,13 @@ void App::sys_event(const SysEvent& e, int64_t now)
         break;
     case SysEvent::UpdateReady:
         update_pending_ = true;
+        upd_info_ = e.upt;
         break;
     case SysEvent::UpdateFailed: {
-        if (e.update == UpdateNote::Missing)
+        upd_hold_ = false;
+        if (e.update == UpdateNote::Other)
+            toast_.show(now, "update failed", "remove " + e.upt.other);
+        else if (e.update == UpdateNote::Missing)
             toast_.show(now, "no update", std::string("put ") + board::kUpdateFile + " on the card");
         else if (e.update == UpdateNote::Bad)
             toast_.show(now, "update failed", std::string(board::kUpdateFile) + " did not check");
@@ -2377,7 +2400,7 @@ SettingsInfo App::settings_info() const
         i.usb_offered = sys_->usb_offered();
         i.dock_file = sys_->dock_file();
         i.card_out = sys_->card_out();
-        i.updating = sys_->update_checking();
+        i.updating = sys_->update_checking() || upd_wait_;
         i.formattable = sys_->formattable();
         i.card_checkable = sys_->card_checkable();
         i.card_checking = sys_->card_checking();
@@ -2560,8 +2583,16 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         return;
     }
     case SettingsPage::Act::Update:
-        if (sys_)
-            sys_->update_check();
+        if (upd_wait_ || (sys_ && sys_->update_checking()))
+            return;
+        upd_hold_ = true;
+        if (upd_art_) {
+            upd_art_on_ = true;
+            upd_mark_ = upd_art_->set_update_hold(true);
+            upd_wait_ = true;
+        } else if (sys_ && !sys_->update_check()) {
+            upd_hold_ = false;
+        }
         settings_.set_info(settings_info(), now);
         return;
     case SettingsPage::Act::Clock:
@@ -7514,7 +7545,20 @@ void App::frame(int64_t now, Presenter& p)
     }
     if (update_pending_ && over_ == Over::None && page_settled()) {
         update_pending_ = false;
-        open_dialog(DialogKind::Update, "update", {"update firmware", "keep firmware"}, 1, now);
+        open_dialog(DialogKind::Update, update_title(upd_info_).c_str(), {"update firmware", "keep firmware"}, 1, now);
+    }
+    if (upd_wait_ && upd_art_->update_hold_acked(upd_mark_)) {
+        upd_wait_ = false;
+        if (!sys_ || !sys_->update_check())
+            upd_hold_ = false;
+        settings_.set_info(settings_info(), now);
+    }
+    if (upd_hold_ && !upd_wait_ && !upd_confirmed_ && !(sys_ && sys_->update_busy()) && !update_pending_ &&
+        !update_open())
+        upd_hold_ = false;
+    if (upd_art_ && update_hold() != upd_art_on_) {
+        upd_art_on_ = update_hold();
+        upd_art_->set_update_hold(upd_art_on_);
     }
     if (pair_wait_ && over_ == Over::None && page_settled())
         open_pair_code(now);

@@ -41,6 +41,7 @@ public:
     virtual bool battery_ok() const = 0;
     virtual bool update_check() = 0;
     virtual bool update_checking() const = 0;
+    virtual bool update_busy() const { return update_checking(); }
     virtual bool update_run() = 0;
     virtual bool formattable() const = 0;
     virtual std::string card_id() const = 0;
@@ -81,6 +82,7 @@ public:
     bool battery_ok() const override { return s_.battery_ok(); }
     bool update_check() override { return s_.update_check(); }
     bool update_checking() const override { return s_.update_checking(); }
+    bool update_busy() const override { return s_.update_busy(); }
     bool update_run() override { return s_.update_run(); }
     bool formattable() const override { return s_.formattable(); }
     std::string card_id() const override { return s_.card_id(); }

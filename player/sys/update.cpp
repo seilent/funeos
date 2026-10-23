@@ -1,6 +1,7 @@
 #include "update.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
@@ -12,6 +13,7 @@
 #include "../board/board.h"
 #include "../lib/md5.h"
 #include "../lib/util.h"
+#include "../sig/sig.h"
 #include "../ui/tokens.h"
 
 namespace fd {
@@ -312,6 +314,47 @@ UptCheck check_fd(int fd, const std::atomic<bool>* cancel)
     return board::kUpdateKind == board::UpdateKind::V1Ota ? check_v1(fd, cancel) : check_ap80(fd, cancel);
 }
 
+UptCheck upt_sign(int fd, const std::string& path, uint64_t size, uint32_t floor, const std::atomic<bool>* cancel,
+                  UptInfo& info)
+{
+    info.sign = UptSign::Unsigned;
+    info.version.clear();
+    sig::Sha256 h;
+    std::vector<uint8_t> buf(64u << 10);
+    for (uint64_t at = 0; at < size;) {
+        if (cancel && cancel->load())
+            return UptCheck::Cancelled;
+        ssize_t r = pread(fd, buf.data(), buf.size(), (off_t)at);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            return UptCheck::Bad;
+        h.add(buf.data(), (size_t)r);
+        at += (uint64_t)r;
+    }
+    uint8_t sum[sig::kShaLen];
+    h.end(sum);
+    int sfd = ::open((path + ".sig").c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (sfd < 0)
+        return UptCheck::Ok;
+    struct stat st;
+    std::vector<uint8_t> b(sig::kFwStatementMax + 1);
+    ssize_t n = fstat(sfd, &st) == 0 && S_ISREG(st.st_mode) ? read(sfd, b.data(), b.size()) : -1;
+    close(sfd);
+    sig::FwStatement s;
+    if (n <= 0 || !sig::parse_fw(b.data(), (size_t)n, s) || sig::check_fw(s, board::kName, size) != sig::FwCheck::Ok ||
+        sig::verify_fw(s) != sig::FwCheck::Ok || memcmp(s.sha, sum, sizeof sum) != 0)
+        return UptCheck::Ok;
+    info.version = s.version;
+    if (sig::check_seq(s, floor) != sig::FwCheck::Ok)
+        info.sign = UptSign::Older;
+    else if (sig::test_key(sig::Purpose::Firmware, s.id))
+        info.sign = UptSign::TestSigned;
+    else
+        info.sign = UptSign::Signed;
+    return UptCheck::Ok;
+}
+
 }
 
 std::string md5_hex(const void* data, size_t n)
@@ -322,6 +365,21 @@ std::string md5_hex(const void* data, size_t n)
 }
 
 int update_battery_min() { return tok::update_batteryMin >> 16; }
+
+const char* upt_sign_name(UptSign s)
+{
+    switch (s) {
+    case UptSign::Signed:
+        return "signed";
+    case UptSign::TestSigned:
+        return "test signed";
+    case UptSign::Older:
+        return "older";
+    case UptSign::Unsigned:
+        break;
+    }
+    return "unsigned";
+}
 
 std::vector<std::string> recovery_pick(const std::string& card_root)
 {
@@ -338,19 +396,23 @@ bool upt_stamp(const std::string& path, UptStamp& out)
     struct stat st;
     if (stat(path.c_str(), &st) != 0)
         return false;
-    out = {(int64_t)st.st_size, (int64_t)st.st_mtime};
+    out = {(int64_t)st.st_size, (int64_t)st.st_mtime, (uint64_t)st.st_ino};
     return true;
 }
 
-UptCheck check_upt(const std::string& path, const std::atomic<bool>* cancel, UptStamp* stamp)
+UptCheck check_upt(const std::string& path, const std::atomic<bool>* cancel, UptStamp* stamp, UptInfo* info,
+                   uint32_t floor)
 {
     int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return UptCheck::Missing;
     struct stat st;
-    if (stamp && fstat(fd, &st) == 0)
-        *stamp = {(int64_t)st.st_size, (int64_t)st.st_mtime};
+    bool have = fstat(fd, &st) == 0;
+    if (stamp && have)
+        *stamp = {(int64_t)st.st_size, (int64_t)st.st_mtime, (uint64_t)st.st_ino};
     UptCheck r = check_fd(fd, cancel);
+    if (r == UptCheck::Ok && info && have)
+        r = upt_sign(fd, path, (uint64_t)st.st_size, floor, cancel, *info);
     close(fd);
     return r;
 }
@@ -364,7 +426,7 @@ void UptChecker::stop()
         th_.join();
 }
 
-bool UptChecker::start(const std::string& path)
+bool UptChecker::start(const std::string& card_root, uint32_t floor)
 {
     if (th_.joinable() && !done_.load())
         return false;
@@ -372,22 +434,34 @@ bool UptChecker::start(const std::string& path)
         th_.join();
     done_ = false;
     cancel_ = false;
-    th_ = std::thread([this, path] {
+    th_ = std::thread([this, card_root, floor] {
         lower_priority(10, true);
         stamp_ = UptStamp{};
-        result_ = check_upt(path, &cancel_, &stamp_);
+        info_ = UptInfo{};
+        std::vector<std::string> names = recovery_pick(card_root);
+        if (names.empty()) {
+            result_ = UptCheck::Missing;
+        } else if (names.size() > 1) {
+            info_.name = names[0];
+            info_.other = names[1];
+            result_ = UptCheck::Other;
+        } else {
+            info_.name = names[0];
+            result_ = check_upt(card_root + "/" + names[0], &cancel_, &stamp_, &info_, floor);
+        }
         done_ = true;
     });
     return true;
 }
 
-bool UptChecker::take(UptCheck& out, UptStamp& stamp)
+bool UptChecker::take(UptCheck& out, UptStamp& stamp, UptInfo& info)
 {
     if (!th_.joinable() || !done_.load())
         return false;
     th_.join();
     out = result_;
     stamp = stamp_;
+    info = info_;
     return true;
 }
 

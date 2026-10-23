@@ -274,6 +274,8 @@ public:
     void set_favorites(Favorites* f);
     void set_lyrics_source(ArtService* a) { lyrics_src_ = a; }
     void set_backdrops(ArtService* a) { bd_src_ = a; }
+    void set_update_art(ArtService* a) { upd_art_ = a; }
+    bool update_hold() const { return upd_hold_ || upd_confirmed_; }
     bool file_read(FileRead& fr);
     void link_lyrics_changed(uint64_t id);
     const Lyrics* link_lyrics(uint64_t id) const;
@@ -928,6 +930,10 @@ private:
     std::function<int64_t()> boot_;
     Favorites* favs_ = nullptr;
     ArtService* lyrics_src_ = nullptr;
+    ArtService* upd_art_ = nullptr;
+    bool upd_hold_ = false, upd_confirmed_ = false, upd_wait_ = false, upd_art_on_ = false;
+    uint32_t upd_mark_ = 0;
+    UptInfo upd_info_;
     Lyrics lyrics_;
     int64_t lyrics_hold_at_ = -1;
     int64_t pos_seen_ = -1, pos_seen_at_ = -1;

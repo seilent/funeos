@@ -5393,3 +5393,82 @@ dec bye_streaming 0.flags 0x00
 dec bye_streaming 0.seq 3
 dec bye_streaming 0.body.reason streaming
 act bye_streaming accept
+vec play_view_no_card dev
+hex play_view_no_card 190025030a000101000e02120063617264206e6f7420617661696c61626c65
+re play_view_no_card play_view
+dec play_view_no_card 0.len 25
+dec play_view_no_card 0.type PLAY
+dec play_view_no_card 0.flags 0x03
+dec play_view_no_card 0.seq 10
+dec play_view_no_card 0.body.code 14
+dec play_view_no_card 0.body.text card not available
+act play_view_no_card accept
+vec queue_move_no_card dev
+hex queue_move_no_card 190026030c000101000e02120063617264206e6f7420617661696c61626c65
+re queue_move_no_card queue_move
+dec queue_move_no_card 0.len 25
+dec queue_move_no_card 0.type QUEUE_OP
+dec queue_move_no_card 0.flags 0x03
+dec queue_move_no_card 0.seq 12
+dec queue_move_no_card 0.body.code 14
+dec queue_move_no_card 0.body.text card not available
+act queue_move_no_card accept
+vec action_favorite_no_card dev
+hex action_favorite_no_card 190028030e000101000e02120063617264206e6f7420617661696c61626c65
+re action_favorite_no_card action_favorite
+dec action_favorite_no_card 0.len 25
+dec action_favorite_no_card 0.type ACTION
+dec action_favorite_no_card 0.flags 0x03
+dec action_favorite_no_card 0.seq 14
+dec action_favorite_no_card 0.body.code 14
+dec action_favorite_no_card 0.body.text card not available
+act action_favorite_no_card accept
+vec lyr_get_no_card dev
+hex lyr_get_no_card 1900390346000101000e02120063617264206e6f7420617661696c61626c65
+re lyr_get_no_card lyr_get
+dec lyr_get_no_card 0.len 25
+dec lyr_get_no_card 0.type LYR_GET
+dec lyr_get_no_card 0.flags 0x03
+dec lyr_get_no_card 0.seq 70
+dec lyr_get_no_card 0.body.code 14
+dec lyr_get_no_card 0.body.text card not available
+act lyr_get_no_card accept
+vec lrc_put_no_card dev
+hex lrc_put_no_card 19002a032f000101000e02120063617264206e6f7420617661696c61626c65
+re lrc_put_no_card lrc_put
+dec lrc_put_no_card 0.len 25
+dec lrc_put_no_card 0.type LRC_PUT
+dec lrc_put_no_card 0.flags 0x03
+dec lrc_put_no_card 0.seq 47
+dec lrc_put_no_card 0.body.code 14
+dec lrc_put_no_card 0.body.text card not available
+act lrc_put_no_card accept
+vec img_begin_no_card dev
+hex img_begin_no_card 190030030f000101000e02120063617264206e6f7420617661696c61626c65
+re img_begin_no_card img_begin
+dec img_begin_no_card 0.len 25
+dec img_begin_no_card 0.type IMG_BEGIN
+dec img_begin_no_card 0.flags 0x03
+dec img_begin_no_card 0.seq 15
+dec img_begin_no_card 0.body.code 14
+dec img_begin_no_card 0.body.text card not available
+act img_begin_no_card accept
+vec img_abort_no_card dev
+hex img_abort_no_card 1a003600e400010c004b697269652048616e616e6f020400c03f000003010007
+dec img_abort_no_card 0.len 26
+dec img_abort_no_card 0.type IMG_ABORT
+dec img_abort_no_card 0.flags 0x00
+dec img_abort_no_card 0.seq 228
+dec img_abort_no_card 0.body.name Kirie Hanano
+dec img_abort_no_card 0.body.offset 16320
+dec img_abort_no_card 0.body.code noCard
+act img_abort_no_card accept
+vec upd_abort_no_card dev
+hex upd_abort_no_card 0b002f00e500010400807f000002010007
+dec upd_abort_no_card 0.len 11
+dec upd_abort_no_card 0.type UPD_ABORT
+dec upd_abort_no_card 0.flags 0x00
+dec upd_abort_no_card 0.seq 229
+dec upd_abort_no_card 0.body.offset 32640
+dec upd_abort_no_card 0.body.code noCard
+act upd_abort_no_card accept

@@ -51,6 +51,7 @@ err notFound 10
 err readOnly 11
 err exists 12
 err cancelled 13
+err noCard 14
 feature settings 0
 feature eq 1
 feature library 2
@@ -168,6 +169,7 @@ enum ABORT_CODE 3 busy
 enum ABORT_CODE 4 offsetMismatch
 enum ABORT_CODE 5 superseded
 enum ABORT_CODE 6 writeError
+enum ABORT_CODE 7 noCard
 enum EQ_PRESET_OP 0 save
 enum EQ_PRESET_OP 1 remove
 enum EQ_PRESET_OP 2 rename

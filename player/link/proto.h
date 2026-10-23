@@ -95,8 +95,9 @@ inline constexpr Code kErrs[] = {
     {"readOnly", 11},
     {"exists", 12},
     {"cancelled", 13},
+    {"noCard", 14},
 };
-inline constexpr int kErrCount = 13;
+inline constexpr int kErrCount = 14;
 
 inline constexpr Code kFeatures[] = {
     {"settings", 0},
@@ -220,6 +221,7 @@ inline constexpr EnumValue kEnums[] = {
     {"ABORT_CODE", 4, "offsetMismatch"},
     {"ABORT_CODE", 5, "superseded"},
     {"ABORT_CODE", 6, "writeError"},
+    {"ABORT_CODE", 7, "noCard"},
     {"EQ_PRESET_OP", 0, "save"},
     {"EQ_PRESET_OP", 1, "remove"},
     {"EQ_PRESET_OP", 2, "rename"},
@@ -230,7 +232,7 @@ inline constexpr EnumValue kEnums[] = {
     {"IMG_ORIGIN", 0, "library"},
     {"IMG_ORIGIN", 1, "phone"},
 };
-inline constexpr int kEnumCount = 99;
+inline constexpr int kEnumCount = 100;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -717,6 +719,7 @@ inline constexpr uint8_t notFound = 10;
 inline constexpr uint8_t readOnly = 11;
 inline constexpr uint8_t exists = 12;
 inline constexpr uint8_t cancelled = 13;
+inline constexpr uint8_t noCard = 14;
 }
 
 namespace feature {
@@ -923,6 +926,7 @@ inline constexpr uint8_t busy = 3;
 inline constexpr uint8_t offsetMismatch = 4;
 inline constexpr uint8_t superseded = 5;
 inline constexpr uint8_t writeError = 6;
+inline constexpr uint8_t noCard = 7;
 }
 namespace EQ_PRESET_OP {
 inline constexpr uint8_t save = 0;

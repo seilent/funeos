@@ -39,10 +39,13 @@ void LinkServer::lyrics(Peer& p, LinkCommand& c, int64_t now)
     const LinkField* text = c.body.get("text");
     uint8_t code = 0;
     uint32_t t = kNone;
+    bool card = false;
     if (p.refused)
         code = proto::err::refused;
     else if (!art_)
         code = proto::err::busy;
+    else if ((card = card_cause()))
+        code = card_err(p);
     else if (!c.body.has("track") ||
              (put && (!text || (!c.body.has("libRev") && !c.body.has("snapRev")) || !c.body.has("crc"))))
         code = proto::err::badValue;
@@ -58,6 +61,10 @@ void LinkServer::lyrics(Peer& p, LinkCommand& c, int64_t now)
         code = proto::err::staleRev;
     log_info("funeos: companion %s seq %u track %016llx, %s\n", put ? "LRC_PUT" : "LRC_DEL", c.seq,
              (unsigned long long)c.body.u("track"), code ? link_err_text(code) : "queued");
+    if (card) {
+        fail_card(p, c, now);
+        return;
+    }
     if (code) {
         p.s->fail(c, code, link_err_text(code), now);
         return;
@@ -121,7 +128,9 @@ void LinkServer::lyrics_done(LrcDone& d, int64_t now)
             .flag(put ? proto::tag::LRC_PUT_reply::lyricsPlain : proto::tag::LRC_DEL_reply::lyricsPlain,
                   have == LrcHave::Plain);
     }
-    if (code)
+    if (code && d.code == LrcCode::Busy && card_cause())
+        fail_card(*p, q.c, now);
+    else if (code)
         p->s->fail(q.c, code, link_err_text(code), now);
     else
         p->s->reply(q.c, w, now);
@@ -130,7 +139,7 @@ void LinkServer::lyrics_done(LrcDone& d, int64_t now)
 
 void LinkServer::probe_lyrics()
 {
-    if (!app_.link_card_mounted() || art_->holding()) {
+    if (card_cause()) {
         lyr_held_ = true;
         lyr_cache_ = LyrCache();
         return;
@@ -217,30 +226,34 @@ void LinkServer::lyr_get(Peer& p, LinkCommand& c, int64_t now)
     std::shared_ptr<const Snapshot> snap = app_.link_snapshot();
     uint8_t code = 0;
     uint32_t t = kNone;
+    bool card = false;
     if (p.refused)
         code = proto::err::refused;
     else if (!art_)
         code = proto::err::busy;
     else if (!c.body.has("track"))
         code = proto::err::badValue;
-    else if (!snap)
+    else
+        card = card_cause();
+    if (!code && !card && !snap)
         code = proto::err::noLibrary;
-    else if ((t = link_tracks(*snap, {c.body.u("track")})[0]) == kNone)
+    else if (!code && !card && (t = link_tracks(*snap, {c.body.u("track")})[0]) == kNone)
         code = proto::err::staleRev;
     uint64_t id = c.body.u("track");
     uint32_t offset = (uint32_t)std::min<uint64_t>(c.body.u("offset"), UINT32_MAX);
     bool has_have = c.body.has("have");
     uint32_t have = (uint32_t)c.body.u("have");
     const Lyrics* mem = code ? nullptr : app_.link_lyrics(id);
+    if (card && !mem) {
+        lyr_cache_ = LyrCache();
+        log_info("funeos: companion LYR_GET %016llx, %s\n", (unsigned long long)id, kCardUnavailable);
+        fail_card(p, c, now);
+        return;
+    }
     if (mem) {
         log_info("funeos: companion LYR_GET %016llx offset %u, playing\n", (unsigned long long)id, offset);
         lyr_reply(p, c, mem->lines, mem->plain, mem->crc, offset, has_have, have, now);
         return;
-    }
-    bool held = !code && (!app_.link_card_mounted() || art_->holding());
-    if (held) {
-        lyr_cache_ = LyrCache();
-        code = proto::err::busy;
     }
     if (!code && offset > 0 && lyr_cache_.ok && lyr_cache_.track == id && lyr_cache_.rev == snap_rev()) {
         lyr_reply(p, c, lyr_cache_.lines, lyr_cache_.plain, lyr_cache_.crc, offset, has_have, have, now);
@@ -299,7 +312,9 @@ void LinkServer::lyr_get_done(LrcDone& d, int64_t now)
     Peer* p = peer(q.gen);
     if (!p)
         return;
-    if (!ok) {
+    if (!ok && d.code == LrcCode::Busy && card_cause()) {
+        fail_card(*p, q.c, now);
+    } else if (!ok) {
         uint8_t code = d.code == LrcCode::Ok ? (uint8_t)proto::err::busy : err_of(d.code);
         p->s->fail(q.c, code, link_err_text(code), now);
     } else {

@@ -74,6 +74,7 @@ public:
     bool asking() const { return ask_.type != 0; }
     bool app_has(uint8_t type) const;
     bool app_bit(int bit) const;
+    uint16_t app_minor() const { return app_minor_; }
     bool can_ask(uint8_t type) const;
     bool take_answer(LinkAnswer& out);
     bool reply(const LinkCommand& c, const LinkWriter& body, int64_t now);
@@ -129,6 +130,7 @@ private:
     Open ask_ = {0, 0, 0};
     std::deque<LinkAnswer> answers_;
     uint64_t app_features_ = 0;
+    uint16_t app_minor_ = 0;
     Image img_;
     size_t queued_ = 0;
     uint16_t seq_ = 0;

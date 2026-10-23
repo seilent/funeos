@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -28,6 +29,19 @@ constexpr int64_t kSleepFadeMs = 500;
 constexpr int64_t kIdleWarnMs = 60000;
 constexpr int64_t kDeleteRescanMs = 2000;
 constexpr int kVolUpPivot = -1;
+constexpr int kDots = 5;
+constexpr int64_t kDotsLoopMs = 4400, kDotsStaggerMs = 200, kDotsEndMs = 2500, kDotsFrameMs = 33;
+constexpr fx kDotSize = 2 << kFxBits;
+
+double dots_at(int64_t ms)
+{
+    auto in = [](double t) { return (std::exp(t) - 1) / (std::exp(1.0) - 1); };
+    if (ms < 500)
+        return 0.1 + 33.0 * (1 - in(1 - ms / 500.0));
+    if (ms < 2000)
+        return 33.1 + 33.0 * (ms - 500) / 1500.0;
+    return 66.1 + 34.0 * in((ms - 2000) / 500.0);
+}
 
 std::string lower(std::string s)
 {
@@ -2187,7 +2201,7 @@ void App::media_key(const Event& e, int64_t now)
         return;
     if (e.kind == Ev::MediaPause)
         player_->pause();
-    else if (!player_->playing())
+    else if (!player_->playing() && card_queue_ok())
         player_->toggle();
 }
 
@@ -3121,10 +3135,17 @@ void App::render_storage(Canvas& c, bool hide_focus)
     c.vgradient(kScreen, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
     Rect band{0, 0, kPortraitW, px(tok::headerBand)};
     c.set_clip(band);
-    bool card = storage_form_ == StoreForm::Formatting || storage_form_ == StoreForm::WorkingCard;
+    bool card = storage_form_ == StoreForm::Formatting || storage_form_ == StoreForm::WorkingCard ||
+                storage_form_ == StoreForm::Mounting;
     fonts_.draw(c, role::hubHeader.style(), card ? "card" : "usb", to64(tok::hubEdge), px(tok::headerXHeightBottom),
                 kWhite, alpha256(role::hubHeader.alpha));
     c.set_clip(kScreen);
+    if (storage_form_ == StoreForm::Mounting) {
+        fonts_.draw(c, role::listCount.style(), mount_line().c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline),
+                    kWhite, alpha256(role::listCount.alpha));
+        draw_mount_band(c, now_);
+        return;
+    }
     if (storage_form_ != StoreForm::Usb) {
         fonts_.draw(c, role::listCount.style(), storage_form_ == StoreForm::Formatting ? "formatting" : "working",
                     to64(tok::hubEdge), px(tok::queueCountBaseline), kWhite, alpha256(role::listCount.alpha));
@@ -3138,6 +3159,134 @@ void App::render_storage(Canvas& c, bool hide_focus)
     fonts_.draw(c, is, "leave storage", to64(tok::hubEdge), base, kWhite, alpha256(sz().settingsItem.alpha));
     if (!hide_focus)
         draw_focus_bar(c, top, sz().settingsPitch);
+}
+
+std::string App::mount_line() const
+{
+    return sys_ && sys_->card_run_record().trigger == RunTrigger::CheckCard ? "checking sd card" : "mounting sd card";
+}
+
+std::string App::mount_step() const
+{
+    SdRun r = sys_ ? sys_->card_run_record() : SdRun{};
+    if (r.step == RunStep::Repair)
+        return r.known ? "checking " + std::to_string(r.k) + " of " + std::to_string(r.n) : "checking";
+    if (r.step == RunStep::Scanning || (run_count_ && r.id == run_id_ && r.step == RunStep::Index))
+        return std::to_string(hub_.found()) + " songs";
+    return "mounting";
+}
+
+int App::mount_fill() const
+{
+    SdRun r = sys_ ? sys_->card_run_record() : SdRun{};
+    if (r.step != RunStep::Repair || !r.known || !r.total)
+        return -1;
+    Rect b = mount_bar();
+    uint64_t w = (uint64_t)(b.x1 - b.x0);
+    return (int)std::min(w * std::min(r.done, r.total) / r.total, w * 99 / 100);
+}
+
+Rect App::mount_bar() const
+{
+    return {px(tok::hubEdge), px(tok::contentTop), px(tok::canvasW - tok::hubEdge),
+            px(tok::contentTop + tok::npProgressThick)};
+}
+
+Rect App::mount_text_box() const
+{
+    TextStyle ts = role::listCount.style();
+    int base = px(tok::contentTop + tok::npTimeDrop);
+    return {0, base - fonts_.ascent(ts.px), kPortraitW, base + fonts_.descent(ts.px) + 1};
+}
+
+void App::draw_mount_band(Canvas& c, int64_t now)
+{
+    Rect bar = mount_bar(), box = mount_text_box();
+    for (const Rect& r : {bar, box}) {
+        c.set_clip(r);
+        c.vgradient(kScreen, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    }
+    c.set_clip(bar);
+    int fill = mount_fill();
+    if (fill >= 0) {
+        c.blend(bar, kWhite, alpha256(tok::alpha_low));
+        c.blend({bar.x0, bar.y0, bar.x0 + fill, bar.y1}, accent(), 256);
+        mount_next_ = now + ms(tok::motion_progress);
+    } else {
+        if (mount_t0_ < 0)
+            mount_t0_ = now;
+        int64_t t = (now - mount_t0_) % kDotsLoopMs;
+        int w = bar.x1 - bar.x0, dot = px(kDotSize);
+        for (int i = 0; i < kDots; i++) {
+            int64_t lt = t - i * kDotsStaggerMs;
+            if (lt < 0 || lt >= kDotsEndMs)
+                continue;
+            int x = bar.x0 + (int)(dots_at(lt) * w / 100.0);
+            c.fill({x, bar.y0, x + dot, bar.y0 + dot}, accent());
+        }
+        mount_next_ = now + kDotsFrameMs;
+    }
+    mount_fill_drawn_ = fill;
+    if (mount_text_due(now)) {
+        mount_step_drawn_ = mount_step();
+        mount_text_at_ = now + ms(tok::motion_progress);
+    }
+    c.set_clip(box);
+    fonts_.draw(c, role::listCount.style(), mount_step_drawn_.c_str(), to64(tok::hubEdge),
+                px(tok::contentTop + tok::npTimeDrop), kWhite, alpha256(role::listCount.alpha));
+    c.set_clip(kScreen);
+}
+
+bool App::mount_due(int64_t now) const
+{
+    if (!mount_shown())
+        return false;
+    if (mount_text_due(now))
+        return true;
+    int fill = mount_fill();
+    if (fill >= 0 && fill == mount_fill_drawn_)
+        return false;
+    return now >= mount_next_ || (fill >= 0) != (mount_fill_drawn_ >= 0);
+}
+
+bool App::mount_text_due(int64_t now) const
+{
+    std::string s = mount_step();
+    if (s == mount_step_drawn_)
+        return false;
+    auto count = [](const std::string& t) { return t.size() > 6 && t.compare(t.size() - 6, 6, " songs") == 0; };
+    return !(count(s) && count(mount_step_drawn_)) || now >= mount_text_at_;
+}
+
+bool App::card_queue_ok() const { return player_ && player_->card_ready() && !(sys_ && sys_->card_run()); }
+
+void App::card_run_tick()
+{
+    if (!sys_)
+        return;
+    SdRun r = sys_->card_run_record();
+    if (!r.live || r.step == RunStep::Mount || r.step == RunStep::Repair)
+        return;
+    if (r.id != run_id_) {
+        run_id_ = r.id;
+        run_gen_ = card_gen_ ? card_gen_() : 0;
+        run_want_ = mount_seq_ ? mount_seq_().want : 0;
+        run_sent_ = -1;
+        run_count_ = false;
+    }
+    CardStep s = CardStep::Done;
+    if (mount_seq_) {
+        MountSeq m = mount_seq_();
+        if (m.gen != run_gen_ || m.done < run_want_ || m.unread || pending_ || lib_gen_ < run_gen_)
+            s = CardStep::Index;
+        else if (m.outcome == MountOutcome::None && m.scan_open)
+            s = hub_.scanning() ? CardStep::Scanning : CardStep::Scan;
+    }
+    run_count_ = run_count_ || s == CardStep::Scanning;
+    if ((int)s == run_sent_)
+        return;
+    run_sent_ = (int)s;
+    sys_->set_card_step(r.id, s);
 }
 
 void App::storage_event(const Event& e, int64_t now)
@@ -4558,8 +4707,9 @@ void App::transport(const Event& e, int64_t now)
 {
     if (!player_)
         return;
-    if (!player_->card_ready() && !(e.kind == Ev::Play && player_->playing())) {
-        toast_.show(now, kCardUnavailable, "");
+    if (!card_queue_ok() && !(e.kind == Ev::Play && player_->playing())) {
+        if (!storage_)
+            toast_.show(now, kCardUnavailable, "");
         return;
     }
     if (e.kind == Ev::Play)
@@ -4623,7 +4773,7 @@ void App::idle_warning(int64_t now) { toast_.show(now, "idle shutdown", "powerin
 void App::power_tick(int64_t now)
 {
     if (sleep_off_at_ >= 0 && now >= sleep_off_at_ &&
-        !(sys_ && (sys_->exported() || sys_->formatting() || sys_->card_changing()))) {
+        !(sys_ && (sys_->exported() || sys_->formatting() || sys_->card_changing() || sys_->card_run()))) {
         sleep_off_at_ = -1;
         auto_power_off("sleep timer");
     }
@@ -4634,7 +4784,7 @@ void App::power_tick(int64_t now)
         sleep_off_at_ = now + kSleepFadeMs;
     }
     if ((player_ && player_->playing()) || phone_.active || idle_hold_ || hub_.scanning() ||
-        (sys_ && (sys_->formatting() || sys_->card_changing())))
+        (sys_ && (sys_->formatting() || sys_->card_changing() || sys_->card_run())))
         idle_from_ = now;
     int64_t idle_ms = (int64_t)prefs().idle_min * 60000;
     if (idle_ms <= 0 || sleep_off_at_ >= 0)
@@ -4715,7 +4865,7 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::LinkHold;
     if (bt_holds_sleep())
         return SleepBlock::Bluetooth;
-    if (storage_ || (sys_ && (sys_->exported() || sys_->card_changing())))
+    if (storage_ || (sys_ && (sys_->exported() || sys_->card_changing() || sys_->card_run())))
         return SleepBlock::Storage;
     if (sys_ && sys_->formatting())
         return SleepBlock::Format;
@@ -5151,6 +5301,11 @@ bool App::nav_event(Event& e, int64_t now)
             row_keyboard(menu_.focus(), now);
             return true;
         }
+        if (!menu && mount_shown()) {
+            if (over_ == Over::None)
+                open_volume(now);
+            return true;
+        }
         if (menu || storage_)
             return true;
         if (phase_ == Phase::Home && !qp_front_)
@@ -5287,7 +5442,7 @@ void App::handle(Event e, int64_t now)
         np_skip(e, now);
         return;
     case Ev::PlayHold:
-        if (over_ == Over::None && !storage_)
+        if (over_ == Over::None && (!storage_ || mount_shown()))
             open_volume(now);
         return;
     case Ev::PlayDouble:
@@ -5306,7 +5461,7 @@ void App::handle(Event e, int64_t now)
     case Ev::NextHold:
     case Ev::RemoteRew:
     case Ev::RemoteFf:
-        if (player_ && !player_->empty() && !dac) {
+        if (player_ && !player_->empty() && !dac && card_queue_ok()) {
             seek_holds_ |= hb;
             seek_dir_ = e.kind == Ev::NextHold || e.kind == Ev::RemoteFf ? 1 : -1;
             seek_track_ = player_->track();
@@ -5327,7 +5482,8 @@ void App::handle(Event e, int64_t now)
         return;
     case Ev::VolUp:
     case Ev::VolDown:
-        if (!player_ || storage_ || (over_ != Over::None && over_ != Over::Volume) || !page_settled())
+        if (!player_ || (storage_ && !mount_shown()) || (over_ != Over::None && over_ != Over::Volume) ||
+            !page_settled())
             return;
         if (phase_ == Phase::Np) {
             np_.touched(now);
@@ -5756,6 +5912,7 @@ void App::tick(int64_t now)
 {
     now_ = now;
     stream_tick(now);
+    card_run_tick();
     if (jack_at_ >= 0 && now - jack_at_ >= kJackSettleMs)
         settle_jack();
     if (pick_gone_ && !bt_sending_ && !bt_holding_)
@@ -6059,6 +6216,8 @@ int64_t App::wake_at() const
         take(std::max(off_at_, sleep_from_) + kSleepAfterMs);
     if (off_)
         return w;
+    if (mount_shown() && over_ == Over::None)
+        take(std::max(mount_next_, now_ + 1));
     take(home_press_.due(now_));
     take(home_items_.due(now_));
     take(qp_.press_due(now_));
@@ -6658,6 +6817,8 @@ void App::wake(int64_t now)
         bt_post(BtCommand::PhoneWake);
     bt_want(false);
     np_.sync(now);
+    if (mount_t0_ >= 0)
+        mount_t0_ += now - off_at_;
     full_redraw();
     if (over_ != Over::None)
         over_dirty_ = true;
@@ -6681,7 +6842,8 @@ bool App::animating() const
         return true;
     if (over_ == Over::Sheet && storage_wanted() != storage_ && page_settled())
         return true;
-    if ((storage_ && storage_form() != storage_form_) || (check_play_ && sys_ && !sys_->card_changing()))
+    if ((storage_ && storage_form() != storage_form_) ||
+        (check_play_ && sys_ && !sys_->card_changing() && !sys_->card_run()))
         return true;
     if (over_ != Over::None)
         return over_moving_ || over_dirty_ || menu_moving(now_);
@@ -6706,7 +6868,7 @@ bool App::animating() const
         return saver_.moving(now_) || saver_.stale(now_) || toast_.moving(now_) ||
                toast_drawn_ != toast_.visible(now_);
     if (storage_ && page_settled())
-        return page_full_;
+        return page_full_ || mount_due(now_);
     if (phase_ == Phase::NpEnter || phase_ == Phase::NpExit || (phase_ == Phase::Np && var_at_ >= 0))
         return true;
     if (phase_ == Phase::Page && top() == PageId::Queue && queue_.stale())
@@ -7217,16 +7379,18 @@ void App::frame(int64_t now, Presenter& p)
         saver_.land();
         storage_ = wanted;
         storage_form_ = storage_form();
+        mount_t0_ = -1;
         storage_down_ = false;
         cancel_touch();
         full_redraw();
     } else if (storage_ && storage_form() != storage_form_) {
         storage_form_ = storage_form();
+        mount_t0_ = -1;
         storage_down_ = false;
         cancel_touch();
         full_redraw();
     }
-    if (check_play_ && sys_ && !sys_->card_changing()) {
+    if (check_play_ && sys_ && !sys_->card_changing() && !sys_->card_run()) {
         check_play_ = false;
         if (sys_->mounted() && player_ && !player_->playing())
             player_->toggle();
@@ -7337,6 +7501,10 @@ void App::frame(int64_t now, Presenter& p)
             render_storage(c, false);
             page_full_ = false;
             d = kScreen;
+        } else if (mount_due(now)) {
+            Canvas c(p.draw_target());
+            draw_mount_band(c, now);
+            d = mount_bar().unite(mount_text_box());
         }
         page = true;
     } else {
@@ -8344,7 +8512,11 @@ LinkSig App::link_sig(int64_t now) const
         s.battery = std::min(sys_->battery(), 100);
         s.charging = sys_->charging();
         namespace c = proto::val::CARD;
-        s.card = sys_->mounted() ? c::ready : sys_->card_out() ? c::out : card_status().empty() ? c::busy : c::error;
+        bool busy = sys_->card_run() || sys_->exported() || sys_->formatting() || sys_->card_changing();
+        s.card = sys_->card_out()                   ? c::out
+                 : !link_card_busy()                ? c::ready
+                 : busy || card_status().empty()    ? c::busy
+                                                    : c::error;
     }
     s.output = phone ? proto::val::OUTPUT::phoneReceiver
                              : bt_sending_ ? proto::val::OUTPUT::btHeadset : proto::val::OUTPUT::wired;
@@ -8388,7 +8560,7 @@ LinkSig App::link_sig(int64_t now) const
             s.lyrics = (int)have;
         if (s.lyrics > (int)LrcHave::None)
             s.lyrics_crc = lyrics_.crc;
-        if (favs_ && favs_->ready() && !storage_ && link_card_mounted())
+        if (favs_ && favs_->ready() && link_card_mounted())
             s.favorite = favs_->has(i) ? 1 : 0;
     }
     s.playing = player_->playing();
@@ -8520,11 +8692,15 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
                 bt_post(BtCommand::Player, "", pm);
             return LinkResult();
         }
+        if ((link_card_busy() || !card_queue_ok()) && !(e.kind == Ev::Play && player_->playing()))
+            return LinkResult(proto::err::busy, kCardUnavailable);
         transport(e, now);
         return LinkResult();
     case v::TRANSPORT_CMD::play:
         if (phone_.active)
             bt_post(BtCommand::Player, "", "Play");
+        else if (!player_->playing() && (link_card_busy() || !card_queue_ok()))
+            return LinkResult(proto::err::busy, kCardUnavailable);
         else if (!player_->playing())
             player_->toggle();
         break;
@@ -8539,6 +8715,8 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
             return LinkResult(proto::err::refused);
         if (!c.body.has("seekMs"))
             return LinkResult(proto::err::badValue);
+        if ((link_card_busy() || !card_queue_ok()))
+            return LinkResult(proto::err::busy, kCardUnavailable);
         player_->seek_ms((int64_t)c.body.u("seekMs"));
         break;
     case v::TRANSPORT_CMD::shuffle:
@@ -8552,6 +8730,8 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
                 phone_set("Shuffle", on ? "alltracks" : "off");
             return LinkResult();
         }
+        if ((link_card_busy() || !card_queue_ok()))
+            return LinkResult(proto::err::busy, kCardUnavailable);
         if (player_->shuffle() != (c.body.u("on") != 0))
             player_->toggle_shuffle();
         break;

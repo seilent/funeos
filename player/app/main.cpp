@@ -253,6 +253,8 @@ struct ShotSys : SysLink {
     bool releasing() const override { return rel; }
     SdThen releasing_then() const override { return rel_then; }
     bool card_changing() const override { return rel; }
+    bool card_run() const override { return rec.live; }
+    SdRun card_run_record() const override { return rec; }
     bool usb_offered() const override { return offered; }
     bool usb_storage(bool) override { return true; }
     void keep_playing() override {}
@@ -278,6 +280,7 @@ struct ShotSys : SysLink {
     int check_card() override { return 0; }
     bool checking = false, fmt = false, card_check = false, rel = false;
     SdThen rel_then = SdThen::Export;
+    SdRun rec;
 };
 
 struct Paths {
@@ -1285,10 +1288,36 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                     app.album_page().invalidate();
                                 }});
         }
-    } else if (kind == "usbdialog" || kind == "storage" || kind == "note" || kind == "lowbatt" || kind == "powerusb") {
+    } else if (kind == "usbdialog" || kind == "storage" || kind == "note" || kind == "lowbatt" || kind == "powerusb" ||
+               kind == "mount") {
         app.set_sys(&shot_sys);
         int ms = num(1, 500);
-        if (kind == "usbdialog") {
+        if (kind == "mount") {
+            std::string how = f.size() > 2 ? f[2] : "wait";
+            bool vol = how.size() > 4 && how.compare(how.size() - 4, 4, "+vol") == 0;
+            if (vol)
+                how.resize(how.size() - 4);
+            int found = num(3, 1203);
+            SdRun& r = shot_sys.rec;
+            r.id = 1;
+            r.trigger = how == "checkcard" ? RunTrigger::CheckCard : RunTrigger::Insert;
+            r.step = how == "scannew" ? RunStep::Scanning : how == "wait" ? RunStep::Mount : RunStep::Repair;
+            r.known = r.step == RunStep::Repair;
+            r.phase = how == "checkcard" ? "writes" : "d";
+            r.k = how == "checkcard" ? 6 : 2;
+            r.n = how == "checkcard" ? 6 : 5;
+            r.done = how == "checkcard" ? 3 : 40;
+            r.total = how == "checkcard" ? 4 : 100;
+            acts.push_back({1000, [&, found](int) {
+                                shot_sys.rec.live = true;
+                                app.set_scan(shot_sys.rec.step == RunStep::Scanning, found);
+                            }});
+            end = 1000 + ms;
+            if (vol) {
+                key(1000 + ms, Ev::VolUp);
+                end = 1000 + ms + 400;
+            }
+        } else if (kind == "usbdialog") {
             acts.push_back({1000, [&](int t) { app.sys_event({SysEvent::UsbDialog}, t); }});
             end = 1000 + ms;
         } else if (kind == "storage") {
@@ -3926,8 +3955,10 @@ int main(int argc, char** argv)
     int64_t stream_flag_at = start_ms + 5000;
     app.set_stream(access(stream_flag.c_str(), F_OK) == 0, start_ms);
     app.set_rescan([&library] { library.rescan(); });
-    if (sys)
+    if (sys) {
         app.set_card_gen([&library] { return library.card_gen(); });
+        app.set_mount_seq([&library] { return library.mount_seq(); });
+    }
     app.set_persist(&persist);
     app.set_play_log(&playlog);
     app.set_card_log(&cardlog);
@@ -4398,7 +4429,7 @@ int main(int argc, char** argv)
             running = false;
         if (secs > 0 && nms >= start_ms + secs * 1000)
             running = false;
-        if (!app.animating())
+        if (!app.animating() || app.boot_hold(nms))
             want_frame = false;
         else if ((frame || want_frame) && !p.claim())
             want_frame = true;

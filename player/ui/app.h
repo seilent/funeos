@@ -53,7 +53,7 @@ namespace fd {
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
 enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream };
 enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown };
-enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard };
+enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard, Mounting };
 
 const char* phase_name(Phase p);
 
@@ -97,7 +97,7 @@ constexpr int64_t kSleepAlarmFloorMs = 15000;
 constexpr int64_t kEqWaitMs = 3000;
 constexpr int64_t kJackSettleMs = 500;
 constexpr const char* kFavsUnreadable = "favorites not readable";
-constexpr const char* kCardUnavailable = "card not available";
+constexpr int64_t kBootIndexMs = 2000;
 constexpr const char* kEqNotFound = "eq not found";
 constexpr const char* kVolumeLowered = "volume lowered";
 
@@ -165,7 +165,7 @@ public:
     std::shared_ptr<const PlaylistSet> link_lists() const { return shown_lists_; }
     uint32_t link_favorites_rev() const { return favs_ && favs_->ready() ? favs_->rev() : 0; }
     LinkResult link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now);
-    uint8_t link_queue(const LinkCommand& c, const std::vector<uint32_t>* tracks, uint32_t& added, int64_t now);
+    LinkResult link_queue(const LinkCommand& c, const std::vector<uint32_t>* tracks, uint32_t& added, int64_t now);
     bool link_queue_item(uint32_t slot, LinkQueueItem& out) const;
     LinkResult link_action(const LinkCommand& c, int64_t now);
     bool link_hello(const std::string& device, int64_t now);
@@ -187,7 +187,12 @@ public:
     uint32_t link_prefs_rev() const { return prefs_rev_; }
     uint32_t link_eq_rev() const { return eqs_.rev(); }
     bool link_draft_open() const { return confirm_open() && !over_closing_; }
-    bool link_card_mounted() const { return !sys_ || sys_->mounted(); }
+    bool link_card_busy() const
+    {
+        return sys_ && (!sys_->mounted() || sys_->card_run() || sys_->exported() || sys_->formatting() ||
+                        sys_->card_changing());
+    }
+    bool link_card_mounted() const { return !link_card_busy(); }
     bool link_battery_ok() const { return !sys_ || sys_->battery_ok(); }
     void link_update_ready(int64_t now);
     void link_ask_done(const LinkAnswer& a, int64_t now);
@@ -224,6 +229,16 @@ public:
                      std::shared_ptr<const SearchIndex> search = nullptr, const CardView& card = {});
     bool library_pending() const { return pending_ != nullptr; }
     void set_card_gen(std::function<uint32_t()> f) { card_gen_ = std::move(f); }
+    void set_mount_seq(std::function<MountSeq()> f) { mount_seq_ = std::move(f); }
+    bool mount_shown() const { return storage_ && storage_form_ == StoreForm::Mounting; }
+    const std::string& mount_text() const { return mount_step_drawn_; }
+    bool boot_hold(int64_t now) const
+    {
+        if (!sys_ || !sys_->card_run())
+            return false;
+        SdRun r = sys_->card_run_record();
+        return r.trigger == RunTrigger::BootAdopt && now - r.start < kBootIndexMs;
+    }
     const std::string& card_dir() const { return card_dir_; }
     void art_ready()
     {
@@ -506,6 +521,16 @@ private:
     bool open_leave(UsbLeave why, int64_t now);
     void show_note(SdNote n, int64_t now);
     void render_storage(Canvas& c, bool hide_focus);
+    std::string mount_line() const;
+    std::string mount_step() const;
+    int mount_fill() const;
+    Rect mount_bar() const;
+    Rect mount_text_box() const;
+    void draw_mount_band(Canvas& c, int64_t now);
+    bool mount_due(int64_t now) const;
+    bool mount_text_due(int64_t now) const;
+    void card_run_tick();
+    bool card_queue_ok() const;
     void storage_event(const Event& e, int64_t now);
     void power_off_item(int64_t now);
     void power_tick(int64_t now);
@@ -588,12 +613,17 @@ private:
         return sys_ && sys_->releasing() &&
                (sys_->releasing_then() == SdThen::Export || sys_->releasing_then() == SdThen::Format);
     }
-    bool storage_wanted() const { return sys_ && (sys_->exported() || sys_->formatting() || working()); }
+    bool storage_wanted() const
+    {
+        return sys_ && (sys_->exported() || sys_->formatting() || working() || sys_->card_run());
+    }
     StoreForm storage_form() const
     {
         if (working())
             return sys_->releasing_then() == SdThen::Format ? StoreForm::WorkingCard : StoreForm::WorkingUsb;
-        return sys_ && sys_->formatting() ? StoreForm::Formatting : StoreForm::Usb;
+        if (sys_ && sys_->formatting())
+            return StoreForm::Formatting;
+        return sys_ && !sys_->exported() && sys_->card_run() ? StoreForm::Mounting : StoreForm::Usb;
     }
     bool format_stale() const
     {
@@ -837,6 +867,13 @@ private:
     std::string card_dir_, status_;
     bool gone_pop_ = false;
     std::function<uint32_t()> card_gen_;
+    std::function<MountSeq()> mount_seq_;
+    uint32_t run_id_ = 0, run_gen_ = 0, run_want_ = 0;
+    int run_sent_ = -1;
+    bool run_count_ = false;
+    std::string mount_step_drawn_;
+    int mount_fill_drawn_ = -2;
+    int64_t mount_next_ = 0, mount_t0_ = -1, mount_text_at_ = 0;
     EqProfileI eq_sent_p_[kEqOutputs];
     Saver saver_;
     int64_t last_input_ = 0;

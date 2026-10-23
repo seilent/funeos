@@ -108,6 +108,7 @@ public:
     }
     const std::string& status() const { return status_; }
     bool scanning() const { return scanning_; }
+    int found() const { return found_; }
     bool scan_stale(int64_t now) const;
     int64_t scan_wake() const;
     Rect update(Canvas& c, int64_t now);

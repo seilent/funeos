@@ -73,6 +73,21 @@ void LinkServer::image(Peer& p, LinkCommand& c, int64_t now)
                       p.refused ? "refused" : "busy", now);
         return;
     }
+    if (c.type != m::IMG_LIST && card_cause()) {
+        if (c.type == m::IMG_DATA) {
+            if (p.push && c.body.get("data")) {
+                log_info("funeos: companion push %u aborted, %s\n", p.push, kCardUnavailable);
+                p.s->abort_image(card_abort(p), now);
+                p.push = 0;
+            }
+            return;
+        }
+        if (c.type == m::IMG_BEGIN || c.type == m::IMG_END)
+            p.push = 0;
+        if (c.want())
+            fail_card(p, c, now);
+        return;
+    }
     PushJob j;
     j.id = ++req_;
     switch (c.type) {
@@ -156,7 +171,7 @@ void LinkServer::image_done(PushDone& d, int64_t now)
         for (auto& p : peers_)
             if (p->push == d.push && !p->s->closed()) {
                 log_info("funeos: companion push %u aborted, code %d\n", d.push, (int)d.code);
-                p->s->abort_image(abort_of(d.code), now);
+                p->s->abort_image(d.code == PushCode::Busy && card_cause() ? card_abort(*p) : abort_of(d.code), now);
                 p->push = 0;
                 tick(*p, now);
             }
@@ -172,6 +187,11 @@ void LinkServer::image_done(PushDone& d, int64_t now)
         return;
     if (d.kind == PushJob::Begin && d.code != PushCode::Ok && p->push == d.push)
         p->push = 0;
+    if (d.code == PushCode::Busy && card_cause()) {
+        fail_card(*p, q.c, now);
+        tick(*p, now);
+        return;
+    }
     if (d.code != PushCode::Ok) {
         uint8_t code = err_of(d.code);
         log_info("funeos: companion image request seq %u failed: %s\n", q.c.seq, link_err_text(code));

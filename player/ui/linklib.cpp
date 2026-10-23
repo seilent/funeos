@@ -23,8 +23,10 @@ LinkLib App::link_lib() const
 
 LinkResult App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now)
 {
-    if (!player_ || storage_ || !player_->card_ready())
+    if (!player_)
         return LinkResult(proto::err::busy);
+    if (link_card_busy() || !player_->card_ready())
+        return LinkResult(proto::err::busy, kCardUnavailable);
     idle_from_ = std::max(idle_from_, now);
     std::shared_ptr<const Snapshot> lib = player_->library();
     local_play([this, lib, tracks = std::move(tracks), start, shuffle](int64_t at) {
@@ -41,24 +43,26 @@ LinkResult App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shu
     return LinkResult();
 }
 
-uint8_t App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* tracks, uint32_t& added, int64_t now)
+LinkResult App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* tracks, uint32_t& added, int64_t now)
 {
     namespace q = proto::val::QUEUE_CMD;
     added = 0;
-    if (!player_ || storage_)
-        return proto::err::busy;
+    if (!player_)
+        return LinkResult(proto::err::busy);
+    if (link_card_busy())
+        return LinkResult(proto::err::busy, kCardUnavailable);
     uint64_t cmd = c.body.u("cmd", 255);
     if (cmd != q::add && (!c.body.has("rev") || c.body.u("rev") != player_->queue_rev()))
-        return proto::err::staleRev;
+        return LinkResult(proto::err::staleRev);
     idle_from_ = std::max(idle_from_, now);
     uint64_t slot = c.body.u("slot", UINT64_MAX);
     bool in = slot < player_->slots();
     switch (cmd) {
     case q::playAt:
         if (!in)
-            return proto::err::badValue;
+            return LinkResult(proto::err::badValue);
         if (!player_->card_ready())
-            return proto::err::busy;
+            return LinkResult(proto::err::busy, kCardUnavailable);
         local_play([this, slot, rev = player_->queue_rev()](int64_t at) {
             if (player_->queue_rev() != rev) {
                 log_info("funeos: companion play at dropped, the queue changed\n");
@@ -68,30 +72,30 @@ uint8_t App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* track
             poll_player(at);
             queue_.sync(at);
         }, now);
-        return 0;
+        return LinkResult();
     case q::remove:
         if (!in || !player_->remove_at((uint32_t)slot))
-            return proto::err::badValue;
+            return LinkResult(proto::err::badValue);
         break;
     case q::move:
         if (!in || c.body.u("to", UINT64_MAX) >= player_->slots() ||
             !player_->move_to((uint32_t)slot, (uint32_t)c.body.u("to")))
-            return proto::err::badValue;
+            return LinkResult(proto::err::badValue);
         break;
     case q::playNext:
     case q::add: {
         if (!tracks) {
             if (cmd == q::add || !in || !player_->play_next_at((uint32_t)slot))
-                return proto::err::badValue;
+                return LinkResult(proto::err::badValue);
             break;
         }
         if (tracks->empty())
-            return proto::err::badValue;
+            return LinkResult(proto::err::badValue);
         if (!player_->card_ready())
-            return proto::err::busy;
+            return LinkResult(proto::err::busy, kCardUnavailable);
         int n = player_->add(*tracks, cmd == q::playNext);
         if (n <= 0)
-            return proto::err::badValue;
+            return LinkResult(proto::err::badValue);
         added = (uint32_t)n;
         break;
     }
@@ -99,12 +103,12 @@ uint8_t App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* track
         player_->clear();
         break;
     default:
-        return proto::err::badValue;
+        return LinkResult(proto::err::badValue);
     }
     poll_player(now);
     queue_.sync(now);
     np_.invalidate();
-    return 0;
+    return LinkResult();
 }
 
 bool App::link_queue_item(uint32_t slot, LinkQueueItem& out) const
@@ -129,8 +133,10 @@ LinkResult App::link_action(const LinkCommand& c, int64_t now)
     namespace a = proto::val::ACTION_CMD;
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
     uint64_t cmd = c.body.u("cmd", 255);
-    if (!player_ || storage_)
-        return LinkResult{proto::err::busy, storage_ && cmd == a::favorite ? kCardUnavailable : nullptr};
+    if (!player_)
+        return LinkResult{proto::err::busy};
+    if (link_card_busy())
+        return LinkResult{proto::err::busy, kCardUnavailable};
     idle_from_ = std::max(idle_from_, now);
     switch (cmd) {
     case a::rescan:

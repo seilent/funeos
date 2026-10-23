@@ -73,6 +73,15 @@ void LinkServer::update(Peer& p, LinkCommand& c, int64_t now)
         const LinkField* d = c.body.get("data");
         if (p.refused || !art_ || !p.upd || !d || d->s.size() > (size_t)proto::updChunk)
             return;
+        if (card_cause()) {
+            LinkWriter w;
+            w.u32(proto::tag::UPD_ABORT::offset, (uint32_t)std::min<uint64_t>(c.body.u("offset"), UINT32_MAX))
+                .u8(proto::tag::UPD_ABORT::code, card_abort(p));
+            log_info("funeos: companion update aborted, %s\n", kCardUnavailable);
+            p.s->push(proto::msg::UPD_ABORT, w, now);
+            p.upd = false;
+            return;
+        }
         j.kind = UpdJob::Data;
         j.offset = (uint32_t)std::min<uint64_t>(c.body.u("offset"), UINT32_MAX);
         j.bytes.assign(d->s.begin(), d->s.end());
@@ -84,6 +93,11 @@ void LinkServer::update(Peer& p, LinkCommand& c, int64_t now)
         code = proto::err::refused;
     else if (!art_)
         code = proto::err::busy;
+    else if (card_cause()) {
+        p.upd = false;
+        fail_card(p, c, now);
+        return;
+    }
     if (c.type == m::UPD_BEGIN && !code) {
         if (c.body.str("board") != hello_.board || !c.body.has("size") || c.body.u("size") == 0 ||
             c.body.u("size") > UINT32_MAX || !hex32(c.body.str("md5")))
@@ -125,7 +139,9 @@ void LinkServer::update_done(UpdDone& d, int64_t now)
         for (auto& p : peers_)
             if (p->upd && !p->s->closed()) {
                 LinkWriter w;
-                w.u32(proto::tag::UPD_ABORT::offset, d.offset).u8(proto::tag::UPD_ABORT::code, abort_of(d.code));
+                w.u32(proto::tag::UPD_ABORT::offset, d.offset)
+                    .u8(proto::tag::UPD_ABORT::code,
+                        d.code == UpdCode::Busy && card_cause() ? card_abort(*p) : abort_of(d.code));
                 log_info("funeos: companion update aborted at %u, code %d\n", d.offset, (int)d.code);
                 p->s->push(proto::msg::UPD_ABORT, w, now);
                 p->upd = false;
@@ -147,7 +163,9 @@ void LinkServer::update_done(UpdDone& d, int64_t now)
         p->upd = false;
     log_info("funeos: companion %s reply %d, offset %u\n", d.kind == UpdJob::Begin ? "UPD_BEGIN" : "UPD_END",
              (int)d.code, d.offset);
-    if (d.code != UpdCode::Ok) {
+    if (d.code == UpdCode::Busy && card_cause()) {
+        fail_card(*p, q.c, now);
+    } else if (d.code != UpdCode::Ok) {
         uint8_t code = err_of(d.code);
         p->s->fail(q.c, code, text_of(d.code, code), now);
     } else {

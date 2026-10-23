@@ -170,14 +170,40 @@ LinkSig LinkServer::sig(int64_t now)
         s.art_crc = 0;
     }
     uint32_t free_mib = 0, total_mib = 0;
-    if (art_ && app_.link_card_mounted() && art_->card(free_mib, total_mib)) {
+    if (art_ && !app_.link_card_busy() && art_->card(free_mib, total_mib)) {
         s.card_free = free_mib;
         s.card_total = total_mib;
     }
     return s;
 }
 
+bool LinkServer::card_cause() { return app_.link_card_busy() || (art_ && art_->holding()); }
+
+uint8_t LinkServer::card_err(const Peer& p) const
+{
+    return p.s->app_minor() >= kLinkNoCardMinor ? (uint8_t)proto::err::noCard : (uint8_t)proto::err::busy;
+}
+
+uint8_t LinkServer::card_abort(const Peer& p) const
+{
+    namespace a = proto::val::ABORT_CODE;
+    return p.s->app_minor() >= kLinkNoCardMinor ? (uint8_t)a::noCard : (uint8_t)a::busy;
+}
+
+void LinkServer::fail_card(Peer& p, const LinkCommand& c, int64_t now)
+{
+    if (p.hello && !p.refused && p.s->open())
+        state_push(p, now);
+    p.s->fail(c, card_err(p), kCardUnavailable, now);
+}
+
 void LinkServer::state(Peer& p, int64_t now)
+{
+    if (state_push(p, now))
+        tick(p, now);
+}
+
+bool LinkServer::state_push(Peer& p, int64_t now)
 {
     LinkSig sig = this->sig(now);
     bool moved = sig.position != seen_;
@@ -193,7 +219,7 @@ void LinkServer::state(Peer& p, int64_t now)
     if (!due && !sig.playing && sent_.position != sig.position)
         due = true;
     if (!due)
-        return;
+        return false;
     LinkTime at = clock_();
     LinkWriter w;
     LinkSig s = app_.link_state(w, rev, at);
@@ -210,7 +236,7 @@ void LinkServer::state(Peer& p, int64_t now)
     int64_t sent = clock_().boot;
     w.u64(proto::tag::STATE::sentMs, (uint64_t)sent);
     if (!p.s->push(proto::msg::STATE, w, now))
-        return;
+        return false;
     if (log_info_on()) {
         timespec real{};
         clock_gettime(CLOCK_REALTIME, &real);
@@ -221,7 +247,7 @@ void LinkServer::state(Peer& p, int64_t now)
     sent_ = sig;
     sent_rev_ = rev;
     sent_at_ = now;
-    tick(p, now);
+    return true;
 }
 
 void LinkServer::poll(int64_t now)
@@ -400,6 +426,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         log_info("funeos: companion %s seq %u, %s\n", name, c.seq, r.code ? "refused" : "ok");
     if (!r.code)
         p->s->reply(c, LinkWriter(), now);
+    else if (r.text == kCardUnavailable)
+        fail_card(*p, c, now);
     else
         p->s->fail(c, r.code, r.text ? r.text : r.code == proto::err::badValue ? "bad value" : "refused", now);
 }
@@ -685,9 +713,14 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
                                                : nullptr;
     if (!name)
         return false;
+    uint64_t qcmd = c.body.u("cmd", 255);
+    bool card_cmd = c.type == m::PLAY || c.type == m::ACTION ||
+                    (c.type == m::QUEUE_OP && qcmd != proto::val::QUEUE_CMD::page);
     LinkResult r;
     if (p.refused)
         r = LinkResult(proto::err::refused);
+    else if (card_cmd && card_cause())
+        r = LinkResult(proto::err::busy, kCardUnavailable);
     else if (c.type == m::LIB_GET)
         r = LinkResult(lib_get(p, c, now));
     else if (c.type == m::PLAY)
@@ -696,12 +729,12 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
         r = LinkResult(queue_page(p, c, now));
     else if (c.type == m::QUEUE_OP && (c.body.u("cmd", 255) == proto::val::QUEUE_CMD::add ||
                                        c.body.u("cmd", 255) == proto::val::QUEUE_CMD::playNext))
-        r = LinkResult(queue_add(p, c, now));
+        r = queue_add(p, c, now);
     else if (c.type == m::QUEUE_OP && c.body.u("cmd", 255) == proto::val::QUEUE_CMD::playAt && app_.receiver_hold())
         r = LinkResult(proto::err::refused, kLinkReceiver);
     else if (c.type == m::QUEUE_OP) {
         uint32_t added;
-        r = LinkResult(app_.link_queue(c, nullptr, added, now));
+        r = app_.link_queue(c, nullptr, added, now);
     } else
         r = app_.link_action(c, now);
     bool replied = r.code == kReplied;
@@ -716,6 +749,8 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
         return true;
     if (!r.code)
         p.s->reply(c, LinkWriter(), now);
+    else if (r.text == kCardUnavailable)
+        fail_card(p, c, now);
     else
         p.s->fail(c, r.code, text, now);
     return true;
@@ -750,23 +785,24 @@ uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks)
     return 0;
 }
 
-uint8_t LinkServer::queue_add(Peer& p, const LinkCommand& c, int64_t now)
+LinkResult LinkServer::queue_add(Peer& p, const LinkCommand& c, int64_t now)
 {
     namespace t = proto::tag::QUEUE_OP_reply;
     std::vector<uint32_t> tracks;
     bool from = c.body.has("track") || c.body.has("view");
     if (from)
         if (uint8_t e = source(c, tracks))
-            return e;
+            return LinkResult(e);
     uint32_t added = 0;
-    if (uint8_t e = app_.link_queue(c, from ? &tracks : nullptr, added, now))
-        return e;
+    LinkResult r = app_.link_queue(c, from ? &tracks : nullptr, added, now);
+    if (r.code)
+        return r;
     LinkWriter w;
     if (from)
         w.u32(t::added, added);
     w.u32(t::rev, app_.link_sig(now).queue_rev);
     p.s->reply(c, w, now);
-    return kReplied;
+    return LinkResult(kReplied);
 }
 
 bool LinkServer::pages(Peer& p, uint8_t type, const LinkWriter& head, const uint8_t tags[4], uint32_t& at,

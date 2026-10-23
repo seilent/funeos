@@ -17,6 +17,8 @@ constexpr const char* kLinkDevDevice = "dev";
 constexpr int64_t kLinkCardMs = 60000;
 constexpr uint32_t kLinkLyricsAhead = 16;
 constexpr const char* kLinkReceiver = "bluetooth receiver";
+inline constexpr char kCardUnavailable[] = "card not available";
+constexpr uint16_t kLinkNoCardMinor = 15;
 
 class App;
 class ArtService;
@@ -134,6 +136,11 @@ private:
     void watch(Peer& p);
     void unwatch(int fd);
     void state(Peer& p, int64_t now);
+    bool state_push(Peer& p, int64_t now);
+    bool card_cause();
+    uint8_t card_err(const Peer& p) const;
+    uint8_t card_abort(const Peer& p) const;
+    void fail_card(Peer& p, const LinkCommand& c, int64_t now);
     LinkSig sig(int64_t now);
     void image(Peer& p, LinkCommand& c, int64_t now);
     void image_done(PushDone& d, int64_t now);
@@ -172,7 +179,7 @@ private:
     uint8_t lib_get(Peer& p, const LinkCommand& c, int64_t now);
     LinkResult play(const LinkCommand& c, int64_t now);
     uint8_t source(const LinkCommand& c, std::vector<uint32_t>& tracks);
-    uint8_t queue_add(Peer& p, const LinkCommand& c, int64_t now);
+    LinkResult queue_add(Peer& p, const LinkCommand& c, int64_t now);
     uint8_t queue_page(Peer& p, const LinkCommand& c, int64_t now);
     bool pages(Peer& p, uint8_t type, const LinkWriter& head, const uint8_t tags[4], uint32_t& at, uint32_t end,
                uint32_t total, const std::function<void(uint32_t, LinkWriter&)>& rec, int64_t now);

@@ -78,10 +78,28 @@ private:
     LinkFault fault_ = LinkFault::None;
 };
 
+struct LinkTable {
+    const proto::Tag* tags;
+    int tag_count;
+    const proto::EnumValue* enums;
+    int enum_count;
+    const proto::Msg* msgs;
+    int msg_count;
+    uint8_t hello;
+    uint64_t magic;
+};
+
+extern const LinkTable kLinkTable;
+
 const proto::Msg* link_msg(uint8_t type);
+const proto::Msg* link_msg(const LinkTable& t, uint8_t type);
 std::string link_scope(uint8_t type, uint8_t flags);
+std::string link_scope(const LinkTable& t, uint8_t type, uint8_t flags);
 LinkFault link_decode(std::string_view scope, const uint8_t* p, size_t n, std::vector<LinkField>& out);
+LinkFault link_decode(const LinkTable& t, std::string_view scope, const uint8_t* p, size_t n,
+                      std::vector<LinkField>& out);
 LinkFault link_decode_frame(const LinkFrame& f, LinkBody& out);
+LinkFault link_decode_frame(const LinkTable& t, const LinkFrame& f, LinkBody& out);
 void link_encode(const std::vector<LinkField>& fields, std::vector<uint8_t>& out);
 std::vector<uint8_t> link_frame(uint8_t type, uint8_t flags, uint16_t seq, const std::vector<uint8_t>& body);
 

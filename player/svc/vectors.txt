@@ -1,0 +1,784 @@
+vec hello helper control
+hex hello 2b0001040100010400464453560201000103010000040800030000000000000005070073766364656d6f060400a0283501
+dec hello len 43
+dec hello type HELLO
+dec hello flags 0x04
+dec hello seq 1
+dec hello body.magic 1448297542
+dec hello body.major 1
+dec hello body.minor 0
+dec hello body.features 3
+dec hello body.id svcdemo
+dec hello body.version 20261024
+act hello accept
+vec hello_reply funeos control
+hex hello_reply 5a0001010100010400464453560201000103010000040800030000000000000005120076302e332e322d35302d6735396366633763060400ba0b000007010001
+hex hello_reply 0801000008010001080100020801000308010004080100050801000608010007
+dec hello_reply len 90
+dec hello_reply type HELLO
+dec hello_reply flags 0x01
+dec hello_reply seq 1
+dec hello_reply body.magic 1448297542
+dec hello_reply body.major 1
+dec hello_reply body.minor 0
+dec hello_reply body.features 3
+dec hello_reply body.image v0.3.2-50-g59cfc7c
+dec hello_reply body.imageSeq 3002
+dec hello_reply body.board v1
+dec hello_reply body.format[0] flac
+dec hello_reply body.format[1] mp4
+dec hello_reply body.format[2] wav
+dec hello_reply body.format[3] aiff
+dec hello_reply body.format[4] caf
+dec hello_reply body.format[5] mp3
+dec hello_reply body.format[6] vorbis
+dec hello_reply body.format[7] opus
+act hello_reply accept
+vec ping funeos control
+hex ping 000002040200
+dec ping len 0
+dec ping type PING
+dec ping flags 0x04
+dec ping seq 2
+act ping accept
+vec ping_reply helper control
+hex ping_reply 000002010200
+dec ping_reply len 0
+dec ping_reply type PING
+dec ping_reply flags 0x01
+dec ping_reply seq 2
+act ping_reply accept
+vec ping_helper helper control
+hex ping_helper 000002040300
+dec ping_helper len 0
+dec ping_helper type PING
+dec ping_helper flags 0x04
+dec ping_helper seq 3
+act ping_helper accept
+vec quit funeos control
+hex quit 04000300030001010000
+dec quit len 4
+dec quit type QUIT
+dec quit flags 0x00
+dec quit seq 3
+dec quit body.reason idle
+act quit accept
+vec set_link funeos control
+hex set_link 0b00100004000101000102040007000000
+dec set_link len 11
+dec set_link type SET_LINK
+dec set_link flags 0x00
+dec set_link seq 4
+dec set_link body.up true
+dec set_link body.generation 7
+act set_link accept
+vec set_clock funeos control
+hex set_clock 1a00110005000108007b08356ba10100000201000403080018f1db6a00000000
+dec set_clock len 26
+dec set_clock type SET_CLOCK
+dec set_clock flags 0x00
+dec set_clock seq 5
+dec set_clock body.unixMs 1792800000123
+dec set_clock body.source anchor
+dec set_clock body.anchorUnixS 1792799000
+act set_clock accept
+vec set_card funeos control
+hex set_card 13001200060001080088776655443322110201000103010000
+dec set_card len 19
+dec set_card type SET_CARD
+dec set_card flags 0x00
+dec set_card seq 6
+dec set_card body.key 1234605616436508552
+dec set_card body.mounted true
+dec set_card body.hold false
+act set_card accept
+vec set_prefs funeos control
+hex set_prefs 1300130007000110000107007175616c6974790203006d6178
+dec set_prefs len 19
+dec set_prefs type SET_PREFS
+dec set_prefs flags 0x00
+dec set_prefs seq 7
+dec set_prefs body.pref[0].key quality
+dec set_prefs body.pref[0].value max
+act set_prefs accept
+vec set_bulk funeos control
+hex set_bulk 04001400080001010001
+dec set_bulk len 4
+dec set_bulk type SET_BULK
+dec set_bulk flags 0x00
+dec set_bulk seq 8
+dec set_bulk body.paused true
+act set_bulk accept
+vec set_secret funeos control
+hex set_secret 1f0015040900010900636c69656e745f696402100030313233343536373839616263646566
+dec set_secret len 31
+dec set_secret type SET_SECRET
+dec set_secret flags 0x04
+dec set_secret seq 9
+dec set_secret body.name client_id
+dec set_secret body.value 30313233343536373839616263646566
+act set_secret accept
+vec set_secret_reply helper control
+hex set_secret_reply 000015010900
+dec set_secret_reply len 0
+dec set_secret_reply type SET_SECRET
+dec set_secret_reply flags 0x01
+dec set_secret_reply seq 9
+act set_secret_reply accept
+vec net_hold helper control
+hex net_hold 080018000a000101000102010000
+dec net_hold len 8
+dec net_hold type NET_HOLD
+dec net_hold flags 0x00
+dec net_hold seq 10
+dec net_hold body.hold true
+dec net_hold body.reason stream
+act net_hold accept
+vec login_start funeos control
+hex login_start 040020000b0001010000
+dec login_start len 4
+dec login_start type LOGIN_START
+dec login_start flags 0x00
+dec login_start seq 11
+dec login_start body.kind deviceCode
+act login_start accept
+vec login_cancel funeos control
+hex login_cancel 000021000c00
+dec login_cancel len 0
+dec login_cancel type LOGIN_CANCEL
+dec login_cancel flags 0x00
+dec login_cancel seq 12
+act login_cancel accept
+vec logout funeos control
+hex logout 000022000d00
+dec logout len 0
+dec logout type LOGOUT
+dec logout flags 0x00
+dec logout seq 13
+act logout accept
+vec login_state helper control
+hex login_state 380023000e000101000002010000031e0068747470733a2f2f6c696e6b2e6578616d706c652e636f6d2f414243444504050041424344450504002c010000
+dec login_state len 56
+dec login_state type LOGIN_STATE
+dec login_state flags 0x00
+dec login_state seq 14
+dec login_state body.status pending
+dec login_state body.kind deviceCode
+dec login_state body.uri https://link.example.com/ABCDE
+dec login_state body.userCode ABCDE
+dec login_state body.expiresS 300
+act login_state accept
+vec login_state_pkce helper control
+hex login_state_pkce 420023000f00010100000201000106370068747470733a2f2f6c6f67696e2e6578616d706c652e636f6d2f617574686f72697a653f636c69656e745f69643d78
+hex login_state_pkce 2673746174653d73
+dec login_state_pkce len 66
+dec login_state_pkce type LOGIN_STATE
+dec login_state_pkce flags 0x00
+dec login_state_pkce seq 15
+dec login_state_pkce body.status pending
+dec login_state_pkce body.kind pkce
+dec login_state_pkce body.authorizeUrl https://login.example.com/authorize?client_id=x&state=s
+act login_state_pkce accept
+vec login_failed helper control
+hex login_failed 120023001000010100020201000007070065787069726564
+dec login_failed len 18
+dec login_failed type LOGIN_STATE
+dec login_failed flags 0x00
+dec login_failed seq 16
+dec login_failed body.status failed
+dec login_failed body.kind deviceCode
+dec login_failed body.reason expired
+act login_failed accept
+vec page_get funeos control
+hex page_get 130028041100010400686f6d65020400000000000302003200
+dec page_get len 19
+dec page_get type PAGE_GET
+dec page_get flags 0x04
+dec page_get seq 17
+dec page_get body.node home
+dec page_get body.offset 0
+dec page_get body.count 50
+act page_get accept
+vec page helper control
+hex page 800029001100010400686f6d650204000000000003040002000000043c00010100020208006500000000000000030700416c62756d2041040600415254495354
+hex page 0504006131303106040000000000070900616c62756d3a31303104290001010001020800ca00000000000000030900547261636b20e285a0040400333a343106
+hex page 040001000000
+dec page len 128
+dec page type PAGE
+dec page flags 0x00
+dec page seq 17
+dec page body.node home
+dec page body.offset 0
+dec page body.total 2
+dec page body.row[0].kind album
+dec page body.row[0].key 101
+dec page body.row[0].title Album A
+dec page body.row[0].subtitle ARTIST
+dec page body.row[0].art a101
+dec page body.row[0].flags 0
+dec page body.row[0].node album:101
+dec page body.row[1].kind track
+dec page body.row[1].key 202
+dec page body.row[1].title Track Ⅰ
+dec page body.row[1].subtitle 3:41
+dec page body.row[1].flags 1
+act page accept
+vec search funeos control
+hex search 13002a041200010400626c7565020400000000000302001400
+dec search len 19
+dec search type SEARCH
+dec search flags 0x04
+dec search seq 18
+dec search body.query blue
+dec search body.offset 0
+dec search body.count 20
+act search accept
+vec action funeos control
+hex action 1b002b041300010900616c62756d3a313031020800ca0000000000000003010002
+dec action len 27
+dec action type ACTION
+dec action flags 0x04
+dec action seq 19
+dec action body.node album:101
+dec action body.key 202
+dec action body.verb favorite
+act action accept
+vec action_reply helper control
+hex action_reply 00002b011300
+dec action_reply len 0
+dec action_reply type ACTION
+dec action_reply flags 0x01
+dec action_reply seq 19
+act action_reply accept
+vec track_info funeos control
+hex track_info 160030041400010800ca00000000000000010800cb00000000000000
+dec track_info len 22
+dec track_info type TRACK_INFO
+dec track_info flags 0x04
+dec track_info seq 20
+dec track_info body.key[0] 202
+dec track_info body.key[1] 203
+act track_info accept
+vec tracks helper control
+hex tracks 5d0031001400015a00010800ca00000000000000020500547261636b030600417274697374040700416c62756d2041050600417274697374060400485f030007
+hex tracks 020003000802000100090400613130310a0400007701000b0100180c0100000d010001
+dec tracks len 93
+dec tracks type TRACKS
+dec tracks flags 0x00
+dec tracks seq 20
+dec tracks body.track[0].key 202
+dec tracks body.track[0].title Track
+dec tracks body.track[0].artist Artist
+dec tracks body.track[0].album Album A
+dec tracks body.track[0].albumArtist Artist
+dec tracks body.track[0].lengthMs 221000
+dec tracks body.track[0].trackNo 3
+dec tracks body.track[0].discNo 1
+dec tracks body.track[0].art a101
+dec tracks body.track[0].rate 96000
+dec tracks body.track[0].bits 24
+dec tracks body.track[0].format flac
+dec tracks body.track[0].favorite true
+act tracks accept
+vec open funeos control
+hex open 27003800150001040001000000020b0073766364656d6f3a323032030400000000000408000000000000000000
+dec open len 39
+dec open type OPEN
+dec open flags 0x00
+dec open seq 21
+dec open body.stream 1
+dec open body.path svcdemo:202
+dec open body.atMs 0
+dec open body.resume 0
+act open accept
+vec open_resume funeos control
+hex open_resume 3a003800160001040001000000020b0073766364656d6f3a32303203040048ee00000408000000100000000000051000000102030405060708090a0b0c0d0e0f
+dec open_resume len 58
+dec open_resume type OPEN
+dec open_resume flags 0x00
+dec open_resume seq 22
+dec open_resume body.stream 1
+dec open_resume body.path svcdemo:202
+dec open_resume body.atMs 61000
+dec open_resume body.resume 1048576
+dec open_resume body.identity 000102030405060708090a0b0c0d0e0f
+act open_resume accept
+vec opened helper control
+hex opened 460039001500010400010000000204000100000003080087307502000000000401000105080000bb430100000000060400007701000701000008100000010203
+hex opened 0405060708090a0b0c0d0e0f
+dec opened len 70
+dec opened type OPENED
+dec opened flags 0x00
+dec opened seq 21
+dec opened body.stream 1
+dec opened body.gen 1
+dec opened body.size 41234567
+dec opened body.timed true
+dec opened body.lengthSamples 21216000
+dec opened body.rate 96000
+dec opened body.format flac
+dec opened body.identity 000102030405060708090a0b0c0d0e0f
+act opened accept
+vec data helper data
+hex data 24003a00000001040001000000020400010000000308000000000000000000040800664c614300000022
+dec data len 36
+dec data type DATA
+dec data flags 0x00
+dec data seq 0
+dec data body.stream 1
+dec data body.gen 1
+dec data body.offset 0
+dec data body.bytes 664c614300000022
+act data accept
+vec credit funeos data
+hex credit 19003b00000001040001000000020400010000000308000000280000000000
+dec credit len 25
+dec credit type CREDIT
+dec credit flags 0x00
+dec credit seq 0
+dec credit body.stream 1
+dec credit body.gen 1
+dec credit body.limit 2621440
+act credit accept
+vec seek funeos control
+hex seek 15003c00170001040001000000020400c0d4010003040002000000
+dec seek len 21
+dec seek type SEEK
+dec seek flags 0x00
+dec seek seq 23
+dec seek body.stream 1
+dec seek body.ms 120000
+dec seek body.gen 2
+act seek accept
+vec seeked helper control
+hex seeked 19003d001700010400010000000204000200000003080000c8af0000000000
+dec seeked len 25
+dec seeked type SEEKED
+dec seeked flags 0x00
+dec seeked seq 23
+dec seeked body.stream 1
+dec seeked body.gen 2
+dec seeked body.startSample 11520000
+act seeked accept
+vec end helper control
+hex end 12003e001800010400010000000204000200000003010000
+dec end len 18
+dec end type END
+dec end flags 0x00
+dec end seq 24
+dec end body.stream 1
+dec end body.gen 2
+dec end body.status ok
+act end accept
+vec end_failed helper control
+hex end_failed 1c003e00190001040001000000020400020000000301000104070072656675736564
+dec end_failed len 28
+dec end_failed type END
+dec end_failed flags 0x00
+dec end_failed seq 25
+dec end_failed body.stream 1
+dec end_failed body.gen 2
+dec end_failed body.status failed
+dec end_failed body.reason refused
+act end_failed accept
+vec close funeos control
+hex close 07003f001a0001040001000000
+dec close len 7
+dec close type CLOSE
+dec close flags 0x00
+dec close seq 26
+dec close body.stream 1
+act close accept
+vec lyrics_get funeos control
+hex lyrics_get 0b0040041b00010800ca00000000000000
+dec lyrics_get len 11
+dec lyrics_get type LYRICS_GET
+dec lyrics_get flags 0x04
+dec lyrics_get seq 27
+dec lyrics_get body.key 202
+act lyrics_get accept
+vec lyrics helper control
+hex lyrics 320041001b00010800ca000000000000000201000103010000041c005b30303a30312e30305d6f6e650a5b30303a30322e35305d74776f0a
+dec lyrics len 50
+dec lyrics type LYRICS
+dec lyrics flags 0x00
+dec lyrics seq 27
+dec lyrics body.key 202
+dec lyrics body.synced true
+dec lyrics body.rtl false
+dec lyrics body.text 5b30303a30312e30305d6f6e650a5b30303a30322e35305d74776f0a
+act lyrics accept
+vec lyrics_none helper control
+hex lyrics_none 0f0041001c00010800cb0000000000000005010001
+dec lyrics_none len 15
+dec lyrics_none type LYRICS
+dec lyrics_none flags 0x00
+dec lyrics_none seq 28
+dec lyrics_none body.key 203
+dec lyrics_none body.none true
+act lyrics_none accept
+vec art_get funeos control
+hex art_get 130048041d0001040061313031020200400103040000000000
+dec art_get len 19
+dec art_get type ART_GET
+dec art_get flags 0x04
+dec art_get seq 29
+dec art_get body.art a101
+dec art_get body.px 320
+dec art_get body.offset 0
+act art_get accept
+vec art_data helper data
+hex art_data 220049001d00010400613130310204000600000003040000000000040600ffd8ffe0001005010001
+dec art_data len 34
+dec art_data type ART_DATA
+dec art_data flags 0x00
+dec art_data seq 29
+dec art_data body.art a101
+dec art_data body.total 6
+dec art_data body.offset 0
+dec art_data body.data ffd8ffe00010
+dec art_data body.last true
+act art_data accept
+vec play_event funeos control
+hex play_event 2f0050001e00010800ca0000000000000002010002030400485f0300040400545d030005080000f5db6a0000000006040029000000
+dec play_event len 47
+dec play_event type PLAY_EVENT
+dec play_event flags 0x00
+dec play_event seq 30
+dec play_event body.key 202
+dec play_event body.kind ended
+dec play_event body.positionMs 221000
+dec play_event body.playedMs 220500
+dec play_event body.unixS 1792800000
+dec play_event body.event 41
+act play_event accept
+vec event_ack helper control
+hex event_ack 070051001f0001040029000000
+dec event_ack len 7
+dec event_ack type EVENT_ACK
+dec event_ack flags 0x00
+dec event_ack seq 31
+dec event_ack body.upTo 41
+act event_ack accept
+vec file_open helper control
+hex file_open 1d0058042000010b00646c2f3230322e70617274020100010308008730750200000000
+dec file_open len 29
+dec file_open type FILE_OPEN
+dec file_open flags 0x04
+dec file_open seq 32
+dec file_open body.path dl/202.part
+dec file_open body.mode create
+dec file_open body.reserve 41234567
+act file_open accept
+vec file_open_reply funeos control
+hex file_open_reply 0b00580120000108000000000000000000
+dec file_open_reply len 11
+dec file_open_reply type FILE_OPEN
+dec file_open_reply flags 0x01
+dec file_open_reply seq 32
+dec file_open_reply body.size 0
+act file_open_reply accept
+vec file_open_error funeos control
+hex file_open_error 0e0058032100010100090207006e6f2063617264
+dec file_open_error len 14
+dec file_open_error type FILE_OPEN
+dec file_open_error flags 0x03
+dec file_open_error seq 33
+dec file_open_error body.code 9
+dec file_open_error body.text no card
+act file_open_error accept
+vec file_rename helper control
+hex file_rename 1b0059042200010b00646c2f3230322e70617274020a00646c2f3230322e666474
+dec file_rename len 27
+dec file_rename type FILE_RENAME
+dec file_rename flags 0x04
+dec file_rename seq 34
+dec file_rename body.from dl/202.part
+dec file_rename body.to dl/202.fdt
+act file_rename accept
+vec file_unlink helper control
+hex file_unlink 0d005a042300010a00646c2f3230312e666474
+dec file_unlink len 13
+dec file_unlink type FILE_UNLINK
+dec file_unlink flags 0x04
+dec file_unlink seq 35
+dec file_unlink body.path dl/201.fdt
+act file_unlink accept
+vec file_mkdir helper control
+hex file_mkdir 05005b042400010200646c
+dec file_mkdir len 5
+dec file_mkdir type FILE_MKDIR
+dec file_mkdir flags 0x04
+dec file_mkdir seq 36
+dec file_mkdir body.path dl
+act file_mkdir accept
+vec file_sync helper control
+hex file_sync 05005c042500010200646c
+dec file_sync len 5
+dec file_sync type FILE_SYNC
+dec file_sync flags 0x04
+dec file_sync seq 37
+dec file_sync body.path dl
+act file_sync accept
+vec file_list helper control
+hex file_list 0c005d042600010200646c02040000000000
+dec file_list len 12
+dec file_list type FILE_LIST
+dec file_list flags 0x04
+dec file_list seq 38
+dec file_list body.path dl
+dec file_list body.offset 0
+act file_list accept
+vec file_list_reply funeos control
+hex file_list_reply 38005d0126000119000107003230322e66647402080087307502000000000301000001150001030061727402080000000000000000000301000102010000
+dec file_list_reply len 56
+dec file_list_reply type FILE_LIST
+dec file_list_reply flags 0x01
+dec file_list_reply seq 38
+dec file_list_reply body.entry[0].name 202.fdt
+dec file_list_reply body.entry[0].size 41234567
+dec file_list_reply body.entry[0].dir false
+dec file_list_reply body.entry[1].name art
+dec file_list_reply body.entry[1].size 0
+dec file_list_reply body.entry[1].dir true
+dec file_list_reply body.more false
+act file_list_reply accept
+vec file_stat helper control
+hex file_stat 0d005e042700010a00646c2f3230322e666474
+dec file_stat len 13
+dec file_stat type FILE_STAT
+dec file_stat flags 0x04
+dec file_stat seq 39
+dec file_stat body.path dl/202.fdt
+act file_stat accept
+vec file_stat_reply funeos control
+hex file_stat_reply 1a005e01270001080087307502000000000201000003080000f5db6a00000000
+dec file_stat_reply len 26
+dec file_stat_reply type FILE_STAT
+dec file_stat_reply flags 0x01
+dec file_stat_reply seq 39
+dec file_stat_reply body.size 41234567
+dec file_stat_reply body.dir false
+dec file_stat_reply body.mtimeS 1792800000
+act file_stat_reply accept
+vec store_put helper control
+hex store_put 200060042800010b0073657373696f6e2e62696e020400000000000304000102030404010001
+dec store_put len 32
+dec store_put type STORE_PUT
+dec store_put flags 0x04
+dec store_put seq 40
+dec store_put body.name session.bin
+dec store_put body.offset 0
+dec store_put body.data 01020304
+dec store_put body.last true
+act store_put accept
+vec store_put_reply funeos control
+hex store_put_reply 000060012800
+dec store_put_reply len 0
+dec store_put_reply type STORE_PUT
+dec store_put_reply flags 0x01
+dec store_put_reply seq 40
+act store_put_reply accept
+vec store_get helper control
+hex store_get 150061042900010b0073657373696f6e2e62696e02040000000000
+dec store_get len 21
+dec store_get type STORE_GET
+dec store_get flags 0x04
+dec store_get seq 41
+dec store_get body.name session.bin
+dec store_get body.offset 0
+act store_get accept
+vec store_get_reply funeos control
+hex store_get_reply 120061012900010400010203040204000400000003010001
+dec store_get_reply len 18
+dec store_get_reply type STORE_GET
+dec store_get_reply flags 0x01
+dec store_get_reply seq 41
+dec store_get_reply body.data 01020304
+dec store_get_reply body.total 4
+dec store_get_reply body.last true
+act store_get_reply accept
+vec store_del helper control
+hex store_del 0e0062042a00010b006f66666c696e652e62696e
+dec store_del len 14
+dec store_del type STORE_DEL
+dec store_del flags 0x04
+dec store_del seq 42
+dec store_del body.name offline.bin
+act store_del accept
+vec notice helper control
+hex notice 170068002b0001070073766364656d6f020a006b657973207361766564
+dec notice len 23
+dec notice type NOTICE
+dec notice flags 0x00
+dec notice seq 43
+dec notice body.title svcdemo
+dec notice body.text keys saved
+act notice accept
+vec status helper control
+hex status 1d0069002c000101000102040064656d6f030100000404000c00000005040003000000
+dec status len 29
+dec status type STATUS
+dec status flags 0x00
+dec status seq 44
+dec status body.signedIn true
+dec status body.account demo
+dec status body.locked false
+dec status body.downloads 12
+dec status body.queued 3
+act status accept
+vec unknown_tag helper control
+hex unknown_tag 0f0068002d0001070073766364656d6f0902000102
+dec unknown_tag len 15
+dec unknown_tag type NOTICE
+dec unknown_tag flags 0x00
+dec unknown_tag seq 45
+dec unknown_tag body.title svcdemo
+dec unknown_tag body.@unknown[0] 9
+act unknown_tag accept
+vec unknown_type helper control
+hex unknown_type 03007f002e00010000
+dec unknown_type len 3
+dec unknown_type type 0x7f
+dec unknown_type flags 0x00
+dec unknown_type seq 46
+act unknown_type skip
+vec hello_magic helper control
+hex hello_magic 20000104010001040046444350020100010301000005070073766364656d6f06040001000000
+act hello_magic fault magic
+vec quit_from_helper helper control
+hex quit_from_helper 040003002f0001010000
+act quit_from_helper fault direction
+vec hello_reply_from_helper helper control
+hex hello_reply_from_helper 0b00010101000104004644535602010001
+act hello_reply_from_helper fault direction
+vec data_on_control helper control
+hex data_on_control 1d003a0000000104000100000002040001000000030800000000000000000004010078
+act data_on_control fault socket
+vec notice_on_data helper data
+hex notice_on_data 04006800300001010078
+act notice_on_data fault socket
+vec notice_cap helper control
+hex notice_cap 240068003100012100787878787878787878787878787878787878787878787878787878787878787878
+act notice_cap fault cap
+vec notice_text helper control
+hex notice_text 060068003200010300611b62
+act notice_text fault text
+vec unknown_empty helper control
+hex unknown_empty 030068003300050000
+dec unknown_empty len 3
+dec unknown_empty type NOTICE
+dec unknown_empty flags 0x00
+dec unknown_empty seq 51
+dec unknown_empty body.@unknown[0] 5
+act unknown_empty accept
+vec page_rows helper control
+hex page_rows 290e29003400030400c9000000040f00010100010208000000000000000000040f00010100010208000100000000000000040f00010100010208000200000000
+hex page_rows 000000040f00010100010208000300000000000000040f00010100010208000400000000000000040f00010100010208000500000000000000040f0001010001
+hex page_rows 0208000600000000000000040f00010100010208000700000000000000040f00010100010208000800000000000000040f000101000102080009000000000000
+hex page_rows 00040f00010100010208000a00000000000000040f00010100010208000b00000000000000040f00010100010208000c00000000000000040f00010100010208
+hex page_rows 000d00000000000000040f00010100010208000e00000000000000040f00010100010208000f00000000000000040f0001010001020800100000000000000004
+hex page_rows 0f00010100010208001100000000000000040f00010100010208001200000000000000040f00010100010208001300000000000000040f000101000102080014
+hex page_rows 00000000000000040f00010100010208001500000000000000040f00010100010208001600000000000000040f00010100010208001700000000000000040f00
+hex page_rows 010100010208001800000000000000040f00010100010208001900000000000000040f00010100010208001a00000000000000040f00010100010208001b0000
+hex page_rows 0000000000040f00010100010208001c00000000000000040f00010100010208001d00000000000000040f00010100010208001e00000000000000040f000101
+hex page_rows 00010208001f00000000000000040f00010100010208002000000000000000040f00010100010208002100000000000000040f00010100010208002200000000
+hex page_rows 000000040f00010100010208002300000000000000040f00010100010208002400000000000000040f00010100010208002500000000000000040f0001010001
+hex page_rows 0208002600000000000000040f00010100010208002700000000000000040f00010100010208002800000000000000040f000101000102080029000000000000
+hex page_rows 00040f00010100010208002a00000000000000040f00010100010208002b00000000000000040f00010100010208002c00000000000000040f00010100010208
+hex page_rows 002d00000000000000040f00010100010208002e00000000000000040f00010100010208002f00000000000000040f0001010001020800300000000000000004
+hex page_rows 0f00010100010208003100000000000000040f00010100010208003200000000000000040f00010100010208003300000000000000040f000101000102080034
+hex page_rows 00000000000000040f00010100010208003500000000000000040f00010100010208003600000000000000040f00010100010208003700000000000000040f00
+hex page_rows 010100010208003800000000000000040f00010100010208003900000000000000040f00010100010208003a00000000000000040f00010100010208003b0000
+hex page_rows 0000000000040f00010100010208003c00000000000000040f00010100010208003d00000000000000040f00010100010208003e00000000000000040f000101
+hex page_rows 00010208003f00000000000000040f00010100010208004000000000000000040f00010100010208004100000000000000040f00010100010208004200000000
+hex page_rows 000000040f00010100010208004300000000000000040f00010100010208004400000000000000040f00010100010208004500000000000000040f0001010001
+hex page_rows 0208004600000000000000040f00010100010208004700000000000000040f00010100010208004800000000000000040f000101000102080049000000000000
+hex page_rows 00040f00010100010208004a00000000000000040f00010100010208004b00000000000000040f00010100010208004c00000000000000040f00010100010208
+hex page_rows 004d00000000000000040f00010100010208004e00000000000000040f00010100010208004f00000000000000040f0001010001020800500000000000000004
+hex page_rows 0f00010100010208005100000000000000040f00010100010208005200000000000000040f00010100010208005300000000000000040f000101000102080054
+hex page_rows 00000000000000040f00010100010208005500000000000000040f00010100010208005600000000000000040f00010100010208005700000000000000040f00
+hex page_rows 010100010208005800000000000000040f00010100010208005900000000000000040f00010100010208005a00000000000000040f00010100010208005b0000
+hex page_rows 0000000000040f00010100010208005c00000000000000040f00010100010208005d00000000000000040f00010100010208005e00000000000000040f000101
+hex page_rows 00010208005f00000000000000040f00010100010208006000000000000000040f00010100010208006100000000000000040f00010100010208006200000000
+hex page_rows 000000040f00010100010208006300000000000000040f00010100010208006400000000000000040f00010100010208006500000000000000040f0001010001
+hex page_rows 0208006600000000000000040f00010100010208006700000000000000040f00010100010208006800000000000000040f000101000102080069000000000000
+hex page_rows 00040f00010100010208006a00000000000000040f00010100010208006b00000000000000040f00010100010208006c00000000000000040f00010100010208
+hex page_rows 006d00000000000000040f00010100010208006e00000000000000040f00010100010208006f00000000000000040f0001010001020800700000000000000004
+hex page_rows 0f00010100010208007100000000000000040f00010100010208007200000000000000040f00010100010208007300000000000000040f000101000102080074
+hex page_rows 00000000000000040f00010100010208007500000000000000040f00010100010208007600000000000000040f00010100010208007700000000000000040f00
+hex page_rows 010100010208007800000000000000040f00010100010208007900000000000000040f00010100010208007a00000000000000040f00010100010208007b0000
+hex page_rows 0000000000040f00010100010208007c00000000000000040f00010100010208007d00000000000000040f00010100010208007e00000000000000040f000101
+hex page_rows 00010208007f00000000000000040f00010100010208008000000000000000040f00010100010208008100000000000000040f00010100010208008200000000
+hex page_rows 000000040f00010100010208008300000000000000040f00010100010208008400000000000000040f00010100010208008500000000000000040f0001010001
+hex page_rows 0208008600000000000000040f00010100010208008700000000000000040f00010100010208008800000000000000040f000101000102080089000000000000
+hex page_rows 00040f00010100010208008a00000000000000040f00010100010208008b00000000000000040f00010100010208008c00000000000000040f00010100010208
+hex page_rows 008d00000000000000040f00010100010208008e00000000000000040f00010100010208008f00000000000000040f0001010001020800900000000000000004
+hex page_rows 0f00010100010208009100000000000000040f00010100010208009200000000000000040f00010100010208009300000000000000040f000101000102080094
+hex page_rows 00000000000000040f00010100010208009500000000000000040f00010100010208009600000000000000040f00010100010208009700000000000000040f00
+hex page_rows 010100010208009800000000000000040f00010100010208009900000000000000040f00010100010208009a00000000000000040f00010100010208009b0000
+hex page_rows 0000000000040f00010100010208009c00000000000000040f00010100010208009d00000000000000040f00010100010208009e00000000000000040f000101
+hex page_rows 00010208009f00000000000000040f0001010001020800a000000000000000040f0001010001020800a100000000000000040f0001010001020800a200000000
+hex page_rows 000000040f0001010001020800a300000000000000040f0001010001020800a400000000000000040f0001010001020800a500000000000000040f0001010001
+hex page_rows 020800a600000000000000040f0001010001020800a700000000000000040f0001010001020800a800000000000000040f0001010001020800a9000000000000
+hex page_rows 00040f0001010001020800aa00000000000000040f0001010001020800ab00000000000000040f0001010001020800ac00000000000000040f00010100010208
+hex page_rows 00ad00000000000000040f0001010001020800ae00000000000000040f0001010001020800af00000000000000040f0001010001020800b00000000000000004
+hex page_rows 0f0001010001020800b100000000000000040f0001010001020800b200000000000000040f0001010001020800b300000000000000040f0001010001020800b4
+hex page_rows 00000000000000040f0001010001020800b500000000000000040f0001010001020800b600000000000000040f0001010001020800b700000000000000040f00
+hex page_rows 01010001020800b800000000000000040f0001010001020800b900000000000000040f0001010001020800ba00000000000000040f0001010001020800bb0000
+hex page_rows 0000000000040f0001010001020800bc00000000000000040f0001010001020800bd00000000000000040f0001010001020800be00000000000000040f000101
+hex page_rows 0001020800bf00000000000000040f0001010001020800c000000000000000040f0001010001020800c100000000000000040f0001010001020800c200000000
+hex page_rows 000000040f0001010001020800c300000000000000040f0001010001020800c400000000000000040f0001010001020800c500000000000000040f0001010001
+hex page_rows 020800c600000000000000040f0001010001020800c700000000000000040f0001010001020800c800000000000000
+act page_rows fault cap
+vec page_get_count funeos control
+hex page_get_count 0c0028043500010400686f6d65030200c900
+act page_get_count fault cap
+vec opened_rate helper control
+hex opened_rate 150039003600010400010000000204000100000006040039300000
+act opened_rate fault value
+vec opened_samples helper control
+hex opened_samples 200039003700010400010000000204000100000006040044ac000005080001a61be300000000
+act opened_samples fault value
+vec art_data_past helper data
+hex art_data_past 19004900380001020061310204000400000003040002000000040300616263
+act art_data_past fault value
+vec length helper control
+hex length 050068003900010100
+act length fault length
+vec reserved_flags helper control
+hex reserved_flags 000068083a00
+act reserved_flags fault reservedFlags
+vec short helper control
+hex short 000068
+act short fault short
+vec overrun helper control
+hex overrun 030068003b00010500
+act overrun fault codec
+vec bool_value helper control
+hex bool_value 040069003c0001010002
+act bool_value fault codec
+vec file_open_mode helper control
+hex file_open_mode 0b0058043d00010400646c2f6102010009
+act file_open_mode fault value
+vec page_row_kind helper control
+hex page_row_kind 120029003e00040f00010100280208000100000000000000
+act page_row_kind fault value
+vec duplicate helper control
+hex duplicate 080068003f000101006101010062
+act duplicate fault codec
+vec width helper control
+hex width 0500690040000102000100
+act width fault codec
+vec error_without_reply funeos control
+hex error_without_reply 04005802410001010009
+act error_without_reply fault codec
+vec art_get_error helper control
+hex art_get_error 100048034200010100060209006e6f7420666f756e64
+dec art_get_error len 16
+dec art_get_error type ART_GET
+dec art_get_error flags 0x03
+dec art_get_error seq 66
+dec art_get_error body.code 6
+dec art_get_error body.text not found
+act art_get_error accept

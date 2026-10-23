@@ -1,0 +1,203 @@
+import struct, sys
+
+tab = sys.argv[1]
+tags, enums, msgs, consts = {}, {}, {}, {}
+for line in open(tab):
+    f = line.split()
+    if not f:
+        continue
+    if f[0] == 'const':
+        consts[f[1]] = f[2]
+    elif f[0] == 'enum':
+        enums.setdefault(f[1], {})[f[3]] = int(f[2])
+    elif f[0] == 'msg':
+        msgs[f[1]] = int(f[2], 16)
+    elif f[0] == 'tag':
+        tags.setdefault(f[1], {})[f[3]] = (int(f[2]), f[4], f[5].startswith('list'))
+idname = {v: k for k, v in msgs.items()}
+W = {'u8': 1, 'u16': 2, 'u32': 4, 'u64': 8, 'i32': 4, 'i64': 8, 'bool': 1}
+
+
+def enc(scope, fields):
+    out = b''
+    for name, val in fields:
+        if isinstance(name, int):
+            num, v = name, val
+        else:
+            num, typ, lst = tags[scope][name]
+            if typ in ('str',):
+                v = val.encode()
+            elif typ == 'bytes':
+                v = val
+            elif typ == 'bool':
+                v = bytes([1 if val else 0])
+            elif typ in W:
+                v = (val & ((1 << (8 * W[typ])) - 1)).to_bytes(W[typ], 'little')
+            elif typ in enums:
+                v = bytes([enums[typ][val] if isinstance(val, str) else val])
+            else:
+                v = enc(typ, val)
+        out += bytes([num]) + struct.pack('<H', len(v)) + v
+    return out
+
+
+def esc(s):
+    return s.replace('\\', '\\\\').replace('\n', '\\n').replace('\t', '\\t')
+
+
+def dec(scope, fields, prefix, out):
+    idx = {}
+    for name, val in fields:
+        if isinstance(name, int):
+            k = idx.get('@unknown', 0)
+            idx['@unknown'] = k + 1
+            out.append('%s@unknown[%d] %d' % (prefix, k, name))
+            continue
+        num, typ, lst = tags[scope][name]
+        p = prefix + name
+        if lst:
+            k = idx.get(name, 0)
+            idx[name] = k + 1
+            p += '[%d]' % k
+        if typ == 'str':
+            out.append('%s %s' % (p, esc(val)))
+        elif typ == 'bytes':
+            out.append('%s %s' % (p, val.hex()))
+        elif typ == 'bool':
+            out.append('%s %s' % (p, 'true' if val else 'false'))
+        elif typ in W:
+            out.append('%s %d' % (p, val))
+        elif typ in enums:
+            out.append('%s %s' % (p, val))
+        else:
+            dec(typ, val, p + '.', out)
+
+
+vecs = []
+
+
+def vec(name, frm, sock, typ, flags, seq, fields, act='accept', raw=None):
+    t = msgs.get(typ, typ) if isinstance(typ, str) else typ
+    if typ == 'error':
+        scope = 'error'
+    elif isinstance(typ, str):
+        scope = typ + ('.reply' if flags & 1 else '')
+    if isinstance(fields, tuple):
+        scope, fields = fields
+    if raw is None:
+        if flags & 2:
+            scope = 'error'
+        body = enc(scope, fields)
+        pkt = struct.pack('<HBBH', len(body), t, flags, seq) + body
+    else:
+        pkt = raw
+    lines = ['vec %s %s %s' % (name, frm, sock)]
+    h = pkt.hex()
+    for i in range(0, len(h), 128):
+        lines.append('hex %s %s' % (name, h[i:i + 128]))
+    if act == 'accept' or act == 'skip':
+        tn = idname.get(t, '0x%02x' % t)
+        lines += ['dec %s len %d' % (name, len(pkt) - 6), 'dec %s type %s' % (name, tn),
+                  'dec %s flags 0x%02x' % (name, flags), 'dec %s seq %d' % (name, seq)]
+        if act == 'accept':
+            out = []
+            dec(scope, fields, 'body.', out)
+            lines += ['dec %s %s' % (name, o) for o in out]
+    lines.append('act %s %s' % (name, act))
+    vecs.append('\n'.join(lines))
+
+
+magic = int(consts['magic'], 16)
+H, F = 'helper', 'funeos'
+C, D = 'control', 'data'
+vec('hello', H, C, 'HELLO', 4, 1, [('magic', magic), ('major', 1), ('minor', 0), ('features', 3), ('id', 'svcdemo'), ('version', 20261024)])
+vec('hello_reply', F, C, 'HELLO', 1, 1, [('magic', magic), ('major', 1), ('minor', 0), ('features', 3), ('image', 'v0.3.2-50-g59cfc7c'), ('imageSeq', 3002), ('board', 'v1')] + [('format', f) for f in ['flac', 'mp4', 'wav', 'aiff', 'caf', 'mp3', 'vorbis', 'opus']])
+vec('ping', F, C, 'PING', 4, 2, [])
+vec('ping_reply', H, C, 'PING', 1, 2, [])
+vec('ping_helper', H, C, 'PING', 4, 3, [])
+vec('quit', F, C, 'QUIT', 0, 3, [('reason', 'idle')])
+vec('set_link', F, C, 'SET_LINK', 0, 4, [('up', True), ('generation', 7)])
+vec('set_clock', F, C, 'SET_CLOCK', 0, 5, [('unixMs', 1792800000123), ('source', 'anchor'), ('anchorUnixS', 1792799000)])
+vec('set_card', F, C, 'SET_CARD', 0, 6, [('key', 0x1122334455667788), ('mounted', True), ('hold', False)])
+vec('set_prefs', F, C, 'SET_PREFS', 0, 7, [('pref', [('key', 'quality'), ('value', 'max')])])
+vec('set_bulk', F, C, 'SET_BULK', 0, 8, [('paused', True)])
+vec('set_secret', F, C, 'SET_SECRET', 4, 9, [('name', 'client_id'), ('value', b'0123456789abcdef')])
+vec('set_secret_reply', H, C, 'SET_SECRET', 1, 9, [])
+vec('net_hold', H, C, 'NET_HOLD', 0, 10, [('hold', True), ('reason', 'stream')])
+vec('login_start', F, C, 'LOGIN_START', 0, 11, [('kind', 'deviceCode')])
+vec('login_cancel', F, C, 'LOGIN_CANCEL', 0, 12, [])
+vec('logout', F, C, 'LOGOUT', 0, 13, [])
+vec('login_state', H, C, 'LOGIN_STATE', 0, 14, [('status', 'pending'), ('kind', 'deviceCode'), ('uri', 'https://link.example.com/ABCDE'), ('userCode', 'ABCDE'), ('expiresS', 300)])
+vec('login_state_pkce', H, C, 'LOGIN_STATE', 0, 15, [('status', 'pending'), ('kind', 'pkce'), ('authorizeUrl', 'https://login.example.com/authorize?client_id=x&state=s')])
+vec('login_failed', H, C, 'LOGIN_STATE', 0, 16, [('status', 'failed'), ('kind', 'deviceCode'), ('reason', 'expired')])
+vec('page_get', F, C, 'PAGE_GET', 4, 17, [('node', 'home'), ('offset', 0), ('count', 50)])
+vec('page', H, C, 'PAGE', 0, 17, [('node', 'home'), ('offset', 0), ('total', 2),
+    ('row', [('kind', 'album'), ('key', 101), ('title', 'Album A'), ('subtitle', 'ARTIST'), ('art', 'a101'), ('flags', 0), ('node', 'album:101')]),
+    ('row', [('kind', 'track'), ('key', 202), ('title', 'Track \u2160'), ('subtitle', '3:41'), ('flags', 1)])])
+vec('search', F, C, 'SEARCH', 4, 18, [('query', 'blue'), ('offset', 0), ('count', 20)])
+vec('action', F, C, 'ACTION', 4, 19, [('node', 'album:101'), ('key', 202), ('verb', 'favorite')])
+vec('action_reply', H, C, 'ACTION', 1, 19, [])
+vec('track_info', F, C, 'TRACK_INFO', 4, 20, [('key', 202), ('key', 203)])
+vec('tracks', H, C, 'TRACKS', 0, 20, [('track', [('key', 202), ('title', 'Track'), ('artist', 'Artist'), ('album', 'Album A'), ('albumArtist', 'Artist'), ('lengthMs', 221000), ('trackNo', 3), ('discNo', 1), ('art', 'a101'), ('rate', 96000), ('bits', 24), ('format', 'flac'), ('favorite', True)])])
+vec('open', F, C, 'OPEN', 0, 21, [('stream', 1), ('path', 'svcdemo:202'), ('atMs', 0), ('resume', 0)])
+vec('open_resume', F, C, 'OPEN', 0, 22, [('stream', 1), ('path', 'svcdemo:202'), ('atMs', 61000), ('resume', 1048576), ('identity', bytes(range(16)))])
+vec('opened', H, C, 'OPENED', 0, 21, [('stream', 1), ('gen', 1), ('size', 41234567), ('timed', True), ('lengthSamples', 21216000), ('rate', 96000), ('format', 'flac'), ('identity', bytes(range(16)))])
+vec('data', H, D, 'DATA', 0, 0, [('stream', 1), ('gen', 1), ('offset', 0), ('bytes', b'fLaC\x00\x00\x00\x22')])
+vec('credit', F, D, 'CREDIT', 0, 0, [('stream', 1), ('gen', 1), ('limit', 2621440)])
+vec('seek', F, C, 'SEEK', 0, 23, [('stream', 1), ('ms', 120000), ('gen', 2)])
+vec('seeked', H, C, 'SEEKED', 0, 23, [('stream', 1), ('gen', 2), ('startSample', 11520000)])
+vec('end', H, C, 'END', 0, 24, [('stream', 1), ('gen', 2), ('status', 'ok')])
+vec('end_failed', H, C, 'END', 0, 25, [('stream', 1), ('gen', 2), ('status', 'failed'), ('reason', 'refused')])
+vec('close', F, C, 'CLOSE', 0, 26, [('stream', 1)])
+vec('lyrics_get', F, C, 'LYRICS_GET', 4, 27, [('key', 202)])
+vec('lyrics', H, C, 'LYRICS', 0, 27, [('key', 202), ('synced', True), ('rtl', False), ('text', b'[00:01.00]one\n[00:02.50]two\n')])
+vec('lyrics_none', H, C, 'LYRICS', 0, 28, [('key', 203), ('none', True)])
+vec('art_get', F, C, 'ART_GET', 4, 29, [('art', 'a101'), ('px', 320), ('offset', 0)])
+vec('art_data', H, D, 'ART_DATA', 0, 29, [('art', 'a101'), ('total', 6), ('offset', 0), ('data', b'\xff\xd8\xff\xe0\x00\x10'), ('last', True)])
+vec('play_event', F, C, 'PLAY_EVENT', 0, 30, [('key', 202), ('kind', 'ended'), ('positionMs', 221000), ('playedMs', 220500), ('unixS', 1792800000), ('event', 41)])
+vec('event_ack', H, C, 'EVENT_ACK', 0, 31, [('upTo', 41)])
+vec('file_open', H, C, 'FILE_OPEN', 4, 32, [('path', 'dl/202.part'), ('mode', 'create'), ('reserve', 41234567)])
+vec('file_open_reply', F, C, 'FILE_OPEN', 1, 32, [('size', 0)])
+vec('file_open_error', F, C, 'FILE_OPEN', 3, 33, ('error', [('code', 9), ('text', 'no card')]))
+vec('file_rename', H, C, 'FILE_RENAME', 4, 34, [('from', 'dl/202.part'), ('to', 'dl/202.fdt')])
+vec('file_unlink', H, C, 'FILE_UNLINK', 4, 35, [('path', 'dl/201.fdt')])
+vec('file_mkdir', H, C, 'FILE_MKDIR', 4, 36, [('path', 'dl')])
+vec('file_sync', H, C, 'FILE_SYNC', 4, 37, [('path', 'dl')])
+vec('file_list', H, C, 'FILE_LIST', 4, 38, [('path', 'dl'), ('offset', 0)])
+vec('file_list_reply', F, C, 'FILE_LIST', 1, 38, [('entry', [('name', '202.fdt'), ('size', 41234567), ('dir', False)]), ('entry', [('name', 'art'), ('size', 0), ('dir', True)]), ('more', False)])
+vec('file_stat', H, C, 'FILE_STAT', 4, 39, [('path', 'dl/202.fdt')])
+vec('file_stat_reply', F, C, 'FILE_STAT', 1, 39, [('size', 41234567), ('dir', False), ('mtimeS', 1792800000)])
+vec('store_put', H, C, 'STORE_PUT', 4, 40, [('name', 'session.bin'), ('offset', 0), ('data', b'\x01\x02\x03\x04'), ('last', True)])
+vec('store_put_reply', F, C, 'STORE_PUT', 1, 40, [])
+vec('store_get', H, C, 'STORE_GET', 4, 41, [('name', 'session.bin'), ('offset', 0)])
+vec('store_get_reply', F, C, 'STORE_GET', 1, 41, [('data', b'\x01\x02\x03\x04'), ('total', 4), ('last', True)])
+vec('store_del', H, C, 'STORE_DEL', 4, 42, [('name', 'offline.bin')])
+vec('notice', H, C, 'NOTICE', 0, 43, [('title', 'svcdemo'), ('text', 'keys saved')])
+vec('status', H, C, 'STATUS', 0, 44, [('signedIn', True), ('account', 'demo'), ('locked', False), ('downloads', 12), ('queued', 3)])
+vec('unknown_tag', H, C, 'NOTICE', 0, 45, [('title', 'svcdemo'), (9, b'\x01\x02')])
+vec('unknown_type', H, C, 0x7f, 0, 46, [], act='skip', raw=struct.pack('<HBBH', 3, 0x7f, 0, 46) + b'\x01\x00\x00')
+vec('hello_magic', H, C, 'HELLO', 4, 1, [('magic', 0x50434446), ('major', 1), ('minor', 0), ('id', 'svcdemo'), ('version', 1)], act='fault magic')
+vec('quit_from_helper', H, C, 'QUIT', 0, 47, [('reason', 'idle')], act='fault direction')
+vec('hello_reply_from_helper', H, C, 'HELLO', 1, 1, [('magic', magic), ('major', 1)], act='fault direction')
+vec('data_on_control', H, C, 'DATA', 0, 0, [('stream', 1), ('gen', 1), ('offset', 0), ('bytes', b'x')], act='fault socket')
+vec('notice_on_data', H, D, 'NOTICE', 0, 48, [('title', 'x')], act='fault socket')
+vec('notice_cap', H, C, 'NOTICE', 0, 49, [('title', 'x' * 33)], act='fault cap')
+vec('notice_text', H, C, 'NOTICE', 0, 50, [('title', 'a\x1bb')], act='fault text')
+vec('unknown_empty', H, C, 'NOTICE', 0, 51, [(5, b'')], act='accept')
+vec('page_rows', H, C, 'PAGE', 0, 52, [('total', 201)] + [('row', [('kind', 'track'), ('key', i)]) for i in range(201)], act='fault cap')
+vec('page_get_count', F, C, 'PAGE_GET', 4, 53, [('node', 'home'), ('count', 201)], act='fault cap')
+vec('opened_rate', H, C, 'OPENED', 0, 54, [('stream', 1), ('gen', 1), ('rate', 12345)], act='fault value')
+vec('opened_samples', H, C, 'OPENED', 0, 55, [('stream', 1), ('gen', 1), ('rate', 44100), ('lengthSamples', 44100 * 86400 + 1)], act='fault value')
+vec('art_data_past', H, D, 'ART_DATA', 0, 56, [('art', 'a1'), ('total', 4), ('offset', 2), ('data', b'abc')], act='fault value')
+vec('length', H, C, 'NOTICE', 0, 57, [], act='fault length', raw=struct.pack('<HBBH', 5, msgs['NOTICE'], 0, 57) + b'\x01\x01\x00')
+vec('reserved_flags', H, C, 'NOTICE', 0x08, 58, [], act='fault reservedFlags', raw=struct.pack('<HBBH', 0, msgs['NOTICE'], 0x08, 58))
+vec('short', H, C, 'NOTICE', 0, 0, [], act='fault short', raw=b'\x00\x00\x68')
+vec('overrun', H, C, 'NOTICE', 0, 59, [], act='fault codec', raw=struct.pack('<HBBH', 3, msgs['NOTICE'], 0, 59) + b'\x01\x05\x00')
+vec('bool_value', H, C, 'STATUS', 0, 60, [], act='fault codec', raw=struct.pack('<HBBH', 4, msgs['STATUS'], 0, 60) + b'\x01\x01\x00\x02')
+vec('file_open_mode', H, C, 'FILE_OPEN', 4, 61, [('path', 'dl/a'), ('mode', 9)], act='fault value')
+vec('page_row_kind', H, C, 'PAGE', 0, 62, [('row', [('kind', 40), ('key', 1)])], act='fault value')
+vec('duplicate', H, C, 'NOTICE', 0, 63, [('title', 'a'), ('title', 'b')], act='fault codec')
+vec('width', H, C, 'STATUS', 0, 64, [], act='fault codec', raw=struct.pack('<HBBH', 5, msgs['STATUS'], 0, 64) + b'\x01\x02\x00\x01\x00')
+vec('error_without_reply', F, C, 'FILE_OPEN', 2, 65, [], act='fault codec', raw=struct.pack('<HBBH', 4, msgs['FILE_OPEN'], 2, 65) + b'\x01\x01\x00\x09')
+vec('art_get_error', H, C, 'ART_GET', 3, 66, ('error', [('code', 6), ('text', 'not found')]))
+print('\n'.join(vecs))

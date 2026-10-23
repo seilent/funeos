@@ -1,0 +1,366 @@
+const uuid acea834d-5b8f-48c8-bacf-193072b2d711
+const magic 0x56534446
+const major 1
+const minor 0
+const headerBytes 6
+const tlvHeaderBytes 3
+const maxPayload 61434
+const controlMax 16384
+const dataMax 61440
+const dataBytes 61406
+const flagReply 0x01
+const flagError 0x02
+const flagWant 0x04
+const flagReserved 0xf8
+const helloTimeoutMs 5000
+const requestTimeoutMs 10000
+const pingMs 5000
+const pongTimeoutMs 15000
+const quitMs 2000
+const queueBytes 65536
+const readPackets 8
+const readBytes 65536
+const noticeGapMs 5000
+const netHoldPerSec 4
+const statusPerSec 1
+const loginStatePerSec 1
+const capStrikes 3
+const capWindowMs 10000
+const faultStop 2
+const pageMax 200
+const artChunk 57344
+const artMaxBytes 3937428
+const lyricsMaxBytes 15360
+const storeChunk 15360
+const storeFiles 32
+const secretMaxBytes 4096
+const manifestMax 16384
+const unknownMax 8
+const maxTrackS 86400
+const memKbMax 8192
+const storeKbMax 1024
+const maxFileMbMax 4095
+const cardFloorMbMin 512
+const connsMax 4
+err unknown 1
+err badValue 2
+err busy 3
+err refused 4
+err tooBig 5
+err notFound 6
+err exists 7
+err noSpace 8
+err noCard 9
+err held 10
+err cancelled 11
+feature resume 0
+feature bulk 1
+enum BOARD 0 ap80
+enum BOARD 1 v1
+enum BOARD 2 r1
+enum CAP 0 loginDeviceCode
+enum CAP 1 loginPkce
+enum CAP 2 secrets
+enum CAP 3 catalog
+enum CAP 4 search
+enum CAP 5 stream
+enum CAP 6 streamTimed
+enum CAP 7 download
+enum CAP 8 lyrics
+enum CAP 9 art
+enum CAP 10 favorites
+enum CAP 11 playEvents
+enum QUIT_REASON 0 idle
+enum QUIT_REASON 1 hold
+enum QUIT_REASON 2 memory
+enum QUIT_REASON 3 update
+enum QUIT_REASON 4 user
+enum QUIT_REASON 5 shutdown
+enum QUIT_REASON 6 fault
+enum CLOCK_SOURCE 0 floor
+enum CLOCK_SOURCE 1 bootstrap
+enum CLOCK_SOURCE 2 wall
+enum CLOCK_SOURCE 3 sntp
+enum CLOCK_SOURCE 4 anchor
+enum HOLD_REASON 0 stream
+enum HOLD_REASON 1 download
+enum HOLD_REASON 2 api
+enum HOLD_REASON 3 login
+enum HOLD_REASON 4 art
+enum LOGIN_KIND 0 deviceCode
+enum LOGIN_KIND 1 pkce
+enum LOGIN_STATUS 0 pending
+enum LOGIN_STATUS 1 done
+enum LOGIN_STATUS 2 failed
+enum LOGIN_STATUS 3 signedOut
+enum LOGIN_STATUS 4 cancelled
+enum ROW_KIND 0 node
+enum ROW_KIND 1 track
+enum ROW_KIND 2 album
+enum ROW_KIND 3 artist
+enum ROW_KIND 4 playlist
+enum ROW_KIND 5 mix
+enum ROW_KIND 6 header
+enum ROW_KIND 7 info
+enum VERB 0 play
+enum VERB 1 queue
+enum VERB 2 favorite
+enum VERB 3 unfavorite
+enum VERB 4 download
+enum VERB 5 remove
+enum END_STATUS 0 ok
+enum END_STATUS 1 failed
+enum FORMAT 0 flac
+enum FORMAT 1 mp4
+enum FORMAT 2 wav
+enum FORMAT 3 aiff
+enum FORMAT 4 caf
+enum FORMAT 5 mp3
+enum FORMAT 6 vorbis
+enum FORMAT 7 opus
+enum FILE_MODE 0 read
+enum FILE_MODE 1 create
+enum FILE_MODE 2 rdwr
+enum FILE_MODE 3 truncPart
+enum EVENT_KIND 0 started
+enum EVENT_KIND 1 position
+enum EVENT_KIND 2 ended
+msg HELLO 0x01 helper req
+msg PING 0x02 both req
+msg QUIT 0x03 funeos push
+msg SET_LINK 0x10 funeos push
+msg SET_CLOCK 0x11 funeos push
+msg SET_CARD 0x12 funeos push
+msg SET_PREFS 0x13 funeos push
+msg SET_BULK 0x14 funeos push
+msg SET_SECRET 0x15 funeos req
+msg NET_HOLD 0x18 helper push
+msg LOGIN_START 0x20 funeos push
+msg LOGIN_CANCEL 0x21 funeos push
+msg LOGOUT 0x22 funeos push
+msg LOGIN_STATE 0x23 helper push
+msg PAGE_GET 0x28 funeos req
+msg PAGE 0x29 helper push
+msg SEARCH 0x2a funeos req
+msg ACTION 0x2b funeos req
+msg TRACK_INFO 0x30 funeos req
+msg TRACKS 0x31 helper push
+msg OPEN 0x38 funeos push
+msg OPENED 0x39 helper push
+msg DATA 0x3a helper push
+msg CREDIT 0x3b funeos push
+msg SEEK 0x3c funeos push
+msg SEEKED 0x3d helper push
+msg END 0x3e helper push
+msg CLOSE 0x3f funeos push
+msg LYRICS_GET 0x40 funeos req
+msg LYRICS 0x41 helper push
+msg ART_GET 0x48 funeos req
+msg ART_DATA 0x49 helper push
+msg PLAY_EVENT 0x50 funeos push
+msg EVENT_ACK 0x51 helper push
+msg FILE_OPEN 0x58 helper req
+msg FILE_RENAME 0x59 helper req
+msg FILE_UNLINK 0x5a helper req
+msg FILE_MKDIR 0x5b helper req
+msg FILE_SYNC 0x5c helper req
+msg FILE_LIST 0x5d helper req
+msg FILE_STAT 0x5e helper req
+msg STORE_PUT 0x60 helper req
+msg STORE_GET 0x61 helper req
+msg STORE_DEL 0x62 helper req
+msg NOTICE 0x68 helper push
+msg STATUS 0x69 helper push
+tag HELLO 1 magic u32 one
+tag HELLO 2 major u8 one
+tag HELLO 3 minor u8 one
+tag HELLO 4 features u64 one
+tag HELLO 5 id str one 12
+tag HELLO 6 version u32 one
+tag HELLO.reply 1 magic u32 one
+tag HELLO.reply 2 major u8 one
+tag HELLO.reply 3 minor u8 one
+tag HELLO.reply 4 features u64 one
+tag HELLO.reply 5 image str one 64
+tag HELLO.reply 6 imageSeq u32 one
+tag HELLO.reply 7 board BOARD one
+tag HELLO.reply 8 format FORMAT list:16
+tag QUIT 1 reason QUIT_REASON one
+tag SET_LINK 1 up bool one
+tag SET_LINK 2 generation u32 one
+tag SET_CLOCK 1 unixMs i64 one
+tag SET_CLOCK 2 source CLOCK_SOURCE one
+tag SET_CLOCK 3 anchorUnixS i64 one
+tag SET_CARD 1 key u64 one
+tag SET_CARD 2 mounted bool one
+tag SET_CARD 3 hold bool one
+tag SET_PREFS 1 pref Pref list:8
+tag Pref 1 key str one 16
+tag Pref 2 value str one 16
+tag SET_BULK 1 paused bool one
+tag SET_SECRET 1 name str one 32
+tag SET_SECRET 2 value bytes one 4096
+tag NET_HOLD 1 hold bool one
+tag NET_HOLD 2 reason HOLD_REASON one
+tag LOGIN_START 1 kind LOGIN_KIND one
+tag LOGIN_STATE 1 status LOGIN_STATUS one
+tag LOGIN_STATE 2 kind LOGIN_KIND one
+tag LOGIN_STATE 3 uri str one 152
+tag LOGIN_STATE 4 userCode str one 16
+tag LOGIN_STATE 5 expiresS u32 one 3600
+tag LOGIN_STATE 6 authorizeUrl str one 2048
+tag LOGIN_STATE 7 reason str one 32
+tag PAGE_GET 1 node str one 128
+tag PAGE_GET 2 offset u32 one
+tag PAGE_GET 3 count u16 one 200
+tag PAGE 1 node str one 128
+tag PAGE 2 offset u32 one
+tag PAGE 3 total u32 one
+tag PAGE 4 row Row list:200
+tag Row 1 kind ROW_KIND one
+tag Row 2 key u64 one
+tag Row 3 title str one 128
+tag Row 4 subtitle str one 128
+tag Row 5 art str one 64
+tag Row 6 flags u32 one
+tag Row 7 node str one 128
+tag SEARCH 1 query str one 256
+tag SEARCH 2 offset u32 one
+tag SEARCH 3 count u16 one 200
+tag ACTION 1 node str one 128
+tag ACTION 2 key u64 one
+tag ACTION 3 verb VERB one
+tag TRACK_INFO 1 key u64 list:200
+tag TRACKS 1 track TrackView list:200
+tag TrackView 1 key u64 one
+tag TrackView 2 title str one 128
+tag TrackView 3 artist str one 128
+tag TrackView 4 album str one 128
+tag TrackView 5 albumArtist str one 128
+tag TrackView 6 lengthMs u32 one
+tag TrackView 7 trackNo u16 one
+tag TrackView 8 discNo u16 one
+tag TrackView 9 art str one 64
+tag TrackView 10 rate u32 one
+tag TrackView 11 bits u8 one 32
+tag TrackView 12 format FORMAT one
+tag TrackView 13 favorite bool one
+tag OPEN 1 stream u32 one
+tag OPEN 2 path str one 128
+tag OPEN 3 atMs u32 one
+tag OPEN 4 resume u64 one
+tag OPEN 5 identity bytes one 32
+tag OPENED 1 stream u32 one
+tag OPENED 2 gen u32 one
+tag OPENED 3 size u64 one
+tag OPENED 4 timed bool one
+tag OPENED 5 lengthSamples u64 one
+tag OPENED 6 rate u32 one
+tag OPENED 7 format FORMAT one
+tag OPENED 8 identity bytes one 32
+tag DATA 1 stream u32 one
+tag DATA 2 gen u32 one
+tag DATA 3 offset u64 one
+tag DATA 4 bytes bytes one 61406
+tag CREDIT 1 stream u32 one
+tag CREDIT 2 gen u32 one
+tag CREDIT 3 limit u64 one
+tag SEEK 1 stream u32 one
+tag SEEK 2 ms u32 one
+tag SEEK 3 gen u32 one
+tag SEEKED 1 stream u32 one
+tag SEEKED 2 gen u32 one
+tag SEEKED 3 startSample u64 one
+tag END 1 stream u32 one
+tag END 2 gen u32 one
+tag END 3 status END_STATUS one
+tag END 4 reason str one 32
+tag CLOSE 1 stream u32 one
+tag LYRICS_GET 1 key u64 one
+tag LYRICS 1 key u64 one
+tag LYRICS 2 synced bool one
+tag LYRICS 3 rtl bool one
+tag LYRICS 4 text bytes one 15360
+tag LYRICS 5 none bool one
+tag ART_GET 1 art str one 64
+tag ART_GET 2 px u16 one 1024
+tag ART_GET 3 offset u32 one 3937428
+tag ART_DATA 1 art str one 64
+tag ART_DATA 2 total u32 one 3937428
+tag ART_DATA 3 offset u32 one 3937428
+tag ART_DATA 4 data bytes one 57344
+tag ART_DATA 5 last bool one
+tag PLAY_EVENT 1 key u64 one
+tag PLAY_EVENT 2 kind EVENT_KIND one
+tag PLAY_EVENT 3 positionMs u32 one
+tag PLAY_EVENT 4 playedMs u32 one
+tag PLAY_EVENT 5 unixS i64 one
+tag PLAY_EVENT 6 event u32 one
+tag EVENT_ACK 1 upTo u32 one
+tag FILE_OPEN 1 path str one 128
+tag FILE_OPEN 2 mode FILE_MODE one
+tag FILE_OPEN 3 reserve u64 one
+tag FILE_OPEN.reply 1 size u64 one
+tag FILE_RENAME 1 from str one 128
+tag FILE_RENAME 2 to str one 128
+tag FILE_UNLINK 1 path str one 128
+tag FILE_MKDIR 1 path str one 128
+tag FILE_SYNC 1 path str one 128
+tag FILE_LIST 1 path str one 128
+tag FILE_LIST 2 offset u32 one
+tag FILE_LIST.reply 1 entry Entry list:200
+tag FILE_LIST.reply 2 more bool one
+tag Entry 1 name str one 64
+tag Entry 2 size u64 one
+tag Entry 3 dir bool one
+tag FILE_STAT 1 path str one 128
+tag FILE_STAT.reply 1 size u64 one
+tag FILE_STAT.reply 2 dir bool one
+tag FILE_STAT.reply 3 mtimeS i64 one
+tag STORE_PUT 1 name str one 32
+tag STORE_PUT 2 offset u32 one
+tag STORE_PUT 3 data bytes one 15360
+tag STORE_PUT 4 last bool one
+tag STORE_GET 1 name str one 32
+tag STORE_GET 2 offset u32 one
+tag STORE_GET.reply 1 data bytes one 15360
+tag STORE_GET.reply 2 total u32 one
+tag STORE_GET.reply 3 last bool one
+tag STORE_DEL 1 name str one 32
+tag NOTICE 1 title str one 32
+tag NOTICE 2 text str one 64
+tag STATUS 1 signedIn bool one
+tag STATUS 2 account str one 64
+tag STATUS 3 locked bool one
+tag STATUS 4 downloads u32 one
+tag STATUS 5 queued u32 one
+tag Manifest 1 id str one 12
+tag Manifest 2 name str one 24
+tag Manifest 3 version u32 one
+tag Manifest 4 versionText str one 24
+tag Manifest 5 major u8 one
+tag Manifest 6 minor u8 one
+tag Manifest 7 minImage u32 one
+tag Manifest 8 maxImage u32 one
+tag Manifest 9 board BOARD list:3
+tag Manifest 10 mbedtls str one 16
+tag Manifest 11 needsCard bool one
+tag Manifest 12 caps u32 one
+tag Manifest 13 loginHost str list:4 64
+tag Manifest 14 redirectPrefix str one 128
+tag Manifest 15 pivot Pivot list:8
+tag Manifest 16 setting Setting list:8
+tag Manifest 17 secret str list:8 32
+tag Manifest 18 memKb u32 one
+tag Manifest 19 storeKb u32 one
+tag Manifest 20 maxFileMb u32 one
+tag Manifest 21 cardFloorMb u32 one
+tag Manifest 22 conns u8 one
+tag Pivot 1 node str one 128
+tag Pivot 2 label str one 24
+tag Setting 1 key str one 16
+tag Setting 2 label str one 24
+tag Setting 3 choice str list:8 16
+tag Setting 4 initial u8 one 7
+tag error 1 code u8 one
+tag error 2 text str one 64

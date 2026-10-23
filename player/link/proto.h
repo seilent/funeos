@@ -35,6 +35,8 @@ struct Tag {
     const char* type;
     Kind kind;
     bool list;
+    uint32_t cap;
+    uint16_t count;
 };
 
 inline constexpr Const kConsts[] = {

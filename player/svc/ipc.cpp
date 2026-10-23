@@ -1,0 +1,496 @@
+#include "ipc.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include "../audio/src/eq.h"
+#include "../board/board.h"
+#include "manifest.h"
+
+namespace fd {
+
+namespace sp = svcproto;
+
+static_assert(sp::headerBytes == proto::headerBytes && sp::tlvHeaderBytes == proto::tlvHeaderBytes,
+              "svc frames use the link header");
+static_assert(sp::flagReply == proto::flagReply && sp::flagError == proto::flagError &&
+                  sp::flagWant == proto::flagWant && sp::flagReserved == proto::flagReserved,
+              "svc frames use the link flags");
+static_assert(sp::maxPayload + sp::headerBytes == sp::dataMax, "data packet bound");
+static_assert(sp::controlMax <= sp::dataMax && sp::dataMax <= 65535, "packets fit the u16 length");
+static_assert(sp::artMaxBytes == (int64_t)board::kArtSourceBytes, "art cap is the art source cap");
+
+const LinkTable kSvcTable = {sp::kTags, sp::kTagCount, sp::kEnums, sp::kEnumCount,
+                             sp::kMsgs, sp::kMsgCount, sp::msg::HELLO, (uint64_t)sp::magic};
+
+namespace {
+
+uint32_t le16(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
+
+bool sent_by(const proto::Msg* m, bool helper)
+{
+    std::string_view d = m->dir;
+    return d == "both" || d == (helper ? "helper" : "funeos");
+}
+
+SvcFault values(uint8_t type, const LinkBody& b)
+{
+    switch (type) {
+    case sp::msg::OPENED: {
+        uint32_t rate = (uint32_t)b.u("rate");
+        if (b.has("rate") && !svc_rate_ok(rate))
+            return SvcFault::Value;
+        if (b.has("lengthSamples") && (!b.has("rate") || !svc_samples_ok(b.u("lengthSamples"), rate)))
+            return SvcFault::Value;
+        return SvcFault::None;
+    }
+    case sp::msg::TRACKS:
+        for (const LinkField* t : b.all("track"))
+            for (const LinkField& f : t->rec)
+                if (f.def && !strcmp(f.def->field, "rate") && !svc_rate_ok((uint32_t)f.u))
+                    return SvcFault::Value;
+        return SvcFault::None;
+    case sp::msg::ART_DATA: {
+        const LinkField* d = b.get("data");
+        uint64_t end = b.u("offset") + (d ? d->s.size() : 0);
+        return end > b.u("total") ? SvcFault::Value : SvcFault::None;
+    }
+    default:
+        return SvcFault::None;
+    }
+}
+
+}
+
+const char* svc_fault_name(SvcFault f)
+{
+    switch (f) {
+    case SvcFault::None:
+        return "none";
+    case SvcFault::Short:
+        return "short";
+    case SvcFault::Oversize:
+        return "oversize";
+    case SvcFault::Length:
+        return "length";
+    case SvcFault::ReservedFlags:
+        return "reservedFlags";
+    case SvcFault::Socket:
+        return "socket";
+    case SvcFault::Direction:
+        return "direction";
+    case SvcFault::Codec:
+        return "codec";
+    case SvcFault::Magic:
+        return "magic";
+    case SvcFault::Major:
+        return "major";
+    case SvcFault::Cap:
+        return "cap";
+    case SvcFault::Text:
+        return "text";
+    case SvcFault::Value:
+        return "value";
+    case SvcFault::Rights:
+        return "rights";
+    case SvcFault::Rate:
+        return "rate";
+    case SvcFault::Unasked:
+        return "unasked";
+    }
+    return "?";
+}
+
+bool svc_data_msg(uint8_t type)
+{
+    return type == sp::msg::DATA || type == sp::msg::CREDIT || type == sp::msg::ART_DATA;
+}
+
+bool svc_file_msg(uint8_t type) { return type >= sp::msg::FILE_OPEN && type <= sp::msg::FILE_STAT; }
+
+bool svc_text_ok(std::string_view s)
+{
+    static const uint32_t kMin[] = {0, 0x80, 0x800, 0x10000};
+    const unsigned char* p = (const unsigned char*)s.data();
+    const unsigned char* e = p + s.size();
+    while (p < e) {
+        uint32_t c = *p++;
+        int n = c < 0x80 ? 0 : c >= 0xc2 && c < 0xe0 ? 1 : c >= 0xe0 && c < 0xf0 ? 2 : c >= 0xf0 && c < 0xf5 ? 3 : -1;
+        if (n < 0 || e - p < n)
+            return false;
+        if (n)
+            c &= 0x3fu >> n;
+        for (int k = 0; k < n; k++) {
+            if ((*p & 0xc0) != 0x80)
+                return false;
+            c = c << 6 | (*p++ & 0x3f);
+        }
+        if (c < kMin[n] || c > 0x10ffff || (c >= 0xd800 && c < 0xe000))
+            return false;
+        if (c < 0x20 || (c >= 0x7f && c < 0xa0) || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) ||
+            (c >= 0x2066 && c <= 0x2069) || c == 0xfeff)
+            return false;
+    }
+    return true;
+}
+
+bool svc_rate_ok(uint32_t rate)
+{
+    for (uint32_t r : fa::kEqRateList)
+        if (r == rate)
+            return true;
+    return false;
+}
+
+bool svc_samples_ok(uint64_t samples, uint32_t rate)
+{
+    return svc_rate_ok(rate) && samples <= (uint64_t)rate * (uint64_t)sp::maxTrackS;
+}
+
+SvcFault svc_caps(const std::vector<LinkField>& fields)
+{
+    uint16_t seen[sp::kTagCount] = {};
+    int unknown = 0;
+    for (const LinkField& f : fields) {
+        const proto::Tag* t = f.def;
+        if (!t) {
+            if (++unknown > sp::unknownMax)
+                return SvcFault::Cap;
+            continue;
+        }
+        if (t < sp::kTags || t >= sp::kTags + sp::kTagCount)
+            return SvcFault::Codec;
+        if (t->list && t->count && ++seen[t - sp::kTags] > t->count)
+            return SvcFault::Cap;
+        switch (t->kind) {
+        case proto::Kind::Str:
+            if (t->cap && f.s.size() > t->cap)
+                return SvcFault::Cap;
+            if (!svc_text_ok(f.s))
+                return SvcFault::Text;
+            break;
+        case proto::Kind::Bytes:
+            if (t->cap && f.s.size() > t->cap)
+                return SvcFault::Cap;
+            break;
+        case proto::Kind::U8:
+        case proto::Kind::U16:
+        case proto::Kind::U32:
+        case proto::Kind::U64:
+            if (t->cap && f.u > t->cap)
+                return SvcFault::Cap;
+            break;
+        case proto::Kind::Rec: {
+            SvcFault r = svc_caps(f.rec);
+            if (r != SvcFault::None)
+                return r;
+            break;
+        }
+        default:
+            break;
+        }
+    }
+    return SvcFault::None;
+}
+
+SvcFault svc_parse(SvcSocket sock, bool from_helper, const uint8_t* p, size_t n, SvcMessage& out)
+{
+    out.known = true;
+    out.body.fields.clear();
+    if (n > (size_t)(sock == SvcSocket::Data ? sp::dataMax : sp::controlMax))
+        return SvcFault::Oversize;
+    if (n < (size_t)sp::headerBytes)
+        return SvcFault::Short;
+    LinkFrame& f = out.frame;
+    f.len = (uint16_t)le16(p);
+    f.type = p[2];
+    f.flags = p[3];
+    f.seq = (uint16_t)le16(p + 4);
+    if (f.len != n - (size_t)sp::headerBytes)
+        return SvcFault::Length;
+    if (f.flags & sp::flagReserved)
+        return SvcFault::ReservedFlags;
+    f.body.assign(p + sp::headerBytes, p + n);
+    const proto::Msg* m = link_msg(kSvcTable, f.type);
+    if (!m) {
+        out.known = false;
+        return SvcFault::None;
+    }
+    if (svc_data_msg(f.type) != (sock == SvcSocket::Data))
+        return SvcFault::Socket;
+    bool reply = f.flags & (sp::flagReply | sp::flagError);
+    if (reply ? !sent_by(m, !from_helper) || std::string_view(m->mode) != "req" : !sent_by(m, from_helper))
+        return SvcFault::Direction;
+    LinkFault lf = link_decode_frame(kSvcTable, f, out.body);
+    if (lf == LinkFault::BadMagic)
+        return SvcFault::Magic;
+    if (lf != LinkFault::None)
+        return SvcFault::Codec;
+    SvcFault c = svc_caps(out.body.fields);
+    if (c != SvcFault::None)
+        return c;
+    if (from_helper && out.body.unknown_enum())
+        return SvcFault::Value;
+    return reply ? SvcFault::None : values(f.type, out.body);
+}
+
+std::vector<uint8_t> svc_packet(uint8_t type, uint8_t flags, uint16_t seq, const LinkWriter& body)
+{
+    return link_frame(type, flags, seq, body.data());
+}
+
+SvcFault svc_hello_check(const LinkBody& b, const SvcManifest& m, SvcHelloInfo& out)
+{
+    if (b.u("major", ~0ull) != (uint64_t)sp::major)
+        return SvcFault::Major;
+    if (!b.has("id") || !b.has("version") || !b.has("minor"))
+        return SvcFault::Value;
+    if (!svc_id_ok(b.str("id")) || b.str("id") != m.id || b.u("version") != m.version)
+        return SvcFault::Value;
+    out.id = b.str("id");
+    out.version = (uint32_t)b.u("version");
+    out.minor = (uint8_t)b.u("minor");
+    out.features = b.u("features");
+    return SvcFault::None;
+}
+
+std::vector<uint8_t> svc_formats()
+{
+    std::vector<uint8_t> out;
+    for (const proto::EnumValue& e : sp::kEnums)
+        if (!strcmp(e.kind, "FORMAT"))
+            out.push_back((uint8_t)e.value);
+    return out;
+}
+
+LinkWriter svc_hello_reply(const std::string& image, uint32_t image_seq, uint8_t board, uint64_t features)
+{
+    namespace t = sp::tag::HELLO_reply;
+    LinkWriter w;
+    w.u32(t::magic, (uint32_t)sp::magic)
+        .u8(t::major, (uint8_t)sp::major)
+        .u8(t::minor, (uint8_t)sp::minor)
+        .u64(t::features, features)
+        .str(t::image, image)
+        .u32(t::imageSeq, image_seq)
+        .u8(t::board, board);
+    for (uint8_t f : svc_formats())
+        w.u8(t::format, f);
+    return w;
+}
+
+bool SvcRates::over(std::deque<int64_t>& seen, int per_sec, int64_t now_ms)
+{
+    while (!seen.empty() && now_ms - seen.front() >= 1000)
+        seen.pop_front();
+    if ((int)seen.size() >= per_sec)
+        return true;
+    seen.push_back(now_ms);
+    return false;
+}
+
+SvcRates::Verdict SvcRates::strike(int64_t now_ms)
+{
+    while (!strikes_.empty() && now_ms - strikes_.front() >= sp::capWindowMs)
+        strikes_.pop_front();
+    strikes_.push_back(now_ms);
+    return (int)strikes_.size() >= sp::capStrikes ? Stop : Drop;
+}
+
+SvcRates::Verdict SvcRates::check(uint8_t type, int64_t now_ms)
+{
+    bool hit = false;
+    switch (type) {
+    case sp::msg::NOTICE:
+        hit = noticed_ && now_ms - notice_at_ < sp::noticeGapMs;
+        if (!hit) {
+            noticed_ = true;
+            notice_at_ = now_ms;
+        }
+        break;
+    case sp::msg::NET_HOLD:
+        hit = over(hold_, (int)sp::netHoldPerSec, now_ms);
+        break;
+    case sp::msg::STATUS:
+        hit = over(status_, (int)sp::statusPerSec, now_ms);
+        break;
+    case sp::msg::LOGIN_STATE:
+        hit = over(login_, (int)sp::loginStatePerSec, now_ms);
+        break;
+    default:
+        break;
+    }
+    return hit ? strike(now_ms) : Pass;
+}
+
+SvcChannel::SvcChannel(int fd, SvcSocket kind, SvcShared& shared) : fd_(fd), kind_(kind), shared_(shared)
+{
+    buf_.resize((size_t)(kind == SvcSocket::Data ? sp::dataMax : sp::controlMax) + 1);
+}
+
+SvcChannel::~SvcChannel()
+{
+    for (Out& o : out_)
+        if (o.fd >= 0)
+            ::close(o.fd);
+    if (fd_ >= 0)
+        ::close(fd_);
+}
+
+bool SvcChannel::enqueue(std::vector<uint8_t> packet, int pass_fd)
+{
+    size_t cap = (size_t)(kind_ == SvcSocket::Data ? sp::dataMax : sp::controlMax);
+    std::lock_guard<std::mutex> l(mu_);
+    if (broken_ || packet.size() < (size_t)sp::headerBytes || packet.size() > cap ||
+        queued_ + packet.size() > (size_t)sp::queueBytes) {
+        if (pass_fd >= 0)
+            ::close(pass_fd);
+        return false;
+    }
+    if ((packet[3] & sp::flagReply) && svc_file_msg(packet[2]) && (int)le16(packet.data() + 4) == file_seq_)
+        file_seq_ = -1;
+    if (packet[2] == sp::msg::ART_GET && !(packet[3] & (sp::flagReply | sp::flagError)))
+        shared_.art_asks++;
+    queued_ += packet.size();
+    out_.push_back(Out{std::move(packet), pass_fd});
+    return true;
+}
+
+bool SvcChannel::flush()
+{
+    std::deque<Out> work;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (broken_)
+            return false;
+        work.swap(out_);
+    }
+    size_t sent = 0;
+    bool bad = false;
+    while (!work.empty()) {
+        Out& o = work.front();
+        iovec io{o.bytes.data(), o.bytes.size()};
+        msghdr m{};
+        m.msg_iov = &io;
+        m.msg_iovlen = 1;
+        alignas(cmsghdr) char ctl[CMSG_SPACE(sizeof(int))];
+        if (o.fd >= 0) {
+            memset(ctl, 0, sizeof ctl);
+            m.msg_control = ctl;
+            m.msg_controllen = sizeof ctl;
+            cmsghdr* c = CMSG_FIRSTHDR(&m);
+            c->cmsg_level = SOL_SOCKET;
+            c->cmsg_type = SCM_RIGHTS;
+            c->cmsg_len = CMSG_LEN(sizeof(int));
+            memcpy(CMSG_DATA(c), &o.fd, sizeof(int));
+        }
+        ssize_t r = sendmsg(fd_, &m, MSG_DONTWAIT | MSG_NOSIGNAL);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r < 0) {
+            bad = errno != EAGAIN && errno != EWOULDBLOCK;
+            break;
+        }
+        if (o.fd >= 0)
+            ::close(o.fd);
+        sent += o.bytes.size();
+        work.pop_front();
+    }
+    std::lock_guard<std::mutex> l(mu_);
+    queued_ -= sent;
+    while (!work.empty()) {
+        out_.push_front(std::move(work.back()));
+        work.pop_back();
+    }
+    if (bad)
+        broken_ = true;
+    return !bad;
+}
+
+bool SvcChannel::want_write() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return !out_.empty();
+}
+
+size_t SvcChannel::queued() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return queued_;
+}
+
+SvcRead SvcChannel::read(int64_t now_ms, SvcBudget& budget, std::vector<SvcMessage>& out)
+{
+    SvcRead r;
+    auto fault = [&](SvcFault f) {
+        r.why = f;
+        if (++faults_ >= sp::faultStop)
+            r.stop = true;
+    };
+    while (!r.stop && budget.packets > 0 && budget.bytes > 0) {
+        iovec io{buf_.data(), buf_.size()};
+        msghdr m{};
+        m.msg_iov = &io;
+        m.msg_iovlen = 1;
+        ssize_t n = recvmsg(fd_, &m, MSG_DONTWAIT);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n < 0) {
+            r.hup = errno != EAGAIN && errno != EWOULDBLOCK;
+            break;
+        }
+        if (n == 0) {
+            r.hup = true;
+            break;
+        }
+        r.packets++;
+        r.bytes += (size_t)n;
+        budget.packets--;
+        budget.bytes -= std::min(budget.bytes, (size_t)n);
+        if (m.msg_flags & MSG_CTRUNC) {
+            fault(SvcFault::Rights);
+            continue;
+        }
+        SvcMessage msg;
+        SvcFault f = (m.msg_flags & MSG_TRUNC) ? SvcFault::Oversize
+                                               : svc_parse(kind_, true, buf_.data(), (size_t)n, msg);
+        if (f != SvcFault::None) {
+            fault(f);
+            continue;
+        }
+        if (!msg.known)
+            continue;
+        if (msg.frame.type == sp::msg::ART_DATA || msg.frame.type == sp::msg::ART_GET) {
+            int asks = shared_.art_asks.load();
+            while (asks > 0 && !shared_.art_asks.compare_exchange_weak(asks, asks - 1))
+                ;
+            if (asks <= 0) {
+                fault(SvcFault::Unasked);
+                continue;
+            }
+        }
+        SvcRates::Verdict v = rates_.check(msg.frame.type, now_ms);
+        bool request = !(msg.frame.flags & (sp::flagReply | sp::flagError));
+        if (v == SvcRates::Pass && request && svc_file_msg(msg.frame.type)) {
+            std::lock_guard<std::mutex> l(mu_);
+            if (file_seq_ >= 0)
+                v = rates_.strike(now_ms);
+            else
+                file_seq_ = msg.frame.seq;
+        }
+        if (v == SvcRates::Stop) {
+            r.stop = true;
+            r.why = SvcFault::Rate;
+            break;
+        }
+        if (v == SvcRates::Drop)
+            continue;
+        out.push_back(std::move(msg));
+    }
+    return r;
+}
+
+}

@@ -1,0 +1,296 @@
+#include "manifest.h"
+
+#include <algorithm>
+#include <cstring>
+
+#include "../net/url.h"
+#include "ipc.h"
+
+namespace fd {
+
+namespace sp = svcproto;
+
+namespace {
+
+bool word_ok(std::string_view s, size_t max, bool under)
+{
+    if (s.empty() || s.size() > max)
+        return false;
+    for (char c : s)
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (under && c == '_')))
+            return false;
+    return true;
+}
+
+bool host_ok(const std::string& h)
+{
+    if (h.empty() || h.find('.') == std::string::npos || h.find("..") != std::string::npos)
+        return false;
+    for (char c : h)
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.'))
+            return false;
+    if (h.front() == '.' || h.front() == '-' || h.back() == '.' || h.back() == '-')
+        return false;
+    uint32_t a;
+    return !ipv4_parse(h, a);
+}
+
+bool https_ok(const std::string& s, Url& u)
+{
+    return s.compare(0, 8, "https://") == 0 && url_parse(s, u) && u.tls() && u.port == 443 && host_ok(u.host);
+}
+
+std::vector<std::string> segments(const std::string& target)
+{
+    std::string path = target.substr(0, target.find('?'));
+    std::vector<std::string> out;
+    size_t at = 1;
+    while (at <= path.size()) {
+        size_t k = path.find('/', at);
+        if (k == std::string::npos)
+            k = path.size();
+        out.push_back(path.substr(at, k - at));
+        at = k + 1;
+    }
+    while (!out.empty() && out.back().empty())
+        out.pop_back();
+    return out;
+}
+
+uint32_t known_caps()
+{
+    uint32_t m = 0;
+    for (const proto::EnumValue& e : sp::kEnums)
+        if (!strcmp(e.kind, "CAP"))
+            m |= 1u << e.value;
+    return m;
+}
+
+template <class T>
+bool unique(const std::vector<T>& v)
+{
+    for (size_t i = 0; i < v.size(); i++)
+        for (size_t k = i + 1; k < v.size(); k++)
+            if (v[i] == v[k])
+                return false;
+    return true;
+}
+
+}
+
+const char* svc_manifest_error_name(SvcManifestError e)
+{
+    switch (e) {
+    case SvcManifestError::None:
+        return "none";
+    case SvcManifestError::Size:
+        return "size";
+    case SvcManifestError::Codec:
+        return "codec";
+    case SvcManifestError::Caps:
+        return "caps";
+    case SvcManifestError::Missing:
+        return "missing";
+    case SvcManifestError::Id:
+        return "id";
+    case SvcManifestError::Version:
+        return "version";
+    case SvcManifestError::Board:
+        return "board";
+    case SvcManifestError::Host:
+        return "host";
+    case SvcManifestError::Redirect:
+        return "redirect";
+    case SvcManifestError::Pivot:
+        return "pivot";
+    case SvcManifestError::Setting:
+        return "setting";
+    case SvcManifestError::Secret:
+        return "secret";
+    case SvcManifestError::Proto:
+        return "proto";
+    case SvcManifestError::Band:
+        return "band";
+    case SvcManifestError::Capability:
+        return "capability";
+    }
+    return "?";
+}
+
+bool svc_id_ok(std::string_view id) { return word_ok(id, 12, false); }
+
+SvcManifestError svc_manifest_parse(const uint8_t* p, size_t n, SvcManifest& out)
+{
+    using E = SvcManifestError;
+    out = SvcManifest();
+    if (n > (size_t)sp::manifestMax)
+        return E::Size;
+    LinkBody b;
+    if (link_decode(kSvcTable, "Manifest", p, n, b.fields) != LinkFault::None)
+        return E::Codec;
+    if (svc_caps(b.fields) != SvcFault::None)
+        return E::Caps;
+    for (const char* f : {"id", "name", "version", "major", "minor", "memKb", "storeKb", "maxFileMb"})
+        if (!b.has(f))
+            return E::Missing;
+    SvcManifest m;
+    m.id = b.str("id");
+    if (!svc_id_ok(m.id))
+        return E::Id;
+    m.name = b.str("name");
+    m.version = (uint32_t)b.u("version");
+    m.version_text = b.str("versionText");
+    if (m.name.empty())
+        return E::Missing;
+    if (!m.version)
+        return E::Version;
+    m.major = (uint8_t)b.u("major");
+    m.minor = (uint8_t)b.u("minor");
+    m.min_image = (uint32_t)b.u("minImage");
+    m.max_image = (uint32_t)b.u("maxImage");
+    if (m.max_image && m.min_image > m.max_image)
+        return E::Version;
+    for (const LinkField* f : b.all("board"))
+        if (f->known)
+            m.boards.push_back((uint8_t)f->u);
+    if (m.boards.empty() || !unique(m.boards))
+        return E::Board;
+    m.mbedtls = b.str("mbedtls");
+    m.needs_card = b.u("needsCard");
+    m.caps = (uint32_t)b.u("caps");
+    if (m.caps & ~known_caps())
+        return E::Capability;
+    for (const LinkField* f : b.all("loginHost"))
+        m.login_hosts.push_back(f->s);
+    for (const std::string& h : m.login_hosts)
+        if (!host_ok(h))
+            return E::Host;
+    if (!unique(m.login_hosts) ||
+        ((m.can(sp::val::CAP::loginDeviceCode) || m.can(sp::val::CAP::loginPkce)) && m.login_hosts.empty()))
+        return E::Host;
+    if (b.has("redirectPrefix")) {
+        Url u;
+        if (!https_ok(b.str("redirectPrefix"), u) || u.target.find('?') != std::string::npos || segments(u.target).empty())
+            return E::Redirect;
+        m.redirect_prefix = u.text();
+    }
+    if (m.can(sp::val::CAP::loginPkce) && m.redirect_prefix.empty())
+        return E::Redirect;
+    for (const LinkField* f : b.all("pivot")) {
+        LinkBody r{f->rec};
+        SvcPivot v{r.str("node"), r.str("label")};
+        if (v.node.empty() || v.label.empty())
+            return E::Pivot;
+        m.pivots.push_back(std::move(v));
+    }
+    for (const LinkField* f : b.all("setting")) {
+        LinkBody r{f->rec};
+        SvcSetting s;
+        s.key = r.str("key");
+        s.label = r.str("label");
+        for (const LinkField* c : r.all("choice"))
+            s.choices.push_back(c->s);
+        s.initial = (uint8_t)r.u("initial");
+        bool empty = std::any_of(s.choices.begin(), s.choices.end(), [](const std::string& c) { return c.empty(); });
+        if (!word_ok(s.key, 16, false) || s.label.empty() || s.choices.empty() || empty || !unique(s.choices) ||
+            (size_t)s.initial >= s.choices.size())
+            return E::Setting;
+        for (const SvcSetting& o : m.settings)
+            if (o.key == s.key)
+                return E::Setting;
+        m.settings.push_back(std::move(s));
+    }
+    for (const LinkField* f : b.all("secret")) {
+        if (!word_ok(f->s, 32, true))
+            return E::Secret;
+        m.secrets.push_back(f->s);
+    }
+    if (!unique(m.secrets))
+        return E::Secret;
+    m.mem_kb = std::min((uint32_t)b.u("memKb"), (uint32_t)sp::memKbMax);
+    m.store_kb = std::min((uint32_t)b.u("storeKb"), (uint32_t)sp::storeKbMax);
+    m.max_file_mb = std::min((uint32_t)b.u("maxFileMb"), (uint32_t)sp::maxFileMbMax);
+    m.card_floor_mb = std::max((uint32_t)b.u("cardFloorMb"), (uint32_t)sp::cardFloorMbMin);
+    m.conns = (uint8_t)std::min(b.u("conns"), (uint64_t)sp::connsMax);
+    if (!m.mem_kb)
+        return E::Missing;
+    out = std::move(m);
+    return E::None;
+}
+
+SvcManifestError svc_manifest_fits(const SvcManifest& m, uint8_t board, uint32_t image_seq, bool dev_image)
+{
+    if (m.major != (uint8_t)sp::major)
+        return SvcManifestError::Proto;
+    if (std::find(m.boards.begin(), m.boards.end(), board) == m.boards.end())
+        return SvcManifestError::Board;
+    if (!dev_image && ((m.min_image && image_seq < m.min_image) || (m.max_image && image_seq > m.max_image)))
+        return SvcManifestError::Band;
+    return SvcManifestError::None;
+}
+
+LinkWriter svc_manifest_write(const SvcManifest& m)
+{
+    namespace t = sp::tag::Manifest;
+    LinkWriter w;
+    w.str(t::id, m.id).str(t::name, m.name).u32(t::version, m.version);
+    if (!m.version_text.empty())
+        w.str(t::versionText, m.version_text);
+    w.u8(t::major, m.major).u8(t::minor, m.minor);
+    if (m.min_image)
+        w.u32(t::minImage, m.min_image);
+    if (m.max_image)
+        w.u32(t::maxImage, m.max_image);
+    for (uint8_t b : m.boards)
+        w.u8(t::board, b);
+    if (!m.mbedtls.empty())
+        w.str(t::mbedtls, m.mbedtls);
+    if (m.needs_card)
+        w.flag(t::needsCard, true);
+    if (m.caps)
+        w.u32(t::caps, m.caps);
+    for (const std::string& h : m.login_hosts)
+        w.str(t::loginHost, h);
+    if (!m.redirect_prefix.empty())
+        w.str(t::redirectPrefix, m.redirect_prefix);
+    for (const SvcPivot& p : m.pivots) {
+        LinkWriter r;
+        r.str(sp::tag::Pivot::node, p.node).str(sp::tag::Pivot::label, p.label);
+        w.rec(t::pivot, r);
+    }
+    for (const SvcSetting& s : m.settings) {
+        LinkWriter r;
+        r.str(sp::tag::Setting::key, s.key).str(sp::tag::Setting::label, s.label);
+        for (const std::string& c : s.choices)
+            r.str(sp::tag::Setting::choice, c);
+        r.u8(sp::tag::Setting::initial, s.initial);
+        w.rec(t::setting, r);
+    }
+    for (const std::string& s : m.secrets)
+        w.str(t::secret, s);
+    w.u32(t::memKb, m.mem_kb).u32(t::storeKb, m.store_kb);
+    w.u32(t::maxFileMb, m.max_file_mb);
+    if (m.card_floor_mb)
+        w.u32(t::cardFloorMb, m.card_floor_mb);
+    if (m.conns)
+        w.u8(t::conns, m.conns);
+    return w;
+}
+
+bool svc_login_url_ok(const SvcManifest& m, const std::string& url)
+{
+    Url u;
+    return https_ok(url, u) && std::find(m.login_hosts.begin(), m.login_hosts.end(), u.host) != m.login_hosts.end();
+}
+
+bool svc_redirect_ok(const SvcManifest& m, const std::string& url)
+{
+    Url p, u;
+    if (m.redirect_prefix.empty() || !url_parse(m.redirect_prefix, p) || !https_ok(url, u) || u.host != p.host ||
+        u.port != p.port)
+        return false;
+    std::vector<std::string> want = segments(p.target), got = segments(u.target);
+    return got.size() >= want.size() && std::equal(want.begin(), want.end(), got.begin());
+}
+
+}

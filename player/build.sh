@@ -209,7 +209,8 @@ flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/in
 cflags=(-O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
 net_src=(net/clock.cpp net/sntp.cpp net/url.cpp net/dns.cpp net/http.cpp net/net.cpp core/json.cpp)
 mflags=(-I"$mbt_dir/include" "-DMBEDTLS_CONFIG_FILE=\"$here/net/mbedtls_config.h\"" -DFD_GCM_LARGE=$gcm_large)
-((net)) && lib+=("${net_src[@]}")
+((net)) && lib+=("${net_src[@]}" svc/ipc.cpp svc/manifest.cpp) && tests+=(tests/svc_test.cpp tests/svc_fuzz.cpp) &&
+    tools+=(tools/svcprobe.cpp)
 
 audio() {
     local target=$1 a=$aout/$1/obj s
@@ -355,6 +356,7 @@ compile() {
     pool binary "$dir/funeos-gfxbench" "$cxx" "$@" "$ob/tools_gfxbench.cpp.o" "$ob"/gfx_{canvas,compose,present,warp}.cpp.o \
         "$ob/core_curves.cpp.o" -lpthread
     pool binary "$dir/funeos-flipprobe" "$cxx" "$@" "$ob/tools_flipprobe.cpp.o"
+    ((net)) && pool binary "$dir/funeos-svcprobe" "$cxx" "$@" "$ob/tools_svcprobe.cpp.o"
     drain
 }
 
@@ -386,6 +388,7 @@ build_mips() {
         "$out/mips/funeos-btcheck" "$out/mips/funeos-bipcheck" "$out/mips/funeos-fbprobe" "$out/mips/funeos-fbband" \
         "$out/mips/funeos-fbmsg" "$out/mips/funeos-fatck" "$out/mips/funeos-gfxbench" \
         "$out/mips/funeos-flipprobe"
+    ((net)) && "$bin/mipsel-linux-strip" "$out/mips/funeos-svcprobe"
     echo "build.sh: $out/mips/funeos $(stat -c %s "$out/mips/funeos") bytes"
 }
 

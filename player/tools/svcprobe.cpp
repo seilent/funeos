@@ -1,0 +1,293 @@
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <grp.h>
+#include <string>
+#include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <vector>
+
+namespace {
+
+constexpr uid_t kUid = 1020;
+
+void say(const char* name, int rc, int err)
+{
+    if (rc >= 0)
+        printf("svcprobe %s ok\n", name);
+    else
+        printf("svcprobe %s %s\n", name, strerror(err));
+    fflush(stdout);
+}
+
+int open_exe() { return open("/proc/self/exe", O_RDONLY | O_CLOEXEC); }
+
+int run_child(const char* name, int (*body)(int), int arg)
+{
+    fflush(stdout);
+    pid_t p = fork();
+    if (p == 0)
+        _exit(body(arg));
+    int st = 0;
+    if (p < 0 || waitpid(p, &st, 0) != p) {
+        say(name, -1, errno);
+        return -1;
+    }
+    int code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+    printf("svcprobe %s exit %d\n", name, code);
+    fflush(stdout);
+    return code;
+}
+
+char* const* child_argv(const char* mode)
+{
+    static char a0[] = "funeos-svcprobe";
+    static char m[16];
+    snprintf(m, sizeof m, "%s", mode);
+    static char* argv[] = {a0, m, nullptr};
+    return argv;
+}
+
+char* const kEnv[] = {nullptr};
+
+int exec_at(int fd, const char* mode)
+{
+    syscall(SYS_execveat, fd, "", child_argv(mode), kEnv, AT_EMPTY_PATH);
+    printf("svcprobe execveat-in-child %s\n", strerror(errno));
+    return 127;
+}
+
+int child_execveat_file(int) { return exec_at(open_exe(), "exe"); }
+
+int child_fexecve_file(int)
+{
+    int fd = open_exe();
+    fexecve(fd, child_argv("exe"), kEnv);
+    printf("svcprobe fexecve-in-child %s\n", strerror(errno));
+    return 127;
+}
+
+int child_execveat_memfd(int fd) { return exec_at(fd, "exe"); }
+
+int child_drop(int)
+{
+    int fd = open_exe();
+    if (setgroups(0, nullptr) != 0 || setresgid(kUid, kUid, kUid) != 0 || setresuid(kUid, kUid, kUid) != 0)
+        return 120;
+    uid_t r, e, s;
+    if (getresuid(&r, &e, &s) != 0 || r != kUid || e != kUid || s != kUid)
+        return 121;
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0)
+        return 122;
+    return exec_at(fd, "view");
+}
+
+int child_limits(int)
+{
+    struct L {
+        int what;
+        rlim_t v;
+        const char* name;
+    } ls[] = {{RLIMIT_AS, 24u << 20, "rlimit-as"},         {RLIMIT_FSIZE, 1024u << 20, "rlimit-fsize"},
+              {RLIMIT_NOFILE, 64, "rlimit-nofile"},        {RLIMIT_NPROC, 8, "rlimit-nproc"},
+              {RLIMIT_MEMLOCK, 0, "rlimit-memlock"},       {RLIMIT_MSGQUEUE, 0, "rlimit-msgqueue"},
+              {RLIMIT_CORE, 0, "rlimit-core"}};
+    for (const L& l : ls) {
+        rlimit v{l.v, l.v};
+        say(l.name, setrlimit(l.what, &v), errno);
+    }
+    void* big = mmap(nullptr, 32u << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    printf("svcprobe rlimit-as-32mib-map %s\n", big == MAP_FAILED ? "refused" : "allowed");
+    int fd = open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
+    say("oom-score-adj-500", fd >= 0 && write(fd, "500", 3) == 3 ? 0 : -1, errno);
+    say("set-dumpable-0", prctl(PR_SET_DUMPABLE, 0, 0, 0, 0), errno);
+    say("set-name", prctl(PR_SET_NAME, "funeos-svcdemo", 0, 0, 0), errno);
+    fflush(stdout);
+    return 0;
+}
+
+void seqpacket()
+{
+    int sv[2];
+    int rc = socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, sv);
+    say("seqpacket-nonblock-cloexec", rc, errno);
+    if (rc != 0)
+        return;
+    int pfd[2];
+    if (pipe(pfd) != 0)
+        return;
+    char b = 'x';
+    iovec io{&b, 1};
+    msghdr m{};
+    m.msg_iov = &io;
+    m.msg_iovlen = 1;
+    alignas(cmsghdr) char ctl[CMSG_SPACE(sizeof(int))] = {};
+    m.msg_control = ctl;
+    m.msg_controllen = sizeof ctl;
+    cmsghdr* h = CMSG_FIRSTHDR(&m);
+    h->cmsg_level = SOL_SOCKET;
+    h->cmsg_type = SCM_RIGHTS;
+    h->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(h), &pfd[1], sizeof(int));
+    say("seqpacket-scm-rights-send", sendmsg(sv[0], &m, MSG_DONTWAIT | MSG_NOSIGNAL) == 1 ? 0 : -1, errno);
+    close(pfd[1]);
+    msghdr r{};
+    char got = 0;
+    iovec ri{&got, 1};
+    r.msg_iov = &ri;
+    r.msg_iovlen = 1;
+    ssize_t n = recvmsg(sv[1], &r, MSG_DONTWAIT);
+    char e = 0;
+    ssize_t eof = read(pfd[0], &e, 1);
+    printf("svcprobe seqpacket-recv-no-control bytes %zd ctrunc %d pipe-writer-closed %d\n", n,
+           (r.msg_flags & MSG_CTRUNC) ? 1 : 0, eof == 0 ? 1 : 0);
+    char big[70000] = {};
+    ssize_t s = send(sv[0], big, 61440, MSG_DONTWAIT | MSG_NOSIGNAL);
+    printf("svcprobe seqpacket-61440-send %zd\n", s);
+    int qlen = 0;
+    while (send(sv[0], "y", 1, MSG_DONTWAIT | MSG_NOSIGNAL) == 1 && qlen < 1000)
+        qlen++;
+    printf("svcprobe seqpacket-queue-small-packets %d %s\n", qlen, strerror(errno));
+    fflush(stdout);
+    close(sv[0]);
+    close(sv[1]);
+    close(pfd[0]);
+}
+
+void probe()
+{
+    printf("svcprobe uid %d pid %d\n", (int)getuid(), (int)getpid());
+#ifdef SYS_close_range
+    say("close-range", (int)syscall(SYS_close_range, 1000, 1001, 0), errno);
+#else
+    printf("svcprobe close-range not in the headers\n");
+#endif
+    run_child("execveat-file", child_execveat_file, 0);
+    run_child("fexecve-file", child_fexecve_file, 0);
+    int mfd = (int)syscall(SYS_memfd_create, "svcprobe", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    say("memfd-create", mfd, errno);
+    if (mfd >= 0) {
+        int src = open_exe();
+        char buf[65536];
+        ssize_t n;
+        size_t total = 0;
+        while (src >= 0 && (n = read(src, buf, sizeof buf)) > 0)
+            total += (size_t)write(mfd, buf, (size_t)n);
+        if (src >= 0)
+            close(src);
+        printf("svcprobe memfd-copied %zu\n", total);
+        say("memfd-seal", fcntl(mfd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL), errno);
+        printf("svcprobe memfd-seals 0x%x\n", fcntl(mfd, F_GET_SEALS));
+        fflush(stdout);
+        run_child("execveat-memfd", child_execveat_memfd, mfd);
+        close(mfd);
+    }
+    run_child("drop-1020-execveat", child_drop, 0);
+    run_child("limits", child_limits, 0);
+    seqpacket();
+}
+
+void access_line(const char* path, const char* what)
+{
+    bool r = access(path, R_OK) == 0, w = access(path, W_OK) == 0, x = access(path, X_OK) == 0;
+    if (r || w)
+        printf("svcprobe view %s %s%s%s %s\n", what, r ? "r" : "-", w ? "w" : "-", x ? "x" : "-", path);
+}
+
+void walk_dev(const std::string& dir, int depth)
+{
+    DIR* d = opendir(dir.c_str());
+    if (!d)
+        return;
+    while (dirent* e = readdir(d)) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+            continue;
+        std::string p = dir + "/" + e->d_name;
+        struct stat st;
+        if (lstat(p.c_str(), &st) != 0)
+            continue;
+        if (S_ISDIR(st.st_mode) && depth < 3)
+            walk_dev(p, depth + 1);
+        else if (S_ISCHR(st.st_mode) || S_ISBLK(st.st_mode))
+            access_line(p.c_str(), "node");
+    }
+    closedir(d);
+}
+
+void sockets()
+{
+    FILE* f = fopen("/proc/net/unix", "re");
+    if (!f) {
+        printf("svcprobe view /proc/net/unix %s\n", strerror(errno));
+        return;
+    }
+    char line[512];
+    std::vector<std::string> seen;
+    while (fgets(line, sizeof line, f)) {
+        char path[256] = "";
+        unsigned type = 0, flags = 0;
+        if (sscanf(line, "%*s %*s %*s %x %x %*s %*s %255s", &flags, &type, path) < 3 || !path[0])
+            continue;
+        std::string p = path;
+        bool dup = false;
+        for (const std::string& s : seen)
+            dup |= s == p;
+        if (dup)
+            continue;
+        seen.push_back(p);
+        if (p[0] == '@') {
+            printf("svcprobe view socket abstract type %u %s\n", type, p.c_str());
+            continue;
+        }
+        bool w = access(p.c_str(), W_OK) == 0;
+        printf("svcprobe view socket %s type %u %s\n", p.c_str(), type, w ? "writable" : strerror(errno));
+    }
+    fclose(f);
+}
+
+void view()
+{
+    uid_t r, e, s;
+    getresuid(&r, &e, &s);
+    gid_t gr, ge, gs;
+    getresgid(&gr, &ge, &gs);
+    printf("svcprobe view uid %d %d %d gid %d %d %d groups %d nnp %d\n", (int)r, (int)e, (int)s, (int)gr, (int)ge,
+           (int)gs, getgroups(0, nullptr), prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0));
+    walk_dev("/dev", 0);
+    for (const char* p : {"/usr/data/mnt/sd_0", "/usr/data/mnt/sd_0/.funeos", "/usr/data", "/usr/data/funeos",
+                          "/usr/data/funeos/state.json", "/usr/data/funeos/settings.ini", "/usr/data/funeos/wifi",
+                          "/usr/data/bluetooth", "/usr/data/wpa_supplicant.conf", "/usr/data/wifi_network.txt",
+                          "/usr/data/user.ini", "/tmp", "/tmp/funeos", "/tmp/funeos/funeos.log", "/dev/shm", "/run",
+                          "/proc/1/environ", "/proc/1/maps", "/proc/1/cmdline", "/proc/kcore", "/proc/sysvipc/shm",
+                          "/sys/class/leds", "/sys/class/backlight", "/etc/shadow", "/etc/passwd"})
+        access_line(p, "path");
+    sockets();
+    fflush(stdout);
+}
+
+}
+
+int main(int argc, char** argv)
+{
+    if (argc > 1 && !strcmp(argv[1], "exe")) {
+        struct stat st;
+        int rc = stat("/proc/self/exe", &st);
+        printf("svcprobe child exe ino %llu rc %d uid %d\n", (unsigned long long)st.st_ino, rc, (int)getuid());
+        return 0;
+    }
+    if (argc > 1 && !strcmp(argv[1], "view")) {
+        view();
+        return 0;
+    }
+    probe();
+    return 0;
+}

@@ -40,18 +40,18 @@ size_t width(proto::Kind k)
     }
 }
 
-const proto::Tag* find_tag(std::string_view scope, uint8_t num)
+const proto::Tag* find_tag(const LinkTable& t, std::string_view scope, uint8_t num)
 {
-    for (const proto::Tag& t : proto::kTags)
-        if (t.num == num && scope == t.scope)
-            return &t;
+    for (int k = 0; k < t.tag_count; k++)
+        if (t.tags[k].num == num && scope == t.tags[k].scope)
+            return &t.tags[k];
     return nullptr;
 }
 
-bool enum_known(const char* kind, uint64_t v)
+bool enum_known(const LinkTable& t, const char* kind, uint64_t v)
 {
-    for (const proto::EnumValue& e : proto::kEnums)
-        if ((uint64_t)e.value == v && !strcmp(e.kind, kind))
+    for (int k = 0; k < t.enum_count; k++)
+        if ((uint64_t)t.enums[k].value == v && !strcmp(t.enums[k].kind, kind))
             return true;
     return false;
 }
@@ -65,6 +65,9 @@ bool any_unknown(const std::vector<LinkField>& fields)
 }
 
 }
+
+const LinkTable kLinkTable = {proto::kTags, proto::kTagCount, proto::kEnums, proto::kEnumCount,
+                              proto::kMsgs, proto::kMsgCount, proto::msg::HELLO, (uint64_t)proto::magic};
 
 const char* link_fault_name(LinkFault f)
 {
@@ -229,25 +232,35 @@ const char* link_err_text(uint8_t code)
     }
 }
 
-const proto::Msg* link_msg(uint8_t type)
+const proto::Msg* link_msg(uint8_t type) { return link_msg(kLinkTable, type); }
+
+const proto::Msg* link_msg(const LinkTable& t, uint8_t type)
 {
-    for (const proto::Msg& m : proto::kMsgs)
-        if (m.id == type)
-            return &m;
+    for (int k = 0; k < t.msg_count; k++)
+        if (t.msgs[k].id == type)
+            return &t.msgs[k];
     return nullptr;
 }
 
-std::string link_scope(uint8_t type, uint8_t flags)
+std::string link_scope(uint8_t type, uint8_t flags) { return link_scope(kLinkTable, type, flags); }
+
+std::string link_scope(const LinkTable& t, uint8_t type, uint8_t flags)
 {
     if (flags & proto::flagError)
         return "error";
-    const proto::Msg* m = link_msg(type);
+    const proto::Msg* m = link_msg(t, type);
     if (!m)
         return "";
     return flags & proto::flagReply ? std::string(m->name) + ".reply" : m->name;
 }
 
 LinkFault link_decode(std::string_view scope, const uint8_t* p, size_t n, std::vector<LinkField>& out)
+{
+    return link_decode(kLinkTable, scope, p, n, out);
+}
+
+LinkFault link_decode(const LinkTable& t, std::string_view scope, const uint8_t* p, size_t n,
+                      std::vector<LinkField>& out)
 {
     size_t at = 0;
     while (at < n) {
@@ -261,7 +274,7 @@ LinkFault link_decode(std::string_view scope, const uint8_t* p, size_t n, std::v
             return LinkFault::TlvOverrun;
         const uint8_t* v = p + at;
         at += len;
-        f.def = find_tag(scope, f.tag);
+        f.def = find_tag(t, scope, f.tag);
         if (!f.def) {
             f.s.assign((const char*)v, len);
             out.push_back(std::move(f));
@@ -283,7 +296,7 @@ LinkFault link_decode(std::string_view scope, const uint8_t* p, size_t n, std::v
             break;
         case proto::Kind::Enum:
             f.u = v[0];
-            f.known = enum_known(f.def->type, f.u);
+            f.known = enum_known(t, f.def->type, f.u);
             break;
         case proto::Kind::I32:
             f.i = (int32_t)(uint32_t)le(v, 4);
@@ -296,7 +309,7 @@ LinkFault link_decode(std::string_view scope, const uint8_t* p, size_t n, std::v
             f.s.assign((const char*)v, len);
             break;
         case proto::Kind::Rec: {
-            LinkFault r = link_decode(f.def->type, v, len, f.rec);
+            LinkFault r = link_decode(t, f.def->type, v, len, f.rec);
             if (r != LinkFault::None)
                 return r;
             break;
@@ -310,18 +323,20 @@ LinkFault link_decode(std::string_view scope, const uint8_t* p, size_t n, std::v
     return LinkFault::None;
 }
 
-LinkFault link_decode_frame(const LinkFrame& f, LinkBody& out)
+LinkFault link_decode_frame(const LinkFrame& f, LinkBody& out) { return link_decode_frame(kLinkTable, f, out); }
+
+LinkFault link_decode_frame(const LinkTable& t, const LinkFrame& f, LinkBody& out)
 {
     out.fields.clear();
     if ((f.flags & proto::flagError) && !(f.flags & proto::flagReply))
         return LinkFault::ErrorWithoutReply;
     bool reply = f.flags & (proto::flagReply | proto::flagError);
-    if (!link_msg(f.type) && !reply)
+    if (!link_msg(t, f.type) && !reply)
         return LinkFault::None;
-    LinkFault r = link_decode(link_scope(f.type, f.flags), f.body.data(), f.body.size(), out.fields);
+    LinkFault r = link_decode(t, link_scope(t, f.type, f.flags), f.body.data(), f.body.size(), out.fields);
     if (r != LinkFault::None)
         return r;
-    if (f.type == proto::msg::HELLO && !reply && out.u("magic", 0) != (uint64_t)proto::magic)
+    if (f.type == t.hello && !reply && out.u("magic", 0) != t.magic)
         return LinkFault::BadMagic;
     return LinkFault::None;
 }

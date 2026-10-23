@@ -642,8 +642,9 @@ inline constexpr Token kTokens[] = {
     {"gesture.edge", "16", "u", 1048576},
     {"gesture.edgeRight", "22", "u", 1441792},
     {"gesture.bottom", "14", "u", 917504},
+    {"homeWatermarkGap", "36", "u", 2359296},
 };
-inline constexpr int kTokenCount = 631;
+inline constexpr int kTokenCount = 632;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -1276,5 +1277,6 @@ inline constexpr int32_t gesture_swipe = (int32_t)kTokens[627].num;
 inline constexpr int32_t gesture_edge = (int32_t)kTokens[628].num;
 inline constexpr int32_t gesture_edgeRight = (int32_t)kTokens[629].num;
 inline constexpr int32_t gesture_bottom = (int32_t)kTokens[630].num;
+inline constexpr int32_t homeWatermarkGap = (int32_t)kTokens[631].num;
 
 }

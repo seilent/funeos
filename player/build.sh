@@ -187,7 +187,7 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp b
     sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
     ui/detail.cpp ui/eqpane.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp
     ui/keyboard.cpp ui/overlay.cpp ui/pages.cpp ui/pairpage.cpp ui/player.cpp ui/pledit.cpp ui/pulldown.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
-    ui/saver.cpp ui/settings.cpp ui/size.cpp ui/tiles.cpp ui/usbdacpage.cpp ui/wifipage.cpp
+    ui/saver.cpp ui/settings.cpp ui/size.cpp ui/streampage.cpp ui/tiles.cpp ui/usbdacpage.cpp ui/wifipage.cpp
     ui/linkset.cpp ui/rowdesc.cpp ui/backup.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
@@ -719,6 +719,10 @@ usbdac_list=(usbdac:500:host:none usbdac:500:host:connected usbdac:500:host:acti
     usbdac:500:settings:output usbdac:500:settings:output:bt usbdac:500:settings:output:np
     usbdac:500:settings:output:sheet usbdac:500:settings:output:sheet2)
 shot_list+=("${usbdac_list[@]}")
+stream_list=(stream:1000:rest stream:600:end stream:1500:page stream:150:press stream:0:fling stream:16:fling
+    stream:33:fling stream:50:fling stream:66:fling stream:100:fling stream:200:fling stream:600:fling stream:0:flingback
+    stream:33:flingback stream:100:flingback stream:600:flingback stream:33:toastfling stream:500:saver)
+[[ $board == v1 ]] && shot_list+=("${stream_list[@]}")
 rowpress_large=()
 [[ $board == v1 ]] && for r in hubsongs hubsongsend artistsongs album queue playlists history favorites btphone bthead btarc btpulse \
     wifi; do
@@ -769,7 +773,7 @@ large_list=()
 [[ $board == v1 ]] && large_list+=("${search_list[@]}" "${lymode_list[@]}" "${lyind_list[@]}" "${lydim_list[@]}" "${lycue_list[@]}" "${lyslide_list[@]}"
     "${card_list[@]}"
     "${ringpress_list[@]}" "${rowpress_large[@]}" "${pd_list[@]}" "${usbdac_list[@]}" "${rate_list[@]}" "${row_list[@]}"
-    settings:150:rate:44100:pcm:swap settings:450:rate:44100:pcm:swap)
+    settings:150:rate:44100:pcm:swap settings:450:rate:44100:pcm:swap "${stream_list[@]}")
 
 big_list=(big-songs-9995=hub:songs:@#9997 big-songs-11110=hub:songs:@#11109 big-songs-4440=hub:songs:@#4439
     big-songs-end-play=hub:songs:@end:play big-album=album:2500:1:@end big-artist-songs=artist:2500:1:@end:songs

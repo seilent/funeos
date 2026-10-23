@@ -768,6 +768,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     app.eq_store().attach(writes ? &shot_persist : nullptr, dirs.data, dirs.root);
     app.playlist_edits().attach(nullptr, dirs.root, dirs.data);
     app.set_prefs(&shot_prefs);
+    if (!sf.empty() && sf[0] == "stream")
+        app.set_stream(true, 0);
     app.start(0);
     app.set_led(*board::kLed != 0);
     app.set_charge(*board::kAxpReg != 0);
@@ -1210,7 +1212,31 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at = flick(at, Keyboard::Done, KbDir::Tap, true) + (how == "offgrid" ? 1200 : 200);
         return at;
     };
-    if (kind == "home") {
+    if (kind == "stream") {
+        std::string how = f.size() > 2 ? f[2] : "rest";
+        int at = 1000;
+        fx ix = tok::homeTextX + fx_int(20), iy = tok::homeFirstBaseline - tok::homeBarTop + tok::homePitch * 3 / 2;
+        if (how == "end") {
+            at = knob(1000, 5);
+        } else if (how == "page") {
+            at = knob(1000, 1);
+            key(at, Ev::KnobSelect);
+        } else if (how == "fling") {
+            at = drag(1000, 150, 250, line(150, 250, 150, 205, 3));
+        } else if (how == "flingback") {
+            at = knob(1000, 5) + 600;
+            at = drag(at, 150, 150, line(150, 150, 150, 195, 3));
+        } else if (how == "press") {
+            acts.push_back({1000, [&app, ix, iy](int t) { app.event({Ev::TouchDown, t, ix, iy}, t); }});
+        } else if (how == "toastfling") {
+            tap(1000, fx_int(20), fx_int(30));
+            at = drag(1300, 150, 250, line(150, 250, 150, 205, 3));
+        } else if (how == "saver") {
+            tap(1000, fx_int(20), fx_int(30));
+            at = knob(1200, 5) + 600 + (int)(tok::settings_saverDefault >> kFxBits) * 1000;
+        }
+        end = at + num(1, 1000);
+    } else if (kind == "home") {
         seed(f.size() > 1 ? f[1] : "");
         if (f.size() > 2 && f[2] == "off") {
             Prefs pr;
@@ -3895,6 +3921,9 @@ int main(int argc, char** argv)
     app.set_wifi(wifi.get());
     app.set_about(FUNEOS_VERSION, exe_path(), dirs.root);
     app.set_dev_keyboard(access((dev_dir + "/kbd").c_str(), F_OK) == 0);
+    std::string stream_flag = dev_dir + "/tidal";
+    int64_t stream_flag_at = start_ms + 5000;
+    app.set_stream(access(stream_flag.c_str(), F_OK) == 0, start_ms);
     app.set_rescan([&library] { library.rescan(); });
     if (sys)
         app.set_card_gen([&library] { return library.card_gen(); });
@@ -4309,6 +4338,10 @@ int main(int argc, char** argv)
         }
         if (app.battery_due(nms))
             app.set_battery(sys ? sys->battery_capacity() : read_battery(battery), nms);
+        if (nms >= stream_flag_at) {
+            app.set_stream(access(stream_flag.c_str(), F_OK) == 0, nms);
+            stream_flag_at = nms + 5000;
+        }
         app.set_led(led.writable());
         LedState ls = app.led_state();
         ls.charging = sys && sys->charging_now();

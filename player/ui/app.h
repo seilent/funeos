@@ -41,6 +41,7 @@
 #include "quickplay.h"
 #include "saver.h"
 #include "settings.h"
+#include "streampage.h"
 #include "syslink.h"
 #include "tiles.h"
 #include "usbdacpage.h"
@@ -49,7 +50,7 @@
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac };
+enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream };
 enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown };
 enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard };
 
@@ -117,6 +118,7 @@ public:
     SettingsPage& settings_page() { return settings_; }
     PlaylistsPage& playlists_page() { return playlists_; }
     ListPage& list_page() { return list_page_; }
+    StreamPage& stream_page() { return stream_page_; }
     PlaylistEdits& playlist_edits() { return pled_; }
     const std::vector<std::string>& sheet_verbs() const { return sheet_verbs_; }
     const std::string& sheet_title() const { return sheet_.title; }
@@ -343,6 +345,10 @@ public:
     Keyboard& keyboard() { return kbd_; }
     bool secret(Rect& r) const;
     void set_dev_keyboard(bool on) { dev_kbd_ = on; }
+    void set_stream(bool on, int64_t now);
+    bool stream_shown() const { return stream_; }
+    int home_items_count() const { return (int)items_.size(); }
+    const Scroll& home_scroll() const { return home_scroll_; }
 
     void set_player(Player* p);
     void tick(int64_t now);
@@ -446,7 +452,14 @@ private:
         int x64 = 0, base = 0, a = -1, v = -1;
         bool operator==(const Rec& o) const { return x64 == o.x64 && base == o.base && a == o.a && v == o.v; }
     };
-    void move_focus(int to, int64_t now);
+    void move_focus(int to, int64_t now, bool animate = true);
+    pos64 home_view() const;
+    fx home_off() const { return (fx)home_scroll_.pos(); }
+    fx watermark_baseline() const;
+    void home_limit();
+    void home_into(int64_t now);
+    void home_focus_after_scroll(int64_t now);
+    void stream_tick(int64_t now);
     void begin_home_enter(int64_t now, int stagger);
     int exit_span() const;
     void home_recs(int64_t now, std::vector<Rec>& recs, Rec& bar);
@@ -772,6 +785,10 @@ private:
     int touch_item_ = -1;
     Press home_press_;
     PressSlots home_items_;
+    Scroll home_scroll_;
+    Velocity home_vel_;
+    bool home_drag_ = false, stream_ = false, want_stream_ = false, started_ = false;
+    pos64 home_drawn_off_ = 0;
     fx touch_x_ = 0, touch_y_ = 0;
     bool touch_down_ = false;
     bool retry_ = false;
@@ -928,6 +945,7 @@ private:
     int usb_dac_rows_key_ = -1;
     PairPage pair_page_;
     WifiPage wifi_page_;
+    StreamPage stream_page_;
     WifiSend* wifi_send_ = nullptr;
     bool wifi_held_ = false, wifi_blocked_ = false;
     int wifi_glyph_ = -1, wifi_txt_ = 0;

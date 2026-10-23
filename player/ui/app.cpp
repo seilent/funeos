@@ -74,7 +74,7 @@ App::App(Fonts& fonts, TileCache& tiles)
       artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), settings_(fonts),
       playlists_(fonts, tiles, glyphs_), list_page_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
       saver_(fonts, tiles, glyphs_), qp_(fonts, tiles), bt_page_(fonts, glyphs_), usb_dac_page_(fonts),
-      pair_page_(fonts, glyphs_), wifi_page_(fonts, glyphs_)
+      pair_page_(fonts, glyphs_), wifi_page_(fonts, glyphs_), stream_page_(fonts, tiles, glyphs_)
 {
     hub_.set_genres(&genre_cache_);
     items_ = {
@@ -142,6 +142,7 @@ void App::start(int64_t now)
     usb_dac_page_.start();
     pair_page_.start();
     wifi_page_.start();
+    stream_page_.start();
     pair_page_.set_model(bt_, bt_send_ != nullptr, bt_lost_, now);
     refresh_bt_sub(now);
     rebuild_quickplay();
@@ -149,6 +150,7 @@ void App::start(int64_t now)
         items_[i].alpha.set(i == (size_t)focus_ ? tok::type_homeItem_alpha : tok::type_homeItem_alphaDim);
     bar_y_.set(item_baseline(focus_) - tok::homeBarTop);
     begin_home_enter(now, ms(tok::motion_homeEnterStagger));
+    started_ = true;
 }
 
 void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest,
@@ -191,9 +193,9 @@ Projection qp_projection(fx p)
     return pr;
 }
 
-Rect home_ring_rect()
+Rect home_ring_rect(fx off)
 {
-    int r = px(tok::homeRingSize) / 2 + 1, cx = px(tok::homeRingX), cy = px(tok::homeRingY);
+    int r = px(tok::homeRingSize) / 2 + 1, cx = px(tok::homeRingX), cy = px(tok::homeRingY - off);
     return Rect{cx - r, cy - r, cx + r, cy + r};
 }
 
@@ -255,6 +257,8 @@ bool App::pan_layers(bool front, int64_t now)
         (front && !prefs().quickplay))
         return false;
     toast_.hide();
+    home_scroll_.set(home_scroll_.target());
+    home_drag_ = false;
     if (front)
         qp_.ensure_visible(now, 0);
     fonts_.begin_frame(-1);
@@ -313,7 +317,7 @@ void App::draw_pan(int64_t now, Presenter& p)
     fx t = pan_.at(now);
     Canvas lc(layer_[1].surface());
     TextStyle ws = role::watermark.style();
-    int wx = px(tok::homeTextX), wb = px(tok::homeWatermarkBaseline);
+    int wx = px(tok::homeTextX), wb = px(watermark_baseline() - home_off());
     Rect wr{wx, wb - fonts_.ascent(ws.px), wx + (fonts_.width64(ws, "funeOS") >> 6) + 2, wb + fonts_.descent(ws.px)};
     lc.set_clip(wr);
     lc.fill(wr, tok::color_bg);
@@ -517,17 +521,101 @@ void App::begin_home_enter(int64_t now, int stagger)
 
 int App::exit_span() const { return std::max(focus_, (int)items_.size() - 1 - focus_); }
 
-void App::move_focus(int to, int64_t now)
+void App::move_focus(int to, int64_t now, bool animate)
 {
     to = std::clamp(to, 0, (int)items_.size() - 1);
     if (to == focus_)
         return;
     menu_stale_ = true;
-    items_[focus_].alpha.retarget(now, tok::type_homeItem_alphaDim, ms(tok::motion_focusAlpha), Curve::Linear);
-    items_[to].alpha.retarget(now, tok::type_homeItem_alpha, ms(tok::motion_focusAlpha), Curve::Linear);
-    bar_y_.retarget(now, item_baseline(to) - tok::homeBarTop, ms(tok::motion_focusCursor), Curve::Sine);
+    int a = animate ? ms(tok::motion_focusAlpha) : 0;
+    items_[focus_].alpha.retarget(now, tok::type_homeItem_alphaDim, a, Curve::Linear);
+    items_[to].alpha.retarget(now, tok::type_homeItem_alpha, a, Curve::Linear);
+    bar_y_.retarget(now, item_baseline(to) - tok::homeBarTop, animate ? ms(tok::motion_focusCursor) : 0, Curve::Sine);
     focus_ = to;
     home_items_.focus(to, true, now);
+}
+
+pos64 App::home_view() const
+{
+    return (pos64)tok::homeWatermarkBaseline - tok::homeWatermarkGap - tok::homeFirstBaseline + tok::homePitch;
+}
+
+fx App::watermark_baseline() const
+{
+    return std::max(tok::homeWatermarkBaseline, item_baseline((int)items_.size() - 1) + tok::homeWatermarkGap);
+}
+
+void App::home_limit()
+{
+    home_scroll_.set_limit((pos64)items_.size() * tok::homePitch - home_view());
+}
+
+void App::home_into(int64_t now)
+{
+    pos64 top = (pos64)focus_ * tok::homePitch, off = home_scroll_.target(), want = off;
+    if (top < off)
+        want = top;
+    else if (top + tok::homePitch > off + home_view())
+        want = top + tok::homePitch - home_view();
+    if (want != off)
+        home_scroll_.animate(now, want, ms(tok::motion_scroll), Curve::EaseIn);
+}
+
+void App::home_focus_after_scroll(int64_t now)
+{
+    pos64 off = home_scroll_.pos(), top = (pos64)focus_ * tok::homePitch;
+    if (top >= off && top + tok::homePitch <= off + home_view())
+        return;
+    int first = (int)((off + tok::homePitch - 1) / tok::homePitch);
+    int last = std::max(first, (int)((off + home_view()) / tok::homePitch) - 1);
+    move_focus(top < off ? first : last, now, false);
+}
+
+void App::set_stream(bool on, int64_t now)
+{
+    want_stream_ = on;
+    stream_tick(now);
+}
+
+void App::stream_tick(int64_t now)
+{
+    if (want_stream_ == stream_)
+        return;
+    if (!want_stream_ && in_stack(PageId::Stream)) {
+        if (phase_ != Phase::Page || top() != PageId::Stream || over_ != Over::None)
+            return;
+        pop_page(now);
+    }
+    if (started_ && (phase_ == Phase::HomeEnter || phase_ == Phase::HomeExit))
+        return;
+    bool on = want_stream_;
+    stream_ = on;
+    if (on) {
+        Item it{"stream", "tidal"};
+        it.name_w64 = fonts_.width64(role::homeItem.style(), it.name);
+        it.sub_w64 = fonts_.width64(role::homeSubtitle.style(), it.sub);
+        it.enter.set(kOne);
+        it.alpha.set(tok::type_homeItem_alphaDim);
+        items_.insert(items_.begin() + 1, it);
+        if (focus_ >= 1)
+            focus_++;
+    } else {
+        if (focus_ >= 1)
+            focus_--;
+        items_.erase(items_.begin() + 1);
+        items_[focus_].alpha.set(tok::type_homeItem_alpha);
+    }
+    bar_y_.set(item_baseline(focus_) - tok::homeBarTop);
+    home_items_.reset();
+    home_press_.drop();
+    touch_item_ = -1;
+    home_drag_ = false;
+    home_limit();
+    home_scroll_.set(home_scroll_.pos());
+    home_into(now);
+    drawn_.clear();
+    full_ = true;
+    menu_stale_ = true;
 }
 
 void App::select(int64_t now)
@@ -549,6 +637,9 @@ void App::select(int64_t now)
         id = PageId::Bt;
         bt_page_.open(bt_.role == BtRole::Headphones ? BtPage::Headphones : BtPage::Phone, now);
         bt_page_.set_codec(codec_value());
+    } else if (strcmp(name, "stream") == 0) {
+        id = PageId::Stream;
+        stream_page_.open(now);
     } else if (focus_ != 0) {
         log_info("funeos: %s has no page yet\n", items_[focus_].name);
         return;
@@ -616,6 +707,8 @@ const char* App::page_name() const
         return "search";
     case PageId::UsbDac:
         return "usbdac";
+    case PageId::Stream:
+        return "stream";
     }
     return "?";
 }
@@ -666,6 +759,9 @@ void App::render_page(PageId id, Canvas& c, int64_t now, fx fly, bool hide_focus
     case PageId::Wifi:
         wifi_page_.render(c, now, fly, hide_focus);
         break;
+    case PageId::Stream:
+        stream_page_.render(c, now, fly, hide_focus);
+        break;
     }
 }
 
@@ -713,6 +809,9 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
     case PageId::Wifi:
         wifi_page_.step(now);
         return wifi_page_.update(c, now);
+    case PageId::Stream:
+        stream_page_.step(now);
+        return stream_page_.update(c, now);
     }
     return {};
 }
@@ -749,6 +848,8 @@ bool App::page_animating(PageId id, int64_t now) const
         return pair_page_.animating(now);
     case PageId::Wifi:
         return wifi_page_.animating(now);
+    case PageId::Stream:
+        return stream_page_.animating(now);
     }
     return false;
 }
@@ -785,6 +886,8 @@ bool App::page_idle(PageId id, int64_t now) const
         return pair_page_.idle(now);
     case PageId::Wifi:
         return wifi_page_.idle(now);
+    case PageId::Stream:
+        return stream_page_.idle(now);
     }
     return true;
 }
@@ -1280,12 +1383,13 @@ int App::home_hit(fx x, fx y) const
     fx peek_bottom = tok::qpPeekY + fx_mul(tok::canvasH, tok::qpPeekScale);
     if (x < fx_mul(tok::qpW, tok::qpPeekScale) && y >= tok::qpPeekY && y < peek_bottom)
         return -2;
-    if (x < std::min(tok::homeBarX, tok::homeRingX + tok::homeRingSize / 2) && y < tok::homeRingHitBottom)
+    fx off = home_off();
+    if (x < std::min(tok::homeBarX, tok::homeRingX + tok::homeRingSize / 2) && y < tok::homeRingHitBottom - off)
         return -3;
     if (x < tok::homeBarX)
         return -1;
     for (size_t i = 0; i < items_.size(); i++) {
-        fx top = item_baseline((int)i) - tok::homeBarTop;
+        fx top = item_baseline((int)i) - tok::homeBarTop - off;
         if (y >= top && y < top + tok::homePitch)
             return (int)i;
     }
@@ -3484,6 +3588,8 @@ bool App::pressed_item() const
         return list_page_.pressed_item();
     case PageId::Wifi:
         return wifi_page_.pressed_item();
+    case PageId::Stream:
+        return stream_page_.pressed_item();
     case PageId::Np:
     case PageId::CompanionPair:
         return false;
@@ -3509,10 +3615,15 @@ void App::cancel_touch()
     usb_dac_page_.cancel_touch();
     pair_page_.cancel_touch();
     wifi_page_.cancel_touch();
+    stream_page_.cancel_touch();
     np_.cancel_touch();
     kbd_.cancel_touch();
     home_press_.drop();
     home_items_.drop();
+    if (home_drag_) {
+        home_drag_ = false;
+        home_scroll_.release(now_, 0);
+    }
     touch_down_ = touch_menu_ = lp_armed_ = exit_hold_ = toast_touch_ = false;
     toast_.reset();
     touch_item_ = -1;
@@ -5345,6 +5456,10 @@ void App::handle(Event e, int64_t now)
         detail_act(history_, history_.event(e, now), now);
         return;
     }
+    if (phase_ == Phase::Page && top() == PageId::Stream) {
+        detail_act(stream_page_, stream_page_.event(e, now), now);
+        return;
+    }
     if (phase_ == Phase::Page && top() == PageId::Bt) {
         int was = bt_page_.pivot();
         BtPage::Act a = bt_page_.event(e, now);
@@ -5451,22 +5566,40 @@ void App::handle(Event e, int64_t now)
     switch (e.kind) {
     case Ev::KnobCw:
     case Ev::KnobCcw:
-        if (home)
+        if (home) {
             move_focus(focus_ + (e.kind == Ev::KnobCw ? 1 : -1), now);
+            home_into(now);
+        }
         break;
     case Ev::KnobSelect:
         select(now);
         break;
     case Ev::TouchMove:
-        if (touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y)) {
+        if (!touch_down_)
+            break;
+        home_vel_.add(now, e.y);
+        if (home_drag_) {
+            home_scroll_.drag(e.y);
+            home_focus_after_scroll(now);
+            break;
+        }
+        if (!touch_tap(touch_x_, touch_y_, e.x, e.y)) {
             home_press_.cancel(now);
             home_items_.cancel(now);
+            if (home && home_scroll_.limit() > 0 && axis_of(e.x - touch_x_, e.y - touch_y_) == Axis::Vertical) {
+                home_drag_ = true;
+                home_scroll_.begin(e.y);
+            }
         }
         break;
     case Ev::TouchDown:
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
+        home_scroll_.stop();
+        home_drag_ = false;
+        home_vel_.clear();
+        home_vel_.add(now, e.y);
         touch_item_ = home ? home_hit(e.x, e.y) : -1;
         if (touch_item_ >= 0) {
             move_focus(touch_item_, now);
@@ -5479,6 +5612,12 @@ void App::handle(Event e, int64_t now)
         if (!touch_down_)
             break;
         touch_down_ = false;
+        if (home_drag_) {
+            home_drag_ = false;
+            home_vel_.add(now, e.y);
+            home_scroll_.release(now, home_vel_.per_s());
+            break;
+        }
         int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
         int64_t slop = tok::touchSlop;
         if (dx * dx + dy * dy > slop * slop) {
@@ -5488,6 +5627,8 @@ void App::handle(Event e, int64_t now)
         }
         home_press_.tap(now);
         home_items_.tap(now);
+        if (touch_item_ >= 0)
+            home_into(now);
         if (home && touch_item_ >= 0 && home_hit(e.x, e.y) == touch_item_)
             select(now);
         else if (phase_ == Phase::Home && touch_item_ == -2 && home_hit(e.x, e.y) == -2)
@@ -5613,6 +5754,7 @@ void App::wifi_model(const WifiModel& m, int64_t now)
 void App::tick(int64_t now)
 {
     now_ = now;
+    stream_tick(now);
     if (jack_at_ >= 0 && now - jack_at_ >= kJackSettleMs)
         settle_jack();
     if (pick_gone_ && !bt_sending_ && !bt_holding_)
@@ -6599,6 +6741,8 @@ bool App::animating() const
         return page_full_ || page_animating(top(), now_);
     if (phase_ != Phase::Home || full_ || retry_ || pan_moving_ || (pan_drag_ && pan_.at(now_) != pan_drawn_))
         return true;
+    if (home_scroll_.moving() || home_drag_)
+        return true;
     if (qp_front_)
         return front_dirty_ || qp_.animating(now_);
     if (home_press_.stale(now_) || home_items_.stale(now_))
@@ -6631,7 +6775,7 @@ void App::home_recs(int64_t now, std::vector<Rec>& recs, Rec& bar)
         const Item& it = items_[i];
         fx enter = it.enter.at(now), exitc = curve(Curve::ExpOut6, it.exit.at(now));
         fx x = tok::homeTextX + fx_mul(tok::motion_homeEnterShift, kOne - enter);
-        fx y = item_baseline((int)i) + fx_mul(exitc, tok::motion_homeOutDistance);
+        fx y = item_baseline((int)i) - home_off() + fx_mul(exitc, tok::motion_homeOutDistance);
         fx v = fx_mul(enter, kOne - exitc);
         Rec& r = recs[i];
         r.x64 = to64(x);
@@ -6644,7 +6788,7 @@ void App::home_recs(int64_t now, std::vector<Rec>& recs, Rec& bar)
     fx exitc = curve(Curve::ExpOut6, items_[focus_].exit.at(now));
     fx bar_y = bar_y_.at(now);
     fx off_music = fx_clamp(fx_div(bar_y - (item_baseline(0) - tok::homeBarTop), tok::homePitch), 0, kOne);
-    bar.base = fx_round(to_px(bar_y));
+    bar.base = fx_round(to_px(bar_y - home_off()));
     bar.a = alpha256(fx_mul(off_music, fx_mul(enter, kOne - exitc)));
     bar.r = Rect{px(tok::homeBarX), bar.base, px(tok::homeBarX + tok::focus_barWidth), bar.base + px(tok::homeBarH)};
 }
@@ -6656,14 +6800,14 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, cons
     c.fill(dmg, tok::color_bg);
     if (peek && prefs().quickplay)
         draw_sprite(c, peek_sprite_, alpha256(peek_alpha(now)));
-    fonts_.draw(c, role::watermark.style(), "funeOS", to64(tok::homeTextX), px(tok::homeWatermarkBaseline), kWhite,
+    fonts_.draw(c, role::watermark.style(), "funeOS", to64(tok::homeTextX), px(watermark_baseline() - home_off()), kWhite,
                 watermark_a);
     if (show_bar && bar.a > 0)
         c.blend(bar.r, kWhite, bar.a);
-    if (peek && !home_ring_rect().intersect(dmg).empty()) {
+    if (peek && !home_ring_rect(home_off()).intersect(dmg).empty()) {
         fx shown = fx_mul(peek_enter_.at(now), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
         int a = alpha256(fx_mul(tok::alpha_mid, shown)), size = px(tok::homeRingSize);
-        int cx = px(tok::homeRingX), cy = px(tok::homeRingY);
+        int cx = px(tok::homeRingX), cy = px(tok::homeRingY - home_off());
         fx ps = home_press_.draw(now);
         draw_centered(c, glyphs_.ring(size, px(tok::ringStrokeIdle), ps), cx, cy, kWhite, a);
         draw_centered(c, glyphs_.glyph("play", size / 2, ps), cx, cy, kWhite, a);
@@ -6696,13 +6840,19 @@ Rect App::draw_home(int64_t now, Presenter& p)
         full_ = false;
         return kScreen;
     }
+    bool fl = home_scroll_.flinging();
+    home_scroll_.step(now);
+    if (fl)
+        home_focus_after_scroll(now);
+    if (home_scroll_.pos() != home_drawn_off_)
+        menu_stale_ = true;
     ensure_sprites(now);
     int pa = alpha256(peek_alpha(now));
     std::vector<Rec> recs;
     Rec bar;
     home_recs(now, recs, bar);
     Rect dmg;
-    if (full_ || drawn_.size() != recs.size()) {
+    if (full_ || drawn_.size() != recs.size() || home_scroll_.pos() != home_drawn_off_) {
         dmg = kScreen;
     } else {
         for (size_t i = 0; i < recs.size(); i++)
@@ -6711,9 +6861,9 @@ Rect App::draw_home(int64_t now, Presenter& p)
         if (!(bar == bar_drawn_))
             dmg = dmg.unite(bar.r).unite(bar_drawn_.r);
         if (pa != peek_drawn_)
-            dmg = dmg.unite(projected_bounds(qp_.panel(), qp_projection(0))).unite(home_ring_rect());
+            dmg = dmg.unite(projected_bounds(qp_.panel(), qp_projection(0))).unite(home_ring_rect(home_off()));
         if (press_step(home_press_.scale(now)) != home_press_.shown)
-            dmg = dmg.unite(home_ring_rect());
+            dmg = dmg.unite(home_ring_rect(home_off()));
         for (size_t i = 0; i < recs.size(); i++)
             if (home_items_.stale((int)i, now))
                 dmg = dmg.unite(recs[i].r).unite(drawn_[i].r);
@@ -6733,6 +6883,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
             r.a = -1;
     drawn_ = recs;
     bar_drawn_ = bar;
+    home_drawn_off_ = home_scroll_.pos();
     full_ = false;
     return dmg;
 }
@@ -6755,7 +6906,7 @@ void App::draw_warp(int64_t now, Presenter& p)
         a = e < hold ? 256 : e >= out ? 0 : (int)((out - e) * 256 / (out - hold));
         if (turn_ == Turn::Out80 && (hub_page(top()) || top() == PageId::Artist || top() == PageId::Queue ||
                                      top() == PageId::Settings || top() == PageId::Playlists || top() == PageId::History ||
-                                     top() == PageId::Eq || top() == PageId::List)) {
+                                     top() == PageId::Eq || top() == PageId::List || top() == PageId::Stream)) {
             fx fly = curve(Curve::ExpOut6, progress(e, ms(tok::motion_headerOut)));
             Canvas lc(layer_[0].surface());
             if (fly)

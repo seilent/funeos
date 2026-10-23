@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace fd {
 
@@ -16,6 +17,7 @@ struct UptStamp {
 int update_battery_min();
 std::string md5_hex(const void* data, size_t n);
 bool upt_stamp(const std::string& path, UptStamp& out);
+std::vector<std::string> recovery_pick(const std::string& card_root);
 UptCheck check_upt(const std::string& path, const std::atomic<bool>* cancel = nullptr, UptStamp* stamp = nullptr);
 
 class UptChecker {

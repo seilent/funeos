@@ -92,6 +92,7 @@ constexpr bool kMkfsExcl = false;
 constexpr UpdateKind kUpdateKind = UpdateKind::V1Ota;
 constexpr const char* kUpdateFile = "r1.upt";
 constexpr const char* kUpdateOther = "update.upt";
+constexpr const char* kRecoveryNames[] = {"r1.upt", "update.upt"};
 constexpr const char* kUpdateProduct = "";
 
 }

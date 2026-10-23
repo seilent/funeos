@@ -323,6 +323,16 @@ std::string md5_hex(const void* data, size_t n)
 
 int update_battery_min() { return tok::update_batteryMin >> 16; }
 
+std::vector<std::string> recovery_pick(const std::string& card_root)
+{
+    std::vector<std::string> out;
+    struct stat st;
+    for (const char* n : board::kRecoveryNames)
+        if (lstat((card_root + "/" + n).c_str(), &st) == 0)
+            out.push_back(n);
+    return out;
+}
+
 bool upt_stamp(const std::string& path, UptStamp& out)
 {
     struct stat st;

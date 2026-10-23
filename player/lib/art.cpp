@@ -23,6 +23,7 @@ extern "C" {
 
 #include "../board/board.h"
 #include "../core/log.h"
+#include "../sys/update.h"
 #include "index.h"
 #include "md5.h"
 #include "persist.h"
@@ -1441,7 +1442,13 @@ std::string statement_hash(const std::string& sig)
 
 }
 
-bool ArtService::upd_other() const { return access((card_root_ + "/" + board::kUpdateOther).c_str(), F_OK) == 0; }
+bool ArtService::upd_other() const
+{
+    for (const std::string& n : recovery_pick(card_root_))
+        if (n != board::kUpdateFile)
+            return true;
+    return false;
+}
 
 void ArtService::upd_drop()
 {
@@ -1576,8 +1583,7 @@ UpdCode ArtService::upd_store(const std::string& sig)
 
 void ArtService::upd_recover()
 {
-    if (card_root_.empty() || upd_.active || upd_hold_.load() ||
-        upd_other())
+    if (card_root_.empty() || upd_.active || upd_hold_.load() || upd_other())
         return;
     std::string base = upd_dir() + "/" + board::kUpdateFile;
     std::vector<uint8_t> inf, sigb;

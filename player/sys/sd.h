@@ -35,15 +35,30 @@ enum class SdNote {
     MtpUnavailable
 };
 enum class DevMatch { Same, Different, Unknown };
+enum class RunTrigger { Insert, BootAdopt, BootMount, ExportEnd, FormatEnd, CheckCard, Kept };
+enum class RunStep { Mount, Repair, Handover, Index, Scan, Scanning };
+enum class CardStep { Index, Scan, Scanning, Done };
+
+struct SdRun {
+    uint32_t id = 0;
+    bool live = false, known = false;
+    RunTrigger trigger = RunTrigger::Insert;
+    RunStep step = RunStep::Mount;
+    std::string phase;
+    uint32_t k = 0, n = 0;
+    uint64_t done = 0, total = 0;
+    int64_t start = 0;
+};
 
 const char* sd_state_name(SdState s);
 const char* sd_step_name(SdStep s);
 const char* sd_then_name(SdThen t);
+const char* run_step_name(RunStep s);
 
 struct SdPaths {
     std::string root, present, block, mounts, filesystems, proc, mnt, dev, lun, marker;
     std::string check_marker, check_out, check_seen, record, release;
-    std::string fix_marker, fix_out, fix_prog, fix_want, fix_fold, fix_log, fix_pend, fix_side;
+    std::string fix_marker, fix_out, fix_prog, fix_want, fix_fold, fix_log, fix_pend, fix_side, run_off;
     std::string mnt_name = board::kMount;
     static SdPaths at(const std::string& root, const std::string& run_dir, const std::string& data_dir);
 };
@@ -235,6 +250,9 @@ public:
     SdThen releasing_then() const { return then_; }
     const char* card_dir() const { return dir_; }
     uint32_t mounts() const { return mounts_; }
+    const SdRun& run() const { return run_; }
+    bool card_run() const { return run_.live; }
+    void card_step(uint32_t id, CardStep s);
 
 private:
     enum class Phase { Hold, Flush, Tail, Lun, Rename };
@@ -261,7 +279,13 @@ private:
     int format_tail();
     void back_mounted();
     void then_note();
-    void begin_mount(Adopt a = Adopt::None);
+    void begin_mount(Adopt a = Adopt::None, RunTrigger t = RunTrigger::Insert);
+    RunTrigger then_trigger() const;
+    void run_begin(RunTrigger t);
+    void run_step(RunStep s);
+    void run_end(const char* why);
+    void run_tick();
+    void run_progress();
     void advance_mount();
     void mount_prepare();
     void probe_done(SdJob& j);
@@ -352,9 +376,13 @@ private:
     uint32_t mounts_ = 0;
     pid_t fix_ = 0;
     bool fix_own_ = false, fix_card_ = false, fix_need_ = false, fix_adopted_ = false, pend_tried_ = false;
+    bool fix_prog_ = false;
     bool reread_ = false, reread_need_ = false, reread_ro_ = false, rerun_ = false;
     int64_t fix_until_ = 0;
     FatVolume fix_vol_;
+    SdRun run_;
+    uint32_t run_ids_ = 0;
+    int64_t run_moved_ = 0, prog_at_ = 0;
 };
 
 }

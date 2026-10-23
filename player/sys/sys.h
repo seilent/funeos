@@ -84,6 +84,13 @@ public:
         return sd_.state() == SdState::Releasing || sd_.state() == SdState::Mounting;
     }
     SdMachine& sd() { return sd_; }
+    bool card_run() const { return sd_.card_run(); }
+    const SdRun& card_run_record() const { return sd_.run(); }
+    void set_card_step(uint32_t id, CardStep s)
+    {
+        sd_.card_step(id, s);
+        next_ = 0;
+    }
     uint32_t mounts() const { return sd_.mounts(); }
     bool usb_configured() const { return usb_.configured(); }
     bool usb_offered() const { return usb_.offered(); }

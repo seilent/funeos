@@ -115,7 +115,7 @@ void Sys::mtp_card()
     if (!board::kMtp)
         return;
     MountLine m;
-    bool mounted = sd_.state() == SdState::Mounted && sd_.mounted(&m);
+    bool mounted = sd_.state() == SdState::Mounted && !sd_.card_run() && sd_.mounted(&m);
     bool ro = mounted && (m.opts.compare(0, 2, "ro") == 0 && (m.opts.size() == 2 || m.opts[2] == ','));
     std::string gid = "gid=" + std::to_string(board::kMtpId);
     if (mounted && !ro && ("," + m.opts + ",").find("," + gid + ",") == std::string::npos) {
@@ -266,14 +266,14 @@ void Sys::poll_update()
 bool Sys::update_check()
 {
     upt_ok_ = false;
-    if (card_changing())
+    if (card_changing() || card_run())
         return false;
     return upt_.start(upt_path_);
 }
 
 bool Sys::update_run()
 {
-    if (sd_.state() == SdState::Exported || card_changing() || poweroff_)
+    if (sd_.state() == SdState::Exported || card_changing() || card_run() || poweroff_)
         return false;
     UptStamp now;
     if (!upt_ok_ || !upt_stamp(upt_path_, now) || !(now == upt_stamp_)) {

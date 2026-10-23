@@ -12,6 +12,13 @@ public:
     virtual bool releasing() const = 0;
     virtual SdThen releasing_then() const = 0;
     virtual bool card_changing() const = 0;
+    virtual bool card_run() const { return false; }
+    virtual SdRun card_run_record() const { return SdRun{}; }
+    virtual void set_card_step(uint32_t id, CardStep s)
+    {
+        (void)id;
+        (void)s;
+    }
     virtual uint32_t mounts() const { return 0; }
     virtual bool usb_offered() const = 0;
     virtual bool usb_storage(bool from_dialog) = 0;
@@ -53,6 +60,9 @@ public:
     bool releasing() const override { return s_.releasing(); }
     SdThen releasing_then() const override { return s_.releasing_then(); }
     bool card_changing() const override { return s_.card_changing(); }
+    bool card_run() const override { return s_.card_run(); }
+    SdRun card_run_record() const override { return s_.card_run_record(); }
+    void set_card_step(uint32_t id, CardStep s) override { s_.set_card_step(id, s); }
     uint32_t mounts() const override { return s_.mounts(); }
     bool usb_offered() const override { return s_.usb_offered(); }
     bool usb_storage(bool from_dialog) override { return s_.usb_storage(from_dialog); }

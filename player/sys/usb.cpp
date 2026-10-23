@@ -231,7 +231,7 @@ void Usb::mtp_step()
     }
     SdState s = sd_.state();
     if (!mtp_->running()) {
-        if (mtp_->holding() || s == SdState::Exported || s == SdState::Formatting || !gadget_ready())
+        if (mtp_->holding() || s == SdState::Exported || s == SdState::Formatting || sd_.card_run() || !gadget_ready())
             return;
         if (mtp_->start(now, serial(), sd_.card_dir())) {
             fprintf(stderr, "funeos: usb mtp unavailable\n");
@@ -367,7 +367,7 @@ bool Usb::offered() const
     SdState s = sd_.state();
     return row_set_ && configured() && mode() == UsbMode::Storage && effective() != UsbMode::Mtp &&
            s != SdState::Exported && s != SdState::Formatting && s != SdState::Releasing && s != SdState::Mounting &&
-           gadget_ready() && current() == UsbMode::Storage;
+           !sd_.card_run() && gadget_ready() && current() == UsbMode::Storage;
 }
 
 void Usb::keep_playing()

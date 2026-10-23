@@ -27,6 +27,10 @@ suite_secs=${FUNEOS_TEST_SUITE_SECS:-300}
 only=${FUNEOS_TEST_SUITE:-}
 [[ $only =~ ^[a-z0-9]*$ ]] || { echo "build.sh: FUNEOS_TEST_SUITE $only, want a suite name" >&2; exit 2; }
 asan=${FUNEOS_ASAN:-0}
+testkey=${FUNEOS_SIG_TESTKEY:-0}
+[[ $testkey == 0 || $testkey == 1 ]] || { echo "build.sh: FUNEOS_SIG_TESTKEY $testkey, want 0 or 1" >&2; exit 2; }
+[[ $testkey == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+    { echo "build.sh: FUNEOS_SIG_TESTKEY=1 with the release version $version" >&2; exit 2; }
 [[ $asan == 0 || $asan == 1 ]] || { echo "build.sh: FUNEOS_ASAN $asan, want 0 or 1" >&2; exit 2; }
 host=$out/host htarget=host san=() senv=() tests_dir=$out/tmp/tests
 if [[ $asan == 1 ]]; then
@@ -137,14 +141,16 @@ deps() {
         fetch "$cjk_url" "$fall/default.otf" "$cjk_sha"
         fetch "$hangul_url" "$fall/Korean.ttf" "$hangul_sha"
     fi
+    fetch "$mbt_url" "$cache/mbedtls-$mbt_ver.tar.bz2" "$mbt_sha"
+    if [[ ! -d $mbt_dir ]]; then
+        rm -rf "$mbt_dir.part"
+        mkdir -p "$mbt_dir.part"
+        tar -C "$mbt_dir.part" --strip-components=1 -xjf "$cache/mbedtls-$mbt_ver.tar.bz2"
+        mv "$mbt_dir.part" "$mbt_dir"
+    fi
+    mkdir -p "$out/sig"
+    python3 "$here/sig/keys.py" "$repo/build" "$out/sig/keys.inc"
     if ((net)); then
-        fetch "$mbt_url" "$cache/mbedtls-$mbt_ver.tar.bz2" "$mbt_sha"
-        if [[ ! -d $mbt_dir ]]; then
-            rm -rf "$mbt_dir.part"
-            mkdir -p "$mbt_dir.part"
-            tar -C "$mbt_dir.part" --strip-components=1 -xjf "$cache/mbedtls-$mbt_ver.tar.bz2"
-            mv "$mbt_dir.part" "$mbt_dir"
-        fi
         fetch "$mpl_url" "$cache/MPL-2.0.txt" "$mpl_sha"
         "$repo/build/cacerts.sh" "$out/ca"
     fi
@@ -158,8 +164,8 @@ deps() {
     tar -xzOf "$cache/libbs2b-3.1.0.tar.gz" libbs2b-3.1.0/COPYING > "$out/licenses/bs2b.txt"
     sed -n '/^This software is available under 2 licenses/,$p' "$cache/inc/stb_truetype.h" | sed '$d' \
         > "$out/licenses/stb_truetype.txt"
+    cp "$mbt_dir/LICENSE" "$out/licenses/mbedtls.txt"
     if ((net)); then
-        cp "$mbt_dir/LICENSE" "$out/licenses/mbedtls.txt"
         cp "$cache/MPL-2.0.txt" "$out/licenses/ca-certificates.txt"
     fi
 }
@@ -196,7 +202,7 @@ tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp
     tests/dsp_test.cpp tests/led_test.cpp tests/charge_test.cpp tests/search_test.cpp tests/fat_test.cpp
     tests/usbdac_test.cpp tests/cards_test.cpp tests/gesture_test.cpp tests/jack_test.cpp tests/playlog_test.cpp
     tests/cardlog_test.cpp)
-tools=(tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp tools/fatck.cpp tools/syncfs.cpp tools/gfxbench.cpp
+tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp tools/fatck.cpp tools/syncfs.cpp tools/gfxbench.cpp
     tools/flipprobe.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
@@ -211,6 +217,13 @@ net_src=(net/clock.cpp net/sntp.cpp net/url.cpp net/dns.cpp net/http.cpp net/net
 mflags=(-I"$mbt_dir/include" "-DMBEDTLS_CONFIG_FILE=\"$here/net/mbedtls_config.h\"" -DFD_GCM_LARGE=$gcm_large)
 ((net)) && lib+=("${net_src[@]}" svc/ipc.cpp svc/manifest.cpp) && tests+=(tests/svc_test.cpp tests/svc_fuzz.cpp) &&
     tools+=(tools/svcprobe.cpp)
+if ((net)); then
+    sflags=("${mflags[@]}")
+else
+    sflags=(-I"$mbt_dir/include" "-DMBEDTLS_CONFIG_FILE=\"$here/sig/mbedtls_sig_config.h\"")
+fi
+sig_c=(asn1parse asn1write bignum bignum_core bignum_mod bignum_mod_raw constant_time ecdsa ecp ecp_curves ecp_curves_new
+    platform_util sha256)
 
 audio() {
     local target=$1 a=$aout/$1/obj s
@@ -307,7 +320,7 @@ compile() {
     pool object "$dir/obj/spng.o" "$cc" "${cflags[@]}" "$@" -c "$spng_dir/spng/spng.c"
     pool object "$dir/obj/jmemarena.o" "$cc" -O2 -Wall -Wno-unused-parameter "${img_inc[@]}" "$@" -c "$here/lib/jmemarena.c"
     objs+=("$dir/obj/spng.o" "$dir/obj/jmemarena.o")
-    local nobj=() tobj=() m v
+    local nobj=() tobj=() mobj0=() mobj1=() m v
     if ((net)); then
         for c in "$mbt_dir"/library/*.c "$here/net/mbedtls_alt.c"; do
             m=$(basename "${c%.c}")
@@ -315,8 +328,8 @@ compile() {
                 pool object "$dir/obj/mbt${v}_$m.o" "$cc" -O2 -w -ffunction-sections -fdata-sections "${mflags[@]}" \
                     -I"$mbt_dir/library" -DFD_NET_TEST=$v "$@" -c "$c"
             done
-            nobj+=("$dir/obj/mbt0_$m.o")
-            tobj+=("$dir/obj/mbt1_$m.o")
+            mobj0+=("$dir/obj/mbt0_$m.o")
+            mobj1+=("$dir/obj/mbt1_$m.o")
         done
         pool object "$dir/obj/net0_tls.cpp.o" "$cxx" "${flags[@]}" "${mflags[@]}" -DFD_NET_TEST=0 "$@" -c "$here/net/tls.cpp"
         nobj+=("$dir/obj/net0_tls.cpp.o")
@@ -324,7 +337,25 @@ compile() {
             pool object "$dir/obj/net1_${s//\//_}.o" "$cxx" "${flags[@]}" "${mflags[@]}" -DFD_NET_TEST=1 "$@" -c "$here/$s"
             tobj+=("$dir/obj/net1_${s//\//_}.o")
         done
+    else
+        for m in "${sig_c[@]}"; do
+            pool object "$dir/obj/mbs_$m.o" "$cc" -O2 -w -ffunction-sections -fdata-sections "${sflags[@]}" \
+                -I"$mbt_dir/library" "$@" -c "$mbt_dir/library/$m.c"
+            mobj0+=("$dir/obj/mbs_$m.o")
+        done
+        mobj1=("${mobj0[@]}")
     fi
+    local skey=()
+    [[ $testkey == 1 ]] && skey=(-DFD_SIG_TESTKEY)
+    pool object "$dir/obj/sig0_sig.cpp.o" "$cxx" "${flags[@]}" "${sflags[@]}" -I"$out/sig" -DFD_NET_TEST=0 "${skey[@]}" \
+        "$@" -c "$here/sig/sig.cpp"
+    for s in sig/sig.cpp tests/sig_test.cpp; do
+        pool object "$dir/obj/sig1_${s//\//_}.o" "$cxx" "${flags[@]}" "${sflags[@]}" -I"$out/sig" -DFD_NET_TEST=1 \
+            -DFD_SIG_TESTKEY "$@" -c "$here/$s"
+    done
+    local sobj0=("$dir/obj/sig0_sig.cpp.o") sobj1=("$dir/obj/sig1_sig_sig.cpp.o")
+    nobj+=("${sobj0[@]}" "${mobj0[@]}")
+    tobj+=("${sobj1[@]}" "$dir/obj/sig1_tests_sig_test.cpp.o" "${mobj1[@]}")
     for s in "${lib[@]}" gfx/stb.cpp app/main.cpp "${tests[@]}" "${tools[@]}"; do
         local o=$dir/obj/${s//\//_}.o
         local extra=()
@@ -342,6 +373,9 @@ compile() {
     pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${tobj[@]}" "${aobjs[@]}" \
         "${atest[@]}" "${ld[@]}"
     pool binary "$dir/funeos-gen" "$cxx" "$@" "$ob/tools_gen.cpp.o"
+    pool binary "$dir/funeos-fwsig" "$cxx" "$@" "$ob/tools_fwsig.cpp.o" "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
+    [[ $dir == "$host" ]] &&
+        pool binary "$dir/funeos-fwsig-test" "$cxx" "$@" "$ob/tools_fwsig.cpp.o" "${sobj1[@]}" "${mobj1[@]}" -Wl,--gc-sections
     [[ $dir == "$host" ]] &&
         pool binary "$dir/funeos-libdump" "$cxx" "$@" "$ob/tools_libdump.cpp.o" "$ob"/lib_{index,util}.cpp.o
     pool binary "$dir/funeos-btcheck" "$cxx" "$@" "$ob/tools_btcheck.cpp.o" "$ob"/bt_{bt,core,dbus,mgmt,spawn}.cpp.o \
@@ -358,6 +392,12 @@ compile() {
     pool binary "$dir/funeos-flipprobe" "$cxx" "$@" "$ob/tools_flipprobe.cpp.o"
     ((net)) && pool binary "$dir/funeos-svcprobe" "$cxx" "$@" "$ob/tools_svcprobe.cpp.o"
     drain
+    if [[ $testkey == 0 ]]; then
+        python3 "$here/sig/keys.py" --absent "$repo/build" "$dir/funeos" "$dir/funeos-fwsig"
+        [[ $dir == "$host" ]] && python3 "$here/sig/keys.py" --absent "$repo/build" "$dir/funeos-fwsig-test" 2> /dev/null &&
+            { echo "build.sh: $dir/funeos-fwsig-test carries no test key" >&2; return 1; }
+    fi
+    return 0
 }
 
 bt_out=${FUNEOS_BT_OUT:-$here/bt/out}
@@ -386,7 +426,7 @@ build_mips() {
     python3 "$here/audio/tests/rtcheck.py" "$aout/mips/rt-probe.map" "$out/mips/funeos.map"
     "$bin/mipsel-linux-strip" "$out/mips/funeos" "$out/mips/funeos-test" "$out/mips/funeos-gen" \
         "$out/mips/funeos-btcheck" "$out/mips/funeos-bipcheck" "$out/mips/funeos-fbprobe" "$out/mips/funeos-fbband" \
-        "$out/mips/funeos-fbmsg" "$out/mips/funeos-fatck" "$out/mips/funeos-gfxbench" \
+        "$out/mips/funeos-fbmsg" "$out/mips/funeos-fatck" "$out/mips/funeos-gfxbench" "$out/mips/funeos-fwsig" \
         "$out/mips/funeos-flipprobe"
     ((net)) && "$bin/mipsel-linux-strip" "$out/mips/funeos-svcprobe"
     echo "build.sh: $out/mips/funeos $(stat -c %s "$out/mips/funeos") bytes"

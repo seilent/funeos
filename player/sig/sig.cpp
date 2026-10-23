@@ -1,0 +1,263 @@
+#include "sig.h"
+
+#include <array>
+#include <cstring>
+
+#include "mbedtls/bignum.h"
+#include "mbedtls/ecdsa.h"
+#include "mbedtls/ecp.h"
+#include "mbedtls/sha256.h"
+
+namespace fd::sig {
+
+namespace {
+
+#include "keys.inc"
+
+constexpr char kFwMagic[] = "FNFWSIG1";
+constexpr size_t kMagicLen = 8;
+
+struct Table {
+    const Key* keys;
+    size_t n;
+};
+
+Table release_table(Purpose p)
+{
+    switch (p) {
+    case Purpose::Firmware:
+        return {kFwKeys.data(), kFwKeys.size()};
+    case Purpose::Svc:
+        return {kSvcKeys.data(), kSvcKeys.size()};
+    case Purpose::SvcIndex:
+        return {kSvcIndexKeys.data(), kSvcIndexKeys.size()};
+    }
+    return {nullptr, 0};
+}
+
+Table test_table(Purpose p)
+{
+#ifdef FD_SIG_TESTKEY
+    switch (p) {
+    case Purpose::Firmware:
+        return {kFwKeysTest.data(), kFwKeysTest.size()};
+    case Purpose::Svc:
+        return {kSvcKeysTest.data(), kSvcKeysTest.size()};
+    case Purpose::SvcIndex:
+        return {kSvcIndexKeysTest.data(), kSvcIndexKeysTest.size()};
+    }
+#else
+    (void)p;
+#endif
+    return {nullptr, 0};
+}
+
+const Key* in(Table t, const uint8_t* id)
+{
+    for (size_t i = 0; i < t.n; i++)
+        if (memcmp(t.keys[i].id, id, kIdLen) == 0)
+            return &t.keys[i];
+    return nullptr;
+}
+
+const Key* find(Purpose p, const uint8_t* id)
+{
+    if (const Key* k = in(release_table(p), id))
+        return k;
+    return in(test_table(p), id);
+}
+
+bool printable(const std::string& s)
+{
+    for (unsigned char c : s)
+        if (c < 0x21 || c > 0x7e)
+            return false;
+    return true;
+}
+
+struct Reader {
+    const uint8_t* p;
+    size_t n, at = 0;
+
+    bool take(void* dst, size_t len)
+    {
+        if (len > n - at)
+            return false;
+        memcpy(dst, p + at, len);
+        at += len;
+        return true;
+    }
+
+    bool text(std::string& dst)
+    {
+        uint8_t len;
+        if (!take(&len, 1) || len > n - at)
+            return false;
+        dst.assign((const char*)p + at, len);
+        at += len;
+        return true;
+    }
+
+    template <class T>
+    bool le(T& v)
+    {
+        uint8_t b[sizeof(T)];
+        if (!take(b, sizeof b))
+            return false;
+        v = 0;
+        for (size_t i = sizeof b; i-- > 0;)
+            v = (T)(v << 8 | b[i]);
+        return true;
+    }
+};
+
+}
+
+const char* tag(Purpose p)
+{
+    switch (p) {
+    case Purpose::Firmware:
+        return "funeos-fw-v1";
+    case Purpose::Svc:
+        return "funeos-svc-v1";
+    case Purpose::SvcIndex:
+        return "funeos-svc-index-v1";
+    }
+    return "";
+}
+
+bool known(Purpose p, const uint8_t* id) { return find(p, id) != nullptr; }
+
+bool test_key(Purpose p, const uint8_t* id) { return in(release_table(p), id) == nullptr && in(test_table(p), id); }
+
+Verdict verify(Purpose p, const uint8_t* id, const uint8_t* body, size_t n, const uint8_t* sig)
+{
+    const Key* k = find(p, id);
+    if (!k)
+        return Verdict::UnknownKey;
+    uint8_t hash[kShaLen];
+    Sha256 h;
+    const char* t = tag(p);
+    h.add(t, strlen(t) + 1);
+    h.add(body, n);
+    h.end(hash);
+    mbedtls_ecp_group grp;
+    mbedtls_ecp_point q;
+    mbedtls_mpi r, s;
+    mbedtls_ecp_group_init(&grp);
+    mbedtls_ecp_point_init(&q);
+    mbedtls_mpi_init(&r);
+    mbedtls_mpi_init(&s);
+    bool ok = mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1) == 0 &&
+              mbedtls_ecp_point_read_binary(&grp, &q, k->point, kPointLen) == 0 && mbedtls_ecp_check_pubkey(&grp, &q) == 0 &&
+              mbedtls_mpi_read_binary(&r, sig, kSigLen / 2) == 0 &&
+              mbedtls_mpi_read_binary(&s, sig + kSigLen / 2, kSigLen / 2) == 0 &&
+              mbedtls_ecdsa_verify(&grp, hash, sizeof hash, &q, &r, &s) == 0;
+    mbedtls_mpi_free(&s);
+    mbedtls_mpi_free(&r);
+    mbedtls_ecp_point_free(&q);
+    mbedtls_ecp_group_free(&grp);
+    return ok ? Verdict::Ok : Verdict::Bad;
+}
+
+void key_id(const uint8_t* point, uint8_t* id)
+{
+    uint8_t h[kShaLen];
+    sha256(point, kPointLen, h);
+    memcpy(id, h, kIdLen);
+}
+
+Sha256::Sha256() : ctx_(new mbedtls_sha256_context)
+{
+    auto* c = (mbedtls_sha256_context*)ctx_;
+    mbedtls_sha256_init(c);
+    mbedtls_sha256_starts(c, 0);
+}
+
+Sha256::~Sha256()
+{
+    auto* c = (mbedtls_sha256_context*)ctx_;
+    mbedtls_sha256_free(c);
+    delete c;
+}
+
+void Sha256::add(const void* data, size_t n) { mbedtls_sha256_update((mbedtls_sha256_context*)ctx_, (const uint8_t*)data, n); }
+
+void Sha256::end(uint8_t* out) { mbedtls_sha256_finish((mbedtls_sha256_context*)ctx_, out); }
+
+void sha256(const void* data, size_t n, uint8_t* out)
+{
+    Sha256 h;
+    h.add(data, n);
+    h.end(out);
+}
+
+bool parse_fw(const uint8_t* p, size_t n, FwStatement& st)
+{
+    st = FwStatement();
+    if (n > kFwStatementMax)
+        return false;
+    Reader r{p, n};
+    char magic[kMagicLen];
+    if (!r.take(magic, kMagicLen) || memcmp(magic, kFwMagic, kMagicLen) != 0)
+        return false;
+    if (!r.take(st.id, kIdLen) || !r.text(st.board) || !r.text(st.version) || !r.le(st.seq) || !r.le(st.size) ||
+        !r.take(st.sha, kShaLen))
+        return false;
+    size_t body = r.at;
+    if (!r.take(st.sig, kSigLen) || r.at != n)
+        return false;
+    if (st.board.empty() || !printable(st.board) || st.version.empty() || st.version.size() > kVersionMax ||
+        !printable(st.version))
+        return false;
+    st.body.assign((const char*)p, body);
+    return true;
+}
+
+FwCheck check_fw(const FwStatement& st, const char* board, uint64_t size)
+{
+    if (!known(Purpose::Firmware, st.id))
+        return FwCheck::Key;
+    if (st.board != board)
+        return FwCheck::Board;
+    if (st.size != size)
+        return FwCheck::Size;
+    return FwCheck::Ok;
+}
+
+FwCheck check_seq(const FwStatement& st, uint32_t floor) { return st.seq < floor ? FwCheck::Older : FwCheck::Ok; }
+
+FwCheck verify_fw(const FwStatement& st)
+{
+    switch (verify(Purpose::Firmware, st.id, (const uint8_t*)st.body.data(), st.body.size(), st.sig)) {
+    case Verdict::Ok:
+        return FwCheck::Ok;
+    case Verdict::UnknownKey:
+        return FwCheck::Key;
+    case Verdict::Bad:
+        break;
+    }
+    return FwCheck::Signature;
+}
+
+const char* fw_reason(FwCheck c)
+{
+    switch (c) {
+    case FwCheck::Ok:
+        return "signed";
+    case FwCheck::Layout:
+    case FwCheck::Signature:
+        return "signature";
+    case FwCheck::Key:
+        return "key";
+    case FwCheck::Board:
+        return "board";
+    case FwCheck::Size:
+        return "size";
+    case FwCheck::Older:
+        return "older";
+    }
+    return "signature";
+}
+
+}

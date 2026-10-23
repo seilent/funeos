@@ -5,6 +5,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 out=${FUNEOS_BT_OUT:-$here/out}
 what=${1:-all}
+export SOURCE_DATE_EPOCH=1703156807
+root=/mnt/funeos-bt
 
 tc_name=mips32el--musl--stable-2026.08-1
 tc_url=https://toolchains.bootlin.com/downloads/releases/toolchains/mips32el/tarballs/${tc_name}.tar.xz
@@ -41,7 +43,7 @@ H=mipsel-linux
 J=$(nproc 2>/dev/null || echo 4)
 small=-Os
 fast=-O2
-arch="-march=mips32r2 -ffunction-sections -fdata-sections"
+arch="-march=mips32r2 -ffunction-sections -fdata-sections -ffile-prefix-map=$root=. -ffile-prefix-map=$cache=cache -ffile-prefix-map=$here=bt"
 fdk_type=${FDK_BUILD_TYPE:-MinSizeRel}
 
 fetch() {
@@ -112,7 +114,7 @@ ar = '$T/bin/$H-ar'
 strip = '$T/bin/$H-strip'
 pkg-config = 'pkg-config'
 [built-in options]
-c_args = ['$1', '-march=mips32r2', '-ffunction-sections', '-fdata-sections', '-I$P/include']
+c_args = ['$1', '-march=mips32r2', '-ffunction-sections', '-fdata-sections', '-ffile-prefix-map=$root=.', '-ffile-prefix-map=$cache=cache', '-I$P/include']
 c_link_args = ['-L$P/lib', '-Wl,--gc-sections', '-static']
 default_library = 'static'
 prefer_static = true
@@ -300,7 +302,8 @@ dec_lib() {
     shift 3
     rm -rf "$dir" && mkdir -p "$dir"
     for f in ldaclib ldacBT; do
-        "$cc" "$@" -D_DECODE_ONLY -D_32BIT_FIXED_POINT -I"$V/inc" -I"$V/src" -c -o "$dir/$f.o" "$V/src/$f.c" || exit 1
+        (cd "$V/src" && "$cc" "$@" -D_DECODE_ONLY -D_32BIT_FIXED_POINT -I"$V/inc" -I"$V/src" -c -o "$dir/$f.o" "$f.c") ||
+            exit 1
     done
     rm -f "$dir/raw.a"
     "${tc}ar" rcs "$dir/raw.a" "$dir/ldaclib.o" "$dir/ldacBT.o"
@@ -316,7 +319,7 @@ enc_lib() {
     shift 2
     mkdir -p "$dir"
     for f in ldaclib ldacBT; do
-        "$cc" "$@" -D_32BIT_FIXED_POINT -I"$l/inc" -c -o "$dir/enc-$f.o" "$l/src/$f.c" || exit 1
+        (cd "$l/src" && "$cc" "$@" -D_32BIT_FIXED_POINT -I"$l/inc" -c -o "$dir/enc-$f.o" "$f.c") || exit 1
     done
     rm -f "$dir/libldacBT_enc.a"
     ar rcs "$dir/libldacBT_enc.a" "$dir/enc-ldaclib.o" "$dir/enc-ldacBT.o"
@@ -434,15 +437,16 @@ st_ldacrt() {
     [[ -n $cu ]] || { echo "ldacrt: no LDACBT_ERR_DEC_CONFIG_UPDATED in $V/inc/ldacBT.h" >&2; exit 1; }
     local inc=(-I"$cache/ldacBT-2.0.2.6/libldac/inc" -I"$here" -DLDACBT_ERR_DEC_CONFIG_UPDATED="$cu")
     local san=(-fsanitize=address,undefined -fno-sanitize=shift,signed-integer-overflow -fno-sanitize-recover=all
-        -fno-omit-frame-pointer -g)
+        -fno-omit-frame-pointer -g -ffile-prefix-map="$here"=bt -ffile-prefix-map="$root"=. -ffile-prefix-map="$cache"=cache)
     rm -rf "$h"
+    cd "$here"
     dec_lib cc "" "$h/plain" -O2
     enc_lib cc "$h/plain" -O2
     dec_lib cc "" "$h/san" -O1 "${san[@]}"
     enc_lib cc "$h/san" -O1 "${san[@]}"
-    cc -O2 -Wall -Wextra "${inc[@]}" -o "$h/ldacrt-plain" "$here/tools/ldacrt.c" "$h/plain/libldacBT_dec.a" \
+    cc -O2 -Wall -Wextra "${inc[@]}" -o "$h/ldacrt-plain" tools/ldacrt.c "$h/plain/libldacBT_dec.a" \
         "$h/plain/libldacBT_enc.a" -lm || exit 1
-    cc -O1 "${san[@]}" -Wall -Wextra "${inc[@]}" -o "$h/ldacrt-san" "$here/tools/ldacrt.c" "$h/san/libldacBT_dec.a" \
+    cc -O1 "${san[@]}" -Wall -Wextra "${inc[@]}" -o "$h/ldacrt-san" tools/ldacrt.c "$h/san/libldacBT_dec.a" \
         "$h/san/libldacBT_enc.a" -lm || exit 1
     export ASAN_OPTIONS=detect_leaks=0
     "$h/ldacrt-plain" snr || exit 1
@@ -458,10 +462,11 @@ st_ldacrt() {
 st_aptxrt() {
     local t0=$SECONDS h=$B/aptxrt a=$S/bluez-alsa-5.0.0/src
     local def=(-DENABLE_APTX=1 -DHAVE_APTX_DECODE=1 -DENABLE_APTX_HD=1 -DHAVE_APTX_HD_DECODE=1 -DWITH_LIBOPENAPTX=1)
-    local san=(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g)
-    rm -rf "$h" && mkdir -p "$h"
+    local san=(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g
+        -ffile-prefix-map="$here"=bt -ffile-prefix-map="$root"=. -ffile-prefix-map="$cache"=cache)
+    rm -rf "$h" && mkdir -p "$h" && cd "$here"
     cc -O1 "${san[@]}" -Wall -Wextra "${def[@]}" -I"$S/libopenaptx-0.2.1" -I"$a" -o "$h/aptxrt" \
-        "$here/tools/aptxrt.c" "$a/codec-aptx.c" "$S/libopenaptx-0.2.1/openaptx.c" -lm || exit 1
+        tools/aptxrt.c "$a/codec-aptx.c" "$S/libopenaptx-0.2.1/openaptx.c" -lm || exit 1
     ASAN_OPTIONS=detect_leaks=0 "$h/aptxrt" || exit 1
     echo "aptxrt: passed in $((SECONDS - t0)) s"
 }
@@ -552,6 +557,16 @@ collect() {
         { echo "bt/build.sh: bluealsad storage dir is not /data/funeos/bt/lib/bluealsa" >&2; exit 1; }
     strings "$bin/bluetoothd" | grep -x /data/funeos/bt/lib/bluetooth > /dev/null ||
         { echo "bt/build.sh: bluetoothd storage dir is not /data/funeos/bt/lib/bluetooth" >&2; exit 1; }
+    local day clock bad
+    day=$(LC_ALL=C date -u -d "@$SOURCE_DATE_EPOCH" '+%b %e %Y')
+    clock=$(date -u -d "@$SOURCE_DATE_EPOCH" '+%T')
+    for f in "$bin"/* "$sd"/*; do
+        bad=$(strings -n 6 "$f" | grep -E '^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ 0-9][0-9] [0-9]{4}$|^[0-2][0-9]:[0-5][0-9]:[0-5][0-9]$' |
+            grep -vxF -e "$day" -e "$clock" || true)
+        [[ -z $bad ]] || { echo "bt/build.sh: $f has a build time: $bad" >&2; exit 1; }
+        ! strings -n 6 "$f" | grep -qF -e "$FUNEOS_BT_REAL" -e "$here" -e "$cache" ||
+            { echo "bt/build.sh: $f has a build path" >&2; exit 1; }
+    done
 }
 
 list() {
@@ -562,6 +577,23 @@ list() {
 }
 
 all() {
+    if [[ ${FUNEOS_BT_OUT:-} != "$root" ]]; then
+        unshare -rm true 2> /dev/null ||
+            { echo "bt/build.sh: all needs unprivileged user and mount namespaces (unshare -rm)" >&2; exit 1; }
+        local rc=0
+        mkdir -p "$out/tmp"
+        mt=$(mktemp -d "$out/tmp/mnt.XXXXXX")
+        trap 'rmdir "$mt"' EXIT
+        unshare -rm bash -c 'mount -t tmpfs none "$1" || exit 1
+            for e in /mnt/*; do
+                [[ -d $e && $e != "$2" ]] || continue
+                mkdir "$1/${e##*/}" && mount --rbind "$e" "$1/${e##*/}" || exit 1
+            done
+            mount --move "$1" /mnt && mkdir "$2" && mount --bind "$3" "$2" &&
+                exec env FUNEOS_BT_OUT="$2" FUNEOS_BT_REAL="$3" bash "$4" all' \
+            bt "$mt" "$root" "$(cd "$out" && pwd)" "$here/build.sh" || rc=$?
+        exit "$rc"
+    fi
     deps
     mkdir -p "$S" "$B" "$P" "$out/stamp" "$out/log" "$out/tmp" "$out/hostbin"
     export TMPDIR=$out/tmp

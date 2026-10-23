@@ -20,6 +20,9 @@ case $board in
     v1 | r1) fam=x1600 ;;
     *) board=ap80; fam=ap80 ;;
 esac
+asd=$sd
+rnames="$board.upt update.upt"
+[ $fam = x1600 ] || asd=$r/mnt/sd_0
 build=
 if [ $fam = x1600 ]; then
     build=$(md5sum 2>/dev/null < "$r/usr/bin/funeos")
@@ -340,6 +343,61 @@ devrefused() {
     say "dev binary refused, it or its dirs not owned by uid $(id -u) or group or world writable$1"
 }
 
+gate_msg() {
+    say "crash net: $1, no recovery"
+    echo 35 2> /dev/null > "$r/sys/class/backlight/backlight_pwm0/brightness"
+    [ -x "$r/usr/bin/funeos-fbmsg" ] &&
+        "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "$2" \
+            "Put the stock $board.upt on the card" "and flash it with the button recovery." < /dev/null >> "$log" 2>&1
+    return 1
+}
+
+recovery_gate() {
+    local v= m x dev n f rc seq=0 own=
+    mtp_strays
+    read -r seq 2>/dev/null < "$r/etc/funeos/seq"
+    case $seq in '' | *[!0-9]*) seq=0 ;; esac
+    while read -r x m x; do
+        [ "$m" = "$asd" ] && v=$asd
+    done < "$r/proc/mounts"
+    if [ -n "$v" ]; then
+        bounded "$r/bin/mount" -o remount,ro "$v" ||
+            { gate_msg "card $v not remounted read only" "The card is busy."; return 1; }
+    else
+        x=
+        if [ $fam = x1600 ]; then
+            read -r x 2>/dev/null < "$k/functions/mass_storage.0/lun.0/file"
+        else
+            read -r x 2>/dev/null < "$g/f_mass_storage/lun/file"
+        fi
+        [ -z "$x" ] || { gate_msg "card exported" "The card is in use by USB."; return 1; }
+        [ $hung = 0 ] || { gate_msg "card device hung" "The card does not answer."; return 1; }
+        dev=$r/dev/mmcblk0p1
+        [ -e "$dev" ] || dev=$r/dev/mmcblk0
+        [ -e "$dev" ] || { gate_msg "no card" "There is no card."; return 1; }
+        v=$t/funeos.recmnt
+        mkdir -p "$v"
+        bounded "$r/bin/mount" -o ro "$dev" "$v" ||
+            { gate_msg "card $dev not mounted read only" "The card does not mount."; return 1; }
+        own=1
+    fi
+    for n in $rnames; do
+        f=$v/$n
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        rc=0
+        bounded_for 60 "$r/usr/bin/funeos-fwsig" "$f" "$f.sig" "$seq" || rc=$?
+        [ $rc = 0 ] && continue
+        [ -n "$own" ] && umount "$v" 2> /dev/null
+        case $rc in
+            4) gate_msg "$n for another board" "$n on the card is for another board." ;;
+            6) gate_msg "$n older, seq under $seq" "$n on the card is older." ;;
+            *) gate_msg "$n not signed, funeos-fwsig $rc" "$n on the card is not signed." ;;
+        esac
+        return 1
+    done
+    say "crash net: card images checked"
+}
+
 crashnet() {
     local x
     if [ $nodev = 0 ] && devbin; then
@@ -351,6 +409,7 @@ crashnet() {
     read -r x 2>/dev/null < "$net"
     x=${x%% *}
     if [ -n "$build" ] && [ "$x" != "$build" ]; then
+        recovery_gate || quit "crash net"
         if put "$net" "$build $1" && sync && put_n 0; then
             say "n $1, crash net, recovery for $build"
             recovery
@@ -733,6 +792,8 @@ launch() {
         elif [ $n -ge 3 ]; then
             if devbin; then
                 say "n $n, dev binary, no recovery"
+            elif ! recovery_gate; then
+                quit "crash net"
             elif put_n 0; then
                 say "n $n, recovery"
                 recovery

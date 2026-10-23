@@ -251,7 +251,8 @@ player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/r1 bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} g=$dir/gen d f
     local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} id
     local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/OFL.txt")
-    for f in "$o/mips/funeos" "$o/mips/funeos-fbmsg" "$o/mips/funeos-fatck" "$o/mips/funeos-syncfs" "${fonts[@]}"; do
+    for f in "$o/mips/funeos" "$o/mips/funeos-fbmsg" "$o/mips/funeos-fatck" "$o/mips/funeos-syncfs" \
+        "$o/mips/funeos-fwsig" "$o/seq" "${fonts[@]}"; do
         [[ -f $f ]] || die "no $f, run BOARD=r1 player/build.sh mips"
     done
     [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad ]] || die "no Bluetooth build in $bt/bin, run player/bt/build.sh"
@@ -264,11 +265,12 @@ player_files() {
         die "gid $id or the name mtp is taken in the stock /etc/group"
     rm -rf "$g"
     install -D -m 775 -t "$g/usr/bin" "$o/mips/funeos" "$o/mips/funeos-fbmsg" "$o/mips/funeos-fatck" \
-        "$o/mips/funeos-syncfs"
+        "$o/mips/funeos-syncfs" "$o/mips/funeos-fwsig"
     install -D -m 664 -t "$g/usr/share/funeos/fonts" "${fonts[@]}"
     install -D -m 664 -t "$g/usr/share/doc/funeos" "$repo/LICENSE" "$repo/THIRD_PARTY.md"
     mkdir -p "$g/etc/funeos"
     "$repo/build/vfatopts.sh" r1 > "$g/etc/funeos/vfat.opts"
+    install -m 664 "$o/seq" "$g/etc/funeos/seq"
     install -D -m 775 -t "$g/usr/libexec/funeos-bt" "$bt/bin/bluetoothd" "$bt/bin/bluealsad"
     install -D -m 775 -t "$g/usr/bin" "$mtp/mips/umtprd"
     { cat "$u/rootfs/etc/passwd"; echo "mtp:x:$id:$id:mtp:/:/bin/false"; } > "$g/etc/passwd"
@@ -489,8 +491,8 @@ cmd_verify() {
     [[ -z $(sudo -n find "$t/rn/etc/init.d" -maxdepth 1 -name 'S92*' ! -name S92_03_start_music_player) ]] ||
         die "another S92 script"
     for p in usr/bin/adbon etc/init.d/adb/S440adb sbin/adbserver.sh usr/bin/adbd usr/bin/bootmode.sh usr/bin/funeos \
-        usr/bin/funeos-fbmsg usr/bin/funeos-fatck usr/bin/funeos-syncfs bin/kill sbin/reboot sbin/poweroff usr/bin/tail \
-        usr/bin/umtprd; do
+        usr/bin/funeos-fbmsg usr/bin/funeos-fatck usr/bin/funeos-syncfs usr/bin/funeos-fwsig bin/kill sbin/reboot \
+        sbin/poweroff usr/bin/tail usr/bin/umtprd; do
         sudo -n test -x "$t/rn/$p" || die "$p not executable in the image"
     done
     id=$(mtp_id)
@@ -501,6 +503,8 @@ cmd_verify() {
     [[ $(sudo -n cat "$t/rn/etc/funeos/vfat.opts") == "$("$repo/build/vfatopts.sh" r1)" ]] ||
         die "vfat.opts differs from kVfatData"
     [[ ,$("$repo/build/vfatopts.sh" r1), == *,gid=$id,* ]] || die "the card mount options do not carry gid=$id"
+    [[ $(sudo -n cat "$t/rn/etc/funeos/seq") == "$(cat "${FUNEOS_PLAYER_OUT:-$repo/player/out}/r1/seq")" ]] ||
+        die "/etc/funeos/seq differs from the player build"
     echo "fw-r1: S92 starts funeos.sh, the launcher runs adbon first, adb and recovery tools in place"
     if [[ -d $dir/kgen ]]; then
         while IFS=$'\t' read -r set module vendor file src; do

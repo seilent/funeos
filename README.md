@@ -202,8 +202,12 @@ Three crashes in a row before funeOS has run 10 minutes reboot the V1 into recov
 on the SD card. If the same build crashes three more times, funeOS stays off, ADB stays up and the screen asks for
 the stock `v1.upt` and the button recovery.
 
-AP80: three crashes in a row reboot into recovery, which flashes the `update.upt` on the SD card. With no image there
-it reboots and tries again, so put the stock image on the card.
+Before that reboot funeOS checks every image recovery would flash (`v1.upt`, `update.upt`) against its `.sig`. An image
+that is not signed, is for another board or is older than the running build, no card, or a card that does not mount
+read only, keeps funeOS off with the reason on the screen and no reboot.
+
+AP80: three crashes in a row reboot into recovery, which flashes the `update.upt` on the SD card, after the same check
+(`ap80.upt`, `update.upt`).
 
 A freeze where funeOS waits on the card does not count toward the recovery flash. The log of the last freeze is kept in
 `/data/funeos/hang.log`. If the card still does not answer a minute later, the device reboots, at most once every

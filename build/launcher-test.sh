@@ -17,6 +17,10 @@ fbt=$repo/overlay/player/usr/libexec/funeos-bt/funeos-bt
 s440=$repo/overlay-v1/etc/init.d/adb/S440adb
 [[ -x $rootfs/bin/busybox ]] || { echo "launcher-test: no stock rootfs in $rootfs" >&2; exit 1; }
 bbdir=$("$repo/build/busybox.sh") || exit 1
+pout=${FUNEOS_PLAYER_OUT:-$repo/player/out}
+[[ $board == ap80 ]] || pout=$pout/$board
+fwsig=${FUNEOS_FWSIG:-$pout/host/funeos-fwsig-test}
+[[ -x $fwsig ]] || { echo "launcher-test: no $fwsig, run BOARD=$board player/build.sh host" >&2; exit 1; }
 
 lproc=
 
@@ -324,6 +328,19 @@ mkroot() {
     fake_args > "$root/usr/bin/funeos-syncfs"
     fake_dmesg > "$root/bin/dmesg"
     fake_wdt > "$root/usr/bin/funeos-wdt"
+    cp "$fwsig" "$root/usr/bin/funeos-fwsig"
+    cat > "$root/bin/mount" <<'EOF'
+#!/bin/bash
+r=$(readlink -f "$0")
+r=${r%/bin/mount}
+n=$(( $(wc -l < "$r/ev/mount" 2>/dev/null || echo 0) + 1 ))
+echo "$*" >> "$r/ev/mount"
+rc=$(sed -n "${n}p" "$r/ev/rc.mount" 2>/dev/null)
+[[ $rc == hang ]] && exec sleep 62
+[[ ${rc:-0} == 0 && $1 == -o && $2 == ro && -d $r/ev/blockdev ]] && cp -a "$r/ev/blockdev/." "$4"
+exit "${rc:-0}"
+EOF
+    chmod 755 "$root/bin/mount"
     : > "$root/proc/sysrq-trigger"
     chmod 755 "$root/usr/bin/funeos" "$root/sbin/poweroff" "$root/sbin/reboot" "$root/bin/kill" \
         "$root/usr/bin/funeos-syncfs" "$root/bin/dmesg" "$root/usr/bin/funeos-wdt"
@@ -348,17 +365,6 @@ v1_root() {
         chmod 755 "$root/$f"
     done
     mkdir -p "$root/bin" "$root/dev"
-    cat > "$root/bin/mount" <<'EOF'
-#!/bin/bash
-r=$(readlink -f "$0")
-r=${r%/bin/mount}
-n=$(( $(wc -l < "$r/ev/mount" 2>/dev/null || echo 0) + 1 ))
-echo "$*" >> "$r/ev/mount"
-rc=$(sed -n "${n}p" "$r/ev/rc.mount" 2>/dev/null)
-[[ $rc == hang ]] && exec sleep 62
-exit "${rc:-0}"
-EOF
-    chmod 755 "$root/bin/mount"
     cat > "$root/usr/bin/funeos-fatck" <<'EOF'
 #!/bin/bash
 r=$(readlink -f "$0")
@@ -377,6 +383,21 @@ EOF
 }
 
 plan() { printf '%s\n' "$@" > "$root/plan"; }
+card_dir() { if [[ $fam == x1600 ]]; then echo "$root/usr/data/mnt/sd_0"; else echo "$root/mnt/sd_0"; fi; }
+link_name() { if [[ $fam == x1600 ]]; then echo "$board.upt"; else echo update.upt; fi; }
+card_image() {
+    local dir=$1 name=$2 b=${3:-$board} seq=${4:-1}
+    mkdir -p "$dir"
+    printf 'image %s %s\n' "$name" "$seq" > "$dir/$name"
+    "$repo/build/fwstate.py" sign --key "$base/fwtest.pem" --board "$b" --version "v0.0.$seq" --seq "$seq" \
+        --image "$dir/$name" --out "$dir/$name.sig" > /dev/null
+}
+signed_card() {
+    local dir
+    dir=$(card_dir)
+    card_image "$dir" "$(link_name)"
+    echo "/dev/mmcblk0p1 $dir vfat rw 0 0" > "$root/proc/mounts"
+}
 setn() {
     if [[ $fam == x1600 ]]; then
         echo "$1 $(v1_id)" > "$root/data/funeos/runs"
@@ -819,6 +840,7 @@ t_row_rec_n3() {
     mkroot row_rec_n3
     setn 3
     setc 2
+    signed_card
     launch
     expect "reboot" until_true 8 rebooted
     expect "into recovery once" eq "$(cat "$root/ev/reboot")" recovery
@@ -850,6 +872,7 @@ t_row_rec_dev() {
 t_row_rec_nowrite() {
     mkroot row_rec_nowrite
     setn 3
+    signed_card
     chmod 555 "$root/data/funeos"
     launch
     expect "started" until_true 8 starts_ge 1
@@ -875,6 +898,7 @@ t_row_c8() {
 t_row_rm() {
     mkroot row_rm
     setn 5
+    signed_card
     launch
     expect "sticky n: recovery" until_true 8 rebooted
     new_boot
@@ -887,6 +911,7 @@ t_row_rm() {
 
 t_walk_crash_5s() {
     mkroot walk_crash_5s "wait 1 segv"
+    signed_card
     launch
     expect "recovery after the 3rd start" until_true 30 rebooted
     expect "3 funeos starts" eq "$(starts)" 3
@@ -901,6 +926,7 @@ t_walk_crash_5s() {
 t_walk_reboot_loop() {
     local b
     mkroot walk_reboot_loop
+    signed_card
     for b in 1 2 3; do
         new_boot
         launch
@@ -1454,6 +1480,7 @@ t_v1_adb_first() {
 
 t_v1_crashnet() {
     mkroot v1_crashnet "wait 1 segv"
+    signed_card
     launch
     expect "recovery after 3 crashes" until_true 30 rebooted
     expect "3 starts" eq "$(starts)" 3
@@ -1463,8 +1490,11 @@ t_v1_crashnet() {
     expect "streak recorded" eq "$(v1_net)" "$(v1_id) 3"
     expect "n 0 at the reboot" eq "$(runs)" 0
     expect "no message" test ! -e "$root/ev/funeos-fbmsg"
+    expect "remounted read only first" grep -qx "\-o remount,ro $(card_dir)" "$root/ev/mount"
+    expect "gate logged" grep -q "crash net: card images checked" "$root/tmp/funeos/funeos.log"
     new_boot
-    rm -f "$root/ev/reboot"
+    : > "$root/proc/mounts"
+    rm -f "$root/ev/reboot" "$root/ev/mount"
     mkdir -p "$root/sys/class/leds/sgm31324-leds"
     echo 9 > "$root/sys/class/leds/sgm31324-leds/led_pattern"
     launch
@@ -1531,6 +1561,198 @@ t_v1_crashnet() {
 }
 
 no_lock_after() { (($(starts) >= $1)) && no_lock; }
+
+gate_refused() {
+    expect "launcher ended" until_true 40 no_lock_after 3
+    expect "3 starts" eq "$(starts)" 3
+    expect "no reboot" test ! -e "$root/ev/reboot"
+    expect "no recovery mark" test ! -e "$root/ev/bootmode.sh"
+    expect "no crash net record" test ! -e "$root/data/funeos/crashnet"
+    expect "message: $1" grep -qF "funeos does not start. $1 Put the stock $board.upt on the card and flash it with the button recovery." "$root/ev/funeos-fbmsg"
+    expect "logged: $2" grep -q "crash net: $2, no recovery" "$root/tmp/funeos/funeos.log"
+}
+
+gate_recovered() {
+    expect "recovery" until_true 40 rebooted
+    expect "bootmode Recovery" eq "$(cut -d' ' -f2- "$root/ev/bootmode.sh")" Recovery
+    expect "gate logged" grep -q "crash net: card images checked" "$root/tmp/funeos/funeos.log"
+}
+
+t_v1_crashnet_valid() {
+    mkroot v1_crashnet_valid "wait 1 segv"
+    signed_card
+    launch
+    gate_recovered
+    finish v1_crashnet_valid
+}
+
+t_v1_crashnet_none() {
+    mkroot v1_crashnet_none "wait 1 segv"
+    mkdir -p "$(card_dir)"
+    echo "/dev/mmcblk0p1 $(card_dir) vfat rw 0 0" > "$root/proc/mounts"
+    launch
+    gate_recovered
+    finish v1_crashnet_none
+}
+
+t_v1_crashnet_unsigned() {
+    mkroot v1_crashnet_unsigned "wait 1 segv"
+    signed_card
+    rm -f "$(card_dir)/$(link_name).sig"
+    launch
+    gate_refused "$(link_name) on the card is not signed." "$(link_name) not signed, funeos-fwsig 1"
+    expect "remounted read only" grep -qx "\-o remount,ro $(card_dir)" "$root/ev/mount"
+    finish v1_crashnet_unsigned
+}
+
+t_v1_crashnet_board() {
+    local other=v1
+    [[ $board == v1 ]] && other=r1
+    mkroot v1_crashnet_board "wait 1 segv"
+    card_image "$(card_dir)" "$(link_name)" "$other"
+    echo "/dev/mmcblk0p1 $(card_dir) vfat rw 0 0" > "$root/proc/mounts"
+    launch
+    gate_refused "$(link_name) on the card is for another board." "$(link_name) for another board"
+    finish v1_crashnet_board
+}
+
+t_v1_crashnet_older() {
+    mkroot v1_crashnet_older "wait 1 segv"
+    echo 5 > "$root/etc/funeos/seq"
+    card_image "$(card_dir)" "$(link_name)" "$board" 4
+    echo "/dev/mmcblk0p1 $(card_dir) vfat rw 0 0" > "$root/proc/mounts"
+    launch
+    gate_refused "$(link_name) on the card is older." "$(link_name) older, seq under 5"
+    finish v1_crashnet_older
+}
+
+t_v1_crashnet_seq_equal() {
+    mkroot v1_crashnet_seq_equal "wait 1 segv"
+    echo 5 > "$root/etc/funeos/seq"
+    card_image "$(card_dir)" "$(link_name)" "$board" 5
+    echo "/dev/mmcblk0p1 $(card_dir) vfat rw 0 0" > "$root/proc/mounts"
+    launch
+    gate_recovered
+    finish v1_crashnet_seq_equal
+}
+
+t_v1_crashnet_two() {
+    mkroot v1_crashnet_two "wait 1 segv"
+    signed_card
+    printf 'other\n' > "$(card_dir)/update.upt"
+    launch
+    gate_refused "update.upt on the card is not signed." "update.upt not signed, funeos-fwsig 1"
+    finish v1_crashnet_two
+}
+
+t_v1_crashnet_fifo() {
+    mkroot v1_crashnet_fifo "wait 1 segv"
+    signed_card
+    rm -f "$(card_dir)/$(link_name)"
+    mkfifo "$(card_dir)/$(link_name)"
+    launch
+    gate_refused "$(link_name) on the card is not signed." "$(link_name) not signed, funeos-fwsig 7"
+    finish v1_crashnet_fifo
+}
+
+t_v1_crashnet_remount_busy() {
+    mkroot v1_crashnet_remount_busy "wait 1 segv"
+    signed_card
+    echo 32 > "$root/ev/rc.mount"
+    launch
+    gate_refused "The card is busy." "card $(card_dir) not remounted read only"
+    expect "one mount call, the remount" eq "$(cat "$root/ev/mount")" "-o remount,ro $(card_dir)"
+    finish v1_crashnet_remount_busy
+}
+
+unsigned_block() {
+    mkdir -p "$root/ev/blockdev"
+    printf 'unsigned\n' > "$root/ev/blockdev/$(link_name)"
+    : > "$root/dev/mmcblk0p1"
+}
+
+t_v1_crashnet_unmounted() {
+    mkroot v1_crashnet_unmounted "wait 1 segv"
+    unsigned_block
+    launch
+    gate_refused "$(link_name) on the card is not signed." "$(link_name) not signed, funeos-fwsig 1"
+    expect "private read only mount" grep -qx "\-o ro $root/dev/mmcblk0p1 $root/tmp/funeos/funeos.recmnt" "$root/ev/mount"
+    finish v1_crashnet_unmounted
+}
+
+t_v1_crashnet_dirty() {
+    mkroot v1_crashnet_dirty "wait 1 segv"
+    unsigned_block
+    echo 5 > "$root/ev/rc.fatck"
+    launch
+    gate_refused "$(link_name) on the card is not signed." "$(link_name) not signed, funeos-fwsig 1"
+    expect "left to funeos" grep -q "needs a check, left to funeos" "$root/tmp/funeos/funeos.log"
+    expect "no rw mount, the private read only one" eq "$(cat "$root/ev/mount")" "-o ro $root/dev/mmcblk0p1 $root/tmp/funeos/funeos.recmnt"
+    finish v1_crashnet_dirty
+}
+
+t_v1_crashnet_lun() {
+    mkroot v1_crashnet_lun "wait 1 segv"
+    unsigned_block
+    mkdir -p "$root/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0"
+    echo /dev/mmcblk0p1 > "$root/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0/file"
+    launch
+    gate_refused "The card is in use by USB." "card exported"
+    expect "no mount" test ! -e "$root/ev/mount"
+    finish v1_crashnet_lun
+}
+
+t_v1_crashnet_mount_fails() {
+    mkroot v1_crashnet_mount_fails "wait 1 segv"
+    unsigned_block
+    printf '0\n32\n' > "$root/ev/rc.mount"
+    launch
+    gate_refused "The card does not mount." "card $root/dev/mmcblk0p1 not mounted read only"
+    finish v1_crashnet_mount_fails
+}
+
+t_v1_crashnet_hung() {
+    mkroot v1_crashnet_hung "wait 1 segv"
+    unsigned_block
+    printf '0\nhang\n' > "$root/ev/rc.mount"
+    launch
+    gate_refused "The card does not mount." "card $root/dev/mmcblk0p1 not mounted read only"
+    expect "the mount left running logged" grep -q "mount -o ro .* still running after 10 s" "$root/tmp/funeos/funeos.log"
+    finish v1_crashnet_hung
+}
+
+t_v1_crashnet_nocard() {
+    mkroot v1_crashnet_nocard "wait 1 segv"
+    launch
+    gate_refused "There is no card." "no card"
+    finish v1_crashnet_nocard
+}
+
+t_crashnet_ap80() {
+    mkroot crashnet_ap80
+    setn 3
+    mkdir -p "$(card_dir)"
+    printf 'unsigned\n' > "$(card_dir)/update.upt"
+    echo "/dev/mmcblk0p1 $(card_dir) vfat rw 0 0" > "$root/proc/mounts"
+    launch
+    expect "logged" until_true 12 grep -q "crash net: update.upt not signed, funeos-fwsig 1, no recovery" \
+        "$root/tmp/funeos/funeos.log"
+    expect "launcher ended" until_true 12 no_lock
+    expect "no funeos start" eq "$(starts)" 0
+    expect "no reboot" test ! -e "$root/ev/reboot"
+    expect "n kept" eq "$(runs)" 3
+    expect "remounted read only" grep -qx "\-o remount,ro $(card_dir)" "$root/ev/mount"
+    finish crashnet_ap80
+}
+
+recovery_names() {
+    local want
+    want=$(sed -n 's/.*kRecoveryNames\[\] = {"\([^"]*\)", "\([^"]*\)"};/\1 \2/p' "$repo/player/board/$board.h")
+    expect "launcher names $board.upt update.upt equal board::kRecoveryNames ($want)" eq "$want" "$board.upt update.upt"
+    finish "$1"
+}
+t_recovery_names() { mkroot recovery_names; recovery_names recovery_names; }
+t_v1_recovery_names() { mkroot v1_recovery_names; recovery_names v1_recovery_names; }
 hung_mount() {
     local p
     for p in $(in_root "$root"); do
@@ -1544,6 +1766,7 @@ t_v1_new_build() {
     mkroot v1_new_build "wait 1 segv"
     echo "3 0123456789abcdef0123456789abcdef" > "$root/data/funeos/runs"
     echo "0123456789abcdef0123456789abcdef 3" > "$root/data/funeos/crashnet"
+    signed_card
     launch
     expect "another build: recovery after its own 3 starts" until_true 30 rebooted
     expect "3 starts" eq "$(starts)" 3
@@ -1570,6 +1793,7 @@ t_v1_no_board() {
     mkroot v1_no_board
     rm -f "$root/etc/funeos/board"
     setn 3
+    signed_card
     launch
     expect "no board file, bootmode.sh present: recovery as v1" until_true 8 rebooted
     expect "bootmode Recovery" eq "$(cut -d' ' -f2- "$root/ev/bootmode.sh")" Recovery
@@ -2158,6 +2382,7 @@ t_v1_dev_streak() {
     mkroot v1_dev_streak "wait 1 segv"
     mkdir -p "$root/data/funeos/dev"
     cp "$root/usr/bin/funeos" "$root/data/funeos/dev/funeos"
+    signed_card
     launch
     expect "recovery after 3 dev and 3 image crashes" until_true 60 rebooted
     expect "6 starts" eq "$(starts)" 6
@@ -2174,6 +2399,7 @@ t_v1_dev_streak() {
 t_v1_nowrite() {
     mkroot v1_nowrite
     setn 3
+    signed_card
     chmod 555 "$root/data/funeos"
     launch
     expect "started" until_true 8 starts_ge 1
@@ -3248,6 +3474,7 @@ mkdir -p "$repo/bench/out"
 base=$(mktemp -d "$repo/bench/out/launcher.XXXXXX") || exit 1
 trap 'kill -9 $(in_root "$base") 2>/dev/null; pkill -9 -f "$base/" 2>/dev/null' EXIT
 mkdir -p "$base/results"
+"$repo/build/fwstate.py" test-key --seed funeos-fw-test-1 --out "$base/fwtest.pem" || exit 1
 for t in $tests; do
     ("t_$t") > "$base/$t.log" 2>&1 &
 done

@@ -100,6 +100,11 @@ public:
     bool starting() const { return !m_.up && !m_.switching && !down_; }
     void switch_pivot(int p, int64_t now);
     const std::vector<HRow>& headsets() const { return rows_.v; }
+    bool row_swapping(const std::string& path) const
+    {
+        auto s = head_swaps_.find(path);
+        return s != head_swaps_.end() && s->second.at >= 0;
+    }
     const std::vector<HRow>& phones() const { return phones_.v; }
     ListView& phones_list() { return phones_list_; }
     int phone_focus() const { return phone_focus_; }
@@ -122,6 +127,7 @@ private:
     struct Swap {
         std::string shown, next;
         int64_t at = -1;
+        bool set = false;
     };
 
     void build(int64_t now);

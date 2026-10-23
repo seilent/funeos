@@ -74,8 +74,9 @@ Rect BtPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, 
 
 void BtPage::swap(Swap& s, const std::string& v, int64_t now)
 {
-    if (s.at < 0 && s.shown.empty() && s.next.empty()) {
+    if (!s.set) {
         s.next = s.shown = v;
+        s.set = true;
     } else if (s.at >= 0) {
         s.next = v;
     } else if (s.next != v) {
@@ -196,7 +197,7 @@ void BtPage::build(int64_t now)
         bool open = false;
         for (const BtPcm& c : m_.pcms)
             open = open || (c.device == d.path && c.transport == "A2DP-source" && c.opened);
-        h.state = open ? "audio active" : h.connected ? "connected" : jack_first_ ? "headphones in" : "disconnected";
+        h.state = open ? "audio active" : h.connected ? "connected" : jack_first_ ? "headphones in" : "";
         heads.push_back(h);
     }
     std::stable_sort(heads.begin(), heads.end(), [](const HRow& a, const HRow& b) { return lower(a.name) < lower(b.name); });
@@ -226,7 +227,7 @@ void BtPage::build(int64_t now)
         h.path = d.path;
         h.name = d.alias.empty() ? d.address : d.alias;
         h.connected = d.connected && m_.role == BtRole::Receiver;
-        h.state = down_ ? "unavailable" : h.connected ? "connected" : "disconnected";
+        h.state = !down_ && h.connected ? "connected" : "";
         ph.push_back(h);
     }
     std::stable_sort(ph.begin(), ph.end(), [](const HRow& a, const HRow& b) { return lower(a.name) < lower(b.name); });

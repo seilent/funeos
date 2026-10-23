@@ -3654,13 +3654,12 @@ int main(int argc, char** argv)
     bool scan_now = env("FUNEOS_NO_SCAN", "0") == "0";
     if (library.start(so, &persist, scan_now, sys_on))
         watch(library.event_fd());
-    std::atomic<bool> hold{false};
     art.set_artists(board::kBackdropW, board::kBackdropH, (uint32_t)(proto::maxPayload - proto::imgDataReserve),
                     (uint32_t)proto::imgMaxBytes, kArtistCap);
     art.set_card(dirs.root);
     if (!getenv("FUNEOS_ART_DIR"))
         dirs.art = art.card_dir() + "/art";
-    bool art_up = art.start(dirs.art, dirs.data, &persist, &hold);
+    bool art_up = art.start(dirs.art, dirs.data, &persist);
     if (art_up) {
         tiles.set_service(&art, dirs.root);
         watch(art.event_fd());
@@ -4230,7 +4229,6 @@ int main(int argc, char** argv)
             apply_step(script[next_step], nms, in, app, evs);
             next_step++;
         }
-        hold = library.scanning();
         app.set_scan(library.scanning(), library.found());
         if (sys)
             player.set_card_ready(sys->sd_state() == SdState::Mounted);

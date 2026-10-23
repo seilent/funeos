@@ -44,6 +44,8 @@ struct ArtOptions {
     std::function<int(const std::string&)> fail_dir;
     std::function<void()> on_job;
     std::function<void()> on_walk;
+    std::function<void()> on_decode;
+    std::function<uint64_t(const std::string&)> file_size;
 };
 
 enum class Rebuild { Complete, Cut, Incomplete };

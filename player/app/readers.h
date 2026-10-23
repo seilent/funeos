@@ -41,6 +41,7 @@ struct Readers : SysReaders {
     void poll() override;
     void hold_engine();
     void append_ok(bool ok) override;
+    void card_writable(bool on) override;
     void rescan() override;
     void card_dir(const std::string& name) override;
     void pause_at(SdStep s) override;

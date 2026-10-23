@@ -11,7 +11,7 @@ uint32_t ogg_crc(const uint8_t* p, size_t n, uint32_t crc = 0);
 
 class OggPackets {
 public:
-    OggPackets(int fd, uint64_t size) : fd_(fd), size_(size) {}
+    OggPackets(int fd, uint64_t size, int* err = nullptr) : fd_(fd), size_(size), err_(err) {}
     bool open();
     size_t read(void* dst, size_t n);
     bool skip(uint64_t n);
@@ -29,6 +29,7 @@ private:
 
     int fd_;
     uint64_t size_;
+    int* err_;
     uint32_t serial_ = 0;
     uint64_t body_off_ = 0, next_ = 0, taken_ = 0;
     uint8_t head_[27 + 255] = {};

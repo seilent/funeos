@@ -540,10 +540,15 @@ void SdMachine::set(SdState s)
         log_info("funeos: sd %s -> %s\n", sd_state_name(state_), sd_state_name(s));
     if (s != SdState::Mounted)
         dir_key_.clear();
+    if (s == SdState::Mounted) {
+        MountLine m;
+        hooks_.card_writable(mounted(&m) && !(mount_opts(m.opts).flags & MS_RDONLY));
+    }
     if (s == SdState::CardOut)
         pend_tried_ = false;
     if (s == SdState::CardOut || s == SdState::Unmounted || s == SdState::Exported || s == SdState::Formatting) {
         absent_ = true;
+        hooks_.card_writable(false);
         if (ident_on_) {
             ident_on_ = false;
             hooks_.card_ident(nullptr, "");
@@ -1764,6 +1769,7 @@ void SdMachine::check()
             ro_noted_ = true;
             fprintf(stderr, "funeos: sd %s mounted read only\n", m.src.c_str());
             hooks_.note(SdNote::ReadOnly);
+            hooks_.card_writable(false);
             if (!ro_by_check_ && have_vol_ && trim(read_small(p_.block + "/" + d + "/ro")) != "1")
                 record("deep");
         }
@@ -2345,6 +2351,7 @@ void SdMachine::remount_rw(std::function<void(bool)> after)
            } else {
                ro_by_check_ = ro_noted_ = false;
                log_info("funeos: sd remounted rw\n");
+               hooks_.card_writable(true);
            }
            if (after)
                after(e == 0);

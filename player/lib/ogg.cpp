@@ -34,13 +34,15 @@ constexpr CrcTable kCrc = make_crc();
 uint32_t le32(const uint8_t* p) { return (uint32_t)p[3] << 24 | p[2] << 16 | p[1] << 8 | p[0]; }
 uint64_t le64(const uint8_t* p) { return (uint64_t)le32(p + 4) << 32 | le32(p); }
 
-bool pread_all(int fd, uint64_t off, void* dst, size_t n)
+bool pread_all(int fd, uint64_t off, void* dst, size_t n, int* err = nullptr)
 {
     uint8_t* p = (uint8_t*)dst;
     while (n > 0) {
         ssize_t r = pread(fd, p, n, (off_t)off);
         if (r < 0 && errno == EINTR)
             continue;
+        if (r < 0 && err && !*err)
+            *err = errno;
         if (r <= 0)
             return false;
         p += r;
@@ -70,7 +72,7 @@ uint32_t ogg_crc(const uint8_t* p, size_t n, uint32_t crc)
 
 bool OggPackets::get(uint64_t off, void* dst, size_t n) const
 {
-    return off <= size_ && n <= size_ - off && pread_all(fd_, off, dst, n);
+    return off <= size_ && n <= size_ - off && pread_all(fd_, off, dst, n, err_);
 }
 
 bool OggPackets::fail()

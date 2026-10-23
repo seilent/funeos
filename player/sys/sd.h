@@ -175,6 +175,7 @@ public:
     virtual void note(SdNote n) = 0;
     virtual void card_dir(const std::string& name) = 0;
     virtual void append_ok(bool ok) = 0;
+    virtual void card_writable(bool on) { (void)on; }
     virtual bool power_ok() { return true; }
     virtual void card_ident(const FatVolume* v, const std::string& cid)
     {

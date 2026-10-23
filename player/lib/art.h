@@ -42,7 +42,7 @@ constexpr size_t thumb_work(int top)
 constexpr size_t kArtArena = board::kArtSourceBytes + thumb_work(kThumbMax);
 constexpr size_t kBtArtArena = board::kBtArtSourceBytes + thumb_work(kThumbMax);
 
-enum class ArtStatus { Ok, Capped, Failed };
+enum class ArtStatus { Ok, Capped, Failed, Io };
 enum class GetCode { Ok, NotFound, Busy };
 
 constexpr int kArtGetQuality = 85;
@@ -70,9 +70,11 @@ struct Thumbs {
     long anon_kb = 0;
     size_t arena_peak = 0;
     int64_t read_ns = 0, scale_ns = 0;
+    int err = 0;
 };
 
-ArtStatus decode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, Arena& arena, Thumbs& out, std::string* why);
+ArtStatus decode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, Arena& arena, Thumbs& out, std::string* why,
+                     uint64_t file_size = 0);
 ArtStatus decode_art_mem(const uint8_t* p, size_t n, Arena& arena, Thumbs& out, std::string* why);
 ArtStatus decode_backdrop(const uint8_t* p, size_t n, int w, int h, Arena& arena, Image& out, std::string* why);
 GetCode encode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, int px, Arena& arena, ArtJpeg& out,
@@ -180,8 +182,7 @@ struct BackdropDone {
 class ArtService {
 public:
     ~ArtService();
-    bool start(const std::string& cache_root, const std::string& data_dir, Persist* persist,
-               const std::atomic<bool>* hold);
+    bool start(const std::string& cache_root, const std::string& data_dir, Persist* persist);
     bool start_sync(const std::string& cache_root, const std::string& data_dir);
     void stop();
     void request(const ArtSource& s, int px, const ArtSource* alt = nullptr);
@@ -192,6 +193,7 @@ public:
     pid_t tid() const { return tid_.load(); }
     void set_options(const ArtOptions& o) { opts_ = o; }
     void set_append(bool ok) { append_ok_ = ok; }
+    void set_writable(bool on);
     int event_fd() const { return efd_; }
     bool take(ArtResult& r);
     void fetch(const std::string& path);
@@ -266,8 +268,9 @@ private:
         int64_t from = 0, sum[7] = {}, max[7] = {};
     };
     void run();
-    void work(const Job& j);
-    bool try_hit(const ArtSource& s, const Job& j, int64_t t0);
+    void work(const Job& j, bool fill = false);
+    bool stale(int fd, const ArtSource& s) const;
+    bool try_hit(const ArtSource& s, const Job& j, int64_t t0, bool show = true);
     bool is_bad(const ArtSource& s) const;
     void mark_bad(const ArtSource& s);
     bool write_inflight(const ArtSource& s);
@@ -301,12 +304,11 @@ private:
     uint32_t card_free_ = 0, card_total_ = 0;
     bool card_known_ = false, stat_due_ = true;
     Persist* persist_ = nullptr;
-    const std::atomic<bool>* hold_ = nullptr;
     Arena arena_;
     std::thread th_;
     std::mutex mu_;
     MonoCond cv_;
-    std::deque<Job> jobs_, deferred_;
+    std::deque<Job> jobs_, kept_, fills_;
     std::deque<ArtResult> done_;
     std::deque<Read> reads_;
     std::deque<FileRead> read_done_;
@@ -343,7 +345,7 @@ private:
     std::atomic<size_t> backlog_{0};
     bool artists_ = false, reindex_ = false, keys_new_ = false, bd_pending_ = false, prune_due_ = false;
     bool gone_ = false, clear_ = false, rerun_ = false, dir_pending_ = false, incomplete_logged_ = false;
-    bool walk_rush_ = false;
+    bool walk_rush_ = false, writable_ = true;
     int64_t work_ns_ = 0;
     std::string want_dir_;
     std::atomic<uint32_t> gen_{0}, ack_{0};

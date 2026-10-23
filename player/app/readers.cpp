@@ -174,6 +174,12 @@ void Readers::append_ok(bool ok)
         art->set_append(ok);
 }
 
+void Readers::card_writable(bool on)
+{
+    if (art)
+        art->set_writable(on);
+}
+
 void Readers::rescan()
 {
     if (!safe && !stopped)

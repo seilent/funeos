@@ -86,6 +86,16 @@ signature check, so a rebuilt `umtprd` installs the same way.
 `kernel/build.sh source DIR` writes both tarballs (`gzip -n`, fixed tar order and times) and prints their sha256;
 each release with a V1 kernel attaches them. `kernel/COPYING` is the kernel's GPL-2.0 text.
 
+## HiBy R1 Kernel (`r1.upt`)
+
+| Component | Version | License | Upstream | Source asset |
+|---|---|---|---|---|
+| Linux, Ingenic X1600 SDK v6.0 (`xImage`), the same build as the V1 kernel | 4.4.94 | GPL-2.0-only | ftp://ftp.ingenic.com.cn/DevSupport/X1600/01_SW/06_kernel4.4.94_X1600-sdk_v6.0-20240606/ (user `ingenic_public`, password `BFdg2f9B12`) | `ingenic-linux-kernel4.4.94-x1600-v6.0-20240606-kernel.tar.gz` (the SDK `kernel/kernel-4.4.94` tree) |
+| hiby-custom-kernel patches 0001 to 0018, `compare.py`, `Containerfile`, module `soc_fb`; module `soc_aic` from `e1c5915`; module `soc_msc` with changes (set `msc`, not in the default) | `4c7d47e` | GPL-2.0-only | https://github.com/Jepl4r/hiby-custom-kernel | `funeos-kernel-<tree hash>.tar.gz` (`kernel/` with `kernel/boards/r1/`, and `kernel/dts/`; the stock R1 device tree is the V1 one) |
+| funeOS kernel modules (`kernel/modules/`; set `cpufreq` not in the R1 default) | this repo | GPL-2.0-only | this repo | `funeos-kernel-<tree hash>.tar.gz` |
+
+`kernel/build.sh source DIR` writes the same two tarballs; each release with an R1 image attaches them.
+
 ## Overlay Files
 
 | File | Derived from | License |
@@ -183,6 +193,10 @@ The release ships as built:
   kernel unchanged. Either way it loads the stock binary modules in `/module_driver` (`license=GPL` in their modinfo, no
   source published) and the part of the stock rootfs a funeOS boot runs; an image with the `audio-core` set (the
   default) also carries `hbc3000.fw` from the stock `sa_sound_hbc3000.ko`.
+- The HiBy R1 `.upt` carries the kernel built here, or with `FUNEOS_R1_XIMAGE=stock` the stock kernel unchanged. Either
+  way it loads the stock binary modules in `/module_driver` (`license` GPL, GPL v2, or GPL and additional rights for
+  `cywdhd` in their modinfo, no source published), keeps each stock module it replaces in `/module_driver/vendor`, and
+  carries the part of the stock rootfs a funeOS boot runs.
 - `funeos` links libmad and libdemac (GPL-2.0-or-later) together with FDK AAC.
 - `bluealsad` links libbluetooth (GPL-2.0-or-later) and libopenaptx (GPL-3.0-or-later) together with FDK AAC.
 - libopenaptx's README adds use restrictions beyond GPL-3.0-or-later; `bluealsad` ships with it as built.

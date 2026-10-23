@@ -141,6 +141,8 @@ void Library::card(const CardReq& r)
         card_gen_++;
         req_ = r;
         card_want_ = true;
+        if (mount_want_)
+            mseq_.done = mseq_.want;
         mount_want_ = false;
         scan_ok_ = false;
         touched_.clear();
@@ -163,6 +165,7 @@ void Library::mounted(const std::string& names, bool canonical)
         names_ = names;
         canonical_ = canonical;
         mount_want_ = true;
+        mseq_.want++;
     }
     cv_.notify_all();
 }
@@ -180,6 +183,14 @@ uint32_t Library::card_gen() const
 {
     std::lock_guard<std::mutex> l(mu_);
     return card_gen_;
+}
+
+MountSeq Library::mount_seq() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    MountSeq m = mseq_;
+    m.unread = ready_ != nullptr;
+    return m;
 }
 
 bool Library::take_done(ArtistKeys& out)
@@ -357,7 +368,7 @@ void Library::run()
         std::string names;
         bool canonical = true;
         std::vector<CardId> fmt;
-        uint32_t gen;
+        uint32_t gen, want = 0;
         {
             std::unique_lock<std::mutex> l(mu_);
             cv_.wait(l, [this] {
@@ -379,6 +390,7 @@ void Library::run()
                 names = names_;
                 canonical = canonical_;
                 mount_want_ = false;
+                want = mseq_.want;
                 touching_ = true;
             } else {
                 job = Job::Scan;
@@ -411,6 +423,10 @@ void Library::run()
             {
                 std::lock_guard<std::mutex> l(mu_);
                 touching_ = false;
+                mseq_.gen = gen;
+                mseq_.done = std::max(mseq_.done, want);
+                mseq_.outcome = cur ? MountOutcome::Index : MountOutcome::None;
+                mseq_.scan_open = !cur && scan_ok_ && gen == card_gen_;
                 if (held_)
                     ack_ = gen_.load();
             }
@@ -467,7 +483,12 @@ void Library::run()
                 search_.reset();
                 moves_.insert(moves_.end(), moves.begin(), moves.end());
             }
-            if (st.error == "cancelled" && now_card) {
+            bool again = st.error == "cancelled" && now_card;
+            if (mseq_.scan_open && gen == mseq_.gen && !again) {
+                mseq_.scan_open = false;
+                mseq_.scan_end = st.status;
+            }
+            if (again) {
                 want_ = true;
                 if (so.partial && !full_)
                     touched_.insert(touched_.end(), so.touched.begin(), so.touched.end());

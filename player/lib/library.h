@@ -57,6 +57,15 @@ struct CardView {
     bool scanned = false, adopted = false;
 };
 
+enum class MountOutcome : uint8_t { None, Index };
+
+struct MountSeq {
+    uint32_t gen = 0, want = 0, done = 0;
+    MountOutcome outcome = MountOutcome::None;
+    bool scan_open = false, unread = false;
+    ScanStatus scan_end = ScanStatus::Done;
+};
+
 class Library {
 public:
     ~Library();
@@ -69,6 +78,7 @@ public:
     void mounted(const std::string& names, bool canonical = true);
     void formatted(const CardId& c);
     uint32_t card_gen() const;
+    MountSeq mount_seq() const;
     CardStore& store() { return store_; }
     bool held() const { return holding_.load() && ack_.load() == gen_.load(); }
     pid_t tid() const { return tid_.load(); }
@@ -115,6 +125,7 @@ private:
     std::vector<CardId> formatted_;
     uint32_t card_gen_ = 0, lists_gen_ = 0;
     CardView ready_card_;
+    MountSeq mseq_;
     CardStore store_;
     std::string dir_;
     CardId id_;

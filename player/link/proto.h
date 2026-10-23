@@ -98,8 +98,9 @@ inline constexpr Code kErrs[] = {
     {"exists", 12},
     {"cancelled", 13},
     {"noCard", 14},
+    {"badSignature", 15},
 };
-inline constexpr int kErrCount = 14;
+inline constexpr int kErrCount = 15;
 
 inline constexpr Code kFeatures[] = {
     {"settings", 0},
@@ -129,8 +130,9 @@ inline constexpr Code kFeatures[] = {
     {"genres", 24},
     {"queueAdd", 25},
     {"phoneFiles", 26},
+    {"updSig", 27},
 };
-inline constexpr int kFeatureCount = 27;
+inline constexpr int kFeatureCount = 28;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -480,6 +482,7 @@ inline constexpr Tag kTags[] = {
     {"UPD_BEGIN", 1, "board", "str", Kind::Str, false},
     {"UPD_BEGIN", 2, "size", "u32", Kind::U32, false},
     {"UPD_BEGIN", 3, "md5", "str", Kind::Str, false},
+    {"UPD_BEGIN", 4, "sig", "bytes", Kind::Bytes, false},
     {"UPD_BEGIN.reply", 1, "offset", "u32", Kind::U32, false},
     {"UPD_DATA", 1, "offset", "u32", Kind::U32, false},
     {"UPD_DATA", 2, "data", "bytes", Kind::Bytes, false},
@@ -664,7 +667,7 @@ inline constexpr Tag kTags[] = {
     {"PhoneItem", 19, "rate", "u32", Kind::U32, false},
     {"PhoneItem", 20, "bits", "u8", Kind::U8, false},
 };
-inline constexpr int kTagCount = 379;
+inline constexpr int kTagCount = 380;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -722,6 +725,7 @@ inline constexpr uint8_t readOnly = 11;
 inline constexpr uint8_t exists = 12;
 inline constexpr uint8_t cancelled = 13;
 inline constexpr uint8_t noCard = 14;
+inline constexpr uint8_t badSignature = 15;
 }
 
 namespace feature {
@@ -752,6 +756,7 @@ inline constexpr int playLog = 23;
 inline constexpr int genres = 24;
 inline constexpr int queueAdd = 25;
 inline constexpr int phoneFiles = 26;
+inline constexpr int updSig = 27;
 }
 
 namespace msg {
@@ -1201,6 +1206,7 @@ namespace UPD_BEGIN {
 inline constexpr uint8_t board = 1;
 inline constexpr uint8_t size = 2;
 inline constexpr uint8_t md5 = 3;
+inline constexpr uint8_t sig = 4;
 }
 namespace UPD_BEGIN_reply {
 inline constexpr uint8_t offset = 1;

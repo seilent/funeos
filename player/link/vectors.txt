@@ -5472,3 +5472,34 @@ dec upd_abort_no_card 0.seq 229
 dec upd_abort_no_card 0.body.offset 32640
 dec upd_abort_no_card 0.body.code noCard
 act upd_abort_no_card accept
+vec upd_begin_sig app
+hex upd_begin_sig b8002c043600010200763102040000e8ab010320003965313037643964333732626236383236626438316433353432613431396436048600464e465753494731f35ad3afb95920320276310676302e342e30a00f000000e8ab0100000000f8b2f6f23c2cba17fe182fb9d81bf90f18de1d4793fb3338033880f385626b9114b8a2c95626f164e38703bd976b200e0650503e4b701ecbf29f96abf786d31f609179e70a5638bd545364feb5d9e5266151ed32302827b03097c975f6027b7a
+dec upd_begin_sig 0.len 184
+dec upd_begin_sig 0.type UPD_BEGIN
+dec upd_begin_sig 0.flags 0x04
+dec upd_begin_sig 0.seq 54
+dec upd_begin_sig 0.body.board v1
+dec upd_begin_sig 0.body.size 28043264
+dec upd_begin_sig 0.body.md5 9e107d9d372bb6826bd81d3542a419d6
+dec upd_begin_sig 0.body.sig 464e465753494731f35ad3afb95920320276310676302e342e30a00f000000e8ab0100000000f8b2f6f23c2cba17fe182fb9d81bf90f18de1d4793fb3338033880f385626b9114b8a2c95626f164e38703bd976b200e0650503e4b701ecbf29f96abf786d31f609179e70a5638bd545364feb5d9e5266151ed32302827b03097c975f6027b7a
+act upd_begin_sig accept
+vec upd_begin_unsigned_error dev
+hex upd_begin_unsigned_error 0f002c0332000101000f020800756e7369676e6564
+re upd_begin_unsigned_error upd_begin
+dec upd_begin_unsigned_error 0.len 15
+dec upd_begin_unsigned_error 0.type UPD_BEGIN
+dec upd_begin_unsigned_error 0.flags 0x03
+dec upd_begin_unsigned_error 0.seq 50
+dec upd_begin_unsigned_error 0.body.code 15
+dec upd_begin_unsigned_error 0.body.text unsigned
+act upd_begin_unsigned_error accept
+vec upd_end_signature_error dev
+hex upd_end_signature_error 10002e0334000101000f0209007369676e6174757265
+re upd_end_signature_error upd_end
+dec upd_end_signature_error 0.len 16
+dec upd_end_signature_error 0.type UPD_END
+dec upd_end_signature_error 0.flags 0x03
+dec upd_end_signature_error 0.seq 52
+dec upd_end_signature_error 0.body.code 15
+dec upd_end_signature_error 0.body.text signature
+act upd_end_signature_error accept

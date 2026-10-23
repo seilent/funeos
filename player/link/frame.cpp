@@ -227,6 +227,8 @@ const char* link_err_text(uint8_t code)
         return "read only";
     case e::exists:
         return "exists";
+    case e::badSignature:
+        return "signature";
     default:
         return "busy";
     }

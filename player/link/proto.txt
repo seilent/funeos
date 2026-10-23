@@ -52,6 +52,7 @@ err readOnly 11
 err exists 12
 err cancelled 13
 err noCard 14
+err badSignature 15
 feature settings 0
 feature eq 1
 feature library 2
@@ -79,6 +80,7 @@ feature playLog 23
 feature genres 24
 feature queueAdd 25
 feature phoneFiles 26
+feature updSig 27
 enum SOURCE 0 local
 enum SOURCE 1 phone
 enum SOURCE 2 phoneFile
@@ -397,6 +399,7 @@ msg UPD_BEGIN 0x2c app req
 tag UPD_BEGIN 1 board str one
 tag UPD_BEGIN 2 size u32 one
 tag UPD_BEGIN 3 md5 str one
+tag UPD_BEGIN 4 sig bytes one
 tag UPD_BEGIN.reply 1 offset u32 one
 msg UPD_DATA 0x2d app push
 tag UPD_DATA 1 offset u32 one

@@ -41,7 +41,9 @@ struct WifiModel {
 };
 
 struct WifiCommand {
-    enum Type { Hold, Scan, Join, Select, Disconnect, Forget, Import } type = Scan;
+    enum Type { Hold, Scan, Join, Select, Disconnect, Forget, Import, Block } type = Scan;
+    enum Reason : uint8_t { HoldPage = 1, HoldClient = 2 };
+    uint8_t reason = HoldPage;
     int n = 0, replace = -1;
     bool hidden = false;
     WifiSec sec = WifiSec::Open;
@@ -59,6 +61,7 @@ struct WifiOptions {
     int request_ms = 2000, ping_ms = 5000, pong_ms = 2000, join_ms = 30000, address_ms = 15000, retry_ms = 2000;
     int helper_ms = 10000, lease_ms = 500;
     std::function<void(const std::string&)> log;
+    std::function<void(const std::string&, uint32_t)> link;
 };
 
 class WifiSend {
@@ -140,6 +143,10 @@ private:
     int efd_ = -1, wake_ = -1;
     Sock cmd_, ev_;
     int seq_ = 0;
+    uint8_t holds_ = 0;
+    bool blocked_ = false;
+    std::string link_ip_;
+    uint32_t link_gen_ = 0;
     bool want_ = false, raised_ = false, attached_ = false, scan_wanted_ = false, dead_ = false;
     std::vector<std::string> helpers_;
     pid_t hpid_ = -1;

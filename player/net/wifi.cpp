@@ -825,7 +825,12 @@ void Wifi::command(const WifiCommand& c)
     std::string r;
     switch (c.type) {
     case WifiCommand::Hold:
-        want_ = c.n != 0;
+    case WifiCommand::Block:
+        if (c.type == WifiCommand::Block)
+            blocked_ = c.n != 0;
+        else
+            holds_ = (uint8_t)(c.n ? holds_ | c.reason : holds_ & ~c.reason);
+        want_ = holds_ && !blocked_;
         if (!want_) {
             scan_wanted_ = false;
             retry_at_ = 0;
@@ -988,6 +993,7 @@ void Wifi::reconcile()
         close_sock(ev_);
         attached_ = false;
         m_.up = m_.connected = m_.no_address = m_.starting = m_.lost = false;
+        m_.ip.clear();
         m_.scan = WifiScan::Idle;
         m_.nets.clear();
         m_.saved.clear();
@@ -1042,6 +1048,12 @@ void Wifi::publish()
 {
     if (attached_)
         m_.saved_count = (int)m_.saved.size();
+    if (m_.ip != link_ip_) {
+        link_ip_ = m_.ip;
+        link_gen_++;
+        if (o_.link)
+            o_.link(link_ip_, link_gen_);
+    }
     std::lock_guard<std::mutex> l(mu_);
     if (same(m_, shown_) && !first_)
         return;

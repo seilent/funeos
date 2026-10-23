@@ -26,6 +26,7 @@ component in `/usr/share/doc/funeos/licenses/`, copied from these sources.
 | stb_truetype | `6e9f34d5` | MIT or Unlicense | https://github.com/nothings/stb | `stb_truetype.h` |
 | bs2b filter (ported) | 3.1.0 | MIT | https://sourceforge.net/projects/bs2b/ | `libbs2b-3.1.0.tar.gz` |
 | libdbus | 1.16.2 | AFL-2.1 or GPL-2.0-or-later | https://dbus.freedesktop.org/ | `dbus-1.16.2.tar.xz` |
+| Mbed TLS (TempoTec V1) | 3.6.7, config `player/net/mbedtls_config.h` | Apache-2.0 or GPL-2.0-or-later, used under Apache-2.0 | https://github.com/Mbed-TLS/mbedtls | `mbedtls-3.6.7.tar.bz2` |
 | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | libstdc++, libgcc, libgcc_eh | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached (the exception covers the linked runtime) |
 
@@ -94,6 +95,14 @@ each release with a V1 kernel attaches them. `kernel/COPYING` is the kernel's GP
 | `/etc/funeos-bt/main.conf.in` | BlueZ 5.87 `src/main.conf` | GPL-2.0-or-later |
 | `/etc/funeos-bt/system.d/org.bluealsa.conf` | bluez-alsa 5.0.0 `src/bluealsa.conf.in` | MIT |
 
+## CA Certificates (TempoTec V1)
+
+| Data | Version | License | Upstream | Source asset |
+|---|---|---|---|---|
+| Mozilla root certificates (`/usr/share/funeos/ca.der`, `ca.idx`), as extracted by curl | `cacert-2026-10-20.pem` (118 roots) | MPL-2.0 | https://curl.se/docs/caextract.html | `cacert-2026-10-20.pem` |
+
+`build/cacerts.sh` writes the two files from it (the roots as DER, a subject index).
+
 ## Fonts
 
 | Font | Version | License | Upstream | Source asset |
@@ -127,6 +136,7 @@ Copyright 2015, Microsoft Corporation (www.microsoft.com), with Reserved Font Na
 - libldac decoder: Copyright (C) 2003 - 2021 Sony Corporation.
 - ldacBT: Copyright 2018-2019 Huang-Huang Bao.
 - uMTP-Responder: Copyright (c) 2018 - 2025 Viveris Technologies.
+- Mbed TLS: Copyright The Mbed TLS Contributors.
 
 License texts in `/usr/share/doc/funeos/licenses/`:
 
@@ -156,6 +166,8 @@ License texts in `/usr/share/doc/funeos/licenses/`:
 | `libldac.txt`, `libldac-notice.txt` | libldac `LICENSE` (Apache-2.0), `NOTICE` |
 | `libldac-dec.txt`, `libldac-dec-notice.txt` | external_libldac `LICENSE` (Apache-2.0), `NOTICE` |
 | `umtprd.txt` | uMTP-Responder `LICENSE` (GPL-3.0) |
+| `mbedtls.txt` | Mbed TLS `LICENSE` (Apache-2.0, V1) |
+| `ca-certificates.txt` | the MPL-2.0 text (https://www.mozilla.org/media/MPL/2.0/index.txt, V1) |
 
 ## Patents
 

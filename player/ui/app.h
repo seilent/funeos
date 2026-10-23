@@ -929,7 +929,7 @@ private:
     PairPage pair_page_;
     WifiPage wifi_page_;
     WifiSend* wifi_send_ = nullptr;
-    bool wifi_held_ = false;
+    bool wifi_held_ = false, wifi_blocked_ = false;
     int wifi_glyph_ = -1, wifi_txt_ = 0;
     uint32_t pair_token_ = 0, pair_passkey_ = 0;
     bool pair_code_ = true, pair_ask_ring_ = false;

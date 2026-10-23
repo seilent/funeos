@@ -66,6 +66,18 @@ cjk_url=https://raw.githubusercontent.com/googlefonts/noto-cjk/a384263c8b32e184c
 cjk_sha=f3e035dbcb69d828d6b61f9ea42f87f361977252ec398b8afaed484b50723472
 hangul_url=https://sources.debian.org/data/main/f/fonts-nanum/20140930-1/NanumGothicBold.ttf
 hangul_sha=9a83877e343381d01b0b39a83be28fa4ece1309e73583663feb656a3da2a0ad2
+mbt_ver=3.6.7
+mbt_url=https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-${mbt_ver}/mbedtls-${mbt_ver}.tar.bz2
+mbt_sha=a7e8bcbec0e6f761b4af24f25677626b35f762f68eef79c08677a363212d11f6
+mpl_url=https://www.mozilla.org/media/MPL/2.0/index.txt
+mpl_sha=3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04
+mbt_dir=$cache/src/mbedtls-$mbt_ver
+net=0
+[[ $board == v1 ]] && net=1
+gcm_large=${FUNEOS_GCM_LARGE:-1}
+[[ $gcm_large == 0 || $gcm_large == 1 ]] || { echo "build.sh: FUNEOS_GCM_LARGE $gcm_large, want 0 or 1" >&2; exit 2; }
+build_utc=${FUNEOS_BUILD_UTC:-$(git -C "$repo" log -1 --format=%ct 2>/dev/null || true)}
+[[ -z $build_utc || $build_utc =~ ^[0-9]+$ ]] || { echo "build.sh: FUNEOS_BUILD_UTC $build_utc, want seconds" >&2; exit 2; }
 jpeg_dir=$cache/src/libjpeg-turbo-$jpeg_ver
 spng_dir=$cache/src/libspng-$spng_ver
 zlib_dir=$cache/src/zlib-$zlib_ver
@@ -125,6 +137,17 @@ deps() {
         fetch "$cjk_url" "$fall/default.otf" "$cjk_sha"
         fetch "$hangul_url" "$fall/Korean.ttf" "$hangul_sha"
     fi
+    if ((net)); then
+        fetch "$mbt_url" "$cache/mbedtls-$mbt_ver.tar.bz2" "$mbt_sha"
+        if [[ ! -d $mbt_dir ]]; then
+            rm -rf "$mbt_dir.part"
+            mkdir -p "$mbt_dir.part"
+            tar -C "$mbt_dir.part" --strip-components=1 -xjf "$cache/mbedtls-$mbt_ver.tar.bz2"
+            mv "$mbt_dir.part" "$mbt_dir"
+        fi
+        fetch "$mpl_url" "$cache/MPL-2.0.txt" "$mpl_sha"
+        "$repo/build/cacerts.sh" "$out/ca"
+    fi
     rm -rf "$out/licenses"
     mkdir -p "$out/licenses"
     cp "$cache/musl-1.2.6-COPYRIGHT" "$out/licenses/musl.txt"
@@ -135,6 +158,10 @@ deps() {
     tar -xzOf "$cache/libbs2b-3.1.0.tar.gz" libbs2b-3.1.0/COPYING > "$out/licenses/bs2b.txt"
     sed -n '/^This software is available under 2 licenses/,$p' "$cache/inc/stb_truetype.h" | sed '$d' \
         > "$out/licenses/stb_truetype.txt"
+    if ((net)); then
+        cp "$mbt_dir/LICENSE" "$out/licenses/mbedtls.txt"
+        cp "$cache/MPL-2.0.txt" "$out/licenses/ca-certificates.txt"
+    fi
 }
 
 toolchain() {
@@ -180,6 +207,9 @@ img_inc=(-I"$jpeg_dir" -I"$spng_dir/spng" -I"$zlib_dir" -I"$here/lib")
 flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc" -I"$here/audio/src" -I"$aout/gen" -I"$here/audio/tests" "${img_inc[@]}"
     -DSPNG_STATIC "${board_flags[@]}")
 cflags=(-O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
+net_src=(net/clock.cpp net/sntp.cpp net/url.cpp net/dns.cpp net/http.cpp net/net.cpp core/json.cpp)
+mflags=(-I"$mbt_dir/include" "-DMBEDTLS_CONFIG_FILE=\"$here/net/mbedtls_config.h\"" -DFD_GCM_LARGE=$gcm_large)
+((net)) && lib+=("${net_src[@]}")
 
 audio() {
     local target=$1 a=$aout/$1/obj s
@@ -276,21 +306,40 @@ compile() {
     pool object "$dir/obj/spng.o" "$cc" "${cflags[@]}" "$@" -c "$spng_dir/spng/spng.c"
     pool object "$dir/obj/jmemarena.o" "$cc" -O2 -Wall -Wno-unused-parameter "${img_inc[@]}" "$@" -c "$here/lib/jmemarena.c"
     objs+=("$dir/obj/spng.o" "$dir/obj/jmemarena.o")
+    local nobj=() tobj=() m v
+    if ((net)); then
+        for c in "$mbt_dir"/library/*.c "$here/net/mbedtls_alt.c"; do
+            m=$(basename "${c%.c}")
+            for v in 0 1; do
+                pool object "$dir/obj/mbt${v}_$m.o" "$cc" -O2 -w -ffunction-sections -fdata-sections "${mflags[@]}" \
+                    -I"$mbt_dir/library" -DFD_NET_TEST=$v "$@" -c "$c"
+            done
+            nobj+=("$dir/obj/mbt0_$m.o")
+            tobj+=("$dir/obj/mbt1_$m.o")
+        done
+        pool object "$dir/obj/net0_tls.cpp.o" "$cxx" "${flags[@]}" "${mflags[@]}" -DFD_NET_TEST=0 "$@" -c "$here/net/tls.cpp"
+        nobj+=("$dir/obj/net0_tls.cpp.o")
+        for s in net/tls.cpp tests/fakehttps.cpp tests/net_test.cpp; do
+            pool object "$dir/obj/net1_${s//\//_}.o" "$cxx" "${flags[@]}" "${mflags[@]}" -DFD_NET_TEST=1 "$@" -c "$here/$s"
+            tobj+=("$dir/obj/net1_${s//\//_}.o")
+        done
+    fi
     for s in "${lib[@]}" gfx/stb.cpp app/main.cpp "${tests[@]}" "${tools[@]}"; do
         local o=$dir/obj/${s//\//_}.o
         local extra=()
         [[ $s == gfx/stb.cpp ]] && extra=(-w)
         [[ $s == bt/* ]] && extra=(-Os)
         [[ $s == app/main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"")
+        [[ $s == net/clock.cpp && -n $build_utc ]] && extra=("-DFUNEOS_BUILD_UTC=$build_utc")
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
         [[ $s == tools/* ]] || objs+=("$o")
     done
     drain
     local n=${#objs[@]} t=${#tests[@]} ob=$dir/obj
     local ld=(-Wl,--gc-sections -L"$dbus_dir/lib" -ldbus-1 -lpthread)
-    pool binary "$dir/funeos" "$cxx" "$@" "${objs[@]:0:n-t}" "${aobjs[@]}" "${ld[@]}" $link
-    pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${aobjs[@]}" "${atest[@]}" \
-        "${ld[@]}"
+    pool binary "$dir/funeos" "$cxx" "$@" "${objs[@]:0:n-t}" "${nobj[@]}" "${aobjs[@]}" "${ld[@]}" $link
+    pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${tobj[@]}" "${aobjs[@]}" \
+        "${atest[@]}" "${ld[@]}"
     pool binary "$dir/funeos-gen" "$cxx" "$@" "$ob/tools_gen.cpp.o"
     [[ $dir == "$host" ]] &&
         pool binary "$dir/funeos-libdump" "$cxx" "$@" "$ob/tools_libdump.cpp.o" "$ob"/lib_{index,util}.cpp.o
@@ -351,6 +400,13 @@ fixtures() {
     if [[ ! -f $out/fixtures/fat/.stamp || $(cat "$out/fixtures/fat/.stamp") != "$stamp" ]]; then
         "$here/tests/fatfix.sh" "$out/fixtures/fat"
         echo "$stamp" > "$out/fixtures/fat/.stamp"
+    fi
+    ((net)) || return 0
+    stamp=$(cat "$here/tests/netfix.sh" "$here/net/mbedtls_config.h" "$here/net/mbedtls_alt.c" "$repo/build/cacerts.sh" |
+        sha256sum | cut -c1-16)
+    if [[ ! -f $out/fixtures/net/.stamp || $(cat "$out/fixtures/net/.stamp") != "$stamp" ]]; then
+        "$here/tests/netfix.sh" "$out/fixtures/net" "$mbt_dir" "$here/net/mbedtls_config.h"
+        echo "$stamp" > "$out/fixtures/net/.stamp"
     fi
 }
 

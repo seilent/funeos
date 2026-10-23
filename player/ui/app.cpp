@@ -5633,6 +5633,13 @@ void App::tick(int64_t now)
         printf("funeos: headphones eq not listed after %lld ms, playing at volume %d\n", (long long)kEqWaitMs,
                player_->volume());
     }
+    if (wifi_send_ && storage_ != wifi_blocked_) {
+        wifi_blocked_ = storage_;
+        WifiCommand b;
+        b.type = WifiCommand::Block;
+        b.n = storage_ ? 1 : 0;
+        wifi_send_->post(b);
+    }
     bool held = wifi_send_ && in_stack(PageId::Wifi) && !storage_;
     if (held != wifi_held_) {
         wifi_held_ = held;

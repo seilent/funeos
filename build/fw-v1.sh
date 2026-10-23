@@ -109,7 +109,8 @@ player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/v1 bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} g=$dir/gen d f
     local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} id
     local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/OFL.txt")
-    for f in "$o/mips/funeos" "$o/mips/funeos-fbmsg" "$o/mips/funeos-fatck" "$o/mips/funeos-syncfs" "${fonts[@]}"; do
+    for f in "$o/mips/funeos" "$o/mips/funeos-fbmsg" "$o/mips/funeos-fatck" "$o/mips/funeos-syncfs" "${fonts[@]}" \
+        "$o/ca/ca.der" "$o/ca/ca.idx"; do
         [[ -f $f ]] || die "no $f, run BOARD=v1 player/build.sh mips"
     done
     [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad ]] || die "no Bluetooth build in $bt/bin, run player/bt/build.sh"
@@ -124,6 +125,7 @@ player_files() {
     install -D -m 775 -t "$g/usr/bin" "$o/mips/funeos" "$o/mips/funeos-fbmsg" "$o/mips/funeos-fatck" \
         "$o/mips/funeos-syncfs"
     install -D -m 664 -t "$g/usr/share/funeos/fonts" "${fonts[@]}"
+    install -D -m 664 -t "$g/usr/share/funeos" "$o/ca/ca.der" "$o/ca/ca.idx"
     install -D -m 664 -t "$g/usr/share/doc/funeos" "$repo/LICENSE" "$repo/THIRD_PARTY.md"
     mkdir -p "$g/etc/funeos"
     "$repo/build/vfatopts.sh" v1 > "$g/etc/funeos/vfat.opts"

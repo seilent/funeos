@@ -34,6 +34,7 @@
 #include "../lib/persist.h"
 #include "../lib/util.h"
 #include "../link/server.h"
+#include "../net/net.h"
 #include "../net/wifi.h"
 #include "../sys/backlight.h"
 #include "../sys/jackwatch.h"
@@ -3778,6 +3779,10 @@ int main(int argc, char** argv)
         else
             bt.reset();
     }
+#ifdef FD_BOARD_V1
+    NetClock net_clock;
+    std::unique_ptr<NetService> net;
+#endif
     std::unique_ptr<Wifi> wifi;
     WifiOptions wo;
     wo.txt = dirs.root + "/wifi.txt";
@@ -3787,6 +3792,22 @@ int main(int argc, char** argv)
         wo.txt = env("FUNEOS_WIFI_TXT", wo.txt.c_str());
     }
     free(real_dev);
+#ifdef FD_BOARD_V1
+    net_clock.set_zone(playlog.has_zone(), playlog.zone_s());
+    NetOptions no;
+    no.clock = &net_clock;
+    no.netoff = dev_dir + "/netoff";
+    if (sys_on && access(wo.tool.c_str(), F_OK) == 0) {
+        net = std::make_unique<NetService>(no);
+        std::string err;
+        if (!net->start(err)) {
+            printf("funeos: net not started: %s\n", err.c_str());
+            net.reset();
+        }
+    }
+    if (net)
+        wo.link = [n = net.get()](const std::string& ip, uint32_t gen) { n->set_link(ip, gen); };
+#endif
     if (board::kHasWifi && sys_on && access(wo.tool.c_str(), F_OK) == 0) {
         wifi = std::make_unique<Wifi>(wo);
         if (wifi->start()) {
@@ -3796,6 +3817,10 @@ int main(int argc, char** argv)
             wifi.reset();
         }
     }
+#ifdef FD_BOARD_V1
+    if (net && wifi)
+        net->set_wifi(wifi.get());
+#endif
     std::unique_ptr<BtArt> bt_art;
     if (bt && board::kBtCleared) {
         bt_art = std::make_unique<BtArt>();
@@ -4050,6 +4075,10 @@ int main(int argc, char** argv)
                             write_atomic(dirs.run + "/funeos.fb", p.screen().px, (size_t)kMemW * kMemH * 4);
                         }
                     } else if (si.ssi_signo == SIGHUP) {
+#ifdef FD_BOARD_V1
+                        if (net)
+                            net->reload();
+#endif
                         debug_log();
                         printf("funeos: debug log %s\n", log_info_on() ? "on" : "off");
                     } else if (si.ssi_signo == SIGCHLD) {
@@ -4074,6 +4103,9 @@ int main(int argc, char** argv)
                 uint64_t x;
                 if (read(hfd, &x, sizeof x) > 0) {
                     mk.heartbeat(nms);
+#ifdef FD_BOARD_V1
+                    net_clock.set_zone(playlog.has_zone(), playlog.zone_s());
+#endif
                     if (gate.tick(clock_ms(CLOCK_BOOTTIME), mk.healthy())) {
                         gate_exit = true;
                         running = false;
@@ -4404,6 +4436,12 @@ int main(int argc, char** argv)
         app.eq_store().flush();
         persist.stop();
     }
+#ifdef FD_BOARD_V1
+    if (net) {
+        net->set_wifi(nullptr);
+        net->stop();
+    }
+#endif
     printf("funeos: exit, heartbeat %u, art decoded %u, art peak anon %ld kB\n", mk.seq(), art.decoded(),
            art.peak_anon_kb());
     return gate_exit ? 3 : 0;

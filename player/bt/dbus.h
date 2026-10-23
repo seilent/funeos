@@ -55,11 +55,13 @@ private:
     void on_done(Pending* p, DBusMessage* r);
     void on_player(DBusMessage* m);
     void player_props(void* iter, bool all);
+    bool from_owner(DBusMessage* m) const;
 
     std::string addr_;
     DBusConnection* conn_ = nullptr;
     std::deque<BtInput> in_;
     std::map<uint32_t, DBusMessage*> agent_, profile_;
+    std::map<std::string, std::string> owners_;
     uint32_t next_ = 1;
     BtTrack track_;
 };

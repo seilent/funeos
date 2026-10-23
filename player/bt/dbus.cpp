@@ -246,6 +246,7 @@ void BtDbus::close()
             ::close(in.fd);
     }
     in_.clear();
+    owners_.clear();
     for (auto* m : {&agent_, &profile_}) {
         for (auto& a : *m)
             dbus_message_unref(a.second);
@@ -344,6 +345,7 @@ void BtDbus::on_done(Pending* p, DBusMessage* r)
         const char* o = nullptr;
         if (ok && dbus_message_get_args(r, nullptr, DBUS_TYPE_STRING, &o, DBUS_TYPE_INVALID) && o)
             in.owner = o;
+        owners_[in.name] = in.owner;
         in_.push_back(in);
         return;
     }
@@ -444,15 +446,30 @@ bool BtDbus::handle(DBusMessage* m)
     return false;
 }
 
+bool BtDbus::from_owner(DBusMessage* m) const
+{
+    const char* s = dbus_message_get_sender(m);
+    const char* p = dbus_message_get_path(m);
+    if (!s || !p)
+        return false;
+    bool alsa = strcmp(p, "/org/bluealsa") == 0 || strncmp(p, "/org/bluealsa/", 14) == 0;
+    auto o = owners_.find(alsa ? "org.bluealsa" : "org.bluez");
+    return o != owners_.end() && !o->second.empty() && o->second == s;
+}
+
 void BtDbus::on_signal(DBusMessage* m)
 {
     if (dbus_message_is_signal(m, DBUS_INTERFACE_LOCAL, "Disconnected")) {
+        if (dbus_message_get_sender(m))
+            return;
         BtInput in;
         in.type = BtInput::Lost;
         in_.push_back(in);
         return;
     }
     if (dbus_message_is_signal(m, "org.bluez.Device1", "Disconnected")) {
+        if (!from_owner(m))
+            return;
         const char *n = nullptr, *msg = nullptr;
         if (!dbus_message_has_signature(m, "ss") ||
             !dbus_message_get_args(m, nullptr, DBUS_TYPE_STRING, &n, DBUS_TYPE_STRING, &msg, DBUS_TYPE_INVALID))
@@ -465,6 +482,9 @@ void BtDbus::on_signal(DBusMessage* m)
         return;
     }
     if (dbus_message_is_signal(m, "org.freedesktop.DBus", "NameOwnerChanged")) {
+        const char* from = dbus_message_get_sender(m);
+        if (!from || strcmp(from, DBUS_SERVICE_DBUS) != 0)
+            return;
         const char *n = nullptr, *o = nullptr, *w = nullptr;
         if (!dbus_message_get_args(m, nullptr, DBUS_TYPE_STRING, &n, DBUS_TYPE_STRING, &o, DBUS_TYPE_STRING, &w,
                                    DBUS_TYPE_INVALID))
@@ -475,9 +495,12 @@ void BtDbus::on_signal(DBusMessage* m)
         in.type = BtInput::Name;
         in.name = n;
         in.owner = w;
+        owners_[in.name] = in.owner;
         in_.push_back(in);
         return;
     }
+    if (!from_owner(m))
+        return;
     DBusMessageIter it;
     if (!dbus_message_iter_init(m, &it))
         return;

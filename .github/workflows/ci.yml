@@ -62,7 +62,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: player/bt/out
-          key: bt-${{ needs.image.outputs.img }}-${{ hashFiles('player/bt/build.sh', 'player/bt/ldacdec.h', 'player/bt/tools/*.c') }}
+          key: bt-${{ needs.image.outputs.img }}-${{ hashFiles('player/bt/build.sh', 'player/bt/ldacdec.h', 'player/bt/tools/*.c', 'player/bt/patches/*.patch') }}
           lookup-only: true
       - if: steps.bt.outputs.cache-hit != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -85,7 +85,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: player/bt/out
-          key: bt-${{ needs.image.outputs.img }}-${{ hashFiles('player/bt/build.sh', 'player/bt/ldacdec.h', 'player/bt/tools/*.c') }}
+          key: bt-${{ needs.image.outputs.img }}-${{ hashFiles('player/bt/build.sh', 'player/bt/ldacdec.h', 'player/bt/tools/*.c', 'player/bt/patches/*.patch') }}
 
   player:
     needs: [image, bt]
@@ -130,7 +130,7 @@ jobs:
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: player/bt/out
-          key: bt-${{ env.IMG }}-${{ hashFiles('player/bt/build.sh', 'player/bt/ldacdec.h', 'player/bt/tools/*.c') }}
+          key: bt-${{ env.IMG }}-${{ hashFiles('player/bt/build.sh', 'player/bt/ldacdec.h', 'player/bt/tools/*.c', 'player/bt/patches/*.patch') }}
           fail-on-cache-miss: true
       - id: src
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9

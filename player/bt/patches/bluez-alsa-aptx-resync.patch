@@ -1,0 +1,149 @@
+--- a/src/codec-aptx.c
++++ b/src/codec-aptx.c
+@@ -12,6 +12,8 @@
+ 
+ #include <errno.h>
+ #include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
+ #if !(WITH_LIBOPENAPTX || WITH_LIBFREEAPTX)
+ # include <endian.h>
+ # include <stdlib.h>
+@@ -25,6 +27,65 @@
+ 
+ #include "shared/log.h"
+ 
++#if ((ENABLE_APTX && HAVE_APTX_DECODE) || (ENABLE_APTX_HD && HAVE_APTX_HD_DECODE)) && \
++		(WITH_LIBOPENAPTX || WITH_LIBFREEAPTX)
++
++#define APTXDEC_RESYNC_CODEWORDS 64
++
++struct aptxdec {
++	struct aptx_context *ctx;
++	unsigned int missed;
++	size_t carry;
++	uint8_t window[11];
++};
++
++static struct aptxdec *aptxdec_new(int hd) {
++	struct aptxdec *dec;
++	if ((dec = calloc(1, sizeof(*dec))) == NULL)
++		return NULL;
++	if ((dec->ctx = aptx_init(hd)) == NULL) {
++		free(dec);
++		return NULL;
++	}
++	return dec;
++}
++
++static void aptxdec_free(struct aptxdec *dec) {
++	aptx_finish(dec->ctx);
++	free(dec);
++}
++
++static size_t aptxdec_step(struct aptxdec *dec, const void *input, size_t size,
++		uint8_t *pcm, size_t pcm_len) {
++
++	size_t written = 0;
++	size_t n = dec->carry + size;
++	size_t pos = 0;
++
++	memcpy(dec->window + dec->carry, input, size);
++	while (n - pos >= size) {
++		size_t step;
++		if (aptx_decode(dec->ctx, dec->window + pos, size, pcm + written, pcm_len - written, &step) == size) {
++			dec->missed = step > 0 ? 0 : dec->missed + 1;
++			written += step;
++			pos += size;
++		} else {
++			aptx_reset(dec->ctx);
++			if (++dec->missed >= APTXDEC_RESYNC_CODEWORDS) {
++				dec->missed = 0;
++				pos += 1;
++			} else
++				pos += size;
++		}
++	}
++
++	dec->carry = n - pos;
++	memmove(dec->window, dec->window + pos, dec->carry);
++	return written;
++}
++
++#endif
++
+ #if ENABLE_APTX
+ /**
+  * Initialize apt-X encoder handler.
+@@ -54,7 +115,7 @@
+  *   handler. On error, NULL is returned. */
+ HANDLE_APTX aptxdec_init(void) {
+ #if WITH_LIBOPENAPTX || WITH_LIBFREEAPTX
+-	return aptx_init(0);
++	return aptxdec_new(0);
+ #else
+ 	APTXDEC handle;
+ 	if ((handle = malloc(SizeofAptxbtdec())) == NULL ||
+@@ -96,7 +157,7 @@
+  *   handler. On error, NULL is returned. */
+ HANDLE_APTX aptxhddec_init(void) {
+ #if WITH_LIBOPENAPTX || WITH_LIBFREEAPTX
+-	return aptx_init(1);
++	return aptxdec_new(1);
+ #else
+ 	APTXDEC handle;
+ 	if ((handle = malloc(SizeofAptxhdbtdec())) == NULL ||
+@@ -166,15 +227,8 @@
+ #if WITH_LIBOPENAPTX || WITH_LIBFREEAPTX
+ 
+ 	uint8_t pcm[3 /* 24bit */ * 8 /* 4 samples * 2 channels */ * 2];
+-	size_t written, dropped;
+-	int synced;
+-
+-	if ((len = aptx_decode_sync(handle, input, 4, pcm, sizeof(pcm),
+-					&written, &synced, &dropped)) != 4)
+-		return -1;
+-
+-	if (!synced && dropped > 0)
+-		info("Apt-X stream out of sync: Dropped bytes: %zd", dropped);
++	size_t written = aptxdec_step(handle, input, 4, pcm, sizeof(pcm));
++	len = 4;
+ 
+ 	for (size_t i = 0; i < written / 3 / 2; i++) {
+ 		*output++ = pcm[i * 6 + 0 + 1] | (pcm[i * 6 + 0 + 2] << 8);
+@@ -267,15 +321,8 @@
+ #if WITH_LIBOPENAPTX || WITH_LIBFREEAPTX
+ 
+ 	uint8_t pcm[3 /* 24bit */ * 8 /* 4 samples * 2 channels */ * 2];
+-	size_t written, dropped;
+-	int synced;
+-
+-	if ((len = aptx_decode_sync(handle, input, 6, pcm, sizeof(pcm),
+-					&written, &synced, &dropped)) != 6)
+-		return -1;
+-
+-	if (!synced && dropped > 0)
+-		info("Apt-X HD stream out of sync: Dropped bytes: %zd", dropped);
++	size_t written = aptxdec_step(handle, input, 6, pcm, sizeof(pcm));
++	len = 6;
+ 
+ 	int32_t base;
+ 	for (size_t i = 0; i < written / 3 / 2; i++) {
+@@ -333,7 +380,7 @@
+  * @param handle Initialized decoder handler. */
+ void aptxdec_destroy(HANDLE_APTX handle) {
+ #if WITH_LIBOPENAPTX || WITH_LIBFREEAPTX
+-	aptx_finish(handle);
++	aptxdec_free(handle);
+ #else
+ 	aptxbtdec_destroy(handle);
+ 	free(handle);
+@@ -364,7 +411,7 @@
+  * @param handle Initialized decoder handler. */
+ void aptxhddec_destroy(HANDLE_APTX handle) {
+ #if WITH_LIBOPENAPTX || WITH_LIBFREEAPTX
+-	aptx_finish(handle);
++	aptxdec_free(handle);
+ #else
+ 	aptxhdbtdec_destroy(handle);
+ 	free(handle);

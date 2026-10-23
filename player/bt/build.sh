@@ -387,6 +387,13 @@ s/ffb_init_uint8_t(&bt, t->mtu_read)/ffb_init_uint8_t(\&bt, t->mtu_read + 1026)/
     local v=$S/bluez-alsa-5.0.0/src/ba-transport-pcm.c
     sed -i '/^int ba_transport_pcm_volume_range_to_level(int value, int max) {$/a\	if (value <= 0)\n\t\treturn -9600;' "$v"
     [[ $(grep -c "^	if (value <= 0)$" "$v") == 1 ]] || { echo "bt/build.sh: ba-transport-pcm.c patch did not apply" >&2; exit 1; }
+    local p
+    for p in "$here"/patches/*.patch; do
+        patch -d "$S/bluez-alsa-5.0.0" -p1 -s --no-backup-if-mismatch < "$p" || { echo "bt/build.sh: $p does not apply" >&2; exit 1; }
+    done
+    local a=$S/bluez-alsa-5.0.0/src/codec-aptx.c
+    [[ $(grep -c "APTXDEC_RESYNC_CODEWORDS" "$a") == 2 && $(grep -c "= aptxdec_step(handle, input, [46], " "$a") == 2 &&
+        $(grep -c "aptx_decode_sync(" "$a") == 0 ]] || { echo "bt/build.sh: codec-aptx.c patch did not apply" >&2; exit 1; }
     (cd "$S/bluez-alsa-5.0.0" && autoreconf -fi)
     rm -rf "$B/bluealsa" "$out/stage/bluealsa" && mkdir -p "$B/bluealsa" && cd "$B/bluealsa"
     "$S/bluez-alsa-5.0.0/configure" --host=$H --prefix=/usr --sysconfdir=/etc/funeos-bt \
@@ -448,11 +455,24 @@ st_ldacrt() {
     echo "ldacrt: all gates passed in $((SECONDS - t0)) s"
 }
 
-stages=(zlib pcre2 libffi glib expat dbus ncurses readline sbc fdk aptx ldac ldacdec alsa bluez bluealsa ldacrt host)
+st_aptxrt() {
+    local t0=$SECONDS h=$B/aptxrt a=$S/bluez-alsa-5.0.0/src
+    local def=(-DENABLE_APTX=1 -DHAVE_APTX_DECODE=1 -DENABLE_APTX_HD=1 -DHAVE_APTX_HD_DECODE=1 -DWITH_LIBOPENAPTX=1)
+    local san=(-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g)
+    rm -rf "$h" && mkdir -p "$h"
+    cc -O1 "${san[@]}" -Wall -Wextra "${def[@]}" -I"$S/libopenaptx-0.2.1" -I"$a" -o "$h/aptxrt" \
+        "$here/tools/aptxrt.c" "$a/codec-aptx.c" "$S/libopenaptx-0.2.1/openaptx.c" -lm || exit 1
+    ASAN_OPTIONS=detect_leaks=0 "$h/aptxrt" || exit 1
+    echo "aptxrt: passed in $((SECONDS - t0)) s"
+}
+
+stages=(zlib pcre2 libffi glib expat dbus ncurses readline sbc fdk aptx ldac ldacdec alsa bluez bluealsa ldacrt aptxrt host)
 
 key() {
     { sha256sum "$here/build.sh" "$here/ldacdec.h"; echo "$fdk_type"
-        [[ $1 != ldacrt ]] || sha256sum "$here/tools/ldacrt.c"; } | sha256sum | cut -c1-16
+        [[ $1 != ldacrt ]] || sha256sum "$here/tools/ldacrt.c"
+        [[ $1 != bluealsa && $1 != aptxrt ]] || sha256sum "$here"/patches/*.patch
+        [[ $1 != aptxrt ]] || sha256sum "$here/tools/aptxrt.c"; } | sha256sum | cut -c1-16
 }
 
 stage() {
@@ -551,6 +571,7 @@ all() {
         stage "$s"
     done
     grep "^ldacrt: " "$out/log/ldacrt.log"
+    grep "^aptxrt: " "$out/log/aptxrt.log"
     collect
     tools
     list

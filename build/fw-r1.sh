@@ -473,10 +473,11 @@ cmd_verify() {
     python3 "$repo/build/rootset.py" "$u/rootfs" "$t" r1 "$dir/r1.deleted" "$dir/r1.overlay"
     bad=$(sudo -n find "$t/rn" -perm /6000 -printf '/%P\n')
     [[ -z $bad ]] || die "setuid or setgid in the image: $(echo $bad)"
+    grep -qxE 'Xattrs are not stored|Number of xattr ids 0' <<< "$(sudo -n unsquashfs -s "$t/rootfs.squashfs")" || die "xattrs in the image"
     sudo -n awk -F: '$1 == "root" {r = $2 ~ /^[*!]/} $2 == "" {e = 1} END {exit e || !r}' "$t/rn/etc/shadow" ||
         die "/etc/shadow leaves root unlocked or a password empty"
     sudo -n awk -F: '$2 != "x" {f = 1} END {exit f}' "$t/rn/etc/passwd" || die "/etc/passwd holds a password field other than x"
-    echo "fw-r1: no setuid or setgid files ($(wc -l < "$dir/r1.modes") stripped from stock), root password locked"
+    echo "fw-r1: no setuid or setgid files ($(wc -l < "$dir/r1.modes") stripped from stock), no xattrs, root password locked"
     s92=$(sudo -n cat "$t/rn/etc/init.d/S92_03_start_music_player" "$t/rn/etc/funeos/board")
     grep -qF '( setsid /usr/bin/funeos.sh' <<< "$s92" && grep -qx r1 <<< "$s92" ||
         die "S92 does not start the launcher with the r1 board"

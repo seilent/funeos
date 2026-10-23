@@ -27,6 +27,7 @@ if [ $fam = x1600 ]; then
 fi
 child=
 nodev=0
+devsaid=0
 hung=0
 asked=0
 seen_h=0
@@ -323,9 +324,25 @@ recovery() {
     exit 0
 }
 
+devbad() {
+    { [ -e "$d/dev/funeos" ] || [ -L "$d/dev/funeos" ]; } || return 1
+    [ "$(find "$d" "$d/dev" -maxdepth 0 -type d -user "$(id -u)" ! -perm /022 2> /dev/null)" = "$d
+$d/dev" ] || return 0
+    [ "$(find "$d/dev/funeos" -type f -user "$(id -u)" ! -perm /022 2> /dev/null)" != "$d/dev/funeos" ]
+}
+
+devbin() {
+    [ -x "$d/dev/funeos" ] && ! devbad
+}
+
+devrefused() {
+    devsaid=1
+    say "dev binary refused, it or its dirs not owned by uid $(id -u) or group or world writable$1"
+}
+
 crashnet() {
     local x
-    if [ $nodev = 0 ] && [ -x "$d/dev/funeos" ]; then
+    if [ $nodev = 0 ] && devbin; then
         nodev=1
         put_n 0
         say "n $1, dev binary off until the next boot"
@@ -674,6 +691,16 @@ launch() {
     run_dir || { mtp_strays; run_dir; } || { say "run dir $t not usable, not started"; exit 1; }
     mkdir -p "$d"
     chmod go-w "$d" 2> /dev/null
+    [ -L "$d/dev" ] || chmod go-w "$d/dev" 2> /dev/null
+    if devbad; then
+        if [ -L "$d" ] || [ -L "$d/dev" ]; then
+            devrefused ", not removed"
+        elif rm -rf "$d/dev/funeos" 2> /dev/null && [ ! -e "$d/dev/funeos" ] && [ ! -L "$d/dev/funeos" ]; then
+            devrefused ", removed"
+        else
+            devrefused ", not removed"
+        fi
+    fi
     for p in "$d"/* "$d"/.[!.]* "$d"/..?*; do
         case $p in "$d"/sdmnt-stray.*) continue ;; esac
         [ -L "$p" ] || chmod -R go-w "$p" 2> /dev/null
@@ -700,7 +727,7 @@ launch() {
             crashnet $n
             n=$(num "$runs")
         elif [ $n -ge 3 ]; then
-            if [ -x "$d/dev/funeos" ]; then
+            if devbin; then
                 say "n $n, dev binary, no recovery"
             elif put_n 0; then
                 say "n $n, recovery"
@@ -725,7 +752,11 @@ launch() {
             echo -1000 2> /dev/null > "/proc/$p/oom_score_adj"
         done
         bin=$r/usr/bin/funeos
-        [ $nodev = 0 ] && [ -x "$d/dev/funeos" ] && bin=$d/dev/funeos
+        if [ $nodev = 0 ] && devbin; then
+            bin=$d/dev/funeos
+        elif [ $nodev = 0 ] && [ $devsaid = 0 ] && devbad; then
+            devrefused
+        fi
         arg=
         [ $mode = safe ] && arg=--safe
         p=$(wc -c 2> /dev/null < "$log")

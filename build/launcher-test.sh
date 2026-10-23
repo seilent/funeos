@@ -2077,6 +2077,77 @@ t_v1_dev_override() {
     finish v1_dev_override
 }
 
+launch_ns() {
+    (unshare -rm sh -c 'r=$1 b=$2 l=$3; shift 3; mount "$@" &&
+        exec env -i HOME=/ FUNEOS_ROOT="$r" FUNEOS_TEST_BUSYBOX="$b/busybox" PATH="$b" "$b/busybox" sh "$l"' \
+        sh "$root" "$bbdir" "$launcher" "$@" >> "$root/ev/launcher.out" 2>&1 &)
+}
+
+refused() { grep -c "dev binary refused, it or its dirs not owned by uid $1 or group or world writable$2" "$root/tmp/funeos/funeos.log"; }
+
+t_v1_dev_mode() {
+    mkroot v1_dev_mode
+    mkdir -p "$root/data/funeos/dev"
+    cp "$root/usr/bin/funeos" "$root/data/funeos/dev/funeos"
+    chmod 777 "$root/data/funeos/dev/funeos"
+    launch
+    expect "started" until_true 8 starts_ge 1
+    expect "image binary" eq "$(started_with 1 | cut -d' ' -f2)" "$root/usr/bin/funeos"
+    expect "logged" eq "$(refused "$(id -u)" ", removed")" 1
+    expect "removed" test ! -e "$root/data/funeos/dev/funeos"
+    finish v1_dev_mode
+}
+
+t_v1_dev_owner() {
+    mkroot v1_dev_owner
+    mkdir -p "$root/data/funeos/dev"
+    cp "$root/usr/bin/funeos" "$root/data/funeos/dev/funeos"
+    launch_ns --bind /usr/bin/true "$root/data/funeos/dev/funeos"
+    expect "started" until_true 8 starts_ge 1
+    expect "image binary" eq "$(started_with 1 | cut -d' ' -f2)" "$root/usr/bin/funeos"
+    expect "logged once" eq "$(refused 0 ", not removed")" 1
+    finish v1_dev_owner
+}
+
+t_v1_dev_dir_owner() {
+    mkroot v1_dev_dir_owner
+    expect "a root owned /var/empty on the host" eq "$(stat -c %u /var/empty 2> /dev/null)" 0
+    mkdir -p "$root/data/funeos/dev" "$root/ev/devlow"
+    cp "$root/usr/bin/funeos" "$root/ev/devlow/funeos"
+    launch_ns -t overlay overlay -o "lowerdir=/var/empty:$root/ev/devlow" "$root/data/funeos/dev"
+    expect "started" until_true 8 starts_ge 1
+    expect "image binary" eq "$(started_with 1 | cut -d' ' -f2)" "$root/usr/bin/funeos"
+    expect "logged once" eq "$(refused 0 ", not removed")" 1
+    finish v1_dev_dir_owner
+}
+
+t_v1_dev_link() {
+    mkroot v1_dev_link
+    mkdir -p "$root/ev/realdev"
+    cp "$root/usr/bin/funeos" "$root/ev/realdev/funeos"
+    ln -s ../../ev/realdev "$root/data/funeos/dev"
+    launch
+    expect "started" until_true 8 starts_ge 1
+    expect "image binary" eq "$(started_with 1 | cut -d' ' -f2)" "$root/usr/bin/funeos"
+    expect "logged once" eq "$(refused "$(id -u)" ", not removed")" 1
+    expect "nothing removed through the link" test -f "$root/ev/realdev/funeos"
+    finish v1_dev_link
+}
+
+t_v1_dev_owner_root() {
+    mkroot v1_dev_owner_root
+    mkdir -p "$root/data/funeos/dev"
+    cp "$root/usr/bin/funeos" "$root/data/funeos/dev/funeos"
+    cp "$root/usr/bin/funeos" "$root/ev/dev.own"
+    chmod 777 "$root/data/funeos/dev"
+    launch_ns --bind "$root/ev/dev.own" "$root/data/funeos/dev/funeos"
+    expect "started" until_true 8 starts_ge 1
+    expect "dev binary" eq "$(started_with 1 | cut -d' ' -f2)" "$root/data/funeos/dev/funeos"
+    expect "not refused" eq "$(refused 0 "")" 0
+    expect "dev dir made 755" eq "$(stat -c %a "$root/data/funeos/dev")" 755
+    finish v1_dev_owner_root
+}
+
 t_v1_dev_streak() {
     local i
     mkroot v1_dev_streak "wait 1 segv"

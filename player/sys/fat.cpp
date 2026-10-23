@@ -1931,7 +1931,7 @@ void Repair::repair(Checker& ck, Scan& scan)
     if (c_.exit != kFatClean && c_.exit != kFatReport)
         return;
     bool info = g.bits == 32 && !c_.fsinfo_sig;
-    if (!c_.dirty_state && !c_.dirty_fat1 && !c_.lost && !due_)
+    if (!c_.lost && !due_)
         return;
     auto refuse = [&](const char* why) { c_.why = why; };
     if (g.fats != 2) {
@@ -2688,7 +2688,7 @@ int fat_probe(const FatVolume& v, const std::string& record, const std::string& 
     for (auto& t : w)
         if (t == "fix")
             return kFatProbeCheck;
-    bool cls = w[0] == "checked" || w[0] == "reported";
+    bool cls = w[0] == "checked" || w[0] == "reported" || w[0] == "partial";
     return cls && w.size() >= 3 && w[w.size() - 2] == "closed" && w.back() == v.fp ? kFatClean : kFatProbeCheck;
 }
 
@@ -2952,7 +2952,7 @@ bool fat_repairable(const std::string& results)
         for (const char* k : kNo)
             if (w[0] == k)
                 return false;
-        trig = trig || w[0] == "dirty_state" || w[0] == "dirty_fat1" || w[0] == "lost";
+        trig = trig || w[0] == "lost";
         two = two || (w[0] == "fats" && w.size() == 2 && w[1] == "2");
     }
     return trig && two;

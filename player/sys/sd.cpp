@@ -2301,6 +2301,11 @@ void SdMachine::check_end()
         remount_rw([this, why, forced](bool) {
             if (why != "budget")
                 record("");
+            else if (have_vol_)
+                rec(vol_, [](FatRecord& r) {
+                    r.cls = "partial";
+                    r.closed.clear();
+                });
             hooks_.append_ok(why != "budget");
             if (forced)
                 hooks_.note(SdNote::NotChecked);

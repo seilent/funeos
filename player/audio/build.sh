@@ -337,7 +337,8 @@ if [[ $what == mips || $what == all ]]; then
         rmdir "$cache/$tc_name.part"
     fi
     bin=$cache/$tc_name/bin
-    build mips "$bin/mipsel-linux-gcc" "$bin/mipsel-linux-g++" "$bin/mipsel-linux-strip" "-march=mips32r2" 4
+    build mips "$bin/mipsel-linux-gcc" "$bin/mipsel-linux-g++" "$bin/mipsel-linux-strip" \
+        "-march=mips32r2 -ffile-prefix-map=$(cd "$here/../.." && pwd)=. -ffile-prefix-map=$cache=cache" 4
 fi
 if [[ $what == host || $what == all ]]; then
     build host gcc g++ strip "" 8

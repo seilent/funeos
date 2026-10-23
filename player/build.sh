@@ -431,7 +431,7 @@ build_mips() {
     audio mips
     dbus_for "$bt_out/sysroot"
     compile "$bin/mipsel-linux-g++" "$out/mips" "-Wl,-T,$here/audio/src/rt.ld -Wl,-Map,$out/mips/funeos.map" \
-        -march=mips32r2 -static -DFD_ALSA "${dbus_inc[@]}"
+        -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map="$repo"=. -ffile-prefix-map="$cache"=cache "${dbus_inc[@]}"
     python3 "$here/audio/tests/rtcheck.py" "$aout/mips/rt-probe.map" "$out/mips/funeos.map"
     "$bin/mipsel-linux-strip" "$out/mips/funeos" "$out/mips/funeos-test" "$out/mips/funeos-gen" \
         "$out/mips/funeos-btcheck" "$out/mips/funeos-bipcheck" "$out/mips/funeos-fbprobe" "$out/mips/funeos-fbband" \
@@ -439,6 +439,10 @@ build_mips() {
         "$out/mips/funeos-fwsig" \
         "$out/mips/funeos-flipprobe"
     ((net)) && "$bin/mipsel-linux-strip" "$out/mips/funeos-svcprobe"
+    local b
+    for b in "$out/mips/funeos" "$out/mips/funeos-fwsig"; do
+        ! grep -qaF -e "$repo" -e "$cache" "$b" || { echo "build.sh: $b holds the checkout or cache path" >&2; exit 1; }
+    done
     echo "build.sh: $out/mips/funeos $(stat -c %s "$out/mips/funeos") bytes"
 }
 

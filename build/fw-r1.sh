@@ -7,7 +7,15 @@ stock=${FUNEOS_R1_STOCK:-$repo/work/r1/stock-v1.6-r1.upt}
 u=${FUNEOS_R1_UNPACK:-$repo/work/hiby-r1}
 dir=${FUNEOS_R1_SCRATCH:-$work/r1-fw}
 out=$work/out/r1.upt
-image=funeos-fw
+image=funeos-fw:$(cat "$repo/build/Containerfile" "$repo/build/ubi-requirements.txt" | sha256sum | cut -c1-12)
+pm=(podman)
+spm=(sudo -n podman)
+if [[ -n ${FUNEOS_PODMAN_ROOT:-} ]]; then
+    pm+=(--root "$FUNEOS_PODMAN_ROOT/user" --runroot "$FUNEOS_PODMAN_ROOT/user-run")
+    spm+=(--root "$FUNEOS_PODMAN_ROOT/root" --runroot "$FUNEOS_PODMAN_ROOT/root-run")
+fi
+epoch=${SOURCE_DATE_EPOCH:-${FUNEOS_BUILD_UTC:-$(git -C "$repo" log -1 --format=%ct 2> /dev/null || date +%s)}}
+[[ $epoch =~ ^[0-9]+$ ]] || { echo "fw-r1: SOURCE_DATE_EPOCH $epoch, want seconds" >&2; exit 2; }
 mtd2=47185920
 chunk=524288
 ximax=3731520
@@ -30,6 +38,13 @@ fromv1=(etc/init.d/adb/S440adb)
 die() {
     echo "fw-r1: $*" >&2
     exit 1
+}
+
+release_keys() {
+    [[ $(cat "$1/seq") == 0 ]] && return 0
+    compgen -G "$repo/build/fw-keys/*.pub" > /dev/null || die "release version (seq $(cat "$1/seq")) with no build/fw-keys key"
+    python3 "$repo/player/sig/keys.py" --absent "$repo/build" "$1/mips/funeos" "$1/mips/funeos-fwsig" ||
+        die "release version (seq $(cat "$1/seq")) with a test key in funeos or funeos-fwsig"
 }
 
 mtp_id() {
@@ -255,6 +270,7 @@ player_files() {
         "$o/mips/funeos-fwsig" "$o/seq" "${fonts[@]}"; do
         [[ -f $f ]] || die "no $f, run BOARD=r1 player/build.sh mips"
     done
+    release_keys "$o"
     [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad ]] || die "no Bluetooth build in $bt/bin, run player/bt/build.sh"
     [[ -f $mtp/mips/umtprd ]] || die "no $mtp/mips/umtprd, run player/mtp/build.sh mips"
     id=$(mtp_id)
@@ -346,7 +362,11 @@ cmd_pack() {
     done < <(cd "$stage" && sudo -n find . -perm /6000 | LC_ALL=C sort)
     t=$dir/rootfs.new
     sudo -n rm -f "$t"
-    sudo -n mksquashfs "$stage" "$t" -comp lzo -b 131072 -noappend -no-xattrs -quiet -no-progress
+    "${pm[@]}" image exists "$image" || "${pm[@]}" build -q -t "$image" "$repo/build" > /dev/null
+    "${spm[@]}" image exists "$image" || "${pm[@]}" save "$image" | "${spm[@]}" load -q > /dev/null
+    sudo -n find "$stage" -exec touch -h -d "@$epoch" {} +
+    "${spm[@]}" run --rm --network none -v "$dir:/w" "$image" mksquashfs /w/stage /w/rootfs.new -comp lzo \
+        -b 131072 -noappend -no-xattrs -quiet -no-progress -all-time "$epoch" -mkfs-time "$epoch" > /dev/null
     sudo -n chown "$(id -u):$(id -g)" "$t"
     (( $(stat -c %s "$t") <= mtd2 )) || die "rootfs $(stat -c %s "$t") bytes, mtd2 holds $mtd2"
     mkdir -p "$iso/ota_v0"
@@ -371,10 +391,12 @@ cmd_pack() {
     } > "$iso/ota_v0/ota_update.in"
     cp "$u/iso/ota_v0/ota_v0.ok" "$iso/ota_v0/ota_v0.ok"
     cp "$u/iso/ota_config.in" "$iso/ota_config.in"
-    podman image exists "$image" || podman build -q -t "$image" "$repo/build" > /dev/null
     mkdir -p "$(dirname "$out")"
     rm -f "$dir/r1.iso"
-    podman run --rm -v "$dir:/w" "$image" genisoimage -quiet -J -r -V CDROM -sysid LINUX -o /w/r1.iso /w/isotree
+    find "$iso" -exec touch -h -d "@$epoch" {} +
+    "${pm[@]}" run --rm --network none -v "$dir:/w" "$image" xorriso -as mkisofs -quiet -J -r -V CDROM -sysid LINUX \
+        --modification-date="$(date -u -d "@$epoch" +%Y%m%d%H%M%S00)" --set_all_file_dates set_to_mtime \
+        -o /w/r1.iso /w/isotree
     mv "$dir/r1.iso" "$out"
     echo "fw-r1: $out $ximg kernel${ksets:+ sets $ksets}, rootfs $(stat -c %s "$t") of $mtd2 bytes, md5 $(md5sum < "$out" | cut -c1-32)"
 }

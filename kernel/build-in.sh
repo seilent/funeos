@@ -42,7 +42,9 @@ if [[ $(cat "$src/.funeos-patches" 2> /dev/null) != "$stamp" ]]; then
     rsync -a "$sdk/kernel/kernel-4.4.94/" "$src/"
 fi
 cd "$src"
-MK=(make ARCH=mips CROSS_COMPILE=mips-linux-gnu- "HOSTCC=gcc -fcommon")
+epoch=${SOURCE_DATE_EPOCH:?}
+MK=(make ARCH=mips CROSS_COMPILE=mips-linux-gnu- "HOSTCC=gcc -fcommon" KBUILD_BUILD_USER=funeos KBUILD_BUILD_HOST=funeos
+    KBUILD_BUILD_VERSION=1 "KBUILD_BUILD_TIMESTAMP=$(date -u -d "@$epoch" '+%a %b %e %H:%M:%S UTC %Y')")
 if [[ $fresh == fresh ]]; then
     "${MK[@]}" mrproper > /dev/null
     printf '+\n' > .scmversion

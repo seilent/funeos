@@ -95,8 +95,10 @@ fi
 
 image=funeos-kernel:$(sha256sum < "$here/Containerfile" | cut -c1-12)
 engine=podman
-if ! podman image exists "$image" 2> /dev/null; then
-    if ! podman build -q -t "$image" -f "$here/Containerfile" "$here" > /dev/null; then
+pm=(podman)
+[[ -z ${FUNEOS_PODMAN_ROOT:-} ]] || pm+=(--root "$FUNEOS_PODMAN_ROOT/user" --runroot "$FUNEOS_PODMAN_ROOT/user-run")
+if ! "${pm[@]}" image exists "$image" 2> /dev/null; then
+    if ! "${pm[@]}" build -q -t "$image" -f "$here/Containerfile" "$here" > /dev/null; then
         command -v docker > /dev/null || die "podman build failed and no docker"
         engine=docker
         docker image inspect "$image" > /dev/null 2>&1 || docker build -q -t "$image" -f "$here/Containerfile" "$here" > /dev/null
@@ -107,7 +109,11 @@ hash=$(tree_hash)
 log=$out/build.log
 [[ $level != abineg ]] || log=$out/abi/negatives.log
 start=$(date +%s)
-if ! "$engine" run --rm -v "$here:/kernel:ro" -v "$out:/out" -v "$tar:/sdk.tar.bz2:ro" \
+epoch=${SOURCE_DATE_EPOCH:-${FUNEOS_BUILD_UTC:-$(git -C "$here/.." log -1 --format=%ct 2> /dev/null || date +%s)}}
+[[ $epoch =~ ^[0-9]+$ ]] || die "SOURCE_DATE_EPOCH $epoch, want seconds"
+run=("$engine")
+[[ $engine != podman ]] || run=("${pm[@]}")
+if ! "${run[@]}" run --rm -e SOURCE_DATE_EPOCH="$epoch" -v "$here:/kernel:ro" -v "$out:/out" -v "$tar:/sdk.tar.bz2:ro" \
     "${mounts[@]}" "$image" bash /kernel/build-in.sh "$level" "$(nproc)" "$hash" > "$log" 2>&1; then
     grep -E '^(kernel|check|abi):' "$log" || true
     tail -n 30 "$log"

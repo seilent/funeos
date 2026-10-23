@@ -3,7 +3,7 @@ set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=${FUNEOS_WORK:-$repo/work}
-image=funeos-fw
+image=funeos-fw:$(cat "$repo/build/Containerfile" "$repo/build/ubi-requirements.txt" | sha256sum | cut -c1-12)
 out=$work/kverify
 owned='^(nandsim|ubifs|ubi|mtd|nand|nandcore|nand_ecc|nand_bch|bch|mtd_blkdevs|mtdblock)$'
 

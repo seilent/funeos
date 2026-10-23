@@ -1,7 +1,12 @@
-FROM docker.io/library/debian:bookworm
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        mtd-utils attr genisoimage python3 python3-venv ca-certificates \
+FROM docker.io/library/debian:bookworm@sha256:bc49dc1918ee1a47a93e65b5e4676e8680fb754b133197b92ca52bfe6731d5f0
+RUN rm -f /etc/apt/sources.list.d/debian.sources \
+    && echo 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261005T000000Z bookworm main' \
+        > /etc/apt/sources.list \
+    && apt-get update && apt-get install -y --no-install-recommends \
+        mtd-utils attr genisoimage squashfs-tools xorriso python3 python3-venv ca-certificates \
     && rm -rf /var/lib/apt/lists/*
-RUN python3 -m venv /opt/ubi && /opt/ubi/bin/pip install --no-cache-dir ubi_reader==0.8.10
+COPY ubi-requirements.txt /tmp/ubi-requirements.txt
+RUN python3 -m venv /opt/ubi && /opt/ubi/bin/pip install --no-cache-dir --require-hashes --no-deps \
+        -r /tmp/ubi-requirements.txt
 ENV PATH=/opt/ubi/bin:$PATH
 WORKDIR /work

@@ -273,6 +273,8 @@ player_files() {
     { cat "$u/rootfs/etc/passwd"; echo "mtp:x:$id:$id:mtp:/:/bin/false"; } > "$g/etc/passwd"
     { cat "$u/rootfs/etc/group"; echo "mtp:x:$id:"; } > "$g/etc/group"
     chmod 664 "$g/etc/passwd" "$g/etc/group"
+    sudo -n awk -F: -v OFS=: '$2 == "" {$2 = "*"} {print}' "$u/rootfs/etc/shadow" > "$g/etc/shadow"
+    chmod 600 "$g/etc/shadow"
     for d in "$o/licenses" "$o/audio/r1/licenses" "$bt/licenses" "$mtp/licenses"; do
         compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
         install -D -m 664 -t "$g/usr/share/doc/funeos/licenses" "$d"/*.txt
@@ -327,9 +329,15 @@ cmd_pack() {
         [[ ! -L $stage/$p && ! -d $stage/$p ]] || die "overlay path $p replaces a symlink or directory"
         mode=664
         [[ -x $src ]] && mode=775
+        [[ $p == etc/shadow ]] && mode=600
         sudo -n install -m "$mode" -o 0 -g 0 "$src" "$stage/$p"
         echo "./$p f $mode $from" >> "$dir/r1.overlay"
     done < <(sources)
+    : > "$dir/r1.modes"
+    while IFS= read -r p; do
+        sudo -n chmod u-s,g-s "$stage/$p"
+        echo "$p $(sudo -n stat -c %a "$stage/$p")" >> "$dir/r1.modes"
+    done < <(cd "$stage" && sudo -n find . -perm /6000 | LC_ALL=C sort)
     t=$dir/rootfs.new
     sudo -n rm -f "$t"
     sudo -n mksquashfs "$stage" "$t" -comp lzo -b 131072 -noappend -no-xattrs -quiet -no-progress
@@ -410,7 +418,7 @@ cmd_verify() {
     sudo -n mount -t squashfs -o loop,ro "$t/rootfs.squashfs" "$t/rn"
     listing "$t/rs" "$t/orig"
     listing "$t/rn" "$t/r1"
-    { awk '{print $1}' "$dir/r1.overlay"; sed 's/ [^ ]*$//' "$dir/r1.deleted"; } > "$t/files"
+    { awk '{print $1}' "$dir/r1.overlay"; sed 's/ [^ ]*$//' "$dir/r1.deleted" "$dir/r1.modes"; } > "$t/files"
     while IFS= read -r p; do
         while [[ $p != . ]]; do
             p=$(dirname "$p")
@@ -447,11 +455,28 @@ cmd_verify() {
                 echo "deleted $p: not a $type in stock"
             ! awk -F'\t' -v p="$p" '$1 == p {f = 1} END {exit !f}' "$t/r1.list" || echo "deleted $p: still in the image"
         done < "$dir/r1.deleted"
+        while IFS= read -r p; do
+            mode=${p##* }
+            p=${p% *}
+            from=$(awk -F'\t' -v p="$p" '$1 == p {print $3}' "$t/orig.list")
+            want=$(awk -F'\t' -v p="$p" -v m="$mode" '$1 == p {print $2, m, $4, $5, $6}' "$t/orig.list")
+            got=$(awk -F'\t' -v p="$p" '$1 == p {print $2, $3, $4, $5, $6}' "$t/r1.list")
+            [[ -n $from && $mode == "$(printf %o $((8#$from & 8#1777)))" && $got == "$want" ]] ||
+                echo "mode $p: image has '$got', stock mode '$from' without setuid and setgid is not '$mode'"
+            sum() { awk -v p="$p" 'substr($0, 67) == p {print substr($0, 1, 64)}' "$1"; }
+            [[ $(sum "$t/orig.sha") == "$(sum "$t/r1.sha")" ]] || echo "mode $p: content differs from stock"
+        done < "$dir/r1.modes"
     )
     [[ -z $bad ]] || { echo "$bad" | head -20 >&2; die "image differs from stock beyond its overlay and deletes"; }
     echo "fw-r1: rootfs vs stock: $(wc -l < "$t/r1.list") entries, $(wc -l < "$dir/r1.overlay") overlay entries," \
-        "$(wc -l < "$dir/r1.deleted") deleted, nothing else changed"
+        "$(wc -l < "$dir/r1.deleted") deleted, $(wc -l < "$dir/r1.modes") modes, nothing else changed"
     python3 "$repo/build/rootset.py" "$u/rootfs" "$t" r1 "$dir/r1.deleted" "$dir/r1.overlay"
+    bad=$(sudo -n find "$t/rn" -perm /6000 -printf '/%P\n')
+    [[ -z $bad ]] || die "setuid or setgid in the image: $(echo $bad)"
+    sudo -n awk -F: '$1 == "root" {r = $2 ~ /^[*!]/} $2 == "" {e = 1} END {exit e || !r}' "$t/rn/etc/shadow" ||
+        die "/etc/shadow leaves root unlocked or a password empty"
+    sudo -n awk -F: '$2 != "x" {f = 1} END {exit f}' "$t/rn/etc/passwd" || die "/etc/passwd holds a password field other than x"
+    echo "fw-r1: no setuid or setgid files ($(wc -l < "$dir/r1.modes") stripped from stock), root password locked"
     s92=$(sudo -n cat "$t/rn/etc/init.d/S92_03_start_music_player" "$t/rn/etc/funeos/board")
     grep -qF '( setsid /usr/bin/funeos.sh' <<< "$s92" && grep -qx r1 <<< "$s92" ||
         die "S92 does not start the launcher with the r1 board"

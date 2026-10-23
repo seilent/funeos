@@ -198,7 +198,8 @@ for p in sorted(required):
         continue
     elif p not in image:
         bad.append(f"{p}: missing from the image")
-    elif image[p][1:3] != orig[p][1:3] or image_sha.get(p) != orig_sha.get(p):
+    elif image[p][1] != orig[p][1] or int(image[p][2], 8) != int(orig[p][2], 8) & 0o1777 or \
+            image_sha.get(p) != orig_sha.get(p):
         bad.append(f"{p}: differs from stock")
 for p in BOOT.get(variant, ()):
     if p not in overlay or p not in image or image[p][1] != "f" or not int(image[p][2], 8) & 0o111:

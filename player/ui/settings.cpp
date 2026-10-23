@@ -267,7 +267,8 @@ void SettingsPage::build(int64_t now, Key keep)
     if (prefs_.output == OutputPref::Bluetooth && info_.headset)
         ov = "bluetooth";
     row(Key::Output, "output", ov, false);
-    if ((editing_ && edit_key_ == Key::Output ? original_.output : prefs_.output) == OutputPref::Auto)
+    if (row_on_board(Key::OutputPriority, info_) &&
+        (editing_ && edit_key_ == Key::Output ? original_.output : prefs_.output) == OutputPref::Auto)
         row(Key::OutputPriority, "output priority", priority_shown(prefs_.output_priority), false);
     row(Key::VolumeStep, "volume step", std::to_string(prefs_.volume_step) + "%", false);
     row(Key::MaxVolume, "max volume", std::to_string(prefs_.max_volume), false);

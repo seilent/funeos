@@ -12,9 +12,12 @@ class JackWatch {
 public:
     bool open(const std::string& state_path, int event_fd = -2)
     {
+        detects_ = !state_path.empty();
         present_ = hs_.open(state_path, event_fd);
         return present_;
     }
+    bool detects() const { return detects_; }
+    bool keeps_volume() const { return !detects_ || state() == JackState::In; }
     int fd() const { return hs_.fd(); }
     JackState state() const
     {
@@ -28,6 +31,7 @@ public:
 private:
     fa::Headset hs_;
     bool present_ = false;
+    bool detects_ = false;
 };
 
 }

@@ -16,6 +16,7 @@
 #include "../gfx/present.h"
 #include "../gfx/warp.h"
 #include "../gfx/glyph.h"
+#include "../board/board.h"
 #include "../bt/btart.h"
 #include "../bt/guard.h"
 #include "../lib/cardlog.h"
@@ -300,6 +301,7 @@ public:
     void jack_wake(JackState s, int64_t now);
     void set_led(bool writable) { led_ok_ = writable; }
     void set_charge(bool available) { charge_ok_ = available; }
+    void set_jack_detect(bool on) { jack_detect_ = on; }
     LedState led_state() const;
     void set_clock(std::function<int64_t()> wall, std::function<bool(int64_t)> set)
     {
@@ -928,6 +930,7 @@ private:
     JackState jack_ = JackState::Unknown, jack_settled_ = JackState::Unknown;
     int64_t jack_at_ = -1;
     bool newest_jack_ = false, pick_up_ = false, pick_gone_ = false;
+    bool jack_detect_ = board::kJackSwitch[0] != '\0';
     std::string pick_path_;
     bool restart_ = false;
     std::function<int64_t()> wall_;

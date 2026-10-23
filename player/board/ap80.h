@@ -20,6 +20,7 @@ constexpr const char* kInputKeys = "gpio-keys";
 constexpr const char* kInputAdcKeys = "";
 constexpr const char* kInputRing = "sa-ring-keys";
 constexpr const char* kInputRemote = "earpods_adc";
+constexpr const char* kJackSwitch = "/sys/class/switch/headset/state";
 constexpr bool kTouchAbsinfo = true;
 constexpr int kTouchRawW = 360, kTouchRawH = 480;
 constexpr int kKeyKnob = KEY_POWER;

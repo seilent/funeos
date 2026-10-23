@@ -3755,10 +3755,10 @@ int main(int argc, char** argv)
     prefs.load();
     set_size(prefs.get().size == UiSize::Large);
     JackWatch jack;
-    jack.open(env("FUNEOS_JACK", "/sys/class/switch/headset/state"));
+    jack.open(env("FUNEOS_JACK", board::kJackSwitch));
     if (jack.fd() >= 0)
         watch(jack.fd());
-    player.start_volume(jack.state() == JackState::In, prefs.get().power_on_volume, prefs.get().max_volume,
+    player.start_volume(jack.keeps_volume(), prefs.get().power_on_volume, prefs.get().max_volume,
                         (int)prefs.get().output_gain);
     player.set_dsd_output(prefs.get().dsd_output);
     if (!null_sink)
@@ -3914,6 +3914,7 @@ int main(int argc, char** argv)
     rd.edits = &app.playlist_edits();
     if (rd.holding)
         app.eq_store().hold(true);
+    app.set_jack_detect(jack.detects());
     app.set_prefs(&prefs);
     app.force_bt_scope(bt_scope);
     app.jack_edge(jack.state(), start_ms);

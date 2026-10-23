@@ -93,7 +93,7 @@ int main(int argc, char** argv)
     int vol = -1;
     const char* eqfile = nullptr;
     const char* statedir = nullptr;
-    const char* jack = "/sys/class/switch/headset/state";
+    const char* jack = fd::board::kJackSwitch;
     double seconds = 0;
     uint32_t crossfade = 0;
     bool params = false;

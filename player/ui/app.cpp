@@ -2356,6 +2356,7 @@ SettingsInfo App::settings_info() const
     }
     i.usb_dac = usb_dac_on();
     i.jack_out = jack_ == JackState::Out;
+    i.jack_detect = jack_detect_;
     i.sleep = sleep_facts_.flag;
     std::shared_ptr<const Snapshot> lib = hub_.library();
     i.songs = lib ? (int)lib->tracks() : 0;

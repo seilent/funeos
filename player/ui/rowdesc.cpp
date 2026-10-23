@@ -104,6 +104,8 @@ std::vector<int> row_steps(SettingsPage::Key k)
     }
 }
 
+bool row_on_board(SettingsPage::Key k, const SettingsInfo& info) { return k != K::OutputPriority || info.jack_detect; }
+
 RowDesc row_desc(SettingsPage::Key k, BtRole role)
 {
     const std::vector<std::string> toggle = {"off", "on"}, toggle_words = {"OFF", "ON"};

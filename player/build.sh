@@ -578,10 +578,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     settings:500:editkey:quickplay:1 settings:500:editkey:artistphoto:1 settings:500:editkey:brightness
     settings:500:editkey:brightness:2 settings:500:editkey:output settings:500:editkey:outputbt
     settings:500:editkey:phoneapp settings:500:editkey:sleep45 settings:500:editkey:sleep999
-    settings:500:priority:newest settings:500:priority:bluetooth settings:500:priority:headphones
-    settings:500:priority:outputbt settings:500:editkey:priority settings:500:editkey:priority:1 settings:500:editkey:priority:3
     settings:1200:scrobble settings:500:editkey:scrobble settings:500:editkey:scrobble:1
-    btwired:1000 btwired:2500 bt:500:headphones:headphones:idle:jackin bt:500:headphones:headphones:jackin
     clock:1000 clock:1000:12h clock:1000:percent clock:1000:12h:percent clock:1000:off:percent clock:1000:old
     clock:1000:album clock:1000:vol clock:1000:percent:vol clock:1000:album:vol clock:1000:album:percent:vol
     settings:500:editkey:statvol:1 clock:500:saver clock:500:saver:12h clock:500:saver:old settings:500:sleep settings:500:idle
@@ -642,6 +639,10 @@ kb_list=(kb:500:empty kb:500:text kb:500:long kb:500:pass kb:500:passhidden kb:5
     kb:500:petal:7:down kb:500:petal:1:up kb:500:petal:3:left kb:500:petal:9:right kb:500:knob kb:500:knobpetal
     kb:500:discard kb:500:paircode kb:500:usb kb:500:refused kb:500:row kb:500:devecho kb:500:petal:7:left:lime
     kb:500:petal:7:left:yellow kb:500:lock:lime)
+[[ $board != v1 ]] && shot_list+=(settings:500:priority:newest settings:500:priority:bluetooth
+    settings:500:priority:headphones settings:500:priority:outputbt settings:500:editkey:priority
+    settings:500:editkey:priority:1 settings:500:editkey:priority:3 btwired:1000 btwired:2500
+    bt:500:headphones:headphones:idle:jackin bt:500:headphones:headphones:jackin)
 shot_list+=("${kb_list[@]}")
 search_list=(search:500:tile search:500:kb search:500:kblong search:500:kana search:500:artists search:500:albums
     search:500:songs search:500:empty search:500:long search:500:longalbums search:500:longq search:500:sheet search:500:sheetend)
@@ -743,7 +744,6 @@ large_list=()
     settings:1200:pivot:4 settings:1200:pivot:3:sleepflag settings:500:editkey:whenidle settings:500:editkey:whenidle:2
     settings:1200:pivot:3:chargeon settings:500:editkey:chargelimit
     settings:500:editkey:usbmode settings:500:editkey:usbmode:1 settings:500:editkey:usbmodemtp note:500:13
-    settings:500:priority:newest settings:500:editkey:priority:3 btwired:1000 bt:500:headphones:headphones:idle:jackin
     settings:1200:scrobble settings:500:editkey:scrobble settings:500:editkey:scrobble:1
     settings:500:editkey:size settings:500:editkey:gain settings:500:editkey:led settings:500:editkey:dsdoutput settings:500:editkey:crossfeed:3 settings:500:editkey:tube:3 settings:500:editkey:width:1 settings:500:editkey:filter:1 settings:500:focus:playthrough settings:500:focus:statvol settings:500:editkey:brightness settings:500:editkey:brightness:2
     settings:500:editkey:artistphoto:1 settings:500:format:confirm settings:500:check:confirm settings:500:check:checking bd:0 bd:0:1:off clock:1000:vol clock:1000:percent:vol

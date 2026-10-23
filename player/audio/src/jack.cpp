@@ -17,6 +17,11 @@ Headset::~Headset()
 bool Headset::open(const std::string& state_path, int event_fd)
 {
     path_ = state_path;
+    if (path_.empty()) {
+        if (event_fd >= 0)
+            close(event_fd);
+        return false;
+    }
     if (event_fd == -2) {
         fd_ = socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
         if (fd_ >= 0) {
@@ -39,6 +44,8 @@ bool Headset::open(const std::string& state_path, int event_fd)
 
 bool Headset::reread()
 {
+    if (path_.empty())
+        return false;
     int f = ::open(path_.c_str(), O_RDONLY | O_CLOEXEC);
     if (f < 0)
         return false;
@@ -55,6 +62,8 @@ bool Headset::reread()
 
 bool Headset::handle()
 {
+    if (path_.empty())
+        return false;
     bool ours = false;
     char buf[2048];
     for (;;) {

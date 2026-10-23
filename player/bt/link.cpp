@@ -265,7 +265,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             update_audio(now);
             fa::LiveParams lp;
             if (live_rate_)
-                send_delay(fa::live_plan(live_rate_, lp, fa::kLiveSinkFrames));
+                send_delay(fa::live_plan(live_rate_, lp, fa::live_sink_frames(lp)));
             live_token_ = engine_->live(e.pcm_fd, pcm_format(e.format, e.rate, e.channels), lp);
             last_volume_ = last_sent_ = -1;
             log_info("funeos: bluetooth receive %s, format 0x%04x, %u Hz at %lld ms\n", e.path.c_str(), e.format, e.rate,

@@ -865,7 +865,7 @@ void Engine::output_loop()
         }
     };
 
-    auto dac_open = [&](const PcmFormat& f, SinkInfo& si) {
+    auto dac_open = [&](const PcmFormat& f, SinkInfo& si, const SinkRequest& req = SinkRequest{}) {
         mix_sync(MixMute, 1);
         dop = (f.pad & kDopFlag) != 0;
         sent = 0;
@@ -875,7 +875,7 @@ void Engine::output_loop()
             return false;
         if (fd::board::kDop && mixer_ && (!mix_sync(MixDop, dop) || !mix_dop_ok_.load(std::memory_order_relaxed)))
             return false;
-        if (!sink_->open(f, si))
+        if (!sink_->open(f, si, req))
             return false;
         bool on_dac = sink_->dac();
         if (dac_route_.exchange(on_dac) != on_dac)
@@ -967,14 +967,17 @@ void Engine::output_loop()
     };
 
     auto live_open = [&](const PcmFormat& f, SinkInfo& si, uint32_t gen, uint64_t at) {
-        if (!dac_open(f, si))
-            return false;
         uint32_t tok = gen == tok_gen ? tok_val : 0;
-        live_paced = (f.pad & kLivePaced) != 0;
-        if (!tok || tok != live_tok || f.rate != live_rate) {
+        bool fresh = !tok || tok != live_tok || f.rate != live_rate;
+        LiveParams lp = fresh ? (gen == tok_gen ? tok_lp : LiveParams{}) : live_lp;
+        bool paced = (f.pad & kLivePaced) != 0;
+        if (!dac_open(f, si, paced ? SinkRequest{} : SinkRequest{lp.period, lp.periods}))
+            return false;
+        live_paced = paced;
+        if (fresh) {
             live_tok = tok;
             live_rate = f.rate;
-            live_lp = gen == tok_gen ? tok_lp : LiveParams{};
+            live_lp = lp;
             servo_.start(f.rate, live_lp);
             live_t = servo_.prebuffer();
             live_cap = servo_.cap();

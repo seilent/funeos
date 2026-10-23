@@ -12,7 +12,7 @@ class AlsaSink : public Sink {
 public:
     AlsaSink(unsigned card, unsigned device) : card_(card), device_(device) {}
     ~AlsaSink() override { close(); }
-    bool open(const PcmFormat& in, SinkInfo& info) override;
+    bool open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req = SinkRequest{}) override;
     bool prepare() override;
     int write(const void* data, uint32_t frames) override;
     bool position(uint32_t& delay, timespec& ts) override;

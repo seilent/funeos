@@ -10,7 +10,7 @@ constexpr uint8_t kLivePaced = 2;
 constexpr uint32_t kLiveTrack = 0xffffffffu;
 constexpr int32_t kLiveClampPpb = 1000000;
 constexpr uint32_t kLiveSinkFrames = 4096;
-constexpr uint32_t kLiveDelaySeconds = 3;
+constexpr uint32_t kLiveEmaSeconds = 3;
 constexpr uint32_t kLiveSettleMs = 2500;
 constexpr uint32_t kLiveRampMs = 5;
 
@@ -19,7 +19,14 @@ struct LiveParams {
     uint32_t band_ms = 60;
     bool paced = false;
     uint32_t margin_ms = 120;
+    uint32_t period = 0;
+    uint32_t periods = 0;
 };
+
+inline uint32_t live_sink_frames(const LiveParams& p)
+{
+    return p.period ? p.period * (p.periods ? p.periods : 4) : kLiveSinkFrames;
+}
 
 inline uint32_t live_plan(uint32_t rate, const LiveParams& p, uint32_t buffer)
 {
@@ -30,7 +37,7 @@ class LiveDelayEma {
 public:
     void start(uint32_t rate)
     {
-        tau_ = int64_t(rate ? rate : 1) * kLiveDelaySeconds;
+        tau_ = int64_t(rate ? rate : 1) * kLiveEmaSeconds;
         seed_ = true;
     }
 
@@ -49,7 +56,7 @@ public:
     }
 
 private:
-    int64_t tau_ = 44100 * kLiveDelaySeconds, q_ = 0;
+    int64_t tau_ = 44100 * kLiveEmaSeconds, q_ = 0;
     bool seed_ = true;
 };
 
@@ -78,6 +85,7 @@ public:
         if (!b_)
             b_ = 1;
         m_ = rate * p.margin_ms / 1000;
+        tau_ = int64_t(rate ? rate : 1) * kLiveEmaSeconds;
         ema_ = int64_t(p_) << 8;
         integ_ = 0;
     }
@@ -86,7 +94,7 @@ public:
 
     int32_t update(uint32_t fill, uint32_t block, bool integrate = true)
     {
-        ema_ += ((int64_t(fill) << 8) - ema_) >> 7;
+        ema_ += ((int64_t(fill) << 8) - ema_) * (int64_t(block) < tau_ ? int64_t(block) : tau_) / tau_;
         int64_t err = (ema_ >> 8) - int64_t(p_);
         int64_t ti = int64_t(rate_) * kTiSeconds;
         int64_t lim = int64_t(kLiveClampPpb) * b_ * ti / kKpPpb;
@@ -103,7 +111,7 @@ public:
 
 private:
     uint32_t rate_ = 44100, p_ = 0, b_ = 1, m_ = 0;
-    int64_t ema_ = 0, integ_ = 0;
+    int64_t ema_ = 0, integ_ = 0, tau_ = 44100 * kLiveEmaSeconds;
 };
 
 }

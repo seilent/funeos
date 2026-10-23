@@ -117,7 +117,7 @@ void PipeSink::command(const char* c)
     ::send(cur_.ctl, c, strlen(c), MSG_DONTWAIT | MSG_NOSIGNAL);
 }
 
-bool PipeSink::open(const PcmFormat& in, SinkInfo& info)
+bool PipeSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest&)
 {
     take();
     if (cur_.pcm < 0 || !cur_.rate || uint64_t(cur_.rate) * kStep > uint64_t(in.rate) * (kOutCap - 64))
@@ -313,10 +313,10 @@ void PipeSink::close()
     take();
 }
 
-bool RouteSink::open(const PcmFormat& in, SinkInfo& info)
+bool RouteSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
 {
     cur_ = want_alt_.load() ? b_ : a_;
-    return cur_->open(in, info);
+    return cur_->open(in, info, req);
 }
 
 bool RouteSink::prepare() { return cur_->prepare(); }
@@ -350,7 +350,7 @@ int64_t now_ns()
 
 }
 
-bool NullSink::open(const PcmFormat& in, SinkInfo& info)
+bool NullSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest&)
 {
     info.format = OutFormat::S32;
     info.channels = 2;

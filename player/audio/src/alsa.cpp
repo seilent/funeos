@@ -13,23 +13,6 @@ static_assert(fd::board::kVolumeLaw == fd::board::VolumeLaw::Attenuation, "the m
 
 namespace {
 
-uint32_t pick(uint32_t want, uint32_t lo, uint32_t hi)
-{
-    if (hi && want > hi)
-        want = hi;
-    if (want < lo)
-        want = lo;
-    return want;
-}
-
-uint32_t pow2_near(uint32_t v)
-{
-    uint32_t p = 1;
-    while (p * 2 <= v)
-        p *= 2;
-    return (v - p > p * 2 - v) ? p * 2 : p;
-}
-
 struct mixer_ctl* find_ctl(struct mixer* m, const char* name, unsigned numid)
 {
     struct mixer_ctl* c = mixer_get_ctl_by_name(m, name);
@@ -48,7 +31,7 @@ void AlsaSink::set_error(const char* e)
     snprintf(error_, sizeof error_, "%s", e ? e : "");
 }
 
-bool AlsaSink::open(const PcmFormat& in, SinkInfo& info)
+bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
 {
     close();
     error_[0] = 0;
@@ -78,8 +61,8 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info)
     const enum pcm_format pcm_formats[] = {PCM_FORMAT_S16_LE, PCM_FORMAT_S24_LE, PCM_FORMAT_S32_LE};
     OutFormat cands[3];
     int ncand = out_candidates(in, cands);
-    uint32_t period = pick(pow2_near(std::max(256u, in.rate / 43)), pmin, pmax);
-    uint32_t count = pick(4, cmin, cmax);
+    SinkGeometry g = sink_geometry(in.rate, req, pmin, pmax, cmin, cmax);
+    uint32_t period = g.period, count = g.count;
     for (int i = 0; i < ncand && !pcm_; i++) {
         enum pcm_format pf = pcm_formats[int(cands[i])];
         if (pp && !pcm_params_format_test(pp, pf))

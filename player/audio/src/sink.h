@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <ctime>
 #include "format.h"
@@ -14,10 +15,41 @@ struct SinkInfo {
     uint32_t buffer = 0;
 };
 
+struct SinkRequest {
+    uint32_t period = 0;
+    uint32_t count = 0;
+};
+
+struct SinkGeometry {
+    uint32_t period, count;
+};
+
+inline uint32_t pow2_near(uint32_t v)
+{
+    uint32_t p = 1;
+    while (p * 2 <= v)
+        p *= 2;
+    return (v - p > p * 2 - v) ? p * 2 : p;
+}
+
+inline uint32_t within(uint32_t want, uint32_t lo, uint32_t hi)
+{
+    if (hi && want > hi)
+        want = hi;
+    return std::max(want, lo);
+}
+
+inline SinkGeometry sink_geometry(uint32_t rate, const SinkRequest& req, uint32_t pmin, uint32_t pmax, uint32_t cmin,
+                                  uint32_t cmax)
+{
+    uint32_t period = req.period ? req.period : pow2_near(std::max(256u, rate / 43));
+    return SinkGeometry{within(period, pmin, pmax), within(req.count ? req.count : 4, cmin, cmax)};
+}
+
 class Sink {
 public:
     virtual ~Sink() {}
-    virtual bool open(const PcmFormat& in, SinkInfo& info) = 0;
+    virtual bool open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req = SinkRequest{}) = 0;
     virtual bool prepare() = 0;
     virtual int write(const void* data, uint32_t frames) = 0;
     virtual bool position(uint32_t& delay, timespec& ts) = 0;

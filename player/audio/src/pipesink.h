@@ -34,7 +34,7 @@ public:
     bool retune(const PcmFormat& in, SinkInfo& info) override;
     bool attached() const { return attached_.load(); }
 
-    bool open(const PcmFormat& in, SinkInfo& info) override;
+    bool open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req = SinkRequest{}) override;
     bool prepare() override { return true; }
     int write(const void* data, uint32_t frames) override;
     bool position(uint32_t& delay, timespec& ts) override;
@@ -78,7 +78,7 @@ private:
 
 class NullSink : public Sink {
 public:
-    bool open(const PcmFormat& in, SinkInfo& info) override;
+    bool open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req = SinkRequest{}) override;
     bool prepare() override { return true; }
     int write(const void* data, uint32_t frames) override;
     bool position(uint32_t& delay, timespec& ts) override;
@@ -106,7 +106,7 @@ public:
     void use_alt(bool on) { want_alt_ = on; }
     bool alt() const { return want_alt_.load(); }
 
-    bool open(const PcmFormat& in, SinkInfo& info) override;
+    bool open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req = SinkRequest{}) override;
     bool prepare() override;
     int write(const void* data, uint32_t frames) override;
     bool position(uint32_t& delay, timespec& ts) override;

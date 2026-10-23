@@ -157,7 +157,7 @@ void LinkServer::probe_lyrics()
     std::shared_ptr<const Snapshot> snap = app_.link_snapshot();
     if (!snap)
         return;
-    LinkSig s = app_.link_sig(0);
+    LinkSig s = app_.link_sig(0, card_cause());
     LrcJob j;
     j.kind = LrcJob::Probe;
     for (uint32_t slot = s.slot; slot < s.slots && slot < s.slot + kLinkLyricsAhead; slot++) {

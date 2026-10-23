@@ -164,13 +164,13 @@ void LinkServer::tick(Peer& p, int64_t now)
 
 LinkSig LinkServer::sig(int64_t now)
 {
-    LinkSig s = app_.link_sig(now);
+    LinkSig s = app_.link_sig(now, card_cause());
     if (!(hello_.features >> proto::feature::art & 1)) {
         s.art = false;
         s.art_crc = 0;
     }
     uint32_t free_mib = 0, total_mib = 0;
-    if (art_ && !app_.link_card_busy() && art_->card(free_mib, total_mib)) {
+    if (art_ && !card_cause() && art_->card(free_mib, total_mib)) {
         s.card_free = free_mib;
         s.card_total = total_mib;
     }
@@ -222,7 +222,7 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         return false;
     LinkTime at = clock_();
     LinkWriter w;
-    LinkSig s = app_.link_state(w, rev, at);
+    LinkSig s = app_.link_state(w, rev, at, card_cause());
     if (slots(p) && (size_t)s.eq_out < hello_.eq_slots.size())
         w.str(proto::tag::STATE::eqSlot, hello_.eq_slots[(size_t)s.eq_out].key);
     w.u32(proto::tag::STATE::snapRev, snap_rev_);
@@ -807,7 +807,7 @@ LinkResult LinkServer::queue_add(Peer& p, const LinkCommand& c, int64_t now)
     LinkWriter w;
     if (from)
         w.u32(t::added, added);
-    w.u32(t::rev, app_.link_sig(now).queue_rev);
+    w.u32(t::rev, app_.link_sig(now, card_cause()).queue_rev);
     p.s->reply(c, w, now);
     return LinkResult(kReplied);
 }
@@ -914,7 +914,7 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
 {
     namespace t = proto::tag::QUEUE;
     namespace q = proto::tag::QueueItem;
-    LinkSig sig = app_.link_sig(now);
+    LinkSig sig = app_.link_sig(now, card_cause());
     if (c.body.has("rev") && c.body.u("rev") != sig.queue_rev)
         return proto::err::staleRev;
     uint64_t offset = c.body.u("offset");

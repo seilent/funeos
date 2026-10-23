@@ -8529,7 +8529,7 @@ const PhoneArt* App::link_phone_art() const
     return link_phone() && art_.matches(phone_view_) && !art_.jpg.empty() ? &art_ : nullptr;
 }
 
-LinkSig App::link_sig(int64_t now) const
+LinkSig App::link_sig(int64_t now, bool card_cause) const
 {
     LinkSig s;
     s.sleep_at = sleep_at_;
@@ -8544,7 +8544,7 @@ LinkSig App::link_sig(int64_t now) const
         namespace c = proto::val::CARD;
         bool busy = sys_->card_run() || sys_->exported() || sys_->formatting() || sys_->card_changing();
         s.card = sys_->card_out()                   ? c::out
-                 : !link_card_busy()                ? c::ready
+                 : !card_cause                      ? c::ready
                  : busy || card_status().empty()    ? c::busy
                                                     : c::error;
     }
@@ -8601,11 +8601,11 @@ LinkSig App::link_sig(int64_t now) const
     return s;
 }
 
-LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at) const
+LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause) const
 {
     namespace t = proto::tag::STATE;
     int64_t now = at.mono;
-    LinkSig s = link_sig(now);
+    LinkSig s = link_sig(now, card_cause);
     w.u8(t::source, (uint8_t)s.source).u8(t::output, (uint8_t)s.output);
     bool phone = s.source == proto::val::SOURCE::phone;
     if (phone) {

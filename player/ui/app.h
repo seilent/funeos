@@ -157,8 +157,8 @@ public:
     void bt_event(const BtEvent& e, int64_t now);
     void set_link(LinkServer* s) { link_ = s; }
     LinkResult link_command(const LinkCommand& c, int64_t now);
-    LinkSig link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at) const;
-    LinkSig link_sig(int64_t now) const;
+    LinkSig link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause) const;
+    LinkSig link_sig(int64_t now, bool card_cause) const;
     std::shared_ptr<const Snapshot> link_library() const;
     PlayLog* link_play_log() const { return playlog_; }
     std::shared_ptr<const GenreList> genres(const std::shared_ptr<const Snapshot>& s) const { return genre_cache_.get(s); }

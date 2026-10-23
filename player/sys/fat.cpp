@@ -136,7 +136,10 @@ struct Scan {
 
 class Checker {
 public:
-    Checker(FatReader& r, FatAlloc& a, FatCheck& c, Scan* scan = nullptr) : r_(r), a_(a), c_(c), g_(c.g), scan_(scan) {}
+    Checker(FatReader& r, FatAlloc& a, FatCheck& c, Scan* scan = nullptr, FatProgress* prog = nullptr)
+        : r_(r), a_(a), c_(c), g_(c.g), scan_(scan), prog_(prog)
+    {
+    }
     ~Checker()
     {
         a_bits_.drop(a_);
@@ -200,6 +203,8 @@ private:
     const FatGeom& g_;
     int stop_ = 0;
     Scan* scan_;
+    FatProgress* prog_;
+    uint64_t reached_ = 0;
     Bits a_bits_, b_bits_;
     Buf<uint32_t> crc_, crc2_;
     Buf<uint8_t> c1_, c2_, lru_, unit_;
@@ -250,6 +255,8 @@ void Checker::phase_f()
     if (range_bytes_ > (uint64_t)g_.fat_len * 512)
         range_bytes_ = (size_t)g_.fat_len * 512;
     bool two = scan_ && g_.fats == 2;
+    if (prog_)
+        prog_->begin("f", range_bytes_);
     if (!a_bits_.make(a_, g_.max_cluster) || !crc_.make(a_, page_count(g_)) || !c1_.make(a_, kChunk) ||
         (g_.fats == 2 && !c2_.make(a_, kChunk)) || (two && !crc2_.make(a_, page_count(g_)))) {
         nomem();
@@ -266,6 +273,8 @@ void Checker::phase_f()
         r_.done(g_.fat_off(0) + off, n);
         if (g_.fats == 2)
             r_.done(g_.fat_off(1) + off, n);
+        if (prog_)
+            prog_->at(off + n);
         for (size_t p = 0; p < n; p += kPage) {
             crc_.p[(off + p) / kPage] = crc32(c1_.p + p, n - p < kPage ? n - p : kPage);
             if (two)
@@ -326,6 +335,8 @@ void Checker::phase_f()
     c_.has_crc = true;
     c_.fat_crc = crc32(crc_.p, page_count(g_) * 4);
     c_.ms_f = now_ms() - t0;
+    if (prog_)
+        prog_->end(range_bytes_);
 }
 
 bool Checker::fat(uint32_t c, uint32_t* v)
@@ -381,6 +392,7 @@ bool Checker::step(uint32_t* c, bool* end)
         return false;
     }
     b_bits_.set(v);
+    reached_++;
     *c = v;
     return true;
 }
@@ -402,6 +414,7 @@ void Checker::file(uint32_t start, uint32_t size)
         return;
     }
     b_bits_.set(start);
+    reached_++;
     uint64_t want = ((uint64_t)size + g_.csize() - 1) / g_.csize(), n = 1;
     uint32_t c = start;
     bool end = false;
@@ -429,6 +442,7 @@ bool Checker::enter(uint32_t start)
         return false;
     }
     b_bits_.set(start);
+    reached_++;
     if (top_ >= kDepthCap) {
         c_.depth++;
         return false;
@@ -512,12 +526,20 @@ void Checker::phase_d()
     root.cluster = g_.bits == 32 ? g_.root_cluster : 0;
     root.block = 0;
     root.scanned = false;
-    if (g_.bits == 32)
+    reached_ = 0;
+    if (g_.bits == 32) {
         b_bits_.set(g_.root_cluster);
+        reached_++;
+    }
+    uint64_t used = (uint64_t)g_.max_cluster - 2 - c_.free - c_.bad;
+    if (prog_)
+        prog_->begin("d", used);
     uint32_t n = 0;
     while (top_ >= 0 && !stop_) {
         Level& l = stack_.p[top_];
         if (!l.scanned) {
+            if (prog_)
+                prog_->at(reached_);
             if (!load(l, &n))
                 return;
             if (n == 0) {
@@ -565,12 +587,16 @@ void Checker::phase_d()
     }
     stack_.drop(a_);
     c_.ms_d = now_ms() - t0;
+    if (prog_)
+        prog_->end(reached_);
 }
 
 void Checker::phase_l()
 {
     int64_t t0 = now_ms();
     bool two = scan_ && g_.fats == 2 && c_.fat2_sectors;
+    if (prog_)
+        prog_->begin("l", range_bytes_);
     if (!c1_.make(a_, kChunk) || (two && !c2_.make(a_, kChunk))) {
         nomem();
         return;
@@ -588,6 +614,8 @@ void Checker::phase_l()
                 return;
             r_.done(g_.fat_off(1) + off, n);
         }
+        if (prog_)
+            prog_->at(off + n);
         for (size_t p = 0; p < n; p += kPage)
             if (crc32(c1_.p + p, n - p < kPage ? n - p : kPage) != crc_.p[(off + p) / kPage] ||
                 (two && crc32(c2_.p + p, n - p < kPage ? n - p : kPage) != crc2_.p[(off + p) / kPage])) {
@@ -635,6 +663,8 @@ void Checker::phase_l()
     c1_.drop(a_);
     c2_.drop(a_);
     c_.ms_l = now_ms() - t0;
+    if (prog_)
+        prog_->end(range_bytes_);
 }
 
 bool Checker::lost_at(uint32_t c) const
@@ -645,7 +675,12 @@ bool Checker::lost_at(uint32_t c) const
 void Checker::heads()
 {
     uint32_t bad = bad_value(g_.bits);
+    uint64_t done = 0;
+    if (prog_)
+        prog_->begin("heads", scan_->heads.n);
     for (uint32_t h : scan_->heads) {
+        if (prog_)
+            prog_->at(done++);
         uint32_t c = h, v;
         while (!stop_) {
             if (!fat(c, &v))
@@ -680,10 +715,14 @@ void Checker::heads()
             scan_->veto = "veto";
             return;
         }
+    if (prog_)
+        prog_->end(scan_->heads.n);
 }
 
 void Checker::run()
 {
+    if (prog_)
+        prog_->need(3);
     boot_sectors();
     if (!stop_)
         phase_f();
@@ -1916,8 +1955,10 @@ void Repair::check(Scan& scan, bool* refused)
         fail(kFatIo, "nomem");
         return;
     }
+    if (o_.progress)
+        o_.progress->need(5);
     {
-        Checker ck(r_, a_, c_, &scan);
+        Checker ck(r_, a_, c_, &scan, o_.progress);
         ck.run();
         *refused = false;
         repair(ck, scan);
@@ -2116,7 +2157,12 @@ void Repair::repair(Checker& ck, Scan& scan)
     }
     int64_t t0 = now_ms();
     static const char* const kind[] = {"f1", "f2", "fi", "s0"};
+    uint64_t done = 0;
+    if (o_.progress)
+        o_.progress->begin("writes", items.size());
     for (auto& it : items) {
+        if (o_.progress)
+            o_.progress->at(done++);
         if (!sector(it.sector, cur))
             break;
         if (crc32(cur, 512) == it.after)
@@ -2132,6 +2178,8 @@ void Repair::repair(Checker& ck, Scan& scan)
         end_stop(id, true);
         return;
     }
+    if (o_.progress)
+        o_.progress->end(items.size());
     c_.fix_lost = scan.lost.n;
     c_.fix_mirror = scan.mirror.n;
     c_.fix_dirty_state = c_.dirty_state;
@@ -2205,10 +2253,16 @@ void Repair::body()
                 }
             if (ident || b0) {
                 redo_run_ = run.id;
+                if (o_.progress) {
+                    o_.progress->need(6);
+                    o_.progress->begin("redo", run.w.size());
+                }
                 if (!redo(run)) {
                     end_stop(run.id, false);
                     return;
                 }
+                if (o_.progress)
+                    o_.progress->end(run.w.size());
             }
         }
     }
@@ -2245,6 +2299,51 @@ void Repair::body()
         c_.exit = kFatRepaired;
 }
 
+}
+
+FatProgress::FatProgress(std::string path) : path_(std::move(path)) {}
+
+void FatProgress::need(uint32_t phases) { n_ = std::max(n_, k_ + phases); }
+
+void FatProgress::begin(const char* phase, uint64_t total)
+{
+    phase_ = phase;
+    k_++;
+    n_ = std::max(n_, k_);
+    done_ = 0;
+    total_ = total;
+    put();
+}
+
+void FatProgress::at(uint64_t done)
+{
+    done = std::min(done, total_);
+    if (done == done_)
+        return;
+    int64_t now = clock ? clock() : now_ms();
+    if (now - last_ < 100)
+        return;
+    done_ = done;
+    put();
+}
+
+void FatProgress::end(uint64_t done)
+{
+    done_ = std::min(done, total_);
+    put();
+}
+
+void FatProgress::put()
+{
+    last_ = clock ? clock() : now_ms();
+    char b[96];
+    int n = snprintf(b, sizeof b, "%s %u %u %llu %llu\n", phase_, k_, n_, (unsigned long long)done_,
+                     (unsigned long long)total_);
+    std::string line(b, n > 0 ? (size_t)n : 0);
+    if (sink)
+        sink(line);
+    else if (!path_.empty())
+        write_atomic(path_, line.data(), line.size());
 }
 
 int FatFdReader::read(uint64_t off, void* buf, size_t n)
@@ -2397,7 +2496,7 @@ bool FatCheck::blocking() const
 
 bool FatCheck::report() const { return lost || lost_chains || range_lost || long_chain || size0_start; }
 
-FatCheck fat_check(FatReader& r, uint64_t size, FatAlloc& a)
+FatCheck fat_check(FatReader& r, uint64_t size, FatAlloc& a, FatProgress* p)
 {
     FatCheck c;
     uint8_t s[512];
@@ -2418,7 +2517,7 @@ FatCheck fat_check(FatReader& r, uint64_t size, FatAlloc& a)
         size_t limit = a.limit;
         if (a.limit == SIZE_MAX)
             a.limit = c.g.need();
-        Checker(r, a, c).run();
+        Checker(r, a, c, nullptr, p).run();
         a.limit = limit;
     }
     c.heap_peak = a.peak;

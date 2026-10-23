@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,25 @@ struct FatFdReader : FatReader {
     int read(uint64_t off, void* buf, size_t n) override;
     void done(uint64_t off, uint64_t n) override;
     int fd;
+};
+
+class FatProgress {
+public:
+    explicit FatProgress(std::string path = "");
+    std::function<int64_t()> clock;
+    std::function<void(const std::string&)> sink;
+    void need(uint32_t phases);
+    void begin(const char* phase, uint64_t total);
+    void at(uint64_t done);
+    void end(uint64_t done);
+
+private:
+    void put();
+    std::string path_;
+    const char* phase_ = "";
+    uint32_t k_ = 0, n_ = 0;
+    uint64_t done_ = 0, total_ = 0;
+    int64_t last_ = 0;
 };
 
 struct FatAlloc {
@@ -85,7 +105,7 @@ struct FatCheck {
     bool report() const;
 };
 
-FatCheck fat_check(FatReader& r, uint64_t size, FatAlloc& a);
+FatCheck fat_check(FatReader& r, uint64_t size, FatAlloc& a, FatProgress* p = nullptr);
 std::string fat_results(const FatCheck& c);
 bool fat_repairable(const std::string& results);
 
@@ -142,6 +162,7 @@ struct FatRepairOpts {
     uint32_t serial = 0, total = 0;
     uint64_t start = 0, run = 0;
     std::string log, pend, side;
+    FatProgress* progress = nullptr;
 };
 
 FatCheck fat_repair(FatReader& r, FatWriter& w, FatStore& s, uint64_t size, FatAlloc& a, const FatRepairOpts& o);

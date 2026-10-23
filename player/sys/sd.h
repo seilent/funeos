@@ -43,7 +43,7 @@ const char* sd_then_name(SdThen t);
 struct SdPaths {
     std::string root, present, block, mounts, filesystems, proc, mnt, dev, lun, marker;
     std::string check_marker, check_out, check_seen, record, release;
-    std::string fix_marker, fix_out, fix_want, fix_fold, fix_log, fix_pend, fix_side;
+    std::string fix_marker, fix_out, fix_prog, fix_want, fix_fold, fix_log, fix_pend, fix_side;
     std::string mnt_name = board::kMount;
     static SdPaths at(const std::string& root, const std::string& run_dir, const std::string& data_dir);
 };

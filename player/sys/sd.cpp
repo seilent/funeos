@@ -183,6 +183,7 @@ SdPaths SdPaths::at(const std::string& root, const std::string& run_dir, const s
     p.release = run_dir + "/funeos.sdrel";
     p.fix_marker = run_dir + "/funeos.fatfix";
     p.fix_out = run_dir + "/funeos.fatfix.out";
+    p.fix_prog = run_dir + "/funeos.fatfix.prog";
     p.fix_want = run_dir + "/funeos.fatfix.want";
     p.fix_fold = data_dir + "/fatfix.out";
     p.fix_log = data_dir + "/fatfix.log";
@@ -2477,12 +2478,13 @@ void SdMachine::repair_claimed(SdJob& j)
     std::vector<std::string> argv = {kFatck,     "--repair", "--vol",  fat_vol(fix_vol_.serial, fix_vol_.total),
                                      "--start",  j.text,     "--out",  p_.fix_out,
                                      "--log",    p_.fix_log, "--pend", p_.fix_pend,
-                                     "--side",   p_.fix_side};
+                                     "--side",   p_.fix_side, "--progress", p_.fix_prog};
     std::string line;
     for (const std::string& a : argv)
         line += (line.empty() ? "" : " ") + a;
     std::string text = "0\n" + line + "\n";
     ::unlink(p_.fix_out.c_str());
+    ::unlink(p_.fix_prog.c_str());
     if (!write_atomic(p_.fix_marker, text.data(), text.size())) {
         fprintf(stderr, "funeos: sd repair: marker %s not written, mounted as for a check\n", p_.fix_marker.c_str());
         ops_.drop(fd);
@@ -2540,6 +2542,7 @@ void SdMachine::repair_end()
 {
     fix_ = 0;
     ::unlink(p_.fix_marker.c_str());
+    ::unlink(p_.fix_prog.c_str());
     std::string res = read_small(p_.fix_out);
     bool ro_only = false, need = false;
     int cls = fold(res, fix_vol_, &ro_only, &need);
@@ -2671,6 +2674,7 @@ void SdMachine::stop_fix()
         stopped_.push_back(fix_);
     fix_ = 0;
     ::unlink(p_.fix_marker.c_str());
+    ::unlink(p_.fix_prog.c_str());
 }
 
 void SdMachine::fold_launcher()

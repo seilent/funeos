@@ -18,9 +18,9 @@ namespace {
 
 int usage()
 {
-    fprintf(stderr, "usage: funeos-fatck [--claim PATH] [--out FILE]\n"
+    fprintf(stderr, "usage: funeos-fatck [--claim PATH] [--out FILE] [--progress FILE]\n"
                     "       funeos-fatck --repair --vol SERIAL:TOTAL [--start SECTOR] --log FILE --pend FILE\n"
-                    "                    --side DIR [--claim PATH] [--out FILE]\n"
+                    "                    --side DIR [--claim PATH] [--out FILE] [--progress FILE]\n"
                     "       funeos-fatck --probe PATH --record FILE [--pend FILE]\n");
     return 64;
 }
@@ -169,7 +169,7 @@ bool read_only(int f)
 
 int main(int argc, char** argv)
 {
-    std::string claim, out, probe_path, record, vol, start, pend, log, side;
+    std::string claim, out, probe_path, record, vol, start, pend, log, side, progress;
     bool fix = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -198,11 +198,14 @@ int main(int argc, char** argv)
             log = v;
         else if (a == "--side")
             side = v;
+        else if (a == "--progress")
+            progress = v;
         else
             return usage();
     }
     if (!probe_path.empty()) {
-        if (fix || record.empty() || !claim.empty() || !out.empty() || !vol.empty() || !log.empty() || !side.empty())
+        if (fix || record.empty() || !claim.empty() || !out.empty() || !vol.empty() || !log.empty() || !side.empty() ||
+            !progress.empty())
             return usage();
         return probe(probe_path, record, pend);
     }
@@ -217,8 +220,11 @@ int main(int argc, char** argv)
         if (f < 0)
             stop(out, fd::kFatIo, errno == EBUSY ? "busy" : "open");
     }
+    fd::FatProgress prog(progress);
     if (fix) {
         fd::FatRepairOpts o;
+        if (!progress.empty())
+            o.progress = &prog;
         o.log = log;
         o.pend = pend;
         o.side = side;
@@ -237,5 +243,5 @@ int main(int argc, char** argv)
     if (fd::fat_geom(s, size, &g, &why) == fd::kFatClean && fd::fat_limit(g.need()))
         stop(out, fd::kFatIo, "limit");
     fd::FatAlloc a;
-    finish(out, fd::fat_check(r, size, a));
+    finish(out, fd::fat_check(r, size, a, progress.empty() ? nullptr : &prog));
 }

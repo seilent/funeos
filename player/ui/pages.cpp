@@ -441,6 +441,7 @@ void HistoryRows::fill(int row, Row& out) const
     if (albums) {
         out.primary = s->str(s->album(i).title);
         out.secondary = s->str(s->album(i).artist);
+        out.accent = lit && lit->album(i);
     } else {
         out.primary = s->str(s->track(i).title);
         out.secondary = s->str(s->track(i).artist);
@@ -469,6 +470,7 @@ void HistoryPage::start()
 {
     chrome_.measure(fonts_, "history", {"recent", "new"});
     rows_[1].albums = true;
+    rows_[1].lit = &lit_;
     for (int i = 0; i < 2; i++) {
         panes_[i].attach(&rows_[i], sz().rowHeight, tok::contentTop, tok::canvasH);
         panes_[i].press_rows = true;
@@ -511,6 +513,7 @@ void HistoryPage::open(std::shared_ptr<const Snapshot> s, const Marks* m, const 
 {
     snap_ = std::move(s);
     load(m, newest);
+    lit_.update(rows_[0].player, snap_, nullptr);
     for (int i = 0; i < 2; i++) {
         panes_[i].reset_model(&rows_[i], now, 0);
         panes_[i].set_focus(0, 0, now, false);
@@ -526,6 +529,7 @@ void HistoryPage::open(std::shared_ptr<const Snapshot> s, const Marks* m, const 
 void HistoryPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
 {
     snap_ = std::move(s);
+    lit_.update(rows_[0].player, snap_, nullptr);
     for (int i = 0; i < 2; i++) {
         rows_[i].s = snap_;
         rows_[i].items.clear();

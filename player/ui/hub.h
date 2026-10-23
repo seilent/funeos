@@ -14,6 +14,7 @@
 #include "../lib/section.h"
 #include "list.h"
 #include "marks.h"
+#include "playing.h"
 #include "rows.h"
 #include "tiles.h"
 
@@ -88,7 +89,11 @@ public:
     void set_favorites(const Favorites* f, int64_t now);
     bool lists_stale(const Player* pl) const;
     void sync_lists(const Player* pl);
-    void set_player(const Player* p) { playing_ = p; }
+    void set_player(const Player* p)
+    {
+        playing_ = p;
+        lit_.update(p, snap_, folders_);
+    }
     void set_genres(GenreCache* c) { genres_ = c; }
     void playing_changed();
     bool on_now_playing() const { return pivot_ == kListPivot && panes_[pivot_].focus_row() == 0; }
@@ -143,6 +148,7 @@ public:
     void open_first(int64_t now);
     ListView& pane() { return panes_[pivot_]; }
     const SectionModel* model() const { return models_[pivot_].get(); }
+    const Playing& lit() const { return lit_; }
 
     void sections(bool avail[kSectionCount]) const;
     int focus_section() const;
@@ -155,7 +161,7 @@ private:
     void draw_motion(Canvas& c, int64_t now);
     void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now);
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip,
-                   const Zoom& z = {});
+                   const Zoom& z = {}, uint32_t color = kWhite);
 
     Fonts& fonts_;
     TileCache& tiles_;
@@ -171,6 +177,7 @@ private:
     uint32_t folder_ = 0;
     const Player* player_ = nullptr;
     const Player* playing_ = nullptr;
+    Playing lit_;
     const Favorites* favs_ = nullptr;
     GenreCache* genres_ = nullptr;
     uint32_t slots_ = 0, fav_rev_ = 0;

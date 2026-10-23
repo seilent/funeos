@@ -8,11 +8,12 @@
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
 #include "list.h"
+#include "roles.h"
 
 namespace fd {
 
 bool draw_clipped(Canvas& c, Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip,
-                  const Zoom& z = {});
+                  const Zoom& z = {}, uint32_t color = kWhite);
 
 class Chrome {
 public:

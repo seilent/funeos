@@ -1,6 +1,7 @@
 #include "index.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstddef>
 #include <cstring>
@@ -63,6 +64,12 @@ void put_rec(std::vector<uint8_t>& b, const PathRec& r)
     memcpy(p + kRecHead, r.path.data(), len);
 }
 
+}
+
+Snapshot::Snapshot()
+{
+    static std::atomic<uint32_t> next{0};
+    gen_ = ++next;
 }
 
 Snapshot::~Snapshot()

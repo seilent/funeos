@@ -112,6 +112,7 @@ void AlbumRows::fill(int row, Row& out) const
     out.kind = Row::Item;
     out.primary = s->str(a.title);
     out.secondary = a.year ? std::to_string(a.year) : "";
+    out.accent = lit && lit->album(albums[row]);
 }
 
 uint64_t AlbumRows::key(int row, int) const { return album_key(*s, albums[row]) >> 1; }
@@ -209,6 +210,7 @@ void ArtistPage::start()
     panes_[0].attach(&albums_, tok::detailRow, tok::detailRowsTop, tok::canvasH);
     panes_[1].attach(&songs_, sz().rowHeight, tok::detailRowsTop, tok::canvasH);
     panes_[0].press_rows = panes_[1].press_rows = true;
+    albums_.lit = &lit_;
 }
 
 void ArtistPage::load(uint32_t artist)
@@ -234,6 +236,7 @@ void ArtistPage::open(std::shared_ptr<const Snapshot> s, uint32_t artist, int64_
 {
     snap_ = std::move(s);
     load(artist);
+    lit_.update(songs_.player, snap_, nullptr);
     for (int i = 0; i < 2; i++) {
         panes_[i].reset_model(i ? (const ListModel*)&songs_ : &albums_, now, 0);
         panes_[i].set_focus(0, 0, now, false);
@@ -263,6 +266,7 @@ void ArtistPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
             break;
         }
     load(found);
+    lit_.update(songs_.player, snap_, nullptr);
     for (int i = 0; i < 2; i++)
         panes_[i].reset_model(i ? (const ListModel*)&songs_ : &albums_, now, keys[i]);
     if (pane().model()->count() == 0)
@@ -276,6 +280,7 @@ void ArtistPage::release(int64_t now)
     load(kNone);
     albums_.s.reset();
     songs_.s.reset();
+    lit_.update(songs_.player, snap_, nullptr);
     key_ = 0;
     for (int i = 0; i < 2; i++)
         panes_[i].reset_model(i ? (const ListModel*)&songs_ : &albums_, now, 0);
@@ -370,10 +375,11 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
     std::vector<std::string> lines = wrap_lines(fonts_, ts, snap_->str(a.title), (kPortraitW - tx) * 64,
                                                 (size_t)(tok::detailTitleLines >> kFxBits));
     fx al = on_rings_ ? tok::alpha_high : pane().row_alpha(row, now, tok::alpha_full, tok::alpha_high);
+    bool lit = lit_.album(album);
     Rect clip{tx, top, kPortraitW, top + px(tok::detailRow)};
     for (size_t i = 0; i < lines.size(); i++)
         if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, top + px(tok::detailTitleDrop + (fx)i * tok::detailTitlePitch),
-                          alpha256(al), clip))
+                          lit ? 256 : alpha256(al), clip, {}, lit ? accent() : kWhite))
             retry_ = true;
     if (a.year) {
         int n = std::max<int>(1, (int)lines.size());

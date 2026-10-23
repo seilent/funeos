@@ -116,11 +116,13 @@ public:
 
     bool path(uint32_t track, PathRec& out) const;
     int paths_fd() const { return paths_fd_; }
+    uint32_t gen() const { return gen_; }
 
 private:
-    Snapshot() = default;
+    Snapshot();
     void point();
 
+    uint32_t gen_;
     LibHeader head_{};
     std::vector<uint8_t> bytes_;
     std::unique_ptr<LibParts> parts_;

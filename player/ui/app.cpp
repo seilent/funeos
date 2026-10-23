@@ -7313,6 +7313,8 @@ void App::frame(int64_t now, Presenter& p)
     if (pending_ && over_ == Over::None &&
         ((phase_ == Phase::Home && !pan_moving_ && !pan_drag_) || phase_ == Phase::Np ||
          (phase_ == Phase::Page && page_idle(top(), now)))) {
+        if (player_)
+            player_->set_library(pending_);
         hub_.set_library(pending_, now, std::move(pending_folders_));
         search_index_ = pending_search_ && pending_search_->of(pending_) ? std::move(pending_search_) : nullptr;
         pending_search_.reset();
@@ -7347,10 +7349,8 @@ void App::frame(int64_t now, Presenter& p)
         list_page_.set_library(pending_, now);
         history_.set_library(pending_, now);
         tiles_.set_library(pending_);
-        if (player_) {
-            player_->set_library(pending_);
+        if (player_)
             player_->set_folders(hub_.folders());
-        }
         if (favs_)
             favs_->set_library(pending_);
         pled_.set_library(pending_);

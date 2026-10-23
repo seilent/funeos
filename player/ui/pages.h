@@ -113,6 +113,7 @@ public:
     std::vector<uint32_t> items;
     bool albums = false;
     const Player* player = nullptr;
+    const Playing* lit = nullptr;
     int count() const override { return (int)items.size(); }
     void fill(int row, Row& out) const override;
     uint64_t key(int row, int) const override;
@@ -127,9 +128,14 @@ public:
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void refresh(const Marks* m, const std::vector<uint32_t>& newest, int64_t now);
     bool stale(const Marks* m) const { return m && m->rev() != rev_; }
-    void set_player(const Player* p) { rows_[0].player = p; }
+    void set_player(const Player* p)
+    {
+        rows_[0].player = p;
+        lit_.update(p, snap_, nullptr);
+    }
     void playing_changed() override
     {
+        lit_.update(rows_[0].player, snap_, nullptr);
         panes_[0].invalidate();
         panes_[1].invalidate();
         dirty_ = true;
@@ -163,6 +169,7 @@ private:
     Chrome chrome_;
     PivotMotion motion_;
     Surface scratch_;
+    Playing lit_;
     HistoryRows rows_[2];
     ListView panes_[2];
     int pivot_ = 0, from_pivot_ = 0;

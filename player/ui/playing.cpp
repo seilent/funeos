@@ -1,0 +1,74 @@
+#include "playing.h"
+
+#include <algorithm>
+
+#include "player.h"
+
+namespace fd {
+
+bool Playing::update(const Player* p, const std::shared_ptr<const Snapshot>& s, const std::shared_ptr<const Folders>& f)
+{
+    std::shared_ptr<const Snapshot> from = p ? p->library() : nullptr;
+    uint32_t key = p ? p->key() : 0;
+    uint32_t snap = s ? s->gen() : 0, gen = from ? from->gen() : 0;
+    uint64_t stamp = f ? f->stamp() : 0;
+    if (done_ && key == key_ && snap == snap_ && gen == from_ && (bool)f == folders_ && stamp == stamp_)
+        return false;
+    done_ = true;
+    key_ = key;
+    snap_ = snap;
+    from_ = gen;
+    folders_ = (bool)f;
+    stamp_ = stamp;
+    updates_++;
+    track_ = album_ = kNone;
+    genre_ = 0;
+    artists_.clear();
+    folders_in_.clear();
+    uint32_t t = p && !p->empty() && from ? p->track() : kNone;
+    if (!s || !from || t >= from->tracks())
+        return true;
+    if (from != s) {
+        const LibTrack& want = from->track(t);
+        t = kNone;
+        for (uint32_t i = 0; i < s->tracks() && t == kNone; i++) {
+            const LibTrack& x = s->track(i);
+            if (x.id == want.id && x.sub == want.sub && x.begin_ms == want.begin_ms)
+                t = i;
+        }
+        if (t == kNone)
+            return true;
+    }
+    const LibTrack& tr = s->track(t);
+    track_ = t;
+    album_ = tr.album;
+    genre_ = tr.genre;
+    for (uint32_t k = tr.artist_first; k < s->track_artists_end(t); k++)
+        artists_.push_back(s->track_artist(k));
+    PathRec rec;
+    if (!f || f->stamp() != s->head().paths_stamp)
+        return true;
+    reads_++;
+    if (!s->path(t, rec))
+        return true;
+    size_t slash = rec.path.rfind('/');
+    for (uint32_t d = f->find(slash == std::string::npos ? "" : rec.path.substr(0, slash)); d != kNone && d < f->count();
+         d = f->dir(d).parent) {
+        folders_in_.push_back(d);
+        if (!d)
+            break;
+    }
+    return true;
+}
+
+bool Playing::artist(uint32_t a) const
+{
+    return std::find(artists_.begin(), artists_.end(), a) != artists_.end();
+}
+
+bool Playing::folder(uint32_t d) const
+{
+    return std::find(folders_in_.begin(), folders_in_.end(), d) != folders_in_.end();
+}
+
+}

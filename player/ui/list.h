@@ -13,7 +13,7 @@ namespace fd {
 struct Coverage;
 
 struct Cell {
-    bool letter = false;
+    bool letter = false, accent = false;
     std::string title, sub;
     uint32_t album = 0xFFFFFFFFu;
 };

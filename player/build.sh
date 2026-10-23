@@ -186,7 +186,7 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp b
     link/library.cpp ui/linklib.cpp
     sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
     ui/detail.cpp ui/eqpane.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp
-    ui/keyboard.cpp ui/overlay.cpp ui/pages.cpp ui/pairpage.cpp ui/player.cpp ui/pledit.cpp ui/pulldown.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
+    ui/keyboard.cpp ui/overlay.cpp ui/pages.cpp ui/pairpage.cpp ui/player.cpp ui/playing.cpp ui/pledit.cpp ui/pulldown.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
     ui/saver.cpp ui/settings.cpp ui/size.cpp ui/streampage.cpp ui/tiles.cpp ui/usbdacpage.cpp ui/wifipage.cpp
     ui/linkset.cpp ui/rowdesc.cpp ui/backup.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
@@ -541,7 +541,7 @@ demo_props() {
 
 shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many:20 qpx:200 qpx:1000 hub hub:albums
     hub:songs hub:songs:9 hub:songs:9:play hub:albums:5 hub:genres hub:genres:2 hub:playlists hub:playlists:1 hub:folders hub:folders:3
-    hub:playlists:play
+    hub:artists:play hub:albums:play hub:genres:play hub:playlists:play hub:folders:play
     folders:500:flac folders:500:flac:2 folders:500:flac:2:play folders:500:flac+live folders:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus
     t5:300:folders sheet:500:folders scan:0 scan:1
     scan:12873:albums t5:100 t5:250 t5:450 t5:700 t5:1500
@@ -596,8 +596,8 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     settings:500:update settings:500:updated settings:500:updatefail:0 settings:500:updatefail:1
     settings:500:updatefail:2 settings:1200:pivot:1 settings:1200:pivot:2 settings:1200:pivot:3 settings:1200:pivot:4
     settings:150:pivot:1 settings:450:pivot:1 playlists:500 playlists:500:1 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
-    playlists:500:play
-    history:500 history:500:3 history:500:3:play history:500:empty history:150:t5 history:500:new history:500:sheet eq:500
+    playlists:500:play artist:2500:1:play
+    history:500 history:500:3 history:500:3:play history:500:empty history:150:t5 history:500:new history:500:new:play history:500:sheet eq:500
     eq:500:custom eq:500:pick eq:500:modepick eq:500:band eq:500:type eq:500:typestep eq:500:edit eq:500:file eq:150:t5 eq:500:graphic eq:500:gband
     eq:500:gtop eq:500:gpreset eq:500:bands eq:500:addband eq:500:fullbands eq:500:save eq:500:saved eq:500:delete
     eq:500:gsave eq:500:gnamed eq:500:rename eq:500:renamed eq:500:taken eq:500:import eq:500:importing eq:500:imported
@@ -648,7 +648,8 @@ kb_list=(kb:500:empty kb:500:text kb:500:long kb:500:pass kb:500:passhidden kb:5
     bt:500:headphones:headphones:idle:jackin bt:500:headphones:headphones:jackin)
 shot_list+=("${kb_list[@]}")
 search_list=(search:500:tile search:500:kb search:500:kblong search:500:kana search:500:artists search:500:albums
-    search:500:songs search:500:empty search:500:long search:500:longalbums search:500:longq search:500:sheet search:500:sheetend)
+    search:500:songs search:500:empty search:500:long search:500:longalbums search:500:longq search:500:sheet search:500:sheetend
+    search:500:play search:500:playalbums)
 shot_list+=("${search_list[@]}")
 card_list=(nocard:500:artists nocard:500:albums nocard:500:songs nocard:500:genres nocard:500:playlists
     nocard:500:folders cardbad:500:artists cardbad:500:albums cardbad:500:songs nocard:500:qp nocard:500:queue
@@ -735,7 +736,9 @@ done
 
 large_list=()
 [[ $board == v1 ]] && large_list=(home qp:1000 hub hub:albums hub:songs hub:songs:9 hub:songs:1100 hub:genres hub:genres:2
-    hub:playlists hub:playlists:1 hub:folders hub:folders:3 folders:500:flac hub:playlists:play playlists:500:play
+    hub:playlists hub:playlists:1 hub:folders hub:folders:3 folders:500:flac
+    hub:artists:play hub:albums:play hub:genres:play hub:playlists:play hub:folders:play playlists:500:play
+    artist:2500:1:play history:500:new:play
     folders:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus sheet:500:folders t5:450 artist:450
     artist:2500:1:5:songs artist:2500:@An_Artist_Name_Long_Enough_To_Clip_At_The_Right_Edge album:2500 album:2500:2:7
     album:6000:@Venvensa_Soven:0:play:0 album:6000:@Venvensa_Soven:0:play:115 album:6000:@Venvensa_Soven:4:play:200
@@ -792,6 +795,9 @@ group_list=(group-hub=hub:albums group-hub-mixed=hub:albums:36 group-album-mixed
     group-album-tagdisc=album:2500:@Tagged_Discs group-album-tagdisc2=album:2500:@Tagged_Discs:3)
 large_group_list=()
 [[ $board == v1 ]] && large_group_list=("${group_list[@]}")
+cue_list=(cue-albums-play=hub:albums:play)
+large_cue_list=()
+[[ $board == v1 ]] && large_cue_list=("${cue_list[@]}")
 
 shot() {
     local bin=$1 file=$2 screen=$3 size=${4:-}
@@ -806,6 +812,7 @@ shot() {
     [[ $screen == lycue:* || $screen == lyslide:*:cue* ]] && d=$out/demo-cue
     [[ $screen == big:* ]] && d=$out/demo-big screen=${screen#big:}
     [[ $screen == group:* ]] && d=$out/demo-group screen=${screen#group:}
+    [[ $screen == cue:* ]] && d=$out/demo-cue screen=${screen#cue:}
     d=$d$size
     local art=art
     [[ $screen == bd* || $screen == abl* || $screen == lydim* || $screen == lyfade* ]] && art=art-bd
@@ -859,6 +866,12 @@ shots() {
     done
     for s in "${large_group_list[@]}"; do
         jobs+=("$out/shots/large-${s%%=*}.png|group:${s#*=}|-large")
+    done
+    for s in "${cue_list[@]}"; do
+        jobs+=("$out/shots/${s%%=*}.png|cue:${s#*=}|")
+    done
+    for s in "${large_cue_list[@]}"; do
+        jobs+=("$out/shots/large-${s%%=*}.png|cue:${s#*=}|-large")
     done
     local max running=0 failed=0 j file screen size
     max=$(nproc)

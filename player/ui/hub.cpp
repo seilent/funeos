@@ -82,7 +82,8 @@ protected:
 
 class ArtistModel : public Sectioned {
 public:
-    ArtistModel(std::shared_ptr<const Snapshot> s, std::shared_ptr<const SearchHits> h = nullptr) : Sectioned(std::move(s))
+    ArtistModel(std::shared_ptr<const Snapshot> s, const Playing* np, std::shared_ptr<const SearchHits> h = nullptr)
+        : Sectioned(std::move(s)), lit_(np)
     {
         int prev = -1;
         uint32_t n = h ? (uint32_t)h->artists.size() : s_->artists();
@@ -104,6 +105,7 @@ public:
         out.primary = s_->str(a.name);
         out.secondary = count_label(a.albums, "album", "albums") + ", " + count_label(a.count, "song", "songs");
         out.count_line = true;
+        out.accent = lit_ && lit_->artist(v);
     }
     uint64_t key(int row, int) const override
     {
@@ -123,6 +125,9 @@ public:
         index = rows_[row];
         return true;
     }
+
+private:
+    const Playing* lit_;
 };
 
 class SongModel : public Sectioned {
@@ -192,7 +197,8 @@ private:
 
 class AlbumModel : public SectionModel {
 public:
-    AlbumModel(std::shared_ptr<const Snapshot> s, std::shared_ptr<const SearchHits> h = nullptr) : s_(std::move(s))
+    AlbumModel(std::shared_ptr<const Snapshot> s, const Playing* np, std::shared_ptr<const SearchHits> h = nullptr)
+        : s_(std::move(s)), lit_(np)
     {
         std::fill(first_, first_ + kSectionCount, -1);
         int prev = -1;
@@ -223,11 +229,13 @@ public:
                 cell.title = section_letter((int)(v & ~kDiv));
                 cell.sub.clear();
                 cell.album = kNone;
+                cell.accent = false;
             } else {
                 const LibAlbum& a = s_->album(v);
                 cell.title = s_->str(a.title);
                 cell.sub = s_->str(a.artist);
                 cell.album = v;
+                cell.accent = lit_ && lit_->album(v);
             }
         }
     }
@@ -287,14 +295,15 @@ public:
 private:
     static constexpr int kCols = 3;
     std::shared_ptr<const Snapshot> s_;
+    const Playing* lit_;
     std::vector<uint32_t> cells_;
     int first_[kSectionCount];
 };
 
 class GenreModel : public Sectioned {
 public:
-    GenreModel(std::shared_ptr<const Snapshot> s, std::shared_ptr<const GenreList> list)
-        : Sectioned(std::move(s)), list_(std::move(list))
+    GenreModel(std::shared_ptr<const Snapshot> s, std::shared_ptr<const GenreList> list, const Playing* np)
+        : Sectioned(std::move(s)), list_(std::move(list)), lit_(np)
     {
         if (!list_ || list_->snap.lock() != s_)
             list_ = genre_list(s_);
@@ -314,6 +323,7 @@ public:
         out.bold = true;
         out.primary = s_->str(list_->rows[v].name);
         out.secondary = count_label(list_->rows[v].count, "song", "songs");
+        out.accent = lit_ && lit_->genre(list_->rows[v].name);
     }
     uint64_t key(int row, int) const override
     {
@@ -336,6 +346,7 @@ public:
 
 private:
     std::shared_ptr<const GenreList> list_;
+    const Playing* lit_;
 };
 
 class ListsModel : public SectionModel {
@@ -362,8 +373,9 @@ public:
 
 class FolderModel : public SectionModel {
 public:
-    FolderModel(std::shared_ptr<const Snapshot> s, std::shared_ptr<const Folders> f, uint32_t d, const Player* p)
-        : s_(std::move(s)), f_(std::move(f)), d_(d), player_(p)
+    FolderModel(std::shared_ptr<const Snapshot> s, std::shared_ptr<const Folders> f, uint32_t d, const Player* p,
+                const Playing* np)
+        : s_(std::move(s)), f_(std::move(f)), d_(d), player_(p), lit_(np)
     {
     }
     int lead() const { return f_ && d_ ? 1 : 0; }
@@ -390,6 +402,7 @@ public:
             out.bold = true;
             out.primary = f_->name(d);
             out.secondary = count_label(f_->dir(d).total, "song", "songs");
+            out.accent = lit_ && lit_->folder(d);
             return;
         }
         uint32_t k = song_at(row);
@@ -446,6 +459,7 @@ private:
     std::shared_ptr<const Folders> f_;
     uint32_t d_;
     const Player* player_;
+    const Playing* lit_;
 };
 
 class QueryModel : public SectionModel {
@@ -549,23 +563,24 @@ void Hub::set_library(std::shared_ptr<const Snapshot> s, int64_t now, std::share
 
 void Hub::build(int64_t now, const uint64_t* keys)
 {
+    lit_.update(playing_, snap_, folders_);
     std::unique_ptr<SectionModel> next[kPivots];
     if (set_ == HubSet::Search) {
         std::shared_ptr<const SearchHits> h = hits_ ? hits_ : std::make_shared<const SearchHits>();
-        next[0] = std::make_unique<QueryModel>(std::make_unique<ArtistModel>(snap_, h), query_);
-        next[1] = std::make_unique<QueryModel>(std::make_unique<AlbumModel>(snap_, h), query_);
+        next[0] = std::make_unique<QueryModel>(std::make_unique<ArtistModel>(snap_, &lit_, h), query_);
+        next[1] = std::make_unique<QueryModel>(std::make_unique<AlbumModel>(snap_, &lit_, h), query_);
         next[kSongPivot] = std::make_unique<QueryModel>(std::make_unique<SongModel>(snap_, playing_, h), query_);
     } else {
-        next[0] = std::make_unique<ArtistModel>(snap_);
-        next[1] = std::make_unique<AlbumModel>(snap_);
+        next[0] = std::make_unique<ArtistModel>(snap_, &lit_);
+        next[1] = std::make_unique<AlbumModel>(snap_, &lit_);
         next[kSongPivot] = std::make_unique<SongModel>(snap_, playing_);
-        next[kGenrePivot] = std::make_unique<GenreModel>(snap_, genres_ ? genres_->get(snap_) : nullptr);
+        next[kGenrePivot] = std::make_unique<GenreModel>(snap_, genres_ ? genres_->get(snap_) : nullptr, &lit_);
         auto lists = std::make_unique<ListsModel>();
         lists->rows.set = lists_;
         lists->rows.player = player_;
         lists->rows.favs = favs_;
         next[kListPivot] = std::move(lists);
-        next[kFolderPivot] = std::make_unique<FolderModel>(snap_, folders_, folder_, playing_);
+        next[kFolderPivot] = std::make_unique<FolderModel>(snap_, folders_, folder_, playing_, &lit_);
     }
     for (int i = 0; i < pivots(); i++) {
         bool grid = i == 1;
@@ -623,7 +638,7 @@ bool Hub::on_folder() const
 void Hub::show_folder(uint32_t d, int row, int64_t now)
 {
     folder_ = d;
-    auto m = std::make_unique<FolderModel>(snap_, folders_, d, playing_);
+    auto m = std::make_unique<FolderModel>(snap_, folders_, d, playing_, &lit_);
     ListView& pane = panes_[kFolderPivot];
     pane.reset_model(m.get(), now, 0);
     row += m->lead();
@@ -711,10 +726,10 @@ void Hub::sync_lists(const Player* pl)
 
 void Hub::playing_changed()
 {
-    panes_[kSongPivot].invalidate();
-    panes_[kFolderPivot].invalidate();
-    if (pivot_ == kSongPivot || pivot_ == kFolderPivot)
-        dirty_ = true;
+    lit_.update(playing_, snap_, folders_);
+    for (ListView& p : panes_)
+        p.invalidate();
+    dirty_ = true;
 }
 
 void Hub::set_pivot(int p)
@@ -736,9 +751,10 @@ void Hub::open_first(int64_t now)
     dirty_ = true;
 }
 
-void Hub::draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip, const Zoom& z)
+void Hub::draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip, const Zoom& z,
+                    uint32_t color)
 {
-    if (!draw_clipped(c, fonts_, st, s, x64, base, a, clip, z))
+    if (!draw_clipped(c, fonts_, st, s, x64, base, a, clip, z, color))
         retry_ = true;
 }
 
@@ -766,8 +782,9 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         const Image* img = cell.album != kNone ? tiles_.get(cell.album, tile) : nullptr;
         draw_art_tile(c, img, t, focused ? px(tok::focus_border) : 0, z);
         Rect cap{x, top + tile, x + tile, top + tile + px(tok::tileCaptionBand)};
-        int ta = alpha256(focused ? tok::alpha_full : role::gridCaption.alpha);
-        draw_text(c, cs, cell.title, x * 64, top + tile + px(tok::tileCaptionDrop), ta, cap, z);
+        int ta = cell.accent ? 256 : alpha256(focused ? tok::alpha_full : role::gridCaption.alpha);
+        draw_text(c, cs, cell.title, x * 64, top + tile + px(tok::tileCaptionDrop), ta, cap, z,
+                  cell.accent ? accent() : kWhite);
         draw_text(c, cs, cell.sub, x * 64, top + tile + px(tok::tileCaptionDrop + tok::tileCaptionPitch),
                   alpha256(role::gridCaption.alpha), cap, z);
     }

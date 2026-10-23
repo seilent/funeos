@@ -42,11 +42,11 @@ int row_title_x64(Fonts& f, const Row& r, bool ring)
 }
 
 bool draw_clipped(Canvas& c, Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip,
-                  const Zoom& z)
+                  const Zoom& z, uint32_t color)
 {
     Rect keep = c.clip();
     c.set_clip(z.rect(clip).intersect(keep));
-    bool ok = c.clip().empty() || f.draw(c, st, s.c_str(), x64, base, kWhite, a, z);
+    bool ok = c.clip().empty() || f.draw(c, st, s.c_str(), x64, base, color, a, z);
     c.set_clip(keep);
     return ok;
 }

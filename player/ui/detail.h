@@ -13,6 +13,7 @@
 #include "list.h"
 #include "marks.h"
 #include "player.h"
+#include "playing.h"
 #include "rows.h"
 #include "size.h"
 #include "tiles.h"
@@ -35,6 +36,7 @@ class AlbumRows : public ListModel {
 public:
     std::shared_ptr<const Snapshot> s;
     std::vector<uint32_t> albums;
+    const Playing* lit = nullptr;
     int count() const override { return (int)albums.size(); }
     void fill(int row, Row& out) const override;
     uint64_t key(int row, int) const override;
@@ -138,9 +140,14 @@ public:
     int ring() const { return ring_; }
     uint32_t artist() const { return artist_; }
     bool all_tracks(std::vector<uint32_t>& out) const;
-    void set_player(const Player* p) { songs_.player = p; }
+    void set_player(const Player* p)
+    {
+        songs_.player = p;
+        lit_.update(p, snap_, nullptr);
+    }
     void playing_changed() override
     {
+        lit_.update(songs_.player, snap_, nullptr);
         panes_[0].invalidate();
         panes_[1].invalidate();
         dirty_ = true;
@@ -189,6 +196,7 @@ private:
     int from_pivot_ = 0;
     uint32_t artist_ = kNone;
     uint64_t key_ = 0;
+    Playing lit_;
     AlbumRows albums_;
     TrackRows songs_;
     ListView panes_[2];

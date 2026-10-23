@@ -1,0 +1,33 @@
+#pragma once
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+#include "../lib/folders.h"
+#include "../lib/index.h"
+
+namespace fd {
+
+class Player;
+
+class Playing {
+public:
+    bool update(const Player* p, const std::shared_ptr<const Snapshot>& s, const std::shared_ptr<const Folders>& f);
+    uint32_t track() const { return track_; }
+    bool album(uint32_t a) const { return track_ != kNone && a == album_; }
+    bool artist(uint32_t a) const;
+    bool genre(uint32_t name) const { return track_ != kNone && name && name == genre_; }
+    bool folder(uint32_t d) const;
+    uint32_t reads() const { return reads_; }
+    uint32_t updates() const { return updates_; }
+
+private:
+    uint32_t key_ = 0, snap_ = 0, from_ = 0;
+    uint64_t stamp_ = 0;
+    bool folders_ = false, done_ = false;
+    uint32_t track_ = kNone, album_ = kNone, genre_ = 0;
+    std::vector<uint32_t> artists_, folders_in_;
+    uint32_t reads_ = 0, updates_ = 0;
+};
+
+}

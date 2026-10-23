@@ -12,7 +12,10 @@ namespace fd {
 
 namespace {
 
-constexpr uint32_t kDiv = 0x80000000u;
+struct HubRow {
+    uint32_t v;
+    bool div;
+};
 constexpr uint64_t kLetterKey = 1ull << 63;
 constexpr uint64_t kQueryKey = kLetterKey | (1ull << 62);
 
@@ -51,7 +54,7 @@ public:
     int count() const override { return (int)rows_.size(); }
     bool has(int sec) const override { return sec >= 0 && sec < kSectionCount && first_[sec] >= 0; }
     int row_of(int sec) const override { return has(sec) ? first_[sec] : -1; }
-    bool is_letter(int row, int) const override { return row >= 0 && row < count() && (rows_[row] & kDiv); }
+    bool is_letter(int row, int) const override { return row >= 0 && row < count() && rows_[row].div; }
     bool find(uint64_t key, int& row, int& col) const override
     {
         for (int r = 0; r < count(); r++)
@@ -69,14 +72,14 @@ protected:
         if (sec != prev) {
             if (first_[sec] < 0)
                 first_[sec] = (int)rows_.size();
-            rows_.push_back(kDiv | (uint32_t)sec);
+            rows_.push_back({(uint32_t)sec, true});
             prev = sec;
         }
-        rows_.push_back(v);
+        rows_.push_back({v, false});
     }
 
     std::shared_ptr<const Snapshot> s_;
-    std::vector<uint32_t> rows_;
+    std::vector<HubRow> rows_;
     int first_[kSectionCount];
 };
 
@@ -94,10 +97,11 @@ public:
     }
     void fill(int row, Row& out) const override
     {
-        uint32_t v = rows_[row];
-        if (v & kDiv) {
+        HubRow h = rows_[row];
+        uint32_t v = h.v;
+        if (h.div) {
             out.kind = Row::Divider;
-            out.primary = section_letter((int)(v & ~kDiv));
+            out.primary = section_letter((int)v);
             return;
         }
         const LibArtist& a = s_->artist(v);
@@ -109,20 +113,22 @@ public:
     }
     uint64_t key(int row, int) const override
     {
-        uint32_t v = rows_[row];
-        return v & kDiv ? kLetterKey | (v & ~kDiv) : hash64(s_->str(s_->artist(v).name)) >> 1;
+        HubRow h = rows_[row];
+        uint32_t v = h.v;
+        return h.div ? kLetterKey | v : hash64(s_->str(s_->artist(v).name)) >> 1;
     }
     int section_at(int row, int) const override
     {
-        uint32_t v = rows_[row];
-        return v & kDiv ? (int)(v & ~kDiv) : s_->artist(v).section;
+        HubRow h = rows_[row];
+        uint32_t v = h.v;
+        return h.div ? (int)v : s_->artist(v).section;
     }
     bool item(int row, int, Kind& k, uint32_t& index) const override
     {
-        if (row < 0 || row >= count() || (rows_[row] & kDiv))
+        if (row < 0 || row >= count() || rows_[row].div)
             return false;
         k = Kind::Artist;
-        index = rows_[row];
+        index = rows_[row].v;
         return true;
     }
 
@@ -142,10 +148,11 @@ public:
     }
     void fill(int row, Row& out) const override
     {
-        uint32_t v = rows_[row];
-        if (v & kDiv) {
+        HubRow h = rows_[row];
+        uint32_t v = h.v;
+        if (h.div) {
             out.kind = Row::Divider;
-            out.primary = section_letter((int)(v & ~kDiv));
+            out.primary = section_letter((int)v);
             return;
         }
         const LibTrack& t = s_->track(at(v));
@@ -157,25 +164,27 @@ public:
     }
     uint64_t key(int row, int) const override
     {
-        uint32_t v = rows_[row];
-        return v & kDiv ? kLetterKey | (v & ~kDiv) : s_->track(at(v)).id >> 1;
+        HubRow h = rows_[row];
+        uint32_t v = h.v;
+        return h.div ? kLetterKey | v : s_->track(at(v)).id >> 1;
     }
     int section_at(int row, int) const override
     {
-        uint32_t v = rows_[row];
-        return v & kDiv ? (int)(v & ~kDiv) : s_->track(at(v)).section;
+        HubRow h = rows_[row];
+        uint32_t v = h.v;
+        return h.div ? (int)v : s_->track(at(v)).section;
     }
     bool item(int row, int, Kind& k, uint32_t& index) const override
     {
-        if (row < 0 || row >= count() || (rows_[row] & kDiv))
+        if (row < 0 || row >= count() || rows_[row].div)
             return false;
         k = Kind::Song;
-        index = at(rows_[row]);
+        index = at(rows_[row].v);
         return true;
     }
     bool tracks(int row, int, std::vector<uint32_t>& out, uint32_t& start) const override
     {
-        if (row < 0 || row >= count() || (rows_[row] & kDiv))
+        if (row < 0 || row >= count() || rows_[row].div)
             return false;
         if (hits_) {
             out = hits_->songs;
@@ -184,7 +193,7 @@ public:
             for (uint32_t i = 0; i < s_->tracks(); i++)
                 out[i] = s_->song_order(i);
         }
-        start = rows_[row];
+        start = rows_[row].v;
         return true;
     }
 
@@ -209,10 +218,10 @@ public:
             if (sec != prev) {
                 if (first_[sec] < 0)
                     first_[sec] = (int)cells_.size();
-                cells_.push_back(kDiv | (uint32_t)sec);
+                cells_.push_back({(uint32_t)sec, true});
                 prev = sec;
             }
-            cells_.push_back(a);
+            cells_.push_back({a, false});
         }
     }
     int count() const override { return ((int)cells_.size() + kCols - 1) / kCols; }
@@ -222,11 +231,12 @@ public:
         out.kind = Row::Grid;
         out.ncells = cells(row);
         for (int c = 0; c < out.ncells; c++) {
-            uint32_t v = cells_[(size_t)row * kCols + c];
+            HubRow h = cells_[(size_t)row * kCols + c];
+            uint32_t v = h.v;
             Cell& cell = out.cells[c];
-            cell.letter = (v & kDiv) != 0;
+            cell.letter = h.div;
             if (cell.letter) {
-                cell.title = section_letter((int)(v & ~kDiv));
+                cell.title = section_letter((int)v);
                 cell.sub.clear();
                 cell.album = kNone;
                 cell.accent = false;
@@ -241,9 +251,10 @@ public:
     }
     uint64_t key(int row, int col) const override
     {
-        uint32_t v = cells_[(size_t)row * kCols + col];
-        if (v & kDiv)
-            return kLetterKey | (v & ~kDiv);
+        HubRow h = cells_[(size_t)row * kCols + col];
+        uint32_t v = h.v;
+        if (h.div)
+            return kLetterKey | v;
         return album_key(*s_, v) >> 1;
     }
     bool find(uint64_t key, int& row, int& col) const override
@@ -262,29 +273,30 @@ public:
     int col_of(int sec) const override { return has(sec) ? first_[sec] % kCols : 0; }
     int section_at(int row, int col) const override
     {
-        uint32_t v = cells_[(size_t)row * kCols + col];
-        return v & kDiv ? (int)(v & ~kDiv) : s_->album(v).section;
+        HubRow h = cells_[(size_t)row * kCols + col];
+        uint32_t v = h.v;
+        return h.div ? (int)v : s_->album(v).section;
     }
     bool is_letter(int row, int col) const override
     {
         size_t i = (size_t)row * kCols + col;
-        return i < cells_.size() && (cells_[i] & kDiv);
+        return i < cells_.size() && cells_[i].div;
     }
     bool item(int row, int col, Kind& k, uint32_t& index) const override
     {
         size_t i = (size_t)row * kCols + col;
-        if (row < 0 || col < 0 || i >= cells_.size() || (cells_[i] & kDiv))
+        if (row < 0 || col < 0 || i >= cells_.size() || cells_[i].div)
             return false;
         k = Kind::Album;
-        index = cells_[i];
+        index = cells_[i].v;
         return true;
     }
     bool tracks(int row, int col, std::vector<uint32_t>& out, uint32_t& start) const override
     {
         size_t i = (size_t)row * kCols + col;
-        if (row < 0 || col < 0 || i >= cells_.size() || (cells_[i] & kDiv))
+        if (row < 0 || col < 0 || i >= cells_.size() || cells_[i].div)
             return false;
-        const LibAlbum& a = s_->album(cells_[i]);
+        const LibAlbum& a = s_->album(cells_[i].v);
         out.clear();
         for (uint32_t k = 0; k < a.count; k++)
             out.push_back(s_->album_track(a.first + k));
@@ -296,7 +308,7 @@ private:
     static constexpr int kCols = 3;
     std::shared_ptr<const Snapshot> s_;
     const Playing* lit_;
-    std::vector<uint32_t> cells_;
+    std::vector<HubRow> cells_;
     int first_[kSectionCount];
 };
 
@@ -313,10 +325,11 @@ public:
     }
     void fill(int row, Row& out) const override
     {
-        uint32_t v = rows_[row];
-        if (v & kDiv) {
+        HubRow h = rows_[row];
+        uint32_t v = h.v;
+        if (h.div) {
             out.kind = Row::Divider;
-            out.primary = section_letter((int)(v & ~kDiv));
+            out.primary = section_letter((int)v);
             return;
         }
         out.kind = Row::Item;
@@ -327,19 +340,21 @@ public:
     }
     uint64_t key(int row, int) const override
     {
-        uint32_t v = rows_[row];
-        return v & kDiv ? kLetterKey | (v & ~kDiv) : hash64(s_->str(list_->rows[v].name)) >> 1;
+        HubRow h = rows_[row];
+        uint32_t v = h.v;
+        return h.div ? kLetterKey | v : hash64(s_->str(list_->rows[v].name)) >> 1;
     }
     int section_at(int row, int) const override
     {
-        uint32_t v = rows_[row];
-        return v & kDiv ? (int)(v & ~kDiv) : list_->rows[v].section;
+        HubRow h = rows_[row];
+        uint32_t v = h.v;
+        return h.div ? (int)v : list_->rows[v].section;
     }
     bool tracks(int row, int, std::vector<uint32_t>& out, uint32_t& start) const override
     {
-        if (row < 0 || row >= count() || (rows_[row] & kDiv))
+        if (row < 0 || row >= count() || rows_[row].div)
             return false;
-        out = genre_tracks(*s_, list_->rows[rows_[row]].name);
+        out = genre_tracks(*s_, list_->rows[rows_[row].v].name);
         start = 0;
         return !out.empty();
     }

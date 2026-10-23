@@ -118,6 +118,17 @@ bool App::link_queue_item(uint32_t slot, LinkQueueItem& out) const
     out = LinkQueueItem();
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
     uint32_t t = player_ ? player_->track_at(slot) : kNone;
+    if (remote_track(t)) {
+        TrackView v = player_->info(t);
+        if (!v.valid)
+            return false;
+        out.title = v.title;
+        out.album = v.album;
+        out.dur_ms = v.dur_ms;
+        out.artists = v.artists;
+        out.mbids = v.mbids;
+        return true;
+    }
     if (!lib || t >= lib->tracks())
         return false;
     const LibTrack& tr = lib->track(t);

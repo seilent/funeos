@@ -1063,7 +1063,7 @@ void App::want_lyrics()
     lyrics_ = Lyrics();
     lyrics_.track = t;
     np_.lyrics_changed();
-    if (t == kNone)
+    if (t == kNone || remote_track(t))
         return;
     lyrics_.path = lrc_path(player_->path());
     if (lyrics_src_ && lyrics_src_->running()) {
@@ -1889,6 +1889,9 @@ void App::saver_text()
         const LibTrack& tr = lib->track(t);
         saver_.set_track(t, lib->str(tr.title), lib->str(tr.artist),
                          tr.album < lib->albums() ? lib->str(lib->album(tr.album).title) : "");
+    } else if (remote_track(t)) {
+        TrackView v = player_->info(t);
+        saver_.set_track(kNone, v.title, v.artist, v.album);
     } else {
         saver_.set_track(kNone, "", "", "");
     }
@@ -5927,12 +5930,12 @@ void App::poll_player(int64_t now)
         return;
     }
     np_.sync(now);
-    std::shared_ptr<const Snapshot> lib = player_->library();
-    uint32_t i = player_->track();
-    if (off_ || (phase_ != Phase::Home && phase_ != Phase::Page) || !lib || i >= lib->tracks())
+    if (off_ || (phase_ != Phase::Home && phase_ != Phase::Page))
         return;
-    const LibTrack& t = lib->track(i);
-    toast_.show(now, lib->str(t.artist), lib->str(t.title), true);
+    TrackView v = player_->info(player_->track());
+    if (!v.valid)
+        return;
+    toast_.show(now, v.artist, v.title, true);
 }
 
 void App::wifi_model(const WifiModel& m, int64_t now)
@@ -6478,11 +6481,10 @@ void App::track_text(std::string& artist, std::string& title) const
         title = phone_view_.title;
         return;
     }
-    std::shared_ptr<const Snapshot> lib = player_->library();
-    uint32_t t = player_->track();
-    if (lib && t < lib->tracks()) {
-        artist = lib->str(lib->track(t).artist);
-        title = lib->str(lib->track(t).title);
+    TrackView v = player_->info(player_->track());
+    if (v.valid) {
+        artist = v.artist;
+        title = v.title;
     }
 }
 
@@ -8728,6 +8730,13 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
                 w.str(t::artists, a);
             for (const std::string& id : mbids)
                 w.str(t::mbids, id);
+        } else if (remote_track(i)) {
+            TrackView v = player_->info(i);
+            w.str(t::title, v.title).str(t::artist, v.artist);
+            for (const std::string& a : v.artists)
+                w.str(t::artists, a);
+            for (const std::string& id : v.mbids)
+                w.str(t::mbids, id);
         }
         w.u32(t::durationMs, (uint32_t)std::max<int64_t>(0, player_->duration_ms()))
             .u32(t::positionMs, (uint32_t)std::max<int64_t>(0, s.position));
@@ -8754,6 +8763,11 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
         uint32_t i = player_->track();
         if (lib && i < lib->tracks() && lib->track(i).album < lib->albums())
             w.str(t::album, lib->str(lib->album(lib->track(i).album).title));
+        else if (remote_track(i)) {
+            const TrackView* v = player_->remote().get(i);
+            if (v && !v->album.empty())
+                w.str(t::album, v->album);
+        }
     }
     w.u32(t::sleepLeftS, sleep_at_ > now ? (uint32_t)((sleep_at_ - now + 999) / 1000) : 0);
     if (s.lyrics >= 0)

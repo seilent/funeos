@@ -91,6 +91,18 @@ NowPlaying::Shown NowPlaying::current() const
         return s;
     std::shared_ptr<const Snapshot> lib = player_->library();
     uint32_t t = player_->track();
+    if (remote_track(t)) {
+        TrackView v = player_->info(t);
+        if (!v.valid)
+            return s;
+        s.track = t;
+        s.dur = v.dur_ms;
+        s.artist = v.artist;
+        s.album_title = v.album;
+        s.title = v.title;
+        s.next = player_->info(player_->next_track()).title;
+        return s;
+    }
     if (!lib || t == kNone || t >= lib->tracks())
         return s;
     const LibTrack& tr = lib->track(t);
@@ -100,9 +112,7 @@ NowPlaying::Shown NowPlaying::current() const
     s.artist = lib->str(tr.artist);
     s.album_title = s.album != kNone ? lib->str(lib->album(s.album).title) : "";
     s.title = lib->str(tr.title);
-    uint32_t n = player_->next_track();
-    if (n != kNone && n < lib->tracks())
-        s.next = lib->str(lib->track(n).title);
+    s.next = player_->info(player_->next_track()).title;
     return s;
 }
 

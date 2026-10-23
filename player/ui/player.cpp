@@ -84,6 +84,19 @@ int replay_gain(const LibTrack& t, ReplayGain mode)
     return std::min(g, (int)std::floor(-2000.0 * std::log10((double)(peak ? peak : kPeakOne) / kPeakOne)));
 }
 
+int replay_gain(const TrackView& t, ReplayGain mode)
+{
+    if (mode == ReplayGain::Off || t.dsd)
+        return 0;
+    bool album = mode == ReplayGain::Album ? t.album_gain != kNoViewGain : t.track_gain == kNoViewGain;
+    int32_t g = album ? t.album_gain : t.track_gain;
+    uint32_t peak = album ? t.album_peak : t.track_peak;
+    if (g == kNoViewGain)
+        return 0;
+    int lim = peak ? (int)std::floor(-2000.0 * std::log10((double)peak / kViewPeakOne)) : 0;
+    return std::min<int>(g, lim);
+}
+
 bool album_continues(const LibTrack& a, const LibTrack& b, const char* title)
 {
     return a.album == b.album && title && *title && strcmp(title, kUnknownAlbum) && a.disc_no == b.disc_no &&
@@ -305,6 +318,8 @@ int32_t Player::gain_of(uint32_t row) const
     if (rg_ == ReplayGain::Off)
         return 0;
     uint32_t t = track_of_row(row);
+    if (const TrackView* v = remote_.get(t))
+        return replay_gain(*v, rg_);
     return t == kNone || !snap_ || t >= snap_->tracks() ? 0 : replay_gain(snap_->track(t), rg_);
 }
 
@@ -368,6 +383,13 @@ bool Player::continues(uint32_t prev, uint32_t row) const
     if (prev == row)
         return true;
     uint32_t a = track_of_row(prev), b = track_of_row(row);
+    if (remote_track(a) || remote_track(b)) {
+        const TrackView* x = remote_.get(a);
+        const TrackView* y = remote_.get(b);
+        return x && y && !x->album.empty() && x->album != kUnknownAlbum && x->album == y->album &&
+               x->album_artist == y->album_artist && x->disc_no == y->disc_no && x->track_no &&
+               y->track_no == x->track_no + 1;
+    }
     if (a == kNone || b == kNone || !snap_ || a >= snap_->tracks() || b >= snap_->tracks())
         return false;
     const LibTrack& x = snap_->track(a);
@@ -537,6 +559,12 @@ void Player::paths_of(const std::vector<uint32_t>& tracks, std::vector<std::stri
     spans.reserve(tracks.size());
     PathRec rec;
     for (uint32_t t : tracks) {
+        if (const TrackView* v = remote_.get(t)) {
+            paths.push_back(v->path);
+            spans.push_back(fa::Span{});
+            rows.push_back(t);
+            continue;
+        }
         bool ok = t < snap_->tracks() && snap_->path(t, rec);
         paths.push_back(ok ? root_ + "/" + rec.path : std::string());
         spans.push_back(ok ? fa::Span{snap_->track(t).begin_ms, snap_->track(t).end_ms} : fa::Span{});
@@ -859,6 +887,8 @@ bool Player::play_next_at(uint32_t slot)
 int64_t Player::duration_ms() const
 {
     uint32_t t = track();
+    if (const TrackView* v = remote_.get(t))
+        return v->dur_ms;
     return snap_ && t < snap_->tracks() ? snap_->track(t).dur_ms : 0;
 }
 
@@ -892,7 +922,35 @@ uint32_t Player::current_key() const { return q_.empty() ? 0 : q_.key(q_.current
 uint32_t Player::track_rate() const
 {
     uint32_t t = track();
-    return t == kNone || !snap_ || t >= snap_->tracks() ? 0 : snap_->track(t).rate;
+    if (const TrackView* v = remote_.get(t))
+        return v->rate;
+    return snap_ && t < snap_->tracks() ? snap_->track(t).rate : 0;
+}
+
+TrackView Player::info(uint32_t t) const
+{
+    if (remote_track(t)) {
+        const TrackView* v = remote_.get(t);
+        return v ? *v : TrackView();
+    }
+    TrackView v;
+    if (!snap_ || t >= snap_->tracks())
+        return v;
+    const LibTrack& tr = snap_->track(t);
+    v.valid = true;
+    v.id = tr.id;
+    v.title = snap_->str(tr.title);
+    v.artist = snap_->str(tr.artist);
+    if (tr.album < snap_->albums()) {
+        v.album = snap_->str(snap_->album(tr.album).title);
+        v.album_artist = snap_->str(snap_->album(tr.album).artist);
+    }
+    v.track_no = tr.track_no;
+    v.disc_no = tr.disc_no;
+    v.dur_ms = tr.dur_ms;
+    v.rate = tr.rate;
+    v.dsd = tr.depth == 1;
+    return v;
 }
 
 bool Player::dsd_source() const
@@ -904,7 +962,11 @@ bool Player::dsd_source() const
 uint32_t Player::file_rate() const
 {
     uint32_t t = track();
-    if (t == kNone || !snap_)
+    if (remote_track(t)) {
+        const TrackView* v = remote_.get(t);
+        return v ? v->rate : 0;
+    }
+    if (t == kNone || !snap_ || t >= snap_->tracks())
         return 0;
     const LibTrack& lt = snap_->track(t);
     if (lt.depth != 1)
@@ -1076,10 +1138,10 @@ void Player::save_state()
 
 uint32_t Player::resolve(uint32_t row) const
 {
-    if (!snap_)
-        return kNone;
     const std::string& p = q_.path(row);
     if (p.size() <= root_.size() + 1 || p.compare(0, root_.size(), root_) || p[root_.size()] != '/')
+        return remote_.find(hash64(p));
+    if (!snap_)
         return kNone;
     std::string rel = p.substr(root_.size() + 1);
     resolves_++;

@@ -20,6 +20,7 @@
 #include "../lib/folders.h"
 #include "../lib/index.h"
 #include "../lib/playlog.h"
+#include "../lib/remote.h"
 #include "eqstore.h"
 #include "prefs.h"
 #include "tokens.h"
@@ -68,6 +69,7 @@ int volume_step(int control, int detents, int pct);
 int snap_volume(int n, int dir);
 int full_scale_n(int value);
 int replay_gain(const LibTrack& t, ReplayGain mode);
+int replay_gain(const TrackView& t, ReplayGain mode);
 bool album_continues(const LibTrack& a, const LibTrack& b, const char* title);
 
 class Player {
@@ -180,6 +182,9 @@ public:
     std::shared_ptr<const Snapshot> library() const { return snap_; }
     uint32_t resolves() const { return resolves_; }
     uint32_t track_rate() const;
+    TrackView info(uint32_t track) const;
+    RemoteRows& remote() { return remote_; }
+    const RemoteRows& remote() const { return remote_; }
     bool dsd_source() const;
     uint32_t live_delay(uint32_t token) const { return token && token == live_tok_ ? live_frames_ : UINT32_MAX; }
     void clear_live_delay() { live_tok_ = 0; }
@@ -208,6 +213,7 @@ private:
     fa::Session session_;
     std::shared_ptr<const Snapshot> snap_;
     std::shared_ptr<const Folders> folders_;
+    RemoteRows remote_;
     PlayThrough through_ = PlayThrough::Off;
     uint32_t through_key_ = 0;
     mutable std::vector<uint32_t> rows_;

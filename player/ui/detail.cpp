@@ -929,10 +929,10 @@ void QueueRows::fill(int row, Row& out) const
 {
     out.kind = Row::Item;
     out.number = std::to_string(row + 1);
-    uint32_t t = player->track_at((uint32_t)row);
-    if (s && t < s->tracks()) {
-        out.primary = s->str(s->track(t).title);
-        out.secondary = s->str(s->track(t).artist);
+    TrackView v = player->info(player->track_at((uint32_t)row));
+    if (v.valid) {
+        out.primary = v.title;
+        out.secondary = v.artist;
     }
     out.accent = (uint32_t)row == player->slot();
 }

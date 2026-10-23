@@ -1,0 +1,9 @@
+struct clk
+struct gpio_desc
+struct kmem_cache
+struct proc_dir_entry
+struct regmap
+struct regmap_irq_chip_data
+struct regulator
+struct rfkill
+struct workqueue_struct

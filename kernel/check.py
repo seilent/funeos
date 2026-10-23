@@ -1,3 +1,4 @@
+import argparse
 import glob
 import os
 import re
@@ -8,18 +9,31 @@ VERMAGIC = "4.4.94+ preempt mod_unload MIPS32_R2 32BIT"
 NM = "mips-linux-gnu-nm"
 OBJCOPY = "mips-linux-gnu-objcopy"
 
-kernel, out, stock, sysmap, level = sys.argv[1:6]
+ap = argparse.ArgumentParser()
+ap.add_argument("kernel")
+ap.add_argument("out")
+ap.add_argument("stock")
+ap.add_argument("sysmap")
+ap.add_argument("level")
+ap.add_argument("--table")
+ap.add_argument("--tag")
+ap.add_argument("--values", action="store_true")
+args = ap.parse_args()
+kernel, out, stock, sysmap, level = args.kernel, args.out, args.stock, args.sysmap, args.level
+tsv = args.table or os.path.join(kernel, "modules.tsv")
+tag = args.tag or out
+tname = os.path.relpath(tsv, kernel)
 bad = []
 
 
 def table():
     rows = []
-    for n, line in enumerate(open(os.path.join(kernel, "modules.tsv"))):
+    for n, line in enumerate(open(tsv)):
         f = line.rstrip("\n").split("\t")
         if n == 0 or not line.strip():
             continue
         if len(f) != 5:
-            sys.exit(f"check: modules.tsv line {n + 1}: {len(f)} fields, want 5")
+            sys.exit(f"check: {tname} line {n + 1}: {len(f)} fields, want 5")
         rows.append(dict(zip(("set", "module", "vendor", "file", "source"), f)))
     return rows
 
@@ -52,15 +66,19 @@ def syms(ko):
     return und, exp
 
 
-def params(sh):
+def loads(sh):
     text = re.sub(r"\\\n", " ", open(sh, errors="replace").read())
     found = []
     for line in text.splitlines():
         m = re.search(r"\binsmod\s+(\S+\.ko)\b(.*)", line)
         if m:
-            names = re.findall(r"(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=", m.group(2))
-            found.append((os.path.basename(m.group(1))[:-3], names))
+            pairs = re.findall(r"(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)=(\"[^\"]*\"|\S*)", m.group(2))
+            found.append((os.path.basename(m.group(1))[:-3], pairs))
     return found
+
+
+def params(sh):
+    return [(ko, [k for k, _ in pairs]) for ko, pairs in loads(sh)]
 
 
 def source_path(src):
@@ -101,16 +119,16 @@ need -= own
 missing = sorted(need - exports)
 print(f"check: {len(vendor)} vendor modules import {len(need)} kernel symbols, {len(missing)} missing")
 bad += [f"vendor import {s} not exported by the kernel" for s in missing]
-open(os.path.join(out, "modules-need.txt"), "w").write("".join(s + "\n" for s in sorted(need)))
+open(os.path.join(tag, "modules-need.txt"), "w").write("".join(s + "\n" for s in sorted(need)))
 
 for r in rows:
     src = source_path(r["source"])
     if r["source"] != "-" and (src is None or not os.path.exists(src)):
-        bad.append(f"modules.tsv {r['set']} {r['file']}: no source {r['source']}")
+        bad.append(f"{tname} {r['set']} {r['file']}: no source {r['source']}")
     if r["module"] != "-" and r["module"] not in built:
-        bad.append(f"modules.tsv {r['set']} {r['file']}: module {r['module']} not built")
+        bad.append(f"{tname} {r['set']} {r['file']}: module {r['module']} not built")
     if r["vendor"] != "-" and not os.path.exists(os.path.join(stock, r["vendor"])):
-        bad.append(f"modules.tsv {r['set']} {r['file']}: no vendor file {r['vendor']}")
+        bad.append(f"{tname} {r['set']} {r['file']}: no vendor file {r['vendor']}")
 
 sets = sorted({r["set"] for r in rows})
 provides = {}
@@ -127,7 +145,7 @@ for r in rows:
 for s in sets:
     if needs[s]:
         print(f"check: set {s} needs {' '.join(sorted(needs[s]))}")
-open(os.path.join(out, "sets-need.txt"), "w").write("".join(f"{s}\t{n}\n" for s in sets for n in sorted(needs[s])))
+open(os.path.join(tag, "sets-need.txt"), "w").write("".join(f"{s}\t{n}\n" for s in sets for n in sorted(needs[s])))
 combos = []
 for c in [sorted({s} | needs[s]) for s in sets] + ([sets] if sets else []):
     if c not in combos:
@@ -181,6 +199,33 @@ for name, sh, ours in scripts:
                     bad.append(f"{name}: {ko}.ko ({kind}) has no parameter {p}")
             checked += 1
 print(f"check: {checked} load script and module pairs, parameters checked")
+
+if args.values:
+    compared = 0
+    for r in rows:
+        if not r["file"].endswith(".sh") or r["source"] == "-":
+            continue
+        ref = os.path.join(stock, r["file"])
+        if not os.path.exists(ref):
+            bad.append(f"{r['file']}: replaces no stock script in {stock}")
+            continue
+        want = {}
+        for ko, pairs in loads(ref):
+            want.setdefault(ko, []).append(dict(pairs))
+        ours = [(ko, dict(pairs)) for ko, pairs in loads(source_path(r["source"]))]
+        for ko, stock_pairs in [(k, p) for k, v in want.items() for p in v]:
+            if (ko, stock_pairs) not in ours:
+                bad.append(f"{r['file']}: the stock load of {ko}.ko has no load with the same values here")
+        for ko, pairs in loads(source_path(r["source"])):
+            have = dict(pairs)
+            if ko not in want:
+                bad.append(f"{r['file']}: loads {ko}.ko, the stock script does not")
+            elif have not in want[ko]:
+                ref_pairs = want[ko][0]
+                diff = sorted(k for k in set(ref_pairs) | set(have) if ref_pairs.get(k) != have.get(k))
+                bad.append(f"{r['file']}: {ko}.ko " + ", ".join(f"{k}={have.get(k)} (stock {ref_pairs.get(k)})" for k in diff))
+            compared += 1
+    print(f"check: {compared} module loads in replaced scripts carry the stock values")
 
 if bad:
     for b in bad:

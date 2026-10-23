@@ -830,7 +830,7 @@ t_data_mountpoint() {
 r1root() {
     mkroot "$1"
     rm -f "$root/etc/init.d/S14_funeos_msc" "$root/etc/init.d/S22_funeos_zram" "$root/module_driver/v1_cpufreq.ko"
-    printf 'tree abc123\nxImage 0f stock\nmodule soc_fb.ko 1d\nsets fb\n' > "$root/etc/funeos-kernel"
+    printf 'tree abc123\nxImage 0f stock\nmodule soc_fb.ko 1d\nsets kernel fb\n' > "$root/etc/funeos-kernel"
 }
 
 t_r1_state() {
@@ -843,7 +843,7 @@ t_r1_state() {
     expect "no zram" eq "$(state zram)" no
     expect "no cpufreq" eq "$(state cpufreq)" no
     expect "no msc" eq "$(state msc)" no
-    expect "sets fb" eq "$(state sets)" fb
+    expect "sets kernel fb" eq "$(state sets)" "kernel fb"
     expect "kernel id" eq "$(state tree)" abc123
     : > "$root/tmp/funeos/funeos.booted"
     run "$init/S13_funeos_cpufreq" start
@@ -865,6 +865,105 @@ t_r1_state() {
     boot
     expect "kvendor vendor" eq "$(state vendor)" yes
     finish r1_state
+}
+
+t_r1_base() {
+    local k want
+    r1root r1_base
+    cp "$init/S22_funeos_zram" "$root/etc/init.d/"
+    printf 'tree abc123\nuname 4.4.94+ #1\nxImage 0f\nmodule soc_fb.ko 1d\nsets kernel base fb\n' > "$root/etc/funeos-kernel"
+    boot
+    expect "exit 0" eq "$rc" 0
+    expect "zram yes" eq "$(state zram)" yes
+    expect "base without the cpufreq set: cpufreq no" eq "$(state cpufreq)" no
+    expect "open soc_fb" eq "$(state vendor)" no
+    expect "sets kernel base fb" eq "$(state sets)" "kernel base fb"
+    : > "$root/tmp/funeos/funeos.booted"
+    run "$init/S13_funeos_cpufreq" start
+    expect "S13 exit 0" eq "$?" 0
+    expect "no insmod from S13" eval '! called insmod'
+    expect "kboot 0 after funeos ran" waited 0
+    : > "$root/module_driver/v1_cpufreq.ko"
+    printf 'tree abc123\nuname 4.4.94+ #1\nxImage 0f\nmodule soc_fb.ko 1d\nmodule v1_cpufreq.ko 2e\nsets kernel base cpufreq fb\n' > "$root/etc/funeos-kernel"
+    rm -f "$root/usr/data/funeos/kboot"
+    : > "$root/proc/mounts"
+    boot
+    expect "cpufreq set: cpufreq yes" eq "$(state cpufreq)" yes
+    expect "cpufreq set: zram yes" eq "$(state zram)" yes
+    for k in 1 2; do
+        echo $k > "$root/usr/data/funeos/kboot"
+        : > "$root/proc/mounts"
+        boot
+        want=yes
+        ((k >= 2)) && want=no
+        expect "kboot $k zram $want" eq "$(state zram)" $want
+        expect "kboot $k cpufreq $want" eq "$(state cpufreq)" $want
+    done
+    rm -f "$root/usr/data/funeos/kboot"
+    mkdir -p "$root/usr/data/funeos/dev"
+    : > "$root/usr/data/funeos/dev/nozram"
+    : > "$root/proc/mounts"
+    boot
+    expect "nozram zram no" eq "$(state zram)" no
+    expect "nozram cpufreq yes" eq "$(state cpufreq)" yes
+    rm -f "$root/usr/data/funeos/dev/nozram" "$root/usr/data/funeos/kboot"
+    : > "$root/usr/data/funeos/dev/nocpufreq"
+    : > "$root/proc/mounts"
+    boot
+    expect "nocpufreq cpufreq no" eq "$(state cpufreq)" no
+    expect "nocpufreq zram yes" eq "$(state zram)" yes
+    finish r1_base
+}
+
+t_r1_default() {
+    r1root r1_default
+    cp "$init/S22_funeos_zram" "$root/etc/init.d/"
+    mkdir -p "$root/module_driver/vendor"
+    : > "$root/module_driver/soc_aic.ko"
+    : > "$root/module_driver/vendor/soc_aic.ko"
+    printf 'tree abc123\nuname 4.4.94+ #1\nxImage 0f\nmodule soc_fb.ko 1d\nmodule soc_aic.ko 3f\nsets kernel base fb aic\n' > "$root/etc/funeos-kernel"
+    boot
+    expect "exit 0" eq "$rc" 0
+    expect "sets kernel base fb aic" eq "$(state sets)" "kernel base fb aic"
+    expect "open modules" eq "$(state vendor)" no
+    expect "zram yes" eq "$(state zram)" yes
+    expect "cpufreq no" eq "$(state cpufreq)" no
+    expect "msc no" eq "$(state msc)" no
+    echo 2 > "$root/usr/data/funeos/kboot"
+    : > "$root/proc/mounts"
+    boot
+    expect "kboot 2: vendor yes" eq "$(state vendor)" yes
+    expect "kboot 2: zram no" eq "$(state zram)" no
+    expect "kboot 2: cpufreq no" eq "$(state cpufreq)" no
+    expect "kboot 2: sets kept" eq "$(state sets)" "kernel base fb aic"
+    sed "s|/tmp/funeos-kernel-state|$root/tmp/funeos-kernel-state|" "$here/rootfs/module_driver/soc_aic.sh" > "$root/module_driver/soc_aic.sh"
+    : > "$root/ev/calls"
+    (cd "$root/module_driver" && run soc_aic.sh)
+    expect "kboot 2: soc_aic.sh loads the vendor module" eq "$(grep '^insmod ' "$root/ev/calls" | cut -d' ' -f2)" vendor/soc_aic.ko
+    finish r1_default
+}
+
+t_r1_msc_load() {
+    local sh=$here/boards/r1/rootfs/module_driver/soc_msc.sh
+    mscroot r1_msc_load
+    rm -f "$root/etc/init.d/S22_funeos_zram" "$root/module_driver/v1_cpufreq.ko"
+    sed "s|/tmp/funeos-kernel-state|$root/tmp/funeos-kernel-state|" "$sh" > "$root/module_driver/soc_msc.sh"
+    loaded() {
+        : > "$root/ev/calls"
+        (cd "$root/module_driver" && run soc_msc.sh)
+        grep '^insmod ' "$root/ev/calls"
+    }
+    boot
+    expect "msc yes loads the open module" eq "$(loaded | cut -d' ' -f2)" ./soc_msc.ko
+    expect "open load PC25" eval 'loaded | grep -q " msc1_pwr=PC25 msc1_pwr_enable_level=1 "'
+    expect "open load no PA13" eval '! loaded | grep -q PA13'
+    mkdir -p "$root/usr/data/funeos/dev"
+    : > "$root/usr/data/funeos/dev/nomsc"
+    again
+    expect "nomsc loads vendor" eq "$(loaded | cut -d' ' -f2)" vendor/soc_msc.ko
+    expect "vendor load PC25" eval 'loaded | grep -q " msc1_pwr=PC25 msc1_pwr_enable_level=1 "'
+    expect "vendor load no PA13" eval '! loaded | grep -q PA13'
+    finish r1_msc_load
 }
 
 lcd() {

@@ -11,9 +11,9 @@ dts=arch/mips/boot/dts/ingenic/x1600_halley6_module_base.dts
 case $level in
     parity) frags=(required parity fs) ;;
     all) frags=(required parity fs ram cpufreq) ;;
-    *) echo "kernel: level $level, want parity or all" >&2; exit 2 ;;
+    abineg) frags=() ;;
+    *) echo "kernel: level $level, want parity, all or abineg" >&2; exit 2 ;;
 esac
-rm -f "$o/report.txt"
 guard='^CONFIG_[A-Z0-9_]*(MTD|NAND|SFC|UBI|UBIFS|LZO|DEFLATE|ZLIB)[A-Z0-9_]*='
 
 if [[ ! -f $sdk/.ok ]]; then
@@ -26,6 +26,11 @@ if [[ ! -f $sdk/.ok ]]; then
 fi
 export PATH=$sdk/prebuilts/toolchains/mips-gcc720-glibc229/bin:$PATH
 command -v mips-linux-gnu-gcc > /dev/null || { echo "kernel: no toolchain in $sdk" >&2; exit 1; }
+if [[ $level == abineg ]]; then
+    python3 "$k/abi.py" negatives --kernel "$k" --out "$o" --jobs "$jobs"
+    exit 0
+fi
+rm -f "$o/report.txt" "$o/r1/report.txt"
 
 stamp=$(cd "$k/patches" && ls | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-64)
 fresh=incremental
@@ -129,6 +134,19 @@ cp "$o/modules-need.txt" "$c/boards/v1/"
 python3 "$k/tools/compare.py" --kit "$c" --tree "$src" --name v1 --model v1 > "$o/compare.txt"
 grep -q 'not exported by the new kernel: 0$' "$o/compare.txt" || { echo "kernel: vendor imports missing" >&2; exit 1; }
 grep -q 'IDENTICAL to stock' "$o/compare.txt" || { echo "kernel: device tree differs from stock" >&2; exit 1; }
+if [[ $level == all ]]; then
+    r=$o/r1
+    rm -rf "$r" "$c/boards/r1"
+    mkdir -p "$r" "$c/boards/r1"
+    python3 "$k/check.py" "$k" "$o" /stock-r1 "$o/System.map" all --table "$k/boards/r1/modules.tsv" --tag "$r" --values |
+        sed 's/^check:/check: r1:/' | tee "$r/check.txt"
+    cp "$o/stock-r1/stock.dtb" "$o/stock-r1/stock.kallsyms" "$r/modules-need.txt" "$c/boards/r1/"
+    python3 "$k/tools/compare.py" --kit "$c" --tree "$src" --name v1 --model r1 > "$r/compare.txt"
+    grep -q 'not exported by the new kernel: 0$' "$r/compare.txt" || { echo "kernel: R1 vendor imports missing" >&2; exit 1; }
+    grep -q 'IDENTICAL to stock' "$r/compare.txt" || { echo "kernel: device tree differs from the stock R1" >&2; exit 1; }
+    python3 "$k/abi.py" check --kernel "$k" --out "$o" --sdk "$sdk/kernel/kernel-4.4.94" --tree "$src" --jobs "$jobs" \
+        --need "$o/modules-need.txt" --need "$r/modules-need.txt"
+fi
 mv "$o/xImage.new" "$o/xImage"
 {
     echo "tree $hash"
@@ -142,4 +160,14 @@ mv "$o/xImage.new" "$o/xImage"
         [[ -f $m ]] && echo "module $(basename "$m") $(md5sum < "$m" | cut -c1-32)"
     done
 } > "$o/report.txt"
+if [[ $level == all ]]; then
+    {
+        echo "tree $hash"
+        echo "stock xImage $(cat "$o/stock-r1/xImage.md5")"
+        echo "kcmp $(tail -n 1 "$o/stock-r1/kcmp.txt" | sed 's/^kcmp: //')"
+        sed -n 's/^check: r1: \([0-9]* vendor modules import .*\)/imports \1/p' "$r/check.txt"
+        sed -n 's/^check: r1: set \(.*\)/set \1/p' "$r/check.txt"
+        sed 's/^/abi /' "$o/abi/report.txt"
+    } > "$r/report.txt"
+fi
 echo "kernel: ok"

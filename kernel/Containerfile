@@ -14,7 +14,7 @@ RUN printf '%s\n' \
     && printf '%s\n' 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99no-check-valid-until \
     && apt-get update && apt-get install -y --no-install-recommends \
         build-essential bc bison flex libssl-dev libncurses-dev u-boot-tools \
-        device-tree-compiler python3 bzip2 lbzip2 rsync file ca-certificates \
+        device-tree-compiler python3 bzip2 lbzip2 rsync file ca-certificates dwarves \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /kit

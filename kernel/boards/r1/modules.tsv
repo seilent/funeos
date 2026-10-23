@@ -1,0 +1,13 @@
+set	module	vendor	file	source
+kernel	-	-	etc/init.d/S10z_funeos_boot	kernel/rootfs/etc/init.d/S10z_funeos_boot
+kernel	-	-	etc/init.d/S13_funeos_cpufreq	kernel/rootfs/etc/init.d/S13_funeos_cpufreq
+kernel	-	-	etc/init.d/S21mount_ubifs	kernel/rootfs/etc/init.d/S21mount_ubifs
+base	-	-	etc/init.d/S22_funeos_zram	kernel/rootfs/etc/init.d/S22_funeos_zram
+cpufreq	v1_cpufreq	-	module_driver/v1_cpufreq.ko	out:modules/v1_cpufreq.ko
+fb	soc_fb	module_driver/soc_fb.ko	module_driver/soc_fb.ko	out:modules/soc_fb.ko
+fb	-	-	module_driver/soc_fb.sh	kernel/rootfs/module_driver/soc_fb.sh
+aic	soc_aic	module_driver/soc_aic.ko	module_driver/soc_aic.ko	out:modules/soc_aic.ko
+aic	-	-	module_driver/soc_aic.sh	kernel/rootfs/module_driver/soc_aic.sh
+msc	soc_msc	module_driver/soc_msc.ko	module_driver/soc_msc.ko	out:modules/soc_msc.ko
+msc	-	-	module_driver/soc_msc.sh	kernel/boards/r1/rootfs/module_driver/soc_msc.sh
+msc	-	-	etc/init.d/S14_funeos_msc	kernel/rootfs/etc/init.d/S14_funeos_msc

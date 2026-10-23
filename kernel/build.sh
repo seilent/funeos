@@ -7,6 +7,7 @@ cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 work=${FUNEOS_WORK:-$repo/work}
 out=${FUNEOS_KERNEL_OUT:-$repo-kernel-out}
 stock=${FUNEOS_V1_STOCK_DIR:-$work/tempotec-v1}
+r1=${FUNEOS_R1_UNPACK:-$repo/work/hiby-r1}
 tar=$cache/ingenic/ingenic-linux-kernel4.4.94-x1600-v6.0-20240606.tar.bz2
 sha=3e8c101b7c12667dcfed888e2eda63cfa833c6e20f22569e2b646c40f8523641
 v2e=vmlinux-to-elf==1.3.6
@@ -35,12 +36,17 @@ source_assets() {
 case ${1:-all} in
     hash) tree_hash; exit 0 ;;
     source) [[ -n ${2:-} ]] || die "usage: kernel/build.sh source DIR"; source_assets "$2"; exit 0 ;;
-    parity | all) level=${1:-all} ;;
-    *) echo "usage: kernel/build.sh [all | parity | hash | source DIR]" >&2; exit 2 ;;
+    parity | all | abineg) level=${1:-all} ;;
+    *) echo "usage: kernel/build.sh [all | parity | abineg | hash | source DIR]" >&2; exit 2 ;;
 esac
 
 [[ -f $tar ]] || die "no SDK tarball $tar, run kernel/fetch.sh"
 [[ -f $stock/xImage && -d $stock/rootfs/module_driver ]] || die "no stock V1 xImage and rootfs in $stock"
+if [[ $level == all ]]; then
+    [[ -f $r1/xImage && -d $r1/rootfs/module_driver ]] || die "no stock R1 xImage and rootfs in $r1, run build/fw-r1.sh unpack"
+    r1=$(cd "$r1" && pwd)
+fi
+[[ $level != abineg || ( -f $out/abi/a/.ok && -f $out/abi/b/.ok ) ]] || die "no ABI scratch trees in $out/abi, run kernel/build.sh all"
 mkdir -p "$out/stock"
 exec 9> "$out/.lock"
 flock -n 9 || die "another build holds $out/.lock"
@@ -51,11 +57,14 @@ if [[ $(cat "$out/.sdk" 2> /dev/null) != "$id $sha" ]]; then
     echo "$id $sha" > "$out/.sdk"
 fi
 
-ximd5=$(md5sum < "$stock/xImage" | cut -c1-32)
-if [[ $(cat "$out/stock/.src" 2> /dev/null) != "$ximd5 $v2e" ]]; then
+stock_syms() {
+    local x=$1 d=$2 sum venv
+    sum=$(md5sum < "$x" | cut -c1-32)
+    [[ $(cat "$d/.src" 2> /dev/null) != "$sum $v2e" ]] || return 0
+    mkdir -p "$d"
     venv=$cache/kernel-venv
     [[ -x $venv/bin/kallsyms-finder ]] || { python3 -m venv "$venv" && "$venv/bin/pip" install -q "$v2e"; }
-    python3 - "$stock/xImage" "$out/stock" <<'PY'
+    python3 - "$x" "$d" <<'PY'
 import re, struct, sys, zlib
 data = open(sys.argv[1], "rb").read()
 raw = zlib.decompressobj(31).decompress(data[data.find(b"\x1f\x8b\x08"):])
@@ -68,10 +77,20 @@ for m in re.finditer(b"\xd0\x0d\xfe\xed", raw):
 else:
     sys.exit("kernel/build.sh: no device tree in the stock kernel")
 PY
-    "$venv/bin/kallsyms-finder" "$out/stock/vmlinux" 2> /dev/null |
-        sed -nE 's/^ *([0-9a-fA-F]{8,16} [A-Za-z] [^ ]+) *$/\1/p' > "$out/stock/stock.kallsyms"
-    (( $(wc -l < "$out/stock/stock.kallsyms") > 40000 )) || die "kallsyms-finder found too few stock symbols"
-    echo "$ximd5 $v2e" > "$out/stock/.src"
+    "$venv/bin/kallsyms-finder" "$d/vmlinux" 2> /dev/null |
+        sed -nE 's/^ *([0-9a-fA-F]{8,16} [A-Za-z] [^ ]+) *$/\1/p' > "$d/stock.kallsyms"
+    (( $(wc -l < "$d/stock.kallsyms") > 40000 )) || die "kallsyms-finder found too few stock symbols in $x"
+    echo "$sum $v2e" > "$d/.src"
+}
+
+stock_syms "$stock/xImage" "$out/stock"
+mounts=(-v "$stock/rootfs:/stock:ro")
+if [[ $level == all ]]; then
+    stock_syms "$r1/xImage" "$out/stock-r1"
+    python3 "$here/kcmp.py" "$r1/xImage" "$stock/xImage" > "$out/stock-r1/kcmp.txt" ||
+        { cat "$out/stock-r1/kcmp.txt"; die "the stock R1 kernel is not the stock V1 build"; }
+    md5sum < "$r1/xImage" | cut -c1-32 > "$out/stock-r1/xImage.md5"
+    mounts+=(-v "$r1/rootfs:/stock-r1:ro")
 fi
 
 image=funeos-kernel:$(sha256sum < "$here/Containerfile" | cut -c1-12)
@@ -85,15 +104,21 @@ if ! podman image exists "$image" 2> /dev/null; then
 fi
 
 hash=$(tree_hash)
+log=$out/build.log
+[[ $level != abineg ]] || log=$out/abi/negatives.log
 start=$(date +%s)
 if ! "$engine" run --rm -v "$here:/kernel:ro" -v "$out:/out" -v "$tar:/sdk.tar.bz2:ro" \
-    -v "$stock/rootfs:/stock:ro" "$image" bash /kernel/build-in.sh "$level" "$(nproc)" "$hash" > "$out/build.log" 2>&1; then
-    grep -E '^(kernel|check):' "$out/build.log" || true
-    tail -n 30 "$out/build.log"
-    die "build failed, log $out/build.log"
+    "${mounts[@]}" "$image" bash /kernel/build-in.sh "$level" "$(nproc)" "$hash" > "$log" 2>&1; then
+    grep -E '^(kernel|check|abi):' "$log" || true
+    tail -n 30 "$log"
+    die "build failed, log $log"
 fi
-grep -E '^(kernel|check):' "$out/build.log" || true
-[[ -f $out/report.txt ]] || die "no report, log $out/build.log"
+grep -E '^(kernel|check|abi):' "$log" || true
+if [[ $level == abineg ]]; then
+    echo "kernel/build.sh: abi negatives done in $(( $(date +%s) - start )) s, log $log"
+    exit 0
+fi
+[[ -f $out/report.txt ]] || die "no report, log $log"
 echo "engine $engine" >> "$out/report.txt"
 echo "time $(( $(date +%s) - start )) s" >> "$out/report.txt"
 cat "$out/report.txt"

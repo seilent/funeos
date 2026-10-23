@@ -21,7 +21,8 @@ LinkLib App::link_lib() const
     return l;
 }
 
-LinkResult App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now)
+LinkResult App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now,
+                          const std::string& origin)
 {
     if (!player_)
         return LinkResult(proto::err::busy);
@@ -29,12 +30,12 @@ LinkResult App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shu
         return LinkResult(proto::err::busy, kCardUnavailable);
     idle_from_ = std::max(idle_from_, now);
     std::shared_ptr<const Snapshot> lib = player_->library();
-    local_play([this, lib, tracks = std::move(tracks), start, shuffle](int64_t at) {
+    local_play([this, lib, tracks = std::move(tracks), start, shuffle, origin](int64_t at) {
         if (player_->library() != lib) {
             log_info("funeos: companion play dropped, the library changed\n");
             return;
         }
-        if (!player_->play(tracks, start, shuffle))
+        if (!player_->play(tracks, start, shuffle, origin))
             log_info("funeos: nothing to play\n");
         poll_player(at);
         queue_.sync(at);
@@ -43,7 +44,8 @@ LinkResult App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shu
     return LinkResult();
 }
 
-LinkResult App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* tracks, uint32_t& added, int64_t now)
+LinkResult App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* tracks, uint32_t& added, int64_t now,
+                           const std::string& origin)
 {
     namespace q = proto::val::QUEUE_CMD;
     added = 0;
@@ -93,7 +95,7 @@ LinkResult App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* tr
             return LinkResult(proto::err::badValue);
         if (!player_->card_ready())
             return LinkResult(proto::err::busy, kCardUnavailable);
-        int n = player_->add(*tracks, cmd == q::playNext);
+        int n = player_->add(*tracks, cmd == q::playNext, origin);
         if (n <= 0)
             return LinkResult(proto::err::badValue);
         added = (uint32_t)n;

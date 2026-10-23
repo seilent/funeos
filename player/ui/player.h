@@ -85,9 +85,11 @@ public:
     void set_folders(std::shared_ptr<const Folders> f) { folders_ = std::move(f); }
     void set_play_through(PlayThrough m);
 
-    bool play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuffle = false);
-    bool play_source(const std::vector<uint32_t>& tracks, bool shuffle);
-    int add(const std::vector<uint32_t>& tracks, bool next);
+    bool play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuffle = false, const std::string& origin = {});
+    bool play_source(const std::vector<uint32_t>& tracks, bool shuffle, const std::string& origin = {});
+    int add(const std::vector<uint32_t>& tracks, bool next, const std::string& origin = {});
+    const std::string& origin() const;
+    bool clear_origin(const std::string& source);
     void toggle();
     void pause();
     void yield_to_live();

@@ -1296,9 +1296,10 @@ void App::toggle_favorite(int64_t now)
     toast_.show(now, on ? "added to favorites" : "removed from favorites", lib->str(lib->track(t).title));
 }
 
-void App::add_tracks(const std::vector<uint32_t>& tracks, bool next, const std::string& source, int64_t now)
+void App::add_tracks(const std::vector<uint32_t>& tracks, bool next, const std::string& source, int64_t now,
+                     const std::string& origin)
 {
-    int n = player_ ? player_->add(tracks, next) : 0;
+    int n = player_ ? player_->add(tracks, next, origin) : 0;
     if (n <= 0)
         return;
     poll_player(now);
@@ -1363,10 +1364,11 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
             return;
         }
         bool whole = (&pg == &artist_ && artist_.on_rings()) || &pg == &playlists_ || &pg == &history_;
+        std::string origin = list_origin(pg);
         PageId from = top();
         size_t deep = depth();
-        local_play([this, whole, tracks, start, from, deep](int64_t at) {
-            bool ok = whole ? player_->play_source(tracks, false) : player_->play(tracks, start);
+        local_play([this, whole, tracks, start, from, deep, origin](int64_t at) {
+            bool ok = whole ? player_->play_source(tracks, false, origin) : player_->play(tracks, start, false, origin);
             if (!ok)
                 log_info("funeos: nothing to play\n");
             poll_player(at);
@@ -1376,10 +1378,11 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
     }
     case DetailPage::Act::Shuffle:
         if (player_ && pg.selection(tracks, start)) {
+            std::string origin = list_origin(pg);
             PageId from = top();
             size_t deep = depth();
-            local_play([this, tracks, from, deep](int64_t at) {
-                bool ok = player_->play_source(tracks, true);
+            local_play([this, tracks, from, deep, origin](int64_t at) {
+                bool ok = player_->play_source(tracks, true, origin);
                 poll_player(at);
                 auto_now_playing(ok, from, deep, at);
             }, now);
@@ -1390,6 +1393,14 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
             add_tracks(tracks, false, lib->str(lib->artist(artist_.artist()).name), now);
         return;
     }
+}
+
+std::string App::list_origin(const DetailPage& pg) const
+{
+    if (&pg == &list_page_)
+        return list_page_.source();
+    const Playlist* p = &pg == &playlists_ ? playlists_.focused() : nullptr;
+    return p ? p->source : std::string();
 }
 
 int App::home_hit(fx x, fx y) const
@@ -1665,8 +1676,11 @@ void App::dialog_accept(int64_t now)
         if (card_writable(now) && !eqs_.read_backup(backup_pick_))
             toast_.show(now, kCardUnavailable, "");
     } else if (item == "delete playlist") {
-        if (card_writable(now) && pled_.drop(sheet_.source))
+        if (card_writable(now) && pled_.drop(sheet_.source)) {
+            if (player_)
+                player_->clear_origin(sheet_.source);
             show_lists(now);
+        }
     } else if (item == "delete song") {
         delete_song(now);
     } else if (item == "check card") {
@@ -3687,16 +3701,18 @@ void App::run_sheet_verb(const std::string& verb, int64_t now)
         SheetTarget t = sheet_;
         if (player_)
             local_play([this, t](int64_t at) {
-                if (t.startable ? player_->play(t.tracks, t.start) : player_->play_source(t.tracks, false))
+                if (t.startable ? player_->play(t.tracks, t.start, false, t.source)
+                                : player_->play_source(t.tracks, false, t.source))
                     poll_player(at);
             }, now);
     } else if (verb == "play next" || verb == "add to queue") {
-        add_tracks(one, verb == "play next", sheet_.title, now);
+        add_tracks(one, verb == "play next", sheet_.title, now, sheet_.source);
     } else if (verb == "shuffle") {
         std::vector<uint32_t> tracks = sheet_.tracks;
+        std::string origin = sheet_.source;
         if (player_)
-            local_play([this, tracks](int64_t at) {
-                if (player_->play_source(tracks, true))
+            local_play([this, tracks, origin](int64_t at) {
+                if (player_->play_source(tracks, true, origin))
                     poll_player(at);
             }, now);
     } else if (marks_ && hub_.library()) {
@@ -4947,10 +4963,12 @@ void App::hub_play(int64_t now)
     Kind k;
     uint32_t idx;
     bool whole = !hub.target(k, idx);
+    const Playlist* list = hub.focused_list();
+    std::string origin = list ? list->source : std::string();
     PageId from = top();
     size_t deep = depth();
-    local_play([this, whole, tracks, start, from, deep](int64_t at) {
-        bool ok = whole ? player_->play_source(tracks, false) : player_->play(tracks, start);
+    local_play([this, whole, tracks, start, from, deep, origin](int64_t at) {
+        bool ok = whole ? player_->play_source(tracks, false, origin) : player_->play(tracks, start, false, origin);
         if (!ok)
             log_info("funeos: nothing to play\n");
         poll_player(at);

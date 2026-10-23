@@ -17,6 +17,7 @@
 #include "../core/fx.h"
 #include "../core/log.h"
 #include "../lib/cards.h"
+#include "../lib/m3u.h"
 #include "../lib/persist.h"
 #include "../lib/tags.h"
 #include "../lib/util.h"
@@ -543,7 +544,7 @@ void Player::paths_of(const std::vector<uint32_t>& tracks, std::vector<std::stri
     }
 }
 
-bool Player::play_source(const std::vector<uint32_t>& tracks, bool shuffle)
+bool Player::play_source(const std::vector<uint32_t>& tracks, bool shuffle, const std::string& origin)
 {
     if (tracks.empty() || !card_ready())
         return false;
@@ -554,10 +555,10 @@ bool Player::play_source(const std::vector<uint32_t>& tracks, bool shuffle)
         rng_ ^= rng_ << 5;
         start = rng_ % (uint32_t)tracks.size();
     }
-    return play(tracks, start, shuffle);
+    return play(tracks, start, shuffle, origin);
 }
 
-int Player::add(const std::vector<uint32_t>& tracks, bool next)
+int Player::add(const std::vector<uint32_t>& tracks, bool next, const std::string& origin)
 {
     if (!snap_ || tracks.empty() || !card_ready())
         return 0;
@@ -568,7 +569,7 @@ int Player::add(const std::vector<uint32_t>& tracks, bool next)
     bool stopped = (eng_ ? session_.status() : shown_) == fa::Session::Status::Stopped;
     if (q_.empty() || stopped) {
         rows_ = rows;
-        q_.set(paths, 0, q_.shuffle(), spans);
+        q_.set(paths, 0, q_.shuffle(), spans, origin);
         if (eng_)
             session_.play_slot(q_.current_slot(), 0, true);
         else
@@ -579,9 +580,9 @@ int Player::add(const std::vector<uint32_t>& tracks, bool next)
             rows_.resize(q_.count(), kUnresolved);
         rows_.insert(rows_.begin() + at, rows.begin(), rows.end());
         if (next)
-            q_.play_next(paths, spans);
+            q_.play_next(paths, spans, origin);
         else
-            q_.enqueue(paths, spans);
+            q_.enqueue(paths, spans, origin);
         if (eng_)
             session_.requeue();
     }
@@ -590,7 +591,7 @@ int Player::add(const std::vector<uint32_t>& tracks, bool next)
     return (int)tracks.size();
 }
 
-bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuffle)
+bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuffle, const std::string& origin)
 {
     if (!snap_ || tracks.empty() || start >= tracks.size() || !card_ready())
         return false;
@@ -598,12 +599,34 @@ bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuf
     std::vector<fa::Span> spans;
     rows_.clear();
     paths_of(tracks, paths, spans, rows_);
-    q_.set(paths, (int)start, shuffle || q_.shuffle(), spans);
+    q_.set(paths, (int)start, shuffle || q_.shuffle(), spans, origin);
     if (eng_)
         session_.play_slot(q_.current_slot(), 0, false);
     else
         shown_ = fa::Session::Status::Playing;
     rate_key_ = 0;
+    save_queue();
+    save_state();
+    return true;
+}
+
+const std::string& Player::origin() const
+{
+    static const std::string none;
+    return q_.empty() ? none : q_.origin(q_.current_row());
+}
+
+bool Player::clear_origin(const std::string& source)
+{
+    std::string want = m3u_fold(source);
+    std::vector<std::string> hit;
+    for (const std::string& o : q_.origins())
+        if (!o.empty() && m3u_fold(o) == want)
+            hit.push_back(o);
+    for (const std::string& o : hit)
+        q_.clear_origin(o);
+    if (hit.empty())
+        return false;
     save_queue();
     save_state();
     return true;

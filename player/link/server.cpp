@@ -756,8 +756,9 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
     return true;
 }
 
-uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks)
+uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks, std::string& origin)
 {
+    origin.clear();
     LinkLib lib = app_.link_lib();
     if (!lib.snap)
         return proto::err::noLibrary;
@@ -779,9 +780,14 @@ uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks)
     if (uint8_t e = rev_code(c.body, list_view(view), true))
         return e;
     LinkView v;
-    if (uint8_t e = v.open(lib, view, c.body.str("parent")))
+    std::string parent = c.body.str("parent");
+    if (uint8_t e = v.open(lib, view, parent))
         return e;
     tracks = v.tracks();
+    if (view == proto::val::VIEW::favorites)
+        origin = kFavoritesFile;
+    else if (view == proto::val::VIEW::playlists)
+        origin = parent;
     return 0;
 }
 
@@ -789,12 +795,13 @@ LinkResult LinkServer::queue_add(Peer& p, const LinkCommand& c, int64_t now)
 {
     namespace t = proto::tag::QUEUE_OP_reply;
     std::vector<uint32_t> tracks;
+    std::string origin;
     bool from = c.body.has("track") || c.body.has("view");
     if (from)
-        if (uint8_t e = source(c, tracks))
+        if (uint8_t e = source(c, tracks, origin))
             return LinkResult(e);
     uint32_t added = 0;
-    LinkResult r = app_.link_queue(c, from ? &tracks : nullptr, added, now);
+    LinkResult r = app_.link_queue(c, from ? &tracks : nullptr, added, now, origin);
     if (r.code)
         return r;
     LinkWriter w;
@@ -888,7 +895,8 @@ LinkResult LinkServer::play(const LinkCommand& c, int64_t now)
     if (app_.receiver_hold())
         return LinkResult(proto::err::refused, kLinkReceiver);
     std::vector<uint32_t> tracks;
-    if (uint8_t e = source(c, tracks))
+    std::string origin;
+    if (uint8_t e = source(c, tracks, origin))
         return LinkResult(e);
     uint64_t start = c.body.u("start");
     if (tracks.empty() || start >= tracks.size())
@@ -899,7 +907,7 @@ LinkResult LinkServer::play(const LinkCommand& c, int64_t now)
         log_info("funeos: companion PLAY %zu tracks, start %llu %s\n", tracks.size(), (unsigned long long)start,
                  pr.path.c_str());
     }
-    return app_.link_play(std::move(tracks), (uint32_t)start, c.body.u("shuffle") != 0, now);
+    return app_.link_play(std::move(tracks), (uint32_t)start, c.body.u("shuffle") != 0, now, origin);
 }
 
 uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)

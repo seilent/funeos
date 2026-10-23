@@ -164,8 +164,10 @@ public:
     LinkLib link_lib() const;
     std::shared_ptr<const PlaylistSet> link_lists() const { return shown_lists_; }
     uint32_t link_favorites_rev() const { return favs_ && favs_->ready() ? favs_->rev() : 0; }
-    LinkResult link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now);
-    LinkResult link_queue(const LinkCommand& c, const std::vector<uint32_t>* tracks, uint32_t& added, int64_t now);
+    LinkResult link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now,
+                         const std::string& origin = {});
+    LinkResult link_queue(const LinkCommand& c, const std::vector<uint32_t>* tracks, uint32_t& added, int64_t now,
+                          const std::string& origin = {});
     bool link_queue_item(uint32_t slot, LinkQueueItem& out) const;
     LinkResult link_action(const LinkCommand& c, int64_t now);
     bool link_hello(const std::string& device, int64_t now);
@@ -654,7 +656,9 @@ private:
     void reset_presses();
     void select_edge(bool down, int64_t now);
     void run_queue_verb(const std::string& verb, uint32_t slot, int64_t now);
-    void add_tracks(const std::vector<uint32_t>& tracks, bool next, const std::string& source, int64_t now);
+    void add_tracks(const std::vector<uint32_t>& tracks, bool next, const std::string& source, int64_t now,
+                    const std::string& origin = {});
+    std::string list_origin(const DetailPage& pg) const;
     void toggle_favorite(int64_t now);
     void draw_np_move(int64_t now, Presenter& p);
     void transport(const Event& e, int64_t now);

@@ -1682,6 +1682,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             app.set_prefs(&shot_prefs);
             if (which == "headphones" || which == "outputbt")
                 app.jack_edge(JackState::Out, 0);
+        } else if (how == "autobt") {
+            acts.push_back({300, [&app](int t) { app.bt_model(shot_bt({"headphones"}, t), t); }});
         } else if (how == "scrobble") {
             Prefs pr = shot_prefs.get();
             pr.scrobble = Scrobble::Card;
@@ -3527,7 +3529,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N[:play]|:play]], hub:MS:empty:PIVOT, "
                         "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
-                        "settings:MS[:N|edit[:N]|editkey:ROW[:N]|scrobble|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
+                        "settings:MS[:N|edit[:N]|editkey:ROW[:N]|scrobble|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]]], props:MS:DIR[+DIR...][:row|np], "

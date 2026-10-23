@@ -638,7 +638,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     settings:500:about:checking settings:500:about:long settings:500:clock:edit settings:500:clock:tapstep settings:500:type:return
     settings:500:update settings:500:updated settings:500:updatefail:0 settings:500:updatefail:1
     settings:500:updatefail:2 settings:1200:pivot:1 settings:1200:pivot:2 settings:1200:pivot:3 settings:1200:pivot:4
-    settings:150:pivot:1 settings:450:pivot:1 playlists:500 playlists:500:1 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
+    settings:150:pivot:1 settings:450:pivot:1 settings:500:autobt playlists:500 playlists:500:1 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
     playlists:500:play artist:2500:1:play
     history:500 history:500:3 history:500:3:play history:500:empty history:500:empty:new history:150:t5 history:500:new history:500:new:play history:500:sheet
     hub:500:empty:artists hub:500:empty:albums hub:500:empty:songs hub:500:empty:genres hub:500:empty:folders queue:500:empty
@@ -796,7 +796,7 @@ large_list=()
     settings:1200:pivot:4 settings:1200:pivot:3:sleepflag settings:500:editkey:whenidle settings:500:editkey:whenidle:2
     settings:1200:pivot:3:chargeon settings:500:editkey:chargelimit
     settings:500:editkey:usbmode settings:500:editkey:usbmode:1 settings:500:editkey:usbmodemtp note:500:13
-    settings:1200:scrobble settings:500:editkey:scrobble settings:500:editkey:scrobble:1
+    settings:500:autobt settings:1200:scrobble settings:500:editkey:scrobble settings:500:editkey:scrobble:1
     settings:500:editkey:size settings:500:editkey:gain settings:500:editkey:led settings:500:editkey:dsdoutput settings:500:editkey:crossfeed:3 settings:500:editkey:tube:3 settings:500:editkey:width:1 settings:500:editkey:filter:1 settings:500:focus:playthrough settings:500:focus:statvol settings:500:editkey:brightness settings:500:editkey:brightness:2
     settings:500:editkey:artistphoto:1 settings:500:format:confirm settings:500:check:confirm settings:500:check:checking bd:0 bd:0:1:off clock:1000:vol clock:1000:percent:vol
     clock:1000:album:vol clock:1000:album:percent:vol

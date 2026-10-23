@@ -138,6 +138,7 @@ public:
     void set_usb_dac(const UsbDacState& s) { usb_dac_ = s; }
     bool usb_dac_scope() const;
     bool usb_dac_on() const;
+    SettingsInfo settings_info() const;
     bool bt_wired() const;
     OutputPref output_effective() const;
     bool dac_held() const;
@@ -593,7 +594,6 @@ private:
     void usb_dac_rows();
     void open_usb_dac_sheet(SettingsPage::Key k, int64_t now);
     void guard_toast(PageId id, int64_t now);
-    SettingsInfo settings_info() const;
     void apply_lists(int64_t now);
     void show_lists(int64_t now);
     const Playlist* shown_list(const std::string& source) const;

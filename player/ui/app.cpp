@@ -2399,6 +2399,7 @@ SettingsInfo App::settings_info() const
     i.bt_role = bt_.role;
     const BtDevice* d = bt_connected(bt_);
     i.headset = d && bt_.role == BtRole::Headphones;
+    i.route_bt = i.headset && !bt_wired();
     i.codec_pending = codec_pending();
     i.full_scale = player_ && player_->has_full_scale();
     i.led = led_ok_;

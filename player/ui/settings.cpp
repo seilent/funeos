@@ -266,6 +266,8 @@ void SettingsPage::build(int64_t now, Key keep)
         ov = "bluetooth (not present)";
     if (prefs_.output == OutputPref::Bluetooth && info_.headset)
         ov = "bluetooth";
+    if (prefs_.output == OutputPref::Auto && !(editing_ && edit_key_ == Key::Output))
+        ov = info_.route_bt ? "auto (bluetooth)" : info_.jack_out ? "auto (no jack)" : "auto (jack)";
     row(Key::Output, "output", ov, false);
     if (row_on_board(Key::OutputPriority, info_) &&
         (editing_ && edit_key_ == Key::Output ? original_.output : prefs_.output) == OutputPref::Auto)

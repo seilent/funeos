@@ -25,7 +25,7 @@ struct SettingsInfo {
     std::string pcm_format, version, binary, root, eq;
     int64_t wall = 0;
     BtRole bt_role = BtRole::Receiver;
-    bool headset = false, codec_pending = false, full_scale = false, led = false;
+    bool headset = false, route_bt = false, codec_pending = false, full_scale = false, led = false;
     int sleep_left = 0;
     bool sleep = false, card = false, backups = false, charge = false;
 
@@ -38,7 +38,8 @@ struct SettingsInfo {
                kbd_test == o.kbd_test && songs == o.songs && wifi_saved == o.wifi_saved && scanning == o.scanning &&
                pcm_rate == o.pcm_rate && pcm_format == o.pcm_format &&
                version == o.version && binary == o.binary && root == o.root && eq == o.eq && wall / 60 == o.wall / 60 &&
-               bt_role == o.bt_role && headset == o.headset && codec_pending == o.codec_pending &&
+               bt_role == o.bt_role && headset == o.headset && route_bt == o.route_bt &&
+               codec_pending == o.codec_pending &&
                full_scale == o.full_scale && led == o.led && sleep_left == o.sleep_left && sleep == o.sleep &&
                card == o.card && backups == o.backups && charge == o.charge;
     }

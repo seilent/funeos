@@ -40,7 +40,8 @@ public:
     void sync(int64_t now);
     bool stale() const
     {
-        return (rows_.player && rows_.player->slots() != slots_) || (rows_.favs && rows_.favs->rev() != fav_rev_);
+        return (rows_.player && (rows_.player->slots() != slots_ || rows_.player->origin() != origin_)) ||
+               (rows_.favs && rows_.favs->rev() != fav_rev_);
     }
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
     Act event(const Event& e, int64_t now) override;
@@ -64,6 +65,7 @@ private:
     PlaylistRows rows_;
     ListView list_;
     uint32_t slots_ = 0, fav_rev_ = 0;
+    std::string origin_;
     std::string shown_count_, next_count_;
     int64_t count_at_ = -1;
 };

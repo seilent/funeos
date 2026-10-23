@@ -817,6 +817,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     auto num = [&](size_t i, int def) { return f.size() > i && !f[i].empty() ? atoi(f[i].c_str()) : def; };
     std::vector<std::pair<int, std::function<void(int)>>> acts;
     int end = 1000;
+    bool lit = false;
     auto enter_hub = [&](int pivot) {
         acts.push_back({1000, [&](int t) { app.select(t); }});
         if (pivot > 0)
@@ -1765,6 +1766,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         } else if (how == "sheet") {
             at = knob(at, 1);
             acts.push_back({at, [&](int t) { app.open_sheet(t); }});
+        } else if (how == "play" && !hist) {
+            at = knob(at, 2);
+            acts.push_back({at, [&](int t) { app.open_sheet(t); }});
+            key(at + 600, Ev::KnobSelect);
+            at = knob(at + 1400, 1);
         } else {
             at = knob(at, num(2, 0));
         }
@@ -1930,8 +1936,16 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             fprintf(stderr, "funeos: hub pivot %s unknown\n", f[1].c_str());
             return 2;
         }
+        lit = f.size() == 3 && f[2] == "play" && pivot == kListPivot;
         enter_hub(pivot);
-        end = move(2600, 2, [&app]() -> ListView& { return app.hub().pane(); }, [&app] { app.hub().invalidate(); }) + 1000;
+        if (lit) {
+            int at = knob(2600, 2);
+            acts.push_back({at + 200, [&](int t) { app.open_sheet(t); }});
+            key(at + 800, Ev::KnobSelect);
+            end = knob(at + 1600, 1) + 1000;
+        } else {
+            end = move(2600, 2, [&app]() -> ListView& { return app.hub().pane(); }, [&app] { app.hub().invalidate(); }) + 1000;
+        }
     } else if (kind == "folders") {
         enter_hub(kFolderPivot);
         int at = 2600;
@@ -3433,10 +3447,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         }
         end = at + num(1, 500);
     } else {
-        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N[:play]]], "
+        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N[:play]]|playlists:play], "
                         "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N]|scrobble|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
-                        "playlists:MS[:N|sheet|none], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play], history:MS[:N[:play]|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs[:play]]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
+                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play], history:MS[:N[:play]|new|t5|sheet|empty], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs[:play]]]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|follow|followback], scan:N[:PIVOT], "
@@ -3448,7 +3462,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "N of hub, folders, artist, album and queue is also @ROW, @end or @#NUMBER\n");
         return 2;
     }
-    if ((kind == "hub" || kind == "folders" || kind == "history" || kind == "plview") && f.back() == "play") {
+    if ((kind == "hub" || kind == "folders" || kind == "history" || kind == "plview") && f.back() == "play" && !lit) {
         key(end, Ev::KnobSelect);
         end += 1000;
     }

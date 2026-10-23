@@ -174,6 +174,7 @@ private:
     const Favorites* favs_ = nullptr;
     GenreCache* genres_ = nullptr;
     uint32_t slots_ = 0, fav_rev_ = 0;
+    std::string origin_;
     std::unique_ptr<SectionModel> models_[kPivots];
     ListView panes_[kPivots];
     int pivot_ = 0;

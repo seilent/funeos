@@ -22,7 +22,7 @@ std::string songs_label(size_t n) { return std::to_string(n) + (n == 1 ? " song"
 void PlaylistRows::fill(int row, Row& out) const
 {
     out.kind = Row::Item;
-    out.bold = out.ring = true;
+    out.bold = true;
     if (row == 0) {
         out.primary = "now playing";
         out.secondary = songs_label(player ? player->slots() : 0);
@@ -31,6 +31,8 @@ void PlaylistRows::fill(int row, Row& out) const
     const Playlist* p = list(row);
     out.primary = p ? p->name : "";
     out.secondary = songs_label(p ? p->tracks.size() : 0);
+    out.accent = p && player && !player->empty() && !player->origin().empty() &&
+                 m3u_fold(p->source) == m3u_fold(player->origin());
 }
 
 const Playlist* PlaylistRows::list(int row) const
@@ -98,6 +100,7 @@ void PlaylistsPage::open(std::shared_ptr<const Snapshot> s, std::shared_ptr<cons
     rows_.forget();
     rows_.player = pl;
     slots_ = pl ? pl->slots() : 0;
+    origin_ = pl ? pl->origin() : std::string();
     fav_rev_ = rows_.favs ? rows_.favs->rev() : 0;
     list_.reset_model(&rows_, now, 0);
     list_.set_focus(0, 0, now, false);
@@ -131,6 +134,7 @@ void PlaylistsPage::sync(int64_t now)
     if (!stale())
         return;
     slots_ = rows_.player ? rows_.player->slots() : 0;
+    origin_ = rows_.player ? rows_.player->origin() : std::string();
     fav_rev_ = rows_.favs ? rows_.favs->rev() : 0;
     list_.reset_model(&rows_, now);
     dirty_ = true;

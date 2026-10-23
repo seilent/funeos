@@ -541,6 +541,7 @@ demo_props() {
 
 shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many:20 qpx:200 qpx:1000 hub hub:albums
     hub:songs hub:songs:9 hub:songs:9:play hub:albums:5 hub:genres hub:genres:2 hub:playlists hub:playlists:1 hub:folders hub:folders:3
+    hub:playlists:play
     folders:500:flac folders:500:flac:2 folders:500:flac:2:play folders:500:flac+live folders:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus
     t5:300:folders sheet:500:folders scan:0 scan:1
     scan:12873:albums t5:100 t5:250 t5:450 t5:700 t5:1500
@@ -595,6 +596,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     settings:500:update settings:500:updated settings:500:updatefail:0 settings:500:updatefail:1
     settings:500:updatefail:2 settings:1200:pivot:1 settings:1200:pivot:2 settings:1200:pivot:3 settings:1200:pivot:4
     settings:150:pivot:1 settings:450:pivot:1 playlists:500 playlists:500:1 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
+    playlists:500:play
     history:500 history:500:3 history:500:3:play history:500:empty history:150:t5 history:500:new history:500:sheet eq:500
     eq:500:custom eq:500:pick eq:500:modepick eq:500:band eq:500:type eq:500:typestep eq:500:edit eq:500:file eq:150:t5 eq:500:graphic eq:500:gband
     eq:500:gtop eq:500:gpreset eq:500:bands eq:500:addband eq:500:fullbands eq:500:save eq:500:saved eq:500:delete
@@ -733,7 +735,7 @@ done
 
 large_list=()
 [[ $board == v1 ]] && large_list=(home qp:1000 hub hub:albums hub:songs hub:songs:9 hub:songs:1100 hub:genres hub:genres:2
-    hub:playlists hub:playlists:1 hub:folders hub:folders:3 folders:500:flac
+    hub:playlists hub:playlists:1 hub:folders hub:folders:3 folders:500:flac hub:playlists:play playlists:500:play
     folders:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus sheet:500:folders t5:450 artist:450
     artist:2500:1:5:songs artist:2500:@An_Artist_Name_Long_Enough_To_Clip_At_The_Right_Edge album:2500 album:2500:2:7
     album:6000:@Venvensa_Soven:0:play:0 album:6000:@Venvensa_Soven:0:play:115 album:6000:@Venvensa_Soven:4:play:200

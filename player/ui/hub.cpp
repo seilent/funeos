@@ -690,13 +690,15 @@ void Hub::set_favorites(const Favorites* f, int64_t now)
 
 bool Hub::lists_stale(const Player* pl) const
 {
-    return pl != player_ || (pl && pl->slots() != slots_) || (favs_ && favs_->rev() != fav_rev_);
+    return pl != player_ || (pl && (pl->slots() != slots_ || pl->origin() != origin_)) ||
+           (favs_ && favs_->rev() != fav_rev_);
 }
 
 void Hub::sync_lists(const Player* pl)
 {
     player_ = pl;
     slots_ = pl ? pl->slots() : 0;
+    origin_ = pl ? pl->origin() : std::string();
     fav_rev_ = favs_ ? favs_->rev() : 0;
     auto* m = static_cast<ListsModel*>(models_[kListPivot].get());
     if (!m)

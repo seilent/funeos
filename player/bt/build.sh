@@ -514,6 +514,7 @@ tools() {
 
 collect() {
     local st=$T/bin/$H-strip bin=$out/bin sd=$out/sd f
+    rm -rf "${bin:?}" "${sd:?}"
     mkdir -p "$bin" "$sd"
     "$st" -o "$bin/bluetoothd" "$out/stage/bluez/usr/libexec/bluetooth/bluetoothd"
     "$st" -o "$bin/bluealsad" "$out/stage/bluealsa/usr/bin/bluealsad"
@@ -557,10 +558,13 @@ collect() {
         { echo "bt/build.sh: bluealsad storage dir is not /data/funeos/bt/lib/bluealsa" >&2; exit 1; }
     strings "$bin/bluetoothd" | grep -x /data/funeos/bt/lib/bluetooth > /dev/null ||
         { echo "bt/build.sh: bluetoothd storage dir is not /data/funeos/bt/lib/bluetooth" >&2; exit 1; }
-    local day clock bad
+}
+
+repro() {
+    local day clock bad f
     day=$(LC_ALL=C date -u -d "@$SOURCE_DATE_EPOCH" '+%b %e %Y')
     clock=$(date -u -d "@$SOURCE_DATE_EPOCH" '+%T')
-    for f in "$bin"/* "$sd"/*; do
+    for f in "$out/bin"/* "$out/sd"/*; do
         bad=$(strings -n 6 "$f" | grep -E '^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ 0-9][0-9] [0-9]{4}$|^[0-2][0-9]:[0-5][0-9]:[0-5][0-9]$' |
             grep -vxF -e "$day" -e "$clock" || true)
         [[ -z $bad ]] || { echo "bt/build.sh: $f has a build time: $bad" >&2; exit 1; }
@@ -606,6 +610,7 @@ all() {
     grep "^aptxrt: " "$out/log/aptxrt.log"
     collect
     tools
+    repro
     list
 }
 

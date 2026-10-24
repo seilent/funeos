@@ -1,0 +1,892 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 022
+
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+work=${FUNEOS_WORK:-$repo/work}
+images=${FUNEOS_A105_IMAGES:-$work/out/a105}
+stock=${FUNEOS_A105_STOCK:-$work/nw-a105/ota/img000}
+stock_table=${FUNEOS_A105_STOCK_TABLE:-$repo/build/a105/stock.txt}
+backup=${FUNEOS_A105_BACKUP:-$work/nw-a105/backup}
+fb_bin=${FUNEOS_FASTBOOT:-fastboot}
+adb_bin=${FUNEOS_ADB:-adb}
+wait_s=${FUNEOS_A105_WAIT:-180}
+poll=${FUNEOS_A105_POLL:-1}
+flash_s=${FUNEOS_A105_FLASH_TIMEOUT:-900}
+run_s=${FUNEOS_A105_RUN_TIMEOUT:-30}
+superkey=${FUNEOS_A105_SUPERKEY:-$HOME/keystores/nw-a105-apatch/superkey}
+keep=${FUNEOS_A105_KEEP:-$work/nw-a105/keep}
+stock_build=4.06.00
+head_bytes=4194304
+bootb_bytes=50331648
+slot_a=(vbmeta_a dtbo_a m4_os_a vendor_a boot_a system_a)
+declare -A part_bytes=([vbmeta_a]=1048576 [dtbo_a]=4194304 [m4_os_a]=1048576 [vendor_a]=209715200
+    [boot_a]=50331648 [system_a]=3145728000)
+dry=0
+mode=install
+serial=
+gpt=
+phase=
+allow=()
+again=0
+bootb_proof=
+bootb_back=
+bootb_src=
+declare -A isum
+
+usage() {
+    cat >&2 <<EOF
+usage: build/a105/install.sh -s <serial> [--dry-run] [--boot-b <proof>]                  install funeOS to slot a
+       build/a105/install.sh -s <serial> [--dry-run] --way-back [--boot-b-back <img>]   set slot b (stock) active
+       build/a105/install.sh -s <serial> [--dry-run] --unsplit <gpt>                    one userdata again from the saved primary
+       build/a105/install.sh -s <serial> [--dry-run] --restore [--boot-b-back <img>]    slot a from the backup
+       build/a105/install.sh -s <serial> --unlock                      print the unlock steps
+<serial> is the stock serial (fastboot devices) or the funeOS one (fune_a105_<last 4>, adb devices; funeos_a105_<last 4>
+on older images).
+EOF
+    exit 2
+}
+
+say() {
+    echo "a105-install: $*"
+}
+
+die() {
+    echo "a105-install: $*" >&2
+    exit 1
+}
+
+show() {
+    echo "  $*"
+}
+
+stop() {
+    echo "a105-install: $*" >&2
+    case $phase in
+        gpt)
+            cat >&2 <<EOF
+a105-install: stay in fastboot, never reboot to an OS: SPL, u-boot and fastboot read the backup GPT, Android and
+a105-install: funeOS may find no partition. Check $fb_bin -s $serial devices, then run --unsplit again.
+EOF
+            ;;
+        zerohead) echo "a105-install: the unit stays in fastboot, the userdata head is zeroed, the table unchanged" >&2 ;;
+        zeroed)
+            cat >&2 <<EOF
+a105-install: the unit stays in fastboot. vbmeta_a holds zeros until the last write, so slot a is unbootable and a
+a105-install: reboot ($fb_bin -s $serial reboot) lands in stock on slot b. Then run this again.
+EOF
+            ;;
+        bootb)
+            cat >&2 <<EOF
+a105-install: the unit stays in fastboot and boot_b may be torn. Before any reboot, write the original back:
+  $fb_bin -s $serial flash boot_b $bootb_src
+EOF
+            ;;
+        bootb-written)
+            cat >&2 <<EOF
+a105-install: the unit stays in fastboot. boot_b holds the new image, not read back yet. The original boot_b is
+a105-install: $bootb_src. Read $fb_bin -s $serial getvar current-slot before a reboot.
+EOF
+            ;;
+        written)
+            cat >&2 <<EOF
+a105-install: Slot a is written. Find the unit ($fb_bin devices, $adb_bin devices); in fastboot read
+a105-install: $fb_bin -s $serial getvar current-slot before a reboot. Then run this again.
+EOF
+            ;;
+        *) echo "a105-install: nothing written" >&2 ;;
+    esac
+    exit 1
+}
+
+seen() {
+    timeout "$run_s" "$1" devices 2> /dev/null | awk -F '\t' -v s="$2" -v t="$3" '
+        $1 != s {next}
+        t == "fastboot" {r = $2; sub(/^ +/, "", r); sub(/ +$/, "", r); if (r == "fastboot" || r == "Android Fastboot") f = 1; next}
+        $2 == t {f = 1}
+        END {exit !f}'
+}
+
+where() {
+    if seen "$fb_bin" "$serial" fastboot; then
+        echo fastboot
+    elif seen "$adb_bin" "$serial" device; then
+        echo stock
+    elif seen "$adb_bin" "$fnew" device || seen "$adb_bin" "$fold" device; then
+        echo funeos
+    else
+        echo none
+    fi
+}
+
+await() {
+    local end=$((SECONDS + wait_s))
+    show "wait for $1, up to $wait_s s"
+    ((dry)) && return 0
+    until [[ $(where) == "$1" ]]; do
+        ((SECONDS < end)) || return 1
+        sleep "$poll"
+    done
+    [[ $1 != funeos ]] || fune_seen
+}
+
+fune_seen() {
+    if seen "$adb_bin" "$fnew" device; then
+        fserial=$fnew
+    elif seen "$adb_bin" "$fold" device; then
+        fserial=$fold
+    fi
+}
+
+var() {
+    local out
+    out=$(timeout "$run_s" "$fb_bin" -s "$serial" getvar "$1" 2>&1) || return 1
+    printf '%s\n' "$out" | tr -d '\r' | awk -v k="$1: " 'index($0, k) == 1 {print substr($0, length(k) + 1); exit}'
+}
+
+want() {
+    local got
+    if ((dry)); then
+        show "$fb_bin -s $serial getvar $1    want $2"
+        return 0
+    fi
+    got=$(var "$1") || got=
+    got=${got#_}
+    [[ $got == "$2" ]] || die "getvar $1 reads ${got:-nothing}, want $2"
+}
+
+info() {
+    local got
+    if ((dry)); then
+        show "$fb_bin -s $serial getvar $1"
+        return 0
+    fi
+    got=$(var "$1") || got=
+    say "$1: ${got:-no answer}"
+}
+
+size() {
+    local got
+    got=$(var "partition-size:$1") || return 1
+    [[ $got =~ ^(0x[0-9a-fA-F]+|[0-9]+)$ ]] || return 1
+    echo $((got))
+}
+
+want_size() {
+    local got
+    if ((dry)); then
+        show "$fb_bin -s $serial getvar partition-size:$1    want $2"
+        return 0
+    fi
+    got=$(size "$1") || die "getvar partition-size:$1 gives no size"
+    [[ $got == "$2" ]] || die "partition-size:$1 reads $got, want $2"
+}
+
+ash() {
+    timeout "$run_s" "$adb_bin" -s "$1" shell "$2" | tr -d '\r'
+}
+
+stock_serial() {
+    local c s
+    c=$(ash "$1" 'cat /proc/cmdline') || c=
+    s=$(sed -n 's/.*androidboot\.serialno=\([0-9A-Za-z]*\).*/\1/p' <<< "$c")
+    [[ $s =~ ^[0-9a-zA-Z]{8,}$ && ${s: -4} == "${1: -4}" ]] || return 1
+    echo "$s"
+}
+
+adb_want() {
+    local got
+    if ((dry)); then
+        show "$adb_bin -s $1 shell $2    want $3"
+        return 0
+    fi
+    got=$(ash "$1" "$2") || got=
+    [[ $got == "$3" ]] || die "$2 reads ${got:-nothing}, want $3"
+}
+
+run() {
+    local t=$1 rc=0
+    shift
+    show "$*"
+    ((dry)) && return 0
+    timeout "$t" "$@" || rc=$?
+    ((rc != 124)) || stop "$* timed out after $t s"
+    return "$rc"
+}
+
+md5() {
+    md5sum < "$1" | cut -c1-32
+}
+
+listed() {
+    awk -v f="$2" '$2 == f || $2 == "*" f {print $1}' "$1"
+}
+
+flash() {
+    local p=$1 f=$2 sum=$3 next=${4:-} rc=0
+    case " ${allow[*]} " in
+        *" $p "*) ;;
+        *) die "flash $p refused, $mode writes only ${allow[*]}" ;;
+    esac
+    [[ $p != userdata || $f == "${zero_head:-}" ]] || die "flash userdata refused, only the $head_bytes byte zero head"
+    [[ -f $f ]] || die "no $f"
+    show "$fb_bin -s $serial flash $p $f"
+    ((dry)) && return 0
+    [[ $(md5 "$f") == "$sum" ]] || stop "$f changed since the check, want md5 $sum"
+    timeout "$flash_s" "$fb_bin" -s "$serial" flash "$p" "$f" || rc=$?
+    ((rc != 124)) || stop "flash $p timed out after $flash_s s"
+    ((rc == 0)) || stop "flash $p failed, rc $rc"
+    [[ -z $next ]] || phase=$next
+    [[ $(where) == fastboot ]] || stop "the unit left fastboot after flash $p"
+}
+
+bootb_name() {
+    awk -v s="$1" -v m="${2:-}" '$2 == "bootb" && $3 == s && (m == "" || $1 == m) {print $4; f = 1; exit} END {exit !f}' "$stock_table"
+}
+
+pull_bootb() {
+    local find="for u in /sys/class/block/mmcblk2p*/uevent; do grep -qx PARTNAME=boot_b \$u && d=\${u%/uevent}; done; dd if=PFX\${d##*/} bs=1048576 2> /dev/null"
+    if [[ $1 == funeos ]]; then
+        local rf=/tmp/a105-install-boot_b.img want got
+        show "$adb_bin -s $fserial shell <dd of the boot_b partition to $rf> && md5sum $rf"
+        show "$adb_bin -s $fserial pull $rf $2"
+        show "$adb_bin -s $fserial shell rm -f $rf"
+        ((dry)) && return 0
+        want=$(timeout "$flash_s" "$adb_bin" -s "$fserial" shell "${find/PFX//dev/} > $rf && md5sum $rf" | tr -d '\r' |
+            awk -v f="$rf" '$2 == f {print $1}') || want=
+        [[ $want =~ ^[0-9a-f]{32}$ ]] || { ash "$fserial" "rm -f $rf" > /dev/null; die "reading boot_b on the unit failed"; }
+        rm -f "$2"
+        timeout "$flash_s" "$adb_bin" -s "$fserial" pull "$rf" "$2" > /dev/null 2>&1 || true
+        ash "$fserial" "rm -f $rf" > /dev/null || true
+        [[ -f $2 ]] || die "pulling boot_b over adb failed"
+        got=$(md5 "$2")
+        [[ $got == "$want" ]] || die "boot_b pulled over adb reads md5 $got, the unit read $want"
+    else
+        show "$adb_bin -s $serial exec-out /data/local/tmp/kpatch <superkey> su -c <dd of the boot_b partition>"
+        ((dry)) && return 0
+        local key mode
+        [[ -f $superkey ]] || die "no $superkey: reading boot_b on stock needs the APatch superkey"
+        mode=$(stat -c %a "$superkey")
+        (((8#$mode & 8#077) == 0)) || die "$superkey is mode $mode, other users can read it: chmod 600 it"
+        key=$(< "$superkey")
+        [[ $key =~ ^[A-Za-z0-9]+$ ]] || die "$superkey holds characters other than letters and digits"
+        timeout "$flash_s" "$adb_bin" -s "$serial" exec-out \
+            "/data/local/tmp/kpatch $key su -c '${find/PFX//dev/block/}'" > "$2" || die "reading boot_b over adb failed"
+    fi
+    [[ $(stat -c %s "$2") == "$bootb_bytes" ]] || die "boot_b read over adb is $(stat -c %s "$2") bytes, want $bootb_bytes"
+}
+
+bootb_pair() {
+    python3 - "$1" "$2" <<'EOF'
+import struct, sys
+unit, new = open(sys.argv[1], "rb").read(), open(sys.argv[2], "rb").read()
+ksz, page = struct.unpack_from("<I", unit, 8)[0], struct.unpack_from("<I", unit, 36)[0]
+if unit[:8] != b"ANDROID!" or new[:8] != b"ANDROID!" or len(new) != len(unit):
+    sys.exit("boot_b.img and the unit's boot_b are not boot images of one size")
+if unit[:16] + unit[20:page] != new[:16] + new[20:page]:
+    sys.exit("boot_b.img header differs from the unit's boot_b outside ramdisk_size")
+if unit[page:page + ksz] != new[page:page + ksz]:
+    sys.exit("boot_b.img kernel differs from the unit's boot_b")
+EOF
+}
+
+keep_copy() {
+    local part=$2.part
+    mkdir -p "$keep"
+    if [[ -f $2 ]]; then
+        [[ $(md5 "$2") == "$1" ]] || die "$2 does not hold md5 $1, move it away and run this again"
+        return 0
+    fi
+    cp "$tmp/bootb-unit.img" "$part"
+    [[ $(md5 "$part") == "$1" ]] || { rm -f "$part"; die "the copy of boot_b in $keep does not read md5 $1"; }
+    mv "$part" "$2"
+}
+
+keep_original() {
+    bootb_src=$keep/boot_b-$serial-$1.img
+    keep_copy "$1" "$bootb_src"
+}
+
+same_kernel() {
+    python3 - "$1" "$2" <<'EOF'
+import struct, sys
+unit, new = open(sys.argv[1], "rb").read(), open(sys.argv[2], "rb").read()
+def kernel(d):
+    if d[:8] != b"ANDROID!":
+        return None
+    ksz, page = struct.unpack_from("<I", d, 8)[0], struct.unpack_from("<I", d, 36)[0]
+    if page not in (2048, 4096, 8192, 16384) or ksz == 0 or page + ksz > len(d):
+        return None
+    return d[page:page + ksz]
+k = kernel(unit)
+if k is not None and k != kernel(new):
+    sys.exit("the unit's boot_b is a boot image with another kernel than boot_b.img")
+EOF
+}
+
+kept_original() {
+    local f sum
+    for f in "$keep/boot_b-$serial-"*.img; do
+        [[ -f $f ]] || continue
+        sum=$(md5 "$f")
+        [[ $f == "$keep/boot_b-$serial-$sum.img" ]] || continue
+        bootb_name "$sum" "$1" > /dev/null || continue
+        bootb_pair "$f" "$images/boot_b.img" 2> /dev/null || continue
+        bootb_src=$f
+        return 0
+    done
+    return 1
+}
+
+bootb_back_check() {
+    local name
+    [[ -f $bootb_back ]] || die "no $bootb_back"
+    [[ $(stat -c %s "$bootb_back") == "$bootb_bytes" ]] || die "$bootb_back is not $bootb_bytes bytes"
+    bsum=$(md5 "$bootb_back")
+    name=$(bootb_name "$bsum") || die "$bootb_back md5 $bsum is not a boot_b source in $stock_table"
+    bootb_src=$bootb_back
+    say "boot_b back: $bootb_back ($name)"
+}
+
+activate() {
+    run "$run_s" "$fb_bin" -s "$serial" "--set-active=$1" || stop "--set-active=$1 failed"
+    want current-slot "$1"
+    want "slot-retry-count:$1" 7
+    want "slot-successful:$1" no
+    want "slot-unbootable:$1" no
+}
+
+start_os() {
+    run "$run_s" "$fb_bin" -s "$serial" reboot || die "fastboot reboot failed"
+    await "$1" || die "no $1 adb in $wait_s s after the reboot. $2"
+}
+
+leave() {
+    local end=$((SECONDS + wait_s))
+    run "$run_s" "$fb_bin" -s "$serial" reboot || die "fastboot reboot failed"
+    show "wait for the unit to leave fastboot, up to $wait_s s"
+    if ((!dry)); then
+        while [[ $(where) == fastboot ]]; do
+            ((SECONDS < end)) || die "the unit is still in fastboot $wait_s s after the reboot"
+            sleep "$poll"
+        done
+    fi
+    cat <<EOF
+a105-install: stock formats userdata on its first boot after a split or an unsplit and may stop at a recovery wipe
+a105-install: prompt: confirm it on the unit. adb is off after that format: Settings > About, tap Build number 7 times,
+a105-install: then Developer options > USB debugging on.
+EOF
+}
+
+enter() {
+    local at=$1
+    case $at in
+        stock)
+            show "$adb_bin -s $serial reboot bootloader"
+            ((dry)) || timeout $((2 * run_s)) "$adb_bin" -s "$serial" reboot bootloader || true
+            ;;
+        funeos)
+            show "$adb_bin -s $fserial shell funeos-abrefill bootloader && reboot"
+            ((dry)) || timeout $((2 * run_s)) "$adb_bin" -s "$fserial" shell 'funeos-abrefill bootloader && reboot' || true
+            ;;
+    esac
+    [[ $at == fastboot ]] || await fastboot || stop "the unit did not reach fastboot in $wait_s s"
+}
+
+locate() {
+    local at ok=" $* " list="$*" a
+    if ((dry)); then
+        say "dry run: the unit is taken as in $1, nothing is sent to it" >&2
+        echo "$1"
+        return
+    fi
+    at=$(where)
+    [[ $at != none ]] || die "no unit $serial on fastboot, nor $serial or $fserial on adb"
+    [[ $at != funeos ]] || fune_seen
+    if [[ $ok != *" $at "* ]]; then
+        a=
+        [[ $at == fastboot ]] && a=", reboot it ($fb_bin -s $serial reboot) and run this again"
+        die "the unit is in $at, ${mode//_/ } starts from ${list// / or }$a"
+    fi
+    echo "$at"
+}
+
+image_parts() {
+    python3 - "$images/vbmeta.img" "$images/system.img" "$images/dtbo.img" <<'EOF'
+import struct, sys
+t = open(sys.argv[3], "rb").read()
+magic, total, hsize, esize, count, eoff, page, ver = struct.unpack_from(">8I", t, 0)
+if magic != 0xd7b7ab1e or count != 6 or page != 2048 or ver != 0 or total > len(t):
+    sys.exit(f"dtbo.img: not a dt_table of 6 entries (magic {magic:#x}, {count} entries, page {page}, version {ver})")
+for i in range(count):
+    size, off, eid, rev = struct.unpack_from(">4I", t, eoff + i * esize)
+    if eid != i or off + size > total or t[off:off + 4] != b"\xd0\x0d\xfe\xed":
+        sys.exit(f"dtbo.img: entry {i} id {eid}, {size} bytes at {off}")
+v = open(sys.argv[1], "rb").read(256)
+if v[:4] != b"AVB0":
+    sys.exit("vbmeta.img: no AVB0 magic")
+flags = struct.unpack_from(">I", v, 120)[0]
+if flags not in (0, 3):
+    sys.exit(f"vbmeta.img: flags {flags}, want 3 (bring up) or 0 (signed)")
+s = open(sys.argv[2], "rb").read(96)
+if s[:4] != b"hsqs" or struct.unpack_from("<H", s, 20)[0] != 1:
+    sys.exit("system.img: not squashfs gzip")
+print(flags)
+EOF
+}
+
+check_images() {
+    local f
+    for f in boot.img dtbo.img system.img vbmeta.img md5.txt; do
+        [[ -f $images/$f ]] || die "no $images/$f, run build/a105/fw.sh all"
+    done
+    for f in boot.img dtbo.img system.img vbmeta.img; do
+        [[ -n $(listed "$images/md5.txt" "$f") ]] || die "$images/md5.txt has no $f"
+    done
+    (cd "$images" && md5sum -c --quiet md5.txt) || die "$images/md5.txt does not match the images"
+    for f in boot.img dtbo.img system.img vbmeta.img; do
+        isum[$f]=$(listed "$images/md5.txt" "$f")
+    done
+    python3 - "$images/boot.img" <<'EOF' || die "$images/boot.img refused"
+import struct, sys
+d = open(sys.argv[1], "rb").read(4096)
+f = struct.unpack_from("<8s10I16s512s32s1024s", d, 0)
+magic, ksz, kaddr, rsz, raddr, ssz, saddr, tags, page, hv = f[:10]
+if magic != b"ANDROID!":
+    sys.exit("boot.img: no ANDROID! magic")
+if hv != 1 or page != 2048:
+    sys.exit(f"boot.img: header v{hv} page {page}, want v1 page 2048")
+for name, got, want in (("kernel_addr", kaddr, 0x40480000), ("ramdisk_addr", raddr, 0x43600000),
+                        ("second_addr", saddr, 0x43400000), ("tags_addr", tags, 0x40400100), ("second_size", ssz, 0)):
+    if got != want:
+        sys.exit(f"boot.img: {name} {got:#x}, want {want:#x}")
+words = (f[12].rstrip(b"\0") + f[14].rstrip(b"\0")).decode().split()
+for w in ("gpt_disk=mmcblk2", "rootfstype=squashfs", "init=/init"):
+    if w not in words:
+        sys.exit(f"boot.img: cmdline has no {w}")
+if "gpt" in words:
+    sys.exit("boot.img: cmdline has a bare gpt")
+print(f"a105-install: boot.img v1, kernel {ksz} bytes, second_addr {saddr:#x}, cmdline {' '.join(words)}")
+EOF
+    vbflags=$(image_parts) || die "vbmeta.img, system.img or dtbo.img refused"
+    say "vbmeta.img flags $vbflags, system.img squashfs gzip, dtbo.img 6 entries id 0 to 5"
+    [[ -f $images/build.txt ]] && sed -n 's/^\(kernel\|bringup\) /a105-install: \1 /p' "$images/build.txt"
+    return 0
+}
+
+check_stock() {
+    local f want
+    [[ -f $stock_table ]] || die "no $stock_table"
+    awk -v m="$1" '$1 == m {f = 1} END {exit !f}' "$stock_table" || die "model id $1 has no md5 table in $stock_table"
+    for f in m4_os.img vendor.img; do
+        want=$(awk -v m="$1" -v f="$f" '$1 == m && $2 == f {print $3}' "$stock_table")
+        [[ -n $want ]] || die "$stock_table has no $1 $f"
+        [[ -f $stock/$f ]] || die "no $stock/$f, the unit's own $stock_build OTA image"
+        [[ $(md5 "$stock/$f") == "$want" ]] || die "$stock/$f md5 $(md5 "$stock/$f"), $1 wants $want"
+    done
+    say "stock $1 m4_os.img, vendor.img md5 as $stock_table"
+}
+
+fits() {
+    local p=$1 f=$2 n
+    n=$(stat -c %s "$f")
+    ((n <= part_bytes[$p])) || die "$f is $n bytes, $p holds ${part_bytes[$p]}"
+}
+
+cmd_install() {
+    local at model p c usum name proof tries funeos=0 bootb_done=0
+    [[ -z $bootb_proof || -f $bootb_proof ]] || die "no $bootb_proof"
+    check_images
+    if [[ -n $bootb_proof ]]; then
+        [[ -f $images/boot_b.img ]] || die "no $images/boot_b.img"
+        isum[boot_b.img]=$(listed "$images/md5.txt" boot_b.img)
+        [[ -n ${isum[boot_b.img]} ]] || die "$images/md5.txt has no boot_b.img"
+        [[ $(stat -c %s "$images/boot_b.img") == "$bootb_bytes" ]] || die "$images/boot_b.img is not $bootb_bytes bytes"
+        proof="slot b ramdisk ${isum[boot_b.img]} proven on $serial"
+        grep -qx "$proof" "$bootb_proof" || die "$bootb_proof has no line '$proof', boot_b stays as it is"
+    fi
+    zero=$tmp/vbmeta-zero.img
+    head -c "${part_bytes[vbmeta_a]}" /dev/zero > "$zero"
+    for p in boot_a:boot.img dtbo_a:dtbo.img system_a:system.img vbmeta_a:vbmeta.img; do
+        fits "${p%%:*}" "$images/${p#*:}"
+    done
+    at=$(locate stock funeos)
+    [[ $at != funeos ]] || fune_seen
+    if [[ $at == funeos ]]; then
+        model=$(ash "$fserial" 'sed -n "s/^ro.product.vendor.name=//p" /vendor/build.prop') || model=
+    elif ((dry)); then
+        model=icx1293_000
+        adb_want "$serial" "getprop ro.product.vendor.name" "$model"
+    else
+        model=$(ash "$serial" 'getprop ro.product.vendor.name') || model=
+    fi
+    [[ -n $model ]] || die "no model id read over adb"
+    check_stock "$model"
+    for p in m4_os_a:m4_os.img vendor_a:vendor.img; do
+        fits "${p%%:*}" "$stock/${p#*:}"
+    done
+    if [[ $at == stock ]]; then
+        adb_want "$serial" "getprop ro.boot.slot_suffix" _b
+        adb_want "$serial" "getprop ro.build.display.id" "$stock_build"
+    fi
+    if [[ -n $bootb_proof ]]; then
+        pull_bootb "$at" "$tmp/bootb-unit.img"
+        if ((dry)); then
+            say "the unit's boot_b must read one of the bootb md5s of $model in $stock_table"
+        else
+            usum=$(md5 "$tmp/bootb-unit.img")
+            if [[ $usum == "${isum[boot_b.img]}" ]]; then
+                kept_original "$model" || die "boot_b already holds boot_b.img, and $keep has no original boot_b of $serial to write back later"
+                bootb_done=1
+                say "boot_b already holds boot_b.img, no boot_b flash; the original is $bootb_src"
+            elif name=$(bootb_name "$usum" "$model"); then
+                bootb_pair "$tmp/bootb-unit.img" "$images/boot_b.img" || die "boot_b.img is not built from the unit's boot_b ($name)"
+                keep_original "$usum"
+                say "the unit's boot_b is $name, kept as $bootb_src"
+            elif kept_original "$model"; then
+                same_kernel "$tmp/bootb-unit.img" "$images/boot_b.img" ||
+                    die "boot_b md5 $usum is a boot image with another kernel than boot_b.img, boot_b stays as it is"
+                keep_copy "$usum" "$keep/boot_b-$serial-$usum.replaced.img"
+                say "the unit's boot_b reads md5 $usum, not a known image, kept as $keep/boot_b-$serial-$usum.replaced.img; boot_b.img replaces it, the original is $bootb_src"
+            else
+                die "the unit's boot_b md5 $usum is not a boot_b source of $model and $keep has no original of $serial, boot_b stays as it is"
+            fi
+        fi
+    fi
+    ((dry)) && say "from funeOS: $adb_bin -s $fserial shell 'funeos-abrefill bootloader && reboot'"
+    enter "$at"
+    want unlocked yes
+    info product
+    info current-slot
+    info erase-block-size
+    info slot-successful:a
+    info slot-retry-count:a
+    info slot-unbootable:a
+    want slot-successful:b yes
+    want slot-unbootable:b no
+    for p in "${slot_a[@]}"; do
+        want_size "$p" "${part_bytes[$p]}"
+    done
+    [[ -z $bootb_proof ]] || want_size boot_b "$bootb_bytes"
+    if ((dry)); then
+        show "$fb_bin -s $serial getvar partition-size:funeos    no answer wants vbmeta flags 3, this is $vbflags"
+    elif size funeos > /dev/null; then
+        funeos=1
+        say "funeos partition present: /data stays, no setup"
+    else
+        say "no funeos partition: the first boot runs setup"
+    fi
+    ((funeos || dry || vbflags == 3)) || die "no funeos partition: the first install takes the bring up vbmeta (flags 3), this one is flags $vbflags"
+    allow=("${slot_a[@]}")
+    phase=zeroed
+    flash vbmeta_a "$zero" "$(md5 "$zero")"
+    flash dtbo_a "$images/dtbo.img" "${isum[dtbo.img]}"
+    flash m4_os_a "$stock/m4_os.img" "$(awk -v m="$model" '$1 == m && $2 == "m4_os.img" {print $3}' "$stock_table")"
+    flash vendor_a "$stock/vendor.img" "$(awk -v m="$model" '$1 == m && $2 == "vendor.img" {print $3}' "$stock_table")"
+    flash boot_a "$images/boot.img" "${isum[boot.img]}"
+    flash system_a "$images/system.img" "${isum[system.img]}"
+    flash vbmeta_a "$images/vbmeta.img" "${isum[vbmeta.img]}" written
+    activate a
+    want slot-successful:b yes
+    start_os funeos "Each failed boot of slot a costs a try, stock boots after 7."
+    if ((dry)); then
+        show "$adb_bin -s $fserial shell cat /proc/cmdline    want androidboot.slot_suffix=_a gpt_disk=mmcblk2 rootfstype=squashfs"
+    else
+        c=$(ash "$fserial" 'cat /proc/cmdline') || c=
+        for p in androidboot.slot_suffix=_a gpt_disk=mmcblk2 rootfstype=squashfs; do
+            [[ " $c " == *" $p "* ]] || die "/proc/cmdline has no $p"
+        done
+        say "funeOS up on slot a as $fserial, mode $(ash "$fserial" 'cat /tmp/funeos/funeos.mode 2> /dev/null' || true)"
+    fi
+    [[ -n $bootb_proof ]] || return 0
+    if ((!bootb_done)); then
+        say "slot a booted, boot_b next"
+        enter funeos
+        want current-slot a
+        if ((dry)); then
+            show "$fb_bin -s $serial getvar slot-retry-count:a    want at least 3"
+        else
+            tries=$(var slot-retry-count:a) || tries=
+            [[ $tries =~ ^[0-9]+$ ]] || stop "getvar slot-retry-count:a reads ${tries:-nothing}"
+            ((tries >= 3)) || stop "slot a has $tries tries left, want at least 3 before the boot_b flash"
+            say "slot a has $tries tries left"
+        fi
+        want_size boot_b "$bootb_bytes"
+        allow=(boot_b)
+        phase=bootb
+        flash boot_b "$images/boot_b.img" "${isum[boot_b.img]}" bootb-written
+        start_os funeos "boot_b was written and not read back. The original boot_b is $bootb_src."
+    fi
+    pull_bootb funeos "$tmp/bootb-new.img"
+    ((dry)) && return 0
+    usum=$(md5 "$tmp/bootb-new.img")
+    [[ $usum == "${isum[boot_b.img]}" ]] ||
+        die "boot_b reads md5 $usum, want ${isum[boot_b.img]}. Write the original back: --way-back --boot-b-back $bootb_src"
+    say "boot_b reads back as boot_b.img (${isum[boot_b.img]}), the original is kept as $bootb_src"
+}
+
+cmd_way_back() {
+    local at split=1
+    [[ -z $bootb_back ]] || bootb_back_check
+    at=$(locate fastboot funeos)
+    [[ $at != funeos ]] || fune_seen
+    enter "$at"
+    want unlocked yes
+    info current-slot
+    want slot-unbootable:b no
+    if [[ -n $bootb_back ]]; then
+        want_size boot_b "$bootb_bytes"
+        allow=(boot_b)
+        phase=bootb
+        flash boot_b "$bootb_back" "$bsum" bootb-written
+    fi
+    if ((dry)); then
+        show "$fb_bin -s $serial getvar partition-size:funeos    a size: stock formats its userdata, no adb wait"
+    elif ! size funeos > /dev/null; then
+        split=0
+    fi
+    activate b
+    if ((split)); then
+        leave
+        ((dry)) || say "the unit left fastboot for stock on slot b, the funeos partition untouched"
+    else
+        start_os stock "Stock may stop at a recovery wipe prompt: confirm it on the unit."
+        ((dry)) || say "stock up on slot b as $serial"
+    fi
+}
+
+gpt_entries() {
+    python3 - "$1" "$2" <<'EOF'
+import struct, sys, zlib
+path, table = sys.argv[1], [l.split() for l in open(sys.argv[2])]
+d = open(path, "rb").read()
+if len(d) != 34 * 512:
+    sys.exit(f"{path}: {len(d)} bytes, want {34 * 512}")
+if d[510:512] != b"\x55\xaa" or d[450] != 0xEE:
+    sys.exit(f"{path}: no protective MBR")
+h = d[512:1024]
+sig, rev, hsize, hcrc = struct.unpack_from("<8sIII", h, 0)
+my, alt, first, last = struct.unpack_from("<QQQQ", h, 24)
+elba, n, esize, ecrc = struct.unpack_from("<QIII", h, 72)
+if sig != b"EFI PART" or hsize != 92:
+    sys.exit(f"{path}: no GPT header at LBA 1")
+if zlib.crc32(h[:16] + b"\0\0\0\0" + h[20:hsize]) != hcrc:
+    sys.exit(f"{path}: header CRC")
+if my != 1 or elba != 2 or n != 128 or esize != 128:
+    sys.exit(f"{path}: my_lba {my}, entries at {elba}, {n} of {esize} bytes")
+e = d[1024:1024 + n * esize]
+if zlib.crc32(e) != ecrc:
+    sys.exit(f"{path}: entry CRC")
+for i in range(n):
+    t, u, lo, hi = struct.unpack_from("<16s16sQQ", e, i * esize)
+    name = e[i * esize + 56:i * esize + 128].decode("utf-16-le").rstrip("\0")
+    if i >= len(table):
+        if t != b"\0" * 16:
+            sys.exit(f"{path}: entry {i + 1} is used, the original table has {len(table)}")
+        continue
+    want, start, count = table[i][0], int(table[i][1]), int(table[i][2])
+    if name != want:
+        sys.exit(f"{path}: entry {i + 1} is {name!r}, want {want}")
+    if lo != start:
+        sys.exit(f"{path}: entry {i + 1} {name} starts at {lo}, want {start}")
+    if hi < lo or lo < first or hi > last:
+        sys.exit(f"{path}: entry {i + 1} {name} range {lo} to {hi}")
+    if name != "userdata" and hi - lo + 1 != count:
+        sys.exit(f"{path}: entry {i + 1} {name} is {hi - lo + 1} sectors, want {count}")
+    print(name, (hi - lo + 1) * 512, hi)
+EOF
+}
+
+cmd_unsplit() {
+    local at name bytes end have a m last gsum match=
+    [[ -f $gpt ]] || die "no $gpt"
+    cp "$gpt" "$tmp/gpt.img"
+    gsum=$(md5 "$tmp/gpt.img")
+    grep -q '^[^ ]* part ' "$stock_table" || die "no part rows in $stock_table"
+    while read -r m; do
+        awk -v m="$m" '$1 == m && $2 == "part" {print $3, $4, $5}' "$stock_table" > "$tmp/layout"
+        if gpt_entries "$tmp/gpt.img" "$tmp/layout" > "$tmp/entries" 2> "$tmp/why"; then
+            match=$m
+            break
+        fi
+    done < <(awk '$2 == "part" {print $1}' "$stock_table" | sort -u)
+    [[ -n $match ]] || die "$(cat "$tmp/why"), $gpt refused"
+    say "$gpt: the 28 entry $match layout, md5 $gsum"
+    zero_head=$tmp/userdata-head.img
+    head -c "$head_bytes" /dev/zero > "$zero_head"
+    at=$(locate fastboot stock funeos)
+    [[ $at != funeos ]] || fune_seen
+    enter "$at"
+    want unlocked yes
+    info current-slot
+    end=$(awk '$1 == "userdata" {print $3}' "$tmp/entries")
+    bytes=$(awk '$1 == "userdata" {print $2}' "$tmp/entries")
+    if ((dry)); then
+        show "$fb_bin -s $serial getvar partition-size:all    want at least $(((end + 35) * 512)) (userdata ends at $end)"
+    else
+        have=$(size all) || die "getvar partition-size:all gives no size"
+        last=$((have / 512 - 34))
+        ((end <= last)) || die "$gpt userdata ends at $end, the disk's last usable sector is $last"
+    fi
+    if ((dry)); then
+        show "$fb_bin -s $serial getvar partition-size:funeos    want a size"
+    elif ! size funeos > /dev/null; then
+        want_size userdata "$bytes"
+        again=1
+        say "no funeos partition, userdata at the size of $gpt: this writes the same table again, the userdata head is kept"
+    fi
+    while read -r name have _; do
+        [[ $name == userdata ]] && continue
+        want_size "$name" "$have"
+    done < "$tmp/entries"
+    if ((dry)); then
+        show "$fb_bin -s $serial getvar partition-size:userdata    want at most $bytes"
+    else
+        have=$(size userdata) || die "getvar partition-size:userdata gives no size"
+        ((have <= bytes)) || die "userdata $have bytes is above the original userdata $bytes"
+    fi
+    ((again)) || say "this erases the funeos partition (funeOS data) and the Android userdata"
+    if ((!dry)); then
+        read -r -p "a105-install: type erase to go on: " a || a=
+        [[ $a == erase ]] || die "not confirmed, nothing written"
+    fi
+    allow=(userdata gpt)
+    if ((!again)); then
+        phase=zerohead
+        flash userdata "$zero_head" "$(md5 "$zero_head")"
+    fi
+    phase=gpt
+    flash gpt "$tmp/gpt.img" "$gsum"
+    if ((dry)); then
+        show "$fb_bin -s $serial getvar partition-size:funeos    want no answer"
+        want_size userdata "$bytes"
+    else
+        ! size funeos > /dev/null || stop "funeos still listed after flash gpt"
+        have=$(size userdata) || stop "getvar partition-size:userdata gives no size after flash gpt"
+        [[ $have == "$bytes" ]] || stop "partition-size:userdata reads $have after flash gpt, want $bytes"
+    fi
+    activate b
+    leave
+    ((dry)) || say "the unit left fastboot for stock on slot b with one userdata"
+}
+
+cmd_restore() {
+    local at p f want dev
+    for f in host-md5.txt device-md5.txt; do
+        [[ -f $backup/$f ]] || die "no $backup/$f"
+    done
+    declare -A sum
+    for p in "${slot_a[@]}"; do
+        f=$backup/$p.img
+        [[ -f $f ]] || die "no $f"
+        want=$(listed "$backup/host-md5.txt" "./$p.img")
+        dev=$(awk -v f="$p" '$2 == f {print $1}' "$backup/device-md5.txt")
+        [[ -n $want && $want == "$dev" ]] || die "$p: host-md5.txt ${want:-none}, device-md5.txt ${dev:-none}"
+        [[ $(md5 "$f") == "$want" ]] || die "$f md5 $(md5 "$f"), want $want"
+        sum[$p]=$want
+    done
+    say "backup $backup: ${slot_a[*]} md5 as read on the unit"
+    [[ -z $bootb_back ]] || bootb_back_check
+    zero=$tmp/vbmeta-zero.img
+    head -c "$(stat -c %s "$backup/vbmeta_a.img")" /dev/zero > "$zero"
+    at=$(locate fastboot stock)
+    enter "$at"
+    want unlocked yes
+    want current-slot b
+    want slot-unbootable:b no
+    if ((dry)); then
+        show "$fb_bin -s $serial getvar partition-size:funeos    want no answer, else run the way back or --unsplit first"
+    elif size funeos > /dev/null; then
+        die "a funeos partition exists, run the way back or --unsplit first"
+    fi
+    for p in "${slot_a[@]}"; do
+        want_size "$p" "$(stat -c %s "$backup/$p.img")"
+    done
+    [[ -z $bootb_back ]] || want_size boot_b "$bootb_bytes"
+    allow=("${slot_a[@]}")
+    phase=zeroed
+    flash vbmeta_a "$zero" "$(md5 "$zero")"
+    for p in dtbo_a m4_os_a vendor_a boot_a system_a; do
+        flash "$p" "$backup/$p.img" "${sum[$p]}"
+    done
+    flash vbmeta_a "$backup/vbmeta_a.img" "${sum[vbmeta_a]}" written
+    if [[ -n $bootb_back ]]; then
+        allow+=(boot_b)
+        phase=bootb
+        flash boot_b "$bootb_back" "$bsum" bootb-written
+        activate b
+    fi
+    start_os stock "Slot b stays active."
+    ((dry)) || say "slot a holds the backup, stock up on slot b"
+}
+
+cmd_unlock() {
+    cat <<EOF
+Unlock. It wipes the Android userdata and all of misc, run each step by hand:
+1. On the unit: Settings > About, tap Build number 7 times. Developer options: OEM unlocking on, USB debugging on.
+2. $adb_bin -s $serial shell getprop sys.oem_unlock_allowed     reads 1
+3. $adb_bin -s $serial reboot bootloader
+4. $fb_bin -s $serial getvar unlocked                         reads no
+5. $fb_bin -s $serial oem unlock                              about 80 s, no confirm on the unit
+6. $fb_bin -s $serial getvar unlocked                         reads yes
+7. $fb_bin -s $serial --set-active=b, then $fb_bin -s $serial reboot
+8. Stock may stop in recovery asking for a wipe: confirm it. Turn USB debugging on again.
+Never run fastboot flashing lock while a slot holds a funeOS vbmeta. An unlock or relock wipes userdata and all of
+misc (A/B data back to slot a first), never the funeos partition.
+EOF
+}
+
+main() {
+    while (($#)); do
+        case $1 in
+            -s) serial=${2:-}; shift 2 || usage ;;
+            --dry-run) dry=1; shift ;;
+            --way-back) mode=way_back; shift ;;
+            --unsplit) mode=unsplit; gpt=${2:-}; shift 2 || usage ;;
+            --restore) mode=restore; shift ;;
+            --unlock) mode=unlock; shift ;;
+            --boot-b) bootb_proof=${2:-}; shift 2 || usage ;;
+            --boot-b-back) bootb_back=${2:-}; shift 2 || usage ;;
+            *) usage ;;
+        esac
+    done
+    if [[ $serial =~ ^(fune|funeos)_a105_[0-9A-Za-z]{4}$ ]]; then
+        fserial=$serial
+        serial=
+    else
+        [[ $serial =~ ^[0-9a-zA-Z]{8,}$ ]] || usage
+        fserial=fune_a105_${serial: -4}
+    fi
+    fnew=fune_a105_${fserial: -4} fold=funeos_a105_${fserial: -4}
+    [[ $mode != unsplit || -n $gpt ]] || usage
+    [[ -z $bootb_proof || $mode == install ]] || usage
+    [[ -z $bootb_back || $mode == way_back || $mode == restore ]] || usage
+    if [[ -z $serial ]] && ((dry)); then
+        die "a dry run takes the stock serial from $fb_bin devices, not $fserial"
+    fi
+    if [[ -z $serial && $mode == unlock ]]; then
+        die "--unlock takes the stock serial from $fb_bin devices, not $fserial"
+    fi
+    if [[ $mode == unlock ]]; then
+        cmd_unlock
+        return
+    fi
+    ((dry)) || command -v "$fb_bin" > /dev/null || die "no $fb_bin"
+    ((dry)) || command -v "$adb_bin" > /dev/null || die "no $adb_bin"
+    if [[ -z $serial ]]; then
+        fune_seen
+        serial=$(stock_serial "$fserial") ||
+            die "no androidboot.serialno ending in ${fserial: -4} from $fserial over adb, pass the stock serial from $fb_bin devices"
+        say "$fserial is $serial"
+    fi
+    tmp=$(mktemp -d)
+    trap 'rm -rf "${tmp:?}"' EXIT
+    "cmd_$mode"
+    if ((dry)); then
+        say "${mode//_/ } dry run done"
+    else
+        say "${mode//_/ } done"
+    fi
+}
+
+[[ ${BASH_SOURCE[0]} != "$0" ]] || main "$@"

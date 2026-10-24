@@ -30,7 +30,7 @@ ximg=${FUNEOS_R1_XIMAGE-kernel}
 if [[ $ximg == stock ]]; then
     ksets=$(ksets_norm "${FUNEOS_R1_SETS-kernel,fb}")
 else
-    ksets=$(ksets_norm "${FUNEOS_R1_SETS-kernel,base,fb,aic}")
+    ksets=$(ksets_norm "${FUNEOS_R1_SETS-kernel,base,fb,aic,codec}")
 fi
 shared=(usr/bin/funeos.sh etc/init.d/S35_funeos_data etc/init.d/S92_03_start_music_player
     usr/libexec/funeos-bt/funeos-bt etc/funeos-bt/main.conf.in etc/funeos-bt/system.conf
@@ -62,7 +62,7 @@ usage: fw-r1.sh unpack
 Stock image: \$FUNEOS_R1_STOCK (default work/r1/stock-v1.6-r1.upt), unpacked once to \$FUNEOS_R1_UNPACK
 (default work/hiby-r1). Scratch: \$FUNEOS_R1_SCRATCH (default \$FUNEOS_WORK/r1-fw). Output: \$FUNEOS_WORK/out/r1.upt.
 Kernel: \$FUNEOS_R1_XIMAGE kernel (default) takes the xImage of \$FUNEOS_R1_KERNEL (default the kernel/build.sh default
-output), stock keeps the stock xImage. \$FUNEOS_R1_SETS (default kernel,base,fb,aic, with the stock xImage kernel,fb)
+output), stock keeps the stock xImage. \$FUNEOS_R1_SETS (default kernel,base,fb,aic,codec, with the stock xImage kernel,fb)
 installs the sets of kernel/boards/r1/modules.tsv from \$FUNEOS_R1_KERNEL, each replaced stock module kept in
 module_driver/vendor/; the stock xImage takes kernel,fb or nothing, empty keeps the stock modules.
 EOF
@@ -125,6 +125,14 @@ unpack_check() {
     done
     rm -f "$f"
     echo "fw-r1: stock unpack $u as $o/ota_update.in"
+}
+
+module_report() {
+    if [[ $1 == out:r1/* ]]; then
+        echo "$kernel/r1/report.txt"
+    else
+        echo "$kernel/report.txt"
+    fi
 }
 
 vermagic() {
@@ -190,12 +198,14 @@ kernel_check() {
         [[ $src != kernel/rootfs/module_driver/soc_msc.sh ]] ||
             die "$table $file: kernel/rootfs/module_driver/soc_msc.sh is the V1 one, the R1 loads kernel/boards/r1/rootfs/module_driver/soc_msc.sh"
         [[ $module != - ]] || continue
-        want=$(awk -v m="$module.ko" '$1 == "module" && $2 == m {print $3}' "$kernel/report.txt")
-        have=$(md5sum < "$kernel/modules/$module.ko" | cut -c1-32)
-        [[ -n $want && $have == "$want" ]] || die "$kernel/modules/$module.ko md5 $have, report.txt has '$want'"
+        [[ $src == out:modules/$module.ko || $src == out:r1/modules/$module.ko ]] ||
+            die "$table $file: module $module from $src, want out:modules/ or out:r1/modules/"
+        want=$(awk -v m="$module.ko" '$1 == "module" && $2 == m {print $3}' "$(module_report "$src")")
+        have=$(md5sum < "$kernel/${src#out:}" | cut -c1-32)
+        [[ -n $want && $have == "$want" ]] || die "$kernel/${src#out:} md5 $have, $(module_report "$src") has '$want'"
         if [[ $vendor != - ]]; then
             want=$(vermagic "$u/rootfs/$vendor")
-            have=$(vermagic "$kernel/modules/$module.ko")
+            have=$(vermagic "$kernel/${src#out:}")
             [[ -n $want && $have == "$want" ]] || die "$module.ko vermagic '$have', the stock R1 module has '$want'"
         fi
     done < <(ksets_rows "$table" "$ksets")
@@ -228,7 +238,7 @@ kernel_files() {
             echo "xImage $(md5sum < "$kernel/xImage" | cut -c1-32)"
         fi
         while IFS=$'\t' read -r set module vendor file src; do
-            [[ $module == - ]] || awk -v m="$module.ko" '$1 == "module" && $2 == m' "$kernel/report.txt"
+            [[ $module == - ]] || awk -v m="$module.ko" '$1 == "module" && $2 == m' "$(module_report "$src")"
         done < <(ksets_rows "$table" "$ksets")
         echo "sets ${ksets//,/ }"
     } > "$g/etc/funeos-kernel"

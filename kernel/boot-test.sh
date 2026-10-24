@@ -4,6 +4,8 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(dirname "$here")
 init=$here/rootfs/etc/init.d
+r1init=$here/boards/r1/rootfs/etc/init.d
+r1mod=$here/boards/r1/rootfs/module_driver
 data=$repo/overlay/player/etc/init.d/S35_funeos_data
 bbdir=$(BOARD=v1 "$repo/build/busybox.sh") || exit 1
 
@@ -1031,6 +1033,237 @@ t_r1_socfb() {
     expect "open insmod exit 0" eq "$rc" 0
     expect "open insmod: the open module only" eq "$(cat "$root/ev/calls")" "insmod soc_fb.ko $p"
     finish r1_socfb
+}
+
+codecroot() {
+    r1root "$1"
+    printf 'tree abc123\nuname 4.4.94+ #1\nxImage 0f\nsets kernel base fb aic codec\n' > "$root/etc/funeos-kernel"
+    cp "$r1mod/codec_cs43131.sh" "$r1mod/x1600_hiby_r1_sound_card.sh" "$root/module_driver/"
+    mkdir -p "$root/sys/module/soc_aic/parameters" "$root/sys/class/sound" "$root/sys/module/codec_cs43131/parameters"
+    : > "$root/sys/module/soc_aic/parameters/linger"
+    hooks
+    stub rmmod 'exit 0'
+    stub insmod 'case "$1" in
+codec_cs43131.ko) [ -e "$FUNEOS_ROOT/usr/data/funeos/codecfail.pend" ] && echo pend >> "$FUNEOS_ROOT/ev/pendat" ;;
+x1600_hiby_r1_sound_card.ko) if [ ! -e "$FUNEOS_ROOT/ev/nocard" ]; then i=$(cat "$FUNEOS_ROOT/ev/cardidx" 2> /dev/null || echo 0); mkdir -p "$FUNEOS_ROOT/sys/class/sound/card$i"; echo hibysoundcard > "$FUNEOS_ROOT/sys/class/sound/card$i/id"; fi ;;
+esac'
+}
+
+hooks() {
+    printf '80001000 T aic_slave_trigger\t[soc_aic]\n80001100 T aic_codec_ops_set\t[soc_aic]\n' > "$root/proc/kallsyms"
+}
+
+codecload() {
+    : > "$root/ev/calls"
+    rm -rf "${root:?}/sys/class/sound/"* "$root/ev/pendat" "$root/dev/kmsg"
+    (cd "$root/module_driver" && run codec_cs43131.sh && run x1600_hiby_r1_sound_card.sh)
+    grep -E '^(insmod|rmmod) ' "$root/ev/calls" | cut -d' ' -f1,2 | paste -sd,
+}
+
+cfile() { cat "$root/usr/data/funeos/$1" 2> /dev/null || echo missing; }
+pend() { [[ -e $root/usr/data/funeos/codecfail.pend ]]; }
+cboot() {
+    : > "$root/proc/mounts"
+    rm -f "$root/usr/data/funeos/kboot"
+    boot
+}
+s15() { run "$r1init/S15_funeos_codec" "$1"; }
+
+t_r1_codec_load() {
+    local open='insmod codec_cs43131.ko,insmod x1600_hiby_r1_sound_card.ko' f
+    local vend='insmod vendor/codec_cs43131.ko,insmod vendor/x1600_hiby_r1_sound_card.ko'
+    codecroot r1_codec_load
+    f=$root/usr/data/funeos
+    boot
+    expect "open: the open pair" eq "$(codecload)" "$open"
+    expect "open: state" eq "$(state codec)" open
+    expect "open: the pend written before the codec load" eq "$(cat "$root/ev/pendat" 2> /dev/null)" pend
+    expect "open: the pend stays" pend
+    expect "open: stock values" called "insmod codec_cs43131.ko cs43131_i2c_bus_num=3 cs43131_pwr_gpio=PB02 cs43131_pwr_en_level=1 cs43131_rst_gpio=PB21 cs43131_rst_en_level=1 cs43131_mute_gpio=-1 cs43131_mute_en_level=-1 cs43131_po_sel_gpio=-1 cs43131_po_sel_en_level=-1"
+    expect "open: no count" eq "$(cfile codecfail)" missing
+
+    cboot
+    expect "pend from the last boot: the open pair" eq "$(codecload)" "$open"
+    expect "pend from the last boot counts 1" eq "$(cfile codecfail)" 1
+    expect "pend from the last boot: kmsg" kmsg "no clean close last boot, codecfail 1"
+    rm -f "$f/codecfail" "$f/codecfail.pend"
+
+    mkdir -p "$f/dev"
+    : > "$f/dev/kvendor"
+    cboot
+    expect "vendor yes: the vendor pair" eq "$(codecload)" "$vend"
+    expect "vendor yes: state" eq "$(state codec)" vendor
+    expect "vendor yes: no pend" eval '! pend'
+    rm -f "$f/dev/kvendor"
+
+    : > "$f/dev/nocodec"
+    cboot
+    expect "nocodec: the vendor pair" eq "$(codecload)" "$vend"
+    expect "nocodec: state" eq "$(state codec)" nocodec
+    rm -f "$f/dev/nocodec"
+
+    printf '80001000 T aic_slave_trigger\t[soc_aic]\n' > "$root/proc/kallsyms"
+    cboot
+    expect "no aic_codec_ops_set: the vendor pair" eq "$(codecload)" "$vend"
+    printf '80001000 T aic_slave_trigger\t[soc_aic]\n80001100 T aic_playback_hooks\t[soc_aic]\n' > "$root/proc/kallsyms"
+    cboot
+    expect "a kit soc_aic: the vendor pair" eq "$(codecload)" "$vend"
+    hooks
+    rm -f "$root/sys/module/soc_aic/parameters/linger"
+    cboot
+    expect "no linger parameter (hookless soc_aic): the vendor pair" eq "$(codecload)" "$vend"
+    expect "no linger parameter: state" eq "$(state codec)" vendor
+    : > "$root/sys/module/soc_aic/parameters/linger"
+
+    echo 2 > "$f/codecfail"
+    cboot
+    expect "codecfail 2: the vendor pair" eq "$(codecload)" "$vend"
+    expect "codecfail 2: state" eq "$(state codec)" "failed 2"
+    rm -f "$f/codecfail"
+    echo 2 > "$f/codechang"
+    cboot
+    expect "codechang 2: the vendor pair" eq "$(codecload)" "$vend"
+    expect "codechang 2: state" eq "$(state codec)" "hang 2"
+    rm -f "$f/codechang"
+
+    cboot
+    chmod 555 "$f"
+    expect "unwritable data: the vendor pair" eq "$(codecload)" "$vend"
+    expect "unwritable data: state" eq "$(state codec)" "failed data"
+    chmod 755 "$f"
+    rm -f "$f/codecfail.pend"
+
+    cboot
+    : > "$root/ev/nocard"
+    expect "card missing: falls back" eq "$(codecload)" "$open,rmmod x1600_hiby_r1_sound_card,rmmod codec_cs43131,$vend"
+    expect "card missing counts 1" eq "$(cfile codecfail)" 1
+    expect "card missing: pend removed" eval '! pend'
+    expect "card missing: state" eq "$(state codec)" "failed 1"
+    expect "card missing: kmsg" kmsg "card missing, vendor pair, codecfail 1"
+    rm -f "$root/ev/nocard" "$f/codecfail"
+    echo 2 > "$root/ev/cardidx"
+    cboot
+    expect "card at index 2: the open pair" eq "$(codecload)" "$open"
+    rm -f "$root/ev/cardidx" "$f/codecfail.pend"
+    finish r1_codec_load
+}
+
+t_r1_codec_hang() {
+    local open='insmod codec_cs43131.ko,insmod x1600_hiby_r1_sound_card.ko' f
+    local vend='insmod vendor/codec_cs43131.ko,insmod vendor/x1600_hiby_r1_sound_card.ko'
+    codecroot r1_codec_hang
+    f=$root/usr/data/funeos
+    mkdir -p "$f"
+    printf 'hang task 120 (funeos) S futex_wait\nhang stack 120 [<80301234>] aic_ops_stop+0x40/0x1a0 [soc_aic]\nhang task 121 (fd-out) S hrtimer\nhang d_tasks 0\n' > "$f/hang.log"
+    boot
+    codecload > /dev/null
+    expect "aic_ in a sleeping thread counts nothing" eq "$(cfile codechang)" missing
+    rm -f "$f/codecfail.pend"
+    printf 'hang task 130 (funeos) S futex_wait\nhang task 131 (fd-out) D snd_pcm_drain\nhang stack 131 [<80301234>] aic_ops_stop+0x40/0x1a0 [soc_aic]\nhang d_tasks 1\n' > "$f/hang.log"
+    cboot
+    codecload > /dev/null
+    expect "a D state thread naming aic_ counts 1" eq "$(cfile codechang)" 1
+    expect "hang: kmsg" kmsg "hang in codec or aic, codechang 1"
+    rm -f "$f/codecfail.pend"
+    cboot
+    codecload > /dev/null
+    expect "the same hang.log counts once" eq "$(cfile codechang)" 1
+    echo 1 > "$root/sys/module/codec_cs43131/parameters/clean_closes"
+    s15 wait
+    expect "clean close: pend removed" eval '! pend'
+    expect "clean close: codecfail 0" eq "$(cfile codecfail)" 0
+    expect "clean close keeps codechang" eq "$(cfile codechang)" 1
+    printf 'hang task 140 (fd-out) D cs43131_quiet\nhang stack 140 [<80301250>] cs43131_quiet+0x20/0x90 [codec_cs43131]\n' > "$f/hang.log"
+    cboot
+    expect "a second hang after a clean close: the vendor pair on the third boot" eq "$(codecload)" "$vend"
+    expect "a second hang after a clean close counts 2" eq "$(cfile codechang)" 2
+    expect "codechang 2: state hang 2" eq "$(state codec)" "hang 2"
+    finish r1_codec_hang
+}
+
+t_r1_codec_init() {
+    local f
+    codecroot r1_codec_init
+    f=$root/usr/data/funeos
+    boot
+    codecload > /dev/null
+    expect "pend after the open load" pend
+    echo 0 > "$root/sys/module/codec_cs43131/parameters/opens"
+    echo 0 > "$root/sys/module/codec_cs43131/parameters/clean_closes"
+    s15 stop
+    expect "stop, opens 0: pend removed" eval '! pend'
+    expect "stop, opens 0: counts stay" eq "$(cfile codecfail)" missing
+    echo > "$f/codecfail.pend"
+    echo 1 > "$root/sys/module/codec_cs43131/parameters/opens"
+    s15 stop
+    expect "stop, opens 1: pend kept" pend
+    s15 start
+    expect "start with codec open exits 0" eq "$?" 0
+    echo 1 > "$root/sys/module/codec_cs43131/parameters/clean_closes"
+    expect "the waiter clears the pend" until_gone
+    expect "the waiter kmsg" until_kmsg "clean close, codecfail 0"
+    expect "the waiter writes codecfail 0" eq "$(cfile codecfail)" 0
+    echo > "$f/codecfail.pend"
+    sed -i 's/^codec open$/codec vendor/' "$root/tmp/funeos-kernel-state"
+    s15 start
+    /bin/sleep 0.5
+    expect "start with codec vendor spawns no waiter" pend
+    finish r1_codec_init
+}
+
+t_r1_codec_bad() {
+    local f m i want
+    local vend='insmod vendor/codec_cs43131.ko,insmod vendor/x1600_hiby_r1_sound_card.ko'
+    codecroot r1_codec_bad
+    f=$root/usr/data/funeos
+    m=$root/sys/module/codec_cs43131/parameters
+    for i in 1 2; do
+        cboot
+        codecload > /dev/null
+        expect "bad boot $i: the open pair" eq "$(state codec)" open
+        want=$((i - 1))
+        echo 0 > "$m/clean_closes"
+        echo 1 > "$m/bad"
+        echo 1 > "$m/live_off"
+        echo 0 > "$m/failed"
+        echo 3 > "$m/recovers"
+        s15 start
+        echo 1 > "$m/clean_closes"
+        expect "bad boot $i: the waiter marks the boot bad" until_kmsg "pend kept, codecfail $want"
+        expect "bad boot $i: pend present" pend
+        expect "bad boot $i: codecfail $want kept" eq "$(cfile codecfail)" "$want"
+        s15 stop
+        expect "bad boot $i: stop keeps the pend" pend
+    done
+    cboot
+    expect "third boot after two bad boots: the vendor pair" eq "$(codecload)" "$vend"
+    expect "third boot: state" eq "$(state codec)" "failed 2"
+    rm -f "$f/codecfail.pend"
+    echo 0 > "$m/bad"
+    echo 1 > "$f/codecfail.was"
+    echo 1 > "$m/bad"
+    s15 stop
+    expect "stop on a bad boot with no pend writes it" pend
+    expect "stop on a bad boot restores codecfail" eq "$(cfile codecfail)" 1
+    finish r1_codec_bad
+}
+
+until_kmsg() {
+    local n
+    for n in $(seq 1 100); do
+        kmsg "$1" && return 0
+        /bin/sleep 0.05
+    done
+    return 1
+}
+
+until_gone() {
+    local n
+    for n in $(seq 1 100); do
+        pend || return 0
+        /bin/sleep 0.05
+    done
+    return 1
 }
 
 tests=$(declare -F | awk '{print $3}' | grep '^t_' | sed 's/^t_//')

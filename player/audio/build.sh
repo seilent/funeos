@@ -280,12 +280,13 @@ build() {
     local tinc="-I$gen/inc -I$tinyalsa/include -I$tinyalsa/src"
     list+=("$cc|$gen/pcm.c|$obj/tinyalsa/pcm.o|-w $tinc")
     list+=("$cc|$here/tests/fakepcm.c|$obj/tests/fakepcm.o|-Wextra -Wno-unused-parameter $tinc")
+    list+=("$cc|$here/tests/fakemixer.c|$obj/tests/fakemixer.o|-Wextra -Wno-unused-parameter $tinc")
+    list+=("$cxx|$here/src/alsamixer.cpp|$obj/fa/alsamixer.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
 
     if [[ $target == mips ]]; then
         for s in pcm_hw mixer mixer_hw limits snd_card_plugin; do
             list+=("$cc|$tinyalsa/src/$s.c|$obj/tinyalsa/$s.o|-w $tinc")
         done
-        list+=("$cxx|$here/src/alsamixer.cpp|$obj/fa/alsamixer.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
         list+=("$cxx|$here/src/play.cpp|$obj/fa/play.o|-std=c++17 -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
     fi
 
@@ -309,7 +310,7 @@ build() {
     local ldflags=(-Wl,--gc-sections -lpthread)
     [[ $target == mips ]] && ldflags=(-static -Wl,-T,"$here/src/rt.ld" "${ldflags[@]}")
     "$cxx" $arch_flags -o "$out/$target/audio-tests" "$obj/tests/audio_tests.o" "$obj/tests/memsink.o" "$obj/tests/m3u.o" \
-        "$obj/tests/fakepcm.o" "$obj/tinyalsa/pcm.o" "$obj/fa/alsa.o" "${fa_objs[@]}" "${libobjs[@]}" "${ldflags[@]}"
+        "$obj/tests/fakepcm.o" "$obj/tests/fakemixer.o" "$obj/tinyalsa/pcm.o" "$obj/fa/alsa.o" "$obj/fa/alsamixer.o" "${fa_objs[@]}" "${libobjs[@]}" "${ldflags[@]}"
     if [[ $target == mips ]]; then
         local tobjs
         mapfile -t tobjs < <(find "$obj/tinyalsa" -name '*.o' | sort)

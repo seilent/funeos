@@ -70,10 +70,13 @@ public:
     bool set_filter(int value) override;
     bool set_dop(bool on) override;
     bool set_dre(bool on) override;
+    bool has_dre() const override { return mixer_ && dre_; }
     bool set_nos(bool on) override;
+    bool has_nos() const override { return mixer_ && nos_; }
     bool has_full_scale() const override { return mixer_ && fs_; }
     bool set_full_scale(int value) override;
     void set_balance(int half_db) override { balance_ = half_db; }
+    bool hard_mute() const override { return hard_mute_; }
 
 private:
     bool write_volume(int value);
@@ -91,6 +94,7 @@ private:
     int balance_ = 0;
     int volume_ = 0;
     bool muted_ = false;
+    bool hard_mute_ = false;
 };
 
 }

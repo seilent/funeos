@@ -110,6 +110,9 @@ public:
     int full_scale() const { return fs_; }
     bool has_full_scale() const { return eng_ ? eng_->has_full_scale() : fs_present_; }
     void set_full_scale_present(bool on) { fs_present_ = on; }
+    bool has_dre() const { return eng_ ? eng_->has_dre() : dre_present_; }
+    bool has_nos() const { return eng_ ? eng_->has_nos() : board::kNosFilter >= 0; }
+    void set_dre_present(bool on) { dre_present_ = on; }
     void set_balance(int half_db);
     void set_replaygain(ReplayGain mode);
     void set_crossfade(int seconds);
@@ -241,6 +244,7 @@ private:
     bool full_ = false;
     int fs_ = fa::kFullScaleHigh;
     bool fs_present_ = false;
+    bool dre_present_ = board::kHasDre;
     ReplayGain rg_ = ReplayGain::Off;
     int xfade_s_ = 0;
     std::thread eq_th_;

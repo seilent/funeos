@@ -3254,6 +3254,8 @@ SettingsInfo App::settings_info() const
     i.route_bt = i.headset && !bt_wired();
     i.codec_pending = codec_pending();
     i.full_scale = player_ && player_->has_full_scale();
+    i.dre = player_ ? player_->has_dre() : board::kHasDre;
+    i.nos = player_ ? player_->has_nos() : board::kNosFilter >= 0;
     i.led = led_ok_;
     i.charge = charge_ok_;
     i.version = version_;

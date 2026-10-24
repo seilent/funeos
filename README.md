@@ -37,7 +37,8 @@ Captured on the AP80.
 - The playing song's artists, album, genre and folders show in the accent
 - CUE sheets, a `.cue` in the folder or embedded in FLAC. An `.lrc` beside the image is cut to each track
 - FLAC, ALAC, MP3, AAC, Vorbis, Opus, WAV, AIFF, CAF, APE, DSF, DFF. Gapless.
-- DSD plays as DoP on the V1, or as PCM with EQ, at the PCM level with overs limited. Settings > Output > DSD output
+- DSD plays as DoP on the V1 and on the HiBy R1 with the `codec` set (up to DSD128 on the R1), or as PCM with EQ, at the PCM
+  level with overs limited. Settings > Output > DSD output
 - Parametric EQ up to 10 bands
 - 10 band graphic EQ, automatic preamp. Settings > Output > EQ > Mode
 - Named EQ presets, renamed on the device. Settings > Output > EQ > Save preset, Rename preset
@@ -45,10 +46,11 @@ Captured on the AP80.
 - AutoEQ ParametricEQ and GraphicEQ import from the SD card `EQ` folder, preset export to it. Settings > Output > EQ > Import, Export preset
 - Typed EQ values, date and time. Hold the value
 - Settings values pick from a list. A turn tries the value, back undoes it
-- DAC digital filter (NOS on the TempoTec V1), balance, max volume and power on volume. Settings > Output
+- DAC digital filter (NOS on the TempoTec V1, and on the HiBy R1 with the `codec` set), balance, max volume and power on
+  volume. Settings > Output
 - Volume steps from -66 dB, 1 dB steps, then 0.5 dB at the top (TempoTec V1)
-- DRE on or off (TempoTec V1). Settings > Output > DRE
-- Gain, HIGH, MID, LOW (TempoTec V1). Settings > Output > Gain
+- DRE on or off (TempoTec V1, HiBy R1 with the `codec` set). Settings > Output > DRE
+- Gain, HIGH, MID, LOW (TempoTec V1, HiBy R1 with the `codec` set). Settings > Output > Gain
 - DAC power up in the datasheet order, no pop at the first track (TempoTec V1)
 - Brightness, 10 to 100%. Settings > Display > Brightness
 - Larger rows and text (TempoTec V1). Settings > Display > Size
@@ -172,8 +174,8 @@ The releases have no R1 image. Build `r1.upt` (see Build) and copy it to the roo
 `.upt` there, the R1 recovery flashes `update.upt` too. Hold Volume Up at power on for the recovery, or run the SD
 update in the stock player. From ADB: `bootmode.sh Recovery; reboot`.
 
-Audio output is not enabled on the R1 yet. Bluetooth runs for the phone app only: Settings > System > Phone app,
-then Pair phone app. ADB is on at boot, the serial is `funeos_r1_` and the first 4 hex digits of the chip ID.
+Bluetooth runs for the phone app only: Settings > System > Phone app, then Pair phone app. ADB is on at boot, the
+serial is `funeos_r1_` and the first 4 hex digits of the chip ID.
 
 ### Hidizs AP80
 
@@ -246,10 +248,14 @@ build/fw-r1.sh all
 ```
 
 `kernel/build.sh` needs the stock V1 unpack (`xImage` and `rootfs`) in `work/tempotec-v1`.
-`build/fw-r1.sh all` (passwordless `sudo -n`) writes `work/out/r1.upt` with the funeOS kernel and the `kernel,base,fb,aic`
-sets of `kernel/boards/r1/modules.tsv`: zram and funeOS's `soc_fb.ko` and `soc_aic.ko`, the stock modules kept in
-`module_driver/vendor/`. `FUNEOS_R1_SETS` picks the sets. `FUNEOS_R1_XIMAGE=stock` keeps the stock kernel with the
-`kernel,fb` sets, or the stock modules with `FUNEOS_R1_SETS=`.
+`build/fw-r1.sh all` (passwordless `sudo -n`) writes `work/out/r1.upt` with the funeOS kernel and the
+`kernel,base,fb,aic,codec` sets of `kernel/boards/r1/modules.tsv`: zram, funeOS's `soc_fb.ko` and `soc_aic.ko`, and
+the `codec` set below, the stock modules kept in `module_driver/vendor/`. `FUNEOS_R1_SETS` picks the sets.
+`FUNEOS_R1_XIMAGE=stock` keeps the stock kernel with the `kernel,fb` sets, or the stock modules with `FUNEOS_R1_SETS=`.
+The `codec` set adds funeOS's CS43131 codec and R1 sound card: NOS, DoP, DRE, gain, the mute in the DAC and the
+headphone amp kept on between tracks. The stock pair loads instead when the open pair does not come up, and after two
+boots in a row that failed on it (`/usr/data/funeos/codecfail`, `echo 0 > /usr/data/funeos/codecfail` to retry);
+`/usr/data/funeos/dev/nocodec` keeps the stock pair.
 
 AP80, with its stock `update.upt`:
 

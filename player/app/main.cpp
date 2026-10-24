@@ -904,6 +904,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     Player player(nullptr, (uint32_t)kShotWall);
     player.attach(nullptr, dirs.data, dirs.root);
     player.set_full_scale_present(board::kHasFullScale);
+    player.set_dre_present(board::kHasDre);
     std::string battery = env("FUNEOS_BATTERY", "");
     Marks marks;
     marks.attach(nullptr, dirs.data);
@@ -4314,9 +4315,10 @@ int main(int argc, char** argv)
             fprintf(stderr, "funeos: audio engine start failed\n");
             engine.reset();
         } else {
-            log_info("funeos: audio output %s, locked %zu KiB, rt %zu KiB, mixer %s\n",
+            log_info("funeos: audio output %s, locked %zu KiB, rt %zu KiB, mixer %s, mute %s, nos %s\n",
                    engine->rt() ? "SCHED_FIFO 10" : "SCHED_OTHER", engine->locked_bytes() >> 10,
-                   engine->rt_bytes() >> 10, mixer->ok() ? "yes" : "no");
+                   engine->rt_bytes() >> 10, mixer->ok() ? "yes" : "no", mixer->hard_mute() ? "codec" : "volume",
+                   mixer->has_nos() ? "yes" : "no");
         }
     }
 #endif

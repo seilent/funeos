@@ -45,9 +45,11 @@ constexpr const char* kCtlDop = "";
 constexpr const char* kCtlDre = "";
 constexpr const char* kCtlNos = "";
 constexpr int kNosFilter = -1;
+constexpr const char* kOpenCodecCtl = "";
 constexpr bool kHasDre = false;
 constexpr const char* kCtlFullScale = "";
 constexpr bool kHasFullScale = false;
+constexpr int kGainDefault = 3;
 constexpr bool kNpMoveFast = false;
 constexpr bool kPanNearMove = false;
 constexpr bool kHasNav = true;
@@ -69,6 +71,7 @@ constexpr bool kUsbCleared = true;
 constexpr int kOutputPortPcm = 2;
 constexpr int kOutputPortDop = 2;
 constexpr bool kDop = false;
+constexpr unsigned kDopMaxRate = 0;
 constexpr const char* kFilters[] = {"linear fast", "linear slow", "min fast",    "min slow",
                                     "apod fast",   "apod slow",   "hybrid fast", "brick wall"};
 

@@ -112,6 +112,23 @@ for d in "$k"/modules/*/; do
     "${MK[@]}" M="$o/ext/$m" modules
     cp "$o/ext/$m"/*.ko "$mods/"
 done
+r1mods=$o/r1-modules.new
+rm -rf "$r1mods"
+if [[ $level == all ]]; then
+    mkdir -p "$r1mods"
+    for d in "$k"/boards/r1/modules/*/; do
+        [[ -f $d/Makefile ]] || continue
+        m=$(basename "$d")
+        cp -r "$d" "$o/ext/r1-$m"
+        echo "ccflags-y += -I$k/boards/r1/include" >> "$o/ext/r1-$m/Makefile"
+        "${MK[@]}" M="$o/ext/r1-$m" modules
+        cp "$o/ext/r1-$m"/*.ko "$r1mods/"
+    done
+    cp -r "$k/modules/soc_aic" "$o/ext/r1-soc_aic"
+    printf 'ccflags-y += -DAIC_CODEC_OPS -I%s/boards/r1/include\n' "$k" >> "$o/ext/r1-soc_aic/Makefile"
+    "${MK[@]}" M="$o/ext/r1-soc_aic" modules
+    cp "$o/ext/r1-soc_aic/soc_aic.ko" "$r1mods/"
+fi
 
 cp arch/mips/boot/zcompressed/xImage "$o/xImage.new"
 cp System.map "$o/System.map"
@@ -146,14 +163,22 @@ if [[ $level == all ]]; then
     r=$o/r1
     rm -rf "$r" "$c/boards/r1"
     mkdir -p "$r" "$c/boards/r1"
+    mv "$r1mods" "$r/modules"
     python3 "$k/check.py" "$k" "$o" /stock-r1 "$o/System.map" all --table "$k/boards/r1/modules.tsv" --tag "$r" --values |
         sed 's/^check:/check: r1:/' | tee "$r/check.txt"
     cp "$o/stock-r1/stock.dtb" "$o/stock-r1/stock.kallsyms" "$r/modules-need.txt" "$c/boards/r1/"
     python3 "$k/tools/compare.py" --kit "$c" --tree "$src" --name v1 --model r1 > "$r/compare.txt"
     grep -q 'not exported by the new kernel: 0$' "$r/compare.txt" || { echo "kernel: R1 vendor imports missing" >&2; exit 1; }
     grep -q 'IDENTICAL to stock' "$r/compare.txt" || { echo "kernel: device tree differs from the stock R1" >&2; exit 1; }
+    python3 "$k/kctl.py" --extra NOS_EN --extra DRE_EN --extra "Output Full Scale" /stock-r1/module_driver/x1600_hiby_r1_sound_card.ko /stock-r1/module_driver/codec_cs43131.ko -- \
+        "$r/modules/x1600_hiby_r1_sound_card.ko" "$r/modules/codec_cs43131.ko" | sed 's/^check:/check: r1:/'
     python3 "$k/abi.py" check --kernel "$k" --out "$o" --sdk "$sdk/kernel/kernel-4.4.94" --tree "$src" --jobs "$jobs" \
         --need "$o/modules-need.txt" --need "$r/modules-need.txt"
+    for t in $(cat "$k/boards/r1/abi-open.txt"); do
+        cut -f3 "$o/abi/headers.txt" | tr , '\n' | grep -qx "$t" ||
+            { echo "kernel: the R1 open modules pass $t to vendor modules, the ABI check does not list it" >&2; exit 1; }
+    done
+    echo "kernel: r1 open module types in the ABI check: $(paste -sd' ' "$k/boards/r1/abi-open.txt")"
 fi
 mv "$o/xImage.new" "$o/xImage"
 {
@@ -178,6 +203,9 @@ if [[ $level == all ]]; then
         sed -n 's/^check: r1: \([0-9]* vendor modules import .*\)/imports \1/p' "$r/check.txt"
         sed -n 's/^check: r1: set \(.*\)/set \1/p' "$r/check.txt"
         sed 's/^/abi /' "$o/abi/report.txt"
+        for m in "$r"/modules/*.ko; do
+            [[ -f $m ]] && echo "module $(basename "$m") $(md5sum < "$m" | cut -c1-32)"
+        done
     } > "$r/report.txt"
 fi
 echo "kernel: ok"

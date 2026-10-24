@@ -1,0 +1,3 @@
+struct:i2c_board_info
+struct:i2c_client
+struct:kernel_param_ops

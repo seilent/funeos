@@ -1,0 +1,1743 @@
+// SPDX-License-Identifier: GPL-2.0
+#include <linux/delay.h>
+#include <linux/device.h>
+#include <linux/gpio.h>
+#include <linux/i2c.h>
+#include <linux/kernel.h>
+#include <linux/kthread.h>
+#include <linux/ktime.h>
+#include <linux/module.h>
+#include <linux/moduleparam.h>
+#include <linux/mutex.h>
+#include <linux/workqueue.h>
+#include <linux/of_gpio.h>
+#include <linux/reboot.h>
+#include <linux/slab.h>
+#include <linux/string.h>
+#include <sound/pcm_params.h>
+#include <sound/soc.h>
+#include "aic_codec_ops.h"
+
+extern const struct kernel_param_ops param_gpio_ops;
+extern struct i2c_client *i2c_register_device(struct i2c_board_info *info, int busnum);
+
+#define CS43131_DEVID_AB	0x010000
+#define CS43131_CLK_CTL		0x010006
+#define CS43131_PUP_KEY		0x010010
+#define CS43131_ASP_RATE	0x01000b
+#define CS43131_ASP_SIZE	0x01000c
+#define CS43131_POWER		0x020000
+#define CS43131_DSD_VOL_B	0x070000
+#define CS43131_DSD_VOL_A	0x070001
+#define CS43131_DSD_PATH_1	0x070002
+#define CS43131_DSD_PATH_2	0x070004
+#define CS43131_PUP_HOLD		0x080032
+#define CS43131_PCM_FILTER	0x090000
+#define CS43131_HP_CTL		0x080000
+#define CS43131_CLASS_H		0x0b0000
+#define CS43131_DRE_EN		0x0c0001
+#define CS43131_DRE_CFG		0x0c0056
+#define CS43131_PCM_VOL_B	0x090001
+#define CS43131_PCM_VOL_A	0x090002
+#define CS43131_PCM_PATH_1	0x090003
+#define CS43131_HP_DETECT	0x0d0000
+#define CS43131_HP_STATUS	0x0d0001
+#define CS43131_INT_STATUS_1	0x0f0000
+#define CS43131_INT_STATUS_2	0x0f0001
+#define CS43131_INT_STATUS_5	0x0f0004
+
+#define CS43131_PDN_HP		0x10
+#define CS43131_PDN_IFACE	0xe0
+#define CS43131_PDN_DONE	0x01
+#define CS43131_PDN_MS		72
+#define CS43131_FS_GAP_MS	100
+#define CS43131_IFACE_DOWN	0xbe
+#define CS43131_IFACE_UP	0xae
+#define CS43131_PATH_MUTE	0x03
+#define CS43131_DSD_PATH	0xa0
+#define CS43131_DOP_TAIL	0x50
+#define CS43131_DOP_BITSIZE	0x05
+#define CS43131_HPDETECT_ON	0xc0
+#define CS43131_PCM_MUTE_MS	20
+#define CS43131_RAMP_MUTE_MS	130
+#define CS43131_DSD_MUTE_MS	150
+#define CS43131_NOS_MUTE_MS	150
+#define CS43131_ASP_BITS	0xf8
+#define CS43131_DROP_GAP_MS	20
+#define CS43131_REBOOT_MS	300
+
+#define CS43131_REG_END		0xffffff
+#define CS43131_ADDR		0x30
+
+struct cs43131_reg {
+	unsigned int reg;
+	unsigned int val;
+};
+
+struct cs43131_pdata {
+	int reset_gpio;
+	int power_gpio;
+};
+
+struct cs43131_priv {
+	struct cs43131_pdata *pdata;
+	struct mutex reg_mutex;
+	struct snd_pcm_hw_params params;
+	int dop_req;
+	int dsd_en;
+	int dsd_live;
+	int powered;
+	int open;
+	int clocked;
+	int amp_on;
+	int mute_held;
+	int port_on;
+	int lingering;
+	int nos_busy;
+	int szc;
+	int on_rco;
+	int clk_val;
+	int set_valid;
+	unsigned int set_rate;
+	int set_dsd;
+	int set_fam44;
+	int held;
+	int up_due;
+	int asp_due;
+	int mute_ok;
+	int stream_recovered;
+	int failed;
+	int failed_cycled;
+	int shut;
+	int fs_set;
+	int fs_try;
+	ktime_t quiet_at;
+	ktime_t dropped_at;
+};
+
+static int cs43131_i2c_bus_num = -1;
+static int cs43131_pwr_gpio = -1;
+static int cs43131_pwr_en_level = 1;
+static int cs43131_rst_gpio = -1;
+static int cs43131_rst_en_level = 1;
+static int cs43131_mute_gpio = -1;
+static int cs43131_mute_en_level = 1;
+static int cs43131_po_sel_gpio = -1;
+static int cs43131_po_sel_en_level;
+static int codec_trace;
+static int hpdetect_probe;
+static int pcm_szc = 1;
+static int idle_ms;
+static int asp_check;
+static int up_after_start;
+static int dop_cycle;
+static int asp_bits;
+
+module_param(cs43131_i2c_bus_num, int, 0644);
+module_param_cb(cs43131_pwr_gpio, &param_gpio_ops, &cs43131_pwr_gpio, 0644);
+module_param(cs43131_pwr_en_level, int, 0644);
+module_param_cb(cs43131_rst_gpio, &param_gpio_ops, &cs43131_rst_gpio, 0644);
+module_param(cs43131_rst_en_level, int, 0644);
+module_param_cb(cs43131_mute_gpio, &param_gpio_ops, &cs43131_mute_gpio, 0644);
+module_param(cs43131_mute_en_level, int, 0644);
+module_param_cb(cs43131_po_sel_gpio, &param_gpio_ops, &cs43131_po_sel_gpio, 0644);
+module_param(cs43131_po_sel_en_level, int, 0644);
+module_param(codec_trace, int, 0644);
+module_param(hpdetect_probe, int, 0644);
+module_param(pcm_szc, int, 0644);
+module_param(idle_ms, int, 0644);
+module_param(asp_check, int, 0644);
+module_param(up_after_start, int, 0644);
+module_param(dop_cycle, int, 0644);
+module_param(asp_bits, int, 0644);
+
+static int opens;
+static int clean_closes;
+static int recovers;
+static int live_off;
+static int fails;
+static int bad;
+static int gain_timeouts;
+static int fs_want = 3;
+static int fs_latched = 3;
+static int dre_want = 1;
+
+static int cs43131_count_set(const char *val, const struct kernel_param *kp)
+{
+	return -EPERM;
+}
+
+static const struct kernel_param_ops cs43131_count_ops = {
+	.set = cs43131_count_set,
+	.get = param_get_int,
+};
+module_param_cb(opens, &cs43131_count_ops, &opens, 0444);
+module_param_cb(clean_closes, &cs43131_count_ops, &clean_closes, 0444);
+module_param_cb(recovers, &cs43131_count_ops, &recovers, 0444);
+module_param_cb(live_off, &cs43131_count_ops, &live_off, 0444);
+module_param_cb(failed, &cs43131_count_ops, &fails, 0444);
+module_param_cb(bad, &cs43131_count_ops, &bad, 0444);
+module_param_cb(gain_timeouts, &cs43131_count_ops, &gain_timeouts, 0444);
+
+#define cs43131_tr(fmt, ...) \
+	do { if (READ_ONCE(codec_trace)) pr_info("cs43131: " fmt "\n", ##__VA_ARGS__); } while (0)
+
+static struct cs43131_pdata cs43131_data = {
+	.reset_gpio = -1,
+	.power_gpio = -1,
+};
+
+static struct i2c_board_info cs43131_board_info = {
+	I2C_BOARD_INFO("cs43131", CS43131_ADDR),
+	.platform_data = &cs43131_data,
+};
+
+static struct i2c_client *cs43131_i2c_dev;
+static struct i2c_client *this_i2c;
+static struct cs43131_priv *g_cs43131;
+static struct workqueue_struct *cs43131_wq;
+static struct work_struct cs43131_up_work;
+static struct work_struct cs43131_paths_work;
+static struct delayed_work cs43131_idle_work;
+static DEFINE_MUTEX(cs43131_drop_mutex);
+static DEFINE_MUTEX(cs43131_hpd_lock);
+static struct task_struct *cs43131_hpd;
+
+static u8 user_volume_left = 0xff;
+static u8 user_volume_right = 0xff;
+static int vol_dirty_left;
+static int vol_dirty_right;
+static u8 filter_value = 0x02;
+static int nos_enable;
+
+static struct cs43131_reg cs43131_default_regs[] = {
+	{ 0x020052, 0x06 }, { 0x01000b, 0x01 }, { 0x01000c, 0x00 },
+	{ 0x05000a, 0x07 }, { 0x05000b, 0x0f }, { 0x06000a, 0x07 },
+	{ 0x06000b, 0x0f }, { 0x070000, 0xff }, { 0x070001, 0xff },
+	{ 0x070004, 0x02 }, { 0x070006, 0xc0 }, { 0x090000, 0x02 },
+	{ 0x090001, 0xff }, { 0x090002, 0xff }, { 0x090003, 0x93 },
+	{ 0x090004, 0x00 }, { 0x0b0000, 0x06 }, { 0x080000, 0x31 },
+	{ 0x070002, 0xa3 }, { 0x09000a, 0xf0 }, { 0x09000b, 0x0c },
+	{ CS43131_REG_END, 0x00 },
+};
+
+static bool cs43131_live(struct cs43131_priv *c)
+{
+	return c->powered && !c->failed;
+}
+
+static int cs43131_i2c_write(unsigned int reg, u8 val)
+{
+	struct i2c_client *client = this_i2c;
+	u8 buf[5] = { reg >> 16, reg >> 8, reg, 0, val };
+	int ret;
+
+	if (!client || !g_cs43131 || !cs43131_live(g_cs43131))
+		return -ENODEV;
+	{
+		struct i2c_msg msg = { .addr = client->addr, .flags = 0, .len = sizeof(buf), .buf = buf };
+
+		ret = i2c_transfer(client->adapter, &msg, 1);
+	}
+	if (ret == 1)
+		return 0;
+	ret = ret < 0 ? ret : -EIO;
+	printk(KERN_ERR "[CS43131] write %#x = %#x failed: %d\n", reg, val, ret);
+	return ret;
+}
+
+static int cs43131_xfer_read(struct i2c_client *client, unsigned int reg, u8 *val)
+{
+	u8 buf[3];
+	struct i2c_msg msgs[2] = {
+		{ .addr = client->addr, .flags = 0, .len = sizeof(buf), .buf = buf },
+		{ .addr = client->addr, .flags = I2C_M_RD, .len = 1, .buf = val },
+	};
+	int ret;
+
+	buf[0] = reg >> 16;
+	buf[1] = reg >> 8;
+	buf[2] = reg;
+	ret = i2c_transfer(client->adapter, msgs, 2);
+	if (ret == 2)
+		return 0;
+	ret = ret < 0 ? ret : -EIO;
+	return ret;
+}
+
+static int __cs43131_read_reg(unsigned int reg, u8 *val)
+{
+	int ret;
+
+	if (!this_i2c || !g_cs43131 || !cs43131_live(g_cs43131))
+		return -ENODEV;
+	ret = cs43131_xfer_read(this_i2c, reg, val);
+	if (ret)
+		printk(KERN_ERR "[CS43131] read %#x failed: %d\n", reg, ret);
+	return ret;
+}
+
+static int __cs43131_write_array(const struct cs43131_reg *r)
+{
+	int ret = 0;
+
+	for (; r->reg != CS43131_REG_END && !ret; r++)
+		ret = cs43131_i2c_write(r->reg, r->val);
+	return ret;
+}
+
+static void __cs43131_set_reg(unsigned int reg, u8 val)
+{
+	int i;
+
+	for (i = 0; cs43131_default_regs[i].reg != CS43131_REG_END; i++)
+		if (cs43131_default_regs[i].reg == reg)
+			cs43131_default_regs[i].val = val;
+}
+
+static void __cs43131_set_pcm_filter(u8 val)
+{
+	__cs43131_set_reg(CS43131_PCM_FILTER, val);
+	cs43131_i2c_write(CS43131_PCM_FILTER, val);
+}
+
+static u8 cs43131_fs_byte(int v)
+{
+	return (v << 4) | (v == 3);
+}
+
+static u8 cs43131_class_h(int v)
+{
+	return v == 3 ? 0x06 : 0x04;
+}
+
+static void __cs43131_latch_fs(struct cs43131_priv *c)
+{
+	if (fs_want != fs_latched)
+		c->fs_try = 0;
+	fs_latched = fs_want;
+	__cs43131_set_reg(CS43131_HP_CTL, cs43131_fs_byte(fs_latched));
+	__cs43131_set_reg(CS43131_CLASS_H, cs43131_class_h(fs_latched));
+}
+
+static int __cs43131_dre(int en)
+{
+	int ret = cs43131_i2c_write(CS43131_PUP_KEY, 0x99);
+
+	if (en) {
+		ret = ret ?: cs43131_i2c_write(CS43131_DRE_EN, 1);
+		ret = ret ?: cs43131_i2c_write(CS43131_PUP_KEY, 0x00);
+		ret = ret ?: cs43131_i2c_write(CS43131_PUP_KEY, 0x99);
+		ret = ret ?: cs43131_i2c_write(CS43131_DRE_CFG, 0x0f);
+	} else {
+		ret = ret ?: cs43131_i2c_write(CS43131_DRE_EN, 0);
+	}
+	return ret ?: cs43131_i2c_write(CS43131_PUP_KEY, 0x00);
+}
+
+static u8 cs43131_pcm_path(int mute)
+{
+	u8 v = 0x80 | (g_cs43131 && g_cs43131->szc == 2 ? 2 : 1) << 4;
+
+	return mute ? v | CS43131_PATH_MUTE : v;
+}
+
+static int __cs43131_mute_paths(int mute)
+{
+	int ret = cs43131_i2c_write(CS43131_PCM_PATH_1, cs43131_pcm_path(mute));
+	int dsd = cs43131_i2c_write(CS43131_DSD_PATH_1, mute ? CS43131_DSD_PATH | CS43131_PATH_MUTE :
+					CS43131_DSD_PATH);
+
+	return ret ?: dsd;
+}
+
+static int __cs43131_write_vol(int left, u8 vol)
+{
+	int ret = cs43131_i2c_write(left ? CS43131_PCM_VOL_A : CS43131_PCM_VOL_B, vol);
+	int dsd = cs43131_i2c_write(left ? CS43131_DSD_VOL_A : CS43131_DSD_VOL_B, vol);
+
+	return ret ?: dsd;
+}
+
+static void cs43131_pin(int gpio, int level, int on)
+{
+	if (gpio_is_valid(gpio))
+		gpio_set_value(gpio, on ? !!level : !level);
+}
+
+static unsigned int cs43131_pcm_speed(unsigned int rate)
+{
+	switch (rate) {
+	case 32000:
+		return 0;
+	case 48000:
+		return 2;
+	case 88200:
+		return 3;
+	case 96000:
+		return 4;
+	case 176400:
+		return 5;
+	case 192000:
+		return 6;
+	case 352800:
+		return 7;
+	case 384000:
+		return 8;
+	default:
+		return 1;
+	}
+}
+
+static int cs43131_fam44(unsigned int rate)
+{
+	return rate % 11025 == 0;
+}
+
+static int cs43131_nak(int ret)
+{
+	return ret == -ENXIO || ret == -EREMOTEIO;
+}
+
+static void cs43131_bad_update(void)
+{
+	bad = live_off || fails;
+}
+
+static void cs43131_chip_on(struct cs43131_priv *c)
+{
+	s64 gap = ktime_us_delta(ktime_get(), c->dropped_at);
+
+	if (gap < CS43131_DROP_GAP_MS * 1000)
+		usleep_range(CS43131_DROP_GAP_MS * 1000 - gap, CS43131_DROP_GAP_MS * 1000 - gap + 500);
+	cs43131_pin(c->pdata->reset_gpio, cs43131_rst_en_level, 0);
+	cs43131_pin(c->pdata->power_gpio, cs43131_pwr_en_level, 1);
+	msleep(10);
+	cs43131_pin(c->pdata->reset_gpio, cs43131_rst_en_level, 1);
+	msleep(10);
+	c->powered = 1;
+	c->amp_on = 0;
+	c->on_rco = 1;
+	c->clk_val = -1;
+	c->set_valid = 0;
+	c->fs_set = -1;
+	c->up_due = 0;
+	c->mute_ok = 1;
+	cs43131_tr("chip on");
+}
+
+static void cs43131_is5(const char *where)
+{
+	u8 st;
+
+	if (!__cs43131_read_reg(CS43131_INT_STATUS_5, &st))
+		cs43131_tr("is5 %#x%s", st, where);
+}
+
+static int __cs43131_set_clk(struct cs43131_priv *c, int rco)
+{
+	int v = (rco ? 0x02 : 0x00) | 0x04;
+	int ret;
+
+	if (c->clk_val == v)
+		return 0;
+	ret = cs43131_i2c_write(CS43131_CLK_CTL, v);
+	if (ret)
+		return ret;
+	if (rco != c->on_rco || c->clk_val < 0)
+		usleep_range(150, 200);
+	c->clk_val = v;
+	c->on_rco = rco;
+	cs43131_tr("clk %#x", v);
+	if (!rco && !c->held) {
+		printk(KERN_ERR "[CS43131] invariant: direct MCLK without the hold\n");
+		cs43131_tr("invariant direct without hold");
+	}
+	return 0;
+}
+
+static int __cs43131_hp_up(void)
+{
+	int ret, restore;
+
+	ret = cs43131_i2c_write(CS43131_PUP_KEY, 0x99);
+	ret = ret ?: cs43131_i2c_write(CS43131_PUP_HOLD, 0x20);
+	cs43131_tr("PWDN_CTL write %#x by %pS", CS43131_IFACE_DOWN, __builtin_return_address(0));
+	ret = ret ?: cs43131_i2c_write(CS43131_POWER, CS43131_IFACE_DOWN);
+	cs43131_tr("PWDN_CTL write %#x by %pS", CS43131_IFACE_UP, __builtin_return_address(0));
+	ret = ret ?: cs43131_i2c_write(CS43131_POWER, CS43131_IFACE_UP);
+	usleep_range(12000, 13000);
+	restore = cs43131_i2c_write(CS43131_PUP_HOLD, 0x00);
+	restore = cs43131_i2c_write(CS43131_PUP_KEY, 0x00) ?: restore;
+	if (ret || restore)
+		printk(KERN_ERR "[CS43131] power up failed: %d\n", ret ?: restore);
+	return ret ?: restore;
+}
+
+static int __cs43131_pdn_hp(s64 *us)
+{
+	u8 st;
+	int done = 0;
+	ktime_t t0;
+
+	__cs43131_read_reg(CS43131_INT_STATUS_1, &st);
+	cs43131_tr("PWDN_CTL write %#x by %pS", CS43131_IFACE_DOWN, __builtin_return_address(0));
+	if (cs43131_i2c_write(CS43131_POWER, CS43131_IFACE_DOWN))
+		return -EIO;
+	t0 = ktime_get();
+	for (;;) {
+		if (!__cs43131_read_reg(CS43131_INT_STATUS_1, &st) && st & CS43131_PDN_DONE) {
+			done = 1;
+			break;
+		}
+		if (ktime_us_delta(ktime_get(), t0) > CS43131_PDN_MS * 1000)
+			break;
+		usleep_range(1000, 2000);
+	}
+	*us = ktime_us_delta(ktime_get(), t0);
+	return done;
+}
+
+static int __cs43131_hp_down(struct cs43131_priv *c)
+{
+	s64 us = 0;
+	int done;
+
+	if (!c->amp_on)
+		return 0;
+	__cs43131_mute_paths(1);
+	done = __cs43131_pdn_hp(&us);
+	if (done < 0)
+		return done;
+	if (done)
+		cs43131_i2c_write(CS43131_POWER, CS43131_IFACE_DOWN | CS43131_PDN_IFACE);
+	else
+		printk(KERN_ERR "[CS43131] power down timed out\n");
+	c->amp_on = 0;
+	cs43131_tr("hp down %lld us, done %d", us, done);
+	return done;
+}
+
+static int __cs43131_format_regs(struct cs43131_priv *c, unsigned int rate)
+{
+	int ret;
+
+	if (c->dsd_en) {
+		ret = cs43131_i2c_write(CS43131_DSD_PATH_2, CS43131_DOP_TAIL | (rate == 352800 ? 1 : 0) << 2);
+		ret = ret ?: cs43131_i2c_write(CS43131_ASP_RATE, cs43131_pcm_speed(rate));
+		ret = ret ?: cs43131_i2c_write(CS43131_ASP_SIZE, CS43131_DOP_BITSIZE);
+	} else {
+		ret = cs43131_i2c_write(CS43131_ASP_RATE, cs43131_pcm_speed(rate));
+		ret = ret ?: cs43131_i2c_write(CS43131_ASP_SIZE, 0x00);
+		ret = ret ?: cs43131_i2c_write(CS43131_DSD_PATH_2, 0x02);
+	}
+	ret = ret ?: __cs43131_dre(dre_want);
+	if (!ret)
+		ret = __cs43131_write_vol(1, user_volume_left);
+	vol_dirty_left = !!ret;
+	if (!ret)
+		ret = __cs43131_write_vol(0, user_volume_right);
+	vol_dirty_right = !!ret;
+	c->dsd_live = c->dsd_en;
+	return ret;
+}
+
+static void __cs43131_set_record(struct cs43131_priv *c, unsigned int rate)
+{
+	c->set_valid = 1;
+	c->set_rate = rate;
+	c->set_dsd = c->dsd_en;
+	c->set_fam44 = cs43131_fam44(rate);
+}
+
+static int __cs43131_take_hold(struct cs43131_priv *c)
+{
+	if (c->held)
+		return 0;
+	mutex_unlock(&c->reg_mutex);
+	aic_mclk_hold();
+	if (!(aic_mclk_state() & 1))
+		printk(KERN_ERR "[CS43131] invariant: hold not taken\n");
+	mutex_lock(&c->reg_mutex);
+	c->held = 1;
+	return c->powered && !c->shut ? 0 : -ENODEV;
+}
+
+static int __cs43131_fresh(struct cs43131_priv *c, unsigned int rate)
+{
+	int ret;
+
+	__cs43131_set_reg(CS43131_PCM_PATH_1, cs43131_pcm_path(1));
+	ret = __cs43131_set_clk(c, 1);
+	ret = ret ?: __cs43131_write_array(cs43131_default_regs);
+	ret = ret ?: __cs43131_format_regs(c, rate);
+	ret = ret ?: __cs43131_take_hold(c);
+	ret = ret ?: __cs43131_set_clk(c, 0);
+	if (ret) {
+		c->set_valid = 0;
+		c->fs_set = -1;
+		return ret;
+	}
+	__cs43131_set_record(c, rate);
+	c->fs_set = fs_latched;
+	if (READ_ONCE(up_after_start)) {
+		ret = cs43131_i2c_write(CS43131_POWER, CS43131_IFACE_DOWN);
+		c->up_due = !ret;
+		return ret;
+	}
+	ret = cs43131_i2c_write(CS43131_POWER, CS43131_IFACE_DOWN);
+	ret = ret ?: __cs43131_hp_up();
+	if (!ret) {
+		c->amp_on = 1;
+		cs43131_tr("amp up");
+	}
+	return ret;
+}
+
+static int __cs43131_narrow(struct cs43131_priv *c, unsigned int rate)
+{
+	int ret = __cs43131_mute_paths(1);
+
+	ret = ret ?: __cs43131_format_regs(c, rate);
+	if (!ret) {
+		cs43131_tr("table live %u to %u", c->set_rate, rate);
+		__cs43131_set_record(c, rate);
+	}
+	return ret;
+}
+
+static int __cs43131_devid(void)
+{
+	u8 id[3];
+	int i, ret = -ENODEV, try;
+
+	if (!this_i2c)
+		return -ENODEV;
+	for (try = 0; try < 2; try++) {
+		for (i = 0, ret = 0; i < 3 && !ret; i++)
+			ret = cs43131_xfer_read(this_i2c, CS43131_DEVID_AB + i, &id[i]);
+		if (!ret)
+			return id[0] == 0x43 && id[1] == 0x13 && (id[2] & 0xf0) == 0x10 ? 0 : -ENODEV;
+		if (cs43131_nak(ret))
+			return ret;
+	}
+	return ret;
+}
+
+static int __cs43131_recover(struct cs43131_priv *c, const char *why, unsigned int rate)
+{
+	int ret;
+
+	recovers++;
+	c->stream_recovered = 1;
+	printk(KERN_ERR "[CS43131] recover %s\n", why);
+	cs43131_tr("recover %s", why);
+	if (!cs43131_nak(__cs43131_devid()))
+		__cs43131_hp_down(c);
+	cs43131_pin(c->pdata->reset_gpio, cs43131_rst_en_level, 0);
+	usleep_range(2000, 2500);
+	cs43131_pin(c->pdata->reset_gpio, cs43131_rst_en_level, 1);
+	usleep_range(1500, 2000);
+	c->amp_on = 0;
+	c->on_rco = 1;
+	c->clk_val = -1;
+	c->set_valid = 0;
+	c->fs_set = -1;
+	c->up_due = 0;
+	if (recovers >= 3 && !live_off) {
+		live_off = 1;
+		cs43131_tr("live reload off");
+	}
+	ret = __cs43131_devid();
+	if (ret) {
+		c->failed = 1;
+		fails++;
+		printk(KERN_ERR "[CS43131] chip failed after reset: %d\n", ret);
+	}
+	cs43131_bad_update();
+	return ret ?: __cs43131_fresh(c, rate);
+}
+
+static int __cs43131_drop_chip(struct cs43131_priv *c, int forced, const char *why)
+{
+	if (!c->powered || (!forced && c->open))
+		return 0;
+	if (!c->failed)
+		__cs43131_hp_down(c);
+	cs43131_pin(c->pdata->reset_gpio, cs43131_rst_en_level, 0);
+	c->powered = 0;
+	c->amp_on = 0;
+	c->set_valid = 0;
+	c->fs_set = -1;
+	c->up_due = 0;
+	c->held = 0;
+	if (c->failed && !c->failed_cycled) {
+		c->failed = 0;
+		c->failed_cycled = 1;
+	}
+	cs43131_tr("drop %s", why);
+	return 1;
+}
+
+static void cs43131_drop_pins(struct cs43131_priv *c, int trylock)
+{
+	if (aic_mclk_park(trylock)) {
+		printk(KERN_ERR "[CS43131] mclk busy, PB02 kept\n");
+		cs43131_tr("mclk busy, pb02 kept");
+		return;
+	}
+	if (!(aic_mclk_state() & 2)) {
+		printk(KERN_ERR "[CS43131] invariant: PB02 0 with MCLK not parked\n");
+		cs43131_tr("invariant pb02 0 not parked");
+	}
+	cs43131_pin(c->pdata->power_gpio, cs43131_pwr_en_level, 0);
+	c->dropped_at = ktime_get();
+}
+
+static void cs43131_drop(struct cs43131_priv *c, int forced, const char *why)
+{
+	int dropped;
+
+	mutex_lock(&c->reg_mutex);
+	dropped = __cs43131_drop_chip(c, forced, why);
+	mutex_unlock(&c->reg_mutex);
+	if (dropped)
+		cs43131_drop_pins(c, 0);
+}
+
+static void cs43131_idle_fn(struct work_struct *work)
+{
+	struct cs43131_priv *c = g_cs43131;
+
+	if (!c)
+		return;
+	mutex_lock(&cs43131_drop_mutex);
+	cs43131_drop(c, 0, "idle");
+	mutex_unlock(&cs43131_drop_mutex);
+}
+
+static void cs43131_idle_arm(struct cs43131_priv *c)
+{
+	int ms = READ_ONCE(idle_ms);
+
+	if (ms > 0 && c->powered && !c->open)
+		mod_delayed_work(cs43131_wq, &cs43131_idle_work, msecs_to_jiffies(ms));
+}
+
+static int cs43131_hpd_fn(void *data)
+{
+	struct cs43131_priv *c = data;
+	u8 st, last = 0xff;
+	int ret;
+
+	do {
+		mutex_lock(&c->reg_mutex);
+		ret = __cs43131_read_reg(CS43131_HP_STATUS, &st);
+		mutex_unlock(&c->reg_mutex);
+		if (!ret && st != last) {
+			cs43131_tr("hp status %#x at %llu ns", st, ktime_get_ns());
+			last = st;
+		}
+		usleep_range(2000, 2100);
+	} while (!kthread_should_stop());
+	return 0;
+}
+
+static void cs43131_hpd_start(struct cs43131_priv *c)
+{
+	struct task_struct *t;
+	int ret;
+
+	if (!READ_ONCE(hpdetect_probe))
+		return;
+	mutex_lock(&cs43131_hpd_lock);
+	if (!cs43131_hpd) {
+		mutex_lock(&c->reg_mutex);
+		ret = cs43131_i2c_write(CS43131_HP_DETECT, CS43131_HPDETECT_ON);
+		mutex_unlock(&c->reg_mutex);
+		t = ret ? NULL : kthread_run(cs43131_hpd_fn, c, "cs43131-hpd");
+		if (t && !IS_ERR(t))
+			cs43131_hpd = t;
+	}
+	mutex_unlock(&cs43131_hpd_lock);
+}
+
+static void cs43131_hpd_stop(void)
+{
+	mutex_lock(&cs43131_hpd_lock);
+	if (cs43131_hpd) {
+		kthread_stop(cs43131_hpd);
+		cs43131_hpd = NULL;
+	}
+	mutex_unlock(&cs43131_hpd_lock);
+}
+
+static void cs43131_op_clock_on(void)
+{
+	struct cs43131_priv *c = g_cs43131;
+
+	if (!c)
+		return;
+	mutex_lock(&c->reg_mutex);
+	c->clocked = 1;
+	mutex_unlock(&c->reg_mutex);
+	cs43131_hpd_start(c);
+}
+
+static void cs43131_op_mute(void)
+{
+	struct cs43131_priv *c = g_cs43131;
+
+	if (!c)
+		return;
+	cancel_work_sync(&cs43131_paths_work);
+	mutex_lock(&c->reg_mutex);
+	if (c->powered)
+		__cs43131_mute_paths(1);
+	c->lingering = 1;
+	cs43131_tr("linger start");
+	mutex_unlock(&c->reg_mutex);
+}
+
+static void cs43131_amp_up_work(struct work_struct *work)
+{
+	struct cs43131_priv *c = g_cs43131;
+
+	if (!c)
+		return;
+	mutex_lock(&c->reg_mutex);
+	if (c->up_due && c->powered && c->clocked && !c->amp_on && !__cs43131_hp_up()) {
+		c->amp_on = 1;
+		c->up_due = 0;
+		cs43131_tr("amp up after start");
+	}
+	mutex_unlock(&c->reg_mutex);
+}
+
+static void cs43131_op_wake(void)
+{
+	queue_work(cs43131_wq, &cs43131_up_work);
+}
+
+static int __cs43131_asp_read(struct cs43131_priv *c, u8 *st)
+{
+	int ret;
+
+	mutex_unlock(&c->reg_mutex);
+	msleep(*st ? 10 : 20);
+	mutex_lock(&c->reg_mutex);
+	ret = __cs43131_read_reg(CS43131_INT_STATUS_2, st);
+	return ret ? 0 : *st & READ_ONCE(asp_bits) & CS43131_ASP_BITS;
+}
+
+static void cs43131_open_paths_work(struct work_struct *work)
+{
+	struct cs43131_priv *c = g_cs43131;
+	u8 a = 0, b;
+	int check, rec = 0;
+
+	if (!c)
+		return;
+	mutex_lock(&c->reg_mutex);
+	check = c->asp_due;
+	c->asp_due = 0;
+	if (check && READ_ONCE(asp_check)) {
+		check = 0;
+		if (__cs43131_asp_read(c, &a)) {
+			b = a;
+			rec = __cs43131_asp_read(c, &b) & a;
+		}
+	}
+	if (!rec && c->powered && c->clocked && c->amp_on && !c->mute_held && !c->nos_busy) {
+		cs43131_is5(" at unmute");
+		__cs43131_mute_paths(0);
+		cs43131_tr("%s", c->lingering ? "resume, unmute" : "unmute");
+	} else if (c->mute_held) {
+		cs43131_tr("mute held");
+	}
+	if (check && !__cs43131_read_reg(CS43131_INT_STATUS_2, &a))
+		cs43131_tr("asp %#x", a);
+	c->lingering = 0;
+	mutex_unlock(&c->reg_mutex);
+	if (!rec)
+		return;
+	mutex_lock(&cs43131_drop_mutex);
+	mutex_lock(&c->reg_mutex);
+	if (c->open && c->powered && !c->failed)
+		__cs43131_recover(c, "asp", params_rate(&c->params));
+	mutex_unlock(&c->reg_mutex);
+	mutex_unlock(&cs43131_drop_mutex);
+	queue_work(cs43131_wq, &cs43131_up_work);
+	queue_work(cs43131_wq, &cs43131_paths_work);
+}
+
+static void cs43131_op_unmute(void)
+{
+	queue_work(cs43131_wq, &cs43131_paths_work);
+}
+
+static void __cs43131_quiet(struct cs43131_priv *c)
+{
+	c->clocked = 0;
+	if (c->powered && c->amp_on) {
+		c->mute_ok = !__cs43131_mute_paths(1);
+		msleep(c->dsd_live ? CS43131_DSD_MUTE_MS :
+		       c->szc == 2 ? CS43131_RAMP_MUTE_MS : CS43131_PCM_MUTE_MS);
+		if (live_off)
+			__cs43131_hp_down(c);
+		else
+			cs43131_tr("quiet, hp live");
+		c->quiet_at = ktime_get();
+	}
+	if (c->lingering)
+		cs43131_tr("end");
+	c->lingering = 0;
+}
+
+static void cs43131_op_quiet(void)
+{
+	struct cs43131_priv *c = g_cs43131;
+
+	if (!c)
+		return;
+	cs43131_hpd_stop();
+	cancel_work_sync(&cs43131_up_work);
+	cancel_work_sync(&cs43131_paths_work);
+	mutex_lock(&c->reg_mutex);
+	__cs43131_quiet(c);
+	mutex_unlock(&c->reg_mutex);
+}
+
+static bool cs43131_op_linger_ok(void)
+{
+	struct cs43131_priv *c = g_cs43131;
+	bool ok;
+
+	if (!c)
+		return false;
+	mutex_lock(&c->reg_mutex);
+	ok = !c->dsd_live;
+	cs43131_tr("linger_ok %d", ok);
+	mutex_unlock(&c->reg_mutex);
+	return ok;
+}
+
+static const struct aic_codec_ops cs43131_ops = {
+	.clock_on = cs43131_op_clock_on,
+	.mute = cs43131_op_mute,
+	.unmute = cs43131_op_unmute,
+	.wake = cs43131_op_wake,
+	.quiet = cs43131_op_quiet,
+	.linger_ok = cs43131_op_linger_ok,
+};
+
+int cs43131_port_power(int on)
+{
+	struct cs43131_priv *c = g_cs43131;
+	int drop = 0;
+
+	if (!c)
+		return 0;
+	mutex_lock(&cs43131_drop_mutex);
+	mutex_lock(&c->reg_mutex);
+	c->port_on = on;
+	if (on && !c->powered && !c->shut) {
+		cs43131_chip_on(c);
+		cs43131_idle_arm(c);
+	} else if (!on && c->powered && !c->open) {
+		drop = 1;
+	}
+	mutex_unlock(&c->reg_mutex);
+	if (drop)
+		cs43131_drop(c, 0, "port");
+	mutex_unlock(&cs43131_drop_mutex);
+	return 0;
+}
+EXPORT_SYMBOL(cs43131_port_power);
+
+static int cs43131_dummy_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	return 0;
+}
+
+static int cs43131_vol_left_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] = user_volume_left;
+	return 0;
+}
+
+static int cs43131_vol_right_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] = user_volume_right;
+	return 0;
+}
+
+static int cs43131_vol_left_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	struct cs43131_priv *c = g_cs43131;
+	long v = clamp_t(long, ucontrol->value.integer.value[0], 0, 255);
+	int ret = 0;
+
+	mutex_lock(&c->reg_mutex);
+	if (v != user_volume_left || vol_dirty_left) {
+		user_volume_left = v;
+		ret = __cs43131_write_vol(1, v);
+		vol_dirty_left = !!ret;
+		if (ret && c->powered)
+			__cs43131_mute_paths(1);
+		else
+			ret = 0;
+	}
+	mutex_unlock(&c->reg_mutex);
+	return ret;
+}
+
+static int cs43131_vol_right_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	struct cs43131_priv *c = g_cs43131;
+	long v = clamp_t(long, ucontrol->value.integer.value[0], 0, 255);
+	int ret = 0;
+
+	mutex_lock(&c->reg_mutex);
+	if (v != user_volume_right || vol_dirty_right) {
+		user_volume_right = v;
+		ret = __cs43131_write_vol(0, v);
+		vol_dirty_right = !!ret;
+		if (ret && c->powered)
+			__cs43131_mute_paths(1);
+		else
+			ret = 0;
+	}
+	mutex_unlock(&c->reg_mutex);
+	return ret;
+}
+
+static int cs43131_mute_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] = g_cs43131->mute_held;
+	return 0;
+}
+
+static int cs43131_mute_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	struct cs43131_priv *c = g_cs43131;
+	int on = !!ucontrol->value.integer.value[0];
+
+	mutex_lock(&c->reg_mutex);
+	c->mute_held = on;
+	if (on && c->powered) {
+		__cs43131_mute_paths(1);
+		cs43131_tr("mute held");
+	} else if (!on && c->amp_on && c->clocked && !c->lingering && !c->nos_busy) {
+		__cs43131_mute_paths(0);
+	}
+	mutex_unlock(&c->reg_mutex);
+	return 0;
+}
+
+static int cs43131_digital_filter_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	unsigned long v = ucontrol->value.integer.value[0];
+
+	if (v >= 4)
+		v = 0;
+	mutex_lock(&g_cs43131->reg_mutex);
+	filter_value = (v << 6) | 0x02;
+	if (!nos_enable)
+		__cs43131_set_pcm_filter(filter_value);
+	mutex_unlock(&g_cs43131->reg_mutex);
+	return 0;
+}
+
+static int cs43131_soft_mute_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	return 0;
+}
+
+static int cs43131_nos_en_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] = nos_enable;
+	return 0;
+}
+
+static int cs43131_nos_en_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	struct cs43131_priv *c = g_cs43131;
+	unsigned long v = ucontrol->value.integer.value[0];
+	int live;
+
+	if (v >= 2)
+		v = 0;
+	mutex_lock(&c->reg_mutex);
+	live = c->powered && c->amp_on && c->clocked && !c->mute_held && !c->lingering;
+	if (live) {
+		c->nos_busy = 1;
+		__cs43131_mute_paths(1);
+	}
+	mutex_unlock(&c->reg_mutex);
+	if (live)
+		msleep(CS43131_NOS_MUTE_MS);
+	mutex_lock(&c->reg_mutex);
+	__cs43131_set_pcm_filter(v ? 0x22 : filter_value);
+	nos_enable = v;
+	if (live) {
+		c->nos_busy = 0;
+		if (c->amp_on && c->clocked && !c->mute_held && !c->lingering)
+			__cs43131_mute_paths(0);
+	}
+	mutex_unlock(&c->reg_mutex);
+	return 0;
+}
+
+static int cs43131_dop_req_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	int v = !!ucontrol->value.integer.value[0];
+
+	mutex_lock(&g_cs43131->reg_mutex);
+	g_cs43131->dop_req = v;
+	mutex_unlock(&g_cs43131->reg_mutex);
+	return 0;
+}
+
+static int cs43131_fs_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] = fs_want;
+	return 0;
+}
+
+static int cs43131_fs_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	long v = ucontrol->value.integer.value[0];
+
+	if (v < 0 || v > 3 || v == 2)
+		return -EINVAL;
+	mutex_lock(&g_cs43131->reg_mutex);
+	fs_want = v;
+	mutex_unlock(&g_cs43131->reg_mutex);
+	return 0;
+}
+
+static int cs43131_dre_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	ucontrol->value.integer.value[0] = dre_want;
+	return 0;
+}
+
+static int cs43131_dre_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	struct cs43131_priv *c = g_cs43131;
+	int v = !!ucontrol->value.integer.value[0];
+
+	mutex_lock(&c->reg_mutex);
+	dre_want = v;
+	if (c->powered && !c->shut && !c->failed && __cs43131_dre(v))
+		printk(KERN_ERR "[CS43131] dre write failed\n");
+	mutex_unlock(&c->reg_mutex);
+	return 0;
+}
+
+static const struct snd_kcontrol_new cs43131_snd_controls[] = {
+	SOC_SINGLE_EXT("Left Playback Volume", 0, 0, 255, 0, cs43131_vol_left_get, cs43131_vol_left_put),
+	SOC_SINGLE_EXT("Right Playback Volume", 0, 0, 255, 0, cs43131_vol_right_get, cs43131_vol_right_put),
+	SOC_SINGLE_EXT("Mute Output", 0, 0, 1, 0, cs43131_mute_get, cs43131_mute_put),
+	SOC_SINGLE_EXT("Digital Filter", 0, 0, 4, 0, cs43131_dummy_get, cs43131_digital_filter_put),
+	SOC_SINGLE_EXT("NOS_EN", 0, 0, 1, 0, cs43131_nos_en_get, cs43131_nos_en_put),
+	SOC_SINGLE_EXT("Soft Mute", 0, 0, 1, 0, cs43131_dummy_get, cs43131_soft_mute_put),
+	SOC_SINGLE_EXT("DOP_EN", 0, 0, 1, 0, cs43131_dummy_get, cs43131_dop_req_put),
+	SOC_SINGLE_EXT("DRE_EN", 0, 0, 1, 0, cs43131_dre_get, cs43131_dre_put),
+	SOC_SINGLE_EXT("Output Full Scale", 0, 0, 3, 0, cs43131_fs_get, cs43131_fs_put),
+};
+
+static int cs43131_dai_hw_params(struct snd_pcm_substream *substream, struct snd_pcm_hw_params *params,
+				 struct snd_soc_dai *dai)
+{
+	struct cs43131_priv *c = g_cs43131;
+	unsigned int rate = params_rate(params);
+	int fam44 = cs43131_fam44(rate), famchg;
+
+	mutex_lock(&c->reg_mutex);
+	if (c->dop_req && rate > 352800) {
+		mutex_unlock(&c->reg_mutex);
+		return -EINVAL;
+	}
+	memcpy(&c->params, params, sizeof(*params));
+	c->dsd_en = c->dop_req && (rate == 176400 || rate == 352800);
+	cs43131_tr("dsd_en %d at %u", c->dsd_en, rate);
+	famchg = c->amp_on && c->set_valid && fam44 != c->set_fam44;
+	if (c->amp_on && c->set_valid && READ_ONCE(dop_cycle) && c->dsd_en != c->set_dsd)
+		__cs43131_hp_down(c);
+	if (famchg) {
+		__cs43131_mute_paths(1);
+		cs43131_tr("family front");
+	}
+	mutex_unlock(&c->reg_mutex);
+	return 0;
+}
+
+static int cs43131_dai_startup(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
+{
+	struct cs43131_priv *c = snd_soc_codec_get_drvdata(dai->codec);
+	int ret = 0;
+
+	cancel_delayed_work_sync(&cs43131_idle_work);
+	mutex_lock(&cs43131_drop_mutex);
+	mutex_lock(&c->reg_mutex);
+	if (c->shut) {
+		ret = -ENODEV;
+	} else {
+		if (!c->powered)
+			cs43131_chip_on(c);
+		c->open = 1;
+		c->stream_recovered = 0;
+		__cs43131_latch_fs(c);
+		opens++;
+	}
+	mutex_unlock(&c->reg_mutex);
+	mutex_unlock(&cs43131_drop_mutex);
+	return ret;
+}
+
+static void cs43131_dai_shutdown(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
+{
+	struct cs43131_priv *c = snd_soc_codec_get_drvdata(dai->codec);
+	int drop = 0;
+	u8 st;
+
+	cs43131_hpd_stop();
+	cancel_work_sync(&cs43131_up_work);
+	cancel_work_sync(&cs43131_paths_work);
+	mutex_lock(&cs43131_drop_mutex);
+	mutex_lock(&c->reg_mutex);
+	c->open = 0;
+	c->clocked = 0;
+	c->up_due = 0;
+	c->asp_due = 0;
+	if (c->powered && !c->failed && c->mute_ok && !c->stream_recovered &&
+	    !__cs43131_read_reg(CS43131_INT_STATUS_1, &st) && !__cs43131_read_reg(CS43131_DEVID_AB, &st))
+		clean_closes++;
+	c->stream_recovered = 0;
+	if (c->failed && !c->failed_cycled) {
+		recovers++;
+		cs43131_tr("recover power");
+		drop = 2;
+	} else if (!c->port_on) {
+		drop = 1;
+	}
+	mutex_unlock(&c->reg_mutex);
+	if (drop)
+		cs43131_drop(c, drop == 2, drop == 2 ? "failed" : "port");
+	else
+		cs43131_idle_arm(c);
+	mutex_unlock(&cs43131_drop_mutex);
+}
+
+static int __cs43131_gain(struct cs43131_priv *c, unsigned int rate)
+{
+	s64 gap = ktime_ms_delta(ktime_get(), c->quiet_at), us = 0;
+	u8 hp, ch, pw;
+	int done, ret;
+
+	__cs43131_mute_paths(1);
+	if (gap < CS43131_FS_GAP_MS) {
+		mutex_unlock(&c->reg_mutex);
+		msleep(CS43131_FS_GAP_MS - gap);
+		mutex_lock(&c->reg_mutex);
+		if (c->shut || c->failed)
+			return 1;
+		if (!c->powered || !c->amp_on)
+			return 2;
+		gap = ktime_ms_delta(ktime_get(), c->quiet_at);
+	}
+	cs43131_tr("gain gap %lld ms", gap);
+	done = __cs43131_pdn_hp(&us);
+	if (done < 0)
+		return done;
+	cs43131_tr("gain pdn %lld us, done %d", us, done);
+	if (!done) {
+		gain_timeouts++;
+		printk(KERN_ERR "[CS43131] gain step: PDN_DONE timed out\n");
+	}
+	ret = cs43131_i2c_write(CS43131_CLASS_H, cs43131_class_h(fs_latched));
+	ret = ret ?: cs43131_i2c_write(CS43131_HP_CTL, cs43131_fs_byte(fs_latched));
+	if (!ret && (!c->set_valid || c->set_rate != rate || c->set_dsd != c->dsd_en)) {
+		ret = __cs43131_narrow(c, rate);
+	} else if (!ret) {
+		ret = __cs43131_dre(dre_want);
+		c->dsd_live = c->dsd_en;
+	}
+	ret = ret ?: __cs43131_hp_up();
+	if (ret)
+		return ret;
+	if (__cs43131_read_reg(CS43131_HP_CTL, &hp) || __cs43131_read_reg(CS43131_CLASS_H, &ch) ||
+	    __cs43131_read_reg(CS43131_POWER, &pw))
+		return -EIO;
+	cs43131_tr("gain fs %d: %#x %#x power %#x", fs_latched, hp, ch, pw);
+	if (hp == cs43131_fs_byte(fs_latched) && ch == cs43131_class_h(fs_latched) && pw == CS43131_IFACE_UP) {
+		c->fs_set = fs_latched;
+	} else if (++c->fs_try < 2) {
+		printk(KERN_ERR "[CS43131] gain readback %#x %#x %#x\n", hp, ch, pw);
+	} else {
+		printk(KERN_ERR "[CS43131] gain stuck at %d\n", fs_latched);
+		c->fs_set = fs_latched;
+	}
+	return 0;
+}
+
+static int cs43131_dai_prepare(struct snd_pcm_substream *substream, struct snd_soc_dai *dai)
+{
+	struct cs43131_priv *c = g_cs43131;
+	unsigned int rate;
+	u8 st;
+	int ret, reload = 0;
+
+	cancel_work_sync(&cs43131_up_work);
+	cancel_work_sync(&cs43131_paths_work);
+	mutex_lock(&cs43131_drop_mutex);
+	mutex_lock(&c->reg_mutex);
+	c->szc = READ_ONCE(pcm_szc) == 2 ? 2 : 1;
+	rate = params_rate(&c->params);
+	c->asp_due = 0;
+	if (c->shut)
+		goto out;
+	if (c->open && !c->powered)
+		cs43131_chip_on(c);
+	if (c->failed)
+		goto out;
+	if (__cs43131_devid()) {
+		__cs43131_recover(c, "devid", rate);
+		goto clear;
+	}
+	if (c->amp_on && c->fs_set != fs_latched) {
+		ret = __cs43131_gain(c, rate);
+		if (ret == 1)
+			goto out;
+		if (ret < 0) {
+			__cs43131_recover(c, "write", rate);
+			goto clear;
+		}
+		if (!ret) {
+			reload = 1;
+			goto power;
+		}
+	}
+	if (!c->amp_on) {
+		ret = __cs43131_fresh(c, rate);
+		reload = 1;
+	} else if (!c->set_valid || c->set_rate != rate || c->set_dsd != c->dsd_en) {
+		ret = __cs43131_narrow(c, rate);
+		reload = 1;
+	} else {
+		ret = __cs43131_mute_paths(1);
+		ret = ret ?: __cs43131_dre(dre_want);
+		c->dsd_live = c->dsd_en;
+		cs43131_tr("table skipped");
+	}
+	if (ret) {
+		__cs43131_recover(c, "write", rate);
+		goto clear;
+	}
+power:
+	if (__cs43131_read_reg(CS43131_POWER, &st) || st != (c->amp_on ? CS43131_IFACE_UP : CS43131_IFACE_DOWN)) {
+		__cs43131_recover(c, "power", rate);
+		goto clear;
+	}
+	c->asp_due = reload;
+clear:
+	__cs43131_read_reg(CS43131_INT_STATUS_1, &st);
+	__cs43131_read_reg(CS43131_INT_STATUS_2, &st);
+	__cs43131_read_reg(CS43131_INT_STATUS_5, &st);
+out:
+	mutex_unlock(&c->reg_mutex);
+	mutex_unlock(&cs43131_drop_mutex);
+	return 0;
+}
+
+static int cs43131_dai_set_sysclk(struct snd_soc_dai *dai, int clk_id, unsigned int freq, int dir)
+{
+	return 0;
+}
+
+static int cs43131_dai_set_fmt(struct snd_soc_dai *dai, unsigned int fmt)
+{
+	return 0;
+}
+
+static int cs43131_dai_digital_mute(struct snd_soc_dai *dai, int mute)
+{
+	return 0;
+}
+
+static int cs43131_dai_trigger(struct snd_pcm_substream *substream, int cmd, struct snd_soc_dai *dai)
+{
+	return 0;
+}
+
+static const struct snd_soc_dai_ops cs43131_dai_drv_ops = {
+	.set_sysclk = cs43131_dai_set_sysclk,
+	.set_fmt = cs43131_dai_set_fmt,
+	.digital_mute = cs43131_dai_digital_mute,
+	.startup = cs43131_dai_startup,
+	.shutdown = cs43131_dai_shutdown,
+	.hw_params = cs43131_dai_hw_params,
+	.prepare = cs43131_dai_prepare,
+	.trigger = cs43131_dai_trigger,
+};
+
+#define CS43131_RATES	(SNDRV_PCM_RATE_44100 | SNDRV_PCM_RATE_48000 | SNDRV_PCM_RATE_88200 | \
+			 SNDRV_PCM_RATE_96000 | SNDRV_PCM_RATE_176400 | SNDRV_PCM_RATE_192000 | \
+			 SNDRV_PCM_RATE_352800 | SNDRV_PCM_RATE_384000)
+
+static struct snd_soc_dai_driver cs43131_dai_drv = {
+	.name = "cs43131-hifi",
+	.ops = &cs43131_dai_drv_ops,
+	.playback = {
+		.stream_name = "Playback",
+		.formats = SNDRV_PCM_FMTBIT_S16_LE | SNDRV_PCM_FMTBIT_S24_LE | SNDRV_PCM_FMTBIT_S32_LE,
+		.rates = CS43131_RATES,
+		.channels_min = 1,
+		.channels_max = 2,
+	},
+};
+
+static int cs43131_codec_probe(struct snd_soc_codec *codec)
+{
+	return 0;
+}
+
+static int cs43131_codec_remove(struct snd_soc_codec *codec)
+{
+	return 0;
+}
+
+static int cs43131_codec_suspend(struct snd_soc_codec *codec)
+{
+	struct cs43131_priv *c = g_cs43131;
+
+	if (!c)
+		return 0;
+	cancel_delayed_work_sync(&cs43131_idle_work);
+	mutex_lock(&cs43131_drop_mutex);
+	cs43131_drop(c, 1, "suspend");
+	mutex_unlock(&cs43131_drop_mutex);
+	cs43131_tr("codec suspend drop");
+	return 0;
+}
+
+static int cs43131_codec_resume(struct snd_soc_codec *codec)
+{
+	return 0;
+}
+
+static int cs43131_codec_set_bias_level(struct snd_soc_codec *codec, enum snd_soc_bias_level level)
+{
+	return 0;
+}
+
+static struct snd_soc_codec_driver cs43131_codec_drv = {
+	.probe = cs43131_codec_probe,
+	.remove = cs43131_codec_remove,
+	.suspend = cs43131_codec_suspend,
+	.resume = cs43131_codec_resume,
+	.set_bias_level = cs43131_codec_set_bias_level,
+	.component_driver = {
+		.controls = cs43131_snd_controls,
+		.num_controls = ARRAY_SIZE(cs43131_snd_controls),
+	},
+};
+
+static int cs43131_reboot(struct notifier_block *nb, unsigned long action, void *data)
+{
+	struct cs43131_priv *c = g_cs43131;
+	int i, got = 0, dropped = 0;
+
+	if (!c)
+		return NOTIFY_DONE;
+	for (i = 0; i < CS43131_REBOOT_MS / 10; i++) {
+		if (!got)
+			got = mutex_trylock(&cs43131_drop_mutex);
+		if (got && mutex_trylock(&c->reg_mutex)) {
+			c->shut = 1;
+			dropped = __cs43131_drop_chip(c, 1, "reboot");
+			mutex_unlock(&c->reg_mutex);
+			if (dropped)
+				cs43131_drop_pins(c, 1);
+			mutex_unlock(&cs43131_drop_mutex);
+			return NOTIFY_DONE;
+		}
+		msleep(10);
+	}
+	if (got)
+		mutex_unlock(&cs43131_drop_mutex);
+	WRITE_ONCE(c->shut, 1);
+	cs43131_pin(c->pdata->reset_gpio, cs43131_rst_en_level, 0);
+	if (!aic_mclk_park(true))
+		cs43131_pin(c->pdata->power_gpio, cs43131_pwr_en_level, 0);
+	pr_info("cs43131: reboot drop forced\n");
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block cs43131_reboot_nb = {
+	.notifier_call = cs43131_reboot,
+};
+
+static ssize_t sys_set_reg_val(struct device *dev, struct device_attribute *attr,
+			       const char *buf, size_t count)
+{
+	struct cs43131_priv *c = g_cs43131;
+	char cmd[12];
+	unsigned int reg, n, i;
+	u8 data;
+	int ret = 0;
+
+	if (sscanf(buf, "%11s %x %x\n", cmd, &reg, &n) != 3)
+		return -EINVAL;
+
+	mutex_lock(&c->reg_mutex);
+	if (!strncmp(cmd, "r", 1)) {
+		for (i = 0; i < min(n, 64u) && c->powered; i++, reg++)
+			if (!__cs43131_read_reg(reg, &data))
+				printk(KERN_INFO "[CS43131] reg %#x = %#x\n", reg, data);
+	} else if (!strncmp(cmd, "w", 1)) {
+		ret = n > 0xff ? -EINVAL : cs43131_i2c_write(reg, n);
+	}
+	mutex_unlock(&c->reg_mutex);
+	return ret ?: count;
+}
+
+static DEVICE_ATTR(reg_val, 0200, NULL, sys_set_reg_val);
+
+static struct attribute *sys_codec_attributes[] = {
+	&dev_attr_reg_val.attr,
+	NULL,
+};
+
+static const struct attribute_group sys_codec_group = {
+	.attrs = sys_codec_attributes,
+};
+
+static void cs43131_free_gpios(struct cs43131_pdata *pdata)
+{
+	if (gpio_is_valid(pdata->reset_gpio))
+		gpio_free(pdata->reset_gpio);
+	if (gpio_is_valid(pdata->power_gpio))
+		gpio_free(pdata->power_gpio);
+}
+
+static int cs43131_platform_init(struct cs43131_pdata *pdata)
+{
+	int ret;
+
+	if (gpio_is_valid(pdata->power_gpio)) {
+		ret = gpio_request(pdata->power_gpio, "cs43131_power");
+		if (ret < 0) {
+			printk("[CS43131] Gpio request failed. cs43131_power pin:%d\n", pdata->power_gpio);
+			goto err;
+		}
+		gpio_direction_output(pdata->power_gpio, !cs43131_pwr_en_level);
+	}
+
+	if (gpio_is_valid(pdata->reset_gpio)) {
+		ret = gpio_request(pdata->reset_gpio, "cs43131_reset");
+		if (ret < 0) {
+			printk("[CS43131] Gpio request failed. cs43131_reset pin:%d\n", pdata->reset_gpio);
+			if (gpio_is_valid(pdata->power_gpio))
+				gpio_free(pdata->power_gpio);
+			goto err;
+		}
+		gpio_direction_output(pdata->reset_gpio, !cs43131_rst_en_level);
+	}
+	return 0;
+
+err:
+	printk("[CS43131] %s Occur error. error=%d\n", __func__, ret);
+	return ret;
+}
+
+static struct cs43131_pdata *cs43131_dt_pdata(struct device *dev)
+{
+	struct device_node *np = dev->of_node;
+	struct cs43131_pdata *pdata;
+	enum of_gpio_flags flags;
+
+	pdata = devm_kzalloc(dev, sizeof(*pdata), GFP_KERNEL);
+	if (!pdata)
+		return NULL;
+	pdata->power_gpio = of_get_named_gpio_flags(np, "cs43131,power-gpio", 0, &flags);
+	pdata->reset_gpio = of_get_named_gpio_flags(np, "cs43131,reset-gpio", 0, &flags);
+	return pdata;
+}
+
+static int cs43131_identity(struct i2c_client *client, struct cs43131_pdata *pdata)
+{
+	u8 id[3] = { 0, 0, 0 };
+	int i, ret = 0;
+
+	cs43131_pin(pdata->reset_gpio, cs43131_rst_en_level, 0);
+	cs43131_pin(pdata->power_gpio, cs43131_pwr_en_level, 1);
+	usleep_range(10000, 10500);
+	cs43131_pin(pdata->reset_gpio, cs43131_rst_en_level, 1);
+	usleep_range(1500, 2000);
+	for (i = 0; i < 3 && !ret; i++)
+		ret = cs43131_xfer_read(client, CS43131_DEVID_AB + i, &id[i]);
+	cs43131_pin(pdata->reset_gpio, cs43131_rst_en_level, 0);
+	cs43131_pin(pdata->power_gpio, cs43131_pwr_en_level, 0);
+	if (ret || id[0] != 0x43 || id[1] != 0x13 || (id[2] & 0xf0) != 0x10) {
+		printk(KERN_ERR "[CS43131] no CS43131 at %#x: id %02x %02x %02x, %d\n", client->addr, id[0], id[1],
+		       id[2], ret);
+		return -ENODEV;
+	}
+	return 0;
+}
+
+static int cs43131_i2c_probe(struct i2c_client *client, const struct i2c_device_id *id)
+{
+	struct device *dev = &client->dev;
+	struct cs43131_priv *cs43131;
+	struct cs43131_pdata *pdata;
+	int ret;
+
+	cs43131 = devm_kzalloc(dev, sizeof(*cs43131), GFP_KERNEL);
+	if (!cs43131) {
+		ret = -ENOMEM;
+		goto err;
+	}
+
+	if (dev->of_node) {
+		pdata = cs43131_dt_pdata(dev);
+		if (!pdata) {
+			ret = -ENOMEM;
+			goto err;
+		}
+	} else {
+		pdata = dev->platform_data;
+	}
+	cs43131->pdata = pdata;
+	i2c_set_clientdata(client, cs43131);
+
+	ret = cs43131_platform_init(pdata);
+	if (ret < 0)
+		goto err_free;
+	ret = cs43131_identity(client, pdata);
+	if (ret < 0) {
+		cs43131_free_gpios(pdata);
+		goto err_free;
+	}
+	cs43131->dropped_at = ktime_get();
+
+	mutex_init(&cs43131->reg_mutex);
+	cs43131->szc = 1;
+	cs43131->port_on = 1;
+	cs43131->clk_val = -1;
+	cs43131->fs_set = -1;
+	g_cs43131 = cs43131;
+	if (sysfs_create_group(&dev->kobj, &sys_codec_group)) {
+		printk("[CS43131] sysfs group failed.\n");
+		cs43131_free_gpios(pdata);
+		ret = -ENOMEM;
+		goto err_free;
+	}
+	this_i2c = client;
+
+	ret = snd_soc_register_codec(dev, &cs43131_codec_drv, &cs43131_dai_drv, 1);
+	if (ret < 0) {
+		printk("[CS43131] Register codec failed.\n");
+		sysfs_remove_group(&dev->kobj, &sys_codec_group);
+		cs43131_free_gpios(pdata);
+		goto err_free;
+	}
+
+	aic_codec_ops_set(&cs43131_ops);
+	register_reboot_notifier(&cs43131_reboot_nb);
+	return 0;
+
+err_free:
+	g_cs43131 = NULL;
+	this_i2c = NULL;
+	i2c_set_clientdata(client, NULL);
+	devm_kfree(dev, cs43131);
+err:
+	printk("[CS43131] %s Occur error. error=%d\n", __func__, ret);
+	return ret;
+}
+
+static int cs43131_i2c_remove(struct i2c_client *client)
+{
+	struct cs43131_priv *cs43131 = i2c_get_clientdata(client);
+
+	unregister_reboot_notifier(&cs43131_reboot_nb);
+	aic_codec_ops_set(NULL);
+	cancel_delayed_work_sync(&cs43131_idle_work);
+	cancel_work_sync(&cs43131_up_work);
+	cancel_work_sync(&cs43131_paths_work);
+	cs43131_hpd_stop();
+	mutex_lock(&cs43131_drop_mutex);
+	cs43131_drop(cs43131, 1, "remove");
+	mutex_unlock(&cs43131_drop_mutex);
+	snd_soc_unregister_codec(&client->dev);
+	sysfs_remove_group(&client->dev.kobj, &sys_codec_group);
+	cs43131_free_gpios(cs43131->pdata);
+	g_cs43131 = NULL;
+	devm_kfree(&client->dev, cs43131);
+	i2c_set_clientdata(client, NULL);
+	this_i2c = NULL;
+	return 0;
+}
+
+static const struct i2c_device_id cs43131_i2c_id[] = {
+	{ "cs43131", 0 },
+	{ }
+};
+MODULE_DEVICE_TABLE(i2c, cs43131_i2c_id);
+
+static struct i2c_driver cs43131_i2c_driver = {
+	.driver = {
+		.name = "cs43131",
+		.owner = THIS_MODULE,
+	},
+	.probe = cs43131_i2c_probe,
+	.remove = cs43131_i2c_remove,
+	.id_table = cs43131_i2c_id,
+};
+
+static int __init cs43131_init(void)
+{
+	int ret;
+
+	cs43131_data.reset_gpio = cs43131_rst_gpio;
+	cs43131_data.power_gpio = cs43131_pwr_gpio;
+	INIT_WORK(&cs43131_up_work, cs43131_amp_up_work);
+	INIT_WORK(&cs43131_paths_work, cs43131_open_paths_work);
+	INIT_DELAYED_WORK(&cs43131_idle_work, cs43131_idle_fn);
+	cs43131_wq = alloc_ordered_workqueue("cs43131", WQ_FREEZABLE);
+	if (!cs43131_wq)
+		return -ENOMEM;
+
+	ret = i2c_add_driver(&cs43131_i2c_driver);
+	if (ret) {
+		printk(KERN_ERR "Failed to register CS43131 I2C driver\n");
+		destroy_workqueue(cs43131_wq);
+		return ret;
+	}
+
+	cs43131_i2c_dev = i2c_register_device(&cs43131_board_info, cs43131_i2c_bus_num);
+	if (!cs43131_i2c_dev) {
+		printk(KERN_ERR "Failed to register CS43131 i2c device\n");
+		i2c_del_driver(&cs43131_i2c_driver);
+		destroy_workqueue(cs43131_wq);
+		return -EINVAL;
+	}
+	return 0;
+}
+module_init(cs43131_init);
+
+static void __exit cs43131_exit(void)
+{
+	i2c_unregister_device(cs43131_i2c_dev);
+	i2c_del_driver(&cs43131_i2c_driver);
+	destroy_workqueue(cs43131_wq);
+}
+module_exit(cs43131_exit);
+
+MODULE_DESCRIPTION("CS43131 DAC of the HiBy R1");
+MODULE_AUTHOR("Mattia D'Oronzo <doronzomattia26@icloud.com>");
+MODULE_LICENSE("GPL");

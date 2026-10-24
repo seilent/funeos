@@ -1,0 +1,6 @@
+0x00000000	i2c_register_device	utils	EXPORT_SYMBOL
+0x00000000	param_gpio_ops	utils	EXPORT_SYMBOL
+0x00000000	aic_codec_ops_set	soc_aic	EXPORT_SYMBOL
+0x00000000	aic_mclk_hold	soc_aic	EXPORT_SYMBOL
+0x00000000	aic_mclk_park	soc_aic	EXPORT_SYMBOL
+0x00000000	aic_mclk_state	soc_aic	EXPORT_SYMBOL

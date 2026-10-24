@@ -283,7 +283,7 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::Filter, "digital filter", board::kFilters[prefs_.filter], false);
     if (board::kDop)
         row(Key::DsdOutput, "dsd output", prefs_.dsd_output == DsdOutput::Pcm ? "pcm" : "dop", false);
-    if (board::kHasDre)
+    if (board::kHasDre && info_.dre)
         row(Key::Dre, "dre", prefs_.dre ? "on" : "off", false);
     row(Key::SampleRate, "sample rate",
         info_.pcm_rate ? "auto " + std::to_string(info_.pcm_rate) + (info_.pcm_format == "DOP" ? " DOP" : "") : "auto",
@@ -760,6 +760,8 @@ std::vector<int> SettingsPage::codes(Key k) const
         break;
     case Key::Filter:
         n = (int)(tok::settings_filterCount >> kFxBits);
+        if (!info_.nos && board::kNosFilter == n - 1)
+            n--;
         break;
     case Key::Crossfeed:
         n = fa::kXfeedPresets + 1;

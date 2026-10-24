@@ -39,8 +39,11 @@ AlsaMixer::AlsaMixer(unsigned card)
     dre_ = fd::board::kHasDre ? find_ctl(mixer_, fd::board::kCtlDre, 0) : nullptr;
     nos_ = *fd::board::kCtlNos ? find_ctl(mixer_, fd::board::kCtlNos, 0) : nullptr;
     fs_ = fd::board::kHasFullScale ? find_ctl(mixer_, fd::board::kCtlFullScale, 0) : nullptr;
+    bool open_codec = *fd::board::kOpenCodecCtl && find_ctl(mixer_, fd::board::kOpenCodecCtl, 0);
+    hard_mute_ = fd::board::kMuteByVolume && mute_ && open_codec;
+    bool dre_needed = fd::board::kHasDre && (!*fd::board::kOpenCodecCtl || open_codec);
     if (fd::board::kMixerStrict && !(left_ && right_ && (mute_ || fd::board::kMuteByVolume) && port_ && filter_ &&
-                                     (dop_ || !*fd::board::kCtlDop) && (dre_ || !fd::board::kHasDre))) {
+                                     (dop_ || !*fd::board::kCtlDop) && (dre_ || !dre_needed))) {
         fprintf(stderr, "funeos: mixer controls missing on %s\n", fd::board::kName);
         mixer_close(mixer_);
         mixer_ = nullptr;
@@ -102,8 +105,9 @@ bool AlsaMixer::set_mute(bool on)
     if (fd::board::kMuteByVolume) {
         if (!left_ || !right_)
             return false;
+        bool hard = !hard_mute_ || mixer_ctl_set_value(mute_, 0, on ? 1 : 0) == 0;
         muted_ = on;
-        return write_volume(on ? 0 : volume_);
+        return write_volume(on ? 0 : volume_) && hard;
     }
     return mute_ && mixer_ctl_set_value(mute_, 0, on ? 1 : 0) == 0;
 }

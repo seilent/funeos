@@ -47,6 +47,9 @@
 #include <asm/addrspace.h>
 #include <soc/gpio.h>
 #include "aic_period.h"
+#ifdef AIC_CODEC_OPS
+#include "aic_codec_ops.h"
+#endif
 
 extern int gpio_set_func(int gpio, int func);
 extern char *gpio_to_str(int gpio, char *buf);
@@ -205,6 +208,10 @@ struct aic_stream {
 	int exited;
 	struct work_struct work;
 	struct snd_pcm_substream *substream;
+#ifdef AIC_CODEC_OPS
+	int lingering;
+	int stop_cmd;
+#endif
 };
 
 static struct {
@@ -219,6 +226,10 @@ static struct {
 	int sysclk_dir;
 	u32 sysclk_freq;
 	int mclk_en;
+#ifdef AIC_CODEC_OPS
+	int mclk_hold;
+	int mclk_parked;
+#endif
 	u32 inited;		// BIT(0) playback, BIT(1) capture
 	int enable_cnt;
 	struct clk *gate;
@@ -242,8 +253,14 @@ module_param_cb(floor, &aic_ro_ops, &aic_floor, 0444);
 
 static int aic_started_get(char *buf, const struct kernel_param *kp)
 {
+#ifdef AIC_CODEC_OPS
+	return scnprintf(buf, PAGE_SIZE, "%d",
+			 READ_ONCE(aic_dev.playback.started) | READ_ONCE(aic_dev.capture.started) << 1 |
+			 READ_ONCE(aic_dev.playback.lingering) << 2);
+#else
 	return scnprintf(buf, PAGE_SIZE, "%d",
 			 READ_ONCE(aic_dev.playback.started) | READ_ONCE(aic_dev.capture.started) << 1);
+#endif
 }
 
 static const struct kernel_param_ops aic_started_ops = {
@@ -251,6 +268,40 @@ static const struct kernel_param_ops aic_started_ops = {
 	.get = aic_started_get,
 };
 module_param_cb(started, &aic_started_ops, NULL, 0444);
+
+#ifdef AIC_CODEC_OPS
+#define AIC_SILENCE_BYTES	4096
+#define AIC_DRAIN_US		20000
+#define AIC_FADE_MS_MAX		10
+#define AIC_DOP_IDLE		0x6969
+#define AIC_DOP_MARK_EVEN	0x05
+#define AIC_DOP_MARK_ODD	0xfa
+
+static const struct aic_codec_ops *aic_ops;
+static void *aic_silence;
+static int aic_invalid;
+static int linger = 1;
+static int fade_ms = 4;
+static int aic_trace;
+module_param(fade_ms, int, 0644);
+module_param(aic_trace, int, 0644);
+
+static int aic_linger_param_set(const char *val, const struct kernel_param *kp)
+{
+	if (READ_ONCE(aic_dev.enable_cnt))
+		return -EBUSY;
+	return param_set_int(val, kp);
+}
+
+static const struct kernel_param_ops aic_linger_param_ops = {
+	.set = aic_linger_param_set,
+	.get = param_get_int,
+};
+module_param_cb(linger, &aic_linger_param_ops, &linger, 0644);
+
+#define aic_tr(fmt, ...) \
+	do { if (READ_ONCE(aic_trace)) pr_info("AIC: " fmt "\n", ##__VA_ARGS__); } while (0)
+#endif
 
 static inline u32 aic_read(unsigned int off)
 {
@@ -762,6 +813,483 @@ static int capture_dma_copy_thread(void *data)
 	return 0;
 }
 
+#ifdef AIC_CODEC_OPS
+static u32 aic_tx_drain(bool flush)
+{
+	u64 t0 = local_clock_us();
+	u32 tfl;
+
+	while ((tfl = AICSR_TFL(aic_read(AICSR))) && local_clock_us() - t0 < AIC_DRAIN_US) {
+		if (flush)
+			aic_update(AICCR, AICCR_TFLUSH, AICCR_TFLUSH);
+		usleep_range(1000, 1200);
+	}
+	return tfl;
+}
+
+static int __playback_start(struct aic_stream *s)
+{
+	aic_slave_start();
+	if (aic_init_common_setting(s)) {
+		aic_slave_stop();
+		snd_pcm_stop_xrun(s->substream);
+		return -EIO;
+	}
+	aic_init_playback_setting(s);
+	aic_slave_stop();
+	if (aic_dma_submit_cyclic(&aic_dev.playback, DMA_MEM_TO_DEV)) {
+		snd_pcm_stop_xrun(s->substream);
+		return -EIO;
+	}
+	s->moved = 0;
+	s->part = 0;
+	s->readout = !!(debug & 8);
+	hrtimer_forward_now(&aic_dev.playback.timer, ns_to_ktime(aic_dev.playback.period_ns));
+	hrtimer_start_expires(&aic_dev.playback.timer, HRTIMER_MODE_ABS);
+	mutex_lock(&aic_dev.mutex);
+	if (aic_tx_drain(true))
+		pr_err("AIC: tx fifo not empty at start: %x\n", aic_read(AICSR));
+	aic_update(AICCR, AICCR_TDMS, AICCR_TDMS);
+	aic_update(AICCR, AICCR_ERPL, AICCR_ERPL);
+	aic_enable();
+	s->t_enable = ktime_get();
+	s->started = 1;
+	mutex_unlock(&aic_dev.mutex);
+	aic_slave_start();
+	return 0;
+}
+
+static void __playback_stop(struct aic_stream *s)
+{
+	aic_slave_stop();
+	hrtimer_cancel(&aic_dev.playback.timer);
+	udelay(1000);
+	aic_dma_terminate(&aic_dev.playback);
+	mutex_lock(&aic_dev.mutex);
+	aic_disable();
+	aic_update(AICCR, AICCR_TDMS, 0);
+	aic_update(AICCR, AICCR_TFLUSH, AICCR_TFLUSH);
+	if (aic_tx_drain(false))
+		pr_err("AIC: tx fifo not empty at stop: %x\n", aic_read(AICSR));
+	aic_update(AICCR, AICCR_ERPL, 0);
+	aic_dev.playback.dma_pos = 0;
+	snd_pcm_period_elapsed(aic_dev.playback.substream);
+	aic_dev.playback.started = 0;
+	aic_dev.inited &= ~BIT(0);
+	mutex_unlock(&aic_dev.mutex);
+}
+
+static void aic_invariant(const char *where)
+{
+	int want;
+
+	mutex_lock(&aic_dev.mutex);
+	want = !!aic_dev.playback.started + !!aic_dev.capture.started + !!aic_dev.playback.lingering;
+	if (!aic_invalid && aic_dev.enable_cnt != want)
+		pr_err("AIC: after %s enable_cnt %d, want %d (playback %d, capture %d, lingering %d)\n", where,
+		       aic_dev.enable_cnt, want, aic_dev.playback.started, aic_dev.capture.started,
+		       aic_dev.playback.lingering);
+	mutex_unlock(&aic_dev.mutex);
+}
+
+static int aic_live_pos(u32 *at_out, struct aic_stream *s)
+{
+	dma_addr_t base = virt_to_phys(s->dma_area), at;
+	int n;
+
+	for (n = 0; n < 2; n++) {
+		at = s->dma.chan->device->get_current_trans_addr(s->dma.chan, NULL, NULL, DMA_MEM_TO_DEV);
+		if (at >= base && at < base + s->dma_range) {
+			*at_out = at - base;
+			return 0;
+		}
+	}
+	return -EIO;
+}
+
+static u32 aic_ahead(struct aic_stream *s, u32 from, u32 to)
+{
+	return (to + s->buf_bytes - from) % s->buf_bytes;
+}
+
+static void aic_ring_fill(u8 *ring, struct aic_stream *s, u32 at, u32 len, int byte)
+{
+	u32 head = s->buf_bytes - at;
+
+	if (head > len)
+		head = len;
+	memset(ring + at, byte, head);
+	if (len > head)
+		memset(ring, byte, len - head);
+}
+
+static void aic_alias_check(struct aic_stream *s, u32 at)
+{
+	u32 i, off, diff = 0;
+
+	if (!READ_ONCE(aic_trace))
+		return;
+	for (i = 0; i < 64; i++) {
+		off = (at + i * 4) % s->buf_bytes;
+		diff += *(u32 *)((u8 *)s->dma_area + off) != *(u32 *)((u8 *)CKSEG1ADDR(s->dma_area) + off);
+	}
+	aic_tr("alias diff %u of 64", diff);
+}
+
+static bool aic_ring_zero_at(u8 *ring, struct aic_stream *s, u32 at)
+{
+	u32 k;
+
+	for (k = 0; k < s->frame_bytes; k++)
+		if (ring[(at + k) % s->buf_bytes])
+			return false;
+	return true;
+}
+
+static u32 aic_lead_bytes(struct aic_stream *s)
+{
+	u32 burst = s->dma.burst ? s->dma.burst : s->frame_bytes;
+	u32 ms = DIV_ROUND_UP(aic_dev.rate, 1000) * s->frame_bytes;
+
+	return roundup(max(burst, ms), burst);
+}
+
+static u32 aic_bytes_ms(struct aic_stream *s, u32 bytes)
+{
+	u32 per_ms = max_t(u32, 1, aic_dev.rate / 1000 * s->frame_bytes);
+
+	return DIV_ROUND_UP(bytes, per_ms);
+}
+
+static bool aic_wait_past(struct aic_stream *s, u32 start, u32 len, u32 ms)
+{
+	u32 now, t;
+
+	for (t = 0; t <= ms; t++) {
+		if (!aic_live_pos(&now, s)) {
+			now = aic_ahead(s, start, now);
+			if (now >= len && now < s->buf_bytes / 2)
+				return true;
+		}
+		usleep_range(1000, 1200);
+	}
+	return false;
+}
+
+static void aic_scale_frame(struct aic_stream *s, u8 *frame, u32 num, u32 den)
+{
+	u32 k;
+
+	if (s->format == SNDRV_PCM_FORMAT_S16_LE) {
+		for (k = 0; k + 2 <= s->frame_bytes; k += 2) {
+			s16 *v = (s16 *)(frame + k);
+
+			*v = (s16)div_s64((s64)*v * num, den);
+		}
+		return;
+	}
+	for (k = 0; k + 4 <= s->frame_bytes; k += 4) {
+		u32 *w = (u32 *)(frame + k);
+		s32 v = sign_extend32(*w, 23);
+
+		*w = (u32)div_s64((s64)v * num, den) & 0xffffff;
+	}
+}
+
+static void aic_pcm_stop_ring(struct aic_stream *s)
+{
+	u8 *ring = (u8 *)CKSEG1ADDR(s->dma_area);
+	u32 fb = s->frame_bytes, size = s->buf_bytes, pos, now, lead, fade, n, i, start;
+	int ms = clamp(READ_ONCE(fade_ms), 0, AIC_FADE_MS_MAX);
+
+	if (!fb || !size)
+		return;
+	if (aic_live_pos(&pos, s)) {
+		aic_tr("pos unknown");
+		aic_ring_fill(ring, s, 0, size, 0);
+		return;
+	}
+	pos = roundup(pos, fb) % size;
+	lead = aic_lead_bytes(s);
+	n = aic_dev.rate / 1000 * ms;
+	fade = n * fb;
+	if (lead + fade >= size / 2) {
+		n = 0;
+		fade = 0;
+	}
+	start = (pos + lead) % size;
+	aic_alias_check(s, start);
+	if (!aic_live_pos(&now, s) && aic_ahead(s, pos, now) >= lead && aic_ahead(s, pos, now) < size / 2) {
+		aic_tr("fade late");
+		aic_ring_fill(ring, s, 0, size, 0);
+		return;
+	}
+	for (i = 0; i < n; i++)
+		aic_scale_frame(s, ring + (start + i * fb) % size, n - 1 - i, n);
+	if (n && !aic_live_pos(&now, s) && aic_ahead(s, pos, now) >= lead && aic_ahead(s, pos, now) < size / 2)
+		aic_tr("fade overrun");
+	aic_ring_fill(ring, s, (start + fade) % size, size - lead - fade, 0);
+	aic_tr("fade lead %u frames, late %u", lead / fb, aic_live_pos(&now, s) ? 0 : aic_ahead(s, pos, now) / fb);
+	if (!aic_wait_past(s, pos, lead + fade, aic_bytes_ms(s, lead + fade) + 2))
+		aic_tr("fade wait timeout");
+	aic_ring_fill(ring, s, pos, lead, 0);
+	aic_tr("fill check %s", aic_ring_zero_at(ring, s, pos) && aic_ring_zero_at(ring, s, (start + fade) % size) &&
+	       aic_ring_zero_at(ring, s, (pos + size - fb) % size) ? "ok" : "bad");
+}
+
+static void aic_dop_frame(struct aic_stream *s, u8 *ring, u32 at, u8 mark)
+{
+	u32 k;
+
+	for (k = 0; k + 4 <= s->frame_bytes; k += 4)
+		*(u32 *)(ring + (at + k) % s->buf_bytes) = (u32)mark << 16 | AIC_DOP_IDLE;
+}
+
+static u8 aic_dop_next(u8 *ring, struct aic_stream *s, u32 prev, bool *ring_src)
+{
+	u8 m = ring[(prev + 2) % s->buf_bytes];
+
+	*ring_src = true;
+	if (m == AIC_DOP_MARK_EVEN)
+		return AIC_DOP_MARK_ODD;
+	if (m == AIC_DOP_MARK_ODD)
+		return AIC_DOP_MARK_EVEN;
+	*ring_src = false;
+	return ((prev / s->frame_bytes + 1) % (s->buf_bytes / s->frame_bytes)) & 1 ? AIC_DOP_MARK_ODD : AIC_DOP_MARK_EVEN;
+}
+
+static void aic_dop_run(u8 *ring, struct aic_stream *s, u32 at, u32 count, u8 mark)
+{
+	u32 k;
+
+	for (k = 0; k < count; k++) {
+		aic_dop_frame(s, ring, (at + k * s->frame_bytes) % s->buf_bytes, mark);
+		mark = mark == AIC_DOP_MARK_EVEN ? AIC_DOP_MARK_ODD : AIC_DOP_MARK_EVEN;
+	}
+}
+
+static void aic_dop_stop_ring(struct aic_stream *s)
+{
+	u8 *ring = (u8 *)CKSEG1ADDR(s->dma_area);
+	u32 fb = s->frame_bytes, size = s->buf_bytes, pos, lead, start, frames, i;
+	bool src;
+	u8 mark;
+
+	if (!fb || !size || s->format != SNDRV_PCM_FORMAT_S24_LE)
+		return;
+	if (aic_live_pos(&pos, s)) {
+		aic_tr("pos unknown");
+		for (i = 0; i < size / fb; i++)
+			aic_dop_frame(s, ring, i * fb, i & 1 ? AIC_DOP_MARK_ODD : AIC_DOP_MARK_EVEN);
+		return;
+	}
+	pos = roundup(pos, fb) % size;
+	lead = aic_lead_bytes(s);
+	if (lead >= size / 2)
+		lead = 0;
+	start = (pos + lead) % size;
+	aic_alias_check(s, start);
+	frames = (size - lead) / fb;
+	mark = aic_dop_next(ring, s, (start + size - fb) % size, &src);
+	aic_dop_run(ring, s, start, frames, mark);
+	aic_tr("dop fill %u phase %#x src %s", frames, mark, src ? "ring" : "parity");
+	if (!lead)
+		return;
+	if (!aic_wait_past(s, pos, lead, aic_bytes_ms(s, lead) + 2))
+		aic_tr("dop wait timeout");
+	mark = aic_dop_next(ring, s, (pos + size - fb) % size, &src);
+	aic_dop_run(ring, s, pos, lead / fb, mark);
+	aic_tr("dop lead %u", lead / fb);
+}
+
+static void __aic_linger_end(struct aic_stream *s, const struct aic_codec_ops *ops)
+{
+	if (!s->lingering)
+		return;
+	if (ops)
+		ops->quiet();
+	__playback_stop(s);
+	mutex_lock(&aic_dev.mutex);
+	s->lingering = 0;
+	mutex_unlock(&aic_dev.mutex);
+	xchg(&s->stop_cmd, 0);
+	aic_tr("end");
+	aic_invariant("linger end");
+}
+
+static bool aic_resume(struct aic_stream *s)
+{
+	u64 t0 = local_clock_us(), us;
+	u32 tfl;
+
+	aic_dma_terminate(s);
+	mutex_lock(&aic_dev.mutex);
+	aic_update(AICCR, AICCR_ERPL, 0);
+	aic_update(AICCR, AICCR_TFLUSH, AICCR_TFLUSH);
+	mutex_unlock(&aic_dev.mutex);
+	tfl = aic_tx_drain(false);
+	us = local_clock_us() - t0;
+	if (tfl) {
+		pr_err("AIC: fifo drain timeout, tfl %u after %llu us\n", tfl, us);
+		aic_tr("fifo drain timeout");
+		return false;
+	}
+	aic_tr("fifo drain %llu us, tfl %u", us, tfl);
+	if (aic_dma_submit_cyclic(s, DMA_MEM_TO_DEV)) {
+		aic_tr("resume submit failed");
+		return false;
+	}
+	s->moved = 0;
+	s->part = 0;
+	s->dma_pos = 0;
+	s->readout = !!(debug & 8);
+	hrtimer_forward_now(&s->timer, ns_to_ktime(s->period_ns));
+	hrtimer_start_expires(&s->timer, HRTIMER_MODE_ABS);
+	mutex_lock(&aic_dev.mutex);
+	aic_update(AICCR, AICCR_TDMS, AICCR_TDMS);
+	aic_update(AICCR, AICCR_ERPL, AICCR_ERPL);
+	s->t_enable = ktime_get();
+	s->started = 1;
+	s->lingering = 0;
+	mutex_unlock(&aic_dev.mutex);
+	return true;
+}
+
+static int aic_ops_start(struct aic_stream *s)
+{
+	const struct aic_codec_ops *ops;
+	int ret = 0;
+
+	mutex_lock(&s->mutex);
+	ops = READ_ONCE(aic_ops);
+	if (!(s->lingering && ops && aic_resume(s))) {
+		__aic_linger_end(s, ops);
+		ret = __playback_start(s);
+	} else {
+		aic_tr("resume");
+	}
+	if (!ret && ops) {
+		ops->clock_on();
+		ops->wake();
+		ops->unmute();
+	}
+	aic_invariant("start");
+	mutex_unlock(&s->mutex);
+	return ret;
+}
+
+static void aic_ops_stop(struct aic_stream *s, int cmd)
+{
+	const struct aic_codec_ops *ops;
+	bool pcm;
+
+	mutex_lock(&s->mutex);
+	ops = READ_ONCE(aic_ops);
+	if (!ops) {
+		__playback_stop(s);
+		goto out;
+	}
+	hrtimer_cancel(&aic_dev.playback.timer);
+	if (cmd != SNDRV_PCM_TRIGGER_STOP + 1) {
+		if (!ops->linger_ok())
+			aic_dop_stop_ring(s);
+		ops->quiet();
+		__playback_stop(s);
+		goto out;
+	}
+	pcm = ops->linger_ok();
+	if (!pcm) {
+		aic_dop_stop_ring(s);
+		ops->quiet();
+		__playback_stop(s);
+		goto out;
+	}
+	aic_pcm_stop_ring(s);
+	if (aic_silence) {
+		aic_dma_terminate(&aic_dev.playback);
+		aic_dma_invalid_data_cyclic(&s->dma, DMA_MEM_TO_DEV, aic_silence, AIC_SILENCE_BYTES);
+	}
+	if (aic_silence && READ_ONCE(linger)) {
+		ops->mute();
+		mutex_lock(&aic_dev.mutex);
+		s->part = 0;
+		s->moved = 0;
+		s->dma_pos = 0;
+		snd_pcm_period_elapsed(s->substream);
+		s->started = 0;
+		s->lingering = 1;
+		mutex_unlock(&aic_dev.mutex);
+		aic_tr("linger");
+	} else {
+		ops->quiet();
+		__playback_stop(s);
+	}
+out:
+	aic_invariant("stop");
+	mutex_unlock(&s->mutex);
+}
+
+static void aic_linger_end(void)
+{
+	struct aic_stream *s = &aic_dev.playback;
+
+	mutex_lock(&s->mutex);
+	__aic_linger_end(s, READ_ONCE(aic_ops));
+	mutex_unlock(&s->mutex);
+}
+
+void aic_codec_ops_set(const struct aic_codec_ops *ops)
+{
+	struct aic_stream *s = &aic_dev.playback;
+
+	if (!ops)
+		flush_workqueue(aic_dev.wq);
+	mutex_lock(&s->mutex);
+	if (!ops)
+		__aic_linger_end(s, READ_ONCE(aic_ops));
+	WRITE_ONCE(aic_ops, ops);
+	mutex_unlock(&s->mutex);
+}
+EXPORT_SYMBOL(aic_codec_ops_set);
+
+void aic_mclk_hold(void)
+{
+	mutex_lock(&aic_dev.mutex);
+	aic_dev.mclk_hold = 1;
+	aic_dev.mclk_parked = 0;
+	gpio_set_func(PIN_TX_MCLK, GPIO_FUNC_0);
+	mutex_unlock(&aic_dev.mutex);
+	aic_tr("mclk hold");
+}
+EXPORT_SYMBOL(aic_mclk_hold);
+
+int aic_mclk_park(bool trylock)
+{
+	if (!trylock)
+		mutex_lock(&aic_dev.mutex);
+	else if (!mutex_trylock(&aic_dev.mutex))
+		return -EBUSY;
+	aic_dev.mclk_hold = 0;
+	if ((gpio_status >> (PIN_TX_MCLK % 32)) & 1)
+		gpio_direction_output(PIN_TX_MCLK, 0);
+	aic_dev.mclk_parked = 1;
+	mutex_unlock(&aic_dev.mutex);
+	aic_tr("mclk park");
+	return 0;
+}
+EXPORT_SYMBOL(aic_mclk_park);
+
+int aic_mclk_state(void)
+{
+	int st;
+
+	mutex_lock(&aic_dev.mutex);
+	st = !!aic_dev.mclk_hold | !!aic_dev.mclk_parked << 1;
+	mutex_unlock(&aic_dev.mutex);
+	return st;
+}
+EXPORT_SYMBOL(aic_mclk_state);
+#else
 static int playback_start(struct aic_stream *s)
 {
 	mutex_lock(&s->mutex);
@@ -805,11 +1333,16 @@ static void playback_stop(struct aic_stream *s)
 	mutex_unlock(&s->mutex);
 }
 
+#endif
+
 static int capture_start(struct aic_stream *s)
 {
 	struct task_struct *t;
 
 	mutex_lock(&s->mutex);
+#ifdef AIC_CODEC_OPS
+	aic_linger_end();
+#endif
 	mutex_lock(&aic_dev.mutex);
 	aic_enable();
 	s->started = 1;
@@ -873,6 +1406,9 @@ static void stream_work(struct work_struct *work)
 	const char *action = "none";
 	int running, started;
 	u32 seq, seen;
+#ifdef AIC_CODEC_OPS
+	int cmd = 0;
+#endif
 
 	if (playback)
 		s->t_work = ktime_get();
@@ -882,18 +1418,30 @@ static void stream_work(struct work_struct *work)
 	if (debug & 4)
 		msleep(100);
 	running = READ_ONCE(s->running);
+#ifdef AIC_CODEC_OPS
+	if (playback)
+		cmd = xchg(&s->stop_cmd, 0);
+#endif
 	seen = s->seen;
 	started = s->started;
 	s->seen = seq;
 	if (started && (!running || seq != seen)) {
 		if (playback)
+#ifdef AIC_CODEC_OPS
+			aic_ops_stop(s, cmd);
+#else
 			playback_stop(s);
+#endif
 		else
 			capture_stop(s);
 		action = "stop";
 	}
 	if (running && !s->started) {
+#ifdef AIC_CODEC_OPS
+		if (playback ? aic_ops_start(s) : capture_start(s))
+#else
 		if (playback ? playback_start(s) : capture_start(s))
+#endif
 			action = "start failed";
 		if (s->started)
 			action = started ? "stop, start" : "start";
@@ -1036,6 +1584,11 @@ static int aic_hw_params(struct snd_pcm_substream *substream, struct snd_pcm_hw_
 	int i, ret;
 
 	flush_work(&s->work);
+#ifdef AIC_CODEC_OPS
+	if (!playback)
+		flush_work(&aic_dev.playback.work);
+	aic_linger_end();
+#endif
 	mutex_lock(&aic_dev.mutex);
 	if (playback && (aic_dev.inited & BIT(0))) {
 		pr_err("AIC: playback is already initialized.\n");
@@ -1074,6 +1627,10 @@ static int aic_hw_params(struct snd_pcm_substream *substream, struct snd_pcm_hw_
 			ret = -EINVAL;
 		else if (aic_dev.mclk_en == 1)
 			gpio_set_func(PIN_TX_MCLK, GPIO_FUNC_0);
+#ifdef AIC_CODEC_OPS
+		if (!ret && aic_dev.mclk_en == 1)
+			aic_dev.mclk_parked = 0;
+#endif
 		goto out;
 	}
 
@@ -1100,7 +1657,11 @@ static int aic_free(struct snd_pcm_substream *substream, struct snd_soc_dai *dai
 		aic_dev.inited &= ~BIT(0);
 	else
 		aic_dev.inited &= ~BIT(1);
+#ifdef AIC_CODEC_OPS
+	if (!aic_dev.mclk_en && !aic_dev.mclk_hold)
+#else
 	if (!aic_dev.mclk_en)
+#endif
 		gpio_direction_output(PIN_TX_MCLK, 0);
 	mutex_unlock(&aic_dev.mutex);
 	return 0;
@@ -1123,6 +1684,10 @@ static int aic_trigger(struct snd_pcm_substream *substream, int cmd, struct snd_
 	case SNDRV_PCM_TRIGGER_SUSPEND:
 		if (cmd == SNDRV_PCM_TRIGGER_SUSPEND && s == &aic_dev.playback)
 			hrtimer_try_to_cancel(&s->timer);
+#ifdef AIC_CODEC_OPS
+		if (s == &aic_dev.playback)
+			WRITE_ONCE(s->stop_cmd, cmd + 1);
+#endif
 		WRITE_ONCE(s->stop_seq, s->stop_seq + 1);
 		WRITE_ONCE(s->running, 0);
 		break;
@@ -1141,6 +1706,9 @@ static int aic_dai_probe(struct snd_soc_dai *dai)
 static int aic_dai_suspend(struct snd_soc_dai *dai)
 {
 	flush_workqueue(aic_dev.wq);
+#ifdef AIC_CODEC_OPS
+	aic_linger_end();
+#endif
 	return 0;
 }
 
@@ -1267,6 +1835,9 @@ static int aic_send_invalid_data(struct aic_stream *s)
 	dma_cache_sync(NULL, mem, s->period_frames, DMA_TO_DEVICE);
 	mutex_lock(&s->mutex);
 	mutex_lock(&aic_dev.mutex);
+#ifdef AIC_CODEC_OPS
+	aic_invalid = 1;
+#endif
 	aic_hal_start_playback();
 	mutex_unlock(&aic_dev.mutex);
 	aic_dma_invalid_data_cyclic(&s->dma, DMA_MEM_TO_DEV, mem, s->period_frames);
@@ -1275,6 +1846,9 @@ static int aic_send_invalid_data(struct aic_stream *s)
 	mutex_lock(&s->mutex);
 	aic_dma_terminate(s);
 	aic_stop_playback();
+#ifdef AIC_CODEC_OPS
+	aic_invalid = 0;
+#endif
 	mutex_unlock(&s->mutex);
 	m_dma_free_coherent(mem, s->period_frames);
 	if (!aic_if_send_invalid_data_everytime)
@@ -1360,6 +1934,10 @@ static int aic_dma_pcm_hw_free(struct snd_pcm_substream *substream)
 
 	if (debug & 1)
 		pr_info("AIC: hw_free flush %d\n", waited);
+#ifdef AIC_CODEC_OPS
+	if (playback)
+		aic_linger_end();
+#endif
 	if (!playback && aic_dev.capture.dma_area) {
 		m_dma_free_coherent(aic_dev.capture.dma_area, aic_dev.capture.buf_bytes);
 		aic_dev.capture.dma_area = NULL;
@@ -1498,6 +2076,13 @@ static int aic_probe(struct platform_device *pdev)
 	mutex_init(&aic_dev.playback.mutex);
 	if (aic_select_clk == 2)
 		aic_dai.symmetric_rates = 1;
+#ifdef AIC_CODEC_OPS
+	aic_silence = m_dma_alloc_coherent(AIC_SILENCE_BYTES);
+	if (aic_silence) {
+		memset(aic_silence, 0, AIC_SILENCE_BYTES);
+		dma_cache_sync(NULL, aic_silence, AIC_SILENCE_BYTES, DMA_TO_DEVICE);
+	}
+#endif
 
 	// Function 0 on the transmit clock and data pins, then released.
 	if (m_gpio_request(PIN_TX_BCLK, "i2s-tx-bclk", GPIO_FUNC_0) >= 0)
@@ -1531,6 +2116,9 @@ static int aic_remove(struct platform_device *pdev)
 {
 	int i;
 
+#ifdef AIC_CODEC_OPS
+	aic_linger_end();
+#endif
 	destroy_workqueue(aic_dev.wq);
 	hrtimer_cancel(&aic_dev.playback.timer);
 	cancel_work_sync(&aic_dev.playback.readout_work);
@@ -1551,6 +2139,11 @@ static int aic_remove(struct platform_device *pdev)
 	}
 	clk_disable_unprepare(aic_dev.gate);
 	clk_put(aic_dev.gate);
+#ifdef AIC_CODEC_OPS
+	if (aic_silence)
+		m_dma_free_coherent(aic_silence, AIC_SILENCE_BYTES);
+	aic_silence = NULL;
+#endif
 	return 0;
 }
 

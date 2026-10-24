@@ -715,7 +715,7 @@ void Engine::mixer_loop()
     int balance = 0;
     auto prefs_moved = [&]() {
         int f = filter_want_.load();
-        return (f >= 0 && f != filter) || (fd::board::kHasDre && int(dre_want_.load()) != dre) ||
+        return (f >= 0 && f != filter) || (has_dre() && int(dre_want_.load()) != dre) ||
                balance_want_.load() != balance;
     };
     auto dac_prefs = [&]() {
@@ -726,7 +726,7 @@ void Engine::mixer_loop()
             mix_w_.worked();
         }
         int d = dre_want_.load();
-        if (fd::board::kHasDre && d != dre) {
+        if (has_dre() && d != dre) {
             mixer_->set_dre(d != 0);
             dre = d;
             mix_w_.worked();

@@ -99,6 +99,8 @@ for line in open(sysmap):
 
 vendor = {os.path.basename(k)[:-3]: k for k in sorted(glob.glob(os.path.join(stock, "module_driver", "*.ko")))}
 built = {os.path.basename(k)[:-3]: k for k in sorted(glob.glob(os.path.join(out, "modules", "*.ko")))}
+if args.tag:
+    built.update({os.path.basename(k)[:-3]: k for k in sorted(glob.glob(os.path.join(tag, "modules", "*.ko")))})
 rows = table() if level == "all" else []
 info = {k: modinfo(p) for k, p in list(vendor.items()) + [("open:" + n, p) for n, p in built.items()]}
 vsyms = {n: syms(p) for n, p in vendor.items()}
@@ -129,6 +131,8 @@ for r in rows:
         bad.append(f"{tname} {r['set']} {r['file']}: no source {r['source']}")
     if r["module"] != "-" and r["module"] not in built:
         bad.append(f"{tname} {r['set']} {r['file']}: module {r['module']} not built")
+    elif r["module"] != "-" and src and os.path.realpath(src) != os.path.realpath(built[r["module"]]):
+        bad.append(f"{tname} {r['set']} {r['file']}: source {r['source']} is not the checked {built[r['module']]}")
     if r["vendor"] != "-" and not os.path.exists(os.path.join(stock, r["vendor"])):
         bad.append(f"{tname} {r['set']} {r['file']}: no vendor file {r['vendor']}")
 

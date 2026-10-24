@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "../board/board.h"
 #include "../bt/core.h"
 #include "../core/input.h"
 #include "../core/fx.h"
@@ -72,7 +73,7 @@ struct Prefs {
     std::vector<std::string> bt_phones_a2dp;
     int filter = 0;
     bool dre = true;
-    OutputGain output_gain = OutputGain::High;
+    OutputGain output_gain = OutputGain(board::kGainDefault);
     LedLevel led = LedLevel::High;
     DsdOutput dsd_output = DsdOutput::Dop;
     int balance = 0;

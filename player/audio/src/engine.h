@@ -150,6 +150,8 @@ public:
     void set_dre(bool on);
     void set_full_scale(int value);
     bool has_full_scale() const { return fd::board::kHasFullScale && mixer_ && mixer_->has_full_scale(); }
+    bool has_dre() const { return fd::board::kHasDre && mixer_ && mixer_->has_dre(); }
+    bool has_nos() const { return fd::board::kNosFilter >= 0 && mixer_ && mixer_->has_nos(); }
     void set_balance(int half_db);
     void set_eq(EqSet* set, EqOut out = EqOut::Dac);
     void gate_dac_eq(bool on);

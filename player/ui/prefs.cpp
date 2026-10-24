@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <iterator>
 
 #include "../board/board.h"
 #include "../lib/persist.h"
@@ -25,6 +26,8 @@ const char* kTubes[] = {"off", "low", "mid", "high"};
 const char* kPlayThrough[] = {"off", "folders", "albums"};
 const char* kResumes[] = {"off", "track", "position"};
 const char* kPlayKeys[] = {"nowPlaying", "previous", "doublePrevious"};
+const char* kNavOrders[] = {"backLeft", "backRight"};
+const char* kNavButtonWords[] = {"play", "np", "bt", "next", "shuffle", "search", "settings"};
 
 bool parse_codec(const std::string& v, BtRole r, BtCodec& out)
 {
@@ -145,6 +148,18 @@ const char* scrobble_shown(Scrobble v)
     return w[(int)v];
 }
 
+const char* nav_order_shown(NavOrder v)
+{
+    static const char* const w[] = {"back left", "back right"};
+    return w[(int)v];
+}
+
+const char* nav_button_shown(NavButton v)
+{
+    static const char* const w[] = {"play/pause", "now playing", "bluetooth", "next", "shuffle all", "search", "settings"};
+    return w[(int)v];
+}
+
 const char* priority_shown(OutputPriority v)
 {
     static const char* const w[] = {"newest", "jack", "bluetooth"};
@@ -204,6 +219,9 @@ std::string prefs_text(const Prefs& p)
     kv("statusVolume", p.status_volume ? "on" : "off");
     kv("quickplay", p.quickplay ? "on" : "off");
     kv("artistPhoto", p.artist_photo ? "on" : "off");
+    kv("navBar", p.nav_bar ? "on" : "off");
+    kv("navOrder", kNavOrders[(int)p.nav_order]);
+    kv("navButton", kNavButtonWords[(int)p.nav_button]);
     kv("playThrough", kPlayThrough[(int)p.play_through]);
     kv("resume", kResumes[(int)p.resume]);
     kv("autoNowPlaying", p.auto_np ? "on" : "off");
@@ -369,6 +387,17 @@ Prefs parse_prefs(const std::string& text)
         } else if (k == "artistPhoto") {
             if (v == "on" || v == "off")
                 p.artist_photo = v == "on";
+        } else if (k == "navBar") {
+            if (v == "on" || v == "off")
+                p.nav_bar = v == "on";
+        } else if (k == "navOrder") {
+            for (size_t i = 0; i < std::size(kNavOrders); i++)
+                if (v == kNavOrders[i])
+                    p.nav_order = (NavOrder)i;
+        } else if (k == "navButton") {
+            for (size_t i = 0; i < std::size(kNavButtonWords); i++)
+                if (v == kNavButtonWords[i])
+                    p.nav_button = (NavButton)i;
         } else if (k == "autoNowPlaying") {
             if (v == "on" || v == "off")
                 p.auto_np = v == "on";

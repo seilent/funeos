@@ -31,6 +31,7 @@
 #include "eqpage.h"
 #include "hud.h"
 #include "keyboard.h"
+#include "navbar.h"
 #include "nowplaying.h"
 #include "overlay.h"
 #include "pages.h"
@@ -306,7 +307,15 @@ public:
     }
     void shot_toggle_lyrics(int64_t now) { toggle_lyrics(now); }
     void shot_show_saver(int64_t now) { show_saver(now); }
+    void shot_nav_strip(int64_t now) { strip_.show(now); }
 #endif
+    bool nav_on() const { return prefs().nav_bar; }
+    bool nav_strip_shown(int64_t now) const { return strip_.visible(now); }
+    fx nav_strip_eased(int64_t now) const { return strip_.eased(now); }
+    const NavBar& nav_bar() const { return nav_; }
+    const NavBar::Look& nav_look() const { return nav_drawn_; }
+    unsigned nav_set() const;
+    void go_home(int64_t now);
     void set_scan(bool scanning, int found) { hub_.set_scan(scanning, found); }
     void set_sys(SysLink* s) { sys_ = s; }
     void set_prefs(PrefStore* p);
@@ -478,6 +487,8 @@ private:
     pos64 home_view() const;
     fx home_off() const { return (fx)home_scroll_.pos(); }
     fx watermark_baseline() const;
+    fx watermark_floor() const;
+    int strip_offset(int64_t now) const;
     void home_limit();
     void home_into(int64_t now);
     void home_focus_after_scroll(int64_t now);
@@ -691,7 +702,7 @@ private:
     void np_content(Buffer& b, std::vector<uint8_t>& alpha, int64_t now);
     void track_text(std::string& artist, std::string& title) const;
     void full_redraw();
-    void snapshot_page(int64_t now, bool hide_focus);
+    void snapshot_page(int64_t now, bool hide_focus, bool chrome = true);
     void begin_overlay(Over k, int64_t now);
     void lift_opener(int64_t now);
     void draw_overlay(int64_t now, Presenter& p);
@@ -701,6 +712,29 @@ private:
     void pulldown_event(const Event& e, int64_t now);
     void pulldown_act(int item, int64_t now);
     void pd_page(PageId id, int64_t now);
+    PageId jump_mode() const;
+    bool jump_blocked(PageId to) const;
+    void open_bt_page(int64_t now);
+    void open_settings_page(int64_t now);
+    void open_search_page(int64_t now);
+    void bar_transport(Ev k, int64_t now);
+    fx nav_bottom() const { return nav_on() ? NavBar::top() : tok::canvasH; }
+    void nav_layout(int64_t now);
+    unsigned nav_set_of(bool home, bool qp, PageId id) const;
+    unsigned nav_page_set() const;
+    unsigned nav_next_set() const;
+    const char* nav_custom() const;
+    void nav_alpha(int64_t now, fx a[NavBar::kSlots]) const;
+    bool nav_due(int64_t now) const;
+    void nav_settle(int64_t now);
+    NavBar::Look nav_glyphs(int64_t now, int y);
+    void paint_band(Canvas& c);
+    void draw_nav(Canvas& c, int64_t now);
+    Rect nav_tail(Presenter& p, Rect d, int64_t now, bool was);
+    void draw_strip(Canvas& c, int64_t now);
+    bool strip_hit(fx y, int64_t now) const;
+    bool bar_event(const Event& e, int64_t now);
+    void bar_act(int slot, int64_t now);
     void pd_np(int64_t now);
     void go_np(int64_t now);
     bool toast_event(const Event& e, int64_t now);
@@ -912,6 +946,19 @@ private:
     Phase swipe_phase_ = Phase::Home;
     uint32_t turns_ = 0, swipe_turns_ = 0;
     Toast toast_;
+    NavBar nav_;
+    NavStrip strip_;
+    NavBar::Look nav_drawn_;
+    Tween nav_fade_[NavBar::kSlots];
+    const char* nav_glyph_ = nullptr;
+    int64_t nav_swap_at_ = -1;
+    unsigned nav_leave_ = 0, nav_set_drawn_ = 0;
+    uint32_t nav_turns_ = UINT32_MAX;
+    bool nav_shown_ = false, strip_drawn_ = false, bar_touch_ = false, swipe_strip_ = false;
+    int bar_slot_ = -1;
+    uint32_t bar_turns_ = 0;
+    bool swipe_bar_ = false;
+    fx bar_x_ = 0, bar_y_down_ = 0;
     bool toast_touch_ = false;
     fx toast_x_ = 0, toast_y_ = 0;
     int64_t toast_at_ = 0;

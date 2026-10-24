@@ -143,6 +143,12 @@ public:
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
+    void set_bottom(fx b) override
+    {
+        for (ListView& p : panes_)
+            p.set_bottom(b);
+        dirty_ = true;
+    }
     ListView& pane() override { return panes_[pivot_]; }
     const ListView& pane() const override { return panes_[pivot_]; }
     bool idle(int64_t now) const override { return DetailPage::idle(now) && !motion_.active(now) && !chrome_.moving(now); }

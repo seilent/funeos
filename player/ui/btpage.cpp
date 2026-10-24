@@ -61,16 +61,16 @@ bool BtPage::Rows::find(uint64_t k, int& row, int& col) const
 void BtPage::start()
 {
     chrome_.measure(fonts_, "bluetooth", {"phone", "pairing", "headphones", "eq", "settings"});
-    list_.attach(&rows_, sz().rowHeight, tok::contentTop, tok::canvasH);
+    list_.attach(&rows_, sz().rowHeight, tok::contentTop, content_bottom());
     list_.press_rows = true;
-    phones_list_.attach(&phones_, sz().rowHeight, phones_top(), tok::canvasH);
+    phones_list_.attach(&phones_, sz().rowHeight, phones_top(), content_bottom());
     phones_list_.press_rows = true;
     eq_.start();
     bar_y_.set(name_cap_top());
     bar_h_.set(state_base() - name_cap_top());
 }
 
-Rect BtPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, kPortraitH}; }
+Rect BtPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, px(content_bottom())}; }
 
 void BtPage::swap(Swap& s, const std::string& v, int64_t now)
 {
@@ -241,7 +241,7 @@ void BtPage::build(int64_t now)
     bool phones_changed = ph != phones_.v || phones_list_.top() != phones_top();
     if (phones_list_.top() != phones_top()) {
         phones_.v = std::move(ph);
-        phones_list_.attach(&phones_, sz().rowHeight, phones_top(), tok::canvasH);
+        phones_list_.attach(&phones_, sz().rowHeight, phones_top(), content_bottom());
         phones_list_.invalidate();
     } else if (phones_changed) {
         uint64_t key = phones_list_.model() && phones_list_.model()->count() ? phones_list_.focus_key() : 0;
@@ -537,11 +537,11 @@ bool BtPage::text(Canvas& c, const TextStyle& st, const std::string& s, int x64,
 
 void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
 {
-    Rect clip{px(tok::hubEdge), px(tok::contentTop), px(tok::canvasW - tok::hubEdge), kPortraitH};
+    Rect clip{px(tok::hubEdge), px(tok::contentTop), px(tok::canvasW - tok::hubEdge), px(content_bottom())};
     bool ok = text(c, role::npArtist.style(), name_, to64(tok::hubEdge), px(kNameBase), alpha256(role::npArtist.alpha), clip);
     fx sa = swap_alpha(state_swap_, now);
     ok = text(c, sz().listCount.style(), swap_text(state_swap_), to64(tok::hubEdge), px(state_base()),
-              alpha256(fx_mul(sz().listCount.alpha, sa)), Rect{0, px(tok::contentTop), kPortraitW, kPortraitH}) && ok;
+              alpha256(fx_mul(sz().listCount.alpha, sa)), Rect{0, px(tok::contentTop), kPortraitW, px(content_bottom())}) && ok;
     if (phone_.active) {
         Row r;
         r.primary = phone_.title;
@@ -559,7 +559,7 @@ void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
     ListView& l = phones_list_;
     int n = phones_.count();
     Rect keep = c.clip();
-    c.set_clip(Rect{0, px(l.top()), kPortraitW, kPortraitH}.intersect(keep));
+    c.set_clip(Rect{0, px(l.top()), kPortraitW, px(content_bottom())}.intersect(keep));
     if (!hide_focus && n > 0 && phone_focus_ == 2)
         draw_focus_bar(c, px64((pos64)l.top() + l.bar_top(now) - l.offset()), l.pitch());
     for (int r = l.first_visible(); r <= l.last_visible() && r < n; r++) {

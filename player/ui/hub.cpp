@@ -600,7 +600,7 @@ void Hub::build(int64_t now, const uint64_t* keys)
     for (int i = 0; i < pivots(); i++) {
         bool grid = i == 1;
         if (!models_[i]) {
-            panes_[i].attach(next[i].get(), grid ? tok::tileRowPitch : sz().rowHeight, tok::contentTop, tok::canvasH);
+            panes_[i].attach(next[i].get(), grid ? tok::tileRowPitch : sz().rowHeight, tok::contentTop, content_bottom());
             panes_[i].press_rows = true;
             if (grid) {
                 panes_[i].cell_h = tok::tileCellH;
@@ -839,8 +839,8 @@ int64_t Hub::scan_wake() const
 
 void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
-    Rect area{0, px(tok::contentTop), kPortraitW, kPortraitH};
-    Rect edge{0, area.y0 - px(tok::focus_border), kPortraitW, kPortraitH};
+    Rect area{0, px(tok::contentTop), kPortraitW, px(content_bottom())};
+    Rect edge{0, area.y0 - px(tok::focus_border), kPortraitW, px(content_bottom())};
     Rect keep = c.clip();
     c.set_clip(edge.intersect(keep));
     c.vgradient(edge, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
@@ -920,7 +920,7 @@ void Hub::switch_pivot(int p, int64_t now)
     land();
     panes_[pivot_].reset_presses();
     Canvas sc(scratch_);
-    Rect area{0, px(tok::contentTop), kPortraitW, kPortraitH};
+    Rect area{0, px(tok::contentTop), kPortraitW, px(content_bottom())};
     sc.set_clip(area);
     fonts_.begin_frame(-1);
     draw_content(sc, now, false);
@@ -942,7 +942,7 @@ void Hub::land()
 
 void Hub::draw_motion(Canvas& c, int64_t now)
 {
-    Rect area{0, px(tok::contentTop), kPortraitW, kPortraitH};
+    Rect area{0, px(tok::contentTop), kPortraitW, px(content_bottom())};
     if (motion_.needs_in(now)) {
         Canvas sc(scratch_);
         sc.set_clip(area);
@@ -1004,7 +1004,7 @@ Rect Hub::update(Canvas& c, int64_t now)
     draw_content(c, now, false);
     drawn_at_ = now;
     drawn_off_ = pane.offset();
-    return {0, px(tok::contentTop) - px(tok::focus_border), kPortraitW, kPortraitH};
+    return {0, px(tok::contentTop) - px(tok::focus_border), kPortraitW, px(content_bottom())};
 }
 
 bool Hub::step(int64_t now)

@@ -101,4 +101,23 @@ private:
     Press press_;
 };
 
+class NavStrip {
+public:
+    void show(int64_t now);
+    void hide(int64_t now);
+    void drop() { phase_ = Hidden; }
+    bool visible(int64_t now) const { return phase(now) != Hidden; }
+    bool moving(int64_t now) const;
+    int64_t wake_at(int64_t now) const;
+    fx eased(int64_t now) const;
+
+private:
+    enum Phase { Hidden, In, Hold, Out };
+    Phase phase(int64_t now) const;
+
+    Phase phase_ = Hidden;
+    int64_t in_at_ = 0, hold_at_ = 0, out_at_ = -1;
+    fx in_from_ = 0, out_from_ = kOne;
+};
+
 }

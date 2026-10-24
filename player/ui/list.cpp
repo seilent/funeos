@@ -33,6 +33,24 @@ void ListView::attach(const ListModel* m, fx pitch, fx top, fx bottom, fx collap
     invalidate();
 }
 
+void ListView::set_bottom(fx bottom)
+{
+    if (bottom == bottom_)
+        return;
+    bottom_ = bottom;
+    if (!pitch_)
+        return;
+    size_t n = (size_t)((bottom - top_ + collapse_ + pitch_ - 1) / pitch_) + 2;
+    if (n > slots_.size())
+        slots_.resize(n);
+    sync_limit();
+    pos64 view = bottom_ - top_, top = (pos64)row_ * pitch_, off = scroll_.pos();
+    if (m_ && row_ < m_->count() && top + pitch_ > off + view)
+        off = top + pitch_ - view;
+    scroll_.set(std::clamp<pos64>(off, 0, scroll_.limit()));
+    invalidate();
+}
+
 void ListView::sync_limit()
 {
     int n = m_ ? m_->count() : 0;

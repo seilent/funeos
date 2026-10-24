@@ -30,6 +30,9 @@ enum class DsdOutput : uint8_t { Dop, Pcm };
 enum class UsbOutput : uint8_t { Headphones, Bluetooth };
 enum class OutputPriority : uint8_t { Newest, Headphones, Bluetooth };
 enum class Scrobble : uint8_t { Phone, Card, Off };
+enum class NavOrder : uint8_t { BackLeft, BackRight };
+enum class NavButton : uint8_t { Play, NowPlaying, Bluetooth, Next, Shuffle, Search, Settings };
+constexpr int kNavButtons = 7;
 constexpr int kWidths[] = {100, 50, 75, 125, 150, 200};
 
 struct Prefs {
@@ -53,6 +56,9 @@ struct Prefs {
     bool saver_drift = true;
     bool quickplay = true;
     bool artist_photo = true;
+    bool nav_bar = false;
+    NavOrder nav_order = NavOrder::BackLeft;
+    NavButton nav_button = NavButton::Play;
     PlayThrough play_through = PlayThrough::Off;
     UsbMode usb_mode = UsbMode::Storage;
     bool usb_feedback = true;
@@ -91,7 +97,7 @@ struct Prefs {
                saver_s == o.saver_s && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && charge_limit == o.charge_limit &&
                lock_knob == o.lock_knob && off_keys == o.off_keys && remote == o.remote && play_through == o.play_through &&
                clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && saver_lyrics == o.saver_lyrics && saver_drift == o.saver_drift && quickplay == o.quickplay &&
-               artist_photo == o.artist_photo && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && usb_output == o.usb_output && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
+               artist_photo == o.artist_photo && nav_bar == o.nav_bar && nav_order == o.nav_order && nav_button == o.nav_button && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && usb_output == o.usb_output && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
                eq_graphic[1] == o.eq_graphic[1] && eq_preset[0] == o.eq_preset[0] && eq_preset[1] == o.eq_preset[1] &&
                bt_role == o.bt_role && bt_codec == o.bt_codec &&
                bt_codec_headphones == o.bt_codec_headphones && bt_last_phone == o.bt_last_phone &&
@@ -121,6 +127,8 @@ const char* priority_word(OutputPriority v);
 const char* priority_shown(OutputPriority v);
 const char* scrobble_word(Scrobble v);
 const char* scrobble_shown(Scrobble v);
+const char* nav_order_shown(NavOrder v);
+const char* nav_button_shown(NavButton v);
 bool output_bt(const Prefs& p, bool jack_in);
 const char* led_word(LedLevel l);
 void gain_raise(Prefs& p, const Prefs& before);

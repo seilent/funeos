@@ -64,6 +64,11 @@ public:
     pos64 offset() const { return scroll_.pos(); }
     bool tracks(const QpTile& t, std::vector<uint32_t>& out) const;
     void ensure_visible(int64_t now, int ms);
+    void set_bottom(int64_t now)
+    {
+        layout();
+        ensure_visible(now, 0);
+    }
     const std::vector<Pin>& unresolved() const { return unresolved_; }
 
 private:

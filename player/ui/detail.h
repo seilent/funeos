@@ -62,6 +62,11 @@ public:
     bool animating(int64_t now) const;
     virtual bool idle(int64_t now) const;
     void invalidate() { dirty_ = true; }
+    virtual void set_bottom(fx b)
+    {
+        pane().set_bottom(b);
+        dirty_ = true;
+    }
     void set_status(const std::string& s)
     {
         if (s != status_)
@@ -136,6 +141,12 @@ public:
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
+    void set_bottom(fx b) override
+    {
+        for (ListView& p : panes_)
+            p.set_bottom(b);
+        dirty_ = true;
+    }
     ListView& pane() override { return panes_[pivot_]; }
     const ListView& pane() const override { return panes_[pivot_]; }
     int pivot() const { return pivot_; }
@@ -225,7 +236,7 @@ public:
     static constexpr fx kDock = tok::albumArtTop - tok::npTextTop + fx_mul(tok::capHeight, tok::type_npArtist_size);
     void start()
     {
-        list_.attach(&rows_, sz().rowHeight, tok::albumRowsTop, tok::canvasH, kShrink + kDock);
+        list_.attach(&rows_, sz().rowHeight, tok::albumRowsTop, content_bottom(), kShrink + kDock);
         list_.press_rows = true;
     }
     void open(std::shared_ptr<const Snapshot> s, uint32_t album, const Player* p, int64_t now, uint32_t track = kNone);

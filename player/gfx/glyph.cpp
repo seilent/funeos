@@ -49,6 +49,14 @@ const Def kGlyphs[] = {
      "M 9.31 12.94 A 10 10 0 1 1 29.31 12.94 A 10 10 0 1 1 9.31 12.94 Z M 12.75 12.94 A 6.56 6.56 0 1 0 25.87 12.94 A 6.56 "
      "6.56 0 1 0 12.75 12.94 Z"},
     {"searchHandle", true, "M 15.63 20.58 L 11.67 16.62 L 3.4 24.89 A 2.8 2.8 0 0 0 7.36 28.85 Z"},
+    {"home", false, "M 3 15.5 L 16 3 L 29 15.5 M 6 12.6 V 26 H 26 V 12.6 M 12.5 26 V 18.5 H 19.5 V 26"},
+    {"disc", false, "M 4 16 A 12 12 0 1 1 28 16 A 12 12 0 1 1 4 16 Z M 14 16 A 2 2 0 1 1 18 16 A 2 2 0 1 1 14 16 Z"},
+    {"gear", false,
+     "M 13.70 6.78 L 13.97 3.16 L 18.03 3.16 L 18.30 6.78 L 20.89 7.86 L 23.64 5.48 L 26.52 8.36 L 24.14 11.11 L 25.22 13.70 "
+     "L 28.84 13.97 L 28.84 18.03 L 25.22 18.30 L 24.14 20.89 L 26.52 23.64 L 23.64 26.52 L 20.89 24.14 L 18.30 25.22 L 18.03 "
+     "28.84 L 13.97 28.84 L 13.70 25.22 L 11.11 24.14 L 8.36 26.52 L 5.48 23.64 L 7.86 20.89 L 6.78 18.30 L 3.16 18.03 L 3.16 "
+     "13.97 L 6.78 13.70 L 7.86 11.11 L 5.48 8.36 L 8.36 5.48 L 11.11 7.86 Z M 12.5 16 A 3.5 3.5 0 1 1 19.5 16 A 3.5 3.5 0 1 1 "
+     "12.5 16 Z"},
 };
 
 struct Pt {
@@ -106,6 +114,10 @@ std::vector<Sub> parse(const char* d)
         if (!c)
             break;
         s++;
+        if (c != 'M' && out.empty()) {
+            out.push_back({});
+            out.back().p.push_back({q(x), q(y)});
+        }
         if (c == 'M') {
             x = num();
             y = num();
@@ -312,15 +324,19 @@ void store(Coverage& out, int x, int y, int v)
 
 bool glyph_coverage(const char* name, int px, Coverage& out, fx scale)
 {
-    const Def* def = nullptr;
     for (const Def& d : kGlyphs)
         if (!strcmp(d.name, name))
-            def = &d;
-    if (!def || px <= 0)
+            return path_coverage(d.d, d.fill, px, out, scale);
+    return false;
+}
+
+bool path_coverage(const char* d, bool fill, int px, Coverage& out, fx scale)
+{
+    if (px <= 0)
         return false;
     Shape sh;
-    sh.fill = def->fill;
-    sh.subs = parse(def->d);
+    sh.fill = fill;
+    sh.subs = parse(d);
     double hw = kStroke / 2.0;
     if (!sh.fill)
         stroke(sh, hw);

@@ -75,9 +75,9 @@ void SettingsPage::start()
     chrome_.measure(fonts_, "settings", std::vector<const char*>(kPivotNames, kPivotNames + (int)Pivot::Count));
 }
 
-pos64 SettingsPage::view() const { return (pos64)tok::canvasH - tok::contentTop; }
+pos64 SettingsPage::view() const { return (pos64)content_bottom() - tok::contentTop; }
 
-Rect SettingsPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, kPortraitH}; }
+Rect SettingsPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, px(content_bottom())}; }
 
 int SettingsPage::row_of(Key k) const
 {
@@ -195,6 +195,9 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::SaverDrift:
     case Key::Quickplay:
     case Key::ArtistPhoto:
+    case Key::NavBar:
+    case Key::NavOrder:
+    case Key::NavButton:
     case Key::PlayThrough:
     case Key::Resume:
     case Key::AutoNp:
@@ -324,6 +327,11 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::StatusVolume, "status volume", prefs_.status_volume ? "on" : "off", false);
     row(Key::Quickplay, "quickplay", prefs_.quickplay ? "on" : "off", false);
     row(Key::ArtistPhoto, "artist photo", prefs_.artist_photo ? "on" : "off", false);
+    row(Key::NavBar, "nav bar", prefs_.nav_bar ? "on" : "off", false);
+    if (editing_ && edit_key_ == Key::NavBar ? original_.nav_bar : prefs_.nav_bar) {
+        row(Key::NavOrder, "nav order", nav_order_shown(prefs_.nav_order), false);
+        row(Key::NavButton, "nav button", nav_button_shown(prefs_.nav_button), false);
+    }
     pv = Pivot::Power;
     row(Key::ScreenOff, "screen off after", off_or((prefs_.screen_off_s + 30) / 60, "min"), false);
     std::string sv = info_.sleep_left > 0 ? std::to_string(info_.sleep_left) + " min left" : "off";
@@ -647,6 +655,16 @@ void SettingsPage::end_edit(bool revert, int64_t now)
     build(now);
 }
 
+void SettingsPage::fit_bottom()
+{
+    scroll_.set_limit((pos64)content_h_ - view());
+    if (rows_.empty())
+        return;
+    pos64 top = tops_[(size_t)focus_];
+    scroll_.set(std::clamp<pos64>(std::clamp<pos64>(scroll_.pos(), top + sz().settingsPitch - view(), top), 0, scroll_.limit()));
+    dirty_ = true;
+}
+
 void SettingsPage::confirm(int64_t now)
 {
     cancel_touch();
@@ -688,6 +706,9 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::BatteryPercent:
     case Key::Quickplay:
     case Key::ArtistPhoto:
+    case Key::NavBar:
+    case Key::NavOrder:
+    case Key::NavButton:
     case Key::LockKnob:
     case Key::Remote:
     case Key::WhenIdle:
@@ -765,10 +786,15 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::BatteryPercent:
     case Key::Quickplay:
     case Key::ArtistPhoto:
+    case Key::NavBar:
+    case Key::NavOrder:
     case Key::LockKnob:
     case Key::Remote:
     case Key::ChargeLimit:
         n = 2;
+        break;
+    case Key::NavButton:
+        n = kNavButtons;
         break;
     case Key::WhenIdle:
         return {1, 0};
@@ -876,6 +902,12 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.quickplay;
     case Key::ArtistPhoto:
         return p.artist_photo;
+    case Key::NavBar:
+        return p.nav_bar;
+    case Key::NavOrder:
+        return (int)p.nav_order;
+    case Key::NavButton:
+        return (int)p.nav_button;
     case Key::LockKnob:
         return p.lock_knob;
     case Key::Remote:
@@ -997,6 +1029,15 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::ArtistPhoto:
         p.artist_photo = v != 0;
+        break;
+    case Key::NavBar:
+        p.nav_bar = v != 0;
+        break;
+    case Key::NavOrder:
+        p.nav_order = (NavOrder)v;
+        break;
+    case Key::NavButton:
+        p.nav_button = (NavButton)v;
         break;
     case Key::LockKnob:
         p.lock_knob = v != 0;

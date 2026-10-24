@@ -82,7 +82,7 @@ int PlaylistsPage::swap_ms() { return tok::motion_valueChange >> kFxBits; }
 void PlaylistsPage::start()
 {
     chrome_.measure(fonts_, "playlists", {});
-    list_.attach(&rows_, sz().rowHeight, tok::queueRowsTop, tok::canvasH);
+    list_.attach(&rows_, sz().rowHeight, tok::queueRowsTop, content_bottom());
     list_.press_rows = true;
 }
 
@@ -145,7 +145,7 @@ const Playlist* PlaylistsPage::focused() const
     return rows_.list(list_.focus_row());
 }
 
-Rect PlaylistsPage::content_rect() const { return {0, px(tok::queueRowsTop), kPortraitW, kPortraitH}; }
+Rect PlaylistsPage::content_rect() const { return {0, px(tok::queueRowsTop), kPortraitW, px(content_bottom())}; }
 
 void PlaylistsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
@@ -265,7 +265,7 @@ int ListPage::swap_ms() { return tok::motion_valueChange >> kFxBits; }
 
 void ListPage::start()
 {
-    list_.attach(&rows_, sz().rowHeight, tok::queueRowsTop, tok::canvasH);
+    list_.attach(&rows_, sz().rowHeight, tok::queueRowsTop, content_bottom());
     list_.press_rows = true;
 }
 
@@ -324,7 +324,7 @@ bool ListPage::row_target(uint32_t& row, uint32_t& track) const
     return true;
 }
 
-Rect ListPage::content_rect() const { return {0, px(tok::queueRowsTop), kPortraitW, kPortraitH}; }
+Rect ListPage::content_rect() const { return {0, px(tok::queueRowsTop), kPortraitW, px(content_bottom())}; }
 
 void ListPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
@@ -479,7 +479,7 @@ void HistoryPage::start()
     rows_[1].albums = true;
     rows_[1].lit = &lit_;
     for (int i = 0; i < 2; i++) {
-        panes_[i].attach(&rows_[i], sz().rowHeight, tok::contentTop, tok::canvasH);
+        panes_[i].attach(&rows_[i], sz().rowHeight, tok::contentTop, content_bottom());
         panes_[i].press_rows = true;
     }
 }
@@ -626,7 +626,7 @@ void HistoryPage::draw_motion(Canvas& c, int64_t now)
     c.set_clip(keep);
 }
 
-Rect HistoryPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, kPortraitH}; }
+Rect HistoryPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, px(content_bottom())}; }
 
 void HistoryPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {

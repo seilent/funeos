@@ -3,6 +3,7 @@
 #include "accent.h"
 #include "btstate.h"
 #include "roles.h"
+#include "size.h"
 
 namespace fd {
 
@@ -42,7 +43,7 @@ bool PairingDraw::ring_hit(fx x, fx y)
 
 bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::string& h, int sweep, fx scale, fx press)
 {
-    Rect clip{px(tok::hubEdge), px(tok::contentTop), px(tok::canvasW - tok::hubEdge), kPortraitH};
+    Rect clip{px(tok::hubEdge), px(tok::contentTop), px(tok::canvasW - tok::hubEdge), px(content_bottom())};
     auto text = [&](const TextStyle& st, const std::string& s, int x64, int base, int a) {
         Rect keep = c.clip();
         c.set_clip(clip.intersect(keep));
@@ -239,7 +240,7 @@ PairPage::Act PairPage::header_action()
     return Act::Back;
 }
 
-Rect PairPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, kPortraitH}; }
+Rect PairPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, px(content_bottom())}; }
 
 void PairPage::draw_count(Canvas& c, int64_t now)
 {

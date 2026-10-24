@@ -125,6 +125,9 @@ public:
         ImportSettings,
         ChargeLimit,
         Tube,
+        NavBar,
+        NavOrder,
+        NavButton,
         Count
     };
     enum class Pivot : uint8_t { Output, Library, Display, Power, System, Count };
@@ -170,6 +173,7 @@ public:
     std::string clock_refusal(Key k, const std::string& s, int64_t wall) const;
     void clock_typed(Key k, int v);
     void confirm(int64_t now);
+    void fit_bottom();
     bool cancel(int64_t now);
     RowKind row_kind(Key k) const;
     Values values(Key k) const;

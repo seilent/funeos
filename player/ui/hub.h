@@ -84,6 +84,17 @@ public:
     bool on_folder() const;
     bool enter(int64_t now);
     bool up(int64_t now);
+    void folder_root(int64_t now)
+    {
+        if (folders_ && folder_ != 0)
+            show_folder(0, 0, now);
+    }
+    void set_bottom(fx b)
+    {
+        for (ListView& p : panes_)
+            p.set_bottom(b);
+        dirty_ = true;
+    }
     std::shared_ptr<const Snapshot> library() const { return snap_; }
     void set_playlists(std::shared_ptr<const PlaylistSet> p, int64_t now);
     void set_favorites(const Favorites* f, int64_t now);

@@ -16,5 +16,7 @@ struct SizeTable {
 const SizeTable& sz();
 bool size_large();
 void set_size(bool large);
+fx content_bottom();
+void set_content_bottom(fx bottom);
 
 }

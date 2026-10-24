@@ -252,6 +252,13 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         return words("saverDrift", kind::toggle, true, toggle, toggle_words);
     case K::ArtistPhoto:
         return words("artistPhoto", kind::toggle, true, toggle, toggle_words);
+    case K::NavBar:
+        return words("navBar", kind::toggle, true, toggle, toggle_words);
+    case K::NavOrder:
+        return words("navOrder", kind::choice, true, {"backLeft", "backRight"}, {"BACK LEFT", "BACK RIGHT"});
+    case K::NavButton:
+        return words("navButton", kind::choice, true, {"play", "np", "bt", "next", "shuffle", "search", "settings"},
+                     {"PLAY/PAUSE", "NOW PLAYING", "BLUETOOTH", "NEXT", "SHUFFLE ALL", "SEARCH", "SETTINGS"});
     case K::LockKnob:
         return words("lockKnob", kind::toggle, true, toggle, toggle_words);
     case K::OffKeys:

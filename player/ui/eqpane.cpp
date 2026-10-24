@@ -58,7 +58,7 @@ bool EqPane::Rows::find(uint64_t k, int& row, int& col) const
     return false;
 }
 
-void EqPane::start() { list_.attach(&rows_, sz().settingsPitch, tok::contentTop, tok::canvasH); }
+void EqPane::start() { list_.attach(&rows_, sz().settingsPitch, tok::contentTop, content_bottom()); }
 
 void EqPane::open(EqStore* store, int output, int64_t now)
 {

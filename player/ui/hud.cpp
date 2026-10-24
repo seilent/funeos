@@ -246,4 +246,74 @@ void Toast::draw(Canvas& c, Fonts& f, int64_t now)
     c.set_clip(keep);
 }
 
+void NavStrip::show(int64_t now)
+{
+    Phase p = phase(now);
+    if (p == Hold) {
+        hold_at_ = now;
+        return;
+    }
+    if (p == In)
+        return;
+    in_from_ = p == Out ? exp_out6_inverse(eased(now)) : 0;
+    in_at_ = now;
+    hold_at_ = now + ms(tok::motion_toastIn) * (int64_t)(kOne - in_from_) / kOne;
+    out_at_ = -1;
+    phase_ = In;
+}
+
+void NavStrip::hide(int64_t now)
+{
+    Phase p = phase(now);
+    if (p != In && p != Hold)
+        return;
+    out_from_ = eased(now);
+    out_at_ = now;
+}
+
+NavStrip::Phase NavStrip::phase(int64_t now) const
+{
+    if (phase_ == Hidden)
+        return Hidden;
+    int64_t out = out_at_ >= 0 ? out_at_ : hold_at_ + ms(tok::motion_toastHold);
+    if (now < out)
+        return now < hold_at_ ? In : Hold;
+    if (now < out + ms(tok::motion_toastOut))
+        return Out;
+    return Hidden;
+}
+
+fx NavStrip::eased(int64_t now) const
+{
+    switch (phase(now)) {
+    case In:
+        return curve(Curve::ExpOut6, std::min<fx>(kOne, in_from_ + progress(now - in_at_, ms(tok::motion_toastIn))));
+    case Hold:
+        return kOne;
+    case Out: {
+        int64_t out = out_at_ >= 0 ? out_at_ : hold_at_ + ms(tok::motion_toastHold);
+        fx from = out_at_ >= 0 ? out_from_ : kOne;
+        return fx_mul(from, kOne - curve(Curve::ExpOut6, progress(now - out, ms(tok::motion_toastOut))));
+    }
+    default:
+        return 0;
+    }
+}
+
+bool NavStrip::moving(int64_t now) const
+{
+    Phase p = phase(now);
+    return p == In || p == Out;
+}
+
+int64_t NavStrip::wake_at(int64_t now) const
+{
+    Phase p = phase(now);
+    if (p == In)
+        return hold_at_;
+    if (p == Hold)
+        return out_at_ >= 0 ? out_at_ : hold_at_ + ms(tok::motion_toastHold);
+    return -1;
+}
+
 }

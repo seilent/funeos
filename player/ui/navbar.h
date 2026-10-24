@@ -1,0 +1,42 @@
+#pragma once
+#include <cstdint>
+
+#include "../core/press.h"
+#include "../gfx/canvas.h"
+#include "../gfx/glyph.h"
+#include "prefs.h"
+#include "roles.h"
+
+namespace fd {
+
+class NavBar {
+public:
+    enum Slot { Back, Home, Custom, kSlots };
+    struct Look {
+        fx alpha[kSlots] = {};
+        const char* custom = "play";
+        int press[kSlots] = {};
+        int y = 0;
+        fx pop = kOne;
+        bool operator==(const Look& o) const;
+        bool operator!=(const Look& o) const { return !(*this == o); }
+    };
+
+    static fx top() { return tok::canvasH - tok::navH; }
+    static Rect band() { return {0, px(top()), kPortraitW, kPortraitH}; }
+    static const char* glyph_of(NavButton b, bool playing);
+
+    void set_order(NavOrder o) { order_ = o; }
+    NavOrder order() const { return order_; }
+    fx center(int slot) const;
+    int hit(fx x, fx y, const fx alpha[kSlots]) const;
+    void draw(Canvas& c, GlyphCache& g, const Look& l, int a256);
+    Look look(const fx alpha[kSlots], const char* custom, fx pop, int y, int64_t now);
+
+    PressSlots press;
+
+private:
+    NavOrder order_ = NavOrder::BackLeft;
+};
+
+}

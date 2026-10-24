@@ -819,6 +819,24 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     }
     app.eq_store().attach(writes ? &shot_persist : nullptr, dirs.data, dirs.root);
     app.playlist_edits().attach(nullptr, dirs.root, dirs.data);
+    {
+        static const std::pair<const char*, NavButton> buttons[] = {
+            {"navnp", NavButton::NowPlaying}, {"navbt", NavButton::Bluetooth},   {"navnext", NavButton::Next},
+            {"navshuffle", NavButton::Shuffle}, {"navsearch", NavButton::Search}, {"navsettings", NavButton::Settings},
+        };
+        Prefs pr = shot_prefs.get();
+        for (const std::string& w : sf) {
+            if (w == "navon")
+                pr.nav_bar = true;
+            if (w == "navright")
+                pr.nav_order = NavOrder::BackRight;
+            for (const auto& b : buttons)
+                if (w == b.first)
+                    pr.nav_button = b.second;
+        }
+        if (pr != shot_prefs.get())
+            shot_prefs.set(pr, 0);
+    }
     app.set_prefs(&shot_prefs);
     if (!sf.empty() && sf[0] == "stream")
         app.set_stream(true, 0);
@@ -830,6 +848,13 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     std::unique_ptr<LinkServer> link;
     std::string err;
     std::vector<std::string> f = split(screen);
+    static const char* const nav_flags[] = {"navon", "navright", "navnp", "navbt", "navnext", "navshuffle", "navsearch",
+                                            "navsettings"};
+    f.erase(std::remove_if(f.begin() + 1, f.end(),
+                           [](const std::string& w) {
+                               return std::find(std::begin(nav_flags), std::end(nav_flags), w) != std::end(nav_flags);
+                           }),
+            f.end());
     std::string kind = f[0];
     bool still = false;
     if (kind == "saver" || kind == "lysaver") {
@@ -1441,7 +1466,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 {"output", K::Output},           {"outputbt", K::Output},     {"phoneapp", K::Companion},
                 {"codec", K::BtCodec},           {"gain", K::Gain},           {"dsdoutput", K::DsdOutput},
                 {"width", K::Width},             {"priority", K::OutputPriority}, {"scrobble", K::Scrobble},
-                {"chargelimit", K::ChargeLimit},
+                {"chargelimit", K::ChargeLimit}, {"navbar", K::NavBar}, {"navorder", K::NavOrder},
+                {"navbutton", K::NavButton},
             };
             K k = K::None;
             for (const auto& e : keys)
@@ -2003,6 +2029,61 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 key(at + 500, Ev::VolUpHold);
                 at += 500;
             }
+        }
+        end = at + num(1, 500);
+    } else if (kind == "navbar") {
+        std::string what = f.size() > 2 ? f[2] : "press";
+        fx bar_y = NavBar::top() + tok::navH / 2;
+        int h = (int)(tok::canvasH >> kFxBits), x = (int)(tok::canvasW >> kFxBits) / 2;
+        auto slot = [&](int at, int s, bool up) {
+            fx sx = app.nav_bar().center(s);
+            acts.push_back({at, [&app, sx, bar_y](int t) { app.event({Ev::TouchDown, t, sx, bar_y}, t); }});
+            if (up)
+                acts.push_back({at + 50, [&app, sx, bar_y](int t) { app.event({Ev::TouchUp, t, sx, bar_y}, t); }});
+        };
+        auto reveal = [&](int at) { return drag(at, x, h - 6, line(x, h - 6, x, h - 86, 4)); };
+        int at = 0;
+        if (what == "press") {
+            enter_hub(0);
+            at = 2600;
+            slot(at, NavBar::Back, false);
+        } else if (what == "power") {
+            enter_hub(0);
+            at = 2600;
+            key(at, Ev::PowerHold);
+        } else if (what == "display") {
+            at = knob(1000, 4) + 120;
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::NavBar, t); }});
+        } else if (what == "home") {
+            at = detail(1, "1") + 1000;
+            slot(at, NavBar::Home, true);
+        } else if (what == "np" || what == "reveal" || what == "queue" || what == "lyrics" || what == "bt" ||
+                   what == "playing") {
+            if (what == "bt") {
+                app.set_bt(&shot_bt_send);
+                acts.push_back({0, [&app](int t) { shot_model(app, {"active"}, t); }});
+                key(900, Ev::KnobCw);
+                key(1000, Ev::KnobSelect);
+                key(2600, Ev::PlayDouble);
+                at = 3600;
+            } else {
+                at = now_playing(1, what == "lyrics" ? 3 : 1) + 1000;
+            }
+#ifndef FD_ALSA
+            if (what == "lyrics") {
+                acts.push_back({at, [&player](int) { player.seek_ms(5000); }});
+                acts.push_back({at + 100, [&app](int) { app.shot_lyrics(shot_lyric("short"), true); }});
+                at += 1100;
+            }
+#endif
+            if (what == "playing")
+                key(at, Ev::Play);
+            if (what != "np")
+                at = reveal(at + 200);
+            if (what == "queue")
+                at = drag(at + 600, x, h - 20, line(x, h - 20, x, h - 100, 4));
         }
         end = at + num(1, 500);
     } else if (kind == "hub") {

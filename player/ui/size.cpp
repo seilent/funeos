@@ -77,6 +77,7 @@ constexpr SizeTable kLarge{tok::large_rowHeight,
                            tok::large_npAlbumPitch};
 
 const SizeTable* g_size = &kStandard;
+fx g_bottom = tok::canvasH;
 
 }
 
@@ -85,5 +86,9 @@ const SizeTable& sz() { return *g_size; }
 bool size_large() { return g_size == &kLarge; }
 
 void set_size(bool large) { g_size = large ? &kLarge : &kStandard; }
+
+fx content_bottom() { return g_bottom; }
+
+void set_content_bottom(fx bottom) { g_bottom = bottom; }
 
 }

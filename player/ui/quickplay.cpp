@@ -5,6 +5,7 @@
 
 #include "roles.h"
 #include "rows.h"
+#include "size.h"
 
 namespace fd {
 
@@ -167,7 +168,7 @@ fx Quickplay::tile_x(int i) const { return tok::qpEdge + (local(i) % 2) * (tok::
 void Quickplay::layout()
 {
     fx content = section_top(2) + section_height(2) + tok::hubEdge;
-    scroll_.set_limit((pos64)content - tok::canvasH);
+    scroll_.set_limit((pos64)content - content_bottom());
     scroll_.set(scroll_.pos());
 }
 
@@ -219,7 +220,7 @@ void Quickplay::ensure_visible(int64_t now, int dur)
             top = section_top(t.section) - fx_div(fx_int(asc), tok::u);
         }
     }
-    pos64 view = tok::canvasH;
+    pos64 view = content_bottom();
     pos64 y = scroll_.target();
     if (bottom > y + view)
         y = bottom - view;
@@ -261,14 +262,14 @@ void Quickplay::clamp_focus_to_view()
     if (focus_ < 0 || focus_ >= count())
         return;
     pos64 off = scroll_.pos(), top = tile_top(focus_);
-    if (top >= off && top + tok::qpTile <= off + tok::canvasH)
+    if (top >= off && top + tok::qpTile <= off + content_bottom())
         return;
     int best = -1;
     pos64 dist = 0;
     for (int pass = 0; pass < 2 && best < 0; pass++)
         for (int i = 0; i < count(); i++) {
             pos64 ty = tile_top(i);
-            if ((pass == 0 && local(i) % 2 != local(focus_) % 2) || ty < off || ty + tok::qpTile > off + tok::canvasH)
+            if ((pass == 0 && local(i) % 2 != local(focus_) % 2) || ty < off || ty + tok::qpTile > off + content_bottom())
                 continue;
             pos64 d = ty > top ? ty - top : top - ty;
             if (best < 0 || d < dist) {

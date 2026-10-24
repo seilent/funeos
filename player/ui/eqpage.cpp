@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "accent.h"
+#include "size.h"
 
 namespace fd {
 
@@ -13,7 +14,7 @@ void EqPage::start()
         q.start();
 }
 
-Rect EqPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, kPortraitH}; }
+Rect EqPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, px(content_bottom())}; }
 
 void EqPage::open(EqStore* store, int pivot, int64_t now)
 {

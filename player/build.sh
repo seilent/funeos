@@ -203,7 +203,7 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp b
     link/library.cpp ui/linklib.cpp
     sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
     ui/detail.cpp ui/eqpane.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp
-    ui/keyboard.cpp ui/overlay.cpp ui/pages.cpp ui/pairpage.cpp ui/player.cpp ui/playing.cpp ui/pledit.cpp ui/pulldown.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
+    ui/keyboard.cpp ui/navbar.cpp ui/overlay.cpp ui/pages.cpp ui/pairpage.cpp ui/player.cpp ui/playing.cpp ui/pledit.cpp ui/pulldown.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
     ui/saver.cpp ui/settings.cpp ui/size.cpp ui/streampage.cpp ui/tiles.cpp ui/usbdacpage.cpp ui/wifipage.cpp
     ui/linkset.cpp ui/rowdesc.cpp ui/backup.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
@@ -211,7 +211,7 @@ tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp
     tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp tests/cue_test.cpp tests/link_test.cpp tests/art_test.cpp
     tests/linkset_test.cpp tests/linklib_test.cpp tests/kbd_test.cpp tests/wifi_test.cpp tests/sleep_test.cpp
     tests/dsp_test.cpp tests/led_test.cpp tests/charge_test.cpp tests/search_test.cpp tests/fat_test.cpp
-    tests/usbdac_test.cpp tests/cards_test.cpp tests/scansum_test.cpp tests/gesture_test.cpp tests/jack_test.cpp tests/playlog_test.cpp
+    tests/usbdac_test.cpp tests/cards_test.cpp tests/scansum_test.cpp tests/gesture_test.cpp tests/navbar_test.cpp tests/jack_test.cpp tests/playlog_test.cpp
     tests/cardlog_test.cpp)
 tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp tools/fatck.cpp tools/fatls.cpp tools/syncfs.cpp tools/gfxbench.cpp
     tools/flipprobe.cpp)
@@ -890,6 +890,31 @@ large_group_list=()
 cue_list=(cue-albums-play=hub:albums:play)
 large_cue_list=()
 [[ $board == v1 ]] && large_cue_list=("${cue_list[@]}")
+nav_list=(home=home:navon qp=qp:1000:navon hub=hub:navon hub-songs=hub:songs:9:navon hub-end=hub:songs:@end:navon
+    hub-albums=hub:albums:navon album=album:2500:navon album-end=album:2500:2:@end:navon artist=artist:2500:navon
+    settings=settings:500:navon settings-end=settings:500:bottom:navon display-off=navbar:500:display
+    display-on=navbar:500:display:navon sheet-order=settings:500:editkey:navorder:navon
+    sheet-button=settings:500:editkey:navbutton:navon sheet=sheet:500:album:navon power=navbar:500:power:navon
+    search-kb=search:500:kb:navon search=search:500:songs:navon press=navbar:150:press:navon right=hub:navon:navright
+    playing=hub:songs:9:play:navon glyph-np=hub:songs:9:play:navon:navnp glyph-bt=hub:navon:navbt glyph-next=hub:navon:navnext
+    glyph-shuffle=hub:navon:navshuffle glyph-search=hub:navon:navsearch glyph-settings=hub:navon:navsettings
+    np=np:navon np-shown=navbar:1000:reveal:navon np-lyrics=navbar:1000:lyrics:navon
+    np-playing=navbar:1000:playing:navon np-queue=navbar:1000:queue:navon saver=saver:500:navon)
+[[ $board != ap80 ]] && nav_list+=(bt=bt:500:phone:navon np-bt=navbar:1000:bt:navon)
+[[ $board == v1 ]] && nav_list+=(usbdac=usbdac:500:eq:navon)
+large_nav_list=()
+[[ $board == v1 ]] && large_nav_list=("${nav_list[@]}")
+if [[ $board == v1 ]]; then
+    for ms in $(seq 0 40 880); do
+        nav_list+=("t2-$ms=t2:$ms:navon" "t4-$ms=t4:$ms:navon" "home-$ms=navbar:$ms:home:navon")
+    done
+    for ms in $(seq 0 40 400); do
+        nav_list+=("qp-$ms=qp:$ms:navon" "reveal-$ms=navbar:$ms:reveal:navon" "queue-$ms=navbar:$ms:queue:navon")
+    done
+    for ms in $(seq 3720 40 4120); do
+        nav_list+=("hold-$ms=navbar:$ms:reveal:navon")
+    done
+fi
 
 shot() {
     local bin=$1 file=$2 screen=$3 size=${4:-}
@@ -964,6 +989,12 @@ shots() {
     done
     for s in "${large_cue_list[@]}"; do
         jobs+=("$out/shots/large-${s%%=*}.png|cue:${s#*=}|-large")
+    done
+    for s in "${nav_list[@]}"; do
+        jobs+=("$out/shots/navbar-${s%%=*}.png|${s#*=}|")
+    done
+    for s in "${large_nav_list[@]}"; do
+        jobs+=("$out/shots/large-navbar-${s%%=*}.png|${s#*=}|-large")
     done
     local max running=0 failed=0 j file screen size
     max=$(nproc)

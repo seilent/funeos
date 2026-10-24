@@ -213,8 +213,8 @@ DetailPage::Act DetailPage::list_touch(const Event& e, int64_t now, int& row)
 void ArtistPage::start()
 {
     chrome_.measure(fonts_, "artist", {"albums", "songs"});
-    panes_[0].attach(&albums_, tok::detailRow, tok::detailRowsTop, tok::canvasH);
-    panes_[1].attach(&songs_, sz().rowHeight, tok::detailRowsTop, tok::canvasH);
+    panes_[0].attach(&albums_, tok::detailRow, tok::detailRowsTop, content_bottom());
+    panes_[1].attach(&songs_, sz().rowHeight, tok::detailRowsTop, content_bottom());
     panes_[0].press_rows = panes_[1].press_rows = true;
     albums_.lit = &lit_;
     songs_.mode = TrackRows::Mode::Artist;
@@ -368,7 +368,7 @@ void ArtistPage::set_pivot(int p)
     dirty_ = true;
 }
 
-Rect ArtistPage::content_rect() const { return {0, px(tok::detailRowsTop), kPortraitW, kPortraitH}; }
+Rect ArtistPage::content_rect() const { return {0, px(tok::detailRowsTop), kPortraitW, px(content_bottom())}; }
 
 void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, fx press)
 {
@@ -753,7 +753,7 @@ Rect AlbumPage::content_rect() const
         top = std::min(art, px(std::max(tok::backRingY + tok::backRing, tok::statusTop + tok::statusHeight)));
     else if (art_side_px() != art_drawn_ || px64(art_top()) != art_top_drawn_)
         top = art;
-    return {0, top, kPortraitW, kPortraitH};
+    return {0, top, kPortraitW, px(content_bottom())};
 }
 
 void AlbumPage::draw_header(Canvas& c)
@@ -805,7 +805,7 @@ void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     if (n == 0)
         return;
     Rect keep = c.clip();
-    c.set_clip(Rect{0, px64(rows_top()), kPortraitW, kPortraitH}.intersect(keep));
+    c.set_clip(Rect{0, px64(rows_top()), kPortraitW, px(content_bottom())}.intersect(keep));
     if (!hide_focus)
         draw_focus_bar(c, px64((pos64)list_.top() + list_.bar_top(now) - list_.offset()), list_.pitch());
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
@@ -952,7 +952,7 @@ int QueuePage::swap_ms() { return tok::motion_valueChange >> kFxBits; }
 void QueuePage::start()
 {
     chrome_.measure(fonts_, "queue", {});
-    list_.attach(&rows_, sz().rowHeight, tok::queueRowsTop, tok::canvasH);
+    list_.attach(&rows_, sz().rowHeight, tok::queueRowsTop, content_bottom());
     list_.press_rows = true;
 }
 
@@ -1006,7 +1006,7 @@ void QueuePage::sync(int64_t now)
     dirty_ = true;
 }
 
-Rect QueuePage::content_rect() const { return {0, px(tok::queueRowsTop), kPortraitW, kPortraitH}; }
+Rect QueuePage::content_rect() const { return {0, px(tok::queueRowsTop), kPortraitW, px(content_bottom())}; }
 
 void QueuePage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {

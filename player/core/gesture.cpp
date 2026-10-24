@@ -31,6 +31,13 @@ Swipe swipe_up_of(int64_t dx, int64_t dy)
     return Swipe::Up;
 }
 
+Swipe swipe_down_of(int64_t dx, int64_t dy)
+{
+    if (dy <= (int64_t)tok::gesture_swipe || mag(dy) * 10 <= mag(dx) * 14)
+        return Swipe::None;
+    return Swipe::Down;
+}
+
 void Gesture::arm(fx x, fx y, Edge edge, bool bottom)
 {
     state_ = State::Pending;
@@ -38,6 +45,14 @@ void Gesture::arm(fx x, fx y, Edge edge, bool bottom)
     y0_ = y;
     edge_ = edge;
     bottom_ = bottom;
+    vertical_ = down_ = false;
+}
+
+void Gesture::arm_vertical(fx x, fx y, bool down)
+{
+    arm(x, y);
+    vertical_ = true;
+    down_ = down;
 }
 
 bool Gesture::move(fx x, fx y)
@@ -53,6 +68,13 @@ Swipe Gesture::up(fx x, fx y)
     State s = state_;
     state_ = State::Idle;
     int64_t dx = (int64_t)x - x0_, dy = (int64_t)y - y0_;
+    if (vertical_) {
+        if (s != State::Pending && s != State::Vertical)
+            return Swipe::None;
+        if (swipe_up_of(dx, dy) == Swipe::Up)
+            return Swipe::Up;
+        return down_ ? swipe_down_of(dx, dy) : Swipe::None;
+    }
     if (bottom_ && (s == State::Pending || s == State::Vertical) && swipe_up_of(dx, dy) == Swipe::Up)
         return Swipe::Up;
     if (s != State::Pending && s != State::Horizontal)

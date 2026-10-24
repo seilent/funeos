@@ -42,6 +42,12 @@ public:
     EqPane& eq_pane() { return panes_[pivot_]; }
     const EqPane& eq_pane() const { return panes_[pivot_]; }
     ListView& pane() { return eq_pane().list(); }
+    void set_bottom(fx b)
+    {
+        for (EqPane& p : panes_)
+            p.list().set_bottom(b);
+        dirty_ = true;
+    }
     const ListView& pane() const { return eq_pane().list(); }
     const std::vector<ERow>& rows() const { return eq_pane().rows(); }
 

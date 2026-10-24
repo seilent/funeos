@@ -71,11 +71,11 @@ bool WifiPage::Rows::find(uint64_t k, int& row, int& col) const
 void WifiPage::start()
 {
     chrome_.measure(fonts_, "wi-fi", {"networks", "saved"});
-    list_.attach(&rows_, sz().rowHeight, tok::contentTop, tok::canvasH);
+    list_.attach(&rows_, sz().rowHeight, tok::contentTop, content_bottom());
     list_.press_rows = true;
 }
 
-Rect WifiPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, kPortraitH}; }
+Rect WifiPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, px(content_bottom())}; }
 
 void WifiPage::post(WifiCommand c)
 {

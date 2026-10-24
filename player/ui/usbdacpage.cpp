@@ -31,7 +31,7 @@ void UsbDacPage::start()
     mix_.set(kOne);
 }
 
-Rect UsbDacPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, kPortraitH}; }
+Rect UsbDacPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, px(content_bottom())}; }
 
 void UsbDacPage::open(int64_t now)
 {
@@ -244,7 +244,7 @@ void UsbDacPage::switch_pivot(int p, int64_t now)
 void UsbDacPage::draw_host(Canvas& c, int64_t now, bool hide_focus)
 {
     Rect keep = c.clip();
-    Rect clip{px(tok::hubEdge), px(tok::contentTop), px(tok::canvasW - tok::hubEdge), kPortraitH};
+    Rect clip{px(tok::hubEdge), px(tok::contentTop), px(tok::canvasW - tok::hubEdge), px(content_bottom())};
     c.set_clip(clip.intersect(keep));
     bool ok = c.clip().empty() || fonts_.draw(c, role::npArtist.style(), name_.c_str(), to64(tok::hubEdge), px(kNameBase),
                                               kWhite, alpha256(role::npArtist.alpha));

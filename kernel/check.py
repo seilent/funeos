@@ -2,12 +2,14 @@ import argparse
 import glob
 import os
 import re
+import struct
 import subprocess
 import sys
 
 VERMAGIC = "4.4.94+ preempt mod_unload MIPS32_R2 32BIT"
 NM = "mips-linux-gnu-nm"
 OBJCOPY = "mips-linux-gnu-objcopy"
+OBJDUMP = "mips-linux-gnu-objdump"
 
 ap = argparse.ArgumentParser()
 ap.add_argument("kernel")
@@ -199,6 +201,45 @@ for name, sh, ours in scripts:
                     bad.append(f"{name}: {ko}.ko ({kind}) has no parameter {p}")
             checked += 1
 print(f"check: {checked} load script and module pairs, parameters checked")
+
+AIC_FIELDS = ("info", "pad", "formats", "rates", "rate_min", "rate_max", "channels_min", "channels_max",
+              "buffer_bytes_max", "period_bytes_min", "period_bytes_max", "periods_min", "periods_max", "fifo_size")
+AIC_TABLES = {
+    "aic_pcm_hardware": {"buffer_bytes_max": 0x200000, "period_bytes_min": 0x100, "period_bytes_max": 0x200000,
+                         "periods_min": 2, "periods_max": 0x200},
+    "aic_capture_hardware": {"buffer_bytes_max": 0x200000, "period_bytes_min": 0x1000, "period_bytes_max": 0x200000,
+                             "periods_min": 4, "periods_max": 0x200},
+}
+
+
+def aic_tables(ko):
+    head = open(ko, "rb").read(6)
+    order = "<" if head[5] == 1 else ">"
+    r = subprocess.run([OBJDUMP, "-t", ko], capture_output=True, text=True, check=True)
+    found = {}
+    for line in r.stdout.splitlines():
+        p = line.split()
+        if len(p) >= 5 and p[-1] in AIC_TABLES:
+            found[p[-1]] = (p[-3], int(p[0], 16), int(p[-2], 16))
+    for name, want in AIC_TABLES.items():
+        if name not in found:
+            bad.append(f"soc_aic.ko has no {name}")
+            continue
+        sec, off, size = found[name]
+        if size != 64:
+            bad.append(f"soc_aic.ko {name} is {size} bytes, want 64")
+            continue
+        data = subprocess.run([OBJCOPY, "-O", "binary", f"--only-section={sec}", ko, "/dev/stdout"],
+                              capture_output=True, check=True).stdout[off:off + size]
+        have = dict(zip(AIC_FIELDS, struct.unpack_from(order + "IIQ" + "I" * 11, data)))
+        for k, v in want.items():
+            if have[k] != v:
+                bad.append(f"soc_aic.ko {name} {k} {have[k]:#x}, want {v:#x}")
+        print(f"check: soc_aic.ko {name} " + " ".join(f"{k} {have[k]:#x}" for k in want))
+
+
+if level == "all" and "soc_aic" in built:
+    aic_tables(built["soc_aic"])
 
 if args.values:
     compared = 0

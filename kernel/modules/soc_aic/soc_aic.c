@@ -46,6 +46,7 @@
 #include <sound/soc.h>
 #include <asm/addrspace.h>
 #include <soc/gpio.h>
+#include "aic_period.h"
 
 extern int gpio_set_func(int gpio, int func);
 extern char *gpio_to_str(int gpio, char *buf);
@@ -117,7 +118,7 @@ extern u64 local_clock_us(void);
 #define AIC_CLK_RATE		12288000
 #define AIC_PREALLOC_BYTES	0x200000
 #define AIC_CAPTURE_CHUNK	512
-#define AIC_MIN_PERIOD_NS	1000000
+#define AIC_DMA_DESCS		128
 
 static int aic_select_clk;
 static int aic_send_invalid_data_time_ms;
@@ -130,6 +131,8 @@ module_param(aic_send_invalid_data_time_ms, int, 0644);
 
 static int debug;
 module_param(debug, int, 0644);
+
+static int aic_floor = 1;
 
 static void (*aic_slave_trigger_start)(void *data);
 static void (*aic_slave_trigger_stop)(void *data);
@@ -183,6 +186,7 @@ struct aic_stream {
 	u32 moved;
 	u32 part;
 	u32 period_bytes;
+	int submit_logged;
 	int readout;
 	ktime_t t_prepare, t_trigger, t_work, t_enable;
 	struct {
@@ -234,6 +238,7 @@ static const struct kernel_param_ops aic_ro_ops = {
 	.get = param_get_int,
 };
 module_param_cb(enable_cnt, &aic_ro_ops, &aic_dev.enable_cnt, 0444);
+module_param_cb(floor, &aic_ro_ops, &aic_floor, 0444);
 
 static int aic_started_get(char *buf, const struct kernel_param *kp)
 {
@@ -532,10 +537,8 @@ static int dma_param_submit_cyclic(struct aic_dma_param *p, enum dma_transfer_di
 	if (dma_param_config(p, dir) < 0)
 		return -1;
 	desc = dmaengine_prep_dma_cyclic(p->chan, buf, len, period, dir, DMA_CTRL_ACK);
-	if (!desc) {
-		pr_err("AIC: Failed to prepare dma desc\n");
+	if (!desc)
 		return -1;
-	}
 	desc->callback = NULL;
 	desc->callback_param = p;
 	dmaengine_submit(desc);
@@ -543,12 +546,18 @@ static int dma_param_submit_cyclic(struct aic_dma_param *p, enum dma_transfer_di
 	return 0;
 }
 
-static void aic_dma_submit_cyclic(struct aic_stream *s, enum dma_transfer_direction dir)
+static int aic_dma_submit_cyclic(struct aic_stream *s, enum dma_transfer_direction dir)
 {
 	s->dma.buf = virt_to_phys(s->dma_area);
 	s->dma.len = s->buf_bytes;
 	s->dma.period = s->period_frames;
-	dma_param_submit_cyclic(&s->dma, dir);
+	if (!dma_param_submit_cyclic(&s->dma, dir))
+		return 0;
+	if (!s->submit_logged)
+		pr_err("AIC: no cyclic DMA for a %u byte buffer in %zu byte descriptors, %u frames of %u bytes a period\n",
+		       s->buf_bytes, s->dma.period, s->period_frames, s->frame_bytes);
+	s->submit_logged = 1;
+	return -EIO;
 }
 
 // A cyclic transfer of len bytes at virt, KSEG0.
@@ -765,7 +774,11 @@ static int playback_start(struct aic_stream *s)
 	}
 	aic_init_playback_setting(s);
 	aic_slave_stop();
-	aic_dma_submit_cyclic(&aic_dev.playback, DMA_MEM_TO_DEV);
+	if (aic_dma_submit_cyclic(&aic_dev.playback, DMA_MEM_TO_DEV)) {
+		mutex_unlock(&s->mutex);
+		snd_pcm_stop_xrun(s->substream);
+		return -EIO;
+	}
 	s->moved = 0;
 	s->part = 0;
 	s->readout = !!(debug & 8);
@@ -792,7 +805,7 @@ static void playback_stop(struct aic_stream *s)
 	mutex_unlock(&s->mutex);
 }
 
-static void capture_start(struct aic_stream *s)
+static int capture_start(struct aic_stream *s)
 {
 	struct task_struct *t;
 
@@ -814,13 +827,25 @@ static void capture_start(struct aic_stream *s)
 	}
 	aic_update(AICCR, AICCR_RDMS, AICCR_RDMS);
 	mutex_unlock(&aic_dev.mutex);
-	aic_dma_submit_cyclic(&aic_dev.capture, DMA_DEV_TO_MEM);
+	if (aic_dma_submit_cyclic(&aic_dev.capture, DMA_DEV_TO_MEM)) {
+		mutex_lock(&aic_dev.mutex);
+		aic_update(AICCR, AICCR_RDMS, 0);
+		aic_update(AICCR, AICCR_EREC, 0);
+		aic_update(AICCR, AICCR_RFLUSH, AICCR_RFLUSH);
+		aic_disable();
+		s->started = 0;
+		mutex_unlock(&aic_dev.mutex);
+		mutex_unlock(&s->mutex);
+		snd_pcm_stop_xrun(s->substream);
+		return -EIO;
+	}
 	aic_dev.capture.exited = 1;
 	t = kthread_create(capture_dma_copy_thread, &aic_dev.capture, "capture_dma_copy");
 	aic_dev.capture.thread = t;
 	if (t && !IS_ERR(t))
 		wake_up_process(t);
 	mutex_unlock(&s->mutex);
+	return 0;
 }
 
 static void capture_stop(struct aic_stream *s)
@@ -868,10 +893,8 @@ static void stream_work(struct work_struct *work)
 		action = "stop";
 	}
 	if (running && !s->started) {
-		if (playback && playback_start(s))
+		if (playback ? playback_start(s) : capture_start(s))
 			action = "start failed";
-		else if (!playback)
-			capture_start(s);
 		if (s->started)
 			action = started ? "stop, start" : "start";
 	}
@@ -1165,18 +1188,68 @@ static const struct snd_pcm_hardware aic_pcm_hardware = {
 	.channels_min = 1,
 	.channels_max = 2,
 	.buffer_bytes_max = AIC_PREALLOC_BYTES,
+	.period_bytes_min = 0x100,
+	.period_bytes_max = AIC_PREALLOC_BYTES,
+	.periods_min = 2,
+	.periods_max = 0x200,
+};
+
+static const struct snd_pcm_hardware aic_capture_hardware = {
+	.info = SNDRV_PCM_INFO_MMAP | SNDRV_PCM_INFO_MMAP_VALID | SNDRV_PCM_INFO_INTERLEAVED |
+		SNDRV_PCM_INFO_PAUSE | SNDRV_PCM_INFO_RESUME | SNDRV_PCM_INFO_BLOCK_TRANSFER,
+	.formats = AIC_FORMATS,
+	.rates = AIC_RATES,
+	.channels_min = 1,
+	.channels_max = 2,
+	.buffer_bytes_max = AIC_PREALLOC_BYTES,
 	.period_bytes_min = 0x1000,
 	.period_bytes_max = AIC_PREALLOC_BYTES,
 	.periods_min = 4,
 	.periods_max = 0x200,
 };
 
+static int aic_periods_rule(struct snd_pcm_hw_params *params, struct snd_pcm_hw_rule *rule)
+{
+	struct snd_interval *frame_bits = hw_param_interval(params, SNDRV_PCM_HW_PARAM_FRAME_BITS);
+	struct snd_interval periods = {
+		.min = 1,
+		.max = AIC_DMA_DESCS / clamp_t(unsigned int, frame_bits->max / 8, 1, 8),
+		.integer = 1,
+	};
+
+	return snd_interval_refine(hw_param_interval(params, SNDRV_PCM_HW_PARAM_PERIODS), &periods);
+}
+
+static int aic_playback_constraints(struct snd_pcm_runtime *runtime)
+{
+	int ret;
+
+	ret = snd_pcm_hw_constraint_minmax(runtime, SNDRV_PCM_HW_PARAM_PERIOD_TIME, 5000, UINT_MAX);
+	if (ret < 0) {
+		pr_err("AIC: period time floor failed ret = %d\n", ret);
+		return ret;
+	}
+	ret = snd_pcm_hw_constraint_step(runtime, 0, SNDRV_PCM_HW_PARAM_PERIOD_SIZE, 32);
+	if (ret) {
+		pr_err("AIC: align hw_param period size failed ret = %d\n", ret);
+		return ret;
+	}
+	ret = snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_PERIODS, aic_periods_rule, NULL,
+				  SNDRV_PCM_HW_PARAM_FRAME_BITS, -1);
+	if (ret < 0) {
+		pr_err("AIC: periods rule failed ret = %d\n", ret);
+		return ret;
+	}
+	return 0;
+}
+
 static int aic_dma_pcm_open(struct snd_pcm_substream *substream)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
+	bool playback = substream->stream == SNDRV_PCM_STREAM_PLAYBACK;
 	int ret;
 
-	ret = snd_soc_set_runtime_hwparams(substream, &aic_pcm_hardware);
+	ret = snd_soc_set_runtime_hwparams(substream, playback ? &aic_pcm_hardware : &aic_capture_hardware);
 	if (ret) {
 		pr_err("AIC: snd_soc_set_runtime_hwparams failed ret = %d\n", ret);
 		return ret;
@@ -1196,7 +1269,7 @@ static int aic_dma_pcm_open(struct snd_pcm_substream *substream)
 		pr_err("AIC: snd_pcm_hw_constraint_integer failed ret = %d\n", ret);
 		return ret;
 	}
-	return 0;
+	return playback ? aic_playback_constraints(runtime) : 0;
 }
 
 static int aic_dma_pcm_close(struct snd_pcm_substream *substream)
@@ -1258,10 +1331,10 @@ static int aic_dma_pcm_hw_params(struct snd_pcm_substream *substream,
 	s->dma_range = buffer_bytes;
 	s->buf_bytes = buffer_bytes;
 	s->frame_bytes = snd_pcm_format_physical_width(params_format(params)) * (int)s->channels / 8;
-	period_ns = div_u64((u64)s->period_frames * NSEC_PER_SEC, aic_dev.rate * s->frame_bytes);
-	if (period_ns < AIC_MIN_PERIOD_NS || period_ns > U32_MAX) {
-		pr_err("AIC: DMA period of %u bytes at %u Hz is %llu ns, outside %u to %u ns\n", s->period_frames,
-		       aic_dev.rate, period_ns, AIC_MIN_PERIOD_NS, U32_MAX);
+	period_ns = aic_period_interval_ns(s->period_frames, aic_dev.rate, s->frame_bytes);
+	if (!period_ns) {
+		pr_err("AIC: DMA period of %u bytes at %u Hz is %llu ns, over %u ns\n", s->period_frames,
+		       aic_dev.rate, aic_period_raw_ns(s->period_frames, aic_dev.rate, s->frame_bytes), U32_MAX);
 		return -EINVAL;
 	}
 
@@ -1290,6 +1363,7 @@ static int aic_dma_pcm_hw_params(struct snd_pcm_substream *substream,
 
 	s->period_ns = period_ns;
 	s->period_bytes = s->period_frames * s->frame_bytes;
+	s->submit_logged = 0;
 	s->part = 0;
 	s->dma_pos = 0;
 	s->read_pos = 0;

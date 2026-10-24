@@ -82,7 +82,8 @@ const char* out_name(OutFormat f)
 void usage()
 {
     fprintf(stderr, "usage: funeos-play FILE... [--vol N] [--eq FILE] [--seconds S] [--silent] [--tap] [--dop] [--batch] [--params]\n"
-                    "       [--shuffle] [--repeat off|all|one] [--seed N] [--state DIR] [--jack PATH] [--crossfade MS]\n");
+                    "       [--shuffle] [--repeat off|all|one] [--seed N] [--state DIR] [--jack PATH] [--crossfade MS]\n"
+                    "       [--period N] [--periods C]\n");
 }
 
 }
@@ -96,6 +97,7 @@ int main(int argc, char** argv)
     const char* jack = fd::board::kJackSwitch;
     double seconds = 0;
     uint32_t crossfade = 0;
+    SinkRequest req;
     bool params = false;
     bool silent = false;
     bool tap = false;
@@ -117,6 +119,10 @@ int main(int argc, char** argv)
             jack = argv[++i];
         else if (!strcmp(argv[i], "--crossfade") && i + 1 < argc)
             crossfade = uint32_t(strtoul(argv[++i], nullptr, 10));
+        else if (!strcmp(argv[i], "--period") && i + 1 < argc)
+            req.period = uint32_t(strtoul(argv[++i], nullptr, 10));
+        else if (!strcmp(argv[i], "--periods") && i + 1 < argc)
+            req.count = uint32_t(strtoul(argv[++i], nullptr, 10));
         else if (!strcmp(argv[i], "--seed") && i + 1 < argc)
             seed = uint32_t(strtoul(argv[++i], nullptr, 10));
         else if (!strcmp(argv[i], "--repeat") && i + 1 < argc) {
@@ -199,6 +205,7 @@ int main(int argc, char** argv)
     if (dop && !fd::board::kDop)
         printf("dop: not on %s, dsd plays as pcm\n", fd::board::kName);
     eng.set_crossfade(crossfade);
+    eng.set_sink_request(req);
     if (silent)
         printf("output forced to digital silence\n");
     if (eqfile) {

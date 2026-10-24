@@ -124,6 +124,11 @@ public:
     void set_tap(bool on) { tap_ = on; }
     void set_dop(bool on) { dop_ = on && fd::board::kDop; }
     void set_crossfade(uint32_t ms) { xfade_ms_ = ms; }
+    void set_sink_request(const SinkRequest& req)
+    {
+        req_period_ = req.period;
+        req_count_ = req.count;
+    }
     void set_crossfeed(int preset) { xfeed_want_ = preset >= 0 && preset <= kXfeedPresets ? preset : 0; }
     void set_width(int percent) { width_want_ = percent >= 0 && percent <= kWidthMax ? percent : kWidthOff; }
     void set_tube(int drive) { tube_want_ = drive >= 0 && drive <= kTubeDrives ? drive : 0; }
@@ -314,6 +319,8 @@ private:
     bool rt_ = false;
     bool silent_ = false;
     bool dop_cap_ = fd::board::kDopCap;
+    std::atomic<uint32_t> req_period_{0};
+    std::atomic<uint32_t> req_count_{0};
     std::atomic<bool> tap_{false};
     std::atomic<bool> dop_{false};
     size_t rt_bytes_ = 0;

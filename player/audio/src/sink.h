@@ -42,7 +42,8 @@ inline uint32_t within(uint32_t want, uint32_t lo, uint32_t hi)
 inline SinkGeometry sink_geometry(uint32_t rate, const SinkRequest& req, uint32_t pmin, uint32_t pmax, uint32_t cmin,
                                   uint32_t cmax)
 {
-    uint32_t period = req.period ? req.period : pow2_near(std::max(256u, rate / 43));
+    uint32_t least = uint32_t((uint64_t(rate) * 5 + 999) / 1000);
+    uint32_t period = req.period ? (std::max(req.period, least) + 31) / 32 * 32 : pow2_near(std::max(512u, rate / 43));
     return SinkGeometry{within(period, pmin, pmax), within(req.count ? req.count : 4, cmin, cmax)};
 }
 

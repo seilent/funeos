@@ -1060,7 +1060,7 @@ void Engine::output_loop()
     auto open_stream = [&](const RecHeader* r) {
         SinkInfo si;
         bool lv = (r->fmt.pad & kLiveFlag) != 0;
-        if (!(lv ? live_open(r->fmt, si, r->gen, 0) : dac_open(r->fmt, si))) {
+        if (!(lv ? live_open(r->fmt, si, r->gen, 0) : dac_open(r->fmt, si, SinkRequest{req_period_, req_count_}))) {
             EngineEvent ev;
             ev.type = EngineEvent::OpenFailed;
             ev.gen = r->gen;
@@ -1156,7 +1156,7 @@ void Engine::output_loop()
         have_resume = false;
         SinkInfo si;
         bool lv = live && !live_paced;
-        bool ok = lv ? live_open(fmt, si, live_gen, written) : dac_open(fmt, si);
+        bool ok = lv ? live_open(fmt, si, live_gen, written) : dac_open(fmt, si, SinkRequest{req_period_, req_count_});
         if (ok && (si.format != info.format || si.channels != info.channels)) {
             mix_sync(MixMute, 1);
             sink_->close();

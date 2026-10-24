@@ -122,6 +122,9 @@ mv "$mods" "$o/modules"
 mkdir -p "$o/firmware"
 python3 "$k/hbc3000fw.py" /stock/module_driver/sa_sound_hbc3000.ko "$o/firmware/hbc3000.fw"
 python3 "$k/check.py" "$k" "$o" /stock "$o/System.map" "$level"
+gcc -O2 -Wall -Wextra -Werror -I"$k/modules/soc_aic" "$k/modules/soc_aic/period_test.c" -o "$o/period_test"
+"$o/period_test" > "$o/period_test.txt" || { grep FAIL "$o/period_test.txt"; echo "kernel: period_test failed" >&2; exit 1; }
+echo "kernel: $(tail -n 1 "$o/period_test.txt")"
 if [[ $level == all ]]; then
     python3 "$k/kctl.py" --extra "Output Full Scale" /stock/module_driver/x1600_tempotec_v1_sound_card.ko /stock/module_driver/codec_cs43198_dual.ko -- \
         "$o/modules/x1600_tempotec_v1_sound_card.ko" "$o/modules/codec_cs43198_dual.ko"
@@ -158,6 +161,7 @@ mv "$o/xImage.new" "$o/xImage"
     echo "build $fresh"
     echo "uname $(sed -n 's/.*UTS_RELEASE "\(.*\)"/\1/p' include/generated/utsrelease.h) $(sed -n 's/.*UTS_VERSION "\(.*\)"/\1/p' include/generated/compile.h)"
     echo "xImage $(stat -c %s "$o/xImage") $(md5sum < "$o/xImage" | cut -c1-32)"
+    echo "$(tail -n 1 "$o/period_test.txt" | sed 's/^period_test: /period_test /')"
     for m in "$o"/modules/*.ko; do
         [[ -f $m ]] && echo "module $(basename "$m") $(md5sum < "$m" | cut -c1-32)"
     done

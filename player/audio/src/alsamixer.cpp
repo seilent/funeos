@@ -3,11 +3,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <tinyalsa/asoundlib.h>
+#include "codectab.h"
 
 namespace fa {
-
-static_assert(fd::board::kVolumeLaw == fd::board::VolumeLaw::Attenuation || !fd::board::kPcmCleared,
-              "the mixer writes raw = 255 - N");
 
 namespace {
 
@@ -22,6 +20,16 @@ struct mixer_ctl* find_ctl(struct mixer* m, const char* name, unsigned numid)
     return c;
 }
 
+bool set_once(struct mixer_ctl* c, int value, int& last)
+{
+    if (value == last)
+        return true;
+    if (mixer_ctl_set_value(c, 0, value) != 0)
+        return false;
+    last = value;
+    return true;
+}
+
 }
 
 AlsaMixer::AlsaMixer(unsigned card) : card_(card) { open(); }
@@ -30,11 +38,19 @@ bool AlsaMixer::open()
 {
     if (mixer_ || !fd::board::kPcmCleared)
         return mixer_ != nullptr;
+    bool table = true;
+    for (const fd::board::CodecTable& t : fd::board::kCodecTables)
+        if (*t.file && !load_codec_table(t.file, t.port, t.bytes)) {
+            fprintf(stderr, "funeos: codec table %s not loaded\n", t.file);
+            table = false;
+        }
     mixer_ = mixer_open(card_);
     if (!mixer_)
         return false;
     left_ = find_ctl(mixer_, fd::board::kCtlLeft, 0);
     right_ = find_ctl(mixer_, fd::board::kCtlRight, 0);
+    bal_l_ = *fd::board::kCtlBalanceL ? find_ctl(mixer_, fd::board::kCtlBalanceL, 0) : nullptr;
+    bal_r_ = *fd::board::kCtlBalanceR ? find_ctl(mixer_, fd::board::kCtlBalanceR, 0) : nullptr;
     mute_ = *fd::board::kCtlMute ? find_ctl(mixer_, fd::board::kCtlMute, fd::board::kNumidMute) : nullptr;
     port_ = find_ctl(mixer_, fd::board::kCtlPort, fd::board::kNumidPort);
     filter_ = find_ctl(mixer_, fd::board::kCtlFilter, fd::board::kNumidFilter);
@@ -45,11 +61,15 @@ bool AlsaMixer::open()
     bool open_codec = *fd::board::kOpenCodecCtl && find_ctl(mixer_, fd::board::kOpenCodecCtl, 0);
     hard_mute_ = fd::board::kMuteByVolume && mute_ && open_codec;
     bool dre_needed = fd::board::kHasDre && (!*fd::board::kOpenCodecCtl || open_codec);
-    if (fd::board::kMixerStrict && !(left_ && right_ && (mute_ || fd::board::kMuteByVolume) && port_ && filter_ &&
-                                     (dop_ || !*fd::board::kCtlDop) && (dre_ || !dre_needed))) {
+    if (fd::board::kMixerStrict &&
+        !(table && left_ && (right_ || !*fd::board::kCtlRight) && (mute_ || fd::board::kMuteByVolume) && port_ &&
+          (filter_ || !*fd::board::kCtlFilter) && (dop_ || !*fd::board::kCtlDop) && (dre_ || !dre_needed) &&
+          (bal_l_ || !*fd::board::kCtlBalanceL) && (bal_r_ || !*fd::board::kCtlBalanceR))) {
         fprintf(stderr, "funeos: mixer controls missing on %s\n", fd::board::kName);
         mixer_close(mixer_);
         mixer_ = nullptr;
+    } else if (fd::board::kVolumeLaw == fd::board::VolumeLaw::Index && left_) {
+        set_once(left_, 0, index_set_);
     }
     return mixer_ != nullptr;
 }
@@ -75,7 +95,7 @@ bool AlsaMixer::get_volume(int& left, int& right)
 
 bool AlsaMixer::set_volume(int value)
 {
-    if (!fd::board::kPcmCleared || !left_ || !right_)
+    if (!fd::board::kPcmCleared || !left_ || (!right_ && *fd::board::kCtlRight))
         return false;
     volume_ = value;
     if (fd::board::kMuteByVolume && muted_)
@@ -85,6 +105,13 @@ bool AlsaMixer::set_volume(int value)
 
 bool AlsaMixer::write_volume(int value)
 {
+    if (fd::board::kVolumeLaw == fd::board::VolumeLaw::Index) {
+        int l = 0, r = 0;
+        balance_raw(0, balance_, l, r);
+        bool a = !bal_l_ || set_once(bal_l_, std::min(l, mixer_ctl_get_range_max(bal_l_)), bal_set_[0]);
+        bool b = !bal_r_ || set_once(bal_r_, std::min(r, mixer_ctl_get_range_max(bal_r_)), bal_set_[1]);
+        return set_once(left_, volume_index(value), index_set_) && a && b;
+    }
     int raw = kMaxVolume - std::clamp(value, 0, kMaxVolume);
     int l = 0, r = 0;
     balance_raw(raw, balance_, l, r);

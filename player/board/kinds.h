@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 
 namespace fd::board {
 
@@ -17,6 +18,12 @@ struct EqCost {
 struct LedPwm {
     int red = 0, blue = 0;
     bool breathe = false;
+};
+
+struct CodecTable {
+    const char* file;
+    const char* port;
+    size_t bytes;
 };
 
 }

@@ -346,6 +346,7 @@ void Engine::output_loop()
     bool have_playing = false;
 
     bool open = false;
+    bool port_on = false;
     bool paused = false;
     bool stalled = false;
     bool have_resume = false, replay_dac = false;
@@ -695,6 +696,26 @@ void Engine::output_loop()
         return written > delay ? written - delay : 0;
     };
 
+    int64_t ra_t = 0, ra_over = 0;
+    uint64_t ra_hw = 0;
+    auto ran_ahead = [&]() {
+        uint32_t ms = run_ahead_ms_.load(std::memory_order_relaxed);
+        if (!ms || !sink_->dac())
+            return false;
+        uint64_t hw = hw_frames();
+        timespec now;
+        clock_gettime(CLOCK_BOOTTIME, &now);
+        int64_t t = int64_t(now.tv_sec) * 1000000000 + now.tv_nsec;
+        if (ra_t && hw >= ra_hw) {
+            int64_t us = std::min<int64_t>(t - ra_t, 1000000000000) / 1000;
+            int64_t due = us * fmt.rate * 101 / 100000000;
+            ra_over = std::max<int64_t>(0, ra_over + int64_t(hw - ra_hw) - due);
+        }
+        ra_t = t;
+        ra_hw = hw;
+        return ra_over > int64_t(fmt.rate) * ms / 1000 + info.buffer;
+    };
+
     auto advance_to = [&](uint64_t hw) {
         bool started = false;
         while (nb && hw >= bounds[0].pos) {
@@ -987,8 +1008,11 @@ void Engine::output_loop()
             sink_->close();
             return false;
         }
-        mix_sync(MixPort, dop ? fd::board::kOutputPortDop : kOutputPort);
+        if (on_dac || !fd::board::kPcmNeedsJack)
+            mix_sync(MixPort, dop ? fd::board::kOutputPortDop : kOutputPort);
         store_trim(f);
+        if (on_dac)
+            port_on = fd::board::kOutputPortOff >= 0;
         mix_sync(MixFade, FadeHold);
         if (!silent_)
             mix_sync(MixMute, 0);
@@ -1182,6 +1206,7 @@ void Engine::output_loop()
         fill = 0;
         blk_tube = r->tube;
         written = 0;
+        ra_t = ra_over = 0;
         nb = 0;
         last_gen = 0;
         hist_head = hist_count = 0;
@@ -1260,10 +1285,28 @@ void Engine::output_loop()
         have_resume = true;
     };
 
+    auto sink_lost = [&]() {
+        do_pause();
+        paused_ = true;
+        EngineEvent ev;
+        ev.type = EngineEvent::SinkLost;
+        post(ev);
+    };
+    auto check_lost = [&]() {
+        if (!sink_->stalled() && !ran_ahead() && !(jack_out_.load(std::memory_order_acquire) && sink_->dac()))
+            return false;
+        sink_lost();
+        return true;
+    };
+
     auto do_resume = [&]() {
         paused = false;
         if (!have_resume)
             return;
+        if (jack_out_.load(std::memory_order_acquire) && sink_->next_dac()) {
+            sink_lost();
+            return;
+        }
         have_resume = false;
         SinkInfo si;
         bool lv = live && !live_paced;
@@ -1285,6 +1328,7 @@ void Engine::output_loop()
         info = si;
         block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
         open = true;
+        ra_t = ra_over = 0;
         begin_stat();
         select_row();
         uint32_t n = replay;
@@ -1370,14 +1414,6 @@ void Engine::output_loop()
         }
     };
 
-    auto sink_lost = [&]() {
-        do_pause();
-        paused_ = true;
-        EngineEvent ev;
-        ev.type = EngineEvent::SinkLost;
-        post(ev);
-    };
-
     auto silence = [&]() {
         uint32_t b = block - fill;
         memset(work_ + size_t(fill) * info.channels, 0, size_t(b) * info.channels * sizeof(int32_t));
@@ -1438,7 +1474,8 @@ void Engine::output_loop()
 
     auto cmd_ready = [&]() {
         bool eq_due = !retire_pending && (eq_next_[0].load() || eq_next_[1].load());
-        return !ui_out_.empty() || !dec_out_.empty() || eq_due || (retire_pending && !retired_.full()) || quit_.load();
+        return !ui_out_.empty() || !dec_out_.empty() || eq_due || (retire_pending && !retired_.full()) || quit_.load() ||
+               (port_on && !(open && sink_->dac()) && jack_out_.load(std::memory_order_acquire));
     };
     auto period_ns = [&]() { return int64_t(block) * 1000000000 / std::max(1u, fmt.rate); };
 
@@ -1555,6 +1592,14 @@ void Engine::output_loop()
         }
         if (got_cmd)
             r = ring_.peek();
+        if (jack_out_.load(std::memory_order_acquire)) {
+            if (open && sink_->dac())
+                sink_lost();
+            if (port_on && !(open && sink_->dac())) {
+                mix_sync(MixPort, fd::board::kOutputPortOff);
+                port_on = false;
+            }
+        }
         if (paused) {
             sink_open_ = open;
             out_w_.wait(WakeCmd, second_backstop(), 5000, cmd_ready);
@@ -1620,6 +1665,7 @@ void Engine::output_loop()
                 info = si;
                 anchored = false;
                 block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
+                ra_t = ra_over = 0;
                 hist_head = hist_count = 0;
                 eq_reset(eqst);
                 pre_cur = -1;
@@ -1644,6 +1690,10 @@ void Engine::output_loop()
         }
         if (!open)
             take_eq();
+        if (!open && jack_out_.load(std::memory_order_acquire) && sink_->next_dac()) {
+            sink_lost();
+            continue;
+        }
         if (!open && !open_stream(r)) {
             add_drop(r->gen, r->gen + 1);
             continue;
@@ -1719,10 +1769,8 @@ void Engine::output_loop()
                 if (trim)
                     ramp(false);
                 write_block(block, false);
-                if (sink_->stalled()) {
-                    sink_lost();
+                if (check_lost())
                     continue;
-                }
                 if (settled)
                     settle_to = 0;
                 if (!live_paced)
@@ -1788,8 +1836,7 @@ void Engine::output_loop()
             uint32_t b = fill;
             fill = 0;
             write_block(b, blk_bypass);
-            if (sink_->stalled())
-                sink_lost();
+            check_lost();
         }
     }
 

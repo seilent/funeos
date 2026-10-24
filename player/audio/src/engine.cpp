@@ -539,6 +539,12 @@ void Engine::set_balance(int half_db)
     mix_w_.wake(WakePrefs);
 }
 
+void Engine::set_jack(bool in)
+{
+    jack_out_.store(!in, std::memory_order_release);
+    out_w_.wake(WakeCmd);
+}
+
 void Engine::free_retired()
 {
     EqSet* e;

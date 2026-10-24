@@ -156,7 +156,7 @@ int main(int argc, char** argv)
         fprintf(stderr, "funeos-play: no pcm on %s before its silent checks\n", fd::board::kName);
         return 1;
     }
-    AlsaSink sink(0, 0);
+    AlsaSink sink(fd::board::kPcmCard, fd::board::kPcmDevice);
     if (params) {
         printf("%s\n", sink.params().c_str());
         if (files.empty() && !statedir)
@@ -181,7 +181,7 @@ int main(int argc, char** argv)
     signal(SIGPIPE, SIG_IGN);
     signal(SIGUSR1, on_toggle);
 
-    AlsaMixer mixer(0);
+    AlsaMixer mixer(fd::board::kPcmCard);
     Mixer* mx = mixer.ok() ? &mixer : nullptr;
     int l = -1, r = -1;
     bool mute = false;
@@ -212,6 +212,9 @@ int main(int argc, char** argv)
         printf("dop: not on %s, dsd plays as pcm\n", fd::board::kName);
     eng.set_crossfade(crossfade);
     eng.set_sink_request(req);
+    eng.set_run_ahead_ms(fd::board::kRunAheadMs);
+    if (have_jack && fd::board::kPcmNeedsJack)
+        eng.set_jack(headset.state() != 0);
     if (silent)
         printf("output forced to digital silence\n");
     if (eqfile || earfile) {
@@ -341,6 +344,8 @@ int main(int argc, char** argv)
         }
         if (jack_changed) {
             printf("headset %d at %.3f s\n", headset.state(), now_sec() - t0);
+            if (fd::board::kPcmNeedsJack)
+                eng.set_jack(headset.state() != 0);
             if (headset.state() == 0 && session.status() == Session::Status::Playing) {
                 session.pause();
                 printf("paused on unplug\n");

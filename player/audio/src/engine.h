@@ -36,6 +36,15 @@ inline void balance_raw(int raw, int half_db, int& left, int& right)
     right = std::min(kMaxVolume, raw + std::max(0, -half_db));
 }
 
+inline int volume_index(int value)
+{
+    int db2 = std::max(0, std::min(kMaxVolume, value)) - kMaxVolume;
+    int i = int(sizeof fd::board::kVolumeIndexDb2 / sizeof fd::board::kVolumeIndexDb2[0]) - 1;
+    while (i > 0 && fd::board::kVolumeIndexDb2[i] > db2)
+        i--;
+    return i;
+}
+
 struct EngineEvent {
     enum Type : uint8_t {
         Opened, OpenFailed, Started, Ended, Decoding, DecodeFailed, ReadFailed, LiveEnded, SinkLost,
@@ -180,6 +189,8 @@ public:
     bool has_dre() const { return waits() ? fd::board::kHasDre : mixer_dre(); }
     bool has_nos() const { return fd::board::kNosFilter >= 0 && (waits() || (mixer_ && mixer_->has_nos())); }
     void set_balance(int half_db);
+    void set_jack(bool in);
+    void set_run_ahead_ms(uint32_t ms) { run_ahead_ms_ = ms; }
     void set_eq(EqSet* set, EqOut out = EqOut::Dac);
     void gate_dac_eq(bool on);
     bool dac_eq_gated() const { return dac_gate_.load(); }
@@ -339,6 +350,8 @@ private:
     std::atomic<uint32_t> rerenders_{0}, rerendered_{0}, flushes_{0};
     std::atomic<bool> dac_gate_{false};
     std::atomic<int> dac_cap_{kMaxVolume};
+    std::atomic<bool> jack_out_{false};
+    std::atomic<uint32_t> run_ahead_ms_{0};
     std::atomic<uint32_t> catchups_{0};
     std::atomic<uint32_t> catchup_low_ms_{UINT32_MAX};
     std::atomic<uint32_t> ring_took_{0};

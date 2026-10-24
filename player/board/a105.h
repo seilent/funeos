@@ -44,10 +44,17 @@ constexpr bool kPrevNextVol = false;
 constexpr bool kCwLouder = false;
 constexpr int kAdcHoldMs = 500;
 
+constexpr unsigned kPcmCard = 1, kPcmDevice = 2;
 constexpr const char* kCtlLeft = "master volume";
 constexpr const char* kCtlRight = "";
+constexpr const char* kCtlBalanceL = "l balance volume";
+constexpr const char* kCtlBalanceR = "r balance volume";
 constexpr const char* kCtlMute = "playback mute";
 constexpr const char* kCtlPort = "output device";
+constexpr CodecTable kCodecTables[] = {
+    {"/vendor/usr/share/audio_dac/ov_1293.tbl", "/proc/icx_audio_cxd3778gf_data/ovt", 5 * 121 * 13 * 2 + 8},
+    {"/vendor/usr/share/audio_dac/tc_1293.tbl", "/proc/icx_audio_cxd3778gf_data/tct", 3 * 5 * 32 * 2 + 8},
+};
 constexpr const char* kCtlFilter = "";
 constexpr const char* kCtlDop = "";
 constexpr const char* kCtlDre = "";
@@ -72,14 +79,24 @@ constexpr bool kMixerStrict = true;
 constexpr bool kMixerReadback = false;
 constexpr bool kMuteByVolume = false;
 constexpr VolumeLaw kVolumeLaw = VolumeLaw::Index;
+constexpr int kVolumeIndexDb2[] = {
+    -255, -141, -139, -137, -135, -133, -131, -129, -127, -125, -123, -121, -119, -117, -115, -113, -111, -109, -107,
+    -105, -103, -101, -99, -97, -96, -95, -94, -93, -92, -91, -90, -89, -88, -87, -86, -85, -84, -83, -82, -81, -80,
+    -79, -78, -77, -76, -75, -74, -73, -72, -71, -70, -69, -68, -67, -66, -65, -64, -63, -62, -61, -60, -59, -58, -57,
+    -56, -55, -54, -53, -52, -51, -50, -49, -48, -47, -46, -45, -44, -43, -42, -41, -40, -39, -38, -37, -36, -35, -34,
+    -33, -32, -31, -30, -29, -28, -27, -26, -25, -24, -23, -22, -21, -20, -19, -18, -17, -16, -15, -14, -13, -12, -11,
+    -10, -9, -8, -7, -6, -5, -4, -3, -2, -1, 0};
 constexpr bool kVolumeCurve = true;
-constexpr int kVolumeFloorDb2 = -132;
+constexpr int kVolumeFloorDb2 = -141;
 constexpr EqCost kEqCost{0.0096, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3, 7.4, 9.7, 10.6}, {2.76, 4.82, 10.00, 15.69, 19.96},
                           10.4, 60};
 constexpr bool kPcmCleared = false;
 constexpr bool kUsbCleared = false;
 constexpr int kOutputPortPcm = 1;
 constexpr int kOutputPortDop = 1;
+constexpr int kOutputPortOff = 0;
+constexpr bool kPcmNeedsJack = true;
+constexpr int kRunAheadMs = 1000;
 constexpr bool kDop = false;
 constexpr unsigned kDopMaxRate = 0;
 constexpr bool kStartPace = false;

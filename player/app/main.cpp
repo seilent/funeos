@@ -6101,9 +6101,9 @@ int main(int argc, char** argv)
     std::unique_ptr<fa::NullSink> null_sink;
 #ifdef FD_ALSA
     if (env("FUNEOS_NO_AUDIO", "0") == "0" && access((env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/noaudio").c_str(), F_OK) != 0) {
-        sink = std::make_unique<fa::AlsaSink>(0, 0);
+        sink = std::make_unique<fa::AlsaSink>(board::kPcmCard, board::kPcmDevice);
         route = std::make_unique<fa::RouteSink>(sink.get(), &bt_pipe);
-        mixer = std::make_unique<fa::AlsaMixer>(0);
+        mixer = std::make_unique<fa::AlsaMixer>(board::kPcmCard);
         engine = fa::board_engine(route.get(), mixer.get());
         if (engine)
             engine->defer_start();
@@ -6172,6 +6172,11 @@ int main(int argc, char** argv)
             watch(jack_fd);
     };
     jack_watch();
+    auto jack_to_engine = [&]() {
+        if (board::kPcmNeedsJack && engine && !null_sink)
+            engine->set_jack(jack.state() != JackState::Out);
+    };
+    jack_to_engine();
     player.start_volume(jack.keeps_volume(), prefs.get().power_on_volume, prefs.get().max_volume,
                         (int)prefs.get().output_gain);
     player.set_dsd_output(prefs.get().dsd_output);
@@ -6481,8 +6486,10 @@ int main(int argc, char** argv)
         ports.in = &in;
         ports.sys = sys.get();
         ports.on_woke = [&] {
-            if (jack.reread())
+            if (jack.reread()) {
+                jack_to_engine();
                 app.jack_wake(jack.state(), now_ns() / 1000000);
+            }
             jack_watch();
         };
         sleeper = std::make_unique<Sleeper>(SleepPaths::at(env("FUNEOS_SYS_ROOT", ""), dirs.data, dev_dir), sleep_io);
@@ -6522,6 +6529,7 @@ int main(int argc, char** argv)
             engine->cancel_start();
             return;
         }
+        engine->set_run_ahead_ms(board::kRunAheadMs);
         player.audio_up();
         log_info("funeos: audio output %s, locked %zu KiB, rt %zu KiB, mixer %s, mute %s, nos %s\n",
                  engine->rt() ? "SCHED_FIFO 10" : "SCHED_OTHER", engine->locked_bytes() >> 10, engine->rt_bytes() >> 10,
@@ -6797,8 +6805,10 @@ int main(int argc, char** argv)
                     if (afd >= 0)
                         watch(afd);
                 }
-                if (jack.reread())
+                if (jack.reread()) {
+                    jack_to_engine();
                     app.jack_edge(jack.state(), nms);
+                }
                 jack_watch();
                 if (engine && engine->xruns() != xruns_seen) {
                     xruns_seen = engine->xruns();
@@ -6839,8 +6849,10 @@ int main(int argc, char** argv)
                     log_info("funeos: volume %d\n", volume_seen);
                 }
             } else if (fd == jack.fd()) {
-                if (jack.handle())
+                if (jack.handle()) {
+                    jack_to_engine();
                     app.jack_edge(jack.state(), nms);
+                }
                 jack_watch();
             } else if (fd == library.event_fd()) {
                 std::vector<uint32_t> newest;

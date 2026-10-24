@@ -84,6 +84,7 @@ GetCode encode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, int px, Are
 std::string thumb_path(const std::string& root, int px, uint64_t id);
 std::vector<uint8_t> thumb_encode(const ArtSource& s, int px, const std::vector<uint32_t>& mem);
 bool thumb_decode(const std::vector<uint8_t>& b, const ArtSource& s, int px, Image& out);
+bool thumb_read(const std::string& root, int px, const ArtSource& s, Image& out);
 uint64_t art_id(const std::string& path, uint32_t off);
 
 struct ArtResult {

@@ -1033,6 +1033,12 @@ bool thumb_decode(const std::vector<uint8_t>& b, const ArtSource& s, int px, Ima
     return true;
 }
 
+bool thumb_read(const std::string& root, int px, const ArtSource& s, Image& out)
+{
+    std::vector<uint8_t> b;
+    return read_file(thumb_path(root, px, s.id), b, kThumbHead + (size_t)px * px * 4) && thumb_decode(b, s, px, out);
+}
+
 ArtService::~ArtService() { stop(); }
 
 bool ArtService::start(const std::string& cache_root, const std::string& data_dir, Persist* persist)
@@ -2276,8 +2282,7 @@ bool ArtService::try_hit(const ArtSource& s, const Job& j, int64_t t0, bool show
     ArtResult res;
     res.id = j.src.id;
     res.px = j.px;
-    std::vector<uint8_t> b;
-    if (!read_file(thumb_path(root_, j.px, s.id), b, 1 << 20) || !thumb_decode(b, s, j.px, res.img))
+    if (!thumb_read(root_, j.px, s, res.img))
         return false;
     if (!show)
         return true;

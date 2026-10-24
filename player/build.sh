@@ -135,6 +135,10 @@ uni_rev=ddc6b66926bfac6036144ca9902992a0d6d50af9
 uni_url=https://raw.githubusercontent.com/unicode-org/icu/$uni_rev/LICENSE
 uni_sha=e09827667e0bb3c808b2a463548ba814a5e6249b67353234d70c8dfc2bcc417d
 mbt_dir=$cache/src/mbedtls-$mbt_ver
+pixman_ver=0.46.4
+pixman_url=https://cairographics.org/releases/pixman-${pixman_ver}.tar.gz
+pixman_sha=d09c44ebc3bd5bee7021c79f922fe8fb2fb57f7320f55e97ff9914d2346a591c
+pixman_dir=$cache/src/pixman-$pixman_ver
 gcm_large=${FUNEOS_GCM_LARGE:-1}
 [[ $gcm_large == 0 || $gcm_large == 1 ]] || { echo "build.sh: FUNEOS_GCM_LARGE $gcm_large, want 0 or 1" >&2; exit 2; }
 build_utc=${FUNEOS_BUILD_UTC:-$(git -C "$repo" log -1 --format=%ct 2>/dev/null || true)}
@@ -202,6 +206,15 @@ jpeg_config() {
     sed -e "s/@COPYRIGHT_YEAR@/2023/" "$jpeg_dir/jversion.h.in" > "$jpeg_dir/jversion.h"
 }
 
+pixman_config() {
+    local v=$pixman_dir/pixman/pixman-version.h
+    [[ -f $v ]] && return
+    sed -e "s/@PIXMAN_VERSION_MAJOR@/${pixman_ver%%.*}/" -e "s/@PIXMAN_VERSION_MINOR@/$(cut -d. -f2 <<< "$pixman_ver")/" \
+        -e "s/@PIXMAN_VERSION_MICRO@/${pixman_ver##*.}/" "$v.in" > "$v.part"
+    : > "$pixman_dir/pixman/pixman-config.h"
+    mv "$v.part" "$v"
+}
+
 deps() {
     mkdir -p "$cache/inc" "$cache/src"
     fetch "$stb_url" "$cache/inc/stb_truetype.h" "$stb_sha"
@@ -212,6 +225,10 @@ deps() {
     fetch "$qr_url/qrcodegen.c" "$qr_dir/qrcodegen.c" "$qr_c_sha"
     fetch "$qr_url/qrcodegen.h" "$qr_dir/qrcodegen.h" "$qr_h_sha"
     jpeg_config
+    if [[ $board == a105 ]]; then
+        unpack "$pixman_url" "$pixman_sha" "$pixman_dir"
+        pixman_config
+    fi
     fetch "$font_url" "$cache/Selawik_Release.zip" "$font_sha"
     mkdir -p "$out/fonts"
     unzip -o -q -j "$cache/Selawik_Release.zip" selawkl.ttf selawk.ttf selawkb.ttf -d "$out/fonts"
@@ -341,13 +358,21 @@ tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/b
 if [[ $board == a105 ]]; then
     lib+=(gfx/drm.cpp gfx/kernels.cpp sys/abdata.cpp sys/gpt.cpp sys/setup.cpp ui/setuppage.cpp)
     tests+=(tests/drm_test.cpp tests/ab_test.cpp tests/kernels_test.cpp tests/gpt_test.cpp tests/setup_test.cpp)
-    tools+=(tools/drmprobe.cpp tools/abrefill.cpp tools/kernbench.cpp)
+    tools+=(tools/drmprobe.cpp tools/abrefill.cpp tools/kernbench.cpp tools/gcprobe.cpp tools/blitbench.cpp)
     mkdir -p "$out/gen"
     awk '$2 == "part" { printf "    {\"%s\", \"%s\", %s, %s},\n", $1, $3, $4, $5 }' "$repo/build/a105/stock.txt" \
         > "$out/gen/a105-stock.inc.tmp"
     cmp -s "$out/gen/a105-stock.inc.tmp" "$out/gen/a105-stock.inc" || mv "$out/gen/a105-stock.inc.tmp" "$out/gen/a105-stock.inc"
     rm -f "$out/gen/a105-stock.inc.tmp"
 fi
+pixman_c=(pixman pixman-access pixman-access-accessors pixman-arm pixman-bits-image pixman-combine32 pixman-combine-float
+    pixman-conical-gradient pixman-edge pixman-edge-accessors pixman-fast-path pixman-filter pixman-glyph pixman-general
+    pixman-gradient-walker pixman-image pixman-implementation pixman-linear-gradient pixman-matrix pixman-mips pixman-noop
+    pixman-ppc pixman-radial-gradient pixman-region16 pixman-region32 pixman-region64f pixman-riscv pixman-solid-fill
+    pixman-timer pixman-trap pixman-utils pixman-x86)
+pixman_flags=(-O2 -w -DPACKAGE=\"pixman\" -DHAVE_PTHREADS=1 -DTLS=__thread -DSIZEOF_LONG=8 -DHAVE_BUILTIN_CLZ=1
+    -DHAVE_GCC_VECTOR_EXTENSIONS=1 -DHAVE_POSIX_MEMALIGN=1 -DHAVE_SYS_MMAN_H=1 -DHAVE_FENV_H=1 -DHAVE_UNISTD_H=1
+    -DTOOLCHAIN_SUPPORTS_ATTRIBUTE_CONSTRUCTOR=1 -DTOOLCHAIN_SUPPORTS_ATTRIBUTE_DESTRUCTOR=1 -DASM_HAVE_FUNC_DIRECTIVE=1)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
     jutils jcapimin jcapistd jccoefct jccolor jcdctmgr jchuff jcinit jcmainct jcmarker jcmaster jcparam jcphuff
@@ -484,7 +509,7 @@ compile() {
     pool object "$dir/obj/qrcodegen.o" "$cc" "${cflags[@]}" "$@" -c "$qr_dir/qrcodegen.c"
     pool object "$dir/obj/jmemarena.o" "$cc" -O2 -Wall -Wno-unused-parameter "${img_inc[@]}" "$@" -c "$here/lib/jmemarena.c"
     objs+=("$dir/obj/spng.o" "$dir/obj/qrcodegen.o" "$dir/obj/jmemarena.o")
-    local nobj=() tobj=() mobj0=() mobj1=() xobj=() m v tinc
+    local nobj=() tobj=() mobj0=() mobj1=() xobj=() pobj=() m v tinc
     for c in "$fb_dir"/lib/*.c; do
         m=$(basename "${c%.c}")
         pool object "$dir/obj/fb_$m.o" "$cc" -O2 -w -ffunction-sections -fdata-sections "${fbflags[@]}" "$@" -c "$c"
@@ -493,6 +518,17 @@ compile() {
     pool object "$dir/obj/harfbuzz.o" "$cxx" -DHB_TINY -Os -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections \
         "$@" -c "$hb_dir/src/harfbuzz.cc"
     xobj+=("$dir/obj/harfbuzz.o")
+    if [[ $board == a105 ]]; then
+        local pf=("${pixman_flags[@]}") ps=("${pixman_c[@]/%/.c}")
+        if [[ $dir != "$host" ]]; then
+            pf+=(-DUSE_ARM_A64_NEON=1)
+            ps+=(pixman-arm-neon.c pixman-arma64-neon-asm.S pixman-arma64-neon-asm-bilinear.S)
+        fi
+        for c in "${ps[@]}"; do
+            pool object "$dir/obj/px_$c.o" "$cc" "${pf[@]}" -I"$pixman_dir/pixman" "$@" -c "$pixman_dir/pixman/$c"
+            pobj+=("$dir/obj/px_$c.o")
+        done
+    fi
     if ((net)); then
         for c in "$mbt_dir"/library/*.c "$here/net/mbedtls_alt.c"; do
             m=$(basename "${c%.c}")
@@ -547,6 +583,7 @@ compile() {
         [[ $s == svc/tidal/main.cpp && $dir == "$host" ]] && extra+=(-DFD_TIDAL_BASE)
         [[ $s == svc/tidal/embedded.cpp ]] && extra+=(-I"$out/tests/tidal/fake")
         [[ $s == tests/tidal_test.cpp ]] && extra+=(-I"$out/tests/tidal")
+        [[ $s == tools/blitbench.cpp ]] && extra=(-I"$pixman_dir/pixman")
         [[ $s == tests/aicopen_test.cpp ]] && extra=(-I"$cache/src/tinyalsa-2.0.0/include")
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
         [[ $s == tools/* || $s == svc/demo/* || $s == svc/tidal/main.cpp || $s == gfx/fblogo.cpp ]] || objs+=("$o")
@@ -593,6 +630,9 @@ compile() {
         "$ob"/lib_util.cpp.o
     [[ $board == a105 ]] && pool binary "$dir/funeos-kernbench" "$cxx" "$@" "$ob/tools_kernbench.cpp.o" \
         "$ob"/gfx_{canvas,compose,kernels,warp}.cpp.o "$ob/core_curves.cpp.o"
+    [[ $board == a105 ]] && pool binary "$dir/funeos-gcprobe" "$cxx" "$@" "$ob/tools_gcprobe.cpp.o"
+    [[ $board == a105 ]] && pool binary "$dir/funeos-blitbench" "$cxx" "$@" "$ob/tools_blitbench.cpp.o" "${pobj[@]}" \
+        -lpthread -lm
     if ((net)); then
         pool binary "$dir/funeos-svcprobe" "$cxx" "$@" "$ob/tools_svcprobe.cpp.o"
         local eqo
@@ -669,7 +709,8 @@ build_dev() {
         "$d/funeos-fwsig" \
         "$d/funeos-flipprobe" "$d/funeos-tornprobe" "$d/funeos-wdt" "$d/funeos-render" \
         "$d/funeos-ptbench"
-    [[ $board == a105 ]] && "$bin/$tc_host-strip" "$d/funeos-drmprobe" "$d/funeos-abrefill" "$d/funeos-kernbench"
+    [[ $board == a105 ]] && "$bin/$tc_host-strip" "$d/funeos-drmprobe" "$d/funeos-abrefill" "$d/funeos-kernbench" \
+        "$d/funeos-gcprobe" "$d/funeos-blitbench"
     ((net)) && "$bin/$tc_host-strip" "$d/funeos-svcprobe" "$d/funeos-svcexe" "$d/funeos-svcdemo" \
         "$d/funeos-tidal"
     local outs

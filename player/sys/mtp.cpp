@@ -200,7 +200,7 @@ int Mtp::start(int64_t now, const std::string& serial, const std::string& card_d
                        "manufacturer \"" + std::string(board::kUsbMaker) + "\"\n"
                        "product \"" + board::kDeviceName + "\"\n"
                        "serial \"" + serial + "\"\n"
-                       "firmware_version \"funeOS\"\n"
+                       "firmware_version \"fune\"\n"
                        "interface \"MTP\"\n"
                        "wait 0x1\n"
                        "loop_on_disconnect 0x0\n"

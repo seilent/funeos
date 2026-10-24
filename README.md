@@ -1,4 +1,4 @@
-# funeOS
+# fune
 
 A music player firmware for the TempoTec V1, in place of the stock player. It also builds for the HiBy R1 and the Hidizs AP80.
 
@@ -166,7 +166,7 @@ Volume with the screen off (Settings > Power > Lock volume). Settings > Power > 
 2. Copy it to the root of the SD card. Keep no `update.upt` on a card used in the V1, its recovery flashes that file too.
 3. Run the firmware update in the stock player.
 
-Releases carry `v1.upt.sig` beside the image. The phone app sends both, and funeOS stores no image whose signature
+Releases carry `v1.upt.sig` beside the image. The phone app sends both, and fune stores no image whose signature
 does not check.
 
 ADB is on at boot, the serial is `funeos_v1_` and the first 4 hex digits of the chip ID.
@@ -199,18 +199,18 @@ firmware. From ADB: `echo recovery > /proc/jz/reset/reset; reboot` with the imag
 
 ## Crash Loop
 
-Three crashes in a row before funeOS has run 10 minutes reboot the V1 into recovery once, which flashes the `v1.upt`
-on the SD card. If the same build crashes three more times, funeOS stays off, ADB stays up and the screen asks for
+Three crashes in a row before fune has run 10 minutes reboot the V1 into recovery once, which flashes the `v1.upt`
+on the SD card. If the same build crashes three more times, fune stays off, ADB stays up and the screen asks for
 the stock `v1.upt` and the button recovery.
 
-Before that reboot funeOS checks every image recovery would flash (`v1.upt`, `update.upt`) against its `.sig`. An image
+Before that reboot fune checks every image recovery would flash (`v1.upt`, `update.upt`) against its `.sig`. An image
 that is not signed, is for another board or is older than the running build, no card, or a card that does not mount
-read only, keeps funeOS off with the reason on the screen and no reboot.
+read only, keeps fune off with the reason on the screen and no reboot.
 
 AP80: three crashes in a row reboot into recovery, which flashes the `update.upt` on the SD card, after the same check
 (`ap80.upt`, `update.upt`).
 
-A freeze where funeOS waits on the card does not count toward the recovery flash. The log of the last freeze is kept in
+A freeze where fune waits on the card does not count toward the recovery flash. The log of the last freeze is kept in
 `/data/funeos/hang.log`. If the card still does not answer a minute later, the device reboots, at most once every
 30 minutes.
 

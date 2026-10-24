@@ -140,10 +140,10 @@ void App::export_settings(int64_t now)
     localtime_r(&wall, &w);
     char name[64];
     if (w.tm_year + 1900 >= 2025)
-        snprintf(name, sizeof name, "funeOS %04d-%02d-%02d %02d%02d", w.tm_year + 1900, w.tm_mon + 1, w.tm_mday, w.tm_hour,
+        snprintf(name, sizeof name, "fune %04d-%02d-%02d %02d%02d", w.tm_year + 1900, w.tm_mon + 1, w.tm_mday, w.tm_hour,
                  w.tm_min);
     else
-        snprintf(name, sizeof name, "funeOS backup %lld", (long long)seq);
+        snprintf(name, sizeof name, "fune backup %lld", (long long)seq);
     backup_seq_ = persist_->write_dir(root_ + "/Backup", name, std::move(files));
 }
 

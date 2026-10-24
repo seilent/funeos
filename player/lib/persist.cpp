@@ -504,13 +504,19 @@ std::string commit_dir(const std::string& tmp, const std::string& base, int& err
     return "";
 }
 
+size_t backup_prefix_len(const std::string& name)
+{
+    return name.compare(0, 7, "funeOS ") == 0 ? 7 : name.compare(0, 5, "fune ") == 0 ? 5 : 0;
+}
+
 void remove_tmp_backups(const std::string& dir)
 {
     std::vector<std::string> names;
     if (DIR* d = opendir(dir.c_str())) {
         while (dirent* e = readdir(d)) {
             std::string n = e->d_name;
-            if (n.size() > 11 && n.compare(0, 7, "funeOS ") == 0 && n.compare(n.size() - 4, 4, ".tmp") == 0)
+            size_t p = backup_prefix_len(n);
+            if (p && n.size() > p + 4 && n.compare(n.size() - 4, 4, ".tmp") == 0)
                 names.push_back(n);
         }
         closedir(d);

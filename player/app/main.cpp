@@ -4011,7 +4011,7 @@ int main(int argc, char** argv)
     playlog.load();
     CardLog cardlog;
     cardlog.attach(&persist, dirs.data + "/" + kCardLogFile, dirs.root,
-                   std::string("funeOS ") + board::kName + " " + FUNEOS_VERSION);
+                   std::string("fune ") + board::kName + " " + FUNEOS_VERSION);
     cardlog.load();
     PrefStore prefs;
     prefs.attach(&persist, dirs.data);

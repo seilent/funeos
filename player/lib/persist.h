@@ -92,6 +92,7 @@ std::string write_new_file(const std::string& dir, const std::string& base, cons
                            const std::vector<uint8_t>& data, int& err);
 std::string commit_dir(const std::string& tmp, const std::string& base, int& err,
                        const std::function<void(const std::string&)>& before = {});
+size_t backup_prefix_len(const std::string& name);
 void remove_tmp_backups(const std::string& dir);
 
 }

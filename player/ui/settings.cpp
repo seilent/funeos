@@ -1220,7 +1220,7 @@ std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
         out.push_back({Key::Folder, info_.card_out ? info_.root + " (not present)" : info_.root, "on", true, true});
         break;
     case Key::About:
-        out.push_back({Key::Version, "funeOS " + info_.version, "", true, true});
+        out.push_back({Key::Version, "fune " + info_.version, "", true, true});
         out.push_back({Key::Credit, "seilent", "", true, true});
         out.push_back({Key::Binary, info_.binary, "", true, true});
         if (info_.pcm_rate && !info_.pcm_format.empty())

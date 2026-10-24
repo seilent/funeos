@@ -338,7 +338,8 @@ tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/b
     tools/mipbench.cpp tools/flipprobe.cpp tools/fb2png.cpp tools/tornprobe.cpp tools/wdt.cpp tools/render.cpp tools/fblogo.cpp
     tools/ptbench.cpp
     gfx/fblogo.cpp)
-[[ $board == a105 ]] && lib+=(gfx/drm.cpp) && tests+=(tests/drm_test.cpp) && tools+=(tools/drmprobe.cpp)
+[[ $board == a105 ]] && lib+=(gfx/drm.cpp) && tests+=(tests/drm_test.cpp tests/ab_test.cpp sys/abdata.cpp) &&
+    tools+=(tools/drmprobe.cpp tools/abrefill.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
     jutils jcapimin jcapistd jccoefct jccolor jcdctmgr jchuff jcinit jcmainct jcmarker jcmaster jcparam jcphuff
@@ -578,6 +579,8 @@ compile() {
         "$ob/jmemarena.o"
     [[ $board == a105 ]] && pool binary "$dir/funeos-drmprobe" "$cxx" "$@" "$ob/tools_drmprobe.cpp.o" \
         "$ob"/gfx_{canvas,present,drm}.cpp.o -lpthread
+    [[ $board == a105 ]] && pool binary "$dir/funeos-abrefill" "$cxx" "$@" "$ob/tools_abrefill.cpp.o" "$ob"/sys_abdata.cpp.o \
+        "$ob"/lib_util.cpp.o
     if ((net)); then
         pool binary "$dir/funeos-svcprobe" "$cxx" "$@" "$ob/tools_svcprobe.cpp.o"
         local eqo
@@ -654,7 +657,7 @@ build_dev() {
         "$d/funeos-fwsig" \
         "$d/funeos-flipprobe" "$d/funeos-tornprobe" "$d/funeos-wdt" "$d/funeos-render" \
         "$d/funeos-ptbench"
-    [[ $board == a105 ]] && "$bin/$tc_host-strip" "$d/funeos-drmprobe"
+    [[ $board == a105 ]] && "$bin/$tc_host-strip" "$d/funeos-drmprobe" "$d/funeos-abrefill"
     ((net)) && "$bin/$tc_host-strip" "$d/funeos-svcprobe" "$d/funeos-svcexe" "$d/funeos-svcdemo" \
         "$d/funeos-tidal"
     local outs

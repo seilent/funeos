@@ -6716,8 +6716,14 @@ int main(int argc, char** argv)
                         Rect secret;
                         if (app.secret(secret))
                             Canvas(out).fill(secret, tok::color_black);
+#ifdef FD_BOARD_A105
+                        std::vector<uint32_t> rows((size_t)kPortraitW * kPortraitH);
+                        portrait_rows(out, kScreen, rows.data(), kPortraitW);
+                        write_atomic(dirs.run + "/funeos.fb", rows.data(), rows.size() * 4, "", 0600);
+#else
                         write_atomic(dirs.run + "/funeos.fb", copy.pix.data(), copy.pix.size() * sizeof(Pix), "",
                                      0600);
+#endif
                     } else if (si.ssi_signo == SIGHUP) {
 #if FD_NET
                         if (net)

@@ -9,6 +9,11 @@
 #include <vector>
 
 #include "canvas.h"
+#ifdef FD_BOARD_A105
+#include "drm.h"
+
+struct drm_event_vblank;
+#endif
 
 namespace fd {
 
@@ -326,6 +331,128 @@ private:
     int64_t rest_est_ns_ = 4000000, show_call_ns_ = 0;
 };
 
+#ifdef FD_BOARD_A105
+class DrmPresenter {
+public:
+    using S = SurfaceT<X888, Rot>;
+
+    ~DrmPresenter();
+
+    bool open(const std::string& spec, bool screen);
+    bool open_drm(const std::string& spec, int fd, DrmIoctl io, DrmMap map);
+    void set_tefail(const std::string&) {}
+    void begin_frame(int64_t, int64_t) {}
+    int64_t next_tick(int64_t, int64_t fallback) const { return fallback; }
+    bool take_pace(PaceFrame&) { return false; }
+    PresentMode mode() const { return mem_.mode(); }
+    bool kick() const { return kick_; }
+    std::string describe() const;
+    int64_t show_at(int64_t now_ms, bool learn = true) const { return mem_.show_at(now_ms, learn); }
+    int period_ms() const { return mem_.period_ms(); }
+    void set_show_lead(int ms) { mem_.set_show_lead(ms); }
+
+    S draw_target() const { return mem_.draw_target(); }
+    S warp_target() const { return mem_.warp_target(); }
+    S turn_target() const { return warp_target(); }
+    S screen() const { return mem_.screen(); }
+    S last() const { return mem_.last(); }
+
+    bool pan_records() const { return on_; }
+    int64_t convert_ns() const { return convert_ns_; }
+    int64_t wait_ns() const { return wait_ns_; }
+    uint32_t waits() const { return waits_; }
+    uint32_t pans() const { return pans_; }
+    uint32_t posted_seq() const { return seq_; }
+    uint32_t missed() const { return missed_; }
+    uint32_t busy() const { return busy_; }
+    uint32_t stale() const { return stale_; }
+    uint32_t failed() const { return failed_; }
+    uint32_t blind() const { return blind_; }
+    bool deaf() const { return deaf_; }
+    int event_fd() const { return efd_; }
+    bool ready();
+    bool claim();
+    bool take_done(PanDone& d);
+    bool pacing() const { return false; }
+    uint32_t frame_presents() const { return mem_.frame_presents(); }
+    uint32_t fulls() const { return mem_.fulls(); }
+    uint32_t diff_misses() const { return 0; }
+
+    void begin_full() {}
+    void begin_cover(Rect) {}
+    void present(Rect portrait_dirty);
+    void present_warp();
+    void present_turn() { present_warp(); }
+    bool fb_burst() const { return false; }
+    bool burst_rows(const std::function<void(int, int)>&) { return false; }
+    void flip() { mem_.flip(); }
+    void sleep(bool on);
+    void flush();
+    void stop();
+
+private:
+    struct Buf {
+        uint32_t handle = 0, fb = 0, pitch = 0;
+        uint64_t size = 0;
+        uint32_t* px = nullptr;
+    };
+
+    bool drm_attach(const std::string& spec, int fd, DrmIoctl io, DrmMap map, bool own);
+    bool drm_setup();
+    int drm_io(unsigned long req, void* arg);
+    bool drm_start();
+    static void* drm_entry(void* self);
+    void drm_run();
+    void drm_lost(const char* why);
+    void drm_done(const drm_event_vblank& e);
+    void drm_frame(Rect portrait);
+    void drm_flip(int b);
+    bool drm_expire();
+    void drm_settle(std::unique_lock<std::mutex>& lk);
+    void drm_dpms(uint64_t v);
+    void drm_close();
+
+    PresenterT<X888, Rot> mem_;
+    bool kick_ = false;
+    bool on_ = false;
+    bool own_drm_ = false;
+    bool master_ = false;
+    int dfd_ = -1;
+    int efd_ = -1;
+    int qfd_ = -1;
+    DrmIoctl dio_ = nullptr;
+    DrmMap dmap_ = nullptr;
+    uint32_t crtc_ = 0, conn_ = 0, dpms_prop_ = 0;
+    int64_t period_ns_ = 0;
+    Buf buf_[2];
+    Rect owed_[2];
+    int front_ = 0;
+    bool pending_ = false;
+    int pend_buf_ = 0;
+    uint32_t pend_seq_ = 0;
+    uint32_t seq_ = 0;
+    int64_t flip_ns_ = 0;
+    int64_t conv_ns_ = 0;
+    int64_t convert_ns_ = 0;
+    int64_t wait_ns_ = 0;
+    uint32_t waits_ = 0;
+    bool retry_ = false;
+    bool dark_ = false;
+    int last_err_ = 0;
+    bool dthread_ = false;
+    pthread_t dtid_{};
+    std::mutex mu_;
+    std::condition_variable cv_;
+    bool waiting_ = false;
+    std::vector<PanDone> done_;
+    std::atomic<bool> deaf_{false};
+    std::atomic<uint32_t> pans_{0}, missed_{0}, busy_{0}, stale_{0}, failed_{0}, blind_{0};
+};
+
+static_assert(board::kDisplay == board::Display::Drm, "the a105 presents through drm");
+using Presenter = DrmPresenter;
+#else
 using Presenter = PresenterT<LiveF, LiveL>;
+#endif
 
 }

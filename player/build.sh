@@ -358,7 +358,8 @@ tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/b
 if [[ $board == a105 ]]; then
     lib+=(gfx/drm.cpp gfx/kernels.cpp sys/abdata.cpp sys/gpt.cpp sys/setup.cpp ui/setuppage.cpp)
     tests+=(tests/drm_test.cpp tests/ab_test.cpp tests/kernels_test.cpp tests/gpt_test.cpp tests/setup_test.cpp)
-    tools+=(tools/drmprobe.cpp tools/abrefill.cpp tools/kernbench.cpp tools/gcprobe.cpp tools/blitbench.cpp)
+    tools+=(tools/drmprobe.cpp tools/abrefill.cpp tools/kernbench.cpp tools/gcprobe.cpp tools/gc2d.cpp
+        tools/blitbench.cpp)
     mkdir -p "$out/gen"
     awk '$2 == "part" { printf "    {\"%s\", \"%s\", %s, %s},\n", $1, $3, $4, $5 }' "$repo/build/a105/stock.txt" \
         > "$out/gen/a105-stock.inc.tmp"
@@ -631,6 +632,7 @@ compile() {
     [[ $board == a105 ]] && pool binary "$dir/funeos-kernbench" "$cxx" "$@" "$ob/tools_kernbench.cpp.o" \
         "$ob"/gfx_{canvas,compose,kernels,warp}.cpp.o "$ob/core_curves.cpp.o"
     [[ $board == a105 ]] && pool binary "$dir/funeos-gcprobe" "$cxx" "$@" "$ob/tools_gcprobe.cpp.o"
+    [[ $board == a105 ]] && pool binary "$dir/funeos-gc2d" "$cxx" "$@" "$ob/tools_gc2d.cpp.o"
     [[ $board == a105 ]] && pool binary "$dir/funeos-blitbench" "$cxx" "$@" "$ob/tools_blitbench.cpp.o" "${pobj[@]}" \
         -lpthread -lm
     if ((net)); then
@@ -710,7 +712,7 @@ build_dev() {
         "$d/funeos-flipprobe" "$d/funeos-tornprobe" "$d/funeos-wdt" "$d/funeos-render" \
         "$d/funeos-ptbench"
     [[ $board == a105 ]] && "$bin/$tc_host-strip" "$d/funeos-drmprobe" "$d/funeos-abrefill" "$d/funeos-kernbench" \
-        "$d/funeos-gcprobe" "$d/funeos-blitbench"
+        "$d/funeos-gcprobe" "$d/funeos-gc2d" "$d/funeos-blitbench"
     ((net)) && "$bin/$tc_host-strip" "$d/funeos-svcprobe" "$d/funeos-svcexe" "$d/funeos-svcdemo" \
         "$d/funeos-tidal"
     local outs

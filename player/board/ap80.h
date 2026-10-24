@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstddef>
 #include <linux/input-event-codes.h>
 
@@ -67,6 +68,10 @@ constexpr const char* kFilters[] = {"linear fast", "linear slow", "min fast",   
 constexpr const char* kBacklight = "/sys/class/backlight/pwm-backlight.0";
 constexpr int kBacklightMax = 255;
 constexpr const char* kLed = "";
+constexpr LedKind kLedKind = LedKind::Pattern;
+constexpr const char* kLedRed = "";
+constexpr const char* kLedBlue = "";
+constexpr std::array<LedPwm, 0> kLedPwm{};
 constexpr const char* kPowerSupply = "/sys/class/power_supply";
 constexpr const char* kAxpReg = "";
 constexpr const char* kAxpVoltage = "";

@@ -4151,7 +4151,11 @@ int main(int argc, char** argv)
     Backlight light;
     light.open(env("FUNEOS_BACKLIGHT", (std::string(board::kBacklight) + "/brightness").c_str()));
     Led led;
-    led.open(env("FUNEOS_LED", board::kLed));
+    if constexpr (board::kLedKind == board::LedKind::Pwm2)
+        led.open(env("FUNEOS_LED", board::kLed), board::kLedRed, board::kLedBlue, board::kLedPwm.data(),
+                 board::kLedPwm.size());
+    else
+        led.open(env("FUNEOS_LED", board::kLed));
     light.percent(prefs.get().brightness);
     std::string battery = env("FUNEOS_BATTERY", (std::string(board::kPowerSupply) + "/battery/capacity").c_str());
     p.sleep(false);

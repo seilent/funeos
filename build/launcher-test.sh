@@ -1502,11 +1502,19 @@ t_v1_crashnet() {
     new_boot
     : > "$root/proc/mounts"
     rm -f "$root/ev/reboot" "$root/ev/mount"
-    mkdir -p "$root/sys/class/leds/sgm31324-leds"
+    mkdir -p "$root/sys/class/leds/sgm31324-leds" "$root/sys/class/leds/red" "$root/sys/class/leds/blue"
     echo 9 > "$root/sys/class/leds/sgm31324-leds/led_pattern"
+    echo none > "$root/sys/class/leds/red/trigger"
+    echo 100 > "$root/sys/class/leds/blue/brightness"
     launch
     expect "3 more starts, launcher ended" until_true 30 no_lock_after 6
-    expect "status LED off when the launcher stops" eq "$(cat "$root/sys/class/leds/sgm31324-leds/led_pattern")" 0
+    if [[ $board == r1 ]]; then
+        expect "R1 red LED back to stock breathing when the launcher stops" eq "$(cat "$root/sys/class/leds/red/trigger")" breathing
+        expect "R1 blue LED off when the launcher stops" eq "$(cat "$root/sys/class/leds/blue/brightness")" 0
+    else
+        expect "status LED off when the launcher stops" eq "$(cat "$root/sys/class/leds/sgm31324-leds/led_pattern")" 0
+        expect "R1 LEDs untouched off the R1" eq "$(cat "$root/sys/class/leds/red/trigger") $(cat "$root/sys/class/leds/blue/brightness")" "none 100"
+    fi
     expect "6 starts" eq "$(starts)" 6
     expect "mtd5 not written again" eq "$(v1_lines bootmode.sh)" 1
     expect "no reboot" test ! -e "$root/ev/reboot"

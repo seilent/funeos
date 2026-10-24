@@ -761,7 +761,7 @@ wifi_list=(wifi:500:row wifi:500:starting wifi:500:scanning wifi:500:none wifi:5
     settings:500:editkey:whenidle:2 settings:1200:pivot:3:chargeon settings:500:editkey:chargelimit
     nav:500:power:sleepflag settings:500:editkey:usbmode:1 settings:500:editkey:usbmodemtp
     note:500:13 "${wifi_list[@]}")
-[[ $board == r1 ]] && shot_list+=(settings:500:editkey:dsdoutput settings:500:editkey:size settings:500:editkey:size:1)
+[[ $board == r1 ]] && shot_list+=(settings:500:editkey:led settings:500:editkey:dsdoutput settings:500:editkey:size settings:500:editkey:size:1)
 
 rate_list=(settings:500:rate:44100:pcm settings:500:rate:352800:dop settings:500:rate:705600:dop settings:500:rate:384000:pcm
     settings:500:rate:768000:pcm settings:500:rate:705600:dop:unf settings:500:rate:44100:pcm:unf)

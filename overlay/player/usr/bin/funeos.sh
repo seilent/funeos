@@ -301,6 +301,11 @@ quit() {
     [ $fam = x1600 ] && gadget_v1
     led=$r/sys/class/leds/sgm31324-leds/led_pattern
     [ -w "$led" ] && echo 0 2> /dev/null > "$led"
+    if [ $board = r1 ]; then
+        led=$r/sys/class/leds
+        [ -w "$led/red/trigger" ] && echo breathing 2> /dev/null > "$led/red/trigger"
+        [ -w "$led/blue/brightness" ] && echo 0 2> /dev/null > "$led/blue/brightness"
+    fi
     [ $fam = x1600 ] && [ -f "$r/usr/libexec/funeos-wifi/funeos-wifi" ] &&
         sh "$r/usr/libexec/funeos-wifi/funeos-wifi" down < /dev/null > /dev/null 2>&1
     rm -f "$t/funeos.restart"

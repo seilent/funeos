@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <cstddef>
 #include <linux/input-event-codes.h>
 
@@ -65,7 +66,20 @@ constexpr const char* kFilters[] = {"fast", "fast phase", "slow", "slow phase"};
 
 constexpr const char* kBacklight = "/sys/class/backlight/backlight_pwm0";
 constexpr int kBacklightMax = 101;
-constexpr const char* kLed = "";
+constexpr const char* kLed = "/sys/class/leds";
+constexpr LedKind kLedKind = LedKind::Pwm2;
+constexpr const char* kLedRed = "red";
+constexpr const char* kLedBlue = "blue";
+constexpr std::array<LedPwm, 32> kLedPwm{{
+    {0, 0, false}, {0, 100, false}, {0, 100, false}, {100, 100, false},
+    {100, 100, false}, {0, 0, false}, {0, 0, true}, {0, 0, false},
+    {0, 100, false}, {0, 100, false}, {100, 100, false}, {0, 40, false},
+    {0, 40, false}, {40, 40, false}, {40, 40, false}, {0, 0, false},
+    {0, 0, true}, {0, 0, false}, {0, 40, false}, {0, 40, false},
+    {40, 40, false}, {0, 10, false}, {0, 10, false}, {10, 10, false},
+    {10, 10, false}, {0, 0, false}, {0, 0, true}, {0, 0, false},
+    {0, 10, false}, {0, 10, false}, {10, 10, false}, {100, 100, false},
+}};
 constexpr const char* kPowerSupply = "/sys/class/power_supply";
 constexpr const char* kAxpReg = "/sys/class/axp/axp_reg";
 constexpr const char* kAxpVoltage = "/sys/module/axp2101/parameters/charge_voltage_limit";

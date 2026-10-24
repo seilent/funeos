@@ -81,7 +81,7 @@ Captured on the AP80.
 - Sleep timer, idle shutdown
 - Charge limit: charging stops at 4.20 V (TempoTec V1, HiBy R1). Settings > Power > Charge limit
 - Status clock, 24 or 12 hour, battery percent and volume. Settings > Display
-- Status LED by stream rate, codec and charging (TempoTec V1). Settings > Display > LED
+- Status LED by stream rate, codec and charging (TempoTec V1, HiBy R1). Settings > Display > LED
 - Quickplay panel on or off. Settings > Display > Quickplay
 - Nav bar with back, home and a custom button (play/pause, now playing, bluetooth, next, shuffle all, search or settings), back on the left or right. Off by default. Settings > Display > Nav bar, Nav order, Nav button. On now playing it is hidden: swipe up from the bottom edge to show it, swipe up on it for the queue
 - Shortcut panel: drag down from the status row. Bluetooth, Wi-Fi, gain, sleep timer, brightness and playback

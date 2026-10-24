@@ -1198,7 +1198,6 @@ void ArtService::hold(bool on, HoldKind kind, bool left, bool same)
             gone_ = kind == HoldKind::Gone;
             prune_due_ = false;
             prune_ = ArtistKeys{};
-            card_known_ = false;
             if (!th_.joinable() || sync_) {
                 bool posted = settle();
                 if (artists_) {
@@ -2167,19 +2166,38 @@ void ArtService::card_stat()
     cv_.notify_one();
 }
 
+void ArtService::set_card_id(const std::string& id)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (!id.empty() && id == card_id_)
+        return;
+    card_id_ = id;
+    card_id_gen_++;
+    card_known_ = false;
+}
+
 bool ArtService::card(uint32_t& free_mib, uint32_t& total_mib)
 {
     std::lock_guard<std::mutex> l(mu_);
     free_mib = card_free_;
     total_mib = card_total_;
-    return card_known_ && !held_;
+    return card_known_;
 }
 
 void ArtService::stat_card()
 {
+    uint64_t gen = 0;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        gen = card_id_gen_;
+    }
+    if (opts_.on_stat)
+        opts_.on_stat();
     struct statvfs v {};
     bool ok = !card_root_.empty() && statvfs(card_root_.c_str(), &v) == 0;
     std::lock_guard<std::mutex> l(mu_);
+    if (gen != card_id_gen_)
+        return;
     card_known_ = ok;
     if (ok) {
         card_free_ = (uint32_t)((uint64_t)v.f_bavail * v.f_frsize >> 20);

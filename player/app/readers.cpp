@@ -233,6 +233,7 @@ void Readers::card_ident(const FatVolume* v, const std::string& cid)
         card_ = key;
         if (svc)
             svc->card_key(hash64(key));
+        art->set_card_id(key);
     }
     library->card(r);
 }
@@ -246,6 +247,12 @@ void Readers::card_masked(bool on)
 }
 
 void Readers::card_formatted(const FatVolume& v, const std::string& cid) { library->formatted(card_of(v, cid)); }
+
+void Readers::card_out() { art->set_card_id(""); }
+
+void Readers::card_formatting() { art->set_card_id(""); }
+
+void Readers::card_error() { art->set_card_id(""); }
 
 void Readers::mtp_paths(const std::vector<std::string>& paths, bool all)
 {

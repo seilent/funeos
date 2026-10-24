@@ -615,8 +615,12 @@ void SdMachine::set(SdState s)
         MountLine m;
         hooks_.card_writable(mounted(&m) && !(mount_opts(m.opts).flags & MS_RDONLY));
     }
-    if (s == SdState::CardOut)
+    if (s == SdState::CardOut) {
         pend_tried_ = false;
+        hooks_.card_out();
+    }
+    if (s == SdState::Formatting)
+        hooks_.card_formatting();
     if (s == SdState::Exported)
         lend();
     if (s == SdState::CardOut || s == SdState::Unmounted || s == SdState::Exported || s == SdState::Formatting) {
@@ -1323,6 +1327,8 @@ void SdMachine::mount_exit(SdState s)
     if (!check_)
         forced_ = false;
     set(s);
+    if (s == SdState::Unmounted)
+        hooks_.card_error();
     hooks_.drain();
     format_note(false);
 }
@@ -1729,6 +1735,7 @@ void SdMachine::pull()
         if (e) {
             fprintf(stderr, "funeos: sd detach after pull: %s\n", strerror(e));
             set(SdState::Unmounted);
+            hooks_.card_out();
             return;
         }
         tidy();
@@ -1765,6 +1772,7 @@ void SdMachine::lost()
     tidy();
     kick_ = true;
     set(SdState::Unmounted);
+    hooks_.card_error();
     format_note(false);
 }
 

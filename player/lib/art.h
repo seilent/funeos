@@ -251,6 +251,7 @@ public:
     void set_card_dir(const std::string& dir);
     std::string card_dir();
     void card_stat();
+    void set_card_id(const std::string& id);
     bool card(uint32_t& free_mib, uint32_t& total_mib);
     long peak_anon_kb() const { return peak_anon_.load(); }
 
@@ -311,8 +312,9 @@ private:
     void time_job(Timing& t, int64_t start, std::initializer_list<int64_t> parts);
     void log_timing(int64_t now, bool all);
 
-    std::string root_, data_, card_root_, card_dir_;
+    std::string root_, data_, card_root_, card_dir_, card_id_;
     uint32_t card_free_ = 0, card_total_ = 0;
+    uint64_t card_id_gen_ = 0;
     bool card_known_ = false, stat_due_ = true;
     Persist* persist_ = nullptr;
     Arena arena_;

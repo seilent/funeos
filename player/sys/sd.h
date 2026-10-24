@@ -210,6 +210,9 @@ public:
         (void)v;
         (void)cid;
     }
+    virtual void card_out() {}
+    virtual void card_formatting() {}
+    virtual void card_error() {}
 };
 
 class SdMachine {

@@ -45,6 +45,7 @@ struct ArtOptions {
     std::function<void()> on_job;
     std::function<void()> on_walk;
     std::function<void()> on_decode;
+    std::function<void()> on_stat;
     std::function<uint64_t(const std::string&)> file_size;
 };
 

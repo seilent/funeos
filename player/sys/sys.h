@@ -44,6 +44,9 @@ public:
         (void)v;
         (void)cid;
     }
+    virtual void card_out() {}
+    virtual void card_formatting() {}
+    virtual void card_error() {}
     virtual void mtp_paths(const std::vector<std::string>& paths, bool all)
     {
         (void)paths;
@@ -191,6 +194,9 @@ private:
     void card_mounted(const std::string& names, bool canonical) override { r_.card_mounted(names, canonical); }
     void card_masked(bool on) override { r_.card_masked(on); }
     void card_formatted(const FatVolume& v, const std::string& cid) override { r_.card_formatted(v, cid); }
+    void card_out() override { r_.card_out(); }
+    void card_formatting() override { r_.card_formatting(); }
+    void card_error() override { r_.card_error(); }
     void push(const SysEvent& e);
     void collect();
     void poll_update();

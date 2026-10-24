@@ -170,7 +170,7 @@ LinkSig LinkServer::sig(int64_t now)
         s.art_crc = 0;
     }
     uint32_t free_mib = 0, total_mib = 0;
-    if (art_ && !card_cause() && art_->card(free_mib, total_mib)) {
+    if (art_ && art_->card(free_mib, total_mib)) {
         s.card_free = free_mib;
         s.card_total = total_mib;
     }

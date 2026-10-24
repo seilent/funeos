@@ -1,0 +1,140 @@
+#pragma once
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <linux/input-event-codes.h>
+
+#include "kinds.h"
+
+namespace fd::board {
+
+constexpr const char* kName = "a105";
+constexpr uint8_t kSvcBoard = 0xff;
+
+constexpr int kScreenW = 720;
+constexpr int kScreenH = 1280;
+constexpr int kBackdropW = kScreenW, kBackdropH = kScreenH;
+constexpr int kFbBpp = 32;
+constexpr int kFbRed = 16, kFbGreen = 8, kFbBlue = 0;
+constexpr bool kFbRotated = false;
+constexpr bool kFbFlip = false;
+constexpr bool kFbTe = false;
+constexpr Display kDisplay = Display::Drm;
+
+constexpr const char* kInputTouch = "himax-touchscreen";
+constexpr const char* kInputKeys = "gpio-keys";
+constexpr const char* kInputKeyDevs[] = {"gpio-keys", "30370000.snvs:snvs-powerkey"};
+constexpr const char* kInputAdcKeys = "";
+constexpr const char* kInputRing = "";
+constexpr const char* kInputRemote = "";
+constexpr const char* kJackSwitch = "";
+constexpr const char* kRemoteSw = "";
+constexpr const char* kRemoteOurs = "";
+constexpr JackKind kJackKind = JackKind::Evdev;
+constexpr const char* kInputJack = "imx-audio-cxd3778gf Headphone";
+constexpr bool kTouchAbsinfo = true;
+constexpr int kTouchRawW = 720, kTouchRawH = 1280;
+constexpr int kKeyRingCw = -1, kKeyRingCcw = -1;
+constexpr int kKeyPrev = KEY_PREVIOUSSONG, kKeyPlay = KEY_PLAYPAUSE, kKeyNext = KEY_NEXTSONG;
+constexpr int kKeyPower = KEY_POWER;
+constexpr int kKeyVolUp = KEY_VOLUMEUP, kKeyVolDown = KEY_VOLUMEDOWN;
+constexpr KeyMap kKeyMap = KeyMap::Icons;
+constexpr bool kPrevNextVol = false;
+constexpr bool kCwLouder = false;
+constexpr int kAdcHoldMs = 500;
+
+constexpr const char* kCtlLeft = "master volume";
+constexpr const char* kCtlRight = "";
+constexpr const char* kCtlMute = "playback mute";
+constexpr const char* kCtlPort = "output device";
+constexpr const char* kCtlFilter = "";
+constexpr const char* kCtlDop = "";
+constexpr const char* kCtlDre = "";
+constexpr const char* kCtlNos = "";
+constexpr int kNosFilter = -1;
+constexpr const char* kOpenCodecCtl = "";
+constexpr bool kHasDre = false;
+constexpr const char* kCtlFullScale = "";
+constexpr bool kHasFullScale = false;
+constexpr int kGainDefault = 3;
+constexpr bool kNpMoveFast = false;
+constexpr bool kPanNearMove = false;
+constexpr bool kHasNav = false;
+constexpr bool kHasSize = true;
+constexpr bool kBootLogo = false;
+constexpr bool kHasWifi = false;
+constexpr bool kSleep = false;
+constexpr bool kLateStage = false;
+constexpr bool kLdacSink = false;
+constexpr unsigned kNumidMute = 0, kNumidPort = 0, kNumidFilter = 0;
+constexpr bool kMixerStrict = true;
+constexpr bool kMixerReadback = false;
+constexpr bool kMuteByVolume = false;
+constexpr VolumeLaw kVolumeLaw = VolumeLaw::Index;
+constexpr bool kVolumeCurve = true;
+constexpr int kVolumeFloorDb2 = -132;
+constexpr EqCost kEqCost{0.0096, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3, 7.4, 9.7, 10.6}, {2.76, 4.82, 10.00, 15.69, 19.96},
+                          10.4, 60};
+constexpr bool kPcmCleared = false;
+constexpr bool kUsbCleared = false;
+constexpr int kOutputPortPcm = 1;
+constexpr int kOutputPortDop = 1;
+constexpr bool kDop = false;
+constexpr unsigned kDopMaxRate = 0;
+constexpr bool kStartPace = false;
+constexpr int kStartCostPct = 8;
+constexpr const char* kFilters[] = {"fast", "fast phase", "slow", "slow phase"};
+
+constexpr const char* kBacklight = "/sys/class/backlight/backlight";
+constexpr int kBacklightMax = 255;
+constexpr const char* kLed = "";
+constexpr LedKind kLedKind = LedKind::Pattern;
+constexpr const char* kLedRed = "";
+constexpr const char* kLedBlue = "";
+constexpr bool kLedLampLevels = false;
+constexpr std::array<LedPwm, 0> kLedPwm{};
+constexpr const char* kPowerSupply = "/sys/class/power_supply";
+constexpr const char* kAxpReg = "";
+constexpr const char* kAxpVoltage = "";
+constexpr const char* kChargeCurrent = "";
+constexpr int kChargeNormal = 0;
+constexpr const char* kCardPresent = "";
+constexpr const char* kCardHost = "30b50000.mmc";
+constexpr Gadget kGadget = Gadget::Configfs;
+constexpr const char* kGadgetPath = "/sys/kernel/config/usb_gadget/funeos";
+constexpr const char* kGadgetLun = "/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/file";
+constexpr bool kUacFeedback = false;
+constexpr bool kSdManaged = true;
+constexpr long kMemGateKb = 65536;
+constexpr bool kArtAhead = false;
+constexpr long kAheadFloorKb = 9728;
+constexpr long kAheadSwitchKb = 5888;
+constexpr long kAheadMarginKb = 1024;
+constexpr size_t kTileCapBytes = 14155776;
+constexpr size_t kArtSourceBytes = 3937428;
+constexpr size_t kBtArtSourceBytes = 791700;
+constexpr bool kBtCleared = false;
+constexpr uint32_t kReceiverPeriod = 512;
+constexpr uint32_t kReceiverPeriods = 4;
+constexpr uint32_t kPcmRateMin = 0;
+constexpr const char* kInternalCardId = "imxaudiocxd3778";
+constexpr bool kCompanionCleared = false;
+constexpr int kPhoneRingKb = 0;
+constexpr const char* kMount = "/mnt/sd_0";
+constexpr const char* kVfatData = "codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro,gid=1010,fmask=0007,dmask=0007";
+constexpr const char* kCardGroup = "gid=1010,fmask=0007,dmask=0007";
+constexpr const char* kCardMask = "gid=1010,fmask=0007,dmask=0007";
+constexpr bool kMtp = true;
+constexpr int kMtpId = 1010;
+constexpr char kMkfs[] = "/sbin/mkdosfs";
+constexpr const char* kMkfsLabel = "FUNEA105";
+constexpr bool kMkfsExcl = false;
+constexpr UpdateKind kUpdateKind = UpdateKind::A105Ab;
+constexpr const char* kUpdateFile = "a105.upt";
+constexpr const char* kUpdateOther = "update.upt";
+constexpr const char* kRecoveryNames[] = {"a105.upt", "update.upt"};
+constexpr const char* kUpdateProduct = "";
+constexpr const char* kDeviceName = "fune a105";
+constexpr const char* kUsbMaker = "fune";
+
+}

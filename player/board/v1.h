@@ -19,15 +19,19 @@ constexpr int kFbRed = 11, kFbGreen = 5, kFbBlue = 0;
 constexpr bool kFbRotated = false;
 constexpr bool kFbFlip = false;
 constexpr bool kFbTe = false;
+constexpr Display kDisplay = Display::Fbdev;
 
 constexpr const char* kInputTouch = "hyn_ts";
 constexpr const char* kInputKeys = "md-gpio-keys";
+constexpr const char* kInputKeyDevs[] = {"md-gpio-keys"};
 constexpr const char* kInputAdcKeys = "jz adc keyboard";
 constexpr const char* kInputRing = "";
 constexpr const char* kInputRemote = "earpods_adc";
 constexpr const char* kJackSwitch = "";
 constexpr const char* kRemoteSw = "";
 constexpr const char* kRemoteOurs = "";
+constexpr JackKind kJackKind = JackKind::None;
+constexpr const char* kInputJack = "";
 constexpr bool kTouchAbsinfo = false;
 constexpr int kTouchRawW = 240, kTouchRawH = 320;
 constexpr int kKeyRingCw = -1, kKeyRingCcw = -1;
@@ -95,6 +99,7 @@ constexpr const char* kAxpVoltage = "/sys/module/axp2101/parameters/charge_volta
 constexpr const char* kChargeCurrent = "/sys/class/power_supply/usb/constant_charge_current_max";
 constexpr int kChargeNormal = 780;
 constexpr const char* kCardPresent = "/sys/bus/platform/drivers/md_ingenic,mmc/md_ingenic,mmc.1/present";
+constexpr const char* kCardHost = "";
 constexpr Gadget kGadget = Gadget::Configfs;
 constexpr const char* kGadgetPath = "/sys/kernel/config/usb_gadget/adb_demo";
 constexpr const char* kGadgetLun = "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0/file";

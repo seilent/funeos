@@ -8978,10 +8978,12 @@ bool App::player_key(const Event& e) const
         return true;
     bool track = e.kind == Ev::Prev || e.kind == Ev::Next || e.kind == Ev::PrevHold || e.kind == Ev::NextHold ||
                  e.kind == Ev::PrevHoldEnd || e.kind == Ev::NextHoldEnd;
-    if (!board::kHasNav)
-        return track || e.kind == Ev::Play || (board::kKeyMap == board::KeyMap::Icons && e.kind == Ev::PowerDouble);
     Shown s = shown_at(e.pressed());
-    if (!np_phase(s.phase) || (s.over != Over::None && s.over != Over::Volume) || storage_)
+    bool np = np_phase(s.phase) && (s.over == Over::None || s.over == Over::Volume) && !storage_;
+    if (!board::kHasNav)
+        return track || e.kind == Ev::Play || (board::kKeyMap == board::KeyMap::Icons && e.kind == Ev::PowerDouble) ||
+               (np && e.kind == Ev::PlayHold);
+    if (!np)
         return false;
     switch (e.kind) {
     case Ev::PlayHold:

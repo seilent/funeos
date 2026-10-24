@@ -6,7 +6,8 @@
 
 namespace fa {
 
-static_assert(fd::board::kVolumeLaw == fd::board::VolumeLaw::Attenuation, "the mixer writes raw = 255 - N");
+static_assert(fd::board::kVolumeLaw == fd::board::VolumeLaw::Attenuation || !fd::board::kPcmCleared,
+              "the mixer writes raw = 255 - N");
 
 namespace {
 

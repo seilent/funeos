@@ -42,13 +42,15 @@ constexpr size_t kSrcBuf = 16 * 1024;
 constexpr uint32_t kTileBg = tok::color_tile;
 constexpr size_t kFillMax = 64;
 constexpr size_t kThumbWriteMax = 2;
-#ifndef FD_BOARD_R1
+#if !defined(FD_BOARD_R1) && !defined(FD_BOARD_A105)
 static_assert(kArtArena == 4u << 20 && kBtArtArena == 1u << 20, "art arenas");
 #endif
 #ifdef FD_BOARD_R1
 static_assert(kThumbSizes[0] == 232 && kThumbSizes[4] == 106, "thumbnail sizes");
 #elif defined(FD_BOARD_V1)
 static_assert(kThumbSizes[0] == 116 && kThumbSizes[4] == 53, "thumbnail sizes");
+#elif defined(FD_BOARD_A105)
+static_assert(kThumbSizes[0] == 348 && kThumbSizes[4] == 159, "thumbnail sizes");
 #else
 static_assert(kThumbSizes[0] == 174 && kThumbSizes[4] == 80, "thumbnail sizes");
 #endif

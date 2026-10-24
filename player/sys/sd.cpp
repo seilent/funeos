@@ -52,6 +52,13 @@ std::string link_of(const std::string& p)
     return std::string(buf, (size_t)n);
 }
 
+bool on_card_host(const std::string& block, const std::string& name)
+{
+    if constexpr (!*board::kCardHost)
+        return true;
+    return link_of(block + "/" + name).find(std::string("/") + board::kCardHost + "/") != std::string::npos;
+}
+
 std::string rw_opts(const std::string& opts)
 {
     std::string out;
@@ -703,12 +710,13 @@ void SdMachine::poll()
 
 std::string SdMachine::disk() const
 {
-    if (!disk_.empty() && exists(p_.block + "/" + disk_))
+    if (!disk_.empty() && exists(p_.block + "/" + disk_) && on_card_host(p_.block, disk_))
         return disk_;
     std::vector<std::string> names;
     if (DIR* d = opendir(p_.block.c_str())) {
         while (dirent* e = readdir(d))
-            if (!strncmp(e->d_name, "mmcblk", 6) && !strstr(e->d_name, "boot") && !strstr(e->d_name, "rpmb"))
+            if (!strncmp(e->d_name, "mmcblk", 6) && !strstr(e->d_name, "boot") && !strstr(e->d_name, "rpmb") &&
+                on_card_host(p_.block, e->d_name))
                 names.push_back(e->d_name);
         closedir(d);
     }
@@ -718,7 +726,10 @@ std::string SdMachine::disk() const
 
 bool SdMachine::present(const std::string& d) const
 {
-    return !d.empty() && trim(read_small(p_.present)) == "Y" && exists(p_.block + "/" + d) && exists(p_.dev + "/" + d);
+    if constexpr (!*board::kCardPresent)
+        return !d.empty() && exists(p_.block + "/" + d) && exists(p_.dev + "/" + d) && on_card_host(p_.block, d);
+    return !d.empty() && trim(read_small(p_.present)) == "Y" && exists(p_.block + "/" + d) && exists(p_.dev + "/" + d) &&
+           on_card_host(p_.block, d);
 }
 
 bool SdMachine::lun_empty(std::string* value) const
@@ -1940,7 +1951,7 @@ void SdMachine::uevent(const Uevent& e)
         state_ == SdState::Formatting)
         return;
     if (e.action == "add") {
-        if (e.devtype == "disk")
+        if (e.devtype == "disk" && on_card_host(p_.block, e.devname))
             disk_ = e.devname;
         kick_ = true;
     }

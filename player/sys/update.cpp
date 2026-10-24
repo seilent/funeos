@@ -311,7 +311,15 @@ UptCheck check_v1(int fd, const std::atomic<bool>* cancel)
 
 UptCheck check_fd(int fd, const std::atomic<bool>* cancel)
 {
-    return board::kUpdateKind == board::UpdateKind::V1Ota ? check_v1(fd, cancel) : check_ap80(fd, cancel);
+    switch (board::kUpdateKind) {
+    case board::UpdateKind::Ap80Iso:
+        return check_ap80(fd, cancel);
+    case board::UpdateKind::V1Ota:
+        return check_v1(fd, cancel);
+    case board::UpdateKind::A105Ab:
+        return UptCheck::Bad;
+    }
+    return UptCheck::Bad;
 }
 
 UptCheck upt_sign(int fd, const std::string& path, uint64_t size, uint32_t floor, const std::atomic<bool>* cancel,

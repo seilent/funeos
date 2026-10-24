@@ -14,12 +14,15 @@ case $board in
         stock_root=$repo/work/tempotec-v1/rootfs ;;
     r1) net=1 board_flags=(-DFD_BOARD_R1 -DFD_NET=1) bdw=480 tokens=$here/ui/tokens-r1.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/r1
         stock_root=$repo/work/hiby-r1/rootfs ;;
-    *) echo "build.sh: BOARD $board, want ap80, v1 or r1" >&2; exit 2 ;;
+    a105) net=0 board_flags=(-DFD_BOARD_A105 -DFD_NET=0) bdw=720 tokens=$here/ui/tokens-a105.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/a105
+        stock_root= ;;
+    *) echo "build.sh: BOARD $board, want ap80, v1, r1 or a105" >&2; exit 2 ;;
 esac
 export BOARD=$board
 aout=$out/audio
 [[ $board == v1 ]] && aout=$aout/v1
 [[ $board == r1 ]] && aout=$aout/r1
+[[ $board == a105 ]] && aout=$aout/a105
 what=${1:-all}
 version=${FUNEOS_VERSION:-dev}
 [[ $version =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "build.sh: FUNEOS_VERSION $version, want [A-Za-z0-9._+-]" >&2; exit 2; }

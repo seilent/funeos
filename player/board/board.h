@@ -6,6 +6,11 @@
 #elif defined(FD_BOARD_V1)
 #include "v1.h"
 #define FD_PIX16 1
+#elif defined(FD_BOARD_A105)
+#include "a105.h"
 #else
 #include "ap80.h"
 #endif
+
+static_assert((fd::board::kJackKind == fd::board::JackKind::Switch) == (*fd::board::kJackSwitch != '\0'),
+              "a switch jack names its path");

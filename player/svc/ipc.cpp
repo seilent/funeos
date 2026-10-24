@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cinttypes>
+#include <cstdio>
 #include <cstring>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -106,10 +108,9 @@ const char* svc_fault_name(SvcFault f)
     return "?";
 }
 
-bool svc_data_msg(uint8_t type)
-{
-    return type == sp::msg::DATA || type == sp::msg::CREDIT || type == sp::msg::ART_DATA;
-}
+bool svc_stream_msg(uint8_t type) { return type >= sp::msg::OPEN && type <= sp::msg::CLOSE; }
+
+bool svc_data_msg(uint8_t type) { return svc_stream_msg(type) || type == sp::msg::ART_DATA; }
 
 bool svc_file_msg(uint8_t type) { return type >= sp::msg::FILE_OPEN && type <= sp::msg::FILE_STAT; }
 
@@ -417,8 +418,16 @@ bool SvcChannel::flush()
         out_.push_front(std::move(work.back()));
         work.pop_back();
     }
-    if (bad)
+    if (bad) {
         broken_ = true;
+        for (Out& o : out_) {
+            explicit_bzero(o.bytes.data(), o.bytes.size());
+            if (o.fd >= 0)
+                ::close(o.fd);
+        }
+        out_.clear();
+        queued_ = 0;
+    }
     return !bad;
 }
 
@@ -514,6 +523,31 @@ SvcRead SvcChannel::read(int64_t now_ms, SvcBudget& budget, std::vector<SvcMessa
         out.push_back(std::move(msg));
     }
     return r;
+}
+
+std::string svc_track_path(const std::string& id, uint64_t key)
+{
+    char b[24];
+    snprintf(b, sizeof b, "%016" PRIx64, key);
+    return id + ":" + b;
+}
+
+bool svc_track_key(const std::string& path, std::string& id, uint64_t& key)
+{
+    size_t c = path.find(':');
+    if (c == std::string::npos || path.size() != c + 17 || !svc_id_ok(path.substr(0, c)))
+        return false;
+    uint64_t k = 0;
+    for (size_t i = c + 1; i < path.size(); i++) {
+        char ch = path[i];
+        int v = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : -1;
+        if (v < 0)
+            return false;
+        k = k << 4 | (uint64_t)v;
+    }
+    id = path.substr(0, c);
+    key = k;
+    return true;
 }
 
 }

@@ -117,7 +117,14 @@ const char* svc_manifest_error_name(SvcManifestError e)
     return "?";
 }
 
-bool svc_id_ok(std::string_view id) { return word_ok(id, 12, false); }
+bool svc_id_ok(std::string_view id)
+{
+    static constexpr std::string_view kReserved[] = {"phone"};
+    for (std::string_view r : kReserved)
+        if (id == r)
+            return false;
+    return word_ok(id, 12, false);
+}
 
 SvcManifestError svc_manifest_parse(const uint8_t* p, size_t n, SvcManifest& out)
 {

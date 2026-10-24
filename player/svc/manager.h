@@ -15,10 +15,15 @@
 #include <vector>
 
 #include "../lib/hold.h"
+#include "../lib/remote.h"
 #include "broker.h"
+#include "events.h"
 #include "ipc.h"
 #include "manifest.h"
+#include "remote.h"
+#include "sinks.h"
 #include "store.h"
+#include "tracks.h"
 
 namespace fd {
 
@@ -101,6 +106,10 @@ struct SvcPaths {
     std::string tmp = "/tmp", shm = "/dev/shm";
 };
 
+constexpr size_t kSvcJobsMax = 64;
+constexpr int kSvcAskTries = 3;
+constexpr int64_t kSvcTracksSaveMs = 2000;
+
 struct SvcOptions {
     SvcPaths paths;
     SvcVerifier* verifier = nullptr;
@@ -110,7 +119,10 @@ struct SvcOptions {
     uint8_t board = 0;
     int uid_base = 1020, uid_count = 8;
     int sample_ms = 5000, spin_ms = 60000, spin_pct = 90, stat_ms = 1000, idle_ms = 60000;
+    int ask_ms = 10000;
     std::function<void(bool)> net_hold;
+    std::function<void(const std::string& id, const std::vector<TrackView>& views)> on_tracks;
+    std::function<void(const std::string& id, uint64_t key)> on_lyrics;
 };
 
 enum SvcNeed : uint32_t {
@@ -168,6 +180,18 @@ public:
         return io_peak_kinds_;
     }
 
+    std::shared_ptr<RemoteHub> streams(const std::string& id);
+    void track_info(const std::string& id, const std::vector<uint64_t>& keys);
+    void lyrics_get(const std::string& id, uint64_t key);
+    uint32_t play_event(const std::string& id, const SvcEvent& e);
+    const SvcEvents& events() const { return events_; }
+    void track_want(const std::string& path);
+    void keep_tracks(const std::set<std::string>& paths);
+    uint32_t track_reads() const { return track_reads_.load(); }
+    uint32_t track_asks() const { return track_asks_.load(); }
+    size_t track_ram() const { return track_ram_.load(); }
+    uint32_t track_unwritten() const { return track_unwritten_.load(); }
+
     void set_link(bool up, uint32_t gen);
     void set_clock(int64_t unix_ms, uint8_t source, int64_t anchor_s);
     void set_bulk(bool paused);
@@ -187,6 +211,10 @@ private:
         std::shared_ptr<SvcShared> shared;
         std::unique_ptr<SvcChannel> ctl, data;
         std::atomic<bool> broken{false};
+        std::atomic<bool> data_hup{false};
+        std::atomic<int> data_stop{0};
+        std::atomic<int> stream_faults{0};
+        std::shared_ptr<RemoteHub> hub;
     };
     struct Slot {
         uint32_t needs = 0;
@@ -199,10 +227,14 @@ private:
         bool prefs_new = false;
         SvcManifest seen;
         bool seen_on = false;
+        std::set<uint64_t> want_tracks, want_lyrics;
     };
     struct Run;
     struct Job {
-        enum Kind { Begin, File, Store, Stat, CardClose, End, Forget, Sweep, Sample, Verify, Clean, Count } kind = File;
+        enum Kind {
+            Begin, File, Store, Stat, CardClose, End, Forget, Sweep, Sample, Verify, Clean, Lyrics, TracksLoad,
+            TracksGet, TracksPut, TracksKeep, Events, Count
+        } kind = File;
         uint32_t gen = 0;
         int uid = -1;
         uint8_t type = 0;
@@ -210,6 +242,11 @@ private:
         LinkBody body;
         std::string id, store_dir, card_dir;
         uint64_t floor = 0, store_cap = 0;
+        uint64_t key = 0;
+        std::string text;
+        std::vector<uint8_t> blob;
+        std::vector<TrackView> views;
+        std::vector<std::string> paths;
     };
     struct Done {
         Job::Kind kind = Job::File;
@@ -221,8 +258,11 @@ private:
         bool card = false, ok = false;
         int uid = -1, live = 0, fd = -1;
         pid_t first = 0;
-        std::string id, why;
+        std::string id, why, text;
         SvcManifest manifest;
+        uint64_t key = 0;
+        std::vector<TrackView> views;
+        std::vector<std::string> paths;
     };
 
     Slot& slot(const std::string& id);
@@ -242,10 +282,16 @@ private:
     void send(uint8_t type, uint8_t flags, uint16_t seq, const LinkWriter& w, int fd = -1);
     void reply_error(uint8_t type, uint16_t seq, uint8_t code);
     void push_env(bool all);
+    void push_wants();
+    void attach_streams();
+    void detach_streams(Run& r);
+    void wake_main();
     void read_log(bool flush);
     void log_line(const std::string& line, bool force = false);
     void sample(int64_t now);
-    void post(Job j);
+    bool post(Job j);
+    void run_fault(SvcFault f, int64_t now);
+    void flush_events();
     void take_done(int64_t now);
     void io_loop();
     void writer_loop();
@@ -295,7 +341,25 @@ private:
     std::thread io_;
     int io_fd_ = -1;
     std::atomic<bool> io_card_{false};
+    mutable std::mutex key_mu_;
+    uint64_t io_key_ = 0;
+    uint64_t io_key() const
+    {
+        std::lock_guard<std::mutex> l(key_mu_);
+        return io_key_;
+    }
     std::atomic<uint32_t> live_gen_{0};
+
+    std::map<std::string, std::shared_ptr<RemoteHub>> hubs_;
+    SvcEvents events_;
+    std::set<std::string> want_paths_;
+    std::string tracks_path_;
+    uint64_t tracks_key_ = 0;
+    std::atomic<uint32_t> track_reads_{0};
+    std::atomic<uint32_t> track_asks_{0};
+    std::atomic<size_t> track_ram_{0};
+    std::atomic<uint32_t> track_unwritten_{0};
+    int64_t events_retry_at_ = 0;
 };
 
 }

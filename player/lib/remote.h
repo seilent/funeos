@@ -14,14 +14,14 @@ constexpr uint32_t kViewPeakOne = 1000000;
 
 inline bool remote_track(uint32_t t) { return t >= kRemoteBase && t <= kRemoteLast; }
 
-enum class RemoteKind : uint8_t { Phone };
+enum class RemoteKind : uint8_t { Phone, Service };
 
 struct TrackView {
     bool valid = false;
     bool remote = false;
     RemoteKind kind = RemoteKind::Phone;
     uint64_t id = 0;
-    std::string path, title, artist, album, album_artist, art, lyrics;
+    std::string path, title, artist, album, album_artist, art, lyrics, service;
     std::vector<std::string> artists, mbids;
     uint32_t track_no = 0, disc_no = 0, dur_ms = 0, rate = 0;
     bool dsd = false;

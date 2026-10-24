@@ -22,6 +22,7 @@
 #include "../ipc.h"
 #include "../proto.h"
 #include "demo.h"
+#include "streams.h"
 
 using namespace fd;
 
@@ -30,6 +31,7 @@ namespace {
 namespace sp = svcproto;
 
 constexpr int kCtl = 3;
+constexpr int kData = 4;
 constexpr size_t kMiB = 1u << 20;
 
 std::string hog;
@@ -45,6 +47,10 @@ std::atomic<int> grow_fd{-1};
 bool flooding = false, writing = false;
 int burst_ok = 0, burst_busy = 0;
 uint64_t written = 0;
+DemoServer* server = nullptr;
+bool lyrics_bad = false;
+std::string tracks_mode;
+bool deafened = false, dropped = false;
 
 bool put(const std::vector<uint8_t>& p, int pass = -1, bool wait = true)
 {
@@ -177,6 +183,22 @@ std::string ids()
     return b;
 }
 
+void art_push()
+{
+    for (int i = 0; i < 2; i++) {
+        namespace t = sp::tag::ART_DATA;
+        LinkWriter w;
+        w.str(t::art, "a1").u32(t::total, 4).u32(t::offset, 0).bytes(t::data, "abcd", 4).flag(t::last, true);
+        std::vector<uint8_t> p = svc_packet(sp::msg::ART_DATA, 0, ++seq, w);
+        iovec io{p.data(), p.size()};
+        msghdr mh{};
+        mh.msg_iov = &io;
+        mh.msg_iovlen = 1;
+        while (sendmsg(kData, &mh, MSG_NOSIGNAL) < 0 && errno == EINTR) {
+        }
+    }
+}
+
 void start(const std::string& mode)
 {
     hog = mode;
@@ -184,6 +206,13 @@ void start(const std::string& mode)
         abort();
     } else if (mode == "exit") {
         _exit(3);
+    } else if (mode == "artpush") {
+        art_push();
+    } else if (mode == "hangup") {
+        close(kCtl);
+        close(kData);
+        usleep(2000000);
+        _exit(0);
     } else if (mode == "hang") {
         while (true)
             pause();
@@ -359,6 +388,94 @@ void reply(const SvcMessage& m, int f)
     }
 }
 
+bool track_rec(uint64_t key, LinkWriter& w)
+{
+    DemoTrack t;
+    if (!demo_track(key, t))
+        return false;
+    namespace v = sp::tag::TrackView;
+    bool wav = t.format == DemoFormat::Wav;
+    LinkWriter e;
+    e.u64(v::key, key)
+        .str(v::title, std::string(wav ? "Demo WAV " : "Demo FLAC ") + std::to_string(t.track))
+        .str(v::artist, kSvcDemoId)
+        .str(v::album, "Demo")
+        .str(v::albumArtist, kSvcDemoId)
+        .u32(v::lengthMs, t.seconds * 1000)
+        .u16(v::trackNo, t.track)
+        .u16(v::discNo, 1)
+        .u32(v::rate, kDemoRate)
+        .u8(v::bits, 16)
+        .u8(v::format, wav ? sp::val::FORMAT::wav : sp::val::FORMAT::flac);
+    w.rec(sp::tag::TRACKS::track, e);
+    return true;
+}
+
+void tracks(const SvcMessage& m)
+{
+    fprintf(stderr, "trackinfo %zu\n", m.body.all("key").size());
+    if (tracks_mode == "tracksmute" || (tracks_mode == "tracksdrop" && !dropped)) {
+        dropped = true;
+        return;
+    }
+    if (tracks_mode == "deaf" && !deafened) {
+        deafened = true;
+        usleep(3000000);
+    }
+    if (tracks_mode == "tracksone") {
+        for (const LinkField* k : m.body.all("key")) {
+            LinkWriter w;
+            if (track_rec(k->u, w))
+                send(sp::msg::TRACKS, 0, ++seq, w);
+        }
+        return;
+    }
+    std::vector<LinkWriter> packs(1);
+    for (const LinkField* k : m.body.all("key")) {
+        if (packs.back().size() + 512 > (size_t)sp::controlMax)
+            packs.emplace_back();
+        track_rec(k->u, packs.back());
+    }
+    for (int i = tracks_mode == "tracksagain" ? 3 : 1; i > 0; i--)
+        for (const LinkWriter& w : packs)
+            send(sp::msg::TRACKS, 0, ++seq, w);
+}
+
+void lyrics(const SvcMessage& m)
+{
+    uint64_t key = m.body.u("key") + (lyrics_bad ? 1 : 0);
+    DemoTrack t;
+    LinkWriter w;
+    w.u64(sp::tag::LYRICS::key, key);
+    if (!demo_track(m.body.u("key"), t)) {
+        w.flag(sp::tag::LYRICS::none, true);
+    } else {
+        std::string text = "[00:00.00]demo " + std::to_string(t.track) + "\n[00:01.00]svcdemo\n";
+        w.flag(sp::tag::LYRICS::synced, true).bytes(sp::tag::LYRICS::text, text.data(), text.size());
+    }
+    send(sp::msg::LYRICS, 0, ++seq, w);
+    LinkWriter tw;
+    if (tracks_mode == "trackslyrics" && track_rec(m.body.u("key"), tw))
+        send(sp::msg::TRACKS, 0, ++seq, tw);
+}
+
+void stream_pref(const std::string& v)
+{
+    if (!server)
+        return;
+    server->set_drip(v == "drip");
+    server->set_sized(v != "nosize");
+    server->set_identity(v == "ident2" ? "2" : "1");
+    server->set_fault(v == "offhi"       ? DemoFault::OffHi
+                      : v == "pastlimit" ? DemoFault::PastLimit
+                      : v == "oldgen"    ? DemoFault::OldGen
+                                         : DemoFault::None);
+    lyrics_bad = v == "lyricsbad";
+    tracks_mode = v;
+    if (v == "storeone")
+        store_put();
+}
+
 void handle(const SvcMessage& m, int f)
 {
     uint8_t type = m.frame.type;
@@ -384,8 +501,23 @@ void handle(const SvcMessage& m, int f)
             b.fields = p->rec;
             if (b.str("key") == "hog" && hog.empty())
                 start(b.str("value"));
+            if (b.str("key") == "stream")
+                stream_pref(b.str("value"));
         }
         break;
+    case sp::msg::TRACK_INFO:
+        tracks(m);
+        break;
+    case sp::msg::LYRICS_GET:
+        lyrics(m);
+        break;
+    case sp::msg::PLAY_EVENT: {
+        fprintf(stderr, "event %u key %016llx\n", (unsigned)m.body.u("event"), (unsigned long long)m.body.u("key"));
+        LinkWriter w;
+        w.u32(sp::tag::EVENT_ACK::upTo, (uint32_t)m.body.u("event"));
+        send(sp::msg::EVENT_ACK, 0, ++seq, w);
+        break;
+    }
     default:
         break;
     }
@@ -418,6 +550,20 @@ bool take(SvcMessage& out, int* f, bool wait)
         *f = -1;
         out.known = false;
     }
+    return true;
+}
+
+bool take_data(SvcMessage& out)
+{
+    std::vector<uint8_t> buf((size_t)sp::dataMax + 1);
+    ssize_t n;
+    while ((n = recv(kData, buf.data(), buf.size(), MSG_DONTWAIT)) < 0 && errno == EINTR) {
+    }
+    if (n == 0)
+        _exit(0);
+    if (n < 0)
+        return false;
+    out.known = svc_parse(SvcSocket::Data, false, buf.data(), (size_t)n, out) == SvcFault::None && out.known;
     return true;
 }
 
@@ -467,16 +613,30 @@ int main()
         .u32(sp::tag::HELLO::version, kSvcDemoVersion);
     send(sp::msg::HELLO, (uint8_t)sp::flagWant, ++seq, h);
     std::vector<char> chunk(kMiB, 'c');
+    DemoServer streams(kData);
+    server = &streams;
+    bool busy = false;
     while (true) {
-        pollfd p{kCtl, POLLIN, 0};
-        int n = ::poll(&p, 1, flooding || writing ? 0 : 100);
-        if (n > 0) {
+        pollfd p[2] = {{kCtl, POLLIN, 0}, {kData, (short)(POLLIN | (streams.pending() ? POLLOUT : 0)), 0}};
+        int n = ::poll(p, 2, flooding || writing || busy ? 0 : streams.streams() ? 10 : 100);
+        if (n > 0 && p[0].revents) {
             SvcMessage m;
             int fd;
             while (take(m, &fd, false))
                 if (m.known)
                     handle(m, fd);
         }
+        if (n > 0 && p[1].revents) {
+            SvcMessage m;
+            while (take_data(m))
+                if (m.known)
+                    streams.handle(m);
+        }
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        busy = streams.pump((int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+        if (!streams.flush())
+            _exit(0);
         if (flooding)
             flood();
         if (writing && card_fd >= 0) {

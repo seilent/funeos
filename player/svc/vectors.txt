@@ -280,7 +280,7 @@ dec tracks body.track[0].bits 24
 dec tracks body.track[0].format flac
 dec tracks body.track[0].favorite true
 act tracks accept
-vec open funeos control
+vec open funeos data
 hex open 27003800150001040001000000020b0073766364656d6f3a323032030400000000000408000000000000000000
 dec open len 39
 dec open type OPEN
@@ -291,7 +291,7 @@ dec open body.path svcdemo:202
 dec open body.atMs 0
 dec open body.resume 0
 act open accept
-vec open_resume funeos control
+vec open_resume funeos data
 hex open_resume 3a003800160001040001000000020b0073766364656d6f3a32303203040048ee00000408000000100000000000051000000102030405060708090a0b0c0d0e0f
 dec open_resume len 58
 dec open_resume type OPEN
@@ -303,7 +303,7 @@ dec open_resume body.atMs 61000
 dec open_resume body.resume 1048576
 dec open_resume body.identity 000102030405060708090a0b0c0d0e0f
 act open_resume accept
-vec opened helper control
+vec opened helper data
 hex opened 460039001500010400010000000204000100000003080087307502000000000401000105080000bb430100000000060400007701000701000008100000010203
 hex opened 0405060708090a0b0c0d0e0f
 dec opened len 70
@@ -340,7 +340,7 @@ dec credit body.stream 1
 dec credit body.gen 1
 dec credit body.limit 2621440
 act credit accept
-vec seek funeos control
+vec seek funeos data
 hex seek 15003c00170001040001000000020400c0d4010003040002000000
 dec seek len 21
 dec seek type SEEK
@@ -350,7 +350,7 @@ dec seek body.stream 1
 dec seek body.ms 120000
 dec seek body.gen 2
 act seek accept
-vec seeked helper control
+vec seeked helper data
 hex seeked 19003d001700010400010000000204000200000003080000c8af0000000000
 dec seeked len 25
 dec seeked type SEEKED
@@ -360,7 +360,7 @@ dec seeked body.stream 1
 dec seeked body.gen 2
 dec seeked body.startSample 11520000
 act seeked accept
-vec end helper control
+vec end helper data
 hex end 12003e001800010400010000000204000200000003010000
 dec end len 18
 dec end type END
@@ -370,7 +370,7 @@ dec end body.stream 1
 dec end body.gen 2
 dec end body.status ok
 act end accept
-vec end_failed helper control
+vec end_failed helper data
 hex end_failed 1c003e00190001040001000000020400020000000301000104070072656675736564
 dec end_failed len 28
 dec end_failed type END
@@ -381,7 +381,7 @@ dec end_failed body.gen 2
 dec end_failed body.status failed
 dec end_failed body.reason refused
 act end_failed accept
-vec close funeos control
+vec close funeos data
 hex close 07003f001a0001040001000000
 dec close len 7
 dec close type CLOSE
@@ -734,10 +734,10 @@ act page_rows fault cap
 vec page_get_count funeos control
 hex page_get_count 0c0028043500010400686f6d65030200c900
 act page_get_count fault cap
-vec opened_rate helper control
+vec opened_rate helper data
 hex opened_rate 150039003600010400010000000204000100000006040039300000
 act opened_rate fault value
-vec opened_samples helper control
+vec opened_samples helper data
 hex opened_samples 200039003700010400010000000204000100000006040044ac000005080001a61be300000000
 act opened_samples fault value
 vec art_data_past helper data

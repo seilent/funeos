@@ -26,6 +26,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "../core/clock.h"
 #include "../core/log.h"
 #include "../lib/util.h"
 #include "proto.h"
@@ -37,6 +38,7 @@ namespace sp = svcproto;
 namespace {
 
 constexpr int64_t kReapMs = 10000;
+constexpr int64_t kHupGraceMs = 300;
 constexpr int64_t kRestartMs[] = {1000, 2000, 4000};
 constexpr int64_t kExitWindowMs = 600000;
 constexpr size_t kExitsMax = 4;
@@ -589,7 +591,7 @@ struct SvcManager::Run {
     int64_t log_window = 0;
     int log_count = 0, log_dropped = 0;
     SvcPhase phase = SvcPhase::Hello;
-    int64_t hello_by = 0, ping_at = 0, pong_by = 0, quit_by = 0, reap_by = 0;
+    int64_t hello_by = 0, ping_at = 0, pong_by = 0, quit_by = 0, reap_by = 0, hup_by = 0;
     uint16_t seq = 0, ping_seq = 0;
     bool ping_out = false, touched = false, exited = false, counted = false, net_hold = false, stuck = false;
     bool hup = false;
@@ -606,9 +608,22 @@ struct SvcManager::Run {
     uint64_t sent_key = 0;
     int sent_src = -1;
     int64_t sent_anchor = 0;
+    struct Ask {
+        int64_t at = 0;
+        int tries = 0;
+        bool done = false;
+    };
+    std::map<uint64_t, Ask> track_asks;
+    std::set<uint64_t> lyric_asks;
+    int64_t asks_by = INT64_MAX;
+    int faults = 0;
+    uint32_t events_sent = 0;
 };
 
-SvcManager::SvcManager(const SvcOptions& o) : o_(o), ops_(o.ops ? o.ops : &default_ops_) {}
+SvcManager::SvcManager(const SvcOptions& o) : o_(o), ops_(o.ops ? o.ops : &default_ops_)
+{
+    events_.load(o_.paths.dir + "/events.bin");
+}
 
 SvcManager::~SvcManager() { shutdown(1000); }
 
@@ -686,6 +701,12 @@ void SvcManager::shutdown(int bound_ms)
     }
     if (run_ && run_->exited)
         finish(t0);
+    for (auto& e : hubs_) {
+        fa::unregister_stream(e.second->prefix());
+        e.second->detach();
+        e.second->set_notify(nullptr);
+        e.second->set_wake(nullptr);
+    }
     quit_ = true;
     jcv_.notify_all();
     wake_writer();
@@ -768,6 +789,14 @@ bool SvcManager::forget(const std::string& id)
         return true;
     s.forgetting = true;
     s.forgotten = false;
+    auto h = hubs_.find(id);
+    if (h != hubs_.end()) {
+        fa::unregister_stream(h->second->prefix());
+        h->second->detach();
+        h->second->set_notify(nullptr);
+        h->second->set_wake(nullptr);
+        hubs_.erase(h);
+    }
     Job j;
     j.kind = Job::Forget;
     j.uid = uids_.get(id);
@@ -901,6 +930,10 @@ void SvcManager::card_masked(bool on)
 void SvcManager::card_key(uint64_t key)
 {
     card_key_ = key;
+    {
+        std::lock_guard<std::mutex> l(key_mu_);
+        io_key_ = key;
+    }
     push_env(false);
 }
 
@@ -1092,7 +1125,6 @@ void SvcManager::launch(const std::string& id, Slot& s, Done& d, int64_t now)
     r.quiet_since = now;
     r.sample_at = now + o_.sample_ms;
     epoll_set(ep_, EPOLL_CTL_ADD, cs[0]);
-    epoll_set(ep_, EPOLL_CTL_ADD, ds[0]);
     epoll_set(ep_, EPOLL_CTL_ADD, lp[0]);
     {
         std::lock_guard<std::mutex> l(wmu_);
@@ -1161,6 +1193,7 @@ void SvcManager::kill_run(const char* why, bool counted, int64_t now)
         run_->counted = counted;
     }
     ops_->kill(run_->pid);
+    detach_streams(*run_);
     live_gen_ = 0;
     sweep((int)run_->uid);
     run_->phase = SvcPhase::Kill;
@@ -1172,8 +1205,8 @@ void SvcManager::finish(int64_t now)
 {
     Run& r = *run_;
     read_log(true);
+    detach_streams(r);
     epoll_set(ep_, EPOLL_CTL_DEL, r.pipes->ctl->fd());
-    epoll_set(ep_, EPOLL_CTL_DEL, r.pipes->data->fd());
     {
         std::lock_guard<std::mutex> l(wmu_);
         live_.erase(std::remove(live_.begin(), live_.end(), r.pipes), live_.end());
@@ -1236,7 +1269,15 @@ void SvcManager::read_run(int64_t now)
     SvcBudget b;
     std::vector<SvcMessage> msgs;
     SvcRead cr = r.pipes->ctl->read(now, b, msgs);
-    SvcRead dr = r.pipes->data->read(now, b, msgs);
+    SvcRead dr;
+    dr.hup = r.pipes->data_hup.load();
+    int stop_why = r.pipes->data_stop.load();
+    dr.stop = stop_why > 0;
+    dr.why = dr.stop ? (SvcFault)(stop_why - 1) : SvcFault::None;
+    if (r.pipes->stream_faults.load() >= sp::faultStop) {
+        dr.stop = true;
+        dr.why = SvcFault::Value;
+    }
     for (SvcMessage& m : msgs) {
         if (run_ && run_->phase != SvcPhase::Kill)
             handle(m, now);
@@ -1251,12 +1292,13 @@ void SvcManager::read_run(int64_t now)
     }
     if ((cr.hup || dr.hup) && !r.hup) {
         r.hup = true;
+        detach_streams(r);
         int st;
         if (ops_->reap(r.pid, &st)) {
             r.exited = true;
             r.status = st;
-        } else if (r.phase != SvcPhase::Quit) {
-            kill_run("hup", true, now);
+        } else {
+            r.hup_by = now + kHupGraceMs;
         }
     }
 }
@@ -1289,6 +1331,10 @@ void SvcManager::handle(SvcMessage& m, int64_t now)
         r.phase = SvcPhase::Ready;
         r.ping_at = now + sp::pingMs;
         push_env(true);
+        if (!run_ || run_->phase != SvcPhase::Ready)
+            return;
+        attach_streams();
+        push_wants();
         log_info("funeos: svc: %s hello, version %u\n", r.id.c_str(), hi.version);
         return;
     }
@@ -1307,6 +1353,68 @@ void SvcManager::handle(SvcMessage& m, int64_t now)
         }
         return;
     }
+    case sp::msg::TRACKS: {
+        std::vector<TrackView> views;
+        std::set<uint64_t> got;
+        for (const LinkField* t : m.body.all("track")) {
+            TrackView v;
+            std::string id;
+            uint64_t key = 0;
+            if (!svc_track_view(r.id, *t, v) || !svc_track_key(v.path, id, key)) {
+                run_fault(SvcFault::Value, now);
+                return;
+            }
+            auto a = r.track_asks.find(key);
+            if (a != r.track_asks.end() && a->second.done && a->second.tries > 1)
+                continue;
+            if (a == r.track_asks.end() || a->second.done || !got.insert(key).second) {
+                run_fault(SvcFault::Unasked, now);
+                return;
+            }
+            views.push_back(std::move(v));
+        }
+        for (uint64_t k : got) {
+            auto a = r.track_asks.find(k);
+            if (a->second.tries > 1)
+                a->second.done = true;
+            else
+                r.track_asks.erase(a);
+        }
+        if (views.empty())
+            return;
+        Job j;
+        j.kind = Job::TracksPut;
+        j.key = tracks_key_;
+        j.views = views;
+        post(std::move(j));
+        if (o_.on_tracks)
+            o_.on_tracks(r.id, views);
+        push_wants();
+        return;
+    }
+    case sp::msg::LYRICS: {
+        uint64_t key = m.body.u("key");
+        if (!r.lyric_asks.erase(key)) {
+            log_line("svc: lyrics for a key not asked dropped");
+            return;
+        }
+        if (m.body.u("none") || !card_ok())
+            return;
+        Job j;
+        j.kind = Job::Lyrics;
+        j.gen = r.gen;
+        j.id = r.id;
+        j.key = key;
+        j.text = m.body.str("text");
+        j.card_dir = card_dir_;
+        if (!post(std::move(j)))
+            log_line("svc: lyrics dropped, the card queue is full");
+        return;
+    }
+    case sp::msg::EVENT_ACK:
+        events_.ack(r.id, (uint32_t)m.body.u("upTo"));
+        flush_events();
+        return;
     case sp::msg::NOTICE:
         r.notice_title = m.body.str("title");
         r.notice_text = m.body.str("text");
@@ -1333,7 +1441,8 @@ void SvcManager::handle(SvcMessage& m, int64_t now)
         j.seq = seq;
         j.body = std::move(m.body);
         j.card_dir = card_dir_;
-        post(std::move(j));
+        if (!post(std::move(j)))
+            reply_error(type, seq, sp::err::busy);
         return;
     }
     case sp::msg::STORE_PUT:
@@ -1351,7 +1460,8 @@ void SvcManager::handle(SvcMessage& m, int64_t now)
         j.type = type;
         j.seq = seq;
         j.body = std::move(m.body);
-        post(std::move(j));
+        if (!post(std::move(j)))
+            reply_error(type, seq, sp::err::busy);
         return;
     }
     default:
@@ -1417,6 +1527,180 @@ void SvcManager::push_env(bool all)
             return;
     }
     s.prefs_new = false;
+}
+
+void SvcManager::wake_main()
+{
+    uint64_t one = 1;
+    if (io_fd_ >= 0) {
+        ssize_t w = write(io_fd_, &one, sizeof one);
+        (void)w;
+    }
+}
+
+std::shared_ptr<RemoteHub> SvcManager::streams(const std::string& id)
+{
+    if (!svc_id_ok(id) || !started_ || down_)
+        return nullptr;
+    auto it = hubs_.find(id);
+    if (it != hubs_.end())
+        return it->second;
+    auto hub = std::make_shared<RemoteHub>(id);
+    hub->set_notify([this] { wake_main(); });
+    hub->set_wake([this] { wake_writer(); });
+    std::weak_ptr<RemoteHub> w = hub;
+    fa::register_stream(hub->prefix(), [w](const std::string& path) -> std::shared_ptr<fa::StreamSource> {
+        std::shared_ptr<RemoteHub> h = w.lock();
+        return h ? h->open(path) : nullptr;
+    });
+    hubs_[id] = hub;
+    if (run_ && run_->id == id && run_->phase == SvcPhase::Ready)
+        attach_streams();
+    return hub;
+}
+
+void SvcManager::attach_streams()
+{
+    Run& r = *run_;
+    auto it = hubs_.find(r.id);
+    if (it == hubs_.end())
+        return;
+    std::shared_ptr<Pipes> pipes = r.pipes;
+    {
+        std::lock_guard<std::mutex> l(wmu_);
+        pipes->hub = it->second;
+    }
+    std::weak_ptr<Pipes> wp = pipes;
+    it->second->attach([this, wp](std::vector<uint8_t> pkt) {
+        std::shared_ptr<Pipes> p = wp.lock();
+        if (!p)
+            return false;
+        if (!p->data->enqueue(std::move(pkt))) {
+            p->broken = true;
+            wake_main();
+            return false;
+        }
+        wake_writer();
+        return true;
+    }, pipes.get());
+}
+
+void SvcManager::detach_streams(Run& r)
+{
+    if (!r.pipes)
+        return;
+    std::shared_ptr<RemoteHub> hub;
+    {
+        std::lock_guard<std::mutex> l(wmu_);
+        hub = std::move(r.pipes->hub);
+        r.pipes->hub.reset();
+    }
+    if (hub)
+        hub->detach();
+}
+
+void SvcManager::push_wants()
+{
+    if (!run_ || run_->phase != SvcPhase::Ready)
+        return;
+    Run& r = *run_;
+    Slot& s = slot(r.id);
+    while (!s.want_tracks.empty() && r.pipes->ctl->queued() < (size_t)sp::queueBytes / 2) {
+        LinkWriter w;
+        int n = 0;
+        for (auto it = s.want_tracks.begin(); it != s.want_tracks.end() && n < sp::pageMax;) {
+            auto a = r.track_asks.find(*it);
+            if (a == r.track_asks.end() ||
+                (!a->second.done && a->second.tries < kSvcAskTries && now_ >= a->second.at + o_.ask_ms)) {
+                Run::Ask& k = r.track_asks[*it];
+                k.at = now_;
+                k.tries++;
+                if (k.tries < kSvcAskTries)
+                    r.asks_by = std::min(r.asks_by, now_ + o_.ask_ms);
+                w.u64(sp::tag::TRACK_INFO::key, *it);
+                n++;
+            }
+            it = s.want_tracks.erase(it);
+        }
+        if (!n)
+            break;
+        send(sp::msg::TRACK_INFO, (uint8_t)sp::flagWant, ++r.seq, w);
+        if (!run_ || run_->phase != SvcPhase::Ready)
+            return;
+    }
+    for (auto it = s.want_lyrics.begin(); it != s.want_lyrics.end();) {
+        LinkWriter w;
+        w.u64(sp::tag::LYRICS_GET::key, *it);
+        r.lyric_asks.insert(*it);
+        it = s.want_lyrics.erase(it);
+        send(sp::msg::LYRICS_GET, (uint8_t)sp::flagWant, ++r.seq, w);
+        if (!run_ || run_->phase != SvcPhase::Ready)
+            return;
+    }
+    for (const SvcEvent& e : events_.pending(r.id)) {
+        if (e.seq <= r.events_sent)
+            continue;
+        namespace t = sp::tag::PLAY_EVENT;
+        LinkWriter w;
+        w.u64(t::key, e.key)
+            .u8(t::kind, e.kind)
+            .u32(t::positionMs, e.position_ms)
+            .u32(t::playedMs, e.played_ms)
+            .i64(t::unixS, e.unix_s)
+            .u32(t::event, e.seq);
+        send(sp::msg::PLAY_EVENT, 0, ++r.seq, w);
+        if (!run_ || run_->phase != SvcPhase::Ready)
+            return;
+        r.events_sent = e.seq;
+    }
+}
+
+void SvcManager::track_want(const std::string& path)
+{
+    std::string id;
+    uint64_t key = 0;
+    if (svc_track_key(path, id, key))
+        want_paths_.insert(path);
+}
+
+void SvcManager::keep_tracks(const std::set<std::string>& paths)
+{
+    Job j;
+    j.kind = Job::TracksKeep;
+    j.key = tracks_key_;
+    j.paths.assign(paths.begin(), paths.end());
+    post(std::move(j));
+}
+
+void SvcManager::track_info(const std::string& id, const std::vector<uint64_t>& keys)
+{
+    if (!svc_id_ok(id))
+        return;
+    Slot& s = slot(id);
+    for (uint64_t k : keys)
+        s.want_tracks.insert(k);
+    if (run_ && run_->id == id)
+        push_wants();
+}
+
+void SvcManager::lyrics_get(const std::string& id, uint64_t key)
+{
+    if (!svc_id_ok(id))
+        return;
+    slot(id).want_lyrics.insert(key);
+    if (run_ && run_->id == id)
+        push_wants();
+}
+
+uint32_t SvcManager::play_event(const std::string& id, const SvcEvent& e)
+{
+    if (!svc_id_ok(id))
+        return 0;
+    uint32_t seq = events_.add(id, e);
+    flush_events();
+    if (run_ && run_->id == id)
+        push_wants();
+    return seq;
 }
 
 void SvcManager::read_log(bool flush)
@@ -1555,7 +1839,9 @@ void SvcManager::poll(int64_t now)
     if (run_ && !run_->exited) {
         Run& r = *run_;
         Slot& s = slot(r.id);
-        if (r.phase != SvcPhase::Kill && r.pipes->broken.load())
+        if (r.phase != SvcPhase::Kill && r.hup && now >= r.hup_by && r.phase != SvcPhase::Quit)
+            kill_run("hup", true, now);
+        else if (r.phase != SvcPhase::Kill && !r.hup && r.pipes->broken.load())
             kill_run("socket", true, now);
         else if (r.phase == SvcPhase::Hello && now >= r.hello_by)
             kill_run("no hello", true, now);
@@ -1592,6 +1878,46 @@ void SvcManager::poll(int64_t now)
     }
     if (run_ && run_->exited)
         finish(now);
+    for (const auto& e : hubs_)
+        need(e.first, kNeedItem, e.second->wanting() > 0, now);
+    std::string tp = card_ok() ? card_dir_ + "/svctracks.bin" : std::string();
+    if (tp != tracks_path_ || (!tp.empty() && card_key_ != tracks_key_)) {
+        tracks_path_ = tp;
+        tracks_key_ = card_key_;
+        Job j;
+        j.kind = Job::TracksLoad;
+        j.key = card_key_;
+        j.text = tp;
+        post(std::move(j));
+    }
+    if (!want_paths_.empty() && !tracks_path_.empty()) {
+        Job j;
+        j.kind = Job::TracksGet;
+        j.key = tracks_key_;
+        j.paths.assign(want_paths_.begin(), want_paths_.end());
+        want_paths_.clear();
+        track_asks_ += (uint32_t)j.paths.size();
+        post(std::move(j));
+    }
+    for (const std::string& id : events_.ids())
+        need(id, kNeedEvents, link_up_ && events_.count(id) > 0, now);
+    for (auto& e : slots_)
+        if ((e.second.needs & kNeedEvents) && !events_.count(e.first))
+            need(e.first, kNeedEvents, false, now);
+    if (run_ && run_->phase == SvcPhase::Ready && now >= run_->asks_by) {
+        Run& r = *run_;
+        r.asks_by = INT64_MAX;
+        for (const auto& a : r.track_asks)
+            if (!a.second.done && a.second.tries < kSvcAskTries) {
+                if (now >= a.second.at + o_.ask_ms)
+                    slot(r.id).want_tracks.insert(a.first);
+                else
+                    r.asks_by = std::min(r.asks_by, a.second.at + o_.ask_ms);
+            }
+    }
+    if (run_ && run_->phase == SvcPhase::Ready && !slot(run_->id).want_tracks.empty())
+        push_wants();
+    flush_events();
     retire(now);
     if (holding_ && !live_uids_.empty() && !run_ && !sweeps_out_ && now >= held_check_at_) {
         held_check_at_ = now + kHeldRetryMs;
@@ -1624,6 +1950,8 @@ int64_t SvcManager::next_at(int64_t now) const
             break;
         case SvcPhase::Ready:
             at(r.ping_out ? std::min(r.pong_by, r.ping_at) : r.ping_at);
+            if (r.asks_by != INT64_MAX)
+                at(r.asks_by);
             break;
         case SvcPhase::Quit:
             at(std::min(r.quit_by, now + 50));
@@ -1635,6 +1963,8 @@ int64_t SvcManager::next_at(int64_t now) const
             break;
         }
         at(r.sample_at);
+        if (r.hup && r.phase != SvcPhase::Kill)
+            at(r.hup_by);
         auto it = slots_.find(r.id);
         if (it != slots_.end() && !it->second.needs && it->second.need_end >= 0)
             at(it->second.need_end + o_.idle_ms);
@@ -1647,25 +1977,74 @@ int64_t SvcManager::next_at(int64_t now) const
         at(now + 50);
     if (holding_ && !live_uids_.empty() && !run_)
         at(held_check_at_);
+    if (events_.dirty())
+        at(events_retry_at_);
+    auto ws = slots_.find(run_ ? run_->id : std::string());
+    if (run_ && run_->phase == SvcPhase::Ready && ws != slots_.end() && !ws->second.want_tracks.empty())
+        at(now + 50);
     return t;
 }
 
-void SvcManager::post(Job j)
+bool SvcManager::post(Job j)
 {
     {
         std::lock_guard<std::mutex> l(jmu_);
+        if (j.kind == Job::TracksPut || j.kind == Job::TracksGet)
+            for (auto it = jobs_.rbegin(); it != jobs_.rend() && it->kind != Job::TracksLoad &&
+                                           it->kind != Job::CardClose;
+                 ++it)
+                if (it->kind == j.kind && it->key == j.key) {
+                    it->views.insert(it->views.end(), std::make_move_iterator(j.views.begin()),
+                                     std::make_move_iterator(j.views.end()));
+                    it->paths.insert(it->paths.end(), j.paths.begin(), j.paths.end());
+                    return true;
+                }
+        auto helper = [](Job::Kind k) {
+            return k == Job::File || k == Job::Store || k == Job::Lyrics || k == Job::TracksPut;
+        };
+        size_t n = 0;
+        for (const Job& q : jobs_)
+            n += helper(q.kind);
+        if (helper(j.kind) && j.kind != Job::TracksPut && n >= kSvcJobsMax)
+            return false;
+        n += helper(j.kind);
         jobs_.push_back(std::move(j));
-        if (jobs_.size() > io_peak_) {
-            static const char* const names[] = {"begin", "file", "store", "stat", "cardclose", "end", "forget",
-                                                "sweep", "sample", "verify", "clean"};
+        if (n > io_peak_) {
+            static const char* const names[] = {"begin", "file",     "store",     "stat",     "cardclose", "end",
+                                                "forget", "sweep",   "sample",    "verify",   "clean",
+                                                "lyrics", "tracksload", "tracksget", "tracksput", "trackskeep",
+                                                "events"};
             static_assert(sizeof names / sizeof names[0] == Job::Count, "a name for every job kind");
-            io_peak_ = jobs_.size();
+            io_peak_ = n;
             io_peak_kinds_.clear();
             for (const Job& q : jobs_)
                 io_peak_kinds_ += std::string(io_peak_kinds_.empty() ? "" : " ") + names[q.kind];
         }
     }
     jcv_.notify_one();
+    return true;
+}
+
+void SvcManager::flush_events()
+{
+    if (!events_.dirty() || events_.path().empty() || now_ < events_retry_at_)
+        return;
+    std::vector<uint8_t> b = events_.encode();
+    events_.written();
+    Job j;
+    j.kind = Job::Events;
+    j.text = events_.path();
+    j.blob = std::move(b);
+    post(std::move(j));
+}
+
+void SvcManager::run_fault(SvcFault f, int64_t now)
+{
+    if (!run_ || run_->phase == SvcPhase::Kill)
+        return;
+    log_line(std::string("svc: ") + svc_fault_name(f) + " fault");
+    if (++run_->faults >= sp::faultStop)
+        kill_run(svc_fault_name(f), true, now);
 }
 
 void SvcManager::take_done(int64_t now)
@@ -1719,6 +2098,32 @@ void SvcManager::take_done(int64_t now)
         case Job::CardClose:
             close_done_++;
             break;
+        case Job::TracksGet: {
+            if (!d.ok) {
+                want_paths_.insert(d.paths.begin(), d.paths.end());
+                break;
+            }
+            std::map<std::string, std::vector<TrackView>> by;
+            for (TrackView& v : d.views)
+                by[v.service].push_back(std::move(v));
+            for (auto& e : by)
+                if (o_.on_tracks)
+                    o_.on_tracks(e.first, e.second);
+            std::map<std::string, std::vector<uint64_t>> ask;
+            for (const std::string& p : d.paths) {
+                std::string id;
+                uint64_t key = 0;
+                if (svc_track_key(p, id, key))
+                    ask[id].push_back(key);
+            }
+            for (const auto& e : ask)
+                track_info(e.first, e.second);
+            break;
+        }
+        case Job::Lyrics:
+            if (d.ok && o_.on_lyrics)
+                o_.on_lyrics(d.id, d.key);
+            break;
         case Job::Forget: {
             Slot& s = slot(d.id);
             s.forgetting = false;
@@ -1730,6 +2135,12 @@ void SvcManager::take_done(int64_t now)
         }
         case Job::Verify:
             verified(d, now);
+            break;
+        case Job::Events:
+            if (!d.ok) {
+                events_.unwritten();
+                events_retry_at_ = now + kSvcTracksSaveMs;
+            }
             break;
         default:
             break;
@@ -1749,6 +2160,19 @@ void SvcManager::io_loop()
     uint64_t floor = 0;
     bool wrote = false;
     std::string wcard;
+    SvcTracks tracks;
+    auto tsave = std::chrono::steady_clock::now();
+    auto saved = std::chrono::steady_clock::time_point();
+    const auto gap = std::chrono::milliseconds(kSvcTracksSaveMs);
+    auto ours = [&] { return io_card_.load() && io_key() == tracks.key() && !tracks.path().empty(); };
+    auto save_tracks = [&] {
+        if (tracks.dirty() && !tracks.save())
+            fprintf(stderr, "funeos: svc: %s not written\n", tracks.path().c_str());
+        saved = std::chrono::steady_clock::now();
+        tsave = saved + gap;
+        track_ram_ = tracks.ram();
+        track_unwritten_ = tracks.unwritten();
+    };
     auto deliver = [&](Done&& d) {
         {
             std::lock_guard<std::mutex> l(jmu_);
@@ -1765,8 +2189,9 @@ void SvcManager::io_loop()
         {
             std::unique_lock<std::mutex> l(jmu_);
             auto ready = [&] { return quit_.load() || !jobs_.empty(); };
-            if (wrote && gen == live_gen_.load())
-                tick = !jcv_.wait_until(l, next, ready);
+            bool stat = wrote && gen == live_gen_.load();
+            if (stat || tracks.dirty())
+                tick = !jcv_.wait_until(l, !stat ? tsave : tracks.dirty() ? std::min(next, tsave) : next, ready);
             else
                 jcv_.wait(l, ready);
             if (!tick) {
@@ -1789,6 +2214,12 @@ void SvcManager::io_loop()
                 }
                 deliver(std::move(s));
             }
+            if (tick && tracks.dirty() && std::chrono::steady_clock::now() >= tsave) {
+                if (ours())
+                    save_tracks();
+                else
+                    tsave = std::chrono::steady_clock::now() + gap;
+            }
             if (tick)
                 continue;
         }
@@ -1798,6 +2229,8 @@ void SvcManager::io_loop()
         d.type = j.type;
         d.seq = j.seq;
         d.id = j.id;
+        d.key = j.key;
+        d.text = j.text;
         bool dead = quit_.load() || j.gen != live_gen_.load();
         switch (j.kind) {
         case Job::Begin:
@@ -1848,6 +2281,62 @@ void SvcManager::io_loop()
             break;
         case Job::CardClose:
             broker.end();
+            if (io_key() == tracks.key())
+                save_tracks();
+            break;
+        case Job::TracksLoad:
+            tracks.load(j.text, j.key);
+            if (tracks.skipped())
+                fprintf(stderr, "funeos: svc: %s: %u records not read\n", j.text.c_str(), tracks.skipped());
+            track_ram_ = tracks.ram();
+            break;
+        case Job::TracksGet:
+            d.ok = ours() && j.key == tracks.key();
+            for (const std::string& p : j.paths) {
+                TrackView v;
+                if (d.ok && tracks.get(p, v))
+                    d.views.push_back(std::move(v));
+                else
+                    d.paths.push_back(p);
+            }
+            track_reads_ = tracks.reads();
+            track_ram_ = tracks.ram();
+            break;
+        case Job::TracksPut: {
+            if (j.key != tracks.key())
+                break;
+            bool was = tracks.dirty();
+            for (const TrackView& v : j.views)
+                tracks.put(v);
+            auto now = std::chrono::steady_clock::now();
+            if (!was && tracks.dirty())
+                tsave = now + gap;
+            if (tracks.full() && ours()) {
+                if (now - saved >= gap)
+                    save_tracks();
+                else
+                    tsave = std::min(tsave, saved + gap);
+            }
+            track_ram_ = tracks.ram();
+            track_unwritten_ = tracks.unwritten();
+            break;
+        }
+        case Job::TracksKeep: {
+            if (j.key != tracks.key())
+                break;
+            std::set<std::string> keep(j.paths.begin(), j.paths.end());
+            tracks.keep(keep);
+            break;
+        }
+        case Job::Lyrics:
+            d.ok = !dead && io_card_.load() &&
+                   svc_lyrics_put(j.card_dir, j.id, j.key, j.text, (int64_t)time(nullptr)) == LrcCode::Ok;
+            d.text.clear();
+            break;
+        case Job::Events:
+            d.ok = write_atomic(j.text, j.blob.data(), j.blob.size(), j.text + ".tmp", 0600);
+            if (!d.ok)
+                fprintf(stderr, "funeos: svc: %s not written\n", j.text.c_str());
             break;
         case Job::End:
             if (j.gen == gen) {
@@ -1880,13 +2369,16 @@ void SvcManager::io_loop()
                 ::close(dd);
             }
             if (!j.card_dir.empty()) {
-                int cd = ::open((j.card_dir + "/svc").c_str(), kDirFlags);
-                if (cd >= 0) {
-                    card_gone = svc_remove_tree(cd, j.id.c_str());
-                    fsync(cd);
-                    ::close(cd);
-                } else {
-                    card_gone = errno == ENOENT;
+                card_gone = true;
+                for (const char* root : {"/svc", "/svcsink"}) {
+                    int cd = ::open((j.card_dir + root).c_str(), kDirFlags);
+                    if (cd >= 0) {
+                        card_gone = svc_remove_tree(cd, j.id.c_str()) && card_gone;
+                        fsync(cd);
+                        ::close(cd);
+                    } else {
+                        card_gone = errno == ENOENT && card_gone;
+                    }
                 }
             }
             d.ok = store_gone && card_gone;
@@ -1898,6 +2390,8 @@ void SvcManager::io_loop()
         svc_wipe(j.body);
         deliver(std::move(d));
     }
+    if (ours())
+        save_tracks();
     broker.end();
     store.end();
 }
@@ -1914,27 +2408,58 @@ void SvcManager::wake_writer()
 void SvcManager::writer_loop()
 {
     prctl(PR_SET_NAME, "fd-svc", 0, 0, 0);
+    bool more = false;
     while (!quit_.load()) {
-        std::vector<std::shared_ptr<Pipes>> live;
+        std::vector<std::pair<std::shared_ptr<Pipes>, std::shared_ptr<RemoteHub>>> live;
         {
             std::lock_guard<std::mutex> l(wmu_);
-            live = live_;
+            for (const auto& p : live_)
+                live.push_back({p, p->hub});
         }
         std::vector<pollfd> pf{{wake_, POLLIN, 0}};
-        std::vector<std::pair<Pipes*, SvcChannel*>> chans;
-        for (const auto& p : live)
-            for (SvcChannel* c : {p->ctl.get(), p->data.get()})
-                if (c->want_write()) {
-                    pf.push_back({c->fd(), POLLOUT, 0});
-                    chans.push_back({p.get(), c});
-                }
-        int n = ::poll(pf.data(), (nfds_t)pf.size(), 1000);
+        for (const auto& p : live) {
+            short ev = p.first->data_hup.load() || p.first->data_stop.load() ? 0 : POLLIN;
+            if (p.first->data->want_write())
+                ev |= POLLOUT;
+            pf.push_back({ev ? p.first->data->fd() : -1, ev, 0});
+            pf.push_back({p.first->ctl->want_write() ? p.first->ctl->fd() : -1, POLLOUT, 0});
+        }
+        int n = ::poll(pf.data(), (nfds_t)pf.size(), more ? 0 : 1000);
         if (n < 0 && errno != EINTR)
             usleep(10000);
         drain(wake_);
-        for (size_t i = 0; i < chans.size(); i++)
-            if ((pf[i + 1].revents & (POLLOUT | POLLERR | POLLHUP)) && !chans[i].second->flush())
-                chans[i].first->broken = true;
+        more = false;
+        int64_t now = clock_ms(CLOCK_MONOTONIC);
+        for (size_t i = 0; i < live.size(); i++) {
+            Pipes& p = *live[i].first;
+            RemoteHub* hub = live[i].second.get();
+            short re = pf[1 + 2 * i].revents;
+            if ((re & (POLLIN | POLLHUP | POLLERR)) && !p.data_hup.load() && !p.data_stop.load()) {
+                SvcBudget b;
+                std::vector<SvcMessage> msgs;
+                SvcRead r = p.data->read(now, b, msgs);
+                for (SvcMessage& m : msgs) {
+                    if (!svc_stream_msg(m.frame.type) || !hub || hub->handle(m, now, &p) != SvcFault::None)
+                        p.stream_faults++;
+                    svc_wipe(m.frame.body);
+                    svc_wipe(m.body);
+                }
+                more = more || b.packets <= 0 || b.bytes == 0;
+                if (r.hup)
+                    p.data_hup = true;
+                if (r.stop)
+                    p.data_stop = (int)r.why + 1;
+                if (r.hup || r.stop || p.stream_faults.load() >= sp::faultStop)
+                    wake_main();
+            }
+            if (hub)
+                hub->tick();
+            for (SvcChannel* c : {p.ctl.get(), p.data.get()})
+                if (c->want_write() && !c->flush()) {
+                    p.broken = true;
+                    wake_main();
+                }
+        }
     }
 }
 

@@ -223,8 +223,10 @@ flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/in
 cflags=(-O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
 net_src=(net/clock.cpp net/sntp.cpp net/url.cpp net/dns.cpp net/http.cpp net/net.cpp core/json.cpp)
 mflags=(-I"$mbt_dir/include" -iquote "$here/net" "-DMBEDTLS_CONFIG_FILE=\"funeos_net_mbedtls.h\"" -DFD_GCM_LARGE=$gcm_large)
-((net)) && lib+=("${net_src[@]}" svc/ipc.cpp svc/manifest.cpp svc/broker.cpp svc/store.cpp svc/manager.cpp) &&
-    tests+=(tests/svc_test.cpp tests/svc_fuzz.cpp tests/svcman_test.cpp) && tools+=(tools/svcprobe.cpp svc/demo/demo.cpp)
+((net)) && lib+=("${net_src[@]}" svc/ipc.cpp svc/manifest.cpp svc/broker.cpp svc/store.cpp svc/manager.cpp svc/remote.cpp
+    svc/events.cpp svc/tracks.cpp svc/sinks.cpp) &&
+    tests+=(tests/svc_test.cpp tests/svc_fuzz.cpp tests/svcman_test.cpp tests/svcremote_test.cpp) &&
+    tools+=(tools/svcprobe.cpp svc/demo/demo.cpp svc/demo/streams.cpp)
 ((net)) && lib+=(svc/bundle.cpp svc/floor.cpp svc/index.cpp svc/install.cpp) &&
     tests+=(tests/svcsig_test.cpp tests/svcsig_fuzz.cpp) && tools+=(tools/svcsig.cpp)
 if ((net)); then
@@ -382,10 +384,11 @@ compile() {
     done
     drain
     local n=${#objs[@]} t=${#tests[@]} ob=$dir/obj
-    local ld=(-Wl,--gc-sections -L"$dbus_dir/lib" -ldbus-1 -lpthread)
+    local ld=(-Wl,--gc-sections -L"$dbus_dir/lib" -ldbus-1 -lpthread) dtest=()
+    ((net)) && dtest=("$ob/svc_demo_streams.cpp.o")
     pool binary "$dir/funeos" "$cxx" "$@" "${objs[@]:0:n-t}" "${nobj[@]}" "${aobjs[@]}" "${ld[@]}" $link
-    pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${tobj[@]}" "${aobjs[@]}" \
-        "${atest[@]}" "${ld[@]}"
+    pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${tobj[@]}" "${dtest[@]}" \
+        "${aobjs[@]}" "${atest[@]}" "${ld[@]}"
     pool binary "$dir/funeos-gen" "$cxx" "$@" "$ob/tools_gen.cpp.o"
     pool binary "$dir/funeos-fwsig" "$cxx" "$@" "$ob/tools_fwsig.cpp.o" "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
     [[ $dir == "$host" ]] &&
@@ -414,7 +417,7 @@ compile() {
             [[ $eqo == */fa/eq.o ]] && break
         done
         [[ $eqo == */fa/eq.o ]] || { echo "build.sh: no fa/eq.o in the audio objects for funeos-svcsig" >&2; return 1; }
-        pool binary "$dir/funeos-svcdemo" "$cxx" "$@" "$ob/svc_demo_demo.cpp.o" "$ob"/svc_{ipc,manifest}.cpp.o \
+        pool binary "$dir/funeos-svcdemo" "$cxx" "$@" "$ob"/svc_demo_{demo,streams}.cpp.o "$ob"/svc_{ipc,manifest}.cpp.o \
             "$ob/link_frame.cpp.o" "$ob/net_url.cpp.o" "$eqo" -lpthread
         svo=("$ob"/svc_{bundle,floor,index,manifest,ipc}.cpp.o "$ob"/{link_frame,net_url,core_json,lib_util}.cpp.o "$eqo")
         pool binary "$dir/funeos-svcsig" "$cxx" "$@" "$ob/tools_svcsig.cpp.o" "${svo[@]}" "${sobj0[@]}" "${mobj0[@]}" \

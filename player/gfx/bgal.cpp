@@ -11,11 +11,14 @@
 #include <cstring>
 #include <ctime>
 #include <dirent.h>
+#include <drm/drm.h>
 #include <elf.h>
+#include <fenv.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
 #include <sched.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
@@ -61,10 +64,12 @@ struct Image {
     Elf64_Sym* sym = nullptr;
     const char* str = nullptr;
     size_t sym_count = 0;
-    const char* name = nullptr;
+    char name[64] = {};
 };
 
-Image g_gal, g_g2d;
+constexpr int kMaxImages = 8;
+Image g_img[kMaxImages];
+int g_count = 0;
 
 void* find_export(const Image& im, const char* name)
 {
@@ -80,13 +85,32 @@ void* find_export(const Image& im, const char* name)
 
 void* shim_lookup(const char* name);
 
+void* find_any(const char* name)
+{
+    for (int i = 0; i < g_count; i++)
+        if (void* p = find_export(g_img[i], name))
+            return p;
+    return nullptr;
+}
+
+const char* base_name(const char* path)
+{
+    const char* s = strrchr(path, '/');
+    return s ? s + 1 : path;
+}
+
+Image* find_image(const char* path)
+{
+    for (int i = 0; i < g_count; i++)
+        if (strcmp(g_img[i].name, base_name(path)) == 0)
+            return &g_img[i];
+    return nullptr;
+}
+
 void* resolve(const char* name)
 {
-    if (void* p = find_export(g_gal, name))
+    if (void* p = find_any(name))
         return p;
-    if (g_g2d.base)
-        if (void* p = find_export(g_g2d, name))
-            return p;
     return shim_lookup(name);
 }
 
@@ -176,8 +200,8 @@ bool apply_packed(const Image& im, const uint8_t* p, size_t sz, uint64_t relacou
         }
         done += group_size;
     }
-    if (done != total || done != (int64_t)relacount) {
-        set_err("%s: APS2 count %lld want %lld/%llu", im.name, (long long)done, (long long)total,
+    if (done != total || done < (int64_t)relacount) {
+        set_err("%s: APS2 applied %lld total %lld relacount %llu", im.name, (long long)done, (long long)total,
                 (unsigned long long)relacount);
         return false;
     }
@@ -186,7 +210,7 @@ bool apply_packed(const Image& im, const uint8_t* p, size_t sz, uint64_t relacou
 
 bool map_image(const char* path, Image& im)
 {
-    im.name = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+    snprintf(im.name, sizeof im.name, "%s", base_name(path));
     int fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
         set_err("open %s", path);
@@ -232,6 +256,7 @@ bool map_image(const char* path, Image& im)
         void* seg = mmap(im.base + vstart, file_pages_end - foff, prot | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fd, foff);
         if (seg == MAP_FAILED) {
             set_err("map seg %s", path);
+            munmap(region, im.span);
             munmap(hdrmap, st.st_size);
             close(fd);
             return false;
@@ -302,6 +327,8 @@ bool map_image(const char* path, Image& im)
                      ((p.p_vaddr + p.p_filesz + 0xfff) & ~0xfffull) - (p.p_vaddr & ~0xfffull), prot);
         }
 
+    if (!ok)
+        munmap(region, im.span);
     munmap(hdrmap, st.st_size);
     close(fd);
     return ok;
@@ -309,16 +336,32 @@ bool map_image(const char* path, Image& im)
 
 }
 
-bool load(const char* gal_path, const char* g2d_path, G2dApi* api)
+bool open_lib(const char* path)
 {
     g_dbg = getenv("BGAL_DEBUG") != nullptr;
-    dbg("load gal=%s", gal_path);
-    if (!map_image(gal_path, g_gal))
+    if (find_image(path))
+        return true;
+    if (g_count == kMaxImages) {
+        set_err("too many images for %s", path);
         return false;
-    dbg("load g2d=%s", g2d_path);
-    if (!map_image(g2d_path, g_g2d))
+    }
+    if (strlen(base_name(path)) >= sizeof g_img[0].name) {
+        set_err("name too long %s", path);
         return false;
-    dbg("both mapped, binding");
+    }
+    dbg("load %s", path);
+    Image& im = g_img[g_count++];
+    if (map_image(path, im))
+        return true;
+    im = Image{};
+    g_count--;
+    return false;
+}
+
+bool load(const char* gal_path, const char* g2d_path, G2dApi* api)
+{
+    if (!open_lib(gal_path) || !open_lib(g2d_path))
+        return false;
 
     struct {
         void (**fp)();
@@ -337,9 +380,7 @@ bool load(const char* gal_path, const char* g2d_path, G2dApi* api)
         {(void (**)())&api->cache_op, "g2d_cache_op"},
     };
     for (auto& b : binds) {
-        void* v = find_export(g_g2d, b.name);
-        if (!v)
-            v = find_export(g_gal, b.name);
+        void* v = sym(b.name);
         *b.fp = (void (*)())v;
         if (!v)
             set_err("missing %s", b.name);
@@ -349,9 +390,10 @@ bool load(const char* gal_path, const char* g2d_path, G2dApi* api)
 
 void* sym(const char* name)
 {
-    if (void* p = find_export(g_g2d, name))
-        return p;
-    return find_export(g_gal, name);
+    for (int i = g_count - 1; i >= 0; i--)
+        if (void* p = find_export(g_img[i], name))
+            return p;
+    return nullptr;
 }
 
 const char* last_error() { return g_err; }
@@ -370,7 +412,18 @@ int sh_property_get(const char* key, char* value, const char* dflt)
 }
 
 int sh_android_log_write(int, const char*, const char*) { return 0; }
-int sh_android_log_print(int, const char*, const char*, ...) { return 0; }
+int sh_android_log_print(int prio, const char* tag, const char* fmt, ...)
+{
+    if (!g_dbg)
+        return 0;
+    va_list ap;
+    va_start(ap, fmt);
+    fprintf(stderr, "alog %d %s: ", prio, tag ? tag : "");
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    fputc('\n', stderr);
+    return 0;
+}
 int sh_sigaction(int, const void*, void*) { return 0; }
 int sh_register_atfork(void (*)(), void (*)(), void (*)(), void*) { return 0; }
 int sh_cxa_atexit(void (*)(void*), void*, void*) { return 0; }
@@ -378,22 +431,22 @@ void sh_cxa_finalize(void*) {}
 int* sh_errno() { return &errno; }
 pid_t sh_gettid() { return (pid_t)syscall(SYS_gettid); }
 
+char g_global_handle;
+
 void* sh_dlopen(const char* name, int)
 {
-    if (name && strstr(name, "libGAL"))
-        return &g_gal;
-    if (name && strstr(name, "libg2d"))
-        return &g_g2d;
-    return nullptr;
+    if (!name)
+        return &g_global_handle;
+    Image* im = find_image(name);
+    dbg("dlopen %s %s", name, im ? "loaded" : "absent");
+    return im;
 }
-void* sh_dlsym(void*, const char* name)
+void* sh_dlsym(void* h, const char* name)
 {
-    if (void* p = find_export(g_gal, name))
-        return p;
-    if (g_g2d.base)
-        if (void* p = find_export(g_g2d, name))
-            return p;
-    return nullptr;
+    for (int i = 0; i < g_count; i++)
+        if (h == &g_img[i])
+            return find_export(g_img[i], name);
+    return find_any(name);
 }
 int sh_dlclose(void*) { return 0; }
 
@@ -418,6 +471,127 @@ void sh_fd_set_chk(int fd, fd_set* set, size_t) { FD_SET(fd, set); }
 char* sh_strchr(const char* s, int c) { return (char*)strchr(s, c); }
 char* sh_strrchr(const char* s, int c) { return (char*)strrchr(s, c); }
 char* sh_strstr(const char* s, const char* n) { return (char*)strstr(s, n); }
+char* sh_strchr_chk(const char* s, int c, size_t) { return (char*)strchr(s, c); }
+char* sh_strncat_chk(char* d, const char* s, size_t n, size_t) { return strncat(d, s, n); }
+char* sh_strncpy_chk2(char* d, const char* s, size_t n, size_t, size_t) { return strncpy(d, s, n); }
+
+struct HwMethods {
+    int (*open)(const void*, const char*, void**);
+};
+
+int sh_hw_open(const void*, const char* id, void**)
+{
+    dbg("hw open %s", id ? id : "");
+    return -ENODEV;
+}
+
+const HwMethods kHwMethods = {sh_hw_open};
+
+struct HwModule {
+    uint32_t tag;
+    uint16_t module_api;
+    uint16_t hal_api;
+    const char* id;
+    const char* name;
+    const char* author;
+    const HwMethods* methods;
+    void* dso;
+    uint64_t pad[512];
+};
+
+HwModule g_gralloc = {0, 0, 0, "gralloc", "funeos", "funeos", &kHwMethods, nullptr, {}};
+
+int sh_hw_get_module(const char* id, const void** module)
+{
+    dbg("hw_get_module %s", id ? id : "");
+    if (module)
+        *module = nullptr;
+    if (!id || strcmp(id, "gralloc") != 0 || !module)
+        return -ENOENT;
+    *module = &g_gralloc;
+    return 0;
+}
+
+struct DrmVersion {
+    int major, minor, patch;
+    int name_len;
+    char* name;
+    int date_len;
+    char* date;
+    int desc_len;
+    char* desc;
+};
+
+int sh_drm_ioctl(int fd, unsigned long req, void* arg)
+{
+    int r;
+    do
+        r = ioctl(fd, req, arg);
+    while (r == -1 && (errno == EINTR || errno == EAGAIN));
+    return r;
+}
+
+DrmVersion* sh_drm_get_version(int fd)
+{
+    drm_version v{};
+    if (sh_drm_ioctl(fd, DRM_IOCTL_VERSION, &v))
+        return nullptr;
+    DrmVersion* o = (DrmVersion*)calloc(1, sizeof(DrmVersion));
+    o->name = (char*)calloc(1, v.name_len + 1);
+    o->date = (char*)calloc(1, v.date_len + 1);
+    o->desc = (char*)calloc(1, v.desc_len + 1);
+    v.name = o->name;
+    v.date = o->date;
+    v.desc = o->desc;
+    if (sh_drm_ioctl(fd, DRM_IOCTL_VERSION, &v)) {
+        free(o->name);
+        free(o->date);
+        free(o->desc);
+        free(o);
+        return nullptr;
+    }
+    o->major = v.version_major;
+    o->minor = v.version_minor;
+    o->patch = v.version_patchlevel;
+    o->name_len = (int)v.name_len;
+    o->date_len = (int)v.date_len;
+    o->desc_len = (int)v.desc_len;
+    return o;
+}
+
+void sh_drm_free_version(DrmVersion* v)
+{
+    if (!v)
+        return;
+    free(v->name);
+    free(v->date);
+    free(v->desc);
+    free(v);
+}
+
+int sh_drm_prime_handle_to_fd(int fd, uint32_t handle, uint32_t flags, int* out)
+{
+    drm_prime_handle a{};
+    a.handle = handle;
+    a.flags = flags;
+    a.fd = -1;
+    int r = sh_drm_ioctl(fd, DRM_IOCTL_PRIME_HANDLE_TO_FD, &a);
+    if (r)
+        return r;
+    *out = a.fd;
+    return 0;
+}
+
+int sh_drm_prime_fd_to_handle(int fd, int prime, uint32_t* handle)
+{
+    drm_prime_handle a{};
+    a.fd = prime;
+    int r = sh_drm_ioctl(fd, DRM_IOCTL_PRIME_FD_TO_HANDLE, &a);
+    if (r)
+        return r;
+    *handle = a.handle;
+    return 0;
+}
 
 int sh_net_fail() { return -1; }
 void* sh_null() { return nullptr; }
@@ -430,6 +604,32 @@ struct Entry {
 const Entry kShim[] = {
     {"malloc", (void*)(void* (*)(size_t))malloc},
     {"free", (void*)(void (*)(void*))free},
+    {"calloc", (void*)(void* (*)(size_t, size_t))calloc},
+    {"realloc", (void*)(void* (*)(void*, size_t))realloc},
+    {"memmove", (void*)(void* (*)(void*, const void*, size_t))memmove},
+    {"stdin", (void*)&stdin},
+    {"stdout", (void*)&stdout},
+    {"stderr", (void*)&stderr},
+    {"fprintf", (void*)fprintf},
+    {"fileno", (void*)fileno},
+    {"flock", (void*)flock},
+    {"fegetround", (void*)fegetround},
+    {"fesetround", (void*)fesetround},
+    {"expf", (void*)(float (*)(float))expf},
+    {"acosf", (void*)(float (*)(float))acosf},
+    {"asinf", (void*)(float (*)(float))asinf},
+    {"atanf", (void*)(float (*)(float))atanf},
+    {"cosf", (void*)(float (*)(float))cosf},
+    {"tanf", (void*)(float (*)(float))tanf},
+    {"__strchr_chk", (void*)sh_strchr_chk},
+    {"__strncat_chk", (void*)sh_strncat_chk},
+    {"__strncpy_chk2", (void*)sh_strncpy_chk2},
+    {"hw_get_module", (void*)sh_hw_get_module},
+    {"drmIoctl", (void*)sh_drm_ioctl},
+    {"drmGetVersion", (void*)sh_drm_get_version},
+    {"drmFreeVersion", (void*)sh_drm_free_version},
+    {"drmPrimeHandleToFD", (void*)sh_drm_prime_handle_to_fd},
+    {"drmPrimeFDToHandle", (void*)sh_drm_prime_fd_to_handle},
     {"memcpy", (void*)(void* (*)(void*, const void*, size_t))memcpy},
     {"memset", (void*)(void* (*)(void*, int, size_t))memset},
     {"memcmp", (void*)(int (*)(const void*, const void*, size_t))memcmp},

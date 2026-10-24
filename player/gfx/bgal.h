@@ -18,6 +18,8 @@ struct G2dApi {
     int (*cache_op)(void* buf, int op);
 };
 
+bool open_lib(const char* path);
+
 bool load(const char* gal_path, const char* g2d_path, G2dApi* api);
 
 void* sym(const char* name);

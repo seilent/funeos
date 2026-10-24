@@ -125,7 +125,8 @@ struct PushDone {
     uint32_t id = 0, push = 0, offset = 0, crc = 0;
     PushCode code = PushCode::Ok;
     std::vector<ArtistEntry> entries;
-    uint64_t bytes = 0, cap = 0;
+    uint64_t bytes = 0, cap = 0, src_bytes = 0;
+    int64_t free = -1;
 };
 
 struct LrcJob {
@@ -183,6 +184,8 @@ struct UpdDone {
 
 constexpr int64_t kUpdStaleS = 7 * 86400;
 constexpr uint64_t kUpdReserve = 64u << 20;
+constexpr uint64_t kArtReserve = 1ull << 30;
+constexpr uint32_t kFloorUnlinks = 64;
 
 struct BackdropDone {
     uint64_t key = 0;
@@ -249,6 +252,18 @@ public:
     void push(PushJob j);
     void prune(ArtistKeys k);
     bool take_push(PushDone& out);
+    void set_bt_playing(bool on) { bt_play_ = on; }
+    void set_art_free(int64_t bytes)
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        art_free_ = bytes;
+    }
+    size_t renders_queued()
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        return renders_.size();
+    }
+    uint32_t renders_done() const { return renders_done_.load(); }
     size_t push_backlog() const { return backlog_.load(); }
     void backdrop(uint64_t key, uint32_t crc, uint64_t keep = 0);
     bool take_backdrop(BackdropDone& out);
@@ -306,6 +321,22 @@ private:
     void prune_job(const ArtistKeys& k);
     void push_busy(const PushJob& j);
     void decode_backdrop_job(uint64_t key, uint32_t crc);
+    enum class Draw { Ok, None, Cut };
+    enum class CutWhy { None, Hold, Want, Arena, Key };
+    struct RenderCtx {
+        ArtService* svc;
+        uint64_t key, want;
+        uint32_t crc;
+        uint16_t fx, fy;
+        bool first;
+        int n;
+        CutWhy why;
+    };
+    static bool render_cut(void* p);
+    Draw draw_backdrop(uint64_t key, bool first, Backdrop* img);
+    void queue_render(uint64_t key);
+    PushCode floor_gate(uint64_t key, uint64_t need);
+    int64_t art_free();
     void stat_card();
     void lrc_job(LrcJob& j);
     void get_job(GetJob& j);
@@ -336,6 +367,15 @@ private:
     std::mutex mu_;
     MonoCond cv_;
     std::deque<Job> jobs_, kept_, fills_;
+    std::deque<uint64_t> renders_;
+    std::atomic<uint32_t> renders_done_{0};
+    std::atomic<bool> bt_play_{false};
+    int64_t art_free_ = -1;
+    bool floor_due_ = false, sweep_due_ = false, failed_clear_ = false, bd_yield_ = false, evicted_ = false;
+    CutWhy cut_why_ = CutWhy::None;
+    bool rendered_ = false;
+    ArtistEntry bd_mem_e_;
+    std::vector<uint8_t> bd_mem_;
     std::deque<ArtResult> done_;
     std::deque<Read> reads_;
     std::deque<FileRead> read_done_;

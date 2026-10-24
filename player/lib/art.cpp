@@ -24,6 +24,7 @@
 #include "jpegio.h"
 #include "md5.h"
 #include "persist.h"
+#include "render.h"
 #include "util.h"
 
 namespace fd {
@@ -57,6 +58,14 @@ int64_t mono_ns()
 int64_t timing_ns() { return log_info_on() ? mono_ns() : 0; }
 
 double ms(int64_t ns) { return ns / 1e6; }
+
+bool mounted(const std::string& dir)
+{
+    struct stat a, b;
+    if (stat(dir.c_str(), &a) != 0 || stat(dir_of(dir).c_str(), &b) != 0)
+        return false;
+    return a.st_dev != b.st_dev;
+}
 
 bool io_errno(int e) { return e == EIO || e == ENODEV || e == ENXIO || e == ESTALE; }
 
@@ -1108,7 +1117,9 @@ void ArtService::set_card(const std::string& root)
 {
     std::lock_guard<std::mutex> l(mu_);
     card_root_ = root;
-    card_dir_ = want_dir_ = root + "/" + kCardDir;
+    while (card_root_.size() > 1 && card_root_.back() == '/')
+        card_root_.pop_back();
+    card_dir_ = want_dir_ = card_root_ + "/" + kCardDir;
 }
 
 void ArtService::set_card_dir(const std::string& dir)
@@ -1974,9 +1985,8 @@ void ArtService::publish_entry(uint64_t key)
 {
     bd_key_ = key;
     ArtistEntry e;
-    for (const ArtistEntry& x : store_.entries())
-        if (key && x.key == key)
-            e = x;
+    if (key)
+        e = store_.drawn(key);
     std::lock_guard<std::mutex> l(mu_);
     bd_entry_ = std::move(e);
 }
@@ -2072,16 +2082,32 @@ void ArtService::push_job(PushJob& j)
     d.id = j.id;
     d.push = j.push;
     bool post = true, keys = false;
+    PushGate gate = [this](uint64_t key, uint64_t need) { return floor_gate(key, need); };
     switch (j.kind) {
-    case PushJob::Begin:
-        d.code = store_.begin(j.head, d.offset, d.crc);
+    case PushJob::Begin: {
+        uint64_t key = artist_key(j.head.name);
+        ArtistEntry was = store_.drawn(key);
+        d.code = store_.begin(j.head, d.offset, d.crc, &gate);
         active_push_ = d.code == PushCode::Ok && d.offset < j.head.total ? j.push : 0;
-        if (d.code == PushCode::Ok)
+        ArtistEntry now = store_.drawn(key);
+        keys = d.code == PushCode::Ok &&
+               (now.crc != was.crc || now.full != was.full || now.fx != was.fx || now.fy != was.fy);
+        if (d.code == PushCode::Ok && !keys)
             publish_entry(bd_key_);
         break;
+    }
     case PushJob::Data:
         if (j.push != active_push_ || !active_push_) {
             post = false;
+            break;
+        }
+        if (store_.pushing_full() && bt_play_.load()) {
+            store_.close();
+            d.code = PushCode::Busy;
+            d.offset = j.offset;
+            active_push_ = 0;
+            failed_push_ = j.push;
+            failed_code_ = d.code;
             break;
         }
         d.code = store_.data(j.offset, j.bytes.data(), j.bytes.size());
@@ -2106,23 +2132,264 @@ void ArtService::push_job(PushJob& j)
         d.entries = store_.listed();
         d.bytes = store_.bytes();
         d.cap = store_.cap();
+        d.src_bytes = store_.src_bytes();
+        d.free = art_free();
         break;
-    case PushJob::Del:
+    case PushJob::Del: {
         keys = store_.remove(j.name);
+        uint64_t key = artist_key(j.name);
+        std::lock_guard<std::mutex> l(mu_);
+        renders_.erase(std::remove(renders_.begin(), renders_.end(), key), renders_.end());
         break;
+    }
     case PushJob::Tag:
         d.code = store_.tag(j.name, j.head.origin) ? PushCode::Ok : PushCode::NotFound;
         break;
     }
     if (sync_ && artists_)
         store_.flush_origins();
-    if (keys) {
+    uint64_t sk = store_.take_stored();
+    if (sk && store_.shows_source(sk))
+        queue_render(sk);
+    if (keys || evicted_) {
+        evicted_ = false;
         publish_keys();
         stat_card();
     }
     std::lock_guard<std::mutex> l(mu_);
     if (post)
         push_done_.push_back(std::move(d));
+}
+
+int64_t ArtService::art_free()
+{
+    std::string card;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (art_free_ >= 0)
+            return art_free_;
+        card = card_root_;
+    }
+    if (root_.empty())
+        return -1;
+    bool inside = !card.empty() && (root_ == card || root_.compare(0, card.size() + 1, card + "/") == 0);
+    if (inside && !(opts_.card_mount ? opts_.card_mount(card) : mounted(card)))
+        return -1;
+    std::string p = root_;
+    struct statvfs v {};
+    for (;;) {
+        int e = opts_.fs_stat ? opts_.fs_stat(p, v) : statvfs(p.c_str(), &v) == 0 ? 0 : errno;
+        if (!e)
+            break;
+        std::string up = dir_of(p);
+        if ((e != ENOENT && e != ENOTDIR) || up == p || (inside && p == card))
+            return -1;
+        p = up;
+    }
+    return (int64_t)((uint64_t)v.f_bavail * v.f_frsize);
+}
+
+PushCode ArtService::floor_gate(uint64_t key, uint64_t need)
+{
+    if (bt_play_.load())
+        return PushCode::Busy;
+    int64_t free = art_free();
+    if (free < 0)
+        return PushCode::Busy;
+    uint32_t left = kFloorUnlinks;
+    while ((uint64_t)free < need + kArtReserve) {
+        if (!left) {
+            std::lock_guard<std::mutex> l(mu_);
+            floor_due_ = true;
+            return PushCode::Busy;
+        }
+        uint64_t freed = 0;
+        uint32_t n = 0;
+        uint64_t gone = 0;
+        if (!store_.floor_step(key, freed, n, &gone))
+            return PushCode::NoSpace;
+        evicted_ = true;
+        free += (int64_t)freed;
+        left = n >= left ? 0 : left - n;
+        std::lock_guard<std::mutex> l(mu_);
+        if (gone)
+            renders_.erase(std::remove(renders_.begin(), renders_.end(), gone), renders_.end());
+        if (art_free_ >= 0)
+            art_free_ += (int64_t)freed;
+    }
+    return PushCode::Ok;
+}
+
+void ArtService::queue_render(uint64_t key)
+{
+    if (sync_) {
+        if (draw_backdrop(key, false, nullptr) != Draw::Cut)
+            renders_done_++;
+        if (rendered_ && key == bd_key_)
+            decode_backdrop_job(key, store_.drawn(key).crc);
+        return;
+    }
+    std::lock_guard<std::mutex> l(mu_);
+    renders_.erase(std::remove(renders_.begin(), renders_.end(), key), renders_.end());
+    renders_.push_back(key);
+}
+
+bool ArtService::render_cut(void* p)
+{
+    RenderCtx& c = *(RenderCtx*)p;
+    ArtService& s = *c.svc;
+    if (s.opts_.on_render)
+        s.opts_.on_render();
+    if (s.holding_.load()) {
+        c.why = CutWhy::Hold;
+        return true;
+    }
+    if (s.sync_ || ++c.n % 8)
+        return false;
+    std::unique_lock<std::mutex> l(s.mu_, std::try_to_lock);
+    if (!l.owns_lock())
+        return false;
+    if (s.held_) {
+        c.why = CutWhy::Hold;
+        return true;
+    }
+    if (c.first && s.bd_want_ != c.want) {
+        c.why = CutWhy::Want;
+        return true;
+    }
+    if (!s.jobs_.empty() || !s.reads_.empty() || !s.gets_.empty() || (!c.first && s.bd_pending_)) {
+        c.why = CutWhy::Arena;
+        return true;
+    }
+    if (s.pushes_.empty())
+        return false;
+    PushJob::Kind k = s.pushes_.front().kind;
+    if (s.store_.walking() && !((k == PushJob::List || k == PushJob::Tag) && s.store_.trusted()))
+        return false;
+    PushJob pj = std::move(s.pushes_.front());
+    s.pushes_.pop_front();
+    if (pj.kind == PushJob::Data)
+        s.backlog_ -= pj.bytes.size();
+    l.unlock();
+    s.push_job(pj);
+    s.wake();
+    ArtistEntry now = s.store_.drawn(c.key);
+    if (now.crc != c.crc || now.fx != c.fx || now.fy != c.fy) {
+        c.why = CutWhy::Key;
+        return true;
+    }
+    return false;
+}
+
+ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* img)
+{
+    cut_why_ = CutWhy::None;
+    rendered_ = false;
+    uint64_t want = 0;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        want = bd_want_;
+    }
+    for (int round = 0; round < 2; round++) {
+        std::string path, why;
+        ArtistEntry dr = store_.drawn(key, &path);
+        if (!dr.key)
+            return Draw::None;
+        auto failed = [&](const char* what) {
+            fprintf(stderr, "funeos: backdrop %016llx %s: %s\n", (unsigned long long)key, what, why.c_str());
+            if (!dr.full)
+                return false;
+            store_.set_failed(key, dr.crc);
+            publish_keys();
+            return true;
+        };
+        int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0) {
+            if (errno != ENOENT)
+                return Draw::None;
+            if (dr.full) {
+                why = "source missing";
+                failed("not read");
+                continue;
+            }
+            if (store_.drop(key))
+                publish_keys();
+            return Draw::None;
+        }
+        struct stat st {};
+        fstat(fd, &st);
+        std::vector<uint8_t> b(std::min<size_t>((size_t)st.st_size, 256u << 10));
+        ssize_t got = pread(fd, b.data(), b.size(), 0);
+        int fw = 0, fh = 0;
+        bool fast = got > 0 && jpeg_frame(b.data(), (size_t)got, fw, fh) && fw == bd_w_ && fh == bd_h_;
+        if (fast) {
+            ::close(fd);
+            if (!img)
+                return Draw::Ok;
+            if ((size_t)got != (size_t)st.st_size && !read_file(path, b, std::max<size_t>(kArtArena, max_bytes_)))
+                return Draw::None;
+            bd_decoded_++;
+            if (decode_backdrop(b.data(), b.size(), bd_w_, bd_h_, arena_, *img, &why) == ArtStatus::Ok)
+                return Draw::Ok;
+            if (failed("not decoded"))
+                continue;
+            return Draw::None;
+        }
+        std::string rp = store_.render_path(dr);
+        auto same = [&](const ArtistEntry& m) {
+            return m.key == dr.key && m.crc == dr.crc && m.fx == dr.fx && m.fy == dr.fy;
+        };
+        if (!img && access(rp.c_str(), F_OK) == 0) {
+            ::close(fd);
+            return Draw::Ok;
+        }
+        if (img) {
+            std::vector<uint8_t> rb;
+            bool have = read_file(rp, rb, kArtArena);
+            if (!have && same(bd_mem_e_) && !bd_mem_.empty()) {
+                rb = bd_mem_;
+                have = true;
+            }
+            if (have) {
+                bd_decoded_++;
+                if (decode_backdrop(rb.data(), rb.size(), bd_w_, bd_h_, arena_, *img, &why) == ArtStatus::Ok) {
+                    ::close(fd);
+                    return Draw::Ok;
+                }
+                unlink(rp.c_str());
+            }
+        }
+        RenderCtx ctx{this, key, want, dr.crc, dr.fx, dr.fy, first, 0, CutWhy::None};
+        RenderPoll poll{render_cut, &ctx};
+        std::vector<uint8_t> out;
+        Render r = render_backdrop(fd, bd_w_, bd_h_, dr.fx, dr.fy, arena_, poll, out, nullptr, &why);
+        ::close(fd);
+        if (r == Render::Cut) {
+            cut_why_ = ctx.why == CutWhy::None ? CutWhy::Hold : ctx.why;
+            return Draw::Cut;
+        }
+        if (r != Render::Ok) {
+            if (failed("not rendered"))
+                continue;
+            return Draw::None;
+        }
+        rendered_ = true;
+        if (writable_ && !store_.write_render(dr, out))
+            fprintf(stderr, "funeos: backdrop %016llx render not written: %s\n", (unsigned long long)key,
+                    strerror(errno ? errno : EIO));
+        if (!writable_) {
+            bd_mem_e_ = dr;
+            bd_mem_ = out;
+        }
+        if (!img)
+            return Draw::Ok;
+        bd_decoded_++;
+        if (decode_backdrop(out.data(), out.size(), bd_w_, bd_h_, arena_, *img, &why) == ArtStatus::Ok)
+            return Draw::Ok;
+        if (!failed("not decoded"))
+            return Draw::None;
+    }
+    return Draw::None;
 }
 
 void ArtService::backdrop(uint64_t key, uint32_t crc, uint64_t keep)
@@ -2148,18 +2415,20 @@ void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc)
     BackdropDone d;
     d.key = key;
     d.crc = crc;
-    std::vector<uint8_t> b;
-    std::string why;
     int64_t t0 = timing_ns();
-    errno = 0;
-    if (artists_ && key && read_file(store_.image_path(key), b, kArtArena)) {
-        bd_decoded_++;
-        d.ok = decode_backdrop(b.data(), b.size(), bd_w_, bd_h_, arena_, d.img, &why) ==
-               ArtStatus::Ok;
+    if (artists_ && key) {
+        Draw r = draw_backdrop(key, true, &d.img);
+        if (r == Draw::Cut) {
+            std::lock_guard<std::mutex> l(mu_);
+            if (cut_why_ != CutWhy::Want && bd_want_ == key && !bd_pending_) {
+                bd_pending_ = true;
+                bd_yield_ = cut_why_ == CutWhy::Arena;
+            }
+            return;
+        }
+        d.ok = r == Draw::Ok;
         if (!d.ok)
-            fprintf(stderr, "funeos: backdrop %016llx: %s\n", (unsigned long long)key, why.c_str());
-    } else if (artists_ && key && errno == ENOENT && store_.drop(key)) {
-        publish_keys();
+            d.img = Backdrop{};
     }
     if (d.ok)
         store_.touch(key, (int64_t)time(nullptr));
@@ -2203,6 +2472,10 @@ void ArtService::set_card_id(const std::string& id)
     card_id_ = id;
     card_id_gen_++;
     card_known_ = false;
+    renders_.clear();
+    failed_clear_ = !sync_;
+    if (sync_)
+        store_.clear_failed();
 }
 
 bool ArtService::card(uint32_t& free_mib, uint32_t& total_mib)
@@ -2224,7 +2497,10 @@ void ArtService::stat_card()
         opts_.on_stat();
     struct statvfs v {};
     bool ok = !card_root_.empty() && statvfs(card_root_.c_str(), &v) == 0;
+    int64_t af = artists_ && !store_.sources().empty() ? art_free() : -1;
     std::lock_guard<std::mutex> l(mu_);
+    if (af >= 0 && (uint64_t)af < kArtReserve)
+        floor_due_ = true;
     if (gen != card_id_gen_)
         return;
     card_known_ = ok;
@@ -2500,6 +2776,7 @@ void ArtService::run()
         std::lock_guard<std::mutex> l(mu_);
         reindex_ = reindex_ || artists_;
         clear_ = clear_ || artists_;
+        sweep_due_ = artists_;
     }
     int64_t mark = 0;
     for (;;) {
@@ -2514,9 +2791,9 @@ void ArtService::run()
         GetJob gj;
         UpdJob uj;
         bool sweep = false;
-        uint64_t bk = 0;
+        uint64_t bk = 0, rk = 0;
         uint32_t bc = 0;
-        int task = 0;
+        int task = 0, low = 0;
         bool read = false, fill = false, clear = false;
         ArtistKeys pk;
         if (hits_.n || misses_.n || fails_.n)
@@ -2531,7 +2808,8 @@ void ArtService::run()
                 return quit_ || dir_pending_ || (held_ && ack_.load() != gen_.load()) ||
                        ((!jobs_.empty() || !reads_.empty() || (writable_ && !fills_.empty()) || !pushes_.empty() ||
                          bd_pending_ || bd_keep_ || reindex_ || prune_due_ || stat_due_ || !lrcs_.empty() ||
-                         !gets_.empty() || !upds_.empty() || upd_sweep_ || (artists_ && store_.walking())) &&
+                         !gets_.empty() || !upds_.empty() || upd_sweep_ || (artists_ && store_.walking()) ||
+                         (writable_ && (!renders_.empty() || floor_due_ || sweep_due_))) &&
                         !held_);
             };
             bool idle = false;
@@ -2547,6 +2825,10 @@ void ArtService::run()
                 break;
             if (dir_pending_)
                 apply_dir();
+            if (failed_clear_) {
+                failed_clear_ = false;
+                store_.clear_failed();
+            }
             if (held_ && ack_.load() != gen_.load()) {
                 uint32_t g = gen_.load();
                 bool release = !gone_;
@@ -2626,10 +2908,10 @@ void ArtService::run()
                 gj = std::move(gets_.front());
                 gets_.pop_front();
                 task = 6;
-            } else if (bd_pending_) {
+            } else if (bd_pending_ && !(bd_yield_ && (!jobs_.empty() || !reads_.empty()))) {
                 bk = bd_want_;
                 bc = bd_want_crc_;
-                bd_pending_ = false;
+                bd_pending_ = bd_yield_ = false;
                 task = 3;
             } else if (bd_keep_) {
                 bk = bd_keep_;
@@ -2649,6 +2931,14 @@ void ArtService::run()
                     j = std::move(fills_.front());
                     fills_.pop_front();
                     fill = true;
+                } else if (writable_ && !renders_.empty()) {
+                    rk = renders_.front();
+                    renders_.pop_front();
+                    low = 1;
+                } else if (writable_ && floor_due_ && !walking) {
+                    low = 2;
+                } else if (writable_ && sweep_due_) {
+                    low = 3;
                 } else {
                     continue;
                 }
@@ -2719,6 +3009,45 @@ void ArtService::run()
         }
         if (task) {
             wake();
+            continue;
+        }
+        if (low == 1) {
+            Draw r = draw_backdrop(rk, false, nullptr);
+            {
+                std::lock_guard<std::mutex> l(mu_);
+                if (r == Draw::Cut) {
+                    if (cut_why_ != CutWhy::Key)
+                        renders_.push_back(rk);
+                } else {
+                    renders_done_++;
+                    if (rendered_ && rk == bd_want_)
+                        bd_pending_ = true;
+                }
+            }
+            wake();
+            continue;
+        }
+        if (low == 2) {
+            int64_t free = art_free();
+            uint64_t freed = 0;
+            uint32_t n = 0;
+            uint64_t gone = 0;
+            bool more = free >= 0 && (uint64_t)free < kArtReserve &&
+                        store_.floor_step(store_.pushing_key(), freed, n, &gone);
+            if (more)
+                publish_keys();
+            std::lock_guard<std::mutex> l(mu_);
+            if (gone)
+                renders_.erase(std::remove(renders_.begin(), renders_.end(), gone), renders_.end());
+            if (more && art_free_ >= 0)
+                art_free_ += (int64_t)freed;
+            floor_due_ = more;
+            continue;
+        }
+        if (low == 3) {
+            bool more = store_.sweep_step();
+            std::lock_guard<std::mutex> l(mu_);
+            sweep_due_ = more;
             continue;
         }
         if (!read) {

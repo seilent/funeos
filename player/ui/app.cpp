@@ -7935,6 +7935,8 @@ void App::backdrop_tick(int64_t now)
     }
     if (!bd_src_)
         return;
+    bool phone = phone_track();
+    bd_src_->set_bt_playing((phone || bt_sending_) && (phone ? phone_view_.playing() : player_ && player_->playing()));
     bd_dirty_ = bd_src_->take_keys(bd_keys_) || bd_dirty_ || prefs().artist_photo != bd_on_;
     bd_on_ = prefs().artist_photo;
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;

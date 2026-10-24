@@ -4,13 +4,19 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <sys/statvfs.h>
 #include <utility>
 #include <vector>
+
+#include "arena.h"
+#include "render.h"
 
 namespace fd {
 
 constexpr size_t kArtMetaBytes = 256, kIndexCap = 4u << 20, kIndexEntries = 65536;
 constexpr uint8_t kOriginLibrary = 1, kOriginPhone = 2;
+constexpr uint32_t kSrcMaxBytes = 4u << 20;
+constexpr int64_t kTouchFrom = 1735689600;
 
 struct ArtistKeys {
     std::vector<uint64_t> keep, old;
@@ -22,8 +28,9 @@ struct ImgHead {
     std::string name, mbid, source, credit;
     uint32_t total = 0, crc = 0;
     int w = 0, h = 0;
-    bool wrong = false;
+    bool wrong = false, full = false;
     uint8_t origin = 0;
+    uint16_t fx = kNoFocus, fy = kNoFocus;
 };
 
 struct ArtistEntry {
@@ -33,6 +40,11 @@ struct ArtistEntry {
     int64_t mtime = 0;
     bool wrong = false;
     uint8_t origin = 0;
+    uint16_t fx = kNoFocus, fy = kNoFocus;
+    uint32_t art_crc = 0, art_size = 0;
+    bool aside = false;
+    bool full = false, drawn = true, held = false;
+    uint32_t held_crc = 0;
 };
 
 uint64_t artist_key(std::string_view name);
@@ -46,52 +58,79 @@ struct ArtOptions {
     std::function<void()> on_walk;
     std::function<void()> on_decode;
     std::function<void()> on_stat;
+    std::function<void()> on_render;
     std::function<uint64_t(const std::string&)> file_size;
+    std::function<int(const std::string&, struct statvfs&)> fs_stat;
+    std::function<bool(const std::string&)> card_mount;
 };
 
 enum class Rebuild { Complete, Cut, Incomplete };
 
-std::vector<uint8_t> index_bytes(const std::vector<ArtistEntry>& entries);
-bool parse_index(const std::vector<uint8_t>& b, std::vector<ArtistEntry>& out);
+std::vector<uint8_t> index_bytes(const std::vector<ArtistEntry>& entries, bool src = false);
+bool parse_index(const std::vector<uint8_t>& b, std::vector<ArtistEntry>& out, bool src = false);
+std::string info_bytes(const ArtistEntry& e, bool src = false);
+bool parse_info(const std::vector<uint8_t>& b, ArtistEntry& e, bool src = false);
+
+using PushGate = std::function<PushCode(uint64_t key, uint64_t need)>;
 
 class ArtistStore {
 public:
     ~ArtistStore() { close(); }
-    void open(const std::string& art, int w, int h, uint32_t chunk, uint32_t max_bytes, uint64_t cap);
+    void open(const std::string& art, int w, int h, uint32_t chunk, uint32_t max_bytes, uint64_t cap,
+              uint32_t src_max = kSrcMaxBytes);
     Rebuild reset(const std::atomic<bool>* stop = nullptr, const ArtOptions* o = nullptr);
     void close();
     void clear();
     const std::string& error() const { return error_; }
-    PushCode begin(const ImgHead& h, uint32_t& offset, uint32_t& prefix_crc);
+    PushCode begin(const ImgHead& h, uint32_t& offset, uint32_t& prefix_crc, const PushGate* gate = nullptr);
     PushCode data(uint32_t offset, const uint8_t* p, size_t n);
     PushCode end(uint32_t crc);
     bool remove(const std::string& name);
     bool tag(const std::string& name, uint8_t bits);
     uint8_t origin(uint64_t key) const;
     std::vector<ArtistEntry> listed() const;
+    ArtistEntry drawn(uint64_t key, std::string* path = nullptr) const;
+    const ArtistEntry* source(uint64_t key) const;
+    bool shows_source(uint64_t key) const;
+    bool demoted(const ArtistEntry& src) const;
+    void set_failed(uint64_t key, uint32_t crc);
+    bool failed(uint64_t key, uint32_t crc) const;
+    void clear_failed() { failed_.clear(); }
+    uint64_t take_stored();
+    bool pushing_full() const;
+    bool floor_step(uint64_t keep, uint64_t& freed, uint32_t& unlinks, uint64_t* gone = nullptr);
+    bool sweep_step();
+    std::string render_path(const ArtistEntry& drawn) const;
+    bool write_render(const ArtistEntry& drawn, const std::vector<uint8_t>& b);
+    void drop_renders(uint64_t key, const uint32_t* crc = nullptr);
+    std::string source_path(uint64_t key) const;
+    const std::vector<ArtistEntry>& sources() const { return sources_; }
+    uint64_t src_bytes() const;
     uint32_t prune(const std::vector<uint64_t>& keep, const std::vector<uint64_t>& old, uint64_t& bytes);
     bool origins_dirty() const { return origins_dirty_; }
     bool origins_due() const { return origins_dirty_ && !origins_failed_; }
     bool flush_origins();
     bool load_index();
     bool flush_index();
-    bool index_dirty() const { return index_dirty_; }
-    bool index_due() const { return index_dirty_ && !index_failed_; }
+    bool index_dirty() const { return index_dirty_ || src_dirty_; }
+    bool index_due() const { return (index_dirty_ || src_dirty_) && !index_failed_; }
     std::string index_path() const;
+    std::string source_index_path() const;
     bool start_walk(const std::atomic<bool>* stop);
     bool walk_begin(const std::atomic<bool>* stop);
     bool walk_step(const std::atomic<bool>* stop, const ArtOptions* o);
     Rebuild walk_end(const std::atomic<bool>* stop);
     void walk_stop();
     bool walking() const { return walking_; }
-    bool trusted() const { return trusted_; }
+    bool trusted() const { return trusted_ && src_trusted_; }
     bool drop(uint64_t key);
     void touch(uint64_t key, int64_t now_s);
     bool pushing() const { return cur_ != 0; }
+    uint64_t pushing_key() const { return cur_; }
     const std::vector<ArtistEntry>& entries() const { return entries_; }
     std::vector<std::pair<uint64_t, uint32_t>> keys() const;
     std::string image_path(uint64_t key) const;
-    std::string part_path(uint64_t key) const;
+    std::string part_path(uint64_t key, bool full = false) const;
     uint64_t bytes() const;
     uint64_t cap() const { return cap_; }
 
@@ -99,15 +138,23 @@ private:
     struct Part {
         uint64_t key = 0, seq = 0;
         ImgHead head;
-        uint32_t len = 0, crc = 0;
+        uint32_t len = 0, crc = 0, scan = 0;
+        bool sof = false;
     };
 
     void fail(int e, const std::string& path);
-    Part* part(uint64_t key);
-    void drop_part(uint64_t key);
+    Part* part(uint64_t key, bool full);
+    void drop_part(uint64_t key, bool full);
     void evict(uint64_t keep);
     bool cut(Part& p, uint32_t len);
     bool write_info(const ArtistEntry& e);
+    bool write_src_info(const ArtistEntry& e);
+    PushCode end_source(Part& p);
+    PushCode sof_scan(Part& p);
+    void set_aside(uint64_t key);
+    void drop_source(uint64_t key);
+    bool flush_sources();
+    void heal_origins();
     void add_origin(uint64_t key, uint8_t bits);
     void drop_origin(uint64_t key);
     void load_origins(bool all = false);
@@ -115,10 +162,15 @@ private:
     std::string art_;
     int w_ = 0, h_ = 0;
     uint32_t chunk_ = 1, max_ = 0;
-    uint64_t cap_ = 0, seq_ = 0, cur_ = 0;
+    uint64_t cap_ = 0, seq_ = 0, cur_ = 0, stored_ = 0;
+    uint32_t src_max_ = kSrcMaxBytes;
+    bool cur_full_ = false;
     int fd_ = -1;
+    Arena hdr_;
     std::vector<Part> parts_;
-    std::vector<ArtistEntry> entries_;
+    std::vector<ArtistEntry> entries_, sources_, found_src_;
+    std::vector<std::pair<uint64_t, uint32_t>> failed_;
+    bool src_dirty_ = false, src_trusted_ = true;
     std::vector<std::pair<uint64_t, uint8_t>> origins_;
     bool origins_dirty_ = false, origins_failed_ = false;
     bool index_dirty_ = false, index_failed_ = false, walking_ = false, walk_cut_ = false, trusted_ = false;

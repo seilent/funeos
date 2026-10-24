@@ -339,9 +339,9 @@ tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/b
     tools/ptbench.cpp
     gfx/fblogo.cpp)
 if [[ $board == a105 ]]; then
-    lib+=(gfx/drm.cpp sys/abdata.cpp sys/gpt.cpp sys/setup.cpp ui/setuppage.cpp)
-    tests+=(tests/drm_test.cpp tests/ab_test.cpp tests/gpt_test.cpp tests/setup_test.cpp)
-    tools+=(tools/drmprobe.cpp tools/abrefill.cpp)
+    lib+=(gfx/drm.cpp gfx/kernels.cpp sys/abdata.cpp sys/gpt.cpp sys/setup.cpp ui/setuppage.cpp)
+    tests+=(tests/drm_test.cpp tests/ab_test.cpp tests/kernels_test.cpp tests/gpt_test.cpp tests/setup_test.cpp)
+    tools+=(tools/drmprobe.cpp tools/abrefill.cpp tools/kernbench.cpp)
     mkdir -p "$out/gen"
     awk '$2 == "part" { printf "    {\"%s\", \"%s\", %s, %s},\n", $1, $3, $4, $5 }' "$repo/build/a105/stock.txt" \
         > "$out/gen/a105-stock.inc.tmp"
@@ -591,6 +591,8 @@ compile() {
         "$ob"/gfx_{canvas,present,drm}.cpp.o -lpthread
     [[ $board == a105 ]] && pool binary "$dir/funeos-abrefill" "$cxx" "$@" "$ob/tools_abrefill.cpp.o" "$ob"/sys_abdata.cpp.o \
         "$ob"/lib_util.cpp.o
+    [[ $board == a105 ]] && pool binary "$dir/funeos-kernbench" "$cxx" "$@" "$ob/tools_kernbench.cpp.o" \
+        "$ob"/gfx_{canvas,compose,kernels,warp}.cpp.o "$ob/core_curves.cpp.o"
     if ((net)); then
         pool binary "$dir/funeos-svcprobe" "$cxx" "$@" "$ob/tools_svcprobe.cpp.o"
         local eqo
@@ -667,7 +669,7 @@ build_dev() {
         "$d/funeos-fwsig" \
         "$d/funeos-flipprobe" "$d/funeos-tornprobe" "$d/funeos-wdt" "$d/funeos-render" \
         "$d/funeos-ptbench"
-    [[ $board == a105 ]] && "$bin/$tc_host-strip" "$d/funeos-drmprobe" "$d/funeos-abrefill"
+    [[ $board == a105 ]] && "$bin/$tc_host-strip" "$d/funeos-drmprobe" "$d/funeos-abrefill" "$d/funeos-kernbench"
     ((net)) && "$bin/$tc_host-strip" "$d/funeos-svcprobe" "$d/funeos-svcexe" "$d/funeos-svcdemo" \
         "$d/funeos-tidal"
     local outs

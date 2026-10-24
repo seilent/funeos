@@ -1,0 +1,554 @@
+#include "bgal.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <cmath>
+#include <cstdarg>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <csignal>
+#include <cstring>
+#include <ctime>
+#include <dirent.h>
+#include <elf.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <sched.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/sysinfo.h>
+#include <sys/time.h>
+#include <unistd.h>
+
+namespace bgal {
+
+namespace {
+
+char g_err[256];
+
+bool g_dbg = false;
+void dbg(const char* fmt, ...)
+{
+    if (!g_dbg)
+        return;
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+    fputc('\n', stderr);
+    fflush(stderr);
+}
+
+void set_err(const char* fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(g_err, sizeof g_err, fmt, ap);
+    va_end(ap);
+}
+
+constexpr uint32_t kDtAndroidRela = 0x60000011;
+constexpr uint32_t kDtAndroidRelaSz = 0x60000012;
+
+struct Image {
+    uint8_t* base = nullptr;
+    size_t span = 0;
+    Elf64_Sym* sym = nullptr;
+    const char* str = nullptr;
+    size_t sym_count = 0;
+    const char* name = nullptr;
+};
+
+Image g_gal, g_g2d;
+
+void* find_export(const Image& im, const char* name)
+{
+    for (size_t i = 0; i < im.sym_count; i++) {
+        const Elf64_Sym& s = im.sym[i];
+        if (s.st_shndx == SHN_UNDEF)
+            continue;
+        if (strcmp(im.str + s.st_name, name) == 0)
+            return im.base + s.st_value;
+    }
+    return nullptr;
+}
+
+void* shim_lookup(const char* name);
+
+void* resolve(const char* name)
+{
+    if (void* p = find_export(g_gal, name))
+        return p;
+    if (g_g2d.base)
+        if (void* p = find_export(g_g2d, name))
+            return p;
+    return shim_lookup(name);
+}
+
+int64_t sleb128(const uint8_t*& p)
+{
+    int64_t r = 0;
+    int s = 0;
+    uint8_t b;
+    do {
+        b = *p++;
+        r |= (int64_t)(b & 0x7f) << s;
+        s += 7;
+    } while (b & 0x80);
+    if (s < 64 && (b & 0x40))
+        r |= (int64_t)(~0ull << s);
+    return r;
+}
+
+bool apply_rela(const Image& im, const Elf64_Rela* r, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        uint64_t* where = (uint64_t*)(im.base + r[i].r_offset);
+        uint32_t type = ELF64_R_TYPE(r[i].r_info);
+        uint32_t symx = ELF64_R_SYM(r[i].r_info);
+        switch (type) {
+        case R_AARCH64_RELATIVE:
+            *where = (uint64_t)im.base + r[i].r_addend;
+            break;
+        case R_AARCH64_GLOB_DAT:
+        case R_AARCH64_JUMP_SLOT:
+        case R_AARCH64_ABS64: {
+            const char* nm = im.str + im.sym[symx].st_name;
+            void* v = im.sym[symx].st_shndx != SHN_UNDEF ? im.base + im.sym[symx].st_value : resolve(nm);
+            if (!v) {
+                set_err("%s: unresolved %s", im.name, nm);
+                return false;
+            }
+            *where = (uint64_t)v + r[i].r_addend;
+            break;
+        }
+        default:
+            set_err("%s: reloc type %u", im.name, type);
+            return false;
+        }
+    }
+    return true;
+}
+
+bool apply_packed(const Image& im, const uint8_t* p, size_t sz, uint64_t relacount)
+{
+    const uint8_t* end = p + sz;
+    if (sz < 4 || memcmp(p, "APS2", 4) != 0) {
+        set_err("%s: bad APS2 magic", im.name);
+        return false;
+    }
+    p += 4;
+    int64_t total = sleb128(p);
+    int64_t offset = sleb128(p);
+    int64_t addend = 0;
+    int64_t done = 0;
+    while (done < total && p < end) {
+        int64_t group_size = sleb128(p);
+        int64_t group_flags = sleb128(p);
+        bool by_info = group_flags & 1;
+        bool by_offset = group_flags & 2;
+        bool by_addend = group_flags & 4;
+        bool has_addend = group_flags & 8;
+        int64_t group_offset_delta = by_offset ? sleb128(p) : 0;
+        int64_t group_info = by_info ? sleb128(p) : 0;
+        if (has_addend && by_addend)
+            addend += sleb128(p);
+        for (int64_t i = 0; i < group_size; i++) {
+            offset += by_offset ? group_offset_delta : sleb128(p);
+            int64_t info = by_info ? group_info : sleb128(p);
+            if (has_addend) {
+                if (!by_addend)
+                    addend += sleb128(p);
+            } else {
+                addend = 0;
+            }
+            Elf64_Rela rr;
+            rr.r_offset = offset;
+            rr.r_info = info;
+            rr.r_addend = addend;
+            if (!apply_rela(im, &rr, 1))
+                return false;
+        }
+        done += group_size;
+    }
+    if (done != total || done != (int64_t)relacount) {
+        set_err("%s: APS2 count %lld want %lld/%llu", im.name, (long long)done, (long long)total,
+                (unsigned long long)relacount);
+        return false;
+    }
+    return true;
+}
+
+bool map_image(const char* path, Image& im)
+{
+    im.name = strrchr(path, '/') ? strrchr(path, '/') + 1 : path;
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        set_err("open %s", path);
+        return false;
+    }
+    struct stat st;
+    fstat(fd, &st);
+    uint8_t* hdrmap = (uint8_t*)mmap(nullptr, st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    if (hdrmap == MAP_FAILED) {
+        set_err("mmap hdr %s", path);
+        close(fd);
+        return false;
+    }
+    const Elf64_Ehdr* eh = (const Elf64_Ehdr*)hdrmap;
+    const Elf64_Phdr* ph = (const Elf64_Phdr*)(hdrmap + eh->e_phoff);
+
+    uint64_t lo = ~0ull, hi = 0;
+    for (int i = 0; i < eh->e_phnum; i++)
+        if (ph[i].p_type == PT_LOAD) {
+            lo = std::min<uint64_t>(lo, ph[i].p_vaddr & ~0xfffull);
+            hi = std::max<uint64_t>(hi, (ph[i].p_vaddr + ph[i].p_memsz + 0xfff) & ~0xfffull);
+        }
+    im.span = hi - lo;
+    uint8_t* region = (uint8_t*)mmap(nullptr, im.span, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (region == MAP_FAILED) {
+        set_err("reserve %s", path);
+        munmap(hdrmap, st.st_size);
+        close(fd);
+        return false;
+    }
+    im.base = region - lo;
+
+    for (int i = 0; i < eh->e_phnum; i++) {
+        const Elf64_Phdr& p = ph[i];
+        if (p.p_type != PT_LOAD)
+            continue;
+        uint64_t vstart = p.p_vaddr & ~0xfffull;
+        uint64_t foff = p.p_offset & ~0xfffull;
+        uint64_t fend = p.p_offset + p.p_filesz;
+        uint64_t file_pages_end = (fend + 0xfff) & ~0xfffull;
+        int prot = (p.p_flags & PF_R ? PROT_READ : 0) | (p.p_flags & PF_W ? PROT_WRITE : 0) |
+            (p.p_flags & PF_X ? PROT_EXEC : 0);
+        void* seg = mmap(im.base + vstart, file_pages_end - foff, prot | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fd, foff);
+        if (seg == MAP_FAILED) {
+            set_err("map seg %s", path);
+            munmap(hdrmap, st.st_size);
+            close(fd);
+            return false;
+        }
+        uint64_t bss = p.p_vaddr + p.p_filesz;
+        uint64_t bss_end = p.p_vaddr + p.p_memsz;
+        uint64_t page_fill_end = (bss + 0xfff) & ~0xfffull;
+        if (bss_end > bss)
+            memset(im.base + bss, 0, std::min(page_fill_end, bss_end) - bss);
+        if (bss_end > page_fill_end)
+            mmap(im.base + page_fill_end, bss_end - page_fill_end, prot | PROT_WRITE,
+                 MAP_PRIVATE | MAP_FIXED | MAP_ANONYMOUS, -1, 0);
+    }
+
+    const Elf64_Dyn* dyn = nullptr;
+    for (int i = 0; i < eh->e_phnum; i++)
+        if (ph[i].p_type == PT_DYNAMIC)
+            dyn = (const Elf64_Dyn*)(im.base + ph[i].p_vaddr);
+
+    const Elf64_Rela* jmprel = nullptr;
+    size_t pltrelsz = 0;
+    const Elf64_Rela* rela = nullptr;
+    size_t relasz = 0;
+    const uint8_t* android = nullptr;
+    size_t androidsz = 0;
+    uint64_t relacount = 0;
+    for (const Elf64_Dyn* d = dyn; d && d->d_tag != DT_NULL; d++) {
+        switch (d->d_tag) {
+        case DT_SYMTAB: im.sym = (Elf64_Sym*)(im.base + d->d_un.d_ptr); break;
+        case DT_STRTAB: im.str = (const char*)(im.base + d->d_un.d_ptr); break;
+        case DT_STRSZ: break;
+        case DT_JMPREL: jmprel = (Elf64_Rela*)(im.base + d->d_un.d_ptr); break;
+        case DT_PLTRELSZ: pltrelsz = d->d_un.d_val; break;
+        case DT_RELA: rela = (Elf64_Rela*)(im.base + d->d_un.d_ptr); break;
+        case DT_RELASZ: relasz = d->d_un.d_val; break;
+        case DT_RELACOUNT: relacount = d->d_un.d_val; break;
+        case kDtAndroidRela: android = (const uint8_t*)(im.base + d->d_un.d_ptr); break;
+        case kDtAndroidRelaSz: androidsz = d->d_un.d_val; break;
+        }
+    }
+    if (im.sym && im.str)
+        im.sym_count = (size_t)((uint8_t*)im.str - (uint8_t*)im.sym) / sizeof(Elf64_Sym);
+
+    dbg("%s: base=%p span=%zx sym=%p str=%p count=%zu android=%p/%zx plt=%p/%zu", im.name, im.base, im.span,
+        (void*)im.sym, (void*)im.str, im.sym_count, (void*)android, androidsz, (void*)jmprel, pltrelsz);
+    bool ok = true;
+    if (android && androidsz) {
+        dbg("%s: applying packed", im.name);
+        ok = apply_packed(im, android, androidsz, relacount);
+    }
+    if (ok && rela && relasz) {
+        dbg("%s: applying rela", im.name);
+        ok = apply_rela(im, rela, relasz / sizeof(Elf64_Rela));
+    }
+    if (ok && jmprel && pltrelsz) {
+        dbg("%s: applying plt", im.name);
+        ok = apply_rela(im, jmprel, pltrelsz / sizeof(Elf64_Rela));
+    }
+    dbg("%s: relocs done ok=%d", im.name, ok);
+
+    if (ok)
+        for (int i = 0; i < eh->e_phnum; i++) {
+            const Elf64_Phdr& p = ph[i];
+            if (p.p_type != PT_LOAD || (p.p_flags & PF_W))
+                continue;
+            int prot = (p.p_flags & PF_R ? PROT_READ : 0) | (p.p_flags & PF_X ? PROT_EXEC : 0);
+            mprotect(im.base + (p.p_vaddr & ~0xfffull),
+                     ((p.p_vaddr + p.p_filesz + 0xfff) & ~0xfffull) - (p.p_vaddr & ~0xfffull), prot);
+        }
+
+    munmap(hdrmap, st.st_size);
+    close(fd);
+    return ok;
+}
+
+}
+
+bool load(const char* gal_path, const char* g2d_path, G2dApi* api)
+{
+    g_dbg = getenv("BGAL_DEBUG") != nullptr;
+    dbg("load gal=%s", gal_path);
+    if (!map_image(gal_path, g_gal))
+        return false;
+    dbg("load g2d=%s", g2d_path);
+    if (!map_image(g2d_path, g_g2d))
+        return false;
+    dbg("both mapped, binding");
+
+    struct {
+        void (**fp)();
+        const char* name;
+    } binds[] = {
+        {(void (**)())&api->open, "g2d_open"},
+        {(void (**)())&api->close, "g2d_close"},
+        {(void (**)())&api->make_current, "g2d_make_current"},
+        {(void (**)())&api->clear, "g2d_clear"},
+        {(void (**)())&api->blit, "g2d_blit"},
+        {(void (**)())&api->blit_ex, "g2d_blitEx"},
+        {(void (**)())&api->finish, "g2d_finish"},
+        {(void (**)())&api->flush, "g2d_flush"},
+        {(void (**)())&api->alloc, "g2d_alloc"},
+        {(void (**)())&api->free, "g2d_free"},
+        {(void (**)())&api->cache_op, "g2d_cache_op"},
+    };
+    for (auto& b : binds) {
+        void* v = find_export(g_g2d, b.name);
+        if (!v)
+            v = find_export(g_gal, b.name);
+        *b.fp = (void (*)())v;
+        if (!v)
+            set_err("missing %s", b.name);
+    }
+    return api->open && api->clear && api->alloc && api->finish;
+}
+
+void* sym(const char* name)
+{
+    if (void* p = find_export(g_g2d, name))
+        return p;
+    return find_export(g_gal, name);
+}
+
+const char* last_error() { return g_err; }
+
+namespace {
+
+__thread uint64_t g_tls_pad[16];
+
+int sh_property_get(const char* key, char* value, const char* dflt)
+{
+    (void)key;
+    const char* s = dflt ? dflt : "";
+    size_t n = strlen(s);
+    memcpy(value, s, n + 1);
+    return (int)n;
+}
+
+int sh_android_log_write(int, const char*, const char*) { return 0; }
+int sh_android_log_print(int, const char*, const char*, ...) { return 0; }
+int sh_sigaction(int, const void*, void*) { return 0; }
+int sh_register_atfork(void (*)(), void (*)(), void (*)(), void*) { return 0; }
+int sh_cxa_atexit(void (*)(void*), void*, void*) { return 0; }
+void sh_cxa_finalize(void*) {}
+int* sh_errno() { return &errno; }
+pid_t sh_gettid() { return (pid_t)syscall(SYS_gettid); }
+
+void* sh_dlopen(const char* name, int)
+{
+    if (name && strstr(name, "libGAL"))
+        return &g_gal;
+    if (name && strstr(name, "libg2d"))
+        return &g_g2d;
+    return nullptr;
+}
+void* sh_dlsym(void*, const char* name)
+{
+    if (void* p = find_export(g_gal, name))
+        return p;
+    if (g_g2d.base)
+        if (void* p = find_export(g_g2d, name))
+            return p;
+    return nullptr;
+}
+int sh_dlclose(void*) { return 0; }
+
+int sh_sync_wait(int fd, int timeout)
+{
+    struct pollfd pfd = {fd, POLLIN, 0};
+    int r = poll(&pfd, 1, timeout);
+    return r > 0 ? 0 : -1;
+}
+
+void* sh_memcpy_chk(void* d, const void* s, size_t n, size_t) { return memcpy(d, s, n); }
+void* sh_memset_chk(void* d, int c, size_t n, size_t) { return memset(d, c, n); }
+char* sh_strcat_chk(char* d, const char* s, size_t) { return strcat(d, s); }
+size_t sh_strlen_chk(const char* s, size_t) { return strlen(s); }
+int sh_vsnprintf_chk(char* d, size_t n, int, size_t, const char* fmt, va_list ap)
+{
+    return vsnprintf(d, n, fmt, ap);
+}
+ssize_t sh_read_chk(int fd, void* buf, size_t n, size_t) { return read(fd, buf, n); }
+int sh_open_2(const char* path, int flags) { return open(path, flags); }
+void sh_fd_set_chk(int fd, fd_set* set, size_t) { FD_SET(fd, set); }
+char* sh_strchr(const char* s, int c) { return (char*)strchr(s, c); }
+char* sh_strrchr(const char* s, int c) { return (char*)strrchr(s, c); }
+char* sh_strstr(const char* s, const char* n) { return (char*)strstr(s, n); }
+
+int sh_net_fail() { return -1; }
+void* sh_null() { return nullptr; }
+
+struct Entry {
+    const char* name;
+    void* fn;
+};
+
+const Entry kShim[] = {
+    {"malloc", (void*)(void* (*)(size_t))malloc},
+    {"free", (void*)(void (*)(void*))free},
+    {"memcpy", (void*)(void* (*)(void*, const void*, size_t))memcpy},
+    {"memset", (void*)(void* (*)(void*, int, size_t))memset},
+    {"memcmp", (void*)(int (*)(const void*, const void*, size_t))memcmp},
+    {"strcmp", (void*)(int (*)(const char*, const char*))strcmp},
+    {"strncmp", (void*)strncmp},
+    {"strcpy", (void*)(char* (*)(char*, const char*))strcpy},
+    {"strncpy", (void*)strncpy},
+    {"strlen", (void*)(size_t(*)(const char*))strlen},
+    {"strchr", (void*)sh_strchr},
+    {"strrchr", (void*)sh_strrchr},
+    {"strstr", (void*)sh_strstr},
+    {"strerror", (void*)strerror},
+    {"strtok_r", (void*)strtok_r},
+    {"atoi", (void*)atoi},
+    {"atof", (void*)atof},
+    {"sscanf", (void*)sscanf},
+    {"fscanf", (void*)fscanf},
+    {"fopen", (void*)fopen},
+    {"fclose", (void*)fclose},
+    {"fread", (void*)fread},
+    {"fwrite", (void*)fwrite},
+    {"fputs", (void*)fputs},
+    {"fflush", (void*)fflush},
+    {"fseek", (void*)fseek},
+    {"ftell", (void*)ftell},
+    {"getcwd", (void*)getcwd},
+    {"exit", (void*)exit},
+    {"usleep", (void*)usleep},
+    {"close", (void*)close},
+    {"read", (void*)read},
+    {"lseek", (void*)lseek},
+    {"dup", (void*)dup},
+    {"ioctl", (void*)(int (*)(int, unsigned long, ...))ioctl},
+    {"opendir", (void*)opendir},
+    {"closedir", (void*)closedir},
+    {"readdir", (void*)readdir},
+    {"rewinddir", (void*)rewinddir},
+    {"stat", (void*)(int (*)(const char*, struct stat*))stat},
+    {"gettimeofday", (void*)gettimeofday},
+    {"clock_gettime", (void*)clock_gettime},
+    {"clock_getres", (void*)clock_getres},
+    {"getpid", (void*)getpid},
+    {"getrusage", (void*)getrusage},
+    {"sysinfo", (void*)sysinfo},
+    {"raise", (void*)raise},
+    {"signal", (void*)signal},
+    {"select", (void*)select},
+    {"exp", (void*)(double (*)(double))exp},
+    {"exp2", (void*)(double (*)(double))exp2},
+    {"exp2f", (void*)(float (*)(float))exp2f},
+    {"logf", (void*)(float (*)(float))logf},
+    {"powf", (void*)(float (*)(float, float))powf},
+    {"sinf", (void*)(float (*)(float))sinf},
+    {"sqrtf", (void*)(float (*)(float))sqrtf},
+    {"ldexpf", (void*)(float (*)(float, int))ldexpf},
+    {"pthread_create", (void*)pthread_create},
+    {"pthread_join", (void*)pthread_join},
+    {"pthread_self", (void*)pthread_self},
+    {"pthread_once", (void*)pthread_once},
+    {"pthread_key_create", (void*)pthread_key_create},
+    {"pthread_key_delete", (void*)pthread_key_delete},
+    {"pthread_getspecific", (void*)pthread_getspecific},
+    {"pthread_setspecific", (void*)pthread_setspecific},
+    {"pthread_mutex_init", (void*)pthread_mutex_init},
+    {"pthread_mutex_destroy", (void*)pthread_mutex_destroy},
+    {"pthread_mutex_lock", (void*)pthread_mutex_lock},
+    {"pthread_mutex_trylock", (void*)pthread_mutex_trylock},
+    {"pthread_mutex_unlock", (void*)pthread_mutex_unlock},
+    {"pthread_mutexattr_init", (void*)pthread_mutexattr_init},
+    {"pthread_mutexattr_destroy", (void*)pthread_mutexattr_destroy},
+    {"pthread_mutexattr_settype", (void*)pthread_mutexattr_settype},
+    {"property_get", (void*)sh_property_get},
+    {"__android_log_write", (void*)sh_android_log_write},
+    {"__android_log_print", (void*)sh_android_log_print},
+    {"sigaction", (void*)sh_sigaction},
+    {"sigemptyset", (void*)sigemptyset},
+    {"__register_atfork", (void*)sh_register_atfork},
+    {"__cxa_atexit", (void*)sh_cxa_atexit},
+    {"__cxa_finalize", (void*)sh_cxa_finalize},
+    {"__errno", (void*)sh_errno},
+    {"gettid", (void*)sh_gettid},
+    {"dlopen", (void*)sh_dlopen},
+    {"dlsym", (void*)sh_dlsym},
+    {"dlclose", (void*)sh_dlclose},
+    {"sync_wait", (void*)sh_sync_wait},
+    {"__memcpy_chk", (void*)sh_memcpy_chk},
+    {"__memset_chk", (void*)sh_memset_chk},
+    {"__strcat_chk", (void*)sh_strcat_chk},
+    {"__strlen_chk", (void*)sh_strlen_chk},
+    {"__vsnprintf_chk", (void*)sh_vsnprintf_chk},
+    {"__read_chk", (void*)sh_read_chk},
+    {"__open_2", (void*)sh_open_2},
+    {"__FD_SET_chk", (void*)sh_fd_set_chk},
+    {"__stack_chk_fail", (void*)(void (*)())abort},
+    {"socket", (void*)sh_net_fail},
+    {"connect", (void*)sh_net_fail},
+    {"sendto", (void*)sh_net_fail},
+    {"getsockopt", (void*)sh_net_fail},
+    {"shutdown", (void*)sh_net_fail},
+    {"inet_addr", (void*)sh_net_fail},
+    {"gethostbyname", (void*)sh_null},
+};
+
+void* shim_lookup(const char* name)
+{
+    for (const Entry& e : kShim)
+        if (strcmp(e.name, name) == 0)
+            return e.fn;
+    set_err("no shim for %s", name);
+    return nullptr;
+}
+
+}
+
+void thread_init()
+{
+    for (uint64_t& v : g_tls_pad)
+        v = 0xdeadbeefcafef00dull;
+}
+
+}
+

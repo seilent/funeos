@@ -359,7 +359,7 @@ if [[ $board == a105 ]]; then
     lib+=(gfx/drm.cpp gfx/kernels.cpp sys/abdata.cpp sys/gpt.cpp sys/setup.cpp ui/setuppage.cpp)
     tests+=(tests/drm_test.cpp tests/ab_test.cpp tests/kernels_test.cpp tests/gpt_test.cpp tests/setup_test.cpp)
     tools+=(tools/drmprobe.cpp tools/abrefill.cpp tools/kernbench.cpp tools/gcprobe.cpp tools/gc2d.cpp
-        tools/blitbench.cpp)
+        tools/blitbench.cpp tools/galprobe.cpp gfx/bgal.cpp)
     mkdir -p "$out/gen"
     awk '$2 == "part" { printf "    {\"%s\", \"%s\", %s, %s},\n", $1, $3, $4, $5 }' "$repo/build/a105/stock.txt" \
         > "$out/gen/a105-stock.inc.tmp"
@@ -587,7 +587,7 @@ compile() {
         [[ $s == tools/blitbench.cpp ]] && extra=(-I"$pixman_dir/pixman")
         [[ $s == tests/aicopen_test.cpp ]] && extra=(-I"$cache/src/tinyalsa-2.0.0/include")
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
-        [[ $s == tools/* || $s == svc/demo/* || $s == svc/tidal/main.cpp || $s == gfx/fblogo.cpp ]] || objs+=("$o")
+        [[ $s == tools/* || $s == svc/demo/* || $s == svc/tidal/main.cpp || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp ]] || objs+=("$o")
     done
     drain
     local n=${#objs[@]} t=${#tests[@]} ob=$dir/obj
@@ -635,6 +635,8 @@ compile() {
     [[ $board == a105 ]] && pool binary "$dir/funeos-gc2d" "$cxx" "$@" "$ob/tools_gc2d.cpp.o"
     [[ $board == a105 ]] && pool binary "$dir/funeos-blitbench" "$cxx" "$@" "$ob/tools_blitbench.cpp.o" "${pobj[@]}" \
         -lpthread -lm
+    [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-galprobe" "$cxx" "$@" "$ob/tools_galprobe.cpp.o" \
+        "$ob/gfx_bgal.cpp.o" -lpthread -lm
     if ((net)); then
         pool binary "$dir/funeos-svcprobe" "$cxx" "$@" "$ob/tools_svcprobe.cpp.o"
         local eqo

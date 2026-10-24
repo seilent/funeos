@@ -1,0 +1,29 @@
+#pragma once
+
+#include <cstdint>
+
+namespace bgal {
+
+struct G2dApi {
+    int (*open)(void** handle);
+    int (*close)(void* handle);
+    int (*make_current)(void* handle, int cap);
+    int (*clear)(void* handle, void* area);
+    int (*blit)(void* handle, void* src, void* dst);
+    int (*blit_ex)(void* handle, void* src_rect, void* src, void* dst_rect, void* dst, int op);
+    int (*finish)(void* handle);
+    int (*flush)(void* handle);
+    int (*alloc)(void* buf);
+    int (*free)(void* buf);
+    int (*cache_op)(void* buf, int op);
+};
+
+bool load(const char* gal_path, const char* g2d_path, G2dApi* api);
+
+void* sym(const char* name);
+
+void thread_init();
+
+const char* last_error();
+
+}

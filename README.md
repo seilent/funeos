@@ -103,7 +103,7 @@ TempoTec V1 and Hidizs AP80:
 | Power double press | Now playing, and back |
 | Power hold 2 s | Power menu |
 
-On the AP80 the knob press is the power key, its double press opens and closes now playing. The wheel moves the focus
+On the AP80 the knob press is the play key and the play/pause key is the power key. The wheel moves the focus
 as previous and next do on the V1, and is the volume on now playing, with the screen off and while the volume overlay
 is up (clockwise louder). Previous and next switch pivots on pages with pivots and open the volume overlay elsewhere
 or when held; on now playing they are the track keys and their holds shuffle and favorite as on the V1. The in-line

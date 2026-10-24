@@ -5493,3 +5493,149 @@ dec schema_page_live 0.body.rev 2
 dec schema_page_live 0.body.pivotIndex 4
 dec schema_page_live 0.body.pivotCount 6
 act schema_page_live accept
+vec hello_bit28 app
+hex hello_bit28 2400010401000104004644435002020001000302000f00040500302e312e30050800ffffff1f00000000
+dec hello_bit28 0.len 36
+dec hello_bit28 0.type HELLO
+dec hello_bit28 0.flags 0x04
+dec hello_bit28 0.seq 1
+dec hello_bit28 0.body.magic 1346585670
+dec hello_bit28 0.body.major 1
+dec hello_bit28 0.body.minor 15
+dec hello_bit28 0.body.appVersion 0.1.0
+dec hello_bit28 0.body.features 536870911
+act hello_bit28 accept
+vec hello_reply_bit28 dev
+hex hello_reply_bit28 3e00010101000104004644435002020001000302000f00040200723105060076302e332e32060200e0010702002003080200000209020020030d0800ffffff1f
+hex hello_reply_bit28 00000000
+re hello_reply_bit28 hello
+dec hello_reply_bit28 0.len 62
+dec hello_reply_bit28 0.type HELLO
+dec hello_reply_bit28 0.flags 0x01
+dec hello_reply_bit28 0.seq 1
+dec hello_reply_bit28 0.body.magic 1346585670
+dec hello_reply_bit28 0.body.major 1
+dec hello_reply_bit28 0.body.minor 15
+dec hello_reply_bit28 0.body.board r1
+dec hello_reply_bit28 0.body.version v0.3.2
+dec hello_reply_bit28 0.body.screenW 480
+dec hello_reply_bit28 0.body.screenH 800
+dec hello_reply_bit28 0.body.backdropW 512
+dec hello_reply_bit28 0.body.backdropH 800
+dec hello_reply_bit28 0.body.features 536870911
+act hello_reply_bit28 accept
+vec img_begin_full app
+hex img_begin_full 39003004780001010000020c004b697269652048616e616e6f040400000030000504003d2c1b6a060200a00f070200b80b0c0200a4010d020036010e010001
+dec img_begin_full 0.len 57
+dec img_begin_full 0.type IMG_BEGIN
+dec img_begin_full 0.flags 0x04
+dec img_begin_full 0.seq 120
+dec img_begin_full 0.body.kind artist
+dec img_begin_full 0.body.name Kirie Hanano
+dec img_begin_full 0.body.total 3145728
+dec img_begin_full 0.body.crc 1780165693
+dec img_begin_full 0.body.w 4000
+dec img_begin_full 0.body.h 3000
+dec img_begin_full 0.body.focusX 420
+dec img_begin_full 0.body.focusY 310
+dec img_begin_full 0.body.full true
+act img_begin_full accept
+vec img_begin_full_reply dev
+hex img_begin_full_reply 0e00300178000104000000000002040000000000
+re img_begin_full_reply img_begin_full
+dec img_begin_full_reply 0.len 14
+dec img_begin_full_reply 0.type IMG_BEGIN
+dec img_begin_full_reply 0.flags 0x01
+dec img_begin_full_reply 0.seq 120
+dec img_begin_full_reply 0.body.offset 0
+dec img_begin_full_reply 0.body.crc 0
+act img_begin_full_reply accept
+vec img_begin_full_rearm_reply dev
+hex img_begin_full_rearm_reply 0e0030017800010400000030000204003d2c1b6a
+re img_begin_full_rearm_reply img_begin_full
+dec img_begin_full_rearm_reply 0.len 14
+dec img_begin_full_rearm_reply 0.type IMG_BEGIN
+dec img_begin_full_rearm_reply 0.flags 0x01
+dec img_begin_full_rearm_reply 0.seq 120
+dec img_begin_full_rearm_reply 0.body.offset 3145728
+dec img_begin_full_rearm_reply 0.body.crc 1780165693
+act img_begin_full_rearm_reply accept
+vec img_begin_full_toobig dev
+hex img_begin_full_toobig 0e003003780001010005020700746f6f20626967
+re img_begin_full_toobig img_begin_full
+dec img_begin_full_toobig 0.len 14
+dec img_begin_full_toobig 0.type IMG_BEGIN
+dec img_begin_full_toobig 0.flags 0x03
+dec img_begin_full_toobig 0.seq 120
+dec img_begin_full_toobig 0.body.code 5
+dec img_begin_full_toobig 0.body.text too big
+act img_begin_full_toobig accept
+vec img_begin_full_busy dev
+hex img_begin_full_busy 0b00300378000101000302040062757379
+re img_begin_full_busy img_begin_full
+dec img_begin_full_busy 0.len 11
+dec img_begin_full_busy 0.type IMG_BEGIN
+dec img_begin_full_busy 0.flags 0x03
+dec img_begin_full_busy 0.seq 120
+dec img_begin_full_busy 0.body.code 3
+dec img_begin_full_busy 0.body.text busy
+act img_begin_full_busy accept
+vec img_begin_full_nobit dev
+hex img_begin_full_nobit 100030037800010100020209006261642076616c7565
+re img_begin_full_nobit img_begin_full
+dec img_begin_full_nobit 0.len 16
+dec img_begin_full_nobit 0.type IMG_BEGIN
+dec img_begin_full_nobit 0.flags 0x03
+dec img_begin_full_nobit 0.seq 120
+dec img_begin_full_nobit 0.body.code 2
+dec img_begin_full_nobit 0.body.text bad value
+act img_begin_full_nobit accept
+vec img_abort_badvalue dev
+hex img_abort_badvalue 1a0036007900010c004b697269652048616e616e6f02040000ff000003010001
+dec img_abort_badvalue 0.len 26
+dec img_abort_badvalue 0.type IMG_ABORT
+dec img_abort_badvalue 0.flags 0x00
+dec img_abort_badvalue 0.seq 121
+dec img_abort_badvalue 0.body.name Kirie Hanano
+dec img_abort_badvalue 0.body.offset 65280
+dec img_abort_badvalue 0.body.code badValue
+act img_abort_badvalue accept
+vec img_abort_busy dev
+hex img_abort_busy 1a0036007a00010c004b697269652048616e616e6f02040000f00f0003010003
+dec img_abort_busy 0.len 26
+dec img_abort_busy 0.type IMG_ABORT
+dec img_abort_busy 0.flags 0x00
+dec img_abort_busy 0.seq 122
+dec img_abort_busy 0.body.name Kirie Hanano
+dec img_abort_busy 0.body.offset 1044480
+dec img_abort_busy 0.body.code busy
+act img_abort_busy accept
+vec img_list_reply_src dev
+hex img_list_reply_src 930034011200010400000000000204000300000003010000042500010c004b697269652048616e616e6f030100010401000105040080cfdb6a0604003d2c1b6a
+hex img_list_reply_src 04210001050047656d6d6104010000050400606eda6a0604000df0ad0b070400cdab341204110001030048616c0401000005040000000000050800000000c000
+hex img_list_reply_src 00000006080000000040020000000708000000008001000000
+re img_list_reply_src img_list
+dec img_list_reply_src 0.len 147
+dec img_list_reply_src 0.type IMG_LIST
+dec img_list_reply_src 0.flags 0x01
+dec img_list_reply_src 0.seq 18
+dec img_list_reply_src 0.body.offset 0
+dec img_list_reply_src 0.body.total 3
+dec img_list_reply_src 0.body.more false
+dec img_list_reply_src 0.body.entry[0].name Kirie Hanano
+dec img_list_reply_src 0.body.entry[0].origin[0] phone
+dec img_list_reply_src 0.body.entry[0].full true
+dec img_list_reply_src 0.body.entry[0].shownS 1792790400
+dec img_list_reply_src 0.body.entry[0].crc 1780165693
+dec img_list_reply_src 0.body.entry[1].name Gemma
+dec img_list_reply_src 0.body.entry[1].full false
+dec img_list_reply_src 0.body.entry[1].shownS 1792700000
+dec img_list_reply_src 0.body.entry[1].crc 195948557
+dec img_list_reply_src 0.body.entry[1].srcCrc 305441741
+dec img_list_reply_src 0.body.entry[2].name Hal
+dec img_list_reply_src 0.body.entry[2].full false
+dec img_list_reply_src 0.body.entry[2].shownS 0
+dec img_list_reply_src 0.body.bytes 3221225472
+dec img_list_reply_src 0.body.cap 9663676416
+dec img_list_reply_src 0.body.srcRoom 6442450944
+act img_list_reply_src accept

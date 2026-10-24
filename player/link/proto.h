@@ -64,6 +64,11 @@ inline constexpr Const kConsts[] = {
     {"imgMaxBytes", "262144"},
     {"imgDataReserve", "16"},
     {"imgEndReplyMs", "5000"},
+    {"imgSrcMaxBytes", "4194304"},
+    {"imgSrcMaxSide", "8192"},
+    {"imgRefetchGapMs", "2000"},
+    {"imgRefetchIdleMs", "10000"},
+    {"imgRefetchTries", "3"},
     {"refuseCount", "5"},
     {"refuseWindowMs", "10000"},
     {"backoffMs", "1000,2000,4000,8000,16000,30000"},
@@ -81,7 +86,7 @@ inline constexpr Const kConsts[] = {
     {"phoneItemMaxBytes", "1024"},
     {"phoneListMs", "30000"},
 };
-inline constexpr int kConstCount = 40;
+inline constexpr int kConstCount = 45;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -131,10 +136,11 @@ inline constexpr Code kFeatures[] = {
     {"queueAdd", 25},
     {"phoneFiles", 26},
     {"updSig", 27},
+    {"imgSource", 28},
     {"eqStages", 29},
     {"liveRows", 30},
 };
-inline constexpr int kFeatureCount = 30;
+inline constexpr int kFeatureCount = 31;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -513,6 +519,7 @@ inline constexpr Tag kTags[] = {
     {"IMG_BEGIN", 11, "origin", "IMG_ORIGIN", Kind::Enum, false},
     {"IMG_BEGIN", 12, "focusX", "u16", Kind::U16, false},
     {"IMG_BEGIN", 13, "focusY", "u16", Kind::U16, false},
+    {"IMG_BEGIN", 14, "full", "bool", Kind::Bool, false},
     {"IMG_BEGIN.reply", 1, "offset", "u32", Kind::U32, false},
     {"IMG_BEGIN.reply", 2, "crc", "u32", Kind::U32, false},
     {"IMG_DATA", 1, "offset", "u32", Kind::U32, false},
@@ -526,6 +533,7 @@ inline constexpr Tag kTags[] = {
     {"IMG_LIST.reply", 4, "entry", "ImgEntry", Kind::Rec, true},
     {"IMG_LIST.reply", 5, "bytes", "u64", Kind::U64, false},
     {"IMG_LIST.reply", 6, "cap", "u64", Kind::U64, false},
+    {"IMG_LIST.reply", 7, "srcRoom", "u64", Kind::U64, false},
     {"IMG_DEL", 1, "name", "str", Kind::Str, false},
     {"IMG_ABORT", 1, "name", "str", Kind::Str, false},
     {"IMG_ABORT", 2, "offset", "u32", Kind::U32, false},
@@ -636,6 +644,10 @@ inline constexpr Tag kTags[] = {
     {"ImgEntry", 1, "name", "str", Kind::Str, false},
     {"ImgEntry", 2, "mbid", "str", Kind::Str, false},
     {"ImgEntry", 3, "origin", "IMG_ORIGIN", Kind::Enum, true},
+    {"ImgEntry", 4, "full", "bool", Kind::Bool, false},
+    {"ImgEntry", 5, "shownS", "u32", Kind::U32, false},
+    {"ImgEntry", 6, "crc", "u32", Kind::U32, false},
+    {"ImgEntry", 7, "srcCrc", "u32", Kind::U32, false},
     {"LyrLine", 1, "ms", "u32", Kind::U32, false},
     {"LyrLine", 2, "text", "str", Kind::Str, false},
     {"EqSlot", 1, "key", "str", Kind::Str, false},
@@ -674,7 +686,7 @@ inline constexpr Tag kTags[] = {
     {"PhoneItem", 19, "rate", "u32", Kind::U32, false},
     {"PhoneItem", 20, "bits", "u8", Kind::U8, false},
 };
-inline constexpr int kTagCount = 384;
+inline constexpr int kTagCount = 390;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -700,9 +712,14 @@ inline constexpr int64_t playMaxTracks = 500;
 inline constexpr int64_t imgMaxBytes = 262144;
 inline constexpr int64_t imgDataReserve = 16;
 inline constexpr int64_t imgEndReplyMs = 5000;
+inline constexpr int64_t imgSrcMaxBytes = 4194304;
+inline constexpr int64_t imgSrcMaxSide = 8192;
+inline constexpr int64_t imgRefetchGapMs = 2000;
+inline constexpr int64_t imgRefetchIdleMs = 10000;
+inline constexpr int64_t imgRefetchTries = 3;
 inline constexpr int64_t refuseCount = 5;
 inline constexpr int64_t refuseWindowMs = 10000;
-inline constexpr const char* backoffMs = kConsts[26].value;
+inline constexpr const char* backoffMs = kConsts[31].value;
 inline constexpr int64_t artChunk = 16320;
 inline constexpr int64_t artMaxPx = 512;
 inline constexpr int64_t artMinPx = 64;
@@ -764,6 +781,7 @@ inline constexpr int genres = 24;
 inline constexpr int queueAdd = 25;
 inline constexpr int phoneFiles = 26;
 inline constexpr int updSig = 27;
+inline constexpr int imgSource = 28;
 inline constexpr int eqStages = 29;
 inline constexpr int liveRows = 30;
 }
@@ -1256,6 +1274,7 @@ inline constexpr uint8_t credit = 10;
 inline constexpr uint8_t origin = 11;
 inline constexpr uint8_t focusX = 12;
 inline constexpr uint8_t focusY = 13;
+inline constexpr uint8_t full = 14;
 }
 namespace IMG_BEGIN_reply {
 inline constexpr uint8_t offset = 1;
@@ -1279,6 +1298,7 @@ inline constexpr uint8_t more = 3;
 inline constexpr uint8_t entry = 4;
 inline constexpr uint8_t bytes = 5;
 inline constexpr uint8_t cap = 6;
+inline constexpr uint8_t srcRoom = 7;
 }
 namespace IMG_DEL {
 inline constexpr uint8_t name = 1;
@@ -1447,6 +1467,10 @@ namespace ImgEntry {
 inline constexpr uint8_t name = 1;
 inline constexpr uint8_t mbid = 2;
 inline constexpr uint8_t origin = 3;
+inline constexpr uint8_t full = 4;
+inline constexpr uint8_t shownS = 5;
+inline constexpr uint8_t crc = 6;
+inline constexpr uint8_t srcCrc = 7;
 }
 namespace LyrLine {
 inline constexpr uint8_t ms = 1;

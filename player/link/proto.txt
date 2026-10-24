@@ -22,6 +22,11 @@ const playMaxTracks 500
 const imgMaxBytes 262144
 const imgDataReserve 16
 const imgEndReplyMs 5000
+const imgSrcMaxBytes 4194304
+const imgSrcMaxSide 8192
+const imgRefetchGapMs 2000
+const imgRefetchIdleMs 10000
+const imgRefetchTries 3
 const refuseCount 5
 const refuseWindowMs 10000
 const backoffMs 1000,2000,4000,8000,16000,30000
@@ -81,6 +86,7 @@ feature genres 24
 feature queueAdd 25
 feature phoneFiles 26
 feature updSig 27
+feature imgSource 28
 feature eqStages 29
 feature liveRows 30
 enum SOURCE 0 local
@@ -434,6 +440,7 @@ tag IMG_BEGIN 10 credit str one
 tag IMG_BEGIN 11 origin IMG_ORIGIN one
 tag IMG_BEGIN 12 focusX u16 one
 tag IMG_BEGIN 13 focusY u16 one
+tag IMG_BEGIN 14 full bool one
 tag IMG_BEGIN.reply 1 offset u32 one
 tag IMG_BEGIN.reply 2 crc u32 one
 msg IMG_DATA 0x32 app push
@@ -450,6 +457,7 @@ tag IMG_LIST.reply 3 more bool one
 tag IMG_LIST.reply 4 entry ImgEntry list
 tag IMG_LIST.reply 5 bytes u64 one
 tag IMG_LIST.reply 6 cap u64 one
+tag IMG_LIST.reply 7 srcRoom u64 one
 msg IMG_DEL 0x35 app req
 tag IMG_DEL 1 name str one
 msg IMG_ABORT 0x36 dev push
@@ -574,6 +582,10 @@ tag LibRow 6 artist str one
 tag ImgEntry 1 name str one
 tag ImgEntry 2 mbid str one
 tag ImgEntry 3 origin IMG_ORIGIN list
+tag ImgEntry 4 full bool one
+tag ImgEntry 5 shownS u32 one
+tag ImgEntry 6 crc u32 one
+tag ImgEntry 7 srcCrc u32 one
 tag LyrLine 1 ms u32 one
 tag LyrLine 2 text str one
 tag EqSlot 1 key str one

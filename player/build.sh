@@ -158,6 +158,8 @@ deps() {
     python3 "$here/sig/keys.py" "$repo/build" "$out/sig/keys.inc"
     echo "$seq" > "$out/seq"
     if ((net)); then
+        mkdir -p "$out/svc"
+        python3 "$here/svc/svcmin.py" "$repo/build/svc-min.txt" "$out/svc/svcmin.inc"
         fetch "$mpl_url" "$cache/MPL-2.0.txt" "$mpl_sha"
         "$repo/build/cacerts.sh" "$out/ca"
     fi
@@ -224,6 +226,8 @@ net_src=(net/clock.cpp net/sntp.cpp net/url.cpp net/dns.cpp net/http.cpp net/net
 mflags=(-I"$mbt_dir/include" "-DMBEDTLS_CONFIG_FILE=\"$here/net/mbedtls_config.h\"" -DFD_GCM_LARGE=$gcm_large)
 ((net)) && lib+=("${net_src[@]}" svc/ipc.cpp svc/manifest.cpp) && tests+=(tests/svc_test.cpp tests/svc_fuzz.cpp) &&
     tools+=(tools/svcprobe.cpp)
+((net)) && lib+=(svc/bundle.cpp svc/floor.cpp svc/index.cpp svc/install.cpp) &&
+    tests+=(tests/svcsig_test.cpp tests/svcsig_fuzz.cpp) && tools+=(tools/svcsig.cpp)
 if ((net)); then
     sflags=("${mflags[@]}")
 else
@@ -371,6 +375,8 @@ compile() {
         [[ $s == app/main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"")
         [[ $s == net/clock.cpp && -n $build_utc ]] && extra=("-DFUNEOS_BUILD_UTC=$build_utc")
         [[ $s == lib/rules.cpp ]] && extra=("-DFUNEOS_SCAN_RULES=\"$rules\"")
+        [[ $s == svc/floor.cpp ]] && extra=(-I"$out/svc")
+        [[ $s == tests/svcsig_* ]] && extra=("${sflags[@]}")
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
         [[ $s == tools/* ]] || objs+=("$o")
     done
@@ -400,11 +406,32 @@ compile() {
         "$ob/core_curves.cpp.o" -lpthread
     pool binary "$dir/funeos-flipprobe" "$cxx" "$@" "$ob/tools_flipprobe.cpp.o"
     ((net)) && pool binary "$dir/funeos-svcprobe" "$cxx" "$@" "$ob/tools_svcprobe.cpp.o"
+    if ((net)); then
+        local eqo svo=()
+        for eqo in "${aobjs[@]}"; do
+            [[ $eqo == */fa/eq.o ]] && break
+        done
+        [[ $eqo == */fa/eq.o ]] || { echo "build.sh: no fa/eq.o in the audio objects for funeos-svcsig" >&2; return 1; }
+        svo=("$ob"/svc_{bundle,floor,index,manifest,ipc}.cpp.o "$ob"/{link_frame,net_url,core_json,lib_util}.cpp.o "$eqo")
+        pool binary "$dir/funeos-svcsig" "$cxx" "$@" "$ob/tools_svcsig.cpp.o" "${svo[@]}" "${sobj0[@]}" "${mobj0[@]}" \
+            -Wl,--gc-sections
+        [[ $dir == "$host" ]] && pool binary "$dir/funeos-svcsig-test" "$cxx" "$@" "$ob/tools_svcsig.cpp.o" "${svo[@]}" \
+            "${sobj1[@]}" "${mobj1[@]}" -Wl,--gc-sections
+        local xarch=()
+        [[ $dir == "$host" ]] || xarch=(-march=mips32r2)
+        pool binary "$dir/funeos-svcexe" "$cc" -O2 -Wall -static "${xarch[@]}" "$here/tools/svcexe.c"
+    fi
     drain
     if [[ $testkey == 0 ]]; then
         python3 "$here/sig/keys.py" --absent "$repo/build" "$dir/funeos" "$dir/funeos-fwsig"
         [[ $dir == "$host" ]] && python3 "$here/sig/keys.py" --absent "$repo/build" "$dir/funeos-fwsig-test" 2> /dev/null &&
             { echo "build.sh: $dir/funeos-fwsig-test carries no test key" >&2; return 1; }
+        if ((net)); then
+            python3 "$here/sig/keys.py" --absent "$repo/build" "$dir/funeos-svcsig"
+            [[ $dir == "$host" ]] &&
+                python3 "$here/sig/keys.py" --absent "$repo/build" "$dir/funeos-svcsig-test" 2> /dev/null &&
+                { echo "build.sh: $dir/funeos-svcsig-test carries no test key" >&2; return 1; }
+        fi
     fi
     return 0
 }
@@ -438,7 +465,7 @@ build_mips() {
         "$out/mips/funeos-fbmsg" "$out/mips/funeos-fatck" "$out/mips/funeos-fatls" "$out/mips/funeos-gfxbench" \
         "$out/mips/funeos-fwsig" \
         "$out/mips/funeos-flipprobe"
-    ((net)) && "$bin/mipsel-linux-strip" "$out/mips/funeos-svcprobe"
+    ((net)) && "$bin/mipsel-linux-strip" "$out/mips/funeos-svcprobe" "$out/mips/funeos-svcsig" "$out/mips/funeos-svcexe"
     local b
     for b in "$out/mips/funeos" "$out/mips/funeos-fwsig"; do
         ! grep -qaF -e "$repo" -e "$cache" "$b" || { echo "build.sh: $b holds the checkout or cache path" >&2; exit 1; }

@@ -910,6 +910,18 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         bool nav = key_src == Src::Board && (k == Ev::VolUp || k == Ev::VolDown);
         acts.push_back({at, [&app, k, nav, key_src](int t) { app.event({k, t, 0, 0, key_src, nav}, t); }});
     };
+    auto tab = [&](int at, Ev k, bool coarse) {
+        if (!board::kHasNav || board::kPrevNextVol) {
+            acts.push_back({at, [&app, k](int t) { app.event({k, t}, t); }});
+            return;
+        }
+        bool up = (k == Ev::Next) == coarse;
+        Ev v = up ? Ev::VolUp : Ev::VolDown, r = up ? Ev::VolUpRelease : Ev::VolDownRelease;
+        acts.push_back({at, [&app, v, r](int t) {
+                            app.event({v, t, 0, 0, Src::Board, true}, t);
+                            app.event({r, t}, t);
+                        }});
+    };
     auto tap = [&](int at, fx x, fx y) {
         acts.push_back({at, [&app, x, y](int t) { app.event({Ev::TouchDown, t, x, y}, t); }});
         acts.push_back({at + 50, [&app, x, y](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
@@ -1179,7 +1191,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at = knob(at + 600, 2);
             key(at, Ev::KnobSelect);
             key(at + 120, Ev::KnobCw);
-            key(at + 240, Ev::Next);
+            tab(at + 240, Ev::Next, true);
             at += 240;
         }
         if (how == "pick" || how == "modepick") {
@@ -1698,7 +1710,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             std::string m = f.size() > 3 ? f[3] : "";
             if (m == "unread")
                 acts.push_back({0, [&](int) { shot_sys.unread = true; }});
-            key(at, Ev::Next);
+            tab(at, Ev::Next, false);
             at += 1000;
             acts.push_back({at, [&app](int t) { app.settings_page().focus_on(K::Format, t); }});
             at += 300;
@@ -1714,7 +1726,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         } else if (how == "check") {
             app.set_sys(&shot_sys);
             std::string m = f.size() > 3 ? f[3] : "";
-            key(at, Ev::Next);
+            tab(at, Ev::Next, false);
             at += 1000;
             acts.push_back({at, [&app](int t) { app.settings_page().focus_on(K::CheckCard, t); }});
             at += 300;
@@ -1750,7 +1762,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         } else if (how == "pivot") {
             int n = num(3, 1);
             for (int i = 0; i < n; i++)
-                key(at + i * 1000, Ev::Next);
+                tab(at + i * 1000, Ev::Next, false);
             at += (n - 1) * 1000;
         } else {
             at = knob(at, num(2, 0));

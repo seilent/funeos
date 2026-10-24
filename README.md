@@ -107,7 +107,8 @@ On the AP80 the knob press is the play key and the play/pause key is the power k
 as previous and next do on the V1, and is the volume on now playing, with the screen off and while the volume overlay
 is up (clockwise louder). Previous and next switch pivots on pages with pivots and open the volume overlay elsewhere
 or when held; on now playing they are the track keys and their holds shuffle and favorite as on the V1. The in-line
-remote is previous, play/pause and next, its rewind and fast forward seek.
+remote and headset buttons are previous track, play/pause and next track on every page, the remote's rewind and fast
+forward seek.
 
 Touch, on every device:
 

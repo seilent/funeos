@@ -1984,7 +1984,7 @@ bool App::saver_event(const Event& e, int64_t now)
     case Ev::Prev:
     case Ev::Next:
         if ((phase_ == Phase::Page && pivot_page(top())) || phase_ == Phase::Home) {
-            if (!phone_key(e) && !in_stack(PageId::UsbDac))
+            if (!phone_key(e) && !dac_held())
                 transport(e, now);
             return true;
         }
@@ -5524,16 +5524,17 @@ void App::handle(Event e, int64_t now)
         if (same && phase_ == Phase::Np)
             undo_lyrics();
     }
+    bool step = e.src == Src::Board && (e.kind == Ev::Prev || e.kind == Ev::Next);
     EqPane* q = phase_ == Phase::Page && over_ == Over::None ? eq_pane() : nullptr;
-    if ((e.kind == Ev::Prev || e.kind == Ev::Next) && q && q->coarse(e.kind == Ev::Next ? 1 : -1, now)) {
+    if (step && q && q->coarse(e.kind == Ev::Next ? 1 : -1, now)) {
         eq_changed(now);
         return;
     }
-    if ((e.kind == Ev::Prev || e.kind == Ev::Next) && band_coarse()) {
+    if (step && band_coarse()) {
         row_coarse(e.kind == Ev::Next ? 1 : -1, now);
         return;
     }
-    if (np_hold(e, now) || pivot_key(e, now) || phone_key(e))
+    if (np_hold(e, now) || (step && pivot_key(e, now)) || phone_key(e))
         return;
     bool dac = dac_held();
     switch (e.kind) {

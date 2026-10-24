@@ -4,14 +4,16 @@ export LC_ALL=C
 
 here=$(cd "$(dirname "$0")" && pwd)
 cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
-out=${FUNEOS_BT_OUT:-$here/out}
+case ${BOARD:-} in
+    a105) bt_arch=a64 cpu_family=aarch64 cpu=cortex-a53 call=R_AARCH64_CALL26 out=$here/out-a64 ;;
+    *) bt_arch=mips cpu_family=mips cpu=mips32r2 call=R_MIPS_CALL16 out=$here/out ;;
+esac
+out=${FUNEOS_BT_OUT:-$out}
 what=${1:-all}
 export SOURCE_DATE_EPOCH=1703156807
 root=/mnt/funeos-bt
-
-tc_name=mips32el--musl--stable-2026.08-1
-tc_url=https://toolchains.bootlin.com/downloads/releases/toolchains/mips32el/tarballs/${tc_name}.tar.xz
-tc_sha=e8517d51ba86699d5efaac62fc50fd9267dbdbc8b2cd3eb5b658db3582286778
+. "$here/../objects.sh"
+tc_vars "$bt_arch"
 
 sources=(
     "bluez-5.87.tar.xz https://www.kernel.org/pub/linux/bluetooth/bluez-5.87.tar.xz 26bdcf2cebd7310c6f598850606b037ef0c515fe6608ebc54d22c50c4c32b35f"
@@ -40,11 +42,11 @@ T=$cache/$tc_name
 P=$out/sysroot
 S=$out/src
 B=$out/build
-H=mipsel-linux
+H=$tc_host
 J=$(nproc 2>/dev/null || echo 4)
 small=-Os
 fast=-O2
-arch="-march=mips32r2 -ffunction-sections -fdata-sections -ffile-prefix-map=$root=. -ffile-prefix-map=$cache=cache -ffile-prefix-map=$here=bt"
+arch="${tc_cpu[*]} -ffunction-sections -fdata-sections -ffile-prefix-map=$root=. -ffile-prefix-map=$cache=cache -ffile-prefix-map=$here=bt"
 fdk_type=${FDK_BUILD_TYPE:-MinSizeRel}
 
 fetch() {
@@ -65,13 +67,7 @@ deps() {
         fetch "$url" "$cache/$name" "$sha"
     done
     fetch "$tc_url" "$cache/$tc_name.tar.xz" "$tc_sha"
-    if [[ ! -d $T ]]; then
-        rm -rf "$T.part"
-        mkdir "$T.part"
-        tar -C "$T.part" -xJf "$cache/$tc_name.tar.xz"
-        mv "$T.part/$tc_name" "$T"
-        rmdir "$T.part"
-    fi
+    tc_unpack
     local l=$cache/ldacBT-2.0.2.6
     if [[ ! -d $l ]]; then
         rm -rf "$l.part"
@@ -115,7 +111,7 @@ ar = '$T/bin/$H-ar'
 strip = '$T/bin/$H-strip'
 pkg-config = 'pkg-config'
 [built-in options]
-c_args = ['$1', '-march=mips32r2', '-ffunction-sections', '-fdata-sections', '-ffile-prefix-map=$root=.', '-ffile-prefix-map=$cache=cache', '-I$P/usr/include']
+c_args = ['$1', $(printf "'%s', " "${tc_cpu[@]}")'-ffunction-sections', '-fdata-sections', '-ffile-prefix-map=$root=.', '-ffile-prefix-map=$cache=cache', '-I$P/usr/include']
 c_link_args = ['-L$P/usr/lib', '-Wl,--gc-sections', '-static']
 default_library = 'static'
 prefer_static = true
@@ -124,8 +120,8 @@ pkg_config_libdir = '$P/usr/lib/pkgconfig:$P/usr/share/pkgconfig'
 sys_root = '$P'
 [host_machine]
 system = 'linux'
-cpu_family = 'mips'
-cpu = 'mips32r2'
+cpu_family = '$cpu_family'
+cpu = '$cpu'
 endian = 'little'
 EOF
     cross=$B/cross-$1.ini
@@ -249,7 +245,7 @@ fdk_build() {
     local type=$1 dir=$2 dest=$3
     unpack src/fdk-aac-2.0.3.tar.gz fdk-aac-2.0.3
     rm -rf "$dir" && mkdir -p "$dir" && cd "$dir"
-    cmake "$S/fdk-aac-2.0.3" -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=mips -DCMAKE_C_COMPILER="$CC" \
+    cmake "$S/fdk-aac-2.0.3" -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=$cpu_family -DCMAKE_C_COMPILER="$CC" \
         -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
         -DBUILD_SHARED_LIBS=OFF -DBUILD_PROGRAMS=OFF -DCMAKE_BUILD_TYPE="$type" -DCMAKE_C_FLAGS="$arch" \
         -DCMAKE_CXX_FLAGS="$arch"
@@ -295,7 +291,7 @@ st_ldac() {
     cp -a "$cache/ldacBT-2.0.2.6" "$S/ldacBT"
     sed -i "s/ SHARED$/ STATIC/" "$S/ldacBT/CMakeLists.txt"
     rm -rf "$B/ldac" && mkdir -p "$B/ldac" && cd "$B/ldac"
-    cmake "$S/ldacBT" -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=mips -DCMAKE_C_COMPILER="$CC" \
+    cmake "$S/ldacBT" -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=$cpu_family -DCMAKE_C_COMPILER="$CC" \
         -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib -DLDAC_SOFT_FLOAT=ON \
         -DBUILD_SHARED_LIBS=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="$fast $arch"
     make -j"$J"
@@ -480,6 +476,7 @@ stages=(zlib pcre2 libffi glib expat dbus ncurses readline sbc fdk aptx ldac lda
 
 key() {
     { cd "$here" && sha256sum build.sh ldacdec.h && echo "$fdk_type"
+        [[ $bt_arch == mips ]] || echo "$tc_sha ${tc_cpu[*]}"
         [[ $1 != ldacrt ]] || sha256sum tools/ldacrt.c
         [[ $1 != bluealsa && $1 != aptxrt ]] || sha256sum patches/*.patch
         [[ $1 != aptxrt ]] || sha256sum tools/aptxrt.c
@@ -564,7 +561,7 @@ collect() {
         { echo "bt/build.sh: bluealsad.map lacks the LDAC decoder or encoder archive" >&2; exit 1; }
     local enc
     enc=$("$T/bin/$H-objdump" -dr --disassemble=a2dp_ldac_enc_thread "$B/bluealsa/src/a2dp-ldac.o")
-    grep -q "R_MIPS_CALL16[[:space:]]*ldacBT_encode$" <<< "$enc" && ! grep -q "ldacdec_" <<< "$enc" ||
+    grep -q "$call[[:space:]]*ldacBT_encode$" <<< "$enc" && ! grep -q "ldacdec_" <<< "$enc" ||
         { echo "bt/build.sh: a2dp_ldac_enc_thread does not call the encoder alone" >&2; exit 1; }
     strings "$bin/bluealsad" | grep -x /data/funeos/bt/lib/bluealsa > /dev/null ||
         { echo "bt/build.sh: bluealsad storage dir is not /data/funeos/bt/lib/bluealsa" >&2; exit 1; }
@@ -639,6 +636,7 @@ all() {
 
 sd() {
     local board=$1 mnt f owner=${FUNEOS_DEVLOCK_OWNER:-bt-build}
+    lock=${FUNEOS_DEVLOCK:-/tmp/funeos-devlock}
     . "$here/../dev/boardid.sh"
     locked=0
     case $board in
@@ -663,6 +661,7 @@ sd() {
     *) echo "usage: bt/build.sh sd [ap80|v1|r1]" >&2; exit 2 ;;
     esac
     [[ $owner =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bt/build.sh: bad FUNEOS_DEVLOCK_OWNER '$owner'" >&2; exit 2; }
+    [[ $lock =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo "bt/build.sh: bad FUNEOS_DEVLOCK '$lock'" >&2; exit 2; }
     a() { adb -s "$serial" "$@" < /dev/null; }
     if [[ $board != ap80 ]]; then
         [[ $(a shell "grep -o x1600_halley6 /proc/cpuinfo | head -n 1" | tr -d '\r') == x1600_halley6 ]] ||
@@ -670,12 +669,12 @@ sd() {
         id=$(a shell "$boardid" | tr -d '\r' | head -n 1)
         [[ $id == "$board" ]] || { echo "bt/build.sh: $serial is board '$id', not the $board" >&2; exit 1; }
     fi
-    trap '((locked)) && a shell "rm -rf /tmp/funeos-devlock" > /dev/null' EXIT
-    if [[ $(a shell "mkdir /tmp/funeos-devlock 2>/dev/null && echo $owner > /tmp/funeos-devlock/owner && echo ok; true" |
+    trap '((locked)) && a shell "rm -rf $lock" > /dev/null' EXIT
+    if [[ $(a shell "mkdir $lock 2>/dev/null && echo $owner > $lock/owner && echo ok; true" |
         tr -d '\r') == ok ]]; then
         locked=1
     else
-        echo "bt/build.sh: device lock held by '$(a shell "cat /tmp/funeos-devlock/owner 2>/dev/null; true" | tr -d '\r')'" >&2
+        echo "bt/build.sh: device lock held by '$(a shell "cat $lock/owner 2>/dev/null; true" | tr -d '\r')'" >&2
         exit 75
     fi
     [[ $(a shell "grep -q ' $mnt ' /proc/mounts && echo mounted; true" | tr -d '\r') == mounted ]] ||

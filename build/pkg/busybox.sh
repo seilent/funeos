@@ -9,11 +9,13 @@ cfg=
 case ${BOARD:-ap80} in
     ap80) stock=$work/stock/rootfs/bin/busybox bb_ver=1.25.0 dst=$cache/busybox-1.25.0 skip=
         bb_sha=5a0fe06885ee1b805fb459ab6aaa023fe4f2eccee4fb8c0fd9a6c17c0daca2fc ;;
+    a105) stock=$work/tempotec-v1/rootfs/bin/busybox bb_ver=1.31.1 dst=$cache/busybox-v1-1.31.1 skip=tc
+        bb_sha=d0f940a72f648943c1f2211e0e3117387c31d765137d92bd8284a3fb9752a998 ;;
     v1) stock=$work/tempotec-v1/rootfs/bin/busybox bb_ver=1.31.1 dst=$cache/busybox-x1600-1.31.1 skip=
         bb_sha=d0f940a72f648943c1f2211e0e3117387c31d765137d92bd8284a3fb9752a998 cfg=$repo/build/pkg/busybox-x1600.config ;;
     r1) stock=${FUNEOS_R1_UNPACK:-$repo/work/hiby-r1}/rootfs/bin/busybox bb_ver=1.31.1 dst=$cache/busybox-x1600-1.31.1 skip=
         bb_sha=d0f940a72f648943c1f2211e0e3117387c31d765137d92bd8284a3fb9752a998 cfg=$repo/build/pkg/busybox-x1600.config ;;
-    *) echo "busybox.sh: BOARD ${BOARD}, want ap80, v1 or r1" >&2; exit 2 ;;
+    *) echo "busybox.sh: BOARD ${BOARD}, want ap80, v1, r1 or a105" >&2; exit 2 ;;
 esac
 stock=${FUNEOS_BUSYBOX_STOCK:-$stock}
 target=${1:-host}

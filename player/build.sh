@@ -9,20 +9,18 @@ board=${BOARD:-ap80}
 net=0
 case $board in
     ap80) net=0 board_flags=(-DFD_NET=0) bdw=360 tokens=$here/ui/tokens.txt out=${FUNEOS_PLAYER_OUT:-$here/out}
-        stock_root=$repo/work/stock/rootfs ;;
+        stock_root=$repo/work/stock/rootfs arch=mips ;;
     v1) net=1 board_flags=(-DFD_BOARD_V1 -DFD_NET=1) bdw=240 tokens=$here/ui/tokens-v1.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/v1
-        stock_root=$repo/work/tempotec-v1/rootfs ;;
+        stock_root=$repo/work/tempotec-v1/rootfs arch=mips ;;
     r1) net=1 board_flags=(-DFD_BOARD_R1 -DFD_NET=1) bdw=480 tokens=$here/ui/tokens-r1.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/r1
-        stock_root=$repo/work/hiby-r1/rootfs ;;
+        stock_root=$repo/work/hiby-r1/rootfs arch=mips ;;
     a105) net=0 board_flags=(-DFD_BOARD_A105 -DFD_NET=0) bdw=720 tokens=$here/ui/tokens-a105.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/a105
-        stock_root= ;;
+        stock_root= arch=a64 ;;
     *) echo "build.sh: BOARD $board, want ap80, v1, r1 or a105" >&2; exit 2 ;;
 esac
 export BOARD=$board
 aout=$out/audio
-[[ $board == v1 ]] && aout=$aout/v1
-[[ $board == r1 ]] && aout=$aout/r1
-[[ $board == a105 ]] && aout=$aout/a105
+[[ $board == ap80 ]] || aout=$aout/$board
 what=${1:-all}
 version=${FUNEOS_VERSION:-dev}
 [[ $version =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "build.sh: FUNEOS_VERSION $version, want [A-Za-z0-9._+-]" >&2; exit 2; }
@@ -81,9 +79,6 @@ fi
 suite_secs=${FUNEOS_TEST_SUITE_SECS:-$suite_def}
 [[ $suite_secs =~ ^[0-9]+$ ]] && ((suite_secs > 0)) ||
     { echo "build.sh: FUNEOS_TEST_SUITE_SECS $suite_secs, want seconds above 0" >&2; exit 2; }
-tc_name=mips32el--musl--stable-2026.08-1
-tc_url=https://toolchains.bootlin.com/downloads/releases/toolchains/mips32el/tarballs/${tc_name}.tar.xz
-tc_sha=e8517d51ba86699d5efaac62fc50fd9267dbdbc8b2cd3eb5b658db3582286778
 stb_url=https://raw.githubusercontent.com/nothings/stb/6e9f34d5429cf16790ec43c9bac3f1ee4ad1f760/stb_truetype.h
 stb_sha=ecd30b05e0dd4fea3a13c26810dd9e1992dc379049482c393d5a19e6b5090aab
 font_url=https://github.com/microsoft/Selawik/releases/download/1.01/Selawik_Release.zip
@@ -151,7 +146,7 @@ qr_dir=$cache/src/qrcodegen-${qr_rev:0:8}
 fb_dir=$cache/src/fribidi-$fb_ver
 hb_dir=$cache/src/harfbuzz-$hb_ver
 fall=${FUNEOS_FALLBACK_DIR:-$stock_root/usr/resource/fonts}
-[[ -n ${FUNEOS_FALLBACK_DIR:-} || -f $fall/default.otf ]] || fall=$cache/fallback
+[[ -n ${FUNEOS_FALLBACK_DIR:-} || -n $stock_root && -f $fall/default.otf ]] || fall=$cache/fallback
 
 fetch() {
     local url=$1 dst=$2 sha=$3
@@ -264,6 +259,10 @@ deps() {
         fetch "$cjk_url" "$fall/default.otf" "$cjk_sha"
         fetch "$hangul_url" "$fall/Korean.ttf" "$hangul_sha"
     fi
+    if [[ -z $stock_root ]]; then
+        rm -rf "$out/fallback"
+        cp -a "$fall" "$out/fallback"
+    fi
     fetch "$mbt_url" "$cache/mbedtls-$mbt_ver.tar.bz2" "$mbt_sha"
     if [[ ! -d $mbt_dir ]]; then
         rm -rf "$mbt_dir.part"
@@ -307,13 +306,7 @@ deps() {
 
 toolchain() {
     fetch "$tc_url" "$cache/$tc_name.tar.xz" "$tc_sha"
-    if [[ ! -d $cache/$tc_name ]]; then
-        rm -rf "$cache/$tc_name.part"
-        mkdir "$cache/$tc_name.part"
-        tar -C "$cache/$tc_name.part" -xJf "$cache/$tc_name.tar.xz"
-        mv "$cache/$tc_name.part/$tc_name" "$cache/$tc_name"
-        rmdir "$cache/$tc_name.part"
-    fi
+    tc_unpack
 }
 
 lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/link.cpp bt/mgmt.cpp bt/sdp.cpp bt/spawn.cpp core/curves.cpp core/input.cpp
@@ -393,12 +386,12 @@ audio() {
         jack resample ratestage pipesink xfeed width tube; do
         aobjs+=("$a/fa/$s.o")
     done
-    [[ $target == mips ]] && aobjs+=("$a/fa/alsa.o" "$a/fa/alsamixer.o")
+    [[ $target == "$arch" ]] && aobjs+=("$a/fa/alsa.o" "$a/fa/alsamixer.o")
     local more
     mapfile -t more < <(find "$a/fdk" "$a/mad" "$a/alac" "$a/ogg" "$a/tremor" "$a/opus" "$a/opusfile" "$a/demac" -name '*.o' |
         sort)
     aobjs+=("${more[@]}")
-    if [[ $target == mips ]]; then
+    if [[ $target == "$arch" ]]; then
         mapfile -t more < <(find "$a/tinyalsa" -name '*.o' | sort)
         aobjs+=("${more[@]}")
     fi
@@ -406,6 +399,7 @@ audio() {
 }
 
 . "$here/objects.sh"
+tc_vars "$arch"
 
 binary() {
     local b=$1
@@ -598,7 +592,7 @@ compile() {
         [[ $dir == "$host" ]] && pool binary "$dir/funeos-svcimage" "$cxx" "$@" "$ob/tools_svcimage.cpp.o" \
             "$ob"/svc_{builtin,manifest,ipc}.cpp.o "$ob/link_frame.cpp.o" "$ob/net_url.cpp.o" "$eqo"
         local xarch=()
-        [[ $dir == "$host" ]] || xarch=(-march=mips32r2)
+        [[ $dir == "$host" ]] || xarch=("${tc_cpu[@]}")
         pool binary "$dir/funeos-svcexe" "$cc" -O2 -Wall -static "${xarch[@]}" "$here/tools/svcexe.c"
     fi
     pool binary "$dir/funeos-mipbench" "$cxx" "$@" "$ob/tools_mipbench.cpp.o" "$ob"/gfx_{backdrop,canvas,compose,glyph,mip,present,warp}.cpp.o \
@@ -613,7 +607,9 @@ compile() {
     return 0
 }
 
-bt_out=${FUNEOS_BT_OUT:-$here/bt/out}
+bt_out=$here/bt/out
+[[ $arch == mips ]] || bt_out=$here/bt/out-$arch
+bt_out=${FUNEOS_BT_OUT:-$bt_out}
 
 dbus_for() {
     dbus_dir=$1
@@ -641,26 +637,26 @@ build_host() {
     echo "build.sh: $host/funeos"
 }
 
-build_mips() {
+build_dev() {
     toolchain
-    local bin=$cache/$tc_name/bin
-    audio mips
+    local bin=$cache/$tc_name/bin d=$out/$arch
+    audio "$arch"
     dbus_for "$bt_out/sysroot/usr"
-    compile "$bin/mipsel-linux-g++" "$out/mips" "-Wl,-T,$here/audio/src/rt.ld -Wl,-Map,$out/mips/funeos.map" \
-        -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map="$repo"=. -ffile-prefix-map="$cache"=cache "${dbus_inc[@]}"
-    python3 "$here/audio/tests/rtcheck.py" "$aout/mips/rt-probe.map" "$out/mips/funeos.map"
-    "$bin/mipsel-linux-strip" "$out/mips/funeos" "$out/mips/funeos-test" "$out/mips/funeos-gen" \
-        "$out/mips/funeos-btcheck" "$out/mips/funeos-bipcheck" "$out/mips/funeos-fbprobe" "$out/mips/funeos-fbband" \
-        "$out/mips/funeos-fbmsg" "$out/mips/funeos-fblogo" "$out/mips/funeos-fatck" "$out/mips/funeos-fatls" "$out/mips/funeos-gfxbench" \
-        "$out/mips/funeos-fwsig" \
-        "$out/mips/funeos-flipprobe" "$out/mips/funeos-tornprobe" "$out/mips/funeos-wdt" "$out/mips/funeos-render" \
-        "$out/mips/funeos-ptbench"
-    ((net)) && "$bin/mipsel-linux-strip" "$out/mips/funeos-svcprobe" "$out/mips/funeos-svcexe" "$out/mips/funeos-svcdemo" \
-        "$out/mips/funeos-tidal"
+    compile "$bin/$tc_host-g++" "$d" "-Wl,-T,$here/audio/src/rt.ld -Wl,-Map,$d/funeos.map" \
+        "${tc_cpu[@]}" -static -DFD_ALSA -ffile-prefix-map="$repo"=. -ffile-prefix-map="$cache"=cache "${dbus_inc[@]}"
+    python3 "$here/audio/tests/rtcheck.py" "$aout/$arch/rt-probe.map" "$d/funeos.map"
+    "$bin/$tc_host-strip" "$d/funeos" "$d/funeos-test" "$d/funeos-gen" \
+        "$d/funeos-btcheck" "$d/funeos-bipcheck" "$d/funeos-fbprobe" "$d/funeos-fbband" \
+        "$d/funeos-fbmsg" "$d/funeos-fblogo" "$d/funeos-fatck" "$d/funeos-fatls" "$d/funeos-gfxbench" \
+        "$d/funeos-fwsig" \
+        "$d/funeos-flipprobe" "$d/funeos-tornprobe" "$d/funeos-wdt" "$d/funeos-render" \
+        "$d/funeos-ptbench"
+    ((net)) && "$bin/$tc_host-strip" "$d/funeos-svcprobe" "$d/funeos-svcexe" "$d/funeos-svcdemo" \
+        "$d/funeos-tidal"
     local outs
-    mapfile -t outs < <(find "$out/mips" -maxdepth 1 -type f -name 'funeos*' ! -name '*.map' | sort)
+    mapfile -t outs < <(find "$d" -maxdepth 1 -type f -name 'funeos*' ! -name '*.map' | sort)
     repro_check "$repo" "$cache" "$out" "$bt_out" -- "${outs[@]}"
-    echo "build.sh: $out/mips/funeos $(stat -c %s "$out/mips/funeos") bytes"
+    echo "build.sh: $d/funeos $(stat -c %s "$d/funeos") bytes"
     ((net)) && svc_out
     return 0
 }
@@ -1032,7 +1028,7 @@ if [[ $asan == 1 || $tsan == 1 ]]; then
 fi
 case $what in
     host) deps; build_host ;;
-    mips) deps; build_mips ;;
+    dev | "$arch") deps; build_dev ;;
     test) run_tests ;;
     shots) shots ;;
     shotlist)
@@ -1052,8 +1048,8 @@ case $what in
         audio all
         audio_built=1
         fixtures
-        (build_mips) &
-        mips_pid=$!
+        (build_dev) &
+        dev_pid=$!
         (build_host)
         (run_tests) &
         tests_pid=$!
@@ -1061,7 +1057,7 @@ case $what in
             (shots)
         fi
         wait "$tests_pid"
-        wait "$mips_pid"
+        wait "$dev_pid"
         ;;
-    *) echo "usage: build.sh [all|host|mips|test|shots|shotlist|shotenv|source]" >&2; exit 2 ;;
+    *) echo "usage: build.sh [all|host|dev|$arch|test|shots|shotlist|shotenv|source]" >&2; exit 2 ;;
 esac

@@ -2,5 +2,6 @@ bench/out/
 work/
 player/out/
 player/bt/out/
+player/bt/out-a64/
 player/mtp/out/
 build/pkg/out/

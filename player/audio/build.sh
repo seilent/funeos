@@ -7,16 +7,12 @@ cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 what=${1:-all}
 board=${BOARD:-ap80}
 case $board in
-    ap80) board_flags=(-DFD_NET=0) out=${2:-$here/out} ;;
-    v1) board_flags=(-DFD_BOARD_V1 -DFD_NET=1) out=${2:-$here/out}/v1 ;;
-    r1) board_flags=(-DFD_BOARD_R1 -DFD_NET=1) out=${2:-$here/out}/r1 ;;
-    a105) board_flags=(-DFD_BOARD_A105 -DFD_NET=0) out=${2:-$here/out}/a105 ;;
+    ap80) board_flags=(-DFD_NET=0) out=${2:-$here/out} arch=mips ;;
+    v1) board_flags=(-DFD_BOARD_V1 -DFD_NET=1) out=${2:-$here/out}/v1 arch=mips ;;
+    r1) board_flags=(-DFD_BOARD_R1 -DFD_NET=1) out=${2:-$here/out}/r1 arch=mips ;;
+    a105) board_flags=(-DFD_BOARD_A105 -DFD_NET=0) out=${2:-$here/out}/a105 arch=a64 ;;
     *) echo "build.sh: BOARD $board, want ap80, v1, r1 or a105" >&2; exit 2 ;;
 esac
-
-tc_name=mips32el--musl--stable-2026.08-1
-tc_url=https://toolchains.bootlin.com/downloads/releases/toolchains/mips32el/tarballs/${tc_name}.tar.xz
-tc_sha=e8517d51ba86699d5efaac62fc50fd9267dbdbc8b2cd3eb5b658db3582286778
 
 dr_rev=dfe8377631000664666519fdb83da193fd8037f4
 headers=(
@@ -151,6 +147,7 @@ for l in "${fdk_libs[@]}"; do
 done
 
 . "$here/../objects.sh"
+tc_vars "$arch"
 export SOURCE_DATE_EPOCH=$repro_epoch
 repo=$(cd "$here/../.." && pwd)
 
@@ -178,7 +175,8 @@ tubegen() {
 
 build() {
     local target=$1 cc=$2 cxx=$3 strip=$4 arch_flags=$5 sizeof_long=$6
-    local obj=$out/$target/obj
+    local obj=$out/$target/obj dev=0
+    [[ $target == "$arch" ]] && dev=1
     local base=(-O2 -Wall -ffunction-sections -fdata-sections $arch_flags "${board_flags[@]}")
     local list=()
     local s
@@ -291,7 +289,7 @@ build() {
     list+=("$cc|$here/tests/fakemixer.c|$obj/tests/fakemixer.o|-Wextra -Wno-unused-parameter $tinc")
     list+=("$cxx|$here/src/alsamixer.cpp|$obj/fa/alsamixer.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
 
-    if [[ $target == mips ]]; then
+    if ((dev)); then
         for s in pcm_hw mixer mixer_hw limits snd_card_plugin; do
             list+=("$cc|$tinyalsa/src/$s.c|$obj/tinyalsa/$s.o|-w $tinc")
         done
@@ -316,10 +314,10 @@ build() {
         fa_objs+=("$obj/fa/$s.o")
     done
     local ldflags=(-Wl,--gc-sections -lpthread)
-    [[ $target == mips ]] && ldflags=(-static -Wl,-T,"$here/src/rt.ld" "${ldflags[@]}")
+    ((dev)) && ldflags=(-static -Wl,-T,"$here/src/rt.ld" "${ldflags[@]}")
     "$cxx" $arch_flags -o "$out/$target/audio-tests" "$obj/tests/audio_tests.o" "$obj/tests/memsink.o" "$obj/tests/m3u.o" \
         "$obj/tests/fakepcm.o" "$obj/tests/fakemixer.o" "$obj/tinyalsa/pcm.o" "$obj/fa/alsa.o" "$obj/fa/alsamixer.o" "${fa_objs[@]}" "${libobjs[@]}" "${ldflags[@]}"
-    if [[ $target == mips ]]; then
+    if ((dev)); then
         local tobjs
         mapfile -t tobjs < <(find "$obj/tinyalsa" -name '*.o' | sort)
         local play_objs=("$obj/fa/play.o" "$obj/fa/alsa.o" "$obj/fa/alsamixer.o" "${fa_objs[@]}" "${libobjs[@]}" "${tobjs[@]}")
@@ -329,7 +327,7 @@ build() {
         while read -r sym; do
             roots+=("-Wl,-u,$sym")
         done < <("${strip%strip}objdump" -r "$obj/fa/alsa.o" "$obj/fa/pipesink.o" |
-            awk '/^RELOCATION RECORDS FOR/ {v = /_ZTVN2fa(8AlsaSink|8PipeSink|8NullSink|9RouteSink)E/} v && /R_MIPS_32/ {print $3}' |
+            awk -v r="$tc_reloc" '/^RELOCATION RECORDS FOR/ {v = /_ZTVN2fa(8AlsaSink|8PipeSink|8NullSink|9RouteSink)E/} v && $2 == r {print $3}' |
             grep -vE 'D[012]Ev')
         "$cxx" $arch_flags -static -nostdlib -o "$out/$target/rt-probe" -Wl,--gc-sections \
             -Wl,-e,_ZN2fa6Engine11output_mainEPv "${roots[@]}" "${play_objs[@]}" \
@@ -344,18 +342,12 @@ build() {
 }
 
 tubegen
-if [[ $what == mips || $what == all ]]; then
+if [[ $what == "$arch" || $what == all ]]; then
     fetch "$tc_url" "$cache/$tc_name.tar.xz" "$tc_sha"
-    if [[ ! -d $cache/$tc_name ]]; then
-        rm -rf "$cache/$tc_name.part"
-        mkdir "$cache/$tc_name.part"
-        tar -C "$cache/$tc_name.part" -xJf "$cache/$tc_name.tar.xz"
-        mv "$cache/$tc_name.part/$tc_name" "$cache/$tc_name"
-        rmdir "$cache/$tc_name.part"
-    fi
+    tc_unpack
     bin=$cache/$tc_name/bin
-    build mips "$bin/mipsel-linux-gcc" "$bin/mipsel-linux-g++" "$bin/mipsel-linux-strip" \
-        "-march=mips32r2 -ffile-prefix-map=$repo=. -ffile-prefix-map=$cache=cache" 4
+    build "$arch" "$bin/$tc_host-gcc" "$bin/$tc_host-g++" "$bin/$tc_host-strip" \
+        "${tc_cpu[*]} -ffile-prefix-map=$repo=. -ffile-prefix-map=$cache=cache" "$tc_long"
 fi
 if [[ $what == host || $what == all ]]; then
     build host gcc g++ strip "" 8

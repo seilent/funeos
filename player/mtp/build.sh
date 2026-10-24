@@ -6,10 +6,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 out=${FUNEOS_MTP_OUT:-$here/out}
 what=${1:-all}
-
-tc_name=mips32el--musl--stable-2026.08-1
-tc_url=https://toolchains.bootlin.com/downloads/releases/toolchains/mips32el/tarballs/${tc_name}.tar.xz
-tc_sha=e8517d51ba86699d5efaac62fc50fd9267dbdbc8b2cd3eb5b658db3582286778
+arch=mips
+[[ ${BOARD:-} == a105 ]] && arch=a64
 
 umtp=umtprd-1.8.1
 umtp_url=https://github.com/viveris/uMTP-Responder/archive/refs/tags/$umtp.tar.gz
@@ -57,6 +55,7 @@ prepare() {
 }
 
 . "$here/../objects.sh"
+tc_vars "$arch"
 
 compile() {
     local o=$1
@@ -79,7 +78,7 @@ build() {
     done
     drain
     "$cc" "${fl[@]}" -o "$out/$target/umtprd" "${objs[@]}" "${lf[@]}" -lpthread -lrt
-    if [[ $target == mips ]]; then
+    if [[ $target == "$arch" ]]; then
         "$strip" "$out/$target/umtprd"
     else
         "$cc" "${fl[@]}" -std=gnu11 -Wall -Wextra -I"$src/inc" -o "$out/$target/name_test" "$here/tests/name_test.c" \
@@ -112,8 +111,8 @@ srcpack() {
 }
 
 case $what in
-    host | all | test | asan | mips | src) ;;
-    *) echo "mtp/build.sh: $what, want host, mips, asan, test, src or all" >&2; exit 2 ;;
+    host | all | test | asan | "$arch" | src) ;;
+    *) echo "mtp/build.sh: $what, want host, $arch, asan, test, src or all" >&2; exit 2 ;;
 esac
 
 if [[ $what == src ]]; then
@@ -121,18 +120,12 @@ if [[ $what == src ]]; then
     exit 0
 fi
 prepare
-if [[ $what == mips || $what == all ]]; then
+if [[ $what == "$arch" || $what == all ]]; then
     fetch "$tc_url" "$cache/$tc_name.tar.xz" "$tc_sha"
-    if [[ ! -d $cache/$tc_name ]]; then
-        rm -rf "$cache/$tc_name.part"
-        mkdir "$cache/$tc_name.part"
-        tar -C "$cache/$tc_name.part" -xJf "$cache/$tc_name.tar.xz"
-        mv "$cache/$tc_name.part/$tc_name" "$cache/$tc_name"
-        rmdir "$cache/$tc_name.part"
-    fi
+    tc_unpack
     bin=$cache/$tc_name/bin
-    build mips "$bin/mipsel-linux-gcc" "$bin/mipsel-linux-strip" \
-        "-march=mips32r2 -O2 -ffunction-sections -fdata-sections" "-static -Wl,--gc-sections"
+    build "$arch" "$bin/$tc_host-gcc" "$bin/$tc_host-strip" \
+        "${tc_cpu[*]} -O2 -ffunction-sections -fdata-sections" "-static -Wl,--gc-sections"
 fi
 if [[ $what == host || $what == all ]]; then
     build host gcc strip "-O2" ""

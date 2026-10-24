@@ -62,6 +62,7 @@ const char* phase_name(Phase p);
 struct PanForm {
     MipForm qp = MipForm::Bilinear, menu = MipForm::Bilinear;
     fx sw = kMipSwitch;
+    bool near_move = board::kPanNearMove;
 };
 
 struct SleepFacts {

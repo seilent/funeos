@@ -401,12 +401,12 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
     };
     const MipForm kN = MipForm::Nearest, kB = MipForm::Bilinear;
     const Named forms[] = {{"today", true, {}},
-                           {"nearest", false, {kN, kN, kMipSwitch}},
-                           {"bilinear", false, {kB, kB, kMipSwitch}},
-                           {"mixed", false, {kN, kB, kMipSwitch}},
-                           {"nearest-s141", false, {kN, kN, kMipSwitchSqrt2}},
-                           {"bilinear-s141", false, {kB, kB, kMipSwitchSqrt2}},
-                           {"mixed-s141", false, {kN, kB, kMipSwitchSqrt2}}};
+                           {"nearest", false, {kN, kN, kMipSwitch, false}},
+                           {"bilinear", false, {kB, kB, kMipSwitch, false}},
+                           {"mixed", false, {kN, kB, kMipSwitch, false}},
+                           {"nearest-s141", false, {kN, kN, kMipSwitchSqrt2, false}},
+                           {"bilinear-s141", false, {kB, kB, kMipSwitchSqrt2, false}},
+                           {"mixed-s141", false, {kN, kB, kMipSwitchSqrt2, false}}};
     const int kForms = kPix16 ? (int)(sizeof forms / sizeof forms[0]) : 1;
     PanForm live = pan_form_;
     auto frame_at = [&](int i, const Named* nf) {
@@ -751,17 +751,20 @@ void App::pan_frame(int64_t now, fx t, const Surface& dst)
         if (lq || qp_band_ >= 0)
             qp_level(lq > 0);
         menu_bands(lm > 0);
+        auto form = [&](Rect r, const Projection& pr, Rect busy, MipForm f) {
+            return pan_form_.near_move && !pan_tap_small(projected_bounds(r, pr), busy) ? MipForm::Nearest : f;
+        };
         MipDraw q;
         {
             prof::Scope pq5(prof::MipQp);
-            q = mip_qp(lq_, dst, pq, alpha5(aq), pan_form_.qp, lq, mip_sc_);
+            q = mip_qp(lq_, dst, pq, alpha5(aq), form(panel, pq, Rect{}, pan_form_.qp), lq, mip_sc_);
         }
         {
             prof::Scope pg(prof::Ground);
             mip_ground(dst, q.r, tok::color_bg);
         }
         prof::Scope pm5(prof::MipMenu);
-        mip_menu(lm_, dst, pm, alpha5(am), pan_form_.menu, lm, mip_sc_, q.r);
+        mip_menu(lm_, dst, pm, alpha5(am), form(kScreen, pm, q.r, pan_form_.menu), lm, mip_sc_, q.r);
     } else {
         pan_frame_project(now, t, dst);
     }

@@ -47,6 +47,7 @@ constexpr bool kHasDre = true;
 constexpr const char* kCtlFullScale = "Output Full Scale";
 constexpr bool kHasFullScale = true;
 constexpr bool kNpMoveFast = false;
+constexpr bool kPanNearMove = true;
 constexpr bool kHasNav = true;
 constexpr bool kHasSize = true;
 constexpr bool kHasWifi = true;

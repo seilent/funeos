@@ -5,6 +5,15 @@
 
 namespace fd {
 
+constexpr int kPanSmallDiv = 8;
+
+inline bool pan_tap_small(Rect bounds, Rect busy)
+{
+    auto area = [](Rect r) { return r.empty() ? 0 : (int64_t)(r.x1 - r.x0) * (r.y1 - r.y0); };
+    Rect b = bounds.intersect(kScreen);
+    return (area(b) - area(b.intersect(busy))) * kPanSmallDiv <= area(kScreen);
+}
+
 inline Projection qp_projection(fx p)
 {
     Projection pr;

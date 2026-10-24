@@ -6,9 +6,17 @@
 #include <vector>
 
 #include "../core/log.h"
+#include "../core/prof.h"
 #include "../gfx/present.h"
 
 namespace fd {
+
+struct ProfStats {
+    std::vector<int> sec_us[2][prof::kSecs];
+    uint32_t calls[2][prof::kSecs] = {};
+    std::vector<int> src_us[prof::kSrcs + 1];
+    std::vector<int> ev_us, cpu_us, csw;
+};
 
 struct PhaseStats {
     std::vector<int> work_us;
@@ -17,6 +25,7 @@ struct PhaseStats {
     std::vector<int> write_us;
     std::vector<int> pan_us;
     int64_t span_ns = 0;
+    ProfStats pr;
 };
 
 struct Stats {
@@ -62,6 +71,94 @@ struct Stats {
             s.wait_us.push_back((int)(wait_ns / 1000));
         else
             gap(s, k, t1, last_end, last);
+    }
+
+    void prof(const std::string& k, const prof::Frame& f)
+    {
+        if (!active())
+            return;
+        ProfStats& p = at(k).pr;
+        const prof::Acc* a[2] = {&f.work, &f.ev};
+        for (int ph = 0; ph < 2; ph++)
+            for (int s = 0; s < prof::kSecs; s++)
+                if (a[ph]->n[s]) {
+                    p.sec_us[ph][s].push_back((int)(a[ph]->ns[s] / 1000));
+                    p.calls[ph][s] += a[ph]->n[s];
+                }
+        int64_t other = f.ev_ns;
+        for (int s = 0; s < prof::kSrcs; s++) {
+            other -= f.ev.src[s];
+            if (f.ev.src[s])
+                p.src_us[s].push_back((int)(f.ev.src[s] / 1000));
+        }
+        if (other > 0)
+            p.src_us[prof::kSrcs].push_back((int)(other / 1000));
+        p.ev_us.push_back((int)(f.ev_ns / 1000));
+        if (f.cpu_ns >= 0)
+            p.cpu_us.push_back((int)(f.cpu_ns / 1000));
+        if (f.nivcsw >= 0)
+            p.csw.push_back((int)f.nivcsw);
+    }
+
+    static std::string ms2(long long us)
+    {
+        char b[32];
+        snprintf(b, sizeof b, "%lld.%02lld", us / 1000, us % 1000 / 10);
+        return b;
+    }
+
+    static std::string spread(std::vector<int> v)
+    {
+        std::sort(v.begin(), v.end());
+        return ms2(v[v.size() / 2]) + "/" + ms2(v[v.size() * 95 / 100]) + "/" + ms2(v.back());
+    }
+
+    static std::string prof_line(const ProfStats& p, bool csw)
+    {
+        std::string l = "events " + (p.ev_us.empty() ? std::string("-") : spread(p.ev_us));
+        for (int s = 0; s <= prof::kSrcs; s++)
+            if (!p.src_us[s].empty())
+                l += std::string(" ") + (s < prof::kSrcs ? prof::kSrcName[s] : "other") + " " +
+                     std::to_string(p.src_us[s].size()) + "x " + spread(p.src_us[s]);
+        if (!p.cpu_us.empty())
+            l += ", cpu " + spread(p.cpu_us);
+        if (csw && !p.csw.empty()) {
+            long sum = 0;
+            for (int x : p.csw)
+                sum += x;
+            l += ", nivcsw " + std::to_string(sum) + " max " +
+                 std::to_string(*std::max_element(p.csw.begin(), p.csw.end()));
+        }
+        for (int ph = 0; ph < 2; ph++)
+            for (int s = 0; s < prof::kSecs; s++)
+                if (!p.sec_us[ph][s].empty())
+                    l += std::string(", ") + (ph ? "ev." : "") + prof::kSecName[s] + " " +
+                         std::to_string(p.sec_us[ph][s].size()) + "x" + std::to_string(p.calls[ph][s]) + " " +
+                         spread(p.sec_us[ph][s]);
+        return l;
+    }
+
+    static std::string prof_frame(const prof::Frame& f, bool csw)
+    {
+        std::string l = "work " + ms2(f.work_ns / 1000) + " events " + ms2(f.ev_ns / 1000);
+        if (f.cpu_ns >= 0)
+            l += " cpu " + ms2(f.cpu_ns / 1000);
+        if (csw && f.nivcsw >= 0)
+            l += " nivcsw " + std::to_string(f.nivcsw);
+        int64_t other = f.ev_ns;
+        for (int s = 0; s < prof::kSrcs; s++) {
+            other -= f.ev.src[s];
+            if (f.ev.src[s])
+                l += std::string(" ") + prof::kSrcName[s] + " " + ms2(f.ev.src[s] / 1000);
+        }
+        if (other > 0)
+            l += " other " + ms2(other / 1000);
+        const prof::Acc* a[2] = {&f.work, &f.ev};
+        for (int ph = 0; ph < 2; ph++)
+            for (int s = 0; s < prof::kSecs; s++)
+                if (a[ph]->n[s])
+                    l += std::string(" ") + (ph ? "ev." : "") + prof::kSecName[s] + " " + ms2(a[ph]->ns[s] / 1000);
+        return l;
     }
 
     void label(uint32_t from, uint32_t to, const std::string& k)
@@ -156,6 +253,8 @@ struct Stats {
             part("pan", e.second.pan_us, e.second.pan_us.empty() ? "" : pan_extra(e.second.pan_us));
             part("frame", e.second.gap_us, "");
             log_info("%s\n", l.c_str());
+            if (!e.second.pr.ev_us.empty())
+                log_info("funeos: prof %s: %s\n", e.first.c_str(), prof_line(e.second.pr, prof::coarse()).c_str());
         }
         ph.clear();
         log_from = -1;
@@ -177,6 +276,8 @@ struct Stats {
             line("write", s.write_us);
             line("pan", s.pan_us, s.pan_us.empty() ? "" : pan_extra(s.pan_us));
             line("frame", s.gap_us);
+            if (!s.pr.ev_us.empty())
+                printf("RESULT prof %s: %s\n", e.first.c_str(), prof_line(s.pr, prof::coarse()).c_str());
         }
     }
 };

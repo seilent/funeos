@@ -8,16 +8,19 @@
 #include <linux/fb.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
 #include <vector>
 
 #include "../core/fx.h"
+#include "../core/prof.h"
 #include "../gfx/backdrop.h"
 #include "../gfx/canvas.h"
 #include "../gfx/compose.h"
 #include "../gfx/present.h"
 #include "../gfx/warp.h"
+#include "../ui/qppan.h"
 
 using namespace fd;
 
@@ -81,11 +84,11 @@ void noise(uint32_t* p, size_t n)
         p[i] = rnd() & 0xFFFFFF;
 }
 
-void bench(const char* name, int px, const std::function<void()>& f)
+void bench(const char* name, int px, const std::function<void()>& f, int runs = kRuns)
 {
     std::vector<int64_t> t;
     f();
-    for (int i = 0; i < kRuns; i++) {
+    for (int i = 0; i < runs; i++) {
         int64_t a = now_ns();
         f();
         t.push_back(now_ns() - a);
@@ -1065,10 +1068,145 @@ void r565_tests(bool fb, bool coh)
 
 }
 
+template <class F> void per_call(const char* name, F f)
+{
+    constexpr int n = 20000;
+    std::vector<int64_t> t;
+    for (int k = 0; k < 9; k++) {
+        int64_t a = now_ns();
+        for (int i = 0; i < n; i++)
+            f();
+        t.push_back(now_ns() - a);
+    }
+    std::sort(t.begin(), t.end());
+    printf("clock %-36s %8.1f ns per call (median of 9 x %d)\n", name, (double)t[4] / n, n);
+    fflush(stdout);
+}
+
+void clock_costs()
+{
+    timespec ts;
+    rusage u;
+    per_call("clock_gettime MONOTONIC", [&] {
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        sink = (uint32_t)ts.tv_nsec;
+    });
+    per_call("clock_gettime THREAD_CPUTIME_ID", [&] {
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+        sink = (uint32_t)ts.tv_nsec;
+    });
+    per_call("getrusage RUSAGE_THREAD", [&] {
+        getrusage(RUSAGE_THREAD, &u);
+        sink = (uint32_t)u.ru_nivcsw;
+    });
+    per_call("prof section, profiling off", [&] {
+        prof::Scope ps(prof::Glyph);
+        sink = ps.in;
+    });
+    prof::set_main();
+    prof::set(true);
+    prof::frame_begin_at(prof::mono_ns());
+    per_call("prof section, profiling on", [&] {
+        prof::Scope ps(prof::Glyph);
+        sink = ps.in;
+    });
+    prof::Frame f;
+    prof::frame_end_at(prof::mono_ns(), f);
+    printf("clock thread cpu resolution %lld ns (smallest nonzero CLOCK_THREAD_CPUTIME_ID step, -1 none in 30 ms)\n",
+           (long long)prof::g.res_ns);
+    prof::set(false);
+}
+
+void perf_tests()
+{
+    printf("perf: pan projections at t = k/26 (qp_projection, menu_projection), swivel open angles, np scales; err "
+           "against pack(<X888, Rows>(unpack(inputs)))\n");
+    In16 in;
+    Ref ref;
+    S16 a = in.a.surface(), b = in.b.surface(), kl = in.kl.surface(), pl = in.pl.surface(), o = in.out.surface();
+    S8 a8 = in.a8.surface(), b8 = in.b8.surface(), k8 = in.k8.surface(), p8 = in.p8.surface();
+    const uint8_t* mask = in.mask.data();
+    const uint8_t* alpha = in.alpha.data();
+    Rect panel{0, 0, px(tok::qpW), kPortraitH};
+    char nm[96];
+    for (int k = 0; k <= 26; k++) {
+        fx t = (fx)((int64_t)kOne * k / 26);
+        Projection q = qp_projection(t), m = menu_projection(t);
+        int qa = alpha256(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t));
+        int ma = alpha256(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne));
+        snprintf(nm, sizeof nm, "pan qp project t %d/26 a %d", k, qa);
+        bench(nm, kPx, [&] { project(kl, mask, panel, o, kScreen, q, 0x000000, qa); }, 5);
+        ref.check(nm, [&](const S16& d) { project(kl, mask, panel, d, kScreen, q, 0x000000, qa); },
+                  [&](const S8& d) { project(k8, panel, d, kScreen, q, 0x000000, qa); });
+        snprintf(nm, sizeof nm, "pan menu project t %d/26 a %d", k, ma);
+        bench(nm, kPx, [&] { project(kl, mask, kScreen, o, kScreen, m, 0x000000, ma); }, 5);
+        ref.check(nm, [&](const S16& d) { project(kl, mask, kScreen, d, kScreen, m, 0x000000, ma); },
+                  [&](const S8& d) { project(k8, kScreen, d, kScreen, m, 0x000000, ma); });
+    }
+    struct End {
+        const char* name;
+        Rect r;
+        Projection pr;
+    };
+    for (const End& e : {End{"peek sprite qp t 0", panel, qp_projection(0)},
+                         End{"menu sprite menu t 1", kScreen, menu_projection(kOne)}}) {
+        SpriteT<R565, Rows> spr;
+        SpriteT<X888, Rows> spr8;
+        snprintf(nm, sizeof nm, "project_sprite %s", e.name);
+        bench(nm, kPx, [&] { project_sprite(kl, mask, e.r, e.pr, 0x000000, spr); }, 5);
+        snprintf(nm, sizeof nm, "draw_sprite %s a 256", e.name);
+        CanvasT<R565, Rows> c(o);
+        bench(nm, kPx, [&] { draw_sprite(c, spr, 256); });
+        snprintf(nm, sizeof nm, "sprite %s", e.name);
+        ref.check(nm,
+                  [&](const S16& d) {
+                      CanvasT<R565, Rows> dc(d);
+                      draw_sprite(dc, spr, 256);
+                  },
+                  [&](const S8& d) {
+                      project_sprite(k8, e.r, e.pr, 0x000000, spr8);
+                      CanvasT<X888, Rows> dc(d);
+                      draw_sprite(dc, spr8, 256);
+                  });
+    }
+    std::vector<SwivelCol> cols(kPortraitH);
+    int persp = px(tok::motion_perspective);
+    for (int k = 0; k <= 8; k++) {
+        fx v = (fx)((int64_t)kOne * k / 8);
+        fx angle = -fx_mul(tok::motion_swivelAngle, kOne - v);
+        fx body = kOne - fx_mul(kOne - tok::motion_swivelDim, v);
+        int ba = alpha256(kOne - fx_mul(body, kOne - v)), va = alpha256(v);
+        bool motion = k < 8;
+        swivel_cols(angle, px(tok::motion_swivelHingeY), persp, cols.data());
+        snprintf(nm, sizeof nm, "swivel open v %d/8 base %d a %d%s", k, ba, va, motion ? " motion" : "");
+        bench(nm, kPx, [&] { swivel(a, kl, mask, o, cols.data(), 0x000000, ba, va, motion); }, 5);
+        ref.check(nm, [&](const S16& d) { swivel(a, kl, mask, d, cols.data(), 0x000000, ba, va, motion); },
+                  [&](const S8& d) { swivel(a8, k8, d, cols.data(), 0x000000, ba, va); });
+    }
+    int cx = kPortraitW / 2, cy = kPortraitH / 2;
+    for (fx sc : {(fx)58982, (fx)62259}) {
+        int pc = (int)(((int64_t)sc * 100 + kHalf) >> kFxBits);
+        snprintf(nm, sizeof nm, "blend_scaled_premul 0.%02d a 200", pc);
+        bench(nm, kPx, [&] { blend_scaled_premul(pl, alpha, o, sc, cx, cy, 200); });
+        ref.check(nm, [&](const S16& d) { blend_scaled_premul(pl, alpha, d, sc, cx, cy, 200); },
+                  [&](const S8& d) { blend_scaled_premul(p8, alpha, d, sc, cx, cy, 200); });
+        snprintf(nm, sizeof nm, "mix_scaled_premul 0.%02d mix 128 a 200", pc);
+        bench(nm, kPx, [&] { mix_scaled_premul(a, b, 128, pl, alpha, o, sc, cx, cy, 200); });
+        ref.check(nm, [&](const S16& d) { mix_scaled_premul(a, b, 128, pl, alpha, d, sc, cx, cy, 200); },
+                  [&](const S8& d) { mix_scaled_premul(a8, b8, 128, p8, alpha, d, sc, cx, cy, 200); });
+    }
+}
+
 int main(int argc, char** argv)
 {
     bool fb = true, x32 = true, coh = true;
     for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "perf")) {
+            printf("gfxbench perf %dx%d, %d px\n", kPortraitW, kPortraitH, kPx);
+            clock_costs();
+            perf_tests();
+            return 0;
+        }
         if (!strcmp(argv[i], "nofb"))
             fb = false;
         else if (!strcmp(argv[i], "no32"))

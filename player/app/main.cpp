@@ -156,7 +156,7 @@ int read_battery(const std::string& path)
     return v < 0 ? -1 : std::min(v, 100);
 }
 
-std::string stats_label(App& app)
+std::string stats_label(App& app, int64_t now)
 {
     if (app.overlay() == Over::Volume)
         return "vol";
@@ -169,8 +169,15 @@ std::string stats_label(App& app)
                                                           : "t14";
         return app.overlay_moving() ? k : k + "-settled";
     }
+    bool home = app.phase() == Phase::Home || app.phase() == Phase::HomeEnter || app.phase() == Phase::HomeExit;
+    if (home && app.pan_shown())
+        return "qp-pan";
+    if (app.phase() == Phase::Home && app.sprites_stale())
+        return "qp-pan-end";
     if (app.toast_visible())
         return "toast";
+    if (app.phase() == Phase::Np)
+        return app.now_playing().moving(now) ? "nowplaying" : "nowplaying-tick";
     if (app.phase() == Phase::Page && app.top() == PageId::Hub)
         return app.hub().pane().moving() ? "list" : "hub";
     if (app.phase() == Phase::Page)
@@ -182,9 +189,11 @@ struct Step {
     int at;
     int what;
     int arg;
+    int x = 0;
 };
 
-enum { SCw, SCcw, SPress, SRelease, SBack, SPivot, SDown, SMove, SUp, SJump, SPower, SSheet };
+enum { SCw, SCcw, SPress, SRelease, SBack, SPivot, SDown, SMove, SUp, SJump, SPower, SSheet, RDown, RMove, RUp, RKey,
+       RQp, RNp, RPull, RPhoto, RClose };
 
 constexpr int kCycleMs = 12600;
 
@@ -217,10 +226,106 @@ std::vector<Step> auto_script(int cycles, bool albums)
     return s;
 }
 
-void apply_step(const Step& st, int64_t ms, App& app, std::vector<Event>& out)
+constexpr int kR1CycleMs = 45000;
+constexpr int64_t kPanelNs = 16300000;
+
+std::vector<Step> auto_r1_script(int cycles)
+{
+    std::vector<Step> s;
+    auto drag = [&](int at, int x0, int y0, int dx, int dy, int n, int step_ms) {
+        s.push_back({at, RDown, y0, x0});
+        for (int i = 1; i <= n; i++)
+            s.push_back({at + i * step_ms, RMove, y0 + dy * i, x0 + dx * i});
+        s.push_back({at + n * step_ms + step_ms, RUp, y0 + dy * n, x0 + dx * n});
+    };
+    auto select = [&](int at) {
+        s.push_back({at, SPress, 0});
+        s.push_back({at + 80, SRelease, 0});
+    };
+    auto open_row = [&](int at) {
+        s.push_back({at - 300, SCw, 0});
+        select(at);
+    };
+    for (int k = 0; k < cycles; k++) {
+        int b = 1500 + k * kR1CycleMs;
+        drag(b, 250, 550, 40, 0, 12, 16);
+        drag(b + 2000, 750, 550, -40, 0, 12, 16);
+        s.push_back({b + 4000, RQp, 1});
+        s.push_back({b + 5500, RQp, 0});
+        select(b + 5950);
+        s.push_back({b + 7500, SPivot, 0});
+        s.push_back({b + 8000, SJump, 0});
+        drag(b + 9000, 500, 650, 0, -20, 10, 30);
+        drag(b + 10000, 500, 750, 0, -100, 5, 12);
+        s.push_back({b + 11500, RDown, 300, 300});
+        s.push_back({b + 11650, RUp, 300, 300});
+        s.push_back({b + 12500, RClose, 0});
+        open_row(b + 13500);
+        s.push_back({b + 15500, SBack, 0});
+        s.push_back({b + 16500, SPivot, 1});
+        open_row(b + 17000);
+        s.push_back({b + 19000, SBack, 0});
+        s.push_back({b + 20000, SPivot, 2});
+        open_row(b + 20500);
+        s.push_back({b + 21500, RNp, 0});
+        s.push_back({b + 28000, SBack, 0});
+        s.push_back({b + 29500, RPhoto, 0});
+        s.push_back({b + 30000, RNp, 0});
+        s.push_back({b + 32500, SBack, 0});
+        s.push_back({b + 33000, RPhoto, 1});
+        s.push_back({b + 34000, RPull, 0});
+        s.push_back({b + 35500, RKey, (int)Ev::KnobDouble});
+        for (int i = 0; i < 8; i++)
+            s.push_back({b + 37000 + i * 120, SCw, 0});
+        drag(b + 38200, 500, 750, 0, -50, 8, 10);
+        s.push_back({b + 39500, SSheet, 0});
+        s.push_back({b + 40300, RClose, 0});
+        s.push_back({b + 41000, SPower, 0});
+        s.push_back({b + 41800, RClose, 0});
+        s.push_back({b + 42800, SBack, 0});
+    }
+    return s;
+}
+
+fx canvas_at(int32_t size, int per_mille) { return (fx)((int64_t)size * per_mille / 1000); }
+
+void apply_step(const Step& st, int64_t ms, App& app, PrefStore& prefs, std::vector<Event>& out)
 {
     fx x = fx_int(120), y = fx_int(st.arg);
+    fx rx = canvas_at(tok::canvasW, st.x), ry = canvas_at(tok::canvasH, st.arg);
     switch (st.what) {
+    case RDown:
+        out.push_back({Ev::TouchDown, ms, rx, ry});
+        break;
+    case RMove:
+        out.push_back({Ev::TouchMove, ms, rx, ry});
+        break;
+    case RUp:
+        out.push_back({Ev::TouchUp, ms, rx, ry});
+        break;
+    case RKey:
+        out.push_back({(Ev)st.arg, ms});
+        break;
+    case RQp:
+        if (app.overlay() == Over::None && app.phase() == Phase::Home)
+            app.show_quickplay(st.arg != 0, ms);
+        break;
+    case RNp:
+        if (app.phase() != Phase::Np && app.phase() != Phase::NpEnter)
+            app.open_now_playing(ms);
+        break;
+    case RPull:
+        app.open_pulldown(ms);
+        break;
+    case RClose:
+        app.close_overlay(ms);
+        break;
+    case RPhoto: {
+        Prefs p = prefs.get();
+        p.artist_photo = st.arg != 0;
+        prefs.set(p, ms);
+        break;
+    }
     case SCw:
         out.push_back({Ev::KnobCw, ms});
         break;
@@ -3942,9 +4047,13 @@ int main(int argc, char** argv)
     bool gate_exit = false;
 
     int cycles = atoi(env("FUNEOS_AUTO", "0").c_str());
+    int r1_cycles = atoi(env("FUNEOS_AUTO_R1", "0").c_str());
     bool bt_scope = env("FUNEOS_BT_SCOPE", "0") == "1";
     int secs = atoi(env("FUNEOS_SECS", "0").c_str());
-    std::vector<Step> script = auto_script(cycles, env("FUNEOS_AUTO_ALBUMS", "0") == "1");
+    std::vector<Step> script =
+        r1_cycles > 0 ? auto_r1_script(r1_cycles) : auto_script(cycles, env("FUNEOS_AUTO_ALBUMS", "0") == "1");
+    if (r1_cycles > 0)
+        cycles = r1_cycles;
     size_t next_step = 0;
     Stats st;
     st.on = cycles > 0 || getenv("FUNEOS_STATS");
@@ -4445,6 +4554,27 @@ int main(int argc, char** argv)
     size_t streams_seen = 0;
     static const char* const kThreadNames[3] = {"output", "decode", "mixer"};
     int volume_seen = -1;
+    auto prof_on = [&] {
+        prof::set(log_info_on());
+        if (prof::g_on)
+            log_info("funeos: prof on, thread cpu resolution %lld ns\n", (long long)prof::g.res_ns);
+    };
+    auto prof_src = [&](int fd) {
+        if (fd == sfd || fd == tfd || fd == hfd)
+            return prof::Timer;
+        if (fd == library.event_fd())
+            return prof::Library;
+        if (fd == art.event_fd() || (bt_art && fd == bt_art->event_fd()))
+            return prof::Art;
+        if (bt && fd == bt->event_fd())
+            return prof::Bt;
+        if (fd == link_dev || companion.owns(fd))
+            return prof::Link;
+        const std::vector<int>& fds = in.fds();
+        return std::find(fds.begin(), fds.end(), fd) != fds.end() ? prof::Input : prof::kSrcs;
+    };
+    prof::set_main();
+    prof_on();
     while (running) {
         in.set_power_immediate(!app.screen_on());
         in.set_power_short(app.lyrics_key());
@@ -4480,12 +4610,15 @@ int main(int argc, char** argv)
         if (sleep_run && (sleep_run->active() || menu_wait))
             limit(nms + 20);
         epoll_event ev[8];
+        prof::ev_close();
         int n = epoll_wait(ep, ev, 8, timeout);
         now = now_ns();
         nms = now / 1000000;
+        prof::ev_open_at(now);
         bool frame = false;
         for (int i = 0; i < n; i++) {
             int fd = ev[i].data.fd;
+            prof::Source psrc(prof::g_on ? prof_src(fd) : prof::kSrcs);
             if (fd == sfd) {
                 signalfd_siginfo si;
                 if (read(sfd, &si, sizeof si) == sizeof si) {
@@ -4509,6 +4642,7 @@ int main(int argc, char** argv)
 #endif
                         debug_log();
                         printf("funeos: debug log %s\n", log_info_on() ? "on" : "off");
+                        prof_on();
                     } else if (si.ssi_signo == SIGCHLD) {
                         if (sys)
                             sys->on_child();
@@ -4689,18 +4823,24 @@ int main(int argc, char** argv)
             app.set_usb_dac(us);
         }
         if (bt) {
+            bool ps = prof::src_begin(prof::Bt);
             bt_link.set_wired(app.bt_wired(), nms);
             bt_link.set_transport_blocked(app.dac_held());
             bt_link.poll(nms);
             app.set_bt_sending(bt_link.sending());
             app.set_bt_holding(bt_link.holding());
             app.set_phone_paused(bt_link.paused_at());
+            prof::src_end(ps);
         }
         app.set_idle_hold(uac.live() || (sys && sys->external_power()));
         in.set_remote(app.prefs().remote);
+        bool ps = prof::src_begin(prof::Input);
         in.tick(nms, evs);
         while (next_step < script.size() && nms >= start_ms + script[next_step].at) {
-            apply_step(script[next_step], nms, app, evs);
+            apply_step(script[next_step], nms, app, prefs, evs);
+            if (log_info_on())
+                log_info("funeos: auto step %zu kind %d at %d ms, %s\n", next_step, script[next_step].what,
+                         script[next_step].at, stats_label(app, nms).c_str());
             next_step++;
         }
         app.set_scan(library.scanning(), library.found());
@@ -4716,14 +4856,22 @@ int main(int argc, char** argv)
                 app.event(e, nms);
         }
         evs.clear();
+        prof::src_end(ps);
+        ps = prof::src_begin(prof::Timer);
         app.tick(nms);
+        prof::src_end(ps);
+        ps = prof::src_begin(prof::Link);
         companion.poll(nms);
+        prof::src_end(ps);
         if (nms >= log_at) {
             log_rotate(kLogCap);
             log_at = nms + 5000;
         }
-        if (bt_art)
+        if (bt_art) {
+            ps = prof::src_begin(prof::Art);
             bt_art->want(app.art_target());
+            prof::src_end(ps);
+        }
         if (sys && engine) {
             uac.tick(sys->usb_audio() && access(uac_path.c_str(), F_OK) == 0, sys->usb_configured(), nms);
             if (!relay_watched && relay.event_fd() >= 0) {
@@ -4827,15 +4975,26 @@ int main(int argc, char** argv)
             running = false;
         if (secs > 0 && nms >= start_ms + secs * 1000)
             running = false;
-        if (!app.animating() || app.boot_hold(nms))
+        if (prof::g_on) {
+            PanDone d;
+            while (p.take_done(d)) {
+                prof::pan_returned(d.end_ns);
+                st.done(d);
+            }
+        }
+        prof::ev_close();
+        if (!app.animating() || app.boot_hold(nms)) {
             want_frame = false;
-        else if ((frame || want_frame) && !p.claim())
+            prof::idle();
+        } else if ((frame || want_frame) && !p.claim()) {
             want_frame = true;
-        else if (frame || want_frame) {
+            prof::ev_open();
+        } else if (frame || want_frame) {
             want_frame = false;
-            std::string ph = stats_label(app);
+            std::string ph = stats_label(app, nms);
             int64_t a = now_ns(), w = p.wait_ns();
             uint32_t q = p.posted_seq();
+            bool pf = prof::frame_begin_at(a);
             app.frame(a / 1000000, p);
             p.flip();
             int64_t b = now_ns();
@@ -4843,10 +5002,21 @@ int main(int argc, char** argv)
                 multi[ph]++;
             st.add(ph, a, b, p.pan_records() ? p.wait_ns() - w : -1);
             st.label(q, p.posted_seq(), ph);
+            if (pf) {
+                prof::Frame f;
+                prof::frame_end_at(b, f);
+                st.prof(ph, f);
+                if (f.work_ns + f.ev_ns > kPanelNs)
+                    log_info("funeos: prof-frame %s %u: %s\n", ph.c_str(), p.posted_seq(),
+                             Stats::prof_frame(f, prof::coarse()).c_str());
+                prof::ev_open();
+            }
             if (first) {
                 mk.first_frame(b / 1000000);
                 first = false;
             }
+        } else {
+            prof::ev_open();
         }
         light.percent(app.prefs().brightness);
         if (!app.screen_on() && lit && !app.animating()) {
@@ -4866,8 +5036,10 @@ int main(int argc, char** argv)
             light_at = -1;
         }
         PanDone pd;
-        while (p.take_done(pd))
+        while (p.take_done(pd)) {
+            prof::pan_returned(pd.end_ns);
             st.done(pd);
+        }
         if (app.animating() && !p.pacing())
             arm(now_ns());
         if (st.log_from >= 0)

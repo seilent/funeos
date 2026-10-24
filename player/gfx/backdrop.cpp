@@ -2,11 +2,14 @@
 
 #include <algorithm>
 
+#include "../core/prof.h"
+
 namespace fd {
 
 void shade_backdrop(const ImageT<X888, Rot>& img, const SurfaceT<X888, Rot>& dst, uint8_t* mask, Rect clip,
                     const int* shade, uint32_t bg)
 {
+    prof::Scope ps(prof::Shade);
     Rect m = dst.mem_rect(clip);
     if (m.empty() || img.w != dst.w || img.h != dst.h)
         return;
@@ -24,6 +27,7 @@ void shade_backdrop(const ImageT<X888, Rot>& img, const SurfaceT<X888, Rot>& dst
 void shade_backdrop(const ImageT<X888, Rows>& img, const SurfaceT<R565, Rows>& dst, uint8_t* mask, Rect clip,
                     const int* shade, uint32_t bg)
 {
+    prof::Scope ps(prof::Shade);
     Rect p = clip.intersect(dst.rect());
     if (p.empty() || img.w != dst.w || img.h != dst.h)
         return;

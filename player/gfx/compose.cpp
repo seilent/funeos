@@ -4,6 +4,8 @@
 #include <type_traits>
 #include <vector>
 
+#include "../core/prof.h"
+
 namespace fd {
 
 namespace {
@@ -245,6 +247,7 @@ void premul_impl(const SurfaceT<F, L>* under, const SurfaceT<F, L>* over, int mi
 template <class F, class L>
 void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, uint32_t color, int a, bool motion)
 {
+    prof::Scope ps(prof::Scrim);
     if constexpr (std::is_same_v<L, Rot>) {
         for (int r = 0; r < dst.w; r++) {
             const uint32_t* s = page.mem_row(r);
@@ -291,6 +294,7 @@ void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, uint32_t color
 template <class F, class L>
 void blend_shifted(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect p, int dy, int a, bool motion)
 {
+    prof::Scope ps(prof::BlendShifted);
     if (a <= 0)
         return;
     if constexpr (std::is_same_v<L, Rot>) {
@@ -336,6 +340,7 @@ template <class F, class L>
 void scrim_shifted(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, uint32_t color,
                    int scrim_a, Rect p, int dy, int a, bool motion)
 {
+    prof::Scope ps(prof::ScrimShifted);
     if constexpr (!std::is_same_v<F, R565>) {
         scrim(page, dst, color, scrim_a);
         blend_shifted(layer, dst, p, dy, a);
@@ -376,6 +381,7 @@ template <class F, class L>
 void coverage_scaled(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect p, fx scale, int cx, int cy,
                      uint32_t color, int a, bool motion)
 {
+    prof::Scope ps(prof::Coverage);
     coverage_impl(layer, nullptr, dst, p, scale, cx, cy, color, a, motion);
 }
 
@@ -383,6 +389,7 @@ template <class F, class L>
 void coverage_scaled(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F, L>& dst, Rect p, fx scale,
                      int cx, int cy, uint32_t color, int a, bool motion)
 {
+    prof::Scope ps(prof::Coverage);
     coverage_impl(layer, std::is_same_v<F, R565> ? mask : nullptr, dst, p, scale, cx, cy, color, a, motion);
 }
 
@@ -390,6 +397,7 @@ template <class F, class L>
 void blend_scaled(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, fx scale, int cx, int cy, uint32_t bg,
                   int a)
 {
+    prof::Scope ps(prof::BlendScaled);
     blend_scaled_impl(layer, nullptr, dst, scale, cx, cy, bg, a);
 }
 
@@ -397,6 +405,7 @@ template <class F, class L>
 void blend_scaled(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F, L>& dst, fx scale, int cx,
                   int cy, uint32_t ground, int a)
 {
+    prof::Scope ps(prof::BlendScaled);
     blend_scaled_impl(layer, std::is_same_v<F, R565> ? mask : nullptr, dst, scale, cx, cy, ground, a);
 }
 
@@ -404,6 +413,7 @@ template <class F, class L>
 void blend_scaled_premul(const SurfaceT<F, L>& layer, const uint8_t* alpha, const SurfaceT<F, L>& dst, fx scale, int cx,
                          int cy, int a)
 {
+    prof::Scope ps(prof::BlendScaledPremul);
     if (a <= 0 || scale <= 0)
         return;
     if constexpr (std::is_same_v<L, Rot>) {
@@ -437,6 +447,7 @@ template <class F, class L>
 void mix_scaled_premul(const SurfaceT<F, L>& under, const SurfaceT<F, L>& over, int mix_a, const SurfaceT<F, L>& layer,
                        const uint8_t* alpha, const SurfaceT<F, L>& dst, fx scale, int cx, int cy, int a)
 {
+    prof::Scope ps(prof::MixScaledPremul);
     if constexpr (std::is_same_v<L, Rot>) {
         mix(under, over, dst, mix_a);
         blend_scaled_premul(layer, alpha, dst, scale, cx, cy, a);
@@ -448,6 +459,7 @@ void mix_scaled_premul(const SurfaceT<F, L>& under, const SurfaceT<F, L>& over, 
 template <class F, class L>
 void mix(const SurfaceT<F, L>& under, const SurfaceT<F, L>& over, const SurfaceT<F, L>& dst, int a, bool motion)
 {
+    prof::Scope ps(prof::Mix);
     if constexpr (std::is_same_v<L, Rot>) {
         for (int r = 0; r < dst.w; r++) {
             const uint32_t* u = under.mem_row(r);
@@ -489,6 +501,7 @@ void mix(const SurfaceT<F, L>& under, const SurfaceT<F, L>& over, const SurfaceT
 template <class F, class L>
 void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, int dx, int a)
 {
+    prof::Scope ps(prof::BlendBand);
     b = b.intersect(dst.rect());
     if (b.empty() || a <= 0)
         return;

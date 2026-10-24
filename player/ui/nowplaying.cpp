@@ -5,6 +5,7 @@
 #include <cstdio>
 
 #include "../core/curves.h"
+#include "../core/prof.h"
 #include "../gfx/backdrop.h"
 #include "accent.h"
 #include "detail.h"
@@ -618,6 +619,7 @@ bool NowPlaying::backdrop_stale(int64_t now) const { return !(backdrop(now) == b
 
 void NowPlaying::paint_backdrop(Canvas& c, const Backdrop& b, Rect r)
 {
+    prof::Scope ps(prof::Backdrop);
     Rect clip = r.intersect(c.clip());
     if (clip.empty())
         return;
@@ -912,9 +914,11 @@ bool NowPlaying::ticking() const
     return player_ && player_->playing() && !lyrics_shown();
 }
 
-bool NowPlaying::animating(int64_t now) const
+bool NowPlaying::animating(int64_t now) const { return (ticking() && now >= next_tick_) || moving(now); }
+
+bool NowPlaying::moving(int64_t now) const
 {
-    return dirty_ || seek_dirty_ || anim_at_ >= 0 || (ticking() && now >= next_tick_) ||
+    return dirty_ || seek_dirty_ || anim_at_ >= 0 ||
            (lyrics_shown() && anim_at_ < 0 && shown_.track == line_track_ && lyric_index() != line_shown_) ||
            (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || status_stale() || backdrop_stale(now) ||
            backdrop_fading(now) || (plain_shown() && plain_scroll_.moving()) || pressing(now);

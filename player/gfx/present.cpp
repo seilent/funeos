@@ -13,6 +13,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../core/prof.h"
+
 namespace fd {
 
 std::atomic<uint32_t> g_present_check_fails{0};
@@ -497,6 +499,7 @@ void PresenterT<R565, Rows>::wait_free(std::unique_lock<std::mutex>& lk)
     auto free = [&] { return !posted_ && (two_ ? phase_ == Phase::Idle : phase_ != Phase::Writing); };
     if (free())
         return;
+    prof::Scope pw(prof::Wait);
     int64_t t0 = mono_ns();
     cv_.wait(lk, free);
     waits_++;
@@ -579,6 +582,7 @@ void PresenterT<R565, Rows>::take_targets()
         }
         auto free = [&] { return !posted_ && phase_ == Phase::Idle; };
         if (!free()) {
+            prof::Scope pw(prof::Wait);
             int64_t t0 = mono_ns();
             cv_.wait(lk, free);
             waits_++;
@@ -586,6 +590,7 @@ void PresenterT<R565, Rows>::take_targets()
         }
         hidden_ = 1 - shown_;
     }
+    prof::Scope pc(prof::Copy);
     int h = hidden_;
     Rect st = stale_[h];
     saved_stale_ = st;
@@ -729,6 +734,7 @@ void PresenterT<R565, Rows>::flip()
     if (!two_) {
         seq_++;
         if (!thread_) {
+            prof::Scope pc(prof::Copy);
             int64_t t0 = mono_ns();
             write_rows(d, first_);
             pan_to(0, seq_, page_[0] ? mono_ns() - t0 : -1);
@@ -753,6 +759,7 @@ void PresenterT<R565, Rows>::flip()
             hidden_ = 1 - shown_;
         }
         int h = hidden_;
+        prof::Scope pc(prof::Copy);
         copy_rect(page_[h], rambuf_.data(), kScreen);
         stale_[h] = {};
         d = kScreen;
@@ -763,6 +770,7 @@ void PresenterT<R565, Rows>::flip()
     if (check_)
         check_post(h, stale_[1 - h]);
     if (first_) {
+        prof::Scope pc(prof::Copy);
         copy_rect(page_[1 - h], page_[h], kScreen);
         stale_[1 - h] = {};
         first_ = false;

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "../core/prof.h"
+
 namespace fd {
 
 Rect Rect::unite(const Rect& o) const
@@ -65,7 +67,11 @@ template <class F, class L> void CanvasT<F, L>::paint(Rect r, uint32_t rgb, uint
 
 template <class F, class L> void CanvasT<F, L>::fill(Rect r, uint32_t rgb) { paint(r, rgb, 255); }
 
-template <class F, class L> void CanvasT<F, L>::ground(Rect r, uint32_t rgb) { paint(r, rgb, 0); }
+template <class F, class L> void CanvasT<F, L>::ground(Rect r, uint32_t rgb)
+{
+    prof::Scope ps(prof::Ground);
+    paint(r, rgb, 0);
+}
 
 template <class F, class L> void CanvasT<F, L>::blend(Rect r, uint32_t rgb, int a)
 {

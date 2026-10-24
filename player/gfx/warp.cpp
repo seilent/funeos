@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "../core/curves.h"
+#include "../core/prof.h"
 
 namespace fd {
 
@@ -62,6 +63,7 @@ int row_span(int w, int lw, fx step)
 template <class F, class L>
 void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* rows, uint32_t bg, int a, bool motion)
 {
+    prof::Scope ps(prof::Warp);
     using T = typename F::T;
     if constexpr (std::is_same_v<L, Rot>) {
         for (int row = 0; row < dst.w; row++) {
@@ -454,6 +456,7 @@ template <class F, class L>
 void project(const SurfaceT<F, L>& src, Rect s, const SurfaceT<F, L>& dst, Rect clip, const Projection& pr, uint32_t bg,
              int a)
 {
+    prof::Scope ps(prof::Project);
     project_into(src, nullptr, s, dst, clip, pr, bg, a);
 }
 
@@ -461,12 +464,14 @@ template <class F, class L>
 void project(const SurfaceT<F, L>& src, const uint8_t* mask, Rect s, const SurfaceT<F, L>& dst, Rect clip,
              const Projection& pr, uint32_t bg, int a)
 {
+    prof::Scope ps(prof::Project);
     project_into(src, mask, s, dst, clip, pr, bg, a);
 }
 
 template <class F, class L>
 void project_sprite(const SurfaceT<F, L>& src, Rect s, const Projection& pr, uint32_t bg, SpriteT<F, L>& out)
 {
+    prof::Scope ps(prof::ProjectSprite);
     sprite_into(src, nullptr, s, pr, bg, out);
 }
 
@@ -474,11 +479,13 @@ template <class F, class L>
 void project_sprite(const SurfaceT<F, L>& src, const uint8_t* mask, Rect s, const Projection& pr, uint32_t bg,
                     SpriteT<F, L>& out)
 {
+    prof::Scope ps(prof::ProjectSprite);
     sprite_into(src, mask, s, pr, bg, out);
 }
 
 template <class F, class L> void draw_sprite(CanvasT<F, L>& c, const SpriteT<F, L>& s, int a)
 {
+    prof::Scope ps(prof::DrawSprite);
     Rect d = s.r.intersect(c.clip());
     if (d.empty() || a <= 0)
         return;
@@ -547,6 +554,7 @@ template <class F, class L>
 void swivel(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, const SwivelCol* cols,
             uint32_t bg, int base_a, int a, bool motion)
 {
+    prof::Scope ps(prof::Swivel);
     swivel_into(page, layer, nullptr, dst, cols, bg, base_a, a, motion);
 }
 
@@ -554,6 +562,7 @@ template <class F, class L>
 void swivel(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F, L>& dst,
             const SwivelCol* cols, uint32_t bg, int base_a, int a, bool motion)
 {
+    prof::Scope ps(prof::Swivel);
     swivel_into(page, layer, mask, dst, cols, bg, base_a, a, motion);
 }
 

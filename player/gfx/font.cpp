@@ -11,6 +11,7 @@
 #include <algorithm>
 
 #include "../core/press.h"
+#include "../core/prof.h"
 
 namespace fd {
 
@@ -296,6 +297,7 @@ int Fonts::width64(const TextStyle& st, const char* s)
 
 bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int baseline, uint32_t rgb, int a)
 {
+    prof::Scope ps(prof::Glyph);
     bool complete = true;
     int pen = x64, prev_face = -1, prev_gid = 0;
     int right = (c.clip().x1 + st.px) * 64;
@@ -327,6 +329,7 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
 {
     if (!z.on())
         return draw(c, st, s, x64, baseline, rgb, a);
+    prof::Scope ps(prof::Glyph);
     bool complete = true;
     int b = press_bucket(st.px, z.s);
     int base = (z.y(baseline * 64) + 32) >> 6;

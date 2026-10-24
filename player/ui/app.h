@@ -364,6 +364,11 @@ public:
     bool quickplay_front() const { return qp_front_; }
     bool page_idle(PageId id, int64_t now) const;
     fx pan_at(int64_t now) const { return pan_.at(now); }
+    bool pan_shown() const { return pan_moving_ || pan_drag_; }
+    bool sprites_stale() const
+    {
+        return (menu_stale_ && qp_front_) || (peek_stale_ && !qp_front_ && prefs().quickplay);
+    }
     bool saver_shown() const { return saver_.shown(); }
     size_t fade_alpha_bytes() const { return var_alpha_.capacity() + np_alpha_.capacity(); }
     const Saver& saver() const { return saver_; }

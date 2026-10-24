@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export LC_ALL=C
 
 here=$(cd "$(dirname "$0")" && pwd)
 cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
@@ -149,6 +150,8 @@ for l in "${fdk_libs[@]}"; do
 done
 
 . "$here/../objects.sh"
+export SOURCE_DATE_EPOCH=$repro_epoch
+repo=$(cd "$here/../.." && pwd)
 
 compile() {
     local o=$1
@@ -283,7 +286,7 @@ build() {
     fi
 
     local item c src o flags ver
-    ver="$("$cxx" --version | head -n 1) $("$cc" --version | head -n 1)"
+    ver="$("$cxx" --version | head -n 1) $("$cc" --version | head -n 1) sde=$SOURCE_DATE_EPOCH"
     for item in "${list[@]}"; do
         IFS='|' read -r c src o flags <<<"$item"
         read -r -a fl <<<"$flags"
@@ -320,6 +323,7 @@ build() {
             -Wl,--start-group -lc -lgcc -Wl,--end-group -Wl,-Map,"$out/$target/rt-probe.map"
         python3 "$here/tests/rtcheck.py" "$out/$target/rt-probe.map" "$out/$target/funeos-play.map" || exit 1
         "$strip" "$out/$target/funeos-play" "$out/$target/audio-tests"
+        repro_check "$repo" "$cache" "$out" -- "$out/$target/funeos-play" "$out/$target/audio-tests"
         cp "$here/tests/device.sh" "$out/$target/"
         cp "$here/../../device/player.sh" "$out/$target/"
     fi
@@ -338,7 +342,7 @@ if [[ $what == mips || $what == all ]]; then
     fi
     bin=$cache/$tc_name/bin
     build mips "$bin/mipsel-linux-gcc" "$bin/mipsel-linux-g++" "$bin/mipsel-linux-strip" \
-        "-march=mips32r2 -ffile-prefix-map=$(cd "$here/../.." && pwd)=. -ffile-prefix-map=$cache=cache" 4
+        "-march=mips32r2 -ffile-prefix-map=$repo=. -ffile-prefix-map=$cache=cache" 4
 fi
 if [[ $what == host || $what == all ]]; then
     build host gcc g++ strip "" 8

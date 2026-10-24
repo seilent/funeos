@@ -1,4 +1,25 @@
 jobs=$(nproc 2>/dev/null || echo 4)
+repro_epoch=1703156807
+
+repro_check() {
+    local paths=() day clock bad f s
+    while [[ $1 != -- ]]; do
+        [[ -n $1 ]] && paths+=(-e "$1")
+        shift
+    done
+    shift
+    (($#)) || { echo "build.sh: repro_check has no files" >&2; exit 1; }
+    ((${#paths[@]})) || { echo "build.sh: repro_check has no paths" >&2; exit 1; }
+    day=$(LC_ALL=C date -u -d "@$repro_epoch" '+%b %e %Y')
+    clock=$(LC_ALL=C date -u -d "@$repro_epoch" '+%T')
+    for f in "$@"; do
+        s=$(strings -n 6 -- "$f" < /dev/null)
+        bad=$(grep -E '^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ 0-9][0-9] [0-9]{4}$|^[0-2][0-9]:[0-5][0-9]:[0-5][0-9]$' <<<"$s" |
+            grep -vxF -e "$day" -e "$clock" || true)
+        [[ -z $bad ]] || { echo "build.sh: $f has a build time: $bad" >&2; exit 1; }
+        ! grep -qaF "${paths[@]}" -- "$f" || { echo "build.sh: $f has a build path" >&2; exit 1; }
+    done
+}
 ccache=$(command -v ccache || true)
 running=0
 

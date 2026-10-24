@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export LC_ALL=C
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/.." && pwd)
@@ -470,10 +471,9 @@ build_mips() {
         "$out/mips/funeos-flipprobe"
     ((net)) && "$bin/mipsel-linux-strip" "$out/mips/funeos-svcprobe" "$out/mips/funeos-svcsig" "$out/mips/funeos-svcexe" \
         "$out/mips/funeos-svcdemo"
-    local b
-    for b in "$out/mips/funeos" "$out/mips/funeos-fwsig"; do
-        ! grep -qaF -e "$repo" -e "$cache" "$b" || { echo "build.sh: $b holds the checkout or cache path" >&2; exit 1; }
-    done
+    local outs
+    mapfile -t outs < <(find "$out/mips" -maxdepth 1 -type f -name 'funeos*' ! -name '*.map' | sort)
+    repro_check "$repo" "$cache" "$out" "$bt_out" -- "${outs[@]}"
     echo "build.sh: $out/mips/funeos $(stat -c %s "$out/mips/funeos") bytes"
 }
 

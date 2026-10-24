@@ -170,32 +170,14 @@ stop_body() {
     rm -f "$ok"
 }
 
-hexname() {
-    awk '
-        function hx(s,  i, v) {
-            v = 0
-            for (i = 1; i <= length(s); i++) v = v * 16 + index("0123456789abcdef", tolower(substr(s, i, 1))) - 1
-            return v
-        }
-        /^&0108 = / {
-            for (i = 3; i <= NF; i++) {
-                a = hx(substr($i, 3, 2)); b = hx(substr($i, 1, 2))
-                if (a) printf "%c", a
-                if (b) printf "%c", b
-            }
-        }' "$1"
-}
-
 psr() {
-    local src=$r/etc/csr8811.psr dst=$run/csr8811.psr a n
+    local src=$r/etc/csr8811.psr dst=$run/csr8811.psr a
     a=$("$r/usr/bin/sa_config" bt_addr 2>/dev/null | awk '{split($0, d, ":"); print "00" d[4], d[5] d[6], "00" d[3], d[1] d[2]}')
-    n=
-    [ -f "$r/usr/resource/bt_name" ] && n=$("$r/usr/bin/sa_config" bt_csr_name 2>/dev/null)
-    awk -v a="$a" -v n="$n" '
+    awk -v a="$a" '
         /^&0001 = / && a != "" { print "&0001 = " a; next }
-        /^&0108 = / && n != "" { print "&0108 = " n; next }
+        /^&0108 = / { print "&0108 = 7566 656e 612d 3870 0030"; next }
         { print }' "$src" > "$dst"
-    conf "$(hexname "$dst")"
+    conf "fune-$board"
 }
 
 conf() {
@@ -230,10 +212,9 @@ bdaddr() {
 }
 
 chip_v1() {
-    local fw=BCM4343A1_001.002.009.0122.0538.hcd n a
+    local fw=BCM4343A1_001.002.009.0122.0538.hcd a
     [ -f "$vendor" ] && [ "$(cat "$vendor")" != 0x81 ] && fw=BCM4343A1_001.002.009.1010.1030.hcd
-    n=$(cat "$r/usr/resource/bt_name" 2>/dev/null)
-    conf "${n:-V1}"
+    conf "fune-$board"
     a=$(bdaddr)
     start hciattach "$r/usr/bin/brcm_patchram_plus" --enable_hci --baudrate 3000000 --no2bytes \
         --patchram "$r/lib/firmware/bt_bcm/$fw" "$r/dev/ttyS0" --tosleep=50000 --use_baudrate_for_download --enable_lpm \

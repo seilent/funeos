@@ -23,7 +23,7 @@ ROOTS = {
     "player": [
         "bin/busybox", "linuxrc", "etc/inittab", "sbin/adbd", "sbin/adbserver.sh", "sbin/kill_adbserver.sh",
         "usr/bin/dbus-daemon", "usr/bin/bccmd", "usr/bin/hciattach", "usr/bin/sa_config", "etc/csr8811.psr",
-        "usr/resource/bt_name", "usr/resource/fonts/default.otf", "usr/resource/fonts/Korean.ttf",
+        "usr/resource/fonts/default.otf", "usr/resource/fonts/Korean.ttf",
         "usr/bin/sys_server", "usr/bin/early_mount", "bin/ntfs-3g", "bin/mount.exfat-fuse", "lib/libfuse.so.2.9.4",
         "sbin/wpa_supplicant", "sbin/wpa_cli", "sbin/airkiss", "sbin/akiss", "sbin/wifi_on.sh", "sbin/wifi_off.sh",
         "bin/iw", "usr/bin/recovery_all.sh", "usr/sbin/ubimkvol", "usr/bin/amixer", "usr/bin/aplay",
@@ -37,7 +37,7 @@ ROOTS = {
         "usr/sbin/wpa_cli", "etc/wpa_supplicant.conf", "usr/bin/dbus-daemon", "usr/bin/cmd_jpeg_display",
         "usr/bin/amixer", "usr/sbin/alsactl", "sbin/mkdosfs", "usr/bin/md5sum", "lib/libgcc_s.so.1",
         "usr/bin/uac_device_config.sh", "usr/resource/fonts/default.otf", "usr/resource/fonts/Korean.ttf",
-        "usr/resource/fonts/Thai.ttf", "usr/resource/bt_name",
+        "usr/resource/fonts/Thai.ttf",
     ],
     "r1": [
         "bin/busybox", "linuxrc", "etc/inittab", "etc/profile", "etc/init.d/adb/S440adb", "sbin/adbserver.sh",
@@ -47,7 +47,7 @@ ROOTS = {
         "usr/sbin/wpa_cli", "etc/wpa_supplicant.conf", "usr/bin/dbus-daemon", "usr/bin/cmd_jpeg_display",
         "usr/bin/amixer", "usr/sbin/alsactl", "sbin/mkdosfs", "usr/bin/md5sum", "lib/libgcc_s.so.1",
         "usr/bin/uac_device_config.sh", "usr/resource/fonts/default.otf", "usr/resource/fonts/Korean.ttf",
-        "usr/resource/fonts/Thai.ttf", "usr/resource/bt_name",
+        "usr/resource/fonts/Thai.ttf",
     ],
 }
 DIRS = {

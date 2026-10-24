@@ -164,13 +164,12 @@ bt_root() {
     local f
     mkdir -p "$root"/usr/libexec/funeos-bt "$root"/usr/share/funeos "$root"/etc/funeos-bt \
         "$root"/sys/class/rfkill/rfkill0 "$root"/sys/class/rfkill/rfkill2 "$root"/sys/class/bluetooth "$root"/var/run \
-        "$root"/usr/resource "$root"/dev
+        "$root"/dev
     cp "$fbt" "$root/usr/libexec/funeos-bt/funeos-bt"
     cp "$repo/overlay/player/etc/funeos-bt/main.conf.in" "$repo/overlay/player/etc/funeos-bt/system.conf" \
         "$root/etc/funeos-bt/"
     cp "$s40" "$root/etc/init.d/S40"
     cp "$rootfs/etc/csr8811.psr" "$root/etc/csr8811.psr"
-    : > "$root/usr/resource/bt_name"
     rf_tree
     for f in usr/bin/dbus-daemon usr/bin/bccmd usr/bin/hciattach usr/bin/bt_init usr/bin/bt_done \
         usr/bin/sa_config usr/libexec/funeos-bt/bluetoothd usr/libexec/funeos-bt/bluealsad; do
@@ -1293,8 +1292,8 @@ t_bt_s40_funeos() {
     expect "hciattach before bluetoothd" order "hciattach start" "bluetoothd start"
     expect "hciattach -n" btlog_has "hciattach start [0-9]* -n -s 115200 ttyS0 any 3000000"
     expect "bus nofork nopidfile" btlog_has "dbus-daemon start [0-9]* --config-file=$root/etc/funeos-bt/system.conf --nofork --nopidfile"
-    expect "main.conf name" grep -qx "Name = Hidizs AP80" "$root/tmp/funeos/funeos-bt/main.conf"
-    expect "psr name" grep -qx "&0108 = 6948 6964 737a 4120 3850 0030" "$root/tmp/funeos/funeos-bt/csr8811.psr"
+    expect "main.conf name" grep -qx "Name = fune-ap80" "$root/tmp/funeos/funeos-bt/main.conf"
+    expect "psr name" grep -qx "&0108 = 7566 656e 612d 3870 0030" "$root/tmp/funeos/funeos-bt/csr8811.psr"
     expect "psr address" grep -qx "&0001 = 0033 4455 0022 0211" "$root/tmp/funeos/funeos-bt/csr8811.psr"
     expect "rootfs psr untouched" cmp -s "$rootfs/etc/csr8811.psr" "$root/etc/csr8811.psr"
     expect "3 daemons" eq "$(bt_fakes)" 3
@@ -1433,14 +1432,6 @@ t_bt_stop_kills_group() {
     expect "stack stopped" bt_down
     kill -9 "$child" "$holder_pid" 2>/dev/null
     finish bt_stop_kills_group
-}
-
-t_bt_name_escapes() {
-    mkroot bt_name_escapes
-    printf '#!/bin/bash\n[[ $1 == bt_csr_name ]] && echo 5c61 6226\nexit 0\n' > "$root/usr/bin/sa_config"
-    fbt_run init
-    expect "name with a backslash and an ampersand kept" grep -qxF 'Name = a\&b' "$root/tmp/funeos/funeos-bt/main.conf"
-    finish bt_name_escapes
 }
 
 t_bt_rfkill_off() {
@@ -1834,12 +1825,11 @@ card_case() {
 v1_bt() {
     local f
     mkdir -p "$root"/usr/libexec/funeos-bt "$root"/etc/funeos-bt "$root"/sys/class/rfkill/rfkill0 \
-        "$root"/sys/class/rfkill/rfkill2 "$root"/sys/class/bluetooth "$root"/var/run "$root"/usr/resource "$root"/usr/data "$root"/lib/firmware/bt_bcm \
+        "$root"/sys/class/rfkill/rfkill2 "$root"/sys/class/bluetooth "$root"/var/run "$root"/usr/data "$root"/lib/firmware/bt_bcm \
         "$root/sys/devices/platform/md_ingenic,mmc.0/mmc_host/mmc0/mmc0:0001/mmc0:0001:2"
     cp "$fbt" "$root/usr/libexec/funeos-bt/funeos-bt"
     cp "$repo/overlay/player/etc/funeos-bt/main.conf.in" "$repo/overlay/player/etc/funeos-bt/system.conf" \
         "$root/etc/funeos-bt/"
-    cp "$rootfs/usr/resource/bt_name" "$root/usr/resource/bt_name"
     rf_tree
     for f in usr/bin/dbus-daemon usr/bin/brcm_patchram_plus usr/libexec/funeos-bt/bluetoothd \
         usr/libexec/funeos-bt/bluealsad; do
@@ -1876,7 +1866,7 @@ t_v1_bt() {
     expect "chip before bluetoothd" order "brcm_patchram_plus start" "bluetoothd start"
     expect "vendor 0x00: 1030 hcd, stored address" eq "$(v1_patch)" \
         "$(v1_patch_args BCM4343A1_001.002.009.1010.1030.hcd 02:AB:CD:01:23:45)"
-    expect "main.conf name" grep -qx "Name = $(cat "$rootfs/usr/resource/bt_name")" "$root/tmp/funeos/funeos-bt/main.conf"
+    expect "main.conf name" grep -qx "Name = $([[ $board == r1 ]] && echo fune-r1 || echo fune-v1)" "$root/tmp/funeos/funeos-bt/main.conf"
     expect "address file kept" eq "$(cat "$root/usr/data/bt_macaddr.txt")" 02:AB:CD:01:23:45
     expect "no psr" test ! -e "$root/tmp/funeos/funeos-bt/csr8811.psr"
     fbt_run role sink -c aptx

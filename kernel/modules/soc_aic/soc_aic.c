@@ -132,7 +132,7 @@ module_param(aic_send_invalid_data_time_ms, int, 0644);
 static int debug;
 module_param(debug, int, 0644);
 
-static int aic_floor = 1;
+static int aic_floor = 2;
 
 static void (*aic_slave_trigger_start)(void *data);
 static void (*aic_slave_trigger_stop)(void *data);
@@ -550,7 +550,7 @@ static int aic_dma_submit_cyclic(struct aic_stream *s, enum dma_transfer_directi
 {
 	s->dma.buf = virt_to_phys(s->dma_area);
 	s->dma.len = s->buf_bytes;
-	s->dma.period = s->period_frames;
+	s->dma.period = dir == DMA_MEM_TO_DEV ? s->period_bytes : s->period_frames;
 	if (!dma_param_submit_cyclic(&s->dma, dir))
 		return 0;
 	if (!s->submit_logged)
@@ -1191,7 +1191,7 @@ static const struct snd_pcm_hardware aic_pcm_hardware = {
 	.period_bytes_min = 0x100,
 	.period_bytes_max = AIC_PREALLOC_BYTES,
 	.periods_min = 2,
-	.periods_max = 0x200,
+	.periods_max = AIC_DMA_DESCS,
 };
 
 static const struct snd_pcm_hardware aic_capture_hardware = {
@@ -1208,18 +1208,6 @@ static const struct snd_pcm_hardware aic_capture_hardware = {
 	.periods_max = 0x200,
 };
 
-static int aic_periods_rule(struct snd_pcm_hw_params *params, struct snd_pcm_hw_rule *rule)
-{
-	struct snd_interval *frame_bits = hw_param_interval(params, SNDRV_PCM_HW_PARAM_FRAME_BITS);
-	struct snd_interval periods = {
-		.min = 1,
-		.max = AIC_DMA_DESCS / clamp_t(unsigned int, frame_bits->max / 8, 1, 8),
-		.integer = 1,
-	};
-
-	return snd_interval_refine(hw_param_interval(params, SNDRV_PCM_HW_PARAM_PERIODS), &periods);
-}
-
 static int aic_playback_constraints(struct snd_pcm_runtime *runtime)
 {
 	int ret;
@@ -1230,17 +1218,9 @@ static int aic_playback_constraints(struct snd_pcm_runtime *runtime)
 		return ret;
 	}
 	ret = snd_pcm_hw_constraint_step(runtime, 0, SNDRV_PCM_HW_PARAM_PERIOD_SIZE, 32);
-	if (ret) {
+	if (ret)
 		pr_err("AIC: align hw_param period size failed ret = %d\n", ret);
-		return ret;
-	}
-	ret = snd_pcm_hw_rule_add(runtime, 0, SNDRV_PCM_HW_PARAM_PERIODS, aic_periods_rule, NULL,
-				  SNDRV_PCM_HW_PARAM_FRAME_BITS, -1);
-	if (ret < 0) {
-		pr_err("AIC: periods rule failed ret = %d\n", ret);
-		return ret;
-	}
-	return 0;
+	return ret;
 }
 
 static int aic_dma_pcm_open(struct snd_pcm_substream *substream)

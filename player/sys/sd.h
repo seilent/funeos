@@ -74,6 +74,7 @@ struct MountOpts {
 
 bool find_mount(const std::string& text, const std::string& dst, MountLine* out);
 MountOpts mount_opts(const std::string& opts);
+bool mount_masked(const std::string& opts);
 std::string names_key(const MountLine& m);
 std::string read_small(const std::string& path);
 
@@ -203,6 +204,7 @@ public:
         (void)names;
         (void)canonical;
     }
+    virtual void card_masked(bool on) { (void)on; }
     virtual void card_formatted(const FatVolume& v, const std::string& cid)
     {
         (void)v;

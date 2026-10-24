@@ -43,7 +43,8 @@ if [[ $asan == 1 ]]; then
     host=$out/asan htarget=asan tests_dir=$out/tmp/asan-tests
     san=(-fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g)
     senv=(FUNEOS_TEST_NO_RSS=1 "ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1}"
-        "UBSAN_OPTIONS=${UBSAN_OPTIONS:-halt_on_error=1:print_stacktrace=1:suppressions=$here/audio/tests/ubsan.supp}")
+        "UBSAN_OPTIONS=${UBSAN_OPTIONS:-halt_on_error=1:print_stacktrace=1:suppressions=$here/audio/tests/ubsan.supp}"
+        "FUNEOS_SVC_DEMO=$out/host/funeos-svcdemo")
 fi
 mkdir -p "$out/tmp"
 exec 9> "$out/.lock"
@@ -224,8 +225,8 @@ flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/in
 cflags=(-O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
 net_src=(net/clock.cpp net/sntp.cpp net/url.cpp net/dns.cpp net/http.cpp net/net.cpp core/json.cpp)
 mflags=(-I"$mbt_dir/include" "-DMBEDTLS_CONFIG_FILE=\"$here/net/mbedtls_config.h\"" -DFD_GCM_LARGE=$gcm_large)
-((net)) && lib+=("${net_src[@]}" svc/ipc.cpp svc/manifest.cpp) && tests+=(tests/svc_test.cpp tests/svc_fuzz.cpp) &&
-    tools+=(tools/svcprobe.cpp)
+((net)) && lib+=("${net_src[@]}" svc/ipc.cpp svc/manifest.cpp svc/broker.cpp svc/store.cpp svc/manager.cpp) &&
+    tests+=(tests/svc_test.cpp tests/svc_fuzz.cpp tests/svcman_test.cpp) && tools+=(tools/svcprobe.cpp svc/demo/demo.cpp)
 ((net)) && lib+=(svc/bundle.cpp svc/floor.cpp svc/index.cpp svc/install.cpp) &&
     tests+=(tests/svcsig_test.cpp tests/svcsig_fuzz.cpp) && tools+=(tools/svcsig.cpp)
 if ((net)); then
@@ -378,7 +379,7 @@ compile() {
         [[ $s == svc/floor.cpp ]] && extra=(-I"$out/svc")
         [[ $s == tests/svcsig_* ]] && extra=("${sflags[@]}")
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
-        [[ $s == tools/* ]] || objs+=("$o")
+        [[ $s == tools/* || $s == svc/demo/* ]] || objs+=("$o")
     done
     drain
     local n=${#objs[@]} t=${#tests[@]} ob=$dir/obj
@@ -405,13 +406,15 @@ compile() {
     pool binary "$dir/funeos-gfxbench" "$cxx" "$@" "$ob/tools_gfxbench.cpp.o" "$ob"/gfx_{canvas,compose,present,warp}.cpp.o \
         "$ob/core_curves.cpp.o" -lpthread
     pool binary "$dir/funeos-flipprobe" "$cxx" "$@" "$ob/tools_flipprobe.cpp.o"
-    ((net)) && pool binary "$dir/funeos-svcprobe" "$cxx" "$@" "$ob/tools_svcprobe.cpp.o"
     if ((net)); then
+        pool binary "$dir/funeos-svcprobe" "$cxx" "$@" "$ob/tools_svcprobe.cpp.o"
         local eqo svo=()
         for eqo in "${aobjs[@]}"; do
             [[ $eqo == */fa/eq.o ]] && break
         done
         [[ $eqo == */fa/eq.o ]] || { echo "build.sh: no fa/eq.o in the audio objects for funeos-svcsig" >&2; return 1; }
+        pool binary "$dir/funeos-svcdemo" "$cxx" "$@" "$ob/svc_demo_demo.cpp.o" "$ob"/svc_{ipc,manifest}.cpp.o \
+            "$ob/link_frame.cpp.o" "$ob/net_url.cpp.o" "$eqo" -lpthread
         svo=("$ob"/svc_{bundle,floor,index,manifest,ipc}.cpp.o "$ob"/{link_frame,net_url,core_json,lib_util}.cpp.o "$eqo")
         pool binary "$dir/funeos-svcsig" "$cxx" "$@" "$ob/tools_svcsig.cpp.o" "${svo[@]}" "${sobj0[@]}" "${mobj0[@]}" \
             -Wl,--gc-sections
@@ -465,7 +468,8 @@ build_mips() {
         "$out/mips/funeos-fbmsg" "$out/mips/funeos-fatck" "$out/mips/funeos-fatls" "$out/mips/funeos-gfxbench" \
         "$out/mips/funeos-fwsig" \
         "$out/mips/funeos-flipprobe"
-    ((net)) && "$bin/mipsel-linux-strip" "$out/mips/funeos-svcprobe" "$out/mips/funeos-svcsig" "$out/mips/funeos-svcexe"
+    ((net)) && "$bin/mipsel-linux-strip" "$out/mips/funeos-svcprobe" "$out/mips/funeos-svcsig" "$out/mips/funeos-svcexe" \
+        "$out/mips/funeos-svcdemo"
     local b
     for b in "$out/mips/funeos" "$out/mips/funeos-fwsig"; do
         ! grep -qaF -e "$repo" -e "$cache" "$b" || { echo "build.sh: $b holds the checkout or cache path" >&2; exit 1; }

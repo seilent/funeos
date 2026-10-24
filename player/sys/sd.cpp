@@ -67,6 +67,26 @@ std::string rw_opts(const std::string& opts)
     return out;
 }
 
+std::string masked_opts(const std::string& opts)
+{
+    if (!*board::kCardMask)
+        return opts;
+    std::string out;
+    size_t a = 0;
+    while (a <= opts.size()) {
+        size_t b = opts.find(',', a);
+        if (b == std::string::npos)
+            b = opts.size();
+        std::string w = opts.substr(a, b - a);
+        a = b + 1;
+        if (w.empty() || w.compare(0, 4, "gid=") == 0 || w.compare(0, 6, "fmask=") == 0 ||
+            w.compare(0, 6, "dmask=") == 0 || w.compare(0, 6, "umask=") == 0)
+            continue;
+        out += (out.empty() ? "" : ",") + w;
+    }
+    return out + (out.empty() ? "" : ",") + board::kCardMask;
+}
+
 constexpr int64_t kReleaseMs = 10000, kMountWaitMs = 30000, kIoLateMs = 10000;
 
 void probe_dirs(const std::string& mnt, bool rw, SdJob& j)
@@ -282,6 +302,35 @@ MountOpts mount_opts(const std::string& opts)
             o.data += (o.data.empty() ? "" : ",") + w;
     }
     return o;
+}
+
+bool mount_masked(const std::string& opts)
+{
+    if (!*board::kCardMask)
+        return true;
+    long fm = -1, dm = -1, um = -1;
+    size_t a = 0;
+    while (a <= opts.size()) {
+        size_t b = opts.find(',', a);
+        if (b == std::string::npos)
+            b = opts.size();
+        std::string w = opts.substr(a, b - a);
+        a = b + 1;
+        long* at = w.compare(0, 6, "fmask=") == 0 ? &fm : w.compare(0, 6, "dmask=") == 0 ? &dm
+                   : w.compare(0, 6, "umask=") == 0                                     ? &um
+                                                                                       : nullptr;
+        char* end = nullptr;
+        if (at && w.size() > 6) {
+            long v = strtol(w.c_str() + 6, &end, 8);
+            if (*end == 0 && v >= 0)
+                *at = v;
+        }
+    }
+    if (fm < 0)
+        fm = um;
+    if (dm < 0)
+        dm = um;
+    return fm >= 0 && dm >= 0 && (fm & 7) == 7 && (dm & 7) == 7;
 }
 
 std::string names_key(const MountLine& m)
@@ -1014,7 +1063,7 @@ void SdMachine::mount_now(bool need, bool ro_only)
     std::vector<std::pair<std::string, MountOpts>> tries;
     tries.push_back(have_cap_ && !left_ ? std::make_pair(cap_.type, mount_opts(cap_.opts))
                                         : std::make_pair(std::string("vfat"), mount_opts(board::kVfatData)));
-    tries.push_back({"vfat", MountOpts{}});
+    tries.push_back({"vfat", mount_opts(board::kCardMask)});
     if (read_small(p_.filesystems).find("\texfat") != std::string::npos)
         tries.push_back({"exfat", mount_opts(board::kCardGroup)});
     unsigned long flags = need || ro_only ? (unsigned long)MS_RDONLY : 0ul;
@@ -1240,6 +1289,7 @@ void SdMachine::finish_mount()
         absent_ = false;
         mounts_++;
     }
+    hooks_.card_masked(mt && mount_masked(m.opts));
     hooks_.resume(left);
     if (!quiet) {
         std::string names = mt ? names_key(m) : "";
@@ -1378,7 +1428,7 @@ void SdMachine::advance_release()
     MountLine m;
     if (mounted(&m)) {
         cap_ = m;
-        cap_.opts = rw_opts(m.opts);
+        cap_.opts = masked_opts(rw_opts(m.opts));
         have_cap_ = true;
     }
     phase_ = Phase::Flush;

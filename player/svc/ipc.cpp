@@ -28,6 +28,8 @@ const LinkTable kSvcTable = {sp::kTags, sp::kTagCount, sp::kEnums, sp::kEnumCoun
 
 namespace {
 
+constexpr int kStoreLastPerSec = 4;
+
 uint32_t le16(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
 
 bool sent_by(const proto::Msg* m, bool helper)
@@ -110,6 +112,8 @@ bool svc_data_msg(uint8_t type)
 }
 
 bool svc_file_msg(uint8_t type) { return type >= sp::msg::FILE_OPEN && type <= sp::msg::FILE_STAT; }
+
+bool svc_store_msg(uint8_t type) { return type >= sp::msg::STORE_PUT && type <= sp::msg::STORE_DEL; }
 
 bool svc_text_ok(std::string_view s)
 {
@@ -300,6 +304,8 @@ SvcRates::Verdict SvcRates::strike(int64_t now_ms)
     return (int)strikes_.size() >= sp::capStrikes ? Stop : Drop;
 }
 
+bool SvcRates::store_last(int64_t now_ms) { return !over(store_, kStoreLastPerSec, now_ms); }
+
 SvcRates::Verdict SvcRates::check(uint8_t type, int64_t now_ms)
 {
     bool hit = false;
@@ -333,9 +339,12 @@ SvcChannel::SvcChannel(int fd, SvcSocket kind, SvcShared& shared) : fd_(fd), kin
 
 SvcChannel::~SvcChannel()
 {
-    for (Out& o : out_)
+    for (Out& o : out_) {
+        explicit_bzero(o.bytes.data(), o.bytes.size());
         if (o.fd >= 0)
             ::close(o.fd);
+    }
+    explicit_bzero(buf_.data(), buf_.size());
     if (fd_ >= 0)
         ::close(fd_);
 }
@@ -352,6 +361,8 @@ bool SvcChannel::enqueue(std::vector<uint8_t> packet, int pass_fd)
     }
     if ((packet[3] & sp::flagReply) && svc_file_msg(packet[2]) && (int)le16(packet.data() + 4) == file_seq_)
         file_seq_ = -1;
+    if ((packet[3] & sp::flagReply) && svc_store_msg(packet[2]) && (int)le16(packet.data() + 4) == store_seq_)
+        store_seq_ = -1;
     if (packet[2] == sp::msg::ART_GET && !(packet[3] & (sp::flagReply | sp::flagError)))
         shared_.art_asks++;
     queued_ += packet.size();
@@ -397,6 +408,7 @@ bool SvcChannel::flush()
         if (o.fd >= 0)
             ::close(o.fd);
         sent += o.bytes.size();
+        explicit_bzero(o.bytes.data(), o.bytes.size());
         work.pop_front();
     }
     std::lock_guard<std::mutex> l(mu_);
@@ -457,6 +469,7 @@ SvcRead SvcChannel::read(int64_t now_ms, SvcBudget& budget, std::vector<SvcMessa
         SvcMessage msg;
         SvcFault f = (m.msg_flags & MSG_TRUNC) ? SvcFault::Oversize
                                                : svc_parse(kind_, true, buf_.data(), (size_t)n, msg);
+        explicit_bzero(buf_.data(), std::min(buf_.size(), (size_t)n));
         if (f != SvcFault::None) {
             fault(f);
             continue;
@@ -480,6 +493,16 @@ SvcRead SvcChannel::read(int64_t now_ms, SvcBudget& budget, std::vector<SvcMessa
                 v = rates_.strike(now_ms);
             else
                 file_seq_ = msg.frame.seq;
+        }
+        if (v == SvcRates::Pass && request && svc_store_msg(msg.frame.type)) {
+            std::lock_guard<std::mutex> l(mu_);
+            if (store_seq_ >= 0) {
+                v = SvcRates::Stop;
+            } else {
+                if (msg.frame.type == sp::msg::STORE_PUT && msg.body.u("last"))
+                    msg.busy = !rates_.store_last(now_ms);
+                store_seq_ = msg.frame.seq;
+            }
         }
         if (v == SvcRates::Stop) {
             r.stop = true;

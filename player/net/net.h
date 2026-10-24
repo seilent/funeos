@@ -27,6 +27,7 @@ const char* net_result_name(NetResult r);
 constexpr int kPrioRefresh = 0, kPrioManifest = 1, kPrioCatalog = 2, kPrioReport = 3;
 constexpr int kStreamCurrent = 0, kStreamNext = 1;
 constexpr int kNetSlots = 4;
+constexpr uint32_t kNetHoldSvc = 1;
 
 struct HttpRequest {
     std::string method = "GET", url;

@@ -162,6 +162,15 @@ Verdict verify(Purpose p, const uint8_t* id, const uint8_t* body, size_t n, cons
 
 uint32_t running_seq() { return FUNEOS_SEQ; }
 
+bool test_image()
+{
+#ifdef FD_SIG_TESTKEY
+    return true;
+#else
+    return false;
+#endif
+}
+
 void key_id(const uint8_t* point, uint8_t* id)
 {
     uint8_t h[kShaLen];

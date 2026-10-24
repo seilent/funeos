@@ -38,6 +38,7 @@ public:
         (void)names;
         (void)canonical;
     }
+    virtual void card_masked(bool on) { (void)on; }
     virtual void card_formatted(const FatVolume& v, const std::string& cid)
     {
         (void)v;
@@ -188,6 +189,7 @@ private:
     void card_dir(const std::string& name) override { r_.card_dir(name); }
     void card_ident(const FatVolume* v, const std::string& cid) override { r_.card_ident(v, cid); }
     void card_mounted(const std::string& names, bool canonical) override { r_.card_mounted(names, canonical); }
+    void card_masked(bool on) override { r_.card_masked(on); }
     void card_formatted(const FatVolume& v, const std::string& cid) override { r_.card_formatted(v, cid); }
     void push(const SysEvent& e);
     void collect();

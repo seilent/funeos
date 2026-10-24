@@ -2,6 +2,7 @@
 
 r=${FUNEOS_ROOT:-}
 pr=${FUNEOS_PROC:-/proc}
+sp=${FUNEOS_SVC_PROC:-$pr}
 t=$r/tmp/funeos
 d=$r/data/funeos
 lock=$t/funeos.launcher.lock
@@ -355,6 +356,7 @@ gate_msg() {
 recovery_gate() {
     local v= m x dev n f rc seq=0 own=
     mtp_strays
+    [ $fam = x1600 ] && svc_strays
     read -r seq 2>/dev/null < "$r/etc/funeos/seq"
     case $seq in '' | *[!0-9]*) seq=0 ;; esac
     while read -r x m x; do
@@ -530,7 +532,9 @@ card() {
         o=${o:+$o,}ro
     fi
     bounded "$r/bin/mount" -t vfat ${o:+-o "$o"} "$dev" "$sd" && return 0
-    [ $hung = 0 ] && bounded "$r/bin/mount" -t exfat "$dev" "$sd" && return 0
+    o=
+    read -r o 2>/dev/null < "$r/etc/funeos/card.opts"
+    [ $hung = 0 ] && bounded "$r/bin/mount" -t exfat ${o:+-o "$o"} "$dev" "$sd" && return 0
     say "card $dev not mounted"
 }
 
@@ -590,6 +594,42 @@ mtp_strays() {
             n=${n##*/}
             kill -9 "$n" 2> /dev/null && k=1 && say "mtp uid process $n killed"
         done
+    done
+}
+
+svc_live() {
+    local s n st x
+    for s in $(grep -lE "^Uid:[[:space:]]+102[0-7][[:space:]]" "$sp"/[0-9]*/status 2> /dev/null); do
+        st=
+        while read -r n st x; do
+            [ "$n" = State: ] && break
+            st=
+        done 2> /dev/null < "$s"
+        [ "$st" = Z ] && continue
+        n=${s%/status}
+        n=${n##*/}
+        kill -0 "$n" 2> /dev/null && echo "$n"
+    done
+}
+
+svc_strays() {
+    local n x k i=0
+    while [ $i -lt 5 ]; do
+        i=$((i + 1))
+        k=0
+        for n in $(svc_live); do
+            kill -9 "$n" 2> /dev/null && k=1 && say "svc uid process $n killed"
+        done
+        [ $k = 1 ] || break
+    done
+    i=0
+    while [ $i -lt 10 ] && [ -n "$(svc_live)" ]; do
+        i=$((i + 1))
+        sleep 0.1
+    done
+    find "$r/tmp" "$r/dev/shm" -xdev -mindepth 1 \( -user 1020 -o -user 1021 -o -user 1022 -o -user 1023 -o -user 1024 \
+        -o -user 1025 -o -user 1026 -o -user 1027 \) -delete -print 2> /dev/null | while read -r x; do
+        say "svc uid file ${x#$r} removed"
     done
 }
 
@@ -741,19 +781,37 @@ watch() {
 }
 
 launch() {
-    local n c mode bin arg p u first=0
+    local n c mode bin arg p u dm first=0
     cd /
     umask 022
     echo 1 2> /dev/null > "$r/proc/sys/fs/protected_symlinks"
     echo 1 2> /dev/null > "$r/proc/sys/fs/protected_hardlinks"
+    if [ $fam = x1600 ]; then
+        for p in kptr_restrict dmesg_restrict; do
+            echo 1 2> /dev/null > "$r/proc/sys/kernel/$p"
+        done
+        for p in shmmax shmall msgmni msgmnb; do
+            echo 0 2> /dev/null > "$r/proc/sys/kernel/$p"
+        done
+        echo "0 0 0 0" 2> /dev/null > "$r/proc/sys/kernel/sem"
+        [ -z "$r" ] && mount -o remount,hidepid=2 /proc 2> /dev/null
+    fi
     trap '' USR1
     if [ -x "$r/usr/bin/adbon" ]; then
         read -r u 2>/dev/null < "$r/sys/kernel/config/usb_gadget/adb_demo/UDC"
         [ -n "$u" ] || "$r/usr/bin/adbon" < /dev/null > /dev/null 2>&1
     fi
     run_dir || { mtp_strays; run_dir; } || { say "run dir $t not usable, not started"; exit 1; }
+    : >> "$log"
+    chmod 600 "$log" 2> /dev/null
     mkdir -p "$d"
-    chmod go-w "$d" 2> /dev/null
+    dm=go-w
+    if [ $fam = x1600 ]; then
+        dm=go-w,o-rwx
+        [ -L "$d" ] || chmod go-rw "$d" 2> /dev/null
+    else
+        chmod go-w "$d" 2> /dev/null
+    fi
     [ -L "$d/dev" ] || chmod go-w "$d/dev" 2> /dev/null
     if devbad; then
         if [ -L "$d" ] || [ -L "$d/dev" ]; then
@@ -765,10 +823,14 @@ launch() {
         fi
     fi
     for p in "$d"/* "$d"/.[!.]* "$d"/..?*; do
-        case $p in "$d"/sdmnt-stray.*) continue ;; esac
-        [ -L "$p" ] || chmod -R go-w "$p" 2> /dev/null
+        case $p in "$d"/sdmnt-stray.* | "$d"/svc) continue ;; esac
+        [ -L "$p" ] || chmod -R $dm "$p" 2> /dev/null
     done
-    [ $fam = x1600 ] && [ -f "$r/usr/data/wpa_supplicant.conf" ] && chmod 600 "$r/usr/data/wpa_supplicant.conf"
+    if [ $fam = x1600 ]; then
+        for p in wpa_supplicant.conf wifi_network.txt user.ini; do
+            [ -f "$r/usr/data/$p" ] && [ ! -L "$r/usr/data/$p" ] && chmod 600 "$r/usr/data/$p"
+        done
+    fi
     lock_take || exit 0
     echo -1000 2> /dev/null > "$r/proc/self/oom_score_adj"
     trap on_term TERM
@@ -813,6 +875,7 @@ launch() {
         gadget
         [ $fam = x1600 ] && [ $first = 1 ] && card
         first=0
+        [ $fam = x1600 ] && svc_strays
         for p in $(pidof adbd sys_server); do
             echo -1000 2> /dev/null > "/proc/$p/oom_score_adj"
         done
@@ -826,6 +889,8 @@ launch() {
         [ $mode = safe ] && arg=--safe
         p=$(wc -c 2> /dev/null < "$log")
         [ "${p:-0}" -gt 262144 ] && mv -f "$log" "$log.1"
+        : >> "$log"
+        chmod 600 "$log" 2> /dev/null
         (
             echo 0 2> /dev/null > "$r/proc/self/oom_score_adj" || exit 125
             FUNEOS_SYS=1
@@ -841,6 +906,7 @@ launch() {
         watch
         rm -f "$lock/child"
         child=
+        [ $fam = x1600 ] && svc_strays
         [ -e "$lock/stop" ] && quit "exit $status, stopped"
         if [ -e "$t/funeos.recovery" ]; then
             put_n 0

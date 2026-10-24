@@ -23,10 +23,17 @@ fwsig=${FUNEOS_FWSIG:-$pout/host/funeos-fwsig-test}
 [[ -x $fwsig ]] || { echo "launcher-test: no $fwsig, run BOARD=$board player/build.sh host" >&2; exit 1; }
 
 lproc=
+sproc=
 
 bb() {
     env -i HOME=/ FUNEOS_ROOT="$root" FUNEOS_TEST_BUSYBOX="$bbdir/busybox" PATH="$bbdir" ${lproc:+FUNEOS_PROC="$lproc"} \
-        "$bbdir/busybox" sh "$@"
+        FUNEOS_SVC_PROC="${sproc:-$root/svcview}" "$bbdir/busybox" sh "$@"
+}
+
+launch_auto() {
+    (unshare --map-root-user --map-auto env -i HOME=/ FUNEOS_ROOT="$root" FUNEOS_TEST_BUSYBOX="$bbdir/busybox" \
+        PATH="$bbdir" FUNEOS_SVC_PROC="${sproc:-$root/svcview}" "$bbdir/busybox" sh "$launcher" \
+        >> "$root/ev/launcher.out" 2>&1 &)
 }
 
 fake_player() {
@@ -310,7 +317,7 @@ EOF
 mkroot() {
     root=$base/$1
     rm -rf "$root"
-    mkdir -p "$root"/{tmp,data/funeos,usr/bin,sbin,bin,ev,etc/init.d,proc/jz/reset,proc/self,mnt}
+    mkdir -p "$root"/{tmp,data/funeos,usr/bin,sbin,bin,ev,etc/init.d,proc/jz/reset,proc/self,mnt,svcview}
     mkdir -m 755 "$root/tmp/funeos"
     echo 0 > "$root/proc/self/oom_score_adj"
     local gd=$root/sys/class/android_usb/android0
@@ -338,6 +345,14 @@ echo "$*" >> "$r/ev/mount"
 rc=$(sed -n "${n}p" "$r/ev/rc.mount" 2>/dev/null)
 [[ $rc == hang ]] && exec sleep 62
 [[ ${rc:-0} == 0 && $1 == -o && $2 == ro && -d $r/ev/blockdev ]] && cp -a "$r/ev/blockdev/." "$4"
+if [[ $1 == -o && $2 == remount,ro && -s $r/ev/svcpid ]]; then
+    p=$(cat "$r/ev/svcpid")
+    if kill -0 "$p" 2>/dev/null && [[ $(awk '{print $3}' "/proc/$p/stat" 2>/dev/null) != Z ]]; then
+        echo alive > "$r/ev/remount.svc"
+    else
+        echo dead > "$r/ev/remount.svc"
+    fi
+fi
 exit "${rc:-0}"
 EOF
     chmod 755 "$root/bin/mount"
@@ -360,6 +375,7 @@ v1_root() {
     mkdir -p "$root/etc/funeos" "$root/sys/class/backlight/backlight_pwm0"
     echo "$board" > "$root/etc/funeos/board"
     "$repo/build/vfatopts.sh" "$board" > "$root/etc/funeos/vfat.opts"
+    "$repo/build/vfatopts.sh" "$board" group > "$root/etc/funeos/card.opts"
     for f in usr/bin/bootmode.sh usr/bin/adbon usr/bin/funeos-fbmsg; do
         fake_v1 > "$root/$f"
         chmod 755 "$root/$f"
@@ -1929,7 +1945,8 @@ t_v1_card() {
     echo 1 > "$root/ev/rc.mount"
     launch
     expect "vfat fails: started" until_true 8 starts_ge 1
-    expect "vfat fails: exfat next" eq "$(sed -n 2p "$root/ev/mount")" "-t exfat $root/dev/mmcblk0p1 $sd"
+    expect "vfat fails: exfat next, with the card group" eq "$(sed -n 2p "$root/ev/mount")" \
+        "-t exfat -o $("$repo/build/vfatopts.sh" "$board" group) $root/dev/mmcblk0p1 $sd"
     card_case
     : > "$root/dev/mmcblk0p1"
     printf '1\n1\n' > "$root/ev/rc.mount"
@@ -2006,7 +2023,7 @@ t_v1_card_strays() {
     expect "mounted: started" until_true 8 starts_ge 1
     expect "mounted: nothing moved" test ! -e "$st.3" -a -e "$sd/song.flac"
     expect "mounted: the data dir walk leaves the strays alone" eq \
-        "$(stat -c %a "$root/data/funeos/open" "$st.1/usrlocal_media.db" | tr '\n' ' ')" "644 666 "
+        "$(stat -c %a "$root/data/funeos/open" "$st.1/usrlocal_media.db" | tr '\n' ' ')" "640 666 "
     rm -f "$root/data/funeos/open"
     card_case
     mkdir -p "$sd/sub"
@@ -2373,7 +2390,7 @@ t_v1_dev_owner_root() {
     expect "started" until_true 8 starts_ge 1
     expect "dev binary" eq "$(started_with 1 | cut -d' ' -f2)" "$root/data/funeos/dev/funeos"
     expect "not refused" eq "$(refused 0 "")" 0
-    expect "dev dir made 755" eq "$(stat -c %a "$root/data/funeos/dev")" 755
+    expect "dev dir made 750" eq "$(stat -c %a "$root/data/funeos/dev")" 750
     finish v1_dev_owner_root
 }
 
@@ -2472,6 +2489,115 @@ t_v1_mtp_strays() {
     alive "$s1" && kill -9 "$s1"
     lproc=
     finish v1_mtp_strays
+}
+
+t_v1_svc_strays() {
+    local s1 s2 s3
+    mkroot v1_svc_strays
+    sleep 60 < /dev/null > /dev/null 2>&1 &
+    s1=$!
+    sleep 60 < /dev/null > /dev/null 2>&1 &
+    s2=$!
+    sleep 60 < /dev/null > /dev/null 2>&1 &
+    s3=$!
+    sproc=$root/svcview
+    mkdir -p "$sproc/$s1" "$sproc/$s2" "$sproc/$s3"
+    printf 'Name:\tfuneos-svcdemo\nState:\tS (sleeping)\nUid:\t1023\t1023\t1023\t1023\n' > "$sproc/$s1/status"
+    printf 'Name:\tsleep\nState:\tS (sleeping)\nUid:\t1031\t1031\t1031\t1031\n' > "$sproc/$s2/status"
+    printf 'Name:\tsleep\nState:\tZ (zombie)\nUid:\t1020\t1020\t1020\t1020\n' > "$sproc/$s3/status"
+    launch
+    expect "started" until_true 12 starts_ge 1
+    expect "a process of a helper uid is killed" until_true 6 not_alive "$s1"
+    expect "a process of another uid is left" alive "$s2"
+    expect "a zombie of a helper uid is skipped" alive "$s3"
+    expect "logged" grep -q "svc uid process $s1 killed" "$root/tmp/funeos/funeos.log"
+    kill -9 "$s2" "$s3" 2> /dev/null
+    alive "$s1" && kill -9 "$s1"
+    sproc=
+    finish v1_svc_strays
+}
+
+t_v1_crashnet_svc() {
+    local s1
+    mkroot v1_crashnet_svc "wait 1 segv"
+    signed_card
+    setn 3
+    (cd "$(card_dir)" && exec sleep 60) < /dev/null > /dev/null 2>&1 &
+    s1=$!
+    sproc=$root/svcview
+    mkdir -p "$sproc/$s1"
+    printf 'Name:\tfuneos-svcdemo\nState:\tS (sleeping)\nUid:\t1024\t1024\t1024\t1024\n' > "$sproc/$s1/status"
+    echo "$s1" > "$root/ev/svcpid"
+    launch
+    gate_recovered
+    expect "no funeos start before the gate" eq "$(starts)" 0
+    expect "the helper uid process with its cwd on the card is dead at the read only remount" \
+        eq "$(cat "$root/ev/remount.svc" 2>/dev/null)" dead
+    expect "logged" grep -q "svc uid process $s1 killed" "$root/tmp/funeos/funeos.log"
+    alive "$s1" && kill -9 "$s1"
+    sproc=
+    finish v1_crashnet_svc
+}
+
+t_v1_svc_files() {
+    mkroot v1_svc_files "wait 2 segv"
+    if ! unshare --map-root-user --map-auto true 2> /dev/null; then
+        expect "user namespaces with subuids on this host" false
+        finish v1_svc_files
+        return
+    fi
+    mkdir -p "$root/dev/shm/d1" "$root/tmp/keep"
+    echo a > "$root/tmp/f1"
+    echo b > "$root/dev/shm/d1/f2"
+    unshare --map-root-user --map-auto chown 1021 "$root/tmp/f1" "$root/dev/shm/d1" "$root/dev/shm/d1/f2"
+    launch_auto
+    expect "started" until_true 12 starts_ge 1
+    expect "a helper uid file and dir removed before the start" test ! -e "$root/tmp/f1" -a ! -e "$root/dev/shm/d1"
+    expect "the run dir and other files kept" test -d "$root/tmp/funeos" -a -d "$root/tmp/keep"
+    echo c > "$root/tmp/f3"
+    unshare --map-root-user --map-auto chown 1026 "$root/tmp/f3"
+    expect "restarted after the crash" until_true 12 starts_ge 2
+    expect "a helper uid file left during the run removed after the exit" test ! -e "$root/tmp/f3"
+    expect "logged" grep -q "svc uid file /tmp/f1 removed" "$root/tmp/funeos/funeos.log"
+    finish v1_svc_files
+}
+
+t_v1_svc_modes() {
+    local p k
+    mkroot v1_svc_modes
+    k=$root/proc/sys/kernel
+    mkdir -p "$root/data/funeos/svc/bin" "$root/data/funeos/cards" "$root/usr/data" "$k"
+    chmod 711 "$root/data/funeos/svc"
+    chmod 755 "$root/data/funeos/svc/bin" "$root/data/funeos/cards"
+    echo x > "$root/data/funeos/svc/uids.bin"
+    echo x > "$root/data/funeos/state.json"
+    chmod 644 "$root/data/funeos/svc/uids.bin" "$root/data/funeos/state.json"
+    for p in wifi_network.txt user.ini; do
+        echo x > "$root/usr/data/$p"
+        chmod 644 "$root/usr/data/$p"
+    done
+    for p in kptr_restrict dmesg_restrict; do
+        echo 0 > "$k/$p"
+    done
+    for p in shmmax shmall msgmni msgmnb; do
+        echo 4278190079 > "$k/$p"
+    done
+    echo "32000 1024000000 500 32000" > "$k/sem"
+    launch
+    expect "started" until_true 12 starts_ge 1
+    expect "the data dir 711, its entries closed to others" eq \
+        "$(stat -c %a "$root/data/funeos" "$root/data/funeos/state.json" "$root/data/funeos/cards" | tr '\n' ' ')" \
+        "711 640 750 "
+    expect "the walk leaves svc to funeos" eq \
+        "$(stat -c %a "$root/data/funeos/svc" "$root/data/funeos/svc/bin" "$root/data/funeos/svc/uids.bin" |
+            tr '\n' ' ')" "711 755 644 "
+    expect "the stock Wi-Fi and settings files 600" eq \
+        "$(stat -c %a "$root/usr/data/wifi_network.txt" "$root/usr/data/user.ini" | tr '\n' ' ')" "600 600 "
+    expect "kernel pointers and dmesg restricted, SysV shm, msg and sem off" eq \
+        "$(cat "$k/kptr_restrict" "$k/dmesg_restrict" "$k/shmmax" "$k/shmall" "$k/msgmni" "$k/msgmnb" "$k/sem" |
+            tr '\n' ' ')" "1 1 0 0 0 0 0 0 0 0 "
+    expect "the log is 600" eq "$(stat -c %a "$root/tmp/funeos/funeos.log")" 600
+    finish v1_svc_modes
 }
 
 v1_gadget() {
@@ -2586,9 +2712,9 @@ t_v1_gadget() {
     chmod 644 "$root/usr/data/wpa_supplicant.conf"
     launch
     expect "data modes: started" until_true 12 starts_ge 8
-    expect "data modes: nothing under the data dir is group or world writable" eq \
+    expect "data modes: the data dir 711, nothing under it group writable or open to others" eq \
         "$(stat -c %a "$root/data/funeos" "$root/data/funeos/dev" "$root/data/funeos/dev/open" | tr '\n' ' ')" \
-        "755 755 644 "
+        "711 750 640 "
     expect "data modes: the stock Wi-Fi config is 600" eq "$(stat -c %a "$root/usr/data/wpa_supplicant.conf")" 600
     new_boot
     setn 0

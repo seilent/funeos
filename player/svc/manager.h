@@ -1,0 +1,285 @@
+#pragma once
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <sys/types.h>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include "../lib/hold.h"
+#include "broker.h"
+#include "ipc.h"
+#include "manifest.h"
+#include "store.h"
+
+namespace fd {
+
+struct SvcVerified {
+    int fd = -1;
+    SvcManifest manifest;
+};
+
+class SvcVerifier {
+public:
+    virtual ~SvcVerifier() {}
+    virtual bool open(const std::string& id, SvcVerified& out, std::string& why) = 0;
+};
+
+struct SvcLimit {
+    int res = 0;
+    uint64_t value = 0;
+};
+
+struct SvcSpawn {
+    int exe = -1, ctl = -1, data = -1, log = -1, funeos_ctl = -1;
+    uid_t uid = 0;
+    gid_t gid = 0;
+    bool drop = true;
+    std::string name;
+    std::vector<SvcLimit> limits;
+    int nice = 10, oom = 500;
+    std::vector<std::string> env;
+};
+
+pid_t svc_spawn(const SvcSpawn& s);
+
+struct SvcIpcObj {
+    char kind = 'm';
+    int id = -1;
+    uid_t uid = 0, cuid = 0;
+    pid_t cpid = 0;
+    uint64_t bytes = 0;
+};
+
+std::vector<SvcIpcObj> svc_ipc_parse(const std::string& shm, const std::string& msg, const std::string& sem);
+
+class SvcOps {
+public:
+    virtual ~SvcOps() {}
+    virtual pid_t spawn(SvcSpawn& s) { return svc_spawn(s); }
+    virtual bool reap(pid_t pid, int* status);
+    virtual void kill(pid_t pid);
+    virtual void kill_uid(uid_t uid);
+    virtual std::vector<pid_t> pids(uid_t uid);
+    virtual std::vector<SvcIpcObj> ipc(uid_t uid);
+    virtual void ipc_remove(const SvcIpcObj& o);
+    virtual uint64_t free_bytes(const std::string& path);
+
+    std::string proc = "/proc", sysvipc = "/proc/sysvipc";
+};
+
+class SvcUids {
+public:
+    void load(const std::string& path, int base, int count);
+    int get(const std::string& id) const;
+    int take(const std::string& id);
+    bool drop(const std::string& id);
+    const std::vector<std::pair<int, std::string>>& all() const { return map_; }
+
+private:
+    bool save() const;
+
+    std::string path_;
+    int base_ = 0, count_ = 0;
+    std::vector<std::pair<int, std::string>> map_;
+};
+
+bool svc_remove_tree(int at, const char* name);
+uint64_t svc_fd_bytes(const std::string& fd_dir, std::set<std::pair<uint64_t, uint64_t>>& seen);
+
+struct SvcPaths {
+    std::string dir, run;
+    std::string tmp = "/tmp", shm = "/dev/shm";
+};
+
+struct SvcOptions {
+    SvcPaths paths;
+    SvcVerifier* verifier = nullptr;
+    SvcOps* ops = nullptr;
+    std::string image;
+    uint32_t image_seq = 0;
+    uint8_t board = 0;
+    int uid_base = 1020, uid_count = 8;
+    int sample_ms = 5000, spin_ms = 60000, spin_pct = 90, stat_ms = 1000, idle_ms = 60000;
+    std::function<void(bool)> net_hold;
+};
+
+enum SvcNeed : uint32_t {
+    kNeedPage = 1,
+    kNeedItem = 2,
+    kNeedDownload = 4,
+    kNeedSecrets = 8,
+    kNeedLogin = 16,
+    kNeedEvents = 32,
+};
+
+enum class SvcPhase : uint8_t { Off, Hello, Ready, Quit, Kill };
+
+struct SvcInfo {
+    SvcPhase phase = SvcPhase::Off;
+    pid_t pid = 0;
+    int uid = -1;
+    bool stopped = false, refused = false, net_hold = false, touched = false;
+    int exits = 0, starts = 0;
+    std::string why, notice_title, notice_text;
+};
+
+const char* svc_phase_name(SvcPhase p);
+
+class SvcManager : public CardUser {
+public:
+    explicit SvcManager(const SvcOptions& o);
+    ~SvcManager() override;
+    SvcManager(const SvcManager&) = delete;
+    SvcManager& operator=(const SvcManager&) = delete;
+
+    bool start(int64_t now);
+    void shutdown(int bound_ms);
+    void set_epoll(int ep) { ep_ = ep; }
+    bool owns(int fd) const;
+    void poll(int64_t now);
+    int64_t next_at(int64_t now) const;
+    void on_child() { child_ = true; }
+
+    void need(const std::string& id, uint32_t why, bool on, int64_t now);
+    void set_prefs(const std::string& id, const std::vector<std::pair<std::string, std::string>>& prefs);
+    void reset(const std::string& id);
+    bool forget(const std::string& id);
+    bool forgotten(const std::string& id) const;
+    SvcInfo info(const std::string& id) const;
+    const SvcUids& uids() const { return uids_; }
+    size_t io_peak() const { return io_peak_; }
+
+    void set_link(bool up, uint32_t gen);
+    void set_clock(int64_t unix_ms, uint8_t source, int64_t anchor_s);
+    void set_bulk(bool paused);
+    void card_ready(bool mounted);
+
+    void card_hold() override;
+    bool card_held() override;
+    pid_t card_holder() override;
+    void card_resume() override;
+    void card_dir(const std::string& path) override;
+    void card_writable(bool on) override;
+    void card_masked(bool on) override;
+    void card_key(uint64_t key) override;
+
+private:
+    struct Pipes {
+        std::shared_ptr<SvcShared> shared;
+        std::unique_ptr<SvcChannel> ctl, data;
+        std::atomic<bool> broken{false};
+    };
+    struct Slot {
+        uint32_t needs = 0;
+        int64_t need_end = -1, retry_at = 0;
+        std::deque<int64_t> exits;
+        bool stopped = false, refused = false, forgetting = false, forgotten = false;
+        int starts = 0;
+        std::string why;
+        std::vector<std::pair<std::string, std::string>> prefs;
+        bool prefs_new = false;
+        SvcManifest seen;
+        bool seen_on = false;
+    };
+    struct Run;
+    struct Job {
+        enum Kind { Begin, File, Store, Stat, CardClose, End, Forget, Sweep, Sample } kind = File;
+        uint32_t gen = 0;
+        int uid = -1;
+        uint8_t type = 0;
+        uint16_t seq = 0;
+        LinkBody body;
+        std::string id, store_dir, card_dir;
+        uint64_t floor = 0, store_cap = 0;
+    };
+    struct Done {
+        Job::Kind kind = Job::File;
+        uint32_t gen = 0;
+        uint8_t type = 0;
+        uint16_t seq = 0;
+        SvcFileReply reply;
+        uint64_t written = 0, free = 0, kb = 0, ticks = 0;
+        bool card = false, ok = false;
+        int uid = -1, live = 0;
+        pid_t first = 0;
+        std::string id;
+    };
+
+    Slot& slot(const std::string& id);
+    void begin(const std::string& id, Slot& s, int64_t now);
+    void stop(const char* why, uint8_t reason, bool counted, int64_t now);
+    void kill_run(const char* why, bool counted, int64_t now);
+    void finish(int64_t now);
+    void sweep(int uid);
+    void io_sweep(int uid, Done& d);
+    void io_sample(int uid, Done& d);
+    void judge(const Done& d, int64_t now);
+    void read_run(int64_t now);
+    void handle(SvcMessage& m, int64_t now);
+    void send(uint8_t type, uint8_t flags, uint16_t seq, const LinkWriter& w, int fd = -1);
+    void reply_error(uint8_t type, uint16_t seq, uint8_t code);
+    void push_env(bool all);
+    void read_log(bool flush);
+    void log_line(const std::string& line, bool force = false);
+    void sample(int64_t now);
+    void post(Job j);
+    void take_done(int64_t now);
+    void io_loop();
+    void writer_loop();
+    void wake_writer();
+    bool card_ok() const;
+    void retire(int64_t now);
+
+    SvcOptions o_;
+    SvcOps default_ops_;
+    SvcOps* ops_;
+    SvcUids uids_;
+    std::map<std::string, Slot> slots_;
+    std::unique_ptr<Run> run_;
+    std::vector<std::shared_ptr<Pipes>> retired_;
+    uint32_t gen_ = 0;
+    int64_t now_ = 0;
+    int ep_ = -1;
+    bool started_ = false, child_ = false, down_ = false;
+
+    bool holding_ = false, card_mounted_ = false, card_writable_ = false, card_masked_ = false;
+    std::string card_dir_;
+    uint64_t card_key_ = 0;
+    uint64_t close_posted_ = 0, close_done_ = 0;
+    int sweeps_out_ = 0;
+    std::map<int, pid_t> live_uids_;
+    int64_t held_check_at_ = 0;
+    size_t io_peak_ = 0;
+
+    bool link_up_ = false, bulk_ = false, bulk_set_ = false;
+    uint32_t link_gen_ = 0;
+    int64_t clock_ms_ = 0, anchor_s_ = 0;
+    uint8_t clock_src_ = 0;
+    bool clock_set_ = false;
+
+    std::mutex wmu_;
+    std::vector<std::shared_ptr<Pipes>> live_;
+    std::thread writer_;
+    int wake_ = -1;
+    std::atomic<bool> quit_{false};
+
+    std::mutex jmu_;
+    std::condition_variable jcv_;
+    std::deque<Job> jobs_;
+    std::deque<Done> done_;
+    std::thread io_;
+    int io_fd_ = -1;
+    std::atomic<bool> io_card_{false};
+    std::atomic<uint32_t> live_gen_{0};
+};
+
+}

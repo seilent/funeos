@@ -33,6 +33,7 @@ struct Readers : SysReaders {
     PlaylistEdits* edits = nullptr;
     Markers* mk = nullptr;
     Wifi* wifi = nullptr;
+    CardUser* svc = nullptr;
     std::string prefix, pause_file;
     bool safe = false, holding = false, stopped = false;
     std::atomic<bool> raw_ok_{true};
@@ -52,6 +53,7 @@ struct Readers : SysReaders {
     void pause_at(SdStep s) override;
     void card_ident(const FatVolume* v, const std::string& cid) override;
     void card_mounted(const std::string& names, bool canonical) override;
+    void card_masked(bool on) override;
     void card_formatted(const FatVolume& v, const std::string& cid) override;
     void mtp_paths(const std::vector<std::string>& paths, bool all) override;
     void mtp_end(const MtpEnd& e, bool mounted) override;

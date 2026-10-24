@@ -287,6 +287,7 @@ player_files() {
     mkdir -p "$g/etc/funeos"
     "$repo/build/vfatopts.sh" r1 > "$g/etc/funeos/vfat.opts"
     install -m 664 "$o/seq" "$g/etc/funeos/seq"
+    "$repo/build/vfatopts.sh" r1 group > "$g/etc/funeos/card.opts"
     install -D -m 775 -t "$g/usr/libexec/funeos-bt" "$bt/bin/bluetoothd" "$bt/bin/bluealsad"
     install -D -m 775 -t "$g/usr/bin" "$mtp/mips/umtprd"
     { cat "$u/rootfs/etc/passwd"; echo "mtp:x:$id:$id:mtp:/:/bin/false"; } > "$g/etc/passwd"
@@ -524,9 +525,15 @@ cmd_verify() {
         die "id $id is used more than once in /etc/passwd or /etc/group"
     [[ $(sudo -n cat "$t/rn/etc/funeos/vfat.opts") == "$("$repo/build/vfatopts.sh" r1)" ]] ||
         die "vfat.opts differs from kVfatData"
-    [[ ,$("$repo/build/vfatopts.sh" r1), == *,gid=$id,* ]] || die "the card mount options do not carry gid=$id"
     [[ $(sudo -n cat "$t/rn/etc/funeos/seq") == "$(cat "${FUNEOS_PLAYER_OUT:-$repo/player/out}/r1/seq")" ]] ||
         die "/etc/funeos/seq differs from the player build"
+    [[ $(sudo -n cat "$t/rn/etc/funeos/card.opts") == "$("$repo/build/vfatopts.sh" r1 group)" ]] ||
+        die "card.opts differs from kCardGroup"
+    sudo -n "$repo/build/buscheck.sh" "$t/rn/etc/funeos-bt" || die "the system bus policy lets another uid in"
+    for mo in "$("$repo/build/vfatopts.sh" r1)" "$("$repo/build/vfatopts.sh" r1 group)"; do
+        [[ ,$mo, == *,gid=$id,* && ,$mo, == *,fmask=0007,* && ,$mo, == *,dmask=0007,* ]] ||
+            die "the card mount options $mo do not carry gid=$id, fmask=0007 and dmask=0007"
+    done
     echo "fw-r1: S92 starts funeos.sh, the launcher runs adbon first, adb and recovery tools in place"
     if [[ -d $dir/kgen ]]; then
         while IFS=$'\t' read -r set module vendor file src; do

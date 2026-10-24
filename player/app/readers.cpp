@@ -21,9 +21,9 @@ namespace fd {
 
 namespace {
 
-enum { kEngine, kPersist, kEq, kArt, kLibrary, kWifi, kReaders };
+enum { kEngine, kPersist, kEq, kArt, kLibrary, kWifi, kSvc, kReaders };
 
-const char* const kNames[kReaders] = {"engine", "persist", "eq", "art", "library", "wifi"};
+const char* const kNames[kReaders] = {"engine", "persist", "eq", "art", "library", "wifi", "svc"};
 
 }
 
@@ -31,6 +31,8 @@ void Readers::hold(HoldKind k)
 {
     if (stopped)
         return;
+    if (svc)
+        svc->card_hold();
     if (wifi)
         wifi->card(false);
     if (player && !holding)
@@ -68,6 +70,8 @@ bool Readers::acked(int r) const
         return library->held();
     case kWifi:
         return !wifi || wifi->card_idle();
+    case kSvc:
+        return !svc || svc->card_held();
     }
     return true;
 }
@@ -95,6 +99,7 @@ std::vector<SdTask> Readers::unheld()
                     : r == kArt   ? art->tid()
                     : r == kLibrary ? library->tid()
                     : r == kWifi    ? wifi->tid()
+                    : r == kSvc     ? svc->card_holder()
                                     : 0;
         v.push_back({kNames[r], tid});
     }
@@ -129,6 +134,10 @@ void Readers::release(int r)
     case kWifi:
         if (wifi)
             wifi->card(true);
+        return;
+    case kSvc:
+        if (svc)
+            svc->card_resume();
         return;
     }
 }
@@ -178,6 +187,8 @@ void Readers::card_writable(bool on)
 {
     if (art)
         art->set_writable(on);
+    if (svc)
+        svc->card_writable(on);
 }
 
 void Readers::rescan()
@@ -188,8 +199,11 @@ void Readers::rescan()
 
 void Readers::card_dir(const std::string& name)
 {
-    if (!stopped)
-        art->set_card_dir(prefix + name);
+    if (stopped)
+        return;
+    art->set_card_dir(prefix + name);
+    if (svc)
+        svc->card_dir(prefix + name);
 }
 
 namespace {
@@ -217,11 +231,19 @@ void Readers::card_ident(const FatVolume* v, const std::string& cid)
         std::string key = card_key(r.id) + " " + r.id.cid;
         same_ = key == card_;
         card_ = key;
+        if (svc)
+            svc->card_key(hash64(key));
     }
     library->card(r);
 }
 
 void Readers::card_mounted(const std::string& names, bool canonical) { library->mounted(names, canonical); }
+
+void Readers::card_masked(bool on)
+{
+    if (svc)
+        svc->card_masked(on);
+}
 
 void Readers::card_formatted(const FatVolume& v, const std::string& cid) { library->formatted(card_of(v, cid)); }
 

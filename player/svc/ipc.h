@@ -43,11 +43,12 @@ enum class SvcSocket : uint8_t { Control, Data };
 struct SvcMessage {
     LinkFrame frame;
     LinkBody body;
-    bool known = true;
+    bool known = true, busy = false;
 };
 
 bool svc_data_msg(uint8_t type);
 bool svc_file_msg(uint8_t type);
+bool svc_store_msg(uint8_t type);
 bool svc_text_ok(std::string_view s);
 bool svc_rate_ok(uint32_t rate);
 bool svc_samples_ok(uint64_t samples, uint32_t rate);
@@ -71,6 +72,7 @@ public:
     enum Verdict : uint8_t { Pass, Drop, Stop };
 
     Verdict check(uint8_t type, int64_t now_ms);
+    bool store_last(int64_t now_ms);
     Verdict strike(int64_t now_ms);
 
 private:
@@ -78,7 +80,7 @@ private:
 
     bool noticed_ = false;
     int64_t notice_at_ = 0;
-    std::deque<int64_t> hold_, status_, login_, strikes_;
+    std::deque<int64_t> hold_, status_, login_, store_, strikes_;
 };
 
 struct SvcBudget {
@@ -127,7 +129,7 @@ private:
     std::deque<Out> out_;
     size_t queued_ = 0;
     bool broken_ = false;
-    int file_seq_ = -1;
+    int file_seq_ = -1, store_seq_ = -1;
     int faults_ = 0;
     SvcRates rates_;
     std::vector<uint8_t> buf_;

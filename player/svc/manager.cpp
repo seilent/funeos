@@ -791,6 +791,7 @@ SvcInfo SvcManager::info(const std::string& id) const
     if (it != slots_.end()) {
         i.stopped = it->second.stopped;
         i.refused = it->second.refused;
+        i.seen = it->second.seen_on;
         i.exits = (int)it->second.exits.size();
         i.starts = it->second.starts;
         i.why = it->second.why;
@@ -1188,6 +1189,9 @@ void SvcManager::finish(int64_t now)
         o_.net_hold(false);
     live_gen_ = 0;
     sweep((int)r.uid);
+    if (r.why == "hup" && r.status >= 0 &&
+        (WIFEXITED(r.status) || (WIFSIGNALED(r.status) && WTERMSIG(r.status) != SIGKILL)))
+        r.why.clear();
     bool counted = r.counted || r.why.empty();
     char st[32];
     if (r.status >= 0 && WIFEXITED(r.status))
@@ -1247,8 +1251,13 @@ void SvcManager::read_run(int64_t now)
     }
     if ((cr.hup || dr.hup) && !r.hup) {
         r.hup = true;
-        if (r.phase != SvcPhase::Quit)
+        int st;
+        if (ops_->reap(r.pid, &st)) {
+            r.exited = true;
+            r.status = st;
+        } else if (r.phase != SvcPhase::Quit) {
             kill_run("hup", true, now);
+        }
     }
 }
 
@@ -1646,7 +1655,15 @@ void SvcManager::post(Job j)
     {
         std::lock_guard<std::mutex> l(jmu_);
         jobs_.push_back(std::move(j));
-        io_peak_ = std::max(io_peak_, jobs_.size());
+        if (jobs_.size() > io_peak_) {
+            static const char* const names[] = {"begin", "file", "store", "stat", "cardclose", "end", "forget",
+                                                "sweep", "sample", "verify", "clean"};
+            static_assert(sizeof names / sizeof names[0] == Job::Count, "a name for every job kind");
+            io_peak_ = jobs_.size();
+            io_peak_kinds_.clear();
+            for (const Job& q : jobs_)
+                io_peak_kinds_ += std::string(io_peak_kinds_.empty() ? "" : " ") + names[q.kind];
+        }
     }
     jcv_.notify_one();
 }

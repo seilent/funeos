@@ -340,7 +340,8 @@ void reply(const SvcMessage& m, int f)
             notice("unlink", "refused");
     } else if (m.frame.type == sp::msg::STORE_PUT && hog == "storeburst") {
         if (err && m.body.u("code") == sp::err::busy) {
-            burst_busy++;
+            if (burst_busy++ == 0)
+                notice("busy", "");
             usleep(300000);
             burst_put();
         } else if (err) {

@@ -128,7 +128,7 @@ struct SvcInfo {
     SvcPhase phase = SvcPhase::Off;
     pid_t pid = 0;
     int uid = -1;
-    bool stopped = false, refused = false, net_hold = false, touched = false;
+    bool stopped = false, refused = false, net_hold = false, touched = false, seen = false;
     int exits = 0, starts = 0;
     std::string why, notice_title, notice_text;
 };
@@ -157,7 +157,16 @@ public:
     bool forgotten(const std::string& id) const;
     SvcInfo info(const std::string& id) const;
     const SvcUids& uids() const { return uids_; }
-    size_t io_peak() const { return io_peak_; }
+    size_t io_peak() const
+    {
+        std::lock_guard<std::mutex> l(jmu_);
+        return io_peak_;
+    }
+    std::string io_peak_kinds() const
+    {
+        std::lock_guard<std::mutex> l(jmu_);
+        return io_peak_kinds_;
+    }
 
     void set_link(bool up, uint32_t gen);
     void set_clock(int64_t unix_ms, uint8_t source, int64_t anchor_s);
@@ -193,7 +202,7 @@ private:
     };
     struct Run;
     struct Job {
-        enum Kind { Begin, File, Store, Stat, CardClose, End, Forget, Sweep, Sample, Verify, Clean } kind = File;
+        enum Kind { Begin, File, Store, Stat, CardClose, End, Forget, Sweep, Sample, Verify, Clean, Count } kind = File;
         uint32_t gen = 0;
         int uid = -1;
         uint8_t type = 0;
@@ -265,6 +274,7 @@ private:
     std::map<int, pid_t> live_uids_;
     int64_t held_check_at_ = 0;
     size_t io_peak_ = 0;
+    std::string io_peak_kinds_;
 
     bool link_up_ = false, bulk_ = false, bulk_set_ = false;
     uint32_t link_gen_ = 0;
@@ -278,7 +288,7 @@ private:
     int wake_ = -1;
     std::atomic<bool> quit_{false};
 
-    std::mutex jmu_;
+    mutable std::mutex jmu_;
     std::condition_variable jcv_;
     std::deque<Job> jobs_;
     std::deque<Done> done_;

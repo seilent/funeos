@@ -97,7 +97,7 @@ constexpr size_t kTileCapBytes = 2796202;
 constexpr size_t kArtSourceBytes = 3937428;
 constexpr size_t kBtArtSourceBytes = 791700;
 constexpr bool kBtCleared = false;
-constexpr bool kCompanionCleared = false;
+constexpr bool kCompanionCleared = true;
 constexpr const char* kMount = "/usr/data/mnt/sd_0";
 constexpr const char* kVfatData = "codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro,gid=1010,fmask=0007,dmask=0007";
 constexpr const char* kCardGroup = "gid=1010,fmask=0007,dmask=0007";

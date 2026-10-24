@@ -168,8 +168,8 @@ The releases have no R1 image. Build `r1.upt` (see Build) and copy it to the roo
 `.upt` there, the R1 recovery flashes `update.upt` too. Hold Volume Up at power on for the recovery, or run the SD
 update in the stock player. From ADB: `bootmode.sh Recovery; reboot`.
 
-Audio output is not enabled on the R1 yet. ADB is on at boot, the serial is `funeos_r1_` and the first 4 hex digits
-of the chip ID.
+Audio output is not enabled on the R1 yet. Bluetooth runs for the phone app only: Settings > System > Phone app,
+then Pair phone app. ADB is on at boot, the serial is `funeos_r1_` and the first 4 hex digits of the chip ID.
 
 ### Hidizs AP80
 

@@ -632,15 +632,21 @@ sd() {
             { echo "bt/build.sh: want one funeos_v1_ or ingenic_ device, found '${serial//$'\n'/ }'" >&2; exit 1; }
         mnt=/usr/data/mnt/sd_0
         ;;
-    *) echo "usage: bt/build.sh sd [ap80|v1]" >&2; exit 2 ;;
+    r1)
+        serial=
+        case ${ANDROID_SERIAL:-} in usb:?*|funeos_r1_?*|r1_?*) serial=$ANDROID_SERIAL ;; esac
+        serial=${serial:-usb:${FUNEOS_R1_USB:-5-2}}
+        mnt=/usr/data/mnt/sd_0
+        ;;
+    *) echo "usage: bt/build.sh sd [ap80|v1|r1]" >&2; exit 2 ;;
     esac
     [[ $owner =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bt/build.sh: bad FUNEOS_DEVLOCK_OWNER '$owner'" >&2; exit 2; }
     a() { adb -s "$serial" "$@" < /dev/null; }
-    if [[ $board == v1 ]]; then
+    if [[ $board != ap80 ]]; then
         [[ $(a shell "grep -o x1600_halley6 /proc/cpuinfo | head -n 1" | tr -d '\r') == x1600_halley6 ]] ||
             { echo "bt/build.sh: $serial is not an x1600_halley6 board" >&2; exit 1; }
         id=$(a shell "$boardid" | tr -d '\r' | head -n 1)
-        [[ $id == v1 ]] || { echo "bt/build.sh: $serial is board '$id', not the v1" >&2; exit 1; }
+        [[ $id == "$board" ]] || { echo "bt/build.sh: $serial is board '$id', not the $board" >&2; exit 1; }
     fi
     trap '((locked)) && a shell "rm -rf /tmp/funeos-devlock" > /dev/null' EXIT
     if [[ $(a shell "mkdir /tmp/funeos-devlock 2>/dev/null && echo $owner > /tmp/funeos-devlock/owner && echo ok; true" |
@@ -682,5 +688,5 @@ case $what in
     deps) deps ;;
     sd) sd "${2:-ap80}" ;;
     source) source_assets "${2:-}" ;;
-    *) echo "usage: bt/build.sh [all|deps|sd [ap80|v1]|source DIR]" >&2; exit 2 ;;
+    *) echo "usage: bt/build.sh [all|deps|sd [ap80|v1|r1]|source DIR]" >&2; exit 2 ;;
 esac

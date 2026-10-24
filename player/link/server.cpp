@@ -171,7 +171,11 @@ uint8_t LinkServer::rev_code(const LinkBody& b, bool list, bool need)
 
 void LinkServer::tick(Peer& p, int64_t now)
 {
-    p.s->hold_read(art_ && art_->push_backlog() > kLinkQueueBytes, now);
+    bool held = art_ && art_->push_backlog() > kLinkQueueBytes;
+    if (held == p.s->reading())
+        log_info("funeos: companion read %s at %lld ms, backlog %zu\n", held ? "held" : "resumed",
+                 (long long)clock_ms(CLOCK_MONOTONIC), art_ ? art_->push_backlog() : (size_t)0);
+    p.s->hold_read(held, now);
     bool timed = pull_.running() && p.gen == pull_gen_;
     timespec a{}, b{};
     if (timed)
@@ -1330,7 +1334,7 @@ uint64_t link_features(bool art)
     if (art)
         m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock |
              1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin | 1ull << f::updSig |
-             1ull << f::lyricsOffset;
+             1ull << f::lyricsOffset | 1ull << f::imgSource;
     return m;
 }
 

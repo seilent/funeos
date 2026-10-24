@@ -6,6 +6,8 @@
 
 namespace fd {
 
+static_assert(kSrcMaxSide == proto::imgSrcMaxSide && kSrcMaxBytes == proto::imgSrcMaxBytes, "image source limits");
+
 namespace {
 
 uint8_t err_of(PushCode c)
@@ -110,7 +112,18 @@ void LinkServer::image(Peer& p, LinkCommand& c, int64_t now)
         j.head.source = c.body.str("source");
         j.head.credit = c.body.str("credit");
         j.head.origin = origin_bit(c.body);
-        log_info("funeos: companion IMG_BEGIN %s %u bytes, push %u\n", j.head.name.c_str(), j.head.total, j.push);
+        j.head.full = c.body.u("full") != 0;
+        if (j.head.full && !p.s->app_bit(proto::feature::imgSource)) {
+            p.push = 0;
+            p.s->fail(c, proto::err::badValue, "bad value", now);
+            return;
+        }
+        if (j.head.full) {
+            j.head.fx = c.body.has("focusX") ? (uint16_t)std::min<uint64_t>(c.body.u("focusX"), 0xFFFE) : kNoFocus;
+            j.head.fy = c.body.has("focusY") ? (uint16_t)std::min<uint64_t>(c.body.u("focusY"), 0xFFFE) : kNoFocus;
+        }
+        log_info("funeos: companion IMG_BEGIN %s %u bytes%s, push %u\n", j.head.name.c_str(), j.head.total,
+                 j.head.full ? " full" : "", j.push);
         break;
     case m::IMG_DATA: {
         const LinkField* d = c.body.get("data");
@@ -213,12 +226,14 @@ void LinkServer::image_done(PushDone& d, int64_t now)
     } else if (d.kind == PushJob::List) {
         namespace t = proto::tag::IMG_LIST_reply;
         namespace e = proto::tag::ImgEntry;
-        size_t cap = (size_t)proto::maxPayload * proto::pageFillPct / 100, used = 40;
+        bool src = p->s->app_bit(proto::feature::imgSource);
+        size_t cap = (size_t)proto::maxPayload * proto::pageFillPct / 100, used = src ? 51 : 40;
         uint32_t total = (uint32_t)d.entries.size(), from = std::min(q.offset, total), n = 0;
         while (from + n < total && n < q.count) {
             const ArtistEntry& a = d.entries[from + n];
             size_t size = 6 + a.name.size() + (a.mbid.empty() ? 0 : 3 + a.mbid.size()) +
-                          4 * (size_t)(((a.origin & kOriginLibrary) != 0) + ((a.origin & kOriginPhone) != 0));
+                          4 * (size_t)(((a.origin & kOriginLibrary) != 0) + ((a.origin & kOriginPhone) != 0)) +
+                          (src ? (a.held ? 25 : 18) : 0);
             if (n > 0 && used + size > cap)
                 break;
             used += size;
@@ -234,9 +249,24 @@ void LinkServer::image_done(PushDone& d, int64_t now)
                 r.u8(e::origin, proto::val::IMG_ORIGIN::library);
             if (d.entries[i].origin & kOriginPhone)
                 r.u8(e::origin, proto::val::IMG_ORIGIN::phone);
+            if (src) {
+                const ArtistEntry& a = d.entries[i];
+                r.flag(e::full, a.full).u32(e::shownS, a.mtime >= kTouchFrom ? (uint32_t)a.mtime : 0);
+                if (a.drawn)
+                    r.u32(e::crc, a.crc);
+                if (a.held)
+                    r.u32(e::srcCrc, a.held_crc);
+            }
             w.rec(t::entry, r);
         }
-        w.u64(t::bytes, d.bytes).u64(t::cap, d.cap);
+        if (!src) {
+            w.u64(t::bytes, d.bytes).u64(t::cap, d.cap);
+        } else {
+            uint64_t bytes = d.bytes + d.src_bytes;
+            uint64_t room = d.free > 0 && (uint64_t)d.free > kArtReserve ? (uint64_t)d.free - kArtReserve : 0;
+            uint64_t art_room = d.cap > d.bytes ? d.cap - d.bytes : 0;
+            w.u64(t::bytes, bytes).u64(t::cap, bytes + std::max(room, art_room)).u64(t::srcRoom, room);
+        }
     }
     p->s->reply(q.c, w, now);
     tick(*p, now);

@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
@@ -66,6 +67,35 @@ inline uint16_t lerp565(uint16_t d, uint16_t s, int a5)
 }
 
 constexpr int div255(int v) { return (v + 128 + ((v + 128) >> 8)) >> 8; }
+
+constexpr uint32_t spread565(uint16_t p) { return (p | (uint32_t)p << 16) & 0x07E0F81F; }
+
+constexpr uint16_t fold565(uint32_t x)
+{
+    x &= 0x07E0F81F;
+    return (uint16_t)(x | x >> 16);
+}
+
+constexpr uint16_t mean565(uint16_t a, uint16_t b, uint16_t c, uint16_t d)
+{
+    return fold565((spread565(a) + spread565(b) + spread565(c) + spread565(d) + 0x00401002) >> 2);
+}
+
+constexpr uint8_t mean8(int a, int b, int c, int d) { return (uint8_t)((a + b + c + d + 2) >> 2); }
+
+inline uint16_t over_ground5(uint16_t d, uint16_t v, int m, uint16_t k, int a5)
+{
+    if (m >= 255 || d == k)
+        return lerp565(d, v, a5);
+    int im = 255 - m;
+    auto lane = [&](int sh, int top) {
+        int dc = d >> sh & top;
+        int q = std::clamp((int)(v >> sh & top) * 255 + (dc - (int)(k >> sh & top)) * im, 0, top * 255);
+        int t = (q - dc * 255) * a5 + 4080;
+        return (uint16_t)((dc + (t >= 0 ? t / 8160 : -((8159 - t) / 8160))) << sh);
+    };
+    return (uint16_t)(lane(11, 31) | lane(5, 63) | lane(0, 31));
+}
 
 constexpr uint8_t cover8(uint8_t m, int a256)
 {

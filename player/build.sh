@@ -196,7 +196,7 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp b
     link/artget.cpp link/frame.cpp link/image.cpp link/lyrics.cpp link/server.cpp link/update.cpp link/session.cpp
     core/clock.cpp core/log.cpp core/markers.cpp
     core/gesture.cpp core/scroll.cpp gfx/backdrop.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp
-    gfx/warp.cpp lib/arena.cpp lib/remote.cpp lib/art.cpp lib/artstore.cpp lib/cards.cpp lib/cue.cpp lib/index.cpp lib/library.cpp lib/lrc.cpp lib/lrcstore.cpp
+    gfx/mip.cpp gfx/warp.cpp lib/arena.cpp lib/remote.cpp lib/art.cpp lib/artstore.cpp lib/cards.cpp lib/cue.cpp lib/index.cpp lib/library.cpp lib/lrc.cpp lib/lrcstore.cpp
     lib/m3u.cpp lib/persist.cpp lib/playlists.cpp lib/playlog.cpp lib/cardlog.cpp lib/ogg.cpp lib/rules.cpp lib/scan.cpp lib/search.cpp lib/section.cpp lib/tags.cpp lib/util.cpp
     sys/backlight.cpp sys/battery.cpp sys/carddir.cpp sys/fat.cpp sys/fatdir.cpp sys/led.cpp sys/memgate.cpp sys/rtc.cpp sys/sd.cpp sys/sleep.cpp
     sys/sleeprun.cpp sys/sys.cpp sys/charge.cpp sys/mtp.cpp sys/uac.cpp lib/folders.cpp app/readers.cpp app/powerdown.cpp
@@ -213,9 +213,9 @@ tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp
     tests/dsp_test.cpp tests/led_test.cpp tests/charge_test.cpp tests/search_test.cpp tests/fat_test.cpp
     tests/usbdac_test.cpp tests/cards_test.cpp tests/scansum_test.cpp tests/gesture_test.cpp tests/navbar_test.cpp tests/jack_test.cpp tests/playlog_test.cpp
     tests/cardlog_test.cpp tests/powerdown_test.cpp tests/compose16_test.cpp tests/warp16_test.cpp tests/thumb16_test.cpp
-    tests/present16_test.cpp)
+    tests/present16_test.cpp tests/mip16_test.cpp)
 tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp tools/fatck.cpp tools/fatls.cpp tools/syncfs.cpp tools/gfxbench.cpp
-    tools/flipprobe.cpp tools/fb2png.cpp)
+    tools/mipbench.cpp tools/flipprobe.cpp tools/fb2png.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
     jutils jcapimin jcapistd jccoefct jccolor jcdctmgr jchuff jcinit jcmainct jcmarker jcmaster jcparam jcphuff
@@ -406,7 +406,7 @@ compile() {
     pool binary "$dir/funeos-fatck" "$cxx" "$@" "$ob/tools_fatck.cpp.o" "$ob"/sys_fat.cpp.o "$ob"/lib_util.cpp.o
     pool binary "$dir/funeos-fatls" "$cxx" "$@" "$ob/tools_fatls.cpp.o" "$ob"/sys_{fat,fatdir}.cpp.o "$ob"/lib_util.cpp.o
     pool binary "$dir/funeos-syncfs" "$cxx" "$@" "$ob/tools_syncfs.cpp.o"
-    pool binary "$dir/funeos-gfxbench" "$cxx" "$@" "$ob/tools_gfxbench.cpp.o" "$ob"/gfx_{backdrop,canvas,compose,present,warp}.cpp.o \
+    pool binary "$dir/funeos-gfxbench" "$cxx" "$@" "$ob/tools_gfxbench.cpp.o" "$ob"/gfx_{backdrop,canvas,compose,mip,present,warp}.cpp.o \
         "$ob/core_curves.cpp.o" -lpthread
     pool binary "$dir/funeos-flipprobe" "$cxx" "$@" "$ob/tools_flipprobe.cpp.o"
     if ((net)); then
@@ -427,6 +427,8 @@ compile() {
         [[ $dir == "$host" ]] || xarch=(-march=mips32r2)
         pool binary "$dir/funeos-svcexe" "$cc" -O2 -Wall -static "${xarch[@]}" "$here/tools/svcexe.c"
     fi
+    pool binary "$dir/funeos-mipbench" "$cxx" "$@" "$ob/tools_mipbench.cpp.o" "$ob"/gfx_{backdrop,canvas,compose,mip,present,warp}.cpp.o \
+        "$ob/core_curves.cpp.o" -lpthread
     drain
     if [[ $testkey == 0 ]]; then
         python3 "$here/sig/keys.py" --absent "$repo/build" "$dir/funeos" "$dir/funeos-fwsig"

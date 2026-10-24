@@ -1,0 +1,909 @@
+#include "mip.h"
+
+#include <algorithm>
+#include <climits>
+#include <cstdlib>
+#include <cstring>
+#include <type_traits>
+
+#include "../core/curves.h"
+
+namespace fd {
+
+namespace {
+
+constexpr int kBlock = 1 << kMipBlockBits;
+
+struct Col {
+    int64_t u = 0, step = 0;
+    bool live = false;
+};
+
+struct Map {
+    const Projection& pr;
+    fx c, sn;
+    int64_t inv;
+
+    explicit Map(const Projection& p)
+        : pr(p), c(cos_deg(p.angle)), sn(sin_deg(p.angle)), inv(((int64_t)kOne << kFxBits) / p.scale)
+    {
+    }
+
+    Col col(int x) const
+    {
+        Col k;
+        int64_t xl = ((((int64_t)x << kFxBits) + kHalf - pr.x) * inv) >> kFxBits;
+        int64_t xp = xl - ((int64_t)pr.hinge << kFxBits);
+        int64_t den = c - ((xp * sn) >> kFxBits) / pr.d;
+        if (den <= 0)
+            return k;
+        k.u = ((int64_t)pr.hinge << kFxBits) + xp * kOne / den;
+        k.step = ((((int64_t)c << kFxBits) / den) * inv) >> kFxBits;
+        k.live = true;
+        return k;
+    }
+
+    int64_t y16(int y) const { return ((int64_t)y << kFxBits) + kHalf - pr.y; }
+    int64_t row(int y, int64_t step) const { return y16(y) * step; }
+};
+
+int near_x(int64_t u, int sh) { return (int)(u >> (kFxBits + sh)); }
+int bil_x(int64_t u, int sh) { return (int)(((u >> sh) - kHalf + (1 << 10)) >> 11); }
+
+bool inside(const Rect& r, int i, int j) { return i >= r.x0 && i < r.x1 && j >= r.y0 && j < r.y1; }
+
+size_t at(const MipView& lv, int i, int j) { return (size_t)(j - lv.oy) * lv.stride + (i - lv.ox); }
+
+struct Tap {
+    uint16_t v;
+    int m;
+};
+
+Tap texel(const MipView& lv, int i, int j)
+{
+    if (!inside(lv.r, i, j))
+        return {lv.k, 0};
+    size_t a = at(lv, i, j);
+    uint16_t v = lv.v[a];
+    return {v, lv.m ? lv.m[a] : v == lv.k ? 0 : 255};
+}
+
+uint16_t bil565(uint16_t a, uint16_t b, uint16_t c, uint16_t d, int fx5, int fy5)
+{
+    int w00 = (32 - fx5) * (32 - fy5), w10 = fx5 * (32 - fy5), w01 = (32 - fx5) * fy5, w11 = fx5 * fy5;
+    auto lane = [&](int sh, int top) {
+        int s = (a >> sh & top) * w00 + (b >> sh & top) * w10 + (c >> sh & top) * w01 + (d >> sh & top) * w11;
+        return (uint16_t)(((s + 512) >> 10) << sh);
+    };
+    return (uint16_t)(lane(11, 31) | lane(5, 63) | lane(0, 31));
+}
+
+int bil8(int a, int b, int c, int d, int fx5, int fy5)
+{
+    return (a * (32 - fx5) * (32 - fy5) + b * fx5 * (32 - fy5) + c * (32 - fx5) * fy5 + d * fx5 * fy5 + 512) >> 10;
+}
+
+Tap tap_bil(const MipView& lv, int tx, int ty)
+{
+    int i = tx >> 5, j = ty >> 5, fx5 = tx & 31, fy5 = ty & 31;
+    Tap a = texel(lv, i, j), b = texel(lv, i + 1, j), c = texel(lv, i, j + 1), d = texel(lv, i + 1, j + 1);
+    return {bil565(a.v, b.v, c.v, d.v, fx5, fy5), bil8(a.m, b.m, c.m, d.m, fx5, fy5)};
+}
+
+uint8_t flag(const MipView& lv, int i, int j)
+{
+    const MipBlocks* b = lv.blocks;
+    if (!b)
+        return kMipPartial;
+    i -= lv.ox;
+    j -= lv.oy;
+    if (i < 0 || j < 0)
+        return kMipEmpty;
+    int bx = i >> kMipBlockBits, by = j >> kMipBlockBits;
+    if (bx >= b->w || by >= b->h)
+        return kMipEmpty;
+    return b->f[(size_t)by * b->w + bx];
+}
+
+struct Plane {
+    const uint16_t* v;
+    const uint8_t* m;
+    size_t stride;
+    int ox, oy;
+    Rect grid, r;
+    uint16_t k;
+};
+
+uint8_t block_flag(const Plane& p, int bx, int by)
+{
+    Rect b = Rect{p.ox + bx * kBlock, p.oy + by * kBlock, p.ox + (bx + 1) * kBlock, p.oy + (by + 1) * kBlock}
+                 .intersect(p.grid);
+    Rect in = b.intersect(p.r);
+    if (in.empty())
+        return kMipEmpty;
+    bool full = in.x0 == b.x0 && in.y0 == b.y0 && in.x1 == b.x1 && in.y1 == b.y1, empty = true;
+    uint32_t kk = (uint32_t)p.k | (uint32_t)p.k << 16;
+    int n = in.x1 - in.x0;
+    for (int j = in.y0; j < in.y1 && (full || empty); j++) {
+        size_t row = (size_t)(j - p.oy) * p.stride + (in.x0 - p.ox);
+        const uint8_t* pm = p.m + row;
+        const uint16_t* pv = p.v + row;
+        int i = 0;
+        if (!((uintptr_t)pm & 3) && !((uintptr_t)pv & 3))
+            for (; i + 4 <= n; i += 4) {
+                uint32_t mw, v0, v1;
+                memcpy(&mw, pm + i, 4);
+                memcpy(&v0, pv + i, 4);
+                memcpy(&v1, pv + i + 2, 4);
+                if (mw != 0xFFFFFFFFu)
+                    full = false;
+                if (mw || v0 != kk || v1 != kk)
+                    empty = false;
+            }
+        for (; i < n; i++) {
+            if (pm[i] != 255)
+                full = false;
+            if (pm[i] || pv[i] != p.k)
+                empty = false;
+        }
+    }
+    return empty ? kMipEmpty : full ? kMipFull : kMipPartial;
+}
+
+void flag_blocks(const Plane& p, Rect t, MipBlocks& out)
+{
+    t = t.intersect(p.grid);
+    if (t.empty())
+        return;
+    for (int by = (t.y0 - p.oy) >> kMipBlockBits; by < (t.y1 - p.oy + kBlock - 1) >> kMipBlockBits; by++)
+        for (int bx = (t.x0 - p.ox) >> kMipBlockBits; bx < (t.x1 - p.ox + kBlock - 1) >> kMipBlockBits; bx++)
+            out.f[(size_t)by * out.w + bx] = block_flag(p, bx, by);
+}
+
+Plane level_plane(const MipLevel& l)
+{
+    return {l.v.data(), l.m.data(), (size_t)l.w, l.ox, l.oy, {l.ox, l.oy, l.ox + l.w, l.oy + l.h}, l.r, l.k};
+}
+
+template <class F, class L>
+void build_texels(const SurfaceT<F, L>& src, const uint8_t* mask, Rect t, MipLevel& out)
+{
+    Rect s = out.src;
+    uint16_t k = out.k;
+    int ia = (s.x0 + 1) >> 1, ib = s.x1 >> 1;
+    for (int j = t.y0; j < t.y1; j++) {
+        int y0 = 2 * j, y1 = 2 * j + 1;
+        bool in0 = y0 >= s.y0 && y0 < s.y1, in1 = y1 >= s.y0 && y1 < s.y1;
+        const uint16_t* p0 = in0 ? src.row(y0) : nullptr;
+        const uint16_t* p1 = in1 ? src.row(y1) : nullptr;
+        const uint8_t* m0 = in0 && mask ? mask + src.index(0, y0) : nullptr;
+        const uint8_t* m1 = in1 && mask ? mask + src.index(0, y1) : nullptr;
+        uint16_t* dv = out.v.data() + (size_t)(j - out.oy) * out.w;
+        uint8_t* dm = mask ? out.m.data() + (size_t)(j - out.oy) * out.w : nullptr;
+        int o = out.ox;
+        auto pv = [&](const uint16_t* p, int x) { return p && x >= s.x0 && x < s.x1 ? p[x] : k; };
+        auto pm = [&](const uint8_t* p, int x) { return p && x >= s.x0 && x < s.x1 ? (int)p[x] : 0; };
+        auto edge = [&](int i) {
+            int x0 = 2 * i, x1 = x0 + 1;
+            dv[i - o] = mean565(pv(p0, x0), pv(p0, x1), pv(p1, x0), pv(p1, x1));
+            if (dm)
+                dm[i - o] = mean8(pm(m0, x0), pm(m0, x1), pm(m1, x0), pm(m1, x1));
+        };
+        int lo = t.x0, hi = t.x0;
+        if (in0 && in1) {
+            lo = std::clamp(ia, t.x0, t.x1);
+            hi = std::clamp(ib, lo, t.x1);
+        }
+        for (int i = t.x0; i < lo; i++)
+            edge(i);
+        for (int i = lo; i < hi; i++) {
+            int x = 2 * i;
+            dv[i - o] = mean565(p0[x], p0[x + 1], p1[x], p1[x + 1]);
+            if (dm)
+                dm[i - o] = mean8(m0[x], m0[x + 1], m1[x], m1[x + 1]);
+        }
+        for (int i = hi; i < t.x1; i++)
+            edge(i);
+    }
+}
+
+Rect texels_of(Rect p) { return {p.x0 >> 1, p.y0 >> 1, (p.x1 + 1) >> 1, (p.y1 + 1) >> 1}; }
+
+const MipView& view_for(const MipLayer& l, int level) { return level > 0 && l.l1.v ? l.l1 : l.l0; }
+
+int used(const MipLayer& l, int level) { return level > 0 && l.l1.v ? 1 : 0; }
+
+uint16_t unpremul(uint16_t v, int m, uint16_t k)
+{
+    auto lane = [&](int sh, int top) {
+        int g = k >> sh & top, t = ((int)(v >> sh & top) - g) * 255;
+        int q = g + (t >= 0 ? (t + m / 2) / m : -((-t + m / 2) / m));
+        return (uint16_t)(std::clamp(q, 0, top) << sh);
+    };
+    return (uint16_t)(lane(11, 31) | lane(5, 63) | lane(0, 31));
+}
+
+uint32_t sprite_px(Tap t, uint16_t k, bool coverage)
+{
+    if (!coverage)
+        return t.v == k ? 0 : 255u << 16 | t.v;
+    if (t.m <= 0)
+        return 0;
+    if (t.m >= 255)
+        return 255u << 16 | t.v;
+    return (uint32_t)t.m << 16 | unpremul(t.v, t.m, k);
+}
+
+int32_t acc32(int64_t s) { return (int32_t)(s >> kFxBits); }
+int near_a(int32_t a, int sh) { return a >> (kFxBits + sh); }
+int bil_a(int32_t a, int sh) { return ((a >> sh) - (1 << 15) + (1 << 10)) >> 11; }
+
+struct Lerp {
+    uint32_t xk;
+    uint32_t a5;
+    uint16_t operator()(uint16_t s) const { return fold565(xk + (((spread565(s) - xk) * a5) >> 5)); }
+};
+
+uint32_t rb_of(uint32_t t) { return t >> 11 | (t & 31) << 16; }
+
+uint16_t bil_rows(const uint16_t* p0, const uint16_t* p1, int i, int fx5, int fy5)
+{
+    uint32_t wx0 = 32 - fx5, wx1 = fx5, wy0 = 32 - fy5, wy1 = fy5;
+    uint32_t a = p0[i], b = p0[i + 1], c = p1[i], d = p1[i + 1];
+    uint32_t top = rb_of(a) * wx0 + rb_of(b) * wx1, bot = rb_of(c) * wx0 + rb_of(d) * wx1;
+    uint32_t x = top * wy0 + bot * wy1 + (512u | 512u << 16);
+    uint32_t gt = (a >> 5 & 63) * wx0 + (b >> 5 & 63) * wx1, gb = (c >> 5 & 63) * wx0 + (d >> 5 & 63) * wx1;
+    uint32_t g = (gt * wy0 + gb * wy1 + 512) >> 10;
+    return (uint16_t)((x >> 10 & 63) << 11 | g << 5 | x >> 26);
+}
+
+int bil_mrows(const uint8_t* m0, const uint8_t* m1, int i, int fx5, int fy5)
+{
+    int top = m0[i] * (32 - fx5) + m0[i + 1] * fx5, bot = m1[i] * (32 - fx5) + m1[i + 1] * fx5;
+    return (top * (32 - fy5) + bot * fy5 + 512) >> 10;
+}
+
+template <class Tap2> void pairs(int x0, int x1, Tap2 tap)
+{
+    int x = x0;
+    for (; x + 1 < x1; x += 2)
+        tap(x, x + 1);
+    if (x < x1)
+        tap(x, -1);
+}
+
+const uint8_t* block_row(const MipView& lv, int j)
+{
+    const MipBlocks* b = lv.blocks;
+    int by = (j - lv.oy) >> kMipBlockBits;
+    return b && by >= 0 && by < b->h ? b->f.data() + (size_t)by * b->w : nullptr;
+}
+
+uint8_t block_at(const MipView& lv, const uint8_t* row, int bx)
+{
+    if (!lv.blocks)
+        return kMipPartial;
+    return row && bx >= 0 && bx < lv.blocks->w ? row[bx] : kMipEmpty;
+}
+
+}
+
+MipScratch::MipScratch()
+{
+    cols.reserve(kMaxDim + 2);
+    runs.reserve(kMaxDim + 2);
+    idx.reserve(kMaxDim + 2);
+}
+
+void mip_alloc(MipLevel& out, Rect r0, bool coverage)
+{
+    Rect t = r0.empty() ? Rect{} : texels_of(r0);
+    out.ox = t.x0;
+    out.oy = t.y0;
+    out.w = t.x1 - t.x0;
+    out.h = t.y1 - t.y0;
+    size_t n = (size_t)out.w * out.h;
+    out.v.resize(n);
+    out.m.resize(coverage ? n : 0);
+    out.blocks.w = coverage ? (out.w + kBlock - 1) >> kMipBlockBits : 0;
+    out.blocks.h = coverage ? (out.h + kBlock - 1) >> kMipBlockBits : 0;
+    out.blocks.f.resize((size_t)out.blocks.w * out.blocks.h);
+    out.built = false;
+}
+
+void mip_drop(MipLevel& out) { out.built = false; }
+
+template <class F, class L>
+void mip_build(const SurfaceT<F, L>& src, const uint8_t* mask, Rect r, uint32_t ground, MipLevel& out)
+{
+    static_assert(std::is_same_v<F, R565> && std::is_same_v<L, Rows>, "mip levels are R565 rows");
+    Rect s = r.intersect(src.rect());
+    Rect t = s.empty() ? Rect{} : texels_of(s);
+    bool fits = t.x0 >= out.ox && t.y0 >= out.oy && t.x1 <= out.ox + out.w && t.y1 <= out.oy + out.h;
+    if (!fits || out.m.empty() != !mask || out.v.size() != (size_t)out.w * out.h)
+        mip_alloc(out, s, mask);
+    out.src = s;
+    out.r = t;
+    out.k = pack565(ground);
+    out.built = true;
+    build_texels(src, mask, t, out);
+    if (mask)
+        flag_blocks(level_plane(out), {out.ox, out.oy, out.ox + out.w, out.oy + out.h}, out.blocks);
+}
+
+template <class F, class L> void mip_update(const SurfaceT<F, L>& src, const uint8_t* mask, Rect dirty, MipLevel& out)
+{
+    static_assert(std::is_same_v<F, R565> && std::is_same_v<L, Rows>, "mip levels are R565 rows");
+    if (!out.built)
+        return;
+    if (out.m.empty() != !mask) {
+        mip_build(src, mask, out.src, unpack565(out.k), out);
+        return;
+    }
+    Rect t = texels_of(dirty.intersect(out.src)).intersect(out.r);
+    if (t.empty())
+        return;
+    build_texels(src, mask, t, out);
+    if (mask)
+        flag_blocks(level_plane(out), t, out.blocks);
+}
+
+template <class F, class L>
+void mip_blocks(const SurfaceT<F, L>& src, const uint8_t* mask, Rect r, uint32_t ground, Rect dirty, MipBlocks& out)
+{
+    static_assert(std::is_same_v<F, R565> && std::is_same_v<L, Rows>, "mip levels are R565 rows");
+    if (!mask) {
+        out.w = out.h = 0;
+        out.f.clear();
+        return;
+    }
+    int bw = (src.w + kBlock - 1) >> kMipBlockBits, bh = (src.h + kBlock - 1) >> kMipBlockBits;
+    if (out.w != bw || out.h != bh || out.f.size() != (size_t)bw * bh) {
+        out.w = bw;
+        out.h = bh;
+        out.f.assign((size_t)bw * bh, kMipEmpty);
+        dirty = src.rect();
+    }
+    Plane p{src.px, mask, (size_t)src.stride, 0, 0, src.rect(), r.intersect(src.rect()), pack565(ground)};
+    flag_blocks(p, dirty, out);
+}
+
+template <class F, class L>
+MipView mip_view(const SurfaceT<F, L>& src, const uint8_t* mask, Rect r, uint32_t ground, const MipBlocks* blocks)
+{
+    static_assert(std::is_same_v<F, R565> && std::is_same_v<L, Rows>, "mip levels are R565 rows");
+    MipView v;
+    v.v = src.px;
+    v.m = mask;
+    v.stride = src.stride;
+    v.r = v.src = r.intersect(src.rect());
+    v.k = pack565(ground);
+    v.blocks = blocks && !blocks->f.empty() ? blocks : nullptr;
+    return v;
+}
+
+MipView mip_view(const MipLevel& l)
+{
+    MipView v;
+    if (!l.built)
+        return v;
+    v.v = l.v.data();
+    v.m = l.m.empty() ? nullptr : l.m.data();
+    v.stride = l.w;
+    v.shift = 1;
+    v.ox = l.ox;
+    v.oy = l.oy;
+    v.r = l.r;
+    v.src = l.src;
+    v.k = l.k;
+    v.blocks = l.blocks.f.empty() ? nullptr : &l.blocks;
+    return v;
+}
+
+fx mip_step(Rect src, const Projection& pr)
+{
+    if (pr.scale <= 0)
+        return 0;
+    Map map(pr);
+    Rect o = projected_bounds(src, pr).intersect(kScreen);
+    if (o.empty())
+        return 0;
+    int64_t far[2] = {map.y16(o.y0), map.y16(o.y1 - 1)};
+    int64_t best = 0;
+    Col a = map.col(o.x0);
+    for (int x = o.x0; x < o.x1; x++) {
+        Col b = map.col(x + 1);
+        int sx = a.live ? near_x(a.u, 0) : -1;
+        if (a.live && sx >= src.x0 && sx < src.x1) {
+            best = std::max(best, a.step);
+            if (b.live) {
+                best = std::max(best, std::abs(b.u - a.u));
+                for (int64_t y : far)
+                    best = std::max(best, std::abs(y * (b.step - a.step)) >> kFxBits);
+            }
+        }
+        a = b;
+    }
+    return (fx)std::min<int64_t>(best, INT32_MAX);
+}
+
+int mip_pick(Rect src, const Projection& pr, fx sw) { return mip_step(src, pr) >= sw ? 1 : 0; }
+
+template <class F, class L>
+MipDraw mip_qp(const MipLayer& l, const SurfaceT<F, L>& dst, const Projection& pr, int a5, MipForm form, int level,
+               MipScratch& sc)
+{
+    static_assert(std::is_same_v<F, R565> && std::is_same_v<L, Rows>, "mip levels are R565 rows");
+    if (pr.scale <= 0 || pr.angle != 0)
+        return {};
+    Rect o = projected_bounds(l.l0.src, pr).intersect(dst.rect());
+    if (o.empty())
+        return {};
+    const MipView& lv = view_for(l, level);
+    MipDraw out{o, used(l, level)};
+    uint16_t k = lv.k;
+    int w = o.x1 - o.x0, sh = lv.shift;
+    bool near = form == MipForm::Nearest;
+    Map map(pr);
+    sc.cols.resize((size_t)w);
+    sc.idx.resize((size_t)w);
+    int64_t step = 0;
+    int xa = o.x1, xb = o.x0;
+    for (int x = o.x0; x < o.x1; x++) {
+        Col c = map.col(x);
+        MipCol& m = sc.cols[x - o.x0];
+        m.live = c.live;
+        m.in = false;
+        if (!c.live)
+            continue;
+        if (!step)
+            step = c.step;
+        if (near) {
+            m.t = near_x(c.u, sh);
+            m.in = m.t >= lv.r.x0 && m.t < lv.r.x1;
+            m.c = m.t - lv.ox;
+        } else {
+            m.t = bil_x(c.u, sh);
+            int i = m.t >> 5;
+            m.fx = m.t & 31;
+            m.in = i >= lv.r.x0 && i + 1 < lv.r.x1;
+            m.c = i - lv.ox;
+        }
+        sc.idx[x - o.x0] = m.c;
+        if (m.in) {
+            xa = std::min(xa, x);
+            xb = std::max(xb, x + 1);
+        }
+    }
+    if (a5 <= 0 || !step) {
+        for (int y = o.y0; y < o.y1; y++)
+            fill_px(dst.row(y) + o.x0, k, w);
+        return out;
+    }
+    if (xb < xa)
+        xa = xb = o.x0;
+    int32_t a = acc32(map.row(o.y0, step)), inc = (int32_t)step;
+    Lerp lp{spread565(k), (uint32_t)a5};
+    bool copy = a5 >= 32;
+    const MipCol* cols = sc.cols.data();
+    int pt = INT32_MIN;
+    const uint16_t* pd = nullptr;
+    if (near) {
+        sc.runs.clear();
+        for (int x = xa; x < xb; x++) {
+            MipRun* b = sc.runs.empty() ? nullptr : &sc.runs.back();
+            if (b && cols[x - o.x0].c == b->s + b->n)
+                b->n++;
+            else
+                sc.runs.push_back({x, 1, cols[x - o.x0].c});
+        }
+        bool runs = sc.runs.size() * 4 <= (size_t)(xb - xa);
+        for (int y = o.y0; y < o.y1; y++, a += inc) {
+            uint16_t* d = dst.row(y);
+            int j = near_a(a, sh);
+            if (j < lv.r.y0 || j >= lv.r.y1) {
+                fill_px(d + o.x0, k, w);
+                pt = INT32_MIN;
+                continue;
+            }
+            if (j == pt) {
+                copy_px(d + o.x0, pd + o.x0, w);
+                pd = d;
+                continue;
+            }
+            pt = j;
+            pd = d;
+            const uint16_t* p = lv.v + (size_t)(j - lv.oy) * lv.stride;
+            fill_px(d + o.x0, k, xa - o.x0);
+            fill_px(d + xb, k, o.x1 - xb);
+            if (runs) {
+                for (const MipRun& r : sc.runs) {
+                    if (copy) {
+                        copy_px(d + r.x, p + r.s, r.n);
+                        continue;
+                    }
+                    const uint16_t* q = p + r.s;
+                    uint16_t* e = d + r.x;
+                    pairs(0, r.n, [&](int i0, int i1) {
+                        uint16_t v0 = q[i0], v1 = i1 >= 0 ? q[i1] : 0;
+                        e[i0] = lp(v0);
+                        if (i1 >= 0)
+                            e[i1] = lp(v1);
+                    });
+                }
+            } else {
+                const int* ci = sc.idx.data();
+                pairs(xa, xb, [&](int x0, int x1) {
+                    uint16_t v0 = p[ci[x0 - o.x0]], v1 = x1 >= 0 ? p[ci[x1 - o.x0]] : 0;
+                    d[x0] = copy ? v0 : lp(v0);
+                    if (x1 >= 0)
+                        d[x1] = copy ? v1 : lp(v1);
+                });
+            }
+        }
+        return out;
+    }
+    for (int y = o.y0; y < o.y1; y++, a += inc) {
+        uint16_t* d = dst.row(y);
+        int ty = bil_a(a, sh), j = ty >> 5, fy = ty & 31;
+        if (ty == pt) {
+            copy_px(d + o.x0, pd + o.x0, w);
+            pd = d;
+            continue;
+        }
+        pt = ty;
+        pd = d;
+        bool rows = j >= lv.r.y0 && j + 1 < lv.r.y1;
+        int fa = rows ? xa : o.x1, fb = rows ? xb : o.x1;
+        for (int x = o.x0; x < fa; x++) {
+            uint16_t v = cols[x - o.x0].live ? tap_bil(lv, cols[x - o.x0].t, ty).v : k;
+            d[x] = copy ? v : lp(v);
+        }
+        if (rows) {
+            const uint16_t* p0 = lv.v + (size_t)(j - lv.oy) * lv.stride;
+            const uint16_t* p1 = p0 + lv.stride;
+            for (int x = fa; x < fb; x++) {
+                uint16_t v = bil_rows(p0, p1, cols[x - o.x0].c, cols[x - o.x0].fx, fy);
+                d[x] = copy ? v : lp(v);
+            }
+        }
+        for (int x = fb; x < o.x1; x++) {
+            uint16_t v = cols[x - o.x0].live ? tap_bil(lv, cols[x - o.x0].t, ty).v : k;
+            d[x] = copy ? v : lp(v);
+        }
+    }
+    return out;
+}
+
+template <class F, class L> void mip_ground(const SurfaceT<F, L>& dst, Rect keep, uint32_t ground)
+{
+    static_assert(std::is_same_v<F, R565> && std::is_same_v<L, Rows>, "mip levels are R565 rows");
+    uint16_t k = pack565(ground);
+    keep = keep.intersect(dst.rect());
+    for (int y = 0; y < dst.h; y++) {
+        uint16_t* d = dst.row(y);
+        if (keep.empty() || y < keep.y0 || y >= keep.y1) {
+            fill_px(d, k, dst.w);
+            continue;
+        }
+        fill_px(d, k, keep.x0);
+        fill_px(d + keep.x1, k, dst.w - keep.x1);
+    }
+}
+
+template <class F, class L>
+int mip_menu(const MipLayer& l, const SurfaceT<F, L>& dst, const Projection& pr, int a5, MipForm form, int level,
+             MipScratch& sc, Rect busy)
+{
+    static_assert(std::is_same_v<F, R565> && std::is_same_v<L, Rows>, "mip levels are R565 rows");
+    if (a5 <= 0 || pr.scale <= 0)
+        return -1;
+    Rect o = projected_bounds(l.l0.src, pr).intersect(dst.rect());
+    if (o.empty())
+        return -1;
+    const MipView& lv = view_for(l, level);
+    uint16_t k = lv.k;
+    int w = o.x1 - o.x0, sh = lv.shift;
+    bool near = form == MipForm::Nearest;
+    Map map(pr);
+    sc.cols.resize((size_t)w);
+    for (int x = o.x0; x < o.x1; x++) {
+        Col c = map.col(x);
+        MipCol& m = sc.cols[x - o.x0];
+        m.live = false;
+        if (!c.live)
+            continue;
+        m.t = near ? near_x(c.u, sh) : bil_x(c.u, sh);
+        int i0 = near ? m.t : m.t >> 5, i1 = near ? m.t : i0 + 1;
+        if (i1 < lv.r.x0 || i0 >= lv.r.x1)
+            continue;
+        m.c = i0 - lv.ox;
+        m.fx = m.t & 31;
+        m.in = i0 >= lv.r.x0 && i1 < lv.r.x1;
+        m.bx0 = m.c >> kMipBlockBits;
+        m.bx1 = (m.c + 1) >> kMipBlockBits;
+        m.a = acc32(map.row(o.y0, c.step));
+        m.inc = (int32_t)c.step;
+        m.live = true;
+    }
+    Lerp lp{spread565(k), (uint32_t)a5};
+    auto over = [&](uint16_t& d, uint16_t v, int m) {
+        if (d == k)
+            d = lp(v);
+        else if (m || v != k)
+            d = over_ground5(d, v, m, k, a5);
+    };
+    const MipCol* cols = sc.cols.data();
+    int ry0 = lv.r.y0, ry1 = lv.r.y1;
+    int la = o.x1, lb = o.x0;
+    for (int x = o.x0; x < o.x1; x++)
+        if (cols[x - o.x0].live) {
+            la = std::min(la, x);
+            lb = x + 1;
+        }
+    auto slow = [&](uint16_t* d, int x, const MipCol& c, int ty) {
+        int i = c.t >> 5, j = ty >> 5;
+        uint8_t g00 = flag(lv, i, j), g11 = flag(lv, i + 1, j + 1);
+        uint8_t g10 = flag(lv, i + 1, j), g01 = flag(lv, i, j + 1);
+        if ((g00 | g11 | g10 | g01) == kMipEmpty)
+            return;
+        Tap t = tap_bil(lv, c.t, ty);
+        over(d[x], t.v, g00 == kMipFull && g11 == kMipFull && g10 == kMipFull && g01 == kMipFull ? 255 : t.m);
+    };
+    auto empty_span = [&](const uint8_t* f0, const uint8_t* f1, int b0, int b1) {
+        if (!lv.blocks)
+            return false;
+        for (int b = b0; b <= b1; b++)
+            if (block_at(lv, f0, b) != kMipEmpty || (f1 && block_at(lv, f1, b) != kMipEmpty))
+                return false;
+        return true;
+    };
+    bool copy = a5 >= 32;
+    auto ground = [&](uint16_t* d, int x, int xe, int t0, int t1, auto& tap_t) {
+        if (near) {
+            if (t0 == t1) {
+                if (t0 < ry0 || t0 >= ry1)
+                    return;
+                const uint16_t* p = lv.v + (size_t)(t0 - lv.oy) * lv.stride;
+                if (empty_span(block_row(lv, t0), nullptr, cols[x - o.x0].bx0, cols[xe - 1 - o.x0].bx0))
+                    return;
+                if (copy)
+                    for (int xx = x; xx < xe; xx++)
+                        d[xx] = p[cols[xx - o.x0].c];
+                else
+                    for (int xx = x; xx < xe; xx++)
+                        d[xx] = lp(p[cols[xx - o.x0].c]);
+                return;
+            }
+            for (int xx = x; xx < xe; xx++) {
+                int j = tap_t(xx);
+                if (j < ry0 || j >= ry1)
+                    continue;
+                uint16_t v = lv.v[(size_t)(j - lv.oy) * lv.stride + cols[xx - o.x0].c];
+                d[xx] = copy ? v : lp(v);
+            }
+            return;
+        }
+        int j = t0 >> 5;
+        bool one = j == t1 >> 5, inner = one && j >= ry0 && j + 1 < ry1;
+        if (one && (j + 1 < ry0 || j >= ry1))
+            return;
+        const uint16_t* p0 = inner ? lv.v + (size_t)(j - lv.oy) * lv.stride : nullptr;
+        if (inner && empty_span(block_row(lv, j), block_row(lv, j + 1), cols[x - o.x0].bx0, cols[xe - 1 - o.x0].bx1))
+            return;
+        for (int xx = x; xx < xe; xx++) {
+            const MipCol& c = cols[xx - o.x0];
+            int ty = t0 == t1 ? t0 : tap_t(xx), jj = ty >> 5;
+            uint16_t v;
+            if (inner && c.in)
+                v = bil_rows(p0, p0 + lv.stride, c.c, c.fx, ty & 31);
+            else if (!one && c.in && jj >= ry0 && jj + 1 < ry1) {
+                const uint16_t* q = lv.v + (size_t)(jj - lv.oy) * lv.stride;
+                v = bil_rows(q, q + lv.stride, c.c, c.fx, ty & 31);
+            } else {
+                if (jj + 1 < ry0 || jj >= ry1)
+                    continue;
+                v = tap_bil(lv, c.t, ty).v;
+            }
+            d[xx] = copy ? v : lp(v);
+        }
+    };
+    for (int y = o.y0; y < o.y1; y++) {
+        uint16_t* d = dst.row(y);
+        int dy = y - o.y0;
+        auto tap_t = [&](int x) {
+            const MipCol& c = cols[x - o.x0];
+            int32_t a = c.a + c.inc * dy;
+            return near ? near_a(a, sh) : bil_a(a, sh);
+        };
+        bool row_busy = y >= busy.y0 && y < busy.y1;
+        for (int x = la; x < lb;) {
+            int xe = std::min(x + 16, lb);
+            if (row_busy && x < busy.x0 && xe > busy.x0)
+                xe = busy.x0;
+            else if (row_busy && x < busy.x1 && xe > busy.x1)
+                xe = busy.x1;
+            int t0 = tap_t(x), t1 = tap_t(xe - 1);
+            int k0 = near ? t0 : t0 >> 5;
+            if ((near ? t1 : t1 >> 5) != k0) {
+                int lo = x + 1, hi = xe - 1;
+                while (lo < hi) {
+                    int m = (lo + hi) / 2, tm = tap_t(m);
+                    if ((near ? tm : tm >> 5) == k0)
+                        lo = m + 1;
+                    else
+                        hi = m;
+                }
+                xe = lo;
+                t1 = tap_t(xe - 1);
+            }
+            if (!row_busy || xe <= busy.x0 || x >= busy.x1) {
+                ground(d, x, xe, t0, t1, tap_t);
+                x = xe;
+                continue;
+            }
+            if (near) {
+                auto pixel = [&](int xx, size_t row, const uint8_t* fr) {
+                    const MipCol& c = cols[xx - o.x0];
+                    uint8_t f = block_at(lv, fr, c.bx0);
+                    if (f == kMipEmpty)
+                        return;
+                    uint16_t v = lv.v[row + c.c];
+                    if (d[xx] == k)
+                        d[xx] = lp(v);
+                    else
+                        over(d[xx], v, f == kMipFull ? 255 : lv.m ? lv.m[row + c.c] : v == k ? 0 : 255);
+                };
+                if (t0 == t1) {
+                    if (t0 >= ry0 && t0 < ry1) {
+                        size_t row = (size_t)(t0 - lv.oy) * lv.stride;
+                        const uint8_t* fr = block_row(lv, t0);
+                        if (!empty_span(fr, nullptr, cols[x - o.x0].bx0, cols[xe - 1 - o.x0].bx0))
+                            for (int xx = x; xx < xe; xx++)
+                                pixel(xx, row, fr);
+                    }
+                } else {
+                    for (int xx = x; xx < xe; xx++) {
+                        int j = tap_t(xx);
+                        if (j >= ry0 && j < ry1)
+                            pixel(xx, (size_t)(j - lv.oy) * lv.stride, block_row(lv, j));
+                    }
+                }
+                x = xe;
+                continue;
+            }
+            struct RowPtrs {
+                const uint16_t *p0, *p1;
+                const uint8_t *m0, *m1, *f0, *f1;
+            };
+            auto rows_of = [&](int j) {
+                size_t row = (size_t)(j - lv.oy) * lv.stride;
+                const uint8_t* m0 = lv.m ? lv.m + row : nullptr;
+                return RowPtrs{lv.v + row, lv.v + row + lv.stride, m0, m0 ? m0 + lv.stride : nullptr, block_row(lv, j),
+                            block_row(lv, j + 1)};
+            };
+            auto fast = [&](int xx, const MipCol& c, const RowPtrs& r, int ty) {
+                uint8_t g00 = block_at(lv, r.f0, c.bx0), g10 = block_at(lv, r.f0, c.bx1);
+                uint8_t g01 = block_at(lv, r.f1, c.bx0), g11 = block_at(lv, r.f1, c.bx1);
+                if ((g00 | g11 | g10 | g01) == kMipEmpty)
+                    return;
+                int fy = ty & 31;
+                uint16_t v = bil_rows(r.p0, r.p1, c.c, c.fx, fy);
+                bool full = g00 == kMipFull && g11 == kMipFull && g10 == kMipFull && g01 == kMipFull;
+                int m = full ? 255 : r.m0 ? bil_mrows(r.m0, r.m1, c.c, c.fx, fy) : tap_bil(lv, c.t, ty).m;
+                over(d[xx], v, m);
+            };
+            int j = t0 >> 5;
+            if (j == t1 >> 5) {
+                if (j + 1 < ry0 || j >= ry1) {
+                    x = xe;
+                    continue;
+                }
+                bool edge = j < ry0 || j + 1 >= ry1;
+                RowPtrs r = edge ? RowPtrs{} : rows_of(j);
+                if (!edge && empty_span(r.f0, r.f1, cols[x - o.x0].bx0, cols[xe - 1 - o.x0].bx1)) {
+                    x = xe;
+                    continue;
+                }
+                for (int xx = x; xx < xe; xx++) {
+                    const MipCol& c = cols[xx - o.x0];
+                    int ty = t0 == t1 ? t0 : tap_t(xx);
+                    if (edge || !c.in)
+                        slow(d, xx, c, ty);
+                    else
+                        fast(xx, c, r, ty);
+                }
+                x = xe;
+                continue;
+            }
+            for (int xx = x; xx < xe; xx++) {
+                const MipCol& c = cols[xx - o.x0];
+                int ty = tap_t(xx), jj = ty >> 5;
+                if (jj + 1 < ry0 || jj >= ry1)
+                    continue;
+                if (!c.in || jj < ry0 || jj + 1 >= ry1)
+                    slow(d, xx, c, ty);
+                else
+                    fast(xx, c, rows_of(jj), ty);
+            }
+            x = xe;
+        }
+    }
+    return used(l, level);
+}
+
+template <class F, class L>
+int mip_sprite(const MipLayer& l, const Projection& pr, MipForm form, int level, MipScratch& sc, SpriteT<F, L>& out)
+{
+    static_assert(std::is_same_v<F, R565> && std::is_same_v<L, Rows>, "mip levels are R565 rows");
+    const MipView& lv = view_for(l, level);
+    out.r = pr.scale > 0 ? projected_bounds(l.l0.src, pr).intersect(kScreen) : Rect{};
+    int w = out.r.x1 - out.r.x0, h = out.r.y1 - out.r.y0;
+    out.px.assign(out.r.empty() ? 0 : (size_t)w * h, 0);
+    if (out.r.empty())
+        return -1;
+    int sh = lv.shift;
+    bool near = form == MipForm::Nearest, coverage = lv.m != nullptr;
+    Map map(pr);
+    sc.cols.resize((size_t)w);
+    for (int x = out.r.x0; x < out.r.x1; x++) {
+        Col c = map.col(x);
+        MipCol& m = sc.cols[x - out.r.x0];
+        m.live = c.live;
+        if (!c.live)
+            continue;
+        m.t = near ? near_x(c.u, sh) : bil_x(c.u, sh);
+        int i0 = near ? m.t : m.t >> 5;
+        m.c = i0 - lv.ox;
+        m.fx = m.t & 31;
+        m.in = i0 >= lv.r.x0 && (near ? i0 : i0 + 1) < lv.r.x1;
+        m.a = acc32(map.row(out.r.y0, c.step));
+        m.inc = (int32_t)c.step;
+    }
+    MipCol* cols = sc.cols.data();
+    for (int y = out.r.y0; y < out.r.y1; y++) {
+        uint32_t* row = out.px.data() + (size_t)(y - out.r.y0) * w;
+        for (int x = out.r.x0; x < out.r.x1; x++) {
+            MipCol& c = cols[x - out.r.x0];
+            if (!c.live)
+                continue;
+            int32_t s = c.a;
+            c.a += c.inc;
+            Tap t;
+            if (near) {
+                int j = near_a(s, sh);
+                if (c.in && j >= lv.r.y0 && j < lv.r.y1) {
+                    size_t at = (size_t)(j - lv.oy) * lv.stride + c.c;
+                    uint16_t v = lv.v[at];
+                    t = {v, lv.m ? lv.m[at] : v == lv.k ? 0 : 255};
+                } else
+                    t = texel(lv, c.t, j);
+            } else {
+                int ty = bil_a(s, sh), j = ty >> 5;
+                if (c.in && j >= lv.r.y0 && j + 1 < lv.r.y1) {
+                    size_t at = (size_t)(j - lv.oy) * lv.stride;
+                    t = {bil_rows(lv.v + at, lv.v + at + lv.stride, c.c, c.fx, ty & 31),
+                         lv.m ? bil_mrows(lv.m + at, lv.m + at + lv.stride, c.c, c.fx, ty & 31) : 0};
+                } else
+                    t = tap_bil(lv, c.t, ty);
+            }
+            row[x - out.r.x0] = sprite_px(t, lv.k, coverage);
+        }
+    }
+    return used(l, level);
+}
+
+using S16 = SurfaceT<R565, Rows>;
+
+template void mip_build<R565, Rows>(const S16&, const uint8_t*, Rect, uint32_t, MipLevel&);
+template void mip_update<R565, Rows>(const S16&, const uint8_t*, Rect, MipLevel&);
+template void mip_blocks<R565, Rows>(const S16&, const uint8_t*, Rect, uint32_t, Rect, MipBlocks&);
+template MipView mip_view<R565, Rows>(const S16&, const uint8_t*, Rect, uint32_t, const MipBlocks*);
+template MipDraw mip_qp<R565, Rows>(const MipLayer&, const S16&, const Projection&, int, MipForm, int, MipScratch&);
+template void mip_ground<R565, Rows>(const S16&, Rect, uint32_t);
+template int mip_menu<R565, Rows>(const MipLayer&, const S16&, const Projection&, int, MipForm, int, MipScratch&,
+                                  Rect);
+template int mip_sprite<R565, Rows>(const MipLayer&, const Projection&, MipForm, int, MipScratch&,
+                                    SpriteT<R565, Rows>&);
+
+}

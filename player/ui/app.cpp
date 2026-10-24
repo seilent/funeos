@@ -11,6 +11,7 @@
 #include "../core/clock.h"
 #include "../core/log.h"
 #include "../core/prof.h"
+#include "../gfx/png.h"
 #include "../lib/library.h"
 #include "../lib/persist.h"
 #include "../lib/tags.h"
@@ -138,6 +139,10 @@ void App::start(int64_t now)
         fonts_.draw(warm, ss, it.sub, 0, 100, kWhite, 256);
     }
     fonts_.draw(warm, role::watermark.style(), kOsName, 0, 100, kWhite, 256);
+    if constexpr (kPix16) {
+        mip_alloc(qp1_, qp_.panel(), false);
+        mip_alloc(menu1_, kScreen, true);
+    }
     hub_.start();
     hub_.set_scratch(layer_[0].surface());
     search_hub_.start();
@@ -209,7 +214,7 @@ void App::rebuild_quickplay()
 
 void App::qp_dirty()
 {
-    peek_stale_ = true;
+    peek_stale_ = pan_stale_ = true;
     front_dirty_ = true;
     peek_drawn_ = -1;
 }
@@ -242,6 +247,60 @@ Rect home_ring_rect(fx off)
     return Rect{cx - r, cy - r, cx + r, cy + r};
 }
 
+static_assert(tok::qpPeekScale >= kOne / 4 && tok::motion_quickplayScale >= kOne / 4,
+              "pan scales under 0.25 need a second mip level");
+
+constexpr int kMipBands = 6;
+constexpr int kWarmGlyphs = 4;
+constexpr int kPrebuildMs = 500;
+
+}
+
+bool App::home_moving(int64_t now) const
+{
+    for (const Item& it : items_)
+        if (now < it.enter.end() || now < it.exit.end() || now < it.alpha.end())
+            return true;
+    return now < bar_y_.end();
+}
+
+void App::sprite_menu(const PanForm& f, Sprite& out)
+{
+    if constexpr (kPix16) {
+        Surface s = layer_[1].surface();
+        uint8_t* m = mask_of(layer_[1]);
+        {
+            prof::Scope pb(prof::MipBuild);
+            mip_build(s, m, kScreen, tok::color_bg, menu1_);
+            menu_level_ok_ = false;
+        }
+        MipLayer l{mip_view(s, m, kScreen, tok::color_bg), mip_view(menu1_)};
+        Projection pr = menu_projection(kOne);
+        prof::Scope ps(prof::MipSprite);
+        mip_sprite(l, pr, f.menu, mip_pick(kScreen, pr, f.sw), mip_sc_, out);
+    } else {
+        with_mask(layer_[1], [&](const Surface& s, auto... m) {
+            project_sprite(s, m..., kScreen, menu_projection(kOne), tok::color_bg, out);
+        });
+    }
+}
+
+void App::sprite_peek(const Surface& s, const PanForm& f, Sprite& out)
+{
+    if constexpr (kPix16) {
+        Rect panel = qp_.panel();
+        {
+            prof::Scope pb(prof::MipBuild);
+            mip_build(s, nullptr, panel, tok::color_bg, qp1_);
+        }
+        MipLayer l{mip_view(s, nullptr, panel, tok::color_bg), mip_view(qp1_)};
+        Projection pr = qp_projection(0);
+        prof::Scope ps(prof::MipSprite);
+        mip_sprite(l, pr, f.qp, mip_pick(panel, pr, f.sw), mip_sc_, out);
+        peek_off_ = qp_.offset();
+    } else {
+        project_sprite(s, qp_.panel(), qp_projection(0), tok::color_bg, out);
+    }
 }
 
 void App::render_menu_layer(int64_t now, int watermark_a)
@@ -262,9 +321,7 @@ void App::ensure_sprites(int64_t now)
     fonts_.begin_frame(-1);
     if (qp_front_ && menu_stale_) {
         render_menu_layer(now, 0);
-        with_mask(layer_[1], [&](const Surface& s, auto... m) {
-            project_sprite(s, m..., kScreen, menu_projection(kOne), tok::color_bg, menu_sprite_);
-        });
+        sprite_menu(pan_form_, menu_sprite_);
         menu_stale_ = false;
     } else if (!qp_front_ && peek_stale_ && prefs().quickplay) {
         {
@@ -274,9 +331,7 @@ void App::ensure_sprites(int64_t now)
             c.ground(kScreen, tok::color_bg);
             qp_.render(c, now, false, false);
         }
-        with_mask(layer_[1], [&](const Surface& s, auto... m) {
-            project_sprite(s, m..., qp_.panel(), qp_projection(0), tok::color_bg, peek_sprite_);
-        });
+        sprite_peek(layer_[1].surface(), pan_form_, peek_sprite_);
         peek_stale_ = false;
     }
     fonts_.begin_frame(kGlyphCap);
@@ -308,13 +363,156 @@ bool App::pan_layers(bool front, int64_t now)
     c.ground(kScreen, tok::color_bg);
     qp_.render(c, now, front, false);
     fonts_.begin_frame(kGlyphCap);
+    if constexpr (kPix16) {
+        pan_front_ = front;
+        pan_built_ = pan_end_built_ = false;
+        pan_stale_ = qp_.animating(now) || home_moving(now);
+    }
     return true;
 }
+
+#ifndef FD_ALSA
+bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
+{
+    if (!pan_layers(front, now))
+        return false;
+    std::string d = dir + (front ? "/in" : "/out");
+    if (!mkdirs(d + "/frames"))
+        return false;
+    auto put = [&](const char* name, const void* data, size_t n) { return write_atomic(d + "/" + name, data, n); };
+    auto pixels = [&](const char* name, LayerBuf& l) {
+        Surface s = l.surface();
+        return put(name, s.px, (size_t)kPortraitW * kPortraitH * sizeof(*s.px));
+    };
+    bool ok = pixels("qp.raw", layer_[0]) && pixels("menu.raw", layer_[1]);
+    if (uint8_t* m = mask_of(layer_[0]))
+        ok = ok && put("qp.mask", m, (size_t)kPortraitW * kPortraitH);
+    if (uint8_t* m = mask_of(layer_[1]))
+        ok = ok && put("menu.mask", m, (size_t)kPortraitW * kPortraitH);
+    Rect panel = qp_.panel();
+    Tween tw;
+    tw.run(now, front ? 0 : kOne, front ? kOne : 0, ms(tok::motion_quickplay), Curve::Decel);
+    Buffer out;
+    const int kFrames = 26;
+    struct Named {
+        const char* name;
+        bool project;
+        PanForm f;
+    };
+    const MipForm kN = MipForm::Nearest, kB = MipForm::Bilinear;
+    const Named forms[] = {{"today", true, {}},
+                           {"nearest", false, {kN, kN, kMipSwitch}},
+                           {"bilinear", false, {kB, kB, kMipSwitch}},
+                           {"mixed", false, {kN, kB, kMipSwitch}},
+                           {"nearest-s141", false, {kN, kN, kMipSwitchSqrt2}},
+                           {"bilinear-s141", false, {kB, kB, kMipSwitchSqrt2}},
+                           {"mixed-s141", false, {kN, kB, kMipSwitchSqrt2}}};
+    const int kForms = kPix16 ? (int)(sizeof forms / sizeof forms[0]) : 1;
+    PanForm live = pan_form_;
+    auto frame_at = [&](int i, const Named* nf) {
+        int64_t at = now + (i * 163 + 5) / 10;
+        if (nf && nf->project) {
+            pan_frame_project(at, tw.at(at), out.surface());
+        } else {
+            if (nf)
+                pan_form_ = nf->f;
+            pan_frame(at, tw.at(at), out.surface());
+            pan_form_ = live;
+        }
+    };
+    for (int i = 0; ok && i < kFrames; i++) {
+        frame_at(i, nullptr);
+        char name[32];
+        snprintf(name, sizeof name, "/frames/f%04d.png", i);
+        ok = write_png(d + name, out.surface());
+    }
+    for (int k = 0; ok && k < kForms; k++) {
+        std::string fd = d + "/forms/" + forms[k].name;
+        ok = mkdirs(fd);
+        for (int i = 0; ok && i < kFrames; i++) {
+            frame_at(i, &forms[k]);
+            char name[32];
+            snprintf(name, sizeof name, "/f%04d.png", i);
+            ok = write_png(fd + name, out.surface());
+        }
+    }
+    int64_t end = tw.end();
+    auto end_sprite = [&](const Named* nf, Sprite& sp) {
+        fonts_.begin_frame(-1);
+        if (front)
+            render_menu_layer(end, 0);
+        else {
+            Canvas c = layer_canvas(layer_[1]);
+            c.set_clip(kScreen);
+            c.ground(kScreen, tok::color_bg);
+            qp_.render(c, end, false, false);
+        }
+        fonts_.begin_frame(kGlyphCap);
+        if (nf && nf->project) {
+            with_mask(layer_[1], [&](const Surface& s, auto... m) {
+                if (front)
+                    project_sprite(s, m..., kScreen, menu_projection(kOne), tok::color_bg, sp);
+                else
+                    project_sprite(s, m..., panel, qp_projection(0), tok::color_bg, sp);
+            });
+        } else if (front) {
+            sprite_menu(nf ? nf->f : live, sp);
+        } else {
+            sprite_peek(layer_[1].surface(), nf ? nf->f : live, sp);
+        }
+    };
+    auto settled = [&](Sprite& sp) {
+        Canvas c(out.surface());
+        if (front) {
+            std::swap(sp, menu_sprite_);
+            render_front(c, end, false);
+            std::swap(sp, menu_sprite_);
+        } else {
+            std::vector<Rec> recs;
+            Rec bar;
+            home_recs(end, recs, bar);
+            c.set_clip(kScreen);
+            std::swap(sp, peek_sprite_);
+            render_home(c, end, recs, bar, true, true, alpha256(role::watermark.alpha));
+            std::swap(sp, peek_sprite_);
+        }
+    };
+    for (int k = 0; ok && k < kForms; k++) {
+        Sprite fs;
+        end_sprite(&forms[k], fs);
+        settled(fs);
+        ok = write_png(d + "/forms/" + forms[k].name + (front ? "/qp-front.png" : "/home.png"), out.surface());
+    }
+    Sprite sp;
+    end_sprite(nullptr, sp);
+    ok = ok && put("sprite.raw", sp.px.data(), sp.px.size() * sizeof(uint32_t));
+    {
+        Canvas c(out.surface());
+        c.set_clip(kScreen);
+        c.ground(kScreen, tok::color_bg);
+        draw_sprite(c, sp, 256);
+        ok = ok && write_png(d + "/sprite.png", out.surface());
+    }
+    char info[512];
+    int n = snprintf(info, sizeof info,
+                     "format=%s\nlayout=%s\nw=%d\nh=%d\ndirection=%s\nmasks=%d\npanel=%d %d %d %d\n"
+                     "frames=%d\nframe_ms=16.3\nsprite=%d %d %d %d\n",
+                     kPix16 ? "rgb565" : "x888", std::is_same_v<LiveL, Rot> ? "rot" : "rows", kPortraitW, kPortraitH,
+                     front ? "in" : "out", kPix16 ? 1 : 0, panel.x0, panel.y0, panel.x1, panel.y1, kFrames, sp.r.x0,
+                     sp.r.y0, sp.r.x1, sp.r.y1);
+    ok = ok && put("info.txt", info, (size_t)n);
+    return pan_layers(front, now) && ok;
+}
+#endif
 
 void App::show_quickplay(bool front, int64_t now)
 {
     if (!pan_layers(front, now))
         return;
+#ifndef FD_ALSA
+    if (const char* d = getenv("FUNEOS_PAN_OUT"); d && *d && !shot_pan_dump(front, now, d))
+        fprintf(stderr, "funeos: pan dump to %s failed\n", d);
+#endif
     turns_++;
     qp_front_ = front;
     pan_moving_ = true;
@@ -352,23 +550,168 @@ void App::pan_end(bool commit, int64_t now)
     pan_.run(now, t, to, (int)((int64_t)ms(tok::motion_quickplay) * d / kOne), Curve::Decel);
 }
 
-void App::draw_pan(int64_t now, Presenter& p)
+Rect App::pan_watermark(fx t)
 {
-    fx t = pan_.at(now);
-    p.begin_full();
-    {
-        prof::Scope pl(prof::Layer1);
-        Canvas lc = layer_canvas(layer_[1]);
-        TextStyle ws = role::watermark.style();
-        int wx = px(tok::homeTextX), wb = px(watermark_baseline() - home_off());
-        Rect wr{wx, wb - fonts_.ascent(ws.px), wx + (fonts_.width64(ws, kOsName) >> 6) + 2,
-                wb + fonts_.descent(ws.px)};
-        lc.set_clip(wr);
-        lc.ground(wr, tok::color_bg);
-        fonts_.draw(lc, ws, kOsName, to64(tok::homeTextX), wb, kWhite,
-                    alpha256(fx_mul(role::watermark.alpha, kOne - t)));
+    prof::Scope pl(prof::Layer1);
+    Canvas lc = layer_canvas(layer_[1]);
+    TextStyle ws = role::watermark.style();
+    int wx = px(tok::homeTextX), wb = px(watermark_baseline() - home_off());
+    Rect wr{wx, wb - fonts_.ascent(ws.px), wx + (fonts_.width64(ws, kOsName) >> 6) + 2, wb + fonts_.descent(ws.px)};
+    lc.set_clip(wr);
+    lc.ground(wr, tok::color_bg);
+    fonts_.draw(lc, ws, kOsName, to64(tok::homeTextX), wb, kWhite, alpha256(fx_mul(role::watermark.alpha, kOne - t)));
+    if constexpr (kPix16) {
+        if (pan_built_) {
+            Surface ms = layer_[1].surface();
+            uint8_t* mm = mask_of(layer_[1]);
+            mip_update(ms, mm, wr, menu1_);
+            mip_blocks(ms, mm, kScreen, tok::color_bg, wr, menu0_);
+            lm_.l1 = mip_view(menu1_);
+        }
     }
-    Canvas c(p.draw_target());
+    return wr;
+}
+
+void App::level_start(MipLevel& lv, Rect src, bool coverage, int& done)
+{
+    if constexpr (kPix16) {
+        Rect t{src.x0 >> 1, src.y0 >> 1, (src.x1 + 1) >> 1, (src.y1 + 1) >> 1};
+        if (lv.m.empty() == coverage || lv.ox != t.x0 || lv.oy != t.y0 || lv.w != t.x1 - t.x0 || lv.h != t.y1 - t.y0)
+            mip_alloc(lv, src, coverage);
+        lv.src = src;
+        lv.r = t;
+        lv.k = pack565(tok::color_bg);
+        lv.built = true;
+        done = t.y0;
+    }
+}
+
+bool App::level_bands(MipLevel& lv, int& done, const Surface& s, const uint8_t* m, MipBlocks* b0, bool all)
+{
+    if constexpr (kPix16) {
+        int rows = lv.r.y1;
+        if (done >= rows)
+            return true;
+        prof::Scope pb(prof::MipBuild);
+        int to = all ? rows : std::min(rows, done + (rows - lv.r.y0 + kMipBands - 1) / kMipBands);
+        Rect band{lv.src.x0, std::max(lv.src.y0, 2 * done), lv.src.x1, std::min(lv.src.y1, 2 * to)};
+        mip_update(s, m, band, lv);
+        if (b0)
+            mip_blocks(s, m, kScreen, tok::color_bg, band, *b0);
+        done = to;
+        return done >= rows;
+    }
+    return true;
+}
+
+void App::pan_levels()
+{
+    if constexpr (kPix16) {
+        prof::Scope pb(prof::MipBuild);
+        Surface ms = layer_[1].surface(), qs = layer_[0].surface();
+        uint8_t* mm = mask_of(layer_[1]);
+        Rect panel = qp_.panel();
+        mip_drop(qp1_);
+        lq_ = {mip_view(qs, nullptr, panel, tok::color_bg), MipView{}};
+        qp_band_ = -1;
+        if (!pan_front_)
+            level_start(qp1_, panel, false, qp_band_);
+        if (menu_level_ok_ && !menu_stale_ && !pan_stale_) {
+            menu_band_ = menu1_.r.y1;
+            lm_ = {mip_view(ms, mm, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};
+        } else if (pan_front_) {
+            menu_level_ok_ = false;
+            level_start(menu1_, kScreen, true, menu_band_);
+            lm_ = {mip_view(ms, mm, kScreen, tok::color_bg), mip_view(menu1_)};
+        } else {
+            mip_build(ms, mm, kScreen, tok::color_bg, menu1_);
+            mip_blocks(ms, mm, kScreen, tok::color_bg, kScreen, menu0_);
+            menu_band_ = menu1_.r.y1;
+            menu_level_ok_ = !pan_stale_;
+            lm_ = {mip_view(ms, mm, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};
+        }
+    }
+    pan_built_ = true;
+}
+
+void App::menu_bands(bool all)
+{
+    if constexpr (kPix16) {
+        if (menu_band_ >= menu1_.r.y1)
+            return;
+        Surface ms = layer_[1].surface();
+        uint8_t* mm = mask_of(layer_[1]);
+        bool done = level_bands(menu1_, menu_band_, ms, mm, &menu0_, all);
+        lm_.l1 = mip_view(menu1_);
+        if (done) {
+            lm_.l0 = mip_view(ms, mm, kScreen, tok::color_bg, &menu0_);
+            menu_level_ok_ = !pan_stale_;
+        }
+    }
+}
+
+void App::qp_level(bool all)
+{
+    if constexpr (kPix16) {
+        Rect panel = qp_.panel();
+        if (qp_band_ < 0) {
+            if (all && !qp1_.built) {
+                prof::Scope pb(prof::MipBuild);
+                mip_build(layer_[0].surface(), nullptr, panel, tok::color_bg, qp1_);
+                lq_.l1 = mip_view(qp1_);
+            }
+            return;
+        }
+        if (qp_band_ >= qp1_.r.y1)
+            return;
+        if (level_bands(qp1_, qp_band_, layer_[0].surface(), nullptr, nullptr, all))
+            lq_.l1 = mip_view(qp1_);
+    }
+}
+
+bool App::menu_prebuild_due(int64_t now) const
+{
+    return kPix16 && phase_ == Phase::Home && !qp_front_ && over_ == Over::None && !pan_moving_ && !pan_drag_ &&
+           !off_ && !saver_.shown() && prefs().quickplay && menu_stale_ && !peek_stale_ && !home_moving(now);
+}
+
+void App::prebuild_menu(int64_t now)
+{
+    if constexpr (kPix16) {
+        fonts_.begin_frame(-1);
+        render_menu_layer(now, 0);
+        fonts_.begin_frame(kGlyphCap);
+        sprite_menu(pan_form_, menu_sprite_);
+        {
+            prof::Scope pb(prof::MipBuild);
+            mip_blocks(layer_[1].surface(), mask_of(layer_[1]), kScreen, tok::color_bg, kScreen, menu0_);
+        }
+        menu_stale_ = false;
+        menu_level_ok_ = true;
+    }
+}
+
+void App::warm_page(PageId id, LayerBuf& l, int64_t now)
+{
+    if (id != PageId::Hub)
+        return;
+    if (warm_at_ == phase_start_ && warm_id_ == id)
+        return;
+    prof::Scope pl(prof::Layer0);
+    fonts_.begin_frame(kWarmGlyphs);
+    Canvas c(l.surface());
+    render_page(id, c, now, 0, false);
+    if (fonts_.budget() > 0) {
+        warm_at_ = phase_start_;
+        warm_id_ = id;
+    }
+    fonts_.begin_frame(kGlyphCap);
+}
+
+void App::pan_frame_project(int64_t now, fx t, const Surface& dst)
+{
+    pan_watermark(t);
+    Canvas c(dst);
     c.set_clip(kScreen);
     c.ground(kScreen, tok::color_bg);
     fx peek = fx_mul(peek_enter_.at(now), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
@@ -380,10 +723,122 @@ void App::draw_pan(int64_t now, Presenter& p)
         project(s, m..., kScreen, c.surface(), kScreen, menu_projection(t), tok::color_bg,
                 alpha256(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne)));
     });
-    if (nav_on()) {
-        nav_drawn_ = nav_glyphs(now, 0);
-        nav_.draw(c, glyphs_, nav_drawn_, 256);
+}
+
+void App::pan_frame(int64_t now, fx t, const Surface& dst)
+{
+    if constexpr (kPix16) {
+        if (!pan_built_)
+            pan_levels();
+        pan_watermark(t);
+        fx peek = fx_mul(peek_enter_.at(now), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
+        int aq = alpha256(fx_mul(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t), peek));
+        int am = alpha256(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne));
+        Rect panel = qp_.panel();
+        Projection pq = qp_projection(t), pm = menu_projection(t);
+        int lq = mip_pick(panel, pq, pan_form_.sw), lm = mip_pick(kScreen, pm, pan_form_.sw);
+        if (lq || qp_band_ >= 0)
+            qp_level(lq > 0);
+        menu_bands(lm > 0);
+        MipDraw q;
+        {
+            prof::Scope pq5(prof::MipQp);
+            q = mip_qp(lq_, dst, pq, alpha5(aq), pan_form_.qp, lq, mip_sc_);
+        }
+        {
+            prof::Scope pg(prof::Ground);
+            mip_ground(dst, q.r, tok::color_bg);
+        }
+        prof::Scope pm5(prof::MipMenu);
+        mip_menu(lm_, dst, pm, alpha5(am), pan_form_.menu, lm, mip_sc_, q.r);
+    } else {
+        pan_frame_project(now, t, dst);
     }
+    if (nav_on()) {
+        Canvas nc(dst);
+        nav_drawn_ = nav_glyphs(now, 0);
+        nav_.draw(nc, glyphs_, nav_drawn_, 256);
+    }
+}
+
+void App::pan_finish(int64_t now)
+{
+    if constexpr (kPix16) {
+        pan_stale_ = pan_stale_ || qp_.animating(now);
+        bool front = qp_front_;
+        bool keep = !pan_stale_ && (front ? !menu_stale_ && !menu_sprite_.px.empty()
+                                          : !peek_stale_ && !peek_sprite_.px.empty() && qp_.offset() == peek_off_);
+        if (!keep && (pan_stale_ || (pan_front_ && !front)) && !pan_end_built_) {
+            fonts_.begin_frame(-1);
+            if (front) {
+                render_menu_layer(now, 0);
+                Surface s = layer_[1].surface();
+                uint8_t* m = mask_of(layer_[1]);
+                prof::Scope pb(prof::MipBuild);
+                mip_build(s, m, kScreen, tok::color_bg, menu1_);
+                mip_blocks(s, m, kScreen, tok::color_bg, kScreen, menu0_);
+                menu_band_ = menu1_.r.y1;
+                menu_level_ok_ = !home_moving(now);
+                lm_ = {mip_view(s, m, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};
+            } else {
+                {
+                    prof::Scope pl(prof::Layer1);
+                    Canvas c = layer_canvas(layer_[1]);
+                    c.set_clip(kScreen);
+                    c.ground(kScreen, tok::color_bg);
+                    qp_.render(c, now, false, false);
+                }
+                Surface s = layer_[1].surface();
+                prof::Scope pb(prof::MipBuild);
+                mip_build(s, nullptr, qp_.panel(), tok::color_bg, qp1_);
+                qp_band_ = -1;
+                lq_ = {mip_view(s, nullptr, qp_.panel(), tok::color_bg), mip_view(qp1_)};
+            }
+            fonts_.begin_frame(kGlyphCap);
+            pan_end_built_ = true;
+            return;
+        }
+        if (!keep && front) {
+            if (!pan_end_built_)
+                pan_watermark(kOne);
+            menu_bands(true);
+            Projection pr = menu_projection(kOne);
+            prof::Scope ps(prof::MipSprite);
+            mip_sprite(lm_, pr, pan_form_.menu, mip_pick(kScreen, pr, pan_form_.sw), mip_sc_, menu_sprite_);
+            menu_stale_ = false;
+        } else if (!keep) {
+            Rect panel = qp_.panel();
+            Projection pr = qp_projection(0);
+            int lv = mip_pick(panel, pr, pan_form_.sw);
+            if (lv)
+                qp_level(true);
+            prof::Scope ps(prof::MipSprite);
+            mip_sprite(lq_, pr, pan_form_.qp, lv, mip_sc_, peek_sprite_);
+            peek_stale_ = false;
+            peek_off_ = qp_.offset();
+        }
+        pan_moving_ = pan_end_built_ = false;
+        front_dirty_ = full_ = true;
+        peek_drawn_ = -1;
+    }
+}
+
+void App::draw_pan(int64_t now, Presenter& p)
+{
+    fx t = pan_.at(now);
+    if constexpr (kPix16) {
+        if (!pan_built_) {
+            pan_levels();
+            pan_drawn_ = qp_front_ ? kOne : 0;
+            return;
+        }
+        if (!pan_drag_ && now >= pan_.end()) {
+            pan_finish(now);
+            return;
+        }
+    }
+    p.begin_full();
+    pan_frame(now, t, p.draw_target());
     p.present(kScreen);
     pan_drawn_ = t;
     if (pan_drag_ || now < pan_.end())
@@ -415,6 +870,8 @@ void App::play_tile(int64_t now)
 
 void App::quickplay_event(const Event& e, int64_t now)
 {
+    if (pan_drag_ && (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw || e.kind == Ev::KnobSelect))
+        return;
     switch (e.kind) {
     case Ev::KnobCw:
     case Ev::KnobCcw:
@@ -580,7 +1037,7 @@ void App::move_focus(int to, int64_t now, bool animate)
     to = std::clamp(to, 0, (int)items_.size() - 1);
     if (to == focus_)
         return;
-    menu_stale_ = true;
+    menu_stale_ = pan_stale_ = true;
     int a = animate ? ms(tok::motion_focusAlpha) : 0;
     items_[focus_].alpha.retarget(now, tok::type_homeItem_alphaDim, a, Curve::Linear);
     items_[to].alpha.retarget(now, tok::type_homeItem_alpha, a, Curve::Linear);
@@ -1026,10 +1483,13 @@ void App::land_pages()
 
 void App::begin_enter(Turn t, int64_t now)
 {
-    fonts_.begin_frame(-1);
-    Canvas c(layer_[0].surface());
-    render_page(top(), c, now, 0, false);
-    fonts_.begin_frame(kGlyphCap);
+    {
+        prof::Scope pp(prof::Page);
+        fonts_.begin_frame(-1);
+        Canvas c(layer_[0].surface());
+        render_page(top(), c, now, 0, false);
+        fonts_.begin_frame(kGlyphCap);
+    }
     turn_ = t;
     phase_ = Phase::PageEnter;
     phase_start_ = now;
@@ -1933,7 +2393,7 @@ void App::show_lists(int64_t now)
                 it.sub = lists_sub_.c_str();
                 it.sub_w64 = fonts_.width64(role::homeSubtitle.style(), it.sub);
             }
-        menu_stale_ = true;
+        menu_stale_ = pan_stale_ = true;
         full_ = true;
     }
     hub_.set_playlists(shown_lists_, now);
@@ -2241,7 +2701,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
     player_prefs(p);
     if (p.accent_hue != accent_hue()) {
         set_accent_hue(p.accent_hue);
-        menu_stale_ = true;
+        menu_stale_ = pan_stale_ = true;
         qp_dirty();
         full_redraw();
     }
@@ -6114,6 +6574,8 @@ void App::tick(int64_t now)
         apply_search(now);
     apply_lists(now);
     card_run_tick();
+    if (menu_prebuild_due(now) && now - last_input_ >= kPrebuildMs)
+        prebuild_menu(now);
     if (jack_at_ >= 0 && now - jack_at_ >= kJackSettleMs)
         settle_jack();
     if (pick_gone_ && !bt_sending_ && !bt_holding_)
@@ -6355,6 +6817,8 @@ int64_t App::wake_at() const
         take(now_ + ms(tok::motion_progress));
     if (player_)
         take(player_->due());
+    if (menu_prebuild_due(now_))
+        take(last_input_ + kPrebuildMs);
     take(tracker_.due(now_));
     if (playlog_)
         take(playlog_->due(now_));
@@ -7326,6 +7790,34 @@ Rect App::draw_page(int64_t now, Presenter& p)
     return update_page(top(), c, now);
 }
 
+#ifndef FD_ALSA
+void App::np_dump(fx scale, int cx, int cy)
+{
+    const char* dir = getenv("FUNEOS_NP_OUT");
+    if (!dir || !*dir)
+        return;
+    std::string d = std::string(dir) + "/np-" + std::to_string(np_dumps_++);
+    if (!mkdirs(d))
+        return;
+    auto put = [&](const char* name, const void* data, size_t n) { return write_atomic(d + "/" + name, data, n); };
+    size_t px = (size_t)kPortraitW * kPortraitH;
+    bool ok = put("layer.raw", layer_[1].surface().px, px * sizeof(*layer_[1].surface().px)) &&
+              put("page.raw", layer_[0].surface().px, px * sizeof(*layer_[0].surface().px));
+    if (uint8_t* m = mask_of(layer_[1]))
+        ok = ok && put("layer.mask", m, px);
+    if (!np_alpha_.empty())
+        ok = ok && put("alpha.raw", np_alpha_.data(), np_alpha_.size());
+    if (np_bd_)
+        ok = ok && put("backdrop.raw", np_bd_->surface().px, px * sizeof(*np_bd_->surface().px));
+    char info[256];
+    int n = snprintf(info, sizeof info, "format=%s\nw=%d\nh=%d\nscale=%d\ncx=%d\ncy=%d\nbackdrop=%d\ndirection=%s\n",
+                     kPix16 ? "rgb565" : "x888", kPortraitW, kPortraitH, (int)scale, cx, cy, np_bd_ ? 1 : 0,
+                     phase_ == Phase::NpEnter ? "in" : "out");
+    if (!ok || !put("info.txt", info, (size_t)n))
+        fprintf(stderr, "funeos: np dump to %s failed\n", d.c_str());
+}
+#endif
+
 void App::draw_np_move(int64_t now, Presenter& p)
 {
     int64_t e = now - phase_start_;
@@ -7340,6 +7832,12 @@ void App::draw_np_move(int64_t now, Presenter& p)
     p.begin_full();
     Surface dst = p.warp_target();
     int cx = fx_round(kPortraitW * tok::motion_nowPlayingOriginX), cy = fx_round(kPortraitH * tok::motion_nowPlayingOriginY);
+#ifndef FD_ALSA
+    if (np_dumped_ != phase_start_) {
+        np_dumped_ = phase_start_;
+        np_dump(scale, cx, cy);
+    }
+#endif
     if (np_bd_) {
         if (np_bd_fade_ || np_.backdrop_fading(now)) {
             Canvas bc(np_bd_->surface());
@@ -7361,7 +7859,7 @@ void App::draw_np_move(int64_t now, Presenter& p)
 void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done)
 {
     Surface page = layer_[0].surface(), layer = layer_[1].surface();
-    if (over_dirty_ || menu_moving(now)) {
+    if (over_dirty_ || layer_stale_ || menu_moving(now)) {
         prof::Scope pl(prof::Layer1);
         fonts_.begin_frame(-1);
         Canvas lc = layer_canvas(layer_[1]);
@@ -7372,7 +7870,7 @@ void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done
             layer_bounds_ = over_ == Over::Jump ? jump_.render(lc, fonts_, now) : menu_.render(lc, fonts_, now);
         }
         fonts_.begin_frame(kGlyphCap);
-        over_dirty_ = false;
+        over_dirty_ = layer_stale_ = false;
     }
     done = false;
     if (over_ == Over::Sheet || over_ == Over::Keyboard) {
@@ -7505,6 +8003,10 @@ void App::draw_overlay(int64_t now, Presenter& p)
             prof::Scope pl(prof::Layer1);
             fonts_.begin_frame(-1);
             Canvas lc = layer_canvas(layer_[1]);
+            if (layer_stale_ && jump_.presses().on.item >= 0 && jump_.presses().back.item >= 0) {
+                layer_bounds_ = jump_.render(lc, fonts_, now);
+                layer_stale_ = false;
+            }
             r = jump_.render_press(lc, fonts_, now);
             fonts_.begin_frame(kGlyphCap);
         }
@@ -7517,6 +8019,20 @@ void App::draw_overlay(int64_t now, Presenter& p)
     bool toast = toasted && (toast_.moving(now) || toast_drawn_ != toast_.visible(now));
     if (toasted && toast_drawn_ != toast_.visible(now))
         over_dirty_ = true;
+    if (over_ == Over::Jump && !jump_.animating(now) && (over_dirty_ || jump_.moving())) {
+        p.begin_full();
+        {
+            prof::Scope pl(prof::Layer1);
+            fonts_.begin_frame(-1);
+            Canvas c(p.draw_target());
+            jump_.render(c, fonts_, now);
+            fonts_.begin_frame(kGlyphCap);
+        }
+        over_dirty_ = false;
+        layer_stale_ = true;
+        p.present(kScreen);
+        return;
+    }
     if (over_dirty_ || toast || menu_moving(now)) {
         p.begin_full();
         compose_overlay(now, kSettled, p.draw_target(), done);
@@ -7862,12 +8378,15 @@ void App::frame(int64_t now, Presenter& p)
         case Phase::HomeExit:
             if (pan_moving_ || pan_drag_) {
                 draw_pan(now, p);
-                return;
+                if (!kPix16 || pan_moving_ || pan_drag_)
+                    return;
             }
             {
                 prof::Scope pp(prof::Page);
                 d = draw_home(now, p);
             }
+            if (phase_ == Phase::HomeExit)
+                warm_page(pending_page_, layer_[0], now);
             if (phase_ == Phase::HomeEnter && now >= phase_end_)
                 phase_ = Phase::Home;
             break;
@@ -8413,7 +8932,7 @@ void App::refresh_bt_sub(int64_t now)
             it.sub = bt_sub_.c_str();
             it.sub_w64 = fonts_.width64(role::homeSubtitle.style(), it.sub);
         }
-    menu_stale_ = true;
+    menu_stale_ = pan_stale_ = true;
     full_ = true;
 }
 

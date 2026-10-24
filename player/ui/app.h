@@ -14,6 +14,7 @@
 #include "../gfx/compose.h"
 #include "../gfx/font.h"
 #include "../gfx/present.h"
+#include "../gfx/mip.h"
 #include "../gfx/warp.h"
 #include "../gfx/glyph.h"
 #include "../board/board.h"
@@ -57,6 +58,11 @@ enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown };
 enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard, Mounting };
 
 const char* phase_name(Phase p);
+
+struct PanForm {
+    MipForm qp = MipForm::Bilinear, menu = MipForm::Bilinear;
+    fx sw = kMipSwitch;
+};
 
 struct SleepFacts {
     bool flag = false, healthy = false, latched = false, disabled = false, cable = true, usb_audio = false;
@@ -295,6 +301,14 @@ public:
         menu_stale_ = peek_stale_ = true;
         full_redraw();
     }
+    bool shot_pan_layers(bool front, int64_t now) { return pan_layers(front, now); }
+    void shot_pan_frame(int64_t now, fx t, const Surface& dst) { pan_frame(now, t, dst); }
+    void shot_pan_form(const PanForm& f)
+    {
+        pan_form_ = f;
+        menu_stale_ = peek_stale_ = true;
+    }
+    bool shot_pan_dump(bool front, int64_t now, const std::string& dir);
     void shot_lyrics(Lyrics l, bool mode);
     void shot_plain_middle();
     void shot_np_text(const std::string& title, const std::string& next, bool set_next)
@@ -365,6 +379,8 @@ public:
     bool page_idle(PageId id, int64_t now) const;
     fx pan_at(int64_t now) const { return pan_.at(now); }
     bool pan_shown() const { return pan_moving_ || pan_drag_; }
+    bool menu_sprite_ready() const { return !menu_stale_; }
+    bool pan_ending(int64_t now) const { return kPix16 && pan_moving_ && pan_built_ && now >= pan_.end(); }
     bool sprites_stale() const
     {
         return (menu_stale_ && qp_front_) || (peek_stale_ && !qp_front_ && prefs().quickplay);
@@ -715,6 +731,8 @@ private:
     void backdrop_tick(int64_t now);
     void np_layer(int64_t now);
     void np_content(LayerBuf& b, std::vector<uint8_t>& alpha, int64_t now);
+    void warm_page(PageId id, LayerBuf& l, int64_t now);
+    void np_dump(fx scale, int cx, int cy);
     void track_text(std::string& artist, std::string& title) const;
     void full_redraw();
     void snapshot_page(int64_t now, bool hide_focus, bool chrome = true);
@@ -784,6 +802,20 @@ private:
     fx peek_alpha(int64_t now) const;
     void render_front(Canvas& c, int64_t now, bool hide_focus);
     void draw_pan(int64_t now, Presenter& p);
+    void pan_frame(int64_t now, fx t, const Surface& dst);
+    void pan_frame_project(int64_t now, fx t, const Surface& dst);
+    Rect pan_watermark(fx t);
+    void pan_levels();
+    void menu_bands(bool all);
+    void level_start(MipLevel& lv, Rect src, bool coverage, int& done);
+    bool level_bands(MipLevel& lv, int& done, const Surface& s, const uint8_t* m, MipBlocks* b0, bool all);
+    void qp_level(bool all);
+    bool menu_prebuild_due(int64_t now) const;
+    void prebuild_menu(int64_t now);
+    void pan_finish(int64_t now);
+    void sprite_menu(const PanForm& f, Sprite& out);
+    void sprite_peek(const Surface& s, const PanForm& f, Sprite& out);
+    bool home_moving(int64_t now) const;
     bool pan_layers(bool front, int64_t now);
     void pan_begin(fx x, int64_t now);
     void pan_drag(fx x);
@@ -889,7 +921,7 @@ private:
     int64_t drawn_at_ = -1;
 
     Over over_ = Over::None;
-    bool over_closing_ = false, over_moving_ = false, over_dirty_ = false;
+    bool over_closing_ = false, over_moving_ = false, over_dirty_ = false, layer_stale_ = false;
     int64_t over_start_ = 0;
     bool lift_open_ = false, lifting_ = false;
     Scroll* lift_ = nullptr;
@@ -1007,6 +1039,17 @@ private:
     AlbumMoves pending_moves_;
     uint64_t last_played_ = 0;
     bool qp_front_ = false, pan_moving_ = false, pan_drag_ = false, front_dirty_ = true;
+    bool pan_front_ = false, pan_stale_ = false, pan_built_ = false, pan_end_built_ = false;
+    int menu_band_ = 0, qp_band_ = -1;
+    bool menu_level_ok_ = false;
+    pos64 peek_off_ = -1;
+    PanForm pan_form_;
+    int64_t warm_at_ = -1;
+    PageId warm_id_ = PageId::Hub;
+    MipLevel qp1_, menu1_;
+    MipBlocks menu0_;
+    MipScratch mip_sc_;
+    MipLayer lq_, lm_;
     fx pan_drawn_ = -1, pan_x0_ = 0, swipe_x_ = 0;
     Tween pan_, peek_enter_, peek_exit_;
     int peek_drawn_ = -1;
@@ -1096,6 +1139,8 @@ private:
     } art_ask_;
     const Snapshot* bd_lib_ = nullptr;
     std::unique_ptr<Buffer> np_bd_;
+    int64_t np_dumped_ = -1;
+    int np_dumps_ = 0;
     bool np_bd_fade_ = false;
     std::vector<uint8_t> np_alpha_, var_alpha_;
     std::string bind_;

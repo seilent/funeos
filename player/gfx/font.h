@@ -37,6 +37,7 @@ public:
         budget_ = raster_cap;
         press_budget_ = raster_cap < 0 ? -1 : kPressGlyphCap;
     }
+    int budget() const { return budget_; }
     int width64(const TextStyle& st, const char* utf8);
     bool draw(Canvas& c, const TextStyle& st, const char* utf8, int x64, int baseline, uint32_t rgb, int a256);
     bool draw(Canvas& c, const TextStyle& st, const char* utf8, int x64, int baseline, uint32_t rgb, int a256,

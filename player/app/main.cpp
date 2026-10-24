@@ -170,6 +170,8 @@ std::string stats_label(App& app, int64_t now)
         return app.overlay_moving() ? k : k + "-settled";
     }
     bool home = app.phase() == Phase::Home || app.phase() == Phase::HomeEnter || app.phase() == Phase::HomeExit;
+    if (home && app.pan_ending(now))
+        return "qp-pan-end";
     if (home && app.pan_shown())
         return "qp-pan";
     if (app.phase() == Phase::Home && app.sprites_stale())

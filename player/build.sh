@@ -60,6 +60,7 @@ musl_src_sha=d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a
 jpeg_ver=2.1.5.1
 jpeg_url=https://github.com/libjpeg-turbo/libjpeg-turbo/archive/refs/tags/${jpeg_ver}.tar.gz
 jpeg_sha=61846251941e5791005fb7face196eec24541fce04f12570c308557529e92c75
+render_rules=$({ cat "$here/lib/render.cpp" "$here/lib/render.h"; echo "$jpeg_ver"; } | md5sum | cut -c1-8)
 spng_ver=0.7.4
 spng_url=https://github.com/randy408/libspng/archive/refs/tags/v${spng_ver}.tar.gz
 spng_sha=47ec02be6c0a6323044600a9221b049f63e1953faf816903e7383d4dc4234487
@@ -198,7 +199,7 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp b
     link/artget.cpp link/frame.cpp link/image.cpp link/lyrics.cpp link/server.cpp link/update.cpp link/session.cpp link/phonelist.cpp
     core/clock.cpp core/log.cpp core/markers.cpp
     core/gesture.cpp core/scroll.cpp gfx/backdrop.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp
-    gfx/mip.cpp gfx/warp.cpp lib/arena.cpp lib/remote.cpp lib/art.cpp lib/artstore.cpp lib/cards.cpp lib/cue.cpp lib/index.cpp lib/library.cpp lib/lrc.cpp lib/lrcstore.cpp
+    gfx/mip.cpp gfx/warp.cpp lib/arena.cpp lib/remote.cpp lib/art.cpp lib/artstore.cpp lib/render.cpp lib/cards.cpp lib/cue.cpp lib/index.cpp lib/library.cpp lib/lrc.cpp lib/lrcstore.cpp
     lib/m3u.cpp lib/persist.cpp lib/playlists.cpp lib/playlog.cpp lib/cardlog.cpp lib/ogg.cpp lib/rules.cpp lib/scan.cpp lib/search.cpp lib/section.cpp lib/tags.cpp lib/util.cpp
     sys/backlight.cpp sys/battery.cpp sys/carddir.cpp sys/fat.cpp sys/fatdir.cpp sys/led.cpp sys/memgate.cpp sys/rtc.cpp sys/sd.cpp sys/sleep.cpp
     sys/sleeprun.cpp sys/sys.cpp sys/charge.cpp sys/mtp.cpp sys/uac.cpp lib/folders.cpp app/readers.cpp app/powerdown.cpp
@@ -215,9 +216,10 @@ tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp
     tests/dsp_test.cpp tests/led_test.cpp tests/charge_test.cpp tests/search_test.cpp tests/fat_test.cpp
     tests/usbdac_test.cpp tests/cards_test.cpp tests/scansum_test.cpp tests/gesture_test.cpp tests/navbar_test.cpp tests/jack_test.cpp tests/playlog_test.cpp
     tests/cardlog_test.cpp tests/powerdown_test.cpp tests/compose16_test.cpp tests/warp16_test.cpp tests/thumb16_test.cpp
-    tests/present16_test.cpp tests/mip16_test.cpp tests/aicopen_test.cpp tests/touchcap_test.cpp tests/wdt_test.cpp)
+    tests/present16_test.cpp tests/mip16_test.cpp tests/aicopen_test.cpp tests/touchcap_test.cpp tests/wdt_test.cpp
+    tests/render_test.cpp)
 tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp tools/fatck.cpp tools/fatls.cpp tools/syncfs.cpp tools/gfxbench.cpp
-    tools/mipbench.cpp tools/flipprobe.cpp tools/fb2png.cpp tools/tornprobe.cpp tools/wdt.cpp)
+    tools/mipbench.cpp tools/flipprobe.cpp tools/fb2png.cpp tools/tornprobe.cpp tools/wdt.cpp tools/render.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
     jutils jcapimin jcapistd jccoefct jccolor jcdctmgr jchuff jcinit jcmainct jcmarker jcmaster jcparam jcphuff
@@ -382,6 +384,7 @@ compile() {
         [[ $s == app/main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"")
         [[ $s == net/clock.cpp && -n $build_utc ]] && extra=("-DFUNEOS_BUILD_UTC=$build_utc")
         [[ $s == lib/rules.cpp ]] && extra=("-DFUNEOS_SCAN_RULES=\"$rules\"")
+        [[ $s == lib/render.cpp ]] && extra=("-DFUNEOS_RENDER_RULES=\"$render_rules\"")
         [[ $s == svc/floor.cpp ]] && extra=(-I"$out/svc")
         [[ $s == tests/svcsig_* ]] && extra=("${sflags[@]}")
         [[ $s == tests/aicopen_test.cpp ]] && extra=(-I"$cache/src/tinyalsa-2.0.0/include")
@@ -416,6 +419,8 @@ compile() {
         "$ob/core_curves.cpp.o" -lpthread
     pool binary "$dir/funeos-flipprobe" "$cxx" "$@" "$ob/tools_flipprobe.cpp.o"
     pool binary "$dir/funeos-tornprobe" "$cxx" "$@" "$ob/tools_tornprobe.cpp.o"
+    pool binary "$dir/funeos-render" "$cxx" "$@" "$ob/tools_render.cpp.o" "$ob"/lib_{render,arena,util}.cpp.o "$ob"/jpeg_*.o \
+        "$ob/jmemarena.o"
     if ((net)); then
         pool binary "$dir/funeos-svcprobe" "$cxx" "$@" "$ob/tools_svcprobe.cpp.o"
         local eqo svo=()
@@ -480,7 +485,7 @@ build_mips() {
         "$out/mips/funeos-btcheck" "$out/mips/funeos-bipcheck" "$out/mips/funeos-fbprobe" "$out/mips/funeos-fbband" \
         "$out/mips/funeos-fbmsg" "$out/mips/funeos-fatck" "$out/mips/funeos-fatls" "$out/mips/funeos-gfxbench" \
         "$out/mips/funeos-fwsig" \
-        "$out/mips/funeos-flipprobe" "$out/mips/funeos-tornprobe" "$out/mips/funeos-wdt"
+        "$out/mips/funeos-flipprobe" "$out/mips/funeos-tornprobe" "$out/mips/funeos-wdt" "$out/mips/funeos-render"
     ((net)) && "$bin/mipsel-linux-strip" "$out/mips/funeos-svcprobe" "$out/mips/funeos-svcsig" "$out/mips/funeos-svcexe" \
         "$out/mips/funeos-svcdemo"
     local outs
@@ -501,6 +506,11 @@ fixtures() {
     if [[ ! -f $out/fixtures/fat/.stamp || $(cat "$out/fixtures/fat/.stamp") != "$stamp" ]]; then
         "$here/tests/fatfix.sh" "$out/fixtures/fat"
         echo "$stamp" > "$out/fixtures/fat/.stamp"
+    fi
+    stamp=$(sha256sum "$here/tests/photofix.sh" | cut -c1-16)
+    if [[ ! -f $out/fixtures/render/.stamp || $(cat "$out/fixtures/render/.stamp") != "$stamp" ]]; then
+        "$here/tests/photofix.sh" "$out/fixtures/render" "$cache"
+        echo "$stamp" > "$out/fixtures/render/.stamp"
     fi
     ((net)) || return 0
     stamp=$( (cat "$here/tests/netfix.sh" "$here/net/funeos_net_mbedtls.h" "$here/net/mbedtls_alt.c" "$repo/build/cacerts.sh"

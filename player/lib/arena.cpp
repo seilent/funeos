@@ -78,6 +78,8 @@ void Arena::bind() { g_arena = this; }
 
 void Arena::unbind() { g_arena = nullptr; }
 
+Arena* Arena::bound() { return g_arena; }
+
 }
 
 extern "C" void* fd_arena_alloc(size_t n) { return fd::g_arena ? fd::g_arena->alloc(n) : nullptr; }

@@ -31,6 +31,7 @@ public:
     void reset();
     void bind();
     static void unbind();
+    static Arena* bound();
 
 private:
     unsigned char* base_ = nullptr;

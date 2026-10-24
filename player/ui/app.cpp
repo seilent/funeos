@@ -34,6 +34,12 @@ constexpr const char* kOsName = "fune";
 constexpr int64_t kDotsLoopMs = 4400, kDotsStaggerMs = 200, kDotsEndMs = 2500, kDotsFrameMs = 33;
 constexpr fx kDotSize = 2 << kFxBits;
 
+int vol_dir(Ev k)
+{
+    bool up = k == Ev::VolUp || (k == Ev::KnobCw && board::kCwLouder) || (k == Ev::KnobCcw && !board::kCwLouder);
+    return up ? 1 : -1;
+}
+
 double dots_at(int64_t ms)
 {
     auto in = [](double t) { return (std::exp(t) - 1) / (std::exp(1.0) - 1); };
@@ -1967,8 +1973,12 @@ bool App::saver_event(const Event& e, int64_t now)
     case Ev::KnobCcw:
     case Ev::VolUp:
     case Ev::VolDown:
+        if (board::kPrevNextVol && phase_ != Phase::Np && (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw)) {
+            hide_saver(now);
+            return true;
+        }
         if (player_)
-            player_->step_volume(e.kind == Ev::KnobCcw || e.kind == Ev::VolUp ? 1 : -1, now);
+            player_->step_volume(vol_dir(e.kind), now);
         open_volume(now);
         return true;
     case Ev::Prev:
@@ -1985,9 +1995,6 @@ bool App::saver_event(const Event& e, int64_t now)
         return phase_ == Phase::Np;
     case Ev::Play:
     case Ev::PlayHold:
-    case Ev::PlayPrev:
-    case Ev::KnobHold:
-    case Ev::KnobHoldLong:
     case Ev::PowerTap:
     case Ev::PowerHold:
     case Ev::PowerHoldShort:
@@ -4648,7 +4655,7 @@ void App::overlay_event(const Event& e, int64_t now)
     }
     if (over_ == Over::Volume) {
         if (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw) {
-            player_->step_volume(e.kind == Ev::KnobCcw ? 1 : -1, now);
+            player_->step_volume(vol_dir(e.kind), now);
             open_volume(now);
         } else if (e.kind == Ev::KnobSelect) {
             vol_.hide(now);
@@ -4790,7 +4797,7 @@ void App::transport(const Event& e, int64_t now)
     }
     if (e.kind == Ev::Play)
         player_->toggle();
-    else if (e.kind == Ev::Prev || e.kind == Ev::PlayPrev)
+    else if (e.kind == Ev::Prev)
         player_->prev();
     else
         player_->next();
@@ -4828,7 +4835,6 @@ bool App::off_key(Ev k) const
 {
     switch (k) {
     case Ev::Play:
-    case Ev::PlayPrev:
     case Ev::MediaPlay:
     case Ev::MediaPause:
         return prefs().off_keys != OffKeys::None;
@@ -5284,21 +5290,43 @@ void App::vol_key(const Event& e, int64_t now)
     }
     bool tap = !vol_held_[v];
     vol_tab_[v] = vol_held_[v] = false;
-    if (!tap)
-        return;
+    if (tap)
+        tab_tap(v ? -1 : 1, v ? -kVolUpPivot : kVolUpPivot, e.ms, now);
+}
+
+bool App::tab_tap(int up, int pivot, int64_t at, int64_t now)
+{
     if (band_coarse()) {
-        row_coarse(v ? -1 : 1, now);
-        return;
+        row_coarse(up, now);
+        return true;
     }
     EqPane* q = phase_ == Phase::Page && over_ == Over::None ? eq_pane() : nullptr;
     if (q && q->editing()) {
-        if (q->coarse(v ? -1 : 1, now))
+        if (q->coarse(up, now))
             eq_changed(now);
-        return;
+        return true;
     }
-    int d = v ? -kVolUpPivot : kVolUpPivot;
-    if (tab_context())
-        pivot_key({d < 0 ? Ev::Prev : Ev::Next, e.ms}, now);
+    if (!tab_context())
+        return false;
+    pivot_key({pivot < 0 ? Ev::Prev : Ev::Next, at}, now);
+    return true;
+}
+
+void App::side_key(const Event& e, int64_t now)
+{
+    int d = e.kind == Ev::Next || e.kind == Ev::NextHold ? 1 : -1;
+    if ((e.kind == Ev::Prev || e.kind == Ev::Next) && tab_tap(d, d, e.ms, now))
+        return;
+    bool menu = over_ != Over::None && over_ != Over::Volume && over_ != Over::PullDown;
+    if (menu || (storage_ && !mount_shown()) || !player_)
+        return;
+    if (over_ == Over::PullDown) {
+        pull_.dismiss();
+        over_ = Over::None;
+        full_redraw();
+    }
+    if (page_settled())
+        open_volume(now);
 }
 
 bool App::nav_event(Event& e, int64_t now)
@@ -5336,6 +5364,11 @@ bool App::nav_event(Event& e, int64_t now)
             full_redraw();
         }
         np_back(now);
+        return true;
+    }
+    if (board::kPrevNextVol && (e.kind == Ev::Prev || e.kind == Ev::Next || e.kind == Ev::PrevHold ||
+                                 e.kind == Ev::NextHold)) {
+        side_key(e, now);
         return true;
     }
     bool menu = over_ != Over::None && over_ != Over::Volume && over_ != Over::PullDown;
@@ -5451,20 +5484,14 @@ void App::handle(Event e, int64_t now)
         case Ev::VolUp:
         case Ev::VolDown:
             if (player_ && !locked)
-                player_->step_volume(e.kind == Ev::KnobCcw || e.kind == Ev::VolUp ? 1 : -1, now);
+                player_->step_volume(vol_dir(e.kind), now);
             break;
         case Ev::KnobSelect:
         case Ev::KnobDouble:
-        case Ev::KnobHold:
         case Ev::PowerTap:
             wake(now);
             break;
-        case Ev::KnobHoldLong:
-            wake(now);
-            open_power(now);
-            break;
         case Ev::Play:
-        case Ev::PlayPrev:
         case Ev::Prev:
         case Ev::Next:
             if (!in_stack(PageId::UsbDac))
@@ -5511,7 +5538,6 @@ void App::handle(Event e, int64_t now)
     bool dac = dac_held();
     switch (e.kind) {
     case Ev::Play:
-    case Ev::PlayPrev:
         if (!dac)
             transport(e, now);
         return;
@@ -5533,8 +5559,6 @@ void App::handle(Event e, int64_t now)
                 open_now_playing(now);
         }
         return;
-    case Ev::KnobHoldEnd:
-        return;
     case Ev::PrevHold:
     case Ev::NextHold:
     case Ev::RemoteRew:
@@ -5548,7 +5572,6 @@ void App::handle(Event e, int64_t now)
             seek_tick(now);
         }
         return;
-    case Ev::KnobHold:
     case Ev::PowerTap:
         if (over_ == Over::PullDown) {
             pull_.dismiss();
@@ -5594,7 +5617,7 @@ void App::handle(Event e, int64_t now)
         lp_armed_ = false;
     }
     bool home = phase_ == Phase::Home || phase_ == Phase::HomeEnter;
-    if (e.kind == Ev::KnobHoldLong || e.kind == Ev::PowerHold) {
+    if (e.kind == Ev::PowerHold) {
         open_power(now);
         return;
     }
@@ -5619,7 +5642,7 @@ void App::handle(Event e, int64_t now)
         np_.cancel_touch();
         np_.clear_title_focus();
         if (player_)
-            player_->step_volume(e.kind == Ev::KnobCcw ? 1 : -1, now);
+            player_->step_volume(vol_dir(e.kind), now);
         open_volume(now);
         return;
     }
@@ -8210,7 +8233,6 @@ bool App::phone_key(const Event& e)
 {
     switch (e.kind) {
     case Ev::Play:
-    case Ev::PlayPrev:
     case Ev::Prev:
     case Ev::Next:
     case Ev::PrevHold:
@@ -8222,9 +8244,8 @@ bool App::phone_key(const Event& e)
         return false;
     }
     if (!phone_.active) {
-        if ((e.kind == Ev::Play || e.kind == Ev::PlayPrev) && !off_ && phase_ == Phase::Page && top() == PageId::Bt &&
-            over_ == Over::None)
-            return e.kind == Ev::Play ? bt_page_.play_key() : bt_page_.prev_key();
+        if (e.kind == Ev::Play && !off_ && phase_ == Phase::Page && top() == PageId::Bt && over_ == Over::None)
+            return bt_page_.play_key();
         return false;
     }
     if (const char* m = phone_method(e.kind, phone_.playing()))

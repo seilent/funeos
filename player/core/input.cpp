@@ -57,78 +57,6 @@ void touch_to_u(const TouchCal& c, int rx, int ry, fx& x, fx& y)
     y = fx_div((fx)py, tok::u);
 }
 
-void Knob::press(int64_t ms, std::vector<Event>& out)
-{
-    if (pending_ >= 0 && ms - pending_ > kDoubleMs) {
-        out.push_back({Ev::KnobSelect, pending_ + kDoubleMs, 0, 0, Src::Board, false, pending_});
-        pending_ = -1;
-    }
-    down_ = true;
-    down_at_ = ms;
-    held_fired_ = 0;
-    out.push_back({Ev::SelectDown, ms});
-    second_ = pending_ >= 0 && ms - pending_ <= kDoubleMs;
-    if (second_)
-        pending_ = -1;
-}
-
-void Knob::release(int64_t ms, std::vector<Event>& out)
-{
-    if (!down_)
-        return;
-    down_ = false;
-    out.push_back({Ev::SelectUp, ms});
-    if (!held_fired_ && ms - down_at_ >= kHoldMs) {
-        out.push_back({Ev::KnobHold, down_at_ + kHoldMs});
-        held_fired_ = 1;
-    }
-    if (held_fired_ == 1 && ms - down_at_ >= kHoldLongMs) {
-        out.push_back({Ev::KnobHoldLong, down_at_ + kHoldLongMs});
-        held_fired_ = 2;
-    }
-    if (held_fired_ == 1)
-        out.push_back({Ev::KnobHoldEnd, ms});
-    if (held_fired_)
-        pending_ = -1;
-    else if (second_)
-        out.push_back({Ev::KnobDouble, ms});
-    else
-        pending_ = ms;
-    second_ = false;
-}
-
-void Knob::tick(int64_t now, std::vector<Event>& out)
-{
-    if (down_ && held_fired_ == 0 && now - down_at_ >= kHoldMs) {
-        out.push_back({Ev::KnobHold, down_at_ + kHoldMs});
-        held_fired_ = 1;
-    }
-    if (down_ && held_fired_ == 1 && now - down_at_ >= kHoldLongMs) {
-        out.push_back({Ev::KnobHoldLong, down_at_ + kHoldLongMs});
-        held_fired_ = 2;
-    }
-    if (pending_ >= 0 && now - pending_ > kDoubleMs) {
-        out.push_back({Ev::KnobSelect, pending_ + kDoubleMs, 0, 0, Src::Board, false, pending_});
-        pending_ = -1;
-    }
-}
-
-int64_t Knob::deadline() const
-{
-    int64_t d = -1;
-    auto take = [&](int64_t t) {
-        if (d < 0 || t < d)
-            d = t;
-    };
-    if (pending_ >= 0)
-        take(pending_ + kDoubleMs + 1);
-    if (down_ && held_fired_ == 0)
-        take(down_at_ + kHoldMs);
-    if (down_ && held_fired_ == 1)
-        take(down_at_ + kHoldLongMs);
-    return d;
-}
-
 Input::~Input()
 {
     for (const Dev& d : devs_)
@@ -256,12 +184,6 @@ void Input::drop(int fd)
 void Input::forget(int fd, int64_t ms, std::vector<Event>* out)
 {
     static const Ev end[3] = {Ev::PrevHoldEnd, Ev::PlayHold, Ev::NextHoldEnd};
-    if (knob_fd_ == fd) {
-        if (out && knob_.down())
-            out->push_back({Ev::SelectUp, ms});
-        knob_ = Knob();
-        knob_fd_ = -1;
-    }
     for (int s = 0; s < 6; s++)
         if (key_down_[s] >= 0 && key_fd_[s] == fd) {
             int k = s % 3, p = s / 3;
@@ -340,7 +262,6 @@ void Input::power_key(int value, int64_t ms, std::vector<Event>& out)
 
 void Input::after_wake(int64_t now)
 {
-    knob_ = Knob();
     for (int s = 0; s < 6; s++) {
         key_down_[s] = -1;
         key_held_[s] = false;
@@ -370,7 +291,7 @@ void Input::after_wake(int64_t now)
 
 bool Input::all_up() const
 {
-    if (knob_.down() || power_down_ >= 0 || touching_ || rew_down_ || ff_down_ || !wake_down_.empty())
+    if (power_down_ >= 0 || touching_ || rew_down_ || ff_down_ || !wake_down_.empty())
         return false;
     for (int s = 0; s < 6; s++)
         if (key_down_[s] >= 0)
@@ -408,16 +329,10 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
         return;
     }
     if (code == board::kKeyRingCw || code == board::kKeyRingCcw) {
-        if (value)
+        if (value) {
+            flush_play(ms, out);
             out.push_back({code == board::kKeyRingCw ? Ev::KnobCw : Ev::KnobCcw, ms});
-        return;
-    }
-    if (code == board::kKeyKnob) {
-        knob_fd_ = read_fd_;
-        if (value)
-            knob_.press(ms, out);
-        else
-            knob_.release(ms, out);
+        }
         return;
     }
     if (!avrcp && code == board::kKeyPower) {
@@ -500,10 +415,8 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
             play_hold(p, at, out);
         else if (!key_held_[s] && avrcp && board::kHasNav)
             out.push_back({Ev::Play, ms, 0, 0, src});
-        else if (!key_held_[s] && play_key_ == PlayKey::Previous)
-            out.push_back({Ev::PlayPrev, ms, 0, 0, src});
         else if (!key_held_[s] && play_first_[p] >= 0)
-            out.push_back({play_key_ == PlayKey::DoublePrevious ? Ev::PlayPrev : Ev::PlayDouble, ms, 0, 0, src});
+            out.push_back({Ev::PlayDouble, ms, 0, 0, src});
         else if (!key_held_[s])
             play_pending_[p] = ms;
         if (!play_long_[p] && ms - down >= kModeExitMs)
@@ -567,7 +480,6 @@ void Input::play_hold(int p, int64_t at, std::vector<Event>& out)
 void Input::tick(int64_t now, std::vector<Event>& out)
 {
     wake_done(now);
-    knob_.tick(now, out);
     if (rew_end_)
         out.push_back({Ev::RemoteRewEnd, now, 0, 0, Src::Remote});
     if (ff_end_)
@@ -627,7 +539,7 @@ int64_t Input::deadline() const
 {
     if (rew_end_ || ff_end_)
         return 0;
-    int64_t d = knob_.deadline();
+    int64_t d = -1;
     auto take = [&](int64_t t) {
         if (d < 0 || t < d)
             d = t;

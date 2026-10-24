@@ -88,7 +88,7 @@ Captured on the AP80.
 
 ## Controls
 
-TempoTec V1:
+TempoTec V1 and Hidizs AP80:
 
 | Input | Action |
 |---|---|
@@ -102,6 +102,12 @@ TempoTec V1:
 | Power hold 0.5 s on now playing | Lyrics mode on and off |
 | Power double press | Now playing, and back |
 | Power hold 2 s | Power menu |
+
+On the AP80 the knob press is the power key, its double press opens and closes now playing. The wheel moves the focus
+as previous and next do on the V1, and is the volume on now playing, with the screen off and while the volume overlay
+is up (clockwise louder). Previous and next switch pivots on pages with pivots and open the volume overlay elsewhere
+or when held; on now playing they are the track keys and their holds shuffle and favorite as on the V1. The in-line
+remote is previous, play/pause and next, its rewind and fast forward seek.
 
 Touch, on every device:
 
@@ -135,26 +141,10 @@ HiBy R1:
 | Power double press | Play/pause |
 | Power hold 2 s | Power menu |
 
-Hidizs AP80:
-
-| Input | Action |
-|---|---|
-| Knob turn | Move focus. Volume on now playing and with the screen off (Settings > Power > Lock volume) |
-| Knob press | Select. Lyrics mode on and off on now playing |
-| Knob double press | Back. Closes menus, the volume overlay and lyrics mode, ends a settings or EQ edit |
-| Knob hold | Screen off |
-| Knob hold 2 s | Power menu |
-| Play | Play/pause. Previous track with Settings > Power > Play key > Previous |
-| Play double press | Now playing, and back. Previous track with Settings > Power > Play key > Double previous |
-| Play hold | Volume. Repeat on now playing |
-| Previous / next | Previous or next track. Switch pivots on home and on pages with pivots, settings included except during an edit |
-| Previous / next hold | Seek. On now playing previous hold is shuffle, next hold adds or removes the favorite |
-| In-line remote | Previous, play/pause, next. Rewind and fast forward seek |
-
 With a phone connected, the Bluetooth page closes only on play or the page title held 2 s, on both devices.
 The USB DAC page does the same with a host connected.
 
-Volume with the screen off (Settings > Power > Lock volume). Settings > Power > Play key is AP80 only.
+Volume with the screen off (Settings > Power > Lock volume).
 
 ## To Do
 

@@ -5,7 +5,7 @@ namespace fd::board {
 enum class VolumeLaw { Attenuation };
 enum class Gadget { AndroidUsb, Configfs };
 enum class UpdateKind { Ap80Iso, V1Ota };
-enum class KeyMap { Nav, Ap80, Icons };
+enum class KeyMap { Nav, Icons };
 enum class LedKind { Pattern, Pwm2 };
 
 struct LedPwm {

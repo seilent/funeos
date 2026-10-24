@@ -13,16 +13,12 @@ enum class Ev {
     KnobCcw,
     KnobSelect,
     KnobDouble,
-    KnobHold,
-    KnobHoldLong,
-    KnobHoldEnd,
     Prev,
     PrevHold,
     Play,
     PlayHold,
     PlayHoldLong,
     PlayDouble,
-    PlayPrev,
     Next,
     NextHold,
     PrevHoldEnd,
@@ -51,7 +47,6 @@ enum class Ev {
     SelectUp,
 };
 
-enum class PlayKey : uint8_t { NowPlaying, Previous, DoublePrevious };
 enum class Src : uint8_t { Board, Remote, Avrcp };
 
 struct Event {
@@ -70,22 +65,6 @@ struct TouchCal {
     bool swap = false;
 };
 
-class Knob {
-public:
-    void press(int64_t ms, std::vector<Event>& out);
-    void release(int64_t ms, std::vector<Event>& out);
-    void tick(int64_t now, std::vector<Event>& out);
-    int64_t deadline() const;
-    bool down() const { return down_; }
-
-private:
-    bool down_ = false;
-    int64_t down_at_ = 0;
-    int held_fired_ = 0;
-    bool second_ = false;
-    int64_t pending_ = -1;
-};
-
 class Input {
 public:
     ~Input();
@@ -100,10 +79,8 @@ public:
     void add_keys(int fd, const std::string& name);
     void remote_key(int code, int value, int64_t ms, std::vector<Event>& out);
     void set_remote(bool on) { remote_on_ = on; }
-    void set_play_key(PlayKey k) { play_key_ = k; }
     void set_power_immediate(bool on) { power_immediate_ = on; }
     void set_power_short(bool on) { power_short_on_ = on; }
-    Knob& knob() { return knob_; }
     void after_wake(int64_t now);
     bool all_up() const;
     bool waking() const { return waking_; }
@@ -126,14 +103,12 @@ private:
 
     std::vector<Dev> devs_;
     std::vector<int> fds_;
-    Knob knob_;
     TouchCal cal_;
     bool log_touch_ = false;
     int raw_x_ = 0, raw_y_ = 0, slot_ = 0;
     bool touching_ = false, was_touching_ = false, moved_ = false;
     int64_t key_down_[6] = {-1, -1, -1, -1, -1, -1};
     int key_fd_[6] = {-1, -1, -1, -1, -1, -1};
-    int knob_fd_ = -1;
     int read_fd_ = -1;
     bool key_held_[6] = {};
     int key_hold_ms_[6] = {};
@@ -149,7 +124,6 @@ private:
     int64_t play_pending_[2] = {-1, -1};
     int64_t play_first_[2] = {-1, -1};
     bool play_long_[2] = {};
-    PlayKey play_key_ = PlayKey::NowPlaying;
     bool power_immediate_ = false;
     bool remote_on_ = true, rew_down_ = false, ff_down_ = false, rew_end_ = false, ff_end_ = false;
     bool waking_ = false;

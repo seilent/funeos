@@ -265,9 +265,6 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         return words("screenOffKeys", kind::choice, true, {"all", "play", "none"}, {"ALL", "PLAY ONLY", "NONE"});
     case K::Remote:
         return words("inlineRemote", kind::toggle, true, toggle, toggle_words);
-    case K::PlayKey:
-        return words("playKey", kind::choice, true, {"nowPlaying", "previous", "doublePrevious"},
-                     {"NOW PLAYING", "PREVIOUS", "DOUBLE PREVIOUS"});
     case K::UsbMode:
         if (board::kMtp)
             return words("usbMode", kind::draft, true, {"storage", "dock", "audio", "mtp"},

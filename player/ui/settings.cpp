@@ -28,7 +28,6 @@ const char* kClockNames[] = {"24h", "12h", "off"};
 const char* kReplayGainNames[] = {"off", "track", "album"};
 const char* kCrossfeedNames[] = {"off", "default", "chu moy", "jan meier"};
 const char* kTubeNames[] = {"off", "low", "mid", "high"};
-const char* kPlayKeyNames[] = {"now playing", "previous", "double previous"};
 static_assert(sizeof board::kFilters / sizeof *board::kFilters == (size_t)(tok::settings_filterCount >> kFxBits),
               "the board filter list and settings.filterCount differ");
 
@@ -201,7 +200,6 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::PlayThrough:
     case Key::Resume:
     case Key::AutoNp:
-    case Key::PlayKey:
     case Key::Size:
     case Key::UsbMode:
     case Key::Companion:
@@ -344,8 +342,6 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::LockKnob, "lock volume", prefs_.lock_knob ? "on" : "off", false);
     row(Key::OffKeys, "screen off keys", kOffKeyNames[(int)prefs_.off_keys], false);
     row(Key::Remote, "in-line remote", prefs_.remote ? "on" : "off", false);
-    if (!board::kHasNav && board::kKeyPlay >= 0)
-        row(Key::PlayKey, "play key", kPlayKeyNames[(int)prefs_.play_key], false);
     pv = Pivot::System;
     UsbMode um = editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : info_.usb_dac ? UsbMode::Audio : prefs_.usb_mode;
     bool dock = !board::kUsbCleared || info_.dock_file;
@@ -696,7 +692,6 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::ScreenOff:
     case Key::Idle:
     case Key::OffKeys:
-    case Key::PlayKey:
     case Key::StatusVolume:
     case Key::Accent:
     case Key::Dre:
@@ -768,7 +763,6 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::Resume:
     case Key::ClockFormat:
     case Key::OffKeys:
-    case Key::PlayKey:
         n = 3;
         break;
     case Key::UsbMode:
@@ -860,8 +854,6 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.idle_min;
     case Key::OffKeys:
         return (int)p.off_keys;
-    case Key::PlayKey:
-        return (int)p.play_key;
     case Key::UsbMode:
         return (int)p.usb_mode;
     case Key::BtCodec:
@@ -982,9 +974,6 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::OffKeys:
         p.off_keys = (OffKeys)v;
-        break;
-    case Key::PlayKey:
-        p.play_key = (fd::PlayKey)v;
         break;
     case Key::Companion:
         p.companion = v != 0;

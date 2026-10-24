@@ -817,6 +817,8 @@ private:
     bool tab_context() const;
     bool nav_event(Event& e, int64_t now);
     void vol_key(const Event& e, int64_t now);
+    void side_key(const Event& e, int64_t now);
+    bool tab_tap(int up, int pivot, int64_t at, int64_t now);
     void apply_bt_prefs(int64_t now);
     void pair_confirm(const BtEvent& e, int64_t now);
     void pair_answer(bool yes);

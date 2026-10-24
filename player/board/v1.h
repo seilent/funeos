@@ -24,12 +24,13 @@ constexpr const char* kInputRemote = "earpods_adc";
 constexpr const char* kJackSwitch = "";
 constexpr bool kTouchAbsinfo = false;
 constexpr int kTouchRawW = 240, kTouchRawH = 320;
-constexpr int kKeyKnob = -1;
 constexpr int kKeyRingCw = -1, kKeyRingCcw = -1;
 constexpr int kKeyPrev = KEY_NEXTSONG, kKeyPlay = KEY_PLAYPAUSE, kKeyNext = KEY_PREVIOUSSONG;
 constexpr int kKeyPower = KEY_POWER;
 constexpr int kKeyVolUp = KEY_VOLUMEUP, kKeyVolDown = KEY_VOLUMEDOWN;
 constexpr KeyMap kKeyMap = KeyMap::Nav;
+constexpr bool kPrevNextVol = false;
+constexpr bool kCwLouder = false;
 constexpr int kAdcHoldMs = 500;
 
 constexpr const char* kCtlLeft = "Left Playback Volume";

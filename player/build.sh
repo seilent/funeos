@@ -751,8 +751,7 @@ wifi_list=(wifi:500:row wifi:500:starting wifi:500:scanning wifi:500:none wifi:5
     wifi:500:notconn wifi:500:noaddr wifi:500:disconnected wifi:500:other wifi:500:saved wifi:500:info wifi:500:sheet
     wifi:500:forget wifi:500:unavailable wifi:500:failed wifi:500:kb wifi:500:security wifi:1000:np wifi:500:txt
     wifi:500:txtone wifi:500:txtbad wifi:500:txtfail)
-[[ $board == ap80 ]] && shot_list+=(settings:500:editkey:playkey settings:500:editkey:playkey:1 settings:500:editkey:playkey:2
-    settings:500:editkey:codec)
+[[ $board == ap80 ]] && shot_list+=(settings:500:editkey:codec)
 [[ $board == v1 ]] && shot_list+=(settings:500:editkey:led settings:500:editkey:dsdoutput settings:500:editkey:dre settings:500:editkey:dre:1 settings:500:editkey:gain
     settings:500:editkey:gain:1 settings:500:editkey:size
     settings:500:editkey:size:1 nav:500:home nav:500:hub nav:500:grid nav:500:quickplay nav:500:letter nav:500:jump

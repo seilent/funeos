@@ -214,7 +214,7 @@ std::vector<Step> auto_script(int cycles, bool albums)
     return s;
 }
 
-void apply_step(const Step& st, int64_t ms, Input& in, App& app, std::vector<Event>& out)
+void apply_step(const Step& st, int64_t ms, App& app, std::vector<Event>& out)
 {
     fx x = fx_int(120), y = fx_int(st.arg);
     switch (st.what) {
@@ -225,10 +225,11 @@ void apply_step(const Step& st, int64_t ms, Input& in, App& app, std::vector<Eve
         out.push_back({Ev::KnobCcw, ms});
         break;
     case SPress:
-        in.knob().press(ms, out);
+        out.push_back({Ev::SelectDown, ms});
         break;
     case SRelease:
-        in.knob().release(ms, out);
+        out.push_back({Ev::SelectUp, ms});
+        out.push_back({Ev::KnobSelect, ms});
         break;
     case SBack:
         if (app.overlay() != Over::None)
@@ -1413,7 +1414,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 key(1800, Ev::KnobSelect);
                 end = 1800 + ms;
             } else if (f.size() > 2 && f[2] == "poweroff") {
-                key(1800, Ev::KnobHoldLong);
+                key(1800, Ev::PowerHold);
                 int at = knob(2400, 2);
                 key(at, Ev::KnobSelect);
                 end = at + ms;
@@ -1427,7 +1428,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             end = 1000 + ms;
         } else {
             shot_sys.offered = true;
-            key(1000, Ev::KnobHoldLong);
+            key(1000, Ev::PowerHold);
             end = 1000 + ms;
         }
     } else if (kind == "settings") {
@@ -1461,7 +1462,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 {"percent", K::BatteryPercent},  {"statvol", K::StatusVolume}, {"quickplay", K::Quickplay}, {"brightness", K::Brightness},
                 {"artistphoto", K::ArtistPhoto}, {"dre", K::Dre},             {"replaygain", K::Replaygain},
                 {"crossfade", K::Crossfade},     {"crossfeed", K::Crossfeed}, {"tube", K::Tube}, {"playthrough", K::PlayThrough},
-                {"resume", K::Resume},           {"autonp", K::AutoNp},       {"playkey", K::PlayKey},
+                {"resume", K::Resume},           {"autonp", K::AutoNp},
                 {"size", K::Size},               {"whenidle", K::WhenIdle},   {"led", K::Led},   {"volume", K::VolumeStep},
                 {"output", K::Output},           {"outputbt", K::Output},     {"phoneapp", K::Companion},
                 {"codec", K::BtCodec},           {"gain", K::Gain},           {"dsdoutput", K::DsdOutput},
@@ -4351,7 +4352,6 @@ int main(int argc, char** argv)
     while (running) {
         in.set_power_immediate(!app.screen_on());
         in.set_power_short(app.lyrics_key());
-        in.set_play_key(app.prefs().play_key);
         int64_t now = now_ns();
         int64_t nms = now / 1000000;
         int timeout = -1;
@@ -4599,7 +4599,7 @@ int main(int argc, char** argv)
         in.set_remote(app.prefs().remote);
         in.tick(nms, evs);
         while (next_step < script.size() && nms >= start_ms + script[next_step].at) {
-            apply_step(script[next_step], nms, in, app, evs);
+            apply_step(script[next_step], nms, app, evs);
             next_step++;
         }
         app.set_scan(library.scanning(), library.found());

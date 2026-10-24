@@ -103,7 +103,6 @@ public:
         PlayThrough,
         Resume,
         AutoNp,
-        PlayKey,
         Format,
         Companion,
         CompanionPair,

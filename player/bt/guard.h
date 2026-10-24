@@ -45,7 +45,6 @@ inline const char* phone_method(Ev e, bool playing)
     case Ev::Next:
         return "Next";
     case Ev::Prev:
-    case Ev::PlayPrev:
         return "Previous";
     case Ev::NextHold:
     case Ev::RemoteFf:

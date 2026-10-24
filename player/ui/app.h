@@ -434,7 +434,7 @@ private:
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
              art = false, artists = false, value = false, row = false, band = false, import = false, type = false,
-             choice = false, go_artist = false, backups = false;
+             choice = false, go_artist = false, backups = false, bt = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
@@ -533,6 +533,11 @@ private:
     bool mount_due(int64_t now) const;
     bool mount_text_due(int64_t now) const;
     void card_run_tick();
+    bool run_waits() const { return sys_ && sys_->card_run(); }
+    bool library_due(int64_t now) const;
+    void close_card_overlays(int64_t now);
+    void apply_library(int64_t now);
+    void apply_search(int64_t now);
     bool card_queue_ok() const;
     void storage_event(const Event& e, int64_t now);
     void power_off_item(int64_t now);

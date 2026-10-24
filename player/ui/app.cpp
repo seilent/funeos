@@ -1806,7 +1806,7 @@ void App::apply_lists(int64_t now)
         playlists_.set_playlists(nullptr, now);
         hub_.set_playlists(nullptr, now);
     }
-    if (!pending_lists_ || pending_ || !page_settled())
+    if (!pending_lists_ || pending_ || !(off_ || storage_ || page_settled()))
         return;
     std::shared_ptr<const PlaylistSet> p = std::move(pending_lists_);
     if (!lib || p->stamp != lib->head().paths_stamp)
@@ -3393,6 +3393,7 @@ bool App::sheet_target(SheetTarget& t)
         if (!bt_page_.headset_target(sheet_bt_path_, name) && !bt_page_.phone_target(sheet_bt_path_, name))
             return false;
         t.title = name;
+        t.bt = true;
         sheet_verbs_ = {"forget"};
         return true;
     }
@@ -5931,6 +5932,14 @@ void App::tick(int64_t now)
 {
     now_ = now;
     stream_tick(now);
+    if (pending_ && library_due(now)) {
+        if (run_waits())
+            close_card_overlays(now);
+        apply_library(now);
+    }
+    if (!pending_ && pending_search_ && library_due(now))
+        apply_search(now);
+    apply_lists(now);
     card_run_tick();
     if (jack_at_ >= 0 && now - jack_at_ >= kJackSettleMs)
         settle_jack();
@@ -6875,7 +6884,7 @@ bool App::animating() const
         return true;
     if (kbd_.active() && page_settled())
         return true;
-    if (pending_ && page_settled())
+    if (pending_ && library_due(now_))
         return true;
     bool page = phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np;
     if (page && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_)))
@@ -7303,6 +7312,126 @@ void App::draw_overlay(int64_t now, Presenter& p)
     }
 }
 
+bool App::library_due(int64_t now) const
+{
+    bool waits = run_waits();
+    if (over_ != Over::None && !waits)
+        return false;
+    if (off_ || storage_ || (waits && over_ != Over::None))
+        return true;
+    return (phase_ == Phase::Home && !pan_moving_ && !pan_drag_) || phase_ == Phase::Np ||
+           (phase_ == Phase::Page && page_idle(top(), now));
+}
+
+void App::close_card_overlays(int64_t now)
+{
+    bool close = false;
+    switch (over_) {
+    case Over::Sheet:
+        close = !sheet_.wifi && !sheet_.eq && !sheet_.bt;
+        break;
+    case Over::Jump:
+        close = true;
+        break;
+    case Over::Keyboard:
+        close = kbd_.request().target == KbTarget::Search;
+        break;
+    case Over::Dialog:
+        close = dialog_ == DialogKind::Delete || dialog_ == DialogKind::DeleteSong ||
+                dialog_ == DialogKind::ImportSettings;
+        break;
+    default:
+        break;
+    }
+    if (!close)
+        return;
+    bool search = over_ == Over::Keyboard;
+    if (over_ == Over::Jump)
+        jump_.stop_scroll();
+    if (search) {
+        kbd_.close();
+        search_due_ = -1;
+    }
+    close_value_sheet(false, true, now);
+    if (EqPane* q = sheet_.choice ? band_pane() : nullptr)
+        q->keep_pick();
+    close_row_sheet(true, now);
+    sheet_ = SheetTarget{};
+    sheet_verbs_.clear();
+    row_return_ = {};
+    over_ = Over::None;
+    over_moving_ = over_closing_ = false;
+    cancel_touch();
+    reset_presses();
+    full_redraw();
+    if (search && !stack_.empty() && top() == PageId::Search && search_query_.empty())
+        pop_page(now);
+}
+
+void App::apply_library(int64_t now)
+{
+    if (player_)
+        player_->set_library(pending_);
+    hub_.set_library(pending_, now, std::move(pending_folders_));
+    search_index_ = pending_search_ && pending_search_->of(pending_) ? std::move(pending_search_) : nullptr;
+    pending_search_.reset();
+    search_cache_.clear();
+    run_search(now);
+    if (in_stack(PageId::Artist))
+        artist_.set_library(pending_, now);
+    else
+        artist_.release(now);
+    if (in_stack(PageId::Album)) {
+        album_.move_key(pending_moves_);
+        album_.set_library(pending_, now);
+    } else {
+        album_.release(now);
+    }
+    if (pending_card_.gen && (pending_card_.dir != card_dir_ || pending_card_.adopted)) {
+        card_dir_ = pending_card_.dir;
+        if (marks_)
+            marks_->attach_card(card_dir_);
+        if (favs_)
+            favs_->attach_card(card_dir_);
+        pled_.attach_card(card_dir_);
+        if (player_)
+            player_->attach_card(card_dir_, pending_card_.adopted);
+    }
+    lib_gen_ = pending_card_.gen;
+    lib_ready_ = !pending_card_.gen || pending_card_.indexed;
+    if (marks_)
+        marks_->move_albums(pending_moves_);
+    pending_moves_.clear();
+    queue_.set_library(pending_, now);
+    playlists_.set_library(pending_, now);
+    list_page_.set_library(pending_, now);
+    history_.set_library(pending_, now);
+    tiles_.set_library(pending_);
+    if (player_)
+        player_->set_folders(hub_.folders());
+    if (favs_)
+        favs_->set_library(pending_);
+    pled_.set_library(pending_);
+    pending_.reset();
+    newest_ = std::move(pending_newest_);
+    history_.refresh(marks_, newest_, now);
+    rebuild_quickplay();
+    if (marks_ && hub_.library()->tracks() > 0 && (!pending_card_.gen || pending_card_.scanned))
+        for (Pin pin : std::vector<Pin>(qp_.unresolved()))
+            marks_->pin(pin.kind, pin.key, false);
+    page_full_ = true;
+}
+
+void App::apply_search(int64_t now)
+{
+    if (pending_search_->of(hub_.library())) {
+        search_index_ = std::move(pending_search_);
+        search_cache_.clear();
+        run_search(now);
+    }
+    pending_search_.reset();
+}
+
 void App::frame(int64_t now, Presenter& p)
 {
     now_ = now;
@@ -7315,75 +7444,6 @@ void App::frame(int64_t now, Presenter& p)
             black_pending_ = false;
         }
         return;
-    }
-    if (pending_ && over_ == Over::None &&
-        ((phase_ == Phase::Home && !pan_moving_ && !pan_drag_) || phase_ == Phase::Np ||
-         (phase_ == Phase::Page && page_idle(top(), now)))) {
-        if (player_)
-            player_->set_library(pending_);
-        hub_.set_library(pending_, now, std::move(pending_folders_));
-        search_index_ = pending_search_ && pending_search_->of(pending_) ? std::move(pending_search_) : nullptr;
-        pending_search_.reset();
-        search_cache_.clear();
-        run_search(now);
-        if (in_stack(PageId::Artist))
-            artist_.set_library(pending_, now);
-        else
-            artist_.release(now);
-        if (in_stack(PageId::Album)) {
-            album_.move_key(pending_moves_);
-            album_.set_library(pending_, now);
-        } else {
-            album_.release(now);
-        }
-        if (pending_card_.gen && (pending_card_.dir != card_dir_ || pending_card_.adopted)) {
-            card_dir_ = pending_card_.dir;
-            if (marks_)
-                marks_->attach_card(card_dir_);
-            if (favs_)
-                favs_->attach_card(card_dir_);
-            pled_.attach_card(card_dir_);
-            if (player_)
-                player_->attach_card(card_dir_, pending_card_.adopted);
-        }
-        lib_gen_ = pending_card_.gen;
-        lib_ready_ = !pending_card_.gen || pending_card_.indexed;
-        if (!lib_ready_) {
-            hub_.set_ready(false);
-            history_.set_ready(false);
-            list_page_.set_ready(false);
-        }
-        if (marks_)
-            marks_->move_albums(pending_moves_);
-        pending_moves_.clear();
-        queue_.set_library(pending_, now);
-        playlists_.set_library(pending_, now);
-        list_page_.set_library(pending_, now);
-        history_.set_library(pending_, now);
-        tiles_.set_library(pending_);
-        if (player_)
-            player_->set_folders(hub_.folders());
-        if (favs_)
-            favs_->set_library(pending_);
-        pled_.set_library(pending_);
-        pending_.reset();
-        newest_ = std::move(pending_newest_);
-        history_.refresh(marks_, newest_, now);
-        rebuild_quickplay();
-        if (marks_ && hub_.library()->tracks() > 0 && (!pending_card_.gen || pending_card_.scanned))
-            for (Pin pin : std::vector<Pin>(qp_.unresolved()))
-                marks_->pin(pin.kind, pin.key, false);
-        page_full_ = true;
-    }
-    if (!pending_ && pending_search_ && over_ == Over::None &&
-        ((phase_ == Phase::Home && !pan_moving_ && !pan_drag_) || phase_ == Phase::Np ||
-         (phase_ == Phase::Page && page_idle(top(), now)))) {
-        if (pending_search_->of(hub_.library())) {
-            search_index_ = std::move(pending_search_);
-            search_cache_.clear();
-            run_search(now);
-        }
-        pending_search_.reset();
     }
     if (marks_ && marks_->rev() != qp_.built_rev() && over_ == Over::None && !pan_moving_ && !pan_drag_ &&
         (phase_ != Phase::Home || !qp_.pressed()))
@@ -7462,7 +7522,6 @@ void App::frame(int64_t now, Presenter& p)
         queue_.sync(now);
     if (phase_ == Phase::Page && top() == PageId::Album && album_.status_stale())
         album_.invalidate();
-    apply_lists(now);
     if ((pled_.rev() != pled_rev_ || (favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_)) &&
         page_settled())
         show_lists(now);

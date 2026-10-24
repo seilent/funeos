@@ -165,11 +165,25 @@ fx Quickplay::tile_top(int i) const
 
 fx Quickplay::tile_x(int i) const { return tok::qpEdge + (local(i) % 2) * (tok::qpTile + tok::qpGutter); }
 
-void Quickplay::layout()
+pos64 Quickplay::content_limit() const
 {
     fx content = section_top(2) + section_height(2) + tok::hubEdge;
-    scroll_.set_limit((pos64)content - content_bottom());
+    return (pos64)content - content_bottom();
+}
+
+void Quickplay::layout()
+{
+    scroll_.set_limit(content_limit());
     scroll_.set(scroll_.pos());
+}
+
+void Quickplay::set_bottom(bool front)
+{
+    pos64 top = 0, bottom = 0;
+    if (front && focus_span(top, bottom))
+        scroll_.fit(content_limit(), bottom - content_bottom(), top);
+    else
+        scroll_.fit(content_limit(), 0, INT64_MAX);
 }
 
 Rect Quickplay::panel() const { return {0, 0, px(tok::qpW), kPortraitH}; }
@@ -205,13 +219,14 @@ void Quickplay::render(Canvas& c, int64_t now, bool active, bool hide_focus)
     c.set_clip(keep);
 }
 
-void Quickplay::ensure_visible(int64_t now, int dur)
+bool Quickplay::focus_span(pos64& top, pos64& bottom) const
 {
     if (focus_ < 0 || focus_ >= count())
-        return;
+        return false;
     const QpTile& t = tiles_v_[focus_];
     fx side = fx_div(fx_int(px(tok::qpTile)), tok::u);
-    pos64 top = tile_top(focus_) - tok::focus_border, bottom = top + side + 2 * tok::focus_border;
+    top = tile_top(focus_) - tok::focus_border;
+    bottom = top + side + 2 * tok::focus_border;
     if (local(focus_) < 2) {
         if (t.section == 0 || (counts_[0] == 0 && t.section == 1)) {
             top = 0;
@@ -220,6 +235,14 @@ void Quickplay::ensure_visible(int64_t now, int dur)
             top = section_top(t.section) - fx_div(fx_int(asc), tok::u);
         }
     }
+    return true;
+}
+
+void Quickplay::ensure_visible(int64_t now, int dur)
+{
+    pos64 top = 0, bottom = 0;
+    if (!focus_span(top, bottom))
+        return;
     pos64 view = content_bottom();
     pos64 y = scroll_.target();
     if (bottom > y + view)

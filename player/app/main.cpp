@@ -2108,11 +2108,28 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             enter_hub(0);
             at = 2600;
             key(at, Ev::PowerHold);
-        } else if (what == "display") {
+        } else if (what == "display" || what == "settings" || what == "trip" || what == "liveon") {
             at = knob(1000, 4) + 120;
             key(at, Ev::KnobSelect);
             at += 1800;
             acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::NavBar, t); }});
+            std::vector<const char*> writes;
+            if (what == "trip" || what == "liveon")
+                writes.push_back("navBar=on\n");
+            if (what == "trip")
+                writes.push_back("navBar=off\n");
+            for (const char* w : writes) {
+                at += 500;
+                acts.push_back({at, [&app, w](int t) {
+                                    std::vector<std::string> kept, refused;
+                                    app.link_set(w, kept, refused, t);
+                                }});
+            }
+            if (what != "display") {
+                at += 500;
+                acts.push_back({at, [&app](int t) { app.back(t); }});
+                at += 1500;
+            }
         } else if (what == "home") {
             at = detail(1, "1") + 1000;
             slot(at, NavBar::Home, true);

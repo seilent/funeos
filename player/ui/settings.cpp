@@ -653,11 +653,12 @@ void SettingsPage::end_edit(bool revert, int64_t now)
 
 void SettingsPage::fit_bottom()
 {
-    scroll_.set_limit((pos64)content_h_ - view());
-    if (rows_.empty())
+    if (rows_.empty()) {
+        scroll_.set_limit((pos64)content_h_ - view());
         return;
+    }
     pos64 top = tops_[(size_t)focus_];
-    scroll_.set(std::clamp<pos64>(std::clamp<pos64>(scroll_.pos(), top + sz().settingsPitch - view(), top), 0, scroll_.limit()));
+    scroll_.fit((pos64)content_h_ - view(), top + sz().settingsPitch - view(), top);
     dirty_ = true;
 }
 

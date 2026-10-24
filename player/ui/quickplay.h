@@ -64,11 +64,7 @@ public:
     pos64 offset() const { return scroll_.pos(); }
     bool tracks(const QpTile& t, std::vector<uint32_t>& out) const;
     void ensure_visible(int64_t now, int ms);
-    void set_bottom(int64_t now)
-    {
-        layout();
-        ensure_visible(now, 0);
-    }
+    void set_bottom(bool front);
     const std::vector<Pin>& unresolved() const { return unresolved_; }
 
 private:
@@ -78,6 +74,8 @@ private:
     fx tile_x(int i) const;
     int local(int i) const;
     int hit(fx x, fx y) const;
+    pos64 content_limit() const;
+    bool focus_span(pos64& top, pos64& bottom) const;
     void layout();
     void clamp_focus_to_view();
     void wrap_hint();

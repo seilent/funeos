@@ -32,6 +32,7 @@ public:
     pos64 limit() const { return limit_; }
     pos64 pos() const { return pos_; }
     void set(pos64 p);
+    void fit(pos64 limit, pos64 lo, pos64 hi);
 
     void begin(fx finger);
     void drag(fx finger);
@@ -52,7 +53,7 @@ private:
     bool write(pos64 p);
     bool settle();
 
-    pos64 pos_ = 0, limit_ = 0, base_ = 0, reach_ = 0;
+    pos64 pos_ = 0, limit_ = 0, base_ = 0, reach_ = 0, rest_ = 0, fit_at_ = -1;
     bool dropping_ = false;
     pos64 start_pos_ = 0;
     fx start_finger_ = 0;

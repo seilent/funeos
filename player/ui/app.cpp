@@ -567,7 +567,7 @@ void App::move_focus(int to, int64_t now, bool animate)
 
 pos64 App::home_view() const
 {
-    return (pos64)watermark_floor() - tok::homeWatermarkGap - tok::homeFirstBaseline + tok::homePitch;
+    return (pos64)tok::homeWatermarkBaseline - tok::homeWatermarkGap - tok::homeFirstBaseline + tok::homePitch;
 }
 
 fx App::watermark_floor() const { return tok::homeWatermarkBaseline - (tok::canvasH - content_bottom()); }
@@ -2092,7 +2092,7 @@ void App::set_prefs(PrefStore* p)
     apply_eq();
     nav_.set_order(prefs().nav_order);
     if (started_ && nav_bottom() != content_bottom())
-        nav_layout(now_);
+        nav_layout();
 }
 
 void App::cap_jack(int64_t now)
@@ -2215,7 +2215,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
     if (!p.nav_bar)
         strip_.drop();
     if (nav_bottom() != content_bottom())
-        nav_layout(now);
+        nav_layout();
     if (p.nav_order != nav_order || p.nav_button != nav_button)
         full_redraw();
 }
@@ -9211,7 +9211,7 @@ void App::go_home(int64_t now)
     hub_.folder_root(now);
 }
 
-void App::nav_layout(int64_t now)
+void App::nav_layout()
 {
     fx b = nav_bottom();
     set_content_bottom(b);
@@ -9227,9 +9227,7 @@ void App::nav_layout(int64_t now)
     usb_dac_page_.eq_pane().list().set_bottom(b);
     wifi_page_.list().set_bottom(b);
     settings_.fit_bottom();
-    qp_.set_bottom(now);
-    home_limit();
-    home_into(now);
+    qp_.set_bottom(qp_front_);
     drawn_.clear();
     menu_stale_ = peek_stale_ = true;
     full_redraw();

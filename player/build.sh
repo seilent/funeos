@@ -900,7 +900,9 @@ nav_list=(home=home:navon qp=qp:1000:navon hub=hub:navon hub-songs=hub:songs:9:n
     playing=hub:songs:9:play:navon glyph-np=hub:songs:9:play:navon:navnp glyph-bt=hub:navon:navbt glyph-next=hub:navon:navnext
     glyph-shuffle=hub:navon:navshuffle glyph-search=hub:navon:navsearch glyph-settings=hub:navon:navsettings
     np=np:navon np-shown=navbar:1000:reveal:navon np-lyrics=navbar:1000:lyrics:navon
-    np-playing=navbar:1000:playing:navon np-queue=navbar:1000:queue:navon saver=saver:500:navon)
+    np-playing=navbar:1000:playing:navon np-queue=navbar:1000:queue:navon saver=saver:500:navon
+    home-settings=navbar:500:settings home-settings-on=navbar:500:settings:navon home-live-on=navbar:500:liveon
+    home-trip=navbar:500:trip)
 [[ $board != ap80 ]] && nav_list+=(bt=bt:500:phone:navon np-bt=navbar:1000:bt:navon)
 [[ $board == v1 ]] && nav_list+=(usbdac=usbdac:500:eq:navon)
 large_nav_list=()

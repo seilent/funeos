@@ -168,6 +168,16 @@ void Scroll::set(pos64 p)
     write(p);
 }
 
+void Scroll::fit(pos64 limit, pos64 lo, pos64 hi)
+{
+    pos64 at = target();
+    if (at != fit_at_)
+        rest_ = at;
+    set_limit(limit);
+    set(std::min(std::max(rest_, lo), hi));
+    fit_at_ = pos_;
+}
+
 void Scroll::stop()
 {
     fling_ = false;
@@ -179,6 +189,7 @@ void Scroll::begin(fx finger)
 {
     stop();
     settle();
+    fit_at_ = -1;
     start_pos_ = pos_;
     start_finger_ = finger;
 }
@@ -188,6 +199,7 @@ void Scroll::drag(fx finger) { write(start_pos_ - ((pos64)finger - start_finger_
 void Scroll::release(int64_t now, int64_t v_finger)
 {
     stop();
+    fit_at_ = -1;
     int64_t v = fling_velocity(v_finger);
     if (abs64(v) < tok::flingStop)
         return;
@@ -199,6 +211,7 @@ void Scroll::release(int64_t now, int64_t v_finger)
 void Scroll::animate(int64_t now, pos64 to, int ms, Curve c)
 {
     stop();
+    fit_at_ = -1;
     to = std::clamp<pos64>(to, 0, limit_);
     if (to == pos_ || ms <= 0) {
         pos_ = to;

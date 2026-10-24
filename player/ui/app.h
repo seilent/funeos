@@ -226,6 +226,7 @@ public:
     Over overlay() const { return over_; }
     bool overlay_moving() const { return over_ != Over::None && over_moving_; }
     int focus() const { return focus_; }
+    pos64 home_offset() const { return home_scroll_.pos(); }
     void select(int64_t now);
     void back(int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest = {},
@@ -726,7 +727,7 @@ private:
     void open_search_page(int64_t now);
     void bar_transport(Ev k, int64_t now);
     fx nav_bottom() const { return nav_on() ? NavBar::top() : tok::canvasH; }
-    void nav_layout(int64_t now);
+    void nav_layout();
     unsigned nav_set_of(bool home, bool qp, PageId id) const;
     unsigned nav_page_set() const;
     unsigned nav_next_set() const;

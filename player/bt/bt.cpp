@@ -232,7 +232,7 @@ void Bt::command(const BtCommand& c, int64_t now)
         core_.open_pcm(c.path);
         break;
     case BtCommand::Release:
-        core_.release_pcm(c.path);
+        core_.release_pcm(c.path, c.reopen);
         break;
     case BtCommand::ClientDelay:
         core_.client_delay(c.path, uint32_t(std::max(0, c.n)));

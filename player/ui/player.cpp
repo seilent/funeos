@@ -1014,6 +1014,8 @@ bool Player::tick(int64_t now)
                 live_frames_ = ev.delay;
                 continue;
             }
+            if (ev.type == fa::EngineEvent::LiveEnded)
+                live_ended_ = ev.token;
             session_.handle(ev);
             if (ev.type == fa::EngineEvent::Started) {
                 edge(PlayEdge::Started, ev.track, current_key() == ev.track ? position_ms() : 0);

@@ -3116,11 +3116,13 @@ void BtCore::open_pcm(const std::string& path)
     opens_[call(kBluealsa, path, "org.bluealsa.PCM1", "Open")] = path;
 }
 
-void BtCore::release_pcm(const std::string& path)
+void BtCore::release_pcm(const std::string& path, bool reopen)
 {
     if (BtPcm* c = pcm(path)) {
         c->opened = false;
-        c->released = c->running;
+        c->released = c->running && !reopen;
+        if (reopen)
+            pcm_ready(*c);
         dirty_ = true;
     }
 }

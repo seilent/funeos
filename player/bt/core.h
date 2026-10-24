@@ -171,7 +171,7 @@ public:
     void player(const std::string& method);
     void player_set(const std::string& prop, const std::string& value);
     void open_pcm(const std::string& path);
-    void release_pcm(const std::string& path);
+    void release_pcm(const std::string& path, bool reopen = false);
     void client_delay(const std::string& path, uint32_t tenth_ms);
     void track(const BtTrack& t);
     void on_remote(const std::string& method);

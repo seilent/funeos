@@ -883,6 +883,7 @@ void Engine::decode_loop()
     uint32_t live_carry = 0, live_cap = 0, live_target = 0;
     bool live_pace = false;
     bool live_end_pending = false;
+    uint32_t ended_token = 0;
     uint64_t ring_rate = 0;
     ReadAhead* ra = &ra_;
     std::unique_ptr<ReadAhead> spare;
@@ -935,6 +936,16 @@ void Engine::decode_loop()
             keys = std::move(*c.keys);
             delete c.keys;
         }
+    };
+    auto append = [&](DecodeCmd& c) {
+        if (keys.empty() && c.keys)
+            for (uint32_t i = 0; i < queue.size(); i++)
+                keys.push_back(i);
+        queue.insert(queue.end(), c.queue->begin(), c.queue->end());
+        if (c.keys)
+            keys.insert(keys.end(), c.keys->begin(), c.keys->end());
+        delete c.queue;
+        delete c.keys;
     };
     auto drop = [&](uint32_t lo, uint32_t hi, bool flush) {
         OutputCmd c{OutputCmd::Drop, lo, hi, flush, 0};
@@ -1094,6 +1105,7 @@ void Engine::decode_loop()
         ::close(live_fd);
         live_fd = -1;
         live_on_ = false;
+        ended_token = live_cur_.load();
         live_cur_ = 0;
         live_eof_ = true;
         out_w_.wake(WakeCmd);
@@ -1105,6 +1117,8 @@ void Engine::decode_loop()
         pending.on = false;
         reopen_cur = false;
         flush_all();
+        if (held)
+            held_track = UINT32_MAX;
         live_fd = int(c.index);
         fcntl(live_fd, F_SETFL, fcntl(live_fd, F_GETFL) | O_NONBLOCK);
         live_fd_ = live_fd;
@@ -1530,21 +1544,31 @@ void Engine::decode_loop()
                 }
                 continue;
             }
-            if (live_fd >= 0 && (c.type == DecodeCmd::Play || c.type == DecodeCmd::Hold)) {
+            if (live_fd >= 0 && c.type == DecodeCmd::Play) {
                 end_live();
                 flush_all();
                 EngineEvent ev;
                 ev.type = EngineEvent::LiveEnded;
                 ev.track = kLiveTrack;
+                ev.token = ended_token;
                 events_dec_.push(ev);
                 note_event();
+            }
+            if (live_fd >= 0 && c.type == DecodeCmd::Edit) {
+                take(c);
+                cur = c.index;
+                continue;
+            }
+            if (live_fd >= 0 && c.type == DecodeCmd::Extend) {
+                append(c);
+                continue;
             }
             if (c.type == DecodeCmd::Hold) {
                 if (!held) {
                     uint32_t pg = play_gen_.load();
                     Hist* h = pg >= floor_gen ? find_hist(pg) : nullptr;
                     Hist* g = find_hist(gen);
-                    held_track = h ? h->track : cur;
+                    held_track = h ? h->track : dec || pending.on || parked ? cur : UINT32_MAX;
                     held_frame = h ? position() : dec && g ? g->at : 0;
                     held_rate = h ? h->rate : dec && g ? g->rate : 0;
                     if (pending.on) {
@@ -1557,7 +1581,8 @@ void Engine::decode_loop()
                     prime_drop();
                     pending.on = false;
                     reopen_cur = false;
-                    flush_all();
+                    if (live_fd < 0)
+                        flush_all();
                     ra_.close_all();
                     if (spare)
                         spare->close_all();
@@ -1571,7 +1596,7 @@ void Engine::decode_loop()
                 if (held) {
                     held = false;
                     held_ = false;
-                    if (held_track < queue.size())
+                    if (live_fd < 0 && held_track < queue.size())
                         open_track(held_track, held_frame, held_rate, held_moved);
                 }
             } else if (held) {
@@ -1583,14 +1608,7 @@ void Engine::decode_loop()
                     held_rate = c.type == DecodeCmd::Play ? c.rate : 0;
                     held_moved = true;
                 } else if (c.type == DecodeCmd::Extend) {
-                    if (keys.empty() && c.keys)
-                        for (uint32_t i = 0; i < queue.size(); i++)
-                            keys.push_back(i);
-                    queue.insert(queue.end(), c.queue->begin(), c.queue->end());
-                    if (c.keys)
-                        keys.insert(keys.end(), c.keys->begin(), c.keys->end());
-                    delete c.queue;
-                    delete c.keys;
+                    append(c);
                 } else {
                     held_frame = c.frame;
                     held_rate = c.rate;
@@ -1641,14 +1659,7 @@ void Engine::decode_loop()
                     open_track(c.index + 1, 0, 0, true);
                 }
             } else if (c.type == DecodeCmd::Extend) {
-                if (keys.empty() && c.keys)
-                    for (uint32_t i = 0; i < queue.size(); i++)
-                        keys.push_back(i);
-                queue.insert(queue.end(), c.queue->begin(), c.queue->end());
-                if (c.keys)
-                    keys.insert(keys.end(), c.keys->begin(), c.keys->end());
-                delete c.queue;
-                delete c.keys;
+                append(c);
                 if (dec) {
                     if (next_path.empty() && !prime_job)
                         preload_next();
@@ -1730,6 +1741,7 @@ void Engine::decode_loop()
             EngineEvent ev;
             ev.type = EngineEvent::LiveEnded;
             ev.track = kLiveTrack;
+            ev.token = ended_token;
             events_dec_.push(ev);
             note_event();
             continue;

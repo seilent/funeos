@@ -40,7 +40,7 @@ void Session::feed(bool fresh, uint64_t frame, uint32_t rate)
 
 void Session::top_up()
 {
-    if (status_ == Status::Stopped || q_->empty())
+    if (status_ == Status::Stopped || q_->empty() || live_held())
         return;
     uint32_t ahead = eng_->queued_ahead();
     if (ahead >= kAhead / 2)
@@ -63,8 +63,21 @@ void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rat
 {
     if (!q_->select_slot(slot))
         return;
-    yielded_ = false;
     fails_ = 0;
+    if (paused && live_held()) {
+        status_ = Status::Paused;
+        cur_key_ = q_->key(q_->row_at(slot));
+        expecting_ = false;
+        pos_valid_ = false;
+        start_pos_ = frame;
+        start_pos_rate_ = rate;
+        yielded_ = true;
+        return;
+    }
+    if (!paused)
+        if (uint32_t owner = eng_->live_owner())
+            took_live_ = owner;
+    yielded_ = false;
     if (paused && !eng_->paused())
         eng_->pause();
     status_ = paused ? Status::Paused : Status::Playing;
@@ -83,14 +96,16 @@ void Session::pause()
 
 void Session::yield()
 {
-    if (status_ == Status::Stopped || yielded_)
+    if (yielded_)
+        return;
+    yielded_ = true;
+    if (status_ == Status::Stopped)
         return;
     start_pos_ = position();
     start_pos_rate_ = position_rate();
     pos_valid_ = false;
     expecting_ = false;
     status_ = Status::Paused;
-    yielded_ = true;
 }
 
 void Session::resume()
@@ -152,7 +167,7 @@ void Session::seek(uint64_t frame, uint32_t rate)
         return;
     start_pos_ = frame;
     start_pos_rate_ = rate;
-    if (yielded_)
+    if (live_held())
         return;
     eng_->seek_key(frame, cur_key_, rate);
     pos_valid_ = false;
@@ -160,7 +175,7 @@ void Session::seek(uint64_t frame, uint32_t rate)
 
 void Session::requeue()
 {
-    if (status_ == Status::Stopped || yielded_)
+    if (status_ == Status::Stopped || live_held())
         return;
     if (q_->empty()) {
         stop_all();
@@ -174,7 +189,9 @@ void Session::requeue()
 
 void Session::regain()
 {
-    if (status_ == Status::Paused && !yielded_ && !q_->empty())
+    if (live_held())
+        return;
+    if (status_ == Status::Paused && !q_->empty())
         play_slot(q_->current_slot(), position(), true, position_rate());
     else
         requeue();
@@ -182,7 +199,8 @@ void Session::regain()
 
 void Session::stop_all()
 {
-    eng_->play({}, 0);
+    if (!live_held())
+        eng_->play({}, 0);
     status_ = Status::Stopped;
     yielded_ = false;
     expecting_ = false;

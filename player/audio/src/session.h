@@ -26,6 +26,7 @@ public:
     void set_gapless(std::function<bool(uint32_t, uint32_t)> f) { gapless_ = std::move(f); }
     void yield();
     bool yielded() const { return yielded_; }
+    uint32_t took_live() const { return took_live_; }
     void handle(const EngineEvent& ev);
     void restore(const PlayState& st, bool paused);
     PlayState snapshot() const;
@@ -40,6 +41,7 @@ private:
     void feed(bool fresh, uint64_t frame, uint32_t rate = 0);
     void top_up();
     void stop_all();
+    bool live_held() const { return yielded_ || eng_->live_owner() != 0; }
     QueueEntry entry(uint32_t row, int64_t prev = -1) const
     {
         QueueEntry e(q_->path(row), gain_ ? gain_(row) : 0);
@@ -64,6 +66,7 @@ private:
     uint32_t stream_rate_ = 0;
     uint32_t fails_ = 0;
     uint32_t first_fail_ = 0;
+    uint32_t took_live_ = 0;
 };
 
 }

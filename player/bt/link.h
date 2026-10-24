@@ -2,6 +2,8 @@
 #include <cstdint>
 #include <set>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "../audio/src/engine.h"
 #include "../audio/src/pipesink.h"
@@ -18,6 +20,9 @@ constexpr uint32_t kBtDelayStep = 50;
 constexpr int64_t kBtAbsHoldMs = 1000;
 constexpr int kBtAbsHoldSteps = 24;
 constexpr int64_t kBtAbsPollMs = 250;
+constexpr int kBtReopens = 3;
+constexpr int64_t kBtReopenWindowMs = 30000;
+constexpr int64_t kBtBusyRetryMs[] = {100, 300, 1000};
 
 class BtLink {
 public:
@@ -50,7 +55,9 @@ private:
     void hold_output(int64_t now, const char* why);
     void route(bool alt, int64_t now, const char* why);
     void route_back(int64_t now, const char* why, bool quiet = false);
-    void end_live(bool pause_phone, const char* why, int64_t now);
+    void end_live(bool pause_phone, const char* why, int64_t now, bool reopen = false);
+    void engine_ended(int64_t now);
+    bool pcm_running(const std::string& path) const;
     bool headset_absolute() const;
     int32_t gain(int64_t now) const;
     void update_audio(int64_t now);
@@ -69,8 +76,10 @@ private:
     Input* in_;
     BtModel m_;
     std::set<std::string> connected_;
-    std::string live_path_, src_path_, reattach_path_, skipped_path_;
-    int64_t reattach_until_ = -1, abs_hold_until_ = -1, paused_at_ = -1;
+    std::string live_path_, src_path_, reattach_path_, skipped_path_, reopen_path_;
+    int64_t reattach_until_ = -1, abs_hold_until_ = -1, paused_at_ = -1, retry_at_ = -1;
+    int retries_ = 0;
+    std::vector<std::pair<std::string, int64_t>> reopens_;
     bool abs_pending_ = false, held_ = false;
     uint32_t abs_frames_ = 0;
     uint32_t live_rate_ = 0, sent_delay_ = UINT32_MAX, pcm_delay_ = 0;

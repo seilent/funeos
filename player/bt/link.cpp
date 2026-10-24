@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <unistd.h>
 
 #include "../core/input.h"
@@ -122,7 +123,7 @@ void BtLink::route_back(int64_t now, const char* why, bool quiet)
         printf("funeos: bluetooth sink lost, output back to headphones\n");
 }
 
-void BtLink::end_live(bool pause_phone, const char* why, int64_t now)
+void BtLink::end_live(bool pause_phone, const char* why, int64_t now, bool reopen)
 {
     if (live_path_.empty())
         return;
@@ -136,12 +137,52 @@ void BtLink::end_live(bool pause_phone, const char* why, int64_t now)
     }
     c.type = BtCommand::Release;
     c.path = live_path_;
+    c.reopen = reopen;
     bt_->post(c);
     if (live_ctl_ >= 0)
         ::close(live_ctl_);
     live_ctl_ = -1;
     live_path_.clear();
     sent_delay_ = UINT32_MAX;
+}
+
+bool BtLink::pcm_running(const std::string& path) const
+{
+    for (auto& c : m_.pcms)
+        if (c.path == path)
+            return c.running;
+    return false;
+}
+
+void BtLink::engine_ended(int64_t now)
+{
+    std::string phone = live_path_;
+    for (auto& c : m_.pcms)
+        if (c.path == live_path_ && !c.device.empty())
+            phone = c.device;
+    bool playing = false;
+    for (auto& p : m_.players)
+        playing = playing || (p.device == phone && p.status == "playing");
+    bool taken = (player_ && player_->live_taken(live_token_)) || engine_->live_owner() != 0;
+    if (!m_.live || taken || !(pcm_running(live_path_) || playing)) {
+        end_live(true, "engine ended the stream (eof or another source)", now);
+        return;
+    }
+    int n = 0;
+    for (size_t i = 0; i < reopens_.size();)
+        if (now - reopens_[i].second >= kBtReopenWindowMs)
+            reopens_.erase(reopens_.begin() + long(i));
+        else
+            n += reopens_[i++].first == phone;
+    if (n >= kBtReopens) {
+        end_live(true, "engine ended the stream, reopen limit", now);
+        return;
+    }
+    reopens_.emplace_back(phone, now);
+    reopen_path_ = live_path_;
+    retries_ = 0;
+    retry_at_ = -1;
+    end_live(false, "engine ended the stream, reopen", now, true);
 }
 
 void BtLink::on_model(const BtModel& m, int64_t)
@@ -217,6 +258,10 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             live_path_ = e.path;
             live_rate_ = e.rate;
             live_seen_ = false;
+            if (e.path == reopen_path_) {
+                reopen_path_.clear();
+                retry_at_ = -1;
+            }
             update_audio(now);
             fa::LiveParams lp;
             if (live_rate_)
@@ -266,7 +311,26 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         ::close(e.ctl_fd);
         break;
     case BtEvent::OpenFailed:
+        if (e.path == reopen_path_ && e.value == "org.freedesktop.DBus.Error.LimitsExceeded" &&
+            retries_ < int(std::size(kBtBusyRetryMs))) {
+            retry_at_ = now + kBtBusyRetryMs[retries_++];
+            log_info("funeos: bluetooth open busy at %lld ms, %s, retry at %lld ms\n", (long long)now, e.path.c_str(),
+                     (long long)retry_at_);
+            break;
+        }
         printf("funeos: bluetooth open failed at %lld ms, %s: %s\n", (long long)now, e.path.c_str(), e.value.c_str());
+        if (e.path == reopen_path_) {
+            reopen_path_.clear();
+            retry_at_ = -1;
+            c.type = BtCommand::Player;
+            c.value = "Pause";
+            bt_->post(c);
+            paused_at_ = now;
+            c = BtCommand();
+            c.type = BtCommand::Release;
+            c.path = e.path;
+            bt_->post(c);
+        }
         break;
     case BtEvent::Closed:
         if (e.path == live_path_) {
@@ -384,9 +448,11 @@ int64_t BtLink::next_at(int64_t now) const
     };
     take(reattach_until_);
     take(abs_hold_until_);
+    take(retry_at_);
     if (abs_pending_ && !src_path_.empty() && pipe_)
         take(now + kBtAbsPollMs);
-    if (player_ && !live_path_.empty() && player_->live_delay(live_token_) != UINT32_MAX)
+    if (player_ && !live_path_.empty() &&
+        (player_->live_delay(live_token_) != UINT32_MAX || player_->live_ended(live_token_)))
         take(now);
     return at;
 }
@@ -419,8 +485,19 @@ void BtLink::poll(int64_t now)
     if (!live_path_.empty() && engine_) {
         if (engine_->live_owner() == live_token_)
             live_seen_ = true;
-        else if (live_seen_)
-            end_live(true, "engine ended the stream (eof or another source)", now);
+        else if (live_seen_ || (player_ && player_->live_ended(live_token_)))
+            engine_ended(now);
+    }
+    if (retry_at_ >= 0 && now >= retry_at_) {
+        retry_at_ = -1;
+        if (m_.live && pcm_running(reopen_path_)) {
+            BtCommand c;
+            c.type = BtCommand::Open;
+            c.path = reopen_path_;
+            bt_->post(c);
+        } else {
+            reopen_path_.clear();
+        }
     }
     update_audio(now);
     if (!player_)

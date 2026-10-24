@@ -333,7 +333,7 @@ void SettingsPage::build(int64_t now, Key keep)
         row(Key::WhenIdle, "when idle", prefs_.when_idle == WhenIdle::Sleep ? "sleep" : "power off", false);
     if (*board::kAxpReg && info_.charge)
         row(Key::ChargeLimit, "charge limit", prefs_.charge_limit ? "4.20 v" : "off", false);
-    row(Key::LockKnob, "lock knob", prefs_.lock_knob ? "on" : "off", false);
+    row(Key::LockKnob, "lock volume", prefs_.lock_knob ? "on" : "off", false);
     row(Key::OffKeys, "screen off keys", kOffKeyNames[(int)prefs_.off_keys], false);
     row(Key::Remote, "in-line remote", prefs_.remote ? "on" : "off", false);
     if (!board::kHasNav && board::kKeyPlay >= 0)

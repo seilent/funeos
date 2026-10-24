@@ -138,7 +138,7 @@ Hidizs AP80:
 
 | Input | Action |
 |---|---|
-| Knob turn | Move focus. Volume on now playing and with the screen off (Settings > Power > Lock knob) |
+| Knob turn | Move focus. Volume on now playing and with the screen off (Settings > Power > Lock volume) |
 | Knob press | Select. Lyrics mode on and off on now playing |
 | Knob double press | Back. Closes menus, the volume overlay and lyrics mode, ends a settings or EQ edit |
 | Knob hold | Screen off |
@@ -153,7 +153,7 @@ Hidizs AP80:
 With a phone connected, the Bluetooth page closes only on play or the page title held 2 s, on both devices.
 The USB DAC page does the same with a host connected.
 
-Volume with the screen off (Settings > Power > Lock knob). Settings > Power > Play key is AP80 only.
+Volume with the screen off (Settings > Power > Lock volume). Settings > Power > Play key is AP80 only.
 
 ## To Do
 

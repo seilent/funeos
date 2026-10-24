@@ -898,7 +898,7 @@ void Engine::output_loop()
         }
         if (vol_target >= 0)
             vol_cur = std::min(vol_cur, vol_target);
-        if (last_dop != dop && std::max(vol_target, vol_cur) > fd::board::kDopCapVolume) {
+        if (dop_cap_ && last_dop != dop && std::max(vol_target, vol_cur) > fd::board::kDopCapVolume) {
             vol_cur = std::min(vol_cur, fd::board::kDopCapVolume);
             if (vol_target > fd::board::kDopCapVolume) {
                 vol_target = fd::board::kDopCapVolume;

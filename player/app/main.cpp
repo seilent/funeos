@@ -4161,6 +4161,10 @@ int main(int argc, char** argv)
         route = std::make_unique<fa::RouteSink>(sink.get(), &bt_pipe);
         mixer = std::make_unique<fa::AlsaMixer>(0);
         engine = fa::board_engine(route.get(), mixer->ok() ? mixer.get() : nullptr);
+        if (engine && access((dev_dir + "/nodopcap").c_str(), F_OK) == 0) {
+            engine->set_dop_cap(false);
+            log_info("funeos: dop volume cap off (dev/nodopcap)\n");
+        }
         if (!engine) {
             fprintf(stderr, "funeos: no audio output on %s\n", board::kName);
         } else if (!engine->start(10)) {

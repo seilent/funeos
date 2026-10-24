@@ -61,6 +61,7 @@ constexpr VolumeLaw kVolumeLaw = VolumeLaw::Attenuation;
 constexpr bool kVolumeCurve = false;
 constexpr int kVolumeFloorDb2 = 0;
 constexpr int kDopCapVolume = 120;
+constexpr bool kDopCap = true;
 constexpr bool kPcmCleared = true;
 constexpr bool kUsbCleared = true;
 constexpr int kOutputPortPcm = 2;

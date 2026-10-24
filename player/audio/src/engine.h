@@ -120,6 +120,7 @@ public:
     ~Engine();
 
     void set_silent(bool on) { silent_ = on; }
+    void set_dop_cap(bool on) { dop_cap_ = on; }
     void set_tap(bool on) { tap_ = on; }
     void set_dop(bool on) { dop_ = on && fd::board::kDop; }
     void set_crossfade(uint32_t ms) { xfade_ms_ = ms; }
@@ -312,6 +313,7 @@ private:
     bool started_ = false;
     bool rt_ = false;
     bool silent_ = false;
+    bool dop_cap_ = fd::board::kDopCap;
     std::atomic<bool> tap_{false};
     std::atomic<bool> dop_{false};
     size_t rt_bytes_ = 0;

@@ -37,6 +37,14 @@ bool avrcp_name(const char* name)
     return n > 8 && !strcmp(name + n - 8, " (AVRCP)");
 }
 
+bool key_dev(const char* name)
+{
+    for (const char* k : board::kInputKeyDevs)
+        if (!strcmp(name, k))
+            return true;
+    return *board::kInputAdcKeys && !strcmp(name, board::kInputAdcKeys);
+}
+
 static_assert(sizeof(input_event) == 2 * sizeof(long) + 8, "input_event must match the kernel layout");
 
 }
@@ -81,7 +89,7 @@ void Input::open_all(bool log_touch)
         int kind = DevOther;
         if (strstr(name, board::kInputTouch))
             kind = DevTouch;
-        else if (!strcmp(name, board::kInputKeys) || (*board::kInputAdcKeys && !strcmp(name, board::kInputAdcKeys)))
+        else if (key_dev(name))
             kind = DevKeys;
         else if (*board::kInputRing && !strcmp(name, board::kInputRing))
             kind = DevRing;

@@ -39,7 +39,7 @@
 #include "../link/server.h"
 #include "../net/net.h"
 #include "../net/wifi.h"
-#ifdef FD_BOARD_V1
+#if FD_NET
 #include "../sig/sig.h"
 #include "../svc/install.h"
 #include "../svc/manager.h"
@@ -84,10 +84,14 @@ constexpr int64_t kShotNovWall = 1794405060;
 constexpr uint64_t kArtistCap = 128ull << 20;
 std::atomic<bool> shot_fit_go{false};
 
-#ifdef FD_BOARD_V1
+static_assert(board::kHasWifi == bool(FD_NET));
+#if FD_NET
+static_assert(std::string_view(board::kName) != "v1" || board::kSvcBoard == svcproto::val::BOARD::v1);
+static_assert(std::string_view(board::kName) != "r1" || board::kSvcBoard == svcproto::val::BOARD::r1);
+
 struct SvcSigned : SvcVerifier {
     explicit SvcSigned(const std::string& dir)
-        : in(dir, SvcImage{svcproto::val::BOARD::v1, sig::running_seq(), sig::test_image(), 0}) { }
+        : in(dir, SvcImage{board::kSvcBoard, sig::running_seq(), sig::test_image(), 0}) { }
     bool open(const std::string& id, SvcVerified& out, std::string& why) override
     {
         return in.open(id, out.fd, out.manifest, why);
@@ -4412,7 +4416,7 @@ int main(int argc, char** argv)
         else
             bt.reset();
     }
-#ifdef FD_BOARD_V1
+#if FD_NET
     NetClock net_clock;
     std::unique_ptr<NetService> net;
 #endif
@@ -4425,7 +4429,7 @@ int main(int argc, char** argv)
         wo.txt = env("FUNEOS_WIFI_TXT", wo.txt.c_str());
     }
     free(real_dev);
-#ifdef FD_BOARD_V1
+#if FD_NET
     net_clock.set_zone(playlog.has_zone(), playlog.zone_s());
     NetOptions no;
     no.clock = &net_clock;
@@ -4450,7 +4454,7 @@ int main(int argc, char** argv)
             wifi.reset();
         }
     }
-#ifdef FD_BOARD_V1
+#if FD_NET
     if (net && wifi)
         net->set_wifi(wifi.get());
     SvcSigned svc_signed(dirs.data + "/svc");
@@ -4467,7 +4471,7 @@ int main(int argc, char** argv)
         svo.verifier = &svc_signed;
         svo.image = FUNEOS_VERSION;
         svo.image_seq = sig::running_seq();
-        svo.board = svcproto::val::BOARD::v1;
+        svo.board = board::kSvcBoard;
         if (net)
             svo.net_hold = [n = net.get()](bool on) { n->hold(kNetHoldSvc, on); };
         svo.on_tracks = [&player](const std::string&, const std::vector<TrackView>& views) {
@@ -4542,7 +4546,7 @@ int main(int argc, char** argv)
     int64_t start_ms = t0 / 1000000;
     App app(fonts, tiles);
     app.set_player(&player);
-#ifdef FD_BOARD_V1
+#if FD_NET
     svc_app = &app;
 #endif
     app.set_marks(&marks);
@@ -4701,7 +4705,7 @@ int main(int argc, char** argv)
         prefs.flush();
         app.eq_store().flush();
         marks.flush();
-#ifdef FD_BOARD_V1
+#if FD_NET
         if (svc)
             svc->shutdown(1000);
 #endif
@@ -4778,7 +4782,7 @@ int main(int argc, char** argv)
             limit(light_at);
         if (sys)
             limit(sys->next_at());
-#ifdef FD_BOARD_V1
+#if FD_NET
         if (svc)
             limit(svc->next_at(nms));
 #endif
@@ -4815,7 +4819,7 @@ int main(int argc, char** argv)
                         write_atomic(dirs.run + "/funeos.fb", copy.pix.data(), copy.pix.size() * sizeof(Pix), "",
                                      0600);
                     } else if (si.ssi_signo == SIGHUP) {
-#ifdef FD_BOARD_V1
+#if FD_NET
                         if (net)
                             net->reload();
 #endif
@@ -4825,7 +4829,7 @@ int main(int argc, char** argv)
                     } else if (si.ssi_signo == SIGCHLD) {
                         if (sys)
                             sys->on_child();
-#ifdef FD_BOARD_V1
+#if FD_NET
                         if (svc)
                             svc->on_child();
 #endif
@@ -4852,7 +4856,7 @@ int main(int argc, char** argv)
                 uint64_t x;
                 if (read(hfd, &x, sizeof x) > 0) {
                     mk.heartbeat(nms);
-#ifdef FD_BOARD_V1
+#if FD_NET
                     net_clock.set_zone(playlog.has_zone(), playlog.zone_s());
                     if (svc)
                         svc->set_clock(net_clock.tls_now() * 1000, (uint8_t)net_clock.source(),
@@ -4939,7 +4943,7 @@ int main(int argc, char** argv)
                     else
                         app.file_read(fr);
                 companion.art_done(nms);
-#ifdef FD_BOARD_V1
+#if FD_NET
             } else if (svc && svc->owns(fd)) {
 #endif
             } else if (sys && fd == sys->fd()) {
@@ -5072,7 +5076,7 @@ int main(int argc, char** argv)
         }
         if (sys) {
             sys->tick(nms);
-#ifdef FD_BOARD_V1
+#if FD_NET
             if (svc) {
                 svc->card_ready(sys->sd_state() == SdState::Mounted);
                 bool up = net && net->link_up() && !net->netoff();
@@ -5262,7 +5266,7 @@ int main(int argc, char** argv)
     if (!powered_off) {
         if (sys)
             sys->mtp_quit(1000);
-#ifdef FD_BOARD_V1
+#if FD_NET
         if (svc)
             svc->shutdown(1000);
 #endif
@@ -5276,7 +5280,7 @@ int main(int argc, char** argv)
         marks.flush();
         persist.stop();
     }
-#ifdef FD_BOARD_V1
+#if FD_NET
     if (net) {
         net->set_wifi(nullptr);
         net->stop();

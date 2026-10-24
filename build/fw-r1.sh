@@ -35,7 +35,9 @@ fi
 shared=(usr/bin/funeos.sh etc/init.d/S35_funeos_data etc/init.d/S92_03_start_music_player
     usr/libexec/funeos-bt/funeos-bt etc/funeos-bt/main.conf.in etc/funeos-bt/system.conf
     etc/funeos-bt/system.d/bluetooth.conf etc/funeos-bt/system.d/org.bluealsa.conf)
-fromv1=(etc/init.d/adb/S440adb)
+fromv1=(etc/init.d/adb/S440adb usr/libexec/funeos-wifi/funeos-wifi usr/libexec/funeos-wifi/udhcpc.script)
+nvram=lib/firmware/wifi_bcm/nvram_ap6212a.txt
+coex=(btc_mode=1 btc_params8=0x4e20 btc_params1=0x7530)
 
 die() {
     echo "fw-r1: $*" >&2
@@ -279,7 +281,8 @@ player_files() {
     local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} id
     local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/OFL.txt")
     for f in "$o/mips/funeos" "$o/mips/funeos-fbmsg" "$o/mips/funeos-fatck" "$o/mips/funeos-syncfs" \
-        "$o/mips/funeos-fwsig" "$o/seq" "${fonts[@]}"; do
+        "$o/mips/funeos-fwsig" "$o/seq" "${fonts[@]}" \
+        "$o/ca/ca.der" "$o/ca/ca.idx"; do
         [[ -f $f ]] || die "no $f, run BOARD=r1 player/build.sh mips"
     done
     release_keys "$o"
@@ -296,6 +299,7 @@ player_files() {
     install -D -m 775 -t "$g/usr/bin" "$o/mips/funeos" "$o/mips/funeos-fbmsg" "$o/mips/funeos-fatck" \
         "$o/mips/funeos-syncfs" "$o/mips/funeos-fwsig"
     install -D -m 664 -t "$g/usr/share/funeos/fonts" "${fonts[@]}"
+    install -D -m 664 -t "$g/usr/share/funeos" "$o/ca/ca.der" "$o/ca/ca.idx"
     install -D -m 664 -t "$g/usr/share/doc/funeos" "$repo/LICENSE" "$repo/THIRD_PARTY.md"
     mkdir -p "$g/etc/funeos"
     "$repo/build/vfatopts.sh" r1 > "$g/etc/funeos/vfat.opts"
@@ -311,6 +315,11 @@ player_files() {
     for d in "$o/licenses" "$o/audio/r1/licenses" "$bt/licenses" "$mtp/licenses"; do
         compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
         install -D -m 664 -t "$g/usr/share/doc/funeos/licenses" "$d"/*.txt
+    done
+    [[ -f $u/rootfs/$nvram ]] || die "no stock $nvram"
+    install -D -m 664 "$u/rootfs/$nvram" "$g/$nvram"
+    for f in "${coex[@]}"; do
+        grep -q "^${f%%=*}=" "$g/$nvram" || printf '%s\r\n' "$f" >> "$g/$nvram"
     done
 }
 
@@ -528,7 +537,8 @@ cmd_verify() {
         die "another S92 script"
     for p in usr/bin/adbon etc/init.d/adb/S440adb sbin/adbserver.sh usr/bin/adbd usr/bin/bootmode.sh usr/bin/funeos \
         usr/bin/funeos-fbmsg usr/bin/funeos-fatck usr/bin/funeos-syncfs usr/bin/funeos-fwsig bin/kill sbin/reboot \
-        sbin/poweroff usr/bin/tail usr/bin/umtprd; do
+        sbin/poweroff usr/bin/tail usr/bin/umtprd usr/libexec/funeos-wifi/funeos-wifi \
+        usr/libexec/funeos-wifi/udhcpc.script; do
         sudo -n test -x "$t/rn/$p" || die "$p not executable in the image"
     done
     id=$(mtp_id)
@@ -548,6 +558,11 @@ cmd_verify() {
             die "the card mount options $mo do not carry gid=$id, fmask=0007 and dmask=0007"
     done
     echo "fw-r1: S92 starts funeos.sh, the launcher runs adbon first, adb and recovery tools in place"
+    for f in "${coex[@]}"; do
+        [[ $(sudo -n grep -c "^${f%%=*}=" "$t/rn/$nvram") == 1 ]] && sudo -n grep -qx "$f"$'\r' "$t/rn/$nvram" ||
+            die "$nvram does not hold exactly one $f"
+    done
+    echo "fw-r1: $nvram holds ${coex[*]}"
     if [[ -d $dir/kgen ]]; then
         while IFS=$'\t' read -r set module vendor file src; do
             [[ $vendor != - ]] || continue

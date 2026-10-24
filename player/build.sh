@@ -6,12 +6,13 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/.." && pwd)
 cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 board=${BOARD:-ap80}
+net=0
 case $board in
-    ap80) board_flags=() bdw=360 tokens=$here/ui/tokens.txt out=${FUNEOS_PLAYER_OUT:-$here/out}
+    ap80) net=0 board_flags=(-DFD_NET=0) bdw=360 tokens=$here/ui/tokens.txt out=${FUNEOS_PLAYER_OUT:-$here/out}
         stock_root=$repo/work/stock/rootfs ;;
-    v1) board_flags=(-DFD_BOARD_V1) bdw=240 tokens=$here/ui/tokens-v1.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/v1
+    v1) net=1 board_flags=(-DFD_BOARD_V1 -DFD_NET=1) bdw=240 tokens=$here/ui/tokens-v1.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/v1
         stock_root=$repo/work/tempotec-v1/rootfs ;;
-    r1) board_flags=(-DFD_BOARD_R1) bdw=480 tokens=$here/ui/tokens-r1.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/r1
+    r1) net=1 board_flags=(-DFD_BOARD_R1 -DFD_NET=1) bdw=480 tokens=$here/ui/tokens-r1.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/r1
         stock_root=$repo/work/hiby-r1/rootfs ;;
     *) echo "build.sh: BOARD $board, want ap80, v1 or r1" >&2; exit 2 ;;
 esac
@@ -77,8 +78,6 @@ mbt_sha=a7e8bcbec0e6f761b4af24f25677626b35f762f68eef79c08677a363212d11f6
 mpl_url=https://www.mozilla.org/media/MPL/2.0/index.txt
 mpl_sha=3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04
 mbt_dir=$cache/src/mbedtls-$mbt_ver
-net=0
-[[ $board == v1 ]] && net=1
 gcm_large=${FUNEOS_GCM_LARGE:-1}
 [[ $gcm_large == 0 || $gcm_large == 1 ]] || { echo "build.sh: FUNEOS_GCM_LARGE $gcm_large, want 0 or 1" >&2; exit 2; }
 build_utc=${FUNEOS_BUILD_UTC:-$(git -C "$repo" log -1 --format=%ct 2>/dev/null || true)}
@@ -775,7 +774,8 @@ wifi_list=(wifi:500:row wifi:500:starting wifi:500:scanning wifi:500:none wifi:5
     settings:500:editkey:whenidle:2 settings:1200:pivot:3:chargeon settings:500:editkey:chargelimit
     nav:500:power:sleepflag settings:500:editkey:usbmode:1 settings:500:editkey:usbmodemtp
     note:500:13 "${wifi_list[@]}")
-[[ $board == r1 ]] && shot_list+=(settings:500:editkey:led settings:500:editkey:dsdoutput settings:500:editkey:size settings:500:editkey:size:1)
+[[ $board == r1 ]] && shot_list+=(settings:500:editkey:led settings:500:editkey:dsdoutput settings:500:editkey:size
+    settings:500:editkey:size:1 "${wifi_list[@]}")
 
 rate_list=(settings:500:rate:44100:pcm settings:500:rate:352800:dop settings:500:rate:705600:dop settings:500:rate:384000:pcm
     settings:500:rate:768000:pcm settings:500:rate:705600:dop:unf settings:500:rate:44100:pcm:unf)
@@ -815,15 +815,16 @@ shot_list+=("${ringpress_list[@]}")
 rowpress_list=()
 rowpress_items=(hubsongs hubsongsend hubalbums hubletter artistsongs artistart album queue playlists history favorites btphone
     bthead btarc btpulse home quickplay jump)
-[[ $board == v1 ]] && rowpress_items+=(wifi)
+[[ $board == v1 || $board == r1 ]] && rowpress_items+=(wifi)
 for r in "${rowpress_items[@]}"; do
     for ph in down held tap up; do rowpress_list+=("rowpress:0:$r:$ph"); done
 done
 shot_list+=("${rowpress_list[@]}")
 pd_items=(bt sleep dim bright prev play next track)
 [[ $board == v1 ]] && pd_items+=(wifi gain)
+[[ $board == r1 ]] && pd_items+=(wifi)
 pd_list=(pulldown:100 pulldown:500 pulldown:500:home pulldown:500:bt pulldown:500:sleep)
-[[ $board == v1 ]] && pd_list+=(pulldown:500:wifi)
+[[ $board == v1 || $board == r1 ]] && pd_list+=(pulldown:500:wifi)
 for r in "${pd_items[@]}"; do pd_list+=("pulldown:500:press:$r"); done
 shot_list+=("${pd_list[@]}")
 usbdac_list=(usbdac:500:host:none usbdac:500:host:connected usbdac:500:host:active usbdac:500:host:active:384000

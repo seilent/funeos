@@ -64,7 +64,8 @@ BOOT = {
 OVERLAYS = {"v1": "overlay-v1", "r1": "overlay-r1", "kernel": "kernel/rootfs"}
 REPLACED_OK = {
     "v1": {"lib/firmware/wifi_bcm/nvram_ap6212a.txt", "module_driver/leds_sgm31324_add.sh", "etc/init.d/adb/S440adb"},
-    "r1": {"etc/logo.jpeg", "module_driver/lcd_lg35583.sh", "etc/init.d/adb/S440adb"},
+    "r1": {"etc/logo.jpeg", "module_driver/lcd_lg35583.sh", "etc/init.d/adb/S440adb",
+           "lib/firmware/wifi_bcm/nvram_ap6212a.txt"},
 }
 NAMED_OK = {
     "player": {

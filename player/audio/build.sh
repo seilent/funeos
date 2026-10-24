@@ -7,9 +7,9 @@ cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 what=${1:-all}
 board=${BOARD:-ap80}
 case $board in
-    ap80) board_flags=() out=${2:-$here/out} ;;
-    v1) board_flags=(-DFD_BOARD_V1) out=${2:-$here/out}/v1 ;;
-    r1) board_flags=(-DFD_BOARD_R1) out=${2:-$here/out}/r1 ;;
+    ap80) board_flags=(-DFD_NET=0) out=${2:-$here/out} ;;
+    v1) board_flags=(-DFD_BOARD_V1 -DFD_NET=1) out=${2:-$here/out}/v1 ;;
+    r1) board_flags=(-DFD_BOARD_R1 -DFD_NET=1) out=${2:-$here/out}/r1 ;;
     *) echo "build.sh: BOARD $board, want ap80, v1 or r1" >&2; exit 2 ;;
 esac
 

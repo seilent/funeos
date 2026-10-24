@@ -9,6 +9,7 @@
 namespace fd::board {
 
 constexpr const char* kName = "r1";
+constexpr uint8_t kSvcBoard = 2;
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 800;
@@ -56,7 +57,7 @@ constexpr bool kNpMoveFast = true;
 constexpr bool kPanNearMove = true;
 constexpr bool kHasNav = false;
 constexpr bool kHasSize = true;
-constexpr bool kHasWifi = false;
+constexpr bool kHasWifi = true;
 constexpr bool kSleep = false;
 constexpr bool kLdacSink = true;
 constexpr unsigned kNumidMute = 0, kNumidPort = 0, kNumidFilter = 0;

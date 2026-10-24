@@ -23,13 +23,21 @@ cc=gcc
 cpu=()
 case $target in
     host) [[ -z $cfg ]] || skip=tc ;;
+    a64)
+        [[ ${BOARD:-} == a105 ]] || { echo "busybox.sh: target a64 is for BOARD=a105" >&2; exit 2; }
+        . "$repo/build/pkg/pkg.sh"
+        tc_vars a64
+        cc=$cache/$tc_name/bin/$tc_host-gcc
+        cpu=("${tc_cpu[@]}")
+        dst=$cache/busybox-a105-a64-$bb_ver
+        ;;
     mips)
         [[ -n $cfg ]] || { echo "busybox.sh: target mips is for BOARD=v1 or r1" >&2; exit 2; }
         . "$repo/build/pkg/pkg.sh"
         cpu=("${tc_cpu[@]}")
         dst=$cache/busybox-x1600-mips-$bb_ver
         ;;
-    *) echo "busybox.sh: target $target, want host or mips" >&2; exit 2 ;;
+    *) echo "busybox.sh: target $target, want host, a64 or mips" >&2; exit 2 ;;
 esac
 bb_url=https://busybox.net/downloads/busybox-${bb_ver}.tar.bz2
 src=$cache/src/${dst##*/}
@@ -139,7 +147,7 @@ if [[ $target == host ]]; then
     have=$(./busybox --list | grep -vx busybox | sort)
 else
     "${cc%gcc}strip" busybox
-    pkg_elf busybox
+    [[ $target == a64 ]] || pkg_elf busybox
     have=$(table busybox | grep -vx busybox | sort)
 fi
 if [[ $have != "$(echo "$list" | grep -vx busybox | sort)" ]]; then

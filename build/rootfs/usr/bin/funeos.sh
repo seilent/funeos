@@ -324,10 +324,17 @@ hold_reboot() {
     exit 0
 }
 
+norefill() {
+    [ -e "$r/etc/funeos/norefill" ] && echo /etc/funeos/norefill && return 0
+    [ -e "$d/dev/norefill" ] && echo dev/norefill
+}
+
 abrefill() {
+    local n
     : > "$t/funeos.refilled"
-    if [ -e "$d/dev/norefill" ]; then
-        say "a/b refill off, dev/norefill"
+    n=$(norefill)
+    if [ -n "$n" ]; then
+        say "a/b refill off, $n"
     elif bounded "$r/usr/bin/funeos-abrefill"; then
         say "a/b refill"
     else
@@ -1128,7 +1135,7 @@ launch() {
         if [ -e "$t/funeos.poweroff" ]; then
             put_n 0
             say "exit $status, poweroff"
-            [ $fam = a105 ] && [ $hbs = 1 ] && : > "$t/funeos.userdown"
+            [ $fam = a105 ] && [ $hbs = 1 ] && [ -z "$(norefill)" ] && : > "$t/funeos.userdown"
             fix_card
             rm -rf "$lock"
             [ $fam = a105 ] || wdt_stop

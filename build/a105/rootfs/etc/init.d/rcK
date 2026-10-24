@@ -81,7 +81,8 @@ if [ -n "$w" ]; then
     feed < /dev/null > /dev/null 2>&1 &
     f=$!
 fi
-[ -e "$t/funeos.userdown" ] && [ ! -e "$t/funeos.refilled" ] && refill
+[ -e "$t/funeos.userdown" ] && [ ! -e "$t/funeos.refilled" ] && [ ! -e "$r/etc/funeos/norefill" ] &&
+    [ ! -e "$r/data/funeos/dev/norefill" ] && refill
 for s in $(ls -r "$r"/etc/init.d/S[0-9]* 2> /dev/null); do
     [ -x "$s" ] && "$s" stop
 done

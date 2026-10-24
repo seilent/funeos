@@ -18,6 +18,7 @@ A105_ROOTS = [
     "sbin/e2fsck", "sbin/mke2fs", "usr/bin/printf",
 ]
 A105_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "vendor/", "mnt/", "run/")
+A105_MARKERS = {"etc/funeos/norefill"}
 
 
 def a105(root):
@@ -88,7 +89,7 @@ def a105(root):
                 own = p.startswith("etc/init.d/") or p == "usr/bin/adbon"
                 for m in re.findall(rb'\$r/([A-Za-z0-9_./-]+)', body) if own else []:
                     m = m.decode().rstrip("/")
-                    if not m.startswith(A105_RUNTIME) and "$" not in m and inside(m) is None:
+                    if not m.startswith(A105_RUNTIME) and m not in A105_MARKERS and "$" not in m and inside(m) is None:
                         bad.append(f"{p}: names /{m}, not in the image")
                 srcs = re.findall(rb'^[ \t]*\.[ \t]+"?\$r/([A-Za-z0-9_./-]+)', body, re.M)
                 for m in srcs if own or p == "usr/bin/funeos.sh" else []:

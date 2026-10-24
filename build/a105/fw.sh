@@ -4,8 +4,12 @@ umask 022
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 work=${FUNEOS_WORK:-$repo/work}
-dir=${FUNEOS_A105_SCRATCH:-$work/a105-fw}
-out=$work/out/a105
+bringup=${FUNEOS_A105_BRINGUP:-0}
+[[ $bringup == 0 || $bringup == 1 ]] || { echo "fw-a105: FUNEOS_A105_BRINGUP $bringup, want 0 or 1" >&2; exit 2; }
+sfx=
+[[ $bringup == 1 ]] && sfx=-bringup
+dir=${FUNEOS_A105_SCRATCH:-$work/a105-fw$sfx}
+out=$work/out/a105$sfx
 table=$repo/kernel/boards/a105/kernel.txt
 kernel=${FUNEOS_A105_KERNEL:-$repo/$(awk '$1 == "dir" {print $2}' "$table")}
 stock=${FUNEOS_A105_STOCK:-$repo/work/nw-a105/ota/img000}
@@ -38,7 +42,9 @@ usage: build/a105/fw.sh rootfs
        build/a105/fw.sh verify
        build/a105/fw.sh all
 Kernel: \$FUNEOS_A105_KERNEL (default the dir in kernel/boards/a105/kernel.txt), every file checked against that
-table. Scratch: \$FUNEOS_A105_SCRATCH (default \$FUNEOS_WORK/a105-fw). Output: \$FUNEOS_WORK/out/a105/. Stock 4.06
+table. Scratch: \$FUNEOS_A105_SCRATCH (default \$FUNEOS_WORK/a105-fw). Output: \$FUNEOS_WORK/out/a105/.
+\$FUNEOS_A105_BRINGUP=1 adds /etc/funeos/norefill (no A/B refill on any path) and builds into a105-fw-bringup and
+out/a105-bringup. Stock 4.06
 images for the verify comparisons: \$FUNEOS_A105_STOCK (default work/nw-a105/ota/img000).
 EOF
     exit 2
@@ -163,6 +169,7 @@ cmd_rootfs() {
     printf 'root:*:0:0:99999:7:::\nmtp:*:0:0:99999:7:::\n' | text 600 etc/shadow
     "$repo/build/lib/vfatopts.sh" a105 | text 644 etc/funeos/vfat.opts
     "$repo/build/lib/vfatopts.sh" a105 group | text 644 etc/funeos/card.opts
+    [[ $bringup == 0 ]] || echo bringup | text 644 etc/funeos/norefill
     (cd "$stage" && find . -mindepth 1 -type d | LC_ALL=C sort) | while IFS= read -r d; do
         awk -v p="$d" '$1 == p {f = 1} END {exit !f}' "$manifest" || echo "$d d 755 build" >> "$manifest"
     done
@@ -221,6 +228,7 @@ EOF
         echo "release $release"
         echo "cmdline $cmdline"
         echo "vbmeta flags 3"
+        echo "bringup $bringup"
     } > "$out/build.txt"
     (cd "$out" && md5sum boot.img dtbo.img system.img vbmeta.img vbmeta-zero.img > md5.txt)
     echo "fw-a105: packed $out:"
@@ -384,6 +392,13 @@ EOF
         $(cat "$t/rn/etc/funeos/card.opts") == "$("$repo/build/lib/vfatopts.sh" a105 group)" ]] ||
         die "vfat.opts or card.opts differs from player/board/a105.h"
     echo "fw-a105: passwords locked, ab.conf other=stock, board a105, init scripts end in exit 0, card options as the board"
+    if [[ $bringup == 1 ]]; then
+        [[ -f $t/rn/etc/funeos/norefill ]] || die "bring up image without /etc/funeos/norefill"
+        echo "fw-a105: bring up: /etc/funeos/norefill present, no healthy or shutdown A/B refill, every boot costs an SPL try"
+    else
+        [[ ! -e $t/rn/etc/funeos/norefill ]] || die "/etc/funeos/norefill in a normal image"
+        echo "fw-a105: no /etc/funeos/norefill (normal image)"
+    fi
     nls "$t/rn/etc/funeos/vfat.opts" "$t/rn/etc/funeos/card.opts"
     ext4_features "$t" "$t/rn/etc/mke2fs.conf"
     python3 "$repo/build/lib/rootset.py" "$t/rn" - a105 - "$dir/a105.files"

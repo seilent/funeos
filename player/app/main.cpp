@@ -1308,7 +1308,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         }
         if (how == "fullbands") {
             acts.push_back({at + 600, [&app, output](int t) {
-                                for (int b = 1; b < fa::kEqBands; b++)
+                                for (int b = 1; b < fa::kEqStageBands; b++)
                                     app.eq_store().add_band(output(), t);
                             }});
             at = knob(at + 720, 12);
@@ -1344,8 +1344,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             key(at + 600, Ev::KnobSelect);
             at += 1200;
             acts.push_back({at, [&app, output](int t) {
-                                static const int kCurve[fa::kEqBands] = {40, 30, 15, 0, -10, -10, 0, 15, 30, 45};
-                                for (int b = 0; b < fa::kEqBands; b++)
+                                static const int kCurve[fa::kEqStageBands] = {40, 30, 15, 0, -10, -10, 0, 15, 30, 45};
+                                for (int b = 0; b < fa::kEqStageBands; b++)
                                     for (int k = 0; k < std::abs(kCurve[b]); k++)
                                         app.eq_store().step_gain(output(), b, kCurve[b] > 0 ? 1 : -1, false, t);
                             }});
@@ -2011,7 +2011,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             };
         }
         if (how == "gimport") {
-            int g[fa::kEqBands] = {30, 20, 10, 0, -10, -10, 0, 10, 20, 30};
+            int g[fa::kEqStageBands] = {30, 20, 10, 0, -10, -10, 0, 10, 20, 30};
             std::string ini = eq_graphic_text(g);
             write_atomic(dirs.root + "/EQ/Demo Warm.ini", ini.data(), ini.size());
         }

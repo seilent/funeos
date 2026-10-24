@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "../../board/board.h"
+
 namespace fa {
 
 const uint32_t kEqRateList[kEqRates] = {8000,  11025, 12000,  16000,  22050,  24000,  32000,  44100,  48000,
@@ -116,7 +118,7 @@ bool parse_autoeq(const std::string& text, EqProfile& out, std::vector<std::stri
         } else if (t[0] == "filter") {
             EqBand b;
             if (parse_filter(t, b)) {
-                if (nfilters >= kEqBands) {
+                if (nfilters >= kEqStageBands) {
                     dropped++;
                     continue;
                 }
@@ -137,7 +139,7 @@ bool parse_autoeq(const std::string& text, EqProfile& out, std::vector<std::stri
     }
     if (dropped && log) {
         char b[64];
-        snprintf(b, sizeof b, "%d filters past %d dropped", dropped, kEqBands);
+        snprintf(b, sizeof b, "%d filters past %d dropped", dropped, kEqStageBands);
         log->push_back(b);
     }
     if (nfilters == 0) {
@@ -146,13 +148,14 @@ bool parse_autoeq(const std::string& text, EqProfile& out, std::vector<std::stri
         return false;
     }
     out.count = nfilters;
+    out.auto_preamp = !have_preamp;
     if (have_preamp) {
         out.preamp = clampv(preamp, -24, 0, "preamp", lg_pre, log);
     } else {
         double sum = 0;
-        for (const EqBand& b : out.bands)
-            if (b.type != BandType::Off && b.gain > 0)
-                sum += b.gain;
+        for (int i = 0; i < nfilters; i++)
+            if (out.bands[i].type != BandType::Off && out.bands[i].gain > 0)
+                sum += out.bands[i].gain;
         out.preamp = sum > 0 ? std::max(-24.0, -sum) : 0;
     }
     return true;
@@ -257,16 +260,16 @@ static double mag2(const BiquadCoef& c, double cr, double ci, double c2r, double
 
 static double mag(const BiquadCoef& c, double w) { return sqrt(mag2(c, cos(w), -sin(w), cos(2 * w), -sin(2 * w))); }
 
-double eq_boost_peak(const EqProfile& p)
+static double peak_db(const EqProfile& p, bool boosts)
 {
     const double pi = 3.14159265358979323846;
-    double peak = 1;
+    double base = boosts ? 1 : 0, peak = base;
     for (uint32_t rate : kEqRateList) {
-        BiquadCoef c[kEqBands];
-        double centre[kEqBands];
+        BiquadCoef c[kEqSetBands];
+        double centre[kEqSetBands];
         int n = 0;
         for (const EqBand& b : p.bands)
-            if (b.gain > 0 && design_biquad(b, rate, c[n]))
+            if ((boosts ? b.gain > 0 : b.gain != 0) && design_biquad(b, rate, c[n]))
                 centre[n++] = 2 * pi * b.freq / rate;
         if (!n)
             continue;
@@ -278,7 +281,7 @@ double eq_boost_peak(const EqProfile& p)
         };
         double lo = 2 * pi * 10 / rate;
         int steps = int(ceil(24 * log2(pi / lo)));
-        double ratio = pow(pi / lo, 1.0 / steps), best = 1, bw = 0, w = lo;
+        double ratio = pow(pi / lo, 1.0 / steps), best = base, bw = 0, w = lo;
         for (int i = 0; i <= steps; i++, w *= ratio) {
             double m = at(std::min(w, pi));
             if (m > best) {
@@ -301,7 +304,51 @@ double eq_boost_peak(const EqProfile& p)
         }
         peak = std::max(peak, best);
     }
-    return 10 * log10(peak);
+    return peak > 0 ? 10 * log10(peak) : 0;
+}
+
+double eq_boost_peak(const EqProfile& p) { return peak_db(p, true); }
+
+double eq_true_peak(const EqProfile& p) { return peak_db(p, false); }
+
+static double cut_tenth(double db) { return -ceil(std::max(0.0, db) * 10 - 1e-9) / 10; }
+
+static bool eq_idle(const EqProfile* p)
+{
+    if (!p || (!p->auto_preamp && p->preamp != 0))
+        return false;
+    for (int i = 0; i < p->count && i < kEqStageBands; i++)
+        if (p->bands[i].type != BandType::Off && p->bands[i].gain != 0 && p->bands[i].q > 0)
+            return false;
+    return true;
+}
+
+void combine_eq(const EqProfile* correction, const EqProfile* user, EqProfile& out)
+{
+    if (eq_idle(correction))
+        correction = nullptr;
+    if (eq_idle(user))
+        user = nullptr;
+    out = EqProfile();
+    out.count = kEqSetBands;
+    for (int i = 0; correction && i < correction->count && i < kEqStageBands; i++)
+        out.bands[i] = correction->bands[i];
+    for (int i = 0; user && i < user->count && i < kEqStageBands; i++)
+        out.bands[kEqStageBands + i] = user->bands[i];
+    if (!correction || !user) {
+        const EqProfile* one = correction ? correction : user;
+        out.preamp = one ? one->preamp : 0;
+        out.auto_preamp = one && one->auto_preamp;
+        return;
+    }
+    double tp = eq_true_peak(out), pp = eq_boost_peak(out);
+    if (correction->auto_preamp && user->auto_preamp) {
+        out.preamp = pp > 0 ? cut_tenth(std::max(tp, pp - 6.02) + 0.1) : 0;
+        out.auto_preamp = true;
+        return;
+    }
+    double pre = correction->preamp + user->preamp;
+    out.preamp = pre + cut_tenth(std::max({0.0, tp + pre, pp + pre - 6.02}));
 }
 
 static double response_db(const EqProfile* p, uint32_t rate, double w)
@@ -309,7 +356,7 @@ static double response_db(const EqProfile* p, uint32_t rate, double w)
     if (!p)
         return 0;
     double m = 1, cr = cos(w), sn = sin(w);
-    for (int i = 0; i < p->count && i < kEqBands; i++) {
+    for (int i = 0; i < p->count && i < kEqSetBands; i++) {
         BiquadCoef c;
         if (p->bands[i].type != BandType::Off && design_biquad(p->bands[i], rate, c))
             m *= mag2(c, cr, -sn, 2 * cr * cr - 1, -2 * sn * cr);
@@ -328,7 +375,7 @@ bool eq_louder(const EqProfile* a, const EqProfile* b, double margin_db)
         for (int i = 0; i <= steps; i++, w *= ratio)
             ws.push_back(std::min(w, pi));
         for (const EqProfile* p : {a, b})
-            for (int i = 0; p && i < p->count && i < kEqBands; i++)
+            for (int i = 0; p && i < p->count && i < kEqSetBands; i++)
                 if (p->bands[i].type != BandType::Off && p->bands[i].freq < rate / 2.0)
                     ws.push_back(2 * pi * p->bands[i].freq / rate);
         for (double x : ws)
@@ -356,7 +403,7 @@ bool quantize_biquad(const BiquadCoef& c, BiquadQ& q, double w0)
     for (int f = kCoefFrac; f >= kCoefFrac - 1; f--) {
         if (md >= ldexp(1.0, 31 - f) * (1 - 1e-9))
             continue;
-        BiquadQ t{{qv(c.b0, f), qv(c.b1, f), qv(c.b2, f), qv(c.a1, f), qv(c.a2, f)}, 0, int16_t(f)};
+        BiquadQ t{{qv(c.b0, f), qv(c.b1, f), qv(c.b2, f), qv(c.a1, f), qv(c.a2, f)}, 0, int16_t(f), 0};
         if (direct_ok(c, dequantize_biquad(t), w0)) {
             q = t;
             return true;
@@ -373,7 +420,7 @@ bool quantize_biquad(const BiquadCoef& c, BiquadQ& q, double w0)
     for (int sh : kShifts) {
         if (m < ldexp(1.0, 2 - sh) * (1 - 1e-9)) {
             int fs = kCoefFrac + sh;
-            q = BiquadQ{{qv(c.b0, kCoefFrac), qv(c1, fs), qv(c0, fs), qv(d1, fs), qv(d0, fs)}, 1, int16_t(sh)};
+            q = BiquadQ{{qv(c.b0, kCoefFrac), qv(c1, fs), qv(c0, fs), qv(d1, fs), qv(d0, fs)}, 1, int16_t(sh), 0};
             return true;
         }
     }
@@ -406,41 +453,69 @@ int32_t db_to_q(double db)
     return int32_t(lrint(g));
 }
 
-EqSet* build_eq_set(const EqProfile* p)
+static bool build_rows(const EqProfile* p, EqRateRow* rows)
 {
-    EqSet* s = new EqSet();
-    s->active = false;
-    s->preamp_q = 1 << kCoefFrac;
+    bool active = false;
+    int32_t pre = p && p->preamp != 0 ? db_to_q(p->preamp) : 1 << kCoefFrac;
     for (int r = 0; r < kEqRates; r++) {
-        EqRateRow& row = s->rows[r];
+        EqRateRow& row = rows[r];
         row.rate = kEqRateList[r];
         row.count = 0;
+        row.preamp_q = pre;
         if (!p)
             continue;
-        for (const EqBand& b : p->bands) {
+        for (int i = 0; i < kEqSetBands; i++) {
+            const EqBand& b = p->bands[i];
             BiquadCoef c;
             BiquadQ q;
-            if (design_biquad(b, row.rate, c) && quantize_biquad(c, q, 2 * 3.14159265358979323846 * b.freq / row.rate))
+            if (design_biquad(b, row.rate, c) && quantize_biquad(c, q, 2 * 3.14159265358979323846 * b.freq / row.rate)) {
+                q.slot = uint8_t(i);
                 row.bq[row.count++] = q;
+            }
         }
         if (row.count)
-            s->active = true;
+            active = true;
     }
-    if (p && p->preamp != 0) {
-        s->preamp_q = db_to_q(p->preamp);
-        s->active = true;
-    }
+    return active || pre != (1 << kCoefFrac);
+}
+
+EqSet* build_eq_set(const EqProfile* p, const EqProfile* correction)
+{
+    EqSet* s = new EqSet();
+    s->active = build_rows(p, s->rows);
+    s->has_correction = correction != nullptr;
+    build_rows(correction, s->correction);
     return s;
 }
 
-const EqRateRow* eq_row(const EqSet* set, uint32_t rate)
+const EqRateRow* eq_row(const EqSet* set, uint32_t rate, bool correction)
 {
-    if (!set)
+    if (!set || (correction && !set->has_correction))
         return nullptr;
-    for (const EqRateRow& r : set->rows)
+    for (const EqRateRow& r : correction ? set->correction : set->rows)
         if (r.rate == rate)
             return &r;
     return nullptr;
+}
+
+int eq_budget(bool pipe, uint32_t rate, int dsd)
+{
+    const fd::board::EqCost& c = fd::board::kEqCost;
+    const double at[5] = {44100, 96000, 192000, 352800, 384000};
+    auto curve = [&](const double* v) {
+        if (rate <= at[0])
+            return v[0];
+        for (int i = 1; i < 5; i++)
+            if (rate <= at[i])
+                return v[i - 1] + (v[i] - v[i - 1]) * (rate - at[i - 1]) / (at[i] - at[i - 1]);
+        return v[4] * rate / at[4];
+    };
+    double dec = dsd ? c.dsd[std::min(dsd, 4) - 1] * rate / 352800 : c.pcm * rate / 1000;
+    double fixed = dec + curve(c.out) + (pipe ? curve(c.pipe) + c.ldac : 0);
+    double room = c.budget - fixed;
+    if (room <= 0)
+        return 0;
+    return std::min(kEqSetBands, int(room / (c.band * rate / 1000)));
 }
 
 void eq_reset(EqState& st)
@@ -515,7 +590,7 @@ void eq_run(const EqRateRow& row, EqState& st, int32_t* buf, uint32_t frames, ui
     for (uint32_t b = 0; b < row.count; b++) {
         const BiquadQ& q = row.bq[b];
         for (uint32_t ch = 0; ch < channels; ch++) {
-            int32_t* s = st.s[b][ch];
+            int32_t* s = st.s[q.slot][ch];
             int32_t* p = buf + ch;
             if (!q.delta) {
                 if (q.shift == kCoefFrac)
@@ -555,6 +630,19 @@ void gain_run(int32_t gain_q, int32_t* buf, uint32_t samples)
 {
     for (uint32_t i = 0; i < samples; i++)
         buf[i] = clamp_sig((int64_t(buf[i]) * gain_q) >> kCoefFrac);
+}
+
+void gain_ramp(int32_t from_q, int32_t to_q, int32_t* buf, uint32_t frames, uint32_t channels)
+{
+    if (!frames)
+        return;
+    int64_t step = ((int64_t(to_q) - from_q) * 65536) / int64_t(frames), acc = int64_t(from_q) * 65536;
+    for (uint32_t f = 0; f < frames; f++) {
+        acc += step;
+        int64_t g = f + 1 == frames ? to_q : acc >> 16;
+        for (uint32_t ch = 0; ch < channels; ch++, buf++)
+            *buf = clamp_sig((int64_t(*buf) * g) >> kCoefFrac);
+    }
 }
 
 }

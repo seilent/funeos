@@ -4,6 +4,8 @@
 namespace fa {
 
 constexpr uint8_t kDopFlag = 4;
+constexpr int kDsdShift = 3;
+constexpr int kDsdClasses = 5;
 
 struct PcmFormat {
     uint32_t rate = 0;
@@ -13,9 +15,15 @@ struct PcmFormat {
     uint8_t pad = 0;
 };
 
+inline int dsd_class(const PcmFormat& f)
+{
+    return (f.pad >> kDsdShift) & 7;
+}
+
 inline bool joinable(const PcmFormat& a, const PcmFormat& b)
 {
-    return a.rate == b.rate && a.channels == b.channels && a.bytes == b.bytes && (a.pad & kDopFlag) == (b.pad & kDopFlag);
+    return a.rate == b.rate && a.channels == b.channels && a.bytes == b.bytes && (a.pad & kDopFlag) == (b.pad & kDopFlag) &&
+           dsd_class(a) == dsd_class(b);
 }
 
 inline uint32_t frame_bytes(const PcmFormat& f)

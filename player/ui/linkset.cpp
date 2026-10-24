@@ -104,7 +104,7 @@ bool profile_of(const LinkField& f, EqProfileI& out)
     if (b.has("preamp10"))
         p.preamp10 = (int)b.i("preamp10");
     std::vector<const LinkField*> bands = b.all("band");
-    if (bands.empty() || bands.size() > (size_t)fa::kEqBands)
+    if (bands.empty() || bands.size() > (size_t)fa::kEqStageBands)
         return false;
     p.count = (int)bands.size();
     const EqBandI fresh = p.bands[0];
@@ -140,14 +140,14 @@ bool profile_of(const LinkField& f, EqProfileI& out)
     return true;
 }
 
-bool gains_of(const LinkField& f, int out[fa::kEqBands])
+bool gains_of(const LinkField& f, int out[fa::kEqStageBands])
 {
     LinkBody gb{f.rec};
     std::vector<const LinkField*> bands = gb.all("band");
-    if (bands.size() != (size_t)fa::kEqBands)
+    if (bands.size() != (size_t)fa::kEqStageBands)
         return false;
     const EqProfileI flat = eq_flat();
-    int g[fa::kEqBands];
+    int g[fa::kEqStageBands];
     for (size_t i = 0; i < bands.size(); i++) {
         LinkBody b{bands[i]->rec};
         if (b.i("grid", -1) != flat.bands[i].grid)
@@ -156,17 +156,17 @@ bool gains_of(const LinkField& f, int out[fa::kEqBands])
     }
     if (!eq_graphic_in_range(g))
         return false;
-    std::copy(g, g + fa::kEqBands, out);
+    std::copy(g, g + fa::kEqStageBands, out);
     return true;
 }
 
-void graphic_wire(const int gains[fa::kEqBands], LinkWriter& w)
+void graphic_wire(const int gains[fa::kEqStageBands], LinkWriter& w)
 {
     namespace gt = proto::tag::Graphic;
     namespace gb = proto::tag::GraphicBand;
     const EqProfileI flat = eq_flat();
     w.i32(gt::preamp10, eq_graphic(gains).preamp10);
-    for (int i = 0; i < fa::kEqBands; i++) {
+    for (int i = 0; i < fa::kEqStageBands; i++) {
         LinkWriter b;
         b.i32(gb::grid, flat.bands[i].grid).i32(gb::gain10, gains[i]);
         w.rec(gt::band, b);
@@ -419,7 +419,7 @@ uint8_t App::link_eq_set(const LinkBody& b, int o, int64_t now)
     EqProfileI p;
     if (ints && !profile_of(*ints, p))
         return proto::err::badValue;
-    int g[fa::kEqBands];
+    int g[fa::kEqStageBands];
     if (gains && !gains_of(*gains, g))
         return proto::err::badValue;
     EqSnap snap = eqs_.snapshot(o);
@@ -431,7 +431,7 @@ uint8_t App::link_eq_set(const LinkBody& b, int o, int64_t now)
     if (has_key)
         snap.key = key;
     if (gains) {
-        std::copy(g, g + fa::kEqBands, snap.gains);
+        std::copy(g, g + fa::kEqStageBands, snap.gains);
         snap.preset = "custom";
     }
     if (has_gkey)
@@ -459,8 +459,8 @@ uint8_t App::link_eq_preset(const LinkBody& b, int o, std::string& key, int64_t 
     int out = save ? o : 0;
     EqProfileI p = eqs_.custom(out);
     EqSnap cur = eqs_.snapshot(out);
-    int g[fa::kEqBands];
-    std::copy(cur.gains, cur.gains + fa::kEqBands, g);
+    int g[fa::kEqStageBands];
+    std::copy(cur.gains, cur.gains + fa::kEqStageBands, g);
     const LinkField* ints = save && !graphic ? b.get("ints") : nullptr;
     const LinkField* gains = save && graphic ? b.get("gains") : nullptr;
     if (ints && !profile_of(*ints, p))
@@ -606,8 +606,8 @@ LinkEq App::link_eq(int o) const
         e.graphic_names.push_back({g.path, g.name, true});
     e.graphic_names.push_back({"custom", "CUSTOM"});
     if (e.graphic_key != "off" && !eqs_.preset_missing(o)) {
-        int g[fa::kEqBands];
-        for (int i = 0; i < fa::kEqBands; i++)
+        int g[fa::kEqStageBands];
+        for (int i = 0; i < fa::kEqStageBands; i++)
             g[i] = eqs_.gain(o, i);
         graphic_wire(g, e.gains);
     }

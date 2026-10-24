@@ -58,7 +58,7 @@ public:
         fmt_.channels = uint8_t(channels_);
         fmt_.bytes = 4;
         fmt_.bits = 24;
-        fmt_.pad = dop_ ? kDopFlag : 0;
+        fmt_.pad = dop_ ? kDopFlag : uint8_t((k_ == 1 ? 1 : k_ == 2 ? 2 : k_ == 4 ? 3 : 4) << kDsdShift);
         dsd_ = true;
         length_ = bytes_ / step_;
         taps_ = dop_ ? 1 : table_bytes(k_);

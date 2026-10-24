@@ -156,6 +156,7 @@ public:
     void set_eq(EqSet* set, EqOut out = EqOut::Dac);
     void gate_dac_eq(bool on);
     bool dac_eq_gated() const { return dac_gate_.load(); }
+    uint32_t eq_capped() const { return eq_cap_.load(std::memory_order_relaxed); }
     bool next_dac() const { return sink_->next_dac(); }
     void lower_volume_now(int value);
     void set_refill_batch(bool screen_off);
@@ -379,6 +380,8 @@ private:
     XfeedCoef xf_table_[kXfeedPresets][kEqRates];
     std::atomic<int> tube_want_{0};
     TubeCoef tb_coef_[kTubeDrives][kEqRates] = {};
+    int8_t eq_budget_[kEqOuts][kEqRates][kDsdClasses] = {};
+    std::atomic<uint32_t> eq_cap_{0};
     uint32_t cmd_seq_ = 0;
     Resampler live_rs_{(kRsServoPhases + 1) * kRsServoTaps};
     LiveServo servo_;

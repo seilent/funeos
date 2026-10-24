@@ -130,7 +130,7 @@ public:
     bool dop_wanted() const;
     bool dop() const { return dop_; }
     bool continues(uint32_t prev, uint32_t row) const;
-    void set_eq(int out, const EqProfileI* p);
+    void set_eq(int out, const EqProfileI* p, const EqProfileI* correction = nullptr);
     void wait_dac_eq(bool on);
     bool dac_eq_waiting() const { return eng_ && eng_->dac_eq_gated(); }
     bool dac_playing() const;
@@ -265,7 +265,8 @@ private:
     bool eq_want_[fa::kEqOuts] = {}, eq_on_[fa::kEqOuts] = {};
     bool eq_quit_ = false, eq_building_ = false;
     int eq_last_ = 1;
-    EqProfileI eq_next_[fa::kEqOuts];
+    EqProfileI eq_next_[fa::kEqOuts], eq_corr_[fa::kEqOuts];
+    bool eq_corr_on_[fa::kEqOuts] = {};
     fa::EqSet* eq_ready_[fa::kEqOuts] = {};
     uint32_t eq_applied_ = 0;
     std::atomic<bool> eq_busy_{false};

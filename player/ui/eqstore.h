@@ -29,8 +29,9 @@ struct EqBandI {
 
 struct EqProfileI {
     int preamp10 = 0;
-    EqBandI bands[fa::kEqBands];
-    int count = fa::kEqBands;
+    EqBandI bands[fa::kEqStageBands];
+    int count = fa::kEqStageBands;
+    bool auto_preamp = false;
     bool operator==(const EqProfileI& o) const;
 };
 
@@ -41,7 +42,7 @@ struct EqSource {
 
 struct EqGraphicSource {
     std::string path, name;
-    int gains[fa::kEqBands] = {};
+    int gains[fa::kEqStageBands] = {};
 };
 
 enum class EqFile : uint8_t { Parametric, GraphicEq, Graphic };
@@ -50,7 +51,7 @@ struct EqImport {
     std::string path, name;
     EqFile kind = EqFile::GraphicEq;
     EqProfileI profile;
-    int gains[fa::kEqBands] = {};
+    int gains[fa::kEqStageBands] = {};
     bool graphic() const { return kind == EqFile::Graphic; }
 };
 
@@ -82,7 +83,7 @@ struct EqSnap {
     std::string key, preset;
     EqProfileI custom;
     bool graphic = false;
-    int gains[fa::kEqBands] = {};
+    int gains[fa::kEqStageBands] = {};
 };
 
 int32_t eq_grid_milli_hz(int index);
@@ -90,7 +91,7 @@ EqProfileI eq_flat();
 EqProfileI eq_fresh();
 bool eq_same_sound(const EqProfileI& a, const EqProfileI& b);
 bool eq_in_range(const EqProfileI& p);
-bool eq_graphic_in_range(const int gains[fa::kEqBands]);
+bool eq_graphic_in_range(const int gains[fa::kEqStageBands]);
 const char* eq_output_key(int out);
 EqProfileI eq_from(const fa::EqProfile& p);
 fa::EqProfile eq_to(const EqProfileI& p);
@@ -109,9 +110,9 @@ std::string eq_type_text(fa::BandType t, bool shortform);
 std::string eq_band_text(const EqBandI& b);
 std::string eq_source_name(const std::string& path);
 std::string eq_import_name(const std::string& path);
-EqProfileI eq_graphic(const int gains[fa::kEqBands]);
-std::string eq_graphic_text(const int gains[fa::kEqBands]);
-bool eq_parse_graphic(const std::string& text, int out[fa::kEqBands]);
+EqProfileI eq_graphic(const int gains[fa::kEqStageBands]);
+std::string eq_graphic_text(const int gains[fa::kEqStageBands]);
+bool eq_parse_graphic(const std::string& text, int out[fa::kEqStageBands]);
 std::vector<EqSource> eq_list(const std::string& data_dir, const std::string& root, bool card,
                               const std::atomic<bool>* cancel = nullptr, std::vector<EqImport>* imports = nullptr);
 std::vector<EqGraphicSource> eq_list_graphic(const std::string& data_dir, const std::atomic<bool>* cancel = nullptr);
@@ -150,7 +151,7 @@ public:
     bool save_preset(int out, int64_t now);
     bool save_preset(int out, const EqProfileI& p, const std::string& name, bool replace, int64_t now,
                      EqRefusal* why = nullptr);
-    bool save_graphic(int out, const int gains[fa::kEqBands], const std::string& name, bool replace, int64_t now,
+    bool save_graphic(int out, const int gains[fa::kEqStageBands], const std::string& name, bool replace, int64_t now,
                       EqRefusal* why = nullptr);
     bool delete_preset(const std::string& path, int64_t now, EqRefusal* why = nullptr);
     std::string preset_name(const std::string& path) const;
@@ -166,9 +167,9 @@ public:
     bool import(int out, const std::string& path, int64_t now);
     const std::string& importing() const { return fit_path_; }
     std::string import_name(const std::string& base, bool graphic = false) const;
-    std::string adopt(bool graphic, const std::string& name, const EqProfileI& p, const int gains[fa::kEqBands],
+    std::string adopt(bool graphic, const std::string& name, const EqProfileI& p, const int gains[fa::kEqStageBands],
                       const std::string& back, int64_t now);
-    std::string find_equal(bool graphic, const EqProfileI& p, const int gains[fa::kEqBands]) const;
+    std::string find_equal(bool graphic, const EqProfileI& p, const int gains[fa::kEqStageBands]) const;
     int preset_room(bool graphic) const;
     bool snap_profile(const EqSnap& s, EqProfileI& out) const;
     bool export_preset(int out);
@@ -217,7 +218,7 @@ private:
         uint64_t seq = 0, wait = 0;
         std::string name, from, to, back;
         EqProfileI profile;
-        int gains[fa::kEqBands] = {};
+        int gains[fa::kEqStageBands] = {};
         std::shared_ptr<const Pending> prior;
     };
 
@@ -227,7 +228,7 @@ private:
     std::string preset_file(bool graphic, const std::string& name) const;
     std::string next_name(bool graphic) const;
     void store_preset(int out, bool graphic, const std::string& path, const std::string& name, const EqProfileI& p,
-                      const int gains[fa::kEqBands], int64_t now);
+                      const int gains[fa::kEqStageBands], int64_t now);
     void merge();
     void migrate();
     EqProfileI& editable(int out, int64_t now);
@@ -248,7 +249,7 @@ private:
     EqProfileI custom_[kEqOutputs];
     bool graphic_[kEqOutputs] = {false, false};
     std::string presets_[kEqOutputs] = {"off", "off"};
-    int gains_[kEqOutputs][fa::kEqBands] = {};
+    int gains_[kEqOutputs][fa::kEqStageBands] = {};
     EqProfileI graphic_p_[kEqOutputs];
     bool gdirty_[kEqOutputs] = {false, false};
     int64_t gchanged_[kEqOutputs] = {0, 0};

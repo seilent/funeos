@@ -120,7 +120,7 @@ void EqPane::build(int64_t now, uint64_t focus)
         if (store_->preset(p) != "off" && !store_->preset_missing(p)) {
             const EqProfileI& g = store_->graphic_profile(p);
             out.push_back({ERow::Auto, -1, EqField::Type, "preamp", eq_gain_text(g.preamp10, false)});
-            for (int i = 0; i < fa::kEqBands; i++)
+            for (int i = 0; i < fa::kEqStageBands; i++)
                 out.push_back({ERow::Gain, i, EqField::Gain, eq_freq_text(g.bands[i].milli_hz, g.bands[i].grid),
                                eq_gain_text(store_->gain(p, i), true)});
         }
@@ -129,7 +129,7 @@ void EqPane::build(int64_t now, uint64_t focus)
         out.push_back({ERow::Preamp, -1, EqField::Type, "preamp", eq_gain_text(pr.preamp10, false)});
         for (int i = 0; i < pr.count; i++)
             out.push_back({ERow::Band, i, EqField::Type, std::to_string(i + 1), band_value(pr.bands[i])});
-        if (pr.count < fa::kEqBands)
+        if (pr.count < fa::kEqStageBands)
             out.push_back({ERow::AddBand, -1, EqField::Type, "add band", ""});
         if (pr.count > 1)
             out.push_back({ERow::RemoveBand, -1, EqField::Type, "remove band", std::to_string(pr.count)});

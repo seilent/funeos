@@ -35,7 +35,7 @@ SECTIONS
         */tinyalsa/pcm.o(.text .text.* .rodata .rodata.*)
         */tinyalsa/pcm_hw.o(.text .text.* .rodata .rodata.*)
         */tinyalsa/snd_card_plugin.o(.text .text.* .rodata .rodata.*)
-        */fa/eq.o(.text._ZN2fa6eq_run* .text._ZN2fa8gain_run* .text._ZN2fa6eq_row* .text._ZN2fa8eq_reset*
+        */fa/eq.o(.text._ZN2fa6eq_run* .text._ZN2fa8gain_run* .text._ZN2fa9gain_ramp* .text._ZN2fa6eq_row* .text._ZN2fa8eq_reset*
                   .text._ZN2faL10direct_run* .text._ZN2faL9delta_run* .rodata .rodata.*)
         */fa/engine.o(.text._ZN2fa6WakerT*)
         */fa/xfeed.o(.text._ZN2fa9xfeed_run* .text._ZN2fa11xfeed_reset* .text._ZN2fa10xfeed_step*)

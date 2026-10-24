@@ -392,6 +392,8 @@ void Engine::output_loop()
     const EqRateRow* row = nullptr;
     EqState eqst;
     eq_reset(eqst);
+    uint32_t eq_slots = 0;
+    int32_t pre_cur = -1;
     Tpdf tpdf{kEngineSeed};
     EqSet* retire_pending = nullptr;
     XfeedState xfst;
@@ -425,10 +427,35 @@ void Engine::output_loop()
     };
 
     auto select_row = [&]() {
-        eq = eqs[int(open && !sink_->dac() ? EqOut::Pipe : EqOut::Dac)];
+        int out = int(open && !sink_->dac() ? EqOut::Pipe : EqOut::Dac);
+        eq = eqs[out];
         row = (eq && eq->active && open && !dop) ? eq_row(eq, fmt.rate) : nullptr;
-        if (row && row->count == 0 && eq->preamp_q == (1 << kCoefFrac))
+        uint32_t cap = 0;
+        if (row) {
+            int r = 0;
+            while (r < kEqRates && kEqRateList[r] != fmt.rate)
+                r++;
+            int budget = r < kEqRates ? eq_budget_[out][r][dsd_class(fmt)] : 0;
+            if (int(row->count) > budget) {
+                row = eq_row(eq, fmt.rate, true);
+                cap = 1;
+                if (!row || int(row->count) > budget) {
+                    row = nullptr;
+                    cap = 2;
+                }
+                cap |= fmt.rate << 2;
+            }
+        }
+        eq_cap_.store(cap, std::memory_order_relaxed);
+        if (row && row->count == 0 && row->preamp_q == (1 << kCoefFrac))
             row = nullptr;
+        uint32_t slots = 0;
+        for (uint32_t b = 0; row && b < row->count; b++)
+            slots |= 1u << row->bq[b].slot;
+        for (int b = 0; b < kEqSetBands; b++)
+            if ((slots & ~eq_slots) >> b & 1)
+                memset(eqst.s[b], 0, sizeof eqst.s[b]);
+        eq_slots = slots;
     };
 
     auto xf_slot = [&]() {
@@ -766,9 +793,17 @@ void Engine::output_loop()
         if (!bypass) {
             tb_block(w, frames);
             if (row) {
-                if (eq->preamp_q != (1 << kCoefFrac))
-                    gain_run(eq->preamp_q, w, samples);
+                int32_t pre = row->preamp_q;
+                if (pre_cur >= 0 && pre_cur < pre)
+                    gain_ramp(pre_cur, pre, w, frames, ch);
+                else if (pre != (1 << kCoefFrac))
+                    gain_run(pre, w, samples);
+                pre_cur = pre;
                 eq_run(*row, eqst, w, frames, ch);
+            } else if (pre_cur >= 0 && !dop) {
+                if (pre_cur < (1 << kCoefFrac))
+                    gain_ramp(pre_cur, 1 << kCoefFrac, w, frames, ch);
+                pre_cur = -1;
             }
             wd_block(w, frames);
             xf_block(w, frames);
@@ -840,6 +875,7 @@ void Engine::output_loop()
             memcpy(live_in_, work_, size_t(keep) * ch * sizeof(int32_t));
         cut_history(n);
         eq_reset(eqst);
+        pre_cur = -1;
         xf_restart();
         tb_restart();
         wd_restart();
@@ -1090,6 +1126,7 @@ void Engine::output_loop()
         arm_fade();
         begin_stat();
         eq_reset(eqst);
+        pre_cur = -1;
         open = true;
         xf_restart();
         tb_restart();
@@ -1128,6 +1165,7 @@ void Engine::output_loop()
         hist_head = hist_count = 0;
         fade_at = 0;
         eq_reset(eqst);
+        pre_cur = -1;
         xf_restart();
         tb_restart();
         wd_restart();
@@ -1513,6 +1551,7 @@ void Engine::output_loop()
                 block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
                 hist_head = hist_count = 0;
                 eq_reset(eqst);
+                pre_cur = -1;
                 xf_restart();
                 tb_restart();
                 wd_restart();
@@ -1641,7 +1680,7 @@ void Engine::output_loop()
             continue;
         }
         out_w_.worked();
-        bool want_bypass = dop || (row == nullptr && r->gain_q == kUnityGain && !xf_needed() && !wd_needed() && !tb_needed());
+        bool want_bypass = dop || (row == nullptr && pre_cur < 0 && r->gain_q == kUnityGain && !xf_needed() && !wd_needed() && !tb_needed());
         if (fill && want_bypass != blk_bypass) {
             write_block(fill, blk_bypass);
             fill = 0;

@@ -123,7 +123,7 @@ Player::~Player()
         delete r;
 }
 
-void Player::set_eq(int out, const EqProfileI* p)
+void Player::set_eq(int out, const EqProfileI* p, const EqProfileI* correction)
 {
     if (!eng_ || out < 0 || out >= fa::kEqOuts)
         return;
@@ -132,6 +132,9 @@ void Player::set_eq(int out, const EqProfileI* p)
         eq_on_[out] = p != nullptr;
         if (p)
             eq_next_[out] = *p;
+        eq_corr_on_[out] = correction != nullptr;
+        if (correction)
+            eq_corr_[out] = *correction;
         eq_want_[out] = true;
     }
     eq_busy_ = true;
@@ -178,11 +181,14 @@ void Player::eq_run()
         eq_last_ = o;
         eq_want_[o] = false;
         eq_building_ = true;
-        bool on = eq_on_[o];
-        EqProfileI p = eq_next_[o];
+        bool on = eq_on_[o], con = eq_corr_on_[o];
+        EqProfileI p = eq_next_[o], c = eq_corr_[o];
         l.unlock();
-        fa::EqProfile prof = eq_to(p);
-        fa::EqSet* set = fa::build_eq_set(on ? &prof : nullptr);
+        fa::EqProfile user = eq_to(p), corr = eq_to(c), both, alone;
+        fa::combine_eq(con ? &corr : nullptr, on ? &user : nullptr, both);
+        if (con && on)
+            fa::combine_eq(&corr, nullptr, alone);
+        fa::EqSet* set = fa::build_eq_set(on || con ? &both : nullptr, con && on ? &alone : nullptr);
         l.lock();
         eq_building_ = false;
         delete eq_ready_[o];

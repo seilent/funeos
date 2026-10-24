@@ -7,7 +7,8 @@
 
 namespace fa {
 
-constexpr int kEqBands = 10;
+constexpr int kEqStageBands = 10;
+constexpr int kEqSetBands = 2 * kEqStageBands;
 constexpr int kEqMaxChannels = 2;
 constexpr int kSigFrac = 27;
 constexpr int kCoefFrac = 29;
@@ -25,8 +26,9 @@ struct EqBand {
 
 struct EqProfile {
     double preamp = 0;
-    EqBand bands[kEqBands];
-    int count = kEqBands;
+    EqBand bands[kEqSetBands];
+    int count = kEqStageBands;
+    bool auto_preamp = false;
 };
 
 bool parse_autoeq(const std::string& text, EqProfile& out, std::vector<std::string>* log);
@@ -38,6 +40,8 @@ struct BiquadCoef {
 
 bool design_biquad(const EqBand& band, double rate, BiquadCoef& out);
 double eq_boost_peak(const EqProfile& p);
+double eq_true_peak(const EqProfile& p);
+void combine_eq(const EqProfile* correction, const EqProfile* user, EqProfile& out);
 bool eq_louder(const EqProfile* a, const EqProfile* b, double margin_db);
 
 constexpr int kGraphicPoints = 127;
@@ -70,6 +74,7 @@ struct BiquadQ {
     int32_t k[5];
     int16_t delta;
     int16_t shift;
+    uint8_t slot;
 };
 
 bool quantize_biquad(const BiquadCoef& c, BiquadQ& out, double w0);
@@ -78,7 +83,8 @@ BiquadCoef dequantize_biquad(const BiquadQ& q);
 struct EqRateRow {
     uint32_t rate;
     uint32_t count;
-    BiquadQ bq[kEqBands];
+    int32_t preamp_q;
+    BiquadQ bq[kEqSetBands];
 };
 
 constexpr int kEqRates = 18;
@@ -86,16 +92,18 @@ extern const uint32_t kEqRateList[kEqRates];
 
 struct EqSet {
     bool active;
-    int32_t preamp_q;
+    bool has_correction;
     EqRateRow rows[kEqRates];
+    EqRateRow correction[kEqRates];
 };
 
-EqSet* build_eq_set(const EqProfile* profile);
-const EqRateRow* eq_row(const EqSet* set, uint32_t rate);
+EqSet* build_eq_set(const EqProfile* profile, const EqProfile* correction = nullptr);
+const EqRateRow* eq_row(const EqSet* set, uint32_t rate, bool correction = false);
+int eq_budget(bool pipe, uint32_t rate, int dsd);
 int32_t db_to_q(double db);
 
 struct EqState {
-    int32_t s[kEqBands][kEqMaxChannels][5];
+    int32_t s[kEqSetBands][kEqMaxChannels][5];
 };
 
 inline int32_t clamp_sig(int64_t v)
@@ -108,5 +116,6 @@ inline int32_t clamp_sig(int64_t v)
 void eq_reset(EqState& st);
 void eq_run(const EqRateRow& row, EqState& st, int32_t* buf, uint32_t frames, uint32_t channels);
 void gain_run(int32_t gain_q, int32_t* buf, uint32_t samples);
+void gain_ramp(int32_t from_q, int32_t to_q, int32_t* buf, uint32_t frames, uint32_t channels);
 
 }

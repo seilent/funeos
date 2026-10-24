@@ -177,7 +177,7 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         std::string rel, name, path;
         bool graphic = false, skip = false;
         EqProfileI profile;
-        int gains[fa::kEqBands] = {};
+        int gains[fa::kEqStageBands] = {};
     };
     std::vector<Preset> presets;
     for (const auto& f : b.files) {

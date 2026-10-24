@@ -41,11 +41,16 @@ constexpr int64_t kGateSlack = 64 * 1024;
 
 class FnWaiter : public StreamWaiter {
 public:
-    explicit FnWaiter(std::function<bool(StreamSource&, int64_t, int64_t)> fn) : fn_(std::move(fn)) {}
+    FnWaiter(std::function<bool(StreamSource&, int64_t, int64_t)> fn, std::function<bool()> stop)
+        : fn_(std::move(fn)), stop_(std::move(stop))
+    {
+    }
     bool wait(StreamSource& s, int64_t off, int64_t n) override { return fn_(s, off, n); }
+    bool stop() override { return stop_(); }
 
 private:
     std::function<bool(StreamSource&, int64_t, int64_t)> fn_;
+    std::function<bool()> stop_;
 };
 
 size_t lock_range(const void* lo, const void* hi)
@@ -592,7 +597,7 @@ void Engine::prime_loop()
                 prime_w_.wait(WakeData | WakeCmd, mono_ns() + kStreamStepNs, 2000,
                               [&]() { return gone() || s.ready_at(off, n) != Ready::Wait; });
             }
-        });
+        }, gone);
         std::unique_ptr<Decoder> dec;
         if (src) {
             src->set_waiter(&waiter);
@@ -857,6 +862,10 @@ void Engine::decode_loop()
     std::vector<QueueEntry> queue;
     std::vector<uint32_t> keys;
     std::unique_ptr<Decoder> dec;
+    std::unique_ptr<Decoder> keep_dec;
+    StreamSource* keep_src = nullptr;
+    uint32_t keep_key = 0;
+    bool prime_after = false;
     uint32_t cur = 0;
     uint32_t gen = 0;
     int32_t gain_q = kUnityGain;
@@ -1069,7 +1078,7 @@ void Engine::decode_loop()
             dec_w_.wait(WakeCmd | WakeData, mono_ns() + kStreamStepNs, 2000,
                         [&]() { return cmd_ready() || src.ready_at(off, n) != Ready::Wait; });
         }
-    });
+    }, cmd_ready);
     auto flush_all = [&]() {
         gap_end = false;
         gap_due = false;
@@ -1113,6 +1122,7 @@ void Engine::decode_loop()
     auto start_live = [&](DecodeCmd& c) {
         end_live();
         dec.reset();
+        keep_dec.reset();
         prime_drop();
         pending.on = false;
         reopen_cur = false;
@@ -1272,6 +1282,7 @@ void Engine::decode_loop()
     auto park = [&](uint32_t i) {
         unstall();
         dec.reset();
+        keep_dec.reset();
         prime_drop();
         stream_fails = 0;
         cur = i;
@@ -1286,6 +1297,9 @@ void Engine::decode_loop()
         tail_ra->close_all();
         tail_ra = nullptr;
         fading_ = false;
+        prime_after = false;
+        if (StreamSource* c = ra->current_stream())
+            c->set_role(StreamRole::Current);
     };
     auto range_len = [&](const Decoder& d, const QueueEntry& e) {
         uint64_t rate = d.format().rate;
@@ -1372,10 +1386,26 @@ void Engine::decode_loop()
         x_eof = false;
         memset(x_last, 0, sizeof x_last);
         fading_ = true;
+        for (ReadAhead* r : {tail_ra, ra})
+            if (StreamSource* f = r->current_stream())
+                f->set_role(StreamRole::Fade);
         begin_track(cur + 1, 0);
         event(EngineEvent::Decoding, key_of(cur));
-        preload_next();
+        bool budget = false;
+        for (ReadAhead* r : {tail_ra, ra})
+            if (StreamSource* f = r->current_stream())
+                budget = budget || f->budgeted();
+        if (budget && cur + 1 < queue.size() && stream_claimed(queue[cur + 1].path))
+            prime_after = true;
+        else
+            preload_next();
         return true;
+    };
+    auto end_fade = [&]() {
+        bool p = prime_after;
+        drop_tail();
+        if (p)
+            preload_next();
     };
     auto mix_tail = [&](uint8_t* p, uint32_t n, const PcmFormat& f) {
         uint32_t fb = frame_bytes(f);
@@ -1415,7 +1445,7 @@ void Engine::decode_loop()
         }
         x_done += n;
         if (x_done >= x_len)
-            drop_tail();
+            end_fade();
     };
     auto tail_holds = [&]() {
         StreamSource* ts = tail ? tail_ra->current_stream() : nullptr;
@@ -1428,11 +1458,20 @@ void Engine::decode_loop()
     };
     auto open_track = [&](uint32_t i, uint64_t at, uint32_t at_rate, bool announce) {
         drop_tail();
+        if (dec && ra->current_stream() && ra->current_stream()->timed()) {
+            keep_dec = std::move(dec);
+            keep_src = ra->current_stream();
+            keep_key = key_of(cur);
+        }
         dec.reset();
         pending.on = false;
         reopen_cur = false;
         parked = false;
         if (spare && !xfade_ms_.load()) {
+            if (keep_src && keep_src == spare->current_stream()) {
+                keep_dec.reset();
+                keep_src = nullptr;
+            }
             if (ra == spare.get()) {
                 ra = &ra_;
                 next_path.clear();
@@ -1458,7 +1497,15 @@ void Engine::decode_loop()
             bool stream = stream_claimed(p);
             std::unique_ptr<Decoder> handed;
             bool ok;
-            if (stream && primed_for(i)) {
+            StreamSource* now_src = ra->current_stream();
+            bool reuse = keep_dec && now_src && now_src == keep_src && now_src->timed() &&
+                         ra->current_path() == p && !primed_for(i);
+            if (!reuse)
+                keep_dec.reset();
+            if (reuse) {
+                now_src->clear_abort();
+                ok = true;
+            } else if (stream && primed_for(i)) {
                 std::shared_ptr<StreamSource> src = std::move(prime_src);
                 handed = prime_take(prime_job);
                 prime_job = 0;
@@ -1482,23 +1529,30 @@ void Engine::decode_loop()
             if (cs)
                 cs->set_waiter(&dwait);
             stall_key = key_of(i);
-            fresh = cs != nullptr;
+            fresh = cs != nullptr && !(reuse && keep_key == key_of(i));
             gap_end = false;
             std::string err;
             bool primed = handed != nullptr;
-            dec = primed ? std::move(handed) : make_decoder(ra->current(), err, dop_.load());
+            dec = primed  ? std::move(handed)
+                  : reuse ? std::move(keep_dec)
+                          : make_decoder(ra->current(), err, dop_.load());
             auto stop_here = [&]() {
+                if (dec && cs && cs->timed()) {
+                    keep_dec = std::move(dec);
+                    keep_src = cs;
+                    keep_key = key_of(i);
+                }
                 dec.reset();
                 cur = i;
                 pending = Pending{true, i, at, at_rate, announce};
             };
-            if (!dec && cs && cs->aborted()) {
+            if ((!dec && cs && cs->aborted()) || (reuse && cmd_ready())) {
                 stop_here();
                 return;
             }
             uint64_t want = in_dec(at, at_rate);
             uint64_t to = at_ms(queue[i].begin_ms) + want;
-            if (dec && to && !(primed && !want) && !dec->seek(to)) {
+            if (dec && (to || reuse) && !(primed && !want) && !dec->seek(to)) {
                 if (cs && cs->aborted()) {
                     stop_here();
                     return;
@@ -1578,6 +1632,7 @@ void Engine::decode_loop()
                     }
                     drop_tail();
                     dec.reset();
+                    keep_dec.reset();
                     prime_drop();
                     pending.on = false;
                     reopen_cur = false;
@@ -1684,6 +1739,7 @@ void Engine::decode_loop()
                             break;
                         }
                 }
+                bool deferred = prime_after;
                 drop_tail();
                 flush_all();
                 uint64_t at = in_dec(c.frame, c.rate);
@@ -1691,6 +1747,8 @@ void Engine::decode_loop()
                     gen = next_gen++;
                     hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec->format().rate};
                     frame = at;
+                    if (deferred)
+                        preload_next();
                 } else {
                     open_track(t, c.frame, c.rate, false);
                 }
@@ -1768,6 +1826,10 @@ void Engine::decode_loop()
             continue;
         }
         if (spare && !tail && ra != spare.get() && !xfade_ms_.load()) {
+            if (keep_src && keep_src == spare->current_stream()) {
+                keep_dec.reset();
+                keep_src = nullptr;
+            }
             spare_bytes += spare->bytes_read();
             spare_reads += spare->reads();
             spare.reset();
@@ -1826,7 +1888,7 @@ void Engine::decode_loop()
             int64_t sz = cs->size();
             int64_t need_b = len && sz > 0 ? int64_t(uint64_t(frames) * uint64_t(sz) / len) + kGateSlack : kGateSlack;
             Ready rd = cs->ready(need_b);
-            if (stalled && rd != Ready::Wait) {
+            if (stalled && rd != Ready::Wait && rd != Ready::Moved) {
                 uint64_t br = sz > 0 && len && f.rate ? uint64_t(sz) * f.rate / len : 0;
                 uint64_t held_ms = ring_ms() + (br ? cs->ahead() * 1000 / br : 0);
                 bool end = sz >= 0 && cs->tell() + int64_t(cs->ahead()) >= sz;
@@ -1936,6 +1998,7 @@ void Engine::decode_loop()
     end_live();
     drop_tail();
     prime_drop();
+    keep_dec.reset();
     if (spare)
         spare->close_all();
     ra_.close_all();

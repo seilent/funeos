@@ -18,7 +18,9 @@ public:
     virtual int64_t pread(void* dst, int64_t n, int64_t off) = 0;
 };
 
-enum class Ready : uint8_t { Yes, Wait, End, Failed };
+enum class Ready : uint8_t { Yes, Wait, End, Failed, Moved };
+enum class StreamRole : uint8_t { Next, Current, Fade };
+enum class Container : uint8_t { Flac, Mp4, Wav, Aiff, Caf, Mp3, Vorbis, Opus, Ape, Dsd };
 
 class StreamSource;
 
@@ -26,6 +28,7 @@ class StreamWaiter {
 public:
     virtual ~StreamWaiter() {}
     virtual bool wait(StreamSource& s, int64_t off, int64_t n) = 0;
+    virtual bool stop() { return false; }
 };
 
 class StreamSource : public Source {
@@ -43,11 +46,20 @@ public:
     virtual uint64_t ahead() const = 0;
     virtual bool full() const = 0;
     virtual uint32_t rate() const = 0;
+    virtual int64_t seek_ms(uint32_t) { return -1; }
+    virtual uint64_t start_frame() const { return 0; }
+    virtual uint64_t length_frames() const { return 0; }
+    virtual void set_role(StreamRole) {}
+    virtual bool container_ok(Container c) const { return c != Container::Ape && c != Container::Dsd; }
+    virtual uint32_t declared_rate() const { return 0; }
+    virtual bool budgeted() const { return false; }
 
     Ready ready(int64_t n) { return ready_at(pos_, n); }
     void set_waiter(StreamWaiter* w) { waiter_ = w; }
     bool aborted() const { return aborted_; }
     void clear_abort() { aborted_ = false; }
+    void abort() { aborted_ = true; }
+    bool stop_asked() const { return waiter_ && waiter_->stop(); }
 
 protected:
     int64_t pos_ = 0;
@@ -83,6 +95,7 @@ public:
     bool pump();
     Source* current();
     StreamSource* current_stream() { return slot_[0].stream.get(); }
+    const std::string& current_path() const { return slot_[0].path; }
     uint64_t bytes_read() const { return bytes_read_; }
     uint64_t reads() const { return reads_; }
 

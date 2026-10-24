@@ -119,6 +119,10 @@ int64_t StreamSource::pread(void* dst, int64_t n, int64_t off)
             break;
         if (r == Ready::Failed)
             return done ? done : -1;
+        if (r == Ready::Moved) {
+            aborted_ = true;
+            return -1;
+        }
         if (r == Ready::Yes)
             continue;
         if (!waiter_ || !waiter_->wait(*this, off + done, n - done)) {
@@ -195,6 +199,7 @@ bool ReadAhead::open_current(const std::string& path)
             return false;
         s.kind = Slot::Kind::Stream;
         s.path = path;
+        s.stream->set_role(StreamRole::Current);
         return true;
     }
     s.fd = open_file(path, s.size);
@@ -213,8 +218,10 @@ void ReadAhead::adopt_current(const std::string& path, std::shared_ptr<StreamSou
     s.kind = Slot::Kind::Stream;
     s.path = path;
     s.stream = std::move(st);
-    if (s.stream)
+    if (s.stream) {
         s.stream->clear_abort();
+        s.stream->set_role(StreamRole::Current);
+    }
 }
 
 bool ReadAhead::open_next(const std::string& path)

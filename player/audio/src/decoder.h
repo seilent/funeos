@@ -9,6 +9,8 @@
 namespace fa {
 
 constexpr int64_t kReadAgain = -2;
+constexpr uint32_t kMaxRate = 768000;
+constexpr uint32_t kTimedSlackMs = 10000;
 
 class Decoder {
 public:

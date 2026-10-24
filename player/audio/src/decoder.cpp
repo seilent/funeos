@@ -1,7 +1,10 @@
 #include "decoder.h"
+#include <algorithm>
+#include <climits>
 #include <cstring>
 #include <fcntl.h>
 #include <unistd.h>
+#include <vector>
 
 namespace fa {
 
@@ -81,7 +84,7 @@ uint32_t dsd_pcm_file_rate(const std::string& path)
     return d ? d->format().rate : 0;
 }
 
-std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err, bool dop)
+static std::unique_ptr<Decoder> make_format(Source* src, std::string& err, bool dop)
 {
     uint8_t h[64] = {};
     if (src->pread(h, sizeof h, 0) < 4) {
@@ -99,41 +102,157 @@ std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err, bool dop)
         if (src->pread(after, sizeof after, at) != int64_t(sizeof after))
             break;
     }
-    if (!memcmp(h, "MAC ", 4) || !memcmp(after, "MAC ", 4))
+    Container c = Container::Flac;
+    if (!memcmp(h, "MAC ", 4) || !memcmp(after, "MAC ", 4)) {
         d = make_ape();
-    else if (is_dsd(h))
+        c = Container::Ape;
+    } else if (is_dsd(h)) {
         d = make_dsd(dop);
-    else if (!memcmp(h, "fLaC", 4))
+        c = Container::Dsd;
+    } else if (!memcmp(h, "fLaC", 4)) {
         d = make_flac();
-    else if ((!memcmp(h, "RIFF", 4) || !memcmp(h, "RF64", 4)) && !memcmp(h + 8, "WAVE", 4))
+    } else if ((!memcmp(h, "RIFF", 4) || !memcmp(h, "RF64", 4)) && !memcmp(h + 8, "WAVE", 4)) {
         d = make_wav();
-    else if (!memcmp(h, "FORM", 4) && (!memcmp(h + 8, "AIFF", 4) || !memcmp(h + 8, "AIFC", 4)))
+        c = Container::Wav;
+    } else if (!memcmp(h, "FORM", 4) && (!memcmp(h + 8, "AIFF", 4) || !memcmp(h + 8, "AIFC", 4))) {
         d = make_wav();
-    else if (!memcmp(h + 4, "ftyp", 4))
+        c = Container::Aiff;
+    } else if (!memcmp(h + 4, "ftyp", 4)) {
         d = make_mp4();
-    else if (!memcmp(h, "caff", 4))
+        c = Container::Mp4;
+    } else if (!memcmp(h, "caff", 4)) {
         d = make_caf();
-    else if (!memcmp(h, "OggS", 4) && 27u + h[26] + 8 <= sizeof h) {
+        c = Container::Caf;
+    } else if (!memcmp(h, "OggS", 4) && 27u + h[26] + 8 <= sizeof h) {
         const uint8_t* p = h + 27 + h[26];
-        if (!memcmp(p, "\x01vorbis", 7))
+        if (!memcmp(p, "\x01vorbis", 7)) {
             d = make_vorbis();
-        else if (!memcmp(p, "OpusHead", 8))
+            c = Container::Vorbis;
+        } else if (!memcmp(p, "OpusHead", 8)) {
             d = make_opus();
-    }
-    else if (!memcmp(h, "ID3", 3) || is_mp3_sync(h))
+            c = Container::Opus;
+        }
+    } else if (!memcmp(h, "ID3", 3) || is_mp3_sync(h)) {
         d = make_mp3();
+        c = Container::Mp3;
+    }
     if (!d) {
         err = "unknown format";
+        return nullptr;
+    }
+    StreamSource* ss = dynamic_cast<StreamSource*>(src);
+    if (ss && !ss->container_ok(c)) {
+        err = "format not declared";
         return nullptr;
     }
     src->seek(0);
     if (!d->open(src, err))
         return nullptr;
-    if (d->format().channels < 1 || d->format().channels > 2) {
+    const PcmFormat& f = d->format();
+    if (f.channels < 1 || f.channels > 2) {
         err = "unsupported channel count";
         return nullptr;
     }
+    if (!f.rate || f.rate > kMaxRate) {
+        err = "unsupported rate";
+        return nullptr;
+    }
+    if (ss && ss->timed() && ss->declared_rate() && f.rate != ss->declared_rate()) {
+        err = "rate not declared";
+        return nullptr;
+    }
     return d;
+}
+
+namespace {
+
+class TimedDecoder : public Decoder {
+public:
+    TimedDecoder(StreamSource* src, std::unique_ptr<Decoder> in, bool dop) : src_(src), in_(std::move(in)), dop_(dop)
+    {
+        fmt_ = in_->format();
+        dsd_ = in_->dsd();
+        length_ = src_->length_frames() ? src_->length_frames() : in_->length();
+        pos_ = src_->start_frame();
+    }
+    bool open(Source*, std::string&) override { return true; }
+    int64_t read(void* dst, uint32_t frames) override
+    {
+        if (!in_)
+            return -1;
+        int64_t n = in_->read(dst, frames);
+        if (n > 0)
+            pos_ += uint64_t(n);
+        else if (n != kReadAgain)
+            broken_ = true;
+        return n;
+    }
+    bool seek(uint64_t frame) override
+    {
+        if (in_ && !broken_ && frame == pos_)
+            return true;
+        in_.reset();
+        broken_ = true;
+        uint64_t ms = frame * 1000 / fmt_.rate;
+        if (src_->seek_ms(uint32_t(std::min<uint64_t>(ms, UINT32_MAX))) < 0)
+            return false;
+        std::string err;
+        std::unique_ptr<Decoder> d = make_format(src_, err, dop_);
+        if (!d) {
+            err_ = err;
+            return false;
+        }
+        const PcmFormat& f = d->format();
+        uint64_t at = src_->start_frame();
+        if (f.rate != fmt_.rate || f.channels != fmt_.channels || f.bytes != fmt_.bytes || f.bits != fmt_.bits ||
+            at > frame) {
+            err_ = "timed seek changed the stream";
+            return false;
+        }
+        if (frame - at > uint64_t(kTimedSlackMs) * fmt_.rate / 1000) {
+            err_ = "timed seek starts too early";
+            return false;
+        }
+        in_ = std::move(d);
+        pos_ = at;
+        uint32_t fb = frame_bytes(fmt_);
+        constexpr uint32_t kStep = 4096;
+        if (pos_ < frame && scratch_.size() < size_t(kStep) * fb)
+            scratch_.resize(size_t(kStep) * fb);
+        while (pos_ < frame) {
+            if (src_->stop_asked()) {
+                src_->abort();
+                return false;
+            }
+            int64_t n = in_->read(scratch_.data(), uint32_t(std::min<uint64_t>(kStep, frame - pos_)));
+            if (n == kReadAgain)
+                continue;
+            if (n <= 0)
+                return false;
+            pos_ += uint64_t(n);
+        }
+        broken_ = false;
+        return true;
+    }
+
+private:
+    StreamSource* src_;
+    std::unique_ptr<Decoder> in_;
+    bool dop_;
+    bool broken_ = false;
+    uint64_t pos_ = 0;
+    std::vector<uint8_t> scratch_;
+};
+
+}
+
+std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err, bool dop)
+{
+    std::unique_ptr<Decoder> d = make_format(src, err, dop);
+    StreamSource* s = d ? dynamic_cast<StreamSource*>(src) : nullptr;
+    if (!s || !s->timed())
+        return d;
+    return std::unique_ptr<Decoder>(new TimedDecoder(s, std::move(d), dop));
 }
 
 }

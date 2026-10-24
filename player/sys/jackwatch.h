@@ -1,19 +1,22 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <type_traits>
 
 #include "../audio/src/jack.h"
+#include "../audio/src/jackin.h"
+#include "../board/board.h"
 
 namespace fd {
 
 enum class JackState : uint8_t { Unknown, In, Out };
 
-class JackWatch {
+template <class Source> class JackWatchT {
 public:
-    bool open(const std::string& state_path, int event_fd = -2)
+    bool open(const std::string& spec, int event_fd = -2)
     {
-        detects_ = !state_path.empty();
-        present_ = hs_.open(state_path, event_fd);
+        detects_ = !spec.empty();
+        present_ = hs_.open(spec, event_fd);
         return present_;
     }
     bool detects() const { return detects_; }
@@ -29,9 +32,13 @@ public:
     bool reread() { return hs_.reread() && present_; }
 
 private:
-    fa::Headset hs_;
+    Source hs_;
     bool present_ = false;
     bool detects_ = false;
 };
+
+using JackWatch =
+    JackWatchT<std::conditional_t<board::kJackKind == board::JackKind::Evdev, fa::InputJack, fa::Headset>>;
+constexpr const char* kJackSource = board::kJackKind == board::JackKind::Evdev ? board::kInputJack : board::kJackSwitch;
 
 }

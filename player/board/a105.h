@@ -32,6 +32,7 @@ constexpr const char* kRemoteSw = "";
 constexpr const char* kRemoteOurs = "";
 constexpr JackKind kJackKind = JackKind::Evdev;
 constexpr const char* kInputJack = "imx-audio-cxd3778gf Headphone";
+constexpr const char* kHoldSwitch = "/sys/devices/platform/hold_switch/state";
 constexpr bool kTouchAbsinfo = true;
 constexpr int kTouchRawW = 720, kTouchRawH = 1280;
 constexpr int kKeyRingCw = -1, kKeyRingCcw = -1;

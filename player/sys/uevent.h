@@ -5,7 +5,7 @@
 namespace fd {
 
 struct Uevent {
-    std::string action, subsystem, devname, devtype, supply, usb_state;
+    std::string action, subsystem, devname, devtype, supply, usb_state, hold;
 };
 
 bool parse_uevent(const char* buf, size_t n, Uevent& out);

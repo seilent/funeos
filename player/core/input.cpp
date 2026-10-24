@@ -37,16 +37,16 @@ bool avrcp_name(const char* name)
     return n > 8 && !strcmp(name + n - 8, " (AVRCP)");
 }
 
-bool key_dev(const char* name)
+static_assert(sizeof(input_event) == 2 * sizeof(long) + 8, "input_event must match the kernel layout");
+
+}
+
+bool key_device(const char* name)
 {
     for (const char* k : board::kInputKeyDevs)
         if (!strcmp(name, k))
             return true;
     return *board::kInputAdcKeys && !strcmp(name, board::kInputAdcKeys);
-}
-
-static_assert(sizeof(input_event) == 2 * sizeof(long) + 8, "input_event must match the kernel layout");
-
 }
 
 TouchCal touch_cal(int x0, int x1, int y0, int y1)
@@ -89,7 +89,7 @@ void Input::open_all(bool log_touch)
         int kind = DevOther;
         if (strstr(name, board::kInputTouch))
             kind = DevTouch;
-        else if (key_dev(name))
+        else if (key_device(name))
             kind = DevKeys;
         else if (*board::kInputRing && !strcmp(name, board::kInputRing))
             kind = DevRing;
@@ -177,6 +177,21 @@ void Input::add_touch(int fd, const TouchCal& cal)
     devs_.push_back({fd, DevTouch, true, false, false, "touch", ""});
     fds_.push_back(fd);
     cal_ = cal;
+}
+
+bool Input::set_hold(bool on, HoldLock lock, int64_t ms, std::vector<Event>& out)
+{
+    bool keys = on && lock != HoldLock::Screen, touch = on && lock != HoldLock::Keys;
+    if (keys && !lock_keys_)
+        for (const Dev& d : devs_)
+            if ((d.kind == DevKeys && !d.avrcp) || d.kind == DevRing)
+                forget(d.fd, ms, &out);
+    bool cut = touch && !lock_touch_ && was_touching_;
+    if (cut)
+        was_touching_ = false;
+    lock_keys_ = keys;
+    lock_touch_ = touch;
+    return cut;
 }
 
 void Input::drop(int fd)
@@ -607,8 +622,9 @@ int64_t Input::deadline() const
 
 void Input::touch_sync(int64_t ms, std::vector<Event>& out)
 {
-    if (touching_ || was_touching_) {
-        Event e{touching_ ? (was_touching_ ? Ev::TouchMove : Ev::TouchDown) : Ev::TouchUp, ms};
+    bool on = touching_ && !lock_touch_;
+    if (on || was_touching_) {
+        Event e{on ? (was_touching_ ? Ev::TouchMove : Ev::TouchDown) : Ev::TouchUp, ms};
         touch_to_u(cal_, raw_x_, raw_y_, e.x, e.y);
         e.bare_lift = e.kind == Ev::TouchUp && !moved_;
         if (e.kind != Ev::TouchMove || moved_)
@@ -617,7 +633,7 @@ void Input::touch_sync(int64_t ms, std::vector<Event>& out)
             log_info("funeos: touch %s raw %d %d u %d %d\n", e.kind == Ev::TouchDown ? "down" : "up", raw_x_,
                     raw_y_, fx_round(e.x), fx_round(e.y));
     }
-    was_touching_ = touching_;
+    was_touching_ = on;
     moved_ = false;
 }
 
@@ -646,7 +662,7 @@ bool Input::read(int fd, std::vector<Event>& out)
             if (dev->kind != DevTouch) {
                 if (dev->dropping) {
                     dev->dropping = !(e.type == EV_SYN && e.code == SYN_REPORT);
-                } else if (e.type == EV_KEY) {
+                } else if (e.type == EV_KEY && !(lock_keys_ && !dev->avrcp)) {
                     read_fd_ = fd;
                     key(e.code, e.value, ms, out, dev->adc, dev->avrcp);
                     read_fd_ = -1;
@@ -675,7 +691,7 @@ bool Input::read(int fd, std::vector<Event>& out)
                 touching_ = e.value != 0;
             } else if (e.type == EV_SYN && e.code == SYN_REPORT && waking_) {
                 wake_done(ms);
-                was_touching_ = touching_;
+                was_touching_ = touching_ && !lock_touch_;
                 moved_ = false;
             } else if (e.type == EV_SYN && e.code == SYN_REPORT) {
                 touch_sync(ms, out);

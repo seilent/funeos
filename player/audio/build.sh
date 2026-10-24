@@ -14,6 +14,10 @@ case $board in
     *) echo "build.sh: BOARD $board, want ap80, v1, r1 or a105" >&2; exit 2 ;;
 esac
 
+fa_srcs=(eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_adts dec_caf dec_ogg dec_ape dec_dsd alac mp4 caf engine output queue session state
+    jack resample ratestage pipesink xfeed width tube)
+[[ $board == a105 ]] && fa_srcs+=(jackin)
+
 dr_rev=dfe8377631000664666519fdb83da193fd8037f4
 headers=(
     "dr_flac.h https://raw.githubusercontent.com/mackron/dr_libs/$dr_rev/dr_flac.h 111144e778f55738db6851cb226015c419e00d04b916a09506d4856d9cff945c"
@@ -249,8 +253,7 @@ build() {
         list+=("$cc|$opusfile/src/$s.c|$obj/opusfile/$s.o|-w -DOP_FIXED_POINT -DOP_DISABLE_FLOAT_API -DOP_DISABLE_HTTP -DOP_HAVE_LRINTF -I$opusfile/include -I$opus/include $ogginc")
     done
     local inc="-I$here/src -I$cache/inc -I$demac -I$mad -I$alac ${fdk_inc[*]} -I$tremor -I$opusfile/include -I$opus/include $ogginc"
-    for s in eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_adts dec_caf dec_ogg dec_ape dec_dsd alac mp4 caf engine output queue session state \
-        jack resample ratestage pipesink xfeed width tube; do
+    for s in "${fa_srcs[@]}"; do
         local x=""
         [[ $s == output || $s == pipesink || $s == resample || $s == ratestage || $s == xfeed || $s == width || $s == tube ]] &&
             x="-fno-exceptions -fno-rtti"
@@ -309,8 +312,7 @@ build() {
     mapfile -t libobjs < <(find "$obj/fdk" "$obj/mad" "$obj/alac" "$obj/ogg" "$obj/tremor" "$obj/opus" "$obj/opusfile" \
         "$obj/demac" -name '*.o' | sort)
     fa_objs=()
-    for s in eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_adts dec_caf dec_ogg dec_ape dec_dsd alac mp4 caf engine output queue session state \
-        jack resample ratestage pipesink xfeed width tube; do
+    for s in "${fa_srcs[@]}"; do
         fa_objs+=("$obj/fa/$s.o")
     done
     local ldflags=(-Wl,--gc-sections -lpthread)

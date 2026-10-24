@@ -470,6 +470,7 @@ public:
     void set_charge(bool available) { charge_ok_ = available; }
     void set_speed_ok(bool available) { speed_ok_ = available; }
     void set_jack_detect(bool on) { jack_detect_ = on; }
+    void cancel_touch();
     LedState led_state() const;
     void set_clock(std::function<int64_t()> wall, std::function<bool(int64_t)> set)
     {
@@ -939,7 +940,6 @@ private:
     void seek_tick(int64_t now);
     void seek_hold(const Event& e, int64_t now);
     bool pressed_item() const;
-    void cancel_touch();
     void take_touch();
     void motion_begin(int64_t now);
     void motion_end(int64_t now);
@@ -1596,7 +1596,7 @@ private:
     JackState jack_ = JackState::Unknown, jack_settled_ = JackState::Unknown;
     int64_t jack_at_ = -1;
     bool newest_jack_ = false, pick_up_ = false, pick_gone_ = false;
-    bool jack_detect_ = board::kJackSwitch[0] != '\0';
+    bool jack_detect_ = board::kJackKind != board::JackKind::None;
     std::string pick_path_;
     bool restart_ = false;
     std::function<int64_t()> wall_;

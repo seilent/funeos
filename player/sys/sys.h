@@ -165,6 +165,7 @@ public:
     bool battery_ok() const;
     void dispatch(const Uevent& e);
     bool charge_available() const { return charge_.available(); }
+    bool hold() const { return hold_; }
     void set_charge_limit(bool on)
     {
         cable_ = cable();
@@ -209,6 +210,7 @@ private:
     void died(const std::string& then);
     void mtp_card();
     void mtp_events(int64_t now);
+    void read_hold();
 
     SysReaders& r_;
     SysOps& ops_;
@@ -226,7 +228,8 @@ private:
     int64_t next_ = 0, check_at_ = 0;
     int polls_ = 0;
     bool poweroff_ = false, recovery_ = false, power_wait_ = false, battery_off_ = false, cable_ = false;
-    std::string upt_root_, upt_path_;
+    std::string upt_root_, upt_path_, hold_path_;
+    bool hold_ = false;
     UptChecker upt_;
     UptStamp upt_stamp_;
     UptInfo upt_info_;

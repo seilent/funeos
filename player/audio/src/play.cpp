@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <type_traits>
 #include <poll.h>
 #include <time.h>
 #include <unistd.h>
@@ -11,6 +12,7 @@
 #include "alsa.h"
 #include "engine.h"
 #include "jack.h"
+#include "jackin.h"
 #include "queue.h"
 #include "session.h"
 #include "state.h"
@@ -95,7 +97,8 @@ int main(int argc, char** argv)
     const char* eqfile = nullptr;
     const char* earfile = nullptr;
     const char* statedir = nullptr;
-    const char* jack = fd::board::kJackSwitch;
+    constexpr bool input_jack = fd::board::kJackKind == fd::board::JackKind::Evdev;
+    const char* jack = input_jack ? fd::board::kInputJack : fd::board::kJackSwitch;
     double seconds = 0;
     uint32_t crossfade = 0;
     SinkRequest req;
@@ -195,10 +198,10 @@ int main(int argc, char** argv)
             return 1;
     }
 
-    Headset headset;
+    std::conditional_t<input_jack, InputJack, Headset> headset;
     bool have_jack = headset.open(jack);
     if (have_jack)
-        printf("headset %d, %s\n", headset.state(), headset.fd() >= 0 ? "uevents" : "polled");
+        printf("headset %d, %s\n", headset.state(), headset.fd() < 0 ? "polled" : input_jack ? "input" : "uevents");
 
     Engine eng(&sink, mx);
     eng.set_silent(silent);

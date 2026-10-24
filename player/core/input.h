@@ -47,6 +47,7 @@ enum class Ev {
     SelectUp,
 };
 
+enum class HoldLock : uint8_t { Screen, Keys, Both };
 enum class Src : uint8_t { Board, Remote, Avrcp };
 
 struct Event {
@@ -81,6 +82,7 @@ public:
     void key(int code, int value, int64_t ms, std::vector<Event>& out, bool adc = false, bool avrcp = false);
     void add_keys(int fd, const std::string& name);
     void add_touch(int fd, const TouchCal& cal);
+    bool set_hold(bool on, HoldLock lock, int64_t ms, std::vector<Event>& out);
     void remote_key(int code, int value, int64_t ms, std::vector<Event>& out);
     void set_remote(bool on) { remote_on_ = on; }
     void set_power_immediate(bool on) { power_immediate_ = on; }
@@ -132,10 +134,12 @@ private:
     bool remote_on_ = true, rew_down_ = false, ff_down_ = false, rew_end_ = false, ff_end_ = false;
     int64_t rew_at_ = -1, ff_at_ = -1;
     bool waking_ = false;
+    bool lock_touch_ = false, lock_keys_ = false;
     int64_t wake_until_ = -1;
     std::vector<int> wake_down_;
 };
 
+bool key_device(const char* name);
 TouchCal touch_cal(int x0, int x1, int y0, int y1);
 void touch_to_u(const TouchCal& cal, int rx, int ry, fx& x, fx& y);
 

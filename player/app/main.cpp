@@ -1594,7 +1594,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     shot_prefs.load();
     {
         Prefs fit = shot_prefs.get();
-        if (fit_priority(fit, shot_prefs.read(), board::kJackSwitch[0] != '\0'))
+        if (fit_priority(fit, shot_prefs.read(), board::kJackKind != board::JackKind::None))
             shot_prefs.set(fit, 0);
     }
     set_size(shot_prefs.get().size == UiSize::Large);
@@ -2794,7 +2794,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 {"width", K::Width},             {"priority", K::OutputPriority}, {"scrobble", K::Scrobble},
                 {"chargelimit", K::ChargeLimit}, {"navbar", K::NavBar}, {"navorder", K::NavOrder},
                 {"chargespeed", K::ChargeSpeed},
-                {"navbutton", K::NavButton},     {"bootlogo", K::BootLogo},
+                {"navbutton", K::NavButton},     {"bootlogo", K::BootLogo},   {"hold", K::Hold},
             };
             K k = K::None;
             for (const auto& e : keys)
@@ -2959,6 +2959,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                    : which == "statvol"     ? K::StatusVolume
                    : which == "eareq"       ? K::EarEq
                    : which == "chargespeed" ? K::ChargeSpeed
+                   : which == "hold"        ? K::Hold
                                             : K::None;
             if (fk == K::None) {
                 fprintf(stderr, "shot: unknown settings focus %s\n", which.c_str());
@@ -6153,15 +6154,24 @@ int main(int argc, char** argv)
     prefs.load();
     set_size(prefs.get().size == UiSize::Large);
     JackWatch jack;
-    jack.open(env("FUNEOS_JACK", board::kJackSwitch));
+    jack.open(env("FUNEOS_JACK", kJackSource));
     {
         Prefs fit = prefs.get();
         bool audio = fit_audio(fit, prefs.read()), priority = fit_priority(fit, prefs.read(), jack.detects());
         if (audio || priority)
             prefs.set(fit, 0);
     }
-    if (jack.fd() >= 0)
-        watch(jack.fd());
+    int jack_fd = -1;
+    auto jack_watch = [&] {
+        if (jack.fd() == jack_fd)
+            return;
+        if (jack_fd >= 0)
+            epoll_ctl(ep, EPOLL_CTL_DEL, jack_fd, nullptr);
+        jack_fd = jack.fd();
+        if (jack_fd >= 0)
+            watch(jack_fd);
+    };
+    jack_watch();
     player.start_volume(jack.keeps_volume(), prefs.get().power_on_volume, prefs.get().max_volume,
                         (int)prefs.get().output_gain);
     player.set_dsd_output(prefs.get().dsd_output);
@@ -6473,6 +6483,7 @@ int main(int argc, char** argv)
         ports.on_woke = [&] {
             if (jack.reread())
                 app.jack_wake(jack.state(), now_ns() / 1000000);
+            jack_watch();
         };
         sleeper = std::make_unique<Sleeper>(SleepPaths::at(env("FUNEOS_SYS_ROOT", ""), dirs.data, dev_dir), sleep_io);
         sleep_run = std::make_unique<SleepRun>(*sleeper, ports);
@@ -6661,11 +6672,15 @@ int main(int argc, char** argv)
         int64_t now = now_ns();
         int64_t nms = now / 1000000;
         app.fonts_ui(nms);
+        if (in.set_hold(sys && sys->hold(), app.prefs().hold, nms, evs))
+            app.cancel_touch();
         int timeout = -1;
         auto limit = [&](int64_t at_ms) {
             int d = (int)std::clamp<int64_t>(at_ms - nms, 0, 60000);
             timeout = timeout < 0 ? d : std::min(timeout, d);
         };
+        if (!evs.empty())
+            limit(nms);
         if (in.deadline() >= 0)
             limit(in.deadline());
         if (next_step < script.size())
@@ -6784,6 +6799,7 @@ int main(int argc, char** argv)
                 }
                 if (jack.reread())
                     app.jack_edge(jack.state(), nms);
+                jack_watch();
                 if (engine && engine->xruns() != xruns_seen) {
                     xruns_seen = engine->xruns();
                     printf("funeos: xruns %u\n", xruns_seen);
@@ -6825,6 +6841,7 @@ int main(int argc, char** argv)
             } else if (fd == jack.fd()) {
                 if (jack.handle())
                     app.jack_edge(jack.state(), nms);
+                jack_watch();
             } else if (fd == library.event_fd()) {
                 std::vector<uint32_t> newest;
                 std::shared_ptr<const Folders> folders;

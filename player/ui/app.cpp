@@ -7942,6 +7942,8 @@ int App::hold_bit(Ev k)
 
 bool App::off_key(Ev k) const
 {
+    if (*board::kHoldSwitch)
+        return true;
     switch (k) {
     case Ev::Play:
     case Ev::MediaPlay:

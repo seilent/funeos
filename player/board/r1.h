@@ -32,6 +32,7 @@ constexpr const char* kRemoteSw = "/sys/devices/platform/earpods_adc/earpods_adc
 constexpr const char* kRemoteOurs = "/sys/module/sa_earpods_adc/parameters/passes";
 constexpr JackKind kJackKind = JackKind::Switch;
 constexpr const char* kInputJack = "";
+constexpr const char* kHoldSwitch = "";
 constexpr bool kTouchAbsinfo = false;
 constexpr int kTouchRawW = 480, kTouchRawH = 800;
 constexpr int kKeyRingCw = -1, kKeyRingCcw = -1;

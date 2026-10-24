@@ -388,6 +388,7 @@ audio() {
         jack resample ratestage pipesink xfeed width tube; do
         aobjs+=("$a/fa/$s.o")
     done
+    [[ $board == a105 ]] && aobjs+=("$a/fa/jackin.o")
     [[ $target == "$arch" ]] && aobjs+=("$a/fa/alsa.o" "$a/fa/alsamixer.o")
     local more
     mapfile -t more < <(find "$a/fdk" "$a/mad" "$a/alac" "$a/ogg" "$a/tremor" "$a/opus" "$a/opusfile" "$a/demac" -name '*.o' |

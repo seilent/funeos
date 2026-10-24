@@ -20,6 +20,7 @@ const char* kUsbModes[] = {"storage", "dock", "audio", "mtp", "prompt"};
 const char* kCodecs[] = {"auto", "ldac", "aptx", "aac", "sbc"};
 const char* kOffKeys[] = {"all", "play", "none"};
 const char* kBootLogos[] = {"fune", "stock", "picture"};
+const char* kHolds[] = {"screen", "keys", "both"};
 const char* kClocks[] = {"24h", "12h", "off"};
 const char* kReplayGains[] = {"off", "track", "album"};
 const char* kCrossfeeds[] = {"off", "default", "chuMoy", "janMeier"};
@@ -250,6 +251,8 @@ std::string prefs_text(const Prefs& p)
     kv("screenOffKeys", kOffKeys[(int)p.off_keys]);
     if (board::kBootLogo)
         kv("bootLogo", kBootLogos[p.boot_logo]);
+    if (*board::kHoldSwitch)
+        kv("hold", kHolds[(int)p.hold]);
     kv("inlineRemote", p.remote ? "on" : "off");
     kv("clock", kClocks[(int)p.clock]);
     kv("batteryPercent", p.battery_percent ? "on" : "off");
@@ -517,6 +520,10 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             for (int i = 0; i < 3; i++)
                 if (v == kOffKeys[i])
                     p.off_keys = (OffKeys)i;
+        } else if (k == "hold") {
+            for (int i = 0; i < 3 && *board::kHoldSwitch; i++)
+                if (v == kHolds[i])
+                    p.hold = (HoldLock)i;
         } else if (k == "replaygain") {
             for (int i = 0; i < 3; i++)
                 if (v == kReplayGains[i])

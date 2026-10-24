@@ -32,6 +32,8 @@ bool parse_uevent(const char* buf, size_t n, Uevent& out)
             out.supply = v;
         else if (k == "USB_STATE")
             out.usb_state = v;
+        else if (k == "HOLD_STATE")
+            out.hold = v;
     }
     return !out.action.empty() && !out.subsystem.empty();
 }

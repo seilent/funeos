@@ -24,6 +24,7 @@ const char* kPivotNames[] = {"output", "effects", "library", "display", "power",
 const char* kUsbNames[] = {"storage", "dock", "audio", "mtp", "prompt"};
 const char* kOffKeyNames[] = {"all", "play only", "none"};
 const char* kBootLogoNames[] = {"fune", "stock", "picture"};
+const char* kHoldNames[] = {"screen only", "keys only", "both"};
 const char* kClockNames[] = {"24h", "12h", "off"};
 const char* kReplayGainNames[] = {"off", "track", "album"};
 const char* kCrossfeedNames[] = {"off", "default", "chu moy", "jan meier"};
@@ -187,6 +188,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::LockKnob:
     case Key::OffKeys:
     case Key::BootLogo:
+    case Key::Hold:
     case Key::Remote:
     case Key::ClockFormat:
     case Key::BatteryPercent:
@@ -335,8 +337,12 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         row(Key::ChargeSpeed, "charge speed",
             prefs_.charge_speed ? std::to_string(prefs_.charge_speed) + " ma" : std::string("normal"), false);
     row(Key::LockKnob, "lock volume", prefs_.lock_knob ? "on" : "off", false);
-    row(Key::OffKeys, "screen off keys", kOffKeyNames[(int)prefs_.off_keys], false);
-    row(Key::Remote, "in-line remote", prefs_.remote ? "on" : "off", false);
+    if (!*board::kHoldSwitch)
+        row(Key::OffKeys, "screen off keys", kOffKeyNames[(int)prefs_.off_keys], false);
+    if (*board::kHoldSwitch)
+        row(Key::Hold, "hold", kHoldNames[(int)prefs_.hold], false);
+    if (*board::kInputRemote)
+        row(Key::Remote, "in-line remote", prefs_.remote ? "on" : "off", false);
     pv = Pivot::System;
     UsbMode um = editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : info_.usb_dac ? UsbMode::Audio : prefs_.usb_mode;
     bool dock = !board::kUsbCleared || info_.dock_file;
@@ -709,6 +715,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::ScreenOff:
     case Key::Idle:
     case Key::OffKeys:
+    case Key::Hold:
     case Key::StatusVolume:
     case Key::Accent:
     case Key::AutoNp:
@@ -787,6 +794,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::ClockFormat:
     case Key::OffKeys:
     case Key::BootLogo:
+    case Key::Hold:
         n = 3;
         break;
     case Key::PlayThrough:
@@ -885,6 +893,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.off_keys;
     case Key::BootLogo:
         return p.boot_logo;
+    case Key::Hold:
+        return (int)p.hold;
     case Key::UsbMode:
         return (int)p.usb_mode;
     case Key::BtCodec:
@@ -1009,6 +1019,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::BootLogo:
         p.boot_logo = v;
+        break;
+    case Key::Hold:
+        p.hold = (HoldLock)v;
         break;
     case Key::Companion:
         p.companion = v != 0;

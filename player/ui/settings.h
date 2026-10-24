@@ -23,7 +23,7 @@ struct SettingsService {
 
 struct SettingsInfo {
     bool usb_offered = false, dock_file = false, card_out = false, updating = false, sys = false;
-    bool jack_detect = board::kJackSwitch[0] != '\0';
+    bool jack_detect = board::kJackKind != board::JackKind::None;
     bool formattable = false, kbd_test = false, card_checkable = false, card_checking = false, usb_dac = false;
     int songs = 0, wifi_saved = -1;
     bool scanning = false;
@@ -141,6 +141,7 @@ public:
         EarEq,
         Service,
         ChargeSpeed,
+        Hold,
         Count
     };
     enum class Pivot : uint8_t { Output, Effects, Library, Display, Power, System, Count };

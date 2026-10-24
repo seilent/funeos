@@ -306,13 +306,14 @@ int Usb::bind_mtp()
         }
         e = e ? e : ops_.symlink(g + "/functions/ffs.mtp", c + "ffs.mtp");
         e = e ? e : ops_.symlink(g + "/functions/ffs.adb", c + "ffs.adb");
-        for (const auto& a : std::vector<std::pair<const char*, const char*>>{{"idVendor", "0x18d1"},
-                                                                             {"idProduct", "0x4ee2"},
-                                                                             {"bDeviceClass", "0"},
-                                                                             {"bDeviceSubClass", "0"},
-                                                                             {"bDeviceProtocol", "0"},
-                                                                             {"strings/0x409/manufacturer", "TempoTec"},
-                                                                             {"strings/0x409/product", "V1"}}) {
+        for (const auto& a : std::vector<std::pair<const char*, const char*>>{
+                 {"idVendor", "0x18d1"},
+                 {"idProduct", "0x4ee2"},
+                 {"bDeviceClass", "0"},
+                 {"bDeviceSubClass", "0"},
+                 {"bDeviceProtocol", "0"},
+                 {"strings/0x409/manufacturer", board::kUsbMaker},
+                 {"strings/0x409/product", board::kDeviceName}}) {
             int r = e ? 0 : ops_.put(g + "/" + a.first, a.second);
             e = e ? e : r;
         }
@@ -435,6 +436,8 @@ int Usb::write_set(const char* functions, bool cls, bool audio)
         e = ops_.put(p_.gadget + "/bDeviceClass", audio ? "239" : "0");
         e = e ? e : ops_.put(p_.gadget + "/bDeviceSubClass", audio ? "2" : "0");
         e = e ? e : ops_.put(p_.gadget + "/bDeviceProtocol", audio ? "1" : "0");
+        e = e ? e : ops_.put(p_.gadget + "/iManufacturer", audio ? board::kUsbMaker : "Android");
+        e = e ? e : ops_.put(p_.gadget + "/iProduct", audio ? board::kDeviceName : "Android");
     }
     int f = ops_.put(p_.gadget + "/enable", "1");
     if (e || f)
@@ -478,8 +481,8 @@ int Usb::bind_set(UsbMode to)
     attr("bDeviceClass", audio ? "239" : "0");
     attr("bDeviceSubClass", audio ? "2" : "0");
     attr("bDeviceProtocol", audio ? "1" : "0");
-    attr("strings/0x409/manufacturer", audio ? "TempoTec" : "ingenic");
-    attr("strings/0x409/product", audio ? "V1" : "composite-adb");
+    attr("strings/0x409/manufacturer", audio ? board::kUsbMaker : "ingenic");
+    attr("strings/0x409/product", audio ? board::kDeviceName : "composite-adb");
     int b = udc.empty() ? ENODEV : ops_.put(g + "/UDC", udc);
     if (b == EBUSY)
         ops_.put(g + "/UDC", "\n");

@@ -96,5 +96,7 @@ constexpr const char* kUpdateFile = "update.upt";
 constexpr const char* kUpdateOther = "ap80.upt";
 constexpr const char* kRecoveryNames[] = {"ap80.upt", "update.upt"};
 constexpr const char* kUpdateProduct = "name=ap80";
+constexpr const char* kDeviceName = "fune-ap80";
+constexpr const char* kUsbMaker = "fune";
 
 }

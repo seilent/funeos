@@ -2596,8 +2596,8 @@ v1_gadget() {
     mkdir -p "$k/functions/ffs.adb" "$k/functions/uac_sa.a" "$k/configs/c.1" "$k/strings/0x409" \
         "$root/sys/class/udc/13500000.otg_new"
     ln -s "$k/functions/ffs.adb" "$k/configs/c.1/ffs.adb"
-    echo TempoTec > "$k/strings/0x409/manufacturer"
-    echo V1 > "$k/strings/0x409/product"
+    echo fune > "$k/strings/0x409/manufacturer"
+    echo "$([[ $board == r1 ]] && echo fune-r1 || echo fune-v1)" > "$k/strings/0x409/product"
     echo 0x22e1 > "$k/idVendor"
     echo 0xf008 > "$k/idProduct"
     echo 239 > "$k/bDeviceClass"
@@ -2636,7 +2636,7 @@ t_v1_gadget() {
     v1_gadget 13500000.otg_new ""
     launch
     expect "bound, no uac: started" until_true 8 starts_ge 3
-    expect "bound, no uac: untouched" eq "$(v1_desc)" "13500000.otg_new 0x22e1 0xf008 239 2 1 TempoTec V1 adb"
+    expect "bound, no uac: untouched" eq "$(v1_desc)" "13500000.otg_new 0x22e1 0xf008 239 2 1 fune $([[ $board == r1 ]] && echo fune-r1 || echo fune-v1) adb"
     expect "bound, no uac: nothing logged" test -z "$(grep "gadget [rb]" "$root/tmp/funeos/funeos.log")"
     new_boot
     setn 0
@@ -2644,7 +2644,7 @@ t_v1_gadget() {
     (sleep 1; echo 13500000.otg_new > "$root/sys/kernel/config/usb_gadget/adb_demo/UDC") &
     launch
     expect "adbd binds 1 s late: started" until_true 12 starts_ge 4
-    expect "adbd binds 1 s late: descriptors untouched" eq "$(v1_desc)" "13500000.otg_new 0x22e1 0xf008 239 2 1 TempoTec V1 adb"
+    expect "adbd binds 1 s late: descriptors untouched" eq "$(v1_desc)" "13500000.otg_new 0x22e1 0xf008 239 2 1 fune $([[ $board == r1 ]] && echo fune-r1 || echo fune-v1) adb"
     expect "adbd binds 1 s late: nothing logged" test -z "$(grep "gadget [rb]" "$root/tmp/funeos/funeos.log")"
     new_boot
     setn 0
@@ -2868,7 +2868,7 @@ t_v1_wifi_helper() {
     expect "wpa_supplicant alive" alive "$w"
     expect "udhcpc alive" alive "$u"
     expect "udhcpc pid is the one started" grep -q "start udhcpc $u\$" "$root/tmp/funeos/funeos-wifi.log"
-    expect "udhcpc runs with -f and the script" grep -qF "udhcpc start $u -f -i wlan0 -p $root/run/funeos-wifi/udhcpc.pid -s $root/usr/libexec/funeos-wifi/udhcpc.script -x hostname:funeos" "$root/ev/wifi.log"
+    expect "udhcpc runs with -f and the script" grep -qF "udhcpc start $u -f -i wlan0 -p $root/run/funeos-wifi/udhcpc.pid -s $root/usr/libexec/funeos-wifi/udhcpc.script -x hostname:$([[ $board == r1 ]] && echo fune-r1 || echo fune-v1)" "$root/ev/wifi.log"
     expect "only wlan switches unblocked, bluetooth kept" eq "$(rfstates)" 111
     expect "mac filled from macaddr.txt" eq "$(cat "$root/sys/module/cywdhd/parameters/bcm_mac_address")" 42:fd:f3:00:00:01
     expect "config seeded 600 in a 700 dir" eq "$(stat -c %a "$root/data/funeos/wifi/wpa_supplicant.conf" "$root/data/funeos/wifi" | tr '\n' ' ')" "600 700 "

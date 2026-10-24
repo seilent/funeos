@@ -92,6 +92,7 @@ void LinkServer::update(Peer& p, LinkCommand& c, int64_t now)
         if (p.refused || !art_ || !p.upd || !d || d->s.size() > (size_t)proto::updChunk)
             return;
         if (card_cause()) {
+            card_state(p, now);
             LinkWriter w;
             w.u32(proto::tag::UPD_ABORT::offset, (uint32_t)std::min<uint64_t>(c.body.u("offset"), UINT32_MAX))
                 .u8(proto::tag::UPD_ABORT::code, card_abort(p));
@@ -168,10 +169,12 @@ void LinkServer::update_done(UpdDone& d, int64_t now)
     if (d.kind == UpdJob::Data) {
         for (auto& p : peers_)
             if (p->upd && !p->s->closed()) {
+                bool card = d.code == UpdCode::Busy && card_cause();
+                if (card)
+                    card_state(*p, now);
                 LinkWriter w;
                 w.u32(proto::tag::UPD_ABORT::offset, d.offset)
-                    .u8(proto::tag::UPD_ABORT::code,
-                        d.code == UpdCode::Busy && card_cause() ? card_abort(*p) : abort_of(d.code));
+                    .u8(proto::tag::UPD_ABORT::code, card ? card_abort(*p) : abort_of(d.code));
                 log_info("funeos: companion update aborted at %u, code %d\n", d.offset, (int)d.code);
                 p->s->push(proto::msg::UPD_ABORT, w, now);
                 p->upd = false;

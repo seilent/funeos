@@ -139,6 +139,7 @@ private:
     bool state_push(Peer& p, int64_t now);
     bool card_cause();
     uint8_t card_err(const Peer& p) const;
+    void card_state(Peer& p, int64_t now);
     uint8_t card_abort(const Peer& p) const;
     void fail_card(Peer& p, const LinkCommand& c, int64_t now);
     LinkSig sig(int64_t now);

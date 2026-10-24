@@ -77,6 +77,7 @@ void LinkServer::image(Peer& p, LinkCommand& c, int64_t now)
         if (c.type == m::IMG_DATA) {
             if (p.push && c.body.get("data")) {
                 log_info("funeos: companion push %u aborted, %s\n", p.push, kCardUnavailable);
+                card_state(p, now);
                 p.s->abort_image(card_abort(p), now);
                 p.push = 0;
             }
@@ -171,7 +172,10 @@ void LinkServer::image_done(PushDone& d, int64_t now)
         for (auto& p : peers_)
             if (p->push == d.push && !p->s->closed()) {
                 log_info("funeos: companion push %u aborted, code %d\n", d.push, (int)d.code);
-                p->s->abort_image(d.code == PushCode::Busy && card_cause() ? card_abort(*p) : abort_of(d.code), now);
+                bool card = d.code == PushCode::Busy && card_cause();
+                if (card)
+                    card_state(*p, now);
+                p->s->abort_image(card ? card_abort(*p) : abort_of(d.code), now);
                 p->push = 0;
                 tick(*p, now);
             }

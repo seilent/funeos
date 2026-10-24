@@ -184,6 +184,12 @@ uint8_t LinkServer::card_err(const Peer& p) const
     return p.s->app_minor() >= kLinkNoCardMinor ? (uint8_t)proto::err::noCard : (uint8_t)proto::err::busy;
 }
 
+void LinkServer::card_state(Peer& p, int64_t now)
+{
+    if (p.hello && !p.refused && p.s->open())
+        state_push(p, now);
+}
+
 uint8_t LinkServer::card_abort(const Peer& p) const
 {
     namespace a = proto::val::ABORT_CODE;
@@ -192,8 +198,7 @@ uint8_t LinkServer::card_abort(const Peer& p) const
 
 void LinkServer::fail_card(Peer& p, const LinkCommand& c, int64_t now)
 {
-    if (p.hello && !p.refused && p.s->open())
-        state_push(p, now);
+    card_state(p, now);
     p.s->fail(c, card_err(p), kCardUnavailable, now);
 }
 

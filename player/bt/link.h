@@ -17,6 +17,7 @@ class Player;
 
 constexpr int64_t kBtReattachMs = 2000;
 constexpr uint32_t kBtDelayStep = 50;
+constexpr fa::LiveParams kReceiverLive{90, 60, false, 120, 512, 4};
 constexpr int64_t kBtAbsHoldMs = 1000;
 constexpr int kBtAbsHoldSteps = 24;
 constexpr int64_t kBtAbsPollMs = 250;

@@ -263,7 +263,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 retry_at_ = -1;
             }
             update_audio(now);
-            fa::LiveParams lp;
+            fa::LiveParams lp = kReceiverLive;
             if (live_rate_)
                 send_delay(fa::live_plan(live_rate_, lp, fa::live_sink_frames(lp)));
             live_token_ = engine_->live(e.pcm_fd, pcm_format(e.format, e.rate, e.channels), lp);

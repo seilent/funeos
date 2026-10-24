@@ -7,7 +7,7 @@ stock=${FUNEOS_R1_STOCK:-$repo/work/r1/stock-v1.6-r1.upt}
 u=${FUNEOS_R1_UNPACK:-$repo/work/hiby-r1}
 dir=${FUNEOS_R1_SCRATCH:-$work/r1-fw}
 out=$work/out/r1.upt
-image=funeos-fw:$(cat "$repo/build/Containerfile" "$repo/build/ubi-requirements.txt" | sha256sum | cut -c1-12)
+image=funeos-fw:$(cat "$repo/build/Containerfile" "$repo/build/ubi-requirements.txt" "$repo/build/sortdir.c" | sha256sum | cut -c1-12)
 pm=(podman)
 spm=(sudo -n podman)
 if [[ -n ${FUNEOS_PODMAN_ROOT:-} ]]; then

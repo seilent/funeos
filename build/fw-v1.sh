@@ -6,7 +6,7 @@ work=${FUNEOS_WORK:-$repo/work}
 stock=${FUNEOS_V1_STOCK:-$work/tempotec-v1/v1.upt}
 dir=$work/v1
 out=$work/out/v1.upt
-image=funeos-fw:$(cat "$repo/build/Containerfile" "$repo/build/ubi-requirements.txt" | sha256sum | cut -c1-12)
+image=funeos-fw:$(cat "$repo/build/Containerfile" "$repo/build/ubi-requirements.txt" "$repo/build/sortdir.c" | sha256sum | cut -c1-12)
 pm=(podman)
 spm=(sudo -n podman)
 if [[ -n ${FUNEOS_PODMAN_ROOT:-} ]]; then

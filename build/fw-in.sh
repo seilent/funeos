@@ -46,6 +46,7 @@ cmd_unpack() {
     python3 "$src/build/sb.py" "$dir/iso/SYSTEM.UBI" "$leb" > "$dir/stock.sb"
     ubireader_extract_files -k -o "$dir/rootfs" "$dir/iso/SYSTEM.UBI" > "$dir/extract.log" 2>&1
     ! grep -qiE 'error|warn|fail' "$dir/extract.log" || die "ubireader reported problems, see $dir/extract.log"
+    python3 "$src/build/fwnorm.py" mtimes "$dir/iso/SYSTEM.UBI" "$leb" "$dir/rootfs" > /dev/null
     echo "fw: unpacked $upt to $dir"
 }
 
@@ -102,10 +103,26 @@ delete_paths() {
     done < "$list"
 }
 
+stage_times() {
+    local stage=$1 rootfs=$2 manifest=$3 p
+    while IFS= read -r -d '' p; do
+        if [[ -d $rootfs/$p && ! -L $rootfs/$p ]]; then
+            touch -h -r "$rootfs/$p" "$stage/$p"
+        else
+            touch -h -d "@$SOURCE_DATE_EPOCH" "$stage/$p"
+        fi
+    done < <(cd "$stage" && find . -type d -print0)
+    awk '$2 != "d" {print $1}' "$manifest" | while IFS= read -r p; do
+        touch -h -d "@$SOURCE_DATE_EPOCH" "$stage/$p"
+    done
+}
+
 cmd_pack() {
     local dir=$1 variant=$2 out=$3
+    [[ ${SOURCE_DATE_EPOCH:-} =~ ^[0-9]+$ ]] || die "SOURCE_DATE_EPOCH ${SOURCE_DATE_EPOCH:-unset}, want seconds"
     local stage=$dir/stage-$variant isodir=$dir/iso-$variant
     rm -rf "$stage" "$isodir"
+    python3 "$src/build/fwnorm.py" mtimes "$dir/iso/SYSTEM.UBI" "$leb" "$dir/rootfs" > /dev/null
     cp -a "$dir/rootfs" "$stage"
     chmod "$(sed -n 's/^root_mode=//p' "$dir/stock.sb")" "$stage"
     : > "$dir/$variant.overlay"
@@ -126,12 +143,14 @@ cmd_pack() {
     local xattrs
     xattrs=$(getfattr -R -h -d -m - "$stage" 2>/dev/null | head -c 200 || true)
     [[ -z $xattrs ]] || die "xattrs in staging tree: $xattrs"
+    stage_times "$stage" "$dir/rootfs" "$dir/$variant.overlay"
 
     mkdir -p "$isodir"
     local args
     args=$(mkfs_args "$dir/stock.sb")
     read -ra args <<< "$args"
-    mkfs.ubifs "${args[@]}" -r "$stage" -o "$isodir/system.ubi"
+    LD_PRELOAD=/opt/sortdir/sortdir.so mkfs.ubifs "${args[@]}" -r "$stage" -o "$isodir/system.ubi"
+    python3 "$src/build/fwnorm.py" ubifs "$isodir/system.ubi" "$leb" "$(find "$stage" -printf '%i\n' | sort -u | wc -l)" > /dev/null
     python3 "$src/build/sb.py" "$isodir/system.ubi" "$leb" > "$dir/$variant.sb"
     local lebs
     lebs=$(sed -n 's/^leb_cnt=//p' "$dir/$variant.sb")
@@ -148,7 +167,9 @@ cmd_pack() {
     sed "s/md5=$old/md5=$new/" "$dir/iso/UPDATE.TXT" > "$isodir/update.txt"
 
     rm -f "$out"
+    find "$isodir" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
     genisoimage -quiet -V CDROM -sysid LINUX -o "$out" "$isodir"
+    python3 "$src/build/fwnorm.py" iso "$out" "$SOURCE_DATE_EPOCH" > /dev/null
     echo "fw: $out ($variant, $lebs LEBs)"
 }
 

@@ -3,7 +3,9 @@ set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
 work=${FUNEOS_WORK:-$repo/work}
-image=funeos-fw:$(cat "$repo/build/Containerfile" "$repo/build/ubi-requirements.txt" | sha256sum | cut -c1-12)
+epoch=${SOURCE_DATE_EPOCH:-${FUNEOS_BUILD_UTC:-$(git -C "$repo" log -1 --format=%ct 2> /dev/null || date +%s)}}
+[[ $epoch =~ ^[0-9]+$ ]] || { echo "fw: SOURCE_DATE_EPOCH $epoch, want seconds" >&2; exit 2; }
+image=funeos-fw:$(cat "$repo/build/Containerfile" "$repo/build/ubi-requirements.txt" "$repo/build/sortdir.c" | sha256sum | cut -c1-12)
 
 variants() {
     echo stock
@@ -55,7 +57,7 @@ player_files() {
 }
 
 run() {
-    podman run --rm -v "$repo:/src:ro" -v "$work:/work" "$image" bash /src/build/fw-in.sh "$@"
+    podman run --rm --network none -e SOURCE_DATE_EPOCH="$epoch" -v "$repo:/src:ro" -v "$work:/work" "$image" bash /src/build/fw-in.sh "$@"
 }
 
 mkdir -p "$work/out"

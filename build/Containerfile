@@ -1,3 +1,11 @@
+FROM docker.io/library/debian:bookworm@sha256:bc49dc1918ee1a47a93e65b5e4676e8680fb754b133197b92ca52bfe6731d5f0 AS sortdir
+RUN rm -f /etc/apt/sources.list.d/debian.sources \
+    && echo 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261005T000000Z bookworm main' \
+        > /etc/apt/sources.list \
+    && apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev
+COPY sortdir.c /tmp/sortdir.c
+RUN gcc -O2 -Wall -Werror -shared -fPIC -o /tmp/sortdir.so /tmp/sortdir.c -ldl
+
 FROM docker.io/library/debian:bookworm@sha256:bc49dc1918ee1a47a93e65b5e4676e8680fb754b133197b92ca52bfe6731d5f0
 RUN rm -f /etc/apt/sources.list.d/debian.sources \
     && echo 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261005T000000Z bookworm main' \
@@ -8,5 +16,6 @@ RUN rm -f /etc/apt/sources.list.d/debian.sources \
 COPY ubi-requirements.txt /tmp/ubi-requirements.txt
 RUN python3 -m venv /opt/ubi && /opt/ubi/bin/pip install --no-cache-dir --require-hashes --no-deps \
         -r /tmp/ubi-requirements.txt
+COPY --from=sortdir /tmp/sortdir.so /opt/sortdir/sortdir.so
 ENV PATH=/opt/ubi/bin:$PATH
 WORKDIR /work

@@ -3592,6 +3592,376 @@ poweroff_petter() {
 t_poweroff_petter() { poweroff_petter poweroff_petter; }
 t_v1_poweroff_petter() { poweroff_petter v1_poweroff_petter; }
 
+logo_root() {
+    mkroot "$1"
+    mkdir -p "$root/dev" "$root/etc/funeos" "$root/usr/sbin" "$root/data/funeos/dev"
+    cp "$repo/overlay/player/etc/init.d/S36_funeos_logo" "$root/etc/init.d/S36"
+    cp "$repo/overlay/player/etc/funeos/logo.raw" "$root/etc/funeos/logo.raw"
+    printf '%s\n' 'dev:    size   erasesize  name' 'mtd0: 00080000 00020000 "uboot"' \
+        "mtd1: 00280000 ${2:-00020000} \"logo\"" 'mtd2: 00600000 00020000 "kernel"' > "$root/proc/mtd"
+    echo "console=ttyS2,115200n8 sn_no=00000000000000000000000000000000 bt_mac=021122334455 wifi_mac=xxxxxxxxxxxx rw" \
+        > "$root/proc/cmdline"
+    head -c 2621440 /dev/zero | tr '\0' '\377' > "$root/dev/mtd1"
+    head -c 691200 /dev/urandom | dd of="$root/dev/mtd1" conv=notrunc status=none
+    printf 021122334455021122334455 | dd of="$root/dev/mtd1" bs=1 seek=2359296 conv=notrunc status=none
+    printf 'ECC failed: 0\nECC corrected: 0\nNumber of bad blocks: 0\nNumber of bbt blocks: 0\n' > "$root/ev/nanddump.out"
+    cat > "$root/usr/sbin/nanddump" <<'EOF'
+#!/bin/bash
+r=$(readlink -f "$0")
+r=${r%/usr/sbin/nanddump}
+echo "$*" >> "$r/ev/nanddump"
+if [[ $2 == 786432 && -e $r/ev/ecc.after ]]; then
+    sed 's/^ECC corrected: 0$/ECC corrected: 2/' "$r/ev/nanddump.out" >&2
+else
+    cat "$r/ev/nanddump.out" >&2
+fi
+EOF
+    cat > "$root/usr/sbin/flash_erase" <<'EOF'
+#!/bin/bash
+r=$(readlink -f "$0")
+r=${r%/usr/sbin/flash_erase}
+echo "$*" >> "$r/ev/erase"
+w=$r/sys/devices/platform/jz-sfc.0/sfc_write_protect
+cp "$w" "$r/ev/wp.erase" 2> /dev/null
+if [[ -e $r/ev/erase.hold ]]; then
+    for i in $(seq 200); do
+        [[ -e $r/ev/erase.go ]] && break
+        sleep 0.1
+    done
+fi
+if [[ $(< "$w") != 0 ]]; then
+    echo "flash_erase: error!: $1: MTD Erase failure"
+    exit 0
+fi
+[[ -e $r/ev/erase.out ]] && cat "$r/ev/erase.out"
+[[ -e $r/ev/erase.ro ]] && chmod 444 "$1"
+if [[ -e $r/ev/erase.tail ]]; then
+    printf X | dd of="$1" bs=1 seek=2000000 conv=notrunc 2> /dev/null
+elif [[ ! -e $r/ev/erase.none ]]; then
+    head -c $(($3 * 131072)) /dev/zero | tr '\0' '\377' | dd of="$1" bs=131072 seek=$(($2 / 131072)) conv=notrunc 2> /dev/null
+fi
+[[ -e $r/ev/erase.reprotect ]] && echo 1 > "$w"
+exit "$(cat "$r/ev/erase.rc" 2> /dev/null || echo 0)"
+EOF
+    mkdir -p "$root/sys/devices/platform/jz-sfc.0" "$root/sys/bus/platform/devices" "$root/fakebin"
+    echo protected > "$root/sys/devices/platform/jz-sfc.0/sfc_write_protect"
+    ln -s ../../../devices/platform/jz-sfc.0 "$root/sys/bus/platform/devices/jz-sfc.0"
+    wpf=$root/sys/devices/platform/jz-sfc.0/sfc_write_protect
+    cat > "$root/fakebin/cat" <<'EOF'
+#!/bin/bash
+if [[ $# == 1 && $1 == */sfc_write_protect ]]; then
+    r=${1%/sys/*}
+    v=$(< "$1")
+    echo "$v" >> "$r/ev/wp.reads"
+    if [[ -e $r/ev/wp.stuck && $(wc -l < "$r/ev/wp.reads") -gt 1 ]]; then
+        echo unprotected
+    elif [[ $v == 1 || $v == protected ]]; then
+        echo protected
+    else
+        echo unprotected
+    fi
+    exit 0
+fi
+exec "$FUNEOS_TEST_BUSYBOX" cat "$@"
+EOF
+    cat > "$root/fakebin/dd" <<'EOF'
+#!/bin/bash
+r=$FUNEOS_ROOT
+o=
+for a in "$@"; do
+    [[ $a == of=* ]] && o=${a#of=}
+done
+if [[ $o == "$r"/dev/mtd* && $(< "$r/sys/devices/platform/jz-sfc.0/sfc_write_protect") != 0 ]]; then
+    echo "dd: error writing '$o': Input/output error" >&2
+    exit 1
+fi
+exec "$FUNEOS_TEST_BUSYBOX" dd "$@"
+EOF
+    chmod 755 "$root/fakebin/cat" "$root/fakebin/dd"
+    chmod 755 "$root/usr/sbin/nanddump" "$root/usr/sbin/flash_erase"
+    tail0=$(ltail)
+    head0=$(lhead)
+    want=$(head -c 691200 "$root/etc/funeos/logo.raw" | md5sum)
+}
+
+logo_run() {
+    env -i HOME=/ FUNEOS_ROOT="$root" FUNEOS_TEST_BUSYBOX="$bbdir/busybox" PATH="$root/fakebin:$bbdir" \
+        "$bbdir/busybox" sh "$root/etc/init.d/S36" start
+    lrc=$?
+    sleep "${1:-1}"
+}
+
+lkmsg() { grep -c "^funeos-logo: " "$root/dev/kmsg" 2> /dev/null || echo 0; }
+lerases() { wc -l < "$root/ev/erase" 2> /dev/null || echo 0; }
+lhead() { head -c 691200 "$root/dev/mtd1" | md5sum; }
+ltail() { tail -c +786433 "$root/dev/mtd1" | md5sum; }
+lsaid() { grep -qx "funeos-logo: $1" "$root/dev/kmsg" 2> /dev/null; }
+lgone() { ! pgrep -f "$root/etc/init.d/S36 write" > /dev/null; }
+lwp_on() { [[ $(< "$wpf") == 1 || $(< "$wpf") == protected ]]; }
+lwp_restored() { [[ $(< "$wpf") == 1 ]]; }
+lmarked() { [[ $(cat "$root/data/funeos/logo.fail" 2> /dev/null) == "$(md5sum < "$root/etc/funeos/logo.raw" | cut -d ' ' -f 1)" ]]; }
+
+logo_refused() {
+    expect "exit 0" eq "$lrc" 0
+    expect "kmsg: $1" until_true 10 lsaid "$1, logo left"
+    expect "marker" lmarked
+    expect "write protect on" lwp_on
+    expect "blocks 6 to 19 untouched" eq "$(ltail)" "$tail0"
+    logo_run
+    expect "second boot: one kmsg line" eq "$(lkmsg)" 1
+}
+
+logo_untouched() {
+    expect "exit 0" eq "$lrc" 0
+    expect "no erase" eq "$(lerases)" 0
+    expect "flash unchanged" eq "$(lhead)" "$head0"
+    expect "no kmsg" eq "$(lkmsg)" 0
+    expect "no marker" test ! -e "$root/data/funeos/logo.fail"
+}
+
+t_logo_write() {
+    local ff
+    logo_root logo_write
+    ff=$(head -c 95232 /dev/zero | tr '\0' '\377' | md5sum)
+    logo_run 0
+    expect "exit 0" eq "$lrc" 0
+    expect "logo written kmsg" until_true 10 lsaid "logo written to mtd1"
+    expect "blocks 0 to 5 hold the logo" eq "$(lhead)" "$want"
+    expect "the rest of block 5 is 0xff" eq "$(head -c 786432 "$root/dev/mtd1" | tail -c 95232 | md5sum)" "$ff"
+    expect "blocks 6 to 19 untouched" eq "$(ltail)" "$tail0"
+    expect "one erase of blocks 0 to 5" eq "$(cat "$root/ev/erase")" "$root/dev/mtd1 0 6"
+    expect "no ECC warning" eq "$(lkmsg)" 1
+    expect "write protect off at the erase" eq "$(cat "$root/ev/wp.erase")" 0
+    expect "write protect restored" lwp_restored
+    logo_run
+    expect "second boot: no erase" eq "$(lerases)" 1
+    expect "second boot: one kmsg line" eq "$(lkmsg)" 1
+    finish logo_write
+}
+
+t_logo_ecc() {
+    logo_root logo_ecc
+    : > "$root/ev/ecc.after"
+    logo_run 0
+    expect "logo written kmsg" until_true 10 lsaid "logo written to mtd1"
+    expect "ECC warning" until_true 10 lsaid "ECC corrections on mtd1 after the write"
+    finish logo_ecc
+}
+
+t_logo_power_cut() {
+    logo_root logo_power_cut
+    head -c 300000 "$root/etc/funeos/logo.raw" | dd of="$root/dev/mtd1" conv=notrunc status=none
+    logo_run 0
+    expect "rewritten" until_true 10 lsaid "logo written to mtd1"
+    expect "blocks 0 to 5 hold the logo" eq "$(lhead)" "$want"
+    expect "no marker" test ! -e "$root/data/funeos/logo.fail"
+    finish logo_power_cut
+}
+
+t_logo_nologo() {
+    logo_root logo_nologo
+    : > "$root/data/funeos/dev/nologo"
+    logo_run
+    expect "no dump" test ! -e "$root/ev/nanddump"
+    logo_untouched
+    finish logo_nologo
+}
+
+t_logo_nodata() {
+    logo_root logo_nodata
+    rm -rf "$root/data/funeos"
+    logo_run
+    logo_untouched
+    finish logo_nodata
+}
+
+t_logo_erasesize() {
+    logo_root logo_erasesize 00010000
+    logo_run
+    logo_untouched
+    finish logo_erasesize
+}
+
+t_logo_two() {
+    logo_root logo_two
+    echo 'mtd6: 00280000 00020000 "logo"' >> "$root/proc/mtd"
+    logo_run
+    logo_untouched
+    finish logo_two
+}
+
+t_logo_bad() {
+    logo_root logo_bad
+    sed -i 's/^Number of bad blocks: 0$/Number of bad blocks: 1/' "$root/ev/nanddump.out"
+    logo_run
+    logo_refused "bad blocks on mtd1"
+    expect "no erase" eq "$(lerases)" 0
+    expect "flash unchanged" eq "$(lhead)" "$head0"
+    finish logo_bad
+}
+
+t_logo_noecc() {
+    logo_root logo_noecc
+    echo "No ECC status information available" > "$root/ev/nanddump.out"
+    logo_run
+    logo_refused "no bad block count for mtd1"
+    expect "no erase" eq "$(lerases)" 0
+    finish logo_noecc
+}
+
+t_logo_mac() {
+    logo_root logo_mac
+    sed -i 's/bt_mac=021122334455/bt_mac=021122334456/' "$root/proc/cmdline"
+    logo_run
+    logo_refused "block 18 of mtd1 does not hold bt_mac"
+    expect "no erase" eq "$(lerases)" 0
+    expect "flash unchanged" eq "$(lhead)" "$head0"
+    finish logo_mac
+}
+
+t_logo_erase_bad() {
+    logo_root logo_erase_bad
+    echo "Skipping bad block at 00040000" > "$root/ev/erase.out"
+    logo_run
+    logo_refused "erase of mtd1 blocks 0 to 5 failed"
+    expect "logo not written" test "$(lhead)" != "$want"
+    expect "one erase" eq "$(lerases)" 1
+    finish logo_erase_bad
+}
+
+t_logo_erase_fail() {
+    logo_root logo_erase_fail
+    echo "flash_erase: error!: /dev/mtd1: MTD Erase failure" > "$root/ev/erase.out"
+    : > "$root/ev/erase.none"
+    logo_run
+    logo_refused "erase of mtd1 blocks 0 to 5 failed"
+    expect "flash unchanged" eq "$(lhead)" "$head0"
+    expect "one erase" eq "$(lerases)" 1
+    expect "write protect off at the erase" eq "$(cat "$root/ev/wp.erase")" 0
+    expect "write protect restored" lwp_restored
+    finish logo_erase_fail
+}
+
+t_logo_erase_rc() {
+    logo_root logo_erase_rc
+    echo 1 > "$root/ev/erase.rc"
+    logo_run
+    logo_refused "erase of mtd1 blocks 0 to 5 failed"
+    expect "logo not written" test "$(lhead)" != "$want"
+    finish logo_erase_rc
+}
+
+t_logo_tail() {
+    logo_root logo_tail
+    : > "$root/ev/erase.tail"
+    logo_run
+    expect "kmsg" until_true 10 lsaid "blocks 6 to 19 of mtd1 changed, logo left"
+    expect "marker" lmarked
+    finish logo_tail
+}
+
+t_logo_readback() {
+    logo_root logo_readback
+    : > "$root/ev/erase.ro"
+    logo_run
+    expect "exit 0" eq "$lrc" 0
+    expect "readback kmsg" until_true 10 lsaid "readback of mtd1 differs, logo left"
+    expect "marker" lmarked
+    expect "write protect restored" lwp_restored
+    logo_run
+    expect "second boot: no retry" eq "$(lerases)" 1
+    expect "second boot: one kmsg line" eq "$(lkmsg)" 1
+    rm -f "$root/data/funeos/logo.fail" "$root/ev/erase.ro"
+    chmod 644 "$root/dev/mtd1"
+    logo_run 0
+    expect "marker removed: written" until_true 10 lsaid "logo written to mtd1"
+    expect "marker removed: marker gone" test ! -e "$root/data/funeos/logo.fail"
+    finish logo_readback
+}
+
+t_logo_wp_missing() {
+    logo_root logo_wp_missing
+    rm -f "$root/sys/bus/platform/devices/jz-sfc.0"
+    logo_run
+    expect "kmsg" until_true 10 lsaid "no single jz-sfc sfc_write_protect, logo left"
+    expect "no erase" eq "$(lerases)" 0
+    expect "flash unchanged" eq "$(lhead)" "$head0"
+    finish logo_wp_missing
+}
+
+t_logo_wp_two() {
+    logo_root logo_wp_two
+    mkdir -p "$root/sys/devices/platform/jz-sfc.1"
+    echo protected > "$root/sys/devices/platform/jz-sfc.1/sfc_write_protect"
+    ln -s ../../../devices/platform/jz-sfc.1 "$root/sys/bus/platform/devices/jz-sfc.1"
+    logo_run
+    expect "kmsg" until_true 10 lsaid "no single jz-sfc sfc_write_protect, logo left"
+    expect "no erase" eq "$(lerases)" 0
+    finish logo_wp_two
+}
+
+t_logo_wp_unprotected() {
+    logo_root logo_wp_unprotected
+    echo 0 > "$wpf"
+    logo_run
+    expect "kmsg" until_true 10 lsaid "sfc_write_protect does not read protected, logo left"
+    expect "no erase" eq "$(lerases)" 0
+    expect "flash unchanged" eq "$(lhead)" "$head0"
+    expect "left as found" eq "$(< "$wpf")" 0
+    finish logo_wp_unprotected
+}
+
+t_logo_wp_stuck() {
+    logo_root logo_wp_stuck
+    : > "$root/ev/wp.stuck"
+    logo_run 0
+    expect "logo written" until_true 10 lsaid "logo written to mtd1"
+    expect "kmsg: not protected after" lsaid "$root/sys/bus/platform/devices/jz-sfc.0/sfc_write_protect does not read protected"
+    expect "write protect written back" lwp_restored
+    finish logo_wp_stuck
+}
+
+t_logo_wp_kill() {
+    local p
+    logo_root logo_wp_kill
+    : > "$root/ev/erase.hold"
+    logo_run 0
+    expect "erase started" until_true 10 test -s "$root/ev/erase"
+    p=$(pgrep -f "$root/etc/init.d/S36 write")
+    expect "the write job runs" test -n "$p"
+    kill -TERM $p 2> /dev/null
+    : > "$root/ev/erase.go"
+    expect "write protect restored after TERM" until_true 10 lwp_restored
+    expect "the job ends" until_true 10 lgone
+    expect "no logo written" test ! -e "$root/dev/kmsg"
+    expect "blocks 6 to 19 untouched" eq "$(ltail)" "$tail0"
+    finish logo_wp_kill
+}
+
+t_logo_wp_reprotect() {
+    logo_root logo_wp_reprotect
+    : > "$root/ev/erase.reprotect"
+    logo_run
+    expect "kmsg" until_true 10 lsaid "readback of mtd1 differs, logo left"
+    expect "marker" lmarked
+    expect "write protect on" lwp_on
+    expect "blocks 6 to 19 untouched" eq "$(ltail)" "$tail0"
+    finish logo_wp_reprotect
+}
+
+t_logo_wp_late() {
+    logo_root logo_wp_late
+    sed -i -e '/^    echo 0 > "\$wp"$/d' \
+        -e 's|^\(    e=\$("\$r/usr/sbin/flash_erase" "\$dev" 0 6 2>&1)\)$|\1\n    rc=$?\n    echo 0 > "$wp"\n    (exit $rc)|' \
+        "$root/etc/init.d/S36"
+    expect "the copy lifts after the erase" eq "$(grep -A1 'flash_erase" "$dev" 0 6' "$root/etc/init.d/S36" | tail -1)" "    rc=\$?"
+    logo_run
+    expect "kmsg" until_true 10 lsaid "erase of mtd1 blocks 0 to 5 failed, logo left"
+    expect "flash unchanged" eq "$(lhead)" "$head0"
+    expect "write protect restored" lwp_restored
+    finish logo_wp_late
+}
+
 tests=$(declare -F | awk '{print $3}' | grep '^t_' | sed 's/^t_//' | if [[ $fam == x1600 ]]; then grep '^v1_'; else grep -v '^v1_'; fi)
 [[ $# -gt 0 ]] && tests="$*"
 mkdir -p "$repo/bench/out"

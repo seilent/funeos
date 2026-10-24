@@ -1,0 +1,97 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+img=$r/etc/funeos/logo.raw
+len=692224
+pages=338
+fail=$r/data/funeos/logo.fail
+
+say() {
+    echo "funeos-logo: $*" 2> /dev/null >> "$r/dev/kmsg"
+}
+
+sum() {
+    head -c $len "$1" | md5sum | cut -d ' ' -f 1
+}
+
+rest() {
+    tail -c +786433 "$1" | md5sum | cut -d ' ' -f 1
+}
+
+ndump() {
+    "$r/usr/sbin/nanddump" -l "$2" -f /dev/null "$1" 2>&1
+}
+
+count() {
+    echo "$1" | sed -n "s/^$2: \([0-9]*\)$/\1/p"
+}
+
+give_up() {
+    say "$1, logo left"
+    echo "$want" > "$fail" && sync
+}
+
+protect() {
+    trap '' TERM INT HUP
+    [ -n "$wp" ] || return 0
+    echo 1 > "$wp"
+    [ "$(cat "$wp")" = protected ] || say "$wp does not read protected"
+    wp=
+}
+
+write() {
+    [ ! -e "$r/data/funeos/dev/nologo" ] || return
+    [ -d "$r/data/funeos" ] || return
+    [ "$(wc -c < "$img")" = $len ] || return
+    n=$(sed -n 's/^\(mtd[0-9]*\): 00280000 00020000 "logo"$/\1/p' "$r/proc/mtd")
+    [ "$(echo $n | wc -w)" = 1 ] || return
+    [ "$(grep -c '"logo"$' "$r/proc/mtd")" = 1 ] || return
+    dev=$r/dev/$n
+    want=$(md5sum < "$img" | cut -d ' ' -f 1)
+    [ "$(sum "$dev")" != "$want" ] || return
+    [ "$(cat "$fail" 2> /dev/null)" != "$want" ] || return
+    s=$(ndump "$dev" 2048)
+    bad=$(count "$s" "Number of bad blocks")
+    [ -n "$bad" ] || { give_up "no bad block count for $n"; return; }
+    [ "$bad" = 0 ] || { give_up "bad blocks on $n"; return; }
+    mac=$(sed -n 's/.* bt_mac=\([^ ]*\).*/\1/p' "$r/proc/cmdline")
+    [ "$(dd if="$dev" bs=4096 skip=576 count=1 2> /dev/null | head -c 12)" = "$mac" ] ||
+        { give_up "block 18 of $n does not hold bt_mac"; return; }
+    tail=$(rest "$dev")
+    set -- "$r"/sys/bus/platform/devices/jz-sfc*/sfc_write_protect
+    [ $# = 1 ] && [ -f "$1" ] || { give_up "no single jz-sfc sfc_write_protect"; return; }
+    [ "$(cat "$1")" = protected ] || { give_up "sfc_write_protect does not read protected"; return; }
+    wp=$1
+    trap protect EXIT
+    trap 'exit 1' TERM INT HUP
+    echo 0 > "$wp"
+    e=$("$r/usr/sbin/flash_erase" "$dev" 0 6 2>&1)
+    if [ $? != 0 ] || echo "$e" | grep -qiE 'bad|error|fail'; then
+        protect
+        give_up "erase of $n blocks 0 to 5 failed"
+        return
+    fi
+    dd if="$img" of="$dev" bs=2048 count=$pages conv=notrunc 2> /dev/null
+    protect
+    if [ "$(rest "$dev")" != "$tail" ]; then
+        give_up "blocks 6 to 19 of $n changed"
+    elif [ "$(sum "$dev")" != "$want" ]; then
+        give_up "readback of $n differs"
+    else
+        rm -f "$fail"
+        say "logo written to $n"
+        b=$(count "$s" "ECC corrected")
+        c=$(count "$(ndump "$dev" 786432)" "ECC corrected")
+        [ "${c:-0}" = "${b:-0}" ] || say "ECC corrections on $n after the write"
+    fi
+}
+
+case "$1" in
+    start)
+        ( setsid sh "$0" write < /dev/null > /dev/null 2>&1 & )
+        ;;
+    write)
+        write
+        ;;
+esac
+exit 0

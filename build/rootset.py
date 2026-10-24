@@ -58,7 +58,7 @@ DIRS = {
     "r1": ["module_driver", "etc/ota_bin", "lib/firmware/bt_bcm", "lib/firmware/wifi_bcm", "etc/dbus-1"],
 }
 BOOT = {
-    "player": ["etc/init.d/S35_funeos_data"], "v1": ["etc/init.d/S35_funeos_data"],
+    "player": ["etc/init.d/S35_funeos_data", "etc/init.d/S36_funeos_logo"], "v1": ["etc/init.d/S35_funeos_data"],
     "r1": ["etc/init.d/S35_funeos_data"],
 }
 OVERLAYS = {"v1": "overlay-v1", "r1": "overlay-r1", "kernel": "kernel/rootfs"}

@@ -14,7 +14,6 @@ struct PhaseStats {
     std::vector<int> work_us;
     std::vector<int> gap_us;
     std::vector<int> wait_us;
-    std::vector<int> convert_us;
     std::vector<int> write_us;
     std::vector<int> pan_us;
     int64_t span_ns = 0;
@@ -51,7 +50,7 @@ struct Stats {
         prev = k;
     }
 
-    void add(const std::string& k, int64_t t0, int64_t t1, int64_t convert_ns, int64_t wait_ns)
+    void add(const std::string& k, int64_t t0, int64_t t1, int64_t wait_ns)
     {
         if (!active())
             return;
@@ -59,10 +58,9 @@ struct Stats {
             log_from = t0;
         PhaseStats& s = at(k);
         s.work_us.push_back((int)((t1 - t0) / 1000));
-        if (convert_ns >= 0) {
-            s.convert_us.push_back((int)(convert_ns / 1000));
+        if (wait_ns >= 0)
             s.wait_us.push_back((int)(wait_ns / 1000));
-        } else
+        else
             gap(s, k, t1, last_end, last);
     }
 
@@ -154,7 +152,6 @@ struct Stats {
             };
             part("work", e.second.work_us, "");
             part("wait", e.second.wait_us, waits(e.second.wait_us));
-            part("convert", e.second.convert_us, "");
             part("write", e.second.write_us, "");
             part("pan", e.second.pan_us, e.second.pan_us.empty() ? "" : pan_extra(e.second.pan_us));
             part("frame", e.second.gap_us, "");
@@ -169,7 +166,7 @@ struct Stats {
         if (!on)
             return;
         printf("RESULT present %s rss %ld kB anon %ld kB", p.describe().c_str(), rss, anon);
-        if (p.converts())
+        if (kPix16)
             printf(" pans %u", p.pans());
         printf("\n");
         for (auto& e : ph) {
@@ -177,7 +174,6 @@ struct Stats {
             printf("RESULT %s: %s\n", e.first.c_str(), head(s).c_str());
             line("work", s.work_us);
             line("wait", s.wait_us, waits(s.wait_us));
-            line("convert", s.convert_us);
             line("write", s.write_us);
             line("pan", s.pan_us, s.pan_us.empty() ? "" : pan_extra(s.pan_us));
             line("frame", s.gap_us);

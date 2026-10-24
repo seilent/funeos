@@ -29,7 +29,8 @@ public:
     bool moving(int64_t now) const;
     int64_t wake_at() const { return fade_at_; }
     fx opacity(int64_t now) const;
-    void compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& layer, const Surface& dst, int64_t now);
+    void compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& layer, uint8_t* mask, const Surface& dst,
+                 int64_t now);
 
 private:
     static int fade_ms();

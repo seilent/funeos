@@ -49,6 +49,29 @@ fx item_baseline(int i) { return tok::homeFirstBaseline + i * tok::homePitch; }
 
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 
+template <class B> Canvas layer_canvas(B& l)
+{
+    if constexpr (kPix16)
+        return Canvas(l);
+    else
+        return Canvas(l.surface());
+}
+
+template <class B> uint8_t* mask_of(B& l)
+{
+    if constexpr (kPix16)
+        return l.mask.data();
+    else
+        return nullptr;
+}
+
+template <class B, class Fn> void with_mask(B& l, Fn f)
+{
+    if constexpr (kPix16)
+        f(l.surface(), l.mask.data());
+    else
+        f(l.surface());
+}
 
 }
 
@@ -79,7 +102,7 @@ const char* phase_name(Phase p)
 
 App::App(Fonts& fonts, TileCache& tiles)
     : fonts_(fonts), tiles_(tiles), hub_(fonts, tiles, glyphs_), search_hub_(fonts, tiles, glyphs_, HubSet::Search),
-      rows_(kMemH), cols_(kMemW), np_(fonts, tiles, glyphs_),
+      rows_(kPortraitW), cols_(kPortraitH), np_(fonts, tiles, glyphs_),
       artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), settings_(fonts),
       playlists_(fonts, tiles, glyphs_), list_page_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
       saver_(fonts, tiles, glyphs_), qp_(fonts, tiles), bt_page_(fonts, glyphs_), usb_dac_page_(fonts),
@@ -241,7 +264,7 @@ Projection menu_projection(fx p)
 
 void App::render_menu_layer(int64_t now, int watermark_a)
 {
-    Canvas c(layer_[1].surface());
+    Canvas c = layer_canvas(layer_[1]);
     c.set_clip(kScreen);
     std::vector<Rec> recs;
     Rec bar;
@@ -256,14 +279,18 @@ void App::ensure_sprites(int64_t now)
     fonts_.begin_frame(-1);
     if (qp_front_ && menu_stale_) {
         render_menu_layer(now, 0);
-        project_sprite(layer_[1].surface(), kScreen, menu_projection(kOne), tok::color_bg, menu_sprite_);
+        with_mask(layer_[1], [&](const Surface& s, auto... m) {
+            project_sprite(s, m..., kScreen, menu_projection(kOne), tok::color_bg, menu_sprite_);
+        });
         menu_stale_ = false;
     } else if (!qp_front_ && peek_stale_ && prefs().quickplay) {
-        Canvas c(layer_[1].surface());
+        Canvas c = layer_canvas(layer_[1]);
         c.set_clip(kScreen);
-        c.fill(kScreen, tok::color_bg);
+        c.ground(kScreen, tok::color_bg);
         qp_.render(c, now, false, false);
-        project_sprite(layer_[1].surface(), qp_.panel(), qp_projection(0), tok::color_bg, peek_sprite_);
+        with_mask(layer_[1], [&](const Surface& s, auto... m) {
+            project_sprite(s, m..., qp_.panel(), qp_projection(0), tok::color_bg, peek_sprite_);
+        });
         peek_stale_ = false;
     }
     fonts_.begin_frame(kGlyphCap);
@@ -272,7 +299,7 @@ void App::ensure_sprites(int64_t now)
 void App::render_front(Canvas& c, int64_t now, bool hide_focus)
 {
     c.set_clip(kScreen);
-    c.fill(kScreen, tok::color_bg);
+    c.ground(kScreen, tok::color_bg);
     qp_.render(c, now, true, hide_focus);
     draw_sprite(c, menu_sprite_, alpha256(tok::motion_quickplayAlpha));
 }
@@ -289,9 +316,9 @@ bool App::pan_layers(bool front, int64_t now)
         qp_.ensure_visible(now, 0);
     fonts_.begin_frame(-1);
     render_menu_layer(now, alpha256(front ? role::watermark.alpha : 0));
-    Canvas c(layer_[0].surface());
+    Canvas c = layer_canvas(layer_[0]);
     c.set_clip(kScreen);
-    c.fill(kScreen, tok::color_bg);
+    c.ground(kScreen, tok::color_bg);
     qp_.render(c, now, front, false);
     fonts_.begin_frame(kGlyphCap);
     return true;
@@ -341,21 +368,26 @@ void App::pan_end(bool commit, int64_t now)
 void App::draw_pan(int64_t now, Presenter& p)
 {
     fx t = pan_.at(now);
-    Canvas lc(layer_[1].surface());
+    p.begin_full();
+    Canvas lc = layer_canvas(layer_[1]);
     TextStyle ws = role::watermark.style();
     int wx = px(tok::homeTextX), wb = px(watermark_baseline() - home_off());
     Rect wr{wx, wb - fonts_.ascent(ws.px), wx + (fonts_.width64(ws, kOsName) >> 6) + 2, wb + fonts_.descent(ws.px)};
     lc.set_clip(wr);
-    lc.fill(wr, tok::color_bg);
+    lc.ground(wr, tok::color_bg);
     fonts_.draw(lc, ws, kOsName, to64(tok::homeTextX), wb, kWhite, alpha256(fx_mul(role::watermark.alpha, kOne - t)));
     Canvas c(p.draw_target());
     c.set_clip(kScreen);
-    c.fill(kScreen, tok::color_bg);
+    c.ground(kScreen, tok::color_bg);
     fx peek = fx_mul(peek_enter_.at(now), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
-    project(layer_[0].surface(), qp_.panel(), c.surface(), kScreen, qp_projection(t), tok::color_bg,
-            alpha256(fx_mul(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t), peek)));
-    project(layer_[1].surface(), kScreen, c.surface(), kScreen, menu_projection(t), tok::color_bg,
-            alpha256(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne)));
+    with_mask(layer_[0], [&](const Surface& s, auto... m) {
+        project(s, m..., qp_.panel(), c.surface(), kScreen, qp_projection(t), tok::color_bg,
+                alpha256(fx_mul(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t), peek)));
+    });
+    with_mask(layer_[1], [&](const Surface& s, auto... m) {
+        project(s, m..., kScreen, c.surface(), kScreen, menu_projection(t), tok::color_bg,
+                alpha256(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne)));
+    });
     if (nav_on()) {
         nav_drawn_ = nav_glyphs(now, 0);
         nav_.draw(c, glyphs_, nav_drawn_, 256);
@@ -1504,7 +1536,7 @@ void App::lift_opener(int64_t now)
     if (phase_ != Phase::Page)
         return;
     fonts_.begin_frame(-1);
-    Canvas lc(layer_[1].surface());
+    Canvas lc = layer_canvas(layer_[1]);
     layer_bounds_ = menu_.render(lc, fonts_, now);
     fonts_.begin_frame(kGlyphCap);
     over_dirty_ = false;
@@ -2054,9 +2086,10 @@ void App::draw_saver(int64_t now, Presenter& p)
 {
     if (saver_.moving(now)) {
         fonts_.begin_frame(-1);
-        Canvas lc(layer_[1].surface());
+        Canvas lc = layer_canvas(layer_[1]);
         saver_.render(lc, now);
         fonts_.begin_frame(kGlyphCap);
+        p.begin_full();
         Surface dst = p.draw_target();
         scrim(layer_[0].surface(), dst, tok::color_bg, 0);
         blend_shifted(layer_[1].surface(), dst, kScreen, 0, alpha256(saver_.progress(now)));
@@ -2073,6 +2106,7 @@ void App::draw_saver(int64_t now, Presenter& p)
     bool toast = toast_.moving(now) || toast_drawn_ != toast_.visible(now);
     if (!saver_.stale(now) && !toast)
         return;
+    p.begin_full();
     Canvas c(p.draw_target());
     saver_.render(c, now);
     toast_drawn_ = toast_.visible(now);
@@ -6498,22 +6532,28 @@ void App::backdrop_tick(int64_t now)
     if (bd_src_->take_backdrop(d) && bd_want_ && d.key == bd_want_ && d.crc == bd_crc_) {
         bd_shown_ = d.ok ? d.key : 0;
         bd_shown_crc_ = d.crc;
-        np_.set_backdrop(d.ok ? std::make_shared<const Image>(std::move(d.img)) : nullptr, now);
+        np_.set_backdrop(d.ok ? std::make_shared<const Backdrop>(std::move(d.img)) : nullptr, now);
     }
 }
 
-void App::np_content(Buffer& b, std::vector<uint8_t>& alpha, int64_t now)
+void App::np_content(LayerBuf& b, std::vector<uint8_t>& alpha, int64_t now)
 {
-    Canvas c(b.surface());
+    Canvas c = layer_canvas(b);
     np_.render(c, now, false, false, tok::color_black);
-    auto white = std::make_unique<Buffer>();
-    Canvas wc(white->surface());
-    np_.render(wc, now, false, false, kWhite);
-    alpha.resize(white->pix.size());
-    for (size_t i = 0; i < alpha.size(); i++) {
-        int k = 255 - (int)(white->pix[i] >> 8 & 0xFF) + (int)(b.pix[i] >> 8 & 0xFF);
-        alpha[i] = (uint8_t)std::clamp(k, 0, 255);
-    }
+    with_mask(b, [&](const Surface& s, auto... m) {
+        if constexpr (sizeof...(m) > 0) {
+            alpha.assign(m..., (m + (size_t)s.w * s.h)...);
+        } else {
+            auto white = std::make_unique<Buffer>();
+            Canvas wc(white->surface());
+            np_.render(wc, now, false, false, kWhite);
+            alpha.resize(white->pix.size());
+            for (size_t i = 0; i < alpha.size(); i++) {
+                int k = 255 - (int)(white->pix[i] >> 8 & 0xFF) + (int)(s.px[i] >> 8 & 0xFF);
+                alpha[i] = (uint8_t)std::clamp(k, 0, 255);
+            }
+        }
+    });
 }
 
 void App::np_layer(int64_t now)
@@ -6521,7 +6561,7 @@ void App::np_layer(int64_t now)
     np_bd_.reset();
     std::vector<uint8_t>().swap(np_alpha_);
     if (!np_.has_backdrop()) {
-        Canvas c(layer_[1].surface());
+        Canvas c = layer_canvas(layer_[1]);
         np_.render(c, now, false, false);
         return;
     }
@@ -7139,7 +7179,7 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, cons
                       int watermark_a)
 {
     Rect dmg = c.clip();
-    c.fill(dmg, tok::color_bg);
+    c.ground(dmg, tok::color_bg);
     if (peek && prefs().quickplay)
         draw_sprite(c, peek_sprite_, alpha256(peek_alpha(now)));
     fonts_.draw(c, role::watermark.style(), kOsName, to64(tok::homeTextX), px(watermark_baseline() - home_off()), kWhite,
@@ -7176,6 +7216,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
         if (!front_dirty_ && !full_ && !moved && !qp_.animating(now))
             return {};
         ensure_sprites(now);
+        p.begin_full();
         Canvas c(p.draw_target());
         render_front(c, now, false);
         front_dirty_ = qp_.animating(now);
@@ -7216,6 +7257,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
     retry_ = false;
     if (dmg.empty())
         return dmg;
+    p.begin_cover(dmg);
     Canvas c(p.draw_target());
     c.set_clip(dmg);
     render_home(c, now, recs, bar, true, true, alpha256(role::watermark.alpha));
@@ -7233,6 +7275,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
 void App::draw_warp(int64_t now, Presenter& p)
 {
     int64_t e = now - phase_start_;
+    p.begin_full();
     fx angle;
     int a = 256;
     if (turn_ == Turn::In80 || turn_ == Turn::In50) {
@@ -7255,8 +7298,10 @@ void App::draw_warp(int64_t now, Presenter& p)
                 render_page(top(), lc, now, fly, false);
         }
     }
+    bool in = turn_ == Turn::In80 || turn_ == Turn::In50;
+    bool motion = e < ms(in ? tok::motion_turnstileIn : tok::motion_turnstileOut);
     turnstile_rows(angle, 0, px(tok::motion_perspective), rows_.data());
-    warp(layer_[0].surface(), p.warp_target(), rows_.data(), tok::color_bg, a);
+    warp(layer_[0].surface(), p.warp_target(), rows_.data(), tok::color_bg, a, motion);
     if (nav_on()) {
         Canvas nc(p.warp_target());
         nav_drawn_ = nav_glyphs(now, 0);
@@ -7269,6 +7314,8 @@ void App::draw_warp(int64_t now, Presenter& p)
 
 Rect App::draw_page(int64_t now, Presenter& p)
 {
+    if (page_full_)
+        p.begin_full();
     Canvas c(p.draw_target());
     if (page_full_) {
         render_page(top(), c, now, 0, false);
@@ -7287,6 +7334,9 @@ void App::draw_np_move(int64_t now, Presenter& p)
     fx base = in ? fade : kOne - fade;
     fx scale = in ? fx_lerp(tok::motion_nowPlayingScale, kOne, t) : fx_lerp(kOne, tok::motion_nowPlayingScale, t);
     fx a = in ? t : kOne - t;
+    bool motion =
+        e < ms(tok::motion_nowPlayingFade) || e < ms(in ? tok::motion_nowPlayingIn : tok::motion_nowPlayingOut);
+    p.begin_full();
     Surface dst = p.warp_target();
     int cx = fx_round(kPortraitW * tok::motion_nowPlayingOriginX), cy = fx_round(kPortraitH * tok::motion_nowPlayingOriginY);
     if (np_bd_) {
@@ -7295,11 +7345,13 @@ void App::draw_np_move(int64_t now, Presenter& p)
             np_.draw_backdrop(bc, now, kScreen);
             np_bd_fade_ = np_.backdrop_fading(now);
         }
-        mix(np_bd_->surface(), layer_[0].surface(), dst, 256 - alpha256(base));
+        mix(np_bd_->surface(), layer_[0].surface(), dst, 256 - alpha256(base), motion);
         blend_scaled_premul(layer_[1].surface(), np_alpha_.data(), dst, scale, cx, cy, alpha256(a));
     } else {
-        scrim(layer_[0].surface(), dst, tok::color_bg, alpha256(base));
-        blend_scaled(layer_[1].surface(), dst, scale, cx, cy, tok::color_bg, alpha256(a));
+        scrim(layer_[0].surface(), dst, tok::color_bg, alpha256(base), motion);
+        with_mask(layer_[1], [&](const Surface& s, auto... m) {
+            blend_scaled(s, m..., dst, scale, cx, cy, tok::color_bg, alpha256(a));
+        });
     }
     p.present_warp();
     full_redraw();
@@ -7310,7 +7362,7 @@ void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done
     Surface page = layer_[0].surface(), layer = layer_[1].surface();
     if (over_dirty_ || menu_moving(now)) {
         fonts_.begin_frame(-1);
-        Canvas lc(layer);
+        Canvas lc = layer_canvas(layer_[1]);
         if (over_ == Over::Keyboard) {
             kbd_.render(lc, fonts_, false, toast_.visible(now));
             layer_bounds_ = kScreen;
@@ -7326,10 +7378,10 @@ void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done
         fx t = curve(Curve::Decel, progress(e, dur));
         fx p = over_closing_ ? kOne - t : t;
         done = e >= dur;
-        scrim(page, dst, tok::color_bg, alpha256(fx_mul(p, tok::motion_sheetScrim)));
         int h = over_ == Over::Keyboard ? kPortraitH : menu_.panel_h();
         int dy = fx_round(fx_mul(kOne - p, fx_int(h)));
-        blend_shifted(layer, dst, {0, kPortraitH - h, kPortraitW, kPortraitH}, dy, alpha256(p));
+        scrim_shifted(page, layer, dst, tok::color_bg, alpha256(fx_mul(p, tok::motion_sheetScrim)),
+                      {0, kPortraitH - h, kPortraitW, kPortraitH}, dy, alpha256(p), !done);
     } else if (over_ == Over::Dialog) {
         int dur = ms(over_closing_ ? tok::motion_dialogHide : tok::motion_dialog);
         fx t = progress(e, dur);
@@ -7337,8 +7389,10 @@ void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done
         fx o = over_closing_ ? kOne - pop : pop;
         fx s = over_closing_ ? kOne : fx_lerp(tok::motion_dialogScale, kOne, curve(Curve::BezierPop, t));
         done = e >= dur;
-        scrim(page, dst, tok::color_black, alpha256(fx_mul(o, tok::motion_dialogScrim)));
-        coverage_scaled(layer, dst, layer_bounds_, s, kPortraitW / 2, kPortraitH / 2, kWhite, alpha256(o));
+        scrim(page, dst, tok::color_black, alpha256(fx_mul(o, tok::motion_dialogScrim)), !done);
+        with_mask(layer_[1], [&](const Surface& l, auto... m) {
+            coverage_scaled(l, m..., dst, layer_bounds_, s, kPortraitW / 2, kPortraitH / 2, kWhite, alpha256(o), !done);
+        });
     } else {
         int dur = ms(over_closing_ ? tok::motion_swivelOut : tok::motion_swivelIn);
         fx t = progress(e, dur);
@@ -7349,7 +7403,9 @@ void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done
         fx body = kOne - fx_mul(kOne - tok::motion_swivelDim, v);
         fx base = kOne - fx_mul(body, kOne - v);
         swivel_cols(angle, px(tok::motion_swivelHingeY), px(tok::motion_perspective), cols_.data());
-        swivel(page, layer, dst, cols_.data(), tok::color_bg, alpha256(base), alpha256(v));
+        with_mask(layer_[1], [&](const Surface& l, auto... m) {
+            swivel(page, l, m..., dst, cols_.data(), tok::color_bg, alpha256(base), alpha256(v), !done);
+        });
     }
 }
 
@@ -7367,6 +7423,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
         }
         if (over_dirty_ || pull_.moving(now)) {
             fonts_.begin_frame(-1);
+            p.begin_full();
             pull_.compose(fonts_, glyphs_, layer_[0].surface(), p.draw_target(), now);
             fonts_.begin_frame(kGlyphCap);
             p.present(kScreen);
@@ -7383,7 +7440,9 @@ void App::draw_overlay(int64_t now, Presenter& p)
         }
         if (over_dirty_ || vol_.moving(now)) {
             fonts_.begin_frame(-1);
-            vol_.compose(fonts_, glyphs_, layer_[0].surface(), layer_[1].surface(), p.draw_target(), now);
+            p.begin_full();
+            vol_.compose(fonts_, glyphs_, layer_[0].surface(), layer_[1].surface(), mask_of(layer_[1]),
+                         p.draw_target(), now);
             fonts_.begin_frame(kGlyphCap);
             p.present(kScreen);
             over_dirty_ = false;
@@ -7400,6 +7459,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
             snapshot_page(now, sheet_.value || rows_open());
             fonts_.begin_frame(kGlyphCap);
         }
+        p.begin_full();
         compose_overlay(now, now - over_start_, layered ? p.draw_target() : p.warp_target(), done);
         if ((over_ == Over::Keyboard || over_ == Over::Sheet) && toast_.visible(now)) {
             Canvas c(p.draw_target());
@@ -7439,9 +7499,10 @@ void App::draw_overlay(int64_t now, Presenter& p)
     }
     if (over_ == Over::Jump && !over_dirty_ && !jump_.moving() && jump_.animating(now)) {
         fonts_.begin_frame(-1);
-        Canvas lc(layer_[1].surface());
+        Canvas lc = layer_canvas(layer_[1]);
         Rect r = jump_.render_press(lc, fonts_, now);
         fonts_.begin_frame(kGlyphCap);
+        p.begin_cover(r);
         blend_band(layer_[1].surface(), p.draw_target(), r, 0, 256);
         p.present(r);
         return;
@@ -7451,6 +7512,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
     if (toasted && toast_drawn_ != toast_.visible(now))
         over_dirty_ = true;
     if (over_dirty_ || toast || menu_moving(now)) {
+        p.begin_full();
         compose_overlay(now, kSettled, p.draw_target(), done);
         if (toasted) {
             toast_drawn_ = toast_.visible(now);
@@ -7593,6 +7655,7 @@ void App::frame(int64_t now, Presenter& p)
         nav_glyph_ = nav_custom();
     if (off_) {
         if (black_pending_) {
+            p.begin_full();
             Canvas c(p.draw_target());
             c.fill(kScreen, tok::color_black);
             p.present(kScreen);
@@ -7775,6 +7838,7 @@ void App::frame(int64_t now, Presenter& p)
     Rect d;
     if (storage_) {
         if (page_full_) {
+            p.begin_full();
             Canvas c(p.draw_target());
             render_storage(c, false);
             page_full_ = false;
@@ -9062,6 +9126,7 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
 void App::draw_np_variant(int64_t now, Presenter& p)
 {
     int64_t e = lyr_back_at_ < 0 ? now - var_at_ : 2 * lyr_back_at_ - var_at_ - now;
+    p.begin_full();
     Surface dst = p.warp_target();
     int cx = fx_round(kPortraitW * tok::motion_nowPlayingOriginX), cy = fx_round(kPortraitH * tok::motion_nowPlayingOriginY);
     Canvas dc(dst);

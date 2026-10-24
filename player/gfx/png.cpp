@@ -46,15 +46,15 @@ void chunk(std::vector<uint8_t>& out, const char* type, const std::vector<uint8_
 
 }
 
-bool write_png(const std::string& path, const Surface& s)
+template <class F, class L> bool write_png(const std::string& path, const SurfaceT<F, L>& s)
 {
     crc_init();
     std::vector<uint8_t> raw;
-    raw.reserve((size_t)kPortraitH * (1 + kPortraitW * 3));
-    for (int y = 0; y < kPortraitH; y++) {
+    raw.reserve((size_t)s.h * (1 + s.w * 3));
+    for (int y = 0; y < s.h; y++) {
         raw.push_back(0);
-        for (int x = 0; x < kPortraitW; x++) {
-            uint32_t p = s.at(x, y);
+        for (int x = 0; x < s.w; x++) {
+            uint32_t p = F::unpack(s.at(x, y));
             raw.push_back(p >> 16);
             raw.push_back(p >> 8);
             raw.push_back(p);
@@ -78,8 +78,8 @@ bool write_png(const std::string& path, const Surface& s)
     be32(z, (b << 16) | a);
     std::vector<uint8_t> out{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
     std::vector<uint8_t> ihdr;
-    be32(ihdr, kPortraitW);
-    be32(ihdr, kPortraitH);
+    be32(ihdr, s.w);
+    be32(ihdr, s.h);
     ihdr.insert(ihdr.end(), {8, 2, 0, 0, 0});
     chunk(out, "IHDR", ihdr);
     chunk(out, "IDAT", z);
@@ -90,5 +90,9 @@ bool write_png(const std::string& path, const Surface& s)
     bool ok = fwrite(out.data(), 1, out.size(), f) == out.size();
     return fclose(f) == 0 && ok;
 }
+
+template bool write_png<X888, Rot>(const std::string&, const SurfaceT<X888, Rot>&);
+template bool write_png<X888, Rows>(const std::string&, const SurfaceT<X888, Rows>&);
+template bool write_png<R565, Rows>(const std::string&, const SurfaceT<R565, Rows>&);
 
 }

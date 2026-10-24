@@ -182,7 +182,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
         bounds = {0, y0, kPortraitW, kPortraitH};
     } else {
         c.set_clip(kScreen);
-        c.fill(kScreen, tok::color_black);
+        c.ground(kScreen, tok::color_black);
         title_base = px(tok::pivotBaseline);
         top = px(tok::contentTop);
         bounds = {0, title_base - f.ascent(ts.px), kPortraitW, top + n * pitch};
@@ -486,7 +486,7 @@ fx JumpGrid::cell_y(int slot) const { return (fx)(row_top(slot) - scroll_.pos())
 Rect JumpGrid::render(Canvas& c, Fonts& f, int64_t now)
 {
     c.set_clip(kScreen);
-    c.fill(kScreen, tok::color_bg);
+    c.ground(kScreen, tok::color_bg);
     Rect e = cell_rect(kExit);
     if (e.y1 > 0) {
         TextStyle es = role::jumpExit.style();
@@ -569,7 +569,7 @@ Rect JumpGrid::render_press(Canvas& c, Fonts& f, int64_t now)
         if (r.empty())
             continue;
         c.set_clip(r);
-        c.fill(r, tok::color_bg);
+        c.ground(r, tok::color_bg);
         if (i == kSearch)
             draw_search(c, now);
         else

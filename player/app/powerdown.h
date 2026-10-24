@@ -2,12 +2,12 @@
 #include <cstdint>
 
 #include "../gfx/canvas.h"
+#include "../gfx/present.h"
 
 namespace fd {
 
 class App;
 class Markers;
-class Presenter;
 
 class PowerScreen {
 public:

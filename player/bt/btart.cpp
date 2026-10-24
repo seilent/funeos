@@ -442,10 +442,8 @@ struct BtArt::State {
         }
         Cached c;
         c.handle = h;
-        c.np.w = c.np.h = th.px[a];
-        c.np.mem = std::move(th.mem[a]);
-        c.saver.w = c.saver.h = th.px[b];
-        c.saver.mem = std::move(th.mem[b]);
+        thumb_image(th.mem[a].data(), th.px[a], c.np);
+        thumb_image(th.mem[b].data(), th.px[b], c.saver);
         const std::vector<uint8_t>& body = bip->body();
         if (bt_jpeg_size(body.data(), body.size(), c.w, c.h)) {
             c.jpg = body;

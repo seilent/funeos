@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <poll.h>
@@ -70,6 +71,7 @@ namespace {
 
 constexpr int64_t kFrameNs = 16666667;
 constexpr int64_t kLightDelayMs = 100;
+static_assert(kLightDelayMs * 1000000 >= 2 * kFrameNs, "the backlight comes on two panel frames after the wake pan");
 constexpr int kStep = 16;
 constexpr size_t kLogCap = 256 * 1024;
 constexpr size_t kNewest = (size_t)(tok::history_rows >> kFxBits);
@@ -601,10 +603,8 @@ void shot_phone_art(App& app)
     e.ok = true;
     for (int i = 0; i < kThumbCount; i++) {
         Image* img = th.px[i] == px(tok::npArt) ? &e.np : th.px[i] == px(tok::saverArt) ? &e.saver : nullptr;
-        if (img) {
-            img->w = img->h = th.px[i];
-            img->mem = th.mem[i];
-        }
+        if (img)
+            thumb_image(th.mem[i].data(), th.px[i], *img);
     }
     app.phone_art(e);
 }
@@ -3743,12 +3743,19 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         app.tick(t);
         if (app.battery_due(t))
             app.set_battery(read_battery(battery), t);
-        if (app.animating())
+        if (app.animating()) {
             app.frame(t, p);
+            p.flip();
+        }
         if (t >= end)
             break;
     }
     shot_fit_go = true;
+    p.flush();
+    if (p.diff_misses()) {
+        fprintf(stderr, "funeos: %s: %u frames drew outside their dirty rect\n", path.c_str(), p.diff_misses());
+        return 1;
+    }
     if (!write_png(path, p.screen())) {
         fprintf(stderr, "funeos: cannot write %s\n", path.c_str());
         return 1;
@@ -4372,6 +4379,7 @@ int main(int argc, char** argv)
 
     int64_t frame_target = 0;
     bool armed = false, first = true, running = true, want_frame = false;
+    std::map<std::string, uint32_t> multi;
     std::vector<Event> evs;
     bool powered_off = false;
     struct MainPanel : PowerPanel {
@@ -4482,17 +4490,18 @@ int main(int argc, char** argv)
                 signalfd_siginfo si;
                 if (read(sfd, &si, sizeof si) == sizeof si) {
                     if (si.ssi_signo == SIGUSR1) {
+                        p.flush();
+                        Surface shown = p.screen();
+                        Buffer copy;
+                        Surface out = copy.surface();
+                        for (int y = 0; y < out.h; y++)
+                            for (int x = 0; x < out.w; x++)
+                                out.at(x, y) = shown.at(x, y);
                         Rect secret;
-                        if (app.secret(secret)) {
-                            Buffer copy;
-                            std::copy(p.screen().px, p.screen().px + (size_t)kMemW * kMemH, copy.pix.begin());
-                            Canvas(copy.surface()).fill(secret, tok::color_black);
-                            write_atomic(dirs.run + "/funeos.fb", copy.pix.data(), (size_t)kMemW * kMemH * 4, "",
-                                         0600);
-                        } else {
-                            write_atomic(dirs.run + "/funeos.fb", p.screen().px, (size_t)kMemW * kMemH * 4, "",
-                                         0600);
-                        }
+                        if (app.secret(secret))
+                            Canvas(out).fill(secret, tok::color_black);
+                        write_atomic(dirs.run + "/funeos.fb", copy.pix.data(), copy.pix.size() * sizeof(Pix), "",
+                                     0600);
                     } else if (si.ssi_signo == SIGHUP) {
 #ifdef FD_BOARD_V1
                         if (net)
@@ -4518,7 +4527,11 @@ int main(int argc, char** argv)
                 if (read(tfd, &x, sizeof x) > 0)
                     frame = true;
                 armed = false;
-            } else if (fd == p.event_fd() || (engine && fd == engine->event_fd())) {
+            } else if (fd == p.event_fd()) {
+                uint64_t x;
+                if (read(fd, &x, sizeof x) > 0)
+                    want_frame = true;
+            } else if (engine && fd == engine->event_fd()) {
                 uint64_t x;
                 ssize_t r = read(fd, &x, sizeof x);
                 (void)r;
@@ -4821,12 +4834,14 @@ int main(int argc, char** argv)
         else if (frame || want_frame) {
             want_frame = false;
             std::string ph = stats_label(app);
-            p.time_pan(st.active());
-            int64_t a = now_ns(), c = p.convert_ns(), w = p.wait_ns();
+            int64_t a = now_ns(), w = p.wait_ns();
             uint32_t q = p.posted_seq();
             app.frame(a / 1000000, p);
+            p.flip();
             int64_t b = now_ns();
-            st.add(ph, a, b, p.converts() ? p.convert_ns() - c : -1, p.wait_ns() - w);
+            if (p.frame_presents() > 1)
+                multi[ph]++;
+            st.add(ph, a, b, p.pan_records() ? p.wait_ns() - w : -1);
             st.label(q, p.posted_seq(), ph);
             if (first) {
                 mk.first_frame(b / 1000000);
@@ -4842,6 +4857,7 @@ int main(int argc, char** argv)
         } else if (app.screen_on() && !lit) {
             p.sleep(false);
             app.frame(now_ns() / 1000000, p);
+            p.flip();
             light_at = now_ns() / 1000000 + kLightDelayMs;
             lit = true;
         }
@@ -4852,7 +4868,7 @@ int main(int argc, char** argv)
         PanDone pd;
         while (p.take_done(pd))
             st.done(pd);
-        if (app.animating())
+        if (app.animating() && !p.pacing())
             arm(now_ns());
         if (st.log_from >= 0)
             st.log(now_ns());
@@ -4867,6 +4883,8 @@ int main(int argc, char** argv)
     pdown.exit(powered_off, lit, light_at);
     led.close(0);
     st.print(p, rss_kb(), anon_kb());
+    for (const auto& m : multi)
+        log_info("funeos: %s: %u frames presented more than once\n", m.first.c_str(), m.second);
     if (!powered_off) {
         if (sys)
             sys->mtp_quit(1000);

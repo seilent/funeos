@@ -1,16 +1,21 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
 #include "../board/board.h"
 #include "../core/fx.h"
+#include "pixel.h"
 
 namespace fd {
 
 constexpr int kPortraitW = board::kScreenW;
 constexpr int kPortraitH = board::kScreenH;
+constexpr int kMaxDim = std::max(kPortraitW, kPortraitH);
+#ifndef FD_PIX16
 constexpr int kMemW = kPortraitH;
 constexpr int kMemH = kPortraitW;
+#endif
 
 struct Rect {
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
@@ -42,87 +47,111 @@ struct Rect64 {
     Rect outer() const { return {x0 >> 6, y0 >> 6, (x1 + 63) >> 6, (y1 + 63) >> 6}; }
 };
 
-struct Surface {
-    uint32_t* px = nullptr;
-    int stride = kMemW;
+template <class F> struct SurfaceT<F, Rot> {
+    using T = typename F::T;
+    T* px = nullptr;
+    int stride = kPortraitH;
+    int w = kPortraitW, h = kPortraitH;
 
-    uint32_t* mem_row(int r) const { return px + (size_t)r * stride; }
-    uint32_t& at(int x, int y) const { return px[(size_t)(kMemH - 1 - x) * stride + y]; }
+    Rect rect() const { return {0, 0, w, h}; }
+    T* mem_row(int r) const { return px + (size_t)r * stride; }
+    Rect mem_rect(Rect p) const
+    {
+        p = p.intersect(rect());
+        if (p.empty())
+            return {};
+        return {p.y0, w - p.x1, p.y1, w - p.x0};
+    }
+    size_t index(int x, int y) const { return (size_t)(w - 1 - x) * stride + y; }
+    T& at(int x, int y) const { return px[index(x, y)]; }
 };
 
-struct Buffer {
-    std::vector<uint32_t> pix;
-    Buffer() : pix((size_t)kMemW * kMemH) {}
-    Surface surface() { return {pix.data(), kMemW}; }
+template <class F> struct SurfaceT<F, Rows> {
+    using T = typename F::T;
+    T* px = nullptr;
+    int stride = kPortraitW;
+    int w = kPortraitW, h = kPortraitH;
+
+    Rect rect() const { return {0, 0, w, h}; }
+    T* row(int y) const { return px + (size_t)y * stride; }
+    size_t index(int x, int y) const { return (size_t)y * stride + x; }
+    T& at(int x, int y) const { return px[index(x, y)]; }
 };
 
-struct Image {
+template <class F, class L> struct BufferT {
+    using T = typename F::T;
+    int w = kPortraitW, h = kPortraitH;
+    std::vector<T> pix;
+
+    BufferT() : pix((size_t)w * h) {}
+    BufferT(int width, int height) : w(width), h(height), pix((size_t)width * height) {}
+    SurfaceT<F, L> surface()
+    {
+        if constexpr (std::is_same_v<L, Rot>)
+            return {pix.data(), h, w, h};
+        else
+            return {pix.data(), w, w, h};
+    }
+};
+
+template <class F, class L> struct LayerT {
+    BufferT<F, L> buf;
+    std::vector<uint8_t> mask;
+
+    LayerT() : mask(buf.pix.size()) {}
+    LayerT(int width, int height) : buf(width, height), mask(buf.pix.size()) {}
+    SurfaceT<F, L> surface() { return buf.surface(); }
+};
+
+template <class F, class L> struct ImageT {
+    using T = typename F::T;
     int w = 0, h = 0;
-    std::vector<uint32_t> mem;
+    std::vector<T> mem;
 
-    static Image from_portrait(const uint32_t* rgb, int w, int h);
+    size_t index(int x, int y) const { return L::index(w, h, x, y); }
+    T at(int x, int y) const { return mem[index(x, y)]; }
+    static ImageT from_portrait(const uint32_t* rgb, int w, int h);
 };
 
-inline void copy_px(uint32_t* dst, const uint32_t* s, int n)
-{
-    volatile uint32_t* d = dst;
-    int i = 0;
-    for (; i + 4 <= n; i += 4) {
-        uint32_t a = s[i], b = s[i + 1], c = s[i + 2], e = s[i + 3];
-        d[i] = a;
-        d[i + 1] = b;
-        d[i + 2] = c;
-        d[i + 3] = e;
-    }
-    for (; i < n; i++)
-        d[i] = s[i];
-}
-
-inline void fill_px(uint32_t* dst, uint32_t v, int n)
-{
-    volatile uint32_t* d = dst;
-    int i = 0;
-    for (; i + 4 <= n; i += 4) {
-        d[i] = v;
-        d[i + 1] = v;
-        d[i + 2] = v;
-        d[i + 3] = v;
-    }
-    for (; i < n; i++)
-        d[i] = v;
-}
-
-inline uint32_t blend_px(uint32_t d, uint32_t s, int a)
-{
-    uint32_t rb = d & 0xFF00FF, g = d & 0xFF00;
-    rb = (rb + ((((s & 0xFF00FF) - rb) * a) >> 8)) & 0xFF00FF;
-    g = (g + ((((s & 0xFF00) - g) * a) >> 8)) & 0xFF00;
-    return rb | g;
-}
-
-class Canvas {
+template <class F, class L> class CanvasT {
 public:
-    Canvas() = default;
-    explicit Canvas(Surface s) : s_(s) {}
+    using T = typename F::T;
+    using S = SurfaceT<F, L>;
 
-    Surface surface() const { return s_; }
-    void set_clip(Rect r) { clip_ = r.intersect(kScreen); }
+    CanvasT() = default;
+    explicit CanvasT(S s, uint8_t* mask = nullptr) : s_(s), mask_(mask), clip_(s.rect()) {}
+    explicit CanvasT(LayerT<F, L>& l) : CanvasT(l.surface(), l.mask.data()) {}
+
+    S surface() const { return s_; }
+    uint8_t* mask() const { return mask_; }
+    void set_clip(Rect r) { clip_ = r.intersect(s_.rect()); }
     Rect clip() const { return clip_; }
 
     void fill(Rect r, uint32_t rgb);
+    void ground(Rect r, uint32_t rgb);
     void blend(Rect r, uint32_t rgb, int a256);
     void vgradient(Rect r, uint32_t base, uint32_t over, int a_top, int a_bottom, int y_top, int y_bottom);
-    void blit(const Image& img, int x, int y, int a256 = 256);
-    void coverage(const uint8_t* rot, int w, int h, int x, int y, uint32_t rgb, int a256);
+    void blit(const ImageT<F, L>& img, int x, int y, int a256 = 256);
+    void coverage(const uint8_t* cov, int w, int h, int x, int y, uint32_t rgb, int a256);
     void fill_aa(Rect64 r, uint32_t rgb, int a256);
     void frame_aa(Rect64 outer, Rect64 inner, uint32_t rgb, int a256);
-    void blit_bilinear(const Image& img, Rect64 r, int a256, bool keep = false);
+    void blit_bilinear(const ImageT<F, L>& img, Rect64 r, int a256, bool keep = false);
 
 private:
-    Surface s_;
+    void paint(Rect r, uint32_t rgb, uint8_t m);
+    void cover(size_t i, int a256)
+    {
+        if (mask_)
+            mask_[i] = cover8(mask_[i], a256);
+    }
+
+    S s_;
+    uint8_t* mask_ = nullptr;
     Rect clip_ = kScreen;
 };
 
+#ifndef FD_PIX16
 Rect mem_rect(Rect portrait);
+#endif
 
 }

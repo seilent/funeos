@@ -5,6 +5,6 @@
 
 namespace fd {
 
-bool write_png(const std::string& path, const Surface& s);
+template <class F = LiveF, class L = LiveL> bool write_png(const std::string& path, const SurfaceT<F, L>& s);
 
 }

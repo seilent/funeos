@@ -15,32 +15,11 @@
 
 namespace fd {
 
+std::atomic<uint32_t> g_present_check_fails{0};
+
 namespace {
 
 int sys_ioctl(int fd, unsigned long req, void* arg) { return ioctl(fd, req, arg); }
-
-static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "two pixels per word assume little endian");
-
-using Pair = uint32_t __attribute__((may_alias));
-
-struct Lut {
-    uint16_t r[256], g[256], b[256];
-};
-
-constexpr Lut make_lut()
-{
-    Lut t{};
-    for (unsigned v = 0; v < 256; v++) {
-        t.r[v] = (uint16_t)((v * 31 + 127) / 255 << 11);
-        t.g[v] = (uint16_t)((v * 63 + 127) / 255 << 5);
-        t.b[v] = (uint16_t)((v * 31 + 127) / 255);
-    }
-    return t;
-}
-
-constexpr Lut kLut = make_lut();
-
-inline uint32_t lut565(uint32_t c) { return kLut.r[c >> 16 & 0xFF] | kLut.g[c >> 8 & 0xFF] | kLut.b[c & 0xFF]; }
 
 int64_t mono_ns()
 {
@@ -59,17 +38,11 @@ constexpr size_t kDoneCap = 256;
 
 }
 
-uint16_t rgb565(uint32_t c)
-{
-    unsigned r = c >> 16 & 0xFF, g = c >> 8 & 0xFF, b = c & 0xFF;
-    return (uint16_t)((r * 31 + 127) / 255 << 11 | (g * 63 + 127) / 255 << 5 | (b * 31 + 127) / 255);
-}
+uint16_t rgb565(uint32_t c) { return pack565(c); }
 
-Presenter::~Presenter()
+#ifndef FD_PIX16
+PresenterT<X888, Rot>::~PresenterT()
 {
-    stop();
-    if (efd_ >= 0)
-        ::close(efd_);
     if (!own_)
         return;
     if (map_)
@@ -78,7 +51,7 @@ Presenter::~Presenter()
         ::close(fd_);
 }
 
-bool Presenter::mode_from(const std::string& spec)
+bool PresenterT<X888, Rot>::mode_from(const std::string& spec)
 {
     std::string m = spec;
     kick_ = false;
@@ -108,7 +81,7 @@ bool Presenter::mode_from(const std::string& spec)
     return true;
 }
 
-bool Presenter::open(const std::string& spec, bool screen)
+bool PresenterT<X888, Rot>::open(const std::string& spec, bool screen)
 {
     if (!mode_from(spec))
         return false;
@@ -118,7 +91,7 @@ bool Presenter::open(const std::string& spec, bool screen)
             perror("funeos: /dev/fb0");
             return false;
         }
-        return attach(fd, sys_ioctl, nullptr, env_threaded());
+        return attach(fd, sys_ioctl, nullptr);
     }
     kick_ = false;
     mem_fb_.assign((size_t)kMemW * kMemH, 0);
@@ -126,17 +99,12 @@ bool Presenter::open(const std::string& spec, bool screen)
     return true;
 }
 
-bool Presenter::open_fb(const std::string& spec, int fd, FbIoctl io, void* map)
+bool PresenterT<X888, Rot>::open_fb(const std::string& spec, int fd, FbIoctl io, void* map)
 {
-    return mode_from(spec) && attach(fd, io, map, env_threaded());
+    return mode_from(spec) && attach(fd, io, map);
 }
 
-bool Presenter::open_fb(const std::string& spec, int fd, FbIoctl io, void* map, bool threaded)
-{
-    return mode_from(spec) && attach(fd, io, map, threaded);
-}
-
-bool Presenter::attach(int fd, FbIoctl io, void* map, bool threaded)
+bool PresenterT<X888, Rot>::attach(int fd, FbIoctl io, void* map)
 {
     fd_ = fd;
     io_ = io;
@@ -147,24 +115,9 @@ bool Presenter::attach(int fd, FbIoctl io, void* map, bool threaded)
         perror("funeos: fb info");
         return false;
     }
-    if constexpr (board::kFbBpp == 16 && !board::kFbRotated) {
-        size_t page = (size_t)var_.yres * fix.line_length;
-        if (var_.bits_per_pixel != 16 || var_.xres != (unsigned)kPortraitW || var_.yres != (unsigned)kPortraitH ||
-            var_.yres_virtual < var_.yres * 2 || fix.line_length != var_.xres * 2 || fix.smem_len < page * 2 ||
-            var_.red.offset != (unsigned)board::kFbRed || var_.red.length != 5 ||
-            var_.green.offset != (unsigned)board::kFbGreen || var_.green.length != 6 ||
-            var_.blue.offset != (unsigned)board::kFbBlue || var_.blue.length != 5) {
-            fprintf(stderr,
-                    "funeos: fb %ux%u virtual %ux%u bpp %u line %u r%u/%u g%u/%u b%u/%u smem %u is not the %s "
-                    "layout\n",
-                    var_.xres, var_.yres, var_.xres_virtual, var_.yres_virtual, var_.bits_per_pixel, fix.line_length,
-                    var_.red.offset, var_.red.length, var_.green.offset, var_.green.length, var_.blue.offset,
-                    var_.blue.length, fix.smem_len, board::kName);
-            return false;
-        }
-    } else if (var_.bits_per_pixel != (unsigned)board::kFbBpp || var_.xres * var_.yres != (unsigned)frame ||
-               fix.smem_len < frame * 4 || var_.red.offset != (unsigned)board::kFbRed ||
-               var_.green.offset != (unsigned)board::kFbGreen || var_.blue.offset != (unsigned)board::kFbBlue) {
+    if (var_.bits_per_pixel != (unsigned)board::kFbBpp || var_.xres * var_.yres != (unsigned)frame ||
+        fix.smem_len < frame * 4 || var_.red.offset != (unsigned)board::kFbRed ||
+        var_.green.offset != (unsigned)board::kFbGreen || var_.blue.offset != (unsigned)board::kFbBlue) {
         fprintf(stderr, "funeos: fb %ux%u bpp %u r%u g%u b%u smem %u is not the %s layout\n", var_.xres, var_.yres,
                 var_.bits_per_pixel, var_.red.offset, var_.green.offset, var_.blue.offset, fix.smem_len, board::kName);
         return false;
@@ -180,27 +133,214 @@ bool Presenter::attach(int fd, FbIoctl io, void* map, bool threaded)
         }
     }
     var_.yoffset = 0;
-    if constexpr (board::kFbBpp == 16 && !board::kFbRotated) {
-        mem_fb_.assign(frame, 0);
-        fb_ = {mem_fb_.data(), kMemW};
-        fb16_ = (uint16_t*)map_;
-        line16_ = (int)fix.line_length / 2;
-        first_ = true;
-        if (threaded)
-            start();
-    } else
-        fb_ = {(uint32_t*)map_, kMemW};
+    fb_ = {(uint32_t*)map_, kMemW};
     return true;
 }
 
-void Presenter::start()
+std::string PresenterT<X888, Rot>::describe() const
+{
+    const char* m = mode_ == PresentMode::Direct ? "direct" : mode_ == PresentMode::Copy ? "copy" : "warp";
+    return std::string(m) + (kick_ ? "+kick" : "") + (fd_ < 0 ? " (memory)" : "");
+}
+
+void PresenterT<X888, Rot>::copy_rows(Rect m)
+{
+    if (m.empty())
+        return;
+    for (int r = m.y0; r < m.y1; r++)
+        copy_px(fb_.mem_row(r) + m.x0, back_.mem_row(r) + m.x0, m.x1 - m.x0);
+}
+
+void PresenterT<X888, Rot>::pan()
+{
+    if (kick_ && fd_ >= 0) {
+        io_(fd_, FBIOPAN_DISPLAY, &var_);
+        pans_++;
+    }
+}
+
+void PresenterT<X888, Rot>::present(Rect dirty)
+{
+    presents_++;
+    if (mode_ != PresentMode::Direct)
+        copy_rows(mem_rect(dirty));
+    pan();
+}
+
+void PresenterT<X888, Rot>::sleep(bool on)
+{
+    int v = on ? 1 : 0;
+    if (fd_ >= 0 && io_(fd_, kFbSleep, &v))
+        perror("funeos: fb sleep");
+    if (!on)
+        pan();
+}
+
+void PresenterT<X888, Rot>::present_warp()
+{
+    presents_++;
+    if (mode_ == PresentMode::Copy)
+        copy_rows({0, 0, kMemW, kMemH});
+    pan();
+}
+
+#endif
+
+namespace {
+
+bool env_on(const char* name)
+{
+    const char* s = getenv(name);
+    return s && strcmp(s, "1") == 0;
+}
+
+}
+
+PresenterT<R565, Rows>::~PresenterT()
+{
+    stop();
+    if (efd_ >= 0)
+        ::close(efd_);
+    if (!own_)
+        return;
+    if (map_)
+        munmap(map_, len_);
+    if (fd_ >= 0)
+        ::close(fd_);
+}
+
+bool PresenterT<R565, Rows>::mode_from(const std::string& spec)
+{
+    std::string m = spec;
+    kick_ = false;
+    size_t plus = m.find('+');
+    if (plus != std::string::npos) {
+        if (m.substr(plus + 1) != "kick") {
+            fprintf(stderr, "funeos: FD_PRESENT %s: want MODE or MODE+kick\n", spec.c_str());
+            return false;
+        }
+        kick_ = true;
+        m = m.substr(0, plus);
+    }
+    if (m == "direct")
+        mode_ = PresentMode::Direct;
+    else if (m == "copy")
+        mode_ = PresentMode::Copy;
+    else if (m == "warp")
+        mode_ = PresentMode::Warp;
+    else {
+        fprintf(stderr, "funeos: FD_PRESENT %s: mode is direct, copy or warp\n", spec.c_str());
+        return false;
+    }
+    const char* d = getenv("FD_PAGE_FREE_US");
+    free_delay_ns_ = d ? std::max(0L, atol(d)) * 1000 : 0;
+    return true;
+}
+
+bool PresenterT<R565, Rows>::open(const std::string& spec, bool screen)
+{
+    if (!mode_from(spec))
+        return false;
+    if (screen) {
+        int fd = ::open("/dev/fb0", O_RDWR | O_CLOEXEC);
+        if (fd < 0) {
+            perror("funeos: /dev/fb0");
+            return false;
+        }
+        return attach(fd, sys_ioctl, nullptr, env_threaded());
+    }
+    kick_ = false;
+    size_t page = (size_t)kPortraitW * kPortraitH;
+    two_ = want_pages_ == Pages::Two || (want_pages_ == Pages::Auto && board::kFbFlip);
+    if (two_) {
+        ram_.assign(page * 2, kPoison);
+        page_[0] = ram_.data();
+        page_[1] = ram_.data() + page;
+        check_ = true;
+        rampage_ = env_on("FD_RAMPAGE");
+        if (rampage_)
+            rambuf_.assign(page, 0);
+    } else
+        back_.assign(page, 0);
+    return true;
+}
+
+bool PresenterT<R565, Rows>::open_fb(const std::string& spec, int fd, FbIoctl io, void* map)
+{
+    return mode_from(spec) && attach(fd, io, map, env_threaded());
+}
+
+bool PresenterT<R565, Rows>::open_fb(const std::string& spec, int fd, FbIoctl io, void* map, bool threaded)
+{
+    return mode_from(spec) && attach(fd, io, map, threaded);
+}
+
+bool PresenterT<R565, Rows>::open_fb(const std::string& spec, int fd, FbIoctl io, void* map, bool threaded, bool flip)
+{
+    want_pages_ = flip ? Pages::Two : Pages::One;
+    return mode_from(spec) && attach(fd, io, map, threaded);
+}
+
+bool PresenterT<R565, Rows>::attach(int fd, FbIoctl io, void* map, bool threaded)
+{
+    fd_ = fd;
+    io_ = io;
+    own_ = map == nullptr;
+    fb_fix_screeninfo fix{};
+    if (io_(fd_, FBIOGET_VSCREENINFO, &var_) || io_(fd_, FBIOGET_FSCREENINFO, &fix)) {
+        perror("funeos: fb info");
+        return false;
+    }
+    size_t page = (size_t)var_.yres * fix.line_length;
+    if (var_.bits_per_pixel != 16 || var_.xres != (unsigned)kPortraitW || var_.yres != (unsigned)kPortraitH ||
+        var_.yres_virtual < var_.yres * 2 || fix.line_length != var_.xres * 2 || fix.smem_len < page * 2 ||
+        var_.red.offset != 11 || var_.red.length != 5 || var_.green.offset != 5 || var_.green.length != 6 ||
+        var_.blue.offset != 0 || var_.blue.length != 5) {
+        fprintf(stderr,
+                "funeos: fb %ux%u virtual %ux%u bpp %u line %u r%u/%u g%u/%u b%u/%u smem %u is not the %s rgb565 "
+                "layout\n",
+                var_.xres, var_.yres, var_.xres_virtual, var_.yres_virtual, var_.bits_per_pixel, fix.line_length,
+                var_.red.offset, var_.red.length, var_.green.offset, var_.green.length, var_.blue.offset,
+                var_.blue.length, fix.smem_len, board::kName);
+        return false;
+    }
+    len_ = fix.smem_len;
+    map_ = map;
+    if (own_) {
+        map_ = mmap(nullptr, len_, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, 0);
+        if (map_ == MAP_FAILED) {
+            map_ = nullptr;
+            perror("funeos: fb mmap");
+            return false;
+        }
+    }
+    line_ = (int)fix.line_length / 2;
+    page_[0] = (uint16_t*)map_;
+    page_[1] = page_[0] + (size_t)kPortraitH * line_;
+    two_ = want_pages_ == Pages::Two ||
+           (want_pages_ == Pages::Auto && board::kFbFlip && access(marker_.c_str(), F_OK) == 0);
+    if (two_) {
+        shown_ = var_.yoffset >= var_.yres ? 1 : 0;
+        rampage_ = env_on("FD_RAMPAGE");
+        if (rampage_)
+            rambuf_.assign((size_t)kPortraitW * kPortraitH, 0);
+    } else {
+        var_.yoffset = 0;
+        back_.assign((size_t)kPortraitW * kPortraitH, 0);
+    }
+    first_ = true;
+    if (threaded)
+        start();
+    return true;
+}
+
+void PresenterT<R565, Rows>::start()
 {
     efd_ = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     if (efd_ < 0) {
         perror("funeos: present eventfd");
         return;
     }
-    stage_.assign((size_t)kPortraitH * line16_, 0);
     pan_var_ = var_;
     pthread_attr_t a;
     int e = pthread_attr_init(&a);
@@ -214,7 +354,6 @@ void Presenter::start()
         fprintf(stderr, "funeos: present thread: %s\n", strerror(e));
         ::close(efd_);
         efd_ = -1;
-        stage_ = {};
         return;
     }
     pthread_setname_np(tid_, "fd-present");
@@ -222,43 +361,41 @@ void Presenter::start()
     threaded_ = true;
 }
 
-void* Presenter::entry(void* self)
+void* PresenterT<R565, Rows>::entry(void* self)
 {
-    ((Presenter*)self)->run();
+    ((PresenterT*)self)->run();
     return nullptr;
 }
 
-void Presenter::run()
+void PresenterT<R565, Rows>::run()
 {
     sigset_t all;
     sigfillset(&all);
     pthread_sigmask(SIG_BLOCK, &all, nullptr);
-    size_t page = (size_t)kPortraitH * line16_;
     std::unique_lock<std::mutex> lk(mu_);
     for (;;) {
         cv_.wait(lk, [&] { return quit_ || posted_; });
         if (!posted_)
             return;
         uint32_t seq = slot_seq_;
+        int page = slot_page_;
         Rect r = slot_rect_;
         bool first = slot_first_;
         posted_ = false;
-        phase_ = Phase::Writing;
-        writes_++;
-        cv_.notify_all();
-        lk.unlock();
-        int64_t t0 = mono_ns();
-        if (first) {
-            memcpy(fb16_, stage_.data(), page * sizeof(uint16_t));
-            memcpy(fb16_ + page, stage_.data(), page * sizeof(uint16_t));
-        } else if (!r.empty())
-            memcpy(fb16_ + (size_t)r.y0 * line16_, stage_.data() + (size_t)r.y0 * line16_,
-                   (size_t)(r.y1 - r.y0) * line16_ * sizeof(uint16_t));
-        int64_t t1 = mono_ns();
-        lk.lock();
+        int64_t write_ns = -1;
+        if (!two_) {
+            phase_ = Phase::Writing;
+            cv_.notify_all();
+            lk.unlock();
+            int64_t t0 = mono_ns();
+            write_rows(r, first);
+            write_ns = mono_ns() - t0;
+            lk.lock();
+        }
         phase_ = Phase::Panning;
-        bool wake = waiting_;
-        waiting_ = false;
+        bool wake = !two_ && waiting_;
+        if (wake)
+            waiting_ = false;
         cv_.notify_all();
         lk.unlock();
         if (wake) {
@@ -266,38 +403,86 @@ void Presenter::run()
             ssize_t n = write(efd_, &one, sizeof one);
             (void)n;
         }
-        io_(fd_, FBIOPAN_DISPLAY, &pan_var_);
-        pans_++;
+        pan_var_.yoffset = (unsigned)page * var_.yres;
+        int64_t t1 = mono_ns();
+        bool ok = io_(fd_, FBIOPAN_DISPLAY, &pan_var_) == 0;
         int64_t t2 = mono_ns();
+        if (ok && two_ && free_delay_ns_ > 0) {
+            timespec d{(time_t)(free_delay_ns_ / 1000000000), (long)(free_delay_ns_ % 1000000000)};
+            nanosleep(&d, nullptr);
+        }
+        pans_++;
         lk.lock();
+        if (two_) {
+            if (ok)
+                shown_ = page;
+            else
+                failed_pans_++;
+            failed_ = !ok;
+        }
         if (done_.size() >= kDoneCap)
             done_.erase(done_.begin());
-        done_.push_back({seq, t1 - t0, t2 - t1, t2});
+        done_.push_back({seq, write_ns, t2 - t1, t2, ok});
         phase_ = Phase::Idle;
         cv_.notify_all();
+        if (two_) {
+            waiting_ = false;
+            lk.unlock();
+            uint64_t one = 1;
+            ssize_t n = write(efd_, &one, sizeof one);
+            (void)n;
+            lk.lock();
+        }
     }
 }
 
-bool Presenter::ready()
+bool PresenterT<R565, Rows>::busy() const
 {
-    if (!thread_)
+    if (posted_)
         return true;
-    std::lock_guard<std::mutex> lk(mu_);
-    return !posted_ && phase_ != Phase::Writing;
+    if (two_)
+        return rampage_ ? false : phase_ != Phase::Idle;
+    return phase_ == Phase::Writing;
 }
 
-bool Presenter::claim()
+bool PresenterT<R565, Rows>::ready()
 {
     if (!thread_)
         return true;
     std::lock_guard<std::mutex> lk(mu_);
-    if (!posted_ && phase_ != Phase::Writing)
+    return !busy();
+}
+
+bool PresenterT<R565, Rows>::claim()
+{
+    if (!thread_)
+        return true;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!busy())
         return true;
     waiting_ = true;
     return false;
 }
 
-bool Presenter::take_done(PanDone& d)
+bool PresenterT<R565, Rows>::page_free()
+{
+    if (!two_)
+        return ready();
+    if (!thread_)
+        return true;
+    std::lock_guard<std::mutex> lk(mu_);
+    return !posted_ && phase_ == Phase::Idle;
+}
+
+bool PresenterT<R565, Rows>::pacing()
+{
+    if (!thread_ || !two_)
+        return false;
+    std::lock_guard<std::mutex> lk(mu_);
+    return !failed_ && (posted_ || phase_ != Phase::Idle);
+}
+
+bool PresenterT<R565, Rows>::take_done(PanDone& d)
 {
     std::lock_guard<std::mutex> lk(mu_);
     if (done_.empty())
@@ -307,7 +492,18 @@ bool Presenter::take_done(PanDone& d)
     return true;
 }
 
-void Presenter::flush()
+void PresenterT<R565, Rows>::wait_free(std::unique_lock<std::mutex>& lk)
+{
+    auto free = [&] { return !posted_ && (two_ ? phase_ == Phase::Idle : phase_ != Phase::Writing); };
+    if (free())
+        return;
+    int64_t t0 = mono_ns();
+    cv_.wait(lk, free);
+    waits_++;
+    wait_ns_ += mono_ns() - t0;
+}
+
+void PresenterT<R565, Rows>::flush()
 {
     if (!thread_)
         return;
@@ -315,7 +511,7 @@ void Presenter::flush()
     cv_.wait(lk, [&] { return phase_ == Phase::Idle && !posted_; });
 }
 
-void Presenter::stop()
+void PresenterT<R565, Rows>::stop()
 {
     if (!thread_)
         return;
@@ -329,139 +525,273 @@ void Presenter::stop()
     thread_ = false;
 }
 
-std::string Presenter::describe() const
+std::string PresenterT<R565, Rows>::describe() const
 {
     const char* m = mode_ == PresentMode::Direct ? "direct" : mode_ == PresentMode::Copy ? "copy" : "warp";
-    return std::string(m) + (kick_ ? "+kick" : "") + (fd_ < 0 ? " (memory)" : "") +
-           (fb16_ ? threaded_ ? " thread" : " sync" : "");
+    return std::string(m) + (kick_ ? "+kick" : "") + (fd_ < 0 ? " (memory)" : "") + (two_ ? " flip" : " page") +
+           (rampage_ ? " rampage" : "") + (threaded_ ? " thread" : " sync");
 }
 
-void Presenter::copy_rows(Rect m)
+void PresenterT<R565, Rows>::copy_rect(uint16_t* dst, const uint16_t* src, Rect r)
 {
-    if (m.empty())
+    r = r.intersect(kScreen);
+    for (int y = r.y0; y < r.y1; y++)
+        copy_px(dst + (size_t)y * line_ + r.x0, src + (size_t)y * line_ + r.x0, r.x1 - r.x0);
+}
+
+void PresenterT<R565, Rows>::fill_rect(uint16_t* dst, Rect r, uint16_t v)
+{
+    r = r.intersect(kScreen);
+    for (int y = r.y0; y < r.y1; y++)
+        fill_px(dst + (size_t)y * line_ + r.x0, v, r.x1 - r.x0);
+}
+
+void PresenterT<R565, Rows>::write_rows(Rect r, bool first)
+{
+    if (!page_[0])
         return;
-    for (int r = m.y0; r < m.y1; r++)
-        copy_px(fb_.mem_row(r) + m.x0, back_.mem_row(r) + m.x0, m.x1 - m.x0);
-}
-
-Rect Presenter::convert(Rect p, uint16_t* dst)
-{
-    int64_t t0 = mono_ns();
-    if (first_)
-        p = kScreen;
-    p = p.intersect(kScreen);
-    int stride = fb_.stride;
-    for (int bx = p.x0; bx < p.x1;) {
-        int be = std::min(p.x1, (bx & ~15) + 16);
-        for (int y = p.y0; y < p.y1; y++) {
-            const uint32_t* s = &fb_.at(be - 1, y);
-            uint16_t* d = dst + (size_t)y * line16_;
-            int x = bx;
-            if (x & 1) {
-                d[x] = (uint16_t)lut565(s[(be - 1 - x) * stride]);
-                x++;
-            }
-            for (; x + 1 < be; x += 2)
-                *(Pair*)(d + x) = lut565(s[(be - 1 - x) * stride]) | lut565(s[(be - 2 - x) * stride]) << 16;
-            if (x < be)
-                d[x] = (uint16_t)lut565(*s);
+    if (first) {
+        for (int y = 0; y < kPortraitH; y++) {
+            copy_px(page_[0] + (size_t)y * line_, back_.data() + (size_t)y * kPortraitW, kPortraitW);
+            copy_px(page_[1] + (size_t)y * line_, back_.data() + (size_t)y * kPortraitW, kPortraitW);
         }
-        bx = be;
-    }
-    if (first_ && dst == fb16_) {
-        size_t page = (size_t)kPortraitH * line16_;
-        memcpy(fb16_ + page, fb16_, page * sizeof(uint16_t));
-        first_ = false;
-    }
-    convert_ns_ += mono_ns() - t0;
-    return p;
-}
-
-void Presenter::frame(Rect p)
-{
-    if (!fb16_) {
-        pan(0);
         return;
     }
-    seq_++;
-    if (!thread_) {
-        convert(p, fb16_);
-        pan(seq_);
+    for (int y = r.y0; y < r.y1; y++)
+        copy_px(page_[0] + (size_t)y * line_ + r.x0, back_.data() + (size_t)y * kPortraitW + r.x0, r.x1 - r.x0);
+}
+
+void PresenterT<R565, Rows>::take_targets()
+{
+    open_frame_ = true;
+    if (!two_) {
+        if (thread_) {
+            std::unique_lock<std::mutex> lk(mu_);
+            wait_free(lk);
+        }
         return;
     }
     {
         std::unique_lock<std::mutex> lk(mu_);
-        auto free = [&] { return !posted_ && phase_ != Phase::Writing; };
+        if (rampage_ && full_ && (posted_ || phase_ != Phase::Idle)) {
+            in_ram_ = true;
+            return;
+        }
+        auto free = [&] { return !posted_ && phase_ == Phase::Idle; };
         if (!free()) {
             int64_t t0 = mono_ns();
             cv_.wait(lk, free);
             waits_++;
             wait_ns_ += mono_ns() - t0;
         }
-        writes_seen_ = writes_;
+        hidden_ = 1 - shown_;
     }
-    Rect r = convert(p, stage_.data());
-    std::lock_guard<std::mutex> lk(mu_);
-    if (phase_ == Phase::Writing || writes_ != writes_seen_)
-        races_++;
-    slot_seq_ = seq_;
-    slot_rect_ = r;
-    slot_first_ = first_;
-    posted_ = true;
-    first_ = false;
-    cv_.notify_all();
+    int h = hidden_;
+    Rect st = stale_[h];
+    saved_stale_ = st;
+    if (full_) {
+        if (check_)
+            fill_rect(page_[h], kScreen, kPoison);
+        st = {};
+    } else if (!cover_.empty()) {
+        if (check_)
+            fill_rect(page_[h], cover_, kPoison);
+        if (!st.empty() && cover_.x0 <= st.x0 && cover_.x1 >= st.x1) {
+            copy_rect(page_[h], page_[1 - h], {st.x0, st.y0, st.x1, std::min(st.y1, cover_.y0)});
+            copy_rect(page_[h], page_[1 - h], {st.x0, std::max(st.y0, cover_.y1), st.x1, st.y1});
+            st = {};
+        }
+    }
+    copy_rect(page_[h], page_[1 - h], st);
+    stale_[h] = {};
 }
 
-void Presenter::pan(uint32_t seq)
+PresenterT<R565, Rows>::S PresenterT<R565, Rows>::draw_target()
 {
-    if (fb16_ && time_pan_) {
-        int64_t t0 = mono_ns();
-        io_(fd_, FBIOPAN_DISPLAY, &var_);
-        int64_t t1 = mono_ns();
+    if (!open_frame_)
+        take_targets();
+    if (!two_)
+        return {back_.data(), kPortraitW};
+    if (in_ram_)
+        return {rambuf_.data(), kPortraitW};
+    return {page_[hidden_], line_};
+}
+
+PresenterT<R565, Rows>::S PresenterT<R565, Rows>::screen() const
+{
+    if (!two_)
+        return {const_cast<uint16_t*>(back_.data()), kPortraitW};
+    return {page_[shown_], line_};
+}
+
+void PresenterT<R565, Rows>::begin_full()
+{
+    if (!open_frame_)
+        full_ = true;
+}
+
+void PresenterT<R565, Rows>::begin_cover(Rect r)
+{
+    if (!open_frame_)
+        cover_ = cover_.unite(r.intersect(kScreen));
+}
+
+void PresenterT<R565, Rows>::present(Rect dirty)
+{
+    presents_++;
+    dirty_ = dirty_.unite(dirty.intersect(kScreen));
+}
+
+void PresenterT<R565, Rows>::present_warp()
+{
+    presents_++;
+    dirty_ = kScreen;
+}
+
+void PresenterT<R565, Rows>::end_frame()
+{
+    frame_presents_ = presents_;
+    presents_ = 0;
+    open_frame_ = false;
+    full_ = false;
+    in_ram_ = false;
+    cover_ = {};
+    dirty_ = {};
+}
+
+bool PresenterT<R565, Rows>::pan_to(int page, uint32_t seq, int64_t write_ns)
+{
+    bool ok = true;
+    int64_t t0 = mono_ns(), t1 = t0;
+    if (fd_ >= 0) {
+        var_.yoffset = (unsigned)page * var_.yres;
+        ok = io_(fd_, FBIOPAN_DISPLAY, &var_) == 0;
+        t1 = mono_ns();
         pans_++;
-        pan_ns_ += t1 - t0;
-        std::lock_guard<std::mutex> lk(mu_);
+    }
+    std::lock_guard<std::mutex> lk(mu_);
+    if (two_) {
+        if (ok)
+            shown_ = page;
+        else
+            failed_pans_++;
+        failed_ = !ok;
+    }
+    if (fd_ >= 0) {
         if (done_.size() >= kDoneCap)
             done_.erase(done_.begin());
-        done_.push_back({seq, -1, t1 - t0, t1});
-    } else if (fb16_) {
-        io_(fd_, FBIOPAN_DISPLAY, &var_);
-        pans_++;
-    } else if (kick_ && fd_ >= 0) {
-        io_(fd_, FBIOPAN_DISPLAY, &var_);
-        pans_++;
+        done_.push_back({seq, write_ns, t1 - t0, t1, ok});
     }
+    return ok;
 }
 
-void Presenter::present(Rect dirty)
+void PresenterT<R565, Rows>::check_post(int h, Rect allowed)
 {
-    if (mode_ != PresentMode::Direct)
-        copy_rows(mem_rect(dirty));
-    frame(dirty);
+    const uint16_t* a = page_[h];
+    const uint16_t* b = page_[1 - h];
+    uint32_t miss = 0, poison = 0;
+    for (int y = 0; y < kPortraitH; y++) {
+        bool in_y = y >= allowed.y0 && y < allowed.y1;
+        const uint16_t* ra = a + (size_t)y * line_;
+        const uint16_t* rb = b + (size_t)y * line_;
+        for (int x = 0; x < kPortraitW; x++) {
+            poison += ra[x] == kPoison;
+            if (ra[x] != rb[x] && !(in_y && x >= allowed.x0 && x < allowed.x1))
+                miss++;
+        }
+    }
+    if (miss && !diff_misses_)
+        fprintf(stderr, "funeos: present check: frame %u differs from frame %u in %u pixels outside its dirty rect\n",
+                seq_, seq_ - 1, miss);
+    if (poison && !poison_hits_)
+        fprintf(stderr, "funeos: present check: frame %u shows %u poison pixels\n", seq_, poison);
+    diff_misses_ += miss != 0;
+    poison_hits_ += poison != 0;
+    if (miss || poison)
+        g_present_check_fails++;
 }
 
-void Presenter::sleep(bool on)
+void PresenterT<R565, Rows>::flip()
 {
-    if (fb16_) {
-        flush();
-        if (io_(fd_, FBIOBLANK, (void*)(intptr_t)(on ? FB_BLANK_POWERDOWN : FB_BLANK_UNBLANK)))
-            perror("funeos: fb blank");
-        if (!on && !first_)
-            pan(0);
+    if (!open_frame_ && dirty_.empty()) {
+        end_frame();
         return;
     }
-    int v = on ? 1 : 0;
-    if (fd_ >= 0 && io_(fd_, kFbSleep, &v))
-        perror("funeos: fb sleep");
-    if (!on)
-        pan(0);
+    if (!open_frame_)
+        take_targets();
+    if (dirty_.empty()) {
+        if (two_ && !in_ram_)
+            stale_[hidden_] = full_ ? kScreen : saved_stale_.unite(cover_);
+        end_frame();
+        return;
+    }
+    Rect d = first_ || full_ ? kScreen : dirty_;
+    if (!two_) {
+        seq_++;
+        if (!thread_) {
+            int64_t t0 = mono_ns();
+            write_rows(d, first_);
+            pan_to(0, seq_, page_[0] ? mono_ns() - t0 : -1);
+        } else {
+            std::unique_lock<std::mutex> lk(mu_);
+            wait_free(lk);
+            slot_seq_ = seq_;
+            slot_page_ = 0;
+            slot_rect_ = d;
+            slot_first_ = first_;
+            posted_ = true;
+            cv_.notify_all();
+        }
+        first_ = false;
+        end_frame();
+        return;
+    }
+    if (in_ram_) {
+        {
+            std::unique_lock<std::mutex> lk(mu_);
+            wait_free(lk);
+            hidden_ = 1 - shown_;
+        }
+        int h = hidden_;
+        copy_rect(page_[h], rambuf_.data(), kScreen);
+        stale_[h] = {};
+        d = kScreen;
+    }
+    int h = hidden_;
+    stale_[1 - h] = stale_[1 - h].unite(d);
+    seq_++;
+    if (check_)
+        check_post(h, stale_[1 - h]);
+    if (first_) {
+        copy_rect(page_[1 - h], page_[h], kScreen);
+        stale_[1 - h] = {};
+        first_ = false;
+    }
+    if (thread_) {
+        std::lock_guard<std::mutex> lk(mu_);
+        slot_seq_ = seq_;
+        slot_page_ = h;
+        posted_ = true;
+        cv_.notify_all();
+    } else
+        pan_to(h, seq_, -1);
+    if (check_)
+        fill_rect(page_[1 - h], stale_[1 - h], kPoison);
+    end_frame();
 }
 
-void Presenter::present_warp()
+void PresenterT<R565, Rows>::sleep(bool on)
 {
-    if (mode_ == PresentMode::Copy)
-        copy_rows({0, 0, kMemW, kMemH});
-    frame(kScreen);
+    flush();
+    if (fd_ < 0)
+        return;
+    if (io_(fd_, FBIOBLANK, (void*)(intptr_t)(on ? FB_BLANK_POWERDOWN : FB_BLANK_UNBLANK)))
+        perror("funeos: fb blank");
+    if (!on && !first_) {
+        var_.yoffset = (unsigned)(two_ ? shown_ : 0) * var_.yres;
+        io_(fd_, FBIOPAN_DISPLAY, &var_);
+        pans_++;
+    }
 }
 
 }

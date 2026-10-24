@@ -1,45 +1,42 @@
 #pragma once
 #include "../core/fx.h"
-#include <vector>
 
 #include "canvas.h"
+#include "warp.h"
 
 namespace fd {
 
-struct Projection {
-    fx x = 0, y = 0;
-    fx scale = kOne;
-    fx angle = 0;
-    int hinge = 0;
-    int d = 1;
-};
-
-struct Sprite {
-    Rect r;
-    std::vector<uint32_t> px;
-};
-
-struct SwivelCol {
-    int src = -1;
-    fx w = kOne;
-};
-
-void scrim(const Surface& page, const Surface& dst, uint32_t color, int a256);
-void blend_shifted(const Surface& layer, const Surface& dst, Rect portrait, int dy, int a256);
-void coverage_scaled(const Surface& layer, const Surface& dst, Rect portrait, fx scale, int cx, int cy, uint32_t color,
-                     int a256);
-void blend_scaled(const Surface& layer, const Surface& dst, fx scale, int cx, int cy, uint32_t bg, int a256);
-void blend_scaled_premul(const Surface& layer, const uint8_t* alpha, const Surface& dst, fx scale, int cx, int cy,
-                         int a256);
-void mix(const Surface& under, const Surface& over, const Surface& dst, int a256);
-Rect projected_bounds(Rect src, const Projection& pr);
-void project(const Surface& src, Rect src_rect, const Surface& dst, Rect clip, const Projection& pr, uint32_t bg,
-             int a256);
-void blend_band(const Surface& layer, const Surface& dst, Rect band, int dx, int a256);
-void project_sprite(const Surface& src, Rect src_rect, const Projection& pr, uint32_t bg, Sprite& out);
-void draw_sprite(Canvas& c, const Sprite& s, int a256);
-void swivel_cols(fx angle_deg, int hinge_px, int d_px, SwivelCol* cols);
-void swivel(const Surface& page, const Surface& layer, const Surface& dst, const SwivelCol* cols, uint32_t bg,
-            int base_a256, int a256);
+template <class F = LiveF, class L = LiveL>
+void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, uint32_t color, int a256, bool motion = false);
+template <class F = LiveF, class L = LiveL>
+void blend_shifted(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect portrait, int dy, int a256,
+                   bool motion = false);
+template <class F = LiveF, class L = LiveL>
+void scrim_shifted(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, uint32_t color,
+                   int scrim_a256, Rect portrait, int dy, int a256, bool motion = false);
+template <class F = LiveF, class L = LiveL>
+void coverage_scaled(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect portrait, fx scale, int cx, int cy,
+                     uint32_t color, int a256, bool motion = false);
+template <class F = LiveF, class L = LiveL>
+void coverage_scaled(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F, L>& dst, Rect portrait,
+                     fx scale, int cx, int cy, uint32_t color, int a256, bool motion = false);
+template <class F = LiveF, class L = LiveL>
+void blend_scaled(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, fx scale, int cx, int cy, uint32_t bg,
+                  int a256);
+template <class F = LiveF, class L = LiveL>
+void blend_scaled(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F, L>& dst, fx scale, int cx,
+                  int cy, uint32_t ground, int a256);
+template <class F = LiveF, class L = LiveL>
+void blend_scaled_premul(const SurfaceT<F, L>& layer, const uint8_t* alpha, const SurfaceT<F, L>& dst, fx scale, int cx,
+                         int cy, int a256);
+template <class F = LiveF, class L = LiveL>
+void mix_scaled_premul(const SurfaceT<F, L>& under, const SurfaceT<F, L>& over, int mix_a256,
+                       const SurfaceT<F, L>& layer, const uint8_t* alpha, const SurfaceT<F, L>& dst, fx scale, int cx,
+                       int cy, int a256);
+template <class F = LiveF, class L = LiveL>
+void mix(const SurfaceT<F, L>& under, const SurfaceT<F, L>& over, const SurfaceT<F, L>& dst, int a256,
+         bool motion = false);
+template <class F = LiveF, class L = LiveL>
+void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect band, int dx, int a256);
 
 }

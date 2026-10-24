@@ -198,9 +198,9 @@ Fonts::Glyph* Fonts::raster(Cache& c, uint64_t key, int fi, int px, int gid, flo
         std::vector<uint8_t> tmp((size_t)g.w * g.h);
         stbtt_MakeGlyphBitmap(f.info, tmp.data(), g.w, g.h, g.w, sc, sc, gid);
         g.rot.resize(tmp.size());
-        for (int k = 0; k < g.w; k++)
-            for (int j = 0; j < g.h; j++)
-                g.rot[(size_t)k * g.h + j] = tmp[(size_t)j * g.w + (g.w - 1 - k)];
+        for (int y = 0; y < g.h; y++)
+            for (int x = 0; x < g.w; x++)
+                g.rot[LiveL::index(g.w, g.h, x, y)] = tmp[(size_t)y * g.w + x];
     } else {
         g.w = g.h = 0;
     }

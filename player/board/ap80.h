@@ -15,6 +15,7 @@ constexpr int kBackdropW = kScreenW, kBackdropH = kScreenH;
 constexpr int kFbBpp = 32;
 constexpr int kFbRed = 16, kFbGreen = 8, kFbBlue = 0;
 constexpr bool kFbRotated = true;
+constexpr bool kFbFlip = false;
 
 constexpr const char* kInputTouch = "GT9XX";
 constexpr const char* kInputKeys = "gpio-keys";

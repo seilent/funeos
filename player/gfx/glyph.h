@@ -12,6 +12,8 @@ namespace fd {
 struct Coverage {
     int w = 0, h = 0;
     std::vector<uint8_t> rot;
+
+    size_t index(int x, int y) const { return LiveL::index(w, h, x, y); }
 };
 
 bool glyph_coverage(const char* name, int px, Coverage& out, fx scale = kOne);

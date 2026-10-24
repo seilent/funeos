@@ -5,6 +5,7 @@
 #include <cstdio>
 
 #include "../core/curves.h"
+#include "../gfx/backdrop.h"
 #include "accent.h"
 #include "detail.h"
 #include "roles.h"
@@ -42,20 +43,20 @@ const Shade kShade;
 
 const std::string kNoText;
 
-void backdrop_layer(Canvas& c, const Image& img, Rect clip, const int* shade = kShade.a)
+template <class I> void backdrop_layer(Canvas& c, const I& img, Rect clip, const int* shade = kShade.a)
 {
-    Rect m = mem_rect(clip);
-    if (m.empty() || img.w != kPortraitW || img.h != kPortraitH)
+    if (img.w != kPortraitW || img.h != kPortraitH)
         return;
-    Surface s = c.surface();
-    uint32_t bg = tok::color_bg;
-    for (int row = m.y0; row < m.y1; row++) {
-        int x = kMemH - 1 - row;
-        const uint32_t* src = img.mem.data() + (size_t)(img.w - 1 - x) * img.h;
-        uint32_t* d = s.mem_row(row);
-        for (int j = m.x0; j < m.x1; j++)
-            d[j] = blend_px(src[j], bg, shade[j]);
-    }
+    shade_backdrop(img, c.surface(), c.mask(), clip, shade, tok::color_bg);
+}
+
+std::unique_ptr<Image> new_frame()
+{
+    auto f = std::make_unique<Image>();
+    f->w = kPortraitW;
+    f->h = kPortraitH;
+    f->mem.resize((size_t)kPortraitW * kPortraitH);
+    return f;
 }
 
 }
@@ -635,39 +636,28 @@ void NowPlaying::paint_backdrop(Canvas& c, const Backdrop& b, Rect r)
         }
     } else if (b.a > 0 && bd_) {
         if (!bd_new_) {
-            bd_new_ = std::make_unique<Buffer>();
-            Canvas nc(bd_new_->surface());
+            bd_new_ = new_frame();
+            Canvas nc(Surface{bd_new_->mem.data()});
             backdrop_layer(nc, *bd_, kScreen);
         }
-        Rect m = mem_rect(clip);
-        Surface d = c.surface(), n = bd_new_->surface(), o = old ? bd_old_->surface() : Surface{};
-        for (int row = m.y0; row < m.y1; row++) {
-            uint32_t* dr = d.mem_row(row);
-            const uint32_t* nrow = n.mem_row(row);
-            if (old && k > 0) {
-                const uint32_t* orow = o.mem_row(row);
-                for (int j = m.x0; j < m.x1; j++)
-                    dr[j] = blend_px(blend_px(orow[j], nrow[j], b.a), bg, k);
-            } else if (old) {
-                const uint32_t* orow = o.mem_row(row);
-                for (int j = m.x0; j < m.x1; j++)
-                    dr[j] = blend_px(orow[j], nrow[j], b.a);
-            } else {
-                int a = (b.a * (256 - k) + 128) >> 8;
-                for (int j = m.x0; j < m.x1; j++)
-                    dr[j] = blend_px(bg, nrow[j], a);
-            }
+        Rect keep = c.clip();
+        c.set_clip(clip);
+        if (old) {
+            c.blit(*bd_old_, 0, 0);
+            c.blit(*bd_new_, 0, 0, b.a);
+            if (k > 0)
+                c.blend(clip, bg, k);
+        } else {
+            c.fill(clip, bg);
+            c.blit(*bd_new_, 0, 0, (b.a * (256 - k) + 128) >> 8);
         }
+        c.set_clip(keep);
     } else if (old) {
-        Rect m = mem_rect(clip);
-        Surface d = c.surface(), o = bd_old_->surface();
-        int a = (b.old_a * (256 - k) + 128) >> 8;
-        for (int row = m.y0; row < m.y1; row++) {
-            uint32_t* dr = d.mem_row(row);
-            const uint32_t* orow = o.mem_row(row);
-            for (int j = m.x0; j < m.x1; j++)
-                dr[j] = blend_px(bg, orow[j], a);
-        }
+        Rect keep = c.clip();
+        c.set_clip(clip);
+        c.fill(clip, bg);
+        c.blit(*bd_old_, 0, 0, (b.old_a * (256 - k) + 128) >> 8);
+        c.set_clip(keep);
     } else {
         c.fill(clip, bg);
     }
@@ -685,17 +675,19 @@ void NowPlaying::draw_backdrop(Canvas& c, int64_t now, Rect r)
     bd_drawn_ = b;
 }
 
-void NowPlaying::set_backdrop(std::shared_ptr<const Image> img, int64_t now)
+void NowPlaying::set_backdrop(std::shared_ptr<const fd::Backdrop> img,
+                              int64_t now)
 {
     if (img == bd_)
         return;
     Backdrop cur = backdrop(now);
     cur.dim = 0;
     if (cur.a > 0 || cur.old_a > 0) {
-        if (!bd_old_)
-            bd_old_ = std::make_unique<Buffer>();
-        Canvas fc(bd_old_->surface());
+        std::unique_ptr<Image> f = !bd_old_ || !(cur.a > 0 && bd_) ? new_frame() : nullptr;
+        Canvas fc(Surface{(f ? f : bd_old_)->mem.data()});
         paint_backdrop(fc, cur, kScreen);
+        if (f)
+            bd_old_ = std::move(f);
     } else {
         bd_old_.reset();
     }
@@ -804,7 +796,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     if (backdrop)
         draw_backdrop(c, now, kScreen);
     else
-        c.fill(kScreen, under);
+        c.ground(kScreen, under);
     draw_back_ring(c, glyphs_, hide_focus, press_[kBackPress].draw(now));
     Rect text_clip{px(tok::npTextX), 0, px(tok::canvasW - tok::edge), kPortraitH};
     if (variant_)

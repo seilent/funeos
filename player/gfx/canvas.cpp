@@ -21,36 +21,53 @@ Rect Rect::intersect(const Rect& o) const
     return r;
 }
 
-Rect mem_rect(Rect p)
-{
-    p = p.intersect(kScreen);
-    if (p.empty())
-        return {};
-    return {p.y0, kMemH - p.x1, p.y1, kMemH - p.x0};
-}
+#ifndef FD_PIX16
+Rect mem_rect(Rect p) { return SurfaceT<X888, Rot>{}.mem_rect(p); }
+#endif
 
-Image Image::from_portrait(const uint32_t* rgb, int w, int h)
+template <class F, class L> ImageT<F, L> ImageT<F, L>::from_portrait(const uint32_t* rgb, int w, int h)
 {
-    Image img;
+    ImageT img;
     img.w = w;
     img.h = h;
     img.mem.resize((size_t)w * h);
-    for (int k = 0; k < w; k++)
-        for (int j = 0; j < h; j++)
-            img.mem[(size_t)k * h + j] = rgb[(size_t)j * w + (w - 1 - k)];
+    if constexpr (std::is_same_v<L, Rot>) {
+        for (int k = 0; k < w; k++)
+            for (int j = 0; j < h; j++)
+                img.mem[(size_t)k * h + j] = F::pack(rgb[(size_t)j * w + (w - 1 - k)]);
+    } else {
+        for (size_t i = 0; i < img.mem.size(); i++)
+            img.mem[i] = F::pack(rgb[i]);
+    }
     return img;
 }
 
-void Canvas::fill(Rect r, uint32_t rgb)
+template <class F, class L> void CanvasT<F, L>::paint(Rect r, uint32_t rgb, uint8_t m)
 {
-    Rect m = mem_rect(r.intersect(clip_));
-    for (int row = m.y0; row < m.y1; row++) {
-        uint32_t* d = s_.mem_row(row);
-        fill_px(d + m.x0, rgb, m.x1 - m.x0);
+    T v = F::pack(rgb);
+    if constexpr (std::is_same_v<L, Rot>) {
+        Rect mr = s_.mem_rect(r.intersect(clip_));
+        for (int row = mr.y0; row < mr.y1; row++) {
+            T* d = s_.mem_row(row);
+            fill_px(d + mr.x0, v, mr.x1 - mr.x0);
+            if (mask_)
+                std::fill_n(mask_ + (size_t)row * s_.stride + mr.x0, mr.x1 - mr.x0, m);
+        }
+    } else {
+        Rect p = r.intersect(clip_);
+        for (int y = p.y0; y < p.y1; y++) {
+            fill_px(s_.row(y) + p.x0, v, p.x1 - p.x0);
+            if (mask_)
+                std::fill_n(mask_ + s_.index(p.x0, y), p.x1 - p.x0, m);
+        }
     }
 }
 
-void Canvas::blend(Rect r, uint32_t rgb, int a)
+template <class F, class L> void CanvasT<F, L>::fill(Rect r, uint32_t rgb) { paint(r, rgb, 255); }
+
+template <class F, class L> void CanvasT<F, L>::ground(Rect r, uint32_t rgb) { paint(r, rgb, 0); }
+
+template <class F, class L> void CanvasT<F, L>::blend(Rect r, uint32_t rgb, int a)
 {
     if (a <= 0)
         return;
@@ -58,68 +75,136 @@ void Canvas::blend(Rect r, uint32_t rgb, int a)
         fill(r, rgb);
         return;
     }
-    Rect m = mem_rect(r.intersect(clip_));
-    for (int row = m.y0; row < m.y1; row++) {
-        uint32_t* d = s_.mem_row(row);
-        for (int c = m.x0; c < m.x1; c++)
-            d[c] = blend_px(d[c], rgb, a);
+    T v = F::pack(rgb);
+    if constexpr (std::is_same_v<L, Rot>) {
+        Rect m = s_.mem_rect(r.intersect(clip_));
+        for (int row = m.y0; row < m.y1; row++) {
+            T* d = s_.mem_row(row);
+            for (int c = m.x0; c < m.x1; c++) {
+                d[c] = F::blend(d[c], v, a);
+                cover((size_t)row * s_.stride + c, a);
+            }
+        }
+    } else {
+        Rect p = r.intersect(clip_);
+        for (int y = p.y0; y < p.y1; y++) {
+            T* d = s_.row(y);
+            for (int x = p.x0; x < p.x1; x++) {
+                d[x] = F::blend(d[x], v, a);
+                cover(s_.index(x, y), a);
+            }
+        }
     }
 }
 
-void Canvas::vgradient(Rect r, uint32_t base, uint32_t over, int a_top, int a_bottom, int y_top, int y_bottom)
+template <class F, class L>
+void CanvasT<F, L>::vgradient(Rect r, uint32_t base, uint32_t over, int a_top, int a_bottom, int y_top, int y_bottom)
 {
-    Rect m = mem_rect(r.intersect(clip_));
-    if (m.empty())
+    Rect p = r.intersect(clip_);
+    if (p.empty())
         return;
     int span = std::max(1, y_bottom - y_top);
-    uint32_t line[kMemW];
-    for (int c = m.x0; c < m.x1; c++) {
-        int t = std::clamp(c - y_top, 0, span);
+    auto color = [&](int y) {
+        int t = std::clamp(y - y_top, 0, span);
         int a = a_top + (a_bottom - a_top) * t / span;
-        line[c] = blend_px(base, over, a);
+        return F::pack(blend_px(base, over, a));
+    };
+    if constexpr (std::is_same_v<L, Rot>) {
+        Rect m = s_.mem_rect(p);
+        T stack[kMaxDim];
+        std::vector<T> heap;
+        T* line = stack;
+        if (m.x1 > kMaxDim) {
+            heap.resize((size_t)m.x1);
+            line = heap.data();
+        }
+        for (int c = m.x0; c < m.x1; c++)
+            line[c] = color(c);
+        for (int row = m.y0; row < m.y1; row++) {
+            copy_px(s_.mem_row(row) + m.x0, line + m.x0, m.x1 - m.x0);
+            if (mask_)
+                std::fill_n(mask_ + (size_t)row * s_.stride + m.x0, m.x1 - m.x0, (uint8_t)255);
+        }
+    } else {
+        for (int y = p.y0; y < p.y1; y++) {
+            fill_px(s_.row(y) + p.x0, color(y), p.x1 - p.x0);
+            if (mask_)
+                std::fill_n(mask_ + s_.index(p.x0, y), p.x1 - p.x0, (uint8_t)255);
+        }
     }
-    for (int row = m.y0; row < m.y1; row++)
-        copy_px(s_.mem_row(row) + m.x0, line + m.x0, m.x1 - m.x0);
 }
 
-void Canvas::blit(const Image& img, int x, int y, int a)
+template <class F, class L> void CanvasT<F, L>::blit(const ImageT<F, L>& img, int x, int y, int a)
 {
     Rect pr = Rect{x, y, x + img.w, y + img.h}.intersect(clip_);
-    Rect m = mem_rect(pr);
-    if (m.empty() || a <= 0)
+    if (pr.empty() || a <= 0)
         return;
-    for (int row = m.y0; row < m.y1; row++) {
-        int pxc = kMemH - 1 - row;
-        int k = img.w - 1 - (pxc - x);
-        const uint32_t* s = img.mem.data() + (size_t)k * img.h + (m.x0 - y);
-        uint32_t* d = s_.mem_row(row) + m.x0;
-        int n = m.x1 - m.x0;
-        if (a >= 256)
-            copy_px(d, s, n);
-        else
-            for (int i = 0; i < n; i++)
-                d[i] = blend_px(d[i], s[i], a);
+    if constexpr (std::is_same_v<L, Rot>) {
+        Rect m = s_.mem_rect(pr);
+        for (int row = m.y0; row < m.y1; row++) {
+            int pxc = s_.w - 1 - row;
+            int k = img.w - 1 - (pxc - x);
+            const T* s = img.mem.data() + (size_t)k * img.h + (m.x0 - y);
+            T* d = s_.mem_row(row) + m.x0;
+            int n = m.x1 - m.x0;
+            if (a >= 256)
+                copy_px(d, s, n);
+            else
+                for (int i = 0; i < n; i++)
+                    d[i] = F::blend(d[i], s[i], a);
+            if (mask_)
+                for (int i = 0; i < n; i++)
+                    cover((size_t)row * s_.stride + m.x0 + i, a);
+        }
+    } else {
+        int n = pr.x1 - pr.x0;
+        for (int py = pr.y0; py < pr.y1; py++) {
+            const T* s = img.mem.data() + (size_t)(py - y) * img.w + (pr.x0 - x);
+            T* d = s_.row(py) + pr.x0;
+            if (a >= 256)
+                copy_px(d, s, n);
+            else
+                for (int i = 0; i < n; i++)
+                    d[i] = F::blend(d[i], s[i], a);
+            if (mask_)
+                for (int i = 0; i < n; i++)
+                    cover(s_.index(pr.x0 + i, py), a);
+        }
     }
 }
 
-void Canvas::coverage(const uint8_t* rot, int w, int h, int x, int y, uint32_t rgb, int a)
+template <class F, class L>
+void CanvasT<F, L>::coverage(const uint8_t* cov, int w, int h, int x, int y, uint32_t rgb, int a)
 {
     Rect pr = Rect{x, y, x + w, y + h}.intersect(clip_);
-    Rect m = mem_rect(pr);
-    if (m.empty() || a <= 0)
+    if (pr.empty() || a <= 0)
         return;
-    for (int row = m.y0; row < m.y1; row++) {
-        int pxc = kMemH - 1 - row;
-        int k = w - 1 - (pxc - x);
-        const uint8_t* s = rot + (size_t)k * h + (m.x0 - y);
-        uint32_t* d = s_.mem_row(row) + m.x0;
-        int n = m.x1 - m.x0;
-        for (int i = 0; i < n; i++) {
-            int v = s[i];
-            if (!v)
-                continue;
-            int aa = (v + 1) * a >> 8;
-            d[i] = aa >= 256 ? rgb : blend_px(d[i], rgb, aa);
+    T v = F::pack(rgb);
+    auto put = [&](T& d, size_t i, int c) {
+        int aa = (c + 1) * a >> 8;
+        d = aa >= 256 ? v : F::blend(d, v, aa);
+        cover(i, aa);
+    };
+    if constexpr (std::is_same_v<L, Rot>) {
+        Rect m = s_.mem_rect(pr);
+        for (int row = m.y0; row < m.y1; row++) {
+            int pxc = s_.w - 1 - row;
+            int k = w - 1 - (pxc - x);
+            const uint8_t* s = cov + (size_t)k * h + (m.x0 - y);
+            T* d = s_.mem_row(row) + m.x0;
+            int n = m.x1 - m.x0;
+            for (int i = 0; i < n; i++)
+                if (s[i])
+                    put(d[i], (size_t)row * s_.stride + m.x0 + i, s[i]);
+        }
+    } else {
+        int n = pr.x1 - pr.x0;
+        for (int py = pr.y0; py < pr.y1; py++) {
+            const uint8_t* s = cov + (size_t)(py - y) * w + (pr.x0 - x);
+            T* d = s_.row(py) + pr.x0;
+            for (int i = 0; i < n; i++)
+                if (s[i])
+                    put(d[i], s_.index(pr.x0 + i, py), s[i]);
         }
     }
 }
@@ -128,23 +213,29 @@ namespace {
 
 int span64(int p, int a, int b) { return std::max(0, std::min(p + 64, b) - std::max(p, a)); }
 
-struct ArtKeep {
-    const uint32_t* src = nullptr;
+template <class T> struct ArtKeep {
+    const T* src = nullptr;
     int w = 0, h = 0, ox = 0, oy = 0, dw = 0, dh = 0;
     uint32_t probe = 0;
     int ow = 0, oh = 0;
-    std::vector<uint32_t> rgb;
+    std::vector<T> rgb;
     std::vector<uint8_t> cov;
     int64_t used = 0;
 };
 
-ArtKeep g_keep[2];
-int64_t g_keep_tick = 0;
+template <class F, class L> struct Keeps {
+    static ArtKeep<typename F::T> keep[2];
+    static int64_t tick;
+};
 
-uint32_t art_probe(const Image& img)
+template <class F, class L> ArtKeep<typename F::T> Keeps<F, L>::keep[2];
+template <class F, class L> int64_t Keeps<F, L>::tick = 0;
+
+template <class F, class L> uint32_t art_probe(const ImageT<F, L>& img)
 {
     size_t n = img.mem.size();
-    return img.mem[0] ^ img.mem[n / 2] * 3u ^ img.mem[n - 1] * 7u ^ img.mem[n / 3] * 13u;
+    return (uint32_t)img.mem[0] ^ (uint32_t)img.mem[n / 2] * 3u ^ (uint32_t)img.mem[n - 1] * 7u ^
+           (uint32_t)img.mem[n / 3] * 13u;
 }
 
 struct Tap {
@@ -166,7 +257,8 @@ void taps(int n, int r0, int r1, int src, std::vector<Tap>& out)
     }
 }
 
-void bilinear(const Image& img, Rect64 r, Rect out, std::vector<uint32_t>& rgb, std::vector<uint8_t>& cov)
+template <class F, class L>
+void bilinear(const ImageT<F, L>& img, Rect64 r, Rect out, std::vector<typename F::T>& rgb, std::vector<uint8_t>& cov)
 {
     static std::vector<Tap> cols, rows;
     int ow = out.x1 - out.x0, oh = out.y1 - out.y0;
@@ -174,7 +266,7 @@ void bilinear(const Image& img, Rect64 r, Rect out, std::vector<uint32_t>& rgb, 
     cov.assign((size_t)ow * oh, 0);
     taps(ow, r.x0, r.x1, img.w, cols);
     taps(oh, r.y0, r.y1, img.h, rows);
-    auto at = [&](int sx, int sy) { return img.mem[(size_t)(img.w - 1 - sx) * img.h + sy]; };
+    auto at = [&](int sx, int sy) { return F::unpack(img.at(sx, sy)); };
     for (int j = 0; j < oh; j++) {
         const Tap& ty = rows[(size_t)j];
         if (!ty.cov)
@@ -191,7 +283,7 @@ void bilinear(const Image& img, Rect64 r, Rect out, std::vector<uint32_t>& rgb, 
                 o |= (uint32_t)((top * (256 - ty.w) + bot * ty.w + 32768) >> 16) << sh;
             }
             size_t k = (size_t)j * ow + i;
-            rgb[k] = o;
+            rgb[k] = F::pack(o);
             cov[k] = (uint8_t)std::min(255, tx.cov * ty.cov * 255 / 4096);
         }
     }
@@ -199,10 +291,11 @@ void bilinear(const Image& img, Rect64 r, Rect out, std::vector<uint32_t>& rgb, 
 
 }
 
-void Canvas::fill_aa(Rect64 r, uint32_t rgb, int a)
+template <class F, class L> void CanvasT<F, L>::fill_aa(Rect64 r, uint32_t rgb, int a)
 {
     if (a <= 0 || r.x1 <= r.x0 || r.y1 <= r.y0)
         return;
+    T v = F::pack(rgb);
     Rect o = r.outer().intersect(clip_);
     for (int y = o.y0; y < o.y1; y++) {
         int cy = span64(y * 64, r.y0, r.y1);
@@ -210,17 +303,20 @@ void Canvas::fill_aa(Rect64 r, uint32_t rgb, int a)
             int c = span64(x * 64, r.x0, r.x1) * cy;
             if (c <= 0)
                 continue;
-            uint32_t& d = s_.at(x, y);
+            size_t i = s_.index(x, y);
+            T& d = s_.px[i];
             int aa = a * c >> 12;
-            d = aa >= 256 ? rgb : blend_px(d, rgb, aa);
+            d = aa >= 256 ? v : F::blend(d, v, aa);
+            cover(i, aa);
         }
     }
 }
 
-void Canvas::frame_aa(Rect64 r, Rect64 in, uint32_t rgb, int a)
+template <class F, class L> void CanvasT<F, L>::frame_aa(Rect64 r, Rect64 in, uint32_t rgb, int a)
 {
     if (a <= 0 || r.x1 <= r.x0 || r.y1 <= r.y0)
         return;
+    T v = F::pack(rgb);
     Rect o = r.outer().intersect(clip_);
     for (int y = o.y0; y < o.y1; y++) {
         int cy = span64(y * 64, r.y0, r.y1), iy = span64(y * 64, in.y0, in.y1);
@@ -228,14 +324,16 @@ void Canvas::frame_aa(Rect64 r, Rect64 in, uint32_t rgb, int a)
             int c = span64(x * 64, r.x0, r.x1) * cy - span64(x * 64, in.x0, in.x1) * iy;
             if (c <= 0)
                 continue;
-            uint32_t& d = s_.at(x, y);
+            size_t i = s_.index(x, y);
+            T& d = s_.px[i];
             int aa = a * c >> 12;
-            d = aa >= 256 ? rgb : blend_px(d, rgb, aa);
+            d = aa >= 256 ? v : F::blend(d, v, aa);
+            cover(i, aa);
         }
     }
 }
 
-void Canvas::blit_bilinear(const Image& img, Rect64 r, int a, bool keep)
+template <class F, class L> void CanvasT<F, L>::blit_bilinear(const ImageT<F, L>& img, Rect64 r, int a, bool keep)
 {
     if (a <= 0 || img.w <= 0 || img.h <= 0 || r.x1 <= r.x0 || r.y1 <= r.y0)
         return;
@@ -243,17 +341,18 @@ void Canvas::blit_bilinear(const Image& img, Rect64 r, int a, bool keep)
     int ox = out.x0, oy = out.y0;
     Rect64 local{r.x0 - ox * 64, r.y0 - oy * 64, r.x1 - ox * 64, r.y1 - oy * 64};
     Rect lo{0, 0, out.x1 - ox, out.y1 - oy};
-    static ArtKeep tmp;
-    ArtKeep* k = &tmp;
+    using K = Keeps<F, L>;
+    static ArtKeep<T> tmp;
+    ArtKeep<T>* k = &tmp;
     if (keep) {
         uint32_t probe = art_probe(img);
-        ArtKeep* hit = nullptr;
-        for (ArtKeep& e : g_keep)
+        ArtKeep<T>* hit = nullptr;
+        for (ArtKeep<T>& e : K::keep)
             if (e.src == img.mem.data() && e.w == img.w && e.h == img.h && e.ox == local.x0 && e.oy == local.y0 &&
                 e.dw == local.x1 - local.x0 && e.dh == local.y1 - local.y0 && e.probe == probe)
                 hit = &e;
         if (!hit) {
-            hit = g_keep[0].used <= g_keep[1].used ? &g_keep[0] : &g_keep[1];
+            hit = K::keep[0].used <= K::keep[1].used ? &K::keep[0] : &K::keep[1];
             hit->src = img.mem.data();
             hit->w = img.w;
             hit->h = img.h;
@@ -266,7 +365,7 @@ void Canvas::blit_bilinear(const Image& img, Rect64 r, int a, bool keep)
             hit->oh = lo.y1;
             bilinear(img, local, lo, hit->rgb, hit->cov);
         }
-        hit->used = ++g_keep_tick;
+        hit->used = ++K::tick;
         k = hit;
     } else {
         k->ow = lo.x1;
@@ -280,10 +379,19 @@ void Canvas::blit_bilinear(const Image& img, Rect64 r, int a, bool keep)
             int c = k->cov[i];
             if (!c)
                 continue;
-            uint32_t& o = s_.at(x, y);
+            size_t si = s_.index(x, y);
+            T& o = s_.px[si];
             int aa = (c + 1) * a >> 8;
-            o = aa >= 256 ? k->rgb[i] : blend_px(o, k->rgb[i], aa);
+            o = aa >= 256 ? k->rgb[i] : F::blend(o, k->rgb[i], aa);
+            cover(si, aa);
         }
 }
+
+template struct ImageT<X888, Rot>;
+template struct ImageT<X888, Rows>;
+template struct ImageT<R565, Rows>;
+template class CanvasT<X888, Rot>;
+template class CanvasT<X888, Rows>;
+template class CanvasT<R565, Rows>;
 
 }

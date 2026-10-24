@@ -406,7 +406,7 @@ ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why)
     return ArtStatus::Ok;
 }
 
-ArtStatus jpeg_full(Stream& s, int w, int h, Image& out, std::string* why)
+template <class L> ArtStatus jpeg_full(Stream& s, int w, int h, ImageT<X888, L>& out, std::string* why)
 {
     jpeg_decompress_struct c;
     JErr err;
@@ -444,9 +444,15 @@ ArtStatus jpeg_full(Stream& s, int w, int h, Image& out, std::string* why)
         int y = (int)c.output_scanline;
         JSAMPROW rows[1] = {(JSAMPROW)row.data()};
         jpeg_read_scanlines(&c, rows, 1);
-        uint32_t* col = out.mem.data() + (size_t)(w - 1) * h + y;
-        for (int x = 0; x < w; x++, col -= h)
-            *col = row[(size_t)x] & 0xFFFFFF;
+        if constexpr (std::is_same_v<L, Rot>) {
+            uint32_t* col = out.mem.data() + (size_t)(w - 1) * h + y;
+            for (int x = 0; x < w; x++, col -= h)
+                *col = row[(size_t)x] & 0xFFFFFF;
+        } else {
+            uint32_t* r = out.mem.data() + (size_t)y * w;
+            for (int x = 0; x < w; x++)
+                r[x] = row[(size_t)x] & 0xFFFFFF;
+        }
     }
     jpeg_finish_decompress(&c);
     jpeg_destroy_decompress(&c);
@@ -977,7 +983,9 @@ GetCode encode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, int px, Are
     return GetCode::NotFound;
 }
 
-ArtStatus decode_backdrop(const uint8_t* p, size_t n, int w, int h, Arena& arena, Image& out, std::string* why)
+template <class L>
+ArtStatus decode_backdrop(const uint8_t* p, size_t n, int w, int h, Arena& arena, ImageT<X888, L>& out,
+                          std::string* why)
 {
     Stream s{-1, 0, n, 0, p};
     arena.bind();
@@ -985,9 +993,12 @@ ArtStatus decode_backdrop(const uint8_t* p, size_t n, int w, int h, Arena& arena
     Arena::unbind();
     arena.reset();
     if (st != ArtStatus::Ok)
-        out = Image{};
+        out = ImageT<X888, L>{};
     return st;
 }
+
+template ArtStatus decode_backdrop(const uint8_t*, size_t, int, int, Arena&, ImageT<X888, Rot>&, std::string*);
+template ArtStatus decode_backdrop(const uint8_t*, size_t, int, int, Arena&, ImageT<X888, Rows>&, std::string*);
 
 uint64_t art_id(const std::string& path, uint32_t off) { return hash64(path + "|" + std::to_string(off)); }
 
@@ -1012,7 +1023,28 @@ std::vector<uint8_t> thumb_encode(const ArtSource& s, int px, const std::vector<
     return b;
 }
 
-bool thumb_decode(const std::vector<uint8_t>& b, const ArtSource& s, int px, Image& out)
+template <class F, class L> void thumb_image(const void* rot, int px, ImageT<F, L>& out)
+{
+    const uint8_t* src = (const uint8_t*)rot;
+    out.w = out.h = px;
+    out.mem.resize((size_t)px * px);
+    if constexpr (std::is_same_v<F, X888> && std::is_same_v<L, Rot>) {
+        memcpy(out.mem.data(), src, out.mem.size() * 4);
+    } else {
+        for (int k = 0; k < px; k++) {
+            const uint8_t* line = src + (size_t)k * px * 4;
+            int x = px - 1 - k;
+            for (int y = 0; y < px; y++) {
+                uint32_t c;
+                memcpy(&c, line + (size_t)y * 4, 4);
+                out.mem[out.index(x, y)] = F::pack(c);
+            }
+        }
+    }
+}
+
+template <class F, class L>
+bool thumb_decode(const std::vector<uint8_t>& b, const ArtSource& s, int px, ImageT<F, L>& out)
 {
     if (b.size() < kThumbHead || memcmp(b.data(), kThumbMagic, 8) != 0)
         return false;
@@ -1027,11 +1059,16 @@ bool thumb_decode(const std::vector<uint8_t>& b, const ArtSource& s, int px, Ima
     if ((int)p != px || len != (uint32_t)px * px * 4 || b.size() != kThumbHead + len || mt != s.mtime ||
         sz != s.size || off != s.off || crc32(b.data() + kThumbHead, len) != crc)
         return false;
-    out.w = out.h = px;
-    out.mem.resize((size_t)px * px);
-    memcpy(out.mem.data(), b.data() + kThumbHead, len);
+    thumb_image(b.data() + kThumbHead, px, out);
     return true;
 }
+
+template void thumb_image(const void*, int, ImageT<X888, Rot>&);
+template void thumb_image(const void*, int, ImageT<X888, Rows>&);
+template void thumb_image(const void*, int, ImageT<R565, Rows>&);
+template bool thumb_decode(const std::vector<uint8_t>&, const ArtSource&, int, ImageT<X888, Rot>&);
+template bool thumb_decode(const std::vector<uint8_t>&, const ArtSource&, int, ImageT<X888, Rows>&);
+template bool thumb_decode(const std::vector<uint8_t>&, const ArtSource&, int, ImageT<R565, Rows>&);
 
 bool thumb_read(const std::string& root, int px, const ArtSource& s, Image& out)
 {
@@ -2404,8 +2441,7 @@ void ArtService::work(const Job& j, bool fill)
         }
         if (th.px[i] == j.px) {
             res.ok = true;
-            res.img.w = res.img.h = j.px;
-            res.img.mem = th.mem[i];
+            thumb_image(th.mem[i].data(), j.px, res.img);
         }
     }
     if (fill)

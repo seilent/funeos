@@ -443,6 +443,8 @@ public:
     const std::string& status_clock() const { return status_clock_; }
 
 private:
+    using LayerBuf = std::conditional_t<kPix16, Layer, Buffer>;
+
     enum class DialogKind {
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
         PairAsk
@@ -707,7 +709,7 @@ private:
     void np_back(int64_t now);
     void backdrop_tick(int64_t now);
     void np_layer(int64_t now);
-    void np_content(Buffer& b, std::vector<uint8_t>& alpha, int64_t now);
+    void np_content(LayerBuf& b, std::vector<uint8_t>& alpha, int64_t now);
     void track_text(std::string& artist, std::string& title) const;
     void full_redraw();
     void snapshot_page(int64_t now, bool hide_focus, bool chrome = true);
@@ -866,7 +868,7 @@ private:
     Turn turn_ = Turn::In80;
     std::vector<Rec> drawn_;
     Rec bar_drawn_;
-    Buffer layer_[2];
+    LayerBuf layer_[2];
     std::vector<WarpRow> rows_;
     std::vector<SwivelCol> cols_;
     int touch_item_ = -1;

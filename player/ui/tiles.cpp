@@ -33,7 +33,7 @@ void TileCache::set_library(std::shared_ptr<const Snapshot> s)
             ++it;
             continue;
         }
-        bytes_ -= it->second.img.mem.size() * 4 + 64;
+        bytes_ -= it->second.img.mem.size() * sizeof(Pix) + 64;
         lru_.erase(it->second.lru);
         it = map_.erase(it);
     }
@@ -174,16 +174,16 @@ bool TileCache::pump()
             }
         if (!found)
             continue;
-        size_t cost = r.img.mem.size() * 4 + 64;
+        size_t cost = r.img.mem.size() * sizeof(Pix) + 64;
         while (bytes_ + cost > board::kTileCapBytes && !lru_.empty()) {
             auto old = map_.find(lru_.back());
-            bytes_ -= old->second.img.mem.size() * 4 + 64;
+            bytes_ -= old->second.img.mem.size() * sizeof(Pix) + 64;
             map_.erase(old);
             lru_.pop_back();
         }
         auto prev = map_.find(k);
         if (prev != map_.end()) {
-            bytes_ -= prev->second.img.mem.size() * 4 + 64;
+            bytes_ -= prev->second.img.mem.size() * sizeof(Pix) + 64;
             lru_.erase(prev->second.lru);
             map_.erase(prev);
         }

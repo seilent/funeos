@@ -317,7 +317,7 @@ bool inside(const Shape& sh, const Near& n, int64_t x, int64_t y, double hw)
 
 void store(Coverage& out, int x, int y, int v)
 {
-    out.rot[(size_t)(out.w - 1 - x) * out.h + y] = (uint8_t)v;
+    out.rot[out.index(x, y)] = (uint8_t)v;
 }
 
 }
@@ -426,7 +426,7 @@ void scale_coverage(const Coverage& src, int px, Coverage& out)
     auto at = [&](int x, int y) -> int {
         if (x < 0 || y < 0 || x >= src.w || y >= src.h)
             return 0;
-        return src.rot[(size_t)(src.w - 1 - x) * src.h + y];
+        return src.rot[src.index(x, y)];
     };
     int64_t step = ((int64_t)src.w << 16) / px;
     for (int y = 0; y < px; y++) {

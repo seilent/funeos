@@ -33,7 +33,7 @@ public:
     bool dirty() const { return dirty_; }
 
     void render(Canvas& c, int64_t now, bool hide_focus, bool backdrop = true, uint32_t under = tok::color_bg);
-    void set_backdrop(std::shared_ptr<const Image> img, int64_t now);
+    void set_backdrop(std::shared_ptr<const fd::Backdrop> img, int64_t now);
     void trim_backdrop(int64_t now)
     {
         if (backdrop_fading(now) || (!bd_old_ && !bd_new_))
@@ -44,7 +44,7 @@ public:
     }
     int test_backdrop_frames() const { return !!bd_old_ + !!bd_new_; }
     bool has_backdrop() const { return bd_ || bd_old_; }
-    const Image* backdrop_image() const { return bd_.get(); }
+    const fd::Backdrop* backdrop_image() const { return bd_.get(); }
     void draw_backdrop(Canvas& c, int64_t now, Rect r);
     bool backdrop_fading(int64_t now) const
     {
@@ -286,8 +286,8 @@ private:
     fx touch_x_ = 0, touch_y_ = 0;
     Press press_[4];
     bool seeking_ = false, seek_dirty_ = false;
-    std::shared_ptr<const Image> bd_;
-    std::unique_ptr<Buffer> bd_old_, bd_new_;
+    std::shared_ptr<const fd::Backdrop> bd_;
+    std::unique_ptr<Image> bd_old_, bd_new_;
     Backdrop bd_drawn_;
     int64_t bd_fade_at_ = -1;
     Tween dim_;

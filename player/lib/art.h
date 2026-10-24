@@ -48,6 +48,8 @@ enum class GetCode { Ok, NotFound, Busy };
 
 constexpr int kArtGetQuality = 85;
 
+using Backdrop = ImageT<X888, LiveL>;
+
 struct ArtJpeg {
     std::vector<uint8_t> bytes;
     int side = 0;
@@ -77,13 +79,17 @@ struct Thumbs {
 ArtStatus decode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, Arena& arena, Thumbs& out, std::string* why,
                      uint64_t file_size = 0);
 ArtStatus decode_art_mem(const uint8_t* p, size_t n, Arena& arena, Thumbs& out, std::string* why);
-ArtStatus decode_backdrop(const uint8_t* p, size_t n, int w, int h, Arena& arena, Image& out, std::string* why);
+template <class L>
+ArtStatus decode_backdrop(const uint8_t* p, size_t n, int w, int h, Arena& arena, ImageT<X888, L>& out,
+                          std::string* why);
 GetCode encode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, int px, Arena& arena, ArtJpeg& out,
                    const std::atomic<bool>* stop, std::string* why);
 
 std::string thumb_path(const std::string& root, int px, uint64_t id);
 std::vector<uint8_t> thumb_encode(const ArtSource& s, int px, const std::vector<uint32_t>& mem);
-bool thumb_decode(const std::vector<uint8_t>& b, const ArtSource& s, int px, Image& out);
+template <class F, class L> void thumb_image(const void* rot, int px, ImageT<F, L>& out);
+template <class F, class L>
+bool thumb_decode(const std::vector<uint8_t>& b, const ArtSource& s, int px, ImageT<F, L>& out);
 bool thumb_read(const std::string& root, int px, const ArtSource& s, Image& out);
 uint64_t art_id(const std::string& path, uint32_t off);
 
@@ -178,7 +184,7 @@ struct BackdropDone {
     uint64_t key = 0;
     uint32_t crc = 0;
     bool ok = false;
-    Image img;
+    Backdrop img;
 };
 
 class ArtService {

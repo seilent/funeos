@@ -81,21 +81,21 @@ bool VolumeHud::moving(int64_t now) const
            (fade_at_ >= 0 && now >= fade_at_ && now < fade_at_ + fade_ms());
 }
 
-void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& layer, const Surface& dst,
-                        int64_t now)
+void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& layer, uint8_t* mask,
+                        const Surface& dst, int64_t now)
 {
     fx o = opacity(now);
     std::string num = std::to_string(percent_);
     TextStyle ns = role::overlayNumber.style();
     int base = px(tok::overlayNumberBaseline);
     if (num_dirty_) {
-        Canvas lc(layer);
+        Canvas lc(layer, mask);
         lc.set_clip(kScreen);
         if (!num_rect_.empty())
-            lc.fill(num_rect_, tok::color_black);
+            lc.ground(num_rect_, tok::color_black);
         int w = (f.width64(ns, num.c_str()) + 63) >> 6;
         num_rect_ = Rect{px(tok::edge), base - f.ascent(ns.px), px(tok::edge) + w + 1, base + f.descent(ns.px)}.intersect(kScreen);
-        lc.fill(num_rect_, tok::color_black);
+        lc.ground(num_rect_, tok::color_black);
         f.draw(lc, ns, num.c_str(), to64(tok::edge), base, kWhite, 256);
         num_dirty_ = false;
     }
@@ -126,7 +126,13 @@ void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
     fx s = fx_lerp(tok::motion_toggleScale, kOne,
                    curve(Curve::BezierPop, progress(now - pop_at_, ms(tok::motion_volumePop))));
     int ncx = (num_rect_.x0 + num_rect_.x1) / 2, ncy = (num_rect_.y0 + num_rect_.y1) / 2;
-    coverage_scaled(layer, dst, num_rect_, s, ncx, ncy, kWhite, lit);
+    auto number = [&](const auto& l) {
+        if constexpr (kPix16)
+            coverage_scaled(l, (const uint8_t*)mask, dst, num_rect_, s, ncx, ncy, kWhite, lit);
+        else
+            coverage_scaled(l, dst, num_rect_, s, ncx, ncy, kWhite, lit);
+    };
+    number(layer);
 }
 
 void Toast::show(int64_t now, const std::string& artist, const std::string& title, bool track)

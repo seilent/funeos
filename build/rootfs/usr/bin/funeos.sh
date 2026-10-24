@@ -19,11 +19,26 @@ sd=$r/usr/data/mnt/sd_0
 pm=$r/dev/pmsg0
 board=$(cat "$r/etc/funeos/board" 2>/dev/null)
 [ -z "$board" ] && [ -e "$r/usr/bin/bootmode.sh" ] && board=v1
+bl=$r/sys/class/backlight/backlight_pwm0/brightness
+blv=35
+chost=
 case $board in
     v1 | r1) fam=x1600 ;;
+    a105)
+        fam=a105 k=$r/sys/kernel/config/usb_gadget/funeos chost=30b50000.mmc
+        bl=$r/sys/class/backlight/backlight/brightness blv=89
+        ;;
     *) board=ap80; fam=ap80 ;;
 esac
 dname="fune $board"
+amode=normal
+if [ $fam = a105 ]; then
+    amode=
+    read -r amode 2> /dev/null < "$t/funeos.mode"
+    [ -n "$amode" ] || amode=setup
+fi
+wd=$r/dev/watchdog
+wdn=0
 asd=$sd
 rnames="$board.upt update.upt"
 [ $fam = x1600 ] || asd=$r/mnt/sd_0
@@ -50,6 +65,8 @@ killed=0
 dkill=0
 ms=
 mw=
+hbs=
+st=0
 
 say() {
     local up x
@@ -273,6 +290,51 @@ group_wait() {
     done
 }
 
+wd_open() {
+    [ $fam = a105 ] || return 0
+    wd_feed
+    wdt_pid > /dev/null && return 0
+    ( setsid "$r/usr/bin/funeos-wdt" "$wd" "$t/funeos-wdt.pid" 60 1000 "$t/funeos.wdfeed" 10 \
+        < /dev/null >> "$log" 2>&1 & )
+}
+
+wd_feed() {
+    [ $fam = a105 ] || return 0
+    wdn=$((wdn + 1))
+    put "$t/funeos.wdfeed" "$wdn"
+}
+
+wd_release() {
+    [ $fam = a105 ] || return 0
+    [ -e "$lock/down" ] || wdt_stop
+}
+
+hold_reboot() {
+    local i=0
+    say "$1, reboot in 60 s unless stopped"
+    while [ $i -lt 30 ]; do
+        [ -e "$lock/stop" ] && quit "$1, reboot held by a stop"
+        wd_feed
+        sleep 2
+        i=$((i + 1))
+    done
+    say "$1, rebooting"
+    rm -rf "$lock"
+    "$r/sbin/reboot"
+    exit 0
+}
+
+abrefill() {
+    : > "$t/funeos.refilled"
+    if [ -e "$d/dev/norefill" ]; then
+        say "a/b refill off, dev/norefill"
+    elif bounded "$r/usr/bin/funeos-abrefill"; then
+        say "a/b refill"
+    else
+        say "a/b refill failed"
+    fi
+}
+
 live_launcher() {
     local p
     p=$(cat "$lock/pid" 2>/dev/null)
@@ -365,7 +427,8 @@ on_req() {
 
 quit() {
     say "$1"
-    [ $fam = x1600 ] && gadget_v1
+    wd_release
+    [ $fam != ap80 ] && gadget_v1
     led=$r/sys/class/leds/sgm31324-leds/led_pattern
     [ -w "$led" ] && echo 0 2> /dev/null > "$led"
     if [ $board = r1 ]; then
@@ -418,7 +481,7 @@ devrefused() {
 
 gate_msg() {
     say "crash net: $1, no recovery"
-    echo 35 2> /dev/null > "$r/sys/class/backlight/backlight_pwm0/brightness"
+    echo $blv 2> /dev/null > "$bl"
     [ -x "$r/usr/bin/funeos-fbmsg" ] &&
         "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "$2" \
             "Put the stock $board.upt on the card" "and flash it with the button recovery." < /dev/null >> "$log" 2>&1
@@ -493,7 +556,7 @@ crashnet() {
     fi
     say "n $1, crash net, $build crashed again after recovery, no funeos"
     card force
-    echo 35 2> /dev/null > "$r/sys/class/backlight/backlight_pwm0/brightness"
+    echo $blv 2> /dev/null > "$bl"
     "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." \
         "Put the stock $board.upt on the card" "and flash it with the button recovery." < /dev/null >> "$log" 2>&1
     quit "crash net"
@@ -514,12 +577,32 @@ pending() {
     [ -n "$(cat "$d/fatfix.pend" 2>/dev/null)" ]
 }
 
+on_host() {
+    case $(readlink "$r/sys/block/$1" 2> /dev/null) in */"$chost"/*) return 0 ;; esac
+    return 1
+}
+
+card_disk() {
+    local b
+    [ -n "$chost" ] || { echo mmcblk0; return 0; }
+    for b in "$r"/sys/block/mmcblk*; do
+        b=${b##*/}
+        case $b in *boot* | *rpmb) continue ;; esac
+        on_host "$b" && { echo "$b"; return 0; }
+    done
+    return 1
+}
+
 fix_card() {
     local part vol start x src rc
     [ -e "$t/funeos.fatfix.want" ] || return 0
     read -r part vol start x 2>/dev/null < "$t/funeos.fatfix.want"
     rm -f "$t/funeos.fatfix.want"
     case $part in /dev/mmcblk*p1) ;; *) return 0 ;; esac
+    if [ -n "$chost" ]; then
+        x=${part#/dev/}
+        on_host "${x%p1}" || { say "card repair $part is not on $chost, not run"; return 0; }
+    fi
     case $start in ''|*[!0-9]*) return 0 ;; esac
     [ -e "$r$part" ] || return 0
     while read -r src x; do
@@ -529,7 +612,7 @@ fix_card() {
     read -r x 2>/dev/null < "$d/sd.writer"
     case $x in ''|*[!0-9]*) x=0 ;; esac
     echo $((x + 1)) > "$d/sd.writer.tmp" && mv -f "$d/sd.writer.tmp" "$d/sd.writer" && sync
-    echo 35 2> /dev/null > "$r/sys/class/backlight/backlight_pwm0/brightness"
+    echo $blv 2> /dev/null > "$bl"
     [ -x "$r/usr/bin/funeos-fbmsg" ] &&
         bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "checking the card, keep it in"
     rc=0
@@ -558,7 +641,7 @@ sd_strays() {
 }
 
 card() {
-    local dev m x rc o i
+    local dev m x c rc o i
     [ -e "$t/funeos.mkfs" ] && return 0
     [ -e "$t/funeos.fatck" ] && return 0
     [ "$1" != force ] && [ -e "$t/funeos.fatfix" ] && return 0
@@ -569,13 +652,14 @@ card() {
     while read -r x m x; do
         [ "$m" = "$sd" ] && return 0
     done < "$r/proc/mounts"
-    dev=$r/dev/mmcblk0p1
-    [ -e "$dev" ] || dev=$r/dev/mmcblk0
+    c=$(card_disk) || return 0
+    dev=$r/dev/${c}p1
+    [ -e "$dev" ] || dev=$r/dev/$c
     [ -e "$dev" ] || return 0
     [ $hung = 0 ] || return 0
     x=
-    read -r x 2>/dev/null < "$r/sys/block/mmcblk0/ro"
-    if [ "$1" != force ] && [ "$dev" = "$r/dev/mmcblk0p1" ] && [ "$x" != 1 ]; then
+    read -r x 2>/dev/null < "$r/sys/block/$c/ro"
+    if [ "$1" != force ] && [ "$dev" = "$r/dev/${c}p1" ] && [ "$x" != 1 ]; then
         rc=0
         bounded "$r/usr/bin/funeos-fatck" --probe "$dev" --record "$d/fatcheck.vol" --pend "$d/fatfix.pend" || rc=$?
         [ $hung = 0 ] || return 0
@@ -614,14 +698,22 @@ bounded() {
     bounded_for 10 "$@"
 }
 
-mark_hung() {
-    hung=1
-}
-
 bounded_for() {
-    local s=$1
-    shift
-    bounded_run "$s" say "$log" mark_hung "$@"
+    local s=$1 c=$2 p i=0 a b st x
+    shift 2
+    "$c" "$@" < /dev/null >> "$log" 2>&1 &
+    p=$!
+    while read -r a b st x 2>/dev/null < "/proc/$p/stat" && [ "$st" != Z ]; do
+        if [ $i -ge $((s * 5)) ]; then
+            hung=1
+            say "${c##*/} $* still running after $s s, left running"
+            return 1
+        fi
+        [ $((i % 5)) = 0 ] && wd_feed
+        sleep 0.2
+        i=$((i + 1))
+    done
+    wait "$p"
 }
 
 own_dir() {
@@ -787,7 +879,7 @@ gadget_v1() {
 }
 
 gadget() {
-    [ $fam = x1600 ] && { gadget_v1; return 0; }
+    [ $fam != ap80 ] && { gadget_v1; return 0; }
     [ -w "$g/functions" ] || return 0
     case $(cat "$g/functions") in
         *uac_sa*) ;;
@@ -825,6 +917,10 @@ watch() {
             limit=5
             dn=0
             pw=
+            [ $fam = a105 ] && [ $hbs = 0 ] && say "first heartbeat"
+            hbs=1
+            wd_feed
+            [ $fam = a105 ] && [ ! -e "$t/funeos.refilled" ] && [ $(($(cs) - st)) -ge 6000 ] && abrefill
         else
             polls=$((polls + 1))
             main_task
@@ -866,7 +962,7 @@ launch() {
     umask 022
     echo 1 2> /dev/null > "$r/proc/sys/fs/protected_symlinks"
     echo 1 2> /dev/null > "$r/proc/sys/fs/protected_hardlinks"
-    if [ $fam = x1600 ]; then
+    if [ $fam != ap80 ]; then
         for p in kptr_restrict dmesg_restrict; do
             echo 1 2> /dev/null > "$r/proc/sys/kernel/$p"
         done
@@ -878,7 +974,7 @@ launch() {
     fi
     trap '' USR1
     if [ -x "$r/usr/bin/adbon" ]; then
-        read -r u 2>/dev/null < "$r/sys/kernel/config/usb_gadget/adb_demo/UDC"
+        read -r u 2>/dev/null < "$k/UDC"
         if [ -z "$u" ]; then
             if [ $fam = x1600 ]; then
                 "$r/sbin/ifconfig" lo 127.0.0.1 up < /dev/null > /dev/null 2>&1
@@ -892,9 +988,11 @@ launch() {
     run_dir || { mtp_strays; run_dir; } || { say "run dir $t not usable, not started"; exit 1; }
     : >> "$log"
     chmod 600 "$log" 2> /dev/null
+    lock_take || exit 0
+    wd_open
     mkdir -p "$d"
     dm=go-w
-    if [ $fam = x1600 ]; then
+    if [ $fam != ap80 ]; then
         dm=go-w,o-rwx
         [ -L "$d" ] || chmod go-rw "$d" 2> /dev/null
     else
@@ -919,7 +1017,6 @@ launch() {
             [ -f "$r/usr/data/$p" ] && [ ! -L "$r/usr/data/$p" ] && chmod 600 "$r/usr/data/$p"
         done
     fi
-    lock_take || exit 0
     echo -1000 2> /dev/null > "$r/proc/self/oom_score_adj"
     trap on_term TERM
     trap on_req USR1
@@ -939,6 +1036,10 @@ launch() {
         if [ $n -ge 3 ] && [ $fam = x1600 ]; then
             crashnet $n
             n=$(num "$runs")
+        elif [ $fam = a105 ] && [ $c -ge 3 ] && [ ! -e "$t/funeos.refilled" ]; then
+            hold_reboot "c $c before the healthy point"
+        elif [ $n -ge 3 ] && [ $fam = a105 ]; then
+            say "n $n, no crash net"
         elif [ $n -ge 3 ]; then
             if devbin; then
                 say "n $n, dev binary, no recovery"
@@ -968,7 +1069,7 @@ launch() {
             rec card end $?
         fi
         first=0
-        [ $fam = x1600 ] && svc_strays
+        [ $fam != ap80 ] && svc_strays
         for p in $(pidof adbd sys_server); do
             echo -1000 2> /dev/null > "/proc/$p/oom_score_adj"
         done
@@ -989,10 +1090,21 @@ launch() {
             FUNEOS_SYS=1
             FUNEOS_RUN_DIR=$t
             export FUNEOS_SYS FUNEOS_RUN_DIR
+            if [ $fam = a105 ]; then
+                FUNEOS_DATA_MODE=$amode
+                FUNEOS_BOOT_MODE=normal
+                case " $(cat "$r/proc/cmdline" 2> /dev/null) " in
+                    *" androidboot.mode=charger "*) FUNEOS_BOOT_MODE=charger ;;
+                esac
+                export FUNEOS_DATA_MODE FUNEOS_BOOT_MODE
+            fi
             exec "$bin" $arg
         ) 3>&- < /dev/null >> "$log" 2>&1 &
         child=$!
         rec funeos exec $child
+        [ -e "$t/funeos.refilled" ] || wd_feed
+        st=$(cs)
+        hbs=0
         asked=0
         checked=0
         put "$lock/child" "$child"
@@ -1000,8 +1112,14 @@ launch() {
         watch
         rm -f "$lock/child"
         child=
-        [ $fam = x1600 ] && svc_strays
+        [ $fam != ap80 ] && svc_strays
         [ -e "$lock/stop" ] && quit "exit $status, stopped"
+        if [ -e "$t/funeos.recovery" ] && [ $fam = a105 ]; then
+            rm -f "$t/funeos.recovery" "$t/funeos.stop"
+            put_n 0
+            say "exit $status, no recovery on a105"
+            continue
+        fi
         if [ -e "$t/funeos.recovery" ]; then
             put_n 0
             say "exit $status, recovery"
@@ -1010,9 +1128,10 @@ launch() {
         if [ -e "$t/funeos.poweroff" ]; then
             put_n 0
             say "exit $status, poweroff"
+            [ $fam = a105 ] && [ $hbs = 1 ] && : > "$t/funeos.userdown"
             fix_card
             rm -rf "$lock"
-            wdt_stop
+            [ $fam = a105 ] || wdt_stop
             "$r/sbin/poweroff"
             exit 0
         fi
@@ -1022,7 +1141,8 @@ launch() {
         fi
         if [ -e "$t/funeos.stop" ]; then
             say "exit $status, stopped"
-            [ $fam = x1600 ] && gadget_v1
+            [ $fam != ap80 ] && gadget_v1
+            wd_release
             rm -rf "$lock"
             exit 0
         fi
@@ -1094,6 +1214,7 @@ cmd_shutdown() {
     local q i
     live_launcher || exit 0
     put_n 0
+    [ $fam = a105 ] && : > "$lock/down"
     ask stop
     launcher_gone 5 && { put_n 0; exit 0; }
     q=$(cat "$lock/child" 2>/dev/null)

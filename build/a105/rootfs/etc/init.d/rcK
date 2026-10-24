@@ -1,0 +1,97 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+t=$r/tmp/funeos
+
+say() {
+    echo "funeos-rck: $*" 2> /dev/null >> "$r/dev/kmsg"
+    [ ! -e "$r/dev/pmsg0" ] || echo "funeos-rck: $*" 2> /dev/null >> "$r/dev/pmsg0"
+}
+
+card() {
+    local m=$r/mnt/sd_0 i=0
+    grep -q "^[^ ]* $m " "$r/proc/mounts" 2> /dev/null || return 0
+    until "$r/bin/umount" "$m" 2> /dev/null; do
+        i=$((i + 1))
+        if [ $i = 10 ]; then
+            say "card busy, killing $("$r/usr/bin/fuser" -m "$m" 2> /dev/null)"
+            "$r/usr/bin/fuser" -k -m "$m" > /dev/null 2>&1
+        elif [ $i -ge 25 ]; then
+            if "$r/bin/umount" -r "$m" 2> /dev/null; then
+                say "card busy, remounted read only"
+            else
+                say "card busy, left mounted"
+            fi
+            return
+        fi
+        sleep 0.2
+    done
+    say "card unmounted"
+}
+
+refill() {
+    local p i=0
+    "$r/usr/bin/funeos-abrefill" < /dev/null > /dev/null 2>&1 &
+    p=$!
+    while kill -0 $p 2> /dev/null && [ $i -lt 50 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+    kill -9 $p 2> /dev/null
+}
+
+petter() {
+    local p
+    p=$(cat "$t/funeos-wdt.pid" 2> /dev/null)
+    case $(tr '\0' ' ' 2> /dev/null < "/proc/${p:-0}/cmdline") in
+        *funeos-wdt*) echo "$p" ;;
+    esac
+}
+
+stamp() {
+    echo "rcK $1" > "$t/funeos.wdfeed.tmp" && mv -f "$t/funeos.wdfeed.tmp" "$t/funeos.wdfeed"
+}
+
+feed() {
+    local i=1
+    while [ $i -lt 60 ]; do
+        sleep 2
+        stamp $i
+        i=$((i + 1))
+    done
+}
+
+release() {
+    local i=0
+    if [ -z "$1" ]; then
+        printf V 2> /dev/null > "$r/dev/watchdog"
+        return
+    fi
+    kill -TERM "$1"
+    while kill -0 "$1" 2> /dev/null && [ $i -lt 20 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+}
+
+w=$(petter)
+f=
+if [ -n "$w" ]; then
+    stamp 0
+    feed < /dev/null > /dev/null 2>&1 &
+    f=$!
+fi
+[ -e "$t/funeos.userdown" ] && [ ! -e "$t/funeos.refilled" ] && refill
+for s in $(ls -r "$r"/etc/init.d/S[0-9]* 2> /dev/null); do
+    [ -x "$s" ] && "$s" stop
+done
+sync
+card
+for m in /data /vendor; do
+    grep -q "^[^ ]* $r$m " "$r/proc/mounts" 2> /dev/null && "$r/bin/umount" -r "$r$m"
+done
+sync
+[ -n "$f" ] && kill "$f" 2> /dev/null
+release "$w"
+
+exit 0

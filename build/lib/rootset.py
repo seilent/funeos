@@ -6,6 +6,112 @@ import sys
 rootfs, out, variant, deleted_file, manifest = sys.argv[1:6]
 orphans = sys.argv[6:] == ["--orphans"]
 
+A105_ROOTS = [
+    "init", "sbin/init", "bin/sh", "etc/init.d/rcS", "etc/init.d/rcK", "etc/init.d/S10_a105_early",
+    "etc/init.d/S05adb", "etc/init.d/S92_03_start_music_player", "usr/bin/funeos.sh", "usr/bin/funeos",
+    "usr/bin/funeos-abrefill", "usr/bin/funeos-wdt", "usr/bin/funeos-fbmsg", "usr/bin/funeos-fatck", "usr/bin/funeos-syncfs",
+    "usr/bin/funeos-fwsig", "usr/bin/adbd", "usr/bin/adbon", "usr/bin/umtprd", "sbin/mdev", "sbin/hwclock",
+    "sbin/watchdog", "bin/mount", "bin/umount", "sbin/reboot", "sbin/poweroff", "bin/kill", "usr/bin/tail",
+    "bin/dd", "usr/bin/od", "usr/bin/tr", "usr/bin/head", "bin/sed", "bin/grep", "usr/bin/killall", "usr/bin/setsid",
+    "bin/sleep", "bin/cat", "bin/mkdir", "bin/ln", "bin/rm", "bin/ls", "usr/bin/awk", "usr/bin/mkfifo", "bin/pidof",
+    "usr/bin/md5sum", "usr/bin/find", "usr/bin/wc", "bin/dmesg", "usr/bin/nohup", "sbin/mkdosfs",
+    "sbin/e2fsck", "sbin/mke2fs", "usr/bin/printf",
+]
+A105_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "vendor/", "mnt/", "run/")
+
+
+def a105(root):
+    bad = []
+
+    def inside(p, depth=0):
+        q = os.path.join(root, p)
+        if depth > 16:
+            return None
+        if os.path.islink(q):
+            t = os.readlink(q)
+            n = t.lstrip("/") if t.startswith("/") else os.path.normpath(os.path.join(os.path.dirname(p), t))
+            return inside(n, depth + 1)
+        return p if os.path.lexists(q) else None
+
+    def elf(q):
+        with open(q, "rb") as f:
+            h = f.read(64)
+            if h[:4] != b"\x7fELF":
+                return None
+            if h[4] != 2 or h[5] != 1 or int.from_bytes(h[18:20], "little") != 183:
+                return "not aarch64"
+            phoff = int.from_bytes(h[32:40], "little")
+            phentsize = int.from_bytes(h[54:56], "little")
+            phnum = int.from_bytes(h[56:58], "little")
+            f.seek(phoff)
+            for _ in range(phnum):
+                t = int.from_bytes(f.read(phentsize)[:4], "little")
+                if t in (2, 3):
+                    return "dynamic"
+        return "static"
+
+    for p in ("etc/inittab", "etc/funeos/board", "etc/funeos/ab.conf", "etc/passwd", "etc/group", "etc/shadow"):
+        if not os.path.isfile(os.path.join(root, p)):
+            bad.append(f"{p}: missing")
+    for p in A105_ROOTS:
+        r = inside(p)
+        if r is None:
+            bad.append(f"{p}: missing")
+        elif not os.path.isfile(os.path.join(root, r)) or not os.access(os.path.join(root, r), os.X_OK):
+            bad.append(f"{p}: not an executable file")
+    nelf = 0
+    for base, dirs, files in os.walk(root):
+        for n in dirs + files:
+            q = os.path.join(base, n)
+            p = os.path.relpath(q, root)
+            if os.path.islink(q):
+                t = os.readlink(q)
+                if t.startswith("/vendor/"):
+                    continue
+                if inside(p) is None:
+                    bad.append(f"{p}: link to {t} leads nowhere")
+                continue
+            if not os.path.isfile(q):
+                continue
+            e = elf(q)
+            if e is not None:
+                nelf += 1
+                if e != "static":
+                    bad.append(f"{p}: {e}")
+                continue
+            with open(q, "rb") as f:
+                body = f.read()
+            if body.startswith(b"#!"):
+                interp = body.split(b"\n", 1)[0][2:].split()[0].decode().lstrip("/")
+                if inside(interp) is None:
+                    bad.append(f"{p}: interpreter /{interp} missing")
+                own = p.startswith("etc/init.d/") or p == "usr/bin/adbon"
+                for m in re.findall(rb'\$r/([A-Za-z0-9_./-]+)', body) if own else []:
+                    m = m.decode().rstrip("/")
+                    if not m.startswith(A105_RUNTIME) and "$" not in m and inside(m) is None:
+                        bad.append(f"{p}: names /{m}, not in the image")
+                srcs = re.findall(rb'^[ \t]*\.[ \t]+"?\$r/([A-Za-z0-9_./-]+)', body, re.M)
+                for m in srcs if own or p == "usr/bin/funeos.sh" else []:
+                    if inside(m.decode()) is None:
+                        bad.append(f"{p}: sources /{m.decode()}, not in the image")
+    with open(os.path.join(root, "etc/inittab")) as f:
+        for line in f:
+            c = line.strip().split(":", 3)
+            if len(c) == 4 and c[3] and inside(c[3].split()[0].lstrip("/")) is None:
+                bad.append(f"etc/inittab: {c[3]} missing")
+    if bad:
+        print("rootset: a105: runtime set broken:")
+        for b in bad[:20]:
+            print(f"  {b}")
+        sys.exit(1)
+    print(f"rootset: a105: {len(A105_ROOTS)} runtime paths executable, {nelf} ELF files static aarch64, every link,"
+          " interpreter and named path in the image")
+    sys.exit(0)
+
+
+if variant == "a105":
+    a105(rootfs)
+
 ROOTS = {
     "adb": [
         "usr/bin/hiby_player", "usr/bin/hiby_player.sh", "usr/bin/sys_server", "usr/bin/early_mount",

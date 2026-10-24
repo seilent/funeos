@@ -1,0 +1,136 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+t=$r/tmp/funeos
+fw=$r/vendor/firmware
+
+say() {
+    echo "funeos-early: $*" 2> /dev/null >> "$r/dev/kmsg"
+}
+
+parts() {
+    local u
+    for u in "$r"/sys/class/block/mmcblk2p*/uevent; do
+        [ -f "$u" ] && grep -qx "PARTNAME=$1" "$u" && sed -n 's/^DEVNAME=//p' "$u"
+    done
+}
+
+slot() {
+    local w
+    for w in $(cat "$r/proc/cmdline"); do
+        case $w in androidboot.slot_suffix=_[ab]) echo "${w#*=}" ;; esac
+    done
+}
+
+answer() {
+    local d n f
+    for d in "$r"/sys/class/firmware/*/; do
+        [ -e "$d/loading" ] || continue
+        n=${d%/}
+        n=$(echo "${n##*/}" | tr '!' /)
+        f=$fw/$n
+        if [ -f "$f" ] && echo 1 > "$d/loading" && cat "$f" > "$d/data"; then
+            echo 0 > "$d/loading"
+            say "firmware $n answered"
+        else
+            echo -1 > "$d/loading"
+            say "firmware $n not found"
+        fi
+    done
+}
+
+zeros() {
+    [ -z "$(dd if="$1" bs=65536 count=16 2> /dev/null | tr -d '\0' | head -c 1)" ]
+}
+
+ext4() {
+    [ "$(dd if="$1" bs=1 skip=1080 count=2 2> /dev/null | od -An -tx1 | tr -d ' \n')" = 53ef ]
+}
+
+petter() {
+    local p
+    p=$(cat "$t/funeos-wdt.pid" 2> /dev/null)
+    case $(tr '\0' ' ' 2> /dev/null < "/proc/${p:-0}/cmdline") in
+        *funeos-wdt*) return 0 ;;
+    esac
+    ( setsid "$r/usr/bin/funeos-wdt" "$r/dev/watchdog" "$t/funeos-wdt.pid" 60 1000 "$t/funeos.wdfeed" 10 \
+        < /dev/null > /dev/null 2>&1 & )
+}
+
+stamp() {
+    echo "fsck $1" > "$t/funeos.wdfeed.tmp" && mv -f "$t/funeos.wdfeed.tmp" "$t/funeos.wdfeed"
+}
+
+fsck() {
+    local f i=0 rc
+    petter
+    "$r/sbin/e2fsck" -p "$r/dev/$1" < /dev/null > /dev/null 2>&1 &
+    f=$!
+    while kill -0 $f 2> /dev/null && [ $i -lt 60 ]; do
+        stamp $i
+        sleep 2
+        i=$((i + 1))
+    done
+    kill -0 $f 2> /dev/null && say "e2fsck /dev/$1 still running after 120 s, the watchdog no longer fed"
+    wait $f
+    rc=$?
+    [ $rc -lt 4 ] && return 0
+    say "e2fsck /dev/$1 exit $rc"
+    return 1
+}
+
+pick() {
+    local mode p
+    set -- $(parts funeos)
+    p=${1:-}
+    if [ $# = 0 ]; then
+        mode=setup
+    elif [ $# != 1 ]; then
+        mode=error
+        p=
+        say "$# funeos partitions"
+    elif zeros "$r/dev/$p"; then
+        mode=format
+    elif ! ext4 "$r/dev/$p"; then
+        mode=choice
+    elif ! fsck "$p"; then
+        mode=choice
+    elif ! "$r/bin/mount" -t ext4 -o rw,noatime,nodev,nosuid "$r/dev/$p" "$r/data"; then
+        mode=choice
+        say "/dev/$p not mounted"
+    elif [ -e "$r/data/.funeos-data" ]; then
+        mode=normal
+    else
+        "$r/bin/umount" "$r/data"
+        mode=choice
+    fi
+    [ $mode = normal ] || "$r/bin/mount" -t tmpfs -o mode=755,size=64m,nodev,nosuid tmpfs "$r/data"
+    echo $mode > "$t/funeos.mode"
+    say "data ${p:-none} $mode"
+}
+
+start() {
+    local s v
+    mkdir -m 755 "$t"
+    s=$(slot)
+    set -- $(parts "vendor$s")
+    v=${1:-}
+    if [ -z "$s" ] || [ $# != 1 ]; then
+        say "no single vendor$s partition"
+    elif ! "$r/bin/mount" -t ext4 -o ro,noload "$r/dev/$v" "$r/vendor"; then
+        say "/dev/$v not mounted on /vendor"
+    fi
+    answer
+    echo /sbin/mdev > "$r/proc/sys/kernel/hotplug"
+    echo 10 > "$r/sys/class/firmware/timeout"
+    say "hotplug mdev, firmware timeout 10 s"
+    [ -w "$r/sys/class/vtconsole/vtcon1/bind" ] && echo 0 > "$r/sys/class/vtconsole/vtcon1/bind"
+    "$r/sbin/hwclock" -s -u
+    pick
+}
+
+case "$1" in
+    start) start 2> /dev/null ;;
+esac
+
+exit 0

@@ -399,9 +399,17 @@ static int run_bench(int seconds) {
         int32_t *ref, *src = source(kTone, rate, frames, &ref);
         for (int q = 0; q < 3; q++) {
             Stream st = {0};
-            if (encode(rate, q, src, frames, -1, 0, &st)) {
-                return fail("bench encode");
+            double e0 = cpu_s(), coded = 0;
+            while (coded < seconds) {
+                drop(&st);
+                if (encode(rate, q, src, frames, -1, 0, &st)) {
+                    return fail("bench encode");
+                }
+                coded += (double)frames / rate;
             }
+            double e = cpu_s() - e0;
+            printf("ldacrt: bench %d Hz %s encode: %.1f ms CPU per s of audio (%.1f %% of a core), %.0f s encoded\n", rate,
+                   names[q], e * 1000 / coded, e * 100 / coded, coded);
             double t0 = cpu_s(), audio = 0;
             while (audio < seconds) {
                 Stats s = {0};

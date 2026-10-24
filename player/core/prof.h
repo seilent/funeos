@@ -19,6 +19,7 @@ enum Sec : uint8_t {
     Swivel,
     Scrim,
     ScrimShifted,
+    ScrimScaled,
     Mix,
     BlendScaled,
     BlendScaledPremul,
@@ -43,8 +44,8 @@ enum Src : uint8_t { Input, Timer, Art, Library, Link, Bt, kSrcs };
 
 inline constexpr const char* kSecName[kSecs] = {"rest", "events", "page", "layer0", "layer1", "ground", "project",
                                                  "project_sprite", "draw_sprite", "swivel", "scrim", "scrim_shifted",
-                                                 "mix", "blend_scaled", "blend_scaled_premul", "mix_scaled_premul",
-                                                 "mip_qp", "mip_menu", "mip_sprite", "mip_build",
+                                                 "scrim_scaled", "mix", "blend_scaled", "blend_scaled_premul",
+                                                 "mix_scaled_premul", "mip_qp", "mip_menu", "mip_sprite", "mip_build",
                                                  "coverage_scaled", "warp", "blend_band", "blend_shifted",
                                                  "shade_backdrop", "backdrop", "glyph", "copy", "wait"};
 inline constexpr const char* kSrcName[kSrcs] = {"input", "timer", "art", "library", "link", "bt"};

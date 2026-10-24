@@ -4,6 +4,7 @@
 
 #include "../core/curves.h"
 #include "../core/prof.h"
+#include "pairs.h"
 
 namespace fd {
 
@@ -371,6 +372,62 @@ void sprite_into(const SurfaceT<F, L>& src, const uint8_t* mask, Rect s, const P
     }
 }
 
+void swivel_motion565(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Rows>& layer, const uint8_t* mask,
+                      const SurfaceT<R565, Rows>& dst, const SwivelCol* cols, uint16_t g, int kc, int kb, int kv,
+                      int a)
+{
+    for (int y = 0; y < dst.h; y++) {
+        const uint16_t* s = page.row(y);
+        uint16_t* d = dst.row(y);
+        const SwivelCol& k = cols[y];
+        int n = k.src >= 0 && a > 0 ? row_span(dst.w, layer.w, k.w) : 0;
+        const uint16_t* l = n ? layer.row(k.src) : nullptr;
+        const uint8_t* m = n && mask ? mask + layer.index(0, k.src) : nullptr;
+        int32_t acc = kHalf, step = k.w;
+        int x = 0;
+        bool pairs = (((uintptr_t)s ^ (uintptr_t)d) & 2) == 0;
+        if (pairs && n > 0 && (uintptr_t)d & 2) {
+            int sx = acc >> kFxBits;
+            acc += step;
+            uint16_t v = l[sx];
+            bool ground = m ? !m[sx] : v == g;
+            d[0] = ground ? lerp565(s[0], g, kc) : lerp565(lerp565(s[0], g, kb), v, kv);
+            x = 1;
+        }
+        if (pairs)
+            for (; x + 1 < n; x += 2) {
+                int sx0 = acc >> kFxBits, sx1 = (acc + step) >> kFxBits;
+                acc += 2 * step;
+                uint16_t v0 = l[sx0], v1 = l[sx1];
+                bool g0 = m ? !m[sx0] : v0 == g, g1 = m ? !m[sx1] : v1 == g;
+                uint32_t pp = *(const PixPair*)(s + x);
+                uint16_t p0 = (uint16_t)pp, p1 = (uint16_t)(pp >> 16);
+                uint32_t q0 = g0 ? lerp565(p0, g, kc) : lerp565(lerp565(p0, g, kb), v0, kv);
+                uint32_t q1 = g1 ? lerp565(p1, g, kc) : lerp565(lerp565(p1, g, kb), v1, kv);
+                *(PixPair*)(d + x) = q0 | q1 << 16;
+            }
+        for (; x < n; x++) {
+            int sx = acc >> kFxBits;
+            acc += step;
+            uint16_t v = l[sx];
+            bool ground = m ? !m[sx] : v == g;
+            d[x] = ground ? lerp565(s[x], g, kc) : lerp565(lerp565(s[x], g, kb), v, kv);
+        }
+        if (pairs && x < dst.w && (uintptr_t)(d + x) & 2) {
+            d[x] = lerp565(s[x], g, kb);
+            x++;
+        }
+        if (pairs)
+            for (; x + 1 < dst.w; x += 2) {
+                uint32_t pp = *(const PixPair*)(s + x);
+                *(PixPair*)(d + x) =
+                    (uint32_t)lerp565((uint16_t)pp, g, kb) | (uint32_t)lerp565((uint16_t)(pp >> 16), g, kb) << 16;
+            }
+        for (; x < dst.w; x++)
+            d[x] = lerp565(s[x], g, kb);
+    }
+}
+
 template <class F, class L>
 void swivel_into(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F, L>& dst,
                  const SwivelCol* cols, uint32_t bg, int base_a, int a, bool motion)
@@ -426,22 +483,28 @@ void swivel_into(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const 
                 int n = k.src >= 0 && a > 0 ? row_span(dst.w, layer.w, k.w) : 0;
                 const T* l = n ? layer.row(k.src) : nullptr;
                 const uint8_t* m = n && mask ? mask + layer.index(0, k.src) : nullptr;
-                int64_t acc = kHalf;
-                for (int x = 0; x < n; x++, acc += k.w) {
-                    int sx = (int)(acc >> kFxBits);
+                int32_t acc = kHalf, step = k.w;
+                auto tap = [&](int x) -> T {
+                    int sx = acc >> kFxBits;
+                    acc += step;
                     T v = l[sx];
                     bool ground = m ? !m[sx] : v == g;
-                    d[x] = ground ? dim_comb(s[x]) : over(s[x], v);
+                    return ground ? dim_comb(s[x]) : over(s[x], v);
+                };
+                if constexpr (std::is_same_v<T, uint16_t>) {
+                    pair_span(d, 0, n, tap);
+                    pair_span(d, n, dst.w, [&](int x) { return dim_base(s[x]); });
+                } else {
+                    for (int x = 0; x < n; x++)
+                        d[x] = tap(x);
+                    for (int x = n; x < dst.w; x++)
+                        d[x] = dim_base(s[x]);
                 }
-                for (int x = n; x < dst.w; x++)
-                    d[x] = dim_base(s[x]);
             }
         };
         if constexpr (std::is_same_v<F, R565>) {
             if (motion) {
-                int kc = alpha5(comb), kb = alpha5(base_a), kv = alpha5(a);
-                run([&](T p) { return lerp565(p, g, kc); }, [&](T p) { return lerp565(p, g, kb); },
-                    [&](T p, T v) { return lerp565(lerp565(p, g, kb), v, kv); });
+                swivel_motion565(page, layer, mask, dst, cols, g, alpha5(comb), alpha5(base_a), alpha5(a), a);
                 return;
             }
         }

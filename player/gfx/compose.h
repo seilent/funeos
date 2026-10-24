@@ -22,17 +22,30 @@ void coverage_scaled(const SurfaceT<F, L>& layer, const uint8_t* mask, const Sur
                      fx scale, int cx, int cy, uint32_t color, int a256, bool motion = false);
 template <class F = LiveF, class L = LiveL>
 void blend_scaled(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, fx scale, int cx, int cy, uint32_t bg,
-                  int a256);
+                  int a256, bool motion = false);
 template <class F = LiveF, class L = LiveL>
 void blend_scaled(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F, L>& dst, fx scale, int cx,
-                  int cy, uint32_t ground, int a256);
+                  int cy, uint32_t ground, int a256, bool motion = false);
+template <class F = LiveF, class L = LiveL>
+void scrim_scaled(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, uint32_t color,
+                  int scrim_a256, fx scale, int cx, int cy, uint32_t bg, int a256, bool motion = false);
+template <class F = LiveF, class L = LiveL>
+void scrim_scaled(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const uint8_t* mask,
+                  const SurfaceT<F, L>& dst, uint32_t color, int scrim_a256, fx scale, int cx, int cy, uint32_t ground,
+                  int a256, bool motion = false);
 template <class F = LiveF, class L = LiveL>
 void blend_scaled_premul(const SurfaceT<F, L>& layer, const uint8_t* alpha, const SurfaceT<F, L>& dst, fx scale, int cx,
                          int cy, int a256);
 template <class F = LiveF, class L = LiveL>
 void mix_scaled_premul(const SurfaceT<F, L>& under, const SurfaceT<F, L>& over, int mix_a256,
                        const SurfaceT<F, L>& layer, const uint8_t* alpha, const SurfaceT<F, L>& dst, fx scale, int cx,
-                       int cy, int a256);
+                       int cy, int a256, bool motion = false);
+template <class F = LiveF, class L = LiveL>
+void precompose_premul(const SurfaceT<F, L>& under, const SurfaceT<F, L>& layer, const uint8_t* alpha,
+                       const SurfaceT<F, L>& dst, Rect band = kScreen);
+template <class F = LiveF, class L = LiveL>
+void mix_scaled(const SurfaceT<F, L>& page, const SurfaceT<F, L>& q, const SurfaceT<F, L>& dst, int a256, fx scale,
+                int cx, int cy, bool motion = false);
 template <class F = LiveF, class L = LiveL>
 void mix(const SurfaceT<F, L>& under, const SurfaceT<F, L>& over, const SurfaceT<F, L>& dst, int a256,
          bool motion = false);

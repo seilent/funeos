@@ -693,8 +693,19 @@ void App::prebuild_menu(int64_t now)
 
 void App::warm_page(PageId id, LayerBuf& l, int64_t now)
 {
-    if (id != PageId::Hub)
+    switch (id) {
+    case PageId::Hub:
+    case PageId::Search:
+    case PageId::Artist:
+    case PageId::Album:
+    case PageId::Queue:
+    case PageId::Playlists:
+    case PageId::History:
+    case PageId::List:
+        break;
+    default:
         return;
+    }
     if (warm_at_ == phase_start_ && warm_id_ == id)
         return;
     prof::Scope pl(prof::Layer0);
@@ -7034,6 +7045,17 @@ void App::np_layer(int64_t now)
     Canvas bc(np_bd_->surface());
     np_.draw_backdrop(bc, now, kScreen);
     np_bd_fade_ = np_.backdrop_fading(now);
+    np_q_ok_ = false;
+    if constexpr (board::kNpMoveFast)
+        np_precompose();
+}
+
+void App::np_precompose()
+{
+    if (!np_q_)
+        np_q_ = std::make_unique<Buffer>();
+    precompose_premul(np_bd_->surface(), layer_[1].surface(), np_alpha_.data(), np_q_->surface());
+    np_q_ok_ = true;
 }
 
 bool App::np_target() const
@@ -7838,18 +7860,29 @@ void App::draw_np_move(int64_t now, Presenter& p)
         np_dump(scale, cx, cy);
     }
 #endif
+    if (np_path_at_ != phase_start_) {
+        np_path_at_ = phase_start_;
+        np_fast_ = board::kNpMoveFast && !np_bd_fade_ && !np_.backdrop_fading(now);
+    }
     if (np_bd_) {
-        if (np_bd_fade_ || np_.backdrop_fading(now)) {
-            Canvas bc(np_bd_->surface());
-            np_.draw_backdrop(bc, now, kScreen);
-            np_bd_fade_ = np_.backdrop_fading(now);
+        if (np_fast_) {
+            if (!np_q_ok_)
+                np_precompose();
+            mix_scaled(layer_[0].surface(), np_q_->surface(), dst, alpha256(base), scale, cx, cy, motion);
+        } else {
+            if (np_bd_fade_ || np_.backdrop_fading(now)) {
+                Canvas bc(np_bd_->surface());
+                np_.draw_backdrop(bc, now, kScreen);
+                np_bd_fade_ = np_.backdrop_fading(now);
+                np_q_ok_ = false;
+            }
+            mix_scaled_premul(np_bd_->surface(), layer_[0].surface(), 256 - alpha256(base), layer_[1].surface(),
+                              np_alpha_.data(), dst, scale, cx, cy, alpha256(a), motion);
         }
-        mix(np_bd_->surface(), layer_[0].surface(), dst, 256 - alpha256(base), motion);
-        blend_scaled_premul(layer_[1].surface(), np_alpha_.data(), dst, scale, cx, cy, alpha256(a));
     } else {
-        scrim(layer_[0].surface(), dst, tok::color_bg, alpha256(base), motion);
         with_mask(layer_[1], [&](const Surface& s, auto... m) {
-            blend_scaled(s, m..., dst, scale, cx, cy, tok::color_bg, alpha256(a));
+            scrim_scaled(layer_[0].surface(), s, m..., dst, tok::color_bg, alpha256(base), scale, cx, cy, tok::color_bg,
+                         alpha256(a), motion);
         });
     }
     p.present_warp();
@@ -8385,7 +8418,7 @@ void App::frame(int64_t now, Presenter& p)
                 prof::Scope pp(prof::Page);
                 d = draw_home(now, p);
             }
-            if (phase_ == Phase::HomeExit)
+            if (phase_ == Phase::HomeExit && pending_page_ == PageId::Hub)
                 warm_page(pending_page_, layer_[0], now);
             if (phase_ == Phase::HomeEnter && now >= phase_end_)
                 phase_ = Phase::Home;
@@ -8395,9 +8428,13 @@ void App::frame(int64_t now, Presenter& p)
             if (now >= phase_end_)
                 settle_phase();
             return;
-        case Phase::PageExit:
+        case Phase::PageExit: {
             draw_warp(now, p);
+            PageId id;
+            if (turn_target(id))
+                warm_page(id, layer_[1], now);
             return;
+        }
         case Phase::Page:
         case Phase::Np:
             if (phase_ == Phase::Np && var_at_ >= 0) {

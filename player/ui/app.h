@@ -733,6 +733,7 @@ private:
     void np_content(LayerBuf& b, std::vector<uint8_t>& alpha, int64_t now);
     void warm_page(PageId id, LayerBuf& l, int64_t now);
     void np_dump(fx scale, int cx, int cy);
+    void np_precompose();
     void track_text(std::string& artist, std::string& title) const;
     void full_redraw();
     void snapshot_page(int64_t now, bool hide_focus, bool chrome = true);
@@ -1139,7 +1140,10 @@ private:
     } art_ask_;
     const Snapshot* bd_lib_ = nullptr;
     std::unique_ptr<Buffer> np_bd_;
-    int64_t np_dumped_ = -1;
+    std::unique_ptr<Buffer> np_q_;
+    bool np_q_ok_ = false;
+    int64_t np_dumped_ = -1, np_path_at_ = -1;
+    bool np_fast_ = false;
     int np_dumps_ = 0;
     bool np_bd_fade_ = false;
     std::vector<uint8_t> np_alpha_, var_alpha_;

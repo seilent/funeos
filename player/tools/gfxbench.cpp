@@ -11,6 +11,7 @@
 #include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
+#include <string>
 #include <vector>
 
 #include "../core/fx.h"
@@ -18,6 +19,7 @@
 #include "../gfx/backdrop.h"
 #include "../gfx/canvas.h"
 #include "../gfx/compose.h"
+#include "../gfx/pairs.h"
 #include "../gfx/present.h"
 #include "../gfx/warp.h"
 #include "../ui/qppan.h"
@@ -1117,6 +1119,49 @@ void clock_costs()
     prof::set(false);
 }
 
+int pinned_lane(int d, int v, int al, int k, int a, int mx)
+{
+    int top = (al * mx + 127) / 255;
+    int c = (d * (256 - k) + std::min(v, top) * a + 128) >> 8;
+    return std::min(c, mx);
+}
+
+void pinned_premul(const S16* under, const S16* over, int mix_a, const S16& layer, const uint8_t* alpha, const S16& dst,
+                   fx scale, int cx, int cy, int a)
+{
+    int64_t inv = ((int64_t)kOne << kFxBits) / scale;
+    auto unscale = [&](int v, int c) { return c + (int)(((int64_t)(v - c) * inv + kHalf) >> kFxBits); };
+    std::vector<int> src_x((size_t)dst.w);
+    for (int x = 0; x < dst.w; x++) {
+        int sx = unscale(x, cx);
+        src_x[(size_t)x] = sx >= 0 && sx < layer.w ? sx : -1;
+    }
+    for (int y = 0; y < dst.h; y++) {
+        uint16_t* row = dst.row(y);
+        if (under) {
+            const uint16_t* u = under->row(y);
+            const uint16_t* o = over->row(y);
+            for (int x = 0; x < dst.w; x++)
+                row[x] = blend565(u[x], o[x], mix_a);
+        }
+        int sy = unscale(y, cy);
+        if (sy < 0 || sy >= layer.h)
+            continue;
+        const uint16_t* s = layer.row(sy);
+        const uint8_t* al = alpha + layer.index(0, sy);
+        for (int x = 0; x < dst.w; x++) {
+            int sc = src_x[(size_t)x];
+            if (sc < 0 || !al[sc])
+                continue;
+            uint16_t d = row[x], v = s[sc];
+            int m = al[sc], k = (m + 1) * a >> 8;
+            row[x] = (uint16_t)(pinned_lane(d >> 11, v >> 11, m, k, a, 31) << 11 |
+                                pinned_lane(d >> 5 & 63, v >> 5 & 63, m, k, a, 63) << 5 |
+                                pinned_lane(d & 31, v & 31, m, k, a, 31));
+        }
+    }
+}
+
 void perf_tests()
 {
     printf("perf: pan projections at t = k/26 (qp_projection, menu_projection), swivel open angles, np scales; err "
@@ -1184,23 +1229,1180 @@ void perf_tests()
                   [&](const S8& d) { swivel(a8, k8, d, cols.data(), 0x000000, ba, va); });
     }
     int cx = kPortraitW / 2, cy = kPortraitH / 2;
+    std::vector<uint16_t> want((size_t)kPx);
+    S16 w{want.data()};
+    auto same = [&](const char* name) {
+        printf("%s equal to the pinned kernel %s\n", name, want == in.out.pix ? "yes" : "NO");
+    };
     for (fx sc : {(fx)58982, (fx)62259}) {
         int pc = (int)(((int64_t)sc * 100 + kHalf) >> kFxBits);
+        snprintf(nm, sizeof nm, "pinned premul 0.%02d a 200", pc);
+        bench(nm, kPx, [&] { pinned_premul(nullptr, nullptr, 0, pl, alpha, w, sc, cx, cy, 200); });
         snprintf(nm, sizeof nm, "blend_scaled_premul 0.%02d a 200", pc);
         bench(nm, kPx, [&] { blend_scaled_premul(pl, alpha, o, sc, cx, cy, 200); });
         ref.check(nm, [&](const S16& d) { blend_scaled_premul(pl, alpha, d, sc, cx, cy, 200); },
                   [&](const S8& d) { blend_scaled_premul(p8, alpha, d, sc, cx, cy, 200); });
-        snprintf(nm, sizeof nm, "mix_scaled_premul 0.%02d mix 128 a 200", pc);
-        bench(nm, kPx, [&] { mix_scaled_premul(a, b, 128, pl, alpha, o, sc, cx, cy, 200); });
-        ref.check(nm, [&](const S16& d) { mix_scaled_premul(a, b, 128, pl, alpha, d, sc, cx, cy, 200); },
-                  [&](const S8& d) { mix_scaled_premul(a8, b8, 128, p8, alpha, d, sc, cx, cy, 200); });
+        copy_px(in.out.pix.data(), in.c.pix.data(), kPx);
+        copy_px(want.data(), in.c.pix.data(), kPx);
+        blend_scaled_premul(pl, alpha, o, sc, cx, cy, 200);
+        pinned_premul(nullptr, nullptr, 0, pl, alpha, w, sc, cx, cy, 200);
+        same(nm);
+        for (int ma : {128, 64}) {
+            snprintf(nm, sizeof nm, "pinned mix premul 0.%02d mix %d a 200", pc, ma);
+            bench(nm, kPx, [&] { pinned_premul(&a, &b, ma, pl, alpha, w, sc, cx, cy, 200); });
+            snprintf(nm, sizeof nm, "mix_scaled_premul 0.%02d mix %d a 200", pc, ma);
+            bench(nm, kPx, [&] { mix_scaled_premul(a, b, ma, pl, alpha, o, sc, cx, cy, 200); });
+            ref.check(nm, [&](const S16& d) { mix_scaled_premul(a, b, ma, pl, alpha, d, sc, cx, cy, 200); },
+                      [&](const S8& d) { mix_scaled_premul(a8, b8, ma, p8, alpha, d, sc, cx, cy, 200); });
+            mix_scaled_premul(a, b, ma, pl, alpha, o, sc, cx, cy, 200);
+            pinned_premul(&a, &b, ma, pl, alpha, w, sc, cx, cy, 200);
+            same(nm);
+            snprintf(nm, sizeof nm, "mix_scaled_premul 0.%02d mix %d a 200 motion", pc, ma);
+            bench(nm, kPx, [&] { mix_scaled_premul(a, b, ma, pl, alpha, o, sc, cx, cy, 200, true); });
+            ref.check(nm, [&](const S16& d) { mix_scaled_premul(a, b, ma, pl, alpha, d, sc, cx, cy, 200, true); },
+                      [&](const S8& d) { mix_scaled_premul(a8, b8, ma, p8, alpha, d, sc, cx, cy, 200); });
+            int la = 256 - ma;
+            snprintf(nm, sizeof nm, "np scrim + blend_scaled 0.%02d s %d a %d", pc, ma, la);
+            bench(nm, kPx, [&] {
+                scrim(a, o, 0x000000, ma);
+                blend_scaled(kl, mask, o, sc, cx, cy, 0x000000, la);
+            });
+            snprintf(nm, sizeof nm, "np scrim_scaled 0.%02d s %d a %d", pc, ma, la);
+            bench(nm, kPx, [&] { scrim_scaled(a, kl, mask, o, 0x000000, ma, sc, cx, cy, 0x000000, la); });
+            ref.check(nm, [&](const S16& d) { scrim_scaled(a, kl, mask, d, 0x000000, ma, sc, cx, cy, 0x000000, la); },
+                      [&](const S8& d) { scrim_scaled(a8, k8, d, 0x000000, ma, sc, cx, cy, 0x000000, la); });
+            snprintf(nm, sizeof nm, "np scrim_scaled 0.%02d s %d a %d motion", pc, ma, la);
+            bench(nm, kPx, [&] { scrim_scaled(a, kl, mask, o, 0x000000, ma, sc, cx, cy, 0x000000, la, true); });
+            ref.check(nm,
+                      [&](const S16& d) { scrim_scaled(a, kl, mask, d, 0x000000, ma, sc, cx, cy, 0x000000, la, true); },
+                      [&](const S8& d) { scrim_scaled(a8, k8, d, 0x000000, ma, sc, cx, cy, 0x000000, la); });
+        }
     }
+}
+
+struct NpW {
+    uint32_t ws, wv, crb, cg;
+};
+
+struct NpCur {
+    static NpW weights(uint16_t v, int sa, int la)
+    {
+        uint32_t ws = (uint32_t)(((256 - sa) * (256 - la) + 32) >> 6), wv = (uint32_t)la * 4, wc = 1024 - ws - wv;
+        uint32_t sv = (uint32_t)(v & 0xF800) << 5 | (v & 31);
+        return {ws, wv, sv * wc + 0x02000200, (uint32_t)(v >> 5 & 63) * wc + 512};
+    }
+    static uint16_t px(uint16_t p, uint16_t l, const NpW& w)
+    {
+        uint32_t sp = (uint32_t)(p & 0xF800) << 5 | (p & 31), sl = (uint32_t)(l & 0xF800) << 5 | (l & 31);
+        uint32_t rb = (sp * w.ws + sl * w.wv + w.crb) >> 10 & 0x001F001F;
+        uint32_t gg = ((uint32_t)(p >> 5 & 63) * w.ws + (uint32_t)(l >> 5 & 63) * w.wv + w.cg) >> 10;
+        return (uint16_t)((rb >> 5 & 0xF800) | gg << 5 | (rb & 31));
+    }
+};
+
+template <int Bits> NpW np_small(int sa, int la)
+{
+    constexpr int kSum = 1 << Bits, kShift = 16 - Bits;
+    int ws = ((256 - sa) * (256 - la) + (1 << (kShift - 1))) >> kShift, wv = (la * kSum + 128) >> 8;
+    int wc = kSum - ws - wv;
+    if (wc < 0) {
+        ws += wc;
+        wc = 0;
+    }
+    return {(uint32_t)ws, (uint32_t)wv, (uint32_t)wc, 0};
+}
+
+struct NpW6 {
+    static NpW weights(uint16_t v, int sa, int la)
+    {
+        NpW w = np_small<6>(sa, la);
+        uint32_t wc = w.crb;
+        w.crb = (v & 0xF81Fu) * wc + 0x0010020;
+        w.cg = (v & 0x07E0u) * wc + 0x400;
+        return w;
+    }
+    static uint16_t px(uint16_t p, uint16_t l, const NpW& w)
+    {
+        uint32_t rb = ((p & 0xF81Fu) * w.ws + (l & 0xF81Fu) * w.wv + w.crb) >> 6 & 0xF81F;
+        uint32_t gg = ((p & 0x07E0u) * w.ws + (l & 0x07E0u) * w.wv + w.cg) >> 6 & 0x07E0;
+        return (uint16_t)(rb | gg);
+    }
+};
+
+struct NpP5 {
+    static NpW weights(uint16_t v, int sa, int la)
+    {
+        NpW w = np_small<5>(sa, la);
+        w.crb = spread565(v) * w.crb + 0x02008010;
+        return w;
+    }
+    static uint16_t px(uint16_t p, uint16_t l, const NpW& w)
+    {
+        return fold565((spread565(p) * w.ws + spread565(l) * w.wv + w.crb) >> 5 & 0x07E0F81F);
+    }
+};
+
+struct NpFloor {
+    static NpW weights(uint16_t, int, int) { return {}; }
+    static uint16_t px(uint16_t, uint16_t l, const NpW&) { return l; }
+};
+
+template <class Form>
+void v_np(const S16& page, const S16& layer, const uint8_t* mask, const S16& dst, uint32_t color, int sa, fx scale,
+          int cx, int cy, int la)
+{
+    uint16_t v = pack565(color);
+    int sk = alpha5(sa);
+    NpW w = Form::weights(v, sa, la);
+    int64_t inv = ((int64_t)kOne << kFxBits) / scale;
+    auto unscale = [&](int t, int c) { return c + (int)(((int64_t)(t - c) * inv + kHalf) >> kFxBits); };
+    std::vector<int> src_x((size_t)dst.w);
+    int x0 = dst.w, x1 = dst.w;
+    for (int x = 0; x < dst.w; x++) {
+        int sx = unscale(x, cx);
+        src_x[(size_t)x] = sx >= 0 && sx < layer.w ? sx : -1;
+        if (src_x[(size_t)x] >= 0) {
+            x0 = std::min(x0, x);
+            x1 = x + 1;
+        }
+    }
+    for (int y = 0; y < dst.h; y++) {
+        const uint16_t* s = page.row(y);
+        uint16_t* d = dst.row(y);
+        int sy = unscale(y, cy);
+        if (sy < 0 || sy >= layer.h) {
+            for (int x = 0; x < dst.w; x++)
+                d[x] = lerp565(s[x], v, sk);
+            continue;
+        }
+        const uint16_t* l = layer.row(sy);
+        const uint8_t* m = mask + layer.index(0, sy);
+        for (int x = 0; x < x0; x++)
+            d[x] = lerp565(s[x], v, sk);
+        for (int x = x0; x < x1; x++) {
+            int sc = src_x[(size_t)x];
+            d[x] = m[sc] ? Form::px(s[x], l[sc], w) : lerp565(s[x], v, sk);
+        }
+        for (int x = x1; x < dst.w; x++)
+            d[x] = lerp565(s[x], v, sk);
+    }
+}
+
+template <class Form, bool Half = false>
+void v_np2(const S16& page, const S16& layer, const uint8_t* mask, const S16& dst, uint32_t color, int sa, fx scale,
+           int cx, int cy, int la)
+{
+    uint16_t v = pack565(color);
+    int sk = alpha5(sa);
+    NpW w = Form::weights(v, sa, la);
+    int64_t inv = ((int64_t)kOne << kFxBits) / scale;
+    auto unscale = [&](int t, int c) { return c + (int)(((int64_t)(t - c) * inv + kHalf) >> kFxBits); };
+    std::vector<int> src_x((size_t)dst.w + 1);
+    int x0 = dst.w, x1 = dst.w;
+    for (int x = 0; x < dst.w; x++) {
+        int sx = unscale(x, cx);
+        src_x[(size_t)x] = sx >= 0 && sx < layer.w ? sx : -1;
+        if (src_x[(size_t)x] >= 0) {
+            x0 = std::min(x0, x);
+            x1 = x + 1;
+        }
+    }
+    int e0 = (x0 + 1) & ~1, e1 = std::max(e0, x1 & ~1);
+    auto one = [&](uint16_t p, const uint16_t* l, const uint8_t* m, int x) {
+        int sc = src_x[(size_t)x];
+        return m[sc] ? Form::px(p, l[sc], w) : lerp565(p, v, sk);
+    };
+    for (int y = 0; y < dst.h; y++) {
+        const uint16_t* s = page.row(y);
+        uint16_t* d = dst.row(y);
+        int sy = unscale(y, cy);
+        if (sy < 0 || sy >= layer.h) {
+            for (int x = 0; x < dst.w; x++)
+                d[x] = lerp565(s[x], v, sk);
+            continue;
+        }
+        const uint16_t* l = layer.row(sy);
+        const uint8_t* m = mask + layer.index(0, sy);
+        for (int x = 0; x < x0; x++)
+            d[x] = lerp565(s[x], v, sk);
+        for (int x = x0; x < e0; x++)
+            d[x] = one(s[x], l, m, x);
+        for (int x = e0; x < e1; x += 2) {
+            uint32_t pp = *(const PixPair*)(s + x);
+            int c0 = src_x[(size_t)x], c1 = Half ? c0 : src_x[(size_t)x + 1];
+            int m0 = m[c0], m1 = Half ? m0 : m[c1];
+            uint16_t l0 = l[c0], l1 = Half ? l0 : l[c1], p0 = (uint16_t)pp, p1 = (uint16_t)(pp >> 16);
+            uint32_t o0, o1;
+            if ((m0 & m1) == 255) {
+                o0 = Form::px(p0, l0, w);
+                o1 = Form::px(p1, l1, w);
+            } else {
+                o0 = m0 ? Form::px(p0, l0, w) : lerp565(p0, v, sk);
+                o1 = m1 ? Form::px(p1, l1, w) : lerp565(p1, v, sk);
+            }
+            *(PixPair*)(d + x) = o0 | o1 << 16;
+        }
+        for (int x = e1; x < x1; x++)
+            d[x] = one(s[x], l, m, x);
+        for (int x = x1; x < dst.w; x++)
+            d[x] = lerp565(s[x], v, sk);
+    }
+}
+
+void v_npspan(const S16& page, const S16& layer, const uint8_t* mask, const S16& dst, uint32_t color, int sa,
+              fx scale, int cx, int cy, int la)
+{
+    uint16_t v = pack565(color);
+    int sk = alpha5(sa);
+    NpW w = NpP5::weights(v, sa, la);
+    int64_t inv = ((int64_t)kOne << kFxBits) / scale;
+    auto unscale = [&](int t, int c) { return c + (int)(((int64_t)(t - c) * inv + kHalf) >> kFxBits); };
+    std::vector<int> src_x((size_t)dst.w), first((size_t)layer.w + 1, dst.w);
+    int x0 = dst.w, x1 = dst.w;
+    for (int x = 0; x < dst.w; x++) {
+        int sx = unscale(x, cx);
+        src_x[(size_t)x] = sx >= 0 && sx < layer.w ? sx : -1;
+        if (src_x[(size_t)x] >= 0) {
+            x0 = std::min(x0, x);
+            x1 = x + 1;
+        }
+    }
+    for (int x = x1 - 1; x >= x0; x--)
+        first[(size_t)src_x[(size_t)x]] = x;
+    for (int c = layer.w - 1; c >= 0; c--)
+        first[(size_t)c] = std::min(first[(size_t)c], first[(size_t)c + 1]);
+    auto lerp_span = [&](const uint16_t* s, uint16_t* d, int a, int b) {
+        pair_span(d, a, b, [&](int x) { return lerp565(s[x], v, sk); });
+    };
+    int c0 = x0 < x1 ? src_x[(size_t)x0] : 0, c1 = x0 < x1 ? src_x[(size_t)x1 - 1] + 1 : 0;
+    for (int y = 0; y < dst.h; y++) {
+        const uint16_t* s = page.row(y);
+        uint16_t* d = dst.row(y);
+        int sy = unscale(y, cy);
+        if (sy < 0 || sy >= layer.h || x0 >= x1) {
+            lerp_span(s, d, 0, dst.w);
+            continue;
+        }
+        const uint16_t* l = layer.row(sy);
+        const uint8_t* m = mask + layer.index(0, sy);
+        lerp_span(s, d, 0, x0);
+        int c = c0;
+        while (c < c1) {
+            int k = m[c] == 0 ? 0 : m[c] == 255 ? 1 : 2, e = c + 1;
+            if (k == 0)
+                while (e < c1 && !m[e])
+                    e++;
+            else if (k == 1)
+                while (e < c1 && m[e] == 255)
+                    e++;
+            int a = std::max(first[(size_t)c], x0), b = std::min(first[(size_t)e], x1);
+            if (k == 0)
+                lerp_span(s, d, a, b);
+            else if (k == 1)
+                pair_span(d, a, b, [&](int x) { return NpP5::px(s[x], l[src_x[(size_t)x]], w); });
+            else
+                for (int x = a; x < b; x++)
+                    d[x] = NpP5::px(s[x], l[src_x[(size_t)x]], w);
+            c = e;
+        }
+        lerp_span(s, d, x1, dst.w);
+    }
+}
+
+void np_forms()
+{
+    printf("np: scrim_scaled motion covered pixel forms (cur 10 bit weights in two words, w6 6 bit in two words, p5 5 "
+           "bit packed 0x07E0F81F, floor = layer copy); err against pack(<X888, Rows>)\n");
+    In16 in;
+    Ref ref;
+    S16 a = in.a.surface(), kl = in.kl.surface(), o = in.out.surface();
+    S8 a8 = in.a8.surface(), k8 = in.k8.surface();
+    std::vector<uint8_t> full(in.mask.size(), 255);
+    B16 kf;
+    kf.pix = in.c.pix;
+    for (uint16_t& p : kf.pix)
+        if (p == 0)
+            p = 0x0841;
+    B8 kf8;
+    to8(kf, kf8);
+    S16 klf = kf.surface();
+    S8 k8f = kf8.surface();
+    int cx = fx_round(kPortraitW * tok::motion_nowPlayingOriginX);
+    int cy = fx_round(kPortraitH * tok::motion_nowPlayingOriginY);
+    std::vector<uint16_t> want((size_t)kPx);
+    S16 w{want.data()};
+    char nm[96];
+    for (fx sc : {(fx)58982, (fx)62259})
+        for (int ma : {128, 64, 101})
+            for (bool dense : {false, true}) {
+                int pc = (int)(((int64_t)sc * 100 + kHalf) >> kFxBits), la = ma == 101 ? 151 : 256 - ma;
+                const S16& lay = dense ? klf : kl;
+                const S8& lay8 = dense ? k8f : k8;
+                const uint8_t* mk = dense ? full.data() : in.mask.data();
+                const char* tag = dense ? "full" : "3/4";
+                auto row = [&](const char* form, auto fn) {
+                    snprintf(nm, sizeof nm, "np %s 0.%02d s %d a %d mask %s", form, pc, ma, la, tag);
+                    bench(nm, kPx, [&] { fn(o); });
+                    ref.check(nm, fn, [&](const S8& d) {
+                        scrim_scaled(a8, lay8, d, 0x000000, ma, sc, cx, cy, 0x000000, la);
+                    });
+                };
+                row("lib motion",
+                    [&](const S16& d) { scrim_scaled(a, lay, mk, d, 0x000000, ma, sc, cx, cy, 0x000000, la, true); });
+                row("cur", [&](const S16& d) { v_np<NpCur>(a, lay, mk, d, 0x000000, ma, sc, cx, cy, la); });
+                row("w6", [&](const S16& d) { v_np<NpW6>(a, lay, mk, d, 0x000000, ma, sc, cx, cy, la); });
+                row("p5", [&](const S16& d) { v_np<NpP5>(a, lay, mk, d, 0x000000, ma, sc, cx, cy, la); });
+                row("p5x2", [&](const S16& d) { v_np2<NpP5>(a, lay, mk, d, 0x000000, ma, sc, cx, cy, la); });
+                row("p5x2 half layer", [&](const S16& d) {
+                    v_np2<NpP5, true>(a, lay, mk, d, 0x000000, ma, sc, cx, cy, la);
+                });
+                row("curx2", [&](const S16& d) { v_np2<NpCur>(a, lay, mk, d, 0x000000, ma, sc, cx, cy, la); });
+                snprintf(nm, sizeof nm, "np floor 0.%02d mask %s", pc, tag);
+                bench(nm, kPx, [&] { v_np<NpFloor>(a, lay, mk, o, 0x000000, ma, sc, cx, cy, la); });
+                snprintf(nm, sizeof nm, "np floor x2 0.%02d mask %s", pc, tag);
+                bench(nm, kPx, [&] { v_np2<NpFloor>(a, lay, mk, o, 0x000000, ma, sc, cx, cy, la); });
+                scrim_scaled(a, lay, mk, w, 0x000000, ma, sc, cx, cy, 0x000000, la, true);
+                v_np<NpCur>(a, lay, mk, o, 0x000000, ma, sc, cx, cy, la);
+                printf("np cur 0.%02d s %d mask %s equal to the library %s\n", pc, ma, tag,
+                       want == in.out.pix ? "yes" : "NO");
+            }
+}
+
+void base_scrim5(const S16& page, const S16& dst, uint32_t color, int a)
+{
+    uint16_t v = pack565(color);
+    int k = alpha5(a);
+    for (int y = 0; y < dst.h; y++) {
+        const uint16_t* s = page.row(y);
+        uint16_t* d = dst.row(y);
+        for (int x = 0; x < dst.w; x++)
+            d[x] = lerp565(s[x], v, k);
+    }
+}
+
+void base_swivel5(const S16& page, const S16& layer, const uint8_t* mask, const S16& dst, const SwivelCol* cols,
+                  uint32_t bg, int base_a, int a)
+{
+    uint16_t g = pack565(bg);
+    int comb = 256 - ((256 - base_a) * (256 - a) >> 8);
+    int kc = alpha5(comb), kb = alpha5(base_a), kv = alpha5(a);
+    for (int y = 0; y < dst.h; y++) {
+        const uint16_t* s = page.row(y);
+        uint16_t* d = dst.row(y);
+        const SwivelCol& k = cols[y];
+        int n = 0;
+        if (k.src >= 0 && a > 0) {
+            if (k.w == 0)
+                n = dst.w;
+            else if (k.w > 0) {
+                int64_t lim = ((int64_t)layer.w << kFxBits) - kHalf;
+                n = (int)std::clamp<int64_t>((lim + k.w - 1) / k.w, 0, dst.w);
+            }
+        }
+        const uint16_t* l = n ? layer.row(k.src) : nullptr;
+        const uint8_t* m = n ? mask + layer.index(0, k.src) : nullptr;
+        int64_t acc = kHalf;
+        for (int x = 0; x < n; x++, acc += k.w) {
+            int sx = (int)(acc >> kFxBits);
+            uint16_t v = l[sx];
+            d[x] = !m[sx] ? lerp565(s[x], g, kc) : lerp565(lerp565(s[x], g, kb), v, kv);
+        }
+        for (int x = n; x < dst.w; x++)
+            d[x] = lerp565(s[x], g, kb);
+    }
+}
+
+void base_mix_premul5(const S16& under, const S16& over, int mix_a, const S16& layer, const uint8_t* alpha,
+                      const S16& dst, fx scale, int cx, int cy, int a)
+{
+    int64_t inv = ((int64_t)kOne << kFxBits) / scale;
+    auto unscale = [&](int t, int c) { return c + (int)(((int64_t)(t - c) * inv + kHalf) >> kFxBits); };
+    std::vector<int> src_x((size_t)dst.w);
+    int x0 = dst.w, x1 = dst.w;
+    for (int x = 0; x < dst.w; x++) {
+        int sx = unscale(x, cx);
+        src_x[(size_t)x] = sx >= 0 && sx < layer.w ? sx : -1;
+        if (src_x[(size_t)x] >= 0) {
+            x0 = std::min(x0, x);
+            x1 = x + 1;
+        }
+    }
+    uint32_t ik[256];
+    for (int al = 0; al < 256; al++)
+        ik[al] = 256 - (uint32_t)((al + 1) * a >> 8);
+    int mk = alpha5(mix_a);
+    auto pre = [&](uint16_t d, uint16_t v, int al) {
+        auto top = [&](int mx) { return (al * mx + 127) / 255; };
+        uint32_t ika = ik[al], ua = (uint32_t)a;
+        uint32_t vr = std::min<uint32_t>(v >> 11, top(31)), vg = std::min<uint32_t>(v >> 5 & 63, top(63)),
+                 vb = std::min<uint32_t>(v & 31, top(31));
+        uint32_t sd = (uint32_t)(d & 0xF800) << 5 | (d & 31);
+        uint32_t rb = (sd * ika + (vr << 16 | vb) * ua + 0x00800080) >> 8 & 0x003F003F;
+        uint32_t gg = std::min<uint32_t>(((uint32_t)(d >> 5 & 63) * ika + vg * ua + 128) >> 8, 63);
+        uint32_t ov = rb & 0x00200020;
+        rb = (rb | (ov - (ov >> 5))) & 0x001F001F;
+        return (uint16_t)((rb >> 5 & 0xF800) | gg << 5 | (rb & 31));
+    };
+    for (int y = 0; y < dst.h; y++) {
+        uint16_t* row = dst.row(y);
+        const uint16_t* u = under.row(y);
+        const uint16_t* o = over.row(y);
+        int sy = unscale(y, cy);
+        bool on = sy >= 0 && sy < layer.h;
+        int l0 = on ? x0 : dst.w, l1 = on ? x1 : dst.w;
+        for (int x = 0; x < l0; x++)
+            row[x] = lerp565(u[x], o[x], mk);
+        for (int x = l1; x < dst.w; x++)
+            row[x] = lerp565(u[x], o[x], mk);
+        if (!on)
+            continue;
+        const uint16_t* s = layer.row(sy);
+        const uint8_t* al = alpha + layer.index(0, sy);
+        for (int x = x0; x < x1; x++) {
+            uint16_t p = lerp565(u[x], o[x], mk);
+            int sc = src_x[(size_t)x], m = al[sc];
+            row[x] = m ? pre(p, s[sc], m) : p;
+        }
+    }
+}
+
+struct PinTops {
+    uint8_t c5[256], c6[256];
+};
+
+constexpr PinTops pin_make_tops()
+{
+    PinTops t{};
+    for (int al = 0; al < 256; al++) {
+        t.c5[al] = (uint8_t)((al * 31 + 127) / 255);
+        t.c6[al] = (uint8_t)((al * 63 + 127) / 255);
+    }
+    return t;
+}
+
+constexpr PinTops kPinTops = pin_make_tops();
+
+uint32_t pin_spread16(uint16_t p) { return (uint32_t)(p & 0xF800) << 5 | (p & 31); }
+
+uint16_t pin_mix565(uint16_t u, uint16_t o, int a)
+{
+    uint32_t ia = 256 - (uint32_t)a;
+    uint32_t rb = (pin_spread16(o) * (uint32_t)a + pin_spread16(u) * ia + 0x00800080) >> 8;
+    uint32_t g = ((uint32_t)(o >> 5 & 63) * (uint32_t)a + (uint32_t)(u >> 5 & 63) * ia + 128) >> 8;
+    return (uint16_t)((rb >> 5 & 0xF800) | g << 5 | (rb & 31));
+}
+
+uint16_t pin_premul565(uint16_t d, uint16_t v, int al, uint32_t ik, uint32_t a)
+{
+    uint32_t t5 = kPinTops.c5[al], t6 = kPinTops.c6[al];
+    uint32_t vr = std::min<uint32_t>(v >> 11, t5), vg = std::min<uint32_t>(v >> 5 & 63, t6),
+             vb = std::min<uint32_t>(v & 31, t5);
+    uint32_t rb = (pin_spread16(d) * ik + (vr << 16 | vb) * a + 0x00800080) >> 8 & 0x003F003F;
+    uint32_t g = std::min<uint32_t>(((uint32_t)(d >> 5 & 63) * ik + vg * a + 128) >> 8, 63);
+    uint32_t ov = rb & 0x00200020;
+    rb = (rb | (ov - (ov >> 5))) & 0x001F001F;
+    return (uint16_t)((rb >> 5 & 0xF800) | g << 5 | (rb & 31));
+}
+
+[[gnu::noinline]] uint16_t pin_mpm_edge(uint16_t u, uint16_t o, uint16_t v, int m, int mix_a, uint32_t ik, int a)
+{
+    return pin_premul565(pin_mix565(u, o, mix_a), v, m, ik, (uint32_t)a);
+}
+
+void pin_mpm_lambda(const S16& under, const S16& over, int mix_a, const S16& layer, const uint8_t* alpha,
+                    const S16& dst, fx scale, int cx, int cy, int a)
+{
+    int64_t inv = ((int64_t)kOne << kFxBits) / scale;
+    auto unscale = [&](int t, int c) { return c + (int)(((int64_t)(t - c) * inv + kHalf) >> kFxBits); };
+    std::vector<int> sxv((size_t)dst.w);
+    int x0 = dst.w, x1 = dst.w;
+    for (int x = 0; x < dst.w; x++) {
+        int sx = unscale(x, cx);
+        sxv[(size_t)x] = sx >= 0 && sx < layer.w ? sx : -1;
+        if (sxv[(size_t)x] >= 0) {
+            x0 = std::min(x0, x);
+            x1 = x + 1;
+        }
+    }
+    const int* src_x = sxv.data();
+    uint32_t ik[256];
+    for (int al = 0; al < 256; al++)
+        ik[al] = 256 - (uint32_t)((al + 1) * a >> 8);
+    int mk = alpha5(mix_a), v5 = a >= 256 ? 32 : alpha5(a), o5 = (mix_a * (256 - a) + 1024) >> 11,
+        u5 = 32 - v5 - o5;
+    if (u5 < 0) {
+        o5 += u5;
+        u5 = 0;
+    }
+    uint32_t wu = (uint32_t)u5, wo = (uint32_t)o5, wv = (uint32_t)v5;
+    auto sp = [mk](uint16_t u, uint16_t o) { return lerp565(u, o, mk); };
+    auto full = [wu, wo, wv](uint16_t u, uint16_t o, uint16_t v) {
+        return fold565((spread565(u) * wu + spread565(o) * wo + spread565(v) * wv + 0x02008010) >> 5 & 0x07E0F81F);
+    };
+    for (int y = 0; y < dst.h; y++) {
+        const uint16_t* u = under.row(y);
+        const uint16_t* o = over.row(y);
+        uint16_t* d = dst.row(y);
+        int sy = unscale(y, cy);
+        if (sy < 0 || sy >= layer.h) {
+            pair_span(d, 0, dst.w, [&](int x) { return sp(u[x], o[x]); });
+            continue;
+        }
+        const uint16_t* l = layer.row(sy);
+        const uint8_t* m = alpha + layer.index(0, sy);
+        auto one = [&](int x) -> uint16_t {
+            int sc = src_x[x], mm = m[sc];
+            return mm >= 255 ? full(u[x], o[x], l[sc])
+                   : mm      ? pin_mpm_edge(u[x], o[x], l[sc], mm, mix_a, ik[mm], a)
+                             : sp(u[x], o[x]);
+        };
+        pair_span(d, 0, x0, [&](int x) { return sp(u[x], o[x]); });
+        int e0 = std::min(x0 + (int)((uintptr_t)(d + x0) >> 1 & 1), x1), e1 = e0 + ((x1 - e0) & ~1);
+        for (int x = x0; x < e0; x++)
+            d[x] = one(x);
+        for (int x = e0; x < e1; x += 2) {
+            int c0 = src_x[x], c1 = src_x[x + 1], m0 = m[c0], m1 = m[c1];
+            uint32_t q0, q1;
+            if ((m0 & m1) == 255) {
+                q0 = full(u[x], o[x], l[c0]);
+                q1 = full(u[x + 1], o[x + 1], l[c1]);
+            } else if ((m0 | m1) == 0) {
+                q0 = sp(u[x], o[x]);
+                q1 = sp(u[x + 1], o[x + 1]);
+            } else {
+                q0 = one(x);
+                q1 = one(x + 1);
+            }
+            *(PixPair*)(d + x) = q0 | q1 << 16;
+        }
+        for (int x = e1; x < x1; x++)
+            d[x] = one(x);
+        pair_span(d, x1, dst.w, [&](int x) { return sp(u[x], o[x]); });
+    }
+}
+
+int pin_row_span(int w, int lw, fx step)
+{
+    if (step < 0)
+        return 0;
+    if (step == 0)
+        return w;
+    int64_t lim = ((int64_t)lw << kFxBits) - kHalf;
+    return (int)std::clamp<int64_t>((lim + step - 1) / step, 0, w);
+}
+
+void pin_swivel_lambda(const S16& page, const S16& layer, const uint8_t* mask, const S16& dst, const SwivelCol* cols,
+                       uint32_t bg, int base_a, int a)
+{
+    uint16_t g = pack565(bg);
+    int comb = 256 - ((256 - base_a) * (256 - a) >> 8);
+    auto run = [&](auto dim_comb, auto dim_base, auto over) {
+        for (int y = 0; y < dst.h; y++) {
+            const uint16_t* s = page.row(y);
+            uint16_t* d = dst.row(y);
+            const SwivelCol& k = cols[y];
+            int n = k.src >= 0 && a > 0 ? pin_row_span(dst.w, layer.w, k.w) : 0;
+            const uint16_t* l = n ? layer.row(k.src) : nullptr;
+            const uint8_t* m = n && mask ? mask + layer.index(0, k.src) : nullptr;
+            int32_t acc = kHalf, step = k.w;
+            auto tap = [&](int x) -> uint16_t {
+                int sx = acc >> kFxBits;
+                acc += step;
+                uint16_t v = l[sx];
+                bool ground = m ? !m[sx] : v == g;
+                return ground ? dim_comb(s[x]) : over(s[x], v);
+            };
+            pair_span(d, 0, n, tap);
+            pair_span(d, n, dst.w, [&](int x) { return dim_base(s[x]); });
+        }
+    };
+    int kc = alpha5(comb), kb = alpha5(base_a), kv = alpha5(a);
+    run([&](uint16_t p) { return lerp565(p, g, kc); }, [&](uint16_t p) { return lerp565(p, g, kb); },
+        [&](uint16_t p, uint16_t v) { return lerp565(lerp565(p, g, kb), v, kv); });
+}
+
+void pin_scrim_shifted_lambda(const S16& page, const S16& layer, const S16& dst, uint32_t color, int scrim_a, Rect p,
+                              int dy, int a)
+{
+    uint16_t v = pack565(color);
+    int sa = alpha5(std::clamp(scrim_a, 0, 256)), la = alpha5(std::clamp(a, 0, 256));
+    Rect q = p.intersect(dst.rect());
+    int y0 = q.empty() || a <= 0 ? 0 : std::max(q.y0 + dy, 0);
+    int y1 = q.empty() || a <= 0 ? 0 : std::min(q.y1 + dy, dst.h);
+    auto run = [&](auto px) {
+        for (int y = 0; y < dst.h; y++) {
+            const uint16_t* s = page.row(y);
+            uint16_t* d = dst.row(y);
+            int x0 = y >= y0 && y < y1 ? q.x0 : dst.w, x1 = x0 < dst.w ? q.x1 : dst.w;
+            for (int x = 0; x < x0; x++)
+                d[x] = px(s[x], v, sa);
+            if (x0 < dst.w) {
+                const uint16_t* l = layer.row(y - dy);
+                for (int x = x0; x < x1; x++)
+                    d[x] = px(px(s[x], v, sa), l[x], la);
+                for (int x = x1; x < dst.w; x++)
+                    d[x] = px(s[x], v, sa);
+            }
+        }
+    };
+    run([](uint16_t d, uint16_t s, int k) { return lerp565(d, s, k); });
+}
+
+void pin_warp_lambda(const S16& src, const S16& dst, const WarpRow* rows, uint32_t bg, int a)
+{
+    struct Col {
+        const uint16_t* p;
+        uint32_t acc, step;
+        int n;
+    };
+    int w = dst.w, h = dst.h;
+    uint16_t g = pack565(bg);
+    std::vector<Col> cols(w);
+    for (int x = 0; x < w; x++) {
+        const WarpRow& r = rows[w - 1 - x];
+        Col& k = cols[x];
+        k.acc = 0;
+        k.step = (uint32_t)r.step;
+        int64_t hh = h;
+        k.n = r.src < 0 || a <= 0
+                  ? 0
+                  : (r.step <= kOne ? h : (int)std::min<int64_t>(hh, ((hh << kFxBits) + r.step - 1) / r.step));
+        k.p = k.n ? src.px + (w - 1 - r.src) : nullptr;
+    }
+    size_t stride = src.stride;
+    auto run = [&](auto px) {
+        for (int y = 0; y < h; y++) {
+            uint16_t* d = dst.row(y);
+            for (int x = 0; x < w; x++) {
+                Col& k = cols[x];
+                if (y >= k.n) {
+                    d[x] = g;
+                    continue;
+                }
+                uint16_t v = k.p[(k.acc >> kFxBits) * stride];
+                k.acc += k.step;
+                d[x] = px(v);
+            }
+        }
+    };
+    if (a >= 256)
+        run([](uint16_t v) { return v; });
+    else {
+        int k5 = alpha5(a);
+        run([&](uint16_t v) { return lerp565(g, v, k5); });
+    }
+}
+
+struct PinCols {
+    std::vector<int> src;
+    int x0, x1;
+    int64_t inv;
+};
+
+PinCols pin_cols(int w, int lw, fx scale, int cx, bool on)
+{
+    PinCols c{std::vector<int>((size_t)w), w, w, on ? ((int64_t)kOne << kFxBits) / scale : kOne};
+    if (!on)
+        return c;
+    for (int x = 0; x < w; x++) {
+        int sx = cx + (int)(((int64_t)(x - cx) * c.inv + kHalf) >> kFxBits);
+        c.src[(size_t)x] = sx >= 0 && sx < lw ? sx : -1;
+        if (c.src[(size_t)x] >= 0) {
+            c.x0 = std::min(c.x0, x);
+            c.x1 = x + 1;
+        }
+    }
+    return c;
+}
+
+void pin_mix_scaled_lambda(const S16& page, const S16& q, const S16& dst, int a, fx scale, int cx, int cy, bool motion)
+{
+    a = std::clamp(a, 0, 256);
+    bool on = a > 0 && scale > 0;
+    PinCols c = pin_cols(dst.w, q.w, scale, cx, on);
+    const int* src_x = c.src.data();
+    int x0 = c.x0, x1 = c.x1;
+    auto run = [&](auto px) {
+        for (int y = 0; y < dst.h; y++) {
+            const uint16_t* s = page.row(y);
+            uint16_t* d = dst.row(y);
+            int sy = on ? cy + (int)(((int64_t)(y - cy) * c.inv + kHalf) >> kFxBits) : -1;
+            if (sy < 0 || sy >= q.h) {
+                if (s != d)
+                    copy_px(d, s, dst.w);
+                continue;
+            }
+            const uint16_t* l = q.row(sy);
+            if (s != d) {
+                copy_px(d, s, x0);
+                copy_px(d + x1, s + x1, dst.w - x1);
+            }
+            pair_span(d, x0, x1, [&](int x) { return px(s[x], l[src_x[x]]); });
+        }
+    };
+    if (a >= 256)
+        run([](uint16_t, uint16_t v) { return v; });
+    else if (motion)
+        run([k = alpha5(a)](uint16_t p, uint16_t v) { return lerp565(p, v, k); });
+    else
+        run([a](uint16_t p, uint16_t v) { return pin_mix565(p, v, a); });
+}
+
+void pin_premul_lambda(const S16* under, const S16* over, int mix_a, const S16& layer, const uint8_t* alpha,
+                       const S16& dst, fx scale, int cx, int cy, int a, bool motion)
+{
+    a = std::clamp(a, 0, 256);
+    bool premul_on = a > 0 && scale > 0;
+    PinCols c = pin_cols(dst.w, layer.w, scale, cx, premul_on);
+    const int* src_x = c.src.data();
+    int x0 = c.x0, x1 = c.x1;
+    uint32_t ik[256];
+    for (int al = 0; al < 256; al++)
+        ik[al] = 256 - (uint32_t)((al + 1) * a >> 8);
+    auto run = [&](auto mx) {
+        for (int y = 0; y < dst.h; y++) {
+            uint16_t* row = dst.row(y);
+            const uint16_t* u = under ? under->row(y) : nullptr;
+            const uint16_t* o = under ? over->row(y) : nullptr;
+            int sy = premul_on ? cy + (int)(((int64_t)(y - cy) * c.inv + kHalf) >> kFxBits) : -1;
+            bool on = sy >= 0 && sy < layer.h;
+            int l0 = on ? x0 : dst.w, l1 = on ? x1 : dst.w;
+            if (u) {
+                for (int x = 0; x < l0; x++)
+                    row[x] = mx(u[x], o[x]);
+                for (int x = l1; x < dst.w; x++)
+                    row[x] = mx(u[x], o[x]);
+            }
+            if (!on)
+                continue;
+            const uint16_t* s = layer.row(sy);
+            const uint8_t* al = alpha + layer.index(0, sy);
+            for (int x = x0; x < x1; x++) {
+                uint16_t p = u ? mx(u[x], o[x]) : row[x];
+                int sc = src_x[x], m = al[sc];
+                if (m >= 255)
+                    row[x] = pin_mix565(p, s[sc], a);
+                else
+                    row[x] = m ? pin_premul565(p, s[sc], m, ik[m], (uint32_t)a) : p;
+            }
+        }
+    };
+    if (mix_a <= 0)
+        run([](uint16_t u, uint16_t) { return u; });
+    else if (mix_a >= 256)
+        run([](uint16_t, uint16_t o) { return o; });
+    else if (motion)
+        run([mk = alpha5(mix_a)](uint16_t u, uint16_t o) { return lerp565(u, o, mk); });
+    else
+        run([mix_a](uint16_t u, uint16_t o) { return pin_mix565(u, o, mix_a); });
+}
+
+void x2_forms()
+{
+    printf("x2: base (pinned one pixel loops) against the library (scrim and swivel two pixel stores, NP backdrop "
+           "alpha 255 fast path); eq = equal to base; err against pack(<X888, Rows>)\n");
+    In16 in;
+    Ref ref;
+    S16 a = in.a.surface(), b = in.b.surface(), kl = in.kl.surface(), pl = in.pl.surface(), o = in.out.surface();
+    S8 a8 = in.a8.surface(), b8 = in.b8.surface(), k8 = in.k8.surface(), p8 = in.p8.surface();
+    const uint8_t* mask = in.mask.data();
+    const uint8_t* alpha = in.alpha.data();
+    uint32_t bg = tok::color_bg;
+    int sheet = alpha256(tok::motion_sheetScrim);
+    int persp = px(tok::motion_perspective);
+    std::vector<uint16_t> want((size_t)kPx);
+    S16 w{want.data()};
+    auto pair = [&](const char* name, const std::function<void(const S16&)>& base,
+                    const std::function<void(const S16&)>& lib, const std::function<void(const S8&)>& ref8) {
+        char nm[96];
+        snprintf(nm, sizeof nm, "%s base", name);
+        bench(nm, kPx, [&] { base(o); });
+        snprintf(nm, sizeof nm, "%s lib", name);
+        bench(nm, kPx, [&] { lib(o); });
+        ref.check(nm, lib, ref8);
+        copy_px(want.data(), in.c.pix.data(), kPx);
+        copy_px(in.out.pix.data(), in.c.pix.data(), kPx);
+        base(w);
+        lib(o);
+        printf("%s lib eq %s\n", name, want == in.out.pix ? "yes" : "NO");
+    };
+    pair("scrim sheet motion", [&](const S16& d) { base_scrim5(a, d, bg, sheet); },
+         [&](const S16& d) { scrim(a, d, bg, sheet, true); }, [&](const S8& d) { scrim(a8, d, bg, sheet); });
+    {
+        int ph = kPortraitH / 2, top = kPortraitH - ph, dy = ph / 4;
+        Rect panel{0, top, kPortraitW, kPortraitH};
+        pair("t12 scrim_shifted motion",
+             [&](const S16& d) { pin_scrim_shifted_lambda(a, b, d, bg, sheet, panel, dy, 200); },
+             [&](const S16& d) { scrim_shifted(a, b, d, bg, sheet, panel, dy, 200, true); },
+             [&](const S8& d) { scrim_shifted(a8, b8, d, bg, sheet, panel, dy, 200); });
+        std::vector<WarpRow> rows(kPortraitW);
+        for (int ang : {30, 60})
+            for (int al : {256, 128}) {
+                turnstile_rows(fx_int(ang), 0, px(tok::motion_perspective), rows.data());
+                char wn[64];
+                snprintf(wn, sizeof wn, "warp %d deg a %d motion", ang, al);
+                pair(wn, [&](const S16& d) { pin_warp_lambda(a, d, rows.data(), bg, al); },
+                     [&](const S16& d) { warp(a, d, rows.data(), bg, al, true); },
+                     [&](const S8& d) { warp(a8, d, rows.data(), bg, al); });
+            }
+    }
+    std::vector<SwivelCol> cols(kPortraitH);
+    for (int ang : {30, 10}) {
+        swivel_cols(-fx_int(ang), px(tok::motion_swivelHingeY), persp, cols.data());
+        char nm[64];
+        snprintf(nm, sizeof nm, "swivel %d deg lambda pairs (c971d85)", ang);
+        bench(nm, kPx, [&] { pin_swivel_lambda(a, kl, mask, o, cols.data(), 0x000000, 128, 200); });
+        snprintf(nm, sizeof nm, "swivel %d deg base 128 a 200 motion", ang);
+        pair(nm, [&](const S16& d) { base_swivel5(a, kl, mask, d, cols.data(), 0x000000, 128, 200); },
+             [&](const S16& d) { swivel(a, kl, mask, d, cols.data(), 0x000000, 128, 200, true); },
+             [&](const S8& d) { swivel(a8, k8, d, cols.data(), 0x000000, 128, 200); });
+    }
+    int cx = fx_round(kPortraitW * tok::motion_nowPlayingOriginX);
+    int cy = fx_round(kPortraitH * tok::motion_nowPlayingOriginY);
+    std::vector<uint8_t> alr((size_t)kPx);
+    B16 plrb;
+    for (size_t i = 0; i < alr.size(); i++) {
+        int al = in.mask[i] ? 255 : 0;
+        if (rnd() % 20 == 0)
+            al = 1 + (int)(rnd() % 254);
+        alr[i] = (uint8_t)al;
+        uint32_t v = 0;
+        for (int sh : {16, 8, 0})
+            v |= (rnd() % (uint32_t)(al + 1)) << sh;
+        plrb.pix[i] = pack565(v);
+    }
+    B8 p8rb;
+    to8(plrb, p8rb);
+    S16 plr = plrb.surface();
+    S8 p8r = p8rb.surface();
+    for (fx sc : {(fx)58982, (fx)62259}) {
+        int pc = (int)(((int64_t)sc * 100 + kHalf) >> kFxBits);
+        for (int real : {0, 1})
+            for (int ma : {128, 101}) {
+                const S16& lay = real ? plr : pl;
+                const S8& lay8 = real ? p8r : p8;
+                const uint8_t* al = real ? alr.data() : alpha;
+                int la = ma == 101 ? 151 : 200;
+                char nm[80];
+                snprintf(nm, sizeof nm, "np backdrop 0.%02d mix %d a %d alpha %s motion", pc, ma, la,
+                         real ? "0/255 edges 1/20" : "random");
+                {
+                    char ln[96];
+                    snprintf(ln, sizeof ln, "%s lambda (8a2ffbc)", nm);
+                    bench(ln, kPx, [&] { pin_mpm_lambda(a, b, ma, lay, al, o, sc, cx, cy, la); });
+                }
+                pair(nm, [&](const S16& d) { base_mix_premul5(a, b, ma, lay, al, d, sc, cx, cy, la); },
+                     [&](const S16& d) { mix_scaled_premul(a, b, ma, lay, al, d, sc, cx, cy, la, true); },
+                     [&](const S8& d) { mix_scaled_premul(a8, b8, ma, lay8, al, d, sc, cx, cy, la); });
+            }
+    }
+    B16 qb;
+    B8 qb8;
+    bench("np precompose once (copy + premul a 256, real like alpha)", kPx, [&] {
+        copy_px(qb.pix.data(), in.a.pix.data(), kPx);
+        blend_scaled_premul(plr, alr.data(), qb.surface(), kOne, 0, 0, 256);
+    });
+    std::vector<uint16_t> qwant = qb.pix;
+    bench("np precompose_premul (real like alpha)", kPx,
+          [&] { precompose_premul(a, plr, alr.data(), qb.surface(), kScreen); });
+    printf("np precompose_premul equal to copy + premul %s\n", qwant == qb.pix ? "yes" : "NO");
+    bench("np precompose_premul 80 row band", kPx,
+          [&] { precompose_premul(a, plr, alr.data(), qb.surface(), Rect{0, 0, kPortraitW, 80}); });
+    to8(qb, qb8);
+    S16 q = qb.surface();
+    S8 q8 = qb8.surface();
+    for (fx sc : {(fx)58982, (fx)62259})
+        for (int wa : {200, 101}) {
+            int pc = (int)(((int64_t)sc * 100 + kHalf) >> kFxBits);
+            char nm[80];
+            snprintf(nm, sizeof nm, "np precomposed frame 0.%02d w %d motion", pc, wa);
+            pair(nm, [&](const S16& d) { pin_mix_scaled_lambda(b, q, d, wa, sc, cx, cy, true); },
+                 [&](const S16& d) { mix_scaled(b, q, d, wa, sc, cx, cy, true); },
+                 [&](const S8& d) { mix_scaled(b8, q8, d, wa, sc, cx, cy); });
+            snprintf(nm, sizeof nm, "np precomposed frame 0.%02d w %d settled", pc, wa);
+            pair(nm, [&](const S16& d) { pin_mix_scaled_lambda(b, q, d, wa, sc, cx, cy, false); },
+                 [&](const S16& d) { mix_scaled(b, q, d, wa, sc, cx, cy); },
+                 [&](const S8& d) { mix_scaled(b8, q8, d, wa, sc, cx, cy); });
+        }
+    {
+        fx sc = 58982;
+        pair("premul_impl blend_scaled_premul 0.90 a 200",
+             [&](const S16& d) { pin_premul_lambda(nullptr, nullptr, 0, plr, alr.data(), d, sc, cx, cy, 200, false); },
+             [&](const S16& d) { blend_scaled_premul(plr, alr.data(), d, sc, cx, cy, 200); },
+             [&](const S8& d) { blend_scaled_premul(p8r, alr.data(), d, sc, cx, cy, 200); });
+        pair("premul_impl blend_scaled_premul 1.00 a 256",
+             [&](const S16& d) { pin_premul_lambda(nullptr, nullptr, 0, plr, alr.data(), d, kOne, 0, 0, 256, false); },
+             [&](const S16& d) { blend_scaled_premul(plr, alr.data(), d, kOne, 0, 0, 256); },
+             [&](const S8& d) { blend_scaled_premul(p8r, alr.data(), d, kOne, 0, 0, 256); });
+        for (int ma : {0, 128, 256}) {
+            char nm[80];
+            snprintf(nm, sizeof nm, "premul_impl mix_scaled_premul 0.90 mix %d a 200 settled", ma);
+            pair(nm, [&](const S16& d) { pin_premul_lambda(&a, &b, ma, plr, alr.data(), d, sc, cx, cy, 200, false); },
+                 [&](const S16& d) { mix_scaled_premul(a, b, ma, plr, alr.data(), d, sc, cx, cy, 200); },
+                 [&](const S8& d) { mix_scaled_premul(a8, b8, ma, p8r, alr.data(), d, sc, cx, cy, 200); });
+        }
+    }
+}
+
+void np_fb()
+{
+    printf("npfb: scrim_scaled motion into RAM and into the hidden fb page (funeOS stopped), lib (two pixel stores) "
+           "against the one pixel p5 loop\n");
+    In16 in;
+    S16 a = in.a.surface(), kl = in.kl.surface(), o = in.out.surface();
+    std::vector<uint8_t> full(in.mask.size(), 255);
+    B16 kf;
+    kf.pix = in.c.pix;
+    for (uint16_t& p : kf.pix)
+        if (p == 0)
+            p = 0x0841;
+    S16 klf = kf.surface();
+    int cx = fx_round(kPortraitW * tok::motion_nowPlayingOriginX);
+    int cy = fx_round(kPortraitH * tok::motion_nowPlayingOriginY);
+    Fb f;
+#ifdef __mips__
+    bool fb = f.open16();
+#else
+    bool fb = false;
+#endif
+    S16 pg = fb ? f.surface(f.hidden) : o;
+    char nm[96];
+    for (fx sc : {(fx)58982, (fx)62259})
+        for (bool dense : {false, true}) {
+            const S16& lay = dense ? klf : kl;
+            const uint8_t* mk = dense ? full.data() : in.mask.data();
+            int pc = (int)(((int64_t)sc * 100 + kHalf) >> kFxBits);
+            const char* tag = dense ? "full" : "3/4";
+            for (int into = 0; into < (fb ? 2 : 1); into++) {
+                const S16& d = into ? pg : o;
+                const char* where = into ? "page" : "ram";
+                snprintf(nm, sizeof nm, "npfb lib 0.%02d mask %s into %s", pc, tag, where);
+                bench(nm, kPx, [&] { scrim_scaled(a, lay, mk, d, 0x000000, 101, sc, cx, cy, 0x000000, 151, true); });
+                snprintf(nm, sizeof nm, "npfb p5 one pixel 0.%02d mask %s into %s", pc, tag, where);
+                bench(nm, kPx, [&] { v_np<NpP5>(a, lay, mk, d, 0x000000, 101, sc, cx, cy, 151); });
+                snprintf(nm, sizeof nm, "npfb p5x2 bench 0.%02d mask %s into %s", pc, tag, where);
+                bench(nm, kPx, [&] { v_np2<NpP5>(a, lay, mk, d, 0x000000, 101, sc, cx, cy, 151); });
+            }
+        }
+    bench("npfb copy_px ram to ram", kPx, [&] { copy_px(o.px, a.px, kPx); });
+    if (fb) {
+        bench("npfb copy_px ram to page", kPx, [&] { copy_px(pg.px, a.px, kPx); });
+        bench("npfb fill_px page", kPx, [&] { fill_px(pg.px, (uint16_t)0x1234, kPx); });
+        bench("npfb 16 bit store loop into page", kPx, [&] {
+            volatile uint16_t* d = pg.px;
+            for (int i = 0; i < kPx; i++)
+                d[i] = (uint16_t)i;
+        });
+        bench("npfb 32 bit store loop into page", kPx, [&] {
+            volatile uint32_t* d = (volatile uint32_t*)pg.px;
+            for (int i = 0; i < kPx / 2; i++)
+                d[i] = (uint32_t)i;
+        });
+    }
+}
+
+template <class T> T* page_alloc(size_t n)
+{
+    void* p = mmap(nullptr, (n * sizeof(T) + 4095) & ~(size_t)4095, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS,
+                   -1, 0);
+    return p == MAP_FAILED ? nullptr : (T*)p;
+}
+
+void np_align()
+{
+    printf("npalign: scrim_scaled motion with page, layer, mask and dst each in its own page aligned mapping (as the "
+           "app's layer buffers) against the same data in heap buffers\\n");
+    In16 in;
+    std::vector<uint8_t> full(in.mask.size(), 255);
+    B16 kf;
+    kf.pix = in.c.pix;
+    for (uint16_t& p : kf.pix)
+        if (p == 0)
+            p = 0x0841;
+    uint16_t* pa = page_alloc<uint16_t>((size_t)kPx);
+    uint16_t* la = page_alloc<uint16_t>((size_t)kPx);
+    uint16_t* da = page_alloc<uint16_t>((size_t)kPx);
+    uint8_t* ma = page_alloc<uint8_t>((size_t)kPx);
+    if (!pa || !la || !da || !ma) {
+        printf("npalign: mmap failed\\n");
+        return;
+    }
+    printf("npalign: page %p layer %p dst %p mask %p\\n", (void*)pa, (void*)la, (void*)da, (void*)ma);
+    int cx = fx_round(kPortraitW * tok::motion_nowPlayingOriginX);
+    int cy = fx_round(kPortraitH * tok::motion_nowPlayingOriginY);
+    S16 ah{pa}, lh{la}, dh{da};
+    char nm[96];
+    for (bool dense : {false, true}) {
+        B16& lsrc = dense ? kf : in.kl;
+        const uint8_t* msrc = dense ? full.data() : in.mask.data();
+        memcpy(pa, in.a.pix.data(), (size_t)kPx * 2);
+        memcpy(la, lsrc.pix.data(), (size_t)kPx * 2);
+        memcpy(ma, msrc, (size_t)kPx);
+        S16 lay = lsrc.surface();
+        const char* tag = dense ? "full" : "3/4";
+        for (fx sc : {(fx)58982, (fx)62259}) {
+            int pc = (int)(((int64_t)sc * 100 + kHalf) >> kFxBits);
+            snprintf(nm, sizeof nm, "npalign lib 0.%02d mask %s heap", pc, tag);
+            bench(nm, kPx, [&] {
+                scrim_scaled(in.a.surface(), lay, msrc, in.out.surface(), 0x000000, 101, sc, cx, cy, 0x000000, 151,
+                             true);
+            });
+            snprintf(nm, sizeof nm, "npalign lib 0.%02d mask %s aligned", pc, tag);
+            bench(nm, kPx, [&] { scrim_scaled(ah, lh, ma, dh, 0x000000, 101, sc, cx, cy, 0x000000, 151, true); });
+            snprintf(nm, sizeof nm, "npalign p5 one pixel 0.%02d mask %s aligned", pc, tag);
+            bench(nm, kPx, [&] { v_np<NpP5>(ah, lh, ma, dh, 0x000000, 101, sc, cx, cy, 151); });
+        }
+    }
+}
+
+bool load_raw(const std::string& path, void* out, size_t n)
+{
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f)
+        return false;
+    size_t got = fread(out, 1, n, f);
+    fclose(f);
+    return got == n;
+}
+
+int info_int(const std::string& path, const char* key, int def)
+{
+    FILE* f = fopen(path.c_str(), "r");
+    if (!f)
+        return def;
+    char line[128];
+    int v = def;
+    size_t k = strlen(key);
+    while (fgets(line, sizeof line, f))
+        if (!strncmp(line, key, k) && line[k] == '=')
+            v = atoi(line + k + 1);
+    fclose(f);
+    return v;
+}
+
+void np_real(const char* dir)
+{
+    std::string d = dir;
+    B16 page, layer, bd, o, want;
+    std::vector<uint8_t> mask((size_t)kPx), alpha((size_t)kPx);
+    size_t bytes = (size_t)kPx * 2;
+    if (!load_raw(d + "/page.raw", page.pix.data(), bytes) || !load_raw(d + "/layer.raw", layer.pix.data(), bytes)) {
+        printf("npreal: %s: no page.raw or layer.raw\n", dir);
+        return;
+    }
+    bool has_mask = load_raw(d + "/layer.mask", mask.data(), mask.size());
+    bool has_alpha = load_raw(d + "/alpha.raw", alpha.data(), alpha.size());
+    bool has_bd = load_raw(d + "/backdrop.raw", bd.pix.data(), bytes);
+    int cx = info_int(d + "/info.txt", "cx", kPortraitW * 2 / 5), cy = info_int(d + "/info.txt", "cy", kPortraitH / 2);
+    std::vector<uint8_t> hard = mask;
+    for (uint8_t& v : hard)
+        v = v ? 255 : 0;
+    size_t n0 = 0, n255 = 0, part = 0;
+    for (uint8_t v : has_bd && has_alpha ? alpha : mask)
+        (v == 0 ? n0 : v == 255 ? n255 : part)++;
+    printf("npreal %s: mask %d alpha %d backdrop %d cx %d cy %d, %s 0 %zu 255 %zu partial %zu\n", dir, has_mask,
+           has_alpha, has_bd, cx, cy, has_bd ? "alpha" : "mask", n0, n255, part);
+    S16 ps = page.surface(), ls = layer.surface(), bs = bd.surface(), os = o.surface(), ws = want.surface();
+    Fb f;
+#ifdef __mips__
+    bool fb = f.open16();
+#else
+    bool fb = false;
+#endif
+    S16 pg = fb ? f.surface(f.hidden) : os;
+    struct Pt {
+        fx scale;
+        int sa, la;
+    };
+    const Pt pts[] = {{58982, 40, 8},    {59600, 128, 40},  {60900, 230, 110}, {62900, 250, 190},
+                      {64900, 255, 245}, {64900, 256, 223}, {60900, 0, 120}};
+    char nm[128];
+    for (const Pt& p : pts)
+        for (int into = 0; into < (fb ? 2 : 1); into++) {
+            const S16& dst = into ? pg : os;
+            const char* where = into ? "page" : "ram";
+            int pc = (int)(((int64_t)p.scale * 1000 + kHalf) >> kFxBits);
+            if (!has_bd && has_mask) {
+                snprintf(nm, sizeof nm, "npreal lib scale %d s %d a %d into %s", pc, p.sa, p.la, where);
+                bench(nm, kPx, [&] {
+                    scrim_scaled(ps, ls, mask.data(), dst, tok::color_bg, p.sa, p.scale, cx, cy, tok::color_bg, p.la,
+                                 true);
+                });
+                snprintf(nm, sizeof nm, "npreal lib edges as 255 scale %d s %d a %d into %s", pc, p.sa, p.la, where);
+                bench(nm, kPx, [&] {
+                    scrim_scaled(ps, ls, hard.data(), dst, tok::color_bg, p.sa, p.scale, cx, cy, tok::color_bg, p.la,
+                                 true);
+                });
+                snprintf(nm, sizeof nm, "npreal p5 spans scale %d s %d a %d into %s", pc, p.sa, p.la, where);
+                bench(nm, kPx,
+                      [&] { v_npspan(ps, ls, mask.data(), dst, tok::color_bg, p.sa, p.scale, cx, cy, p.la); });
+                snprintf(nm, sizeof nm, "npreal p5x2 scale %d s %d a %d into %s", pc, p.sa, p.la, where);
+                bench(nm, kPx,
+                      [&] { v_np2<NpP5>(ps, ls, mask.data(), dst, tok::color_bg, p.sa, p.scale, cx, cy, p.la); });
+                snprintf(nm, sizeof nm, "npreal p5 one pixel scale %d s %d a %d into %s", pc, p.sa, p.la, where);
+                bench(nm, kPx,
+                      [&] { v_np<NpP5>(ps, ls, mask.data(), dst, tok::color_bg, p.sa, p.scale, cx, cy, p.la); });
+            }
+            if (!has_bd && has_mask && !into) {
+                v_npspan(ps, ls, mask.data(), ws, tok::color_bg, p.sa, p.scale, cx, cy, p.la);
+                v_np<NpP5>(ps, ls, mask.data(), os, tok::color_bg, p.sa, p.scale, cx, cy, p.la);
+                printf("npreal p5 spans equal to p5 one pixel %s\n", want.pix == o.pix ? "yes" : "NO");
+                scrim_scaled(ps, ls, mask.data(), os, tok::color_bg, p.sa, p.scale, cx, cy, tok::color_bg, p.la, true);
+                printf("npreal lib equal to p5 spans %s\n", want.pix == o.pix ? "yes (no edge pixels differ)"
+                                                                                  : "no (edge pixels take scrim_edge)");
+            }
+            if (has_bd && has_alpha) {
+                snprintf(nm, sizeof nm, "npreal backdrop lib scale %d s %d a %d into %s", pc, p.sa, p.la, where);
+                bench(nm, kPx, [&] {
+                    mix_scaled_premul(bs, ps, 256 - p.sa, ls, alpha.data(), dst, p.scale, cx, cy, p.la, true);
+                });
+                snprintf(nm, sizeof nm, "npreal backdrop base scale %d s %d a %d into %s", pc, p.sa, p.la, where);
+                bench(nm, kPx,
+                      [&] { base_mix_premul5(bs, ps, 256 - p.sa, ls, alpha.data(), dst, p.scale, cx, cy, p.la); });
+                precompose_premul(bs, ls, alpha.data(), ws, kScreen);
+                snprintf(nm, sizeof nm, "npreal precomposed frame scale %d s %d into %s", pc, p.sa, where);
+                bench(nm, kPx, [&] { mix_scaled(ps, ws, dst, p.sa, p.scale, cx, cy, true); });
+            }
+        }
+    if (has_bd && has_alpha)
+        bench("npreal precompose_premul", kPx, [&] { precompose_premul(bs, ls, alpha.data(), ws, kScreen); });
 }
 
 int main(int argc, char** argv)
 {
     bool fb = true, x32 = true, coh = true;
     for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "npreal") && i + 1 < argc) {
+            printf("gfxbench npreal %dx%d, %d px\n", kPortraitW, kPortraitH, kPx);
+            cpu_clock();
+            for (int k = i + 1; k < argc; k++)
+                np_real(argv[k]);
+            return 0;
+        }
+        if (!strcmp(argv[i], "npalign")) {
+            printf("gfxbench npalign %dx%d, %d px\n", kPortraitW, kPortraitH, kPx);
+            cpu_clock();
+            np_align();
+            return 0;
+        }
+        if (!strcmp(argv[i], "npfb")) {
+            printf("gfxbench npfb %dx%d, %d px\n", kPortraitW, kPortraitH, kPx);
+            cpu_clock();
+            np_fb();
+            return 0;
+        }
+        if (!strcmp(argv[i], "x2")) {
+            printf("gfxbench x2 %dx%d, %d px\n", kPortraitW, kPortraitH, kPx);
+            cpu_clock();
+            x2_forms();
+            return 0;
+        }
+        if (!strcmp(argv[i], "np")) {
+            printf("gfxbench np %dx%d, %d px\n", kPortraitW, kPortraitH, kPx);
+            cpu_clock();
+            np_forms();
+            return 0;
+        }
         if (!strcmp(argv[i], "perf")) {
             printf("gfxbench perf %dx%d, %d px\n", kPortraitW, kPortraitH, kPx);
             clock_costs();

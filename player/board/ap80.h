@@ -46,6 +46,7 @@ constexpr int kNosFilter = -1;
 constexpr bool kHasDre = false;
 constexpr const char* kCtlFullScale = "";
 constexpr bool kHasFullScale = false;
+constexpr bool kNpMoveFast = false;
 constexpr bool kHasNav = true;
 constexpr bool kHasSize = false;
 constexpr bool kHasWifi = false;

@@ -79,6 +79,7 @@ Captured on the AP80.
   Check card. Other damage keeps the card read only: repair it on a computer (USB STORAGE)
 - A read only card shows CARD READ ONLY
 - Sleep timer, idle shutdown
+- Power off shows POWERING OFF until the power is cut
 - Charge limit: charging stops at 4.20 V (TempoTec V1, HiBy R1). Settings > Power > Charge limit
 - Status clock, 24 or 12 hour, battery percent and volume. Settings > Display
 - Status LED by stream rate, codec and charging (TempoTec V1, HiBy R1). Settings > Display > LED

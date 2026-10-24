@@ -385,6 +385,10 @@ public:
     void tick(int64_t now);
     int64_t wake_at() const;
     bool screen_on() const { return !off_; }
+    void enter_power_off(bool update, int64_t now);
+    bool power_shown() const { return po_; }
+    bool power_update() const { return po_update_; }
+    void render_power(Canvas& c);
     bool restart_wanted() const { return restart_; }
     void set_idle_hold(bool on) { idle_hold_ = on; }
     int64_t idle_start() const { return std::max(idle_from_, last_input_); }
@@ -536,6 +540,7 @@ private:
     void apply_clock(int64_t now);
     bool open_leave(UsbLeave why, int64_t now);
     void show_note(SdNote n, int64_t now);
+    void render_form(Canvas& c, const char* header, const char* line);
     void render_storage(Canvas& c, bool hide_focus);
     std::string mount_line() const;
     std::string mount_step() const;
@@ -554,6 +559,8 @@ private:
     bool card_queue_ok() const;
     void storage_event(const Event& e, int64_t now);
     void power_off_item(int64_t now);
+    void power_sync(int64_t now);
+    void leave_power_off();
     void power_tick(int64_t now);
     void auto_power_off(const char* why);
     static int hold_bit(Ev k);
@@ -1024,6 +1031,8 @@ private:
     bool usb_pending_ = false, update_pending_ = false, storage_ = false, storage_down_ = false, format_mounted_ = false;
     bool check_play_ = false;
     StoreForm storage_form_ = StoreForm::Usb;
+    bool po_ = false, po_update_ = false;
+    std::vector<SysEvent> po_held_, po_queue_;
     std::string format_card_;
     PrefStore* prefs_ = nullptr;
     Prefs local_prefs_;

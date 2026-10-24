@@ -56,6 +56,7 @@
 #include "../ui/player.h"
 #include "../ui/size.h"
 #include "../ui/tiles.h"
+#include "powerdown.h"
 #include "readers.h"
 #include "slidecases.h"
 #include "stats.h"
@@ -283,8 +284,18 @@ struct ShotSys : SysLink {
     bool dock_file() const override { return false; }
     bool set_usb_mode(UsbMode) override { return true; }
     void set_usb_feedback(bool) override {}
-    PowerOff power_off(bool confirmed) override { return confirmed || !exp ? PowerOff::Started : PowerOff::NeedConfirm; }
+    PowerOff power_off(bool confirmed) override
+    {
+        PowerOff r = confirmed || !exp ? PowerOff::Started : PowerOff::NeedConfirm;
+        if (live && r == PowerOff::Started)
+            (exp ? pending : wanted) = true;
+        return r;
+    }
     void power_off_now() override {}
+    bool power_pending() const override { return pending; }
+    bool poweroff_wanted() const override { return wanted; }
+    bool recovery_wanted() const override { return recovery; }
+    bool live = false, pending = false, wanted = false, recovery = false;
     int battery() const override { return 72; }
     bool charging() const override { return false; }
     bool battery_ok() const override { return true; }
@@ -1385,10 +1396,43 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                 }});
         }
     } else if (kind == "usbdialog" || kind == "storage" || kind == "note" || kind == "lowbatt" || kind == "powerusb" ||
-               kind == "mount") {
+               kind == "mount" || kind == "poweroff") {
         app.set_sys(&shot_sys);
         int ms = num(1, 500);
-        if (kind == "mount") {
+        if (kind == "poweroff") {
+            std::string how = f.size() > 2 ? f[2] : "off";
+            shot_sys.live = true;
+            if (how == "update" || how == "battery") {
+                acts.push_back({1000, [&, how](int) {
+                                    shot_sys.recovery = how == "update";
+                                    shot_sys.wanted = true;
+                                }});
+                end = 1000 + ms;
+            } else {
+                bool usb = how == "wait" || how == "abandon";
+                int at = 1000;
+                if (usb) {
+                    acts.push_back({1000, [&](int) { shot_sys.exp = true; }});
+                    at = 1800;
+                }
+                key(at, Ev::PowerHold);
+                at = knob(at + 600, 2);
+                key(at, Ev::KnobSelect);
+                if (usb) {
+                    key(at + 600, Ev::KnobCcw);
+                    key(at + 700, Ev::KnobSelect);
+                    at += 700;
+                }
+                if (how == "abandon") {
+                    acts.push_back({at + 300, [&](int t) {
+                                        shot_sys.pending = false;
+                                        app.sys_event({SysEvent::Toast, SdNote::EjectFirst}, t);
+                                    }});
+                    at += 300;
+                }
+                end = at + ms;
+            }
+        } else if (kind == "mount") {
             std::string how = f.size() > 2 ? f[2] : "wait";
             bool vol = how.size() > 4 && how.compare(how.size() - 4, 4, "+vol") == 0;
             if (vol)
@@ -3650,7 +3694,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         end = at + num(1, 500);
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N[:play]|:play]], hub:MS:empty:PIVOT, "
-                        "usbdialog:MS, storage:MS[:leave|poweroff], note:MS:N, lowbatt:MS, powerusb:MS, "
+                        "usbdialog:MS, storage:MS[:leave|poweroff], poweroff:MS[:off|update|battery|wait|abandon], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N]|scrobble|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
@@ -4313,12 +4357,26 @@ int main(int argc, char** argv)
     bool armed = false, first = true, running = true, want_frame = false;
     std::vector<Event> evs;
     bool powered_off = false;
+    struct MainPanel : PowerPanel {
+        Presenter& p;
+        Backlight& light;
+        Stats& st;
+        MainPanel(Presenter& pr, Backlight& l, Stats& s) : p(pr), light(l), st(s) {}
+        void light_on() override { light.on(); }
+        void light_off() override { light.off(); }
+        void sleep(bool on) override { p.sleep(on); }
+        void stop() override
+        {
+            p.stop();
+            PanDone pd;
+            while (p.take_done(pd))
+                st.done(pd);
+        }
+    } panel(p, light, st);
+    PresenterScreen screen(p);
+    PowerDown pdown(mk, screen, panel);
     auto power_off = [&]() {
         printf("funeos: power off\n");
-        if (sys->recovery_wanted())
-            mk.recovery();
-        else
-            mk.poweroff();
         p.flush();
         player.pause();
         player.save_now();
@@ -4340,6 +4398,7 @@ int main(int argc, char** argv)
         mk.stop();
         sync();
         sys->sd().power_release(3000, sys->power_repair());
+        pdown.done();
         powered_off = true;
     };
     auto arm = [&](int64_t now) {
@@ -4671,8 +4730,10 @@ int main(int argc, char** argv)
             while (sys->take(se))
                 app.sys_event(se, nms);
             if (sys->poweroff_wanted()) {
+                pdown.enter(app, sys->recovery_wanted(), nms, lit, light_at);
                 power_off();
                 running = false;
+                break;
             }
         }
         if (app.battery_due(nms))
@@ -4687,7 +4748,7 @@ int main(int argc, char** argv)
         ls.usb_live = uac.live();
         ls.usb_rate = uac.rate();
         led.show(led_id(ls));
-        if (sleep_run && running && !powered_off) {
+        if (sleep_run && running && !powered_off && !app.power_shown()) {
             if (nms >= sleep_flag_at) {
                 sf.flag = access(sleep_flag.c_str(), F_OK) == 0;
                 sleep_flag_at = nms + 5000;
@@ -4728,7 +4789,7 @@ int main(int argc, char** argv)
                     sleep_menu = false;
             }
         }
-        if (running && !powered_off && app.restart_wanted()) {
+        if (running && !powered_off && !app.power_shown() && app.restart_wanted()) {
             mk.restart();
             running = false;
         }
@@ -4786,14 +4847,7 @@ int main(int argc, char** argv)
         close(link_dev);
         unlink((dirs.run + "/funeos-link.sock").c_str());
     }
-    if (!lit)
-        p.sleep(false);
-    p.stop();
-    PanDone pd;
-    while (p.take_done(pd))
-        st.done(pd);
-    if (!lit || light_at >= 0)
-        light.on();
+    pdown.exit(powered_off, lit, light_at);
     led.close(0);
     st.print(p, rss_kb(), anon_kb());
     if (!powered_off) {

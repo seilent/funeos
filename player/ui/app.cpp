@@ -15,6 +15,7 @@
 #include "../lib/tags.h"
 #include "../lib/util.h"
 #include "accent.h"
+#include "busydots.h"
 #include "rowdesc.h"
 #include "size.h"
 
@@ -29,25 +30,12 @@ constexpr int64_t kSleepFadeMs = 500;
 constexpr int64_t kIdleWarnMs = 60000;
 constexpr int64_t kDeleteRescanMs = 2000;
 constexpr int kVolUpPivot = -1;
-constexpr int kDots = 5;
 constexpr const char* kOsName = "fune";
-constexpr int64_t kDotsLoopMs = 4400, kDotsStaggerMs = 200, kDotsEndMs = 2500, kDotsFrameMs = 33;
-constexpr fx kDotSize = 2 << kFxBits;
 
 int vol_dir(Ev k)
 {
     bool up = k == Ev::VolUp || (k == Ev::KnobCw && board::kCwLouder) || (k == Ev::KnobCcw && !board::kCwLouder);
     return up ? 1 : -1;
-}
-
-double dots_at(int64_t ms)
-{
-    auto in = [](double t) { return (std::exp(t) - 1) / (std::exp(1.0) - 1); };
-    if (ms < 500)
-        return 0.1 + 33.0 * (1 - in(1 - ms / 500.0));
-    if (ms < 2000)
-        return 33.1 + 33.0 * (ms - 500) / 1500.0;
-    return 66.1 + 34.0 * in((ms - 2000) / 500.0);
 }
 
 std::string lower(std::string s)
@@ -1460,6 +1448,10 @@ void App::snapshot_page(int64_t now, bool hide_focus, bool chrome)
         ensure_sprites(now);
     fonts_.begin_frame(-1);
     Canvas c(layer_[0].surface());
+    if (po_) {
+        render_power(c);
+        return;
+    }
     if (kbd_.active()) {
         kbd_.render(c, fonts_, hide_focus);
         return;
@@ -1574,6 +1566,45 @@ void App::power_off_item(int64_t now)
         open_leave(UsbLeave::PowerOff, now);
     else if (r == PowerOff::Refused && sys_->formatting())
         toast_.show(now, "formatting", "");
+}
+
+void App::enter_power_off(bool update, int64_t now)
+{
+    po_update_ = update;
+    if (po_)
+        return;
+    now_ = now;
+    kbd_.close();
+    close_value_sheet(true, true, now);
+    close_row_sheet(true, now);
+    row_return_ = {};
+    if (over_ == Over::PullDown)
+        pull_.dismiss();
+    over_ = Over::None;
+    over_moving_ = over_closing_ = false;
+    saver_.land();
+    cancel_touch();
+    po_ = true;
+    full_redraw();
+}
+
+void App::leave_power_off()
+{
+    po_ = false;
+    if (over_ == Over::Volume)
+        over_ = Over::None;
+    full_redraw();
+    po_queue_.insert(po_queue_.end(), po_held_.begin(), po_held_.end());
+    po_held_.clear();
+}
+
+void App::power_sync(int64_t now)
+{
+    bool want = sys_ && (sys_->power_pending() || sys_->poweroff_wanted());
+    if (want && !po_)
+        enter_power_off(sys_->recovery_wanted(), now);
+    else if (!want && po_)
+        leave_power_off();
 }
 
 void App::open_eq_delete(int64_t now)
@@ -1748,7 +1779,8 @@ void App::dialog_accept(int64_t now)
     } else if (item == "leave storage") {
         if (sys_) {
             if (leave_why_ == UsbLeave::PowerOff) {
-                sys_->power_off(true);
+                if (sys_->power_off(true) == PowerOff::Refused)
+                    show_note(SdNote::ExportFailed, now);
             } else if (sys_->leave_storage(leave_why_)) {
                 if (leave_why_ == UsbLeave::Audio) {
                     pending_usb_dac_ = true;
@@ -1793,6 +1825,11 @@ void App::show_note(SdNote n, int64_t now)
 void App::sys_event(const SysEvent& e, int64_t now)
 {
     now_ = now;
+    power_sync(now);
+    if (po_ && (e.type == SysEvent::Toast || e.type == SysEvent::LowBattery || e.type == SysEvent::UpdateFailed)) {
+        po_held_.push_back(e);
+        return;
+    }
     switch (e.type) {
     case SysEvent::Toast:
         if (e.note == SdNote::Formatted) {
@@ -1892,7 +1929,7 @@ const Playlist* App::shown_list(const std::string& source) const
 
 bool App::saver_armed() const
 {
-    return player_ && (player_->playing() || phone_.active) && prefs().saver_s > 0 && !off_ && over_ == Over::None && page_settled() &&
+    return player_ && (player_->playing() || phone_.active) && prefs().saver_s > 0 && !off_ && !po_ && over_ == Over::None && page_settled() &&
            !storage_ && !saver_.visible(now_) && !kbd_.active() && !lyrics_hold();
 }
 
@@ -3209,30 +3246,39 @@ void App::apply_clock(int64_t now)
     settings_.set_info(settings_info(), now);
 }
 
-void App::render_storage(Canvas& c, bool hide_focus)
+void App::render_form(Canvas& c, const char* header, const char* line)
 {
     c.set_clip(kScreen);
     c.vgradient(kScreen, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
     Rect band{0, 0, kPortraitW, px(tok::headerBand)};
     c.set_clip(band);
+    fonts_.draw(c, role::hubHeader.style(), header, to64(tok::hubEdge), px(tok::headerXHeightBottom), kWhite,
+                alpha256(role::hubHeader.alpha));
+    c.set_clip(kScreen);
+    fonts_.draw(c, role::listCount.style(), line, to64(tok::hubEdge), px(tok::queueCountBaseline), kWhite,
+                alpha256(role::listCount.alpha));
+}
+
+void App::render_power(Canvas& c)
+{
+    render_form(c, po_update_ ? "update" : "power", po_update_ ? "starting update" : "powering off");
+}
+
+void App::render_storage(Canvas& c, bool hide_focus)
+{
     bool card = storage_form_ == StoreForm::Formatting || storage_form_ == StoreForm::WorkingCard ||
                 storage_form_ == StoreForm::Mounting;
-    fonts_.draw(c, role::hubHeader.style(), card ? "card" : "usb", to64(tok::hubEdge), px(tok::headerXHeightBottom),
-                kWhite, alpha256(role::hubHeader.alpha));
-    c.set_clip(kScreen);
+    std::string line = storage_form_ == StoreForm::Mounting     ? mount_line()
+                       : storage_form_ == StoreForm::Usb        ? "the host has the card"
+                       : storage_form_ == StoreForm::Formatting ? "formatting"
+                                                                : "working";
+    render_form(c, card ? "card" : "usb", line.c_str());
     if (storage_form_ == StoreForm::Mounting) {
-        fonts_.draw(c, role::listCount.style(), mount_line().c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline),
-                    kWhite, alpha256(role::listCount.alpha));
         draw_mount_band(c, now_);
         return;
     }
-    if (storage_form_ != StoreForm::Usb) {
-        fonts_.draw(c, role::listCount.style(), storage_form_ == StoreForm::Formatting ? "formatting" : "working",
-                    to64(tok::hubEdge), px(tok::queueCountBaseline), kWhite, alpha256(role::listCount.alpha));
+    if (storage_form_ != StoreForm::Usb)
         return;
-    }
-    fonts_.draw(c, role::listCount.style(), "the host has the card", to64(tok::hubEdge), px(tok::queueCountBaseline),
-                kWhite, alpha256(role::listCount.alpha));
     TextStyle is = sz().settingsItem.style();
     int top = px(tok::contentTop), pitch = px(sz().settingsPitch);
     int base = top + (pitch - fonts_.ascent(is.px) - fonts_.descent(is.px)) / 2 + fonts_.ascent(is.px);
@@ -3282,10 +3328,8 @@ Rect App::mount_text_box() const
 void App::draw_mount_band(Canvas& c, int64_t now)
 {
     Rect bar = mount_bar(), box = mount_text_box();
-    for (const Rect& r : {bar, box}) {
-        c.set_clip(r);
-        c.vgradient(kScreen, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
-    }
+    for (const Rect& r : {bar, box})
+        busy_surface(c, r, accent());
     c.set_clip(bar);
     int fill = mount_fill();
     if (fill >= 0) {
@@ -3295,16 +3339,8 @@ void App::draw_mount_band(Canvas& c, int64_t now)
     } else {
         if (mount_t0_ < 0)
             mount_t0_ = now;
-        int64_t t = (now - mount_t0_) % kDotsLoopMs;
-        int w = bar.x1 - bar.x0, dot = px(kDotSize);
-        for (int i = 0; i < kDots; i++) {
-            int64_t lt = t - i * kDotsStaggerMs;
-            if (lt < 0 || lt >= kDotsEndMs)
-                continue;
-            int x = bar.x0 + (int)(dots_at(lt) * w / 100.0);
-            c.fill({x, bar.y0, x + dot, bar.y0 + dot}, accent());
-        }
-        mount_next_ = now + kDotsFrameMs;
+        busy_dots(c, bar, accent(), now - mount_t0_);
+        mount_next_ = now + kBusyFrameMs;
     }
     mount_fill_drawn_ = fill;
     if (mount_text_due(now)) {
@@ -5230,6 +5266,17 @@ void App::mode_leave(int64_t now)
 
 void App::event(const Event& e, int64_t now)
 {
+    if (po_) {
+        now_ = now;
+        bool step = e.kind == Ev::VolUp || e.kind == Ev::VolDown ||
+                    (over_ == Over::Volume && (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw));
+        bool side = board::kPrevNextVol && (e.kind == Ev::Prev || e.kind == Ev::Next);
+        if (player_ && step)
+            player_->step_volume(vol_dir(e.kind), now);
+        if (player_ && (step || side))
+            open_volume(now);
+        return;
+    }
     if (e.kind == Ev::SelectDown || e.kind == Ev::SelectUp) {
         now_ = now;
         select_edge(e.kind == Ev::SelectDown, now);
@@ -6017,6 +6064,12 @@ void App::wifi_model(const WifiModel& m, int64_t now)
 void App::tick(int64_t now)
 {
     now_ = now;
+    power_sync(now);
+    if (!po_ && !po_queue_.empty() && !toast_.visible(now)) {
+        SysEvent e = po_queue_.front();
+        po_queue_.erase(po_queue_.begin());
+        sys_event(e, now);
+    }
     stream_tick(now);
     if (pending_ && library_due(now)) {
         if (run_waits())
@@ -6227,7 +6280,7 @@ void App::tick(int64_t now)
         status_volume_ = prefs().status_volume && player_ && over_ != Over::Volume ? player_->percent() : -1;
     }
     int64_t off_ms = (int64_t)prefs().screen_off_s * 1000;
-    if (!off_ && off_ms > 0 && now - last_input_ >= off_ms && !lyrics_hold())
+    if (!off_ && !po_ && off_ms > 0 && now - last_input_ >= off_ms && !lyrics_hold())
         screen_off(now);
     if (phase_ == Phase::Page && top() == PageId::Settings)
         settings_.set_info(settings_info(), now);
@@ -6277,7 +6330,7 @@ int64_t App::wake_at() const
         take(seek_next_);
     if (nav_rep_ && !off_)
         take(nav_rep_at_);
-    if (!off_ && prefs().screen_off_s > 0 && !lyrics_hold())
+    if (!off_ && !po_ && prefs().screen_off_s > 0 && !lyrics_hold())
         take(last_input_ + (int64_t)prefs().screen_off_s * 1000);
     if (saver_armed())
         take(last_input_ + (int64_t)prefs().saver_s * 1000);
@@ -6547,7 +6600,7 @@ void App::track_text(std::string& artist, std::string& title) const
 
 void App::open_volume(int64_t now)
 {
-    if (!player_ || (over_ != Over::None && over_ != Over::Volume) || !page_settled())
+    if (!player_ || (over_ != Over::None && over_ != Over::Volume) || (!page_settled() && !po_))
         return;
     std::string artist, title;
     track_text(artist, title);
@@ -6946,6 +6999,10 @@ bool App::animating() const
 {
     if (off_)
         return black_pending_;
+    if (po_ && over_ == Over::Volume)
+        return over_dirty_ || vol_.moving(now_) || !vol_.visible(now_);
+    if (po_)
+        return page_full_;
     if (pending_home_ && phase_ == Phase::Home && !pan_moving_ && over_ == Over::None && !storage_)
         return true;
     if (over_ == Over::Volume)
@@ -7539,6 +7596,19 @@ void App::frame(int64_t now, Presenter& p)
             c.fill(kScreen, tok::color_black);
             p.present(kScreen);
             black_pending_ = false;
+        }
+        return;
+    }
+    if (po_) {
+        if (over_ == Over::Volume) {
+            draw_overlay(now, p);
+            return;
+        }
+        if (page_full_) {
+            Canvas c(p.draw_target());
+            render_power(c);
+            page_full_ = full_ = front_dirty_ = false;
+            p.present(kScreen);
         }
         return;
     }

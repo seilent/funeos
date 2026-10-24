@@ -36,6 +36,9 @@ public:
     virtual void set_charge_limit(bool on) { (void)on; }
     virtual PowerOff power_off(bool confirmed) = 0;
     virtual void power_off_now() = 0;
+    virtual bool power_pending() const { return false; }
+    virtual bool poweroff_wanted() const { return false; }
+    virtual bool recovery_wanted() const { return false; }
     virtual int battery() const = 0;
     virtual bool charging() const = 0;
     virtual bool battery_ok() const = 0;
@@ -77,6 +80,9 @@ public:
     void set_charge_limit(bool on) override { s_.set_charge_limit(on); }
     PowerOff power_off(bool confirmed) override { return s_.power_off(confirmed); }
     void power_off_now() override { s_.power_off_now(false); }
+    bool power_pending() const override { return s_.power_pending(); }
+    bool poweroff_wanted() const override { return s_.poweroff_wanted(); }
+    bool recovery_wanted() const override { return s_.recovery_wanted(); }
     int battery() const override { return s_.battery_capacity(); }
     bool charging() const override { return s_.charging(); }
     bool battery_ok() const override { return s_.battery_ok(); }

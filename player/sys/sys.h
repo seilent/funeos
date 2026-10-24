@@ -147,6 +147,7 @@ public:
     PowerOff power_off(bool confirmed);
     void power_off_now(bool battery);
     bool poweroff_wanted() const { return poweroff_; }
+    bool power_pending() const { return power_wait_; }
     bool update_check();
     bool update_checking() const { return upt_.running(); }
     bool update_busy() const { return upt_.busy(); }

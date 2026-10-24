@@ -31,6 +31,7 @@ class SvcVerifier {
 public:
     virtual ~SvcVerifier() {}
     virtual bool open(const std::string& id, SvcVerified& out, std::string& why) = 0;
+    virtual void clean() {}
 };
 
 struct SvcLimit {
@@ -192,7 +193,7 @@ private:
     };
     struct Run;
     struct Job {
-        enum Kind { Begin, File, Store, Stat, CardClose, End, Forget, Sweep, Sample } kind = File;
+        enum Kind { Begin, File, Store, Stat, CardClose, End, Forget, Sweep, Sample, Verify, Clean } kind = File;
         uint32_t gen = 0;
         int uid = -1;
         uint8_t type = 0;
@@ -209,13 +210,17 @@ private:
         SvcFileReply reply;
         uint64_t written = 0, free = 0, kb = 0, ticks = 0;
         bool card = false, ok = false;
-        int uid = -1, live = 0;
+        int uid = -1, live = 0, fd = -1;
         pid_t first = 0;
-        std::string id;
+        std::string id, why;
+        SvcManifest manifest;
     };
 
     Slot& slot(const std::string& id);
     void begin(const std::string& id, Slot& s, int64_t now);
+    bool ready(const std::string& id, Slot& s, const SvcManifest& m, int64_t now);
+    void verified(Done& d, int64_t now);
+    void launch(const std::string& id, Slot& s, Done& d, int64_t now);
     void stop(const char* why, uint8_t reason, bool counted, int64_t now);
     void kill_run(const char* why, bool counted, int64_t now);
     void finish(int64_t now);
@@ -246,7 +251,8 @@ private:
     std::map<std::string, Slot> slots_;
     std::unique_ptr<Run> run_;
     std::vector<std::shared_ptr<Pipes>> retired_;
-    uint32_t gen_ = 0;
+    uint32_t gen_ = 0, verify_gen_ = 0;
+    std::string verify_id_;
     int64_t now_ = 0;
     int ep_ = -1;
     bool started_ = false, child_ = false, down_ = false;

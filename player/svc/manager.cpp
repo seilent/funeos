@@ -646,6 +646,11 @@ bool SvcManager::start(int64_t now)
     if (wake_ < 0 || io_fd_ < 0)
         return false;
     epoll_set(ep_, EPOLL_CTL_ADD, io_fd_);
+    if (o_.verifier) {
+        Job j;
+        j.kind = Job::Clean;
+        post(std::move(j));
+    }
     writer_ = std::thread([this] { writer_loop(); });
     io_ = std::thread([this] { io_loop(); });
     started_ = true;
@@ -688,6 +693,13 @@ void SvcManager::shutdown(int bound_ms)
         io_.join();
     if (writer_.joinable())
         writer_.join();
+    for (Done& d : done_) {
+        for (int f : {d.fd, d.reply.fd})
+            if (f >= 0)
+                ::close(f);
+        svc_wipe(d.reply.body);
+    }
+    done_.clear();
     {
         std::lock_guard<std::mutex> l(wmu_);
         live_.clear();
@@ -743,6 +755,8 @@ void SvcManager::reset(const std::string& id)
     s.exits.clear();
     s.retry_at = 0;
     s.why.clear();
+    if (verify_id_ == id)
+        verify_gen_++;
 }
 
 bool SvcManager::forget(const std::string& id)
@@ -939,6 +953,22 @@ void SvcManager::io_sample(int uid, Done& d)
     d.kb += bytes / 1024;
 }
 
+bool SvcManager::ready(const std::string& id, Slot& s, const SvcManifest& m, int64_t now)
+{
+    if (m.needs_card && !card_ok()) {
+        s.retry_at = now + 1000;
+        return false;
+    }
+    if (ops_->free_bytes(o_.paths.tmp) < kTmpFloor) {
+        if (s.why != "tmp")
+            fprintf(stderr, "funeos: svc: %s not started, %s under 8 MiB free\n", id.c_str(), o_.paths.tmp.c_str());
+        s.why = "tmp";
+        s.retry_at = now + o_.sample_ms;
+        return false;
+    }
+    return true;
+}
+
 void SvcManager::begin(const std::string& id, Slot& s, int64_t now)
 {
     if (!o_.verifier) {
@@ -948,37 +978,50 @@ void SvcManager::begin(const std::string& id, Slot& s, int64_t now)
         s.why = "unsigned";
         return;
     }
-    auto ready = [&](const SvcManifest& m) {
-        if (m.needs_card && !card_ok()) {
-            s.retry_at = now + 1000;
-            return false;
-        }
-        if (ops_->free_bytes(o_.paths.tmp) < kTmpFloor) {
-            if (s.why != "tmp")
-                fprintf(stderr, "funeos: svc: %s not started, %s under 8 MiB free\n", id.c_str(),
-                        o_.paths.tmp.c_str());
-            s.why = "tmp";
-            s.retry_at = now + o_.sample_ms;
-            return false;
-        }
-        return true;
-    };
-    if (s.seen_on && !ready(s.seen))
+    if (s.seen_on && !ready(id, s, s.seen, now))
         return;
+    verify_id_ = id;
+    Job j;
+    j.kind = Job::Verify;
+    j.gen = ++verify_gen_;
+    j.id = id;
+    post(std::move(j));
+}
+
+void SvcManager::verified(Done& d, int64_t now)
+{
+    bool current = !verify_id_.empty() && verify_id_ == d.id && d.gen == verify_gen_;
+    if (verify_id_ == d.id)
+        verify_id_.clear();
+    auto it = slots_.find(d.id);
+    if (!current || it == slots_.end() || run_ || holding_ || sweeps_out_ || down_ || !it->second.needs ||
+        it->second.stopped || it->second.refused || it->second.forgetting) {
+        if (d.fd >= 0)
+            ::close(d.fd);
+        d.fd = -1;
+        return;
+    }
+    launch(d.id, it->second, d, now);
+}
+
+void SvcManager::launch(const std::string& id, Slot& s, Done& d, int64_t now)
+{
     SvcVerified v;
-    std::string why;
-    if (!o_.verifier->open(id, v, why) || v.fd < 0 || v.manifest.id != id) {
+    v.fd = d.fd;
+    v.manifest = std::move(d.manifest);
+    d.fd = -1;
+    if (!d.ok || v.fd < 0 || v.manifest.id != id) {
         if (v.fd >= 0)
             ::close(v.fd);
         s.refused = true;
-        s.why = why.empty() ? "refused" : why;
+        s.why = d.why.empty() ? "refused" : d.why;
         fprintf(stderr, "funeos: svc: %s refused, %s\n", id.c_str(), s.why.c_str());
         return;
     }
     s.seen = v.manifest;
     s.seen_on = true;
     const SvcManifest& m = v.manifest;
-    if (!ready(m)) {
+    if (!ready(id, s, m, now)) {
         ::close(v.fd);
         return;
     }
@@ -1546,13 +1589,13 @@ void SvcManager::poll(int64_t now)
         for (const auto& e : live_uids_)
             sweep(e.first);
     }
-    if (!run_ && !holding_ && !sweeps_out_) {
+    if (!run_ && !holding_ && !sweeps_out_ && verify_id_.empty()) {
         for (auto& e : slots_) {
             Slot& s = e.second;
             if (!s.needs || s.stopped || s.refused || s.forgetting || now < s.retry_at)
                 continue;
             begin(e.first, s, now);
-            if (run_)
+            if (!verify_id_.empty())
                 break;
         }
     }
@@ -1586,7 +1629,7 @@ int64_t SvcManager::next_at(int64_t now) const
         auto it = slots_.find(r.id);
         if (it != slots_.end() && !it->second.needs && it->second.need_end >= 0)
             at(it->second.need_end + o_.idle_ms);
-    } else if (!holding_) {
+    } else if (!holding_ && verify_id_.empty()) {
         for (const auto& e : slots_)
             if (e.second.needs && !e.second.stopped && !e.second.refused && !e.second.forgetting)
                 at(e.second.retry_at);
@@ -1668,6 +1711,9 @@ void SvcManager::take_done(int64_t now)
             log_info("funeos: svc: %s forgotten%s\n", d.id.c_str(), d.ok ? "" : ", files left");
             break;
         }
+        case Job::Verify:
+            verified(d, now);
+            break;
         default:
             break;
         }
@@ -1791,6 +1837,18 @@ void SvcManager::io_loop()
                 broker.end();
                 store.end();
             }
+            break;
+        case Job::Verify: {
+            SvcVerified v;
+            if (!quit_.load())
+                d.ok = o_.verifier->open(j.id, v, d.why);
+            d.fd = v.fd;
+            d.manifest = std::move(v.manifest);
+            break;
+        }
+        case Job::Clean:
+            if (!quit_.load())
+                o_.verifier->clean();
             break;
         case Job::Forget: {
             if (j.uid >= 0) {

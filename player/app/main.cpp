@@ -86,6 +86,7 @@ struct SvcSigned : SvcVerifier {
     {
         return in.open(id, out.fd, out.manifest, why);
     }
+    void clean() override { in.clean(); }
     SvcInstalls in;
 };
 #endif
@@ -4032,7 +4033,6 @@ int main(int argc, char** argv)
     bool svc_link = false;
     uint32_t svc_link_gen = 0;
     if (sys_on) {
-        svc_signed.in.clean();
         SvcOptions svo;
         svo.paths.dir = dirs.data + "/svc";
         svo.paths.run = dirs.run;

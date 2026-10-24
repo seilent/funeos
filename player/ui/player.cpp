@@ -1053,6 +1053,20 @@ bool Player::tick(int64_t now)
                 int row = q_.row_of_key(ev.track);
                 fprintf(stderr, "funeos: %s failed: %s\n", ev.type == fa::EngineEvent::ReadFailed ? "read" : "decode",
                         row < 0 ? "?" : q_.path((uint32_t)row).c_str());
+            } else if (ev.type == fa::EngineEvent::Buffering) {
+                buffering_ = true;
+            } else if (ev.type == fa::EngineEvent::BufferingEnd) {
+                buffering_ = false;
+            } else if (ev.type == fa::EngineEvent::StallTimeout) {
+                fprintf(stderr, "funeos: stream stalled, paused at %lld ms\n", (long long)position_ms());
+                pause();
+            } else if (ev.type == fa::EngineEvent::Parked) {
+                buffering_ = false;
+                int row = q_.row_of_key(ev.track);
+                fprintf(stderr, "funeos: stream failed twice, parked at %s\n",
+                        row < 0 ? "?" : q_.path((uint32_t)row).c_str());
+                session_.park(ev.track);
+                save_state();
             } else if (ev.type == fa::EngineEvent::OpenFailed) {
                 int row = ev.gen ? q_.row_of_key(ev.track) : -1;
                 fprintf(stderr, "funeos: open failed%s: %s\n", ev.fmt.pad & fa::kDopFlag ? " (dop)" : "",
@@ -1158,8 +1172,15 @@ void Player::save_state()
 uint32_t Player::resolve(uint32_t row) const
 {
     const std::string& p = q_.path(row);
-    if (p.size() <= root_.size() + 1 || p.compare(0, root_.size(), root_) || p[root_.size()] != '/')
-        return remote_.find(hash64(p));
+    if (!in_root(p)) {
+        uint32_t r = remote_.find(hash64(p));
+        TrackView v;
+        if (r == kNone && lookup_ && lookup_(p, v)) {
+            v.path = p;
+            r = remote_.add(RemoteKind::Service, std::move(v));
+        }
+        return r;
+    }
     if (!snap_)
         return kNone;
     std::string rel = p.substr(root_.size() + 1);
@@ -1193,6 +1214,29 @@ uint32_t Player::resolve(uint32_t row) const
     if (whole && hit != kNone && snap_->track(hit).sub)
         respan_.push_back({q_.key(row), fa::Span{snap_->track(hit).begin_ms, snap_->track(hit).end_ms}});
     return hit;
+}
+
+void Player::remote_changed()
+{
+    for (uint32_t r = 0; r < rows_.size() && r < q_.count(); r++)
+        if (!in_root(q_.path(r)))
+            rows_[r] = kUnresolved;
+    if (eng_ && session_.fed_changed())
+        session_.requeue();
+}
+
+std::vector<std::string> Player::remote_paths() const
+{
+    std::vector<std::string> out;
+    for (uint32_t r = 0; r < q_.count(); r++)
+        if (!in_root(q_.path(r)))
+            out.push_back(q_.path(r));
+    return out;
+}
+
+bool Player::in_root(const std::string& p) const
+{
+    return p.size() > root_.size() + 1 && !p.compare(0, root_.size(), root_) && p[root_.size()] == '/';
 }
 
 uint32_t Player::track_of_row(uint32_t row) const

@@ -1,5 +1,8 @@
 #include "session.h"
 
+#include <iterator>
+#include <set>
+
 namespace fa {
 
 namespace {
@@ -27,6 +30,10 @@ void Session::feed(bool fresh, uint64_t frame, uint32_t rate)
         row = r;
     }
     cur_key_ = keys[0];
+    decoding_key_ = keys[0];
+    fed_.clear();
+    mark_fed(entries, keys, 1);
+    feeds_++;
     if (fresh) {
         eng_->play(entries, 0, frame, &keys, rate);
         expecting_ = true;
@@ -55,8 +62,40 @@ void Session::top_up()
         last_slot_ = s;
         prev = r;
     }
-    if (!entries.empty())
+    if (!entries.empty()) {
+        std::set<uint32_t> ahead;
+        for (uint32_t s : q_->follow(q_->current_slot(), uint32_t(fed_.size() + entries.size())))
+            ahead.insert(q_->key(q_->row_at(s)));
+        for (auto it = fed_.begin(); it != fed_.end();)
+            it = ahead.count(it->first) ? std::next(it) : fed_.erase(it);
+        mark_fed(entries, keys, 0);
         eng_->extend(entries, &keys);
+    }
+}
+
+void Session::mark_fed(const std::vector<QueueEntry>& entries, const std::vector<uint32_t>& keys, size_t from)
+{
+    for (size_t i = from; i < entries.size() && i < keys.size(); i++)
+        fed_[keys[i]] = {entries[i].gain, entries[i].gapless};
+}
+
+bool Session::fed_changed() const
+{
+    if (status_ == Status::Stopped || q_->empty() || fed_.empty())
+        return false;
+    uint32_t slot = q_->current_slot();
+    int64_t prev = int64_t(q_->row_at(slot));
+    for (uint32_t s : q_->follow(slot, uint32_t(fed_.size()))) {
+        uint32_t r = q_->row_at(s);
+        auto it = fed_.find(q_->key(r));
+        if (it != fed_.end() && it->first != decoding_key_) {
+            QueueEntry e = entry(r, prev);
+            if (e.gain != it->second.first || e.gapless != it->second.second)
+                return true;
+        }
+        prev = r;
+    }
+    return false;
 }
 
 void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rate)
@@ -106,6 +145,22 @@ void Session::yield()
     pos_valid_ = false;
     expecting_ = false;
     status_ = Status::Paused;
+}
+
+void Session::park(uint32_t key)
+{
+    if (status_ == Status::Stopped)
+        return;
+    if (q_->select_key(key))
+        cur_key_ = key;
+    if (status_ == Status::Playing)
+        eng_->pause();
+    start_pos_ = 0;
+    start_pos_rate_ = 0;
+    pos_valid_ = false;
+    expecting_ = false;
+    status_ = Status::Paused;
+    yielded_ = true;
 }
 
 void Session::resume()
@@ -224,6 +279,7 @@ void Session::handle(const EngineEvent& ev)
         top_up();
     } else if (ev.type == EngineEvent::Decoding) {
         fails_ = 0;
+        decoding_key_ = ev.track;
         top_up();
     } else if (ev.type == EngineEvent::DecodeFailed || ev.type == EngineEvent::ReadFailed) {
         if (!fails_++)

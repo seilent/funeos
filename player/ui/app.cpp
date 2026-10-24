@@ -1593,8 +1593,17 @@ void App::want_lyrics()
     lyrics_ = Lyrics();
     lyrics_.track = t;
     np_.lyrics_changed();
-    if (t == kNone || remote_track(t))
+    if (t == kNone)
         return;
+    if (remote_track(t)) {
+        TrackView v = player_->info(t);
+        if (!v.valid || v.kind != RemoteKind::Service || !lyrics_src_ || !lyrics_src_->running())
+            return;
+        lyrics_.path = v.path;
+        lyrics_.pending = true;
+        lyrics_src_->fetch_lyrics(v);
+        return;
+    }
     lyrics_.path = lrc_path(player_->path());
     if (lyrics_src_ && lyrics_src_->running()) {
         lyrics_.pending = true;
@@ -1997,6 +2006,14 @@ void App::link_lyrics_changed(uint64_t id)
 {
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
     if (!lib || lyrics_.track >= lib->tracks() || lib->track(lyrics_.track).id != id)
+        return;
+    lyrics_.track = kNone;
+    want_lyrics();
+}
+
+void App::svc_lyrics_ready(const std::string& path)
+{
+    if (lyrics_.path != path || !remote_track(lyrics_.track))
         return;
     lyrics_.track = kNone;
     want_lyrics();

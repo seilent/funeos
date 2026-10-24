@@ -21,6 +21,7 @@
 #include "hold.h"
 #include "lrc.h"
 #include "lrcstore.h"
+#include "remote.h"
 #include "tags.h"
 
 namespace fd {
@@ -209,11 +210,13 @@ public:
     bool take(ArtResult& r);
     void fetch(const std::string& path);
     void fetch_lyrics(const std::string& path, std::shared_ptr<const Snapshot> snap = nullptr, uint32_t track = ~0u);
+    void fetch_lyrics(const TrackView& v);
     void lyrics(LrcJob j);
     bool take_lyrics(LrcDone& out);
     uint32_t lyric_jobs() const { return lyric_jobs_.load(); }
     bool lyrics_idle() const { return lyric_done_.load() == lyric_jobs_.load(); }
     LyricsFound lyrics_for(const Snapshot& s, uint32_t t, const std::string& beside);
+    LyricsFound lyrics_for(const TrackView& v);
     bool holding()
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -276,6 +279,7 @@ private:
         bool lrc;
         std::shared_ptr<const Snapshot> snap;
         uint32_t track = ~0u;
+        std::shared_ptr<const TrackView> view;
     };
     struct Bad {
         uint64_t id;

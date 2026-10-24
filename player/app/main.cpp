@@ -4,9 +4,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <dirent.h>
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <poll.h>
 #include <sys/epoll.h>
@@ -4450,6 +4452,9 @@ int main(int argc, char** argv)
     std::unique_ptr<SvcManager> svc;
     bool svc_link = false;
     uint32_t svc_link_gen = 0;
+    App* svc_app = nullptr;
+    std::string svc_path;
+    uint32_t svc_qrev = 0;
     if (sys_on) {
         SvcOptions svo;
         svo.paths.dir = dirs.data + "/svc";
@@ -4460,12 +4465,33 @@ int main(int argc, char** argv)
         svo.board = svcproto::val::BOARD::v1;
         if (net)
             svo.net_hold = [n = net.get()](bool on) { n->hold(kNetHoldSvc, on); };
+        svo.on_tracks = [&player](const std::string&, const std::vector<TrackView>& views) {
+            for (const TrackView& v : views)
+                player.remote().add(RemoteKind::Service, v);
+            player.remote_changed();
+        };
+        svo.on_lyrics = [&svc_app](const std::string& id, uint64_t key) {
+            if (svc_app)
+                svc_app->svc_lyrics_ready(svc_track_path(id, key));
+        };
         svc = std::make_unique<SvcManager>(svo);
         svc->set_epoll(ep);
-        if (svc->start(now_ns() / 1000000))
+        if (svc->start(now_ns() / 1000000)) {
             rd.svc = svc.get();
-        else
+            if (DIR* d = opendir((dirs.data + "/svc/bin").c_str())) {
+                while (dirent* e = readdir(d))
+                    if (svc_id_ok(e->d_name) && !svc_signed.in.current(e->d_name).empty())
+                        svc->streams(e->d_name);
+                closedir(d);
+            }
+            player.set_remote_lookup([&svc](const std::string& path, TrackView&) {
+                if (svc)
+                    svc->track_want(path);
+                return false;
+            });
+        } else {
             svc.reset();
+        }
     }
 #endif
     std::unique_ptr<BtArt> bt_art;
@@ -4515,6 +4541,9 @@ int main(int argc, char** argv)
     int64_t start_ms = t0 / 1000000;
     App app(fonts, tiles);
     app.set_player(&player);
+#ifdef FD_BOARD_V1
+    svc_app = &app;
+#endif
     app.set_marks(&marks);
     Favorites favs;
     favs.attach(&persist, dirs.root, dirs.data);
@@ -5050,6 +5079,21 @@ int main(int argc, char** argv)
                     svc->set_link(up, svc_link_gen);
                 }
                 svc->poll(nms);
+                bool moved = player.path() != svc_path;
+                if (moved) {
+                    svc_path = player.path();
+                    std::string sid;
+                    uint64_t skey = 0;
+                    if (svc_track_key(svc_path, sid, skey)) {
+                        svc->track_want(svc_path);
+                        svc->lyrics_get(sid, skey);
+                    }
+                }
+                if (moved || player.queue_rev() != svc_qrev) {
+                    svc_qrev = player.queue_rev();
+                    std::vector<std::string> keep = player.remote_paths();
+                    svc->keep_tracks(std::set<std::string>(keep.begin(), keep.end()));
+                }
             }
 #endif
             SysEvent se;

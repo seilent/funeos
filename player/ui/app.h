@@ -290,6 +290,7 @@ public:
     void set_update_art(ArtService* a) { upd_art_ = a; }
     bool update_hold() const { return upd_hold_ || upd_confirmed_; }
     bool file_read(FileRead& fr);
+    void svc_lyrics_ready(const std::string& path);
     void link_lyrics_changed(uint64_t id);
     const Lyrics* link_lyrics(uint64_t id) const;
     std::shared_ptr<const Snapshot> link_snapshot() const { return player_ ? player_->library() : nullptr; }

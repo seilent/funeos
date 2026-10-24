@@ -185,15 +185,23 @@ public:
     TrackView info(uint32_t track) const;
     RemoteRows& remote() { return remote_; }
     const RemoteRows& remote() const { return remote_; }
+    void set_remote_lookup(std::function<bool(const std::string& path, TrackView& out)> fn) { lookup_ = std::move(fn); }
+    void remote_changed();
+    std::vector<std::string> remote_paths() const;
+    bool buffering() const { return buffering_; }
     bool dsd_source() const;
     uint32_t live_delay(uint32_t token) const { return token && token == live_tok_ ? live_frames_ : UINT32_MAX; }
     void clear_live_delay() { live_tok_ = 0; }
     bool live_ended(uint32_t token) const { return token && token == live_ended_; }
     bool live_taken(uint32_t token) const { return token && token == session_.took_live(); }
+    uint32_t feeds() const { return session_.feeds(); }
+    size_t fed_size() const { return session_.fed_size(); }
+    uint32_t decoding_key() const { return session_.decoding_key(); }
 
 private:
     bool apply_dop();
     uint32_t track_of_row(uint32_t row) const;
+    bool in_root(const std::string& p) const;
     int32_t gain_of(uint32_t row) const;
     void paths_of(const std::vector<uint32_t>& tracks, std::vector<std::string>& paths, std::vector<fa::Span>& spans,
                   std::vector<uint32_t>& rows) const;
@@ -215,7 +223,9 @@ private:
     fa::Session session_;
     std::shared_ptr<const Snapshot> snap_;
     std::shared_ptr<const Folders> folders_;
-    RemoteRows remote_;
+    mutable RemoteRows remote_;
+    std::function<bool(const std::string&, TrackView&)> lookup_;
+    bool buffering_ = false;
     PlayThrough through_ = PlayThrough::Off;
     uint32_t through_key_ = 0;
     mutable std::vector<uint32_t> rows_;

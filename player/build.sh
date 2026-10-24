@@ -225,7 +225,7 @@ net_src=(net/clock.cpp net/sntp.cpp net/url.cpp net/dns.cpp net/http.cpp net/net
 mflags=(-I"$mbt_dir/include" -iquote "$here/net" "-DMBEDTLS_CONFIG_FILE=\"funeos_net_mbedtls.h\"" -DFD_GCM_LARGE=$gcm_large)
 ((net)) && lib+=("${net_src[@]}" svc/ipc.cpp svc/manifest.cpp svc/broker.cpp svc/store.cpp svc/manager.cpp svc/remote.cpp
     svc/events.cpp svc/tracks.cpp svc/sinks.cpp) &&
-    tests+=(tests/svc_test.cpp tests/svc_fuzz.cpp tests/svcman_test.cpp tests/svcremote_test.cpp) &&
+    tests+=(tests/svc_test.cpp tests/svc_fuzz.cpp tests/svcman_test.cpp tests/svcremote_test.cpp tests/svcsink_fuzz.cpp) &&
     tools+=(tools/svcprobe.cpp svc/demo/demo.cpp svc/demo/streams.cpp)
 ((net)) && lib+=(svc/bundle.cpp svc/floor.cpp svc/index.cpp svc/install.cpp) &&
     tests+=(tests/svcsig_test.cpp tests/svcsig_fuzz.cpp) && tools+=(tools/svcsig.cpp)

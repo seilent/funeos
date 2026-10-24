@@ -1333,6 +1333,15 @@ void ArtService::fetch_lyrics(const std::string& path, std::shared_ptr<const Sna
     cv_.notify_one();
 }
 
+void ArtService::fetch_lyrics(const TrackView& v)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        reads_.push_back({v.path, true, nullptr, ~0u, std::make_shared<const TrackView>(v)});
+    }
+    cv_.notify_one();
+}
+
 void ArtService::lyrics(LrcJob j)
 {
     lyric_jobs_++;
@@ -1892,6 +1901,30 @@ LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::str
             return found;
     if (read_file(lrc_store_path(card_dir_, pr.path), b, kLrcCap))
         take(b.data(), b.size(), LrcSource::Store);
+    return found;
+}
+
+LyricsFound ArtService::lyrics_for(const TrackView& v)
+{
+    LyricsFound found;
+    auto take = [&found](const std::string& path, LrcSource src) {
+        std::vector<uint8_t> b;
+        if (!read_file(path, b, kLrcCap))
+            return false;
+        std::vector<std::string> plain;
+        std::vector<LrcLine> lines = lrc_parse(b.data(), b.size(), &plain);
+        if (!lines.empty()) {
+            found = {std::move(lines), {}, src};
+            return true;
+        }
+        if (found.source == LrcSource::None && !plain.empty())
+            found = {{}, std::move(plain), src};
+        return false;
+    };
+    if (v.path.empty() || card_dir_.empty() || take(lrc_store_path(card_dir_, v.path), LrcSource::Store) ||
+        v.service.empty())
+        return found;
+    take(lrc_store_path(card_dir_ + "/svcsink/" + v.service, v.path), LrcSource::Store);
     return found;
 }
 
@@ -2755,7 +2788,12 @@ void ArtService::run()
         }
         FileRead fr;
         fr.path = std::move(rd.path);
-        if (rd.lrc && rd.snap) {
+        if (rd.lrc && rd.view) {
+            LyricsFound l = lyrics_for(*rd.view);
+            fr.lines = std::move(l.lines);
+            fr.plain = std::move(l.plain);
+            fr.status = fr.lines.empty() && fr.plain.empty() ? 0 : 1;
+        } else if (rd.lrc && rd.snap) {
             LyricsFound l = lyrics_for(*rd.snap, rd.track, fr.path);
             fr.lines = std::move(l.lines);
             fr.plain = std::move(l.plain);

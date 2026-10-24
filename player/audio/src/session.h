@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
 #include <functional>
+#include <map>
+#include <utility>
 #include "engine.h"
 #include "queue.h"
 #include "state.h"
@@ -25,6 +27,7 @@ public:
     void set_gain(std::function<int32_t(uint32_t)> f) { gain_ = std::move(f); }
     void set_gapless(std::function<bool(uint32_t, uint32_t)> f) { gapless_ = std::move(f); }
     void yield();
+    void park(uint32_t key);
     bool yielded() const { return yielded_; }
     uint32_t took_live() const { return took_live_; }
     void handle(const EngineEvent& ev);
@@ -36,6 +39,10 @@ public:
     uint32_t position_rate() const { return pos_valid_ ? stream_rate_ : start_pos_rate_; }
     bool pos_valid() const { return pos_valid_; }
     uint32_t current_key() const { return cur_key_; }
+    bool fed_changed() const;
+    uint32_t feeds() const { return feeds_; }
+    size_t fed_size() const { return fed_.size(); }
+    uint32_t decoding_key() const { return decoding_key_; }
 
 private:
     void feed(bool fresh, uint64_t frame, uint32_t rate = 0);
@@ -55,6 +62,10 @@ private:
     PlayQueue* q_;
     std::function<int32_t(uint32_t)> gain_;
     std::function<bool(uint32_t, uint32_t)> gapless_;
+    void mark_fed(const std::vector<QueueEntry>& entries, const std::vector<uint32_t>& keys, size_t from);
+
+    std::map<uint32_t, std::pair<int32_t, bool>> fed_;
+    uint32_t feeds_ = 0, decoding_key_ = 0;
     Status status_ = Status::Stopped;
     uint32_t cur_key_ = 0;
     uint32_t last_slot_ = 0;

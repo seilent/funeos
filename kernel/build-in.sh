@@ -164,6 +164,15 @@ if [[ $level == all ]]; then
     rm -rf "$r" "$c/boards/r1"
     mkdir -p "$r" "$c/boards/r1"
     mv "$r1mods" "$r/modules"
+    mkdir -p "$r/test"
+    for t in "$k"/boards/r1/test/*_test.c; do
+        [[ -f $t ]] || continue
+        n=$(basename "$t" .c)
+        gcc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -std=gnu99 -o "$r/test/$n" "$t" -lm
+        "$r/test/$n" "$k/boards/r1/test/${n%_test}" > "$r/test/$n.log" 2>&1 ||
+            { cat "$r/test/$n.log"; echo "kernel: r1 host test $n failed" >&2; exit 1; }
+        echo "kernel: r1 host test $(tail -n 1 "$r/test/$n.log")"
+    done
     python3 "$k/check.py" "$k" "$o" /stock-r1 "$o/System.map" all --table "$k/boards/r1/modules.tsv" --tag "$r" --values |
         sed 's/^check:/check: r1:/' | tee "$r/check.txt"
     cp "$o/stock-r1/stock.dtb" "$o/stock-r1/stock.kallsyms" "$r/modules-need.txt" "$c/boards/r1/"
@@ -203,6 +212,9 @@ if [[ $level == all ]]; then
         sed -n 's/^check: r1: \([0-9]* vendor modules import .*\)/imports \1/p' "$r/check.txt"
         sed -n 's/^check: r1: set \(.*\)/set \1/p' "$r/check.txt"
         sed 's/^/abi /' "$o/abi/report.txt"
+        for t in "$r"/test/*_test.log; do
+            [[ -f $t ]] && echo "test $(tail -n 1 "$t")"
+        done
         for m in "$r"/modules/*.ko; do
             [[ -f $m ]] && echo "module $(basename "$m") $(md5sum < "$m" | cut -c1-32)"
         done

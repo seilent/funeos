@@ -16,3 +16,6 @@ codec	-	-	module_driver/codec_cs43131.sh	kernel/boards/r1/rootfs/module_driver/c
 codec	x1600_hiby_r1_sound_card	module_driver/x1600_hiby_r1_sound_card.ko	module_driver/x1600_hiby_r1_sound_card.ko	out:r1/modules/x1600_hiby_r1_sound_card.ko
 codec	-	-	module_driver/x1600_hiby_r1_sound_card.sh	kernel/boards/r1/rootfs/module_driver/x1600_hiby_r1_sound_card.sh
 codec	-	-	etc/init.d/S15_funeos_codec	kernel/boards/r1/rootfs/etc/init.d/S15_funeos_codec
+remote	sa_earpods_adc	module_driver/sa_earpods_adc.ko	module_driver/sa_earpods_adc.ko	out:r1/modules/sa_earpods_adc.ko
+remote	-	-	module_driver/sa_earpods_adc.sh	kernel/boards/r1/rootfs/module_driver/sa_earpods_adc.sh
+remote	-	-	etc/init.d/S16_funeos_remote	kernel/boards/r1/rootfs/etc/init.d/S16_funeos_remote

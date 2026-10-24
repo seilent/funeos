@@ -30,7 +30,7 @@ ximg=${FUNEOS_R1_XIMAGE-kernel}
 if [[ $ximg == stock ]]; then
     ksets=$(ksets_norm "${FUNEOS_R1_SETS-kernel,fb}")
 else
-    ksets=$(ksets_norm "${FUNEOS_R1_SETS-kernel,base,fb,aic,codec}")
+    ksets=$(ksets_norm "${FUNEOS_R1_SETS-kernel,base,fb,aic,codec,remote}")
 fi
 shared=(usr/bin/funeos.sh etc/init.d/S35_funeos_data etc/init.d/S92_03_start_music_player
     usr/libexec/funeos-bt/funeos-bt etc/funeos-bt/main.conf.in etc/funeos-bt/system.conf
@@ -62,7 +62,7 @@ usage: fw-r1.sh unpack
 Stock image: \$FUNEOS_R1_STOCK (default work/r1/stock-v1.6-r1.upt), unpacked once to \$FUNEOS_R1_UNPACK
 (default work/hiby-r1). Scratch: \$FUNEOS_R1_SCRATCH (default \$FUNEOS_WORK/r1-fw). Output: \$FUNEOS_WORK/out/r1.upt.
 Kernel: \$FUNEOS_R1_XIMAGE kernel (default) takes the xImage of \$FUNEOS_R1_KERNEL (default the kernel/build.sh default
-output), stock keeps the stock xImage. \$FUNEOS_R1_SETS (default kernel,base,fb,aic,codec, with the stock xImage kernel,fb)
+output), stock keeps the stock xImage. \$FUNEOS_R1_SETS (default kernel,base,fb,aic,codec,remote, with the stock xImage kernel,fb)
 installs the sets of kernel/boards/r1/modules.tsv from \$FUNEOS_R1_KERNEL, each replaced stock module kept in
 module_driver/vendor/; the stock xImage takes kernel,fb or nothing, empty keeps the stock modules.
 EOF

@@ -249,13 +249,17 @@ build/fw-r1.sh all
 
 `kernel/build.sh` needs the stock V1 unpack (`xImage` and `rootfs`) in `work/tempotec-v1`.
 `build/fw-r1.sh all` (passwordless `sudo -n`) writes `work/out/r1.upt` with the funeOS kernel and the
-`kernel,base,fb,aic,codec` sets of `kernel/boards/r1/modules.tsv`: zram, funeOS's `soc_fb.ko` and `soc_aic.ko`, and
-the `codec` set below, the stock modules kept in `module_driver/vendor/`. `FUNEOS_R1_SETS` picks the sets.
+`kernel,base,fb,aic,codec,remote` sets of `kernel/boards/r1/modules.tsv`: zram, funeOS's `soc_fb.ko` and `soc_aic.ko`,
+and the `codec` and `remote` sets below, the stock modules kept in `module_driver/vendor/`. `FUNEOS_R1_SETS` picks the sets.
 `FUNEOS_R1_XIMAGE=stock` keeps the stock kernel with the `kernel,fb` sets, or the stock modules with `FUNEOS_R1_SETS=`.
 The `codec` set adds funeOS's CS43131 codec and R1 sound card: NOS, DoP, DRE, gain, the mute in the DAC and the
 headphone amp kept on between tracks. The stock pair loads instead when the open pair does not come up, and after two
 boots in a row that failed on it (`/usr/data/funeos/codecfail`, `echo 0 > /usr/data/funeos/codecfail` to retry);
 `/usr/data/funeos/dev/nocodec` keeps the stock pair.
+The `remote` set adds funeOS's earpods remote driver, which owns the mic bias. The stock driver loads instead when ours
+does not come up, and after two failed boots (`/usr/data/funeos/remotefail`, `echo 0 > /usr/data/funeos/remotefail`
+to retry, `remotehang` the same after two hangs in the remote thread); `/usr/data/funeos/dev/noremote` keeps the stock
+driver.
 
 AP80, with its stock `update.upt`:
 

@@ -1248,6 +1248,382 @@ t_r1_codec_bad() {
     finish r1_codec_bad
 }
 
+remoteroot() {
+    r1root "$1"
+    printf 'tree abc123\nuname 4.4.94+ #1\nxImage 0f\nsets kernel base fb aic remote\n' > "$root/etc/funeos-kernel"
+    cp "$r1mod/sa_earpods_adc.sh" "$root/module_driver/"
+    mkdir -p "$root/sys/module/sa_earpods_adc/parameters" "$root/sys/class/regulator/regulator.3" \
+        "$root/sys/class/regulator/regulator.7"
+    echo dcdc1 > "$root/sys/class/regulator/regulator.3/name"
+    echo enabled > "$root/sys/class/regulator/regulator.3/state"
+    echo aldo4 > "$root/sys/class/regulator/regulator.7/name"
+    echo disabled > "$root/sys/class/regulator/regulator.7/state"
+    : > "$root/ev/lastq"
+    stub rmmod 'exit 0'
+    stub insmod 'case "$1" in
+sa_earpods_adc.ko)
+    [ -e "$FUNEOS_ROOT/usr/data/funeos/remotefail.pend" ] && echo pend >> "$FUNEOS_ROOT/ev/pendat"
+    for a in "$@"; do last=$a; done
+    [ "$last" = sea_pwr_name=none ] && exit 1
+    [ -e "$FUNEOS_ROOT/ev/insmodfail" ] && exit 1
+    [ -e "$FUNEOS_ROOT/ev/unbound" ] || mkdir -p "$FUNEOS_ROOT/sys/bus/platform/drivers/earpods_adc/earpods_adc"
+    ;;
+vendor/sa_earpods_adc.ko)
+    mkdir -p "$FUNEOS_ROOT/sys/devices/platform/earpods_adc/earpods_adc"
+    : > "$FUNEOS_ROOT/sys/devices/platform/earpods_adc/earpods_adc/earpods_adc_sw"
+    ;;
+esac'
+    stub sleep 'q=$FUNEOS_ROOT/ev/lastq
+v=$FUNEOS_ROOT/sys/module/sa_earpods_adc/parameters/last_pass_ms
+if [ ! -s "$q" ]; then
+    : > "$FUNEOS_ROOT/tmp/funeos-remote.hang"
+    exit 0
+fi
+n=$(head -n 1 "$q")
+sed -i 1d "$q"
+if [ "$n" = missing ]; then rm -f "$v"; else echo "$n" > "$v"; fi'
+}
+
+remoteload() {
+    : > "$root/ev/calls"
+    rm -rf "$root/sys/bus/platform/drivers/earpods_adc" "$root/sys/devices/platform/earpods_adc" "$root/ev/pendat" \
+        "$root/dev/kmsg"
+    (cd "$root/module_driver" && run sa_earpods_adc.sh)
+    grep -E '^(insmod|rmmod) ' "$root/ev/calls" | cut -d' ' -f1,2 | paste -sd,
+}
+
+rfile() { cat "$root/usr/data/funeos/$1" 2> /dev/null || echo missing; }
+rpend() { [[ -e $root/usr/data/funeos/remotefail.pend ]]; }
+offwritten() { [[ $(cat "$root/sys/devices/platform/earpods_adc/earpods_adc/earpods_adc_sw" 2> /dev/null) == off ]]; }
+rparam() { echo "$2" > "$root/sys/module/sa_earpods_adc/parameters/$1"; }
+s16() { run "$r1init/S16_funeos_remote" "$1"; }
+stock_remote='sea_adc_channel=2 sea_sdev_name=headset sea_pwr_name=aldo4 sea_play_pause_min=0 sea_play_pause_max=10 sea_volume_up_min=50 sea_volume_up_max=250 sea_volume_down_min=350 sea_volume_down_max=550 sea_poll_ms=10 sea_play_pause_press_hold_ms=500 sea_play_pause_press_hold_repeat_ms=200 sea_play_pause_release_reset_ms=500'
+ropen='insmod sa_earpods_adc.ko'
+rvend='insmod vendor/sa_earpods_adc.ko'
+
+t_r1_remote_open() {
+    remoteroot r1_remote_open
+    boot
+    expect "the open module" eq "$(remoteload)" "$ropen"
+    expect "state open" eq "$(state remote)" open
+    expect "the pend written before the load" eq "$(cat "$root/ev/pendat" 2> /dev/null)" pend
+    expect "the pend stays" rpend
+    expect "stock values" called "insmod sa_earpods_adc.ko $stock_remote"
+    expect "no count" eq "$(rfile remotefail)" missing
+    expect "no vendor off write" eval '! offwritten'
+    finish r1_remote_open
+}
+
+t_r1_remote_noremote() {
+    remoteroot r1_remote_noremote
+    mkdir -p "$root/usr/data/funeos/dev"
+    : > "$root/usr/data/funeos/dev/noremote"
+    boot
+    expect "noremote: the vendor module" eq "$(remoteload)" "$rvend"
+    expect "noremote: state" eq "$(state remote)" noremote
+    expect "noremote: stock values" called "insmod vendor/sa_earpods_adc.ko $stock_remote"
+    expect "noremote: no off write" eval '! offwritten'
+    expect "noremote: no pend" eval '! rpend'
+    finish r1_remote_noremote
+}
+
+t_r1_remote_vendor() {
+    remoteroot r1_remote_vendor
+    mkdir -p "$root/usr/data/funeos/dev"
+    : > "$root/usr/data/funeos/dev/kvendor"
+    boot
+    expect "vendor yes: the vendor module" eq "$(remoteload)" "$rvend"
+    expect "vendor yes: state" eq "$(state remote)" vendor
+    expect "vendor yes: off written" offwritten
+    expect "vendor yes: no pend" eval '! rpend'
+    finish r1_remote_vendor
+}
+
+t_r1_remote_vendor_off() {
+    local g
+    remoteroot r1_remote_vendor_off
+    g=$root/sys/class/regulator/regulator.7
+    mkdir -p "$root/usr/data/funeos/dev"
+    : > "$root/usr/data/funeos/dev/kvendor"
+    boot
+    remoteload > /dev/null
+    expect "disabled: off written" offwritten
+    expect "disabled: bias off kmsg" kmsg "vendor, bias off (disabled)"
+    echo enabled > "$g/state"
+    rboot
+    remoteload > /dev/null
+    expect "enabled: bias on kmsg" kmsg "vendor, bias on (enabled)"
+    rm -rf "$g"
+    rboot
+    remoteload > /dev/null
+    expect "no aldo4: bias on kmsg" kmsg "vendor, bias on (none)"
+    rm -f "$root/usr/data/funeos/dev/kvendor"
+    : > "$root/usr/data/funeos/dev/noremote"
+    rboot
+    remoteload > /dev/null
+    expect "noremote: no rail kmsg" eval '! kmsg "vendor, bias"'
+    finish r1_remote_vendor_off
+}
+
+rboot() {
+    : > "$root/proc/mounts"
+    rm -f "$root/usr/data/funeos/kboot"
+    boot
+}
+
+t_r1_remote_failed_load() {
+    remoteroot r1_remote_failed_load
+    : > "$root/ev/insmodfail"
+    boot
+    expect "failed load: falls back" eq "$(remoteload)" "$ropen,$rvend"
+    expect "failed load: remotefail 1" eq "$(rfile remotefail)" 1
+    expect "failed load: pend gone" eval '! rpend'
+    expect "failed load: state" eq "$(state remote)" "failed load"
+    expect "failed load: kmsg" kmsg "funeos-remote: failed load"
+    expect "failed load: off written" offwritten
+    expect "failed load: rail checked" kmsg "vendor, bias off (disabled)"
+    finish r1_remote_failed_load
+}
+
+t_r1_remote_unbound() {
+    remoteroot r1_remote_unbound
+    : > "$root/ev/unbound"
+    boot
+    expect "unbound: ours removed, the vendor in the same boot" eq "$(remoteload)" "$ropen,rmmod sa_earpods_adc,$rvend"
+    expect "unbound: remotefail 1" eq "$(rfile remotefail)" 1
+    expect "unbound: pend gone" eval '! rpend'
+    expect "unbound: state" eq "$(state remote)" "failed unbound"
+    expect "unbound: off written" offwritten
+    finish r1_remote_unbound
+}
+
+t_r1_remote_failtest() {
+    remoteroot r1_remote_failtest
+    mkdir -p "$root/usr/data/funeos/dev"
+    : > "$root/usr/data/funeos/dev/remotefailtest"
+    boot
+    expect "failtest: falls back" eq "$(remoteload)" "$ropen,$rvend"
+    expect "failtest: sea_pwr_name=none last" called "insmod sa_earpods_adc.ko $stock_remote sea_pwr_name=none"
+    expect "failtest: state" eq "$(state remote)" failtest
+    expect "failtest: kmsg" kmsg "funeos-remote: failed load"
+    expect "failtest: remotefail 1" eq "$(rfile remotefail)" 1
+    expect "failtest: off written" offwritten
+    rm -f "$root/usr/data/funeos/dev/remotefailtest" "$root/usr/data/funeos/remotefail"
+    rboot
+    expect "flag removed: open" eq "$(remoteload)" "$ropen"
+    expect "flag removed: state open" eq "$(state remote)" open
+    finish r1_remote_failtest
+}
+
+t_r1_remote_counter() {
+    remoteroot r1_remote_counter
+    boot
+    remoteload > /dev/null
+    rboot
+    expect "pend at boot: still open" eq "$(remoteload)" "$ropen"
+    expect "pend at boot counts 1" eq "$(rfile remotefail)" 1
+    expect "pend at boot: kmsg" kmsg "no clean start last boot, remotefail 1"
+    rboot
+    expect "remotefail 2: the vendor" eq "$(remoteload)" "$rvend"
+    expect "remotefail 2: state" eq "$(state remote)" "failed 2"
+    expect "remotefail 2: off written" offwritten
+    echo 0 > "$root/usr/data/funeos/remotefail"
+    rboot
+    expect "reset by hand: open" eq "$(remoteload)" "$ropen"
+    finish r1_remote_counter
+}
+
+t_r1_remote_nodata() {
+    remoteroot r1_remote_nodata
+    boot
+    sed -i '/^data mounted$/d' "$root/tmp/funeos-kernel-state"
+    expect "no data: the vendor" eq "$(remoteload)" "$rvend"
+    expect "no data: state" eq "$(state remote)" "failed data"
+    expect "no data: off written" offwritten
+    rboot
+    chmod 555 "$root/usr/data/funeos"
+    expect "unwritable data: the vendor" eq "$(remoteload)" "$rvend"
+    expect "unwritable data: state" eq "$(state remote)" "failed data"
+    chmod 755 "$root/usr/data/funeos"
+    finish r1_remote_nodata
+}
+
+t_r1_remote_hang() {
+    remoteroot r1_remote_hang
+    mkdir -p "$root/usr/data/funeos"
+    echo 2 > "$root/usr/data/funeos/remotehang"
+    boot
+    expect "remotehang 2: the vendor" eq "$(remoteload)" "$rvend"
+    expect "remotehang 2: state" eq "$(state remote)" "hang 2"
+    expect "remotehang 2: off written" offwritten
+    echo 1 > "$root/usr/data/funeos/remotehang"
+    rboot
+    expect "remotehang 1: open" eq "$(remoteload)" "$ropen"
+    finish r1_remote_hang
+}
+
+t_r1_remote_watchdog() {
+    local m
+    remoteroot r1_remote_watchdog
+    m=$root/sys/module/sa_earpods_adc/parameters
+    boot
+    remoteload > /dev/null
+    rm -f "$root/usr/data/funeos/remotefail.pend"
+    printf '100\n6000\n100\n6000\n100\n' > "$root/ev/lastq"
+    s16 wait
+    expect "over 5000 once: nothing" eq "$(rfile remotehang)" missing
+    rm -f "$root/tmp/funeos-remote.hang"
+    printf '100\n6000\n6000\n' > "$root/ev/lastq"
+    s16 wait
+    expect "over 5000 twice: remotehang 1" eq "$(rfile remotehang)" 1
+    expect "over 5000 twice: kmsg" kmsg "loop stalled, remotehang 1"
+    printf '6000\n6000\n' > "$root/ev/lastq"
+    s16 wait
+    expect "once per boot" eq "$(rfile remotehang)" 1
+    rm -f "$root/tmp/funeos-remote.hang" "$root/usr/data/funeos/remotehang"
+    printf 'missing\nmissing\n' > "$root/ev/lastq"
+    s16 wait
+    expect "the param file missing twice: remotehang 1" eq "$(rfile remotehang)" 1
+    rm -f "$root/tmp/funeos-remote.hang" "$root/usr/data/funeos/remotehang"
+    printf 'x\n\n' > "$root/ev/lastq"
+    s16 wait
+    expect "a non numeric read twice: remotehang 1" eq "$(rfile remotehang)" 1
+    finish r1_remote_watchdog
+}
+
+t_r1_remote_stop() {
+    remoteroot r1_remote_stop
+    boot
+    remoteload > /dev/null
+    rparam passes 50
+    rparam last_pass_ms 3000
+    s16 stop
+    expect "stalled at stop: pend kept" rpend
+    expect "stalled at stop: remotehang 1" eq "$(rfile remotehang)" 1
+    expect "stalled at stop: kmsg" kmsg "loop stalled at stop, remotehang 1"
+    sed -i 's/^remote open$/remote vendor/' "$root/tmp/funeos-kernel-state"
+    s16 stop
+    expect "remote vendor: stop counts nothing" eq "$(rfile remotehang)" 1
+    finish r1_remote_stop
+}
+
+t_r1_remote_stop_late() {
+    remoteroot r1_remote_stop_late
+    boot
+    remoteload > /dev/null
+    rm -f "$root/usr/data/funeos/remotefail.pend"
+    rparam passes 500
+    rparam last_pass_ms 3000
+    s16 stop
+    expect "pend gone, stalled: remotehang 1" eq "$(rfile remotehang)" 1
+    : > "$root/tmp/funeos-remote.hang"
+    s16 stop
+    expect "the watchdog counted this boot: still 1" eq "$(rfile remotehang)" 1
+    rm -f "$root/tmp/funeos-remote.hang" "$root/usr/data/funeos/remotehang"
+    rm -f "$root/sys/module/sa_earpods_adc/parameters/last_pass_ms"
+    s16 stop
+    expect "the param file missing at stop: 1" eq "$(rfile remotehang)" 1
+    finish r1_remote_stop_late
+}
+
+t_r1_remote_short() {
+    remoteroot r1_remote_short
+    boot
+    remoteload > /dev/null
+    echo 1 > "$root/usr/data/funeos/remotehang"
+    rparam passes 1
+    rparam last_pass_ms 10
+    s16 stop
+    expect "a short session: pend removed" eval '! rpend'
+    expect "a clean stop: remotehang 0" eq "$(rfile remotehang)" 0
+    rboot
+    expect "next boot: open" eq "$(remoteload)" "$ropen"
+    expect "next boot: nothing counted" eq "$(rfile remotefail)" missing
+    rparam passes 0
+    rparam last_pass_ms 10
+    s16 stop
+    expect "no pass yet: pend kept" rpend
+    finish r1_remote_short
+}
+
+t_r1_remote_waiter() {
+    local n
+    remoteroot r1_remote_waiter
+    boot
+    remoteload > /dev/null
+    rparam passes 20
+    rparam last_pass_ms 12
+    s16 start
+    expect "start exits 0" eq "$?" 0
+    expect "the waiter clears the pend" until_rgone
+    expect "the waiter kmsg" until_kmsg "running, remotefail 0"
+    expect "remotefail 0" eq "$(rfile remotefail)" 0
+    rboot
+    remoteload > /dev/null
+    rparam passes 19
+    rm -f "$root/tmp/funeos-remote.hang"
+    s16 start
+    expect "passes 19: the waiter polls" until_file "$root/tmp/funeos-remote.hang"
+    expect "passes 19: pend kept" rpend
+    rm -f "$root/usr/data/funeos/remotefail.pend"
+    expect "the waiter ends with the pend gone" until_nowaiter
+    sed -i 's/^remote open$/remote vendor/' "$root/tmp/funeos-kernel-state"
+    : > "$root/ev/calls"
+    s16 start
+    expect "remote vendor: no waiter" eval '! waiting && ! called sleep'
+    finish r1_remote_waiter
+}
+
+until_file() {
+    local n
+    for n in $(seq 1 200); do
+        [[ -e $1 ]] && return 0
+        /bin/sleep 0.05
+    done
+    return 1
+}
+
+waiting() {
+    local w
+    for w in $(pgrep -f "S16_funeos_remote wait"); do
+        grep -qz "^FUNEOS_ROOT=$root\$" "/proc/$w/environ" 2> /dev/null && return 0
+    done
+    return 1
+}
+
+until_nowaiter() {
+    local n
+    for n in $(seq 1 200); do
+        waiting || return 0
+        /bin/sleep 0.05
+    done
+    return 1
+}
+
+until_rgone() {
+    local n
+    for n in $(seq 1 100); do
+        rpend || return 0
+        /bin/sleep 0.05
+    done
+    return 1
+}
+
+t_r1_remote_jack_line() {
+    local j
+    remoteroot r1_remote_jack_line
+    for j in open vendor "failed 2"; do
+        rboot
+        rm -f "$root/usr/data/funeos/remotefail.pend"
+        sed -i '/^jack /d' "$root/tmp/funeos-kernel-state"
+        echo "jack $j" >> "$root/tmp/funeos-kernel-state"
+        expect "jack $j: open" eq "$(remoteload)" "$ropen"
+        expect "jack $j: state open" eq "$(state remote)" open
+        expect "jack $j: kept" eq "$(state jack)" "$j"
+    done
+    finish r1_remote_jack_line
+}
+
 until_kmsg() {
     local n
     for n in $(seq 1 100); do

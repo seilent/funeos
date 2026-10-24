@@ -1462,6 +1462,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 end = 1500 + num(3, 1000);
             }
         }
+    } else if (kind == "qpbar") {
+        seed("full");
+        knob(400, 2);
+        tap(1000, peek_x, peek_y);
+        end = 1050 + num(1, 16);
     } else if (kind == "qp" || kind == "qpx") {
         seed(f.size() > 2 ? f[2] : "full");
         tap(1000, peek_x, peek_y);

@@ -140,7 +140,7 @@ void App::start(int64_t now)
     }
     fonts_.draw(warm, role::watermark.style(), kOsName, 0, 100, kWhite, 256);
     if constexpr (kPix16) {
-        mip_alloc(qp1_, qp_.panel(), false);
+        mip_alloc(qp1_, qp_.panel(), true);
         mip_alloc(menu1_, kScreen, true);
     }
     hub_.start();
@@ -312,6 +312,11 @@ void App::render_menu_layer(int64_t now, int watermark_a)
     Rec bar;
     home_recs(now, recs, bar);
     render_home(c, now, recs, bar, true, false, watermark_a);
+    menu_bar_ = bar.a > 0 ? bar.r.intersect(kScreen) : Rect{};
+    menu_ink_ = watermark_rect().unite(menu_bar_);
+    for (const Rec& r : recs)
+        menu_ink_ = menu_ink_.unite(r.r);
+    menu_ink_ = menu_ink_.grow(2).intersect(kScreen);
 }
 
 void App::ensure_sprites(int64_t now)
@@ -341,8 +346,8 @@ void App::render_front(Canvas& c, int64_t now, bool hide_focus)
 {
     c.set_clip(kScreen);
     c.ground(kScreen, tok::color_bg);
-    qp_.render(c, now, true, hide_focus);
     draw_sprite(c, menu_sprite_, alpha256(tok::motion_quickplayAlpha));
+    qp_.render(c, now, true, hide_focus);
 }
 
 bool App::pan_layers(bool front, int64_t now)
@@ -550,13 +555,22 @@ void App::pan_end(bool commit, int64_t now)
     pan_.run(now, t, to, (int)((int64_t)ms(tok::motion_quickplay) * d / kOne), Curve::Decel);
 }
 
+const uint8_t* App::menu_mask() { return mask_of(layer_[1]); }
+
+Rect App::watermark_rect()
+{
+    TextStyle ws = role::watermark.style();
+    int wx = px(tok::homeTextX), wb = px(watermark_baseline() - home_off());
+    return {wx, wb - fonts_.ascent(ws.px), wx + (fonts_.width64(ws, kOsName) >> 6) + 2, wb + fonts_.descent(ws.px)};
+}
+
 Rect App::pan_watermark(fx t)
 {
     prof::Scope pl(prof::Layer1);
     Canvas lc = layer_canvas(layer_[1]);
     TextStyle ws = role::watermark.style();
-    int wx = px(tok::homeTextX), wb = px(watermark_baseline() - home_off());
-    Rect wr{wx, wb - fonts_.ascent(ws.px), wx + (fonts_.width64(ws, kOsName) >> 6) + 2, wb + fonts_.descent(ws.px)};
+    int wb = px(watermark_baseline() - home_off());
+    Rect wr = watermark_rect();
     lc.set_clip(wr);
     lc.ground(wr, tok::color_bg);
     fonts_.draw(lc, ws, kOsName, to64(tok::homeTextX), wb, kWhite, alpha256(fx_mul(role::watermark.alpha, kOne - t)));
@@ -611,11 +625,14 @@ void App::pan_levels()
         Surface ms = layer_[1].surface(), qs = layer_[0].surface();
         uint8_t* mm = mask_of(layer_[1]);
         Rect panel = qp_.panel();
+        uint8_t* qm = mask_of(layer_[0]);
         mip_drop(qp1_);
-        lq_ = {mip_view(qs, nullptr, panel, tok::color_bg), MipView{}};
+        mip_blocks(qs, qm, panel, tok::color_bg, panel, qp0_);
+        lq_ = {mip_view(qs, qm, panel, tok::color_bg, &qp0_), MipView{}};
+        lb_ = menu_bar_.empty() ? MipLayer{} : MipLayer{mip_view(ms, mm, menu_bar_, tok::color_bg), MipView{}};
         qp_band_ = -1;
         if (!pan_front_)
-            level_start(qp1_, panel, false, qp_band_);
+            level_start(qp1_, panel, true, qp_band_);
         if (menu_level_ok_ && !menu_stale_ && !pan_stale_) {
             menu_band_ = menu1_.r.y1;
             lm_ = {mip_view(ms, mm, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};
@@ -657,14 +674,14 @@ void App::qp_level(bool all)
         if (qp_band_ < 0) {
             if (all && !qp1_.built) {
                 prof::Scope pb(prof::MipBuild);
-                mip_build(layer_[0].surface(), nullptr, panel, tok::color_bg, qp1_);
+                mip_build(layer_[0].surface(), mask_of(layer_[0]), panel, tok::color_bg, qp1_);
                 lq_.l1 = mip_view(qp1_);
             }
             return;
         }
         if (qp_band_ >= qp1_.r.y1)
             return;
-        if (level_bands(qp1_, qp_band_, layer_[0].surface(), nullptr, nullptr, all))
+        if (level_bands(qp1_, qp_band_, layer_[0].surface(), mask_of(layer_[0]), nullptr, all))
             lq_.l1 = mip_view(qp1_);
     }
 }
@@ -726,14 +743,19 @@ void App::pan_frame_project(int64_t now, fx t, const Surface& dst)
     c.set_clip(kScreen);
     c.ground(kScreen, tok::color_bg);
     fx peek = fx_mul(peek_enter_.at(now), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
+    fx am = kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne);
+    with_mask(layer_[1], [&](const Surface& s, auto... m) {
+        project(s, m..., kScreen, c.surface(), kScreen, menu_projection(t), tok::color_bg, alpha256(am));
+    });
     with_mask(layer_[0], [&](const Surface& s, auto... m) {
         project(s, m..., qp_.panel(), c.surface(), kScreen, qp_projection(t), tok::color_bg,
                 alpha256(fx_mul(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t), peek)));
     });
-    with_mask(layer_[1], [&](const Surface& s, auto... m) {
-        project(s, m..., kScreen, c.surface(), kScreen, menu_projection(t), tok::color_bg,
-                alpha256(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne)));
-    });
+    if (!menu_bar_.empty())
+        with_mask(layer_[1], [&](const Surface& s, auto... m) {
+            project(s, m..., menu_bar_, c.surface(), kScreen, menu_projection(t), tok::color_bg,
+                    alpha256(fx_mul(am, kOne - t)));
+        });
 }
 
 void App::pan_frame(int64_t now, fx t, const Surface& dst)
@@ -754,17 +776,17 @@ void App::pan_frame(int64_t now, fx t, const Surface& dst)
         auto form = [&](Rect r, const Projection& pr, Rect busy, MipForm f) {
             return pan_form_.near_move && !pan_tap_small(projected_bounds(r, pr), busy) ? MipForm::Nearest : f;
         };
-        MipDraw q;
+        Rect qb = pq.scale > 0 ? projected_bounds(panel, pq).intersect(kScreen) : Rect{};
+        MipForm fq = form(panel, pq, Rect{}, pan_form_.qp), fm = form(kScreen, pm, qb, pan_form_.menu);
         {
-            prof::Scope pq5(prof::MipQp);
-            q = mip_qp(lq_, dst, pq, alpha5(aq), form(panel, pq, Rect{}, pan_form_.qp), lq, mip_sc_);
+            prof::Scope pm5(prof::MipMenu);
+            MipLayer ink = lm_;
+            ink.l0.src = ink.l0.src.intersect(menu_ink_);
+            mip_pan(lq_, ink, dst, pq, alpha5(aq), fq, lq, pm, alpha5(am), fm, lm, tok::color_bg, mip_sc_);
         }
-        {
-            prof::Scope pg(prof::Ground);
-            mip_ground(dst, q.r, tok::color_bg);
-        }
-        prof::Scope pm5(prof::MipMenu);
-        mip_menu(lm_, dst, pm, alpha5(am), form(kScreen, pm, q.r, pan_form_.menu), lm, mip_sc_, q.r);
+        int ab = alpha5(alpha256(fx_mul(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne), kOne - t)));
+        if (ab > 0 && lb_.l0.v)
+            mip_menu(lb_, dst, pm, ab, fm, 0, mip_sc_, kScreen);
     } else {
         pan_frame_project(now, t, dst);
     }
@@ -826,8 +848,10 @@ void App::pan_finish(int64_t now)
             int lv = mip_pick(panel, pr, pan_form_.sw);
             if (lv)
                 qp_level(true);
+            MipLayer key = lq_;
+            key.l0.m = key.l1.m = nullptr;
             prof::Scope ps(prof::MipSprite);
-            mip_sprite(lq_, pr, pan_form_.qp, lv, mip_sc_, peek_sprite_);
+            mip_sprite(key, pr, pan_form_.qp, lv, mip_sc_, peek_sprite_);
             peek_stale_ = false;
             peek_off_ = qp_.offset();
         }
@@ -897,7 +921,7 @@ void App::quickplay_event(const Event& e, int64_t now)
         return;
     case Ev::TouchDown: {
         fx menu_bottom = tok::motion_quickplayMenuY + fx_mul(tok::canvasH, tok::motion_quickplayScale);
-        touch_menu_ = e.x >= tok::motion_quickplayMenuX && e.y >= tok::motion_quickplayMenuY && e.y < menu_bottom;
+        touch_menu_ = e.x >= tok::qpW && e.y >= tok::motion_quickplayMenuY && e.y < menu_bottom;
         touch_x_ = e.x;
         touch_y_ = e.y;
         if (!touch_menu_)
@@ -915,7 +939,7 @@ void App::quickplay_event(const Event& e, int64_t now)
             touch_menu_ = false;
             int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
             int64_t slop = tok::touchSlop;
-            if (dx * dx + dy * dy <= slop * slop && touch_x_ >= tok::qpW)
+            if (dx * dx + dy * dy <= slop * slop)
                 show_quickplay(false, now);
             return;
         }

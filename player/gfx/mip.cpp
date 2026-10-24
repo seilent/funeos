@@ -95,6 +95,8 @@ uint8_t flag(const MipView& lv, int i, int j)
     const MipBlocks* b = lv.blocks;
     if (!b)
         return kMipPartial;
+    if (!inside(lv.r, i, j))
+        return kMipEmpty;
     i -= lv.ox;
     j -= lv.oy;
     if (i < 0 || j < 0)
@@ -431,12 +433,12 @@ int mip_pick(Rect src, const Projection& pr, fx sw) { return mip_step(src, pr) >
 
 template <class F, class L>
 MipDraw mip_qp(const MipLayer& l, const SurfaceT<F, L>& dst, const Projection& pr, int a5, MipForm form, int level,
-               MipScratch& sc)
+               MipScratch& sc, Rect clip)
 {
     static_assert(std::is_same_v<F, R565> && std::is_same_v<L, Rows>, "mip levels are R565 rows");
     if (pr.scale <= 0 || pr.angle != 0)
         return {};
-    Rect o = projected_bounds(l.l0.src, pr).intersect(dst.rect());
+    Rect o = projected_bounds(l.l0.src, pr).intersect(dst.rect()).intersect(clip);
     if (o.empty())
         return {};
     const MipView& lv = view_for(l, level);
@@ -593,12 +595,12 @@ template <class F, class L> void mip_ground(const SurfaceT<F, L>& dst, Rect keep
 
 template <class F, class L>
 int mip_menu(const MipLayer& l, const SurfaceT<F, L>& dst, const Projection& pr, int a5, MipForm form, int level,
-             MipScratch& sc, Rect busy)
+             MipScratch& sc, Rect busy, Rect clip)
 {
     static_assert(std::is_same_v<F, R565> && std::is_same_v<L, Rows>, "mip levels are R565 rows");
     if (a5 <= 0 || pr.scale <= 0)
         return -1;
-    Rect o = projected_bounds(l.l0.src, pr).intersect(dst.rect());
+    Rect o = projected_bounds(l.l0.src, pr).intersect(dst.rect()).intersect(clip);
     if (o.empty())
         return -1;
     const MipView& lv = view_for(l, level);
@@ -659,6 +661,14 @@ int mip_menu(const MipLayer& l, const SurfaceT<F, L>& dst, const Projection& pr,
         return true;
     };
     bool copy = a5 >= 32;
+    auto full_span = [&](const uint8_t* f0, const uint8_t* f1, int b0, int b1) {
+        if (!copy || !lv.blocks)
+            return false;
+        for (int b = b0; b <= b1; b++)
+            if (block_at(lv, f0, b) != kMipFull || (f1 && block_at(lv, f1, b) != kMipFull))
+                return false;
+        return true;
+    };
     auto ground = [&](uint16_t* d, int x, int xe, int t0, int t1, auto& tap_t) {
         if (near) {
             if (t0 == t1) {
@@ -758,7 +768,11 @@ int mip_menu(const MipLayer& l, const SurfaceT<F, L>& dst, const Projection& pr,
                     if (t0 >= ry0 && t0 < ry1) {
                         size_t row = (size_t)(t0 - lv.oy) * lv.stride;
                         const uint8_t* fr = block_row(lv, t0);
-                        if (!empty_span(fr, nullptr, cols[x - o.x0].bx0, cols[xe - 1 - o.x0].bx0))
+                        int b0 = cols[x - o.x0].bx0, b1 = cols[xe - 1 - o.x0].bx0;
+                        if (full_span(fr, nullptr, b0, b1))
+                            for (int xx = x; xx < xe; xx++)
+                                d[xx] = lv.v[row + cols[xx - o.x0].c];
+                        else if (!empty_span(fr, nullptr, b0, b1))
                             for (int xx = x; xx < xe; xx++)
                                 pixel(xx, row, fr);
                     }
@@ -805,6 +819,17 @@ int mip_menu(const MipLayer& l, const SurfaceT<F, L>& dst, const Projection& pr,
                     x = xe;
                     continue;
                 }
+                if (!edge && t0 == t1 && full_span(r.f0, r.f1, cols[x - o.x0].bx0, cols[xe - 1 - o.x0].bx1)) {
+                    for (int xx = x; xx < xe; xx++) {
+                        const MipCol& c = cols[xx - o.x0];
+                        if (c.in)
+                            d[xx] = bil_rows(r.p0, r.p1, c.c, c.fx, t0 & 31);
+                        else
+                            slow(d, xx, c, t0);
+                    }
+                    x = xe;
+                    continue;
+                }
                 for (int xx = x; xx < xe; xx++) {
                     const MipCol& c = cols[xx - o.x0];
                     int ty = t0 == t1 ? t0 : tap_t(xx);
@@ -830,6 +855,29 @@ int mip_menu(const MipLayer& l, const SurfaceT<F, L>& dst, const Projection& pr,
         }
     }
     return used(l, level);
+}
+
+template <class F, class L>
+void mip_pan(const MipLayer& qp, const MipLayer& menu, const SurfaceT<F, L>& dst, const Projection& pq, int qa5,
+             MipForm qf, int ql, const Projection& pm, int ma5, MipForm mf, int ml, uint32_t ground, MipScratch& sc)
+{
+    static_assert(std::is_same_v<F, R565> && std::is_same_v<L, Rows>, "mip levels are R565 rows");
+    Rect qb = pq.scale > 0 ? projected_bounds(qp.l0.src, pq).intersect(dst.rect()) : Rect{};
+    Rect over = pm.scale > 0 && ma5 > 0 ? projected_bounds(menu.l0.src, pm).intersect(qb) : Rect{};
+    if (over.empty())
+        mip_qp(qp, dst, pq, qa5, qf, ql, sc);
+    else
+        for (Rect r : {Rect{qb.x0, qb.y0, over.x0, qb.y1}, Rect{over.x1, qb.y0, qb.x1, qb.y1},
+                       Rect{over.x0, qb.y0, over.x1, over.y0}, Rect{over.x0, over.y1, over.x1, qb.y1}})
+            if (!r.empty())
+                mip_qp(qp, dst, pq, qa5, qf, ql, sc, r);
+    uint16_t k = pack565(ground);
+    mip_ground(dst, qb, ground);
+    for (int y = over.y0; y < over.y1; y++)
+        fill_px(dst.row(y) + over.x0, k, over.x1 - over.x0);
+    mip_menu(menu, dst, pm, ma5, mf, ml, sc, Rect{});
+    if (!over.empty())
+        mip_menu(qp, dst, pq, qa5, qf, ql, sc, over, over);
 }
 
 template <class F, class L>
@@ -899,10 +947,13 @@ template void mip_build<R565, Rows>(const S16&, const uint8_t*, Rect, uint32_t, 
 template void mip_update<R565, Rows>(const S16&, const uint8_t*, Rect, MipLevel&);
 template void mip_blocks<R565, Rows>(const S16&, const uint8_t*, Rect, uint32_t, Rect, MipBlocks&);
 template MipView mip_view<R565, Rows>(const S16&, const uint8_t*, Rect, uint32_t, const MipBlocks*);
-template MipDraw mip_qp<R565, Rows>(const MipLayer&, const S16&, const Projection&, int, MipForm, int, MipScratch&);
+template MipDraw mip_qp<R565, Rows>(const MipLayer&, const S16&, const Projection&, int, MipForm, int, MipScratch&,
+                                       Rect);
 template void mip_ground<R565, Rows>(const S16&, Rect, uint32_t);
 template int mip_menu<R565, Rows>(const MipLayer&, const S16&, const Projection&, int, MipForm, int, MipScratch&,
-                                  Rect);
+                                  Rect, Rect);
+template void mip_pan<R565, Rows>(const MipLayer&, const MipLayer&, const S16&, const Projection&, int, MipForm, int,
+                                  const Projection&, int, MipForm, int, uint32_t, MipScratch&);
 template int mip_sprite<R565, Rows>(const MipLayer&, const Projection&, MipForm, int, MipScratch&,
                                     SpriteT<R565, Rows>&);
 

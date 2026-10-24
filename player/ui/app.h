@@ -384,6 +384,10 @@ public:
         return storage_ && (storage_form_ == StoreForm::WorkingUsb || storage_form_ == StoreForm::WorkingCard);
     }
     bool quickplay_front() const { return qp_front_; }
+    bool pan_dragging() const { return pan_drag_; }
+    Rect menu_ink() const { return menu_ink_; }
+    Surface menu_layer() { return layer_[1].surface(); }
+    const uint8_t* menu_mask();
     bool page_idle(PageId id, int64_t now) const;
     fx pan_at(int64_t now) const { return pan_.at(now); }
     bool pan_shown() const { return pan_moving_ || pan_drag_; }
@@ -836,6 +840,7 @@ private:
     void draw_pan(int64_t now, Presenter& p);
     void pan_frame(int64_t now, fx t, const Surface& dst);
     void pan_frame_project(int64_t now, fx t, const Surface& dst);
+    Rect watermark_rect();
     Rect pan_watermark(fx t);
     void pan_levels();
     void menu_bands(bool all);
@@ -1087,13 +1092,14 @@ private:
     int64_t warm_at_ = -1;
     PageId warm_id_ = PageId::Hub;
     MipLevel qp1_, menu1_;
-    MipBlocks menu0_;
+    MipBlocks menu0_, qp0_;
     MipScratch mip_sc_;
-    MipLayer lq_, lm_;
+    MipLayer lq_, lm_, lb_;
     fx pan_drawn_ = -1, pan_x0_ = 0, swipe_x_ = 0;
     Tween pan_, peek_enter_, peek_exit_;
     int peek_drawn_ = -1;
     Sprite peek_sprite_, menu_sprite_;
+    Rect menu_bar_, menu_ink_;
     bool peek_stale_ = true, menu_stale_ = true;
     bool touch_menu_ = false;
     int battery_ = -1;

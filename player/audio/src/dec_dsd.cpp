@@ -13,7 +13,11 @@ constexpr uint32_t kChunk = 4096;
 constexpr uint8_t kSilence = kDsdIdle;
 constexpr uint32_t kBlock = 256;
 constexpr uint32_t kIdleRun = 4;
-constexpr int32_t kSacdMax = 0x5a8279;
+constexpr int32_t kCeil = (1 << 23) - 1;
+constexpr int32_t kUnity = 1 << 30;
+constexpr uint32_t kAhead = kBlock;
+constexpr uint32_t kQueue = 8192;
+const int32_t kQuiet[kAhead] = {};
 
 uint32_t le32(const uint8_t* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; }
 uint64_t le64(const uint8_t* p) { return uint64_t(le32(p)) | uint64_t(le32(p + 4)) << 32; }
@@ -35,7 +39,7 @@ uint32_t table_bytes(uint32_t k)
 
 class DsdDecoder : public Decoder {
 public:
-    explicit DsdDecoder(bool dop) : want_dop_(dop) {}
+    DsdDecoder(bool dop, DsdProbe* probe) : probe_(probe), want_dop_(dop) {}
     bool open(Source* src, std::string& err) override
     {
         src_ = src;
@@ -58,8 +62,10 @@ public:
         dsd_ = true;
         length_ = bytes_ / step_;
         taps_ = dop_ ? 1 : table_bytes(k_);
-        if (!dop_)
+        if (!dop_) {
             design();
+            limit_setup();
+        }
         for (uint32_t c = 0; c < 2; c++) {
             w_[c].assign(taps_ - 1 + kChunk, kSilence);
             r_[c].assign(taps_ - 1 + kChunk, rev_[kSilence]);
@@ -71,30 +77,33 @@ public:
     int64_t read(void* dst, uint32_t frames) override
     {
         int32_t* o = static_cast<int32_t*>(dst);
+        if (dop_)
+            return read_dop(o, frames);
         uint32_t done = 0;
-        while (done < frames && out_ < length_) {
-            if (skip_ && at_ < fill_) {
-                uint32_t s = std::min(skip_, fill_ - at_);
-                at_ += s;
-                skip_ -= s;
+        while (done < frames) {
+            if (oat_ < on_) {
+                uint32_t n = std::min(frames - done, on_ - oat_);
+                memcpy(o + size_t(done) * channels_, ob_ + size_t(oat_) * channels_,
+                       size_t(n) * channels_ * sizeof(int32_t));
+                oat_ += n;
+                done += n;
+                out_ += n;
                 continue;
             }
-            if (skip_ || at_ + step_ > fill_) {
-                if (!refill())
-                    break;
+            if (!ready())
+                break;
+            uint32_t s = uint32_t(eb_) & 1, n = pn_[s];
+            eb_++;
+            if (!drop_ && frames - done >= n) {
+                emit(s, o + size_t(done) * channels_);
+                done += n;
+                out_ += n;
                 continue;
             }
-            uint32_t n = uint32_t(std::min<uint64_t>(std::min<uint64_t>(frames - done, kBlock),
-                                                     std::min<uint64_t>((fill_ - at_) / step_, length_ - out_)));
-            for (uint32_t c = 0; c < channels_; c++) {
-                if (dop_)
-                    pack(w_[c].data() + at_, n, o + size_t(done) * channels_ + c);
-                else
-                    filter(w_[c].data() + at_ + k_ - 1, r_[c].data() + at_ + k_ - taps_, n, o + size_t(done) * channels_ + c);
-            }
-            at_ += n * step_;
-            done += n;
-            out_ += n;
+            emit(s, ob_);
+            on_ = n;
+            oat_ = uint32_t(std::min<uint64_t>(drop_, n));
+            drop_ -= oat_;
         }
         return int64_t(done);
     }
@@ -102,7 +111,8 @@ public:
     {
         if (frame > length_)
             return false;
-        uint64_t p = frame * step_;
+        uint64_t f0 = dop_ ? frame : frame > roll_ ? frame - roll_ : 0;
+        uint64_t p = f0 * step_;
         uint64_t from = p > taps_ - 1 ? p - (taps_ - 1) : 0;
         for (uint32_t c = 0; c < 2; c++) {
             std::fill(w_[c].begin(), w_[c].end(), kSilence);
@@ -112,6 +122,8 @@ public:
             return false;
         skip_ = uint32_t(p - from);
         out_ = frame;
+        prod_ = f0;
+        drop_ = frame - f0;
         return true;
     }
 
@@ -225,10 +237,10 @@ private:
                 double v = 0;
                 for (uint32_t i = 0; i < 8; i++)
                     v += (b >> i & 1 ? h[8 * j + i] : -h[8 * j + i]) / sum;
-                table_[size_t(j) * 256 + b] = int32_t(lrint(v * double(1 << 28)));
+                table_[size_t(j) * 256 + b] = int32_t(lrint(v * double(1 << 29)));
             }
     }
-    void filter(const uint8_t* q, const uint8_t* r, uint32_t n, int32_t* d)
+    int32_t filter(const uint8_t* q, const uint8_t* r, uint32_t n, int32_t* d)
     {
         int32_t* acc = acc_;
         memset(acc, 0, n * sizeof(int32_t));
@@ -240,10 +252,208 @@ private:
             for (uint32_t i = 0; i < n; i++, a += k, b += k)
                 acc[i] += t[a[0]] + t[b[0]] + t[256 + a[-1]] + t[256 + b[1]];
         }
-        for (uint32_t i = 0; i < n; i++, d += channels_) {
+        int32_t peak = 0;
+        for (uint32_t i = 0; i < n; i++) {
             int32_t v = (acc[i] + 16) >> 5;
-            v = std::max(-kSacdMax, std::min(kSacdMax, v));
-            *d = int32_t(uint32_t(v) << 8);
+            d[i] = v;
+            peak = std::max(peak, std::abs(v));
+        }
+        return peak;
+    }
+    int64_t read_dop(int32_t* o, uint32_t frames)
+    {
+        uint32_t done = 0;
+        while (done < frames && out_ < length_) {
+            if (skip_ && at_ < fill_) {
+                uint32_t s = std::min(skip_, fill_ - at_);
+                at_ += s;
+                skip_ -= s;
+                continue;
+            }
+            if (skip_ || at_ + step_ > fill_) {
+                if (!refill())
+                    break;
+                continue;
+            }
+            uint32_t n = uint32_t(std::min<uint64_t>(std::min<uint64_t>(frames - done, kBlock),
+                                                     std::min<uint64_t>((fill_ - at_) / step_, length_ - out_)));
+            for (uint32_t c = 0; c < channels_; c++)
+                pack(w_[c].data() + at_, n, o + size_t(done) * channels_ + c);
+            at_ += n * step_;
+            done += n;
+            out_ += n;
+        }
+        return int64_t(done);
+    }
+    void limit_setup()
+    {
+        uint32_t rate = fmt_.rate;
+        hold_ = rate / 50;
+        rise_ = int32_t(kUnity / (rate / 5));
+        uint64_t k = (uint64_t(kUnity) + uint64_t(rise_) - 1) / uint64_t(rise_);
+        roll_ = hold_ + 2 * kAhead + k;
+        qi_.assign(kQueue, 0);
+        qv_.assign(kQueue, 0);
+    }
+    void limit_reset()
+    {
+        qh_ = qn_ = 0;
+        std::fill(m_, m_ + kAhead, kUnity);
+        msum_ = int64_t(kAhead) * kUnity;
+        g_ = kUnity;
+        fed_ = 0;
+        kb_ = eb_ = 0;
+        pf_ = 0;
+        on_ = oat_ = 0;
+        end_ = false;
+        lim_[0] = lim_[1] = 0;
+        bpeak_[0] = bpeak_[1] = 0;
+        mp_ = 0;
+        mg_ = kUnity;
+        run(kQuiet, kQuiet, kAhead - 1);
+    }
+    bool clean() const { return g_ == kUnity && msum_ == int64_t(kAhead) * kUnity && (!qn_ || !qv_[qh_]); }
+    void run(const int32_t* l, const int32_t* r, uint32_t n)
+    {
+        const uint32_t ready = 2 * kAhead - 1, hold = hold_;
+        uint32_t i = uint32_t(fed_), qh = qh_, qn = qn_;
+        uint32_t seen = fed_ < ready ? uint32_t(fed_) : ready;
+        int32_t g = g_, mp = mp_, mg = mg_;
+        const int32_t rise = rise_;
+        int64_t msum = msum_;
+        uint32_t* qi = qi_.data();
+        int32_t* qv = qv_.data();
+        int32_t* m = m_;
+        uint32_t* lim = lim_;
+        for (uint32_t t = 0; t < n; t++, i++) {
+            int32_t p = std::max(std::abs(l[t]), std::abs(r[t]));
+            p = p > kCeil ? p : 0;
+            while (qn && qv[(qh + qn - 1) & (kQueue - 1)] <= p)
+                qn--;
+            uint32_t at = (qh + qn) & (kQueue - 1);
+            qi[at] = i;
+            qv[at] = p;
+            qn++;
+            seen += seen < ready;
+            if (seen < kAhead)
+                continue;
+            uint32_t j = i - (kAhead - 1);
+            while (int32_t(j - qi[qh]) > int32_t(hold)) {
+                qh = (qh + 1) & (kQueue - 1);
+                qn--;
+            }
+            if (qv[qh] != mp) {
+                mp = qv[qh];
+                mg = mp ? int32_t((int64_t(kCeil) << 30) / mp) : kUnity;
+            }
+            int32_t& slot = m[j & (kAhead - 1)];
+            msum += mg - slot;
+            slot = mg;
+            g = std::min(int32_t(msum >> 8), g + rise);
+            if (seen == ready) {
+                uint32_t f = i - (2 * kAhead - 2), b = (f / kBlock) & 1;
+                pg_[b][f % kBlock] = g;
+                lim[b] += g != kUnity;
+            }
+        }
+        fed_ += n;
+        qh_ = qh;
+        qn_ = qn;
+        g_ = g;
+        mp_ = mp;
+        mg_ = mg;
+        msum_ = msum;
+    }
+    void feed(uint32_t s, uint32_t n)
+    {
+        const int32_t* l = px_[s][0];
+        const int32_t* r = px_[s][channels_ > 1];
+        if (bpeak_[s] <= kCeil && clean()) {
+            uint64_t from = std::max<uint64_t>(fed_, 2 * kAhead - 2) - (2 * kAhead - 2);
+            fed_ += n;
+            for (uint64_t j = from, end = std::max<uint64_t>(fed_, 2 * kAhead - 2) - (2 * kAhead - 2); j < end;) {
+                uint64_t stop = std::min<uint64_t>(end, (j / kBlock + 1) * kBlock);
+                std::fill(pg_[(j / kBlock) & 1] + j % kBlock, pg_[(j / kBlock) & 1] + (stop - 1) % kBlock + 1, kUnity);
+                j = stop;
+            }
+            qn_ = 0;
+            return;
+        }
+        run(l, r, n);
+    }
+    void produce()
+    {
+        uint32_t s = uint32_t(kb_) & 1;
+        if (!pf_)
+            lim_[s] = bpeak_[s] = 0;
+        bool more = true;
+        while (pf_ < kBlock) {
+            if (prod_ >= length_) {
+                more = false;
+                break;
+            }
+            if (skip_ && at_ < fill_) {
+                uint32_t k = std::min(skip_, fill_ - at_);
+                at_ += k;
+                skip_ -= k;
+                continue;
+            }
+            if (skip_ || at_ + step_ > fill_) {
+                if (!refill()) {
+                    more = false;
+                    break;
+                }
+                continue;
+            }
+            uint32_t n = uint32_t(std::min<uint64_t>(std::min<uint64_t>(kBlock - pf_, (fill_ - at_) / step_),
+                                                     length_ - prod_));
+            for (uint32_t c = 0; c < channels_; c++)
+                bpeak_[s] = std::max(bpeak_[s], filter(w_[c].data() + at_ + k_ - 1, r_[c].data() + at_ + k_ - taps_, n,
+                                                       px_[s][c] + pf_));
+            if (probe_)
+                probe_->frames(px_[s][0] + pf_, px_[s][channels_ > 1] + pf_, n);
+            at_ += n * step_;
+            pf_ += n;
+            prod_ += n;
+        }
+        if (pf_ == kBlock || (!more && pf_)) {
+            feed(s, pf_);
+            pn_[s] = pf_;
+            kb_++;
+            pf_ = 0;
+        }
+        if (!more) {
+            run(kQuiet, kQuiet, kAhead - 1);
+            end_ = true;
+        }
+    }
+    bool ready()
+    {
+        for (;;) {
+            if (eb_ + 1 < kb_ || (end_ && eb_ < kb_))
+                return true;
+            if (end_)
+                return false;
+            produce();
+        }
+    }
+    void emit(uint32_t s, int32_t* d)
+    {
+        uint32_t n = pn_[s], ch = channels_;
+        if (!lim_[s]) {
+            for (uint32_t c = 0; c < ch; c++) {
+                const int32_t* x = px_[s][c];
+                for (uint32_t i = 0; i < n; i++)
+                    d[size_t(i) * ch + c] = int32_t(uint32_t(x[i]) << 8);
+            }
+            return;
+        }
+        const int32_t* g = pg_[s];
+        for (uint32_t c = 0; c < ch; c++) {
+            const int32_t* x = px_[s][c];
+            for (uint32_t i = 0; i < n; i++) {
+                d[size_t(i) * ch + c] = int32_t(uint32_t(int32_t((int64_t(x[i]) * g[i]) >> 30)) << 8);
+            }
         }
     }
     void pack(const uint8_t* q, uint32_t n, int32_t* d)
@@ -257,6 +467,10 @@ private:
         fill_ = at_ = taps_ - 1;
         skip_ = 0;
         out_ = 0;
+        prod_ = 0;
+        drop_ = 0;
+        if (!dop_)
+            limit_reset();
         blk_ok_ = false;
         run_[0] = run_[1] = 0;
         runv_[0] = runv_[1] = kSilence;
@@ -353,6 +567,7 @@ private:
     }
 
     Source* src_ = nullptr;
+    DsdProbe* probe_ = nullptr;
     bool dsf_ = false, lsb_ = false, blk_ok_ = false, want_dop_ = false, dop_ = false;
     uint32_t channels_ = 0, dsd_rate_ = 0, block_ = 0, k_ = 0, step_ = 0, taps_ = 0;
     uint64_t data_ = 0, bytes_ = 0, pos_ = 0, out_ = 0;
@@ -360,6 +575,14 @@ private:
     uint8_t runv_[2] = {kSilence, kSilence};
     std::vector<int32_t> table_;
     int32_t acc_[kBlock];
+    int32_t px_[2][2][kBlock], pg_[2][kBlock], m_[kAhead], ob_[2 * kBlock];
+    uint32_t pn_[2] = {0, 0}, lim_[2] = {0, 0}, pf_ = 0, on_ = 0, oat_ = 0, hold_ = 0, qh_ = 0, qn_ = 0;
+    int32_t rise_ = 0, g_ = kUnity, bpeak_[2] = {0, 0}, mp_ = 0, mg_ = kUnity;
+    int64_t msum_ = 0;
+    uint64_t prod_ = 0, drop_ = 0, roll_ = 0, fed_ = 0, kb_ = 0, eb_ = 0;
+    bool end_ = false;
+    std::vector<uint32_t> qi_;
+    std::vector<int32_t> qv_;
     std::vector<uint8_t> w_[2], r_[2], blk_, raw_;
     struct Rev {
         uint8_t v[256];
@@ -374,9 +597,9 @@ private:
 
 }
 
-std::unique_ptr<Decoder> make_dsd(bool dop)
+std::unique_ptr<Decoder> make_dsd(bool dop, DsdProbe* probe)
 {
-    return std::unique_ptr<Decoder>(new DsdDecoder(dop));
+    return std::unique_ptr<Decoder>(new DsdDecoder(dop, probe));
 }
 
 }

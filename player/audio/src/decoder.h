@@ -40,7 +40,14 @@ std::unique_ptr<Decoder> make_caf();
 std::unique_ptr<Decoder> make_vorbis();
 std::unique_ptr<Decoder> make_opus();
 std::unique_ptr<Decoder> make_ape(bool any_level = false);
-std::unique_ptr<Decoder> make_dsd(bool dop = false);
+
+class DsdProbe {
+public:
+    virtual ~DsdProbe() {}
+    virtual void frames(const int32_t* l, const int32_t* r, uint32_t n) = 0;
+};
+
+std::unique_ptr<Decoder> make_dsd(bool dop = false, DsdProbe* probe = nullptr);
 
 
 }

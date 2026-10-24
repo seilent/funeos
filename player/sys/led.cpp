@@ -8,6 +8,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include "../board/board.h"
+
 namespace fd {
 
 namespace {
@@ -54,9 +56,10 @@ int led_id(const LedState& s)
         c = rate_color(s.rate);
     else if (s.charging)
         c = 6;
-    if (c == kLedLamp)
+    if (c == kLedLamp && !board::kLedLampLevels)
         return c;
-    return c + 10 * (s.level == LedLevel::High ? 0 : s.level == LedLevel::Mid ? 1 : 2);
+    int lv = s.level == LedLevel::High ? 0 : s.level == LedLevel::Mid ? 1 : 2;
+    return c == kLedLamp ? c + lv : c + 10 * lv;
 }
 
 Led::~Led() { close(-1); }

@@ -71,6 +71,7 @@ constexpr const char* kLed = "";
 constexpr LedKind kLedKind = LedKind::Pattern;
 constexpr const char* kLedRed = "";
 constexpr const char* kLedBlue = "";
+constexpr bool kLedLampLevels = false;
 constexpr std::array<LedPwm, 0> kLedPwm{};
 constexpr const char* kPowerSupply = "/sys/class/power_supply";
 constexpr const char* kAxpReg = "";

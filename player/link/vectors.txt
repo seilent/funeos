@@ -5502,3 +5502,37 @@ dec upd_end_signature_error 0.seq 52
 dec upd_end_signature_error 0.body.code 15
 dec upd_end_signature_error 0.body.text signature
 act upd_end_signature_error accept
+vec live dev
+hex live 3b001600e600010400020000000231006461746554696d653d323032362d31302d31362032333a35390a61626f75743d32303236313031362e39643132356432
+hex live 0a
+dec live 0.len 59
+dec live 0.type LIVE
+dec live 0.flags 0x00
+dec live 0.seq 230
+dec live 0.body.rev 2
+dec live 0.body.text dateTime=2026-10-16 23:59\nabout=20261016.9d125d2\n
+act live accept
+vec schema_page_live dev
+hex schema_page_live 75001100e70001060073797374656d0204000000000003040002000000040100000524000108006461746554696d65020900444154452f54494d450306007379
+hex schema_page_live 7374656d0401000505210001050061626f757402050041424f555403060073797374656d040100060a010000060400020000000701000408010006
+dec schema_page_live 0.len 117
+dec schema_page_live 0.type SCHEMA
+dec schema_page_live 0.flags 0x00
+dec schema_page_live 0.seq 231
+dec schema_page_live 0.body.pivot system
+dec schema_page_live 0.body.offset 0
+dec schema_page_live 0.body.total 2
+dec schema_page_live 0.body.more false
+dec schema_page_live 0.body.row[0].key dateTime
+dec schema_page_live 0.body.row[0].label DATE/TIME
+dec schema_page_live 0.body.row[0].pivot system
+dec schema_page_live 0.body.row[0].kind draft
+dec schema_page_live 0.body.row[1].key about
+dec schema_page_live 0.body.row[1].label ABOUT
+dec schema_page_live 0.body.row[1].pivot system
+dec schema_page_live 0.body.row[1].kind info
+dec schema_page_live 0.body.row[1].flag[0] readOnly
+dec schema_page_live 0.body.rev 2
+dec schema_page_live 0.body.pivotIndex 4
+dec schema_page_live 0.body.pivotCount 6
+act schema_page_live accept

@@ -513,31 +513,47 @@ uint8_t App::link_eq_preset(const LinkBody& b, int o, std::string& key, int64_t 
     return 0;
 }
 
-std::vector<LinkPivot> App::link_schema(int64_t now) const
+LinkSchema App::link_schema(int64_t now, bool legacy) const
 {
-    std::vector<LinkPivot> out;
-    for (const char* name : kLinkPivots)
-        out.push_back({name, {}});
+    LinkSchema out;
+    std::vector<std::string> live(std::size(kLinkPivots));
+    for (const char* name : kLinkPivots) {
+        out.rows.push_back({name, {}});
+        if (legacy)
+            out.legacy.push_back({name, {}});
+    }
     namespace r = proto::tag::Row;
     for (const LiveRow& x : live_rows(fonts_, prefs(), settings_info(), now)) {
-        LinkWriter w;
-        w.str(r::key, x.d.id).str(r::label, row_upper(x.title)).str(r::pivot, kLinkPivots[(int)x.pivot]).u8(r::kind, x.d.kind);
-        for (const std::string& v : x.d.values)
-            w.str(r::value, v);
-        if (x.d.kind == kind::range)
-            w.i32(r::min, x.d.min).i32(r::max, x.d.max).i32(r::step, x.d.step);
-        else if (x.d.max > x.d.min)
-            w.i32(r::min, x.d.min).i32(r::max, x.d.max);
-        if (!x.d.words.empty()) {
+        bool fallback = x.d.words.empty() && x.d.kind != kind::range && !x.value.empty();
+        auto row = [&](bool word) {
+            LinkWriter w;
+            w.str(r::key, x.d.id).str(r::label, row_upper(x.title)).str(r::pivot, kLinkPivots[(int)x.pivot]).u8(r::kind, x.d.kind);
+            for (const std::string& v : x.d.values)
+                w.str(r::value, v);
+            if (x.d.kind == kind::range)
+                w.i32(r::min, x.d.min).i32(r::max, x.d.max).i32(r::step, x.d.step);
+            else if (x.d.max > x.d.min)
+                w.i32(r::min, x.d.min).i32(r::max, x.d.max);
             for (const std::string& v : x.d.words)
                 w.str(r::word, v);
-        } else if (!x.value.empty() && x.d.kind != kind::range) {
-            w.str(r::word, row_upper(x.value));
+            if (word)
+                w.str(r::word, row_upper(x.value));
+            for (uint8_t f : x.d.flags)
+                w.u8(r::flag, f);
+            return w;
+        };
+        if (legacy)
+            out.legacy[(size_t)x.pivot].rows.push_back(row(fallback));
+        out.rows[(size_t)x.pivot].rows.push_back(fallback || !legacy ? row(false) : out.legacy[(size_t)x.pivot].rows.back());
+        if (fallback) {
+            std::string v = row_upper(x.value);
+            std::replace(v.begin(), v.end(), '\r', ' ');
+            std::replace(v.begin(), v.end(), '\n', ' ');
+            live[(size_t)x.pivot] += std::string(x.d.id) + "=" + v + "\n";
         }
-        for (uint8_t f : x.d.flags)
-            w.u8(r::flag, f);
-        out[(size_t)x.pivot].rows.push_back(std::move(w));
     }
+    for (const std::string& l : live)
+        out.live += l;
     return out;
 }
 

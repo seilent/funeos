@@ -81,6 +81,7 @@ feature genres 24
 feature queueAdd 25
 feature phoneFiles 26
 feature updSig 27
+feature liveRows 30
 enum SOURCE 0 local
 enum SOURCE 1 phone
 enum SOURCE 2 phoneFile
@@ -305,6 +306,9 @@ tag LIB 5 total u32 one
 tag LIB 6 more bool one
 tag LIB 7 row LibRow list
 tag LIB 8 snapRev u32 one
+msg LIVE 0x16 dev push
+tag LIVE 1 rev u32 one
+tag LIVE 2 text str one
 msg TRANSPORT 0x20 app req
 tag TRANSPORT 1 cmd TRANSPORT_CMD one
 tag TRANSPORT 2 seekMs u32 one

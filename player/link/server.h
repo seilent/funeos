@@ -83,6 +83,11 @@ struct LinkPivot {
     std::vector<LinkWriter> rows;
 };
 
+struct LinkSchema {
+    std::vector<LinkPivot> rows, legacy;
+    std::string live;
+};
+
 struct LinkEqName {
     std::string key, name;
     bool preset = false;
@@ -128,7 +133,7 @@ private:
         uint32_t gen = 0, push = 0;
         bool refused = false, hello = false, upd = false;
         int fd = -1, events = -1;
-        uint32_t schema = 0, settings = 0;
+        uint32_t schema = 0, settings = 0, live_rev = 0;
         std::string eq[2];
     };
 
@@ -169,11 +174,16 @@ private:
     uint8_t rev_code(const LinkBody& b, bool list, bool need);
     bool feature(int bit) const { return (hello_.features >> bit) & 1; }
     bool slots(const Peer& p) const;
+    bool live_rows(const Peer& p) const
+    {
+        return feature(proto::feature::liveRows) && p.s->app_bit(proto::feature::liveRows);
+    }
+    bool old_peer() const;
     int eq_out(const Peer& p, const LinkBody& b) const;
     void refresh(int64_t now, bool settings_due, bool schema_due);
     void settings(Peer& p, int64_t now);
     void settings_command(Peer& p, LinkCommand& c, int64_t now);
-    void push_schema(Peer& p, int64_t now);
+    void push_schema(Peer& p, const std::vector<LinkPivot>& pivots, uint32_t rev, int64_t now);
     void push_eq(Peer& p, int out, int64_t now);
     bool library(Peer& p, LinkCommand& c, int64_t now);
     bool play_log(Peer& p, LinkCommand& c, int64_t now);
@@ -222,12 +232,12 @@ private:
     std::vector<int> gone_;
     LinkSig sent_;
     int64_t sent_at_ = -1, next_at_ = -1, seen_ = -1, card_at_ = -1;
-    std::vector<LinkPivot> schema_;
-    std::string schema_sig_, settings_text_, eq_sig_[2];
+    std::vector<LinkPivot> schema_, legacy_;
+    std::string schema_sig_, legacy_sig_, live_, settings_text_, eq_sig_[2];
     LinkEq eq_[2];
-    uint32_t schema_rev_ = 0, settings_rev_ = 0, prefs_seen_ = 0, eq_seen_ = 0;
-    bool prefs_fresh_ = false, eq_fresh_ = false, draft_wait_ = false, ran_ = false;
-    int64_t schema_at_ = -1;
+    uint32_t schema_rev_ = 0, legacy_rev_ = 0, live_rev_ = 0, settings_rev_ = 0, prefs_seen_ = 0, eq_seen_ = 0;
+    bool prefs_fresh_ = false, eq_fresh_ = false, draft_wait_ = false, ran_ = false, legacy_on_ = false;
+    int64_t schema_at_ = -1, schema_min_ = -1;
     std::map<uint64_t, LrcHave> lyr_;
     std::set<uint64_t> lyr_asked_;
     uint32_t lyr_rev_ = 0;

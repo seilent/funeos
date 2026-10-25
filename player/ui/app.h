@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <ctime>
 #include <functional>
 #include <memory>
 #include <string>
@@ -190,12 +191,13 @@ public:
     uint8_t link_draft(const LinkBody& b, bool& pending, int64_t now);
     uint8_t link_eq_set(const LinkBody& b, int out, int64_t now);
     uint8_t link_eq_preset(const LinkBody& b, int out, std::string& key, int64_t now);
-    std::vector<LinkPivot> link_schema(int64_t now) const;
+    LinkSchema link_schema(int64_t now, bool legacy) const;
     std::string link_settings(int64_t now) const;
     LinkEq link_eq(int out) const;
     std::vector<LinkEqSlot> link_eq_slots() const;
     std::vector<uint8_t> link_band_types() const;
     uint32_t link_prefs_rev() const { return prefs_rev_; }
+    int64_t link_wall() const { return wall_ ? wall_() : (int64_t)time(nullptr); }
     uint32_t link_eq_rev() const { return eqs_.rev(); }
     bool link_draft_open() const { return confirm_open() && !over_closing_; }
     bool link_card_busy() const

@@ -30,6 +30,8 @@ int group_of(uint8_t type)
         return proto::feature::eq;
     case m::EQ_PRESET:
         return proto::feature::eqPresets;
+    case m::LIVE:
+        return proto::feature::liveRows;
     case m::ART_BLOCK:
         return proto::feature::artBlock;
     case m::ART_PICK:
@@ -507,7 +509,7 @@ bool LinkSession::push(uint8_t type, const LinkWriter& body, int64_t now)
 {
     if (!open() || !has(type) || body.size() > (size_t)proto::maxPayload)
         return false;
-    if (type == proto::msg::STATE || type == proto::msg::SETTINGS) {
+    if (type == proto::msg::STATE || type == proto::msg::SETTINGS || type == proto::msg::LIVE) {
         for (auto it = out_.begin(); it != out_.end();) {
             if (it->type == type && !it->reply && it->sent == 0) {
                 queued_ -= it->bytes.size();

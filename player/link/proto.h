@@ -131,8 +131,9 @@ inline constexpr Code kFeatures[] = {
     {"queueAdd", 25},
     {"phoneFiles", 26},
     {"updSig", 27},
+    {"liveRows", 30},
 };
-inline constexpr int kFeatureCount = 28;
+inline constexpr int kFeatureCount = 29;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -248,6 +249,7 @@ inline constexpr Msg kMsgs[] = {
     {"EQ", 0x13, "dev", "push"},
     {"QUEUE", 0x14, "dev", "push"},
     {"LIB", 0x15, "dev", "push"},
+    {"LIVE", 0x16, "dev", "push"},
     {"TRANSPORT", 0x20, "app", "req"},
     {"VOLUME", 0x21, "app", "req"},
     {"SET", 0x22, "app", "req"},
@@ -283,7 +285,7 @@ inline constexpr Msg kMsgs[] = {
     {"PHONE_LIST", 0x41, "app", "req"},
     {"PHONE_ART", 0x42, "dev", "req"},
 };
-inline constexpr int kMsgCount = 43;
+inline constexpr int kMsgCount = 44;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -401,6 +403,8 @@ inline constexpr Tag kTags[] = {
     {"LIB", 6, "more", "bool", Kind::Bool, false},
     {"LIB", 7, "row", "LibRow", Kind::Rec, true},
     {"LIB", 8, "snapRev", "u32", Kind::U32, false},
+    {"LIVE", 1, "rev", "u32", Kind::U32, false},
+    {"LIVE", 2, "text", "str", Kind::Str, false},
     {"TRANSPORT", 1, "cmd", "TRANSPORT_CMD", Kind::Enum, false},
     {"TRANSPORT", 2, "seekMs", "u32", Kind::U32, false},
     {"TRANSPORT", 3, "on", "bool", Kind::Bool, false},
@@ -667,7 +671,7 @@ inline constexpr Tag kTags[] = {
     {"PhoneItem", 19, "rate", "u32", Kind::U32, false},
     {"PhoneItem", 20, "bits", "u8", Kind::U8, false},
 };
-inline constexpr int kTagCount = 380;
+inline constexpr int kTagCount = 382;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -757,6 +761,7 @@ inline constexpr int genres = 24;
 inline constexpr int queueAdd = 25;
 inline constexpr int phoneFiles = 26;
 inline constexpr int updSig = 27;
+inline constexpr int liveRows = 30;
 }
 
 namespace msg {
@@ -769,6 +774,7 @@ inline constexpr uint8_t SETTINGS = 0x12;
 inline constexpr uint8_t EQ = 0x13;
 inline constexpr uint8_t QUEUE = 0x14;
 inline constexpr uint8_t LIB = 0x15;
+inline constexpr uint8_t LIVE = 0x16;
 inline constexpr uint8_t TRANSPORT = 0x20;
 inline constexpr uint8_t VOLUME = 0x21;
 inline constexpr uint8_t SET = 0x22;
@@ -1087,6 +1093,10 @@ inline constexpr uint8_t total = 5;
 inline constexpr uint8_t more = 6;
 inline constexpr uint8_t row = 7;
 inline constexpr uint8_t snapRev = 8;
+}
+namespace LIVE {
+inline constexpr uint8_t rev = 1;
+inline constexpr uint8_t text = 2;
 }
 namespace TRANSPORT {
 inline constexpr uint8_t cmd = 1;

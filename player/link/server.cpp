@@ -13,6 +13,21 @@
 
 namespace fd {
 
+namespace {
+
+std::string pivot_sig(const std::vector<LinkPivot>& pivots)
+{
+    std::string sig;
+    for (const LinkPivot& pv : pivots) {
+        sig += pv.name + '\n';
+        for (const LinkWriter& w : pv.rows)
+            sig.append((const char*)w.data().data(), w.size()).push_back('\n');
+    }
+    return sig;
+}
+
+}
+
 LinkServer::~LinkServer()
 {
     std::vector<std::unique_ptr<Peer>> peers;
@@ -299,6 +314,21 @@ void LinkServer::poll(int64_t now)
     }
     if (art_ && connected() && (next_at_ < 0 || card_at_ + kLinkCardMs < next_at_))
         next_at_ = card_at_ + kLinkCardMs;
+    for (const auto& p : peers_)
+        if (p->hello && !p->refused && p->s->open() && live_rows(*p)) {
+            int64_t t = now + (60 - app_.link_wall() % 60) * 1000 + 50;
+            if (next_at_ < 0 || t < next_at_)
+                next_at_ = t;
+            break;
+        }
+}
+
+bool LinkServer::old_peer() const
+{
+    for (const auto& p : peers_)
+        if (p->hello && !p->refused && p->s->open() && !live_rows(*p))
+            return true;
+    return false;
 }
 
 bool LinkServer::live_peer(const std::string& device) const
@@ -451,19 +481,29 @@ void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due)
                 settings_rev_++;
             }
         }
-        if (changed || schema_due || schema_at_ < 0 || now - schema_at_ >= 1000) {
+        int64_t minute = app_.link_wall() / 60;
+        bool old = old_peer();
+        if (changed || schema_due || schema_at_ < 0 || now - schema_at_ >= 1000 || minute != schema_min_ ||
+            (old && !legacy_on_)) {
             schema_at_ = now;
-            std::vector<LinkPivot> pivots = app_.link_schema(now);
-            std::string sig;
-            for (const LinkPivot& pv : pivots) {
-                sig += pv.name + '\n';
-                for (const LinkWriter& w : pv.rows)
-                    sig.append((const char*)w.data().data(), w.size()).push_back('\n');
-            }
+            schema_min_ = minute;
+            legacy_on_ = old;
+            LinkSchema sc = app_.link_schema(now, old);
+            std::string sig = pivot_sig(sc.rows);
             if (sig != schema_sig_ || schema_rev_ == 0) {
                 schema_sig_ = std::move(sig);
-                schema_ = std::move(pivots);
+                schema_ = std::move(sc.rows);
                 schema_rev_++;
+            }
+            std::string legacy = pivot_sig(sc.legacy);
+            if (old && (legacy != legacy_sig_ || legacy_rev_ == 0)) {
+                legacy_sig_ = std::move(legacy);
+                legacy_ = std::move(sc.legacy);
+                legacy_rev_++;
+            }
+            if (sc.live != live_ || live_rev_ == 0) {
+                live_ = std::move(sc.live);
+                live_rev_++;
             }
         }
     }
@@ -490,22 +530,22 @@ void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due)
     }
 }
 
-void LinkServer::push_schema(Peer& p, int64_t now)
+void LinkServer::push_schema(Peer& p, const std::vector<LinkPivot>& pivots, uint32_t rev, int64_t now)
 {
     namespace t = proto::tag::SCHEMA;
     size_t cap = (size_t)proto::maxPayload * proto::pageFillPct / 100;
-    for (size_t pi = 0; pi < schema_.size(); pi++) {
-        const std::vector<LinkWriter>& rows = schema_[pi].rows;
+    for (size_t pi = 0; pi < pivots.size(); pi++) {
+        const std::vector<LinkWriter>& rows = pivots[pi].rows;
         auto page = [&](size_t at, size_t n) {
             LinkWriter w;
-            w.str(t::pivot, schema_[pi].name).u32(t::offset, (uint32_t)at).u32(t::total, (uint32_t)rows.size());
+            w.str(t::pivot, pivots[pi].name).u32(t::offset, (uint32_t)at).u32(t::total, (uint32_t)rows.size());
             w.flag(t::more, at + n < rows.size());
             for (size_t i = at; i < at + n; i++)
                 w.rec(t::row, rows[i]);
-            w.u32(t::rev, schema_rev_).u8(t::pivotIndex, (uint8_t)pi).u8(t::pivotCount, (uint8_t)schema_.size());
+            w.u32(t::rev, rev).u8(t::pivotIndex, (uint8_t)pi).u8(t::pivotCount, (uint8_t)pivots.size());
             p.s->push(proto::msg::SCHEMA, w, now);
         };
-        size_t fixed = schema_[pi].name.size() + 48, at = 0, used = 0, n = 0;
+        size_t fixed = pivots[pi].name.size() + 48, at = 0, used = 0, n = 0;
         for (size_t i = 0; i < rows.size(); i++) {
             if (n > 0 && fixed + used + 3 + rows[i].size() > cap) {
                 page(at, n);
@@ -613,9 +653,20 @@ void LinkServer::settings(Peer& p, int64_t now)
 {
     bool sent = false;
     if (feature(proto::feature::settings)) {
-        if (p.schema != schema_rev_) {
-            push_schema(p, now);
-            p.schema = schema_rev_;
+        bool live = live_rows(p);
+        if (!live && !legacy_on_)
+            refresh(now, false, false);
+        if (live && p.live_rev != live_rev_) {
+            LinkWriter w;
+            w.u32(proto::tag::LIVE::rev, live_rev_).str(proto::tag::LIVE::text, live_);
+            p.s->push(proto::msg::LIVE, w, now);
+            p.live_rev = live_rev_;
+            sent = true;
+        }
+        uint32_t rev = live ? schema_rev_ : legacy_rev_;
+        if (p.schema != rev) {
+            push_schema(p, live ? schema_ : legacy_, rev, now);
+            p.schema = rev;
             sent = true;
         }
         if (p.settings != settings_rev_) {
@@ -1049,7 +1100,7 @@ uint64_t link_features(bool art)
     uint64_t m = 1ull << f::settings | 1ull << f::eq | 1ull << f::library | 1ull << f::queue | 1ull << f::clockAuto |
                  1ull << f::eqPresets | 1ull << f::stateClock | 1ull << f::eqSlots | 1ull << f::eqGraphic |
                  1ull << f::search | 1ull << f::receiver | 1ull << f::playLog | 1ull << f::genres |
-                 1ull << f::queueAdd;
+                 1ull << f::queueAdd | 1ull << f::liveRows;
     if (art)
         m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock |
              1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin | 1ull << f::updSig;

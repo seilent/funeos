@@ -48,6 +48,8 @@ AbError bcb_write(const std::string& dev, BcbCommand c, const MiscIo& io = {});
 std::string read_text(const std::string& path);
 int slot_of(const std::string& cmdline);
 bool ab_config(const std::string& text, const std::string& cmdline, AbConfig& out);
+std::string emmc_part(const std::string& part, const std::string& sys_block = "/sys/class/block",
+                      const std::string& dev_dir = "/dev");
 std::string misc_device(const std::string& sys_block = "/sys/class/block", const std::string& dev_dir = "/dev");
 
 }

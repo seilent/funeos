@@ -256,7 +256,7 @@ bool ab_config(const std::string& text, const std::string& cmdline, AbConfig& ou
     return out.own >= 0 && roles == 1;
 }
 
-std::string misc_device(const std::string& sys_block, const std::string& dev_dir)
+std::string emmc_part(const std::string& part, const std::string& sys_block, const std::string& dev_dir)
 {
     if (read_text(sys_block + "/mmcblk2/device/type") != "MMC\n")
         return "";
@@ -269,23 +269,28 @@ std::string misc_device(const std::string& sys_block, const std::string& dev_dir
         if (strncmp(e->d_name, "mmcblk2p", 8) != 0)
             continue;
         std::string s = read_text(sys_block + "/" + e->d_name + "/uevent"), name;
-        bool misc = false;
+        bool hit = false;
         for (size_t at = 0; at < s.size();) {
             size_t end = s.find('\n', at);
             std::string line = s.substr(at, end == std::string::npos ? std::string::npos : end - at);
-            if (line == "PARTNAME=misc")
-                misc = true;
+            if (line == "PARTNAME=" + part)
+                hit = true;
             else if (line.compare(0, 8, "DEVNAME=") == 0)
                 name = line.substr(8);
             at = end == std::string::npos ? s.size() : end + 1;
         }
-        if (misc && !name.empty() && name.find('/') == std::string::npos) {
+        if (hit && !name.empty() && name.find('/') == std::string::npos) {
             found = dev_dir + "/" + name;
             n++;
         }
     }
     closedir(d);
     return n == 1 ? found : "";
+}
+
+std::string misc_device(const std::string& sys_block, const std::string& dev_dir)
+{
+    return emmc_part("misc", sys_block, dev_dir);
 }
 
 }

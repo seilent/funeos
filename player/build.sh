@@ -338,8 +338,16 @@ tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/b
     tools/mipbench.cpp tools/flipprobe.cpp tools/fb2png.cpp tools/tornprobe.cpp tools/wdt.cpp tools/render.cpp tools/fblogo.cpp
     tools/ptbench.cpp
     gfx/fblogo.cpp)
-[[ $board == a105 ]] && lib+=(gfx/drm.cpp) && tests+=(tests/drm_test.cpp tests/ab_test.cpp sys/abdata.cpp) &&
+if [[ $board == a105 ]]; then
+    lib+=(gfx/drm.cpp sys/abdata.cpp sys/gpt.cpp sys/setup.cpp)
+    tests+=(tests/drm_test.cpp tests/ab_test.cpp tests/gpt_test.cpp tests/setup_test.cpp)
     tools+=(tools/drmprobe.cpp tools/abrefill.cpp)
+    mkdir -p "$out/gen"
+    awk '$2 == "part" { printf "    {\"%s\", \"%s\", %s, %s},\n", $1, $3, $4, $5 }' "$repo/build/a105/stock.txt" \
+        > "$out/gen/a105-stock.inc.tmp"
+    cmp -s "$out/gen/a105-stock.inc.tmp" "$out/gen/a105-stock.inc" || mv "$out/gen/a105-stock.inc.tmp" "$out/gen/a105-stock.inc"
+    rm -f "$out/gen/a105-stock.inc.tmp"
+fi
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
     jutils jcapimin jcapistd jccoefct jccolor jcdctmgr jchuff jcinit jcmainct jcmarker jcmaster jcparam jcphuff
@@ -348,6 +356,7 @@ zlib_c=(adler32 compress crc32 deflate inffast inflate inftrees trees zutil)
 img_inc=(-I"$jpeg_dir" -I"$spng_dir/spng" -I"$zlib_dir" -I"$qr_dir" -I"$here/lib")
 flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc" -I"$here/audio/src" -I"$aout/gen" -I"$here/audio/tests" "${img_inc[@]}"
     -DSPNG_STATIC "${board_flags[@]}")
+[[ $board == a105 ]] && flags+=(-I"$out/gen")
 cflags=(-O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
 net_src=(net/clock.cpp net/sntp.cpp net/url.cpp net/dns.cpp net/http.cpp net/net.cpp core/json.cpp)
 mflags=(-I"$mbt_dir/include" -iquote "$here/net" "-DMBEDTLS_CONFIG_FILE=\"funeos_net_mbedtls.h\"" -DFD_GCM_LARGE=$gcm_large)

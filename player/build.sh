@@ -215,7 +215,7 @@ tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp
     tests/cardlog_test.cpp tests/powerdown_test.cpp tests/compose16_test.cpp tests/warp16_test.cpp tests/thumb16_test.cpp
     tests/present16_test.cpp tests/mip16_test.cpp tests/aicopen_test.cpp tests/touchcap_test.cpp)
 tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp tools/fatck.cpp tools/fatls.cpp tools/syncfs.cpp tools/gfxbench.cpp
-    tools/mipbench.cpp tools/flipprobe.cpp tools/fb2png.cpp)
+    tools/mipbench.cpp tools/flipprobe.cpp tools/fb2png.cpp tools/tornprobe.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
     jutils jcapimin jcapistd jccoefct jccolor jcdctmgr jchuff jcinit jcmainct jcmarker jcmaster jcparam jcphuff
@@ -410,6 +410,7 @@ compile() {
     pool binary "$dir/funeos-gfxbench" "$cxx" "$@" "$ob/tools_gfxbench.cpp.o" "$ob"/gfx_{backdrop,canvas,compose,mip,present,warp}.cpp.o \
         "$ob/core_curves.cpp.o" -lpthread
     pool binary "$dir/funeos-flipprobe" "$cxx" "$@" "$ob/tools_flipprobe.cpp.o"
+    pool binary "$dir/funeos-tornprobe" "$cxx" "$@" "$ob/tools_tornprobe.cpp.o"
     if ((net)); then
         pool binary "$dir/funeos-svcprobe" "$cxx" "$@" "$ob/tools_svcprobe.cpp.o"
         local eqo svo=()
@@ -473,7 +474,7 @@ build_mips() {
         "$out/mips/funeos-btcheck" "$out/mips/funeos-bipcheck" "$out/mips/funeos-fbprobe" "$out/mips/funeos-fbband" \
         "$out/mips/funeos-fbmsg" "$out/mips/funeos-fatck" "$out/mips/funeos-fatls" "$out/mips/funeos-gfxbench" \
         "$out/mips/funeos-fwsig" \
-        "$out/mips/funeos-flipprobe"
+        "$out/mips/funeos-flipprobe" "$out/mips/funeos-tornprobe"
     ((net)) && "$bin/mipsel-linux-strip" "$out/mips/funeos-svcprobe" "$out/mips/funeos-svcsig" "$out/mips/funeos-svcexe" \
         "$out/mips/funeos-svcdemo"
     local outs

@@ -1291,6 +1291,112 @@ int item_r5(Ctx& c)
     return !program(c.gl, &c.um, kFs, &c.prog);
 }
 
+const char* kFsTap2 = "precision highp float;\n"
+                      "uniform sampler2D s;\n"
+                      "uniform vec2 st;\n"
+                      "varying highp vec2 v;\n"
+                      "void main() {\n"
+                      "  vec4 a = vec4(0.0);\n"
+                      "  for (int i = 0; i < 2; i++)\n"
+                      "    for (int j = 0; j < 2; j++)\n"
+                      "      a += texture2D(s, v + vec2(float(i), float(j)) * st);\n"
+                      "  gl_FragColor = vec4(a.rgb * 0.25, 0.0);\n"
+                      "}\n";
+
+const char* kFsTap4 = "precision highp float;\n"
+                      "uniform sampler2D s;\n"
+                      "uniform vec2 st;\n"
+                      "varying highp vec2 v;\n"
+                      "void main() {\n"
+                      "  vec4 a = vec4(0.0);\n"
+                      "  for (int i = 0; i < 4; i++)\n"
+                      "    for (int j = 0; j < 4; j++)\n"
+                      "      a += texture2D(s, v + vec2(float(i), float(j)) * st);\n"
+                      "  gl_FragColor = vec4(a.rgb * 0.0625, 0.0);\n"
+                      "}\n";
+
+const char* kFsLin0 = "precision highp float;\n"
+                      "uniform sampler2D s;\n"
+                      "varying highp vec2 v;\n"
+                      "void main() { gl_FragColor = vec4(texture2D(s, v).rgb, 0.0); }\n";
+
+GLuint sized_texture(Ctx& c, int w, int h, GLenum filter)
+{
+    std::vector<uint32_t> v((size_t)w * h);
+    for (auto& p : v)
+        p = rnd() | 0xFF000000;
+    GLuint t;
+    c.gl.GenTextures(1, &t);
+    c.gl.BindTexture(GL_TEXTURE_2D, t);
+    tex_params(c.gl, filter, filter);
+    c.gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, v.data());
+    return t;
+}
+
+int item_m(Ctx& c)
+{
+    auto uniform2f = (void (*)(GLint, float, float))bgal::sym("glUniform2f");
+    Img t;
+    if (!uniform2f || !img_make(c, t) || !img_target(c, t)) {
+        printf("RESULT m setup fail\n");
+        img_free(c, t);
+        return 1;
+    }
+    GLuint l0 = sized_texture(c, kW, kH, GL_LINEAR), l1 = sized_texture(c, kW / 2, kH / 2, GL_LINEAR);
+    GLuint n0 = sized_texture(c, kW, kH, GL_NEAREST);
+    struct Case {
+        const char* name;
+        const char* fs;
+        GLuint tex;
+        float step;
+    } cases[] = {{"C bilinear level0", kFsLin0, l0, 0}, {"C bilinear level1", kFsLin0, l1, 0},
+                 {"B 2x2 nearest", kFsTap2, n0, 0.5f}, {"B 4x4 nearest", kFsTap4, n0, 0.25f}};
+    int bad = 0;
+    for (const Case& k : cases) {
+        GLuint prog = 0;
+        GLint um = -1;
+        if (!program(c.gl, &um, k.fs, &prog)) {
+            printf("RESULT m %s program fail\n", k.name);
+            bad = 1;
+            continue;
+        }
+        GLint ust = c.gl.GetUniformLocation(prog, "st");
+        if (ust >= 0)
+            uniform2f(ust, k.step / kW, k.step / kH);
+        std::vector<int64_t> tt;
+        int late = 0;
+        for (int i = 0; i < 30; i++) {
+            float m[16];
+            perspective(m, 5.0f + i);
+            c.gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+            c.gl.BindFramebuffer(GL_FRAMEBUFFER, t.fbo);
+            c.gl.UniformMatrix4fv(um, 1, 0, m);
+            c.gl.BindTexture(GL_TEXTURE_2D, k.tex);
+            int64_t t0 = now_ns();
+            c.gl.Clear(GL_COLOR_BUFFER_BIT);
+            c.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+            Wait w = gpu_wait(c, t0);
+            late += !wait_ok(w);
+            tt.push_back(w.signal);
+        }
+        char nm[64];
+        snprintf(nm, sizeof nm, "m %s", k.name);
+        stats(nm, tt);
+        if (late)
+            printf("RESULT m %s late %d\n", k.name, late);
+        if (c.gl.DeleteProgram)
+            c.gl.DeleteProgram(prog);
+    }
+    if (c.gl.DeleteTextures) {
+        GLuint ts[3] = {l0, l1, n0};
+        c.gl.DeleteTextures(3, ts);
+    }
+    if (!program(c.gl, &c.um, kFs, &c.prog))
+        bad = 1;
+    img_free(c, t);
+    return bad;
+}
+
 int item_r6(Ctx& c)
 {
     if (!c.gl.ColorMask) {
@@ -2017,7 +2123,8 @@ int main(int argc, char** argv)
         int (*fn)(Ctx&);
     } items[] = {{"a", item_a},   {"b", item_b},   {"c", item_c},   {"d", item_d},   {"f", item_f},
                  {"g", item_g},   {"i", item_i},   {"j", item_j},   {"n", item_n},   {"r", item_r},
-                 {"r2", item_r2}, {"r3", item_r3}, {"r4", item_r4}, {"r5", item_r5}, {"r6", item_r6}};
+                 {"r2", item_r2}, {"r3", item_r3}, {"r4", item_r4}, {"r5", item_r5}, {"r6", item_r6},
+                 {"m", item_m}};
     for (const auto& it : items) {
         if (!picked(it.name, strcmp(it.name, "i") != 0))
             continue;

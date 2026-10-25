@@ -974,19 +974,29 @@ void Engine::output_loop()
         if (!dac_open(f, si, paced ? SinkRequest{} : SinkRequest{lp.period, lp.periods}))
             return false;
         live_paced = paced;
+        LiveParams pick = live_at(lp, f.rate, si.period);
         if (fresh) {
             live_tok = tok;
             live_rate = f.rate;
-            live_lp = lp;
+            live_lp = pick;
             servo_.start(f.rate, live_lp);
             live_t = servo_.prebuffer();
             live_cap = servo_.cap();
             cap_logged = false;
             live_start = true;
             settle_to = 0;
-        } else if (!live_start) {
-            settle_to = 0;
+        } else {
+            if (pick.prebuffer_ms != live_lp.prebuffer_ms) {
+                live_lp = pick;
+                servo_.retarget(f.rate, live_lp);
+                live_t = servo_.prebuffer();
+                live_cap = servo_.cap();
+            }
+            if (!live_start)
+                settle_to = 0;
         }
+        live_target_ = live_t;
+        live_cap_frames_ = live_cap;
         live_gen = gen;
         ramp_in = false;
         live_rs_.setup_servo(f.rate);

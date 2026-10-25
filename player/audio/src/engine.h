@@ -211,6 +211,8 @@ public:
     uint32_t live_cap_trim() const { return live_cap_trim_.load(); }
     int32_t live_drift() const { return live_drift_.load(); }
     uint32_t live_fill() const { return live_fill_.load(); }
+    uint32_t live_target() const { return live_target_.load(); }
+    uint32_t live_cap_frames() const { return live_cap_frames_.load(); }
     uint32_t live_delay() const { return live_delay_.load(); }
     uint32_t live_delay(uint32_t token) const
     {
@@ -397,6 +399,8 @@ private:
     std::atomic<uint32_t> live_cap_trim_{0};
     std::atomic<int32_t> live_drift_{0};
     std::atomic<uint32_t> live_fill_{0};
+    std::atomic<uint32_t> live_target_{0};
+    std::atomic<uint32_t> live_cap_frames_{0};
     std::atomic<uint32_t> live_delay_{0};
     std::atomic<uint32_t> live_dtok_{0};
     std::atomic<uint32_t> live_pipe_{0};

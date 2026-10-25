@@ -14,6 +14,11 @@ constexpr uint32_t kLiveEmaSeconds = 3;
 constexpr uint32_t kLiveSettleMs = 2500;
 constexpr uint32_t kLiveRampMs = 5;
 
+struct LivePRow {
+    uint32_t period_us;
+    uint32_t prebuffer_ms;
+};
+
 struct LiveParams {
     uint32_t prebuffer_ms = 200;
     uint32_t band_ms = 60;
@@ -21,7 +26,33 @@ struct LiveParams {
     uint32_t margin_ms = 120;
     uint32_t period = 0;
     uint32_t periods = 0;
+    const LivePRow* rows = nullptr;
+    uint32_t nrows = 0;
 };
+
+constexpr uint32_t live_period_us(uint32_t rate, uint32_t period)
+{
+    return rate ? uint32_t(uint64_t(period) * 1000000 / rate) : 0;
+}
+
+constexpr uint32_t live_prebuffer_ms(const LiveParams& p, uint32_t rate, uint32_t period)
+{
+    if (!p.nrows || !rate || !period)
+        return p.prebuffer_ms;
+    uint32_t t = live_period_us(rate, period);
+    for (uint32_t i = 0; i < p.nrows; i++)
+        if (p.rows[i].period_us >= t)
+            return p.rows[i].prebuffer_ms;
+    const LivePRow& last = p.rows[p.nrows - 1];
+    return last.prebuffer_ms + (t - last.period_us + 999) / 1000;
+}
+
+constexpr LiveParams live_at(const LiveParams& p, uint32_t rate, uint32_t period)
+{
+    LiveParams q = p;
+    q.prebuffer_ms = live_prebuffer_ms(p, rate, period);
+    return q;
+}
 
 inline uint32_t live_sink_frames(const LiveParams& p)
 {
@@ -88,6 +119,15 @@ public:
         tau_ = int64_t(rate ? rate : 1) * kLiveEmaSeconds;
         ema_ = int64_t(p_) << 8;
         integ_ = 0;
+    }
+
+    void retarget(uint32_t rate, const LiveParams& p)
+    {
+        uint32_t b = b_;
+        int64_t integ = integ_, ema = ema_;
+        start(rate, p);
+        integ_ = integ * b_ / b;
+        ema_ = ema;
     }
 
     void restart(uint32_t fill) { ema_ = int64_t(fill) << 8; }

@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <iterator>
 #include <set>
 #include <string>
 #include <utility>
@@ -17,7 +18,19 @@ class Player;
 
 constexpr int64_t kBtReattachMs = 2000;
 constexpr uint32_t kBtDelayStep = 50;
-constexpr fa::LiveParams kReceiverLive{90, 60, false, 120, 512, 4};
+constexpr fa::LivePRow kReceiverRows[] = {{5805, 75}, {11610, 90}};
+constexpr bool rows_ascend(const fa::LivePRow* r, size_t n)
+{
+    for (size_t i = 1; i < n; i++)
+        if (r[i].period_us <= r[i - 1].period_us || r[i].prebuffer_ms < r[i - 1].prebuffer_ms)
+            return false;
+    return true;
+}
+static_assert(rows_ascend(kReceiverRows, std::size(kReceiverRows)), "kReceiverRows must ascend");
+constexpr fa::LiveParams kReceiverLive =
+    fa::live_at(fa::LiveParams{90, 60, false, 120, board::kReceiverPeriod, board::kReceiverPeriods, kReceiverRows,
+                               uint32_t(std::size(kReceiverRows))},
+                44100, board::kReceiverPeriod);
 constexpr int64_t kBtAbsHoldMs = 1000;
 constexpr int kBtAbsHoldSteps = 24;
 constexpr int64_t kBtAbsPollMs = 250;

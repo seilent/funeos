@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <linux/input-event-codes.h>
 
 #include "kinds.h"
@@ -92,6 +93,8 @@ constexpr size_t kTileCapBytes = 1572864;
 constexpr size_t kArtSourceBytes = 3614884;
 constexpr size_t kBtArtSourceBytes = 469156;
 constexpr bool kBtCleared = true;
+constexpr uint32_t kReceiverPeriod = 512;
+constexpr uint32_t kReceiverPeriods = 4;
 constexpr bool kCompanionCleared = true;
 constexpr const char* kMount = "/mnt/sd_0";
 constexpr const char* kVfatData = "codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro";

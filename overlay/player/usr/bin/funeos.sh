@@ -1036,7 +1036,9 @@ cmd_restart() {
 cmd_stop() {
     live_launcher || exit 0
     ask stop
-    exit 0
+    launcher_gone 15 && exit 0
+    echo "funeos.sh: launcher still stopping" >&2
+    exit 1
 }
 
 cmd_shutdown() {

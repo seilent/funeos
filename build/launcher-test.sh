@@ -1018,6 +1018,63 @@ t_stop_race_exit() {
     finish stop_race_exit
 }
 
+stop_waits_run() {
+    local name=$1 p t0 t1 rc
+    mkroot "$name"
+    plan "ignoreterm wait 3 exit 0"
+    launch
+    expect "started" until_true 8 starts_ge 1
+    expect "ignoring TERM" until_true 8 ignoring 1
+    p=$(cat "$root"/ev/pid.* 2>/dev/null | head -n 1)
+    t0=$(uptime_now)
+    bb "$launcher" stop
+    rc=$?
+    t1=$(uptime_now)
+    expect "stop rc 0" eq "$rc" 0
+    expect "funeos gone when stop returns" not_alive "$p"
+    expect "launcher ended when stop returns" no_lock
+    expect "stop waited for the exit" awk -v a="$t0" -v b="$t1" 'BEGIN {exit !(b - a >= 2)}'
+    new_boot
+    rm -f "$root/ev/starts" "$root/ev/starts.log" "$root/ev/events"
+    setn 0
+    mkdir -p "$root/data/funeos/dev"
+    cp "$root/usr/bin/funeos" "$root/data/funeos/dev/funeos"
+    launch
+    expect "dev binary started" until_true 8 starts_ge 1
+    expect "dev binary runs" eq "$(started_with 1 | cut -d' ' -f2)" "$root/data/funeos/dev/funeos"
+    expect "dev binary ignoring TERM" until_true 8 ignoring 1
+    p=$(cat "$root"/ev/pid.* 2>/dev/null | head -n 1)
+    bb "$launcher" stop
+    rc=$?
+    expect "dev binary: stop rc 0" eq "$rc" 0
+    expect "dev binary gone when stop returns" not_alive "$p"
+    expect "dev binary: launcher ended when stop returns" no_lock
+    finish "$name"
+}
+
+stop_timeout_run() {
+    local name=$1 t0 t1 out rc
+    mkroot "$name"
+    plan "ignoreterm run"
+    launch
+    expect "started" until_true 8 starts_ge 1
+    expect "ignoring TERM" until_true 8 ignoring 1
+    t0=$(uptime_now)
+    out=$(bb "$launcher" stop 2>&1)
+    rc=$?
+    t1=$(uptime_now)
+    expect "stop rc 1" eq "$rc" 1
+    expect "stop says the launcher is still stopping" eq "$out" "funeos.sh: launcher still stopping"
+    expect "stop gave up after 15 s" awk -v a="$t0" -v b="$t1" 'BEGIN {exit !(b - a >= 14.5 && b - a < 20)}'
+    expect "funeos still runs" eq "$(fakes)" 1
+    finish "$name"
+}
+
+t_stop_waits() { stop_waits_run stop_waits; }
+t_stop_timeout() { stop_timeout_run stop_timeout; }
+t_v1_stop_waits() { stop_waits_run v1_stop_waits; }
+t_v1_stop_timeout() { stop_timeout_run v1_stop_timeout; }
+
 t_exec_window_stop() {
     local p
     mkroot exec_window_stop
@@ -2727,7 +2784,9 @@ t_v1_gadget() {
     mkdir -p "$k/functions/ffs.mtp"
     ln -s "$k/functions/ffs.mtp" "$k/configs/c.1/ffs.mtp"
     bb "$launcher" stop
-    expect "mtp stop: launcher ended" until_true 12 no_lock
+    expect "mtp stop: rc 0" eq $? 0
+    expect "mtp stop: launcher ended when stop returns" no_lock
+    expect "mtp stop: gadget restored when stop returns" grep -q "gadget restored" "$root/tmp/funeos/funeos.log"
     expect "mtp stop: adb alone, 18d1:d002, fune strings, bound" eq "$(v1_desc)" \
         "13500000.otg_new 0x18d1 0xd002 0 0 0 fune $([[ $board == r1 ]] && echo funeR1 || echo funeV1) adb"
     expect "mtp stop: ffs.mtp unlinked and removed" test ! -e "$k/configs/c.1/ffs.mtp" -a ! -e "$k/functions/ffs.mtp"

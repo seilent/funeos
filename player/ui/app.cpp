@@ -685,6 +685,7 @@ void App::select(int64_t now)
 
 void App::leave_home(PageId id, int64_t now)
 {
+    turns_++;
     for (size_t i = 0; i < items_.size(); i++)
         items_[i].exit.run(now, 0, kOne, ms(tok::motion_homeOut), Curve::Linear,
                            std::abs((int)i - focus_) * ms(tok::motion_homeOutStagger));

@@ -1383,6 +1383,8 @@ void BtCore::on_removed(const std::string& path, const std::string& iface, int64
         return;
     }
     if (iface == "org.bluez.Device1") {
+        if (removing_.count(path))
+            post(BtEvent::Removed, path);
         removing_.erase(path);
         trust_drop(path);
         m_.devices.erase(std::remove_if(m_.devices.begin(), m_.devices.end(),

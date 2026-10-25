@@ -68,6 +68,7 @@ struct Prefs {
     std::string eq[2] = {"off", "off"};
     bool eq_graphic[2] = {false, false};
     std::string eq_preset[2] = {"off", "off"};
+    bool eq_on[2] = {true, true};
     BtRole bt_role = BtRole::Receiver;
     BtCodec bt_codec = BtCodec::Auto, bt_codec_headphones = BtCodec::Auto;
     std::string bt_last_phone, bt_last_headset, bt_last_phone_name;
@@ -101,6 +102,7 @@ struct Prefs {
                clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && saver_lyrics == o.saver_lyrics && saver_drift == o.saver_drift && quickplay == o.quickplay &&
                artist_photo == o.artist_photo && nav_bar == o.nav_bar && nav_order == o.nav_order && nav_button == o.nav_button && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && usb_output == o.usb_output && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
                eq_graphic[1] == o.eq_graphic[1] && eq_preset[0] == o.eq_preset[0] && eq_preset[1] == o.eq_preset[1] &&
+               eq_on[0] == o.eq_on[0] && eq_on[1] == o.eq_on[1] &&
                bt_role == o.bt_role && bt_codec == o.bt_codec &&
                bt_codec_headphones == o.bt_codec_headphones && bt_last_phone == o.bt_last_phone &&
                bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name &&

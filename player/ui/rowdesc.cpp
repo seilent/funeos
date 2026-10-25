@@ -169,6 +169,8 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         return steps("crossfade", k, [](int v) { return off_or(v, "S"); });
     case K::Eq:
         return fixed("eq", kind::info, {flag::readOnly});
+    case K::EarEq:
+        return fixed("eqEar", kind::info, {flag::readOnly});
     case K::Crossfeed:
         return words("crossfeed", kind::choice, true, {"off", "default", "chuMoy", "janMeier"},
                      {"OFF", "DEFAULT", "CHU MOY", "JAN MEIER"});

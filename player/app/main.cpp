@@ -1210,6 +1210,13 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         return at + 1400;
     };
     auto eq_walk = [&](int at, const std::string& how, std::function<int()> output) {
+        if (!how.empty() && how != "t5")
+            acts.push_back({at - 20, [&app](int t) {
+                                EqPane* q = app.eq_pane();
+                                for (int i = 0; q && i < (int)q->rows().size(); i++)
+                                    if (q->rows()[(size_t)i].kind == EqPane::ERow::Mode)
+                                        q->list().set_focus(i, 0, t, false);
+                            }});
         bool rename = how == "rename" || how == "renamed" || how == "taken";
         bool cw = how == "file" || how == "bands" || how == "addband" || how == "fullbands" || how == "save" ||
                   how == "saved" || how == "delete" || rename;
@@ -1733,7 +1740,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at = mode == "swap" ? out_at : at + 600;
         } else if (how == "focus") {
             std::string which = f.size() > 3 ? f[3] : "";
-            K fk = which == "playthrough" ? K::PlayThrough : which == "statvol" ? K::StatusVolume : K::None;
+            K fk = which == "playthrough" ? K::PlayThrough
+                   : which == "statvol"   ? K::StatusVolume
+                   : which == "eareq"     ? K::EarEq
+                                          : K::None;
             if (fk == K::None) {
                 fprintf(stderr, "shot: unknown settings focus %s\n", which.c_str());
                 return 2;
@@ -1981,10 +1991,36 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         int at = knob(1000, 4) + 120;
         key(at, Ev::KnobSelect);
         at += 1800;
-        acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::Eq, t); }});
+        std::string how = f.size() > 2 ? f[2] : "";
+        bool corr = how == "correction";
+        if (corr || how == "headroom")
+            acts.push_back({at - 100, [&app, corr](int t) {
+                                EqStore& st = app.eq_store();
+                                int c = eq_correction_slot(0);
+                                EqSnap s = st.snapshot(c);
+                                s.key = "custom";
+                                s.custom = eq_fresh();
+                                s.custom.preamp10 = -40;
+                                s.custom.bands[0].gain10 = 30;
+                                st.restore(c, s, t);
+                                if (!corr) {
+                                    EqSnap u = st.snapshot(0);
+                                    u.key = "custom";
+                                    u.custom = eq_fresh();
+                                    u.custom.preamp10 = -20;
+                                    u.custom.bands[0].gain10 = 20;
+                                    st.restore(0, u, t);
+                                }
+                            }});
+        acts.push_back({at, [&app, corr](int t) {
+                            app.settings_page().focus_on(corr ? SettingsPage::Key::EarEq : SettingsPage::Key::Eq, t);
+                        }});
         key(at + 20, Ev::KnobSelect);
         at += 1800;
-        std::string how = f.size() > 2 ? f[2] : "";
+        if (corr || how == "headroom") {
+            how.clear();
+            at = knob(at, 5) + 600;
+        }
         if (how == "import" || how == "importing" || how == "imported") {
             fa::EqProfile g;
             g.bands[0] = {fa::BandType::LowShelf, 105, 5, 0.7};
@@ -2163,7 +2199,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             } else {
                 acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::Eq, t); }});
                 key(at + 20, Ev::Play);
-                at = keys(at + 1800, Ev::Next, 1);
+                at = keys(at + 1800, Ev::Next, 2);
                 key(at, Ev::Play);
                 key(at + 120, Ev::Next);
                 key(at + 600, Ev::Play);
@@ -3520,7 +3556,36 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 if (has(fl, m))
                     how = m;
             int at = 2600;
-            if (has(fl, "t5")) {
+            if (has(fl, "stage") || has(fl, "correction")) {
+                if (has(fl, "correction")) {
+                    std::string path = dirs.data + "/eq/HD 800 S.txt";
+                    const std::string text = "Preamp: -3.0 dB\nFilter 1: ON PK Fc 2400 Hz Gain -3.0 dB Q 1.41\n";
+                    write_atomic(path, text.data(), text.size());
+                    acts.push_back({2300, [&app, path](int t) {
+                                        EqStore& st = app.eq_store();
+                                        st.relist(true);
+                                        while (st.listing()) {
+                                            usleep(1000);
+                                            app.tick(t);
+                                        }
+                                        std::string id = st.headset();
+                                        st.set_headset("", t);
+                                        st.set_profile(kEqSlots - 1, path, t);
+                                        st.set_headset(id, t);
+                                    }});
+                }
+                acts.push_back({2400, [&app](int t) { app.bt_page().open(BtPage::Eq, t); }});
+                if (has(fl, "correction")) {
+                    acts.push_back({at, [&app](int t) {
+                                        EqPane& q = app.bt_page().eq_pane();
+                                        if (q.begin_pick() && q.pick_set(0, t))
+                                            q.keep_pick();
+                                    }});
+                    at += 600;
+                } else {
+                    key(at, Ev::KnobSelect);
+                }
+            } else if (has(fl, "t5")) {
                 acts.push_back({2400, [&app](int t) { app.bt_page().open(BtPage::Headphones, t); }});
                 acts.push_back({at, [&app](int t) { app.bt_page().switch_pivot(BtPage::Eq, t); }});
             } else {

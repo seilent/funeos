@@ -23,9 +23,9 @@ Captured on the AP80.
 - Home with Quickplay, music hub (artists, albums, songs, genres, playlists, folders), artist and album pages, now playing, queue, playlists, history
 - Search from the jump grid. Matches titles, artists and albums, kana and romaji
 - Albums with no album artist tag group by folder. Mixed artists show as various artists, CD1 and CD2 folders are one album
-- Play through: at the end of the queue the next folder or album plays. Settings > Output > Play through
-- Resume from the last track and position, the last track or nothing. Settings > Output > Resume
-- Open now playing when a song starts from a list. Settings > Output > Auto now playing
+- Play through: at the end of the queue the next folder or album plays. Settings > Library > Play through
+- Resume from the last track and position, the last track or nothing. Settings > Library > Resume
+- Open now playing when a song starts from a list. Settings > Library > Auto now playing
 - Favorites in `Playlists/favorites.m3u8` on the SD card
 - Lyrics on now playing from an `.lrc` file beside the track, embedded tags, or sent by the phone app. Synced lyrics win
 - Lyrics mode on now playing. It stays on across songs and restarts until the lyrics key or back turns it off. Lyrics without timestamps scroll by touch
@@ -40,10 +40,11 @@ Captured on the AP80.
 - DSD plays as DoP on the V1 and on the HiBy R1 with the `codec` set (up to DSD128 on the R1), or as PCM with EQ, at the PCM
   level with overs limited. Settings > Output > DSD output
 - Parametric EQ up to 10 bands
-- 10 band graphic EQ, automatic preamp. Settings > Output > EQ > Mode
-- Named EQ presets, renamed on the device. Settings > Output > EQ > Save preset, Rename preset
+- 10 band graphic EQ, automatic preamp. Settings > Effects > EQ > Mode
+- Correction EQ for the earphone, before the EQ, per output and per Bluetooth headset. Settings > Effects > Correction EQ
+- Named EQ presets, renamed on the device. Settings > Effects > EQ > Save preset, Rename preset
 - Volume drops to a safe level when the headphones EQ file is missing
-- AutoEQ ParametricEQ and GraphicEQ import from the SD card `EQ` folder, preset export to it. Settings > Output > EQ > Import, Export preset
+- AutoEQ ParametricEQ and GraphicEQ import from the SD card `EQ` folder, preset export to it. Settings > Effects > EQ > Import, Export preset
 - Typed EQ values, date and time. Hold the value
 - Settings values pick from a list. A turn tries the value, back undoes it
 - DAC digital filter (NOS on the TempoTec V1, and on the HiBy R1 with the `codec` set), balance, max volume and power on
@@ -54,11 +55,11 @@ Captured on the AP80.
 - DAC power up in the datasheet order, no pop at the first track (TempoTec V1)
 - Brightness, 10 to 100%. Settings > Display > Brightness
 - Larger rows and text (TempoTec V1). Settings > Display > Size
-- ReplayGain, track or album. Settings > Output > Replaygain
-- Crossfade, off by default. Settings > Output > Crossfade
-- Crossfeed, off by default. Settings > Output > Crossfeed
-- Tube stage, off by default. Settings > Output > Tube
-- Stereo width, 50% to 200%, off by default. Settings > Output > Stereo width
+- ReplayGain, track or album. Settings > Effects > Replaygain
+- Crossfade, off by default. Settings > Effects > Crossfade
+- Crossfeed, off by default. Settings > Effects > Crossfeed
+- Tube stage, off by default. Settings > Effects > Tube
+- Stereo width, 50% to 200%, off by default. Settings > Effects > Stereo width
 - Bluetooth in: phone audio with track info and cover art, LDAC (TempoTec V1, HiBy R1)
 - The Bluetooth page connects the last used phone. Some phones stop a stream the player starts; the player then waits for the phone to connect. A stream the player starts runs at 48 kHz or lower
 - Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC, reconnects after a dropout. Off with Settings > Output > Output set to Jack

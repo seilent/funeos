@@ -576,14 +576,400 @@ void EqStore::attach(Persist* p, const std::string& data_dir, const std::string&
     root_ = root;
 }
 
-std::string EqStore::store_path(int out) const { return dir_ + "/eq-" + kOutNames[out] + ".ini"; }
+std::string EqStore::store_path(int out) const
+{
+    if (out < kEqOutputs)
+        return dir_ + "/eq-" + kOutNames[out] + ".ini";
+    if (own(out))
+        return dir_ + "/eq-ear/" + headset_ + ".ini";
+    return dir_ + "/eq-ear-" + kOutNames[out - kEqOutputs] + ".ini";
+}
 
-std::string EqStore::graphic_path(int out) const { return dir_ + "/eq-graphic-" + kOutNames[out] + ".ini"; }
+std::string EqStore::graphic_path(int out) const
+{
+    if (out < kEqOutputs)
+        return dir_ + "/eq-graphic-" + kOutNames[out] + ".ini";
+    if (own(out))
+        return dir_ + "/eq-ear/" + headset_ + "-graphic.ini";
+    return dir_ + "/eq-graphic-ear-" + kOutNames[out - kEqOutputs] + ".ini";
+}
 
-void EqStore::load(const std::string keys[kEqOutputs], const bool graphic[kEqOutputs], const std::string presets[kEqOutputs])
+std::string eq_headset_id(const std::string& addr)
+{
+    std::string id;
+    for (char c : addr) {
+        if (c >= 'A' && c <= 'F')
+            c = (char)(c - 'A' + 'a');
+        if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
+            id += c;
+        else if (c != ':')
+            return "";
+    }
+    return id.size() == 12 ? id : "";
+}
+
+namespace {
+
+bool read_custom(const std::string& path, EqProfileI& out)
+{
+    std::vector<uint8_t> in;
+    if (read_file(path, in, 1u << 16) && eq_parse_custom(std::string(in.begin(), in.end()), out))
+        return true;
+    out = eq_fresh();
+    return false;
+}
+
+void read_gains(const std::string& path, int out[fa::kEqStageBands])
+{
+    std::vector<uint8_t> in;
+    if (!read_file(path, in, 1u << 16) || !eq_parse_graphic(std::string(in.begin(), in.end()), out))
+        std::fill(out, out + fa::kEqStageBands, 0);
+}
+
+}
+
+std::vector<std::pair<std::string, EqEar>> eq_parse_ear(const std::string& text)
+{
+    std::vector<std::pair<std::string, EqEar>> out;
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t nl = text.find('\n', at);
+        std::string line = trim(std::string_view(text).substr(at, nl == std::string::npos ? std::string::npos : nl - at));
+        at = nl == std::string::npos ? text.size() : nl + 1;
+        if (line.size() > 2 && line.front() == '[' && line.back() == ']') {
+            std::string name = line.substr(1, line.size() - 2);
+            if (name == kOutNames[0] || name == kOutNames[1] || eq_headset_id(name) == name)
+                out.push_back({name, EqEar{}});
+            continue;
+        }
+        size_t eq = line.find('=');
+        if (out.empty() || eq == std::string::npos)
+            continue;
+        std::string k = trim(std::string_view(line).substr(0, eq)), v = trim(std::string_view(line).substr(eq + 1));
+        EqEar& e = out.back().second;
+        if (k == "on" && (v == "on" || v == "off"))
+            e.on = v == "on";
+        else if (k == "mode" && (v == "graphic" || v == "parametric"))
+            e.graphic = v == "graphic";
+        else if (k == "key" && !v.empty())
+            e.key = v;
+        else if (k == "graphic" && !v.empty())
+            e.preset = v;
+    }
+    return out;
+}
+
+std::string eq_ear_text(const std::vector<std::pair<std::string, EqEar>>& lines)
+{
+    std::string t;
+    for (const auto& [name, e] : lines)
+        t += "[" + name + "]\non=" + (e.on ? "on" : "off") + "\nmode=" + (e.graphic ? "graphic" : "parametric") +
+             "\nkey=" + e.key + "\ngraphic=" + e.preset + "\n";
+    return t;
+}
+
+void EqStore::load_ear()
+{
+    std::vector<uint8_t> in;
+    std::vector<std::pair<std::string, EqEar>> lines;
+    if (read_file(dir_ + "/eqear.ini", in, 1u << 16))
+        lines = eq_parse_ear(std::string(in.begin(), in.end()));
+    auto entry = [&](const std::string& name) {
+        EqEar e;
+        for (const auto& l : lines)
+            if (l.first == name)
+                e = l.second;
+        bool ok = false;
+        for (const char* k : kPresets)
+            ok = ok || e.preset == k;
+        if (!ok && e.preset.compare(0, dir_.size() + 12, dir_ + "/eq/graphic/") != 0)
+            e.preset = "off";
+        bool id = name != kOutNames[0] && name != kOutNames[1];
+        read_custom(id ? dir_ + "/eq-ear/" + name + ".ini" : dir_ + "/eq-ear-" + name + ".ini", e.custom);
+        read_gains(id ? dir_ + "/eq-ear/" + name + "-graphic.ini" : dir_ + "/eq-graphic-ear-" + name + ".ini", e.gains);
+        return e;
+    };
+    put_ear(eq_correction_slot(0), entry(kOutNames[0]));
+    bt_default_ = entry(kOutNames[1]);
+    owns_.clear();
+    for (const auto& l : lines)
+        if (l.first != kOutNames[0] && l.first != kOutNames[1])
+            owns_[l.first] = entry(l.first);
+    headset_.clear();
+    follow_ = false;
+    put_ear(kEqSlots - 1, bt_default_);
+    ear_dirty_ = false;
+}
+
+EqEar EqStore::ear_line(const std::string& name) const
+{
+    int bt = kEqSlots - 1;
+    if (name == kOutNames[0])
+        return ear_of(eq_correction_slot(0));
+    if (name == kOutNames[1])
+        return headset_.empty() ? ear_of(bt) : bt_default_;
+    if (name == headset_ && own(bt))
+        return ear_of(bt);
+    auto it = owns_.find(name);
+    return it != owns_.end() ? it->second : headset_.empty() ? ear_of(bt) : bt_default_;
+}
+
+void EqStore::apply_ear(const std::string& name, const EqEar& e, int64_t now)
+{
+    int bt = kEqSlots - 1, slot = -1;
+    if (name == kOutNames[0]) {
+        slot = eq_correction_slot(0);
+    } else if (name == kOutNames[1]) {
+        if (headset_.empty()) {
+            slot = bt;
+        } else {
+            bt_default_ = e;
+            if (persist_) {
+                std::string a = eq_custom_text(e.custom), b = eq_graphic_text(e.gains);
+                persist_->write(dir_ + "/eq-ear-bluetooth.ini", std::vector<uint8_t>(a.begin(), a.end()));
+                persist_->write(dir_ + "/eq-graphic-ear-bluetooth.ini", std::vector<uint8_t>(b.begin(), b.end()));
+            }
+            if (following(bt))
+                put_ear(bt, e);
+        }
+    } else if (name == headset_) {
+        slot = bt;
+        follow_ = false;
+    } else {
+        owns_[name] = e;
+        if (persist_) {
+            std::string a = eq_custom_text(e.custom), b = eq_graphic_text(e.gains);
+            persist_->write(dir_ + "/eq-ear/" + name + ".ini", std::vector<uint8_t>(a.begin(), a.end()));
+            persist_->write(dir_ + "/eq-ear/" + name + "-graphic.ini", std::vector<uint8_t>(b.begin(), b.end()));
+        }
+    }
+    if (slot >= 0) {
+        put_ear(slot, e);
+        dirty_[slot] = gdirty_[slot] = true;
+        changed_[slot] = gchanged_[slot] = now;
+    }
+    ear_changed(now);
+    rev_++;
+}
+
+bool EqStore::ear_profile(const EqEar& e, EqProfileI& out) const
+{
+    if (e.graphic) {
+        if (e.preset == "off")
+            return false;
+        int g[fa::kEqStageBands] = {};
+        if (e.preset == "custom")
+            std::copy(e.gains, e.gains + fa::kEqStageBands, g);
+        else if (const EqGraphicSource* s = graphic_source(e.preset))
+            std::copy(s->gains, s->gains + fa::kEqStageBands, g);
+        else if (e.preset != "flat")
+            return false;
+        out = eq_graphic(g);
+        return true;
+    }
+    if (e.key == "custom") {
+        out = e.custom;
+        return true;
+    }
+    const EqSource* s = source(e.key);
+    if (!s)
+        return false;
+    out = s->profile;
+    return true;
+}
+
+EqEar EqStore::ear_of(int out) const
+{
+    EqEar e;
+    e.key = keys_[out];
+    e.preset = presets_[out];
+    e.graphic = graphic_[out];
+    e.on = on_[out];
+    e.custom = custom_[out];
+    std::copy(gains_[out], gains_[out] + fa::kEqStageBands, e.gains);
+    return e;
+}
+
+void EqStore::put_ear(int out, const EqEar& e)
+{
+    keys_[out] = e.key;
+    presets_[out] = e.preset;
+    graphic_[out] = e.graphic;
+    on_[out] = e.on;
+    custom_[out] = e.custom;
+    std::copy(e.gains, e.gains + fa::kEqStageBands, gains_[out]);
+    dirty_[out] = gdirty_[out] = false;
+    regraph(out);
+    rev_++;
+}
+
+std::string EqStore::ear_text() const { return eq_ear_text(ear_entries()); }
+
+std::vector<std::pair<std::string, EqEar>> EqStore::ear_entries() const
+{
+    int bt = kEqSlots - 1;
+    std::vector<std::pair<std::string, EqEar>> out{{kOutNames[0], ear_of(eq_correction_slot(0))},
+                                                   {kOutNames[1], headset_.empty() ? ear_of(bt) : bt_default_}};
+    std::map<std::string, EqEar> all = owns_;
+    if (own(bt))
+        all[headset_] = ear_of(bt);
+    for (const auto& kv : all)
+        out.push_back(kv);
+    return out;
+}
+
+void EqStore::ear_changed(int64_t now)
+{
+    if (!ear_dirty_)
+        ear_at_ = now;
+    ear_dirty_ = true;
+}
+
+void EqStore::save_slot(int out)
+{
+    if (dirty_[out] && persist_) {
+        std::string t = eq_custom_text(custom_[out]);
+        persist_->write(store_path(out), std::vector<uint8_t>(t.begin(), t.end()));
+    }
+    if (gdirty_[out] && persist_) {
+        std::string t = eq_graphic_text(gains_[out]);
+        persist_->write(graphic_path(out), std::vector<uint8_t>(t.begin(), t.end()));
+    }
+    dirty_[out] = gdirty_[out] = false;
+}
+
+void EqStore::set_headset(const std::string& addr, int64_t now)
+{
+    std::string id = eq_headset_id(addr);
+    int bt = kEqSlots - 1;
+    if (id == headset_)
+        return;
+    save_slot(bt);
+    target_++;
+    if (!fit_path_.empty() && fit_out_ == bt)
+        fit_out_ = -1;
+    if (headset_.empty())
+        bt_default_ = ear_of(bt);
+    else if (!follow_)
+        owns_[headset_] = ear_of(bt);
+    headset_ = id;
+    auto it = owns_.find(id);
+    if (!id.empty() && it != owns_.end()) {
+        put_ear(bt, it->second);
+        owns_.erase(it);
+        follow_ = false;
+    } else {
+        put_ear(bt, bt_default_);
+        follow_ = !id.empty();
+    }
+    changed(bt, false, now);
+}
+
+void EqStore::touch(int out, int64_t now)
+{
+    if (!following(out) || headset_.empty())
+        return;
+    follow_ = false;
+    ear_changed(now);
+    dirty_[out] = gdirty_[out] = true;
+    changed_[out] = gchanged_[out] = now;
+}
+
+void EqStore::unfork(int64_t now)
+{
+    int bt = kEqSlots - 1;
+    if (!own(bt))
+        return;
+    if (persist_) {
+        persist_->remove(store_path(bt), dir_ + "/eq-ear");
+        persist_->remove(graphic_path(bt), dir_ + "/eq-ear");
+    }
+    follow_ = true;
+    put_ear(bt, bt_default_);
+    ear_changed(now);
+    changed(bt, false, now);
+}
+
+void EqStore::forget_headset(const std::string& addr, int64_t now)
+{
+    std::string id = eq_headset_id(addr);
+    if (id.empty())
+        return;
+    if (id == headset_) {
+        unfork(now);
+        return;
+    }
+    if (!owns_.erase(id))
+        return;
+    if (persist_) {
+        persist_->remove(dir_ + "/eq-ear/" + id + ".ini", dir_ + "/eq-ear");
+        persist_->remove(dir_ + "/eq-ear/" + id + "-graphic.ini", dir_ + "/eq-ear");
+    }
+    ear_changed(now);
+    rev_++;
+}
+
+void EqStore::repath(const std::string& from, const std::string& to, bool graphic)
+{
+    auto fix = [&](EqEar& e) {
+        std::string& v = graphic ? e.preset : e.key;
+        if (v != from)
+            return false;
+        v = to;
+        return true;
+    };
+    bool any = fix(bt_default_);
+    for (auto& kv : owns_)
+        any = fix(kv.second) || any;
+    if (any)
+        ear_changed(ear_at_);
+}
+
+double EqStore::set_preamp_db(int out) const
+{
+    int c = eq_correction_slot(out);
+    const EqProfileI* u = on_[out] ? active(out) : nullptr;
+    const EqProfileI* e = on_[c] ? active(c) : nullptr;
+    fa::EqProfile a, b, both;
+    if (u)
+        a = eq_to(*u);
+    if (e)
+        b = eq_to(*e);
+    fa::combine_eq(e ? &b : nullptr, u ? &a : nullptr, both);
+    return both.preamp;
+}
+
+bool EqStore::set_on(int out, bool on, int64_t now)
+{
+    if (on_[out] == on)
+        return false;
+    touch(out, now);
+    on_[out] = on;
+    changed(out, false, now);
+    return true;
+}
+
+std::string EqStore::default_text() const
+{
+    EqEar e = headset_.empty() ? ear_of(kEqSlots - 1) : bt_default_;
+    if (e.graphic) {
+        if (e.preset.find('/') == std::string::npos)
+            return e.preset == "off" ? "off" : "graphic " + e.preset;
+        const EqGraphicSource* g = graphic_source(e.preset);
+        return "graphic " + (g ? g->name : strip_ext(e.preset, ".ini") + " (missing)");
+    }
+    if (e.key == "off" || e.key == "custom")
+        return e.key;
+    const EqSource* src = source(e.key);
+    return src ? src->name : eq_source_name(e.key) + " (missing)";
+}
+
+void EqStore::load(const std::string keys[kEqOutputs], const bool graphic[kEqOutputs], const std::string presets[kEqOutputs],
+                   const bool on[kEqOutputs])
 {
     listed_once_ = false;
     for (int o = 0; o < kEqOutputs; o++) {
+        on_[o] = !on || on[o];
         keys_[o] = keys[o].empty() ? "off" : keys[o];
         std::vector<uint8_t> in;
         if (!read_file(store_path(o), in, 1u << 16) || !eq_parse_custom(std::string(in.begin(), in.end()), custom_[o]))
@@ -602,6 +988,7 @@ void EqStore::load(const std::string keys[kEqOutputs], const bool graphic[kEqOut
         gdirty_[o] = false;
         regraph(o);
     }
+    load_ear();
 }
 
 void EqStore::regraph(int out)
@@ -617,7 +1004,7 @@ void EqStore::regraph(int out)
 bool EqStore::settle()
 {
     bool any = false;
-    for (int o = 0; o < kEqOutputs; o++)
+    for (int o = 0; o < kEqSlots; o++)
         if (stale_[o]) {
             regraph(o);
             rev_++;
@@ -757,7 +1144,13 @@ EqBackupRead eq_read_backup(const std::string& root, const std::string& name, co
     for (int o = 0; o < kEqOutputs; o++) {
         rels.push_back(std::string("eq-") + eq_output_key(o) + ".ini");
         rels.push_back(std::string("eq-graphic-") + eq_output_key(o) + ".ini");
+        rels.push_back(std::string("eq-ear-") + eq_output_key(o) + ".ini");
+        rels.push_back(std::string("eq-graphic-ear-") + eq_output_key(o) + ".ini");
     }
+    rels.push_back("eqear.ini");
+    std::vector<std::string> ears = sorted_names(d + "/eq-ear", ".ini");
+    for (size_t i = 0; i < ears.size() && i < 2 * cap; i++)
+        rels.push_back("eq-ear/" + ears[i]);
     std::vector<std::string> txt = sorted_names(d + "/eq", ".txt"), ini = sorted_names(d + "/eq/graphic", ".ini");
     for (size_t i = 0; i < txt.size() && i < cap; i++)
         rels.push_back("eq/" + txt[i]);
@@ -1045,7 +1438,7 @@ void EqStore::land(EqListing l)
         it = it->second.seq < l.below ? pending_.erase(it) : std::next(it);
     merge();
     migrate();
-    for (int o = 0; o < kEqOutputs; o++)
+    for (int o = 0; o < kEqSlots; o++)
         if (presets_[o].find('/') != std::string::npos)
             stale_[o] = true;
     rev_++;
@@ -1059,7 +1452,7 @@ bool EqStore::card_key(const std::string& key) const
 
 void EqStore::migrate()
 {
-    for (int o = 0; o < kEqOutputs; o++) {
+    for (int o = 0; o < kEqSlots; o++) {
         std::string key = keys_[o];
         if (!card_key(key) || source(key))
             continue;
@@ -1075,9 +1468,10 @@ void EqStore::migrate()
             full_noted_ = true;
             continue;
         }
-        for (int p = 0; p < kEqOutputs; p++)
+        for (int p = 0; p < kEqSlots; p++)
             if (keys_[p] == key)
                 keys_[p] = to;
+        repath(key, to, false);
         log_info("funeos: eq %s imported as %s\n", key.c_str(), to.c_str());
         rev_++;
     }
@@ -1159,6 +1553,8 @@ bool EqStore::preset_missing(int out) const { return presets_[out].find('/') != 
 
 std::string EqStore::preset_text(int out) const
 {
+    if (following(out))
+        return "default (" + default_text() + ")";
     const std::string& p = presets_[out];
     if (p.find('/') == std::string::npos)
         return p;
@@ -1303,7 +1699,7 @@ void EqStore::store_preset(int out, bool g, const std::string& path, const std::
         fa::parse_autoeq(text, f, nullptr);
         e.profile = eq_from(f);
     }
-    for (int o = 0; o < kEqOutputs; o++)
+    for (int o = 0; o < kEqSlots; o++)
         if ((g ? presets_[o] : keys_[o]) == path)
             e.kept |= 1 << o;
     auto was = pending_.find(path);
@@ -1316,6 +1712,7 @@ void EqStore::store_preset(int out, bool g, const std::string& path, const std::
         rev_++;
         return;
     }
+    touch(out, now);
     if (g) {
         presets_[out] = path;
         stale_[out] = true;
@@ -1413,7 +1810,7 @@ bool EqStore::delete_preset(const std::string& path, int64_t now, EqRefusal* why
     p.seq = persist_ ? persist_->remove(path, g ? dir_ + "/eq/graphic" : dir_ + "/eq") : 0;
     pending_[path] = p;
     merge();
-    for (int o = 0; o < kEqOutputs; o++) {
+    for (int o = 0; o < kEqSlots; o++) {
         if (keys_[o] == path)
             keys_[o] = "off";
         if (presets_[o] == path) {
@@ -1422,6 +1819,7 @@ bool EqStore::delete_preset(const std::string& path, int64_t now, EqRefusal* why
         }
         changed(o, false, now);
     }
+    repath(path, "off", g);
     return true;
 }
 
@@ -1494,6 +1892,7 @@ bool EqStore::import(int out, const std::string& path, int64_t now)
                                          : std::make_pair(std::string("import failed"), m->name));
         return false;
     }
+    touch(out, now);
     if (g) {
         presets_[out] = to;
         stale_[out] = true;
@@ -1565,7 +1964,13 @@ void EqStore::imported(bool read, fa::EqFitEnd end, const fa::EqProfile& p)
         notes_.push_back({"import failed", name});
         return;
     }
-    std::string was = keys_[out], path = preset_file(false, n);
+    std::string path = preset_file(false, n);
+    if (out < 0) {
+        store_preset(-1, false, path, n, eq_from(p), gains_[0], 0);
+        notes_.push_back({"imported", n});
+        return;
+    }
+    std::string was = keys_[out];
     bool moved = was == fit_key_ && graphic_[out] == fit_graphic_;
     store_preset(out, false, path, n, eq_from(p), gains_[out], 0);
     if (moved)
@@ -1617,7 +2022,7 @@ bool EqStore::rename_preset(const std::string& path, const std::string& name, in
     n.graphic = g;
     n.name = shown.empty() ? name : shown;
     n.from = path;
-    for (int o = 0; o < kEqOutputs; o++)
+    for (int o = 0; o < kEqSlots; o++)
         if ((g ? presets_[o] : keys_[o]) == to)
             n.kept |= 1 << o;
     if (g) {
@@ -1646,7 +2051,7 @@ bool EqStore::rename_preset(const std::string& path, const std::string& name, in
     pending_[to] = n;
     pending_[path] = old;
     merge();
-    for (int o = 0; o < kEqOutputs; o++) {
+    for (int o = 0; o < kEqSlots; o++) {
         if (keys_[o] == path)
             keys_[o] = to;
         if (presets_[o] == path) {
@@ -1655,6 +2060,7 @@ bool EqStore::rename_preset(const std::string& path, const std::string& name, in
         }
         changed(o, false, now);
     }
+    repath(path, to, g);
     return true;
 }
 
@@ -1669,6 +2075,8 @@ bool EqStore::listed(int out) const { return keys_[out] != "off" && !missing(out
 
 std::string EqStore::profile_text(int out) const
 {
+    if (following(out))
+        return "default (" + default_text() + ")";
     if (graphic_[out])
         return presets_[out] == "off" ? "off" : "graphic " + preset_text(out);
     const std::string& k = keys_[out];
@@ -1697,24 +2105,30 @@ const EqProfileI& EqStore::shown(int out) const
 void EqStore::changed(int out, bool store, int64_t now)
 {
     rev_++;
+    if (out >= kEqOutputs)
+        ear_changed(now);
     if (store) {
         dirty_[out] = true;
         changed_[out] = now;
     }
 }
 
-std::vector<std::pair<std::string, std::string>> EqStore::profile_choices() const
+std::vector<std::pair<std::string, std::string>> EqStore::profile_choices(int slot) const
 {
     std::vector<std::pair<std::string, std::string>> out{{"off", "off"}};
+    if (slot == kEqSlots - 1 && !headset_.empty())
+        out.insert(out.begin(), {"default", "default (" + default_text() + ")"});
     for (const EqSource& s : sources_)
         out.push_back({s.path, s.name});
     out.push_back({"custom", "custom"});
     return out;
 }
 
-std::vector<std::pair<std::string, std::string>> EqStore::preset_choices() const
+std::vector<std::pair<std::string, std::string>> EqStore::preset_choices(int slot) const
 {
     std::vector<std::pair<std::string, std::string>> out{{"off", "off"}, {"flat", "flat"}};
+    if (slot == kEqSlots - 1 && !headset_.empty())
+        out.insert(out.begin(), {"default", "default (" + default_text() + ")"});
     for (const EqGraphicSource& g : graphics_)
         out.push_back({g.path, g.name});
     out.push_back({"custom", "custom"});
@@ -1723,8 +2137,15 @@ std::vector<std::pair<std::string, std::string>> EqStore::preset_choices() const
 
 bool EqStore::set_profile(int out, const std::string& key, int64_t now)
 {
-    if (key == keys_[out])
+    if (key == "default") {
+        if (!own(out))
+            return false;
+        unfork(now);
+        return true;
+    }
+    if (key == keys_[out] && !following(out))
         return false;
+    touch(out, now);
     keys_[out] = key;
     changed(out, false, now);
     return true;
@@ -1732,8 +2153,15 @@ bool EqStore::set_profile(int out, const std::string& key, int64_t now)
 
 bool EqStore::set_preset(int out, const std::string& key, int64_t now)
 {
-    if (key == presets_[out])
+    if (key == "default") {
+        if (!own(out))
+            return false;
+        unfork(now);
+        return true;
+    }
+    if (key == presets_[out] && !following(out))
         return false;
+    touch(out, now);
     presets_[out] = key;
     stale_[out] = true;
     changed(out, false, now);
@@ -1749,6 +2177,7 @@ bool EqStore::set_mode(int out, bool graphic, int64_t now)
 
 EqProfileI& EqStore::editable(int out, int64_t now)
 {
+    touch(out, now);
     if (keys_[out] != "custom") {
         if (const EqSource* s = source(keys_[out])) {
             custom_[out] = s->profile;
@@ -1857,6 +2286,7 @@ bool EqStore::remove_band(int out, int64_t now)
 
 bool EqStore::cycle_mode(int out, int64_t now)
 {
+    touch(out, now);
     graphic_[out] = !graphic_[out];
     changed(out, false, now);
     return true;
@@ -1876,6 +2306,7 @@ bool EqStore::set_gain(int out, int band, int gain10, int64_t now)
     int v = std::clamp(gain10, kGainMin, kGainMax);
     if (v == gain(out, band))
         return false;
+    touch(out, now);
     if (presets_[out] != "custom") {
         int base[fa::kEqStageBands];
         for (int i = 0; i < fa::kEqStageBands; i++)
@@ -1898,12 +2329,21 @@ EqSnap EqStore::snapshot(int out) const
     s.preset = presets_[out];
     s.custom = custom_[out];
     s.graphic = graphic_[out];
+    s.on = on_[out];
+    s.follow = following(out);
     std::copy(gains_[out], gains_[out] + fa::kEqStageBands, s.gains);
     return s;
 }
 
 void EqStore::restore(int out, const EqSnap& s, int64_t now)
 {
+    if (s.follow && own(out)) {
+        unfork(now);
+        return;
+    }
+    if (!s.follow)
+        touch(out, now);
+    on_[out] = s.on;
     bool peq = !(custom_[out] == s.custom), geq = !std::equal(s.gains, s.gains + fa::kEqStageBands, gains_[out]);
     keys_[out] = s.key;
     custom_[out] = s.custom;
@@ -1921,7 +2361,9 @@ void EqStore::restore(int out, const EqSnap& s, int64_t now)
 int64_t EqStore::due() const
 {
     int64_t d = -1;
-    for (int o = 0; o < kEqOutputs; o++) {
+    if (ear_dirty_ && (d < 0 || ear_at_ + kDelay < d))
+        d = ear_at_ + kDelay;
+    for (int o = 0; o < kEqSlots; o++) {
         if (dirty_[o] && (d < 0 || changed_[o] + kDelay < d))
             d = changed_[o] + kDelay;
         if (gdirty_[o] && (d < 0 || gchanged_[o] + kDelay < d))
@@ -1989,7 +2431,7 @@ bool EqStore::tick(int64_t now)
         if (it == pending_.end()) {
             if (old_path.empty())
                 continue;
-            for (int o = 0; o < kEqOutputs; o++) {
+            for (int o = 0; o < kEqSlots; o++) {
                 if (keys_[o] == new_path)
                     keys_[o] = old_path;
                 if (presets_[o] == new_path) {
@@ -1997,6 +2439,7 @@ bool EqStore::tick(int64_t now)
                     stale_[o] = true;
                 }
             }
+            repath(new_path, old_path, graphic_dir(old_path));
             notes_.push_back({"preset not renamed", old_name});
             continue;
         }
@@ -2007,7 +2450,9 @@ bool EqStore::tick(int64_t now)
                                                           [&](const EqGraphicSource& g) { return g.path == path; })
                                             : std::any_of(listed_.begin(), listed_.end(),
                                                           [&](const EqSource& e) { return e.path == path; })));
-        for (int o = 0; o < kEqOutputs && p.save; o++) {
+        if (p.save && !stays)
+            repath(it->first, to, p.graphic);
+        for (int o = 0; o < kEqSlots && p.save; o++) {
             if (((p.kept >> o) & 1) || (stays && o != p.saver))
                 continue;
             bool moved = keys_[o] == it->first || presets_[o] == it->first;
@@ -2039,7 +2484,15 @@ bool EqStore::tick(int64_t now)
             e.second.seq = persist_->remove(e.first, e.second.graphic ? dir_ + "/eq/graphic" : dir_ + "/eq");
             e.second.wait = 0;
         }
-    for (int o = 0; o < kEqOutputs; o++) {
+    if (ear_dirty_ && now - ear_at_ >= kDelay) {
+        ear_dirty_ = false;
+        wrote = true;
+        if (persist_) {
+            std::string t = ear_text();
+            persist_->write(dir_ + "/eqear.ini", std::vector<uint8_t>(t.begin(), t.end()));
+        }
+    }
+    for (int o = 0; o < kEqSlots; o++) {
         if (dirty_[o] && now - changed_[o] >= kDelay) {
             dirty_[o] = false;
             wrote = true;
@@ -2062,7 +2515,9 @@ bool EqStore::tick(int64_t now)
 
 void EqStore::flush()
 {
-    for (int o = 0; o < kEqOutputs; o++) {
+    if (ear_dirty_)
+        ear_at_ = INT64_MIN / 2;
+    for (int o = 0; o < kEqSlots; o++) {
         if (dirty_[o])
             changed_[o] = INT64_MIN / 2;
         if (gdirty_[o])

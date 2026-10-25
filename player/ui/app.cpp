@@ -2849,7 +2849,7 @@ void App::set_prefs(PrefStore* p)
     bt_.role = prefs().bt_role;
     player_prefs(prefs());
     set_accent_hue(prefs().accent_hue);
-    eqs_.load(prefs().eq, prefs().eq_graphic, prefs().eq_preset);
+    eqs_.load(prefs().eq, prefs().eq_graphic, prefs().eq_preset, prefs().eq_on);
     eq_card_ = card_mounted();
     eqs_.relist(eq_card_);
     apply_eq();
@@ -2862,10 +2862,11 @@ void App::cap_jack(int64_t now)
 {
     if (!player_ || !eqs_.listed_once())
         return;
-    bool g = eqs_.graphic(0);
+    auto gone = [&](int s) { return eqs_.on(s) && (eqs_.graphic(s) ? eqs_.preset_missing(s) : eqs_.missing(s)); };
+    int slot = gone(0) ? 0 : eq_correction_slot(0);
     if (eqs_.rev() != eq_gone_rev_) {
         eq_gone_rev_ = eqs_.rev();
-        eq_gone_ = g ? eqs_.preset_missing(0) : eqs_.missing(0);
+        eq_gone_ = gone(slot);
     }
     if (!eq_gone_) {
         if (!eq_capped_key_.empty())
@@ -2874,7 +2875,7 @@ void App::cap_jack(int64_t now)
     }
     if (!player_->dac_playing())
         return;
-    const std::string& pick = g ? eqs_.preset(0) : eqs_.key(0);
+    const std::string& pick = eqs_.graphic(slot) ? eqs_.preset(slot) : eqs_.key(slot);
     if (eq_capped_key_ == pick)
         return;
     eq_capped_key_ = pick;
@@ -2889,32 +2890,40 @@ void App::cap_jack(int64_t now)
 void App::apply_eq()
 {
     eq_gone_rev_ = UINT32_MAX;
+    auto pending = [&](int s) {
+        const std::string& key = eqs_.key(s);
+        return eqs_.on(s) && !eqs_.listed_once() &&
+               (eqs_.graphic(s) ? eqs_.preset(s).find('/') != std::string::npos : key != "off" && key != "custom");
+    };
     for (int o = 0; o < kEqOutputs && player_; o++) {
-        const std::string& key = eqs_.key(o);
-        bool graphic = eqs_.graphic(o);
-        bool unlisted = !eqs_.listed_once() &&
-                        (graphic ? eqs_.preset(o).find('/') != std::string::npos : key != "off" && key != "custom");
+        int c = eq_correction_slot(o);
+        bool unlisted = pending(o) || pending(c);
         if (o == 0 && unlisted && !eq_sent_[0] && !eq_wait_over_ && !eq_waiting_) {
             eq_waiting_ = true;
             eq_wait_at_ = -1;
             player_->wait_dac_eq(true);
         } else if (o == 0 && !unlisted && eq_waiting_) {
             eq_waiting_ = false;
-            if (!eqs_.active(0))
+            if (!(eqs_.on(0) && eqs_.active(0)) && !(eqs_.on(c) && eqs_.active(c)))
                 player_->wait_dac_eq(false);
         }
         if (unlisted)
             continue;
-        const EqProfileI* p = eqs_.active(o);
-        if (eq_sent_[o] ? eq_sent_on_[o] == (p != nullptr) && (!p || eq_same_sound(*p, eq_sent_p_[o])) : !p)
+        const EqProfileI* p = eqs_.on(o) ? eqs_.active(o) : nullptr;
+        const EqProfileI* q = eqs_.on(c) ? eqs_.active(c) : nullptr;
+        auto same = [](bool on, const EqProfileI* x, const EqProfileI& was) { return on == (x != nullptr) && (!x || eq_same_sound(*x, was)); };
+        if (eq_sent_[o] ? same(eq_sent_on_[o], p, eq_sent_p_[o]) && same(eq_sent_c_on_[o], q, eq_sent_c_[o]) : !p && !q)
             continue;
-        if (o == 0 && !p)
+        if (o == 0 && (!p || !q))
             cap_jack(now_);
         eq_sent_[o] = true;
         eq_sent_on_[o] = p != nullptr;
+        eq_sent_c_on_[o] = q != nullptr;
         if (p)
             eq_sent_p_[o] = *p;
-        player_->set_eq(o, p);
+        if (q)
+            eq_sent_c_[o] = *q;
+        player_->set_eq(o, p, q);
     }
 }
 
@@ -2925,6 +2934,7 @@ void App::eq_changed(int64_t now)
         p.eq[o] = eqs_.key(o);
         p.eq_graphic[o] = eqs_.graphic(o);
         p.eq_preset[o] = eqs_.preset(o);
+        p.eq_on[o] = eqs_.on(o);
     }
     if (p != prefs()) {
         apply_prefs(p, now);
@@ -3261,7 +3271,8 @@ SettingsInfo App::settings_info() const
         if (player_->output(i.pcm_rate, f, dop))
             i.pcm_format = dop ? "DOP" : f == fa::OutFormat::S16 ? "S16_LE" : f == fa::OutFormat::S24 ? "S24_LE" : "S32_LE";
     }
-    i.eq = eqs_.profile_text(eq_output());
+    i.eq = eqs_.on(eq_output()) ? eqs_.profile_text(eq_output()) : "off";
+    i.ear_eq = eqs_.on(eq_correction_slot(eq_output())) ? eqs_.profile_text(eq_correction_slot(eq_output())) : "off";
     i.bt_role = bt_.role;
     const BtDevice* d = bt_connected(bt_);
     i.headset = d && bt_.role == BtRole::Headphones;
@@ -3366,8 +3377,9 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         usb_mode_to(settings_.usb_draft(), now);
         return;
     case SettingsPage::Act::Eq:
+    case SettingsPage::Act::EarEq:
         eqs_.relist(card_mounted());
-        eq_.open(&eqs_, eq_output(), now);
+        eq_.open(&eqs_, eq_output(), now, a == SettingsPage::Act::EarEq);
         push_page(PageId::Eq, now);
         return;
     case SettingsPage::Act::Codec: {
@@ -4615,6 +4627,8 @@ void App::run_sheet_verb(const std::string& verb, int64_t now)
         return;
     }
     if (verb == "forget") {
+        if (const BtDevice* d = bt_device(bt_, sheet_bt_path_))
+            eqs_.forget_headset(d->address, now);
         bt_post(BtCommand::Forget, sheet_bt_path_);
         return;
     }
@@ -7135,6 +7149,7 @@ void App::tick(int64_t now)
     }
     poll_player(now);
     cap_jack(now);
+    eq_cap();
     if (player_ && player_->position_ms() != pos_seen_) {
         pos_seen_ = player_->position_ms();
         pos_seen_at_ = now;
@@ -9169,6 +9184,27 @@ void App::headset_edges(const BtModel& m)
         pick_gone_ = true;
 }
 
+void App::eq_headset(int64_t now)
+{
+    const BtDevice* d = bt_.role == BtRole::Headphones ? bt_connected(bt_) : nullptr;
+    std::string id = eq_headset_id(d ? d->address : "");
+    if (player_)
+        player_->set_eq_owner(int(fa::EqOut::Pipe), d ? d->address : "");
+    eqs_.set_headset_name(d ? d->alias : "");
+    if (id == eqs_.headset())
+        return;
+    eqs_.set_headset(id, now);
+    apply_eq();
+}
+
+void App::eq_cap()
+{
+    uint32_t cap = player_ ? player_->eq_capped() : 0;
+    int o = eq_output();
+    eqs_.set_cap(o, cap);
+    eqs_.set_cap(1 - o, 0);
+}
+
 void App::BtTap::post(const BtCommand& c)
 {
     app->headset_tap(c);
@@ -9657,7 +9693,13 @@ void App::take_bt(const BtModel& m, int64_t now)
     BtPhone was = phone_;
     bool had_glyph = bt_glyph_;
     headset_edges(m);
+    bool settled = bt_.up && m.up && !bt_.switching && !m.switching && !bt_.stopped && !m.stopped;
+    for (const BtDevice& n : m.devices)
+        for (const BtDevice& o : bt_.devices)
+            if (settled && !n.paired && o.paired && o.address == n.address)
+                eqs_.forget_headset(n.address, now);
     bt_ = m;
+    eq_headset(now);
     if (!bt_.companion_phone.empty())
         bind_.clear();
     if (bt_.up)
@@ -9891,6 +9933,10 @@ void App::phone_art(BtArtEvent e)
 
 void App::bt_event(const BtEvent& e, int64_t now)
 {
+    if (e.type == BtEvent::Removed) {
+        eqs_.forget_headset(bt_address(e.path), now);
+        return;
+    }
     if (e.type == BtEvent::Lost) {
         bt_lost_ = true;
         bt_page_.set_visible(phase_ == Phase::Page && top() == PageId::Bt && over_ == Over::None);

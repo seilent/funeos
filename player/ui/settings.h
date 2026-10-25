@@ -22,7 +22,7 @@ struct SettingsInfo {
     int songs = 0, wifi_saved = -1;
     bool scanning = false;
     uint32_t pcm_rate = 0;
-    std::string pcm_format, version, binary, root, eq;
+    std::string pcm_format, version, binary, root, eq, ear_eq;
     int64_t wall = 0;
     BtRole bt_role = BtRole::Receiver;
     bool headset = false, route_bt = false, codec_pending = false, full_scale = false, led = false, dre = board::kHasDre,
@@ -38,7 +38,7 @@ struct SettingsInfo {
                card_checkable == o.card_checkable && card_checking == o.card_checking && usb_dac == o.usb_dac &&
                kbd_test == o.kbd_test && songs == o.songs && wifi_saved == o.wifi_saved && scanning == o.scanning &&
                pcm_rate == o.pcm_rate && pcm_format == o.pcm_format &&
-               version == o.version && binary == o.binary && root == o.root && eq == o.eq && wall / 60 == o.wall / 60 &&
+               version == o.version && binary == o.binary && root == o.root && eq == o.eq && ear_eq == o.ear_eq && wall / 60 == o.wall / 60 &&
                bt_role == o.bt_role && headset == o.headset && route_bt == o.route_bt &&
                codec_pending == o.codec_pending && nos == o.nos &&
                full_scale == o.full_scale && dre == o.dre && led == o.led && sleep_left == o.sleep_left && sleep == o.sleep &&
@@ -50,7 +50,7 @@ struct SettingsInfo {
 class SettingsPage {
 public:
     enum class Act {
-        None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, Codec, Sleep, Format, CompanionPair,
+        None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
         Size, KeyboardTest, Wifi, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings
     };
     enum class Key : uint8_t {
@@ -128,9 +128,10 @@ public:
         NavBar,
         NavOrder,
         NavButton,
+        EarEq,
         Count
     };
-    enum class Pivot : uint8_t { Output, Library, Display, Power, System, Count };
+    enum class Pivot : uint8_t { Output, Effects, Library, Display, Power, System, Count };
     enum class RowKind : uint8_t { None, Live, Draft, Step };
     struct Values {
         std::vector<std::string> words;

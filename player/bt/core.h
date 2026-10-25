@@ -98,7 +98,7 @@ struct BtModel {
 struct BtEvent {
     enum Type {
         Volume, Paired, Unsupported, Lost, Suspended, Resumed, Ready, Opened, OpenFailed, Closed, Remote, WrongRole,
-        Companion, CompanionEnd, Confirm, ConfirmEnd, Rebind, PhoneWaits, PickAgain
+        Companion, CompanionEnd, Confirm, ConfirmEnd, Rebind, PhoneWaits, PickAgain, Removed
     };
     Type type = Volume;
     int volume = 0;

@@ -4,6 +4,7 @@
 #include <ctime>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -192,7 +193,8 @@ public:
     bool backup_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::ImportSettings; }
     bool exporting_settings() const { return backup_seq_ != 0; }
     uint8_t link_draft(const LinkBody& b, bool& pending, int64_t now);
-    uint8_t link_eq_set(const LinkBody& b, int out, int64_t now);
+    uint8_t link_eq_set(const LinkBody& b, int out, int64_t now, bool stages = false);
+    uint32_t link_eq_target(int out) const { return eqs_.target(out); }
     uint8_t link_eq_preset(const LinkBody& b, int out, std::string& key, int64_t now);
     LinkSchema link_schema(int64_t now, bool legacy) const;
     std::string link_settings(int64_t now) const;
@@ -902,6 +904,8 @@ private:
     void settle_jack();
     void headset_tap(const BtCommand& c);
     void headset_edges(const BtModel& m);
+    void eq_headset(int64_t now);
+    void eq_cap();
     bool art_gated(int64_t now) const;
     void bt_stall(int64_t now);
     void stall_drop();
@@ -999,7 +1003,7 @@ private:
     HistoryPage history_;
     EqPage eq_;
     EqStore eqs_;
-    bool eq_sent_[kEqOutputs] = {}, eq_sent_on_[kEqOutputs] = {};
+    bool eq_sent_[kEqOutputs] = {}, eq_sent_on_[kEqOutputs] = {}, eq_sent_c_on_[kEqOutputs] = {};
     bool eq_card_ = false, back_wait_ = false, eq_waiting_ = false, eq_wait_over_ = false;
     int64_t eq_wait_at_ = -1;
     std::string eq_capped_key_;
@@ -1018,7 +1022,7 @@ private:
     std::string mount_step_drawn_;
     int mount_fill_drawn_ = -2;
     int64_t mount_next_ = 0, mount_t0_ = -1, mount_text_at_ = 0;
-    EqProfileI eq_sent_p_[kEqOutputs];
+    EqProfileI eq_sent_p_[kEqOutputs], eq_sent_c_[kEqOutputs];
     Saver saver_;
     int64_t last_input_ = 0;
     int64_t sleep_at_ = -1, sleep_off_at_ = -1, idle_from_ = 0, idle_warned_ = -1;

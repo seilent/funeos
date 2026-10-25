@@ -81,7 +81,7 @@ const char* out_name(OutFormat f)
 
 void usage()
 {
-    fprintf(stderr, "usage: funeos-play FILE... [--vol N] [--eq FILE] [--seconds S] [--silent] [--tap] [--dop] [--batch] [--params]\n"
+    fprintf(stderr, "usage: funeos-play FILE... [--vol N] [--eq FILE] [--correction FILE] [--seconds S] [--silent] [--tap] [--dop] [--batch] [--params]\n"
                     "       [--shuffle] [--repeat off|all|one] [--seed N] [--state DIR] [--jack PATH] [--crossfade MS]\n"
                     "       [--period N] [--periods C]\n");
 }
@@ -93,6 +93,7 @@ int main(int argc, char** argv)
     std::vector<std::string> files;
     int vol = -1;
     const char* eqfile = nullptr;
+    const char* earfile = nullptr;
     const char* statedir = nullptr;
     const char* jack = fd::board::kJackSwitch;
     double seconds = 0;
@@ -111,6 +112,8 @@ int main(int argc, char** argv)
             vol = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--eq") && i + 1 < argc)
             eqfile = argv[++i];
+        else if (!strcmp(argv[i], "--correction") && i + 1 < argc)
+            earfile = argv[++i];
         else if (!strcmp(argv[i], "--seconds") && i + 1 < argc)
             seconds = atof(argv[++i]);
         else if (!strcmp(argv[i], "--state") && i + 1 < argc)
@@ -208,18 +211,26 @@ int main(int argc, char** argv)
     eng.set_sink_request(req);
     if (silent)
         printf("output forced to digital silence\n");
-    if (eqfile) {
-        EqProfile prof;
-        std::vector<std::string> log;
-        bool ok = load_autoeq(eqfile, prof, &log);
-        for (const std::string& s : log)
-            printf("eq: %s\n", s.c_str());
-        if (!ok) {
-            fprintf(stderr, "eq: %s rejected\n", eqfile);
-            return 1;
+    if (eqfile || earfile) {
+        EqProfile prof[2];
+        const char* paths[2] = {earfile, eqfile};
+        for (int i = 0; i < 2; i++) {
+            if (!paths[i])
+                continue;
+            std::vector<std::string> log;
+            bool ok = load_autoeq(paths[i], prof[i], &log);
+            for (const std::string& s : log)
+                printf("eq: %s\n", s.c_str());
+            if (!ok) {
+                fprintf(stderr, "eq: %s rejected\n", paths[i]);
+                return 1;
+            }
         }
-        printf("eq: preamp %.1f dB\n", prof.preamp);
-        eng.set_eq(build_eq_set(&prof));
+        EqProfile both, alone;
+        combine_eq(earfile ? &prof[0] : nullptr, eqfile ? &prof[1] : nullptr, both);
+        combine_eq(earfile ? &prof[0] : nullptr, nullptr, alone);
+        printf("eq: preamp %.1f dB\n", both.preamp);
+        eng.set_eq(build_eq_set(&both, earfile && eqfile ? &alone : nullptr));
     }
     if (vol >= 0)
         eng.set_volume(vol, true);
@@ -369,6 +380,9 @@ int main(int argc, char** argv)
                 printf(" peak none\n");
         }
     }
+    uint32_t cap = eng.eq_capped();
+    if (cap)
+        printf("eq capped at %u Hz: %s\n", cap >> 2, (cap & 3) == 1 ? "correction stage only" : "no eq");
     printf("RESULT wall %.1f s xruns %u cpu %.1f%% decode %.1f%% output %.1f%% output majflt %lu read %u KiB in %u reads\n",
            wall, eng.xruns(), 100.0 * double(p1.utime + p1.stime - p0.utime - p0.stime) / hz / wall,
            100.0 * double(dec.utime + dec.stime) / hz / wall, 100.0 * double(out.utime + out.stime) / hz / wall,

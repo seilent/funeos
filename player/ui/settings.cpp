@@ -20,7 +20,7 @@ constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms_of(fx t) { return t >> kFxBits; }
 int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
 
-const char* kPivotNames[] = {"output", "library", "display", "power", "system"};
+const char* kPivotNames[] = {"output", "effects", "library", "display", "power", "system"};
 const char* kOutputNames[] = {"auto", "jack", "bluetooth"};
 const char* kUsbNames[] = {"storage", "dock", "audio", "mtp", "prompt"};
 const char* kOffKeyNames[] = {"all", "play only", "none"};
@@ -288,15 +288,14 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::SampleRate, "sample rate",
         info_.pcm_rate ? "auto " + std::to_string(info_.pcm_rate) + (info_.pcm_format == "DOP" ? " DOP" : "") : "auto",
         true);
-    row(Key::Replaygain, "replaygain", kReplayGainNames[(int)prefs_.replaygain], false);
-    row(Key::Crossfade, "crossfade", off_or(prefs_.crossfade_s, "s"), false);
+    pv = Pivot::Effects;
+    row(Key::EarEq, "correction eq", info_.ear_eq.empty() ? "off" : info_.ear_eq, true);
     row(Key::Eq, "eq", info_.eq.empty() ? "off" : info_.eq, true);
     row(Key::Crossfeed, "crossfeed", kCrossfeedNames[(int)prefs_.crossfeed], false);
     row(Key::Tube, "tube", kTubeNames[(int)prefs_.tube], false);
     row(Key::Width, "stereo width", prefs_.width == kWidths[0] ? "off" : std::to_string(prefs_.width) + "%", false);
-    row(Key::PlayThrough, "play through", play_through_word(prefs_.play_through), false);
-    row(Key::Resume, "resume", resume_word(prefs_.resume), false);
-    row(Key::AutoNp, "auto now playing", prefs_.auto_np ? "on" : "off", false);
+    row(Key::Replaygain, "replaygain", kReplayGainNames[(int)prefs_.replaygain], false);
+    row(Key::Crossfade, "crossfade", off_or(prefs_.crossfade_s, "s"), false);
     pv = Pivot::Library;
     row(Key::Folders, "library folders", "1 on", true);
     row(Key::Rescan, "rescan library",
@@ -305,6 +304,9 @@ void SettingsPage::build(int64_t now, Key keep)
         row(Key::CheckCard, "check card", info_.card_checking ? "checking" : "", true);
     if (info_.formattable)
         row(Key::Format, "format card", "", true);
+    row(Key::PlayThrough, "play through", play_through_word(prefs_.play_through), false);
+    row(Key::Resume, "resume", resume_word(prefs_.resume), false);
+    row(Key::AutoNp, "auto now playing", prefs_.auto_np ? "on" : "off", false);
     pv = Pivot::Display;
     row(Key::Brightness, "brightness", std::to_string(prefs_.brightness) + "%", false);
     if (*board::kLed && info_.led)
@@ -656,6 +658,10 @@ void SettingsPage::end_edit(bool revert, int64_t now)
         prefs_.companion = keep.companion;
         prefs_.companion_phone = keep.companion_phone;
         prefs_.lyrics_mode = keep.lyrics_mode;
+        std::copy(std::begin(keep.eq), std::end(keep.eq), prefs_.eq);
+        std::copy(std::begin(keep.eq_graphic), std::end(keep.eq_graphic), prefs_.eq_graphic);
+        std::copy(std::begin(keep.eq_preset), std::end(keep.eq_preset), prefs_.eq_preset);
+        std::copy(std::begin(keep.eq_on), std::end(keep.eq_on), prefs_.eq_on);
     }
     edit_key_ = Key::None;
     build(now);
@@ -1367,6 +1373,8 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         return Act::RowSheet;
     if (r.key == Key::Eq)
         return Act::Eq;
+    if (r.key == Key::EarEq)
+        return Act::EarEq;
     if (r.key == Key::Rescan)
         return info_.scanning ? Act::None : Act::Rescan;
     if (r.key == Key::UsbStorage)

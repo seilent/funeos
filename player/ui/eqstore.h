@@ -17,6 +17,9 @@ namespace fd {
 class Persist;
 
 constexpr int kEqOutputs = 2;
+constexpr int kEqSlots = 2 * kEqOutputs;
+
+inline int eq_correction_slot(int out) { return out + kEqOutputs; }
 constexpr int kEqGrid = 61;
 
 struct EqBandI {
@@ -82,7 +85,14 @@ enum class EqRefusal { None, Busy, Name, Profile, Exists, Full, NotFound, ReadOn
 struct EqSnap {
     std::string key, preset;
     EqProfileI custom;
-    bool graphic = false;
+    bool graphic = false, on = true, follow = false;
+    int gains[fa::kEqStageBands] = {};
+};
+
+struct EqEar {
+    std::string key = "off", preset = "off";
+    bool graphic = false, on = true;
+    EqProfileI custom;
     int gains[fa::kEqStageBands] = {};
 };
 
@@ -109,6 +119,9 @@ std::string eq_q_text(int q100);
 std::string eq_type_text(fa::BandType t, bool shortform);
 std::string eq_band_text(const EqBandI& b);
 std::string eq_source_name(const std::string& path);
+std::string eq_headset_id(const std::string& addr);
+std::string eq_ear_text(const std::vector<std::pair<std::string, EqEar>>& lines);
+std::vector<std::pair<std::string, EqEar>> eq_parse_ear(const std::string& text);
 std::string eq_import_name(const std::string& path);
 EqProfileI eq_graphic(const int gains[fa::kEqStageBands]);
 std::string eq_graphic_text(const int gains[fa::kEqStageBands]);
@@ -128,7 +141,31 @@ public:
     ~EqStore();
     void attach(Persist* p, const std::string& data_dir, const std::string& root);
     void load(const std::string keys[kEqOutputs], const bool graphic[kEqOutputs] = nullptr,
-              const std::string presets[kEqOutputs] = nullptr);
+              const std::string presets[kEqOutputs] = nullptr, const bool on[kEqOutputs] = nullptr);
+    bool on(int out) const { return on_[out]; }
+    bool set_on(int out, bool on, int64_t now);
+    void set_headset(const std::string& addr, int64_t now);
+    void set_headset_name(const std::string& name) { headset_name_ = name; }
+    const std::string& headset_name() const { return headset_name_; }
+    void set_cap(int out, uint32_t cap)
+    {
+        if (cap_[out] != cap)
+            rev_++;
+        cap_[out] = cap;
+    }
+    uint32_t cap(int out) const { return cap_[out]; }
+    double set_preamp_db(int out) const;
+    const std::string& headset() const { return headset_; }
+    uint32_t target(int out) const { return out == kEqSlots - 1 ? target_ : 0; }
+    bool following(int out) const { return out == kEqSlots - 1 && follow_; }
+    bool own(int out) const { return out == kEqSlots - 1 && !headset_.empty() && !follow_; }
+    void forget_headset(const std::string& addr, int64_t now);
+    std::string default_text() const;
+    std::string ear_text() const;
+    void apply_ear(const std::string& name, const EqEar& e, int64_t now);
+    bool ear_profile(const EqEar& e, EqProfileI& out) const;
+    EqEar ear_line(const std::string& name) const;
+    std::vector<std::pair<std::string, EqEar>> ear_entries() const;
     void relist(bool card);
     void hold(bool on);
     bool held() const { return holding_.load() && ack_.load() == gen_.load(); }
@@ -185,8 +222,8 @@ public:
     std::string profile_text(int out) const;
     const EqProfileI* active(int out) const;
     const EqProfileI& shown(int out) const;
-    std::vector<std::pair<std::string, std::string>> profile_choices() const;
-    std::vector<std::pair<std::string, std::string>> preset_choices() const;
+    std::vector<std::pair<std::string, std::string>> profile_choices(int out = 0) const;
+    std::vector<std::pair<std::string, std::string>> preset_choices(int out = 0) const;
     bool set_profile(int out, const std::string& key, int64_t now);
     bool set_preset(int out, const std::string& key, int64_t now);
     bool set_mode(int out, bool graphic, int64_t now);
@@ -231,6 +268,14 @@ private:
                       const int gains[fa::kEqStageBands], int64_t now);
     void merge();
     void migrate();
+    void touch(int out, int64_t now);
+    void unfork(int64_t now);
+    void ear_changed(int64_t now);
+    EqEar ear_of(int out) const;
+    void put_ear(int out, const EqEar& e);
+    void save_slot(int out);
+    void repath(const std::string& from, const std::string& to, bool graphic);
+    void load_ear();
     EqProfileI& editable(int out, int64_t now);
     void changed(int out, bool store, int64_t now);
     std::string store_path(int out) const;
@@ -245,15 +290,23 @@ private:
 
     Persist* persist_ = nullptr;
     std::string dir_, root_;
-    std::string keys_[kEqOutputs] = {"off", "off"};
-    EqProfileI custom_[kEqOutputs];
-    bool graphic_[kEqOutputs] = {false, false};
-    std::string presets_[kEqOutputs] = {"off", "off"};
-    int gains_[kEqOutputs][fa::kEqStageBands] = {};
-    EqProfileI graphic_p_[kEqOutputs];
-    bool gdirty_[kEqOutputs] = {false, false};
-    int64_t gchanged_[kEqOutputs] = {0, 0};
-    bool stale_[kEqOutputs] = {false, false};
+    std::string keys_[kEqSlots] = {"off", "off", "off", "off"};
+    EqProfileI custom_[kEqSlots];
+    bool graphic_[kEqSlots] = {};
+    std::string presets_[kEqSlots] = {"off", "off", "off", "off"};
+    int gains_[kEqSlots][fa::kEqStageBands] = {};
+    EqProfileI graphic_p_[kEqSlots];
+    bool gdirty_[kEqSlots] = {};
+    int64_t gchanged_[kEqSlots] = {};
+    bool stale_[kEqSlots] = {};
+    bool on_[kEqSlots] = {true, true, true, true};
+    std::string headset_, headset_name_;
+    uint32_t cap_[kEqOutputs] = {};
+    uint32_t target_ = 1;
+    bool follow_ = false, ear_dirty_ = false;
+    int64_t ear_at_ = 0;
+    EqEar bt_default_;
+    std::map<std::string, EqEar> owns_;
     uint32_t graphs_ = 0;
     std::vector<EqSource> sources_, listed_;
     std::vector<EqGraphicSource> graphics_, glisted_;
@@ -269,8 +322,8 @@ private:
     std::vector<std::pair<std::string, std::string>> notes_;
     std::vector<uint64_t> exports_;
     bool full_noted_ = false;
-    bool dirty_[kEqOutputs] = {false, false};
-    int64_t changed_[kEqOutputs] = {0, 0};
+    bool dirty_[kEqSlots] = {};
+    int64_t changed_[kEqSlots] = {};
     uint32_t rev_ = 1;
     bool listed_once_ = false;
     std::thread th_;

@@ -18,8 +18,8 @@ namespace kind = proto::val::ROW_KIND;
 namespace flag = proto::val::ROW_FLAG;
 using K = SettingsPage::Key;
 
-const char* kLinkPivots[] = {"output", "library", "display", "power", "system", "bluetooth"};
-constexpr int kBluetoothPivot = 5;
+const char* kLinkPivots[] = {"output", "effects", "library", "display", "power", "system", "bluetooth"};
+constexpr int kBluetoothPivot = 6;
 const char* kUsbWords[] = {"storage", "dock", "audio", "mtp", "prompt"};
 const uint8_t kBandTypes[] = {proto::val::BAND_TYPE::off, proto::val::BAND_TYPE::peak, proto::val::BAND_TYPE::lowShelf,
                               proto::val::BAND_TYPE::highShelf};
@@ -385,7 +385,7 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now)
     }
 }
 
-uint8_t App::link_eq_set(const LinkBody& b, int o, int64_t now)
+uint8_t App::link_eq_set(const LinkBody& b, int o, int64_t now, bool stages)
 {
     namespace md = proto::val::EQ_MODE;
     link_cancel(now);
@@ -393,10 +393,20 @@ uint8_t App::link_eq_set(const LinkBody& b, int o, int64_t now)
         return proto::err::badValue;
     bool has_key = b.has("key"), has_gkey = b.has("graphicKey"), has_mode = b.has("mode");
     std::string key = b.str("key"), gkey = b.str("graphicKey");
+    bool def = (has_key && key == "default") || (has_gkey && gkey == "default");
+    if (def && !(eqs_.own(o) || eqs_.following(o)))
+        return proto::err::badValue;
+    if (def) {
+        if (b.has("on") || b.get("ints") || b.get("gains"))
+            return proto::err::badValue;
+        eqs_.set_profile(o, "default", now);
+        eq_changed(now);
+        return 0;
+    }
     const LinkField* ints = b.get("ints");
     const LinkField* gains = b.get("gains");
     bool para = has_key || ints, graph = has_gkey || gains;
-    if (has_mode ? b.u("mode") > md::graphic : para == graph)
+    if (has_mode ? b.u("mode") > md::graphic : para == graph && !b.has("on"))
         return proto::err::badValue;
     if (has_key && key != "off" && key != "custom") {
         if (!eqs_.listed_once())
@@ -423,7 +433,8 @@ uint8_t App::link_eq_set(const LinkBody& b, int o, int64_t now)
     if (gains && !gains_of(*gains, g))
         return proto::err::badValue;
     EqSnap snap = eqs_.snapshot(o);
-    snap.graphic = has_mode ? b.u("mode") == md::graphic : graph;
+    if (has_mode || para || graph)
+        snap.graphic = has_mode ? b.u("mode") == md::graphic : graph;
     if (ints) {
         snap.key = "custom";
         snap.custom = p;
@@ -436,6 +447,15 @@ uint8_t App::link_eq_set(const LinkBody& b, int o, int64_t now)
     }
     if (has_gkey)
         snap.preset = gkey;
+    if (b.has("on"))
+        snap.on = b.u("on") != 0;
+    else if (!stages)
+        snap.on = true;
+    EqSnap cur = eqs_.snapshot(o);
+    if (cur.follow && snap.key == cur.key && snap.preset == cur.preset && snap.graphic == cur.graphic &&
+        snap.on == cur.on && snap.custom == cur.custom && std::equal(snap.gains, snap.gains + fa::kEqStageBands, cur.gains))
+        return 0;
+    snap.follow = false;
     eqs_.restore(o, snap, now);
     eq_changed(now);
     log_info("funeos: companion EQ_SET output %d, %s\n", o, snap.graphic ? eqs_.preset(o).c_str() : eqs_.key(o).c_str());
@@ -588,7 +608,13 @@ LinkEq App::link_eq(int o) const
     namespace pt = proto::tag::Profile;
     namespace bt = proto::tag::Band;
     LinkEq e;
-    e.key = eqs_.key(o);
+    e.key = eqs_.following(o) ? "default" : eqs_.key(o);
+    e.on = eqs_.on(o);
+    e.target = eqs_.target(o);
+    if (o == kEqSlots - 1 && !eqs_.headset().empty())
+        e.headset = eqs_.headset_name();
+    if (o == kEqSlots - 1 && !eqs_.headset().empty())
+        e.names.push_back({"default", row_upper("default (" + eqs_.default_text() + ")")});
     e.names.push_back({"off", "OFF"});
     e.names.push_back({"custom", "CUSTOM"});
     const EqProfileI* parametric = &eqs_.custom(o);
@@ -599,7 +625,9 @@ LinkEq App::link_eq(int o) const
     }
     const EqProfileI& p = *parametric;
     e.graphic = eqs_.graphic(o);
-    e.graphic_key = eqs_.preset(o);
+    e.graphic_key = eqs_.following(o) ? "default" : eqs_.preset(o);
+    if (o == kEqSlots - 1 && !eqs_.headset().empty())
+        e.graphic_names.push_back({"default", row_upper("default (" + eqs_.default_text() + ")")});
     e.graphic_names.push_back({"off", "OFF"});
     e.graphic_names.push_back({"flat", "FLAT"});
     for (const EqGraphicSource& g : eqs_.graphics())
@@ -627,6 +655,8 @@ std::vector<LinkEqSlot> App::link_eq_slots() const
     std::vector<LinkEqSlot> out;
     for (int o = 0; o < kEqOutputs; o++)
         out.push_back({eq_output_key(o), row_upper(eq_output_key(o))});
+    for (int o = 0; o < kEqOutputs; o++)
+        out.push_back({std::string("ear") + eq_output_key(o), row_upper(std::string("correction ") + eq_output_key(o))});
     return out;
 }
 

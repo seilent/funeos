@@ -8,19 +8,20 @@ output|digitalFilter|digitalFilter|choice|DIGITAL FILTER|0,1,2,3,4,5,6,7|LINEAR 
 output|dsdOutput|dsdOutput|choice|DSD OUTPUT|dop,pcm|DOP,PCM||||boardOnly
 output|dre|dre|toggle|DRE|off,on|OFF,ON||||boardOnly
 output|sampleRate|-|info|SAMPLE RATE||AUTO 705600 DOP||||readOnly
-output|replaygain|replaygain|choice|REPLAYGAIN|off,track,album|OFF,TRACK,ALBUM||||
-output|crossfade|crossfade|steps|CROSSFADE|0,1,2,3,5|OFF,1 S,2 S,3 S,5 S||||
-output|eq|-|info|EQ||AUTOEQ/SENNHEISER HD 800 S PARAMETRIC EQ OPTIMIZED FOR HARMAN 2018 OVER EAR||||readOnly
-output|crossfeed|crossfeed|choice|CROSSFEED|off,default,chuMoy,janMeier|OFF,DEFAULT,CHU MOY,JAN MEIER||||
-output|tube|tube|choice|TUBE|off,low,mid,high|OFF,LOW,MID,HIGH||||
-output|stereoWidth|stereoWidth|choice|STEREO WIDTH|off,50,75,125,150,200|OFF,50%,75%,125%,150%,200%||||
-output|playThrough|playThrough|choice|PLAY THROUGH|off,folders,albums|OFF,FOLDERS,ALBUMS||||
-output|resume|resume|choice|RESUME|off,track,position|OFF,TRACK,POSITION||||
-output|autoNowPlaying|autoNowPlaying|toggle|AUTO NOW PLAYING|off,on|OFF,ON||||
+effects|eqEar|-|info|CORRECTION EQ||OFF||||readOnly
+effects|eq|-|info|EQ||AUTOEQ/SENNHEISER HD 800 S PARAMETRIC EQ OPTIMIZED FOR HARMAN 2018 OVER EAR||||readOnly
+effects|crossfeed|crossfeed|choice|CROSSFEED|off,default,chuMoy,janMeier|OFF,DEFAULT,CHU MOY,JAN MEIER||||
+effects|tube|tube|choice|TUBE|off,low,mid,high|OFF,LOW,MID,HIGH||||
+effects|stereoWidth|stereoWidth|choice|STEREO WIDTH|off,50,75,125,150,200|OFF,50%,75%,125%,150%,200%||||
+effects|replaygain|replaygain|choice|REPLAYGAIN|off,track,album|OFF,TRACK,ALBUM||||
+effects|crossfade|crossfade|steps|CROSSFADE|0,1,2,3,5|OFF,1 S,2 S,3 S,5 S||||
 library|folders|-|info|LIBRARY FOLDERS||1 ON||||readOnly
 library|rescan|-|action|RESCAN LIBRARY||SCANNING,123456 SONGS||||
 library|checkCard|-|action|CHECK CARD||CHECKING||||readOnly
 library|format|-|info|FORMAT CARD||||||readOnly
+library|playThrough|playThrough|choice|PLAY THROUGH|off,folders,albums|OFF,FOLDERS,ALBUMS||||
+library|resume|resume|choice|RESUME|off,track,position|OFF,TRACK,POSITION||||
+library|autoNowPlaying|autoNowPlaying|toggle|AUTO NOW PLAYING|off,on|OFF,ON||||
 display|brightness|brightness|steps|BRIGHTNESS|10,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100|10%,15%,20%,25%,30%,35%,40%,45%,50%,55%,60%,65%,70%,75%,80%,85%,90%,95%,100%||||
 display|led|led|choice|LED|off,low,mid,high|OFF,LOW,MID,HIGH||||boardOnly
 display|accentHue|accentHue|range|ACCENT|||0|359|1|

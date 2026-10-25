@@ -17,6 +17,7 @@ class Input;
 class Player;
 
 constexpr int64_t kBtReattachMs = 2000;
+constexpr int64_t kBtEqWaitMs = 200;
 constexpr uint32_t kBtDelayStep = 50;
 constexpr fa::LivePRow kReceiverRows[] = {{5805, 75}, {11610, 90}};
 constexpr bool rows_ascend(const fa::LivePRow* r, size_t n)
@@ -69,6 +70,9 @@ private:
     void hold_output(int64_t now, const char* why);
     void route(bool alt, int64_t now, const char* why);
     void route_back(int64_t now, const char* why, bool quiet = false);
+    void attach_route(int64_t now, const char* why);
+    void drop_wait();
+    std::string pcm_address(const std::string& path) const;
     void end_live(bool pause_phone, const char* why, int64_t now, bool reopen = false);
     void engine_ended(int64_t now);
     bool pcm_running(const std::string& path) const;
@@ -90,8 +94,8 @@ private:
     Input* in_;
     BtModel m_;
     std::set<std::string> connected_;
-    std::string live_path_, src_path_, reattach_path_, skipped_path_, reopen_path_;
-    int64_t reattach_until_ = -1, abs_hold_until_ = -1, paused_at_ = -1, retry_at_ = -1;
+    std::string live_path_, src_path_, reattach_path_, skipped_path_, reopen_path_, route_addr_;
+    int64_t reattach_until_ = -1, abs_hold_until_ = -1, paused_at_ = -1, retry_at_ = -1, route_wait_ = -1;
     int retries_ = 0;
     std::vector<std::pair<std::string, int64_t>> reopens_;
     bool abs_pending_ = false, held_ = false;

@@ -15,7 +15,7 @@ class EqPane {
 public:
     enum class Act { None, Changed, Tap, Delete, Rename, Band, BandAdded, Import, Pick, Export };
     struct ERow {
-        enum Kind { Profile, Preamp, Band, Sub, Mode, Preset, Auto, Gain, AddBand, RemoveBand, SavePreset, DeletePreset, RenamePreset, Import, ExportPreset } kind = Profile;
+        enum Kind { Profile, Preamp, Band, Sub, Mode, Preset, Auto, Gain, AddBand, RemoveBand, SavePreset, DeletePreset, RenamePreset, Import, ExportPreset, Stage, On, Headroom } kind = Profile;
         int band = -1;
         EqField field = EqField::Type;
         std::string title, value, path;
@@ -24,6 +24,8 @@ public:
     explicit EqPane(Fonts& f) : fonts_(f) {}
     void start();
     void open(EqStore* store, int output, int64_t now);
+    void set_stages(bool on) { stages_ = on; }
+    int stage() const { return output_ >= kEqOutputs; }
     void sync(int64_t now);
     void close(int64_t now);
     void reset(int64_t now);
@@ -50,7 +52,7 @@ public:
     bool pick_set(int i, int64_t now);
     void keep_pick() { pick_on_ = false; }
     bool end_pick(int64_t now);
-    const std::string& pick_title() const { return pick_row_.title; }
+    std::string pick_title() const;
     Act event(const Event& e, int64_t now);
     bool draw_content(Canvas& c, int64_t now, bool hide_focus);
     bool animating(int64_t now, int64_t drawn_at) const;
@@ -101,6 +103,8 @@ private:
     Fonts& fonts_;
     EqStore* store_ = nullptr;
     int output_ = 0;
+    bool stages_ = false;
+    int pick_from_ = 0;
     Rows rows_;
     ListView list_;
     uint32_t rev_ = 0;

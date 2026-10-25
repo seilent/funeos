@@ -26,6 +26,7 @@ void UsbDacPage::start()
     if (board::kUacFeedback)
         pv.push_back("settings");
     chrome_.measure(fonts_, "usb dac", pv);
+    eq_.set_stages(true);
     eq_.start();
     bar_y_.set(0);
     mix_.set(kOne);
@@ -54,7 +55,7 @@ void UsbDacPage::set_eq_output(int out, int64_t now)
     if (out == eq_out_)
         return;
     eq_out_ = out;
-    if (eqs_ && eq_.output() != out) {
+    if (eqs_ && eq_.output() % kEqOutputs != out) {
         eq_.open(eqs_, out, now);
         dirty_ = true;
     }

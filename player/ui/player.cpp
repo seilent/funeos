@@ -145,6 +145,29 @@ void Player::set_eq(int out, const EqProfileI* p, const EqProfileI* correction)
     eq_cv_.notify_all();
 }
 
+bool Player::eq_pending(int out)
+{
+    if (!eng_ || out < 0 || out >= fa::kEqOuts)
+        return false;
+    std::lock_guard<std::mutex> l(eq_mu_);
+    return eq_want_[out] || (eq_building_ && eq_last_ == out) || eq_ready_[out];
+}
+
+bool Player::eq_ready_for(int out, const std::string& owner)
+{
+    if (out < 0 || out >= fa::kEqOuts)
+        return true;
+    return !eq_pending(out) && (!eq_owned_ || eq_owner_[out] == owner);
+}
+
+void Player::set_eq_owner(int out, const std::string& owner)
+{
+    if (out < 0 || out >= fa::kEqOuts)
+        return;
+    eq_owned_ = true;
+    eq_owner_[out] = owner;
+}
+
 void Player::wait_dac_eq(bool on)
 {
     if (eng_)
@@ -184,6 +207,8 @@ void Player::eq_run()
         bool on = eq_on_[o], con = eq_corr_on_[o];
         EqProfileI p = eq_next_[o], c = eq_corr_[o];
         l.unlock();
+        if (eq_hook_)
+            eq_hook_();
         fa::EqProfile user = eq_to(p), corr = eq_to(c), both, alone;
         fa::combine_eq(con ? &corr : nullptr, on ? &user : nullptr, both);
         if (con && on)

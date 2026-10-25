@@ -507,7 +507,11 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
         .u32(t::libRev, hello_.lib_rev)
         .u32(t::settingsRev, hello_.settings_rev)
         .u32(t::snapRev, hello_.snap_rev);
-    for (const LinkEqSlot& e : hello_.eq_slots) {
+    size_t slots = hello_.eq_slots.size();
+    if (!(hello_.features >> proto::feature::eqStages & 1) || !app_bit(proto::feature::eqStages))
+        slots = std::min<size_t>(slots, 2);
+    for (size_t i = 0; i < slots; i++) {
+        const LinkEqSlot& e = hello_.eq_slots[i];
         LinkWriter r;
         r.str(proto::tag::EqSlot::key, e.key).str(proto::tag::EqSlot::label, e.label);
         w.rec(t::eqSlot, r);

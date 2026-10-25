@@ -81,6 +81,7 @@ feature genres 24
 feature queueAdd 25
 feature phoneFiles 26
 feature updSig 27
+feature eqStages 29
 feature liveRows 30
 enum SOURCE 0 local
 enum SOURCE 1 phone
@@ -264,6 +265,7 @@ tag STATE 46 buffering bool one
 tag STATE 47 aheadMs u32 one
 tag STATE 48 imgHold bool one
 tag STATE 49 updHold bool one
+tag STATE 50 eqEarSlot str one
 msg SCHEMA 0x11 dev push
 tag SCHEMA 1 pivot str one
 tag SCHEMA 2 offset u32 one
@@ -291,6 +293,9 @@ tag EQ 11 graphicName EqName list
 tag EQ 12 gains Graphic one
 tag EQ 13 graphicOffset u32 one
 tag EQ 14 graphicTotal u32 one
+tag EQ 15 on bool one
+tag EQ 16 target u32 one
+tag EQ 17 headset str one
 msg QUEUE 0x14 dev push
 tag QUEUE 1 rev u32 one
 tag QUEUE 2 offset u32 one
@@ -340,6 +345,8 @@ tag EQ_SET 4 slot str one
 tag EQ_SET 5 mode EQ_MODE one
 tag EQ_SET 6 graphicKey str one
 tag EQ_SET 7 gains Graphic one
+tag EQ_SET 8 on bool one
+tag EQ_SET 9 target u32 one
 msg PLAY 0x25 app req
 tag PLAY 1 view VIEW one
 tag PLAY 2 parent str one
@@ -459,6 +466,7 @@ tag EQ_PRESET 6 replace bool one
 tag EQ_PRESET 7 slot str one
 tag EQ_PRESET 8 mode EQ_MODE one
 tag EQ_PRESET 9 gains Graphic one
+tag EQ_PRESET 10 target u32 one
 tag EQ_PRESET.reply 1 key str one
 msg ART_BLOCK 0x38 dev req
 tag ART_BLOCK 1 cmd BLOCK_CMD one

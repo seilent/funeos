@@ -101,7 +101,9 @@ struct LinkEq {
     std::string key, graphic_key;
     std::vector<LinkEqName> names, graphic_names;
     LinkWriter ints, gains;
-    bool graphic = false;
+    bool graphic = false, on = true;
+    uint32_t target = 0;
+    std::string headset;
 };
 
 class LinkServer : public LinkHandler {
@@ -151,8 +153,8 @@ private:
         int fd = -1, events = -1;
         PhoneStage stage;
         uint32_t schema = 0, settings = 0, live_rev = 0;
-        std::string eq[2];
-        EqPush eq_push[2];
+        std::string eq[4];
+        EqPush eq_push[4];
     };
 
     void tick(Peer& p, int64_t now);
@@ -206,6 +208,7 @@ private:
     }
     bool old_peer() const;
     int eq_out(const Peer& p, const LinkBody& b) const;
+    int eq_slots(const Peer& p) const;
     void refresh(int64_t now, bool settings_due, bool schema_due);
     void settings(Peer& p, int64_t now);
     void settings_command(Peer& p, LinkCommand& c, int64_t now);
@@ -260,9 +263,9 @@ private:
     LinkSig sent_;
     int64_t sent_at_ = -1, next_at_ = -1, seen_ = -1, card_at_ = -1;
     std::vector<LinkPivot> schema_, legacy_;
-    std::string schema_sig_, legacy_sig_, live_, settings_text_, eq_sig_[2];
-    size_t eq_names_[2] = {0, 0};
-    LinkEq eq_[2];
+    std::string schema_sig_, legacy_sig_, live_, settings_text_, eq_sig_[4];
+    size_t eq_names_[4] = {0, 0, 0, 0};
+    LinkEq eq_[4];
     uint32_t schema_rev_ = 0, legacy_rev_ = 0, live_rev_ = 0, settings_rev_ = 0, prefs_seen_ = 0, eq_seen_ = 0;
     bool prefs_fresh_ = false, eq_fresh_ = false, draft_wait_ = false, ran_ = false, legacy_on_ = false;
     int64_t schema_at_ = -1, schema_min_ = -1;

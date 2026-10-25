@@ -698,7 +698,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     settings:500:about:checking settings:500:about:long settings:500:clock:edit settings:500:clock:tapstep settings:500:type:return
     settings:500:update settings:500:updated settings:500:updated:0 settings:500:updated:2 settings:500:updated:3
     settings:500:updatefail:0 settings:500:updatefail:1 settings:500:updatefail:2 settings:500:updatefail:3
-    settings:1200:pivot:1 settings:1200:pivot:2 settings:1200:pivot:3 settings:1200:pivot:4
+    settings:1200:pivot:1 settings:1200:pivot:2 settings:1200:pivot:3 settings:1200:pivot:4 settings:1200:pivot:5 settings:500:focus:eareq eq:500:correction eq:500:headroom bteq:500:stage bteq:500:headphones:correction
     settings:150:pivot:1 settings:450:pivot:1 settings:500:autobt playlists:500 playlists:500:1 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
     playlists:500:play artist:2500:1:play
     history:500 history:500:3 history:500:3:play history:500:empty history:500:empty:new history:150:t5 history:500:new history:500:new:play history:500:sheet
@@ -770,8 +770,8 @@ wifi_list=(wifi:500:row wifi:500:starting wifi:500:scanning wifi:500:none wifi:5
     settings:500:editkey:gain:1 settings:500:editkey:size
     settings:500:editkey:size:1 nav:500:home nav:500:hub nav:500:grid nav:500:quickplay nav:500:letter nav:500:jump
     nav:500:settings nav:500:settingsedit nav:500:sheet nav:500:dialog nav:500:eqedit nav:500:power nav:500:storage
-    nav:500:volhold hub:songs:1100 settings:1200:pivot:3:sleepflag settings:500:editkey:whenidle
-    settings:500:editkey:whenidle:2 settings:1200:pivot:3:chargeon settings:500:editkey:chargelimit
+    nav:500:volhold hub:songs:1100 settings:1200:pivot:4:sleepflag settings:500:editkey:whenidle
+    settings:500:editkey:whenidle:2 settings:1200:pivot:4:chargeon settings:500:editkey:chargelimit
     nav:500:power:sleepflag settings:500:editkey:usbmode:1 settings:500:editkey:usbmodemtp
     note:500:13 "${wifi_list[@]}")
 [[ $board == r1 ]] && shot_list+=(settings:500:editkey:led settings:500:editkey:dsdoutput settings:500:editkey:size
@@ -858,9 +858,9 @@ large_list=()
     mount:500:wait mount:500:repair mount:500:scannew mount:500:checkcard mount:500:scannew+vol mount:500:scannew:99999
     poweroff:500 poweroff:500:update poweroff:500:battery poweroff:500:wait poweroff:500:abandon
     toast:2000 vol:3000 settings:500 settings:500:8
-    settings:500:bottom settings:500:edit settings:1200:pivot:1 settings:1200:pivot:2 settings:1200:pivot:3
-    settings:1200:pivot:4 settings:1200:pivot:3:sleepflag settings:500:editkey:whenidle settings:500:editkey:whenidle:2
-    settings:1200:pivot:3:chargeon settings:500:editkey:chargelimit
+    settings:500:bottom settings:500:edit settings:1200:pivot:1 settings:500:focus:eareq eq:500:correction eq:500:headroom bteq:500:stage bteq:500:headphones:correction settings:1200:pivot:2 settings:1200:pivot:3 settings:1200:pivot:4
+    settings:1200:pivot:5 settings:1200:pivot:4:sleepflag settings:500:editkey:whenidle settings:500:editkey:whenidle:2
+    settings:1200:pivot:4:chargeon settings:500:editkey:chargelimit
     settings:500:editkey:usbmode settings:500:editkey:usbmode:1 settings:500:editkey:usbmodemtp note:500:13
     settings:500:autobt settings:1200:scrobble settings:500:editkey:scrobble settings:500:editkey:scrobble:1
     settings:500:editkey:size settings:500:editkey:gain settings:500:editkey:led settings:500:editkey:dsdoutput settings:500:editkey:crossfeed:3 settings:500:editkey:tube:3 settings:500:editkey:width:1 settings:500:editkey:filter:1 settings:500:focus:playthrough settings:500:focus:statvol settings:500:editkey:brightness settings:500:editkey:brightness:2

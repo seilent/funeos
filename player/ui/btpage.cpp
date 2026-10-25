@@ -65,6 +65,7 @@ void BtPage::start()
     list_.press_rows = true;
     phones_list_.attach(&phones_, sz().rowHeight, phones_top(), content_bottom());
     phones_list_.press_rows = true;
+    eq_.set_stages(true);
     eq_.start();
     bar_y_.set(name_cap_top());
     bar_h_.set(state_base() - name_cap_top());
@@ -124,7 +125,7 @@ void BtPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
     phone_ = bt_phone(m_);
     if (m_.switching || starting())
         press_.reset();
-    if (eqs_ && eq_output() != eq_.output()) {
+    if (eqs_ && eq_output() != eq_.output() % kEqOutputs) {
         eq_.open(eqs_, eq_output(), now);
         dirty_ = true;
     }

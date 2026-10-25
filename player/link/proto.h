@@ -131,9 +131,10 @@ inline constexpr Code kFeatures[] = {
     {"queueAdd", 25},
     {"phoneFiles", 26},
     {"updSig", 27},
+    {"eqStages", 29},
     {"liveRows", 30},
 };
-inline constexpr int kFeatureCount = 29;
+inline constexpr int kFeatureCount = 30;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -366,6 +367,7 @@ inline constexpr Tag kTags[] = {
     {"STATE", 47, "aheadMs", "u32", Kind::U32, false},
     {"STATE", 48, "imgHold", "bool", Kind::Bool, false},
     {"STATE", 49, "updHold", "bool", Kind::Bool, false},
+    {"STATE", 50, "eqEarSlot", "str", Kind::Str, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -390,6 +392,9 @@ inline constexpr Tag kTags[] = {
     {"EQ", 12, "gains", "Graphic", Kind::Rec, false},
     {"EQ", 13, "graphicOffset", "u32", Kind::U32, false},
     {"EQ", 14, "graphicTotal", "u32", Kind::U32, false},
+    {"EQ", 15, "on", "bool", Kind::Bool, false},
+    {"EQ", 16, "target", "u32", Kind::U32, false},
+    {"EQ", 17, "headset", "str", Kind::Str, false},
     {"QUEUE", 1, "rev", "u32", Kind::U32, false},
     {"QUEUE", 2, "offset", "u32", Kind::U32, false},
     {"QUEUE", 3, "total", "u32", Kind::U32, false},
@@ -431,6 +436,8 @@ inline constexpr Tag kTags[] = {
     {"EQ_SET", 5, "mode", "EQ_MODE", Kind::Enum, false},
     {"EQ_SET", 6, "graphicKey", "str", Kind::Str, false},
     {"EQ_SET", 7, "gains", "Graphic", Kind::Rec, false},
+    {"EQ_SET", 8, "on", "bool", Kind::Bool, false},
+    {"EQ_SET", 9, "target", "u32", Kind::U32, false},
     {"PLAY", 1, "view", "VIEW", Kind::Enum, false},
     {"PLAY", 2, "parent", "str", Kind::Str, false},
     {"PLAY", 3, "libRev", "u32", Kind::U32, false},
@@ -532,6 +539,7 @@ inline constexpr Tag kTags[] = {
     {"EQ_PRESET", 7, "slot", "str", Kind::Str, false},
     {"EQ_PRESET", 8, "mode", "EQ_MODE", Kind::Enum, false},
     {"EQ_PRESET", 9, "gains", "Graphic", Kind::Rec, false},
+    {"EQ_PRESET", 10, "target", "u32", Kind::U32, false},
     {"EQ_PRESET.reply", 1, "key", "str", Kind::Str, false},
     {"ART_BLOCK", 1, "cmd", "BLOCK_CMD", Kind::Enum, false},
     {"ART_BLOCK", 2, "name", "str", Kind::Str, false},
@@ -666,7 +674,7 @@ inline constexpr Tag kTags[] = {
     {"PhoneItem", 19, "rate", "u32", Kind::U32, false},
     {"PhoneItem", 20, "bits", "u8", Kind::U8, false},
 };
-inline constexpr int kTagCount = 377;
+inline constexpr int kTagCount = 384;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -756,6 +764,7 @@ inline constexpr int genres = 24;
 inline constexpr int queueAdd = 25;
 inline constexpr int phoneFiles = 26;
 inline constexpr int updSig = 27;
+inline constexpr int eqStages = 29;
 inline constexpr int liveRows = 30;
 }
 
@@ -1041,6 +1050,7 @@ inline constexpr uint8_t buffering = 46;
 inline constexpr uint8_t aheadMs = 47;
 inline constexpr uint8_t imgHold = 48;
 inline constexpr uint8_t updHold = 49;
+inline constexpr uint8_t eqEarSlot = 50;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;
@@ -1071,6 +1081,9 @@ inline constexpr uint8_t graphicName = 11;
 inline constexpr uint8_t gains = 12;
 inline constexpr uint8_t graphicOffset = 13;
 inline constexpr uint8_t graphicTotal = 14;
+inline constexpr uint8_t on = 15;
+inline constexpr uint8_t target = 16;
+inline constexpr uint8_t headset = 17;
 }
 namespace QUEUE {
 inline constexpr uint8_t rev = 1;
@@ -1132,6 +1145,8 @@ inline constexpr uint8_t slot = 4;
 inline constexpr uint8_t mode = 5;
 inline constexpr uint8_t graphicKey = 6;
 inline constexpr uint8_t gains = 7;
+inline constexpr uint8_t on = 8;
+inline constexpr uint8_t target = 9;
 }
 namespace PLAY {
 inline constexpr uint8_t view = 1;
@@ -1283,6 +1298,7 @@ inline constexpr uint8_t replace = 6;
 inline constexpr uint8_t slot = 7;
 inline constexpr uint8_t mode = 8;
 inline constexpr uint8_t gains = 9;
+inline constexpr uint8_t target = 10;
 }
 namespace EQ_PRESET_reply {
 inline constexpr uint8_t key = 1;

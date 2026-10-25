@@ -9,20 +9,22 @@ namespace fd {
 
 void EqPage::start()
 {
-    chrome_.measure(fonts_, "eq", {"headphones", "bluetooth"});
+    chromes_[0].measure(fonts_, "eq", {"headphones", "bluetooth"});
+    chromes_[1].measure(fonts_, "correction eq", {"headphones", "bluetooth"});
     for (EqPane& q : panes_)
         q.start();
 }
 
 Rect EqPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, px(content_bottom())}; }
 
-void EqPage::open(EqStore* store, int pivot, int64_t now)
+void EqPage::open(EqStore* store, int pivot, int64_t now, int stage)
 {
+    stage_ = stage ? 1 : 0;
     for (int p = 0; p < kEqOutputs; p++)
-        panes_[p].open(store, p, now);
+        panes_[p].open(store, stage_ ? eq_correction_slot(p) : p, now);
     pivot_ = std::clamp(pivot, 0, kEqOutputs - 1);
     motion_.end();
-    chrome_.set_active(pivot_);
+    chrome().set_active(pivot_);
     cancel_touch();
     dirty_ = true;
 }
@@ -50,7 +52,7 @@ bool EqPage::cancel(int64_t now)
 void EqPage::land()
 {
     motion_.end();
-    chrome_.land();
+    chrome().land();
     dirty_ = true;
 }
 
@@ -63,7 +65,7 @@ void EqPage::switch_pivot(int p, int64_t now)
     panes_[p].reset(now);
     if (!scratch_.px) {
         pivot_ = p;
-        chrome_.set_active(p);
+        chrome().set_active(p);
         dirty_ = true;
         return;
     }
@@ -78,7 +80,7 @@ void EqPage::switch_pivot(int p, int64_t now)
     from_pivot_ = pivot_;
     int dir = p > pivot_ ? 1 : -1;
     pivot_ = p;
-    chrome_.switch_to(p, now);
+    chrome().switch_to(p, now);
     motion_.begin(now, dir);
     dirty_ = true;
 }
@@ -118,10 +120,10 @@ void EqPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
     c.set_clip(band);
     c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
-    if (!chrome_.draw(c, fonts_, fly, now))
+    if (!chrome().draw(c, fonts_, fly, now))
         retry_ = true;
     c.set_clip(kScreen);
-    bool moving = !fly && (motion_.active(now) || chrome_.moving(now));
+    bool moving = !fly && (motion_.active(now) || chrome().moving(now));
     if (!fly) {
         c.set_clip(content_rect());
         if (motion_.active(now))
@@ -141,7 +143,7 @@ bool EqPage::animating(int64_t now) const { return dirty_ || retry_ || eq_pane()
 
 bool EqPage::idle(int64_t now) const
 {
-    return eq_pane().settled() && !motion_.active(now) && !chrome_.moving(now) && !animating(now);
+    return eq_pane().settled() && !motion_.active(now) && !chrome().moving(now) && !animating(now);
 }
 
 Rect EqPage::update(Canvas& c, int64_t now)
@@ -188,13 +190,13 @@ EqPage::Act EqPage::event(const Event& e, int64_t now)
                                           : Act::None;
     fx x = q.touch_x(), y = q.touch_y();
     if (q.editing()) {
-        if (chrome_.header_hit(x, y)) {
+        if (chrome().header_hit(x, y)) {
             q.revert(now);
             return Act::Changed;
         }
         return q.edit_tap(now) ? Act::Changed : Act::None;
     }
-    int pv = chrome_.pivot_hit(x, y);
+    int pv = chrome().pivot_hit(x, y);
     if (pv >= 0) {
         if (pv == pivot_)
             q.to_top(now);
@@ -202,7 +204,7 @@ EqPage::Act EqPage::event(const Event& e, int64_t now)
             switch_pivot(pv, now);
         return Act::None;
     }
-    return chrome_.header_hit(x, y) ? Act::Back : Act::None;
+    return chrome().header_hit(x, y) ? Act::Back : Act::None;
 }
 
 }

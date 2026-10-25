@@ -1,6 +1,7 @@
 #include "eqpane.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "accent.h"
 #include "size.h"
@@ -33,6 +34,14 @@ std::string field_text(const EqBandI& b, EqField f)
         return eq_q_text(b.q100);
     }
     return "";
+}
+
+std::string rate_text(uint32_t rate)
+{
+    std::string s = std::to_string(rate / 1000);
+    if (rate % 1000)
+        s += "." + std::to_string(rate % 1000 / 100);
+    return s + " khz";
 }
 
 std::string band_value(const EqBandI& b)
@@ -102,7 +111,21 @@ void EqPane::build(int64_t now, uint64_t focus)
     std::vector<ERow> out;
     int p = output_;
     bool graphic = store_ && store_->graphic(p);
+    if (stages_)
+        out.push_back({ERow::Stage, -1, EqField::Type, "stage", p >= kEqOutputs ? "correction eq" : "eq"});
+    out.push_back({ERow::On, -1, EqField::Type, "eq", !store_ || store_->on(p) ? "on" : "off"});
     out.push_back({ERow::Mode, -1, EqField::Type, "mode", graphic ? "graphic" : "parametric"});
+    ERow head{ERow::Headroom, -1, EqField::Type, "headroom", ""};
+    if (store_) {
+        int base = p % kEqOutputs, c = eq_correction_slot(base);
+        uint32_t cap = store_->cap(base), level = cap & 3;
+        if (level == 2 || (level == 1 && p < kEqOutputs))
+            head.value = "eq off at " + rate_text(cap >> 2);
+        else if (level == 1)
+            head.value = eq_gain_text(store_->shown(c).preamp10, false);
+        else if (store_->on(c) && store_->active(c))
+            head.value = eq_gain_text((int)std::lround(store_->set_preamp_db(base) * 10), false);
+    }
     if (!graphic)
         out.push_back({ERow::Profile, -1, EqField::Type, "profile", store_ ? store_->profile_text(p) : "off"});
     if (graphic)
@@ -120,6 +143,8 @@ void EqPane::build(int64_t now, uint64_t focus)
         if (store_->preset(p) != "off" && !store_->preset_missing(p)) {
             const EqProfileI& g = store_->graphic_profile(p);
             out.push_back({ERow::Auto, -1, EqField::Type, "preamp", eq_gain_text(g.preamp10, false)});
+            if (!head.value.empty())
+                out.push_back(head);
             for (int i = 0; i < fa::kEqStageBands; i++)
                 out.push_back({ERow::Gain, i, EqField::Gain, eq_freq_text(g.bands[i].milli_hz, g.bands[i].grid),
                                eq_gain_text(store_->gain(p, i), true)});
@@ -127,6 +152,8 @@ void EqPane::build(int64_t now, uint64_t focus)
     } else if (store_ && store_->listed(p)) {
         const EqProfileI& pr = store_->shown(p);
         out.push_back({ERow::Preamp, -1, EqField::Type, "preamp", eq_gain_text(pr.preamp10, false)});
+        if (!head.value.empty())
+            out.push_back(head);
         for (int i = 0; i < pr.count; i++)
             out.push_back({ERow::Band, i, EqField::Type, std::to_string(i + 1), band_value(pr.bands[i])});
         if (pr.count < fa::kEqStageBands)
@@ -134,6 +161,14 @@ void EqPane::build(int64_t now, uint64_t focus)
         if (pr.count > 1)
             out.push_back({ERow::RemoveBand, -1, EqField::Type, "remove band", std::to_string(pr.count)});
     }
+    if (!head.value.empty() && std::none_of(out.begin(), out.end(), [](const ERow& r) { return r.kind == ERow::Headroom; }))
+        out.push_back(head);
+    for (ERow& r : out)
+        if (r.kind != ERow::Band && r.value.find('\n') == std::string::npos) {
+            std::vector<std::string> l = settings_value_lines(fonts_, r.title, r.value);
+            if (l.size() == 2)
+                r.value = l[0] + "\n" + l[1];
+        }
     swaps_.erase(std::remove_if(swaps_.begin(), swaps_.end(),
                                 [&](const auto& s) {
                                     return std::none_of(out.begin(), out.end(), [&](const ERow& r) { return row_key(r) == s.first; });
@@ -364,16 +399,22 @@ bool EqPane::begin_pick()
     if (!store_ || i < 0 || i >= (int)rows().size())
         return false;
     const ERow& r = rows()[(size_t)i];
-    if (r.kind != ERow::Mode && r.kind != ERow::Profile && r.kind != ERow::Preset)
+    if (r.kind != ERow::Mode && r.kind != ERow::Profile && r.kind != ERow::Preset && r.kind != ERow::Stage &&
+        r.kind != ERow::On)
         return false;
     field_snap_ = store_->snapshot(output_);
     pick_row_ = r;
+    pick_from_ = output_;
     pick_on_ = true;
     pick_moved_ = false;
     if (r.kind == ERow::Mode)
         pick_choices_ = {{"parametric", "parametric"}, {"graphic", "graphic"}};
+    else if (r.kind == ERow::Stage)
+        pick_choices_ = {{"correction", "correction eq"}, {"user", "eq"}};
+    else if (r.kind == ERow::On)
+        pick_choices_ = {{"on", "on"}, {"off", "off"}};
     else
-        pick_choices_ = r.kind == ERow::Profile ? store_->profile_choices() : store_->preset_choices();
+        pick_choices_ = r.kind == ERow::Profile ? store_->profile_choices(output_) : store_->preset_choices(output_);
     return true;
 }
 
@@ -385,6 +426,9 @@ std::vector<std::string> EqPane::pick_words(int& current, std::vector<bool>& mix
     if (!store_)
         return out;
     std::string cur = pick_row_.kind == ERow::Mode      ? (store_->graphic(output_) ? "graphic" : "parametric")
+                      : pick_row_.kind == ERow::Stage   ? (output_ >= kEqOutputs ? "correction" : "user")
+                      : pick_row_.kind == ERow::On      ? (store_->on(output_) ? "on" : "off")
+                      : store_->following(output_)      ? "default"
                       : pick_row_.kind == ERow::Profile ? store_->key(output_)
                                                         : store_->preset(output_);
     for (const auto& c : pick_choices_) {
@@ -401,7 +445,18 @@ bool EqPane::pick_set(int i, int64_t now)
     if (!pick_on_ || !store_ || i < 0 || i >= (int)pick_choices_.size())
         return false;
     const std::string& key = pick_choices_[(size_t)i].first;
+    if (pick_row_.kind == ERow::Stage) {
+        int to = key == "correction" ? eq_correction_slot(output_ % kEqOutputs) : output_ % kEqOutputs;
+        if (to == output_)
+            return false;
+        output_ = to;
+        field_snap_ = store_->snapshot(output_);
+        pick_moved_ = false;
+        build(now, row_key(pick_row_));
+        return true;
+    }
     bool ok = pick_row_.kind == ERow::Mode      ? store_->set_mode(output_, key == "graphic", now)
+              : pick_row_.kind == ERow::On      ? store_->set_on(output_, key == "on", now)
               : pick_row_.kind == ERow::Profile ? store_->set_profile(output_, key, now)
                                                 : store_->set_preset(output_, key, now);
     if (!ok)
@@ -420,11 +475,23 @@ bool EqPane::end_pick(int64_t now)
     if (!pick_on_)
         return false;
     pick_on_ = false;
+    if (pick_row_.kind == ERow::Stage && output_ != pick_from_) {
+        output_ = pick_from_;
+        build(now, row_key(pick_row_));
+        return true;
+    }
     if (!pick_moved_)
         return false;
     store_->restore(output_, field_snap_, now);
     build(now);
     return true;
+}
+
+std::string EqPane::pick_title() const
+{
+    bool named = store_ && output_ == kEqSlots - 1 && !store_->headset_name().empty() &&
+                 (pick_row_.kind == ERow::Profile || pick_row_.kind == ERow::Preset);
+    return named ? pick_row_.title + " " + store_->headset_name() : pick_row_.title;
 }
 
 bool EqPane::resize(bool add, int64_t now)
@@ -489,8 +556,11 @@ EqPane::Act EqPane::activate(int64_t now)
         return Act::Import;
     if (r.kind == ERow::Band)
         return Act::Band;
-    if (r.kind == ERow::Mode || r.kind == ERow::Profile || r.kind == ERow::Preset)
+    if (r.kind == ERow::Mode || r.kind == ERow::Profile || r.kind == ERow::Preset || r.kind == ERow::Stage ||
+        r.kind == ERow::On)
         return Act::Pick;
+    if (r.kind == ERow::Headroom)
+        return Act::None;
     begin_edit();
     return Act::None;
 }

@@ -19,7 +19,8 @@ public:
 
     explicit EqPage(Fonts& f) : fonts_(f), panes_{EqPane(f), EqPane(f)} {}
     void start();
-    void open(EqStore* store, int pivot, int64_t now);
+    void open(EqStore* store, int pivot, int64_t now, int stage = 0);
+    int stage() const { return stage_; }
     void sync(int64_t now);
     void set_scratch(Surface s) { scratch_ = s; }
     void confirm();
@@ -56,7 +57,10 @@ private:
     Rect content_rect() const;
 
     Fonts& fonts_;
-    Chrome chrome_;
+    Chrome chromes_[2];
+    int stage_ = 0;
+    Chrome& chrome() { return chromes_[stage_]; }
+    const Chrome& chrome() const { return chromes_[stage_]; }
     PivotMotion motion_;
     Surface scratch_;
     EqPane panes_[kEqOutputs];

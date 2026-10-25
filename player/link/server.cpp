@@ -256,6 +256,8 @@ bool LinkServer::state_push(Peer& p, int64_t now)
     LinkSig s = app_.link_state(w, rev, at, card_cause());
     if (slots(p) && (size_t)s.eq_out < hello_.eq_slots.size())
         w.str(proto::tag::STATE::eqSlot, hello_.eq_slots[(size_t)s.eq_out].key);
+    if (eq_slots(p) > 2 && (size_t)s.eq_out + 2 < hello_.eq_slots.size())
+        w.str(proto::tag::STATE::eqEarSlot, hello_.eq_slots[(size_t)s.eq_out + 2].key);
     w.u32(proto::tag::STATE::snapRev, snap_rev_);
     if (sig.art)
         w.u32(proto::tag::STATE::phoneArtCrc, sig.art_crc);
@@ -678,7 +680,7 @@ void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due)
             return;
         eq_fresh_ = true;
         eq_seen_ = er;
-        for (int o = 0; o < 2; o++) {
+        for (int o = 0; o < 4; o++) {
             eq_[o] = app_.link_eq(o);
             bool graphic = feature(proto::feature::eqGraphic);
             std::string sig;
@@ -690,7 +692,8 @@ void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due)
                     sig += '\n' + n.key + '\t' + n.name;
             }
             eq_names_[o] = sig.size();
-            sig += "\nk" + eq_[o].key + '\n';
+            sig += "\nk" + eq_[o].key + (eq_[o].on ? "\n1\n" : "\n0\n") + std::to_string(eq_[o].target) + '\t' +
+                   eq_[o].headset + '\n';
             sig.append((const char*)eq_[o].ints.data().data(), eq_[o].ints.size());
             if (graphic) {
                 sig += std::string("\n") + (eq_[o].graphic ? "g" : "p") + eq_[o].graphic_key + '\n';
@@ -751,13 +754,20 @@ void LinkServer::push_eq(Peer& p, int o, int64_t now)
             w.str(t::slot, hello_.eq_slots[(size_t)o].key);
         else
             w.u8(t::output, (uint8_t)o);
-        w.str(t::key, q.key);
+        bool shown = eq_slots(p) > 2 || q.on;
+        w.str(t::key, shown ? q.key : "off");
+        if (eq_slots(p) > 2) {
+            w.flag(t::on, q.on).u32(t::target, q.target);
+            if (!q.headset.empty())
+                w.str(t::headset, q.headset);
+        }
     };
     auto tail = [&](LinkWriter& w, uint32_t offset, bool more) {
         w.rec(t::ints, q.ints).u32(t::offset, offset).u32(t::total, (uint32_t)q.names.size()).flag(t::more, more);
         if (!graphic)
             return;
-        w.u8(t::mode, q.graphic ? proto::val::EQ_MODE::graphic : proto::val::EQ_MODE::parametric).str(t::graphicKey, q.graphic_key);
+        w.u8(t::mode, q.graphic ? proto::val::EQ_MODE::graphic : proto::val::EQ_MODE::parametric)
+            .str(t::graphicKey, eq_slots(p) > 2 || q.on ? q.graphic_key : "off");
         if (q.gains.size())
             w.rec(t::gains, q.gains);
     };
@@ -832,6 +842,13 @@ bool LinkServer::slots(const Peer& p) const
            hello_.eq_slots.size() >= (size_t)kEqOutputs;
 }
 
+int LinkServer::eq_slots(const Peer& p) const
+{
+    bool stages = slots(p) && feature(proto::feature::eqStages) && p.s->app_bit(proto::feature::eqStages) &&
+                  hello_.eq_slots.size() >= (size_t)kEqSlots;
+    return stages ? kEqSlots : kEqOutputs;
+}
+
 int LinkServer::eq_out(const Peer& p, const LinkBody& b) const
 {
     if (!slots(p)) {
@@ -845,7 +862,7 @@ int LinkServer::eq_out(const Peer& p, const LinkBody& b) const
         return -1;
     if (!b.has("slot"))
         return -2;
-    for (size_t i = 0; i < hello_.eq_slots.size() && i < (size_t)kEqOutputs; i++)
+    for (size_t i = 0; i < hello_.eq_slots.size() && i < (size_t)eq_slots(p); i++)
         if (hello_.eq_slots[i].key == b.str("slot"))
             return (int)i;
     return -1;
@@ -880,7 +897,7 @@ void LinkServer::settings(Peer& p, int64_t now)
         }
     }
     if (feature(proto::feature::eq))
-        for (int o = 0; o < 2; o++)
+        for (int o = 0; o < eq_slots(p); o++)
             if (p.eq[o] != eq_sig_[o]) {
                 if (p.s->queued() > kLinkQueueBytes / 8) {
                     if (next_at_ < 0 || now + 50 < next_at_)
@@ -909,8 +926,11 @@ void LinkServer::settings_command(Peer& p, LinkCommand& c, int64_t now)
         code = c.body.has("text") ? app_.link_set(c.body.str("text"), kept, refused, now) : (uint8_t)proto::err::badValue;
     else if (!p.refused && c.type == m::DRAFT)
         code = app_.link_draft(c.body, pending, now);
+    else if (!p.refused && (c.type == m::EQ_SET || c.type == m::EQ_PRESET) && eq_out(p, c.body) >= 0 &&
+             eq_slots(p) > 2 && c.body.has("target") && c.body.u("target") != app_.link_eq_target(eq_out(p, c.body)))
+        code = proto::err::staleRev;
     else if (!p.refused && c.type == m::EQ_SET)
-        code = app_.link_eq_set(c.body, eq_out(p, c.body), now);
+        code = app_.link_eq_set(c.body, eq_out(p, c.body), now, eq_slots(p) > 2);
     else if (!p.refused)
         code = app_.link_eq_preset(c.body, eq_out(p, c.body), key, now);
     refresh(now, false, c.type == m::DRAFT);
@@ -1306,7 +1326,7 @@ uint64_t link_features(bool art)
     uint64_t m = 1ull << f::settings | 1ull << f::eq | 1ull << f::library | 1ull << f::queue | 1ull << f::clockAuto |
                  1ull << f::eqPresets | 1ull << f::stateClock | 1ull << f::eqSlots | 1ull << f::eqGraphic |
                  1ull << f::search | 1ull << f::receiver | 1ull << f::playLog | 1ull << f::genres |
-                 1ull << f::queueAdd | 1ull << f::liveRows;
+                 1ull << f::queueAdd | 1ull << f::eqStages | 1ull << f::liveRows;
     if (art)
         m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock |
              1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin | 1ull << f::updSig |

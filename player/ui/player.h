@@ -133,10 +133,16 @@ public:
     void set_eq(int out, const EqProfileI* p, const EqProfileI* correction = nullptr);
     void wait_dac_eq(bool on);
     bool dac_eq_waiting() const { return eng_ && eng_->dac_eq_gated(); }
+    uint32_t eq_capped() const { return eng_ ? eng_->eq_capped() : 0; }
     bool dac_playing() const;
     void lower_volume_now(int v, int64_t now);
     uint32_t eq_applied() const { return eq_applied_; }
     bool eq_busy() const { return eq_busy_.load(); }
+    bool eq_pending(int out);
+    bool eq_ready_for(int out, const std::string& owner);
+    void set_eq_owner(int out, const std::string& owner);
+    const std::string& eq_owner(int out) const { return eq_owner_[out]; }
+    void set_eq_hook(std::function<void()> f) { eq_hook_ = std::move(f); }
     void seek_ms(int64_t ms);
     int64_t duration_ms() const;
     bool output(uint32_t& rate, fa::OutFormat& format, bool& dop) const;
@@ -288,6 +294,9 @@ private:
     fa::Session::Status last_status_ = fa::Session::Status::Stopped;
     std::vector<PlayEdge> edges_;
     std::function<int64_t()> boot_;
+    std::function<void()> eq_hook_;
+    std::string eq_owner_[fa::kEqOuts];
+    bool eq_owned_ = false;
 };
 
 }

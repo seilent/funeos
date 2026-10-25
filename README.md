@@ -118,6 +118,7 @@ Touch, on every device:
 | Tap | Select |
 | Swipe left or right on now playing | Next or previous track |
 | Swipe left or right on a page with pivots | Next or previous pivot |
+| Tap on the active pivot label | Scroll to the top |
 | Swipe right on home | Quickplay. Swipe left to go back |
 | Swipe in from either side edge | Back |
 | Swipe up from the bottom edge on now playing | Queue |

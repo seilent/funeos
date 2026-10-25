@@ -353,6 +353,12 @@ bool BtPage::header_pressed() const
     return touch_down_ && !touch_list_ && chrome_.header_hit(touch_x_, touch_y_);
 }
 
+void BtPage::to_top(int64_t now)
+{
+    if ((pivot_ == Headphones && list_.to_top(now)) || (pivot_ == Phone && phones_list_.to_top(now)))
+        dirty_ = true;
+}
+
 void BtPage::switch_pivot(int p, int64_t now)
 {
     p = std::clamp(p, (int)Phone, (int)Settings);
@@ -786,7 +792,9 @@ BtPage::Act BtPage::eq_event(const Event& e, int64_t now)
     if (chrome_.header_hit(x, y))
         return header_action();
     int pv = chrome_.pivot_hit(x, y);
-    if (pv >= 0 && !m_.switching && !starting())
+    if (pv == pivot_ && !m_.switching && !starting())
+        eq_.to_top(now);
+    else if (pv >= 0 && !m_.switching && !starting())
         switch_pivot(pv, now);
     return Act::None;
 }
@@ -909,7 +917,10 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
             return Act::None;
         int pv = chrome_.pivot_hit(x, y);
         if (pv >= 0) {
-            switch_pivot(pv, now);
+            if (pv == pivot_)
+                to_top(now);
+            else
+                switch_pivot(pv, now);
             return Act::None;
         }
         if (pivot_ == Phone) {

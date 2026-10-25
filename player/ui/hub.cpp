@@ -908,6 +908,18 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
     c.set_clip(keep);
 }
 
+void Hub::to_top(int64_t now)
+{
+    ListView& pane = panes_[pivot_];
+    if (on_label(0) && pane.focus_row() == 1 && pane.offset() == 0 && !pane.scroll().moving())
+        return;
+    if (!pane.to_top(now))
+        return;
+    if (pivot_ == kFolderPivot)
+        skip_label(now);
+    dirty_ = true;
+}
+
 void Hub::switch_pivot(int p, int64_t now)
 {
     p = std::clamp(p, 0, pivots() - 1);
@@ -1147,7 +1159,10 @@ Hub::Act Hub::event(const Event& e, int64_t now)
             return Act::None;
         int pv = chrome_.pivot_hit(touch_x_, touch_y_);
         if (pv >= 0) {
-            switch_pivot(pv, now);
+            if (pv == pivot_)
+                to_top(now);
+            else
+                switch_pivot(pv, now);
             return Act::None;
         }
         if (chrome_.header_hit(touch_x_, touch_y_))

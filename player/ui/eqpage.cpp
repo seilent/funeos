@@ -194,7 +194,10 @@ EqPage::Act EqPage::event(const Event& e, int64_t now)
     }
     int pv = chrome_.pivot_hit(x, y);
     if (pv >= 0) {
-        switch_pivot(pv, now);
+        if (pv == pivot_)
+            q.to_top(now);
+        else
+            switch_pivot(pv, now);
         return Act::None;
     }
     return chrome_.header_hit(x, y) ? Act::Back : Act::None;

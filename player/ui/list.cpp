@@ -195,6 +195,15 @@ bool ListView::move(int delta, int64_t now)
     return true;
 }
 
+bool ListView::to_top(int64_t now)
+{
+    if (!m_ || m_->count() == 0 || (row_ == 0 && col_ == 0 && scroll_.pos() == 0 && !scroll_.moving()))
+        return false;
+    set_focus(0, 0, now, false);
+    scroll_.animate(now, 0, ms_of(tok::motion_scroll), Curve::EaseIn);
+    return true;
+}
+
 void ListView::ensure_visible(int64_t now) { scroll_into((pos64)row_ * pitch_, pitch_, now); }
 
 bool ListView::lift_focus(fx y, int64_t now)

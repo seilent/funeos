@@ -476,6 +476,15 @@ void SettingsPage::land()
     dirty_ = true;
 }
 
+void SettingsPage::to_top(int64_t now)
+{
+    if (rows_.empty() || (focus_ == 0 && scroll_.pos() == 0 && !scroll_.moving()))
+        return;
+    set_focus(0, now, false);
+    scroll_.animate(now, 0, ms_of(tok::motion_scroll), Curve::EaseIn);
+    dirty_ = true;
+}
+
 void SettingsPage::switch_pivot(int p, int64_t now)
 {
     p = std::clamp(p, 0, (int)Pivot::Count - 1);
@@ -1446,7 +1455,9 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         if (touch_header_ || pv >= 0) {
             bool live = editing_;
             end_edit(true, now);
-            if (pv >= 0)
+            if (pv == pivot_ && !live)
+                to_top(now);
+            else if (pv >= 0)
                 switch_pivot(pv, now);
             return live ? Act::Changed : Act::None;
         }

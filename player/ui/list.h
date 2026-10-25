@@ -60,6 +60,7 @@ public:
     bool move(int delta, int64_t now);
     void ensure_visible(int64_t now);
     bool lift_focus(fx y, int64_t now);
+    bool to_top(int64_t now);
 
     void press(fx x, fx y, int64_t now);
     void move_touch(fx x, fx y, int64_t now);

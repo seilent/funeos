@@ -98,6 +98,7 @@ public:
     bool switching() const { return m_.switching; }
     bool starting() const { return !m_.up && !m_.switching && !down_; }
     void switch_pivot(int p, int64_t now);
+    void to_top(int64_t now);
     const std::vector<HRow>& headsets() const { return rows_.v; }
     bool row_swapping(const std::string& path) const
     {

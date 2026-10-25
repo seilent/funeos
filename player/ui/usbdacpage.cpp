@@ -408,7 +408,9 @@ UsbDacPage::Act UsbDacPage::eq_event(const Event& e, int64_t now)
     if (chrome_.header_hit(x, y))
         return Act::Back;
     int pv = chrome_.pivot_hit(x, y);
-    if (pv >= 0)
+    if (pv == pivot_)
+        eq_.to_top(now);
+    else if (pv >= 0)
         switch_pivot(pv, now);
     return Act::None;
 }
@@ -450,10 +452,12 @@ UsbDacPage::Act UsbDacPage::event(const Event& e, int64_t now)
         if (chrome_.header_hit(x, y))
             return Act::Back;
         int pv = chrome_.pivot_hit(x, y);
-        if (pv >= 0) {
+        if (pv == pivot_ && pivot_ == Settings)
+            move_row(0, now);
+        else if (pv >= 0)
             switch_pivot(pv, now);
+        if (pv >= 0)
             return Act::None;
-        }
         int r = pivot_ == Settings ? row_hit(x, y) : -1;
         return r >= 0 ? rows_[(size_t)r].act : Act::None;
     }

@@ -59,6 +59,11 @@ public:
     bool pressed_item() const { return touch_list_ && list_.pressed_row() >= 0; }
     void drop_touch() { touch_list_ = touch_down_ = false; }
     void cancel_touch();
+    void to_top(int64_t now)
+    {
+        if (list_.to_top(now))
+            dirty_ = true;
+    }
     bool dirty() const { return dirty_; }
     void drawn() { dirty_ = false; }
     bool editing() const { return editing_; }

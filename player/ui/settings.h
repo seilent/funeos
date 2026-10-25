@@ -160,6 +160,7 @@ public:
     void set_scratch(Surface s) { scratch_ = s; }
     int pivot() const { return pivot_; }
     void switch_pivot(int p, int64_t now);
+    void to_top(int64_t now);
     void land();
     const Prefs& prefs() const { return prefs_; }
     const Prefs& original() const { return original_; }

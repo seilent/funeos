@@ -62,6 +62,11 @@ public:
     bool animating(int64_t now) const;
     virtual bool idle(int64_t now) const;
     void invalidate() { dirty_ = true; }
+    void to_top(int64_t now)
+    {
+        if (pane().to_top(now))
+            dirty_ = true;
+    }
     virtual void set_bottom(fx b)
     {
         pane().set_bottom(b);

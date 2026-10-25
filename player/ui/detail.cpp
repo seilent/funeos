@@ -666,7 +666,10 @@ DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
             return activate();
         int pv = chrome_.pivot_hit(touch_x_, touch_y_);
         if (pv >= 0) {
-            switch_pivot(pv, now);
+            if (pv == pivot_)
+                to_top(now);
+            else
+                switch_pivot(pv, now);
             return Act::None;
         }
         return chrome_.header_hit(touch_x_, touch_y_) ? Act::Back : Act::None;

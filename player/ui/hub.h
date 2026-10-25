@@ -113,6 +113,7 @@ public:
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
     void set_scratch(Surface s) { scratch_ = s; }
     void switch_pivot(int p, int64_t now);
+    void to_top(int64_t now);
     void land();
     bool switching(int64_t now) const { return motion_.active(now); }
     void set_scan(bool scanning, int found);

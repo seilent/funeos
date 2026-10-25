@@ -850,6 +850,9 @@ private:
     void swipe_watch(const Event& e, int64_t now);
     void swipe_act(Swipe s, int64_t now);
     bool swipe_can_act(Swipe s) const;
+    bool swipe_same() const;
+    void swipe_lift(const Event& e, int64_t now);
+    void swipe_take(fx x, int64_t now);
     void refresh_bt_sub(int64_t now);
     void bt_scope_edge(int64_t now);
     void bt_want(bool page);

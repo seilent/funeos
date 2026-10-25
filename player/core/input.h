@@ -56,6 +56,7 @@ struct Event {
     Src src = Src::Board;
     bool nav = false;
     int64_t tap_at = -1;
+    bool bare_lift = false;
 };
 
 constexpr int64_t kWakeDropMs = 500;
@@ -77,6 +78,7 @@ public:
     int64_t deadline() const;
     void key(int code, int value, int64_t ms, std::vector<Event>& out, bool adc = false, bool avrcp = false);
     void add_keys(int fd, const std::string& name);
+    void add_touch(int fd, const TouchCal& cal);
     void remote_key(int code, int value, int64_t ms, std::vector<Event>& out);
     void set_remote(bool on) { remote_on_ = on; }
     void set_power_immediate(bool on) { power_immediate_ = on; }

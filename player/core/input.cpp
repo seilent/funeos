@@ -164,6 +164,13 @@ void Input::add_keys(int fd, const std::string& name)
     fds_.push_back(fd);
 }
 
+void Input::add_touch(int fd, const TouchCal& cal)
+{
+    devs_.push_back({fd, DevTouch, true, false, false, "touch", ""});
+    fds_.push_back(fd);
+    cal_ = cal;
+}
+
 void Input::drop(int fd)
 {
     for (size_t i = 0; i < devs_.size(); i++)
@@ -572,6 +579,7 @@ void Input::touch_sync(int64_t ms, std::vector<Event>& out)
     if (touching_ || was_touching_) {
         Event e{touching_ ? (was_touching_ ? Ev::TouchMove : Ev::TouchDown) : Ev::TouchUp, ms};
         touch_to_u(cal_, raw_x_, raw_y_, e.x, e.y);
+        e.bare_lift = e.kind == Ev::TouchUp && !moved_;
         if (e.kind != Ev::TouchMove || moved_)
             out.push_back(e);
         if (log_touch_ && e.kind != Ev::TouchMove)

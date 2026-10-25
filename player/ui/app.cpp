@@ -5808,6 +5808,8 @@ void App::event(const Event& e, int64_t now)
     bool touch = e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp;
     if (touch)
         swipe_seen_ = swipe_watched_ = false;
+    if (e.kind == Ev::TouchUp)
+        swipe_lift(e, now);
     handle(e, now);
     if (arm && exit_ready()) {
         exit_hold_ = true;
@@ -8862,9 +8864,9 @@ void App::swipe_watch(const Event& e, int64_t now)
         swipe_strip_ = phase_ == Phase::Np && strip_hit(e.y, now);
         bool turn = phase_ == Phase::Home || (phase_ == Phase::Page && pivot_page(top()));
         if (nav_on() && (band || swipe_strip_))
-            swipe_.arm_vertical(e.x, e.y, swipe_strip_);
+            swipe_.arm_vertical(e.x, e.y, swipe_strip_, e.ms);
         else
-            swipe_.arm(e.x, e.y, edge, band && !np_.lyrics_shown(), turn);
+            swipe_.arm(e.x, e.y, edge, band && !np_.lyrics_shown(), turn, e.ms);
         swipe_phase_ = phase_;
         swipe_variant_ = np_.variant();
         swipe_qp_ = qp_front_;
@@ -8876,7 +8878,7 @@ void App::swipe_watch(const Event& e, int64_t now)
     if (!swipe_seen_)
         swipe_.cancel();
     if (e.kind == Ev::TouchMove) {
-        if (swipe_.move(e.x, e.y)) {
+        if (swipe_.move(e.x, e.y, e.ms)) {
             if (swipe_.turned())
                 swipe_x_ = swipe_.origin_x();
             if (!swipe_ok() && !(swipe_.edge() != Gesture::Edge::None && edge_ok()))
@@ -8885,26 +8887,19 @@ void App::swipe_watch(const Event& e, int64_t now)
                      (qp_front_ ? e.x < swipe_x_ : e.x > swipe_x_))
                 pan_begin(e.x, now);
         }
-        if (swipe_.turned() && !swipe_took_ && swipe_can_act(swipe_.commit_at(e.x, e.y))) {
-            swipe_took_ = true;
-            swipe_.keep();
-            take_touch();
-            if (phase_ == Phase::Home)
-                pan_begin(e.x, now);
-        }
+        if (swipe_.turned() && !swipe_took_ && swipe_can_act(swipe_.commit_at(e.x, e.y)))
+            swipe_take(e.x, now);
         if (pan_drag_)
             pan_drag(e.x);
         return;
     }
-    Swipe s = swipe_.up(e.x, e.y);
+    Swipe s = swipe_.up(e.x, e.y, e.ms, e.bare_lift);
     bool back = ((swipe_.edge() == Gesture::Edge::Left && s == Swipe::Right) ||
                  (swipe_.edge() == Gesture::Edge::Right && s == Swipe::Left)) &&
                 edge_ok();
-    bool ok = s != Swipe::None && over_ == Over::None && !saver_touch_ && page_settled() && phase_ == swipe_phase_ &&
-              np_.variant() == swipe_variant_ && qp_front_ == swipe_qp_ && turns_ == swipe_turns_ &&
-              (back || swipe_ok());
+    bool ok = s != Swipe::None && swipe_same() && (back || swipe_ok());
     if (pan_drag_) {
-        pan_drag(e.x);
+        pan_drag(swipe_.lift_x());
         pan_end(ok && (s == Swipe::Right) != qp_front_, now);
         return;
     }
@@ -8912,6 +8907,32 @@ void App::swipe_watch(const Event& e, int64_t now)
         page_back(now);
     else if (ok && !swipe_bar_)
         swipe_act(s, now);
+}
+
+bool App::swipe_same() const
+{
+    return over_ == Over::None && !saver_touch_ && page_settled() && phase_ == swipe_phase_ &&
+           np_.variant() == swipe_variant_ && qp_front_ == swipe_qp_ && turns_ == swipe_turns_;
+}
+
+void App::swipe_take(fx x, int64_t now)
+{
+    swipe_took_ = true;
+    swipe_.keep();
+    take_touch();
+    if (phase_ == Phase::Home)
+        pan_begin(x, now);
+}
+
+void App::swipe_lift(const Event& e, int64_t now)
+{
+    bool turned = false;
+    fx lift = 0;
+    if (!e.bare_lift || swipe_took_ || !swipe_same() || !swipe_ok() ||
+        !swipe_can_act(swipe_.lift_commit(e.x, e.y, e.ms, true, turned, lift)) || !turned)
+        return;
+    now_ = now;
+    swipe_take(lift, now);
 }
 
 bool App::swipe_can_act(Swipe s) const

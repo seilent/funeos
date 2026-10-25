@@ -25,6 +25,8 @@ constexpr const char* kInputAdcKeys = "jz adc keyboard";
 constexpr const char* kInputRing = "";
 constexpr const char* kInputRemote = "earpods_adc";
 constexpr const char* kJackSwitch = "/sys/class/switch/headset/state";
+constexpr const char* kRemoteSw = "/sys/devices/platform/earpods_adc/earpods_adc/earpods_adc_sw";
+constexpr const char* kRemoteOurs = "/sys/module/sa_earpods_adc/parameters/passes";
 constexpr bool kTouchAbsinfo = false;
 constexpr int kTouchRawW = 480, kTouchRawH = 800;
 constexpr int kKeyRingCw = -1, kKeyRingCcw = -1;

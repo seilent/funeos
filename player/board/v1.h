@@ -25,6 +25,8 @@ constexpr const char* kInputAdcKeys = "jz adc keyboard";
 constexpr const char* kInputRing = "";
 constexpr const char* kInputRemote = "earpods_adc";
 constexpr const char* kJackSwitch = "";
+constexpr const char* kRemoteSw = "";
+constexpr const char* kRemoteOurs = "";
 constexpr bool kTouchAbsinfo = false;
 constexpr int kTouchRawW = 240, kTouchRawH = 320;
 constexpr int kKeyRingCw = -1, kKeyRingCcw = -1;

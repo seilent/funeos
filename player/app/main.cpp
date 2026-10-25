@@ -49,6 +49,7 @@
 #include "../sys/jackwatch.h"
 #include "../sys/led.h"
 #include "../sys/memgate.h"
+#include "../sys/remotesw.h"
 #include "../sys/rtc.h"
 #include "../sys/sleep.h"
 #include "../sys/sleeprun.h"
@@ -4521,6 +4522,8 @@ int main(int argc, char** argv)
                  board::kLedPwm.size());
     else
         led.open(env("FUNEOS_LED", board::kLed));
+    RemoteSw remote_sw;
+    remote_sw.open(env("FUNEOS_REMOTE_SW", board::kRemoteSw), env("FUNEOS_REMOTE_OURS", board::kRemoteOurs));
     light.percent(prefs.get().brightness);
     std::string battery = env("FUNEOS_BATTERY", (std::string(board::kPowerSupply) + "/battery/capacity").c_str());
     p.sleep(false);
@@ -5013,6 +5016,7 @@ int main(int argc, char** argv)
         }
         app.set_idle_hold(uac.live() || (sys && sys->external_power()));
         in.set_remote(app.prefs().remote);
+        remote_sw.set(app.prefs().remote);
         bool ps = prof::src_begin(prof::Input);
         in.tick(nms, evs);
         while (next_step < script.size() && nms >= start_ms + script[next_step].at) {

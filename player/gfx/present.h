@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <condition_variable>
+#include <functional>
 #include <linux/fb.h>
 #include <mutex>
 #include <pthread.h>
@@ -91,6 +92,8 @@ public:
     void present(Rect portrait_dirty);
     void present_warp();
     void present_turn();
+    bool fb_burst() const { return te_on() && mode_ != PresentMode::Direct; }
+    bool burst_rows(const std::function<void(int, int)>& fn);
     void flip()
     {
         frame_presents_ = presents_;
@@ -121,7 +124,7 @@ private:
     bool acquire();
     void wrote(int r0, int r1, Rect mem);
     bool heavy(Rect mem) const;
-    bool burst(Rect mem);
+    bool burst(Rect mem, const std::function<void(int, int)>* fn = nullptr);
     void write(Rect mem);
     int64_t gate(int row_end, int64_t l) const;
     void trip(int64_t ns);
@@ -215,6 +218,8 @@ public:
     void present(Rect portrait_dirty);
     void present_warp();
     void present_turn() { present_warp(); }
+    bool fb_burst() const { return false; }
+    bool burst_rows(const std::function<void(int, int)>&) { return false; }
     void flip();
     bool page_free();
     void sleep(bool on);

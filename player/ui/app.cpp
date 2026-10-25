@@ -8189,9 +8189,8 @@ void App::draw_np_move(int64_t now, Presenter& p)
     full_redraw();
 }
 
-void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done)
+void App::overlay_layer(int64_t now)
 {
-    Surface page = layer_[0].surface(), layer = layer_[1].surface();
     if (over_dirty_ || layer_stale_ || menu_moving(now)) {
         prof::Scope pl(prof::Layer1);
         fonts_.begin_frame(-1);
@@ -8205,29 +8204,55 @@ void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done
         fonts_.begin_frame(kGlyphCap);
         over_dirty_ = layer_stale_ = false;
     }
+}
+
+int App::overlay_dur() const
+{
+    if (over_ == Over::Sheet || over_ == Over::Keyboard)
+        return ms(tok::motion_sheet);
+    if (over_ == Over::Dialog)
+        return ms(over_closing_ ? tok::motion_dialogHide : tok::motion_dialog);
+    return ms(over_closing_ ? tok::motion_swivelOut : tok::motion_swivelIn);
+}
+
+void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done, int r0, int r1)
+{
+    Surface page = layer_[0].surface(), layer = layer_[1].surface();
+    bool rows = r1 >= 0;
+    if (!rows)
+        overlay_layer(now);
     done = false;
     if (over_ == Over::Sheet || over_ == Over::Keyboard) {
-        int dur = ms(tok::motion_sheet);
+        int dur = overlay_dur();
         fx t = curve(Curve::Decel, progress(e, dur));
         fx p = over_closing_ ? kOne - t : t;
         done = e >= dur;
         int h = over_ == Over::Keyboard ? kPortraitH : menu_.panel_h();
         int dy = fx_round(fx_mul(kOne - p, fx_int(h)));
-        scrim_shifted(page, layer, dst, tok::color_bg, alpha256(fx_mul(p, tok::motion_sheetScrim)),
-                      {0, kPortraitH - h, kPortraitW, kPortraitH}, dy, alpha256(p), !done);
+        if (rows)
+            scrim_shifted_rows(page, layer, dst, tok::color_bg, alpha256(fx_mul(p, tok::motion_sheetScrim)),
+                               {0, kPortraitH - h, kPortraitW, kPortraitH}, dy, alpha256(p), r0, r1);
+        else
+            scrim_shifted(page, layer, dst, tok::color_bg, alpha256(fx_mul(p, tok::motion_sheetScrim)),
+                          {0, kPortraitH - h, kPortraitW, kPortraitH}, dy, alpha256(p), !done);
     } else if (over_ == Over::Dialog) {
-        int dur = ms(over_closing_ ? tok::motion_dialogHide : tok::motion_dialog);
+        int dur = overlay_dur();
         fx t = progress(e, dur);
         fx pop = curve(Curve::Pop, t);
         fx o = over_closing_ ? kOne - pop : pop;
         fx s = over_closing_ ? kOne : fx_lerp(tok::motion_dialogScale, kOne, curve(Curve::BezierPop, t));
         done = e >= dur;
+        if (rows) {
+            scrim_coverage_rows(page, layer, dst, tok::color_bg, alpha256(fx_mul(o, tok::motion_dialogScrim)),
+                                layer_bounds_, s, kPortraitW / 2, kPortraitH / 2, kWhite, alpha256(o), r0, r1);
+            return;
+        }
         scrim(page, dst, tok::color_bg, alpha256(fx_mul(o, tok::motion_dialogScrim)), !done);
         with_mask(layer_[1], [&](const Surface& l, auto... m) {
             coverage_scaled(l, m..., dst, layer_bounds_, s, kPortraitW / 2, kPortraitH / 2, kWhite, alpha256(o), !done);
         });
     } else {
-        int dur = ms(over_closing_ ? tok::motion_swivelOut : tok::motion_swivelIn);
+        int dur = overlay_dur();
         fx t = progress(e, dur);
         fx curved = over_closing_ ? curve(Curve::ExpIn1, t) : curve(Curve::ExpOut6, t);
         fx angle = over_closing_ ? fx_mul(tok::motion_swivelAngle, curved) : -fx_mul(tok::motion_swivelAngle, kOne - curved);
@@ -8293,15 +8318,23 @@ void App::draw_overlay(int64_t now, Presenter& p)
             fonts_.begin_frame(kGlyphCap);
         }
         p.begin_full();
-        compose_overlay(now, now - over_start_, layered ? p.draw_target() : p.warp_target(), done);
-        if ((over_ == Over::Keyboard || over_ == Over::Sheet) && toast_.visible(now)) {
-            Canvas c(p.draw_target());
-            toast_.draw(c, fonts_, now);
+        bool toasted = (over_ == Over::Keyboard || over_ == Over::Sheet) && toast_.visible(now);
+        if (!over_closing_ && now - over_start_ >= overlay_dur()) {
+            done = true;
+        } else if (layered && !toasted && p.fb_burst()) {
+            overlay_layer(now);
+            p.burst_rows([&](int r0, int r1) { compose_overlay(now, now - over_start_, p.screen(), done, r0, r1); });
+        } else {
+            compose_overlay(now, now - over_start_, layered ? p.draw_target() : p.warp_target(), done);
+            if (toasted) {
+                Canvas c(p.draw_target());
+                toast_.draw(c, fonts_, now);
+            }
+            if (layered)
+                p.present(kScreen);
+            else
+                p.present_warp();
         }
-        if (layered)
-            p.present(kScreen);
-        else
-            p.present_warp();
         if (!done)
             return;
         over_moving_ = false;

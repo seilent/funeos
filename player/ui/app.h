@@ -769,7 +769,9 @@ private:
     void begin_overlay(Over k, int64_t now);
     void lift_opener(int64_t now);
     void draw_overlay(int64_t now, Presenter& p);
-    void compose_overlay(int64_t now, int64_t elapsed, const Surface& dst, bool& done);
+    void overlay_layer(int64_t now);
+    int overlay_dur() const;
+    void compose_overlay(int64_t now, int64_t elapsed, const Surface& dst, bool& done, int r0 = 0, int r1 = -1);
     void overlay_event(const Event& e, int64_t now);
     bool pull_event(const Event& e, int64_t now);
     void pulldown_event(const Event& e, int64_t now);

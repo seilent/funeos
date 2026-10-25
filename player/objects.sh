@@ -21,6 +21,8 @@ repro_check() {
     done
 }
 ccache=$(command -v ccache || true)
+export CCACHE_BASEDIR
+CCACHE_BASEDIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 running=0
 
 sums() {

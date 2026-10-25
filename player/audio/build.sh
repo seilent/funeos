@@ -251,7 +251,9 @@ build() {
         [[ $s == eq || $s == eqfit ]] && x=-fno-exceptions
         list+=("$cxx|$here/src/$s.cpp|$obj/fa/$s.o|-std=c++17 $x -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc")
     done
-    list+=("$cxx|$here/tests/audio_tests.cpp|$obj/tests/audio_tests.o|-std=c++17 -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc -I$out/gen -I$here/tests -I$tinyalsa/include")
+    local supp=
+    [[ $target == asan ]] && supp="-DFD_UBSAN_SUPP=\"$here/tests/ubsan.supp\""
+    list+=("$cxx|$here/tests/audio_tests.cpp|$obj/tests/audio_tests.o|-std=c++17 -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc -I$out/gen -I$here/tests -I$tinyalsa/include $supp")
     list+=("$cxx|$here/tests/memsink.cpp|$obj/tests/memsink.o|-std=c++17 -Wextra -Wno-unused-parameter $inc")
     list+=("$cxx|$here/../lib/m3u.cpp|$obj/tests/m3u.o|-std=c++17 -Wextra -Wno-unused-parameter")
 
@@ -348,5 +350,5 @@ if [[ $what == host || $what == all ]]; then
     build host gcc g++ strip "" 8
 fi
 if [[ $what == asan ]]; then
-    build asan gcc g++ strip "-fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -DFD_UBSAN_SUPP=\"$here/tests/ubsan.supp\"" 8
+    build asan gcc g++ strip "-fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=$repo=." 8
 fi

@@ -42,7 +42,7 @@ seq=$("$repo/build/fwseq.sh" "$version")
 host=$out/host htarget=host san=() senv=() tests_dir=$out/tmp/tests
 if [[ $asan == 1 ]]; then
     host=$out/asan htarget=asan tests_dir=$out/tmp/asan-tests
-    san=(-fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g)
+    san=(-fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map="$repo"=.)
     senv=(FUNEOS_TEST_NO_RSS=1 "ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1}"
         "UBSAN_OPTIONS=${UBSAN_OPTIONS:-halt_on_error=1:print_stacktrace=1:suppressions=$here/audio/tests/ubsan.supp}"
         "FUNEOS_SVC_DEMO=$out/host/funeos-svcdemo")
@@ -226,7 +226,7 @@ flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/in
     -DSPNG_STATIC "${board_flags[@]}")
 cflags=(-O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
 net_src=(net/clock.cpp net/sntp.cpp net/url.cpp net/dns.cpp net/http.cpp net/net.cpp core/json.cpp)
-mflags=(-I"$mbt_dir/include" "-DMBEDTLS_CONFIG_FILE=\"$here/net/mbedtls_config.h\"" -DFD_GCM_LARGE=$gcm_large)
+mflags=(-I"$mbt_dir/include" -iquote "$here/net" "-DMBEDTLS_CONFIG_FILE=\"funeos_net_mbedtls.h\"" -DFD_GCM_LARGE=$gcm_large)
 ((net)) && lib+=("${net_src[@]}" svc/ipc.cpp svc/manifest.cpp svc/broker.cpp svc/store.cpp svc/manager.cpp) &&
     tests+=(tests/svc_test.cpp tests/svc_fuzz.cpp tests/svcman_test.cpp) && tools+=(tools/svcprobe.cpp svc/demo/demo.cpp)
 ((net)) && lib+=(svc/bundle.cpp svc/floor.cpp svc/index.cpp svc/install.cpp) &&
@@ -234,7 +234,7 @@ mflags=(-I"$mbt_dir/include" "-DMBEDTLS_CONFIG_FILE=\"$here/net/mbedtls_config.h
 if ((net)); then
     sflags=("${mflags[@]}")
 else
-    sflags=(-I"$mbt_dir/include" "-DMBEDTLS_CONFIG_FILE=\"$here/sig/mbedtls_sig_config.h\"")
+    sflags=(-I"$mbt_dir/include" -iquote "$here/sig" "-DMBEDTLS_CONFIG_FILE=\"mbedtls_sig_config.h\"")
 fi
 sig_c=(asn1parse asn1write bignum bignum_core bignum_mod bignum_mod_raw constant_time ecdsa ecp ecp_curves ecp_curves_new
     platform_util sha256)
@@ -495,10 +495,10 @@ fixtures() {
         echo "$stamp" > "$out/fixtures/fat/.stamp"
     fi
     ((net)) || return 0
-    stamp=$(cat "$here/tests/netfix.sh" "$here/net/mbedtls_config.h" "$here/net/mbedtls_alt.c" "$repo/build/cacerts.sh" |
+    stamp=$(cat "$here/tests/netfix.sh" "$here/net/funeos_net_mbedtls.h" "$here/net/mbedtls_alt.c" "$repo/build/cacerts.sh" |
         sha256sum | cut -c1-16)
     if [[ ! -f $out/fixtures/net/.stamp || $(cat "$out/fixtures/net/.stamp") != "$stamp" ]]; then
-        "$here/tests/netfix.sh" "$out/fixtures/net" "$mbt_dir" "$here/net/mbedtls_config.h"
+        "$here/tests/netfix.sh" "$out/fixtures/net" "$mbt_dir" "$here/net/funeos_net_mbedtls.h"
         echo "$stamp" > "$out/fixtures/net/.stamp"
     fi
 }

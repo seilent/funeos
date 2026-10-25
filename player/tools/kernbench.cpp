@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstdlib>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -9,6 +10,7 @@
 #include "../gfx/canvas.h"
 #include "../gfx/compose.h"
 #include "../gfx/kernels.h"
+#include "../gfx/mip.h"
 
 using namespace fd;
 
@@ -129,6 +131,22 @@ int main(int argc, char** argv)
     Surface sm{rm.data(), kPortraitW}, sq{rq.data(), kPortraitW}, sa{a.data(), kPortraitW};
     SurfaceT<X888, Rows> rpm{rm.data(), kPortraitW}, rpq{rq.data(), kPortraitW}, rpb{rb.data(), kPortraitW};
     Rect qpr{0, 0, px(tok::qpW), kPortraitH};
+    std::vector<uint8_t> mm(n);
+    for (size_t i = 0; i < n; i++)
+        mm[i] = rm[i] == bg ? 0 : 255;
+    printf("kernbench mip menu mask is binary: 255 where the menu layer is not bg %06x, no partial coverage\n", bg);
+    MipLevelT<X888> mq1, mm1;
+    MipBlocks mm0;
+    MipScratch msc;
+    mip_alloc(mq1, qpr, false);
+    mip_alloc(mm1, kScreen, true);
+    bench("mip build menu level1 blocks0", [&] {
+        mip_build(rpm, mm.data(), kScreen, bg, mm1);
+        mip_blocks(rpm, mm.data(), kScreen, bg, kScreen, mm0);
+    });
+    bench("mip build qp level1", [&] { mip_build(rpq, nullptr, qpr, bg, mq1); });
+    MipLayerT<X888> mlq{mip_view(rpq, nullptr, qpr, bg), mip_view(mq1)};
+    MipLayerT<X888> mlm{mip_view(rpm, mm.data(), kScreen, bg, &mm0), mip_view(mm1)};
 
     Canvas ca(sa);
     bench("fill current", [&] { ca.fill(kScreen, bg); });
@@ -176,6 +194,32 @@ int main(int argc, char** argv)
         bench(nm, [&] { frame_new(rpq, rpm, rpb); });
         snprintf(nm, sizeof nm, "frame t%d/4 rows new = current", q);
         same(nm, rpb, sa);
+        int lq = mip_pick(qpr, p, kMipSwitch), lm = mip_pick(kScreen, m, kMipSwitch);
+        for (MipForm f : {MipForm::Bilinear, MipForm::Nearest}) {
+            snprintf(nm, sizeof nm, "frame t%d/4 mip %s L%d L%d", q, f == MipForm::Bilinear ? "bil" : "near", lq, lm);
+            bench(nm, [&] {
+                MipDraw d = mip_qp(mlq, rpb, p, pa, f, lq, msc);
+                mip_ground(rpb, d.r, bg);
+                mip_menu(mlm, rpb, m, ma, f, lm, msc, d.r);
+            });
+        }
+        if (q == 2) {
+            frame_new(rpq, rpm, rpb);
+            std::vector<uint32_t> ref = rb;
+            MipDraw d = mip_qp(mlq, rpb, p, pa, MipForm::Bilinear, lq, msc);
+            mip_ground(rpb, d.r, bg);
+            mip_menu(mlm, rpb, m, ma, MipForm::Bilinear, lm, msc, d.r);
+            int64_t sum = 0, far = 0;
+            for (size_t i = 0; i < n; i++)
+                for (int sh = 0; sh < 24; sh += 8) {
+                    int e = std::abs((int)(rb[i] >> sh & 255) - (int)(ref[i] >> sh & 255));
+                    sum += e;
+                    far += e > 32;
+                }
+            double mean = (double)sum / (3.0 * n), share = 100.0 * far / (3.0 * n);
+            printf("RESULT %-34s mean %.2f LSB, %.2f%% lanes over 32, sane %s\n", "frame t2/4 mip bil vs project", mean,
+                   share, mean < 8 && share < 5 ? "yes" : "NO");
+        }
     }
     return 0;
 }

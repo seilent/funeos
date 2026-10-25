@@ -26,6 +26,8 @@ template <class F, class L> struct SpriteT {
 
 using Sprite = SpriteT<LiveF, LiveL>;
 
+template <class F> constexpr int kSpriteShift = std::is_same_v<F, X888> ? 24 : 16;
+
 struct SwivelCol {
     int src = -1;
     fx w = kOne;

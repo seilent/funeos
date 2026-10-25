@@ -24,6 +24,9 @@ using L16 = LayerT<R565, Rows>;
 using B16 = BufferT<R565, Rows>;
 using S16 = SurfaceT<R565, Rows>;
 using C16 = CanvasT<R565, Rows>;
+using Level16 = MipLevelT<R565>;
+using Layer16 = MipLayerT<R565>;
+using View16 = MipViewT<R565>;
 
 const Rect kQp{0, 0, px(tok::qpW), kPortraitH};
 
@@ -100,7 +103,7 @@ int main(int argc, char** argv)
     paint_qp(qp, g);
     paint_menu(menu, g);
     S16 qs = qp.surface(), ms = menu.surface();
-    MipLevel qp1, menu1;
+    Level16 qp1, menu1;
     MipBlocks menu0;
     MipScratch sc;
     mip_alloc(qp1, kQp, false);
@@ -110,8 +113,8 @@ int main(int argc, char** argv)
     printf("build menu blocks0 %.3f ms\n",
            median_ms(reps, [&] { mip_blocks(ms, menu.mask.data(), kScreen, tok::color_bg, kScreen, menu0); }));
     printf("build qp level1 %.3f ms\n", median_ms(reps, [&] { mip_build(qs, nullptr, kQp, tok::color_bg, qp1); }));
-    MipLayer lq{mip_view(qs, nullptr, kQp, tok::color_bg), mip_view(qp1)};
-    MipLayer lm{mip_view(ms, menu.mask.data(), kScreen, tok::color_bg, &menu0), mip_view(menu1)};
+    Layer16 lq{mip_view(qs, nullptr, kQp, tok::color_bg), mip_view(qp1)};
+    Layer16 lm{mip_view(ms, menu.mask.data(), kScreen, tok::color_bg, &menu0), mip_view(menu1)};
     B16 page, dst;
     const MipForm forms[2] = {MipForm::Nearest, MipForm::Bilinear};
     const char* fname[2] = {"near", "bil"};
@@ -150,13 +153,13 @@ int main(int argc, char** argv)
                "%.3f ms\n",
                dir ? "out" : "in ", sum[dir][0][0] / n[dir], sum[dir][1][0] / n[dir], sum[dir][0][1] / n[dir],
                sum[dir][1][1] / n[dir], (sum[dir][0][0] + sum[dir][1][1]) / n[dir]);
-    MipLevel menu2;
+    Level16 menu2;
     S16 s1{menu1.v.data(), menu1.w, menu1.w, menu1.h};
     mip_build(s1, menu1.m.data(), menu1.r, tok::color_bg, menu2);
-    MipView v2 = mip_view(menu2);
+    View16 v2 = mip_view(menu2);
     v2.shift = 2;
     v2.src = kScreen;
-    MipLayer lm2{lm.l0, v2};
+    Layer16 lm2{lm.l0, v2};
     double lsum[2][4] = {}, tilt[2][2] = {};
     for (int dir = 0; dir < 2; dir++)
         for (int i = 1; i < 26; i++) {
@@ -166,7 +169,7 @@ int main(int argc, char** argv)
             MipDraw d = mip_qp(lq, page.surface(), pq, qp_a5(t), MipForm::Nearest, mip_pick(kQp, pq, kMipSwitch), sc);
             mip_ground(page.surface(), d.r, tok::color_bg);
             double cp = median_ms(reps, [&] { dst.pix = page.pix; });
-            auto menu_ms = [&](const MipLayer& l, const Projection& pr, MipForm f, int lev) {
+            auto menu_ms = [&](const Layer16& l, const Projection& pr, MipForm f, int lev) {
                 return std::max(0.0, median_ms(reps, [&] {
                                          dst.pix = page.pix;
                                          mip_menu(l, dst.surface(), pr, menu_a5(t), f, lev, sc, d.r);
@@ -213,16 +216,16 @@ int main(int argc, char** argv)
     mip_build(ms, menu.mask.data(), kScreen, tok::color_bg, menu1);
     mip_blocks(ms, menu.mask.data(), kScreen, tok::color_bg, kScreen, menu0);
     Rect bar{px(tok::homeBarX), px(fx_int(134)), px(tok::homeBarX + tok::focus_barWidth), px(fx_int(172))};
-    MipLevel qp1c;
+    Level16 qp1c;
     MipBlocks qp0;
     mip_alloc(qp1c, kQp, true);
     printf("build qp blocks0 %.3f ms\n",
            median_ms(reps, [&] { mip_blocks(qs, qp.mask.data(), kQp, tok::color_bg, kQp, qp0); }));
     printf("build qp level1 coverage %.3f ms\n",
            median_ms(reps, [&] { mip_build(qs, qp.mask.data(), kQp, tok::color_bg, qp1c); }));
-    MipLayer lqm{mip_view(qs, qp.mask.data(), kQp, tok::color_bg, &qp0), mip_view(qp1c)};
-    MipLayer lb{mip_view(ms, menu.mask.data(), bar, tok::color_bg), MipView{}};
-    MipLayer ink = lm;
+    Layer16 lqm{mip_view(qs, qp.mask.data(), kQp, tok::color_bg, &qp0), mip_view(qp1c)};
+    Layer16 lb{mip_view(ms, menu.mask.data(), bar, tok::color_bg), View16{}};
+    Layer16 ink = lm;
     ink.l0.src = Rect{bar.x0 - 2, 0, kPortraitW, kPortraitH};
     double zsum[2][2] = {};
     for (int dir = 0; dir < 2; dir++)
@@ -260,7 +263,7 @@ int main(int argc, char** argv)
                     kWhite, ra);
         rc.fill_aa({rr * 64 - 4 * 64, rr * 64 - 6 * 64, rr * 64 + 5 * 64, rr * 64 + 6 * 64}, kWhite, ra);
     }
-    MipLayer lr{mip_view(ring.surface(), ring.mask.data(), rcx - rr, rcy - rr, tok::color_bg), MipView{}};
+    Layer16 lr{mip_view(ring.surface(), ring.mask.data(), rcx - rr, rcy - rr, tok::color_bg), View16{}};
     {
         Layer live(2 * rr, 2 * rr);
         int size = px(tok::homeRingSize);
@@ -290,7 +293,7 @@ int main(int argc, char** argv)
                 for (int with = 0; with < 2; with++)
                     r[f][with] = median_ms(reps, [&] {
                         mip_pan(lqm, ink, dst.surface(), pq, qp_a5(t), forms[f], lq1, pm, menu_a5(t), forms[f], lm1,
-                                tok::color_bg, sc, with ? lr : MipLayer{}, with ? ab : 0);
+                                tok::color_bg, sc, with ? lr : Layer16{}, with ? ab : 0);
                     });
             for (int f = 0; f < 2; f++)
                 for (int with = 0; with < 2; with++)

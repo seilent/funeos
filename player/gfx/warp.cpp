@@ -351,8 +351,6 @@ void project_into(const SurfaceT<F, L>& src, const uint8_t* mask, Rect s, const 
     }
 }
 
-template <class F> constexpr int kSpriteShift = std::is_same_v<F, X888> ? 24 : 16;
-
 template <class F, class L>
 void sprite_into(const SurfaceT<F, L>& src, const uint8_t* mask, Rect s, const Projection& pr, uint32_t bg,
                  SpriteT<F, L>& out)

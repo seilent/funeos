@@ -81,6 +81,13 @@ constexpr uint16_t mean565(uint16_t a, uint16_t b, uint16_t c, uint16_t d)
     return fold565((spread565(a) + spread565(b) + spread565(c) + spread565(d) + 0x00401002) >> 2);
 }
 
+constexpr uint32_t mean888(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
+{
+    uint32_t rb = ((a & 0xFF00FF) + (b & 0xFF00FF) + (c & 0xFF00FF) + (d & 0xFF00FF) + 0x20002) >> 2 & 0xFF00FF;
+    uint32_t g = ((a & 0xFF00) + (b & 0xFF00) + (c & 0xFF00) + (d & 0xFF00) + 0x200) >> 2 & 0xFF00;
+    return rb | g;
+}
+
 constexpr uint8_t mean8(int a, int b, int c, int d) { return (uint8_t)((a + b + c + d + 2) >> 2); }
 
 inline uint16_t over_ground5(uint16_t d, uint16_t v, int m, uint16_t k, int a5)
@@ -95,6 +102,19 @@ inline uint16_t over_ground5(uint16_t d, uint16_t v, int m, uint16_t k, int a5)
         return (uint16_t)((dc + (t >= 0 ? t / 8160 : -((8159 - t) / 8160))) << sh);
     };
     return (uint16_t)(lane(11, 31) | lane(5, 63) | lane(0, 31));
+}
+
+inline uint32_t over_ground256(uint32_t d, uint32_t v, int m, uint32_t k, int a256)
+{
+    if (m >= 255 || d == k)
+        return blend_px(d, v, a256);
+    int im = 255 - m;
+    uint32_t q = 0;
+    for (int sh = 0; sh < 24; sh += 8) {
+        int t = ((int)(d >> sh & 255) - (int)(k >> sh & 255)) * im;
+        q |= (uint32_t)std::clamp((int)(v >> sh & 255) + (t >= 0 ? div255(t) : -div255(-t)), 0, 255) << sh;
+    }
+    return blend_px(d, q, a256);
 }
 
 constexpr uint8_t cover8(uint8_t m, int a256)
@@ -157,6 +177,10 @@ using Buffer = BufferT<LiveF, LiveL>;
 using Layer = LayerT<LiveF, LiveL>;
 using Canvas = CanvasT<LiveF, LiveL>;
 using Pix = LiveF::T;
+
+#ifndef __mips__
+#define FD_MIP_X888 1
+#endif
 
 inline void copy_px(uint32_t* dst, const uint32_t* s, int n)
 {

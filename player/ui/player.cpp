@@ -160,6 +160,7 @@ void Player::lower_volume_now(int v, int64_t now)
     if (v >= vol_)
         return;
     vol_ = v;
+    clamped_ = false;
     vol_changed_ = now;
     if (eng_)
         eng_->lower_volume_now(vol_);
@@ -215,7 +216,9 @@ void Player::start_volume(bool headphones, int power_on_pct, int max_pct, int ga
                 gain_word((OutputGain)ref));
     }
     bool known = (saved || fixed) && headphones;
+    saved_vol_ = snap_volume(std::min(v, max_), 0);
     vol_ = snap_volume(std::min(known ? v : std::min(v, fa::kSafeVolume), max_), 0);
+    clamped_ = vol_ < saved_vol_;
     fs_ = eff;
     if (eng_) {
         eng_->set_dac_cap(max_);
@@ -235,6 +238,8 @@ void Player::set_max_volume(int pct)
     max_ = percent_volume(pct);
     if (eng_)
         eng_->set_dac_cap(max_);
+    if (clamped_)
+        saved_vol_ = std::min(saved_vol_, volume_cap());
     if (vol_ > volume_cap())
         set_volume(max_, now_);
 }
@@ -242,6 +247,8 @@ void Player::set_max_volume(int pct)
 void Player::set_full_range(bool on, bool keep)
 {
     full_ = on;
+    if (clamped_ && !keep)
+        saved_vol_ = std::min(saved_vol_, volume_cap());
     if (!keep && vol_ > volume_cap())
         set_volume(max_, now_);
 }
@@ -265,8 +272,14 @@ void Player::set_full_scale(int value)
     if (value == fs_)
         return;
     int raise = full_scale_n(value) - full_scale_n(fs_);
-    if (raise > 0)
+    if (raise > 0) {
+        bool held = clamped_;
         set_volume(vol_ - raise, now_);
+        if (held) {
+            saved_vol_ = snap_volume(std::max(0, saved_vol_ - raise), 0);
+            clamped_ = true;
+        }
+    }
     fs_ = value;
     vol_changed_ = now_;
     if (eng_)
@@ -758,6 +771,7 @@ void Player::step_volume(int detents, int64_t now)
     if (v == vol_)
         return;
     vol_ = v;
+    clamped_ = false;
     if (eng_)
         eng_->set_volume(vol_, true);
     vol_changed_ = now;
@@ -769,6 +783,7 @@ void Player::set_volume(int v, int64_t now)
     if (v == vol_)
         return;
     vol_ = v;
+    clamped_ = false;
     if (eng_)
         eng_->set_volume(vol_, true);
     vol_changed_ = now;
@@ -1029,7 +1044,9 @@ bool Player::tick(int64_t now)
             } else if (ev.type == fa::EngineEvent::SinkLost) {
                 log_info("funeos: engine sink lost\n");
             } else if (ev.type == fa::EngineEvent::VolumeCapped) {
-                vol_ = snap_volume(std::min(vol_, board::kDopCapVolume), 0);
+                int capped = snap_volume(std::min(vol_, board::kDopCapVolume), 0);
+                clamped_ = clamped_ && capped == vol_;
+                vol_ = capped;
                 eng_->set_volume(vol_, true);
                 vol_changed_ = now;
             } else if (ev.type == fa::EngineEvent::DecodeFailed || ev.type == fa::EngineEvent::ReadFailed) {
@@ -1132,7 +1149,7 @@ void Player::save_state()
     } else if (cards_ && card_.empty()) {
         st.rev = 0;
     }
-    st.volume = vol_;
+    st.volume = clamped_ ? saved_vol_ : vol_;
     if (board::kHasFullScale)
         st.gain = fs_;
     persist_->write(dir_ + "/state.json", bytes(fa::encode_state(st)));

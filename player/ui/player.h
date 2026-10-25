@@ -224,6 +224,8 @@ private:
     mutable std::vector<std::pair<uint32_t, fa::Span>> respan_;
     fa::Session::Status shown_ = fa::Session::Status::Stopped;
     int vol_ = fa::kSafeVolume;
+    int saved_vol_ = fa::kSafeVolume;
+    bool clamped_ = false;
     int step_pct_ = (int)(tok::volume_stepDefault >> kFxBits);
     int max_ = fa::kMaxVolume;
     bool full_ = false;

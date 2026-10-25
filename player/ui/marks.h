@@ -30,6 +30,12 @@ public:
     void pin(Kind k, uint64_t key, bool on);
     void move_albums(const AlbumMoves& moves);
     void clear();
+    int32_t lyric_offset(uint64_t id) const;
+    bool set_lyric_offset(uint64_t id, int32_t ms, bool save = true);
+    void flush();
+    bool offsets_dirty() const { return off_dirty_; }
+    uint32_t offsets_rev() const { return off_rev_; }
+    const std::vector<std::pair<uint64_t, int32_t>>& offsets() const { return offsets_; }
     const std::vector<uint64_t>& history() const { return history_; }
     const std::vector<Pin>& pins() const { return pins_; }
     uint32_t rev() const { return rev_; }
@@ -37,12 +43,15 @@ public:
 private:
     void save_history();
     void save_pins();
+    void save_offsets();
 
     Persist* persist_ = nullptr;
     std::string dir_;
     std::vector<uint64_t> history_;
     std::vector<Pin> pins_;
-    uint32_t rev_ = 1;
+    std::vector<std::pair<uint64_t, int32_t>> offsets_;
+    uint32_t rev_ = 1, off_rev_ = 1;
+    bool off_dirty_ = false;
 };
 
 }

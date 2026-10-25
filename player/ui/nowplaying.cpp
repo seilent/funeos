@@ -583,6 +583,13 @@ void NowPlaying::lyrics_changed()
     dirty_ = true;
 }
 
+void NowPlaying::lyrics_retimed()
+{
+    line_track_ = kNone;
+    slide_at_ = -1;
+    dirty_ = true;
+}
+
 void NowPlaying::draw_plain(Canvas& c, int dx, fx fade, int64_t now)
 {
     wrap_plain();
@@ -885,7 +892,7 @@ void NowPlaying::draw_status_bar(Canvas& c, int64_t now)
     wifi_drawn_ = wifi;
 }
 
-Rect NowPlaying::update(Canvas& c, int64_t now)
+bool NowPlaying::stale(int64_t now)
 {
     if (!idle_ && now - input_at_ >= ms(tok::motion_idle)) {
         idle_ = true;
@@ -896,7 +903,12 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
         dirty_ = true;
     if (!dirty_ && lyrics_shown() && anim_at_ < 0 && shown_.track == line_track_ && lyric_index() != line_shown_)
         dirty_ = true;
-    if (dirty_ || anim_at_ >= 0 || pressing(now)) {
+    return dirty_ || anim_at_ >= 0 || pressing(now);
+}
+
+Rect NowPlaying::update(Canvas& c, int64_t now)
+{
+    if (stale(now)) {
         render(c, now, false);
         return kScreen;
     }
@@ -1111,7 +1123,7 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
             return Act::Back;
         int i = ring_hit(x, y);
         if (i < 0)
-            return Act::None;
+            return Act::LyricsSheet;
         ring_ = i;
         if (i == 2) {
             dirty_ = true;

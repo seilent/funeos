@@ -147,7 +147,7 @@ std::vector<LrcLine> lrc_parse(const uint8_t* p, size_t n, std::vector<std::stri
     if (plain)
         plain->erase(plain->begin(), std::find_if(plain->begin(), plain->end(), [](const std::string& t) { return !t.empty(); }));
     for (LrcLine& l : out)
-        l.ms = std::clamp<int64_t>(l.ms - shift, 0, kMaxStampMs);
+        l.ms = std::min<int64_t>(l.ms - shift, kMaxStampMs);
     std::stable_sort(out.begin(), out.end(), [](const LrcLine& x, const LrcLine& y) { return x.ms < y.ms; });
     return out;
 }
@@ -182,6 +182,14 @@ std::string_view lrc_cut(std::string_view text)
     while (n > 0 && ((unsigned char)text[n] & 0xC0) == 0x80)
         n--;
     return text.substr(0, n ? n : kLrcLineMax);
+}
+
+std::vector<LrcLine> lyrics_shift(const std::vector<LrcLine>& lines, int64_t ms)
+{
+    std::vector<LrcLine> out = lines;
+    for (LrcLine& l : out)
+        l.ms = std::clamp<int64_t>(l.ms - ms, 0, kMaxStampMs);
+    return out;
 }
 
 std::vector<LrcLine> lyrics_span(const std::vector<LrcLine>& lines, int64_t begin, int64_t end)

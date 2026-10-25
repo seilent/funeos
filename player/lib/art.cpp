@@ -1901,17 +1901,26 @@ void ArtService::lrc_job(LrcJob& j)
     d.kind = j.kind;
     d.id = j.id;
     const Snapshot* s = j.snap.get();
-    for (uint32_t t : j.tracks) {
+    for (size_t i = 0; i < j.tracks.size(); i++) {
+        uint32_t t = j.tracks[i];
         if (!s || t >= s->tracks())
             continue;
         uint64_t id = s->track(t).id;
+        int32_t off = i < j.offsets.size() ? j.offsets[i] : 0;
         d.asked.push_back(id);
+        d.offsets.push_back(off);
         PathRec pr;
         const LibTrack& tr = s->track(t);
         bool write = j.kind == LrcJob::Put || j.kind == LrcJob::Del;
         if (!s->path(t, pr)) {
             d.code = LrcCode::BadValue;
             continue;
+        }
+        if (j.kind == LrcJob::Put) {
+            std::vector<uint8_t> was;
+            d.same = read_file(lrc_store_path(card_dir_, track_key(pr.path, tr.sub)), was, kLrcCap) &&
+                     was.size() == j.text.size() && std::equal(was.begin(), was.end(), j.text.begin(),
+                                                                [](uint8_t a, char b) { return a == (uint8_t)b; });
         }
         if (j.kind == LrcJob::Put)
             d.code = lrc_store_put(card_dir_, track_key(pr.path, tr.sub), j.text, kLrcStoreCap, (int64_t)time(nullptr));
@@ -1920,11 +1929,14 @@ void ArtService::lrc_job(LrcJob& j)
         if (write && d.code != LrcCode::Ok)
             continue;
         LyricsFound f = lyrics_for(*s, t, lrc_path(card_root_ + "/" + pr.path));
-        if (f.span)
-            f.lines = lyrics_span(f.lines, tr.begin_ms, tr.end_ms);
-        d.flags.push_back({id, lrc_have(f.lines, f.plain)});
+        auto cut = [&f, &tr](int64_t ms) {
+            std::vector<LrcLine> l = lyrics_shift(f.lines, ms);
+            return f.span ? lyrics_span(l, tr.begin_ms, tr.end_ms) : l;
+        };
+        std::vector<LrcLine> base = cut(0);
+        d.flags.push_back({id, lrc_have(base, f.plain)});
         if (j.kind == LrcJob::Get) {
-            d.lines = std::move(f.lines);
+            d.lines = off ? cut(off) : std::move(base);
             d.plain = std::move(f.plain);
         }
     }

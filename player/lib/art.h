@@ -133,6 +133,7 @@ struct LrcJob {
     uint32_t id = 0;
     std::shared_ptr<const Snapshot> snap;
     std::vector<uint32_t> tracks;
+    std::vector<int32_t> offsets;
     std::string text;
 };
 
@@ -142,8 +143,10 @@ struct LrcDone {
     LrcCode code = LrcCode::Ok;
     std::vector<std::pair<uint64_t, LrcHave>> flags;
     std::vector<uint64_t> asked;
+    std::vector<int32_t> offsets;
     std::vector<LrcLine> lines;
     std::vector<std::string> plain;
+    bool same = false;
 };
 
 struct GetJob {

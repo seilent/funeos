@@ -13,6 +13,8 @@ namespace {
 
 constexpr char kHistMagic[8] = {'F', 'D', 'H', 'I', 'S', 'T', '1', 0};
 constexpr char kPinMagic[8] = {'F', 'D', 'P', 'I', 'N', 'S', '1', 0};
+constexpr char kOffMagic[8] = {'F', 'D', 'L', 'Y', 'O', 'F', '1', 0};
+constexpr size_t kOffCap = 4096;
 constexpr size_t kHistCap = (size_t)(tok::history_tableCap >> 16);
 
 template <class T> void put(std::vector<uint8_t>& out, const T& v)
@@ -70,6 +72,7 @@ void Marks::attach(Persist* p, const std::string& dir)
 
 void Marks::attach_card(const std::string& dir)
 {
+    flush();
     dir_ = dir;
     load();
 }
@@ -81,10 +84,13 @@ void Marks::load()
     const uint8_t* body;
     history_.clear();
     pins_.clear();
+    offsets_.clear();
+    off_dirty_ = false;
     if (!dir_.empty() && read_file(dir_ + "/history.bin", in, 16 + kHistCap * 8) &&
         unframe(in, kHistMagic, 8, n, body)) {
         history_.resize(n);
-        memcpy(history_.data(), body, (size_t)n * 8);
+        if (n)
+            memcpy(history_.data(), body, (size_t)n * 8);
     }
     if (!dir_.empty() && read_file(dir_ + "/pins.bin", in, 1u << 20) && unframe(in, kPinMagic, 9, n, body)) {
         for (uint32_t i = 0; i < n; i++) {
@@ -95,7 +101,16 @@ void Marks::load()
                 pins_.push_back(p);
         }
     }
+    if (!dir_.empty() && read_file(dir_ + "/lyroff.bin", in, 16 + kOffCap * 12) && unframe(in, kOffMagic, 12, n, body)) {
+        for (uint32_t i = 0; i < n; i++) {
+            std::pair<uint64_t, int32_t> e;
+            memcpy(&e.first, body + i * 12, 8);
+            memcpy(&e.second, body + i * 12 + 8, 4);
+            offsets_.push_back(e);
+        }
+    }
     rev_++;
+    off_rev_++;
 }
 
 void Marks::played(uint64_t id)
@@ -151,9 +166,45 @@ void Marks::clear()
 {
     history_.clear();
     pins_.clear();
+    offsets_.clear();
     rev_++;
+    off_rev_++;
     save_history();
     save_pins();
+    save_offsets();
+}
+
+int32_t Marks::lyric_offset(uint64_t id) const
+{
+    for (const auto& e : offsets_)
+        if (e.first == id)
+            return e.second;
+    return 0;
+}
+
+bool Marks::set_lyric_offset(uint64_t id, int32_t ms, bool save)
+{
+    auto it = std::find_if(offsets_.begin(), offsets_.end(), [id](const auto& e) { return e.first == id; });
+    if (it == offsets_.end() ? ms == 0 : it->second == ms)
+        return false;
+    if (it != offsets_.end())
+        offsets_.erase(it);
+    if (ms != 0)
+        offsets_.push_back({id, ms});
+    if (offsets_.size() > kOffCap)
+        offsets_.erase(offsets_.begin());
+    off_rev_++;
+    if (save)
+        save_offsets();
+    else
+        off_dirty_ = true;
+    return true;
+}
+
+void Marks::flush()
+{
+    if (off_dirty_)
+        save_offsets();
 }
 
 void Marks::save_history()
@@ -161,7 +212,8 @@ void Marks::save_history()
     if (!persist_ || dir_.empty())
         return;
     std::vector<uint8_t> body(history_.size() * 8);
-    memcpy(body.data(), history_.data(), body.size());
+    if (!body.empty())
+        memcpy(body.data(), history_.data(), body.size());
     persist_->write(dir_ + "/history.bin", frame(kHistMagic, (uint32_t)history_.size(), body));
 }
 
@@ -175,6 +227,19 @@ void Marks::save_pins()
         put(body, p.key);
     }
     persist_->write(dir_ + "/pins.bin", frame(kPinMagic, (uint32_t)pins_.size(), body));
+}
+
+void Marks::save_offsets()
+{
+    off_dirty_ = false;
+    if (!persist_ || dir_.empty())
+        return;
+    std::vector<uint8_t> body;
+    for (const auto& e : offsets_) {
+        put(body, e.first);
+        put(body, e.second);
+    }
+    persist_->write(dir_ + "/lyroff.bin", frame(kOffMagic, (uint32_t)offsets_.size(), body));
 }
 
 }

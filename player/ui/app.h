@@ -33,6 +33,7 @@
 #include "eqpage.h"
 #include "hud.h"
 #include "keyboard.h"
+#include "lyroff.h"
 #include "navbar.h"
 #include "nowplaying.h"
 #include "overlay.h"
@@ -105,6 +106,7 @@ constexpr int64_t kSleepAfterMs = 60000;
 constexpr int64_t kSleepAlarmFloorMs = 15000;
 constexpr int64_t kEqWaitMs = 3000;
 constexpr int64_t kJackSettleMs = 500;
+constexpr int64_t kLyrOffsetSaveMs = 1000;
 constexpr const char* kFavsUnreadable = "favorites not readable";
 constexpr int64_t kBootIndexMs = 2000;
 constexpr const char* kEqNotFound = "eq not found";
@@ -295,6 +297,8 @@ public:
     const PhoneArt* link_phone_art() const;
     uint32_t link_track_at(uint32_t slot) const { return player_ ? player_->track_at(slot) : kNone; }
     const Lyrics& lyrics() const { return lyrics_; }
+    int32_t lyric_offset(uint64_t id) const;
+    void set_lyric_offset(uint32_t t, int32_t ms, bool link, int64_t now);
     bool lyrics_key() const;
     bool lyrics_hold() const;
     int64_t saver_line_due() const;
@@ -477,7 +481,7 @@ private:
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
              art = false, artists = false, value = false, row = false, band = false, import = false, type = false,
-             choice = false, go_artist = false, backups = false, bt = false;
+             choice = false, go_artist = false, backups = false, bt = false, lyrics = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
@@ -503,6 +507,8 @@ private:
         SettingsPage::Key key = SettingsPage::Key::None;
         int band = -1, out = 0;
         EqField field = EqField::Type;
+        uint64_t track = 0;
+        uint32_t index = 0xFFFFFFFFu;
     };
     struct Item {
         const char* name;
@@ -605,7 +611,10 @@ private:
     void value_settled(int64_t now);
     void value_tick(int64_t now);
     void close_value_sheet(bool revert, bool instant, int64_t now);
-    bool rows_open() const { return sheet_.row || sheet_.band || sheet_.import || sheet_.choice || sheet_.backups; }
+    bool rows_open() const
+    {
+        return sheet_.row || sheet_.band || sheet_.import || sheet_.choice || sheet_.backups || sheet_.lyrics;
+    }
     std::vector<RowItem> row_group();
     int row_edit(const std::vector<RowItem>& items);
     void begin_rows(const RowItem& focus, int64_t now);
@@ -625,7 +634,7 @@ private:
     void row_accept(int64_t now);
     void row_step(int d, int64_t now);
     void row_coarse(int d, int64_t now);
-    bool band_coarse();
+    bool field_coarse();
     void row_tap(int i, int64_t now);
     bool row_typed(int i) const;
     void row_keyboard(int i, int64_t now);
@@ -727,6 +736,14 @@ private:
     std::string card_status() const;
     void card_gone(int64_t now);
     void lyrics_loaded();
+    void lyrics_offset_changed();
+    int32_t lyric_live(uint64_t id) const;
+    uint64_t lyrics_id() const;
+    void open_lyrics_sheet(int64_t now);
+    bool lyrics_sheet_ok() const;
+    void lyrics_step(int d, bool coarse, int64_t now);
+    void open_lyrics_keyboard(int64_t now);
+    void np_under_sheet(int64_t now);
     bool lyrics_read() const;
     bool lyrics_timed() const;
     bool lyrics_any() const;
@@ -1052,7 +1069,8 @@ private:
     uint32_t lyr_hand_track_ = kNone, lyr_hold_hand_ = kNone;
     int lyr_want_hold_ = -1;
     bool lyr_hold_toast_ = false, lyr_art_wait_ = false;
-    int64_t pos_seen_ = -1, pos_seen_at_ = -1;
+    int64_t pos_seen_ = -1, pos_seen_at_ = -1, lyr_save_at_ = -1;
+    LyricsOffsetField lyr_field_;
     bool lyrics_held_ = false;
     uint32_t favs_rev_ = 0;
     std::vector<uint32_t> newest_, pending_newest_;

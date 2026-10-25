@@ -47,6 +47,7 @@ struct LinkSig {
     int64_t position = 0, sleep_at = -1;
     int battery = -1, lyrics = -1, favorite = -1, volume_pct = 0, step_pct = 0, max_pct = 0, eq_out = 0, card = -1;
     uint32_t lyrics_crc = 0, play_log = 0;
+    int32_t lyrics_offset = 0;
     bool charging = false, receiver = false, art = false;
     int64_t card_free = -1, card_total = -1;
 
@@ -59,7 +60,8 @@ struct LinkSig {
                held == o.held && shuffle == o.shuffle && queue_rev == o.queue_rev && slot == o.slot && slots == o.slots &&
                sleep_at == o.sleep_at && battery == o.battery && charging == o.charging &&
                card_free == o.card_free && card_total == o.card_total && lyrics == o.lyrics && favorite == o.favorite &&
-               step_pct == o.step_pct && max_pct == o.max_pct && lyrics_crc == o.lyrics_crc && eq_out == o.eq_out &&
+               step_pct == o.step_pct && max_pct == o.max_pct && lyrics_crc == o.lyrics_crc &&
+               lyrics_offset == o.lyrics_offset && eq_out == o.eq_out &&
                card == o.card && play_log == o.play_log && receiver == o.receiver;
     }
 };
@@ -125,6 +127,7 @@ public:
     bool art_block(uint8_t cmd, const std::string& name, const std::string& mbid, uint32_t crc, int64_t now);
     bool art_pick(const std::string& name, const std::string& mbid, int64_t now);
     void command(LinkCommand& c, int64_t now) override;
+    void lyrics_offset_set(uint64_t id);
 
 private:
     struct Peer {
@@ -156,8 +159,11 @@ private:
     void lyr_get(Peer& p, LinkCommand& c, int64_t now);
     void lyr_get_done(LrcDone& d, int64_t now);
     void lyr_reply(Peer& p, const LinkCommand& c, const std::vector<LrcLine>& lines,
-                   const std::vector<std::string>& plain, uint32_t crc, uint32_t offset, bool has_have, uint32_t have,
-                   int64_t now);
+                   const std::vector<std::string>& plain, uint32_t crc, int32_t shift, uint32_t offset, bool has_have,
+                   uint32_t have, int64_t now);
+    void lyr_offset(Peer& p, LinkCommand& c, int64_t now);
+    bool offset_fresh(const LrcDone& d, uint64_t id) const;
+    void fill_offsets(LrcJob& j) const;
     void update(Peer& p, LinkCommand& c, int64_t now);
     void update_done(UpdDone& d, int64_t now);
     void art_get(Peer& p, LinkCommand& c, int64_t now);
@@ -211,6 +217,7 @@ private:
         bool ok = false;
         uint64_t track = 0;
         uint32_t rev = 0, crc = 0;
+        int32_t shift = 0;
         std::vector<LrcLine> lines;
         std::vector<std::string> plain;
     };

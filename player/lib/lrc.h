@@ -22,12 +22,14 @@ struct LrcLine {
 struct Lyrics {
     uint32_t track = 0xFFFFFFFFu;
     std::string path;
-    std::vector<LrcLine> lines;
+    std::vector<LrcLine> src, lines;
     std::vector<std::string> plain;
     uint32_t crc = 0;
+    int32_t offset_ms = 0;
     bool pending = false;
     bool span = false;
     bool unread = false;
+    bool timed = false;
 };
 
 struct LyricsFound {
@@ -43,6 +45,7 @@ int lrc_at(const std::vector<LrcLine>& lines, int64_t ms);
 int64_t lrc_due(const std::vector<LrcLine>& lines, int64_t pos, int64_t seen_at, int64_t now);
 LrcHave lrc_have(const std::vector<LrcLine>& lines, const std::vector<std::string>& plain);
 std::string_view lrc_cut(std::string_view text);
+std::vector<LrcLine> lyrics_shift(const std::vector<LrcLine>& lines, int64_t ms);
 std::vector<LrcLine> lyrics_span(const std::vector<LrcLine>& lines, int64_t begin, int64_t end);
 uint32_t lyrics_crc(const std::vector<LrcLine>& lines, const std::vector<std::string>& plain);
 

@@ -202,7 +202,7 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp b
     sys/sleeprun.cpp sys/sys.cpp sys/charge.cpp sys/mtp.cpp sys/uac.cpp lib/folders.cpp app/readers.cpp app/powerdown.cpp
     link/library.cpp ui/linklib.cpp
     sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
-    ui/detail.cpp ui/eqpane.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/marks.cpp ui/nowplaying.cpp
+    ui/detail.cpp ui/eqpane.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/lyroff.cpp ui/marks.cpp ui/nowplaying.cpp
     ui/keyboard.cpp ui/navbar.cpp ui/overlay.cpp ui/pages.cpp ui/pairpage.cpp ui/player.cpp ui/playing.cpp ui/pledit.cpp ui/pulldown.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
     ui/saver.cpp ui/settings.cpp ui/size.cpp ui/streampage.cpp ui/tiles.cpp ui/usbdacpage.cpp ui/wifipage.cpp
     ui/linkset.cpp ui/rowdesc.cpp ui/backup.cpp ui/busydots.cpp)
@@ -788,8 +788,10 @@ lycue_list=(lycue:1000:start lycue:1000:middle lycue:1000:end lycue:1000:empty l
 lyslide_list=(lyslide:50:short lyslide:50:long4 lyslide:50:fromlong lyslide:50:first lyslide:50:cjk lyslide:50:cue
     lyslide:50:oneto2 lyslide:50:line01 lyslide:50:twoto2 lyslide:50:first2 lyslide:50:partfit
     lyslide:400:short)
+lyoff_list=(lyoff:1000:sheet lyoff:1000:edit lyoff:1000:minus lyoff:1000:plus lyoff:500:kbd lyoff:500:refused
+    lyoff:1000:typed)
 shot_list+=("${lymode_list[@]}" "${lydim_list[@]}" "${lyfade_list[@]}" lysaver:1000:short lysaver:1000:long lysaver:1000:cjk
-    "${lycue_list[@]}" "${lyslide_list[@]}")
+    "${lycue_list[@]}" "${lyslide_list[@]}" "${lyoff_list[@]}")
 lyind_list=(lyind:1000:short lyind:1000:longtitle lyind:1000:longnext lyind:1000:nonext lyind:1000:pending
     lyind:1000:plain lyind:1000:none lyind:1000:idle lyind:1000:mode lyind:1000:bt lyind:1000:white
     lyind:1000:fullstatus lyind:1000:fullstatus:nopct lyind:1000:fullstatus:vol
@@ -876,6 +878,7 @@ large_list=()
     nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard kb:500:kana kb:500:kanapetal "${wifi_list[@]}")
 
 [[ $board == v1 ]] && large_list+=("${search_list[@]}" "${lymode_list[@]}" "${lyind_list[@]}" "${lydim_list[@]}" "${lycue_list[@]}" "${lyslide_list[@]}"
+    "${lyoff_list[@]}"
     "${card_list[@]}"
     "${ringpress_list[@]}" "${rowpress_large[@]}" "${pd_list[@]}" "${usbdac_list[@]}" "${rate_list[@]}" "${row_list[@]}"
     settings:150:rate:44100:pcm:swap settings:450:rate:44100:pcm:swap "${stream_list[@]}")

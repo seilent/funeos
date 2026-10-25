@@ -29,6 +29,7 @@ Captured on the AP80.
 - Favorites in `Playlists/favorites.m3u8` on the SD card
 - Lyrics on now playing from an `.lrc` file beside the track, embedded tags, or sent by the phone app. Synced lyrics win
 - Lyrics mode on now playing. It stays on across songs and restarts until the lyrics key or back turns it off. Lyrics without timestamps scroll by touch
+- Lyrics offset per song, from -60 s to +60 s in 100 ms steps. Tap the lyrics in lyrics mode > Offset
 - Current lyric line on the saver. Settings > Display > Saver lyrics
 - Saver drift on or off. Settings > Display > Saver drift
 - Playlist editing for `.m3u8`, `.m3u` read only. New playlists go to `Playlists/`
@@ -128,6 +129,7 @@ Touch, on every device:
 | Long press on a row or tile | Menu: play next, add to queue, add to playlist, pin to Quickplay; on songs track info, go to album, delete |
 | Long press on the title on now playing | Track info: album, genre, year, format, rate, bit depth, channels, bitrate, duration, size, path |
 | Long press on the now playing backdrop | Block image, wrong artist, pick image (phone app linked) |
+| Tap in lyrics mode | Lyrics offset |
 | Page title tap | Back. Up one folder in folders |
 | Track toast tap | Now playing |
 

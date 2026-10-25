@@ -1563,6 +1563,9 @@ void App::want_lyrics()
     uint32_t t = player_ ? player_->track() : kNone;
     if (t == lyrics_.track)
         return;
+    if (marks_)
+        marks_->flush();
+    lyr_save_at_ = -1;
     lyrics_ = Lyrics();
     lyrics_.track = t;
     np_.lyrics_changed();
@@ -1579,7 +1582,7 @@ void App::want_lyrics()
     lyrics_.span = lib && t < lib->tracks() && lib->track(t).sub;
     lyrics_.unread = storage_ || (sys_ && !sys_->mounted());
     if (!lyrics_.unread && read_file(lyrics_.path, raw, kLrcCap))
-        lyrics_.lines = lrc_parse(raw.data(), raw.size(), &lyrics_.plain);
+        lyrics_.src = lrc_parse(raw.data(), raw.size(), &lyrics_.plain);
     lyrics_loaded();
     np_.lyrics_changed();
 }
@@ -1628,17 +1631,136 @@ void App::card_gone(int64_t now)
 void App::lyrics_loaded()
 {
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
-    if (lyrics_.span && lib && lyrics_.track < lib->tracks())
-        lyrics_.lines = lyrics_span(lyrics_.lines, lib->track(lyrics_.track).begin_ms, lib->track(lyrics_.track).end_ms);
+    bool in = lib && lyrics_.track < lib->tracks();
+    lyrics_.offset_ms = in ? lyric_live(lib->track(lyrics_.track).id) : 0;
+    lyrics_.lines = lyrics_shift(lyrics_.src, lyrics_.offset_ms);
+    if (lyrics_.span && in) {
+        const LibTrack& tr = lib->track(lyrics_.track);
+        lyrics_.lines = lyrics_span(lyrics_.lines, tr.begin_ms, tr.end_ms);
+        lyrics_.timed = lyrics_.offset_ms ? !lyrics_span(lyrics_shift(lyrics_.src, 0), tr.begin_ms, tr.end_ms).empty()
+                                          : !lyrics_.lines.empty();
+    } else {
+        lyrics_.timed = !lyrics_.lines.empty();
+    }
     lyrics_.crc = lyrics_crc(lyrics_.lines, lyrics_.plain);
     if (lyr_hand_track_ == lyrics_.track && !lyrics_any())
         lyr_hand_track_ = kNone;
+}
+
+int32_t App::lyric_offset(uint64_t id) const { return marks_ ? marks_->lyric_offset(id) : 0; }
+
+int32_t App::lyric_live(uint64_t id) const
+{
+    return sheet_.lyrics && lyr_field_.editing() && lyr_field_.id() == id ? lyr_field_.value() : lyric_offset(id);
+}
+
+uint64_t App::lyrics_id() const
+{
+    std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+    return lib && lyrics_.track < lib->tracks() ? lib->track(lyrics_.track).id : 0;
+}
+
+void App::set_lyric_offset(uint32_t t, int32_t ms, bool link, int64_t now)
+{
+    std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+    if (!marks_ || !lib || t >= lib->tracks())
+        return;
+    uint64_t id = lib->track(t).id;
+    bool shown = sheet_.lyrics && lyr_field_.id() == id, draft = shown && lyr_field_.editing();
+    if (shown) {
+        lyr_field_.set_external(ms);
+        over_dirty_ = true;
+    }
+    bool changed = marks_->set_lyric_offset(id, ms, !link);
+    if (!changed && !draft)
+        return;
+    if (changed && link)
+        lyr_save_at_ = now + kLyrOffsetSaveMs;
+    if (changed && link_)
+        link_->lyrics_offset_set(id);
+    if (lyrics_.track == t)
+        lyrics_offset_changed();
+}
+
+void App::open_lyrics_sheet(int64_t now)
+{
+    uint64_t id = lyrics_id();
+    if (phase_ != Phase::Np || over_ != Over::None || storage_ || off_ || !np_.lyrics_shown() || var_at_ >= 0 ||
+        lyr_fade_ || lyr_back_at_ >= 0 || !lyrics_read() || lyrics_.src.empty() || !id)
+        return;
+    sheet_ = SheetTarget{};
+    sheet_.lyrics = true;
+    sheet_.title = "lyrics";
+    lyr_field_.open(id, lyric_offset(id));
+    np_.cancel_touch();
+    np_.clear_title_focus();
+    begin_rows({}, now);
+}
+
+bool App::lyrics_sheet_ok() const
+{
+    return phase_ == Phase::Np && np_.lyrics_shown() && !phone_.active && player_ &&
+           lyrics_.track == player_->track() && lyrics_id() == lyr_field_.id() &&
+           (lyrics_.pending || !lyrics_.src.empty());
+}
+
+void App::lyrics_step(int d, bool coarse, int64_t now)
+{
+    np_.touched(now);
+    int32_t was = lyr_field_.value();
+    if (lyr_field_.step(d, coarse) != was)
+        lyrics_offset_changed();
+}
+
+void App::open_lyrics_keyboard(int64_t now)
+{
+    KbRequest r;
+    r.target = KbTarget::LyricsOffset;
+    r.kind = KbKind::Number;
+    r.title = "offset";
+    r.initial = lyr_field_.entry();
+    r.min = 1;
+    r.max = 6;
+    r.extras = "-";
+    r.unit = "ms";
+    r.validate = [](const std::string& s) {
+        int32_t v = 0;
+        return lyr_offset_parse(s, v) ? std::string() : std::string("-60000 to +60000 ms");
+    };
+    open_keyboard(std::move(r), now);
+}
+
+void App::np_under_sheet(int64_t now)
+{
+    if (over_ != Over::Sheet || !sheet_.lyrics || over_moving_ || phase_ != Phase::Np || !np_.stale(now))
+        return;
+    fonts_.begin_frame(-1);
+    Canvas c(layer_[0].surface());
+    render_page(PageId::Np, c, now, 0, true);
+    fonts_.begin_frame(kGlyphCap);
+    over_dirty_ = true;
+}
+
+void App::lyrics_offset_changed()
+{
+    if (lyrics_.track == kNone || lyrics_.pending)
+        return;
+    std::vector<LrcLine> was = std::move(lyrics_.lines);
+    lyrics_loaded();
+    bool same = was.size() == lyrics_.lines.size() &&
+                std::equal(was.begin(), was.end(), lyrics_.lines.begin(),
+                           [](const LrcLine& a, const LrcLine& b) { return a.text == b.text; });
+    if (same)
+        np_.lyrics_retimed();
+    else
+        np_.lyrics_changed();
 }
 
 #ifndef FD_ALSA
 void App::shot_lyrics(Lyrics l, bool mode)
 {
     l.track = player_ ? player_->track() : kNone;
+    l.src = std::move(l.lines);
     lyrics_ = std::move(l);
     lyrics_loaded();
     np_.lyrics_changed();
@@ -1669,12 +1791,12 @@ bool App::lyrics_read() const
 
 bool App::lyrics_timed() const
 {
-    return lyrics_read() && !lyrics_.lines.empty();
+    return lyrics_read() && lyrics_.timed;
 }
 
 bool App::lyrics_any() const
 {
-    return lyrics_read() && (!lyrics_.lines.empty() || !lyrics_.plain.empty());
+    return lyrics_read() && (lyrics_.timed || !lyrics_.plain.empty());
 }
 
 bool App::lyrics_hold() const
@@ -1871,7 +1993,7 @@ bool App::file_read(FileRead& fr)
     uint64_t id = lib && lyrics_.track < lib->tracks() ? lib->track(lyrics_.track).id : 0;
     if (lyrics_.path.empty() || fr.path != lyrics_.path || (fr.track && fr.track != id))
         return false;
-    lyrics_.lines = std::move(fr.lines);
+    lyrics_.src = std::move(fr.lines);
     lyrics_.plain = std::move(fr.plain);
     lyrics_.span = fr.span;
     lyrics_.pending = false;
@@ -2426,6 +2548,7 @@ void App::sys_event(const SysEvent& e, int64_t now)
                 player_->clear();
             if (marks_)
                 marks_->clear();
+            lyrics_offset_changed();
         }
         show_note(e.note, now);
         break;
@@ -3395,6 +3518,10 @@ std::vector<std::string> App::sheet_values() const
 std::vector<App::RowItem> App::row_group()
 {
     std::vector<RowItem> out;
+    if (sheet_.lyrics) {
+        out.push_back({SettingsPage::Key::None, EqField::Type, "OFFSET", lyr_field_.text()});
+        return out;
+    }
     if (sheet_.row) {
         for (const SettingsPage::Item& i : settings_.group(sheet_.row_key))
             out.push_back({i.key, EqField::Type, i.title, i.value, "", i.line, i.mixed});
@@ -3421,6 +3548,8 @@ std::vector<App::RowItem> App::row_group()
 
 int App::row_edit(const std::vector<RowItem>& items)
 {
+    if (sheet_.lyrics)
+        return lyr_field_.editing() && !items.empty() ? 0 : -1;
     EqPane* q = sheet_.band ? band_pane() : nullptr;
     const EqPane::ERow* f = q ? q->field() : nullptr;
     for (size_t i = 0; i < items.size(); i++) {
@@ -3521,6 +3650,10 @@ void App::row_tick(int64_t now)
 {
     if (!rows_open() || over_ != Over::Sheet || over_closing_)
         return;
+    if (sheet_.lyrics && !lyrics_sheet_ok()) {
+        close_row_sheet(false, now);
+        return;
+    }
     if (sheet_.band || sheet_.import || sheet_.choice) {
         EqPane* q = band_pane();
         if (!q || (sheet_.band && !q->has_band(sheet_.band_no))) {
@@ -3555,7 +3688,12 @@ void App::close_row_sheet(bool instant, int64_t now)
     EqPane* q = sheet_.band || sheet_.choice ? band_pane() : nullptr;
     if (q && (sheet_.choice ? q->end_pick(now) : q->end_field(now)))
         eq_changed(now);
-    sheet_.row = sheet_.band = sheet_.import = sheet_.type = sheet_.choice = sheet_.backups = false;
+    bool draft = sheet_.lyrics && lyr_field_.editing();
+    sheet_.row = sheet_.band = sheet_.import = sheet_.type = sheet_.choice = sheet_.backups = sheet_.lyrics = false;
+    if (draft) {
+        lyr_field_.drop();
+        lyrics_offset_changed();
+    }
     row_back_ = false;
     row_lp_ = -1;
     if (over_ != Over::Sheet)
@@ -3577,6 +3715,8 @@ EqPane* App::band_pane()
 
 bool App::row_field()
 {
+    if (sheet_.lyrics)
+        return lyr_field_.editing();
     if (sheet_.row)
         return settings_.field() != SettingsPage::Key::None;
     EqPane* q = sheet_.band && !sheet_.type ? band_pane() : nullptr;
@@ -3585,6 +3725,10 @@ bool App::row_field()
 
 void App::row_drop(int64_t now)
 {
+    if (sheet_.lyrics && lyr_field_.editing()) {
+        lyr_field_.drop();
+        lyrics_offset_changed();
+    }
     settings_.end_field();
     EqPane* q = sheet_.band ? band_pane() : nullptr;
     if (q && q->end_field(now))
@@ -3600,6 +3744,22 @@ void App::row_accept(int64_t now)
     }
     if (sheet_.choice) {
         choice_close(true, now);
+        return;
+    }
+    if (sheet_.lyrics) {
+        if (!lyrics_sheet_ok()) {
+            close_row_sheet(false, now);
+            return;
+        }
+        np_.touched(now);
+        if (!lyr_field_.editing()) {
+            lyr_field_.begin();
+        } else {
+            int32_t v = lyr_field_.value();
+            lyr_field_.commit();
+            set_lyric_offset(lyrics_.track, v, false, now);
+        }
+        row_tick(now);
         return;
     }
     EqPane* q = band_pane();
@@ -3650,7 +3810,9 @@ void App::row_step(int d, int64_t now)
         return;
     }
     if (row_field()) {
-        if (sheet_.row) {
+        if (sheet_.lyrics) {
+            lyrics_step(-d, false, now);
+        } else if (sheet_.row) {
             settings_.field_step(-d);
         } else if (EqPane* q = band_pane(); q && q->field_step(-d, false, now)) {
             eq_changed(now);
@@ -3661,11 +3823,13 @@ void App::row_step(int d, int64_t now)
     }
 }
 
-bool App::band_coarse() { return over_ == Over::Sheet && !over_moving_ && sheet_.band && row_field(); }
+bool App::field_coarse() { return over_ == Over::Sheet && !over_moving_ && (sheet_.band || sheet_.lyrics) && row_field(); }
 
 void App::row_coarse(int d, int64_t now)
 {
-    if (EqPane* q = band_pane(); q && q->field_step(d, true, now))
+    if (sheet_.lyrics)
+        lyrics_step(d, true, now);
+    else if (EqPane* q = band_pane(); q && q->field_step(d, true, now))
         eq_changed(now);
     row_tick(now);
 }
@@ -3674,7 +3838,9 @@ void App::row_tap(int i, int64_t now)
 {
     if (i == menu_.edit()) {
         int d = touch_x_ < tok::canvasW / 2 ? -1 : 1;
-        if (sheet_.row)
+        if (sheet_.lyrics)
+            lyrics_step(d, false, now);
+        else if (sheet_.row)
             settings_.field_step(d);
         else if (EqPane* q = band_pane(); q && q->field_step(d, false, now))
             eq_changed(now);
@@ -3694,6 +3860,8 @@ bool App::row_typed(int i) const
         i >= (int)row_items_.size() || row_items_[(size_t)i].line)
         return false;
     const RowItem& it = row_items_[(size_t)i];
+    if (sheet_.lyrics)
+        return true;
     if (sheet_.band)
         return it.field != EqField::Type;
     return it.key >= SettingsPage::Key::Year && it.key <= SettingsPage::Key::Minute;
@@ -3704,6 +3872,16 @@ void App::row_keyboard(int i, int64_t now)
     if (!row_typed(i))
         return;
     RowItem it = row_items_[(size_t)i];
+    if (sheet_.lyrics) {
+        uint64_t id = lyr_field_.id();
+        uint32_t index = lyrics_.track;
+        close_row_sheet(true, now);
+        row_return_ = {3};
+        row_return_.track = id;
+        row_return_.index = index;
+        open_lyrics_keyboard(now);
+        return;
+    }
     if (sheet_.row) {
         close_row_sheet(true, now);
         row_return_ = {1, it.key};
@@ -4791,6 +4969,15 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
             if (q && q->output() == eq_value_out_ && eq_parse(f, eq_value_.kind == EqPane::ERow::Preamp, text, v) &&
                 q->apply(eq_value_, v, now))
                 eq_changed(now);
+        }
+        if (target == KbTarget::LyricsOffset && edited) {
+            std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+            int32_t v = 0;
+            uint32_t i = row_return_.index;
+            if (lib && (i >= lib->tracks() || lib->track(i).id != row_return_.track))
+                i = link_tracks(*lib, {row_return_.track})[0];
+            if (lyr_offset_parse(text, v) && lib && i < lib->tracks())
+                set_lyric_offset(i, v, false, now);
         }
         if (target == KbTarget::ClockField && settings_value_ != SettingsPage::Key::None) {
             settings_.clock_typed(settings_value_, atoi(text.c_str()));
@@ -5944,7 +6131,7 @@ void App::vol_key(const Event& e, int64_t now)
 
 bool App::tab_tap(int up, int pivot, int64_t at, int64_t now)
 {
-    if (band_coarse()) {
+    if (field_coarse()) {
         row_coarse(up, now);
         return true;
     }
@@ -5993,7 +6180,7 @@ bool App::nav_event(Event& e, int64_t now)
         int v = e.kind == Ev::VolDown;
         if (!e.nav)
             return vol_tab_[v];
-        vol_tab_[v] = board::kHasNav && (tab_context() || band_coarse());
+        vol_tab_[v] = board::kHasNav && (tab_context() || field_coarse());
         vol_held_[v] = false;
         return vol_tab_[v];
     }
@@ -6181,7 +6368,7 @@ void App::handle(Event e, int64_t now)
         eq_changed(now);
         return;
     }
-    if (step && band_coarse()) {
+    if (step && field_coarse()) {
         row_coarse(e.kind == Ev::Next ? 1 : -1, now);
         return;
     }
@@ -6313,6 +6500,9 @@ void App::handle(Event e, int64_t now)
             break;
         case NowPlaying::Act::Favorite:
             toggle_favorite(now);
+            break;
+        case NowPlaying::Act::LyricsSheet:
+            open_lyrics_sheet(now);
             break;
         case NowPlaying::Act::None:
             break;
@@ -6778,6 +6968,11 @@ void App::tick(int64_t now)
         if (rescan_)
             rescan_();
     }
+    if (lyr_save_at_ >= 0 && now >= lyr_save_at_) {
+        lyr_save_at_ = -1;
+        if (marks_)
+            marks_->flush();
+    }
     if (over_ == Over::PullDown) {
         PullDown::Info i = pulldown_info(now);
         if (!(i == pull_.info())) {
@@ -6973,6 +7168,7 @@ int64_t App::wake_at() const
         take(std::max(stall_at_ + kBtStallMs, stall_last_ >= 0 ? stall_last_ + kBtStallGapMs : 0));
     take(eqs_.due());
     take(rescan_at_);
+    take(lyr_save_at_);
     if (!deletes_.empty())
         take(now_ + 50);
     if (eqs_.listing() || eqs_.renaming() || eqs_.exporting() || backup_seq_)
@@ -7036,7 +7232,7 @@ int64_t App::wake_at() const
         take(kbd_.wake_at());
         take(toast_.wake_at(now_));
     }
-    if (phase_ == Phase::Np && over_ == Over::None)
+    if (phase_ == Phase::Np && (over_ == Over::None || (over_ == Over::Sheet && sheet_.lyrics)))
         take(np_.wake_at(pos_seen_, pos_seen_at_, now_));
     if (phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np)
         take(toast_.wake_at(now_));
@@ -7648,7 +7844,8 @@ bool App::animating() const
         (check_play_ && sys_ && !sys_->card_changing() && !sys_->card_run()))
         return true;
     if (over_ != Over::None)
-        return over_moving_ || over_dirty_ || menu_moving(now_);
+        return over_moving_ || over_dirty_ || menu_moving(now_) ||
+               (over_ == Over::Sheet && sheet_.lyrics && phase_ == Phase::Np && np_.animating(now_));
     if (lift_)
         return true;
     if (kbd_.active() && page_settled())
@@ -8258,7 +8455,9 @@ void App::apply_library(int64_t now)
     } else {
         album_.release(now);
     }
+    bool marks_load = false;
     if (pending_card_.gen && (pending_card_.dir != card_dir_ || pending_card_.adopted)) {
+        marks_load = true;
         card_dir_ = pending_card_.dir;
         if (marks_)
             marks_->attach_card(card_dir_);
@@ -8280,6 +8479,8 @@ void App::apply_library(int64_t now)
     tiles_.set_library(pending_);
     if (player_)
         player_->set_folders(hub_.folders());
+    if (marks_load && player_ && player_->track() == lyrics_.track)
+        lyrics_offset_changed();
     if (favs_)
         favs_->set_library(pending_);
     pled_.set_library(pending_);
@@ -8395,6 +8596,8 @@ void App::frame(int64_t now, Presenter& p)
             open_row_sheet(SettingsPage::Key::DateTime, r.key, now);
         if (r.kind == 2 && phase_ == Phase::Page)
             open_band_sheet(r.band, r.out, r.field, now);
+        if (r.kind == 3 && r.track && lyrics_id() == r.track)
+            open_lyrics_sheet(now);
     }
     if (!backup_ask_.empty() && over_ == Over::None && page_settled()) {
         backup_pick_ = std::move(backup_ask_);
@@ -8448,6 +8651,7 @@ void App::frame(int64_t now, Presenter& p)
         lifting_ = false;
     }
     if (over_ != Over::None) {
+        np_under_sheet(now);
         draw_overlay(now, p);
         return;
     }
@@ -9659,11 +9863,13 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
     uint32_t i = player_->track();
     if (lib && i < lib->tracks()) {
         s.track = lib->track(i).id;
-        LrcHave have = lrc_have(lyrics_.lines, lyrics_.plain);
+        LrcHave have = lyrics_.timed ? LrcHave::Synced : lrc_have({}, lyrics_.plain);
         if (lyrics_.track == i && !lyrics_.pending && !lyrics_.unread)
             s.lyrics = (int)have;
         if (s.lyrics > (int)LrcHave::None)
             s.lyrics_crc = lyrics_.crc;
+        if (s.lyrics >= 0 && !lyrics_.src.empty())
+            s.lyrics_offset = lyrics_.offset_ms;
         if (favs_ && favs_->ready() && link_card_mounted())
             s.favorite = favs_->has(i) ? 1 : 0;
     }
@@ -9743,6 +9949,8 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
         w.flag(t::lyrics, s.lyrics == (int)LrcHave::Synced).flag(t::lyricsPlain, s.lyrics == (int)LrcHave::Plain);
     if (s.lyrics > (int)LrcHave::None)
         w.u32(t::lyricsCrc, s.lyrics_crc);
+    if (s.lyrics_offset)
+        w.i32(t::lyricsOffsetMs, s.lyrics_offset);
     if (s.favorite >= 0)
         w.flag(t::favorite, s.favorite != 0);
     if (s.card >= 0)

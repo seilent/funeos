@@ -23,7 +23,7 @@ std::string format_time(int64_t ms);
 
 class NowPlaying {
 public:
-    enum class Act { None, Back, Queue, Favorite };
+    enum class Act { None, Back, Queue, Favorite, LyricsSheet };
 
     NowPlaying(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g) {}
     void set_player(Player* p) { player_ = p; }
@@ -51,6 +51,7 @@ public:
         return (bd_ || bd_old_) && bd_fade_at_ >= 0 && now - bd_fade_at_ < (tok::motion_backdropFade >> kFxBits);
     }
     Rect update(Canvas& c, int64_t now);
+    bool stale(int64_t now);
     bool animating(int64_t now) const;
     bool moving(int64_t now) const;
     int64_t wake_at(int64_t pos, int64_t seen_at, int64_t now) const;
@@ -104,6 +105,7 @@ public:
     }
     fx test_dim(int64_t now) const { return dim_at(now); }
     void lyrics_changed();
+    void lyrics_retimed();
     Scroll& plain_scroll() { return plain_scroll_; }
     pos64 plain_offset() const { return plain_scroll_.pos(); }
     int wraps() const { return wraps_; }

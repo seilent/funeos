@@ -65,6 +65,8 @@ int group_of(uint8_t type)
     case m::PHONE_LIST:
     case m::PHONE_ART:
         return proto::feature::phoneFiles;
+    case m::LYR_OFFSET:
+        return proto::feature::lyricsOffset;
     case m::LRC_PUT:
     case m::LRC_DEL:
         return proto::feature::lyrics;

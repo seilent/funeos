@@ -2814,6 +2814,47 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at += 300;
         }
         end = at + num(1, 1000);
+    } else if (kind == "lyoff") {
+        std::string how = f.size() > 2 ? f[2] : "sheet";
+        int at = now_playing(1, 3) + 1000;
+        acts.push_back({at, [&player](int) { player.seek_ms(5000); }});
+        acts.push_back({at + 100, [&app](int) { app.shot_lyrics(shot_lyric("short"), true); }});
+        at += 1100;
+        fx tx = fx_int(120), ty = fx_int(150);
+        acts.push_back({at, [&app, tx, ty](int t) { app.event({Ev::TouchDown, t, tx, ty}, t); }});
+        acts.push_back({at + 50, [&app, tx, ty](int t) { app.event({Ev::TouchUp, t, tx, ty}, t); }});
+        at += 600;
+        auto steps = [&](int n, Ev k) {
+            key(at, Ev::KnobSelect);
+            for (int i = 0; i < n; i++)
+                key(at + 100 + i * 30, k);
+            at += 100 + n * 30 + 200;
+        };
+        if (how == "edit" || how == "kbd" || how == "refused" || how == "typed")
+            steps(5, Ev::KnobCcw);
+        else if (how == "minus")
+            steps(12, Ev::KnobCw);
+        else if (how == "plus")
+            steps(20, Ev::KnobCcw);
+        if (how == "plus" || how == "kbd" || how == "refused" || how == "typed") {
+            key(at, Ev::KnobSelect);
+            at += 600;
+        }
+        if (how == "plus")
+            acts.push_back({at, [&player](int) { player.seek_ms(7500); }});
+        if (how == "kbd" || how == "refused" || how == "typed") {
+            acts.push_back({at, [&app](int t) { app.shot_row_keyboard(t); }});
+            at += 800;
+        }
+        if (how == "refused" || how == "typed") {
+            for (int i = 0; i < 3; i++)
+                at = flick(at, Keyboard::Delete, KbDir::Tap, true);
+            at = flick(at, Keyboard::Minus, KbDir::Tap, true);
+            for (char c : std::string(how == "refused" ? "70000" : "1200"))
+                at = flick(at, c - '0', KbDir::Tap, true);
+            at = flick(at, Keyboard::Done, KbDir::Tap, true) + (how == "typed" ? 1600 : 200);
+        }
+        end = at + num(1, 1000);
     } else if (kind == "lystick") {
         std::string how = f.size() > 2 ? f[2] : "next-none";
         const int ev = 4000;
@@ -4611,6 +4652,7 @@ int main(int argc, char** argv)
         library.stop();
         prefs.flush();
         app.eq_store().flush();
+        marks.flush();
 #ifdef FD_BOARD_V1
         if (svc)
             svc->shutdown(1000);
@@ -5160,6 +5202,7 @@ int main(int argc, char** argv)
         library.stop();
         prefs.flush();
         app.eq_store().flush();
+        marks.flush();
         persist.stop();
     }
 #ifdef FD_BOARD_V1

@@ -443,6 +443,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         return art_get(*p, c, now);
     if (c.type == m::LYR_GET)
         return lyr_get(*p, c, now);
+    if (c.type == m::LYR_OFFSET)
+        return lyr_offset(*p, c, now);
     if (c.type >= m::UPD_BEGIN && c.type <= m::UPD_ABORT)
         return update(*p, c, now);
     if (library(*p, c, now))
@@ -1103,7 +1105,8 @@ uint64_t link_features(bool art)
                  1ull << f::queueAdd | 1ull << f::liveRows;
     if (art)
         m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock |
-             1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin | 1ull << f::updSig;
+             1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin | 1ull << f::updSig |
+             1ull << f::lyricsOffset;
     return m;
 }
 

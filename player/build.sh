@@ -465,7 +465,7 @@ build_mips() {
     toolchain
     local bin=$cache/$tc_name/bin
     audio mips
-    dbus_for "$bt_out/sysroot"
+    dbus_for "$bt_out/sysroot/usr"
     compile "$bin/mipsel-linux-g++" "$out/mips" "-Wl,-T,$here/audio/src/rt.ld -Wl,-Map,$out/mips/funeos.map" \
         -march=mips32r2 -static -DFD_ALSA -ffile-prefix-map="$repo"=. -ffile-prefix-map="$cache"=cache "${dbus_inc[@]}"
     python3 "$here/audio/tests/rtcheck.py" "$aout/mips/rt-probe.map" "$out/mips/funeos.map"

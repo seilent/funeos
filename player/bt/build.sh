@@ -105,8 +105,8 @@ unpack() {
 env_for() {
     local opt="$1 $arch"
     export CC=$H-gcc CXX=$H-g++ AR=$H-ar RANLIB=$H-ranlib STRIP=$H-strip NM=$H-nm
-    export CFLAGS="$opt -I$P/include" CXXFLAGS="$opt -I$P/include" CPPFLAGS="-I$P/include"
-    export LDFLAGS="-L$P/lib -Wl,--gc-sections"
+    export CFLAGS="$opt -I$P/usr/include" CXXFLAGS="$opt -I$P/usr/include" CPPFLAGS="-I$P/usr/include"
+    export LDFLAGS="-L$P/usr/lib -Wl,--gc-sections"
     cat > "$B/cross-$1.ini" <<EOF
 [binaries]
 c = '$T/bin/$H-gcc'
@@ -115,12 +115,13 @@ ar = '$T/bin/$H-ar'
 strip = '$T/bin/$H-strip'
 pkg-config = 'pkg-config'
 [built-in options]
-c_args = ['$1', '-march=mips32r2', '-ffunction-sections', '-fdata-sections', '-ffile-prefix-map=$root=.', '-ffile-prefix-map=$cache=cache', '-I$P/include']
-c_link_args = ['-L$P/lib', '-Wl,--gc-sections', '-static']
+c_args = ['$1', '-march=mips32r2', '-ffunction-sections', '-fdata-sections', '-ffile-prefix-map=$root=.', '-ffile-prefix-map=$cache=cache', '-I$P/usr/include']
+c_link_args = ['-L$P/usr/lib', '-Wl,--gc-sections', '-static']
 default_library = 'static'
 prefer_static = true
 [properties]
-pkg_config_libdir = '$P/lib/pkgconfig:$P/share/pkgconfig'
+pkg_config_libdir = '$P/usr/lib/pkgconfig:$P/usr/share/pkgconfig'
+sys_root = '$P'
 [host_machine]
 system = 'linux'
 cpu_family = 'mips'
@@ -130,7 +131,7 @@ EOF
     cross=$B/cross-$1.ini
 }
 
-ac=(--host=$H --prefix="$P" --enable-static --disable-shared)
+ac=(--host=$H --prefix=/usr --enable-static --disable-shared)
 
 st_zlib() {
     env_for $fast
@@ -138,9 +139,9 @@ st_zlib() {
     rm -rf "$B/zlib"
     cp -a "$S/zlib-1.3.1" "$B/zlib"
     cd "$B/zlib"
-    CHOST=$H ./configure --static --prefix="$P"
+    CHOST=$H ./configure --static --prefix=/usr
     make -j"$J"
-    make install
+    make install DESTDIR="$P"
 }
 
 st_pcre2() {
@@ -150,7 +151,7 @@ st_pcre2() {
     "$S/pcre2-10.49/configure" "${ac[@]}" --disable-pcre2grep-libz --disable-pcre2grep-libbz2 \
         --disable-pcre2test-libreadline
     make -j"$J"
-    make install
+    make install DESTDIR="$P"
 }
 
 st_libffi() {
@@ -159,20 +160,21 @@ st_libffi() {
     rm -rf "$B/libffi" && mkdir -p "$B/libffi" && cd "$B/libffi"
     "$S/libffi-3.8.0/configure" "${ac[@]}" --disable-docs --disable-multi-os-directory
     make -j"$J"
-    make install
+    make install DESTDIR="$P"
 }
 
 st_glib() {
     env_for $small
     unpack glib-2.88.4.tar.xz glib-2.88.4
     rm -rf "$B/glib"
-    meson setup "$B/glib" "$S/glib-2.88.4" --cross-file "$cross" --prefix="$P" --libdir=lib --buildtype=plain \
+    meson setup "$B/glib" "$S/glib-2.88.4" --cross-file "$cross" --prefix=/usr --libdir=lib --sysconfdir=/etc \
+        --localstatedir=/var --buildtype=plain \
         -Dselinux=disabled -Dxattr=false -Dlibmount=disabled -Dman-pages=disabled -Ddtrace=disabled \
         -Dsystemtap=disabled -Dsysprof=disabled -Ddocumentation=false -Dtests=false -Dinstalled_tests=false \
         -Dnls=disabled -Dlibelf=disabled -Dintrospection=disabled -Dglib_debug=disabled -Dglib_assert=false \
         -Dglib_checks=false --wrap-mode=nofallback
     ninja -C "$B/glib"
-    ninja -C "$B/glib" install
+    DESTDIR=$P ninja -C "$B/glib" install
 }
 
 st_expat() {
@@ -181,7 +183,7 @@ st_expat() {
     rm -rf "$B/expat" && mkdir -p "$B/expat" && cd "$B/expat"
     "$S/expat-2.9.0/configure" "${ac[@]}" --without-docbook --without-examples --without-tests
     make -j"$J"
-    make install
+    make install DESTDIR="$P"
 }
 
 dbus_opts=(-Dmodular_tests=disabled -Dinstalled_tests=false -Dsystemd=disabled -Dselinux=disabled
@@ -193,24 +195,25 @@ st_dbus() {
     env_for $small
     unpack dbus-1.16.2.tar.xz dbus-1.16.2
     rm -rf "$B/dbus"
-    meson setup "$B/dbus" "$S/dbus-1.16.2" --cross-file "$cross" --prefix="$P" --libdir=lib --buildtype=plain \
+    meson setup "$B/dbus" "$S/dbus-1.16.2" --cross-file "$cross" --prefix=/usr --libdir=lib --buildtype=plain \
         --localstatedir=/var --sysconfdir=/etc -Dmessage_bus=true -Dtools=true "${dbus_opts[@]}"
     ninja -C "$B/dbus"
     rm -rf "$out/stage/dbus"
     DESTDIR=$out/stage/dbus ninja -C "$B/dbus" install
-    cp -a "$out/stage/dbus$P/." "$P/"
+    mkdir -p "$P/usr"
+    cp -a "$out/stage/dbus/usr/." "$P/usr/"
 }
 
 st_ncurses() {
     env_for $fast
     unpack ncurses-6.6.tar.gz ncurses-6.6
     rm -rf "$B/ncurses" && mkdir -p "$B/ncurses" && cd "$B/ncurses"
-    "$S/ncurses-6.6/configure" --host=$H --prefix="$P" --without-shared --without-cxx --without-cxx-binding \
+    "$S/ncurses-6.6/configure" --host=$H --prefix=/usr --without-shared --without-cxx --without-cxx-binding \
         --without-ada --without-progs --without-tests --without-manpages --disable-db-install \
         --with-fallbacks=linux,vt100,xterm --without-debug --enable-pc-files \
-        --with-pkg-config-libdir="$P/lib/pkgconfig" --disable-stripping
+        --with-pkg-config-libdir=/usr/lib/pkgconfig --disable-stripping
     make -j"$J"
-    make install
+    make install DESTDIR="$P"
 }
 
 st_readline() {
@@ -219,10 +222,10 @@ st_readline() {
     rm -rf "$B/readline" && mkdir -p "$B/readline" && cd "$B/readline"
     bash_cv_wcwidth_broken=no "$S/readline-8.3/configure" "${ac[@]}" --with-curses
     make -j"$J"
-    make install-static install-headers
-    mkdir -p "$P/lib/pkgconfig"
-    cat > "$P/lib/pkgconfig/readline.pc" <<EOF
-prefix=$P
+    make install-static install-headers DESTDIR="$P"
+    mkdir -p "$P/usr/lib/pkgconfig"
+    cat > "$P/usr/lib/pkgconfig/readline.pc" <<EOF
+prefix=/usr
 libdir=\${prefix}/lib
 includedir=\${prefix}/include
 Name: readline
@@ -239,19 +242,19 @@ st_sbc() {
     rm -rf "$B/sbc" && mkdir -p "$B/sbc" && cd "$B/sbc"
     "$S/sbc-2.2/configure" "${ac[@]}" --disable-tools --disable-tester
     make -j"$J"
-    make install
+    make install DESTDIR="$P"
 }
 
 fdk_build() {
-    local type=$1 dir=$2 prefix=$3
+    local type=$1 dir=$2 dest=$3
     unpack src/fdk-aac-2.0.3.tar.gz fdk-aac-2.0.3
     rm -rf "$dir" && mkdir -p "$dir" && cd "$dir"
     cmake "$S/fdk-aac-2.0.3" -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=mips -DCMAKE_C_COMPILER="$CC" \
-        -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
+        -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib \
         -DBUILD_SHARED_LIBS=OFF -DBUILD_PROGRAMS=OFF -DCMAKE_BUILD_TYPE="$type" -DCMAKE_C_FLAGS="$arch" \
         -DCMAKE_CXX_FLAGS="$arch"
     make -j"$J"
-    make install
+    make install DESTDIR="$dest"
 }
 
 st_fdk() {
@@ -261,7 +264,8 @@ st_fdk() {
         rm -rf "$out/fdk-$t"
         fdk_build "$t" "$B/fdk-$t" "$out/fdk-$t"
     done
-    cp -a "$out/fdk-$fdk_type/." "$P/"
+    mkdir -p "$P/usr"
+    cp -a "$out/fdk-$fdk_type/usr/." "$P/usr/"
 }
 
 st_aptx() {
@@ -271,10 +275,10 @@ st_aptx() {
     cp -a "$S/libopenaptx-0.2.1" "$B/aptx"
     cd "$B/aptx"
     make CC="$CC" AR="$AR" CFLAGS="$CFLAGS" ANAME=libopenaptx.a libopenaptx.a
-    install -D -m 644 libopenaptx.a "$P/lib/libopenaptx.a"
-    install -D -m 644 openaptx.h "$P/include/openaptx.h"
-    cat > "$P/lib/pkgconfig/libopenaptx.pc" <<EOF
-prefix=$P
+    install -D -m 644 libopenaptx.a "$P/usr/lib/libopenaptx.a"
+    install -D -m 644 openaptx.h "$P/usr/include/openaptx.h"
+    cat > "$P/usr/lib/pkgconfig/libopenaptx.pc" <<EOF
+prefix=/usr
 libdir=\${prefix}/lib
 includedir=\${prefix}/include
 Name: libopenaptx
@@ -292,10 +296,10 @@ st_ldac() {
     sed -i "s/ SHARED$/ STATIC/" "$S/ldacBT/CMakeLists.txt"
     rm -rf "$B/ldac" && mkdir -p "$B/ldac" && cd "$B/ldac"
     cmake "$S/ldacBT" -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=mips -DCMAKE_C_COMPILER="$CC" \
-        -DCMAKE_INSTALL_PREFIX="$P" -DCMAKE_INSTALL_LIBDIR=lib -DLDAC_SOFT_FLOAT=ON -DINSTALL_LIBDIR="$P/lib" \
+        -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=lib -DLDAC_SOFT_FLOAT=ON \
         -DBUILD_SHARED_LIBS=OFF -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS="$fast $arch"
     make -j"$J"
-    make install
+    make install DESTDIR="$P"
 }
 
 dec_lib() {
@@ -329,10 +333,10 @@ enc_lib() {
 st_ldacdec() {
     env_for $fast
     dec_lib "$CC" "$H-" "$B/ldacdec" $fast $arch
-    install -D -m 644 "$B/ldacdec/libldacBT_dec.a" "$P/lib/libldacBT_dec.a"
-    install -D -m 644 "$here/ldacdec.h" "$P/include/ldac/ldacdec.h"
-    cat > "$P/lib/pkgconfig/ldacBT-dec.pc" <<EOF
-prefix=$P
+    install -D -m 644 "$B/ldacdec/libldacBT_dec.a" "$P/usr/lib/libldacBT_dec.a"
+    install -D -m 644 "$here/ldacdec.h" "$P/usr/include/ldac/ldacdec.h"
+    cat > "$P/usr/lib/pkgconfig/ldacBT-dec.pc" <<EOF
+prefix=/usr
 libdir=\${prefix}/lib
 includedir=\${prefix}/include/ldac
 Name: ldacBT-dec
@@ -350,7 +354,7 @@ st_alsa() {
     "$S/alsa-lib-1.2.16.1/configure" "${ac[@]}" --disable-python --disable-topology --disable-ucm --disable-alisp \
         --disable-old-symbols --without-debug --with-versioned=no
     make -j"$J"
-    make install
+    make install DESTDIR="$P"
 }
 
 st_bluez() {
@@ -370,10 +374,10 @@ st_bluez() {
     rm -f src/bluetoothd
     make src/bluetoothd LDFLAGS="$LDFLAGS -all-static -Wl,-Map,$out/map/bluetoothd.map"
     make install DESTDIR="$out/stage/bluez"
-    rm -rf "$P/include/bluetooth"
-    cp -r "$out/stage/bluez/usr/include/bluetooth" "$P/include/"
-    cp "$out/stage/bluez/usr/lib/libbluetooth.a" "$P/lib/"
-    sed "s|^prefix=.*|prefix=$P|" "$out/stage/bluez/usr/lib/pkgconfig/bluez.pc" > "$P/lib/pkgconfig/bluez.pc"
+    rm -rf "$P/usr/include/bluetooth"
+    cp -r "$out/stage/bluez/usr/include/bluetooth" "$P/usr/include/"
+    cp "$out/stage/bluez/usr/lib/libbluetooth.a" "$P/usr/lib/"
+    cp "$out/stage/bluez/usr/lib/pkgconfig/bluez.pc" "$P/usr/lib/pkgconfig/bluez.pc"
 }
 
 st_bluealsa() {
@@ -404,7 +408,7 @@ s/ffb_init_uint8_t(&bt, t->mtu_read)/ffb_init_uint8_t(\&bt, t->mtu_read + 1026)/
         --localstatedir=/data/funeos/bt --enable-static --disable-shared --enable-aac --enable-aptx \
         --enable-aptx-hd --with-libopenaptx --enable-ldac --disable-manpages --disable-test \
         --with-dbusconfdir=/etc/funeos-bt/system.d --with-alsaplugindir=/usr/lib/alsa-lib \
-        --with-alsaconfdir=/usr/share/alsa/alsa.conf.d GDBUS_CODEGEN="$P/bin/gdbus-codegen"
+        --with-alsaconfdir=/usr/share/alsa/alsa.conf.d GDBUS_CODEGEN="$P/usr/bin/gdbus-codegen"
     make -j"$J" LDFLAGS="$LDFLAGS -all-static"
     mkdir -p "$out/map"
     rm -f src/bluealsad
@@ -422,9 +426,9 @@ st_host() {
     (cd "$B/host-expat" && env -u CC -u CFLAGS -u CPPFLAGS -u LDFLAGS "$S/expat-2.9.0/configure" --prefix="$h" \
         --enable-static --disable-shared --without-docbook --without-examples --without-tests &&
         env -u CFLAGS make -j"$J" && make install)
-    env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS PKG_CONFIG_LIBDIR="$h/lib/pkgconfig" \
-        meson setup "$B/host-dbus" "$S/dbus-1.16.2" --prefix="$h" --libdir=lib --buildtype=plain \
-        -Dc_args=-O2 -Ddefault_library=static -Dmessage_bus=true -Dtools=true "${dbus_opts[@]}"
+    env -u CC -u CXX -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS -u PKG_CONFIG_SYSROOT_DIR \
+        PKG_CONFIG_LIBDIR="$h/lib/pkgconfig" meson setup "$B/host-dbus" "$S/dbus-1.16.2" --prefix="$h" --libdir=lib \
+        --buildtype=plain -Dc_args=-O2 -Ddefault_library=static -Dmessage_bus=true -Dtools=true "${dbus_opts[@]}"
     ninja -C "$B/host-dbus"
     rm -rf "$out/stage/host-dbus"
     DESTDIR=$out/stage/host-dbus ninja -C "$B/host-dbus" install
@@ -487,27 +491,28 @@ stage() {
     [[ -f $out/stamp/$s && $(cat "$out/stamp/$s") == "$k" ]] && return 0
     echo "bt/build.sh: $s"
     rm -f "$out/stamp/$s"
-    (export PATH="$T/bin:$out/hostbin:$PATH" PKG_CONFIG_LIBDIR="$P/lib/pkgconfig:$P/share/pkgconfig"
-        PKG_CONFIG="pkg-config --static"
+    (export PATH="$T/bin:$out/hostbin:$PATH" PKG_CONFIG_LIBDIR="$P/usr/lib/pkgconfig:$P/usr/share/pkgconfig" \
+            PKG_CONFIG_SYSROOT_DIR="$P" BR_COMPILER_PARANOID_UNSAFE_PATH=1
         unset PKG_CONFIG_PATH
-        "st_$s") > "$out/log/$s.log" 2>&1 || { tail -n 30 "$out/log/$s.log" >&2; echo "bt/build.sh: $s failed" >&2; exit 1; }
+        "st_$s" && find "$P" -name '*.la' -delete) > "$out/log/$s.log" 2>&1 ||
+        { tail -n 30 "$out/log/$s.log" >&2; echo "bt/build.sh: $s failed" >&2; exit 1; }
     echo "$k" > "$out/stamp/$s"
 }
 
 tools() {
-    local cc=$T/bin/$H-gcc cxx=$T/bin/$H-g++ dbusinc=(-I"$P/include/dbus-1.0" -I"$P/lib/dbus-1.0/include") t cu
+    local cc=$T/bin/$H-gcc cxx=$T/bin/$H-g++ dbusinc=(-I"$P/usr/include/dbus-1.0" -I"$P/usr/lib/dbus-1.0/include") t cu
     mkdir -p "$out/sd"
     "$cc" $fast $arch -static -Wall -Wextra "${dbusinc[@]}" -o "$out/sd/bt-fdprobe" "$here/tools/fdprobe.c" \
-        -L"$P/lib" -ldbus-1 -Wl,--gc-sections
+        -L"$P/usr/lib" -ldbus-1 -Wl,--gc-sections
     for t in Release MinSizeRel; do
-        "$cc" $fast $arch -Wall -Wextra -isystem "$out/fdk-$t/include" -c -o "$out/tmp/aacbench-$t.o" "$here/tools/aacbench.c"
-        "$cxx" $arch -static -o "$out/sd/bt-aacbench-$t" "$out/tmp/aacbench-$t.o" -L"$out/fdk-$t/lib" -lfdk-aac \
+        "$cc" $fast $arch -Wall -Wextra -isystem "$out/fdk-$t/usr/include" -c -o "$out/tmp/aacbench-$t.o" "$here/tools/aacbench.c"
+        "$cxx" $arch -static -o "$out/sd/bt-aacbench-$t" "$out/tmp/aacbench-$t.o" -L"$out/fdk-$t/usr/lib" -lfdk-aac \
             -Wl,--gc-sections
     done
     cu=$(awk '$1 == "#define" && $2 == "LDACBT_ERR_DEC_CONFIG_UPDATED" {print $3}' "$V/inc/ldacBT.h")
-    "$cc" $fast $arch -static -Wall -Wextra -I"$P/include/ldac" -DLDACBT_ERR_DEC_CONFIG_UPDATED="$cu" \
+    "$cc" $fast $arch -static -Wall -Wextra -I"$P/usr/include/ldac" -DLDACBT_ERR_DEC_CONFIG_UPDATED="$cu" \
         -o "$out/sd/bt-ldacrt" "$here/tools/ldacrt.c" \
-        -L"$P/lib" -lldacBT_dec -lldacBT_enc -lm -Wl,--gc-sections
+        -L"$P/usr/lib" -lldacBT_dec -lldacBT_enc -lm -Wl,--gc-sections
     "$T/bin/$H-strip" "$out/sd/bt-fdprobe" "$out/sd"/bt-aacbench-* "$out/sd/bt-ldacrt"
     cc -O2 -Wall -Wextra -I"$out/host/include/dbus-1.0" -I"$out/host/lib/dbus-1.0/include" \
         -o "$out/host/bt-fdprobe" "$here/tools/fdprobe.c" -L"$out/host/lib" -ldbus-1 -lpthread
@@ -524,7 +529,7 @@ collect() {
     done
     "$st" -o "$sd/bluealsactl" "$out/stage/bluealsa/usr/bin/bluealsactl"
     for f in dbus-daemon dbus-send dbus-monitor; do
-        "$st" -o "$sd/$f" "$P/bin/$f"
+        "$st" -o "$sd/$f" "$P/usr/bin/$f"
     done
     local lic=$out/licenses
     rm -rf "$lic"
@@ -559,6 +564,11 @@ collect() {
         { echo "bt/build.sh: bluealsad storage dir is not /data/funeos/bt/lib/bluealsa" >&2; exit 1; }
     strings "$bin/bluetoothd" | grep -x /data/funeos/bt/lib/bluetooth > /dev/null ||
         { echo "bt/build.sh: bluetoothd storage dir is not /data/funeos/bt/lib/bluetooth" >&2; exit 1; }
+    strings "$bin/bluealsad" | grep -x /usr/lib/gio/modules > /dev/null &&
+        strings "$bin/bluealsad" | grep -x /var/lib/dbus/machine-id > /dev/null ||
+        { echo "bt/build.sh: bluealsad gio paths are not under /usr and /var" >&2; exit 1; }
+    strings "$sd/bluetoothctl" | grep -x /usr/share/terminfo > /dev/null ||
+        { echo "bt/build.sh: bluetoothctl terminfo dir is not /usr/share/terminfo" >&2; exit 1; }
 }
 
 repro() {
@@ -569,7 +579,7 @@ repro() {
         bad=$(strings -n 6 "$f" | grep -E '^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ 0-9][0-9] [0-9]{4}$|^[0-2][0-9]:[0-5][0-9]:[0-5][0-9]$' |
             grep -vxF -e "$day" -e "$clock" || true)
         [[ -z $bad ]] || { echo "bt/build.sh: $f has a build time: $bad" >&2; exit 1; }
-        ! strings -n 6 "$f" | grep -qF -e "$FUNEOS_BT_REAL" -e "$here" -e "$cache" ||
+        ! strings -n 6 "$f" | grep -F -e "$FUNEOS_BT_REAL" -e "$here" -e "$cache" -e "$root" -e "$P" > /dev/null ||
             { echo "bt/build.sh: $f has a build path" >&2; exit 1; }
     done
 }
@@ -600,9 +610,13 @@ all() {
         exit "$rc"
     fi
     deps
+    [[ -f $P/.usr ]] || rm -rf "${P:?}" "${out:?}/stamp"
     mkdir -p "$S" "$B" "$P" "$out/stamp" "$out/log" "$out/tmp" "$out/hostbin"
+    touch "$P/.usr"
     export TMPDIR=$out/tmp
-    ln -sf "$P/bin/gdbus-codegen" "$out/hostbin/gdbus-codegen"
+    rm -f "$out/hostbin/gdbus-codegen"
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$P/usr/bin/gdbus-codegen" > "$out/hostbin/gdbus-codegen"
+    chmod 755 "$out/hostbin/gdbus-codegen"
     local s
     for s in "${stages[@]}"; do
         stage "$s"

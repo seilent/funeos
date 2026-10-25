@@ -4376,6 +4376,13 @@ bool App::pressed_item() const
 
 void App::cancel_touch()
 {
+    take_touch();
+    swipe_.cancel();
+    pan_end(false, now_);
+}
+
+void App::take_touch()
+{
     qp_.cancel();
     jump_.cancel_touch();
     hub_.cancel_touch();
@@ -4406,8 +4413,6 @@ void App::cancel_touch()
     touch_item_ = -1;
     row_lp_ = -1;
     hdr_hold_at_ = -1;
-    swipe_.cancel();
-    pan_end(false, now_);
 }
 
 void App::hold_presses(int64_t now)
@@ -8855,25 +8860,36 @@ void App::swipe_watch(const Event& e, int64_t now)
             return;
         bool band = phase_ == Phase::Np && e.y >= tok::canvasH - tok::gesture_bottom;
         swipe_strip_ = phase_ == Phase::Np && strip_hit(e.y, now);
+        bool turn = phase_ == Phase::Home || (phase_ == Phase::Page && pivot_page(top()));
         if (nav_on() && (band || swipe_strip_))
             swipe_.arm_vertical(e.x, e.y, swipe_strip_);
         else
-            swipe_.arm(e.x, e.y, edge, band && !np_.lyrics_shown());
+            swipe_.arm(e.x, e.y, edge, band && !np_.lyrics_shown(), turn);
         swipe_phase_ = phase_;
         swipe_variant_ = np_.variant();
         swipe_qp_ = qp_front_;
         swipe_turns_ = turns_;
         swipe_x_ = e.x;
+        swipe_took_ = false;
         return;
     }
     if (!swipe_seen_)
         swipe_.cancel();
     if (e.kind == Ev::TouchMove) {
         if (swipe_.move(e.x, e.y)) {
+            if (swipe_.turned())
+                swipe_x_ = swipe_.origin_x();
             if (!swipe_ok() && !(swipe_.edge() != Gesture::Edge::None && edge_ok()))
                 swipe_.cancel();
-            else if (phase_ == Phase::Home && swipe_.state() == Gesture::State::Horizontal &&
+            else if (phase_ == Phase::Home && swipe_.state() == Gesture::State::Horizontal && !swipe_.turned() &&
                      (qp_front_ ? e.x < swipe_x_ : e.x > swipe_x_))
+                pan_begin(e.x, now);
+        }
+        if (swipe_.turned() && !swipe_took_ && swipe_can_act(swipe_.commit_at(e.x, e.y))) {
+            swipe_took_ = true;
+            swipe_.keep();
+            take_touch();
+            if (phase_ == Phase::Home)
                 pan_begin(e.x, now);
         }
         if (pan_drag_)
@@ -8896,6 +8912,56 @@ void App::swipe_watch(const Event& e, int64_t now)
         page_back(now);
     else if (ok && !swipe_bar_)
         swipe_act(s, now);
+}
+
+bool App::swipe_can_act(Swipe s) const
+{
+    if (s != Swipe::Left && s != Swipe::Right)
+        return false;
+    int d = s == Swipe::Left ? 1 : -1;
+    if (phase_ == Phase::Home)
+        return d > 0 ? qp_front_ : !qp_front_ && prefs().quickplay;
+    if (phase_ != Phase::Page || !pivot_page(top()))
+        return false;
+    int p = 0, n = 0;
+    switch (top()) {
+    case PageId::Hub:
+    case PageId::Search:
+        p = hub_at(top()).pivot();
+        n = hub_at(top()).pivots();
+        break;
+    case PageId::Artist:
+        p = artist_.pivot();
+        n = 2;
+        break;
+    case PageId::History:
+        p = history_.pivot();
+        n = 2;
+        break;
+    case PageId::Eq:
+        p = eq_.pivot();
+        n = kEqOutputs;
+        break;
+    case PageId::Bt:
+        p = bt_page_.pivot();
+        n = BtPage::Settings + 1;
+        break;
+    case PageId::UsbDac:
+        p = usb_dac_page_.pivot();
+        n = usb_dac_page_.pivots();
+        break;
+    case PageId::Settings:
+        p = settings_.pivot();
+        n = (int)SettingsPage::Pivot::Count;
+        break;
+    case PageId::Wifi:
+        p = wifi_page_.pivot();
+        n = WifiPage::Saved + 1;
+        break;
+    default:
+        return false;
+    }
+    return p + d >= 0 && p + d < n;
 }
 
 void App::swipe_act(Swipe s, int64_t now)

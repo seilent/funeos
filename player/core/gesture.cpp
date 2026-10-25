@@ -38,14 +38,15 @@ Swipe swipe_down_of(int64_t dx, int64_t dy)
     return Swipe::Down;
 }
 
-void Gesture::arm(fx x, fx y, Edge edge, bool bottom)
+void Gesture::arm(fx x, fx y, Edge edge, bool bottom, bool turn)
 {
     state_ = State::Pending;
     x0_ = x;
     y0_ = y;
     edge_ = edge;
     bottom_ = bottom;
-    vertical_ = down_ = false;
+    turn_ = turn;
+    vertical_ = down_ = turned_ = land_ = false;
 }
 
 void Gesture::arm_vertical(fx x, fx y, bool down)
@@ -57,10 +58,59 @@ void Gesture::arm_vertical(fx x, fx y, bool down)
 
 bool Gesture::move(fx x, fx y)
 {
+    if (state_ == State::Vertical && turn_)
+        return turn(x, y);
+    if (state_ == State::Horizontal && turned_ && turn_ &&
+        axis_of((int64_t)x - x0_, (int64_t)y - y0_) == Axis::Vertical) {
+        state_ = State::Vertical;
+        turned_ = false;
+        ax_ = px_ = x;
+        ay_ = py_ = y;
+        return false;
+    }
     if (state_ != State::Pending || touch_tap(x0_, y0_, x, y))
         return false;
     state_ = axis_of((int64_t)x - x0_, (int64_t)y - y0_) == Axis::Horizontal ? State::Horizontal : State::Vertical;
+    ax_ = px_ = x;
+    ay_ = py_ = y;
     return true;
+}
+
+bool Gesture::turn(fx x, fx y)
+{
+    if (land_) {
+        land_ = false;
+        int64_t on = (int64_t)x - lx_, was = (int64_t)lx_ - ax_;
+        if (on == 0 || (on < 0) != (was < 0)) {
+            ax_ = lx_;
+            ay_ = ly_;
+        }
+    } else if (!touch_tap(px_, py_, x, y) && axis_of((int64_t)x - ax_, (int64_t)y - ay_) == Axis::Horizontal) {
+        land_ = true;
+        lx_ = px_ = x;
+        ly_ = py_ = y;
+        return false;
+    }
+    px_ = x;
+    py_ = y;
+    if (axis_of((int64_t)x - ax_, (int64_t)y - ay_) == Axis::Vertical) {
+        ax_ = x;
+        ay_ = y;
+        return false;
+    }
+    if (touch_tap(ax_, ay_, x, y))
+        return false;
+    state_ = State::Horizontal;
+    x0_ = ax_;
+    y0_ = ay_;
+    edge_ = Edge::None;
+    turned_ = true;
+    return true;
+}
+
+Swipe Gesture::commit_at(fx x, fx y) const
+{
+    return state_ == State::Horizontal ? swipe_of((int64_t)x - x0_, (int64_t)y - y0_) : Swipe::None;
 }
 
 Swipe Gesture::up(fx x, fx y)

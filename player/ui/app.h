@@ -704,6 +704,7 @@ private:
     void seek_tick(int64_t now);
     bool pressed_item() const;
     void cancel_touch();
+    void take_touch();
     void hold_presses(int64_t now);
     void reset_presses();
     void select_edge(bool down, int64_t now);
@@ -848,6 +849,7 @@ private:
     void page_back(int64_t now);
     void swipe_watch(const Event& e, int64_t now);
     void swipe_act(Swipe s, int64_t now);
+    bool swipe_can_act(Swipe s) const;
     void refresh_bt_sub(int64_t now);
     void bt_scope_edge(int64_t now);
     void bt_want(bool page);
@@ -995,7 +997,7 @@ private:
     fx pd_x_ = 0, pd_y_ = 0;
     int64_t pd_at_ = 0;
     Gesture swipe_;
-    bool swipe_seen_ = false, swipe_watched_ = false, swipe_variant_ = false, swipe_qp_ = false;
+    bool swipe_seen_ = false, swipe_watched_ = false, swipe_variant_ = false, swipe_qp_ = false, swipe_took_ = false;
     Phase swipe_phase_ = Phase::Home;
     uint32_t turns_ = 0, swipe_turns_ = 0;
     Toast toast_;

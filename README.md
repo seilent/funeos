@@ -117,7 +117,7 @@ Touch, on every device:
 |---|---|
 | Tap | Select |
 | Swipe left or right on now playing | Next or previous track |
-| Swipe left or right on a page with pivots | Next or previous pivot |
+| Swipe left or right on a page with pivots | Next or previous pivot, also right after a scroll without lifting |
 | Tap on the active pivot label | Scroll to the top |
 | Swipe right on home | Quickplay. Swipe left to go back |
 | Swipe in from either side edge | Back |

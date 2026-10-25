@@ -23,6 +23,8 @@ namespace {
 
 int sys_ioctl(int fd, unsigned long req, void* arg) { return ioctl(fd, req, arg); }
 
+bool covers(Rect r) { return r.x0 <= 0 && r.y0 <= 0 && r.x1 >= kPortraitW && r.y1 >= kPortraitH; }
+
 void* sys_map(int fd, size_t len, uint64_t off)
 {
     void* p = mmap(nullptr, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, (off_t)off);
@@ -44,22 +46,69 @@ uint64_t ptr(T* p)
 
 constexpr size_t kDoneCap = 256;
 
+bool present_mode(const std::string& spec, PresentMode& mode, bool& kick)
+{
+    std::string m = spec;
+    kick = false;
+    size_t plus = m.find('+');
+    if (plus != std::string::npos) {
+        if (m.substr(plus + 1) != "kick") {
+            fprintf(stderr, "funeos: FD_PRESENT %s: want MODE or MODE+kick\n", spec.c_str());
+            return false;
+        }
+        kick = true;
+        m = m.substr(0, plus);
+    }
+    if (m == "direct")
+        mode = PresentMode::Direct;
+    else if (m == "copy")
+        mode = PresentMode::Copy;
+    else if (m == "warp")
+        mode = PresentMode::Warp;
+    else {
+        fprintf(stderr, "funeos: FD_PRESENT %s: mode is direct, copy or warp\n", spec.c_str());
+        return false;
+    }
+    return true;
 }
 
-void portrait_rows(const Surface& s, Rect p, uint32_t* dst, int line)
+}
+
+void PresenterT<X888, Rows>::open(PresentMode mode)
+{
+    mode_ = mode;
+    if (mode_ != PresentMode::Direct) {
+        back_buf_.assign((size_t)kPortraitW * kPortraitH, 0);
+        back_ = {back_buf_.data(), kPortraitW};
+    }
+    mem_fb_.assign((size_t)kPortraitW * kPortraitH, 0);
+    fb_ = {mem_fb_.data(), kPortraitW};
+}
+
+void PresenterT<X888, Rows>::copy_rows(Rect p)
 {
     p = p.intersect(kScreen);
-    size_t stride = (size_t)s.stride;
-    for (int bx = p.x0; bx < p.x1;) {
-        int be = std::min(p.x1, (bx & ~15) + 16);
-        for (int y = p.y0; y < p.y1; y++) {
-            const uint32_t* src = &s.at(be - 1, y);
-            uint32_t* d = dst + (size_t)y * line;
-            for (int x = bx; x < be; x++)
-                d[x] = src[(size_t)(be - 1 - x) * stride];
-        }
-        bx = be;
-    }
+    if (p.empty())
+        return;
+    for (int y = p.y0; y < p.y1; y++)
+        copy_px(fb_.row(y) + p.x0, back_.row(y) + p.x0, p.x1 - p.x0);
+}
+
+void PresenterT<X888, Rows>::present(Rect dirty)
+{
+    presents_++;
+    if (covers(dirty))
+        fulls_++;
+    if (mode_ != PresentMode::Direct)
+        copy_rows(dirty);
+}
+
+void PresenterT<X888, Rows>::present_warp()
+{
+    presents_++;
+    fulls_++;
+    if (mode_ == PresentMode::Copy)
+        copy_rows(kScreen);
 }
 
 DrmPresenter::~DrmPresenter()
@@ -70,8 +119,14 @@ DrmPresenter::~DrmPresenter()
 
 bool DrmPresenter::open(const std::string& spec, bool screen)
 {
-    if (!screen)
-        return mem_.open(spec, false);
+    if (!screen) {
+        PresentMode mode;
+        bool kick;
+        if (!present_mode(spec, mode, kick))
+            return false;
+        mem_.open(mode);
+        return true;
+    }
     int fd = ::open(kDrmCard, O_RDWR | O_CLOEXEC);
     if (fd < 0) {
         fprintf(stderr, "funeos: %s: %s\n", kDrmCard, strerror(errno));
@@ -91,11 +146,12 @@ bool DrmPresenter::drm_attach(const std::string& spec, int fd, DrmIoctl io, DrmM
     dio_ = io;
     dmap_ = map;
     own_drm_ = own;
-    if (!mem_.open(spec, false)) {
+    PresentMode mode;
+    if (!present_mode(spec, mode, kick_)) {
         drm_close();
         return false;
     }
-    kick_ = spec.size() > 5 && spec.compare(spec.size() - 5, 5, "+kick") == 0;
+    mem_.open(mode);
     if (!drm_setup() || !drm_start()) {
         drm_close();
         return false;
@@ -465,7 +521,9 @@ void DrmPresenter::drm_frame(Rect p)
     retry_ = false;
     lk.unlock();
     int64_t t0 = mono_ns();
-    portrait_rows(mem_.screen(), r, buf_[b].px, (int)(buf_[b].pitch / 4));
+    size_t line = buf_[b].pitch / 4;
+    for (int y = r.y0; y < r.y1; y++)
+        copy_px(buf_[b].px + (size_t)y * line + r.x0, mem_.screen().row(y) + r.x0, r.x1 - r.x0);
     int64_t t1 = mono_ns();
     lk.lock();
     convert_ns_ += t1 - t0;

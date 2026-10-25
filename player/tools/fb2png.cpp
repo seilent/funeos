@@ -12,9 +12,11 @@ namespace {
 struct Panel {
     const char* name;
     int w, h;
+    bool rows;
 };
 
-const Panel kPanels[] = {{"ap80", 360, 480}, {"v1", 240, 320}, {"r1", 480, 800}};
+const Panel kPanels[] = {
+    {"ap80", 360, 480, false}, {"v1", 240, 320, false}, {"r1", 480, 800, false}, {"a105", 720, 1280, true}};
 
 bool slurp(const char* path, std::vector<uint8_t>& out)
 {
@@ -35,7 +37,7 @@ bool slurp(const char* path, std::vector<uint8_t>& out)
 int main(int argc, char** argv)
 {
     if (argc != 4) {
-        fprintf(stderr, "usage: funeos-fb2png BOARD IN OUT (BOARD ap80, v1 or r1)\n");
+        fprintf(stderr, "usage: funeos-fb2png BOARD IN OUT (BOARD ap80, v1, r1 or a105)\n");
         return 2;
     }
     const Panel* p = nullptr;
@@ -43,7 +45,7 @@ int main(int argc, char** argv)
         if (!strcmp(k.name, argv[1]))
             p = &k;
     if (!p) {
-        fprintf(stderr, "funeos-fb2png: BOARD %s, want ap80, v1 or r1\n", argv[1]);
+        fprintf(stderr, "funeos-fb2png: BOARD %s, want ap80, v1, r1 or a105\n", argv[1]);
         return 2;
     }
     std::vector<uint8_t> raw;
@@ -56,14 +58,15 @@ int main(int argc, char** argv)
     if (raw.size() == n * 4) {
         std::vector<uint32_t> px(n);
         memcpy(px.data(), raw.data(), raw.size());
-        ok = write_png(argv[3], SurfaceT<X888, Rot>{px.data(), p->h, p->w, p->h});
+        ok = p->rows ? write_png(argv[3], SurfaceT<X888, Rows>{px.data(), p->w, p->w, p->h})
+                     : write_png(argv[3], SurfaceT<X888, Rot>{px.data(), p->h, p->w, p->h});
     } else if (raw.size() == n * 2) {
         std::vector<uint16_t> px(n);
         memcpy(px.data(), raw.data(), raw.size());
         ok = write_png(argv[3], SurfaceT<R565, Rows>{px.data(), p->w, p->w, p->h});
     } else {
-        fprintf(stderr, "funeos-fb2png: %s is %zu bytes, want %zu (X888 rotated) or %zu (RGB565 rows) for %s\n", argv[2],
-                raw.size(), n * 4, n * 2, p->name);
+        fprintf(stderr, "funeos-fb2png: %s is %zu bytes, want %zu (X888 %s) or %zu (RGB565 rows) for %s\n", argv[2],
+                raw.size(), n * 4, p->rows ? "rows" : "rotated", n * 2, p->name);
         return 1;
     }
     if (!ok) {

@@ -12498,9 +12498,10 @@ void App::np_dump(fx scale, int cx, int cy)
     if (np_bd_)
         ok = ok && put("backdrop.raw", np_bd_->surface().px, px * sizeof(*np_bd_->surface().px));
     char info[256];
-    int n = snprintf(info, sizeof info, "format=%s\nw=%d\nh=%d\nscale=%d\ncx=%d\ncy=%d\nbackdrop=%d\ndirection=%s\n",
-                     kPix16 ? "rgb565" : "x888", kPortraitW, kPortraitH, (int)scale, cx, cy, np_bd_ ? 1 : 0,
-                     phase_ == Phase::NpEnter ? "in" : "out");
+    int n = snprintf(info, sizeof info,
+                     "format=%s\nlayout=%s\nw=%d\nh=%d\nscale=%d\ncx=%d\ncy=%d\nbackdrop=%d\ndirection=%s\n",
+                     kPix16 ? "rgb565" : "x888", std::is_same_v<LiveL, Rot> ? "rot" : "rows", kPortraitW, kPortraitH,
+                     (int)scale, cx, cy, np_bd_ ? 1 : 0, phase_ == Phase::NpEnter ? "in" : "out");
     if (!ok || !put("info.txt", info, (size_t)n))
         fprintf(stderr, "funeos: np dump to %s failed\n", d.c_str());
 }

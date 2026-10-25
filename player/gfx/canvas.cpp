@@ -24,7 +24,7 @@ Rect Rect::intersect(const Rect& o) const
     return r;
 }
 
-#ifndef FD_PIX16
+#ifdef FD_ROT
 Rect mem_rect(Rect p) { return SurfaceT<X888, Rot>{}.mem_rect(p); }
 #endif
 

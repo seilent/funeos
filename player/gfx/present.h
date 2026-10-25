@@ -53,6 +53,7 @@ struct PaceFrame {
 
 template <class F, class L> class PresenterT;
 
+#ifdef FD_ROT
 template <> class PresenterT<X888, Rot> {
 public:
     using S = SurfaceT<X888, Rot>;
@@ -183,6 +184,8 @@ private:
     S back_;
     S fb_;
 };
+
+#endif
 
 template <> class PresenterT<R565, Rows> {
 public:
@@ -332,9 +335,48 @@ private:
 };
 
 #ifdef FD_BOARD_A105
+template <> class PresenterT<X888, Rows> {
+public:
+    using S = SurfaceT<X888, Rows>;
+
+    void open(PresentMode mode);
+    PresentMode mode() const { return mode_; }
+    int64_t show_at(int64_t now_ms, bool = true) const { return now_ms + show_lead_ms_; }
+    int period_ms() const { return 16; }
+    void set_show_lead(int ms) { show_lead_ms_ = ms; }
+
+    S draw_target() const { return mode_ == PresentMode::Direct ? fb_ : back_; }
+    S warp_target() const { return mode_ == PresentMode::Copy ? back_ : fb_; }
+    S screen() const { return fb_; }
+    S last() const { return {}; }
+    uint32_t frame_presents() const { return frame_presents_; }
+    uint32_t fulls() const { return fulls_; }
+
+    void present(Rect portrait_dirty);
+    void present_warp();
+    void flip()
+    {
+        frame_presents_ = presents_;
+        presents_ = 0;
+    }
+
+private:
+    void copy_rows(Rect portrait);
+
+    PresentMode mode_ = PresentMode::Copy;
+    std::vector<uint32_t> back_buf_;
+    std::vector<uint32_t> mem_fb_;
+    uint32_t presents_ = 0;
+    uint32_t frame_presents_ = 0;
+    uint32_t fulls_ = 0;
+    int show_lead_ms_ = 0;
+    S back_;
+    S fb_;
+};
+
 class DrmPresenter {
 public:
-    using S = SurfaceT<X888, Rot>;
+    using S = SurfaceT<X888, Rows>;
 
     ~DrmPresenter();
 
@@ -412,7 +454,7 @@ private:
     void drm_dpms(uint64_t v);
     void drm_close();
 
-    PresenterT<X888, Rot> mem_;
+    PresenterT<X888, Rows> mem_;
     bool kick_ = false;
     bool on_ = false;
     bool own_drm_ = false;

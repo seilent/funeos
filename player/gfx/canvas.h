@@ -12,7 +12,7 @@ namespace fd {
 constexpr int kPortraitW = board::kScreenW;
 constexpr int kPortraitH = board::kScreenH;
 constexpr int kMaxDim = std::max(kPortraitW, kPortraitH);
-#ifndef FD_PIX16
+#ifdef FD_ROT
 constexpr int kMemW = kPortraitH;
 constexpr int kMemH = kPortraitW;
 #endif
@@ -150,7 +150,7 @@ private:
     Rect clip_ = kScreen;
 };
 
-#ifndef FD_PIX16
+#ifdef FD_ROT
 Rect mem_rect(Rect portrait);
 #endif
 

@@ -10,6 +10,7 @@
 #include "a105.h"
 #else
 #include "ap80.h"
+#define FD_ROT 1
 #endif
 
 static_assert((fd::board::kJackKind == fd::board::JackKind::Switch) == (*fd::board::kJackSwitch != '\0'),

@@ -44,7 +44,7 @@ constexpr size_t kDoneCap = 256;
 
 uint16_t rgb565(uint32_t c) { return pack565(c); }
 
-#ifndef FD_PIX16
+#ifdef FD_ROT
 namespace {
 
 constexpr int64_t kTeDMax = 8700000;

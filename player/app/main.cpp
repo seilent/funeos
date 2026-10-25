@@ -2025,9 +2025,11 @@ std::string repair_gate(EmmcDev& disk, const DiskCheck& k)
 
 void setup_dump(Presenter& p, const std::string& run)
 {
-    std::vector<uint32_t> rows((size_t)kPortraitW * kPortraitH);
-    portrait_rows(p.screen(), kScreen, rows.data(), kPortraitW);
-    write_atomic(run + "/funeos.fb", rows.data(), rows.size() * 4, "", 0600);
+    Surface s = p.screen();
+    std::vector<Pix> rows((size_t)kPortraitW * kPortraitH);
+    for (int y = 0; y < kPortraitH; y++)
+        std::copy_n(s.row(y), kPortraitW, rows.data() + (size_t)y * kPortraitW);
+    write_atomic(run + "/funeos.fb", rows.data(), rows.size() * sizeof(Pix), "", 0600);
 }
 
 void setup_debug_log()
@@ -7520,14 +7522,8 @@ int main(int argc, char** argv)
                         Rect secret;
                         if (app.secret(secret))
                             Canvas(out).fill(secret, tok::color_black);
-#ifdef FD_BOARD_A105
-                        std::vector<uint32_t> rows((size_t)kPortraitW * kPortraitH);
-                        portrait_rows(out, kScreen, rows.data(), kPortraitW);
-                        write_atomic(dirs.run + "/funeos.fb", rows.data(), rows.size() * 4, "", 0600);
-#else
                         write_atomic(dirs.run + "/funeos.fb", copy.pix.data(), copy.pix.size() * sizeof(Pix), "",
                                      0600);
-#endif
                     } else if (si.ssi_signo == SIGHUP) {
 #if FD_NET
                         if (net)

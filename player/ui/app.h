@@ -415,6 +415,11 @@ public:
     }
     bool shot_pan_layers(bool front, int64_t now) { return pan_layers(front, now); }
     void shot_pan_frame(int64_t now, fx t, const Surface& dst) { pan_frame(now, t, dst); }
+    void shot_pan_project(int64_t now, fx t, const Surface& dst) { pan_frame_project(now, t, dst); }
+    fx shot_pan_peek(int64_t now) const
+    {
+        return fx_mul(peek_enter_.at(now), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
+    }
     void shot_pan_form(const PanForm& f)
     {
         pan_form_ = f;

@@ -48,7 +48,7 @@ bool load(const char* path, std::vector<uint32_t>& v)
     std::vector<uint32_t> rows(v.size());
     bool ok = fread(rows.data(), 4, rows.size(), f) == rows.size();
     fclose(f);
-    Surface s{v.data(), kMemW};
+    SurfaceT<X888, Rot> s{v.data(), kPortraitH};
     for (int y = 0; y < kPortraitH; y++)
         for (int x = 0; x < kPortraitW; x++)
             s.at(x, y) = rows[(size_t)y * kPortraitW + x] & 0xFFFFFF;
@@ -70,9 +70,14 @@ void bench(const char* name, const std::function<void()>& f)
     fflush(stdout);
 }
 
-void same(const char* name, const std::vector<uint32_t>& a, const std::vector<uint32_t>& b)
+template <class A, class B>
+void same(const char* name, const A& a, const B& b)
 {
-    printf("RESULT %-34s equal %s\n", name, a == b ? "yes" : "NO");
+    bool eq = true;
+    for (int y = 0; y < kPortraitH && eq; y++)
+        for (int x = 0; x < kPortraitW && eq; x++)
+            eq = a.at(x, y) == b.at(x, y);
+    printf("RESULT %-34s equal %s\n", name, eq ? "yes" : "NO");
 }
 
 Projection menu_at(fx t)
@@ -114,24 +119,24 @@ int main(int argc, char** argv)
         layer(qp, 30);
         printf("kernbench %dx%d, %d runs, layers: menu 85%% bg, qp 30%% bg\n", kPortraitW, kPortraitH, kRuns);
     }
-    Surface sm{menu.data(), kMemW}, sq{qp.data(), kMemW}, sa{a.data(), kMemW};
-    SurfaceT<X888, Rot> pm{menu.data(), kMemW}, pq{qp.data(), kMemW}, pb{b.data(), kMemW};
+    SurfaceT<X888, Rot> pm{menu.data(), kPortraitH}, pq{qp.data(), kPortraitH}, pb{b.data(), kPortraitH};
     std::vector<uint32_t> rm(n), rq(n), rb(n);
     for (int y = 0; y < kPortraitH; y++)
         for (int x = 0; x < kPortraitW; x++) {
-            rm[(size_t)y * kPortraitW + x] = sm.at(x, y);
-            rq[(size_t)y * kPortraitW + x] = sq.at(x, y);
+            rm[(size_t)y * kPortraitW + x] = pm.at(x, y);
+            rq[(size_t)y * kPortraitW + x] = pq.at(x, y);
         }
+    Surface sm{rm.data(), kPortraitW}, sq{rq.data(), kPortraitW}, sa{a.data(), kPortraitW};
     SurfaceT<X888, Rows> rpm{rm.data(), kPortraitW}, rpq{rq.data(), kPortraitW}, rpb{rb.data(), kPortraitW};
     Rect qpr{0, 0, px(tok::qpW), kPortraitH};
 
     Canvas ca(sa);
     bench("fill current", [&] { ca.fill(kScreen, bg); });
     bench("fill new", [&] { kern::fill(pb, kScreen, bg); });
-    same("fill", a, b);
+    same("fill", sa, pb);
     bench("blend current", [&] { ca.blend(kScreen, 0x405060, 100); });
     bench("blend new", [&] { kern::blend(pb, kScreen, 0x405060, 100); });
-    same("blend", a, b);
+    same("blend", sa, pb);
 
     for (int q : {1, 2, 3}) {
         fx t = kOne * q / 4;
@@ -165,19 +170,12 @@ int main(int argc, char** argv)
         bench(nm, [&] { frame_new(pq, pm, pb); });
         frame_old();
         frame_new(pq, pm, pb);
-        snprintf(nm, sizeof nm, "frame t%d/4 rot", q);
-        same(nm, a, b);
+        snprintf(nm, sizeof nm, "frame t%d/4 current = rot new", q);
+        same(nm, sa, pb);
         snprintf(nm, sizeof nm, "frame t%d/4 rows new", q);
         bench(nm, [&] { frame_new(rpq, rpm, rpb); });
-        bool eq = true;
-        for (int y = 0; y < kPortraitH && eq; y++)
-            for (int x = 0; x < kPortraitW; x++)
-                if (rb[(size_t)y * kPortraitW + x] != sa.at(x, y)) {
-                    eq = false;
-                    break;
-                }
-        snprintf(nm, sizeof nm, "frame t%d/4 rows", q);
-        printf("RESULT %-34s equal %s\n", nm, eq ? "yes" : "NO");
+        snprintf(nm, sizeof nm, "frame t%d/4 rows new = current", q);
+        same(nm, rpb, sa);
     }
     return 0;
 }

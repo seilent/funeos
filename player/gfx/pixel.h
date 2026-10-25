@@ -141,18 +141,22 @@ static_assert(kPix16, "FD_PIX16 is for the 16 bpp row boards");
 #else
 static_assert(!kPix16, "a 16 bpp row board defines FD_PIX16");
 #endif
+#ifdef FD_ROT
+static_assert(board::kFbRotated, "FD_ROT is for the rotated boards");
+#else
+static_assert(!board::kFbRotated, "a rotated board defines FD_ROT");
+#endif
+static_assert(board::kFbBpp == 16 || board::kFbBpp == 32, "the panel is 16 or 32 bpp");
+static_assert(!(board::kFbBpp == 16 && board::kFbRotated), "a 16 bpp board renders in rows");
 
-using LiveF = std::conditional_t<kPix16, R565, X888>;
-using LiveL = std::conditional_t<kPix16, Rows, Rot>;
+using LiveF = std::conditional_t<board::kFbBpp == 16, R565, X888>;
+using LiveL = std::conditional_t<board::kFbRotated, Rot, Rows>;
 using Surface = SurfaceT<LiveF, LiveL>;
 using Image = ImageT<LiveF, LiveL>;
 using Buffer = BufferT<LiveF, LiveL>;
 using Layer = LayerT<LiveF, LiveL>;
 using Canvas = CanvasT<LiveF, LiveL>;
 using Pix = LiveF::T;
-
-static_assert(!board::kFbRotated || (std::is_same_v<LiveF, X888> && std::is_same_v<LiveL, Rot>),
-              "the rotated 32 bpp board renders X888 in Rot");
 
 inline void copy_px(uint32_t* dst, const uint32_t* s, int n)
 {

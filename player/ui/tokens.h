@@ -475,7 +475,7 @@ inline constexpr Token kTokens[] = {
     {"motion.dialog", "300", "ms", 19660800},
     {"motion.dialogHide", "150", "ms", 9830400},
     {"motion.dialogScale", "0.9", "ratio", 58982},
-    {"motion.dialogScrim", "0.8", "alpha", 52429},
+    {"motion.dialogScrim", "0.96", "alpha", 62915},
     {"motion.swivelIn", "350", "ms", 22937600},
     {"motion.swivelOut", "250", "ms", 16384000},
     {"motion.swivelAngle", "30", "deg", 1966080},

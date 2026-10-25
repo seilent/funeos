@@ -826,7 +826,7 @@ void r565_tests(bool fb, bool coh)
     bench("565 fill_px 768 KB", kPx, [&] { fill_px(o.px, (uint16_t)0x1234, kPx); });
     bench("565 copy_px 768 KB", kPx, [&] { copy_px(o.px, a.px, kPx); });
     bench("565 scrim a sheet", kPx, [&] { scrim(a, o, bg, sheet); });
-    bench("565 scrim a dialog black", kPx, [&] { scrim(a, o, 0x000000, dialog); });
+    bench("565 scrim a dialog", kPx, [&] { scrim(a, o, bg, dialog); });
     bench("565 mix a 128", kPx, [&] { mix(a, b, o, 128); });
     bench("565 blend_shifted panel a 200", kPx, [&] { blend_shifted(b, o, panel, dy, 200); });
     bench("565 t12 scrim + blend_shifted", kPx, [&] {
@@ -839,7 +839,7 @@ void r565_tests(bool fb, bool coh)
     bench("565 coverage_scaled mask dialog", kPx,
           [&] { coverage_scaled(kl, cov, o, dlg, dscale, cx, cy, 0xFFFFFF, 200); });
     bench("565 t13 scrim + coverage dialog", kPx, [&] {
-        scrim(a, o, 0x000000, dialog);
+        scrim(a, o, bg, dialog);
         coverage_scaled(kl, cov, o, dlg, dscale, cx, cy, 0xFFFFFF, 200);
     });
     bench("565 blend_scaled mask 0.9", kPx, [&] { blend_scaled(kl, mask, o, np, cx, cy, 0x000000, 200); });
@@ -969,8 +969,8 @@ void r565_tests(bool fb, bool coh)
 
     ref.check("scrim a sheet", [&](const S16& d) { scrim(a, d, bg, sheet); },
               [&](const S8& d) { scrim(a8, d, bg, sheet); });
-    ref.check("scrim a dialog black", [&](const S16& d) { scrim(a, d, 0x000000, dialog); },
-              [&](const S8& d) { scrim(a8, d, 0x000000, dialog); });
+    ref.check("scrim a dialog", [&](const S16& d) { scrim(a, d, bg, dialog); },
+              [&](const S8& d) { scrim(a8, d, bg, dialog); });
     ref.check("mix a 128", [&](const S16& d) { mix(a, b, d, 128); }, [&](const S8& d) { mix(a8, b8, d, 128); });
     ref.check("blend_shifted panel a 200", [&](const S16& d) { blend_shifted(b, d, panel, dy, 200); },
               [&](const S8& d) { blend_shifted(b8, d, panel, dy, 200); });

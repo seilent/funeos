@@ -457,7 +457,7 @@ motion.sheetScrim 0.55 alpha
 motion.dialog 300 ms
 motion.dialogHide 150 ms
 motion.dialogScale 0.9 ratio
-motion.dialogScrim 0.8 alpha
+motion.dialogScrim 0.96 alpha
 motion.swivelIn 350 ms
 motion.swivelOut 250 ms
 motion.swivelAngle 30 deg

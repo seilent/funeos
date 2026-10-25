@@ -7932,7 +7932,7 @@ void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done
         fx o = over_closing_ ? kOne - pop : pop;
         fx s = over_closing_ ? kOne : fx_lerp(tok::motion_dialogScale, kOne, curve(Curve::BezierPop, t));
         done = e >= dur;
-        scrim(page, dst, tok::color_black, alpha256(fx_mul(o, tok::motion_dialogScrim)), !done);
+        scrim(page, dst, tok::color_bg, alpha256(fx_mul(o, tok::motion_dialogScrim)), !done);
         with_mask(layer_[1], [&](const Surface& l, auto... m) {
             coverage_scaled(l, m..., dst, layer_bounds_, s, kPortraitW / 2, kPortraitH / 2, kWhite, alpha256(o), !done);
         });

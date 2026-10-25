@@ -33,6 +33,7 @@ public:
     bool dac() const override { return false; }
     bool retune(const PcmFormat& in, SinkInfo& info) override;
     bool attached() const { return attached_.load(); }
+    uint64_t sent() const { return sent_; }
 
     bool open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req = SinkRequest{}) override;
     bool prepare() override { return true; }
@@ -72,6 +73,9 @@ private:
     std::atomic<bool> attached_{false};
     bool open_ = false, drained_ = false, holding_ = false;
     uint32_t held_ = 0, unsent_ = 0;
+    uint64_t sent_ = 0, bound_at_ = 0;
+    uint32_t bound_in_ = 0;
+    bool bound_ = false;
     size_t left_ = 0;
     uint32_t xruns_ = 0;
 };

@@ -98,6 +98,7 @@ void PipeSink::take()
         gain_now_ = 0;
         holding_ = false;
         unsent_ = 0;
+        bound_ = false;
     }
     if (open_ && cur_.pcm >= 0 && cur_.rate != was)
         rs_.setup(in_.rate, cur_.rate);
@@ -128,6 +129,7 @@ bool PipeSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest&)
     tpdf_.s = kPipeSeed;
     open_ = true;
     drained_ = false;
+    bound_ = false;
     return true;
 }
 
@@ -156,6 +158,7 @@ bool PipeSink::push(const uint8_t* p, size_t n)
         if (w > 0) {
             p += w;
             n -= size_t(w);
+            sent_ += uint64_t(w) / frame_bytes(cur_.format);
             continue;
         }
         if (w < 0 && errno != EAGAIN && errno != EINTR) {
@@ -181,11 +184,17 @@ bool PipeSink::retune(const PcmFormat& in, SinkInfo& info)
     if (!open_ || cur_.pcm < 0 || lost_.load() ||
         uint64_t(cur_.rate) * kStep > uint64_t(in.rate) * (kOutCap - 64))
         return false;
+    pipe_delay();
+    if (bound_)
+        return false;
     uint32_t m = rs_.flush(res_, kOutCap);
     if (m)
         push(bytes_, convert(res_, m, cur_.format, gain_now_, bytes_, dither(gain_now_, m)));
     if (!rs_.setup(in.rate, cur_.rate))
         return false;
+    bound_ = true;
+    bound_at_ = sent_;
+    bound_in_ = in_.rate;
     in_ = in;
     info.format = OutFormat::S24;
     info.channels = 2;
@@ -254,7 +263,11 @@ uint32_t PipeSink::pipe_delay()
     if (ioctl(cur_.pcm, FIONREAD, &queued) != 0)
         queued = 0;
     uint64_t out = uint64_t(queued) / frame_bytes(cur_.format) + uint64_t(pcm_delay_.load()) * cur_.rate / 10000;
-    return uint32_t(out * in_.rate / cur_.rate) + rs_.buffered() + unsent_;
+    uint64_t after = sent_ > bound_at_ ? sent_ - bound_at_ : 0;
+    if (bound_ && out <= after)
+        bound_ = false;
+    uint64_t before = bound_ ? out - after : 0;
+    return uint32_t((before * bound_in_ + (out - before) * in_.rate) / cur_.rate) + rs_.buffered() + unsent_;
 }
 
 void PipeSink::flush()
@@ -262,6 +275,7 @@ void PipeSink::flush()
     command("Drop");
     rs_.reset();
     unsent_ = 0;
+    bound_ = false;
 }
 
 void PipeSink::drain()

@@ -35,6 +35,9 @@ struct SettingsInfo {
     int sleep_left = 0;
     bool sleep = false, card = false, backups = false, charge = false, speed = false, boot_busy = false, streaming = false;
     std::vector<SettingsService> services;
+#ifdef FD_BOARD_A105
+    bool restorable = false;
+#endif
 
     bool operator==(const SettingsInfo& o) const
     {
@@ -50,7 +53,11 @@ struct SettingsInfo {
                full_scale == o.full_scale && led == o.led && sleep_left == o.sleep_left && sleep == o.sleep &&
                card == o.card && backups == o.backups && charge == o.charge && speed == o.speed &&
                boot_busy == o.boot_busy &&
-               streaming == o.streaming && services == o.services;
+               streaming == o.streaming && services == o.services
+#ifdef FD_BOARD_A105
+               && restorable == o.restorable
+#endif
+            ;
     }
     bool operator!=(const SettingsInfo& o) const { return !(*this == o); }
 };
@@ -60,7 +67,10 @@ public:
     enum class Act {
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
         Size, KeyboardTest, Wifi, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
-        BootPicture, Service, ThroughPick
+        BootPicture, Service, ThroughPick,
+#ifdef FD_BOARD_A105
+        RestoreAndroid,
+#endif
     };
     enum class Key : uint8_t {
         None,
@@ -142,6 +152,9 @@ public:
         Service,
         ChargeSpeed,
         Hold,
+#ifdef FD_BOARD_A105
+        RestoreAndroid,
+#endif
         Count
     };
     enum class Pivot : uint8_t { Output, Effects, Library, Display, Power, System, Count };

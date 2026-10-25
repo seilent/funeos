@@ -479,6 +479,9 @@ public:
     }
     void set_rescan(std::function<uint32_t()> f) { rescan_ = std::move(f); }
     void set_rebuild(std::function<uint32_t()> f) { rebuild_ = std::move(f); }
+#ifdef FD_BOARD_A105
+    void set_restore(std::function<bool()> f) { restore_ = std::move(f); }
+#endif
     void set_persist(Persist* p) { persist_ = p; }
     void sys_event(const SysEvent& e, int64_t now);
     bool storage_shown() const { return storage_; }
@@ -616,7 +619,10 @@ private:
 
     enum class DialogKind {
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
-        PairAsk, BootLogo, SvcClear, SvcKeys, Rebuild
+        PairAsk, BootLogo, SvcClear, SvcKeys, Rebuild,
+#ifdef FD_BOARD_A105
+        Restore,
+#endif
     };
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
@@ -1610,6 +1616,9 @@ private:
     fx rescan_x_ = 0, rescan_y_ = 0;
     BusyBand rescan_band_;
     Chrome rescan_chrome_;
+#ifdef FD_BOARD_A105
+    std::function<bool()> restore_;
+#endif
     Persist* persist_ = nullptr;
     uint32_t delete_track_ = kNone;
     std::vector<std::pair<uint64_t, std::string>> deletes_;

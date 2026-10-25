@@ -4110,6 +4110,11 @@ void App::dialog_accept(int64_t now)
         } else if (sys_ && sys_->card_out()) {
             show_note(SdNote::CardOut, now);
         }
+#ifdef FD_BOARD_A105
+    } else if (item == "erase and restore") {
+        if (restore_ && !restore_())
+            toast_.show(now, "battery under " + std::to_string(update_battery_min()) + "%", "charge or plug in first");
+#endif
     } else if (item == "pair" || item == "pair phone" || item == "keep unpaired") {
         pair_answer(item != "keep unpaired");
     } else if (item == "cancel") {
@@ -4915,6 +4920,9 @@ SettingsInfo App::settings_info() const
     i.card = !storage_ && card_mounted();
     i.backups = !eqs_.backups().empty();
     i.boot_busy = boot_listing_ || boot_converting_;
+#ifdef FD_BOARD_A105
+    i.restorable = (bool)restore_;
+#endif
     i.sleep_left = sleep_at_ > now_ ? (int)((sleep_at_ - now_ + 59999) / 60000) : 0;
     for (const SvcView& v : svc_views_)
         i.services.push_back({v.id, v.name.empty() ? v.id : v.name,
@@ -5069,6 +5077,13 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         open_svc_sheet(settings_.service(), now);
         return;
     }
+#ifdef FD_BOARD_A105
+    case SettingsPage::Act::RestoreAndroid:
+        if (!restore_)
+            return;
+        open_dialog(DialogKind::Restore, "erases funeos data", {"erase and restore", "cancel"}, 1, now);
+        return;
+#endif
     case SettingsPage::Act::Wifi:
         if (phase_ != Phase::Page || over_ != Over::None || !wifi_send_)
             return;

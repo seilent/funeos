@@ -112,6 +112,8 @@ constexpr const char* kLedBlue = "";
 constexpr bool kLedLampLevels = false;
 constexpr std::array<LedPwm, 0> kLedPwm{};
 constexpr const char* kPowerSupply = "/sys/class/power_supply";
+constexpr const char* kBatterySupply = "/sys/class/power_supply/max1704x_battery";
+constexpr const char* kSetupDisk = "/dev/mmcblk2";
 constexpr const char* kAxpReg = "";
 constexpr const char* kAxpVoltage = "";
 constexpr const char* kChargeCurrent = "";

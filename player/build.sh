@@ -339,7 +339,7 @@ tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/b
     tools/ptbench.cpp
     gfx/fblogo.cpp)
 if [[ $board == a105 ]]; then
-    lib+=(gfx/drm.cpp sys/abdata.cpp sys/gpt.cpp sys/setup.cpp)
+    lib+=(gfx/drm.cpp sys/abdata.cpp sys/gpt.cpp sys/setup.cpp ui/setuppage.cpp)
     tests+=(tests/drm_test.cpp tests/ab_test.cpp tests/gpt_test.cpp tests/setup_test.cpp)
     tools+=(tools/drmprobe.cpp tools/abrefill.cpp)
     mkdir -p "$out/gen"

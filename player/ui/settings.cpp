@@ -372,6 +372,10 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     row(Key::Scrobble, "scrobble", scrobble_shown(prefs_.scrobble), false);
     if (info_.kbd_test)
         row(Key::KeyboardTest, "keyboard test", "", true);
+#ifdef FD_BOARD_A105
+    if (info_.restorable)
+        row(Key::RestoreAndroid, "restore android storage", "", true);
+#endif
     row(Key::About, "about", info_.version, true);
 
     for (SRow& r : out) {
@@ -1434,6 +1438,10 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         return Act::ImportSettings;
     if (r.key == Key::Format)
         return Act::Format;
+#ifdef FD_BOARD_A105
+    if (r.key == Key::RestoreAndroid)
+        return Act::RestoreAndroid;
+#endif
     if (r.key == Key::CheckCard)
         return info_.card_checking ? Act::None : Act::CheckCard;
     if (r.key == Key::CompanionPair)

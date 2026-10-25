@@ -61,6 +61,14 @@
 #include "../sys/sys.h"
 #include "../sys/uac.h"
 #include "../sys/uaclink.h"
+#ifdef FD_BOARD_A105
+#include <thread>
+
+#include "../sys/abdata.h"
+#include "../sys/setup.h"
+#include "../sys/update.h"
+#include "../ui/setuppage.h"
+#endif
 #include "../ui/app.h"
 #include "../ui/player.h"
 #include "../ui/size.h"
@@ -1571,6 +1579,321 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
 }
 #endif
 
+#ifdef FD_BOARD_A105
+const char* const kSetupWhys[] = {"protective mbr", "primary header crc", "backup entry crc", "primary entry 5 renamed",
+    "primary entry 29 present", "primary entry 13 overlaps", "primary userdata not last", "backup sector count",
+    "tail not zero", "no reliable write", "ext_csd unread", "record mismatch", "state old/bad/none", "no room for funeos",
+    "disk unreadable", "mke2fs exit 1", "backup write"};
+
+void setup_words(const std::vector<SizeChoice>& sizes, std::vector<std::string>& values, std::vector<std::string>& items)
+{
+    for (const SizeChoice& c : sizes) {
+        values.push_back(size_word(c));
+        items.push_back(size_item(c));
+    }
+}
+
+std::string battery_line() { return "battery under " + std::to_string(update_battery_min()) + "%"; }
+
+int run_setup_shot(Fonts& fonts, const std::string& path, const std::string& screen)
+{
+    Presenter p;
+    if (!p.open(env("FD_PRESENT", "warp+kick"), false))
+        return 1;
+    std::vector<std::string> f = split(screen);
+    int end = f.size() > 1 ? atoi(f[1].c_str()) : 500;
+    std::string how = f.size() > 2 ? f[2] : "offer";
+    int arg = f.size() > 3 ? atoi(f[3].c_str()) : -1;
+    SetupPage page(fonts);
+    std::vector<std::string> values, items;
+    setup_words(split_sizes(15405056, 30777344), values, items);
+    if (how == "offer" || how == "sheet" || how == "confirm" || how == "battery") {
+        page.choose(values, items, arg >= 0 ? arg : 1);
+        if (how == "sheet")
+            page.open_sheet(0);
+        else if (how == "confirm")
+            page.open_confirm(0);
+        else if (how == "battery")
+            page.toast(battery_line(), "charge or plug in first", 0);
+    } else if (how == "writing") {
+        page.working("setting up storage");
+    } else if (how == "formatting") {
+        page.working("formatting");
+    } else if (how == "restoring") {
+        page.working("restoring android storage");
+    } else if (how == "restarting") {
+        page.working("restarting");
+    } else if (how == "choice") {
+        page.choice(0);
+    } else if (how == "error" && arg >= 0 && arg < (int)(sizeof kSetupWhys / sizeof *kSetupWhys)) {
+        page.error(kSetupWhys[arg], 0);
+    } else {
+        fprintf(stderr, "funeos: setup shot %s, want offer, sheet, confirm, battery, writing, formatting, restoring, "
+                        "restarting, choice or error:N\n",
+                how.c_str());
+        return 2;
+    }
+    for (int t = 0;; t = std::min(t + kStep, end)) {
+        if (page.animating(t) || t >= end)
+            page.frame(t, p);
+        if (t >= end)
+            break;
+    }
+    if (!write_png(path, p.screen())) {
+        fprintf(stderr, "funeos: cannot write %s\n", path.c_str());
+        return 1;
+    }
+    printf("funeos: %s -> %s\n", screen.c_str(), path.c_str());
+    return 0;
+}
+
+bool setup_battery_ok()
+{
+    std::string ps = board::kBatterySupply, cap = trim(read_text(ps + "/capacity")), st = trim(read_text(ps + "/status"));
+    return st == "Charging" || st == "Full" || (!cap.empty() && atoi(cap.c_str()) >= update_battery_min());
+}
+
+std::string repair_gate(EmmcDev& disk, const DiskCheck& k)
+{
+    uint8_t ext[kSector];
+    if (!k.repair_primary && !k.repair_backup)
+        return "";
+    if (!disk.ext_csd(ext) || !reliable_writes(ext))
+        return "no reliable write";
+    return setup_battery_ok() ? "" : battery_line();
+}
+
+void setup_dump(Presenter& p, const std::string& run)
+{
+    std::vector<uint32_t> rows((size_t)kPortraitW * kPortraitH);
+    portrait_rows(p.screen(), kScreen, rows.data(), kPortraitW);
+    write_atomic(run + "/funeos.fb", rows.data(), rows.size() * 4, "", 0600);
+}
+
+void setup_debug_log()
+{
+    log_info_set(env("FUNEOS_LOG_INFO", "0") == "1" ||
+                 access((env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/log").c_str(), F_OK) == 0);
+}
+
+bool slot_b_active()
+{
+    AbConfig cfg;
+    std::string misc = misc_device();
+    return !misc.empty() && ab_config(read_text(kAbConfig), read_text("/proc/cmdline"), cfg) &&
+           cfg.other == SlotRole::Stock && ab_write(misc, 1 - cfg.own, AbEdit::Reset) == AbError::Ok;
+}
+
+int run_setup(Fonts& fonts, bool& restorable, std::string& disk_id)
+{
+    std::string mode = env("FUNEOS_DATA_MODE", "normal"), run = env("FUNEOS_RUN_DIR", "/tmp/funeos");
+    std::string data = env("FUNEOS_DATA_DIR", "/data/funeos"), ask = run + "/funeos.restore";
+    bool restore = access(ask.c_str(), F_OK) == 0;
+    unlink(ask.c_str());
+    EmmcDev disk(env("FUNEOS_SETUP_DISK", board::kSetupDisk));
+    DiskCheck k;
+    if (disk.ok())
+        k = setup_check(disk, mode != "normal");
+    else
+        k.why = "disk unreadable";
+    SetupPlan pl = setup_plan(k, mode, restore);
+    printf("funeos: setup %s, record %s, data %s%s%s\n", setup_action_name(k.action),
+           setup_state_name(k.rec.valid ? k.rec.state : SetupState::None), mode.c_str(), k.why.empty() ? "" : ", ",
+           k.why.c_str());
+    if (pl.run == SetupRun::Player) {
+        std::string w = repair_gate(disk, k);
+        if (w.empty() && (k.repair_primary || k.repair_backup || k.pending))
+            w = setup_repair(disk, k);
+        if (w.empty() && pl.mark_done)
+            w = setup_done(disk, k);
+        if (!w.empty())
+            fprintf(stderr, "funeos: setup %s\n", w.c_str());
+        restorable = w.empty() && (k.action == SetupAction::Normal || k.action == SetupAction::Format);
+        disk_id = disk_guid(k);
+        return -1;
+    }
+    sigset_t mask;
+    sigemptyset(&mask);
+    for (int sig : {SIGTERM, SIGINT, SIGHUP, SIGUSR1, SIGCHLD})
+        sigaddset(&mask, sig);
+    sigprocmask(SIG_BLOCK, &mask, nullptr);
+    int sfd = signalfd(-1, &mask, SFD_CLOEXEC);
+    Presenter p;
+    if (!p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
+        return 1;
+    Input in;
+    in.open_all(false);
+    Markers mk;
+    mk.start(run, env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/healthy_s", data + "/clean");
+    int ep = epoll_create1(EPOLL_CLOEXEC), hfd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
+    if (sfd < 0 || ep < 0 || hfd < 0) {
+        perror("funeos: setup event setup");
+        return 1;
+    }
+    auto watch = [&](int fd) {
+        epoll_event e{};
+        e.events = EPOLLIN;
+        e.data.fd = fd;
+        epoll_ctl(ep, EPOLL_CTL_ADD, fd, &e);
+    };
+    watch(sfd);
+    watch(hfd);
+    if (p.event_fd() >= 0)
+        watch(p.event_fd());
+    for (int fd : in.fds())
+        watch(fd);
+    itimerspec hb{};
+    hb.it_value.tv_sec = 2;
+    hb.it_interval.tv_sec = 2;
+    timerfd_settime(hfd, 0, &hb, nullptr);
+
+    SetupPage page(fonts);
+    std::vector<std::string> values, items;
+    setup_words(k.sizes, values, items);
+    std::thread worker;
+    std::atomic<bool> done{false};
+    std::string result;
+    bool busy = false, reboot = false, quit = false, first = true, running = true;
+    auto start = [&](const char* line, std::function<std::string()> fn) {
+        page.working(line);
+        busy = true;
+        done = false;
+        worker = std::thread([&result, &done, fn] {
+            result = fn();
+            done = true;
+        });
+    };
+    auto format = [&] {
+        start("formatting", [&] {
+            std::string w = repair_gate(disk, k), dev = emmc_part(kFuneosPart);
+            if (w.empty())
+                w = setup_repair(disk, k);
+            if (!w.empty())
+                return w;
+            if (dev.empty())
+                return std::string("no funeos partition");
+            return setup_format(disk, k, format_io(dev, run + "/format"));
+        });
+    };
+    int64_t t0 = now_ns() / 1000000;
+    uint8_t ext[kSector];
+    if (pl.run == SetupRun::Setup) {
+        page.choose(values, items, k.pick);
+    } else if (pl.run == SetupRun::Format) {
+        format();
+    } else if (pl.run == SetupRun::Choice) {
+        page.choice(t0);
+    } else if (pl.run == SetupRun::Restore && (!disk.ext_csd(ext) || !reliable_writes(ext))) {
+        page.error("no reliable write", t0);
+    } else if (pl.run == SetupRun::Restore) {
+        start("restoring android storage", [&] {
+            sync();
+            RestoreIo io;
+            io.setup_dir = data + "/setup";
+            io.slot_b = slot_b_active;
+            return setup_restore(disk, k, io);
+        });
+    } else {
+        page.error(!k.why.empty() ? k.why : mode == "error" ? "two funeos partitions" : "no funeos partition", t0);
+    }
+    std::vector<Event> evs;
+    while (running) {
+        int64_t nms = now_ns() / 1000000;
+        int timeout = busy || page.animating(nms) ? 16 : -1;
+        for (int64_t at : {page.wake_at(nms), in.deadline()})
+            if (at >= 0) {
+                int d = (int)std::clamp<int64_t>(at - nms, 0, 60000);
+                timeout = timeout < 0 ? d : std::min(timeout, d);
+            }
+        epoll_event ev[8];
+        int n = epoll_wait(ep, ev, 8, timeout);
+        nms = now_ns() / 1000000;
+        evs.clear();
+        for (int i = 0; i < n; i++) {
+            int fd = ev[i].data.fd;
+            if (fd == sfd) {
+                signalfd_siginfo si;
+                if (read(sfd, &si, sizeof si) != sizeof si)
+                    continue;
+                if (si.ssi_signo == SIGUSR1) {
+                    setup_dump(p, run);
+                } else if (si.ssi_signo == SIGHUP) {
+                    setup_debug_log();
+                    printf("funeos: debug log %s\n", log_info_on() ? "on" : "off");
+                } else if (si.ssi_signo == SIGTERM || si.ssi_signo == SIGINT) {
+                    quit = true;
+                }
+            } else if (fd == hfd) {
+                uint64_t x;
+                if (read(hfd, &x, sizeof x) > 0)
+                    mk.heartbeat(nms);
+            } else if (fd == p.event_fd()) {
+                uint64_t x;
+                ssize_t r = read(fd, &x, sizeof x);
+                (void)r;
+            } else {
+                in.read(fd, evs);
+            }
+        }
+        in.tick(nms, evs);
+        for (const Event& e : evs) {
+            SetupPage::Act a = page.event(e, nms);
+            if (a == SetupPage::Act::Start && !setup_battery_ok()) {
+                page.toast(battery_line(), "charge or plug in first", nms);
+            } else if (a == SetupPage::Act::Start && !k.sizes.empty()) {
+                Split s = k.sizes[(size_t)page.pick()].split;
+                start("setting up storage", [&disk, &k, s]() mutable {
+                    if (!fresh_guid(s.guid))
+                        return std::string("no random guid");
+                    sync();
+                    return setup_split(disk, k, s);
+                });
+            } else if (a == SetupPage::Act::Format) {
+                format();
+            } else if (a == SetupPage::Act::PowerOff) {
+                mk.poweroff();
+                mk.stop();
+                running = false;
+            } else if (a == SetupPage::Act::Fastboot) {
+                std::string misc = misc_device();
+                if (!misc.empty() && bcb_write(misc, BcbCommand::Bootloader) == AbError::Ok)
+                    reboot = true;
+                else
+                    page.toast("fastboot failed", "misc not written", nms);
+            }
+        }
+        if (busy && done.load()) {
+            worker.join();
+            busy = false;
+            printf("funeos: setup %s\n", result.empty() ? "written" : result.c_str());
+            if (result.empty()) {
+                page.working("restarting");
+                reboot = true;
+            } else {
+                page.error(result, nms);
+            }
+        }
+        if (page.animating(nms) && p.claim()) {
+            page.frame(nms, p);
+            if (first) {
+                mk.first_frame(nms);
+                first = false;
+            }
+        }
+        if (reboot && !page.animating(now_ns() / 1000000)) {
+            write_atomic(run + "/funeos.reboot", "", 0);
+            running = false;
+        }
+        if (quit && !busy)
+            running = false;
+    }
+    if (worker.joinable())
+        worker.join();
+    p.stop();
+    return 0;
+}
+#endif
+
 struct ShotAct {
     int at;
     std::function<void(int)> fn;
@@ -1584,6 +1907,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
 #ifndef FD_ALSA
     if (screen.compare(0, 6, "ffrev:") == 0)
         return run_ffrev(fonts, path, split(screen));
+#endif
+#ifdef FD_BOARD_A105
+    if (screen.compare(0, 6, "setup:") == 0)
+        return run_setup_shot(fonts, path, screen);
 #endif
     Presenter p;
     if (!p.open(env("FD_PRESENT", "warp+kick"), false))
@@ -3113,6 +3440,15 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                     app.sys_event({SysEvent::Toast, m == "done" ? SdNote::Formatted : SdNote::FormatFailed},
                                                   t);
                                 }});
+#ifdef FD_BOARD_A105
+        } else if (how == "restore") {
+            app.set_sys(&shot_sys);
+            app.set_restore([] { return true; });
+            acts.push_back({at, [&app](int t) { app.settings_page().focus_on(K::RestoreAndroid, t); }});
+            at += 300;
+            if (f.size() > 3 && f[3] == "confirm")
+                key(at, Ev::KnobSelect);
+#endif
         } else if (how == "check") {
             app.set_sys(&shot_sys);
             std::string m = f.size() > 3 ? f[3] : "";
@@ -5945,6 +6281,13 @@ int main(int argc, char** argv)
     std::string shot = env("FUNEOS_SHOT", "");
     if (!shot.empty())
         return run_shot(fonts, shot, env("FUNEOS_SHOT_SCREEN", "home"));
+#ifdef FD_BOARD_A105
+    bool restorable = false;
+    std::string disk_id;
+    int setup = run_setup(fonts, restorable, disk_id);
+    if (setup >= 0)
+        return setup;
+#endif
 
     sigset_t mask;
     sigemptyset(&mask);
@@ -6421,6 +6764,11 @@ int main(int argc, char** argv)
 #endif
     app.set_rescan([&library] { return library.rescan(); });
     app.set_rebuild([&library] { return library.rebuild(); });
+#ifdef FD_BOARD_A105
+    bool restore_req = false, gpt_carded = false;
+    if (restorable)
+        app.set_restore([&restore_req] { return restore_req = setup_battery_ok(); });
+#endif
     if (sys) {
         app.set_card_gen([&library] { return library.card_gen(); });
         app.set_mount_seq([&library] { return library.mount_seq(); });
@@ -6994,6 +7342,15 @@ int main(int argc, char** argv)
             mtp_up = sys->usb_mtp_up();
         }
         app.drain(nms);
+#ifdef FD_BOARD_A105
+        if (!gpt_carded && card_up.load() && !disk_id.empty()) {
+            gpt_carded = true;
+            std::string dst = dirs.root + "/" + kCardDir + "/a105-gpt/" + disk_id;
+            if (access((dst + "/" + kSetupFiles[2]).c_str(), F_OK) != 0)
+                for (auto& f : setup_files(dirs.data + "/setup"))
+                    persist.write(dst + "/" + f.first, std::move(f.second));
+        }
+#endif
         for (const Event& e : evs) {
             if (e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause)
                 app.media_key(e, nms);
@@ -7146,6 +7503,13 @@ int main(int argc, char** argv)
             mk.restart();
             running = false;
         }
+#ifdef FD_BOARD_A105
+        if (running && !powered_off && restore_req) {
+            write_atomic(dirs.run + "/funeos.restore", "", 0);
+            mk.restart();
+            running = false;
+        }
+#endif
         if (cycles > 0 && next_step == script.size() && nms >= start_ms + script.back().at + 1500)
             running = false;
         if (secs > 0 && nms >= start_ms + secs * 1000)

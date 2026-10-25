@@ -40,6 +40,32 @@ int32_t dot(const int32_t* c, const int32_t* x, uint32_t n)
     return clamp32(a >> 30);
 }
 
+void plan(uint32_t in_rate, uint32_t out_rate, uint32_t& l, uint32_t& m, uint32_t& taps)
+{
+    uint32_t g = gcd(in_rate, out_rate);
+    l = out_rate / g;
+    m = in_rate / g;
+    if (l > kRsMaxPhases) {
+        uint64_t best_err = UINT32_MAX, best_l = 1;
+        for (uint32_t cl = 1; cl <= kRsMaxPhases; cl++) {
+            uint32_t cm = uint32_t((uint64_t(cl) * in_rate + out_rate / 2) / out_rate);
+            if (!cm)
+                continue;
+            uint64_t err = uint64_t(std::llabs(int64_t(cl) * in_rate - int64_t(cm) * out_rate));
+            if (err * best_l < best_err * cl) {
+                best_err = err;
+                best_l = cl;
+                l = cl;
+                m = cm;
+            }
+        }
+        uint32_t r = gcd(l, m);
+        l /= r;
+        m /= r;
+    }
+    taps = std::min(kRsMaxTaps, std::max(kRsTaps, (kRsTaps * in_rate / out_rate + 7) & ~7u));
+}
+
 }
 
 Resampler::Resampler(uint32_t coef_cap) : cap_(coef_cap)
@@ -102,6 +128,17 @@ void Resampler::design(uint32_t phases, uint32_t taps, uint32_t rows, double fc)
     }
 }
 
+bool Resampler::fits(uint32_t in_rate, uint32_t out_rate, uint32_t coef_cap)
+{
+    if (!in_rate || !out_rate)
+        return false;
+    if (in_rate == out_rate)
+        return true;
+    uint32_t l = 0, m = 0, taps = 0;
+    plan(in_rate, out_rate, l, m, taps);
+    return l <= kRsMaxPhases && size_t(l) * taps <= coef_cap;
+}
+
 bool Resampler::setup(uint32_t in_rate, uint32_t out_rate)
 {
     if (active_ && !servo_ && in_rate == in_rate_ && out_rate == out_rate_) {
@@ -117,27 +154,8 @@ bool Resampler::setup(uint32_t in_rate, uint32_t out_rate)
         reset();
         return in_rate && out_rate;
     }
-    uint32_t g = gcd(in_rate, out_rate);
-    uint32_t l = out_rate / g, m = in_rate / g;
-    if (l > kRsMaxPhases) {
-        uint64_t best_err = UINT32_MAX, best_l = 1;
-        for (uint32_t cl = 1; cl <= kRsMaxPhases; cl++) {
-            uint32_t cm = uint32_t((uint64_t(cl) * in_rate + out_rate / 2) / out_rate);
-            if (!cm)
-                continue;
-            uint64_t err = uint64_t(std::llabs(int64_t(cl) * in_rate - int64_t(cm) * out_rate));
-            if (err * best_l < best_err * cl) {
-                best_err = err;
-                best_l = cl;
-                l = cl;
-                m = cm;
-            }
-        }
-        uint32_t r = gcd(l, m);
-        l /= r;
-        m /= r;
-    }
-    uint32_t taps = std::min(kRsMaxTaps, std::max(kRsTaps, (kRsTaps * in_rate / out_rate + 7) & ~7u));
+    uint32_t l = 0, m = 0, taps = 0;
+    plan(in_rate, out_rate, l, m, taps);
     if (l > kRsMaxPhases || size_t(l) * taps > cap_) {
         active_ = false;
         return false;

@@ -47,6 +47,38 @@ inline SinkGeometry sink_geometry(uint32_t rate, const SinkRequest& req, uint32_
     return SinkGeometry{within(period, pmin, pmax), within(req.count ? req.count : 4, cmin, cmax)};
 }
 
+constexpr uint32_t kStdRates[] = {32000, 44100, 48000, 64000, 88200, 96000, 176400, 192000, 352800, 384000};
+
+constexpr uint32_t kStdRateCount = sizeof(kStdRates) / sizeof(kStdRates[0]);
+
+template <class Fits>
+uint32_t up_rates(uint32_t rate, uint32_t lo, uint32_t hi, Fits fits, uint32_t* out)
+{
+    auto allowed = [&](uint32_t c) { return c > rate && c >= lo && (!hi || c <= hi) && fits(rate, c); };
+    uint32_t n = 0;
+    for (uint32_t c : kStdRates)
+        if (c % rate == 0 && allowed(c))
+            out[n++] = c;
+    for (uint32_t c : kStdRates)
+        if (c % rate != 0 && allowed(c))
+            out[n++] = c;
+    return n;
+}
+
+template <class Fits>
+uint32_t pick_rate(uint32_t rate, uint32_t lo, uint32_t hi, Fits fits)
+{
+    uint32_t up[kStdRateCount];
+    if (up_rates(rate, lo, hi, fits, up))
+        return up[0];
+    auto allowed = [&](uint32_t c) { return c >= lo && (!hi || c <= hi) && fits(rate, c); };
+    uint32_t best = 0;
+    for (uint32_t c : kStdRates)
+        if (allowed(c))
+            best = c;
+    return best;
+}
+
 class Sink {
 public:
     virtual ~Sink() {}

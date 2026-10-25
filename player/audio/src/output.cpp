@@ -1509,6 +1509,7 @@ void Engine::output_loop()
             if (!dop && !(r->fmt.pad & kDopFlag) && sink_->retune(r->fmt, si)) {
                 fmt = r->fmt;
                 info = si;
+                anchored = false;
                 block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
                 hist_head = hist_count = 0;
                 eq_reset(eqst);

@@ -106,6 +106,7 @@ constexpr bool kBtCleared = false;
 constexpr uint32_t kReceiverPeriod = 512;
 constexpr uint32_t kReceiverPeriods = 4;
 constexpr uint32_t kPcmRateMin = 0;
+constexpr const char* kInternalCardId = "hibysoundcard";
 constexpr bool kCompanionCleared = true;
 constexpr const char* kMount = "/usr/data/mnt/sd_0";
 constexpr const char* kVfatData = "codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro,gid=1010,fmask=0007,dmask=0007";

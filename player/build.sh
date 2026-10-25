@@ -246,10 +246,10 @@ audio() {
     [[ $target == all ]] && return
     aobjs=()
     for s in eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_caf dec_ogg dec_ape dec_dsd alac mp4 caf engine output queue session state \
-        jack resample pipesink xfeed width tube; do
+        jack resample ratestage pipesink xfeed width tube; do
         aobjs+=("$a/fa/$s.o")
     done
-    [[ $target == mips ]] && aobjs+=("$a/fa/alsa.o")
+    [[ $target == mips ]] && aobjs+=("$a/fa/alsa.o" "$a/fa/alsamixer.o")
     local more
     mapfile -t more < <(find "$a/fdk" "$a/mad" "$a/alac" "$a/ogg" "$a/tremor" "$a/opus" "$a/opusfile" "$a/demac" -name '*.o' |
         sort)

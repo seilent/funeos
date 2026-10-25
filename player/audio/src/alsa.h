@@ -1,8 +1,10 @@
 #pragma once
 #include <string>
+#include "ratestage.h"
 #include "sink.h"
 
 struct pcm;
+struct pcm_params;
 struct mixer;
 struct mixer_ctl;
 
@@ -23,11 +25,33 @@ public:
     const char* error() const { return error_; }
     std::string params() const;
 
+    bool retune(const PcmFormat& in, SinkInfo& info) override;
+    uint32_t pcm_rate() const { return pcm_rate_; }
+    void set_sound_dir(const std::string& dir) { sound_dir_ = dir; }
+
 private:
+    bool internal_card() const;
+    uint32_t up_rates(const PcmFormat& in, uint32_t channels, uint32_t* out) const;
+    bool refused(uint32_t rate) const;
+    uint32_t target(const PcmFormat& in, uint32_t channels) const;
+    bool open_at(const PcmFormat& in, uint32_t channels, uint32_t rate, const SinkRequest& req, struct pcm_params* pp,
+                 bool& refined);
+    void track_info();
+    bool write_pcm(const void* data, uint32_t frames);
+    static bool put(void* ctx, const uint8_t* bytes, uint32_t frames);
+
     unsigned card_, device_;
     struct pcm* pcm_ = nullptr;
-    SinkInfo info_;
-    uint32_t rate_ = 0;
+    SinkInfo info_, pcm_info_;
+    PcmFormat in_{};
+    RateStage stage_;
+    std::string sound_dir_ = "/sys/class/sound";
+    uint32_t rate_ = 0, pcm_rate_ = 0, lo_ = 0, hi_ = 0;
+    uint64_t pcm_written_ = 0, bound_at_ = 0;
+    uint32_t bound_in_ = 0;
+    bool bound_ = false;
+    uint32_t refused_[kStdRateCount] = {};
+    uint32_t nrefused_ = 0;
     uint32_t xruns_ = 0;
     char error_[160] = {};
     void set_error(const char* e);

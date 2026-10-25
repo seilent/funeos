@@ -21,6 +21,7 @@ public:
     Resampler(const Resampler&) = delete;
     Resampler& operator=(const Resampler&) = delete;
 
+    static bool fits(uint32_t in_rate, uint32_t out_rate, uint32_t coef_cap);
     bool setup(uint32_t in_rate, uint32_t out_rate);
     bool setup_servo(uint32_t rate);
     void set_drift(int32_t ppb);

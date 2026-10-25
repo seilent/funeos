@@ -7,6 +7,7 @@ SECTIONS
         */fa/alsa.o(.text .text.* .rodata .rodata.*)
         */fa/pipesink.o(.text .text.* .rodata .rodata.*)
         */fa/resample.o(.text .text.* .rodata .rodata.*)
+        */fa/ratestage.o(.text .text.* .rodata .rodata.*)
         *libc.a:__cos.lo(.text.__cos)
         *libc.a:__rem_pio2.lo(.text.__rem_pio2)
         *libc.a:__rem_pio2_large.lo(.rodata.PIo2)

@@ -244,9 +244,10 @@ build() {
     done
     local inc="-I$here/src -I$cache/inc -I$demac -I$mad -I$alac ${fdk_inc[*]} -I$tremor -I$opusfile/include -I$opus/include $ogginc"
     for s in eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_caf dec_ogg dec_ape dec_dsd alac mp4 caf engine output queue session state \
-        jack resample pipesink xfeed width tube; do
+        jack resample ratestage pipesink xfeed width tube; do
         local x=""
-        [[ $s == output || $s == pipesink || $s == resample || $s == xfeed || $s == width || $s == tube ]] && x="-fno-exceptions -fno-rtti"
+        [[ $s == output || $s == pipesink || $s == resample || $s == ratestage || $s == xfeed || $s == width || $s == tube ]] &&
+            x="-fno-exceptions -fno-rtti"
         [[ $s == tube ]] && x+=" -I$out/gen"
         [[ $s == eq || $s == eqfit ]] && x=-fno-exceptions
         list+=("$cxx|$here/src/$s.cpp|$obj/fa/$s.o|-std=c++17 $x -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc")
@@ -255,6 +256,7 @@ build() {
     [[ $target == asan ]] && supp="-DFD_UBSAN_SUPP=\"$here/tests/ubsan.supp\""
     list+=("$cxx|$here/tests/audio_tests.cpp|$obj/tests/audio_tests.o|-std=c++17 -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc -I$out/gen -I$here/tests -I$tinyalsa/include $supp")
     list+=("$cxx|$here/tests/memsink.cpp|$obj/tests/memsink.o|-std=c++17 -Wextra -Wno-unused-parameter $inc")
+    list+=("$cxx|$here/src/alsa.cpp|$obj/fa/alsa.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
     list+=("$cxx|$here/../lib/m3u.cpp|$obj/tests/m3u.o|-std=c++17 -Wextra -Wno-unused-parameter")
 
     local gen=$out/$target/gen
@@ -283,7 +285,7 @@ build() {
         for s in pcm_hw mixer mixer_hw limits snd_card_plugin; do
             list+=("$cc|$tinyalsa/src/$s.c|$obj/tinyalsa/$s.o|-w $tinc")
         done
-        list+=("$cxx|$here/src/alsa.cpp|$obj/fa/alsa.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
+        list+=("$cxx|$here/src/alsamixer.cpp|$obj/fa/alsamixer.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
         list+=("$cxx|$here/src/play.cpp|$obj/fa/play.o|-std=c++17 -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
     fi
 
@@ -301,17 +303,17 @@ build() {
         "$obj/demac" -name '*.o' | sort)
     fa_objs=()
     for s in eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_caf dec_ogg dec_ape dec_dsd alac mp4 caf engine output queue session state \
-        jack resample pipesink xfeed width tube; do
+        jack resample ratestage pipesink xfeed width tube; do
         fa_objs+=("$obj/fa/$s.o")
     done
     local ldflags=(-Wl,--gc-sections -lpthread)
     [[ $target == mips ]] && ldflags=(-static -Wl,-T,"$here/src/rt.ld" "${ldflags[@]}")
     "$cxx" $arch_flags -o "$out/$target/audio-tests" "$obj/tests/audio_tests.o" "$obj/tests/memsink.o" "$obj/tests/m3u.o" \
-        "$obj/tests/fakepcm.o" "$obj/tinyalsa/pcm.o" "${fa_objs[@]}" "${libobjs[@]}" "${ldflags[@]}"
+        "$obj/tests/fakepcm.o" "$obj/tinyalsa/pcm.o" "$obj/fa/alsa.o" "${fa_objs[@]}" "${libobjs[@]}" "${ldflags[@]}"
     if [[ $target == mips ]]; then
         local tobjs
         mapfile -t tobjs < <(find "$obj/tinyalsa" -name '*.o' | sort)
-        local play_objs=("$obj/fa/play.o" "$obj/fa/alsa.o" "${fa_objs[@]}" "${libobjs[@]}" "${tobjs[@]}")
+        local play_objs=("$obj/fa/play.o" "$obj/fa/alsa.o" "$obj/fa/alsamixer.o" "${fa_objs[@]}" "${libobjs[@]}" "${tobjs[@]}")
         "$cxx" $arch_flags -o "$out/$target/funeos-play" "${play_objs[@]}" "${ldflags[@]}" \
             -Wl,-Map,"$out/$target/funeos-play.map"
         local roots=() sym

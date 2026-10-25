@@ -4,31 +4,118 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <time.h>
 #include <tinyalsa/asoundlib.h>
+#include <unistd.h>
 
 namespace fa {
-
-static_assert(fd::board::kVolumeLaw == fd::board::VolumeLaw::Attenuation, "the mixer writes raw = 255 - N");
-
-namespace {
-
-struct mixer_ctl* find_ctl(struct mixer* m, const char* name, unsigned numid)
-{
-    struct mixer_ctl* c = mixer_get_ctl_by_name(m, name);
-    if (!c && numid) {
-        c = mixer_get_ctl(m, numid - 1);
-        if (c && mixer_ctl_get_id(c) != numid - 1)
-            c = nullptr;
-    }
-    return c;
-}
-
-}
 
 void AlsaSink::set_error(const char* e)
 {
     snprintf(error_, sizeof error_, "%s", e ? e : "");
+}
+
+bool AlsaSink::internal_card() const
+{
+    if (!*fd::board::kInternalCardId)
+        return false;
+    char path[160];
+    snprintf(path, sizeof path, "%s/card%u/id", sound_dir_.c_str(), card_);
+    int fd = ::open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    char id[64];
+    ssize_t n = ::read(fd, id, sizeof id - 1);
+    ::close(fd);
+    if (n <= 0)
+        return false;
+    while (n > 0 && (id[n - 1] == '\n' || id[n - 1] == ' '))
+        n--;
+    id[n] = 0;
+    return strcmp(id, fd::board::kInternalCardId) == 0;
+}
+
+uint32_t AlsaSink::up_rates(const PcmFormat& in, uint32_t channels, uint32_t* out) const
+{
+    if ((in.pad & kDopFlag) || channels != 2)
+        return 0;
+    return fa::up_rates(in.rate, lo_, hi_, RateStage::fits, out);
+}
+
+bool AlsaSink::refused(uint32_t rate) const
+{
+    for (uint32_t i = 0; i < nrefused_; i++)
+        if (refused_[i] == rate)
+            return true;
+    return false;
+}
+
+uint32_t AlsaSink::target(const PcmFormat& in, uint32_t channels) const
+{
+    if (in.rate >= lo_)
+        return in.rate;
+    uint32_t up[kStdRateCount];
+    uint32_t n = up_rates(in, channels, up);
+    for (uint32_t i = 0; i < n; i++)
+        if (!refused(up[i]))
+            return up[i];
+    return 0;
+}
+
+bool AlsaSink::open_at(const PcmFormat& in, uint32_t channels, uint32_t rate, const SinkRequest& req,
+                       struct pcm_params* pp, bool& refined)
+{
+    uint32_t pmin = 0, pmax = 0, cmin = 2, cmax = 0;
+    if (pp) {
+        pmin = pcm_params_get_min(pp, PCM_PARAM_PERIOD_SIZE);
+        pmax = pcm_params_get_max(pp, PCM_PARAM_PERIOD_SIZE);
+        cmin = pcm_params_get_min(pp, PCM_PARAM_PERIODS);
+        cmax = pcm_params_get_max(pp, PCM_PARAM_PERIODS);
+    }
+    const enum pcm_format pcm_formats[] = {PCM_FORMAT_S16_LE, PCM_FORMAT_S24_LE, PCM_FORMAT_S32_LE};
+    OutFormat cands[3];
+    int ncand = out_candidates(in, cands);
+    SinkGeometry g = sink_geometry(rate, req, pmin, pmax, cmin, cmax);
+    for (int i = 0; i < ncand && !pcm_; i++) {
+        enum pcm_format pf = pcm_formats[int(cands[i])];
+        if (pp && !pcm_params_format_test(pp, pf))
+            continue;
+        struct pcm_config cfg{};
+        cfg.channels = channels;
+        cfg.rate = rate;
+        cfg.period_size = g.period;
+        cfg.period_count = g.count;
+        cfg.format = pf;
+        struct pcm* p = pcm_open(card_, device_, PCM_OUT | PCM_MONOTONIC | PCM_NORESTART, &cfg);
+        if (p && pcm_is_ready(p)) {
+            if (pcm_get_rate(p) != rate) {
+                refined = true;
+                set_error("rate refined away");
+                pcm_close(p);
+                continue;
+            }
+            pcm_ = p;
+            pcm_info_.format = cands[i];
+            pcm_info_.channels = channels;
+            pcm_info_.period = pcm_get_config(p)->period_size;
+            pcm_info_.buffer = pcm_get_buffer_size(p);
+        } else {
+            set_error(p ? pcm_get_error(p) : "pcm_open failed");
+            if (p)
+                pcm_close(p);
+        }
+    }
+    return pcm_ != nullptr;
+}
+
+void AlsaSink::track_info()
+{
+    info_ = pcm_info_;
+    if (pcm_rate_ != rate_) {
+        info_.period = uint32_t(uint64_t(pcm_info_.period) * rate_ / pcm_rate_);
+        info_.buffer = uint32_t(uint64_t(pcm_info_.buffer) * rate_ / pcm_rate_);
+    }
 }
 
 bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
@@ -40,14 +127,12 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         return false;
     }
     struct pcm_params* pp = pcm_params_get(card_, device_, PCM_OUT);
-    uint32_t pmin = 0, pmax = 0, cmin = 2, cmax = 0, chmin = 1, chmax = 2;
+    uint32_t chmin = 1, chmax = 2, rmin = 0, rmax = 0;
     if (pp) {
-        pmin = pcm_params_get_min(pp, PCM_PARAM_PERIOD_SIZE);
-        pmax = pcm_params_get_max(pp, PCM_PARAM_PERIOD_SIZE);
-        cmin = pcm_params_get_min(pp, PCM_PARAM_PERIODS);
-        cmax = pcm_params_get_max(pp, PCM_PARAM_PERIODS);
         chmin = pcm_params_get_min(pp, PCM_PARAM_CHANNELS);
         chmax = pcm_params_get_max(pp, PCM_PARAM_CHANNELS);
+        rmin = pcm_params_get_min(pp, PCM_PARAM_RATE);
+        rmax = pcm_params_get_max(pp, PCM_PARAM_RATE);
     }
     uint32_t channels = in.channels;
     if (channels < std::max(chmin, 2u))
@@ -58,70 +143,88 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         set_error("channels not supported");
         return false;
     }
-    const enum pcm_format pcm_formats[] = {PCM_FORMAT_S16_LE, PCM_FORMAT_S24_LE, PCM_FORMAT_S32_LE};
-    OutFormat cands[3];
-    int ncand = out_candidates(in, cands);
-    SinkGeometry g = sink_geometry(in.rate, req, pmin, pmax, cmin, cmax);
-    uint32_t period = g.period, count = g.count;
-    for (int i = 0; i < ncand && !pcm_; i++) {
-        enum pcm_format pf = pcm_formats[int(cands[i])];
-        if (pp && !pcm_params_format_test(pp, pf))
+    uint32_t floor = internal_card() ? fd::board::kPcmRateMin : 0;
+    lo_ = std::max(rmin, floor);
+    hi_ = rmax;
+    nrefused_ = 0;
+    bool direct = in.rate >= lo_;
+    uint32_t tries[1 + kStdRateCount];
+    uint32_t n = direct ? 1 : 0;
+    tries[0] = in.rate;
+    n += up_rates(in, channels, tries + n);
+    bool refined = false;
+    for (uint32_t k = 0; k < n && !pcm_; k++) {
+        uint32_t t = tries[k];
+        if (direct && k && !refined)
+            break;
+        if (t == in.rate)
+            stage_.off();
+        else if (!stage_.setup(in.rate, t))
             continue;
-        struct pcm_config cfg{};
-        cfg.channels = channels;
-        cfg.rate = in.rate;
-        cfg.period_size = period;
-        cfg.period_count = count;
-        cfg.format = pf;
-        struct pcm* p = pcm_open(card_, device_, PCM_OUT | PCM_MONOTONIC | PCM_NORESTART, &cfg);
-        if (p && pcm_is_ready(p)) {
-            if (pcm_get_rate(p) != in.rate) {
-                set_error("rate refined away");
-                pcm_close(p);
-                continue;
-            }
-            pcm_ = p;
-            info_.format = cands[i];
-            info_.channels = channels;
-            info_.period = pcm_get_config(p)->period_size;
-            info_.buffer = pcm_get_buffer_size(p);
-        } else {
-            set_error(p ? pcm_get_error(p) : "pcm_open failed");
-            if (p)
-                pcm_close(p);
-        }
+        if (open_at(in, channels, t, req, pp, refined))
+            pcm_rate_ = t;
+        else if (t != in.rate && nrefused_ < kStdRateCount)
+            refused_[nrefused_++] = t;
     }
     if (pp)
         pcm_params_free(pp);
-    if (!pcm_)
+    if (!pcm_) {
+        stage_.off();
         return false;
+    }
+    if (pcm_rate_ != in.rate)
+        fprintf(stderr, "funeos: sink rate %u to %u\n", in.rate, pcm_rate_);
     rate_ = in.rate;
+    in_ = in;
+    pcm_written_ = 0;
+    bound_ = false;
+    track_info();
     info = info_;
     return true;
 }
 
 bool AlsaSink::prepare()
 {
-    return pcm_ && pcm_prepare(pcm_) == 0;
+    if (!pcm_)
+        return false;
+    pcm_written_ = 0;
+    bound_ = false;
+    return pcm_prepare(pcm_) == 0;
+}
+
+bool AlsaSink::write_pcm(const void* data, uint32_t frames)
+{
+    for (int attempt = 0; attempt < 3; attempt++) {
+        int r = pcm_writei(pcm_, data, frames);
+        if (r >= 0) {
+            pcm_written_ += uint32_t(r);
+            return true;
+        }
+        if (errno == EPIPE || errno == ESTRPIPE) {
+            xruns_++;
+            pcm_prepare(pcm_);
+            pcm_written_ = 0;
+            bound_ = false;
+            continue;
+        }
+        set_error(pcm_get_error(pcm_));
+        return false;
+    }
+    return false;
+}
+
+bool AlsaSink::put(void* ctx, const uint8_t* bytes, uint32_t frames)
+{
+    return static_cast<AlsaSink*>(ctx)->write_pcm(bytes, frames);
 }
 
 int AlsaSink::write(const void* data, uint32_t frames)
 {
     if (!pcm_)
         return -1;
-    for (int attempt = 0; attempt < 3; attempt++) {
-        int r = pcm_writei(pcm_, data, frames);
-        if (r >= 0)
-            return r;
-        if (errno == EPIPE || errno == ESTRPIPE) {
-            xruns_++;
-            pcm_prepare(pcm_);
-            continue;
-        }
-        set_error(pcm_get_error(pcm_));
-        return -1;
-    }
-    return -1;
+    if (!stage_.active())
+        return write_pcm(data, frames) ? int(frames) : -1;
+    return stage_.run(data, frames, pcm_info_.format, put, this) ? int(frames) : -1;
 }
 
 bool AlsaSink::position(uint32_t& delay, timespec& ts)
@@ -131,7 +234,17 @@ bool AlsaSink::position(uint32_t& delay, timespec& ts)
     unsigned int avail = 0;
     if (pcm_get_htimestamp(pcm_, &avail, &ts) != 0)
         return false;
-    delay = avail >= info_.buffer ? 0 : info_.buffer - avail;
+    uint64_t q = avail >= pcm_info_.buffer ? 0 : pcm_info_.buffer - avail;
+    if (!stage_.active() && !bound_ && pcm_rate_ == rate_) {
+        delay = uint32_t(q);
+        return true;
+    }
+    uint64_t played = pcm_written_ > q ? pcm_written_ - q : 0;
+    if (bound_ && played >= bound_at_)
+        bound_ = false;
+    uint64_t before = bound_ ? std::min<uint64_t>(q, bound_at_ - played) : 0;
+    uint64_t d = before * bound_in_ / pcm_rate_ + (q - before) * rate_ / pcm_rate_;
+    delay = uint32_t(d) + stage_.delay();
     return true;
 }
 
@@ -139,20 +252,25 @@ void AlsaSink::flush()
 {
     if (!pcm_)
         return;
+    stage_.reset();
+    bound_ = false;
     pcm_stop(pcm_);
     pcm_prepare(pcm_);
+    pcm_written_ = 0;
 }
 
 void AlsaSink::drain()
 {
     if (!pcm_)
         return;
+    if (stage_.active())
+        stage_.flush(pcm_info_.format, put, this);
     uint32_t delay = 0;
     timespec ts{};
     if (position(delay, ts) && delay > 0)
         pcm_start(pcm_);
-    long period_us = long(1000000.0 * info_.period / rate_);
-    long limit_us = long(2000000.0 * info_.buffer / rate_) + 200000;
+    long period_us = long(1000000.0 * pcm_info_.period / pcm_rate_);
+    long limit_us = long(2000000.0 * pcm_info_.buffer / pcm_rate_) + 200000;
     for (long waited = 0; waited < limit_us; waited += period_us / 2 + 1) {
         if (!position(delay, ts) || delay == 0)
             break;
@@ -162,8 +280,39 @@ void AlsaSink::drain()
     pcm_stop(pcm_);
 }
 
+bool AlsaSink::retune(const PcmFormat& in, SinkInfo& info)
+{
+    if (!pcm_ || (in.pad & kDopFlag))
+        return false;
+    uint32_t delay = 0;
+    timespec ts{};
+    position(delay, ts);
+    if (bound_)
+        return false;
+    uint32_t channels = in.channels < 2 ? 2 : in.channels;
+    if (channels != pcm_info_.channels || target(in, channels) != pcm_rate_ ||
+        (!stage_.active() && in.rate == pcm_rate_))
+        return false;
+    if (stage_.active() && !stage_.flush(pcm_info_.format, put, this))
+        return false;
+    if (in.rate == pcm_rate_)
+        stage_.off();
+    else if (!stage_.setup(in.rate, pcm_rate_))
+        return false;
+    bound_ = true;
+    bound_at_ = pcm_written_;
+    bound_in_ = rate_;
+    rate_ = in.rate;
+    in_ = in;
+    track_info();
+    info = info_;
+    return true;
+}
+
 void AlsaSink::close()
 {
+    stage_.reset();
+    bound_ = false;
     if (pcm_) {
         pcm_close(pcm_);
         pcm_ = nullptr;
@@ -181,135 +330,6 @@ std::string AlsaSink::params() const
     pcm_params_to_string(pp, buf, sizeof buf);
     pcm_params_free(pp);
     return buf;
-}
-
-AlsaMixer::AlsaMixer(unsigned card)
-{
-    if (!fd::board::kPcmCleared)
-        return;
-    mixer_ = mixer_open(card);
-    if (!mixer_)
-        return;
-    left_ = find_ctl(mixer_, fd::board::kCtlLeft, 0);
-    right_ = find_ctl(mixer_, fd::board::kCtlRight, 0);
-    mute_ = *fd::board::kCtlMute ? find_ctl(mixer_, fd::board::kCtlMute, fd::board::kNumidMute) : nullptr;
-    port_ = find_ctl(mixer_, fd::board::kCtlPort, fd::board::kNumidPort);
-    filter_ = find_ctl(mixer_, fd::board::kCtlFilter, fd::board::kNumidFilter);
-    dop_ = *fd::board::kCtlDop ? find_ctl(mixer_, fd::board::kCtlDop, 0) : nullptr;
-    dre_ = fd::board::kHasDre ? find_ctl(mixer_, fd::board::kCtlDre, 0) : nullptr;
-    nos_ = *fd::board::kCtlNos ? find_ctl(mixer_, fd::board::kCtlNos, 0) : nullptr;
-    fs_ = fd::board::kHasFullScale ? find_ctl(mixer_, fd::board::kCtlFullScale, 0) : nullptr;
-    if (fd::board::kMixerStrict && !(left_ && right_ && (mute_ || fd::board::kMuteByVolume) && port_ && filter_ &&
-                                     (dop_ || !*fd::board::kCtlDop) && (dre_ || !fd::board::kHasDre))) {
-        fprintf(stderr, "funeos: mixer controls missing on %s\n", fd::board::kName);
-        mixer_close(mixer_);
-        mixer_ = nullptr;
-    }
-}
-
-AlsaMixer::~AlsaMixer()
-{
-    if (mixer_)
-        mixer_close(mixer_);
-}
-
-bool AlsaMixer::get_volume(int& left, int& right)
-{
-    if (!fd::board::kMixerReadback || !left_ || !right_)
-        return false;
-    int l = mixer_ctl_get_value(left_, 0);
-    int r = mixer_ctl_get_value(right_, 0);
-    if (l < 0 || r < 0)
-        return false;
-    left = kMaxVolume - l;
-    right = kMaxVolume - r;
-    return true;
-}
-
-bool AlsaMixer::set_volume(int value)
-{
-    if (!fd::board::kPcmCleared || !left_ || !right_)
-        return false;
-    volume_ = value;
-    if (fd::board::kMuteByVolume && muted_)
-        return true;
-    return write_volume(value);
-}
-
-bool AlsaMixer::write_volume(int value)
-{
-    int raw = kMaxVolume - std::clamp(value, 0, kMaxVolume);
-    int l = 0, r = 0;
-    balance_raw(raw, balance_, l, r);
-    bool a = mixer_ctl_set_value(left_, 0, l) == 0;
-    bool b = mixer_ctl_set_value(right_, 0, r) == 0;
-    return a && b;
-}
-
-bool AlsaMixer::get_mute(bool& on)
-{
-    if (!fd::board::kMixerReadback || !mute_)
-        return false;
-    int v = mixer_ctl_get_value(mute_, 0);
-    on = v > 0;
-    return v >= 0;
-}
-
-bool AlsaMixer::set_mute(bool on)
-{
-    if (!fd::board::kPcmCleared)
-        return false;
-    if (fd::board::kMuteByVolume) {
-        if (!left_ || !right_)
-            return false;
-        muted_ = on;
-        return write_volume(on ? 0 : volume_);
-    }
-    return mute_ && mixer_ctl_set_value(mute_, 0, on ? 1 : 0) == 0;
-}
-
-bool AlsaMixer::set_port(int value)
-{
-    if (!fd::board::kPcmCleared)
-        return false;
-    return port_ && mixer_ctl_set_value(port_, 0, value) == 0;
-}
-
-bool AlsaMixer::set_filter(int value)
-{
-    if (!fd::board::kPcmCleared)
-        return false;
-    return filter_ && mixer_ctl_set_value(filter_, 0, value) == 0;
-}
-
-bool AlsaMixer::set_dop(bool on)
-{
-    if (!fd::board::kPcmCleared)
-        return false;
-    if (!*fd::board::kCtlDop)
-        return true;
-    return dop_ && mixer_ctl_set_value(dop_, 0, on ? 1 : 0) == 0;
-}
-
-bool AlsaMixer::set_dre(bool on)
-{
-    if (!fd::board::kPcmCleared)
-        return false;
-    return dre_ && mixer_ctl_set_value(dre_, 0, on ? 1 : 0) == 0;
-}
-
-bool AlsaMixer::set_nos(bool on)
-{
-    if (!fd::board::kPcmCleared)
-        return false;
-    return nos_ && mixer_ctl_set_value(nos_, 0, on ? 1 : 0) == 0;
-}
-
-bool AlsaMixer::set_full_scale(int value)
-{
-    if (!fd::board::kPcmCleared)
-        return false;
-    return fs_ && mixer_ctl_set_value(fs_, 0, value) == 0;
 }
 
 }

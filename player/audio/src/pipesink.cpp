@@ -9,6 +9,7 @@
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
+#include "ratestage.h"
 #include "thread.h"
 
 namespace fa {
@@ -19,11 +20,6 @@ constexpr uint32_t kStep = 1024;
 constexpr uint32_t kOutCap = kStep * 6 + 64;
 constexpr int kPushMs = 1000;
 constexpr int kGainRampMs = 300;
-
-int32_t sat(int64_t v, int64_t lo, int64_t hi)
-{
-    return int32_t(v < lo ? lo : v > hi ? hi : v);
-}
 
 int64_t now_ms()
 {
@@ -148,27 +144,8 @@ Tpdf* PipeSink::dither(int32_t gain, uint32_t frames)
 uint32_t PipeSink::convert(const int32_t* q27, uint32_t frames, PipeFormat f, int32_t gain, uint8_t* out,
                            Tpdf* dither)
 {
-    uint32_t n = frames * 2;
-    bool unity = gain == (1 << 29);
-    if (f == PipeFormat::S16) {
-        int16_t* o = reinterpret_cast<int16_t*>(out);
-        for (uint32_t i = 0; i < n; i++) {
-            int64_t v = unity ? q27[i] : (int64_t(q27[i]) * gain) >> 29;
-            if (dither)
-                v += dither->next() >> 4;
-            o[i] = int16_t(sat((v + (1 << 11)) >> 12, -32768, 32767));
-        }
-        return n * 2;
-    }
-    int32_t* o = reinterpret_cast<int32_t*>(out);
-    for (uint32_t i = 0; i < n; i++) {
-        int64_t v = unity ? q27[i] : (int64_t(q27[i]) * gain) >> 29;
-        if (f == PipeFormat::S24_4)
-            o[i] = sat((v + 8) >> 4, -(1 << 23), (1 << 23) - 1);
-        else
-            o[i] = int32_t(uint32_t(sat(v, -(1 << 27), (1 << 27) - 1)) << 4);
-    }
-    return n * 4;
+    OutFormat o = f == PipeFormat::S16 ? OutFormat::S16 : f == PipeFormat::S24_4 ? OutFormat::S24 : OutFormat::S32;
+    return q27_out(q27, frames, o, gain, out, dither);
 }
 
 bool PipeSink::push(const uint8_t* p, size_t n)

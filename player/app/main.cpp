@@ -5123,6 +5123,8 @@ int main(int argc, char** argv)
         } else if (frame || want_frame) {
             want_frame = false;
             std::string ph = stats_label(app, nms);
+            if (board::kFbTe)
+                st.panel(ph, now_ns(), p.pans());
             int64_t a = now_ns(), w = p.wait_ns();
             uint32_t q = p.posted_seq();
             bool pf = prof::frame_begin_at(a);
@@ -5185,6 +5187,7 @@ int main(int argc, char** argv)
     }
     pdown.exit(powered_off, lit, light_at);
     led.close(0);
+    st.panel_end(p.pans());
     st.print(p, rss_kb(), anon_kb());
     for (const auto& m : multi)
         log_info("funeos: %s: %u frames presented more than once\n", m.first.c_str(), m.second);

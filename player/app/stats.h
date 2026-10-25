@@ -1,7 +1,11 @@
 #pragma once
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
 #include <string>
+#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -25,6 +29,8 @@ struct PhaseStats {
     std::vector<int> write_us;
     std::vector<int> pan_us;
     int64_t span_ns = 0;
+    int64_t panel_ns = 0;
+    long panel_pans = 0, panel_lcdc = 0;
     ProfStats pr;
 };
 
@@ -37,6 +43,18 @@ struct Stats {
     std::string last, pan_last;
     std::pair<uint32_t, std::string> labels[8];
     size_t label_at = 0;
+    int irq_fd = -1;
+    std::string seg;
+    int64_t seg_t0 = 0, seg_last = 0;
+    int seg_frames = 0;
+    long seg_lcdc = 0;
+    uint32_t seg_pans = 0;
+
+    ~Stats()
+    {
+        if (irq_fd >= 0)
+            close(irq_fd);
+    }
 
     bool active() const { return on || log_info_on(); }
 
@@ -57,6 +75,75 @@ struct Stats {
         }
         prev_end = end;
         prev = k;
+    }
+
+    bool lcdc(long& n)
+    {
+        if (irq_fd < 0)
+            irq_fd = open("/proc/interrupts", O_RDONLY | O_CLOEXEC);
+        char buf[4096];
+        ssize_t r = irq_fd < 0 ? -1 : pread(irq_fd, buf, sizeof buf - 1, 0);
+        if (r <= 0)
+            return false;
+        buf[r] = 0;
+        const char* p = strstr(buf, "lcdc-1");
+        if (!p)
+            return false;
+        while (p > buf && p[-1] != '\n')
+            p--;
+        p = strchr(p, ':');
+        if (!p)
+            return false;
+        n = strtol(p + 1, nullptr, 10);
+        return true;
+    }
+
+    void close_seg(long l, uint32_t pans)
+    {
+        if (!seg.empty() && seg_frames > 1) {
+            PhaseStats& s = at(seg);
+            s.panel_ns += (seg_last - seg_t0) * seg_frames / (seg_frames - 1);
+            s.panel_pans += (long)(pans - seg_pans);
+            s.panel_lcdc += l - seg_lcdc;
+        }
+        seg.clear();
+    }
+
+    void panel(const std::string& k, int64_t t, uint32_t pans)
+    {
+        if (!on)
+            return;
+        if (!seg.empty() && k == seg && t - seg_last < kGapNs) {
+            seg_last = t;
+            seg_frames++;
+            return;
+        }
+        long l;
+        if (!lcdc(l))
+            return;
+        close_seg(l, pans);
+        seg = k;
+        seg_t0 = seg_last = t;
+        seg_frames = 1;
+        seg_lcdc = l;
+        seg_pans = pans;
+    }
+
+    void panel_end(uint32_t pans)
+    {
+        long l;
+        if (on && !seg.empty() && lcdc(l))
+            close_seg(l, pans);
+    }
+
+    static std::string panel_line(const PhaseStats& s)
+    {
+        long lost = std::max(0L, s.panel_pans - s.panel_lcdc);
+        long r100 = s.panel_lcdc * 100000000000LL / s.panel_ns;
+        long p10 = s.panel_pans ? lost * 1000 / s.panel_pans : 0;
+        return std::to_string(r100 / 100) + "." + std::to_string(r100 / 10 % 10) + std::to_string(r100 % 10) +
+               "/s, lcdc " + std::to_string(s.panel_lcdc) + " of pans " + std::to_string(s.panel_pans) + ", lost " +
+               std::to_string(lost) + " (" + std::to_string(p10 / 10) + "." + std::to_string(p10 % 10) + " %)";
     }
 
     void add(const std::string& k, int64_t t0, int64_t t1, int64_t wait_ns)
@@ -276,6 +363,8 @@ struct Stats {
             line("write", s.write_us);
             line("pan", s.pan_us, s.pan_us.empty() ? "" : pan_extra(s.pan_us));
             line("frame", s.gap_us);
+            if (s.panel_ns > 0)
+                printf("  panel  %s\n", panel_line(s).c_str());
             if (!s.pr.ev_us.empty())
                 printf("RESULT prof %s: %s\n", e.first.c_str(), prof_line(s.pr, prof::coarse()).c_str());
         }

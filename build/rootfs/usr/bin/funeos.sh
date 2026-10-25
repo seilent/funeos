@@ -1064,7 +1064,7 @@ launch() {
             mode=safe
         fi
         rm -f "$t/funeos.stop" "$t/funeos.healthy" "$t/funeos.n0" "$t/funeos.poweroff" \
-            "$t/funeos.recovery" "$t/funeos.hb" "$t/funeos.memgate.exit" "$t/funeos.home" "$d/tefail.session"
+            "$t/funeos.recovery" "$t/funeos.hb" "$t/funeos.memgate.exit" "$t/funeos.home" "$d/tefail.session" "$t/funeos.reboot"
         [ -e "$d/tefail.boot" ] && mv -f "$d/tefail.boot" "$d/tefail.session"
         seen_h=0
         seen_s=0
@@ -1141,6 +1141,26 @@ launch() {
             [ $fam = a105 ] || wdt_stop
             "$r/sbin/poweroff"
             exit 0
+        fi
+        if [ -e "$t/funeos.reboot" ] && [ $fam = a105 ] && [ "$status" = 0 ]; then
+            put_n 0
+            say "exit $status, reboot"
+            [ $hbs = 1 ] && [ -z "$(norefill)" ] && : > "$t/funeos.userdown"
+            fix_card
+            rm -rf "$lock"
+            "$r/sbin/reboot"
+            exit 0
+        fi
+        if [ -e "$t/funeos.reboot" ] && [ $fam = a105 ]; then
+            m=$(cat "$t/funeos.reboot" 2> /dev/null)
+            rm -f "$t/funeos.reboot"
+            if ! bounded "$r/usr/bin/funeos-abrefill" clear; then
+                say "exit $status with a reboot mark${m:+ for $m}, bcb not cleared"
+            elif [ "$m" = "boot android" ]; then
+                say "exit $status with a reboot mark for boot android, bcb cleared, android stays default"
+            else
+                say "exit $status with a reboot mark${m:+ for $m}, bcb cleared"
+            fi
         fi
         if [ -e "$lock/restart" ] || [ -e "$t/funeos.restart" ]; then
             say "exit $status, restart"

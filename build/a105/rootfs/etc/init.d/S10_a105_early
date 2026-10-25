@@ -47,6 +47,20 @@ ext4() {
     [ "$(dd if="$1" bs=1 skip=1080 count=2 2> /dev/null | od -An -tx1 | tr -d ' \n')" = 53ef ]
 }
 
+guid() {
+    set -- $(dd if="$r/dev/mmcblk2" bs=512 skip="$1" count=1 2> /dev/null | dd bs=16 skip=1 count=1 2> /dev/null | od -An -tx1)
+    [ $# = 16 ] && echo "$4$3$2$1-$6$5-$8$7-$9${10}-${11}${12}${13}${14}${15}${16}"
+}
+
+marked() {
+    local m n
+    read -r m 2> /dev/null < "$r/data/.funeos-data" || return 1
+    [ -n "$m" ] || return 1
+    [ "$m" = "$(guid 9)" ] && return 0
+    n=$(cat "$r/sys/class/block/mmcblk2/size" 2> /dev/null)
+    [ -n "$n" ] && [ "$m" = "$(guid $((n - 26)))" ]
+}
+
 petter() {
     local p
     p=$(cat "$t/funeos-wdt.pid" 2> /dev/null)
@@ -98,7 +112,7 @@ pick() {
     elif ! "$r/bin/mount" -t ext4 -o rw,noatime,nodev,nosuid "$r/dev/$p" "$r/data"; then
         mode=choice
         say "/dev/$p not mounted"
-    elif [ -e "$r/data/.funeos-data" ]; then
+    elif marked; then
         mode=normal
     else
         "$r/bin/umount" "$r/data"

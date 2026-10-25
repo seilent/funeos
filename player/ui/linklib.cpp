@@ -160,6 +160,8 @@ LinkResult App::link_action(const LinkCommand& c, int64_t now)
     case a::shuffleLibrary:
         if (receiver_hold())
             return LinkResult{proto::err::refused, kLinkReceiver};
+        if (dac_held())
+            return LinkResult{proto::err::refused, kLinkUsbDac};
         if (!lib || !lib->tracks())
             return LinkResult{proto::err::noLibrary};
         if (!player_->card_ready())

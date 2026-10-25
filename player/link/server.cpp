@@ -457,8 +457,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         return;
     LinkResult r = p->refused ? LinkResult(proto::err::refused) : app_.link_command(c, now);
     const char* name = c.type == m::TRANSPORT ? "TRANSPORT" : "VOLUME";
-    if (r.text == kLinkReceiver)
-        printf("funeos: companion %s refused, %s\n", name, kLinkReceiver);
+    if (r.text == kLinkReceiver || r.text == kLinkUsbDac)
+        printf("funeos: companion %s refused, %s\n", name, r.text);
     else
         log_info("funeos: companion %s seq %u, %s\n", name, c.seq, r.code ? "refused" : "ok");
     if (!r.code)
@@ -790,6 +790,8 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
         r = queue_add(p, c, now);
     else if (c.type == m::QUEUE_OP && c.body.u("cmd", 255) == proto::val::QUEUE_CMD::playAt && app_.receiver_hold())
         r = LinkResult(proto::err::refused, kLinkReceiver);
+    else if (c.type == m::QUEUE_OP && c.body.u("cmd", 255) == proto::val::QUEUE_CMD::playAt && app_.dac_held())
+        r = LinkResult(proto::err::refused, kLinkUsbDac);
     else if (c.type == m::QUEUE_OP) {
         uint32_t added;
         r = app_.link_queue(c, nullptr, added, now);
@@ -799,8 +801,8 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
     if (replied)
         r.code = 0;
     const char* text = r.text ? r.text : err_text(r.code);
-    if (r.text == kLinkReceiver)
-        printf("funeos: companion %s refused, %s\n", name, kLinkReceiver);
+    if (r.text == kLinkReceiver || r.text == kLinkUsbDac)
+        printf("funeos: companion %s refused, %s\n", name, r.text);
     else
         log_info("funeos: companion %s seq %u, %s\n", name, c.seq, r.code ? text : "ok");
     if (replied)
@@ -952,6 +954,8 @@ LinkResult LinkServer::play(const LinkCommand& c, int64_t now)
 {
     if (app_.receiver_hold())
         return LinkResult(proto::err::refused, kLinkReceiver);
+    if (app_.dac_held())
+        return LinkResult(proto::err::refused, kLinkUsbDac);
     std::vector<uint32_t> tracks;
     std::string origin;
     if (uint8_t e = source(c, tracks, origin))

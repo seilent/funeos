@@ -17,6 +17,7 @@ constexpr const char* kLinkDevDevice = "dev";
 constexpr int64_t kLinkCardMs = 60000;
 constexpr uint32_t kLinkLyricsAhead = 16;
 constexpr const char* kLinkReceiver = "bluetooth receiver";
+constexpr const char* kLinkUsbDac = "usb dac";
 inline constexpr char kCardUnavailable[] = "card not available";
 constexpr uint16_t kLinkNoCardMinor = 15;
 

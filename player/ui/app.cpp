@@ -7125,7 +7125,8 @@ void App::tick(int64_t now)
     if (held_play_ && guard_.due(phone_.active, now)) {
         std::function<void(int64_t)> f = std::move(held_play_);
         held_play_ = nullptr;
-        f(now);
+        if (!dac_held())
+            f(now);
     }
     bt_stall(now);
     if (bt_.window != BtWindow::None)
@@ -10060,6 +10061,11 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
             bt_post(BtCommand::Player, "", cmd == tc::pause ? "Pause" : cmd == tc::next ? "Next" : "Previous");
             return LinkResult();
         }
+    }
+    if (dac_held() && !phone_.active) {
+        namespace tc = v::TRANSPORT_CMD;
+        if (cmd == tc::toggle || cmd == tc::play || cmd == tc::next || cmd == tc::prev || cmd == tc::seek)
+            return LinkResult(proto::err::refused, kLinkUsbDac);
     }
     Event e{};
     switch (cmd) {

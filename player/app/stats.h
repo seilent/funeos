@@ -31,6 +31,9 @@ struct PhaseStats {
     int64_t span_ns = 0;
     int64_t panel_ns = 0;
     long panel_pans = 0, panel_lcdc = 0;
+    std::vector<int> sync_us, wake_us;
+    long paced = 0, late = 0, unlocked = 0, missed = 0, heavy = 0, deferred = 0, risky = 0, gates = 0, dropped = 0;
+    int64_t gate_ns = 0;
     ProfStats pr;
 };
 
@@ -127,6 +130,27 @@ struct Stats {
         seg_frames = 1;
         seg_lcdc = l;
         seg_pans = pans;
+    }
+
+    void pace(const std::string& k, const PaceFrame& f)
+    {
+        if (!on)
+            return;
+        PhaseStats& s = at(k);
+        if (f.spin_ns >= 0)
+            s.sync_us.push_back((int)(f.spin_ns / 1000));
+        if (f.wake_ns >= 0)
+            s.wake_us.push_back((int)(f.wake_ns / 1000));
+        s.paced++;
+        s.late += f.late;
+        s.unlocked += f.unlocked;
+        s.missed += f.missed;
+        s.heavy += f.heavy;
+        s.deferred += f.deferred;
+        s.risky += f.risky;
+        s.dropped += f.dropped;
+        s.gates += f.gates;
+        s.gate_ns += f.gate_ns;
     }
 
     void panel_end(uint32_t pans)
@@ -363,6 +387,13 @@ struct Stats {
             line("write", s.write_us);
             line("pan", s.pan_us, s.pan_us.empty() ? "" : pan_extra(s.pan_us));
             line("frame", s.gap_us);
+            line("sync", s.sync_us);
+            line("wake", s.wake_us);
+            if (s.paced)
+                printf("  pace   %ld frames, late %ld, unlocked %ld, no sample %ld, heavy %ld, deferred %ld, risky %ld, "
+                       "gate waits %ld %lld us, dropped samples %ld\n",
+                       s.paced, s.late, s.unlocked, s.missed, s.heavy, s.deferred, s.risky, s.gates,
+                       (long long)(s.gate_ns / 1000), s.dropped);
             if (s.panel_ns > 0)
                 printf("  panel  %s\n", panel_line(s).c_str());
             if (!s.pr.ev_us.empty())

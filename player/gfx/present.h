@@ -12,8 +12,10 @@
 namespace fd {
 
 enum class PresentMode { Direct, Copy, Warp };
+enum class Pace { None, Kick, Wait, Te };
 
 constexpr unsigned long kFbSleep = 0x80044620;
+constexpr unsigned long kFbWaitDone = 0x80044630;
 constexpr const char* kFlipMarker = "/sys/module/soc_fb/parameters/funeos";
 constexpr uint16_t kPoison = 0xF81F;
 
@@ -29,6 +31,20 @@ struct PanDone {
     bool ok = true;
 };
 
+struct PaceSeam {
+    int64_t (*now)(void* ctx) = nullptr;
+    void (*sleep_until)(void* ctx, int64_t ns) = nullptr;
+    void (*wrote)(void* ctx, int r0, int r1, int px) = nullptr;
+    int64_t (*cpu)(void* ctx) = nullptr;
+    void* ctx = nullptr;
+};
+
+struct PaceFrame {
+    int64_t spin_ns = -1, wake_ns = -1, gate_ns = 0;
+    bool late = false, unlocked = false, missed = false, heavy = false, deferred = false;
+    int risky = 0, gates = 0, dropped = 0;
+};
+
 template <class F, class L> class PresenterT;
 
 template <> class PresenterT<X888, Rot> {
@@ -41,10 +57,20 @@ public:
     bool open_fb(const std::string& spec, int fd, FbIoctl io, void* map);
     PresentMode mode() const { return mode_; }
     bool kick() const { return kick_; }
+    Pace pace() const { return pace_; }
+    bool paced() const { return te_on(); }
+    bool pace_tripped() const { return te_off_; }
+    int64_t pace_period() const { return te_t_; }
+    void set_pace_seam(const PaceSeam& s) { seam_ = s; }
+    void set_tefail(const std::string& path) { tefail_ = path; }
+    void begin_frame(int64_t now, int64_t target);
+    int64_t next_tick(int64_t now, int64_t fallback) const;
+    bool take_pace(PaceFrame& f);
     std::string describe() const;
 
     S draw_target() const { return mode_ == PresentMode::Direct ? fb_ : back_; }
     S warp_target() const { return mode_ == PresentMode::Copy ? back_ : fb_; }
+    S turn_target() const { return te_on() && mode_ != PresentMode::Direct ? back_ : warp_target(); }
     S screen() const { return fb_; }
 
     bool pan_records() const { return false; }
@@ -64,6 +90,7 @@ public:
     void begin_cover(Rect) {}
     void present(Rect portrait_dirty);
     void present_warp();
+    void present_turn();
     void flip()
     {
         frame_presents_ = presents_;
@@ -79,9 +106,54 @@ private:
     bool attach(int fd, FbIoctl io, void* map);
     void copy_rows(Rect mem);
     void pan();
+    bool te_on() const { return pace_ == Pace::Te && !te_off_ && !te_kick_ && fd_ >= 0; }
+    int64_t clock_now() const;
+    int64_t clock_cpu() const;
+    void clock_sleep(int64_t ns);
+    int64_t spin();
+    void sample(int64_t l);
+    int64_t l_after(int64_t t) const;
+    bool fresh(int64_t now) const;
+    int64_t due(int64_t pan) const;
+    void note_work();
+    int64_t work_pred() const;
+    void sync();
+    bool acquire();
+    void wrote(int r0, int r1, Rect mem);
+    bool heavy(Rect mem) const;
+    bool burst(Rect mem);
+    void write(Rect mem);
+    int64_t gate(int row_end, int64_t l) const;
+    void trip(int64_t ns);
+    void te_reset();
 
     PresentMode mode_ = PresentMode::Copy;
     bool kick_ = true;
+    Pace pace_ = Pace::Kick;
+    PaceSeam seam_;
+    std::string tefail_;
+    bool te_off_ = false;
+    bool te_kick_ = false;
+    bool te_logged_ = false;
+    bool synced_ = false;
+    int64_t te_l_ = -1;
+    int64_t te_t_ = 16672600;
+    std::vector<int64_t> te_iv_;
+    int te_strikes_ = 0;
+    bool te_ok_ = false;
+    bool te_grid_ = false;
+    int64_t te_pan_ = -1;
+    int64_t te_last_pan_ = -1;
+    int64_t te_sync_l_ = -1;
+    int64_t te_sample_at_ = -1;
+    int64_t spin_at_ = -1;
+    int64_t frame_at_ = -1;
+    int64_t work_[8] = {};
+    int work_n_ = 0;
+    int64_t kpx_ns_ = 51200;
+    bool heavy_last_ = false;
+    Rect pending_{};
+    PaceFrame pf_;
     int fd_ = -1;
     FbIoctl io_ = nullptr;
     bool own_ = false;
@@ -112,9 +184,14 @@ public:
     bool kick() const { return kick_; }
     std::string describe() const;
     bool flips() const { return two_; }
+    void set_tefail(const std::string&) {}
+    void begin_frame(int64_t, int64_t) {}
+    int64_t next_tick(int64_t, int64_t fallback) const { return fallback; }
+    bool take_pace(PaceFrame&) { return false; }
 
     S draw_target();
     S warp_target() { return draw_target(); }
+    S turn_target() { return warp_target(); }
     S screen() const;
     int shown_page() const { return shown_; }
 
@@ -137,6 +214,7 @@ public:
     void begin_cover(Rect r);
     void present(Rect portrait_dirty);
     void present_warp();
+    void present_turn() { present_warp(); }
     void flip();
     bool page_free();
     void sleep(bool on);

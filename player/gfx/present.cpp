@@ -43,6 +43,38 @@ constexpr size_t kDoneCap = 256;
 uint16_t rgb565(uint32_t c) { return pack565(c); }
 
 #ifndef FD_PIX16
+namespace {
+
+constexpr int64_t kTeDMax = 8700000;
+constexpr int64_t kTeEdge = 200000;
+constexpr int64_t kTeLead = 400000;
+constexpr int64_t kTeGrid = 1000000;
+constexpr int64_t kTeCreep = 50000;
+constexpr int64_t kTePoll = 500000;
+constexpr int64_t kTeAnim = 100000000;
+constexpr int64_t kTeWorkCap = 12000000;
+constexpr int64_t kSampleNs = 20000;
+constexpr int64_t kSpinBound = 30000000;
+constexpr int64_t kSpinWall = 100000000;
+constexpr int64_t kTeTMin = 16300000, kTeTMax = 17000000;
+constexpr int64_t kTeDMin = 8500000;
+constexpr int64_t kTeConfirm = kTePoll + kTeEdge + kTeDMax - kTeDMin;
+constexpr int64_t kTeLightGap = 500000;
+constexpr int64_t kTeGateWait = 200000;
+constexpr int64_t kTeWake = 300000;
+constexpr int kTeBand = 16;
+constexpr int64_t kTeFresh = 8;
+constexpr int64_t kTeHeavyEdge = 1000000;
+
+int64_t cpu_ns()
+{
+    timespec t;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+}
+
 PresenterT<X888, Rot>::~PresenterT()
 {
     if (!own_)
@@ -57,10 +89,19 @@ bool PresenterT<X888, Rot>::mode_from(const std::string& spec)
 {
     std::string m = spec;
     kick_ = false;
+    pace_ = Pace::None;
     size_t plus = m.find('+');
     if (plus != std::string::npos) {
-        if (m.substr(plus + 1) != "kick") {
-            fprintf(stderr, "funeos: FD_PRESENT %s: want MODE or MODE+kick\n", spec.c_str());
+        std::string k = m.substr(plus + 1);
+        if (k == "kick")
+            pace_ = Pace::Kick;
+        else if (board::kFbTe && k == "wait")
+            pace_ = Pace::Wait;
+        else if (board::kFbTe && k == "te")
+            pace_ = Pace::Te;
+        else {
+            fprintf(stderr, "funeos: FD_PRESENT %s: want MODE, MODE+kick%s\n", spec.c_str(),
+                    board::kFbTe ? ", MODE+wait or MODE+te" : "");
             return false;
         }
         kick_ = true;
@@ -96,6 +137,7 @@ bool PresenterT<X888, Rot>::open(const std::string& spec, bool screen)
         return attach(fd, sys_ioctl, nullptr);
     }
     kick_ = false;
+    pace_ = Pace::None;
     mem_fb_.assign((size_t)kMemW * kMemH, 0);
     fb_ = {mem_fb_.data(), kMemW};
     return true;
@@ -142,7 +184,8 @@ bool PresenterT<X888, Rot>::attach(int fd, FbIoctl io, void* map)
 std::string PresenterT<X888, Rot>::describe() const
 {
     const char* m = mode_ == PresentMode::Direct ? "direct" : mode_ == PresentMode::Copy ? "copy" : "warp";
-    return std::string(m) + (kick_ ? "+kick" : "") + (fd_ < 0 ? " (memory)" : "");
+    const char* k = pace_ == Pace::Te ? "+te" : pace_ == Pace::Wait ? "+wait" : kick_ ? "+kick" : "";
+    return std::string(m) + k + (te_off_ ? " (te off)" : "") + (fd_ < 0 ? " (memory)" : "");
 }
 
 void PresenterT<X888, Rot>::copy_rows(Rect m)
@@ -155,17 +198,401 @@ void PresenterT<X888, Rot>::copy_rows(Rect m)
 
 void PresenterT<X888, Rot>::pan()
 {
-    if (kick_ && fd_ >= 0) {
-        io_(fd_, FBIOPAN_DISPLAY, &var_);
-        pans_++;
+    if (!kick_ || fd_ < 0)
+        return;
+    if (pace_ == Pace::Wait && !te_off_)
+        spin();
+    else if (te_on() && !synced_)
+        sync();
+    synced_ = false;
+    io_(fd_, FBIOPAN_DISPLAY, &var_);
+    pans_++;
+    if (pace_ == Pace::Te)
+        te_last_pan_ = clock_now();
+    if (!te_on())
+        return;
+    te_pan_ = te_last_pan_;
+    if (te_sync_l_ >= 0 && te_l_ >= 0 && due(te_pan_) > te_sync_l_ + te_t_ + kTeEdge)
+        pf_.late = true;
+    te_sync_l_ = -1;
+    if (te_l_ >= 0 || acquire())
+        return;
+    io_(fd_, FBIOPAN_DISPLAY, &var_);
+    pans_++;
+    te_pan_ = te_last_pan_ = clock_now();
+    if (acquire())
+        return;
+    te_kick_ = true;
+    te_pan_ = -1;
+    if (!te_logged_)
+        fprintf(stderr, "funeos: present: no transfer end after two pans, kick for this animation\n");
+    te_logged_ = true;
+}
+
+int64_t PresenterT<X888, Rot>::clock_now() const { return seam_.now ? seam_.now(seam_.ctx) : mono_ns(); }
+
+int64_t PresenterT<X888, Rot>::clock_cpu() const { return seam_.cpu ? seam_.cpu(seam_.ctx) : cpu_ns(); }
+
+void PresenterT<X888, Rot>::clock_sleep(int64_t ns)
+{
+    if (seam_.sleep_until) {
+        seam_.sleep_until(seam_.ctx, ns);
+        return;
     }
+    timespec t{(time_t)(ns / 1000000000), (long)(ns % 1000000000)};
+    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t, nullptr) == EINTR) {
+    }
+}
+
+void PresenterT<X888, Rot>::trip(int64_t ns)
+{
+    te_off_ = true;
+    fprintf(stderr, "funeos: present: transfer wait %lld ms, pacing off\n", (long long)(ns / 1000000));
+    if (tefail_.empty())
+        return;
+    int n = 0;
+    if (FILE* f = fopen(tefail_.c_str(), "r")) {
+        if (fscanf(f, "%d", &n) != 1)
+            n = 0;
+        fclose(f);
+    }
+    std::string tmp = tefail_ + ".tmp";
+    if (FILE* f = fopen(tmp.c_str(), "w")) {
+        fprintf(f, "%d\n", std::max(n, 0) + 1);
+        fflush(f);
+        fsync(fileno(f));
+        fclose(f);
+        rename(tmp.c_str(), tefail_.c_str());
+    }
+    if (FILE* f = fopen((tefail_ + ".session").c_str(), "w"))
+        fclose(f);
+}
+
+int64_t PresenterT<X888, Rot>::spin()
+{
+    prof::Scope pw(prof::Wait);
+    int64_t c0 = clock_cpu(), a = clock_now();
+    spin_at_ = a;
+    int v = 0;
+    io_(fd_, kFbWaitDone, &v);
+    int64_t b = clock_now(), c = clock_cpu() - c0, s = b - a;
+    pf_.spin_ns = std::max<int64_t>(pf_.spin_ns, 0) + s;
+    if (s > kSpinWall || c > kSpinBound) {
+        trip(std::max(s, c));
+        return 0;
+    }
+    if (pace_ == Pace::Te && s >= kSampleNs)
+        sample(b);
+    return s;
+}
+
+bool PresenterT<X888, Rot>::fresh(int64_t now) const
+{
+    return te_l_ >= 0 && now - te_sample_at_ <= kTeFresh * te_t_;
+}
+
+void PresenterT<X888, Rot>::sample(int64_t l)
+{
+    te_sync_l_ = l;
+    te_sample_at_ = l;
+    if (te_l_ < 0) {
+        te_l_ = l;
+        te_ok_ = false;
+        te_grid_ = false;
+        te_strikes_ = 0;
+        return;
+    }
+    int64_t dt = l - te_l_;
+    int64_t k = (dt + te_t_ / 2) / te_t_;
+    int64_t off = dt - k * te_t_;
+    if (k >= 1 && std::llabs(off) <= kTeGrid) {
+        te_iv_.push_back(dt / k);
+        if (te_iv_.size() > 16)
+            te_iv_.erase(te_iv_.begin());
+        if (te_iv_.size() >= 4) {
+            std::vector<int64_t> v = te_iv_;
+            std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+            te_t_ = std::clamp(v[v.size() / 2], kTeTMin, kTeTMax);
+        }
+        te_l_ = std::min(l, te_l_ + k * te_t_ + kTeCreep);
+        te_ok_ = true;
+        te_grid_ = true;
+        te_strikes_ = 0;
+    } else if (off < 0 || ++te_strikes_ >= 3) {
+        te_l_ = l;
+        te_ok_ = off < 0;
+        te_grid_ = false;
+        te_iv_.clear();
+        te_strikes_ = 0;
+    }
+}
+
+int64_t PresenterT<X888, Rot>::l_after(int64_t t) const
+{
+    if (t < te_l_)
+        return te_l_;
+    return te_l_ + ((t - te_l_) / te_t_ + 1) * te_t_;
+}
+
+int64_t PresenterT<X888, Rot>::due(int64_t pan) const
+{
+    int64_t l = l_after(pan);
+    return pan < l - kTeDMax - kTeEdge - (te_grid_ ? 0 : kTeConfirm) ? l : l + te_t_;
+}
+
+void PresenterT<X888, Rot>::note_work()
+{
+    if (frame_at_ < 0)
+        return;
+    work_[work_n_ % 8] = std::max<int64_t>(0, clock_now() - frame_at_);
+    work_n_ = work_n_ == 15 ? 8 : work_n_ + 1;
+    frame_at_ = -1;
+}
+
+int64_t PresenterT<X888, Rot>::work_pred() const
+{
+    int64_t w = 0;
+    for (int i = 0; i < std::min(work_n_, 8); i++)
+        w = std::max(w, work_[i]);
+    return std::min(w, kTeWorkCap);
+}
+
+void PresenterT<X888, Rot>::sync()
+{
+    note_work();
+    pf_.unlocked = te_l_ < 0;
+    if (te_pan_ < 0)
+        return;
+    int64_t now = clock_now();
+    int64_t started = te_pan_ + kTeTMax + kTeEdge;
+    int64_t d = fresh(now) ? due(te_pan_) : -1;
+    if (d >= 0 && d - kTeLead > now) {
+        prof::Scope pw(prof::Wait);
+        clock_sleep(d - kTeLead);
+    }
+    bool past = d >= 0 && clock_now() >= d;
+    for (;;) {
+        int64_t s = spin();
+        if (te_off_ || s >= kSampleNs)
+            break;
+        now = clock_now();
+        if (d >= 0 && now >= d + kTeEdge) {
+            pf_.missed = true;
+            if (past && te_ok_ && spin_at_ >= d + kTeEdge)
+                break;
+        }
+        if (spin_at_ >= started) {
+            pf_.missed = true;
+            if (d >= 0 && !past)
+                te_reset();
+            break;
+        }
+        prof::Scope pw(prof::Wait);
+        clock_sleep(std::min(now + kTePoll, started));
+    }
+    te_pan_ = -1;
+}
+
+bool PresenterT<X888, Rot>::acquire()
+{
+    pf_.unlocked = true;
+    int64_t bound = te_pan_ + 2 * te_t_ + kTeDMax + kTeEdge;
+    int64_t idle = -1;
+    for (;;) {
+        int64_t s = spin();
+        if (te_off_)
+            return true;
+        if (s >= kSampleNs && idle >= 0 && te_sync_l_ < idle + kTeDMin - kTeEdge) {
+            pf_.dropped++;
+            te_l_ = -1;
+            te_sync_l_ = -1;
+            te_sample_at_ = -1;
+        } else if (s >= kSampleNs) {
+            te_ok_ = te_ok_ || (idle >= 0 && te_sync_l_ - idle - kTeDMin <= kTeConfirm);
+            te_pan_ = -1;
+            return true;
+        }
+        idle = spin_at_;
+        int64_t now = clock_now();
+        if (now >= bound)
+            return false;
+        prof::Scope pw(prof::Wait);
+        clock_sleep(std::min(now + kTePoll, bound));
+    }
+}
+
+void PresenterT<X888, Rot>::wrote(int r0, int r1, Rect m)
+{
+    if (seam_.wrote && r1 > r0)
+        seam_.wrote(seam_.ctx, r0, r1, m.x1 - m.x0);
+}
+
+bool PresenterT<X888, Rot>::heavy(Rect m) const
+{
+    int64_t w = (int64_t)(m.y1 - m.y0) * (m.x1 - m.x0) * kpx_ns_ / 1024;
+    return w > te_t_ - kTeDMax - kTeLightGap;
+}
+
+int64_t PresenterT<X888, Rot>::gate(int row_end, int64_t l) const
+{
+    return l + kTeHeavyEdge - kTeDMin * (kMemH - row_end) / kMemH;
+}
+
+void PresenterT<X888, Rot>::write(Rect m)
+{
+    int64_t a = clock_now();
+    copy_rows(m);
+    wrote(m.y0, m.y1, m);
+    int64_t px = (int64_t)(m.y1 - m.y0) * (m.x1 - m.x0);
+    if (px >= 4096 && !seam_.wrote)
+        kpx_ns_ += ((clock_now() - a) * 1024 / px - kpx_ns_) / 8;
+}
+
+bool PresenterT<X888, Rot>::burst(Rect m)
+{
+    note_work();
+    pf_.heavy = true;
+    pf_.unlocked = te_l_ < 0;
+    int64_t now = clock_now();
+    int64_t l = te_pan_ >= 0 && fresh(now) ? due(te_pan_) : -1;
+    if (l < 0 || now >= l + kTeEdge) {
+        if (te_pan_ >= 0 && (l < 0 || !te_ok_))
+            sync();
+        te_pan_ = -1;
+        write(m);
+        return true;
+    }
+    int first = std::min(m.y1, (m.y0 / kTeBand + 1) * kTeBand);
+    int64_t s = gate(first, l);
+    if (s - kTeWake > now) {
+        prof::Scope pw(prof::Wait);
+        clock_sleep(s - kTeWake);
+    }
+    bool sampled = false;
+    int64_t band = (int64_t)kTeBand * (m.x1 - m.x0) * kpx_ns_ / 1024;
+    int64_t stamp[kMemH / kTeBand + 2];
+    int nb = 0;
+    int b0 = m.y0;
+    int64_t a = clock_now();
+    while (b0 < m.y1) {
+        int b1 = std::min(m.y1, (b0 / kTeBand + 1) * kTeBand);
+        int64_t g = gate(b1, l);
+        now = clock_now();
+        if (now < g && !sampled) {
+            if (b0 > m.y0 && g - now > kTeGateWait) {
+                pending_ = pending_.empty() ? Rect{m.x0, b0, m.x1, m.y1}
+                                            : pending_.unite({m.x0, b0, m.x1, m.y1});
+                pf_.deferred = true;
+                return false;
+            }
+            pf_.gates++;
+            pf_.gate_ns += g - now;
+            prof::Scope pw(prof::Wait);
+            if (seam_.sleep_until)
+                clock_sleep(g);
+            while (clock_now() < g) {
+            }
+        }
+        if (!sampled && clock_now() + band >= l - kTeLead) {
+            int64_t sp = spin();
+            if (te_off_)
+                return true;
+            sampled = true;
+            if (sp >= kSampleNs)
+                l = te_sync_l_;
+            te_pan_ = -1;
+        }
+        stamp[nb++] = clock_now();
+        Rect r{m.x0, b0, m.x1, b1};
+        copy_rows(r);
+        wrote(b0, b1, r);
+        b0 = b1;
+    }
+    int64_t px = (int64_t)(m.y1 - m.y0) * (m.x1 - m.x0);
+    if (px >= 4096 && !seam_.wrote)
+        kpx_ns_ += ((clock_now() - a) * 1024 / px - kpx_ns_) / 8;
+    if (!sampled)
+        sync();
+    for (int i = 0, r = m.y0; i < nb; i++) {
+        int e = std::min(m.y1, (r / kTeBand + 1) * kTeBand);
+        if (stamp[i] < l - kTeDMin * (kMemH - e) / kMemH)
+            pf_.risky++;
+        r = e;
+    }
+    return true;
+}
+
+void PresenterT<X888, Rot>::te_reset()
+{
+    te_l_ = -1;
+    te_pan_ = -1;
+    te_sync_l_ = -1;
+    te_iv_.clear();
+    te_strikes_ = 0;
+    te_ok_ = false;
+    te_grid_ = false;
+}
+
+void PresenterT<X888, Rot>::begin_frame(int64_t now, int64_t target)
+{
+    pf_ = {};
+    if (pace_ != Pace::Te || fd_ < 0)
+        return;
+    if (te_last_pan_ >= 0 && now - te_last_pan_ > 3 * te_t_)
+        te_reset();
+    if (te_last_pan_ >= 0 && now - te_last_pan_ > kTeAnim)
+        te_kick_ = false;
+    if (target > 0 && now >= target)
+        pf_.wake_ns = now - target;
+    frame_at_ = now;
+}
+
+int64_t PresenterT<X888, Rot>::next_tick(int64_t now, int64_t fallback) const
+{
+    if (!te_on() || !fresh(now))
+        return fallback;
+    int64_t w = work_pred();
+    int64_t base = te_pan_ >= 0 ? due(te_pan_) : l_after(now + w + kTeLead);
+    if (heavy_last_ && te_pan_ >= 0)
+        base = gate(kTeBand, base) + kTeLead - kTeWake;
+    return std::max(base - w - kTeLead, now);
+}
+
+bool PresenterT<X888, Rot>::take_pace(PaceFrame& f)
+{
+    if (pace_ != Pace::Te)
+        return false;
+    f = pf_;
+    pf_ = {};
+    return true;
 }
 
 void PresenterT<X888, Rot>::present(Rect dirty)
 {
     presents_++;
-    if (mode_ != PresentMode::Direct)
-        copy_rows(mem_rect(dirty));
+    if (mode_ == PresentMode::Direct) {
+        pan();
+        return;
+    }
+    Rect m = mem_rect(dirty);
+    if (!te_on()) {
+        copy_rows(m);
+        pan();
+        return;
+    }
+    if (!pending_.empty()) {
+        m = m.empty() ? pending_ : m.unite(pending_);
+        pending_ = {};
+    }
+    heavy_last_ = heavy(m);
+    if (heavy_last_) {
+        if (!burst(m))
+            return;
+    } else {
+        sync();
+        write(m);
+    }
+    synced_ = true;
     pan();
 }
 
@@ -174,16 +601,28 @@ void PresenterT<X888, Rot>::sleep(bool on)
     int v = on ? 1 : 0;
     if (fd_ >= 0 && io_(fd_, kFbSleep, &v))
         perror("funeos: fb sleep");
+    te_reset();
+    synced_ = false;
     if (!on)
         pan();
 }
 
 void PresenterT<X888, Rot>::present_warp()
 {
+    if (mode_ == PresentMode::Copy) {
+        present(kScreen);
+        return;
+    }
     presents_++;
-    if (mode_ == PresentMode::Copy)
-        copy_rows({0, 0, kMemW, kMemH});
     pan();
+}
+
+void PresenterT<X888, Rot>::present_turn()
+{
+    if (te_on() && mode_ != PresentMode::Direct)
+        present(kScreen);
+    else
+        present_warp();
 }
 
 #endif

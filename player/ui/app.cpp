@@ -8088,13 +8088,13 @@ void App::draw_warp(int64_t now, Presenter& p)
     bool in = turn_ == Turn::In80 || turn_ == Turn::In50;
     bool motion = e < ms(in ? tok::motion_turnstileIn : tok::motion_turnstileOut);
     turnstile_rows(angle, 0, px(tok::motion_perspective), rows_.data());
-    warp(layer_[0].surface(), p.warp_target(), rows_.data(), tok::color_bg, a, motion);
+    warp(layer_[0].surface(), p.turn_target(), rows_.data(), tok::color_bg, a, motion);
     if (nav_on()) {
-        Canvas nc(p.warp_target());
+        Canvas nc(p.turn_target());
         nav_drawn_ = nav_glyphs(now, 0);
         nav_.draw(nc, glyphs_, nav_drawn_, 256);
     }
-    p.present_warp();
+    p.present_turn();
     full_ = true;
     page_full_ = true;
 }

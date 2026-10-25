@@ -73,6 +73,7 @@ while (($#)); do
     case $1 in
         nohb) hb=0 ;;
         healthy) : > "$t/funeos.healthy" ;;
+        tetrip) echo $(($(cat "$r/data/funeos/tefail" 2>/dev/null || echo 0) + 1)) > "$r/data/funeos/tefail"; : > "$r/data/funeos/tefail.session" ;;
         adj) echo -1000 > "$r/proc/self/oom_score_adj" ;;
         gate) : > "$t/funeos.memgate.exit" ;;
         wait) for ((i = 0; i < $2; i++)); do tick; done; shift ;;
@@ -3197,10 +3198,11 @@ child_pids() {
 }
 
 view_task() {
-    local v=$1 p=$2 tid=$3 st=$4 w=$5
+    local v=$1 p=$2 tid=$3 st=$4 w=$5 pend=${6:-0000000000000000} sig=${7:-0000000000000000}
     mkdir -p "$v/$p/task/$tid"
     echo "$tid (funeos) $st 1 1 1" > "$v/$p/task/$tid/stat.tmp" && mv "$v/$p/task/$tid/stat.tmp" "$v/$p/task/$tid/stat"
     printf '%s' "$w" > "$v/$p/task/$tid/wchan"
+    printf 'Name:\tfuneos\nState:\t%s\nSigPnd:\t%s\nShdPnd:\t%s\n' "$st" "$sig" "$pend" > "$v/$p/task/$tid/status"
 }
 
 tasks_feeder() {
@@ -3213,11 +3215,19 @@ tasks_feeder() {
             since[$p]=0
             w=vfat_lookup
             [[ $mode == moving ]] && w=fat_wchan_$k
-            [[ $mode == slow && $(((k / 300) % 2)) == 1 ]] && w=fat_get_cluster
+            [[ ($mode == slow || $mode == kpslow) && $(((SECONDS / 20) % 2)) == 1 ]] && w=fat_get_cluster
             case $mode in
                 d|moving|slow)
                     view_task "$v" "$p" "$p" D "$w"
                     view_task "$v" "$p" $((p + 1000000)) S futex_wait_queue_me
+                    ;;
+                kpslow)
+                    view_task "$v" "$p" "$p" D "$w" 0000000000000100
+                    view_task "$v" "$p" $((p + 1000000)) S futex_wait_queue_me 0000000000000100
+                    ;;
+                kpsig)
+                    view_task "$v" "$p" "$p" S do_wait 0000000000000000 0000000000000100
+                    view_task "$v" "$p" $((p + 1000000)) R 0 0000000000000000 0000000000000100
                     ;;
                 other|stuck)
                     view_task "$v" "$p" "$p" S futex_wait_queue_me
@@ -3226,6 +3236,14 @@ tasks_feeder() {
                 rs)
                     view_task "$v" "$p" "$p" S do_wait
                     view_task "$v" "$p" $((p + 1000000)) R 0
+                    ;;
+                kpend)
+                    view_task "$v" "$p" "$p" S do_wait 0000000000000100
+                    view_task "$v" "$p" $((p + 1000000)) R 0 0000000000000100
+                    ;;
+                usr1)
+                    view_task "$v" "$p" "$p" S do_wait 0000000000000200
+                    view_task "$v" "$p" $((p + 1000000)) R 0 0000000000000200
                     ;;
             esac
             [[ -e $v/$p/task/$p/stack ]] ||
@@ -3239,10 +3257,10 @@ tasks_feeder() {
                 view_task "$v" "$q" "$q" Z 0
                 continue
             fi
-            if [[ $mode == slow ]]; then
+            if [[ $mode == slow || $mode == kpslow ]]; then
                 w=vfat_lookup
-                [[ $(((k / 300) % 2)) == 1 ]] && w=fat_get_cluster
-                view_task "$v" "$q" "$q" D "$w"
+                [[ $(((SECONDS / 20) % 2)) == 1 ]] && w=fat_get_cluster
+                view_task "$v" "$q" "$q" D "$w" "$([[ $mode == kpslow ]] && echo 0000000000000100)"
             fi
             gone=${since[$q]:-0}
             since[$q]=$((gone + 1))
@@ -3413,6 +3431,84 @@ t_dreboot_bound() { dreboot_t dreboot_bound bound; }
 t_v1_dreboot_bound() { dreboot_t v1_dreboot_bound bound; }
 t_dreboot_wchan() { dreboot_t dreboot_wchan wchan; }
 t_v1_dreboot_wchan() { dreboot_t v1_dreboot_wchan wchan; }
+
+kill_pend_t() {
+    local name=$1 how=$2 mode=kpend keep=9999
+    mkroot "$name"
+    plan "wait 2 hang" "run"
+    setn 0
+    [[ $how == gone ]] && keep=30
+    [[ $how == usr1 ]] && mode=usr1
+    [[ $how == dslow ]] && mode=kpslow
+    [[ $how == sig ]] && mode=kpsig
+    feed "$mode" "$keep"
+    launch
+    expect "killed" until_true 30 logged_ge "killing" 1
+    case $how in
+        reboot|sig)
+            expect "a reboot after 60 s with SIGKILL pending" until_true 85 test -s "$root/ev/reboot.args"
+            expect "the kill pending line" grep -q "kill pending for 60 s, rebooting" "$root/tmp/funeos/funeos.log"
+            expect "tefail raised" eq "$(cat "$root/data/funeos/tefail" 2>/dev/null)" 1
+            expect "the boot mark for the next start" test -e "$root/data/funeos/tefail.boot"
+            expect "/data synced" eq "$(cat "$root/ev/funeos-syncfs.args" 2>/dev/null)" "$root/data"
+            expect "no card message" test ! -e "$root/ev/funeos-fbmsg"
+            ;;
+        gone|usr1|dslow)
+            sleep 70
+            expect "no reboot" test ! -e "$root/ev/reboot.args"
+            expect "no tefail" test ! -e "$root/data/funeos/tefail"
+            [[ $how == dslow ]] && expect "no kill pending line" eq "$(logged "kill pending")" 0
+            ;;
+    esac
+    unfeed
+    rm -rf "$root/view"
+    expect "the task gone: the child restarts" until_true 20 starts_ge 2
+    finish "$name"
+}
+t_kill_pend() { kill_pend_t kill_pend reboot; }
+t_v1_kill_pend() { kill_pend_t v1_kill_pend reboot; }
+t_kill_pend_gone() { kill_pend_t kill_pend_gone gone; }
+t_v1_kill_pend_gone() { kill_pend_t v1_kill_pend_gone gone; }
+t_kill_pend_usr1() { kill_pend_t kill_pend_usr1 usr1; }
+t_v1_kill_pend_usr1() { kill_pend_t v1_kill_pend_usr1 usr1; }
+t_kill_pend_dslow() { kill_pend_t kill_pend_dslow dslow; }
+t_v1_kill_pend_dslow() { kill_pend_t v1_kill_pend_dslow dslow; }
+t_kill_pend_sig() { kill_pend_t kill_pend_sig sig; }
+t_v1_kill_pend_sig() { kill_pend_t v1_kill_pend_sig sig; }
+
+tefail_is() { [[ $(cat "$root/data/funeos/tefail" 2>/dev/null) == "$1" ]]; }
+
+tefail_healthy_t() {
+    local name=$1 how=$2
+    mkroot "$name"
+    echo 1 > "$root/data/funeos/tefail"
+    : > "$root/data/funeos/tefail.session"
+    [[ $how == boot ]] && : > "$root/data/funeos/tefail.boot"
+    if [[ $how == trip ]]; then
+        plan "tetrip healthy run"
+    else
+        plan "healthy run"
+    fi
+    setn 0
+    launch
+    expect "healthy" until_true 30 logged_ge "healthy" 1
+    sleep 3
+    if [[ $how == trip ]]; then
+        expect "a trip in this session keeps tefail at the healthy point" tefail_is 2
+    elif [[ $how == boot ]]; then
+        expect "a kill pending reboot keeps tefail through the first start" tefail_is 1
+        expect "the boot mark became the session mark" test -e "$root/data/funeos/tefail.session" -a ! -e "$root/data/funeos/tefail.boot"
+    else
+        expect "the last session's mark removed at start, tefail cleared at the healthy point" tefail_is 0
+    fi
+    finish "$name"
+}
+t_tefail_healthy() { tefail_healthy_t tefail_healthy clear; }
+t_v1_tefail_healthy() { tefail_healthy_t v1_tefail_healthy clear; }
+t_tefail_trip() { tefail_healthy_t tefail_trip trip; }
+t_v1_tefail_trip() { tefail_healthy_t v1_tefail_trip trip; }
+t_tefail_boot() { tefail_healthy_t tefail_boot boot; }
+t_v1_tefail_boot() { tefail_healthy_t v1_tefail_boot boot; }
 
 kill_stuck_leader() {
     local name=$1 p

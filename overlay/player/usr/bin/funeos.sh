@@ -158,6 +158,25 @@ d_wchan() {
     echo "$out"
 }
 
+kill_pending() {
+    local x l v
+    for x in "$pr/$child/task/"*; do
+        while read -r l v; do
+            case $l in
+                SigPnd:|ShdPnd:)
+                    v=${v%??}
+                    case ${v#"${v%?}"} in [13579bdfBDF]) return 0 ;; esac
+                    ;;
+            esac
+        done 2> /dev/null < "$x/status"
+    done
+    return 1
+}
+
+tefail_add() {
+    put "$d/tefail" $(($(num "$d/tefail") + 1))
+}
+
 wdt_pid() {
     local p
     p=$(cat "$t/funeos-wdt.pid" 2> /dev/null)
@@ -179,17 +198,21 @@ wdt_stop() {
 }
 
 dreboot() {
-    local now last=0 x p
+    local now last=0 x p why=${1:-in D}
     now=$(date +%s 2> /dev/null)
     read -r last x 2> /dev/null < "$d/dreboot"
     case $last in ''|*[!0-9]*) last=0 ;; esac
     if [ -z "$now" ] || [ $last -gt $now ] || [ $((now - last)) -lt 1800 ]; then
-        say "child $child in D, reboot held off (last $last, now ${now:-?})"
+        say "child $child $why, reboot held off (last $last, now ${now:-?})"
         return 1
     fi
     put "$d/dreboot" "$now"
-    say "child $child in D for 60 s, rebooting"
-    [ -x "$r/usr/bin/funeos-fbmsg" ] &&
+    if [ "$why" = "kill pending" ]; then
+        tefail_add
+        : > "$d/tefail.boot"
+    fi
+    say "child $child $why for 60 s, rebooting"
+    [ "$why" = "in D" ] && [ -x "$r/usr/bin/funeos-fbmsg" ] &&
         "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "card not responding, restarting" \
             < /dev/null >> "$log" 2>&1
     [ -w "$r/proc/sysrq-trigger" ] && echo w 2> /dev/null > "$r/proc/sysrq-trigger"
@@ -207,7 +230,7 @@ dreboot() {
 }
 
 group_wait() {
-    local i=0 next=10 w pw= since=0
+    local i=0 next=10 w pw= since=0 kp=0
     while group; do
         sleep 1
         i=$((i + 1))
@@ -218,6 +241,11 @@ group_wait() {
             since=0
         fi
         pw=$w
+        if [ -z "$w" ] && kill_pending; then
+            kp=$((kp + 1))
+        else
+            kp=0
+        fi
         if [ $i -ge $next ]; then
             say "child $child alive after kill:$(group_states)"
             next=$((next + 60))
@@ -225,6 +253,10 @@ group_wait() {
         if [ $since -ge 60 ]; then
             dreboot
             since=0
+            kp=0
+        elif [ $kp -ge 60 ]; then
+            dreboot "kill pending"
+            kp=0
         fi
     done
 }
@@ -277,6 +309,7 @@ marks() {
     if [ $seen_h = 0 ] && [ -e "$t/funeos.healthy" ]; then
         seen_h=1
         put_n 0
+        [ -e "$d/tefail.session" ] || [ "$(num "$d/tefail")" = 0 ] || put "$d/tefail" 0
         rm -f "$net"
         : > "$t/funeos.n0"
         say healthy
@@ -873,7 +906,8 @@ launch() {
             mode=safe
         fi
         rm -f "$t/funeos.stop" "$t/funeos.healthy" "$t/funeos.n0" "$t/funeos.poweroff" \
-            "$t/funeos.recovery" "$t/funeos.hb" "$t/funeos.memgate.exit"
+            "$t/funeos.recovery" "$t/funeos.hb" "$t/funeos.memgate.exit" "$d/tefail.session"
+        [ -e "$d/tefail.boot" ] && mv -f "$d/tefail.boot" "$d/tefail.session"
         seen_h=0
         seen_s=0
         put_n $((n + 1))

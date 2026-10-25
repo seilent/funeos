@@ -4160,8 +4160,20 @@ int main(int argc, char** argv)
     int sfd = signalfd(-1, &mask, SFD_CLOEXEC);
 
     Presenter p;
-    if (!p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
+    std::string tefail = env("FUNEOS_DATA_DIR", "/data/funeos") + "/tefail";
+    bool pace = board::kFbTe && access((env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/nopace").c_str(), F_OK) != 0;
+    if (pace) {
+        int n = 0;
+        if (FILE* f = fopen(tefail.c_str(), "r")) {
+            if (fscanf(f, "%d", &n) != 1)
+                n = 0;
+            fclose(f);
+        }
+        pace = n < 2;
+    }
+    if (!p.open(env("FD_PRESENT", pace ? "warp+te" : "warp+kick"), env("FD_FB", "") != "mem"))
         return 1;
+    p.set_tefail(tefail);
     Input in;
     in.open_all(getenv("FUNEOS_TOUCHLOG") != nullptr);
     Markers mk;
@@ -4669,7 +4681,7 @@ int main(int argc, char** argv)
     auto arm = [&](int64_t now) {
         if (armed)
             return;
-        int64_t t = std::max(frame_target + kFrameNs, now);
+        int64_t t = p.next_tick(now, std::max(frame_target + kFrameNs, now));
         itimerspec its{};
         its.it_value.tv_sec = t / 1000000000;
         its.it_value.tv_nsec = t % 1000000000;
@@ -5128,6 +5140,7 @@ int main(int argc, char** argv)
             int64_t a = now_ns(), w = p.wait_ns();
             uint32_t q = p.posted_seq();
             bool pf = prof::frame_begin_at(a);
+            p.begin_frame(a, frame ? frame_target : -1);
             app.frame(a / 1000000, p);
             p.flip();
             int64_t b = now_ns();
@@ -5135,6 +5148,9 @@ int main(int argc, char** argv)
                 multi[ph]++;
             st.add(ph, a, b, p.pan_records() ? p.wait_ns() - w : -1);
             st.label(q, p.posted_seq(), ph);
+            PaceFrame pace_f;
+            if (board::kFbTe && st.on && p.take_pace(pace_f))
+                st.pace(ph, pace_f);
             if (pf) {
                 prof::Frame f;
                 prof::frame_end_at(b, f);

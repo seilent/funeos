@@ -2,6 +2,7 @@
 0x00000000	cs43198_set_dsd_en	codec_cs43198_dual	EXPORT_SYMBOL
 0x00000000	hbc3000_disable	sa_sound_hbc3000	EXPORT_SYMBOL
 0x00000000	hbc3000_enable	sa_sound_hbc3000	EXPORT_SYMBOL
+0x00000000	hbc3000_pcm_rates	sa_sound_hbc3000	EXPORT_SYMBOL
 0x00000000	hbc3000_set_codec_type	sa_sound_hbc3000	EXPORT_SYMBOL
 0x00000000	hbc3000_set_gpo	sa_sound_hbc3000	EXPORT_SYMBOL
 0x00000000	hbc3000_set_power_down	sa_sound_hbc3000	EXPORT_SYMBOL

@@ -18,6 +18,7 @@ extern int hbc3000_set_codec_type(int type);
 extern int hbc3000_set_gpo(int gpo, int value);
 extern int hbc3000_set_power_down(int xtal, int down);
 extern int hbc3000_set_samplerate(int rate, int mode);
+extern int hbc3000_pcm_rates(unsigned int *out, int max);
 extern int hbc3000_set_spdif_mode(int spdif);
 extern void cs43198_set_dsd_en(int en);
 extern void cs43198_clk_start(void);
@@ -34,6 +35,7 @@ extern void aic_slave_trigger(void (*start)(void *data), void (*stop)(void *data
 #define HBC3000_RATE_PCM	0
 #define HBC3000_RATE_DOP	2
 #define DOP_MIN_RATE		176400
+#define CODEC_BOARD_RATES	16
 #define AIC_SYSCLK_MCLK_OFF	3
 
 #define ROUTE_HP		1
@@ -167,18 +169,18 @@ static int codec_board_i2s_hw_params(struct snd_pcm_substream *substream, struct
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
 	struct snd_soc_dai *cpu_dai = rtd->cpu_dai;
 	int rate = params_rate(params);
+	bool dop = rate >= DOP_MIN_RATE && dop_en == 1;
 	int ret;
 
 	mutex_lock(&out_lock);
 	cs43198_clk_stop();
-	current_samplerate = rate;
-	if (rate >= DOP_MIN_RATE && dop_en == 1) {
-		hbc3000_set_samplerate(rate, HBC3000_RATE_DOP);
-		cs43198_set_dsd_en(1);
-	} else {
-		hbc3000_set_samplerate(rate, HBC3000_RATE_PCM);
-		cs43198_set_dsd_en(0);
+	if (hbc3000_set_samplerate(rate, dop ? HBC3000_RATE_DOP : HBC3000_RATE_PCM) < 0) {
+		mutex_unlock(&out_lock);
+		pr_err("%s: no clock for %d Hz\n", __func__, rate);
+		return -EINVAL;
 	}
+	current_samplerate = rate;
+	cs43198_set_dsd_en(dop);
 	mutex_unlock(&out_lock);
 
 	ret = snd_soc_dai_set_sysclk(cpu_dai, AIC_SYSCLK_MCLK_OFF, rate, SND_SOC_CLOCK_IN);
@@ -223,7 +225,23 @@ static int codec_board_i2s_trigger(struct snd_pcm_substream *substream, int cmd)
 	}
 }
 
+static unsigned int codec_board_rates[CODEC_BOARD_RATES];
+static struct snd_pcm_hw_constraint_list codec_board_rate_list = {
+	.list = codec_board_rates,
+};
+
+static int codec_board_i2s_startup(struct snd_pcm_substream *substream)
+{
+	int n = hbc3000_pcm_rates(codec_board_rates, ARRAY_SIZE(codec_board_rates));
+
+	if (n <= 0)
+		return -ENODEV;
+	codec_board_rate_list.count = n;
+	return snd_pcm_hw_constraint_list(substream->runtime, 0, SNDRV_PCM_HW_PARAM_RATE, &codec_board_rate_list);
+}
+
 static struct snd_soc_ops i2s_ops = {
+	.startup = codec_board_i2s_startup,
 	.hw_params = codec_board_i2s_hw_params,
 	.prepare = codec_board_i2s_prepare,
 	.hw_free = codec_board_i2s_hw_free,

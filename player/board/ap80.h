@@ -96,6 +96,7 @@ constexpr size_t kBtArtSourceBytes = 469156;
 constexpr bool kBtCleared = true;
 constexpr uint32_t kReceiverPeriod = 512;
 constexpr uint32_t kReceiverPeriods = 4;
+constexpr uint32_t kPcmRateMin = 0;
 constexpr bool kCompanionCleared = true;
 constexpr const char* kMount = "/mnt/sd_0";
 constexpr const char* kVfatData = "codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro";

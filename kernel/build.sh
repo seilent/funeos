@@ -125,6 +125,11 @@ if [[ $level == abineg ]]; then
     exit 0
 fi
 [[ -f $out/report.txt ]] || die "no report, log $log"
+low=$(sed -n 's/^rates_test: min //p' "$out/rates_test.txt")
+floor=$(sed -n 's/^constexpr uint32_t kPcmRateMin = \([0-9]*\);$/\1/p' "$repo/player/board/v1.h")
+[[ -n $low && $low == "$floor" ]] ||
+    die "the V1 HBC3000 table starts at ${low:-?} Hz, player/board/v1.h kPcmRateMin is ${floor:-missing}"
+echo "kernel/build.sh: V1 rate floor $low Hz, equal to player/board/v1.h kPcmRateMin"
 echo "engine $engine" >> "$out/report.txt"
 echo "time $(( $(date +%s) - start )) s" >> "$out/report.txt"
 cat "$out/report.txt"

@@ -1,0 +1,46 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+t=$r/tmp/funeos
+export PATH=$r/sbin:$r/usr/sbin:$r/bin:$r/usr/bin
+
+say() {
+    echo "funeos-recovery: $*" 2> /dev/null >> "$r/dev/kmsg"
+}
+
+down() {
+    sync
+    "$r/sbin/$1" -f
+    [ "$1" = poweroff ] || "$r/sbin/poweroff" -f
+    while :; do
+        sleep 60
+    done
+}
+
+"$r/bin/mount" -t proc proc "$r/proc"
+"$r/bin/mount" -t sysfs sysfs "$r/sys"
+"$r/bin/mount" -t devtmpfs devtmpfs "$r/dev" || say "devtmpfs not mounted"
+"$r/bin/mount" -t tmpfs -o mode=1777,nodev,nosuid tmpfs "$r/tmp" || say "tmpfs not mounted"
+mkdir -p -m 755 "$t"
+[ -w "$r/sys/class/vtconsole/vtcon1/bind" ] && echo 0 > "$r/sys/class/vtconsole/vtcon1/bind"
+i=0
+while [ $i -lt 3 ]; do
+    rm -f "$t/funeos.reboot" "$t/funeos.poweroff"
+    FUNEOS_RUN_DIR=$t "$r/usr/bin/funeos" --recovery < /dev/null >> "$t/funeos.log" 2>&1
+    rc=$?
+    if [ -e "$t/funeos.poweroff" ]; then
+        say "power off"
+        down poweroff
+    fi
+    if [ -e "$t/funeos.reboot" ]; then
+        say "reboot"
+        down reboot
+    fi
+    i=$((i + 1))
+    say "funeos exit $rc, $i of 3"
+    tail -n 20 "$t/funeos.log" 2> /dev/null | while IFS= read -r l; do
+        say "log: $l"
+    done
+done
+say "3 exits, reboot"
+down reboot

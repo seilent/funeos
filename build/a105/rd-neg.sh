@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+work=${FUNEOS_WORK:-$repo/work}
+s=$work/a105-fw
+n=$work/a105-fw-neg
+[[ -f $s/ramdisk.files ]] || { echo "a105-rd-neg: no $s/ramdisk.files, run build/a105/fw.sh all" >&2; exit 2; }
+pass=0 fail=0
+
+run() {
+    local what=$1 want=$2 out rc=0
+    out=$(FUNEOS_A105_SCRATCH=$n "$repo/build/a105/fw.sh" verify 2>&1) || rc=$?
+    if ((rc != 0)) && [[ $out == *"$want"* ]]; then
+        echo "PASS $what: $(grep -m1 -E 'AssertionError|Error' <<< "$out")"
+        pass=$((pass + 1))
+    else
+        echo "FAIL $what"
+        tail -3 <<< "$out"
+        fail=$((fail + 1))
+    fi
+}
+
+fresh() {
+    rm -rf "${n:?}"
+    cp -a "$s" "$n"
+}
+
+fresh
+sed -i 's|^\./init f 755 |./init f 644 |' "$n/ramdisk.files"
+run "init mode in the manifest differs from the image" "init: mode 100755, built f 644"
+fresh
+echo "./etc/extra f 644 build /dev/null" >> "$n/ramdisk.files"
+run "an entry built but not in the image" "entries differ: ['etc/extra']"
+fresh
+sed -i 's|^\(\./usr/bin/funeos f 755 player \).*|\1/bin/true|' "$n/ramdisk.files"
+run "funeos content differs from its source" "usr/bin/funeos: content differs from /bin/true"
+fresh
+sed -i 's|^\./bin/sh l 777 link .*|./bin/sh l 777 link ../bin/true|' "$n/ramdisk.files"
+run "a link target differs" "bin/sh: link to ../bin/busybox, built ../bin/true"
+rm -rf "${n:?}"
+if "$repo/build/a105/fw.sh" verify > /dev/null 2>&1; then
+    echo "PASS untouched: verify ok"
+    pass=$((pass + 1))
+else
+    echo "FAIL untouched"
+    fail=$((fail + 1))
+fi
+echo "rdneg: $pass passed, $fail failed"
+((fail == 0))

@@ -5,6 +5,7 @@ umask 022
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 work=${FUNEOS_WORK:-$repo/work}
 images=${FUNEOS_A105_IMAGES:-$work/out/a105}
+bimg=$images/slot-b/boot_b.img
 stock=${FUNEOS_A105_STOCK:-$work/nw-a105/ota/img000}
 stock_table=${FUNEOS_A105_STOCK_TABLE:-$repo/build/a105/stock.txt}
 backup=${FUNEOS_A105_BACKUP:-$work/nw-a105/backup}
@@ -331,7 +332,7 @@ kept_original() {
         sum=$(md5 "$f")
         [[ $f == "$keep/boot_b-$serial-$sum.img" ]] || continue
         bootb_name "$sum" "$1" > /dev/null || continue
-        bootb_pair "$f" "$images/boot_b.img" 2> /dev/null || continue
+        bootb_pair "$f" "$bimg" 2> /dev/null || continue
         bootb_src=$f
         return 0
     done
@@ -498,10 +499,12 @@ cmd_install() {
     [[ -z $bootb_proof || -f $bootb_proof ]] || die "no $bootb_proof"
     check_images
     if [[ -n $bootb_proof ]]; then
-        [[ -f $images/boot_b.img ]] || die "no $images/boot_b.img"
-        isum[boot_b.img]=$(listed "$images/md5.txt" boot_b.img)
-        [[ -n ${isum[boot_b.img]} ]] || die "$images/md5.txt has no boot_b.img"
-        [[ $(stat -c %s "$images/boot_b.img") == "$bootb_bytes" ]] || die "$images/boot_b.img is not $bootb_bytes bytes"
+        [[ -f $bimg ]] || die "no $bimg"
+        isum[boot_b.img]=$(listed "$images/slot-b/md5.txt" boot_b.img)
+        [[ -n ${isum[boot_b.img]} ]] || die "$images/slot-b/md5.txt has no boot_b.img"
+        (cd "$images/slot-b" && md5sum -c --quiet md5.txt) || die "$images/slot-b/md5.txt does not match $bimg"
+        [[ -z $(listed "$images/md5.txt" boot_b.img) ]] || die "$images/md5.txt lists boot_b.img, boot_b comes from slot-b only"
+        [[ $(stat -c %s "$bimg") == "$bootb_bytes" ]] || die "$bimg is not $bootb_bytes bytes"
         proof="slot b ramdisk ${isum[boot_b.img]} proven on $serial"
         grep -qx "$proof" "$bootb_proof" || die "$bootb_proof has no line '$proof', boot_b stays as it is"
     fi
@@ -540,11 +543,11 @@ cmd_install() {
                 bootb_done=1
                 say "boot_b already holds boot_b.img, no boot_b flash; the original is $bootb_src"
             elif name=$(bootb_name "$usum" "$model"); then
-                bootb_pair "$tmp/bootb-unit.img" "$images/boot_b.img" || die "boot_b.img is not built from the unit's boot_b ($name)"
+                bootb_pair "$tmp/bootb-unit.img" "$bimg" || die "boot_b.img is not built from the unit's boot_b ($name)"
                 keep_original "$usum"
                 say "the unit's boot_b is $name, kept as $bootb_src"
             elif kept_original "$model"; then
-                same_kernel "$tmp/bootb-unit.img" "$images/boot_b.img" ||
+                same_kernel "$tmp/bootb-unit.img" "$bimg" ||
                     die "boot_b md5 $usum is a boot image with another kernel than boot_b.img, boot_b stays as it is"
                 keep_copy "$usum" "$keep/boot_b-$serial-$usum.replaced.img"
                 say "the unit's boot_b reads md5 $usum, not a known image, kept as $keep/boot_b-$serial-$usum.replaced.img; boot_b.img replaces it, the original is $bootb_src"
@@ -614,7 +617,7 @@ cmd_install() {
         want_size boot_b "$bootb_bytes"
         allow=(boot_b)
         phase=bootb
-        flash boot_b "$images/boot_b.img" "${isum[boot_b.img]}" bootb-written
+        flash boot_b "$bimg" "${isum[boot_b.img]}" bootb-written
         start_os funeos "boot_b was written and not read back. The original boot_b is $bootb_src."
     fi
     pull_bootb funeos "$tmp/bootb-new.img"

@@ -13,6 +13,10 @@ out=$work/out/a105$sfx
 table=$repo/kernel/boards/a105/kernel.txt
 kernel=${FUNEOS_A105_KERNEL:-$repo/$(awk '$1 == "dir" {print $2}' "$table")}
 stock=${FUNEOS_A105_STOCK:-$repo/work/nw-a105/ota/img000}
+bootb_src=${FUNEOS_A105_BOOTB:-$repo/work/nw-a105/root/ap/apatch-boot-r2.img}
+bootb_md5s=2f086681579d62b06285d5517676f57e
+[[ ${FUNEOS_A105_BOOTB_STOCK:-0} == 1 ]] && bootb_md5s+=" fb3a547d5d7fac002409d1a0cd4b0273"
+outb=$out/slot-b
 image=funeos-fw:$(cat "$repo/build/lib/container/Containerfile" "$repo/build/lib/container/ubi-requirements.txt" | sha256sum | cut -c1-12)
 pm=(podman)
 [[ -z ${FUNEOS_PODMAN_ROOT:-} ]] || pm+=(--root "$FUNEOS_PODMAN_ROOT/user" --runroot "$FUNEOS_PODMAN_ROOT/user-run")
@@ -29,6 +33,7 @@ shared=(usr/bin/funeos.sh usr/libexec/funeos-bounded.sh etc/init.d/S92_03_start_
 tools=(funeos funeos-abrefill funeos-fbmsg funeos-fatck funeos-syncfs funeos-fwsig funeos-wdt funeos-drmprobe)
 dirs=(bin sbin usr usr/bin usr/sbin usr/share etc etc/init.d etc/funeos dev proc sys tmp data vendor mnt mnt/sd_0 root
     run lib lib/modules)
+rd_dirs=(bin sbin usr usr/bin usr/sbin usr/share etc etc/funeos dev proc sys)
 
 die() {
     echo "fw-a105: $*" >&2
@@ -45,7 +50,10 @@ Kernel: \$FUNEOS_A105_KERNEL (default the dir in kernel/boards/a105/kernel.txt),
 table. Scratch: \$FUNEOS_A105_SCRATCH (default \$FUNEOS_WORK/a105-fw). Output: \$FUNEOS_WORK/out/a105/.
 \$FUNEOS_A105_BRINGUP=1 adds /etc/funeos/norefill (no A/B refill on any path) and builds into a105-fw-bringup and
 out/a105-bringup. Stock 4.06
-images for the verify comparisons: \$FUNEOS_A105_STOCK (default work/nw-a105/ota/img000).
+images for the verify comparisons: \$FUNEOS_A105_STOCK (default work/nw-a105/ota/img000). slot-b/boot_b.img is
+the unit's slot b boot image with the recovery ramdisk in place of its own, kept out of md5.txt (its own
+slot-b/md5.txt): \$FUNEOS_A105_BOOTB (default work/nw-a105/root/ap/apatch-boot-r2.img, the APatch r2 image; the stock
+4.06 boot_b backup only with \$FUNEOS_A105_BOOTB_STOCK=1).
 EOF
     exit 2
 }
@@ -185,16 +193,98 @@ cmd_rootfs() {
     echo "fw-a105: $out/system.img $(stat -c %s "$out/system.img") bytes, $(wc -l < "$manifest") entries"
 }
 
-cpio_empty() {
-    python3 - "$1" <<'EOF'
-import gzip, sys
-name = b"TRAILER!!!\0"
-h = b"070701" + b"".join(b"%08X" % v for v in (0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, len(name), 0)) + name
-h += b"\0" * (-len(h) % 4)
-h += b"\0" * (-len(h) % 512)
-with open(sys.argv[1], "wb") as f:
-    f.write(gzip.compress(h, 9, mtime=0))
+cmd_ramdisk() {
+    local img=$1 manifest=$2 stage=$3 conf=$4 p d a f
+    rm -rf "$stage"
+    mkdir -p "$stage"
+    : > "$manifest"
+    for d in "${rd_dirs[@]}"; do
+        install -d -m 755 "$stage/$d"
+        echo "./$d d 755 build" >> "$manifest"
+    done
+    install -d -m 1777 "$stage/tmp"
+    echo "./tmp d 1777 build" >> "$manifest"
+    echo "./dev/console c 600 node 5:1" >> "$manifest"
+    add 755 "$repo/build/a105/recovery/init" init a105-recovery
+    add 755 "$bb/bin/busybox" bin/busybox busybox
+    while read -r a; do
+        p=${a#/}
+        [[ $p != bin/busybox ]] || continue
+        link "$p" "$(echo "$p" | sed 's|[^/]*/|../|g; s|[^/]*$||')bin/busybox"
+    done < "$bb/busybox.links"
+    add 755 "$o/a64/funeos" usr/bin/funeos player
+    for f in "${fonts[@]}"; do
+        add 644 "$f" "usr/share/funeos/fonts/${f##*/}" player
+    done
+    add 644 "$conf" etc/funeos/ab.conf a105
+    add 644 "$repo/build/a105/rootfs/etc/funeos/board" etc/funeos/board a105
+    add 644 "$repo/LICENSE" usr/share/doc/funeos/LICENSE repo
+    add 644 "$repo/THIRD_PARTY.md" usr/share/doc/funeos/THIRD_PARTY.md repo
+    add 644 "$bb/LICENSE" usr/share/doc/funeos/licenses/busybox.txt busybox
+    for d in "$o/licenses" "$o/audio/a105/licenses"; do
+        compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
+        for f in "$d"/*.txt; do
+            add 644 "$f" "usr/share/doc/funeos/licenses/${f##*/}" license
+        done
+    done
+    (cd "$stage" && find . -mindepth 1 -type d | LC_ALL=C sort) | while IFS= read -r d; do
+        awk -v p="$d" '$1 == p {f = 1} END {exit !f}' "$manifest" || echo "$d d 755 build" >> "$manifest"
+    done
+    python3 - "$stage" "$manifest" "$epoch" "$img" <<'EOF'
+import gzip, os, sys
+stage, manifest, epoch, out = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+kinds = {"d": 0o040000, "f": 0o100000, "l": 0o120000, "c": 0o020000}
+rows = sorted(line.rstrip("\n").split(" ", 4) for line in open(manifest))
+blob = bytearray()
+def entry(ino, name, mode, nlink, data, rmaj=0, rmin=0):
+    n = name.encode() + b"\0"
+    h = b"070701" + b"".join(b"%08X" % v for v in (ino, mode, 0, 0, nlink, epoch, len(data), 0, 0, rmaj, rmin, len(n), 0))
+    blob.extend(h + n + b"\0" * (-(len(h) + len(n)) % 4) + data + b"\0" * (-len(data) % 4))
+for ino, (p, t, m, frm, *src) in enumerate(rows, 1):
+    name, full = p[2:], os.path.join(stage, p[2:])
+    if t == "f":
+        data = open(full, "rb").read()
+    elif t == "l":
+        data = os.readlink(full).encode()
+    else:
+        data = b""
+    major, minor = map(int, src[0].split(":")) if t == "c" else (0, 0)
+    entry(ino, name, kinds[t] | (0o777 if t == "l" else int(m, 8)), 2 if t == "d" else 1, data, major, minor)
+entry(0, "TRAILER!!!", 0, 1, b"")
+blob.extend(b"\0" * (-len(blob) % 512))
+with open(out, "wb") as f:
+    f.write(gzip.compress(bytes(blob), 9, mtime=0))
 EOF
+    echo "fw-a105: recovery ramdisk ${img##*/} $(stat -c %s "$img") bytes, $(wc -l < "$manifest") entries"
+}
+
+cmd_bootb() {
+    local have
+    [[ -f $bootb_src ]] || die "no slot b boot image $bootb_src, set FUNEOS_A105_BOOTB"
+    have=$(md5sum < "$bootb_src" | cut -c1-32)
+    [[ " $bootb_md5s " == *" $have "* ]] || die "$bootb_src md5 $have, not one of $bootb_md5s"
+    rm -f "$out/boot_b.img"
+    mkdir -p "$outb"
+    python3 - "$bootb_src" "$dir/ramdisk-b.img" "$outb/boot_b.img" <<'EOF'
+import struct, sys
+src, rd, out = sys.argv[1:4]
+d = bytearray(open(src, "rb").read())
+r = open(rd, "rb").read()
+ksz, rsz, page = struct.unpack_from("<I", d, 8)[0], struct.unpack_from("<I", d, 16)[0], struct.unpack_from("<I", d, 36)[0]
+at = page + -(-ksz // page) * page
+old_end = at + -(-rsz // page) * page
+new_end = at + -(-len(r) // page) * page
+assert new_end <= old_end, f"ramdisk {len(r)} bytes, the slot b image holds {old_end - at}"
+struct.pack_into("<I", d, 16, len(r))
+d[at:old_end] = r + bytes(old_end - at - len(r))
+open(out, "wb").write(bytes(d))
+EOF
+    {
+        echo "source $bootb_src $have"
+        echo "gate a105-install --boot-b with the proof line: slot b ramdisk $(md5sum < "$outb/boot_b.img" | cut -c1-32) proven on <serial> (a105-install 601cdb9b)"
+    } > "$outb/build.txt"
+    (cd "$outb" && md5sum boot_b.img > md5.txt)
+    echo "fw-a105: slot-b/boot_b.img from ${bootb_src##*/} ($have) with the slot b recovery ramdisk"
 }
 
 cmd_pack() {
@@ -203,7 +293,10 @@ cmd_pack() {
     inputs
     [[ -f $out/system.img ]] || die "no $out/system.img, run build/a105/fw.sh rootfs"
     mkdir -p "$dir" "$out"
-    cpio_empty "$dir/ramdisk.img"
+    printf 'other=funeos\nown=stock\n' > "$dir/ab-b.conf"
+    cmd_ramdisk "$dir/ramdisk.img" "$dir/ramdisk.files" "$dir/rd" "$repo/build/a105/rootfs/etc/funeos/ab.conf"
+    cmd_ramdisk "$dir/ramdisk-b.img" "$dir/ramdisk-b.files" "$dir/rd-b" "$dir/ab-b.conf"
+    cmd_bootb
     python3 "$avb/mkbootimg.py" --header_version 1 --kernel "$kernel/Image" --ramdisk "$dir/ramdisk.img" \
         --base "$base" --kernel_offset 0x80000 --ramdisk_offset 0x3200000 --second_offset 0x3000000 \
         --tags_offset 0x100 --pagesize 2048 --os_version 9.0.0 --os_patch_level 2021-11 --cmdline "$cmdline" \
@@ -229,6 +322,7 @@ EOF
         echo "cmdline $cmdline"
         echo "vbmeta flags 3"
         echo "bringup $bringup"
+        echo "boot_b slot-b/boot_b.img, not in md5.txt, flashed only through the slot-b/build.txt gate"
     } > "$out/build.txt"
     (cd "$out" && md5sum boot.img dtbo.img system.img vbmeta.img vbmeta-zero.img > md5.txt)
     echo "fw-a105: packed $out:"
@@ -266,10 +360,104 @@ ext4_features() {
     echo "fw-a105: mke2fs.conf: $n ext4 features, each one 4.14 mounts read write (no orphan_file)"
 }
 
+rd_check() {
+    python3 - "$1" "$2" "$epoch" "$3" <<'EOF' || die "${1##*/}: recovery ramdisk check failed"
+import gzip, struct, sys
+img, manifest, epoch, conf = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+d = open(img, "rb").read()
+ksz, rsz, page = struct.unpack_from("<I", d, 8)[0], struct.unpack_from("<I", d, 16)[0], struct.unpack_from("<I", d, 36)[0]
+at = page + -(-ksz // page) * page
+blob = gzip.decompress(d[at:at + rsz])
+got, at = {}, 0
+while True:
+    assert blob[at:at + 6] == b"070701", f"newc magic at {at}"
+    v = [int(blob[at + 6 + 8 * i:at + 14 + 8 * i], 16) for i in range(13)]
+    at += 110
+    name = blob[at:at + v[11] - 1].decode()
+    at += v[11] + (-(110 + v[11]) % 4)
+    data = blob[at:at + v[6]]
+    at += v[6] + (-v[6] % 4)
+    if name == "TRAILER!!!":
+        break
+    assert name not in got, f"{name} twice"
+    assert v[0] not in {g[0][0] for g in got.values()}, f"{name}: inode {v[0]} twice"
+    assert v[4] == (2 if v[1] >> 12 == 4 else 1), f"{name}: nlink {v[4]}"
+    got[name] = (v, data)
+assert not blob[at:].strip(b"\0"), "bytes after the trailer"
+kinds = {"d": 0o040000, "f": 0o100000, "l": 0o120000, "c": 0o020000}
+want = {}
+for line in open(manifest):
+    p, t, m, frm, *src = line.rstrip("\n").split(" ", 4)
+    want[p[2:]] = (t, int(m, 8), src[0] if src else "")
+assert set(got) == set(want), f"entries differ: {sorted(set(got) ^ set(want))[:10]}"
+elf = 0
+for name, (t, m, src) in want.items():
+    v, data = got[name]
+    mode = v[1]
+    assert mode >> 12 == kinds[t] >> 12 and mode & 0o7777 == m, f"{name}: mode {mode:o}, built {t} {m:o}"
+    assert v[2] == 0 and v[3] == 0 and v[5] == epoch, f"{name}: owner {v[2]}:{v[3]} or mtime {v[5]}"
+    assert not mode & 0o6000, f"{name}: setuid or setgid"
+    if t == "f":
+        assert data == open(src, "rb").read(), f"{name}: content differs from {src}"
+        if data[:4] == b"\x7fELF":
+            mach, = struct.unpack_from("<H", data, 18)
+            phoff, = struct.unpack_from("<Q", data, 32)
+            phsz, phn = struct.unpack_from("<HH", data, 54)
+            interp = any(struct.unpack_from("<I", data, phoff + i * phsz)[0] == 3 for i in range(phn))
+            assert data[4] == 2 and mach == 183 and not interp, f"{name}: not a static aarch64 ELF"
+            elf += 1
+    elif t == "l":
+        assert data.decode() == src, f"{name}: link to {data.decode()}, built {src}"
+    elif t == "c":
+        assert (v[9], v[10]) == tuple(map(int, src.split(":"))), f"{name}: device {v[9]}:{v[10]}"
+init = want.get("init")
+assert init and init[0] == "f" and init[1] == 0o755 and got["init"][1].startswith(b"#!/bin/sh\n"), "no /init script"
+assert want.get("bin/sh") == ("l", 0o777, "../bin/busybox"), "/bin/sh is not busybox"
+assert want.get("dev/console") == ("c", 0o600, "5:1"), "no /dev/console"
+assert want.get("usr/bin/funeos", ("",))[0] == "f" and elf >= 2, "no /usr/bin/funeos or no busybox"
+assert got["etc/funeos/ab.conf"][1].decode().split() == conf.split(","), f"ab.conf is not {conf}"
+for p in ("bin/mount", "sbin/reboot", "sbin/poweroff", "bin/mkdir", "bin/rm", "bin/sync", "bin/sleep", "usr/bin/tail"):
+    assert want.get(p, ("",))[0] == "l" and want[p][2].endswith("bin/busybox"), f"/{p} is not busybox"
+print(f"fw-a105: {img.rsplit('/', 1)[-1]} recovery ramdisk gzip newc, ab.conf {conf}, {len(got)} entries as built (owner 0:0, mtime {epoch}, no setuid or setgid), {elf} static aarch64 ELF, /init the recovery script, {rsz} bytes, {len(blob)} unpacked")
+EOF
+}
+
+bootb_check() {
+    python3 - "$bootb_src" "$outb/boot_b.img" "$dir/ramdisk-b.img" <<'EOF' || die "boot_b.img check failed"
+import struct, sys
+src, img, rd = sys.argv[1:4]
+a = open(src, "rb").read()
+b = open(img, "rb").read()
+r = open(rd, "rb").read()
+fa = struct.unpack_from("<8s10I16s512s32s1024sIQI", a, 0)
+fb = struct.unpack_from("<8s10I16s512s32s1024sIQI", b, 0)
+page, hsz = fa[8], fa[17]
+assert len(b) == len(a) == 50331648, f"{len(b)} bytes"
+assert b[:16] == a[:16] and b[20:hsz] == a[20:hsz], "header differs from the source beyond ramdisk_size"
+assert fb[3] == len(r), "ramdisk_size is not the slot b ramdisk"
+assert fb[0] == b"ANDROID!" and fb[9] == 1 and page == 2048 and fb[6] == 0x43400000 and fb[5] == 0, "magic, version, page, second_addr or a second image"
+at = page + -(-fa[1] // page) * page
+assert b[hsz:at] == a[hsz:at], "kernel bytes differ from the source"
+old_end = at + -(-fa[3] // page) * page
+assert b[at:at + len(r)] == r and not b[at + len(r):old_end].strip(bytes(1)), "ramdisk bytes"
+assert b[old_end:] == a[old_end:], "bytes after the source sections (the AVB footer) differ"
+cmd = fb[12].rstrip(bytes(1)).decode()
+assert cmd == fa[12].rstrip(bytes(1)).decode() and "skip_initramfs" not in cmd.split(), "cmdline"
+tail = a[-64:]
+if tail[:4] == b"AVBf":
+    size, = struct.unpack_from(">Q", tail, 12)
+    assert at + -(-len(r) // page) * page <= size, "the slot b image is longer than the size the AVB footer hashes"
+print(f"fw-a105: boot_b.img header, kernel, cmdline and the bytes after the sections equal to the source; second_addr 0x43400000, no second image; ramdisk {len(r)} bytes in place of {fa[3]}")
+EOF
+}
+
 cmd_verify() {
     local t=$dir/verify bad p mode from src want n
     kernel_check
     inputs
+    [[ -f $outb/boot_b.img && -f $outb/md5.txt ]] || die "no $outb/boot_b.img, run build/a105/fw.sh all"
+    (cd "$outb" && md5sum -c --quiet md5.txt) || die "slot-b/md5.txt does not match slot-b/boot_b.img"
+    [[ $(awk '{print $2}' "$out/md5.txt") != *boot_b* ]] || die "md5.txt lists boot_b.img"
     for p in boot.img dtbo.img system.img vbmeta.img vbmeta-zero.img; do
         [[ -f $out/$p ]] || die "no $out/$p, run build/a105/fw.sh all"
     done
@@ -302,6 +490,9 @@ if os.path.exists(stock):
     note = ", header fields as stock (second_addr 0x43400000, the dtb load address, no second image), cmdline the stock one plus rootfstype=squashfs gpt_disk=mmcblk2 imx2_wdt.timeout=60"
 print(f"fw-a105: boot.img v1, kernel equal to the output Image, ramdisk {rsz} bytes, {len(d)} of {cap} bytes{note}")
 EOF
+    rd_check "$out/boot.img" "$dir/ramdisk.files" other=stock
+    rd_check "$outb/boot_b.img" "$dir/ramdisk-b.files" other=funeos,own=stock
+    bootb_check
     python3 - "$out/dtbo.img" "$kernel/dtb" "$dtbo_max" "$stock/dtbo.img" <<'EOF' || die "dtbo.img check failed"
 import os, struct, sys
 img, dtb, cap, stock = sys.argv[1:5]
@@ -408,6 +599,7 @@ EOF
     (cd "$out" && md5sum -c --quiet md5.txt) || die "md5.txt does not match the images"
     echo "fw-a105: verify ok, kernel $(kv rev) $release"
     sed 's/^/fw-a105:   /' "$out/md5.txt"
+    sed 's|  |  slot-b/|; s/^/fw-a105:   /' "$outb/md5.txt"
 }
 
 case ${1:-} in

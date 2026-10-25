@@ -22,11 +22,7 @@ aout=$out/audio
 what=${1:-all}
 version=${FUNEOS_VERSION:-dev}
 [[ $version =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "build.sh: FUNEOS_VERSION $version, want [A-Za-z0-9._+-]" >&2; exit 2; }
-if git -C "$here" rev-parse --is-inside-work-tree > /dev/null 2>&1; then
-    rules=$(cd "$here" && git ls-files -z lib | LC_ALL=C sort -z | xargs -0 md5sum | md5sum | cut -c1-16)
-else
-    rules=$(cd "$here" && find lib -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum | md5sum | cut -c1-16)
-fi
+rules=$("$here/tools/rulesid.sh" "$here")
 suite_secs=${FUNEOS_TEST_SUITE_SECS:-300}
 [[ $suite_secs =~ ^[0-9]+$ ]] && ((suite_secs > 0)) ||
     { echo "build.sh: FUNEOS_TEST_SUITE_SECS $suite_secs, want seconds above 0" >&2; exit 2; }
@@ -515,6 +511,7 @@ suite() {
 run_tests() {
     fixtures
     "$here/tests/cardwrite.sh"
+    "$here/tests/rulesid.sh"
     local names t sum list rc n=0 f=0 bad=()
     guard
     [[ -x $host/funeos-test ]] || { echo "build.sh: no $host/funeos-test, run build.sh host" >&2; return 1; }

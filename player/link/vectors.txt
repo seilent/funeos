@@ -5324,11 +5324,11 @@ dec playlog_get_phone 0.body.after 43
 dec playlog_get_phone 0.body.count 50
 act playlog_get_phone accept
 vec playlog_get_phone_reply dev
-hex playlog_get_phone_reply a7003d01e300010800f1d2440be9c3175a0204002c000000030100000487000104002c00000002080090d0d96a00000000030400400d030004040069ad030006
+hex playlog_get_phone_reply a3003d01e300010800f1d2440be9c3175a0204002c000000030100000483000104002c00000002080090d0d96a00000000030400400d030004040069ad030006
 hex playlog_get_phone_reply 0900547261636b20303031070a00417274697374204f6e65080a00417274697374204f6e65080a004172746973742054776f0a0900416c62756d203030310b0a
-hex playlog_get_phone_reply 00417274697374204f6e650c020001000d0400907e00000e0100010f0800e9030000000000000504002a000000
+hex playlog_get_phone_reply 00417274697374204f6e650c020001000d0400907e00000f0800e9030000000000000504002a000000
 re playlog_get_phone_reply playlog_get_phone
-dec playlog_get_phone_reply 0.len 167
+dec playlog_get_phone_reply 0.len 163
 dec playlog_get_phone_reply 0.type PLAYLOG_GET
 dec playlog_get_phone_reply 0.flags 0x01
 dec playlog_get_phone_reply 0.seq 227
@@ -5347,7 +5347,6 @@ dec playlog_get_phone_reply 0.body.entry[0].album Album 001
 dec playlog_get_phone_reply 0.body.entry[0].albumArtist Artist One
 dec playlog_get_phone_reply 0.body.entry[0].trackNo 1
 dec playlog_get_phone_reply 0.body.entry[0].zoneS 32400
-dec playlog_get_phone_reply 0.body.entry[0].liveSeen true
 dec playlog_get_phone_reply 0.body.entry[0].phoneFile 1001
 dec playlog_get_phone_reply 0.body.first 42
 act playlog_get_phone_reply accept

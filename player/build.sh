@@ -64,6 +64,7 @@ unset link_only
 ipcns=(unshare --user --map-current-user --ipc)
 helpers=()
 ((net)) && helpers=("FUNEOS_SVC_DEMO=$out/host/funeos-svcdemo" "FUNEOS_SVC_TIDAL=$out/host/funeos-tidal")
+[[ $board == a105 ]] && helpers+=("FUNEOS_GL_FAKE=$out/host/funeos-glfake")
 host=$out/host htarget=host san=() senv=() tests_dir=$out/tmp/tests suite_def=300
 if [[ $asan == 1 ]]; then
     host=$out/asan htarget=asan tests_dir=$out/tmp/asan-tests suite_def=900
@@ -358,12 +359,13 @@ tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/b
     tools/ptbench.cpp
     gfx/fblogo.cpp)
 if [[ $board == a105 ]]; then
-    lib+=(gfx/drm.cpp gfx/kernels.cpp sys/cpuboost.cpp sys/abdata.cpp sys/boottarget.cpp sys/gpt.cpp sys/setup.cpp sys/a105upt.cpp
+    lib+=(gfx/drm.cpp gfx/glclient.cpp gfx/kernels.cpp sys/cpuboost.cpp sys/abdata.cpp sys/boottarget.cpp sys/gpt.cpp sys/setup.cpp sys/a105upt.cpp
         sys/a105update.cpp ui/recoverypage.cpp ui/setuppage.cpp)
     tests+=(tests/drm_test.cpp tests/cpuboost_test.cpp tests/ab_test.cpp tests/kernels_test.cpp tests/gpt_test.cpp tests/recovery_test.cpp
-        tests/setup_test.cpp tests/upt_test.cpp tests/a105upd_test.cpp)
+        tests/setup_test.cpp tests/upt_test.cpp tests/a105upd_test.cpp tests/glcomp_test.cpp)
     tools+=(tools/drmprobe.cpp tools/abrefill.cpp tools/kernbench.cpp tools/gcprobe.cpp tools/gc2d.cpp
-        tools/blitbench.cpp tools/galprobe.cpp tools/glesprobe.cpp tools/glcommon.cpp tools/glhelper.cpp gfx/bgal.cpp)
+        tools/blitbench.cpp tools/galprobe.cpp tools/glesprobe.cpp tools/glcommon.cpp tools/glhelper.cpp gfx/bgal.cpp tools/gl.cpp
+        tools/gltest.cpp tools/glfake.cpp)
     mkdir -p "$out/gen"
     awk '$2 == "part" { printf "    {\"%s\", \"%s\", %s, %s},\n", $1, $3, $4, $5 }' "$repo/build/a105/stock.txt" \
         > "$out/gen/a105-stock.inc.tmp"
@@ -407,6 +409,7 @@ svc_net=(net/clock.cpp net/sntp.cpp net/dns.cpp net/http.cpp net/net.cpp net/tls
 declare -A svc_src=([svcdemo]="svc/demo/demo.cpp svc/demo/streams.cpp svc/demo/manifest.cpp"
     [tidal]="svc/tidal/main.cpp ${tidal_src[*]} ${svc_net[*]}")
 svc_tls=(tidal)
+((net)) || [[ $board == a105 ]] && lib+=(svc/spawn.cpp)
 if ((net)); then
     sflags=("${mflags[@]}")
 else
@@ -651,6 +654,11 @@ compile() {
         "$ob/tools_glesprobe.cpp.o" "$ob/tools_glcommon.cpp.o" "$ob/gfx_bgal.cpp.o" -lpthread -lm
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-glhelper" "$cxx" "$@" \
         "$ob/tools_glhelper.cpp.o" "$ob/tools_glcommon.cpp.o" "$ob/gfx_bgal.cpp.o" -lpthread -lm
+    [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-gl" "$cxx" "$@" \
+        "$ob/tools_gl.cpp.o" "$ob/tools_glcommon.cpp.o" "$ob/gfx_bgal.cpp.o" -lpthread -lm
+    [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-gltest" "$cxx" "$@" \
+        "$ob/tools_gltest.cpp.o" "$ob"/{gfx_glclient,svc_spawn,lib_util,core_log}.cpp.o
+    [[ $board == a105 ]] && pool binary "$dir/funeos-glfake" "$cxx" "$@" "$ob/tools_glfake.cpp.o"
     if ((net)); then
         pool binary "$dir/funeos-svcprobe" "$cxx" "$@" "$ob/tools_svcprobe.cpp.o"
         local eqo
@@ -732,7 +740,7 @@ build_dev() {
         "$d/funeos-flipprobe" "$d/funeos-tornprobe" "$d/funeos-wdt" "$d/funeos-render" \
         "$d/funeos-ptbench"
     [[ $board == a105 ]] && "$bin/$tc_host-strip" "$d/funeos-drmprobe" "$d/funeos-abrefill" "$d/funeos-kernbench" \
-        "$d/funeos-gcprobe" "$d/funeos-gc2d" "$d/funeos-blitbench"
+        "$d/funeos-gcprobe" "$d/funeos-gc2d" "$d/funeos-blitbench" "$d/funeos-gl" "$d/funeos-gltest"
     ((net)) && "$bin/$tc_host-strip" "$d/funeos-svcprobe" "$d/funeos-svcexe" "$d/funeos-svcdemo" \
         "$d/funeos-tidal"
     local outs

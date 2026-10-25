@@ -444,22 +444,40 @@ SigFn sh_signal(int sig, SigFn fn)
 void sh_exit(int code)
 {
     trace_add("exit %d", code);
-    exit(code);
+    fprintf(stderr, "bgal: vendor exit %d\n", code);
+    fflush(stderr);
+    _exit(code);
 }
+
+constexpr size_t kVendorStack = 1 << 20;
 
 int sh_pthread_create(pthread_t* t, const pthread_attr_t* attr, void* (*fn)(void*), void* arg)
 {
     size_t stack = 0;
-    if (attr)
-        pthread_attr_getstacksize(attr, &stack);
+    pthread_attr_t own;
+    if (attr) {
+        own = *attr;
+        pthread_attr_getstacksize(&own, &stack);
+    } else {
+        pthread_attr_init(&own);
+    }
     trace_add("pthread_create attr %p stack %zu fn %p", (const void*)attr, stack, (void*)fn);
-    return pthread_create(t, attr, fn, arg);
+    if (stack < kVendorStack)
+        pthread_attr_setstacksize(&own, kVendorStack);
+    int r = pthread_create(t, &own, fn, arg);
+    if (!attr)
+        pthread_attr_destroy(&own);
+    return r;
 }
 
 FILE* sh_fopen(const char* path, const char* mode)
 {
     trace_add("fopen %s mode %s", path ? path : "(null)", mode ? mode : "(null)");
-    return fopen(path, mode);
+    char m[16];
+    if (!mode || strlen(mode) + 2 > sizeof m || strchr(mode, 'e'))
+        return fopen(path, mode);
+    snprintf(m, sizeof m, "%se", mode);
+    return fopen(path, m);
 }
 
 int sh_property_get(const char* key, char* value, const char* dflt)
@@ -526,10 +544,11 @@ int sh_vsnprintf_chk(char* d, size_t n, int, size_t, const char* fmt, va_list ap
     return vsnprintf(d, n, fmt, ap);
 }
 ssize_t sh_read_chk(int fd, void* buf, size_t n, size_t) { return read(fd, buf, n); }
+int sh_dup(int fd) { return fcntl(fd, F_DUPFD_CLOEXEC, 0); }
 int sh_open_2(const char* path, int flags)
 {
     trace_add("__open_2 %s flags 0x%x", path ? path : "(null)", flags);
-    return open(path, flags);
+    return open(path, flags | O_CLOEXEC);
 }
 void sh_fd_set_chk(int fd, fd_set* set, size_t) { FD_SET(fd, set); }
 char* sh_strchr(const char* s, int c) { return (char*)strchr(s, c); }
@@ -725,7 +744,7 @@ const Entry kShim[] = {
     {"close", (void*)close},
     {"read", (void*)read},
     {"lseek", (void*)lseek},
-    {"dup", (void*)dup},
+    {"dup", (void*)sh_dup},
     {"ioctl", (void*)(int (*)(int, unsigned long, ...))ioctl},
     {"opendir", (void*)opendir},
     {"closedir", (void*)closedir},

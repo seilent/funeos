@@ -157,14 +157,6 @@ void epoll_set(int ep, int op, int fd)
     epoll_ctl(ep, op, fd, &ev);
 }
 
-struct Dirent64 {
-    uint64_t d_ino;
-    int64_t d_off;
-    unsigned short d_reclen;
-    unsigned char d_type;
-    char d_name[1];
-};
-
 bool zombie(const std::string& status)
 {
     size_t at = status.find("\nState:");
@@ -204,99 +196,6 @@ const char* svc_phase_name(SvcPhase p)
         return "kill";
     }
     return "?";
-}
-
-pid_t svc_spawn(const SvcSpawn& s)
-{
-    std::vector<char*> argv{const_cast<char*>(s.name.c_str()), nullptr};
-    std::vector<char*> envp;
-    for (const std::string& e : s.env)
-        envp.push_back(const_cast<char*>(e.c_str()));
-    envp.push_back(nullptr);
-    char oom[16];
-    int oom_n = snprintf(oom, sizeof oom, "%d", s.oom);
-    struct Lim {
-        int res;
-        uint64_t v[2];
-    };
-    std::vector<Lim> lims;
-    for (const SvcLimit& l : s.limits)
-        lims.push_back({l.res, {l.value, l.value}});
-    rlimit nf;
-    int top = getrlimit(RLIMIT_NOFILE, &nf) == 0 && nf.rlim_cur != RLIM_INFINITY ? (int)std::min<rlim_t>(nf.rlim_cur, 65536)
-                                                                                 : 4096;
-    uid_t uid = s.uid;
-    gid_t gid = s.gid;
-    pid_t pid = fork();
-    if (pid != 0)
-        return pid;
-    sigset_t none;
-    sigemptyset(&none);
-    sigprocmask(SIG_SETMASK, &none, nullptr);
-    struct sigaction dfl {};
-    dfl.sa_handler = SIG_DFL;
-    for (int sig = 1; sig < NSIG; sig++)
-        if (sig != SIGKILL && sig != SIGSTOP)
-            sigaction(sig, &dfl, nullptr);
-    setsid();
-    int exe = fcntl(s.exe, F_DUPFD_CLOEXEC, 10), ctl = fcntl(s.ctl, F_DUPFD, 10);
-    int data = fcntl(s.data, F_DUPFD, 10), log = fcntl(s.log, F_DUPFD, 10);
-    if (exe < 0 || ctl < 0 || data < 0 || log < 0)
-        _exit(110);
-    int null = ::open("/dev/null", O_RDWR | O_CLOEXEC);
-    if (null < 0 || dup2(null, 0) != 0 || dup2(log, 1) != 1 || dup2(log, 2) != 2 || dup2(ctl, 3) != 3 ||
-        dup2(data, 4) != 4)
-        _exit(111);
-    int pd = ::open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (pd >= 0) {
-        for (bool more = true; more;) {
-            more = false;
-            lseek(pd, 0, SEEK_SET);
-            alignas(8) char buf[1024];
-            long n;
-            while ((n = syscall(SYS_getdents64, pd, buf, sizeof buf)) > 0)
-                for (long off = 0; off < n;) {
-                    Dirent64* e = (Dirent64*)(buf + off);
-                    off += e->d_reclen;
-                    int f = 0;
-                    const char* c = e->d_name;
-                    for (; *c >= '0' && *c <= '9'; c++)
-                        f = f * 10 + (*c - '0');
-                    if (!*c && c != e->d_name && f >= 5 && f != exe && f != pd && ::close(f) == 0)
-                        more = true;
-                }
-        }
-        ::close(pd);
-    } else {
-        for (int f = 5; f < top; f++)
-            if (f != exe)
-                ::close(f);
-    }
-    int adj = ::open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
-    if (adj < 0 || write(adj, oom, (size_t)oom_n) != oom_n)
-        _exit(112);
-    ::close(adj);
-    errno = 0;
-    int cur = getpriority(PRIO_PROCESS, 0);
-    if ((errno || cur < s.nice) && setpriority(PRIO_PROCESS, 0, s.nice) != 0)
-        _exit(113);
-    for (const Lim& l : lims)
-        if (syscall(SYS_prlimit64, 0, l.res, l.v, nullptr) != 0)
-            _exit(114);
-    if (s.drop) {
-        if (syscall(SYS_setgroups, 0, nullptr) != 0 || syscall(SYS_setresgid, gid, gid, gid) != 0 ||
-            syscall(SYS_setresuid, uid, uid, uid) != 0)
-            _exit(115);
-        uid_t r = 0, e = 0, sv = 0;
-        gid_t gr = 0, ge = 0, gs = 0;
-        if (syscall(SYS_getresuid, &r, &e, &sv) != 0 || r != uid || e != uid || sv != uid ||
-            syscall(SYS_getresgid, &gr, &ge, &gs) != 0 || gr != gid || ge != gid || gs != gid)
-            _exit(116);
-    }
-    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 || chdir("/") != 0)
-        _exit(117);
-    fexecve(exe, argv.data(), envp.data());
-    _exit(127);
 }
 
 std::vector<SvcIpcObj> svc_ipc_parse(const std::string& shm, const std::string& msg, const std::string& sem)

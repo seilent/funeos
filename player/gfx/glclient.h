@@ -1,0 +1,144 @@
+#pragma once
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <map>
+#include <mutex>
+#include <poll.h>
+#include <string>
+#include <sys/types.h>
+#include <thread>
+#include <vector>
+
+#include "../board/board.h"
+#include "glproto.h"
+
+namespace fd {
+
+constexpr uint64_t kGlAsBytes = (311384ull + 32768) << 10;
+constexpr uint64_t kGlNofile = 64;
+constexpr uint64_t kGlLogCap = 65536;
+constexpr uint64_t kGlNproc = 8;
+constexpr size_t kGlInFlight = 4;
+
+enum class GlState { Off, Starting, Up, Gone };
+
+enum class GlFault { None, Refused, Init, Exit, Hung, Bad };
+
+struct GlConfig {
+    std::string exe, libs = "/vendor/lib64", data_dir, run_dir, boot_id = "/proc/sys/kernel/random/boot_id", version;
+    uid_t uid = board::kGlId;
+    gid_t gid = board::kGlId;
+    bool drop = true, root_owned = true, debug = false, writer = false;
+    uint64_t as_bytes = kGlAsBytes;
+    int64_t init_ns = 2000000000, ack_ns = 500000000, late_ns = 12000000, hung_ns = 1500000000;
+    int64_t reap_ns = 1000000000, quiet_ns = 60000000000, decay_ns = 3600000000000;
+    int64_t (*clock)() = nullptr;
+    pid_t (*reap)(pid_t, int*) = nullptr;
+    std::vector<std::string> env;
+};
+
+struct GlStats {
+    uint64_t frames = 0, done = 0, late = 0, hung = 0, exits = 0, bad = 0, extra_fds = 0;
+    int fences = 0;
+};
+
+class GlClient {
+public:
+    explicit GlClient(GlConfig c);
+    ~GlClient();
+    GlClient(const GlClient&) = delete;
+    GlClient& operator=(const GlClient&) = delete;
+
+    bool start();
+    void stop();
+    void abort(GlFault f, const std::string& why) { fail(f, why); }
+    void service();
+    void files();
+    void flush_files();
+    void pump(int max_ms);
+    bool wait_up();
+    bool wait_acks();
+    bool wait_frame(uint32_t seq);
+
+    bool import(uint32_t id, int dmabuf, uint32_t w, uint32_t h, uint32_t pitch, uint32_t fourcc, glproto::Role role);
+    bool imported(uint32_t id) const;
+    bool forget(uint32_t id);
+    bool frame(uint32_t seq, const GlFrameCmd& cmd);
+    bool complete(uint32_t seq) const;
+    int fence(uint32_t seq) const;
+    void release(uint32_t seq);
+
+    void poll_fds(std::vector<pollfd>& out) const;
+    int64_t next_deadline() const;
+
+    GlState state() const { return state_; }
+    GlFault fault() const { return fault_; }
+    const std::string& why() const { return why_; }
+    pid_t pid() const { return pid_; }
+    bool reaped() const { return reaped_; }
+    uint32_t caps() const { return caps_; }
+    const GlStats& stats() const { return stats_; }
+    std::string pend_path() const { return cfg_.data_dir + "/gpu.pend"; }
+    std::string fail_path() const { return cfg_.data_dir + "/gpufail"; }
+    std::string hung_path() const { return cfg_.run_dir + "/gpuhung"; }
+    int fails() const;
+
+private:
+    struct Imp {
+        glproto::Role role = glproto::Role::Layer;
+        bool acked = false, forgetting = false;
+        int64_t deadline = 0;
+    };
+    struct Pend {
+        uint32_t seq = 0;
+        bool done = false, signaled = false, late = false;
+        int fence = -1;
+        int64_t late_at = 0, hung_at = 0;
+    };
+
+    int64_t now() const;
+    bool refuse(const std::string& why);
+    void fail(GlFault f, const std::string& why);
+    void count_fail();
+    bool write_pend();
+    std::string count_line(int n) const;
+    void put(int pend, std::string fail);
+    void apply(int pend, const std::string& fail);
+    void writer();
+    void read_all();
+    void on_msg(const unsigned char* m, ssize_t n, int fd);
+    bool send(const void* m, size_t n, int fd = -1);
+    void close_fences();
+    const Pend* find(uint32_t seq) const;
+
+    GlConfig cfg_;
+    GlState state_ = GlState::Off;
+    GlFault fault_ = GlFault::None;
+    std::string why_;
+    int sock_ = -1;
+    pid_t pid_ = -1;
+    bool reaped_ = true, hung_written_ = false, counted_ = false, pend_on_ = false, decayed_ = false, fence_named_ = false;
+    uint32_t caps_ = 0;
+    int64_t init_at_ = 0, started_at_ = 0, reap_until_ = 0, pend_off_at_ = 0;
+    uint64_t done_base_ = 0;
+    std::atomic<bool> count_due_{false}, hung_due_{false}, pend_drop_{false}, live_{false};
+    std::atomic<int> inflight_{0};
+    std::atomic<int64_t> busy_at_{0}, first_done_{-1};
+    std::map<uint32_t, Imp> imps_;
+    std::vector<Pend> frames_;
+    GlStats stats_;
+    std::string pend_id_;
+    int fail_n_ = 0;
+    std::thread wr_;
+    std::mutex wmu_;
+    std::condition_variable wcv_;
+    int want_pend_ = -1;
+    std::string want_fail_;
+    bool wbusy_ = false, wquit_ = false;
+};
+
+int gl_read_count(const std::string& path);
+bool gl_write_count(const std::string& path, int v);
+
+}

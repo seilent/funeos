@@ -304,6 +304,9 @@ bool bind_api(Egl& egl, Gl& gl)
     O(gl, "gl", DeleteTextures);
     O(gl, "gl", Flush);
     O(gl, "gl", GenerateMipmap);
+    O(gl, "gl", BlendFuncSeparate);
+    O(gl, "gl", Uniform1f);
+    O(gl, "gl", Uniform4f);
     return true;
 }
 

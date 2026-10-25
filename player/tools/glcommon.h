@@ -52,6 +52,7 @@ enum : EGLint {
 };
 
 enum : GLenum {
+    GL_ZERO = 0,
     GL_ONE = 1,
     GL_TRIANGLE_STRIP = 0x0005,
     GL_ONE_MINUS_SRC_ALPHA = 0x0303,
@@ -113,6 +114,7 @@ struct Gl {
     void (*BindFramebuffer)(GLenum, GLuint);
     void (*BindTexture)(GLenum, GLuint);
     void (*BlendFunc)(GLenum, GLenum);
+    void (*BlendFuncSeparate)(GLenum, GLenum, GLenum, GLenum);
     GLenum (*CheckFramebufferStatus)(GLenum);
     void (*Clear)(GLbitfield);
     void (*ClearColor)(GLfloat, GLfloat, GLfloat, GLfloat);
@@ -147,7 +149,9 @@ struct Gl {
     void (*TexImage2D)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*);
     void (*TexParameteri)(GLenum, GLenum, GLint);
     void (*TexSubImage2D)(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void*);
+    void (*Uniform1f)(GLint, GLfloat);
     void (*Uniform1i)(GLint, GLint);
+    void (*Uniform4f)(GLint, GLfloat, GLfloat, GLfloat, GLfloat);
     void (*UniformMatrix4fv)(GLint, GLsizei, GLboolean, const GLfloat*);
     void (*UseProgram)(GLuint);
     void (*VertexAttribPointer)(GLuint, GLint, GLenum, GLboolean, GLsizei, const void*);

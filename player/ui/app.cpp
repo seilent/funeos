@@ -3823,6 +3823,12 @@ void App::open_power(int64_t now)
         items.erase(items.begin() + 1);
     if (sys_ && sys_->usb_offered())
         items.push_back("usb storage");
+#ifdef FD_BOARD_A105
+    if (boot_target_ && !(sys_ && (sys_->exported() || sys_->formatting()))) {
+        items.push_back("boot android");
+        items.push_back("reboot to fastboot");
+    }
+#endif
     open_dialog(DialogKind::Power, "power", items, 0, now);
 }
 
@@ -4049,6 +4055,21 @@ void App::dialog_accept(int64_t now)
         }
     } else if (item == "power off") {
         power_off_item(now);
+#ifdef FD_BOARD_A105
+    } else if (item == "boot android" && dialog_ == DialogKind::Power) {
+        open_dialog(DialogKind::BootAndroid, "android becomes default", {"boot android", "cancel"}, 1, now);
+    } else if ((item == "boot android" || item == "reboot to fastboot") && boot_target_ && sys_ && sys_->formatting()) {
+        toast_.show(now, "formatting", "");
+    } else if ((item == "boot android" || item == "reboot to fastboot") && boot_target_ && !(sys_ && sys_->exported())) {
+        BootTarget t = item == "reboot to fastboot" ? BootTarget::Fastboot : BootTarget::Android;
+        std::string why = boot_target_(t);
+        if (why.empty())
+            toast_.show(now, "restarting", "");
+        else
+            toast_.show(now, std::string(boot_target_name(t)) + " failed", why);
+    } else if ((item == "boot android" || item == "reboot to fastboot") && boot_target_) {
+        toast_.show(now, "usb storage on", "leave usb storage first");
+#endif
     } else if (item == "discard") {
         kbd_.close();
         if (slot >= 0)

@@ -238,22 +238,24 @@ bool ab_config(const std::string& text, const std::string& cmdline, AbConfig& ou
 {
     out = AbConfig{};
     out.own = slot_of(cmdline);
-    int roles = 0;
+    int roles = 0, selves = 0;
     for (size_t at = 0; at < text.size();) {
         size_t end = text.find('\n', at);
         std::string line = text.substr(at, end == std::string::npos ? std::string::npos : end - at);
         at = end == std::string::npos ? text.size() : end + 1;
         if (line.empty())
             continue;
-        if (line == "other=stock")
-            out.other = SlotRole::Stock;
-        else if (line == "other=funeos")
-            out.other = SlotRole::Funeos;
-        else
+        if (line == "other=stock" || line == "other=funeos") {
+            out.other = line == "other=stock" ? SlotRole::Stock : SlotRole::Funeos;
+            roles++;
+        } else if (line == "own=stock" || line == "own=funeos") {
+            out.self = line == "own=stock" ? SlotRole::Stock : SlotRole::Funeos;
+            selves++;
+        } else {
             return false;
-        roles++;
+        }
     }
-    return out.own >= 0 && roles == 1;
+    return out.own >= 0 && roles == 1 && selves <= 1;
 }
 
 std::string emmc_part(const std::string& part, const std::string& sys_block, const std::string& dev_dir)

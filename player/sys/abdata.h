@@ -23,7 +23,7 @@ enum class SlotRole { Stock, Funeos };
 
 struct AbConfig {
     int own = -1;
-    SlotRole other = SlotRole::Stock;
+    SlotRole other = SlotRole::Stock, self = SlotRole::Funeos;
 };
 
 constexpr const char* kAbConfig = "/etc/funeos/ab.conf";

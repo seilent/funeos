@@ -30,6 +30,9 @@
 #include "../link/server.h"
 #include "../sys/jackwatch.h"
 #include "../sys/sleeprun.h"
+#ifdef FD_BOARD_A105
+#include "../sys/boottarget.h"
+#endif
 #include "btpage.h"
 #include "btstate.h"
 #include "hub.h"
@@ -481,6 +484,7 @@ public:
     void set_rebuild(std::function<uint32_t()> f) { rebuild_ = std::move(f); }
 #ifdef FD_BOARD_A105
     void set_restore(std::function<bool()> f) { restore_ = std::move(f); }
+    void set_boot_target(std::function<std::string(BootTarget)> f) { boot_target_ = std::move(f); }
 #endif
     void set_persist(Persist* p) { persist_ = p; }
     void sys_event(const SysEvent& e, int64_t now);
@@ -622,6 +626,7 @@ private:
         PairAsk, BootLogo, SvcClear, SvcKeys, Rebuild,
 #ifdef FD_BOARD_A105
         Restore,
+        BootAndroid,
 #endif
     };
     struct SheetTarget {
@@ -1618,6 +1623,7 @@ private:
     Chrome rescan_chrome_;
 #ifdef FD_BOARD_A105
     std::function<bool()> restore_;
+    std::function<std::string(BootTarget)> boot_target_;
 #endif
     Persist* persist_ = nullptr;
     uint32_t delete_track_ = kNone;

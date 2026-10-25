@@ -65,8 +65,10 @@
 #include <thread>
 
 #include "../sys/abdata.h"
+#include "../sys/boottarget.h"
 #include "../sys/setup.h"
 #include "../sys/update.h"
+#include "../ui/recoverypage.h"
 #include "../ui/setuppage.h"
 #endif
 #include "../ui/app.h"
@@ -1580,6 +1582,140 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
 #endif
 
 #ifdef FD_BOARD_A105
+int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& screen)
+{
+    Presenter p;
+    if (!p.open(env("FD_PRESENT", "warp+kick"), false))
+        return 1;
+    std::vector<std::string> f = split(screen);
+    int end = f.size() > 1 ? atoi(f[1].c_str()) : 500;
+    std::string how = f.size() > 2 ? f[2] : "menu";
+    int arg = f.size() > 3 ? atoi(f[3].c_str()) : 0;
+    RecoveryPage page(fonts);
+    bool slot_b = how == "slotb" || how == "slotbconfirm";
+    uint8_t ab[kAbSize] = {0, 'A', 'B', '0', kAbMajor};
+    const uint8_t own_a[4] = {14, 6, 0, 0}, stock_b[4] = {15, 0, 1, 0};
+    memcpy(ab + 8, own_a, 4);
+    memcpy(ab + 12, stock_b, 4);
+    ab_seal(ab);
+    page.menu(slot_b ? boot_slot_line("other=funeos\nown=stock\n", "androidboot.slot_suffix=_b", ab)
+                     : boot_slot_line("other=stock\n", "androidboot.slot_suffix=_a", ab),
+              slot_b ? 0 : 1);
+    if (how == "slotb") {
+        for (int i = 0; i < arg; i++)
+            page.event({Ev::Next, 0}, 0);
+    } else if (how == "slotbconfirm") {
+        page.open_confirm(0);
+    } else if (how == "menu" || how == "failed") {
+        for (int i = 0; i < (how == "failed" ? 2 : arg); i++)
+            page.event({Ev::Next, 0}, 0);
+        if (how == "failed")
+            page.toast("reboot to fastboot failed", "misc not written", 0);
+    } else if (how == "confirm") {
+        page.open_confirm(0);
+    } else if (how == "restarting") {
+        page.working("restarting");
+    } else {
+        fprintf(stderr, "funeos: recovery shot %s, want menu[:N], confirm, restarting, failed, slotb[:N] or slotbconfirm\n", how.c_str());
+        return 2;
+    }
+    for (int t = 0;; t = std::min(t + kStep, end)) {
+        if (page.animating(t) || t >= end)
+            page.frame(t, p);
+        if (t >= end)
+            break;
+    }
+    if (!write_png(path, p.screen())) {
+        fprintf(stderr, "funeos: cannot write %s\n", path.c_str());
+        return 1;
+    }
+    printf("funeos: %s -> %s\n", screen.c_str(), path.c_str());
+    return 0;
+}
+
+int run_recovery(Fonts& fonts)
+{
+    std::string run = env("FUNEOS_RUN_DIR", "/tmp/funeos");
+    sigset_t mask;
+    sigemptyset(&mask);
+    for (int sig : {SIGTERM, SIGINT, SIGHUP})
+        sigaddset(&mask, sig);
+    sigprocmask(SIG_BLOCK, &mask, nullptr);
+    int sfd = signalfd(-1, &mask, SFD_CLOEXEC);
+    int ep = epoll_create1(EPOLL_CLOEXEC);
+    if (sfd < 0 || ep < 0) {
+        perror("funeos: recovery event setup");
+        return 1;
+    }
+    Presenter p;
+    if (!p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
+        return 1;
+    Input in;
+    in.open_all(false);
+    auto watch = [&](int fd) {
+        epoll_event e{};
+        e.events = EPOLLIN;
+        e.data.fd = fd;
+        epoll_ctl(ep, EPOLL_CTL_ADD, fd, &e);
+    };
+    watch(sfd);
+    if (p.event_fd() >= 0)
+        watch(p.event_fd());
+    for (int fd : in.fds())
+        watch(fd);
+    RecoveryPage page(fonts);
+    int confirm_row = boot_switches(BootTarget::Funeos) ? 0 : boot_switches(BootTarget::Android) ? 1 : -1;
+    std::string slot = boot_slot_line();
+    page.menu(slot, confirm_row);
+    printf("funeos: recovery %s, %s, confirm row %d\n", FUNEOS_VERSION, slot.c_str(), confirm_row);
+    RecoveryRun rr(page, [](BootTarget t) {
+        std::string why = boot_target(t);
+        printf("funeos: recovery %s%s%s\n", boot_target_name(t), why.empty() ? "" : ", ", why.c_str());
+        return why;
+    }, run);
+    bool running = true;
+    std::vector<Event> evs;
+    while (running) {
+        int64_t nms = now_ns() / 1000000;
+        int timeout = page.animating(nms) ? 16 : -1;
+        for (int64_t at : {page.wake_at(nms), in.deadline()})
+            if (at >= 0) {
+                int d = (int)std::clamp<int64_t>(at - nms, 0, 60000);
+                timeout = timeout < 0 ? d : std::min(timeout, d);
+            }
+        epoll_event ev[8];
+        int n = epoll_wait(ep, ev, 8, timeout);
+        nms = now_ns() / 1000000;
+        evs.clear();
+        for (int i = 0; i < n; i++) {
+            int fd = ev[i].data.fd;
+            if (fd == sfd) {
+                signalfd_siginfo si;
+                if (read(sfd, &si, sizeof si) == sizeof si)
+                    running = false;
+            } else if (fd == p.event_fd()) {
+                uint64_t x;
+                ssize_t r = read(fd, &x, sizeof x);
+                (void)r;
+            } else {
+                in.read(fd, evs);
+            }
+        }
+        in.tick(nms, evs);
+        for (const Event& e : evs)
+            if (!rr.busy())
+                rr.act(page.event(e, nms), nms);
+        if (page.animating(nms) && p.claim())
+            page.frame(nms, p);
+        if (rr.finish(now_ns() / 1000000))
+            running = false;
+    }
+    p.stop();
+    return 0;
+}
+#endif
+
+#ifdef FD_BOARD_A105
 const char* const kSetupWhys[] = {"protective mbr", "primary header crc", "backup entry crc", "primary entry 5 renamed",
     "primary entry 29 present", "primary entry 13 overlaps", "primary userdata not last", "backup sector count",
     "tail not zero", "no reliable write", "ext_csd unread", "record mismatch", "state old/bad/none", "no room for funeos",
@@ -1911,6 +2047,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
 #ifdef FD_BOARD_A105
     if (screen.compare(0, 6, "setup:") == 0)
         return run_setup_shot(fonts, path, screen);
+    if (screen.compare(0, 9, "recovery:") == 0)
+        return run_recovery_shot(fonts, path, screen);
 #endif
     Presenter p;
     if (!p.open(env("FD_PRESENT", "warp+kick"), false))
@@ -1936,6 +2074,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     app.set_presenter(&p);
     app.set_backdrops(&art);
     app.set_ahead(false);
+#ifdef FD_BOARD_A105
+    app.set_boot_target([](BootTarget) { return std::string(); });
+#endif
     Player player(nullptr, (uint32_t)kShotWall);
     player.attach(nullptr, dirs.data, dirs.root);
     player.set_full_scale_present(board::kHasFullScale);
@@ -3796,6 +3937,18 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         } else if (what == "power") {
             key(at, Ev::PowerHold);
             at = keys(at + 600, Ev::Next, 1);
+#ifdef FD_BOARD_A105
+        } else if (what == "bootandroid") {
+            key(at, Ev::PowerHold);
+            acts.push_back({at + 600, [&app](int t) {
+                                const std::vector<std::string>& v = app.dialog_items();
+                                size_t i = std::find(v.begin(), v.end(), "boot android") - v.begin();
+                                for (size_t n = 0; n < i && i < v.size(); n++)
+                                    app.event({Ev::KnobCw, t}, t);
+                            }});
+            key(at + 1200, Ev::KnobSelect);
+            at += 1800;
+#endif
         } else if (what == "dialog" || what == "storage") {
             app.set_sys(&shot_sys);
             if (what == "dialog")
@@ -6278,6 +6431,10 @@ int main(int argc, char** argv)
     fonts.set_text_runs(env("FUNEOS_TEXT_RUNS", "0") == "1");
     int64_t at_fonts = clock_ms(CLOCK_BOOTTIME);
 
+#ifdef FD_BOARD_A105
+    if (argc > 1 && strcmp(argv[1], "--recovery") == 0)
+        return run_recovery(fonts);
+#endif
     std::string shot = env("FUNEOS_SHOT", "");
     if (!shot.empty())
         return run_shot(fonts, shot, env("FUNEOS_SHOT_SCREEN", "home"));
@@ -6768,6 +6925,8 @@ int main(int argc, char** argv)
     bool restore_req = false, gpt_carded = false;
     if (restorable)
         app.set_restore([&restore_req] { return restore_req = setup_battery_ok(); });
+    BootRequest boot_req([](BootTarget t) { return boot_target(t); });
+    app.set_boot_target([&boot_req](BootTarget t) { return boot_req(t); });
 #endif
     if (sys) {
         app.set_card_gen([&library] { return library.card_gen(); });
@@ -7499,6 +7658,10 @@ int main(int argc, char** argv)
                     sleep_menu = false;
             }
         }
+#ifdef FD_BOARD_A105
+        if (running && !powered_off && boot_req.take(dirs.run))
+            running = false;
+#endif
         if (running && !powered_off && !app.power_shown() && app.restart_wanted()) {
             mk.restart();
             running = false;

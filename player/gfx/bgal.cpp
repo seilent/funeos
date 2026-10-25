@@ -402,6 +402,66 @@ namespace {
 
 __thread uint64_t g_tls_pad[16];
 
+char g_trace[16384];
+const size_t kTraceLostRoom = 24;
+size_t g_trace_len = 0;
+unsigned g_trace_lost = 0;
+pthread_mutex_t g_trace_mu = PTHREAD_MUTEX_INITIALIZER;
+
+void trace_add(const char* fmt, ...)
+{
+    if (!g_dbg)
+        return;
+    char line[320];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    if (n < 0)
+        return;
+    size_t len = std::min((size_t)n, sizeof line - 1);
+    fprintf(stderr, "%s\n", line);
+    pthread_mutex_lock(&g_trace_mu);
+    if (g_trace_len + len + 2 + kTraceLostRoom <= sizeof g_trace) {
+        memcpy(g_trace + g_trace_len, line, len);
+        g_trace_len += len;
+        g_trace[g_trace_len++] = '\n';
+        g_trace[g_trace_len] = 0;
+    } else {
+        g_trace_lost++;
+    }
+    pthread_mutex_unlock(&g_trace_mu);
+}
+
+using SigFn = void (*)(int);
+
+SigFn sh_signal(int sig, SigFn fn)
+{
+    trace_add("signal %d handler %p", sig, (void*)fn);
+    return SIG_DFL;
+}
+
+void sh_exit(int code)
+{
+    trace_add("exit %d", code);
+    exit(code);
+}
+
+int sh_pthread_create(pthread_t* t, const pthread_attr_t* attr, void* (*fn)(void*), void* arg)
+{
+    size_t stack = 0;
+    if (attr)
+        pthread_attr_getstacksize(attr, &stack);
+    trace_add("pthread_create attr %p stack %zu fn %p", (const void*)attr, stack, (void*)fn);
+    return pthread_create(t, attr, fn, arg);
+}
+
+FILE* sh_fopen(const char* path, const char* mode)
+{
+    trace_add("fopen %s mode %s", path ? path : "(null)", mode ? mode : "(null)");
+    return fopen(path, mode);
+}
+
 int sh_property_get(const char* key, char* value, const char* dflt)
 {
     (void)key;
@@ -466,7 +526,11 @@ int sh_vsnprintf_chk(char* d, size_t n, int, size_t, const char* fmt, va_list ap
     return vsnprintf(d, n, fmt, ap);
 }
 ssize_t sh_read_chk(int fd, void* buf, size_t n, size_t) { return read(fd, buf, n); }
-int sh_open_2(const char* path, int flags) { return open(path, flags); }
+int sh_open_2(const char* path, int flags)
+{
+    trace_add("__open_2 %s flags 0x%x", path ? path : "(null)", flags);
+    return open(path, flags);
+}
 void sh_fd_set_chk(int fd, fd_set* set, size_t) { FD_SET(fd, set); }
 char* sh_strchr(const char* s, int c) { return (char*)strchr(s, c); }
 char* sh_strrchr(const char* s, int c) { return (char*)strrchr(s, c); }
@@ -647,7 +711,7 @@ const Entry kShim[] = {
     {"atof", (void*)atof},
     {"sscanf", (void*)sscanf},
     {"fscanf", (void*)fscanf},
-    {"fopen", (void*)fopen},
+    {"fopen", (void*)sh_fopen},
     {"fclose", (void*)fclose},
     {"fread", (void*)fread},
     {"fwrite", (void*)fwrite},
@@ -656,7 +720,7 @@ const Entry kShim[] = {
     {"fseek", (void*)fseek},
     {"ftell", (void*)ftell},
     {"getcwd", (void*)getcwd},
-    {"exit", (void*)exit},
+    {"exit", (void*)sh_exit},
     {"usleep", (void*)usleep},
     {"close", (void*)close},
     {"read", (void*)read},
@@ -675,7 +739,7 @@ const Entry kShim[] = {
     {"getrusage", (void*)getrusage},
     {"sysinfo", (void*)sysinfo},
     {"raise", (void*)raise},
-    {"signal", (void*)signal},
+    {"signal", (void*)sh_signal},
     {"select", (void*)select},
     {"exp", (void*)(double (*)(double))exp},
     {"exp2", (void*)(double (*)(double))exp2},
@@ -685,7 +749,7 @@ const Entry kShim[] = {
     {"sinf", (void*)(float (*)(float))sinf},
     {"sqrtf", (void*)(float (*)(float))sqrtf},
     {"ldexpf", (void*)(float (*)(float, int))ldexpf},
-    {"pthread_create", (void*)pthread_create},
+    {"pthread_create", (void*)sh_pthread_create},
     {"pthread_join", (void*)pthread_join},
     {"pthread_self", (void*)pthread_self},
     {"pthread_once", (void*)pthread_once},
@@ -748,6 +812,38 @@ void thread_init()
 {
     for (uint64_t& v : g_tls_pad)
         v = 0xdeadbeefcafef00dull;
+}
+
+const char* trace()
+{
+    pthread_mutex_lock(&g_trace_mu);
+    if (g_trace_lost) {
+        int n = snprintf(g_trace + g_trace_len, sizeof g_trace - g_trace_len, "lost %u\n", g_trace_lost);
+        if (n > 0 && g_trace_len + n < sizeof g_trace) {
+            g_trace_len += n;
+            g_trace_lost = 0;
+        } else {
+            g_trace[g_trace_len] = 0;
+        }
+    }
+    pthread_mutex_unlock(&g_trace_mu);
+    return g_trace;
+}
+
+bool tls_guard_ok(long* offset)
+{
+#if defined(__aarch64__)
+    const char* p = (const char*)__builtin_thread_pointer() + 40;
+    const char* lo = (const char*)g_tls_pad;
+    long off = (long)(p - lo);
+    if (offset)
+        *offset = off;
+    return off >= 0 && off + 8 <= (long)sizeof g_tls_pad;
+#else
+    if (offset)
+        *offset = 0;
+    return false;
+#endif
 }
 
 }

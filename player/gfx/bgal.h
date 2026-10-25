@@ -28,4 +28,8 @@ void thread_init();
 
 const char* last_error();
 
+const char* trace();
+
+bool tls_guard_ok(long* offset = nullptr);
+
 }

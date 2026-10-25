@@ -245,7 +245,9 @@ def build_probe(tree, d, source, log):
         fail(f"readelf on {d}/probe.o")
     lay = layouts(p.stdout)
     lay.update(typedef_layouts(e.stdout))
-    return lay, enums(e.stdout), macros(os.path.join(d, "probe.macros"))
+    en = enums(e.stdout)
+    en.update(typedef_enums(e.stdout))
+    return lay, en, macros(os.path.join(d, "probe.macros"))
 
 
 def layouts(text):
@@ -334,6 +336,27 @@ def typedef_layouts(text):
                             c["attrs"].get("DW_AT_byte_size", "-")))
         size = re.match(r"(\d+)", t["attrs"].get("DW_AT_byte_size", ""))
         out[f"typedef {name_of(die)}"] = {"size": int(size.group(1)) if size else None, "members": members}
+    return out
+
+
+def typedef_enums(text):
+    d = dies(text)
+    out = {}
+    for die in d.values():
+        if die["tag"] != "DW_TAG_typedef" or "DW_AT_type" not in die["attrs"]:
+            continue
+        ref = re.match(r"<0x([0-9a-f]+)>", die["attrs"]["DW_AT_type"])
+        t = d.get(int(ref.group(1), 16)) if ref else None
+        if not t or t["tag"] != "DW_TAG_enumeration_type" or name_of(t) or "DW_AT_declaration" in t["attrs"]:
+            continue
+        items = []
+        for c in t["children"]:
+            if c["tag"] != "DW_TAG_enumerator":
+                continue
+            v = re.match(r"(-?\d+)", c["attrs"].get("DW_AT_const_value", ""))
+            items.append((name_of(c), int(v.group(1)) if v else None))
+        if items:
+            out[f"typedef {name_of(die)}"] = items
     return out
 
 

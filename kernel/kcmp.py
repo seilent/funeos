@@ -7,6 +7,26 @@ import zlib
 UTS = 65
 
 
+def gzip_header(data, i, path):
+    flags = data[i + 3]
+    j = i + 10
+    if flags & 0x04:
+        if j + 2 > len(data):
+            sys.exit(f"kcmp: gzip header extra field truncated in {path}")
+        j += 2 + struct.unpack("<H", data[j:j + 2])[0]
+    for bit in (0x08, 0x10):
+        if flags & bit:
+            end = data.find(b"\0", j)
+            if end < 0:
+                sys.exit(f"kcmp: gzip header field 0x{bit:02x} not terminated in {path}")
+            j = end + 1
+    if flags & 0x02:
+        j += 2
+    if j > len(data):
+        sys.exit(f"kcmp: gzip header truncated in {path}")
+    return j, flags
+
+
 def image(path):
     data = open(path, "rb").read()
     i = data.find(b"\x1f\x8b\x08")
@@ -14,11 +34,14 @@ def image(path):
         sys.exit(f"kcmp: no gzip stream in {path}")
     z = zlib.decompressobj(31)
     raw = z.decompress(data[i:])
-    head = bytearray(data[:i + 10])
+    end, flags = gzip_header(data, i, path)
+    head = bytearray(data[:end])
     if i >= 64 and head[:4] == b"\x27\x05\x19\x56":
         head[4:16] = bytes(12)
         head[24:28] = bytes(4)
     head[i + 4:i + 8] = bytes(4)
+    if flags & 0x02:
+        head[end - 2:end] = bytes(2)
     n = len(data) - i - len(z.unused_data)
     size = struct.pack("<HBBHBB", n >> 16, 0x05, 0x3C, n & 0xFFFF, 0xA5, 0x34)
     at = find(bytes(head), size)
@@ -70,20 +93,24 @@ def text(raw, r):
     return raw[r[0]:r[1]].rstrip(b"\0").decode(errors="replace").strip()
 
 
+def stop(why):
+    for x in bad + [why]:
+        print(f"kcmp: FAIL {x}")
+    sys.exit(1)
+
+
 a_path, b_path = sys.argv[1:3]
 (a, oa), (b, ob) = image(a_path), image(b_path)
 bad = []
 print(f"kcmp: {a_path} {len(a)} bytes, {b_path} {len(b)} bytes")
 if oa != ob:
-    bad.append("the bytes before the gzip stream differ (beyond the uImage CRCs, time and size, the gzip time and the decompressor's gzip length)")
+    bad.append("the bytes before the compressed data differ (beyond the uImage CRCs, time and size, the gzip time and the decompressor's gzip length)")
 if len(a) != len(b):
-    print("kcmp: FAIL lengths differ")
-    sys.exit(1)
+    stop("lengths differ")
 ra, rb = regions(a, a_path), regions(b, b_path)
 allowed = []
 if list(ra) != list(rb):
-    print(f"kcmp: FAIL regions {' '.join(ra)} and {' '.join(rb)}")
-    sys.exit(1)
+    stop(f"regions {' '.join(ra)} and {' '.join(rb)}")
 for name in ra:
     if ra[name][0] != rb[name][0]:
         bad.append(f"{name} at 0x{ra[name][0]:x} and 0x{rb[name][0]:x}")
@@ -117,7 +144,5 @@ for lo, hi in runs[:20]:
 if len(runs) > 20:
     bad.append(f"{len(runs) - 20} more runs outside the version regions")
 if bad:
-    for x in bad:
-        print(f"kcmp: FAIL {x}")
-    sys.exit(1)
+    stop(bad.pop())
 print(f"kcmp: ok, {inside} bytes differ, all inside the build id notes, linux_banner, linux_proc_banner and init_uts_ns version")

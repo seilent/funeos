@@ -2274,7 +2274,7 @@ void App::open_power(int64_t now)
     if (!page_settled() || over_ != Over::None)
         return;
     std::vector<std::string> items = {"screen off", "suspend", "power off"};
-    if (board::kSleep && !sleep_facts_.flag)
+    if (!board::kSleep || !sleep_facts_.flag)
         items.erase(items.begin() + 1);
     if (sys_ && sys_->usb_offered())
         items.push_back("usb storage");

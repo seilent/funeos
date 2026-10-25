@@ -712,7 +712,6 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     bt:500:headphones:headphones:open:foundmany bt:500:headphones:headphones:open:found:long
     bt:500:headphones:headphones:open:found:pairing bt:500:headphones:headphones:open:found:failed
     bt:500:headphones:headphones:open:empty bt:500:headphones:off bt:150:headphones:t5 bt:500:headphones:headphones:idle
-    suspendbt:0 suspendbt:0:phone
     bt:450:pairing:t5 bt:500:phone:start bt:500:phone:start:long btsheet:500 btnp:1000 btnp:1000:nodur btnp:1000:art btnp:1000:artother
     btnp:1000:long btnp:1000:paused:shuffle:one btnp:1000:paused:nostream:art btvar:150:in btvar:450:in btvar:200:out
     btvar:600:out bttoast:150
@@ -777,6 +776,7 @@ shot_list+=("${row_list[@]}")
 [[ $board == v1 ]] && shot_list+=("${rate_list[@]}" settings:150:rate:705600:dop:swap settings:450:rate:705600:dop:swap)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(jump:500:top jump:500:mid jump:500:end jump:500:exit)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(toast:500:press)
+[[ $board == v1 ]] && shot_list+=(suspendbt:0 suspendbt:0:phone)
 [[ $board == r1 ]] && shot_list+=("${rate_list[@]}")
 
 lymode_list=(lymode:1000:short lymode:1000:long lymode:1000:cjk lymode:1000:accent lymode:1000:before lymode:1000:none

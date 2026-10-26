@@ -91,6 +91,7 @@ public:
     static std::shared_ptr<const Snapshot> from(std::vector<uint8_t> bytes, int paths_fd, std::string* err);
     static std::shared_ptr<const Snapshot> build(LibParts parts, uint64_t paths_stamp, int paths_fd);
     static std::shared_ptr<const Snapshot> load(const std::string& dir, std::string* err);
+    static bool probe(const std::string& dir, std::string* err);
     static std::shared_ptr<const Snapshot> empty();
 
     const LibHeader& head() const { return head_; }

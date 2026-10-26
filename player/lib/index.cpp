@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstring>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "section.h"
@@ -28,6 +29,17 @@ constexpr size_t kPathHead = 24, kPathTail = 16, kRecHead = 42;
 constexpr size_t kLibCap = 64u << 20;
 constexpr size_t kTrackV7 = 80;
 
+const char* head_error(const LibHeader& h, uint64_t size)
+{
+    if (memcmp(h.magic, kLibMagic, 8) != 0)
+        return "magic";
+    if ((h.version < 5 || h.version > kLibVersion) || h.header_bytes != sizeof(LibHeader))
+        return "version";
+    if (size > kLibCap || h.body_bytes != size - sizeof h)
+        return "crc";
+    return nullptr;
+}
+
 bool range(uint32_t off, uint64_t count, size_t elem, size_t total)
 {
     return off <= total && count * elem <= total - off;
@@ -47,6 +59,28 @@ bool pread_all(int fd, void* buf, size_t n, uint64_t off)
         n -= (size_t)r;
     }
     return true;
+}
+
+int open_paths(const std::string& dir, uint64_t stamp, std::string* err)
+{
+    int fd = ::open((dir + "/" + kPathsFile).c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        if (err)
+            *err = "paths missing";
+        return -1;
+    }
+    uint8_t ph[kPathHead];
+    uint64_t have = 0;
+    bool head_ok = pread_all(fd, ph, sizeof ph, 0) && memcmp(ph, kPathMagic, 8) == 0;
+    if (head_ok)
+        memcpy(&have, ph + 16, 8);
+    if (!head_ok || have != stamp) {
+        ::close(fd);
+        if (err)
+            *err = "paths stamp";
+        return -1;
+    }
+    return fd;
 }
 
 void put_rec(std::vector<uint8_t>& b, const PathRec& r)
@@ -91,13 +125,11 @@ std::shared_ptr<const Snapshot> Snapshot::from(std::vector<uint8_t> bytes, int p
         return fail("short");
     LibHeader h;
     memcpy(&h, bytes.data(), sizeof h);
-    if (memcmp(h.magic, kLibMagic, 8) != 0)
-        return fail("magic");
-    if ((h.version < 5 || h.version > kLibVersion) || h.header_bytes != sizeof(LibHeader))
-        return fail("version");
+    if (const char* why = head_error(h, bytes.size()))
+        return fail(why);
     size_t total = bytes.size();
     size_t stride = h.version < 8 ? kTrackV7 : sizeof(LibTrack);
-    if (h.body_bytes != total - sizeof h || crc32(bytes.data() + sizeof h, h.body_bytes) != h.crc)
+    if (crc32(bytes.data() + sizeof h, h.body_bytes) != h.crc)
         return fail("crc");
     if (!range(h.off_pool, h.n_pool, 1, total) || !range(h.off_tracks, h.n_tracks, stride, total) ||
         !range(h.off_albums, h.n_albums, sizeof(LibAlbum), total) ||
@@ -310,24 +342,35 @@ std::shared_ptr<const Snapshot> Snapshot::load(const std::string& dir, std::stri
     }
     LibHeader h;
     memcpy(&h, bytes.data(), sizeof h);
-    int fd = ::open((dir + "/" + kPathsFile).c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0) {
-        if (err)
-            *err = "paths missing";
+    int fd = open_paths(dir, h.paths_stamp, err);
+    if (fd < 0)
         return nullptr;
-    }
-    uint8_t ph[kPathHead];
-    uint64_t stamp = 0;
-    bool head_ok = pread_all(fd, ph, sizeof ph, 0) && memcmp(ph, kPathMagic, 8) == 0;
-    if (head_ok)
-        memcpy(&stamp, ph + 16, 8);
-    if (!head_ok || stamp != h.paths_stamp) {
-        ::close(fd);
-        if (err)
-            *err = "paths stamp";
-        return nullptr;
-    }
     return from(std::move(bytes), fd, err);
+}
+
+bool Snapshot::probe(const std::string& dir, std::string* err)
+{
+    auto fail = [&](const char* why) {
+        if (err)
+            *err = why;
+        return false;
+    };
+    int fd = ::open((dir + "/" + kLibFile).c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return fail("missing");
+    struct stat st;
+    LibHeader h;
+    bool got = fstat(fd, &st) == 0 && (uint64_t)st.st_size >= sizeof h && pread_all(fd, &h, sizeof h, 0);
+    ::close(fd);
+    if (!got)
+        return fail("short");
+    if (const char* why = head_error(h, (uint64_t)st.st_size))
+        return fail(why);
+    int pf = open_paths(dir, h.paths_stamp, err);
+    if (pf < 0)
+        return false;
+    ::close(pf);
+    return true;
 }
 
 std::string track_key(const std::string& rel, uint8_t sub)

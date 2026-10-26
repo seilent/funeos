@@ -186,6 +186,7 @@ void Library::card(const CardReq& r)
         card_gen_++;
         req_ = r;
         card_want_ = true;
+        mseq_.answer = CardAnswer::Pending;
         if (mount_want_)
             mseq_.done = mseq_.want;
         mount_want_ = false;
@@ -345,8 +346,15 @@ std::shared_ptr<const Snapshot> Library::switch_to(const CardReq& r, uint32_t ge
     dir_ = r.present ? store_.find(r.id) : "";
     o_.data_dir = dir_.empty() ? store_.root() : dir_;
     std::string err;
+    bool known = !dir_.empty() && !id_.fs.empty() && Snapshot::probe(dir_, &err);
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (gen == card_gen_)
+            mseq_.answer = known ? CardAnswer::Yes : CardAnswer::No;
+    }
+    signal_fd(efd_);
     std::shared_ptr<const Snapshot> s;
-    if (!dir_.empty() && !id_.fs.empty())
+    if (known)
         s = Snapshot::load(dir_, &err);
     if (s)
         log_info("funeos: library %u tracks from %s\n", s->tracks(), dir_.c_str());

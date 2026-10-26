@@ -58,10 +58,12 @@ struct CardView {
 };
 
 enum class MountOutcome : uint8_t { None, Index };
+enum class CardAnswer : uint8_t { Pending, Yes, No };
 
 struct MountSeq {
     uint32_t gen = 0, want = 0, done = 0;
     MountOutcome outcome = MountOutcome::None;
+    CardAnswer answer = CardAnswer::Pending;
     bool scan_open = false, unread = false;
     ScanStatus scan_end = ScanStatus::Done;
 };

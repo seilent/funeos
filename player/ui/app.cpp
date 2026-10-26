@@ -599,6 +599,7 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
 {
     if (!pan_layers(front, now))
         return false;
+    Rect dbar = menu_bar_;
     std::string d = dir + (front ? "/in" : "/out");
     if (!mkdirs(d + "/frames"))
         return false;
@@ -719,10 +720,10 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
     char info[512];
     int n = snprintf(info, sizeof info,
                      "format=%s\nlayout=%s\nw=%d\nh=%d\ndirection=%s\nmasks=%d\npanel=%d %d %d %d\n"
-                     "frames=%d\nframe_ms=16.3\nsprite=%d %d %d %d\n",
+                     "frames=%d\nframe_ms=16.3\nsprite=%d %d %d %d\nbar=%d %d %d %d\n",
                      kPix16 ? "rgb565" : "x888", std::is_same_v<LiveL, Rot> ? "rot" : "rows", kPortraitW, kPortraitH,
                      front ? "in" : "out", board::kMipPan ? 1 : 0, panel.x0, panel.y0, panel.x1, panel.y1, kFrames,
-                     sp.r.x0, sp.r.y0, sp.r.x1, sp.r.y1);
+                     sp.r.x0, sp.r.y0, sp.r.x1, sp.r.y1, dbar.x0, dbar.y0, dbar.x1, dbar.y1);
     ok = ok && put("info.txt", info, (size_t)n);
     return pan_layers(front, now) && ok;
 }

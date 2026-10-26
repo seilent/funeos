@@ -24,6 +24,10 @@ const char* boot_target_name(BootTarget t)
         return "boot android";
     case BootTarget::Fastboot:
         return "reboot to fastboot";
+    case BootTarget::Recovery:
+        return "reboot to recovery";
+    case BootTarget::Reboot:
+        return "reboot";
     }
     return "";
 }
@@ -31,23 +35,29 @@ const char* boot_target_name(BootTarget t)
 bool boot_switches(BootTarget t, const std::string& ab_conf, const std::string& cmdline)
 {
     AbConfig cfg;
-    return t != BootTarget::Fastboot && ab_config(ab_conf, cmdline, cfg) && cfg.self != role_of(t);
+    bool slot = t == BootTarget::Funeos || t == BootTarget::Android;
+    return slot && ab_config(ab_conf, cmdline, cfg) && cfg.self != role_of(t);
 }
 
 std::string boot_target(BootTarget t, const std::string& misc, const std::string& ab_conf, const std::string& cmdline,
                         const MiscIo& io)
 {
+    if (t == BootTarget::Reboot)
+        return "";
     if (misc.empty())
         return "no misc partition";
+    bool slot = t == BootTarget::Funeos || t == BootTarget::Android;
     AbConfig cfg;
-    if (t != BootTarget::Fastboot && !ab_config(ab_conf, cmdline, cfg))
+    if (slot && !ab_config(ab_conf, cmdline, cfg))
         return slot_of(cmdline) < 0 ? "no slot on the cmdline" : "no slot roles in ab.conf";
-    if (t != BootTarget::Fastboot && cfg.self != role_of(t) && cfg.other != role_of(t))
+    if (slot && cfg.self != role_of(t) && cfg.other != role_of(t))
         return t == BootTarget::Funeos ? "no funeos slot" : "no android slot";
-    BcbCommand c = t == BootTarget::Fastboot ? BcbCommand::Bootloader : BcbCommand::Clear;
+    BcbCommand c = t == BootTarget::Fastboot   ? BcbCommand::Bootloader
+                   : t == BootTarget::Recovery ? BcbCommand::Recovery
+                                               : BcbCommand::Clear;
     if (bcb_write(misc, c, io) != AbError::Ok)
         return "misc not written";
-    if (t == BootTarget::Fastboot || cfg.self == role_of(t))
+    if (!slot || cfg.self == role_of(t))
         return "";
     AbError e = ab_write(misc, 1 - cfg.own, AbEdit::Reset, io);
     return e == AbError::Ok ? "" : ab_error_name(e);

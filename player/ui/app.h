@@ -816,6 +816,10 @@ private:
     void close_value_sheet(bool revert, bool instant, int64_t now);
     bool rows_open() const
     {
+#ifdef FD_BOARD_A105
+        if (reboot_sheet_)
+            return true;
+#endif
         return sheet_.row || sheet_.band || sheet_.import || sheet_.choice || sheet_.backups || sheet_.lyrics ||
                sheet_.pictures || sheet_.playlists;
     }
@@ -1624,6 +1628,9 @@ private:
 #ifdef FD_BOARD_A105
     std::function<bool()> restore_;
     std::function<std::string(BootTarget)> boot_target_;
+    bool reboot_sheet_ = false, reboot_ask_ = false;
+    void open_reboot_sheet(int64_t now);
+    void boot_pick(BootTarget t, const std::string& label, int64_t now);
 #endif
     Persist* persist_ = nullptr;
     uint32_t delete_track_ = kNone;

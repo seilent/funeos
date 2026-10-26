@@ -3824,10 +3824,8 @@ void App::open_power(int64_t now)
     if (sys_ && sys_->usb_offered())
         items.push_back("usb storage");
 #ifdef FD_BOARD_A105
-    if (boot_target_ && !(sys_ && (sys_->exported() || sys_->formatting()))) {
-        items.push_back("boot android");
-        items.push_back("reboot to fastboot");
-    }
+    if (boot_target_ && !(sys_ && (sys_->exported() || sys_->formatting())))
+        items.push_back("reboot");
 #endif
     open_dialog(DialogKind::Power, "power", items, 0, now);
 }
@@ -4056,19 +4054,10 @@ void App::dialog_accept(int64_t now)
     } else if (item == "power off") {
         power_off_item(now);
 #ifdef FD_BOARD_A105
-    } else if (item == "boot android" && dialog_ == DialogKind::Power) {
-        open_dialog(DialogKind::BootAndroid, "android becomes default", {"boot android", "cancel"}, 1, now);
-    } else if ((item == "boot android" || item == "reboot to fastboot") && boot_target_ && sys_ && sys_->formatting()) {
-        toast_.show(now, "formatting", "");
-    } else if ((item == "boot android" || item == "reboot to fastboot") && boot_target_ && !(sys_ && sys_->exported())) {
-        BootTarget t = item == "reboot to fastboot" ? BootTarget::Fastboot : BootTarget::Android;
-        std::string why = boot_target_(t);
-        if (why.empty())
-            toast_.show(now, "restarting", "");
-        else
-            toast_.show(now, std::string(boot_target_name(t)) + " failed", why);
-    } else if ((item == "boot android" || item == "reboot to fastboot") && boot_target_) {
-        toast_.show(now, "usb storage on", "leave usb storage first");
+    } else if (item == "reboot" && dialog_ == DialogKind::Power) {
+        open_reboot_sheet(now);
+    } else if (item == "boot android" && dialog_ == DialogKind::BootAndroid) {
+        boot_pick(BootTarget::Android, "boot android", now);
 #endif
     } else if (item == "discard") {
         kbd_.close();
@@ -5343,6 +5332,13 @@ std::vector<App::RowItem> App::row_group()
         }
         return out;
     }
+#ifdef FD_BOARD_A105
+    if (reboot_sheet_) {
+        for (const char* t : {"reboot", "android", "recovery", "fastboot"})
+            out.push_back({SettingsPage::Key::None, EqField::Type, t, "", t, false, false});
+        return out;
+    }
+#endif
     if (sheet_.backups) {
         for (const EqBackup& b : eqs_.backups())
             out.push_back({SettingsPage::Key::None, EqField::Type, b.name.substr(backup_prefix_len(b.name)), "", b.name,
@@ -5397,6 +5393,39 @@ void App::open_row_sheet(SettingsPage::Key opener, SettingsPage::Key focus, int6
     sheet_.title = lower(settings_.title_of(opener));
     begin_rows({focus}, now);
 }
+
+#ifdef FD_BOARD_A105
+void App::open_reboot_sheet(int64_t now)
+{
+    if (!page_settled() || over_ != Over::None || !boot_target_)
+        return;
+    sheet_ = SheetTarget{};
+    reboot_sheet_ = true;
+    sheet_.title = "reboot";
+    RowItem focus;
+    focus.path = "reboot";
+    begin_rows(focus, now);
+}
+
+void App::boot_pick(BootTarget t, const std::string& label, int64_t now)
+{
+    if (!boot_target_)
+        return;
+    if (sys_ && sys_->formatting()) {
+        toast_.show(now, "formatting", "");
+        return;
+    }
+    if (sys_ && sys_->exported()) {
+        toast_.show(now, "usb storage on", "leave usb storage first");
+        return;
+    }
+    std::string why = boot_target_(t);
+    if (why.empty())
+        toast_.show(now, "restarting", "");
+    else
+        toast_.show(now, label + " failed", why);
+}
+#endif
 
 void App::open_band_sheet(int band, int out, EqField focus, int64_t now)
 {
@@ -5511,6 +5540,9 @@ void App::close_row_sheet(bool instant, int64_t now)
     bool draft = sheet_.lyrics && lyr_field_.editing();
     sheet_.row = sheet_.band = sheet_.import = sheet_.type = sheet_.choice = sheet_.backups = sheet_.lyrics =
         sheet_.pictures = sheet_.playlists = false;
+#ifdef FD_BOARD_A105
+    reboot_sheet_ = false;
+#endif
     if (draft) {
         lyr_field_.drop();
         lyrics_offset_changed();
@@ -5595,6 +5627,20 @@ void App::row_accept(int64_t now)
     if (i < 0 || i >= (int)row_items_.size() || row_items_[(size_t)i].line)
         return;
     RowItem it = row_items_[(size_t)i];
+#ifdef FD_BOARD_A105
+    if (reboot_sheet_) {
+        close_row_sheet(false, now);
+        if (it.title == "android")
+            reboot_ask_ = true;
+        else if (it.title == "recovery")
+            boot_pick(BootTarget::Recovery, it.title, now);
+        else if (it.title == "fastboot")
+            boot_pick(BootTarget::Fastboot, it.title, now);
+        else
+            boot_pick(BootTarget::Reboot, it.title, now);
+        return;
+    }
+#endif
     if (sheet_.backups) {
         close_row_sheet(false, now);
         backup_ask_ = it.path;
@@ -13005,6 +13051,12 @@ void App::frame(int64_t now, Presenter& p)
     }
     row_reopen(now);
     adjust_check(now);
+#ifdef FD_BOARD_A105
+    if (reboot_ask_ && over_ == Over::None && page_settled()) {
+        reboot_ask_ = false;
+        open_dialog(DialogKind::BootAndroid, "android becomes default", {"boot android", "cancel"}, 1, now);
+    }
+#endif
     if (!backup_ask_.empty() && over_ == Over::None && page_settled()) {
         backup_pick_ = std::move(backup_ask_);
         backup_ask_.clear();

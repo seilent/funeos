@@ -7,7 +7,7 @@
 
 namespace fd {
 
-enum class BootTarget : uint8_t { Funeos, Android, Fastboot };
+enum class BootTarget : uint8_t { Funeos, Android, Fastboot, Recovery, Reboot };
 
 const char* boot_target_name(BootTarget t);
 bool boot_switches(BootTarget t, const std::string& ab_conf, const std::string& cmdline);

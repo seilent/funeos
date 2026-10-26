@@ -3938,16 +3938,24 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             key(at, Ev::PowerHold);
             at = keys(at + 600, Ev::Next, 1);
 #ifdef FD_BOARD_A105
-        } else if (what == "bootandroid") {
+        } else if (what == "reboot" || what == "bootandroid") {
+            auto to = [&](int when, bool sheet, const char* item) {
+                acts.push_back({when, [&app, sheet, item](int t) {
+                                    const std::vector<std::string>& v = sheet ? app.sheet_verbs() : app.dialog_items();
+                                    size_t i = std::find(v.begin(), v.end(), item) - v.begin();
+                                    for (size_t n = 0; n < i && i < v.size(); n++)
+                                        app.event({Ev::KnobCw, t}, t);
+                                }});
+            };
             key(at, Ev::PowerHold);
-            acts.push_back({at + 600, [&app](int t) {
-                                const std::vector<std::string>& v = app.dialog_items();
-                                size_t i = std::find(v.begin(), v.end(), "boot android") - v.begin();
-                                for (size_t n = 0; n < i && i < v.size(); n++)
-                                    app.event({Ev::KnobCw, t}, t);
-                            }});
+            to(at + 600, false, "reboot");
             key(at + 1200, Ev::KnobSelect);
             at += 1800;
+            if (what == "bootandroid") {
+                to(at, true, "android");
+                key(at + 600, Ev::KnobSelect);
+                at += 1800;
+            }
 #endif
         } else if (what == "dialog" || what == "storage") {
             app.set_sys(&shot_sys);

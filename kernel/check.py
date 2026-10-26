@@ -210,9 +210,9 @@ AIC_FIELDS = ("info", "pad", "formats", "rates", "rate_min", "rate_max", "channe
               "buffer_bytes_max", "period_bytes_min", "period_bytes_max", "periods_min", "periods_max", "fifo_size")
 AIC_TABLES = {
     "aic_pcm_hardware": {"buffer_bytes_max": 0x200000, "period_bytes_min": 0x100, "period_bytes_max": 0x200000,
-                         "periods_min": 2, "periods_max": 128},
+                         "periods_min": 2, "periods_max": 127},
     "aic_capture_hardware": {"buffer_bytes_max": 0x200000, "period_bytes_min": 0x1000, "period_bytes_max": 0x200000,
-                             "periods_min": 4, "periods_max": 0x200},
+                             "periods_min": 4, "periods_max": 15},
 }
 
 

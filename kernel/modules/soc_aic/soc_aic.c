@@ -121,7 +121,8 @@ extern u64 local_clock_us(void);
 #define AIC_CLK_RATE		12288000
 #define AIC_PREALLOC_BYTES	0x200000
 #define AIC_CAPTURE_CHUNK	512
-#define AIC_DMA_DESCS		128
+#define AIC_DMA_DESCS		127
+#define AIC_FRAME_BYTES_MAX	8
 
 static int aic_select_clk;
 static int aic_send_invalid_data_time_ms;
@@ -1773,7 +1774,7 @@ static const struct snd_pcm_hardware aic_capture_hardware = {
 	.period_bytes_min = 0x1000,
 	.period_bytes_max = AIC_PREALLOC_BYTES,
 	.periods_min = 4,
-	.periods_max = 0x200,
+	.periods_max = AIC_DMA_DESCS / AIC_FRAME_BYTES_MAX,
 };
 
 static int aic_playback_constraints(struct snd_pcm_runtime *runtime)

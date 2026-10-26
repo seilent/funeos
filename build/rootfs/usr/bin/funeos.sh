@@ -307,6 +307,15 @@ wd_feed() {
     put "$t/funeos.wdfeed" "$wdn"
 }
 
+cpu_floor() {
+    [ $fam = a105 ] || return 0
+    local p=$r/sys/devices/system/cpu/cpufreq/policy0 m=
+    [ -r "$p/cpuinfo_min_freq" ] || return 0
+    read -r m < "$p/cpuinfo_min_freq"
+    [ -n "$m" ] && echo "$m" 2> /dev/null > "$p/scaling_min_freq" && return 0
+    say "cpufreq floor reset failed"
+}
+
 wd_release() {
     [ $fam = a105 ] || return 0
     [ -e "$lock/down" ] || wdt_stop
@@ -1268,6 +1277,7 @@ launch() {
         [ "${p:-0}" -gt 262144 ] && mv -f "$log" "$log.1"
         : >> "$log"
         chmod 600 "$log" 2> /dev/null
+        cpu_floor
         (
             echo 0 2> /dev/null > "$r/proc/self/oom_score_adj" || exit 125
             FUNEOS_SYS=1
@@ -1295,6 +1305,7 @@ launch() {
         watch
         rm -f "$lock/child"
         child=
+        cpu_floor
         [ $fam != ap80 ] && svc_strays
         [ -e "$lock/stop" ] && quit "exit $status, stopped"
         if [ -e "$t/funeos.recovery" ] && [ $fam = a105 ]; then

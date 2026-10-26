@@ -51,6 +51,7 @@
 #endif
 #include "../sys/a105upt.h"
 #include "../sys/backlight.h"
+#include "../sys/cpuboost.h"
 #include "../sys/fatdir.h"
 #include "../sys/jackwatch.h"
 #include "../sys/led.h"
@@ -7427,6 +7428,11 @@ int main(int argc, char** argv)
         armed = true;
     };
     arm(t0);
+    Boost boost;
+#ifdef FD_ALSA
+    if constexpr (board::kCpuBoost)
+        boost.open("/sys/devices/system/cpu/cpufreq/policy0");
+#endif
 
     uint32_t xruns_seen = 0;
     uint32_t late_seen[3] = {};
@@ -7498,6 +7504,9 @@ int main(int argc, char** argv)
             limit(late.next_at());
         if (sleep_run && (sleep_run->active() || menu_wait))
             limit(nms + 20);
+        if constexpr (board::kCpuBoost)
+            if (boost.next_at() >= 0)
+                limit(boost.next_at());
         epoll_event ev[8];
         prof::ev_close();
         int n = epoll_wait(ep, ev, 8, timeout);
@@ -7958,12 +7967,18 @@ int main(int argc, char** argv)
         }
         prof::ev_close();
         if (!app.animating() || app.frame_held(nms)) {
+            if constexpr (board::kCpuBoost)
+                boost.tick(now_ns() / 1000000, false);
             want_frame = false;
             prof::idle();
         } else if ((frame || want_frame) && !p.claim()) {
+            if constexpr (board::kCpuBoost)
+                boost.tick(now_ns() / 1000000, true);
             want_frame = true;
             prof::ev_open();
         } else if (frame || want_frame) {
+            if constexpr (board::kCpuBoost)
+                boost.tick(now_ns() / 1000000, true);
             want_frame = false;
             std::string ph = stats_label(app, nms);
             if (board::kFbTe)
@@ -7997,6 +8012,8 @@ int main(int argc, char** argv)
                 first = false;
             }
         } else {
+            if constexpr (board::kCpuBoost)
+                boost.tick(now_ns() / 1000000, false);
             prof::ev_open();
         }
         light.percent(app.prefs().brightness);
@@ -8041,6 +8058,8 @@ int main(int argc, char** argv)
     }
     if (sleep_run)
         sleep_run->stop();
+    if constexpr (board::kCpuBoost)
+        boost.stop();
     companion.bye(proto::val::BYE_REASON::shutdown, now_ns() / 1000000);
     if (link_dev >= 0) {
         close(link_dev);

@@ -65,6 +65,7 @@ constexpr int kGainDefault = 3;
 constexpr bool kNpMoveFast = false;
 constexpr bool kPanNearMove = false;
 constexpr bool kMipPan = false;
+constexpr bool kCpuBoost = false;
 constexpr bool kHasNav = true;
 constexpr bool kHasSize = false;
 constexpr bool kBootLogo = false;

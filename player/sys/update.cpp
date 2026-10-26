@@ -15,6 +15,7 @@
 #include "../lib/util.h"
 #include "../sig/sig.h"
 #include "../ui/tokens.h"
+#include "a105upt.h"
 
 namespace fd {
 
@@ -411,6 +412,8 @@ bool upt_stamp(const std::string& path, UptStamp& out)
 UptCheck check_upt(const std::string& path, const std::atomic<bool>* cancel, UptStamp* stamp, UptInfo* info,
                    uint32_t floor)
 {
+    if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab)
+        return a105_check_upt(path, cancel, stamp, info, floor);
     int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return UptCheck::Missing;

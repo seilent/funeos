@@ -356,10 +356,10 @@ tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/b
     tools/ptbench.cpp
     gfx/fblogo.cpp)
 if [[ $board == a105 ]]; then
-    lib+=(gfx/drm.cpp gfx/kernels.cpp sys/abdata.cpp sys/boottarget.cpp sys/gpt.cpp sys/setup.cpp ui/recoverypage.cpp
-        ui/setuppage.cpp)
+    lib+=(gfx/drm.cpp gfx/kernels.cpp sys/abdata.cpp sys/boottarget.cpp sys/gpt.cpp sys/setup.cpp sys/a105upt.cpp
+        ui/recoverypage.cpp ui/setuppage.cpp)
     tests+=(tests/drm_test.cpp tests/ab_test.cpp tests/kernels_test.cpp tests/gpt_test.cpp tests/recovery_test.cpp
-        tests/setup_test.cpp)
+        tests/setup_test.cpp tests/upt_test.cpp)
     tools+=(tools/drmprobe.cpp tools/abrefill.cpp tools/kernbench.cpp tools/gcprobe.cpp tools/gc2d.cpp
         tools/blitbench.cpp tools/galprobe.cpp tools/glesprobe.cpp tools/glcommon.cpp tools/glhelper.cpp gfx/bgal.cpp)
     mkdir -p "$out/gen"

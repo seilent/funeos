@@ -1,0 +1,49 @@
+#pragma once
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <string>
+
+#include "update.h"
+
+namespace fd {
+
+constexpr size_t kUptHead = 4096, kUptEntries = 4, kUptName = 16, kUptEntrySize = 64, kUptRelease = 64;
+constexpr uint32_t kUptVersion = 1;
+constexpr uint64_t kUptTotalMax = 256ull << 20;
+constexpr const char* kUptNames[kUptEntries] = {"system", "dtbo", "vbmeta", "boot"};
+constexpr uint64_t kUptCaps[kUptEntries] = {3145728000ull, 4194304, 1048576, 50331648};
+
+struct UptEntry {
+    std::string name;
+    uint64_t off = 0, size = 0;
+    uint8_t sha[32] = {};
+};
+
+struct UptHead {
+    uint32_t version = 0;
+    uint64_t seq = 0;
+    std::string release;
+    UptEntry e[kUptEntries];
+};
+
+enum class UptError { Ok, Io, Magic, Version, Crc, Layout, Size, Hash, Seq, Cancelled };
+
+struct UptSig {
+    UptSign sign = UptSign::Unsigned;
+    std::string why = "no statement";
+    uint32_t seq = 0;
+    std::string version;
+};
+
+const char* upt_error_name(UptError e);
+UptError upt_head(const uint8_t* raw, uint64_t file_size, UptHead& out);
+UptError upt_scan(int fd, uint64_t file_size, UptHead& out, uint8_t* sha, const std::atomic<bool>* cancel = nullptr,
+                  const std::function<void()>& tick = {});
+UptError upt_sig(const std::string& sig_path, const uint8_t* sha, uint64_t size, uint64_t head_seq, uint32_t floor,
+                 UptSig& out);
+UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel, UptStamp* stamp, UptInfo* info,
+                        uint32_t floor);
+
+}

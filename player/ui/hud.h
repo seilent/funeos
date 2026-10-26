@@ -34,6 +34,7 @@ public:
 
 private:
     static int fade_ms();
+    fx pop(int64_t now) const;
     bool shown_ = false;
     int percent_ = 0;
     bool playing_ = false;
@@ -42,6 +43,8 @@ private:
     fx in_from_ = 0;
     bool num_dirty_ = true;
     Rect num_rect_;
+    int drawn_a_ = -1;
+    fx drawn_pop_ = -1;
 };
 
 class Toast {
@@ -93,6 +96,7 @@ private:
     fx text_alpha(int64_t now) const;
 
     Phase phase_ = Hidden;
+    fx drawn_e_ = -1, drawn_ta_ = -1;
     int64_t in_at_ = 0;
     fx in_from_ = 0;
     int64_t hold_at_ = 0;
@@ -111,6 +115,7 @@ public:
     bool moving(int64_t now) const;
     int64_t wake_at(int64_t now) const;
     fx eased(int64_t now) const;
+    void drawn(int64_t now) { drawn_ = eased(now); }
 
 private:
     enum Phase { Hidden, In, Hold, Out };
@@ -118,7 +123,7 @@ private:
 
     Phase phase_ = Hidden;
     int64_t in_at_ = 0, hold_at_ = 0, out_at_ = -1;
-    fx in_from_ = 0, out_from_ = kOne;
+    fx in_from_ = 0, out_from_ = kOne, drawn_ = -1;
 };
 
 }

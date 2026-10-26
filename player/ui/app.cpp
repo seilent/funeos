@@ -10692,6 +10692,7 @@ int App::strip_offset(int64_t now) const { return fx_round(to_px(fx_mul(tok::nav
 void App::draw_strip(Canvas& c, int64_t now)
 {
     fx e = strip_.eased(now);
+    strip_.drawn(now);
     NavBar::Look l = nav_glyphs(now, strip_offset(now));
     nav_drawn_ = l;
     if (e <= 0)

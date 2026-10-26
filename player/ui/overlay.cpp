@@ -243,6 +243,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
         c.fill({bx, by, bx + px(tok::focus_barWidth), by + pitch}, kWhite);
         c.set_clip(kScreen);
     }
+    drawn_at_ = now;
     return bounds;
 }
 

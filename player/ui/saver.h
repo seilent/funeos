@@ -75,7 +75,7 @@ private:
     bool lyric_on_ = false, drift_on_ = true;
     int64_t lyric_at_ = -1000000;
     std::string lyric_old_;
-    int drawn_drift_ = 1 << 30, drawn_dim_ = -1;
+    int drawn_drift_ = 1 << 30, drawn_dim_ = -1, drawn_lyric_ = -1;
     bool text_dirty_ = true, retry_ = false;
 };
 

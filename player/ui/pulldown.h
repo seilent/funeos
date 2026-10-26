@@ -61,6 +61,7 @@ private:
     bool shown_ = false;
     int64_t in_at_ = 0, fade_at_ = -1;
     fx in_from_ = 0;
+    int drawn_a_ = -1;
     PressSlots press_;
 };
 

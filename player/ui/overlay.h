@@ -46,7 +46,7 @@ public:
     bool scroll_to(int first, int64_t now);
     int hit(fx y) const;
     bool title_hit(fx x, fx y) const;
-    bool animating(int64_t now) const { return list_.animating(now); }
+    bool animating(int64_t now) const { return list_.animating(now) || list_.animating(drawn_at_); }
 
 private:
     Form form_ = Dialog;
@@ -62,6 +62,7 @@ private:
     int panel_h_ = 0, first_ = 0, shown_ = 0, pin_ = 0, max_first_ = 0;
     fx items_top_ = 0, pin_extra_ = 0;
     Rect title_rect_;
+    int64_t drawn_at_ = -1;
 };
 
 class JumpGrid {

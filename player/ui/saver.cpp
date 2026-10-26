@@ -113,7 +113,7 @@ bool Saver::stale(int64_t now) const
     int64_t start = dim_start();
     return text_dirty_ || retry_ || (lyric_on_ && now - lyric_at_ < 2 * ms(tok::motion_valueChange)) ||
            (now >= start && now < start + ms(tok::motion_dim)) || px(drift(now)) != drawn_drift_ ||
-           alpha256(dim(now)) != drawn_dim_;
+           alpha256(dim(now)) != drawn_dim_ || (lyric_on_ && alpha256(lyric_alpha(now)) != drawn_lyric_);
 }
 
 int64_t Saver::wake_at(int64_t now) const
@@ -178,6 +178,7 @@ void Saver::render(Canvas& c, int64_t now)
         c.blend(kScreen, tok::color_black, da);
     drawn_drift_ = d;
     drawn_dim_ = da;
+    drawn_lyric_ = alpha256(lyric_alpha(now));
     text_dirty_ = false;
 }
 

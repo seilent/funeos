@@ -52,6 +52,7 @@ void PullDown::open(int64_t now)
     in_at_ = now;
     fade_at_ = -1;
     shown_ = true;
+    drawn_a_ = -1;
     press_.reset();
 }
 
@@ -76,7 +77,7 @@ bool PullDown::moving(int64_t now) const
     if (!shown_)
         return false;
     return now < in_at_ + ms(tok::motion_volumeShow) || (fade_at_ >= 0 && now < fade_at_ + fade_ms()) ||
-           press_.stale(now);
+           press_.stale(now) || alpha256(opacity(now)) != drawn_a_;
 }
 
 bool PullDown::has(int item) const
@@ -219,6 +220,7 @@ void PullDown::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surfa
     Canvas c(dst);
     c.set_clip(kScreen);
     int a = alpha256(o);
+    drawn_a_ = a;
     TextStyle ls = role::overlayLabel.style();
     f.draw(c, ls, "exit", to64(tok::edge), px(tok::edge) + f.ascent(ls.px), kWhite, mul_a(a, tok::overlayDim));
     for (int i = Bluetooth; i <= Brighter; i++)

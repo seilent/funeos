@@ -78,7 +78,14 @@ bool VolumeHud::moving(int64_t now) const
     if (!shown_)
         return false;
     return now < in_at_ + ms(tok::motion_volumeShow) || now < pop_at_ + ms(tok::motion_volumePop) ||
-           (fade_at_ >= 0 && now >= fade_at_ && now < fade_at_ + fade_ms());
+           (fade_at_ >= 0 && now >= fade_at_ && now < fade_at_ + fade_ms()) ||
+           alpha256(opacity(now)) != drawn_a_ || pop(now) != drawn_pop_;
+}
+
+fx VolumeHud::pop(int64_t now) const
+{
+    return fx_lerp(tok::motion_toggleScale, kOne,
+                   curve(Curve::BezierPop, progress(now - pop_at_, ms(tok::motion_volumePop))));
 }
 
 void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& layer, uint8_t* mask,
@@ -123,8 +130,9 @@ void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
     text(c, f, role::toastTitle, title_, to64(tok::edge), tb, mul_a(fx_mul(o, tok::overlayDim), role::toastTitle.alpha), clip);
     text(c, f, role::toastArtist, artist_, to64(tok::edge), tb - px(tok::overlayTextPitch),
          mul_a(fx_mul(o, tok::overlayDim), role::toastArtist.alpha), clip);
-    fx s = fx_lerp(tok::motion_toggleScale, kOne,
-                   curve(Curve::BezierPop, progress(now - pop_at_, ms(tok::motion_volumePop))));
+    fx s = pop(now);
+    drawn_a_ = alpha256(o);
+    drawn_pop_ = s;
     int ncx = (num_rect_.x0 + num_rect_.x1) / 2, ncy = (num_rect_.y0 + num_rect_.y1) / 2;
     auto number = [&](const auto& l) {
         if constexpr (kPix16)
@@ -206,7 +214,7 @@ bool Toast::moving(int64_t now) const
 {
     Phase p = phase(now);
     return p == In || p == Out || (swap_at_ >= 0 && now < swap_at_ + 2 * ms(tok::motion_valueChange)) ||
-           (p != Hidden && press_.stale(now));
+           (p != Hidden && (press_.stale(now) || eased(now) != drawn_e_ || text_alpha(now) != drawn_ta_));
 }
 
 int64_t Toast::wake_at(int64_t now) const
@@ -238,6 +246,8 @@ void Toast::draw(Canvas& c, Fonts& f, int64_t now)
     if (swap_at_ >= 0 && now >= swap_at_ + 2 * ms(tok::motion_valueChange))
         swap_at_ = -1;
     fx e = eased(now);
+    drawn_e_ = e;
+    drawn_ta_ = ta;
     if (e <= 0)
         return;
     int y = fx_round(to_px(fx_mul(-sz().toastTravel, kOne - e)));
@@ -309,7 +319,7 @@ fx NavStrip::eased(int64_t now) const
 bool NavStrip::moving(int64_t now) const
 {
     Phase p = phase(now);
-    return p == In || p == Out;
+    return p == In || p == Out || (p != Hidden && eased(now) != drawn_);
 }
 
 int64_t NavStrip::wake_at(int64_t now) const

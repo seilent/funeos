@@ -30,17 +30,18 @@ CONFIG_INTERNAL_LIBTOMMATH=y
 CONFIG_GETRANDOM=y
 CFG
 make -j"$jobs" CC="$cc" LIBNL_INC="$nl/include" EXTRA_CFLAGS="$cflags" LDFLAGS="-static -Wl,--gc-sections -L$nl/lib" \
-    EXTRALIBS="-lnl-3" V=1 wpa_supplicant > build.log 2>&1 ||
+    EXTRALIBS="-lnl-3" V=1 wpa_supplicant wpa_cli > build.log 2>&1 ||
     { tail -n 30 build.log >&2; echo "$me: build failed, $src/wpa_supplicant/build.log" >&2; exit 1; }
 rm -rf "${dst:?}.part"
-mkdir -p "$dst.part/licenses"
+mkdir -p "$dst.part/licenses" "$dst.part/dev"
 cp wpa_supplicant "$dst.part/"
-"$bin/$tc_host-strip" "$dst.part/wpa_supplicant"
-pkg_elf "$dst.part/wpa_supplicant"
+cp wpa_cli "$dst.part/dev/"
+"$bin/$tc_host-strip" "$dst.part/wpa_supplicant" "$dst.part/dev/wpa_cli"
+pkg_elf "$dst.part/wpa_supplicant" "$dst.part/dev/wpa_cli"
 grep -qx "wpa_supplicant v$ver" <(strings "$dst.part/wpa_supplicant") || { echo "$me: no version string v$ver" >&2; exit 1; }
 awk 'NR <= 5 {print; next} NR == 6 {print ""} /^License$/ {on = 1} on {print} on && /POSSIBILITY OF SUCH DAMAGE\.$/ {exit}' \
     "$src/README" > "$dst.part/licenses/wpa_supplicant.txt"
 grep -q 'Redistributions in binary form' "$dst.part/licenses/wpa_supplicant.txt" ||
     { echo "$me: no license terms in $src/README" >&2; exit 1; }
 cp "$nl/licenses/libnl.txt" "$dst.part/licenses/"
-pkg_done wpa_supplicant
+pkg_done wpa_supplicant dev/wpa_cli

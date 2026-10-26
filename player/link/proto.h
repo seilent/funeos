@@ -663,15 +663,10 @@ inline constexpr Tag kTags[] = {
     {"PhoneItem", 10, "trackNo", "u16", Kind::U16, false},
     {"PhoneItem", 11, "discNo", "u16", Kind::U16, false},
     {"PhoneItem", 12, "art", "str", Kind::Str, false},
-    {"PhoneItem", 13, "mbids", "str", Kind::Str, true},
-    {"PhoneItem", 15, "trackGain", "i32", Kind::I32, false},
-    {"PhoneItem", 16, "albumGain", "i32", Kind::I32, false},
-    {"PhoneItem", 17, "trackPeak", "u32", Kind::U32, false},
-    {"PhoneItem", 18, "albumPeak", "u32", Kind::U32, false},
     {"PhoneItem", 19, "rate", "u32", Kind::U32, false},
     {"PhoneItem", 20, "bits", "u8", Kind::U8, false},
 };
-inline constexpr int kTagCount = 382;
+inline constexpr int kTagCount = 377;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -1483,11 +1478,6 @@ inline constexpr uint8_t albumArtist = 9;
 inline constexpr uint8_t trackNo = 10;
 inline constexpr uint8_t discNo = 11;
 inline constexpr uint8_t art = 12;
-inline constexpr uint8_t mbids = 13;
-inline constexpr uint8_t trackGain = 15;
-inline constexpr uint8_t albumGain = 16;
-inline constexpr uint8_t trackPeak = 17;
-inline constexpr uint8_t albumPeak = 18;
 inline constexpr uint8_t rate = 19;
 inline constexpr uint8_t bits = 20;
 }

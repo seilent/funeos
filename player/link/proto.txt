@@ -601,10 +601,5 @@ tag PhoneItem 9 albumArtist str one
 tag PhoneItem 10 trackNo u16 one
 tag PhoneItem 11 discNo u16 one
 tag PhoneItem 12 art str one
-tag PhoneItem 13 mbids str list
-tag PhoneItem 15 trackGain i32 one
-tag PhoneItem 16 albumGain i32 one
-tag PhoneItem 17 trackPeak u32 one
-tag PhoneItem 18 albumPeak u32 one
 tag PhoneItem 19 rate u32 one
 tag PhoneItem 20 bits u8 one

@@ -21,7 +21,6 @@ constexpr int ms_of(fx t) { return t >> kFxBits; }
 int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
 
 const char* kPivotNames[] = {"output", "effects", "library", "display", "power", "system"};
-const char* kOutputNames[] = {"auto", "jack", "bluetooth"};
 const char* kUsbNames[] = {"storage", "dock", "audio", "mtp", "prompt"};
 const char* kOffKeyNames[] = {"all", "play only", "none"};
 const char* kClockNames[] = {"24h", "12h", "off"};
@@ -159,7 +158,6 @@ bool SettingsPage::editable(const SRow& r) const
     if (r.read_only)
         return false;
     switch (r.key) {
-    case Key::Output:
     case Key::OutputPriority:
     case Key::VolumeStep:
     case Key::MaxVolume:
@@ -260,19 +258,7 @@ void SettingsPage::build(int64_t now, Key keep)
     Pivot pv = Pivot::Output;
     auto row = [&](Key k, const char* t, std::string v, bool ro) { out.push_back({pv, k, t, std::move(v), ro}); };
 
-    std::string ov = kOutputNames[(int)prefs_.output];
-    if (prefs_.output == OutputPref::Headphones && info_.jack_out)
-        ov = "no jack";
-    else if (prefs_.output == OutputPref::Bluetooth)
-        ov = "bluetooth (not present)";
-    if (prefs_.output == OutputPref::Bluetooth && info_.headset)
-        ov = "bluetooth";
-    if (prefs_.output == OutputPref::Auto && !(editing_ && edit_key_ == Key::Output))
-        ov = info_.route_bt ? "auto (bluetooth)" : info_.jack_out ? "auto (no jack)" : "auto (jack)";
-    row(Key::Output, "output", ov, false);
-    if (row_on_board(Key::OutputPriority, info_) &&
-        (editing_ && edit_key_ == Key::Output ? original_.output : prefs_.output) == OutputPref::Auto)
-        row(Key::OutputPriority, "output priority", priority_shown(prefs_.output_priority), false);
+    row(Key::OutputPriority, "priority", priority_shown(prefs_.output_priority), false);
     row(Key::VolumeStep, "volume step", std::to_string(prefs_.volume_step) + "%", false);
     row(Key::MaxVolume, "max volume", std::to_string(prefs_.max_volume), false);
     row(Key::PowerOnVolume, "power on volume",
@@ -697,7 +683,6 @@ bool SettingsPage::cancel(int64_t now)
 SettingsPage::RowKind SettingsPage::row_kind(Key k) const
 {
     switch (k) {
-    case Key::Output:
     case Key::VolumeStep:
     case Key::PowerOnVolume:
     case Key::Filter:
@@ -760,9 +745,6 @@ std::vector<int> SettingsPage::codes(Key k) const
         return c;
     int n = 0;
     switch (k) {
-    case Key::Output:
-        n = info_.headset ? 3 : 2;
-        break;
     case Key::UsbOutput:
         n = info_.headset ? 2 : 1;
         break;
@@ -778,6 +760,10 @@ std::vector<int> SettingsPage::codes(Key k) const
         n = fa::kTubeDrives + 1;
         break;
     case Key::OutputPriority:
+        if (!info_.jack_detect)
+            return {(int)OutputPriority::Headphones, (int)OutputPriority::Bluetooth};
+        n = 3;
+        break;
     case Key::Scrobble:
     case Key::Replaygain:
     case Key::PlayThrough:
@@ -841,8 +827,6 @@ std::vector<int> SettingsPage::codes(Key k) const
 int SettingsPage::get(Key k, const Prefs& p) const
 {
     switch (k) {
-    case Key::Output:
-        return (int)p.output;
     case Key::VolumeStep:
         return p.volume_step;
     case Key::MaxVolume:
@@ -943,9 +927,6 @@ int SettingsPage::get(Key k, const Prefs& p) const
 void SettingsPage::put(Key k, Prefs& p, int v) const
 {
     switch (k) {
-    case Key::Output:
-        p.output = (OutputPref)v;
-        break;
     case Key::VolumeStep:
         p.volume_step = v;
         break;
@@ -1086,9 +1067,14 @@ SettingsPage::Values SettingsPage::values(Key k) const
             w.push_back(std::to_string(h));
     if (c.empty() || w.size() < c.size())
         return out;
-    w.resize(c.size());
-    if (k == Key::Output && info_.jack_out)
-        w[(size_t)OutputPref::Headphones] = "NO JACK";
+    if (k == Key::OutputPriority) {
+        std::vector<std::string> by;
+        for (int x : c)
+            by.push_back(w[(size_t)x]);
+        w = std::move(by);
+    } else {
+        w.resize(c.size());
+    }
     int cur = get(k, prefs_);
     int at = (int)(std::find(c.begin(), c.end(), cur) - c.begin());
     bool steps = !row_steps(k).empty(), listed = at < (int)c.size();

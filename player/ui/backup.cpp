@@ -17,7 +17,7 @@ namespace fd {
 namespace {
 
 const char* kSecretKeys[] = {"btLastPhone", "btLastPhoneName", "btLastHeadset", "btPhonesA2dp", "companionPhone"};
-const char* kLoudKeys[] = {"replaygain", "crossfeed", "tube", "dre", "output", "outputPriority", "dsdOutput", "usbOutput", "btAudio"};
+const char* kLoudKeys[] = {"replaygain", "crossfeed", "tube", "dre", "outputPriority", "dsdOutput", "usbOutput", "btAudio"};
 const char* kBoardKeys[] = {"maxVolume", "powerOnVolume", "balance", "outputGain", "digitalFilter",
                             "dre",       "size",          "led",     "chargeLimit"};
 const std::vector<std::string> kImportKeys = {"eqHeadphones",        "eqBluetooth",        "eqModeHeadphones",
@@ -237,16 +237,9 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
     int unknown = 0;
     bool stayed = false;
     int on_line[kEqOutputs] = {-1, -1};
-    SettingsInfo info = settings_info();
-    std::set<std::string> off_board;
-    for (int i = 0; i < (int)SettingsPage::Key::Count; i++) {
-        RowDesc d = row_desc((SettingsPage::Key)i, bt_.role);
-        if (d.id && d.ini && !row_on_board((SettingsPage::Key)i, info))
-            off_board.insert(d.id);
-    }
     for (auto& kv : backup_lines(file("settings.ini"))) {
         const std::string& k = kv.first;
-        if (k == "volumeLaw" || k == "lyricsMode" || listed(kSecretKeys, std::size(kSecretKeys), k) || off_board.count(k))
+        if (k == "volumeLaw" || k == "output" || k == "lyricsMode" || listed(kSecretKeys, std::size(kSecretKeys), k))
             continue;
         if (k == "eqOnHeadphones" || k == "eqOnBluetooth") {
             if (kv.second == "on" || kv.second == "off")

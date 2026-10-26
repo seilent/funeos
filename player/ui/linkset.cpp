@@ -45,9 +45,9 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
             d.values = {"dock"};
             d.words = {"DOCK"};
         }
-        if (s.key == K::Output && !info.headset && p.output != OutputPref::Bluetooth) {
-            d.values.pop_back();
-            d.words.pop_back();
+        if (s.key == K::OutputPriority && !info.jack_detect) {
+            d.values.erase(d.values.begin());
+            d.words.erase(d.words.begin());
         }
         out.push_back({(int)s.pivot, std::move(d), s.title, s.value});
         if (s.key == K::UsbMode && board::kUacFeedback && board::kUsbCleared) {

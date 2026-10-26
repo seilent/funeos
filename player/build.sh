@@ -681,7 +681,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     settings:500:editkey:resume settings:500:editkey:resume:1
     settings:500:editkey:autonp settings:500:editkey:autonp:1 settings:500:editkey:clock:1 settings:500:editkey:percent:1
     settings:500:editkey:quickplay:1 settings:500:editkey:artistphoto:1 settings:500:editkey:brightness
-    settings:500:editkey:brightness:2 settings:500:editkey:output settings:500:editkey:outputbt
+    settings:500:editkey:brightness:2
     settings:500:editkey:phoneapp settings:500:editkey:sleep45 settings:500:editkey:sleep999
     settings:1200:scrobble settings:500:editkey:scrobble settings:500:editkey:scrobble:1
     clock:1000 clock:1000:12h clock:1000:percent clock:1000:12h:percent clock:1000:off:percent clock:1000:old
@@ -748,9 +748,9 @@ kb_list=(kb:500:empty kb:500:text kb:500:long kb:500:pass kb:500:passhidden kb:5
     kb:500:petal:7:down kb:500:petal:1:up kb:500:petal:3:left kb:500:petal:9:right kb:500:knob kb:500:knobpetal
     kb:500:discard kb:500:paircode kb:500:usb kb:500:refused kb:500:row kb:500:devecho kb:500:petal:7:left:lime
     kb:500:petal:7:left:yellow kb:500:lock:lime)
-[[ $board != v1 ]] && shot_list+=(settings:500:priority:newest settings:500:priority:bluetooth
-    settings:500:priority:headphones settings:500:priority:outputbt settings:500:editkey:priority
-    settings:500:editkey:priority:1 settings:500:editkey:priority:3 btwired:1000 btwired:2500
+shot_list+=(settings:500:priority:bluetooth settings:500:priority:headphones settings:500:editkey:priority
+    settings:500:editkey:priority:3)
+[[ $board != v1 ]] && shot_list+=(settings:500:priority:newest settings:500:editkey:priority:1 btwired:1000 btwired:2500
     bt:500:headphones:headphones:idle:jackin bt:500:headphones:headphones:jackin)
 shot_list+=("${kb_list[@]}")
 search_list=(search:500:tile search:500:kb search:500:kblong search:500:kana search:500:artists search:500:albums

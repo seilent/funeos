@@ -20,7 +20,6 @@ struct RowDesc {
 };
 
 RowDesc row_desc(SettingsPage::Key k, BtRole role);
-bool row_on_board(SettingsPage::Key k, const SettingsInfo& info);
 std::vector<int> row_steps(SettingsPage::Key k);
 std::string row_upper(std::string s);
 

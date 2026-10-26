@@ -169,8 +169,6 @@ bool output_bt(const Prefs& p, bool jack_in)
 {
     if (!p.bt_audio)
         return false;
-    if (p.output != OutputPref::Auto)
-        return p.output == OutputPref::Bluetooth;
     return !jack_in || p.output_priority != OutputPriority::Headphones;
 }
 
@@ -197,7 +195,6 @@ std::string prefs_text(const Prefs& p)
 {
     std::string o;
     auto kv = [&](const char* k, const std::string& v) { o += std::string(k) + "=" + v + "\n"; };
-    kv("output", kOutputs[(int)p.output]);
     kv("outputPriority", priority_word(p.output_priority));
     kv("volumeStep", std::to_string(p.volume_step));
     kv("accentHue", std::to_string(p.accent_hue));
@@ -315,9 +312,26 @@ std::map<std::string, std::string> ini_map(const std::string& text)
 
 bool fit_audio(Prefs& p, const PrefsRead& read)
 {
-    if (read.bt_audio || read.output != (int)OutputPref::Headphones || !p.bt_audio)
+    if (read.bt_audio || read.output != OutputWord::Headphones || !p.bt_audio)
         return false;
     p.bt_audio = false;
+    return true;
+}
+
+bool fit_priority(Prefs& p, const PrefsRead& read, bool detect)
+{
+    OutputPriority want = p.output_priority;
+    if (read.output == OutputWord::Headphones)
+        want = OutputPriority::Headphones;
+    else if (read.output == OutputWord::Bluetooth)
+        want = OutputPriority::Bluetooth;
+    else if (!detect && (read.output == OutputWord::Auto || (!read.priority && read.output == OutputWord::None)))
+        want = OutputPriority::Bluetooth;
+    if (!detect && want == OutputPriority::Newest)
+        want = OutputPriority::Bluetooth;
+    if (want == p.output_priority && read.output == OutputWord::None)
+        return false;
+    p.output_priority = want;
     return true;
 }
 
@@ -339,10 +353,8 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         int n;
         if (k == "output") {
             for (int i = 0; i < 3; i++)
-                if (v == kOutputs[i]) {
-                    p.output = (OutputPref)i;
-                    r.output = i;
-                }
+                if (v == kOutputs[i])
+                    r.output = (OutputWord)i;
         } else if (k == "btAudio") {
             r.bt_audio = true;
             p.bt_audio = v != "off";

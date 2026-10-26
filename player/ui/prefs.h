@@ -17,7 +17,7 @@ namespace fd {
 
 class Persist;
 
-enum class OutputPref : uint8_t { Auto, Headphones, Bluetooth };
+enum class OutputWord : int8_t { None = -1, Auto, Headphones, Bluetooth };
 enum class OffKeys : uint8_t { All, PlayOnly, None };
 enum class ClockMode : uint8_t { H24, H12, Off };
 enum class ReplayGain : uint8_t { Off, Track, Album };
@@ -38,7 +38,6 @@ constexpr int kNavButtons = 7;
 constexpr int kWidths[] = {100, 50, 75, 125, 150, 200};
 
 struct Prefs {
-    OutputPref output = OutputPref::Auto;
     OutputPriority output_priority = OutputPriority::Headphones;
     int volume_step = (int)(tok::volume_stepDefault >> kFxBits);
     int accent_hue = (int)(tok::accent_hueDefault >> kFxBits);
@@ -97,7 +96,7 @@ struct Prefs {
 
     bool operator==(const Prefs& o) const
     {
-        return output == o.output && output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && brightness == o.brightness &&
+        return output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && brightness == o.brightness &&
                saver_s == o.saver_s && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && charge_limit == o.charge_limit &&
                lock_knob == o.lock_knob && off_keys == o.off_keys && remote == o.remote && play_through == o.play_through &&
                clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && saver_lyrics == o.saver_lyrics && saver_drift == o.saver_drift && quickplay == o.quickplay &&
@@ -139,13 +138,14 @@ const char* led_word(LedLevel l);
 void gain_raise(Prefs& p, const Prefs& before);
 std::vector<BtCodec> codec_steps(BtRole r);
 struct PrefsRead {
-    int output = -1;
+    OutputWord output = OutputWord::None;
     bool bt_audio = false;
     bool priority = false;
 };
 
 Prefs parse_prefs(const std::string& text, PrefsRead* read = nullptr);
 bool fit_audio(Prefs& p, const PrefsRead& read);
+bool fit_priority(Prefs& p, const PrefsRead& read, bool detect);
 
 class PrefStore {
 public:

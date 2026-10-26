@@ -16,7 +16,7 @@
 namespace fd {
 
 struct SettingsInfo {
-    bool usb_offered = false, dock_file = false, card_out = false, jack_out = false, updating = false, sys = false;
+    bool usb_offered = false, dock_file = false, card_out = false, updating = false, sys = false;
     bool jack_detect = board::kJackSwitch[0] != '\0';
     bool formattable = false, kbd_test = false, card_checkable = false, card_checking = false, usb_dac = false;
     int songs = 0, wifi_saved = -1;
@@ -25,7 +25,7 @@ struct SettingsInfo {
     std::string pcm_format, version, binary, root, eq, ear_eq;
     int64_t wall = 0;
     BtRole bt_role = BtRole::Receiver;
-    bool headset = false, route_bt = false, codec_pending = false, full_scale = false, led = false, dre = board::kHasDre,
+    bool headset = false, codec_pending = false, full_scale = false, led = false, dre = board::kHasDre,
          nos = board::kNosFilter >= 0;
     int sleep_left = 0;
     bool sleep = false, card = false, backups = false, charge = false;
@@ -33,13 +33,13 @@ struct SettingsInfo {
     bool operator==(const SettingsInfo& o) const
     {
         return usb_offered == o.usb_offered && dock_file == o.dock_file && card_out == o.card_out &&
-               jack_out == o.jack_out && jack_detect == o.jack_detect && updating == o.updating && sys == o.sys &&
+               jack_detect == o.jack_detect && updating == o.updating && sys == o.sys &&
                formattable == o.formattable &&
                card_checkable == o.card_checkable && card_checking == o.card_checking && usb_dac == o.usb_dac &&
                kbd_test == o.kbd_test && songs == o.songs && wifi_saved == o.wifi_saved && scanning == o.scanning &&
                pcm_rate == o.pcm_rate && pcm_format == o.pcm_format &&
                version == o.version && binary == o.binary && root == o.root && eq == o.eq && ear_eq == o.ear_eq && wall / 60 == o.wall / 60 &&
-               bt_role == o.bt_role && headset == o.headset && route_bt == o.route_bt &&
+               bt_role == o.bt_role && headset == o.headset &&
                codec_pending == o.codec_pending && nos == o.nos &&
                full_scale == o.full_scale && dre == o.dre && led == o.led && sleep_left == o.sleep_left && sleep == o.sleep &&
                card == o.card && backups == o.backups && charge == o.charge;
@@ -55,7 +55,6 @@ public:
     };
     enum class Key : uint8_t {
         None,
-        Output,
         VolumeStep,
         BtCodec,
         BtAudio,

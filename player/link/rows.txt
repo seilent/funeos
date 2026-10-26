@@ -1,5 +1,4 @@
-output|output|output|choice|OUTPUT|auto,headphones,bluetooth|AUTO,NO JACK,BLUETOOTH (NOT PRESENT)||||
-output|outputPriority|outputPriority|choice|OUTPUT PRIORITY|newest,headphones,bluetooth|NEWEST,JACK,BLUETOOTH||||
+output|outputPriority|outputPriority|choice|PRIORITY|newest,headphones,bluetooth|NEWEST,JACK,BLUETOOTH||||
 output|volumeStep|volumeStep|steps|VOLUME STEP|2,5,10|2%,5%,10%||||
 output|maxVolume|maxVolume|steps|MAX VOLUME|50,55,60,65,70,75,80,85,90,95,100|50,55,60,65,70,75,80,85,90,95,100||||
 output|powerOnVolume|powerOnVolume|steps|POWER ON VOLUME|0,10,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100|LAST,10,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100||||

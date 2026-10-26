@@ -63,8 +63,8 @@ Captured on the AP80.
 - Bluetooth in: phone audio with track info and cover art, LDAC (TempoTec V1, HiBy R1)
 - The Bluetooth page connects the last used phone. Some phones stop a stream the player starts; the player then waits for the phone to connect. A stream the player starts runs at 48 kHz or lower
 - Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC, reconnects after a dropout. Off with Bluetooth > Settings > Bluetooth
-- Plugged in headphones take over from a Bluetooth headset and turn Bluetooth off, or the last plugged or connected plays, or the headset stays. Settings > Output > Output priority
-- The TempoTec V1 has no headphone detect: plugging in changes nothing and Output priority is not listed
+- Plugged in headphones take over from a Bluetooth headset and turn Bluetooth off, or the last plugged or connected plays, or the headset stays. Settings > Output > Priority
+- The TempoTec V1 has no headphone detect: Jack plays on the jack, Bluetooth on a connected headset
 - EQ for Bluetooth: phone audio uses the headphones EQ, headsets their own. Bluetooth > EQ
 - Android companion app over Bluetooth: playback, queue, library with genres, settings, EQ, track art, lyrics, clock, plays for scrobbling and firmware images. Settings > System > Phone app, then Pair phone app
 - Plays past the scrobble rule go to the phone app, to `.scrobbler.log` on the SD card root, or nowhere. Settings > System > Scrobble

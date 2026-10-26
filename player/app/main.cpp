@@ -896,6 +896,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     PrefStore shot_prefs;
     shot_prefs.attach(nullptr, dirs.data);
     shot_prefs.load();
+    {
+        Prefs fit = shot_prefs.get();
+        if (fit_priority(fit, shot_prefs.read(), board::kJackSwitch[0] != '\0'))
+            shot_prefs.set(fit, 0);
+    }
     set_size(shot_prefs.get().size == UiSize::Large);
     ArtService art;
     TileCache tiles;
@@ -1647,7 +1652,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 {"crossfade", K::Crossfade},     {"crossfeed", K::Crossfeed}, {"tube", K::Tube}, {"playthrough", K::PlayThrough},
                 {"resume", K::Resume},           {"autonp", K::AutoNp},
                 {"size", K::Size},               {"whenidle", K::WhenIdle},   {"led", K::Led},   {"volume", K::VolumeStep},
-                {"output", K::Output},           {"outputbt", K::Output},     {"phoneapp", K::Companion},
+                {"phoneapp", K::Companion},
                 {"codec", K::BtCodec},           {"gain", K::Gain},           {"dsdoutput", K::DsdOutput},
                 {"width", K::Width},             {"priority", K::OutputPriority}, {"scrobble", K::Scrobble},
                 {"chargelimit", K::ChargeLimit}, {"navbar", K::NavBar}, {"navorder", K::NavOrder},
@@ -1666,13 +1671,6 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 pr.usb_mode = UsbMode::Mtp;
                 shot_prefs.set(pr, 0);
                 app.set_prefs(&shot_prefs);
-            }
-            if (which == "outputbt") {
-                Prefs pr = shot_prefs.get();
-                pr.output = OutputPref::Bluetooth;
-                shot_prefs.set(pr, 0);
-                app.set_prefs(&shot_prefs);
-                app.jack_edge(JackState::Out, 0);
             }
             if (which == "sleep999")
                 acts.push_back({at - 100, [&app](int t) { app.start_sleep(999, t); }});
@@ -1695,7 +1693,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             }
         } else if (how == "row") {
             std::string which = f.size() > 3 ? f[3] : "";
-            K fk = K::Output;
+            K fk = K::OutputPriority;
             if (which == "eq") {
                 std::string path = dirs.data + "/eq/Sennheiser HD 800 S Oratory1990 ParametricEQ.txt";
                 const std::string text = "Preamp: -3.0 dB\nFilter 1: ON PK Fc 2400 Hz Gain -3.0 dB Q 1.41\n";
@@ -1718,7 +1716,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 fk = K::Sleep;
             } else if (which == "btnp") {
                 Prefs pr = shot_prefs.get();
-                pr.output = OutputPref::Bluetooth;
+                pr.output_priority = OutputPriority::Bluetooth;
                 shot_prefs.set(pr, 0);
                 app.set_prefs(&shot_prefs);
             } else {
@@ -1915,12 +1913,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             else if (which == "bluetooth")
                 pr.output_priority = OutputPriority::Bluetooth;
             else if (which == "headphones")
-                pr.output = OutputPref::Headphones;
-            else if (which == "outputbt")
-                pr.output = OutputPref::Bluetooth;
+                pr.output_priority = OutputPriority::Headphones;
             shot_prefs.set(pr, 0);
             app.set_prefs(&shot_prefs);
-            if (which == "headphones" || which == "outputbt")
+            if (which == "headphones")
                 app.jack_edge(JackState::Out, 0);
         } else if (how == "autobt") {
             acts.push_back({300, [&app](int t) { app.bt_model(shot_bt({"headphones"}, t), t); }});
@@ -4437,14 +4433,15 @@ int main(int argc, char** argv)
     PrefStore prefs;
     prefs.attach(&persist, dirs.data);
     prefs.load();
-    {
-        Prefs fit = prefs.get();
-        if (fit_audio(fit, prefs.read()))
-            prefs.set(fit, 0);
-    }
     set_size(prefs.get().size == UiSize::Large);
     JackWatch jack;
     jack.open(env("FUNEOS_JACK", board::kJackSwitch));
+    {
+        Prefs fit = prefs.get();
+        bool audio = fit_audio(fit, prefs.read()), priority = fit_priority(fit, prefs.read(), jack.detects());
+        if (audio || priority)
+            prefs.set(fit, 0);
+    }
     if (jack.fd() >= 0)
         watch(jack.fd());
     player.start_volume(jack.keeps_volume(), prefs.get().power_on_volume, prefs.get().max_volume,
@@ -4472,7 +4469,7 @@ int main(int argc, char** argv)
         bo.settings.last_phone = bt_path(pp.bt_last_phone);
         bo.settings.last_phone_name = pp.bt_last_phone_name;
         bo.settings.live = bt_scope;
-        bo.settings.output_bt = output_bt(pp, jack.state() == JackState::In);
+        bo.settings.output_bt = output_bt(pp, !jack.detects() || jack.state() == JackState::In);
         bo.settings.last_headset = bt_path(pp.bt_last_headset);
         bo.settings.companion = pp.companion;
         bo.settings.companion_phone = bt_path(pp.companion_phone);

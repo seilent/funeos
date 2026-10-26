@@ -154,7 +154,8 @@ public:
     SettingsInfo settings_info() const;
     bool bt_wired() const;
     bool audio_off() const;
-    OutputPref output_effective() const;
+    bool output_effective() const;
+    bool route_in(JackState s) const;
     bool dac_held() const;
     void media_key(const Event& e, int64_t now);
     PairPage& pair_page() { return pair_page_; }
@@ -928,7 +929,6 @@ private:
     void bt_scope_edge(int64_t now);
     void bt_want(bool page);
     void post_output();
-    OutputPref output_committed() const;
     bool jack_first(bool in, bool pick) const;
     void settle_jack();
     void headset_tap(const BtCommand& c);

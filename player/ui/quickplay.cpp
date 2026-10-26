@@ -168,22 +168,13 @@ fx Quickplay::tile_x(int i) const { return tok::qpEdge + (local(i) % 2) * (tok::
 pos64 Quickplay::content_limit() const
 {
     fx content = section_top(2) + section_height(2) + tok::hubEdge;
-    return (pos64)content - content_bottom();
+    return (pos64)content - tok::canvasH;
 }
 
 void Quickplay::layout()
 {
     scroll_.set_limit(content_limit());
     scroll_.set(scroll_.pos());
-}
-
-void Quickplay::set_bottom(bool front)
-{
-    pos64 top = 0, bottom = 0;
-    if (front && focus_span(top, bottom))
-        scroll_.fit(content_limit(), bottom - content_bottom(), top);
-    else
-        scroll_.fit(content_limit(), 0, INT64_MAX);
 }
 
 Rect Quickplay::panel() const { return {0, 0, px(tok::qpW), kPortraitH}; }
@@ -243,7 +234,7 @@ void Quickplay::ensure_visible(int64_t now, int dur)
     pos64 top = 0, bottom = 0;
     if (!focus_span(top, bottom))
         return;
-    pos64 view = content_bottom();
+    pos64 view = tok::canvasH;
     pos64 y = scroll_.target();
     if (bottom > y + view)
         y = bottom - view;
@@ -285,14 +276,14 @@ void Quickplay::clamp_focus_to_view()
     if (focus_ < 0 || focus_ >= count())
         return;
     pos64 off = scroll_.pos(), top = tile_top(focus_);
-    if (top >= off && top + tok::qpTile <= off + content_bottom())
+    if (top >= off && top + tok::qpTile <= off + tok::canvasH)
         return;
     int best = -1;
     pos64 dist = 0;
     for (int pass = 0; pass < 2 && best < 0; pass++)
         for (int i = 0; i < count(); i++) {
             pos64 ty = tile_top(i);
-            if ((pass == 0 && local(i) % 2 != local(focus_) % 2) || ty < off || ty + tok::qpTile > off + content_bottom())
+            if ((pass == 0 && local(i) % 2 != local(focus_) % 2) || ty < off || ty + tok::qpTile > off + tok::canvasH)
                 continue;
             pos64 d = ty > top ? ty - top : top - ty;
             if (best < 0 || d < dist) {

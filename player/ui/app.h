@@ -533,7 +533,6 @@ private:
     pos64 home_view() const;
     fx home_off() const { return (fx)home_scroll_.pos(); }
     fx watermark_baseline() const;
-    fx watermark_floor() const;
     int strip_offset(int64_t now) const;
     void home_limit();
     void home_into(int64_t now);
@@ -798,8 +797,9 @@ private:
     void open_search_page(int64_t now);
     void bar_transport(Ev k, int64_t now);
     fx nav_bottom() const { return nav_on() ? NavBar::top() : tok::canvasH; }
+    bool nav_here() const { return nav_on() && !stack_.empty() && top() != PageId::Np; }
     void nav_layout();
-    unsigned nav_set_of(bool home, bool qp, PageId id) const;
+    unsigned nav_set_of(bool home, PageId id) const;
     unsigned nav_page_set() const;
     unsigned nav_next_set() const;
     const char* nav_custom() const;

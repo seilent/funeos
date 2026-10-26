@@ -790,11 +790,6 @@ void App::pan_frame(int64_t now, fx t, const Surface& dst)
     } else {
         pan_frame_project(now, t, dst);
     }
-    if (nav_on()) {
-        Canvas nc(dst);
-        nav_drawn_ = nav_glyphs(now, 0);
-        nav_.draw(nc, glyphs_, nav_drawn_, 256);
-    }
 }
 
 void App::pan_finish(int64_t now)
@@ -1089,11 +1084,9 @@ pos64 App::home_view() const
     return (pos64)tok::homeWatermarkBaseline - tok::homeWatermarkGap - tok::homeFirstBaseline + tok::homePitch;
 }
 
-fx App::watermark_floor() const { return tok::homeWatermarkBaseline - (tok::canvasH - content_bottom()); }
-
 fx App::watermark_baseline() const
 {
-    return std::max(watermark_floor(), item_baseline((int)items_.size() - 1) + tok::homeWatermarkGap);
+    return std::max(tok::homeWatermarkBaseline, item_baseline((int)items_.size() - 1) + tok::homeWatermarkGap);
 }
 
 void App::home_limit()
@@ -2225,7 +2218,7 @@ void App::snapshot_page(int64_t now, bool hide_focus, bool chrome)
         c.set_clip(kScreen);
         render_home(c, now, recs, bar, !hide_focus, true, alpha256(role::watermark.alpha));
     }
-    if (chrome && nav_on() && (stack_.empty() || top() != PageId::Np))
+    if (chrome && nav_here())
         draw_nav(c, now);
 }
 
@@ -9439,7 +9432,7 @@ void App::swipe_watch(const Event& e, int64_t now)
             edge = Gesture::Edge::Left;
         else if (edge_ok() && e.x >= tok::canvasW - tok::gesture_edgeRight)
             edge = Gesture::Edge::Right;
-        swipe_bar_ = nav_on() && phase_ != Phase::Np && e.y >= NavBar::top();
+        swipe_bar_ = nav_here() && e.y >= NavBar::top();
         if (!swipe_seen_ || pd_arm_ || !page_settled() || !(swipe_ok() || edge != Gesture::Edge::None) ||
             (phase_ == Phase::Np && np_.seek_band_hit(e.x, e.y)) || (swipe_bar_ && edge == Gesture::Edge::None))
             return;
@@ -10556,28 +10549,29 @@ void App::nav_layout()
     usb_dac_page_.eq_pane().list().set_bottom(b);
     wifi_page_.list().set_bottom(b);
     settings_.fit_bottom();
-    qp_.set_bottom(qp_front_);
     drawn_.clear();
     menu_stale_ = peek_stale_ = true;
     full_redraw();
 }
 
-unsigned App::nav_set_of(bool home, bool qp, PageId id) const
+unsigned App::nav_set_of(bool home, PageId id) const
 {
-    unsigned s = home && !qp ? 0 : 1u << NavBar::Back | 1u << NavBar::Home;
+    if (home)
+        return 0;
+    unsigned s = 1u << NavBar::Back | 1u << NavBar::Home;
     bool live = true;
     switch (prefs().nav_button) {
     case NavButton::NowPlaying:
-        live = (home || id != PageId::Np) && np_target();
+        live = id != PageId::Np && np_target();
         break;
     case NavButton::Bluetooth:
-        live = home || id != PageId::Bt;
+        live = id != PageId::Bt;
         break;
     case NavButton::Search:
-        live = home || id != PageId::Search;
+        live = id != PageId::Search;
         break;
     case NavButton::Settings:
-        live = home || id != PageId::Settings;
+        live = id != PageId::Settings;
         break;
     default:
         break;
@@ -10585,7 +10579,7 @@ unsigned App::nav_set_of(bool home, bool qp, PageId id) const
     return live ? s | 1u << NavBar::Custom : s;
 }
 
-unsigned App::nav_set() const { return nav_set_of(stack_.empty(), qp_front_, top()); }
+unsigned App::nav_set() const { return nav_set_of(stack_.empty(), top()); }
 
 unsigned App::nav_page_set() const { return !stack_.empty() && top() == PageId::Np ? 0 : nav_set(); }
 
@@ -10594,10 +10588,10 @@ unsigned App::nav_next_set() const
     PageId to = pending_page_;
     if (phase_ == Phase::PageExit && popping_) {
         if (stack_.size() < 2)
-            return nav_set_of(true, false, PageId::Hub);
+            return 0;
         to = stack_[stack_.size() - 2];
     }
-    return to == PageId::Np ? 0 : nav_set_of(false, false, to);
+    return to == PageId::Np ? 0 : nav_set_of(false, to);
 }
 
 const char* App::nav_custom() const
@@ -10639,8 +10633,6 @@ void App::nav_alpha(int64_t now, fx a[NavBar::kSlots]) const
     default:
         for (int i = 0; i < NavBar::kSlots; i++)
             a[i] = nav_fade_[i].at(now);
-        if (phase_ == Phase::Home && (pan_moving_ || pan_drag_))
-            a[NavBar::Back] = a[NavBar::Home] = pan_.at(now);
         return;
     }
     for (int i = 0; i < NavBar::kSlots; i++) {
@@ -10666,7 +10658,7 @@ void App::nav_settle(int64_t now)
 
 bool App::nav_due(int64_t now) const
 {
-    if (!nav_on() || storage_ || off_ || saver_.visible(now) || over_ != Over::None)
+    if (!nav_on() || stack_.empty() || storage_ || off_ || saver_.visible(now) || over_ != Over::None)
         return false;
     if (phase_ != Phase::Home && phase_ != Phase::Page && phase_ != Phase::Np)
         return false;
@@ -10703,7 +10695,7 @@ NavBar::Look App::nav_glyphs(int64_t now, int y)
 void App::paint_band(Canvas& c)
 {
     Rect b = NavBar::band();
-    if (stack_.empty() || top() == PageId::Artist || top() == PageId::Album)
+    if (top() == PageId::Artist || top() == PageId::Album)
         c.fill(b, tok::color_bg);
     else
         c.vgradient(b, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
@@ -10729,6 +10721,11 @@ Rect App::nav_tail(Presenter& p, Rect d, int64_t now, bool was)
         return d;
     }
     strip_drawn_ = false;
+    if (stack_.empty()) {
+        nav_shown_ = false;
+        nav_drawn_ = NavBar::Look{};
+        return d;
+    }
     NavBar::Look l = nav_glyphs(now, 0);
     Rect band = NavBar::band();
     nav_shown_ = true;
@@ -10768,7 +10765,7 @@ bool App::bar_event(const Event& e, int64_t now)
         bar_touch_ = false;
         bar_slot_ = -1;
         bool np = phase_ == Phase::Np || phase_ == Phase::NpEnter || phase_ == Phase::NpExit;
-        if (!nav_on() || e.y < NavBar::top() || (np && !strip_hit(e.y, now)))
+        if (!nav_on() || e.y < NavBar::top() || (np ? !strip_hit(e.y, now) : !nav_here()))
             return false;
         bar_touch_ = true;
         bar_x_ = e.x;
@@ -10816,8 +10813,6 @@ void App::bar_act(int slot, int64_t now)
     if (slot == NavBar::Back) {
         if (np)
             np_back(now);
-        else if (phase_ == Phase::Home)
-            show_quickplay(false, now);
         else
             page_back(now);
         return;

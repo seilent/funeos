@@ -22,16 +22,12 @@ bind() {
         sleep 0.1
         i=$((i + 1))
     done
+    [ -z "$(cat "$g/UDC")" ] || return 0
     u=$(ls "$r/sys/class/udc" 2> /dev/null | head -n 1)
     [ -n "$u" ] && echo "$u" > "$g/UDC"
 }
 
-start() {
-    grep -q " $c configfs " "$r/proc/mounts" || "$r/bin/mount" -t configfs none "$c"
-    if [ -d "$g" ]; then
-        [ -n "$(pidof adbd)" ] || ( setsid "$r/usr/bin/adbd" < /dev/null > /dev/null 2>&1 & )
-        return 0
-    fi
+gadget() {
     mkdir "$g" || return 1
     echo 0x18d1 > "$g/idVendor"
     echo 0xd002 > "$g/idProduct"
@@ -45,16 +41,23 @@ start() {
     echo 500 > "$g/configs/c.1/MaxPower"
     echo adb > "$g/configs/c.1/strings/0x409/configuration"
     ln -s "$g/functions/ffs.adb" "$g/configs/c.1/ffs.adb"
-    mkdir -p "$ffs"
-    "$r/bin/mount" -t functionfs adb "$ffs" || return 1
-    ( setsid "$r/usr/bin/adbd" < /dev/null > /dev/null 2>&1 & )
+}
+
+start() {
+    grep -q " $c configfs " "$r/proc/mounts" || "$r/bin/mount" -t configfs none "$c"
+    [ -d "$g" ] || gadget || return 1
+    if [ ! -e "$ffs/ep0" ]; then
+        mkdir -p "$ffs"
+        "$r/bin/mount" -t functionfs adb "$ffs" || return 1
+    fi
+    [ -n "$(pidof adbd)" ] || ( setsid "$r/usr/bin/adbd" < /dev/null > /dev/null 2>&1 & )
     ( bind < /dev/null > /dev/null 2>&1 & )
 }
 
 stop() {
     [ -d "$g" ] || return 0
-    echo > "$g/UDC"
     killall adbd
+    echo > "$g/UDC"
     "$r/bin/umount" "$ffs"
     rm -f "$g/configs/c.1/ffs.adb"
     rmdir "$g/functions/ffs.adb" "$g/configs/c.1/strings/0x409" "$g/configs/c.1" "$g/strings/0x409" "$g"
@@ -62,6 +65,7 @@ stop() {
 
 case "$1" in
     start) start 2> /dev/null ;;
+    bind) bind 2> /dev/null ;;
     stop) stop 2> /dev/null ;;
 esac
 

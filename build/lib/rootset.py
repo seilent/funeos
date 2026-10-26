@@ -8,7 +8,7 @@ orphans = sys.argv[6:] == ["--orphans"]
 
 A105_ROOTS = [
     "init", "sbin/init", "bin/sh", "etc/init.d/rcS", "etc/init.d/rcK", "etc/init.d/S10_a105_early",
-    "etc/init.d/S05adb", "etc/init.d/S92_03_start_music_player", "usr/bin/funeos.sh", "usr/bin/funeos",
+    "etc/init.d/S05adb", "sbin/usb_adb_enable.sh", "etc/init.d/S92_03_start_music_player", "usr/bin/funeos.sh", "usr/bin/funeos",
     "usr/bin/funeos-abrefill", "usr/bin/funeos-wdt", "usr/bin/funeos-fbmsg", "usr/bin/funeos-fatck", "usr/bin/funeos-syncfs",
     "usr/bin/funeos-fwsig", "usr/bin/adbd", "usr/bin/adbon", "usr/bin/umtprd", "sbin/mdev", "sbin/hwclock",
     "sbin/watchdog", "bin/mount", "bin/umount", "sbin/reboot", "sbin/poweroff", "bin/kill", "usr/bin/tail",

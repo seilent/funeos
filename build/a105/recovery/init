@@ -17,16 +17,35 @@ down() {
     done
 }
 
+asked() {
+    say "$1 asked"
+    while [ -e "$t/funeos.writing" ] && kill -0 "$child" 2> /dev/null; do
+        sleep 0.2
+    done
+    down "$2"
+}
+
+child=
+trap 'asked reboot reboot' TERM
+trap 'asked "halt, power off" poweroff' USR1
+trap 'asked "power off" poweroff' USR2
+
 "$r/bin/mount" -t proc proc "$r/proc"
 "$r/bin/mount" -t sysfs sysfs "$r/sys"
 "$r/bin/mount" -t devtmpfs devtmpfs "$r/dev" || say "devtmpfs not mounted"
 "$r/bin/mount" -t tmpfs -o mode=1777,nodev,nosuid tmpfs "$r/tmp" || say "tmpfs not mounted"
+mkdir -p "$r/dev/pts"
+"$r/bin/mount" -t devpts devpts "$r/dev/pts" || say "devpts not mounted"
 mkdir -p -m 755 "$t"
 [ -w "$r/sys/class/vtconsole/vtcon1/bind" ] && echo 0 > "$r/sys/class/vtconsole/vtcon1/bind"
+"$r/etc/init.d/S05adb" start < /dev/null > /dev/null 2>&1 &
 i=0
 while [ $i -lt 3 ]; do
-    rm -f "$t/funeos.reboot" "$t/funeos.poweroff"
-    FUNEOS_RUN_DIR=$t "$r/usr/bin/funeos" --recovery < /dev/null >> "$t/funeos.log" 2>&1
+    [ $i -gt 0 ] && "$r/etc/init.d/S05adb" start < /dev/null > /dev/null 2>&1 &
+    rm -f "$t/funeos.reboot" "$t/funeos.poweroff" "$t/funeos.writing"
+    FUNEOS_RUN_DIR=$t "$r/usr/bin/funeos" --recovery < /dev/null >> "$t/funeos.log" 2>&1 &
+    child=$!
+    wait $child
     rc=$?
     if [ -e "$t/funeos.poweroff" ]; then
         say "power off"

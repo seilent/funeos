@@ -213,6 +213,9 @@ cmd_ramdisk() {
         link "$p" "$(echo "$p" | sed 's|[^/]*/|../|g; s|[^/]*$||')bin/busybox"
     done < "$bb/busybox.links"
     add 755 "$o/a64/funeos" usr/bin/funeos player
+    add 755 "$adbd/a64/adbd" usr/bin/adbd adbd
+    add 755 "$repo/build/a105/rootfs/sbin/usb_adb_enable.sh" sbin/usb_adb_enable.sh a105
+    add 755 "$repo/build/a105/rootfs/etc/init.d/S05adb" etc/init.d/S05adb a105
     for f in "${fonts[@]}"; do
         add 644 "$f" "usr/share/funeos/fonts/${f##*/}" player
     done
@@ -221,7 +224,7 @@ cmd_ramdisk() {
     add 644 "$repo/LICENSE" usr/share/doc/funeos/LICENSE repo
     add 644 "$repo/THIRD_PARTY.md" usr/share/doc/funeos/THIRD_PARTY.md repo
     add 644 "$bb/LICENSE" usr/share/doc/funeos/licenses/busybox.txt busybox
-    for d in "$o/licenses" "$o/audio/a105/licenses"; do
+    for d in "$o/licenses" "$o/audio/a105/licenses" "$adbd/licenses"; do
         compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
         for f in "$d"/*.txt; do
             add 644 "$f" "usr/share/doc/funeos/licenses/${f##*/}" license
@@ -361,9 +364,9 @@ ext4_features() {
 }
 
 rd_check() {
-    python3 - "$1" "$2" "$epoch" "$3" <<'EOF' || die "${1##*/}: recovery ramdisk check failed"
-import gzip, struct, sys
-img, manifest, epoch, conf = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+    python3 - "$1" "$2" "$epoch" "$3" "$adbd/licenses" <<'EOF' || die "${1##*/}: recovery ramdisk check failed"
+import gzip, os, struct, sys
+img, manifest, epoch, conf, adbd_lic = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
 d = open(img, "rb").read()
 ksz, rsz, page = struct.unpack_from("<I", d, 8)[0], struct.unpack_from("<I", d, 16)[0], struct.unpack_from("<I", d, 36)[0]
 at = page + -(-ksz // page) * page
@@ -414,9 +417,15 @@ init = want.get("init")
 assert init and init[0] == "f" and init[1] == 0o755 and got["init"][1].startswith(b"#!/bin/sh\n"), "no /init script"
 assert want.get("bin/sh") == ("l", 0o777, "../bin/busybox"), "/bin/sh is not busybox"
 assert want.get("dev/console") == ("c", 0o600, "5:1"), "no /dev/console"
-assert want.get("usr/bin/funeos", ("",))[0] == "f" and elf >= 2, "no /usr/bin/funeos or no busybox"
+assert want.get("usr/bin/funeos", ("",))[0] == "f" and elf >= 3, "no /usr/bin/funeos, busybox or adbd"
+assert want.get("usr/bin/adbd", ("",))[0] == "f" and want.get("etc/init.d/S05adb", ("",))[0] == "f", "no adbd or S05adb"
+assert want.get("sbin/usb_adb_enable.sh", ("",))[0] == "f", "no usb_adb_enable.sh"
+lic = [f for f in sorted(os.listdir(adbd_lic)) if f.endswith(".txt")]
+assert lic and all(want.get("usr/share/doc/funeos/licenses/" + f, ("",))[0] == "f" for f in lic), "no adbd license texts"
 assert got["etc/funeos/ab.conf"][1].decode().split() == conf.split(","), f"ab.conf is not {conf}"
-for p in ("bin/mount", "sbin/reboot", "sbin/poweroff", "bin/mkdir", "bin/rm", "bin/sync", "bin/sleep", "usr/bin/tail"):
+for p in ("bin/mount", "bin/umount", "sbin/reboot", "sbin/poweroff", "bin/mkdir", "bin/rm", "bin/sync", "bin/sleep",
+          "usr/bin/tail", "bin/grep", "bin/ln", "bin/ls", "usr/bin/head", "bin/rmdir", "usr/bin/setsid", "bin/pidof",
+          "usr/bin/killall", "bin/cat"):
     assert want.get(p, ("",))[0] == "l" and want[p][2].endswith("bin/busybox"), f"/{p} is not busybox"
 print(f"fw-a105: {img.rsplit('/', 1)[-1]} recovery ramdisk gzip newc, ab.conf {conf}, {len(got)} entries as built (owner 0:0, mtime {epoch}, no setuid or setgid), {elf} static aarch64 ELF, /init the recovery script, {rsz} bytes, {len(blob)} unpacked")
 EOF

@@ -14,9 +14,9 @@ die() {
 tag=$1 board=$2 a=$(cd "$3" && pwd) b=$(cd "$4" && pwd)
 [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "$tag is not an exact vX.Y.Z tag"
 case $board in
-    v1 | r1) name=$board.upt ;;
+    v1 | r1 | a105) name=$board.upt ;;
     ap80) name=update.upt ;;
-    *) die "board $board, want v1, r1 or ap80" ;;
+    *) die "board $board, want v1, r1, a105 or ap80" ;;
 esac
 [[ $a != "$b" ]] || die "the two mirrors are one dir"
 seq=$("$repo/build/sign/fwseq.sh" "$tag")

@@ -517,15 +517,21 @@ void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due)
         eq_seen_ = er;
         for (int o = 0; o < 2; o++) {
             eq_[o] = app_.link_eq(o);
-            std::string sig = eq_[o].key + '\n';
-            sig.append((const char*)eq_[o].ints.data().data(), eq_[o].ints.size());
+            bool graphic = feature(proto::feature::eqGraphic);
+            std::string sig;
             for (const LinkEqName& n : eq_[o].names)
                 sig += '\n' + n.key + '\t' + n.name + (n.preset ? "\t1" : "");
-            if (feature(proto::feature::eqGraphic)) {
-                sig += std::string("\n") + (eq_[o].graphic ? "g" : "p") + eq_[o].graphic_key + '\n';
-                sig.append((const char*)eq_[o].gains.data().data(), eq_[o].gains.size());
+            if (graphic) {
+                sig += "\ng";
                 for (const LinkEqName& n : eq_[o].graphic_names)
                     sig += '\n' + n.key + '\t' + n.name;
+            }
+            eq_names_[o] = sig.size();
+            sig += "\nk" + eq_[o].key + '\n';
+            sig.append((const char*)eq_[o].ints.data().data(), eq_[o].ints.size());
+            if (graphic) {
+                sig += std::string("\n") + (eq_[o].graphic ? "g" : "p") + eq_[o].graphic_key + '\n';
+                sig.append((const char*)eq_[o].gains.data().data(), eq_[o].gains.size());
             }
             eq_sig_[o] = std::move(sig);
         }
@@ -592,37 +598,68 @@ void LinkServer::push_eq(Peer& p, int o, int64_t now)
         if (q.gains.size())
             w.rec(t::gains, q.gains);
     };
+    EqPush& ep = p.eq_push[o];
+    size_t split = eq_names_[o];
+    if (ep.names.size() != split || eq_sig_[o].compare(0, split, ep.names) != 0) {
+        ep = EqPush();
+        ep.names = eq_sig_[o].substr(0, split);
+    }
+    bool first = true;
+    auto paced = [&] {
+        if (first || p.s->queued() <= kLinkQueueBytes / 8) {
+            first = false;
+            return true;
+        }
+        if (next_at_ < 0 || now + 50 < next_at_)
+            next_at_ = now + 50;
+        return false;
+    };
     auto run = [&](const std::vector<LinkEqName>& names, const std::function<void(size_t, size_t)>& page) {
-        size_t at = 0, used = 0;
-        for (size_t i = 0; i < names.size(); i++) {
+        size_t at = ep.at, used = 0;
+        for (size_t i = at; i < names.size(); i++) {
             size_t sz = 9 + names[i].key.size() + names[i].name.size() + (names[i].preset ? 4 : 0);
             if (i > at && fixed + used + sz > cap) {
+                if (!paced()) {
+                    ep.at = at;
+                    return false;
+                }
                 page(at, i);
                 at = i;
                 used = 0;
             }
             used += sz;
         }
+        if (!paced()) {
+            ep.at = at;
+            return false;
+        }
         page(at, names.size());
+        ep.at = 0;
+        return true;
     };
-    run(q.names, [&](size_t from, size_t to) {
+    auto parametric = [&](size_t from, size_t to) {
         LinkWriter w;
         head(w);
         for (size_t i = from; i < to; i++)
             name(w, t::profile, q.names[i]);
         tail(w, (uint32_t)from, to < q.names.size() || graphic);
         p.s->push(proto::msg::EQ, w, now);
-    });
-    if (graphic)
-        run(q.graphic_names, [&](size_t from, size_t to) {
-            LinkWriter w;
-            head(w);
-            tail(w, (uint32_t)q.names.size(), to < q.graphic_names.size());
-            for (size_t i = from; i < to; i++)
-                name(w, t::graphicName, q.graphic_names[i]);
-            w.u32(t::graphicOffset, (uint32_t)from).u32(t::graphicTotal, (uint32_t)q.graphic_names.size());
-            p.s->push(proto::msg::EQ, w, now);
-        });
+    };
+    auto graphics = [&](size_t from, size_t to) {
+        LinkWriter w;
+        head(w);
+        tail(w, (uint32_t)q.names.size(), to < q.graphic_names.size());
+        for (size_t i = from; i < to; i++)
+            name(w, t::graphicName, q.graphic_names[i]);
+        w.u32(t::graphicOffset, (uint32_t)from).u32(t::graphicTotal, (uint32_t)q.graphic_names.size());
+        p.s->push(proto::msg::EQ, w, now);
+    };
+    if (!ep.graphic && !run(q.names, parametric))
+        return;
+    ep.graphic = true;
+    if (graphic && !run(q.graphic_names, graphics))
+        return;
+    ep = EqPush();
     p.eq[o] = eq_sig_[o];
 }
 
@@ -716,8 +753,6 @@ void LinkServer::settings_command(Peer& p, LinkCommand& c, int64_t now)
     refresh(now, false, c.type == m::DRAFT);
     if (!code && c.type == m::EQ_SET)
         push_eq(p, eq_out(p, c.body), now);
-    for (int o = 0; o < 2 && !code && c.type == m::EQ_PRESET; o++)
-        push_eq(p, o, now);
     settings(p, now);
     if (pending)
         draft_wait_ = true;

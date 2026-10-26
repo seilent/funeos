@@ -131,6 +131,11 @@ public:
     void lyrics_offset_set(uint64_t id);
 
 private:
+    struct EqPush {
+        std::string names;
+        size_t at = 0;
+        bool graphic = false;
+    };
     struct Peer {
         std::unique_ptr<LinkSession> s;
         std::string device;
@@ -139,6 +144,7 @@ private:
         int fd = -1, events = -1;
         uint32_t schema = 0, settings = 0, live_rev = 0;
         std::string eq[2];
+        EqPush eq_push[2];
     };
 
     void tick(Peer& p, int64_t now);
@@ -242,6 +248,7 @@ private:
     int64_t sent_at_ = -1, next_at_ = -1, seen_ = -1, card_at_ = -1;
     std::vector<LinkPivot> schema_, legacy_;
     std::string schema_sig_, legacy_sig_, live_, settings_text_, eq_sig_[2];
+    size_t eq_names_[2] = {0, 0};
     LinkEq eq_[2];
     uint32_t schema_rev_ = 0, legacy_rev_ = 0, live_rev_ = 0, settings_rev_ = 0, prefs_seen_ = 0, eq_seen_ = 0;
     bool prefs_fresh_ = false, eq_fresh_ = false, draft_wait_ = false, ran_ = false, legacy_on_ = false;

@@ -504,6 +504,8 @@ void LinkSession::send(uint8_t type, uint8_t flags, uint16_t seq, const std::vec
     out_.push_back({type, (flags & (proto::flagReply | proto::flagError)) != 0, link_frame(type, flags, seq, body)});
     queued_ += out_.back().bytes.size();
     if (queued_ > kLinkQueueBytes)
+        write(now);
+    if (queued_ > kLinkQueueBytes)
         close("overflow");
 }
 

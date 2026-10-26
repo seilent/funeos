@@ -1,5 +1,6 @@
 #include "abdata.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
@@ -18,37 +19,53 @@ uint8_t* slot_bytes(uint8_t* raw, int slot) { return raw + 8 + 4 * slot; }
 
 bool io_all(ssize_t got, size_t n) { return got >= 0 && (size_t)got == n; }
 
-constexpr size_t kBlock = 4096;
+constexpr size_t kAlign = 4096;
+constexpr uint8_t kRecMagic[8] = {'F', 'N', 'U', 'P', 'D', '1', 0, 0};
+constexpr const char* kResult = "funeos res=";
+constexpr const char* kRecNames[kRecEntries] = {"system", "dtbo", "vbmeta", "boot"};
 
-AbError verify(const std::string& dev, off_t at, const uint8_t* bytes, size_t n, const MiscIo& io)
+struct Buf {
+    uint8_t* p = (uint8_t*)aligned_alloc(kAlign, kAlign);
+    ~Buf() { free(p); }
+};
+
+AbError read_sector(int fd, off_t at, uint8_t* out, const MiscIo& io)
 {
-    off_t base = at - at % (off_t)kBlock;
-    size_t skip = (size_t)(at - base);
-    if (skip + n > kBlock)
+    Buf b;
+    if (!b.p || !io_all(io.read(fd, b.p, kMiscSector, at), kMiscSector))
         return AbError::Io;
-    int fd = open(dev.c_str(), O_RDONLY | O_CLOEXEC | io.direct);
+    memcpy(out, b.p, kMiscSector);
+    return AbError::Ok;
+}
+
+AbError get(const std::string& dev, off_t at, uint8_t* sector, const MiscIo& io)
+{
+    int fd = io.open(dev.c_str(), O_RDONLY | O_CLOEXEC | io.direct);
     if (fd < 0)
         return AbError::Io;
-    uint8_t* buf = (uint8_t*)aligned_alloc(kBlock, kBlock);
-    ssize_t got = buf ? io.read(fd, buf, kBlock, base) : -1;
+    AbError r = read_sector(fd, at, sector, io);
     close(fd);
-    AbError r = AbError::Io;
-    if (got >= 0 && (size_t)got >= skip + n)
-        r = memcmp(buf + skip, bytes, n) == 0 ? AbError::Ok : AbError::Readback;
-    free(buf);
     return r;
 }
 
-AbError put(int fd, const std::string& dev, off_t at, const uint8_t* bytes, size_t n, const MiscIo& io)
+AbError put(int fd, const std::string& dev, off_t at, const uint8_t* sector, const MiscIo& io)
 {
-    if (!io_all(io.write(fd, bytes, n, at), n) || io.sync(fd) != 0)
+    Buf b;
+    if (!b.p)
         return AbError::Io;
-    return verify(dev, at, bytes, n, io);
+    memcpy(b.p, sector, kMiscSector);
+    if (!io_all(io.write(fd, b.p, kMiscSector, at), kMiscSector) || io.sync(fd) != 0)
+        return AbError::Io;
+    uint8_t back[kMiscSector];
+    AbError r = get(dev, at, back, io);
+    if (r != AbError::Ok)
+        return r;
+    return memcmp(back, sector, kMiscSector) == 0 ? AbError::Ok : AbError::Readback;
 }
 
-int locked(const std::string& dev)
+int locked(const std::string& dev, const MiscIo& io)
 {
-    int fd = open(dev.c_str(), O_RDWR | O_CLOEXEC);
+    int fd = io.open(dev.c_str(), O_RDWR | O_CLOEXEC | io.direct);
     if (fd >= 0 && flock(fd, LOCK_EX) != 0) {
         close(fd);
         return -1;
@@ -56,17 +73,39 @@ int locked(const std::string& dev)
     return fd;
 }
 
-AbError get(const std::string& dev, off_t at, uint8_t* bytes, size_t n, const MiscIo& io)
+uint32_t le32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+uint64_t le64(const uint8_t* p) { return (uint64_t)le32(p) | (uint64_t)le32(p + 4) << 32; }
+
+void put32(uint8_t* p, uint32_t v)
 {
-    int fd = open(dev.c_str(), O_RDONLY | O_CLOEXEC);
-    if (fd < 0)
-        return AbError::Io;
-    bool ok = io_all(io.read(fd, bytes, n, at), n);
-    close(fd);
-    return ok ? AbError::Ok : AbError::Io;
+    for (int i = 0; i < 4; i++)
+        p[i] = (uint8_t)(v >> (8 * i));
+}
+
+void put64(uint8_t* p, uint64_t v)
+{
+    put32(p, (uint32_t)v);
+    put32(p + 4, (uint32_t)(v >> 32));
+}
+
+void put_text(uint8_t* p, size_t n, const std::string& s) { memcpy(p, s.data(), std::min(s.size(), n - 1)); }
+
+bool get_text(const uint8_t* p, size_t n, std::string& out)
+{
+    size_t len = strnlen((const char*)p, n);
+    if (len == n)
+        return false;
+    for (size_t i = len; i < n; i++)
+        if (p[i])
+            return false;
+    out.assign((const char*)p, len);
+    return true;
 }
 
 }
+
+int misc_open(const char* path, int flags) { return ::open(path, flags); }
 
 std::string read_text(const std::string& path)
 {
@@ -175,46 +214,151 @@ AbError ab_edit(uint8_t* raw, int slot, AbEdit e)
 
 AbError ab_read(const std::string& dev, uint8_t* raw, const MiscIo& io)
 {
-    AbError r = get(dev, kAbOffset, raw, kAbSize, io);
-    return r == AbError::Ok ? ab_check(raw) : r;
+    uint8_t s[kMiscSector];
+    AbError r = get(dev, kAbOffset, s, io);
+    if (r != AbError::Ok)
+        return r;
+    memcpy(raw, s, kAbSize);
+    return ab_check(raw);
 }
 
 AbError ab_write(const std::string& dev, int slot, AbEdit e, const MiscIo& io)
 {
-    int fd = locked(dev);
+    int fd = locked(dev, io);
     if (fd < 0)
         return AbError::Io;
-    uint8_t was[kAbSize], now[kAbSize];
-    AbError r = io_all(io.read(fd, was, kAbSize, kAbOffset), kAbSize) ? AbError::Ok : AbError::Io;
+    uint8_t was[kMiscSector], now[kMiscSector];
+    AbError r = read_sector(fd, kAbOffset, was, io);
     if (r == AbError::Ok) {
-        memcpy(now, was, kAbSize);
+        memcpy(now, was, kMiscSector);
         r = ab_edit(now, slot, e);
     }
-    if (r == AbError::Ok && memcmp(now, was, kAbSize) != 0)
-        r = put(fd, dev, kAbOffset, now, kAbSize, io);
+    if (r == AbError::Ok && memcmp(now, was, kMiscSector) != 0)
+        r = put(fd, dev, kAbOffset, now, io);
     close(fd);
     return r;
 }
 
 AbError bcb_read(const std::string& dev, std::string& out, const MiscIo& io)
 {
-    char cmd[kBcbCommandSize];
-    AbError r = get(dev, 0, (uint8_t*)cmd, sizeof(cmd), io);
-    out = r == AbError::Ok ? std::string(cmd, strnlen(cmd, sizeof(cmd))) : std::string();
+    uint8_t s[kMiscSector];
+    AbError r = get(dev, 0, s, io);
+    out = r == AbError::Ok ? std::string((const char*)s, strnlen((const char*)s, kBcbCommandSize)) : std::string();
     return r;
 }
 
 AbError bcb_write(const std::string& dev, BcbCommand c, const MiscIo& io)
 {
-    uint8_t cmd[kBcbCommandSize] = {};
-    const char* t = bcb_text(c);
-    memcpy(cmd, t, strlen(t));
-    int fd = locked(dev);
+    uint8_t s[kMiscSector];
+    bcb_compose(s, c);
+    return sector_write(dev, s, io);
+}
+
+AbError sector_read(const std::string& dev, uint8_t* sector, const MiscIo& io) { return get(dev, 0, sector, io); }
+
+AbError sector_write(const std::string& dev, const uint8_t* sector, const MiscIo& io)
+{
+    int fd = locked(dev, io);
     if (fd < 0)
         return AbError::Io;
-    AbError r = put(fd, dev, 0, cmd, sizeof(cmd), io);
+    AbError r = put(fd, dev, 0, sector, io);
     close(fd);
     return r;
+}
+
+void bcb_compose(uint8_t* sector, BcbCommand c, const std::string& result, const UpdRecord* rec)
+{
+    memset(sector, 0, kMiscSector);
+    put_text(sector, kBcbCommandSize, bcb_text(c));
+    if (!result.empty())
+        put_text(sector + kStatusAt, kStatusSize, kResult + result);
+    if (rec)
+        rec_encode(*rec, sector);
+}
+
+std::string bcb_result(const uint8_t* sector)
+{
+    std::string s((const char*)sector + kStatusAt, strnlen((const char*)sector + kStatusAt, kStatusSize));
+    size_t n = strlen(kResult);
+    return s.compare(0, n, kResult) == 0 ? s.substr(n) : std::string();
+}
+
+void rec_encode(const UpdRecord& r, uint8_t* sector)
+{
+    uint8_t* p = sector + kRecordAt;
+    memset(p, 0, kRecordSize);
+    memcpy(p, kRecMagic, sizeof(kRecMagic));
+    p[8] = r.version;
+    p[9] = (uint8_t)r.kind;
+    p[10] = (uint8_t)r.state;
+    p[11] = (uint8_t)r.stage;
+    p[12] = r.count;
+    p[13] = r.target;
+    p[14] = r.source;
+    p[15] = (uint8_t)kRecEntries;
+    put64(p + 16, r.file_size);
+    memcpy(p + 24, r.file_sha, 32);
+    put64(p + 56, r.seq);
+    put64(p + 64, r.floor);
+    memcpy(p + 72, r.boot_before, 32);
+    for (size_t i = 0; i < kRecEntries; i++) {
+        uint8_t* e = p + 104 + 56 * i;
+        put_text(e, kRecName, r.e[i].name);
+        put64(e + 16, r.e[i].size);
+        memcpy(e + 24, r.e[i].sha, 32);
+    }
+    put_text(p + 328, kRecFile, r.file);
+    memcpy(p + 392, r.reserved, kRecReserved);
+    put32(p + 444, crc32(p, 444));
+}
+
+RecRead rec_decode(const uint8_t* sector, UpdRecord& out)
+{
+    out = UpdRecord{};
+    const uint8_t* p = sector + kRecordAt;
+    if (memcmp(p, kRecMagic, sizeof(kRecMagic)) != 0 || p[8] == 0)
+        return RecRead::None;
+    out.version = p[8];
+    if (p[8] != kRecVersion)
+        return RecRead::Unknown;
+    if (le32(p + 444) != crc32(p, 444))
+        return RecRead::None;
+    out.kind = (RecKind)p[9];
+    out.state = (RecState)p[10];
+    out.stage = (RecStage)p[11];
+    out.count = p[12];
+    out.target = p[13];
+    out.source = p[14];
+    out.file_size = le64(p + 16);
+    memcpy(out.file_sha, p + 24, 32);
+    out.seq = le64(p + 56);
+    out.floor = le64(p + 64);
+    memcpy(out.boot_before, p + 72, 32);
+    memcpy(out.reserved, p + 392, kRecReserved);
+    bool ok = (p[9] == 1 || p[9] == 2) && (p[10] == 1 || p[10] == 2) && p[11] <= 5 && p[13] <= 1 &&
+              p[15] == kRecEntries && get_text(p + 328, kRecFile, out.file);
+    for (size_t i = 0; ok && i < kRecEntries; i++) {
+        const uint8_t* e = p + 104 + 56 * i;
+        ok = get_text(e, kRecName, out.e[i].name) && out.e[i].name == kRecNames[i];
+        out.e[i].size = le64(e + 16);
+        memcpy(out.e[i].sha, e + 24, 32);
+    }
+    return ok ? RecRead::Mine : RecRead::Unknown;
+}
+
+int funeos_slot(const AbConfig& cfg)
+{
+    if (cfg.own < 0 || (cfg.self == SlotRole::Funeos) == (cfg.other == SlotRole::Funeos))
+        return -1;
+    return cfg.self == SlotRole::Funeos ? cfg.own : 1 - cfg.own;
+}
+
+bool stock_bootable(const uint8_t* raw, int slot)
+{
+    if ((slot != 0 && slot != 1) || ab_check(raw) != AbError::Ok)
+        return false;
+    AbSlot s = ab_slot(raw, slot);
+    return s.priority > 0 && (s.tries > 0 || s.successful == 1) && !(s.successful == 1 && s.tries > 0);
 }
 
 int slot_of(const std::string& cmdline)

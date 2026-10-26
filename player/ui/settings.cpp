@@ -1395,6 +1395,8 @@ void SettingsPage::cancel_touch()
 
 SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
 {
+    if (motion_.lands(e, now))
+        land();
     if (motion_.active(now)) {
         cancel_touch();
         return Act::None;

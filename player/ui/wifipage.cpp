@@ -529,6 +529,8 @@ Rect WifiPage::update(Canvas& c, int64_t now)
 
 WifiPage::Act WifiPage::event(const Event& e, int64_t now)
 {
+    if (motion_.lands(e, now))
+        land();
     if (motion_.active(now)) {
         touch_list_ = touch_down_ = false;
         return Act::None;

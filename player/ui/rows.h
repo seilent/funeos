@@ -4,6 +4,7 @@
 
 #include "../core/fx.h"
 #include "../core/gesture.h"
+#include "../core/input.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
@@ -54,6 +55,10 @@ public:
     void end() { at_ = -1; }
     bool active(int64_t now) const;
     bool entering(int64_t now) const;
+    bool lands(const Event& e, int64_t now) const
+    {
+        return active(now) && e.kind != Ev::TouchMove && e.kind != Ev::TouchUp;
+    }
     bool needs_in(int64_t now) const { return entering(now) && !in_ready_; }
     void set_in_ready() { in_ready_ = true; }
     void compose(const Surface& layer, Canvas& c, Rect area, pos64 top, fx pitch, pos64 off, int first, int last,

@@ -169,6 +169,8 @@ Rect EqPage::update(Canvas& c, int64_t now)
 EqPage::Act EqPage::event(const Event& e, int64_t now)
 {
     EqPane& q = eq_pane();
+    if (motion_.lands(e, now))
+        land();
     if (motion_.active(now)) {
         q.drop_touch();
         return Act::None;

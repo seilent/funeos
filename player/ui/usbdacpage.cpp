@@ -417,6 +417,8 @@ UsbDacPage::Act UsbDacPage::eq_event(const Event& e, int64_t now)
 
 UsbDacPage::Act UsbDacPage::event(const Event& e, int64_t now)
 {
+    if (motion_.lands(e, now))
+        land();
     if (motion_.active(now)) {
         touch_down_ = false;
         eq_.drop_touch();

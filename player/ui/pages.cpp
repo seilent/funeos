@@ -705,6 +705,8 @@ bool HistoryPage::selection(std::vector<uint32_t>& tracks, uint32_t& start) cons
 
 DetailPage::Act HistoryPage::event(const Event& e, int64_t now)
 {
+    if (motion_.lands(e, now))
+        land();
     if (motion_.active(now)) {
         touch_list_ = touch_down_ = false;
         return Act::None;

@@ -158,7 +158,9 @@ public:
     }
     void key_down(int64_t now)
     {
-        if (!motion_.active(now) && !scan_shown())
+        if (motion_.active(now))
+            land();
+        if (!scan_shown())
             panes_[pivot_].key_down(now);
     }
     void key_up(int64_t now) { panes_[pivot_].key_up(now); }

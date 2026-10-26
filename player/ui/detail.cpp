@@ -499,7 +499,7 @@ int64_t ArtistPage::press_due(int64_t now) const
 void ArtistPage::key_down(int64_t now)
 {
     if (motion_.active(now))
-        return;
+        land();
     key_held_ = true;
     if (on_rings_)
         press_[ring_].down(now);
@@ -559,6 +559,8 @@ bool ArtistPage::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
 DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
 {
     now_ = now;
+    if (motion_.lands(e, now))
+        land();
     if (motion_.active(now)) {
         touch_list_ = touch_down_ = false;
         touch_ring_ = -1;

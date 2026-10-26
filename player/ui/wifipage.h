@@ -53,8 +53,9 @@ public:
     void reset_presses() { list_.reset_presses(); }
     void key_down(int64_t now)
     {
-        if (!motion_.active(now))
-            list_.key_down(now);
+        if (motion_.active(now))
+            land();
+        list_.key_down(now);
     }
     void key_up(int64_t now) { list_.key_up(now); }
     ListView& list() { return list_; }

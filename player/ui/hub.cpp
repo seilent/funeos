@@ -687,7 +687,7 @@ bool Hub::up(int64_t now)
     if (pivot_ != kFolderPivot || !folders_ || folder_ == 0 || scan_shown())
         return false;
     if (motion_.active(now))
-        return true;
+        land();
     uint32_t from = folder_, to = folders_->dir(from).parent;
     show_folder(to, (int)(from - folders_->dir(to).child), now);
     return true;
@@ -1104,6 +1104,8 @@ void Hub::jump(int section, int64_t now)
 
 Hub::Act Hub::event(const Event& e, int64_t now)
 {
+    if (motion_.lands(e, now))
+        land();
     if (motion_.active(now)) {
         touch_content_ = false;
         touch_x_ = touch_y_ = INT32_MIN / 2;

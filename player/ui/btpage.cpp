@@ -709,7 +709,9 @@ bool BtPage::animating(int64_t now) const
 
 void BtPage::key_down(int64_t now)
 {
-    if (m_.switching || starting() || motion_.active(now))
+    if (motion_.active(now))
+        land();
+    if (m_.switching || starting())
         return;
     if (pivot_ == Pairing)
         press_.down(now);
@@ -801,6 +803,8 @@ BtPage::Act BtPage::eq_event(const Event& e, int64_t now)
 
 BtPage::Act BtPage::event(const Event& e, int64_t now)
 {
+    if (motion_.lands(e, now))
+        land();
     if (motion_.active(now)) {
         touch_list_ = touch_down_ = false;
         eq_.drop_touch();

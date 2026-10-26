@@ -534,6 +534,11 @@ collect() {
     for f in dbus-daemon dbus-send dbus-monitor; do
         "$st" -o "$sd/$f" "$P/usr/bin/$f"
     done
+    if [[ $bt_arch == a64 ]]; then
+        "$st" -o "$bin/btattach" "$out/stage/bluez/usr/bin/btattach"
+        "$st" -o "$bin/btmgmt" "$B/bluez/tools/btmgmt"
+        "$st" -o "$bin/dbus-daemon" "$P/usr/bin/dbus-daemon"
+    fi
     local lic=$out/licenses
     rm -rf "$lic"
     mkdir -p "$lic"
@@ -554,6 +559,11 @@ collect() {
     cp "$V/NOTICE" "$lic/libldac-dec-notice.txt"
     cp "$S/fdk-aac-2.0.3/NOTICE" "$lic/fdk-aac.txt"
     cp "$S/zlib-1.3.1/LICENSE" "$lic/zlib.txt"
+    if [[ $bt_arch == a64 ]]; then
+        cp "$S/expat-2.9.0/COPYING" "$lic/expat.txt"
+        cp "$S/readline-8.3/COPYING" "$lic/readline.txt"
+        cp "$S/ncurses-6.6/COPYING" "$lic/ncurses.txt"
+    fi
     strings "$bin/bluealsad" | grep -x "A2DP Sink (LDAC)" > /dev/null ||
         { echo "bt/build.sh: bluealsad has no LDAC sink" >&2; exit 1; }
     local map=$out/map/bluealsad.map

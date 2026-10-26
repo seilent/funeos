@@ -19,6 +19,7 @@ board=$(cat "$r/etc/funeos/board" 2>/dev/null)
 [ -z "$board" ] && [ -e "$r/usr/bin/bootmode.sh" ] && board=v1
 case $board in
     v1 | r1) fam=x1600 ;;
+    a105) fam=a105 ;;
     *) board=ap80; fam=ap80 ;;
 esac
 dname="fune $board"
@@ -197,7 +198,7 @@ chip_ap80() {
 }
 
 bdaddr() {
-    local f=$r/usr/data/bt_macaddr.txt a= n
+    local f=$1 a= n
     [ -r "$f" ] && a=$(tr -d '\r \t' < "$f" | sed -n '/./{p;q;}')
     if ! echo "$a" | grep -qix '[0-9a-f][0-9a-f]\(:[0-9a-f][0-9a-f]\)\{5\}'; then
         n=$(awk 'BEGIN { srand(); print 10240 + int(rand() * 4097) }')
@@ -216,10 +217,86 @@ chip_v1() {
     local fw=BCM4343A1_001.002.009.0122.0538.hcd a
     [ -f "$vendor" ] && [ "$(cat "$vendor")" != 0x81 ] && fw=BCM4343A1_001.002.009.1010.1030.hcd
     conf "$dname"
-    a=$(bdaddr)
+    a=$(bdaddr "$r/usr/data/bt_macaddr.txt")
     start hciattach "$r/usr/bin/brcm_patchram_plus" --enable_hci --baudrate 3000000 --no2bytes \
         --patchram "$r/lib/firmware/bt_bcm/$fw" "$r/dev/ttyS0" --tosleep=50000 --use_baudrate_for_download --enable_lpm \
         --bd_addr "$a"
+}
+
+machine_id() {
+    local f=$r/data/funeos/bt/machine-id d=$r/var/lib/dbus m
+    m=$(cat "$f" 2>/dev/null)
+    if ! echo "$m" | grep -qx '[0-9a-f]\{32\}'; then
+        m=$(tr -d '-' < /proc/sys/kernel/random/uuid)
+        mkdir -p "${f%/*}"
+        if { echo "$m" > "$f.new"; } 2> /dev/null && mv -f "$f.new" "$f" && sync; then
+            say "machine-id made"
+        else
+            rm -f "$f.new"
+            say "machine-id not stored"
+        fi
+    fi
+    { mkdir -p "$d" && echo "$m" > "$d/machine-id"; } 2> /dev/null || say "machine-id not written to /var/lib/dbus"
+}
+
+cmdline_addr() {
+    local w
+    for w in $(cat "$r/proc/cmdline" 2>/dev/null); do
+        case $w in androidboot.btmacaddr=*) echo "${w#*=}" ;; esac
+    done | sed -n '1p'
+}
+
+mgmt() {
+    local p i=0
+    "$r/usr/bin/btmgmt" --index 0 "$@" > "$run/btmgmt.out" 2>&1 < /dev/null &
+    p=$!
+    while kill -0 $p 2> /dev/null && [ $i -lt 20 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+    kill -9 $p 2> /dev/null && echo "btmgmt $1 killed after 2 s" >> "$run/btmgmt.out"
+    wait $p 2> /dev/null
+    cat "$run/btmgmt.out" >> "$run/btmgmt.log"
+}
+
+controller_up() {
+    mgmt info
+    grep -q '^[[:space:]]*addr ' "$run/btmgmt.out"
+}
+
+controller() {
+    local t0
+    t0=$(cs)
+    until controller_up; do
+        [ $(($(cs) - t0)) -ge 1500 ] && return 1
+        sleep 0.2
+    done
+    return 0
+}
+
+public_addr() {
+    local a i
+    rotate "$run/btmgmt.log"
+    a=$(cmdline_addr)
+    echo "$a" | grep -qix '[0-9a-f][0-9a-f]\(:[0-9a-f][0-9a-f]\)\{5\}' || a=$(bdaddr "$r/data/funeos/bt/bt_macaddr.txt")
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        mgmt power off
+        mgmt public-addr "$a"
+        mgmt power on
+        mgmt info
+        if grep -qi "addr $a " "$run/btmgmt.out"; then
+            say "public address $a"
+            return 0
+        fi
+        sleep 0.5
+    done
+    say "public address $a not applied, last: $(tail -n 1 "$run/btmgmt.out" 2> /dev/null)"
+}
+
+chip_a105() {
+    conf "$dname"
+    say "firmware $(md5sum "$r"/lib/firmware/qca/*.bin 2> /dev/null | awk '{print $1}' | tr '\n' ' ')"
+    start hciattach "$r/usr/bin/btattach" -B "$r/dev/ttymxc0" -P qca
 }
 
 failed() {
@@ -246,12 +323,22 @@ cmd_init() {
     echo 1 > "$rfkill"
     say "rfkill cycled"
     rm -f "$sock" "$r"/data/funeos/bt/lib/bluetooth/*/admin_policy_settings
+    [ $fam = a105 ] && machine_id
     start bus "$r/usr/bin/dbus-daemon" --config-file="$etc/system.conf" --nofork --nopidfile
     wait_for 2 bus_up || failed "no bus socket"
     say "bus socket up"
-    if [ $fam = x1600 ]; then chip_v1; else chip_ap80; fi
+    case $fam in
+        x1600) chip_v1 ;;
+        a105) chip_a105 ;;
+        *) chip_ap80 ;;
+    esac
     wait_for 10 hci_up || failed "no hci0"
     say "hci0 up"
+    if [ $fam = a105 ]; then
+        controller || failed "no controller"
+        say "controller up"
+        public_addr
+    fi
     start bluetoothd "$bin/bluetoothd" -n -E -f "$run/main.conf" -P hostname,battery,deviceinfo,scanparam,gap,rap
     sleep 0.2
     pid_of bluetoothd > /dev/null || failed "bluetoothd exited"

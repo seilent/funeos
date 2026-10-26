@@ -29,7 +29,10 @@ system_max=3145728000
 base=0x40400000
 cmdline_stock="init=/init androidboot.console=ttymxc1 androidboot.hardware=icx1293 cma=800M@0x400M-0xb7fM androidboot.primary_display=imx-drm firmware_class.path=/vendor/firmware transparent_hugepage=never androidboot.displaymode=720p buildvariant=user"
 cmdline="$cmdline_stock rootfstype=squashfs gpt_disk=mmcblk2 imx2_wdt.timeout=60 galcore.recovery=1"
-shared=(usr/bin/funeos.sh usr/libexec/funeos-bounded.sh etc/init.d/S92_03_start_music_player)
+shared=(usr/bin/funeos.sh usr/libexec/funeos-bounded.sh etc/init.d/S92_03_start_music_player
+    usr/libexec/funeos-bt/funeos-bt etc/funeos-bt/main.conf.in etc/funeos-bt/system.conf
+    etc/funeos-bt/system.d/bluetooth.conf etc/funeos-bt/system.d/org.bluealsa.conf)
+vfw=$repo/kernel/boards/a105/vendor-fw.txt
 fromx1600=(usr/libexec/funeos-wifi/funeos-wifi usr/libexec/funeos-wifi/udhcpc.script)
 tools=(funeos funeos-abrefill funeos-fbmsg funeos-fatck funeos-syncfs funeos-fwsig funeos-wdt funeos-drmprobe)
 dirs=(bin sbin usr usr/bin usr/sbin usr/share etc etc/init.d etc/funeos dev proc sys tmp data vendor mnt mnt/sd_0 root
@@ -89,6 +92,11 @@ inputs() {
     bb=${bb%/bin}
     e2fs=$("$repo/build/pkg/e2fsprogs.sh" a64)
     wpa=$(FUNEOS_PKG_ARCH=a64 "$repo/build/pkg/wpa_supplicant.sh")
+    bt=${FUNEOS_BT_OUT:-$repo/player/bt/out-a64}
+    for f in bluetoothd bluealsad btattach btmgmt dbus-daemon; do
+        [[ -f $bt/bin/$f ]] || die "no $bt/bin/$f, run BOARD=a105 player/bt/build.sh"
+    done
+    BOARD=a105 FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
     avb=$("$repo/build/a105/avb/tools.sh")
     fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/OFL.txt")
     local f
@@ -163,6 +171,15 @@ cmd_rootfs() {
     add 644 "$e2fs/NOTICE" usr/share/doc/funeos/licenses/e2fsprogs.txt e2fsprogs
     add 755 "$mtp/a64/umtprd" usr/bin/umtprd mtp
     add 755 "$wpa/wpa_supplicant" usr/sbin/wpa_supplicant pkg
+    for f in bluetoothd bluealsad; do
+        add 755 "$bt/bin/$f" "usr/libexec/funeos-bt/$f" bt
+    done
+    for f in btattach btmgmt dbus-daemon; do
+        add 755 "$bt/bin/$f" "usr/bin/$f" bt
+    done
+    while read -r p a m; do
+        link "$p" "/vendor/$a"
+    done < "$vfw"
     for f in "${fonts[@]}"; do
         add 644 "$f" "usr/share/funeos/fonts/${f##*/}" player
     done
@@ -172,10 +189,15 @@ cmd_rootfs() {
     add 644 "$repo/LICENSE" usr/share/doc/funeos/LICENSE repo
     add 644 "$repo/THIRD_PARTY.md" usr/share/doc/funeos/THIRD_PARTY.md repo
     add 644 "$bb/LICENSE" usr/share/doc/funeos/licenses/busybox.txt busybox
-    for d in "$o/licenses" "$o/audio/a105/licenses" "$adbd/licenses" "$mtp/licenses" "$wpa/licenses"; do
+    for d in "$o/licenses" "$o/audio/a105/licenses" "$adbd/licenses" "$mtp/licenses" "$wpa/licenses" "$bt/licenses"; do
         compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
         for f in "$d"/*.txt; do
-            add 644 "$f" "usr/share/doc/funeos/licenses/${f##*/}" license
+            p=usr/share/doc/funeos/licenses/${f##*/}
+            if [[ -e $stage/$p ]]; then
+                cmp -s "$f" "$stage/$p" || die "$p differs between two license sources"
+                continue
+            fi
+            add 644 "$f" "$p" license
         done
     done
     for p in "${shared[@]}"; do
@@ -617,7 +639,7 @@ EOF
 }
 
 cmd_verify() {
-    local t=$dir/verify bad p mode from src want n
+    local t=$dir/verify bad p type mode from src got want n a m
     kernel_check
     inputs
     release_keys
@@ -755,6 +777,19 @@ EOF
         die "var is not a link to run or etc/resolv.conf not a link to /run/resolv.conf"
     [[ -d $t/rn/lib/firmware && ! -L $t/rn/lib/firmware ]] || die "lib/firmware is not a directory"
     echo "fw-a105: rcS mounts tmpfs on /run, var links to run, etc/resolv.conf to /run/resolv.conf, lib/firmware a directory"
+    while read -r p a m; do
+        [[ $(readlink "$t/rn/$p") == "/vendor/$a" ]] || die "$p is not a link to /vendor/$a"
+        if [[ -f $stock/vendor.img ]] && command -v debugfs > /dev/null; then
+            [[ $(debugfs -R "cat /$a" "$stock/vendor.img" 2> /dev/null | md5sum | cut -d' ' -f1) == "$m" ]] ||
+                die "/vendor/$a in $stock/vendor.img is not md5 $m"
+        fi
+    done < "$vfw"
+    if [[ -f $stock/vendor.img ]] && command -v debugfs > /dev/null; then
+        echo "fw-a105: $(wc -l < "$vfw") firmware links as kernel/boards/a105/vendor-fw.txt, targets md5 checked in the stock vendor.img"
+    else
+        echo "fw-a105: $(wc -l < "$vfw") firmware links as kernel/boards/a105/vendor-fw.txt, no stock vendor.img here, targets not checked"
+    fi
+    "$repo/build/lib/buscheck.sh" "$t/rn/etc/funeos-bt" || die "the system bus policy lets another uid in"
     if [[ $bringup == 1 ]]; then
         [[ -f $t/rn/etc/funeos/norefill ]] || die "bring up image without /etc/funeos/norefill"
         echo "fw-a105: bring up: /etc/funeos/norefill present, no healthy or shutdown A/B refill, every boot costs an SPL try"

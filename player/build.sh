@@ -483,20 +483,21 @@ build_mips() {
 }
 
 fixtures() {
-    local stamp
-    stamp=$(sha256sum "$here/tests/fixtures.sh" | cut -c1-16)
+    local stamp tv
+    tv=$("$here/tests/toolver.sh")
+    stamp=$( (cat "$here/tests/fixtures.sh"; echo "$tv") | sha256sum | cut -c1-16)
     if [[ ! -f $out/fixtures/.stamp || $(cat "$out/fixtures/.stamp") != "$stamp" ]]; then
         "$here/tests/fixtures.sh" "$out/fixtures"
         echo "$stamp" > "$out/fixtures/.stamp"
     fi
-    stamp=$(cat "$here/tests/fatfix.sh" "$here/tests/fatfix.py" | sha256sum | cut -c1-16)
+    stamp=$( (cat "$here/tests/fatfix.sh" "$here/tests/fatfix.py"; echo "$tv") | sha256sum | cut -c1-16)
     if [[ ! -f $out/fixtures/fat/.stamp || $(cat "$out/fixtures/fat/.stamp") != "$stamp" ]]; then
         "$here/tests/fatfix.sh" "$out/fixtures/fat"
         echo "$stamp" > "$out/fixtures/fat/.stamp"
     fi
     ((net)) || return 0
-    stamp=$(cat "$here/tests/netfix.sh" "$here/net/funeos_net_mbedtls.h" "$here/net/mbedtls_alt.c" "$repo/build/cacerts.sh" |
-        sha256sum | cut -c1-16)
+    stamp=$( (cat "$here/tests/netfix.sh" "$here/net/funeos_net_mbedtls.h" "$here/net/mbedtls_alt.c" "$repo/build/cacerts.sh"
+        echo "$tv") | sha256sum | cut -c1-16)
     if [[ ! -f $out/fixtures/net/.stamp || $(cat "$out/fixtures/net/.stamp") != "$stamp" ]]; then
         "$here/tests/netfix.sh" "$out/fixtures/net" "$mbt_dir" "$here/net/funeos_net_mbedtls.h"
         echo "$stamp" > "$out/fixtures/net/.stamp"
@@ -1039,6 +1040,9 @@ case $what in
     mips) deps; build_mips ;;
     test) run_tests ;;
     shots) shots ;;
+    shotenv)
+        "$here/tests/toolver.sh"
+        (cd "$fall" && find . -type f -printf '%P\n' | sort | xargs -r -d '\n' md5sum | sed 's/^/font /') ;;
     all)
         deps
         toolchain
@@ -1054,5 +1058,5 @@ case $what in
         wait "$tests_pid"
         wait "$mips_pid"
         ;;
-    *) echo "usage: build.sh [all|host|mips|test|shots]" >&2; exit 2 ;;
+    *) echo "usage: build.sh [all|host|mips|test|shots|shotenv]" >&2; exit 2 ;;
 esac

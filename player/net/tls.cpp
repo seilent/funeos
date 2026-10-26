@@ -65,6 +65,10 @@ void heap_free(void* q)
     free(p);
 }
 
+struct HeapSetup {
+    HeapSetup() { mbedtls_platform_set_calloc_free(heap_calloc, heap_free); }
+} g_heap_setup;
+
 mbedtls_time_t net_time(mbedtls_time_t* t)
 {
     NetClock* c = g_clock.load();
@@ -151,7 +155,6 @@ bool tls_global(std::string& err)
     static std::once_flag once;
     static psa_status_t st = PSA_ERROR_GENERIC_ERROR;
     std::call_once(once, [] {
-        mbedtls_platform_set_calloc_free(heap_calloc, heap_free);
         mbedtls_platform_set_time(net_time);
         st = psa_crypto_init();
     });

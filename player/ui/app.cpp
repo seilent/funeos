@@ -3172,7 +3172,7 @@ void App::usb_dac_rows()
     if (board::kUacFeedback)
         r.push_back({UsbDacPage::Act::Feedback, "usb dac feedback", prefs().usb_feedback ? "on" : "off",
                      row_desc(K::UsbFeedback, bt_.role).words});
-    if (board::kUacFeedback)
+    if (kUsbBtOutput)
         r.push_back({UsbDacPage::Act::Output, "output", usb_output_word(prefs(), headset),
                      row_desc(K::UsbOutput, bt_.role).words});
     usb_dac_page_.set_rows(r);

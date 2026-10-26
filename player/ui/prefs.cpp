@@ -226,10 +226,10 @@ std::string prefs_text(const Prefs& p)
     kv("autoNowPlaying", p.auto_np ? "on" : "off");
     kv("usbMode", kUsbModes[(int)p.usb_mode]);
     kv("usbPromptDefault", "on");
-    if (board::kUacFeedback) {
+    if (board::kUacFeedback)
         kv("usbFeedback", p.usb_feedback ? "on" : "off");
+    if (kUsbBtOutput)
         kv("usbOutput", p.usb_output == UsbOutput::Bluetooth ? "bluetooth" : "headphones");
-    }
     kv("eqHeadphones", p.eq[0]);
     kv("eqBluetooth", p.eq[1]);
     kv("eqModeHeadphones", p.eq_graphic[0] ? "graphic" : "parametric");
@@ -466,7 +466,7 @@ Prefs parse_prefs(const std::string& text)
             if (board::kUacFeedback && (v == "on" || v == "off"))
                 p.usb_feedback = v == "on";
         } else if (k == "usbOutput") {
-            if (board::kUacFeedback && (v == "headphones" || v == "bluetooth"))
+            if (kUsbBtOutput && (v == "headphones" || v == "bluetooth"))
                 p.usb_output = v == "bluetooth" ? UsbOutput::Bluetooth : UsbOutput::Headphones;
         } else if (k == "volumeLaw") {
             steps = v == "steps";

@@ -138,7 +138,17 @@ void Usb::poll()
     state_ = read_state();
     dock_file_ = exists(p_.dock);
     watchdog();
-    bool gone = state_ == "DISCONNECTED" || trim(read_small(p_.online)) == "0";
+    std::string online = trim(read_small(p_.online));
+    bool gone = state_ == "DISCONNECTED" || online == "0";
+    int64_t now = ops_.now_ms();
+    if (gone || online != "1" || state_ != "addressed" || !bound())
+        stuck_ms_ = -1;
+    else if (stuck_ms_ < 0)
+        stuck_ms_ = now;
+    else if (!stuck_logged_ && now - stuck_ms_ > 5000) {
+        stuck_logged_ = true;
+        fprintf(stderr, "funeos: usb stuck addressed %lld s\n", (long long)((now - stuck_ms_) / 1000));
+    }
     gone_ = gone ? gone_ + 1 : 0;
     if (!gone_)
         unplug_error_ = false;
@@ -149,6 +159,7 @@ void Usb::poll()
         ev_.push_back({UsbEvent::DialogClose});
     }
     if (gone_ == 3) {
+        stuck_logged_ = false;
         unlink(p_.session.c_str());
         plugged_ = mtp_blocked_ = mtp_noted_ = false;
         mtp_tries_ = 0;

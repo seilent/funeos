@@ -828,9 +828,10 @@ for r in "${pd_items[@]}"; do pd_list+=("pulldown:500:press:$r"); done
 shot_list+=("${pd_list[@]}")
 usbdac_list=(usbdac:500:host:none usbdac:500:host:connected usbdac:500:host:active usbdac:500:host:active:384000
     usbdac:500:host:dop usbdac:500:host:failed usbdac:500:host:guard usbdac:500:pull:guard usbdac:500:eq usbdac:500:eq:edit)
-[[ $board == v1 ]] && usbdac_list+=(usbdac:500:settings usbdac:500:settings:gain usbdac:500:settings:feedback
-    usbdac:500:settings:output usbdac:500:settings:output:bt usbdac:500:settings:output:np
-    usbdac:500:settings:output:sheet usbdac:500:settings:output:sheet2)
+[[ $board == v1 || $board == r1 ]] && usbdac_list+=(usbdac:500:settings usbdac:500:settings:gain
+    usbdac:500:settings:feedback)
+[[ $board == v1 ]] && usbdac_list+=(usbdac:500:settings:output usbdac:500:settings:output:bt
+    usbdac:500:settings:output:np usbdac:500:settings:output:sheet usbdac:500:settings:output:sheet2)
 shot_list+=("${usbdac_list[@]}")
 stream_list=(stream:1000:rest stream:600:end stream:1500:page stream:150:press stream:0:fling stream:16:fling
     stream:33:fling stream:50:fling stream:66:fling stream:100:fling stream:200:fling stream:600:fling stream:0:flingback

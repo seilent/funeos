@@ -29,6 +29,7 @@ enum class WhenIdle : uint8_t { PowerOff, Sleep };
 enum class OutputGain : uint8_t { Low = 0, Mid = 1, High = 3 };
 enum class DsdOutput : uint8_t { Dop, Pcm };
 enum class UsbOutput : uint8_t { Headphones, Bluetooth };
+constexpr bool kUsbBtOutput = board::kUacFeedback && board::kBtCleared;
 enum class OutputPriority : uint8_t { Newest, Headphones, Bluetooth };
 enum class Scrobble : uint8_t { Phone, Card, Off };
 enum class NavOrder : uint8_t { BackLeft, BackRight };

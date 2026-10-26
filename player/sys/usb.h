@@ -95,6 +95,8 @@ private:
     int mtp_tries_ = 0;
     int fb_written_ = -1;
     int tries_ = 0, watch_ = 0;
+    int64_t stuck_ms_ = -1;
+    bool stuck_logged_ = false;
     pid_t guard_ = 0;
     UsbMode tried_mode_ = UsbMode::Storage, current_ = UsbMode::Storage;
     std::deque<UsbEvent> ev_;

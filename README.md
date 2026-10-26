@@ -72,9 +72,9 @@ Captured on the AP80.
 - Settings and EQ presets backup to the SD card `Backup` folder, Wi-Fi and pairings stay on the player. Settings > System > Export settings, Import settings
 - Wi-Fi networks from `wifi.txt` on the card root: `ssid=` and `password=` lines, a blank line between networks. Deleted after the import
 - The player shows as funeV1, funeR1 or funeAP80 over USB, MTP, Bluetooth and Wi-Fi
-- USB storage. A plug asks: USB storage, MTP (TempoTec V1), USB audio or keep playing. Settings > System > USB mode > Prompt, or Storage to go straight in
-- MTP on the TempoTec V1: the card stays on the player and keeps playing. Settings > System > USB mode > MTP, or MTP in the plug dialog. A plug in MTP mode reconnects once
-- USB DAC page: host rate and EQ, gain, USB DAC feedback and output (jack or Bluetooth headset) on the TempoTec V1. Settings > System > USB mode > Audio
+- USB storage. A plug asks: USB storage, MTP (TempoTec V1 and HiBy R1), USB audio or keep playing. Settings > System > USB mode > Prompt, or Storage to go straight in
+- MTP on the TempoTec V1 and the HiBy R1: the card stays on the player and keeps playing. Settings > System > USB mode > MTP, or MTP in the plug dialog. A plug in MTP mode reconnects once
+- USB DAC page: host rate and EQ, gain and USB DAC feedback on the TempoTec V1 and the HiBy R1, output (jack or Bluetooth headset) on the TempoTec V1. Settings > System > USB mode > Audio
 - Each SD card keeps its own library, queue, history and pins. With no card the lists show NO CARD
 - A card insert shows MOUNTING SD CARD until its library is loaded, a new card until its first scan ends
 - Format the SD card as FAT32, labeled FUNEV1, FUNER1 or FUNEAP80. Settings > Library > Format card

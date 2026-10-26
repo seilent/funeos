@@ -124,7 +124,7 @@ RecoveryPage::Act RecoveryPage::event(const Event& e, int64_t now)
         over_ = false;
     bool up = e.kind == Ev::Prev || e.kind == Ev::VolUp || e.kind == Ev::KnobCcw;
     bool down = e.kind == Ev::Next || e.kind == Ev::VolDown || e.kind == Ev::KnobCw;
-    bool select = e.kind == Ev::Play || e.kind == Ev::KnobSelect;
+    bool select = e.kind == Ev::PowerTap || e.kind == Ev::KnobSelect;
     if (e.kind == Ev::TouchDown) {
         down_ = true;
         down_x_ = e.x;
@@ -149,8 +149,6 @@ RecoveryPage::Act RecoveryPage::event(const Event& e, int64_t now)
             item = menu_.hit(down_y_);
             if (item < 0 && !menu_.title_hit(down_x_, down_y_))
                 close(now);
-        } else if (e.kind == Ev::PowerTap) {
-            close(now);
         }
         if (item == 0)
             return confirm_row_ == 0 ? Act::Funeos : Act::Android;

@@ -1,0 +1,83 @@
+Subject: mips: x1000: ap80 card supply, AXP LDO2 on before the MMC probe
+
+diff --git a/arch/mips/xburst/Kconfig b/arch/mips/xburst/Kconfig
+index 8fc2ffe..f1a398b 100644
+--- a/arch/mips/xburst/Kconfig
++++ b/arch/mips/xburst/Kconfig
+@@ -171,6 +171,10 @@ config AP80_PROGRESS
+ 	bool "AP80 backlight pin pulse at kernel start"
+ 	depends on SOC_X1000
+ 
++config AP80_CARD_POWER
++	bool "AP80 SD card supply: AXP LDO2 on at 3.3 V before the MMC probe"
++	depends on SOC_X1000 && I2C
++
+ config AP80_HEAD_WDT_SECS
+ 	int "Watchdog timeout armed by the xImage head, in seconds (0 off)"
+ 	depends on SOC_X1000
+diff --git a/arch/mips/xburst/soc-x1000/Makefile b/arch/mips/xburst/soc-x1000/Makefile
+index d8a27e1..e1d2649 100644
+--- a/arch/mips/xburst/soc-x1000/Makefile
++++ b/arch/mips/xburst/soc-x1000/Makefile
+@@ -6,3 +6,4 @@ obj-$(CONFIG_PM) += pm.o
+ obj-$(CONFIG_PM) += wakeup_src_show.o
+ obj-$(CONFIG_AP80_RESET) += reset.o
+ obj-$(CONFIG_AP80_PROGRESS) += ap80-progress.o
++obj-$(CONFIG_AP80_CARD_POWER) += ap80-power.o
+diff --git a/arch/mips/xburst/soc-x1000/ap80-power.c b/arch/mips/xburst/soc-x1000/ap80-power.c
+new file mode 100644
+index 0000000..7c0ba24
+--- /dev/null
++++ b/arch/mips/xburst/soc-x1000/ap80-power.c
+@@ -0,0 +1,51 @@
++#include <linux/kernel.h>
++#include <linux/init.h>
++#include <linux/i2c.h>
++#include <linux/delay.h>
++
++#define AP80_AXP_BUS		2
++#define AP80_AXP_ADDR		0x34
++#define AP80_AXP_OUT		0x12
++#define AP80_AXP_OUT_LDO2	BIT(2)
++#define AP80_AXP_LDO23		0x28
++
++static int __init ap80_card_power(void)
++{
++	struct i2c_adapter *adap;
++	struct i2c_client *c;
++	int out, v, ret;
++
++	adap = i2c_get_adapter(AP80_AXP_BUS);
++	if (!adap) {
++		pr_err("ap80 power: no i2c-%d, LDO2 left as found\n", AP80_AXP_BUS);
++		return 0;
++	}
++	c = i2c_new_dummy(adap, AP80_AXP_ADDR);
++	if (!c) {
++		pr_err("ap80 power: no client at 0x%02x, LDO2 left as found\n", AP80_AXP_ADDR);
++		goto put;
++	}
++	out = i2c_smbus_read_byte_data(c, AP80_AXP_OUT);
++	v = i2c_smbus_read_byte_data(c, AP80_AXP_LDO23);
++	pr_info("ap80 power: 0x12 %02x, 0x28 %02x before\n", out, v);
++	if (out < 0 || v < 0) {
++		pr_err("ap80 power: axp read failed, LDO2 left as found\n");
++		goto unreg;
++	}
++	if ((v >> 4) != 0xf) {
++		pr_err("ap80 power: LDO2 set to %d mV, not 3300, LDO2 left as found\n", 1800 + 100 * (v >> 4));
++		goto unreg;
++	}
++	if (!(out & AP80_AXP_OUT_LDO2)) {
++		ret = i2c_smbus_write_byte_data(c, AP80_AXP_OUT, out | AP80_AXP_OUT_LDO2);
++		msleep(20);
++		pr_info("ap80 power: LDO2 on, write %d, 0x12 %02x after\n", ret,
++			i2c_smbus_read_byte_data(c, AP80_AXP_OUT));
++	}
++unreg:
++	i2c_unregister_device(c);
++put:
++	i2c_put_adapter(adap);
++	return 0;
++}
++fs_initcall(ap80_card_power);

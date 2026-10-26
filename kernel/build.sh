@@ -36,12 +36,12 @@ source_assets() {
 case ${1:-all} in
     hash) tree_hash; exit 0 ;;
     source) [[ -n ${2:-} ]] || die "usage: kernel/build.sh source DIR"; source_assets "$2"; exit 0 ;;
-    parity | all | abineg) level=${1:-all} ;;
-    *) echo "usage: kernel/build.sh [all | parity | abineg | hash | source DIR]" >&2; exit 2 ;;
+    parity | all | abineg | ap80) level=${1:-all} ;;
+    *) echo "usage: kernel/build.sh [all | parity | abineg | ap80 | hash | source DIR]" >&2; exit 2 ;;
 esac
 
 [[ -f $tar ]] || die "no SDK tarball $tar, run kernel/fetch.sh"
-[[ -f $stock/xImage && -d $stock/rootfs/module_driver ]] || die "no stock V1 xImage and rootfs in $stock"
+[[ $level == ap80 || ( -f $stock/xImage && -d $stock/rootfs/module_driver ) ]] || die "no stock V1 xImage and rootfs in $stock"
 if [[ $level == all ]]; then
     [[ -f $r1/xImage && -d $r1/rootfs/module_driver ]] || die "no stock R1 xImage and rootfs in $r1, run build/fw-r1.sh unpack"
     r1=$(cd "$r1" && pwd)
@@ -83,8 +83,8 @@ PY
     echo "$sum $v2e" > "$d/.src"
 }
 
-stock_syms "$stock/xImage" "$out/stock"
-mounts=(-v "$stock/rootfs:/stock:ro")
+mounts=()
+[[ $level == ap80 ]] || { stock_syms "$stock/xImage" "$out/stock"; mounts=(-v "$stock/rootfs:/stock:ro"); }
 if [[ $level == all ]]; then
     stock_syms "$r1/xImage" "$out/stock-r1"
     python3 "$here/kcmp.py" "$r1/xImage" "$stock/xImage" > "$out/stock-r1/kcmp.txt" ||
@@ -111,10 +111,19 @@ log=$out/build.log
 start=$(date +%s)
 epoch=${SOURCE_DATE_EPOCH:-${FUNEOS_BUILD_UTC:-$(git -C "$here/.." log -1 --format=%ct 2> /dev/null || date +%s)}}
 [[ $epoch =~ ^[0-9]+$ ]] || die "SOURCE_DATE_EPOCH $epoch, want seconds"
+inner=(bash /kernel/build-in.sh "$level" "$(nproc)" "$hash")
+if [[ $level == ap80 ]]; then
+    log=$out/ap80/build.log
+    mkdir -p "$out/ap80"
+    SOURCE_DATE_EPOCH=$epoch "$here/initramfs-ap80/build.sh" "$out/ap80/initramfs" > "$out/ap80/initramfs.log" 2>&1 ||
+        { tail -n 30 "$out/ap80/initramfs.log"; die "initramfs build failed, log $out/ap80/initramfs.log"; }
+    tail -n 1 "$out/ap80/initramfs.log"
+    inner=(bash /kernel/build-ap80.sh "$(nproc)" "$hash")
+fi
 run=("$engine")
 [[ $engine != podman ]] || run=("${pm[@]}")
 if ! "${run[@]}" run --rm -e SOURCE_DATE_EPOCH="$epoch" -v "$here:/kernel:ro" -v "$out:/out" -v "$tar:/sdk.tar.bz2:ro" \
-    "${mounts[@]}" "$image" bash /kernel/build-in.sh "$level" "$(nproc)" "$hash" > "$log" 2>&1; then
+    "${mounts[@]}" "$image" "${inner[@]}" > "$log" 2>&1; then
     grep -E '^(kernel|check|abi):' "$log" || true
     tail -n 30 "$log"
     die "build failed, log $log"
@@ -124,12 +133,16 @@ if [[ $level == abineg ]]; then
     echo "kernel/build.sh: abi negatives done in $(( $(date +%s) - start )) s, log $log"
     exit 0
 fi
-[[ -f $out/report.txt ]] || die "no report, log $log"
-low=$(sed -n 's/^rates_test: min //p' "$out/rates_test.txt")
-floor=$(sed -n 's/^constexpr uint32_t kPcmRateMin = \([0-9]*\);$/\1/p' "$repo/player/board/v1.h")
-[[ -n $low && $low == "$floor" ]] ||
-    die "the V1 HBC3000 table starts at ${low:-?} Hz, player/board/v1.h kPcmRateMin is ${floor:-missing}"
-echo "kernel/build.sh: V1 rate floor $low Hz, equal to player/board/v1.h kPcmRateMin"
-echo "engine $engine" >> "$out/report.txt"
-echo "time $(( $(date +%s) - start )) s" >> "$out/report.txt"
-cat "$out/report.txt"
+report=$out/report.txt
+[[ $level != ap80 ]] || report=$out/ap80/report.txt
+[[ -f $report ]] || die "no report, log $log"
+if [[ $level != ap80 ]]; then
+    low=$(sed -n 's/^rates_test: min //p' "$out/rates_test.txt")
+    floor=$(sed -n 's/^constexpr uint32_t kPcmRateMin = \([0-9]*\);$/\1/p' "$repo/player/board/v1.h")
+    [[ -n $low && $low == "$floor" ]] ||
+        die "the V1 HBC3000 table starts at ${low:-?} Hz, player/board/v1.h kPcmRateMin is ${floor:-missing}"
+    echo "kernel/build.sh: V1 rate floor $low Hz, equal to player/board/v1.h kPcmRateMin"
+fi
+echo "engine $engine" >> "$report"
+echo "time $(( $(date +%s) - start )) s" >> "$report"
+cat "$report"

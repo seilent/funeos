@@ -1,0 +1,183 @@
+Subject: watchdog: ingenic: x1000 watchdog, the xImage head arms it
+
+diff --git a/arch/mips/boot/zcompressed/head.S b/arch/mips/boot/zcompressed/head.S
+index 6df71ff..da67e43 100644
+--- a/arch/mips/boot/zcompressed/head.S
++++ b/arch/mips/boot/zcompressed/head.S
+@@ -21,6 +21,25 @@ startup:
+ 	move	s2, a2
+ 	move	s3, a3
+ 
++#if CONFIG_AP80_HEAD_WDT_SECS
++	li	t0, 0xb0000020
++	lw	t1, 0(t0)
++	li	t2, ~(1 << 18)
++	and	t1, t1, t2
++	sw	t1, 0(t0)
++	li	t0, 0xb0002000
++	sb	zero, 0x4(t0)
++	li	t1, 1 << 16
++	sw	t1, 0x3c(t0)
++	li	t1, (5 << 3) | (1 << 1)
++	sh	t1, 0xc(t0)
++	li	t1, CONFIG_AP80_HEAD_WDT_SECS * 32
++	sh	t1, 0x0(t0)
++	sh	zero, 0x8(t0)
++	li	t1, 1
++	sb	t1, 0x4(t0)
++#endif
++
+ 	la	a0, _edata
+ 	la	a1, _end
+ 1:	sw	zero, 0(a0)	/* Clear BSS section */
+diff --git a/arch/mips/xburst/Kconfig b/arch/mips/xburst/Kconfig
+index ecf1742..46cc5c6 100644
+--- a/arch/mips/xburst/Kconfig
++++ b/arch/mips/xburst/Kconfig
+@@ -163,4 +163,10 @@ config XBURST_MXUV2
+ 	bool
+ 	default n
+ 
++config AP80_HEAD_WDT_SECS
++	int "Watchdog timeout armed by the xImage head, in seconds (0 off)"
++	depends on SOC_X1000
++	range 0 2047
++	default 0
++
+ endif
+diff --git a/module_drivers/drivers/watchdog/Kconfig b/module_drivers/drivers/watchdog/Kconfig
+index 9445607..95a5fe7 100644
+--- a/module_drivers/drivers/watchdog/Kconfig
++++ b/module_drivers/drivers/watchdog/Kconfig
+@@ -1,6 +1,6 @@
+ config INGENIC_WDT
+         tristate "Ingenic ingenic SoC hardware watchdog"
+-        depends on SOC_X2000 || SOC_M300 || SOC_X2100 || SOC_X1600 ||SOC_X2600 || SOC_X2580
++        depends on SOC_X2000 || SOC_M300 || SOC_X2100 || SOC_X1600 ||SOC_X2600 || SOC_X2580 || SOC_X1000
+         select WATCHDOG_CORE
+         help
+           Hardware driver for the built-in watchdog timer on Ingenic all SoCs.
+diff --git a/module_drivers/drivers/watchdog/ingenic_wdt.c b/module_drivers/drivers/watchdog/ingenic_wdt.c
+index 4efd79e..061a30e 100644
+--- a/module_drivers/drivers/watchdog/ingenic_wdt.c
++++ b/module_drivers/drivers/watchdog/ingenic_wdt.c
+@@ -28,6 +28,7 @@
+ #include <linux/slab.h>
+ #include <linux/err.h>
+ #include <linux/interrupt.h>
++#include <linux/delay.h>
+ #include "ingenic_wdt.h"
+ 
+ #define IRQ_SWITCH	0
+@@ -52,9 +53,20 @@ static int ingenic_restart_handler(struct notifier_block *this, unsigned long mo
+ 		void *cmd)
+ {
+ 	struct ingenic_wdt_drvdata *drvdata = container_of(this,struct ingenic_wdt_drvdata, restart_handler);
++#ifdef CONFIG_SOC_X1000
++	writeb(0x0, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
++	writel(INGENIC_WDT_TIMER_STOP, drvdata->base + INGENIC_REG_WDT_TIMER_STOP_CLR);
++	writew(INGENIC_WDT_CLOCK_RTC, drvdata->base + INGENIC_REG_WDT_TIMER_CONTROL);
++	wdt_set_half_and_full(drvdata, 0xa0, 'F');
++	writew(0, drvdata->base + INGENIC_REG_WDT_TIMER_COUNTER);
++	writeb(0x1, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
++	mdelay(1000);
++	pr_emerg("ingenic watchdog: restart did not reset\n");
++#else
+ 	writew(INGENIC_WDT_CLOCK_RTC | INGENIC_WDT_CLOCK_CLRZ ,drvdata->base + INGENIC_REG_WDT_TIMER_CONTROL);
+ 	wdt_set_half_and_full(drvdata,0xa0,'F');
+ 	writeb(0x1, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
++#endif
+ 
+ 	return NOTIFY_DONE;
+ }
+@@ -100,7 +112,11 @@ static irqreturn_t ingenic_wdt_interrupt(int irq, void *dev_id)
+ static int ingenic_wdt_ping(struct watchdog_device *wdt_dev)
+ {
+ 	struct ingenic_wdt_drvdata *drvdata = watchdog_get_drvdata(wdt_dev);
++#ifdef CONFIG_SOC_X1000
++	writew(0, drvdata->base + INGENIC_REG_WDT_TIMER_COUNTER);
++#else
+ 	writel(readl(drvdata->base + INGENIC_REG_WDT_TIMER_CONTROL) | INGENIC_WDT_CLOCK_CLRZ , drvdata->base + INGENIC_REG_WDT_TIMER_CONTROL);
++#endif
+ 	return 0;
+ }
+ 
+@@ -129,7 +145,11 @@ static int ingenic_wdt_set_timeout(struct watchdog_device *wdt_dev,
+ 	unsigned int timeout_value;
+ 	short clock_div = INGENIC_WDT_CLOCK_DIV_1;
+ 
++#ifdef CONFIG_SOC_X1000
++	if(drvdata->timeout != new_timeout){
++#else
+ 	if(drvdata->timeout != wdt_dev->timeout){
++#endif
+ 
+ 		writeb(0x0, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
+ 		rtc_clk_rate = clk_get_rate(drvdata->wdt_clk);
+@@ -142,7 +162,9 @@ static int ingenic_wdt_set_timeout(struct watchdog_device *wdt_dev,
+ 			timeout_value = INGENIC_WDT_FULL_MAX;
+ 		}
+ 
++#ifndef CONFIG_SOC_X1000
+ 		writel(INGENIC_WDT_TIMER_FLAG,drvdata->base + INGENIC_REG_WDT_TIMER_FLAG_CLR);
++#endif
+ 		writel(INGENIC_WDT_TIMER_STOP,drvdata->base + INGENIC_REG_WDT_TIMER_STOP_CLR);
+ 
+ 		/*Reach this value set to reboot*/
+@@ -151,8 +173,13 @@ static int ingenic_wdt_set_timeout(struct watchdog_device *wdt_dev,
+ 		/*When the set value is reached, the flag bit will be set to 1 and an interrupt will be triggered.*/
+ 		wdt_set_half_and_full(drvdata,timeout_value * 2/3,'H');
+ 
++#ifdef CONFIG_SOC_X1000
++		writew(clock_div | INGENIC_WDT_CLOCK_RTC, drvdata->base + INGENIC_REG_WDT_TIMER_CONTROL);
++		writew(0, drvdata->base + INGENIC_REG_WDT_TIMER_COUNTER);
++#else
+ 		/*set prescal clzr rtc_en*/
+ 		writew(clock_div | INGENIC_WDT_CLOCK_RTC | INGENIC_WDT_CLOCK_CLRZ ,drvdata->base + INGENIC_REG_WDT_TIMER_CONTROL);
++#endif
+ 		writeb(0x1, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
+ 
+ 		drvdata->timeout = wdt_dev->timeout = new_timeout;
+@@ -163,7 +190,9 @@ static int ingenic_wdt_set_timeout(struct watchdog_device *wdt_dev,
+ static int ingenic_wdt_start(struct watchdog_device *wdt_dev)
+ {
+ 	struct ingenic_wdt_drvdata *drvdata = watchdog_get_drvdata(wdt_dev);
++#ifndef CONFIG_SOC_X1000
+ 	writel(INGENIC_WDT_TIMER_FLAG,drvdata->base + INGENIC_REG_WDT_TIMER_FLAG_CLR);
++#endif
+ 	writeb(0x1, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
+ 	//ingenic_wdt_set_timeout(wdt_dev, wdt_dev->timeout);
+ 
+@@ -209,7 +238,9 @@ static int ingenic_wdt_resume(struct device *dev)
+ {
+ 	struct ingenic_wdt_drvdata *drvdata = dev_get_drvdata(dev);
+ 	if(drvdata->timeout){
++#ifndef CONFIG_SOC_X1000
+ 		writel(INGENIC_WDT_TIMER_FLAG,drvdata->base + INGENIC_REG_WDT_TIMER_FLAG_CLR);
++#endif
+ 		writeb(0x1, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
+ 		//ping
+ 		writel(readl(drvdata->base + INGENIC_REG_WDT_TIMER_CONTROL) | INGENIC_WDT_CLOCK_CLRZ , drvdata->base + INGENIC_REG_WDT_TIMER_CONTROL);
+@@ -261,7 +292,11 @@ static int ingenic_wdt_probe(struct platform_device *pdev)
+ 		goto err_out;
+ 	}
+ 
++#ifdef CONFIG_SOC_X1000
++	drvdata->wdt_clk = devm_clk_get(&pdev->dev, "rtc_ext");
++#else
+ 	drvdata->wdt_clk = devm_clk_get(&pdev->dev, "mux_wdt");
++#endif
+ 
+ 	if (IS_ERR(drvdata->wdt_clk)) {
+ 		dev_err(&pdev->dev, "cannot find WDT clock\n");
+@@ -294,8 +329,10 @@ static int ingenic_wdt_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		dev_err(&pdev->dev, "cannot register restart handler\n");
+ 
++#ifndef CONFIG_SOC_X1000
+ 	writel(INGENIC_WDT_TIMER_MASK,drvdata->base + INGENIC_REG_WDT_TIMER_MASK_SET);
+ 	writel(INGENIC_WDT_TIMER_FLAG,drvdata->base + INGENIC_REG_WDT_TIMER_FLAG_CLR);
++#endif
+ #if IRQ_SWITCH
+ 	ret = request_irq(drvdata->irq,ingenic_wdt_interrupt,
+ 			IRQF_SHARED | IRQF_TRIGGER_LOW,"watchdog-int",drvdata);

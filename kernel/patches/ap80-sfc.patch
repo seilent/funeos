@@ -1,0 +1,170 @@
+Subject: mtd: ingenic sfc v1: mtdparts= only, read only below 16 MiB
+
+diff --git a/drivers/mtd/devices/ingenic_sfc_v1/ingenic_sfc_nand.c b/drivers/mtd/devices/ingenic_sfc_v1/ingenic_sfc_nand.c
+index 2c37412..8fb7eb2 100644
+--- a/drivers/mtd/devices/ingenic_sfc_v1/ingenic_sfc_nand.c
++++ b/drivers/mtd/devices/ingenic_sfc_v1/ingenic_sfc_nand.c
+@@ -34,6 +34,10 @@
+ #include "spinand.h"
+ #include "ingenic_sfc_common.h"
+ #include "./nand_device/nand_common.h"
++#ifdef CONFIG_MTD_INGENIC_SFC_AP80_CLAMP
++#include <linux/sizes.h>
++#include "../../mtdcore.h"
++#endif
+ 
+ 
+ #define STATUS_SUSPND	(1<<0)
+@@ -355,7 +359,12 @@ static int ingenic_sfcnand_block_isbab(struct mtd_info *mtd, loff_t ofs)
+ static int ingenic_sfcnand_block_markbad(struct mtd_info *mtd, loff_t ofs)
+ {
+ 	struct nand_chip *chip = mtd->priv;
+-	int ret = ingenic_sfcnand_block_isbab(mtd, ofs);
++	int ret;
++#ifdef CONFIG_MTD_INGENIC_SFC_AP80_CLAMP
++	pr_warn_ratelimited("sfc_nand: markbad at 0x%llx refused\n", (unsigned long long)ofs);
++	return -EIO;
++#endif
++	ret = ingenic_sfcnand_block_isbab(mtd, ofs);
+ 	if(ret > 0) {
+ 		/* If it was bad already, return success and do nothing */
+ 			return 0;
+@@ -550,6 +559,13 @@ static int32_t __init ingenic_sfc_nand_dev_init(struct sfc_flash *flash)
+ 	int32_t ret;
+ 	/*release protect*/
+ 	uint8_t feature = 0, status = 0;
++#ifdef CONFIG_MTD_INGENIC_SFC_AP80_CLAMP
++	uint8_t a0 = 0xff, b0 = 0xff;
++
++	ingenic_sfc_nand_get_feature(flash, SPINAND_ADDR_PROTECT, &a0);
++	ingenic_sfc_nand_get_feature(flash, SPINAND_ADDR_FEATURE, &b0);
++	dev_info(flash->dev, "feature before: a0 %02x b0 %02x\n", a0, b0);
++#endif
+ 	if((ret = ingenic_sfc_nand_set_feature(flash, SPINAND_ADDR_PROTECT, feature)))
+ 		goto exit;
+ 
+@@ -569,6 +585,12 @@ static int32_t __init ingenic_sfc_nand_dev_init(struct sfc_flash *flash)
+ 	}
+ 	return 0;
+ exit:
++#ifdef CONFIG_MTD_INGENIC_SFC_AP80_CLAMP
++	a0 = b0 = 0xff;
++	ingenic_sfc_nand_get_feature(flash, SPINAND_ADDR_PROTECT, &a0);
++	ingenic_sfc_nand_get_feature(flash, SPINAND_ADDR_FEATURE, &b0);
++	dev_info(flash->dev, "feature after: a0 %02x b0 %02x, ret %d\n", a0, b0, ret);
++#endif
+ 	return ret;
+ }
+ 
+@@ -807,6 +829,67 @@ static int32_t __init ingenic_sfcnand_partition(struct sfc_flash *flash, struct
+ 	return ret;
+ }
+ 
++#ifdef CONFIG_MTD_INGENIC_SFC_AP80_CLAMP
++struct ap80_exempt {
++	const char *name;
++	const char *host;
++	u64 start, end, hole_start, hole_end;
++};
++
++static const struct ap80_exempt ap80_exempts[] = {
++	{ "kscratch", "kernel", 0x700000, 0x900000, 0, 0 },
++	{ "logopix", "logo", 0x80000, 0x300000, 0x2c0000, 0x2e0000 },
++};
++
++static bool __init ap80_exempt_ok(struct mtd_partition *parts, int n, int i)
++{
++	const struct ap80_exempt *x = NULL;
++	u64 s = parts[i].offset, e = parts[i].offset + parts[i].size;
++	int j;
++
++	for (j = 0; j < ARRAY_SIZE(ap80_exempts); j++)
++		if (!strcmp(parts[i].name, ap80_exempts[j].name))
++			x = &ap80_exempts[j];
++	if (!x || s < x->start || e > x->end || (s < x->hole_end && e > x->hole_start))
++		return false;
++	for (j = 0; j < n; j++) {
++		if (j == i || !strcmp(parts[j].name, x->host) || !(parts[j].mask_flags & MTD_WRITEABLE))
++			continue;
++		if (s < parts[j].offset + parts[j].size && e > parts[j].offset)
++			return false;
++	}
++	return true;
++}
++
++static int __init ap80_sfcnand_register(struct sfc_flash *flash)
++{
++	const char * const types[] = {"cmdlinepart", NULL};
++	struct mtd_partition *parts = NULL;
++	int i, n, ret;
++
++	n = parse_mtd_partitions(&flash->mtd, types, &parts, NULL);
++	if (n <= 0) {
++		dev_err(flash->dev, "no mtdparts= partitions (%d), no mtd registered\n", n);
++		return -EINVAL;
++	}
++	for (i = 0; i < n; i++)
++		if (parts[i].offset < SZ_16M && strcmp(parts[i].name, "kscratch") && strcmp(parts[i].name, "logopix"))
++			parts[i].mask_flags |= MTD_WRITEABLE;
++	for (i = 0; i < n; i++) {
++		if (parts[i].offset < SZ_16M && !(parts[i].mask_flags & MTD_WRITEABLE) && !ap80_exempt_ok(parts, n, i)) {
++			parts[i].mask_flags |= MTD_WRITEABLE;
++			dev_err(flash->dev, "%s outside its window or over a read only partition, read only\n", parts[i].name);
++		}
++		dev_info(flash->dev, "part %d %s 0x%08llx 0x%08llx %s\n", i, parts[i].name,
++			 (unsigned long long)parts[i].offset, (unsigned long long)parts[i].size,
++			 parts[i].mask_flags & MTD_WRITEABLE ? "ro" : "rw");
++	}
++	ret = add_mtd_partitions(&flash->mtd, parts, n);
++	kfree(parts);
++	return ret;
++}
++#endif
++
+ int ingenic_sfcnand_register(struct ingenic_sfcnand_device *flash) {
+ 	list_add_tail(&flash->list, &nand_list);
+ 	return 0;
+@@ -883,6 +966,9 @@ static int __init ingenic_sfcnand_probe(struct platform_device *pdev)
+ 	flash->mtd.oobsize = nand_info->param.oobsize;
+ 	flash->mtd.writebufsize = flash->mtd.writesize;
+ 	flash->mtd.bitflip_threshold = flash->mtd.ecc_strength = nand_info->param.ecc_max - 1;
++#ifdef CONFIG_MTD_INGENIC_SFC_AP80_CLAMP
++	flash->mtd.bitflip_threshold = flash->mtd.ecc_strength = 2;
++#endif
+ 
+ 	chip->select_chip = NULL;
+ 	chip->badblockbits = 8;
+@@ -933,6 +1019,13 @@ static int __init ingenic_sfcnand_probe(struct platform_device *pdev)
+ 		goto free_all;
+ 	}
+ 
++#ifdef CONFIG_MTD_INGENIC_SFC_AP80_CLAMP
++	if ((ret = ap80_sfcnand_register(flash))) {
++		ret = -ENODEV;
++		goto free_all;
++	}
++	return 0;
++#endif
+ 	if((ret = ingenic_sfcnand_partition(flash, board_info))) {
+ 		if(ret == -EINVAL)
+ 		    return 0;
+diff --git a/module_drivers/drivers/mtd/devices/Kconfig b/module_drivers/drivers/mtd/devices/Kconfig
+index a45e8b0..dab764e 100644
+--- a/module_drivers/drivers/mtd/devices/Kconfig
++++ b/module_drivers/drivers/mtd/devices/Kconfig
+@@ -41,6 +41,15 @@ config MTD_INGENIC_SFC_NANDFLASH
+ 
+ endchoice
+ 
++config MTD_INGENIC_SFC_AP80_CLAMP
++	bool "AP80 partitions: mtdparts= only, read only below 16 MiB"
++	default n
++	depends on MTD_INGENIC_SFC_V1 && MTD_INGENIC_SFC_NANDFLASH && MTD_CMDLINE_PARTS
++	help
++		Partitions come only from mtdparts= on the command line; with none the probe
++		registers no mtd. Every partition that starts below 0x1000000, except ones
++		named kscratch and logopix, is read only. Marking a block bad fails.
++
+ config FLASH_RESERVED_PART
+ 	bool "ingenic flash reserved partitions support."
+ 	default n

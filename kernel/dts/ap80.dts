@@ -1,0 +1,143 @@
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/clock/ingenic-x1000.h>
+#include "x1000.dtsi"
+
+/ {
+	model = "hidizs-ap80";
+
+	memory {
+		device_type = "memory";
+		reg = <0x00000000 0x4000000>;
+	};
+
+	extclk: extclk {
+		clock-frequency = <24000000>;
+	};
+
+	apb {
+		watchdog: watchdog@0x10002000 {
+			compatible = "ingenic,watchdog";
+			reg = <0x10002000 0x40>;
+			interrupt-parent = <&intc>;
+			interrupts = <IRQ_TCU0>;
+			status = "okay";
+		};
+	};
+};
+
+&tcu {
+	clocks = <&clock CLK_GATE_TCU>;
+};
+
+&channel16 {
+	status = "disabled";
+};
+
+&rtc {
+	status = "disabled";
+};
+
+&efuse {
+	status = "disabled";
+};
+
+&uart2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart2_pc>;
+	status = "okay";
+};
+
+&sfc {
+	status = "okay";
+	ingenic,sfc-max-frequency = <100000000>;
+	ingenic,use_board_info = /bits/ 8 <0>;
+};
+
+&msc0 {
+	status = "okay";
+	pinctrl-names = "default";
+	pinctrl-0 = <&msc0_4bit_pa>;
+	cap-sd-highspeed;
+	cap-mmc-highspeed;
+	max-frequency = <42857142>;
+	bus-width = <4>;
+	voltage-ranges = <3300 3400>;
+	ingenic,sdio_clk = <0>;
+	ingenic,wp-gpios = <0>;
+	ingenic,rst-gpios = <0>;
+	ingenic,removal-dontcare;
+};
+
+&msc1 {
+	status = "disabled";
+};
+
+&i2c0 {
+	status = "okay";
+	clock-frequency = <400000>;
+	timeout = <1000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c0_pb>;
+};
+
+&i2c1 {
+	status = "okay";
+	clock-frequency = <400000>;
+	timeout = <1000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c1_pc>;
+};
+
+&i2c2 {
+	status = "okay";
+	clock-frequency = <400000>;
+	timeout = <1000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c2_pd>;
+};
+
+&otg {
+	status = "disabled";
+};
+
+&otg_new_phy {
+	status = "okay";
+	ingenic,vbus-dete-gpio = <&gpa 17 GPIO_ACTIVE_HIGH INGENIC_GPIO_NOBIAS>;
+};
+
+&otg_new {
+	status = "okay";
+	clocks = <&clock CLK_GATE_OTG>;
+	clock-names = "gate_otg";
+	g-rx-fifo-size = <541>;
+	g-np-tx-fifo-size = <256>;
+	g-tx-fifo-size = <256 256 256 256 256 256 256 256>;
+	dr_mode = "peripheral";
+};
+
+&aic {
+	status = "disabled";
+};
+
+&lcd {
+	status = "disabled";
+};
+
+&cim {
+	status = "disabled";
+};
+
+&dmic {
+	status = "disabled";
+};
+
+&pcm {
+	status = "disabled";
+};
+
+&mac {
+	status = "disabled";
+};

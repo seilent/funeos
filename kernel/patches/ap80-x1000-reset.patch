@@ -1,0 +1,141 @@
+Subject: mips: x1000: /proc/jz/reset/reset and the recovery signature
+
+diff --git a/arch/mips/xburst/Kconfig b/arch/mips/xburst/Kconfig
+index 46cc5c6..c0c45eb 100644
+--- a/arch/mips/xburst/Kconfig
++++ b/arch/mips/xburst/Kconfig
+@@ -163,6 +163,10 @@ config XBURST_MXUV2
+ 	bool
+ 	default n
+ 
++config AP80_RESET
++	bool "AP80 /proc/jz/reset/reset and the recovery reboot signature"
++	depends on SOC_X1000
++
+ config AP80_HEAD_WDT_SECS
+ 	int "Watchdog timeout armed by the xImage head, in seconds (0 off)"
+ 	depends on SOC_X1000
+diff --git a/arch/mips/xburst/soc-x1000/Makefile b/arch/mips/xburst/soc-x1000/Makefile
+index 8c697a9..86773dd 100644
+--- a/arch/mips/xburst/soc-x1000/Makefile
++++ b/arch/mips/xburst/soc-x1000/Makefile
+@@ -4,3 +4,4 @@ obj-y += regs_save_restore.o
+ obj-$(CONFIG_EARLY_PRINTK) += early_printk.o
+ obj-$(CONFIG_PM) += pm.o
+ obj-$(CONFIG_PM) += wakeup_src_show.o
++obj-$(CONFIG_AP80_RESET) += reset.o
+diff --git a/arch/mips/xburst/soc-x1000/reset.c b/arch/mips/xburst/soc-x1000/reset.c
+new file mode 100644
+index 0000000..92b2dc2
+--- /dev/null
++++ b/arch/mips/xburst/soc-x1000/reset.c
+@@ -0,0 +1,109 @@
++#include <linux/kernel.h>
++#include <linux/init.h>
++#include <linux/module.h>
++#include <linux/io.h>
++#include <linux/reboot.h>
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
++#include <linux/string.h>
++#include <linux/uaccess.h>
++#include <soc/base.h>
++#include <soc/cpm.h>
++#include <ingenic_proc.h>
++
++#define AP80_SIGN_RECOVERY	0x1a1a
++#define AP80_SIGN_UNLOCK	0x5a5a
++#define AP80_SIGN_LOCK		0xa5a5
++#define AP80_SIGN_TRIES		10
++
++static void __iomem *ap80_cpm = (void __iomem *)CKSEG1ADDR(CPM_IOBASE);
++static DEFINE_SPINLOCK(ap80_sign_lock);
++
++static int ap80_sign_write(u32 sign)
++{
++	unsigned long flags;
++	u32 v;
++	int i;
++
++	spin_lock_irqsave(&ap80_sign_lock, flags);
++	for (i = 0; i < AP80_SIGN_TRIES; i++) {
++		v = (readl(ap80_cpm + CPM_CPPSR) & ~0xffff) | sign;
++		writel(AP80_SIGN_UNLOCK, ap80_cpm + CPM_CPSPPR);
++		writel(v, ap80_cpm + CPM_CPPSR);
++		writel(AP80_SIGN_LOCK, ap80_cpm + CPM_CPSPPR);
++		if ((readl(ap80_cpm + CPM_CPPSR) & 0xffff) == sign)
++			break;
++	}
++	spin_unlock_irqrestore(&ap80_sign_lock, flags);
++	if (i == AP80_SIGN_TRIES) {
++		pr_err("ap80 reset: signature 0x%04x did not stick, CPPSR 0x%08x\n", sign,
++		       readl(ap80_cpm + CPM_CPPSR));
++		return -EIO;
++	}
++	pr_info("ap80 reset: signature 0x%04x\n", sign);
++	return 0;
++}
++
++static int ap80_reboot_notify(struct notifier_block *nb, unsigned long code, void *cmd)
++{
++	if (code == SYS_RESTART && cmd && !strcmp(cmd, "recovery"))
++		ap80_sign_write(AP80_SIGN_RECOVERY);
++	return NOTIFY_DONE;
++}
++
++static struct notifier_block ap80_reboot_nb = {
++	.notifier_call = ap80_reboot_notify,
++};
++
++static int ap80_reset_show(struct seq_file *m, void *v)
++{
++	seq_printf(m, "recovery\tclear\n");
++	return 0;
++}
++
++static int ap80_reset_open(struct inode *inode, struct file *file)
++{
++	return single_open(file, ap80_reset_show, NULL);
++}
++
++static ssize_t ap80_reset_write(struct file *file, const char __user *ubuf, size_t len, loff_t *off)
++{
++	char buf[16];
++	size_t n = min(len, sizeof(buf) - 1);
++	int ret;
++
++	if (copy_from_user(buf, ubuf, n))
++		return -EFAULT;
++	buf[n] = 0;
++	strim(buf);
++	if (!strcmp(buf, "recovery"))
++		ret = ap80_sign_write(AP80_SIGN_RECOVERY);
++	else if (!strcmp(buf, "clear"))
++		ret = ap80_sign_write(0);
++	else
++		ret = -EINVAL;
++	return ret ? ret : len;
++}
++
++static const struct file_operations ap80_reset_fops = {
++	.owner = THIS_MODULE,
++	.open = ap80_reset_open,
++	.read = seq_read,
++	.llseek = seq_lseek,
++	.release = single_release,
++	.write = ap80_reset_write,
++};
++
++static int __init ap80_reset_init(void)
++{
++	struct proc_dir_entry *d;
++
++	register_reboot_notifier(&ap80_reboot_nb);
++	d = jz_proc_mkdir("reset");
++	if (!d || !proc_create("reset", 0644, d, &ap80_reset_fops)) {
++		pr_err("ap80 reset: no /proc/jz/reset/reset\n");
++		return -ENOMEM;
++	}
++	return 0;
++}
++module_init(ap80_reset_init);

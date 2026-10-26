@@ -1,9 +1,10 @@
 # Third Party Components
 
 funeOS's own code is GPL-3.0-or-later with the additional permission in [LICENSE](LICENSE). The `player` image and
-its binaries contain the components below, taken from the link maps of `funeos`, `bluetoothd`, `bluealsad` and
-`umtprd`. Each release attaches the source asset named in the tables; `player/build.sh`, `player/audio/build.sh`,
-`player/bt/build.sh` and `player/mtp/build.sh` fetch the same files and check them by sha256. The image carries the license text of each
+its binaries contain the components below, taken from the link maps of `funeos`, `funeos-fbmsg`, `funeos-fatck`,
+`funeos-syncfs`, `funeos-fwsig`, `bluetoothd`, `bluealsad` and `umtprd`. Each release attaches the source asset named
+in the tables; `player/build.sh`, `player/audio/build.sh`, `player/bt/build.sh`, `player/mtp/build.sh`,
+`kernel/fetch.sh` and `build/cacerts.sh` fetch the same files and check them by sha256. The image carries the license text of each
 component in `/usr/share/doc/funeos/licenses/`, copied from these sources.
 
 ## funeos (`/usr/bin/funeos`)
@@ -11,7 +12,7 @@ component in `/usr/share/doc/funeos/licenses/`, copied from these sources.
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
 | libmad | 0.15.1b with Debian 0.15.1b-11 `md_size.diff` and `length-check.patch` | GPL-2.0-or-later | https://deb.debian.org/debian/pool/main/libm/libmad/ | `libmad-0.15.1b.tar.gz` (Debian `libmad_0.15.1b.orig.tar.gz`), `libmad_0.15.1b-11.debian.tar.xz` |
-| libdemac (Rockbox) | `a6b7321d`, `entropy.c` patched by `player/audio/build.sh` | GPL-2.0-or-later | https://github.com/Rockbox/rockbox/tree/a6b7321d9f8b2ec4d4b810391d5eb377b25d850d/lib/rbcodec/codecs/demac/libdemac | `libdemac-a6b7321d.tar.gz` (the 20 files `player/audio/build.sh` pins) |
+| libdemac (Rockbox) | `a6b7321d`, `entropy.c` patched by `player/audio/build.sh` | GPL-2.0-or-later | https://github.com/Rockbox/rockbox/tree/a6b7321d9f8b2ec4d4b810391d5eb377b25d850d/lib/rbcodec/codecs/demac/libdemac | `libdemac-a6b7321d.tar.gz` (the 21 files `player/audio/build.sh` pins) |
 | FDK AAC | 2.0.3 | Software License for The Fraunhofer FDK AAC Codec Library for Android | https://github.com/mstorsjo/fdk-aac | `fdk-aac-2.0.3.tar.gz` |
 | ALAC | `c38887c5`, `ALACDecoder.cpp` patched by `player/audio/build.sh` | Apache-2.0 | https://github.com/macosforge/alac | `alac-c38887c5c5e64a4b31108733bd79ca9b2496d987.tar.gz` |
 | libogg | 1.3.5 | BSD-3-Clause | https://xiph.org/ogg/ | `libogg-1.3.5.tar.gz` |
@@ -26,7 +27,7 @@ component in `/usr/share/doc/funeos/licenses/`, copied from these sources.
 | stb_truetype | `6e9f34d5` | MIT or Unlicense | https://github.com/nothings/stb | `stb_truetype.h` |
 | bs2b filter (ported) | 3.1.0 | MIT | https://sourceforge.net/projects/bs2b/ | `libbs2b-3.1.0.tar.gz` |
 | libdbus | 1.16.2 | AFL-2.1 or GPL-2.0-or-later | https://dbus.freedesktop.org/ | `dbus-1.16.2.tar.xz` |
-| Mbed TLS (TempoTec V1) | 3.6.7, config `player/net/funeos_net_mbedtls.h` | Apache-2.0 or GPL-2.0-or-later, used under Apache-2.0 | https://github.com/Mbed-TLS/mbedtls | `mbedtls-3.6.7.tar.bz2` |
+| Mbed TLS | 3.6.7, config `player/net/funeos_net_mbedtls.h` (TempoTec V1), `player/sig/mbedtls_sig_config.h` (HiBy R1, Hidizs AP80) | Apache-2.0 or GPL-2.0-or-later, used under Apache-2.0 | https://github.com/Mbed-TLS/mbedtls | `mbedtls-3.6.7.tar.bz2` |
 | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | libstdc++, libgcc, libgcc_eh | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached (the exception covers the linked runtime) |
 
@@ -62,7 +63,7 @@ component in `/usr/share/doc/funeos/licenses/`, copied from these sources.
 `player/bt/build.sh source DIR` writes the three LDAC tarballs (`git archive`, `gzip -n`), copies the other source
 assets of `bluetoothd` and `bluealsad` and prints their sha256.
 
-## umtprd (`/usr/bin/umtprd`, TempoTec V1)
+## umtprd (`/usr/bin/umtprd`, TempoTec V1 and HiBy R1)
 
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
@@ -176,7 +177,7 @@ License texts in `/usr/share/doc/funeos/licenses/`:
 | `libldac.txt`, `libldac-notice.txt` | libldac `LICENSE` (Apache-2.0), `NOTICE` |
 | `libldac-dec.txt`, `libldac-dec-notice.txt` | external_libldac `LICENSE` (Apache-2.0), `NOTICE` |
 | `umtprd.txt` | uMTP-Responder `LICENSE` (GPL-3.0) |
-| `mbedtls.txt` | Mbed TLS `LICENSE` (Apache-2.0, V1) |
+| `mbedtls.txt` | Mbed TLS `LICENSE` (Apache-2.0) |
 | `ca-certificates.txt` | the MPL-2.0 text (https://www.mozilla.org/media/MPL/2.0/index.txt, V1) |
 
 ## Patents
@@ -187,8 +188,8 @@ license where AAC patents apply.
 ## Known License Conflicts
 
 The release ships as built:
-- The `.upt` carries the Hidizs AP80's stock HiBy OS kernel unchanged and the part of its rootfs a funeOS boot runs, the
-  fonts `default.otf` and `Korean.ttf` included.
+- The AP80 image keeps HiBy's stock 3.10 kernel and rootfs (the part a funeOS boot runs, the fonts `default.otf` and
+  `Korean.ttf` included); their source comes from HiBy.
 - The TempoTec V1 `.upt` carries a kernel built here from the Ingenic SDK, or with `FUNEOS_V1_KERNEL=stock` the stock
   kernel unchanged. Either way it loads the stock binary modules in `/module_driver` (`license=GPL` in their modinfo, no
   source published) and the part of the stock rootfs a funeOS boot runs; an image with the `audio-core` set (the

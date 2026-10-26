@@ -43,11 +43,6 @@ if [[ $asan == 1 ]]; then
         "UBSAN_OPTIONS=${UBSAN_OPTIONS:-halt_on_error=1:print_stacktrace=1:suppressions=$here/audio/tests/ubsan.supp}"
         "FUNEOS_SVC_DEMO=$out/host/funeos-svcdemo")
 fi
-mkdir -p "$out/tmp"
-exec 9> "$out/.lock"
-flock -n 9 || { echo "build.sh: waiting for the other build in $out" >&2; flock 9; }
-export TMPDIR=$out/tmp
-
 tc_name=mips32el--musl--stable-2026.08-1
 tc_url=https://toolchains.bootlin.com/downloads/releases/toolchains/mips32el/tarballs/${tc_name}.tar.xz
 tc_sha=e8517d51ba86699d5efaac62fc50fd9267dbdbc8b2cd3eb5b658db3582286778
@@ -59,6 +54,8 @@ ofl_url=https://raw.githubusercontent.com/microsoft/Selawik/89362e84731d1f5777fa
 ofl_sha=77b7c2506d4efb22e09c8ccf10159f4956eab3ef7c007fef95de136bcf45300c
 musl_url="https://git.musl-libc.org/cgit/musl/plain/COPYRIGHT?h=v1.2.6"
 musl_sha=b870108ec5e7790e9f9919064f1b9421d62d5f9b0e6c230c6adf7ea2da62e97b
+musl_src_url=https://musl.libc.org/releases/musl-1.2.6.tar.gz
+musl_src_sha=d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a
 jpeg_ver=2.1.5.1
 jpeg_url=https://github.com/libjpeg-turbo/libjpeg-turbo/archive/refs/tags/${jpeg_ver}.tar.gz
 jpeg_sha=61846251941e5791005fb7face196eec24541fce04f12570c308557529e92c75
@@ -114,6 +111,16 @@ unpack() {
         mv "$dir.part" "$dir"
     fi
 }
+
+if [[ $what == source ]]; then
+    mkdir -p "$cache"
+    fetch "$musl_src_url" "$cache/musl-1.2.6.tar.gz" "$musl_src_sha"
+    exit 0
+fi
+mkdir -p "$out/tmp"
+exec 9> "$out/.lock"
+flock -n 9 || { echo "build.sh: waiting for the other build in $out" >&2; flock 9; }
+export TMPDIR=$out/tmp
 
 jpeg_config() {
     sed -e "s/@JPEG_LIB_VERSION@/62/" -e "s/@VERSION@/$jpeg_ver/" -e "s/@LIBJPEG_TURBO_VERSION_NUMBER@/2001005/" \
@@ -1059,5 +1066,5 @@ case $what in
         wait "$tests_pid"
         wait "$mips_pid"
         ;;
-    *) echo "usage: build.sh [all|host|mips|test|shots|shotenv]" >&2; exit 2 ;;
+    *) echo "usage: build.sh [all|host|mips|test|shots|shotenv|source]" >&2; exit 2 ;;
 esac

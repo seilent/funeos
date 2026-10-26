@@ -6,12 +6,19 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 work=${FUNEOS_WORK:-$repo/work}
 images=${FUNEOS_A105_IMAGES:-$work/out/a105}
 bimg=$images/slot-b/boot_b.img
+upt=${FUNEOS_A105_UPT:-$(dirname "$images")/a105.upt}
 stock=${FUNEOS_A105_STOCK:-$work/nw-a105/ota/img000}
 stock_table=${FUNEOS_A105_STOCK_TABLE:-$repo/build/a105/stock.txt}
 backup=${FUNEOS_A105_BACKUP:-$work/nw-a105/backup}
 fb_bin=${FUNEOS_FASTBOOT:-fastboot}
 adb_bin=${FUNEOS_ADB:-adb}
 wait_s=${FUNEOS_A105_WAIT:-180}
+card_s=${FUNEOS_A105_CARD_WAIT:-270}
+card_run="/tmp/funeos/funeos.fatck /tmp/funeos/funeos.fatfix /tmp/funeos/funeos.mkfs /tmp/funeos/funeos.sdrel"
+card_dev='for b in /sys/block/mmcblk*; do case $(readlink $b) in */30b50000.mmc/*) echo dev; break ;; esac; done'
+card_ready="grep -q ' /mnt/sd_0 [^ ]* rw,' /proc/mounts && ! ls $card_run 2> /dev/null | grep -q . && echo card"
+card_state="grep -q ' /mnt/sd_0 [^ ]* rw,' /proc/mounts && echo rw; grep -q ' /mnt/sd_0 [^ ]* ro,' /proc/mounts && echo ro; for f in $card_run; do [ -e \$f ] && echo \${f##*.}; done"
+card_left=
 poll=${FUNEOS_A105_POLL:-1}
 flash_s=${FUNEOS_A105_FLASH_TIMEOUT:-900}
 run_s=${FUNEOS_A105_RUN_TIMEOUT:-30}
@@ -33,17 +40,25 @@ again=0
 bootb_proof=
 bootb_back=
 bootb_src=
+dev=0
+keep_dev=0
+misc_zero=
+img_seq=
+misc_find="for u in /sys/class/block/mmcblk2p*/uevent; do grep -qx PARTNAME=misc \$u && d=\${u%/uevent}; done"
 declare -A isum
 
 usage() {
     cat >&2 <<EOF
-usage: build/a105/install.sh -s <serial> [--dry-run] [--boot-b <proof>]                  install funeOS to slot a
+usage: build/a105/install.sh -s <serial> [--dry-run] [--boot-b <proof> [--dev]] [--keep-dev-boot-b]   install funeOS to slot a
        build/a105/install.sh -s <serial> [--dry-run] --way-back [--boot-b-back <img>]   set slot b (stock) active
        build/a105/install.sh -s <serial> [--dry-run] --unsplit <gpt>                    one userdata again from the saved primary
        build/a105/install.sh -s <serial> [--dry-run] --restore [--boot-b-back <img>]    slot a from the backup
+       build/a105/install.sh -s <serial> [--dry-run] --push-upt                         a105.upt to the card and /data again
        build/a105/install.sh -s <serial> --unlock                      print the unlock steps
 <serial> is the stock serial (fastboot devices) or the funeOS one (fune_a105_<last 4>, adb devices; funeos_a105_<last 4>
 on older images).
+--dev takes a seq 0 (dev) boot_b.img for --boot-b. --keep-dev-boot-b installs a release image with a dev boot_b on
+the unit (its update engine accepts test signed updates).
 EOF
     exit 2
 }
@@ -230,6 +245,8 @@ flash() {
         *) die "flash $p refused, $mode writes only ${allow[*]}" ;;
     esac
     [[ $p != userdata || $f == "${zero_head:-}" ]] || die "flash userdata refused, only the $head_bytes byte zero head"
+    [[ $p != misc || ($f == "$misc_zero" && $(stat -c %s "$f") == 512 && -z $(tr -d '\0' < "$f" | head -c 1)) ]] ||
+        die "flash misc refused, only the 512 zero bytes of sector 0"
     [[ -f $f ]] || die "no $f"
     show "$fb_bin -s $serial flash $p $f"
     ((dry)) && return 0
@@ -243,6 +260,15 @@ flash() {
 
 bootb_name() {
     awk -v s="$1" -v m="${2:-}" '$2 == "bootb" && $3 == s && (m == "" || $1 == m) {print $4; f = 1; exit} END {exit !f}' "$stock_table"
+}
+
+load_key() {
+    local mode
+    [[ -f $superkey ]] || die "no $superkey: $1 on stock needs the APatch superkey"
+    mode=$(stat -c %a "$superkey")
+    (((8#$mode & 8#077) == 0)) || die "$superkey is mode $mode, other users can read it: chmod 600 it"
+    key=$(< "$superkey")
+    [[ $key =~ ^[A-Za-z0-9]+$ ]] || die "$superkey holds characters other than letters and digits"
 }
 
 pull_bootb() {
@@ -265,12 +291,8 @@ pull_bootb() {
     else
         show "$adb_bin -s $serial exec-out /data/local/tmp/kpatch <superkey> su -c <dd of the boot_b partition>"
         ((dry)) && return 0
-        local key mode
-        [[ -f $superkey ]] || die "no $superkey: reading boot_b on stock needs the APatch superkey"
-        mode=$(stat -c %a "$superkey")
-        (((8#$mode & 8#077) == 0)) || die "$superkey is mode $mode, other users can read it: chmod 600 it"
-        key=$(< "$superkey")
-        [[ $key =~ ^[A-Za-z0-9]+$ ]] || die "$superkey holds characters other than letters and digits"
+        local key
+        load_key "reading boot_b"
         timeout "$flash_s" "$adb_bin" -s "$serial" exec-out \
             "/data/local/tmp/kpatch $key su -c '${find/PFX//dev/block/}'" > "$2" || die "reading boot_b over adb failed"
     fi
@@ -380,11 +402,26 @@ EOF
 }
 
 enter() {
-    local at=$1
+    local at=$1 key
     case $at in
         stock)
-            show "$adb_bin -s $serial reboot bootloader"
-            ((dry)) || timeout $((2 * run_s)) "$adb_bin" -s "$serial" reboot bootloader || true
+            if [[ ${2:-} == clear && -f $superkey ]]; then
+                show "$adb_bin -s $serial shell /data/local/tmp/kpatch <superkey> su -c <dd of zeros to misc sector 0, then reboot bootloader>"
+                if ((!dry)); then
+                    load_key "clearing misc"
+                    if ash "$serial" "/data/local/tmp/kpatch $key su -c '$misc_find; dd if=/dev/zero of=/dev/block/\${d##*/} bs=512 count=1 conv=notrunc 2> /dev/null && sync && echo cleared && { (sleep 1; reboot bootloader) > /dev/null 2>&1 & }'" |
+                        grep -qx cleared; then
+                        say "misc sector 0 cleared, reboot to fastboot"
+                    else
+                        say "warning: kpatch su did not clear misc sector 0, the fastboot flash of misc zeroes it"
+                        timeout $((2 * run_s)) "$adb_bin" -s "$serial" reboot bootloader || true
+                    fi
+                fi
+            else
+                [[ ${2:-} != clear ]] || say "warning: no $superkey, misc sector 0 is zeroed by the fastboot flash of misc only"
+                show "$adb_bin -s $serial reboot bootloader"
+                ((dry)) || timeout $((2 * run_s)) "$adb_bin" -s "$serial" reboot bootloader || true
+            fi
             ;;
         funeos)
             show "$adb_bin -s $fserial shell funeos-abrefill bootloader && reboot"
@@ -434,6 +471,62 @@ if s[:4] != b"hsqs" or struct.unpack_from("<H", s, 20)[0] != 1:
     sys.exit("system.img: not squashfs gzip")
 print(flags)
 EOF
+}
+
+rd_seq() {
+    python3 - "$1" <<'EOF'
+import gzip, struct, sys
+d = open(sys.argv[1], "rb").read()
+if d[:8] != b"ANDROID!":
+    sys.exit("not a boot image")
+ksz, rsz, page = struct.unpack_from("<I", d, 8)[0], struct.unpack_from("<I", d, 16)[0], struct.unpack_from("<I", d, 36)[0]
+at = page + -(-ksz // page) * page
+try:
+    blob = gzip.decompress(d[at:at + rsz])
+except OSError:
+    print("none")
+    sys.exit(0)
+at = 0
+while blob[at:at + 6] == b"070701":
+    v = [int(blob[at + 6 + 8 * i:at + 14 + 8 * i], 16) for i in range(13)]
+    at += 110
+    name = blob[at:at + v[11] - 1].decode(errors="replace")
+    at += v[11] + (-(110 + v[11]) % 4)
+    data = blob[at:at + v[6]]
+    at += v[6] + (-v[6] % 4)
+    if name == "TRAILER!!!":
+        break
+    if name == "etc/funeos/seq":
+        t = data.decode(errors="replace").strip()
+        print(t if t.isdigit() else "none")
+        sys.exit(0)
+print("none")
+EOF
+}
+
+check_upt() {
+    [[ -f $upt ]] || die "no $upt, run build/a105/fw.sh all"
+    img_seq=$(python3 - "$upt" "$images" <<'EOF'
+import hashlib, os, struct, sys, zlib
+upt, images = sys.argv[1:3]
+d = open(upt, "rb").read(4096)
+if len(d) != 4096 or d[:8] != b"FNA105U1":
+    sys.exit(f"{upt}: not an a105 container")
+ver, count, seq = struct.unpack_from("<IIQ", d, 8)
+if ver != 1 or count != 4 or struct.unpack_from("<I", d, 4092)[0] != zlib.crc32(d[:4092]):
+    sys.exit(f"{upt}: version {ver}, {count} entries or a bad header crc")
+with open(upt, "rb") as f:
+    for i, n in enumerate(["system", "dtbo", "vbmeta", "boot"]):
+        e, off, size, sha = struct.unpack_from("<16sQQ32s", d, 24 + 64 * i)
+        img = open(os.path.join(images, n + ".img"), "rb").read()
+        f.seek(off)
+        if e.rstrip(b"\0").decode() != n or size != len(img) or hashlib.sha256(img).digest() != sha or f.read(size) != img:
+            sys.exit(f"{upt}: entry {n} is not {n}.img")
+print(seq)
+EOF
+) || die "$upt refused, nothing flashed"
+    [[ -f $upt.sig ]] || die "no $upt.sig"
+    say "$upt seq $img_seq, entries equal to system.img, dtbo.img, vbmeta.img, boot.img"
 }
 
 check_images() {
@@ -494,10 +587,121 @@ fits() {
     ((n <= part_bytes[$p])) || die "$f is $n bytes, $p holds ${part_bytes[$p]}"
 }
 
+misc_before() {
+    local key
+    if [[ $1 == funeos ]]; then
+        show "$adb_bin -s $fserial shell funeos-abrefill show"
+        ((dry)) && return 0
+        ash "$fserial" 'funeos-abrefill show' | sed 's/^/a105-install: misc before: /' || true
+    else
+        [[ -f $superkey ]] || { say "warning: no $superkey, misc sector 0 not read"; return 0; }
+        show "$adb_bin -s $serial shell /data/local/tmp/kpatch <superkey> su -c <od of misc sector 0>"
+        ((dry)) && return 0
+        load_key "reading misc"
+        ash "$serial" "/data/local/tmp/kpatch $key su -c '$misc_find; dd if=/dev/block/\${d##*/} bs=512 count=1 2> /dev/null | od -An -tx1 | head -n 4'" |
+            sed 's/^/a105-install: misc before: /' || true
+    fi
+}
+
+release_bootb() {
+    local seq
+    [[ $img_seq != 0 ]] || return 0
+    if [[ -n $bootb_proof ]]; then
+        return 0
+    fi
+    if ((keep_dev)); then
+        say "warning: --keep-dev-boot-b: a release image with the unit's boot_b as it is; a dev slot b engine accepts test signed updates"
+        return 0
+    fi
+    pull_bootb "$1" "$tmp/bootb-seq.img"
+    ((dry)) && return 0
+    seq=$(rd_seq "$tmp/bootb-seq.img") || seq=none
+    [[ $seq =~ ^[0-9]+$ && $seq != 0 ]] ||
+        die "a release image (seq $img_seq) with boot_b's ramdisk at seq $seq: pass --boot-b <proof> with a release boot_b.img, or --keep-dev-boot-b"
+    say "boot_b ramdisk seq $seq"
+}
+
+card_mounted() {
+    local end=$((SECONDS + card_s)) st w
+    card_left=
+    [[ $(ash "$fserial" "$card_dev") == dev ]] || { card_left="no card on 30b50000.mmc"; return 1; }
+    until [[ $(ash "$fserial" "$card_ready") == card ]]; do
+        if ((SECONDS >= end)); then
+            st=$(ash "$fserial" "$card_state" | tr '\n' ' ') || st=
+            for w in $st; do
+                case $w in
+                    ro) card_left+=", a read only mount" ;;
+                    fatck) card_left+=", the FAT check running" ;;
+                    fatfix) card_left+=", a repair running" ;;
+                    mkfs) card_left+=", a format running" ;;
+                    sdrel) card_left+=", a card release running" ;;
+                esac
+            done
+            [[ " $st " == *" rw "* || " $st " == *" ro "* ]] || card_left+=", no mount on /mnt/sd_0"
+            card_left="not ready after $card_s s: ${card_left#, }"
+            return 1
+        fi
+        sleep "$poll"
+    done
+}
+
+settle() {
+    local end=$((SECONDS + wait_s)) m= dir p f sum got
+    show "$adb_bin -s $fserial shell cat /tmp/funeos/funeos.mode    wait for normal, up to $wait_s s"
+    if ((!dry)); then
+        until [[ $m == normal ]]; do
+            m=$(ash "$fserial" 'cat /tmp/funeos/funeos.mode 2> /dev/null') || m=
+            [[ $m == normal ]] && break
+            if ((SECONDS >= end)); then
+                [[ $mode == push_upt ]] && die "funeos.mode reads ${m:-nothing}, want normal; no a105.upt copied"
+                say "warning: funeos.mode reads ${m:-nothing} $wait_s s after the boot, no a105.upt copied; when funeOS is set up run: $0 -s $fserial --push-upt"
+                return 0
+            fi
+            sleep "$poll"
+        done
+    fi
+    for dir in /mnt/sd_0 /data/funeos/update; do
+        if [[ $dir == /mnt/sd_0 ]]; then
+            show "$adb_bin -s $fserial shell $card_ready    up to $card_s s while a card is on 30b50000.mmc"
+            if ((!dry)) && ! card_mounted; then
+                say "warning: the card on /mnt/sd_0: $card_left; a105.upt not copied to the card, when it is ready run: $0 -s $fserial --push-upt"
+                continue
+            fi
+        else
+            show "$adb_bin -s $fserial shell mkdir -p $dir"
+            ((dry)) || ash "$fserial" "mkdir -p $dir" > /dev/null || die "mkdir $dir failed"
+        fi
+        for p in a105.upt a105.upt.sig; do
+            f=$upt
+            [[ $p == a105.upt ]] || f=$upt.sig
+            run "$flash_s" "$adb_bin" -s "$fserial" push "$f" "$dir/$p.part" || die "push $p to $dir failed"
+            show "$adb_bin -s $fserial shell sha256sum $dir/$p.part"
+            if ((!dry)); then
+                sum=$(sha256sum < "$f" | cut -c1-64)
+                got=$(ash "$fserial" "sha256sum $dir/$p.part") || got=
+                [[ ${got%% *} == "$sum" ]] || die "$dir/$p.part reads ${got%% *}, want $sum"
+            fi
+            show "$adb_bin -s $fserial shell mv $dir/$p.part $dir/$p && sync"
+            ((dry)) || [[ $(ash "$fserial" "mv $dir/$p.part $dir/$p && sync && echo moved") == moved ]] || die "rename of $dir/$p.part failed"
+        done
+        say "a105.upt and a105.upt.sig in $dir, sha256 read back"
+    done
+}
+
+cmd_push_upt() {
+    check_images
+    check_upt
+    locate funeos > /dev/null
+    settle
+}
+
 cmd_install() {
-    local at model p c usum name proof tries funeos=0 bootb_done=0
+    local at model p c usum name proof tries funeos=0 bootb_done=0 bseq
     [[ -z $bootb_proof || -f $bootb_proof ]] || die "no $bootb_proof"
     check_images
+    check_upt
+    misc_zero=$tmp/misc-zero.img
+    head -c 512 /dev/zero > "$misc_zero"
     if [[ -n $bootb_proof ]]; then
         [[ -f $bimg ]] || die "no $bimg"
         isum[boot_b.img]=$(listed "$images/slot-b/md5.txt" boot_b.img)
@@ -507,6 +711,10 @@ cmd_install() {
         [[ $(stat -c %s "$bimg") == "$bootb_bytes" ]] || die "$bimg is not $bootb_bytes bytes"
         proof="slot b ramdisk ${isum[boot_b.img]} proven on $serial"
         grep -qx "$proof" "$bootb_proof" || die "$bootb_proof has no line '$proof', boot_b stays as it is"
+        bseq=$(rd_seq "$bimg") || bseq=none
+        [[ $bseq =~ ^[0-9]+$ ]] || die "$bimg has no etc/funeos/seq in its ramdisk"
+        [[ $bseq != 0 ]] || ((dev)) || die "$bimg is a dev boot_b (ramdisk seq 0): add --dev to write it"
+        [[ $img_seq == 0 || $bseq != 0 ]] || die "a release image (seq $img_seq) with a dev boot_b.img (seq 0)"
     fi
     zero=$tmp/vbmeta-zero.img
     head -c "${part_bytes[vbmeta_a]}" /dev/zero > "$zero"
@@ -556,8 +764,10 @@ cmd_install() {
             fi
         fi
     fi
+    release_bootb "$at"
+    misc_before "$at"
     ((dry)) && say "from funeOS: $adb_bin -s $fserial shell 'funeos-abrefill bootloader && reboot'"
-    enter "$at"
+    enter "$at" clear
     want unlocked yes
     info product
     info current-slot
@@ -589,6 +799,8 @@ cmd_install() {
     flash boot_a "$images/boot.img" "${isum[boot.img]}"
     flash system_a "$images/system.img" "${isum[system.img]}"
     flash vbmeta_a "$images/vbmeta.img" "${isum[vbmeta.img]}" written
+    allow+=(misc)
+    flash misc "$misc_zero" "$(md5 "$misc_zero")"
     activate a
     want slot-successful:b yes
     start_os funeos "Each failed boot of slot a costs a try, stock boots after 7."
@@ -601,7 +813,7 @@ cmd_install() {
         done
         say "funeOS up on slot a as $fserial, mode $(ash "$fserial" 'cat /tmp/funeos/funeos.mode 2> /dev/null' || true)"
     fi
-    [[ -n $bootb_proof ]] || return 0
+    [[ -n $bootb_proof ]] || { settle; return 0; }
     if ((!bootb_done)); then
         say "slot a booted, boot_b next"
         enter funeos
@@ -621,11 +833,13 @@ cmd_install() {
         start_os funeos "boot_b was written and not read back. The original boot_b is $bootb_src."
     fi
     pull_bootb funeos "$tmp/bootb-new.img"
-    ((dry)) && return 0
-    usum=$(md5 "$tmp/bootb-new.img")
-    [[ $usum == "${isum[boot_b.img]}" ]] ||
-        die "boot_b reads md5 $usum, want ${isum[boot_b.img]}. Write the original back: --way-back --boot-b-back $bootb_src"
-    say "boot_b reads back as boot_b.img (${isum[boot_b.img]}), the original is kept as $bootb_src"
+    if ((!dry)); then
+        usum=$(md5 "$tmp/bootb-new.img")
+        [[ $usum == "${isum[boot_b.img]}" ]] ||
+            die "boot_b reads md5 $usum, want ${isum[boot_b.img]}. Write the original back: --way-back --boot-b-back $bootb_src"
+        say "boot_b reads back as boot_b.img (${isum[boot_b.img]}), the original is kept as $bootb_src"
+    fi
+    settle
 }
 
 cmd_way_back() {
@@ -850,6 +1064,9 @@ main() {
             --unlock) mode=unlock; shift ;;
             --boot-b) bootb_proof=${2:-}; shift 2 || usage ;;
             --boot-b-back) bootb_back=${2:-}; shift 2 || usage ;;
+            --dev) dev=1; shift ;;
+            --keep-dev-boot-b) keep_dev=1; shift ;;
+            --push-upt) mode=push_upt; shift ;;
             *) usage ;;
         esac
     done
@@ -863,6 +1080,8 @@ main() {
     fnew=fune_a105_${fserial: -4} fold=funeos_a105_${fserial: -4}
     [[ $mode != unsplit || -n $gpt ]] || usage
     [[ -z $bootb_proof || $mode == install ]] || usage
+    ((!dev)) || [[ -n $bootb_proof ]] || usage
+    ((!keep_dev)) || [[ $mode == install ]] || usage
     [[ -z $bootb_back || $mode == way_back || $mode == restore ]] || usage
     if [[ -z $serial ]] && ((dry)); then
         die "a dry run takes the stock serial from $fb_bin devices, not $fserial"

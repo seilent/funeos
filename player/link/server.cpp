@@ -4,7 +4,9 @@
 #include <cstdio>
 #include <sys/epoll.h>
 #include <time.h>
+#include <unistd.h>
 
+#include "../board/board.h"
 #include "../core/clock.h"
 #include "../core/log.h"
 #include "../lib/art.h"
@@ -79,16 +81,17 @@ void LinkServer::open(int fd, const std::string& device, bool refused, int64_t n
         if (feature(proto::feature::eqSlots))
             hello_.eq_slots = app_.link_eq_slots();
     }
+    uint64_t bit = 1ull << proto::feature::phoneFiles;
+    p->phone = board::kPhoneRingKb > 0 && !pull_flag_.empty() && access(pull_flag_.c_str(), F_OK) == 0;
+    hello_.features = p->phone ? hello_.features | bit : hello_.features & ~bit;
+    hello_.phone_mime.assign(std::begin(kPhoneMime), std::end(kPhoneMime));
+    hello_.phone_max_rate = kPhoneMaxRate;
+    hello_.phone_max_bits = kPhoneMaxBits;
     p->s = std::make_unique<LinkSession>(fd, hello_, this, now);
     p->s->on_close([this](int f) { unwatch(f); });
     log_info("funeos: companion session %u from %s%s\n", p->gen, device.c_str(), refused ? ", refused" : "");
-    if (refused) {
+    if (refused)
         p->s->bye(proto::val::BYE_REASON::refused, now);
-    } else {
-        for (auto& o : peers_)
-            if (!o->refused && !o->s->closed())
-                o->s->bye(proto::val::BYE_REASON::replaced, now);
-    }
     peers_.push_back(std::move(p));
     poll(now);
 }
@@ -168,10 +171,18 @@ uint8_t LinkServer::rev_code(const LinkBody& b, bool list, bool need)
 
 void LinkServer::tick(Peer& p, int64_t now)
 {
-    p.s->hold_read(art_ && art_->push_backlog() > kLinkQueueBytes);
+    p.s->hold_read(art_ && art_->push_backlog() > kLinkQueueBytes, now);
+    bool timed = pull_.running() && p.gen == pull_gen_;
+    timespec a{}, b{};
+    if (timed)
+        clock_gettime(CLOCK_MONOTONIC, &a);
     ticking_ = &p;
     int ms = p.s->tick(now);
     ticking_ = nullptr;
+    if (timed) {
+        clock_gettime(CLOCK_MONOTONIC, &b);
+        pull_.loop_us((b.tv_sec - a.tv_sec) * 1000000 + (b.tv_nsec - a.tv_nsec) / 1000);
+    }
     watch(p);
     if (ms >= 0 && (next_at_ < 0 || now + ms < next_at_))
         next_at_ = now + ms;
@@ -289,6 +300,7 @@ void LinkServer::poll(int64_t now)
     for (auto& p : peers_) {
         if (p->s->closed())
             continue;
+        p->stage.expire(now);
         tick(*p, now);
         if (p->hello && !p->refused && p->s->open()) {
             ran_ = false;
@@ -299,6 +311,7 @@ void LinkServer::poll(int64_t now)
         }
     }
     answers(now);
+    pull_poll(now);
     for (auto it = peers_.begin(); it != peers_.end();) {
         if ((*it)->s->closed()) {
             log_info("funeos: companion session %u closed: %s\n", (*it)->gen, (*it)->s->why().c_str());
@@ -316,6 +329,11 @@ void LinkServer::poll(int64_t now)
     }
     if (art_ && connected() && (next_at_ < 0 || card_at_ + kLinkCardMs < next_at_))
         next_at_ = card_at_ + kLinkCardMs;
+    for (const auto& p : peers_) {
+        int64_t t = p->stage.until();
+        if (t >= 0 && (next_at_ < 0 || t < next_at_))
+            next_at_ = t;
+    }
     for (const auto& p : peers_)
         if (p->hello && !p->refused && p->s->open() && live_rows(*p)) {
             int64_t t = now + (60 - app_.link_wall() % 60) * 1000 + 50;
@@ -424,17 +442,10 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         return;
     ran_ = true;
     namespace m = proto::msg;
-    if (c.type == m::HELLO) {
-        p->hello = true;
-        sent_at_ = -1;
-        log_info("funeos: companion session %u hello, app %s\n", p->gen, c.body.str("appVersion").c_str());
-        bool dev = p->device == kLinkDevDevice;
-        if (!p->refused && (dev ? app_.prefs().companion : !app_.link_hello(p->device, now))) {
-            p->refused = true;
-            p->s->bye(proto::val::BYE_REASON::refused, now);
-        }
-        return;
-    }
+    if (c.type == m::HELLO)
+        return hello_peer(*p, c, now);
+    if (c.type == m::PHONE_LIST)
+        return phone_list(*p, c, now);
     if (c.type == m::SET || c.type == m::DRAFT || c.type == m::EQ_SET || c.type == m::EQ_PRESET) {
         settings_command(*p, c, now);
         return;
@@ -469,6 +480,156 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         fail_card(*p, c, now);
     else
         p->s->fail(c, r.code, r.text ? r.text : r.code == proto::err::badValue ? "bad value" : "refused", now);
+}
+
+void LinkServer::hello_peer(Peer& p, const LinkCommand& c, int64_t now)
+{
+    namespace br = proto::val::BYE_REASON;
+    p.hello = true;
+    sent_at_ = -1;
+    log_info("funeos: companion session %u hello, app %s\n", p.gen, c.body.str("appVersion").c_str());
+    bool dev = p.device == kLinkDevDevice;
+    if (!p.refused && (dev ? app_.prefs().companion : !app_.link_hello(p.device, now))) {
+        p.refused = true;
+        p.s->bye(br::refused, now);
+    }
+    if (p.refused)
+        return;
+    std::string owner = stream_owner_ ? stream_owner_() : std::string();
+    bool held = false;
+    for (auto& o : peers_)
+        held |= !owner.empty() && p.device != owner && o.get() != &p && o->device == owner && o->hello &&
+                !o->refused && o->s->open();
+    if (held) {
+        p.refused = true;
+        printf("funeos: companion session %u refused, streaming from %s\n", p.gen, owner.c_str());
+        p.s->bye(p.s->app_bit(proto::feature::phoneFiles) ? br::streaming : br::refused, now);
+        return;
+    }
+    for (auto& o : peers_)
+        if (o.get() != &p && (o->hello || o->gen < p.gen) && !o->refused && !o->s->closed())
+            o->s->bye(br::replaced, now);
+}
+
+void LinkServer::phone_list(Peer& p, LinkCommand& c, int64_t now)
+{
+    if (p.refused) {
+        p.s->fail(c, proto::err::refused, "refused", now);
+        return;
+    }
+    uint8_t code = p.stage.page(c.body, now);
+    log_info("funeos: companion PHONE_LIST seq %u list %llu offset %llu, %s %u\n", c.seq,
+             (unsigned long long)c.body.u("list"), (unsigned long long)c.body.u("offset"), code ? "error" : "ok", code);
+    if (code) {
+        p.s->fail(c, code, link_err_text(code), now);
+        return;
+    }
+    p.s->reply(c, LinkWriter(), now);
+    if (p.stage.complete() && !pull_flag_.empty()) {
+        pull_list_ = p.stage.items();
+        pull_list_gen_ = p.gen;
+        pull_list_id_ = p.stage.list();
+        pull_at_ = -1;
+    }
+}
+
+void LinkServer::pull_stop(int64_t now)
+{
+    Peer* pp = pull_gen_ ? peer(pull_gen_) : nullptr;
+    pull_.stop(pp ? pp->s.get() : nullptr, now);
+    pull_gen_ = 0;
+    pull_key_.clear();
+}
+
+void LinkServer::pull_check(int64_t now)
+{
+    pull_at_ = now;
+    std::string spec;
+    FILE* f = fopen(pull_flag_.c_str(), "r");
+    if (f) {
+        char b[64];
+        size_t n = fread(b, 1, sizeof b - 1, f);
+        fclose(f);
+        spec.assign(b, n);
+    }
+    if (!f) {
+        pull_stop(now);
+        pull_spec_.clear();
+        std::vector<PhoneItem>().swap(pull_list_);
+        pull_list_gen_ = 0;
+        return;
+    }
+    unsigned long long file = 0;
+    int window = kStreamWindow;
+    sscanf(spec.c_str(), "%llu %d", &file, &window);
+    Peer* owner = pull_list_gen_ ? peer(pull_list_gen_) : nullptr;
+    const PhoneItem* item = nullptr;
+    if (owner && owner->s->open())
+        for (const PhoneItem& it : pull_list_)
+            if (!file || it.file == file) {
+                item = &it;
+                break;
+            }
+    if (!item) {
+        if (spec != pull_spec_)
+            printf("funeos: dev pull file %llu not in a staged list\n", file);
+        pull_spec_ = spec;
+        pull_stop(now);
+        return;
+    }
+    pull_spec_ = spec;
+    char key[96];
+    snprintf(key, sizeof key, "%u %u %llu %d", pull_list_gen_, pull_list_id_, (unsigned long long)item->file, window);
+    if (key == pull_key_)
+        return;
+    if (pull_gen_ != owner->gen)
+        pull_stop(now);
+    pull_key_ = key;
+    pull_gen_ = owner->gen;
+    pull_.start(*owner->s, *item, window, now);
+}
+
+void LinkServer::pull_poll(int64_t now)
+{
+    bool watch = false;
+    for (const auto& p : peers_)
+        watch |= p->phone && p->hello && !p->refused && p->s->open();
+    for (auto& p : peers_) {
+        LinkRead r;
+        while (p->s->take_read(r))
+            if (p->gen == pull_gen_ || r.cancelled)
+                pull_.reply(*p->s, r, now);
+    }
+    if (pull_list_gen_ && !peer(pull_list_gen_)) {
+        std::vector<PhoneItem>().swap(pull_list_);
+        pull_list_gen_ = 0;
+    }
+    if (pull_.running() && !peer(pull_gen_))
+        pull_stop(now);
+    else if (!pull_.running())
+        pull_gen_ = 0;
+    if (!pull_flag_.empty() && watch && (pull_at_ < 0 || now - pull_at_ >= 1000))
+        pull_check(now);
+    Peer* pp = pull_.running() ? peer(pull_gen_) : nullptr;
+    int64_t t = -1;
+    if (pp) {
+        pull_.fill(*pp->s, now);
+        pull_.tick(now);
+        tick(*pp, now);
+        bool more = false;
+        LinkRead r;
+        while (pp->s->take_read(r)) {
+            pull_.reply(*pp->s, r, now);
+            more = true;
+        }
+        if (pp->s->closed())
+            pull_stop(now);
+        t = more ? now : pull_.next_at();
+    }
+    if (watch && !pull_flag_.empty() && (t < 0 || pull_at_ + 1000 < t))
+        t = pull_at_ + 1000;
+    if (t >= 0 && (next_at_ < 0 || t < next_at_))
+        next_at_ = t;
 }
 
 void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due)

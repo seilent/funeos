@@ -4608,6 +4608,7 @@ int main(int argc, char** argv)
     LinkServer companion(app, lh, link_time);
     companion.set_epoll(ep);
     companion.set_art(&art);
+    companion.set_pull(dev_dir + "/pull");
     int link_dev = -1;
     if (access((dev_dir + "/linksock").c_str(), F_OK) == 0) {
         sockaddr_un sa{};

@@ -24,6 +24,9 @@ struct LinkHello {
     uint32_t lib_rev = 0, settings_rev = 0, snap_rev = 0;
     std::vector<LinkEqSlot> eq_slots;
     std::vector<uint8_t> band_types;
+    std::vector<std::string> phone_mime;
+    uint32_t phone_max_rate = 0;
+    uint8_t phone_max_bits = 0;
 };
 
 struct LinkCommand {
@@ -44,6 +47,17 @@ struct LinkAnswer {
     LinkBody body;
 };
 
+struct LinkRead {
+    enum Kind : uint8_t { Reply, Error, Timeout, Closed };
+    uint16_t seq = 0;
+    Kind kind = Reply;
+    uint8_t code = 0;
+    bool cancelled = false;
+    uint64_t offset = 0, size = 0;
+    int64_t issued = 0;
+    std::string data;
+};
+
 class LinkHandler {
 public:
     virtual ~LinkHandler() {}
@@ -61,7 +75,8 @@ public:
     int tick(int64_t now);
     bool want_write() const { return !out_.empty(); }
     bool reading() const { return !read_held_; }
-    void hold_read(bool held) { read_held_ = held; }
+    void hold_read(bool held, int64_t now);
+    void pause_reads(bool paused, int64_t now);
     bool open() const { return open_ && !closing_ && fd_ >= 0; }
     bool closed() const { return fd_ < 0; }
     const std::string& why() const { return why_; }
@@ -77,6 +92,12 @@ public:
     uint16_t app_minor() const { return app_minor_; }
     bool can_ask(uint8_t type) const;
     bool take_answer(LinkAnswer& out);
+    bool can_read() const;
+    uint16_t read(uint64_t file, uint64_t rev, uint64_t offset, uint32_t len, int64_t now);
+    void cancel(const std::vector<uint16_t>& seqs, int64_t now);
+    size_t reads_open() const { return reads_.size(); }
+    bool read_ready() const { return !reads_done_.empty(); }
+    bool take_read(LinkRead& out);
     bool reply(const LinkCommand& c, const LinkWriter& body, int64_t now);
     bool fail(const LinkCommand& c, uint8_t code, const std::string& text, int64_t now,
               const std::vector<std::string>& refused = {});
@@ -97,6 +118,12 @@ private:
         uint8_t type;
         uint16_t seq;
         int64_t deadline;
+    };
+    struct Read {
+        uint16_t seq;
+        uint64_t offset;
+        int64_t issued, deadline;
+        bool cancelled;
     };
     struct Image {
         bool active = false, aborted = false;
@@ -120,6 +147,9 @@ private:
     void mode(int64_t now);
     void abort_push(uint8_t code, int64_t now);
     void end_ask(LinkAnswer::Kind k, uint8_t code, LinkBody body = {});
+    void end_reads();
+    void freeze(int64_t now);
+    void stream_reply(LinkFrame& f, LinkCommand& c);
 
     int fd_;
     LinkHello hello_;
@@ -129,12 +159,15 @@ private:
     std::vector<Open> opens_;
     Open ask_ = {0, 0, 0};
     std::deque<LinkAnswer> answers_;
+    std::vector<Read> reads_;
+    std::deque<LinkRead> reads_done_;
     uint64_t app_features_ = 0;
     uint16_t app_minor_ = 0;
     Image img_;
     size_t queued_ = 0;
     uint16_t seq_ = 0;
-    bool open_ = false, closing_ = false, busy_ = false, fast_ = false, read_held_ = false;
+    bool open_ = false, closing_ = false, busy_ = false, fast_ = false, read_held_ = false, reads_paused_ = false;
+    int64_t frozen_at_ = -1;
     int64_t start_, last_rx_, last_ping_ = -1, last_tx_, anchor_, closing_at_ = 0, busy_since_ = -1;
     std::string why_;
     std::function<void(int)> closer_;

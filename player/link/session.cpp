@@ -122,6 +122,7 @@ void LinkSession::close(const std::string& why)
     out_.clear();
     opens_.clear();
     end_ask(LinkAnswer::Closed, 0);
+    end_reads();
     queued_ = 0;
     img_ = Image{};
 }
@@ -172,6 +173,82 @@ bool LinkSession::take_answer(LinkAnswer& out)
     out = std::move(answers_.front());
     answers_.pop_front();
     return true;
+}
+
+void LinkSession::end_reads()
+{
+    for (const Read& r : reads_) {
+        LinkRead d;
+        d.seq = r.seq;
+        d.kind = LinkRead::Closed;
+        d.cancelled = r.cancelled;
+        d.offset = r.offset;
+        d.issued = r.issued;
+        reads_done_.push_back(std::move(d));
+    }
+    reads_.clear();
+}
+
+bool LinkSession::take_read(LinkRead& out)
+{
+    if (reads_done_.empty())
+        return false;
+    out = std::move(reads_done_.front());
+    reads_done_.pop_front();
+    return true;
+}
+
+bool LinkSession::can_read() const { return can_ask(proto::msg::STREAM_READ); }
+
+uint16_t LinkSession::read(uint64_t file, uint64_t rev, uint64_t offset, uint32_t len, int64_t now)
+{
+    if (!can_read() || len == 0 || len > (uint32_t)proto::streamChunk || reads_.size() >= (size_t)proto::streamWindowMax)
+        return 0;
+    namespace t = proto::tag::STREAM_READ;
+    LinkWriter w;
+    w.u64(t::file, file).u64(t::rev, rev).u64(t::offset, offset).u32(t::len, len);
+    uint16_t seq = next_seq();
+    reads_.push_back({seq, offset, now, (frozen_at_ >= 0 ? frozen_at_ : now) + proto::requestTimeoutMs, false});
+    send(proto::msg::STREAM_READ, proto::flagWant, seq, w.data(), now);
+    return fd_ >= 0 ? seq : 0;
+}
+
+void LinkSession::cancel(const std::vector<uint16_t>& seqs, int64_t now)
+{
+    if (!open())
+        return;
+    LinkWriter w;
+    for (Read& r : reads_)
+        if (!r.cancelled && std::find(seqs.begin(), seqs.end(), r.seq) != seqs.end()) {
+            r.cancelled = true;
+            w.u16(proto::tag::STREAM_CANCEL::seq, r.seq);
+        }
+    if (w.size())
+        send(proto::msg::STREAM_CANCEL, 0, next_seq(), w.data(), now);
+}
+
+void LinkSession::hold_read(bool held, int64_t now)
+{
+    read_held_ = held;
+    freeze(now);
+}
+
+void LinkSession::pause_reads(bool paused, int64_t now)
+{
+    reads_paused_ = paused;
+    freeze(now);
+}
+
+void LinkSession::freeze(int64_t now)
+{
+    bool frozen = read_held_ || reads_paused_;
+    if (frozen && frozen_at_ < 0) {
+        frozen_at_ = now;
+    } else if (!frozen && frozen_at_ >= 0) {
+        for (Read& r : reads_)
+            r.deadline += now - frozen_at_;
+        frozen_at_ = -1;
+    }
 }
 
 bool LinkSession::can_ask(uint8_t type) const
@@ -236,6 +313,9 @@ int LinkSession::tick(int64_t now)
             t = std::min(t, o.deadline);
     if (ask_.type)
         t = std::min(t, ask_.deadline);
+    if (frozen_at_ < 0)
+        for (const Read& r : reads_)
+            t = std::min(t, r.deadline);
     return (int)std::min<int64_t>(INT_MAX, std::max<int64_t>(0, t - now));
 }
 
@@ -302,7 +382,7 @@ void LinkSession::write(int64_t now)
 
 void LinkSession::timers(int64_t now)
 {
-    bool b = busy_ || !opens_.empty() || !out_.empty() || img_.active || ask_.type;
+    bool b = busy_ || !opens_.empty() || !out_.empty() || img_.active || ask_.type || !reads_.empty();
     if (!b)
         busy_since_ = -1;
     else if (busy_since_ < 0)
@@ -330,6 +410,20 @@ void LinkSession::timers(int64_t now)
         return;
     if (ask_.type && now >= ask_.deadline)
         end_ask(LinkAnswer::Timeout, 0);
+    for (size_t k = 0; frozen_at_ < 0 && k < reads_.size();) {
+        if (now >= reads_[k].deadline) {
+            LinkRead d;
+            d.seq = reads_[k].seq;
+            d.kind = LinkRead::Timeout;
+            d.cancelled = reads_[k].cancelled;
+            d.offset = reads_[k].offset;
+            d.issued = reads_[k].issued;
+            reads_done_.push_back(std::move(d));
+            reads_.erase(reads_.begin() + (long)k);
+        } else {
+            k++;
+        }
+    }
     if (open() && now - std::max(last_rx_, last_ping_) >= iv) {
         last_ping_ = now;
         send(proto::msg::PING, proto::flagWant, next_seq(), {}, now);
@@ -352,6 +446,8 @@ void LinkSession::frame(LinkFrame& f, int64_t now)
         return close("before hello");
     }
     if (f.flags & (proto::flagReply | proto::flagError)) {
+        if (f.type == proto::msg::STREAM_READ)
+            return stream_reply(f, c);
         if (ask_.type && f.type == ask_.type && f.seq == ask_.seq) {
             uint8_t code = f.flags & proto::flagError ? (uint8_t)c.body.u("code") : 0;
             end_ask(f.flags & proto::flagError ? LinkAnswer::Error : LinkAnswer::Reply, code, std::move(c.body));
@@ -359,6 +455,30 @@ void LinkSession::frame(LinkFrame& f, int64_t now)
         return;
     }
     dispatch(c, now);
+}
+
+void LinkSession::stream_reply(LinkFrame& f, LinkCommand& c)
+{
+    auto it = std::find_if(reads_.begin(), reads_.end(), [&](const Read& r) { return r.seq == f.seq; });
+    if (it == reads_.end())
+        return;
+    LinkRead d;
+    d.seq = it->seq;
+    d.cancelled = it->cancelled;
+    d.issued = it->issued;
+    d.offset = it->offset;
+    reads_.erase(it);
+    if (f.flags & proto::flagError) {
+        d.kind = LinkRead::Error;
+        d.code = (uint8_t)c.body.u("code");
+    } else {
+        d.offset = c.body.u("offset");
+        d.size = c.body.u("size");
+        for (LinkField& x : c.body.fields)
+            if (x.def && std::string_view(x.def->field) == "data")
+                d.data = std::move(x.s);
+    }
+    reads_done_.push_back(std::move(d));
 }
 
 void LinkSession::hello(LinkCommand& c, int64_t now)
@@ -394,6 +514,11 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
     }
     for (uint8_t b : hello_.band_types)
         w.u8(t::bandTypes, b);
+    if ((hello_.features >> proto::feature::phoneFiles) & 1) {
+        for (const std::string& m : hello_.phone_mime)
+            w.str(t::phoneMime, m);
+        w.u32(t::phoneMaxRate, hello_.phone_max_rate).u8(t::phoneMaxBits, hello_.phone_max_bits);
+    }
     send(c.type, proto::flagReply, c.seq, w.data(), now);
     open_ = true;
     if (handler_ && fd_ >= 0)
@@ -573,6 +698,7 @@ void LinkSession::bye(uint8_t reason, int64_t now)
         w.u16(t::major, (uint16_t)proto::major).u16(t::minor, (uint16_t)proto::minor);
     opens_.clear();
     end_ask(LinkAnswer::Closed, 0);
+    end_reads();
     send(proto::msg::BYE, 0, next_seq(), w.data(), now);
     closing_ = true;
     closing_at_ = now;

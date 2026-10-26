@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../lib/art.h"
+#include "phonelist.h"
 #include "session.h"
 
 namespace fd {
@@ -112,6 +113,12 @@ public:
 
     void set_epoll(int ep) { ep_ = ep; }
     void set_art(ArtService* a) { art_ = a; }
+    void set_pull(const std::string& flag) { pull_flag_ = flag; }
+    void set_pull_sink(LinkPull::Sink s) { pull_.set_sink(std::move(s)); }
+    const LinkPull& pull() const { return pull_; }
+    uint32_t pull_session() const { return pull_gen_; }
+    size_t pull_items() const { return pull_list_.size(); }
+    void set_stream_owner(std::function<std::string()> f) { stream_owner_ = std::move(f); }
     void art_done(int64_t now);
     void open(int fd, const std::string& device, bool refused, int64_t now);
     void end(const std::string& device, const std::string& why);
@@ -140,14 +147,20 @@ private:
         std::unique_ptr<LinkSession> s;
         std::string device;
         uint32_t gen = 0, push = 0;
-        bool refused = false, hello = false, upd = false;
+        bool refused = false, hello = false, upd = false, phone = false;
         int fd = -1, events = -1;
+        PhoneStage stage;
         uint32_t schema = 0, settings = 0, live_rev = 0;
         std::string eq[2];
         EqPush eq_push[2];
     };
 
     void tick(Peer& p, int64_t now);
+    void hello_peer(Peer& p, const LinkCommand& c, int64_t now);
+    void phone_list(Peer& p, LinkCommand& c, int64_t now);
+    void pull_poll(int64_t now);
+    void pull_check(int64_t now);
+    void pull_stop(int64_t now);
     void watch(Peer& p);
     void unwatch(int fd);
     void state(Peer& p, int64_t now);
@@ -260,6 +273,12 @@ private:
     uint32_t lyr_get_ = 0;
     ArtCache art_cache_;
     LyrCache lyr_cache_;
+    std::function<std::string()> stream_owner_;
+    std::string pull_flag_, pull_spec_, pull_key_;
+    LinkPull pull_;
+    std::vector<PhoneItem> pull_list_;
+    uint32_t pull_gen_ = 0, pull_list_gen_ = 0, pull_list_id_ = 0;
+    int64_t pull_at_ = -1;
 };
 
 bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now);

@@ -80,18 +80,25 @@ int main(int argc, char** argv)
     ioctl(fb, FBIOBLANK, FB_BLANK_UNBLANK);
     int lines = argc - 2, margin = (int)var.xres / 16, px = (int)var.yres / 18, step = px * 3 / 2;
     int top = ((int)var.yres - lines * step) / 2;
+    float room = (float)var.xres - 2 * margin, full = stbtt_ScaleForPixelHeight(&font, (float)px), body = full;
+    std::vector<int> width(lines, 0);
+    for (int l = 0; l < lines; l++) {
+        int adv, lsb;
+        for (const char* c = argv[l + 2]; *c; c++) {
+            stbtt_GetCodepointHMetrics(&font, (unsigned char)*c, &adv, &lsb);
+            width[l] += adv;
+        }
+        if (l > 0 && width[l] * body > room)
+            body = room / (float)width[l];
+    }
     for (int page = 0; page < pages && page < 2; page++) {
         memset(mem + (size_t)page * var.yres * fix.line_length, 0, (size_t)var.yres * fix.line_length);
         for (int l = 0; l < lines; l++) {
             const char* s = argv[l + 2];
-            float scale = stbtt_ScaleForPixelHeight(&font, (float)px);
-            int w = 0, adv, lsb;
-            for (const char* c = s; *c; c++) {
-                stbtt_GetCodepointHMetrics(&font, (unsigned char)*c, &adv, &lsb);
-                w += adv;
-            }
-            if (w * scale > (float)var.xres - 2 * margin)
-                scale = ((float)var.xres - 2 * margin) / (float)w;
+            int w = width[l], adv, lsb;
+            float scale = l == 0 ? full : body;
+            if (w * scale > room)
+                scale = room / (float)w;
             int asc, desc, gap;
             stbtt_GetFontVMetrics(&font, &asc, &desc, &gap);
             float x = ((float)var.xres - w * scale) / 2;

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -396,6 +397,9 @@ static_assert(tok::qpPeekScale >= kOne / 4 && tok::motion_quickplayScale >= kOne
 constexpr int kMipBands = 6;
 constexpr int kWarmGlyphs = 4;
 constexpr int kPrebuildMs = kQuietMs;
+#ifdef FD_BOARD_A105
+constexpr int kGpuBandRows = 160;
+#endif
 
 struct Owed {
     Fonts& f;
@@ -479,6 +483,9 @@ void App::sprite_menu(const PanForm& f, Sprite& out)
             prof::Scope pb(prof::MipBuild);
             mip_build(s, m, kScreen, tok::color_bg, menu1_);
             menu_level_ok_ = false;
+#ifdef FD_BOARD_A105
+            gpu_rows_[2] = gpu_rows_[3] = 0;
+#endif
         }
         MipLayer l{mip_view(s, m, kScreen, tok::color_bg), mip_view(menu1_)};
         Projection pr = menu_projection(kOne);
@@ -581,6 +588,9 @@ bool App::pan_layers(bool front, int64_t now)
         pan_stale_ = qp_.animating(now) || home_moving(now);
         Rect rr = home_ring_rect(home_off());
         lr_ = {};
+#ifdef FD_BOARD_A105
+        gpu_rows_[5] = 0;
+#endif
         home_press_.drop();
         if (!rr.intersect(kScreen).empty()) {
             if (ring_.buf.w != rr.x1 - rr.x0 || ring_.buf.h != rr.y1 - rr.y0)
@@ -912,6 +922,11 @@ void App::pan_levels()
         qp_band_ = -1;
         if (!pan_front_)
             level_start(qp1_, panel, true, qp_band_);
+#ifdef FD_BOARD_A105
+        gpu_rows_[0] = gpu_rows_[1] = gpu_rows_[4] = 0;
+        if (!menu_level_ok_ || menu_stale_ || pan_stale_)
+            gpu_rows_[2] = gpu_rows_[3] = 0;
+#endif
         if (menu_level_ok_ && !menu_stale_ && !pan_stale_) {
             menu_band_ = menu1_.r.y1;
             lm_ = {mip_view(ms, mm, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};
@@ -994,6 +1009,16 @@ void App::prebuild_menu(int64_t now)
         }
         menu_stale_ = false;
         menu_level_ok_ = true;
+#ifdef FD_BOARD_A105
+        if (gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_) {
+            int64_t a = prof::mono_ns();
+            Surface ms = layer_[1].surface();
+            MipView l0 = mip_view(ms, mask_of(layer_[1]), kScreen, tok::color_bg), l1 = mip_view(menu1_);
+            gpu_fill(*gpu_p_, 2, l0, INT_MAX, INT_MAX);
+            gpu_fill(*gpu_p_, 3, l1, INT_MAX, INT_MAX);
+            log_info("funeos: gl menu textures %.2f ms\n", (prof::mono_ns() - a) / 1e6);
+        }
+#endif
     }
 }
 
@@ -1173,6 +1198,9 @@ void App::pan_finish(int64_t now)
                 prof::Scope pb(prof::MipBuild);
                 mip_build(s, m, kScreen, tok::color_bg, menu1_);
                 mip_blocks(s, m, kScreen, tok::color_bg, kScreen, menu0_);
+#ifdef FD_BOARD_A105
+                gpu_rows_[2] = gpu_rows_[3] = 0;
+#endif
                 menu_band_ = menu1_.r.y1;
                 menu_level_ok_ = !home_moving(now);
                 lm_ = {mip_view(s, m, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};
@@ -1237,15 +1265,22 @@ void App::draw_pan(int64_t now, Presenter& p)
             return;
         }
     }
-    p.begin_full();
-    if constexpr (kPanFront) {
-        pan_frame(now, t, p.warp_target());
-        p.present_warp();
-    } else {
-        pan_frame(now, t, p.draw_target());
-        p.present(kScreen);
+#ifdef FD_BOARD_A105
+    int gpu = gpu_pan(now, t, p);
+#else
+    constexpr int gpu = 0;
+#endif
+    if (!gpu) {
+        p.begin_full();
+        if constexpr (kPanFront) {
+            pan_frame(now, t, p.warp_target());
+            p.present_warp();
+        } else {
+            pan_frame(now, t, p.draw_target());
+            p.present(kScreen);
+        }
     }
-    pan_drawn_ = t;
+    pan_drawn_ = gpu < 0 ? -1 : t;
     drawn_at_ = now;
     peek_drawn_ = alpha256(peek_alpha(now));
     ring_drawn_ = ring_alpha(now);
@@ -1261,6 +1296,165 @@ void App::draw_pan(int64_t now, Presenter& p)
         return;
     pan_stop(now);
 }
+
+#ifdef FD_BOARD_A105
+std::vector<GpuSlotSize> App::gpu_slots()
+{
+    auto size = [](Rect r, int sh) {
+        int d = (1 << sh) - 1;
+        return GpuSlotSize{((r.x1 + d) >> sh) - (r.x0 >> sh) + 2, ((r.y1 + d) >> sh) - (r.y0 >> sh) + 2};
+    };
+    Rect panel{0, 0, px(tok::qpW), kPortraitH};
+    Rect bar{px(tok::homeBarX), 0, px(tok::homeBarX + tok::focus_barWidth), px(tok::homeBarH)};
+    return {size(panel, 0), size(panel, 1), size(kScreen, 0), size(kScreen, 1), size(bar, 0),
+            size(home_ring_rect(0), 0)};
+}
+
+int App::shot_gpu_textures(int& bad) const
+{
+    const MipView* views[6] = {&lq_.l0, &lq_.l1, &lm_.l0, &lm_.l1, &lb_.l0, &lr_.l0};
+    int n = 0;
+    bad = 0;
+    for (int s = 0; s < 6 && gpu_p_; s++) {
+        if (!views[s]->v || gpu_rows_[s] < views[s]->r.y1 - views[s]->r.y0 + 2)
+            continue;
+        GlPanTex ref;
+        gl_pan_texture(*views[s], true, ref);
+        int stride = 0;
+        const uint32_t* px = gpu_p_->gpu_layer_now(s + 1, &stride);
+        if (!px) {
+            bad++;
+            continue;
+        }
+        n++;
+        for (int y = 0; y < ref.h; y++)
+            bad += memcmp(px + (size_t)y * stride, ref.px.data() + (size_t)y * ref.w, (size_t)ref.w * 4) != 0;
+    }
+    return n;
+}
+
+int App::gpu_avail(int s) const
+{
+    const MipLevel& l = s == 1 ? qp1_ : menu1_;
+    int band = s == 1 ? qp_band_ : menu_band_;
+    if (s == 0 || s == 2 || (band < 0 && l.built) || band >= l.r.y1)
+        return INT_MAX;
+    return band < 0 ? 0 : band - l.r.y0 + 1;
+}
+
+bool App::gpu_fill(Presenter& p, int s, const MipView& v, int avail, int budget)
+{
+    if (!v.v)
+        return false;
+    int h = v.r.y1 - v.r.y0 + 2;
+    int& done = gpu_rows_[s];
+    if (done >= h)
+        return true;
+    if (done == 0) {
+        gpu_tex_[s] = gl_pan_geom(v);
+        GpuSlotSize want = gpu_slots()[(size_t)s];
+        if (gpu_tex_[s].w != want.w || gpu_tex_[s].h != want.h) {
+            fprintf(stderr, "funeos: gl pan level %d is %dx%d, its slot %dx%d\n", s, gpu_tex_[s].w, gpu_tex_[s].h,
+                    want.w, want.h);
+            gpu_bad_ = true;
+            return false;
+        }
+    }
+    int to = std::min({h, avail, budget >= h - done ? h : done + budget});
+    if (to <= done)
+        return false;
+    Rect rows{v.r.x0 - 1, v.r.y0 - 1 + done, v.r.x1 + 1, v.r.y0 - 1 + to};
+    uint32_t* px[2];
+    int stride = 0;
+    if (!p.gpu_layers(s + 1, px, &stride))
+        return false;
+    gl_pan_write_rect(v, true, rows, px, 2, stride);
+    p.gpu_layer_done(s + 1);
+    done = to;
+    return done >= h;
+}
+
+bool App::gpu_flat(Presenter& p, int s, const MipView& v)
+{
+    GlPanTex& t = gpu_tex_[s];
+    if (gpu_rows_[s])
+        return true;
+    t = gl_pan_geom(v);
+    GpuSlotSize want = gpu_slots()[(size_t)s];
+    if (t.w > want.w || t.h > want.h) {
+        fprintf(stderr, "funeos: gl pan layer %d is %dx%d, its slot %dx%d\n", s, t.w, t.h, want.w, want.h);
+        gpu_bad_ = true;
+        return false;
+    }
+    t.w = want.w;
+    t.h = want.h;
+    t.sw = want.w;
+    t.sh = want.h;
+    uint32_t* px[2];
+    int stride = 0;
+    if (!p.gpu_layers(s + 1, px, &stride))
+        return false;
+    for (uint32_t* b : px)
+        for (int y = 0; y < t.h; y++)
+            std::fill_n(b + (size_t)y * stride, t.w, 0u);
+    gl_pan_write_rect(v, true, v.r.grow(1), px, 2, stride);
+    p.gpu_layer_done(s + 1);
+    gpu_rows_[s] = t.h;
+    return true;
+}
+
+int App::gpu_pan(int64_t now, fx t, Presenter& p)
+{
+    if (!board::kMipPan || gpu_bad_ || !p.gpu_up())
+        return 0;
+    Rect wr = pan_watermark(t);
+    fx peek = fx_mul(peek_enter_.at(now), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
+    int aq = alpha256(fx_mul(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t), peek));
+    fx fm = kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne);
+    int am = alpha256(fm), ab = lb_.l0.v ? alpha256(fx_mul(fm, kOne - t)) : 0;
+    int ar = lr_.l0.v ? alpha256(fx_mul(fx_mul(fm, kOne - t), peek)) : 0;
+    Projection pq = qp_projection(t), pm = menu_projection(t);
+    int lq = mip_pick(qp_.panel(), pq, pan_form_.sw), lm = mip_pick(kScreen, pm, pan_form_.sw);
+    if (lq || qp_band_ >= 0)
+        qp_level(lq > 0);
+    menu_bands(lm > 0);
+    int vq = lq > 0, vm = lm > 0;
+    const MipView* views[4] = {&lq_.l0, &lq_.l1, &lm_.l0, &lm_.l1};
+    for (int s : {vq, 2 + vm})
+        if ((s < 2 ? aq : am) > 0 && !gpu_fill(p, s, *views[s], gpu_avail(s), INT_MAX))
+            return gpu_bad_ ? 0 : -1;
+    if (ab > 0 && !gpu_flat(p, 4, lb_.l0))
+        return gpu_bad_ ? 0 : -1;
+    if (ar > 0 && !gpu_flat(p, 5, lr_.l0))
+        return gpu_bad_ ? 0 : -1;
+    Rect w1{wr.x0 >> 1, wr.y0 >> 1, (wr.x1 + 1) >> 1, (wr.y1 + 1) >> 1};
+    Rect mr[2] = {wr.grow(1), w1.grow(1)};
+    for (int s = 0; s < 2; s++) {
+        if (!gpu_rows_[2 + s])
+            continue;
+        int stride = 0;
+        uint32_t* d = p.gpu_layer(3 + s, &stride);
+        if (!d)
+            return -1;
+        gl_pan_write_rect(*views[2 + s], true, mr[s], d, stride);
+        p.gpu_layer_done(3 + s);
+    }
+    for (int s = 0; s < 4; s++)
+        if (s != vq && s != 2 + vm)
+            gpu_fill(p, s, *views[s], gpu_avail(s), kGpuBandRows);
+    if (gpu_bad_)
+        return 0;
+    GlPanDraw dq{1 + vq, aq, pq, &gpu_tex_[vq]}, dm{3 + vm, am, pm, &gpu_tex_[2 + vm]}, db{5, ab, pm, &gpu_tex_[4]};
+    GlPanDraw dr{6, ar, pm, &gpu_tex_[5]};
+    gpu_cmd_ = gl_pan_cmd(tok::color_bg, dm, dr, dq, db);
+    gpu_cmd_at_ = -1;
+    if (!p.gpu_present(gpu_cmd_))
+        return 0;
+    gpu_cmd_at_ = now;
+    gpu_cmd_t_ = t;
+    return 1;
+}
+#endif
 
 void App::play_tile(int64_t now)
 {

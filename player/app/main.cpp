@@ -6764,7 +6764,7 @@ int main(int argc, char** argv)
             if (sim.find("fence") != std::string::npos)
                 gc.env.push_back("FUNEOS_GL_SIM_FENCE=1");
         }
-        p.gpu_open(gc, {}, access((dev + "/nogpu").c_str(), F_OK) == 0);
+        p.gpu_open(gc, App::gpu_slots(), access((dev + "/nogpu").c_str(), F_OK) == 0);
     }
 #endif
     Input in;
@@ -7217,6 +7217,7 @@ int main(int argc, char** argv)
     app.set_rescan([&library] { return library.rescan(); });
     app.set_rebuild([&library] { return library.rebuild(); });
 #ifdef FD_BOARD_A105
+    app.gpu_attach(&p);
     bool restore_req = false, gpt_carded = false;
     if (restorable)
         app.set_restore([&restore_req] { return restore_req = setup_battery_ok(); });

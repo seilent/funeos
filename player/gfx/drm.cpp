@@ -932,6 +932,25 @@ uint32_t* DrmPresenter::gpu_layer(int slot, int* stride)
     return nullptr;
 }
 
+bool DrmPresenter::gpu_layers(int slot, uint32_t** px, int* stride)
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!gpu_up_ || slot < 1 || slot > (int)slots_.size())
+        return false;
+    Slot& sl = slots_[slot - 1];
+    for (const Buf& b : sl.b)
+        for (int i = 0; i < 2; i++)
+            if (gst_[i] == GState::Gpu && b.last && (int32_t)(gseq_[i] - b.last) <= 0) {
+                gstats_.skips++;
+                return false;
+            }
+    sl.writing = sl.cur < 0 ? 0 : sl.cur;
+    px[0] = sl.b[0].px;
+    px[1] = sl.b[1].px;
+    *stride = (int)(sl.b[0].pitch / 4);
+    return true;
+}
+
 const uint32_t* DrmPresenter::gpu_layer_now(int slot, int* stride) const
 {
     std::lock_guard<std::mutex> lk(mu_);

@@ -449,6 +449,7 @@ public:
     void gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& slots, bool nogpu);
     bool gpu_up() const { return gpu_up_.load(); }
     uint32_t* gpu_layer(int slot, int* stride);
+    bool gpu_layers(int slot, uint32_t** px, int* stride);
     const uint32_t* gpu_layer_now(int slot, int* stride) const;
     void gpu_layer_done(int slot);
     void gpu_files();

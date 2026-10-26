@@ -251,24 +251,24 @@ int main(int argc, char** argv)
         bool ok = dfd >= 0;
         for (int i = 0; ok && i < 4; i++)
             ok = dumb(dfd, i < 2 ? q.tex[i].w : m.tex[i - 2].w, i < 2 ? q.tex[i].h : m.tex[i - 2].h, maps[i]);
-        std::vector<int64_t> tb, tw;
-        GlPanTex t[4];
+        std::vector<int64_t> tw;
         for (int r = 0; ok && r < kTimes; r++) {
             int64_t a = now_ns();
             for (int i = 0; i < 4; i++)
-                gl_pan_texture(*views[i], cov[i], t[i]);
-            int64_t b = now_ns();
-            for (int i = 0; i < 4; i++)
-                for (int y = 0; y < t[i].h; y++)
-                    std::copy_n(t[i].px.data() + (size_t)y * t[i].w, t[i].w, maps[i].px + (size_t)y * (maps[i].pitch / 4));
-            int64_t c = now_ns();
-            tb.push_back(b - a);
-            tw.push_back(c - b);
+                gl_pan_write_rect(*views[i], cov[i], views[i]->r.grow(1), maps[i].px, (int)(maps[i].pitch / 4));
+            tw.push_back(now_ns() - a);
+        }
+        bool same = ok;
+        for (int i = 0; same && i < 4; i++) {
+            const GlPanTex& t = i < 2 ? q.tex[i] : m.tex[i - 2];
+            for (int y = 0; same && y < t.h; y++)
+                same = memcmp(maps[i].px + (size_t)y * (maps[i].pitch / 4), t.px.data() + (size_t)y * t.w,
+                              (size_t)t.w * 4) == 0;
         }
         if (ok)
-            printf("RESULT glerr pan begin layer textures, 4 levels: build %.3f ms, write into dumb maps %.3f ms "
-                   "(median of %d)\n",
-                   median(tb), median(tw), kTimes);
+            printf("RESULT glerr pan level textures, 4 levels: fused write into dumb maps %.3f ms (median of %d), "
+                   "equal to the reference %s\n",
+                   median(tw), kTimes, same ? "yes" : "no");
         else
             printf("RESULT glerr layer write timing skipped: no dumb buffers on /dev/dri/card0\n");
         for (Map& mp : maps)

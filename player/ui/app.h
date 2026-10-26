@@ -31,6 +31,7 @@
 #include "../sys/jackwatch.h"
 #include "../sys/sleeprun.h"
 #ifdef FD_BOARD_A105
+#include "../gfx/glpan.h"
 #include "../sys/boottarget.h"
 #endif
 #include "btpage.h"
@@ -491,6 +492,16 @@ public:
     void set_rescan(std::function<uint32_t()> f) { rescan_ = std::move(f); }
     void set_rebuild(std::function<uint32_t()> f) { rebuild_ = std::move(f); }
 #ifdef FD_BOARD_A105
+    static std::vector<GpuSlotSize> gpu_slots();
+    void gpu_attach(Presenter* p) { gpu_p_ = p; }
+    bool gpu_pan_on() const { return board::kMipPan && !gpu_bad_ && gpu_p_ && gpu_p_->gpu_up(); }
+    int shot_gpu_textures(int& bad) const;
+    const GlFrameCmd* shot_gpu_cmd(int64_t& at, fx& t) const
+    {
+        at = gpu_cmd_at_;
+        t = gpu_cmd_t_;
+        return gpu_cmd_at_ < 0 ? nullptr : &gpu_cmd_;
+    }
     void set_restore(std::function<bool()> f) { restore_ = std::move(f); }
     void set_boot_target(std::function<std::string(BootTarget)> f) { boot_target_ = std::move(f); }
 #endif
@@ -1198,6 +1209,12 @@ private:
     void pan_frame_project(int64_t now, fx t, const Surface& dst);
     Rect watermark_rect();
     Rect pan_watermark(fx t);
+#ifdef FD_BOARD_A105
+    int gpu_pan(int64_t now, fx t, Presenter& p);
+    bool gpu_fill(Presenter& p, int s, const MipView& v, int avail, int budget);
+    bool gpu_flat(Presenter& p, int s, const MipView& v);
+    int gpu_avail(int s) const;
+#endif
     void pan_levels();
     void menu_bands(bool all);
     void level_start(MipLevel& lv, Rect src, bool coverage, int& done);
@@ -1569,6 +1586,15 @@ private:
     MipScratch mip_sc_;
     MipLayer lq_, lm_, lb_, lr_;
     Layer ring_{0, 0};
+#ifdef FD_BOARD_A105
+    Presenter* gpu_p_ = nullptr;
+    GlPanTex gpu_tex_[6];
+    int gpu_rows_[6] = {};
+    bool gpu_bad_ = false;
+    GlFrameCmd gpu_cmd_;
+    int64_t gpu_cmd_at_ = -1;
+    fx gpu_cmd_t_ = 0;
+#endif
     fx pan_drawn_ = -1, pan_x0_ = 0, swipe_x_ = 0;
     Tween pan_, peek_enter_, peek_exit_;
     int peek_drawn_ = -1, ring_drawn_ = -1;

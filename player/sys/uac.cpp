@@ -3,10 +3,13 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
+#include <cstring>
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/eventfd.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 #include <vector>
@@ -17,7 +20,8 @@ namespace fd {
 
 namespace {
 
-constexpr int kPipeBytes = 4096;
+constexpr int kPipeChunks = 4;
+constexpr int kRelayNice = -5;
 constexpr int kIdleMs = 2000;
 constexpr int kQuietMs = 500;
 
@@ -193,6 +197,8 @@ void UacRelay::discard(std::vector<int32_t>& buf, size_t chunk)
 
 void UacRelay::run()
 {
+    if (setpriority(PRIO_PROCESS, id_t(syscall(SYS_gettid)), kRelayNice) != 0)
+        fprintf(stderr, "funeos: usb audio relay nice %d failed: %s\n", kRelayNice, strerror(errno));
     std::vector<int32_t> buf;
     int64_t idle_since = -1;
     while (!quit_) {
@@ -220,8 +226,12 @@ void UacRelay::run()
             nap(200);
             continue;
         }
-        fcntl(p[1], F_SETPIPE_SZ, kPipeBytes);
         size_t chunk = (size_t(in.rate) * 8 / 100 + 7) & ~size_t(7);
+        int want = int(chunk) * kPipeChunks;
+        int got = fcntl(p[1], F_SETPIPE_SZ, want), e = errno;
+        if (got < want)
+            fprintf(stderr, "funeos: usb audio pipe of %d bytes refused: %s, kept %d\n", want,
+                    got < 0 ? strerror(e) : "short", fcntl(p[1], F_GETPIPE_SZ));
         buf.resize(chunk / 4);
         streams_++;
         dop_now_ = false;

@@ -432,7 +432,7 @@ assert lic and all(want.get("usr/share/doc/funeos/licenses/" + f, ("",))[0] == "
 assert got["etc/funeos/ab.conf"][1].decode().split() == conf.split(","), f"ab.conf is not {conf}"
 for p in ("bin/mount", "bin/umount", "sbin/reboot", "sbin/poweroff", "bin/mkdir", "bin/rm", "bin/sync", "bin/sleep",
           "usr/bin/tail", "bin/grep", "bin/ln", "bin/ls", "usr/bin/head", "bin/rmdir", "usr/bin/setsid", "bin/pidof",
-          "usr/bin/killall", "bin/cat"):
+          "usr/bin/killall", "bin/cat", "bin/dd", "bin/sed"):
     assert want.get(p, ("",))[0] == "l" and want[p][2].endswith("bin/busybox"), f"/{p} is not busybox"
 print(f"fw-a105: {img.rsplit('/', 1)[-1]} recovery ramdisk gzip newc, ab.conf {conf}, {len(got)} entries as built (owner 0:0, mtime {epoch}, no setuid or setgid), {elf} static aarch64 ELF, /init the recovery script, {rsz} bytes, {len(blob)} unpacked")
 EOF

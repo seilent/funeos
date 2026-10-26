@@ -61,5 +61,16 @@ while [ $i -lt 3 ]; do
         say "log: $l"
     done
 done
+if grep -qx own=stock "$r/etc/funeos/ab.conf" 2> /dev/null; then
+    m=
+    for u in "$r"/sys/class/block/mmcblk2p*/uevent; do
+        [ -f "$u" ] && grep -qx PARTNAME=misc "$u" && m=$(sed -n 's/^DEVNAME=//p' "$u")
+    done
+    if [ -n "$m" ] && dd if=/dev/zero of="$r/dev/$m" bs=32 count=1 conv=notrunc 2> /dev/null && sync; then
+        say "3 exits, bcb command cleared on $m"
+    else
+        say "3 exits, bcb command not cleared"
+    fi
+fi
 say "3 exits, reboot"
 down reboot

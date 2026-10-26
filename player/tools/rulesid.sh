@@ -9,8 +9,8 @@ in=(
     playlists.h scan.cpp scan.h section.cpp section.h tags.cpp tags.h treepass.h util.cpp util.h
 )
 out=(
-    arena.cpp arena.h art.cpp art.h artstore.cpp artstore.h cardlog.cpp cardlog.h cards.cpp cards.h folders.cpp
-    folders.h hold.h jmemarena.c jpegio.h lrc.cpp lrcstore.cpp lrcstore.h md5.h persist.cpp persist.h playlog.cpp
+    arena.cpp arena.h art.cpp art.h artstore.cpp artstore.h bootlogo.cpp bootlogo.h cardlog.cpp cardlog.h cards.cpp cards.h
+    folders.cpp folders.h hold.h jmemarena.c jpegio.h lrc.cpp lrcstore.cpp lrcstore.h md5.h persist.cpp persist.h playlog.cpp
     playlog.h remote.cpp remote.h render.cpp render.h rules.cpp search.cpp search.h
 )
 declare -A on

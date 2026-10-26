@@ -20,6 +20,7 @@
 #include "../board/board.h"
 #include "../core/log.h"
 #include "../sys/update.h"
+#include "bootlogo.h"
 #include "index.h"
 #include "jpegio.h"
 #include "md5.h"
@@ -577,35 +578,59 @@ ArtStatus decode(Stream& s, ArtKind kind, Arena& arena, Thumbs& out, std::string
 
 enum class Try { Ok, NoArt, Memory, Stop };
 
+struct Cover {
+    int w = 0, h = 0, quality = kArtGetQuality;
+    CoverCode code = CoverCode::Ok;
+};
+
+void crop_of(int w, int h, int W, int H, int& cw, int& ch)
+{
+    if ((int64_t)w * H >= (int64_t)h * W) {
+        ch = h;
+        cw = (int)((int64_t)h * W / H);
+    } else {
+        cw = w;
+        ch = (int)((int64_t)w * H / W);
+    }
+}
+
+bool crop_fits(int w, int h, int W, int H)
+{
+    int cw, ch;
+    crop_of(w, h, W, H, cw, ch);
+    return cw >= W && ch >= H;
+}
+
 struct RowOut {
-    int S = 0, m = 0, x0 = 0, y0 = 0, cur = -1;
+    int W = 0, H = 0, cw = 0, ch = 0, x0 = 0, y0 = 0, cur = -1;
     uint32_t n = 0;
     uint32_t* sum = nullptr;
     uint16_t* cx = nullptr;
     JSAMPLE* line = nullptr;
     jpeg_compress_struct* enc = nullptr;
 
-    bool init(Arena& a, int w, int h, int side, jpeg_compress_struct* e)
+    bool init(Arena& a, int w, int h, int ow, int oh, jpeg_compress_struct* e)
     {
-        S = side;
-        m = std::min(w, h);
-        x0 = (w - m) / 2;
-        y0 = (h - m) / 2;
+        W = ow;
+        H = oh;
+        crop_of(w, h, W, H, cw, ch);
+        x0 = (w - cw) / 2;
+        y0 = (h - ch) / 2;
         enc = e;
-        sum = (uint32_t*)a.alloc((size_t)S * 12);
-        cx = (uint16_t*)a.alloc((size_t)S * 2);
-        line = (JSAMPLE*)a.alloc((size_t)S * 3);
+        sum = (uint32_t*)a.alloc((size_t)W * 12);
+        cx = (uint16_t*)a.alloc((size_t)W * 2);
+        line = (JSAMPLE*)a.alloc((size_t)W * 3);
         if (!sum || !cx || !line)
             return false;
-        memset(cx, 0, (size_t)S * 2);
-        for (int x = 0; x < m; x++)
-            cx[(int64_t)x * S / m]++;
+        memset(cx, 0, (size_t)W * 2);
+        for (int x = 0; x < cw; x++)
+            cx[(int64_t)x * W / cw]++;
         return true;
     }
 
     void flush()
     {
-        for (int x = 0; x < S; x++) {
+        for (int x = 0; x < W; x++) {
             uint32_t k = (uint32_t)cx[x] * n;
             for (int c = 0; c < 3; c++)
                 line[x * 3 + c] = (JSAMPLE)((sum[x * 3 + c] + k / 2) / k);
@@ -616,20 +641,20 @@ struct RowOut {
 
     void row(int y, const uint32_t* px)
     {
-        if (y < y0 || y >= y0 + m)
+        if (y < y0 || y >= y0 + ch)
             return;
-        int by = (int)((int64_t)(y - y0) * S / m);
+        int by = (int)((int64_t)(y - y0) * H / ch);
         if (by != cur) {
             if (cur >= 0)
                 flush();
             cur = by;
             n = 0;
-            memset(sum, 0, (size_t)S * 12);
+            memset(sum, 0, (size_t)W * 12);
         }
         n++;
-        for (int x = 0; x < m; x++) {
+        for (int x = 0; x < cw; x++) {
             uint32_t v = px[x0 + x];
-            uint32_t* d = sum + (size_t)((int64_t)x * S / m) * 3;
+            uint32_t* d = sum + (size_t)((int64_t)x * W / cw) * 3;
             d[0] += v >> 16 & 0xFF;
             d[1] += v >> 8 & 0xFF;
             d[2] += v & 0xFF;
@@ -643,15 +668,16 @@ struct RowOut {
     }
 };
 
-void enc_start(jpeg_compress_struct& e, JDst& dst, std::vector<uint8_t>& out, int side)
+void enc_start(jpeg_compress_struct& e, JDst& dst, std::vector<uint8_t>& out, int w, int h, int quality)
 {
     jpeg_create_compress(&e);
     d_attach(e, dst, out);
-    e.image_width = e.image_height = (JDIMENSION)side;
+    e.image_width = (JDIMENSION)w;
+    e.image_height = (JDIMENSION)h;
     e.input_components = 3;
     e.in_color_space = JCS_RGB;
     jpeg_set_defaults(&e);
-    jpeg_set_quality(&e, kArtGetQuality, TRUE);
+    jpeg_set_quality(&e, quality, TRUE);
     jpeg_start_compress(&e, TRUE);
 }
 
@@ -661,7 +687,7 @@ bool memory_error(const JErr& err)
 }
 
 Try jpeg_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& side,
-             const std::atomic<bool>* stop, std::string* why)
+             const std::atomic<bool>* stop, std::string* why, Cover* cover = nullptr)
 {
     jpeg_decompress_struct c;
     jpeg_compress_struct e;
@@ -681,6 +707,10 @@ Try jpeg_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& 
         bool held = stopped || prog.hit, capped = !held && over_cap(err);
         if (why)
             *why = capped ? "progressive coefficients over the cap" : err.msg;
+        if (cover)
+            cover->code = held ? CoverCode::Stopped : capped ? CoverCode::Capped
+                          : memory_error(err)                ? CoverCode::Memory
+                                                             : CoverCode::Bad;
         if (encoding)
             jpeg_destroy_compress(&e);
         if (created)
@@ -696,25 +726,47 @@ Try jpeg_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& 
     if (c.jpeg_color_space != JCS_GRAYSCALE && c.jpeg_color_space != JCS_YCbCr && c.jpeg_color_space != JCS_RGB) {
         if (why)
             *why = "unsupported color space";
+        if (cover)
+            cover->code = CoverCode::ColorSpace;
         jpeg_destroy_decompress(&c);
         return Try::NoArt;
     }
-    side = std::min(want, (int)std::min(c.image_width, c.image_height));
+    int W, H;
+    if (cover) {
+        int iw = (int)c.image_width, ih = (int)c.image_height;
+        CoverCode refuse = iw > kArtMaxWidth || ih > kArtMaxWidth      ? CoverCode::TooLarge
+                           : !crop_fits(iw, ih, cover->w, cover->h) ? CoverCode::TooSmall
+                                                                     : CoverCode::Ok;
+        if (refuse != CoverCode::Ok) {
+            if (why)
+                *why = refuse == CoverCode::TooLarge ? "too large in pixels" : "picture too small";
+            cover->code = refuse;
+            jpeg_destroy_decompress(&c);
+            return Try::NoArt;
+        }
+        W = cover->w;
+        H = cover->h;
+    } else {
+        side = std::min(want, (int)std::min(c.image_width, c.image_height));
+        W = H = side;
+    }
     c.out_color_space = JCS_EXT_BGRX;
     c.dct_method = JDCT_ISLOW;
     c.scale_denom = 8;
     for (int num = 1; num <= 8; num++) {
         c.scale_num = (unsigned)num;
         jpeg_calc_output_dimensions(&c);
-        if ((int)std::min(c.output_width, c.output_height) >= side || num == 8)
+        bool fits = cover ? crop_fits((int)c.output_width, (int)c.output_height, W, H)
+                          : (int)std::min(c.output_width, c.output_height) >= side;
+        if (fits || num == 8)
             break;
     }
     int w = (int)c.output_width, h = (int)c.output_height;
     uint32_t* row = (uint32_t*)arena.alloc((size_t)w * 4);
     encoding = true;
-    enc_start(e, dst, out, side);
+    enc_start(e, dst, out, W, H, cover ? cover->quality : kArtGetQuality);
     RowOut ro;
-    if (!row || !ro.init(arena, w, h, side, &e))
+    if (!row || !ro.init(arena, w, h, W, H, &e))
         ERREXIT(&c, JERR_OUT_OF_MEMORY);
     jpeg_start_decompress(&c);
     while (c.output_scanline < c.output_height) {
@@ -737,13 +789,15 @@ Try jpeg_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& 
     if (err.truncated) {
         if (why)
             *why = "truncated";
+        if (cover)
+            cover->code = CoverCode::Bad;
         return Try::NoArt;
     }
     return Try::Ok;
 }
 
 Try png_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& side, const std::atomic<bool>* stop,
-            std::string* why)
+            std::string* why, Cover* cover = nullptr)
 {
     t_png_arena = &arena;
     spng_alloc alloc{p_malloc, p_realloc, p_calloc, p_free};
@@ -760,6 +814,8 @@ Try png_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& s
     auto fail = [&](Try t, const std::string& m) {
         if (why)
             *why = m;
+        if (cover && cover->code == CoverCode::Ok)
+            cover->code = t == Try::Stop ? CoverCode::Stopped : t == Try::Memory ? CoverCode::Memory : CoverCode::Bad;
         if (encoding)
             jpeg_destroy_compress(&e);
         if (ctx)
@@ -771,24 +827,40 @@ Try png_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& s
         return fail(memory_error(err) ? Try::Memory : Try::NoArt, err.msg);
     if (!ctx)
         return fail(Try::Memory, "spng context");
-    spng_set_image_limits(ctx, kArtMaxWidth, 1u << 16);
+    spng_set_image_limits(ctx, cover ? 1u << 16 : kArtMaxWidth, 1u << 16);
     spng_set_png_stream(ctx, p_read, &s);
     spng_ihdr ih;
     int r = spng_get_ihdr(ctx, &ih);
     if (r)
         return fail(Try::NoArt, spng_strerror(r));
-    int w = (int)ih.width, h = (int)ih.height;
+    int w = (int)ih.width, h = (int)ih.height, W, H;
+    if (cover) {
+        CoverCode refuse = w > kArtMaxWidth || h > kArtMaxWidth   ? CoverCode::TooLarge
+                           : !crop_fits(w, h, cover->w, cover->h) ? CoverCode::TooSmall
+                           : ih.interlace_method                  ? CoverCode::Interlaced
+                                                                  : CoverCode::Ok;
+        if (refuse != CoverCode::Ok) {
+            cover->code = refuse;
+            return fail(Try::NoArt, refuse == CoverCode::TooLarge   ? "too large in pixels"
+                                    : refuse == CoverCode::TooSmall ? "picture too small"
+                                                                    : "interlaced png");
+        }
+        W = cover->w;
+        H = cover->h;
+    } else {
+        side = std::min(want, std::min(w, h));
+        W = H = side;
+    }
     size_t row_bytes = (size_t)w * 4;
-    side = std::min(want, std::min(w, h));
     uint8_t* raw = (uint8_t*)arena.alloc(row_bytes);
     uint32_t* row = (uint32_t*)arena.alloc(row_bytes);
     if (!raw || !row)
         return fail(Try::Memory, "arena");
     encoding = true;
-    enc_start(e, dst, out, side);
+    enc_start(e, dst, out, W, H, cover ? cover->quality : kArtGetQuality);
     RowOut ro;
     Accum acc;
-    if (ih.interlace_method ? !acc.init(arena, w, h, side) : !ro.init(arena, w, h, side, &e))
+    if (ih.interlace_method ? !acc.init(arena, w, h, side) : !ro.init(arena, w, h, W, H, &e))
         return fail(Try::Memory, "arena");
     r = spng_decode_image(ctx, nullptr, 0, SPNG_FMT_RGBA8, SPNG_DECODE_PROGRESSIVE | SPNG_DECODE_TRNS);
     if (r)
@@ -931,6 +1003,39 @@ GetCode encode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, int px, Are
         out.side = side ? side : want;
     }
     return GetCode::NotFound;
+}
+
+CoverCode encode_cover(int fd, int w, int h, int quality, Arena& arena, std::vector<uint8_t>& out,
+                       const std::atomic<bool>* stop, std::string* why)
+{
+    out.clear();
+    struct stat st;
+    Stream s{fd, 0, fstat(fd, &st) == 0 ? (uint64_t)st.st_size : 0, 0};
+    uint8_t head[8];
+    size_t n = s.read(head, sizeof head);
+    s.pos = 0;
+    ArtKind k = art_kind_of(head, n);
+    if (k != ArtKind::Jpeg && k != ArtKind::Png) {
+        if (why)
+            *why = "not a JPEG or PNG";
+        return CoverCode::NotPicture;
+    }
+    Cover c;
+    c.w = w;
+    c.h = h;
+    c.quality = quality;
+    int side = 0;
+    arena.bind();
+    Try t = k == ArtKind::Jpeg ? jpeg_get(s, 0, arena, out, side, stop, why, &c)
+                               : png_get(s, 0, arena, out, side, stop, why, &c);
+    Arena::unbind();
+    arena.reset();
+    if (t == Try::Ok)
+        return CoverCode::Ok;
+    out.clear();
+    if (c.code == CoverCode::Ok)
+        c.code = t == Try::Stop ? CoverCode::Stopped : t == Try::Memory ? CoverCode::Memory : CoverCode::Bad;
+    return c.code;
 }
 
 template <class L>
@@ -1176,6 +1281,8 @@ void ArtService::hold(bool on, HoldKind kind, bool left, bool same)
         std::lock_guard<std::mutex> l(mu_);
         held_ = on;
         holding_ = on || quit_;
+        if (on)
+            boot_stop_ = true;
         if (!on) {
             if (left) {
                 reindex_ = artists_;
@@ -1215,6 +1322,19 @@ void ArtService::hold(bool on, HoldKind kind, bool left, bool same)
 bool ArtService::settle()
 {
     bool posted = false;
+    for (auto it = boots_.begin(); it != boots_.end();) {
+        if (!it->card()) {
+            ++it;
+            continue;
+        }
+        BootDone d;
+        d.kind = it->kind;
+        d.busy = true;
+        d.path = it->path;
+        boot_done_.push_back(std::move(d));
+        posted = true;
+        it = boots_.erase(it);
+    }
     if (!lrcs_.empty() || !gets_.empty() || !upds_.empty()) {
         for (const LrcJob& j : lrcs_)
             lrc_busy(j);
@@ -1714,6 +1834,108 @@ bool ArtService::take_get(GetDone& out)
     out = std::move(get_done_.front());
     get_done_.pop_front();
     return true;
+}
+
+void ArtService::boot_logo(BootJob j)
+{
+    if (j.kind == BootJob::Convert)
+        boot_stop_ = false;
+    if (sync_) {
+        boot_job(j);
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (!held_ || !j.card()) {
+            boots_.push_back(std::move(j));
+            cv_.notify_one();
+            return;
+        }
+        BootDone d;
+        d.kind = j.kind;
+        d.busy = true;
+        d.path = j.path;
+        boot_done_.push_back(std::move(d));
+    }
+    wake();
+}
+
+bool ArtService::take_boot(BootDone& out)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (boot_done_.empty())
+        return false;
+    out = std::move(boot_done_.front());
+    boot_done_.pop_front();
+    return true;
+}
+
+void ArtService::boot_job(BootJob& j)
+{
+    BootDone d;
+    d.kind = j.kind;
+    d.path = j.path;
+    if (!j.card()) {
+        d.ok = true;
+        if (j.kind == BootJob::Keep)
+            d.ok = bootlogo_keep(data_);
+        else if (j.kind == BootJob::Drop)
+            bootlogo_drop(data_);
+        else if (j.kind == BootJob::Stock)
+            d.ok = bootlogo_stock(data_, boot_stock_);
+        else if (j.kind == BootJob::Clear)
+            bootlogo_clear(data_);
+        d.st = bootlogo_state(data_);
+    } else if (j.kind == BootJob::List) {
+        std::string dir = card_root_ + "/Pictures";
+        if (DIR* dp = opendir(dir.c_str())) {
+            while (dirent* e = readdir(dp)) {
+                std::string n = e->d_name;
+                size_t dot = n.rfind('.');
+                std::string ext = dot == std::string::npos ? "" : n.substr(dot + 1);
+                for (char& ch : ext)
+                    ch = (char)tolower((unsigned char)ch);
+                struct stat st;
+                if (n[0] == '.' || (ext != "jpg" && ext != "jpeg" && ext != "png") ||
+                    stat((dir + "/" + n).c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+                    continue;
+                d.names.push_back(n);
+            }
+            closedir(dp);
+        }
+        std::sort(d.names.begin(), d.names.end(), [](const std::string& a, const std::string& b) {
+            return strcasecmp(a.c_str(), b.c_str()) < 0;
+        });
+        if (d.names.size() > kBootListMax)
+            d.names.resize(kBootListMax);
+    } else {
+        int fd = ::open((card_root_ + "/Pictures/" + j.path).c_str(), O_RDONLY | O_CLOEXEC);
+        BootLogoMade m;
+        if (fd >= 0)
+            m = bootlogo_convert(fd, data_, j.w, j.h, arena_, &boot_stop_);
+        else
+            m.code = CoverCode::Bad;
+        if (fd >= 0)
+            ::close(fd);
+        d.code = m.code;
+        d.why = m.why;
+        d.busy = m.code == CoverCode::Stopped && holding_.load();
+        if (m.code == CoverCode::Ok && !m.written)
+            d.code = CoverCode::Bad;
+        std::vector<uint8_t> b;
+        ImageT<X888, Rows> dec;
+        if (d.code == CoverCode::Ok) {
+            if (read_file(data_ + "/bootlogo.jpg.tmp", b, 4u << 20) &&
+                decode_backdrop(b.data(), b.size(), j.w, j.h, arena_, dec, &d.why) == ArtStatus::Ok)
+                d.img = Image::from_portrait(dec.mem.data(), dec.w, dec.h);
+            else
+                d.code = CoverCode::Bad;
+        }
+        log_info("funeos: boot logo %s: %s%s%s\n", j.path.c_str(), d.code == CoverCode::Ok ? "converted" : "refused",
+                 d.why.empty() ? "" : ", ", d.why.c_str());
+    }
+    std::lock_guard<std::mutex> l(mu_);
+    boot_done_.push_back(std::move(d));
 }
 
 void ArtService::get_busy(const GetJob& j)
@@ -2767,7 +2989,16 @@ void ArtService::run()
                 return;
             if (!held_)
                 break;
-            cv_.wait(l, [this] { return quit_ || !held_ || ack_.load() != gen_.load() || dir_pending_; });
+            if (boot_file()) {
+                BootJob bj = std::move(boots_.front());
+                boots_.pop_front();
+                l.unlock();
+                boot_job(bj);
+                wake();
+                l.lock();
+                continue;
+            }
+            cv_.wait(l, [this] { return quit_ || !held_ || ack_.load() != gen_.load() || dir_pending_ || boot_file(); });
         }
         busy_ = true;
     }
@@ -2790,6 +3021,7 @@ void ArtService::run()
         LrcJob lj;
         GetJob gj;
         UpdJob uj;
+        BootJob bj;
         bool sweep = false;
         uint64_t bk = 0, rk = 0;
         uint32_t bc = 0;
@@ -2805,9 +3037,9 @@ void ArtService::run()
             busy_ = false;
             cv_.notify_all();
             auto ready = [this] {
-                return quit_ || dir_pending_ || (held_ && ack_.load() != gen_.load()) ||
+                return quit_ || dir_pending_ || (held_ && ack_.load() != gen_.load()) || boot_file() ||
                        ((!jobs_.empty() || !reads_.empty() || (writable_ && !fills_.empty()) || !pushes_.empty() ||
-                         bd_pending_ || bd_keep_ || reindex_ || prune_due_ || stat_due_ || !lrcs_.empty() ||
+                         bd_pending_ || bd_keep_ || reindex_ || prune_due_ || stat_due_ || !lrcs_.empty() || !boots_.empty() ||
                          !gets_.empty() || !upds_.empty() || upd_sweep_ || (artists_ && store_.walking()) ||
                          (writable_ && (!renders_.empty() || floor_due_ || sweep_due_))) &&
                         !held_);
@@ -2872,7 +3104,11 @@ void ArtService::run()
                 walk_rush_ = true;
             bool others = !jobs_.empty() || !reads_.empty() || !lrcs_.empty() || !gets_.empty() || !upds_.empty() ||
                           bd_pending_ || bd_keep_ || (!pushes_.empty() && !blocked());
-            if (reindex_) {
+            if (!boots_.empty() && (!held_ || boot_file())) {
+                bj = std::move(boots_.front());
+                boots_.pop_front();
+                task = 11;
+            } else if (reindex_) {
                 reindex_ = false;
                 clear = clear_;
                 clear_ = false;
@@ -3006,6 +3242,8 @@ void ArtService::run()
             lrc_job(lj);
         } else if (task == 6) {
             get_job(gj);
+        } else if (task == 11) {
+            boot_job(bj);
         }
         if (task) {
             wake();

@@ -57,6 +57,7 @@ constexpr bool kNpMoveFast = false;
 constexpr bool kPanNearMove = true;
 constexpr bool kHasNav = true;
 constexpr bool kHasSize = true;
+constexpr bool kBootLogo = true;
 constexpr bool kHasWifi = true;
 constexpr bool kSleep = true;
 constexpr bool kLdacSink = true;

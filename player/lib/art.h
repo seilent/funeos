@@ -18,6 +18,7 @@
 #include "../sig/sig.h"
 #include "arena.h"
 #include "artstore.h"
+#include "bootlogo.h"
 #include "hold.h"
 #include "lrc.h"
 #include "lrcstore.h"
@@ -45,6 +46,7 @@ constexpr size_t kArtArena = board::kArtSourceBytes + thumb_work(kThumbMax);
 constexpr size_t kBtArtArena = board::kBtArtSourceBytes + thumb_work(kThumbMax);
 
 enum class ArtStatus { Ok, Capped, Failed, Io };
+enum class CoverCode { Ok, NotPicture, TooLarge, TooSmall, Capped, ColorSpace, Interlaced, Memory, Stopped, Bad };
 enum class GetCode { Ok, NotFound, Busy };
 
 constexpr int kArtGetQuality = 85;
@@ -85,6 +87,8 @@ ArtStatus decode_backdrop(const uint8_t* p, size_t n, int w, int h, Arena& arena
                           std::string* why);
 GetCode encode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, int px, Arena& arena, ArtJpeg& out,
                    const std::atomic<bool>* stop, std::string* why);
+CoverCode encode_cover(int fd, int w, int h, int quality, Arena& arena, std::vector<uint8_t>& out,
+                       const std::atomic<bool>* stop, std::string* why);
 
 std::string thumb_path(const std::string& root, int px, uint64_t id);
 std::vector<uint8_t> thumb_encode(const ArtSource& s, int px, const std::vector<uint32_t>& mem);
@@ -187,6 +191,26 @@ constexpr uint64_t kUpdReserve = 64u << 20;
 constexpr uint64_t kArtReserve = 1ull << 30;
 constexpr uint32_t kFloorUnlinks = 64;
 
+struct BootJob {
+    enum Kind : uint8_t { List, Convert, Keep, Drop, Stock, Clear, State };
+    Kind kind = List;
+    std::string path;
+    int w = 0, h = 0;
+    bool card() const { return kind == List || kind == Convert; }
+};
+
+struct BootDone {
+    BootJob::Kind kind = BootJob::List;
+    bool busy = false, ok = false;
+    CoverCode code = CoverCode::Ok;
+    std::string why, path;
+    std::vector<std::string> names;
+    Image img;
+    BootLogoState st;
+};
+
+constexpr size_t kBootListMax = 200;
+
 struct BackdropDone {
     uint64_t key = 0;
     uint32_t crc = 0;
@@ -245,6 +269,10 @@ public:
     uint32_t update_verifies() const { return upd_verifies_.load(); }
     void art_get(GetJob j);
     bool take_get(GetDone& out);
+    void boot_logo(BootJob j);
+    bool take_boot(BootDone& out);
+    void boot_stop() { boot_stop_ = true; }
+    void set_boot_stock(const std::string& path) { boot_stock_ = path; }
     uint32_t encoded() const { return encoded_.load(); }
     bool running() const { return th_.joinable(); }
     bool take_file(FileRead& out);
@@ -351,6 +379,7 @@ private:
     std::string upd_dir() const { return card_dir_ + "/update"; }
     void upd_sweep();
     void get_busy(const GetJob& j);
+    void boot_job(BootJob& j);
     void lrc_busy(const LrcJob& j);
     void publish_keys();
     void publish_entry(uint64_t key);
@@ -406,6 +435,11 @@ private:
     int64_t upd_free_ = -1;
     std::deque<GetJob> gets_;
     std::deque<GetDone> get_done_;
+    std::deque<BootJob> boots_;
+    std::deque<BootDone> boot_done_;
+    std::atomic<bool> boot_stop_{false};
+    std::string boot_stock_ = kBootLogoStock;
+    bool boot_file() const { return !boots_.empty() && !boots_.front().card(); }
     std::atomic<bool> holding_{false}, append_ok_{true};
     std::atomic<uint32_t> encoded_{0};
     std::vector<std::pair<uint64_t, uint32_t>> keys_;

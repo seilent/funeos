@@ -15,7 +15,7 @@ A105_ROOTS = [
     "bin/dd", "usr/bin/od", "usr/bin/tr", "usr/bin/head", "bin/sed", "bin/grep", "usr/bin/killall", "usr/bin/setsid",
     "bin/sleep", "bin/cat", "bin/mkdir", "bin/ln", "bin/rm", "bin/ls", "usr/bin/awk", "usr/bin/mkfifo", "bin/pidof",
     "usr/bin/md5sum", "usr/bin/find", "usr/bin/wc", "bin/dmesg", "usr/bin/nohup", "sbin/mkdosfs",
-    "sbin/e2fsck", "sbin/mke2fs", "usr/bin/printf",
+    "sbin/e2fsck", "sbin/mke2fs", "usr/bin/printf", "usr/bin/flock",
 ]
 A105_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "vendor/", "mnt/", "run/")
 A105_MARKERS = {"etc/funeos/norefill"}
@@ -67,7 +67,7 @@ def a105(root):
             p = os.path.relpath(q, root)
             if os.path.islink(q):
                 t = os.readlink(q)
-                if t.startswith("/vendor/"):
+                if t.startswith("/vendor/") or t.lstrip("/").startswith(A105_RUNTIME):
                     continue
                 if inside(p) is None:
                     bad.append(f"{p}: link to {t} leads nowhere")

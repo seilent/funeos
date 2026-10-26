@@ -32,7 +32,7 @@ cmdline="$cmdline_stock rootfstype=squashfs gpt_disk=mmcblk2 imx2_wdt.timeout=60
 shared=(usr/bin/funeos.sh usr/libexec/funeos-bounded.sh etc/init.d/S92_03_start_music_player)
 tools=(funeos funeos-abrefill funeos-fbmsg funeos-fatck funeos-syncfs funeos-fwsig funeos-wdt funeos-drmprobe)
 dirs=(bin sbin usr usr/bin usr/sbin usr/share etc etc/init.d etc/funeos dev proc sys tmp data vendor mnt mnt/sd_0 root
-    run lib lib/modules)
+    run lib lib/firmware lib/modules)
 rd_dirs=(bin sbin usr usr/bin usr/sbin usr/share etc etc/funeos dev proc sys)
 
 die() {
@@ -145,7 +145,8 @@ cmd_rootfs() {
         link "$p" "$(echo "$p" | sed 's|[^/]*/|../|g; s|[^/]*$||')bin/busybox"
     done < "$bb/busybox.links"
     link init bin/busybox
-    link lib/firmware /vendor/firmware
+    link var run
+    link etc/resolv.conf /run/resolv.conf
     for f in "${tools[@]}"; do
         add 755 "$o/a64/$f" "usr/bin/$f" player
     done
@@ -736,6 +737,11 @@ EOF
         $(cat "$t/rn/etc/funeos/card.opts") == "$("$repo/build/lib/vfatopts.sh" a105 group)" ]] ||
         die "vfat.opts or card.opts differs from player/board/a105.h"
     echo "fw-a105: passwords locked, ab.conf other=stock, board a105, init scripts end in exit 0, card options as the board"
+    grep -qx 'mount -t tmpfs -o mode=755,nodev,nosuid tmpfs /run' "$t/rn/etc/init.d/rcS" || die "rcS mounts no tmpfs on /run"
+    [[ $(readlink "$t/rn/var") == run && $(readlink "$t/rn/etc/resolv.conf") == /run/resolv.conf ]] ||
+        die "var is not a link to run or etc/resolv.conf not a link to /run/resolv.conf"
+    [[ -d $t/rn/lib/firmware && ! -L $t/rn/lib/firmware ]] || die "lib/firmware is not a directory"
+    echo "fw-a105: rcS mounts tmpfs on /run, var links to run, etc/resolv.conf to /run/resolv.conf, lib/firmware a directory"
     if [[ $bringup == 1 ]]; then
         [[ -f $t/rn/etc/funeos/norefill ]] || die "bring up image without /etc/funeos/norefill"
         echo "fw-a105: bring up: /etc/funeos/norefill present, no healthy or shutdown A/B refill, every boot costs an SPL try"

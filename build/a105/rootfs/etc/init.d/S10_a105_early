@@ -3,6 +3,9 @@
 r=${FUNEOS_ROOT:-}
 t=$r/tmp/funeos
 fw=$r/vendor/firmware
+wl=30b40000.mmc
+wlhost=$r/sys/devices/platform/$wl
+wldrv=$r/sys/bus/platform/drivers/sdhci-esdhc-imx
 
 say() {
     echo "funeos-early: $*" 2> /dev/null >> "$r/dev/kmsg"
@@ -140,6 +143,42 @@ early() {
     done
 }
 
+wl_safe() {
+    local c
+    [ -d "$wlhost" ] || return 1
+    [ -z "$(find "$wlhost" -name 'mmcblk*' 2> /dev/null)" ] || return 1
+    for c in "$wlhost"/mmc_host/mmc*/mmc*:0001; do
+        [ "$(cat "$c/type" 2> /dev/null)" = SDIO ] && return 0
+    done
+    return 1
+}
+
+wl_off() {
+    if grep -q '^wlan ' "$r/proc/modules" 2> /dev/null; then
+        say "wifi: wlan loaded, $wl left bound"
+    elif [ ! -e "$wldrv/$wl" ]; then
+        say "wifi: $wl not bound"
+    elif ! wl_safe; then
+        say "wifi: $wl refused, not an sdio host without a block device"
+    elif echo "$wl" > "$wldrv/unbind"; then
+        say "wifi: $wl unbound, wl_en off"
+    else
+        say "wifi: $wl unbind failed"
+    fi
+}
+
+wl_boot() {
+    local p i=0
+    mkdir -p -m 700 "$r/run/funeos-wifi"
+    ( flock 9 && wl_off ) 9> "$r/run/funeos-wifi/mod.lock" &
+    p=$!
+    while kill -0 $p 2> /dev/null && [ $i -lt 25 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+    kill -0 $p 2> /dev/null && kill -9 $p 2> /dev/null && say "wifi: $wl unbind still running after 5 s, left"
+}
+
 start() {
     local s v
     mkdir -m 755 "$t"
@@ -159,6 +198,7 @@ start() {
     [ -w "$r/sys/class/vtconsole/vtcon1/bind" ] && echo 0 > "$r/sys/class/vtconsole/vtcon1/bind"
     "$r/sbin/hwclock" -s -u
     pick
+    wl_boot < /dev/null > /dev/null 2>&1 &
 }
 
 case "$1" in

@@ -64,14 +64,18 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 143' TERM INT HUP
 
-[[ -d $work/overlay ]] || die "no staged overlay in $work/overlay, run fw.sh all"
+staged=$(sed -n 's/^sources=(\(.*\))$/\1/p' "$repo/build/ap80/fw.sh" | tr ' ' '\n' | cut -d: -f1 | LC_ALL=C sort -u)
+[[ -n $staged ]] || die "no source table in build/ap80/fw.sh"
+for v in $staged; do
+    [[ -d $work/overlay/$v ]] || die "no staged overlay $work/overlay/$v, run fw.sh all"
+done
 sudo -n modprobe nandsim first_id_byte=0x20 second_id_byte=0xaa third_id_byte=0x00 fourth_id_byte=0x15
 mtd=$(awk -F: '/NAND simulator/ {sub("mtd", "", $1); print $1}' /proc/mtd)
 [[ -n $mtd ]] || die "nandsim mtd not found"
 sudo -n modprobe ubi
 sudo -n modprobe ubifs
 
-variants=(stock $(find "$work/overlay" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | LC_ALL=C sort))
+variants=(stock $staged)
 specs=(orig=/work/stock/iso/SYSTEM.UBI)
 for v in "${variants[@]}"; do
     [[ -f $work/stock/$v.overlay ]] || die "no pack manifest for $v, run fw.sh all first"

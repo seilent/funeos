@@ -123,9 +123,27 @@ pick() {
     say "data ${p:-none} $mode"
 }
 
+early() {
+    local out rc
+    out=$(FUNEOS_RUN_DIR=$t "$r/usr/bin/funeos-abrefill" early 2>&1)
+    rc=$?
+    echo "$out" | while IFS= read -r l; do
+        [ -n "$l" ] && say "$l"
+    done
+    [ $rc = 10 ] || return 0
+    say "update pending, reboot to recovery"
+    sync
+    "$r/sbin/reboot" -f
+    "$r/sbin/poweroff" -f
+    while :; do
+        sleep 60
+    done
+}
+
 start() {
     local s v
     mkdir -m 755 "$t"
+    early
     s=$(slot)
     set -- $(parts "vendor$s")
     v=${1:-}

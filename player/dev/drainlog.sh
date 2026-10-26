@@ -7,7 +7,8 @@ repo=$(cd "$here/../.." && pwd)
 serial=${ANDROID_SERIAL:-}
 owner=${FUNEOS_DEVLOCK_OWNER:-drainlog}
 dev=/data/funeos/dev
-bhost=${FUNEOS_ADB_HOST:-}
+remote=${FUNEOS_ADB_HOST:-}
+rdir=${FUNEOS_ADB_DIR:-}
 
 usage() { echo "usage: drainlog.sh [--serial SERIAL] start [interval] | stop | status | pull" >&2; exit 2; }
 while (($#)); do
@@ -30,18 +31,19 @@ list() {
     if [[ $1 == local ]]; then
         adb devices -l < /dev/null 2>/dev/null
     else
-        ssh -o ConnectTimeout=5 "$bhost" adb devices -l < /dev/null 2>/dev/null
+        ssh -o ConnectTimeout=5 "$remote" adb devices -l < /dev/null 2>/dev/null
     fi | awk -v want="$serial" -v at="$1" '$2 == "device" && (want == "" ? $1 ~ /^(funeos_v1|ingenic)_/ || $1 == "0123456789ABCDEF" : $1 == want || (want ~ /^usb:/ && index(" " $0 " ", " " want " "))) {print at, want == "" ? $1 : want}'
 }
-mapfile -t found < <(list local || true; [[ -z $bhost ]] || list bhost || true)
-((${#found[@]} == 1)) || { echo "drainlog.sh: want one device on this host${bhost:+ or $bhost}, found ${#found[@]}: ${found[*]}" >&2; exit 1; }
+mapfile -t found < <(list local || true; [[ -z $remote ]] || list remote || true)
+((${#found[@]} == 1)) || { echo "drainlog.sh: want one device on this host${remote:+ or $remote}, found ${#found[@]}: ${found[*]}" >&2; exit 1; }
 read -r at serial <<< "${found[0]}"
+[[ $at == local || -n $rdir ]] || { echo "drainlog.sh: $serial is on $remote, set FUNEOS_ADB_DIR to a dir there" >&2; exit 2; }
 
 a() {
     if [[ $at == local ]]; then
         adb -s "$serial" "$@" < /dev/null
     else
-        ssh "$bhost" "$(printf '%q ' adb -s "$serial" "$@")" < /dev/null
+        ssh "$remote" "$(printf '%q ' adb -s "$serial" "$@")" < /dev/null
     fi
 }
 D() { a shell "$@" | tr -d '\r'; }
@@ -75,8 +77,8 @@ push() {
     if [[ $at == local ]]; then
         a push "$src" "$dev/drain.sh.tmp" > /dev/null
     else
-        ssh "$bhost" 'mkdir -p /tmp/funeos-drain && cat > /tmp/funeos-drain/drain.sh' < "$src"
-        ssh "$bhost" "adb -s $serial push /tmp/funeos-drain/drain.sh $dev/drain.sh.tmp > /dev/null && rm -f /tmp/funeos-drain/drain.sh" < /dev/null
+        ssh "$remote" "mkdir -p $rdir && cat > $rdir/drain.sh" < "$src"
+        ssh "$remote" "adb -s $serial push $rdir/drain.sh $dev/drain.sh.tmp > /dev/null && rm -f $rdir/drain.sh" < /dev/null
     fi
     have=$(D "md5sum $dev/drain.sh.tmp" | cut -c1-32)
     [[ $have == "$want" ]] || { echo "drainlog.sh: pushed md5 $have, local $want" >&2; exit 1; }
@@ -110,14 +112,14 @@ pull)
         dest=$repo/bench/out/drain
         mkdir -p "$dest"
     else
-        dest=/tmp/funeos-drain/out
-        ssh "$bhost" "mkdir -p $dest" < /dev/null
+        dest=$rdir/drain
+        ssh "$remote" "mkdir -p $dest" < /dev/null
     fi
     for f in "${csvs[@]}"; do
         if [[ $at == local ]]; then
             a pull "$f" "$dest/" > /dev/null
         else
-            ssh "$bhost" "adb -s $serial pull $f $dest/ > /dev/null" < /dev/null
+            ssh "$remote" "adb -s $serial pull $f $dest/ > /dev/null" < /dev/null
         fi
         echo "drainlog.sh: $at:$dest/${f##*/}"
     done

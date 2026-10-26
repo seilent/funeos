@@ -12,6 +12,14 @@ die() {
     exit 1
 }
 
+kernel_for() {
+    if [[ -n ${FUNEOS_AP80_KERNEL:-} && $2 == player ]]; then
+        echo "$FUNEOS_AP80_KERNEL/xImage"
+    else
+        echo "$1/iso/UIMAGE.BIN"
+    fi
+}
+
 iso_list() {
     isoinfo -l -i "$1" | awk '/;1 *$/ {print $(NF-7), $(NF-2), $NF}' | sort -n -k2 | awk '{print $3, $1}'
 }
@@ -156,15 +164,20 @@ cmd_pack() {
     lebs=$(sed -n 's/^leb_cnt=//p' "$dir/$variant.sb")
     (( lebs <= max_lebs )) || die "rootfs needs $lebs LEBs, max_leb_cnt allows $max_lebs"
 
-    for i in 1 2 4 5; do
+    for i in 1 4 5; do
         cp "$dir/iso/${iso_names[$i]}" "$isodir/${stage_names[$i]}"
     done
-    local old new
+    cp "$(kernel_for "$dir" "$variant")" "$isodir/uimage.bin"
+    local old new kold knew
     old=$(md5sum < "$dir/iso/SYSTEM.UBI" | cut -c1-32)
     new=$(md5sum < "$isodir/system.ubi" | cut -c1-32)
+    kold=$(md5sum < "$dir/iso/UIMAGE.BIN" | cut -c1-32)
+    knew=$(md5sum < "$isodir/uimage.bin" | cut -c1-32)
     [[ $(update_md5 rootfs "$dir/iso/UPDATE.TXT") == "$old" ]] || die "stock rootfs md5 not in the rootfs block"
     grep -c "md5=$old" "$dir/iso/UPDATE.TXT" | grep -qx 1 || die "stock rootfs md5 not found once in UPDATE.TXT"
-    sed "s/md5=$old/md5=$new/" "$dir/iso/UPDATE.TXT" > "$isodir/update.txt"
+    [[ $(update_md5 kernel "$dir/iso/UPDATE.TXT") == "$kold" ]] || die "stock kernel md5 not in the kernel block"
+    grep -c "md5=$kold" "$dir/iso/UPDATE.TXT" | grep -qx 1 || die "stock kernel md5 not found once in UPDATE.TXT"
+    sed -e "s/md5=$old/md5=$new/" -e "s/md5=$kold/md5=$knew/" "$dir/iso/UPDATE.TXT" > "$isodir/update.txt"
 
     rm -f "$out"
     find "$isodir" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
@@ -190,9 +203,15 @@ cmd_verify() {
     for n in "${iso_names[@]}"; do
         isoinfo -i "$out" -x "/$n;1" > "$tmp/iso/$n"
     done
-    for n in UBOOT.BIN UIMAGE.BIN VERSION.TXT _GITIGNO.; do
+    for n in UBOOT.BIN VERSION.TXT _GITIGNO.; do
         cmp -s "$dir/iso/$n" "$tmp/iso/$n" || die "$n differs from stock"
     done
+    if [[ -n ${FUNEOS_AP80_KERNEL:-} && $variant == player ]]; then
+        [[ $(md5sum < "$tmp/iso/UIMAGE.BIN" | cut -c1-32) == "$(sed -n 's/^xImage [0-9]* \([0-9a-f]*\)$/\1/p' "$FUNEOS_AP80_KERNEL/report.txt")" ]] ||
+            die "UIMAGE.BIN is not the xImage in $FUNEOS_AP80_KERNEL/report.txt"
+    else
+        cmp -s "$dir/iso/UIMAGE.BIN" "$tmp/iso/UIMAGE.BIN" || die "UIMAGE.BIN differs from stock"
+    fi
 
     local k r
     k=$(md5sum < "$tmp/iso/UIMAGE.BIN" | cut -c1-32)

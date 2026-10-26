@@ -57,8 +57,18 @@ player_files() {
     done
 }
 
+kmount=()
+if [[ -n ${FUNEOS_AP80_KERNEL:-} ]]; then
+    k=$(realpath "$FUNEOS_AP80_KERNEL")
+    [[ -f $k/xImage && -f $k/report.txt ]] || { echo "fw: no xImage and report.txt in $k, run kernel/build.sh ap80" >&2; exit 1; }
+    [[ $(md5sum < "$k/xImage" | cut -c1-32) == "$(sed -n 's/^xImage [0-9]* \([0-9a-f]*\)$/\1/p' "$k/report.txt")" ]] ||
+        { echo "fw: $k/xImage is not the one in its report.txt" >&2; exit 1; }
+    kmount=(-v "$k:/ap80-kernel:ro" -e FUNEOS_AP80_KERNEL=/ap80-kernel)
+fi
+
 run() {
-    podman run --rm --network none -e SOURCE_DATE_EPOCH="$epoch" -v "$repo:/src:ro" -v "$work:/work" "$image" bash /src/build/fw-in.sh "$@"
+    podman run --rm --network none -e SOURCE_DATE_EPOCH="$epoch" -v "$repo:/src:ro" -v "$work:/work" "${kmount[@]}" "$image" \
+        bash /src/build/fw-in.sh "$@"
 }
 
 mkdir -p "$work/out"

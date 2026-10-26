@@ -11,6 +11,9 @@
 #include "uevent.h"
 #include "update.h"
 #include "usb.h"
+#ifdef FD_BOARD_A105
+#include "a105upt.h"
+#endif
 
 namespace fd {
 
@@ -154,6 +157,9 @@ public:
     bool update_checking() const { return upt_.running(); }
     bool update_busy() const { return upt_.busy(); }
     void set_update_floor(uint32_t seq) { upt_floor_ = seq; }
+#ifdef FD_BOARD_A105
+    void set_keep_io(const UptKeepIo& io) { keep_io_ = io; }
+#endif
     bool update_run();
     bool recovery_wanted() const { return recovery_; }
     bool power_repair() const { return !battery_off_ && !recovery_ && battery_ok(); }
@@ -235,6 +241,9 @@ private:
     UptInfo upt_info_;
     uint32_t upt_floor_ = sig::running_seq();
     bool upt_ok_ = false;
+#ifdef FD_BOARD_A105
+    UptKeepIo keep_io_;
+#endif
     bool mtp_ro_logged_ = false;
 };
 

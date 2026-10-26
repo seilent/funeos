@@ -339,15 +339,15 @@ bool Sys::update_run()
         update_note(UpdateNote::Battery, "battery low at confirm");
         return false;
     }
-    if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
-        std::string why = upt_keep(upt_path_, sd_.paths().fix_side + "/update");
-        if (!why.empty()) {
-            UptInfo info;
-            info.other = upt_keep_text(why);
-            update_note(UpdateNote::Result, ("data copy, " + why).c_str(), info);
-            return false;
-        }
+#ifdef FD_BOARD_A105
+    std::string why = upt_keep(upt_path_, sd_.paths().fix_side + "/update", keep_io_);
+    if (!why.empty()) {
+        UptInfo info;
+        info.other = upt_keep_text(why);
+        update_note(UpdateNote::Result, ("data copy, " + why).c_str(), info);
+        return false;
     }
+#endif
     recovery_ = poweroff_ = true;
     return true;
 }

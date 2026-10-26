@@ -392,11 +392,82 @@ static double cpu_s(void) {
     return ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
-static int run_bench(int seconds) {
+static uint32_t le(const unsigned char *b, int n) {
+    uint32_t v = 0;
+    for (int i = n - 1; i >= 0; i--) {
+        v = v << 8 | b[i];
+    }
+    return v;
+}
+
+static int32_t *wav(const char *path, int *rate, long *frames) {
+    FILE *f = fopen(path, "rb");
+    unsigned char h[12], c[8], fmt[16];
+    int bits = 0, ch = 0, have = 0;
+    int32_t *s = NULL;
+    if (!f || fread(h, 1, 12, f) != 12 || memcmp(h, "RIFF", 4) || memcmp(h + 8, "WAVE", 4)) {
+        goto out;
+    }
+    while (fread(c, 1, 8, f) == 8) {
+        uint32_t n = le(c + 4, 4);
+        if (!memcmp(c, "fmt ", 4) && n >= 16) {
+            if (fread(fmt, 1, 16, f) != 16 || fseek(f, (long)(n - 16 + (n & 1)), SEEK_CUR)) {
+                goto out;
+            }
+            ch = (int)le(fmt + 2, 2);
+            *rate = (int)le(fmt + 4, 4);
+            bits = (int)le(fmt + 14, 2);
+            have = le(fmt, 2) == 1 || le(fmt, 2) == 0xfffe;
+        } else if (!memcmp(c, "data", 4)) {
+            int bps = bits / 8;
+            if (!have || ch != 2 || (bits != 16 && bits != 24 && bits != 32)) {
+                goto out;
+            }
+            *frames = (long)(n / (uint32_t)(bps * 2));
+            unsigned char *raw = malloc(n);
+            s = malloc(sizeof(int32_t) * 2 * (size_t)*frames);
+            if (!raw || !s || fread(raw, 1, n, f) != n) {
+                free(raw);
+                free(s);
+                s = NULL;
+                goto out;
+            }
+            for (long i = 0; i < *frames * 2; i++) {
+                s[i] = (int32_t)(le(raw + i * bps, bps) << (32 - bits));
+            }
+            free(raw);
+            goto out;
+        } else if (fseek(f, (long)(n + (n & 1)), SEEK_CUR)) {
+            goto out;
+        }
+    }
+out:
+    if (f) {
+        fclose(f);
+    }
+    return s;
+}
+
+static int run_bench(int seconds, const char *path) {
+    int frate = 0;
+    long fframes = 0;
+    int32_t *file = path ? wav(path, &frate, &fframes) : NULL;
+    if (path && !file) {
+        return fail("bench file: not a 16, 24 or 32 bit stereo PCM WAV");
+    }
     for (int ri = 0; ri < 4; ri++) {
         int rate = rates[ri];
         long frames = (long)rate * 2;
-        int32_t *ref, *src = source(kTone, rate, frames, &ref);
+        int32_t *ref = NULL, *src;
+        if (file) {
+            if (rate != frate) {
+                continue;
+            }
+            frames = fframes;
+            src = file;
+        } else {
+            src = source(kTone, rate, frames, &ref);
+        }
         for (int q = 0; q < 3; q++) {
             Stream st = {0};
             double e0 = cpu_s(), coded = 0;
@@ -420,13 +491,20 @@ static int run_bench(int seconds) {
                 audio += (double)s.frames * (rate >= 88200 ? 256 : 128) / rate;
             }
             double t = cpu_s() - t0;
-            printf("ldacrt: bench %d Hz %s: %.1f ms CPU per s of audio (%.1f %% of a core), %.0f s decoded\n", rate,
-                   names[q], t * 1000 / audio, t * 100 / audio, audio);
+            printf("ldacrt: bench %d Hz %s%s: %.1f ms CPU per s of audio (%.1f %% of a core), %.0f s decoded\n", rate,
+                   names[q], file ? " file" : "", t * 1000 / audio, t * 100 / audio, audio);
             drop(&st);
         }
-        free(src);
-        free(ref);
+        if (!file) {
+            free(src);
+            free(ref);
+        }
     }
+    if (file && frate != 44100 && frate != 48000 && frate != 88200 && frate != 96000) {
+        free(file);
+        return fail("bench file: rate is not 44100, 48000, 88200 or 96000");
+    }
+    free(file);
     return 0;
 }
 
@@ -445,8 +523,8 @@ int main(int argc, char **argv) {
         return run_exact();
     }
     if (!strcmp(m, "--bench")) {
-        return run_bench(argc > 2 ? atoi(argv[2]) : 30);
+        return run_bench(argc > 2 ? atoi(argv[2]) : 30, argc > 3 ? argv[3] : NULL);
     }
-    fprintf(stderr, "usage: ldacrt snr|corrupt SEED|switch|exact|--bench SECONDS\n");
+    fprintf(stderr, "usage: ldacrt snr|corrupt SEED|switch|exact|--bench SECONDS [WAV]\n");
     return 2;
 }

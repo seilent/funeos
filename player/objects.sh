@@ -1,4 +1,9 @@
-jobs=$(nproc 2>/dev/null || echo 4)
+. "$(dirname "${BASH_SOURCE[0]}")/jobs.sh"
+slots=$(mktemp -d)
+mkfifo "$slots/fifo"
+exec {jobfd}<>"$slots/fifo"
+rm -r "$slots"
+printf "%${jobs}s" "" >&"$jobfd"
 repro_epoch=1703156807
 
 repro_check() {
@@ -62,12 +67,17 @@ object() {
     rm -f "$t.log" "$t.start"
 }
 
+slot() {
+    read -r -N 1 -u "$jobfd" _
+    (trap 'printf " " >&"$jobfd"' EXIT; ("$@")) &
+}
+
 pool() {
     if ((running >= jobs)); then
         wait -n
         running=$((running - 1))
     fi
-    "$@" &
+    slot "$@"
     running=$((running + 1))
 }
 

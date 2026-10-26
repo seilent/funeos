@@ -103,7 +103,7 @@ srcpack() {
     cp "$tarball" "$stage/$name/"
     cp "$here"/patches/*.patch "$stage/$name/patches/"
     cp "$here"/tests/*.c "$stage/$name/tests/"
-    cp "$here/build.sh" "$here/../objects.sh" "$stage/$name/"
+    cp "$here/build.sh" "$here/../objects.sh" "$here/../jobs.sh" "$stage/$name/"
     sed -i 's|\. "\$here/\.\./objects\.sh"|. "$here/objects.sh"|' "$stage/$name/build.sh"
     tar -C "$stage" --owner=0 --group=0 --numeric-owner --sort=name --mtime=@0 -cf - "$name" | gzip -n > "$out/$name.tar.gz"
     rm -rf "${stage:?}"

@@ -977,43 +977,42 @@ shots() {
     ((${#large_list[@]})) && demo_large
     rm -rf "$out/shots" "${out:?}"/tmp/mnt.*
     mkdir -p "$out/shots"
-    local jobs=() s
+    local todo=() s
     for s in "${shot_list[@]}"; do
-        jobs+=("$out/shots/${s//:/-}.png|$s|")
+        todo+=("$out/shots/${s//:/-}.png|$s|")
     done
     for s in "${big_list[@]}"; do
-        jobs+=("$out/shots/${s%%=*}.png|big:${s#*=}|")
+        todo+=("$out/shots/${s%%=*}.png|big:${s#*=}|")
     done
     for s in "${large_list[@]}"; do
-        jobs+=("$out/shots/large-${s//:/-}.png|$s|-large")
+        todo+=("$out/shots/large-${s//:/-}.png|$s|-large")
     done
     for s in "${large_big_list[@]}"; do
-        jobs+=("$out/shots/large-${s%%=*}.png|big:${s#*=}|-large")
+        todo+=("$out/shots/large-${s%%=*}.png|big:${s#*=}|-large")
     done
     for s in "${group_list[@]}"; do
-        jobs+=("$out/shots/${s%%=*}.png|group:${s#*=}|")
+        todo+=("$out/shots/${s%%=*}.png|group:${s#*=}|")
     done
     for s in "${large_group_list[@]}"; do
-        jobs+=("$out/shots/large-${s%%=*}.png|group:${s#*=}|-large")
+        todo+=("$out/shots/large-${s%%=*}.png|group:${s#*=}|-large")
     done
     for s in "${cue_list[@]}"; do
-        jobs+=("$out/shots/${s%%=*}.png|cue:${s#*=}|")
+        todo+=("$out/shots/${s%%=*}.png|cue:${s#*=}|")
     done
     for s in "${large_cue_list[@]}"; do
-        jobs+=("$out/shots/large-${s%%=*}.png|cue:${s#*=}|-large")
+        todo+=("$out/shots/large-${s%%=*}.png|cue:${s#*=}|-large")
     done
     for s in "${nav_list[@]}"; do
-        jobs+=("$out/shots/navbar-${s%%=*}.png|${s#*=}|")
+        todo+=("$out/shots/navbar-${s%%=*}.png|${s#*=}|")
     done
     for s in "${large_nav_list[@]}"; do
-        jobs+=("$out/shots/large-navbar-${s%%=*}.png|${s#*=}|-large")
+        todo+=("$out/shots/large-navbar-${s%%=*}.png|${s#*=}|-large")
     done
-    local max running=0 failed=0 j file screen size
-    max=$(nproc)
-    for j in "${jobs[@]}"; do
+    local running=0 failed=0 j file screen size
+    for j in "${todo[@]}"; do
         IFS='|' read -r file screen size <<< "$j"
-        shot "$out/host/funeos" "$file" "$screen" "$size" &
-        if ((++running >= max)); then
+        slot shot "$out/host/funeos" "$file" "$screen" "$size"
+        if ((++running >= jobs)); then
             wait -n || failed=1
             ((running--))
         fi

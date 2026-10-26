@@ -2,6 +2,7 @@
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
+. "$repo/player/jobs.sh"
 cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 work=${FUNEOS_WORK:-$repo/work}
 case ${BOARD:-ap80} in
@@ -68,7 +69,7 @@ awk 'NR == FNR {s["CONFIG_" $1] = 1; next} {k = $0; sub(/^# /, "", k); sub(/[= ]
 } > .config
 rm .config.new
 { yes '' || true; } | make oldconfig >> build.log 2>&1
-make -j"$(nproc)" CRYPT_AVAILABLE=n busybox >> build.log 2>&1 || { tail -n 40 build.log >&2; echo "busybox.sh: build failed, $src/build.log" >&2; exit 1; }
+make -j"$jobs" CRYPT_AVAILABLE=n busybox >> build.log 2>&1 || { tail -n 40 build.log >&2; echo "busybox.sh: build failed, $src/build.log" >&2; exit 1; }
 have=$(./busybox --list | grep -vx busybox | sort)
 if [[ $have != "$(echo "$list" | grep -vx busybox | sort)" ]]; then
     echo "busybox.sh: applets differ from the stock busybox:" >&2

@@ -47,6 +47,7 @@ player_files() {
     local bt=${FUNEOS_BT_OUT:-$repo/player/bt/out}
     [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad ]] ||
         { echo "fw: no Bluetooth build in $bt/bin, run player/bt/build.sh" >&2; exit 1; }
+    FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
     install -D -m 775 -t "$dst/usr/libexec/funeos-bt" "$bt/bin/bluetoothd" "$bt/bin/bluealsad"
     local lic=("$o/licenses" "$o/audio/licenses" "$bt/licenses") d
     rm -rf "$dst/usr/share/doc/funeos/licenses"

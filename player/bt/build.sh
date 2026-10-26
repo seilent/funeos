@@ -479,10 +479,16 @@ st_aptxrt() {
 stages=(zlib pcre2 libffi glib expat dbus ncurses readline sbc fdk aptx ldac ldacdec alsa bluez bluealsa ldacrt aptxrt host)
 
 key() {
-    { sha256sum "$here/build.sh" "$here/ldacdec.h"; echo "$fdk_type"
-        [[ $1 != ldacrt ]] || sha256sum "$here/tools/ldacrt.c"
-        [[ $1 != bluealsa && $1 != aptxrt ]] || sha256sum "$here"/patches/*.patch
-        [[ $1 != aptxrt ]] || sha256sum "$here/tools/aptxrt.c"; } | sha256sum | cut -c1-16
+    { cd "$here" && sha256sum build.sh ldacdec.h && echo "$fdk_type"
+        [[ $1 != ldacrt ]] || sha256sum tools/ldacrt.c
+        [[ $1 != bluealsa && $1 != aptxrt ]] || sha256sum patches/*.patch
+        [[ $1 != aptxrt ]] || sha256sum tools/aptxrt.c
+        [[ $1 != out ]] || sha256sum tools/*.c patches/*.patch; } | sha256sum | cut -c1-16
+}
+
+check() {
+    [[ -f $out/stamp/out && $(cat "$out/stamp/out") == "$(key out)" ]] ||
+        { echo "bt/build.sh: $out built from another tree, run player/bt/build.sh" >&2; exit 1; }
 }
 
 stage() {
@@ -612,6 +618,7 @@ all() {
     deps
     [[ -f $P/.usr ]] || rm -rf "${P:?}" "${out:?}/stamp"
     mkdir -p "$S" "$B" "$P" "$out/stamp" "$out/log" "$out/tmp" "$out/hostbin"
+    rm -f "$out/stamp/out"
     touch "$P/.usr"
     export TMPDIR=$out/tmp
     rm -f "$out/hostbin/gdbus-codegen"
@@ -627,6 +634,7 @@ all() {
     tools
     repro
     list
+    key out > "$out/stamp/out"
 }
 
 sd() {
@@ -700,7 +708,8 @@ source_assets() {
 case $what in
     all) all ;;
     deps) deps ;;
+    check) check ;;
     sd) sd "${2:-ap80}" ;;
     source) source_assets "${2:-}" ;;
-    *) echo "usage: bt/build.sh [all|deps|sd [ap80|v1|r1]|source DIR]" >&2; exit 2 ;;
+    *) echo "usage: bt/build.sh [all|check|deps|sd [ap80|v1|r1]|source DIR]" >&2; exit 2 ;;
 esac

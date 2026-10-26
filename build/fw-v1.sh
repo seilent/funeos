@@ -143,6 +143,7 @@ player_files() {
     done
     release_keys "$o"
     [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad ]] || die "no Bluetooth build in $bt/bin, run player/bt/build.sh"
+    FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
     [[ -f $mtp/mips/umtprd ]] || die "no $mtp/mips/umtprd, run player/mtp/build.sh mips"
     id=$(mtp_id)
     [[ -n $id ]] || die "no kMtpId in player/board/v1.h"

@@ -177,8 +177,10 @@ public:
     void set_width(int percent);
     void set_screen_off(bool off)
     {
-        if (eng_)
-            eng_->set_refill_batch(off);
+        if (!eng_)
+            return;
+        eng_->set_refill_batch(off);
+        eng_->set_long_buffer(off);
     }
     void hold_fill(int64_t ms)
     {
@@ -234,6 +236,7 @@ public:
     bool track_moved() const { return current_key() != last_key_; }
     bool event_wakes() const { return eng_ && eng_->event_fd() >= 0; }
     void save_now();
+    bool state_dirty() const;
 
     bool empty() const { return q_.empty(); }
     uint32_t slots() const { return q_.count(); }

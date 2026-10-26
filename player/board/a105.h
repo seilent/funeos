@@ -71,7 +71,7 @@ constexpr bool kHasNav = false;
 constexpr bool kHasSize = true;
 constexpr bool kBootLogo = false;
 constexpr bool kHasWifi = false;
-constexpr bool kSleep = false;
+constexpr bool kSleep = true;
 constexpr bool kLateStage = false;
 constexpr bool kLdacSink = false;
 constexpr unsigned kNumidMute = 0, kNumidPort = 0, kNumidFilter = 0;

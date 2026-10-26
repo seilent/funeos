@@ -91,6 +91,7 @@ struct PanForm {
 struct SleepFacts {
     bool flag = false, healthy = false, latched = false, disabled = false, cable = true, usb_audio = false;
     bool link_hold = false;
+    bool lpa_on = false, lpa_ready = false;
 };
 
 enum class SleepBlock : uint8_t {
@@ -118,7 +119,8 @@ enum class SleepBlock : uint8_t {
     Fade,
     Keyboard,
     Alarm,
-    Check
+    Check,
+    Refill
 };
 
 const char* sleep_block_name(SleepBlock b);

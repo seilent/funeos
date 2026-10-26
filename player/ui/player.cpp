@@ -1961,6 +1961,9 @@ bool Player::tick(int64_t now)
                 log_info("funeos: engine sink lost\n");
             } else if (char line[64]; fa::output_line(ev, line, sizeof line)) {
                 log_info("%s\n", line);
+            } else if (ev.type == fa::EngineEvent::LpaFallback) {
+                fprintf(stderr, "funeos: lpa %s, %u xruns, short buffer at %llu\n", fa::lpa_why_name(ev.token), ev.delay,
+                        (unsigned long long)ev.frame);
             } else if (ev.type == fa::EngineEvent::DecodeFailed || ev.type == fa::EngineEvent::ReadFailed) {
                 int row = q_.row_of_key(ev.track);
                 fprintf(stderr, "funeos: %s failed: %s\n", ev.type == fa::EngineEvent::ReadFailed ? "read" : "decode",
@@ -2039,6 +2042,13 @@ int64_t Player::due() const
     if (art_seq_)
         at = at < 0 ? now_ + kArtDrainMs : std::min(at, now_ + kArtDrainMs);
     return at;
+}
+
+bool Player::state_dirty() const
+{
+    bool queue = eng_ && !q_.empty() && (!queue_saved_ || q_.rev() != saved_rev_);
+    int64_t at = due();
+    return queue || vol_changed_ >= 0 || (at >= 0 && now_ >= at);
 }
 
 void Player::save_now()

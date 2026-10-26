@@ -8082,7 +8082,7 @@ const char* sleep_block_name(SleepBlock b)
                                         "healthy",  "screen",   "wait",    "playing",   "phone",   "btscope",
                                         "linkhold", "bluetooth", "storage", "format",   "usbaudio", "update",
                                         "cable",    "wifi",     "scan",    "fade",      "keyboard", "alarm",
-                                        "check"};
+                                        "check",    "refill"};
     return names[(int)b];
 }
 
@@ -8120,7 +8120,9 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::Board;
     if (!f.flag)
         return SleepBlock::Flag;
-    if (!menu && prefs().when_idle != WhenIdle::Sleep)
+    bool playing = player_ && player_->playing();
+    bool lpa = board::kLpaSleep && playing && f.lpa_on;
+    if (!menu && !lpa && prefs().when_idle != WhenIdle::Sleep)
         return SleepBlock::PowerOff;
     if (!menu && f.latched)
         return SleepBlock::Latch;
@@ -8132,8 +8134,10 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::ScreenOn;
     if (!menu && now - std::max(off_at_, sleep_from_) < kSleepAfterMs)
         return SleepBlock::Wait;
-    if (player_ && player_->playing())
+    if (playing && !lpa)
         return SleepBlock::Playing;
+    if (lpa && !f.lpa_ready)
+        return SleepBlock::Refill;
     if (phone_.active)
         return SleepBlock::Phone;
     if (bt_scope() && bt_.role == BtRole::Receiver)
@@ -8193,9 +8197,11 @@ void App::sleep_woke(const SleepWake& w, bool cable, bool timer, int64_t now)
 {
     if (w.end == SleepEnd::Aborted)
         sleep_from_ = now;
-    if (w.end != SleepEnd::Rtc && w.end != SleepEnd::Other)
+    if (w.end == SleepEnd::None || w.end == SleepEnd::Aborted || w.end == SleepEnd::Retry)
         return;
     slept(w.slept_ms);
+    if (w.play && w.end != SleepEnd::Rtc)
+        return;
     if (w.end == SleepEnd::Other) {
         finger_ = false;
         wake(now);

@@ -6588,7 +6588,30 @@ struct RunPorts : SleepPorts {
         if (on_woke)
             on_woke();
     }
+    bool lpa_ready() override { return engine && engine->lpa_ready(); }
+    int64_t lpa_remaining_ms() override
+    {
+        fa::LpaSample s;
+        if (!engine || !engine->lpa_sample(s))
+            return -1;
+        return fa::lpa_remaining_ms(s, fa::Engine::clock_ns(CLOCK_BOOTTIME));
+    }
+    bool jack_pending() override
+    {
+        pollfd p{jack_fd ? *jack_fd : -1, POLLIN, 0};
+        return p.fd >= 0 && poll(&p, 1, 0) > 0;
+    }
+    std::string lpa_note() override
+    {
+        fa::LpaSample s;
+        if (!engine || !engine->lpa_sample(s))
+            return "";
+        return "remaining " + std::to_string(lpa_remaining_ms()) + " steps " + std::to_string(s.steps) + " xruns " +
+               std::to_string(engine->xruns());
+    }
+    bool dirty() override { return player->state_dirty() || prefs->due() >= 0 || eq->due() >= 0; }
     std::function<void()> on_woke;
+    const int* jack_fd = nullptr;
 };
 
 int run_scan(int argc, char** argv)
@@ -7241,6 +7264,7 @@ int main(int argc, char** argv)
         ports.mk = &mk;
         ports.in = &in;
         ports.sys = sys.get();
+        ports.jack_fd = &jack_fd;
         ports.on_woke = [&] {
             if (jack.reread()) {
                 jack_to_engine();
@@ -7255,7 +7279,8 @@ int main(int argc, char** argv)
     }
     auto start_sleep = [&](int64_t now, bool menu) {
         int64_t ms = app.sleep_alarm_ms(now, &alarm_timer);
-        if (!sleep_run->start(now, ms < 0 ? -1 : now + ms, sf.flag))
+        SleepMode mode = sf.lpa_on && player.playing() ? SleepMode::Play : SleepMode::Idle;
+        if (!sleep_run->start(now, ms < 0 ? -1 : now + ms, sf.flag, mode))
             return false;
         sleep_menu = menu;
         return true;
@@ -7877,6 +7902,8 @@ int main(int argc, char** argv)
             sf.link_hold = bt_link.holding();
             sf.usb_audio = uac.live() || sys->usb_audio();
             sf.cable = app.screen_on() || sys->cable();
+            sf.lpa_on = engine && engine->long_buffer();
+            sf.lpa_ready = engine && engine->lpa_ready();
             app.set_sleep_facts(sf);
             if (app.screen_on()) {
                 sleep_run->screen_on();
@@ -7900,7 +7927,7 @@ int main(int argc, char** argv)
             } else if (sleep_run->active()) {
                 SleepWake w = sleep_run->tick(nms, app.sleep_ready(nms, sleep_menu) == SleepBlock::None);
                 int64_t t = now_ns() / 1000000;
-                if (w.end == SleepEnd::Other)
+                if (w.end == SleepEnd::Other && !w.play)
                     in.after_wake(t);
                 app.sleep_woke(w, w.end == SleepEnd::Rtc && sys->cable(), alarm_timer, t);
                 if (w.end != SleepEnd::None)

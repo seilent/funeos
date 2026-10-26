@@ -563,6 +563,45 @@ void Engine::set_refill_batch(bool screen_off)
     dec_w_.wake(WakeCmd);
 }
 
+void Engine::set_long_buffer(bool on)
+{
+    if (!fd::board::kLpaSleep)
+        return;
+    if (on)
+        long_epoch_.fetch_add(1);
+    long_want_ = on;
+    out_w_.wake(WakeCmd);
+}
+
+bool Engine::lpa_sample(LpaSample& s) const
+{
+    uint32_t w[14];
+    if (!lpa_words_.load(w))
+        return false;
+    auto u64 = [&](int i) { return uint64_t(w[i + 1]) << 32 | w[i]; };
+    s.on = w[0] & 1;
+    s.full = w[0] & 2;
+    s.fresh = w[0] & 4;
+    s.rate = w[1];
+    s.steps = w[2];
+    s.period = w[3];
+    s.boot_ns = int64_t(u64(4));
+    s.off_ns = int64_t(u64(6));
+    s.step_boot_ns = int64_t(u64(8));
+    s.step_hw = u64(10);
+    s.written = u64(12);
+    return true;
+}
+
+bool Engine::lpa_ready() const
+{
+    LpaSample s;
+    if (!lpa_sample(s) || !s.on || !s.full || !s.fresh)
+        return false;
+    int64_t off = clock_ns(CLOCK_BOOTTIME) - clock_ns(CLOCK_MONOTONIC);
+    return off - s.off_ns <= kLpaWakeJumpNs;
+}
+
 void Engine::set_eq(EqSet* set, EqOut out)
 {
     free_retired();
@@ -582,6 +621,15 @@ void Engine::gate_dac_eq(bool on)
 bool Engine::poll(EngineEvent& ev)
 {
     free_retired();
+    uint32_t rb[7];
+    uint32_t seq = rb_words_.load(rb);
+    if (seq && seq != rb_done_) {
+        rb_done_ = seq;
+        DecodeCmd c{DecodeCmd::Seek, nullptr, nullptr, 0, uint64_t(rb[1]) << 32 | rb[0], rb[2], true};
+        c.rate = rb[3];
+        c.gen = rb[5];
+        push_cmd(c);
+    }
     return events_dec_.pop(ev) || events_out_.pop(ev);
 }
 
@@ -604,9 +652,21 @@ uint64_t Engine::position() const
         uint32_t lo = pos_lo_.load(std::memory_order_relaxed);
         uint32_t hi = pos_hi_.load(std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_acquire);
+        uint32_t tlo = pos_t_lo_.load(std::memory_order_relaxed);
+        uint32_t thi = pos_t_hi_.load(std::memory_order_relaxed);
+        uint32_t cap = pos_cap_.load(std::memory_order_relaxed);
+        uint32_t rate = pos_rate_.load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
         uint32_t s1 = pos_seq_.load(std::memory_order_relaxed);
-        if (s0 == s1 && !(s0 & 1))
-            return uint64_t(hi) << 32 | lo;
+        if (s0 != s1 || (s0 & 1))
+            continue;
+        uint64_t v = uint64_t(hi) << 32 | lo;
+        if (rate) {
+            int64_t el = clock_ns(CLOCK_BOOTTIME) - int64_t(uint64_t(thi) << 32 | tlo);
+            if (el > 0)
+                v += std::min<uint64_t>(cap, uint64_t(el) * rate / 1000000000);
+        }
+        return v;
     }
 }
 
@@ -1905,6 +1965,7 @@ void Engine::decode_loop()
                     end_pending = false;
                     open_track(cur, 0, 0, true);
                 }
+            } else if (c.type == DecodeCmd::Seek && c.gen && c.gen < floor_gen) {
             } else if (c.type == DecodeCmd::Seek) {
                 stream_fails = 0;
                 uint32_t w = written();

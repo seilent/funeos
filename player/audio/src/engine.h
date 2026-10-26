@@ -48,7 +48,7 @@ inline int volume_index(int value)
 struct EngineEvent {
     enum Type : uint8_t {
         Opened, OpenFailed, Started, Ended, Decoding, DecodeFailed, ReadFailed, LiveEnded, SinkLost,
-        LiveDelay, Buffering, BufferingEnd, StallTimeout, Parked, Drained, Reopened, Retuned
+        LiveDelay, Buffering, BufferingEnd, StallTimeout, Parked, Drained, Reopened, Retuned, LpaFallback
     } type;
     uint32_t gen = 0;
     uint32_t track = 0;
@@ -57,11 +57,64 @@ struct EngineEvent {
     uint32_t ms = 0;
     uint32_t stream = 0;
     bool fresh = false;
+    uint64_t frame = 0;
     PcmFormat fmt;
     SinkInfo sink;
 };
 
 bool output_line(const EngineEvent& ev, char* out, size_t n);
+
+enum LpaWhy : uint32_t { LpaSwitch, LpaPause, LpaEdit, LpaDsp, LpaNoStep, LpaXrun, LpaRefused };
+
+inline const char* lpa_why_name(uint32_t why)
+{
+    static const char* const names[] = {"switch", "pause", "edit", "dsp", "no step", "xrun", "open refused"};
+    return why <= LpaRefused ? names[why] : "?";
+}
+
+struct LpaSample {
+    bool on = false, full = false, fresh = false;
+    uint32_t rate = 0, steps = 0, period = 0;
+    int64_t boot_ns = 0, off_ns = 0, step_boot_ns = 0;
+    uint64_t step_hw = 0, written = 0;
+};
+
+inline int64_t lpa_remaining_ms(const LpaSample& s, int64_t boot_ns)
+{
+    if (!s.rate)
+        return 0;
+    uint64_t ahead = s.written > s.step_hw ? s.written - s.step_hw : 0;
+    int64_t left = int64_t(ahead * 1000 / s.rate) - (boot_ns - s.step_boot_ns) / 1000000;
+    return std::max<int64_t>(0, left);
+}
+
+constexpr int64_t kLpaWakeJumpNs = 10000000;
+
+template <int N>
+struct SeqWords {
+    std::atomic<uint32_t> seq{0};
+    std::atomic<uint32_t> w[N]{};
+    void store(const uint32_t* v)
+    {
+        uint32_t s = seq.load(std::memory_order_relaxed);
+        seq.store(s + 1, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_release);
+        for (int i = 0; i < N; i++)
+            w[i].store(v[i], std::memory_order_relaxed);
+        seq.store(s + 2, std::memory_order_release);
+    }
+    uint32_t load(uint32_t* v) const
+    {
+        for (;;) {
+            uint32_t s0 = seq.load(std::memory_order_acquire);
+            for (int i = 0; i < N; i++)
+                v[i] = w[i].load(std::memory_order_relaxed);
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if (!(s0 & 1) && seq.load(std::memory_order_relaxed) == s0)
+                return s0;
+        }
+    }
+};
 
 struct StreamStat {
     PcmFormat fmt;
@@ -117,6 +170,7 @@ struct DecodeCmd {
     uint32_t rate = 0;
     uint32_t order = 0;
     LiveParams live{};
+    uint32_t gen = 0;
 };
 
 enum class Hold : uint8_t { Link = 1, Sleep = 2 };
@@ -199,6 +253,19 @@ public:
     bool next_dac() const { return sink_->next_dac(); }
     void lower_volume_now(int value);
     void set_refill_batch(bool screen_off);
+    void set_long_buffer(bool on);
+    bool long_buffer() const { return lpa_on_.load(); }
+    bool lpa_sample(LpaSample& s) const;
+    bool lpa_ready() const;
+    static void set_boot_clock(int64_t (*fn)(clockid_t)) { clock_fn_ = fn; }
+    static int64_t clock_ns(clockid_t id)
+    {
+        if (int64_t (*fn)(clockid_t) = clock_fn_.load(std::memory_order_relaxed))
+            return fn(id);
+        timespec ts;
+        clock_gettime(id, &ts);
+        return int64_t(ts.tv_sec) * 1000000000 + ts.tv_nsec;
+    }
     void hold();
     void reopen();
     uint32_t live(int fd, const PcmFormat& f, const LiveParams& p);
@@ -345,6 +412,14 @@ private:
     inline static std::atomic<bool> debug_{false};
     inline static std::atomic<uint32_t> stream_step_ms_{kStreamStepMs};
     static int64_t stream_step_ns() { return int64_t(stream_step_ms_.load(std::memory_order_relaxed)) * 1000000; }
+    inline static std::atomic<int64_t (*)(clockid_t)> clock_fn_{nullptr};
+    std::atomic<bool> long_want_{false};
+    std::atomic<uint32_t> long_epoch_{0};
+    std::atomic<bool> lpa_on_{false};
+    SeqWords<14> lpa_words_;
+    SeqWords<7> rb_words_;
+    uint32_t rb_done_ = 0;
+    std::atomic<uint32_t> pos_t_lo_{0}, pos_t_hi_{0}, pos_cap_{0}, pos_rate_{0};
     std::atomic<bool> screen_off_{false};
     std::atomic<bool> dac_route_{false};
     std::atomic<uint32_t> rerenders_{0}, rerendered_{0}, flushes_{0};

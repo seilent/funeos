@@ -123,6 +123,9 @@ public:
     bool retune(const PcmFormat& in, SinkInfo& info) override;
     bool dac() const override { return cur_->dac(); }
     bool next_dac() const override { return (want_alt_.load() ? b_ : a_)->dac(); }
+    bool lpa() const override { return (want_alt_.load() ? b_ : a_)->lpa(); }
+    int poll_fd() const override { return cur_->poll_fd(); }
+    bool broken() const override { return cur_->broken(); }
 
 private:
     Sink* a_;

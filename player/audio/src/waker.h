@@ -48,9 +48,9 @@ public:
     bool ok() const { return efd_ >= 0; }
 
     template <typename Ready>
-    WaitEnd wait(uint32_t mask, int64_t until, long nap_us, Ready ready, int fd = -1)
+    WaitEnd wait(uint32_t mask, int64_t until, long nap_us, Ready ready, int fd = -1, short events = POLLIN)
     {
-        WaitEnd e = run(mask, until, nap_us, ready, fd);
+        WaitEnd e = run(mask, until, nap_us, ready, fd, events);
         timed_ = e == WaitEnd::TimedOut && efd_ >= 0 && ready_at_timeout_;
         if (e == WaitEnd::TimedOut)
             add(timeouts_);
@@ -60,7 +60,7 @@ public:
     template <typename Ready>
     WaitEnd wait_deadline(uint32_t mask, int64_t until, long nap_us, Ready ready)
     {
-        WaitEnd e = run(mask, until, nap_us, ready, -1);
+        WaitEnd e = run(mask, until, nap_us, ready, -1, POLLIN);
         if (e == WaitEnd::TimedOut && mono_ns() < until)
             return WaitEnd::Woken;
         if (e == WaitEnd::TimedOut)
@@ -121,7 +121,7 @@ private:
     }
 
     template <typename Ready>
-    WaitEnd run(uint32_t mask, int64_t until, long nap_us, Ready& ready, int fd)
+    WaitEnd run(uint32_t mask, int64_t until, long nap_us, Ready& ready, int fd, short events)
     {
         add(waits_);
         armed_.store(mask, std::memory_order_relaxed);
@@ -137,7 +137,7 @@ private:
             p[n++] = pollfd{efd_, POLLIN, 0};
         nfds_t at = n;
         if (fd >= 0)
-            p[n++] = pollfd{fd, POLLIN, 0};
+            p[n++] = pollfd{fd, events, 0};
         int r;
         for (;;) {
             int64_t left = until - mono_ns();
@@ -157,7 +157,9 @@ private:
         }
         WaitEnd e = WaitEnd::TimedOut;
         if (r > 0 && fd >= 0 && p[at].revents)
-            e = p[at].revents & (POLLIN | POLLHUP) ? WaitEnd::Fd : WaitEnd::FdError;
+            e = (events == POLLOUT && (p[at].revents & (POLLERR | POLLNVAL))) || !(p[at].revents & (events | POLLHUP))
+                    ? WaitEnd::FdError
+                    : WaitEnd::Fd;
         else if (r > 0 || was == 0)
             e = WaitEnd::Woken;
         if (e != WaitEnd::TimedOut)

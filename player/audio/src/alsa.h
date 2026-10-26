@@ -1,5 +1,7 @@
 #pragma once
+#include <atomic>
 #include <string>
+#include "../../board/board.h"
 #include "ratestage.h"
 #include "sink.h"
 
@@ -22,7 +24,14 @@ public:
     void drain() override;
     void close() override;
     uint32_t xruns() const override { return xruns_; }
+    bool lpa() const override
+    {
+        return fd::board::kLpaSleep && card_ == fd::board::kPcmCard && device_ == fd::board::kPcmDevice;
+    }
+    int poll_fd() const override;
+    bool broken() const override;
     const char* error() const { return error_; }
+    static void set_test_cleared(bool on) { test_cleared_ = on; }
     std::string params() const;
 
     bool retune(const PcmFormat& in, SinkInfo& info) override;
@@ -49,11 +58,12 @@ private:
     uint32_t rate_ = 0, pcm_rate_ = 0, lo_ = 0, hi_ = 0;
     uint64_t pcm_written_ = 0, bound_at_ = 0;
     uint32_t bound_in_ = 0;
-    bool bound_ = false;
+    bool bound_ = false, exact_ = false;
     uint32_t refused_[kStdRateCount] = {};
     uint32_t nrefused_ = 0;
     uint32_t xruns_ = 0;
     char error_[160] = {};
+    inline static std::atomic<bool> test_cleared_{false};
     void set_error(const char* e);
 };
 

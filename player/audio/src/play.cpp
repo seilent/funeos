@@ -321,6 +321,10 @@ int main(int argc, char** argv)
             case EngineEvent::ReadFailed:
                 printf("read failed: %s\n", path_of(ev.track).c_str());
                 break;
+            case EngineEvent::LpaFallback:
+                printf("lpa %s, %u xruns, short buffer at %llu\n", lpa_why_name(ev.token), ev.delay,
+                       (unsigned long long)ev.frame);
+                break;
             }
         }
         if (g_toggle) {

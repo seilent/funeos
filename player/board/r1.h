@@ -88,6 +88,8 @@ constexpr int kOutputPortDop = 2;
 constexpr int kOutputPortOff = -1;
 constexpr bool kPcmNeedsJack = false;
 constexpr int kRunAheadMs = 0;
+constexpr bool kLpaSleep = false;
+constexpr uint32_t kLpaBufferMs = 0, kLpaPeriodMs = 0, kLpaWakeMarginMs = 0;
 constexpr bool kDop = true;
 constexpr unsigned kDopMaxRate = 352800;
 constexpr bool kStartPace = true;

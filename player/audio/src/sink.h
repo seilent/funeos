@@ -18,6 +18,8 @@ struct SinkInfo {
 struct SinkRequest {
     uint32_t period = 0;
     uint32_t count = 0;
+    uint32_t start = 0;
+    bool exact = false;
 };
 
 struct SinkGeometry {
@@ -81,6 +83,16 @@ uint32_t pick_rate(uint32_t rate, uint32_t lo, uint32_t hi, Fits fits)
 
 enum class Wait : uint8_t { None, Starve, Mixer, Live };
 
+inline SinkRequest lpa_request(uint32_t rate, uint32_t block, uint32_t buffer_ms, uint32_t period_ms)
+{
+    uint64_t want = uint64_t(rate) * period_ms / 1000;
+    uint32_t n = std::max<uint32_t>(1, uint32_t((want + block / 2) / block));
+    uint32_t period = block * n;
+    uint64_t frames = uint64_t(rate) * buffer_ms / 1000;
+    uint32_t count = std::max<uint32_t>(2, uint32_t((frames + period / 2) / period));
+    return SinkRequest{period, count, period, true};
+}
+
 class Sink {
 public:
     virtual ~Sink() {}
@@ -96,6 +108,9 @@ public:
     virtual void waiting(Wait) {}
     virtual bool dac() const { return true; }
     virtual bool next_dac() const { return dac(); }
+    virtual bool lpa() const { return false; }
+    virtual int poll_fd() const { return -1; }
+    virtual bool broken() const { return false; }
     virtual bool retune(const PcmFormat& in, SinkInfo& info)
     {
         (void)in;

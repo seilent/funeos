@@ -9,6 +9,8 @@
 #include <tinyalsa/asoundlib.h>
 #include <unistd.h>
 
+extern "C" int pcm_state(struct pcm* pcm);
+
 namespace fa {
 
 void AlsaSink::set_error(const char* e)
@@ -87,11 +89,18 @@ bool AlsaSink::open_at(const PcmFormat& in, uint32_t channels, uint32_t rate, co
         cfg.period_size = g.period;
         cfg.period_count = g.count;
         cfg.format = pf;
+        cfg.start_threshold = req.start;
         struct pcm* p = pcm_open(card_, device_, PCM_OUT | PCM_MONOTONIC | PCM_NORESTART, &cfg);
         if (p && pcm_is_ready(p)) {
             if (pcm_get_rate(p) != rate) {
                 refined = true;
                 set_error("rate refined away");
+                pcm_close(p);
+                continue;
+            }
+            if (req.exact &&
+                (pcm_get_config(p)->period_size != g.period || pcm_get_buffer_size(p) != g.period * g.count)) {
+                set_error("geometry refined away");
                 pcm_close(p);
                 continue;
             }
@@ -122,7 +131,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
 {
     close();
     error_[0] = 0;
-    if (!fd::board::kPcmCleared) {
+    if (!fd::board::kPcmCleared && !test_cleared_.load()) {
         set_error("no pcm on this board before its silent checks");
         return false;
     }
@@ -151,7 +160,10 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
     uint32_t tries[1 + kStdRateCount];
     uint32_t n = direct ? 1 : 0;
     tries[0] = in.rate;
-    n += up_rates(in, channels, tries + n);
+    if (!req.exact)
+        n += up_rates(in, channels, tries + n);
+    else if (!direct)
+        set_error("exact geometry needs the input rate");
     bool refined = false;
     for (uint32_t k = 0; k < n && !pcm_; k++) {
         uint32_t t = tries[k];
@@ -178,9 +190,23 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
     in_ = in;
     pcm_written_ = 0;
     bound_ = false;
+    exact_ = req.exact;
     track_info();
     info = info_;
     return true;
+}
+
+int AlsaSink::poll_fd() const
+{
+    return pcm_ ? pcm_get_poll_fd(pcm_) : -1;
+}
+
+bool AlsaSink::broken() const
+{
+    if (!pcm_)
+        return false;
+    int st = pcm_state(pcm_);
+    return st != PCM_STATE_RUNNING && st != PCM_STATE_PREPARED;
 }
 
 bool AlsaSink::prepare()
@@ -282,7 +308,7 @@ void AlsaSink::drain()
 
 bool AlsaSink::retune(const PcmFormat& in, SinkInfo& info)
 {
-    if (!pcm_ || (in.pad & kDopFlag))
+    if (!pcm_ || exact_ || (in.pad & kDopFlag))
         return false;
     uint32_t delay = 0;
     timespec ts{};

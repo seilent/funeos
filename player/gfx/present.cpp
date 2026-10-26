@@ -790,6 +790,8 @@ bool PresenterT<R565, Rows>::attach(int fd, FbIoctl io, void* map, bool threaded
         var_.yoffset = 0;
         back_.assign((size_t)kPortraitW * kPortraitH, 0);
     }
+    if (io_(fd_, FBIOBLANK, (void*)(intptr_t)FB_BLANK_UNBLANK))
+        perror("funeos: fb unblank");
     first_ = true;
     if (threaded)
         start();

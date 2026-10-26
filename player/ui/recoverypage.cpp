@@ -28,6 +28,8 @@ void RecoveryPage::menu(const std::string& line, int confirm_row)
 {
     form_ = Form::Menu;
     line_ = line;
+    title_ = "recovery";
+    info_.clear();
     confirm_row_ = confirm_row;
     focus_ = 0;
     prev_focus_ = -1;
@@ -41,9 +43,19 @@ void RecoveryPage::working(const std::string& line)
 {
     form_ = Form::Working;
     line_ = line;
+    title_ = "recovery";
+    info_.clear();
     over_ = false;
     toast_.hide();
     dirty_ = true;
+}
+
+void RecoveryPage::status_page(const std::string& title, const std::string& line,
+                               const std::vector<std::pair<std::string, std::string>>& rows)
+{
+    working(line);
+    title_ = title;
+    info_ = rows;
 }
 
 void RecoveryPage::open_confirm(int64_t now)
@@ -176,14 +188,18 @@ void RecoveryPage::draw_page(Canvas& c, int64_t now, bool hide_focus)
     c.vgradient(kScreen, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
     Rect band{0, 0, kPortraitW, px(tok::headerBand)};
     c.set_clip(band);
-    fonts_.draw(c, role::hubHeader.style(), "recovery", to64(tok::hubEdge), px(tok::headerXHeightBottom), kWhite,
+    fonts_.draw(c, role::hubHeader.style(), title_.c_str(), to64(tok::hubEdge), px(tok::headerXHeightBottom), kWhite,
                 alpha256(role::hubHeader.alpha));
     c.set_clip(kScreen);
     if (!line_.empty())
         fonts_.draw(c, role::listCount.style(), line_.c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline), kWhite,
                     alpha256(role::listCount.alpha));
-    if (form_ != Form::Menu)
+    if (form_ != Form::Menu) {
+        for (size_t i = 0; i < info_.size(); i++)
+            draw_settings_row(c, fonts_, info_[i].first, info_[i].second,
+                              px(tok::contentTop + fx_mul(sz().settingsPitch, fx_int((int)i))), 0, {});
         return;
+    }
     if (!hide_focus)
         draw_focus_bar(c, px(tok::contentTop + bar_y_.at(now)), sz().settingsPitch);
     fx m = mix_.at(now);

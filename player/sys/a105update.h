@@ -7,7 +7,7 @@
 
 namespace fd {
 
-constexpr uint8_t kArmTriesMin = 5;
+constexpr uint8_t kArmTriesMin = 5, kUpdBoots = 3;
 constexpr const char* kUpdDataDir = "/data/funeos/update";
 constexpr const char* kUpdDataRel = "/funeos/update";
 
@@ -15,11 +15,63 @@ struct UpdEnv {
     std::string misc, sys_block = "/sys/class/block", dev_dir = "/dev";
     std::string ab_conf, cmdline;
     std::string data_dir = kUpdDataDir, card_root;
+    std::string run_dir = "/tmp/funeos", tmp_dir = "/tmp/funeos/update";
     uint32_t own_seq = 0;
+    bool test_ok = true;
+    int battery_min = 50;
+    int64_t screen_off_ms = 300000, battery_wait_ms = 300000;
     MiscIo io;
 };
 
 enum class Early { Nothing, Cleared, Rearm };
+enum class UpdEnd { Menu, Reboot, PowerOff, Stop };
+enum class UpdKey : uint8_t { Nothing, Cancels, PowersOff };
+
+struct UpdShow {
+    std::string status;
+    UpdKey key = UpdKey::Nothing;
+    bool writes = false;
+    int capacity = -1, floor = 0;
+};
+
+class UpdScreen {
+public:
+    bool dark()
+    {
+        if (dark_)
+            return false;
+        dark_ = true;
+        return true;
+    }
+    bool show(const UpdShow& s)
+    {
+        if (!dark_ || s.capacity >= 0)
+            return false;
+        dark_ = false;
+        return true;
+    }
+
+private:
+    bool dark_ = false;
+};
+
+struct UpdHooks {
+    std::function<bool()> watchdog;
+    std::function<void()> feed;
+    std::function<void(const std::string&)> log;
+    std::function<void()> page;
+    std::function<void(const UpdShow&)> show;
+    std::function<void()> screen_off;
+    std::function<int()> capacity;
+    std::function<bool()> charger;
+    std::function<bool()> power;
+    std::function<int64_t()> now_ms;
+    std::function<void(int)> sleep_ms;
+    std::function<uint64_t()> mem_available;
+    std::function<bool(uint8_t src, std::string& root)> mount;
+    std::function<void(uint8_t src)> umount;
+    std::function<bool(const char* stage)> stop;
+};
 
 UpdEnv upd_env();
 std::string slot_part(const UpdEnv& env, const char* name, int slot);
@@ -29,5 +81,9 @@ bool part_sha(const std::string& dev, uint64_t n, uint8_t* sha, const std::funct
 bool rec_stale(const UpdRecord& r, const uint8_t* boot_sha);
 std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file);
 Early upd_early(const UpdEnv& env, std::string& word, std::string& why);
+UpdEnd upd_run(const UpdEnv& env, const UpdHooks& h);
+bool upd_mount_data(const UpdEnv& env, const std::string& at, const std::function<void()>& feed);
+bool upd_mount_card(const UpdEnv& env, const std::string& at, const std::function<void()>& feed,
+                    const std::function<void(int)>& sleep_ms);
 
 }

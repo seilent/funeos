@@ -360,7 +360,7 @@ if [[ $board == a105 ]]; then
     lib+=(gfx/drm.cpp gfx/kernels.cpp sys/abdata.cpp sys/boottarget.cpp sys/gpt.cpp sys/setup.cpp sys/a105upt.cpp
         sys/a105update.cpp ui/recoverypage.cpp ui/setuppage.cpp)
     tests+=(tests/drm_test.cpp tests/ab_test.cpp tests/kernels_test.cpp tests/gpt_test.cpp tests/recovery_test.cpp
-        tests/setup_test.cpp tests/upt_test.cpp)
+        tests/setup_test.cpp tests/upt_test.cpp tests/a105upd_test.cpp)
     tools+=(tools/drmprobe.cpp tools/abrefill.cpp tools/kernbench.cpp tools/gcprobe.cpp tools/gc2d.cpp
         tools/blitbench.cpp tools/galprobe.cpp tools/glesprobe.cpp tools/glcommon.cpp tools/glhelper.cpp gfx/bgal.cpp)
     mkdir -p "$out/gen"
@@ -580,7 +580,7 @@ compile() {
         [[ $s == gfx/bidi.cpp ]] && extra=(-I"$fb_dir/lib")
         [[ $s == gfx/shape.cpp ]] && extra=(-I"$hb_dir/src")
         [[ $s == bt/* ]] && extra=(-Os)
-        [[ $s == app/main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"")
+        [[ $s == app/main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"" -DFUNEOS_SEQ=$seq)
         [[ $s == net/clock.cpp && -n $build_utc ]] && extra=("-DFUNEOS_BUILD_UTC=$build_utc")
         [[ $s == lib/rules.cpp ]] && extra=("-DFUNEOS_SCAN_RULES=\"$rules\"")
         [[ $s == lib/render.cpp ]] && extra=("-DFUNEOS_RENDER_RULES=\"$render_rules\"")

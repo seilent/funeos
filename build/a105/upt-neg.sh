@@ -23,7 +23,7 @@ run() {
     shift 2
     out=$(env "$@" "$repo/build/a105/fw.sh" verify 2>&1) || rc=$?
     if ((rc != 0)) && [[ $out == *"$want"* ]]; then
-        echo "PASS $what"
+        echo "PASS $what: $(grep -F -m 1 -- "$want" <<< "$out")"
         pass=$((pass + 1))
     else
         echo "FAIL $what"
@@ -48,19 +48,39 @@ open(path, "wb").write(bytes(d))
 EOF
 }
 
+clean() {
+    python3 - "$repo/build/sign" "$1" "$2" <<'EOF'
+import glob, sys
+root, src, dst = sys.argv[1:4]
+d = open(src, "rb").read()
+for pub in glob.glob(root + "/*/test/*.pub"):
+    point = bytes.fromhex(open(pub).read().strip())
+    d = d.replace(point, bytes(len(point)))
+d = d.replace(b"/dev/updstop", b"/dev/updst0p")
+open(dst, "wb").write(d)
+EOF
+}
+
 keyed() {
-    local man=$1 path=$2
+    local man=$1 path=$2 add=${3:-key} b src
     rm -rf "${n:?}"
     cp -a "$s" "$n"
     mkdir -p "$n/neg"
     echo 1000000 > "$n/neg/seq"
-    src=$(awk -v p="./$path" '$1 == p {print $5}' "$n/$man")
-    [[ -f $src ]] || { echo "a105-upt-neg: no $path in $man" >&2; return 1; }
-    cp "$src" "$n/neg/bin"
-    python3 -c 'import sys; open(sys.argv[2], "ab").write(bytes.fromhex(open(sys.argv[1]).read().strip()))' \
-        "$(ls "$repo"/build/sign/fw-keys/test/*.pub | head -n 1)" "$n/neg/bin"
-    awk -v b="./$path" -v bs="$n/neg/bin" -v q="$n/neg/seq" '
-        $1 == b {$5 = bs} $1 == "./etc/funeos/seq" {$5 = q} {print}' "$n/$man" > "$n/$man.new"
+    awk '$1 ~ /^\.\/usr\/bin\/funeos/ && $2 == "f" {print $1, $5}' "$n/$man" > "$n/neg.bins"
+    grep -q "^\./$path " "$n/neg.bins" || { echo "a105-upt-neg: no $path in $man" >&2; return 1; }
+    while read -r b src; do
+        clean "$src" "$n/neg/${b##*/}"
+    done < "$n/neg.bins"
+    if [[ $add == key ]]; then
+        python3 -c 'import sys; open(sys.argv[2], "ab").write(bytes.fromhex(open(sys.argv[1]).read().strip()))' \
+            "$(ls "$repo"/build/sign/fw-keys/test/*.pub | head -n 1)" "$n/neg/${path##*/}"
+    else
+        printf '/dev/updstop' >> "$n/neg/${path##*/}"
+    fi
+    awk -v d="$n/neg" -v q="$n/neg/seq" '
+        $1 ~ /^\.\/usr\/bin\/funeos/ && $2 == "f" {b = $1; sub(/.*\//, "", b); $5 = d "/" b}
+        $1 == "./etc/funeos/seq" {$5 = q} {print}' "$n/$man" > "$n/$man.new"
     mv "$n/$man.new" "$n/$man"
 }
 
@@ -76,8 +96,11 @@ for c in "a105.files usr/bin/funeos" "a105.files usr/bin/funeos-fwsig" "a105.fil
     "ramdisk.files usr/bin/funeos" "ramdisk-b.files usr/bin/funeos"; do
     set -- $c
     keyed "$1" "$2"
-    run "seq 1000000 with a test key point in $1 $2" "carries the test key" FUNEOS_A105_SCRATCH="$n"
+    run "seq 1000000 with a test key point in $1 $2" "$n/neg/${2##*/} carries the test key" FUNEOS_A105_SCRATCH="$n"
 done
+keyed ramdisk-b.files usr/bin/funeos stop
+run "seq 1000000 with the update debug stops in ramdisk-b.files usr/bin/funeos" \
+    "ramdisk-b.files: release seq 1000000 with the update debug stops in a binary" FUNEOS_A105_SCRATCH="$n"
 rm -f "$u.keep" "$o/build.txt.keep"
 if "$repo/build/a105/fw.sh" verify > /dev/null 2>&1; then
     echo "PASS untouched"

@@ -479,6 +479,7 @@ release_keys() {
         ((${#bins[@]})) || die "${m##*/}: no usr/bin/funeos binaries"
         python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "${bins[@]}" ||
             die "${m##*/}: release seq $(cat "$s") with a test key in a binary"
+        ! grep -q -a -F /dev/updstop "${bins[@]}" || die "${m##*/}: release seq $(cat "$s") with the update debug stops in a binary"
     done
 }
 

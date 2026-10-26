@@ -23,6 +23,8 @@ public:
     explicit RecoveryPage(Fonts& f) : fonts_(f) {}
     void menu(const std::string& line, int confirm_row = 1);
     void working(const std::string& line);
+    void status_page(const std::string& title, const std::string& line,
+                     const std::vector<std::pair<std::string, std::string>>& rows);
     void open_confirm(int64_t now);
     void toast(const std::string& line, const std::string& sub, int64_t now);
     Act event(const Event& e, int64_t now);
@@ -48,7 +50,8 @@ private:
     bool over_ = false, closing_ = false, down_ = false, dirty_ = true;
     int64_t over_at_ = 0;
     fx down_x_ = 0, down_y_ = 0;
-    std::string line_;
+    std::string line_, title_ = "recovery";
+    std::vector<std::pair<std::string, std::string>> info_;
     std::vector<std::string> items_;
     int focus_ = 0, prev_focus_ = -1, confirm_row_ = 1;
     Tween bar_y_, mix_;

@@ -62,8 +62,12 @@
 #include "../sys/uac.h"
 #include "../sys/uaclink.h"
 #ifdef FD_BOARD_A105
+#include <fcntl.h>
+#include <mutex>
+#include <sys/mount.h>
 #include <thread>
 
+#include "../sys/a105update.h"
 #include "../sys/abdata.h"
 #include "../sys/boottarget.h"
 #include "../sys/setup.h"
@@ -1582,6 +1586,21 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
 #endif
 
 #ifdef FD_BOARD_A105
+void show_update(RecoveryPage& page, const UpdShow& s)
+{
+    std::vector<std::pair<std::string, std::string>> rows;
+    if (s.capacity >= 0) {
+        rows.push_back({"battery", std::to_string(s.capacity) + "%, needs " + std::to_string(s.floor) + "%"});
+        rows.push_back({"charger", "plug in to go on"});
+    } else if (s.writes) {
+        rows.push_back({"do not power off", ""});
+    }
+    rows.push_back({"power key", s.key == UpdKey::Cancels     ? "cancels"
+                                 : s.key == UpdKey::PowersOff ? "powers off"
+                                                              : "does nothing"});
+    page.status_page("updating", s.status, rows);
+}
+
 int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& screen)
 {
     Presenter p;
@@ -1615,8 +1634,18 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
         page.open_confirm(0);
     } else if (how == "restarting") {
         page.working("restarting");
+    } else if (how == "checking") {
+        show_update(page, {"checking the update"});
+    } else if (how == "writing") {
+        show_update(page, {"writing 2 of 4", UpdKey::Nothing, true});
+    } else if (how == "battery") {
+        show_update(page, {"waiting for charge", UpdKey::Cancels, false, 23, update_battery_min()});
+    } else if (how == "batterywriting") {
+        show_update(page, {"waiting for charge", UpdKey::PowersOff, true, 23, update_battery_min()});
+    } else if (how == "finished") {
+        show_update(page, {"restarting"});
     } else {
-        fprintf(stderr, "funeos: recovery shot %s, want menu[:N], confirm, restarting, failed, slotb[:N] or slotbconfirm\n", how.c_str());
+        fprintf(stderr, "funeos: recovery shot %s, want menu[:N], confirm, restarting, checking, writing, battery, batterywriting, finished, failed, slotb[:N] or slotbconfirm\n", how.c_str());
         return 2;
     }
     for (int t = 0;; t = std::min(t + kStep, end)) {
@@ -1633,9 +1662,198 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
     return 0;
 }
 
+class UpdPage {
+public:
+    explicit UpdPage(Fonts& f) : fonts_(f) {}
+    void start()
+    {
+        if (started_)
+            return;
+        started_ = true;
+        std::thread([this] { loop(); }).detach();
+    }
+    void show(const UpdShow& s)
+    {
+        std::lock_guard<std::mutex> g(m_);
+        show_ = s;
+        seq_++;
+        wake_ = screen_.show(s) || wake_;
+    }
+    void dark()
+    {
+        std::lock_guard<std::mutex> g(m_);
+        sleep_ = screen_.dark() || sleep_;
+    }
+
+private:
+    void loop()
+    {
+        Presenter p;
+        if (!p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem")) {
+            fprintf(stderr, "funeos: update page: no presenter\n");
+            return;
+        }
+        RecoveryPage page(fonts_);
+        uint64_t shown = 0;
+        bool dimmed = false;
+        for (;;) {
+            UpdShow s;
+            uint64_t n;
+            bool off, on;
+            {
+                std::lock_guard<std::mutex> g(m_);
+                s = show_;
+                n = seq_;
+                off = sleep_;
+                on = wake_;
+                sleep_ = wake_ = false;
+            }
+            int64_t nms = now_ns() / 1000000;
+            if (n != shown) {
+                show_update(page, s);
+                shown = n;
+            }
+            if (off) {
+                p.sleep(true);
+                dimmed = true;
+            }
+            if (on && dimmed) {
+                p.sleep(false);
+                dimmed = false;
+                show_update(page, s);
+            }
+            if (!dimmed && page.animating(nms) && p.claim())
+                page.frame(nms, p);
+            usleep(50000);
+        }
+    }
+
+    Fonts& fonts_;
+    std::mutex m_;
+    UpdShow show_;
+    uint64_t seq_ = 0;
+    UpdScreen screen_;
+    bool sleep_ = false, wake_ = false, started_ = false;
+};
+
+std::string first_line(const std::string& path)
+{
+    std::string t = read_text(path);
+    return t.substr(0, t.find('\n'));
+}
+
+UpdEnd recovery_update(Fonts& fonts, const std::string& run, int& dog)
+{
+    UpdEnv e = upd_env();
+    e.run_dir = run;
+    e.tmp_dir = run + "/update";
+    e.battery_min = update_battery_min();
+    e.screen_off_ms = (int64_t)(tok::power_screenOffDefaultS >> 16) * 1000;
+    UpdPage& page = *new UpdPage(fonts);
+    Input in;
+    bool keys = false;
+    int64_t fed = 0;
+    UpdHooks h;
+    h.watchdog = [&] {
+        if (dog < 0)
+            dog = ::open("/dev/watchdog", O_WRONLY | O_CLOEXEC);
+        return dog >= 0;
+    };
+    h.feed = [&] {
+        int64_t nms = now_ns() / 1000000;
+        if (dog >= 0 && nms - fed >= 1000 && write(dog, ".", 1) == 1)
+            fed = nms;
+    };
+    h.log = [](const std::string& s) {
+        printf("%s\n", s.c_str());
+        int k = ::open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
+        if (k >= 0) {
+            std::string l = s + "\n";
+            if (write(k, l.data(), l.size()) < 0)
+                perror("funeos: kmsg");
+            close(k);
+        }
+    };
+    h.page = [&] {
+        std::string mark = run + "/funeos.page";
+        if (access(mark.c_str(), F_OK) == 0) {
+            h.log("funeos-update: the page started earlier in this boot, this run is headless");
+            return;
+        }
+        if (!write_atomic(mark, "", 0))
+            h.log("funeos-update: page marker not written");
+        page.start();
+    };
+    h.show = [&](const UpdShow& s) { page.show(s); };
+    h.screen_off = [&] { page.dark(); };
+    h.capacity = [] {
+        std::string t = first_line(std::string(board::kBatterySupply) + "/capacity");
+        return t.empty() ? -1 : atoi(t.c_str());
+    };
+    h.charger = [] { return first_line(board::kUsbOnline) == "1"; };
+    h.power = [&] {
+        if (!keys) {
+            in.open_all(false);
+            keys = true;
+        }
+        std::vector<Event> evs;
+        for (int fd : in.fds()) {
+            pollfd pf{fd, POLLIN, 0};
+            if (poll(&pf, 1, 0) > 0)
+                in.read(fd, evs);
+        }
+        in.tick(now_ns() / 1000000, evs);
+        for (const Event& ev : evs)
+            if (ev.kind == Ev::PowerTap)
+                return true;
+        return false;
+    };
+    h.now_ms = [] { return now_ns() / 1000000; };
+    h.sleep_ms = [](int ms) { usleep((useconds_t)ms * 1000); };
+    h.mem_available = [] {
+        std::string t = read_text("/proc/meminfo");
+        size_t at = t.find("MemAvailable:");
+        return at == std::string::npos ? (uint64_t)0 : (uint64_t)strtoull(t.c_str() + at + 13, nullptr, 10) * 1024;
+    };
+    h.mount = [&](uint8_t src, std::string& root) {
+        root = run + (src == kRecData ? "/mnt-data" : "/mnt-card");
+        return src == kRecData ? upd_mount_data(e, root, h.feed) : upd_mount_card(e, root, h.feed, h.sleep_ms);
+    };
+    h.umount = [&](uint8_t src) { umount((run + (src == kRecData ? "/mnt-data" : "/mnt-card")).c_str()); };
+#if FUNEOS_SEQ == 0
+    std::string stop_at;
+    bool stop_read = false;
+    h.stop = [&](const char* stage) {
+        if (!stop_read) {
+            stop_read = true;
+            std::string root = run + "/mnt-card";
+            if (upd_mount_card(e, root, h.feed, h.sleep_ms)) {
+                stop_at = first_line(root + "/" + kCardDir + "/dev/updstop");
+                umount(root.c_str());
+            }
+        }
+        return !stop_at.empty() && stop_at == stage;
+    };
+#endif
+    return upd_run(e, h);
+}
+
 int run_recovery(Fonts& fonts)
 {
     std::string run = env("FUNEOS_RUN_DIR", "/tmp/funeos");
+    int dog = -1;
+    switch (recovery_update(fonts, run, dog)) {
+    case UpdEnd::Reboot:
+        return write_atomic(run + "/funeos.reboot", "update", 6) ? 0 : 1;
+    case UpdEnd::PowerOff:
+        return write_atomic(run + "/funeos.poweroff", "update", 6) ? 0 : 1;
+    case UpdEnd::Stop:
+        return 1;
+    case UpdEnd::Menu:
+        break;
+    }
+    if (dog < 0 && access((run + "/funeos.wdt").c_str(), F_OK) == 0)
+        dog = ::open("/dev/watchdog", O_WRONLY | O_CLOEXEC);
     sigset_t mask;
     sigemptyset(&mask);
     for (int sig : {SIGTERM, SIGINT, SIGHUP})
@@ -1683,6 +1901,11 @@ int run_recovery(Fonts& fonts)
                 int d = (int)std::clamp<int64_t>(at - nms, 0, 60000);
                 timeout = timeout < 0 ? d : std::min(timeout, d);
             }
+        if (dog >= 0) {
+            if (write(dog, ".", 1) != 1)
+                perror("funeos: recovery watchdog");
+            timeout = timeout < 0 ? 10000 : std::min(timeout, 10000);
+        }
         epoll_event ev[8];
         int n = epoll_wait(ep, ev, 8, timeout);
         nms = now_ns() / 1000000;

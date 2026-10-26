@@ -206,7 +206,7 @@ if [[ $level == all ]]; then
     python3 "$k/abi.py" check --kernel "$k" --out "$o" --sdk "$sdk/kernel/kernel-4.4.94" --tree "$src" --jobs "$jobs" \
         --need "$o/modules-need.txt" --need "$r/modules-need.txt"
     for t in $(cat "$k/boards/r1/abi-open.txt"); do
-        cut -f3 "$o/abi/headers.txt" | tr , '\n' | grep -qx "$t" ||
+        grep -qx "$t" <<< "$(cut -f3 "$o/abi/headers.txt" | tr , '\n')" ||
             { echo "kernel: the R1 open modules pass $t to vendor modules, the ABI check does not list it" >&2; exit 1; }
     done
     echo "kernel: r1 open module types in the ABI check: $(paste -sd' ' "$k/boards/r1/abi-open.txt")"

@@ -25,6 +25,28 @@ repro_check() {
         ! grep -qaF "${paths[@]}" -- "$f" || { echo "build.sh: $f has a build path" >&2; exit 1; }
     done
 }
+
+tc_vars() {
+    case $1 in
+        mips) tc_name=mips32el--musl--stable-2026.08-1 tc_host=mipsel-linux tc_reloc=R_MIPS_32 tc_long=4
+            tc_sha=e8517d51ba86699d5efaac62fc50fd9267dbdbc8b2cd3eb5b658db3582286778 tc_cpu=(-march=mips32r2) ;;
+        a64) tc_name=aarch64--musl--stable-2026.08-1 tc_host=aarch64-linux tc_reloc=R_AARCH64_ABS64 tc_long=8
+            tc_sha=b388c480a48e8e9f9b99e3d14e69219c4d61e5a2424a82faecb88a015b781a60
+            tc_cpu=(-mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics) ;;
+        *) echo "build.sh: arch $1, want mips or a64" >&2; exit 2 ;;
+    esac
+    tc_url=https://toolchains.bootlin.com/downloads/releases/toolchains/${tc_name%%--*}/tarballs/$tc_name.tar.xz
+}
+
+tc_unpack() {
+    [[ -d $cache/$tc_name ]] && return
+    rm -rf "$cache/$tc_name.part"
+    mkdir "$cache/$tc_name.part"
+    tar -C "$cache/$tc_name.part" --no-same-owner -xJf "$cache/$tc_name.tar.xz"
+    mv "$cache/$tc_name.part/$tc_name" "$cache/$tc_name"
+    rmdir "$cache/$tc_name.part"
+}
+
 ccache=$(command -v ccache || true)
 export CCACHE_BASEDIR
 CCACHE_BASEDIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)

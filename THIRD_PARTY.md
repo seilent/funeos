@@ -75,6 +75,22 @@ assets of `bluetoothd` and `bluealsad` and prints their sha256.
 `build.sh mips` builds the same static binary from it; the image installs from the card through the recovery with no
 signature check, so a rebuilt `umtprd` installs the same way.
 
+## Static Tools (`build/pkg/`, TempoTec V1 and HiBy R1)
+
+Each script builds one static MIPS binary set with the player toolchain from sources it checks by sha256.
+
+| Binary | Component | Version | License | Upstream | Source asset |
+|---|---|---|---|---|---|
+| `wpa_supplicant` | wpa_supplicant (internal crypto) | 2.12 | BSD-3-Clause | https://w1.fi/wpa_supplicant/ | `wpa_supplicant-2.12.tar.gz` |
+| `wpa_supplicant` | libnl (`libnl-3`, `libnl-genl-3`) | 3.12.0 | LGPL-2.1-or-later | https://github.com/thom311/libnl | `libnl-3.12.0.tar.gz` |
+| `flash_erase`, `nandwrite`, `nanddump`, `ubiattach`, `ubimkvol`, `ubidetach` | mtd-utils | 2.3.1 | GPL-2.0-or-later | https://git.infradead.org/mtd-utils.git | `mtd-utils-2.3.1.tar.bz2` |
+| `brcm_patchram_plus` | brcm_patchram_plus | AsteroidOS `8b4a2d841b15ab312a99cccbe465f9c4fc3af5f4` | Apache-2.0 (`src/main.c` header: Copyright (C) 2009-2011 Broadcom Corporation, Licensed under the Apache License, Version 2.0) | https://github.com/AsteroidOS/brcm-patchram-plus | `brcm_patchram_plus-8b4a2d84.c` (`src/main.c`), `brcm_patchram_plus-8b4a2d84.c.COPYING` |
+| all | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
+| all | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
+
+`wpa_supplicant` links libnl statically. The release attaches the libnl and wpa_supplicant sources;
+`build/pkg/libnl.sh` and `build/pkg/wpa_supplicant.sh` rebuild both and relink it.
+
 ## TempoTec V1 Kernel (`v1.upt`)
 
 | Component | Version | License | Upstream | Source asset |

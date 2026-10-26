@@ -11,3 +11,4 @@ overlay/player/usr/libexec/funeos-bt/bluetoothd
 overlay/player/usr/libexec/funeos-bt/bluealsad
 overlay/player/usr/share/doc/funeos/
 overlay/player/etc/funeos/vfat.opts
+build/pkg/out/

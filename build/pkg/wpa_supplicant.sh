@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -euo pipefail
+. "$(dirname "$0")/pkg.sh"
+
+ver=2.12
+url=https://w1.fi/releases/wpa_supplicant-$ver.tar.gz
+sha=08e23937e16d0155e55cab2b51f51fbe10d80a1aa91c4e15442645059b737ef6
+tar=$cache/wpa_supplicant-$ver.tar.gz
+export SOURCE_DATE_EPOCH=1786060800
+
+nl=$("$repo/build/pkg/libnl.sh")
+if ! pkg_start wpa_supplicant "$sha" "$(cat "$nl/.stamp")"; then
+    echo "$dst"
+    exit 0
+fi
+pkg_fetch "$url" "$tar" "$sha"
+pkg_unpack "$tar"
+cd "$src/wpa_supplicant"
+cat > .config <<'CFG'
+CONFIG_DRIVER_NL80211=y
+CONFIG_LIBNL32=y
+CONFIG_CTRL_IFACE=y
+CONFIG_BACKEND=file
+CONFIG_OS=unix
+CONFIG_ELOOP=eloop
+CONFIG_L2_PACKET=linux
+CONFIG_SME=y
+CONFIG_TLS=internal
+CONFIG_INTERNAL_LIBTOMMATH=y
+CONFIG_GETRANDOM=y
+CFG
+make -j"$jobs" CC="$cc" LIBNL_INC="$nl/include" EXTRA_CFLAGS="$cflags" LDFLAGS="-static -Wl,--gc-sections -L$nl/lib" \
+    EXTRALIBS="-lnl-3" V=1 wpa_supplicant > build.log 2>&1 ||
+    { tail -n 30 build.log >&2; echo "$me: build failed, $src/wpa_supplicant/build.log" >&2; exit 1; }
+rm -rf "${dst:?}.part"
+mkdir -p "$dst.part/licenses"
+cp wpa_supplicant "$dst.part/"
+"$bin/$tc_host-strip" "$dst.part/wpa_supplicant"
+pkg_elf "$dst.part/wpa_supplicant"
+grep -qx "wpa_supplicant v$ver" <(strings "$dst.part/wpa_supplicant") || { echo "$me: no version string v$ver" >&2; exit 1; }
+awk 'NR <= 5 {print; next} NR == 6 {print ""} /^License$/ {on = 1} on {print} on && /POSSIBILITY OF SUCH DAMAGE\.$/ {exit}' \
+    "$src/README" > "$dst.part/licenses/wpa_supplicant.txt"
+grep -q 'Redistributions in binary form' "$dst.part/licenses/wpa_supplicant.txt" ||
+    { echo "$me: no license terms in $src/README" >&2; exit 1; }
+cp "$nl/licenses/libnl.txt" "$dst.part/licenses/"
+pkg_done wpa_supplicant

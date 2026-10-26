@@ -133,7 +133,7 @@ App::App(Fonts& fonts, TileCache& tiles)
     items_ = {
         {"music", "artists albums songs genres playlists"},
         {"bluetooth", "not connected"},
-        {"playlists", "now playing saved"},
+        {"playlists", kListsNone},
         {"history", "recent new"},
         {"settings", "output library display power"},
     };
@@ -2675,20 +2675,33 @@ void App::apply_lists(int64_t now)
     show_lists(now);
 }
 
+const char* App::home_sub(const char* name) const
+{
+    for (const Item& it : items_)
+        if (strcmp(it.name, name) == 0)
+            return it.sub;
+    return "";
+}
+
+void App::lists_sub()
+{
+    for (Item& it : items_)
+        if (strcmp(it.name, "playlists") == 0) {
+            it.sub = idx_wait_ ? "" : lists_sub_.c_str();
+            it.sub_w64 = fonts_.width64(role::homeSubtitle.style(), it.sub);
+        }
+    menu_stale_ = pan_stale_ = true;
+    full_ = true;
+}
+
 void App::show_lists(int64_t now)
 {
     pled_rev_ = pled_.rev();
     shown_lists_ = pled_.merge(lists_);
     if (shown_lists_) {
         size_t n = shown_lists_->lists.size();
-        lists_sub_ = n ? std::to_string(n) + (n == 1 ? " playlist" : " playlists") : "now playing saved";
-        for (Item& it : items_)
-            if (strcmp(it.name, "playlists") == 0) {
-                it.sub = lists_sub_.c_str();
-                it.sub_w64 = fonts_.width64(role::homeSubtitle.style(), it.sub);
-            }
-        menu_stale_ = pan_stale_ = true;
-        full_ = true;
+        lists_sub_ = n ? std::to_string(n) + (n == 1 ? " playlist" : " playlists") : kListsNone;
+        lists_sub();
     }
     hub_.set_playlists(shown_lists_, now);
     if (in_stack(PageId::Playlists))
@@ -7758,6 +7771,13 @@ void App::tick(int64_t now)
         gone_pop_ = !status.empty();
     }
     bool mounted = !sys_ || sys_->mounted();
+    bool wait = sys_ && (sys_->mounted() || sys_->card_changing()) && !lib_ready_;
+    if (wait != idx_wait_) {
+        idx_wait_ = wait;
+        qp_.set_waiting(wait);
+        qp_dirty();
+        lists_sub();
+    }
     hub_.set_ready(mounted && lib_ready_);
     history_.set_ready(mounted && lib_ready_);
     queue_.set_ready(mounted);

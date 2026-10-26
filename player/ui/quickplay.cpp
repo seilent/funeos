@@ -188,7 +188,7 @@ void Quickplay::render(Canvas& c, int64_t now, bool active, bool hide_focus)
     int ha = alpha256(role::quickplayHeader.alpha);
     for (int s = 0; s < 3; s++)
         fonts_.draw(c, hs, kHeaders[s], to64(tok::qpEdge), px64((pos64)section_top(s) - off), kWhite, ha);
-    if (counts_[0] == 0) {
+    if (counts_[0] == 0 && !waiting_) {
         TextStyle ts = role::quickplayHint.style();
         for (size_t i = 0; i < hint_.size(); i++)
             fonts_.draw(c, ts, hint_[i].c_str(), to64(tok::qpEdge),
@@ -196,7 +196,7 @@ void Quickplay::render(Canvas& c, int64_t now, bool active, bool hide_focus)
                         alpha256(role::quickplayHint.alpha));
     }
     int side = px(tok::qpTile), b = px(tok::focus_border);
-    for (int i = 0; i < count(); i++) {
+    for (int i = 0; !waiting_ && i < count(); i++) {
         int x = px(tile_x(i)), y = px64((pos64)tile_top(i) - off);
         if (y >= kPortraitH || y + side + b <= 0)
             continue;

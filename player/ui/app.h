@@ -112,6 +112,7 @@ constexpr const char* kFavsUnreadable = "favorites not readable";
 constexpr int64_t kBootAnswerMs = 150;
 constexpr const char* kEqNotFound = "eq not found";
 constexpr const char* kVolumeLowered = "volume lowered";
+constexpr const char* kListsNone = "now playing saved";
 
 class App {
 public:
@@ -231,6 +232,7 @@ public:
     const PressSlots& home_items() const { return home_items_; }
     const JumpGrid& jump() const { return jump_; }
     const Quickplay& quickplay() const { return qp_; }
+    const char* home_sub(const char* name) const;
     Surface page_layer() { return layer_[0].surface(); }
     bool bt_scope() const;
     bool receiver_hold() const;
@@ -668,6 +670,7 @@ private:
     void guard_event(const Event& e, int64_t now);
     void apply_lists(int64_t now);
     void show_lists(int64_t now);
+    void lists_sub();
     const Playlist* shown_list(const std::string& source) const;
     bool list_sheet(const Playlist* pl, SheetTarget& t);
     bool eq_sheet(SheetTarget& t);
@@ -1071,7 +1074,8 @@ private:
     int holds_ = 0, phone_holds_ = 0, seek_holds_ = 0;
     bool saver_touch_ = false;
     std::shared_ptr<const PlaylistSet> lists_, pending_lists_;
-    std::string lists_sub_;
+    std::string lists_sub_ = kListsNone;
+    bool idx_wait_ = false;
     SheetTarget sheet_;
     std::vector<std::string> sheet_verbs_;
     int sheet_path_row_ = -1;

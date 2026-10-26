@@ -30,6 +30,8 @@ public:
     uint32_t built_rev() const { return rev_; }
     void set_status(const std::string& s);
     const std::string& status() const { return status_; }
+    void set_waiting(bool on) { waiting_ = on; }
+    bool waiting() const { return waiting_; }
 
     void render(Canvas& c, int64_t now, bool active, bool hide_focus);
     Rect panel() const;
@@ -86,6 +88,7 @@ private:
     int counts_[3] = {};
     std::vector<std::string> hint_;
     std::string status_;
+    bool waiting_ = false;
     std::vector<Pin> unresolved_;
     uint32_t rev_ = 0;
     int focus_ = 0;

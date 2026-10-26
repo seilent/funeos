@@ -10,7 +10,7 @@ case $board in
     ap80) board_flags=(-DFD_NET=0) out=${2:-$here/out} arch=mips ;;
     v1) board_flags=(-DFD_BOARD_V1 -DFD_NET=1) out=${2:-$here/out}/v1 arch=mips ;;
     r1) board_flags=(-DFD_BOARD_R1 -DFD_NET=1) out=${2:-$here/out}/r1 arch=mips ;;
-    a105) board_flags=(-DFD_BOARD_A105 -DFD_NET=0) out=${2:-$here/out}/a105 arch=a64 ;;
+    a105) board_flags=(-DFD_BOARD_A105 -DFD_NET=1) out=${2:-$here/out}/a105 arch=a64 ;;
     *) echo "build.sh: BOARD $board, want ap80, v1, r1 or a105" >&2; exit 2 ;;
 esac
 

@@ -14,7 +14,7 @@ case $board in
         stock_root=$repo/work/tempotec-v1/rootfs arch=mips ;;
     r1) net=1 board_flags=(-DFD_BOARD_R1 -DFD_NET=1) bdw=480 tokens=$here/ui/tokens-r1.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/r1
         stock_root=$repo/work/hiby-r1/rootfs arch=mips ;;
-    a105) net=0 board_flags=(-DFD_BOARD_A105 -DFD_NET=0) bdw=720 tokens=$here/ui/tokens-a105.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/a105
+    a105) net=1 board_flags=(-DFD_BOARD_A105 -DFD_NET=1) bdw=720 tokens=$here/ui/tokens-a105.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/a105
         stock_root= arch=a64 ;;
     *) echo "build.sh: BOARD $board, want ap80, v1, r1 or a105" >&2; exit 2 ;;
 esac
@@ -291,6 +291,7 @@ deps() {
     mkdir -p "$out/sig"
     python3 "$here/sig/keys.py" "$repo/build/sign" "$out/sig/keys.inc"
     echo "$seq" > "$out/seq"
+    echo "$testkey" > "$out/testkey"
     if ((net)); then
         fetch "$mpl_url" "$cache/MPL-2.0.txt" "$mpl_sha"
         "$repo/build/lib/cacerts.sh" "$out/ca"
@@ -792,8 +793,8 @@ svc_out() {
     rm -rf "${out:?}/svc"
     for s in "${svcs[@]}"; do
         read -r id kind <<< "$s"
-        [[ -f $out/mips/funeos-$id ]] || { echo "build.sh: no $out/mips/funeos-$id for build/lib/svc.txt" >&2; exit 1; }
-        install -D -m 755 "$out/mips/funeos-$id" "$out/svc/$id/funeos-$id"
+        [[ -f $out/$arch/funeos-$id ]] || { echo "build.sh: no $out/$arch/funeos-$id for build/lib/svc.txt" >&2; exit 1; }
+        install -D -m 755 "$out/$arch/funeos-$id" "$out/svc/$id/funeos-$id"
         "$h/funeos-$id" manifest "$out/svc/$id/manifest" "$kind"
         "$h/funeos-svcimage" manifest "$out/svc/$id/manifest" > /dev/null
         echo "build.sh: $out/svc/$id $kind, $(stat -c %s "$out/svc/$id/funeos-$id") bytes"

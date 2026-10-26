@@ -92,7 +92,7 @@ inputs() {
     avb=$("$repo/build/a105/avb/tools.sh")
     fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/OFL.txt")
     local f
-    for f in "${tools[@]/#/$o/a64/}" "$o/seq" "${fonts[@]}"; do
+    for f in "${tools[@]/#/$o/a64/}" "$o/seq" "${fonts[@]}" "$o/ca/ca.der" "$o/ca/ca.idx"; do
         [[ -f $f ]] || die "no $f, run BOARD=a105 player/build.sh a64"
     done
     BOARD=a105 FUNEOS_BT_OUT=${FUNEOS_BT_OUT:-$repo/player/bt/out-a64} "$repo/player/bt/build.sh" check || exit 1
@@ -152,6 +152,11 @@ cmd_rootfs() {
     for f in "${tools[@]}"; do
         add 755 "$o/a64/$f" "usr/bin/$f" player
     done
+    helpers=$("$repo/build/lib/svcpack.sh" files a105 "$o") || die "svcpack.sh files a105 failed"
+    while read -r m p f; do
+        [[ -n $m ]] || continue
+        add "$m" "$f" "$p" svcpack
+    done <<< "$helpers"
     add 755 "$adbd/a64/adbd" usr/bin/adbd adbd
     add 755 "$e2fs/e2fsck" sbin/e2fsck e2fsprogs
     add 755 "$e2fs/mke2fs" sbin/mke2fs e2fsprogs
@@ -162,6 +167,8 @@ cmd_rootfs() {
         add 644 "$f" "usr/share/funeos/fonts/${f##*/}" player
     done
     add 644 "$o/seq" etc/funeos/seq player
+    add 644 "$o/ca/ca.der" usr/share/funeos/ca.der player
+    add 644 "$o/ca/ca.idx" usr/share/funeos/ca.idx player
     add 644 "$repo/LICENSE" usr/share/doc/funeos/LICENSE repo
     add 644 "$repo/THIRD_PARTY.md" usr/share/doc/funeos/THIRD_PARTY.md repo
     add 644 "$bb/LICENSE" usr/share/doc/funeos/licenses/busybox.txt busybox
@@ -758,6 +765,8 @@ EOF
     nls "$t/rn/etc/funeos/vfat.opts" "$t/rn/etc/funeos/card.opts"
     ext4_features "$t" "$t/rn/etc/mke2fs.conf"
     python3 "$repo/build/lib/rootset.py" "$t/rn" - a105 - "$dir/a105.files"
+    FUNEOS_SVC_OWNER=$(stat -c %u "$t/rn") FUNEOS_SVC_GROUP=$(stat -c %g "$t/rn") \
+        "$repo/build/lib/svcpack.sh" verify a105 "$o" "$t/rn"
     python3 "$repo/build/a105/modcheck.py" "$t/rn/lib/modules/$release/wlan.ko" "$kernel/Module.symvers" "$release"
     "$repo/build/lib/adbdcheck.sh" "$t/rn/usr/bin/adbd"
     [[ $(cat "$t/rn/lib/modules/$release/modules.dep") == wlan.ko: ]] || die "modules.dep is not wlan.ko alone"

@@ -70,6 +70,7 @@ constexpr bool kHasNav = true;
 constexpr bool kHasSize = true;
 constexpr bool kBootLogo = true;
 constexpr bool kHasWifi = true;
+constexpr int kWifiHelperMs = 10000;
 constexpr bool kSleep = true;
 constexpr bool kLateStage = true;
 constexpr bool kLdacSink = true;

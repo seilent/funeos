@@ -13,6 +13,7 @@ die() {
 usage() {
     cat >&2 <<EOF
 usage: build/lib/svcpack.sh list
+       build/lib/svcpack.sh files BOARD PLAYER_OUT
        build/lib/svcpack.sh pack BOARD PLAYER_OUT GEN
        build/lib/svcpack.sh verify BOARD PLAYER_OUT ROOT
 EOF
@@ -42,48 +43,67 @@ testkey() {
     ((rc == 3))
 }
 
+testbuild() {
+    local mark=$1/testkey t probe=0
+    [[ -f $mark ]] || die "no $mark, run BOARD=$board player/build.sh $arch"
+    t=$(< "$mark")
+    [[ $t == 0 || $t == 1 ]] || die "$mark holds $t, want 0 or 1"
+    testkey "$2" && probe=1
+    ((t <= probe)) || die "$mark says a FUNEOS_SIG_TESTKEY=1 build, $2 carries no test key"
+    ((t))
+}
+
 field() { awk -v k="$1" '$1 == k {$1 = ""; print substr($0, 2)}' <<< "$2"; }
 
 for_board() { [[ " $(field boards "$1") " == *" $2 "* ]]; }
 
-pack() {
-    local board=$1 out=$2 gen=$3 rows id kind m b info test=0
+files() {
+    local board=$1 out=$2 rows id kind m b info test=0
     local tool=${FUNEOS_SVCIMAGE:-$out/svc-host/funeos-svcimage}
-    [[ -x $tool ]] || die "no $tool, run BOARD=$board player/build.sh mips"
+    [[ -x $tool ]] || die "no $tool, run BOARD=$board player/build.sh $arch"
     rows=$(entries)
-    if testkey "$out/mips/funeos"; then
+    if testbuild "$out" "$out/$arch/funeos"; then
         test=1
     fi
     while read -r id kind; do
         [[ -n $id ]] || continue
         m=$out/svc/$id/manifest b=$out/svc/$id/funeos-$id
-        [[ -f $m && -f $b ]] || die "no $b or $m, run BOARD=$board player/build.sh mips"
+        [[ -f $m && -f $b ]] || die "no $b or $m, run BOARD=$board player/build.sh $arch"
         info=$("$tool" manifest "$m") || die "$m does not parse"
         [[ $(field id "$info") == "$id" ]] || die "$m is not the manifest of $id"
         [[ $(field dev "$info") == "$([[ $kind == dev ]] && echo 1 || echo 0)" ]] ||
             die "$m dev flag $(field dev "$info"), build/lib/svc.txt has $id $kind"
         [[ $(field band "$info") == "0 0" ]] || die "$m has an image band ($(field band "$info")), a built in helper has none"
         if ! for_board "$info" "$board"; then
-            echo "svcpack: $id is not for $board, not packed"
+            echo "svcpack: $id is not for $board, not packed" >&2
             continue
         fi
         if [[ $kind == dev ]] && ((!test)); then
-            echo "svcpack: $id is dev, not packed in an image with no test key"
+            echo "svcpack: $id is dev, not packed in an image with no test key" >&2
             continue
         fi
-        install -D -m 755 "$b" "$gen/usr/libexec/funeos-svc/$id/funeos-$id"
-        install -D -m 644 "$m" "$gen/usr/libexec/funeos-svc/$id/manifest"
-        echo "svcpack: $id $kind packed, $(stat -c %s "$b") bytes"
-        (($(stat -c %s "$b") <= target)) || echo "svcpack: $id is over the $target byte helper target"
+        echo "755 usr/libexec/funeos-svc/$id/funeos-$id $b"
+        echo "644 usr/libexec/funeos-svc/$id/manifest $m"
+        echo "svcpack: $id $kind packed, $(stat -c %s "$b") bytes" >&2
+        (($(stat -c %s "$b") <= target)) || echo "svcpack: $id is over the $target byte helper target" >&2
+    done <<< "$rows"
+}
+
+pack() {
+    local gen=$3 rows mode dst src
+    rows=$(files "$1" "$2")
+    while read -r mode dst src; do
+        [[ -n $mode ]] || continue
+        install -D -m "$mode" "$src" "$gen/$dst"
     done <<< "$rows"
 }
 
 verify() {
     local board=$1 out=$2 root=$3 d=$3/usr/libexec/funeos-svc rows got id st size flag mach want info kind=release
     local tool=${FUNEOS_SVCIMAGE:-$out/svc-host/funeos-svcimage} bad=() packed=() p t m u g rc=0
-    [[ -x $tool ]] || die "no $tool, run BOARD=$board player/build.sh mips"
+    [[ -x $tool ]] || die "no $tool, run BOARD=$board player/build.sh $arch"
     rows=$(entries)
-    if testkey "$root/usr/bin/funeos"; then
+    if testbuild "$out" "$root/usr/bin/funeos"; then
         kind=test
     fi
     got=$("$tool" check "$root" "$board" "$kind" "$owner") || rc=$?
@@ -97,7 +117,7 @@ verify() {
         want=$(awk -v i="$id" '$1 == i {print $2}' <<< "$rows")
         [[ -n $want ]] || bad+=("$id is not in build/lib/svc.txt")
         [[ -z $want || $flag == "$want" ]] || bad+=("$id manifest is $flag, build/lib/svc.txt has $want")
-        [[ $mach == mips32el ]] || bad+=("$id is a $mach binary, not mips32el")
+        [[ $mach == "$machine" ]] || bad+=("$id is a $mach binary, not $machine")
         [[ $(sha256sum < "$d/$id/funeos-$id") == "$(sha256sum < "$out/svc/$id/funeos-$id" 2> /dev/null)" ]] ||
             bad+=("$id differs from $out/svc/$id/funeos-$id")
         info=$("$tool" manifest "$d/$id/manifest" 2> /dev/null) || info=
@@ -124,10 +144,10 @@ verify() {
             bad+=("usr/libexec/funeos-svc is not d 755 $owner $group")
     fi
     while read -r id want; do
-        [[ -n $id && $want == release ]] || continue
+        [[ -n $id && ($want == release || $kind == test) ]] || continue
         info=$("$tool" manifest "$out/svc/$id/manifest" 2> /dev/null) || { bad+=("no manifest for $id in $out"); continue; }
         if for_board "$info" "$board" && [[ " ${packed[*]} " != *" $id "* ]]; then
-            bad+=("release helper $id is not packed")
+            bad+=("$want helper $id is not packed")
         fi
     done <<< "$rows"
     if ((${#bad[@]})); then
@@ -137,8 +157,11 @@ verify() {
     echo "svcpack: ${#packed[@]} helpers verified ($kind key image)"
 }
 
+board=${2:-} arch=mips machine=mips32el
+[[ $board == a105 ]] && arch=a64 machine=aarch64
 case ${1:-} in
     list) (($# == 1)) || usage; entries ;;
+    files) (($# == 3)) || usage; files "$2" "$3" ;;
     pack) (($# == 4)) || usage; pack "$2" "$3" "$4" ;;
     verify) (($# == 4)) || usage; verify "$2" "$3" "$4" ;;
     *) usage ;;

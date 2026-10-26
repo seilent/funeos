@@ -996,9 +996,15 @@ void SdMachine::node_ready()
         log_info("funeos: sd created %s %u:%u\n", part_.c_str(), maj, min);
     }
     if (::mkdir(p_.mnt.c_str(), 0777) != 0) {
-        fprintf(stderr, "funeos: sd mkdir %s: %s\n", p_.mnt.c_str(), strerror(errno));
-        mount_exit(SdState::Unmounted);
-        return;
+        int e = errno;
+        if (e != EEXIST || dir_kind() != 1) {
+            if (e == EEXIST)
+                fprintf(stderr, "funeos: sd %s is not an empty directory, no mount\n", p_.mnt.c_str());
+            else
+                fprintf(stderr, "funeos: sd mkdir %s: %s\n", p_.mnt.c_str(), strerror(e));
+            mount_exit(SdState::Unmounted);
+            return;
+        }
     }
     hooks_.step(SdStep::Mkdir);
     read_volume();

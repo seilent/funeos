@@ -1,0 +1,21 @@
+--- a/core/adbd/usb_linux_client.c
++++ b/core/adbd/usb_linux_client.c
+@@ -31,6 +31,8 @@
+ #define   TRACE_TAG  TRACE_USB
+ #include "adb.h"
+ 
++#define USB_ADB_ENABLE "/sbin/usb_adb_enable.sh"
++
+ #define MAX_PACKET_SIZE_FS	64
+ #define MAX_PACKET_SIZE_HS	512
+ 
+@@ -342,6 +344,9 @@
+ 
+         D("[ usb_thread - registering device ]\n");
+         register_usb_transport(usb, 0, 0, 1);
++
++        if (access(USB_ADB_ENABLE, X_OK) == 0)
++            system(USB_ADB_ENABLE);
+     }
+ 
+     // never gets here

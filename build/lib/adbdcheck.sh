@@ -3,7 +3,7 @@ set -euo pipefail
 
 f=${1:?usage: adbdcheck.sh ADBD}
 s=$(strings -n 6 "$f")
-for want in /dev/usb-ffs/adb/ep0 /dev/android_adb; do
+for want in /dev/usb-ffs/adb/ep0 /dev/android_adb /sbin/usb_adb_enable.sh; do
     grep -qxF "$want" <<<"$s" || { echo "adbdcheck: $f has no $want" >&2; exit 1; }
 done
 for bad in "ADB server didn't ACK" "tcp:%d" "jdwp-control" "Using USB"; do

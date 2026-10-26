@@ -107,38 +107,43 @@ prepare() {
 }
 
 . "$repo/player/objects.sh"
-tc_vars a64
 
 build() {
-    local cc=$1 strip=$2 obj=$out/obj/a64 s o objs=()
+    local arch=$1 obj=$out/obj/$1 cc strip s o objs=()
+    tc_vars "$arch"
+    fetch "$tc_url" "$cache/$tc_name.tar.xz" "$tc_sha"
+    tc_unpack
+    cc=$cache/$tc_name/bin/$tc_host-gcc
+    strip=$cache/$tc_name/bin/$tc_host-strip
     local fl=("${tc_cpu[@]}" -O2 -ffunction-sections -fdata-sections -ffile-prefix-map="$src"=. -Wall
         -Wno-unused-parameter -DADB_HOST=0 -DHAVE_FORKEXEC=1 -D_XOPEN_SOURCE -D_GNU_SOURCE -DALLOW_ADBD_ROOT=1
         -DHAVE_SYMLINKS -DBOARD_ALWAYS_INSECURE -DHAVE_TERMIO_H -DADBD_NON_ANDROID -I"$src/core/adbd"
         -I"$src/core/include")
     ver="$("$cc" --version | head -n 1) ${fl[*]} $SOURCE_DATE_EPOCH"
-    mkdir -p "$obj" "$out/a64"
+    mkdir -p "$obj" "$out/$arch"
     for s in "${srcs[@]}"; do
         o=$obj/${s//\//_}.o
         objs+=("$o")
         pool object "$o" "$cc" "${fl[@]}" -c "$src/core/$s"
     done
     drain
-    "$cc" "${fl[@]}" -static -Wl,--gc-sections -o "$out/a64/adbd" "${objs[@]}" -lpthread
-    s=$("${strip%strip}nm" "$out/a64/adbd" | awk '{print $NF}')
-    grep -qx usb_init <<<"$s" || { echo "adbd/build.sh: no usb_init in the nm of $out/a64/adbd" >&2; exit 1; }
+    "$cc" "${fl[@]}" -static -Wl,--gc-sections -o "$out/$arch/adbd" "${objs[@]}" -lpthread
+    s=$("${strip%strip}nm" "$out/$arch/adbd" | awk '{print $NF}')
+    grep -qx usb_init <<<"$s" || { echo "adbd/build.sh: no usb_init in the nm of $out/$arch/adbd" >&2; exit 1; }
     s=$(grep -xE 'listen|local_init|socket_(loopback|inaddr_any|local)_server|init_jdwp|jdwp_control_init' <<<"$s" || true)
-    [[ -z $s ]] || { echo "adbd/build.sh: $out/a64/adbd links a listener: $(echo $s)" >&2; exit 1; }
-    "$strip" "$out/a64/adbd"
-    repro_check "$src" "$cache" "$out" -- "$out/a64/adbd"
-    "$repo/build/lib/adbdcheck.sh" "$out/a64/adbd"
-    echo "adbd/build.sh: $out/a64/adbd $(wc -c < "$out/a64/adbd") bytes"
+    [[ -z $s ]] || { echo "adbd/build.sh: $out/$arch/adbd links a listener: $(echo $s)" >&2; exit 1; }
+    "$strip" "$out/$arch/adbd"
+    repro_check "$src" "$cache" "$out" -- "$out/$arch/adbd"
+    "$repo/build/lib/adbdcheck.sh" "$out/$arch/adbd"
+    echo "adbd/build.sh: $out/$arch/adbd $(wc -c < "$out/$arch/adbd") bytes"
 }
 
 case $what in
-    a64 | all) ;;
-    *) echo "adbd/build.sh: $what, want a64 or all" >&2; exit 2 ;;
+    a64 | mips) archs=("$what") ;;
+    all) archs=(a64 mips) ;;
+    *) echo "adbd/build.sh: $what, want a64, mips or all" >&2; exit 2 ;;
 esac
 prepare
-fetch "$tc_url" "$cache/$tc_name.tar.xz" "$tc_sha"
-tc_unpack
-build "$cache/$tc_name/bin/$tc_host-gcc" "$cache/$tc_name/bin/$tc_host-strip"
+for a in "${archs[@]}"; do
+    build "$a"
+done

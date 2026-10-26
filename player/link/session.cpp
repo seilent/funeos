@@ -77,6 +77,11 @@ int group_of(uint8_t type)
     case m::UPD_END:
     case m::UPD_ABORT:
         return proto::feature::update;
+    case m::SVC_LOGIN:
+    case m::SVC_LOGIN_END:
+    case m::SVC_PKCE:
+    case m::SVC_KEYS:
+        return proto::feature::svcLogin;
     default:
         return -1;
     }
@@ -267,12 +272,12 @@ bool LinkSession::can_ask(uint8_t type) const
            app_has(type);
 }
 
-uint16_t LinkSession::ask(uint8_t type, const LinkWriter& body, int64_t now)
+uint16_t LinkSession::ask(uint8_t type, const LinkWriter& body, int64_t now, int64_t timeout_ms)
 {
     if (ask_.type || !can_ask(type) || body.size() > (size_t)proto::maxPayload)
         return 0;
     uint16_t seq = next_seq();
-    ask_ = {type, seq, now + proto::requestTimeoutMs};
+    ask_ = {type, seq, now + timeout_ms};
     send(type, proto::flagWant, seq, body.data(), now);
     return fd_ >= 0 ? seq : 0;
 }
@@ -343,6 +348,7 @@ void LinkSession::read(int64_t now)
     }
     uint8_t buf[4096];
     size_t total = 0;
+    bool secret = false;
     while (fd_ >= 0 && !closing_ && total < kLinkReadBytes) {
         ssize_t r = ::read(fd_, buf, sizeof buf);
         if (r > 0) {
@@ -350,8 +356,13 @@ void LinkSession::read(int64_t now)
             total += (size_t)r;
             reader_.feed(buf, (size_t)r);
             LinkFrame f;
-            while (fd_ >= 0 && !closing_ && reader_.next(f) == 1)
+            while (fd_ >= 0 && !closing_ && reader_.next(f) == 1) {
                 frame(f, now);
+                if (f.type == proto::msg::SVC_KEYS) {
+                    link_wipe(f.body.data(), f.body.size());
+                    secret = true;
+                }
+            }
             if (fd_ >= 0 && reader_.fault() != LinkFault::None)
                 close(link_fault_name(reader_.fault()));
         } else if (r == 0) {
@@ -364,6 +375,8 @@ void LinkSession::read(int64_t now)
             close("read error");
         }
     }
+    if (secret)
+        link_wipe(buf, sizeof buf);
 }
 
 void LinkSession::write(int64_t now)
@@ -537,6 +550,16 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
             w.str(t::phoneMime, m);
         w.u32(t::phoneMaxRate, hello_.phone_max_rate).u8(t::phoneMaxBits, hello_.phone_max_bits);
     }
+    if (((hello_.features >> proto::feature::svcLogin) & 1) && app_bit(proto::feature::svcLogin))
+        for (const LinkSvcInfo& s : hello_.services) {
+            namespace si = proto::tag::SvcInfo;
+            LinkWriter r;
+            r.str(si::id, s.id).str(si::name, s.name);
+            for (const std::string& k : s.secrets)
+                r.str(si::secret, k);
+            r.flag(si::pkce, s.pkce);
+            w.rec(t::service, r);
+        }
     send(c.type, proto::flagReply, c.seq, w.data(), now);
     open_ = true;
     if (handler_ && fd_ >= 0)
@@ -575,6 +598,8 @@ void LinkSession::dispatch(LinkCommand& c, int64_t now)
         if (o.seq == c.seq && o.type == c.type) {
             if (!c.deferred)
                 fail(c, proto::err::unknown, "unknown", now);
+            else if (c.type == proto::msg::SVC_KEYS)
+                o.deadline = now + proto::svcReplyMs;
             else
                 o.deadline = now + (c.type == proto::msg::IMG_END ? proto::imgEndReplyMs : proto::requestTimeoutMs);
             return;

@@ -258,7 +258,7 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         return false;
     LinkTime at = clock_();
     LinkWriter w;
-    LinkSig s = app_.link_state(w, rev, at, card_cause());
+    LinkSig s = app_.link_state(w, rev, at, card_cause(), svc_open(p));
     if (slots(p) && (size_t)s.eq_out < hello_.eq_slots.size())
         w.str(proto::tag::STATE::eqSlot, hello_.eq_slots[(size_t)s.eq_out].key);
     if (eq_slots(p) > 2 && (size_t)s.eq_out + 2 < hello_.eq_slots.size())
@@ -332,6 +332,8 @@ void LinkServer::poll(int64_t now)
             ++it;
         }
     }
+    if (svc_)
+        svc_poll(now);
     if (connected() && sent_.playing && sent_at_ >= 0) {
         int64_t t = sent_at_ + proto::stateIntervalMs;
         if (next_at_ < 0 || t < next_at_)
@@ -382,12 +384,12 @@ LinkServer::Peer* LinkServer::ask_peer(uint8_t type) const
     return nullptr;
 }
 
-bool LinkServer::ask(uint8_t type, const LinkWriter& w, const std::string& name, int64_t now)
+bool LinkServer::ask(uint8_t type, const LinkWriter& w, const std::string& name, int64_t now, int64_t timeout_ms)
 {
     Peer* p = ask_gen_ ? nullptr : ask_peer(type);
     if (!p)
         return false;
-    uint16_t seq = p->s->ask(type, w, now);
+    uint16_t seq = p->s->ask(type, w, now, timeout_ms);
     if (!seq)
         return false;
     ask_gen_ = p->gen;
@@ -432,7 +434,10 @@ void LinkServer::answers(int64_t now)
                      : a.kind == LinkAnswer::Timeout ? "timeout"
                                                      : "closed",
                      a.code);
-            app_.link_ask_done(a, now);
+            if (a.type == proto::msg::SVC_PKCE)
+                svc_answer(a);
+            else
+                app_.link_ask_done(a, now);
         }
     }
     if (ask_gen_ && !peer(ask_gen_)) {
@@ -441,7 +446,10 @@ void LinkServer::answers(int64_t now)
         a.seq = ask_seq_;
         a.kind = LinkAnswer::Closed;
         ask_gen_ = 0;
-        app_.link_ask_done(a, now);
+        if (a.type == proto::msg::SVC_PKCE)
+            svc_answer(a);
+        else
+            app_.link_ask_done(a, now);
     }
 }
 
@@ -468,6 +476,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         return lyr_get(*p, c, now);
     if (c.type == m::LYR_OFFSET)
         return lyr_offset(*p, c, now);
+    if (c.type == m::SVC_KEYS)
+        return svc_keys(*p, c, now);
     if (c.type >= m::UPD_BEGIN && c.type <= m::UPD_ABORT)
         return update(*p, c, now);
     if (library(*p, c, now))
@@ -1223,7 +1233,9 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
     uint32_t at = (uint32_t)offset;
     bool ok = pages(p, proto::msg::QUEUE, head, tags, at, end, sig.slots, [&](uint32_t i, LinkWriter& w) {
         app_.link_queue_item(i, it);
-        w.u64(q::track, it.id).str(q::title, it.title);
+        if (it.service.empty())
+            w.u64(q::track, it.id);
+        w.str(q::title, it.title);
         for (const std::string& a : it.artists)
             w.str(q::artists, a);
         for (const std::string& m : it.mbids)
@@ -1232,7 +1244,9 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
             w.str(q::album, it.album);
         if (it.dur_ms)
             w.u32(q::durationMs, it.dur_ms);
-        auto lf = fresh ? lyr_.find(it.id) : lyr_.end();
+        if (!it.service.empty())
+            w.str(q::service, it.service).u64(q::serviceKey, it.service_key);
+        auto lf = fresh && it.service.empty() ? lyr_.find(it.id) : lyr_.end();
         if (lf != lyr_.end())
             w.flag(q::lyrics, lf->second == LrcHave::Synced).flag(q::lyricsPlain, lf->second == LrcHave::Plain);
     }, now);
@@ -1247,8 +1261,10 @@ void link_play_entry_rec(const PlayEntry& e, LinkWriter& w)
     w.u32(t::seq, e.seq);
     if (e.timed)
         w.i64(t::startLocalS, e.start_local_s);
-    w.u32(t::playedMs, e.played_ms).u32(t::durationMs, e.dur_ms).u64(t::track, e.track).str(t::title, e.title);
-    w.str(t::artist, e.artist);
+    w.u32(t::playedMs, e.played_ms).u32(t::durationMs, e.dur_ms);
+    if (e.service.empty())
+        w.u64(t::track, e.track);
+    w.str(t::title, e.title).str(t::artist, e.artist);
     for (const std::string& a : e.artists)
         w.str(t::artists, a);
     for (const std::string& m : e.mbids)
@@ -1263,6 +1279,8 @@ void link_play_entry_rec(const PlayEntry& e, LinkWriter& w)
         w.i32(t::zoneS, e.zone_s);
     if (e.live_seen)
         w.flag(t::liveSeen, true);
+    if (!e.service.empty())
+        w.str(t::service, e.service).u64(t::serviceKey, e.service_key);
 }
 
 bool LinkServer::play_log(Peer& p, LinkCommand& c, int64_t now)

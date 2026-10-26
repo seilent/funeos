@@ -2,6 +2,7 @@
 #include <cinttypes>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -10,12 +11,22 @@ namespace fd {
 constexpr uint32_t kSvcWindow = 200;
 constexpr uint32_t kSvcPageTotalMax = 100000;
 constexpr uint32_t kSvcLoginMaxS = 3600;
+constexpr uint32_t kSvcPhoneLoginS = 600;
 
 inline std::string svc_track_path(const std::string& id, uint64_t key)
 {
     char b[24];
     snprintf(b, sizeof b, "%016" PRIx64, key);
     return id + ":" + b;
+}
+
+inline bool svc_path_key(const std::string& id, const std::string& path, uint64_t& key)
+{
+    size_t n = id.size();
+    if (!n || path.size() != n + 17 || path.compare(0, n, id) != 0 || path[n] != ':')
+        return false;
+    key = strtoull(path.c_str() + n + 1, nullptr, 16);
+    return true;
 }
 
 enum class SvcRowKind : uint8_t { Node, Track, Album, Artist, Playlist, Mix, Header, Info };
@@ -45,11 +56,14 @@ enum class SvcLoginStatus : uint8_t { None, Starting, Pending, Done, Failed, Sig
 
 struct SvcLogin {
     SvcLoginStatus status = SvcLoginStatus::None;
-    std::string uri, code, reason;
+    std::string uri, code, reason, authorize;
     int64_t expires_at = 0;
+    bool phone = false;
+    uint32_t seq = 0;
     bool operator==(const SvcLogin& o) const
     {
-        return status == o.status && uri == o.uri && code == o.code && reason == o.reason && expires_at == o.expires_at;
+        return status == o.status && uri == o.uri && code == o.code && reason == o.reason && expires_at == o.expires_at &&
+               authorize == o.authorize && phone == o.phone && seq == o.seq;
     }
     bool operator!=(const SvcLogin& o) const { return !(*this == o); }
 };

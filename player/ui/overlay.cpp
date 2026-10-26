@@ -80,6 +80,7 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     values_.clear();
     mixed_.clear();
     wraps_.clear();
+    subs_.clear();
     swatches_.clear();
     pin_ = max_first_ = 0;
     mixed_title_ = mixed_title;
@@ -113,7 +114,8 @@ void Menu::cells(std::vector<std::string> values, std::vector<bool> mixed, int e
 
 Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
 {
-    TextStyle ts = role::dialogTitle.style(), is = sz().dialogItem.style(), ms = is, vs = sz().settingsValue.style();
+    TextStyle ts = role::dialogTitle.style(), is = sz().dialogItem.style(), ms = is, vs = sz().settingsValue.style(),
+              cs = sz().listCount.style();
     Rect keep = c.clip();
     ms.tcase = Case::Mixed;
     if (mixed_title_)
@@ -124,7 +126,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
     int top, title_base;
     Rect bounds;
     int vis = n;
-    bool parts = !wraps_.empty();
+    bool parts = !wraps_.empty() || !subs_.empty();
     pin_ = (form_ == Sheet && (value_ || cells_)) || parts ? lead_ : 0;
     std::vector<size_t> cut((size_t)n, 0);
     std::vector<int> h((size_t)n, pitch), vx((size_t)n, INT_MIN);
@@ -141,6 +143,8 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
             const TextStyle& s = mixed ? ms : is;
             if ((size_t)i < wraps_.size() && !wraps_[(size_t)i].empty())
                 h[(size_t)i] += f.ascent(s.px) + f.descent(s.px);
+            if ((size_t)i < subs_.size() && !subs_[(size_t)i].empty())
+                h[(size_t)i] += f.ascent(cs.px) + f.descent(cs.px);
             continue;
         }
         if (form_ != Sheet || !line || note || !mixed || (!read_only_ && i >= pin_) ||
@@ -246,9 +250,16 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
         } else {
             f.draw(c, s, model_.items[i].c_str(), to64(tok::edge), base, ink, alpha256(a));
         }
-        if (parts && i < lead_ && (size_t)i < wraps_.size() && !wraps_[(size_t)i].empty())
-            f.draw(c, s, wraps_[(size_t)i].c_str(), to64(tok::edge), base + f.ascent(s.px) + f.descent(s.px), ink,
-                   alpha256(a));
+        if (parts && i < lead_) {
+            int next = base;
+            if ((size_t)i < wraps_.size() && !wraps_[(size_t)i].empty()) {
+                next += f.ascent(s.px) + f.descent(s.px);
+                f.draw(c, s, wraps_[(size_t)i].c_str(), to64(tok::edge), next, ink, alpha256(a));
+            }
+            if ((size_t)i < subs_.size() && !subs_[(size_t)i].empty())
+                f.draw(c, cs, subs_[(size_t)i].c_str(), to64(tok::edge), next + f.descent(s.px) + f.ascent(cs.px),
+                       kWhite, alpha256(sz().listCount.alpha));
+        }
         c.set_clip(keep);
         rt += rh;
     }

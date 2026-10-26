@@ -534,6 +534,8 @@ WifiModel shot_wifi(const std::string& how)
 
 struct ShotStream : StreamSend {
     void clear(const std::string&) override {}
+    void keys_shown(const std::string&) override {}
+    void keys_confirm(const std::string&, bool) override {}
 };
 
 StreamModel shot_stream(const std::string& how)
@@ -588,12 +590,40 @@ StreamModel shot_stream(const std::string& how)
     return m;
 }
 
+StreamModel shot_keys(const std::string& how)
+{
+    StreamModel m = shot_stream("");
+    m.keys.id = "tidal";
+    m.keys.name = "TIDAL";
+    m.keys.fields = {"client_id", "client_secret"};
+    if (how == "keyslong")
+        m.keys.fields = {"client_id", "client_secret", "pkce_client_id", "pkce_client_secret"};
+    m.keys.session = 1;
+    return m;
+}
+
+struct ShotLinkSvc : LinkSvc {
+    uint8_t keys(uint32_t, const std::string&, std::vector<std::pair<std::string, std::string>>&&, int64_t) override
+    {
+        return proto::err::refused;
+    }
+    int keys_result(const std::string&) override { return proto::err::refused; }
+    void keys_drop(const std::string&) override {}
+    uint32_t login_rev() const override { return 0; }
+    std::vector<LinkSvcLogin> logins() const override { return {}; }
+    bool login_redirect(const std::string&, uint32_t, const std::string&) override { return false; }
+    void login_cancel(const std::string&, uint32_t) override {}
+    std::vector<LinkSvcInfo> services() const override { return {}; }
+};
+
 std::vector<SvcView> shot_svc_views(const std::string& how, bool live)
 {
     SvcView v;
     v.id = "tidal";
     v.name = how == "setlong" ? "Night Radio Plus Extended" : "TIDAL";
-    v.signed_in = how.compare(0, 5, "login") == 0 || how == "setout" ? 0 : 1;
+    bool phone = how.compare(0, 5, "phone") == 0;
+    v.signed_in = how.compare(0, 5, "login") == 0 || how == "setout" || phone ? 0 : 1;
+    v.phone = phone;
     v.account = how == "setlong" ? "night.owl.listener.long@example.com" : "night owl";
     v.needs_card = true;
     v.pivots = {{"favorites", "favorites"}, {"albums", "albums"}, {"artists", "artists"}, {"playlists", "playlists"},
@@ -601,12 +631,16 @@ std::vector<SvcView> shot_svc_views(const std::string& how, bool live)
     v.settings = {{"quality", "quality", {"max", "lossless", "high"}, 1}};
     if (live) {
         SvcLogin& l = v.login;
-        l.status = how == "loginstarting"    ? SvcLoginStatus::Starting
-                   : how == "logindone"      ? SvcLoginStatus::Done
-                   : how == "loginfailed"    ? SvcLoginStatus::Failed
-                   : how == "logincancelled" ? SvcLoginStatus::Cancelled
-                                             : SvcLoginStatus::Pending;
-        if (l.status == SvcLoginStatus::Pending) {
+        l.status = how == "loginstarting" || how == "phonestarting"     ? SvcLoginStatus::Starting
+                   : how == "logindone"                                 ? SvcLoginStatus::Done
+                   : how == "loginfailed"                               ? SvcLoginStatus::Failed
+                   : how == "logincancelled" || how == "phonecancelled" ? SvcLoginStatus::Cancelled
+                                                                        : SvcLoginStatus::Pending;
+        l.phone = phone;
+        if (l.status == SvcLoginStatus::Pending && phone) {
+            l.authorize = "https://login.svcdemo.test/authorize?state=AB3XY";
+            l.expires_at = how == "phoneexpired" ? 2000 : 1000 + 600000;
+        } else if (l.status == SvcLoginStatus::Pending) {
             l.uri = how == "loginlong" ? "https://link.tidal.com/device/authorize/Q7KX2M9WZ4?client=funeos-player-long"
                                        : "https://link.tidal.com/AB3XY";
             l.code = how == "loginlong" ? "Q7KX2M9WZ4BX8PLM" : "AB3XY";
@@ -714,6 +748,7 @@ struct ShotSvc : SvcSend {
         return ask(id, "search", query, offset, count);
     }
     void login_start(const std::string& id) override { sent.push_back("login " + id); }
+    void login_phone(const std::string& id) override { sent.push_back("phone " + id); }
     void login_cancel(const std::string& id) override { sent.push_back("cancel " + id); }
     void logout(const std::string& id) override { sent.push_back("logout " + id); }
     void set_pref(const std::string& id, const std::string& key, const std::string& value) override
@@ -1396,6 +1431,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     app.set_charge(*board::kAxpReg != 0);
     ShotPhone phone;
     int64_t link_t = 0;
+    ShotLinkSvc shot_link_svc;
     std::unique_ptr<LinkServer> link;
     std::string err;
     std::vector<std::string> f = split(screen);
@@ -1922,6 +1958,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
                 at += 800;
             }
+            if (how == "keys" || how == "keyslong") {
+                acts.push_back({at, [&app, how](int t) { app.stream_model(shot_keys(how), t); }});
+                at += 800;
+            }
             if (clear) {
                 key(at, Ev::KnobSelect);
                 at += 800;
@@ -1963,12 +2003,40 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 key(at, Ev::KnobSelect);
                 at += 800;
             }
-        } else if (how == "rowsheet") {
+        } else if (how == "rowsheet" || how.compare(0, 5, "phone") == 0) {
+            if (how != "rowsheet") {
+                LinkHello lh;
+                lh.board = board::kName;
+                lh.version = FUNEOS_VERSION;
+                link = std::make_unique<LinkServer>(app, lh, [&link_t] { return LinkTime{link_t, link_t}; });
+                link->set_svc(&shot_link_svc);
+                app.set_link(link.get());
+                if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, phone.fd) == 0) {
+                    link->open(phone.fd[0], kLinkDevDevice, false, 0);
+                    namespace h = proto::tag::HELLO;
+                    LinkWriter w;
+                    w.u32(h::magic, (uint32_t)proto::magic)
+                        .u16(h::major, (uint16_t)proto::major)
+                        .u16(h::minor, (uint16_t)proto::minor)
+                        .u64(h::features, 1ull << proto::feature::svcLogin);
+                    phone.send(proto::msg::HELLO, proto::flagWant, 1, w);
+                    link->poll(0);
+                    phone.drain();
+                }
+            }
             at = knob(1000, 1);
             key(at, Ev::KnobSelect);
             at += 1800;
             acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
             at += 800;
+            if (how != "rowsheet" && how != "phonesheet") {
+                acts.push_back({at, [&app](int t) { app.event({Ev::KnobCw, t}, t); }});
+                at += 300;
+                key(at, Ev::KnobSelect);
+                at += 1800;
+                acts.push_back({at, [&app, how](int t) { app.svc_model(shot_svc_views(how, true), t); }});
+                at += how == "phoneexpired" ? 1500 : 400;
+            }
         } else {
             at = knob(1000, 1);
             key(at, Ev::KnobSelect);
@@ -5645,6 +5713,9 @@ int main(int argc, char** argv)
     SvcStream svc_stream_send;
     svc_stream_send.m = svc.get();
     svc_stream_send.clock = [] { return now_ns() / 1000000; };
+    SvcLink link_svc;
+    link_svc.m = svc.get();
+    link_svc.clock = [] { return now_ns() / 1000000; };
     uint32_t svc_views_rev = 0, svc_prefs_rev = 0;
     if (svc) {
         StreamModel sm;
@@ -5682,6 +5753,10 @@ int main(int argc, char** argv)
     companion.set_epoll(ep);
     companion.set_art(&art);
     companion.set_pull(dev_dir + "/pull");
+#if FD_NET
+    if (svc)
+        companion.set_svc(&link_svc);
+#endif
     int link_dev = -1;
     if (access((dev_dir + "/linksock").c_str(), F_OK) == 0) {
         sockaddr_un sa{};

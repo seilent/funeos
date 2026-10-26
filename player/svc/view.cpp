@@ -5,6 +5,9 @@
 #include <iterator>
 #include <set>
 
+#include "../link/proto.h"
+#include "../net/url.h"
+
 namespace fd {
 
 namespace {
@@ -58,6 +61,13 @@ StreamModel svc_stream(const SvcManager& svc)
         r.state = "not in firmware";
         m.rows.push_back(r);
     }
+    SvcKeysAsk k = svc.keys_asking();
+    if (!k.id.empty()) {
+        m.keys.id = k.id;
+        m.keys.name = k.name.empty() ? upper(k.id) : k.name;
+        m.keys.fields = k.fields;
+        m.keys.session = k.session;
+    }
     return m;
 }
 
@@ -80,6 +90,18 @@ void SvcStream::clear(const std::string& id)
         m->clear(id);
 }
 
+void SvcStream::keys_shown(const std::string& id)
+{
+    if (m)
+        m->keys_shown(id);
+}
+
+void SvcStream::keys_confirm(const std::string& id, bool yes)
+{
+    if (m && clock)
+        m->keys_confirm(id, yes, clock());
+}
+
 uint32_t SvcStream::page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count)
 {
     return m && clock ? m->page_get(id, node, offset, count, clock()) : 0;
@@ -94,6 +116,12 @@ void SvcStream::login_start(const std::string& id)
 {
     if (m && clock)
         m->login_start(id, clock());
+}
+
+void SvcStream::login_phone(const std::string& id)
+{
+    if (m && clock)
+        m->login_start(id, clock(), true);
 }
 
 void SvcStream::login_cancel(const std::string& id)
@@ -149,6 +177,8 @@ std::vector<SvcView> svc_views(const SvcManager& svc, SvcStream& send)
         v.account = i.account;
         v.login = svc.login(id);
         v.needs_card = sh.needs_card;
+        v.phone = man && man->can(svcproto::val::CAP::loginPkce) &&
+                  !svc.helper_lacks(id, svcproto::feature::loginRedirect);
         v.pivots = sh.pivots;
         v.settings = sh.settings;
         auto pit = send.prefs.find(id);
@@ -163,6 +193,116 @@ std::vector<SvcView> svc_views(const SvcManager& svc, SvcStream& send)
                 sv.value = (int)(c - sv.choices.begin());
         }
         out.push_back(std::move(v));
+    }
+    return out;
+}
+
+namespace {
+
+int keys_code(SvcKeysResult r)
+{
+    switch (r) {
+    case SvcKeysResult::Wait:
+        return kLinkWait;
+    case SvcKeysResult::Ok:
+        return 0;
+    case SvcKeysResult::BadValue:
+        return proto::err::badValue;
+    case SvcKeysResult::Busy:
+        return proto::err::busy;
+    case SvcKeysResult::Off:
+        return proto::err::off;
+    default:
+        return proto::err::refused;
+    }
+}
+
+}
+
+uint8_t SvcLink::keys(uint32_t session, const std::string& id, std::vector<std::pair<std::string, std::string>>&& kv,
+                      int64_t until)
+{
+    if (!m || !clock)
+        return proto::err::busy;
+    int r = keys_code(m->keys_set(id, session, std::move(kv), clock(), until));
+    return r == kLinkWait ? 0 : (uint8_t)r;
+}
+
+int SvcLink::keys_result(const std::string& id) { return m ? keys_code(m->keys_result(id)) : (int)proto::err::busy; }
+
+void SvcLink::keys_drop(const std::string& id)
+{
+    if (m && clock)
+        m->keys_drop(id, clock());
+}
+
+uint32_t SvcLink::login_rev() const { return m ? m->rev() : 0; }
+
+std::vector<LinkSvcLogin> SvcLink::logins() const
+{
+    namespace r = proto::val::SVC_LOGIN_RESULT;
+    std::vector<LinkSvcLogin> out;
+    if (!m)
+        return out;
+    for (const SvcListed& b : m->builtin()) {
+        if (b.why == "board")
+            continue;
+        SvcLogin l = m->login(b.id);
+        if (!l.seq)
+            continue;
+        LinkSvcLogin x;
+        x.service = b.id;
+        x.seq = l.seq;
+        x.phone = l.phone;
+        x.open = l.status == SvcLoginStatus::Pending;
+        x.result = l.status == SvcLoginStatus::Done                                 ? r::done
+                   : l.status == SvcLoginStatus::Failed && l.reason == "expired" ? r::expired
+                                                                                 : r::cancelled;
+        if (x.open) {
+            x.uri = l.uri;
+            x.code = l.code;
+            x.authorize = l.authorize;
+            x.expires_at = l.expires_at;
+            Url u;
+            if (url_parse(l.phone ? l.authorize : l.uri, u))
+                x.host = u.host;
+            const SvcManifest* man = m->manifest(b.id);
+            if (man)
+                x.redirect_prefix = man->redirect_prefix;
+        }
+        out.push_back(std::move(x));
+    }
+    return out;
+}
+
+bool SvcLink::login_redirect(const std::string& id, uint32_t seq, const std::string& url)
+{
+    return m && clock && m->login_redirect(id, seq, url, clock());
+}
+
+void SvcLink::login_cancel(const std::string& id, uint32_t seq)
+{
+    if (!m || !clock)
+        return;
+    SvcLogin l = m->login(id);
+    if (l.status == SvcLoginStatus::Pending && l.seq == seq)
+        m->login_cancel(id, clock());
+}
+
+std::vector<LinkSvcInfo> SvcLink::services() const
+{
+    std::vector<LinkSvcInfo> out;
+    if (!m)
+        return out;
+    for (const SvcListed& b : m->builtin()) {
+        if (b.why == "board" || b.manifest.id.empty())
+            continue;
+        LinkSvcInfo s;
+        s.id = b.id;
+        s.name = b.manifest.name;
+        s.secrets = b.manifest.secrets;
+        s.pkce = b.manifest.can(svcproto::val::CAP::loginPkce);
+        out.push_back(std::move(s));
     }
     return out;
 }

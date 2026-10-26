@@ -1,7 +1,7 @@
 const uuid acea834d-5b8f-48c8-bacf-193072b2d711
 const magic 0x56534446
 const major 1
-const minor 3
+const minor 4
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 61434
@@ -58,6 +58,9 @@ err cancelled 11
 feature resume 0
 feature bulk 1
 feature changed 2
+feature storeClear 3
+feature heldKeys 4
+feature loginRedirect 5
 enum BOARD 0 ap80
 enum BOARD 1 v1
 enum BOARD 2 r1
@@ -144,6 +147,7 @@ msg LOGIN_START 0x20 funeos push
 msg LOGIN_CANCEL 0x21 funeos push
 msg LOGOUT 0x22 funeos push
 msg LOGIN_STATE 0x23 helper push
+msg LOGIN_REDIRECT 0x24 funeos push
 msg PAGE_GET 0x28 funeos req
 msg PAGE 0x29 helper push
 msg SEARCH 0x2a funeos req
@@ -174,6 +178,7 @@ msg FILE_STAT 0x5e helper req
 msg STORE_PUT 0x60 helper req
 msg STORE_GET 0x61 helper req
 msg STORE_DEL 0x62 helper req
+msg STORE_CLEAR 0x63 helper req
 msg NOTICE 0x68 helper push
 msg STATUS 0x69 helper push
 tag HELLO 1 magic u32 one
@@ -215,6 +220,7 @@ tag LOGIN_STATE 4 userCode str one 16
 tag LOGIN_STATE 5 expiresS u32 one 3600
 tag LOGIN_STATE 6 authorizeUrl str one 2048
 tag LOGIN_STATE 7 reason str one 32
+tag LOGIN_REDIRECT 1 url str one 2048
 tag PAGE_GET 1 node str one 128
 tag PAGE_GET 2 offset u32 one
 tag PAGE_GET 3 count u16 one 200
@@ -340,6 +346,7 @@ tag STATUS 2 account str one 64
 tag STATUS 3 locked bool one
 tag STATUS 4 downloads u32 one
 tag STATUS 5 queued u32 one
+tag STATUS 6 secret str list:8 32
 tag Manifest 1 id str one 12
 tag Manifest 2 name str one 24
 tag Manifest 3 version u32 one

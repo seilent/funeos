@@ -1,6 +1,7 @@
 #include "store.h"
 
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
@@ -8,6 +9,7 @@
 #include <unistd.h>
 
 #include "../lib/util.h"
+#include "builtin.h"
 #include "proto.h"
 
 namespace fd {
@@ -270,6 +272,29 @@ SvcFileReply SvcStore::del(const LinkBody& b)
         return fail(errno == ENOENT ? sp::err::notFound : sp::err::refused);
     fsync_dir(dir_);
     return SvcFileReply{};
+}
+
+SvcFileReply SvcStore::clear()
+{
+    if (!active())
+        return fail(sp::err::refused);
+    pend_name_.clear();
+    drop_pending();
+    size_t cut = dir_.rfind('/');
+    if (cut == std::string::npos || cut + 1 >= dir_.size())
+        return fail(sp::err::refused);
+    std::string parent = dir_.substr(0, cut), name = dir_.substr(cut + 1), aside = name + ".clr";
+    int p = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (p < 0)
+        return fail(sp::err::refused);
+    bool moved = svc_remove_tree(p, aside.c_str()) && renameat(p, name.c_str(), p, aside.c_str()) == 0;
+    if (moved)
+        fsync(p);
+    bool gone = moved && svc_remove_tree(p, aside.c_str());
+    bool made = mkdirat(p, name.c_str(), 0700) == 0;
+    fsync(p);
+    ::close(p);
+    return moved && gone && made ? SvcFileReply{} : fail(sp::err::refused);
 }
 
 }

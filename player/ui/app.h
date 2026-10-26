@@ -4,6 +4,7 @@
 #include <ctime>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -206,7 +207,7 @@ public:
     void bt_event(const BtEvent& e, int64_t now);
     void set_link(LinkServer* s) { link_ = s; }
     LinkResult link_command(const LinkCommand& c, int64_t now);
-    LinkSig link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause) const;
+    LinkSig link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause, bool svc) const;
     LinkSig link_sig(int64_t now, bool card_cause) const;
     std::shared_ptr<const Snapshot> link_library() const;
     PlayLog* link_play_log() const { return playlog_; }
@@ -460,6 +461,8 @@ public:
     const std::string& dialog_title() const { return menu_.title(); }
     int dialog_focus() const { return menu_.focus(); }
     const std::vector<std::string>& dialog_wraps() const { return menu_.wraps(); }
+    const std::vector<std::string>& dialog_subs() const { return menu_.subs(); }
+    bool keys_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::SvcKeys; }
     bool formatting_shown() const { return storage_ && storage_form_ == StoreForm::Formatting; }
     bool working_shown() const
     {
@@ -570,7 +573,7 @@ private:
 
     enum class DialogKind {
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
-        PairAsk, BootLogo, SvcClear
+        PairAsk, BootLogo, SvcClear, SvcKeys
     };
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
@@ -634,10 +637,15 @@ private:
     void svc_login_act(DetailPage::Act a, int64_t now);
     void svc_play(SvcPage& pg, DetailPage::Act a, int64_t now);
     void open_svc_sheet(const std::string& id, int64_t now);
+    bool svc_sheet_phone(const SvcView& v) const;
     void svc_sheet_menu(const SvcView& v, int64_t now);
     void svc_sheet_tick(int64_t now);
     void svc_sheet_pick(int i, int64_t now);
     void svc_clear_ask(const std::string& name, int64_t now);
+    void keys_tick(int64_t now);
+    void keys_answer(bool yes);
+    bool keys_guard(const Event& e, int64_t now);
+    bool keys_held(int64_t now) const;
     void replace_page(PageId id, int64_t now);
     void begin_home_enter(int64_t now, int stagger);
     int exit_span() const;
@@ -1517,6 +1525,11 @@ private:
     StreamSend* stream_send_ = nullptr;
     StreamModel stream_m_;
     std::string stream_sub_, stream_target_;
+    StreamKeys keys_on_;
+    std::string keys_done_;
+    int64_t keys_at_ = -1;
+    bool keys_drop_ = false, keys_touch_ = false, touch_live_ = false;
+    std::map<uint32_t, int64_t> keys_sessions_;
     WifiSend* wifi_send_ = nullptr;
     bool wifi_held_ = false, wifi_blocked_ = false;
     int wifi_glyph_ = -1, wifi_txt_ = 0;

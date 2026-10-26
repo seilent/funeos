@@ -1,18 +1,18 @@
 vec hello helper control
-hex hello 2b0001040100010400464453560201000103010003040800030000000000000005070073766364656d6f060400a0283501
+hex hello 2b0001040100010400464453560201000103010004040800030000000000000005070073766364656d6f060400a0283501
 dec hello len 43
 dec hello type HELLO
 dec hello flags 0x04
 dec hello seq 1
 dec hello body.magic 1448297542
 dec hello body.major 1
-dec hello body.minor 3
+dec hello body.minor 4
 dec hello body.features 3
 dec hello body.id svcdemo
 dec hello body.version 20261024
 act hello accept
 vec hello_reply funeos control
-hex hello_reply 5e0001010100010400464453560201000103010003040800040000000000000005120076302e332e322d35302d6735396366633763060400ba0b000007010001
+hex hello_reply 5e00010101000104004644535602010001030100040408003c0000000000000005120076302e332e322d35302d6735396366633763060400ba0b000007010001
 hex hello_reply 080100000801000108010002080100030801000408010005080100060801000708010008
 dec hello_reply len 94
 dec hello_reply type HELLO
@@ -20,8 +20,8 @@ dec hello_reply flags 0x01
 dec hello_reply seq 1
 dec hello_reply body.magic 1448297542
 dec hello_reply body.major 1
-dec hello_reply body.minor 3
-dec hello_reply body.features 4
+dec hello_reply body.minor 4
+dec hello_reply body.features 60
 dec hello_reply body.image v0.3.2-50-g59cfc7c
 dec hello_reply body.imageSeq 3002
 dec hello_reply body.board v1
@@ -190,6 +190,14 @@ dec login_failed body.status failed
 dec login_failed body.kind deviceCode
 dec login_failed body.reason expired
 act login_failed accept
+vec login_redirect funeos control
+hex login_redirect 2d0024004800012a0068747470733a2f2f6578616d706c652e636f6d2f617574683f636f64653d633064652673746174653d73
+dec login_redirect len 45
+dec login_redirect type LOGIN_REDIRECT
+dec login_redirect flags 0x00
+dec login_redirect seq 72
+dec login_redirect body.url https://example.com/auth?code=c0de&state=s
+act login_redirect accept
 vec page_get funeos control
 hex page_get 130028041100010400686f6d65020400000000000302003200
 dec page_get len 19
@@ -633,6 +641,20 @@ dec store_del flags 0x04
 dec store_del seq 42
 dec store_del body.name offline.bin
 act store_del accept
+vec store_clear helper control
+hex store_clear 000063044a00
+dec store_clear len 0
+dec store_clear type STORE_CLEAR
+dec store_clear flags 0x04
+dec store_clear seq 74
+act store_clear accept
+vec store_clear_reply funeos control
+hex store_clear_reply 000063014a00
+dec store_clear_reply len 0
+dec store_clear_reply type STORE_CLEAR
+dec store_clear_reply flags 0x01
+dec store_clear_reply seq 74
+act store_clear_reply accept
 vec notice helper control
 hex notice 170068002b0001070073766364656d6f020a006b657973207361766564
 dec notice len 23
@@ -654,6 +676,16 @@ dec status body.locked false
 dec status body.downloads 12
 dec status body.queued 3
 act status accept
+vec status_secrets helper control
+hex status_secrets 20006900490001010000060900636c69656e745f6964060d00636c69656e745f736563726574
+dec status_secrets len 32
+dec status_secrets type STATUS
+dec status_secrets flags 0x00
+dec status_secrets seq 73
+dec status_secrets body.signedIn false
+dec status_secrets body.secret[0] client_id
+dec status_secrets body.secret[1] client_secret
+act status_secrets accept
 vec unknown_tag helper control
 hex unknown_tag 0f0068002d0001070073766364656d6f0902000102
 dec unknown_tag len 15

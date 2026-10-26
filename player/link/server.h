@@ -11,6 +11,7 @@
 #include "../lib/art.h"
 #include "phonelist.h"
 #include "session.h"
+#include "svclink.h"
 
 namespace fd {
 
@@ -21,6 +22,7 @@ constexpr const char* kLinkReceiver = "bluetooth receiver";
 constexpr const char* kLinkUsbDac = "usb dac";
 inline constexpr char kCardUnavailable[] = "card not available";
 constexpr uint16_t kLinkNoCardMinor = 15;
+constexpr int64_t kLinkSvcMarginMs = 2000;
 
 class App;
 class ArtService;
@@ -77,9 +79,10 @@ struct LinkResult {
 
 struct LinkQueueItem {
     uint64_t id = 0;
-    std::string title, album;
+    std::string title, album, service;
     std::vector<std::string> artists, mbids;
     uint32_t dur_ms = 0;
+    uint64_t service_key = 0;
 };
 
 struct LinkPivot {
@@ -116,6 +119,9 @@ public:
     void set_epoll(int ep) { ep_ = ep; }
     void set_art(ArtService* a) { art_ = a; }
     void set_pull(const std::string& flag) { pull_flag_ = flag; }
+    void set_svc(LinkSvc* s);
+    bool svc_phone() const;
+    bool linked(uint32_t gen) const;
     void set_pull_sink(LinkPull::Sink s) { pull_.set_sink(std::move(s)); }
     const LinkPull& pull() const { return pull_; }
     uint32_t pull_session() const { return pull_gen_; }
@@ -128,7 +134,7 @@ public:
     void bye(uint8_t reason, int64_t now);
     bool owns(int fd) const;
     void poll(int64_t now);
-    int64_t next_at() const { return next_at_; }
+    int64_t next_at() const;
     bool connected() const;
     bool live_peer(const std::string& device) const;
     size_t sessions() const { return peers_.size(); }
@@ -136,6 +142,7 @@ public:
     bool ask_open() const { return ask_gen_ != 0; }
     bool art_block(uint8_t cmd, const std::string& name, const std::string& mbid, uint32_t crc, int64_t now);
     bool art_pick(const std::string& name, const std::string& mbid, int64_t now);
+    void hello(LinkHello& reply, uint64_t app_features) override;
     void command(LinkCommand& c, int64_t now) override;
     void lyrics_offset_set(uint64_t id);
 
@@ -188,6 +195,14 @@ private:
     void fill_offsets(LrcJob& j) const;
     void update(Peer& p, LinkCommand& c, int64_t now);
     void update_done(UpdDone& d, int64_t now);
+    void svc_keys(Peer& p, LinkCommand& c, int64_t now);
+    void svc_poll(int64_t now);
+    void svc_waits(int64_t now);
+    void svc_relay(int64_t now);
+    void svc_answer(const LinkAnswer& a);
+    bool svc_open(const Peer& p) const;
+    Peer* svc_peer();
+    bool pkce_due() const;
     void art_get(Peer& p, LinkCommand& c, int64_t now);
     void art_get_done(GetDone& d, int64_t now);
     void art_reply(Peer& p, const LinkCommand& c, uint32_t offset, bool has_have, uint32_t have, int64_t now);
@@ -195,7 +210,8 @@ private:
                    uint32_t offset, bool has_have, uint32_t have, int64_t now);
     Peer* peer(uint32_t gen);
     Peer* ask_peer(uint8_t type) const;
-    bool ask(uint8_t type, const LinkWriter& w, const std::string& name, int64_t now);
+    bool ask(uint8_t type, const LinkWriter& w, const std::string& name, int64_t now,
+             int64_t timeout_ms = proto::requestTimeoutMs);
     void answers(int64_t now);
     uint32_t lib_rev();
     uint32_t snap_rev();
@@ -236,6 +252,17 @@ private:
         int px = 0;
         ArtJpeg jpg;
     };
+    struct SvcWait {
+        uint32_t gen = 0;
+        LinkCommand c;
+        std::string id;
+        int64_t drop_at = 0;
+    };
+    struct SvcRelay {
+        uint32_t seq = 0;
+        bool open = false, phone = false, asked = false;
+    };
+    bool svc_end(Peer& p, const std::string& id, const SvcRelay& r, uint8_t result, int64_t now);
     struct LyrCache {
         bool ok = false;
         uint64_t track = 0;
@@ -283,6 +310,13 @@ private:
     std::vector<PhoneItem> pull_list_;
     uint32_t pull_gen_ = 0, pull_list_gen_ = 0, pull_list_id_ = 0;
     int64_t pull_at_ = -1;
+    LinkSvc* svc_ = nullptr;
+    std::vector<SvcWait> svc_waits_;
+    std::map<std::string, SvcRelay> relay_;
+    uint32_t relay_rev_ = 0, relay_gen_ = 0;
+    std::string pkce_id_;
+    uint32_t pkce_seq_ = 0;
+    std::vector<uint32_t> svc_touched_;
 };
 
 bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now);

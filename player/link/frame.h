@@ -102,5 +102,6 @@ LinkFault link_decode_frame(const LinkFrame& f, LinkBody& out);
 LinkFault link_decode_frame(const LinkTable& t, const LinkFrame& f, LinkBody& out);
 void link_encode(const std::vector<LinkField>& fields, std::vector<uint8_t>& out);
 std::vector<uint8_t> link_frame(uint8_t type, uint8_t flags, uint16_t seq, const std::vector<uint8_t>& body);
+void link_wipe(void* p, size_t n);
 
 }

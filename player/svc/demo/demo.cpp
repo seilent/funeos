@@ -52,7 +52,11 @@ DemoServer* server = nullptr;
 bool lyrics_bad = false;
 std::string tracks_mode, login_mode, page_mode;
 int64_t login_sent = -1000000;
-bool deafened = false, dropped = false;
+bool deafened = false, dropped = false, pkce_login = false, store_clear = false, forget_due = false;
+uint16_t store_out = 0;
+uint64_t hello_feats = uint64_t(1) << sp::feature::storeClear | uint64_t(1) << sp::feature::heldKeys |
+                       uint64_t(1) << sp::feature::loginRedirect;
+std::vector<std::string> held;
 
 struct DemoRow {
     uint8_t kind = 0;
@@ -581,8 +585,10 @@ void login_state(uint8_t status, const std::string& reason = "")
     login_sent = mono_ms();
     namespace t = sp::tag::LOGIN_STATE;
     LinkWriter w;
-    w.u8(t::status, status).u8(t::kind, sp::val::LOGIN_KIND::deviceCode);
-    if (status == sp::val::LOGIN_STATUS::pending) {
+    w.u8(t::status, status).u8(t::kind, pkce_login ? sp::val::LOGIN_KIND::pkce : sp::val::LOGIN_KIND::deviceCode);
+    if (status == sp::val::LOGIN_STATUS::pending && pkce_login) {
+        w.str(t::authorizeUrl, "https://login.svcdemo.test/authorize?state=demo");
+    } else if (status == sp::val::LOGIN_STATUS::pending) {
         bool bad = login_mode == "bad";
         w.str(t::uri, bad ? "https://elsewhere.test/DEMO1" : "https://link.svcdemo.test/DEMO1")
             .str(t::userCode, "DEMO1")
@@ -593,12 +599,44 @@ void login_state(uint8_t status, const std::string& reason = "")
     send(sp::msg::LOGIN_STATE, 0, ++seq, w);
 }
 
+void store_login()
+{
+    if (store_out)
+        return;
+    std::string data = "demo listener";
+    LinkWriter w;
+    w.str(sp::tag::STORE_PUT::name, "login.bin")
+        .u32(sp::tag::STORE_PUT::offset, 0)
+        .bytes(sp::tag::STORE_PUT::data, data.data(), data.size())
+        .flag(sp::tag::STORE_PUT::last, true);
+    store_out = ++seq;
+    send(sp::msg::STORE_PUT, (uint8_t)sp::flagWant, store_out, w);
+}
+
+void store_forget()
+{
+    if (store_out) {
+        forget_due = true;
+        return;
+    }
+    store_out = ++seq;
+    if (store_clear) {
+        send(sp::msg::STORE_CLEAR, (uint8_t)sp::flagWant, store_out, LinkWriter());
+        return;
+    }
+    LinkWriter w;
+    w.str(sp::tag::STORE_DEL::name, "login.bin");
+    send(sp::msg::STORE_DEL, (uint8_t)sp::flagWant, store_out, w);
+}
+
 void status(bool in)
 {
     LinkWriter w;
     w.flag(sp::tag::STATUS::signedIn, in);
     if (in)
         w.str(sp::tag::STATUS::account, "demo listener");
+    for (const std::string& h : held)
+        w.str(sp::tag::STATUS::secret, h);
     send(sp::msg::STATUS, 0, ++seq, w);
 }
 
@@ -626,6 +664,16 @@ void handle(const SvcMessage& m, int f)
 {
     uint8_t type = m.frame.type;
     bool rep = m.frame.flags & (sp::flagReply | sp::flagError);
+    if (rep && store_out && m.frame.seq == store_out) {
+        if (f >= 0)
+            close(f);
+        store_out = 0;
+        if (forget_due) {
+            forget_due = false;
+            store_forget();
+        }
+        return;
+    }
     if (rep && type != sp::msg::PING && type != sp::msg::HELLO) {
         reply(m, f);
         return;
@@ -636,6 +684,8 @@ void handle(const SvcMessage& m, int f)
     case sp::msg::HELLO:
         if (rep && server)
             server->set_changes(m.body.u("features") >> sp::feature::changed & 1);
+        if (rep)
+            store_clear = m.body.u("features") >> sp::feature::storeClear & 1;
         break;
     case sp::msg::PING:
         if (!rep)
@@ -655,11 +705,24 @@ void handle(const SvcMessage& m, int f)
                 stream_pref(b.str("value"));
             if (b.str("key") == "page")
                 page_mode = b.str("value");
+            if (b.str("key") == "keys") {
+                std::string v = b.str("value");
+                held.clear();
+                for (size_t a = 0; a < v.size();) {
+                    size_t c = v.find(',', a);
+                    std::string n = v.substr(a, c == std::string::npos ? std::string::npos : c - a);
+                    if (!n.empty() && n != "none")
+                        held.push_back(n);
+                    a = c == std::string::npos ? v.size() : c + 1;
+                }
+                status(false);
+            }
             if (b.str("key") == "login") {
                 login_mode = b.str("value");
                 if (login_mode == "approve") {
                     login_state(sp::val::LOGIN_STATUS::done);
                     status(true);
+                    store_login();
                 } else if (login_mode == "deny") {
                     login_state(sp::val::LOGIN_STATUS::failed, "denied");
                 }
@@ -677,15 +740,36 @@ void handle(const SvcMessage& m, int f)
         page(m, type == sp::msg::SEARCH);
         break;
     case sp::msg::LOGIN_START:
+        pkce_login = m.body.u("kind") == sp::val::LOGIN_KIND::pkce;
         if (login_mode != "mute")
             login_state(sp::val::LOGIN_STATUS::pending);
         break;
+    case sp::msg::LOGIN_REDIRECT: {
+        std::string url = m.body.str("url");
+        if (pkce_login && url.find("code=") != std::string::npos && url.find("state=demo") != std::string::npos) {
+            login_state(sp::val::LOGIN_STATUS::done);
+            status(true);
+            store_login();
+        } else {
+            login_state(sp::val::LOGIN_STATUS::failed, "state");
+        }
+        break;
+    }
+    case sp::msg::SET_SECRET: {
+        std::string name = m.body.str("name");
+        if (std::find(held.begin(), held.end(), name) == held.end())
+            held.push_back(name);
+        send(sp::msg::SET_SECRET, (uint8_t)sp::flagReply, m.frame.seq, LinkWriter());
+        break;
+    }
     case sp::msg::LOGIN_CANCEL:
         login_state(sp::val::LOGIN_STATUS::cancelled);
         break;
     case sp::msg::LOGOUT:
+        held.clear();
         login_state(sp::val::LOGIN_STATUS::signedOut);
         status(false);
+        store_forget();
         break;
     case sp::msg::PLAY_EVENT: {
         fprintf(stderr, "event %u key %016llx\n", (unsigned)m.body.u("event"), (unsigned long long)m.body.u("key"));
@@ -797,6 +881,8 @@ int main(int argc, char** argv)
                     pause();
             if (b.str("key") == "hog" && v == "crash")
                 abort();
+            if (b.str("key") == "features" && v == "none")
+                hello_feats = 0;
         }
     }
     if (f >= 0)
@@ -805,7 +891,7 @@ int main(int argc, char** argv)
     h.u32(sp::tag::HELLO::magic, (uint32_t)sp::magic)
         .u8(sp::tag::HELLO::major, (uint8_t)sp::major)
         .u8(sp::tag::HELLO::minor, (uint8_t)sp::minor)
-        .u64(sp::tag::HELLO::features, 0)
+        .u64(sp::tag::HELLO::features, hello_feats)
         .str(sp::tag::HELLO::id, kSvcDemoId)
         .u32(sp::tag::HELLO::version, kSvcDemoVersion);
     send(sp::msg::HELLO, (uint8_t)sp::flagWant, ++seq, h);

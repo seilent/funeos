@@ -16,7 +16,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "acea834d-5b8f-48c8-bacf-193072b2d711"},
     {"magic", "0x56534446"},
     {"major", "1"},
-    {"minor", "3"},
+    {"minor", "4"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "61434"},
@@ -81,8 +81,11 @@ inline constexpr Code kFeatures[] = {
     {"resume", 0},
     {"bulk", 1},
     {"changed", 2},
+    {"storeClear", 3},
+    {"heldKeys", 4},
+    {"loginRedirect", 5},
 };
-inline constexpr int kFeatureCount = 3;
+inline constexpr int kFeatureCount = 6;
 
 inline constexpr EnumValue kEnums[] = {
     {"BOARD", 0, "ap80"},
@@ -175,6 +178,7 @@ inline constexpr Msg kMsgs[] = {
     {"LOGIN_CANCEL", 0x21, "funeos", "push"},
     {"LOGOUT", 0x22, "funeos", "push"},
     {"LOGIN_STATE", 0x23, "helper", "push"},
+    {"LOGIN_REDIRECT", 0x24, "funeos", "push"},
     {"PAGE_GET", 0x28, "funeos", "req"},
     {"PAGE", 0x29, "helper", "push"},
     {"SEARCH", 0x2a, "funeos", "req"},
@@ -205,10 +209,11 @@ inline constexpr Msg kMsgs[] = {
     {"STORE_PUT", 0x60, "helper", "req"},
     {"STORE_GET", 0x61, "helper", "req"},
     {"STORE_DEL", 0x62, "helper", "req"},
+    {"STORE_CLEAR", 0x63, "helper", "req"},
     {"NOTICE", 0x68, "helper", "push"},
     {"STATUS", 0x69, "helper", "push"},
 };
-inline constexpr int kMsgCount = 46;
+inline constexpr int kMsgCount = 48;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -250,6 +255,7 @@ inline constexpr Tag kTags[] = {
     {"LOGIN_STATE", 5, "expiresS", "u32", Kind::U32, false, 3600u, 0},
     {"LOGIN_STATE", 6, "authorizeUrl", "str", Kind::Str, false, 2048u, 0},
     {"LOGIN_STATE", 7, "reason", "str", Kind::Str, false, 32u, 0},
+    {"LOGIN_REDIRECT", 1, "url", "str", Kind::Str, false, 2048u, 0},
     {"PAGE_GET", 1, "node", "str", Kind::Str, false, 128u, 0},
     {"PAGE_GET", 2, "offset", "u32", Kind::U32, false},
     {"PAGE_GET", 3, "count", "u16", Kind::U16, false, 200u, 0},
@@ -375,6 +381,7 @@ inline constexpr Tag kTags[] = {
     {"STATUS", 3, "locked", "bool", Kind::Bool, false},
     {"STATUS", 4, "downloads", "u32", Kind::U32, false},
     {"STATUS", 5, "queued", "u32", Kind::U32, false},
+    {"STATUS", 6, "secret", "str", Kind::Str, true, 32u, 8},
     {"Manifest", 1, "id", "str", Kind::Str, false, 12u, 0},
     {"Manifest", 2, "name", "str", Kind::Str, false, 24u, 0},
     {"Manifest", 3, "version", "u32", Kind::U32, false},
@@ -408,12 +415,12 @@ inline constexpr Tag kTags[] = {
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false, 64u, 0},
 };
-inline constexpr int kTagCount = 196;
+inline constexpr int kTagCount = 198;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x56534446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 3;
+inline constexpr int64_t minor = 4;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 61434;
@@ -475,6 +482,9 @@ namespace feature {
 inline constexpr int resume = 0;
 inline constexpr int bulk = 1;
 inline constexpr int changed = 2;
+inline constexpr int storeClear = 3;
+inline constexpr int heldKeys = 4;
+inline constexpr int loginRedirect = 5;
 }
 
 namespace msg {
@@ -492,6 +502,7 @@ inline constexpr uint8_t LOGIN_START = 0x20;
 inline constexpr uint8_t LOGIN_CANCEL = 0x21;
 inline constexpr uint8_t LOGOUT = 0x22;
 inline constexpr uint8_t LOGIN_STATE = 0x23;
+inline constexpr uint8_t LOGIN_REDIRECT = 0x24;
 inline constexpr uint8_t PAGE_GET = 0x28;
 inline constexpr uint8_t PAGE = 0x29;
 inline constexpr uint8_t SEARCH = 0x2a;
@@ -522,6 +533,7 @@ inline constexpr uint8_t FILE_STAT = 0x5e;
 inline constexpr uint8_t STORE_PUT = 0x60;
 inline constexpr uint8_t STORE_GET = 0x61;
 inline constexpr uint8_t STORE_DEL = 0x62;
+inline constexpr uint8_t STORE_CLEAR = 0x63;
 inline constexpr uint8_t NOTICE = 0x68;
 inline constexpr uint8_t STATUS = 0x69;
 }
@@ -692,6 +704,9 @@ inline constexpr uint8_t userCode = 4;
 inline constexpr uint8_t expiresS = 5;
 inline constexpr uint8_t authorizeUrl = 6;
 inline constexpr uint8_t reason = 7;
+}
+namespace LOGIN_REDIRECT {
+inline constexpr uint8_t url = 1;
 }
 namespace PAGE_GET {
 inline constexpr uint8_t node = 1;
@@ -895,6 +910,7 @@ inline constexpr uint8_t account = 2;
 inline constexpr uint8_t locked = 3;
 inline constexpr uint8_t downloads = 4;
 inline constexpr uint8_t queued = 5;
+inline constexpr uint8_t secret = 6;
 }
 namespace Manifest {
 inline constexpr uint8_t id = 1;

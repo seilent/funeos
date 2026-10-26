@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "../link/svclink.h"
 #include "../ui/streammodel.h"
 #include "../ui/svcmodel.h"
 #include "manager.h"
@@ -28,14 +29,31 @@ struct SvcStream : StreamSend, SvcSend {
     };
     std::map<std::string, Shape> shapes;
     void clear(const std::string& id) override;
+    void keys_shown(const std::string& id) override;
+    void keys_confirm(const std::string& id, bool yes) override;
     uint32_t page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count) override;
     uint32_t search(const std::string& id, const std::string& query, uint32_t offset, uint16_t count) override;
     void login_start(const std::string& id) override;
+    void login_phone(const std::string& id) override;
     void login_cancel(const std::string& id) override;
     void logout(const std::string& id) override;
     void set_pref(const std::string& id, const std::string& key, const std::string& value) override;
 };
 
 std::vector<SvcView> svc_views(const SvcManager& svc, SvcStream& send);
+
+struct SvcLink : LinkSvc {
+    SvcManager* m = nullptr;
+    std::function<int64_t()> clock;
+    uint8_t keys(uint32_t session, const std::string& id, std::vector<std::pair<std::string, std::string>>&& kv,
+                 int64_t until) override;
+    int keys_result(const std::string& id) override;
+    void keys_drop(const std::string& id) override;
+    uint32_t login_rev() const override;
+    std::vector<LinkSvcLogin> logins() const override;
+    bool login_redirect(const std::string& id, uint32_t seq, const std::string& url) override;
+    void login_cancel(const std::string& id, uint32_t seq) override;
+    std::vector<LinkSvcInfo> services() const override;
+};
 
 }

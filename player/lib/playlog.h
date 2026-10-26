@@ -33,6 +33,8 @@ struct PlayEntry {
     int64_t boot_open = -1;
     bool this_boot = false;
     uint32_t stamp = 0;
+    std::string service;
+    uint64_t service_key = 0;
 };
 
 std::string play_text(const std::string& s);

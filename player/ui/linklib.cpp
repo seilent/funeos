@@ -130,6 +130,8 @@ bool App::link_queue_item(uint32_t slot, LinkQueueItem& out) const
         out.dur_ms = v.dur_ms;
         out.artists = v.artists;
         out.mbids = v.mbids;
+        if (svc_path_key(v.service, v.path, out.service_key))
+            out.service = v.service;
         return true;
     }
     if (!lib || t >= lib->tracks())

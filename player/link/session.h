@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "frame.h"
+#include "svclink.h"
 
 namespace fd {
 
@@ -27,6 +28,7 @@ struct LinkHello {
     std::vector<std::string> phone_mime;
     uint32_t phone_max_rate = 0;
     uint8_t phone_max_bits = 0;
+    std::vector<LinkSvcInfo> services;
 };
 
 struct LinkCommand {
@@ -85,8 +87,9 @@ public:
     uint32_t interval(int64_t now) const;
 
     bool push(uint8_t type, const LinkWriter& body, int64_t now);
-    uint16_t ask(uint8_t type, const LinkWriter& body, int64_t now);
+    uint16_t ask(uint8_t type, const LinkWriter& body, int64_t now, int64_t timeout_ms = proto::requestTimeoutMs);
     bool asking() const { return ask_.type != 0; }
+    void drop_ask() { ask_ = {0, 0, 0}; }
     bool app_has(uint8_t type) const;
     bool app_bit(int bit) const;
     uint16_t app_minor() const { return app_minor_; }

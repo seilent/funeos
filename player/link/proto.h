@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "15"},
+    {"minor", "16"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -85,8 +85,10 @@ inline constexpr Const kConsts[] = {
     {"streamStallMs", "60000"},
     {"phoneItemMaxBytes", "1024"},
     {"phoneListMs", "30000"},
+    {"svcReplyMs", "90000"},
+    {"svcPkceMs", "600000"},
 };
-inline constexpr int kConstCount = 45;
+inline constexpr int kConstCount = 47;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -104,8 +106,9 @@ inline constexpr Code kErrs[] = {
     {"cancelled", 13},
     {"noCard", 14},
     {"badSignature", 15},
+    {"off", 16},
 };
-inline constexpr int kErrCount = 15;
+inline constexpr int kErrCount = 16;
 
 inline constexpr Code kFeatures[] = {
     {"settings", 0},
@@ -139,8 +142,9 @@ inline constexpr Code kFeatures[] = {
     {"imgSource", 28},
     {"eqStages", 29},
     {"liveRows", 30},
+    {"svcLogin", 32},
 };
-inline constexpr int kFeatureCount = 31;
+inline constexpr int kFeatureCount = 32;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -243,8 +247,11 @@ inline constexpr EnumValue kEnums[] = {
     {"LYRICS_KIND", 1, "plain"},
     {"IMG_ORIGIN", 0, "library"},
     {"IMG_ORIGIN", 1, "phone"},
+    {"SVC_LOGIN_RESULT", 0, "done"},
+    {"SVC_LOGIN_RESULT", 1, "expired"},
+    {"SVC_LOGIN_RESULT", 2, "cancelled"},
 };
-inline constexpr int kEnumCount = 100;
+inline constexpr int kEnumCount = 103;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -291,8 +298,12 @@ inline constexpr Msg kMsgs[] = {
     {"STREAM_CANCEL", 0x40, "dev", "push"},
     {"PHONE_LIST", 0x41, "app", "req"},
     {"PHONE_ART", 0x42, "dev", "req"},
+    {"SVC_LOGIN", 0x43, "dev", "push"},
+    {"SVC_LOGIN_END", 0x44, "dev", "push"},
+    {"SVC_PKCE", 0x45, "dev", "req"},
+    {"SVC_KEYS", 0x46, "app", "req"},
 };
-inline constexpr int kMsgCount = 44;
+inline constexpr int kMsgCount = 48;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -321,6 +332,7 @@ inline constexpr Tag kTags[] = {
     {"HELLO.reply", 19, "phoneMime", "str", Kind::Str, true},
     {"HELLO.reply", 20, "phoneMaxRate", "u32", Kind::U32, false},
     {"HELLO.reply", 21, "phoneMaxBits", "u8", Kind::U8, false},
+    {"HELLO.reply", 22, "service", "SvcInfo", Kind::Rec, true},
     {"BYE", 1, "reason", "BYE_REASON", Kind::Enum, false},
     {"BYE", 2, "major", "u16", Kind::U16, false},
     {"BYE", 3, "minor", "u16", Kind::U16, false},
@@ -374,6 +386,8 @@ inline constexpr Tag kTags[] = {
     {"STATE", 48, "imgHold", "bool", Kind::Bool, false},
     {"STATE", 49, "updHold", "bool", Kind::Bool, false},
     {"STATE", 50, "eqEarSlot", "str", Kind::Str, false},
+    {"STATE", 51, "service", "str", Kind::Str, false},
+    {"STATE", 52, "serviceKey", "u64", Kind::U64, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -604,6 +618,23 @@ inline constexpr Tag kTags[] = {
     {"PHONE_ART.reply", 4, "h", "u16", Kind::U16, false},
     {"PHONE_ART.reply", 5, "offset", "u32", Kind::U32, false},
     {"PHONE_ART.reply", 6, "data", "bytes", Kind::Bytes, false},
+    {"SVC_LOGIN", 1, "service", "str", Kind::Str, false},
+    {"SVC_LOGIN", 2, "uri", "str", Kind::Str, false},
+    {"SVC_LOGIN", 3, "host", "str", Kind::Str, false},
+    {"SVC_LOGIN", 4, "userCode", "str", Kind::Str, false},
+    {"SVC_LOGIN", 5, "expiresS", "u32", Kind::U32, false},
+    {"SVC_LOGIN", 6, "seq", "u32", Kind::U32, false},
+    {"SVC_LOGIN_END", 1, "service", "str", Kind::Str, false},
+    {"SVC_LOGIN_END", 2, "seq", "u32", Kind::U32, false},
+    {"SVC_LOGIN_END", 3, "result", "SVC_LOGIN_RESULT", Kind::Enum, false},
+    {"SVC_PKCE", 1, "service", "str", Kind::Str, false},
+    {"SVC_PKCE", 2, "authorizeUrl", "str", Kind::Str, false},
+    {"SVC_PKCE", 3, "host", "str", Kind::Str, false},
+    {"SVC_PKCE", 4, "redirectPrefix", "str", Kind::Str, false},
+    {"SVC_PKCE", 5, "seq", "u32", Kind::U32, false},
+    {"SVC_PKCE.reply", 1, "redirect", "str", Kind::Str, false},
+    {"SVC_KEYS", 1, "service", "str", Kind::Str, false},
+    {"SVC_KEYS", 2, "key", "SvcKey", Kind::Rec, true},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -636,6 +667,8 @@ inline constexpr Tag kTags[] = {
     {"QueueItem", 7, "lyrics", "bool", Kind::Bool, false},
     {"QueueItem", 8, "lyricsPlain", "bool", Kind::Bool, false},
     {"QueueItem", 9, "phoneFile", "u64", Kind::U64, false},
+    {"QueueItem", 10, "service", "str", Kind::Str, false},
+    {"QueueItem", 11, "serviceKey", "u64", Kind::U64, false},
     {"LibRow", 1, "name", "str", Kind::Str, false},
     {"LibRow", 2, "count", "u32", Kind::U32, false},
     {"LibRow", 3, "first", "u64", Kind::U64, false},
@@ -672,6 +705,8 @@ inline constexpr Tag kTags[] = {
     {"PlayEntry", 13, "zoneS", "i32", Kind::I32, false},
     {"PlayEntry", 14, "liveSeen", "bool", Kind::Bool, false},
     {"PlayEntry", 15, "phoneFile", "u64", Kind::U64, false},
+    {"PlayEntry", 16, "service", "str", Kind::Str, false},
+    {"PlayEntry", 17, "serviceKey", "u64", Kind::U64, false},
     {"PhoneItem", 1, "file", "u64", Kind::U64, false},
     {"PhoneItem", 2, "rev", "u64", Kind::U64, false},
     {"PhoneItem", 3, "size", "u64", Kind::U64, false},
@@ -686,13 +721,19 @@ inline constexpr Tag kTags[] = {
     {"PhoneItem", 12, "art", "str", Kind::Str, false},
     {"PhoneItem", 19, "rate", "u32", Kind::U32, false},
     {"PhoneItem", 20, "bits", "u8", Kind::U8, false},
+    {"SvcKey", 1, "name", "str", Kind::Str, false},
+    {"SvcKey", 2, "value", "str", Kind::Str, false},
+    {"SvcInfo", 1, "id", "str", Kind::Str, false},
+    {"SvcInfo", 2, "name", "str", Kind::Str, false},
+    {"SvcInfo", 3, "secret", "str", Kind::Str, true},
+    {"SvcInfo", 4, "pkce", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 391;
+inline constexpr int kTagCount = 421;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 15;
+inline constexpr int64_t minor = 16;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -734,6 +775,8 @@ inline constexpr int64_t streamWindowMax = 32;
 inline constexpr int64_t streamStallMs = 60000;
 inline constexpr int64_t phoneItemMaxBytes = 1024;
 inline constexpr int64_t phoneListMs = 30000;
+inline constexpr int64_t svcReplyMs = 90000;
+inline constexpr int64_t svcPkceMs = 600000;
 
 namespace err {
 inline constexpr uint8_t unknown = 1;
@@ -751,6 +794,7 @@ inline constexpr uint8_t exists = 12;
 inline constexpr uint8_t cancelled = 13;
 inline constexpr uint8_t noCard = 14;
 inline constexpr uint8_t badSignature = 15;
+inline constexpr uint8_t off = 16;
 }
 
 namespace feature {
@@ -785,6 +829,7 @@ inline constexpr int updSig = 27;
 inline constexpr int imgSource = 28;
 inline constexpr int eqStages = 29;
 inline constexpr int liveRows = 30;
+inline constexpr int svcLogin = 32;
 }
 
 namespace msg {
@@ -832,6 +877,10 @@ inline constexpr uint8_t STREAM_READ = 0x3f;
 inline constexpr uint8_t STREAM_CANCEL = 0x40;
 inline constexpr uint8_t PHONE_LIST = 0x41;
 inline constexpr uint8_t PHONE_ART = 0x42;
+inline constexpr uint8_t SVC_LOGIN = 0x43;
+inline constexpr uint8_t SVC_LOGIN_END = 0x44;
+inline constexpr uint8_t SVC_PKCE = 0x45;
+inline constexpr uint8_t SVC_KEYS = 0x46;
 }
 
 namespace val {
@@ -981,6 +1030,11 @@ namespace IMG_ORIGIN {
 inline constexpr uint8_t library = 0;
 inline constexpr uint8_t phone = 1;
 }
+namespace SVC_LOGIN_RESULT {
+inline constexpr uint8_t done = 0;
+inline constexpr uint8_t expired = 1;
+inline constexpr uint8_t cancelled = 2;
+}
 }
 
 namespace tag {
@@ -1013,6 +1067,7 @@ inline constexpr uint8_t bandTypes = 18;
 inline constexpr uint8_t phoneMime = 19;
 inline constexpr uint8_t phoneMaxRate = 20;
 inline constexpr uint8_t phoneMaxBits = 21;
+inline constexpr uint8_t service = 22;
 }
 namespace BYE {
 inline constexpr uint8_t reason = 1;
@@ -1070,6 +1125,8 @@ inline constexpr uint8_t aheadMs = 47;
 inline constexpr uint8_t imgHold = 48;
 inline constexpr uint8_t updHold = 49;
 inline constexpr uint8_t eqEarSlot = 50;
+inline constexpr uint8_t service = 51;
+inline constexpr uint8_t serviceKey = 52;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;
@@ -1413,6 +1470,33 @@ inline constexpr uint8_t h = 4;
 inline constexpr uint8_t offset = 5;
 inline constexpr uint8_t data = 6;
 }
+namespace SVC_LOGIN {
+inline constexpr uint8_t service = 1;
+inline constexpr uint8_t uri = 2;
+inline constexpr uint8_t host = 3;
+inline constexpr uint8_t userCode = 4;
+inline constexpr uint8_t expiresS = 5;
+inline constexpr uint8_t seq = 6;
+}
+namespace SVC_LOGIN_END {
+inline constexpr uint8_t service = 1;
+inline constexpr uint8_t seq = 2;
+inline constexpr uint8_t result = 3;
+}
+namespace SVC_PKCE {
+inline constexpr uint8_t service = 1;
+inline constexpr uint8_t authorizeUrl = 2;
+inline constexpr uint8_t host = 3;
+inline constexpr uint8_t redirectPrefix = 4;
+inline constexpr uint8_t seq = 5;
+}
+namespace SVC_PKCE_reply {
+inline constexpr uint8_t redirect = 1;
+}
+namespace SVC_KEYS {
+inline constexpr uint8_t service = 1;
+inline constexpr uint8_t key = 2;
+}
 namespace error {
 inline constexpr uint8_t code = 1;
 inline constexpr uint8_t text = 2;
@@ -1456,6 +1540,8 @@ inline constexpr uint8_t durationMs = 6;
 inline constexpr uint8_t lyrics = 7;
 inline constexpr uint8_t lyricsPlain = 8;
 inline constexpr uint8_t phoneFile = 9;
+inline constexpr uint8_t service = 10;
+inline constexpr uint8_t serviceKey = 11;
 }
 namespace LibRow {
 inline constexpr uint8_t name = 1;
@@ -1506,6 +1592,8 @@ inline constexpr uint8_t trackNo = 12;
 inline constexpr uint8_t zoneS = 13;
 inline constexpr uint8_t liveSeen = 14;
 inline constexpr uint8_t phoneFile = 15;
+inline constexpr uint8_t service = 16;
+inline constexpr uint8_t serviceKey = 17;
 }
 namespace PhoneItem {
 inline constexpr uint8_t file = 1;
@@ -1522,6 +1610,16 @@ inline constexpr uint8_t discNo = 11;
 inline constexpr uint8_t art = 12;
 inline constexpr uint8_t rate = 19;
 inline constexpr uint8_t bits = 20;
+}
+namespace SvcKey {
+inline constexpr uint8_t name = 1;
+inline constexpr uint8_t value = 2;
+}
+namespace SvcInfo {
+inline constexpr uint8_t id = 1;
+inline constexpr uint8_t name = 2;
+inline constexpr uint8_t secret = 3;
+inline constexpr uint8_t pkce = 4;
 }
 }
 

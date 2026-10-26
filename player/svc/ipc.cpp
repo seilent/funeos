@@ -119,7 +119,7 @@ bool svc_data_msg(uint8_t type) { return svc_stream_msg(type) || type == sp::msg
 
 bool svc_file_msg(uint8_t type) { return type >= sp::msg::FILE_OPEN && type <= sp::msg::FILE_STAT; }
 
-bool svc_store_msg(uint8_t type) { return type >= sp::msg::STORE_PUT && type <= sp::msg::STORE_DEL; }
+bool svc_store_msg(uint8_t type) { return type >= sp::msg::STORE_PUT && type <= sp::msg::STORE_CLEAR; }
 
 bool svc_text_ok(std::string_view s)
 {
@@ -276,7 +276,11 @@ std::vector<uint8_t> svc_formats()
     return out;
 }
 
-uint64_t svc_features() { return uint64_t(1) << sp::feature::changed; }
+uint64_t svc_features()
+{
+    return uint64_t(1) << sp::feature::changed | uint64_t(1) << sp::feature::storeClear |
+           uint64_t(1) << sp::feature::heldKeys | uint64_t(1) << sp::feature::loginRedirect;
+}
 
 LinkWriter svc_hello_reply(const std::string& image, uint32_t image_seq, uint8_t board, uint64_t features)
 {
@@ -515,7 +519,8 @@ SvcRead SvcChannel::read(int64_t now_ms, SvcBudget& budget, std::vector<SvcMessa
             if (store_seq_ >= 0) {
                 v = SvcRates::Stop;
             } else {
-                if (msg.frame.type == sp::msg::STORE_PUT && msg.body.u("last"))
+                bool last = msg.frame.type == sp::msg::STORE_PUT && msg.body.u("last");
+                if (last || msg.frame.type == sp::msg::STORE_CLEAR)
                     msg.busy = !rates_.store_last(now_ms);
                 store_seq_ = msg.frame.seq;
             }
@@ -585,6 +590,16 @@ bool svc_login_parse(const LinkBody& b, const SvcManifest& m, int64_t now, SvcLo
     namespace st = sp::val::LOGIN_STATUS;
     uint64_t s = b.u("status", 255);
     out = SvcLogin();
+    if (s == st::pending && b.u("kind", 255) == sp::val::LOGIN_KIND::pkce) {
+        std::string url = b.str("authorizeUrl");
+        if (!m.can(sp::val::CAP::loginPkce) || url.empty() || !svc_login_url_ok(m, url))
+            return false;
+        out.status = SvcLoginStatus::Pending;
+        out.phone = true;
+        out.authorize = url;
+        out.expires_at = now + (int64_t)kSvcPhoneLoginS * 1000;
+        return true;
+    }
     if (s == st::pending) {
         std::string uri = b.str("uri"), code = b.str("userCode");
         if (b.u("kind", 255) != sp::val::LOGIN_KIND::deviceCode || uri.empty() || code.empty() ||

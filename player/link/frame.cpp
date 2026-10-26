@@ -162,10 +162,20 @@ LinkWriter& LinkWriter::put(uint8_t tag, const void* p, size_t n)
     return *this;
 }
 
+void link_wipe(void* p, size_t n)
+{
+    volatile uint8_t* v = (volatile uint8_t*)p;
+    for (size_t i = 0; i < n; i++)
+        v[i] = 0;
+}
+
 void LinkReader::feed(const uint8_t* p, size_t n)
 {
     if (at_ > 0 && at_ * 2 >= buf_.size()) {
-        buf_.erase(buf_.begin(), buf_.begin() + (long)at_);
+        size_t left = buf_.size() - at_;
+        memmove(buf_.data(), buf_.data() + at_, left);
+        link_wipe(buf_.data() + left, buf_.size() - left);
+        buf_.resize(left);
         at_ = 0;
     }
     buf_.insert(buf_.end(), p, p + n);
@@ -193,6 +203,7 @@ int LinkReader::next(LinkFrame& f)
     if (pending() < (size_t)proto::headerBytes + f.len)
         return 0;
     f.body.assign(h + proto::headerBytes, h + proto::headerBytes + f.len);
+    link_wipe(buf_.data() + at_, (size_t)proto::headerBytes + f.len);
     at_ += (size_t)proto::headerBytes + f.len;
     if (at_ == buf_.size()) {
         buf_.clear();
@@ -229,6 +240,8 @@ const char* link_err_text(uint8_t code)
         return "exists";
     case e::badSignature:
         return "signature";
+    case e::off:
+        return "off";
     default:
         return "busy";
     }

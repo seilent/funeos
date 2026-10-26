@@ -13,6 +13,7 @@ namespace {
 
 constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
 const char* kPendingHint = "scan the code or open the address on your phone";
+const char* kPhoneHint = "finish signing in on your phone";
 
 std::string ascii_lower(const std::string& s)
 {
@@ -78,21 +79,21 @@ std::string svc_login_count(const SvcLogin& l, int64_t now)
     return "";
 }
 
-std::string svc_login_hint(const SvcLogin& l, const std::string& name, int64_t now)
+std::string svc_login_hint(const SvcLogin& l, const std::string& name, int64_t now, bool phone)
 {
     switch (svc_login_shown(l, now)) {
     case SvcLoginShown::Starting:
-        return "getting a sign in code";
+        return phone ? "opening the sign in on your phone" : "getting a sign in code";
     case SvcLoginShown::Pending:
-        return kPendingHint;
+        return phone ? kPhoneHint : kPendingHint;
     case SvcLoginShown::Expired:
-        return "the code expired, tap to get a new one";
+        return phone ? "the sign in expired, tap to try again" : "the code expired, tap to get a new one";
     case SvcLoginShown::Done:
         return "tap to open " + ascii_lower(name);
     case SvcLoginShown::Failed:
         return "sign in failed, tap to try again";
     case SvcLoginShown::Cancelled:
-        return "tap to get a new code";
+        return phone ? "tap to try again" : "tap to get a new code";
     }
     return "";
 }
@@ -105,9 +106,10 @@ std::string svc_login_address(const std::string& uri)
 
 void SvcLoginPage::start() { list_.attach(&empty_, sz().rowHeight, tok::contentTop, content_bottom()); }
 
-void SvcLoginPage::open(const SvcView& v, int64_t now)
+void SvcLoginPage::open(const SvcView& v, int64_t now, bool phone)
 {
     id_ = v.id;
+    phone_ = phone;
     name_ = v.name.empty() ? v.id : v.name;
     header_ = ascii_lower(name_);
     chrome_.measure(fonts_, header_.c_str(), {});
@@ -116,7 +118,9 @@ void SvcLoginPage::open(const SvcView& v, int64_t now)
     qr_ = QrGrid();
     qr_for_.clear();
     touch_down_ = false;
-    if (send_)
+    if (send_ && phone_)
+        send_->login_phone(id_);
+    else if (send_)
         send_->login_start(id_);
     set_login(login_, now);
     dirty_ = true;
@@ -252,13 +256,13 @@ void SvcLoginPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     };
     TextStyle hs = role::listCount.style();
     int center64 = to64(tok::canvasW / 2), limit = to64(tok::canvasW - 2 * tok::hubEdge);
-    std::vector<std::string> hints = hint_lines(svc_login_hint(login_, name_, now));
+    std::vector<std::string> hints = hint_lines(svc_login_hint(login_, name_, now, phone_));
     fx first = url_base(hints.size()) + tok::qpHintPitch;
     for (size_t i = 0; i < hints.size(); i++) {
         int w = fonts_.width64(hs, hints[i].c_str());
         text(hs, hints[i], center64 - w / 2, px(first + (fx)i * tok::qpHintPitch), alpha256(role::listCount.alpha));
     }
-    if (shown(now) != SvcLoginShown::Pending)
+    if (shown(now) != SvcLoginShown::Pending || phone_)
         return;
     const Role& cr = code_fits_ ? role::npArtist : role::listPrimary;
     for (size_t i = 0; i < code_lines_.size(); i++)
@@ -308,7 +312,13 @@ DetailPage::Act SvcLoginPage::act(int64_t now)
         return Act::Open;
     if (st != SvcLoginShown::Expired && st != SvcLoginShown::Failed && st != SvcLoginShown::Cancelled)
         return Act::None;
-    if (send_)
+    if (phone_ && !phone_ok_) {
+        phone_ = false;
+        dirty_ = true;
+    }
+    if (send_ && phone_)
+        send_->login_phone(id_);
+    else if (send_)
         send_->login_start(id_);
     SvcLogin l;
     l.status = SvcLoginStatus::Starting;

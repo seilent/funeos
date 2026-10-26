@@ -25,14 +25,15 @@ struct SvcSettingView {
 struct SvcView {
     std::string id, name, account;
     int signed_in = -1;
-    bool needs_card = false;
+    bool needs_card = false, phone = false;
     std::vector<SvcPivotView> pivots;
     std::vector<SvcSettingView> settings;
     SvcLogin login;
     bool operator==(const SvcView& o) const
     {
         return id == o.id && name == o.name && account == o.account && signed_in == o.signed_in &&
-               needs_card == o.needs_card && pivots == o.pivots && settings == o.settings && login == o.login;
+               needs_card == o.needs_card && phone == o.phone && pivots == o.pivots && settings == o.settings &&
+               login == o.login;
     }
     bool operator!=(const SvcView& o) const { return !(*this == o); }
 };
@@ -43,6 +44,7 @@ public:
     virtual uint32_t page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count) = 0;
     virtual uint32_t search(const std::string& id, const std::string& query, uint32_t offset, uint16_t count) = 0;
     virtual void login_start(const std::string& id) = 0;
+    virtual void login_phone(const std::string& id) = 0;
     virtual void login_cancel(const std::string& id) = 0;
     virtual void logout(const std::string& id) = 0;
     virtual void set_pref(const std::string& id, const std::string& key, const std::string& value) = 0;

@@ -22,6 +22,7 @@ public:
     SvcFileReply put(const LinkBody& b);
     SvcFileReply get(const LinkBody& b);
     SvcFileReply del(const LinkBody& b);
+    SvcFileReply clear();
     uint64_t total(int* files = nullptr) const;
     static bool clean(const std::string& dir);
     size_t pending_capacity() const { return pend_.capacity(); }

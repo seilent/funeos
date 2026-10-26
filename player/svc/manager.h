@@ -108,8 +108,9 @@ struct SvcOptions {
     uint8_t board = 0;
     int uid_base = 1020, uid_count = 8;
     int sample_ms = 5000, spin_ms = 60000, spin_pct = 90, stat_ms = 1000, idle_ms = 60000;
-    int ask_ms = 10000;
+    int ask_ms = 10000, confirm_ms = 60000;
     bool enabled = false;
+    uint64_t features = svc_features();
     std::function<void(bool)> net_hold;
     std::function<void(const std::string& id, const std::vector<TrackView>& views)> on_tracks;
     std::function<void(const std::string& id, uint64_t key)> on_lyrics;
@@ -136,6 +137,14 @@ struct SvcInfo {
     int exits = 0, starts = 0;
     int8_t signed_in = -1;
     std::string why, notice_title, notice_text, name, account;
+};
+
+enum class SvcKeysResult : uint8_t { Wait, Ok, Refused, BadValue, Busy, Off };
+
+struct SvcKeysAsk {
+    std::string id, name;
+    std::vector<std::string> fields;
+    uint32_t session = 0;
 };
 
 const char* svc_phase_name(SvcPhase p);
@@ -200,10 +209,19 @@ public:
     uint32_t page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count, int64_t now);
     uint32_t search(const std::string& id, const std::string& query, uint32_t offset, uint16_t count, int64_t now);
     std::vector<SvcPageReply> take_pages();
-    void login_start(const std::string& id, int64_t now);
+    void login_start(const std::string& id, int64_t now, bool phone = false);
+    bool login_redirect(const std::string& id, uint32_t seq, const std::string& url, int64_t now);
     void login_cancel(const std::string& id, int64_t now);
     void logout(const std::string& id, int64_t now);
     SvcLogin login(const std::string& id) const;
+    bool helper_lacks(const std::string& id, int bit) const;
+    SvcKeysResult keys_set(const std::string& id, uint32_t session, std::vector<std::pair<std::string, std::string>>&& kv,
+                           int64_t now, int64_t until = 0);
+    SvcKeysResult keys_result(const std::string& id);
+    void keys_drop(const std::string& id, int64_t now);
+    SvcKeysAsk keys_asking() const;
+    bool keys_shown(const std::string& id);
+    bool keys_confirm(const std::string& id, bool yes, int64_t now);
 
     void card_hold() override;
     bool card_held() override;
@@ -223,7 +241,7 @@ private:
         uint16_t count = 0;
         int64_t at = 0;
     };
-    enum LoginSend : uint8_t { kLoginStart = 1, kLoginCancel, kLoginOut };
+    enum LoginSend : uint8_t { kLoginStart = 1, kLoginCancel, kLoginOut, kLoginRedirect };
     struct Pipes {
         std::shared_ptr<SvcShared> shared;
         std::unique_ptr<SvcChannel> ctl, data;
@@ -254,6 +272,21 @@ private:
         std::deque<uint8_t> login_out;
         int login_cancels = 0;
         int64_t login_at = 0;
+        bool login_phone = false, feats_known = false;
+        uint32_t login_seq = 0, redirected = 0;
+        uint64_t feats = 0;
+        std::string login_url;
+        std::set<std::string> keys_held;
+        bool keys_known = false;
+        struct Keys {
+            bool on = false, checked = false, asked = false, confirmed = false, sent = false;
+            uint32_t session = 0;
+            int acks = 0;
+            int64_t by = 0, ask_by = 0, until = 0;
+            std::vector<std::pair<std::string, std::string>> kv;
+            std::vector<std::string> fields;
+            SvcKeysResult result = SvcKeysResult::Wait;
+        } keys;
     };
     struct Run;
     struct Job {
@@ -335,6 +368,9 @@ private:
     void page_poll(int64_t now);
     bool page_reply(Run& r, const SvcMessage& m, int64_t now);
     void login_poll(int64_t now);
+    void keys_poll(int64_t now);
+    void login_wipe(Slot& s);
+    void keys_end(const std::string& id, Slot& s, SvcKeysResult r, int64_t now);
     void push_pages();
 
     SvcOptions o_;

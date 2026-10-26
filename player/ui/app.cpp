@@ -34,6 +34,8 @@ constexpr int64_t kSettled = 1 << 30;
 constexpr int64_t kSleepFadeMs = 500;
 constexpr int64_t kIdleWarnMs = 60000;
 constexpr int64_t kDeleteRescanMs = 2000;
+constexpr int64_t kSvcGuardMs = 1000;
+constexpr int64_t kSvcAskMs = 60000;
 constexpr int kVolUpPivot = -1;
 constexpr const char* kOsName = "fune";
 
@@ -106,18 +108,29 @@ std::string lower(std::string s)
     return s;
 }
 
-std::vector<std::string> svc_sheet_verbs(const SvcView& v)
+std::vector<std::string> svc_sheet_verbs(const SvcView& v, bool phone)
 {
     std::vector<std::string> out{v.signed_in == 1 ? "sign out" : "sign in"};
+    if (phone)
+        out.push_back("sign in on phone");
     for (const SvcSettingView& st : v.settings)
         out.push_back(st.label);
     out.push_back("clear data");
     return out;
 }
 
-std::vector<std::string> svc_sheet_cells(const SvcView& v)
+std::vector<std::string> svc_sheet_keys(const SvcView& v, bool phone)
 {
-    std::vector<std::string> out{""};
+    std::vector<std::string> out(phone ? 2 : 1);
+    for (const SvcSettingView& st : v.settings)
+        out.push_back(st.key);
+    out.push_back("");
+    return out;
+}
+
+std::vector<std::string> svc_sheet_cells(const SvcView& v, bool phone)
+{
+    std::vector<std::string> out(phone ? 2 : 1);
     for (const SvcSettingView& st : v.settings)
         out.push_back(st.value >= 0 && st.value < (int)st.choices.size() ? st.choices[(size_t)st.value] : "");
     out.push_back("");
@@ -1417,6 +1430,8 @@ void App::stream_model(const StreamModel& m, int64_t now)
         return;
     bool had = !stream_m_.rows.empty();
     stream_m_ = m;
+    if (m.keys.id.empty())
+        keys_done_.clear();
     TextStyle hs = role::homeSubtitle.style();
     std::string sub = stream_home_sub(m.rows, to64(tok::canvasW) - to64(tok::homeTextX + tok::homeSubtitleX),
                                       [&](const std::string& x) { return fonts_.width64(hs, x.c_str()); });
@@ -1501,21 +1516,22 @@ void App::svc_sheet_tick(int64_t now)
         }
         return;
     }
-    std::vector<std::string> verbs = svc_sheet_verbs(*v);
-    if (verbs == sheet_verbs_ && svc_sheet_cells(*v) == svc_values_)
+    bool phone = svc_sheet_phone(*v);
+    std::vector<std::string> verbs = svc_sheet_verbs(*v, phone);
+    if (verbs == sheet_verbs_ && svc_sheet_cells(*v, phone) == svc_values_)
         return;
-    int f = menu_.focus(), n = (int)sheet_verbs_.size();
-    std::string key = f > 0 && f + 1 < n && f - 1 < (int)svc_keys_.size() ? svc_keys_[(size_t)(f - 1)] : "";
+    std::vector<std::string> keys = svc_sheet_keys(*v, phone);
+    int f = menu_.focus(), at = -1;
+    bool shown = f >= 0 && f < (int)sheet_verbs_.size() && f < (int)svc_keys_.size();
+    for (size_t i = 0; shown && at < 0 && i < verbs.size(); i++)
+        if (keys[i] == svc_keys_[(size_t)f] && (!keys[i].empty() || verbs[i] == sheet_verbs_[(size_t)f]))
+            at = (int)i;
     cancel_touch();
-    if (sheet_verbs_.empty() || verbs[0] != sheet_verbs_[0] || (!key.empty() && !svc_setting(*v, key))) {
+    if (sheet_verbs_.empty() || verbs[0] != sheet_verbs_[0] || (shown && at < 0)) {
         close_overlay(now);
         return;
     }
     svc_sheet_menu(*v, now);
-    int at = f == 0 ? 0 : f + 1 == n ? (int)sheet_verbs_.size() - 1 : -1;
-    for (size_t i = 0; at < 0 && !key.empty() && i < svc_keys_.size(); i++)
-        if (svc_keys_[i] == key)
-            at = (int)i + 1;
     if (at >= 0)
         menu_.list().set_focus(at, 0, now, false);
     over_dirty_ = true;
@@ -1560,8 +1576,11 @@ void App::svc_tick(int64_t now)
         svc_artist_.tick(now);
     if (in_stack(PageId::SvcAlbum))
         svc_album_.tick(now);
-    if (in_stack(PageId::SvcLogin) || (phase_ == Phase::PageExit && pending_page_ == PageId::SvcLogin))
+    if (in_stack(PageId::SvcLogin) || (phase_ == Phase::PageExit && pending_page_ == PageId::SvcLogin)) {
+        const SvcView* lv = svc_view(svc_login_.id());
+        svc_login_.set_phone_ok(lv && lv->phone && link_ && link_->svc_phone());
         svc_login_.tick(now);
+    }
 }
 
 void App::svc_open(const std::string& id, int64_t now)
@@ -1681,13 +1700,14 @@ void App::open_svc_sheet(const std::string& id, int64_t now)
     begin_overlay(Over::Sheet, now);
 }
 
+bool App::svc_sheet_phone(const SvcView& v) const { return v.signed_in != 1 && v.phone && link_ && link_->svc_phone(); }
+
 void App::svc_sheet_menu(const SvcView& v, int64_t now)
 {
-    sheet_verbs_ = svc_sheet_verbs(v);
-    svc_keys_.clear();
-    for (const SvcSettingView& st : v.settings)
-        svc_keys_.push_back(st.key);
-    svc_values_ = svc_sheet_cells(v);
+    bool phone = svc_sheet_phone(v);
+    sheet_verbs_ = svc_sheet_verbs(v, phone);
+    svc_keys_ = svc_sheet_keys(v, phone);
+    svc_values_ = svc_sheet_cells(v, phone);
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, true);
     menu_.cells(svc_values_, std::vector<bool>(sheet_verbs_.size(), false), -1);
 }
@@ -1708,26 +1728,27 @@ void App::svc_sheet_pick(int i, int64_t now)
         return;
     }
     const std::string verb = sheet_verbs_[(size_t)i];
-    if (i == 0 && verb == "sign out") {
+    const std::string key = i < (int)svc_keys_.size() ? svc_keys_[(size_t)i] : "";
+    if (key.empty() && verb == "sign out") {
         if (svc_send_)
             svc_send_->logout(v->id);
         close_overlay(now);
         return;
     }
-    if ((i == 0 && verb == "sign in") || (i + 1 == (int)sheet_verbs_.size() && verb == "clear data")) {
+    if (key.empty() && (verb == "sign in" || verb == "sign in on phone" || verb == "clear data")) {
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
         full_redraw();
-        if (i > 0) {
+        if (verb == "clear data") {
             stream_target_ = v->id;
             svc_clear_ask(v->name, now);
         } else {
-            svc_login_.open(*v, now);
+            svc_login_.open(*v, now, verb == "sign in on phone" && svc_sheet_phone(*v));
             push_page(PageId::SvcLogin, now);
         }
         return;
     }
-    const SvcSettingView* st = i - 1 < (int)svc_keys_.size() ? svc_setting(*v, svc_keys_[(size_t)(i - 1)]) : nullptr;
+    const SvcSettingView* st = key.empty() ? nullptr : svc_setting(*v, key);
     if (!st) {
         close_overlay(now);
         return;
@@ -1758,8 +1779,96 @@ void App::svc_clear_ask(const std::string& name, int64_t now)
     menu_.lead_parts({lines.size() > 1 ? lines[1] : ""});
 }
 
+void App::keys_answer(bool yes)
+{
+    if (!keys_on_.id.empty()) {
+        if (stream_send_)
+            stream_send_->keys_confirm(keys_on_.id, yes);
+        keys_done_ = keys_on_.id;
+    }
+    keys_on_ = StreamKeys();
+    keys_at_ = -1;
+}
+
+void App::keys_tick(int64_t now)
+{
+    if (keys_at_ >= 0) {
+        if (!keys_open() || over_closing_) {
+            keys_answer(false);
+        } else if (stream_m_.keys != keys_on_) {
+            keys_on_ = StreamKeys();
+            keys_at_ = -1;
+            close_overlay(now);
+        } else if (now - keys_at_ >= kSvcAskMs) {
+            keys_answer(false);
+            close_overlay(now);
+        }
+        return;
+    }
+    const StreamKeys& k = stream_m_.keys;
+    if (k.id.empty() || k.id == keys_done_ || !started_ || off_ || storage_ || over_ != Over::None || !page_settled() ||
+        !stream_send_)
+        return;
+    TextStyle ms = sz().dialogItem.style(), cs = sz().listCount.style();
+    ms.tcase = Case::Mixed;
+    int max64 = to64(tok::canvasW - tok::edge) - to64(tok::edge);
+    std::vector<std::string> name =
+        stream_split(k.name, max64, [&](const std::string& x) { return fonts_.width64(ms, x.c_str()); });
+    std::string sub;
+    for (const std::string& f : k.fields)
+        sub += (sub.empty() ? "" : ", ") + f;
+    if (fonts_.width64(cs, sub.c_str()) > max64)
+        sub = std::to_string(k.fields.size()) + " keys";
+    for (auto s = keys_sessions_.begin(); s != keys_sessions_.end();) {
+        if (now - s->second >= kSvcAskMs || (link_ && !link_->linked(s->first)))
+            s = keys_sessions_.erase(s);
+        else
+            ++s;
+    }
+    auto it = keys_sessions_.find(k.session);
+    if (name.empty() || (it != keys_sessions_.end() && now - it->second < kSvcAskMs)) {
+        stream_send_->keys_confirm(k.id, false);
+        keys_done_ = k.id;
+        return;
+    }
+    keys_sessions_[k.session] = now;
+    keys_on_ = k;
+    keys_at_ = now;
+    keys_drop_ = false;
+    keys_touch_ = touch_live_;
+    stream_send_->keys_shown(k.id);
+    open_dialog(DialogKind::SvcKeys, "replace keys?", {name[0], "replace keys", "keep current"}, 2, now, 1);
+    menu_.lead_parts({name.size() > 1 ? name[1] : ""}, {sub});
+}
+
+bool App::keys_guard(const Event& e, int64_t now)
+{
+    bool touch = e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp;
+    if (e.kind == Ev::TouchDown)
+        touch_live_ = true;
+    else if (e.kind == Ev::TouchUp)
+        touch_live_ = false;
+    if (keys_drop_ && touch) {
+        if (e.kind == Ev::TouchUp)
+            keys_drop_ = false;
+        return true;
+    }
+    if (e.kind == Ev::TouchUp && keys_touch_) {
+        keys_touch_ = false;
+        return false;
+    }
+    if (!(touch || e.kind == Ev::SelectDown || e.kind == Ev::SelectUp) || !keys_held(now))
+        return false;
+    if (e.kind == Ev::TouchDown)
+        keys_drop_ = true;
+    return true;
+}
+
+bool App::keys_held(int64_t now) const { return keys_at_ >= 0 && keys_open() && now - keys_at_ < kSvcGuardMs; }
+
 void App::stream_tick(int64_t now)
 {
+    keys_tick(now);
     bool on = !stream_m_.rows.empty() && prefs().streaming;
     if (on == stream_)
         return;
@@ -3383,6 +3492,8 @@ void App::dialog_dismiss(int64_t now)
         sys_->keep_playing();
     if (dialog_ == DialogKind::PairCode)
         pair_answer(false);
+    if (dialog_ == DialogKind::SvcKeys)
+        keys_answer(false);
     close_overlay(now);
 }
 
@@ -3407,6 +3518,10 @@ void App::dialog_accept(int64_t now)
     if (dialog_ == DialogKind::SvcClear) {
         if (item == "clear data" && stream_send_ && prefs().streaming)
             stream_send_->clear(stream_target_);
+        return;
+    }
+    if (dialog_ == DialogKind::SvcKeys) {
+        keys_answer(item == "replace keys");
         return;
     }
     if (item == "screen off") {
@@ -8681,6 +8796,8 @@ void App::run_event(const Event& e, int64_t now)
             open_volume(now);
         return;
     }
+    if (keys_guard(e, now))
+        return;
     if (held_at(now) && (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw || e.kind == Ev::KnobSelect ||
                          e.kind == Ev::KnobDouble || e.kind == Ev::TouchDown || e.kind == Ev::TouchMove ||
                          e.kind == Ev::TouchUp || e.kind == Ev::SelectDown || e.kind == Ev::SelectUp))
@@ -8988,6 +9105,9 @@ void App::handle(Event e, int64_t now)
     if (motion_input(e, now))
         return;
     if (nav_event(e, now))
+        return;
+    if ((e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw || e.kind == Ev::KnobSelect || e.kind == Ev::KnobDouble) &&
+        keys_held(now))
         return;
     if (saver_event(e, now)) {
         if (hb && !hold_end)
@@ -13271,7 +13391,7 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
     return s;
 }
 
-LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause) const
+LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause, bool svc) const
 {
     namespace t = proto::tag::STATE;
     int64_t now = at.mono;
@@ -13302,6 +13422,9 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
                 w.str(t::artists, a);
             for (const std::string& id : v.mbids)
                 w.str(t::mbids, id);
+            uint64_t key = 0;
+            if (svc && svc_path_key(v.service, v.path, key))
+                w.str(t::service, v.service).u64(t::serviceKey, key);
         }
         w.u32(t::durationMs, (uint32_t)std::max<int64_t>(0, player_->duration_ms()))
             .u32(t::positionMs, (uint32_t)std::max<int64_t>(0, s.position));

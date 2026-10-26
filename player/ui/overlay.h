@@ -34,6 +34,8 @@ public:
     bool read_only() const { return read_only_; }
     void value(int focus, int mark, bool wrap, int64_t now);
     void cells(std::vector<std::string> values, std::vector<bool> mixed, int edit);
+    void lead_parts(std::vector<std::string> wraps) { wraps_ = std::move(wraps); }
+    const std::vector<std::string>& wraps() const { return wraps_; }
     int edit() const { return edit_; }
     void swatches(std::vector<uint32_t> colors) { swatches_ = std::move(colors); }
     const std::vector<uint32_t>& swatches() const { return swatches_; }
@@ -69,6 +71,7 @@ private:
     bool cells_ = false;
     std::vector<std::string> values_;
     std::vector<bool> mixed_;
+    std::vector<std::string> wraps_;
     std::vector<uint32_t> swatches_;
     std::string title_;
     ItemsModel model_;

@@ -301,6 +301,8 @@ std::string prefs_text(const Prefs& p)
     kv("stereoWidth", p.width == kWidths[0] ? "off" : std::to_string(p.width));
     kv("companion", p.companion ? "on" : "off");
     kv("scrobble", scrobble_word(p.scrobble));
+    if (board::kHasWifi)
+        kv("streaming", p.streaming ? "on" : "off");
     if (!p.bt_last_phone.empty())
         kv("btLastPhone", p.bt_last_phone);
     if (!p.bt_last_phone_name.empty())
@@ -441,6 +443,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "companion") {
             if (v == "on" || v == "off")
                 p.companion = v == "on";
+        } else if (k == "streaming") {
+            if (board::kHasWifi && (v == "on" || v == "off"))
+                p.streaming = v == "on";
         } else if (k == "scrobble") {
             for (Scrobble x : {Scrobble::Phone, Scrobble::Card, Scrobble::Off})
                 if (v == scrobble_word(x))

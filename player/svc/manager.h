@@ -130,9 +130,10 @@ struct SvcInfo {
     pid_t pid = 0;
     int uid = -1;
     bool stopped = false, refused = false, net_hold = false, touched = false, seen = false;
-    bool clearing = false, builtin = false;
+    bool clearing = false, builtin = false, card = false;
     int exits = 0, starts = 0;
-    std::string why, notice_title, notice_text;
+    int8_t signed_in = -1;
+    std::string why, notice_title, notice_text, name, account;
 };
 
 const char* svc_phase_name(SvcPhase p);
@@ -164,6 +165,7 @@ public:
     bool forgotten(const std::string& id) const;
     SvcInfo info(const std::string& id) const;
     const SvcUids& uids() const { return uids_; }
+    uint32_t rev() const { return rev_; }
     size_t io_peak() const
     {
         std::lock_guard<std::mutex> l(jmu_);
@@ -224,6 +226,8 @@ private:
         bool prefs_new = false;
         SvcManifest seen;
         bool seen_on = false;
+        int8_t signed_in = -1;
+        std::string account;
         std::set<uint64_t> want_tracks, want_lyrics;
     };
     struct Run;
@@ -312,8 +316,9 @@ private:
     int64_t now_ = 0;
     int ep_ = -1;
     bool started_ = false, child_ = false, down_ = false;
-    bool enabled_ = false, listed_ = false;
+    bool enabled_ = false, listed_ = false, card_shown_ = false;
     std::vector<SvcListed> builtin_;
+    uint32_t rev_ = 1;
 
     bool holding_ = false, card_mounted_ = false, card_writable_ = false, card_masked_ = false;
     std::string card_dir_;

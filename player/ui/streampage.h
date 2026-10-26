@@ -1,16 +1,24 @@
 #pragma once
+#include <cstdint>
+#include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "detail.h"
+#include "streammodel.h"
 
 namespace fd {
 
+std::vector<std::string> stream_split(const std::string& text, int max64,
+                                      const std::function<int(const std::string&)>& width64);
+
 class ServiceRows : public ListModel {
 public:
-    int count() const override { return 1; }
+    std::vector<StreamRow> v;
+    int count() const override { return (int)v.size(); }
     void fill(int row, Row& out) const override;
-    uint64_t key(int row, int) const override { return (uint64_t)row + 1; }
+    uint64_t key(int row, int) const override;
     bool find(uint64_t key, int& row, int& col) const override;
 };
 
@@ -20,6 +28,10 @@ public:
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     void start();
     void open(int64_t now);
+    void set_rows(const std::vector<StreamRow>& rows, int64_t now);
+    const std::vector<StreamRow>& rows() const { return rows_.v; }
+    const StreamRow* focused() const;
+    const StreamRow* picked() const;
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
     Act event(const Event& e, int64_t now) override;
@@ -35,6 +47,7 @@ private:
     Chrome chrome_;
     ServiceRows rows_;
     ListView list_;
+    int pick_ = -1;
 };
 
 }

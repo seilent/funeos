@@ -453,6 +453,7 @@ public:
     bool discard_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Discard; }
     const std::string& dialog_title() const { return menu_.title(); }
     int dialog_focus() const { return menu_.focus(); }
+    const std::vector<std::string>& dialog_wraps() const { return menu_.wraps(); }
     bool formatting_shown() const { return storage_ && storage_form_ == StoreForm::Formatting; }
     bool working_shown() const
     {
@@ -486,8 +487,10 @@ public:
     Keyboard& keyboard() { return kbd_; }
     bool secret(Rect& r) const;
     void set_dev_keyboard(bool on) { dev_kbd_ = on; }
-    void set_stream(bool on, int64_t now);
+    void set_stream_send(StreamSend* s) { stream_send_ = s; }
+    void stream_model(const StreamModel& m, int64_t now);
     bool stream_shown() const { return stream_; }
+    const std::string& stream_sub() const { return stream_sub_; }
     int home_items_count() const { return (int)items_.size(); }
     const Scroll& home_scroll() const { return home_scroll_; }
 
@@ -556,12 +559,12 @@ private:
 
     enum class DialogKind {
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
-        PairAsk, BootLogo
+        PairAsk, BootLogo, SvcClear
     };
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
              art = false, artists = false, value = false, row = false, band = false, import = false, type = false,
-             choice = false, go_artist = false, backups = false, bt = false, lyrics = false, pictures = false;
+             choice = false, go_artist = false, backups = false, bt = false, lyrics = false, pictures = false, stream = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
@@ -1225,7 +1228,7 @@ private:
     PressSlots home_items_;
     Scroll home_scroll_;
     Velocity home_vel_;
-    bool home_drag_ = false, stream_ = false, want_stream_ = false, started_ = false;
+    bool home_drag_ = false, stream_ = false, started_ = false;
     pos64 home_drawn_off_ = 0;
     fx touch_x_ = 0, touch_y_ = 0;
     int64_t touch_at_ = -1;
@@ -1477,6 +1480,9 @@ private:
     PairPage pair_page_;
     WifiPage wifi_page_;
     StreamPage stream_page_;
+    StreamSend* stream_send_ = nullptr;
+    StreamModel stream_m_;
+    std::string stream_sub_, stream_target_;
     WifiSend* wifi_send_ = nullptr;
     bool wifi_held_ = false, wifi_blocked_ = false;
     int wifi_glyph_ = -1, wifi_txt_ = 0;

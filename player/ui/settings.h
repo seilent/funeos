@@ -27,7 +27,7 @@ struct SettingsInfo {
     BtRole bt_role = BtRole::Receiver;
     bool headset = false, codec_pending = false, full_scale = false, led = false, nos = board::kNosFilter >= 0;
     int sleep_left = 0;
-    bool sleep = false, card = false, backups = false, charge = false, boot_busy = false;
+    bool sleep = false, card = false, backups = false, charge = false, boot_busy = false, streaming = false;
 
     bool operator==(const SettingsInfo& o) const
     {
@@ -41,7 +41,8 @@ struct SettingsInfo {
                bt_role == o.bt_role && headset == o.headset &&
                codec_pending == o.codec_pending && nos == o.nos &&
                full_scale == o.full_scale && led == o.led && sleep_left == o.sleep_left && sleep == o.sleep &&
-               card == o.card && backups == o.backups && charge == o.charge && boot_busy == o.boot_busy;
+               card == o.card && backups == o.backups && charge == o.charge && boot_busy == o.boot_busy &&
+               streaming == o.streaming;
     }
     bool operator!=(const SettingsInfo& o) const { return !(*this == o); }
 };
@@ -110,6 +111,7 @@ public:
         Size,
         KeyboardTest,
         Wifi,
+        Streaming,
         WhenIdle,
         Crossfeed,
         Brightness,

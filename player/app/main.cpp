@@ -43,6 +43,7 @@
 #include "../sig/sig.h"
 #include "../svc/builtin.h"
 #include "../svc/manager.h"
+#include "../svc/view.h"
 #endif
 #include "../sys/backlight.h"
 #include "../sys/fatdir.h"
@@ -528,6 +529,62 @@ WifiModel shot_wifi(const std::string& how)
         m.join_ssid = "NORTHWIND_5";
         m.join_sec = WifiSec::Psk;
     }
+    return m;
+}
+
+struct ShotStream : StreamSend {
+    void clear(const std::string&) override {}
+};
+
+StreamModel shot_stream(const std::string& how)
+{
+    static const std::pair<const char*, const char*> states[] = {
+        {"notsigned", "not signed in"}, {"homeout", "not signed in"}, {"signedin", "signed in"},
+        {"stopped", "stopped"},         {"broken", "broken"},          {"nocard", "no card"}};
+    StreamModel m;
+    StreamRow tidal;
+    tidal.id = "tidal";
+    tidal.name = "TIDAL";
+    tidal.signed_in = 1;
+    tidal.state = "night owl";
+    for (const auto& st : states)
+        if (how == st.first) {
+            tidal.state = st.second;
+            tidal.signed_in = how == "signedin" ? 1 : how == "notsigned" || how == "homeout" ? 0 : -1;
+        }
+    StreamRow demo;
+    demo.id = "svcdemo";
+    demo.name = "SVCDEMO";
+    demo.state = "not signed in";
+    demo.signed_in = 0;
+    StreamRow radio;
+    radio.id = "nightradio";
+    radio.name = how == "hometwo" ? "Night Radio" : "Night Radio Plus Extended";
+    radio.signed_in = 1;
+    radio.state = how == "longaccount" ? "night.owl.listener.long@example.com" : "Night Owl";
+    StreamRow gone;
+    gone.id = "nightradio";
+    gone.name = "NIGHTRADIO";
+    gone.state = "not in firmware";
+    if (how == "longname" || how == "longaccount" || how == "longclear")
+        m.rows = {radio, tidal, demo};
+    else if (how == "hometwo")
+        m.rows = {tidal, radio, demo};
+    else if (how == "notinfw" || how == "notinfwclear")
+        m.rows = {tidal, gone};
+    else
+        m.rows = {tidal, demo};
+    if (how == "many" || how == "manyend")
+        for (const char* n : {"Harbor FM", "kitchen radio", "Old Office Mix", "North Wind", "Cafe Mocha", "Lab Sessions"}) {
+            StreamRow r;
+            r.name = n;
+            for (const char* c = n; *c; c++)
+                if (*c != ' ')
+                    r.id += *c >= 'A' && *c <= 'Z' ? (char)(*c - 'A' + 'a') : *c;
+            r.state = "not signed in";
+            r.signed_in = 0;
+            m.rows.push_back(r);
+        }
     return m;
 }
 
@@ -1175,12 +1232,17 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 if (w == b.first)
                     pr.nav_button = b.second;
         }
+        std::string how = sf.size() > 2 ? sf[2] : "";
+        if (!sf.empty() && (sf[0] == "stream" || sf[0] == "svcpage") && how != "homeoff" && how != "settingsoff")
+            pr.streaming = true;
         if (pr != shot_prefs.get())
             shot_prefs.set(pr, 0);
     }
     app.set_prefs(&shot_prefs);
-    if (!sf.empty() && sf[0] == "stream")
-        app.set_stream(true, 0);
+    ShotStream shot_stream_send;
+    app.set_stream_send(&shot_stream_send);
+    if (!sf.empty() && (sf[0] == "stream" || sf[0] == "svcpage"))
+        app.stream_model(shot_stream(sf[0] == "svcpage" && sf.size() > 2 ? sf[2] : ""), 0);
     app.start(0);
     app.set_led(*board::kLed != 0);
     app.set_charge(*board::kAxpReg != 0);
@@ -1690,6 +1752,34 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at = knob(1200, 5) + 600 + (int)(tok::settings_saverDefault >> kFxBits) * 1000;
         }
         end = at + num(1, 1000);
+    } else if (kind == "svcpage") {
+        std::string how = f.size() > 2 ? f[2] : "rows";
+        bool clear = how == "clear" || how == "longclear" || how == "notinfwclear";
+        int at = 1000;
+        if (how == "settings" || how == "settingsoff") {
+            at = knob(1000, how == "settings" ? 5 : 4) + 120;
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::Streaming, t); }});
+            at += 600;
+        } else if (how.compare(0, 4, "home") != 0) {
+            at = knob(1000, 1);
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            if (how == "manyend")
+                at = knob(at, 7) + 600;
+            if (how == "notinfwclear")
+                at = knob(at, 1) + 300;
+            if (how == "sheet" || clear) {
+                acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
+                at += 800;
+            }
+            if (clear) {
+                key(at, Ev::KnobSelect);
+                at += 800;
+            }
+        }
+        end = at + num(1, 500);
     } else if (kind == "home") {
         seed(f.size() > 1 ? f[1] : "");
         if (f.size() > 2 && f[2] == "off") {
@@ -5203,7 +5293,7 @@ int main(int argc, char** argv)
         svo.paths.dir = dirs.data + "/svc";
         svo.paths.run = dirs.run;
         svo.verifier = &svc_builtin;
-        svo.enabled = svc_builtin.start_enabled();
+        svo.enabled = prefs.get().streaming;
         svo.image = FUNEOS_VERSION;
         svo.image_seq = sig::running_seq();
         svo.board = board::kSvcBoard;
@@ -5313,9 +5403,16 @@ int main(int argc, char** argv)
     app.set_about(FUNEOS_VERSION, exe_path(), dirs.root);
     app.set_dev_keyboard(access((dev_dir + "/kbd").c_str(), F_OK) == 0);
     app.set_snap_check(access((dev_dir + "/snapcheck").c_str(), F_OK) == 0);
-    std::string stream_flag = dev_dir + "/tidal";
-    int64_t stream_flag_at = start_ms + 5000;
-    app.set_stream(access(stream_flag.c_str(), F_OK) == 0, start_ms);
+#if FD_NET
+    SvcStream svc_stream_send;
+    svc_stream_send.m = svc.get();
+    if (svc) {
+        StreamModel sm;
+        svc_stream_send.sync(prefs.get().streaming, sm, start_ms);
+        app.set_stream_send(&svc_stream_send);
+        app.stream_model(sm, start_ms);
+    }
+#endif
     app.set_rescan([&library] { return library.rescan(); });
     if (sys) {
         app.set_card_gen([&library] { return library.card_gen(); });
@@ -5863,10 +5960,11 @@ int main(int argc, char** argv)
         }
         if (app.battery_due(nms))
             app.set_battery(sys ? sys->battery_capacity() : read_battery(battery), nms);
-        if (nms >= stream_flag_at) {
-            app.set_stream(access(stream_flag.c_str(), F_OK) == 0, nms);
-            stream_flag_at = nms + 5000;
-        }
+#if FD_NET
+        StreamModel sm;
+        if (svc && svc_stream_send.sync(app.prefs().streaming, sm, nms))
+            app.stream_model(sm, nms);
+#endif
         app.set_led(led.writable());
         LedState ls = app.led_state();
         ls.charging = sys && sys->charging_now();

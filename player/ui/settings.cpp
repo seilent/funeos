@@ -202,6 +202,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Size:
     case Key::UsbMode:
     case Key::Companion:
+    case Key::Streaming:
     case Key::Scrobble:
         return true;
     default:
@@ -347,6 +348,8 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::DateTime, "date/time", dt, true);
     if (board::kHasWifi && info_.wifi_saved >= 0)
         row(Key::Wifi, "wi-fi", info_.wifi_saved > 0 ? std::to_string(info_.wifi_saved) + " saved" : "", true);
+    if (board::kHasWifi && info_.streaming)
+        row(Key::Streaming, "streaming", prefs_.streaming ? "on" : "off", false);
     if (board::kCompanionCleared)
         row(Key::Companion, "phone app", prefs_.companion ? "on" : "off", false);
     if (board::kCompanionCleared && prefs_.companion)
@@ -727,6 +730,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::Led:
     case Key::Sleep:
     case Key::Companion:
+    case Key::Streaming:
     case Key::UsbFeedback:
     case Key::UsbOutput:
     case Key::OutputPriority:
@@ -782,6 +786,7 @@ std::vector<int> SettingsPage::codes(Key k) const
         return c;
     case Key::Size:
     case Key::Companion:
+    case Key::Streaming:
     case Key::UsbFeedback:
     case Key::DsdOutput:
     case Key::StatusVolume:
@@ -882,6 +887,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return info_.sleep_left;
     case Key::Companion:
         return p.companion;
+    case Key::Streaming:
+        return p.streaming;
     case Key::UsbFeedback:
         return p.usb_feedback;
     case Key::UsbOutput:
@@ -991,6 +998,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         p.companion = v != 0;
         if (!p.companion)
             p.companion_phone.clear();
+        break;
+    case Key::Streaming:
+        p.streaming = v != 0;
         break;
     case Key::BtAudio:
         p.bt_audio = v != 0;

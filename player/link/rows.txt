@@ -51,6 +51,7 @@ system|usbOutput|usbOutput|choice|USB DAC OUTPUT|headphones,bluetooth|JACK,BLUET
 system|usbStorage|-|action|USB STORAGE||||||
 system|dateTime|-|draft|DATE/TIME||2026-10-16 23:59||||
 system|wifi|-|info|WI-FI||12 SAVED||||readOnly,boardOnly
+system|streaming|streaming|toggle|STREAMING|off,on|OFF,ON||||boardOnly
 system|companion|companion|toggle|PHONE APP|off,on|OFF,ON||||
 system|companionPair|-|action|PAIR PHONE APP||||||readOnly
 system|scrobble|scrobble|choice|SCROBBLE|phone,card,off|PHONE,CARD LOG,OFF||||

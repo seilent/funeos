@@ -366,10 +366,11 @@ std::shared_ptr<fa::StreamSource> RemoteHub::open(const std::string& path)
         ring->path = path;
         rings_[ring->id] = ring;
         stat_.opens++;
-        if (attached_) {
-            std::lock_guard<std::mutex> rg(ring->mu);
+        std::lock_guard<std::mutex> rg(ring->mu);
+        if (off_)
+            off_locked(*ring);
+        else if (attached_)
             open_locked(*ring);
-        }
     }
     call(notify_);
     return std::make_shared<RemoteSource>(shared_from_this(), ring);
@@ -448,11 +449,35 @@ void RemoteHub::detach()
     }
 }
 
+void RemoteHub::set_off(bool on)
+{
+    std::lock_guard<std::mutex> g(mu_);
+    off_ = on;
+    if (!on)
+        return;
+    for (auto& e : rings_) {
+        std::lock_guard<std::mutex> rg(e.second->mu);
+        off_locked(*e.second);
+    }
+}
+
+void RemoteHub::off_locked(RemoteRing& r)
+{
+    fail(r);
+    r.drop_locked();
+    r.ended = r.changed = false;
+    r.wake_locked();
+}
+
 void RemoteHub::post_seek(RemoteRing& r)
 {
     std::lock_guard<std::mutex> g(mu_);
     std::lock_guard<std::mutex> rg(r.mu);
     stat_.seeks++;
+    if (off_) {
+        off_locked(r);
+        return;
+    }
     if (attached_ && r.seeking && !r.opened && !r.asked) {
         open_locked(r);
         return;
@@ -568,6 +593,11 @@ SvcFault RemoteHub::handle(const SvcMessage& m, int64_t now_ms, const void* owne
     }
     RemoteRing& r = *it->second;
     std::lock_guard<std::mutex> rg(r.mu);
+    if (off_) {
+        const LinkField* d = m.frame.type == sp::msg::DATA ? m.body.get("bytes") : nullptr;
+        stat_.dropped++;
+        return spend(r.stale, d ? (int64_t)d->s.size() : kRemoteStaleMsg) ? SvcFault::None : SvcFault::Value;
+    }
     SvcFault f = SvcFault::None;
     switch (m.frame.type) {
     case sp::msg::OPENED:

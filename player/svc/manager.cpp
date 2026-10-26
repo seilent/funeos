@@ -758,6 +758,8 @@ void SvcManager::set_enabled(bool on, int64_t now)
     if (on == enabled_)
         return;
     enabled_ = on;
+    for (auto& e : hubs_)
+        e.second->set_off(!on);
     if (on)
         return;
     for (auto& e : slots_) {
@@ -771,7 +773,7 @@ void SvcManager::set_enabled(bool on, int64_t now)
 
 bool SvcManager::clear(const std::string& id)
 {
-    if (!started_ || down_ || !svc_id_ok(id))
+    if (!started_ || down_ || !enabled_ || !svc_id_ok(id))
         return false;
     Slot& s = slot(id);
     if (s.clearing)
@@ -779,6 +781,7 @@ bool SvcManager::clear(const std::string& id)
     s.clearing = true;
     s.wiped = false;
     s.forgotten = false;
+    rev_++;
     s.clear_uid = uids_.get(id);
     s.needs = 0;
     s.need_end = -1;
@@ -824,6 +827,8 @@ void SvcManager::end_clear(const std::string& id, Slot& s)
 {
     s.clearing = s.wiped = false;
     s.clear_uid = -1;
+    s.signed_in = -1;
+    s.account.clear();
     if (s.forgotten && uids_.get(id) >= 0)
         uids_.drop(id);
     reset(id);
@@ -855,6 +860,7 @@ void SvcManager::reset(const std::string& id)
 {
     Slot& s = slot(id);
     s.stopped = s.refused = false;
+    rev_++;
     s.exits.clear();
     s.retry_at = 0;
     s.why.clear();
@@ -903,14 +909,23 @@ SvcInfo SvcManager::info(const std::string& id) const
         i.stopped = it->second.stopped;
         i.refused = it->second.refused;
         i.seen = it->second.seen_on;
+        if (it->second.seen_on)
+            i.name = it->second.seen.name;
+        i.signed_in = it->second.signed_in;
+        i.account = it->second.account;
         i.exits = (int)it->second.exits.size();
         i.starts = it->second.starts;
         i.why = it->second.why;
         i.clearing = it->second.clearing;
     }
     for (const SvcListed& l : builtin_)
-        i.builtin = i.builtin || l.id == id;
+        if (l.id == id) {
+            i.builtin = true;
+            if (i.name.empty())
+                i.name = l.manifest.name;
+        }
     i.uid = uids_.get(id);
+    i.card = card_ok();
     if (run_ && run_->id == id) {
         i.phase = run_->phase;
         i.pid = run_->pid;
@@ -1133,12 +1148,14 @@ void SvcManager::launch(const std::string& id, Slot& s, Done& d, int64_t now)
         if (v.fd >= 0)
             ::close(v.fd);
         s.refused = true;
+        rev_++;
         s.why = d.why.empty() ? "refused" : d.why;
         fprintf(stderr, "funeos: svc: %s not started, %s\n", id.c_str(), s.why.c_str());
         return;
     }
     s.seen = v.manifest;
     s.seen_on = true;
+    rev_++;
     const SvcManifest& m = v.manifest;
     if (!ready(id, s, m, now)) {
         ::close(v.fd);
@@ -1148,6 +1165,7 @@ void SvcManager::launch(const std::string& id, Slot& s, Done& d, int64_t now)
     if (uid < 0) {
         ::close(v.fd);
         s.refused = true;
+        rev_++;
         s.why = "no slot";
         fprintf(stderr, "funeos: svc: %s refused, no slot\n", id.c_str());
         return;
@@ -1327,6 +1345,7 @@ void SvcManager::finish(int64_t now)
         s.why = r.why.empty() ? std::string(st) : r.why;
         if (s.exits.size() >= kExitsMax) {
             s.stopped = true;
+            rev_++;
             fprintf(stderr, "funeos: svc: %s stopped, %zu exits in 10 min\n", r.id.c_str(), s.exits.size());
         } else {
             s.retry_at = now + kRestartMs[std::min<size_t>(s.exits.size() - 1, 2)];
@@ -1502,6 +1521,13 @@ void SvcManager::handle(SvcMessage& m, int64_t now)
         events_.ack(r.id, (uint32_t)m.body.u("upTo"));
         flush_events();
         return;
+    case sp::msg::STATUS: {
+        Slot& s = slot(r.id);
+        s.signed_in = m.body.u("signedIn") ? 1 : 0;
+        s.account = s.signed_in ? m.body.str("account") : std::string();
+        rev_++;
+        return;
+    }
     case sp::msg::NOTICE:
         r.notice_title = m.body.str("title");
         r.notice_text = m.body.str("text");
@@ -1640,7 +1666,9 @@ std::shared_ptr<RemoteHub> SvcManager::streams(const std::string& id)
         std::shared_ptr<RemoteHub> h = w.lock();
         return h ? h->open(path) : nullptr;
     });
+    hub->set_off(!enabled_);
     hubs_[id] = hub;
+    rev_++;
     if (run_ && run_->id == id && run_->phase == SvcPhase::Ready)
         attach_streams();
     return hub;
@@ -1911,6 +1939,10 @@ void SvcManager::poll(int64_t now)
         return;
     now_ = now;
     take_done(now);
+    if (card_ok() != card_shown_) {
+        card_shown_ = card_ok();
+        rev_++;
+    }
     if (run_ && !run_->exited) {
         int st;
         if (ops_->reap(run_->pid, &st)) {
@@ -1940,6 +1972,7 @@ void SvcManager::poll(int64_t now)
         if (run_ && run_->phase == SvcPhase::Kill && !r.stuck && now >= r.reap_by) {
             r.stuck = true;
             s.stopped = true;
+            rev_++;
             s.why = "stuck";
             fprintf(stderr, "funeos: svc: %s not reaped in 10 s, stopped\n", r.id.c_str());
         }
@@ -2225,6 +2258,7 @@ void SvcManager::take_done(int64_t now)
                 live_uids_[d.uid] = d.first;
             if (d.ok && d.live == 0)
                 uids_.drop(d.id);
+            rev_++;
             log_info("funeos: svc: %s forgotten%s\n", d.id.c_str(), d.ok ? "" : ", files left");
             clear_step(now);
             break;
@@ -2232,6 +2266,7 @@ void SvcManager::take_done(int64_t now)
         case Job::List:
             builtin_ = std::move(d.listed);
             listed_ = true;
+            rev_++;
             for (const SvcListed& l : builtin_) {
                 if (l.why.empty()) {
                     streams(l.id);

@@ -127,6 +127,7 @@ public:
     }
     void attach(Send send, const void* owner);
     void detach();
+    void set_off(bool on);
     SvcFault handle(const SvcMessage& m, int64_t now_ms, const void* owner);
     void tick();
     size_t live() const;
@@ -154,6 +155,7 @@ private:
     SvcFault ended(RemoteRing& r, const LinkBody& b, int64_t now_ms);
     bool change_ok(int64_t now_ms);
     void fail(RemoteRing& r);
+    void off_locked(RemoteRing& r);
     bool spend(int64_t& budget, int64_t cost);
     bool clipped_locked() const;
 
@@ -166,7 +168,7 @@ private:
     bool told_ = false;
     uint32_t next_ = 0;
     Send send_;
-    bool attached_ = false;
+    bool attached_ = false, off_ = false;
     const void* owner_ = nullptr;
     std::mutex fn_mu_;
     std::function<void()> notify_, wake_;

@@ -44,7 +44,6 @@ public:
     bool open(const std::string& id, SvcVerified& out, std::string& why) override;
     void clean() override;
     std::vector<SvcListed> list() override;
-    bool start_enabled() const { return d_.test_image; }
 
 private:
     int root(const std::string& path, mode_t deny) const;

@@ -79,6 +79,7 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     mark_ = edit_ = -1;
     values_.clear();
     mixed_.clear();
+    wraps_.clear();
     swatches_.clear();
     pin_ = max_first_ = 0;
     mixed_title_ = mixed_title;
@@ -123,7 +124,8 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
     int top, title_base;
     Rect bounds;
     int vis = n;
-    pin_ = form_ == Sheet && (value_ || cells_) ? lead_ : 0;
+    bool parts = !wraps_.empty();
+    pin_ = (form_ == Sheet && (value_ || cells_)) || parts ? lead_ : 0;
     std::vector<size_t> cut((size_t)n, 0);
     std::vector<int> h((size_t)n, pitch), vx((size_t)n, INT_MIN);
     for (int i = 0; i < n; i++) {
@@ -135,6 +137,12 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
             clip_x = (vx[(size_t)i] >> 6) - px(tok::gutter);
         }
         int si = i - lead_;
+        if (parts && i < lead_) {
+            const TextStyle& s = mixed ? ms : is;
+            if ((size_t)i < wraps_.size() && !wraps_[(size_t)i].empty())
+                h[(size_t)i] += f.ascent(s.px) + f.descent(s.px);
+            continue;
+        }
         if (form_ != Sheet || !line || note || !mixed || (!read_only_ && i >= pin_) ||
             (si >= 0 && (size_t)si < swatches_.size()))
             continue;
@@ -171,7 +179,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
             first_ = std::clamp(first_, std::max(pin_, fr - room + 1), std::min(fr, n - room));
         }
     } else {
-        first_ = 0;
+        first_ = pin_;
     }
     shown_ = vis;
     int rows_h = 0;
@@ -190,7 +198,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
         c.ground(kScreen, tok::color_black);
         title_base = px(tok::pivotBaseline);
         top = px(tok::contentTop);
-        bounds = {0, title_base - f.ascent(ts.px), kPortraitW, top + n * pitch};
+        bounds = {0, title_base - f.ascent(ts.px), kPortraitW, top + rows_h};
     }
     items_top_ = fx_div(fx_int(top), tok::u);
     pin_extra_ = fx_div(fx_int(pin_h - pin_ * pitch), tok::u);
@@ -238,6 +246,9 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
         } else {
             f.draw(c, s, model_.items[i].c_str(), to64(tok::edge), base, ink, alpha256(a));
         }
+        if (parts && i < lead_ && (size_t)i < wraps_.size() && !wraps_[(size_t)i].empty())
+            f.draw(c, s, wraps_[(size_t)i].c_str(), to64(tok::edge), base + f.ascent(s.px) + f.descent(s.px), ink,
+                   alpha256(a));
         c.set_clip(keep);
         rt += rh;
     }

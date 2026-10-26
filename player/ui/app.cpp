@@ -1379,27 +1379,57 @@ void App::home_focus_after_scroll(int64_t now)
     move_focus(top < off ? first : last, now, false);
 }
 
-void App::set_stream(bool on, int64_t now)
+void App::stream_model(const StreamModel& m, int64_t now)
 {
-    want_stream_ = on;
+    if (m == stream_m_)
+        return;
+    bool had = !stream_m_.rows.empty();
+    stream_m_ = m;
+    TextStyle hs = role::homeSubtitle.style();
+    std::string sub = stream_home_sub(m.rows, to64(tok::canvasW) - to64(tok::homeTextX + tok::homeSubtitleX),
+                                      [&](const std::string& x) { return fonts_.width64(hs, x.c_str()); });
+    if (sub != stream_sub_) {
+        stream_sub_ = sub;
+        for (Item& it : items_)
+            if (strcmp(it.name, "streaming") == 0) {
+                it.sub = stream_sub_.c_str();
+                it.sub_w64 = fonts_.width64(role::homeSubtitle.style(), it.sub);
+            }
+        menu_stale_ = pan_stale_ = true;
+        full_ = true;
+    }
+    stream_page_.set_rows(m.rows, now);
+    bool kept = false;
+    for (const StreamRow& r : m.rows)
+        kept |= r.id == stream_target_;
+    if (!kept && over_ == Over::Sheet && sheet_.stream && !over_closing_)
+        close_overlay(now);
+    if (!kept && over_ == Over::Dialog && dialog_ == DialogKind::SvcClear && !over_closing_)
+        close_overlay(now);
+    if (started_ && had != !m.rows.empty())
+        settings_.set_info(settings_info(), now);
     stream_tick(now);
 }
 
 void App::stream_tick(int64_t now)
 {
-    if (want_stream_ == stream_)
+    bool on = !stream_m_.rows.empty() && prefs().streaming;
+    if (on == stream_)
         return;
-    if (!want_stream_ && in_stack(PageId::Stream)) {
+    if (!on && in_stack(PageId::Stream)) {
+        bool mine =
+            (over_ == Over::Sheet && sheet_.stream) || (over_ == Over::Dialog && dialog_ == DialogKind::SvcClear);
+        if (mine && !over_closing_)
+            close_overlay(now);
         if (phase_ != Phase::Page || top() != PageId::Stream || over_ != Over::None)
             return;
         pop_page(now);
     }
     if (started_ && (phase_ == Phase::HomeEnter || phase_ == Phase::HomeExit))
         return;
-    bool on = want_stream_;
     stream_ = on;
     if (on) {
-        Item it{"stream", "tidal"};
+        Item it{"streaming", stream_sub_.c_str()};
         it.name_w64 = fonts_.width64(role::homeItem.style(), it.name);
         it.sub_w64 = fonts_.width64(role::homeSubtitle.style(), it.sub);
         it.enter.set(kOne);
@@ -1446,7 +1476,7 @@ void App::select(int64_t now)
         bt_page_.open(bt_.role == BtRole::Headphones ? BtPage::Headphones : BtPage::Phone, now);
         bt_page_.set_codec(codec_value());
         bt_page_.set_audio(prefs().bt_audio);
-    } else if (strcmp(name, "stream") == 0) {
+    } else if (strcmp(name, "streaming") == 0) {
         id = PageId::Stream;
         stream_page_.open(now);
     } else if (focus_ != 0) {
@@ -2554,6 +2584,8 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
         pop_page(now);
         return;
     case DetailPage::Act::Open:
+        if (&pg == &stream_page_)
+            return;
         if (lib && pg.target() < lib->albums()) {
             album_.open(lib, pg.target(), player_, now);
             push_page(PageId::Album, now);
@@ -2956,6 +2988,11 @@ void App::dialog_accept(int64_t now)
     }
     if (dialog_ == DialogKind::BootLogo) {
         boot_end(item == "keep", now);
+        return;
+    }
+    if (dialog_ == DialogKind::SvcClear) {
+        if (item == "clear data" && stream_send_ && prefs().streaming)
+            stream_send_->clear(stream_target_);
         return;
     }
     if (item == "screen off") {
@@ -3826,6 +3863,7 @@ SettingsInfo App::settings_info() const
     i.root = root_;
     i.wall = wall_ ? wall_() : (int64_t)time(nullptr);
     i.kbd_test = dev_kbd_;
+    i.streaming = !stream_m_.rows.empty();
     i.wifi_saved = wifi_send_ ? wifi_page_.model().saved_count : -1;
     i.card = !storage_ && card_mounted();
     i.backups = !eqs_.backups().empty();
@@ -5028,6 +5066,16 @@ bool App::sheet_target(SheetTarget& t)
         t.wifi = true;
         return wifi_page_.sheet_target(t.title, sheet_verbs_);
     }
+    if (top() == PageId::Stream) {
+        const StreamRow* r = stream_page_.focused();
+        if (!r)
+            return false;
+        t.stream = true;
+        t.title = r->name;
+        stream_target_ = r->id;
+        sheet_verbs_ = {"clear data"};
+        return true;
+    }
     if (top() == PageId::Queue) {
         int n = player_ ? (int)player_->slots() : 0;
         int i = queue_.pane().focus_row();
@@ -5293,7 +5341,7 @@ void App::open_sheet(int64_t now)
     if (!page_settled() || over_ != Over::None || !sheet_target(sheet_))
         return;
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, sheet_.info, sheet_.info ? sheet_path_row_ : -1,
-               sheet_.wifi);
+               sheet_.wifi || sheet_.stream);
     begin_overlay(Over::Sheet, now);
 }
 
@@ -6043,6 +6091,27 @@ void App::accept_menu(int64_t now)
                 delete_track_ = sheet_.index;
                 open_dialog(DialogKind::DeleteSong, "delete song?", {sheet_.title, "delete song", "keep song"}, 2, now, 1);
             }
+            return;
+        }
+        if (sheet_.stream && verb == "clear data" && !prefs().streaming) {
+            close_overlay(now);
+            return;
+        }
+        if (sheet_.stream && verb == "clear data") {
+            over_ = Over::None;
+            over_moving_ = over_closing_ = false;
+            full_redraw();
+            TextStyle ms = sz().dialogItem.style();
+            ms.tcase = Case::Mixed;
+            std::vector<std::string> name =
+                stream_split(sheet_.title, to64(tok::canvasW - tok::edge) - to64(tok::edge),
+                             [&](const std::string& x) { return fonts_.width64(ms, x.c_str()); });
+            if (name.empty()) {
+                open_dialog(DialogKind::SvcClear, "clear data?", {"clear data", "keep data"}, 1, now);
+                return;
+            }
+            open_dialog(DialogKind::SvcClear, "clear data?", {name[0], "clear data", "keep data"}, 2, now, 1);
+            menu_.lead_parts({name.size() > 1 ? name[1] : ""});
             return;
         }
         if (verb == "open playlist" || verb == "delete playlist") {

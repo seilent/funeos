@@ -187,6 +187,11 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         return fixed("companionPair", kind::action, {flag::readOnly});
     case K::Wifi:
         return fixed("wifi", kind::info, {flag::readOnly, flag::boardOnly});
+    case K::Streaming: {
+        RowDesc d = words("streaming", kind::toggle, true, toggle, toggle_words);
+        d.flags = {flag::boardOnly};
+        return d;
+    }
     case K::Folders:
         return fixed("folders", kind::info, {flag::readOnly});
     case K::Rescan:

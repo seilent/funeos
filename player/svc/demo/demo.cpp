@@ -257,6 +257,10 @@ void start(const std::string& mode)
         notice("ids", ids());
     } else if (mode == "fds") {
         notice("fds", fds());
+    } else if (mode == "status") {
+        LinkWriter w;
+        w.flag(sp::tag::STATUS::signedIn, true).str(sp::tag::STATUS::account, "night owl");
+        send(sp::msg::STATUS, 0, ++seq, w);
     } else if (mode == "storeburst") {
         burst_put();
     } else if (mode == "unlinkwrite") {

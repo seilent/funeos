@@ -173,8 +173,10 @@ struct Parser {
         case fourcc("edts"):
         case fourcc("udta"):
         case fourcc("ilst"):
-        case fourcc("wave"):
             children(p, p + n);
+            return;
+        case fourcc("wave"):
+            children(p, p + n, entry_children);
             return;
         case fourcc("trak"): {
             if (done_track)

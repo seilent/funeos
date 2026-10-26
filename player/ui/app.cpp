@@ -272,6 +272,10 @@ constexpr int kMipBands = 6;
 constexpr int kWarmGlyphs = 4;
 constexpr int kPrebuildMs = 500;
 
+const char* guard_title(PageId id) { return id == PageId::UsbDac ? "usb dac" : "bluetooth"; }
+
+const char* guard_line() { return board::kKeyPlay < 0 ? "hold 2 s to leave" : "hold play 2 s to leave"; }
+
 }
 
 bool App::home_moving(int64_t now) const
@@ -3137,6 +3141,8 @@ void App::media_key(const Event& e, int64_t now)
         return;
     }
     if (over_ == Over::Guard) {
+        if (top() == PageId::UsbDac)
+            return;
         if (phone_.active)
             bt_post(BtCommand::Player, "", e.kind == Ev::MediaPause ? "Pause" : "Play");
         else if (e.kind == Ev::MediaPlay && !phone_.playing())
@@ -3207,6 +3213,8 @@ void App::leave_usb_dac(int64_t now)
 
 void App::usb_dac_edge(int64_t now)
 {
+    if (over_ == Over::Guard && !exit_gated(top()))
+        close_guard(now, false);
     if (sys_ && sys_->dock_file() && in_stack(PageId::UsbDac) && !usb_dac_leave_ &&
         !(phase_ == Phase::PageExit && popping_ && top() == PageId::UsbDac))
         leave_usb_dac(now);
@@ -6620,16 +6628,15 @@ EqPane* App::eq_pane()
 
 void App::guard_toast(PageId id, int64_t now)
 {
-    toast_.show(now, id == PageId::UsbDac ? "usb dac" : "bluetooth", "hold play 2 s to leave");
+    toast_.show(now, guard_title(id), guard_line());
 }
 
-void App::open_guard(int64_t now)
+void App::open_guard(PageId id, int64_t now)
 {
     saver_.land();
     saver_touch_ = false;
     nav_rep_ = nav_rep_bit_ = 0;
-    const char* line = board::kKeyPlay < 0 ? "hold 2 s to leave" : "hold play 2 s to leave";
-    menu_.open(Menu::Dialog, "bluetooth", {line}, now, true, 0);
+    menu_.open(Menu::Dialog, guard_title(id), {guard_line()}, now, true, 0);
     begin_overlay(Over::Guard, now);
 }
 
@@ -6649,9 +6656,9 @@ void App::close_guard(int64_t now, bool motion)
 
 void App::guard_leave(PageId mode, int64_t now)
 {
-    if (mode == PageId::Bt && phase_ == Phase::Page && top() == PageId::Bt && over_ == Over::None &&
-        page_idle(PageId::Bt, now)) {
-        open_guard(now);
+    bool overlay = mode == PageId::Bt || board::kKeyPlay < 0;
+    if (overlay && phase_ == Phase::Page && top() == mode && over_ == Over::None && page_idle(mode, now)) {
+        open_guard(mode, now);
         return;
     }
     guard_toast(mode, now);
@@ -8413,7 +8420,7 @@ void App::go_np(int64_t now)
     if (phase_ == Phase::Np)
         return;
     if (in_stack(PageId::UsbDac) && exit_gated(PageId::UsbDac)) {
-        guard_toast(PageId::UsbDac, now);
+        guard_leave(PageId::UsbDac, now);
         return;
     }
     auto last = [this](PageId id) {
@@ -10366,7 +10373,7 @@ void App::take_bt(const BtModel& m, int64_t now)
     np_.set_phone_track(phone_track_);
     bt_stall(now);
     bt_glyph_ = bt_connected(bt_, bt_scope()) != nullptr;
-    if (over_ == Over::Guard && !exit_gated(PageId::Bt))
+    if (over_ == Over::Guard && !exit_gated(top()))
         close_guard(now, false);
     bt_page_.set_visible(phase_ == Phase::Page && top() == PageId::Bt && over_ == Over::None);
     bt_page_.set_model(bt_, bt_present_, bt_lost_, now);

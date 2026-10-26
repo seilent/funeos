@@ -153,8 +153,9 @@ HiBy R1:
 | Power double press | Play/pause |
 | Power hold 2 s | Power menu |
 
-With a phone connected, the Bluetooth page closes only on play or the page title held 2 s, on both devices.
-The USB DAC page does the same with a host connected.
+With a phone connected, back on the Bluetooth page asks to hold play or the screen 2 s; the page title held 2 s also
+closes it. With a host connected, the USB DAC page closes only on play or the page title held 2 s. On the R1, back asks
+as on the Bluetooth page.
 
 Volume with the screen off (Settings > Power > Lock volume).
 

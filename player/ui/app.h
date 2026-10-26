@@ -675,7 +675,7 @@ private:
     void usb_dac_rows();
     void open_usb_dac_sheet(SettingsPage::Key k, int64_t now);
     void guard_toast(PageId id, int64_t now);
-    void open_guard(int64_t now);
+    void open_guard(PageId id, int64_t now);
     void close_guard(int64_t now, bool motion);
     void guard_leave(PageId mode, int64_t now);
     void guard_event(const Event& e, int64_t now);

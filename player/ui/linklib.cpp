@@ -54,7 +54,7 @@ LinkResult App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* tr
     if (link_card_busy())
         return LinkResult(proto::err::busy, kCardUnavailable);
     uint64_t cmd = c.body.u("cmd", 255);
-    if (cmd != q::add && (!c.body.has("rev") || c.body.u("rev") != player_->queue_rev()))
+    if (cmd != q::add && (!c.body.has("rev") || c.body.u("rev") != player_->link_queue_rev()))
         return LinkResult(proto::err::staleRev);
     idle_from_ = std::max(idle_from_, now);
     uint64_t slot = c.body.u("slot", UINT64_MAX);

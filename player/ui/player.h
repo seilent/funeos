@@ -9,6 +9,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -162,6 +163,7 @@ public:
     uint32_t key_at(uint32_t slot) const { return slot < q_.count() ? q_.key(q_.row_at(slot)) : 0; }
     int slot_of_key(uint32_t key) const;
     uint32_t queue_rev() const { return q_.rev(); }
+    uint32_t link_queue_rev() const;
     void play_at(uint32_t slot);
     bool remove_at(uint32_t slot);
     void drop_track(uint32_t track);
@@ -189,7 +191,10 @@ public:
     RemoteRows& remote() { return remote_; }
     const RemoteRows& remote() const { return remote_; }
     void set_remote_lookup(std::function<bool(const std::string& path, TrackView& out)> fn) { lookup_ = std::move(fn); }
+    void set_remote_holder(std::function<void(RemoteHeld&)> fn) { holder_ = std::move(fn); }
+    uint64_t remote_key_at(uint32_t slot) const;
     void remote_changed();
+    uint32_t remote_rev() const { return remote_rev_; }
     std::vector<std::string> remote_paths() const;
     bool buffering() const { return buffering_; }
     bool dsd_source() const;
@@ -210,6 +215,8 @@ private:
                   std::vector<uint32_t>& rows) const;
     bool move_one(uint32_t slot, int dir);
     uint32_t resolve(uint32_t row) const;
+    void remote_held(RemoteHeld& h) const;
+    void link_rev_up();
     uint32_t current_key() const;
     uint32_t file_rate() const;
     void save_state();
@@ -228,6 +235,11 @@ private:
     std::shared_ptr<const Folders> folders_;
     mutable RemoteRows remote_;
     std::function<bool(const std::string&, TrackView&)> lookup_;
+    std::function<void(RemoteHeld&)> holder_;
+    uint32_t remote_rev_ = 0;
+    uint32_t link_off_ = 0;
+    mutable int64_t link_high_ = -1;
+    mutable std::unordered_set<uint64_t> missing_;
     bool buffering_ = false;
     PlayThrough through_ = PlayThrough::Off;
     uint32_t through_key_ = 0;

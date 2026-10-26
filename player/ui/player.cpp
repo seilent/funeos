@@ -107,6 +107,7 @@ Player::Player(fa::Engine* eng, uint32_t seed) : eng_(eng), q_(seed), session_(e
 {
     session_.set_gain([this](uint32_t row) { return gain_of(row); });
     session_.set_gapless([this](uint32_t prev, uint32_t row) { return continues(prev, row); });
+    remote_.set_held([this](RemoteHeld& h) { remote_held(h); });
 }
 
 Player::~Player()
@@ -438,7 +439,9 @@ bool Player::restore(Resume mode)
     if (!st.rate && st.position && st.index < st.paths.size())
         st.rate = fa::dsd_pcm_file_rate(st.paths[st.index]);
     rows_.assign(st.paths.size(), kUnresolved);
+    missing_.clear();
     session_.restore(st, true);
+    link_rev_up();
     saved_rev_ = q_.rev();
     queue_saved_ = true;
     last_key_ = current_key();
@@ -462,6 +465,8 @@ void Player::attach_card(const std::string& dir, bool adopted)
         if (!q_.empty()) {
             q_.set({}, 0, false);
             rows_.clear();
+            missing_.clear();
+            link_rev_up();
             if (eng_)
                 session_.requeue();
             else
@@ -506,7 +511,9 @@ void Player::restore_spot(fa::PlayState st)
     if (!st.rate && st.position && st.index < st.paths.size())
         st.rate = fa::dsd_pcm_file_rate(st.paths[st.index]);
     rows_.assign(st.paths.size(), kUnresolved);
+    missing_.clear();
     session_.restore(st, true);
+    link_rev_up();
     saved_rev_ = q_.rev();
     queue_saved_ = true;
     last_key_ = current_key();
@@ -639,6 +646,7 @@ bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuf
     std::vector<std::string> paths;
     std::vector<fa::Span> spans;
     rows_.clear();
+    missing_.clear();
     paths_of(tracks, paths, spans, rows_);
     q_.set(paths, (int)start, shuffle || q_.shuffle(), spans, origin);
     if (eng_)
@@ -837,6 +845,7 @@ void Player::clear()
 {
     q_.set({}, 0, false);
     rows_.clear();
+    missing_.clear();
     if (eng_)
         session_.requeue();
     else
@@ -1179,6 +1188,8 @@ uint32_t Player::resolve(uint32_t row) const
             v.path = p;
             r = remote_.add(RemoteKind::Service, std::move(v));
         }
+        if (r == kNone)
+            missing_.insert(hash64(p));
         return r;
     }
     if (!snap_)
@@ -1218,11 +1229,56 @@ uint32_t Player::resolve(uint32_t row) const
 
 void Player::remote_changed()
 {
+    remote_rev_++;
+    for (uint64_t k : missing_)
+        if (remote_.find(k) != kNone) {
+            missing_.clear();
+            link_off_++;
+            break;
+        }
     for (uint32_t r = 0; r < rows_.size() && r < q_.count(); r++)
         if (!in_root(q_.path(r)))
             rows_[r] = kUnresolved;
     if (eng_ && session_.fed_changed())
         session_.requeue();
+}
+
+uint32_t Player::link_queue_rev() const
+{
+    uint32_t r = q_.rev() + link_off_;
+    link_high_ = std::max<int64_t>(link_high_, r);
+    return r;
+}
+
+void Player::link_rev_up()
+{
+    if ((int64_t)(q_.rev() + link_off_) <= link_high_)
+        link_off_ = (uint32_t)(link_high_ + 1) - q_.rev();
+}
+
+uint64_t Player::remote_key_at(uint32_t slot) const
+{
+    return slot < q_.count() ? hash64(q_.path(q_.row_at(slot))) : 0;
+}
+
+void Player::remote_held(RemoteHeld& h) const
+{
+    if (!q_.empty()) {
+        uint32_t cur = q_.current_slot();
+        h.keys.insert(remote_key_at(cur));
+        int prev = q_.prev_slot();
+        if (prev >= 0)
+            h.keys.insert(remote_key_at((uint32_t)prev));
+        for (uint32_t s : q_.follow(cur, fa::kFeedAhead))
+            h.keys.insert(remote_key_at(s));
+        for (uint32_t k : session_.fed_keys()) {
+            int row = q_.row_of_key(k);
+            if (row >= 0)
+                h.keys.insert(hash64(q_.path((uint32_t)row)));
+        }
+    }
+    if (holder_)
+        holder_(h);
 }
 
 std::vector<std::string> Player::remote_paths() const
@@ -1243,7 +1299,7 @@ uint32_t Player::track_of_row(uint32_t row) const
 {
     if (row >= rows_.size())
         return kNone;
-    if (rows_[row] == kUnresolved)
+    if (rows_[row] == kUnresolved || (remote_track(rows_[row]) && !remote_.get(rows_[row])))
         rows_[row] = resolve(row);
     return rows_[row];
 }

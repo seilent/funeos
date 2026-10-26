@@ -303,6 +303,8 @@ void LinkServer::poll(int64_t now)
         if ((*it)->s->closed()) {
             log_info("funeos: companion session %u closed: %s\n", (*it)->gen, (*it)->s->why().c_str());
             it = peers_.erase(it);
+            if (peers_.empty())
+                app_.link_queue_served(0, 0);
         } else {
             ++it;
         }
@@ -1040,6 +1042,8 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
         if (lf != lyr_.end())
             w.flag(q::lyrics, lf->second == LrcHave::Synced).flag(q::lyricsPlain, lf->second == LrcHave::Plain);
     }, now);
+    if (at > (uint32_t)offset)
+        app_.link_queue_served((uint32_t)offset, at);
     return ok ? 0 : proto::err::busy;
 }
 

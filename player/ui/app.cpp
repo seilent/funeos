@@ -6913,6 +6913,35 @@ void App::handle(Event e, int64_t now)
     }
 }
 
+void App::remote_held(RemoteHeld& h) const
+{
+    for (uint32_t t : {np_.shown_track(), lyrics_.track, seek_track_, bd_track_, sheet_.index})
+        if (remote_track(t))
+            h.rows.insert(t);
+    for (uint32_t t : sheet_.tracks)
+        if (remote_track(t))
+            h.rows.insert(t);
+    if (!player_)
+        return;
+    if (sheet_.queue)
+        h.keys.insert(player_->remote_key_at(sheet_.slot));
+    if (link_served_rev_ == player_->queue_rev())
+        h.keys.insert(link_served_.begin(), link_served_.end());
+    if (!in_stack(PageId::Queue))
+        return;
+    const ListView& q = queue_.pane();
+    for (int s = q.first_visible(); s >= 0 && s <= q.last_visible(); s++)
+        h.keys.insert(player_->remote_key_at((uint32_t)s));
+}
+
+void App::link_queue_served(uint32_t from, uint32_t to)
+{
+    link_served_.clear();
+    link_served_rev_ = player_ ? player_->queue_rev() : 0;
+    for (uint32_t s = from; player_ && s < to && s < player_->slots(); s++)
+        link_served_.push_back(player_->remote_key_at(s));
+}
+
 void App::set_player(Player* p)
 {
     player_ = p;
@@ -6925,6 +6954,10 @@ void App::set_player(Player* p)
     if (p) {
         p->set_folders(hub_.folders());
         p->set_screen_off(off_);
+        p->set_remote_holder([w = std::weak_ptr<const App*>(self_)](RemoteHeld& h) {
+            if (std::shared_ptr<const App*> a = w.lock())
+                (*a)->remote_held(h);
+        });
     }
     if (prefs_)
         player_prefs(prefs());
@@ -10046,7 +10079,7 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
         s.volume_pct = player_->percent();
         s.step_pct = player_->volume_step_pct();
         s.max_pct = volume_percent(s.max_volume);
-        s.queue_rev = player_->queue_rev();
+        s.queue_rev = player_->link_queue_rev();
         s.slot = player_->slot();
         s.slots = player_->slots();
     }

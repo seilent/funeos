@@ -5,12 +5,6 @@
 
 namespace fa {
 
-namespace {
-
-constexpr uint32_t kAhead = 16;
-
-}
-
 void Session::feed(bool fresh, uint64_t frame, uint32_t rate)
 {
     if (q_->empty())
@@ -22,7 +16,7 @@ void Session::feed(bool fresh, uint64_t frame, uint32_t rate)
     entries.push_back(entry(row));
     keys.push_back(q_->key(row));
     last_slot_ = slot;
-    for (uint32_t s : q_->follow(slot, kAhead)) {
+    for (uint32_t s : q_->follow(slot, kFeedAhead)) {
         uint32_t r = q_->row_at(s);
         entries.push_back(entry(r, row));
         keys.push_back(q_->key(r));
@@ -50,12 +44,12 @@ void Session::top_up()
     if (status_ == Status::Stopped || q_->empty() || live_held())
         return;
     uint32_t ahead = eng_->queued_ahead();
-    if (ahead >= kAhead / 2)
+    if (ahead >= kFeedAhead / 2)
         return;
     std::vector<QueueEntry> entries;
     std::vector<uint32_t> keys;
     int64_t prev = last_slot_ < q_->count() ? int64_t(q_->row_at(last_slot_)) : -1;
-    for (uint32_t s : q_->follow(last_slot_, kAhead - ahead)) {
+    for (uint32_t s : q_->follow(last_slot_, kFeedAhead - ahead)) {
         uint32_t r = q_->row_at(s);
         entries.push_back(entry(r, prev));
         keys.push_back(q_->key(r));

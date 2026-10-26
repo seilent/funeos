@@ -348,7 +348,8 @@ public:
     bool stale() const
     {
         const Player* p = rows_.player;
-        return p && (p->queue_rev() != rev_ || p->slot() != slot_ || p->slots() != slots_);
+        return p && (p->queue_rev() != rev_ || p->slot() != slot_ || p->slots() != slots_ ||
+                     p->remote_rev() != remote_rev_);
     }
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
     Act event(const Event& e, int64_t now) override;
@@ -369,7 +370,7 @@ private:
     Chrome chrome_;
     QueueRows rows_;
     ListView list_;
-    uint32_t rev_ = 0, slot_ = 0, slots_ = 0;
+    uint32_t rev_ = 0, slot_ = 0, slots_ = 0, remote_rev_ = 0;
     std::string shown_count_, next_count_;
     int64_t count_at_ = -1;
 };

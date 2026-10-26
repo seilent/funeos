@@ -3,11 +3,14 @@
 #include <functional>
 #include <map>
 #include <utility>
+#include <vector>
 #include "engine.h"
 #include "queue.h"
 #include "state.h"
 
 namespace fa {
+
+constexpr uint32_t kFeedAhead = 16;
 
 class Session {
 public:
@@ -42,6 +45,13 @@ public:
     bool fed_changed() const;
     uint32_t feeds() const { return feeds_; }
     size_t fed_size() const { return fed_.size(); }
+    std::vector<uint32_t> fed_keys() const
+    {
+        std::vector<uint32_t> out;
+        for (const auto& f : fed_)
+            out.push_back(f.first);
+        return out;
+    }
     uint32_t decoding_key() const { return decoding_key_; }
 
 private:

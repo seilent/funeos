@@ -979,6 +979,7 @@ void QueuePage::open(std::shared_ptr<const Snapshot> s, const Player* p, int64_t
     rev_ = p ? p->queue_rev() : 0;
     slot_ = p ? p->slot() : 0;
     slots_ = p ? p->slots() : 0;
+    remote_rev_ = p ? p->remote_rev() : 0;
     shown_count_ = count_text();
     count_at_ = -1;
     dirty_ = true;
@@ -1000,6 +1001,7 @@ void QueuePage::sync(int64_t now)
     rev_ = p->queue_rev();
     slot_ = p->slot();
     slots_ = p->slots();
+    remote_rev_ = p->remote_rev();
     list_.reset_model(&rows_, now);
     std::string c = count_text();
     if (c != shown_count_ && c != next_count_) {

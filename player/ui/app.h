@@ -181,6 +181,7 @@ public:
     LinkResult link_queue(const LinkCommand& c, const std::vector<uint32_t>* tracks, uint32_t& added, int64_t now,
                           const std::string& origin = {});
     bool link_queue_item(uint32_t slot, LinkQueueItem& out) const;
+    void link_queue_served(uint32_t from, uint32_t to);
     LinkResult link_action(const LinkCommand& c, int64_t now);
     bool link_hello(const std::string& device, int64_t now);
     void link_cancel(int64_t now);
@@ -741,6 +742,7 @@ private:
     void knob_back(int64_t now);
     void poll_player(int64_t now);
     void want_lyrics();
+    void remote_held(RemoteHeld& h) const;
     void card_back();
     std::string card_status() const;
     void card_gone(int64_t now);
@@ -1240,6 +1242,9 @@ private:
     int seek_dir_ = 0;
     uint32_t seek_track_ = kNone;
     int64_t seek_pos_ = 0, seek_next_ = -1;
+    std::vector<uint64_t> link_served_;
+    uint32_t link_served_rev_ = 0;
+    std::shared_ptr<const App*> self_ = std::make_shared<const App*>(this);
 };
 
 }

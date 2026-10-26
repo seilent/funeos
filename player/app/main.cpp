@@ -4469,8 +4469,7 @@ int main(int argc, char** argv)
         if (net)
             svo.net_hold = [n = net.get()](bool on) { n->hold(kNetHoldSvc, on); };
         svo.on_tracks = [&player](const std::string&, const std::vector<TrackView>& views) {
-            for (const TrackView& v : views)
-                player.remote().add(RemoteKind::Service, v);
+            player.remote().add_batch(RemoteKind::Service, views);
             player.remote_changed();
         };
         svo.on_lyrics = [&svc_app](const std::string& id, uint64_t key) {

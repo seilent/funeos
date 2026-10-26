@@ -358,7 +358,7 @@ tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/b
     gfx/fblogo.cpp)
 if [[ $board == a105 ]]; then
     lib+=(gfx/drm.cpp gfx/kernels.cpp sys/abdata.cpp sys/boottarget.cpp sys/gpt.cpp sys/setup.cpp sys/a105upt.cpp
-        ui/recoverypage.cpp ui/setuppage.cpp)
+        sys/a105update.cpp ui/recoverypage.cpp ui/setuppage.cpp)
     tests+=(tests/drm_test.cpp tests/ab_test.cpp tests/kernels_test.cpp tests/gpt_test.cpp tests/recovery_test.cpp
         tests/setup_test.cpp tests/upt_test.cpp)
     tools+=(tools/drmprobe.cpp tools/abrefill.cpp tools/kernbench.cpp tools/gcprobe.cpp tools/gc2d.cpp
@@ -632,7 +632,7 @@ compile() {
     [[ $board == a105 ]] && pool binary "$dir/funeos-drmprobe" "$cxx" "$@" "$ob/tools_drmprobe.cpp.o" \
         "$ob"/gfx_{canvas,present,drm}.cpp.o -lpthread
     [[ $board == a105 ]] && pool binary "$dir/funeos-abrefill" "$cxx" "$@" "$ob/tools_abrefill.cpp.o" "$ob"/sys_abdata.cpp.o \
-        "$ob"/lib_util.cpp.o
+        "$ob"/lib_util.cpp.o "$ob"/sys_{a105update,a105upt}.cpp.o "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
     [[ $board == a105 ]] && pool binary "$dir/funeos-kernbench" "$cxx" "$@" "$ob/tools_kernbench.cpp.o" \
         "$ob"/gfx_{canvas,compose,kernels,warp}.cpp.o "$ob/core_curves.cpp.o"
     [[ $board == a105 ]] && pool binary "$dir/funeos-gcprobe" "$cxx" "$@" "$ob/tools_gcprobe.cpp.o"

@@ -1,14 +1,19 @@
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
+#include "../board/board.h"
+#include "../lib/util.h"
+#include "../sys/a105update.h"
 #include "../sys/abdata.h"
 
 namespace {
 
 int usage()
 {
-    fprintf(stderr, "usage: funeos-abrefill [--misc DEV] [show|reset|unbootable|recovery|bootloader|clear]\n");
+    fprintf(stderr, "usage: funeos-abrefill [--misc DEV] [show|reset|unbootable|recovery|bootloader|clear|result|early]\n"
+                    "       funeos-abrefill [--misc DEV] arm update|reflash FILE\n");
     return 64;
 }
 
@@ -16,6 +21,33 @@ int fail(const char* what, fd::AbError e)
 {
     fprintf(stderr, "funeos-abrefill: %s: %s\n", what, fd::ab_error_name(e));
     return 1;
+}
+
+const char* stage_name(fd::RecStage s)
+{
+    static const char* names[] = {"none", "system", "dtbo", "vbmeta", "boot", "reset"};
+    return (size_t)s < sizeof(names) / sizeof(names[0]) ? names[(size_t)s] : "?";
+}
+
+void show_sector(const uint8_t* s)
+{
+    std::string w = fd::bcb_result(s);
+    printf("result %s\n", w.empty() ? "none" : w.c_str());
+    fd::UpdRecord r;
+    fd::RecRead rd = fd::rec_decode(s, r);
+    if (rd == fd::RecRead::None) {
+        printf("record none\n");
+        return;
+    }
+    if (rd == fd::RecRead::Unknown) {
+        printf("record version %u, not known\n", r.version);
+        return;
+    }
+    printf("record v%u %s %s stage %s count %u target %c source%s%s seq %llu floor %llu file %s size %llu\n",
+           r.version, r.kind == fd::RecKind::Update ? "update" : "reflash",
+           r.state == fd::RecState::Armed ? "armed" : "writing", stage_name(r.stage), r.count, 'a' + r.target,
+           r.source & fd::kRecData ? " data" : "", r.source & fd::kRecCard ? " card" : "", (unsigned long long)r.seq,
+           (unsigned long long)r.floor, r.file.c_str(), (unsigned long long)r.file_size);
 }
 
 }
@@ -28,12 +60,13 @@ int main(int argc, char** argv)
         misc = argv[i + 1];
         i += 2;
     }
-    if (i + 1 == argc)
+    if (i < argc)
         op = argv[i++];
-    if (i != argc)
+    bool update = fd::board::kUpdateKind == fd::board::UpdateKind::A105Ab;
+    if (op == "arm" ? !update || i + 2 != argc : i != argc)
         return usage();
     if (op != "refill" && op != "show" && op != "reset" && op != "unbootable" && op != "recovery" &&
-        op != "bootloader" && op != "clear")
+        op != "bootloader" && op != "clear" && op != "result" && !(update && (op == "arm" || op == "early")))
         return usage();
     fd::AbConfig cfg;
     bool have_cfg = fd::ab_config(fd::read_text(fd::kAbConfig), fd::read_text("/proc/cmdline"), cfg);
@@ -43,9 +76,47 @@ int main(int argc, char** argv)
         fprintf(stderr, "funeos-abrefill: no single misc partition on mmcblk2\n");
         return 1;
     }
-    if (op == "show") {
+    if constexpr (fd::board::kUpdateKind == fd::board::UpdateKind::A105Ab) {
+        if (op == "arm" || op == "early") {
+            fd::UpdEnv env = fd::upd_env();
+            env.misc = misc;
+            if (op == "arm") {
+                std::string kind = argv[i];
+                if (kind != "update" && kind != "reflash")
+                    return usage();
+                std::string why =
+                    fd::upd_arm(env, kind == "update" ? fd::RecKind::Update : fd::RecKind::Reflash, argv[i + 1]);
+                if (!why.empty()) {
+                    fprintf(stderr, "funeos-abrefill: arm refused: %s\n", why.c_str());
+                    return 1;
+                }
+                printf("funeos-abrefill: armed %s %s\n", kind.c_str(), argv[i + 1]);
+                return 0;
+            }
+            std::string word, why;
+            fd::Early e = fd::upd_early(env, word, why);
+            if (!why.empty())
+                printf("funeos-abrefill: early: %s\n", why.c_str());
+            const char* run = getenv("FUNEOS_RUN_DIR");
+            std::string dir = run && *run ? run : "/tmp/funeos";
+            if (!word.empty() && !fd::write_atomic(dir + "/funeos.update", word.data(), word.size()))
+                fprintf(stderr, "funeos-abrefill: %s/funeos.update not written\n", dir.c_str());
+            return e == fd::Early::Rearm ? 10 : 0;
+        }
+    }
+    if (op == "show" || op == "result") {
+        uint8_t sector[fd::kMiscSector];
+        fd::AbError e = fd::sector_read(misc, sector);
+        if (e != fd::AbError::Ok)
+            return fail("bcb", e);
+        if (op == "result") {
+            std::string w = fd::bcb_result(sector);
+            if (!w.empty())
+                printf("%s\n", w.c_str());
+            return 0;
+        }
         uint8_t raw[fd::kAbSize];
-        fd::AbError e = fd::ab_read(misc, raw);
+        e = fd::ab_read(misc, raw);
         if (e != fd::AbError::Ok)
             return fail("a/b data", e);
         for (int s = 0; s < 2; s++) {
@@ -57,14 +128,12 @@ int main(int argc, char** argv)
             printf("slot %c %s priority %u tries %u successful %u verified %u\n", 'a' + s, role, a.priority, a.tries,
                    a.successful, a.verified);
         }
-        std::string bcb;
-        e = fd::bcb_read(misc, bcb);
-        if (e != fd::AbError::Ok)
-            return fail("bcb", e);
+        std::string bcb((const char*)sector, strnlen((const char*)sector, fd::kBcbCommandSize));
         for (char& c : bcb)
             if (c < 0x20 || c > 0x7e)
                 c = '.';
         printf("bcb %s\n", bcb.c_str());
+        show_sector(sector);
         return 0;
     }
     if (op == "recovery" || op == "bootloader" || op == "clear") {

@@ -9,6 +9,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../gfx/fblayout.h"
 #include "stb_truetype.h"
 
 namespace {
@@ -64,9 +65,8 @@ int main(int argc, char** argv)
         fprintf(stderr, "fbmsg: /dev/fb0: %s\n", strerror(errno));
         return 1;
     }
-    int pages = var.yres ? (int)(var.yres_virtual / var.yres) : 0;
-    if ((var.bits_per_pixel != 16 && var.bits_per_pixel != 32) || pages < 1 ||
-        fix.smem_len < (size_t)pages * var.yres * fix.line_length) {
+    int pages = fd::fb_pages(var, fix);
+    if (!pages) {
         fprintf(stderr, "fbmsg: fb layout refused\n");
         return 1;
     }

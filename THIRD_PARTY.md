@@ -91,6 +91,14 @@ Each script builds one static MIPS binary set with the player toolchain from sou
 `wpa_supplicant` links libnl statically. The release attaches the libnl and wpa_supplicant sources;
 `build/pkg/libnl.sh` and `build/pkg/wpa_supplicant.sh` rebuild both and relink it.
 
+## funeos-fblogo (`/usr/bin/funeos-fblogo`, TempoTec V1 and HiBy R1)
+
+| Component | Version | License | Upstream | Source asset |
+|---|---|---|---|---|
+| libjpeg-turbo | 2.1.5.1 | IJG and BSD-3-Clause | https://github.com/libjpeg-turbo/libjpeg-turbo | `libjpeg-turbo-2.1.5.1.tar.gz` |
+| musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
+| libstdc++, libgcc, libgcc_eh | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
+
 ## TempoTec V1 Kernel (`v1.upt`)
 
 | Component | Version | License | Upstream | Source asset |

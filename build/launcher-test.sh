@@ -4060,13 +4060,41 @@ t_logo_wp_late() {
 
 tests=$(declare -F | awk '{print $3}' | grep '^t_' | sed 's/^t_//' | if [[ $fam == x1600 ]]; then grep '^v1_'; else grep -v '^v1_'; fi)
 [[ $# -gt 0 ]] && tests="$*"
+long="v1_card_fix v1_dreboot_wchan v1_dreboot_bound v1_kill_pend_dslow v1_kill_pend_usr1 v1_kill_pend_gone v1_dreboot_off
+v1_dreboot v1_kill_pend_sig v1_kill_pend v1_dreboot_poweroff_term v1_dreboot_order v1_dreboot_nopetter v1_hang_d v1_crashnet"
+tests=" "$(echo $tests)" "
+order=
+for t in $long; do
+    [[ $tests == *" $t "* ]] && order+=" $t"
+done
+for t in $tests; do
+    [[ " $order " == *" $t "* ]] || order+=" $t"
+done
+tests=$order
 mkdir -p "$repo/bench/out"
 base=$(mktemp -d "$repo/bench/out/launcher.XXXXXX") || exit 1
 trap 'kill -9 $(in_root "$base") 2>/dev/null; pkill -9 -f "$base/" 2>/dev/null' EXIT
-mkdir -p "$base/results"
+mkdir -p "$base/results" "$base/bin"
+for f in "$bbdir"/*; do
+    case ${f##*/} in
+        sync | reboot | poweroff | halt) ;;
+        *) ln -s "$bbdir/busybox" "$base/bin/${f##*/}" ;;
+    esac
+done
+for f in sync reboot poweroff halt; do
+    printf '#!/bin/sh\necho "%s $*" 2> /dev/null >> "$FUNEOS_ROOT/ev/host"\nexit 0\n' "$f" > "$base/bin/$f"
+    chmod 755 "$base/bin/$f"
+done
+bbdir=$base/bin
 "$repo/build/fwstate.py" test-key --seed funeos-fw-test-1 --out "$base/fwtest.pem" || exit 1
+. "$repo/player/jobs.sh"
+running=0
 for t in $tests; do
     ("t_$t") > "$base/$t.log" 2>&1 &
+    if ((++running >= jobs * 4)); then
+        wait -n
+        ((running--))
+    fi
 done
 wait
 pass=0

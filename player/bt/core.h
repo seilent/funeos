@@ -25,6 +25,7 @@ constexpr int64_t kBtConnectWindowMs = 3000;
 constexpr int64_t kBtVolumeGapMs = 100;
 constexpr int64_t kBtVolumeSettleMs = 1000;
 constexpr int kBtSettleV = 8;
+constexpr int kBtPickupV = 13;
 constexpr int64_t kBtPositionMs = 1000;
 constexpr int64_t kBtDisconnectMs = 2500;
 constexpr int64_t kBtArtGateMs = 1000;
@@ -264,8 +265,8 @@ private:
     struct Write {
         uint32_t id = 0;
         int64_t at = -1000000;
-        int pending = -1, sent = -1, written = -1;
-        bool settle = false, arm = false, armed = false, retry = false, retried = false;
+        int pending = -1, sent = -1, written = -1, held = -1;
+        bool settle = false, arm = false, armed = false, retry = false, retried = false, picked = false;
         std::vector<uint8_t> last;
     };
 

@@ -2946,7 +2946,17 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
     w.last = v;
     if (settled)
         return;
-    if (now < window_end(c) && n > m_.volume) {
+    bool hold = false;
+    if (c.transport == "A2DP-source") {
+        hold = now < window_end(c) && n > m_.volume;
+    } else if (!w.picked) {
+        hold = std::abs(peak - to_v(m_.volume, m_.volume_cap)) > kBtPickupV;
+        if (hold && inside && peak == w.held)
+            return;
+        w.held = hold ? peak : -1;
+        w.picked = !hold;
+    }
+    if (hold) {
         w.pending = m_.volume;
         w.retry = false;
         write_volume(now);
@@ -2989,6 +2999,7 @@ void BtCore::write_volume(int64_t now)
         w.pending = -1;
         w.at = now;
         w.settle = true;
+        w.picked = false;
         w.arm = w.armed = !c.volume_ready;
         w.written = w.last.empty() ? -1 : (w.last[0] & 0x80) ? 0 : (int)(w.last[0] & 0x7f);
         w.id = set(kBluealsa, c.path, "org.bluealsa.PCM1", "Volume", BtArg::var(w.last));

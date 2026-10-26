@@ -84,6 +84,7 @@ struct EqRateRow {
     uint32_t rate;
     uint32_t count;
     int32_t preamp_q;
+    int16_t preamp_n;
     BiquadQ bq[kEqSetBands];
 };
 

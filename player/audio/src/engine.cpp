@@ -187,6 +187,7 @@ bool Engine::start(int rt_priority)
     lock_image();
     quit_ = false;
     mix_quit_ = false;
+    dop_trim_ = 0;
     if (mixer_) {
         if (fd::board::kDop)
             mixer_->set_dop(false);
@@ -717,10 +718,12 @@ void Engine::mixer_loop()
     int filter = -1;
     int dre = -1;
     int balance = 0;
+    int trim = 0;
+    auto w = [&](int v) { return v > 0 ? std::max(1, v - dop_trim_.load()) : 0; };
     auto prefs_moved = [&]() {
         int f = filter_want_.load();
         return (f >= 0 && f != filter) || (has_dre() && int(dre_want_.load()) != dre) ||
-               balance_want_.load() != balance;
+               balance_want_.load() != balance || dop_trim_.load() != trim;
     };
     auto dac_prefs = [&]() {
         int f = filter_want_.load();
@@ -736,11 +739,14 @@ void Engine::mixer_loop()
             mix_w_.worked();
         }
         int b = balance_want_.load();
-        if (b != balance) {
-            mixer_->set_balance(b);
+        int t = dop_trim_.load();
+        if (b != balance || t != trim) {
+            if (b != balance)
+                mixer_->set_balance(b);
             balance = b;
+            trim = t;
             if (last > 0)
-                mixer_->set_volume(last);
+                mixer_->set_volume(w(last));
             mix_w_.worked();
         }
     };
@@ -764,7 +770,7 @@ void Engine::mixer_loop()
                 g = 1.0 - g;
             int v = g > 0 ? std::max(0, top - int(std::lround(-40.0 * std::log10(g)))) : 0;
             if (v != last) {
-                mixer_->set_volume(v);
+                mixer_->set_volume(w(v));
                 last = v;
             }
             if (ms >= kFadeMs)
@@ -807,7 +813,7 @@ void Engine::mixer_loop()
             }
             gated = true;
         } else if (!gated) {
-            mixer_->set_volume(arg);
+            mixer_->set_volume(w(arg));
             last = arg;
         }
         mix_done_.store(mix_done_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
@@ -825,7 +831,7 @@ void Engine::mixer_loop()
             run(cmd);
         int v = mix_want_.load();
         if (!gated && v >= 0 && v != last) {
-            mixer_->set_volume(v);
+            mixer_->set_volume(w(v));
             last = v;
             mix_w_.worked();
         }

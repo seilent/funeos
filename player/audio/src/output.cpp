@@ -426,26 +426,44 @@ void Engine::output_loop()
         pos_seq_.store(s + 2, std::memory_order_release);
     };
 
+    auto pcm_row = [&](const EqSet* set, int out, uint32_t rate, int cls, uint32_t& cap) -> const EqRateRow* {
+        const EqRateRow* r = set && set->active ? eq_row(set, rate) : nullptr;
+        cap = 0;
+        if (!r)
+            return nullptr;
+        int i = 0;
+        while (i < kEqRates && kEqRateList[i] != rate)
+            i++;
+        int budget = i < kEqRates ? eq_budget_[out][i][cls] : 0;
+        if (int(r->count) <= budget)
+            return r;
+        r = eq_row(set, rate, true);
+        cap = 1;
+        if (!r || int(r->count) > budget) {
+            r = nullptr;
+            cap = 2;
+        }
+        cap |= rate << 2;
+        return r;
+    };
+    auto dop_trim = [&](const PcmFormat& f) {
+        if (!fd::board::kDop || !(f.pad & kDopFlag) || !sink_->dac())
+            return 0;
+        uint32_t k = f.rate / 176400, cap = 0;
+        const EqRateRow* r = pcm_row(eqs[int(EqOut::Dac)], int(EqOut::Dac), 352800, k == 4 ? 3 : int(k), cap);
+        return r ? std::min(kDopTrimMax, std::max(0, int(r->preamp_n))) : 0;
+    };
+    auto store_trim = [&](int t) {
+        if (dop_trim_.exchange(t) != t)
+            mix_w_.wake(WakePrefs);
+    };
     auto select_row = [&]() {
         int out = int(open && !sink_->dac() ? EqOut::Pipe : EqOut::Dac);
         eq = eqs[out];
-        row = (eq && eq->active && open && !dop) ? eq_row(eq, fmt.rate) : nullptr;
         uint32_t cap = 0;
-        if (row) {
-            int r = 0;
-            while (r < kEqRates && kEqRateList[r] != fmt.rate)
-                r++;
-            int budget = r < kEqRates ? eq_budget_[out][r][dsd_class(fmt)] : 0;
-            if (int(row->count) > budget) {
-                row = eq_row(eq, fmt.rate, true);
-                cap = 1;
-                if (!row || int(row->count) > budget) {
-                    row = nullptr;
-                    cap = 2;
-                }
-                cap |= fmt.rate << 2;
-            }
-        }
+        row = open && !dop ? pcm_row(eq, out, fmt.rate, dsd_class(fmt), cap) : nullptr;
+        if (open)
+            store_trim(dop_trim(fmt));
         eq_cap_.store(cap, std::memory_order_relaxed);
         if (row && row->count == 0 && row->preamp_q == (1 << kCoefFrac))
             row = nullptr;
@@ -925,6 +943,7 @@ void Engine::output_loop()
             return false;
         }
         mix_sync(MixPort, dop ? fd::board::kOutputPortDop : kOutputPort);
+        store_trim(dop_trim(f));
         mix_sync(MixFade, FadeHold);
         if (!silent_)
             mix_sync(MixMute, 0);

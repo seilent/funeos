@@ -37,8 +37,8 @@ Captured on the AP80.
 - The playing song's artists, album, genre and folders show in the accent
 - CUE sheets, a `.cue` in the folder or embedded in FLAC. An `.lrc` beside the image is cut to each track
 - FLAC, ALAC, MP3, AAC, Vorbis, Opus, WAV, AIFF, CAF, APE, DSF, DFF. Gapless.
-- DSD plays as DoP on the V1 and on the HiBy R1 with the `codec` set (up to DSD128 on the R1), or as PCM with EQ, at the PCM
-  level with overs limited. Settings > Output > DSD output
+- DSD plays as DoP on the V1 and on the HiBy R1 with the `codec` set (up to DSD128 on the R1, volume follows the EQ
+  preamp), or as PCM with EQ, at the PCM level with overs limited. Settings > Output > DSD output
 - Parametric EQ up to 10 bands
 - 10 band graphic EQ, automatic preamp. Settings > Effects > EQ > Mode
 - Correction EQ for the earphone, before the EQ, per output and per Bluetooth headset. Settings > Effects > Correction EQ

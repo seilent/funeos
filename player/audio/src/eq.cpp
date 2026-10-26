@@ -457,11 +457,13 @@ static bool build_rows(const EqProfile* p, EqRateRow* rows)
 {
     bool active = false;
     int32_t pre = p && p->preamp != 0 ? db_to_q(p->preamp) : 1 << kCoefFrac;
+    int16_t pre_n = p && p->preamp != 0 ? int16_t(lround(-2 * p->preamp)) : 0;
     for (int r = 0; r < kEqRates; r++) {
         EqRateRow& row = rows[r];
         row.rate = kEqRateList[r];
         row.count = 0;
         row.preamp_q = pre;
+        row.preamp_n = pre_n;
         if (!p)
             continue;
         for (int i = 0; i < kEqSetBands; i++) {

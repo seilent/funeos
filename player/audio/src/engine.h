@@ -26,6 +26,7 @@ namespace fa {
 
 constexpr int kSafeVolume = 120;
 constexpr int kMaxVolume = 255;
+constexpr int kDopTrimMax = 48;
 constexpr int kFullScaleHigh = 3;
 constexpr int kOutputPort = fd::board::kOutputPortPcm;
 
@@ -312,6 +313,7 @@ private:
     std::atomic<int> filter_want_{-1};
     std::atomic<bool> dre_want_{false};
     std::atomic<int> balance_want_{0};
+    std::atomic<int> dop_trim_{0};
     SpscQueue<int, 32> mix_q_;
     std::atomic<int> mix_last_{0};
     std::atomic<uint32_t> mix_req_{0};

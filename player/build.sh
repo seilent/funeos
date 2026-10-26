@@ -51,9 +51,10 @@ if [[ -n ${FUNEOS_SHOT_ONLY+x} ]]; then
 fi
 asan=${FUNEOS_ASAN:-0}
 tsan=${FUNEOS_TSAN:-0}
-testkey=${FUNEOS_SIG_TESTKEY:-0}
-[[ $testkey == 0 || $testkey == 1 ]] || { echo "build.sh: FUNEOS_SIG_TESTKEY $testkey, want 0 or 1" >&2; exit 2; }
 seq=$("$repo/build/sign/fwseq.sh" "$version")
+testkey=${FUNEOS_SIG_TESTKEY:-0} fwtest=0
+[[ -n ${FUNEOS_SIG_TESTKEY:-} || $board != a105 || $seq != 0 ]] || fwtest=1
+[[ $testkey == 0 || $testkey == 1 ]] || { echo "build.sh: FUNEOS_SIG_TESTKEY $testkey, want 0 or 1" >&2; exit 2; }
 [[ $testkey == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
     { echo "build.sh: FUNEOS_SIG_TESTKEY=1 with the release version $version" >&2; exit 2; }
 [[ $asan == 0 || $asan == 1 ]] || { echo "build.sh: FUNEOS_ASAN $asan, want 0 or 1" >&2; exit 2; }
@@ -562,11 +563,12 @@ compile() {
     fi
     local skey=()
     [[ $testkey == 1 ]] && skey=(-DFD_SIG_TESTKEY)
+    [[ $testkey == 0 && $fwtest == 1 ]] && skey=(-DFD_SIG_FWTEST)
     pool object "$dir/obj/sig0_sig.cpp.o" "$cxx" "${flags[@]}" "${sflags[@]}" -I"$out/sig" -DFD_NET_TEST=0 -DFUNEOS_SEQ="$seq" "${skey[@]}" \
         "$@" -c "$here/sig/sig.cpp"
     for s in sig/sig.cpp tests/sig_test.cpp; do
         pool object "$dir/obj/sig1_${s//\//_}.o" "$cxx" "${flags[@]}" "${sflags[@]}" -I"$out/sig" -DFD_NET_TEST=1 \
-            -DFUNEOS_SEQ=0 -DFD_SIG_TESTKEY -DFD_TEST_FW_TRUSTED=$((testkey)) "$@" -c "$here/$s"
+            -DFUNEOS_SEQ=0 -DFD_SIG_TESTKEY -DFD_TEST_FW_TRUSTED=$((testkey || fwtest)) "$@" -c "$here/$s"
     done
     local sobj0=("$dir/obj/sig0_sig.cpp.o") sobj1=("$dir/obj/sig1_sig_sig.cpp.o")
     nobj+=("${sobj0[@]}" "${mobj0[@]}")
@@ -668,7 +670,11 @@ compile() {
     pool binary "$dir/funeos-wdt" "$cxx" "$@" "$ob/tools_wdt.cpp.o"
     drain
     if [[ $testkey == 0 && -z ${link_only+x} ]]; then
-        python3 "$here/sig/keys.py" --absent "$repo/build/sign" "$dir/funeos" "$dir/funeos-fwsig"
+        if [[ $fwtest == 1 ]]; then
+            python3 "$here/sig/keys.py" --present-fw "$repo/build/sign" "$dir/funeos" "$dir/funeos-fwsig"
+        else
+            python3 "$here/sig/keys.py" --absent "$repo/build/sign" "$dir/funeos" "$dir/funeos-fwsig"
+        fi
         [[ $dir == "$host" ]] && python3 "$here/sig/keys.py" --absent "$repo/build/sign" "$dir/funeos-fwsig-test" 2> /dev/null &&
             { echo "build.sh: $dir/funeos-fwsig-test carries no test key" >&2; return 1; }
     fi

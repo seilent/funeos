@@ -65,12 +65,27 @@ def absent(root, bins):
                 sys.exit(3)
 
 
+def present_fw(root, bins):
+    points = load(os.path.join(root, "fw-keys", "test"))
+    if not points:
+        fail("no firmware test keys to look for")
+    for b in bins:
+        with open(b, "rb") as f:
+            data = f.read()
+        for kid, point in points:
+            if point not in data:
+                fail(f"{b} lacks the firmware test key {kid}")
+
+
 def main():
     if len(sys.argv) >= 3 and sys.argv[1] == "--absent":
         absent(sys.argv[2], sys.argv[3:])
         return
+    if len(sys.argv) >= 3 and sys.argv[1] == "--present-fw":
+        present_fw(sys.argv[2], sys.argv[3:])
+        return
     if len(sys.argv) != 3:
-        fail("usage: keys.py BUILD_DIR OUT | keys.py --absent BUILD_DIR BIN...")
+        fail("usage: keys.py BUILD_DIR OUT | keys.py --absent|--present-fw BUILD_DIR BIN...")
     root, dst = sys.argv[1], sys.argv[2]
     seen = {}
     lines = ["#pragma once", ""]
@@ -86,7 +101,7 @@ def main():
                 seen[kid] = path
             name = var + ("Test" if test else "")
             if test:
-                lines.append("#ifdef FD_SIG_TESTKEY")
+                lines.append("#if defined(FD_SIG_TESTKEY) || defined(FD_SIG_FWTEST)" if sub == "fw-keys" else "#ifdef FD_SIG_TESTKEY")
             lines.append(f"constexpr std::array<Key, {len(keys)}> {name}{{{{")
             lines += entries(keys)
             lines.append("}};")

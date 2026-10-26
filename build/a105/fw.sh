@@ -44,6 +44,7 @@ usage() {
     cat >&2 <<EOF
 usage: build/a105/fw.sh rootfs
        build/a105/fw.sh pack
+       build/a105/fw.sh upt
        build/a105/fw.sh verify
        build/a105/fw.sh all
 Kernel: \$FUNEOS_A105_KERNEL (default the dir in kernel/boards/a105/kernel.txt), every file checked against that
@@ -52,8 +53,10 @@ table. Scratch: \$FUNEOS_A105_SCRATCH (default \$FUNEOS_WORK/a105-fw). Output: \
 out/a105-bringup. Stock 4.06
 images for the verify comparisons: \$FUNEOS_A105_STOCK (default work/nw-a105/ota/img000). slot-b/boot_b.img is
 the unit's slot b boot image with the recovery ramdisk in place of its own, kept out of md5.txt (its own
-slot-b/md5.txt): \$FUNEOS_A105_BOOTB (default work/nw-a105/root/ap/apatch-boot-r2.img, the APatch r2 image; the stock
-4.06 boot_b backup only with \$FUNEOS_A105_BOOTB_STOCK=1).
+slot-b/md5.txt): \$FUNEOS_A105_BOOTB (default work/nw-a105/root/ap/apatch-boot-r2.img, the APatch r2 image; the APatch
+r1 boot_b backup only with \$FUNEOS_A105_BOOTB_STOCK=1). upt writes \$FUNEOS_WORK/out/a105.upt (a105-bringup.upt
+for a bring up build) from the packed system, dtbo, vbmeta and boot images; a seq 0 build signs it with the test key
+into a105.upt.sig, a release build is signed by fw-sign.sh.
 EOF
     exit 2
 }
@@ -63,6 +66,7 @@ kv() {
 }
 
 release=$(kv release)
+upt=$work/out/a105$sfx.upt
 
 kernel_check() {
     local p want have
@@ -213,9 +217,11 @@ cmd_ramdisk() {
         link "$p" "$(echo "$p" | sed 's|[^/]*/|../|g; s|[^/]*$||')bin/busybox"
     done < "$bb/busybox.links"
     add 755 "$o/a64/funeos" usr/bin/funeos player
+    add 755 "$o/a64/funeos-abrefill" usr/bin/funeos-abrefill player
     add 755 "$adbd/a64/adbd" usr/bin/adbd adbd
     add 755 "$repo/build/a105/rootfs/sbin/usb_adb_enable.sh" sbin/usb_adb_enable.sh a105
     add 755 "$repo/build/a105/rootfs/etc/init.d/S05adb" etc/init.d/S05adb a105
+    add 644 "$o/seq" etc/funeos/seq player
     for f in "${fonts[@]}"; do
         add 644 "$f" "usr/share/funeos/fonts/${f##*/}" player
     done
@@ -417,7 +423,8 @@ init = want.get("init")
 assert init and init[0] == "f" and init[1] == 0o755 and got["init"][1].startswith(b"#!/bin/sh\n"), "no /init script"
 assert want.get("bin/sh") == ("l", 0o777, "../bin/busybox"), "/bin/sh is not busybox"
 assert want.get("dev/console") == ("c", 0o600, "5:1"), "no /dev/console"
-assert want.get("usr/bin/funeos", ("",))[0] == "f" and elf >= 3, "no /usr/bin/funeos, busybox or adbd"
+assert want.get("usr/bin/funeos", ("",))[0] == "f" and want.get("usr/bin/funeos-abrefill", ("",))[0] == "f" and elf >= 4, "no /usr/bin/funeos, funeos-abrefill, busybox or adbd"
+assert want.get("etc/funeos/seq", ("",))[0] == "f" and got["etc/funeos/seq"][1].strip().isdigit(), "no etc/funeos/seq"
 assert want.get("usr/bin/adbd", ("",))[0] == "f" and want.get("etc/init.d/S05adb", ("",))[0] == "f", "no adbd or S05adb"
 assert want.get("sbin/usb_adb_enable.sh", ("",))[0] == "f", "no usb_adb_enable.sh"
 lic = [f for f in sorted(os.listdir(adbd_lic)) if f.endswith(".txt")]
@@ -460,10 +467,145 @@ print(f"fw-a105: boot_b.img header, kernel, cmdline and the bytes after the sect
 EOF
 }
 
+release_keys() {
+    local m s bins
+    for m in "$dir/a105.files" "$dir/ramdisk.files" "$dir/ramdisk-b.files"; do
+        [[ -f $m ]] || die "no $m, run build/a105/fw.sh all"
+        s=$(awk '$1 == "./etc/funeos/seq" && $2 == "f" {print $5}' "$m")
+        [[ -n $s && -f $s ]] || die "${m##*/}: no etc/funeos/seq"
+        [[ $(cat "$s") == 0 ]] && continue
+        compgen -G "$repo/build/sign/fw-keys/*.pub" > /dev/null || die "release seq $(cat "$s") with no build/sign/fw-keys key"
+        mapfile -t bins < <(awk '$1 ~ /^\.\/usr\/bin\/funeos/ && $2 == "f" {print $5}' "$m")
+        ((${#bins[@]})) || die "${m##*/}: no usr/bin/funeos binaries"
+        python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "${bins[@]}" ||
+            die "${m##*/}: release seq $(cat "$s") with a test key in a binary"
+    done
+}
+
+test_keys() {
+    local m s bins
+    for m in "$dir/a105.files" "$dir/ramdisk.files" "$dir/ramdisk-b.files"; do
+        [[ -f $m ]] || die "no $m, run build/a105/fw.sh all"
+        s=$(awk '$1 == "./etc/funeos/seq" && $2 == "f" {print $5}' "$m")
+        [[ -n $s && -f $s && $(cat "$s") == 0 ]] || continue
+        mapfile -t bins < <(awk '$1 ~ /^\.\/usr\/bin\/funeos(-fwsig|-abrefill)?$/ && $2 == "f" {print $5}' "$m")
+        ((${#bins[@]})) || die "${m##*/}: no funeos, funeos-fwsig or funeos-abrefill"
+        python3 "$repo/player/sig/keys.py" --present-fw "$repo/build/sign" "${bins[@]}" ||
+            die "${m##*/}: seq 0 with a binary that does not trust the test key, its own a105.upt would be refused"
+    done
+}
+
+self_check() {
+    local f=$o/host/funeos-fwsig rc=0
+    [[ $(cat "$o/seq") == 0 ]] || return 0
+    [[ -x $f ]] || die "no $f, run BOARD=a105 player/build.sh host"
+    python3 "$repo/player/sig/keys.py" --present-fw "$repo/build/sign" "$f" ||
+        die "$f does not trust the test key, it is not built like the device binaries"
+    "$f" "$upt" "$upt.sig" 0 > /dev/null || rc=$?
+    ((rc == 0)) || die "$f refuses ${upt##*/} with rc $rc, the unit would refuse it too"
+    echo "fw-a105: ${upt##*/} accepted by the host funeos-fwsig built with the device flags"
+}
+
+cmd_upt() {
+    local p seq ver sha md5 note
+    for p in system boot dtbo vbmeta; do
+        [[ -f $out/$p.img ]] || die "no $out/$p.img, run build/a105/fw.sh pack"
+    done
+    release_keys
+    test_keys
+    seq=$(cat "$o/seq")
+    python3 - "$upt.tmp" "$seq" "$release" "$out/system.img" "$out/dtbo.img" "$out/vbmeta.img" "$out/boot.img" <<'EOF' || die "container not written"
+import hashlib, struct, sys, zlib
+dst, seq, release, *imgs = sys.argv[1:]
+names = ["system", "dtbo", "vbmeta", "boot"]
+head = bytearray(4096)
+head[0:8] = b"FNA105U1"
+struct.pack_into("<IIQ", head, 8, 1, len(names), int(seq))
+r = release.encode()
+assert 0 < len(r) <= 64, f"release {release}"
+head[280:280 + len(r)] = r
+at, body = 4096, []
+for i, (n, p) in enumerate(zip(names, imgs)):
+    d = open(p, "rb").read()
+    struct.pack_into("<16sQQ32s", head, 24 + 64 * i, n.encode(), at, len(d), hashlib.sha256(d).digest())
+    body.append(d + bytes(-len(d) % 4096))
+    at += len(body[-1])
+assert at <= 256 << 20, f"{at} bytes, above 256 MiB"
+struct.pack_into("<I", head, 4092, zlib.crc32(bytes(head[:4092])))
+with open(dst, "wb") as f:
+    f.write(head)
+    for b in body:
+        f.write(b)
+EOF
+    mv "$upt.tmp" "$upt"
+    rm -f "$upt.sig"
+    note=
+    if [[ $seq == 0 ]]; then
+        note=", test signed"
+        ver=
+        [[ -f $repo/.funeos-release ]] && ver=$(awk '$1 == "version" {print $2}' "$repo/.funeos-release")
+        python3 "$repo/build/sign/fwstate.py" test-key --seed funeos-fw-test-1 --out "$dir/fw-test.pem"
+        python3 "$repo/build/sign/fwstate.py" sign --key "$dir/fw-test.pem" --board a105 --version "${ver:-dev}" --seq 0 \
+            --image "$upt" --out "$upt.sig" > /dev/null
+        self_check
+    fi
+    sha=$(sha256sum < "$upt" | cut -c1-64)
+    md5=$(md5sum < "$upt" | cut -c1-32)
+    sed -i '/^upt /d' "$out/build.txt"
+    echo "upt ${upt##*/} sha256 $sha md5 $md5" >> "$out/build.txt"
+    echo "fw-a105: $upt $(stat -c %s "$upt") bytes, seq $seq, sha256 $sha$note"
+}
+
+upt_check() {
+    python3 - "$upt" "$out/build.txt" "$(cat "$o/seq")" "$release" "$out" <<'EOF' || die "${upt##*/} check failed"
+import hashlib, os, struct, sys, zlib
+upt, build, seq, release, out = sys.argv[1:6]
+seq = int(seq)
+name = os.path.basename(upt)
+d = open(upt, "rb").read()
+h = d[:4096]
+assert len(h) == 4096 and h[:8] == b"FNA105U1", "magic"
+ver, count, s = struct.unpack_from("<IIQ", h, 8)
+assert ver == 1 and count == 4, f"version {ver}, entry count {count}"
+assert struct.unpack_from("<I", h, 4092)[0] == zlib.crc32(h[:4092]), "header crc"
+assert s == seq, f"seq {s}, the build has {seq}"
+assert h[280:344].rstrip(b"\0").decode() == release, f"release {h[280:344]}"
+assert not h[344:4092].strip(b"\0"), "reserved header bytes set"
+at = 4096
+for i, n in enumerate(["system", "dtbo", "vbmeta", "boot"]):
+    e, off, size, sha = struct.unpack_from("<16sQQ32s", h, 24 + 64 * i)
+    assert e.rstrip(b"\0").decode() == n, f"entry {i} is {e}, want {n}"
+    img = open(os.path.join(out, n + ".img"), "rb").read()
+    assert off == at and size == len(img) and d[off:off + size] == img and sha == hashlib.sha256(img).digest(), \
+        f"entry {n} differs from {n}.img"
+    at += -(-size // 4096) * 4096
+assert len(d) == at, f"{len(d)} bytes, the entries end at {at}"
+sha, md5 = hashlib.sha256(d).hexdigest(), hashlib.md5(d).hexdigest()
+lines = [l.split() for l in open(build)]
+assert ["upt", name, "sha256", sha, "md5", md5] in lines, f"build.txt has no {name} line for these bytes"
+sig = ""
+if os.path.exists(upt + ".sig"):
+    b = open(upt + ".sig", "rb").read()
+    assert b[:8] == b"FNFWSIG1", "statement magic"
+    at = 16
+    board = b[at + 1:at + 1 + b[at]].decode()
+    at += 1 + b[at]
+    version = b[at + 1:at + 1 + b[at]].decode()
+    at += 1 + b[at]
+    sseq, ssize = struct.unpack_from("<IQ", b, at)
+    assert board == "a105" and sseq == seq and ssize == len(d) and b[at + 12:at + 44] == bytes.fromhex(sha), \
+        f"{name}.sig is for board {board} seq {sseq} size {ssize}, not these bytes"
+    sig = f", {name}.sig key {b[8:16].hex()} version {version}"
+assert seq != 0 or sig, f"seq 0 with no {name}.sig"
+print(f"fw-a105: {name} container v1, seq {seq}, release {release}, system dtbo vbmeta boot equal to the packed images, {len(d)} bytes, sha256 {sha}{sig}")
+EOF
+}
+
 cmd_verify() {
     local t=$dir/verify bad p mode from src want n
     kernel_check
     inputs
+    release_keys
     [[ -f $outb/boot_b.img && -f $outb/md5.txt ]] || die "no $outb/boot_b.img, run build/a105/fw.sh all"
     (cd "$outb" && md5sum -c --quiet md5.txt) || die "slot-b/md5.txt does not match slot-b/boot_b.img"
     [[ $(awk '{print $2}' "$out/md5.txt") != *boot_b* ]] || die "md5.txt lists boot_b.img"
@@ -606,6 +748,9 @@ EOF
     "$repo/build/lib/adbdcheck.sh" "$t/rn/usr/bin/adbd"
     [[ $(cat "$t/rn/lib/modules/$release/modules.dep") == wlan.ko: ]] || die "modules.dep is not wlan.ko alone"
     (cd "$out" && md5sum -c --quiet md5.txt) || die "md5.txt does not match the images"
+    test_keys
+    upt_check
+    self_check
     echo "fw-a105: verify ok, kernel $(kv rev) $release"
     sed 's/^/fw-a105:   /' "$out/md5.txt"
     sed 's|  |  slot-b/|; s/^/fw-a105:   /' "$outb/md5.txt"
@@ -614,10 +759,15 @@ EOF
 case ${1:-} in
     rootfs) cmd_rootfs ;;
     pack) cmd_pack ;;
+    upt)
+        inputs
+        cmd_upt
+        ;;
     verify) cmd_verify ;;
     all)
         cmd_rootfs
         cmd_pack
+        cmd_upt
         cmd_verify
         ;;
     *) usage ;;

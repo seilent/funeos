@@ -38,6 +38,9 @@ Table test_table(Purpose p)
     case Purpose::Firmware:
         return {kFwKeysTest.data(), kFwKeysTest.size()};
     }
+#elif defined(FD_SIG_FWTEST)
+    if (p == Purpose::Firmware)
+        return {kFwKeysTest.data(), kFwKeysTest.size()};
 #else
     (void)p;
 #endif

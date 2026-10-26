@@ -28,6 +28,7 @@ public:
         return false;
     }
     virtual void keep_playing() = 0;
+    virtual void usb_audio_answer() {}
     virtual bool leave_storage(UsbLeave why) = 0;
     virtual UsbMode usb_row() const = 0;
     virtual bool dock_file() const = 0;
@@ -72,6 +73,7 @@ public:
     bool usb_storage(bool from_dialog) override { return s_.usb_storage(from_dialog); }
     bool usb_mtp(bool from_dialog) override { return s_.usb_mtp(from_dialog); }
     void keep_playing() override { s_.keep_playing(); }
+    void usb_audio_answer() override { s_.usb_audio_answer(); }
     bool leave_storage(UsbLeave why) override { return s_.leave_storage(why); }
     UsbMode usb_row() const override { return s_.usb_row(); }
     bool dock_file() const override { return s_.usb_dock_file(); }

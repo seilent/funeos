@@ -61,7 +61,7 @@ struct Prefs {
     NavOrder nav_order = NavOrder::BackLeft;
     NavButton nav_button = NavButton::Play;
     PlayThrough play_through = PlayThrough::Off;
-    UsbMode usb_mode = UsbMode::Storage;
+    UsbMode usb_mode = UsbMode::Prompt;
     bool usb_feedback = true;
     UsbOutput usb_output = UsbOutput::Headphones;
     std::string eq[2] = {"off", "off"};

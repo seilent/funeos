@@ -392,7 +392,7 @@ struct ShotSys : SysLink {
     bool usb_storage(bool) override { return true; }
     void keep_playing() override {}
     bool leave_storage(UsbLeave) override { return true; }
-    UsbMode usb_row() const override { return UsbMode::Storage; }
+    UsbMode usb_row() const override { return UsbMode::Prompt; }
     bool dock_file() const override { return false; }
     bool set_usb_mode(UsbMode) override { return true; }
     void set_usb_feedback(bool) override {}
@@ -3897,6 +3897,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         at += 600;
         key(at, Ev::KnobCw);
         key(at + 20, Ev::KnobCw);
+        if (board::kUsbCleared)
+            key(at + 40, Ev::KnobCw);
         key(at + 200, Ev::KnobSelect);
         at += 1800;
         if (how == "host" && state == "guard") {
@@ -4534,11 +4536,6 @@ int main(int argc, char** argv)
         sys->start(now_ns() / 1000000);
         sys->set_usb_mode(prefs.get().usb_mode, false);
         sys->set_usb_feedback(prefs.get().usb_feedback);
-        if (!sys->usb_armed() && prefs.get().usb_mode != sys->usb_row()) {
-            Prefs pp = prefs.get();
-            pp.usb_mode = sys->usb_row();
-            prefs.set(pp, now_ns() / 1000000);
-        }
     }
 
     int64_t t0 = now_ns();

@@ -2482,6 +2482,10 @@ void App::dialog_accept(int64_t now)
     } else if (item == "mtp") {
         if (sys_)
             sys_->usb_mtp(dialog_ == DialogKind::Usb);
+    } else if (item == "usb audio") {
+        kbd_.close();
+        if (usb_mode_to(UsbMode::Audio, now) && sys_)
+            sys_->usb_audio_answer();
     } else if (item == "update firmware") {
         if (sys_ && sys_->update_run()) {
             upd_confirmed_ = true;
@@ -2998,7 +3002,7 @@ bool App::usb_mode_to(UsbMode m, int64_t now)
             sys_->set_usb_mode(m);
         return true;
     }
-    if (sys_ && m != UsbMode::Storage && sys_->exported())
+    if (sys_ && m != UsbMode::Storage && m != UsbMode::Prompt && sys_->exported())
         return open_leave(UsbLeave::Dock, now);
     if (sys_ && !sys_->set_usb_mode(m))
         return true;
@@ -3007,6 +3011,8 @@ bool App::usb_mode_to(UsbMode m, int64_t now)
     settings_.set_prefs(p, now);
     return true;
 }
+
+bool App::usb_audio_refused() const { return !usb_dac_on() && in_stack(PageId::Bt) && exit_gated(PageId::Bt); }
 
 bool App::usb_dac_scope() const
 {
@@ -8825,9 +8831,12 @@ void App::frame(int64_t now, Presenter& p)
     usb_dac_take(now);
     if (usb_pending_ && slot_free() && page_settled()) {
         usb_pending_ = false;
-        std::vector<std::string> items = {"usb storage", "keep playing"};
+        std::vector<std::string> items = {"usb storage"};
         if (board::kMtp)
-            items.insert(items.begin() + 1, "mtp");
+            items.push_back("mtp");
+        if (!usb_audio_refused())
+            items.push_back("usb audio");
+        items.push_back("keep playing");
         open_dialog(DialogKind::Usb, "usb", items, player_ && player_->playing() ? (int)items.size() - 1 : 0, now);
     }
     if (row_return_.kind && over_ == Over::None && !kbd_.active() && page_settled()) {

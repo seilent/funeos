@@ -359,7 +359,7 @@ bool Sys::usb_mtp(bool from_dialog)
 bool Sys::set_usb_mode(UsbMode m, bool user)
 {
     next_ = 0;
-    bool ok = usb_.set_row(m, user);
+    bool ok = m == UsbMode::Prompt ? usb_.set_row(UsbMode::Storage, user, true) : usb_.set_row(m, user);
     collect();
     return ok;
 }

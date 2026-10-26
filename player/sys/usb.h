@@ -1,18 +1,27 @@
 #pragma once
 #include <deque>
 #include <string>
+#include <vector>
 
+#include "../board/board.h"
 #include "mtp.h"
 #include "sd.h"
 
 namespace fd {
 
-enum class UsbMode { Storage, Dock, Audio, Mtp };
-constexpr int kUsbModeCount = 4;
+enum class UsbMode { Storage, Dock, Audio, Mtp, Prompt };
+
+inline std::vector<UsbMode> usb_picks()
+{
+    std::vector<UsbMode> v = {UsbMode::Prompt, UsbMode::Storage, UsbMode::Dock, UsbMode::Audio};
+    if (board::kMtp)
+        v.push_back(UsbMode::Mtp);
+    return v;
+}
 enum class UsbLeave { Manual, Dock, PowerOff, Other, Audio };
 
 struct UsbPaths {
-    std::string gadget, udc, online, session, dock, armed, start_ok, feedback;
+    std::string gadget, udc, online, session, dock, start_ok, feedback;
     static UsbPaths at(const std::string& root, const std::string& run_dir, const std::string& dev_dir);
 };
 
@@ -33,13 +42,14 @@ public:
     bool configured() const { return state_ == "CONFIGURED"; }
     UsbMode mode() const { return dock_file_ ? UsbMode::Dock : row_; }
     UsbMode row() const { return row_; }
+    UsbMode pick() const { return row_ == UsbMode::Storage && ask_ ? UsbMode::Prompt : row_; }
     bool dock_file() const { return dock_file_; }
-    bool set_row(UsbMode m, bool user = true);
-    bool armed() const { return armed_; }
+    bool set_row(UsbMode m, bool user = true, bool ask = false);
     bool offered() const;
     bool dialog() const { return dialog_; }
     std::string answer() const;
     void keep_playing();
+    void audio_answer();
     bool storage(bool from_dialog);
     bool leave(UsbLeave why);
     bool take(UsbEvent& e);
@@ -74,8 +84,8 @@ private:
     SdMachine& sd_;
     SysOps& ops_;
     Mtp* mtp_;
-    bool armed_;
     UsbMode row_;
+    bool ask_ = true;
     std::string state_;
     int gone_ = 0;
     bool dialog_ = false, dock_file_ = false, unplug_error_ = false, failed_ = false, row_set_ = false;

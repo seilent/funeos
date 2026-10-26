@@ -103,12 +103,13 @@ public:
     bool usb_offered() const { return usb_.offered(); }
     bool usb_dialog() const { return usb_.dialog(); }
     UsbMode usb_mode() const { return usb_.mode(); }
-    UsbMode usb_row() const { return usb_.row(); }
+    UsbMode usb_row() const { return usb_.pick(); }
     bool usb_audio() const { return usb_.audio_up(); }
     bool usb_failed() const { return usb_.failed(); }
     void set_usb_feedback(bool on) { usb_.set_feedback(on); }
     bool usb_dock_file() const { return usb_.dock_file(); }
     void keep_playing() { usb_.keep_playing(); }
+    void usb_audio_answer() { usb_.audio_answer(); }
     bool usb_storage(bool from_dialog);
     bool usb_mtp(bool from_dialog);
     bool usb_mtp_up() const { return usb_.mtp_up(); }
@@ -116,7 +117,6 @@ public:
     void mtp_off(int64_t bound_ms) { mtp_.off(bound_ms); }
     void mtp_quit(int64_t bound_ms) { usb_.mtp_quit(bound_ms); }
     bool set_usb_mode(UsbMode m, bool user = true);
-    bool usb_armed() const { return usb_.armed(); }
     bool needs_confirm() const { return sd_.state() == SdState::Exported; }
     bool leave_storage(UsbLeave why);
     void retry()

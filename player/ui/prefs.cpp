@@ -16,7 +16,7 @@ namespace fd {
 namespace {
 
 const char* kOutputs[] = {"auto", "headphones", "bluetooth"};
-const char* kUsbModes[] = {"storage", "dock", "audio", "mtp"};
+const char* kUsbModes[] = {"storage", "dock", "audio", "mtp", "prompt"};
 const char* kCodecs[] = {"auto", "ldac", "aptx", "aac", "sbc"};
 const char* kOffKeys[] = {"all", "play", "none"};
 const char* kClocks[] = {"24h", "12h", "off"};
@@ -225,6 +225,7 @@ std::string prefs_text(const Prefs& p)
     kv("resume", kResumes[(int)p.resume]);
     kv("autoNowPlaying", p.auto_np ? "on" : "off");
     kv("usbMode", kUsbModes[(int)p.usb_mode]);
+    kv("usbPromptDefault", "on");
     if (board::kUacFeedback) {
         kv("usbFeedback", p.usb_feedback ? "on" : "off");
         kv("usbOutput", p.usb_output == UsbOutput::Bluetooth ? "bluetooth" : "headphones");
@@ -310,7 +311,7 @@ std::map<std::string, std::string> ini_map(const std::string& text)
 Prefs parse_prefs(const std::string& text)
 {
     Prefs p;
-    bool steps = false, has_max = false, has_power = false, lyrics_default = false;
+    bool steps = false, has_max = false, has_power = false, lyrics_default = false, prompt_default = false;
     int max_in = 0, power_in = 0;
     size_t at = 0;
     while (at < text.size()) {
@@ -458,7 +459,7 @@ Prefs parse_prefs(const std::string& text)
                 if (v == kResumes[i])
                     p.resume = (Resume)i;
         } else if (k == "usbMode") {
-            for (UsbMode m : {UsbMode::Storage, UsbMode::Dock, UsbMode::Mtp})
+            for (UsbMode m : {UsbMode::Prompt, UsbMode::Storage, UsbMode::Dock, UsbMode::Mtp})
                 if (v == kUsbModes[(int)m] && (m != UsbMode::Mtp || board::kMtp))
                     p.usb_mode = m;
         } else if (k == "usbFeedback") {
@@ -471,6 +472,8 @@ Prefs parse_prefs(const std::string& text)
             steps = v == "steps";
         } else if (k == "saverLyricsDefault") {
             lyrics_default = v == "on";
+        } else if (k == "usbPromptDefault") {
+            prompt_default = v == "on";
         } else if (!parse_int(v, n)) {
             continue;
         } else if (k == "volumeStep") {
@@ -512,6 +515,8 @@ Prefs parse_prefs(const std::string& text)
     };
     if (!lyrics_default)
         p.saver_lyrics = true;
+    if (!prompt_default && (p.usb_mode == UsbMode::Storage || p.usb_mode == UsbMode::Dock))
+        p.usb_mode = UsbMode::Prompt;
     if (has_max)
         p.max_volume = volume_in(tok::settings_maxVolumeSteps, max_in);
     if (has_power)

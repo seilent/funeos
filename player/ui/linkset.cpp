@@ -20,7 +20,7 @@ using K = SettingsPage::Key;
 
 const char* kLinkPivots[] = {"output", "library", "display", "power", "system", "bluetooth"};
 constexpr int kBluetoothPivot = 5;
-const char* kUsbWords[] = {"storage", "dock", "audio", "mtp"};
+const char* kUsbWords[] = {"storage", "dock", "audio", "mtp", "prompt"};
 const uint8_t kBandTypes[] = {proto::val::BAND_TYPE::off, proto::val::BAND_TYPE::peak, proto::val::BAND_TYPE::lowShelf,
                               proto::val::BAND_TYPE::highShelf};
 
@@ -296,14 +296,14 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now)
             return proto::err::refused;
         std::string v = b.str("value");
         int m = -1;
-        for (int i = 0; i < (board::kMtp ? kUsbModeCount : kUsbModeCount - 1); i++)
-            if (v == kUsbWords[i])
-                m = i;
+        for (UsbMode u : usb_picks())
+            if (v == kUsbWords[(int)u])
+                m = (int)u;
         if (m < 0)
             return proto::err::badValue;
         if (sys_ && sys_->dock_file())
             return proto::err::refused;
-        if ((UsbMode)m == UsbMode::Audio && !usb_dac_on() && in_stack(PageId::Bt) && exit_gated(PageId::Bt))
+        if ((UsbMode)m == UsbMode::Audio && usb_audio_refused())
             return proto::err::refused;
         if (!usb_mode_to((UsbMode)m, now))
             return proto::err::refused;

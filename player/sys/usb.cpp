@@ -50,7 +50,6 @@ UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const
     p.online = root + "/sys/class/power_supply/usb/online";
     p.session = run_dir + "/funeos.usb";
     p.dock = dev_dir + "/dock";
-    p.armed = dev_dir + "/usbswitch";
     p.start_ok = root + "/tmp/start.ok";
     p.feedback = root + "/sys/class/uac_sa/uac_sa/dynamic_feedback";
     return p;
@@ -58,8 +57,7 @@ UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const
 
 Usb::Usb(const UsbPaths& p, SdMachine& sd, SysOps& ops, Mtp* mtp)
     : p_(p), sd_(sd), ops_(ops), mtp_(board::kMtp && board::kUsbCleared ? mtp : nullptr),
-      armed_(board::kUsbCleared && (board::kGadget == board::Gadget::AndroidUsb || exists(p.armed))),
-      row_(armed_ ? UsbMode::Storage : UsbMode::Dock)
+      row_(board::kUsbCleared ? UsbMode::Storage : UsbMode::Dock)
 {
 }
 
@@ -169,8 +167,12 @@ void Usb::poll()
         }
     }
     if (names_done() && offered() && !dialog_ && answer().empty()) {
-        dialog_ = true;
-        ev_.push_back({UsbEvent::Dialog});
+        if (ask_) {
+            dialog_ = true;
+            ev_.push_back({UsbEvent::Dialog});
+        } else {
+            storage(false);
+        }
     }
     mtp_step();
     apply();
@@ -385,6 +387,12 @@ void Usb::keep_playing()
     write_atomic(p_.session, "keep\n", 5);
 }
 
+void Usb::audio_answer()
+{
+    dialog_ = false;
+    write_atomic(p_.session, "audio\n", 6);
+}
+
 bool Usb::storage(bool from_dialog)
 {
     if (!board::kUsbCleared)
@@ -406,18 +414,18 @@ bool Usb::storage(bool from_dialog)
     return sd_.export_card();
 }
 
-bool Usb::set_row(UsbMode m, bool user)
+bool Usb::set_row(UsbMode m, bool user, bool ask)
 {
     if (m != UsbMode::Storage && sd_.state() == SdState::Exported)
         return false;
-    armed_ = board::kUsbCleared && (armed_ || user || exists(p_.armed));
     if (user) {
         tries_ = 0;
         mtp_blocked_ = false;
         mtp_tries_ = 0;
     }
     failed_ = false;
-    row_ = armed_ ? m : UsbMode::Dock;
+    row_ = board::kUsbCleared ? m : UsbMode::Dock;
+    ask_ = ask;
     row_set_ = true;
     if (row_ != UsbMode::Storage)
         sd_.cancel();

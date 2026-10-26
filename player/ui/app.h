@@ -654,6 +654,7 @@ private:
     void apply_prefs(const Prefs& p, int64_t now);
     void player_prefs(const Prefs& p);
     bool usb_mode_to(UsbMode m, int64_t now);
+    bool usb_audio_refused() const;
     bool enter_usb_dac(int64_t now);
     void usb_dac_take(int64_t now);
     void leave_usb_dac(int64_t now);

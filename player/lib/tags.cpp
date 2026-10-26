@@ -1165,46 +1165,81 @@ struct Mp4 {
         }
     }
 
+    struct Stream {
+        uint32_t rate = 0;
+        uint8_t depth = 0, channels = 0;
+    };
+
     void stsd(uint64_t body, uint64_t end)
     {
         uint64_t b, next;
         char ty[5];
-        if (atom(body + 8, end, b, next, ty) && (strcmp(ty, "mp4a") == 0 || strcmp(ty, "alac") == 0) &&
-            next - b >= 28) {
-            if (t.codec == Codec::None)
-                t.codec = strcmp(ty, "alac") == 0 ? Codec::Alac : Codec::Aac;
-            uint8_t e[28];
-            if (r.get(b, e, 28)) {
-                if (!t.depth)
-                    t.depth = (uint8_t)be16(e + 18);
-                if (!t.rate)
-                    t.rate = be32(e + 24) >> 16;
-                if (!t.channels && be16(e + 8) == 0)
-                    t.channels = entry_channels(strcmp(ty, "alac") == 0, b + 28, next, be16(e + 16));
-            }
+        uint8_t e[64];
+        if (!atom(body + 8, end, b, next, ty) || (strcmp(ty, "mp4a") != 0 && strcmp(ty, "alac") != 0) ||
+            next - b < 28 || !r.get(b, e, 28))
+            return;
+        bool alac = strcmp(ty, "alac") == 0;
+        if (t.codec == Codec::None)
+            t.codec = alac ? Codec::Alac : Codec::Aac;
+        uint16_t version = be16(e + 8);
+        uint64_t skip = version == 0 ? 28 : version == 1 ? 44 : version == 2 ? 64 : 0;
+        Stream s;
+        s.rate = be32(e + 24) >> 16;
+        s.depth = (uint8_t)be16(e + 18);
+        if (version < 2)
+            s.channels = channel_count(be16(e + 16));
+        if (version == 2) {
+            if (next - b < skip || !r.get(b + 28, e + 28, 36))
+                return;
+            uint64_t rb = be64(e + 32);
+            double rate;
+            memcpy(&rate, &rb, sizeof rate);
+            s.rate = rate >= 1 && rate <= 1e7 ? (uint32_t)(rate + 0.5) : 0;
+            s.depth = (uint8_t)std::min<uint32_t>(be32(e + 48), 255);
+            s.channels = channel_count(be32(e + 40));
         }
+        if (skip && next - b >= skip)
+            codec_config(alac, b + skip, next, s, 0);
+        if (!t.depth)
+            t.depth = s.depth;
+        if (!t.rate)
+            t.rate = s.rate;
+        if (!t.channels)
+            t.channels = s.channels;
     }
 
-    uint8_t entry_channels(bool alac, uint64_t pos, uint64_t end, uint16_t entry) const
+    void codec_config(bool alac, uint64_t pos, uint64_t end, Stream& s, int level) const
     {
         uint64_t b, next;
         char ty[5];
         for (int guard = 0; guard < 16 && atom(pos, end, b, next, ty); guard++, pos = next) {
+            if (strcmp(ty, "wave") == 0 && level == 0) {
+                codec_config(alac, b, next, s, 1);
+                return;
+            }
             if (alac && strcmp(ty, "alac") == 0) {
-                uint8_t c;
-                if (next - b >= 14 && r.get(b + 13, &c, 1) && c)
-                    return c;
-                break;
+                uint8_t c[28];
+                if (next - b >= 28 && r.get(b, c, 28)) {
+                    if (c[9])
+                        s.depth = c[9];
+                    if (c[13])
+                        s.channels = c[13];
+                    if (be32(c + 24) >= 1 && be32(c + 24) <= 10000000)
+                        s.rate = be32(c + 24);
+                }
+                return;
             }
             if (!alac && strcmp(ty, "esds") == 0) {
                 std::vector<uint8_t> d;
+                uint32_t rate = 0;
                 if (next - b > 4 && r.block(b + 4, (size_t)std::min<uint64_t>(next - b - 4, 256), d))
-                    if (uint8_t n = esds_channels(d, entry))
-                        return n;
-                break;
+                    if (uint8_t n = esds_config(d, s.channels, rate))
+                        s.channels = n;
+                if (rate && s.rate != 2 * rate)
+                    s.rate = rate;
+                return;
             }
         }
-        return channel_count(entry);
     }
 
     static bool descriptor(const std::vector<uint8_t>& d, size_t& at, uint8_t tag, size_t& end)
@@ -1227,8 +1262,10 @@ struct Mp4 {
         return true;
     }
 
-    static uint8_t esds_channels(const std::vector<uint8_t>& d, uint16_t entry)
+    static uint8_t esds_config(const std::vector<uint8_t>& d, uint16_t entry, uint32_t& rate)
     {
+        static const uint32_t kAacRates[13] = {96000, 88200, 64000, 48000, 44100, 32000, 24000,
+                                               22050, 16000, 12000, 11025, 8000,  7350};
         size_t at = 0, end = d.size();
         if (!descriptor(d, at, 3, end) || end - at < 3)
             return 0;
@@ -1257,17 +1294,31 @@ struct Mp4 {
             have -= n;
             return (int)(bits >> have & ((1u << n) - 1));
         };
+        auto frequency = [&]() {
+            int i = take(4);
+            if (i == 15) {
+                int x = take(24);
+                return x < 0 ? -1 : x >= 1 && x <= 10000000 ? x : 0;
+            }
+            return i < 0 ? -1 : i < 13 ? (int)kAacRates[i] : 0;
+        };
         int aot = take(5);
         if (aot == 31) {
             int x = take(6);
             aot = x < 0 ? -1 : 32 + x;
         }
-        int freq = aot < 0 ? -1 : take(4);
-        if (freq == 15 && take(24) < 0)
+        int freq = aot < 0 ? -1 : frequency();
+        if (freq < 0)
             return 0;
-        int config = freq < 0 ? -1 : take(4);
+        rate = (uint32_t)freq;
+        int config = take(4);
         if (config < 0)
             return 0;
+        if (aot == 5 || aot == 29) {
+            int ext = frequency();
+            if (ext > 0)
+                rate = (uint32_t)ext;
+        }
         if (aot == 29 || (config == 1 && entry == 2))
             return 2;
         static const uint8_t kConfig[16] = {0, 1, 2, 3, 4, 5, 6, 8, 0, 0, 0, 7, 8, 24, 8, 0};

@@ -1048,6 +1048,7 @@ void SdMachine::volume_done(SdJob& j)
     if (want == 1 && lun_empty()) {
         fix_need_ = need;
         mstep_ = Mstep::Repair;
+        run_step(RunStep::Repair);
         std::string part = part_, start = p_.block + "/" + disk_ + "/" + disk_ + "p1/start";
         io("claim",
            [part, start](SysOps& ops, SdJob& c) {
@@ -2149,6 +2150,7 @@ void SdMachine::reconcile()
     }
     if (!mt && pres && adopt_fix()) {
         run_begin(RunTrigger::BootMount);
+        run_step(RunStep::Repair);
         return;
     }
     pid_t run = (pid_t)atoi(trim(read_small(p_.check_marker)).c_str());

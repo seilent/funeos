@@ -50,6 +50,8 @@
 #include "saver.h"
 #include "settings.h"
 #include "streampage.h"
+#include "svclogin.h"
+#include "svcpage.h"
 #include "syslink.h"
 #include "tiles.h"
 #include "usbdacpage.h"
@@ -58,7 +60,7 @@
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream, Rescan };
+enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream, Rescan, Service, SvcArtist, SvcAlbum, SvcLogin };
 enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown, Guard, Adjust };
 enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard, Mounting };
 
@@ -159,6 +161,10 @@ public:
     PlaylistsPage& playlists_page() { return playlists_; }
     ListPage& list_page() { return list_page_; }
     StreamPage& stream_page() { return stream_page_; }
+    SvcPage& svc_page() { return svc_page_; }
+    SvcPage& svc_artist() { return svc_artist_; }
+    SvcPage& svc_album() { return svc_album_; }
+    SvcLoginPage& svc_login() { return svc_login_; }
     PlaylistEdits& playlist_edits() { return pled_; }
     const std::vector<std::string>& sheet_verbs() const { return sheet_verbs_; }
     const std::string& sheet_title() const { return sheet_.title; }
@@ -491,6 +497,11 @@ public:
     void stream_model(const StreamModel& m, int64_t now);
     bool stream_shown() const { return stream_; }
     const std::string& stream_sub() const { return stream_sub_; }
+    void set_svc_send(SvcSend* s);
+    void svc_model(const std::vector<SvcView>& v, int64_t now);
+    void svc_page_reply(const SvcPageReply& r, int64_t now);
+    bool svc_sheet_open() const { return over_ == Over::Sheet && (sheet_.svc || sheet_.svc_value); }
+    const std::vector<std::string>& svc_sheet_values() const { return svc_values_; }
     int home_items_count() const { return (int)items_.size(); }
     const Scroll& home_scroll() const { return home_scroll_; }
 
@@ -564,7 +575,8 @@ private:
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
              art = false, artists = false, value = false, row = false, band = false, import = false, type = false,
-             choice = false, go_artist = false, backups = false, bt = false, lyrics = false, pictures = false, stream = false;
+             choice = false, go_artist = false, backups = false, bt = false, lyrics = false, pictures = false, stream = false,
+             svc = false, svc_value = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
@@ -614,6 +626,19 @@ private:
     void home_into(int64_t now);
     void home_focus_after_scroll(int64_t now);
     void stream_tick(int64_t now);
+    const SvcView* svc_view(const std::string& id) const;
+    bool svc_gone(const std::string& id) const;
+    void svc_tick(int64_t now);
+    void svc_open(const std::string& id, int64_t now);
+    void svc_act(SvcPage& pg, DetailPage::Act a, int64_t now);
+    void svc_login_act(DetailPage::Act a, int64_t now);
+    void svc_play(SvcPage& pg, DetailPage::Act a, int64_t now);
+    void open_svc_sheet(const std::string& id, int64_t now);
+    void svc_sheet_menu(const SvcView& v, int64_t now);
+    void svc_sheet_tick(int64_t now);
+    void svc_sheet_pick(int i, int64_t now);
+    void svc_clear_ask(const std::string& name, int64_t now);
+    void replace_page(PageId id, int64_t now);
     void begin_home_enter(int64_t now, int stagger);
     int exit_span() const;
     void home_recs(int64_t now, std::vector<Rec>& recs, Rec& bar);
@@ -1480,6 +1505,15 @@ private:
     PairPage pair_page_;
     WifiPage wifi_page_;
     StreamPage stream_page_;
+    SvcPage svc_page_, svc_artist_, svc_album_;
+    SvcLoginPage svc_login_;
+    SvcSend* svc_send_ = nullptr;
+    std::vector<SvcView> svc_views_;
+    std::string svc_target_;
+    std::vector<std::string> svc_values_;
+    std::vector<std::string> svc_keys_;
+    std::string svc_key_;
+    bool replacing_ = false;
     StreamSend* stream_send_ = nullptr;
     StreamModel stream_m_;
     std::string stream_sub_, stream_target_;

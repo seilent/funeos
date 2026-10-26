@@ -21,6 +21,7 @@
 #include "events.h"
 #include "ipc.h"
 #include "manifest.h"
+#include "page.h"
 #include "remote.h"
 #include "sinks.h"
 #include "store.h"
@@ -121,6 +122,7 @@ enum SvcNeed : uint32_t {
     kNeedSecrets = 8,
     kNeedLogin = 16,
     kNeedEvents = 32,
+    kNeedBrowse = 64,
 };
 
 enum class SvcPhase : uint8_t { Off, Hello, Ready, Quit, Kill };
@@ -194,6 +196,15 @@ public:
     void set_bulk(bool paused);
     void card_ready(bool mounted);
 
+    const SvcManifest* manifest(const std::string& id) const;
+    uint32_t page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count, int64_t now);
+    uint32_t search(const std::string& id, const std::string& query, uint32_t offset, uint16_t count, int64_t now);
+    std::vector<SvcPageReply> take_pages();
+    void login_start(const std::string& id, int64_t now);
+    void login_cancel(const std::string& id, int64_t now);
+    void logout(const std::string& id, int64_t now);
+    SvcLogin login(const std::string& id) const;
+
     void card_hold() override;
     bool card_held() override;
     pid_t card_holder() override;
@@ -204,6 +215,15 @@ public:
     void card_key(uint64_t key) override;
 
 private:
+    struct PageAsk {
+        uint32_t ask = 0;
+        bool search = false;
+        std::string text;
+        uint32_t offset = 0;
+        uint16_t count = 0;
+        int64_t at = 0;
+    };
+    enum LoginSend : uint8_t { kLoginStart = 1, kLoginCancel, kLoginOut };
     struct Pipes {
         std::shared_ptr<SvcShared> shared;
         std::unique_ptr<SvcChannel> ctl, data;
@@ -229,6 +249,11 @@ private:
         int8_t signed_in = -1;
         std::string account;
         std::set<uint64_t> want_tracks, want_lyrics;
+        std::deque<PageAsk> page_out;
+        SvcLogin login;
+        std::deque<uint8_t> login_out;
+        int login_cancels = 0;
+        int64_t login_at = 0;
     };
     struct Run;
     struct Job {
@@ -303,6 +328,14 @@ private:
     void retire(int64_t now);
     void clear_step(int64_t now);
     void end_clear(const std::string& id, Slot& s);
+    uint32_t page_ask(const std::string& id, bool search, const std::string& text, uint32_t offset, uint16_t count,
+                      int64_t now);
+    void page_answer(const std::string& id, const PageAsk& a, SvcPageErr e);
+    void page_done(const std::string& id, int64_t now);
+    void page_poll(int64_t now);
+    bool page_reply(Run& r, const SvcMessage& m, int64_t now);
+    void login_poll(int64_t now);
+    void push_pages();
 
     SvcOptions o_;
     SvcOps default_ops_;
@@ -318,7 +351,8 @@ private:
     bool started_ = false, child_ = false, down_ = false;
     bool enabled_ = false, listed_ = false, card_shown_ = false;
     std::vector<SvcListed> builtin_;
-    uint32_t rev_ = 1;
+    uint32_t rev_ = 1, page_seq_ = 0;
+    std::vector<SvcPageReply> pages_;
 
     bool holding_ = false, card_mounted_ = false, card_writable_ = false, card_masked_ = false;
     std::string card_dir_;

@@ -1,0 +1,73 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "detail.h"
+#include "qr.h"
+#include "svcmodel.h"
+#include "svcpage.h"
+
+namespace fd {
+
+enum class SvcLoginShown : uint8_t { Starting, Pending, Expired, Done, Failed, Cancelled };
+
+SvcLoginShown svc_login_shown(const SvcLogin& l, int64_t now);
+int svc_login_left(const SvcLogin& l, int64_t now);
+std::string svc_login_count(const SvcLogin& l, int64_t now);
+std::string svc_login_hint(const SvcLogin& l, const std::string& name, int64_t now);
+std::string svc_login_address(const std::string& uri);
+
+class SvcLoginPage : public DetailPage {
+public:
+    SvcLoginPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
+    bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
+    void start();
+    void set_send(SvcSend* s) { send_ = s; }
+    void open(const SvcView& v, int64_t now);
+    void set_login(const SvcLogin& l, int64_t now);
+    void leave();
+    const std::string& id() const { return id_; }
+    const SvcLogin& login() const { return login_; }
+    SvcLoginShown shown(int64_t now) const { return svc_login_shown(login_, now); }
+    const QrGrid& qr() const { return qr_; }
+    Rect qr_box() const;
+    int64_t wake_at(int64_t now) const;
+    bool code_fits() const { return code_fits_; }
+    const std::vector<std::string>& code_lines() const { return code_lines_; }
+    bool qr_shown() const;
+    static constexpr int kQrFloorPx = 2;
+    static constexpr size_t kCodeLines = 2;
+    void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
+    void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
+    Act event(const Event& e, int64_t now) override;
+    bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
+    ListView& pane() override { return list_; }
+    const ListView& pane() const override { return list_; }
+    void tick(int64_t now);
+    bool idle(int64_t now) const override { return DetailPage::idle(now) && !chrome_.moving(now); }
+
+protected:
+    void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
+    Rect content_rect() const override;
+
+private:
+    Act act(int64_t now);
+    std::vector<std::string> hint_lines(const std::string& hint) const;
+    fx url_base(size_t hints) const;
+    int code_pitch() const;
+
+    SvcSend* send_ = nullptr;
+    std::string id_, name_, header_, qr_for_;
+    Chrome chrome_;
+    SvcLogin login_;
+    QrGrid qr_;
+    bool code_fits_ = true;
+    std::vector<std::string> code_lines_;
+    int drawn_left_ = -1;
+    SvcLoginShown drawn_shown_ = SvcLoginShown::Starting;
+    SvcRows empty_;
+    ListView list_;
+};
+
+}

@@ -588,6 +588,146 @@ StreamModel shot_stream(const std::string& how)
     return m;
 }
 
+std::vector<SvcView> shot_svc_views(const std::string& how, bool live)
+{
+    SvcView v;
+    v.id = "tidal";
+    v.name = how == "setlong" ? "Night Radio Plus Extended" : "TIDAL";
+    v.signed_in = how.compare(0, 5, "login") == 0 || how == "setout" ? 0 : 1;
+    v.account = how == "setlong" ? "night.owl.listener.long@example.com" : "night owl";
+    v.needs_card = true;
+    v.pivots = {{"favorites", "favorites"}, {"albums", "albums"}, {"artists", "artists"}, {"playlists", "playlists"},
+                {"search", "search"}};
+    v.settings = {{"quality", "quality", {"max", "lossless", "high"}, 1}};
+    if (live) {
+        SvcLogin& l = v.login;
+        l.status = how == "loginstarting"    ? SvcLoginStatus::Starting
+                   : how == "logindone"      ? SvcLoginStatus::Done
+                   : how == "loginfailed"    ? SvcLoginStatus::Failed
+                   : how == "logincancelled" ? SvcLoginStatus::Cancelled
+                                             : SvcLoginStatus::Pending;
+        if (l.status == SvcLoginStatus::Pending) {
+            l.uri = how == "loginlong" ? "https://link.tidal.com/device/authorize/Q7KX2M9WZ4?client=funeos-player-long"
+                                       : "https://link.tidal.com/AB3XY";
+            l.code = how == "loginlong" ? "Q7KX2M9WZ4BX8PLM" : "AB3XY";
+            l.expires_at = how == "loginexpired" ? 2000 : 1000 + 300000;
+        }
+    }
+    return {v};
+}
+
+struct ShotSvc : SvcSend {
+    std::string how;
+    uint32_t asks = 0;
+    std::vector<SvcPageReply> out;
+    std::vector<std::string> sent;
+
+    static SvcRow row(SvcRowKind k, const std::string& title, const std::string& sub, const std::string& node = "",
+                      uint64_t key = 0)
+    {
+        SvcRow r;
+        r.kind = k;
+        r.title = title;
+        r.subtitle = sub;
+        r.node = node;
+        r.key = key;
+        return r;
+    }
+    std::vector<SvcRow> rows(const std::string& node, const std::string& query) const
+    {
+        static const char* const songs[] = {"Signal Waters", "Night Drive", "Shore Hymns", "Slow Tide", "Glass City",
+                                            "Late Train", "Orchard", "Blue Hour", "Northbound", "Static Bloom",
+                                            "Low Sun", "Echo Park"};
+        static const char* const artists[] = {"Mira Vale", "The Lanterns", "Oslo Rain", "June Harper", "Kite Theory",
+                                              "Amber Coast"};
+        bool lng = how == "long" || how == "albumlong";
+        std::string longt = "An Extremely Long Title That Runs Past The Right Edge Of The Screen";
+        std::vector<SvcRow> v;
+        auto song = [&](int i, const std::string& by) {
+            return row(SvcRowKind::Track, lng && i == 0 ? longt : songs[i % 12], lng && i == 0 ? longt : by, "",
+                       0x5a00 + (uint64_t)i);
+        };
+        if (node == "favorites") {
+            for (int i = 0; i < 30; i++)
+                v.push_back(song(i, artists[i % 6]));
+        } else if (node == "albums") {
+            for (int i = 0; i < 40; i++)
+                v.push_back(row(SvcRowKind::Album, lng && i == 0 ? longt : std::string(songs[(i + 3) % 12]) + " Sessions",
+                                artists[i % 6], "album:" + std::to_string(i)));
+        } else if (node == "artists") {
+            for (int i = 0; i < 6; i++)
+                v.push_back(row(SvcRowKind::Artist, lng && i == 0 ? longt : artists[i], "3 albums, 24 songs",
+                                "artist:" + std::to_string(i)));
+        } else if (node == "playlists") {
+            for (int i = 0; i < 4; i++)
+                v.push_back(row(SvcRowKind::Playlist, lng && i == 0 ? longt : std::string(songs[i]) + " Mix", "24 songs",
+                                "playlist:" + std::to_string(i)));
+            v.push_back(row(SvcRowKind::Header, "mixes", ""));
+            for (int i = 0; i < 2; i++)
+                v.push_back(row(SvcRowKind::Mix, std::string("Daily Mix ") + std::to_string(i + 1), "50 songs",
+                                "mix:" + std::to_string(i)));
+        } else if (node.compare(0, 6, "album:") == 0 || node.compare(0, 9, "playlist:") == 0 ||
+                   node.compare(0, 4, "mix:") == 0) {
+            for (int i = 0; i < 12; i++)
+                v.push_back(song(i, artists[2]));
+        } else if (node.compare(0, 7, "artist:") == 0) {
+            for (int i = 0; i < 3; i++)
+                v.push_back(row(SvcRowKind::Album, lng && i == 0 ? longt : std::string(songs[i + 4]) + " Sessions",
+                                std::to_string(2019 + i), "album:" + std::to_string(i)));
+            for (int i = 0; i < 8; i++)
+                v.push_back(song(i, std::string(songs[4]) + " Sessions"));
+        } else if (node == "search" && query == "night") {
+            v.push_back(song(1, artists[1]));
+            v.push_back(song(7, artists[3]));
+            v.push_back(song(8, artists[0]));
+        }
+        return v;
+    }
+    uint32_t ask(const std::string& id, const std::string& node, const std::string& query, uint32_t off, uint16_t count)
+    {
+        uint32_t a = ++asks;
+        if (how == "loading")
+            return a;
+        SvcPageReply r;
+        r.id = id;
+        r.ask = a;
+        r.offset = off;
+        r.err = how == "nonetwork" ? SvcPageErr::NoNetwork
+                : how == "refused" ? SvcPageErr::Refused
+                : how == "nocard"  ? SvcPageErr::NoCard
+                                   : SvcPageErr::None;
+        if (r.err == SvcPageErr::None && how != "nothing") {
+            std::vector<SvcRow> all = rows(node, query);
+            r.total = (uint32_t)all.size();
+            for (uint32_t i = off; i < all.size() && i - off < count; i++)
+                r.rows.push_back(all[i]);
+        }
+        out.push_back(std::move(r));
+        return a;
+    }
+    uint32_t page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count) override
+    {
+        return ask(id, node, "", offset, count);
+    }
+    uint32_t search(const std::string& id, const std::string& query, uint32_t offset, uint16_t count) override
+    {
+        return ask(id, "search", query, offset, count);
+    }
+    void login_start(const std::string& id) override { sent.push_back("login " + id); }
+    void login_cancel(const std::string& id) override { sent.push_back("cancel " + id); }
+    void logout(const std::string& id) override { sent.push_back("logout " + id); }
+    void set_pref(const std::string& id, const std::string& key, const std::string& value) override
+    {
+        sent.push_back("pref " + id + " " + key + " " + value);
+    }
+    std::vector<SvcPageReply> take()
+    {
+        std::vector<SvcPageReply> r;
+        r.swap(out);
+        return r;
+    }
+};
+
 BtModel shot_bt(const std::vector<std::string>& flags, int t)
 {
     auto has = [&](const char* f) { return std::find(flags.begin(), flags.end(), f) != flags.end(); };
@@ -1233,7 +1373,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                     pr.nav_button = b.second;
         }
         std::string how = sf.size() > 2 ? sf[2] : "";
-        if (!sf.empty() && (sf[0] == "stream" || sf[0] == "svcpage") && how != "homeoff" && how != "settingsoff")
+        if (!sf.empty() && (sf[0] == "stream" || sf[0] == "svcpage" || sf[0] == "svcbrowse") && how != "homeoff" &&
+            how != "settingsoff" && how != "setoff")
             pr.streaming = true;
         if (pr != shot_prefs.get())
             shot_prefs.set(pr, 0);
@@ -1243,6 +1384,13 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     app.set_stream_send(&shot_stream_send);
     if (!sf.empty() && (sf[0] == "stream" || sf[0] == "svcpage"))
         app.stream_model(shot_stream(sf[0] == "svcpage" && sf.size() > 2 ? sf[2] : ""), 0);
+    ShotSvc shot_svc;
+    if (!sf.empty() && sf[0] == "svcbrowse") {
+        shot_svc.how = sf.size() > 2 ? sf[2] : "hub";
+        app.stream_model(shot_stream(""), 0);
+        app.set_svc_send(&shot_svc);
+        app.svc_model(shot_svc_views(shot_svc.how, false), 0);
+    }
     app.start(0);
     app.set_led(*board::kLed != 0);
     app.set_charge(*board::kAxpReg != 0);
@@ -1780,6 +1928,96 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             }
         }
         end = at + num(1, 500);
+    } else if (kind == "svcbrowse") {
+        std::string how = f.size() > 2 ? f[2] : "hub";
+        int at = 1000;
+        auto pivot = [&](int p) {
+            acts.push_back({at, [&app, p](int t) { app.svc_page().switch_pivot(p, t); }});
+            at += 800;
+        };
+        if (how.compare(0, 3, "set") == 0) {
+            if (board::kHasWifi) {
+                app.set_wifi(&shot_wifi_send);
+                acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
+            }
+            at = knob(1000, how == "setoff" ? 4 : 5);
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            acts.push_back({at, [&app](int t) {
+                                app.settings_page().switch_pivot((int)SettingsPage::Pivot::System, t);
+                                app.settings_page().land();
+                            }});
+            at += 300;
+            SettingsPage::Key fk = how == "setoff" ? SettingsPage::Key::Streaming : SettingsPage::Key::Service;
+            acts.push_back({at, [&app, fk](int t) { app.settings_page().focus_on(fk, t); }});
+            at += 500;
+            if (how != "set" && how != "setout" && how != "setoff") {
+                key(at, Ev::KnobSelect);
+                at += 800;
+            }
+            for (int i = 0; i < (how == "setvalue" ? 1 : how == "setclear" ? 2 : 0); i++) {
+                acts.push_back({at, [&app](int t) { app.event({Ev::KnobCw, t}, t); }});
+                at += 300;
+            }
+            if (how == "setvalue" || how == "setclear") {
+                key(at, Ev::KnobSelect);
+                at += 800;
+            }
+        } else if (how == "rowsheet") {
+            at = knob(1000, 1);
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
+            at += 800;
+        } else {
+            at = knob(1000, 1);
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            if (how.compare(0, 5, "login") == 0) {
+                acts.push_back({at, [&app, how](int t) { app.svc_model(shot_svc_views(how, true), t); }});
+                at += how == "loginexpired" ? 1500 : 400;
+            } else if (how == "albums" || how == "album" || how == "albumlong") {
+                pivot(1);
+                if (how != "albums") {
+                    key(at, Ev::KnobSelect);
+                    at += 1800;
+                }
+            } else if (how == "artists" || how == "artist" || how == "artistsongs") {
+                pivot(2);
+                if (how != "artists") {
+                    key(at, Ev::KnobSelect);
+                    at += 1800;
+                }
+                if (how == "artistsongs") {
+                    acts.push_back({at, [&app](int t) { app.svc_artist().switch_pivot(1, t); }});
+                    at += 800;
+                }
+            } else if (how == "playlists" || how == "node") {
+                pivot(3);
+                if (how == "node") {
+                    key(at, Ev::KnobSelect);
+                    at += 800;
+                }
+            } else if (how == "search" || how == "searchkb" || how == "searchhits" || how == "searchnone") {
+                pivot(4);
+                if (how == "searchkb") {
+                    key(at, Ev::KnobSelect);
+                    at += 800;
+                } else if (how == "searchhits" || how == "searchnone") {
+                    std::string q = how == "searchhits" ? "night" : "zz";
+                    acts.push_back({at, [&app, q](int t) { app.svc_page().search(q, t); }});
+                    at += 800;
+                }
+            }
+        }
+        end = at + num(1, 500);
+        for (int t = 0; t <= end; t += 50)
+            acts.push_back({t, [&app, &shot_svc](int at) {
+                                for (const SvcPageReply& r : shot_svc.take())
+                                    app.svc_page_reply(r, at);
+                            }});
     } else if (kind == "home") {
         seed(f.size() > 1 ? f[1] : "");
         if (f.size() > 2 && f[2] == "off") {
@@ -5406,11 +5644,16 @@ int main(int argc, char** argv)
 #if FD_NET
     SvcStream svc_stream_send;
     svc_stream_send.m = svc.get();
+    svc_stream_send.clock = [] { return now_ns() / 1000000; };
+    uint32_t svc_views_rev = 0, svc_prefs_rev = 0;
     if (svc) {
         StreamModel sm;
         svc_stream_send.sync(prefs.get().streaming, sm, start_ms);
         app.set_stream_send(&svc_stream_send);
+        app.set_svc_send(&svc_stream_send);
         app.stream_model(sm, start_ms);
+        svc_views_rev = svc_stream_send.rev;
+        app.svc_model(svc_views(*svc, svc_stream_send), start_ms);
     }
 #endif
     app.set_rescan([&library] { return library.rescan(); });
@@ -5931,6 +6174,8 @@ int main(int argc, char** argv)
                     svc->set_link(up, svc_link_gen);
                 }
                 svc->poll(nms);
+                for (const SvcPageReply& r : svc->take_pages())
+                    app.svc_page_reply(r, nms);
                 bool moved = player.path() != svc_path;
                 if (moved) {
                     svc_path = player.path();
@@ -5964,6 +6209,11 @@ int main(int argc, char** argv)
         StreamModel sm;
         if (svc && svc_stream_send.sync(app.prefs().streaming, sm, nms))
             app.stream_model(sm, nms);
+        if (svc && (svc_stream_send.rev != svc_views_rev || svc_stream_send.prefs_rev != svc_prefs_rev)) {
+            svc_views_rev = svc_stream_send.rev;
+            svc_prefs_rev = svc_stream_send.prefs_rev;
+            app.svc_model(svc_views(*svc, svc_stream_send), nms);
+        }
 #endif
         app.set_led(led.writable());
         LedState ls = app.led_state();

@@ -106,6 +106,32 @@ std::string lower(std::string s)
     return s;
 }
 
+std::vector<std::string> svc_sheet_verbs(const SvcView& v)
+{
+    std::vector<std::string> out{v.signed_in == 1 ? "sign out" : "sign in"};
+    for (const SvcSettingView& st : v.settings)
+        out.push_back(st.label);
+    out.push_back("clear data");
+    return out;
+}
+
+std::vector<std::string> svc_sheet_cells(const SvcView& v)
+{
+    std::vector<std::string> out{""};
+    for (const SvcSettingView& st : v.settings)
+        out.push_back(st.value >= 0 && st.value < (int)st.choices.size() ? st.choices[(size_t)st.value] : "");
+    out.push_back("");
+    return out;
+}
+
+const SvcSettingView* svc_setting(const SvcView& v, const std::string& key)
+{
+    for (const SvcSettingView& st : v.settings)
+        if (st.key == key)
+            return &st;
+    return nullptr;
+}
+
 std::string half_db(int h)
 {
     int n = h < 0 ? -h : h;
@@ -185,7 +211,9 @@ App::App(Fonts& fonts, TileCache& tiles)
       artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), settings_(fonts),
       playlists_(fonts, tiles, glyphs_), list_page_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
       saver_(fonts, tiles, glyphs_), qp_(fonts, tiles), bt_page_(fonts, glyphs_), usb_dac_page_(fonts),
-      pair_page_(fonts, glyphs_), wifi_page_(fonts, glyphs_), stream_page_(fonts, tiles, glyphs_)
+      pair_page_(fonts, glyphs_), wifi_page_(fonts, glyphs_), stream_page_(fonts, tiles, glyphs_),
+      svc_page_(fonts, tiles, glyphs_, SvcPage::Mode::Hub), svc_artist_(fonts, tiles, glyphs_, SvcPage::Mode::Artist),
+      svc_album_(fonts, tiles, glyphs_, SvcPage::Mode::Album), svc_login_(fonts, tiles, glyphs_)
 {
     hub_.set_genres(&genre_cache_);
     items_ = {
@@ -262,6 +290,10 @@ void App::start(int64_t now)
     rescan_chrome_.measure(fonts_, "library", {});
     wifi_page_.start();
     stream_page_.start();
+    svc_page_.start();
+    svc_artist_.start();
+    svc_album_.start();
+    svc_login_.start();
     pair_page_.set_model(bt_, bt_send_ != nullptr, bt_lost_, now);
     refresh_bt_sub(now);
     rebuild_quickplay();
@@ -1411,6 +1443,321 @@ void App::stream_model(const StreamModel& m, int64_t now)
     stream_tick(now);
 }
 
+void App::set_svc_send(SvcSend* s)
+{
+    svc_send_ = s;
+    svc_page_.set_send(s);
+    svc_artist_.set_send(s);
+    svc_album_.set_send(s);
+    svc_login_.set_send(s);
+}
+
+const SvcView* App::svc_view(const std::string& id) const
+{
+    for (const SvcView& v : svc_views_)
+        if (v.id == id)
+            return &v;
+    return nullptr;
+}
+
+void App::svc_model(const std::vector<SvcView>& v, int64_t now)
+{
+    if (v == svc_views_)
+        return;
+    svc_views_ = v;
+    if (const SvcView* lv = svc_login_.id().empty() ? nullptr : svc_view(svc_login_.id()))
+        svc_login_.set_login(lv->login, now);
+    if (over_ == Over::Sheet && (sheet_.svc || sheet_.svc_value) && !over_closing_ && !svc_view(svc_target_)) {
+        cancel_touch();
+        close_overlay(now);
+    }
+    if (phase_ == Phase::Page && top() == PageId::Settings)
+        settings_.set_info(settings_info(), now);
+}
+
+void App::svc_page_reply(const SvcPageReply& r, int64_t now)
+{
+    for (SvcPage* pg : {&svc_page_, &svc_artist_, &svc_album_})
+        if (pg->answer(r, now))
+            return;
+}
+
+bool App::svc_gone(const std::string& id) const
+{
+    const SvcView* v = svc_view(id);
+    return !v || !prefs().streaming || (v->needs_card && !card_mounted());
+}
+
+void App::svc_sheet_tick(int64_t now)
+{
+    const SvcView* v = svc_view(svc_target_);
+    if (!v)
+        return;
+    if (sheet_.svc_value) {
+        const SvcSettingView* st = svc_setting(*v, svc_key_);
+        if (!st || st->choices != sheet_verbs_) {
+            cancel_touch();
+            close_overlay(now);
+        }
+        return;
+    }
+    std::vector<std::string> verbs = svc_sheet_verbs(*v);
+    if (verbs == sheet_verbs_ && svc_sheet_cells(*v) == svc_values_)
+        return;
+    int f = menu_.focus(), n = (int)sheet_verbs_.size();
+    std::string key = f > 0 && f + 1 < n && f - 1 < (int)svc_keys_.size() ? svc_keys_[(size_t)(f - 1)] : "";
+    cancel_touch();
+    if (sheet_verbs_.empty() || verbs[0] != sheet_verbs_[0] || (!key.empty() && !svc_setting(*v, key))) {
+        close_overlay(now);
+        return;
+    }
+    svc_sheet_menu(*v, now);
+    int at = f == 0 ? 0 : f + 1 == n ? (int)sheet_verbs_.size() - 1 : -1;
+    for (size_t i = 0; at < 0 && !key.empty() && i < svc_keys_.size(); i++)
+        if (svc_keys_[i] == key)
+            at = (int)i + 1;
+    if (at >= 0)
+        menu_.list().set_focus(at, 0, now, false);
+    over_dirty_ = true;
+}
+
+void App::svc_tick(int64_t now)
+{
+    if (over_ == Over::Sheet && (sheet_.svc || sheet_.svc_value) && !over_closing_ && prefs().streaming)
+        svc_sheet_tick(now);
+    if (!prefs().streaming) {
+        if (over_ == Over::Sheet && (sheet_.svc || sheet_.svc_value) && !over_closing_) {
+            cancel_touch();
+            close_overlay(now);
+        }
+        if (over_ == Over::Dialog && dialog_ == DialogKind::SvcClear && !over_closing_)
+            close_overlay(now);
+        if (over_ == Over::Keyboard && kbd_.request().target == KbTarget::SvcSearch && !over_closing_)
+            close_keyboard(now);
+        if (in_stack(PageId::Service) || in_stack(PageId::SvcArtist) || in_stack(PageId::SvcAlbum) ||
+            in_stack(PageId::SvcLogin)) {
+            if (phase_ == Phase::Page && over_ == Over::None)
+                go_home(now);
+            return;
+        }
+    }
+    PageId t = top();
+    const std::string* id = t == PageId::Service     ? &svc_page_.id()
+                            : t == PageId::SvcArtist ? &svc_artist_.id()
+                            : t == PageId::SvcAlbum  ? &svc_album_.id()
+                            : t == PageId::SvcLogin  ? &svc_login_.id()
+                                                     : nullptr;
+    if (id && phase_ == Phase::Page && svc_gone(*id)) {
+        if (over_ == Over::Keyboard && kbd_.request().target == KbTarget::SvcSearch && !over_closing_)
+            close_keyboard(now);
+        if (over_ == Over::None)
+            pop_page(now);
+        return;
+    }
+    if (in_stack(PageId::Service))
+        svc_page_.tick(now);
+    if (in_stack(PageId::SvcArtist))
+        svc_artist_.tick(now);
+    if (in_stack(PageId::SvcAlbum))
+        svc_album_.tick(now);
+    if (in_stack(PageId::SvcLogin) || (phase_ == Phase::PageExit && pending_page_ == PageId::SvcLogin))
+        svc_login_.tick(now);
+}
+
+void App::svc_open(const std::string& id, int64_t now)
+{
+    const SvcView* v = svc_view(id);
+    if (!v || svc_gone(id) || phase_ != Phase::Page || over_ != Over::None)
+        return;
+    if (v->signed_in == 0) {
+        svc_login_.open(*v, now);
+        push_page(PageId::SvcLogin, now);
+        return;
+    }
+    svc_page_.open_hub(*v, now);
+    push_page(PageId::Service, now);
+}
+
+void App::replace_page(PageId id, int64_t now)
+{
+    push_page(id, now);
+    replacing_ = phase_ == Phase::PageExit && pending_page_ == id && !popping_;
+}
+
+void App::svc_play(SvcPage& pg, DetailPage::Act a, int64_t now)
+{
+    std::vector<SvcRow> rows;
+    uint32_t start = 0;
+    if (!player_ || !svc_view(pg.id()) || !pg.tracks(rows, start))
+        return;
+    std::vector<TrackView> views;
+    views.reserve(rows.size());
+    for (const SvcRow& r : rows) {
+        TrackView v;
+        v.valid = v.remote = true;
+        v.kind = RemoteKind::Service;
+        v.service = pg.id();
+        v.path = svc_track_path(pg.id(), r.key);
+        v.title = r.title;
+        v.artist = r.subtitle;
+        views.push_back(std::move(v));
+    }
+    std::vector<uint32_t> q = player_->remote().add_batch(RemoteKind::Service, views);
+    player_->remote_changed();
+    if (a == DetailPage::Act::Add) {
+        add_tracks(q, false, pg.title(), now);
+        return;
+    }
+    bool shuffle = a == DetailPage::Act::Shuffle;
+    PageId from = top();
+    size_t deep = depth();
+    local_play([this, q, start, shuffle, from, deep, now](int64_t at) {
+        bool ok = shuffle ? player_->play_source(q, true) : player_->play(q, start);
+        if (!ok)
+            log_info("funeos: nothing to play\n");
+        poll_player(at);
+        auto_now_playing(ok, from, deep, now, at);
+    }, now);
+}
+
+void App::svc_act(SvcPage& pg, DetailPage::Act a, int64_t now)
+{
+    switch (a) {
+    case DetailPage::Act::None:
+        return;
+    case DetailPage::Act::Back:
+        pop_page(now);
+        return;
+    case DetailPage::Act::Play:
+    case DetailPage::Act::Add:
+    case DetailPage::Act::Shuffle:
+        svc_play(pg, a, now);
+        return;
+    case DetailPage::Act::Open: {
+        const SvcView* v = svc_view(pg.id());
+        if (pg.want() == SvcPage::Want::Search) {
+            KbRequest r;
+            r.target = KbTarget::SvcSearch;
+            r.title = "search";
+            r.initial = pg.query();
+            r.min = 1;
+            r.max = 64;
+            open_keyboard(std::move(r), now);
+        } else if (v && pg.want() == SvcPage::Want::Artist) {
+            svc_artist_.open_detail(*v, pg.picked(), now);
+            push_page(PageId::SvcArtist, now);
+        } else if (v && pg.want() == SvcPage::Want::Album) {
+            svc_album_.open_detail(*v, pg.picked(), now);
+            push_page(PageId::SvcAlbum, now);
+        }
+        return;
+    }
+    }
+}
+
+void App::svc_login_act(DetailPage::Act a, int64_t now)
+{
+    if (a == DetailPage::Act::Back) {
+        pop_page(now);
+        return;
+    }
+    const SvcView* v = svc_view(svc_login_.id());
+    if (a != DetailPage::Act::Open || !v)
+        return;
+    svc_page_.open_hub(*v, now);
+    replace_page(PageId::Service, now);
+}
+
+void App::open_svc_sheet(const std::string& id, int64_t now)
+{
+    const SvcView* v = svc_view(id);
+    if (!v || !prefs().streaming || !page_settled() || over_ != Over::None)
+        return;
+    sheet_ = SheetTarget{};
+    sheet_.svc = true;
+    sheet_.title = v->name;
+    svc_target_ = id;
+    svc_sheet_menu(*v, now);
+    begin_overlay(Over::Sheet, now);
+}
+
+void App::svc_sheet_menu(const SvcView& v, int64_t now)
+{
+    sheet_verbs_ = svc_sheet_verbs(v);
+    svc_keys_.clear();
+    for (const SvcSettingView& st : v.settings)
+        svc_keys_.push_back(st.key);
+    svc_values_ = svc_sheet_cells(v);
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, true);
+    menu_.cells(svc_values_, std::vector<bool>(sheet_verbs_.size(), false), -1);
+}
+
+void App::svc_sheet_pick(int i, int64_t now)
+{
+    if (!prefs().streaming) {
+        close_overlay(now);
+        return;
+    }
+    const SvcView* v = svc_view(svc_target_);
+    if (!v || i < 0 || i >= (int)sheet_verbs_.size())
+        return;
+    if (sheet_.svc_value) {
+        if (svc_send_)
+            svc_send_->set_pref(v->id, svc_key_, sheet_verbs_[(size_t)i]);
+        close_overlay(now);
+        return;
+    }
+    const std::string verb = sheet_verbs_[(size_t)i];
+    if (i == 0 && verb == "sign out") {
+        if (svc_send_)
+            svc_send_->logout(v->id);
+        close_overlay(now);
+        return;
+    }
+    if ((i == 0 && verb == "sign in") || (i + 1 == (int)sheet_verbs_.size() && verb == "clear data")) {
+        over_ = Over::None;
+        over_moving_ = over_closing_ = false;
+        full_redraw();
+        if (i > 0) {
+            stream_target_ = v->id;
+            svc_clear_ask(v->name, now);
+        } else {
+            svc_login_.open(*v, now);
+            push_page(PageId::SvcLogin, now);
+        }
+        return;
+    }
+    const SvcSettingView* st = i - 1 < (int)svc_keys_.size() ? svc_setting(*v, svc_keys_[(size_t)(i - 1)]) : nullptr;
+    if (!st) {
+        close_overlay(now);
+        return;
+    }
+    svc_key_ = st->key;
+    sheet_.svc = false;
+    sheet_.svc_value = true;
+    sheet_.title = lower(st->label);
+    sheet_verbs_ = st->choices;
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now);
+    menu_.value(st->value, st->value, false, now);
+    over_closing_ = false;
+    over_moving_ = over_dirty_ = true;
+    over_start_ = now;
+}
+
+void App::svc_clear_ask(const std::string& name, int64_t now)
+{
+    TextStyle ms = sz().dialogItem.style();
+    ms.tcase = Case::Mixed;
+    std::vector<std::string> lines = stream_split(name, to64(tok::canvasW - tok::edge) - to64(tok::edge),
+                                                  [&](const std::string& x) { return fonts_.width64(ms, x.c_str()); });
+    if (lines.empty()) {
+        open_dialog(DialogKind::SvcClear, "clear data?", {"clear data", "keep data"}, 1, now);
+        return;
+    }
+    open_dialog(DialogKind::SvcClear, "clear data?", {lines[0], "clear data", "keep data"}, 2, now, 1);
+    menu_.lead_parts({lines.size() > 1 ? lines[1] : ""});
+}
+
 void App::stream_tick(int64_t now)
 {
     bool on = !stream_m_.rows.empty() && prefs().streaming;
@@ -1508,7 +1855,8 @@ void App::back(int64_t now)
 {
     if (phase_ == Phase::Np)
         np_back(now);
-    else if (phase_ == Phase::Page && over_ == Over::None && !(hub_page(top()) && hub_at(top()).up(now)))
+    else if (phase_ == Phase::Page && over_ == Over::None && !(hub_page(top()) && hub_at(top()).up(now)) &&
+             !(top() == PageId::Service && svc_page_.up(now)))
         pop_page(now);
 }
 
@@ -1551,6 +1899,14 @@ const char* App::page_name() const
         return "stream";
     case PageId::Rescan:
         return "rescan";
+    case PageId::Service:
+        return "service";
+    case PageId::SvcArtist:
+        return "svcartist";
+    case PageId::SvcAlbum:
+        return "svcalbum";
+    case PageId::SvcLogin:
+        return "svclogin";
     }
     return "?";
 }
@@ -1607,6 +1963,18 @@ void App::render_page(PageId id, Canvas& c, int64_t now, fx fly, bool hide_focus
     case PageId::Rescan:
         render_rescan(c, now, fly);
         break;
+    case PageId::Service:
+        svc_page_.render(c, now, fly, hide_focus);
+        break;
+    case PageId::SvcArtist:
+        svc_artist_.render(c, now, fly, hide_focus);
+        break;
+    case PageId::SvcAlbum:
+        svc_album_.render(c, now, fly, hide_focus);
+        break;
+    case PageId::SvcLogin:
+        svc_login_.render(c, now, fly, hide_focus);
+        break;
     }
 }
 
@@ -1659,6 +2027,17 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
         return stream_page_.update(c, now);
     case PageId::Rescan:
         return update_rescan(c, now);
+    case PageId::Service:
+        svc_page_.step(now);
+        return svc_page_.update(c, now);
+    case PageId::SvcArtist:
+        svc_artist_.step(now);
+        return svc_artist_.update(c, now);
+    case PageId::SvcAlbum:
+        svc_album_.step(now);
+        return svc_album_.update(c, now);
+    case PageId::SvcLogin:
+        return svc_login_.update(c, now);
     }
     return {};
 }
@@ -1709,6 +2088,14 @@ const ThumbFade* App::page_fade(PageId id) const
         return &wifi_page_.thumb_fade();
     case PageId::Stream:
         return &stream_page_.thumb_fade();
+    case PageId::Service:
+        return &svc_page_.thumb_fade();
+    case PageId::SvcArtist:
+        return &svc_artist_.thumb_fade();
+    case PageId::SvcAlbum:
+        return &svc_album_.thumb_fade();
+    case PageId::SvcLogin:
+        return &svc_login_.thumb_fade();
     case PageId::CompanionPair:
     case PageId::Rescan:
         return nullptr;
@@ -1754,6 +2141,14 @@ bool App::page_animating(PageId id, int64_t now) const
         return stream_page_.animating(now);
     case PageId::Rescan:
         return rescan_due(now);
+    case PageId::Service:
+        return svc_page_.animating(now);
+    case PageId::SvcArtist:
+        return svc_artist_.animating(now);
+    case PageId::SvcAlbum:
+        return svc_album_.animating(now);
+    case PageId::SvcLogin:
+        return svc_login_.animating(now);
     }
     return false;
 }
@@ -1794,6 +2189,14 @@ bool App::page_idle(PageId id, int64_t now) const
         return stream_page_.idle(now);
     case PageId::Rescan:
         return !rescan_touch_;
+    case PageId::Service:
+        return svc_page_.idle(now);
+    case PageId::SvcArtist:
+        return svc_artist_.idle(now);
+    case PageId::SvcAlbum:
+        return svc_album_.idle(now);
+    case PageId::SvcLogin:
+        return svc_login_.idle(now);
     }
     return true;
 }
@@ -1875,6 +2278,8 @@ void App::page_leave(PageId id, int64_t now)
         settings_.confirm(now);
     if (id == PageId::CompanionPair)
         pair_page_.close();
+    if (id == PageId::SvcLogin)
+        svc_login_.leave();
 }
 
 void App::land_pages()
@@ -1888,6 +2293,8 @@ void App::land_pages()
     usb_dac_page_.land();
     pair_page_.land();
     wifi_page_.land();
+    svc_page_.land();
+    svc_artist_.land();
     settings_.land();
 }
 
@@ -1927,8 +2334,11 @@ void App::exit_stack()
         stack_.pop_back();
         device_pop_ = false;
     } else {
+        if (replacing_)
+            stack_.pop_back();
         stack_.push_back(pending_page_);
     }
+    replacing_ = false;
 }
 
 void App::turn_land(int64_t now)
@@ -1968,6 +2378,7 @@ void App::np_end()
 void App::turn_reverse(int64_t now)
 {
     page_leave(pending_page_, now);
+    replacing_ = false;
     reset_presses();
     nav_leave_ = nav_next_set();
     if (phase_ == Phase::HomeExit) {
@@ -2584,8 +2995,11 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
         pop_page(now);
         return;
     case DetailPage::Act::Open:
-        if (&pg == &stream_page_)
+        if (&pg == &stream_page_) {
+            if (const StreamRow* r = stream_page_.picked())
+                svc_open(r->id, now);
             return;
+        }
         if (lib && pg.target() < lib->albums()) {
             album_.open(lib, pg.target(), player_, now);
             push_page(PageId::Album, now);
@@ -3869,6 +4283,9 @@ SettingsInfo App::settings_info() const
     i.backups = !eqs_.backups().empty();
     i.boot_busy = boot_listing_ || boot_converting_;
     i.sleep_left = sleep_at_ > now_ ? (int)((sleep_at_ - now_ + 59999) / 60000) : 0;
+    for (const SvcView& v : svc_views_)
+        i.services.push_back({v.id, v.name.empty() ? v.id : v.name,
+                              v.signed_in != 1 ? "not signed in" : v.account.empty() ? "signed in" : v.account});
     return i;
 }
 
@@ -4015,6 +4432,10 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
             return;
         pair_window(false, now);
         return;
+    case SettingsPage::Act::Service: {
+        open_svc_sheet(settings_.service(), now);
+        return;
+    }
     case SettingsPage::Act::Wifi:
         if (phase_ != Phase::Page || over_ != Over::None || !wifi_send_)
             return;
@@ -5338,6 +5759,11 @@ bool App::eq_sheet(SheetTarget& t)
 
 void App::open_sheet(int64_t now)
 {
+    const StreamRow* sr = page_settled() && top() == PageId::Stream ? stream_page_.focused() : nullptr;
+    if (sr && svc_view(sr->id)) {
+        open_svc_sheet(sr->id, now);
+        return;
+    }
     if (!page_settled() || over_ != Over::None || !sheet_target(sheet_))
         return;
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, sheet_.info, sheet_.info ? sheet_path_row_ : -1,
@@ -5433,6 +5859,14 @@ bool App::pressed_item() const
         return wifi_page_.pressed_item();
     case PageId::Stream:
         return stream_page_.pressed_item();
+    case PageId::Service:
+        return svc_page_.pressed_item();
+    case PageId::SvcArtist:
+        return svc_artist_.pressed_item();
+    case PageId::SvcAlbum:
+        return svc_album_.pressed_item();
+    case PageId::SvcLogin:
+        return false;
     case PageId::Np:
     case PageId::CompanionPair:
     case PageId::Rescan:
@@ -5468,6 +5902,10 @@ void App::take_touch()
     wifi_page_.cancel_touch();
     stream_page_.cancel_touch();
     rescan_touch_ = false;
+    svc_page_.cancel_touch();
+    svc_artist_.cancel_touch();
+    svc_album_.cancel_touch();
+    svc_login_.cancel_touch();
     np_.cancel_touch();
     kbd_.cancel_touch();
     home_press_.drop();
@@ -5549,6 +5987,9 @@ void App::hold_presses(int64_t now)
     bt_page_.hold_presses(now);
     pair_page_.hold_presses(now);
     wifi_page_.hold_presses(now);
+    svc_page_.hold_presses(now);
+    svc_artist_.hold_presses(now);
+    svc_album_.hold_presses(now);
 }
 
 bool App::presses_rest(int64_t now) const
@@ -5557,7 +5998,8 @@ bool App::presses_rest(int64_t now) const
            hub_.presses_rest(now) && search_hub_.presses_rest(now) && artist_.presses_rest(now) &&
            album_.presses_rest(now) && queue_.presses_rest(now) && playlists_.presses_rest(now) &&
            list_page_.presses_rest(now) && history_.presses_rest(now) && stream_page_.presses_rest(now) &&
-           bt_page_.presses_rest(now) && pair_page_.presses_rest(now) && wifi_page_.presses_rest(now);
+           bt_page_.presses_rest(now) && pair_page_.presses_rest(now) && wifi_page_.presses_rest(now) &&
+           svc_page_.presses_rest(now) && svc_artist_.presses_rest(now) && svc_album_.presses_rest(now);
 }
 
 int App::play_state() const { return !player_ || player_->empty() ? 0 : player_->playing() ? 1 : 2; }
@@ -5901,6 +6343,12 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
         KbTarget target = kbd_.request().target;
         std::string text = kbd_.text(), title = kbd_.request().title;
         bool edited = kbd_.edited();
+        if (target == KbTarget::SvcSearch) {
+            close_keyboard(now);
+            if (top() == PageId::Service)
+                svc_page_.search(text, now);
+            return;
+        }
         if (target == KbTarget::Search) {
             search_query_ = text;
             search_due_ = -1;
@@ -6045,6 +6493,11 @@ void App::accept_menu(int64_t now)
     } else if (over_ == Over::Sheet && sheet_.artists) {
         if (i >= 0 && i < (int)art_names_.size())
             art_ask(proto::msg::ART_PICK, 0, art_names_[(size_t)i], art_mbids_[(size_t)i], now);
+    } else if (over_ == Over::Sheet && (sheet_.svc || sheet_.svc_value)) {
+        bool chain = sheet_.svc && i > 0;
+        svc_sheet_pick(i, now);
+        if (chain || over_ != Over::Sheet || over_closing_)
+            return;
     } else if (over_ == Over::Sheet && i >= 0 && i < (int)sheet_verbs_.size()) {
         const std::string& verb = sheet_verbs_[(size_t)i];
         if (verb == "add to playlist") {
@@ -6101,17 +6554,7 @@ void App::accept_menu(int64_t now)
             over_ = Over::None;
             over_moving_ = over_closing_ = false;
             full_redraw();
-            TextStyle ms = sz().dialogItem.style();
-            ms.tcase = Case::Mixed;
-            std::vector<std::string> name =
-                stream_split(sheet_.title, to64(tok::canvasW - tok::edge) - to64(tok::edge),
-                             [&](const std::string& x) { return fonts_.width64(ms, x.c_str()); });
-            if (name.empty()) {
-                open_dialog(DialogKind::SvcClear, "clear data?", {"clear data", "keep data"}, 1, now);
-                return;
-            }
-            open_dialog(DialogKind::SvcClear, "clear data?", {name[0], "clear data", "keep data"}, 2, now, 1);
-            menu_.lead_parts({name.size() > 1 ? name[1] : ""});
+            svc_clear_ask(sheet_.title, now);
             return;
         }
         if (verb == "open playlist" || verb == "delete playlist") {
@@ -7410,6 +7853,8 @@ void App::page_back(int64_t now)
         return;
     if (hub_page(top()) && hub_at(top()).up(now))
         return;
+    if (top() == PageId::Service && svc_page_.up(now))
+        return;
     user_back(now);
 }
 
@@ -7765,9 +8210,16 @@ bool App::header_word(fx x, fx y) const
         return usb_dac_page_.header_hit(x, y);
     case PageId::Stream:
         return stream_page_.header_hit(x, y);
+    case PageId::Service:
+        return svc_page_.header_hit(x, y);
+    case PageId::SvcArtist:
+        return svc_artist_.header_hit(x, y);
+    case PageId::SvcLogin:
+        return svc_login_.header_hit(x, y);
     case PageId::Rescan:
         return rescan_chrome_.header_hit(x, y);
     case PageId::Album:
+    case PageId::SvcAlbum:
     case PageId::Np:
         return false;
     }
@@ -7779,7 +8231,8 @@ bool App::back_target(fx x, fx y, int64_t now) const
     if (phase_ == Phase::NpExit && back_ring_hit(x, y))
         return true;
     if (phase_ == Phase::PageExit &&
-        (((top() == PageId::Album || top() == PageId::Np) && back_ring_hit(x, y)) || header_word(x, y)))
+        (((top() == PageId::Album || top() == PageId::SvcAlbum || top() == PageId::Np) && back_ring_hit(x, y)) ||
+         header_word(x, y)))
         return true;
     bool band = bar_over() && y >= NavBar::top();
     if (over_ == Over::Sheet && over_motion() && !over_closing_ && !band) {
@@ -8750,6 +9203,22 @@ void App::handle(Event e, int64_t now)
         rescan_event(e, now);
         return;
     }
+    if (phase_ == Phase::Page && top() == PageId::Service) {
+        svc_act(svc_page_, svc_page_.event(e, now), now);
+        return;
+    }
+    if (phase_ == Phase::Page && top() == PageId::SvcArtist) {
+        svc_act(svc_artist_, svc_artist_.event(e, now), now);
+        return;
+    }
+    if (phase_ == Phase::Page && top() == PageId::SvcAlbum) {
+        svc_act(svc_album_, svc_album_.event(e, now), now);
+        return;
+    }
+    if (phase_ == Phase::Page && top() == PageId::SvcLogin) {
+        svc_login_act(svc_login_.event(e, now), now);
+        return;
+    }
     if (phase_ == Phase::Page && top() == PageId::Bt) {
         int was = bt_page_.pivot();
         BtPage::Act a = bt_page_.event(e, now);
@@ -9387,6 +9856,7 @@ void App::tick(int64_t now)
         sys_event(e, now);
     }
     stream_tick(now);
+    svc_tick(now);
     if (pending_ && library_due(now)) {
         if (run_waits())
             close_card_overlays(now);
@@ -9824,6 +10294,11 @@ int64_t App::wake_at() const
     take(bt_page_.press_due(now_));
     take(pair_page_.press_due(now_));
     take(wifi_page_.press_due(now_));
+    take(svc_page_.press_due(now_));
+    take(svc_artist_.press_due(now_));
+    take(svc_album_.press_due(now_));
+    if (phase_ == Phase::Page && top() == PageId::SvcLogin)
+        take(svc_login_.wake_at(now_));
     if (lp_armed_)
         take(lp_at_ + ms(tok::input_keyHoldMs));
     if (hdr_hold_at_ >= 0)
@@ -10229,6 +10704,8 @@ void App::pd_page(PageId id, int64_t now)
             settings_.confirm(now);
         if (stack_[(size_t)i] == PageId::CompanionPair)
             pair_page_.close();
+        if (stack_[(size_t)i] == PageId::SvcLogin)
+            svc_login_.leave();
     }
     stack_.erase(stack_.begin() + at + 1, stack_.end() - 1);
     if (np)
@@ -10778,7 +11255,9 @@ void App::draw_warp(int64_t now, Presenter& p)
         a = e < hold ? 256 : e >= out ? 0 : (int)((out - e) * 256 / (out - hold));
         if (turn_ == Turn::Out80 && (hub_page(top()) || top() == PageId::Artist || top() == PageId::Queue ||
                                      top() == PageId::Settings || top() == PageId::Playlists || top() == PageId::History ||
-                                     top() == PageId::Eq || top() == PageId::List || top() == PageId::Stream)) {
+                                     top() == PageId::Eq || top() == PageId::List || top() == PageId::Stream ||
+                                     top() == PageId::Service || top() == PageId::SvcArtist ||
+                                     top() == PageId::SvcLogin)) {
             fx fly = curve(Curve::ExpOut6, progress(e, ms(tok::motion_headerOut)));
             prof::Scope pl(prof::Layer0);
             Canvas lc(layer_[0].surface());
@@ -11884,7 +12363,8 @@ void App::play_done(Commit c, const std::function<void(bool, int64_t)>& then, in
 bool App::pivot_page(PageId id) const
 {
     return hub_page(id) || id == PageId::Artist || id == PageId::History || id == PageId::Eq || id == PageId::Bt ||
-           id == PageId::UsbDac || id == PageId::Wifi || (id == PageId::Settings && !settings_.editing());
+           id == PageId::UsbDac || id == PageId::Wifi || (id == PageId::Settings && !settings_.editing()) ||
+           (id == PageId::Service && svc_page_.pivots() > 1) || id == PageId::SvcArtist;
 }
 
 bool App::turn_target(PageId& id) const
@@ -11949,6 +12429,12 @@ bool App::switch_pivot_of(PageId id, int d, int64_t now)
     case PageId::Wifi:
         if (!wifi_page_.starting())
             wifi_page_.switch_pivot(wifi_page_.pivot() + d, now);
+        break;
+    case PageId::Service:
+        svc_page_.switch_pivot(svc_page_.pivot() + d, now);
+        break;
+    case PageId::SvcArtist:
+        svc_artist_.switch_pivot(svc_artist_.pivot() + d, now);
         break;
     default:
         return false;
@@ -12155,6 +12641,14 @@ bool App::swipe_can_act(Swipe s) const
     case PageId::Wifi:
         p = wifi_page_.pivot();
         n = WifiPage::Saved + 1;
+        break;
+    case PageId::Service:
+        p = svc_page_.pivot();
+        n = svc_page_.pivots();
+        break;
+    case PageId::SvcArtist:
+        p = svc_artist_.pivot();
+        n = 2;
         break;
     default:
         return false;
@@ -13119,6 +13613,8 @@ void App::go_home(int64_t now)
             settings_.confirm(now);
         if (stack_[i] == PageId::CompanionPair)
             pair_page_.close();
+        if (stack_[i] == PageId::SvcLogin)
+            svc_login_.leave();
     }
     eq_.confirm();
     bt_page_.eq_pane().confirm();
@@ -13153,7 +13649,8 @@ void App::nav_layout()
     hub_.set_bottom(b);
     search_hub_.set_bottom(b);
     for (DetailPage* pg : std::initializer_list<DetailPage*>{&artist_, &album_, &queue_, &playlists_, &list_page_, &history_,
-                                                             &stream_page_})
+                                                             &stream_page_, &svc_page_, &svc_artist_, &svc_album_,
+                                                             &svc_login_})
         pg->set_bottom(b);
     eq_.set_bottom(b);
     bt_page_.list().set_bottom(b);

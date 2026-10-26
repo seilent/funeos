@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <ctime>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -15,6 +16,11 @@
 
 namespace fd {
 
+struct SettingsService {
+    std::string id, name, value;
+    bool operator==(const SettingsService& o) const { return id == o.id && name == o.name && value == o.value; }
+};
+
 struct SettingsInfo {
     bool usb_offered = false, dock_file = false, card_out = false, updating = false, sys = false;
     bool jack_detect = board::kJackSwitch[0] != '\0';
@@ -28,6 +34,7 @@ struct SettingsInfo {
     bool headset = false, codec_pending = false, full_scale = false, led = false, nos = board::kNosFilter >= 0;
     int sleep_left = 0;
     bool sleep = false, card = false, backups = false, charge = false, boot_busy = false, streaming = false;
+    std::vector<SettingsService> services;
 
     bool operator==(const SettingsInfo& o) const
     {
@@ -42,7 +49,7 @@ struct SettingsInfo {
                codec_pending == o.codec_pending && nos == o.nos &&
                full_scale == o.full_scale && led == o.led && sleep_left == o.sleep_left && sleep == o.sleep &&
                card == o.card && backups == o.backups && charge == o.charge && boot_busy == o.boot_busy &&
-               streaming == o.streaming;
+               streaming == o.streaming && services == o.services;
     }
     bool operator!=(const SettingsInfo& o) const { return !(*this == o); }
 };
@@ -52,7 +59,7 @@ public:
     enum class Act {
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
         Size, KeyboardTest, Wifi, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
-        BootPicture
+        BootPicture, Service
     };
     enum class Key : uint8_t {
         None,
@@ -131,6 +138,7 @@ public:
         NavOrder,
         NavButton,
         EarEq,
+        Service,
         Count
     };
     enum class Pivot : uint8_t { Output, Effects, Library, Display, Power, System, Count };
@@ -210,14 +218,15 @@ public:
     void invalidate() { dirty_ = true; }
     bool editing() const { return editing_; }
     Key focus_key() const { return focus_ < (int)rows_.size() ? rows_[(size_t)focus_].key : Key::None; }
-    bool focus_on(Key k, int64_t now);
+    bool focus_on(Key k, int64_t now, const std::string& svc = std::string());
     bool lift_focus(fx y, int64_t now);
     Scroll& scroll() { return scroll_; }
     int row_count() const { return (int)rows_.size(); }
-    int row_of(Key k) const;
+    int row_of(Key k, const std::string& svc = std::string()) const;
     fx row_top(int i) const { return tops_[(size_t)i]; }
-    const std::string& title_of(Key k) const;
-    const std::string& value_of(Key k) const;
+    const std::string& title_of(Key k, const std::string& svc = std::string()) const;
+    const std::string& value_of(Key k, const std::string& svc = std::string()) const;
+    const std::string& service() const { return service_; }
     pos64 offset() const { return scroll_.pos(); }
     ThumbFade& thumb_fade() { return fade_; }
     const ThumbFade& thumb_fade() const { return fade_; }
@@ -230,6 +239,7 @@ private:
         bool read_only = false;
         bool swatch = false;
         std::vector<std::string> words, lines;
+        std::string svc;
     };
     struct Swap {
         std::string shown, next;
@@ -239,10 +249,17 @@ private:
         Key key = Key::None;
         int row = 0;
         pos64 off = 0;
+        std::string svc;
     };
 
-    void build(int64_t now) { build(now, focus_key()); }
-    void build(int64_t now, Key keep);
+    static bool matches(const SRow& r, Key k, const std::string& svc)
+    {
+        return r.key == k && (svc.empty() || r.svc == svc);
+    }
+    std::string focus_svc() const { return focus_ < (int)rows_.size() ? rows_[(size_t)focus_].svc : std::string(); }
+    Swap& swap_of(const SRow& r) { return r.key == Key::Service ? svc_swaps_[r.svc] : swaps_[(int)r.key]; }
+    void build(int64_t now) { build(now, focus_key(), focus_svc()); }
+    void build(int64_t now, Key keep, const std::string& keep_svc = std::string());
     void show_pivot(int p, int64_t now);
     void draw_motion(Canvas& c, int64_t now);
     void begin_edit(int64_t now, Key k = Key::None);
@@ -261,7 +278,7 @@ private:
     int row_at(pos64 y) const;
     pos64 bar_top(int64_t now) const;
     fx focus_mix(int row, int64_t now) const;
-    fx swap_alpha(Key k, int64_t now) const;
+    fx swap_alpha(const Swap& s, int64_t now) const;
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
     Thumb thumb(int64_t now);
     bool draw_row(Canvas& c, int i, int top, int64_t now);
@@ -298,9 +315,11 @@ private:
     std::tm clock_{};
     Key clock_key_ = Key::None, field_ = Key::None;
     Swap swaps_[(int)Key::Count];
+    std::map<std::string, Swap> svc_swaps_;
     Scroll scroll_;
     Velocity vel_;
     int focus_ = 0, prev_focus_ = -1;
+    std::string service_;
     pos64 bar_from_ = 0, bar_to_ = 0;
     int64_t bar_start_ = -1000000;
     Tween alpha_in_, alpha_out_;

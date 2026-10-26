@@ -532,13 +532,6 @@ SvcRead SvcChannel::read(int64_t now_ms, SvcBudget& budget, std::vector<SvcMessa
     return r;
 }
 
-std::string svc_track_path(const std::string& id, uint64_t key)
-{
-    char b[24];
-    snprintf(b, sizeof b, "%016" PRIx64, key);
-    return id + ":" + b;
-}
-
 bool svc_track_key(const std::string& path, std::string& id, uint64_t& key)
 {
     size_t c = path.find(':');
@@ -554,6 +547,67 @@ bool svc_track_key(const std::string& path, std::string& id, uint64_t& key)
     }
     id = path.substr(0, c);
     key = k;
+    return true;
+}
+
+bool svc_page_parse(const LinkBody& b, bool search, const std::string& node, uint32_t offset, uint16_t count,
+                    SvcPageReply& out)
+{
+    std::vector<const LinkField*> rows = b.all("row");
+    out.offset = offset;
+    out.rows.clear();
+    uint64_t total = b.u("total");
+    if (b.str("node") != (search ? std::string("search") : node) || b.u("offset") != offset || rows.size() > count ||
+        total > kSvcPageTotalMax || total < (uint64_t)offset + rows.size())
+        return false;
+    out.total = (uint32_t)total;
+    for (const LinkField* f : rows) {
+        LinkBody r;
+        r.fields = f->rec;
+        uint64_t kind = r.u("kind", 255);
+        if (kind > sp::val::ROW_KIND::info || !r.has("title"))
+            return false;
+        SvcRow v;
+        v.kind = (SvcRowKind)kind;
+        v.key = r.u("key");
+        v.title = r.str("title");
+        v.subtitle = r.str("subtitle");
+        v.art = r.str("art");
+        v.node = r.str("node");
+        v.flags = (uint32_t)r.u("flags");
+        out.rows.push_back(std::move(v));
+    }
+    return true;
+}
+
+bool svc_login_parse(const LinkBody& b, const SvcManifest& m, int64_t now, SvcLogin& out)
+{
+    namespace st = sp::val::LOGIN_STATUS;
+    uint64_t s = b.u("status", 255);
+    out = SvcLogin();
+    if (s == st::pending) {
+        std::string uri = b.str("uri"), code = b.str("userCode");
+        if (b.u("kind", 255) != sp::val::LOGIN_KIND::deviceCode || uri.empty() || code.empty() ||
+            !svc_login_url_ok(m, uri))
+            return false;
+        out.status = SvcLoginStatus::Pending;
+        out.uri = uri;
+        out.code = code;
+        out.expires_at = now + (int64_t)std::min<uint64_t>(b.u("expiresS"), kSvcLoginMaxS) * 1000;
+        return true;
+    }
+    if (s == st::done)
+        out.status = SvcLoginStatus::Done;
+    else if (s == st::signedOut)
+        out.status = SvcLoginStatus::SignedOut;
+    else if (s == st::cancelled)
+        out.status = SvcLoginStatus::Cancelled;
+    else if (s == st::failed)
+        out.status = SvcLoginStatus::Failed;
+    else
+        return false;
+    if (s == st::failed)
+        out.reason = b.str("reason");
     return true;
 }
 

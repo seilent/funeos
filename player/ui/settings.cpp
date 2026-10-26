@@ -78,28 +78,28 @@ pos64 SettingsPage::view() const { return (pos64)content_bottom() - tok::content
 
 Rect SettingsPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, px(content_bottom())}; }
 
-int SettingsPage::row_of(Key k) const
+int SettingsPage::row_of(Key k, const std::string& svc) const
 {
     for (size_t i = 0; i < rows_.size(); i++)
-        if (rows_[i].key == k)
+        if (matches(rows_[i], k, svc))
             return (int)i;
     return -1;
 }
 
-const std::string& SettingsPage::title_of(Key k) const
+const std::string& SettingsPage::title_of(Key k, const std::string& svc) const
 {
     static const std::string kEmpty;
     for (const SRow& r : all_)
-        if (r.key == k)
+        if (matches(r, k, svc))
             return r.title;
     return kEmpty;
 }
 
-const std::string& SettingsPage::value_of(Key k) const
+const std::string& SettingsPage::value_of(Key k, const std::string& svc) const
 {
     static const std::string kEmpty;
     for (const SRow& r : all_)
-        if (r.key == k)
+        if (matches(r, k, svc))
             return r.value;
     return kEmpty;
 }
@@ -112,6 +112,7 @@ void SettingsPage::open(const Prefs& p, const SettingsInfo& info, int64_t now)
     edit_key_ = field_ = Key::None;
     for (Swap& s : swaps_)
         s = Swap{};
+    svc_swaps_.clear();
     motion_.end();
     pivot_ = 0;
     chrome_.set_active(0);
@@ -254,7 +255,7 @@ void SettingsPage::clock_step(Key k, int d)
     t.tm_mday = std::min(t.tm_mday, days_in(t.tm_year + 1900, t.tm_mon));
 }
 
-void SettingsPage::build(int64_t now, Key keep)
+void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
 {
     std::vector<SRow> out;
     Pivot pv = Pivot::Output;
@@ -350,6 +351,10 @@ void SettingsPage::build(int64_t now, Key keep)
         row(Key::Wifi, "wi-fi", info_.wifi_saved > 0 ? std::to_string(info_.wifi_saved) + " saved" : "", true);
     if (board::kHasWifi && info_.streaming)
         row(Key::Streaming, "streaming", prefs_.streaming ? "on" : "off", false);
+    for (size_t i = 0; prefs_.streaming && i < info_.services.size(); i++) {
+        out.push_back({pv, Key::Service, info_.services[i].name, info_.services[i].value, true});
+        out.back().svc = info_.services[i].id;
+    }
     if (board::kCompanionCleared)
         row(Key::Companion, "phone app", prefs_.companion ? "on" : "off", false);
     if (board::kCompanionCleared && prefs_.companion)
@@ -368,7 +373,7 @@ void SettingsPage::build(int64_t now, Key keep)
             r.words.push_back("checking");
         else if (r.key == Key::Rescan)
             r.words.push_back("scanning");
-        Swap& s = swaps_[(int)r.key];
+        Swap& s = swap_of(r);
         if (s.at < 0 && s.shown.empty() && s.next.empty()) {
             s.shown = r.value;
         } else if (s.at >= 0) {
@@ -398,7 +403,7 @@ void SettingsPage::build(int64_t now, Key keep)
     }
     content_h_ = y;
     scroll_.set_limit((pos64)content_h_ - view());
-    int k = keep == Key::None ? -1 : row_of(keep);
+    int k = keep == Key::None ? -1 : row_of(keep, keep_svc);
     if (k >= 0 && k != focus_) {
         focus_ = k;
         prev_focus_ = -1;
@@ -445,12 +450,12 @@ void SettingsPage::set_focus(int i, int64_t now, bool animate)
 
 void SettingsPage::show_pivot(int p, int64_t now)
 {
-    spots_[pivot_] = {focus_key(), focus_, scroll_.target()};
+    spots_[pivot_] = {focus_key(), focus_, scroll_.target(), focus_svc()};
     pivot_ = p;
     Spot s = spots_[p];
     scroll_.stop();
     focus_ = s.row;
-    build(now, s.key);
+    build(now, s.key, s.svc);
     pos64 top = tops_[(size_t)focus_];
     scroll_.set(std::clamp<pos64>(std::clamp<pos64>(s.off, top + sz().settingsPitch - view(), top), 0, scroll_.limit()));
     prev_focus_ = -1;
@@ -505,10 +510,10 @@ void SettingsPage::switch_pivot(int p, int64_t now)
     motion_.begin(now, dir);
 }
 
-bool SettingsPage::focus_on(Key k, int64_t now)
+bool SettingsPage::focus_on(Key k, int64_t now, const std::string& svc)
 {
     for (const SRow& r : all_)
-        if (r.key == k && (int)r.pivot != pivot_) {
+        if (matches(r, k, svc) && (int)r.pivot != pivot_) {
             int p = (int)r.pivot;
             end_edit(true, now);
             motion_.end();
@@ -516,7 +521,7 @@ bool SettingsPage::focus_on(Key k, int64_t now)
             chrome_.set_active(pivot_);
             break;
         }
-    int i = row_of(k);
+    int i = row_of(k, svc);
     if (!focusable(i))
         return false;
     set_focus(i, now, false);
@@ -1402,6 +1407,10 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         return Act::KeyboardTest;
     if (r.key == Key::Wifi)
         return Act::Wifi;
+    if (r.key == Key::Service) {
+        service_ = r.svc;
+        return Act::Service;
+    }
     return Act::None;
 }
 
@@ -1501,9 +1510,8 @@ bool SettingsPage::step(int64_t now)
     return moved;
 }
 
-fx SettingsPage::swap_alpha(Key k, int64_t now) const
+fx SettingsPage::swap_alpha(const Swap& s, int64_t now) const
 {
-    const Swap& s = swaps_[(int)k];
     if (s.at < 0)
         return kOne;
     int d = ms_of(tok::motion_valueChange);
@@ -1523,6 +1531,9 @@ bool SettingsPage::animating(int64_t now) const
         return true;
     for (const Swap& s : swaps_)
         if (s.at >= 0)
+            return true;
+    for (const auto& e : svc_swaps_)
+        if (e.second.at >= 0)
             return true;
     return false;
 }
@@ -1545,11 +1556,11 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
         c.blend({sx, sy, sx + s, sy + s}, accent(), alpha256(fx_div(va, tok::settingsValueFocused)));
         clip_x = sx - px(tok::gutter);
     } else {
-        const Swap& sw = swaps_[(int)r.key];
+        const Swap& sw = swap_of(r);
         const std::string& v = sw.at >= 0 ? sw.shown : r.value;
         if (!v.empty()) {
             bool edit = editing_ && r.key == edit_key_;
-            fx a = fx_mul(edit ? kOne : va, swap_alpha(r.key, now));
+            fx a = fx_mul(edit ? kOne : va, swap_alpha(sw, now));
             ok = draw_settings_value(c, fonts_, r.title, v, top, edit ? accent() : kWhite, alpha256(a), clip_x,
                                      r.lines.size() < 2) &&
                  ok;
@@ -1561,12 +1572,17 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
 void SettingsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     c.vgradient(content_rect(), tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
-    for (Swap& s : swaps_)
+    auto settle = [&](Swap& s) {
         if (s.at >= 0 && now - s.at >= ms_of(tok::motion_valueChange)) {
             s.shown = s.next;
             if (now - s.at >= 2 * ms_of(tok::motion_valueChange))
                 s.at = -1;
         }
+    };
+    for (Swap& s : swaps_)
+        settle(s);
+    for (auto& e : svc_swaps_)
+        settle(e.second);
     if (rows_.empty())
         return;
     pos64 off = scroll_.pos();

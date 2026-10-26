@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cerrno>
 #include <csignal>
 #include <cstdio>
@@ -49,8 +50,15 @@ int burst_ok = 0, burst_busy = 0;
 uint64_t written = 0;
 DemoServer* server = nullptr;
 bool lyrics_bad = false;
-std::string tracks_mode;
+std::string tracks_mode, login_mode, page_mode;
+int64_t login_sent = -1000000;
 bool deafened = false, dropped = false;
+
+struct DemoRow {
+    uint8_t kind = 0;
+    uint64_t key = 0;
+    std::string title, subtitle, node;
+};
 
 bool put(const std::vector<uint8_t>& p, int pass = -1, bool wait = true)
 {
@@ -465,6 +473,135 @@ void lyrics(const SvcMessage& m)
         send(sp::msg::TRACKS, 0, ++seq, tw);
 }
 
+DemoRow demo_song(uint8_t track, const std::string& by)
+{
+    DemoRow r;
+    r.kind = sp::val::ROW_KIND::track;
+    r.key = demo_key(track % 3 ? DemoFormat::Flac : DemoFormat::Wav, 30, track);
+    r.title = std::string(track % 3 ? "Demo FLAC " : "Demo WAV ") + std::to_string(track);
+    r.subtitle = by;
+    return r;
+}
+
+DemoRow demo_link(uint8_t kind, const std::string& title, const std::string& sub, const std::string& node)
+{
+    DemoRow r;
+    r.kind = kind;
+    r.title = title;
+    r.subtitle = sub;
+    r.node = node;
+    return r;
+}
+
+std::vector<DemoRow> demo_rows(const std::string& node, const std::string& query)
+{
+    namespace k = sp::val::ROW_KIND;
+    std::vector<DemoRow> v;
+    std::string fold = query;
+    for (char& c : fold)
+        c = (char)tolower((unsigned char)c);
+    if (node == "favorites" || node == "search") {
+        for (int i = 1; i <= 12; i++) {
+            DemoRow r = demo_song((uint8_t)i, kSvcDemoId);
+            std::string t = r.title;
+            for (char& c : t)
+                c = (char)tolower((unsigned char)c);
+            if (node == "favorites" || t.find(fold) != std::string::npos)
+                v.push_back(r);
+        }
+    } else if (node == "albums") {
+        for (int i = 1; i <= 250; i++)
+            v.push_back(demo_link(k::album, "Demo Album " + std::to_string(i), kSvcDemoId, "album:" + std::to_string(i)));
+    } else if (node == "artists") {
+        for (int i = 1; i <= 3; i++)
+            v.push_back(demo_link(k::artist, "Demo Artist " + std::to_string(i), "2 albums, 6 songs",
+                                  "artist:" + std::to_string(i)));
+    } else if (node == "playlists") {
+        for (int i = 1; i <= 2; i++)
+            v.push_back(demo_link(k::playlist, "Demo Mix " + std::to_string(i), "8 songs", "playlist:" + std::to_string(i)));
+    } else if (node.compare(0, 6, "album:") == 0 || node.compare(0, 9, "playlist:") == 0) {
+        int n = atoi(node.c_str() + node.find(':') + 1);
+        for (int j = 1; j <= 8; j++)
+            v.push_back(demo_song((uint8_t)((n * 8 + j) % 250 + 1), kSvcDemoId));
+    } else if (node.compare(0, 7, "artist:") == 0) {
+        int n = atoi(node.c_str() + 7);
+        for (int j = 1; j <= 2; j++)
+            v.push_back(demo_link(k::album, "Demo Album " + std::to_string(n * 2 + j), "2026", "album:" + std::to_string(n * 2 + j)));
+        for (int j = 1; j <= 6; j++)
+            v.push_back(demo_song((uint8_t)(n * 6 + j), "Demo Album " + std::to_string(n * 2 + 1)));
+    }
+    return v;
+}
+
+int64_t mono_ms()
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+void page(const SvcMessage& m, bool search)
+{
+    std::string node = search ? "search" : m.body.str("node");
+    if (page_mode == "crash")
+        _exit(3);
+    if (node == "refused" || node == "nocard") {
+        LinkWriter e;
+        e.u8(sp::tag::error::code, node == "nocard" ? sp::err::noCard : sp::err::refused);
+        send(m.frame.type, (uint8_t)(sp::flagReply | sp::flagError), m.frame.seq, e);
+        return;
+    }
+    if (node == "slow")
+        return;
+    std::vector<DemoRow> rows = demo_rows(node, search ? m.body.str("query") : "");
+    uint32_t off = (uint32_t)m.body.u("offset"), count = (uint32_t)m.body.u("count");
+    if (page_mode == "overcount")
+        count += 5;
+    namespace t = sp::tag::PAGE;
+    LinkWriter w;
+    w.str(t::node, page_mode == "wrongnode" ? node + "x" : node)
+        .u32(t::offset, off)
+        .u32(t::total, page_mode == "hugetotal" ? 0xFFFFFFFFu : (uint32_t)rows.size());
+    for (uint32_t i = off; i < rows.size() && i - off < count && w.size() + 512 < (size_t)sp::controlMax; i++) {
+        namespace r = sp::tag::Row;
+        LinkWriter e;
+        e.u8(r::kind, rows[i].kind).u64(r::key, rows[i].key).str(r::title, rows[i].title).str(r::subtitle, rows[i].subtitle);
+        if (!rows[i].node.empty())
+            e.str(r::node, rows[i].node);
+        w.rec(t::row, e);
+    }
+    send(sp::msg::PAGE, 0, m.frame.seq, w);
+}
+
+void login_state(uint8_t status, const std::string& reason = "")
+{
+    int64_t wait = login_sent + 1100 - mono_ms();
+    if (wait > 0)
+        usleep((useconds_t)wait * 1000);
+    login_sent = mono_ms();
+    namespace t = sp::tag::LOGIN_STATE;
+    LinkWriter w;
+    w.u8(t::status, status).u8(t::kind, sp::val::LOGIN_KIND::deviceCode);
+    if (status == sp::val::LOGIN_STATUS::pending) {
+        bool bad = login_mode == "bad";
+        w.str(t::uri, bad ? "https://elsewhere.test/DEMO1" : "https://link.svcdemo.test/DEMO1")
+            .str(t::userCode, "DEMO1")
+            .u32(t::expiresS, login_mode == "short" ? 2 : 300);
+    }
+    if (!reason.empty())
+        w.str(t::reason, reason);
+    send(sp::msg::LOGIN_STATE, 0, ++seq, w);
+}
+
+void status(bool in)
+{
+    LinkWriter w;
+    w.flag(sp::tag::STATUS::signedIn, in);
+    if (in)
+        w.str(sp::tag::STATUS::account, "demo listener");
+    send(sp::msg::STATUS, 0, ++seq, w);
+}
+
 void stream_pref(const std::string& v)
 {
     if (!server)
@@ -516,6 +653,17 @@ void handle(const SvcMessage& m, int f)
                 start(b.str("value"));
             if (b.str("key") == "stream")
                 stream_pref(b.str("value"));
+            if (b.str("key") == "page")
+                page_mode = b.str("value");
+            if (b.str("key") == "login") {
+                login_mode = b.str("value");
+                if (login_mode == "approve") {
+                    login_state(sp::val::LOGIN_STATUS::done);
+                    status(true);
+                } else if (login_mode == "deny") {
+                    login_state(sp::val::LOGIN_STATUS::failed, "denied");
+                }
+            }
         }
         break;
     case sp::msg::TRACK_INFO:
@@ -523,6 +671,21 @@ void handle(const SvcMessage& m, int f)
         break;
     case sp::msg::LYRICS_GET:
         lyrics(m);
+        break;
+    case sp::msg::PAGE_GET:
+    case sp::msg::SEARCH:
+        page(m, type == sp::msg::SEARCH);
+        break;
+    case sp::msg::LOGIN_START:
+        if (login_mode != "mute")
+            login_state(sp::val::LOGIN_STATUS::pending);
+        break;
+    case sp::msg::LOGIN_CANCEL:
+        login_state(sp::val::LOGIN_STATUS::cancelled);
+        break;
+    case sp::msg::LOGOUT:
+        login_state(sp::val::LOGIN_STATUS::signedOut);
+        status(false);
         break;
     case sp::msg::PLAY_EVENT: {
         fprintf(stderr, "event %u key %016llx\n", (unsigned)m.body.u("event"), (unsigned long long)m.body.u("key"));

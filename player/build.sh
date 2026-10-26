@@ -100,6 +100,10 @@ spng_sha=47ec02be6c0a6323044600a9221b049f63e1953faf816903e7383d4dc4234487
 zlib_ver=1.3.1
 zlib_url=https://github.com/madler/zlib/releases/download/v${zlib_ver}/zlib-${zlib_ver}.tar.gz
 zlib_sha=9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
+qr_rev=720f62bddb7226106071d4728c292cb1df519ceb
+qr_url=https://raw.githubusercontent.com/nayuki/QR-Code-generator/$qr_rev/c
+qr_c_sha=300eff07ee25baaa7578f20284411638154716379437391e7e689c0e6ce81403
+qr_h_sha=e82df4bff37d18b5863b9e7486fe6bda1b6cda8c3b9ecebfec473907265cb589
 bs2b_url=https://sourceforge.net/projects/bs2b/files/libbs2b/3.1.0/libbs2b-3.1.0.tar.gz/download
 bs2b_sha=6aaafd81aae3898ee40148dd1349aab348db9bfae9767d0e66e0b07ddd4b2528
 cjk_url=https://raw.githubusercontent.com/googlefonts/noto-cjk/a384263c8b32e184c824cd1a2d2b87db06e8455d/NotoSansHans-DemiLight.otf
@@ -119,6 +123,7 @@ build_utc=${FUNEOS_BUILD_UTC:-$(git -C "$repo" log -1 --format=%ct 2>/dev/null |
 jpeg_dir=$cache/src/libjpeg-turbo-$jpeg_ver
 spng_dir=$cache/src/libspng-$spng_ver
 zlib_dir=$cache/src/zlib-$zlib_ver
+qr_dir=$cache/src/qrcodegen-${qr_rev:0:8}
 fall=${FUNEOS_FALLBACK_DIR:-$stock_root/usr/resource/fonts}
 [[ -n ${FUNEOS_FALLBACK_DIR:-} || -f $fall/default.otf ]] || fall=$cache/fallback
 
@@ -172,6 +177,9 @@ deps() {
     unpack "$jpeg_url" "$jpeg_sha" "$jpeg_dir"
     unpack "$spng_url" "$spng_sha" "$spng_dir"
     unpack "$zlib_url" "$zlib_sha" "$zlib_dir"
+    mkdir -p "$qr_dir"
+    fetch "$qr_url/qrcodegen.c" "$qr_dir/qrcodegen.c" "$qr_c_sha"
+    fetch "$qr_url/qrcodegen.h" "$qr_dir/qrcodegen.h" "$qr_h_sha"
     jpeg_config
     fetch "$font_url" "$cache/Selawik_Release.zip" "$font_sha"
     mkdir -p "$out/fonts"
@@ -206,6 +214,7 @@ deps() {
     cp "$jpeg_dir/README.ijg" "$out/licenses/libjpeg-turbo-ijg.txt"
     cp "$spng_dir/LICENSE" "$out/licenses/libspng.txt"
     cp "$zlib_dir/LICENSE" "$out/licenses/zlib.txt"
+    sed -n '1,/\*\//p' "$qr_dir/qrcodegen.h" > "$out/licenses/qrcodegen.txt"
     tar -xzOf "$cache/libbs2b-3.1.0.tar.gz" libbs2b-3.1.0/COPYING > "$out/licenses/bs2b.txt"
     sed -n '/^This software is available under 2 licenses/,$p' "$cache/inc/stb_truetype.h" | sed '$d' \
         > "$out/licenses/stb_truetype.txt"
@@ -238,14 +247,15 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp b
     sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
     ui/detail.cpp ui/eqpane.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/lyroff.cpp ui/marks.cpp ui/nowplaying.cpp
     ui/keyboard.cpp ui/navbar.cpp ui/overlay.cpp ui/pages.cpp ui/pairpage.cpp ui/player.cpp ui/playing.cpp ui/pledit.cpp ui/pulldown.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
-    ui/saver.cpp ui/scrollbar.cpp ui/settings.cpp ui/size.cpp ui/streampage.cpp ui/tiles.cpp ui/usbdacpage.cpp ui/wifipage.cpp
+    ui/saver.cpp ui/scrollbar.cpp ui/settings.cpp ui/size.cpp ui/streampage.cpp ui/svcpage.cpp ui/svclogin.cpp ui/qr.cpp
+    ui/tiles.cpp ui/usbdacpage.cpp ui/wifipage.cpp
     ui/linkset.cpp ui/rowdesc.cpp ui/backup.cpp ui/bootlogo.cpp ui/busydots.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
     tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp tests/cue_test.cpp tests/link_test.cpp tests/art_test.cpp
     tests/linkset_test.cpp tests/linklib_test.cpp tests/kbd_test.cpp tests/wifi_test.cpp tests/sleep_test.cpp
     tests/dsp_test.cpp tests/led_test.cpp tests/charge_test.cpp tests/search_test.cpp tests/fat_test.cpp
-    tests/usbdac_test.cpp tests/cards_test.cpp tests/scansum_test.cpp tests/gesture_test.cpp tests/navbar_test.cpp tests/stream_test.cpp tests/jack_test.cpp tests/playlog_test.cpp
+    tests/usbdac_test.cpp tests/cards_test.cpp tests/scansum_test.cpp tests/gesture_test.cpp tests/navbar_test.cpp tests/stream_test.cpp tests/svcpage_test.cpp tests/jack_test.cpp tests/playlog_test.cpp
     tests/cardlog_test.cpp tests/powerdown_test.cpp tests/compose16_test.cpp tests/warp16_test.cpp tests/thumb16_test.cpp
     tests/present16_test.cpp tests/mip16_test.cpp tests/bootlogo_test.cpp tests/aicopen_test.cpp tests/touchcap_test.cpp
     tests/wdt_test.cpp tests/render_test.cpp tests/artsrc_test.cpp tests/fblogo_test.cpp tests/font_test.cpp tests/glyph_test.cpp)
@@ -257,7 +267,7 @@ jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhu
     jutils jcapimin jcapistd jccoefct jccolor jcdctmgr jchuff jcinit jcmainct jcmarker jcmaster jcparam jcphuff
     jcprepct jcsample jfdctflt jfdctfst jfdctint)
 zlib_c=(adler32 compress crc32 deflate inffast inflate inftrees trees zutil)
-img_inc=(-I"$jpeg_dir" -I"$spng_dir/spng" -I"$zlib_dir" -I"$here/lib")
+img_inc=(-I"$jpeg_dir" -I"$spng_dir/spng" -I"$zlib_dir" -I"$qr_dir" -I"$here/lib")
 flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc" -I"$here/audio/src" -I"$aout/gen" -I"$here/audio/tests" "${img_inc[@]}"
     -DSPNG_STATIC "${board_flags[@]}")
 cflags=(-O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
@@ -371,8 +381,9 @@ compile() {
         objs+=("$dir/obj/zlib_$c.o")
     done
     pool object "$dir/obj/spng.o" "$cc" "${cflags[@]}" "$@" -c "$spng_dir/spng/spng.c"
+    pool object "$dir/obj/qrcodegen.o" "$cc" "${cflags[@]}" "$@" -c "$qr_dir/qrcodegen.c"
     pool object "$dir/obj/jmemarena.o" "$cc" -O2 -Wall -Wno-unused-parameter "${img_inc[@]}" "$@" -c "$here/lib/jmemarena.c"
-    objs+=("$dir/obj/spng.o" "$dir/obj/jmemarena.o")
+    objs+=("$dir/obj/spng.o" "$dir/obj/qrcodegen.o" "$dir/obj/jmemarena.o")
     local nobj=() tobj=() mobj0=() mobj1=() m v
     if ((net)); then
         for c in "$mbt_dir"/library/*.c "$here/net/mbedtls_alt.c"; do

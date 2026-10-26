@@ -1,0 +1,977 @@
+#include "svcpage.h"
+
+#include <algorithm>
+#include <iterator>
+
+#include "../core/gesture.h"
+#include "accent.h"
+#include "hub.h"
+#include "size.h"
+
+namespace fd {
+
+namespace {
+
+constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+const char* kRingGlyphs[3] = {"play", "plus", "shuffle"};
+const fx kRingX[3] = {tok::detailRingX0, tok::detailRingX1, tok::detailRingX2};
+
+int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
+
+std::string ascii_lower(const std::string& s)
+{
+    std::string out = s;
+    for (char& c : out)
+        if (c >= 'A' && c <= 'Z')
+            c = (char)(c - 'A' + 'a');
+    return out;
+}
+
+uint64_t mix(uint64_t h, uint64_t v)
+{
+    h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
+    return h;
+}
+
+}
+
+void SvcFeed::reset(const std::string& node, bool search, bool all)
+{
+    node_ = node;
+    search_ = search;
+    all_ = all;
+    known_ = headed_ = mixed_ = false;
+    total_ = 0;
+    err_ = SvcPageErr::None;
+    wins_.clear();
+    asks_.clear();
+    out_.clear();
+    failed_.clear();
+    seen_first_ = seen_last_ = UINT32_MAX;
+}
+
+const SvcRow* SvcFeed::row(uint32_t i) const
+{
+    if (i >= total_)
+        return nullptr;
+    auto it = wins_.upper_bound(i);
+    if (it == wins_.begin())
+        return nullptr;
+    --it;
+    if (i - it->first >= it->second.size())
+        return nullptr;
+    return &it->second[i - it->first];
+}
+
+bool SvcFeed::covered(const std::set<uint32_t>& offs, uint32_t i, uint32_t& next) const
+{
+    for (uint32_t o : offs)
+        if (o <= i && i - o < kSvcWindow) {
+            next = o + kSvcWindow;
+            return true;
+        }
+    return false;
+}
+
+std::vector<uint32_t> SvcFeed::wants(uint32_t first, uint32_t last)
+{
+    std::vector<uint32_t> out;
+    if (node_.empty() || err_ != SvcPageErr::None)
+        return out;
+    if (!known_) {
+        seen_first_ = first;
+        seen_last_ = last;
+        if (out_.empty())
+            out.push_back(0);
+        return out;
+    }
+    if (all_) {
+        first = 0;
+        last = std::min(total_, kAllMax);
+        last = last ? last - 1 : 0;
+    }
+    if (first != seen_first_ || last != seen_last_) {
+        failed_.clear();
+        seen_first_ = first;
+        seen_last_ = last;
+    }
+    for (uint32_t i = first; i <= last && i < total_;) {
+        uint32_t next = i + 1;
+        if (row(i) || covered(out_, i, next) || covered(failed_, i, next)) {
+            i = next;
+            continue;
+        }
+        out.push_back(i);
+        out_.insert(i);
+        i += kSvcWindow;
+    }
+    for (uint32_t o : out)
+        out_.erase(o);
+    return out;
+}
+
+void SvcFeed::asked(uint32_t offset, uint32_t ask)
+{
+    if (ask) {
+        out_.insert(offset);
+        asks_[ask] = offset;
+    } else if (!known_) {
+        err_ = SvcPageErr::Refused;
+    } else {
+        failed_.insert(offset);
+    }
+}
+
+bool SvcFeed::answer(const SvcPageReply& r)
+{
+    auto a = asks_.find(r.ask);
+    if (a == asks_.end())
+        return false;
+    uint32_t off = a->second;
+    asks_.erase(a);
+    out_.erase(off);
+    if (r.err != SvcPageErr::None) {
+        if (!known_)
+            err_ = r.err;
+        else
+            failed_.insert(off);
+        return true;
+    }
+    known_ = true;
+    total_ = std::min(r.total, kSvcPageTotalMax);
+    if (r.rows.empty() && off < total_)
+        failed_.insert(off);
+    if (!r.rows.empty() && off < total_)
+        wins_[off] = std::vector<SvcRow>(r.rows.begin(), r.rows.begin() + std::min<size_t>(r.rows.size(), total_ - off));
+    for (size_t k = 0; off < total_ && k < r.rows.size() && k < total_ - off; k++) {
+        headed_ = headed_ || r.rows[k].kind == SvcRowKind::Header;
+        mixed_ = mixed_ || (r.rows[k].kind != SvcRowKind::Header && r.rows[k].kind != SvcRowKind::Track);
+    }
+    for (auto it = wins_.begin(); it != wins_.end();)
+        it = it->first >= total_ ? wins_.erase(it) : std::next(it);
+    size_t held = 0;
+    for (const auto& w : wins_)
+        held += w.second.size();
+    while (!all_ && held > kKeep * kSvcWindow && wins_.size() > 1) {
+        auto far = wins_.begin();
+        for (auto it = wins_.begin(); it != wins_.end(); ++it) {
+            uint32_t d = it->first > off ? it->first - off : off - it->first;
+            uint32_t fd = far->first > off ? far->first - off : off - far->first;
+            if (d > fd)
+                far = it;
+        }
+        held -= far->second.size();
+        wins_.erase(far);
+    }
+    return true;
+}
+
+bool SvcFeed::all_of(SvcRowKind k) const
+{
+    auto it = wins_.find(0);
+    if (!known_ || total_ == 0 || it == wins_.end() || it->second.empty())
+        return false;
+    for (const SvcRow& r : it->second)
+        if (r.kind != k)
+            return false;
+    return true;
+}
+
+std::string svc_state_word(const SvcFeed& f)
+{
+    switch (f.err()) {
+    case SvcPageErr::NoNetwork:
+        return "no network";
+    case SvcPageErr::Refused:
+        return "refused";
+    case SvcPageErr::NoCard:
+        return "no card";
+    case SvcPageErr::None:
+        break;
+    }
+    if (f.loading())
+        return "loading";
+    if (f.known() && f.total() == 0)
+        return f.search() ? "nothing found" : "nothing here";
+    return "";
+}
+
+int SvcRows::items() const
+{
+    if (!feed || (query_row && query.empty()))
+        return 0;
+    return filtered ? (int)pick.size() : (int)feed->total();
+}
+
+std::string SvcRows::status() const
+{
+    if (!feed || (query_row && query.empty()))
+        return "";
+    std::string w = svc_state_word(*feed);
+    if (w.empty() && filtered && feed->known() && pick.empty())
+        w = "nothing here";
+    return w;
+}
+
+int SvcRows::count() const
+{
+    int n = items();
+    return lead() + (grid ? (n + 2) / 3 : n);
+}
+
+int SvcRows::cells(int row) const
+{
+    int r = row - lead();
+    if (!grid || r < 0)
+        return 1;
+    return std::max(1, std::min(3, items() - r * 3));
+}
+
+int SvcRows::item(int row, int col) const
+{
+    int r = row - lead();
+    if (r < 0)
+        return -1;
+    int i = grid ? r * 3 + col : r;
+    if (i >= items())
+        return -1;
+    return filtered ? (int)pick[(size_t)i] : i;
+}
+
+void SvcRows::fill(int row, Row& out) const
+{
+    out.kind = Row::Item;
+    out.ring = false;
+    if (query_row && row == 0) {
+        out.primary = query.empty() ? "search" : query;
+        out.bold = query.empty();
+        return;
+    }
+    if (label(row)) {
+        out.kind = Row::Label;
+        out.primary = path;
+        return;
+    }
+    if (grid) {
+        out.kind = Row::Grid;
+        out.ncells = cells(row);
+        for (int c = 0; c < out.ncells; c++) {
+            int i = item(row, c);
+            const SvcRow* r = i >= 0 ? feed->row((uint32_t)i) : nullptr;
+            Cell& cell = out.cells[c];
+            cell.letter = false;
+            cell.accent = false;
+            cell.album = 0xFFFFFFFFu;
+            cell.title = r ? r->title : "";
+            cell.sub = r ? r->subtitle : "";
+        }
+        return;
+    }
+    int i = item(row, 0);
+    const SvcRow* r = i >= 0 ? feed->row((uint32_t)i) : nullptr;
+    if (!r)
+        return;
+    switch (r->kind) {
+    case SvcRowKind::Track: {
+        int at = filtered ? row - lead() : i, n = 1;
+        bool head = false, gap = false;
+        for (int p = at - 1; p >= 0 && !head && !gap; p--) {
+            const SvcRow* b = filtered ? feed->row(pick[(size_t)p]) : feed->row((uint32_t)p);
+            gap = !b;
+            head = b && b->kind == SvcRowKind::Header;
+            if (b && b->kind == SvcRowKind::Track)
+                n++;
+        }
+        if (!gap)
+            out.number = std::to_string(n);
+        else if (!feed->headed() && !feed->mixed())
+            out.number = std::to_string(at + 1);
+        out.primary = r->title;
+        if (!album)
+            out.secondary = r->subtitle;
+        break;
+    }
+    case SvcRowKind::Artist:
+        out.primary = r->title;
+        out.secondary = r->subtitle;
+        out.count_line = true;
+        break;
+    case SvcRowKind::Node:
+    case SvcRowKind::Playlist:
+    case SvcRowKind::Mix:
+        out.primary = r->title;
+        out.secondary = r->subtitle;
+        out.bold = true;
+        break;
+    case SvcRowKind::Header:
+        out.kind = Row::Divider;
+        out.primary = r->title;
+        break;
+    case SvcRowKind::Album:
+    case SvcRowKind::Info:
+        out.primary = r->title;
+        if (!album)
+            out.secondary = r->subtitle;
+        break;
+    }
+}
+
+uint64_t SvcRows::key(int row, int col) const
+{
+    if (row < lead())
+        return 1;
+    int i = item(row, col);
+    const SvcRow* r = i >= 0 ? feed->row((uint32_t)i) : nullptr;
+    return mix(mix(3, (uint64_t)i), r ? r->key : 0) | 4;
+}
+
+bool SvcRows::find(uint64_t k, int& row, int& col) const
+{
+    if (lead() && k == 1) {
+        row = col = 0;
+        return true;
+    }
+    auto hit = [&](int at, int c) {
+        if (key(at, c) != k)
+            return false;
+        row = at;
+        col = c;
+        return true;
+    };
+    if (filtered) {
+        for (size_t j = 0; j < pick.size(); j++)
+            if (hit(lead() + (int)j, 0))
+                return true;
+        return false;
+    }
+    if (!feed)
+        return false;
+    for (const auto& w : feed->windows())
+        for (size_t j = 0; j < w.second.size(); j++) {
+            int i = (int)(w.first + j);
+            if (hit(lead() + (grid ? i / 3 : i), grid ? i % 3 : 0))
+                return true;
+        }
+    return false;
+}
+
+void SvcPage::start()
+{
+    if (mode_ == Mode::Artist)
+        chrome_.measure(fonts_, "artist", {"albums", "songs"});
+    bottom_ = content_bottom();
+}
+
+SvcFeed& SvcPage::cur() { return levels_[mode_ == Mode::Artist ? 0 : (size_t)pivot_].back().feed; }
+
+const SvcFeed& SvcPage::feed() const { return levels_[mode_ == Mode::Artist ? 0 : (size_t)pivot_].back().feed; }
+
+void SvcPage::layout(int p)
+{
+    SvcRows& m = rows_[p];
+    bool grid = mode_ == Mode::Hub && !m.query_row && m.feed && m.feed->all_of(SvcRowKind::Album);
+    bool first = !panes_[p].model();
+    if (!first && grid == m.grid)
+        return;
+    m.grid = grid;
+    fx top = mode_ == Mode::Artist ? tok::detailRowsTop : mode_ == Mode::Album ? tok::albumRowsTop : tok::contentTop;
+    fx pitch = grid ? tok::tileRowPitch : mode_ == Mode::Artist && p == 0 ? tok::detailRow : sz().rowHeight;
+    panes_[p].attach(&m, pitch, top, bottom_);
+    panes_[p].press_rows = true;
+    panes_[p].cell_h = grid ? tok::tileCellH : 0;
+    panes_[p].cell_x = grid ? std::vector<int>{tok::hubEdge, tok::hubEdge + tok::tileS + tok::gutter,
+                                               tok::hubEdge + 2 * (tok::tileS + tok::gutter)}
+                            : std::vector<int>{};
+}
+
+void SvcPage::refilter()
+{
+    if (mode_ != Mode::Artist)
+        return;
+    const SvcFeed& f = levels_[0].back().feed;
+    rows_[0].pick.clear();
+    rows_[1].pick.clear();
+    for (uint32_t i = 0; i < std::min(f.total(), SvcFeed::kAllMax); i++) {
+        const SvcRow* r = f.row(i);
+        if (r && r->kind == SvcRowKind::Album)
+            rows_[0].pick.push_back(i);
+        else if (r && r->kind == SvcRowKind::Track)
+            rows_[1].pick.push_back(i);
+    }
+}
+
+void SvcPage::bind(int p, int64_t now, uint64_t key)
+{
+    SvcRows& m = rows_[p];
+    const std::vector<Level>& lv = levels_[mode_ == Mode::Artist ? 0 : (size_t)p];
+    m.feed = &lv.back().feed;
+    if (mode_ == Mode::Hub) {
+        m.query_row = p == search_pivot_ && lv.size() == 1;
+        m.path.clear();
+        for (size_t i = 1; i < lv.size(); i++)
+            m.path += (m.path.empty() ? "" : " / ") + lv[i].title;
+    }
+    layout(p);
+    panes_[p].reset_model(&m, now, key);
+    if (!key) {
+        if (m.count())
+            panes_[p].set_focus(m.label(0) && m.count() > 1 ? 1 : 0, 0, now, false);
+        panes_[p].scroll().set(0);
+    }
+    dirty_ = true;
+}
+
+void SvcPage::skip_label(int64_t now)
+{
+    ListView& p = pane();
+    const SvcRows& m = rows_[pivot_];
+    if (m.label(p.focus_row()) && m.count() > 1)
+        p.set_focus(1, 0, now, false);
+}
+
+void SvcPage::retry()
+{
+    SvcFeed& f = cur();
+    if (f.err() == SvcPageErr::None)
+        return;
+    f.reset(f.node(), f.search(), mode_ == Mode::Artist);
+    refilter();
+    pane().invalidate();
+    dirty_ = true;
+}
+
+void SvcPage::open_hub(const SvcView& v, int64_t now)
+{
+    close();
+    id_ = v.id;
+    header_ = ascii_lower(v.name.empty() ? v.id : v.name);
+    title_ = v.name;
+    labels_.clear();
+    nodes_.clear();
+    for (const SvcPivotView& p : v.pivots) {
+        if ((int)labels_.size() >= kPivotsMax)
+            break;
+        labels_.push_back(ascii_lower(p.label));
+        nodes_.push_back(p.node);
+    }
+    if (labels_.empty()) {
+        labels_.push_back("home");
+        nodes_.push_back("home");
+    }
+    std::vector<const char*> names;
+    for (const std::string& l : labels_)
+        names.push_back(l.c_str());
+    chrome_.measure(fonts_, header_.c_str(), names);
+    levels_.assign(labels_.size(), std::vector<Level>(1));
+    search_pivot_ = -1;
+    for (size_t p = 0; p < labels_.size(); p++)
+        if (nodes_[p] == "search" && search_pivot_ < 0)
+            search_pivot_ = (int)p;
+    for (size_t p = 0; p < labels_.size(); p++) {
+        bool s = (int)p == search_pivot_;
+        levels_[p][0].feed.reset(s ? std::string() : nodes_[p], s);
+        rows_[p] = SvcRows();
+        panes_[p] = ListView();
+        bind((int)p, now, 0);
+    }
+    pivot_ = 0;
+    chrome_.set_active(0);
+}
+
+void SvcPage::open_detail(const SvcView& v, const SvcRow& r, int64_t now)
+{
+    close();
+    id_ = v.id;
+    title_ = r.title;
+    subtitle_ = r.subtitle;
+    levels_.assign(1, std::vector<Level>(1));
+    levels_[0][0].feed.reset(r.node, false, mode_ == Mode::Artist);
+    int n = mode_ == Mode::Artist ? 2 : 1;
+    for (int p = 0; p < n; p++) {
+        rows_[p] = SvcRows();
+        rows_[p].filtered = mode_ == Mode::Artist;
+        rows_[p].album = mode_ == Mode::Album;
+        panes_[p] = ListView();
+        bind(p, now, 0);
+    }
+    pivot_ = 0;
+    on_rings_ = mode_ == Mode::Artist;
+    ring_ = 0;
+    if (mode_ == Mode::Artist)
+        chrome_.set_active(0);
+}
+
+void SvcPage::close()
+{
+    id_.clear();
+    query_.clear();
+    levels_.clear();
+    for (int p = 0; p < kPivotsMax; p++) {
+        rows_[p] = SvcRows();
+        panes_[p] = ListView();
+    }
+    pivot_ = 0;
+    want_ = Want::None;
+    picked_ = SvcRow();
+    picked_item_ = -1;
+    touch_down_ = touch_list_ = false;
+    dirty_ = true;
+}
+
+void SvcPage::set_bottom(fx b)
+{
+    bottom_ = b;
+    for (int p = 0; p < kPivotsMax; p++)
+        if (panes_[p].model())
+            panes_[p].set_bottom(b);
+    dirty_ = true;
+}
+
+void SvcPage::tick(int64_t now)
+{
+    (void)now;
+    if (!shown() || !send_ || levels_.empty())
+        return;
+    SvcFeed& f = cur();
+    const ListView& p = pane();
+    int first = p.model() ? p.first_visible() : 0, last = p.model() ? p.last_visible() : 0;
+    const SvcRows& m = rows_[pivot_];
+    int a = std::max(0, m.item(std::max(first, 0), 0)), b = std::max(a, m.item(std::max(last, 0), m.cells(last) - 1));
+    for (uint32_t off : f.wants((uint32_t)a, (uint32_t)b)) {
+        uint32_t ask = f.search() ? send_->search(id_, f.node(), off, (uint16_t)kSvcWindow)
+                                  : send_->page_get(id_, f.node(), off, (uint16_t)kSvcWindow);
+        f.asked(off, ask);
+        dirty_ = true;
+    }
+}
+
+bool SvcPage::answer(const SvcPageReply& r, int64_t now)
+{
+    if (!shown() || r.id != id_)
+        return false;
+    for (size_t p = 0; p < levels_.size(); p++)
+        for (Level& l : levels_[p]) {
+            if (!l.feed.waiting(r.ask))
+                continue;
+            l.feed.answer(r);
+            refilter();
+            int n = mode_ == Mode::Artist ? 2 : 1;
+            for (int q = 0; q < n; q++) {
+                int pv = mode_ == Mode::Artist ? q : (int)p;
+                if (rows_[pv].feed != &l.feed)
+                    continue;
+                uint64_t key = panes_[pv].model() && panes_[pv].model()->count() ? panes_[pv].focus_key() : 0;
+                layout(pv);
+                panes_[pv].reset_model(&rows_[pv], now, key);
+                if (rows_[pv].label(panes_[pv].focus_row()) && rows_[pv].count() > 1)
+                    panes_[pv].set_focus(1, 0, now, false);
+                panes_[pv].invalidate();
+            }
+            dirty_ = true;
+            return true;
+        }
+    return false;
+}
+
+bool SvcPage::up(int64_t now)
+{
+    if (mode_ != Mode::Hub || levels_.empty() || levels_[(size_t)pivot_].size() < 2)
+        return false;
+    uint64_t key = levels_[(size_t)pivot_].back().back_key;
+    levels_[(size_t)pivot_].pop_back();
+    bind(pivot_, now, key);
+    return true;
+}
+
+void SvcPage::search(const std::string& query, int64_t now)
+{
+    if (search_pivot_ < 0 || query.empty())
+        return;
+    query_ = query;
+    std::vector<Level>& lv = levels_[(size_t)search_pivot_];
+    lv.resize(1);
+    lv[0].feed.reset(query, true);
+    rows_[search_pivot_].query = query;
+    bind(search_pivot_, now, 0);
+}
+
+void SvcPage::switch_pivot(int p, int64_t now)
+{
+    p = std::clamp(p, 0, std::max(0, chrome_.pivots() - 1));
+    if (p == pivot_ || mode_ == Mode::Album)
+        return;
+    pane().reset_presses();
+    pivot_ = p;
+    chrome_.switch_to(p, now);
+    if (mode_ == Mode::Artist && rows_[p].count() == 0)
+        on_rings_ = true;
+    dirty_ = true;
+}
+
+bool SvcPage::tracks(std::vector<SvcRow>& out, uint32_t& start) const
+{
+    out.clear();
+    start = 0;
+    if (levels_.empty())
+        return false;
+    const SvcFeed& f = feed();
+    const SvcRows& m = mode_ == Mode::Artist ? rows_[1] : rows_[pivot_];
+    auto take = [&](int i, const SvcRow& r) {
+        if (r.kind != SvcRowKind::Track)
+            return;
+        if (i == picked_item_ && want_ == Want::Play)
+            start = (uint32_t)out.size();
+        out.push_back(r);
+    };
+    if (m.filtered) {
+        for (uint32_t i : m.pick)
+            if (const SvcRow* r = f.row(i))
+                take((int)i, *r);
+    } else {
+        for (const auto& w : f.windows())
+            for (size_t j = 0; j < w.second.size(); j++)
+                take((int)(w.first + j), w.second[j]);
+    }
+    return !out.empty();
+}
+
+bool SvcPage::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
+{
+    tracks.clear();
+    start = 0;
+    return false;
+}
+
+void SvcPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
+{
+    (void)now;
+    snap_ = std::move(s);
+}
+
+DetailPage::Act SvcPage::pick(int row, int col, int64_t now)
+{
+    want_ = Want::None;
+    SvcRows& m = rows_[pivot_];
+    if (m.query_row && row == 0) {
+        want_ = Want::Search;
+        return Act::Open;
+    }
+    if (m.label(row)) {
+        retry();
+        return Act::None;
+    }
+    int i = m.item(row, col);
+    const SvcRow* r = i >= 0 ? cur().row((uint32_t)i) : nullptr;
+    if (!r)
+        return Act::None;
+    picked_ = *r;
+    picked_item_ = i;
+    switch (r->kind) {
+    case SvcRowKind::Track:
+        want_ = Want::Play;
+        return Act::Play;
+    case SvcRowKind::Album:
+        if (r->node.empty() || mode_ == Mode::Album)
+            return Act::None;
+        want_ = Want::Album;
+        return Act::Open;
+    case SvcRowKind::Artist:
+        if (r->node.empty() || mode_ != Mode::Hub)
+            return Act::None;
+        want_ = Want::Artist;
+        return Act::Open;
+    case SvcRowKind::Node:
+    case SvcRowKind::Playlist:
+    case SvcRowKind::Mix: {
+        if (r->node.empty() || mode_ != Mode::Hub || levels_[(size_t)pivot_].size() >= kLevelsMax)
+            return Act::None;
+        Level l;
+        l.feed.reset(r->node, false);
+        l.back_key = pane().focus_key();
+        l.title = r->title;
+        levels_[(size_t)pivot_].push_back(std::move(l));
+        bind(pivot_, now, 0);
+        return Act::None;
+    }
+    case SvcRowKind::Header:
+    case SvcRowKind::Info:
+        return Act::None;
+    }
+    return Act::None;
+}
+
+Rect SvcPage::content_rect() const
+{
+    fx top = mode_ == Mode::Artist ? tok::detailRowsTop : mode_ == Mode::Album ? tok::albumRowsTop : tok::contentTop;
+    return {0, px(top), kPortraitW, px(content_bottom())};
+}
+
+void SvcPage::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now)
+{
+    ListView& p = pane();
+    int tile = px(tok::tileS);
+    TextStyle cs = role::gridCaption.style();
+    for (int i = 0; i < r.ncells; i++) {
+        const Cell& cell = r.cells[i];
+        int x = px(p.cell_x[(size_t)i]);
+        bool focused = !hide_focus && row == p.focus_row() && i == p.focus_col();
+        Rect t{x, top, x + tile, top + tile};
+        Zoom z = tile_zoom(t, p.press_draw(row, i, now));
+        draw_art_tile(c, nullptr, t, focused ? px(tok::focus_border) : 0, z);
+        Rect cap{x, top + tile, x + tile, top + tile + px(tok::tileCaptionBand)};
+        int ta = alpha256(focused ? tok::alpha_full : role::gridCaption.alpha);
+        if (!draw_clipped(c, fonts_, cs, cell.title, x * 64, top + tile + px(tok::tileCaptionDrop), ta, cap, z) ||
+            !draw_clipped(c, fonts_, cs, cell.sub, x * 64, top + tile + px(tok::tileCaptionDrop + tok::tileCaptionPitch),
+                          alpha256(role::gridCaption.alpha), cap, z))
+            retry_ = true;
+    }
+}
+
+void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64_t now, bool focused, fx press)
+{
+    int side = px(tok::tileL), x = px(tok::hubEdge);
+    Rect art{x, top, x + side, top + side};
+    draw_art_tile(c, nullptr, art, 0, tile_zoom(art, press));
+    int ring = px(tok::detailRing);
+    draw_ring(c, "play", x + side - px(tok::detailRingInset) - ring / 2, top + px(tok::detailRingInset) + ring / 2, ring,
+              focused);
+    if (!r)
+        return;
+    TextStyle ts = role::detailTitle.style();
+    int tx = px(tok::detailTextX);
+    std::vector<std::string> lines =
+        wrap_lines(fonts_, ts, r->title, (kPortraitW - tx) * 64, (size_t)(tok::detailTitleLines >> kFxBits));
+    fx al = on_rings_ ? tok::alpha_high : pane().row_alpha(row, now, tok::alpha_full, tok::alpha_high);
+    Rect clip{tx, top, kPortraitW, top + px(tok::detailRow)};
+    for (size_t i = 0; i < lines.size(); i++)
+        if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, top + px(tok::detailTitleDrop + (fx)i * tok::detailTitlePitch),
+                          alpha256(al), clip))
+            retry_ = true;
+    if (!r->subtitle.empty()) {
+        int n = std::max<int>(1, (int)lines.size());
+        int base = top + px(tok::detailTitleDrop + (n - 1) * tok::detailTitlePitch + tok::detailSubPitch);
+        if (!draw_clipped(c, fonts_, role::detailSub.style(), r->subtitle, tx * 64, base,
+                          alpha256(role::detailSub.alpha), {tx, top, px(tok::canvasW - tok::hubEdge), top + px(tok::detailRow)}))
+            retry_ = true;
+    }
+}
+
+void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
+{
+    ListView& p = pane();
+    int n = p.model() ? p.model()->count() : 0;
+    std::string status = rows_[pivot_].status();
+    if (!status.empty())
+        draw_line(c, (pos64)p.top() + (pos64)rows_[pivot_].lead() * p.pitch() - p.offset(), status);
+    if (n == 0)
+        return;
+    const SvcRows& m = rows_[pivot_];
+    bool bar = !hide_focus && !(mode_ == Mode::Artist && on_rings_) && !m.grid && !m.label(p.focus_row());
+    if (bar)
+        draw_focus_bar(c, px64((pos64)p.top() + p.bar_top(now) - p.offset()), p.pitch());
+    for (int r = p.first_visible(); r <= p.last_visible(); r++) {
+        int top = px64((pos64)p.top() + (pos64)r * p.pitch() - p.offset());
+        Row& row = p.slot(r);
+        if (row.kind == Row::Grid) {
+            draw_grid_row(c, row, top, r, hide_focus, now);
+            continue;
+        }
+        if (row.kind == Row::Label) {
+            TextStyle ls = role::sectionLabel.style();
+            std::string shown = fit_path(row.primary, to64(tok::canvasW - tok::hubEdge) - to64(tok::hubEdge), "...",
+                                         [&](const std::string& x) { return fonts_.width64(ls, x.c_str()); });
+            if (!draw_clipped(c, fonts_, ls, shown, to64(tok::hubEdge),
+                              top + px(sz().rowHeight) - px(sz().settingsLabelBaselineInset),
+                              alpha256(role::sectionLabel.alpha),
+                              {0, top, px(tok::canvasW - tok::hubEdge), top + px(sz().rowHeight)}))
+                retry_ = true;
+            continue;
+        }
+        if (mode_ == Mode::Artist && pivot_ == 0) {
+            int i = m.item(r, 0);
+            draw_album_row(c, i >= 0 ? feed().row((uint32_t)i) : nullptr, top, r, now,
+                           bar && r == p.focus_row(), p.press_draw(r, 0, now));
+            continue;
+        }
+        fx a = mode_ == Mode::Artist && on_rings_
+                   ? tok::type_listPrimary_alphaDim
+                   : p.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
+        if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, false, p.press_draw(r, 0, now)))
+            retry_ = true;
+    }
+}
+
+void SvcPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+{
+    if (mode_ == Mode::Hub)
+        c.vgradient(content_rect(), tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    draw_rows(c, now, hide_focus);
+}
+
+void SvcPage::draw_rings(Canvas& c, bool hide_focus)
+{
+    int ring = px(tok::detailRing);
+    for (int i = 0; i < 3; i++)
+        draw_ring(c, kRingGlyphs[i], px(kRingX[i]) + ring / 2, px(tok::detailRingTop) + ring / 2, ring,
+                  on_rings_ && ring_ == i && !hide_focus);
+}
+
+void SvcPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+{
+    retry_ = false;
+    if (mode_ == Mode::Album) {
+        c.set_clip(kScreen);
+        c.fill(kScreen, tok::color_bg);
+        draw_back_ring(c, glyphs_, hide_focus);
+        Rect clip{px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH};
+        if (!draw_clipped(c, fonts_, role::npArtist.style(), subtitle_, to64(tok::edge), px(tok::npTextTop),
+                          alpha256(role::npArtist.alpha), clip) ||
+            !draw_clipped(c, fonts_, role::npAlbum.style(), title_, to64(tok::edge), px(tok::npAlbumBaseline),
+                          alpha256(role::npAlbum.alpha), clip))
+            retry_ = true;
+        int ax = px(tok::albumArtX), ay = px(tok::albumArtTop), side = px(tok::tileL);
+        c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);
+        c.set_clip(content_rect());
+        draw_content(c, now, hide_focus);
+        c.set_clip(kScreen);
+        drawn_off_ = pane().offset();
+        drawn_at_ = now;
+        dirty_ = retry_;
+        return;
+    }
+    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
+    c.set_clip(band);
+    if (mode_ == Mode::Hub)
+        c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    else
+        c.fill(band, tok::color_bg);
+    if (!chrome_.draw(c, fonts_, fly, now))
+        retry_ = true;
+    c.set_clip(kScreen);
+    if (!fly) {
+        if (mode_ == Mode::Artist) {
+            if (!draw_clipped(c, fonts_, role::detailName.style(), title_, to64(tok::hubEdge), px(tok::detailNameBaseline),
+                              alpha256(role::detailName.alpha), {px(tok::hubEdge), 0, kPortraitW, kPortraitH}))
+                retry_ = true;
+            draw_rings(c, hide_focus);
+        }
+        c.set_clip(content_rect());
+        draw_content(c, now, hide_focus);
+        drawn_off_ = pane().offset();
+    }
+    c.set_clip(kScreen);
+    drawn_at_ = now;
+    dirty_ = retry_ || (!fly && chrome_.moving(now));
+}
+
+DetailPage::Act SvcPage::event(const Event& e, int64_t now)
+{
+    if (!shown())
+        return Act::None;
+    ListView& p = pane();
+    int n = p.model() ? p.model()->count() : 0;
+    switch (e.kind) {
+    case Ev::KnobCw:
+    case Ev::KnobCcw: {
+        int d = e.kind == Ev::KnobCw ? 1 : -1;
+        if (mode_ != Mode::Artist) {
+            p.move(d, now);
+            skip_label(now);
+            return Act::None;
+        }
+        if (on_rings_ && d > 0 && ring_ < 2) {
+            ring_++;
+        } else if (on_rings_ && d > 0 && n > 0) {
+            on_rings_ = false;
+            p.ensure_visible(now);
+        } else if (!on_rings_ && d < 0 && p.focus_row() == 0) {
+            on_rings_ = true;
+            ring_ = 2;
+        } else if (!on_rings_) {
+            p.move(d, now);
+            return Act::None;
+        } else if (on_rings_ && d < 0 && ring_ > 0) {
+            ring_--;
+        } else {
+            return Act::None;
+        }
+        dirty_ = true;
+        return Act::None;
+    }
+    case Ev::KnobSelect:
+        if (mode_ == Mode::Artist && on_rings_) {
+            want_ = ring_ == 0 ? Want::Play : ring_ == 1 ? Want::Add : Want::Shuffle;
+            picked_item_ = -1;
+            return ring_ == 0 ? Act::Play : ring_ == 1 ? Act::Add : Act::Shuffle;
+        }
+        if (!n) {
+            retry();
+            return Act::None;
+        }
+        return pick(p.focus_row(), p.focus_col(), now);
+    case Ev::TouchDown: {
+        touch_down_ = true;
+        touch_x_ = e.x;
+        touch_y_ = e.y;
+        fx top = mode_ == Mode::Artist ? tok::detailRowsTop : mode_ == Mode::Album ? tok::albumRowsTop : tok::contentTop;
+        touch_list_ = e.y >= top;
+        if (touch_list_) {
+            p.press(e.x, e.y, e.ms, now);
+            if (mode_ == Mode::Artist && on_rings_ && p.pressed()) {
+                on_rings_ = false;
+                dirty_ = true;
+            }
+        }
+        return Act::None;
+    }
+    case Ev::TouchMove:
+        if (touch_list_)
+            p.move_touch(e.x, e.y, e.ms, now);
+        return Act::None;
+    case Ev::TouchUp: {
+        if (!touch_down_)
+            return Act::None;
+        touch_down_ = false;
+        if (touch_list_) {
+            touch_list_ = false;
+            int row = -1, col = 0;
+            if (p.release(e.x, e.y, e.ms, now, row, col) && row >= 0)
+                return pick(row, col, now);
+            if (touch_tap(touch_x_, touch_y_, e.x, e.y))
+                retry();
+            return Act::None;
+        }
+        if (!touch_tap(touch_x_, touch_y_, e.x, e.y))
+            return Act::None;
+        if (mode_ == Mode::Album)
+            return back_ring_hit(touch_x_, touch_y_) ? Act::Back : Act::None;
+        if (mode_ == Mode::Artist) {
+            fx half = (tok::detailRing + tok::detailRingGap) / 2;
+            fx cy = tok::detailRingTop + tok::detailRing / 2;
+            for (int i = 0; i < 3; i++) {
+                fx cx = kRingX[i] + tok::detailRing / 2;
+                if (touch_x_ >= cx - half && touch_x_ < cx + half && touch_y_ >= cy - half && touch_y_ < cy + half) {
+                    on_rings_ = true;
+                    ring_ = i;
+                    dirty_ = true;
+                    want_ = i == 0 ? Want::Play : i == 1 ? Want::Add : Want::Shuffle;
+                    picked_item_ = -1;
+                    return i == 0 ? Act::Play : i == 1 ? Act::Add : Act::Shuffle;
+                }
+            }
+        }
+        int pv = chrome_.pivot_hit(touch_x_, touch_y_);
+        if (pv >= 0) {
+            switch_pivot(pv, now);
+            return Act::None;
+        }
+        if (chrome_.header_hit(touch_x_, touch_y_))
+            return up(now) ? Act::None : Act::Back;
+        return Act::None;
+    }
+    default:
+        return Act::None;
+    }
+}
+
+}

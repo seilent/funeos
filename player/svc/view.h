@@ -1,7 +1,11 @@
 #pragma once
+#include <functional>
+#include <map>
 #include <string>
+#include <vector>
 
 #include "../ui/streammodel.h"
+#include "../ui/svcmodel.h"
 #include "manager.h"
 
 namespace fd {
@@ -9,11 +13,29 @@ namespace fd {
 std::string svc_run_word(const SvcInfo& i, bool needs_card);
 StreamModel svc_stream(const SvcManager& svc);
 
-struct SvcStream : StreamSend {
+struct SvcStream : StreamSend, SvcSend {
     SvcManager* m = nullptr;
     uint32_t rev = 0;
     bool sync(bool streaming, StreamModel& out, int64_t now);
+    std::function<int64_t()> clock;
+    std::map<std::string, std::map<std::string, std::string>> prefs;
+    uint32_t prefs_rev = 0;
+    struct Shape {
+        bool known = false, needs_card = false;
+        uint32_t version = 0;
+        std::vector<SvcPivotView> pivots;
+        std::vector<SvcSettingView> settings;
+    };
+    std::map<std::string, Shape> shapes;
     void clear(const std::string& id) override;
+    uint32_t page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count) override;
+    uint32_t search(const std::string& id, const std::string& query, uint32_t offset, uint16_t count) override;
+    void login_start(const std::string& id) override;
+    void login_cancel(const std::string& id) override;
+    void logout(const std::string& id) override;
+    void set_pref(const std::string& id, const std::string& key, const std::string& value) override;
 };
+
+std::vector<SvcView> svc_views(const SvcManager& svc, SvcStream& send);
 
 }

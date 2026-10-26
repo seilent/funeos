@@ -605,6 +605,7 @@ struct SvcManager::Run {
     };
     std::map<uint64_t, Ask> track_asks;
     std::set<uint64_t> lyric_asks;
+    std::map<uint16_t, PageAsk> page_asks;
     int64_t asks_by = INT64_MAX;
     int faults = 0;
     uint32_t events_sent = 0;
@@ -763,9 +764,21 @@ void SvcManager::set_enabled(bool on, int64_t now)
     if (on)
         return;
     for (auto& e : slots_) {
-        e.second.needs = 0;
-        e.second.need_end = -1;
+        Slot& s = e.second;
+        s.needs = 0;
+        s.need_end = -1;
+        for (const PageAsk& a : s.page_out)
+            page_answer(e.first, a, SvcPageErr::Refused);
+        s.page_out.clear();
+        s.login_out.erase(std::remove_if(s.login_out.begin(), s.login_out.end(),
+                                         [](uint8_t t) { return t != kLoginOut; }),
+                          s.login_out.end());
+        if (s.login.status == SvcLoginStatus::Starting || s.login.status == SvcLoginStatus::Pending) {
+            s.login = SvcLogin();
+            s.login.status = SvcLoginStatus::Cancelled;
+        }
     }
+    rev_++;
     if (run_)
         stop("off", sp::val::QUIT_REASON::user, false, now);
     log_info("funeos: svc: streaming off\n");
@@ -785,6 +798,12 @@ bool SvcManager::clear(const std::string& id)
     s.clear_uid = uids_.get(id);
     s.needs = 0;
     s.need_end = -1;
+    for (const PageAsk& a : s.page_out)
+        page_answer(id, a, SvcPageErr::Refused);
+    s.page_out.clear();
+    s.login = SvcLogin();
+    s.login_out.clear();
+    s.login_cancels = 0;
     if (verify_id_ == id)
         verify_gen_++;
     events_.drop(id);
@@ -1338,6 +1357,16 @@ void SvcManager::finish(int64_t now)
     else
         snprintf(st, sizeof st, "gone");
     Slot& s = slot(r.id);
+    s.login_cancels = 0;
+    if (s.login.status == SvcLoginStatus::Pending) {
+        s.login = SvcLogin();
+        s.login.status = SvcLoginStatus::Failed;
+        need(r.id, kNeedLogin, !s.login_out.empty(), now);
+        rev_++;
+    }
+    if (s.login.status == SvcLoginStatus::Starting &&
+        std::find(s.login_out.begin(), s.login_out.end(), (uint8_t)kLoginStart) == s.login_out.end())
+        s.login_out.push_back(kLoginStart);
     if (counted) {
         s.exits.push_back(now);
         while (!s.exits.empty() && now - s.exits.front() > kExitWindowMs)
@@ -1355,6 +1384,18 @@ void SvcManager::finish(int64_t now)
         s.retry_at = now;
         log_info("funeos: svc: %s %s, %s\n", r.id.c_str(), st, r.why.c_str());
     }
+    SvcPageErr gone = r.m.needs_card && (holding_ || !card_ok())        ? SvcPageErr::NoCard
+                      : !enabled_ || s.clearing || s.stopped || s.refused ? SvcPageErr::Refused
+                                                                          : SvcPageErr::None;
+    for (const auto& a : r.page_asks) {
+        if (gone != SvcPageErr::None)
+            page_answer(r.id, a.second, gone);
+        else
+            s.page_out.push_back(a.second);
+    }
+    r.page_asks.clear();
+    if (gone != SvcPageErr::None)
+        page_done(r.id, now);
     run_.reset();
 }
 
@@ -1521,6 +1562,35 @@ void SvcManager::handle(SvcMessage& m, int64_t now)
         events_.ack(r.id, (uint32_t)m.body.u("upTo"));
         flush_events();
         return;
+    case sp::msg::PAGE_GET:
+    case sp::msg::SEARCH:
+    case sp::msg::PAGE:
+        page_reply(r, m, now);
+        return;
+    case sp::msg::LOGIN_STATE: {
+        Slot& s = slot(r.id);
+        SvcLogin l;
+        if (!svc_login_parse(m.body, r.m, now, l)) {
+            run_fault(SvcFault::Value, now);
+            return;
+        }
+        bool open = s.login.status == SvcLoginStatus::Starting || s.login.status == SvcLoginStatus::Pending;
+        if (l.status == SvcLoginStatus::Cancelled && s.login_cancels > 0) {
+            s.login_cancels--;
+            return;
+        }
+        if (l.status == SvcLoginStatus::Pending && (!open || s.login_cancels > 0)) {
+            log_line("svc: login state not asked dropped");
+            return;
+        }
+        if (l.status != SvcLoginStatus::Pending)
+            need(r.id, kNeedLogin, !s.login_out.empty(), now);
+        if (l != s.login) {
+            s.login = l;
+            rev_++;
+        }
+        return;
+    }
     case sp::msg::STATUS: {
         Slot& s = slot(r.id);
         s.signed_in = m.body.u("signedIn") ? 1 : 0;
@@ -1716,6 +1786,9 @@ void SvcManager::detach_streams(Run& r)
 
 void SvcManager::push_wants()
 {
+    if (!run_ || run_->phase != SvcPhase::Ready)
+        return;
+    push_pages();
     if (!run_ || run_->phase != SvcPhase::Ready)
         return;
     Run& r = *run_;
@@ -2046,6 +2119,13 @@ void SvcManager::poll(int64_t now)
             sweep(e.first);
     }
     clear_step(now);
+    page_poll(now);
+    login_poll(now);
+    if (run_ && run_->phase == SvcPhase::Ready) {
+        Slot& rs = slot(run_->id);
+        if (!rs.page_out.empty() || !rs.login_out.empty())
+            push_wants();
+    }
     if (!run_ && !holding_ && !sweeps_out_ && verify_id_.empty() && enabled_) {
         for (auto& e : slots_) {
             Slot& s = e.second;
@@ -2074,6 +2154,8 @@ int64_t SvcManager::next_at(int64_t now) const
             at(r.ping_out ? std::min(r.pong_by, r.ping_at) : r.ping_at);
             if (r.asks_by != INT64_MAX)
                 at(r.asks_by);
+            for (const auto& a : r.page_asks)
+                at(a.second.at + o_.ask_ms);
             break;
         case SvcPhase::Quit:
             at(std::min(r.quit_by, now + 50));
@@ -2095,10 +2177,17 @@ int64_t SvcManager::next_at(int64_t now) const
             if (e.second.needs && !e.second.stopped && !e.second.refused && !e.second.forgetting && !e.second.clearing)
                 at(e.second.retry_at);
     }
-    for (const auto& e : slots_)
-        if (e.second.clearing && e.second.wiped && !e.second.forgetting && e.second.clear_uid >= 0 &&
-            live_uids_.count(e.second.clear_uid))
+    for (const auto& e : slots_) {
+        const Slot& s = e.second;
+        if (s.clearing && s.wiped && !s.forgetting && s.clear_uid >= 0 && live_uids_.count(s.clear_uid))
             at(held_check_at_);
+        for (const PageAsk& a : s.page_out)
+            at(a.at + o_.ask_ms);
+        if (s.login.status == SvcLoginStatus::Pending)
+            at(s.login.expires_at);
+        if (s.login.status == SvcLoginStatus::Starting)
+            at(s.login_at + o_.ask_ms);
+    }
     if (!retired_.empty())
         at(now + 50);
     if (holding_ && !live_uids_.empty() && !run_)
@@ -2636,6 +2725,295 @@ void SvcManager::writer_loop()
                 }
         }
     }
+}
+
+const SvcManifest* SvcManager::manifest(const std::string& id) const
+{
+    auto it = slots_.find(id);
+    if (it != slots_.end() && it->second.seen_on)
+        return &it->second.seen;
+    for (const SvcListed& l : builtin_)
+        if (l.id == id && !l.manifest.id.empty())
+            return &l.manifest;
+    return nullptr;
+}
+
+uint32_t SvcManager::page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count,
+                              int64_t now)
+{
+    return node.size() > 128 ? 0 : page_ask(id, false, node, offset, count, now);
+}
+
+uint32_t SvcManager::search(const std::string& id, const std::string& query, uint32_t offset, uint16_t count,
+                            int64_t now)
+{
+    return query.empty() || query.size() > 256 ? 0 : page_ask(id, true, query, offset, count, now);
+}
+
+uint32_t SvcManager::page_ask(const std::string& id, bool search, const std::string& text, uint32_t offset,
+                              uint16_t count, int64_t now)
+{
+    if (!started_ || down_ || !svc_id_ok(id))
+        return 0;
+    PageAsk a;
+    a.ask = ++page_seq_ ? page_seq_ : ++page_seq_;
+    a.search = search;
+    a.text = text;
+    a.offset = offset;
+    a.count = (uint16_t)std::clamp<int>(count, 1, (int)sp::pageMax);
+    a.at = now;
+    Slot& s = slot(id);
+    const SvcManifest* m = manifest(id);
+    SvcPageErr e = SvcPageErr::None;
+    if (!enabled_ || s.clearing || s.stopped || s.refused)
+        e = SvcPageErr::Refused;
+    else if (m && m->needs_card && !card_ok())
+        e = SvcPageErr::NoCard;
+    else if (!link_up_)
+        e = SvcPageErr::NoNetwork;
+    if (e != SvcPageErr::None) {
+        page_answer(id, a, e);
+        return a.ask;
+    }
+    s.page_out.push_back(a);
+    need(id, kNeedBrowse, true, now);
+    if (run_ && run_->id == id)
+        push_wants();
+    return a.ask;
+}
+
+void SvcManager::page_answer(const std::string& id, const PageAsk& a, SvcPageErr e)
+{
+    SvcPageReply r;
+    r.id = id;
+    r.ask = a.ask;
+    r.offset = a.offset;
+    r.err = e;
+    pages_.push_back(std::move(r));
+}
+
+std::vector<SvcPageReply> SvcManager::take_pages()
+{
+    std::vector<SvcPageReply> out;
+    out.swap(pages_);
+    return out;
+}
+
+void SvcManager::page_done(const std::string& id, int64_t now)
+{
+    Slot& s = slot(id);
+    if (s.page_out.empty() && (!run_ || run_->id != id || run_->page_asks.empty()))
+        need(id, kNeedBrowse, false, now);
+}
+
+void SvcManager::page_poll(int64_t now)
+{
+    if (run_ && run_->phase == SvcPhase::Ready) {
+        Run& r = *run_;
+        bool late = false;
+        for (auto it = r.page_asks.begin(); it != r.page_asks.end();) {
+            if (now >= it->second.at + o_.ask_ms) {
+                page_answer(r.id, it->second, SvcPageErr::NoNetwork);
+                it = r.page_asks.erase(it);
+                late = true;
+            } else {
+                ++it;
+            }
+        }
+        if (late)
+            page_done(r.id, now);
+    }
+    for (auto& e : slots_) {
+        Slot& s = e.second;
+        if (s.page_out.empty())
+            continue;
+        const SvcManifest* m = manifest(e.first);
+        SvcPageErr held = !enabled_ || s.clearing || s.stopped || s.refused ? SvcPageErr::Refused
+                          : m && m->needs_card && !card_ok()                ? SvcPageErr::NoCard
+                          : !link_up_                                       ? SvcPageErr::NoNetwork
+                                                                            : SvcPageErr::None;
+        bool done = false;
+        for (auto it = s.page_out.begin(); it != s.page_out.end();) {
+            SvcPageErr x = held;
+            if (x == SvcPageErr::None && now >= it->at + o_.ask_ms)
+                x = holding_ ? SvcPageErr::Refused : SvcPageErr::NoNetwork;
+            if (x == SvcPageErr::None) {
+                ++it;
+                continue;
+            }
+            page_answer(e.first, *it, x);
+            it = s.page_out.erase(it);
+            done = true;
+        }
+        if (done)
+            page_done(e.first, now);
+    }
+}
+
+void SvcManager::push_pages()
+{
+    if (!run_ || run_->phase != SvcPhase::Ready)
+        return;
+    Run& r = *run_;
+    std::string id = r.id;
+    Slot& s = slot(id);
+    while (!s.page_out.empty() && r.pipes->ctl->queued() < (size_t)sp::queueBytes / 2) {
+        PageAsk a = s.page_out.front();
+        s.page_out.pop_front();
+        LinkWriter w;
+        if (a.search)
+            w.str(sp::tag::SEARCH::query, a.text).u32(sp::tag::SEARCH::offset, a.offset).u16(sp::tag::SEARCH::count, a.count);
+        else
+            w.str(sp::tag::PAGE_GET::node, a.text)
+                .u32(sp::tag::PAGE_GET::offset, a.offset)
+                .u16(sp::tag::PAGE_GET::count, a.count);
+        uint16_t q = ++r.seq;
+        r.page_asks[q] = a;
+        send(a.search ? sp::msg::SEARCH : sp::msg::PAGE_GET, (uint8_t)sp::flagWant, q, w);
+        if (!run_ || run_->phase != SvcPhase::Ready)
+            return;
+    }
+    while (!s.login_out.empty()) {
+        uint8_t t = s.login_out.front();
+        s.login_out.pop_front();
+        if (t == kLoginStart) {
+            LinkWriter w;
+            w.u8(sp::tag::LOGIN_START::kind, sp::val::LOGIN_KIND::deviceCode);
+            send(sp::msg::LOGIN_START, 0, ++r.seq, w);
+        } else {
+            send(t == kLoginCancel ? sp::msg::LOGIN_CANCEL : sp::msg::LOGOUT, 0, ++r.seq, LinkWriter());
+            if (t == kLoginCancel) {
+                s.login_cancels++;
+            } else {
+                s.signed_in = 0;
+                s.account.clear();
+                rev_++;
+            }
+        }
+        if (!run_ || run_->phase != SvcPhase::Ready)
+            return;
+    }
+    if (s.login.status != SvcLoginStatus::Starting && s.login.status != SvcLoginStatus::Pending)
+        need(id, kNeedLogin, false, now_);
+}
+
+bool SvcManager::page_reply(Run& r, const SvcMessage& m, int64_t now)
+{
+    bool err = m.frame.flags & sp::flagError;
+    if (m.frame.type != sp::msg::PAGE && !err)
+        return false;
+    auto a = r.page_asks.find(m.frame.seq);
+    if (a == r.page_asks.end() || (m.frame.type != sp::msg::PAGE && a->second.search != (m.frame.type == sp::msg::SEARCH)))
+        return false;
+    PageAsk k = a->second;
+    std::string id = r.id;
+    if (err) {
+        uint64_t code = m.body.u("code");
+        r.page_asks.erase(a);
+        page_answer(id, k, code == sp::err::noCard || code == sp::err::held ? SvcPageErr::NoCard : SvcPageErr::Refused);
+        page_done(id, now);
+        return true;
+    }
+    SvcPageReply out;
+    out.id = id;
+    out.ask = k.ask;
+    if (!svc_page_parse(m.body, k.search, k.text, k.offset, k.count, out)) {
+        run_fault(SvcFault::Value, now);
+        return false;
+    }
+    r.page_asks.erase(a);
+    pages_.push_back(std::move(out));
+    page_done(id, now);
+    return true;
+}
+
+void SvcManager::login_start(const std::string& id, int64_t now)
+{
+    if (!started_ || down_ || !svc_id_ok(id))
+        return;
+    Slot& s = slot(id);
+    const SvcManifest* m = manifest(id);
+    bool open = s.login.status == SvcLoginStatus::Starting || s.login.status == SvcLoginStatus::Pending;
+    if (!s.login_out.empty() && s.login_out.back() == kLoginStart)
+        s.login_out.pop_back();
+    else if (open)
+        s.login_out.push_back(kLoginCancel);
+    s.login = SvcLogin();
+    rev_++;
+    if (!enabled_ || s.clearing || s.stopped || s.refused || (m && !m->can(sp::val::CAP::loginDeviceCode))) {
+        s.login.status = SvcLoginStatus::Failed;
+        need(id, kNeedLogin, !s.login_out.empty(), now);
+    } else {
+        s.login.status = SvcLoginStatus::Starting;
+        s.login_at = now;
+        s.login_out.push_back(kLoginStart);
+        need(id, kNeedLogin, true, now);
+    }
+    if (run_ && run_->id == id)
+        push_wants();
+}
+
+void SvcManager::login_cancel(const std::string& id, int64_t now)
+{
+    if (!svc_id_ok(id))
+        return;
+    Slot& s = slot(id);
+    if (s.login.status != SvcLoginStatus::Starting && s.login.status != SvcLoginStatus::Pending)
+        return;
+    if (!s.login_out.empty() && s.login_out.back() == kLoginStart)
+        s.login_out.pop_back();
+    else
+        s.login_out.push_back(kLoginCancel);
+    s.login = SvcLogin();
+    s.login.status = SvcLoginStatus::Cancelled;
+    rev_++;
+    need(id, kNeedLogin, !s.login_out.empty(), now);
+    if (run_ && run_->id == id)
+        push_wants();
+}
+
+void SvcManager::logout(const std::string& id, int64_t now)
+{
+    if (!started_ || down_ || !enabled_ || !svc_id_ok(id))
+        return;
+    Slot& s = slot(id);
+    if (s.clearing)
+        return;
+    if (!s.login_out.empty() && s.login_out.back() == kLoginStart)
+        s.login_out.pop_back();
+    s.login = SvcLogin();
+    s.login_out.push_back(kLoginOut);
+    need(id, kNeedLogin, true, now);
+    rev_++;
+    if (run_ && run_->id == id)
+        push_wants();
+}
+
+void SvcManager::login_poll(int64_t now)
+{
+    for (auto& e : slots_) {
+        Slot& s = e.second;
+        bool late = (s.login.status == SvcLoginStatus::Pending && now >= s.login.expires_at) ||
+                    (s.login.status == SvcLoginStatus::Starting && now >= s.login_at + o_.ask_ms);
+        if (!late)
+            continue;
+        bool pending = s.login.status == SvcLoginStatus::Pending;
+        if (!s.login_out.empty() && s.login_out.back() == kLoginStart)
+            s.login_out.pop_back();
+        else if (run_ && run_->id == e.first)
+            s.login_out.push_back(kLoginCancel);
+        s.login = SvcLogin();
+        s.login.status = SvcLoginStatus::Failed;
+        s.login.reason = pending ? "expired" : "timeout";
+        rev_++;
+        need(e.first, kNeedLogin, !s.login_out.empty(), now);
+    }
+}
+
+SvcLogin SvcManager::login(const std::string& id) const
+{
+    auto it = slots_.find(id);
+    return it == slots_.end() ? SvcLogin() : it->second.login;
 }
 
 }

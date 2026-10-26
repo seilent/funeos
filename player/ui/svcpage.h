@@ -1,0 +1,154 @@
+#pragma once
+#include <cstdint>
+#include <climits>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "detail.h"
+#include "svcmodel.h"
+
+namespace fd {
+
+class SvcFeed {
+public:
+    static constexpr size_t kKeep = 3;
+    static constexpr uint32_t kAllMax = 1000;
+
+    void reset(const std::string& node, bool search, bool all = false);
+    const std::string& node() const { return node_; }
+    bool search() const { return search_; }
+    bool known() const { return known_; }
+    uint32_t total() const { return total_; }
+    SvcPageErr err() const { return err_; }
+    bool loading() const { return !known_ && err_ == SvcPageErr::None && !node_.empty(); }
+    const SvcRow* row(uint32_t i) const;
+    std::vector<uint32_t> wants(uint32_t first, uint32_t last);
+    void asked(uint32_t offset, uint32_t ask);
+    bool answer(const SvcPageReply& r);
+    bool waiting(uint32_t ask) const { return asks_.count(ask) != 0; }
+    const std::map<uint32_t, std::vector<SvcRow>>& windows() const { return wins_; }
+    bool all_of(SvcRowKind k) const;
+    bool headed() const { return headed_; }
+    bool mixed() const { return mixed_; }
+
+private:
+    bool covered(const std::set<uint32_t>& offs, uint32_t i, uint32_t& next) const;
+
+    std::string node_;
+    bool search_ = false, all_ = false, known_ = false, headed_ = false, mixed_ = false;
+    uint32_t total_ = 0;
+    SvcPageErr err_ = SvcPageErr::None;
+    std::map<uint32_t, std::vector<SvcRow>> wins_;
+    std::map<uint32_t, uint32_t> asks_;
+    std::set<uint32_t> out_, failed_;
+    uint32_t seen_first_ = UINT32_MAX, seen_last_ = UINT32_MAX;
+};
+
+std::string svc_state_word(const SvcFeed& f);
+
+class SvcRows : public ListModel {
+public:
+    const SvcFeed* feed = nullptr;
+    bool grid = false, query_row = false, filtered = false, album = false;
+    std::string query, path;
+    std::vector<uint32_t> pick;
+    int lead() const { return query_row || !path.empty() ? 1 : 0; }
+    bool label(int row) const { return row == 0 && !query_row && !path.empty(); }
+    int count() const override;
+    int cells(int row) const override;
+    void fill(int row, Row& out) const override;
+    uint64_t key(int row, int col) const override;
+    bool find(uint64_t key, int& row, int& col) const override;
+    int item(int row, int col) const;
+    int items() const;
+    std::string status() const;
+};
+
+class SvcPage : public DetailPage {
+public:
+    enum class Mode : uint8_t { Hub, Artist, Album };
+    enum class Want : uint8_t { None, Search, Artist, Album, Play, Shuffle, Add };
+    static constexpr int kPivotsMax = 8;
+
+    SvcPage(Fonts& f, TileCache& t, GlyphCache& g, Mode m) : DetailPage(f, t, g), mode_(m) {}
+    bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
+    void start();
+    void set_send(SvcSend* s) { send_ = s; }
+    void open_hub(const SvcView& v, int64_t now);
+    void open_detail(const SvcView& v, const SvcRow& r, int64_t now);
+    void close();
+    const std::string& id() const { return id_; }
+    bool shown() const { return !id_.empty(); }
+    Mode mode() const { return mode_; }
+    void tick(int64_t now);
+    bool answer(const SvcPageReply& r, int64_t now);
+    bool up(int64_t now);
+    void search(const std::string& query, int64_t now);
+    const std::string& query() const { return query_; }
+    Want want() const { return want_; }
+    const SvcRow& picked() const { return picked_; }
+    bool tracks(std::vector<SvcRow>& out, uint32_t& start) const;
+    int pivot() const { return pivot_; }
+    int pivots() const { return chrome_.pivots(); }
+    void switch_pivot(int p, int64_t now);
+    void land() { chrome_.land(); }
+    const SvcFeed& feed() const;
+    const SvcRows& rows() const { return rows_[pivot_]; }
+    const std::string& header() const { return header_; }
+    const std::string& title() const { return title_; }
+    bool on_rings() const { return on_rings_; }
+    int ring() const { return ring_; }
+    void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
+    void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
+    Act event(const Event& e, int64_t now) override;
+    bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
+    void set_bottom(fx b) override;
+    ListView& pane() override { return panes_[pivot_]; }
+    const ListView& pane() const override { return panes_[pivot_]; }
+    bool idle(int64_t now) const override { return DetailPage::idle(now) && !chrome_.moving(now); }
+
+protected:
+    void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
+    Rect content_rect() const override;
+
+private:
+    struct Level {
+        SvcFeed feed;
+        uint64_t back_key = 0;
+        std::string title;
+    };
+    static constexpr size_t kLevelsMax = 8;
+
+    SvcFeed& cur();
+    void bind(int p, int64_t now, uint64_t key);
+    void layout(int p);
+    void refilter();
+    void retry();
+    void skip_label(int64_t now);
+    Act pick(int row, int col, int64_t now);
+    void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now);
+    void draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64_t now, bool focused, fx press);
+    void draw_rings(Canvas& c, bool hide_focus);
+    void draw_rows(Canvas& c, int64_t now, bool hide_focus);
+
+    Mode mode_;
+    SvcSend* send_ = nullptr;
+    std::string id_, header_, title_, subtitle_, query_;
+    std::vector<std::string> labels_;
+    std::vector<std::string> nodes_;
+    Chrome chrome_;
+    std::vector<std::vector<Level>> levels_;
+    SvcRows rows_[kPivotsMax];
+    ListView panes_[kPivotsMax];
+    int pivot_ = 0, search_pivot_ = -1;
+    bool on_rings_ = false;
+    int ring_ = 0;
+    Want want_ = Want::None;
+    SvcRow picked_;
+    int picked_item_ = -1;
+    fx bottom_ = 0;
+};
+
+}

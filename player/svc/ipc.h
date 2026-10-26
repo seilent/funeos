@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../link/frame.h"
+#include "page.h"
 #include "proto.h"
 
 namespace fd {
@@ -48,7 +49,6 @@ struct SvcMessage {
 
 bool svc_data_msg(uint8_t type);
 bool svc_stream_msg(uint8_t type);
-std::string svc_track_path(const std::string& id, uint64_t key);
 bool svc_track_key(const std::string& path, std::string& id, uint64_t& key);
 bool svc_file_msg(uint8_t type);
 bool svc_store_msg(uint8_t type);
@@ -67,6 +67,9 @@ struct SvcHelloInfo {
 };
 
 SvcFault svc_hello_check(const LinkBody& b, const SvcManifest& m, SvcHelloInfo& out);
+bool svc_page_parse(const LinkBody& b, bool search, const std::string& node, uint32_t offset, uint16_t count,
+                    SvcPageReply& out);
+bool svc_login_parse(const LinkBody& b, const SvcManifest& m, int64_t now, SvcLogin& out);
 std::vector<uint8_t> svc_formats();
 uint64_t svc_features();
 LinkWriter svc_hello_reply(const std::string& image, uint32_t image_seq, uint8_t board, uint64_t features);

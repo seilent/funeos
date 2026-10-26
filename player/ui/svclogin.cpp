@@ -1,0 +1,343 @@
+#include "svclogin.h"
+
+#include <algorithm>
+
+#include "../core/gesture.h"
+#include "accent.h"
+#include "pairpage.h"
+#include "size.h"
+
+namespace fd {
+
+namespace {
+
+constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+const char* kPendingHint = "scan the code or open the address on your phone";
+
+std::string ascii_lower(const std::string& s)
+{
+    std::string out = s;
+    for (char& c : out)
+        if (c >= 'A' && c <= 'Z')
+            c = (char)(c - 'A' + 'a');
+    return out;
+}
+
+TextStyle mixed(const Role& r)
+{
+    TextStyle st = r.style();
+    st.tcase = Case::Mixed;
+    return st;
+}
+
+}
+
+SvcLoginShown svc_login_shown(const SvcLogin& l, int64_t now)
+{
+    switch (l.status) {
+    case SvcLoginStatus::None:
+    case SvcLoginStatus::Starting:
+        return SvcLoginShown::Starting;
+    case SvcLoginStatus::Pending:
+        return now >= l.expires_at ? SvcLoginShown::Expired : SvcLoginShown::Pending;
+    case SvcLoginStatus::Done:
+        return SvcLoginShown::Done;
+    case SvcLoginStatus::Failed:
+        return l.reason == "expired" ? SvcLoginShown::Expired : SvcLoginShown::Failed;
+    case SvcLoginStatus::SignedOut:
+        return SvcLoginShown::Failed;
+    case SvcLoginStatus::Cancelled:
+        return SvcLoginShown::Cancelled;
+    }
+    return SvcLoginShown::Starting;
+}
+
+int svc_login_left(const SvcLogin& l, int64_t now)
+{
+    if (svc_login_shown(l, now) != SvcLoginShown::Pending)
+        return 0;
+    return (int)((l.expires_at - now + 999) / 1000);
+}
+
+std::string svc_login_count(const SvcLogin& l, int64_t now)
+{
+    switch (svc_login_shown(l, now)) {
+    case SvcLoginShown::Starting:
+        return "starting";
+    case SvcLoginShown::Pending:
+        return "signing in " + std::to_string(svc_login_left(l, now));
+    case SvcLoginShown::Expired:
+        return "expired";
+    case SvcLoginShown::Done:
+        return "signed in";
+    case SvcLoginShown::Failed:
+        return "failed";
+    case SvcLoginShown::Cancelled:
+        return "cancelled";
+    }
+    return "";
+}
+
+std::string svc_login_hint(const SvcLogin& l, const std::string& name, int64_t now)
+{
+    switch (svc_login_shown(l, now)) {
+    case SvcLoginShown::Starting:
+        return "getting a sign in code";
+    case SvcLoginShown::Pending:
+        return kPendingHint;
+    case SvcLoginShown::Expired:
+        return "the code expired, tap to get a new one";
+    case SvcLoginShown::Done:
+        return "tap to open " + ascii_lower(name);
+    case SvcLoginShown::Failed:
+        return "sign in failed, tap to try again";
+    case SvcLoginShown::Cancelled:
+        return "tap to get a new code";
+    }
+    return "";
+}
+
+std::string svc_login_address(const std::string& uri)
+{
+    const std::string scheme = "https://";
+    return uri.compare(0, scheme.size(), scheme) == 0 ? uri.substr(scheme.size()) : uri;
+}
+
+void SvcLoginPage::start() { list_.attach(&empty_, sz().rowHeight, tok::contentTop, content_bottom()); }
+
+void SvcLoginPage::open(const SvcView& v, int64_t now)
+{
+    id_ = v.id;
+    name_ = v.name.empty() ? v.id : v.name;
+    header_ = ascii_lower(name_);
+    chrome_.measure(fonts_, header_.c_str(), {});
+    login_ = SvcLogin();
+    login_.status = SvcLoginStatus::Starting;
+    qr_ = QrGrid();
+    qr_for_.clear();
+    touch_down_ = false;
+    if (send_)
+        send_->login_start(id_);
+    set_login(login_, now);
+    dirty_ = true;
+}
+
+void SvcLoginPage::set_login(const SvcLogin& l, int64_t now)
+{
+    (void)now;
+    if (l.status == SvcLoginStatus::None)
+        return;
+    if (l != login_)
+        dirty_ = true;
+    login_ = l;
+    if (login_.uri != qr_for_) {
+        qr_for_ = login_.uri;
+        if (qr_for_.empty() || !qr_encode(qr_for_, qr_))
+            qr_ = QrGrid();
+    }
+    int limit = to64(tok::canvasW - 2 * tok::hubEdge);
+    code_fits_ = fonts_.width64(mixed(role::npArtist), login_.code.c_str()) <= limit;
+    code_lines_ = code_fits_ ? std::vector<std::string>{login_.code}
+                             : wrap_lines(fonts_, mixed(role::listPrimary), login_.code, limit, kCodeLines);
+}
+
+int SvcLoginPage::code_pitch() const
+{
+    int p = role::listPrimary.style().px;
+    return code_fits_ ? 0 : fonts_.ascent(p) + fonts_.descent(p);
+}
+
+bool SvcLoginPage::qr_shown() const
+{
+    Rect b = qr_box();
+    return qr_.size > 0 && qr_module_px(qr_, b.x1 - b.x0) >= kQrFloorPx;
+}
+
+void SvcLoginPage::leave()
+{
+    bool open = login_.status == SvcLoginStatus::Starting || login_.status == SvcLoginStatus::Pending;
+    if (id_.empty() || !open)
+        return;
+    if (send_)
+        send_->login_cancel(id_);
+    login_ = SvcLogin();
+    login_.status = SvcLoginStatus::Cancelled;
+    dirty_ = true;
+}
+
+void SvcLoginPage::tick(int64_t now)
+{
+    if (id_.empty())
+        return;
+    if (shown(now) != drawn_shown_ || svc_login_left(login_, now) != drawn_left_)
+        dirty_ = true;
+}
+
+int64_t SvcLoginPage::wake_at(int64_t now) const
+{
+    if (shown(now) != SvcLoginShown::Pending)
+        return -1;
+    int64_t left = login_.expires_at - now;
+    return now + (left % 1000 == 0 ? 1000 : left % 1000);
+}
+
+void SvcLoginPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
+{
+    (void)now;
+    snap_ = std::move(s);
+}
+
+bool SvcLoginPage::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
+{
+    tracks.clear();
+    start = 0;
+    return false;
+}
+
+Rect SvcLoginPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, px(content_bottom())}; }
+
+std::vector<std::string> SvcLoginPage::hint_lines(const std::string& h) const
+{
+    TextStyle st = role::listCount.style();
+    int limit = to64(tok::canvasW - 2 * tok::hubEdge);
+    std::vector<std::string> out;
+    std::string line, word;
+    for (size_t i = 0; i <= h.size(); i++) {
+        if (i < h.size() && h[i] != ' ') {
+            word += h[i];
+            continue;
+        }
+        std::string next = line.empty() ? word : line + " " + word;
+        if (!line.empty() && fonts_.width64(st, next.c_str()) > limit) {
+            out.push_back(line);
+            line = word;
+        } else {
+            line = next;
+        }
+        word.clear();
+    }
+    if (!line.empty())
+        out.push_back(line);
+    return out;
+}
+
+fx SvcLoginPage::url_base(size_t hints) const
+{
+    return content_bottom() - tok::qpHintDrop - (fx)hints * tok::qpHintPitch;
+}
+
+Rect SvcLoginPage::qr_box() const
+{
+    int lines = std::max<int>(1, (int)code_lines_.size());
+    int top = px(kPairNameBase + tok::qpHintDrop) + (lines - 1) * code_pitch();
+    int bottom = px(url_base(hint_lines(kPendingHint).size()) - tok::qpHintDrop);
+    int side = std::min(px(tok::canvasW - 2 * tok::hubEdge), bottom - top);
+    if (side <= 0)
+        return {};
+    int x0 = px(tok::canvasW / 2) - side / 2;
+    return {x0, top, x0 + side, top + side};
+}
+
+void SvcLoginPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+{
+    (void)hide_focus;
+    Rect clip{px(tok::hubEdge), px(tok::contentTop), px(tok::canvasW - tok::hubEdge), px(content_bottom())};
+    auto text = [&](const TextStyle& st, const std::string& s, int x64, int base, int a) {
+        Rect keep = c.clip();
+        c.set_clip(clip.intersect(keep));
+        bool ok = c.clip().empty() || fonts_.draw(c, st, s.c_str(), x64, base, kWhite, a);
+        c.set_clip(keep);
+        if (!ok)
+            retry_ = true;
+    };
+    TextStyle hs = role::listCount.style();
+    int center64 = to64(tok::canvasW / 2), limit = to64(tok::canvasW - 2 * tok::hubEdge);
+    std::vector<std::string> hints = hint_lines(svc_login_hint(login_, name_, now));
+    fx first = url_base(hints.size()) + tok::qpHintPitch;
+    for (size_t i = 0; i < hints.size(); i++) {
+        int w = fonts_.width64(hs, hints[i].c_str());
+        text(hs, hints[i], center64 - w / 2, px(first + (fx)i * tok::qpHintPitch), alpha256(role::listCount.alpha));
+    }
+    if (shown(now) != SvcLoginShown::Pending)
+        return;
+    const Role& cr = code_fits_ ? role::npArtist : role::listPrimary;
+    for (size_t i = 0; i < code_lines_.size(); i++)
+        text(mixed(cr), code_lines_[i], to64(tok::hubEdge), px(kPairNameBase) + (int)i * code_pitch(), alpha256(cr.alpha));
+    if (qr_shown())
+        qr_draw(c, qr_, qr_box(), tok::color_bg, kWhite);
+    TextStyle us = mixed(role::listCount);
+    std::string a = svc_login_address(login_.uri);
+    if (fonts_.width64(us, a.c_str()) > limit) {
+        size_t slash = a.find('/');
+        a = slash == std::string::npos ? std::string() : a.substr(0, slash);
+    }
+    if (!a.empty() && fonts_.width64(us, a.c_str()) <= limit) {
+        int w = fonts_.width64(us, a.c_str());
+        text(us, a, center64 - w / 2, px(url_base(hints.size())), alpha256(role::listCount.alpha));
+    }
+}
+
+void SvcLoginPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+{
+    retry_ = false;
+    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
+    c.set_clip(band);
+    c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    if (!chrome_.draw(c, fonts_, fly, now))
+        retry_ = true;
+    std::string count = svc_login_count(login_, now);
+    if (!fonts_.draw(c, role::listCount.style(), count.c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline), kWhite,
+                     alpha256(role::listCount.alpha)))
+        retry_ = true;
+    c.set_clip(kScreen);
+    if (!fly) {
+        c.set_clip(content_rect());
+        draw_content(c, now, hide_focus);
+        c.set_clip(kScreen);
+    }
+    drawn_left_ = svc_login_left(login_, now);
+    drawn_shown_ = shown(now);
+    drawn_at_ = now;
+    dirty_ = retry_ || chrome_.moving(now);
+}
+
+DetailPage::Act SvcLoginPage::act(int64_t now)
+{
+    SvcLoginShown st = shown(now);
+    if (st == SvcLoginShown::Done)
+        return Act::Open;
+    if (st != SvcLoginShown::Expired && st != SvcLoginShown::Failed && st != SvcLoginShown::Cancelled)
+        return Act::None;
+    if (send_)
+        send_->login_start(id_);
+    SvcLogin l;
+    l.status = SvcLoginStatus::Starting;
+    set_login(l, now);
+    return Act::None;
+}
+
+DetailPage::Act SvcLoginPage::event(const Event& e, int64_t now)
+{
+    switch (e.kind) {
+    case Ev::KnobSelect:
+        return act(now);
+    case Ev::TouchDown:
+        touch_down_ = true;
+        touch_x_ = e.x;
+        touch_y_ = e.y;
+        return Act::None;
+    case Ev::TouchUp:
+        if (!touch_down_)
+            return Act::None;
+        touch_down_ = false;
+        if (!touch_tap(touch_x_, touch_y_, e.x, e.y))
+            return Act::None;
+        if (chrome_.header_hit(touch_x_, touch_y_))
+            return Act::Back;
+        return touch_y_ >= tok::contentTop ? act(now) : Act::None;
+    default:
+        return Act::None;
+    }
+}
+
+}

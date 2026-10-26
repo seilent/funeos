@@ -530,7 +530,7 @@ public:
     fx pan_at(int64_t now) const { return pan_.at(now); }
     bool pan_shown() const { return pan_moving_ || pan_drag_; }
     bool menu_sprite_ready() const { return !menu_stale_; }
-    bool pan_ending(int64_t now) const { return kPix16 && pan_moving_ && pan_built_ && now >= pan_.end(); }
+    bool pan_ending(int64_t now) const { return board::kMipPan && pan_moving_ && pan_built_ && now >= pan_.end(); }
     bool sprites_stale() const
     {
         return (menu_stale_ && qp_front_) || (peek_stale_ && !qp_front_ && prefs().quickplay);
@@ -626,7 +626,7 @@ public:
     const std::string& status_clock() const { return status_clock_; }
 
 private:
-    using LayerBuf = std::conditional_t<kPix16, Layer, Buffer>;
+    using LayerBuf = std::conditional_t<board::kMipPan, Layer, Buffer>;
 
     enum class DialogKind {
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,

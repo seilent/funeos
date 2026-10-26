@@ -178,7 +178,7 @@ fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * k
 
 template <class B> Canvas layer_canvas(B& l)
 {
-    if constexpr (kPix16)
+    if constexpr (board::kMipPan)
         return Canvas(l);
     else
         return Canvas(l.surface());
@@ -186,7 +186,7 @@ template <class B> Canvas layer_canvas(B& l)
 
 template <class B> uint8_t* mask_of(B& l)
 {
-    if constexpr (kPix16)
+    if constexpr (board::kMipPan)
         return l.mask.data();
     else
         return nullptr;
@@ -266,7 +266,7 @@ void App::start(int64_t now)
         fonts_.draw(warm, ss, it.sub, 0, 100, kWhite, 256);
     }
     fonts_.draw(warm, role::watermark.style(), kOsName, 0, 100, kWhite, 256);
-    if constexpr (kPix16) {
+    if constexpr (board::kMipPan) {
         mip_alloc(qp1_, qp_.panel(), true);
         mip_alloc(menu1_, kScreen, true);
     }
@@ -470,7 +470,7 @@ bool App::home_moving(int64_t now) const
 
 void App::sprite_menu(const PanForm& f, Sprite& out)
 {
-    if constexpr (kPix16) {
+    if constexpr (board::kMipPan) {
         Surface s = layer_[1].surface();
         uint8_t* m = mask_of(layer_[1]);
         {
@@ -491,7 +491,7 @@ void App::sprite_menu(const PanForm& f, Sprite& out)
 
 void App::sprite_peek(const Surface& s, const PanForm& f, Sprite& out)
 {
-    if constexpr (kPix16) {
+    if constexpr (board::kMipPan) {
         Rect panel = qp_.panel();
         {
             prof::Scope pb(prof::MipBuild);
@@ -573,7 +573,7 @@ bool App::pan_layers(bool front, int64_t now)
     c.ground(kScreen, tok::color_bg);
     qp_.render(c, now, front, false);
     fonts_.begin_frame(kGlyphCap);
-    if constexpr (kPix16) {
+    if constexpr (board::kMipPan) {
         pan_front_ = front;
         pan_built_ = pan_end_built_ = false;
         pan_stale_ = qp_.animating(now) || home_moving(now);
@@ -628,7 +628,7 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
                            {"nearest-s141", false, {kN, kN, kMipSwitchSqrt2, false}},
                            {"bilinear-s141", false, {kB, kB, kMipSwitchSqrt2, false}},
                            {"mixed-s141", false, {kN, kB, kMipSwitchSqrt2, false}}};
-    const int kForms = kPix16 ? (int)(sizeof forms / sizeof forms[0]) : 1;
+    const int kForms = board::kMipPan ? (int)(sizeof forms / sizeof forms[0]) : 1;
     PanForm live = pan_form_;
     auto frame_at = [&](int i, const Named* nf) {
         int64_t at = now + (i * 163 + 5) / 10;
@@ -719,8 +719,8 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
                      "format=%s\nlayout=%s\nw=%d\nh=%d\ndirection=%s\nmasks=%d\npanel=%d %d %d %d\n"
                      "frames=%d\nframe_ms=16.3\nsprite=%d %d %d %d\n",
                      kPix16 ? "rgb565" : "x888", std::is_same_v<LiveL, Rot> ? "rot" : "rows", kPortraitW, kPortraitH,
-                     front ? "in" : "out", kPix16 ? 1 : 0, panel.x0, panel.y0, panel.x1, panel.y1, kFrames, sp.r.x0,
-                     sp.r.y0, sp.r.x1, sp.r.y1);
+                     front ? "in" : "out", board::kMipPan ? 1 : 0, panel.x0, panel.y0, panel.x1, panel.y1, kFrames,
+                     sp.r.x0, sp.r.y0, sp.r.x1, sp.r.y1);
     ok = ok && put("info.txt", info, (size_t)n);
     return pan_layers(front, now) && ok;
 }
@@ -763,7 +763,7 @@ void App::pan_land(int64_t now)
 {
     pan_.set(qp_front_ ? kOne : 0);
     pan_until_ = now;
-    if constexpr (kPix16)
+    if constexpr (board::kMipPan)
         pan_finishing_ = true;
     else
         pan_stop(now);
@@ -850,7 +850,7 @@ Rect App::pan_watermark(fx t)
     lc.set_clip(wr);
     lc.ground(wr, tok::color_bg);
     fonts_.draw(lc, ws, kOsName, to64(tok::homeTextX), wb, kWhite, alpha256(fx_mul(role::watermark.alpha, kOne - t)));
-    if constexpr (kPix16) {
+    if constexpr (board::kMipPan) {
         if (pan_built_) {
             Surface ms = layer_[1].surface();
             uint8_t* mm = mask_of(layer_[1]);
@@ -864,13 +864,13 @@ Rect App::pan_watermark(fx t)
 
 void App::level_start(MipLevel& lv, Rect src, bool coverage, int& done)
 {
-    if constexpr (kPix16) {
+    if constexpr (board::kMipPan) {
         Rect t{src.x0 >> 1, src.y0 >> 1, (src.x1 + 1) >> 1, (src.y1 + 1) >> 1};
         if (lv.m.empty() == coverage || lv.ox != t.x0 || lv.oy != t.y0 || lv.w != t.x1 - t.x0 || lv.h != t.y1 - t.y0)
             mip_alloc(lv, src, coverage);
         lv.src = src;
         lv.r = t;
-        lv.k = pack565(tok::color_bg);
+        lv.k = MipT<LiveF>::pack(tok::color_bg);
         lv.built = true;
         done = t.y0;
     }
@@ -878,7 +878,7 @@ void App::level_start(MipLevel& lv, Rect src, bool coverage, int& done)
 
 bool App::level_bands(MipLevel& lv, int& done, const Surface& s, const uint8_t* m, MipBlocks* b0, bool all)
 {
-    if constexpr (kPix16) {
+    if constexpr (board::kMipPan) {
         int rows = lv.r.y1;
         if (done >= rows)
             return true;
@@ -896,7 +896,7 @@ bool App::level_bands(MipLevel& lv, int& done, const Surface& s, const uint8_t* 
 
 void App::pan_levels()
 {
-    if constexpr (kPix16) {
+    if constexpr (board::kMipPan) {
         prof::Scope pb(prof::MipBuild);
         Surface ms = layer_[1].surface(), qs = layer_[0].surface();
         uint8_t* mm = mask_of(layer_[1]);
@@ -929,7 +929,7 @@ void App::pan_levels()
 
 void App::menu_bands(bool all)
 {
-    if constexpr (kPix16) {
+    if constexpr (board::kMipPan) {
         if (menu_band_ >= menu1_.r.y1)
             return;
         Surface ms = layer_[1].surface();
@@ -945,7 +945,7 @@ void App::menu_bands(bool all)
 
 void App::qp_level(bool all)
 {
-    if constexpr (kPix16) {
+    if constexpr (board::kMipPan) {
         Rect panel = qp_.panel();
         if (qp_band_ < 0) {
             if (all && !qp1_.built) {
@@ -964,7 +964,7 @@ void App::qp_level(bool all)
 
 bool App::menu_prebuild_due(int64_t now) const
 {
-    return kPix16 && phase_ == Phase::Home && !qp_front_ && over_ == Over::None && !pan_moving_ && !pan_drag_ &&
+    return board::kMipPan && phase_ == Phase::Home && !qp_front_ && over_ == Over::None && !pan_moving_ && !pan_drag_ &&
            !off_ && !saver_.shown() && prefs().quickplay && menu_stale_ && !peek_stale_ && !home_moving(now);
 }
 
@@ -975,7 +975,7 @@ void App::fonts_ui(int64_t now)
 
 void App::prebuild_menu(int64_t now)
 {
-    if constexpr (kPix16) {
+    if constexpr (board::kMipPan) {
         fonts_.begin_frame(-1);
         render_menu_layer(now, 0);
         fonts_.begin_frame(kGlyphCap);
@@ -1115,7 +1115,7 @@ void App::pan_frame_project(int64_t now, fx t, const Surface& dst)
 
 void App::pan_frame(int64_t now, fx t, const Surface& dst)
 {
-    if constexpr (kPix16) {
+    if constexpr (board::kMipPan) {
         if (!pan_built_)
             pan_levels();
         pan_watermark(t);
@@ -1134,12 +1134,13 @@ void App::pan_frame(int64_t now, fx t, const Surface& dst)
         Rect qb = pq.scale > 0 ? projected_bounds(panel, pq).intersect(kScreen) : Rect{};
         MipForm fq = form(panel, pq, Rect{}, pan_form_.qp), fm = form(kScreen, pm, qb, pan_form_.menu);
         fx fade = fx_mul(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne), kOne - t);
-        int ab = alpha5(alpha256(fade)), ar = alpha5(alpha256(fx_mul(fade, peek)));
+        int ab = mip_alpha<LiveF>(alpha256(fade)), ar = mip_alpha<LiveF>(alpha256(fx_mul(fade, peek)));
         {
             prof::Scope pm5(prof::MipMenu);
             MipLayer ink = lm_;
             ink.l0.src = ink.l0.src.intersect(menu_ink_);
-            mip_pan(lq_, ink, dst, pq, alpha5(aq), fq, lq, pm, alpha5(am), fm, lm, tok::color_bg, mip_sc_, lr_, ar);
+            mip_pan(lq_, ink, dst, pq, mip_alpha<LiveF>(aq), fq, lq, pm, mip_alpha<LiveF>(am), fm, lm, tok::color_bg,
+                    mip_sc_, lr_, ar);
         }
         if (ab > 0 && lb_.l0.v)
             mip_menu(lb_, dst, pm, ab, fm, 0, mip_sc_, kScreen);
@@ -1150,7 +1151,7 @@ void App::pan_frame(int64_t now, fx t, const Surface& dst)
 
 void App::pan_finish(int64_t now)
 {
-    if constexpr (kPix16) {
+    if constexpr (board::kMipPan) {
         pan_stale_ = pan_stale_ || qp_.animating(now);
         bool front = qp_front_;
         bool keep = !pan_stale_ && (front ? !menu_stale_ && !menu_sprite_.px.empty()
@@ -1217,7 +1218,7 @@ void App::pan_finish(int64_t now)
 void App::draw_pan(int64_t now, Presenter& p)
 {
     fx t = pan_.at(now);
-    if constexpr (kPix16) {
+    if constexpr (board::kMipPan) {
         if (!pan_built_) {
             pan_levels();
             pan_drawn_ = qp_front_ ? kOne : 0;
@@ -13200,7 +13201,7 @@ void App::frame(int64_t now, Presenter& p)
         case Phase::HomeExit:
             if (pan_moving_ || pan_drag_) {
                 draw_pan(now, p);
-                if (!kPix16 || pan_moving_ || pan_drag_)
+                if (!board::kMipPan || pan_moving_ || pan_drag_)
                     return;
             }
             {

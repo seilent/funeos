@@ -376,7 +376,7 @@ struct Stats {
         if (!on)
             return;
         printf("RESULT present %s rss %ld kB anon %ld kB", p.describe().c_str(), rss, anon);
-        if (kPix16)
+        if (!board::kFbRotated)
             printf(" pans %u", p.pans());
         printf("\n");
         for (auto& e : ph) {

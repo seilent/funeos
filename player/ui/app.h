@@ -742,6 +742,8 @@ private:
     bool np_hold(const Event& e, int64_t now);
     void end_hold(int hb);
     void knob_back(int64_t now);
+    void overlay_back(int64_t now);
+    void overlay_drop(int64_t now);
     void poll_player(int64_t now);
     void want_lyrics();
     void remote_held(RemoteHeld& h) const;
@@ -798,6 +800,13 @@ private:
     void bar_transport(Ev k, int64_t now);
     fx nav_bottom() const { return nav_on() ? NavBar::top() : tok::canvasH; }
     bool nav_here() const { return nav_on() && !stack_.empty() && top() != PageId::Np; }
+    fx surface_bottom() const { return nav_here() ? NavBar::top() : tok::canvasH; }
+    bool bar_kind() const
+    {
+        return over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Jump || over_ == Over::Keyboard;
+    }
+    bool bar_here() const { return bar_kind() ? over_nav_ : nav_here(); }
+    bool bar_over() const { return bar_kind() && over_nav_; }
     void nav_layout();
     unsigned nav_set_of(bool home, PageId id) const;
     unsigned nav_page_set() const;
@@ -805,6 +814,8 @@ private:
     const char* nav_custom() const;
     void nav_alpha(int64_t now, fx a[NavBar::kSlots]) const;
     bool nav_due(int64_t now) const;
+    bool look_due(int64_t now) const;
+    void overlay_band(const Surface& dst, int64_t now);
     void nav_settle(int64_t now);
     NavBar::Look nav_glyphs(int64_t now, int y);
     void paint_band(Canvas& c);
@@ -973,8 +984,10 @@ private:
     bool retry_ = false;
     int64_t drawn_at_ = -1;
 
-    Over over_ = Over::None;
-    bool over_closing_ = false, over_moving_ = false, over_dirty_ = false, layer_stale_ = false;
+    Over over_ = Over::None, swipe_over_ = Over::None;
+    bool over_closing_ = false, over_moving_ = false, over_dirty_ = false, layer_stale_ = false, over_nav_ = false;
+    bool drag_top_ = false, drag_scrolled_ = false;
+    fx drag_y_min_ = 0;
     int64_t over_start_ = 0;
     bool lift_open_ = false, lifting_ = false;
     Scroll* lift_ = nullptr;
@@ -1124,6 +1137,7 @@ private:
     int play_state_ = -1;
     SysLink* sys_ = nullptr;
     DialogKind dialog_ = DialogKind::Power;
+    int discard_slot_ = -1;
     std::vector<std::string> dialog_items_;
     UsbLeave leave_why_ = UsbLeave::Manual;
     std::string eq_delete_, eq_rename_, backup_pick_, backup_ask_;

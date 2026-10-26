@@ -181,10 +181,11 @@ std::vector<Keyboard::Key> Keyboard::keys() const
             slots.push_back({Point, 2, 3, 1});
     }
     std::vector<Key> out;
+    fx kh = std::min<fx>(tok::kb_keyH, (bottom_ - tok::edge - tok::kb_top - 3 * tok::qpGutter) / 4);
     for (const Slot& sl : slots) {
-        fx x = tok::edge + sl.col * (tok::kb_keyW + tok::qpGutter), y = tok::kb_top + sl.row * (tok::kb_keyH + tok::qpGutter);
+        fx x = tok::edge + sl.col * (tok::kb_keyW + tok::qpGutter), y = tok::kb_top + sl.row * (kh + tok::qpGutter);
         out.push_back({sl.code, x, y, sl.cols * tok::kb_keyW + (sl.cols - 1) * tok::qpGutter,
-                       sl.rows * tok::kb_keyH + (sl.rows - 1) * tok::qpGutter});
+                       sl.rows * kh + (sl.rows - 1) * tok::qpGutter});
     }
     return out;
 }
@@ -478,7 +479,7 @@ std::vector<Keyboard::Cell> Keyboard::petal_cells() const
         return over > tok::edge ? (fx)(((int64_t)over + pitch - 1) / pitch * pitch) : 0;
     };
     fx dx = snap(-x0, sx) - snap(x1 - tok::canvasW, sx);
-    fx dy = snap(-y0, sy) - snap(y1 - tok::canvasH, sy);
+    fx dy = snap(-y0, sy) - snap(y1 - bottom_, sy);
     for (Cell& c : out) {
         c.k.x += dx;
         c.k.y += dy;

@@ -2218,7 +2218,7 @@ void App::snapshot_page(int64_t now, bool hide_focus, bool chrome)
         c.set_clip(kScreen);
         render_home(c, now, recs, bar, !hide_focus, true, alpha256(role::watermark.alpha));
     }
-    if (chrome && nav_here())
+    if (chrome && bar_here())
         draw_nav(c, now);
 }
 
@@ -2231,6 +2231,12 @@ void App::begin_overlay(Over k, int64_t now)
     ensure_sprites(now);
     over_ = k;
     guard_down_at_ = -1;
+    over_nav_ = nav_here();
+    fx bottom = surface_bottom();
+    menu_.set_frame(px(tok::statusTop + tok::statusHeight), px(bottom));
+    kbd_.set_bottom(bottom);
+    if (k == Over::Jump)
+        jump_.set_bottom(bottom);
     over_closing_ = false;
     over_moving_ = true;
     over_start_ = now;
@@ -2253,7 +2259,7 @@ void App::lift_opener(int64_t now)
         fonts_.begin_frame(kGlyphCap);
     }
     over_dirty_ = false;
-    fx y = tok::canvasH - fx_div(fx_int(menu_.panel_h()), tok::u) - tok::gutter;
+    fx y = fx_div(fx_int(menu_.bottom_px() - menu_.panel_h()), tok::u) - tok::gutter;
     EqPane* q = eq_pane();
     Scroll* s = nullptr;
     if (top() == PageId::Settings && settings_.lift_focus(y, now))
@@ -2434,6 +2440,7 @@ void App::open_clock_keyboard(SettingsPage::Key k, int64_t now)
 
 void App::dialog_dismiss(int64_t now)
 {
+    discard_slot_ = -1;
     if (dialog_ == DialogKind::Usb && sys_)
         sys_->keep_playing();
     if (dialog_ == DialogKind::PairCode)
@@ -2445,6 +2452,8 @@ void App::dialog_accept(int64_t now)
 {
     int i = menu_.focus();
     std::string item = i >= 0 && i < (int)dialog_items_.size() ? dialog_items_[(size_t)i] : "";
+    int slot = discard_slot_;
+    discard_slot_ = -1;
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
     full_redraw();
@@ -2468,6 +2477,8 @@ void App::dialog_accept(int64_t now)
         power_off_item(now);
     } else if (item == "discard") {
         kbd_.close();
+        if (slot >= 0)
+            bar_act(slot, now);
     } else if (item == "usb storage") {
         kbd_.close();
         if (sys_)
@@ -4993,10 +5004,12 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
                 close_keyboard(now);
             return;
         }
-        if (kbd_.edited())
+        if (kbd_.edited()) {
+            discard_slot_ = -1;
             open_dialog(DialogKind::Discard, "discard text?", {"discard", "keep"}, 1, now);
-        else
+        } else {
             close_keyboard(now);
+        }
         return;
     case Keyboard::Act::Done: {
         KbTarget target = kbd_.request().target;
@@ -5595,6 +5608,9 @@ void App::overlay_event(const Event& e, int64_t now)
         touch_x_ = e.x;
         touch_y_ = e.y;
         touch_first_ = menu_.first();
+        drag_top_ = jump ? jump_.offset() == 0 : menu_.form() == Menu::Dialog || menu_.at_top();
+        drag_scrolled_ = false;
+        drag_y_min_ = e.y;
         if (over_ == Over::Sheet && row_typed(menu_.hit(e.y))) {
             lp_armed_ = true;
             lp_at_ = now;
@@ -5613,10 +5629,17 @@ void App::overlay_event(const Event& e, int64_t now)
             lp_armed_ = false;
             row_lp_ = -1;
         }
-        if (jump && touch_down_ && jump_.move_touch(e.x, e.y, now))
+        drag_y_min_ = std::min(drag_y_min_, e.y);
+        if (jump && touch_down_) {
+            pos64 off = jump_.offset();
+            if (jump_.move_touch(e.x, e.y, now))
+                over_dirty_ = true;
+            drag_scrolled_ = drag_scrolled_ || jump_.offset() != off;
+        }
+        if (!jump && touch_down_ && !row_field() && menu_.scroll_to(touch_first_ + (int)((touch_y_ - e.y) / sz().settingsPitch), now)) {
             over_dirty_ = true;
-        if (!jump && touch_down_ && !row_field() && menu_.scroll_to(touch_first_ + (int)((touch_y_ - e.y) / sz().settingsPitch), now))
-            over_dirty_ = true;
+            drag_scrolled_ = true;
+        }
         break;
     case Ev::TouchUp: {
         if (row_lp_ >= 0) {
@@ -5626,8 +5649,16 @@ void App::overlay_event(const Event& e, int64_t now)
         if (!touch_down_)
             break;
         touch_down_ = false;
+        int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
+        bool down = drag_top_ && !drag_scrolled_ && touch_y_ - drag_y_min_ <= tok::touchSlop &&
+                    swipe_down_of(dx, dy) == Swipe::Down;
         if (jump) {
             int h = jump_.release(e.x, e.y, now);
+            if (h == -2 && down && jump_.offset() == 0) {
+                jump_.stop_scroll();
+                overlay_back(now);
+                break;
+            }
             if (h == JumpGrid::kSearch) {
                 open_search(now);
                 break;
@@ -5640,13 +5671,16 @@ void App::overlay_event(const Event& e, int64_t now)
                 close_overlay(now);
             break;
         }
-        int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
+        if (down) {
+            overlay_back(now);
+            break;
+        }
         int64_t slop = tok::touchSlop;
         if (dx * dx + dy * dy > slop * slop)
             break;
         int i = menu_.hit(touch_y_);
         bool scrim = menu_.form() == Menu::Dialog ? !menu_.title_hit(touch_x_, touch_y_)
-                                                  : touch_y_ < fx_div(fx_int(kPortraitH - menu_.panel_h()), tok::u);
+                                                  : touch_y_ < fx_div(fx_int(menu_.bottom_px() - menu_.panel_h()), tok::u);
         if (row_field()) {
             if (i >= 0)
                 row_tap(i, now);
@@ -5656,14 +5690,7 @@ void App::overlay_event(const Event& e, int64_t now)
             menu_.list().set_focus(i, 0, now, false);
             accept_menu(now);
         } else if (scrim) {
-            if (menu_.form() == Menu::Dialog)
-                dialog_dismiss(now);
-            else if (sheet_.value)
-                close_value_sheet(true, false, now);
-            else if (rows_open())
-                row_back(now);
-            else
-                close_overlay(now);
+            overlay_back(now);
         }
         break;
     }
@@ -5985,37 +6012,48 @@ void App::end_hold(int hb)
         seek_dir_ = 0;
 }
 
+void App::overlay_back(int64_t now)
+{
+    if (over_ == Over::PullDown)
+        pull_.close(now);
+    else if (over_ == Over::Volume)
+        vol_.hide(now);
+    else if (over_ == Over::Keyboard)
+        keyboard_act(kbd_.event({Ev::KnobDouble, now}, now), now);
+    else if (over_ == Over::Dialog)
+        dialog_dismiss(now);
+    else if (over_ == Over::Sheet && sheet_.value)
+        close_value_sheet(true, false, now);
+    else if (over_ == Over::Sheet && rows_open())
+        row_back(now);
+    else
+        close_overlay(now);
+}
+
+void App::overlay_drop(int64_t now)
+{
+    if (over_ == Over::Dialog)
+        dialog_dismiss(now);
+    if (kbd_.active())
+        kbd_.close();
+    close_value_sheet(true, true, now);
+    close_row_sheet(true, now);
+    over_ = Over::None;
+    over_moving_ = over_closing_ = false;
+    full_redraw();
+}
+
 void App::knob_back(int64_t now)
 {
-    if (over_ == Over::PullDown) {
-        pull_.close(now);
-        return;
-    }
-    if (over_ == Over::Volume) {
-        vol_.hide(now);
-        return;
-    }
-    if (over_ == Over::Keyboard) {
-        if (!over_moving_)
-            keyboard_act(kbd_.event({Ev::KnobDouble, now}, now), now);
+    if (over_ != Over::None && over_moving_ && over_ != Over::PullDown && over_ != Over::Volume) {
+        if (over_ == Over::Sheet && sheet_.value && !over_closing_)
+            value_back_ = true;
+        if (over_ == Over::Sheet && rows_open() && !over_closing_)
+            row_back_ = true;
         return;
     }
     if (over_ != Over::None) {
-        if (over_moving_) {
-            if (over_ == Over::Sheet && sheet_.value && !over_closing_)
-                value_back_ = true;
-            if (over_ == Over::Sheet && rows_open() && !over_closing_)
-                row_back_ = true;
-            return;
-        }
-        if (over_ == Over::Dialog)
-            dialog_dismiss(now);
-        else if (over_ == Over::Sheet && sheet_.value)
-            close_value_sheet(true, false, now);
-        else if (over_ == Over::Sheet && rows_open())
-            row_back(now);
-        else
-            close_overlay(now);
+        overlay_back(now);
         return;
     }
     if (storage_)
@@ -6618,6 +6656,8 @@ void App::handle(Event e, int64_t now)
     default:
         break;
     }
+    if (touch && bar_over() && bar_event(e, now))
+        return;
     if (over_ != Over::None) {
         overlay_event(e, now);
         return;
@@ -8067,7 +8107,8 @@ bool App::animating() const
         return true;
     if (over_ != Over::None)
         return over_moving_ || over_dirty_ || menu_moving(now_) ||
-               (over_ == Over::Sheet && sheet_.lyrics && phase_ == Phase::Np && np_.animating(now_));
+               (over_ == Over::Sheet && sheet_.lyrics && phase_ == Phase::Np && np_.animating(now_)) ||
+               (bar_over() && look_due(now_));
     if (lift_)
         return true;
     if (kbd_.active() && page_settled())
@@ -8449,14 +8490,14 @@ void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done
         fx t = curve(Curve::Decel, progress(e, dur));
         fx p = over_closing_ ? kOne - t : t;
         done = e >= dur;
-        int h = over_ == Over::Keyboard ? kPortraitH : menu_.panel_h();
+        int b = menu_.bottom_px(), h = over_ == Over::Keyboard ? b : menu_.panel_h();
         int dy = fx_round(fx_mul(kOne - p, fx_int(h)));
         if (rows)
             scrim_shifted_rows(page, layer, dst, tok::color_bg, alpha256(fx_mul(p, tok::motion_sheetScrim)),
-                               {0, kPortraitH - h, kPortraitW, kPortraitH}, dy, alpha256(p), r0, r1);
+                               {0, b - h, kPortraitW, b}, dy, alpha256(p), r0, r1);
         else
             scrim_shifted(page, layer, dst, tok::color_bg, alpha256(fx_mul(p, tok::motion_sheetScrim)),
-                          {0, kPortraitH - h, kPortraitW, kPortraitH}, dy, alpha256(p), !done);
+                          {0, b - h, kPortraitW, b}, dy, alpha256(p), !done);
     } else if (over_ == Over::Dialog || over_ == Over::Guard) {
         int dur = overlay_dur();
         fx t = progress(e, dur);
@@ -8543,11 +8584,12 @@ void App::draw_overlay(int64_t now, Presenter& p)
         bool toasted = (over_ == Over::Keyboard || over_ == Over::Sheet) && toast_.visible(now);
         if (!over_closing_ && now - over_start_ >= overlay_dur()) {
             done = true;
-        } else if (layered && !toasted && p.fb_burst()) {
+        } else if (layered && !toasted && !bar_over() && p.fb_burst()) {
             overlay_layer(now);
             p.burst_rows([&](int r0, int r1) { compose_overlay(now, now - over_start_, p.screen(), done, r0, r1); });
         } else {
             compose_overlay(now, now - over_start_, layered ? p.draw_target() : p.warp_target(), done);
+            overlay_band(layered ? p.draw_target() : p.warp_target(), now);
             if (toasted) {
                 Canvas c(p.draw_target());
                 toast_.draw(c, fonts_, now);
@@ -8598,8 +8640,11 @@ void App::draw_overlay(int64_t now, Presenter& p)
             r = jump_.render_press(lc, fonts_, now);
             fonts_.begin_frame(kGlyphCap);
         }
+        if (bar_over() && !r.intersect(NavBar::band()).empty())
+            r = r.unite(NavBar::band());
         p.begin_cover(r);
         blend_band(layer_[1].surface(), p.draw_target(), r, 0, 256);
+        overlay_band(p.draw_target(), now);
         p.present(r);
         return;
     }
@@ -8616,6 +8661,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
             jump_.render(c, fonts_, now);
             fonts_.begin_frame(kGlyphCap);
         }
+        overlay_band(p.draw_target(), now);
         over_dirty_ = false;
         layer_stale_ = true;
         p.present(kScreen);
@@ -8624,6 +8670,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
     if (over_dirty_ || toast || menu_moving(now)) {
         p.begin_full();
         compose_overlay(now, kSettled, p.draw_target(), done);
+        overlay_band(p.draw_target(), now);
         if (toasted) {
             toast_drawn_ = toast_.visible(now);
             if (toast_drawn_) {
@@ -8632,6 +8679,11 @@ void App::draw_overlay(int64_t now, Presenter& p)
             }
         }
         p.present(kScreen);
+    } else if (bar_over() && look_due(now)) {
+        Rect band = NavBar::band();
+        p.begin_cover(band);
+        overlay_band(p.draw_target(), now);
+        p.present(band);
     }
 }
 
@@ -9427,6 +9479,19 @@ void App::swipe_watch(const Event& e, int64_t now)
     if (e.kind == Ev::TouchDown) {
         pan_end(false, now);
         swipe_.reset();
+        swipe_over_ = Over::None;
+        if (over_ != Over::None) {
+            Gesture::Edge edge = e.x < tok::gesture_edge                        ? Gesture::Edge::Left
+                                 : e.x >= tok::canvasW - tok::gesture_edgeRight ? Gesture::Edge::Right
+                                                                                : Gesture::Edge::None;
+            bool kind = over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Jump ||
+                        (over_ == Over::PullDown && !pull_.moving(now));
+            if (kind && !over_moving_ && edge != Gesture::Edge::None && !(bar_over() && e.y >= NavBar::top())) {
+                swipe_over_ = over_;
+                swipe_.arm(e.x, e.y, edge, false, false, e.ms);
+            }
+            return;
+        }
         Gesture::Edge edge = Gesture::Edge::None;
         if (edge_ok() && e.x < tok::gesture_edge)
             edge = Gesture::Edge::Left;
@@ -9449,6 +9514,21 @@ void App::swipe_watch(const Event& e, int64_t now)
         swipe_turns_ = turns_;
         swipe_x_ = e.x;
         swipe_took_ = false;
+        return;
+    }
+    if (swipe_over_ != Over::None) {
+        if (e.kind == Ev::TouchMove) {
+            swipe_.move(e.x, e.y, e.ms);
+            return;
+        }
+        Swipe s = swipe_.up(e.x, e.y, e.ms, e.bare_lift);
+        bool back = (swipe_.edge() == Gesture::Edge::Left && s == Swipe::Right) ||
+                    (swipe_.edge() == Gesture::Edge::Right && s == Swipe::Left);
+        Over o = swipe_over_;
+        swipe_over_ = Over::None;
+        swipe_.reset();
+        if (back && over_ == o && !over_moving_)
+            overlay_back(now);
         return;
     }
     if (!swipe_seen_)
@@ -10664,10 +10744,15 @@ bool App::nav_due(int64_t now) const
         return false;
     if (phase_ == Phase::Np && !strip_.visible(now))
         return false;
+    if (phase_ != Phase::Np && (!nav_shown_ || nav_page_set() != nav_set_drawn_ || turns_ != nav_turns_))
+        return true;
+    return look_due(now);
+}
+
+bool App::look_due(int64_t now) const
+{
     if (nav_.press.stale(now) || (nav_swap_at_ >= 0 && now - nav_swap_at_ < ms(tok::motion_toggle)) ||
         nav_drawn_.pop != kOne)
-        return true;
-    if (phase_ != Phase::Np && (!nav_shown_ || nav_page_set() != nav_set_drawn_ || turns_ != nav_turns_))
         return true;
     for (int i = 0; phase_ != Phase::Np && i < NavBar::kSlots; i++)
         if (alpha256(nav_fade_[i].at(now)) != alpha256(nav_drawn_.alpha[i]))
@@ -10706,6 +10791,17 @@ void App::draw_nav(Canvas& c, int64_t now)
     c.set_clip(NavBar::band());
     paint_band(c);
     nav_.draw(c, glyphs_, nav_glyphs(now, 0), 256);
+}
+
+void App::overlay_band(const Surface& dst, int64_t now)
+{
+    if (!bar_over())
+        return;
+    Canvas c(dst);
+    c.set_clip(NavBar::band());
+    paint_band(c);
+    nav_drawn_ = nav_glyphs(now, 0);
+    nav_.draw(c, glyphs_, nav_drawn_, 256);
 }
 
 Rect App::nav_tail(Presenter& p, Rect d, int64_t now, bool was)
@@ -10765,7 +10861,7 @@ bool App::bar_event(const Event& e, int64_t now)
         bar_touch_ = false;
         bar_slot_ = -1;
         bool np = phase_ == Phase::Np || phase_ == Phase::NpEnter || phase_ == Phase::NpExit;
-        if (!nav_on() || e.y < NavBar::top() || (np ? !strip_hit(e.y, now) : !nav_here()))
+        if (e.y < NavBar::top() || !(np ? strip_hit(e.y, now) : bar_here()))
             return false;
         bar_touch_ = true;
         bar_x_ = e.x;
@@ -10773,7 +10869,7 @@ bool App::bar_event(const Event& e, int64_t now)
         bar_turns_ = turns_;
         if (np)
             strip_.show(now);
-        if (!page_settled())
+        if (!page_settled() || overlay_moving())
             return true;
         fx a[NavBar::kSlots];
         nav_alpha(now, a);
@@ -10796,7 +10892,7 @@ bool App::bar_event(const Event& e, int64_t now)
     bar_slot_ = -1;
     if (slot < 0)
         return true;
-    if (!touch_tap(bar_x_, bar_y_down_, e.x, e.y) || !page_settled() || turns_ != bar_turns_) {
+    if (!touch_tap(bar_x_, bar_y_down_, e.x, e.y) || !page_settled() || overlay_moving() || turns_ != bar_turns_) {
         nav_.press.cancel(now);
         return true;
     }
@@ -10811,17 +10907,31 @@ void App::bar_act(int slot, int64_t now)
     if (np)
         strip_.show(now);
     if (slot == NavBar::Back) {
-        if (np)
+        if (over_ != Over::None)
+            overlay_back(now);
+        else if (np)
             np_back(now);
         else
             page_back(now);
         return;
     }
+    NavButton b = prefs().nav_button;
+    bool jump = slot == NavBar::Home || b == NavButton::NowPlaying || b == NavButton::Bluetooth ||
+                b == NavButton::Search || b == NavButton::Settings;
+    if (jump && kbd_.active() && kbd_.request().target != KbTarget::Search && kbd_.edited() &&
+        (over_ == Over::Keyboard || discard_open())) {
+        if (over_ == Over::Keyboard)
+            open_dialog(DialogKind::Discard, "discard text?", {"discard", "keep"}, 1, now);
+        discard_slot_ = slot;
+        return;
+    }
+    if (jump && over_ != Over::None)
+        overlay_drop(now);
     if (slot == NavBar::Home) {
         go_home(now);
         return;
     }
-    switch (prefs().nav_button) {
+    switch (b) {
     case NavButton::Play:
         bar_transport(Ev::Play, now);
         break;

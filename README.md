@@ -89,7 +89,7 @@ Captured on the AP80.
 - Status clock, 24 or 12 hour, battery percent and volume. Settings > Display
 - Status LED by stream rate, codec and charging (TempoTec V1, HiBy R1). Settings > Display > LED
 - Quickplay panel on or off. Settings > Display > Quickplay
-- Nav bar with back, home and a custom button (play/pause, now playing, bluetooth, next, shuffle all, search or settings), back on the left or right. Off by default. Settings > Display > Nav bar, Nav order, Nav button. Hidden on home and on now playing. On now playing swipe up from the bottom edge to show it, swipe up on it for the queue
+- Nav bar with back, home and a custom button (play/pause, now playing, bluetooth, next, shuffle all, search or settings), back on the left or right. Off by default. Settings > Display > Nav bar, Nav order, Nav button. Hidden on home and on now playing. On now playing swipe up from the bottom edge to show it, swipe up on it for the queue. Above menus and dialogs on pages, its back closes them
 - Shortcut panel: drag down from the status row. Bluetooth, Wi-Fi, gain, sleep timer, brightness and playback
 
 ## Controls
@@ -125,7 +125,8 @@ Touch, on every device:
 | Swipe left or right on a page with pivots | Next or previous pivot, also right after a scroll without lifting |
 | Tap on the active pivot label | Scroll to the top |
 | Swipe right on home | Quickplay. Swipe left to go back |
-| Swipe in from either side edge | Back |
+| Swipe in from either side edge | Back, also closes a menu |
+| Swipe down on a menu | Close it |
 | Swipe up from the bottom edge on now playing | Queue |
 | Progress line on now playing | Tap or drag to seek |
 | Play ring on home | Shuffle the library |

@@ -21,7 +21,6 @@ constexpr int kSlotCount = kSectionCount + kExitCells;
 constexpr int kRows = (kSlotCount + kSlots - 1) / kSlots;
 constexpr fx kPitch = tok::tileS + tok::jumpGap;
 constexpr fx kLeft = (tok::canvasW - kSlots * tok::tileS - (kSlots - 1) * tok::jumpGap) / 2;
-constexpr pos64 kLimit = (pos64)tok::jumpTop + (pos64)(kRows - 1) * kPitch + tok::tileS + tok::edge - tok::canvasH;
 constexpr int ms_of(fx t) { return t >> kFxBits; }
 
 int slot_of(int i) { return i == JumpGrid::kExit ? 0 : i == JumpGrid::kSearch ? 1 : i + kExitCells; }
@@ -148,7 +147,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
         pin_h += h[(size_t)i];
     max_first_ = 0;
     if (form_ == Sheet && n > 0) {
-        int room_h = kPortraitH - 2 * edge - title_h;
+        int room_h = bottom_px_ - top_px_ - 2 * edge - title_h;
         if (read_only_) {
             int used = 0, last = n;
             while (last > 0 && used + h[(size_t)last - 1] <= room_h)
@@ -174,12 +173,12 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
         rows_h += h[(size_t)(row < pin_ ? row : first_ + row - pin_)];
     if (form_ == Sheet) {
         panel_h_ = edge + title_h + rows_h + edge;
-        int y0 = kPortraitH - panel_h_;
+        int y0 = bottom_px_ - panel_h_;
         c.set_clip(kScreen);
-        c.fill({0, y0, kPortraitW, kPortraitH}, tok::color_bgElevated);
+        c.fill({0, y0, kPortraitW, bottom_px_}, tok::color_bgElevated);
         title_base = y0 + edge + f.ascent(ts.px);
         top = y0 + edge + title_h;
-        bounds = {0, y0, kPortraitW, kPortraitH};
+        bounds = {0, y0, kPortraitW, bottom_px_};
     } else {
         c.set_clip(kScreen);
         c.ground(kScreen, tok::color_black);
@@ -304,8 +303,20 @@ void JumpGrid::open(const bool avail[kSectionCount], int section)
                 focus_ = i;
                 break;
             }
-    scroll_.set_limit(kLimit);
+    scroll_.set_limit(limit_of());
     scroll_.set(offset_for(focus_, 0));
+}
+
+pos64 JumpGrid::limit_of() const
+{
+    return (pos64)tok::jumpTop + (pos64)(kRows - 1) * kPitch + tok::tileS + tok::edge - bottom_;
+}
+
+void JumpGrid::set_bottom(fx b)
+{
+    bottom_ = b;
+    scroll_.set_limit(limit_of());
+    scroll_.set(offset_for(focus_, scroll_.pos()));
 }
 
 bool JumpGrid::step(int delta, int64_t now)
@@ -351,15 +362,15 @@ pos64 JumpGrid::offset_for(int i, pos64 off) const
     pos64 top = row_top(slot_of(i)), bottom = top + tok::tileS;
     if (top - off < tok::edge)
         off = top - tok::edge;
-    else if (bottom - off > tok::canvasH - tok::edge)
-        off = bottom - (tok::canvasH - tok::edge);
-    return std::clamp<pos64>(off, 0, kLimit);
+    else if (bottom - off > bottom_ - tok::edge)
+        off = bottom - (bottom_ - tok::edge);
+    return std::clamp<pos64>(off, 0, limit_of());
 }
 
 bool JumpGrid::in_band(int slot, pos64 off) const
 {
     pos64 top = row_top(slot) - off;
-    return top >= tok::edge && top + tok::tileS <= tok::canvasH - tok::edge;
+    return top >= tok::edge && top + tok::tileS <= bottom_ - tok::edge;
 }
 
 void JumpGrid::focus_after_scroll(int64_t now)

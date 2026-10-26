@@ -41,8 +41,15 @@ public:
     int focus() const { return list_.focus_row(); }
     const std::string& title() const { return title_; }
     Rect render(Canvas& c, Fonts& f, int64_t now);
+    void set_frame(int top, int bottom)
+    {
+        top_px_ = top;
+        bottom_px_ = bottom;
+    }
+    int bottom_px() const { return bottom_px_; }
     int panel_h() const { return panel_h_; }
     int first() const { return first_; }
+    bool at_top() const { return first_ <= pin_; }
     bool scroll_to(int first, int64_t now);
     int hit(fx y) const;
     bool title_hit(fx x, fx y) const;
@@ -59,6 +66,7 @@ private:
     std::string title_;
     ItemsModel model_;
     ListView list_;
+    int top_px_ = 0, bottom_px_ = kPortraitH;
     int panel_h_ = 0, first_ = 0, shown_ = 0, pin_ = 0, max_first_ = 0;
     fx items_top_ = 0, pin_extra_ = 0;
     Rect title_rect_;
@@ -87,6 +95,7 @@ public:
     void cancel_touch();
     pos64 offset() const { return scroll_.pos(); }
     pos64 limit() const { return scroll_.limit(); }
+    void set_bottom(fx b);
     void key_down(int64_t now) { press_.key_down(focus_, focus_ != kExit, now); }
     void set_glyphs(GlyphCache* g) { glyphs_ = g; }
     void key_up(int64_t now) { press_.key_up(now); }
@@ -107,8 +116,10 @@ private:
     pos64 offset_for(int i, pos64 off) const;
     bool in_band(int slot, pos64 off) const;
     void focus_after_scroll(int64_t now);
+    pos64 limit_of() const;
 
     GlyphCache* glyphs_ = nullptr;
+    fx bottom_ = tok::canvasH;
     bool avail_[kSectionCount] = {};
     int focus_ = -1;
     PressSlots press_;

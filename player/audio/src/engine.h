@@ -26,7 +26,6 @@ namespace fa {
 
 constexpr int kSafeVolume = 120;
 constexpr int kMaxVolume = 255;
-constexpr int kDopTrimMax = 48;
 constexpr int kFullScaleHigh = 3;
 constexpr int kOutputPort = fd::board::kOutputPortPcm;
 
@@ -38,7 +37,7 @@ inline void balance_raw(int raw, int half_db, int& left, int& right)
 
 struct EngineEvent {
     enum Type : uint8_t {
-        Opened, OpenFailed, Started, Ended, Decoding, DecodeFailed, ReadFailed, LiveEnded, SinkLost, VolumeCapped,
+        Opened, OpenFailed, Started, Ended, Decoding, DecodeFailed, ReadFailed, LiveEnded, SinkLost,
         LiveDelay, Buffering, BufferingEnd, StallTimeout, Parked
     } type;
     uint32_t gen = 0;
@@ -121,7 +120,6 @@ public:
     ~Engine();
 
     void set_silent(bool on) { silent_ = on; }
-    void set_dop_cap(bool on) { dop_cap_ = on; }
     void set_tap(bool on) { tap_ = on; }
     void set_dop(bool on) { dop_ = on && fd::board::kDop; }
     void set_crossfade(uint32_t ms) { xfade_ms_ = ms; }
@@ -325,7 +323,6 @@ private:
     bool started_ = false;
     bool rt_ = false;
     bool silent_ = false;
-    bool dop_cap_ = fd::board::kDopCap;
     std::atomic<uint32_t> req_period_{0};
     std::atomic<uint32_t> req_count_{0};
     std::atomic<bool> tap_{false};

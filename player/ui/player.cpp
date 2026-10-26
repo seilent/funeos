@@ -36,9 +36,6 @@ std::vector<uint8_t> bytes(const std::string& s) { return std::vector<uint8_t>(s
 
 }
 
-static_assert(board::kDopCapVolume == (board::kVolumeCurve ? fa::kMaxVolume - kVolumeSpan : fa::kSafeVolume),
-              "the dop cap is step 1 on a curve, 120 otherwise");
-
 int snap_volume(int n, int dir)
 {
     n = std::clamp(n, 0, fa::kMaxVolume);
@@ -1083,12 +1080,6 @@ bool Player::tick(int64_t now)
                          ev.sink.channels, out_dop_ ? " dop" : "");
             } else if (ev.type == fa::EngineEvent::SinkLost) {
                 log_info("funeos: engine sink lost\n");
-            } else if (ev.type == fa::EngineEvent::VolumeCapped) {
-                int capped = snap_volume(std::min(vol_, board::kDopCapVolume), 0);
-                clamped_ = clamped_ && capped == vol_;
-                vol_ = capped;
-                eng_->set_volume(vol_, true);
-                vol_changed_ = now;
             } else if (ev.type == fa::EngineEvent::DecodeFailed || ev.type == fa::EngineEvent::ReadFailed) {
                 int row = q_.row_of_key(ev.track);
                 fprintf(stderr, "funeos: %s failed: %s\n", ev.type == fa::EngineEvent::ReadFailed ? "read" : "decode",

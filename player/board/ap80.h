@@ -68,8 +68,6 @@ constexpr bool kMuteByVolume = false;
 constexpr VolumeLaw kVolumeLaw = VolumeLaw::Attenuation;
 constexpr bool kVolumeCurve = false;
 constexpr int kVolumeFloorDb2 = 0;
-constexpr int kDopCapVolume = 120;
-constexpr bool kDopCap = true;
 constexpr EqCost kEqCost{0.0106, 0.0375, {23.62, 30.45, 44.46, 63.53}, {1.5, 2.6, 4.7, 8.3, 8.9}, {3.31, 5.84, 12.86, 27.49, 28.76},
                           11.4, 60};
 constexpr bool kPcmCleared = true;

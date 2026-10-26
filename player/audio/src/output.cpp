@@ -375,8 +375,6 @@ void Engine::output_loop()
         post(ev);
     };
     bool dop = false;
-    bool last_dop = false;
-    bool vol_capped = false;
     int fs_cur = kFullScaleHigh;
     int nos_cur = 0, nos_set = -1;
     bool nos_moved = false;
@@ -451,7 +449,7 @@ void Engine::output_loop()
             return 0;
         uint32_t k = f.rate / 176400, cap = 0;
         const EqRateRow* r = pcm_row(eqs[int(EqOut::Dac)], int(EqOut::Dac), 352800, k == 4 ? 3 : int(k), cap);
-        return r ? std::min(kDopTrimMax, std::max(0, int(r->preamp_n))) : 0;
+        return r ? std::max(0, int(r->preamp_n)) : 0;
     };
     auto store_trim = [&](int t) {
         if (dop_trim_.exchange(t) != t)
@@ -953,17 +951,6 @@ void Engine::output_loop()
         }
         if (vol_target >= 0)
             vol_cur = std::min(vol_cur, vol_target);
-        if (dop_cap_ && last_dop != dop && std::max(vol_target, vol_cur) > fd::board::kDopCapVolume) {
-            vol_cur = std::min(vol_cur, fd::board::kDopCapVolume);
-            if (vol_target > fd::board::kDopCapVolume) {
-                vol_target = fd::board::kDopCapVolume;
-                vol_capped = true;
-                EngineEvent ev;
-                ev.type = EngineEvent::VolumeCapped;
-                post(ev);
-            }
-        }
-        last_dop = dop;
         if (vol_cur < 0 && vol_target >= 0)
             vol_cur = 0;
         if (vol_cur >= 0)
@@ -1426,8 +1413,7 @@ void Engine::output_loop()
                 continue;
             }
             if (oc.type == OutputCmd::Volume) {
-                vol_capped = vol_capped && oc.value > fd::board::kDopCapVolume;
-                vol_target = vol_capped ? fd::board::kDopCapVolume : oc.value;
+                vol_target = oc.value;
                 if (open && sink_->dac())
                     vol_target = std::min(vol_target, dac_cap_.load());
                 if (vol_cur >= 0 && (fade_at || !open) && !(live && open)) {

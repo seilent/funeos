@@ -77,7 +77,7 @@ Captured on the AP80.
 - MTP on the TempoTec V1 and the HiBy R1: the card stays on the player and keeps playing. Settings > System > USB mode > MTP, or MTP in the plug dialog. A plug in MTP mode reconnects once
 - USB DAC page: host rate and EQ, gain and USB DAC feedback on the TempoTec V1 and the HiBy R1, output (jack or Bluetooth headset) on the TempoTec V1. Settings > System > USB mode > Audio
 - Each SD card keeps its own library, queue, history and pins. With no card the lists show NO CARD
-- A card insert shows MOUNTING SD CARD until its library is loaded, a new card until its first scan ends
+- A card insert shows MOUNTING SD CARD until its library is loaded, a new card until its first scan ends. At power on a known card opens on the home screen
 - Format the SD card as FAT32, labeled FUNEV1, FUNER1 or FUNEAP80. Settings > Library > Format card
 - The card is checked after an unclean removal, read only until the check ends. Settings > Library > Check card
 - Lost clusters are repaired when the card is not in use: at power off, before the next mount, or with

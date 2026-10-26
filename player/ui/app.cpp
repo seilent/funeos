@@ -4245,6 +4245,48 @@ bool App::mount_text_due(int64_t now) const
 
 bool App::card_queue_ok() const { return player_ && player_->card_ready() && !(sys_ && sys_->card_run()); }
 
+bool App::answer_wait() const
+{
+    if (!sys_ || !sys_->card_run())
+        return false;
+    SdRun r = sys_->card_run_record();
+    return (r.trigger == RunTrigger::BootAdopt || r.trigger == RunTrigger::BootMount) && r.step != RunStep::Repair &&
+           card_answer() == CardAnswer::Pending;
+}
+
+bool App::run_screen() const
+{
+    SdRun r = sys_->card_run_record();
+    if (r.trigger != RunTrigger::BootAdopt && r.trigger != RunTrigger::BootMount)
+        return true;
+    return storage_ || r.step == RunStep::Repair || card_answer() == CardAnswer::No;
+}
+
+bool App::frame_held(int64_t now)
+{
+    if (first_draw_ < 0) {
+        first_draw_ = now;
+        if (sys_ && sys_->card_run())
+            log_info("funeos: first drawable frame at %lld ms, run %u from %lld ms\n", (long long)now,
+                     sys_->card_run_record().id, (long long)sys_->card_run_record().start);
+    }
+    if (held_at(now))
+        return true;
+    if (first_draw_ < 0 || !sys_ || !sys_->card_run())
+        return false;
+    SdRun r = sys_->card_run_record();
+    if ((r.trigger != RunTrigger::BootAdopt && r.trigger != RunTrigger::BootMount) || r.id == boot_run_)
+        return false;
+    boot_run_ = r.id;
+    CardAnswer a = card_answer();
+    if (a == CardAnswer::Pending && r.step != RunStep::Repair)
+        fprintf(stderr, "funeos: boot answer late after %lld ms\n", (long long)(now - first_draw_));
+    else
+        log_info("funeos: boot frame at %lld ms, answer %s, step %s\n", (long long)now,
+                 a == CardAnswer::Yes ? "yes" : a == CardAnswer::No ? "no" : "pending", run_step_name(r.step));
+    return false;
+}
+
 void App::card_run_tick()
 {
     if (!sys_)
@@ -6692,6 +6734,10 @@ void App::event(const Event& e, int64_t now)
             open_volume(now);
         return;
     }
+    if (held_at(now) && (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw || e.kind == Ev::KnobSelect ||
+                         e.kind == Ev::KnobDouble || e.kind == Ev::TouchDown || e.kind == Ev::TouchMove ||
+                         e.kind == Ev::TouchUp || e.kind == Ev::SelectDown || e.kind == Ev::SelectUp))
+        return;
     if (e.kind == Ev::SelectDown || e.kind == Ev::SelectUp) {
         now_ = now;
         select_edge(e.kind == Ev::SelectDown, now);
@@ -6733,7 +6779,7 @@ void App::event(const Event& e, int64_t now)
 
 bool App::tab_context() const
 {
-    if (over_ != Over::None || storage_ || saver_.shown())
+    if (over_ != Over::None || storage_ || saver_.shown() || held_at(now_))
         return false;
     if (phase_ == Phase::Page)
         return pivot_page(top());
@@ -7056,7 +7102,7 @@ void App::handle(Event e, int64_t now)
     case Ev::VolUp:
     case Ev::VolDown:
         if (!player_ || (storage_ && !mount_shown()) || (over_ != Over::None && over_ != Over::Volume) ||
-            !page_settled())
+            (!page_settled() && !held_at(now)))
             return;
         if (phase_ == Phase::Np) {
             np_.touched(now);
@@ -7805,6 +7851,8 @@ int64_t App::wake_at() const
     if (menu_prebuild_due(now_))
         take(last_input_ + kPrebuildMs);
     take(tracker_.due(now_));
+    if (first_draw_ >= 0 && held_at(now_))
+        take(first_draw_ + kBootAnswerMs);
     if (playlog_)
         take(playlog_->due(now_));
     if (cardlog_)
@@ -9301,7 +9349,9 @@ void App::frame(int64_t now, Presenter& p)
         (phase_ != Phase::Home || !qp_.pressed()))
         rebuild_quickplay();
     bool wanted = storage_wanted();
-    if (wanted != storage_ && page_settled()) {
+    bool first = !framed_;
+    framed_ = true;
+    if (wanted != storage_ && (page_settled() || first)) {
         if (wanted && kbd_.active()) {
             kbd_.close();
             if (over_ == Over::Keyboard) {

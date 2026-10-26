@@ -5257,7 +5257,7 @@ int main(int argc, char** argv)
             }
         }
         prof::ev_close();
-        if (!app.animating() || app.boot_hold(nms)) {
+        if (!app.animating() || app.frame_held(nms)) {
             want_frame = false;
             prof::idle();
         } else if ((frame || want_frame) && !p.claim()) {
@@ -5304,10 +5304,14 @@ int main(int argc, char** argv)
             light_at = -1;
             p.sleep(true);
             lit = false;
-        } else if (app.screen_on() && !lit) {
+        } else if (app.screen_on() && !lit && !app.frame_held(now_ns() / 1000000)) {
             p.sleep(false);
             app.frame(now_ns() / 1000000, p);
             p.flip();
+            if (first) {
+                mk.first_frame(now_ns() / 1000000);
+                first = false;
+            }
             light_at = now_ns() / 1000000 + kLightDelayMs;
             lit = true;
         }

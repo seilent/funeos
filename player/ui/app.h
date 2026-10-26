@@ -109,7 +109,7 @@ constexpr int64_t kEqWaitMs = 3000;
 constexpr int64_t kJackSettleMs = 500;
 constexpr int64_t kLyrOffsetSaveMs = 1000;
 constexpr const char* kFavsUnreadable = "favorites not readable";
-constexpr int64_t kBootIndexMs = 2000;
+constexpr int64_t kBootAnswerMs = 150;
 constexpr const char* kEqNotFound = "eq not found";
 constexpr const char* kVolumeLowered = "volume lowered";
 
@@ -254,13 +254,7 @@ public:
     void set_mount_seq(std::function<MountSeq()> f) { mount_seq_ = std::move(f); }
     bool mount_shown() const { return storage_ && storage_form_ == StoreForm::Mounting; }
     const std::string& mount_text() const { return mount_step_drawn_; }
-    bool boot_hold(int64_t now) const
-    {
-        if (!sys_ || !sys_->card_run())
-            return false;
-        SdRun r = sys_->card_run_record();
-        return r.trigger == RunTrigger::BootAdopt && now - r.start < kBootIndexMs;
-    }
+    bool frame_held(int64_t now);
     const std::string& card_dir() const { return card_dir_; }
     void art_ready()
     {
@@ -693,9 +687,16 @@ private:
         return sys_ && sys_->releasing() &&
                (sys_->releasing_then() == SdThen::Export || sys_->releasing_then() == SdThen::Format);
     }
+    CardAnswer card_answer() const { return mount_seq_ ? mount_seq_().answer : CardAnswer::Pending; }
+    bool answer_wait() const;
+    bool held_at(int64_t now) const
+    {
+        return answer_wait() && (first_draw_ < 0 || now - first_draw_ < kBootAnswerMs);
+    }
+    bool run_screen() const;
     bool storage_wanted() const
     {
-        return sys_ && (sys_->exported() || sys_->formatting() || working() || sys_->card_run());
+        return sys_ && (sys_->exported() || sys_->formatting() || working() || (sys_->card_run() && run_screen()));
     }
     StoreForm storage_form() const
     {
@@ -1053,6 +1054,9 @@ private:
     bool gone_pop_ = false;
     std::function<uint32_t()> card_gen_;
     std::function<MountSeq()> mount_seq_;
+    int64_t first_draw_ = -1;
+    bool framed_ = false;
+    uint32_t boot_run_ = 0;
     uint32_t run_id_ = 0, run_gen_ = 0, run_want_ = 0;
     int run_sent_ = -1;
     bool run_count_ = false;

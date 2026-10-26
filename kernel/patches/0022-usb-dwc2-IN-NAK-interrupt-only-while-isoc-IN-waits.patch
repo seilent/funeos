@@ -1,0 +1,80 @@
+From: seilent <github@seilent.net>
+Date: Tue, 27 Oct 2026 03:10:00 +0900
+Subject: [PATCH] usb: dwc2: IN NAK interrupt only while an isoc IN endpoint waits for its first frame
+
+DIEPMSK is shared by every IN endpoint. Enabling an isochronous IN endpoint
+set NAKMSK and nothing cleared it, so each NAK on a bulk IN endpoint (adb
+polled by the host) raised an interrupt, about 150000 per second with the
+UAC function bound. In buffer DMA mode the mask is now set only while an
+active isochronous IN endpoint has no target frame: it is cleared once the
+first NAK gives one and reevaluated when such an endpoint is disabled. The
+first target frame comes from the live frame number, and ep_enable clears a
+NAK latched before it, so a later alternate setting starts from a fresh NAK.
+Descriptor DMA keeps the mask as before.
+---
+--- a/drivers/usb/dwc2_new/gadget.c
++++ b/drivers/usb/dwc2_new/gadget.c
+@@ -2960,6 +2960,29 @@
+ 	dwc2_writel(hsotg, doepmsk, DOEPMSK);
+ }
+ 
++static void dwc2_gadget_update_nak_mask(struct dwc2_hsotg *hsotg)
++{
++	struct dwc2_hsotg_ep *hs_ep;
++	bool want = false;
++	int idx;
++
++	if (using_desc_dma(hsotg))
++		return;
++
++	for (idx = 1; idx < hsotg->num_of_eps; idx++) {
++		hs_ep = hsotg->eps_in[idx];
++		if (hs_ep && hs_ep->isochronous &&
++		    hs_ep->target_frame == TARGET_FRAME_INITIAL &&
++		    (dwc2_readl(hsotg, DIEPCTL(idx)) & DXEPCTL_USBACTEP))
++			want = true;
++	}
++
++	if (want)
++		dwc2_set_bit(hsotg, DIEPMSK, DIEPMSK_NAKMSK);
++	else
++		dwc2_clear_bit(hsotg, DIEPMSK, DIEPMSK_NAKMSK);
++}
++
+ /**
+  * dwc2_gadget_handle_nak - handle NAK interrupt
+  * @hs_ep: The endpoint on which interrupt is asserted.
+@@ -3008,7 +3031,7 @@
+ 			return;
+ 		}
+ 
+-		hs_ep->target_frame = hsotg->frame_number;
++		hs_ep->target_frame = dwc2_hsotg_read_frameno(hsotg);
+ 		if (hs_ep->interval > 1) {
+ 			u32 ctrl = dwc2_readl(hsotg,
+ 					      DIEPCTL(hs_ep->index));
+@@ -3022,6 +3045,7 @@
+ 
+ 		dwc2_hsotg_complete_request(hsotg, hs_ep,
+ 					    get_ep_head(hs_ep), 0);
++		dwc2_gadget_update_nak_mask(hsotg);
+ 	}
+ 
+ 	if (!using_desc_dma(hsotg))
+@@ -4133,6 +4157,7 @@
+ 		hs_ep->compl_desc = 0;
+ 		if (dir_in) {
+ 			hs_ep->periodic = 1;
++			dwc2_writel(hsotg, DXEPINT_NAKINTRPT, DIEPINT(index));
+ 			mask = dwc2_readl(hsotg, DIEPMSK);
+ 			mask |= DIEPMSK_NAKMSK;
+ 			dwc2_writel(hsotg, mask, DIEPMSK);
+@@ -4285,6 +4310,8 @@
+ 
+ 	dev_dbg(hsotg->dev, "%s: DxEPCTL=0x%08x\n", __func__, ctrl);
+ 	dwc2_writel(hsotg, ctrl, epctrl_reg);
++	if (dir_in && hs_ep->isochronous)
++		dwc2_gadget_update_nak_mask(hsotg);
+ 
+ 	/* disable endpoint interrupts */
+ 	dwc2_hsotg_ctrl_epint(hsotg, hs_ep->index, hs_ep->dir_in, 0);

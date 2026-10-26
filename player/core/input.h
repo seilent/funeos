@@ -81,7 +81,7 @@ public:
     int64_t deadline() const;
     void key(int code, int value, int64_t ms, std::vector<Event>& out, bool adc = false, bool avrcp = false);
     void add_keys(int fd, const std::string& name);
-    void add_touch(int fd, const TouchCal& cal);
+    void add_touch(int fd, const TouchCal& cal, int rx = 0, int ry = 0);
     bool set_hold(bool on, HoldLock lock, int64_t ms, std::vector<Event>& out);
     void remote_key(int code, int value, int64_t ms, std::vector<Event>& out);
     void set_remote(bool on) { remote_on_ = on; }

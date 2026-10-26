@@ -19,6 +19,18 @@ namespace fd {
 
 namespace {
 
+int slot_value(int fd, unsigned code, int slot, int fallback)
+{
+    struct {
+        uint32_t code;
+        int32_t v[16];
+    } r{};
+    r.code = code;
+    if (slot < 0 || slot >= 16 || ioctl(fd, EVIOCGMTSLOTS(sizeof r), &r) < 0)
+        return fallback;
+    return r.v[slot];
+}
+
 constexpr int kDoubleMs = (int)(tok::input_knobDoubleMs >> kFxBits);
 constexpr int kHoldMs = (int)(tok::input_knobHoldMs >> kFxBits);
 constexpr int kHoldLongMs = (int)(tok::input_knobHoldLongMs >> kFxBits);
@@ -121,6 +133,11 @@ void Input::open_all(bool log_touch)
             }
             log_info("funeos: touch cal x %d..%d y %d..%d swap %d\n", cal_.rx0, cal_.rx1, cal_.ry0, cal_.ry1,
                     cal_.swap);
+            input_absinfo as{};
+            raw_x_ = mt ? slot_value(fd, ABS_MT_POSITION_X, 0, ax.value) : ax.value;
+            raw_y_ = mt ? slot_value(fd, ABS_MT_POSITION_Y, 0, ay.value) : ay.value;
+            slot_ = mt && ioctl(fd, EVIOCGABS(ABS_MT_SLOT), &as) == 0 ? as.value : 0;
+            log_info("funeos: touch seed slot %d x %d y %d\n", slot_, raw_x_, raw_y_);
         }
         bool adc = *board::kInputAdcKeys && !strcmp(name, board::kInputAdcKeys);
         devs_.push_back({fd, kind, mono, adc, false, name, p});
@@ -172,11 +189,13 @@ void Input::add_keys(int fd, const std::string& name)
     fds_.push_back(fd);
 }
 
-void Input::add_touch(int fd, const TouchCal& cal)
+void Input::add_touch(int fd, const TouchCal& cal, int rx, int ry)
 {
     devs_.push_back({fd, DevTouch, true, false, false, "touch", ""});
     fds_.push_back(fd);
     cal_ = cal;
+    raw_x_ = rx;
+    raw_y_ = ry;
 }
 
 bool Input::set_hold(bool on, HoldLock lock, int64_t ms, std::vector<Event>& out)

@@ -7,6 +7,9 @@
 #include <type_traits>
 
 #include "../core/curves.h"
+#ifdef FD_BOARD_A105
+#include "kernels.h"
+#endif
 
 namespace fd {
 
@@ -406,6 +409,17 @@ bool empty_rows(const MipViewT<X888>& lv, int ta, int tb, int ca, int cb)
 }
 #endif
 
+template <class T> void fill_row(T* d, T v, int n)
+{
+#ifdef FD_BOARD_A105
+    if constexpr (std::is_same_v<T, uint32_t>) {
+        kern::fill_span(d, v, n);
+        return;
+    }
+#endif
+    fill_px(d, v, n);
+}
+
 template <class Tap2> void pairs(int x0, int x1, Tap2 tap)
 {
     int x = x0;
@@ -673,7 +687,7 @@ MipDraw mip_qp(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Pro
     }
     if (a <= 0 || !step) {
         for (int y = o.y0; y < o.y1; y++)
-            fill_px(dst.row(y) + o.x0, k, w);
+            fill_row(dst.row(y) + o.x0, k, w);
         return out;
     }
     if (xb < xa)
@@ -698,7 +712,7 @@ MipDraw mip_qp(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Pro
             T* d = dst.row(y);
             int j = near_a(s, sh);
             if (j < lv.r.y0 || j >= lv.r.y1) {
-                fill_px(d + o.x0, k, w);
+                fill_row(d + o.x0, k, w);
                 pt = INT32_MIN;
                 continue;
             }
@@ -710,8 +724,8 @@ MipDraw mip_qp(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Pro
             pt = j;
             pd = d;
             const T* p = lv.v + (size_t)(j - lv.oy) * lv.stride;
-            fill_px(d + o.x0, k, xa - o.x0);
-            fill_px(d + xb, k, o.x1 - xb);
+            fill_row(d + o.x0, k, xa - o.x0);
+            fill_row(d + xb, k, o.x1 - xb);
             if (runs) {
                 for (const MipRun& r : sc.runs) {
                     if (copy) {
@@ -779,11 +793,11 @@ template <class F, class L> void mip_ground(const SurfaceT<F, L>& dst, Rect keep
     for (int y = 0; y < dst.h; y++) {
         typename F::T* d = dst.row(y);
         if (keep.empty() || y < keep.y0 || y >= keep.y1) {
-            fill_px(d, k, dst.w);
+            fill_row(d, k, dst.w);
             continue;
         }
-        fill_px(d, k, keep.x0);
-        fill_px(d + keep.x1, k, dst.w - keep.x1);
+        fill_row(d, k, keep.x0);
+        fill_row(d + keep.x1, k, dst.w - keep.x1);
     }
 }
 
@@ -1083,7 +1097,7 @@ void mip_pan(const MipLayerT<MipT<F>>& qp, const MipLayerT<MipT<F>>& menu, const
     typename F::T k = ground_px<F>(ground);
     mip_ground(dst, qb, ground);
     for (int y = over.y0; y < over.y1; y++)
-        fill_px(dst.row(y) + over.x0, k, over.x1 - over.x0);
+        fill_row(dst.row(y) + over.x0, k, over.x1 - over.x0);
     mip_menu(menu, dst, pm, ma, mf, ml, sc, Rect{});
     if (!rb.empty())
         mip_menu(ring, dst, pm, ra, mf, 0, sc, rb);

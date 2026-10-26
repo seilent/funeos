@@ -56,7 +56,7 @@ namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
 enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream };
-enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown };
+enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown, Guard };
 enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard, Mounting };
 
 const char* phase_name(Phase p);
@@ -661,6 +661,10 @@ private:
     void usb_dac_rows();
     void open_usb_dac_sheet(SettingsPage::Key k, int64_t now);
     void guard_toast(PageId id, int64_t now);
+    void open_guard(int64_t now);
+    void close_guard(int64_t now, bool motion);
+    void guard_leave(PageId mode, int64_t now);
+    void guard_event(const Event& e, int64_t now);
     void apply_lists(int64_t now);
     void show_lists(int64_t now);
     const Playlist* shown_list(const std::string& source) const;
@@ -1223,7 +1227,7 @@ private:
     bool var_in_ = false, lyr_fade_ = false;
     std::string sheet_bt_path_;
     int pending_pivot_ = 0, pending_home_ = 0;
-    bool vol_tab_[2] = {}, vol_held_[2] = {};
+    bool vol_tab_[2] = {}, vol_held_[2] = {}, vol_guard_[2] = {};
     int nav_rep_ = 0, nav_rep_bit_ = 0;
     int64_t nav_rep_at_ = -1;
     bool exit_hold_ = false;
@@ -1231,6 +1235,8 @@ private:
     int64_t exit_at_ = -1;
     int64_t hdr_hold_at_ = -1;
     fx hdr_x_ = 0, hdr_y_ = 0;
+    int64_t guard_down_at_ = -1;
+    fx guard_x_ = 0, guard_y_ = 0;
     int seek_dir_ = 0;
     uint32_t seek_track_ = kNone;
     int64_t seek_pos_ = 0, seek_next_ = -1;

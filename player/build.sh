@@ -875,7 +875,7 @@ large_list=()
     bt:500:headphones:headphones bt:500:headphones:headphones:idle bt:500:headphones:headphones:active
     bt:500:headphones:headphones:open bt:500:headphones:headphones:open:found bt:500:headphones:headphones:open:found:failed
     bt:500:headphones:headphones:open:found:long suspendbt:0
-    bteq:500:edit bteq:500:graphic bteq:500:headphones bteq:500:saved bteq:500:delete bteq:500:rename bteq:500:type bt:500:settings bt:500:settings:pending:aptx bt:500:settings:headphones:ldac bt:500:settings:edit bt:500:phone:two:active bt:500:phone:phones:active bt:500:pairing:two:open:code bt:500:pairing:two:open:nocode btpair:500:ask bttoast:2000 pledit:500:many pledit:500:delete songdel:500:sheet songdel:500:long plview:500
+    bteq:500:edit bteq:500:graphic bteq:500:headphones bteq:500:saved bteq:500:delete bteq:500:rename bteq:500:type bt:500:settings bt:500:settings:pending:aptx bt:500:settings:headphones:ldac bt:500:settings:edit bt:500:phone:two:active bt:500:phone:phones:active bt:500:pairing:two:open:code bt:500:pairing:two:open:nocode btpair:500:ask bttoast:2000 btguard:500 pledit:500:many pledit:500:delete songdel:500:sheet songdel:500:long plview:500
     plview:500:sheet props:500:flac props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:end nav:500:hub
     nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard kb:500:kana kb:500:kanapetal "${wifi_list[@]}")
 
@@ -884,6 +884,7 @@ large_list=()
     "${card_list[@]}"
     "${ringpress_list[@]}" "${rowpress_large[@]}" "${pd_list[@]}" "${usbdac_list[@]}" "${rate_list[@]}" "${row_list[@]}"
     settings:150:rate:44100:pcm:swap settings:450:rate:44100:pcm:swap "${stream_list[@]}")
+[[ $board == r1 ]] && large_list=(btguard:500)
 
 big_list=(big-songs-9995=hub:songs:@#9997 big-songs-11110=hub:songs:@#11109 big-songs-4440=hub:songs:@#4439
     big-songs-end-play=hub:songs:@end:play big-album=album:2500:1:@end big-artist-songs=artist:2500:1:@end:songs

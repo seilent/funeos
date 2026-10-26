@@ -2237,13 +2237,14 @@ void App::begin_overlay(Over k, int64_t now)
     reset_presses();
     ensure_sprites(now);
     over_ = k;
+    guard_down_at_ = -1;
     over_closing_ = false;
     over_moving_ = true;
     over_start_ = now;
     over_dirty_ = true;
     lift_open_ = k == Over::Sheet && (sheet_.value || sheet_.choice || sheet_.eq);
     lifting_ = false;
-    snapshot_page(now, k == Over::Dialog || (k == Over::Sheet && (sheet_.value || rows_open())));
+    snapshot_page(now, k == Over::Dialog || k == Over::Guard || (k == Over::Sheet && (sheet_.value || rows_open())));
 }
 
 void App::lift_opener(int64_t now)
@@ -3061,6 +3062,13 @@ void App::media_key(const Event& e, int64_t now)
     cancel_exit();
     if (!screen_on() && !off_key(e.kind)) {
         note_off_input(now);
+        return;
+    }
+    if (over_ == Over::Guard) {
+        if (phone_.active)
+            bt_post(BtCommand::Player, "", e.kind == Ev::MediaPause ? "Pause" : "Play");
+        else if (e.kind == Ev::MediaPlay && !phone_.playing())
+            bt_page_.play_key();
         return;
     }
     if (!player_ || dac_held())
@@ -4911,7 +4919,7 @@ void App::close_overlay(int64_t now)
     over_closing_ = true;
     over_moving_ = true;
     over_start_ = now;
-    if (over_ == Over::Dialog || over_ == Over::Keyboard)
+    if (over_ == Over::Dialog || over_ == Over::Guard || over_ == Over::Keyboard)
         snapshot_page(now, false);
 }
 
@@ -6059,10 +6067,120 @@ void App::guard_toast(PageId id, int64_t now)
     toast_.show(now, id == PageId::UsbDac ? "usb dac" : "bluetooth", "hold play 2 s to leave");
 }
 
+void App::open_guard(int64_t now)
+{
+    saver_.land();
+    saver_touch_ = false;
+    nav_rep_ = nav_rep_bit_ = 0;
+    const char* line = board::kKeyPlay < 0 ? "hold 2 s to leave" : "hold play 2 s to leave";
+    menu_.open(Menu::Dialog, "bluetooth", {line}, now, true, 0);
+    begin_overlay(Over::Guard, now);
+}
+
+void App::close_guard(int64_t now, bool motion)
+{
+    guard_down_at_ = -1;
+    if (over_ != Over::Guard)
+        return;
+    if (motion) {
+        close_overlay(now);
+        return;
+    }
+    over_ = Over::None;
+    over_moving_ = over_closing_ = false;
+    full_redraw();
+}
+
+void App::guard_leave(PageId mode, int64_t now)
+{
+    if (mode == PageId::Bt && phase_ == Phase::Page && top() == PageId::Bt && over_ == Over::None &&
+        page_idle(PageId::Bt, now)) {
+        open_guard(now);
+        return;
+    }
+    guard_toast(mode, now);
+}
+
+void App::guard_event(const Event& e, int64_t now)
+{
+    switch (e.kind) {
+    case Ev::PrevHoldEnd:
+    case Ev::NextHoldEnd:
+    case Ev::RemoteRewEnd:
+    case Ev::RemoteFfEnd:
+        end_hold(hold_bit(e.kind));
+        return;
+    case Ev::VolUpHold:
+    case Ev::VolDownHold:
+    case Ev::VolUpRelease:
+    case Ev::VolDownRelease:
+        vol_key(e, now);
+        return;
+    default:
+        break;
+    }
+    bool touch = e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp;
+    if (!touch && e.src != Src::Board) {
+        phone_key(e);
+        return;
+    }
+    if (e.kind == Ev::TouchDown)
+        take_touch();
+    if (!touch)
+        guard_down_at_ = -1;
+    if ((e.kind == Ev::VolUp || e.kind == Ev::VolDown) && e.nav) {
+        int v = e.kind == Ev::VolDown;
+        vol_tab_[v] = vol_guard_[v] = true;
+        vol_held_[v] = false;
+    }
+    if (over_closing_)
+        return;
+    switch (e.kind) {
+    case Ev::TouchDown:
+        guard_down_at_ = now;
+        guard_x_ = e.x;
+        guard_y_ = e.y;
+        return;
+    case Ev::TouchMove:
+        if (guard_down_at_ >= 0 && !touch_tap(guard_x_, guard_y_, e.x, e.y))
+            guard_down_at_ = -1;
+        return;
+    case Ev::PlayHold:
+        return;
+    case Ev::VolUp:
+    case Ev::VolDown: {
+        int v = e.kind == Ev::VolDown;
+        if (e.nav) {
+            close_guard(now, true);
+            return;
+        }
+        if (vol_tab_[v])
+            return;
+        close_guard(now, false);
+        handle(e, now);
+        return;
+    }
+    case Ev::PrevHold:
+    case Ev::NextHold:
+        if (!board::kPrevNextVol)
+            break;
+        close_guard(now, false);
+        handle(e, now);
+        return;
+    case Ev::PowerTap:
+        close_guard(now, false);
+        handle(e, now);
+        return;
+    default:
+        break;
+    }
+    close_guard(now, true);
+}
+
 void App::user_back(int64_t now)
 {
     if (guarded(top()) && exit_gated(top())) {
-        guard_toast(top(), now);
+        guard_leave(top(), now);
         return;
     }
     pop_page(now);
@@ -6082,6 +6200,7 @@ void App::mode_leave(int64_t now)
         pull_.dismiss();
     else if (over_ == Over::Dialog)
         dialog_dismiss(now);
+    guard_down_at_ = -1;
     if (kbd_.active())
         kbd_.close();
     close_value_sheet(true, true, now);
@@ -6114,7 +6233,7 @@ void App::event(const Event& e, int64_t now)
     note_off_input(now);
     resume_keyboard();
     bool arm = e.kind == Ev::PlayHold && e.src == Src::Board && exit_ready() &&
-               (over_ == Over::None || over_ == Over::Volume);
+               (over_ == Over::None || over_ == Over::Volume || (over_ == Over::Guard && !over_closing_));
     bool tap = e.src == Src::Board && e.tap_at >= 0;
     if ((e.kind != Ev::PlayHoldLong || e.src != Src::Board) && !(tap && e.tap_at < exit_at_))
         exit_hold_ = false;
@@ -6166,8 +6285,8 @@ void App::vol_key(const Event& e, int64_t now)
             open_volume(now);
         return;
     }
-    bool tap = !vol_held_[v];
-    vol_tab_[v] = vol_held_[v] = false;
+    bool tap = !vol_held_[v] && !vol_guard_[v];
+    vol_tab_[v] = vol_held_[v] = vol_guard_[v] = false;
     if (tap)
         tab_tap(v ? -1 : 1, v ? -kVolUpPivot : kVolUpPivot, e.ms, now);
 }
@@ -6380,6 +6499,10 @@ void App::handle(Event e, int64_t now)
         default:
             break;
         }
+        return;
+    }
+    if (over_ == Over::Guard) {
+        guard_event(e, now);
         return;
     }
     if (nav_event(e, now))
@@ -7141,6 +7264,11 @@ void App::tick(int64_t now)
         if (exit_ready() && over_ == Over::None)
             pop_page(now);
     }
+    if (guard_down_at_ >= 0 && now - guard_down_at_ >= ms(tok::input_modeExitHoldMs)) {
+        guard_down_at_ = -1;
+        if (exit_ready() && over_ == Over::Guard && !over_closing_)
+            mode_leave(now);
+    }
     if (held_play_ && guard_.due(phone_.active, now)) {
         std::function<void(int64_t)> f = std::move(held_play_);
         held_play_ = nullptr;
@@ -7262,6 +7390,8 @@ int64_t App::wake_at() const
         take(lp_at_ + ms(tok::input_keyHoldMs));
     if (hdr_hold_at_ >= 0)
         take(hdr_hold_at_ + ms(tok::input_modeExitHoldMs));
+    if (guard_down_at_ >= 0)
+        take(guard_down_at_ + ms(tok::input_modeExitHoldMs));
     if (phase_ == Phase::Page && top() == PageId::Hub)
         take(hub_.scan_wake());
     if (phase_ == Phase::Page && top() == PageId::Settings && wall_)
@@ -7691,7 +7821,7 @@ void App::pulldown_act(int item, int64_t now)
         over_ = Over::None;
         full_redraw();
         if (item != PullDown::Gain || !dac) {
-            guard_toast(mode, now);
+            guard_leave(mode, now);
             return;
         }
         usb_dac_page_.switch_pivot(UsbDacPage::Settings, now);
@@ -7800,7 +7930,8 @@ void App::screen_off(int64_t now)
         return;
     end_np_fade();
     nav_rep_ = nav_rep_bit_ = 0;
-    vol_tab_[0] = vol_tab_[1] = vol_held_[0] = vol_held_[1] = false;
+    vol_tab_[0] = vol_tab_[1] = vol_held_[0] = vol_held_[1] = vol_guard_[0] = vol_guard_[1] = false;
+    close_guard(now, false);
     close_value_sheet(false, true, now);
     if (EqPane* q = sheet_.choice ? band_pane() : nullptr)
         q->keep_pick();
@@ -8254,7 +8385,7 @@ int App::overlay_dur() const
 {
     if (over_ == Over::Sheet || over_ == Over::Keyboard)
         return ms(tok::motion_sheet);
-    if (over_ == Over::Dialog)
+    if (over_ == Over::Dialog || over_ == Over::Guard)
         return ms(over_closing_ ? tok::motion_dialogHide : tok::motion_dialog);
     return ms(over_closing_ ? tok::motion_swivelOut : tok::motion_swivelIn);
 }
@@ -8279,7 +8410,7 @@ void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done
         else
             scrim_shifted(page, layer, dst, tok::color_bg, alpha256(fx_mul(p, tok::motion_sheetScrim)),
                           {0, kPortraitH - h, kPortraitW, kPortraitH}, dy, alpha256(p), !done);
-    } else if (over_ == Over::Dialog) {
+    } else if (over_ == Over::Dialog || over_ == Over::Guard) {
         int dur = overlay_dur();
         fx t = progress(e, dur);
         fx pop = curve(Curve::Pop, t);
@@ -8353,7 +8484,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
     }
     bool done = false;
     if (over_moving_) {
-        bool layered = over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Keyboard;
+        bool layered = over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard || over_ == Over::Keyboard;
         if (lift_open_ && !over_closing_)
             lift_opener(now);
         if (lifting_ && lift_) {
@@ -9412,7 +9543,8 @@ bool App::phone_key(const Event& e)
         return false;
     }
     if (!phone_.active) {
-        if (e.kind == Ev::Play && !off_ && phase_ == Phase::Page && top() == PageId::Bt && over_ == Over::None)
+        if (e.kind == Ev::Play && !off_ && phase_ == Phase::Page && top() == PageId::Bt &&
+            (over_ == Over::None || over_ == Over::Guard))
             return bt_page_.play_key();
         return false;
     }
@@ -9498,6 +9630,8 @@ void App::take_bt(const BtModel& m, int64_t now)
     np_.set_phone_track(phone_track_);
     bt_stall(now);
     bt_glyph_ = bt_connected(bt_, bt_scope()) != nullptr;
+    if (over_ == Over::Guard && !exit_gated(PageId::Bt))
+        close_guard(now, false);
     bt_page_.set_visible(phase_ == Phase::Page && top() == PageId::Bt && over_ == Over::None);
     bt_page_.set_model(bt_, bt_present_, bt_lost_, now);
     pair_page_.set_model(bt_, bt_send_ != nullptr, bt_lost_, now);
@@ -10224,7 +10358,7 @@ void App::open_bt_page(int64_t now)
 {
     PageId mode = jump_mode();
     if (jump_blocked(PageId::Bt)) {
-        guard_toast(mode, now);
+        guard_leave(mode, now);
         return;
     }
     bt_page_.open(bt_.role == BtRole::Headphones ? BtPage::Headphones : BtPage::Phone, now);
@@ -10237,7 +10371,7 @@ void App::open_settings_page(int64_t now)
 {
     PageId mode = jump_mode();
     if (jump_blocked(PageId::Settings)) {
-        guard_toast(mode, now);
+        guard_leave(mode, now);
         return;
     }
     if (!in_stack(PageId::Settings))
@@ -10251,7 +10385,7 @@ void App::open_search_page(int64_t now)
 {
     PageId mode = jump_mode();
     if (jump_blocked(PageId::Search)) {
-        guard_toast(mode, now);
+        guard_leave(mode, now);
         return;
     }
     search_kbd_ = true;
@@ -10284,7 +10418,7 @@ void App::go_home(int64_t now)
     }
     PageId mode = jump_mode();
     if (mode != PageId::Hub && exit_gated(mode)) {
-        guard_toast(mode, now);
+        guard_leave(mode, now);
         return;
     }
     for (size_t i = 0; i + 1 < stack_.size(); i++) {

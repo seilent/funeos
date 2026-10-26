@@ -920,6 +920,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     marks.attach(nullptr, dirs.data);
     marks.load();
     ShotSys shot_sys;
+    MountSeq shot_seq;
     ShotBt shot_bt_send;
     ShotWifi shot_wifi_send;
     app.set_player(&player);
@@ -1010,10 +1011,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     std::string target = nocard && f.size() > 2 ? f[2] : "";
     bool empty_hub = kind == "hub" && f.size() > 3 && f[2] == "empty";
     bool keep_lib = (!nocard || target == "queue") && !empty_hub;
+    bool boot = kind == "mount" && f.size() > 2 && f[2].compare(0, 4, "boot") == 0;
     std::shared_ptr<const Snapshot> snap = kind == "scan" || !keep_lib ? nullptr : Snapshot::load(dirs.data, &err);
     if (!keep_lib)
         app.set_library(Snapshot::empty());
-    if (snap) {
+    if (snap && !boot) {
         bool no_new = kind == "history" && f.size() > 3 && f[3] == "new";
         app.set_library(snap, no_new ? std::vector<uint32_t>{} : newest_albums(*snap, dirs.data, kNewest),
                         Folders::build(*snap, dirs.data + "/" + kPathsFile), {}, SearchIndex::build(snap));
@@ -1564,6 +1566,37 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 }
                 end = at + ms;
             }
+        } else if (kind == "mount" && boot) {
+            std::string how = f[2];
+            SdRun& r = shot_sys.rec;
+            r.id = 1;
+            r.live = true;
+            r.trigger = RunTrigger::BootAdopt;
+            r.step = RunStep::Handover;
+            app.set_card_gen([] { return 1u; });
+            app.set_mount_seq([&shot_seq] { return shot_seq; });
+            acts.push_back({50, [&, how](int) {
+                                shot_seq.answer = how == "bootnew" ? CardAnswer::No : CardAnswer::Yes;
+                                if (how == "bootnew") {
+                                    shot_seq.gen = 1;
+                                    shot_seq.want = shot_seq.done = 1;
+                                    shot_seq.scan_open = true;
+                                }
+                            }});
+            if (how == "bootapply" && snap)
+                acts.push_back({300, [&](int) {
+                                    shot_seq.gen = 1;
+                                    shot_seq.want = shot_seq.done = 1;
+                                    shot_seq.outcome = MountOutcome::Index;
+                                    CardView cv{1, 1, dirs.data, false, false, true};
+                                    app.set_library(snap, newest_albums(*snap, dirs.data, kNewest),
+                                                    Folders::build(*snap, dirs.data + "/" + kPathsFile), {},
+                                                    SearchIndex::build(snap), cv);
+                                    PlaylistSet lists;
+                                    if (load_playlists(dirs.data, snap->head().paths_stamp, lists))
+                                        app.set_playlists(std::make_shared<const PlaylistSet>(std::move(lists)));
+                                }});
+            end = ms;
         } else if (kind == "mount") {
             std::string how = f.size() > 2 ? f[2] : "wait";
             bool vol = how.size() > 4 && how.compare(how.size() - 4, 4, "+vol") == 0;
@@ -4058,7 +4091,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         app.tick(t);
         if (app.battery_due(t))
             app.set_battery(read_battery(battery), t);
-        if (app.animating()) {
+        if (app.animating() && !app.frame_held(t)) {
             app.frame(t, p);
             p.flip();
         }

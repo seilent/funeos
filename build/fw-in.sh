@@ -2,6 +2,7 @@
 set -euo pipefail
 
 src=/src
+ovl=/work/overlay
 leb=126976
 max_lebs=480
 iso_names=(SYSTEM.UBI UBOOT.BIN UIMAGE.BIN UPDATE.TXT VERSION.TXT _GITIGNO.)
@@ -60,7 +61,7 @@ cmd_unpack() {
 
 apply_overlay() {
     local stage=$1 from=$2 manifest=$3
-    [[ -d $src/overlay/$from ]] || die "no overlay/$from"
+    [[ -d $ovl/$from ]] || die "no overlay/$from"
     local p d part parts
     while IFS= read -r p; do
         p=${p#./}
@@ -79,17 +80,17 @@ apply_overlay() {
         done
         [[ ! -L $stage/$p && ! -d $stage/$p ]] || die "overlay path $p replaces a symlink or directory"
         rm -f "$stage/$p"
-        cp -P "$src/overlay/$from/$p" "$stage/$p"
+        cp -P "$ovl/$from/$p" "$stage/$p"
         if [[ -L $stage/$p ]]; then
             echo "./$p l 777 $from" >> "$manifest"
-        elif [[ -x $src/overlay/$from/$p ]]; then
+        elif [[ -x $ovl/$from/$p ]]; then
             chmod 775 "$stage/$p"
             echo "./$p f 775 $from" >> "$manifest"
         else
             chmod 664 "$stage/$p"
             echo "./$p f 664 $from" >> "$manifest"
         fi
-    done < <(cd "$src/overlay/$from" && find . \( -type f -o -type l \) | LC_ALL=C sort)
+    done < <(cd "$ovl/$from" && find . \( -type f -o -type l \) | LC_ALL=C sort)
 }
 
 delete_paths() {
@@ -136,16 +137,16 @@ cmd_pack() {
     : > "$dir/$variant.overlay"
     if [[ $variant != stock ]]; then
         local b
-        if [[ -f $src/overlay/$variant.base ]]; then
-            for b in $(cat "$src/overlay/$variant.base"); do
+        if [[ -f $ovl/$variant.base ]]; then
+            for b in $(cat "$ovl/$variant.base"); do
                 apply_overlay "$stage" "$b" "$dir/$variant.overlay"
             done
         fi
         apply_overlay "$stage" "$variant" "$dir/$variant.overlay"
     fi
     : > "$dir/$variant.deleted"
-    if [[ $variant != stock && -f $src/overlay/$variant.delete ]]; then
-        delete_paths "$stage" "$src/overlay/$variant.delete" "$dir/$variant.overlay" "$dir/$variant.deleted"
+    if [[ $variant != stock && -f $ovl/$variant.delete ]]; then
+        delete_paths "$stage" "$ovl/$variant.delete" "$dir/$variant.overlay" "$dir/$variant.deleted"
     fi
     chown -R -h 1001:1001 "$stage"
     local xattrs

@@ -59,13 +59,14 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 143' TERM INT HUP
 
+[[ -d $work/overlay ]] || die "no staged overlay in $work/overlay, run fw.sh all"
 sudo -n modprobe nandsim first_id_byte=0x20 second_id_byte=0xaa third_id_byte=0x00 fourth_id_byte=0x15
 mtd=$(awk -F: '/NAND simulator/ {sub("mtd", "", $1); print $1}' /proc/mtd)
 [[ -n $mtd ]] || die "nandsim mtd not found"
 sudo -n modprobe ubi
 sudo -n modprobe ubifs
 
-variants=(stock $(find "$repo/overlay" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | LC_ALL=C sort))
+variants=(stock $(find "$work/overlay" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | LC_ALL=C sort))
 specs=(orig=/work/stock/iso/SYSTEM.UBI)
 for v in "${variants[@]}"; do
     [[ -f $work/stock/$v.overlay ]] || die "no pack manifest for $v, run fw.sh all first"
@@ -115,7 +116,7 @@ for v in "${variants[@]}"; do
             got=$(awk -F'\t' -v p="$p" '$1 == p {print $2, $3, $4, $5}' "$out/$v.list")
             [[ $got == "$type $mode 1001 1001" ]] || echo "overlay $p: image has '$got', expected '$type $mode 1001 1001'"
             if [[ $type == f ]]; then
-                want=$(sha256sum < "$repo/overlay/$from/${p#./}" | cut -c1-64)
+                want=$(sha256sum < "$work/overlay/$from/${p#./}" | cut -c1-64)
                 have=$(awk -v p="$p" '$2 == p {print $1}' "$out/$v.sha")
                 [[ $have == "$want" ]] || echo "overlay $p: image sha256 '$have', source '$want'"
             fi

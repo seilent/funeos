@@ -6,10 +6,32 @@ work=${FUNEOS_WORK:-$repo/work}
 epoch=${SOURCE_DATE_EPOCH:-${FUNEOS_BUILD_UTC:-$(git -C "$repo" log -1 --format=%ct 2> /dev/null || date +%s)}}
 [[ $epoch =~ ^[0-9]+$ ]] || { echo "fw: SOURCE_DATE_EPOCH $epoch, want seconds" >&2; exit 2; }
 image=funeos-fw:$(cat "$repo/build/Containerfile" "$repo/build/ubi-requirements.txt" "$repo/build/sortdir.c" | sha256sum | cut -c1-12)
+ovl=$work/overlay
+sources=(adb:overlay/adb player:overlay/player)
+lists=(overlay/player.base overlay/player.delete)
 
 variants() {
     echo stock
-    find "$repo/overlay" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | LC_ALL=C sort
+    printf '%s\n' "${sources[@]%%:*}" | LC_ALL=C sort -u
+}
+
+stage() {
+    local s v f
+    for v in "$@"; do
+        printf '%s\n' "${sources[@]%%:*}" | grep -qxF "$v" || { echo "fw: no variant $v, variants: $(variants | tr '\n' ' ')" >&2; exit 1; }
+        rm -rf "${ovl:?}/$v"
+        mkdir -p "$ovl/$v"
+        for s in "${sources[@]}"; do
+            [[ ${s%%:*} == "$v" ]] || continue
+            while IFS= read -r f; do
+                [[ ! -e $ovl/$v/$f && ! -L $ovl/$v/$f ]] || { echo "fw: $v/$f is in more than one source of ${sources[*]}" >&2; exit 1; }
+            done < <(cd "$repo/${s#*:}" && find . ! -type d)
+            cp -a "$repo/${s#*:}/." "$ovl/$v/"
+        done
+    done
+    for f in "${lists[@]}"; do
+        cp "$repo/$f" "$ovl/"
+    done
 }
 
 usage() {
@@ -25,7 +47,7 @@ EOF
 }
 
 player_files() {
-    local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} dst=$repo/overlay/player
+    local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} dst=$ovl/player
     local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/OFL.txt")
     [[ -f $o/mips/funeos && -f $o/mips/funeos-fatck && -f $o/mips/funeos-syncfs && -f $o/mips/funeos-fwsig && -f $o/seq &&
         -f ${fonts[0]} && -f ${fonts[1]} && -f ${fonts[2]} && -f ${fonts[3]} ]] || { echo "fw: no player build in $o, run player/build.sh mips" >&2; exit 1; }
@@ -84,6 +106,7 @@ case ${1:-} in
         ;;
     pack)
         [[ -n ${2:-} ]] || usage
+        [[ $2 == stock ]] || stage "$2"
         [[ $2 != player ]] || player_files
         run pack /work/stock "$2" "/work/out/funeos-$2.upt"
         ;;
@@ -92,6 +115,7 @@ case ${1:-} in
         run verify /work/stock "$2" "/work/out/funeos-$2.upt"
         ;;
     all)
+        stage $(variants | grep -vx stock)
         player_files
         for v in $(variants); do
             run pack /work/stock "$v" "/work/out/funeos-$v.upt"

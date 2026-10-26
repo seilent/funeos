@@ -917,7 +917,12 @@ void App::pan_levels()
         } else if (pan_front_) {
             menu_level_ok_ = false;
             level_start(menu1_, kScreen, true, menu_band_);
-            lm_ = {mip_view(ms, mm, kScreen, tok::color_bg), mip_view(menu1_)};
+            if constexpr (kPanFront) {
+                mip_blocks(ms, mm, kScreen, tok::color_bg, kScreen, menu0_);
+                lm_ = {mip_view(ms, mm, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};
+            } else {
+                lm_ = {mip_view(ms, mm, kScreen, tok::color_bg), mip_view(menu1_)};
+            }
         } else {
             mip_build(ms, mm, kScreen, tok::color_bg, menu1_);
             mip_blocks(ms, mm, kScreen, tok::color_bg, kScreen, menu0_);
@@ -936,7 +941,7 @@ void App::menu_bands(bool all)
             return;
         Surface ms = layer_[1].surface();
         uint8_t* mm = mask_of(layer_[1]);
-        bool done = level_bands(menu1_, menu_band_, ms, mm, &menu0_, all);
+        bool done = level_bands(menu1_, menu_band_, ms, mm, kPanFront ? nullptr : &menu0_, all);
         lm_.l1 = mip_view(menu1_);
         if (done) {
             lm_.l0 = mip_view(ms, mm, kScreen, tok::color_bg, &menu0_);

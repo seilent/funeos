@@ -1,0 +1,240 @@
+#!/bin/sh
+PATH=/bin:/sbin:/usr/bin:/usr/sbin
+export PATH
+
+log() {
+    echo "ap80-init: $*" > /dev/kmsg
+}
+
+pulse() {
+    log "blink $1 $2"
+    i=0
+    while [ "$i" -lt "$2" ]; do
+        devmem 0x10010248 32 0x02000000
+        usleep 200000
+        devmem 0x10010244 32 0x02000000
+        usleep 500000
+        i=$((i + 1))
+    done
+    sleep 3
+}
+
+pin() {
+    echo $((($(devmem "$1" 32) >> $2) & 1))
+}
+
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+mkdir -p /dev/pts /dev/usb-ffs/adb
+mount -t devpts devpts /dev/pts
+mount -t tmpfs -o mode=1777 tmp /tmp
+mount -t configfs none /sys/kernel/config
+cat /dev/kmsg 2> /dev/null | head -c 1048576 > /tmp/kmsg.txt &
+
+for m in /sys/class/mtd/mtd[0-9]*; do
+    [ -f "$m/name" ] || continue
+    echo "${m##*/} $(cat "$m/name") $(cat "$m/flags") $(cat "$m/offset" 2> /dev/null) $(cat "$m/size")"
+done > /tmp/mtd.txt
+log "mtd $(tr '\n' ';' < /tmp/mtd.txt)"
+pulse C 2
+
+{
+    echo "tcer $(devmem 0x10002004 32)"
+    echo "tcsr $(devmem 0x1000200c 32)"
+    echo "tdr $(devmem 0x10002000 32)"
+    echo "tcnt $(devmem 0x10002008 32)"
+    sleep 1
+    echo "tcnt $(devmem 0x10002008 32)"
+    echo "tsr $(devmem 0x1000201c 32)"
+    echo "clkgr $(devmem 0x10000020 32)"
+    echo "cppsr $(devmem 0x10000034 32)"
+    echo "uptime $(cut -d ' ' -f 1 /proc/uptime)"
+} > /tmp/wdt.txt
+log "wdt $(tr '\n' ';' < /tmp/wdt.txt)"
+
+mkdir -p /mnt/sd
+n=0
+while [ "$n" -lt 10 ] && [ ! -b /dev/mmcblk0 ]; do
+    sleep 1
+    n=$((n + 1))
+done
+for b in /dev/mmcblk0p1 /dev/mmcblk0; do
+    [ -b "$b" ] || continue
+    mount -t exfat -o ro "$b" /mnt/sd 2> /dev/null || mount -t vfat -o ro "$b" /mnt/sd 2> /dev/null
+    grep -q ' /mnt/sd ' /proc/mounts && break
+done
+if grep -q ' /mnt/sd ' /proc/mounts; then
+    log "card mounted read only"
+    pulse D 2
+elif [ -b /dev/mmcblk0 ]; then
+    log "card present, no fs mounted"
+    pulse D 3
+else
+    log "no card"
+    pulse D 4
+fi
+
+g=/sys/kernel/config/usb_gadget/g1
+mkdir "$g"
+echo 0x18d1 > "$g/idVendor"
+echo 0xd002 > "$g/idProduct"
+echo 0x0200 > "$g/bcdUSB"
+echo 0x0100 > "$g/bcdDevice"
+mkdir "$g/strings/0x409"
+echo 0123456789ABCDEF > "$g/strings/0x409/serialnumber"
+echo funeOS > "$g/strings/0x409/manufacturer"
+echo AP80 > "$g/strings/0x409/product"
+mkdir "$g/configs/c.1"
+mkdir "$g/configs/c.1/strings/0x409"
+echo adb > "$g/configs/c.1/strings/0x409/configuration"
+echo 120 > "$g/configs/c.1/MaxPower"
+mkdir "$g/functions/ffs.adb"
+ln -s "$g/functions/ffs.adb" "$g/configs/c.1/ffs.adb"
+mount -t functionfs adb /dev/usb-ffs/adb
+
+up_s() {
+    cut -d . -f 1 /proc/uptime
+}
+
+bind_udc() {
+    n=0
+    while [ "$n" -lt 50 ] && [ ! -e /dev/usb-ffs/adb/ep1 ]; do
+        usleep 200000
+        n=$((n + 1))
+    done
+    if [ ! -e /dev/usb-ffs/adb/ep1 ]; then
+        echo 1 > /tmp/g4
+        log "no ep1 after 10 s, adbd wrote no descriptors, udc not written"
+        return
+    fi
+    echo 2 > /tmp/g4
+    [ -z "$(cat "$g/UDC")" ] || return
+    u=$(ls /sys/class/udc)
+    n=0
+    while [ "$n" -lt 5 ]; do
+        e=$( { echo "$u" > "$g/UDC"; } 2>&1 )
+        if [ -n "$(cat "$g/UDC")" ]; then
+            echo 1 > /tmp/g5
+            log "udc $u bound"
+            return
+        fi
+        case $e in
+            *"No such device"*) echo 2 > /tmp/g5 ;;
+            *busy*) echo 3 > /tmp/g5 ;;
+            *"Invalid argument"*) echo 4 > /tmp/g5 ;;
+            *) echo 5 > /tmp/g5 ;;
+        esac
+        log "udc $u write failed: $e"
+        n=$((n + 1))
+        sleep 1
+    done
+}
+
+adbd_loop() {
+    d=1
+    while :; do
+        t=$(up_s)
+        echo $(($(cat /tmp/adbd.starts 2> /dev/null || echo 0) + 1)) > /tmp/adbd.starts
+        setsid adbd < /dev/null >> /tmp/adbd.log 2>&1 &
+        p=$!
+        bind_udc
+        log "adbd $p up, udc $(cat "$g/UDC")"
+        wait "$p"
+        [ $(($(up_s) - t)) -lt 60 ] || d=1
+        log "adbd $p exited, restarting in $d s"
+        sleep "$d"
+        d=$((d * 2))
+        [ "$d" -le 30 ] || d=30
+    done
+}
+adbd_loop < /dev/null > /dev/null 2>&1 &
+
+usb_up() {
+    [ -n "$(cat "$g/UDC" 2> /dev/null)" ] && pidof adbd > /dev/null
+}
+n=0
+while [ "$n" -lt 30 ] && ! usb_up; do
+    sleep 1
+    n=$((n + 1))
+done
+
+start_petter() {
+    [ -c /dev/watchdog ] || return 1
+    setsid watchdog -F -T 120 -t 30 /dev/watchdog < /dev/null > /dev/null 2>&1 &
+    petter=$!
+    sleep 2
+    kill -0 "$petter" 2> /dev/null
+}
+
+usb_watch() {
+    down=0
+    up=0
+    while kill -0 "$petter" 2> /dev/null; do
+        sleep 5
+        if usb_up; then
+            up=$((up + 5))
+            [ "$up" -lt 60 ] || down=0
+        else
+            up=0
+            down=$((down + 5))
+        fi
+        if [ "$down" -ge 60 ]; then
+            log "usb down for 60 s with no 60 s up between, petter stopped, watchdog reset in 120 s"
+            kill -9 "$petter"
+            return
+        fi
+    done
+}
+
+if usb_up; then
+    pulse E 2
+elif [ -z "$(ls /sys/class/udc 2> /dev/null)" ]; then
+    pulse E 3
+elif [ -z "$(cat "$g/UDC" 2> /dev/null)" ]; then
+    pulse E 4
+else
+    pulse E 5
+fi
+
+if [ -e /mnt/sd/ap80-nopet ]; then
+    log "ap80-nopet on the card, no petter"
+    pulse F 5
+elif ! usb_up; then
+    log "no petter: usb not up"
+    pulse F 3
+elif start_petter; then
+    log "petter started, timeout 120 s"
+    usb_watch < /dev/null > /dev/null 2>&1 &
+    pulse F 2
+else
+    log "no petter: watchdog failed"
+    pulse F 4
+fi
+
+cap() {
+    v=$(($1 + 1))
+    [ "$v" -le 9 ] || v=9
+    echo "$v"
+}
+
+mmc_state() {
+    if [ ! -d /sys/class/mmc_host/mmc0 ]; then
+        echo 1
+    elif ! ls -d /sys/class/mmc_host/mmc0/mmc0:* > /dev/null 2>&1; then
+        echo 2
+    elif [ ! -b /dev/mmcblk0 ]; then
+        echo 3
+    else
+        echo 4
+    fi
+}
+
+usb_up && exit 0
+pulse G1 $(($(ls /dev | grep -c '^mtd[0-9]*$') + 1))
+pulse G2 $(($(pin 0x10010000 17) + 1))
+pulse G3 $(($(pin 0x10010100 6) + 1))
+pulse G4 "$(cat /tmp/g4 2> /dev/null || echo 1)"
+pulse G5 "$(cat /tmp/g5 2> /dev/null || echo 6)"
+pulse G6 "$(cap "$(cat /tmp/adbd.starts 2> /dev/null || echo 0)")"
+pulse G7 "$(mmc_state)"

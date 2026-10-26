@@ -9,7 +9,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <drm/drm.h>
+#include <drm/drm_mode.h>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 using namespace glc;
 using namespace fd;
@@ -93,6 +99,44 @@ struct PanLayer {
     GlPanTex tex[2];
     GLuint id[2] = {};
 };
+
+struct Map {
+    uint32_t handle = 0, pitch = 0;
+    uint64_t size = 0;
+    uint32_t* px = nullptr;
+};
+
+bool dumb(int dfd, int w, int h, Map& m)
+{
+    drm_mode_create_dumb c{};
+    c.width = (uint32_t)w;
+    c.height = (uint32_t)h;
+    c.bpp = 32;
+    drm_mode_map_dumb md{};
+    if (ioctl(dfd, DRM_IOCTL_MODE_CREATE_DUMB, &c))
+        return false;
+    m.handle = c.handle;
+    m.pitch = c.pitch;
+    m.size = c.size;
+    md.handle = c.handle;
+    if (ioctl(dfd, DRM_IOCTL_MODE_MAP_DUMB, &md))
+        return false;
+    void* v = mmap(nullptr, c.size, PROT_READ | PROT_WRITE, MAP_SHARED, dfd, (off_t)md.offset);
+    m.px = v == MAP_FAILED ? nullptr : (uint32_t*)v;
+    return m.px != nullptr;
+}
+
+void undumb(int dfd, Map& m)
+{
+    if (m.px)
+        munmap(m.px, m.size);
+    if (m.handle) {
+        drm_mode_destroy_dumb d{};
+        d.handle = m.handle;
+        ioctl(dfd, DRM_IOCTL_MODE_DESTROY_DUMB, &d);
+    }
+    m = Map{};
+}
 
 double median(std::vector<int64_t> v)
 {
@@ -198,6 +242,39 @@ int main(int argc, char** argv)
     if (lb.l0.v) {
         gl_pan_texture(lb.l0, true, bt);
         bid = upload(gl, bt);
+    }
+    {
+        const MipViewT<X888>* views[4] = {&lq.l0, &lq.l1, &lm.l0, &lm.l1};
+        bool cov[4] = {true, true, true, true};
+        int dfd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+        Map maps[4];
+        bool ok = dfd >= 0;
+        for (int i = 0; ok && i < 4; i++)
+            ok = dumb(dfd, i < 2 ? q.tex[i].w : m.tex[i - 2].w, i < 2 ? q.tex[i].h : m.tex[i - 2].h, maps[i]);
+        std::vector<int64_t> tb, tw;
+        GlPanTex t[4];
+        for (int r = 0; ok && r < kTimes; r++) {
+            int64_t a = now_ns();
+            for (int i = 0; i < 4; i++)
+                gl_pan_texture(*views[i], cov[i], t[i]);
+            int64_t b = now_ns();
+            for (int i = 0; i < 4; i++)
+                for (int y = 0; y < t[i].h; y++)
+                    std::copy_n(t[i].px.data() + (size_t)y * t[i].w, t[i].w, maps[i].px + (size_t)y * (maps[i].pitch / 4));
+            int64_t c = now_ns();
+            tb.push_back(b - a);
+            tw.push_back(c - b);
+        }
+        if (ok)
+            printf("RESULT glerr pan begin layer textures, 4 levels: build %.3f ms, write into dumb maps %.3f ms "
+                   "(median of %d)\n",
+                   median(tb), median(tw), kTimes);
+        else
+            printf("RESULT glerr layer write timing skipped: no dumb buffers on /dev/dri/card0\n");
+        for (Map& mp : maps)
+            undumb(dfd, mp);
+        if (dfd >= 0)
+            close(dfd);
     }
     GLuint target;
     gl.GenTextures(1, &target);
@@ -345,9 +422,10 @@ int main(int argc, char** argv)
     std::vector<uint32_t> diff(n);
     for (size_t i = 0; i < n; i++) {
         uint32_t d = 0;
-        for (int sh = 0; sh < 24; sh += 8)
-            d |= (uint32_t)std::min(255, 16 * std::abs((int)(worst_gpu[i] >> sh & 255) - (int)(worst_cpu[i] >> sh & 255)))
-                 << sh;
+        for (int sh = 0; sh < 24; sh += 8) {
+            int e = std::abs((int)(worst_gpu[i] >> sh & 255) - (int)(worst_cpu[i] >> sh & 255));
+            d |= (uint32_t)std::min(255, 16 * e) << sh;
+        }
         diff[i] = d;
     }
     char nm[32];

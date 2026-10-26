@@ -159,6 +159,49 @@ int list_fds(const std::string& dir, const char* tag, int* galcore)
     return n;
 }
 
+int import_probe(const GlConfig& c, int dfd)
+{
+    struct Case {
+        uint32_t w, h, dw;
+    };
+    const Case cases[] = {{720, 1280, 720}, {720, 1282, 720}, {650, 1280, 650}, {650, 1282, 650}, {650, 1282, 656},
+                          {650, 1282, 672}, {656, 1282, 656}, {722, 1282, 722}, {722, 1282, 736}, {736, 1282, 736},
+                          {326, 642, 326}, {326, 642, 336}, {336, 642, 336}, {362, 642, 362}, {362, 642, 368},
+                          {368, 642, 368}, {384, 642, 384}, {640, 1280, 640}};
+    int fails = 0;
+    for (const Case& k : cases) {
+        Dumb t, l;
+        if (!dumb(dfd, t, kW, kH) || !dumb(dfd, l, k.dw, k.h)) {
+            printf("RESULT gltest imports %ux%u dumb %u fail %s\n", k.w, k.h, k.dw, strerror(errno));
+            dumb_free(dfd, t);
+            dumb_free(dfd, l);
+            return 2;
+        }
+        unlink((c.data_dir + "/funeos-gl.log").c_str());
+        bool ok = false;
+        std::string why;
+        {
+            GlClient g(c);
+            ok = g.start() && g.wait_up() &&
+                 g.import(1, t.fd, kW, kH, t.pitch, DRM_FORMAT_XRGB8888, gp::Role::Target) &&
+                 g.import(2, l.fd, k.w, k.h, l.pitch, DRM_FORMAT_ARGB8888, gp::Role::Layer) && g.wait_acks();
+            why = g.why();
+        }
+        std::string log = read_text(c.data_dir + "/funeos-gl.log");
+        size_t e = log.rfind("egl");
+        std::string tail = e == std::string::npos ? "" : log.substr(e, log.find('\n', e) - e);
+        printf("RESULT gltest imports AR24 %ux%u pitch %u (%u px) %s %s %s\n", k.w, k.h, l.pitch, k.dw,
+               ok ? "ok" : "refused", why.c_str(), tail.c_str());
+        fails += !ok;
+        dumb_free(dfd, t);
+        dumb_free(dfd, l);
+        for (const char* f : {"/gpu.pend", "/gpufail", "/gpuhung"})
+            unlink((c.data_dir + f).c_str());
+    }
+    printf("RESULT gltest imports %d refused of %zu\n", fails, sizeof cases / sizeof cases[0]);
+    return 0;
+}
+
 }
 
 int main(int argc, char** argv)
@@ -166,7 +209,7 @@ int main(int argc, char** argv)
     setvbuf(stdout, nullptr, _IOLBF, 0);
     std::string exe = "/usr/bin/funeos-gl";
     int frames = 500;
-    bool root = false;
+    bool root = false, imports = false;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--exe") && i + 1 < argc)
             exe = argv[++i];
@@ -174,8 +217,10 @@ int main(int argc, char** argv)
             frames = std::max(10, atoi(argv[++i]));
         else if (!strcmp(argv[i], "--root"))
             root = true;
+        else if (!strcmp(argv[i], "--imports"))
+            imports = true;
         else {
-            fprintf(stderr, "usage: %s [--exe PATH] [--frames N] [--root]\n", argv[0]);
+            fprintf(stderr, "usage: %s [--exe PATH] [--frames N] [--root] [--imports]\n", argv[0]);
             return 2;
         }
     }
@@ -189,6 +234,15 @@ int main(int argc, char** argv)
     for (const char* f : {"/gpu.pend", "/gpufail", "/gpuhung", "/funeos-gl.log"})
         unlink((scratch + f).c_str());
     int dfd = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    GlConfig c;
+    c.exe = exe;
+    c.data_dir = scratch;
+    c.run_dir = scratch;
+    c.drop = !root;
+    if (root)
+        c.uid = c.gid = 0;
+    if (imports)
+        return dfd < 0 ? 2 : import_probe(c, dfd);
     Dumb t[2], l3, l4;
     if (dfd < 0 || !dumb(dfd, t[0], kW, kH) || !dumb(dfd, t[1], kW, kH) || !dumb(dfd, l3, kW, kH) ||
         !dumb(dfd, l4, kLw, kLh)) {
@@ -205,13 +259,6 @@ int main(int argc, char** argv)
         }
     std::vector<uint32_t> l3ref(l3.px, l3.px + kW * kH), l4ref(l4.px, l4.px + kLw * kLh);
 
-    GlConfig c;
-    c.exe = exe;
-    c.data_dir = scratch;
-    c.run_dir = scratch;
-    c.drop = !root;
-    if (root)
-        c.uid = c.gid = 0;
     int bad = 0;
     {
         GlClient g(c);
@@ -314,6 +361,8 @@ int main(int argc, char** argv)
         dist("post to done", tdone);
         dist("done to signal", tsig);
         dist("post to signal", ttot);
+        printf("RESULT gltest helper %s %s RLIMIT_AS %llu kB\n", status_line(pid, "VmPeak:").c_str(),
+               status_line(pid, "VmHWM:").c_str(), (unsigned long long)(kGlAsBytes >> 10));
         const GlStats& s = g.stats();
         printf("RESULT gltest landed %d of %d, clears %d of %d, late %llu, fences open %d\n", landed,
                frames - clears, clears_ok, clears, (unsigned long long)s.late, s.fences);

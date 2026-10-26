@@ -17,6 +17,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../core/log.h"
+
 namespace fd {
 
 namespace {
@@ -271,46 +273,9 @@ bool DrmPresenter::drm_setup()
         fprintf(stderr, "funeos: drm connector %u has no DPMS property\n", conn_);
         return false;
     }
-    for (Buf& b : buf_) {
-        drm_mode_create_dumb c{};
-        c.width = kPortraitW;
-        c.height = kPortraitH;
-        c.bpp = 32;
-        if (drm_io(DRM_IOCTL_MODE_CREATE_DUMB, &c)) {
-            perror("funeos: drm dumb buffer");
+    for (Buf& b : buf_)
+        if (!drm_buffer(b, kPortraitW, kPortraitH, true, false))
             return false;
-        }
-        b.handle = c.handle;
-        b.pitch = c.pitch;
-        b.size = c.size;
-        if (b.pitch < (uint32_t)kPortraitW * 4 || b.pitch % 4 || b.size < (uint64_t)b.pitch * kPortraitH) {
-            fprintf(stderr, "funeos: drm dumb buffer pitch %u size %llu is not a %dx%d XRGB8888 buffer\n", b.pitch,
-                    (unsigned long long)b.size, kPortraitW, kPortraitH);
-            return false;
-        }
-        drm_mode_fb_cmd2 f{};
-        f.width = kPortraitW;
-        f.height = kPortraitH;
-        f.pixel_format = DRM_FORMAT_XRGB8888;
-        f.handles[0] = b.handle;
-        f.pitches[0] = b.pitch;
-        if (drm_io(DRM_IOCTL_MODE_ADDFB2, &f)) {
-            perror("funeos: drm addfb");
-            return false;
-        }
-        b.fb = f.fb_id;
-        drm_mode_map_dumb m{};
-        m.handle = b.handle;
-        if (drm_io(DRM_IOCTL_MODE_MAP_DUMB, &m)) {
-            perror("funeos: drm map");
-            return false;
-        }
-        b.px = (uint32_t*)dmap_(dfd_, b.size, m.offset);
-        if (!b.px) {
-            perror("funeos: drm mmap");
-            return false;
-        }
-    }
     for (int y = 0; y < kPortraitH; y++)
         fill_px(buf_[0].px + (size_t)y * (buf_[0].pitch / 4), 0, kPortraitW);
     drm_mode_crtc c{};
@@ -329,11 +294,91 @@ bool DrmPresenter::drm_setup()
     return true;
 }
 
+bool DrmPresenter::drm_buffer(Buf& b, int w, int h, bool scanout, bool prime)
+{
+    drm_mode_create_dumb c{};
+    c.width = (uint32_t)w;
+    c.height = (uint32_t)h;
+    c.bpp = 32;
+    if (drm_io(DRM_IOCTL_MODE_CREATE_DUMB, &c)) {
+        perror("funeos: drm dumb buffer");
+        return false;
+    }
+    b.handle = c.handle;
+    b.pitch = c.pitch;
+    b.size = c.size;
+    b.w = w;
+    b.h = h;
+    if (b.pitch < (uint32_t)w * 4 || b.pitch % 4 || b.size < (uint64_t)b.pitch * h) {
+        fprintf(stderr, "funeos: drm dumb buffer pitch %u size %llu is not a %dx%d XRGB8888 buffer\n", b.pitch,
+                (unsigned long long)b.size, w, h);
+        return false;
+    }
+    if (scanout) {
+        drm_mode_fb_cmd2 f{};
+        f.width = (uint32_t)w;
+        f.height = (uint32_t)h;
+        f.pixel_format = DRM_FORMAT_XRGB8888;
+        f.handles[0] = b.handle;
+        f.pitches[0] = b.pitch;
+        if (drm_io(DRM_IOCTL_MODE_ADDFB2, &f)) {
+            perror("funeos: drm addfb");
+            return false;
+        }
+        b.fb = f.fb_id;
+    }
+    if (prime) {
+        drm_prime_handle ph{};
+        ph.handle = b.handle;
+        ph.flags = DRM_CLOEXEC | DRM_RDWR;
+        ph.fd = -1;
+        if (drm_io(DRM_IOCTL_PRIME_HANDLE_TO_FD, &ph) || ph.fd < 0) {
+            perror("funeos: drm prime");
+            return false;
+        }
+        b.fd = ph.fd;
+    }
+    drm_mode_map_dumb m{};
+    m.handle = b.handle;
+    if (drm_io(DRM_IOCTL_MODE_MAP_DUMB, &m)) {
+        perror("funeos: drm map");
+        return false;
+    }
+    b.px = (uint32_t*)dmap_(dfd_, b.size, m.offset);
+    if (!b.px) {
+        perror("funeos: drm mmap");
+        return false;
+    }
+    return true;
+}
+
+void DrmPresenter::drm_free(Buf& b)
+{
+    if (b.px && own_drm_)
+        munmap(b.px, b.size);
+    b.px = nullptr;
+    if (b.fd >= 0)
+        ::close(b.fd);
+    b.fd = -1;
+    if (b.fb) {
+        uint32_t id = b.fb;
+        drm_io(DRM_IOCTL_MODE_RMFB, &id);
+        b.fb = 0;
+    }
+    if (b.handle) {
+        drm_mode_destroy_dumb d{};
+        d.handle = b.handle;
+        drm_io(DRM_IOCTL_MODE_DESTROY_DUMB, &d);
+        b.handle = 0;
+    }
+}
+
 bool DrmPresenter::drm_start()
 {
     efd_ = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     qfd_ = eventfd(0, EFD_CLOEXEC);
-    int e = efd_ < 0 || qfd_ < 0 ? errno : 0;
+    gfd_ = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    int e = efd_ < 0 || qfd_ < 0 || gfd_ < 0 ? errno : 0;
     if (!e) {
         pthread_attr_t a;
         e = pthread_attr_init(&a);
@@ -365,41 +410,76 @@ void DrmPresenter::drm_run()
     sigfillset(&all);
     pthread_sigmask(SIG_BLOCK, &all, nullptr);
     alignas(8) char b[1024];
-    pollfd f[2] = {{dfd_, POLLIN, 0}, {qfd_, POLLIN, 0}};
+    std::vector<pollfd> f;
+    GlClient* gl = nullptr;
+    auto end = [&] {
+        if (!gl)
+            return;
+        gl->stop();
+        std::lock_guard<std::mutex> lk(mu_);
+        gpu_keep_ = gpu_keep_ || gpu_kept(*gl);
+        gpu_retire();
+    };
     for (;;) {
-        if (poll(f, 2, -1) < 0) {
+        f.assign({{dfd_, POLLIN, 0}, {qfd_, POLLIN, 0}, {gfd_, POLLIN, 0}});
+        int timeout = -1;
+        gl = glp_.load(std::memory_order_acquire);
+        if (gl) {
+            gl->poll_fds(f);
+            int64_t d = gl->next_deadline();
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                if (pending_ && (pend_buf_ >= 2 || waiting_))
+                    d = std::min(d, flip_ns_ + (deaf_ ? 2 * period_ns_ : kFlipBoundNs));
+                if (gst_[0] == GState::Ready || gst_[1] == GState::Ready)
+                    d = std::min(d, mono_ns() + period_ns_);
+            }
+            if (d != INT64_MAX)
+                timeout = (int)std::clamp<int64_t>((d - mono_ns() + 999999) / 1000000, 0, 1000);
+        }
+        if (poll(f.data(), f.size(), timeout) < 0) {
             if (errno == EINTR)
                 continue;
             drm_lost(strerror(errno));
+            end();
             return;
         }
-        if (f[1].revents)
+        if (f[1].revents) {
+            end();
             return;
+        }
+        if (f[2].revents) {
+            uint64_t x;
+            ssize_t n = read(gfd_, &x, sizeof x);
+            (void)n;
+        }
         if (f[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
             drm_lost("event fd closed");
+            end();
             return;
         }
-        if (!(f[0].revents & POLLIN))
-            continue;
-        ssize_t n = read(dfd_, b, sizeof b);
-        if (n < 0 && (errno == EINTR || errno == EAGAIN))
-            continue;
-        if (n <= 0) {
-            drm_lost(n ? strerror(errno) : "event fd at end");
-            return;
-        }
-        for (size_t at = 0; at + sizeof(drm_event) <= (size_t)n;) {
-            drm_event h;
-            memcpy(&h, b + at, sizeof h);
-            if (h.length < sizeof h || at + h.length > (size_t)n)
-                break;
-            if (h.type == DRM_EVENT_FLIP_COMPLETE && h.length >= sizeof(drm_event_vblank)) {
-                drm_event_vblank v;
-                memcpy(&v, b + at, sizeof v);
-                drm_done(v);
+        if (f[0].revents & POLLIN) {
+            ssize_t n = read(dfd_, b, sizeof b);
+            if (n == 0 || (n < 0 && errno != EINTR && errno != EAGAIN)) {
+                drm_lost(n ? strerror(errno) : "event fd at end");
+                end();
+                return;
             }
-            at += h.length;
+            for (size_t at = 0; n > 0 && at + sizeof(drm_event) <= (size_t)n;) {
+                drm_event h;
+                memcpy(&h, b + at, sizeof h);
+                if (h.length < sizeof h || at + h.length > (size_t)n)
+                    break;
+                if (h.type == DRM_EVENT_FLIP_COMPLETE && h.length >= sizeof(drm_event_vblank)) {
+                    drm_event_vblank v;
+                    memcpy(&v, b + at, sizeof v);
+                    drm_done(v);
+                }
+                at += h.length;
+            }
         }
+        if (gl)
+            gpu_tick();
     }
 }
 
@@ -432,7 +512,14 @@ void DrmPresenter::drm_done(const drm_event_vblank& v)
         std::lock_guard<std::mutex> lk(mu_);
         if (pending_ && v.user_data == pend_seq_) {
             pending_ = false;
+            for (int i = 0; i < 2; i++)
+                if (gst_[i] == GState::Shown)
+                    gst_[i] = GState::Free;
             front_ = pend_buf_;
+            if (front_ >= 2)
+                gst_[front_ - 2] = GState::Shown;
+            else
+                cpu_last_ = front_;
             if (done_.size() >= kDoneCap)
                 done_.erase(done_.begin());
             done_.push_back({pend_seq_, conv_ns_, t - flip_ns_, t});
@@ -440,8 +527,8 @@ void DrmPresenter::drm_done(const drm_event_vblank& v)
         } else
             stale_++;
         if (!pending_ && retry_ && !dark_)
-            drm_flip(1 - front_);
-        if (waiting_ && !pending_) {
+            drm_flip(retry_buf_);
+        if (waiting_ && !pending_ && !gpu_busy()) {
             waiting_ = false;
             wake = true;
         }
@@ -453,26 +540,24 @@ void DrmPresenter::drm_done(const drm_event_vblank& v)
     }
 }
 
-void DrmPresenter::drm_flip(int b)
+int DrmPresenter::drm_page(int b, uint32_t seq)
 {
     drm_mode_crtc_page_flip f{};
     f.crtc_id = crtc_;
-    f.fb_id = buf_[b].fb;
+    f.fb_id = drm_buf(b).fb;
     f.flags = deaf_ ? 0 : DRM_MODE_PAGE_FLIP_EVENT;
-    f.user_data = seq_;
+    f.user_data = seq;
     int64_t t = mono_ns();
     if (dio_(dfd_, DRM_IOCTL_MODE_PAGE_FLIP, &f) == 0) {
         pending_ = true;
         pend_buf_ = b;
-        pend_seq_ = seq_;
+        pend_seq_ = seq;
         flip_ns_ = t;
-        retry_ = false;
         last_err_ = 0;
         pans_++;
-        return;
+        return 0;
     }
     int e = errno;
-    retry_ = true;
     if (e == EBUSY)
         busy_++;
     else {
@@ -481,6 +566,13 @@ void DrmPresenter::drm_flip(int b)
             fprintf(stderr, "funeos: drm flip: %s\n", strerror(e));
     }
     last_err_ = e;
+    return e;
+}
+
+void DrmPresenter::drm_flip(int b)
+{
+    retry_buf_ = b;
+    retry_ = drm_page(b, cpu_seq_) != 0;
 }
 
 bool DrmPresenter::drm_expire()
@@ -492,7 +584,14 @@ bool DrmPresenter::drm_expire()
     else
         missed_++;
     pending_ = false;
+    for (int i = 0; i < 2; i++)
+        if (gst_[i] == GState::Shown)
+            gst_[i] = GState::Free;
     front_ = pend_buf_;
+    if (front_ >= 2)
+        gst_[front_ - 2] = GState::Shown;
+    else
+        cpu_last_ = front_;
     return true;
 }
 
@@ -511,11 +610,11 @@ void DrmPresenter::drm_frame(Rect p)
         waits_++;
         wait_ns_ += mono_ns() - t0;
     }
-    seq_++;
+    cpu_seq_ = ++seq_;
     p = p.intersect(kScreen);
     owed_[0] = owed_[0].unite(p);
     owed_[1] = owed_[1].unite(p);
-    int b = 1 - front_;
+    int b = front_ < 2 ? 1 - front_ : 1 - cpu_last_;
     Rect r = owed_[b];
     owed_[b] = {};
     retry_ = false;
@@ -530,6 +629,7 @@ void DrmPresenter::drm_frame(Rect p)
     conv_ns_ = t1 - t0;
     if (dark_) {
         retry_ = true;
+        retry_buf_ = b;
         return;
     }
     drm_flip(b);
@@ -555,22 +655,18 @@ void DrmPresenter::drm_dpms(uint64_t v)
 
 void DrmPresenter::drm_close()
 {
-    for (Buf& b : buf_) {
-        if (b.px && own_drm_)
-            munmap(b.px, b.size);
-        b.px = nullptr;
-        if (b.fb) {
-            uint32_t id = b.fb;
-            drm_io(DRM_IOCTL_MODE_RMFB, &id);
-            b.fb = 0;
-        }
-        if (b.handle) {
-            drm_mode_destroy_dumb d{};
-            d.handle = b.handle;
-            drm_io(DRM_IOCTL_MODE_DESTROY_DUMB, &d);
-            b.handle = 0;
-        }
+    for (Buf& b : buf_)
+        drm_free(b);
+    if (!gpu_keep_) {
+        for (Buf& b : gbuf_)
+            drm_free(b);
+        for (Slot& sl : slots_)
+            for (Buf& b : sl.b)
+                drm_free(b);
     }
+    if (gfd_ >= 0)
+        ::close(gfd_);
+    gfd_ = -1;
     if (master_)
         drm_io(DRM_IOCTL_DROP_MASTER, nullptr);
     master_ = false;
@@ -590,7 +686,312 @@ std::string DrmPresenter::describe() const
 {
     PresentMode mode = mem_.mode();
     const char* m = mode == PresentMode::Direct ? "direct" : mode == PresentMode::Copy ? "copy" : "warp";
-    return std::string(m) + (kick_ ? "+kick" : "") + (on_ ? " drm" : " (memory)");
+    std::string out = std::string(m) + (kick_ ? "+kick" : "") + (on_ ? " drm" : " (memory)");
+    if (gl_) {
+        GpuStats g = gpu_stats();
+        char b[192];
+        snprintf(b, sizeof b, ", gpu %s frames %u flips %u drops %u skips %u late %u hung %u exits %u fences %d",
+                 g.up ? "up" : g.gone ? "gone" : "starting", g.frames, g.flips, g.drops, g.skips, g.late, g.hung,
+                 g.exits, g.fences);
+        out += b;
+    } else if (!gpu_off_.empty()) {
+        out += ", gpu off: " + gpu_off_;
+    }
+    return out;
+}
+
+DrmPresenter::S DrmPresenter::screen() const
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    if (front_ >= 2 && gbuf_[front_ - 2].px)
+        return S{gbuf_[front_ - 2].px, (int)(gbuf_[front_ - 2].pitch / 4)};
+    return mem_.screen();
+}
+
+void DrmPresenter::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& slots, bool nogpu)
+{
+    if (!on_ || gl_)
+        return;
+    if (nogpu) {
+        gpu_off_ = "dev/nogpu";
+        log_info("funeos: gl off: dev/nogpu\n");
+        return;
+    }
+    bool ok = true;
+    for (Buf& b : gbuf_)
+        ok = ok && drm_buffer(b, kPortraitW, kPortraitH, true, true);
+    slots_.resize(slots.size());
+    for (size_t i = 0; ok && i < slots.size(); i++)
+        for (Buf& b : slots_[i].b) {
+            int w = (slots[i].w + 15) & ~15;
+            ok = ok && slots[i].w > 0 && slots[i].h > 0 && drm_buffer(b, w, slots[i].h, false, true);
+            if (ok && b.pitch % 64) {
+                fprintf(stderr, "funeos: gl layer %zu pitch %u is not a multiple of 64\n", i + 1, b.pitch);
+                ok = false;
+            }
+            b.w = slots[i].w;
+        }
+    uint32_t id = 1;
+    for (Buf& b : gbuf_) {
+        b.id = id++;
+        for (int y = 0; ok && y < kPortraitH; y++)
+            fill_px(b.px + (size_t)y * (b.pitch / 4), 0, kPortraitW);
+    }
+    for (Slot& sl : slots_)
+        for (Buf& b : sl.b)
+            b.id = id++;
+    auto g = ok ? std::make_unique<GlClient>(c) : nullptr;
+    if (!g || !g->start()) {
+        gpu_off_ = g ? g->why() : "no gpu buffers";
+        if (!ok)
+            fprintf(stderr, "funeos: gl off: no gpu buffers\n");
+        for (Buf& b : gbuf_)
+            drm_free(b);
+        for (Slot& sl : slots_)
+            for (Buf& b : sl.b)
+                drm_free(b);
+        slots_.clear();
+        return;
+    }
+    mail_.reserve(kGlInFlight);
+    mail_out_.reserve(kGlInFlight);
+    gl_ = std::move(g);
+    glp_.store(gl_.get(), std::memory_order_release);
+    uint64_t one = 1;
+    ssize_t n = write(gfd_, &one, sizeof one);
+    (void)n;
+}
+
+bool DrmPresenter::gpu_kept(const GlClient& g) const
+{
+    return (g.fault() != GlFault::None && g.fault() != GlFault::Refused) || (g.pid() > 0 && !g.reaped());
+}
+
+bool DrmPresenter::gpu_busy() const
+{
+    for (int i = 0; i < 2; i++)
+        if (gst_[i] == GState::Gpu || gst_[i] == GState::Ready)
+            return true;
+    return false;
+}
+
+void DrmPresenter::gpu_tick()
+{
+    GlClient& g = *gl_;
+    g.service();
+    std::vector<std::pair<uint32_t, GlFrameCmd>>& mail = mail_out_;
+    mail.clear();
+    bool imports = false;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        mail.swap(mail_);
+        imports = g.state() == GlState::Up && !gpu_imported_;
+        gpu_imported_ = gpu_imported_ || imports;
+    }
+    bool sent = true;
+    if (imports) {
+        for (Buf& b : gbuf_)
+            sent = sent && g.import(b.id, b.fd, (uint32_t)b.w, (uint32_t)b.h, b.pitch, DRM_FORMAT_XRGB8888,
+                                    glproto::Role::Target);
+        for (Slot& sl : slots_)
+            for (Buf& b : sl.b)
+                sent = sent && g.import(b.id, b.fd, (uint32_t)b.w, (uint32_t)b.h, b.pitch, DRM_FORMAT_ARGB8888,
+                                        glproto::Role::Layer);
+    }
+    std::vector<uint32_t> lost;
+    for (auto& m : mail)
+        if (g.state() != GlState::Up || !g.frame(m.first, m.second))
+            lost.push_back(m.first);
+    bool wake = false;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!sent) {
+            g.abort(GlFault::Init, "imports not sent");
+            gpu_keep_ = true;
+            gpu_retire();
+        }
+        if (!gpu_up_ && !gpu_gone_ && gpu_imported_ && g.state() == GlState::Up) {
+            bool all = true;
+            for (Buf& b : gbuf_)
+                all = all && g.imported(b.id);
+            for (Slot& sl : slots_)
+                for (Buf& b : sl.b)
+                    all = all && g.imported(b.id);
+            gpu_up_ = all;
+        }
+        for (uint32_t seq : lost) {
+            for (int i = 0; i < 2; i++)
+                if (gst_[i] == GState::Gpu && gseq_[i] == seq)
+                    gst_[i] = GState::Free;
+            gstats_.drops++;
+        }
+        for (int i = 0; i < 2; i++)
+            if (gst_[i] == GState::Gpu && g.complete(gseq_[i])) {
+                g.release(gseq_[i]);
+                gst_[i] = GState::Ready;
+            }
+        if (g.state() == GlState::Gone && !gpu_gone_) {
+            gpu_keep_ = gpu_keep_ || gpu_kept(g);
+            gpu_retire();
+        }
+        drm_expire();
+        if (!gpu_gone_)
+            gpu_flip();
+        gstats_.late = (uint32_t)g.stats().late;
+        gstats_.fences = g.stats().fences;
+        gstats_.hung = (uint32_t)g.stats().hung;
+        gstats_.exits = (uint32_t)g.stats().exits;
+        if (waiting_ && !pending_ && !gpu_busy()) {
+            waiting_ = false;
+            wake = true;
+        }
+        cv_.notify_all();
+    }
+    if (wake) {
+        uint64_t one = 1;
+        ssize_t n = write(efd_, &one, sizeof one);
+        (void)n;
+    }
+}
+
+void DrmPresenter::gpu_flip()
+{
+    if (pending_ || dark_)
+        return;
+    int best = -1;
+    for (int i = 0; i < 2; i++)
+        if (gst_[i] == GState::Ready && (best < 0 || (int32_t)(gseq_[i] - gseq_[best]) > 0))
+            best = i;
+    if (best < 0)
+        return;
+    for (int i = 0; i < 2; i++)
+        if (gst_[i] == GState::Ready && (int32_t)(gseq_[i] - cpu_seq_) < 0) {
+            gst_[i] = GState::Free;
+            gstats_.drops++;
+            if (i == best)
+                best = -1;
+        }
+    if (best < 0)
+        return;
+    for (int i = 0; i < 2; i++)
+        if (i != best && gst_[i] == GState::Ready) {
+            gst_[i] = GState::Free;
+            gstats_.drops++;
+        }
+    int64_t conv = conv_ns_;
+    conv_ns_ = 0;
+    int e = drm_page(2 + best, gseq_[best]);
+    if (e)
+        conv_ns_ = conv;
+    if (e == EBUSY)
+        return;
+    if (e) {
+        gst_[best] = GState::Free;
+        gstats_.drops++;
+        return;
+    }
+    gst_[best] = GState::Flipping;
+    retry_ = false;
+    owed_[0] = owed_[1] = kScreen;
+    cpu_full_ = true;
+    gstats_.flips++;
+}
+
+void DrmPresenter::gpu_retire()
+{
+    gpu_gone_ = true;
+    gpu_up_ = false;
+    mail_.clear();
+    for (int i = 0; i < 2; i++)
+        if (gst_[i] != GState::Shown && !(pending_ && pend_buf_ == 2 + i))
+            gst_[i] = GState::Free;
+    owed_[0] = owed_[1] = kScreen;
+    cpu_full_ = true;
+    cv_.notify_all();
+}
+
+uint32_t* DrmPresenter::gpu_layer(int slot, int* stride)
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!gpu_up_ || slot < 1 || slot > (int)slots_.size())
+        return nullptr;
+    Slot& sl = slots_[slot - 1];
+    auto sampled = [&](const Buf& b) {
+        for (int i = 0; i < 2; i++)
+            if (gst_[i] == GState::Gpu && b.last && (int32_t)(gseq_[i] - b.last) <= 0)
+                return true;
+        return false;
+    };
+    for (int k = 0; k < 2; k++)
+        if (k != sl.cur && !sampled(sl.b[k])) {
+            sl.writing = k;
+            *stride = (int)(sl.b[k].pitch / 4);
+            return sl.b[k].px;
+        }
+    gstats_.skips++;
+    return nullptr;
+}
+
+const uint32_t* DrmPresenter::gpu_layer_now(int slot, int* stride) const
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    if (slot < 1 || slot > (int)slots_.size() || slots_[slot - 1].cur < 0)
+        return nullptr;
+    const Buf& b = slots_[slot - 1].b[slots_[slot - 1].cur];
+    *stride = (int)(b.pitch / 4);
+    return b.px;
+}
+
+void DrmPresenter::gpu_layer_done(int slot)
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    if (slot < 1 || slot > (int)slots_.size() || slots_[slot - 1].writing < 0)
+        return;
+    slots_[slot - 1].cur = slots_[slot - 1].writing;
+    slots_[slot - 1].writing = -1;
+}
+
+bool DrmPresenter::gpu_present(const GlFrameCmd& cmd)
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!gpu_up_ || cmd.count > kGlMaxDraws)
+        return false;
+    int i = gst_[0] == GState::Free ? 0 : gst_[1] == GState::Free ? 1 : -1;
+    if (i < 0) {
+        gstats_.skips++;
+        return false;
+    }
+    GlFrameCmd c = cmd;
+    c.target = gbuf_[i].id;
+    for (uint32_t d = 0; d < c.count; d++) {
+        if (c.draws[d].op != GlOp::Quad)
+            continue;
+        int sl = (int)c.draws[d].src;
+        if (sl < 1 || sl > (int)slots_.size() || slots_[sl - 1].cur < 0)
+            return false;
+        c.draws[d].src = slots_[sl - 1].b[slots_[sl - 1].cur].id;
+    }
+    uint32_t seq = ++seq_;
+    for (uint32_t d = 0; d < c.count; d++)
+        if (c.draws[d].op == GlOp::Quad)
+            slots_[cmd.draws[d].src - 1].b[slots_[cmd.draws[d].src - 1].cur].last = seq;
+    gst_[i] = GState::Gpu;
+    gseq_[i] = seq;
+    mail_.push_back({seq, c});
+    gstats_.frames++;
+    uint64_t one = 1;
+    ssize_t n = write(gfd_, &one, sizeof one);
+    (void)n;
+    return true;
+}
+
+GpuStats DrmPresenter::gpu_stats() const
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    GpuStats g = gstats_;
+    g.up = gpu_up_;
+    g.gone = gpu_gone_;
+    return g;
 }
 
 bool DrmPresenter::ready()
@@ -599,7 +1000,7 @@ bool DrmPresenter::ready()
         return true;
     std::lock_guard<std::mutex> lk(mu_);
     drm_expire();
-    return !pending_;
+    return !pending_ && !gpu_busy();
 }
 
 bool DrmPresenter::claim()
@@ -609,8 +1010,8 @@ bool DrmPresenter::claim()
     std::lock_guard<std::mutex> lk(mu_);
     drm_expire();
     if (deaf_ && retry_ && !pending_ && !dark_)
-        drm_flip(1 - front_);
-    if (!pending_)
+        drm_flip(retry_buf_);
+    if (!pending_ && !gpu_busy())
         return true;
     waiting_ = true;
     return false;
@@ -628,6 +1029,12 @@ bool DrmPresenter::take_done(PanDone& d)
 
 void DrmPresenter::present(Rect dirty)
 {
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (cpu_full_)
+            dirty = kScreen;
+        cpu_full_ = false;
+    }
     mem_.present(dirty);
     if (on_)
         drm_frame(dirty);
@@ -658,7 +1065,10 @@ void DrmPresenter::sleep(bool on)
     lk.lock();
     dark_ = false;
     if (retry_ && !pending_)
-        drm_flip(1 - front_);
+        drm_flip(retry_buf_);
+    uint64_t one = 1;
+    ssize_t n = write(gfd_, &one, sizeof one);
+    (void)n;
 }
 
 void DrmPresenter::flush()
@@ -673,12 +1083,26 @@ void DrmPresenter::stop()
 {
     if (!dthread_)
         return;
-    flush();
+    bool gone;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        gone = gpu_gone_;
+    }
+    if (!gone)
+        flush();
     uint64_t one = 1;
     ssize_t n = write(qfd_, &one, sizeof one);
     (void)n;
     pthread_join(dtid_, nullptr);
     dthread_ = false;
+    if (gl_)
+        gl_->files();
+}
+
+void DrmPresenter::gpu_files()
+{
+    if (GlClient* g = glp_.load(std::memory_order_acquire))
+        g->files();
 }
 
 }

@@ -10,7 +10,11 @@
 
 #include "canvas.h"
 #ifdef FD_BOARD_A105
+#include <deque>
+#include <memory>
+
 #include "drm.h"
+#include "glclient.h"
 
 struct drm_event_vblank;
 #endif
@@ -374,6 +378,16 @@ private:
     S fb_;
 };
 
+struct GpuSlotSize {
+    int w = 0, h = 0;
+};
+
+struct GpuStats {
+    bool up = false, gone = false;
+    uint32_t frames = 0, flips = 0, drops = 0, skips = 0, late = 0, hung = 0, exits = 0;
+    int fences = 0;
+};
+
 class DrmPresenter {
 public:
     using S = SurfaceT<X888, Rows>;
@@ -396,7 +410,7 @@ public:
     S draw_target() const { return mem_.draw_target(); }
     S warp_target() const { return mem_.warp_target(); }
     S turn_target() const { return warp_target(); }
-    S screen() const { return mem_.screen(); }
+    S screen() const;
     S last() const { return mem_.last(); }
 
     bool pan_records() const { return on_; }
@@ -432,15 +446,40 @@ public:
     void flush();
     void stop();
 
+    void gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& slots, bool nogpu);
+    bool gpu_up() const { return gpu_up_.load(); }
+    uint32_t* gpu_layer(int slot, int* stride);
+    const uint32_t* gpu_layer_now(int slot, int* stride) const;
+    void gpu_layer_done(int slot);
+    void gpu_files();
+    bool gpu_present(const GlFrameCmd& cmd);
+    GpuStats gpu_stats() const;
+
 private:
     struct Buf {
         uint32_t handle = 0, fb = 0, pitch = 0;
         uint64_t size = 0;
         uint32_t* px = nullptr;
+        int fd = -1, w = 0, h = 0;
+        uint32_t id = 0, last = 0;
+    };
+    enum class GState { Free, Gpu, Ready, Flipping, Shown };
+    struct Slot {
+        Buf b[2];
+        int cur = -1, writing = -1;
     };
 
     bool drm_attach(const std::string& spec, int fd, DrmIoctl io, DrmMap map, bool own);
     bool drm_setup();
+    bool drm_buffer(Buf& b, int w, int h, bool scanout, bool prime);
+    void drm_free(Buf& b);
+    Buf& drm_buf(int i) { return i < 2 ? buf_[i] : gbuf_[i - 2]; }
+    int drm_page(int b, uint32_t seq);
+    void gpu_tick();
+    bool gpu_kept(const GlClient& g) const;
+    bool gpu_busy() const;
+    void gpu_flip();
+    void gpu_retire();
     int drm_io(unsigned long req, void* arg);
     bool drm_start();
     static void* drm_entry(void* self);
@@ -467,6 +506,21 @@ private:
     uint32_t crtc_ = 0, conn_ = 0, dpms_prop_ = 0;
     int64_t period_ns_ = 0;
     Buf buf_[2];
+    Buf gbuf_[2];
+    GState gst_[2] = {GState::Free, GState::Free};
+    uint32_t gseq_[2] = {};
+    std::vector<Slot> slots_;
+    std::unique_ptr<GlClient> gl_;
+    std::atomic<GlClient*> glp_{nullptr};
+    int retry_buf_ = 1;
+    int gfd_ = -1;
+    std::vector<std::pair<uint32_t, GlFrameCmd>> mail_, mail_out_;
+    std::string gpu_off_;
+    std::atomic<bool> gpu_up_{false};
+    bool gpu_gone_ = false, gpu_imported_ = false, gpu_keep_ = false, cpu_full_ = false;
+    uint32_t cpu_seq_ = 0;
+    int cpu_last_ = 0;
+    GpuStats gstats_;
     Rect owed_[2];
     int front_ = 0;
     bool pending_ = false;
@@ -483,7 +537,7 @@ private:
     int last_err_ = 0;
     bool dthread_ = false;
     pthread_t dtid_{};
-    std::mutex mu_;
+    mutable std::mutex mu_;
     std::condition_variable cv_;
     bool waiting_ = false;
     std::vector<PanDone> done_;

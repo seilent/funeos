@@ -10,6 +10,7 @@
 #include <map>
 #include <poll.h>
 #include <set>
+#include <sys/eventfd.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -457,8 +458,41 @@ void on_forget(Gpu& g, const gp::Forget& m)
         _exit(4);
 }
 
+using CreateSignal = int (*)(void*, int, void**);
+using WaitSignal = int (*)(void*, void*, uint32_t);
+
+[[noreturn]] void sim_hang()
+{
+    auto create = (CreateSignal)bgal::sym("gcoOS_CreateSignal");
+    auto wait = (WaitSignal)bgal::sym("gcoOS_WaitSignal");
+    void* sig = nullptr;
+    if (create && wait && create(nullptr, 0, &sig) == 0 && sig) {
+        say("gpusim: waiting in galcore on a signal nobody sets");
+        int r = wait(nullptr, sig, 0xFFFFFFFFu);
+        say("gpusim: gcoOS_WaitSignal returned %d, waiting in poll", r);
+    } else {
+        say("gpusim: no gcoOS signal exports, waiting in poll");
+    }
+    for (;;)
+        poll(nullptr, 0, -1);
+}
+
 void on_frame(Gpu& g, const gp::Frame& f, size_t n)
 {
+    static uint64_t frames = 0;
+    static const uint64_t sim = getenv("FUNEOS_GL_SIM") ? strtoull(getenv("FUNEOS_GL_SIM"), nullptr, 10) : 0;
+    static const bool sim_fence = getenv("FUNEOS_GL_SIM_FENCE") != nullptr;
+    if (sim && ++frames == sim) {
+        if (sim_fence) {
+            gp::Done d;
+            d.seq = f.seq;
+            d.flags = gp::kDoneFence;
+            int never = eventfd(0, EFD_CLOEXEC);
+            say("gpusim: DONE for frame %u with a fence that never signals", f.seq);
+            send_msg(&d, sizeof d, never);
+        }
+        sim_hang();
+    }
     auto role_of = [&](uint32_t id) {
         auto it = g.bufs.find(id);
         return it == g.bufs.end() ? gp::Role{} : it->second.role;

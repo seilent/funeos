@@ -6747,6 +6747,26 @@ int main(int argc, char** argv)
         return 1;
     int64_t at_fb = clock_ms(CLOCK_BOOTTIME);
     p.set_tefail(tefail);
+#ifdef FD_BOARD_A105
+    {
+        std::string dev = env("FUNEOS_DEV_DIR", "/data/funeos/dev");
+        GlConfig gc;
+        gc.exe = access((dev + "/funeos-gl").c_str(), F_OK) == 0 ? dev + "/funeos-gl" : "/usr/bin/funeos-gl";
+        gc.data_dir = env("FUNEOS_DATA_DIR", "/data/funeos");
+        gc.run_dir = env("FUNEOS_RUN_DIR", "/tmp/funeos");
+        gc.debug = access((dev + "/log").c_str(), F_OK) == 0;
+        gc.version = FUNEOS_VERSION;
+        gc.writer = true;
+        if (access((dev + "/gpusim").c_str(), F_OK) == 0) {
+            std::string sim = trim(read_text(dev + "/gpusim"));
+            int n = atoi(sim.c_str());
+            gc.env.push_back("FUNEOS_GL_SIM=" + std::to_string(n > 0 ? n : 100));
+            if (sim.find("fence") != std::string::npos)
+                gc.env.push_back("FUNEOS_GL_SIM_FENCE=1");
+        }
+        p.gpu_open(gc, {}, access((dev + "/nogpu").c_str(), F_OK) == 0);
+    }
+#endif
     Input in;
     in.open_all(getenv("FUNEOS_TOUCHLOG") != nullptr);
     int64_t at_input = clock_ms(CLOCK_BOOTTIME);
@@ -8038,6 +8058,9 @@ int main(int argc, char** argv)
             light.on();
             light_at = -1;
         }
+#ifdef FD_BOARD_A105
+        p.gpu_files();
+#endif
         PanDone pd;
         while (p.take_done(pd)) {
             prof::pan_returned(pd.end_ns);

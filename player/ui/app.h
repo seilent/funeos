@@ -57,7 +57,7 @@ namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
 enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream };
-enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown, Guard };
+enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown, Guard, Adjust };
 enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard, Mounting };
 
 const char* phase_name(Phase p);
@@ -142,6 +142,7 @@ public:
     const std::vector<uint32_t>& sheet_swatches() const { return menu_.swatches(); }
     void shot_row_keyboard(int64_t now) { row_keyboard(menu_.focus(), now); }
     bool row_sheet() const { return over_ == Over::Sheet && rows_open(); }
+    const AdjustHud& adjust() const { return adj_hud_; }
     HistoryPage& history_page() { return history_; }
     EqPage& eq_page() { return eq_; }
     EqPane* eq_pane();
@@ -517,6 +518,7 @@ private:
         EqField field = EqField::Type;
         uint64_t track = 0;
         uint32_t index = 0xFFFFFFFFu;
+        bool adjust = false;
     };
     struct Item {
         const char* name;
@@ -641,7 +643,6 @@ private:
     void row_accept(int64_t now);
     void row_step(int d, int64_t now);
     void row_coarse(int d, int64_t now);
-    bool field_coarse();
     void row_tap(int i, int64_t now);
     bool row_typed(int i) const;
     void row_keyboard(int i, int64_t now);
@@ -742,6 +743,21 @@ private:
     bool np_hold(const Event& e, int64_t now);
     void end_hold(int hb);
     void knob_back(int64_t now);
+    enum class Adj : uint8_t { None, Balance, Eq, Field };
+    void adjust_check(int64_t now);
+    void open_adjust(Adj k, int64_t now);
+    std::vector<AdjustHud::Col> adjust_cols(std::string& line1, std::string& line2);
+    void adjust_refresh(int64_t now);
+    void adjust_step(int side, int d, bool coarse, int64_t now);
+    void adjust_knob(int d, int64_t now);
+    void adjust_accept(int64_t now);
+    void adjust_back(int64_t now);
+    void adjust_sheet(int64_t now);
+    void adjust_close(bool revert, int64_t now);
+    void adjust_event(const Event& e, int64_t now);
+    void adjust_typed(int side, int64_t now);
+    void adjust_tick(int64_t now);
+    bool adjust_coarse() const;
     void overlay_back(int64_t now);
     void overlay_drop(int64_t now);
     void poll_player(int64_t now);
@@ -985,6 +1001,12 @@ private:
     int64_t drawn_at_ = -1;
 
     Over over_ = Over::None, swipe_over_ = Over::None;
+    Adj adj_ = Adj::None;
+    AdjustHud adj_hud_;
+    int adj_side_ = 0, adj_hit_ = -1, adj_num_ = -1;
+    fx adj_x_ = 0, adj_y_ = 0;
+    int64_t adj_lp_at_ = -1;
+    bool adj_down_ = false;
     bool over_closing_ = false, over_moving_ = false, over_dirty_ = false, layer_stale_ = false, over_nav_ = false;
     bool drag_top_ = false, drag_scrolled_ = false;
     fx drag_y_min_ = 0;

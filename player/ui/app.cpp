@@ -48,6 +48,24 @@ std::string lower(std::string s)
     return s;
 }
 
+std::string half_db(int h)
+{
+    int n = h < 0 ? -h : h;
+    return std::string(h < 0 ? "-" : "") + std::to_string(n / 2) + (n % 2 ? ".5" : ".0");
+}
+
+bool balance_parse(const std::string& s, int& halves)
+{
+    if (s.empty() || s.find_first_not_of("0123456789.-") != std::string::npos)
+        return false;
+    char* end = nullptr;
+    double v = strtod(s.c_str(), &end);
+    if (!end || *end || v > 0 || v < -(double)balance_limit() / 2)
+        return false;
+    halves = (int)std::lround(v * 2);
+    return true;
+}
+
 fx item_baseline(int i) { return tok::homeFirstBaseline + i * tok::homePitch; }
 
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
@@ -1470,6 +1488,7 @@ void App::pop_page(int64_t now)
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
     }
+    adjust_close(false, now);
     close_value_sheet(false, true, now);
     pd_value_ = SettingsPage::Key::None;
     if (EqPane* q = sheet_.choice ? band_pane() : nullptr)
@@ -1758,7 +1777,7 @@ void App::open_lyrics_keyboard(int64_t now)
 
 void App::np_under_sheet(int64_t now)
 {
-    if (over_ != Over::Sheet || !sheet_.lyrics || over_moving_ || phase_ != Phase::Np || !np_.stale(now))
+    if ((over_ != Over::Sheet && over_ != Over::Adjust) || !sheet_.lyrics || over_moving_ || phase_ != Phase::Np || !np_.stale(now))
         return;
     fonts_.begin_frame(-1);
     Canvas c(layer_[0].surface());
@@ -2327,6 +2346,7 @@ void App::enter_power_off(bool update, int64_t now)
         return;
     now_ = now;
     kbd_.close();
+    adjust_close(true, now);
     close_value_sheet(true, true, now);
     close_row_sheet(true, now);
     row_return_ = {};
@@ -3896,7 +3916,6 @@ void App::row_step(int d, int64_t now)
     }
 }
 
-bool App::field_coarse() { return over_ == Over::Sheet && !over_moving_ && (sheet_.band || sheet_.lyrics) && row_field(); }
 
 void App::row_coarse(int d, int64_t now)
 {
@@ -3909,21 +3928,11 @@ void App::row_coarse(int d, int64_t now)
 
 void App::row_tap(int i, int64_t now)
 {
-    if (i == menu_.edit()) {
-        int d = touch_x_ < tok::canvasW / 2 ? -1 : 1;
-        if (sheet_.lyrics)
-            lyrics_step(d, false, now);
-        else if (sheet_.row)
-            settings_.field_step(d);
-        else if (EqPane* q = band_pane(); q && q->field_step(d, false, now))
-            eq_changed(now);
-    } else {
-        menu_.list().set_focus(i, 0, now, false);
-        if (sheet_.row)
-            settings_act(settings_.apply_field(), now);
-        else if (EqPane* q = band_pane())
-            q->apply_field();
-    }
+    menu_.list().set_focus(i, 0, now, false);
+    if (sheet_.row)
+        settings_act(settings_.apply_field(), now);
+    else if (EqPane* q = band_pane())
+        q->apply_field();
     row_tick(now);
 }
 
@@ -4071,7 +4080,7 @@ void App::choice_close(bool keep, int64_t now)
 
 bool App::clock_busy() const
 {
-    return (over_ == Over::Sheet && sheet_.row && sheet_.row_key == SettingsPage::Key::DateTime) ||
+    return ((over_ == Over::Sheet || over_ == Over::Adjust) && sheet_.row && sheet_.row_key == SettingsPage::Key::DateTime) ||
            row_return_.kind == 1 || (kbd_.active() && kbd_.request().target == KbTarget::ClockField);
 }
 
@@ -5056,6 +5065,17 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
             if (lyr_offset_parse(text, v) && lib && i < lib->tracks())
                 set_lyric_offset(i, v, false, now);
         }
+        if (target == KbTarget::Balance && edited) {
+            int h = 0, b = settings_.prefs().balance;
+            if (balance_parse(text, h)) {
+                if (title == "left db")
+                    b = h < 0 ? -h : b > 0 ? 0 : b;
+                else
+                    b = h < 0 ? h : b < 0 ? 0 : b;
+                if (settings_.set_balance(b, now))
+                    settings_act(SettingsPage::Act::Changed, now);
+            }
+        }
         if (target == KbTarget::ClockField && settings_value_ != SettingsPage::Key::None) {
             settings_.clock_typed(settings_value_, atoi(text.c_str()));
             apply_clock(now);
@@ -5548,6 +5568,10 @@ void App::open_list_page(int64_t now)
 
 void App::overlay_event(const Event& e, int64_t now)
 {
+    if (over_ == Over::Adjust) {
+        adjust_event(e, now);
+        return;
+    }
     if (over_ == Over::PullDown) {
         pulldown_event(e, now);
         return;
@@ -6014,7 +6038,9 @@ void App::end_hold(int hb)
 
 void App::overlay_back(int64_t now)
 {
-    if (over_ == Over::PullDown)
+    if (over_ == Over::Adjust)
+        adjust_back(now);
+    else if (over_ == Over::PullDown)
         pull_.close(now);
     else if (over_ == Over::Volume)
         vol_.hide(now);
@@ -6041,6 +6067,388 @@ void App::overlay_drop(int64_t now)
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
     full_redraw();
+}
+
+void App::adjust_check(int64_t now)
+{
+    if (over_ == Over::Adjust || storage_ || off_ || !page_settled())
+        return;
+    if (over_ == Over::None && phase_ == Phase::Page && top() == PageId::Settings && settings_.editing() &&
+        settings_.edit_key() == SettingsPage::Key::Balance) {
+        open_adjust(Adj::Balance, now);
+        return;
+    }
+    EqPane* q = over_ == Over::None && phase_ == Phase::Page ? eq_pane() : nullptr;
+    if (q && q->editing()) {
+        open_adjust(Adj::Eq, now);
+        return;
+    }
+    if (over_ == Over::Sheet && !over_moving_ && rows_open() && !sheet_.type && !sheet_.choice && row_field())
+        open_adjust(Adj::Field, now);
+}
+
+void App::open_adjust(Adj k, int64_t now)
+{
+    end_np_fade();
+    strip_.drop();
+    cancel_touch();
+    reset_presses();
+    ensure_sprites(now);
+    toast_drawn_ = false;
+    adj_ = k;
+    adj_side_ = 0;
+    adj_hit_ = adj_num_ = -1;
+    adj_lp_at_ = -1;
+    adj_down_ = false;
+    over_ = Over::Adjust;
+    over_closing_ = over_moving_ = false;
+    over_start_ = now;
+    snapshot_page(now, false);
+    std::string l1, l2;
+    std::vector<AdjustHud::Col> c = adjust_cols(l1, l2);
+    adj_hud_.open(now, std::move(c), l1, l2);
+    over_dirty_ = true;
+}
+
+std::vector<AdjustHud::Col> App::adjust_cols(std::string& line1, std::string& line2)
+{
+    std::vector<AdjustHud::Col> c;
+    if (adj_ == Adj::Balance) {
+        int b = settings_.prefs().balance, lim = balance_limit();
+        c.push_back({half_db(b > 0 ? -b : 0), "left db", b > 0, b >= 0 && b < lim});
+        c.push_back({half_db(b < 0 ? b : 0), "right db", b < 0, b <= 0 && b > -lim});
+        line1 = "balance";
+        line2 = settings_.value_of(SettingsPage::Key::Balance);
+        return c;
+    }
+    if (adj_ == Adj::Eq) {
+        EqPane* q = eq_pane();
+        int i = q ? q->list().focus_row() : -1, v = 0;
+        if (!q || i < 0 || i >= (int)q->rows().size())
+            return c;
+        const EqPane::ERow& r = q->rows()[(size_t)i];
+        bool pre = r.kind == EqPane::ERow::Preamp;
+        q->value_of(r, v);
+        c.push_back({eq_entry_text(EqField::Gain, v), pre ? "preamp db" : "gain db", !eq_at_end(EqField::Gain, pre, v, 1),
+                     !eq_at_end(EqField::Gain, pre, v, -1)});
+        line1 = std::string(q->stage() ? "correction eq " : "eq ") + (q->output() % kEqOutputs ? "bluetooth" : "headphones");
+        line2 = r.title + " " + r.value;
+        return c;
+    }
+    if (sheet_.lyrics) {
+        int32_t v = lyr_field_.value();
+        c.push_back({lyr_field_.entry(), "offset ms", v < kLyrOffsetMax, v > -kLyrOffsetMax});
+        line1 = "lyrics";
+        line2 = lyr_field_.text();
+        return c;
+    }
+    if (sheet_.row) {
+        SettingsPage::Key k = settings_.field();
+        for (const SettingsPage::Item& it : settings_.group(SettingsPage::Key::DateTime))
+            if (it.key == k)
+                c.push_back({it.value, it.title, true, true});
+        line1 = "date/time";
+        line2 = settings_.value_of(SettingsPage::Key::DateTime);
+        return c;
+    }
+    EqPane* q = band_pane();
+    const EqPane::ERow* f = q ? q->field() : nullptr;
+    int v = 0;
+    if (!f || !q->value_of(*f, v))
+        return c;
+    const char* label = f->field == EqField::Freq ? "frequency hz" : f->field == EqField::Gain ? "gain db" : "q";
+    c.push_back({eq_entry_text(f->field, v), label, !eq_at_end(f->field, false, v, 1), !eq_at_end(f->field, false, v, -1)});
+    line1 = "band " + std::to_string(f->band + 1);
+    for (const EqPane::ERow& r : q->rows())
+        if (r.kind == EqPane::ERow::Band && r.band == f->band)
+            line2 = r.value;
+    return c;
+}
+
+void App::adjust_refresh(int64_t now)
+{
+    if (adj_ == Adj::Field && rows_open()) {
+        int f = menu_.focus();
+        RowItem k = f >= 0 && f < (int)row_items_.size() && !row_items_[(size_t)f].line ? row_items_[(size_t)f] : RowItem{};
+        std::vector<RowItem> items = row_group();
+        if (!items.empty()) {
+            row_items_ = std::move(items);
+            row_menu(k, now);
+        }
+    }
+    std::string l1, l2;
+    std::vector<AdjustHud::Col> c = adjust_cols(l1, l2);
+    adj_hud_.set(now, std::move(c), l2);
+    over_dirty_ = true;
+}
+
+void App::adjust_step(int side, int d, bool coarse, int64_t now)
+{
+    if (adj_ == Adj::Balance) {
+        if (settings_.step_value(side == 0 ? -d : d, now))
+            settings_act(SettingsPage::Act::Changed, now);
+        adj_side_ = side;
+    } else if (adj_ == Adj::Eq) {
+        EqPane* q = eq_pane();
+        if (q && q->step_value(d, coarse, now))
+            eq_changed(now);
+    } else if (coarse) {
+        row_coarse(d, now);
+    } else {
+        row_step(-d, now);
+    }
+    adjust_refresh(now);
+}
+
+void App::adjust_knob(int d, int64_t now)
+{
+    if (adj_ == Adj::Balance) {
+        if (settings_.step_value(-d, now))
+            settings_act(SettingsPage::Act::Changed, now);
+        int b = settings_.prefs().balance;
+        if (b)
+            adj_side_ = b > 0 ? 0 : 1;
+    } else if (adj_ == Adj::Eq) {
+        EqPane* q = eq_pane();
+        if (q && q->step_value(-d, false, now))
+            eq_changed(now);
+    } else {
+        row_step(d, now);
+    }
+    adjust_refresh(now);
+}
+
+void App::adjust_accept(int64_t now)
+{
+    if (adj_hud_.closing())
+        return;
+    if (adj_ == Adj::Field) {
+        row_accept(now);
+        adjust_sheet(now);
+        return;
+    }
+    if (adj_ == Adj::Balance) {
+        settings_.confirm(now);
+    } else if (EqPane* q = eq_pane()) {
+        q->confirm();
+    }
+    adj_hud_.hide(now);
+    over_dirty_ = true;
+}
+
+void App::adjust_back(int64_t now)
+{
+    if (adj_hud_.closing())
+        return;
+    if (adj_ == Adj::Field) {
+        row_drop(now);
+        adjust_sheet(now);
+        return;
+    }
+    if (adj_ == Adj::Balance) {
+        if (settings_.cancel(now))
+            settings_act(SettingsPage::Act::Changed, now);
+    } else if (EqPane* q = eq_pane(); q && q->editing()) {
+        q->revert(now);
+        eq_changed(now);
+    }
+    adj_hud_.hide(now);
+    over_dirty_ = true;
+}
+
+void App::adjust_sheet(int64_t now)
+{
+    adj_ = Adj::None;
+    adj_hud_.drop();
+    over_ = Over::None;
+    over_moving_ = over_closing_ = false;
+    full_redraw();
+    if (!rows_open())
+        return;
+    int f = menu_.focus();
+    RowItem k = f >= 0 && f < (int)row_items_.size() && !row_items_[(size_t)f].line ? row_items_[(size_t)f] : RowItem{};
+    std::vector<RowItem> items = row_group();
+    if (items.empty() || (sheet_.lyrics && !lyrics_sheet_ok())) {
+        over_ = Over::Sheet;
+        close_row_sheet(true, now);
+        return;
+    }
+    row_back_ = false;
+    row_lp_ = -1;
+    row_items_ = std::move(items);
+    row_menu(k, now);
+    begin_overlay(Over::Sheet, now);
+}
+
+void App::adjust_close(bool revert, int64_t now)
+{
+    if (over_ != Over::Adjust)
+        return;
+    Adj k = adj_;
+    adj_ = Adj::None;
+    adj_hud_.drop();
+    adj_lp_at_ = -1;
+    if (k == Adj::Field) {
+        over_ = Over::Sheet;
+        over_moving_ = over_closing_ = false;
+        over_dirty_ = true;
+        EqPane* q = sheet_.band ? band_pane() : nullptr;
+        if (revert || sheet_.row || (sheet_.lyrics && !lyrics_sheet_ok())) {
+            row_drop(now);
+        } else if (sheet_.lyrics && lyr_field_.editing()) {
+            int32_t v = lyr_field_.value();
+            lyr_field_.commit();
+            set_lyric_offset(lyrics_.track, v, false, now);
+        } else if (q && q->field()) {
+            q->apply_field();
+        }
+        return;
+    }
+    if (k == Adj::Balance) {
+        if (!revert)
+            settings_.confirm(now);
+        else if (settings_.cancel(now))
+            settings_act(SettingsPage::Act::Changed, now);
+    } else if (EqPane* q = eq_pane(); q && q->editing()) {
+        if (revert) {
+            q->revert(now);
+            eq_changed(now);
+        } else {
+            q->confirm();
+        }
+    }
+    over_ = Over::None;
+    over_moving_ = over_closing_ = false;
+    full_redraw();
+}
+
+void App::adjust_tick(int64_t now)
+{
+    if (over_ != Over::Adjust || adj_hud_.closing())
+        return;
+    bool gone = false;
+    if (adj_ == Adj::Field) {
+        EqPane* q = sheet_.band ? band_pane() : nullptr;
+        gone = !rows_open() || !row_field() || (sheet_.lyrics && !lyrics_sheet_ok()) || (sheet_.band && (!q || !q->field()));
+    } else if (adj_ == Adj::Eq) {
+        EqPane* q = eq_pane();
+        gone = !q || !q->editing();
+    } else if (adj_ == Adj::Balance) {
+        gone = top() != PageId::Settings || !settings_.editing();
+    }
+    if (gone)
+        adjust_close(true, now);
+    if (adj_lp_at_ >= 0 && now - adj_lp_at_ >= ms(tok::input_keyHoldMs)) {
+        adj_lp_at_ = -1;
+        adj_down_ = false;
+        adj_hit_ = -1;
+        adjust_typed(adj_num_, now);
+    }
+}
+
+bool App::adjust_coarse() const
+{
+    return over_ == Over::Adjust && !adj_hud_.closing() &&
+           (adj_ == Adj::Eq || (adj_ == Adj::Field && (sheet_.band || sheet_.lyrics)));
+}
+
+void App::adjust_event(const Event& e, int64_t now)
+{
+    if (adj_hud_.closing())
+        return;
+    switch (e.kind) {
+    case Ev::KnobCw:
+    case Ev::KnobCcw:
+        adjust_knob(e.kind == Ev::KnobCw ? 1 : -1, now);
+        return;
+    case Ev::KnobSelect:
+        adjust_accept(now);
+        return;
+    case Ev::TouchDown:
+        adj_down_ = true;
+        adj_x_ = e.x;
+        adj_y_ = e.y;
+        adj_hit_ = adj_hud_.hit(e.x, e.y);
+        adj_num_ = adj_hit_ == AdjustHud::None ? adj_hud_.number_at(e.x, e.y) : -1;
+        adj_lp_at_ = adj_num_ >= 0 ? now : -1;
+        return;
+    case Ev::TouchMove:
+        if (adj_down_ && !touch_tap(adj_x_, adj_y_, e.x, e.y)) {
+            adj_hit_ = -1;
+            adj_lp_at_ = -1;
+        }
+        return;
+    case Ev::TouchUp: {
+        bool down = adj_down_;
+        int h = adj_hit_;
+        adj_down_ = false;
+        adj_hit_ = -1;
+        adj_lp_at_ = -1;
+        if (!down || !touch_tap(adj_x_, adj_y_, e.x, e.y))
+            return;
+        if (h == AdjustHud::Exit)
+            adjust_accept(now);
+        else if (h >= AdjustHud::Up0)
+            adjust_step((h - AdjustHud::Up0) / 2, (h - AdjustHud::Up0) % 2 ? -1 : 1, false, now);
+        return;
+    }
+    default:
+        return;
+    }
+}
+
+void App::adjust_typed(int side, int64_t now)
+{
+    if (over_ != Over::Adjust || adj_hud_.closing())
+        return;
+    Adj k = adj_;
+    adj_ = Adj::None;
+    adj_hud_.drop();
+    if (k == Adj::Field) {
+        int i = menu_.edit();
+        if (sheet_.row)
+            row_drop(now);
+        else
+            row_accept(now);
+        over_ = Over::Sheet;
+        over_moving_ = over_closing_ = false;
+        row_keyboard(i, now);
+        if (kbd_.active())
+            row_return_.adjust = true;
+        else
+            close_row_sheet(true, now);
+        return;
+    }
+    over_ = Over::None;
+    over_moving_ = over_closing_ = false;
+    full_redraw();
+    if (k == Adj::Eq) {
+        EqPane* q = eq_pane();
+        int i = q ? q->list().focus_row() : -1;
+        if (!q || i < 0 || i >= (int)q->rows().size())
+            return;
+        eq_value_ = q->rows()[(size_t)i];
+        eq_value_out_ = q->output();
+        open_eq_value(now);
+        return;
+    }
+    adj_side_ = side == 1 ? 1 : side == 0 ? 0 : adj_side_;
+    int b = settings_.prefs().balance, s = adj_side_;
+    KbRequest r;
+    r.target = KbTarget::Balance;
+    r.kind = KbKind::Number;
+    r.title = s ? "right db" : "left db";
+    r.initial = half_db(s ? (b < 0 ? b : 0) : (b > 0 ? -b : 0));
+    r.min = 1;
+    r.max = 6;
+    r.extras = "-.";
+    r.decimals = 2;
+    r.unit = "db";
+    r.validate = [](const std::string& t) {
+        int h = 0;
+        return balance_parse(t, h) ? std::string() : std::string("-10 to 0 db");
+    };
+    open_keyboard(std::move(r), now);
 }
 
 void App::knob_back(int64_t now)
@@ -6073,14 +6481,6 @@ void App::knob_back(int64_t now)
 
 void App::page_back(int64_t now)
 {
-    if (top() == PageId::Settings && settings_.editing()) {
-        settings_act(settings_.event({Ev::KnobSelect, now}, now), now);
-        return;
-    }
-    if (EqPane* q = eq_pane(); q && q->editing()) {
-        q->confirm();
-        return;
-    }
     if (top() == PageId::Bt && bt_page_.back_key() != BtPage::Act::Back)
         return;
     if (top() == PageId::CompanionPair && pair_page_.back_key() != PairPage::Act::Back)
@@ -6254,6 +6654,7 @@ void App::mode_leave(int64_t now)
     guard_down_at_ = -1;
     if (kbd_.active())
         kbd_.close();
+    adjust_close(true, now);
     close_value_sheet(true, true, now);
     close_row_sheet(true, now);
     over_ = Over::None;
@@ -6310,6 +6711,7 @@ void App::event(const Event& e, int64_t now)
     }
     if (touch && !swipe_watched_)
         swipe_watch(e, now);
+    adjust_check(now);
     bt_scope_edge(now);
     usb_dac_edge(now);
 }
@@ -6344,14 +6746,8 @@ void App::vol_key(const Event& e, int64_t now)
 
 bool App::tab_tap(int up, int pivot, int64_t at, int64_t now)
 {
-    if (field_coarse()) {
-        row_coarse(up, now);
-        return true;
-    }
-    EqPane* q = phase_ == Phase::Page && over_ == Over::None ? eq_pane() : nullptr;
-    if (q && q->editing()) {
-        if (q->coarse(up, now))
-            eq_changed(now);
+    if (adjust_coarse()) {
+        adjust_step(adj_side_, up, true, now);
         return true;
     }
     if (!tab_context())
@@ -6393,7 +6789,7 @@ bool App::nav_event(Event& e, int64_t now)
         int v = e.kind == Ev::VolDown;
         if (!e.nav)
             return vol_tab_[v];
-        vol_tab_[v] = board::kHasNav && (tab_context() || field_coarse());
+        vol_tab_[v] = board::kHasNav && (tab_context() || adjust_coarse());
         vol_held_[v] = false;
         return vol_tab_[v];
     }
@@ -6456,6 +6852,10 @@ bool App::nav_event(Event& e, int64_t now)
         e.kind = Ev::KnobDouble;
         return false;
     case Ev::PlayHold:
+        if (over_ == Over::Adjust) {
+            adjust_typed(adj_side_, now);
+            return true;
+        }
         if (over_ == Over::Sheet && !over_moving_ && row_typed(menu_.focus())) {
             row_keyboard(menu_.focus(), now);
             return true;
@@ -6492,6 +6892,12 @@ bool App::nav_event(Event& e, int64_t now)
 void App::handle(Event e, int64_t now)
 {
     now_ = now;
+    if (over_ == Over::Adjust && adj_hud_.closing()) {
+        adj_ = Adj::None;
+        adj_hud_.drop();
+        over_ = Over::None;
+        full_redraw();
+    }
     if (board::kKeyMap == board::KeyMap::Icons && e.kind == Ev::PowerDouble)
         e.kind = Ev::Play;
     if (e.kind == Ev::PowerHoldShortEnd) {
@@ -6580,13 +6986,8 @@ void App::handle(Event e, int64_t now)
             undo_lyrics();
     }
     bool step = e.src == Src::Board && (e.kind == Ev::Prev || e.kind == Ev::Next);
-    EqPane* q = phase_ == Phase::Page && over_ == Over::None ? eq_pane() : nullptr;
-    if (step && q && q->coarse(e.kind == Ev::Next ? 1 : -1, now)) {
-        eq_changed(now);
-        return;
-    }
-    if (step && field_coarse()) {
-        row_coarse(e.kind == Ev::Next ? 1 : -1, now);
+    if (step && adjust_coarse()) {
+        adjust_step(adj_side_, e.kind == Ev::Next ? 1 : -1, true, now);
         return;
     }
     if (np_hold(e, now) || (step && pivot_key(e, now)) || phone_key(e))
@@ -7111,6 +7512,7 @@ void App::tick(int64_t now)
 {
     now_ = now;
     power_sync(now);
+    adjust_tick(now);
     if (!po_ && !po_queue_.empty() && !toast_.visible(now)) {
         SysEvent e = po_queue_.front();
         po_queue_.erase(po_queue_.begin());
@@ -7479,6 +7881,8 @@ int64_t App::wake_at() const
         take(hdr_hold_at_ + ms(tok::input_modeExitHoldMs));
     if (guard_down_at_ >= 0)
         take(guard_down_at_ + ms(tok::input_modeExitHoldMs));
+    if (adj_lp_at_ >= 0)
+        take(adj_lp_at_ + ms(tok::input_keyHoldMs));
     if (phase_ == Phase::Page && top() == PageId::Hub)
         take(hub_.scan_wake());
     if (phase_ == Phase::Page && top() == PageId::Settings && wall_)
@@ -7493,7 +7897,7 @@ int64_t App::wake_at() const
         take(kbd_.wake_at());
         take(toast_.wake_at(now_));
     }
-    if (phase_ == Phase::Np && (over_ == Over::None || (over_ == Over::Sheet && sheet_.lyrics)))
+    if (phase_ == Phase::Np && (over_ == Over::None || ((over_ == Over::Sheet || over_ == Over::Adjust) && sheet_.lyrics)))
         take(np_.wake_at(pos_seen_, pos_seen_at_, now_));
     if (phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np)
         take(toast_.wake_at(now_));
@@ -8019,6 +8423,7 @@ void App::screen_off(int64_t now)
     nav_rep_ = nav_rep_bit_ = 0;
     vol_tab_[0] = vol_tab_[1] = vol_held_[0] = vol_held_[1] = vol_guard_[0] = vol_guard_[1] = false;
     close_guard(now, false);
+    adjust_close(false, now);
     close_value_sheet(false, true, now);
     if (EqPane* q = sheet_.choice ? band_pane() : nullptr)
         q->keep_pick();
@@ -8095,6 +8500,9 @@ bool App::animating() const
         return over_dirty_ || vol_.moving(now_) || !vol_.visible(now_);
     if (over_ == Over::PullDown)
         return over_dirty_ || pull_.moving(now_) || !pull_.visible(now_);
+    if (over_ == Over::Adjust)
+        return over_dirty_ || adj_hud_.moving(now_) || !adj_hud_.visible(now_) || toast_.moving(now_) ||
+               toast_drawn_ != toast_.visible(now_) || (sheet_.lyrics && phase_ == Phase::Np && np_.animating(now_));
     if (over_ == Over::Keyboard && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_) || usb_pending_ ||
                                     storage_wanted() != storage_))
         return true;
@@ -8552,6 +8960,32 @@ void App::draw_overlay(int64_t now, Presenter& p)
         }
         return;
     }
+    if (over_ == Over::Adjust) {
+        if (!adj_hud_.visible(now)) {
+            adj_ = Adj::None;
+            adj_hud_.drop();
+            over_ = Over::None;
+            full_redraw();
+            frame(now, p);
+            return;
+        }
+        bool toast = toast_.moving(now) || toast_drawn_ != toast_.visible(now);
+        if (over_dirty_ || toast || adj_hud_.moving(now)) {
+            fonts_.begin_frame(-1);
+            p.begin_full();
+            adj_hud_.compose(fonts_, glyphs_, layer_[0].surface(), layer_[1].surface(), mask_of(layer_[1]), p.draw_target(),
+                             now);
+            toast_drawn_ = toast_.visible(now);
+            if (toast_drawn_) {
+                Canvas c(p.draw_target());
+                toast_.draw(c, fonts_, now);
+            }
+            fonts_.begin_frame(kGlyphCap);
+            p.present(kScreen);
+            over_dirty_ = false;
+        }
+        return;
+    }
     if (over_ == Over::Volume) {
         if (!vol_.visible(now)) {
             over_ = Over::None;
@@ -8727,6 +9161,7 @@ void App::close_card_overlays(int64_t now)
         kbd_.close();
         search_due_ = -1;
     }
+    adjust_close(false, now);
     close_value_sheet(false, true, now);
     if (EqPane* q = sheet_.choice ? band_pane() : nullptr)
         q->keep_pick();
@@ -8855,6 +9290,7 @@ void App::frame(int64_t now, Presenter& p)
             }
         }
         if (wanted) {
+            adjust_close(true, now);
             close_value_sheet(true, true, now);
             close_row_sheet(true, now);
             row_return_ = {};
@@ -8908,7 +9344,13 @@ void App::frame(int64_t now, Presenter& p)
             open_band_sheet(r.band, r.out, r.field, now);
         if (r.kind == 3 && r.track && lyrics_id() == r.track)
             open_lyrics_sheet(now);
+        if (r.adjust && over_ == Over::Sheet && rows_open()) {
+            row_accept(now);
+            if (row_field())
+                open_adjust(Adj::Field, now);
+        }
     }
+    adjust_check(now);
     if (!backup_ask_.empty() && over_ == Over::None && page_settled()) {
         backup_pick_ = std::move(backup_ask_);
         backup_ask_.clear();
@@ -10081,6 +10523,7 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
     if (off_)
         wake(now);
     last_input_ = now;
+    adjust_close(true, now);
     close_value_sheet(true, true, now);
     close_row_sheet(true, now);
     row_return_ = {};

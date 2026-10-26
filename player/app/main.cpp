@@ -1810,22 +1810,21 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 at += 1000;
                 if (m == "edit" || m == "tapstep") {
                     key(at + 100, Ev::KnobDouble);
-                    key(at + 220, Ev::KnobCcw);
-                    key(at + 340, Ev::KnobSelect);
-                    at += 340;
+                    key(at + 600, Ev::KnobCcw);
+                    key(at + 720, Ev::KnobSelect);
+                    at += 720;
                 }
                 if (m == "edit") {
                     key(at + 120, Ev::KnobCcw);
                     at += 120;
                 } else if (m == "tapstep") {
-                    acts.push_back({at + 120, [&app](int t) {
-                                        fx y = fx_div(fx_int(kPortraitH - px(tok::edge) - 5 * px(sz().settingsPitch) +
-                                                             px(sz().settingsPitch) / 2),
-                                                      tok::u);
-                                        app.event({Ev::TouchDown, t, fx_int(200), y}, t);
-                                        app.event({Ev::TouchUp, t + 50, fx_int(200), y}, t + 50);
+                    acts.push_back({at + 300, [&app](int t) {
+                                        fx x = 0, y = 0;
+                                        app.adjust().center(AdjustHud::Up0, x, y);
+                                        app.event({Ev::TouchDown, t, x, y}, t);
+                                        app.event({Ev::TouchUp, t + 50, x, y}, t + 50);
                                     }});
-                    at += 300;
+                    at += 500;
                 }
             }
         } else if (how == "type") {

@@ -254,23 +254,6 @@ bool EqPane::step_value(int delta, bool coarse, int64_t now)
     return true;
 }
 
-bool EqPane::coarse(int delta, int64_t now)
-{
-    if (!editing_)
-        return false;
-    step_value(delta, true, now);
-    return true;
-}
-
-bool EqPane::edit_tap(int64_t now)
-{
-    pos64 y = (pos64)(touch_y_ - tok::contentTop) + list_.offset();
-    if (touch_y_ >= tok::contentTop && y / list_.pitch() == list_.focus_row())
-        return step_value(touch_x_ < tok::canvasW / 2 ? -1 : 1, false, now);
-    confirm();
-    return false;
-}
-
 bool EqPane::value_row(ERow& r) const
 {
     int i = list_.focus_row();
@@ -682,23 +665,16 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
     switch (e.kind) {
     case Ev::KnobCw:
     case Ev::KnobCcw: {
-        int d = e.kind == Ev::KnobCw ? 1 : -1;
-        if (editing_)
-            return step_value(-d, false, now) ? Act::Changed : Act::None;
-        list_.move(d, now);
+        list_.move(e.kind == Ev::KnobCw ? 1 : -1, now);
         return Act::None;
     }
     case Ev::KnobSelect:
-        if (editing_) {
-            confirm();
-            return Act::None;
-        }
         return activate(now);
     case Ev::TouchDown:
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
-        touch_list_ = e.y >= tok::contentTop && !editing_;
+        touch_list_ = e.y >= tok::contentTop;
         if (touch_list_)
             list_.press(e.x, e.y, now);
         return Act::None;

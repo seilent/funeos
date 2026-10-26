@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <vector>
 
 #include "../core/fx.h"
 #include "../core/press.h"
@@ -45,6 +46,51 @@ private:
     Rect num_rect_;
     int drawn_a_ = -1;
     fx drawn_pop_ = -1;
+};
+
+class AdjustHud {
+public:
+    struct Col {
+        std::string num, label;
+        bool up = true, down = true;
+        bool operator==(const Col& o) const { return num == o.num && label == o.label && up == o.up && down == o.down; }
+    };
+    enum Hit { None = -1, Exit, Up0, Down0, Up1, Down1 };
+
+    void open(int64_t now, std::vector<Col> cols, const std::string& line1, const std::string& line2);
+    void set(int64_t now, std::vector<Col> cols, const std::string& line2);
+    void hide(int64_t now)
+    {
+        if (hide_at_ < 0)
+            hide_at_ = now;
+    }
+    void drop()
+    {
+        shown_ = false;
+        hide_at_ = -1;
+    }
+    bool shown() const { return shown_; }
+    bool closing() const { return hide_at_ >= 0; }
+    bool visible(int64_t now) const { return shown_ && (hide_at_ < 0 || now < hide_at_ + fade_ms()); }
+    bool moving(int64_t now) const;
+    int hit(fx x, fx y) const;
+    int number_at(fx x, fx y) const;
+    Rect number_rect(int i) const { return i >= 0 && i < 2 ? num_rect_[i] : Rect{}; }
+    void center(int h, fx& x, fx& y) const;
+    const std::vector<Col>& cols() const { return cols_; }
+    void invalidate() { dirty_ = true; }
+    void compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& layer, uint8_t* mask, const Surface& dst,
+                 int64_t now);
+
+private:
+    static int fade_ms();
+    fx opacity(int64_t now) const;
+    int col_x(int i) const;
+    bool shown_ = false, dirty_ = true;
+    std::vector<Col> cols_;
+    std::string line1_, line2_;
+    int64_t in_at_ = 0, hide_at_ = -1, pop_at_[2] = {-1, -1};
+    Rect num_rect_[2];
 };
 
 class Toast {

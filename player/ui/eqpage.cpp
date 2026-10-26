@@ -189,13 +189,6 @@ EqPage::Act EqPage::event(const Event& e, int64_t now)
                : a == EqPane::Act::Export ? Act::Export
                                           : Act::None;
     fx x = q.touch_x(), y = q.touch_y();
-    if (q.editing()) {
-        if (chrome().header_hit(x, y)) {
-            q.revert(now);
-            return Act::Changed;
-        }
-        return q.edit_tap(now) ? Act::Changed : Act::None;
-    }
     int pv = chrome().pivot_hit(x, y);
     if (pv >= 0) {
         if (pv == pivot_)

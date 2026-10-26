@@ -177,6 +177,8 @@ public:
     void confirm(int64_t now);
     void fit_bottom();
     bool cancel(int64_t now);
+    bool step_value(int delta, int64_t now);
+    bool set_balance(int b, int64_t now);
     RowKind row_kind(Key k) const;
     Values values(Key k) const;
     void set_index(Key k, int i);
@@ -239,9 +241,7 @@ private:
     void draw_motion(Canvas& c, int64_t now);
     void begin_edit(int64_t now, Key k = Key::None);
     void end_edit(bool revert, int64_t now);
-    Act apply_edit(int64_t now);
     Act activate(int64_t now);
-    bool step_value(int delta, int64_t now);
     std::vector<int> codes(Key k) const;
     int get(Key k, const Prefs& p) const;
     void put(Key k, Prefs& p, int v) const;

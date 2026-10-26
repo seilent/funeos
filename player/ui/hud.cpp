@@ -1,6 +1,7 @@
 #include "hud.h"
 
 #include <algorithm>
+#include <cctype>
 
 #include "../core/curves.h"
 #include "../gfx/compose.h"
@@ -26,6 +27,33 @@ void text(Canvas& c, Fonts& f, const Role& r, const std::string& s, int x64, int
     if (!c.clip().empty())
         f.draw(c, r.style(), s.c_str(), x64, base, kWhite, a, z);
     c.set_clip(keep);
+}
+
+std::string upper(std::string s)
+{
+    for (char& ch : s)
+        ch = (char)std::toupper((unsigned char)ch);
+    return s;
+}
+
+Rect number_into(Canvas& lc, Fonts& f, const TextStyle& ns, const std::string& num, int x64, int base, Rect old)
+{
+    if (!old.empty())
+        lc.ground(old, tok::color_black);
+    int w = (f.width64(ns, num.c_str()) + 63) >> 6, x0 = x64 >> 6;
+    Rect r = Rect{x0, base - f.ascent(ns.px), x0 + w + 1, base + f.descent(ns.px)}.intersect(kScreen);
+    lc.ground(r, tok::color_black);
+    f.draw(lc, ns, num.c_str(), x64, base, kWhite, 256);
+    return r;
+}
+
+void number_blit(const Surface& layer, uint8_t* mask, const Surface& dst, Rect r, fx s, int a)
+{
+    int cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2;
+    if constexpr (kPix16)
+        coverage_scaled(layer, (const uint8_t*)mask, dst, r, s, cx, cy, kWhite, a);
+    else
+        coverage_scaled(layer, dst, r, s, cx, cy, kWhite, a);
 }
 
 fx exp_out6_inverse(fx e)
@@ -98,12 +126,7 @@ void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
     if (num_dirty_) {
         Canvas lc(layer, mask);
         lc.set_clip(kScreen);
-        if (!num_rect_.empty())
-            lc.ground(num_rect_, tok::color_black);
-        int w = (f.width64(ns, num.c_str()) + 63) >> 6;
-        num_rect_ = Rect{px(tok::edge), base - f.ascent(ns.px), px(tok::edge) + w + 1, base + f.descent(ns.px)}.intersect(kScreen);
-        lc.ground(num_rect_, tok::color_black);
-        f.draw(lc, ns, num.c_str(), to64(tok::edge), base, kWhite, 256);
+        num_rect_ = number_into(lc, f, ns, num, to64(tok::edge), base, num_rect_);
         num_dirty_ = false;
     }
     scrim(page, dst, tok::color_black, mul_a(o, tok::scrim_overlay_alpha));
@@ -133,14 +156,145 @@ void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
     fx s = pop(now);
     drawn_a_ = alpha256(o);
     drawn_pop_ = s;
-    int ncx = (num_rect_.x0 + num_rect_.x1) / 2, ncy = (num_rect_.y0 + num_rect_.y1) / 2;
-    auto number = [&](const auto& l) {
-        if constexpr (kPix16)
-            coverage_scaled(l, (const uint8_t*)mask, dst, num_rect_, s, ncx, ncy, kWhite, lit);
-        else
-            coverage_scaled(l, dst, num_rect_, s, ncx, ncy, kWhite, lit);
-    };
-    number(layer);
+    number_blit(layer, mask, dst, num_rect_, s, lit);
+}
+
+int AdjustHud::fade_ms() { return ms(tok::motion_volumeFade); }
+
+void AdjustHud::open(int64_t now, std::vector<Col> cols, const std::string& line1, const std::string& line2)
+{
+    shown_ = true;
+    dirty_ = true;
+    hide_at_ = -1;
+    in_at_ = now;
+    pop_at_[0] = pop_at_[1] = -1;
+    num_rect_[0] = num_rect_[1] = Rect{};
+    cols_ = std::move(cols);
+    line1_ = line1;
+    line2_ = upper(line2);
+}
+
+void AdjustHud::set(int64_t now, std::vector<Col> cols, const std::string& line2)
+{
+    for (size_t i = 0; i < cols.size() && i < cols_.size() && i < 2; i++)
+        if (cols[i].num != cols_[i].num)
+            pop_at_[i] = now;
+    dirty_ = dirty_ || cols != cols_;
+    cols_ = std::move(cols);
+    line2_ = upper(line2);
+}
+
+fx AdjustHud::opacity(int64_t now) const
+{
+    if (!shown_)
+        return 0;
+    if (hide_at_ >= 0)
+        return kOne - curve(Curve::Decel, progress(now - hide_at_, fade_ms()));
+    return progress(now - in_at_, ms(tok::motion_volumeShow));
+}
+
+bool AdjustHud::moving(int64_t now) const
+{
+    if (!shown_)
+        return false;
+    if (hide_at_ >= 0)
+        return now < hide_at_ + fade_ms();
+    return now < in_at_ + ms(tok::motion_volumeShow) || (pop_at_[0] >= 0 && now < pop_at_[0] + ms(tok::motion_volumePop)) ||
+           (pop_at_[1] >= 0 && now < pop_at_[1] + ms(tok::motion_volumePop));
+}
+
+int AdjustHud::col_x(int i) const
+{
+    if (cols_.size() < 2)
+        return kPortraitW / 2;
+    return i == 0 ? px(tok::edge + tok::adjustColumn) : px(tok::canvasW - tok::edge - tok::adjustColumn);
+}
+
+int AdjustHud::hit(fx x, fx y) const
+{
+    int hx = px(x), hy = px(y), e = px(tok::adjustExit), r = px(tok::overlayRing) / 2;
+    if (hx < e && hy < e)
+        return Exit;
+    for (int i = 0; i < (int)cols_.size() && i < 2; i++) {
+        int cx = col_x(i);
+        if (hx < cx - r || hx >= cx + r)
+            continue;
+        int py = px(tok::overlayPlusY), my = px(tok::overlayMinusY);
+        if (hy >= py - r && hy < py + r)
+            return cols_[(size_t)i].up ? Up0 + 2 * i : None;
+        if (hy >= my - r && hy < my + r)
+            return cols_[(size_t)i].down ? Down0 + 2 * i : None;
+    }
+    return None;
+}
+
+void AdjustHud::center(int h, fx& x, fx& y) const
+{
+    if (h == Exit) {
+        x = y = tok::adjustExit / 2;
+        return;
+    }
+    int i = (h - Up0) / 2;
+    x = cols_.size() < 2 ? tok::canvasW / 2 : i == 0 ? tok::edge + tok::adjustColumn : tok::canvasW - tok::edge - tok::adjustColumn;
+    y = (h - Up0) % 2 ? tok::overlayMinusY : tok::overlayPlusY;
+}
+
+int AdjustHud::number_at(fx x, fx y) const
+{
+    int hx = px(x), hy = px(y);
+    for (int i = 0; i < (int)cols_.size() && i < 2; i++) {
+        const Rect& r = num_rect_[i];
+        if (hx >= r.x0 && hx < r.x1 && hy >= r.y0 && hy < r.y1)
+            return i;
+    }
+    return -1;
+}
+
+void AdjustHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& layer, uint8_t* mask,
+                        const Surface& dst, int64_t now)
+{
+    fx o = opacity(now);
+    TextStyle ns = role::overlayNumber.style(), ls = role::overlayLabel.style();
+    int base = px(tok::overlayRingY) + fx_round(fx_mul(fx_int(ns.px), tok::adjustNumberDrop));
+    int n = std::min<int>((int)cols_.size(), 2);
+    if (dirty_) {
+        Canvas lc(layer, mask);
+        lc.set_clip(kScreen);
+        for (int i = 0; i < n; i++) {
+            const std::string& num = cols_[(size_t)i].num;
+            int w64 = f.width64(ns, num.c_str());
+            int x64 = n < 2 ? to64(tok::edge) : col_x(i) * 64 - w64 / 2;
+            num_rect_[i] = number_into(lc, f, ns, num, x64, base, num_rect_[i]);
+        }
+        dirty_ = false;
+    }
+    scrim(page, dst, tok::color_black, mul_a(o, tok::scrim_overlay_alpha));
+    Canvas c(dst);
+    c.set_clip(kScreen);
+    int lit = mul_a(o, tok::overlayLit), dim = mul_a(o, tok::overlayDim);
+    int gpx = px(tok::overlayGlyph);
+    text(c, f, role::overlayLabel, "exit", to64(tok::edge), px(tok::edge) + f.ascent(ls.px), lit, kScreen);
+    int ltop = px(tok::overlayMinusY + tok::overlayGlyph / 2);
+    for (int i = 0; i < n; i++) {
+        const Col& col = cols_[(size_t)i];
+        int cx = col_x(i);
+        draw_centered(c, g.glyph("plus", gpx), cx, px(tok::overlayPlusY), kWhite, col.up ? lit : dim);
+        draw_centered(c, g.glyph("minus", gpx), cx, px(tok::overlayMinusY), kWhite, col.down ? lit : dim);
+        int lw = f.width64(ls, col.label.c_str());
+        text(c, f, role::overlayLabel, col.label, cx * 64 - lw / 2, ltop + f.ascent(ls.px), dim, kScreen);
+    }
+    TextStyle ts = role::toastTitle.style();
+    int tb = px(tok::overlayTitleBottom) - f.descent(ts.px);
+    Rect clip{px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH};
+    text(c, f, role::toastTitle, line2_, to64(tok::edge), tb, mul_a(fx_mul(o, tok::overlayDim), role::toastTitle.alpha), clip);
+    text(c, f, role::toastArtist, line1_, to64(tok::edge), tb - px(tok::overlayTextPitch),
+         mul_a(fx_mul(o, tok::overlayDim), role::toastArtist.alpha), clip);
+    for (int i = 0; i < n; i++) {
+        fx s = pop_at_[i] < 0 ? kOne
+                              : fx_lerp(tok::motion_toggleScale, kOne,
+                                        curve(Curve::BezierPop, progress(now - pop_at_[i], ms(tok::motion_volumePop))));
+        number_blit(layer, mask, dst, num_rect_[i], s, lit);
+    }
 }
 
 void Toast::show(int64_t now, const std::string& artist, const std::string& title, bool track)

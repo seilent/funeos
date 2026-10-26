@@ -399,13 +399,6 @@ UsbDacPage::Act UsbDacPage::eq_event(const Event& e, int64_t now)
                : a == EqPane::Act::Export    ? Act::EqExport
                                              : Act::None;
     fx x = eq_.touch_x(), y = eq_.touch_y();
-    if (eq_.editing()) {
-        if (chrome_.header_hit(x, y)) {
-            eq_.revert(now);
-            return Act::EqChanged;
-        }
-        return eq_.edit_tap(now) ? Act::EqChanged : Act::None;
-    }
     if (chrome_.header_hit(x, y))
         return Act::Back;
     int pv = chrome_.pivot_hit(x, y);

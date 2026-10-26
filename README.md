@@ -101,7 +101,7 @@ TempoTec V1 and Hidizs AP80:
 | Previous / next | Move focus. Previous or next track on now playing |
 | Previous / next hold | Keep moving focus. As above on now playing |
 | Play | Select. Play/pause on now playing |
-| Play double press | Back. Closes menus, lyrics mode and now playing, ends a settings or EQ edit. Shuffles the library on home with music focused |
+| Play double press | Back. Closes menus, lyrics mode and now playing, restores a value being adjusted. Shuffles the library on home with music focused |
 | Play hold | Menu for the focused row. Quickplay on home. Repeat on now playing |
 | Volume up / down | Previous or next pivot on pages with pivots, hold for the volume overlay. Volume elsewhere |
 | Power | Screen off and on |
@@ -135,6 +135,7 @@ Touch, on every device:
 | Long press on the title on now playing | Track info: album, genre, year, format, rate, bit depth, channels, bitrate, duration, size, path |
 | Long press on the now playing backdrop | Block image, wrong artist, pick image (phone app linked) |
 | Tap in lyrics mode | Lyrics offset |
+| Plus or minus on a value | Step it. Exit keeps it, long press on the number to type it |
 | Page title tap | Back. Up one folder in folders |
 | Track toast tap | Now playing |
 

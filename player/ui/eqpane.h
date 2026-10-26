@@ -32,8 +32,7 @@ public:
     void confirm();
     bool cancel(int64_t now);
     void revert(int64_t now);
-    bool coarse(int delta, int64_t now);
-    bool edit_tap(int64_t now);
+    bool step_value(int delta, bool coarse, int64_t now);
     bool value_row(ERow& r) const;
     bool value_of(const ERow& r, int& value) const;
     bool apply(const ERow& r, int value, int64_t now);
@@ -91,7 +90,6 @@ private:
     };
 
     void build(int64_t now, uint64_t focus = 0);
-    bool step_value(int delta, bool coarse, int64_t now);
     void begin_edit();
     Act activate(int64_t now);
     bool resize(bool add, int64_t now);

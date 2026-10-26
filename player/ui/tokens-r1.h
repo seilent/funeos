@@ -645,8 +645,11 @@ inline constexpr Token kTokens[] = {
     {"homeWatermarkGap", "36", "u", 2359296},
     {"navH", "36", "u", 2359296},
     {"navGlyph", "16", "u", 1048576},
+    {"adjustExit", "54", "u", 3538944},
+    {"adjustColumn", "47", "u", 3080192},
+    {"adjustNumberDrop", "0.35", "ratio", 22938},
 };
-inline constexpr int kTokenCount = 634;
+inline constexpr int kTokenCount = 637;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -1282,5 +1285,8 @@ inline constexpr int32_t gesture_bottom = (int32_t)kTokens[630].num;
 inline constexpr int32_t homeWatermarkGap = (int32_t)kTokens[631].num;
 inline constexpr int32_t navH = (int32_t)kTokens[632].num;
 inline constexpr int32_t navGlyph = (int32_t)kTokens[633].num;
+inline constexpr int32_t adjustExit = (int32_t)kTokens[634].num;
+inline constexpr int32_t adjustColumn = (int32_t)kTokens[635].num;
+inline constexpr int32_t adjustNumberDrop = (int32_t)kTokens[636].num;
 
 }

@@ -26,7 +26,6 @@ public:
     void confirm();
     bool cancel(int64_t now);
     Act event(const Event& e, int64_t now);
-    bool coarse(int delta, int64_t now) { return eq_pane().coarse(delta, now); }
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
     Rect update(Canvas& c, int64_t now);
     bool step(int64_t now) { return pane().step(now); }

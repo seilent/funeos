@@ -474,6 +474,22 @@ std::string eq_range_text(EqField f, bool preamp)
     return num(lo, 1) + " to " + (hi > 0 ? "+" : "") + num(hi, 1) + " db";
 }
 
+bool eq_at_end(EqField f, bool preamp, int value, int dir)
+{
+    int lo = 0, hi = 0;
+    if (f == EqField::Freq) {
+        lo = eq_grid_milli_hz(0);
+        hi = eq_grid_milli_hz(kEqGrid - 1);
+    } else if (f == EqField::Q) {
+        lo = kQMin;
+        hi = kQMax;
+    } else {
+        lo = preamp ? kPreampMin : kGainMin;
+        hi = preamp ? kPreampMax : kGainMax;
+    }
+    return dir > 0 ? value >= hi : value <= lo;
+}
+
 std::string eq_gain_text(int gain10, bool plus) { return (plus && gain10 > 0 ? "+" : "") + fixed_text(gain10, 1) + " db"; }
 
 std::string eq_q_text(int q100) { return fixed_text(q100, 2); }

@@ -1198,27 +1198,19 @@ std::vector<SettingsPage::Shown> SettingsPage::shown() const
     return out;
 }
 
-bool SettingsPage::step_value(int d, int64_t now)
+bool SettingsPage::step_value(int d, int64_t now) { return set_balance(prefs_.balance + d, now); }
+
+bool SettingsPage::set_balance(int b, int64_t now)
 {
-    Prefs p = prefs_;
-    switch (edit_key_) {
-    case Key::Balance:
-        p.balance = std::clamp(p.balance + d, -balance_limit(), balance_limit());
-        break;
-    default:
+    if (!editing_ || edit_key_ != Key::Balance)
         return false;
-    }
+    Prefs p = prefs_;
+    p.balance = std::clamp(b, -balance_limit(), balance_limit());
     if (p == prefs_)
         return false;
     prefs_ = p;
     build(now);
     return true;
-}
-
-SettingsPage::Act SettingsPage::apply_edit(int64_t now)
-{
-    end_edit(false, now);
-    return Act::None;
 }
 
 std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
@@ -1413,14 +1405,11 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
     switch (e.kind) {
     case Ev::KnobCw:
     case Ev::KnobCcw: {
-        int d = e.kind == Ev::KnobCw ? 1 : -1;
-        if (editing_)
-            return step_value(-d, now) ? Act::Changed : Act::None;
-        move(d, now);
+        move(e.kind == Ev::KnobCw ? 1 : -1, now);
         return Act::None;
     }
     case Ev::KnobSelect:
-        return editing_ ? apply_edit(now) : activate(now);
+        return activate(now);
     case Ev::TouchDown:
         scroll_.stop();
         down_ = true;
@@ -1474,11 +1463,6 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
             else if (pv >= 0)
                 switch_pivot(pv, now);
             return live ? Act::Changed : Act::None;
-        }
-        if (editing_) {
-            if (down_row_ == focus_)
-                return step_value(down_x_ < tok::canvasW / 2 ? -1 : 1, now) ? Act::Changed : Act::None;
-            return apply_edit(now);
         }
         if (!focusable(down_row_))
             return Act::None;

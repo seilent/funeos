@@ -4058,6 +4058,539 @@ t_logo_wp_late() {
     finish logo_wp_late
 }
 
+kflash=$repo/player/dev/ap80-kflash.sh
+kstock=$work/stock/iso/UIMAGE.BIN
+
+kflash_iso() {
+    python3 - "$@" <<'EOF'
+import hashlib, struct, sys
+out, kernel, ubi = sys.argv[1:4]
+k = open(kernel, "rb").read()
+u = open(ubi, "rb").read()
+md5 = lambda b: hashlib.md5(b).hexdigest()
+upd = ("\n\nkernel={\n        name=kernel\n        file_path=autoupdate/uimage.bin\n        md5=%s\n}\n\n"
+       "rootfs={\n        name=rootfs\n        full_upgrade=yes\n        file_path=autoupdate/system.ubi\n"
+       "        md5=%s\n}\n" % (sys.argv[4] if len(sys.argv) > 4 else md5(k), md5(u))).encode()
+files = [(b"SYSTEM.UBI;1", u), (b"UIMAGE.BIN;1", k), (b"UPDATE.TXT;1", upd)]
+lba = 19
+recs = []
+data = b""
+for name, d in files:
+    recs.append((name, lba, len(d)))
+    blob = d + b"\0" * (-len(d) % 2048)
+    data += blob
+    lba += len(blob) // 2048
+def rec2(name, lba, size, flags):
+    n = len(name)
+    b = bytearray(33 + n + (n + 1) % 2)
+    b[0] = len(b)
+    b[2:6] = struct.pack("<I", lba)
+    b[6:10] = struct.pack(">I", lba)
+    b[10:14] = struct.pack("<I", size)
+    b[14:18] = struct.pack(">I", size)
+    b[25] = flags
+    b[28:30] = struct.pack("<H", 1)
+    b[32] = n
+    b[33:33 + n] = name
+    return bytes(b)
+root = rec2(b"\0", 18, 2048, 2) + rec2(b"\1", 18, 2048, 2) + b"".join(rec2(n, l, s, 0) for n, l, s in recs)
+root += b"\0" * (2048 - len(root))
+pvd = bytearray(2048)
+pvd[0] = 1
+pvd[1:6] = b"CD001"
+pvd[6] = 1
+pvd[156:156 + 34] = rec2(b"\0", 18, 2048, 2)
+term = bytearray(2048)
+term[0] = 255
+term[1:6] = b"CD001"
+term[6] = 1
+open(out, "wb").write(b"\0" * 32768 + bytes(pvd) + bytes(term) + root + data)
+EOF
+}
+
+kflash_root() {
+    root=$base/$1
+    rm -rf "$root"
+    fails=()
+    mkdir -p "$root"/{tmp/funeos-devlock,dev,proc/jz/reset,sys/class/power_supply/usb,sys/class/power_supply/ac,usr/sbin,usr/bin} \
+        "$root"/{sbin,data/funeos/dev,mnt/sd_0,ev,fakebin,etc/init.d,sys/devices/platform/jz-sfc.0,sys/bus/platform/devices}
+    echo 1 > "$root/sys/class/power_supply/usb/online"
+    echo 0 > "$root/sys/class/power_supply/ac/online"
+    echo "100.00 50.00" > "$root/proc/uptime"
+    echo "console=ttyS2,115200n8 bt_mac=021122334455 wifi_mac=xxxxxxxxxxxx rw" > "$root/proc/cmdline"
+    echo "/dev/mmcblk0p1 $root/mnt/sd_0 exfat rw 0 0" > "$root/proc/mounts"
+    printf '%s\n' 'dev:    size   erasesize  name' 'mtd0: 00080000 00020000 "uboot"' 'mtd1: 00280000 00020000 "logo"' \
+        'mtd2: 00600000 00020000 "kernel"' 'mtd3: 00700000 00020000 "recovery"' 'mtd4: 04000000 00020000 "rootfs"' \
+        'mtd5: 03000000 00020000 "data"' > "$root/proc/mtd"
+    head -c 524288 /dev/urandom > "$root/dev/mtd0"
+    head -c 2621440 /dev/urandom > "$root/dev/mtd1"
+    printf 021122334455021122334455 | dd of="$root/dev/mtd1" bs=1 seek=2359296 conv=notrunc status=none
+    head -c 6291456 /dev/zero | tr '\0' '\377' > "$root/dev/mtd2"
+    dd if="$kstock" of="$root/dev/mtd2" conv=notrunc status=none
+    head -c 7340032 /dev/urandom > "$root/dev/mtd3"
+    : > "$root/dev/mtd4"
+    : > "$root/dev/mtd5"
+    head -c 300000 /dev/urandom > "$root/ev/system.ubi"
+    kflash_iso "$root/mnt/sd_0/ap80.upt" "$kstock" "$root/ev/system.ubi"
+    head -c 1500000 /dev/urandom > "$root/ev/new.img"
+    printf '\047\005\031\126' | dd of="$root/ev/new.img" conv=notrunc status=none
+    kmd5=$(md5sum < "$root/ev/new.img" | cut -d ' ' -f 1)
+    echo '{"index":3,"position":1000,"volume":80}' > "$root/data/funeos/state.json"
+    echo protected > "$root/sys/devices/platform/jz-sfc.0/sfc_write_protect"
+    ln -s ../../../devices/platform/jz-sfc.0 "$root/sys/bus/platform/devices/jz-sfc.0"
+    wpf=$root/sys/devices/platform/jz-sfc.0/sfc_write_protect
+    printf 'ECC failed: 0\nECC corrected: 0\nNumber of bad blocks: 0\nNumber of bbt blocks: 0\n' > "$root/ev/nanddump.out"
+    cat > "$root/usr/sbin/nanddump" <<'EOF'
+#!/bin/bash
+r=$(readlink -f "$0")
+r=${r%/usr/sbin/nanddump}
+echo "$*" >> "$r/ev/nanddump"
+[[ -e $r/ev/mtd.swap ]] && sed -i 's/"kernel"/"kernelx"/; s/"rootfs"/"kernel"/' "$r/proc/mtd"
+cat "$r/ev/nanddump.out" >&2
+EOF
+    cat > "$root/usr/sbin/flash_erase" <<'EOF'
+#!/bin/bash
+r=$(readlink -f "$0")
+r=${r%/usr/sbin/flash_erase}
+echo "$*" >> "$r/ev/erase"
+if [[ -e $r/ev/erase.hold ]]; then
+    for i in $(seq 200); do
+        [[ -e $r/ev/erase.go ]] && break
+        sleep 0.1
+    done
+fi
+if [[ $(< "$r/sys/devices/platform/jz-sfc.0/sfc_write_protect") != 0 ]]; then
+    echo "flash_erase: error!: $1: MTD Erase failure"
+    exit 1
+fi
+size=$(wc -c < "$1")
+head -c "$size" /dev/zero | tr '\0' '\377' > "$1"
+exit 0
+EOF
+    cat > "$root/usr/sbin/nandwrite" <<'EOF'
+#!/bin/bash
+r=$(readlink -f "$0")
+r=${r%/usr/sbin/nandwrite}
+echo "$*" >> "$r/ev/write"
+n=$(wc -l < "$r/ev/write")
+if [[ $(< "$r/sys/devices/platform/jz-sfc.0/sfc_write_protect") != 0 ]]; then
+    echo "nandwrite: error: write failure"
+    exit 1
+fi
+dd if="$3" of="$2" conv=notrunc status=none
+if [[ $(sed -n "${n}p" "$r/ev/write.plan" 2> /dev/null) == corrupt ]]; then
+    printf X | dd of="$2" bs=1 seek=1000 conv=notrunc status=none
+elif [[ $(sed -n "${n}p" "$r/ev/write.plan" 2> /dev/null) == fail ]]; then
+    printf X | dd of="$2" bs=1 seek=1000 conv=notrunc status=none
+    echo "nandwrite: error: write failure"
+    exit 1
+fi
+exit 0
+EOF
+    cat > "$root/usr/bin/funeos.sh" <<'EOF'
+#!/bin/bash
+r=$(readlink -f "$0")
+r=${r%/usr/bin/funeos.sh}
+echo "$*" >> "$r/ev/funeos.sh"
+[[ -e $r/ev/player.pid && ! -e $r/ev/player.stays ]] && kill "$(cat "$r/ev/player.pid")"
+exit 0
+EOF
+    fake_reboot > "$root/sbin/reboot"
+    cat > "$root/fakebin/cat" <<'EOF'
+#!/bin/bash
+if [[ $# == 1 && $1 == */sfc_write_protect ]]; then
+    v=$(< "$1")
+    if [[ $v == 1 && -e ${1%/sys/*}/ev/wp.stuck ]]; then
+        echo unprotected
+    elif [[ $v == 1 || $v == protected ]]; then
+        echo protected
+    else
+        echo unprotected
+    fi
+    exit 0
+fi
+exec "$FUNEOS_TEST_BUSYBOX" cat "$@"
+EOF
+    chmod 755 "$root/usr/sbin/nanddump" "$root/usr/sbin/flash_erase" "$root/usr/sbin/nandwrite" "$root/usr/bin/funeos.sh" \
+        "$root/sbin/reboot" "$root/fakebin/cat"
+    m0=$(md5sum < "$root/dev/mtd0")
+    m1=$(md5sum < "$root/dev/mtd1")
+    m2=$(md5sum < "$root/dev/mtd2")
+    m3=$(md5sum < "$root/dev/mtd3")
+}
+
+kflash_run() {
+    env -i HOME=/ FUNEOS_ROOT="$root" FUNEOS_TEST_BUSYBOX="$bbdir/busybox" PATH="$root/fakebin:$bbdir" \
+        "$bbdir/busybox" sh "$kflash" "${1-$root/ev/new.img}" "${2-$kmd5}" > "$root/ev/out" 2>&1
+    krc=$?
+}
+
+kflash_bg() {
+    (env -i HOME=/ FUNEOS_ROOT="$root" FUNEOS_TEST_BUSYBOX="$bbdir/busybox" PATH="$root/fakebin:$bbdir" \
+        "$bbdir/busybox" sh "$kflash" "$root/ev/new.img" "$kmd5" > "$root/ev/out" 2>&1; echo $? > "$root/ev/rc") &
+}
+
+ksaid() { grep -qF "ap80-kflash: $1" "$root/dev/kmsg" 2> /dev/null; }
+kstill() {
+    expect "mtd0 unchanged" eq "$(md5sum < "$root/dev/mtd0")" "$m0"
+    expect "mtd1 unchanged" eq "$(md5sum < "$root/dev/mtd1")" "$m1"
+    expect "mtd3 unchanged" eq "$(md5sum < "$root/dev/mtd3")" "$m3"
+    expect "write protect on" eq "$(< "$wpf")" "${1:-protected}"
+}
+k310() { [[ $(head -c "$(stat -c %s "$kstock")" "$root/dev/mtd2" | md5sum) == "$(md5sum < "$kstock")" ]]; }
+knew() { [[ $(head -c 1500000 "$root/dev/mtd2" | md5sum | cut -d ' ' -f 1) == "$kmd5" ]]; }
+
+krefused() {
+    expect "exit 1" eq "$krc" 1
+    expect "kmsg: refused: $1" ksaid "refused: $1"
+    expect "no erase" test ! -e "$root/ev/erase"
+    expect "no write" test ! -e "$root/ev/write"
+    expect "mtd2 unchanged" eq "$(md5sum < "$root/dev/mtd2")" "$m2"
+    if [[ -e $root/ev/funeos.sh ]]; then
+        expect "funeOS restarted after the refusal" eq "$(cat "$root/ev/funeos.sh")" "$(printf 'stop\nrestart')"
+    fi
+    kstill
+}
+
+kflash_touch() {
+    sed -i "s|^dd if=\"\$3\" of=\"\$2\" conv=notrunc status=none\$|&\n[[ \$n == 1 ]] \&\& printf X \| dd of=\"\$r/dev/$1\" bs=1 seek=$2 conv=notrunc status=none|" \
+        "$root/usr/sbin/nandwrite"
+}
+
+kflash_restored() {
+    expect "exit 1" eq "$krc" 1
+    expect "kmsg: $1" ksaid "failed: $1; the 3.10 kernel is back in mtd2"
+    expect "the 3.10 kernel back in mtd2" k310
+    expect "no reboot" test ! -e "$root/ev/reboot"
+    expect "funeOS left stopped" eq "$(cat "$root/ev/funeos.sh")" stop
+}
+
+t_kflash_ok() {
+    kflash_root kflash_ok
+    kflash_run
+    expect "exit 0" eq "$krc" 0
+    expect "kmsg ok" ksaid "ok: mtd2 holds $kmd5"
+    expect "funeOS stopped first" eq "$(cat "$root/ev/funeos.sh")" stop
+    expect "one erase of the kernel partition" eq "$(cat "$root/ev/erase")" "$root/dev/mtd2 0 0"
+    expect "one nandwrite -p" eq "$(cat "$root/ev/write")" "-p $root/dev/mtd2 $root/ev/new.img"
+    expect "the new kernel in mtd2" knew
+    expect "the dump holds the 3.10 kernel" eq "$(head -c "$(stat -c %s "$kstock")" "$root/data/funeos/dev/k310.dump" | md5sum)" "$(md5sum < "$kstock")"
+    expect "dump is 4 MiB" eq "$(stat -c %s "$root/data/funeos/dev/k310.dump")" 4194304
+    expect "volume 0" grep -q '"volume":0' "$root/data/funeos/state.json"
+    expect "no reboot" test ! -e "$root/ev/reboot"
+    expect "tmp cleaned" eq "$(ls "$root/tmp")" funeos-devlock
+    kstill 1
+    finish kflash_ok
+}
+
+t_kflash_nolock() {
+    kflash_root kflash_nolock
+    rmdir "$root/tmp/funeos-devlock"
+    kflash_run
+    krefused "no device lock"
+    expect "funeOS left running" test ! -e "$root/ev/funeos.sh"
+    finish kflash_nolock
+}
+
+t_kflash_nocable() {
+    kflash_root kflash_nocable
+    echo 0 > "$root/sys/class/power_supply/usb/online"
+    kflash_run
+    krefused "no cable"
+    expect "funeOS left running" test ! -e "$root/ev/funeos.sh"
+    finish kflash_nocable
+}
+
+t_kflash_ac() {
+    kflash_root kflash_ac
+    echo 0 > "$root/sys/class/power_supply/usb/online"
+    echo 1 > "$root/sys/class/power_supply/ac/online"
+    kflash_run
+    expect "exit 0 on ac" eq "$krc" 0
+    expect "new kernel" knew
+    finish kflash_ac
+}
+
+t_kflash_player() {
+    kflash_root kflash_player
+    : > "$root/ev/player.stays"
+    (exec -a "$root/usr/bin/funeos" sleep 60) &
+    echo $! > "$root/ev/player.pid"
+    kflash_run
+    kill "$(cat "$root/ev/player.pid")" 2> /dev/null
+    krefused "funeOS or its launcher still runs"
+    finish kflash_player
+}
+
+t_kflash_player_stops() {
+    kflash_root kflash_player_stops
+    (exec -a "$root/usr/bin/funeos" sleep 60) &
+    echo $! > "$root/ev/player.pid"
+    kflash_run
+    expect "exit 0 once funeOS stopped" eq "$krc" 0
+    expect "new kernel" knew
+    finish kflash_player_stops
+}
+
+t_kflash_s36() {
+    local p
+    kflash_root kflash_s36
+    echo 'sleep 60' > "$root/etc/init.d/S36_funeos_logo"
+    (exec -a sh bash "$root/etc/init.d/S36_funeos_logo" write) &
+    p=$!
+    kflash_run
+    kill "$p" 2> /dev/null
+    krefused "S36_funeos_logo write still runs"
+    finish kflash_s36
+}
+
+t_kflash_two_kernels() {
+    kflash_root kflash_two_kernels
+    echo 'mtd6: 00600000 00020000 "kernel"' >> "$root/proc/mtd"
+    kflash_run
+    krefused "not exactly one kernel row"
+    finish kflash_two_kernels
+}
+
+t_kflash_kernel_size() {
+    kflash_root kflash_kernel_size
+    sed -i 's/^mtd2: 00600000/mtd2: 00400000/' "$root/proc/mtd"
+    kflash_run
+    krefused "not exactly one kernel row"
+    finish kflash_kernel_size
+}
+
+t_kflash_bad() {
+    kflash_root kflash_bad
+    sed -i 's/^Number of bad blocks: 0$/Number of bad blocks: 1/' "$root/ev/nanddump.out"
+    kflash_run
+    krefused "1 bad blocks in mtd2"
+    finish kflash_bad
+}
+
+t_kflash_noecc() {
+    kflash_root kflash_noecc
+    echo "No ECC status information available" > "$root/ev/nanddump.out"
+    kflash_run
+    krefused "no bad block count for mtd2"
+    finish kflash_noecc
+}
+
+t_kflash_nocard() {
+    kflash_root kflash_nocard
+    : > "$root/proc/mounts"
+    kflash_run
+    krefused "card check"
+    expect "kmsg: card not mounted" ksaid "card not mounted"
+    finish kflash_nocard
+}
+
+t_kflash_card_44() {
+    kflash_root kflash_card_44
+    kflash_iso "$root/mnt/sd_0/ap80.upt" "$root/ev/new.img" "$root/ev/system.ubi"
+    kflash_run
+    krefused "card check"
+    expect "kmsg: not the 3.10 kernel" ksaid "UPDATE.TXT kernel md5 '$kmd5' is not the 3.10 kernel"
+    finish kflash_card_44
+}
+
+t_kflash_card_kernel() {
+    kflash_root kflash_card_kernel
+    kflash_iso "$root/mnt/sd_0/ap80.upt" "$root/ev/new.img" "$root/ev/system.ubi" "$(md5sum < "$kstock" | cut -d ' ' -f 1)"
+    kflash_run
+    krefused "card check"
+    expect "kmsg: UIMAGE.BIN differs" ksaid "UIMAGE.BIN md5 differs from UPDATE.TXT"
+    finish kflash_card_kernel
+}
+
+t_kflash_card_rootfs() {
+    kflash_root kflash_card_rootfs
+    printf X | dd of="$root/mnt/sd_0/ap80.upt" bs=1 seek=$((19 * 2048 + 100)) conv=notrunc status=none
+    kflash_run
+    krefused "card check"
+    expect "kmsg: SYSTEM.UBI differs" ksaid "SYSTEM.UBI md5 differs from UPDATE.TXT"
+    finish kflash_card_rootfs
+}
+
+t_kflash_card_noiso() {
+    kflash_root kflash_card_noiso
+    head -c 100000 /dev/urandom > "$root/mnt/sd_0/ap80.upt"
+    kflash_run
+    krefused "card check"
+    finish kflash_card_noiso
+}
+
+t_kflash_big() {
+    kflash_root kflash_big
+    head -c 4194305 /dev/zero > "$root/ev/big.img"
+    kflash_run "$root/ev/big.img" "$(md5sum < "$root/ev/big.img" | cut -d ' ' -f 1)"
+    krefused "image is 4194305 bytes"
+    finish kflash_big
+}
+
+t_kflash_md5() {
+    kflash_root kflash_md5
+    kflash_run "$root/ev/new.img" 00000000000000000000000000000000
+    krefused "image md5 is not"
+    finish kflash_md5
+}
+
+t_kflash_magic() {
+    kflash_root kflash_magic
+    printf '\0\0\0\0' | dd of="$root/ev/new.img" conv=notrunc status=none
+    kflash_run "$root/ev/new.img" "$(md5sum < "$root/ev/new.img" | cut -d ' ' -f 1)"
+    krefused "image has no uImage magic"
+    finish kflash_magic
+}
+
+t_kflash_not310() {
+    kflash_root kflash_not310
+    printf X | dd of="$root/dev/mtd2" bs=1 seek=500 conv=notrunc status=none
+    m2=$(md5sum < "$root/dev/mtd2")
+    kflash_run
+    krefused "mtd2 does not hold the card's 3.10 kernel"
+    finish kflash_not310
+}
+
+t_kflash_mac() {
+    kflash_root kflash_mac
+    sed -i 's/bt_mac=021122334455/bt_mac=021122334456/' "$root/proc/cmdline"
+    kflash_run
+    krefused "block 18 of mtd1 does not hold bt_mac"
+    finish kflash_mac
+}
+
+t_kflash_wp_unprotected() {
+    kflash_root kflash_wp_unprotected
+    echo 0 > "$wpf"
+    kflash_run
+    expect "exit 1" eq "$krc" 1
+    expect "kmsg" ksaid "refused: sfc_write_protect does not read protected"
+    expect "no erase" test ! -e "$root/ev/erase"
+    expect "left as found" eq "$(< "$wpf")" 0
+    finish kflash_wp_unprotected
+}
+
+t_kflash_erase_fail() {
+    kflash_root kflash_erase_fail
+    sed -i 's/^head -c "\$size"/echo "flash_erase: Skipping bad block at 0x00020000"; head -c "$size"/' "$root/usr/sbin/flash_erase"
+    kflash_run
+    expect "exit 1" eq "$krc" 1
+    expect "kmsg: restore" ksaid "failed: erase of mtd2, restoring the 3.10 kernel"
+    expect "the restore erase fails too, recovery reboot" eq "$(cat "$root/ev/reboot")" recovery
+    finish kflash_erase_fail
+}
+
+t_kflash_write_fail() {
+    kflash_root kflash_write_fail
+    echo fail > "$root/ev/write.plan"
+    kflash_run
+    expect "exit 1" eq "$krc" 1
+    expect "kmsg: restored" ksaid "failed: write of mtd2; the 3.10 kernel is back in mtd2"
+    expect "the 3.10 kernel back in mtd2" k310
+    expect "restore wrote the dump" eq "$(sed -n 2p "$root/ev/write")" "-p $root/dev/mtd2 $root/data/funeos/dev/k310.dump"
+    expect "no reboot" test ! -e "$root/ev/reboot"
+    kstill 1
+    finish kflash_write_fail
+}
+
+t_kflash_readback() {
+    kflash_root kflash_readback
+    echo corrupt > "$root/ev/write.plan"
+    kflash_run
+    expect "exit 1" eq "$krc" 1
+    expect "kmsg: restored" ksaid "failed: readback of mtd2; the 3.10 kernel is back in mtd2"
+    expect "the 3.10 kernel back in mtd2" k310
+    kstill 1
+    finish kflash_readback
+}
+
+t_kflash_restore_fail() {
+    kflash_root kflash_restore_fail
+    printf '%s\n' fail corrupt > "$root/ev/write.plan"
+    kflash_run
+    expect "exit 1" eq "$krc" 1
+    expect "kmsg: recovery" ksaid "failed: write of mtd2; restore of mtd2 did not read back, recovery reboot"
+    expect "recovery signature then reboot" eq "$(cat "$root/ev/reboot")" recovery
+    expect "write protect back" eq "$(< "$wpf")" 1
+    finish kflash_restore_fail
+}
+
+t_kflash_recheck() {
+    kflash_root kflash_recheck
+    kflash_touch mtd3 9
+    kflash_run
+    kflash_restored "recovery changed"
+    finish kflash_recheck
+}
+
+t_kflash_recheck_uboot() {
+    kflash_root kflash_recheck_uboot
+    kflash_touch mtd0 9
+    kflash_run
+    kflash_restored "uboot changed"
+    finish kflash_recheck_uboot
+}
+
+t_kflash_recheck_logo() {
+    kflash_root kflash_recheck_logo
+    kflash_touch mtd1 $((2359296 + 100))
+    kflash_run
+    kflash_restored "logo block 18 changed"
+    finish kflash_recheck_logo
+}
+
+t_kflash_rows() {
+    kflash_root kflash_rows
+    sed -i 's/^mtd1: 00280000 00020000 "logo"$/mtd1: 00080000 00020000 "uboot"/' "$root/proc/mtd"
+    kflash_run
+    krefused "no single uboot, recovery and logo rows in /proc/mtd"
+    finish kflash_rows
+}
+
+t_kflash_wp_stuck() {
+    kflash_root kflash_wp_stuck
+    : > "$root/ev/wp.stuck"
+    kflash_run
+    expect "exit 1" eq "$krc" 1
+    expect "kmsg: not protected" ksaid "$root/sys/bus/platform/devices/jz-sfc.0/sfc_write_protect does not read protected"
+    expect "kmsg: failed" ksaid "failed: write protect did not come back"
+    expect "no ok line" test -z "$(grep 'ap80-kflash: ok' "$root/dev/kmsg")"
+    expect "the new kernel was written" knew
+    expect "no reboot" test ! -e "$root/ev/reboot"
+    finish kflash_wp_stuck
+}
+
+t_kflash_term() {
+    local p
+    kflash_root kflash_term
+    : > "$root/ev/erase.hold"
+    kflash_bg
+    expect "erase started" until_true 20 test -s "$root/ev/erase"
+    p=$(pgrep -f "sh $kflash $root/ev/new.img")
+    expect "kflash runs" test -n "$p"
+    kill -TERM $p 2> /dev/null
+    : > "$root/ev/erase.go"
+    expect "kflash ends" until_true 20 test -s "$root/ev/rc"
+    expect "exit 1" eq "$(cat "$root/ev/rc")" 1
+    expect "kmsg: TERM" ksaid "failed: TERM during the erase; the 3.10 kernel is back in mtd2"
+    expect "the 3.10 kernel back in mtd2" k310
+    expect "write protect back" eq "$(< "$wpf")" 1
+    finish kflash_term
+}
+
+t_kflash_mtd_change() {
+    kflash_root kflash_mtd_change
+    : > "$root/ev/mtd.swap"
+    kflash_run
+    expect "exit 0" eq "$krc" 0
+    expect "/proc/mtd changed after the read" grep -q 'mtd4: 04000000 00020000 "kernel"' "$root/proc/mtd"
+    expect "erase on the first row" eq "$(cat "$root/ev/erase")" "$root/dev/mtd2 0 0"
+    expect "write on the first row" eq "$(cat "$root/ev/write")" "-p $root/dev/mtd2 $root/ev/new.img"
+    expect "mtd4 untouched" eq "$(stat -c %s "$root/dev/mtd4")" 0
+    finish kflash_mtd_change
+}
+
 tests=$(declare -F | awk '{print $3}' | grep '^t_' | sed 's/^t_//' | if [[ $fam == x1600 ]]; then grep '^v1_'; else grep -v '^v1_'; fi)
 [[ $# -gt 0 ]] && tests="$*"
 long="v1_card_fix v1_dreboot_wchan v1_dreboot_bound v1_kill_pend_dslow v1_kill_pend_usr1 v1_kill_pend_gone v1_dreboot_off

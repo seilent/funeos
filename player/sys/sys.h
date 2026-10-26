@@ -59,7 +59,7 @@ public:
     }
 };
 
-enum class UpdateNote { Missing, Bad, Battery, Other };
+enum class UpdateNote { Missing, Bad, Battery, Other, Result };
 
 struct SysEvent {
     enum Type { Toast, LowBattery, UsbDialog, UsbDialogClose, ConfirmClose, UpdateReady, UpdateFailed } type;

@@ -7,6 +7,7 @@
 #include "../board/board.h"
 #include "../core/log.h"
 #include "../lib/util.h"
+#include "a105upt.h"
 
 namespace fd {
 
@@ -81,6 +82,18 @@ void Sys::start(int64_t now)
     log_info("funeos: sd start %s, disk %s\n", sd_state_name(sd_.state()), sd_.disk().c_str());
     if (!rel.empty())
         died(rel.substr(0, rel.find(' ')));
+    if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
+        std::string res = dir_of(sd_.paths().release) + "/funeos.update";
+        std::string word = trim(read_small(res));
+        ::unlink(res.c_str());
+        upt_drop_on_ok(word, sd_.paths().fix_side + "/update");
+        std::string text = upt_result_text(word);
+        if (!text.empty()) {
+            UptInfo info;
+            info.other = text;
+            update_note(UpdateNote::Result, ("result " + word).c_str(), info);
+        }
+    }
     tick(now);
 }
 
@@ -281,6 +294,14 @@ void Sys::poll_update()
         update_note(UpdateNote::Battery, "battery low");
         return;
     }
+    if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
+        std::string why = upt_confirm(info);
+        if (!why.empty()) {
+            info.other = upt_confirm_text(why);
+            update_note(UpdateNote::Result, why.c_str(), info);
+            return;
+        }
+    }
     log_info("funeos: update check ok, %s %s\n", info.name.c_str(), upt_sign_name(info.sign));
     upt_ok_ = true;
     upt_stamp_ = stamp;
@@ -317,6 +338,15 @@ bool Sys::update_run()
     if (!battery_ok()) {
         update_note(UpdateNote::Battery, "battery low at confirm");
         return false;
+    }
+    if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
+        std::string why = upt_keep(upt_path_, sd_.paths().fix_side + "/update");
+        if (!why.empty()) {
+            UptInfo info;
+            info.other = upt_keep_text(why);
+            update_note(UpdateNote::Result, ("data copy, " + why).c_str(), info);
+            return false;
+        }
     }
     recovery_ = poweroff_ = true;
     return true;

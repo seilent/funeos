@@ -4219,7 +4219,9 @@ void App::sys_event(const SysEvent& e, int64_t now)
         break;
     case SysEvent::UpdateFailed: {
         upd_hold_ = false;
-        if (e.update == UpdateNote::Other)
+        if (board::kUpdateKind == board::UpdateKind::A105Ab && e.update == UpdateNote::Result)
+            toast_.show(now, "update failed", e.upt.other);
+        else if (e.update == UpdateNote::Other)
             toast_.show(now, "update failed", "remove " + e.upt.other);
         else if (e.update == UpdateNote::Missing)
             toast_.show(now, "no update", std::string("put ") + board::kUpdateFile + " on the card");

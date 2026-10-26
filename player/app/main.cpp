@@ -49,6 +49,7 @@
 #include "../svc/tidal/quality.h"
 #include "../svc/view.h"
 #endif
+#include "../sys/a105upt.h"
 #include "../sys/backlight.h"
 #include "../sys/fatdir.h"
 #include "../sys/jackwatch.h"
@@ -3782,6 +3783,16 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                     e.update = (UpdateNote)n;
                                     e.upt.name = board::kUpdateFile;
                                     e.upt.other = board::kUpdateOther;
+                                    if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
+                                        static const char* const words[] = {"interrupted", "battery", "nofile",
+                                                                            "badsig", "seq", "size", "stale", "tries",
+                                                                            "write", "arm", "no room", "copy failed"};
+                                        int w = n - (int)UpdateNote::Result;
+                                        if (w >= 0 && w < (int)(sizeof(words) / sizeof(*words))) {
+                                            e.update = UpdateNote::Result;
+                                            e.upt.other = w < 10 ? upt_result_text(words[w]) : upt_keep_text(words[w]);
+                                        }
+                                    }
                                     app.sys_event(e, t);
                                 }});
             }

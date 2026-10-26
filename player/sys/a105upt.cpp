@@ -5,6 +5,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #include <vector>
 
@@ -228,6 +229,127 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
     info->sign = s.sign;
     info->version = s.version;
     return UptCheck::Ok;
+}
+
+uint64_t free_bytes(const std::string& dir)
+{
+    struct statvfs v;
+    return statvfs(dir.c_str(), &v) == 0 ? (uint64_t)v.f_bavail * v.f_frsize : 0;
+}
+
+uint64_t size_bytes(const std::string& dir)
+{
+    struct statvfs v;
+    return statvfs(dir.c_str(), &v) == 0 ? (uint64_t)v.f_blocks * v.f_frsize : 0;
+}
+
+std::string upt_confirm(const UptInfo& info)
+{
+    if (info.sign == UptSign::Unsigned)
+        return "unsigned";
+    if (info.sign == UptSign::Older)
+        return "older";
+    return "";
+}
+
+namespace {
+
+uint64_t file_size(const std::string& p)
+{
+    struct stat st;
+    return stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode) ? (uint64_t)st.st_size : 0;
+}
+
+bool copy_part(const std::string& from, const std::string& to, const UptKeepIo& io)
+{
+    int in = ::open(from.c_str(), O_RDONLY | O_CLOEXEC);
+    if (in < 0)
+        return false;
+    std::string part = to + ".part";
+    int out = ::open(part.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    bool ok = out >= 0;
+    std::vector<uint8_t> buf(kChunk);
+    while (ok) {
+        ssize_t n = read(in, buf.data(), buf.size());
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0) {
+            ok = n == 0;
+            break;
+        }
+        ok = write(out, buf.data(), (size_t)n) == n;
+    }
+    close(in);
+    ok = ok && io.sync(out) == 0;
+    if (out >= 0)
+        close(out);
+    ok = ok && io.rename(part.c_str(), to.c_str()) == 0;
+    if (!ok)
+        unlink(part.c_str());
+    return ok;
+}
+
+}
+
+std::string upt_keep(const std::string& path, const std::string& dir, const UptKeepIo& io)
+{
+    std::string name = base_of(path), to = dir + "/" + name;
+    if (!mkdirs(dir))
+        return "no update dir";
+    uint64_t need = file_size(path) + file_size(path + ".sig");
+    uint64_t have = io.free(dir) + file_size(to) + file_size(to + ".sig");
+    if (need == 0)
+        return "no file";
+    if (need + std::max<uint64_t>(64ull << 20, io.size(dir) / 20) > have)
+        return "no room";
+    if (!copy_part(path, to, io) || !copy_part(path + ".sig", to + ".sig", io))
+        return "copy failed";
+    int d = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    bool ok = d >= 0 && io.sync(d) == 0;
+    if (d >= 0)
+        close(d);
+    return ok ? "" : "copy failed";
+}
+
+std::string upt_keep_text(const std::string& why)
+{
+    return why == "no room" ? "no room on funeos data" : "copy to funeos data failed";
+}
+
+std::string upt_confirm_text(const std::string& why)
+{
+    return upt_result_text(why == "unsigned" ? "badsig" : "seq");
+}
+
+void upt_drop_on_ok(const std::string& word, const std::string& dir)
+{
+    if (word != "ok")
+        return;
+    std::string kept = dir + "/" + board::kUpdateFile;
+    unlink(kept.c_str());
+    unlink((kept + ".sig").c_str());
+}
+
+std::string upt_result_text(const std::string& word)
+{
+    static const std::pair<const char*, const char*> words[] = {
+        {"interrupted", "stopped before it began"},
+        {"battery", "cancelled at low battery"},
+        {"nofile", "a105.upt not found"},
+        {"badsig", "a105.upt is not signed"},
+        {"seq", "a105.upt is older"},
+        {"size", "a105.upt did not check"},
+        {"stale", "funeos was installed again"},
+        {"tries", "it failed 3 times"},
+        {"write", "writing failed"},
+        {"arm", "it did not start"},
+    };
+    if (word.empty() || word == "ok")
+        return "";
+    for (const auto& w : words)
+        if (word == w.first)
+            return w.second;
+    return word;
 }
 
 }

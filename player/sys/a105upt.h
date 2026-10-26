@@ -3,7 +3,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <cstdio>
 #include <string>
+#include <unistd.h>
 
 #include "update.h"
 
@@ -45,5 +47,22 @@ UptError upt_sig(const std::string& sig_path, const uint8_t* sha, uint64_t size,
                  UptSig& out);
 UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel, UptStamp* stamp, UptInfo* info,
                         uint32_t floor);
+
+uint64_t free_bytes(const std::string& dir);
+uint64_t size_bytes(const std::string& dir);
+
+struct UptKeepIo {
+    uint64_t (*free)(const std::string& dir) = free_bytes;
+    uint64_t (*size)(const std::string& dir) = size_bytes;
+    int (*sync)(int fd) = ::fsync;
+    int (*rename)(const char* from, const char* to) = ::rename;
+};
+
+std::string upt_confirm(const UptInfo& info);
+std::string upt_keep(const std::string& path, const std::string& dir, const UptKeepIo& io = {});
+std::string upt_result_text(const std::string& word);
+std::string upt_keep_text(const std::string& why);
+std::string upt_confirm_text(const std::string& why);
+void upt_drop_on_ok(const std::string& word, const std::string& dir);
 
 }

@@ -1,6 +1,6 @@
 # fune
 
-A music player firmware for the TempoTec V1, in place of the stock player. It also builds for the HiBy R1 and the Hidizs AP80.
+A music player firmware for the TempoTec V1 and the HiBy R1, in place of the stock player. It also builds for the Hidizs AP80.
 
 Initially developed with the AP80 in mind, but I bought a TempoTec V1 and it's simply the better device. AP80 support
 will be added after the release, and other devices once I have them.
@@ -76,7 +76,7 @@ Captured on the AP80.
 - The player shows as funeV1, funeR1 or funeAP80 over USB, MTP, Bluetooth and Wi-Fi
 - USB storage. A plug asks: USB storage, MTP (TempoTec V1 and HiBy R1), USB audio or keep playing. Settings > System > USB mode > Prompt, or Storage to go straight in
 - MTP on the TempoTec V1 and the HiBy R1: the card stays on the player and keeps playing. Settings > System > USB mode > MTP, or MTP in the plug dialog. A plug in MTP mode reconnects once
-- USB DAC page: host rate and EQ, gain and USB DAC feedback on the TempoTec V1 and the HiBy R1, output (jack or Bluetooth headset) on the TempoTec V1. Settings > System > USB mode > Audio
+- USB DAC page (TempoTec V1, HiBy R1): host rate and EQ, gain, USB DAC feedback and output (jack or Bluetooth headset). Settings > System > USB mode > Audio
 - Each SD card keeps its own library, queue, history and pins. With no card the lists show NO CARD
 - A card insert shows MOUNTING SD CARD until its library is loaded, a new card until its first scan ends. At power on a known card opens on the home screen
 - Format the SD card as FAT32, labeled FUNEV1, FUNER1 or FUNEAP80. Settings > Library > Format card
@@ -165,20 +165,22 @@ Volume with the screen off (Settings > Power > Lock volume).
 
 ## Install
 
+Releases carry `v1.upt.sig` and `r1.upt.sig` beside the images. An image sent from the phone app needs its `.sig`:
+fune stores no image whose signature does not check.
+
+### TempoTec V1
+
 1. Download `v1.upt` from the [releases](https://github.com/seilent/funeos/releases).
 2. Copy it to the root of the SD card. Keep no `update.upt` on a card used in the V1, its recovery flashes that file too.
 3. Run the firmware update in the stock player.
-
-Releases carry `v1.upt.sig` beside the image. The phone app sends both, and fune stores no image whose signature
-does not check.
 
 ADB is on at boot, the serial is `funeos_v1_` and the first 4 hex digits of the chip ID.
 
 ### HiBy R1
 
-The releases have no R1 image. Build `r1.upt` (see Build) and copy it to the root of the SD card. Keep no other
-`.upt` there, the R1 recovery flashes `update.upt` too. Hold Volume Up at power on for the recovery, or run the SD
-update in the stock player. From ADB: `bootmode.sh Recovery; reboot`.
+Download `r1.upt` from the releases and copy it to the root of the SD card. Keep no other `.upt` there, the R1
+recovery flashes `update.upt` too. Hold Volume Up at power on for the recovery, or run the SD update in the stock
+player. From ADB: `bootmode.sh Recovery; reboot`.
 
 ADB is on at boot, the serial is `funeos_r1_` and the first 4 hex digits of the chip ID.
 
@@ -195,19 +197,23 @@ Download V1.2 from the [TempoTec firmware page](https://www.tempotec.net/pages/f
 here" folder holds `v1.upt`), copy `v1.upt` to the SD card root and start recovery with the hardware buttons. From
 ADB: `bootmode.sh Recovery; reboot` with the image on the card.
 
+R1: download `r1.upt` (V1.6) from the [HiBy help center](https://store.hiby.com/apps/help-center), "R1 Firmware V1.6
+Update", copy it to the SD card root and hold Volume Up at power on. From ADB: `bootmode.sh Recovery; reboot` with the
+image on the card.
+
 AP80: download "AP80 V2.3 Firmware" from the [Hidizs download center](https://www.hidizs.net/pages/download-center),
 copy it to the SD card root as `update.upt` (remove any `ap80.upt` there), then Settings > System > About > Update
 firmware. From ADB: `echo recovery > /proc/jz/reset/reset; reboot` with the image on the card.
 
 ## Crash Loop
 
-Three crashes in a row before fune has run 10 minutes reboot the V1 into recovery once, which flashes the `v1.upt`
-on the SD card. If the same build crashes three more times, fune stays off, ADB stays up and the screen asks for
-the stock `v1.upt` and the button recovery.
+Three crashes in a row before fune has run 10 minutes reboot the V1 or the R1 into recovery once, which flashes the
+`v1.upt` or `r1.upt` on the SD card. If the same build crashes three more times, fune stays off, ADB stays up and the
+screen asks for the stock image and the button recovery.
 
-Before that reboot fune checks every image recovery would flash (`v1.upt`, `update.upt`) against its `.sig`. An image
-that is not signed, is for another board or is older than the running build, no card, or a card that does not mount
-read only, keeps fune off with the reason on the screen and no reboot.
+Before that reboot fune checks every image recovery would flash (`v1.upt` or `r1.upt`, and `update.upt`) against
+its `.sig`. An image that is not signed, is for another board or is older than the running build, no card, or a card
+that does not mount read only, keeps fune off with the reason on the screen and no reboot.
 
 AP80: three crashes in a row reboot into recovery, which flashes the `update.upt` on the SD card, after the same check
 (`ap80.upt`, `update.upt`).

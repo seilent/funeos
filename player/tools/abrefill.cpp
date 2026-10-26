@@ -150,6 +150,16 @@ int main(int argc, char** argv)
         fprintf(stderr, "funeos-abrefill: no own slot on the cmdline or no other slot role in %s\n", fd::kAbConfig);
         return 1;
     }
+    if (update && edit == fd::AbEdit::Unbootable) {
+        uint8_t raw[fd::kAbSize];
+        fd::AbError r = fd::ab_read(misc, raw);
+        if (r != fd::AbError::Ok)
+            return fail("a/b data", r);
+        if (!fd::stock_bootable(raw, 1 - cfg.own)) {
+            fprintf(stderr, "funeos-abrefill: unbootable refused, the other slot is not bootable\n");
+            return 1;
+        }
+    }
     fd::AbError e = fd::ab_write(misc, cfg.own, edit);
     return e == fd::AbError::Ok ? 0 : fail("a/b data", e);
 }

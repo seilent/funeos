@@ -8,6 +8,7 @@
 #include "../bt/core.h"
 #include "../core/input.h"
 #include "../core/fx.h"
+#include "../lib/bootlogo.h"
 #include "../lib/folders.h"
 #include "../sys/ledstate.h"
 #include "../sys/usb.h"
@@ -49,6 +50,7 @@ struct Prefs {
     bool charge_limit = false;
     bool lock_knob = false;
     OffKeys off_keys = OffKeys::All;
+    int boot_logo = kBootFune;
     bool remote = true;
     ClockMode clock = ClockMode::H24;
     bool battery_percent = false;
@@ -98,7 +100,7 @@ struct Prefs {
     {
         return output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && brightness == o.brightness &&
                saver_s == o.saver_s && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && charge_limit == o.charge_limit &&
-               lock_knob == o.lock_knob && off_keys == o.off_keys && remote == o.remote && play_through == o.play_through &&
+               lock_knob == o.lock_knob && off_keys == o.off_keys && boot_logo == o.boot_logo && remote == o.remote && play_through == o.play_through &&
                clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && saver_lyrics == o.saver_lyrics && saver_drift == o.saver_drift && quickplay == o.quickplay &&
                artist_photo == o.artist_photo && nav_bar == o.nav_bar && nav_order == o.nav_order && nav_button == o.nav_button && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && usb_output == o.usb_output && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
                eq_graphic[1] == o.eq_graphic[1] && eq_preset[0] == o.eq_preset[0] && eq_preset[1] == o.eq_preset[1] &&

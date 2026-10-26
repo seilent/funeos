@@ -23,6 +23,7 @@ int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits)
 const char* kPivotNames[] = {"output", "effects", "library", "display", "power", "system"};
 const char* kUsbNames[] = {"storage", "dock", "audio", "mtp", "prompt"};
 const char* kOffKeyNames[] = {"all", "play only", "none"};
+const char* kBootLogoNames[] = {"fune", "stock", "picture"};
 const char* kClockNames[] = {"24h", "12h", "off"};
 const char* kReplayGainNames[] = {"off", "track", "album"};
 const char* kCrossfeedNames[] = {"off", "default", "chu moy", "jan meier"};
@@ -184,6 +185,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::ChargeLimit:
     case Key::LockKnob:
     case Key::OffKeys:
+    case Key::BootLogo:
     case Key::Remote:
     case Key::ClockFormat:
     case Key::BatteryPercent:
@@ -299,6 +301,8 @@ void SettingsPage::build(int64_t now, Key keep)
         row(Key::Led, "led", led_word(prefs_.led), false);
     row(Key::Accent, "accent", "", false);
     out.back().swatch = true;
+    if (board::kBootLogo)
+        row(Key::BootLogo, "boot logo", info_.boot_busy ? "converting" : kBootLogoNames[prefs_.boot_logo], false);
     if (board::kHasSize)
         row(Key::Size, "size",
             (editing_ && edit_key_ == Key::Size ? size_draft_ : prefs_.size) == UiSize::Large ? "large" : "standard",
@@ -730,6 +734,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::OutputPriority:
     case Key::Scrobble:
     case Key::ChargeLimit:
+    case Key::BootLogo:
         return RowKind::Draft;
     case Key::Balance:
         return RowKind::Step;
@@ -770,6 +775,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::Resume:
     case Key::ClockFormat:
     case Key::OffKeys:
+    case Key::BootLogo:
         n = 3;
         break;
     case Key::UsbMode:
@@ -861,6 +867,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.idle_min;
     case Key::OffKeys:
         return (int)p.off_keys;
+    case Key::BootLogo:
+        return p.boot_logo;
     case Key::UsbMode:
         return (int)p.usb_mode;
     case Key::BtCodec:
@@ -980,6 +988,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::OffKeys:
         p.off_keys = (OffKeys)v;
+        break;
+    case Key::BootLogo:
+        p.boot_logo = v;
         break;
     case Key::Companion:
         p.companion = v != 0;
@@ -1113,6 +1124,11 @@ void SettingsPage::set_index(Key k, int i)
     case Key::Sleep:
         sleep_draft_ = v;
         break;
+    case Key::BootLogo:
+        boot_draft_ = v;
+        if (v != kBootPicture)
+            put(k, prefs_, v);
+        break;
     default:
         put(k, prefs_, v);
         break;
@@ -1163,7 +1179,10 @@ SettingsPage::Act SettingsPage::pick(int i, int64_t now)
     bool codec = k == Key::BtCodec && codec_draft_ != active_codec();
     bool gain = k == Key::Gain && gain_draft_ != prefs_.output_gain;
     bool sleep = k == Key::Sleep && (sleep_draft_ > 0 || info_.sleep_left > 0);
+    bool picture = k == Key::BootLogo && boot_draft_ == kBootPicture;
     end_edit(false, now);
+    if (picture)
+        return Act::BootPicture;
     if (size)
         return Act::Size;
     if (k == Key::UsbMode)

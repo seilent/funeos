@@ -208,7 +208,7 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp b
     ui/detail.cpp ui/eqpane.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/lyroff.cpp ui/marks.cpp ui/nowplaying.cpp
     ui/keyboard.cpp ui/navbar.cpp ui/overlay.cpp ui/pages.cpp ui/pairpage.cpp ui/player.cpp ui/playing.cpp ui/pledit.cpp ui/pulldown.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
     ui/saver.cpp ui/settings.cpp ui/size.cpp ui/streampage.cpp ui/tiles.cpp ui/usbdacpage.cpp ui/wifipage.cpp
-    ui/linkset.cpp ui/rowdesc.cpp ui/backup.cpp ui/busydots.cpp)
+    ui/linkset.cpp ui/rowdesc.cpp ui/backup.cpp ui/bootlogo.cpp ui/busydots.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
     tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp tests/cue_test.cpp tests/link_test.cpp tests/art_test.cpp
@@ -766,6 +766,9 @@ shot_list+=(settings:500:priority:bluetooth settings:500:priority:headphones set
     settings:500:editkey:priority:3)
 [[ $board != v1 ]] && shot_list+=(settings:500:priority:newest settings:500:editkey:priority:1 btwired:1000 btwired:2500
     bt:500:headphones:headphones:idle:jackin bt:500:headphones:headphones:jackin)
+[[ $board != ap80 ]] && shot_list+=(settings:500:bootlogo:row settings:500:editkey:bootlogo
+    settings:500:bootlogo:pictures settings:500:bootlogo:nopictures settings:500:bootlogo:land
+    settings:500:bootlogo:port settings:500:bootlogo:confirm settings:500:bootlogo:reset)
 shot_list+=("${kb_list[@]}")
 search_list=(search:500:tile search:500:kb search:500:kblong search:500:kana search:500:artists search:500:albums
     search:500:songs search:500:empty search:500:long search:500:longalbums search:500:longq search:500:sheet search:500:sheetend
@@ -989,7 +992,8 @@ shot() {
         shot "$mt" "$d" FUNEOS_FONTS="$out/fonts" FUNEOS_FALLBACK_DIR="$fall" FUNEOS_LIBRARY_ROOT=/mnt/fd/root \
         FUNEOS_DATA_DIR=/mnt/fd/data FUNEOS_ART_DIR="/mnt/fd/$art" FUNEOS_SHOT="$file" FUNEOS_SHOT_SCREEN="$screen" \
         FUNEOS_BATTERY="$bat" FUNEOS_SHOT_PHONE_ART="$out/fixtures/img/cover200.jpg" \
-        FUNEOS_SHOT_BACKDROP="${bd}${bdimg}.jpg" FUNEOS_SHOT_BACKDROP2="${bd}b.jpg" "$bin" || rc=$?
+        FUNEOS_SHOT_BACKDROP="${bd}${bdimg}.jpg" FUNEOS_SHOT_BACKDROP2="${bd}b.jpg" \
+        FUNEOS_SHOT_PICTURES="$out/fixtures/img" "$bin" || rc=$?
     rmdir "$mt"
     return $rc
 }

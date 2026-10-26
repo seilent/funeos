@@ -263,6 +263,11 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         return words("lockKnob", kind::toggle, true, toggle, toggle_words);
     case K::OffKeys:
         return words("screenOffKeys", kind::choice, true, {"all", "play", "none"}, {"ALL", "PLAY ONLY", "NONE"});
+    case K::BootLogo: {
+        RowDesc d = words("bootLogo", kind::choice, true, {"fune", "stock", "picture"}, {"FUNE", "STOCK", "PICTURE"});
+        d.flags = {flag::boardOnly};
+        return d;
+    }
     case K::Remote:
         return words("inlineRemote", kind::toggle, true, toggle, toggle_words);
     case K::UsbMode:

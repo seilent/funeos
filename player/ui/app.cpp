@@ -2214,6 +2214,10 @@ void App::snapshot_page(int64_t now, bool hide_focus, bool chrome)
         render_power(c);
         return;
     }
+    if (boot_logo_shown()) {
+        c.blit(boot_preview_, 0, 0);
+        return;
+    }
     if (kbd_.active()) {
         kbd_.render(c, fonts_, hide_focus);
         return;
@@ -2462,6 +2466,8 @@ void App::open_clock_keyboard(SettingsPage::Key k, int64_t now)
 void App::dialog_dismiss(int64_t now)
 {
     discard_slot_ = -1;
+    if (dialog_ == DialogKind::BootLogo)
+        boot_end(false, now);
     if (dialog_ == DialogKind::Usb && sys_)
         sys_->keep_playing();
     if (dialog_ == DialogKind::PairCode)
@@ -2481,6 +2487,10 @@ void App::dialog_accept(int64_t now)
     if (dialog_ == DialogKind::PairAsk) {
         if (item == "pair phone app")
             pair_start(pair_ask_ring_, now);
+        return;
+    }
+    if (dialog_ == DialogKind::BootLogo) {
+        boot_end(item == "keep", now);
         return;
     }
     if (item == "screen off") {
@@ -2884,6 +2894,7 @@ void App::draw_saver(int64_t now, Presenter& p)
 void App::set_prefs(PrefStore* p)
 {
     prefs_ = p;
+    boot_started_ = false;
     bt_.role = prefs().bt_role;
     player_prefs(prefs());
     set_accent_hue(prefs().accent_hue);
@@ -2991,6 +3002,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
     bool was = prefs().companion, feedback = prefs().usb_feedback, charge = prefs().charge_limit;
     NavOrder nav_order = prefs().nav_order;
     NavButton nav_button = prefs().nav_button;
+    int boot = prefs().boot_logo;
     if (p.output_priority == OutputPriority::Newest && prefs().output_priority != OutputPriority::Newest)
         newest_jack_ = !bt_sending_ && !bt_holding_;
     if (p != prefs())
@@ -3016,6 +3028,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
         sys_->set_usb_feedback(p.usb_feedback);
     if (p.charge_limit != charge && sys_)
         sys_->set_charge_limit(p.charge_limit);
+    apply_boot_logo(boot, p.boot_logo);
     post_output();
     player_prefs(p);
     if (p.accent_hue != accent_hue()) {
@@ -3332,6 +3345,7 @@ SettingsInfo App::settings_info() const
     i.wifi_saved = wifi_send_ ? wifi_page_.model().saved_count : -1;
     i.card = !storage_ && card_mounted();
     i.backups = !eqs_.backups().empty();
+    i.boot_busy = boot_listing_ || boot_converting_;
     i.sleep_left = sleep_at_ > now_ ? (int)((sleep_at_ - now_ + 59999) / 60000) : 0;
     return i;
 }
@@ -3402,6 +3416,8 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
     case SettingsPage::Act::None:
         return;
     case SettingsPage::Act::Back:
+        if (boot_converting_ && bd_src_)
+            bd_src_->boot_stop();
         pop_page(now);
         return;
     case SettingsPage::Act::Changed:
@@ -3512,6 +3528,11 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         return;
     case SettingsPage::Act::RowSheet:
         open_row_sheet(settings_.focus_key(), SettingsPage::Key::None, now);
+        return;
+    case SettingsPage::Act::BootPicture:
+        if (!boot_listing_ && !boot_converting_)
+            boot_post(BootJob::List);
+        settings_.set_info(settings_info(), now);
         return;
     }
 }
@@ -3646,6 +3667,13 @@ std::vector<App::RowItem> App::row_group()
     if (sheet_.row) {
         for (const SettingsPage::Item& i : settings_.group(sheet_.row_key))
             out.push_back({i.key, EqField::Type, i.title, i.value, "", i.line, i.mixed});
+        return out;
+    }
+    if (sheet_.pictures) {
+        for (const std::string& n : boot_names_)
+            out.push_back({SettingsPage::Key::None, EqField::Type, n, "", n, false, true});
+        if (boot_names_.empty())
+            out.push_back({SettingsPage::Key::None, EqField::Type, "no pictures", "", "", true});
         return out;
     }
     if (sheet_.backups) {
@@ -3810,7 +3838,8 @@ void App::close_row_sheet(bool instant, int64_t now)
     if (q && (sheet_.choice ? q->end_pick(now) : q->end_field(now)))
         eq_changed(now);
     bool draft = sheet_.lyrics && lyr_field_.editing();
-    sheet_.row = sheet_.band = sheet_.import = sheet_.type = sheet_.choice = sheet_.backups = sheet_.lyrics = false;
+    sheet_.row = sheet_.band = sheet_.import = sheet_.type = sheet_.choice = sheet_.backups = sheet_.lyrics =
+        sheet_.pictures = false;
     if (draft) {
         lyr_field_.drop();
         lyrics_offset_changed();
@@ -3901,6 +3930,12 @@ void App::row_accept(int64_t now)
         backup_ask_ = it.path;
         return;
     }
+    if (sheet_.pictures) {
+        close_row_sheet(false, now);
+        boot_post(BootJob::Convert, it.path);
+        settings_.set_info(settings_info(), now);
+        return;
+    }
     if (sheet_.import) {
         close_row_sheet(false, now);
         if (q && eqs_.import(q->output(), it.path, now))
@@ -3966,7 +4001,7 @@ void App::row_tap(int i, int64_t now)
 
 bool App::row_typed(int i) const
 {
-    if (!rows_open() || sheet_.import || sheet_.backups || sheet_.type || sheet_.choice || i < 0 ||
+    if (!rows_open() || sheet_.import || sheet_.backups || sheet_.pictures || sheet_.type || sheet_.choice || i < 0 ||
         i >= (int)row_items_.size() || row_items_[(size_t)i].line)
         return false;
     const RowItem& it = row_items_[(size_t)i];
@@ -7036,6 +7071,8 @@ void App::handle(Event e, int64_t now)
         guard_event(e, now);
         return;
     }
+    if (boot_event(e, now))
+        return;
     if (nav_event(e, now))
         return;
     if (saver_event(e, now)) {
@@ -7667,6 +7704,7 @@ void App::tick(int64_t now)
     }
     want_lyrics();
     backdrop_tick(now);
+    boot_poll(now);
     lyrics_follow(now);
     record_play();
     track_play();
@@ -8582,6 +8620,8 @@ bool App::animating() const
         return over_dirty_ || vol_.moving(now_) || !vol_.visible(now_);
     if (po_)
         return page_full_;
+    if (boot_logo_shown() && over_ == Over::None && !storage_ && storage_wanted() == storage_)
+        return page_full_;
     if (pending_home_ && phase_ == Phase::Home && !pan_moving_ && over_ == Over::None && !storage_)
         return true;
     if (over_ == Over::Volume)
@@ -9384,6 +9424,7 @@ void App::frame(int64_t now, Presenter& p)
             close_value_sheet(true, true, now);
             close_row_sheet(true, now);
             row_return_ = {};
+            boot_end(false, now);
         }
         if (wanted && over_ == Over::PullDown) {
             pull_.dismiss();
@@ -9495,6 +9536,16 @@ void App::frame(int64_t now, Presenter& p)
     if (over_ != Over::None) {
         np_under_sheet(now);
         draw_overlay(now, p);
+        return;
+    }
+    if (boot_logo_shown() && !storage_) {
+        if (page_full_) {
+            p.begin_full();
+            Canvas c(p.draw_target());
+            c.blit(boot_preview_, 0, 0);
+            page_full_ = full_ = front_dirty_ = false;
+            p.present(kScreen);
+        }
         return;
     }
     if (saver_.visible(now)) {

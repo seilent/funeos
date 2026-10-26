@@ -261,6 +261,10 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
             stayed = stayed || differs;
             continue;
         }
+        if (k == "bootLogo" && kv.second == "picture" && known[k] != "picture") {
+            stayed = true;
+            continue;
+        }
         lines.push_back(kv);
     }
     std::map<std::string, std::string> line(lines.begin(), lines.end());
@@ -429,7 +433,7 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
     };
     std::vector<std::string> kept, refused;
     std::string plan = render(true);
-    uint8_t r = plan.empty() ? 0 : merge_prefs(plan, kImportKeys, kept, refused, now, false);
+    uint8_t r = plan.empty() ? 0 : merge_prefs(plan, kImportKeys, kept, refused, now, false, true);
     log_info("funeos: settings import %s: %zu kept, %zu refused, %d unknown, rc %d\n", b.name.c_str(), kept.size(),
              refused.size(), unknown, (int)r);
     if (r) {
@@ -443,7 +447,7 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         }
     text = render(false);
     if (!text.empty())
-        merge_prefs(text, kImportKeys, kept, refused, now);
+        merge_prefs(text, kImportKeys, kept, refused, now, true, true);
     stayed = stayed || !refused.empty();
     for (int o = 0; o < kEqOutputs; o++) {
         if (keep_eq[o])

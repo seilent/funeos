@@ -28,7 +28,7 @@ struct SettingsInfo {
     bool headset = false, codec_pending = false, full_scale = false, led = false, dre = board::kHasDre,
          nos = board::kNosFilter >= 0;
     int sleep_left = 0;
-    bool sleep = false, card = false, backups = false, charge = false;
+    bool sleep = false, card = false, backups = false, charge = false, boot_busy = false;
 
     bool operator==(const SettingsInfo& o) const
     {
@@ -42,7 +42,7 @@ struct SettingsInfo {
                bt_role == o.bt_role && headset == o.headset &&
                codec_pending == o.codec_pending && nos == o.nos &&
                full_scale == o.full_scale && dre == o.dre && led == o.led && sleep_left == o.sleep_left && sleep == o.sleep &&
-               card == o.card && backups == o.backups && charge == o.charge;
+               card == o.card && backups == o.backups && charge == o.charge && boot_busy == o.boot_busy;
     }
     bool operator!=(const SettingsInfo& o) const { return !(*this == o); }
 };
@@ -51,7 +51,8 @@ class SettingsPage {
 public:
     enum class Act {
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
-        Size, KeyboardTest, Wifi, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings
+        Size, KeyboardTest, Wifi, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
+        BootPicture
     };
     enum class Key : uint8_t {
         None,
@@ -87,6 +88,7 @@ public:
         Sleep,
         LockKnob,
         OffKeys,
+        BootLogo,
         Remote,
         MaxVolume,
         PowerOnVolume,
@@ -287,6 +289,7 @@ private:
     BtCodec codec_draft_ = BtCodec::Auto;
     OutputGain gain_draft_ = OutputGain::High;
     int sleep_draft_ = 0;
+    int boot_draft_ = 0;
     std::tm clock_{};
     Key clock_key_ = Key::None, field_ = Key::None;
     Swap swaps_[(int)Key::Count];

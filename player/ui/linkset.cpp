@@ -215,7 +215,7 @@ void App::link_cancel(int64_t now)
 }
 
 uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>& extra, std::vector<std::string>& kept,
-                         std::vector<std::string>& refused, int64_t now, bool apply)
+                         std::vector<std::string>& refused, int64_t now, bool apply, bool import)
 {
     kept.clear();
     refused.clear();
@@ -243,6 +243,8 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
                 ok = std::find(r->d.values.begin(), r->d.values.end(), v) != r->d.values.end();
             else
                 ok = whole(v);
+            if (k == "bootLogo" && v == "picture" && !import)
+                ok = false;
         }
         std::vector<std::string>& to = ok ? kept : refused;
         if (std::find(to.begin(), to.end(), k) == to.end())

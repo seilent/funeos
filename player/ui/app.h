@@ -193,7 +193,11 @@ public:
     uint8_t link_set(const std::string& text, std::vector<std::string>& kept, std::vector<std::string>& refused,
                      int64_t now);
     uint8_t merge_prefs(const std::string& text, const std::vector<std::string>& extra, std::vector<std::string>& kept,
-                        std::vector<std::string>& refused, int64_t now, bool apply = true);
+                        std::vector<std::string>& refused, int64_t now, bool apply = true, bool import = false);
+    bool boot_logo_shown() const { return boot_preview_.w > 0; }
+    bool boot_logo_valid() const { return boot_valid_; }
+    void boot_logo_preview(Image img, bool confirm, int64_t now);
+    void boot_logo_pictures(std::vector<std::string> names, int64_t now);
     bool backup_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::ImportSettings; }
     bool exporting_settings() const { return backup_seq_ != 0; }
     uint8_t link_draft(const LinkBody& b, bool& pending, int64_t now);
@@ -483,12 +487,12 @@ private:
 
     enum class DialogKind {
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
-        PairAsk
+        PairAsk, BootLogo
     };
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
              art = false, artists = false, value = false, row = false, band = false, import = false, type = false,
-             choice = false, go_artist = false, backups = false, bt = false, lyrics = false;
+             choice = false, go_artist = false, backups = false, bt = false, lyrics = false, pictures = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
@@ -621,7 +625,8 @@ private:
     void close_value_sheet(bool revert, bool instant, int64_t now);
     bool rows_open() const
     {
-        return sheet_.row || sheet_.band || sheet_.import || sheet_.choice || sheet_.backups || sheet_.lyrics;
+        return sheet_.row || sheet_.band || sheet_.import || sheet_.choice || sheet_.backups || sheet_.lyrics ||
+               sheet_.pictures;
     }
     std::vector<RowItem> row_group();
     int row_edit(const std::vector<RowItem>& items);
@@ -632,6 +637,12 @@ private:
     void open_backup_sheet(int64_t now);
     void export_settings(int64_t now);
     void apply_backup(const EqBackupRead& b, int64_t now);
+    void boot_post(BootJob::Kind k, const std::string& path = "");
+    void boot_poll(int64_t now);
+    void apply_boot_logo(int was, int word);
+    bool boot_event(const Event& e, int64_t now);
+    void boot_end(bool keep, int64_t now);
+    void open_picture_sheet(int64_t now);
     void eq_sheet_act(EqPane::Act a, int64_t now);
     void row_menu(const RowItem& focus, int64_t now);
     void row_tick(int64_t now);
@@ -1173,6 +1184,9 @@ private:
     std::vector<std::string> dialog_items_;
     UsbLeave leave_why_ = UsbLeave::Manual;
     std::string eq_delete_, eq_rename_, backup_pick_, backup_ask_;
+    Image boot_preview_, boot_ready_;
+    std::vector<std::string> boot_names_;
+    bool boot_started_ = false, boot_valid_ = false, boot_listing_ = false, boot_converting_ = false, boot_pick_ = false;
     uint64_t backup_seq_ = 0;
     EqPane::ERow eq_value_;
     int eq_value_out_ = 0;

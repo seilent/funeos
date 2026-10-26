@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
+#include <fcntl.h>
 #include <functional>
 #include <map>
 #include <memory>
@@ -1027,6 +1028,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     auto num = [&](size_t i, int def) { return f.size() > i && !f[i].empty() ? atoi(f[i].c_str()) : def; };
     std::vector<std::pair<int, std::function<void(int)>>> acts;
     int end = 1000;
+    Image boot_img;
     bool lit = false;
     auto enter_hub = [&](int pivot) {
         acts.push_back({1000, [&](int t) { app.select(t); }});
@@ -1689,7 +1691,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 {"codec", K::BtCodec},           {"gain", K::Gain},           {"dsdoutput", K::DsdOutput},
                 {"width", K::Width},             {"priority", K::OutputPriority}, {"scrobble", K::Scrobble},
                 {"chargelimit", K::ChargeLimit}, {"navbar", K::NavBar}, {"navorder", K::NavOrder},
-                {"navbutton", K::NavButton},
+                {"navbutton", K::NavButton},     {"bootlogo", K::BootLogo},
             };
             K k = K::None;
             for (const auto& e : keys)
@@ -1724,6 +1726,52 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 key(at + 500, Ev::KnobCw);
                 at += 500;
             }
+        } else if (how == "bootlogo") {
+            std::string which = f.size() > 3 ? f[3] : "";
+            std::string img = env("FUNEOS_SHOT_PICTURES", "");
+            if (which == "row") {
+                acts.push_back({at, [&app](int t) { app.settings_page().focus_on(K::BootLogo, t); }});
+            } else if (which == "pictures" || which == "nopictures") {
+                std::vector<std::string> names;
+                if (which == "pictures")
+                    names = {"DSC_0412.JPG", "harbour at dusk from the ferry deck, long exposure.jpg", "kyoto 2026.png",
+                             "wallpaper.jpg"};
+                acts.push_back({at, [&app, names](int t) {
+                                    app.settings_page().focus_on(K::BootLogo, t);
+                                    app.boot_logo_pictures(names, t);
+                                }});
+            } else if (which == "land" || which == "port" || which == "confirm") {
+                std::string src = img + (which == "port" ? "/port1200.jpg" : "/photo4000.jpg");
+                int fd = ::open(src.c_str(), O_RDONLY | O_CLOEXEC);
+                Arena ba;
+                std::vector<uint8_t> jpg;
+                ImageT<X888, Rows> dec;
+                std::string why;
+                bool ok = fd >= 0 && ba.init(kArtArena) &&
+                          encode_cover(fd, kPortraitW, kPortraitH, kBootLogoQuality, ba, jpg, nullptr, &why) == CoverCode::Ok &&
+                          decode_backdrop(jpg.data(), jpg.size(), kPortraitW, kPortraitH, ba, dec, &why) == ArtStatus::Ok;
+                if (fd >= 0)
+                    ::close(fd);
+                if (!ok) {
+                    fprintf(stderr, "shot: boot logo picture %s: %s\n", src.c_str(), why.c_str());
+                    return 2;
+                }
+                boot_img = Image::from_portrait(dec.mem.data(), dec.w, dec.h);
+                bool confirm = which == "confirm";
+                acts.push_back({at, [&app, &boot_img, confirm](int t) { app.boot_logo_preview(boot_img, confirm, t); }});
+                at += confirm ? 600 : 100;
+            } else if (which == "reset") {
+                acts.push_back({at - 100, [&app, &shot_prefs](int) {
+                                    Prefs pr = shot_prefs.get();
+                                    pr.boot_logo = kBootStock;
+                                    shot_prefs.set(pr, 0);
+                                    app.set_prefs(&shot_prefs);
+                                }});
+            } else {
+                fprintf(stderr, "shot: unknown boot logo case %s\n", which.c_str());
+                return 2;
+            }
+            at += 500;
         } else if (how == "row") {
             std::string which = f.size() > 3 ? f[3] : "";
             K fk = K::OutputPriority;

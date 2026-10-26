@@ -21,6 +21,11 @@ case $board in
     v1 | r1) fam=x1600 ;;
     *) board=ap80; fam=ap80 ;;
 esac
+case $board in
+    v1) dname=funeV1 ;;
+    r1) dname=funeR1 ;;
+    *) dname=funeAP80 ;;
+esac
 for f in "$r"/sys/class/rfkill/rfkill*/type; do
     [ "$(cat "$f" 2>/dev/null)" = bluetooth ] && rfkill=${f%/type}/state && break
 done
@@ -175,9 +180,9 @@ psr() {
     a=$("$r/usr/bin/sa_config" bt_addr 2>/dev/null | awk '{split($0, d, ":"); print "00" d[4], d[5] d[6], "00" d[3], d[1] d[2]}')
     awk -v a="$a" '
         /^&0001 = / && a != "" { print "&0001 = " a; next }
-        /^&0108 = / { print "&0108 = 7566 656e 612d 3870 0030"; next }
+        /^&0108 = / { print "&0108 = 7566 656e 5041 3038"; next }
         { print }' "$src" > "$dst"
-    conf "fune-$board"
+    conf "$dname"
 }
 
 conf() {
@@ -214,7 +219,7 @@ bdaddr() {
 chip_v1() {
     local fw=BCM4343A1_001.002.009.0122.0538.hcd a
     [ -f "$vendor" ] && [ "$(cat "$vendor")" != 0x81 ] && fw=BCM4343A1_001.002.009.1010.1030.hcd
-    conf "fune-$board"
+    conf "$dname"
     a=$(bdaddr)
     start hciattach "$r/usr/bin/brcm_patchram_plus" --enable_hci --baudrate 3000000 --no2bytes \
         --patchram "$r/lib/firmware/bt_bcm/$fw" "$r/dev/ttyS0" --tosleep=50000 --use_baudrate_for_download --enable_lpm \

@@ -21,6 +21,11 @@ case $board in
     v1 | r1) fam=x1600 ;;
     *) board=ap80; fam=ap80 ;;
 esac
+case $board in
+    v1) dname=funeV1 ;;
+    r1) dname=funeR1 ;;
+    *) dname=funeAP80 ;;
+esac
 asd=$sd
 rnames="$board.upt update.upt"
 [ $fam = x1600 ] || asd=$r/mnt/sd_0
@@ -736,8 +741,8 @@ gadget_v1() {
     echo 0 > "$k/bDeviceClass"
     echo 0 > "$k/bDeviceSubClass"
     echo 0 > "$k/bDeviceProtocol"
-    echo ingenic > "$k/strings/0x409/manufacturer"
-    echo composite-adb > "$k/strings/0x409/product"
+    echo fune > "$k/strings/0x409/manufacturer"
+    echo $dname > "$k/strings/0x409/product"
     if [ -n "$u" ] && echo "$u" 2> /dev/null > "$k/UDC"; then
         say "gadget restored"
     else
@@ -759,6 +764,9 @@ gadget() {
     echo 0 > "$g/bDeviceClass"
     echo 0 > "$g/bDeviceSubClass"
     echo 0 > "$g/bDeviceProtocol"
+    echo fune > "$g/iManufacturer"
+    echo $dname > "$g/iProduct"
+    [ -e "$g/f_mass_storage/inquiry_string" ] && printf 'fune    %-16s    ' $dname > "$g/f_mass_storage/inquiry_string"
     echo 1 > "$g/enable"
     say "gadget restored"
 }

@@ -20,8 +20,11 @@ adb_start() {
     echo 0x200 > bcdUSB
     echo 0x100 > bcdDevice
     mkdir strings/0x409
-    echo ingenic > strings/0x409/manufacturer
-    echo composite-adb > strings/0x409/product
+    echo fune > strings/0x409/manufacturer
+    case $(cat "$r/etc/funeos/board" 2>/dev/null) in
+        r1) echo funeR1 ;;
+        *) echo funeV1 ;;
+    esac > strings/0x409/product
     mkdir configs/c.1
     echo 120 > configs/c.1/MaxPower
     mkdir configs/c.1/strings/0x409

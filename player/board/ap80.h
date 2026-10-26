@@ -112,14 +112,14 @@ constexpr const char* kCardMask = "";
 constexpr bool kMtp = false;
 constexpr int kMtpId = 0;
 constexpr char kMkfs[] = "/bin/mkfs.fat";
-constexpr const char* kMkfsLabel = "AP80";
+constexpr const char* kMkfsLabel = "FUNEAP80";
 constexpr bool kMkfsExcl = true;
 constexpr UpdateKind kUpdateKind = UpdateKind::Ap80Iso;
 constexpr const char* kUpdateFile = "update.upt";
 constexpr const char* kUpdateOther = "ap80.upt";
 constexpr const char* kRecoveryNames[] = {"ap80.upt", "update.upt"};
 constexpr const char* kUpdateProduct = "name=ap80";
-constexpr const char* kDeviceName = "fune-ap80";
+constexpr const char* kDeviceName = "funeAP80";
 constexpr const char* kUsbMaker = "fune";
 
 }

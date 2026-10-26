@@ -111,14 +111,14 @@ constexpr const char* kCardMask = "gid=1010,fmask=0007,dmask=0007";
 constexpr bool kMtp = true;
 constexpr int kMtpId = 1010;
 constexpr char kMkfs[] = "/sbin/mkdosfs";
-constexpr const char* kMkfsLabel = "V1";
+constexpr const char* kMkfsLabel = "FUNEV1";
 constexpr bool kMkfsExcl = false;
 constexpr UpdateKind kUpdateKind = UpdateKind::V1Ota;
 constexpr const char* kUpdateFile = "v1.upt";
 constexpr const char* kUpdateOther = "update.upt";
 constexpr const char* kRecoveryNames[] = {"v1.upt", "update.upt"};
 constexpr const char* kUpdateProduct = "";
-constexpr const char* kDeviceName = "fune-v1";
+constexpr const char* kDeviceName = "funeV1";
 constexpr const char* kUsbMaker = "fune";
 
 }

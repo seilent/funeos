@@ -16,10 +16,9 @@ fi
 resolv=$r/etc/resolv.conf
 lock=$run/lock
 own=0
-board=$(cat "$r/etc/funeos/board" 2>/dev/null)
-case $board in
-    v1 | r1) ;;
-    *) board=v1 ;;
+case $(cat "$r/etc/funeos/board" 2>/dev/null) in
+    r1) dname=funeR1 ;;
+    *) dname=funeV1 ;;
 esac
 
 rotate() {
@@ -169,7 +168,7 @@ sock() {
 }
 
 dhcp_start() {
-    start udhcpc "$r/sbin/udhcpc" -f -i wlan0 -p "$run/udhcpc.pid" -s "$script" -x "hostname:fune-$board"
+    start udhcpc "$r/sbin/udhcpc" -f -i wlan0 -p "$run/udhcpc.pid" -s "$script" -x "hostname:$dname"
     wait_for 2 pid_of udhcpc > /dev/null || say "udhcpc wrote no pid file"
 }
 

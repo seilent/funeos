@@ -57,6 +57,9 @@ private:
     void gadget(UsbMode to, bool cls);
     int write_set(const char* functions, bool cls, bool audio);
     int bind_set(UsbMode to);
+    void inquiry(const std::string& path);
+    bool names_done();
+    void names();
     bool bound() const;
     void watchdog();
     void feedback();
@@ -78,6 +81,7 @@ private:
     bool dialog_ = false, dock_file_ = false, unplug_error_ = false, failed_ = false, row_set_ = false;
     bool fb_want_ = true, fb_failed_ = false;
     bool plugged_ = false, mtp_blocked_ = false, mtp_noted_ = false;
+    bool names_ = false, inquiry_noted_ = false;
     int mtp_tries_ = 0;
     int fb_written_ = -1;
     int tries_ = 0, watch_ = 0;

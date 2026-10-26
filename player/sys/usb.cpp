@@ -32,6 +32,14 @@ const std::vector<std::pair<const char*, const char*>> kStorageAttrs = {{"lun.0/
 const std::vector<std::pair<const char*, const char*>> kUacAttrs = {
     {"c_chmask", "0x03"}, {"c_ssize", "2"}, {"c_srate", "48000"}};
 
+std::string inquiry_of()
+{
+    std::string v = board::kUsbMaker, p = board::kDeviceName;
+    v.resize(8, ' ');
+    p.resize(16, ' ');
+    return v + p + "    ";
+}
+
 }
 
 UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const std::string& dev_dir)
@@ -160,7 +168,7 @@ void Usb::poll()
             ev_.push_back({UsbEvent::Note, SdNote::CardError});
         }
     }
-    if (offered() && !dialog_ && answer().empty()) {
+    if (names_done() && offered() && !dialog_ && answer().empty()) {
         dialog_ = true;
         ev_.push_back({UsbEvent::Dialog});
     }
@@ -428,17 +436,38 @@ bool Usb::leave(UsbLeave why)
     return true;
 }
 
+void Usb::inquiry(const std::string& path)
+{
+    int e = exists(path) ? ops_.put(path, inquiry_of()) : ENOENT;
+    if (e && !inquiry_noted_) {
+        inquiry_noted_ = true;
+        fprintf(stderr, "funeos: usb inquiry not written\n");
+    }
+}
+
+bool Usb::names_done()
+{
+    if (board::kGadget != board::Gadget::AndroidUsb)
+        return true;
+    if (!names_ && gadget_ready())
+        names_ = trim(read_small(p_.gadget + "/iProduct")) == board::kDeviceName;
+    return names_;
+}
+
 int Usb::write_set(const char* functions, bool cls, bool audio)
 {
+    names_ = true;
     int e = ops_.put(p_.gadget + "/enable", "0");
     e = e ? e : ops_.put(p_.gadget + "/functions", functions);
     if (!e && cls) {
         e = ops_.put(p_.gadget + "/bDeviceClass", audio ? "239" : "0");
         e = e ? e : ops_.put(p_.gadget + "/bDeviceSubClass", audio ? "2" : "0");
         e = e ? e : ops_.put(p_.gadget + "/bDeviceProtocol", audio ? "1" : "0");
-        e = e ? e : ops_.put(p_.gadget + "/iManufacturer", audio ? board::kUsbMaker : "Android");
-        e = e ? e : ops_.put(p_.gadget + "/iProduct", audio ? board::kDeviceName : "Android");
     }
+    e = e ? e : ops_.put(p_.gadget + "/iManufacturer", board::kUsbMaker);
+    e = e ? e : ops_.put(p_.gadget + "/iProduct", board::kDeviceName);
+    if (!e)
+        inquiry(p_.gadget + "/f_mass_storage/inquiry_string");
     int f = ops_.put(p_.gadget + "/enable", "1");
     if (e || f)
         fprintf(stderr, "funeos: usb functions %s, write failed\n", functions);
@@ -462,6 +491,8 @@ int Usb::bind_set(UsbMode to)
     if (fn && !exists(c + fn))
         for (const auto& a : audio ? kUacAttrs : kStorageAttrs)
             e = e ? e : ops_.put(g + "/functions/" + fn + "/" + a.first, a.second);
+    if (!e && to == UsbMode::Storage)
+        inquiry(g + "/functions/mass_storage.0/inquiry_string");
     ops_.put(g + "/UDC", "\n");
     for (const char* f : {"ffs.mtp", "mass_storage.0", "uac_sa.a"})
         if ((!fn || strcmp(f, fn) != 0) && exists(c + f))
@@ -481,8 +512,8 @@ int Usb::bind_set(UsbMode to)
     attr("bDeviceClass", audio ? "239" : "0");
     attr("bDeviceSubClass", audio ? "2" : "0");
     attr("bDeviceProtocol", audio ? "1" : "0");
-    attr("strings/0x409/manufacturer", audio ? board::kUsbMaker : "ingenic");
-    attr("strings/0x409/product", audio ? board::kDeviceName : "composite-adb");
+    attr("strings/0x409/manufacturer", board::kUsbMaker);
+    attr("strings/0x409/product", board::kDeviceName);
     int b = udc.empty() ? ENODEV : ops_.put(g + "/UDC", udc);
     if (b == EBUSY)
         ops_.put(g + "/UDC", "\n");
@@ -523,6 +554,7 @@ void Usb::apply()
     if (!change) {
         tries_ = 0;
         failed_ = failed_ && want != UsbMode::Audio;
+        names();
         return;
     }
     if (tried_mode_ != want)
@@ -532,6 +564,14 @@ void Usb::apply()
     tries_++;
     tried_mode_ = want;
     gadget(want, current_ == UsbMode::Audio || want == UsbMode::Audio || !cls_ok);
+}
+
+void Usb::names()
+{
+    if (names_done() || current_ == UsbMode::Audio || !sd_.lun_empty())
+        return;
+    log_info("funeos: usb names %s\n", board::kDeviceName);
+    write_set(functions_of(current_), false, false);
 }
 
 bool Usb::take(UsbEvent& e)

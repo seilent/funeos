@@ -1186,9 +1186,12 @@ t_gadget() {
     mkroot gadget
     gd=$root/sys/class/android_usb/android0
     echo uac > "$gd/functions"
+    echo "Linux   File-CD Gadget  0310" > "$gd/f_mass_storage/inquiry_string"
     launch
     expect "started" until_true 8 starts_ge 1
     expect "functions restored" eq "$(cat "$gd/functions")" mass_storage,adb
+    expect "strings fune funeAP80" eq "$(cat "$gd/iManufacturer") $(cat "$gd/iProduct")" "fune funeAP80"
+    expect "inquiry fune funeAP80, 28 chars" eq "$(cat "$gd/f_mass_storage/inquiry_string")" "fune    funeAP80            "
     expect "vid" eq "$(cat "$gd/idVendor")" 18d1
     expect "pid" eq "$(cat "$gd/idProduct")" d002
     expect "enabled" eq "$(cat "$gd/enable")" 1
@@ -1293,8 +1296,8 @@ t_bt_s40_funeos() {
     expect "hciattach before bluetoothd" order "hciattach start" "bluetoothd start"
     expect "hciattach -n" btlog_has "hciattach start [0-9]* -n -s 115200 ttyS0 any 3000000"
     expect "bus nofork nopidfile" btlog_has "dbus-daemon start [0-9]* --config-file=$root/etc/funeos-bt/system.conf --nofork --nopidfile"
-    expect "main.conf name" grep -qx "Name = fune-ap80" "$root/tmp/funeos/funeos-bt/main.conf"
-    expect "psr name" grep -qx "&0108 = 7566 656e 612d 3870 0030" "$root/tmp/funeos/funeos-bt/csr8811.psr"
+    expect "main.conf name" grep -qx "Name = funeAP80" "$root/tmp/funeos/funeos-bt/main.conf"
+    expect "psr name" grep -qx "&0108 = 7566 656e 5041 3038" "$root/tmp/funeos/funeos-bt/csr8811.psr"
     expect "psr address" grep -qx "&0001 = 0033 4455 0022 0211" "$root/tmp/funeos/funeos-bt/csr8811.psr"
     expect "rootfs psr untouched" cmp -s "$rootfs/etc/csr8811.psr" "$root/etc/csr8811.psr"
     expect "3 daemons" eq "$(bt_fakes)" 3
@@ -1875,7 +1878,7 @@ t_v1_bt() {
     expect "chip before bluetoothd" order "brcm_patchram_plus start" "bluetoothd start"
     expect "vendor 0x00: 1030 hcd, stored address" eq "$(v1_patch)" \
         "$(v1_patch_args BCM4343A1_001.002.009.1010.1030.hcd 02:AB:CD:01:23:45)"
-    expect "main.conf name" grep -qx "Name = $([[ $board == r1 ]] && echo fune-r1 || echo fune-v1)" "$root/tmp/funeos/funeos-bt/main.conf"
+    expect "main.conf name" grep -qx "Name = $([[ $board == r1 ]] && echo funeR1 || echo funeV1)" "$root/tmp/funeos/funeos-bt/main.conf"
     expect "address file kept" eq "$(cat "$root/usr/data/bt_macaddr.txt")" 02:AB:CD:01:23:45
     expect "no psr" test ! -e "$root/tmp/funeos/funeos-bt/csr8811.psr"
     fbt_run role sink -c aptx
@@ -2606,7 +2609,7 @@ v1_gadget() {
         "$root/sys/class/udc/13500000.otg_new"
     ln -s "$k/functions/ffs.adb" "$k/configs/c.1/ffs.adb"
     echo fune > "$k/strings/0x409/manufacturer"
-    echo "$([[ $board == r1 ]] && echo fune-r1 || echo fune-v1)" > "$k/strings/0x409/product"
+    echo "$([[ $board == r1 ]] && echo funeR1 || echo funeV1)" > "$k/strings/0x409/product"
     echo 0x22e1 > "$k/idVendor"
     echo 0xf008 > "$k/idProduct"
     echo 239 > "$k/bDeviceClass"
@@ -2631,21 +2634,21 @@ t_v1_gadget() {
     v1_gadget 13500000.otg_new uac
     launch
     expect "uac left: started" until_true 8 starts_ge 1
-    expect "uac left: adb alone, 18d1:d002, class 0, adb strings, bound" eq "$(v1_desc)" "13500000.otg_new 0x18d1 0xd002 0 0 0 ingenic composite-adb adb"
+    expect "uac left: adb alone, 18d1:d002, class 0, fune strings, bound" eq "$(v1_desc)" "13500000.otg_new 0x18d1 0xd002 0 0 0 fune $([[ $board == r1 ]] && echo funeR1 || echo funeV1) adb"
     expect "uac left: logged" grep -q "gadget restored" "$root/tmp/funeos/funeos.log"
     new_boot
     setn 0
     v1_gadget "" ""
     launch
     expect "unbound: started" until_true 12 starts_ge 2
-    expect "unbound: bound to the listed udc" eq "$(v1_desc)" "13500000.otg_new 0x18d1 0xd002 0 0 0 ingenic composite-adb adb"
+    expect "unbound: bound to the listed udc" eq "$(v1_desc)" "13500000.otg_new 0x18d1 0xd002 0 0 0 fune $([[ $board == r1 ]] && echo funeR1 || echo funeV1) adb"
     expect "unbound: logged restored" grep -q "gadget restored" "$root/tmp/funeos/funeos.log"
     new_boot
     setn 0
     v1_gadget 13500000.otg_new ""
     launch
     expect "bound, no uac: started" until_true 8 starts_ge 3
-    expect "bound, no uac: untouched" eq "$(v1_desc)" "13500000.otg_new 0x22e1 0xf008 239 2 1 fune $([[ $board == r1 ]] && echo fune-r1 || echo fune-v1) adb"
+    expect "bound, no uac: untouched" eq "$(v1_desc)" "13500000.otg_new 0x22e1 0xf008 239 2 1 fune $([[ $board == r1 ]] && echo funeR1 || echo funeV1) adb"
     expect "bound, no uac: nothing logged" test -z "$(grep "gadget [rb]" "$root/tmp/funeos/funeos.log")"
     new_boot
     setn 0
@@ -2653,7 +2656,7 @@ t_v1_gadget() {
     (sleep 1; echo 13500000.otg_new > "$root/sys/kernel/config/usb_gadget/adb_demo/UDC") &
     launch
     expect "adbd binds 1 s late: started" until_true 12 starts_ge 4
-    expect "adbd binds 1 s late: descriptors untouched" eq "$(v1_desc)" "13500000.otg_new 0x22e1 0xf008 239 2 1 fune $([[ $board == r1 ]] && echo fune-r1 || echo fune-v1) adb"
+    expect "adbd binds 1 s late: descriptors untouched" eq "$(v1_desc)" "13500000.otg_new 0x22e1 0xf008 239 2 1 fune $([[ $board == r1 ]] && echo funeR1 || echo funeV1) adb"
     expect "adbd binds 1 s late: nothing logged" test -z "$(grep "gadget [rb]" "$root/tmp/funeos/funeos.log")"
     new_boot
     setn 0
@@ -2661,7 +2664,7 @@ t_v1_gadget() {
     chmod 444 "$root/sys/kernel/config/usb_gadget/adb_demo/UDC"
     launch
     expect "bind fails: started" until_true 12 starts_ge 5
-    expect "bind fails: uac link removed" eq "$(v1_desc)" " 0x18d1 0xd002 0 0 0 ingenic composite-adb adb"
+    expect "bind fails: uac link removed" eq "$(v1_desc)" " 0x18d1 0xd002 0 0 0 fune $([[ $board == r1 ]] && echo funeR1 || echo funeV1) adb"
     expect "bind fails: logged as failed" grep -q "gadget bind failed" "$root/tmp/funeos/funeos.log"
     expect "bind fails: not logged as restored" test -z "$(grep "gadget restored" "$root/tmp/funeos/funeos.log")"
     chmod 644 "$root/sys/kernel/config/usb_gadget/adb_demo/UDC"
@@ -2682,8 +2685,8 @@ t_v1_gadget() {
     expect "mtp left: the umtprd that ignores TERM is killed" until_true 6 not_alive "$u1"
     expect "mtp left: ffs.mtp unlinked and removed, pid file gone" test ! -e "$k/configs/c.1/ffs.mtp" -a \
         ! -e "$k/functions/ffs.mtp" -a ! -e "$root/tmp/funeos/funeos-mtp/umtprd.pid"
-    expect "mtp left: adb alone, 18d1:d002, adb strings, bound" eq "$(v1_desc)" \
-        "13500000.otg_new 0x18d1 0xd002 0 0 0 ingenic composite-adb adb"
+    expect "mtp left: adb alone, 18d1:d002, fune strings, bound" eq "$(v1_desc)" \
+        "13500000.otg_new 0x18d1 0xd002 0 0 0 fune $([[ $board == r1 ]] && echo funeR1 || echo funeV1) adb"
     expect "mtp left: logged" grep -q "umtprd $u1 stopped" "$root/tmp/funeos/funeos.log"
     new_boot
     setn 0
@@ -2697,7 +2700,7 @@ t_v1_gadget() {
     expect "mtp unlinked: started" until_true 12 starts_ge 7
     expect "mtp unlinked: TERM stops umtprd" until_true 4 not_alive "$u2"
     expect "mtp unlinked: the function dir is removed, adb restored and bound" eq "$(test -e "$k/functions/ffs.mtp" &&
-        echo dir)$(v1_desc)" "13500000.otg_new 0x18d1 0xd002 0 0 0 ingenic composite-adb adb"
+        echo dir)$(v1_desc)" "13500000.otg_new 0x18d1 0xd002 0 0 0 fune $([[ $board == r1 ]] && echo funeR1 || echo funeV1) adb"
     alive "$u1" && kill -9 "$u1"
     alive "$u2" && kill -9 "$u2"
     new_boot
@@ -2725,8 +2728,8 @@ t_v1_gadget() {
     ln -s "$k/functions/ffs.mtp" "$k/configs/c.1/ffs.mtp"
     bb "$launcher" stop
     expect "mtp stop: launcher ended" until_true 12 no_lock
-    expect "mtp stop: adb alone, 18d1:d002, adb strings, bound" eq "$(v1_desc)" \
-        "13500000.otg_new 0x18d1 0xd002 0 0 0 ingenic composite-adb adb"
+    expect "mtp stop: adb alone, 18d1:d002, fune strings, bound" eq "$(v1_desc)" \
+        "13500000.otg_new 0x18d1 0xd002 0 0 0 fune $([[ $board == r1 ]] && echo funeR1 || echo funeV1) adb"
     expect "mtp stop: ffs.mtp unlinked and removed" test ! -e "$k/configs/c.1/ffs.mtp" -a ! -e "$k/functions/ffs.mtp"
     finish v1_gadget
 }
@@ -2754,6 +2757,9 @@ t_v1_adb_serial() {
     expect "chip id: the first 4 hex of CHIP_ID, not the MAC" eq "$(adb_serial_run)" "funeos_${board}_5a3c"
     expect "chip id: adbserver.sh 440" eq "$(cat "$root/ev/adbserver.sh")" 440
     expect "chip id: configfs mounted" grep -qx -- "-t configfs none $root/sys/kernel/config" "$root/ev/mount"
+    expect "strings fune and the board name" eq "$(cat "$root/sys/kernel/config/usb_gadget/adb_demo/strings/0x409/manufacturer" \
+        "$root/sys/kernel/config/usb_gadget/adb_demo/strings/0x409/product" | tr '\n' ' ')" \
+        "fune $([[ $board == r1 ]] && echo funeR1 || echo funeV1) "
     echo "CHIP_ID: 5a3" > "$root/proc/jz/efuse/efuse_chip_id"
     expect "short chip id: dev" eq "$(adb_serial_run)" "funeos_${board}_dev"
     rm -rf "$root/proc/jz/efuse"
@@ -2877,7 +2883,7 @@ t_v1_wifi_helper() {
     expect "wpa_supplicant alive" alive "$w"
     expect "udhcpc alive" alive "$u"
     expect "udhcpc pid is the one started" grep -q "start udhcpc $u\$" "$root/tmp/funeos/funeos-wifi.log"
-    expect "udhcpc runs with -f and the script" grep -qF "udhcpc start $u -f -i wlan0 -p $root/run/funeos-wifi/udhcpc.pid -s $root/usr/libexec/funeos-wifi/udhcpc.script -x hostname:$([[ $board == r1 ]] && echo fune-r1 || echo fune-v1)" "$root/ev/wifi.log"
+    expect "udhcpc runs with -f and the script" grep -qF "udhcpc start $u -f -i wlan0 -p $root/run/funeos-wifi/udhcpc.pid -s $root/usr/libexec/funeos-wifi/udhcpc.script -x hostname:$([[ $board == r1 ]] && echo funeR1 || echo funeV1)" "$root/ev/wifi.log"
     expect "only wlan switches unblocked, bluetooth kept" eq "$(rfstates)" 111
     expect "mac filled from macaddr.txt" eq "$(cat "$root/sys/module/cywdhd/parameters/bcm_mac_address")" 42:fd:f3:00:00:01
     expect "config seeded 600 in a 700 dir" eq "$(stat -c %a "$root/data/funeos/wifi/wpa_supplicant.conf" "$root/data/funeos/wifi" | tr '\n' ' ')" "600 700 "

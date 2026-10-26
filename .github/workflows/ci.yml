@@ -41,8 +41,8 @@ jobs:
       - if: steps.hit.outputs.cache-hit != 'true'
         run: |
           s=$(date +%s)
-          FUNEOS_CI_ENGINE=docker build/ci.sh image
-          FUNEOS_CI_ENGINE=docker build/ci.sh save "$IMAGE_TAR"
+          FUNEOS_CI_ENGINE=docker build/ci/ci.sh image
+          FUNEOS_CI_ENGINE=docker build/ci/ci.sh save "$IMAGE_TAR"
           echo "image build $(($(date +%s) - s)) s, tarball $(du -h "$IMAGE_TAR" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
       - if: steps.hit.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -78,9 +78,9 @@ jobs:
           restore-keys: src-${{ needs.image.outputs.img }}-
       - if: steps.bt.outputs.cache-hit != 'true'
         run: |
-          FUNEOS_CI_ENGINE=docker build/ci.sh load "$IMAGE_TAR"
+          FUNEOS_CI_ENGINE=docker build/ci/ci.sh load "$IMAGE_TAR"
           rm -f "$IMAGE_TAR"
-          FUNEOS_CI_ENGINE=docker build/ci.sh player/bt/build.sh
+          FUNEOS_CI_ENGINE=docker build/ci/ci.sh player/bt/build.sh
       - if: steps.bt.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -144,21 +144,21 @@ jobs:
           path: player/out/afx
           key: afx-${{ env.IMG }}-${{ hashFiles('player/audio/tests/fixtures.sh', 'player/audio/tests/eq10.txt', 'player/audio/tests/smpb.py') }}
       - run: |
-          build/ci.sh load "$IMAGE_TAR"
+          build/ci/ci.sh load "$IMAGE_TAR"
           rm -f "$IMAGE_TAR"
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - id: player
         name: player
         run: |
           s=$(date +%s)
-          FUNEOS_VERSION=ci build/ci.sh player/build.sh all 2>&1 | tee "$RUNNER_TEMP/pb.log"
+          FUNEOS_VERSION=ci build/ci/ci.sh player/build.sh all 2>&1 | tee "$RUNNER_TEMP/pb.log"
           rc=${PIPESTATUS[0]}
           {
             echo "pb all $(($(date +%s) - s)) s, rc $rc"
             echo '```'
             grep -E 'FAIL|hung|rtcheck|checks' "$RUNNER_TEMP/pb.log" | head -n 60 || true
             ls "${{ steps.dirs.outputs.out }}/mips/funeos" > /dev/null 2>&1 &&
-              build/ci.sh sh -c "\$FUNEOS_CACHE/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-size ${{ steps.dirs.outputs.out }}/mips/funeos"
+              build/ci/ci.sh sh -c "\$FUNEOS_CACHE/mips32el--musl--stable-2026.08-1/bin/mipsel-linux-size ${{ steps.dirs.outputs.out }}/mips/funeos"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$rc"
@@ -171,7 +171,7 @@ jobs:
           retention-days: 2
           if-no-files-found: ignore
       - if: steps.afx.outputs.cache-hit != 'true'
-        run: build/ci.sh player/audio/tests/fixtures.sh player/out/afx
+        run: build/ci/ci.sh player/audio/tests/fixtures.sh player/out/afx
       - if: steps.afx.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -180,7 +180,7 @@ jobs:
       - name: audio
         run: |
           s=$(date +%s)
-          build/ci.sh "${{ steps.dirs.outputs.audio }}/host/audio-tests" player/out/afx 2>&1 | tee "$RUNNER_TEMP/at.log"
+          build/ci/ci.sh "${{ steps.dirs.outputs.audio }}/host/audio-tests" player/out/afx 2>&1 | tee "$RUNNER_TEMP/at.log"
           rc=${PIPESTATUS[0]}
           [[ $(tail -n 1 "$RUNNER_TEMP/at.log") == "0 failed, 0 skipped" ]] || rc=1
           {

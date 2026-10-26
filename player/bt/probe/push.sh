@@ -6,7 +6,7 @@ repo=$(cd "$here/../../.." && pwd)
 out=${FUNEOS_BT_OUT:-$repo/player/bt/out}
 a=(adb -s "${ANDROID_SERIAL:-0123456789ABCDEF}")
 P=/data/funeos/bt-probe
-ov=$repo/overlay/player
+ov=$repo/build/rootfs
 tmp=$out/tmp/probe
 rm -rf "$tmp"
 mkdir -p "$tmp/etc/system.d" "$tmp/bin"

@@ -44,6 +44,6 @@ bin=$cache/$tc_name/bin
     -I"$cache/inc" -o "$out/dapbench" "$here/dapbench.cpp" -lpthread
 "$bin/mipsel-linux-strip" "$out/dapbench"
 cp "$here/run.sh" "$out/run.sh"
-cp "$here/../device/player.sh" "$here/../device/backup.sh" "$out/"
+cp "$here/device/player.sh" "$here/device/backup.sh" "$out/"
 chmod +x "$out/dapbench" "$out/run.sh" "$out/backup.sh"
 echo "build.sh: $out/dapbench"

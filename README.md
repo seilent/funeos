@@ -227,35 +227,35 @@ kernel/fetch.sh
 kernel/build.sh all
 player/bt/build.sh
 BOARD=v1 player/build.sh
-build/fw-v1.sh all
+build/v1/fw.sh all
 ```
 
 The scripts fetch the Bootlin musl toolchain and every source by pinned sha256 into `$FUNEOS_CACHE` (default
 `~/.cache/funeos`). `player/build.sh` builds the host and MIPS `funeos`, runs the tests on the host and writes
 screenshots to `player/out/v1/shots/`. `player/dev/device-test.sh` runs the MIPS tests on the device over ADB.
 `FUNEOS_ASAN=1 player/build.sh` builds the host tests with ASan and UBSan in `player/out/v1/asan/` and runs them.
-`build/fw-v1.sh all` (passwordless `sudo -n`) writes `work/out/v1.upt` and checks it against stock.
+`build/v1/fw.sh all` (passwordless `sudo -n`) writes `work/out/v1.upt` and checks it against stock.
 
 The V1 kernel builds from Ingenic's X1600 SDK (`kernel/fetch.sh` downloads it, about 1 GB) with `kernel/build.sh` in a
-podman container, output beside the checkout in `<checkout>-kernel-out` (`FUNEOS_KERNEL_OUT`). `build/fw-v1.sh`
+podman container, output beside the checkout in `<checkout>-kernel-out` (`FUNEOS_KERNEL_OUT`). `build/v1/fw.sh`
 puts that kernel in the image with every module set of `kernel/modules.tsv`. `FUNEOS_V1_KERNEL` picks another kernel
 output, `FUNEOS_V1_SETS` the sets (the needs between them are in `sets-need.txt` of the kernel output, empty for the
 kernel set only).
 `FUNEOS_V1_KERNEL=stock` keeps the stock kernel and modules.
-`kernel/build.sh all` also needs the stock R1 unpack in `work/hiby-r1` (`build/fw-r1.sh unpack`, below).
+`kernel/build.sh all` also needs the stock R1 unpack in `work/hiby-r1` (`build/r1/fw.sh unpack`, below).
 
 R1, with the stock v1.6 `r1.upt` in `work/r1/stock-v1.6-r1.upt`:
 
 ```bash
-build/fw-r1.sh unpack
+build/r1/fw.sh unpack
 BOARD=r1 player/build.sh
 kernel/fetch.sh
 kernel/build.sh all
-build/fw-r1.sh all
+build/r1/fw.sh all
 ```
 
 `kernel/build.sh` needs the stock V1 unpack (`xImage` and `rootfs`) in `work/tempotec-v1`.
-`build/fw-r1.sh all` (passwordless `sudo -n`) writes `work/out/r1.upt` with the funeOS kernel and the
+`build/r1/fw.sh all` (passwordless `sudo -n`) writes `work/out/r1.upt` with the funeOS kernel and the
 `kernel,base,fb,aic,codec,remote` sets of `kernel/boards/r1/modules.tsv`: zram, funeOS's `soc_fb.ko` and `soc_aic.ko`,
 and the `codec` and `remote` sets below, the stock modules kept in `module_driver/vendor/`. `FUNEOS_R1_SETS` picks the sets.
 `FUNEOS_R1_XIMAGE=stock` keeps the stock kernel with the `kernel,fb` sets, or the stock modules with `FUNEOS_R1_SETS=`.
@@ -271,14 +271,14 @@ driver.
 AP80, with its stock `update.upt`:
 
 ```bash
-build/fw.sh image
-build/fw.sh unpack path/to/stock/update.upt
+build/ap80/fw.sh image
+build/ap80/fw.sh unpack path/to/stock/update.upt
 player/bt/build.sh
 player/build.sh
-build/fw.sh all
+build/ap80/fw.sh all
 ```
 
-`build/fw.sh all` writes `work/out/funeos-player.upt`, the AP80 `update.upt`. `build/kverify.sh` (passwordless
+`build/ap80/fw.sh all` writes `work/out/funeos-player.upt`, the AP80 `update.upt`. `build/ap80/kverify.sh` (passwordless
 `sudo -n`, the `nandsim` module) mounts each image and checks it against stock.
 
 ## Issues and Pull Requests

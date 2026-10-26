@@ -6,8 +6,8 @@ repo=$(dirname "$here")
 init=$here/rootfs/etc/init.d
 r1init=$here/boards/r1/rootfs/etc/init.d
 r1mod=$here/boards/r1/rootfs/module_driver
-data=$repo/overlay/player/etc/init.d/S35_funeos_data
-bbdir=$(BOARD=v1 "$repo/build/busybox.sh") || exit 1
+data=$repo/build/rootfs/etc/init.d/S35_funeos_data
+bbdir=$(BOARD=v1 "$repo/build/pkg/busybox.sh") || exit 1
 
 stub() {
     local name=$1 body=$2
@@ -971,7 +971,7 @@ t_r1_msc_load() {
 
 lcd() {
     : > "$root/ev/calls"
-    (cd "$root/module_driver" && run "$repo/overlay-r1/module_driver/lcd_lg35583.sh")
+    (cd "$root/module_driver" && run "$repo/build/r1/rootfs/module_driver/lcd_lg35583.sh")
     rc=$?
     grep -v '^sleep ' "$root/ev/calls" > "$root/ev/lcd"
 }

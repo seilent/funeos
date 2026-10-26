@@ -330,7 +330,7 @@ build() {
         "$strip" "$out/$target/funeos-play" "$out/$target/audio-tests"
         repro_check "$repo" "$cache" "$out" -- "$out/$target/funeos-play" "$out/$target/audio-tests"
         cp "$here/tests/device.sh" "$out/$target/"
-        cp "$here/../../device/player.sh" "$out/$target/"
+        cp "$here/../../bench/device/player.sh" "$out/$target/"
     fi
     echo "build.sh: $out/$target"
 }

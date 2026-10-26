@@ -4,7 +4,7 @@ funeOS's own code is GPL-3.0-or-later with the additional permission in [LICENSE
 its binaries contain the components below, taken from the link maps of `funeos`, `funeos-fbmsg`, `funeos-fatck`,
 `funeos-syncfs`, `funeos-fwsig`, `bluetoothd`, `bluealsad` and `umtprd`. Each release attaches the source asset named
 in the tables; `player/build.sh`, `player/audio/build.sh`, `player/bt/build.sh`, `player/mtp/build.sh`,
-`kernel/fetch.sh` and `build/cacerts.sh` fetch the same files and check them by sha256. The image carries the license text of each
+`kernel/fetch.sh` and `build/lib/cacerts.sh` fetch the same files and check them by sha256. The image carries the license text of each
 component in `/usr/share/doc/funeos/licenses/`, copied from these sources.
 
 ## funeos (`/usr/bin/funeos`)
@@ -136,7 +136,7 @@ each release with a V1 kernel attaches them. `kernel/COPYING` is the kernel's GP
 |---|---|---|---|---|
 | Mozilla root certificates (`/usr/share/funeos/ca.der`, `ca.idx`), as extracted by curl | `cacert-2026-10-20.pem` (118 roots) | MPL-2.0 | https://curl.se/docs/caextract.html | `cacert-2026-10-20.pem` |
 
-`build/cacerts.sh` writes the two files from it (the roots as DER, a subject index).
+`build/lib/cacerts.sh` writes the two files from it (the roots as DER, a subject index).
 
 ## Fonts
 

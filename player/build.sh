@@ -32,7 +32,7 @@ only=${FUNEOS_TEST_SUITE:-}
 asan=${FUNEOS_ASAN:-0}
 testkey=${FUNEOS_SIG_TESTKEY:-0}
 [[ $testkey == 0 || $testkey == 1 ]] || { echo "build.sh: FUNEOS_SIG_TESTKEY $testkey, want 0 or 1" >&2; exit 2; }
-seq=$("$repo/build/fwseq.sh" "$version")
+seq=$("$repo/build/sign/fwseq.sh" "$version")
 [[ $testkey == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
     { echo "build.sh: FUNEOS_SIG_TESTKEY=1 with the release version $version" >&2; exit 2; }
 [[ $asan == 0 || $asan == 1 ]] || { echo "build.sh: FUNEOS_ASAN $asan, want 0 or 1" >&2; exit 2; }
@@ -160,13 +160,13 @@ deps() {
         mv "$mbt_dir.part" "$mbt_dir"
     fi
     mkdir -p "$out/sig"
-    python3 "$here/sig/keys.py" "$repo/build" "$out/sig/keys.inc"
+    python3 "$here/sig/keys.py" "$repo/build/sign" "$out/sig/keys.inc"
     echo "$seq" > "$out/seq"
     if ((net)); then
         mkdir -p "$out/svc"
-        python3 "$here/svc/svcmin.py" "$repo/build/svc-min.txt" "$out/svc/svcmin.inc"
+        python3 "$here/svc/svcmin.py" "$repo/build/sign/svc-min.txt" "$out/svc/svcmin.inc"
         fetch "$mpl_url" "$cache/MPL-2.0.txt" "$mpl_sha"
-        "$repo/build/cacerts.sh" "$out/ca"
+        "$repo/build/lib/cacerts.sh" "$out/ca"
     fi
     rm -rf "$out/licenses"
     mkdir -p "$out/licenses"
@@ -447,13 +447,13 @@ compile() {
     pool binary "$dir/funeos-wdt" "$cxx" "$@" "$ob/tools_wdt.cpp.o"
     drain
     if [[ $testkey == 0 ]]; then
-        python3 "$here/sig/keys.py" --absent "$repo/build" "$dir/funeos" "$dir/funeos-fwsig"
-        [[ $dir == "$host" ]] && python3 "$here/sig/keys.py" --absent "$repo/build" "$dir/funeos-fwsig-test" 2> /dev/null &&
+        python3 "$here/sig/keys.py" --absent "$repo/build/sign" "$dir/funeos" "$dir/funeos-fwsig"
+        [[ $dir == "$host" ]] && python3 "$here/sig/keys.py" --absent "$repo/build/sign" "$dir/funeos-fwsig-test" 2> /dev/null &&
             { echo "build.sh: $dir/funeos-fwsig-test carries no test key" >&2; return 1; }
         if ((net)); then
-            python3 "$here/sig/keys.py" --absent "$repo/build" "$dir/funeos-svcsig"
+            python3 "$here/sig/keys.py" --absent "$repo/build/sign" "$dir/funeos-svcsig"
             [[ $dir == "$host" ]] &&
-                python3 "$here/sig/keys.py" --absent "$repo/build" "$dir/funeos-svcsig-test" 2> /dev/null &&
+                python3 "$here/sig/keys.py" --absent "$repo/build/sign" "$dir/funeos-svcsig-test" 2> /dev/null &&
                 { echo "build.sh: $dir/funeos-svcsig-test carries no test key" >&2; return 1; }
         fi
     fi
@@ -516,7 +516,7 @@ fixtures() {
         echo "$stamp" > "$out/fixtures/render/.stamp"
     fi
     ((net)) || return 0
-    stamp=$( (cat "$here/tests/netfix.sh" "$here/net/funeos_net_mbedtls.h" "$here/net/mbedtls_alt.c" "$repo/build/cacerts.sh"
+    stamp=$( (cat "$here/tests/netfix.sh" "$here/net/funeos_net_mbedtls.h" "$here/net/mbedtls_alt.c" "$repo/build/lib/cacerts.sh"
         echo "$tv") | sha256sum | cut -c1-16)
     if [[ ! -f $out/fixtures/net/.stamp || $(cat "$out/fixtures/net/.stamp") != "$stamp" ]]; then
         "$here/tests/netfix.sh" "$out/fixtures/net" "$mbt_dir" "$here/net/funeos_net_mbedtls.h"

@@ -74,7 +74,7 @@ done
 
 podman save "$image" | "${spm[@]}" load -q > /dev/null
 sudo -n rm -rf "$out" "$cid"
-"${spm[@]}" run --rm "${ctr[@]}" --cidfile "$cid" --privileged -v /dev:/dev -v "$repo:/src:ro" -v "$work:/work" "$image" \
+"${spm[@]}" run --rm "${ctr[@]}" --cidfile "$cid" --privileged -v /dev:/dev -v /run/udev:/run/udev:ro -v "$repo:/src:ro" -v "$work:/work" "$image" \
     bash /src/build/kverify-in.sh "$mtd" /work/kverify "${specs[@]}"
 sudo -n chown -R "$(id -u):$(id -g)" "$out"
 

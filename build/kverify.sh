@@ -5,6 +5,11 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 work=${FUNEOS_WORK:-$repo/work}
 image=funeos-fw:$(cat "$repo/build/Containerfile" "$repo/build/ubi-requirements.txt" "$repo/build/sortdir.c" | sha256sum | cut -c1-12)
 out=$work/kverify
+cid=$work/kverify.cid
+state=/tmp/funeos-kverify.state
+read -r -a sglob <<< "${FUNEOS_PODMAN_SUDO:-}"
+spm=(sudo -n podman "${sglob[@]}")
+read -r -a ctr <<< "${FUNEOS_PODMAN_RUN:-}"
 owned='^(nandsim|ubifs|ubi|mtd|nand|nandcore|nand_ecc|nand_bch|bch|mtd_blkdevs|mtdblock)$'
 
 die() {
@@ -12,29 +17,47 @@ die() {
     exit 1
 }
 
-for m in nandsim ubi ubifs; do
-    [[ ! -e /sys/module/$m ]] || die "$m already loaded or built in, refusing to touch it"
-done
-before=$(ls /sys/module)
-
-cleanup() {
+unload() {
     local pass m new
+    if [[ -f $1 ]]; then
+        "${spm[@]}" rm -f -t 0 --cidfile "$1" > /dev/null 2>&1 || true
+        sudo -n rm -f "$1"
+    fi
     for pass in 1 2 3 4; do
-        new=$(comm -13 <(echo "$before") <(ls /sys/module) | grep -E "$owned" || true)
+        new=$(comm -13 <(echo "$2") <(ls /sys/module) | grep -E "$owned" || true)
         [[ -n $new ]] || break
         for m in ubifs ubi nandsim nand nandcore bch mtd $new; do
             grep -qx "$m" <<< "$new" || continue
             [[ -e /sys/module/$m ]] && sudo -n rmmod "$m" 2>/dev/null || true
         done
     done
-    new=$(comm -13 <(echo "$before") <(ls /sys/module) | grep -E "$owned" || true)
-    [[ -z $new ]] || echo "kverify: modules still loaded: $(echo $new)" >&2
+    new=$(comm -13 <(echo "$2") <(ls /sys/module) | grep -E "$owned" || true)
+    [[ -z $new ]] || { echo "kverify: modules still loaded: $(echo $new)" >&2; return 1; }
+}
+
+exec 9>> /tmp/funeos-kverify.lock
+flock -n 9 || die "another kverify is running"
+if [[ -f $state ]]; then
+    echo "kverify: removing what the kverify of $(head -n 1 "$state") left" >&2
+    unload "$(head -n 1 "$state")" "$(tail -n +2 "$state")" || die "cannot remove it, see $state"
+    rm -f "$state"
+fi
+for m in nandsim ubi ubifs; do
+    [[ ! -e /sys/module/$m ]] || die "$m already loaded or built in, refusing to touch it"
+done
+before=$(ls /sys/module)
+printf '%s\n%s\n' "$cid" "$before" > "$state"
+
+cleanup() {
+    trap '' TERM INT HUP
+    unload "$cid" "$before" && rm -f "$state"
     if [[ -d $out ]]; then
         sudo -n chown -R "$(id -u):$(id -g)" "$out"
     fi
-    sudo -n podman rmi -f "$image" > /dev/null 2>&1 || true
+    "${spm[@]}" rmi -f "$image" > /dev/null 2>&1 || true
 }
 trap cleanup EXIT
+trap 'exit 143' TERM INT HUP
 
 sudo -n modprobe nandsim first_id_byte=0x20 second_id_byte=0xaa third_id_byte=0x00 fourth_id_byte=0x15
 mtd=$(awk -F: '/NAND simulator/ {sub("mtd", "", $1); print $1}' /proc/mtd)
@@ -49,9 +72,9 @@ for v in "${variants[@]}"; do
     specs+=("$v=/work/stock/iso-$v/system.ubi")
 done
 
-podman save "$image" | sudo -n podman load -q > /dev/null
-sudo -n rm -rf "$out"
-sudo -n podman run --rm --privileged -v /dev:/dev -v "$repo:/src:ro" -v "$work:/work" "$image" \
+podman save "$image" | "${spm[@]}" load -q > /dev/null
+sudo -n rm -rf "$out" "$cid"
+"${spm[@]}" run --rm "${ctr[@]}" --cidfile "$cid" --privileged -v /dev:/dev -v "$repo:/src:ro" -v "$work:/work" "$image" \
     bash /src/build/kverify-in.sh "$mtd" /work/kverify "${specs[@]}"
 sudo -n chown -R "$(id -u):$(id -g)" "$out"
 

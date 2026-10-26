@@ -9,7 +9,9 @@ dir=${FUNEOS_R1_SCRATCH:-$work/r1-fw}
 out=$work/out/r1.upt
 image=funeos-fw:$(cat "$repo/build/Containerfile" "$repo/build/ubi-requirements.txt" "$repo/build/sortdir.c" | sha256sum | cut -c1-12)
 pm=(podman)
-spm=(sudo -n podman)
+read -r -a sglob <<< "${FUNEOS_PODMAN_SUDO:-}"
+spm=(sudo -n podman "${sglob[@]}")
+read -r -a ctr <<< "${FUNEOS_PODMAN_RUN:-}"
 if [[ -n ${FUNEOS_PODMAN_ROOT:-} ]]; then
     pm+=(--root "$FUNEOS_PODMAN_ROOT/user" --runroot "$FUNEOS_PODMAN_ROOT/user-run")
     spm+=(--root "$FUNEOS_PODMAN_ROOT/root" --runroot "$FUNEOS_PODMAN_ROOT/root-run")
@@ -366,7 +368,7 @@ cmd_pack() {
     "${pm[@]}" image exists "$image" || "${pm[@]}" build -q -t "$image" "$repo/build" > /dev/null
     "${spm[@]}" image exists "$image" || "${pm[@]}" save "$image" | "${spm[@]}" load -q > /dev/null
     sudo -n find "$stage" -exec touch -h -d "@$epoch" {} +
-    "${spm[@]}" run --rm --network none -v "$dir:/w" "$image" mksquashfs /w/stage /w/rootfs.new -comp lzo \
+    "${spm[@]}" run --rm "${ctr[@]}" --network none -v "$dir:/w" "$image" mksquashfs /w/stage /w/rootfs.new -comp lzo \
         -b 131072 -noappend -no-xattrs -quiet -no-progress -all-time "$epoch" -mkfs-time "$epoch" > /dev/null
     sudo -n chown "$(id -u):$(id -g)" "$t"
     (( $(stat -c %s "$t") <= mtd2 )) || die "rootfs $(stat -c %s "$t") bytes, mtd2 holds $mtd2"

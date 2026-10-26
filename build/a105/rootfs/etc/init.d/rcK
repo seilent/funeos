@@ -40,6 +40,19 @@ refill() {
     kill -9 $p 2> /dev/null
 }
 
+helper() {
+    local p i=0 h=$1
+    shift
+    [ -f "$h" ] || return 0
+    sh "$h" "$@" < /dev/null > /dev/null 2>&1 &
+    p=$!
+    while kill -0 $p 2> /dev/null && [ $i -lt 25 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+    kill -9 $p 2> /dev/null
+}
+
 petter() {
     local p
     p=$(cat "$t/funeos-wdt.pid" 2> /dev/null)
@@ -83,6 +96,7 @@ if [ -n "$w" ]; then
 fi
 [ -e "$t/funeos.userdown" ] && [ ! -e "$t/funeos.refilled" ] && [ ! -e "$r/etc/funeos/norefill" ] &&
     [ ! -e "$r/data/funeos/dev/norefill" ] && refill
+helper "$r/usr/libexec/funeos-wifi/funeos-wifi" down
 for s in $(ls -r "$r"/etc/init.d/S[0-9]* 2> /dev/null); do
     [ -x "$s" ] && "$s" stop
 done

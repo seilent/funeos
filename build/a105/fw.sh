@@ -30,6 +30,7 @@ base=0x40400000
 cmdline_stock="init=/init androidboot.console=ttymxc1 androidboot.hardware=icx1293 cma=800M@0x400M-0xb7fM androidboot.primary_display=imx-drm firmware_class.path=/vendor/firmware transparent_hugepage=never androidboot.displaymode=720p buildvariant=user"
 cmdline="$cmdline_stock rootfstype=squashfs gpt_disk=mmcblk2 imx2_wdt.timeout=60 galcore.recovery=1"
 shared=(usr/bin/funeos.sh usr/libexec/funeos-bounded.sh etc/init.d/S92_03_start_music_player)
+fromx1600=(usr/libexec/funeos-wifi/funeos-wifi usr/libexec/funeos-wifi/udhcpc.script)
 tools=(funeos funeos-abrefill funeos-fbmsg funeos-fatck funeos-syncfs funeos-fwsig funeos-wdt funeos-drmprobe)
 dirs=(bin sbin usr usr/bin usr/sbin usr/share etc etc/init.d etc/funeos dev proc sys tmp data vendor mnt mnt/sd_0 root
     run lib lib/firmware lib/modules)
@@ -87,6 +88,7 @@ inputs() {
     bb=$(BOARD=a105 FUNEOS_WORK=$repo/work "$repo/build/pkg/busybox.sh" a64)
     bb=${bb%/bin}
     e2fs=$("$repo/build/pkg/e2fsprogs.sh" a64)
+    wpa=$(FUNEOS_PKG_ARCH=a64 "$repo/build/pkg/wpa_supplicant.sh")
     avb=$("$repo/build/a105/avb/tools.sh")
     fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/OFL.txt")
     local f
@@ -155,6 +157,7 @@ cmd_rootfs() {
     add 755 "$e2fs/mke2fs" sbin/mke2fs e2fsprogs
     add 644 "$e2fs/NOTICE" usr/share/doc/funeos/licenses/e2fsprogs.txt e2fsprogs
     add 755 "$mtp/a64/umtprd" usr/bin/umtprd mtp
+    add 755 "$wpa/wpa_supplicant" usr/sbin/wpa_supplicant pkg
     for f in "${fonts[@]}"; do
         add 644 "$f" "usr/share/funeos/fonts/${f##*/}" player
     done
@@ -162,7 +165,7 @@ cmd_rootfs() {
     add 644 "$repo/LICENSE" usr/share/doc/funeos/LICENSE repo
     add 644 "$repo/THIRD_PARTY.md" usr/share/doc/funeos/THIRD_PARTY.md repo
     add 644 "$bb/LICENSE" usr/share/doc/funeos/licenses/busybox.txt busybox
-    for d in "$o/licenses" "$o/audio/a105/licenses" "$adbd/licenses" "$mtp/licenses"; do
+    for d in "$o/licenses" "$o/audio/a105/licenses" "$adbd/licenses" "$mtp/licenses" "$wpa/licenses"; do
         compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
         for f in "$d"/*.txt; do
             add 644 "$f" "usr/share/doc/funeos/licenses/${f##*/}" license
@@ -170,6 +173,9 @@ cmd_rootfs() {
     done
     for p in "${shared[@]}"; do
         add "$( [[ -x $repo/build/rootfs/$p ]] && echo 755 || echo 644)" "$repo/build/rootfs/$p" "$p" player
+    done
+    for p in "${fromx1600[@]}"; do
+        add "$( [[ -x $repo/build/x1600/rootfs/$p ]] && echo 755 || echo 644)" "$repo/build/x1600/rootfs/$p" "$p" x1600
     done
     while IFS= read -r p; do
         add "$( [[ -x $repo/build/a105/rootfs/$p ]] && echo 755 || echo 644)" "$repo/build/a105/rootfs/$p" "$p" a105

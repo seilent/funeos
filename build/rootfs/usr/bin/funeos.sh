@@ -455,7 +455,7 @@ quit() {
         [ -w "$led/red/trigger" ] && echo breathing 2> /dev/null > "$led/red/trigger"
         [ -w "$led/blue/brightness" ] && echo 0 2> /dev/null > "$led/blue/brightness"
     fi
-    [ $fam = x1600 ] && [ -f "$r/usr/libexec/funeos-wifi/funeos-wifi" ] &&
+    [ $fam != ap80 ] && [ -f "$r/usr/libexec/funeos-wifi/funeos-wifi" ] &&
         sh "$r/usr/libexec/funeos-wifi/funeos-wifi" down < /dev/null > /dev/null 2>&1
     rm -f "$t/funeos.restart"
     rm -rf "$lock"

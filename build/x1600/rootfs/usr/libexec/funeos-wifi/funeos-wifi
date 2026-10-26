@@ -7,19 +7,34 @@ run=$r/run/funeos-wifi
 conf=$r/data/funeos/wifi/wpa_supplicant.conf
 log=$r/tmp/funeos/funeos-wifi.log
 script=$here/udhcpc.script
+bin=$r/usr/sbin
+resolv=$r/etc/resolv.conf
 if [ "${FUNEOS_WIFI_DEV:-}" = 1 ]; then
     run=${FUNEOS_WIFI_RUN:-$run}
     conf=${FUNEOS_WIFI_CONF:-$conf}
     log=${FUNEOS_WIFI_LOG:-$log}
     script=${FUNEOS_WIFI_SCRIPT:-$script}
+    bin=${FUNEOS_WIFI_BIN:-$bin}
+    resolv=${FUNEOS_WIFI_RESOLV:-$resolv}
 fi
-resolv=$r/etc/resolv.conf
 lock=$run/lock
 own=0
-case $(cat "$r/etc/funeos/board" 2>/dev/null) in
+board=$(cat "$r/etc/funeos/board" 2>/dev/null)
+case $board in
+    v1 | r1 | a105) ;;
+    *) board=v1 ;;
+esac
+case $board in
     r1) hname=fune-r1 ;;
+    a105) hname=fune-a105 ;;
     *) hname=fune-v1 ;;
 esac
+wl=30b40000.mmc
+wlhost=$r/sys/devices/platform/$wl
+wldrv=$r/sys/bus/platform/drivers/sdhci-esdhc-imx
+wlargs="model_index=1 channel_index=0"
+bind_secs=3
+load_secs=10
 
 rotate() {
     local n
@@ -167,6 +182,81 @@ sock() {
     [ -S "$run/ctrl/wlan0" ]
 }
 
+wl_bound() {
+    [ -e "$wldrv/$wl" ]
+}
+
+wl_card() {
+    local c
+    for c in "$wlhost"/mmc_host/mmc*/mmc*:0001; do
+        [ "$(cat "$c/type" 2> /dev/null)" = SDIO ] && return 0
+    done
+    return 1
+}
+
+wl_loaded() {
+    grep -q '^wlan ' "$r/proc/modules" 2> /dev/null
+}
+
+wl_netdev() {
+    [ -e "$r/sys/class/net/wlan0" ]
+}
+
+wl_unloaded() {
+    ! wl_loaded
+}
+
+wl_safe() {
+    [ -d "$wlhost" ] && [ -z "$(find "$wlhost" -name 'mmcblk*' 2> /dev/null)" ]
+}
+
+mod_up() {
+    if ! wl_bound; then
+        wl_safe || { say "power: $wl refused, a block device under the host"; return 1; }
+        echo "$wl" > "$wldrv/bind" || { say "power: $wl bind failed"; return 1; }
+        say "power: $wl bound"
+    fi
+    wait_for $bind_secs wl_card || { say "power: no sdio card on $wl"; return 1; }
+    wl_safe || { say "power: $wl refused, a block device under the host"; return 1; }
+    if ! wl_loaded; then
+        "$r/sbin/insmod" "$r/lib/modules/$(uname -r)/wlan.ko" $wlargs || { say "power: insmod wlan failed"; return 1; }
+        say "power: wlan loaded"
+    fi
+    wait_for $load_secs wl_netdev || { say "power: no wlan0"; return 1; }
+    return 0
+}
+
+mod_down() {
+    if wl_loaded; then
+        "$r/sbin/rmmod" wlan || say "power: rmmod wlan failed"
+        wait_for 3 wl_unloaded || { say "power: wlan still loaded, $wl left bound"; return 1; }
+        say "power: wlan unloaded"
+    fi
+    wl_bound || return 0
+    wl_safe && wl_card || { say "power: $wl refused, not an sdio host without a block device"; return 1; }
+    echo "$wl" > "$wldrv/unbind" || { say "power: $wl unbind failed"; return 1; }
+    say "power: $wl unbound"
+    return 0
+}
+
+cmd_mod() {
+    exec 9> "$run/mod.lock"
+    flock 9
+    case $1 in
+        up) mod_up ;;
+        down) mod_down ;;
+        *) return 1 ;;
+    esac
+}
+
+power() {
+    local p
+    [ $board = a105 ] || return 0
+    setsid sh "$here/funeos-wifi" mod "$1" 3>&- < /dev/null >> "$log" 2>&1 &
+    p=$!
+    wait $p
+}
+
 dhcp_start() {
     start udhcpc "$r/sbin/udhcpc" -f -i wlan0 -p "$run/udhcpc.pid" -s "$script" -x "hostname:$hname"
     wait_for 2 pid_of udhcpc > /dev/null || say "udhcpc wrote no pid file"
@@ -215,6 +305,11 @@ cmd_up() {
     fi
     rf 1
     mac
+    if ! power up; then
+        say "up: power up failed"
+        echo "up failed"
+        exit 0
+    fi
     if ! "$r/sbin/ifconfig" wlan0 up 2>> "$log"; then
         say "up: ifconfig wlan0 up failed"
         echo "up failed"
@@ -223,7 +318,7 @@ cmd_up() {
     seed
     if ! pid_of wpa_supplicant > /dev/null; then
         rm -f "$run/ctrl/wlan0"
-        start wpa_supplicant "$r/usr/sbin/wpa_supplicant" -t -Dnl80211 -iwlan0 -c "$conf"
+        start wpa_supplicant "$bin/wpa_supplicant" -t -Dnl80211 -iwlan0 -c "$conf"
     fi
     if ! wait_for 3 sock; then
         say "up: no control socket"
@@ -243,6 +338,7 @@ cmd_down() {
     drop
     "$r/sbin/ifconfig" wlan0 0.0.0.0 down 2> /dev/null
     rf 0
+    power down || say "down: power down failed"
     say "down done"
     echo "down done"
     exit 0
@@ -268,6 +364,10 @@ cmd_status() {
     for k in "$r"/sys/class/rfkill/rfkill*; do
         echo "${k##*/} $(cat "$k/type") $(cat "$k/state")"
     done
+    if [ $board = a105 ]; then
+        wl_loaded && echo "wlan loaded" || echo "wlan unloaded"
+        wl_bound && echo "$wl bound" || echo "$wl unbound"
+    fi
     [ -f "$run/lease" ] && cat "$run/lease"
     exit 0
 }
@@ -279,5 +379,6 @@ case ${1:-} in
     down) cmd_down ;;
     dhcp) cmd_dhcp ;;
     status) cmd_status ;;
+    mod) cmd_mod "${2:-}" ;;
     *) echo "usage: funeos-wifi up|down|dhcp|status" >&2; exit 0 ;;
 esac

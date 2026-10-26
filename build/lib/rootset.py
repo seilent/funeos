@@ -16,6 +16,8 @@ A105_ROOTS = [
     "bin/sleep", "bin/cat", "bin/mkdir", "bin/ln", "bin/rm", "bin/ls", "usr/bin/awk", "usr/bin/mkfifo", "bin/pidof",
     "usr/bin/md5sum", "usr/bin/find", "usr/bin/wc", "bin/dmesg", "usr/bin/nohup", "sbin/mkdosfs",
     "sbin/e2fsck", "sbin/mke2fs", "usr/bin/printf", "usr/bin/flock",
+    "usr/libexec/funeos-wifi/funeos-wifi", "usr/libexec/funeos-wifi/udhcpc.script", "usr/sbin/wpa_supplicant",
+    "sbin/insmod", "sbin/rmmod", "sbin/ifconfig", "sbin/route", "sbin/udhcpc", "bin/uname", "bin/mktemp",
 ]
 A105_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "vendor/", "mnt/", "run/")
 A105_MARKERS = {"etc/funeos/norefill"}

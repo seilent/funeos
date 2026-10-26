@@ -5,6 +5,7 @@
 #include <sys/eventfd.h>
 #include <unistd.h>
 
+#include "../board/board.h"
 #include "../core/log.h"
 #include "sd.h"
 
@@ -45,12 +46,25 @@ void SleepRun::stop()
         s_.disarm();
         finish();
     }
+    bt_release();
+}
+
+void SleepRun::bt_release()
+{
+    if (bt_held_)
+        p_.bt_post(false);
+    bt_held_ = false;
 }
 
 void SleepRun::screen_on()
 {
     off_screen_ = false;
     fails_ = 0;
+    play_primed_ = false;
+    stage_n_ = 0;
+    retry_at_ = 0;
+    if (stage_ == SleepStage::Idle)
+        bt_release();
 }
 
 void SleepRun::reap()
@@ -65,23 +79,31 @@ void SleepRun::reap()
     }
 }
 
-bool SleepRun::start(int64_t now, int64_t alarm_at, bool flag)
+bool SleepRun::start(int64_t now, int64_t alarm_at, bool flag, SleepMode mode)
 {
     reap();
-    if (active() || disabled() || counting())
+    now_ = now;
+    if (active() || disabled() || counting() || (mode == SleepMode::Play && now < retry_at_))
         return false;
     stage_ = SleepStage::Winding;
     at_ = now;
     alarm_at_ = alarm_at;
-    alarm_ = 0;
+    alarm_ = user_ = refill_ = 0;
     flag_ = flag;
     reply_ = -1;
-    p_.save();
-    p_.hold(true);
-    posted_ = p_.bt();
+    mode_ = mode;
+    sync_due_ = mode_ == SleepMode::Idle || !play_primed_ || p_.dirty();
+    if (sync_due_)
+        p_.save();
+    if (mode_ == SleepMode::Idle)
+        p_.hold(true);
+    if (mode_ == SleepMode::Play)
+        play_primed_ = true;
+    posted_ = !bt_held_ && p_.bt();
     if (posted_)
         p_.bt_post(true);
-    log_info("funeos: sleep winding, alarm in %lld ms\n", (long long)(alarm_at < 0 ? -1 : alarm_at - now));
+    log_info("funeos: sleep winding%s, alarm in %lld ms\n", mode_ == SleepMode::Play ? " while playing" : "",
+             (long long)(alarm_at < 0 ? -1 : alarm_at - now));
     return true;
 }
 
@@ -94,10 +116,15 @@ void SleepRun::bt_suspended(bool ok)
 void SleepRun::finish()
 {
     p_.woke();
-    if (posted_)
+    if (posted_ && mode_ == SleepMode::Play && reply_ == 1)
+        bt_held_ = true;
+    else if (posted_)
         p_.bt_post(false);
+    if (mode_ == SleepMode::Idle)
+        bt_release();
     posted_ = false;
-    p_.hold(false);
+    if (mode_ == SleepMode::Idle)
+        p_.hold(false);
     stage_ = SleepStage::Idle;
 }
 
@@ -109,6 +136,13 @@ SleepWake SleepRun::abort(const char* stage, int err, bool fail)
     s_.log(std::string("abort ") + stage + " " + std::to_string(err));
     log_info("funeos: sleep abort %s %d\n", stage, err);
     finish();
+    if (mode_ == SleepMode::Play) {
+        bool counts = std::string(stage) != "input";
+        stage_n_ += counts;
+        if (counts && stage_n_ >= 3)
+            retry_at_ = now_ + std::min<int64_t>(60000, int64_t(1000) << std::min(stage_n_ - 3, 6));
+        return {SleepEnd::Retry, 0, true};
+    }
     if (fail && ++fails_ >= kSleepFails)
         off_screen_ = true;
     return {SleepEnd::Aborted, 0};
@@ -158,9 +192,105 @@ SleepWake SleepRun::enter(int64_t now, const std::string& count)
     return {c == SleepCause::Rtc ? SleepEnd::Rtc : SleepEnd::Other, slept};
 }
 
+SleepWake SleepRun::prime(int64_t now)
+{
+    if (p_.input_pending())
+        return abort("input", 0, false);
+    int e = s_.disarm();
+    if (e)
+        return abort("alarm", e, false);
+    int64_t wall = s_.epoch();
+    if (wall < 0)
+        return abort("alarm", EIO, false);
+    int64_t left = (p_.lpa_remaining_ms() - int64_t(board::kLpaWakeMarginMs)) / 1000;
+    if (left < 1)
+        return abort("refill", 0, false);
+    refill_ = wall + left;
+    user_ = alarm_at_ >= 0 ? wall + std::max<int64_t>(1, (alarm_at_ - now + 999) / 1000) : 0;
+    alarm_ = user_ ? std::min(user_, refill_) : refill_;
+    e = s_.arm(alarm_);
+    if (e)
+        return abort("alarm", e, false);
+    SleepIo& io = s_.io();
+    p_.heartbeat();
+    if (sync_due_)
+        io.sync();
+    s_.log("enter play boot " + std::to_string(io.boot_ms()) + " alarm " + std::to_string(user_) + " refill " +
+           std::to_string(refill_) + " battery " + std::to_string(p_.battery()) + " flag " + (flag_ ? "1" : "0"));
+    window_ = io.mono_ms();
+    count_job(now);
+    return {};
+}
+
+SleepWake SleepRun::enter_play(const std::string& count)
+{
+    if (p_.input_pending())
+        return abort("input", 0, false);
+    if (!p_.lpa_ready())
+        return abort("lpa", 0, false);
+    SleepIo& io = s_.io();
+    int e = s_.write_count(count);
+    if (e)
+        return abort("count", e, false);
+    int64_t b0 = io.boot_ms(), m0 = io.mono_ms();
+    int64_t window = m0 - window_;
+    e = s_.enter();
+    int64_t b1 = io.boot_ms(), m1 = io.mono_ms();
+    p_.heartbeat();
+    if (e) {
+        if (e == EINVAL || e == ENOENT)
+            off_boot_ = true;
+        return abort("mem", e, false);
+    }
+    int64_t slept = std::max<int64_t>(0, (b1 - b0) - (m1 - m0));
+    int64_t at = s_.epoch();
+    SleepEnd end = p_.input_pending()                  ? SleepEnd::Key
+                   : p_.jack_pending()                 ? SleepEnd::Jack
+                   : user_ > 0 && at >= user_          ? SleepEnd::Rtc
+                   : at >= refill_                     ? SleepEnd::Refill
+                                                       : SleepEnd::Other;
+    static const char* const names[] = {"none", "aborted", "rtc", "other", "retry", "key", "jack", "refill"};
+    const char* cls = names[int(end)];
+    s_.disarm();
+    std::string note = p_.lpa_note();
+    s_.log("wake play slept " + std::to_string(slept) + " cause " + cls + " window " + std::to_string(window) +
+           (note.empty() ? "" : " " + note));
+    log_info("funeos: sleep %lld ms while playing, wake %s, window %lld ms\n", (long long)slept, cls, (long long)window);
+    s_.returned();
+    fails_ = 0;
+    stage_n_ = 0;
+    retry_at_ = 0;
+    finish();
+    return {end, slept, true};
+}
+
+void SleepRun::count_job(int64_t now)
+{
+    auto job = std::make_shared<Job>();
+    std::string path = s_.paths().count;
+    CountRead rd = read_;
+    int efd = efd_;
+    job_ = job;
+    th_ = std::thread([job, path, rd, efd] {
+        std::string v;
+        bool ok = rd(path, v);
+        job->value = v;
+        job->ok = ok;
+        job->done.store(true);
+        if (!job->abort.load()) {
+            uint64_t one = 1;
+            ssize_t n = write(efd, &one, sizeof one);
+            (void)n;
+        }
+    });
+    stage_ = SleepStage::Counting;
+    at_ = now;
+}
+
 SleepWake SleepRun::tick(int64_t now, bool gate_ok)
 {
     reap();
+    now_ = now;
     if (stage_ == SleepStage::Idle)
         return {};
     if (!gate_ok)
@@ -168,28 +298,15 @@ SleepWake SleepRun::tick(int64_t now, bool gate_ok)
     if (stage_ == SleepStage::Winding) {
         if (posted_ && reply_ == 0)
             return abort("bt", EBUSY, false);
-        if ((!posted_ || reply_ == 1) && !p_.sink_open()) {
+        if (mode_ == SleepMode::Play && (!posted_ || reply_ == 1) && p_.lpa_ready()) {
             if (th_.joinable())
                 return abort("count", EBUSY, false);
-            auto job = std::make_shared<Job>();
-            std::string path = s_.paths().count;
-            CountRead rd = read_;
-            int efd = efd_;
-            job_ = job;
-            th_ = std::thread([job, path, rd, efd] {
-                std::string v;
-                bool ok = rd(path, v);
-                job->value = v;
-                job->ok = ok;
-                job->done.store(true);
-                if (!job->abort.load()) {
-                    uint64_t one = 1;
-                    ssize_t n = write(efd, &one, sizeof one);
-                    (void)n;
-                }
-            });
-            stage_ = SleepStage::Counting;
-            at_ = now;
+            return prime(now);
+        }
+        if (mode_ == SleepMode::Idle && (!posted_ || reply_ == 1) && !p_.sink_open()) {
+            if (th_.joinable())
+                return abort("count", EBUSY, false);
+            count_job(now);
             return {};
         }
         if (now - at_ >= kSleepWindMs)
@@ -202,7 +319,7 @@ SleepWake SleepRun::tick(int64_t now, bool gate_ok)
         std::shared_ptr<Job> job = std::move(job_);
         if (!job->ok)
             return abort("count", EIO, true);
-        return enter(now, job->value);
+        return mode_ == SleepMode::Play ? enter_play(job->value) : enter(now, job->value);
     }
     if (now - at_ >= kSleepCountMs)
         return abort("count", ETIMEDOUT, true);

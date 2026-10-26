@@ -437,6 +437,9 @@ audio() {
         aobjs+=("${more[@]}")
     fi
     atest=("$a/tests/memsink.o")
+    if [[ $target != "$arch" ]]; then
+        atest+=("$a/fa/alsa.o" "$a/tests/fakepcm.o" "$a/tinyalsa/pcm.o")
+    fi
 }
 
 . "$here/objects.sh"

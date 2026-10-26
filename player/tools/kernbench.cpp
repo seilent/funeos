@@ -202,6 +202,21 @@ int main(int argc, char** argv)
                 mip_ground(rpb, d.r, bg);
                 mip_menu(mlm, rpb, m, ma, f, lm, msc, d.r);
             });
+            MipDraw dq = mip_qp(mlq, rpb, p, pa, f, lq, msc);
+            mip_ground(rpb, dq.r, bg);
+            std::vector<uint32_t> page = rb;
+            if (q == 1 && f == MipForm::Bilinear)
+                bench("page copy, subtract from menu", [&] { std::copy(page.begin(), page.end(), rb.begin()); });
+            snprintf(nm, sizeof nm, "menu t%d/4 mip %s L%d", q, f == MipForm::Bilinear ? "bil" : "near", lm);
+            bench(nm, [&] {
+                std::copy(page.begin(), page.end(), rb.begin());
+                mip_menu(mlm, rpb, m, ma, f, lm, msc, dq.r);
+            });
+            uint32_t h = 2166136261u;
+            for (uint32_t v : rb)
+                h = (h ^ v) * 16777619u;
+            snprintf(nm, sizeof nm, "frame t%d/4 mip %s", q, f == MipForm::Bilinear ? "bil" : "near");
+            printf("RESULT %-34s fnv %08x\n", nm, h);
         }
         if (q == 2) {
             frame_new(rpq, rpm, rpb);

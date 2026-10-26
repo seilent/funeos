@@ -392,6 +392,20 @@ int bil_mrows(const uint8_t* m0, const uint8_t* m1, int i, int fx5, int fy5)
     return (top * (32 - fy5) + bot * fy5 + 512) >> 10;
 }
 
+#ifdef FD_MIP_X888
+bool empty_rows(const MipViewT<X888>& lv, int ta, int tb, int ca, int cb)
+{
+    const MipBlocks* bl = lv.blocks;
+    int y0 = (std::min(ta, tb) - lv.oy) >> kMipBlockBits, y1 = (std::max(ta, tb) - lv.oy) >> kMipBlockBits;
+    int x0 = std::min(ca, cb) >> kMipBlockBits, x1 = std::max(ca, cb) >> kMipBlockBits;
+    for (int by = std::max(y0, 0); by <= std::min(y1, bl->h - 1); by++)
+        for (int bx = std::max(x0, 0); bx <= std::min(x1, bl->w - 1); bx++)
+            if (bl->f[(size_t)by * bl->w + bx] != kMipEmpty)
+                return false;
+    return true;
+}
+#endif
+
 template <class Tap2> void pairs(int x0, int x1, Tap2 tap)
 {
     int x = x0;
@@ -919,6 +933,12 @@ int mip_menu(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Proje
             else if (row_busy && x < busy.x1 && xe > busy.x1)
                 xe = busy.x1;
             int t0 = tap_t(x), t1 = tap_t(xe - 1);
+            if constexpr (std::is_same_v<F, X888>) {
+                if (near && lv.blocks && empty_rows(lv, t0, t1, cols[x - o.x0].c, cols[xe - 1 - o.x0].c)) {
+                    x = xe;
+                    continue;
+                }
+            }
             int k0 = near ? t0 : t0 >> 5;
             if ((near ? t1 : t1 >> 5) != k0) {
                 int lo = x + 1, hi = xe - 1;

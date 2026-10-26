@@ -1,0 +1,88 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+d=$r/usr/data/funeos
+jpg=$d/bootlogo.jpg
+sum=$d/bootlogo.md5
+pend=$d/bootlogo.pend
+fune=$r/etc/logo.jpeg
+secs=${FUNEOS_BOOTLOGO_FB_SECS:-60}
+
+up() {
+    cut -d ' ' -f 1 "$r/proc/uptime" 2> /dev/null
+}
+
+say() {
+    echo "funeos-bootlogo: $*" 2> /dev/null >> "$r/dev/kmsg"
+}
+
+busy() {
+    [ -e "$r/tmp/funeos/funeos.booted" ] || pidof funeos > /dev/null 2>&1
+}
+
+mounted() {
+    grep -q '^[^ ]* /usr/data ubifs ' "$r/proc/mounts" 2> /dev/null
+}
+
+pair() {
+    [ -f "$jpg" ] && [ -f "$sum" ] && [ "$(md5sum < "$jpg" | cut -d ' ' -f 1)" = "$(cat "$sum")" ]
+}
+
+run() {
+    n=0
+    while [ ! -e "$r/dev/fb0" ]; do
+        [ $n -lt $((secs * 50)) ] || { say "no fb0 after $secs s"; return 0; }
+        sleep 0.02
+        n=$((n + 1))
+    done
+    say "fb0 $(up)"
+    show=fune
+    if mounted; then
+        [ ! -e "$d/dev/nobootlogo" ] || { say "dev/nobootlogo, no logo"; return 0; }
+        if pair; then
+            show=pair
+            c=$(cat "$pend" 2> /dev/null)
+            case $c in
+                1) ;;
+                2) show=fune ;;
+                *) c=0 ;;
+            esac
+            if [ $show = fune ]; then
+                rm -f "$sum"
+                echo 0 > "$pend"
+                sync
+                say "two boots ended showing the pair, fune"
+            fi
+        fi
+    fi
+    busy && { say "funeos runs, no logo"; return 0; }
+    if [ $show = pair ]; then
+        echo $((c + 1)) > "$pend"
+        sync
+        cmd_jpeg_display "$jpg"
+        rc=$?
+        echo 0 > "$pend"
+        if [ $rc != 0 ]; then
+            rm -f "$sum"
+            show=fune
+            say "pair rc $rc, fune"
+        fi
+        sync
+    fi
+    [ $show = pair ] || cmd_jpeg_display "$fune"
+    say "shown $show $(up)"
+    sleep 0.1
+    echo 60 > "$r/sys/class/backlight/backlight_pwm0/brightness"
+    return 0
+}
+
+case "$1" in
+    start)
+        sh "$0" run < /dev/null > /dev/null 2>&1 &
+        ;;
+    run)
+        run
+        ;;
+esac
+
+exit 0

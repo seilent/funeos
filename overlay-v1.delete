@@ -1,6 +1,8 @@
 etc/init.d/S30dbus
 etc/init.d/S50sys_server
 etc/init.d/S80_bt_init
+etc/logo1.jpeg
+etc/logo2.jpeg
 lib/libanl-2.22.so
 lib/libanl.so.1
 lib/libnsl-2.22.so

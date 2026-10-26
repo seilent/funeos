@@ -35,7 +35,8 @@ fi
 shared=(usr/bin/funeos.sh etc/init.d/S35_funeos_data etc/init.d/S92_03_start_music_player
     usr/libexec/funeos-bt/funeos-bt etc/funeos-bt/main.conf.in etc/funeos-bt/system.conf
     etc/funeos-bt/system.d/bluetooth.conf etc/funeos-bt/system.d/org.bluealsa.conf)
-fromv1=(etc/init.d/adb/S440adb usr/libexec/funeos-wifi/funeos-wifi usr/libexec/funeos-wifi/udhcpc.script)
+fromv1=(etc/init.d/adb/S440adb usr/libexec/funeos-wifi/funeos-wifi usr/libexec/funeos-wifi/udhcpc.script
+    etc/init.d/S11jpeg_display_shell)
 nvram=lib/firmware/wifi_bcm/nvram_ap6212a.txt
 coex=(btc_mode=1 btc_params8=0x4e20 btc_params1=0x7530)
 
@@ -305,6 +306,7 @@ player_files() {
     "$repo/build/vfatopts.sh" r1 > "$g/etc/funeos/vfat.opts"
     install -m 664 "$o/seq" "$g/etc/funeos/seq"
     "$repo/build/vfatopts.sh" r1 group > "$g/etc/funeos/card.opts"
+    install -m 664 "$u/rootfs/etc/logo.jpeg" "$g/etc/funeos/logo-stock.jpeg"
     install -D -m 775 -t "$g/usr/libexec/funeos-bt" "$bt/bin/bluetoothd" "$bt/bin/bluealsad"
     install -D -m 775 -t "$g/usr/bin" "$mtp/mips/umtprd"
     { cat "$u/rootfs/etc/passwd"; echo "mtp:x:$id:$id:mtp:/:/bin/false"; } > "$g/etc/passwd"
@@ -563,6 +565,14 @@ cmd_verify() {
             die "$nvram does not hold exactly one $f"
     done
     echo "fw-r1: $nvram holds ${coex[*]}"
+    sudo -n cmp -s "$t/rn/etc/init.d/S11jpeg_display_shell" "$repo/overlay-v1/etc/init.d/S11jpeg_display_shell" ||
+        die "etc/init.d/S11jpeg_display_shell is not the overlay-v1 one"
+    for p in etc/logo1.jpeg etc/logo2.jpeg; do
+        ! sudo -n test -e "$t/rn/$p" || die "$p in the image"
+    done
+    sudo -n cmp -s "$t/rn/etc/funeos/logo-stock.jpeg" "$u/rootfs/etc/logo.jpeg" ||
+        die "etc/funeos/logo-stock.jpeg is not the stock etc/logo.jpeg"
+    echo "fw-r1: S11 from overlay-v1, no logo1.jpeg or logo2.jpeg, logo-stock.jpeg is the stock logo ($(sudo -n wc -c < "$t/rn/etc/funeos/logo-stock.jpeg") bytes)"
     if [[ -d $dir/kgen ]]; then
         while IFS=$'\t' read -r set module vendor file src; do
             [[ $vendor != - ]] || continue

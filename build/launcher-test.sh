@@ -15,6 +15,7 @@ s40=$repo/overlay/player/etc/init.d/S40bt_init
 s35=$repo/overlay/player/etc/init.d/S35_funeos_data
 fbt=$repo/overlay/player/usr/libexec/funeos-bt/funeos-bt
 s440=$repo/overlay-v1/etc/init.d/adb/S440adb
+s11=$repo/overlay-v1/etc/init.d/S11jpeg_display_shell
 [[ -x $rootfs/bin/busybox ]] || { echo "launcher-test: no stock rootfs in $rootfs" >&2; exit 1; }
 bbdir=$("$repo/build/busybox.sh") || exit 1
 pout=${FUNEOS_PLAYER_OUT:-$repo/player/out}
@@ -4654,6 +4655,203 @@ t_kflash_mtd_change() {
     expect "write on the first row" eq "$(cat "$root/ev/write")" "-p $root/dev/mtd2 $root/ev/new.img"
     expect "mtd4 untouched" eq "$(stat -c %s "$root/dev/mtd4")" 0
     finish kflash_mtd_change
+}
+
+bl_root() {
+    local f
+    root=$base/$1
+    rm -rf "$root"
+    mkdir -p "$root"/{bin,dev,proc,etc,ev,tmp/funeos,usr/data/funeos,sys/class/backlight/backlight_pwm0}
+    echo "ubi1:data /usr/data ubifs rw,relatime 0 0" > "$root/proc/mounts"
+    echo "4.25 3.10" > "$root/proc/uptime"
+    : > "$root/dev/fb0"
+    echo fune > "$root/etc/logo.jpeg"
+    cat > "$root/bin/cmd_jpeg_display" <<EOF
+#!/bin/sh
+echo "\$1" >> "$root/ev/show"
+cat "$root/usr/data/funeos/bootlogo.pend" >> "$root/ev/pend.at" 2> /dev/null
+n=\$(wc -l < "$root/ev/show")
+rc=\$(sed -n "\${n}p" "$root/ev/rc.show" 2> /dev/null)
+exit "\${rc:-0}"
+EOF
+    printf '#!/bin/sh\necho "$*" >> %s/ev/nanddump\necho theme:1\n' "$root" > "$root/bin/nanddump"
+    printf '#!/bin/sh\n[ -e %s/ev/running ] || exit 1\necho 77\n' "$root" > "$root/bin/pidof"
+    for f in cmd_jpeg_display nanddump pidof; do
+        chmod 755 "$root/bin/$f"
+    done
+    fails=()
+}
+
+bl_run() {
+    env -i HOME=/ FUNEOS_ROOT="$root" FUNEOS_BOOTLOGO_FB_SECS=1 PATH="$root/bin:$bbdir" "$bbdir/busybox" sh "$s11" "${1:-run}"
+}
+
+bl_pair() {
+    echo picture > "$root/usr/data/funeos/bootlogo.jpg"
+    md5sum < "$root/usr/data/funeos/bootlogo.jpg" | cut -d ' ' -f 1 > "$root/usr/data/funeos/bootlogo.md5"
+}
+
+bl_shows() { paste -sd ' ' "$root/ev/show" 2> /dev/null; }
+bl_said() { grep -qxF "funeos-bootlogo: $1" "$root/dev/kmsg"; }
+bl_pend() { cat "$root/usr/data/funeos/bootlogo.pend" 2> /dev/null || echo missing; }
+bl_lit() { [[ $(cat "$root/sys/class/backlight/backlight_pwm0/brightness" 2> /dev/null) == 60 ]]; }
+
+t_v1_bootlogo_default() {
+    bl_root v1_bootlogo_default
+    bl_run
+    expect "rc 0" eq $? 0
+    expect "fune shown" eq "$(bl_shows)" "$root/etc/logo.jpeg"
+    expect "fb0 time" bl_said "fb0 4.25"
+    expect "shown time" bl_said "shown fune 4.25"
+    expect "backlight 60" bl_lit
+    expect "no pend file" eq "$(bl_pend)" missing
+    finish v1_bootlogo_default
+}
+
+t_v1_bootlogo_theme() {
+    bl_root v1_bootlogo_theme
+    bl_run
+    expect "fune shown, not the theme logo" eq "$(bl_shows)" "$root/etc/logo.jpeg"
+    expect "nanddump never called" test ! -e "$root/ev/nanddump"
+    finish v1_bootlogo_theme
+}
+
+t_v1_bootlogo_pair() {
+    bl_root v1_bootlogo_pair
+    bl_pair
+    bl_run
+    expect "pair shown" eq "$(bl_shows)" "$root/usr/data/funeos/bootlogo.jpg"
+    expect "pend raised to 1 before the show" eq "$(cat "$root/ev/pend.at")" 1
+    expect "pend back to 0" eq "$(bl_pend)" 0
+    expect "md5 kept" test -s "$root/usr/data/funeos/bootlogo.md5"
+    expect "kmsg" bl_said "shown pair 4.25"
+    expect "backlight 60" bl_lit
+    finish v1_bootlogo_pair
+}
+
+t_v1_bootlogo_torn() {
+    bl_root v1_bootlogo_torn
+    bl_pair
+    echo picture2 > "$root/usr/data/funeos/bootlogo.jpg"
+    bl_run
+    expect "md5 miss: fune" eq "$(bl_shows)" "$root/etc/logo.jpeg"
+    expect "no pend file" eq "$(bl_pend)" missing
+    rm "$root/ev/show"
+    bl_pair
+    rm "$root/usr/data/funeos/bootlogo.md5"
+    bl_run
+    expect "no md5: fune" eq "$(bl_shows)" "$root/etc/logo.jpeg"
+    finish v1_bootlogo_torn
+}
+
+t_v1_bootlogo_pend() {
+    bl_root v1_bootlogo_pend
+    bl_pair
+    echo 1 > "$root/usr/data/funeos/bootlogo.pend"
+    bl_run
+    expect "count 1: pair shown" eq "$(bl_shows)" "$root/usr/data/funeos/bootlogo.jpg"
+    expect "count 1: raised to 2 at the show" eq "$(cat "$root/ev/pend.at")" 2
+    expect "count 1: back to 0" eq "$(bl_pend)" 0
+    rm "$root/ev/show"
+    echo 2 > "$root/usr/data/funeos/bootlogo.pend"
+    bl_run
+    expect "count 2: fune" eq "$(bl_shows)" "$root/etc/logo.jpeg"
+    expect "count 2: md5 removed" test ! -e "$root/usr/data/funeos/bootlogo.md5"
+    expect "count 2: jpg kept" test -e "$root/usr/data/funeos/bootlogo.jpg"
+    expect "count 2: pend 0" eq "$(bl_pend)" 0
+    expect "count 2: kmsg" bl_said "two boots ended showing the pair, fune"
+    finish v1_bootlogo_pend
+}
+
+t_v1_bootlogo_fail() {
+    bl_root v1_bootlogo_fail
+    bl_pair
+    echo 1 > "$root/ev/rc.show"
+    bl_run
+    expect "rc 0" eq $? 0
+    expect "pair, then fune" eq "$(bl_shows)" "$root/usr/data/funeos/bootlogo.jpg $root/etc/logo.jpeg"
+    expect "md5 removed" test ! -e "$root/usr/data/funeos/bootlogo.md5"
+    expect "pend 0" eq "$(bl_pend)" 0
+    expect "kmsg" bl_said "pair rc 1, fune"
+    expect "shown fune" bl_said "shown fune 4.25"
+    finish v1_bootlogo_fail
+}
+
+t_v1_bootlogo_nodata() {
+    bl_root v1_bootlogo_nodata
+    : > "$root/proc/mounts"
+    rm -rf "$root/usr/data"
+    mkdir -p "$root/usr/data"
+    bl_run
+    expect "unmounted: fune" eq "$(bl_shows)" "$root/etc/logo.jpeg"
+    expect "unmounted: nothing created under /usr/data" eq "$(ls -A "$root/usr/data")" ""
+    rm "$root/ev/show"
+    mkdir -p "$root/usr/data/funeos"
+    bl_pair
+    echo "ubi1:data /usr/data/funeos ubifs rw 0 0" > "$root/proc/mounts"
+    bl_run
+    expect "a pair on the rootfs dir: fune" eq "$(bl_shows)" "$root/etc/logo.jpeg"
+    expect "a pair on the rootfs dir: no pend" eq "$(bl_pend)" missing
+    finish v1_bootlogo_nodata
+}
+
+t_v1_bootlogo_nofb() {
+    local t0 t1
+    bl_root v1_bootlogo_nofb
+    rm "$root/dev/fb0"
+    t0=$(uptime_now)
+    bl_run
+    expect "rc 0" eq $? 0
+    t1=$(uptime_now)
+    expect "ends after the 1 s bound" awk -v a="$t0" -v b="$t1" 'BEGIN {exit !(b - a >= 0.9 && b - a < 10)}'
+    expect "kmsg" bl_said "no fb0 after 1 s"
+    expect "no show" test ! -e "$root/ev/show"
+    expect "backlight left" test ! -e "$root/sys/class/backlight/backlight_pwm0/brightness"
+    finish v1_bootlogo_nofb
+}
+
+t_v1_bootlogo_start() {
+    local t0 t1
+    bl_root v1_bootlogo_start
+    rm "$root/dev/fb0"
+    t0=$(uptime_now)
+    bl_run start
+    expect "rc 0" eq $? 0
+    t1=$(uptime_now)
+    expect "start returns at once" awk -v a="$t0" -v b="$t1" 'BEGIN {exit !(b - a < 0.5)}'
+    : > "$root/dev/fb0"
+    expect "the background run shows fune" until_true 10 test -s "$root/ev/show"
+    expect "fune" eq "$(bl_shows)" "$root/etc/logo.jpeg"
+    finish v1_bootlogo_start
+}
+
+t_v1_bootlogo_devflag() {
+    bl_root v1_bootlogo_devflag
+    bl_pair
+    mkdir -p "$root/usr/data/funeos/dev"
+    : > "$root/usr/data/funeos/dev/nobootlogo"
+    bl_run
+    expect "no cmd_jpeg_display" test ! -e "$root/ev/show"
+    expect "kmsg" bl_said "dev/nobootlogo, no logo"
+    expect "no pend" eq "$(bl_pend)" missing
+    expect "backlight left" test ! -e "$root/sys/class/backlight/backlight_pwm0/brightness"
+    finish v1_bootlogo_devflag
+}
+
+t_v1_bootlogo_late() {
+    bl_root v1_bootlogo_late
+    bl_pair
+    : > "$root/ev/running"
+    bl_run
+    expect "funeos process: no cmd_jpeg_display" test ! -e "$root/ev/show"
+    expect "funeos process: kmsg" bl_said "funeos runs, no logo"
+    expect "funeos process: no pend" eq "$(bl_pend)" missing
+    rm "$root/ev/running"
+    : > "$root/tmp/funeos/funeos.booted"
+    bl_run
+    expect "funeos.booted: no cmd_jpeg_display" test ! -e "$root/ev/show"
+    expect "backlight left" test ! -e "$root/sys/class/backlight/backlight_pwm0/brightness"
+    finish v1_bootlogo_late
 }
 
 tests=$(declare -F | awk '{print $3}' | grep '^t_' | sed 's/^t_//' | if [[ $fam == x1600 ]]; then grep '^v1_'; else grep -v '^v1_'; fi)

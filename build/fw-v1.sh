@@ -161,6 +161,7 @@ player_files() {
     "$repo/build/vfatopts.sh" v1 > "$g/etc/funeos/vfat.opts"
     install -m 664 "$o/seq" "$g/etc/funeos/seq"
     "$repo/build/vfatopts.sh" v1 group > "$g/etc/funeos/card.opts"
+    install -m 664 "$dir/rootfs/etc/logo.jpeg" "$g/etc/funeos/logo-stock.jpeg"
     install -D -m 775 -t "$g/usr/libexec/funeos-bt" "$bt/bin/bluetoothd" "$bt/bin/bluealsad"
     install -D -m 775 -t "$g/usr/bin" "$mtp/mips/umtprd"
     { cat "$dir/rootfs/etc/passwd"; echo "mtp:x:$id:$id:mtp:/:/bin/false"; } > "$g/etc/passwd"
@@ -486,6 +487,14 @@ cmd_verify() {
             die "the card mount options $mo do not carry gid=$id, fmask=0007 and dmask=0007"
     done
     echo "fw-v1: S92 starts funeos.sh, the launcher runs adbon first, adb and recovery tools in place"
+    sudo -n cmp -s "$t/rn/etc/init.d/S11jpeg_display_shell" "$repo/overlay-v1/etc/init.d/S11jpeg_display_shell" ||
+        die "etc/init.d/S11jpeg_display_shell is not the overlay-v1 one"
+    for p in etc/logo1.jpeg etc/logo2.jpeg; do
+        ! sudo -n test -e "$t/rn/$p" || die "$p in the image"
+    done
+    sudo -n cmp -s "$t/rn/etc/funeos/logo-stock.jpeg" "$dir/rootfs/etc/logo.jpeg" ||
+        die "etc/funeos/logo-stock.jpeg is not the stock etc/logo.jpeg"
+    echo "fw-v1: S11 from overlay-v1, no logo1.jpeg or logo2.jpeg, logo-stock.jpeg is the stock logo ($(sudo -n wc -c < "$t/rn/etc/funeos/logo-stock.jpeg") bytes)"
     for f in "${coex[@]}"; do
         [[ $(sudo -n grep -c "^${f%%=*}=" "$t/rn/$nvram") == 1 ]] && sudo -n grep -qx "$f"$'\r' "$t/rn/$nvram" ||
             die "$nvram does not hold exactly one $f"

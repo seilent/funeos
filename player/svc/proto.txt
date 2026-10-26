@@ -1,7 +1,7 @@
 const uuid acea834d-5b8f-48c8-bacf-193072b2d711
 const magic 0x56534446
 const major 1
-const minor 10
+const minor 11
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 61434
@@ -72,6 +72,7 @@ feature favoriteKeys 8
 enum BOARD 0 ap80
 enum BOARD 1 v1
 enum BOARD 2 r1
+enum BOARD 3 a105
 enum CAP 0 loginDeviceCode
 enum CAP 1 loginPkce
 enum CAP 2 secrets
@@ -401,7 +402,7 @@ tag Manifest 5 major u8 one
 tag Manifest 6 minor u8 one
 tag Manifest 7 minImage u32 one
 tag Manifest 8 maxImage u32 one
-tag Manifest 9 board BOARD list:3
+tag Manifest 9 board BOARD list:4
 tag Manifest 10 mbedtls str one 16
 tag Manifest 11 needsCard bool one
 tag Manifest 12 caps u32 one

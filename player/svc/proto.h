@@ -16,7 +16,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "acea834d-5b8f-48c8-bacf-193072b2d711"},
     {"magic", "0x56534446"},
     {"major", "1"},
-    {"minor", "10"},
+    {"minor", "11"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "61434"},
@@ -99,6 +99,7 @@ inline constexpr EnumValue kEnums[] = {
     {"BOARD", 0, "ap80"},
     {"BOARD", 1, "v1"},
     {"BOARD", 2, "r1"},
+    {"BOARD", 3, "a105"},
     {"CAP", 0, "loginDeviceCode"},
     {"CAP", 1, "loginPkce"},
     {"CAP", 2, "secrets"},
@@ -176,7 +177,7 @@ inline constexpr EnumValue kEnums[] = {
     {"PLAY_RESULT", 3, "parked"},
     {"PLAY_RESULT", 4, "offline"},
 };
-inline constexpr int kEnumCount = 79;
+inline constexpr int kEnumCount = 80;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "helper", "req"},
@@ -436,7 +437,7 @@ inline constexpr Tag kTags[] = {
     {"Manifest", 6, "minor", "u8", Kind::U8, false},
     {"Manifest", 7, "minImage", "u32", Kind::U32, false},
     {"Manifest", 8, "maxImage", "u32", Kind::U32, false},
-    {"Manifest", 9, "board", "BOARD", Kind::Enum, true, 0, 3},
+    {"Manifest", 9, "board", "BOARD", Kind::Enum, true, 0, 4},
     {"Manifest", 10, "mbedtls", "str", Kind::Str, false, 16u, 0},
     {"Manifest", 11, "needsCard", "bool", Kind::Bool, false},
     {"Manifest", 12, "caps", "u32", Kind::U32, false},
@@ -466,7 +467,7 @@ inline constexpr int kTagCount = 227;
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x56534446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 10;
+inline constexpr int64_t minor = 11;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 61434;
@@ -599,6 +600,7 @@ namespace BOARD {
 inline constexpr uint8_t ap80 = 0;
 inline constexpr uint8_t v1 = 1;
 inline constexpr uint8_t r1 = 2;
+inline constexpr uint8_t a105 = 3;
 }
 namespace CAP {
 inline constexpr uint8_t loginDeviceCode = 0;

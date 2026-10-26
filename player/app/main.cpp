@@ -109,7 +109,7 @@ static_assert(board::kHasWifi == bool(FD_NET));
 #if FD_NET
 static_assert(std::string_view(board::kName) != "v1" || board::kSvcBoard == svcproto::val::BOARD::v1);
 static_assert(std::string_view(board::kName) != "r1" || board::kSvcBoard == svcproto::val::BOARD::r1);
-static_assert(std::string_view(board::kName) != "a105" || board::kSvcBoard != 0xff, "the a105 has no svc BOARD yet");
+static_assert(std::string_view(board::kName) != "a105" || board::kSvcBoard == svcproto::val::BOARD::a105);
 #endif
 
 int64_t now_ns()

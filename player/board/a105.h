@@ -9,7 +9,7 @@
 namespace fd::board {
 
 constexpr const char* kName = "a105";
-constexpr uint8_t kSvcBoard = 0xff;
+constexpr uint8_t kSvcBoard = 3;
 
 constexpr int kScreenW = 720;
 constexpr int kScreenH = 1280;

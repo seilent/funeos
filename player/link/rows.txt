@@ -59,5 +59,6 @@ system|about|-|info|ABOUT||20261016.9d125d2||||readOnly
 system|binary|-|info|BINARY||/usr/libexec/funeos/funeos 20261016.9d125d2 4194304 bytes||||readOnly
 system|pcm|-|info|OUTPUT||384000 S32_LE||||readOnly
 system|update|-|action|UPDATE FIRMWARE||CHECKING||||readOnly
+bluetooth|btAudio|btAudio|toggle|BLUETOOTH|off,on|OFF,ON||||
 bluetooth|btCodec|btCodec|draft|CODEC|auto,aptx,aac,sbc|AUTO (PENDING),APTX (PENDING),AAC (PENDING),SBC (PENDING)||||restart
 bluetooth|btCodecHeadphones|btCodecHeadphones|draft|CODEC|auto,ldac,aptx,aac,sbc|AUTO (PENDING),LDAC (PENDING),APTX (PENDING),AAC (PENDING),SBC (PENDING)||||restart

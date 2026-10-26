@@ -728,6 +728,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     bteq:500:headphones:band bteq:500:headphones:graphic bteq:500:saved bteq:500:delete bteq:500:rename bteq:500:type
     bthome:500 bthome:500:open bthome:500:headphones:open:idle bthome:500:off bthome:500:long btvol:300
     bt:500:settings bt:500:settings:edit bt:500:settings:pending:aptx bt:500:settings:headphones bt:500:settings:headphones:edit
+    bt:500:settings:bluetooth:off bt:500:settings:bluetooth:edit
     bt:500:settings:headphones:ldac seek:500 seek:500:200
     btpair:500:idle btpair:500:open btpair:500:code btpair:500:paired btpair:500:connected btpair:500:off
     btpair:500:refused btpair:500:ask

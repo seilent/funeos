@@ -3401,6 +3401,13 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 pivot = 2;
                 fl = {"headphones"};
             }
+            if (has(fl, "bluetooth")) {
+                fl.push_back("headphones");
+                Prefs pr = shot_prefs.get();
+                pr.bt_audio = !has(fl, "off");
+                shot_prefs.set(pr, 0);
+                app.set_prefs(&shot_prefs);
+            }
             model(0, has(fl, "pulse") ? std::vector<std::string>{"none"} : fl);
             if (has(fl, "jackin"))
                 acts.push_back({0, [&app](int t) { app.jack_edge(JackState::In, t); }});
@@ -3430,6 +3437,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 end = 2600 + ms;
             }
             if (pivot == 4 && has(fl, "edit")) {
+                if (has(fl, "headphones") && !has(fl, "bluetooth"))
+                    key(2560, Ev::KnobCw);
                 key(2600, Ev::KnobSelect);
                 key(2740, Ev::KnobCw);
                 end = 2740 + ms;
@@ -4428,6 +4437,11 @@ int main(int argc, char** argv)
     PrefStore prefs;
     prefs.attach(&persist, dirs.data);
     prefs.load();
+    {
+        Prefs fit = prefs.get();
+        if (fit_audio(fit, prefs.read()))
+            prefs.set(fit, 0);
+    }
     set_size(prefs.get().size == UiSize::Large);
     JackWatch jack;
     jack.open(env("FUNEOS_JACK", board::kJackSwitch));

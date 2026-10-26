@@ -1199,6 +1199,7 @@ void App::select(int64_t now)
         id = PageId::Bt;
         bt_page_.open(bt_.role == BtRole::Headphones ? BtPage::Headphones : BtPage::Phone, now);
         bt_page_.set_codec(codec_value());
+        bt_page_.set_audio(prefs().bt_audio);
     } else if (strcmp(name, "stream") == 0) {
         id = PageId::Stream;
         stream_page_.open(now);
@@ -3068,8 +3069,12 @@ bool App::usb_dac_on() const
     return usb_dac_scope();
 }
 
+bool App::audio_off() const { return bt_.role == BtRole::Headphones && !prefs().bt_audio; }
+
 bool App::bt_wired() const
 {
+    if (audio_off())
+        return true;
     OutputPref o = output_committed();
     if (o == OutputPref::Headphones)
         return true;
@@ -3086,13 +3091,16 @@ bool App::bt_wired() const
 
 bool App::jack_first(bool in, bool pick) const
 {
-    if (!in || pick || output_committed() != OutputPref::Auto || prefs().output_priority != OutputPriority::Headphones)
+    if (!in || pick || audio_off() || output_committed() != OutputPref::Auto ||
+        prefs().output_priority != OutputPriority::Headphones)
         return false;
     return !((usb_dac_on() || usb_dac_.feeding) && prefs().usb_output == UsbOutput::Bluetooth);
 }
 
 OutputPref App::output_effective() const
 {
+    if (audio_off())
+        return OutputPref::Headphones;
     bool pick = !pick_path_.empty() && !pick_gone_;
     return jack_first(jack_settled_ == JackState::In, pick) ? OutputPref::Headphones : output_committed();
 }
@@ -3336,6 +3344,17 @@ std::string App::codec_value() const
 {
     BtCodec c = bt_.role == BtRole::Receiver ? prefs().bt_codec : prefs().bt_codec_headphones;
     return std::string(codec_word(c)) + (codec_pending() ? " (pending)" : "");
+}
+
+void App::open_audio_sheet(int64_t now)
+{
+    if (!page_settled() || over_ != Over::None || bt_.role != BtRole::Headphones)
+        return;
+    settings_.set_prefs(prefs(), now);
+    settings_.set_info(settings_info(), now);
+    if (!settings_.begin_key_pick(SettingsPage::Key::BtAudio, now))
+        return;
+    show_value_sheet(now, "bluetooth");
 }
 
 void App::open_codec_sheet(int64_t now)
@@ -7211,6 +7230,9 @@ void App::handle(Event e, int64_t now)
         case BtPage::Act::Codec:
             open_codec_sheet(now);
             break;
+        case BtPage::Act::Bluetooth:
+            open_audio_sheet(now);
+            break;
         case BtPage::Act::EqBand:
             eq_sheet_act(EqPane::Act::Band, now);
             break;
@@ -7537,7 +7559,8 @@ void App::tick(int64_t now)
     if (pick_path_.empty())
         pick_up_ = pick_gone_ = false;
     post_output();
-    bt_page_.set_jack_first(output_committed() != OutputPref::Headphones && output_effective() == OutputPref::Headphones,
+    bt_page_.set_jack_first(!audio_off() && output_committed() != OutputPref::Headphones &&
+                                output_effective() == OutputPref::Headphones,
                             now);
     if (eq_waiting_ && eq_wait_at_ < 0) {
         eq_wait_at_ = now;
@@ -7644,6 +7667,7 @@ void App::tick(int64_t now)
     }
     if (!stack_.empty() && top() == PageId::Bt) {
         bt_page_.set_codec(codec_value());
+        bt_page_.set_audio(prefs().bt_audio);
         if (over_ == Over::Sheet && sheet_.value)
             settings_.set_info(settings_info(), now);
     }
@@ -9581,6 +9605,8 @@ void App::bt_want(bool page)
         if (bt_.role != BtRole::Headphones)
             return;
     } else {
+        if (audio_off())
+            return;
         const BtDevice* d = bt_audio_peer(bt_);
         bool pick = !pick_path_.empty() && !pick_gone_;
         if (output_effective() == OutputPref::Headphones || jack_first(jack_ == JackState::In, pick) ||
@@ -9620,7 +9646,7 @@ void App::post_output()
     if (on == output_sent_ || !bt_send_)
         return;
     output_sent_ = on;
-    if (!on && output_committed() != OutputPref::Headphones && bt_.role == BtRole::Headphones)
+    if (!on && !audio_off() && output_committed() != OutputPref::Headphones && bt_.role == BtRole::Headphones)
         for (const BtDevice& d : bt_.devices)
             if (d.connected && bt_headset(d)) {
                 toast_.show(now_, d.alias.empty() ? d.address : d.alias, "headphones in");
@@ -9638,6 +9664,14 @@ void App::headset_tap(const BtCommand& c)
     bool headset = c.type == BtCommand::Pair || (c.type == BtCommand::Connect && d && bt_headset(*d));
     if (!headset)
         return;
+    if (audio_off()) {
+        Prefs p = prefs();
+        p.bt_audio = true;
+        log_info("funeos: bluetooth headset tap, bluetooth on\n");
+        apply_prefs(p, now_);
+        settings_.set_prefs(p, now_);
+        post_output();
+    }
     if (prefs().output == OutputPref::Headphones) {
         Prefs p = prefs();
         p.output = OutputPref::Auto;

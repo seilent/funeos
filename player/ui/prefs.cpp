@@ -167,6 +167,8 @@ const char* priority_shown(OutputPriority v)
 
 bool output_bt(const Prefs& p, bool jack_in)
 {
+    if (!p.bt_audio)
+        return false;
     if (p.output != OutputPref::Auto)
         return p.output == OutputPref::Bluetooth;
     return !jack_in || p.output_priority != OutputPriority::Headphones;
@@ -241,6 +243,7 @@ std::string prefs_text(const Prefs& p)
     kv("btRole", p.bt_role == BtRole::Receiver ? "receiver" : "headphones");
     kv("btCodec", kCodecs[(int)p.bt_codec]);
     kv("btCodecHeadphones", kCodecs[(int)p.bt_codec_headphones]);
+    kv("btAudio", p.bt_audio ? "on" : "off");
     kv("digitalFilter", std::to_string(p.filter));
     if (board::kHasDre)
         kv("dre", p.dre ? "on" : "off");
@@ -310,9 +313,18 @@ std::map<std::string, std::string> ini_map(const std::string& text)
     return m;
 }
 
-Prefs parse_prefs(const std::string& text)
+bool fit_audio(Prefs& p, const PrefsRead& read)
+{
+    if (read.bt_audio || read.output != (int)OutputPref::Headphones || !p.bt_audio)
+        return false;
+    p.bt_audio = false;
+    return true;
+}
+
+Prefs parse_prefs(const std::string& text, PrefsRead* read)
 {
     Prefs p;
+    PrefsRead r;
     bool steps = false, has_max = false, has_power = false, lyrics_default = false, prompt_default = false;
     int max_in = 0, power_in = 0;
     size_t at = 0;
@@ -327,9 +339,15 @@ Prefs parse_prefs(const std::string& text)
         int n;
         if (k == "output") {
             for (int i = 0; i < 3; i++)
-                if (v == kOutputs[i])
+                if (v == kOutputs[i]) {
                     p.output = (OutputPref)i;
+                    r.output = i;
+                }
+        } else if (k == "btAudio") {
+            r.bt_audio = true;
+            p.bt_audio = v != "off";
         } else if (k == "outputPriority") {
+            r.priority = true;
             for (OutputPriority o : {OutputPriority::Newest, OutputPriority::Headphones, OutputPriority::Bluetooth})
                 if (v == priority_word(o))
                     p.output_priority = o;
@@ -526,6 +544,8 @@ Prefs parse_prefs(const std::string& text)
         p.max_volume = volume_in(tok::settings_maxVolumeSteps, max_in);
     if (has_power)
         p.power_on_volume = volume_in(tok::settings_powerOnSteps, power_in);
+    if (read)
+        *read = r;
     return p;
 }
 
@@ -538,7 +558,8 @@ void PrefStore::attach(Persist* p, const std::string& dir)
 void PrefStore::load()
 {
     std::vector<uint8_t> in;
-    p_ = read_file(path(), in, 1u << 16) ? parse_prefs(std::string(in.begin(), in.end())) : Prefs{};
+    read_ = PrefsRead{};
+    p_ = read_file(path(), in, 1u << 16) ? parse_prefs(std::string(in.begin(), in.end()), &read_) : Prefs{};
     const std::string old = "/data/flatdap/";
     for (std::string* v : {&p_.eq[0], &p_.eq[1], &p_.eq_preset[0], &p_.eq_preset[1]})
         if (v->compare(0, old.size(), old) == 0)

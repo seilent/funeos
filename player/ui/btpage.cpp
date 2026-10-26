@@ -609,19 +609,27 @@ void BtPage::draw_headphones(Canvas& c, int64_t now, bool hide_focus)
     }
 }
 
-bool BtPage::settings_hit(fx x, fx y) const
+int BtPage::settings_hit(fx x, fx y) const
 {
-    return x >= tok::hubEdge - tok::focus_barOffset && x < tok::canvasW - tok::hubEdge && y >= tok::contentTop &&
-           y < tok::contentTop + sz().settingsPitch;
+    if (x < tok::hubEdge - tok::focus_barOffset || x >= tok::canvasW - tok::hubEdge || y < tok::contentTop)
+        return -1;
+    int i = (int)((y - tok::contentTop) / sz().settingsPitch);
+    return i < settings_rows() ? i : -1;
 }
+
+BtPage::Act BtPage::settings_act(int row) const { return row == settings_rows() - 1 ? Act::Codec : Act::Bluetooth; }
 
 void BtPage::draw_settings(Canvas& c, bool hide_focus)
 {
-    int top = px(tok::contentTop);
-    if (!hide_focus)
-        draw_focus_bar(c, top, sz().settingsPitch);
-    if (!draw_settings_row(c, fonts_, "codec", codec_, top, kOne))
-        retry_ = true;
+    int n = settings_rows(), f = settings_focus();
+    for (int i = 0; i < n; i++) {
+        int top = px(tok::contentTop + i * sz().settingsPitch);
+        if (!hide_focus && i == f)
+            draw_focus_bar(c, top, sz().settingsPitch);
+        bool codec = i == n - 1;
+        if (!draw_settings_row(c, fonts_, codec ? "codec" : "bluetooth", codec ? codec_ : audio_ ? "on" : "off", top, kOne))
+            retry_ = true;
+    }
 }
 
 void BtPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
@@ -821,6 +829,8 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
             move_phone(0, now);
         else if (pivot_ == Headphones)
             list_.move(d, now);
+        else if (pivot_ == Settings)
+            settings_focus_ = std::clamp(settings_focus() + d, 0, settings_rows() - 1);
         dirty_ = true;
         return Act::None;
     }
@@ -838,7 +848,7 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
         } else if (pivot_ == Pairing) {
             ring_action();
         } else if (pivot_ == Settings) {
-            return Act::Codec;
+            return settings_act(settings_focus());
         } else {
             headset_action(list_.focus_row());
         }
@@ -929,8 +939,10 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
                 return block_action();
         } else if (pivot_ == Pairing && PairingDraw::ring_hit(x, y)) {
             ring_action();
-        } else if (pivot_ == Settings && settings_hit(x, y)) {
-            return Act::Codec;
+        } else if (pivot_ == Settings && settings_hit(x, y) >= 0) {
+            settings_focus_ = settings_hit(x, y);
+            dirty_ = true;
+            return settings_act(settings_focus_);
         }
         return Act::None;
     }

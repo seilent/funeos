@@ -21,7 +21,7 @@ namespace fd {
 class BtPage {
 public:
     enum class Act {
-        None, Back, NowPlaying, NoPhone, EqChanged, EqDelete, EqRename, Codec, EqBand, EqBandAdded, EqImport, EqPick, EqExport
+        None, Back, NowPlaying, NoPhone, EqChanged, EqDelete, EqRename, Codec, Bluetooth, EqBand, EqBandAdded, EqImport, EqPick, EqExport
     };
     enum Pivot { Phone, Pairing, Headphones, Eq, Settings };
     struct HRow {
@@ -92,6 +92,14 @@ public:
         }
     }
     const std::string& codec() const { return codec_; }
+    void set_audio(bool on)
+    {
+        if (on != audio_) {
+            audio_ = on;
+            dirty_ = true;
+        }
+    }
+    int settings_focus() const { return std::min(settings_focus_, settings_rows() - 1); }
     void land();
     int pivot() const { return pivot_; }
     bool header_closes() const;
@@ -156,7 +164,9 @@ private:
     void draw_pairing(Canvas& c, int64_t now);
     void draw_headphones(Canvas& c, int64_t now, bool hide_focus);
     void draw_settings(Canvas& c, bool hide_focus);
-    bool settings_hit(fx x, fx y) const;
+    int settings_hit(fx x, fx y) const;
+    int settings_rows() const { return m_.role == BtRole::Headphones ? 2 : 1; }
+    Act settings_act(int row) const;
     void draw_motion(Canvas& c, int64_t now);
     bool text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
     Rect content_rect() const;
@@ -175,7 +185,8 @@ private:
     Swap state_swap_;
     std::map<std::string, Swap> head_swaps_;
     int64_t ring_pulse_ = -1000000;
-    int phone_focus_ = 0;
+    int phone_focus_ = 0, settings_focus_ = 0;
+    bool audio_ = true;
     Tween bar_y_, bar_h_;
     Rows rows_, phones_;
     ListView list_, phones_list_;

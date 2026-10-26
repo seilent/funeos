@@ -89,6 +89,7 @@ struct Prefs {
     Resume resume = Resume::Position;
     bool auto_np = false;
     bool companion = false;
+    bool bt_audio = true;
     std::string companion_phone;
     Scrobble scrobble = Scrobble::Phone;
     UiSize size = UiSize::Standard;
@@ -110,7 +111,7 @@ struct Prefs {
                dre == o.dre && output_gain == o.output_gain && led == o.led && dsd_output == o.dsd_output && balance == o.balance &&
                max_volume == o.max_volume && power_on_volume == o.power_on_volume && replaygain == o.replaygain && crossfade_s == o.crossfade_s &&
                crossfeed == o.crossfeed && tube == o.tube && width == o.width && resume == o.resume && auto_np == o.auto_np &&
-               companion == o.companion && companion_phone == o.companion_phone && scrobble == o.scrobble &&
+               companion == o.companion && companion_phone == o.companion_phone && bt_audio == o.bt_audio && scrobble == o.scrobble &&
                size == o.size && lyrics_mode == o.lyrics_mode;
     }
     bool operator!=(const Prefs& o) const { return !(*this == o); }
@@ -137,13 +138,21 @@ bool output_bt(const Prefs& p, bool jack_in);
 const char* led_word(LedLevel l);
 void gain_raise(Prefs& p, const Prefs& before);
 std::vector<BtCodec> codec_steps(BtRole r);
-Prefs parse_prefs(const std::string& text);
+struct PrefsRead {
+    int output = -1;
+    bool bt_audio = false;
+    bool priority = false;
+};
+
+Prefs parse_prefs(const std::string& text, PrefsRead* read = nullptr);
+bool fit_audio(Prefs& p, const PrefsRead& read);
 
 class PrefStore {
 public:
     void attach(Persist* p, const std::string& dir);
     void load();
     const Prefs& get() const { return p_; }
+    const PrefsRead& read() const { return read_; }
     void set(const Prefs& p, int64_t now);
     bool tick(int64_t now);
     void flush();
@@ -156,6 +165,7 @@ private:
     Persist* persist_ = nullptr;
     std::string dir_;
     Prefs p_;
+    PrefsRead read_;
     bool dirty_ = false;
     int64_t changed_ = 0;
 };

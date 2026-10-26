@@ -656,6 +656,7 @@ void SettingsPage::end_edit(bool revert, int64_t now)
         prefs_.bt_last_headset = keep.bt_last_headset;
         prefs_.bt_phones_a2dp = keep.bt_phones_a2dp;
         prefs_.companion = keep.companion;
+        prefs_.bt_audio = keep.bt_audio;
         prefs_.companion_phone = keep.companion_phone;
         prefs_.lyrics_mode = keep.lyrics_mode;
         std::copy(std::begin(keep.eq), std::end(keep.eq), prefs_.eq);
@@ -732,6 +733,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::Width:
     case Key::UsbMode:
     case Key::BtCodec:
+    case Key::BtAudio:
     case Key::Size:
     case Key::Gain:
     case Key::DsdOutput:
@@ -794,6 +796,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::DsdOutput:
     case Key::StatusVolume:
     case Key::Dre:
+    case Key::BtAudio:
     case Key::AutoNp:
     case Key::SaverLyrics:
     case Key::SaverDrift:
@@ -900,6 +903,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.scrobble;
     case Key::Dre:
         return p.dre;
+    case Key::BtAudio:
+        return p.bt_audio;
     case Key::AutoNp:
         return p.auto_np;
     case Key::SaverLyrics:
@@ -1002,6 +1007,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::Dre:
         p.dre = v != 0;
+        break;
+    case Key::BtAudio:
+        p.bt_audio = v != 0;
         break;
     case Key::UsbFeedback:
         p.usb_feedback = v != 0;

@@ -64,6 +64,8 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
             }
         }
     }
+    if (info.bt_role == BtRole::Headphones)
+        out.push_back({kBluetoothPivot, row_desc(K::BtAudio, info.bt_role), "bluetooth", p.bt_audio ? "on" : "off"});
     BtCodec c = info.bt_role == BtRole::Receiver ? p.bt_codec : p.bt_codec_headphones;
     out.push_back({kBluetoothPivot, row_desc(K::BtCodec, info.bt_role), "codec",
                    std::string(codec_word(c)) + (info.codec_pending ? " (pending)" : "")});

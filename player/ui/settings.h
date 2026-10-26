@@ -58,6 +58,7 @@ public:
         Output,
         VolumeStep,
         BtCodec,
+        BtAudio,
         SampleRate,
         Replaygain,
         Crossfade,

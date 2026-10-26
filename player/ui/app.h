@@ -415,6 +415,7 @@ public:
     }
     bool shot_pan_layers(bool front, int64_t now) { return pan_layers(front, now); }
     void shot_pan_frame(int64_t now, fx t, const Surface& dst) { pan_frame(now, t, dst); }
+    void shot_home_enter(int64_t now) { begin_home_enter(now, 0); }
     void shot_pan_project(int64_t now, fx t, const Surface& dst) { pan_frame_project(now, t, dst); }
     fx shot_pan_peek(int64_t now) const
     {

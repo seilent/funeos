@@ -174,6 +174,8 @@ bool balance_parse(const std::string& s, int& halves)
 
 fx item_baseline(int i) { return tok::homeFirstBaseline + i * tok::homePitch; }
 
+constexpr bool kPanFront = board::kMipPan && std::is_same_v<LiveF, X888>;
+
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 
 template <class B> Canvas layer_canvas(B& l)
@@ -1230,8 +1232,13 @@ void App::draw_pan(int64_t now, Presenter& p)
         }
     }
     p.begin_full();
-    pan_frame(now, t, p.draw_target());
-    p.present(kScreen);
+    if constexpr (kPanFront) {
+        pan_frame(now, t, p.warp_target());
+        p.present_warp();
+    } else {
+        pan_frame(now, t, p.draw_target());
+        p.present(kScreen);
+    }
     pan_drawn_ = t;
     drawn_at_ = now;
     peek_drawn_ = alpha256(peek_alpha(now));

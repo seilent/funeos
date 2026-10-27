@@ -25,6 +25,8 @@ public:
     static fx top() { return tok::canvasH - tok::navH; }
     static Rect band() { return {0, px(top()), kPortraitW, kPortraitH}; }
     static const char* glyph_of(NavButton b, bool playing);
+    static void icons(std::vector<Icon>& out);
+    static void press_icons(std::vector<Icon>& out, NavButton custom);
 
     void set_order(NavOrder o) { order_ = o; }
     NavOrder order() const { return order_; }

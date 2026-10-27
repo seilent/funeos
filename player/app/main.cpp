@@ -4902,6 +4902,7 @@ int main(int argc, char** argv)
     app.set_clock([] { return (int64_t)time(nullptr); },
                   [](int64_t s) { return set_wall(s, "/dev/rtc0", clock_settime, rtc_ioctl); });
     app.start(start_ms);
+    app.start_icons();
     if (app.search_fd() >= 0)
         watch(app.search_fd());
     LinkHello lh;

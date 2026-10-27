@@ -290,18 +290,32 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     return ok;
 }
 
+const char* const kWifiParts[] = {"wifiDot", "wifiArc1", "wifiArc2"};
+const char* const kMicParts[] = {"micHead", "micBase"};
+
 void draw_wifi(Canvas& c, GlyphCache& g, int size, int cx, int cy, int level, int a, fx press)
 {
-    static const char* const parts[] = {"wifiDot", "wifiArc1", "wifiArc2"};
     for (int i = 0; i < 3; i++)
-        draw_centered(c, g.glyph(parts[i], size, press), cx, cy, kWhite,
+        draw_centered(c, g.glyph(kWifiParts[i], size, press), cx, cy, kWhite,
                       level < 0 || i < level ? a : a * alpha256(tok::alpha_low) >> 8);
+}
+
+void wifi_icons(std::vector<Icon>& out, int size)
+{
+    for (const char* n : kWifiParts)
+        out.push_back({n, size});
 }
 
 void draw_mic(Canvas& c, GlyphCache& g, int size, int cx, int cy, int a)
 {
-    draw_centered(c, g.glyph("micHead", size), cx, cy, kWhite, a);
-    draw_centered(c, g.glyph("micBase", size), cx, cy, kWhite, a);
+    for (const char* n : kMicParts)
+        draw_centered(c, g.glyph(n, size), cx, cy, kWhite, a);
+}
+
+void mic_icons(std::vector<Icon>& out, int size)
+{
+    for (const char* n : kMicParts)
+        out.push_back({n, size});
 }
 
 void draw_focus_bar(Canvas& c, int y, fx pitch)
@@ -515,6 +529,14 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
         draw_centered(c, g.glyph("speakerWaves", size), right - size / 2, top + size / 2, kWhite, a);
     }
     return ok;
+}
+
+void status_icons(std::vector<Icon>& out)
+{
+    int size = px(tok::statusHeight);
+    for (const char* n : {"battery", "bluetooth", "play", "pause", "speaker", "speakerWaves"})
+        out.push_back({n, size});
+    wifi_icons(out, size);
 }
 
 }

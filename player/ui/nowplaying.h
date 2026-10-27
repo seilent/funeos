@@ -34,6 +34,7 @@ public:
     bool dirty() const { return dirty_; }
 
     void render(Canvas& c, int64_t now, bool hide_focus, bool backdrop = true, uint32_t under = tok::color_bg);
+    static void icons(std::vector<Icon>& out);
     void set_backdrop(std::shared_ptr<const fd::Backdrop> img, int64_t now);
     void trim_backdrop(int64_t now)
     {

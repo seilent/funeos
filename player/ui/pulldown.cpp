@@ -213,6 +213,17 @@ void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int a, int64_t no
     c.set_clip(keep);
 }
 
+void PullDown::icons(std::vector<Icon>& out)
+{
+    int gpx = px(tok::overlayGlyph), ring = px(tok::overlayRing);
+    for (const char* n : {"bluetooth", "minus", "plus", "previous", "next"})
+        out.push_back({n, gpx});
+    wifi_icons(out, gpx);
+    out.push_back({nullptr, ring, px(tok::ringStrokeFocused)});
+    for (const char* n : {"play", "pause"})
+        out.push_back({n, ring / 2});
+}
+
 void PullDown::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& dst, int64_t now)
 {
     fx o = opacity(now);

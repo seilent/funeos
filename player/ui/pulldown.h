@@ -46,6 +46,7 @@ public:
     bool pressing(int64_t now) const { return press_.stale(now); }
     int64_t press_due(int64_t now) const { return press_.due(now); }
     void compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& dst, int64_t now);
+    static void icons(std::vector<Icon>& out);
 
 private:
     static int fade_ms();

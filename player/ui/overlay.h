@@ -109,6 +109,7 @@ public:
     void set_bottom(fx b);
     void key_down(int64_t now) { press_.key_down(focus_, focus_ != kExit, now); }
     void set_glyphs(GlyphCache* g) { glyphs_ = g; }
+    static void icons(std::vector<Icon>& out);
     void key_up(int64_t now) { press_.key_up(now); }
     bool animating(int64_t now) const { return press_.stale(now); }
     int64_t press_due(int64_t now) const { return press_.due(now); }

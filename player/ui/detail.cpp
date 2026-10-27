@@ -79,6 +79,18 @@ void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus, fx press)
     c.set_clip(keep);
 }
 
+void back_ring_icons(std::vector<Icon>& out)
+{
+    back_ring_press_icons(out);
+    out.push_back({nullptr, px(tok::backRing), px(tok::ringStrokeIdle)});
+}
+
+void back_ring_press_icons(std::vector<Icon>& out)
+{
+    out.push_back({nullptr, px(tok::backRing), px(tok::backRingStroke)});
+    out.push_back({"back", px(tok::backRing) / 2});
+}
+
 bool back_ring_hit(fx x, fx y) { return x < tok::backRingX + tok::backRing && y < tok::backRingY + tok::backRing; }
 
 void TrackRows::fill(int row, Row& out) const

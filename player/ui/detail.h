@@ -394,6 +394,8 @@ private:
 };
 
 void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus, fx press = kOne);
+void back_ring_icons(std::vector<Icon>& out);
+void back_ring_press_icons(std::vector<Icon>& out);
 bool back_ring_hit(fx x, fx y);
 std::vector<std::string> wrap_lines(Fonts& f, const TextStyle& st, const std::string& s, int width64, size_t max_lines);
 

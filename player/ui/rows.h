@@ -92,7 +92,10 @@ enum class PlayState { None, Playing, Paused };
 Rect status_rect();
 bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, int a256, bool bluetooth = false,
                  const std::string& clock = "", bool percent = false, int wifi = -1, int volume = -1);
+void status_icons(std::vector<Icon>& out);
 void draw_wifi(Canvas& c, GlyphCache& g, int size, int cx, int cy, int level, int a256, fx press = kOne);
+void wifi_icons(std::vector<Icon>& out, int size);
 void draw_mic(Canvas& c, GlyphCache& g, int size, int cx, int cy, int a256);
+void mic_icons(std::vector<Icon>& out, int size);
 
 }

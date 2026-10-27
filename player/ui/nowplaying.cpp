@@ -806,6 +806,17 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus)
     }
 }
 
+void NowPlaying::icons(std::vector<Icon>& out)
+{
+    int size = px(tok::npRing);
+    out.push_back({nullptr, size, px(tok::ringStrokeFocused)});
+    out.push_back({nullptr, size, px(tok::ringStrokeIdle)});
+    for (const char* n : {"shuffle", "repeat", "repeatOne", "heart", "play", "pause"})
+        out.push_back({n, size / 2});
+    mic_icons(out, size / 2);
+    out.push_back({"bluetooth", px(tok::npBtGlyph)});
+}
+
 void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, uint32_t under)
 {
     Look l = look(now);

@@ -131,6 +131,7 @@ public:
     App(Fonts& fonts, TileCache& tiles);
 
     void start(int64_t now);
+    void start_icons();
     void event(const Event& e, int64_t now);
     void drain(int64_t now);
     void frame(int64_t now, Presenter& p);
@@ -140,6 +141,9 @@ public:
     const char* page_name() const;
     size_t depth() const { return stack_.size(); }
     ArtistPage& artist_page() { return artist_; }
+    const GlyphCache& glyphs() const { return glyphs_; }
+    const std::vector<Icon>& icons() const { return icons_; }
+    size_t icons_left() const { return icons_.size() - icon_at_; }
     AlbumPage& album_page() { return album_; }
     QueuePage& queue_page() { return queue_; }
     SettingsPage& settings_page() { return settings_; }
@@ -1013,6 +1017,8 @@ private:
     bool menu_prebuild_due(int64_t now) const;
     void fonts_ui(int64_t now);
     void prebuild_menu(int64_t now);
+    bool icon_due() const;
+    void icon_step();
     void pan_finish(int64_t now);
     void sprite_menu(const PanForm& f, Sprite& out);
     void sprite_peek(const Surface& s, const PanForm& f, Sprite& out);
@@ -1284,6 +1290,8 @@ private:
     PanForm pan_form_;
     int64_t warm_at_ = -1;
     PageId warm_id_ = PageId::Hub;
+    std::vector<Icon> icons_;
+    size_t icon_at_ = 0, icon_press_at_ = 0;
     MipLevel qp1_, menu1_;
     MipBlocks menu0_, qp0_;
     MipScratch mip_sc_;

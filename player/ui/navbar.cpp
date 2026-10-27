@@ -4,6 +4,21 @@
 
 namespace fd {
 
+namespace {
+
+void add_icon(std::vector<Icon>& out, const char* name)
+{
+    int size = px(tok::navGlyph);
+    if (strcmp(name, "search") == 0) {
+        out.push_back({"searchRing", size});
+        out.push_back({"searchHandle", size});
+    } else {
+        out.push_back({name, size});
+    }
+}
+
+}
+
 bool NavBar::Look::operator==(const Look& o) const
 {
     for (int i = 0; i < kSlots; i++)
@@ -31,6 +46,23 @@ const char* NavBar::glyph_of(NavButton b, bool playing)
         return "gear";
     }
     return "play";
+}
+
+void NavBar::icons(std::vector<Icon>& out)
+{
+    add_icon(out, "back");
+    add_icon(out, "home");
+    for (int b = 0; b < kNavButtons; b++) {
+        add_icon(out, glyph_of((NavButton)b, false));
+        add_icon(out, glyph_of((NavButton)b, true));
+    }
+}
+
+void NavBar::press_icons(std::vector<Icon>& out, NavButton custom)
+{
+    add_icon(out, "home");
+    add_icon(out, glyph_of(custom, false));
+    add_icon(out, glyph_of(custom, true));
 }
 
 fx NavBar::center(int slot) const

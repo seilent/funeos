@@ -814,7 +814,10 @@ bool App::menu_prebuild_due(int64_t now) const
            !off_ && !saver_.shown() && prefs().quickplay && menu_stale_ && !peek_stale_ && !home_moving(now);
 }
 
-void App::fonts_ui(int64_t now) { fonts_.set_ui(fonts_busy(), menu_prebuild_due(now)); }
+void App::fonts_ui(int64_t now)
+{
+    fonts_.set_ui(fonts_busy(), menu_prebuild_due(now) || icon_at_ < icon_press_at_);
+}
 
 void App::prebuild_menu(int64_t now)
 {
@@ -830,6 +833,45 @@ void App::prebuild_menu(int64_t now)
         menu_stale_ = false;
         menu_level_ok_ = true;
     }
+}
+
+void App::start_icons()
+{
+    int home = px(tok::homeRingSize);
+    icons_.clear();
+    PullDown::icons(icons_);
+    NowPlaying::icons(icons_);
+    NavBar::icons(icons_);
+    icons_.push_back({nullptr, home, px(tok::ringStrokeIdle)});
+    icons_.push_back({"play", home / 2});
+    back_ring_icons(icons_);
+    status_icons(icons_);
+    JumpGrid::icons(icons_);
+    icon_press_at_ = icons_.size();
+    std::vector<Icon> pressed;
+    back_ring_press_icons(pressed);
+    PullDown::icons(pressed);
+    if (nav_on())
+        NavBar::press_icons(pressed, prefs().nav_button);
+    for (const Icon& i : pressed)
+        for (int k = 1; k <= kPressSteps; k++) {
+            icons_.push_back(i);
+            icons_.back().scale = press_factor(k);
+        }
+    icon_at_ = 0;
+}
+
+bool App::icon_due() const
+{
+    return icon_at_ < icons_.size() && !off_ && !animating() && (icon_at_ < icon_press_at_ || !fonts_.warm_queued());
+}
+
+void App::icon_step()
+{
+    bool queued = fonts_.warm_queued();
+    while (icon_at_ < icons_.size() && (icon_at_ < icon_press_at_ || !queued))
+        if (glyphs_.warm(icons_[icon_at_++]))
+            return;
 }
 
 void App::warm_page(PageId id, LayerBuf& l, int64_t now)
@@ -8627,6 +8669,8 @@ void App::tick(int64_t now)
     card_run_tick();
     if (menu_prebuild_due(now) && now - last_input_ >= kPrebuildMs)
         prebuild_menu(now);
+    else if (icon_due() && now - last_input_ >= kPrebuildMs)
+        icon_step();
     fonts_.set_copy_hold(copy_hold());
     fonts_ui(now);
 #ifndef FD_ALSA
@@ -8917,6 +8961,8 @@ int64_t App::wake_at() const
         take(player_->due());
     if (menu_prebuild_due(now_))
         take(last_input_ + kPrebuildMs);
+    if (icon_due())
+        take(std::max(now_ + 16, last_input_ + kPrebuildMs));
     take(tracker_.due(now_));
     if (first_draw_ >= 0 && held_at(now_))
         take(first_draw_ + kBootAnswerMs);

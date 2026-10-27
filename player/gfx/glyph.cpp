@@ -16,13 +16,7 @@ constexpr int kSub = 4;
 constexpr int kQ = 16;
 constexpr double kMiterLimit = 2.0;
 
-struct Def {
-    const char* name;
-    bool fill;
-    const char* d;
-};
-
-const Def kGlyphs[] = {
+const GlyphPath kGlyphs[] = {
     {"back", false, "M 28 16 L 5 16 M 14 7 L 5 16 L 14 25"},
     {"play", true, "M 9 5 L 27 16 L 9 27 Z"},
     {"pause", true, "M 7 5 H 13 V 27 H 7 Z M 19 5 H 25 V 27 H 19 Z"},
@@ -154,12 +148,16 @@ struct Quad {
     int n;
 };
 
+int64_t cross(const Pt& a, const Pt& b, int64_t x, int64_t y)
+{
+    return (b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y);
+}
+
 int crossing(const Pt& a, const Pt& b, int64_t x, int64_t y)
 {
-    int64_t cr = (b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y);
     if (a.y <= y)
-        return b.y > y && cr > 0 ? 1 : 0;
-    return b.y <= y && cr < 0 ? -1 : 0;
+        return b.y > y && cross(a, b, x, y) > 0 ? 1 : 0;
+    return b.y <= y && cross(a, b, x, y) < 0 ? -1 : 0;
 }
 
 int winding(const Pt* v, size_t n, int64_t x, int64_t y)
@@ -181,7 +179,6 @@ struct Edge {
 
 struct Box {
     int64_t x0, y0, x1, y1;
-    bool hits(const Box& o) const { return x0 <= o.x1 && o.x0 <= x1 && y0 <= o.y1 && o.y0 <= y1; }
 };
 
 Box box_of(const Pt* v, size_t n, int64_t m)
@@ -272,22 +269,36 @@ void boxes(Shape& sh, double hw)
         sh.join_box.push_back(box_of(qd.v, (size_t)qd.n, 0));
 }
 
-void near(const Shape& sh, const Box& b, Near& n)
+void near_row(const Shape& sh, int64_t y0, int64_t y1, Near& n)
 {
     n.edges.clear();
     n.segs.clear();
     n.joins.clear();
-    for (size_t i = 0; i < sh.edge_box.size(); i++) {
-        const Box& e = sh.edge_box[i];
-        if (e.y0 <= b.y1 && e.y1 >= b.y0 && e.x1 >= b.x0)
+    for (size_t i = 0; i < sh.edge_box.size(); i++)
+        if (sh.edge_box[i].y0 <= y1 && sh.edge_box[i].y1 >= y0)
             n.edges.push_back((int)i);
-    }
     for (size_t i = 0; i < sh.seg_box.size(); i++)
-        if (sh.seg_box[i].hits(b))
+        if (sh.seg_box[i].y0 <= y1 && y0 <= sh.seg_box[i].y1)
             n.segs.push_back((int)i);
     for (size_t i = 0; i < sh.join_box.size(); i++)
-        if (sh.join_box[i].hits(b))
+        if (sh.join_box[i].y0 <= y1 && y0 <= sh.join_box[i].y1)
             n.joins.push_back((int)i);
+}
+
+void near(const Shape& sh, const Near& row, int64_t x0, int64_t x1, Near& n)
+{
+    n.edges.clear();
+    n.segs.clear();
+    n.joins.clear();
+    for (int i : row.edges)
+        if (sh.edge_box[i].x1 >= x0)
+            n.edges.push_back(i);
+    for (int i : row.segs)
+        if (sh.seg_box[i].x0 <= x1 && x0 <= sh.seg_box[i].x1)
+            n.segs.push_back(i);
+    for (int i : row.joins)
+        if (sh.join_box[i].x0 <= x1 && x0 <= sh.join_box[i].x1)
+            n.joins.push_back(i);
 }
 
 bool inside(const Shape& sh, const Near& n, int64_t x, int64_t y, double hw)
@@ -320,20 +331,8 @@ void store(Coverage& out, int x, int y, int v)
     out.rot[out.index(x, y)] = (uint8_t)v;
 }
 
-}
-
-bool glyph_coverage(const char* name, int px, Coverage& out, fx scale)
+Shape make_shape(const char* d, bool fill)
 {
-    for (const Def& d : kGlyphs)
-        if (!strcmp(d.name, name))
-            return path_coverage(d.d, d.fill, px, out, scale);
-    return false;
-}
-
-bool path_coverage(const char* d, bool fill, int px, Coverage& out, fx scale)
-{
-    if (px <= 0)
-        return false;
     Shape sh;
     sh.fill = fill;
     sh.subs = parse(d);
@@ -341,26 +340,71 @@ bool path_coverage(const char* d, bool fill, int px, Coverage& out, fx scale)
     if (!sh.fill)
         stroke(sh, hw);
     boxes(sh, hw);
+    return sh;
+}
+
+const Shape& glyph_shape(ptrdiff_t i)
+{
+    static const std::vector<Shape> shapes = [] {
+        std::vector<Shape> v;
+        for (const GlyphPath& d : kGlyphs)
+            v.push_back(make_shape(d.d, d.fill));
+        return v;
+    }();
+    return shapes[i];
+}
+
+bool cover(const Shape& sh, int px, Coverage& out, fx scale)
+{
+    if (px <= 0)
+        return false;
+    double hw = kStroke / 2.0;
     out.w = out.h = px;
     out.rot.assign((size_t)px * px, 0);
     double size = px * (scale / 65536.0), k = kBox / size, off = (px - size) / 2;
-    Near n;
-    for (int y = 0; y < px; y++)
+    std::vector<int64_t> lo((size_t)px), hi((size_t)px), at((size_t)px * kSub);
+    for (int v = 0; v < px; v++) {
+        lo[v] = q((v + 0.5 / kSub - off) * k);
+        hi[v] = q((v + (kSub - 0.5) / kSub - off) * k);
+        for (int i = 0; i < kSub; i++)
+            at[v * kSub + i] = q((v + (i + 0.5) / kSub - off) * k);
+    }
+    Near row, n;
+    for (int y = 0; y < px; y++) {
+        near_row(sh, lo[y], hi[y], row);
+        if (row.edges.empty() && row.segs.empty() && row.joins.empty())
+            continue;
+        const int64_t* sy = &at[y * kSub];
         for (int x = 0; x < px; x++) {
-            Box b{q((x + 0.5 / kSub - off) * k), q((y + 0.5 / kSub - off) * k), q((x + (kSub - 0.5) / kSub - off) * k),
-                  q((y + (kSub - 0.5) / kSub - off) * k)};
-            near(sh, b, n);
+            near(sh, row, lo[x], hi[x], n);
             if (n.edges.empty() && n.segs.empty() && n.joins.empty())
                 continue;
+            const int64_t* sx = &at[x * kSub];
             int hit = 0;
             for (int j = 0; j < kSub; j++)
-                for (int i = 0; i < kSub; i++) {
-                    int64_t sx = q((x + (i + 0.5) / kSub - off) * k), sy = q((y + (j + 0.5) / kSub - off) * k);
-                    hit += inside(sh, n, sx, sy, hw);
-                }
+                for (int i = 0; i < kSub; i++)
+                    hit += inside(sh, n, sx[i], sy[j], hw);
             store(out, x, y, hit * 255 / (kSub * kSub));
         }
+    }
     return true;
+}
+
+}
+
+const GlyphPath* glyph_path(size_t i) { return i < sizeof(kGlyphs) / sizeof(kGlyphs[0]) ? &kGlyphs[i] : nullptr; }
+
+bool glyph_coverage(const char* name, int px, Coverage& out, fx scale)
+{
+    for (const GlyphPath& d : kGlyphs)
+        if (!strcmp(d.name, name))
+            return cover(glyph_shape(&d - kGlyphs), px, out, scale);
+    return false;
+}
+
+bool path_coverage(const char* d, bool fill, int px, Coverage& out, fx scale)
+{
+    return px > 0 && cover(make_shape(d, fill), px, out, scale);
 }
 
 void ring_coverage(int px, int stroke_px, Coverage& out, fx scale)
@@ -370,32 +414,38 @@ void ring_coverage(int px, int stroke_px, Coverage& out, fx scale)
     int64_t n = (int64_t)px * kSub;
     int64_t o = n * scale, in = (n - 2 * (int64_t)stroke_px * kSub) * scale;
     int64_t ro = o * o, ri = in * in;
-    auto span = [&](int v, int64_t& lo, int64_t& hi) {
+    size_t m = px > 0 ? (size_t)px : 0;
+    std::vector<int64_t> lo(m), hi(m), sq(m * kSub);
+    for (int v = 0; v < px; v++) {
         int64_t a = 2 * (int64_t)v * kSub + 1 - n, b = a + 2 * (kSub - 1);
-        lo = a > 0 ? a : b < 0 ? -b : 0;
-        hi = std::max(std::abs(a), std::abs(b));
-    };
-    for (int y = 0; y < px; y++)
+        int64_t l = a > 0 ? a : b < 0 ? -b : 0, h = std::max(std::abs(a), std::abs(b));
+        lo[v] = (l * l) << (2 * kFxBits);
+        hi[v] = (h * h) << (2 * kFxBits);
+    }
+    for (size_t s = 0; s < sq.size(); s++) {
+        int64_t d = 2 * (int64_t)s + 1 - n;
+        sq[s] = (d * d) << (2 * kFxBits);
+    }
+    for (int y = 0; y < px; y++) {
+        const int64_t* sy = &sq[y * kSub];
         for (int x = 0; x < px; x++) {
-            int64_t xl, xh, yl, yh;
-            span(x, xl, xh);
-            span(y, yl, yh);
-            int64_t lo = (xl * xl + yl * yl) << (2 * kFxBits), hi = (xh * xh + yh * yh) << (2 * kFxBits);
-            if (lo > ro || hi < ri)
+            int64_t l = lo[x] + lo[y], h = hi[x] + hi[y];
+            if (l > ro || h < ri)
                 continue;
-            if (hi <= ro && lo >= ri) {
+            if (h <= ro && l >= ri) {
                 store(out, x, y, 255);
                 continue;
             }
+            const int64_t* sx = &sq[x * kSub];
             int hit = 0;
             for (int j = 0; j < kSub; j++)
                 for (int i = 0; i < kSub; i++) {
-                    int64_t dx = 2 * ((int64_t)x * kSub + i) + 1 - n, dy = 2 * ((int64_t)y * kSub + j) + 1 - n;
-                    int64_t d = (dx * dx + dy * dy) << (2 * kFxBits);
+                    int64_t d = sx[i] + sy[j];
                     hit += d <= ro && d >= ri;
                 }
             store(out, x, y, hit * 255 / (kSub * kSub));
         }
+    }
 }
 
 void arc_coverage(int px, int stroke_px, int start_deg, int sweep_deg, Coverage& out, fx scale)
@@ -461,6 +511,8 @@ const Coverage& GlyphCache::arc(int px, int stroke_px, int start_deg, int sweep_
         return it->second;
     Coverage& cv = map_[k];
     arc_coverage(px, stroke_px, start_deg, sweep_deg, cv);
+    misses_++;
+    bytes_ += cv.rot.size();
     return cv;
 }
 
@@ -474,6 +526,8 @@ const Coverage& GlyphCache::glyph(const char* name, int px, fx scale)
         return it->second;
     Coverage& cv = map_[k];
     glyph_coverage(name, px, cv, scale);
+    misses_++;
+    bytes_ += cv.rot.size();
     return cv;
 }
 
@@ -487,7 +541,19 @@ const Coverage& GlyphCache::ring(int px, int stroke_px, fx scale)
         return it->second;
     Coverage& cv = map_[k];
     ring_coverage(px, stroke_px, cv, scale);
+    misses_++;
+    bytes_ += cv.rot.size();
     return cv;
+}
+
+bool GlyphCache::warm(const Icon& i)
+{
+    size_t m = misses_;
+    if (i.glyph)
+        glyph(i.glyph, i.px, i.scale);
+    else
+        ring(i.px, i.stroke, i.scale);
+    return misses_ != m;
 }
 
 void draw_centered(Canvas& c, const Coverage& cv, int cx, int cy, uint32_t rgb, int a)

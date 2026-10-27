@@ -575,6 +575,13 @@ void JumpGrid::draw_search(Canvas& c, int64_t now)
     draw_centered(c, glyphs_->glyph("searchHandle", g, z.s), cx, cy, kWhite, a);
 }
 
+void JumpGrid::icons(std::vector<Icon>& out)
+{
+    int g = px(tok::jumpSearchGlyph);
+    out.push_back({"searchRing", g});
+    out.push_back({"searchHandle", g});
+}
+
 void JumpGrid::draw_cell(Canvas& c, Fonts& f, int i, int64_t now)
 {
     Rect t = cell_rect(i);

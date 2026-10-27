@@ -4,8 +4,8 @@ funeOS's own code is GPL-3.0-or-later with the additional permission in [LICENSE
 its binaries contain the components below, taken from the link maps of `funeos`, `funeos-fbmsg`, `funeos-fatck`,
 `funeos-syncfs`, `funeos-fwsig`, `bluetoothd`, `bluealsad` and `umtprd`. Each release attaches the source asset named
 in the tables; `player/build.sh`, `player/audio/build.sh`, `player/bt/build.sh`, `player/mtp/build.sh`,
-`kernel/fetch.sh` and `build/lib/cacerts.sh` fetch the same files and check them by sha256. The image carries the license text of each
-component in `/usr/share/doc/funeos/licenses/`, copied from these sources.
+`build/pkg/mtd-utils.sh`, `kernel/fetch.sh` and `build/lib/cacerts.sh` fetch the same files and check them by sha256.
+The image carries the license text of each component in `/usr/share/doc/funeos/licenses/`, copied from these sources.
 
 ## funeos (`/usr/bin/funeos`)
 
@@ -27,7 +27,7 @@ component in `/usr/share/doc/funeos/licenses/`, copied from these sources.
 | stb_truetype | `6e9f34d5` | MIT or Unlicense | https://github.com/nothings/stb | `stb_truetype.h` |
 | bs2b filter (ported) | 3.1.0 | MIT | https://sourceforge.net/projects/bs2b/ | `libbs2b-3.1.0.tar.gz` |
 | libdbus | 1.16.2 | AFL-2.1 or GPL-2.0-or-later | https://dbus.freedesktop.org/ | `dbus-1.16.2.tar.xz` |
-| Mbed TLS | 3.6.7, config `player/net/funeos_net_mbedtls.h` (TempoTec V1), `player/sig/mbedtls_sig_config.h` (HiBy R1, Hidizs AP80) | Apache-2.0 or GPL-2.0-or-later, used under Apache-2.0 | https://github.com/Mbed-TLS/mbedtls | `mbedtls-3.6.7.tar.bz2` |
+| Mbed TLS | 3.6.7, config `player/net/funeos_net_mbedtls.h` (TempoTec V1, HiBy R1), `player/sig/mbedtls_sig_config.h` (Hidizs AP80) | Apache-2.0 or GPL-2.0-or-later, used under Apache-2.0 | https://github.com/Mbed-TLS/mbedtls | `mbedtls-3.6.7.tar.bz2` |
 | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | libstdc++, libgcc, libgcc_eh | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached (the exception covers the linked runtime) |
 
@@ -81,23 +81,9 @@ Each script builds one static MIPS binary set with the player toolchain from sou
 
 | Binary | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|---|
-| `wpa_supplicant` | wpa_supplicant (internal crypto) | 2.12 | BSD-3-Clause | https://w1.fi/wpa_supplicant/ | `wpa_supplicant-2.12.tar.gz` |
-| `wpa_supplicant` | libnl (`libnl-3`, `libnl-genl-3`) | 3.12.0 | LGPL-2.1-or-later | https://github.com/thom311/libnl | `libnl-3.12.0.tar.gz` |
-| `flash_erase`, `nandwrite`, `nanddump`, `ubiattach`, `ubimkvol`, `ubidetach` | mtd-utils | 2.3.1 | GPL-2.0-or-later | https://git.infradead.org/mtd-utils.git | `mtd-utils-2.3.1.tar.bz2` |
-| `brcm_patchram_plus` | brcm_patchram_plus | AsteroidOS `8b4a2d841b15ab312a99cccbe465f9c4fc3af5f4` | Apache-2.0 (`src/main.c` header: Copyright (C) 2009-2011 Broadcom Corporation, Licensed under the Apache License, Version 2.0) | https://github.com/AsteroidOS/brcm-patchram-plus | `brcm_patchram_plus-8b4a2d84.c` (`src/main.c`), `brcm_patchram_plus-8b4a2d84.c.COPYING` |
+| `flash_erase`, `nandwrite`, `nanddump`, `ubiattach`, `ubimkvol`, `ubidetach` | mtd-utils | 2.3.1 | GPL-2.0-or-later | https://git.infradead.org/mtd-utils.git | `mtd-utils-2.3.1.tar.bz2` (built by `build/pkg/mtd-utils.sh` with `build/pkg/pkg.sh` and `player/objects.sh`) |
 | all | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | all | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
-
-`wpa_supplicant` links libnl statically. The release attaches the libnl and wpa_supplicant sources;
-`build/pkg/libnl.sh` and `build/pkg/wpa_supplicant.sh` rebuild both and relink it.
-
-## funeos-fblogo (`/usr/bin/funeos-fblogo`, TempoTec V1 and HiBy R1)
-
-| Component | Version | License | Upstream | Source asset |
-|---|---|---|---|---|
-| libjpeg-turbo | 2.1.5.1 | IJG and BSD-3-Clause | https://github.com/libjpeg-turbo/libjpeg-turbo | `libjpeg-turbo-2.1.5.1.tar.gz` |
-| musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
-| libstdc++, libgcc, libgcc_eh | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
 ## TempoTec V1 Kernel (`v1.upt`)
 
@@ -130,7 +116,7 @@ each release with a V1 kernel attaches them. `kernel/COPYING` is the kernel's GP
 | `/etc/funeos-bt/main.conf.in` | BlueZ 5.87 `src/main.conf` | GPL-2.0-or-later |
 | `/etc/funeos-bt/system.d/org.bluealsa.conf` | bluez-alsa 5.0.0 `src/bluealsa.conf.in` | MIT |
 
-## CA Certificates (TempoTec V1)
+## CA Certificates (TempoTec V1 and HiBy R1)
 
 | Data | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
@@ -202,7 +188,8 @@ License texts in `/usr/share/doc/funeos/licenses/`:
 | `libldac-dec.txt`, `libldac-dec-notice.txt` | external_libldac `LICENSE` (Apache-2.0), `NOTICE` |
 | `umtprd.txt` | uMTP-Responder `LICENSE` (GPL-3.0) |
 | `mbedtls.txt` | Mbed TLS `LICENSE` (Apache-2.0) |
-| `ca-certificates.txt` | the MPL-2.0 text (https://www.mozilla.org/media/MPL/2.0/index.txt, V1) |
+| `mtd-utils.txt` | mtd-utils `COPYING` (GPL-2.0) |
+| `ca-certificates.txt` | the MPL-2.0 text (https://www.mozilla.org/media/MPL/2.0/index.txt, V1 and R1) |
 
 ## Patents
 

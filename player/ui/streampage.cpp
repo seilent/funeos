@@ -76,6 +76,7 @@ void StreamPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     if (!fly) {
         c.set_clip(content_rect());
         draw_content(c, now, hide_focus);
+        paint_thumb(c, now);
         drawn_off_ = list_.offset();
     }
     c.set_clip(kScreen);

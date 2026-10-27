@@ -374,6 +374,7 @@ void BtPage::switch_pivot(int p, int64_t now)
     if (!scratch_.px) {
         pivot_ = p;
         chrome_.set_active(p);
+        fade_.show(now);
         dirty_ = true;
         return;
     }
@@ -386,8 +387,10 @@ void BtPage::switch_pivot(int p, int64_t now)
     draw_content(sc, now, false);
     fonts_.begin_frame(kGlyphCap);
     from_pivot_ = pivot_;
+    from_thumb_ = thumb(now);
     int dir = p > pivot_ ? 1 : -1;
     pivot_ = p;
+    fade_.show(now);
     if (p == Headphones) {
         list_.set_focus(0, 0, now, false);
         list_.scroll().set(0);
@@ -671,6 +674,17 @@ void BtPage::draw_motion(Canvas& c, int64_t now)
     c.set_clip(keep);
 }
 
+Thumb BtPage::thumb(int64_t now)
+{
+    const ListView* l = pivot_ == Phone        ? &phones_list_
+                        : pivot_ == Headphones ? &list_
+                        : pivot_ == Eq         ? &eq_.list()
+                                               : nullptr;
+    Thumb t = l ? thumb_of(*l) : Thumb{};
+    fade_.track(t.on(), l && l->moving(), now);
+    return motion_.thumb(from_thumb_, t.faded(fade_.at(now)), now);
+}
+
 void BtPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
 {
     retry_ = false;
@@ -687,6 +701,8 @@ void BtPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
             draw_motion(c, now);
         else
             draw_content(c, now, hide_focus);
+        thumb_ = thumb(now);
+        draw_thumb(c, thumb_);
         c.set_clip(kScreen);
         drawn_off_ = list_offset();
     }
@@ -764,15 +780,19 @@ Rect BtPage::update(Canvas& c, int64_t now)
         render(c, now, 0, false);
         return kScreen;
     }
-    if (!animating(now) && !animating(drawn_at_))
+    bool content = animating(now) || animating(drawn_at_);
+    Thumb t = thumb(now);
+    if (!content && t == thumb_)
         return {};
     retry_ = false;
-    Rect area = content_rect();
+    Rect area = content ? content_rect() : thumb_column(t, thumb_).intersect(content_rect());
     Rect keep = c.clip();
     c.set_clip(area);
     c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
     draw_content(c, now, false);
+    draw_thumb(c, t);
     c.set_clip(keep);
+    thumb_ = t;
     drawn_at_ = now;
     drawn_off_ = list_offset();
     dirty_ = retry_;

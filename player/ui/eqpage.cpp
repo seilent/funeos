@@ -66,6 +66,7 @@ void EqPage::switch_pivot(int p, int64_t now)
     if (!scratch_.px) {
         pivot_ = p;
         chrome().set_active(p);
+        fade_.show(now);
         dirty_ = true;
         return;
     }
@@ -78,8 +79,10 @@ void EqPage::switch_pivot(int p, int64_t now)
     eq_pane().draw_content(sc, now, false);
     fonts_.begin_frame(kGlyphCap);
     from_pivot_ = pivot_;
+    from_thumb_ = thumb(now);
     int dir = p > pivot_ ? 1 : -1;
     pivot_ = p;
+    fade_.show(now);
     chrome().switch_to(p, now);
     motion_.begin(now, dir);
     dirty_ = true;
@@ -114,6 +117,14 @@ void EqPage::draw_motion(Canvas& c, int64_t now)
     c.set_clip(keep);
 }
 
+Thumb EqPage::thumb(int64_t now)
+{
+    const ListView& l = pane();
+    Thumb t = thumb_of(l);
+    fade_.track(t.on(), l.moving(), now);
+    return motion_.thumb(from_thumb_, t.faded(fade_.at(now)), now);
+}
+
 void EqPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
 {
     retry_ = false;
@@ -130,6 +141,8 @@ void EqPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
             draw_motion(c, now);
         else if (!eq_pane().draw_content(c, now, hide_focus))
             retry_ = true;
+        thumb_ = thumb(now);
+        draw_thumb(c, thumb_);
         c.set_clip(kScreen);
         drawn_off_ = pane().offset();
     }
@@ -153,16 +166,20 @@ Rect EqPage::update(Canvas& c, int64_t now)
         return kScreen;
     }
     ListView& l = pane();
-    if (!animating(now) && !animating(drawn_at_) && l.offset() == drawn_off_)
+    bool content = animating(now) || animating(drawn_at_) || l.offset() != drawn_off_;
+    Thumb t = thumb(now);
+    if (!content && t == thumb_)
         return {};
     retry_ = false;
-    Rect area = content_rect();
+    Rect area = content ? content_rect() : thumb_column(t, thumb_).intersect(content_rect());
     Rect keep = c.clip();
     c.set_clip(area);
     c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
     if (!eq_pane().draw_content(c, now, false))
         retry_ = true;
+    draw_thumb(c, t);
     c.set_clip(keep);
+    thumb_ = t;
     drawn_at_ = now;
     drawn_off_ = l.offset();
     return area;

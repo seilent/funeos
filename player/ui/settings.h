@@ -218,6 +218,8 @@ public:
     const std::string& title_of(Key k) const;
     const std::string& value_of(Key k) const;
     pos64 offset() const { return scroll_.pos(); }
+    ThumbFade& thumb_fade() { return fade_; }
+    const ThumbFade& thumb_fade() const { return fade_; }
 
 private:
     struct SRow {
@@ -260,6 +262,7 @@ private:
     fx focus_mix(int row, int64_t now) const;
     fx swap_alpha(Key k, int64_t now) const;
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
+    Thumb thumb(int64_t now);
     bool draw_row(Canvas& c, int i, int top, int64_t now);
     std::string clock_value(Key k) const;
     BtCodec active_codec() const
@@ -306,6 +309,8 @@ private:
     bool dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
+    Thumb thumb_, from_thumb_;
+    ThumbFade fade_;
 };
 
 }

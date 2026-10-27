@@ -168,28 +168,35 @@ bool PivotMotion::active(int64_t now) const
 
 bool PivotMotion::entering(int64_t now) const { return active(now) && now - at_ >= (tok::motion_pivotOut >> kFxBits); }
 
-void PivotMotion::compose(const Surface& layer, Canvas& c, Rect area, pos64 top, fx pitch, pos64 off, int first, int last,
-                          int64_t now) const
+fx PivotMotion::alpha(int64_t now, int row) const
 {
     int out = tok::motion_pivotOut >> kFxBits, rows = tok::motion_pivotRows >> kFxBits;
     int stagger = tok::motion_pivotRowStagger >> kFxBits, cap = tok::motion_pivotRowCap >> kFxBits;
     int64_t e = now - at_;
+    if (e < out)
+        return kOne - curve(Curve::Strip, (fx)(e * kOne / out));
+    int64_t k = e - out - (int64_t)std::min(row, cap) * stagger;
+    return k <= 0 ? 0 : k >= rows ? kOne : curve(Curve::Strip, (fx)(k * kOne / rows));
+}
+
+Thumb PivotMotion::thumb(const Thumb& out, const Thumb& in, int64_t now) const
+{
+    if (!active(now))
+        return in;
+    return (entering(now) ? in : out).faded(alpha(now, 0));
+}
+
+void PivotMotion::compose(const Surface& layer, Canvas& c, Rect area, pos64 top, fx pitch, pos64 off, int first, int last,
+                          int64_t now) const
+{
+    int dir = now - at_ < (tok::motion_pivotOut >> kFxBits) ? -dir_ : dir_;
     Rect clip = area.intersect(c.clip());
     for (int r = first; r <= last; r++) {
         pos64 y = top + (pos64)r * pitch - off;
         int y0 = (int)((((y * tok::u) >> kFxBits) + kHalf) >> kFxBits);
         int y1 = (int)(((((y + pitch) * tok::u) >> kFxBits) + kHalf) >> kFxBits);
-        fx p;
-        int dx;
-        if (e < out) {
-            p = curve(Curve::Strip, (fx)(e * kOne / out));
-            dx = -dir_ * fx_round(to_px(fx_mul(tok::motion_pivotShift, p)));
-            p = kOne - p;
-        } else {
-            int64_t k = e - out - (int64_t)std::min(r - first, cap) * stagger;
-            p = k <= 0 ? 0 : k >= rows ? kOne : curve(Curve::Strip, (fx)(k * kOne / rows));
-            dx = dir_ * fx_round(to_px(fx_mul(tok::motion_pivotShift, kOne - p)));
-        }
+        fx p = alpha(now, r - first);
+        int dx = dir * fx_round(to_px(fx_mul(tok::motion_pivotShift, kOne - p)));
         blend_band(layer, c.surface(), Rect{0, y0, kPortraitW, y1}.intersect(clip), dx, alpha256(p));
     }
 }

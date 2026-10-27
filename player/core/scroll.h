@@ -30,6 +30,7 @@ class Scroll {
 public:
     void set_limit(pos64 limit);
     pos64 limit() const { return limit_; }
+    pos64 base() const { return base_; }
     pos64 pos() const { return pos_; }
     void set(pos64 p);
     void fit(pos64 limit, pos64 lo, pos64 hi);

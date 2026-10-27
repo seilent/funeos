@@ -14,6 +14,7 @@
 #include "btstate.h"
 #include "favorites.h"
 #include "player.h"
+#include "scrollbar.h"
 #include "size.h"
 #include "tiles.h"
 
@@ -62,7 +63,7 @@ public:
     {
         for (Press& p : press_)
             p.drop();
-        touch_down_ = false;
+        touch_down_ = plain_down_ = plain_drag_ = plain_caught_ = false;
         seek_dirty_ = seek_dirty_ || seeking_;
         seeking_ = false;
     }
@@ -108,6 +109,8 @@ public:
     void lyrics_retimed();
     Scroll& plain_scroll() { return plain_scroll_; }
     pos64 plain_offset() const { return plain_scroll_.pos(); }
+    ThumbFade& thumb_fade() { return plain_fade_; }
+    const ThumbFade& thumb_fade() const { return plain_fade_; }
     int wraps() const { return wraps_; }
     int lyric_shown() const { return lyrics_shown() ? line_shown_ : kNoLyrics; }
     const std::string& lyric_text() const;
@@ -265,6 +268,8 @@ private:
     Scroll plain_scroll_;
     Velocity plain_vel_;
     bool plain_down_ = false, plain_drag_ = false, plain_caught_ = false;
+    Thumb plain_bar_, plain_thumb_;
+    ThumbFade plain_fade_;
     std::vector<std::string> plain_lines_;
     uint32_t plain_track_ = kNone;
     const SizeTable* plain_size_ = nullptr;

@@ -142,15 +142,18 @@ Rect DetailPage::update(Canvas& c, int64_t now)
         render(c, now, 0, false);
         return kScreen;
     }
+    Thumb t = thumb(now);
     Rect area{};
-    if (content) {
+    if (content || t != thumb_) {
         retry_ = false;
-        area = content_rect();
+        area = content ? content_rect() : thumb_column(t, thumb_).intersect(content_rect());
         Rect keep = c.clip();
         c.set_clip(area);
         c.fill(area, tok::color_bg);
         draw_content(c, now, false);
+        draw_thumb(c, t);
         c.set_clip(keep);
+        thumb_ = t;
         drawn_at_ = now;
         drawn_off_ = p.offset();
     }
@@ -302,6 +305,7 @@ void ArtistPage::switch_pivot(int p, int64_t now)
         return;
     if (!scratch_.px) {
         set_pivot(p);
+        fade_.show(now);
         return;
     }
     land();
@@ -314,8 +318,10 @@ void ArtistPage::switch_pivot(int p, int64_t now)
     draw_content(sc, now, false);
     fonts_.begin_frame(kGlyphCap);
     from_pivot_ = pivot_;
+    from_thumb_ = thumb(now);
     int dir = p > pivot_ ? 1 : -1;
     pivot_ = p;
+    fade_.show(now);
     chrome_.switch_to(p, now);
     motion_.begin(now, dir);
     if (pane().model()->count() == 0)
@@ -380,12 +386,12 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
               focused);
     const LibAlbum& a = snap_->album(album);
     TextStyle ts = role::detailTitle.style();
-    int tx = px(tok::detailTextX);
-    std::vector<std::string> lines = wrap_lines(fonts_, ts, snap_->str(a.title), (kPortraitW - tx) * 64,
+    int tx = px(tok::detailTextX), right = px(tok::canvasW - tok::hubEdge);
+    std::vector<std::string> lines = wrap_lines(fonts_, ts, snap_->str(a.title), (right - tx) * 64,
                                                 (size_t)(tok::detailTitleLines >> kFxBits));
     fx al = on_rings_ ? tok::alpha_high : pane().row_alpha(row, now, tok::alpha_full, tok::alpha_high);
     bool lit = lit_.album(album);
-    Rect clip{tx, top, kPortraitW, top + px(tok::detailRow)};
+    Rect clip{tx, top, right, top + px(tok::detailRow)};
     for (size_t i = 0; i < lines.size(); i++)
         if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, top + px(tok::detailTitleDrop + (fx)i * tok::detailTitlePitch),
                           lit ? 256 : alpha256(al), clip, {}, lit ? accent() : kWhite))
@@ -394,7 +400,7 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
         int n = std::max<int>(1, (int)lines.size());
         int base = top + px(tok::detailTitleDrop + (n - 1) * tok::detailTitlePitch + tok::detailSubPitch);
         if (!draw_clipped(c, fonts_, role::detailSub.style(), std::to_string(a.year), tx * 64, base, alpha256(role::detailSub.alpha),
-                          {tx, top, px(tok::canvasW - tok::hubEdge), top + px(tok::detailRow)}))
+                          {tx, top, right, top + px(tok::detailRow)}))
             retry_ = true;
     }
 }
@@ -450,6 +456,7 @@ void ArtistPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
             draw_motion(c, now);
         else
             draw_content(c, now, hide_focus);
+        paint_thumb(c, now);
         c.set_clip(kScreen);
         drawn_off_ = pane().offset();
     }
@@ -841,6 +848,7 @@ void AlbumPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
                      volume_drawn_))
         retry_ = true;
     draw_content(c, now, hide_focus);
+    paint_thumb(c, now);
     c.set_clip(kScreen);
     drawn_off_ = list_.offset();
     drawn_at_ = now;
@@ -1074,6 +1082,7 @@ void QueuePage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     if (!fly) {
         c.set_clip(content_rect());
         draw_content(c, now, hide_focus);
+        paint_thumb(c, now);
         c.set_clip(kScreen);
         drawn_off_ = list_.offset();
     }

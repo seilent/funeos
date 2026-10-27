@@ -8,6 +8,7 @@
 #include "accent.h"
 #include "detail.h"
 #include "rows.h"
+#include "scrollbar.h"
 #include "size.h"
 
 namespace fd {
@@ -87,6 +88,8 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     list_.set_focus(lead_, 0, now, false);
     first_ = 0;
     shown_ = (int)items.size();
+    fade_ = ThumbFade{};
+    held_ = false;
 }
 
 void Menu::value(int focus, int mark, bool wrap, int64_t now)
@@ -108,6 +111,7 @@ void Menu::cells(std::vector<std::string> values, std::vector<bool> mixed, int e
 Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
 {
     TextStyle ts = role::dialogTitle.style(), is = sz().dialogItem.style(), ms = is, vs = sz().settingsValue.style();
+    Rect keep = c.clip();
     ms.tcase = Case::Mixed;
     if (mixed_title_)
         ts.tcase = Case::Mixed;
@@ -174,13 +178,13 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
     if (form_ == Sheet) {
         panel_h_ = edge + title_h + rows_h + edge;
         int y0 = bottom_px_ - panel_h_;
-        c.set_clip(kScreen);
+        c.set_clip(keep);
         c.fill({0, y0, kPortraitW, bottom_px_}, tok::color_bgElevated);
         title_base = y0 + edge + f.ascent(ts.px);
         top = y0 + edge + title_h;
         bounds = {0, y0, kPortraitW, bottom_px_};
     } else {
-        c.set_clip(kScreen);
+        c.set_clip(keep);
         c.ground(kScreen, tok::color_black);
         title_base = px(tok::pivotBaseline);
         top = px(tok::contentTop);
@@ -216,12 +220,12 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
             clip_x = (vx[(size_t)i] >> 6) - px(tok::gutter);
         }
         if (line || cells_)
-            c.set_clip({0, rt, clip_x, rt + rh});
+            c.set_clip(Rect{0, rt, clip_x, rt + rh}.intersect(keep));
         int si = i - lead_;
         uint32_t ink = i == mark_ ? accent() : kWhite;
         if (si >= 0 && (size_t)si < swatches_.size()) {
             int side = s.px, sx = px(tok::edge), sy = rt + (pitch - side) / 2;
-            c.set_clip(kScreen);
+            c.set_clip(keep);
             c.fill({sx, sy, sx + side, sy + side}, swatches_[(size_t)si]);
         } else if (cut[(size_t)i]) {
             const std::string& t = model_.items[(size_t)i];
@@ -232,16 +236,32 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
         } else {
             f.draw(c, s, model_.items[i].c_str(), to64(tok::edge), base, ink, alpha256(a));
         }
-        c.set_clip(kScreen);
+        c.set_clip(keep);
         rt += rh;
     }
     if (n > 0 && !read_only_) {
         int by = top + (pin_h - pin_ * pitch) + px64(list_.bar_top(now)) - (first_ - pin_) * pitch;
         int bx = px(tok::edge - tok::focus_barOffset);
-        c.set_clip({0, top + pin_h, kPortraitW, top + rows_h});
+        c.set_clip(Rect{0, top + pin_h, kPortraitW, top + rows_h}.intersect(keep));
         c.fill({bx, by, bx + px(tok::focus_barWidth), by + pitch}, kWhite);
-        c.set_clip(kScreen);
+        c.set_clip(keep);
     }
+    bar_ = {};
+    if (form_ == Sheet && max_first_ > pin_) {
+        int64_t total = 0, above = 0, most = 0;
+        for (int i = pin_; i < n; i++) {
+            total += h[(size_t)i];
+            above += i < first_ ? h[(size_t)i] : 0;
+            most += i < max_first_ ? h[(size_t)i] : 0;
+        }
+        bar_ = thumb_of(top + pin_h, bottom_px_, total - most, total, above);
+    }
+    fade_.track(bar_.on(), first_ != drawn_first_ || held_, now);
+    if (!held_)
+        fade_.release(now);
+    drawn_first_ = first_;
+    thumb_ = bar_.faded(fade_.at(now));
+    draw_thumb(c, thumb_);
     drawn_at_ = now;
     return bounds;
 }
@@ -305,6 +325,7 @@ void JumpGrid::open(const bool avail[kSectionCount], int section)
             }
     scroll_.set_limit(limit_of());
     scroll_.set(offset_for(focus_, 0));
+    fade_ = ThumbFade{};
 }
 
 pos64 JumpGrid::limit_of() const
@@ -497,7 +518,6 @@ fx JumpGrid::cell_y(int slot) const { return (fx)(row_top(slot) - scroll_.pos())
 
 Rect JumpGrid::render(Canvas& c, Fonts& f, int64_t now)
 {
-    c.set_clip(kScreen);
     c.ground(kScreen, tok::color_bg);
     Rect e = cell_rect(kExit);
     if (e.y1 > 0) {
@@ -516,6 +536,11 @@ Rect JumpGrid::render(Canvas& c, Fonts& f, int64_t now)
         if (t.y1 > 0 && t.y0 < kPortraitH)
             draw_cell(c, f, i, now);
     }
+    pos64 base = scroll_.base();
+    bar_ = thumb_of(px(tok::edge), px(bottom_ - tok::edge), bottom_, base + bottom_, std::min(scroll_.pos(), base));
+    fade_.track(bar_.on(), scroll_.moving() || drag_, now);
+    thumb_ = bar_.faded(fade_.at(now));
+    draw_thumb(c, thumb_);
     return kScreen;
 }
 

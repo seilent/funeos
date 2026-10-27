@@ -458,6 +458,7 @@ void SettingsPage::show_pivot(int p, int64_t now)
     bar_start_ = now - 1000000;
     alpha_in_.set(kOne);
     alpha_out_.set(0);
+    fade_.show(now);
     dirty_ = true;
 }
 
@@ -497,6 +498,7 @@ void SettingsPage::switch_pivot(int p, int64_t now)
     fonts_.begin_frame(kGlyphCap);
     from_off_ = scroll_.pos();
     from_rows_ = (int)rows_.size();
+    from_thumb_ = thumb(now);
     int dir = p > pivot_ ? 1 : -1;
     show_pivot(p, now);
     chrome_.switch_to(p, now);
@@ -1579,6 +1581,13 @@ void SettingsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     }
 }
 
+Thumb SettingsPage::thumb(int64_t now)
+{
+    Thumb t = thumb_of(scroll_, tok::contentTop, content_bottom());
+    fade_.track(t.on(), scroll_.moving() || drag_, now);
+    return motion_.thumb(from_thumb_, t.faded(fade_.at(now)), now);
+}
+
 void SettingsPage::draw_motion(Canvas& c, int64_t now)
 {
     Rect area = content_rect();
@@ -1622,6 +1631,8 @@ void SettingsPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
             draw_motion(c, now);
         else
             draw_content(c, now, hide_focus);
+        thumb_ = thumb(now);
+        draw_thumb(c, thumb_);
         drawn_off_ = scroll_.pos();
     }
     c.set_clip(kScreen);
@@ -1635,14 +1646,18 @@ Rect SettingsPage::update(Canvas& c, int64_t now)
         render(c, now, 0, false);
         return kScreen;
     }
-    if (!animating(now) && !animating(drawn_at_) && scroll_.pos() == drawn_off_)
+    bool content = animating(now) || animating(drawn_at_) || scroll_.pos() != drawn_off_;
+    Thumb t = thumb(now);
+    if (!content && t == thumb_)
         return {};
     retry_ = false;
-    Rect area = content_rect();
+    Rect area = content ? content_rect() : thumb_column(t, thumb_).intersect(content_rect());
     Rect keep = c.clip();
     c.set_clip(area);
     draw_content(c, now, false);
+    draw_thumb(c, t);
     c.set_clip(keep);
+    thumb_ = t;
     drawn_at_ = now;
     drawn_off_ = scroll_.pos();
     return area;

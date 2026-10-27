@@ -984,6 +984,7 @@ void Hub::switch_pivot(int p, int64_t now)
         return;
     if (!scratch_.px) {
         set_pivot(p);
+        fade_.show(now);
         return;
     }
     land();
@@ -995,8 +996,10 @@ void Hub::switch_pivot(int p, int64_t now)
     draw_content(sc, now, false);
     fonts_.begin_frame(kGlyphCap);
     from_pivot_ = pivot_;
+    from_thumb_ = thumb(now);
     int dir = p > pivot_ ? 1 : -1;
     pivot_ = p;
+    fade_.show(now);
     chrome_.switch_to(p, now);
     motion_.begin(now, dir);
     dirty_ = true;
@@ -1037,6 +1040,14 @@ void Hub::draw_motion(Canvas& c, int64_t now)
     c.set_clip(keep);
 }
 
+Thumb Hub::thumb(int64_t now)
+{
+    const ListView& pane = panes_[pivot_];
+    Thumb t = (!status_.empty() && set_ != HubSet::Search) || scan_shown() ? Thumb{} : thumb_of(pane);
+    fade_.track(t.on(), pane.moving(), now);
+    return motion_.thumb(from_thumb_, t.faded(fade_.at(now)), now);
+}
+
 void Hub::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
 {
     retry_ = false;
@@ -1052,6 +1063,8 @@ void Hub::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
             draw_motion(c, now);
         else
             draw_content(c, now, hide_focus);
+        thumb_ = thumb(now);
+        draw_thumb(c, thumb_);
         drawn_off_ = panes_[pivot_].offset();
     }
     drawn_at_ = now;
@@ -1067,13 +1080,21 @@ Rect Hub::update(Canvas& c, int64_t now)
         render(c, now, 0, false);
         return kScreen;
     }
-    if (!content)
+    Thumb t = thumb(now);
+    if (!content && t == thumb_)
         return {};
+    Rect area = content ? Rect{0, px(tok::contentTop) - px(tok::focus_border), kPortraitW, px(content_bottom())}
+                        : thumb_column(t, thumb_);
     retry_ = false;
+    Rect keep = c.clip();
+    c.set_clip(area.intersect(keep));
     draw_content(c, now, false);
+    draw_thumb(c, t);
+    c.set_clip(keep);
+    thumb_ = t;
     drawn_at_ = now;
     drawn_off_ = pane.offset();
-    return {0, px(tok::contentTop) - px(tok::focus_border), kPortraitW, px(content_bottom())};
+    return area;
 }
 
 bool Hub::step(int64_t now)

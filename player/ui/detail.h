@@ -107,10 +107,23 @@ public:
     virtual void key_down(int64_t now) { pane().key_down(now); }
     virtual void key_up(int64_t now) { pane().key_up(now); }
     virtual void reset_presses() { pane().reset_presses(); }
+    ThumbFade& thumb_fade() { return fade_; }
+    const ThumbFade& thumb_fade() const { return fade_; }
 
 protected:
     virtual void draw_content(Canvas& c, int64_t now, bool hide_focus) = 0;
     virtual Rect content_rect() const = 0;
+    virtual Thumb thumb(int64_t now)
+    {
+        Thumb t = status_.empty() ? thumb_of(pane()) : Thumb{};
+        fade_.track(t.on(), pane().moving(), now);
+        return t.faded(fade_.at(now));
+    }
+    void paint_thumb(Canvas& c, int64_t now)
+    {
+        thumb_ = thumb(now);
+        draw_thumb(c, thumb_);
+    }
     virtual Rect draw_press(Canvas& c, int64_t now)
     {
         (void)c;
@@ -131,6 +144,8 @@ protected:
     bool ready_ = false, dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
+    Thumb thumb_, from_thumb_;
+    ThumbFade fade_;
     bool touch_list_ = false, touch_down_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
     uint32_t target_ = kNone;
@@ -207,6 +222,7 @@ protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
     Rect content_rect() const override;
     Rect draw_press(Canvas& c, int64_t now) override;
+    Thumb thumb(int64_t now) override { return motion_.thumb(from_thumb_, DetailPage::thumb(now), now); }
 
 private:
     void load(uint32_t artist);

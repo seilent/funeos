@@ -92,10 +92,12 @@ public:
     pos64 offset() const { return scroll_.pos(); }
     pos64 lift() const { return lift_at(scroll_.pos()); }
     Scroll& scroll() { return scroll_; }
+    const Scroll& scroll() const { return scroll_; }
 
     fx pitch() const { return pitch_; }
     fx top() const { return top_; }
     fx bottom() const { return bottom_; }
+    fx collapse() const { return collapse_; }
     int first_visible() const;
     int last_visible() const;
     pos64 bar_top(int64_t now) const;

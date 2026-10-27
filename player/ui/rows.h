@@ -10,6 +10,7 @@
 #include "../gfx/glyph.h"
 #include "list.h"
 #include "roles.h"
+#include "scrollbar.h"
 
 namespace fd {
 
@@ -61,6 +62,8 @@ public:
     }
     bool needs_in(int64_t now) const { return entering(now) && !in_ready_; }
     void set_in_ready() { in_ready_ = true; }
+    fx alpha(int64_t now, int row) const;
+    Thumb thumb(const Thumb& out, const Thumb& in, int64_t now) const;
     void compose(const Surface& layer, Canvas& c, Rect area, pos64 top, fx pitch, pos64 off, int first, int last,
                  int64_t now) const;
 

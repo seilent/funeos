@@ -10,6 +10,7 @@
 #include "accent.h"
 #include "detail.h"
 #include "roles.h"
+#include "scrollbar.h"
 
 namespace fd {
 
@@ -610,6 +611,10 @@ void NowPlaying::draw_plain(Canvas& c, int dx, fx fade, int64_t now)
         if (!plain_lines_[i].empty())
             draw_text(c, st, plain_lines_[i], x64, px((fx)slot + half), a, clip);
     }
+    plain_bar_ = thumb_of(plain_scroll_, top, bottom);
+    plain_fade_.track(plain_bar_.on(), plain_scroll_.moving() || plain_drag_, now);
+    plain_thumb_ = plain_bar_.faded(fx_mul(fade, plain_fade_.at(now)));
+    draw_thumb(c, plain_thumb_);
 }
 
 NowPlaying::Backdrop NowPlaying::backdrop(int64_t now) const
@@ -806,6 +811,8 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     Look l = look(now);
     dirty_ = false;
     seek_dirty_ = false;
+    if (!plain_shown())
+        plain_fade_.track(false, false, now);
     c.set_clip(kScreen);
     if (backdrop)
         draw_backdrop(c, now, kScreen);
@@ -911,6 +918,18 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
     if (stale(now)) {
         render(c, now, false);
         return kScreen;
+    }
+    bool plain = plain_shown();
+    plain_fade_.track(plain && plain_bar_.on(), plain && (plain_scroll_.moving() || plain_drag_), now);
+    Thumb t = plain_bar_.faded(plain_fade_.at(now));
+    if (plain && t != plain_thumb_) {
+        Rect r = t.r.unite(plain_thumb_.r);
+        c.set_clip(r);
+        paint_backdrop(c, bd_drawn_, r);
+        draw_thumb(c, t);
+        c.set_clip(kScreen);
+        plain_thumb_ = t;
+        return r;
     }
     if (lyrics_shown() || (!seek_dirty_ && (!ticking() || now < next_tick_)))
         return {};

@@ -169,6 +169,8 @@ public:
     ListView& pane() { return panes_[pivot_]; }
     const SectionModel* model() const { return models_[pivot_].get(); }
     const Playing& lit() const { return lit_; }
+    ThumbFade& thumb_fade() { return fade_; }
+    const ThumbFade& thumb_fade() const { return fade_; }
 
     void sections(bool avail[kSectionCount]) const;
     int focus_section() const;
@@ -179,6 +181,7 @@ public:
 private:
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
     void draw_motion(Canvas& c, int64_t now);
+    Thumb thumb(int64_t now);
     void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now);
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip,
                    const Zoom& z = {}, uint32_t color = kWhite);
@@ -224,6 +227,8 @@ private:
     int64_t scan_at_ = -1000000;
     Surface scratch_;
     int from_pivot_ = 0;
+    Thumb thumb_, from_thumb_;
+    ThumbFade fade_;
     bool dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;

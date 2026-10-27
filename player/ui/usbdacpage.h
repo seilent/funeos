@@ -72,6 +72,8 @@ public:
     const std::string& state() const { return state_; }
     EqPane& eq_pane() { return eq_; }
     const EqPane& eq_pane() const { return eq_; }
+    ThumbFade& thumb_fade() { return fade_; }
+    const ThumbFade& thumb_fade() const { return fade_; }
 
 private:
     struct Swap {
@@ -91,6 +93,7 @@ private:
     void draw_host(Canvas& c, int64_t now, bool hide_focus);
     void draw_settings(Canvas& c, int64_t now, bool hide_focus);
     void draw_motion(Canvas& c, int64_t now);
+    Thumb thumb(int64_t now);
     pos64 list_offset() const { return pivot_ == Eq ? eq_.list().offset() : 0; }
     Rect content_rect() const;
 
@@ -113,6 +116,8 @@ private:
     bool dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
+    Thumb thumb_, from_thumb_;
+    ThumbFade fade_;
     bool touch_down_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
 };

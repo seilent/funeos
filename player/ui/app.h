@@ -248,6 +248,7 @@ public:
     const Press& home_press() const { return home_press_; }
     const PressSlots& home_items() const { return home_items_; }
     const JumpGrid& jump() const { return jump_; }
+    const Menu& menu() const { return menu_; }
     const Quickplay& quickplay() const { return qp_; }
     const char* home_sub(const char* name) const;
     Surface page_layer() { return layer_[0].surface(); }
@@ -327,6 +328,7 @@ public:
     void shot_full_redraw()
     {
         menu_stale_ = peek_stale_ = true;
+        over_dirty_ = over_dirty_ || over_ != Over::None;
         full_redraw();
     }
     bool shot_pan_layers(bool front, int64_t now) { return pan_layers(front, now); }
@@ -576,6 +578,11 @@ private:
     void render_page(PageId id, Canvas& c, int64_t now, fx fly, bool hide_focus);
     Rect update_page(PageId id, Canvas& c, int64_t now);
     bool page_animating(PageId id, int64_t now) const;
+    const ThumbFade* page_fade(PageId id) const;
+    void release_thumbs(int64_t now);
+    void show_page_thumb(int64_t now);
+    ThumbFade* page_fade(PageId id) { return const_cast<ThumbFade*>(static_cast<const App*>(this)->page_fade(id)); }
+    ThumbFade* top_fade() { return stack_.empty() ? nullptr : page_fade(top()); }
     void push_page(PageId id, int64_t now);
     void pop_page(int64_t now);
     enum class Turn { In80, In50, Out50, Out80 };
@@ -945,6 +952,11 @@ private:
         return ((over_ == Over::Sheet || over_ == Over::Dialog) && menu_.animating(now)) ||
                (over_ == Over::Jump && (jump_.animating(now) || jump_.moving()));
     }
+    bool over_thumb_fading(int64_t now) const
+    {
+        return (over_ == Over::Sheet && menu_.thumb_fade().fading(now)) ||
+               (over_ == Over::Jump && jump_.thumb_fade().fading(now));
+    }
     bool slot_free() const { return over_ == Over::None || (over_ == Over::Keyboard && !over_moving_); }
     void keyboard_act(Keyboard::Act a, int64_t now);
     void wifi_act(WifiPage::Act a, int64_t now);
@@ -1101,6 +1113,7 @@ private:
     int64_t adj_lp_at_ = -1;
     bool adj_down_ = false;
     bool over_closing_ = false, over_moving_ = false, over_dirty_ = false, layer_stale_ = false, over_nav_ = false;
+    Over over_drawn_ = Over::None;
     bool drag_top_ = false, drag_scrolled_ = false;
     fx drag_y_min_ = 0;
     int64_t over_start_ = 0;

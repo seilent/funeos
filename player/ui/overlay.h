@@ -7,6 +7,7 @@
 #include "../gfx/glyph.h"
 #include "../lib/section.h"
 #include "list.h"
+#include "scrollbar.h"
 
 namespace fd {
 
@@ -50,10 +51,15 @@ public:
     int panel_h() const { return panel_h_; }
     int first() const { return first_; }
     bool at_top() const { return first_ <= pin_; }
+    void set_held(bool h) { held_ = h; }
     bool scroll_to(int first, int64_t now);
     int hit(fx y) const;
     bool title_hit(fx x, fx y) const;
     bool animating(int64_t now) const { return list_.animating(now) || list_.animating(drawn_at_); }
+    bool thumb_stale(int64_t now) const { return fade_.fading(now) || bar_.faded(fade_.at(now)) != thumb_; }
+    Rect thumb_rect() const { return bar_.r.unite(thumb_.r); }
+    ThumbFade& thumb_fade() { return fade_; }
+    const ThumbFade& thumb_fade() const { return fade_; }
 
 private:
     Form form_ = Dialog;
@@ -71,6 +77,10 @@ private:
     fx items_top_ = 0, pin_extra_ = 0;
     Rect title_rect_;
     int64_t drawn_at_ = -1;
+    Thumb bar_, thumb_;
+    ThumbFade fade_;
+    int drawn_first_ = 0;
+    bool held_ = false;
 };
 
 class JumpGrid {
@@ -104,6 +114,10 @@ public:
     void reset_presses() { press_.reset(); }
     const PressSlots& presses() const { return press_; }
     void cell_center(int i, fx& x, fx& y) const;
+    bool thumb_stale(int64_t now) const { return fade_.fading(now) || bar_.faded(fade_.at(now)) != thumb_; }
+    Rect thumb_rect() const { return bar_.r.unite(thumb_.r); }
+    ThumbFade& thumb_fade() { return fade_; }
+    const ThumbFade& thumb_fade() const { return fade_; }
 
 private:
     fx cell_x(int slot) const;
@@ -127,6 +141,8 @@ private:
     Velocity vel_;
     bool down_ = false, drag_ = false, caught_ = false;
     fx down_x_ = 0, down_y_ = 0;
+    Thumb bar_, thumb_;
+    ThumbFade fade_;
 };
 
 }

@@ -244,6 +244,7 @@ void WifiPage::switch_pivot(int p, int64_t now)
     if (!scratch_.px) {
         pivot_ = p;
         chrome_.set_active(p);
+        fade_.show(now);
         build(now);
         list_.set_focus(0, 0, now, false);
         list_.scroll().set(0);
@@ -258,8 +259,10 @@ void WifiPage::switch_pivot(int p, int64_t now)
     fonts_.begin_frame(-1);
     draw_content(sc, now, false);
     fonts_.begin_frame(kGlyphCap);
+    from_thumb_ = thumb(now);
     int dir = p > pivot_ ? 1 : -1;
     pivot_ = p;
+    fade_.show(now);
     build(now);
     list_.set_focus(0, 0, now, false);
     list_.scroll().set(0);
@@ -471,6 +474,13 @@ void WifiPage::draw_motion(Canvas& c, int64_t now)
     c.set_clip(keep);
 }
 
+Thumb WifiPage::thumb(int64_t now)
+{
+    Thumb t = thumb_of(list_);
+    fade_.track(t.on(), list_.moving(), now);
+    return motion_.thumb(from_thumb_, t.faded(fade_.at(now)), now);
+}
+
 void WifiPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
 {
     retry_ = false;
@@ -487,6 +497,8 @@ void WifiPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
             draw_motion(c, now);
         else
             draw_content(c, now, hide_focus);
+        thumb_ = thumb(now);
+        draw_thumb(c, thumb_);
         c.set_clip(kScreen);
         drawn_off_ = list_.offset();
     }
@@ -512,15 +524,19 @@ Rect WifiPage::update(Canvas& c, int64_t now)
         render(c, now, 0, false);
         return kScreen;
     }
-    if (!animating(now) && !animating(drawn_at_))
+    bool content = animating(now) || animating(drawn_at_);
+    Thumb t = thumb(now);
+    if (!content && t == thumb_)
         return {};
     retry_ = false;
-    Rect area = content_rect();
+    Rect area = content ? content_rect() : thumb_column(t, thumb_).intersect(content_rect());
     Rect keep = c.clip();
     c.set_clip(area);
     c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
     draw_content(c, now, false);
+    draw_thumb(c, t);
     c.set_clip(keep);
+    thumb_ = t;
     drawn_at_ = now;
     drawn_off_ = list_.offset();
     dirty_ = retry_;

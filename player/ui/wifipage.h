@@ -60,6 +60,8 @@ public:
     }
     void key_up(int64_t now) { list_.key_up(now); }
     ListView& list() { return list_; }
+    ThumbFade& thumb_fade() { return fade_; }
+    const ThumbFade& thumb_fade() const { return fade_; }
     void invalidate() { dirty_ = true; }
     void land();
     int pivot() const { return pivot_; }
@@ -90,6 +92,7 @@ private:
     Act row_action(int row);
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
     void draw_motion(Canvas& c, int64_t now);
+    Thumb thumb(int64_t now);
     Rect content_rect() const;
     std::string state_of(const WifiNet& n) const;
 
@@ -110,6 +113,8 @@ private:
     bool dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
+    Thumb thumb_, from_thumb_;
+    ThumbFade fade_;
     bool touch_down_ = false, touch_list_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
 };

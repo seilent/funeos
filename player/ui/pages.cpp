@@ -201,6 +201,7 @@ void PlaylistsPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     if (!fly) {
         c.set_clip(content_rect());
         draw_content(c, now, hide_focus);
+        paint_thumb(c, now);
         c.set_clip(kScreen);
         drawn_off_ = list_.offset();
     }
@@ -380,6 +381,7 @@ void ListPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     if (!fly) {
         c.set_clip(content_rect());
         draw_content(c, now, hide_focus);
+        paint_thumb(c, now);
         c.set_clip(kScreen);
         drawn_off_ = list_.offset();
     }
@@ -562,6 +564,7 @@ void HistoryPage::switch_pivot(int p, int64_t now)
         return;
     if (!scratch_.px) {
         set_pivot(p);
+        fade_.show(now);
         return;
     }
     land();
@@ -572,8 +575,10 @@ void HistoryPage::switch_pivot(int p, int64_t now)
     draw_content(sc, now, false);
     fonts_.begin_frame(kGlyphCap);
     from_pivot_ = pivot_;
+    from_thumb_ = thumb(now);
     int dir = p > pivot_ ? 1 : -1;
     pivot_ = p;
+    fade_.show(now);
     chrome_.switch_to(p, now);
     motion_.begin(now, dir);
     dirty_ = true;
@@ -666,6 +671,7 @@ void HistoryPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
             draw_motion(c, now);
         else
             draw_content(c, now, hide_focus);
+        paint_thumb(c, now);
         c.set_clip(kScreen);
         drawn_off_ = pane().offset();
     }

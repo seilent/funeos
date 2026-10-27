@@ -170,6 +170,7 @@ public:
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
     Rect content_rect() const override;
+    Thumb thumb(int64_t now) override { return motion_.thumb(from_thumb_, DetailPage::thumb(now), now); }
 
 private:
     void load(const Marks* m, const std::vector<uint32_t>& newest);

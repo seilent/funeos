@@ -70,6 +70,8 @@ public:
     const Press& press() const { return press_; }
     const Press& phone_press() const { return phone_press_; }
     ListView& list() { return list_; }
+    ThumbFade& thumb_fade() { return fade_; }
+    const ThumbFade& thumb_fade() const { return fade_; }
     void key_down(int64_t now);
     void key_up(int64_t now)
     {
@@ -169,6 +171,7 @@ private:
     int settings_rows() const { return m_.role == BtRole::Headphones ? 2 : 1; }
     Act settings_act(int row) const;
     void draw_motion(Canvas& c, int64_t now);
+    Thumb thumb(int64_t now);
     bool text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
     Rect content_rect() const;
 
@@ -202,6 +205,8 @@ private:
     bool dirty_ = true, retry_ = false, jack_first_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
+    Thumb thumb_, from_thumb_;
+    ThumbFade fade_;
     bool touch_down_ = false, touch_list_ = false, touch_phones_ = false, touch_block_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
 };

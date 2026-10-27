@@ -1460,8 +1460,63 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
     return {};
 }
 
+void App::release_thumbs(int64_t now)
+{
+    if (ThumbFade* f = top_fade())
+        f->release(now);
+    menu_.thumb_fade().release(now);
+    jump_.thumb_fade().release(now);
+}
+
+void App::show_page_thumb(int64_t now)
+{
+    if (ThumbFade* f = top_fade())
+        f->show(now);
+}
+
+const ThumbFade* App::page_fade(PageId id) const
+{
+    switch (id) {
+    case PageId::Hub:
+    case PageId::Search:
+        return &hub_at(id).thumb_fade();
+    case PageId::Artist:
+        return &artist_.thumb_fade();
+    case PageId::Album:
+        return &album_.thumb_fade();
+    case PageId::Np:
+        return &np_.thumb_fade();
+    case PageId::Queue:
+        return &queue_.thumb_fade();
+    case PageId::Settings:
+        return &settings_.thumb_fade();
+    case PageId::Playlists:
+        return &playlists_.thumb_fade();
+    case PageId::History:
+        return &history_.thumb_fade();
+    case PageId::Eq:
+        return &eq_.thumb_fade();
+    case PageId::Bt:
+        return &bt_page_.thumb_fade();
+    case PageId::UsbDac:
+        return &usb_dac_page_.thumb_fade();
+    case PageId::List:
+        return &list_page_.thumb_fade();
+    case PageId::Wifi:
+        return &wifi_page_.thumb_fade();
+    case PageId::Stream:
+        return &stream_page_.thumb_fade();
+    case PageId::CompanionPair:
+    case PageId::Rescan:
+        return nullptr;
+    }
+    return nullptr;
+}
+
 bool App::page_animating(PageId id, int64_t now) const
 {
+    if (const ThumbFade* f = page_fade(id); f && f->fading(now))
+        return true;
     switch (id) {
     case PageId::Hub:
     case PageId::Search:
@@ -1627,6 +1682,7 @@ void App::land_pages()
 
 void App::begin_enter(Turn t, int64_t now)
 {
+    show_page_thumb(now);
     {
         prof::Scope pp(prof::Page);
         fonts_.begin_frame(-1);
@@ -1674,6 +1730,8 @@ void App::turn_land(int64_t now)
         exit_stack();
         if (stack_.empty())
             begin_home_enter(now, 0);
+        else
+            show_page_thumb(now);
     }
     if (stack_.empty()) {
         for (Item& it : items_) {
@@ -5135,6 +5193,8 @@ void App::take_touch()
         home_scroll_.release(now_, 0);
     }
     touch_down_ = touch_menu_ = lp_armed_ = exit_hold_ = toast_touch_ = false;
+    menu_.set_held(false);
+    release_thumbs(now_);
     toast_.reset();
     touch_item_ = -1;
     row_lp_ = -1;
@@ -6090,6 +6150,7 @@ void App::overlay_event(const Event& e, int64_t now)
         if (!jump && touch_down_ && !row_field() && menu_.scroll_to(touch_first_ + (int)((touch_y_ - e.y) / sz().settingsPitch), now)) {
             over_dirty_ = true;
             drag_scrolled_ = true;
+            menu_.set_held(true);
         }
         break;
     case Ev::TouchUp: {
@@ -6100,6 +6161,7 @@ void App::overlay_event(const Event& e, int64_t now)
         if (!touch_down_)
             break;
         touch_down_ = false;
+        menu_.set_held(false);
         int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
         bool down = drag_top_ && !drag_scrolled_ && touch_y_ - drag_y_min_ <= tok::touchSlop &&
                     swipe_down_of(dx, dy) == Swipe::Down;
@@ -7507,6 +7569,8 @@ void App::run_event(const Event& e, int64_t now)
         return;
     }
     note_off_input(now);
+    if (e.kind == Ev::TouchUp)
+        release_thumbs(now);
     resume_keyboard();
     Phase pressed_on = shown_at(e.pressed()).phase;
     bool arm = e.kind == Ev::PlayHold && e.src == Src::Board && !continuation(e) &&
@@ -8715,6 +8779,13 @@ int64_t App::wake_at() const
         take(std::max(rescan_band_.next, now_ + 1));
     take(home_press_.due(now_));
     take(home_items_.due(now_));
+    if ((phase_ == Phase::Page || phase_ == Phase::Np) && over_ == Over::None && !off_)
+        if (const ThumbFade* f = page_fade(top()))
+            take(f->wake_at(now_));
+    if (over_ == Over::Sheet && !off_)
+        take(menu_.thumb_fade().wake_at(now_));
+    if (over_ == Over::Jump && !off_)
+        take(jump_.thumb_fade().wake_at(now_));
     take(qp_.press_due(now_));
     take(jump_.press_due(now_));
     take(np_.press_due(now_));
@@ -8905,6 +8976,7 @@ void App::open_now_playing(int64_t now)
     np_.set_dim(np_.lyrics_shown(), now);
     np_.sync(now);
     np_.reset_focus(now);
+    np_.thumb_fade().show(now);
     fonts_.begin_frame(-1);
     np_layer(now);
     fonts_.begin_frame(kGlyphCap);
@@ -8922,6 +8994,7 @@ void App::close_now_playing(int64_t now)
     end_np_fade();
     strip_.drop();
     stack_.pop_back();
+    show_page_thumb(now);
     snapshot_page(now, false);
     np_.hold_dim(now);
     np_layer(now);
@@ -9388,7 +9461,7 @@ bool App::animating() const
         (check_play_ && sys_ && !sys_->card_changing() && !sys_->card_run()))
         return true;
     if (over_ != Over::None)
-        return over_moving_ || over_dirty_ || menu_moving(now_) ||
+        return over_moving_ || over_dirty_ || menu_moving(now_) || over_thumb_fading(now_) ||
                (over_ == Over::Sheet && sheet_.lyrics && phase_ == Phase::Np && np_.animating(now_)) ||
                (bar_over() && look_due(now_));
     if (lift_)
@@ -9939,7 +10012,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
             type_step(d, false, now);
         }
     }
-    if (over_ == Over::Jump && !over_dirty_ && !jump_.moving() && jump_.animating(now)) {
+    if (over_ == Over::Jump && !over_dirty_ && !jump_.moving() && (jump_.animating(now) || jump_.thumb_stale(now))) {
         Rect r;
         {
             prof::Scope pl(prof::Layer1);
@@ -9950,6 +10023,12 @@ void App::draw_overlay(int64_t now, Presenter& p)
                 layer_stale_ = false;
             }
             r = jump_.render_press(lc, fonts_, now);
+            if (jump_.thumb_stale(now)) {
+                Rect t = jump_.thumb_rect();
+                lc.set_clip(t);
+                jump_.render(lc, fonts_, now);
+                r = r.unite(t);
+            }
             fonts_.begin_frame(kGlyphCap);
         }
         if (bar_over() && !r.intersect(NavBar::band()).empty())
@@ -9977,6 +10056,24 @@ void App::draw_overlay(int64_t now, Presenter& p)
         over_dirty_ = false;
         layer_stale_ = true;
         p.present(kScreen);
+        return;
+    }
+    if (over_ == Over::Sheet && !over_dirty_ && !toast && !menu_moving(now) && menu_.thumb_stale(now)) {
+        Rect r = menu_.thumb_rect();
+        {
+            prof::Scope pl(prof::Layer1);
+            fonts_.begin_frame(-1);
+            Canvas lc = layer_canvas(layer_[1]);
+            lc.set_clip(r);
+            menu_.render(lc, fonts_, now);
+            fonts_.begin_frame(kGlyphCap);
+        }
+        if (bar_over() && !r.intersect(NavBar::band()).empty())
+            r = r.unite(NavBar::band());
+        p.begin_cover(r);
+        blend_band(layer_[1].surface(), p.draw_target(), r, 0, 256);
+        overlay_band(p.draw_target(), now);
+        p.present(r);
         return;
     }
     if (over_dirty_ || toast || menu_moving(now)) {
@@ -10129,6 +10226,11 @@ void App::frame(int64_t now, Presenter& p)
     now_ = now;
     fonts_.begin_frame(land_glyphs_ ? -1 : kGlyphCap);
     land_glyphs_ = false;
+    if (over_ != over_drawn_) {
+        if (over_ == Over::None && over_drawn_ != Over::Volume && over_drawn_ != Over::Adjust)
+            show_page_thumb(now);
+        over_drawn_ = over_;
+    }
     bool nav_was = nav_shown_;
     nav_shown_ = false;
     if (!nav_was && !(phase_ == Phase::Np && strip_drawn_))

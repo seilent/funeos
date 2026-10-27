@@ -51,10 +51,13 @@ public:
     }
     const ListView& pane() const { return eq_pane().list(); }
     const std::vector<ERow>& rows() const { return eq_pane().rows(); }
+    ThumbFade& thumb_fade() { return fade_; }
+    const ThumbFade& thumb_fade() const { return fade_; }
 
 private:
     void draw_motion(Canvas& c, int64_t now);
     Rect content_rect() const;
+    Thumb thumb(int64_t now);
 
     Fonts& fonts_;
     Chrome chromes_[2];
@@ -68,6 +71,8 @@ private:
     bool dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
+    Thumb thumb_, from_thumb_;
+    ThumbFade fade_;
 };
 
 }

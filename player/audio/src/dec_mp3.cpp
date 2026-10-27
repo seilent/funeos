@@ -36,7 +36,7 @@ public:
             uint32_t sz = (h[6] & 0x7f) << 21 | (h[7] & 0x7f) << 14 | (h[8] & 0x7f) << 7 | (h[9] & 0x7f);
             data_start_ = 10 + int64_t(sz) + ((h[5] & 0x10) ? 10 : 0);
         }
-        restart();
+        restart(data_start_);
         if (!next_frame(true)) {
             err = "no mp3 frame";
             return false;
@@ -108,6 +108,13 @@ public:
             done += n;
             out_left_ -= n;
         }
+        if (clamped_) {
+            clamped_ = false;
+            if (!done) {
+                err_ = "no frame at the end";
+                return -1;
+            }
+        }
         return done;
     }
 
@@ -118,7 +125,7 @@ public:
         uint64_t t = frame + skip_total_;
         uint64_t k = t / spf_;
         uint64_t start = k > 3 ? k - 3 : 0;
-        restart();
+        restart(data_start_);
         if (!next_frame(true))
             return false;
         uint64_t idx = 0;
@@ -129,6 +136,28 @@ public:
                 synth_pos_ = 0;
             }
             idx = 1;
+        }
+        if (!length_) {
+            int64_t at[4] = {frame_at(), 0, 0, 0};
+            bool past = false;
+            while (idx <= k) {
+                if (!next_frame(false, true)) {
+                    if (!eof_ || read_err_ || !idx)
+                        return false;
+                    t = idx * spf_ - 1;
+                    k = idx - 1;
+                    past = true;
+                    break;
+                }
+                at[idx % 4] = frame_at();
+                idx++;
+            }
+            start = k > 3 ? k - 3 : 0;
+            restart(at[start % 4]);
+            clamped_ = past;
+            skip_left_ = t - start * spf_;
+            out_left_ = UINT64_MAX;
+            return true;
         }
         while (idx < start) {
             if (!next_frame(false, true))
@@ -160,15 +189,20 @@ private:
         }
     }
 
-    void restart()
+    int64_t frame_at() const { return in_base_ + (stream_.this_frame - in_.data()); }
+
+    void restart(int64_t at)
     {
         finish();
         mad_stream_init(&stream_);
         mad_frame_init(&frame_);
         mad_synth_init(&synth_);
         inited_ = true;
-        src_->seek(data_start_);
+        src_->seek(at);
+        in_base_ = at;
         eof_ = false;
+        read_err_ = false;
+        clamped_ = false;
         have_synth_ = false;
         synth_pos_ = 0;
     }
@@ -180,11 +214,13 @@ private:
         size_t keep = 0;
         if (stream_.next_frame) {
             keep = size_t(stream_.bufend - stream_.next_frame);
+            in_base_ += stream_.next_frame - in_.data();
             memmove(in_.data(), stream_.next_frame, keep);
         }
         int64_t r = src_->read(in_.data() + keep, int64_t(kInBuf - keep));
         if (r <= 0) {
             eof_ = true;
+            read_err_ = r < 0;
             memset(in_.data() + keep, 0, MAD_BUFFER_GUARD);
             r = MAD_BUFFER_GUARD;
         }
@@ -259,6 +295,9 @@ private:
     mad_synth synth_{};
     bool inited_ = false;
     bool eof_ = false;
+    bool read_err_ = false;
+    bool clamped_ = false;
+    int64_t in_base_ = 0;
     bool have_synth_ = false;
     uint32_t synth_pos_ = 0;
     int64_t data_start_ = 0;

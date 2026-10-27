@@ -1252,6 +1252,15 @@ void Engine::decode_loop()
         uint32_t to = dec ? dec->format().rate : 0;
         return rate && to && rate != to ? at * to / rate : at;
     };
+    auto in_len = [&](uint32_t i, uint64_t at) {
+        if (!dec)
+            return at;
+        uint64_t len = dec->length(), lo = at_ms(queue[i].begin_ms);
+        uint64_t hi = queue[i].end_ms ? at_ms(queue[i].end_ms) : len;
+        if (len && hi > len)
+            hi = len;
+        return hi > lo && at >= hi - lo ? hi - 1 - lo : at;
+    };
     auto begin_track = [&](uint32_t i, uint64_t at) {
         cur = i;
         gen = next_gen++;
@@ -1562,7 +1571,7 @@ void Engine::decode_loop()
                 stop_here();
                 return;
             }
-            uint64_t want = in_dec(at, at_rate);
+            uint64_t want = in_len(i, in_dec(at, at_rate));
             uint64_t to = at_ms(queue[i].begin_ms) + want;
             if (dec && (to || reuse) && !(primed && !want) && !dec->seek(to)) {
                 if (cs && cs->aborted()) {
@@ -1754,7 +1763,7 @@ void Engine::decode_loop()
                 bool deferred = prime_after;
                 drop_tail();
                 flush_all();
-                uint64_t at = in_dec(c.frame, c.rate);
+                uint64_t at = in_len(cur, in_dec(c.frame, c.rate));
                 if (dec && target && gen == target && dec->seek(at_ms(queue[cur].begin_ms) + at)) {
                     gen = next_gen++;
                     hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec->format().rate};

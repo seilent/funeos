@@ -393,6 +393,12 @@ uint32_t surface_diff(const Surface& a, const Surface& b)
     return n;
 }
 
+bool whole(Rect r)
+{
+    r = r.intersect(kScreen);
+    return r.x0 == 0 && r.y0 == 0 && r.x1 == kPortraitW && r.y1 == kPortraitH;
+}
+
 }
 
 bool App::home_moving(int64_t now) const
@@ -9463,10 +9469,8 @@ void App::tick(int64_t now)
             pd_hold_.on = false;
             hold_posted_ = false;
         }
-        if (!(i == pull_.info())) {
+        if (!(i == pull_.info()))
             pull_.set(i);
-            over_dirty_ = true;
-        }
     }
     if (pd_value_ != SettingsPage::Key::None && phase_ == Phase::Page && top() == PageId::Settings && page_settled() &&
         over_ == Over::None) {
@@ -9710,6 +9714,7 @@ int64_t App::wake_at() const
     take(sleep_off_at_);
     if (over_ == Over::PullDown && !off_) {
         take(pull_.press_due(now_));
+        take(pull_.next_change(now_));
         if (sleep_at_ > now_)
             take(now_ + (sleep_at_ - now_) % 1000);
     }
@@ -10024,6 +10029,17 @@ PullDown::Info App::pulldown_info(int64_t now) const
     return i;
 }
 
+#ifndef FD_ALSA
+void App::pd_reference(const Surface& dst, int64_t now, int inset)
+{
+    PullDown ref = pull_;
+    ref.set_box_inset(inset);
+    fonts_.begin_frame(-1);
+    ref.compose(fonts_, glyphs_, layer_[0].surface(), dst, now);
+    fonts_.begin_frame(kGlyphCap);
+}
+#endif
+
 bool App::open_copy() const
 {
     if (!pres_ || !pres_->last().px || over_ != Over::None || off_ || po_ || boot_logo_shown() || kbd_.active() ||
@@ -10325,7 +10341,6 @@ void App::pulldown_event(const Event& e, int64_t now)
         touch_item_ = pull_.hit(e.x, e.y);
         if (touch_item_ >= 0)
             pull_.touch_down(touch_item_, now);
-        over_dirty_ = true;
         return;
     }
     case Ev::TouchMove:
@@ -10335,13 +10350,11 @@ void App::pulldown_event(const Event& e, int64_t now)
         touch_down_ = false;
         if (touch_y_ - e.y > tok::touchSlop)
             pull_.close(now);
-        over_dirty_ = true;
         return;
     case Ev::TouchUp:
         if (!touch_down_)
             return;
         touch_down_ = false;
-        over_dirty_ = true;
         if (touch_item_ < 0) {
             pull_.close(now);
             return;
@@ -10441,7 +10454,7 @@ bool App::animating() const
     if (over_ == Over::Volume)
         return over_dirty_ || vol_.moving(now_) || !vol_.visible(now_);
     if (over_ == Over::PullDown)
-        return over_dirty_ || pull_.moving(now_) || !pull_.visible(now_);
+        return over_dirty_ || !pull_.visible(now_) || !pull_.damage(now_).empty();
     if (over_ == Over::Adjust)
         return over_dirty_ || adj_hud_.moving(now_) || !adj_hud_.visible(now_) || toast_.moving(now_) ||
                toast_drawn_ != toast_.visible(now_) || (sheet_.lyrics && phase_ == Phase::Np && np_.animating(now_));
@@ -10904,12 +10917,16 @@ void App::draw_overlay(int64_t now, Presenter& p)
             frame(now, p);
             return;
         }
-        if (over_dirty_ || pull_.moving(now)) {
+        Rect d = over_dirty_ ? kScreen : pull_.damage(now);
+        if (!d.empty()) {
             fonts_.begin_frame(-1);
-            p.begin_full();
-            pull_.compose(fonts_, glyphs_, layer_[0].surface(), p.draw_target(), now);
+            if (whole(d))
+                p.begin_full();
+            else
+                p.begin_cover(d);
+            pull_.compose(fonts_, glyphs_, layer_[0].surface(), p.draw_target(), now, d);
             fonts_.begin_frame(kGlyphCap);
-            p.present(kScreen);
+            p.present(d);
             over_dirty_ = false;
         }
         return;

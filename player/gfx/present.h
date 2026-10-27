@@ -200,6 +200,7 @@ public:
     S turn_target() { return warp_target(); }
     S screen() const;
     S last() const;
+    Rect flipped() const { return flipped_; }
     int shown_page() const { return shown_; }
 
     bool pan_records() const { return fd_ >= 0; }
@@ -280,6 +281,7 @@ private:
     bool in_ram_ = false;
     Rect cover_{};
     Rect dirty_{};
+    Rect flipped_{};
     uint32_t presents_ = 0;
     uint32_t frame_presents_ = 0;
     uint32_t fulls_ = 0;

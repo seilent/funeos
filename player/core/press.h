@@ -92,6 +92,17 @@ struct Press {
         return !t.done(now) || (release_at >= 0 && now >= release_at && now < release_at + kMs);
     }
     int64_t due(int64_t now) const { return release_at > now ? release_at : -1; }
+    int64_t next_step(int64_t now) const
+    {
+        int k = press_step(scale(now));
+        for (int64_t w = now + 1, stop = end(); w <= stop; w++) {
+            if (release_at > w && t.done(w))
+                w = release_at;
+            if (press_step(scale(w)) != k)
+                return w;
+        }
+        return -1;
+    }
 };
 
 struct PressSlots {

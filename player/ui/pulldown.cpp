@@ -84,6 +84,56 @@ bool PullDown::moving(int64_t now) const
            press_.stale(now) || alpha256(opacity(now)) != drawn_a_;
 }
 
+Rect PullDown::damage(int64_t now) const
+{
+    if (!shown_)
+        return {};
+    if (drawn_a_ < 0 || now < in_at_ + ms(tok::motion_volumeShow) || fade_at_ >= 0 ||
+        alpha256(opacity(now)) != drawn_a_ || drawn_.gain.empty() != info_.gain.empty() || drawn_.np != info_.np ||
+        drawn_.artist != info_.artist || drawn_.title != info_.title)
+        return kScreen;
+    Rect d;
+    for (int i = 0; i < kItems; i++)
+        if (has(i) && (press_step(press_.scale(i, now)) != drawn_step_[i] || value_changed(i)))
+            d = d.unite(box_of(i));
+    if (drawn_.brightness != info_.brightness)
+        d = d.unite(value_box());
+    return d;
+}
+
+int64_t PullDown::next_change(int64_t now) const
+{
+    int64_t w = -1;
+    for (const PressSlots::Slot* s : {&press_.on, &press_.back}) {
+        int64_t t = s->item >= 0 ? s->p.next_step(now) : -1;
+        if (t > now && (w < 0 || t < w))
+            w = t;
+    }
+    return w;
+}
+
+bool PullDown::value_changed(int item) const
+{
+    switch (item) {
+    case Bluetooth:
+        return drawn_.bt != info_.bt;
+    case Wifi:
+        return drawn_.wifi != info_.wifi;
+    case Gain:
+        return drawn_.gain != info_.gain;
+    case Sleep:
+        return drawn_.sleep != info_.sleep;
+    case Dimmer:
+        return drawn_.dimmer != info_.dimmer;
+    case Brighter:
+        return drawn_.brighter != info_.brighter;
+    case Play:
+        return drawn_.playing != info_.playing;
+    default:
+        return false;
+    }
+}
+
 bool PullDown::has(int item) const
 {
     switch (item) {
@@ -135,6 +185,33 @@ Rect PullDown::cell(int item) const
         return box(cx - r, ring_y() - r, cx + r, ring_y() + r);
     }
     }
+}
+
+Rect PullDown::box_of(int item) const
+{
+    switch (item) {
+    case Prev:
+    case Play:
+    case Next:
+        return cell(item).grow(1);
+    case Track:
+        return box(tok::edge, grid_top() + 2 * tok::kb_keyW + tok::qpGutter, tok::canvasW - tok::edge,
+                   ring_y() - tok::overlayRing / 2);
+    default:
+        return cell(item);
+    }
+}
+
+bool PullDown::clip(Canvas& c, Rect b, Rect d) const
+{
+    c.set_clip((inset_ < 0 ? kScreen : b.grow(-inset_)).intersect(d));
+    return !c.clip().empty();
+}
+
+Rect PullDown::value_box() const
+{
+    fx row2 = grid_top() + tok::kb_keyW + tok::qpGutter;
+    return box(col_x(1), row2, col_x(kCols - 1) - tok::qpGutter, row2 + tok::kb_keyW);
 }
 
 int PullDown::hit(fx x, fx y) const
@@ -195,17 +272,23 @@ void PullDown::draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int a, in
     }
 }
 
-void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int a, int64_t now)
+void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int a, int64_t now, Rect d)
 {
     int cx = kPortraitW / 2, ry = px(ring_y()), gpx = px(tok::overlayGlyph);
     for (int i : {Prev, Next}) {
+        if (!clip(c, box_of(i), d))
+            continue;
         fx press = press_.draw(i, now);
         draw_centered(c, g.glyph(i == Prev ? "previous" : "next", gpx, press),
                       cx + (i - Play) * px(tok::overlayGlyphOffset), ry, kWhite, a);
     }
-    fx press = press_.draw(Play, now);
-    draw_centered(c, g.ring(px(tok::overlayRing), px(tok::ringStrokeFocused), press), cx, ry, kWhite, a);
-    draw_centered(c, g.glyph(info_.playing ? "pause" : "play", px(tok::overlayRing) / 2, press), cx, ry, kWhite, a);
+    if (clip(c, box_of(Play), d)) {
+        fx press = press_.draw(Play, now);
+        draw_centered(c, g.ring(px(tok::overlayRing), px(tok::ringStrokeFocused), press), cx, ry, kWhite, a);
+        draw_centered(c, g.glyph(info_.playing ? "pause" : "play", px(tok::overlayRing) / 2, press), cx, ry, kWhite, a);
+    }
+    if (!clip(c, box_of(Track), d))
+        return;
     TextStyle ts = track_title().style(), as = track_artist().style();
     int tb = px(ring_y() - tok::overlayRing / 2 - tok::gutter) - f.descent(ts.px);
     Zoom z = tile_zoom(cell(Track), press_.draw(Track, now));
@@ -239,26 +322,33 @@ void PullDown::icons(std::vector<Icon>& out)
         out.push_back({n, ring / 2});
 }
 
-void PullDown::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& dst, int64_t now)
+void PullDown::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& dst, int64_t now, Rect d)
 {
+    d = d.intersect(kScreen);
     fx o = opacity(now);
-    scrim(page, dst, tok::color_black, alpha256(fx_mul(o, tok::scrim_overlay_alpha)));
+    scrim(page, dst, d, tok::color_black, alpha256(fx_mul(o, tok::scrim_overlay_alpha)));
     Canvas c(dst);
-    c.set_clip(kScreen);
     int a = alpha256(o);
     drawn_a_ = a;
+    drawn_ = info_;
+    for (int i = 0; i < kItems; i++)
+        drawn_step_[i] = press_step(press_.scale(i, now));
     TextStyle ls = role::overlayLabel.style();
-    f.draw(c, ls, "exit", to64(tok::edge), px(tok::edge) + f.ascent(ls.px), kWhite, mul_a(a, tok::overlayDim));
+    int ex = to64(tok::edge), eb = px(tok::edge) + f.ascent(ls.px);
+    Rect label{ex >> 6, eb - f.ascent(ls.px), (ex + f.width64(ls, "exit") + 63) >> 6, eb + f.descent(ls.px)};
+    if (clip(c, label.grow(2), d))
+        f.draw(c, ls, "exit", ex, eb, kWhite, mul_a(a, tok::overlayDim));
     for (int i = Bluetooth; i <= Brighter; i++)
-        if (has(i))
+        if (has(i) && clip(c, box_of(i), d))
             draw_tile(c, f, g, i, a, now);
-    fx row2 = grid_top() + tok::kb_keyW + tok::qpGutter;
-    Rect v = box(col_x(1), row2, col_x(kCols - 1) - tok::qpGutter, row2 + tok::kb_keyW);
-    c.fill_aa(Rect64::of(v, Zoom{}), tok::color_tile, a);
-    std::string pct = std::to_string(info_.brightness) + "%";
-    centered(c, f, pct.c_str(), v, mul_a(a, role::listPrimary.alpha), Zoom{});
-    corner(c, f, "brightness", v, a, Zoom{});
-    draw_player(c, f, g, a, now);
+    Rect v = value_box();
+    if (clip(c, v, d)) {
+        c.fill_aa(Rect64::of(v, Zoom{}), tok::color_tile, a);
+        std::string pct = std::to_string(info_.brightness) + "%";
+        centered(c, f, pct.c_str(), v, mul_a(a, role::listPrimary.alpha), Zoom{});
+        corner(c, f, "brightness", v, a, Zoom{});
+    }
+    draw_player(c, f, g, a, now, d);
 }
 
 }

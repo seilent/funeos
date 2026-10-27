@@ -45,25 +45,36 @@ public:
     void reset_presses() { press_.reset(); }
     bool pressing(int64_t now) const { return press_.stale(now); }
     int64_t press_due(int64_t now) const { return press_.due(now); }
-    void compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& dst, int64_t now);
+    Rect damage(int64_t now) const;
+    int64_t next_change(int64_t now) const;
+    void compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& dst, int64_t now, Rect d = kScreen);
     static void icons(std::vector<Icon>& out);
     static void warm_track(const std::string& artist, const std::string& title, bool buckets, std::vector<WarmText>& out);
+#ifndef FD_ALSA
+    void set_box_inset(int px) { inset_ = px; }
+#endif
 
 private:
     static int fade_ms();
     bool has(int item) const;
     Rect cell(int item) const;
+    Rect box_of(int item) const;
+    Rect value_box() const;
+    bool clip(Canvas& c, Rect b, Rect d) const;
+    bool value_changed(int item) const;
     int slot(int item) const;
     fx grid_top() const;
     fx ring_y() const;
     void draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int a, int64_t now);
-    void draw_player(Canvas& c, Fonts& f, GlyphCache& g, int a, int64_t now);
+    void draw_player(Canvas& c, Fonts& f, GlyphCache& g, int a, int64_t now, Rect d);
 
-    Info info_;
+    Info info_, drawn_;
     bool shown_ = false;
     int64_t in_at_ = 0, fade_at_ = -1;
     fx in_from_ = 0;
     int drawn_a_ = -1;
+    int drawn_step_[kItems] = {};
+    int inset_ = 0;
     PressSlots press_;
 };
 

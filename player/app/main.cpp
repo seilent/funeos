@@ -4322,7 +4322,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                             }});
         acts.push_back({at + 60, [&app, x, y = ys[2]](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
         at += 60 + num(1, 500);
-        if (how == "press") {
+        if (how == "press" || how == "cancel" || how == "tap") {
             static const char* const names[] = {"bt", "wifi", "gain", "sleep", "dim", "bright", "prev", "play", "next", "track"};
             int it = -1;
             for (int i = 0; i < PullDown::kItems; i++)
@@ -4332,12 +4332,29 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 fprintf(stderr, "funeos: pulldown item %s unknown\n", item.c_str());
                 return 2;
             }
-            acts.push_back({at, [&app, it](int t) {
-                                fx cx = 0, cy = 0;
-                                if (app.pulldown().center(it, cx, cy))
-                                    app.event({Ev::TouchDown, t, cx, cy}, t);
-                            }});
-            at += 150;
+            auto touch = [&app, it](Ev k, fx dx) {
+                return [&app, it, k, dx](int t) {
+                    fx cx = 0, cy = 0;
+                    if (app.pulldown().center(it, cx, cy))
+                        app.event({k, t, cx + dx, cy}, t);
+                };
+            };
+            acts.push_back({at, touch(Ev::TouchDown, 0)});
+            if (how == "cancel") {
+                acts.push_back({at + 50, touch(Ev::TouchMove, 2 * tok::touchSlop)});
+                at += 50 + (int)(tok::motion_press >> kFxBits) / 2;
+            } else if (how == "tap") {
+                acts.push_back({at + 50, touch(Ev::TouchUp, 0)});
+                at += 50 + (int)(tok::motion_touchReturnDelay >> kFxBits) + (int)(tok::motion_press >> kFxBits) / 2;
+            } else
+                at += 150;
+        }
+        if (how == "close") {
+            const fx up[] = {fx_int(200), fx_int(100)};
+            acts.push_back({at, [&app, x, y = up[0]](int t) { app.event({Ev::TouchDown, t, x, y}, t); }});
+            acts.push_back({at + 16, [&app, x, y = up[1]](int t) { app.event({Ev::TouchMove, t, x, y}, t); }});
+            acts.push_back({at + 32, [&app, x, y = up[1]](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
+            at += 32 + (int)(tok::motion_volumeFade >> kFxBits) / 2;
         }
         end = at;
 #endif
@@ -4465,7 +4482,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "nptitle:MS, npswap:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
-                        "vol:MS[:home], pulldown:MS[:rest|home|bt|wifi|sleep|press:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "vol:MS[:home], pulldown:MS[:rest|home|bt|wifi|sleep|close|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a max30 field MAX VOLUME 30; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end or @#NUMBER\n");
         return 2;
@@ -4511,6 +4528,29 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 g_snapshot_check_fails.load());
         return 1;
     }
+#ifndef FD_ALSA
+    if (kind == "pulldown" && app.overlay() == Over::PullDown) {
+        Buffer exact, loose, tight;
+        app.pd_reference(exact.surface(), end, 0);
+        app.pd_reference(loose.surface(), end, -1);
+        app.pd_reference(tight.surface(), end, 1);
+        Surface sc = p.screen(), ex = exact.surface(), lo = loose.surface(), ti = tight.surface();
+        int shown = 0, outside = 0, clipped = 0;
+        for (int y = 0; y < kPortraitH; y++)
+            for (int x = 0; x < kPortraitW; x++) {
+                shown += sc.at(x, y) != ex.at(x, y);
+                outside += ex.at(x, y) != lo.at(x, y);
+                clipped += ti.at(x, y) != lo.at(x, y);
+            }
+        if (shown || outside || !clipped) {
+            fprintf(stderr,
+                    "funeos: %s: pull down boxes: %d px off a full compose, %d px of ink outside a box, %d px clipped "
+                    "by boxes 1 px smaller\n",
+                    path.c_str(), shown, outside, clipped);
+            return 1;
+        }
+    }
+#endif
     if (!write_png(path, p.screen())) {
         fprintf(stderr, "funeos: cannot write %s\n", path.c_str());
         return 1;

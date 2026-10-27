@@ -394,6 +394,7 @@ public:
     void shot_nav_strip(int64_t now) { strip_.show(now); }
     void shot_idle_hook(std::function<void()> f) { idle_hook_ = std::move(f); }
     uint32_t snap_copies() const { return snap_copies_; }
+    void pd_reference(const Surface& dst, int64_t now, int inset = 0);
 #endif
     bool nav_on() const { return prefs().nav_bar; }
     bool nav_strip_shown(int64_t now) const { return strip_.visible(now); }

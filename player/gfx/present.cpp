@@ -1200,6 +1200,7 @@ void PresenterT<R565, Rows>::check_post(int h, Rect allowed)
 
 void PresenterT<R565, Rows>::flip()
 {
+    flipped_ = {};
     if (!open_frame_ && dirty_.empty()) {
         end_frame();
         return;
@@ -1214,6 +1215,7 @@ void PresenterT<R565, Rows>::flip()
     }
     Rect d = first_ || full_ ? kScreen : dirty_;
     if (!two_) {
+        flipped_ = d;
         seq_++;
         if (!thread_) {
             prof::Scope pc(prof::Copy);
@@ -1249,6 +1251,7 @@ void PresenterT<R565, Rows>::flip()
     }
     int h = hidden_;
     stale_[1 - h] = stale_[1 - h].unite(d);
+    flipped_ = d;
     last_ = h;
     seq_++;
     if (check_)

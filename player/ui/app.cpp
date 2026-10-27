@@ -2581,7 +2581,7 @@ void App::dialog_accept(int64_t now)
         }
     } else if (item == "pair phone" || item == "keep unpaired") {
         pair_answer(item == "pair phone");
-    } else if (item == "keep playing") {
+    } else if (item == "cancel") {
         if (sys_)
             sys_->keep_playing();
     } else if (item == "leave storage") {
@@ -9592,7 +9592,7 @@ void App::frame(int64_t now, Presenter& p)
             items.push_back("mtp");
         if (!usb_audio_refused())
             items.push_back("usb audio");
-        items.push_back("keep playing");
+        items.push_back("cancel");
         open_dialog(DialogKind::Usb, "usb", items, player_ && player_->playing() ? (int)items.size() - 1 : 0, now);
     }
     if (row_return_.kind && over_ == Over::None && !kbd_.active() && page_settled()) {

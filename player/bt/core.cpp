@@ -879,9 +879,8 @@ std::vector<std::string> BtCore::role_args(BtRole r) const
         a.insert(a.end(),
                  {"source", "-c", "aptx", "-c", "aptx-hd", "-c", "ldac", "--a2dp-force-audio-cd", "--ldac-abr"});
     }
-    int pct = r != BtRole::Receiver   ? (to_v(m_.volume) * 100 + 63) / 127
-              : board::kVolumeCurve ? initial_pct(num_to_v(m_.number))
-                                    : (to_v(m_.volume, m_.volume_cap) * 100 + 126) / 127;
+    int rx = board::kVolumeCurve ? num_to_v(m_.number) : to_v(m_.volume, m_.volume_cap);
+    int pct = r == BtRole::Receiver ? initial_pct(rx) : (to_v(m_.volume) * 100 + 63) / 127;
     a.push_back("--io-rt-priority=9");
     a.push_back("--initial-volume=" + std::to_string(pct));
     return a;
@@ -2918,9 +2917,9 @@ int BtCore::initial_pct(int v)
 
 bool BtCore::initial_echo(const BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
 {
-    if (!board::kVolumeCurve || c.transport != "A2DP-sink" || v.empty())
+    if (c.transport != "A2DP-sink" || v.empty())
         return false;
-    int want = bluealsa_v(initial_pct(num_to_v(m_.number)));
+    int want = bluealsa_v(initial_pct(pcm_v(c, pcm_level(c))));
     for (uint8_t b : v)
         if (b != want)
             return false;

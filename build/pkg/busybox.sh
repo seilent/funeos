@@ -27,14 +27,27 @@ if i < 0:
     sys.exit("busybox.sh: no applet table in the stock busybox")
 print("\n".join(n.decode() for n in d[i:d.index(b"\0\0", i)].split(b"\0")))
 ' "$stock" | grep -vxF "${skip:-.}")
-stamp=$( (echo "$bb_sha"; echo "$list"; gcc -dumpfullversion; cat "$0") | sha256sum | cut -c1-16)
-fresh() { [[ -x $dst/bin/busybox && $(cat "$dst/.stamp" 2>/dev/null) == "$stamp" ]]; }
+findopts() {
+    python3 -c '
+import sys
+d = open(sys.argv[1], "rb").read()
+i = d.find(b"\0-follow\0")
+if i < 0:
+    sys.exit("busybox.sh: no find option table in " + sys.argv[1])
+print("\n".join(sorted(n.decode() for n in d[i + 1:d.index(b"\0\0", i + 1)].split(b"\0"))))
+' "$1"
+}
+fopts=$(findopts "$stock")
+stamp=$( (echo "$bb_sha"; echo "$list"; echo "$fopts"; gcc -dumpfullversion; cat "$0") | sha256sum | cut -c1-16)
+lock=$dst.lock
+dst=$dst-$stamp
+fresh() { [[ -x $dst/bin/busybox ]]; }
 if fresh; then
     echo "$dst/bin"
     exit 0
 fi
 mkdir -p "$cache/src"
-exec 9> "$dst.lock"
+exec 9> "$lock"
 flock 9
 if fresh; then
     echo "$dst/bin"
@@ -60,6 +73,9 @@ grep -rhoE 'IF_[A-Z0-9_]+\( *(IF_[A-Z0-9_]+\( *)*APPLET[A-Z_]*\([^,]+,' include/
     sed -E 's/^IF_([A-Z0-9_]+)\( *(IF_[A-Z0-9_]+\( *)*APPLET[A-Z_]*\( *([^ ,]+) *,$/\1 \3/' |
     awk 'NR == FNR {want[$0] = 1; next} {on[$1] = ($1 in on ? on[$1] : 1) && ($2 in want)} END {for (s in on) print s, on[s] ? "y" : "n"}' \
         <(echo "$list"; echo busybox) - > applets.cfg
+grep -oE 'IF_FEATURE_FIND_[A-Z0-9_]+\([[:space:]]*"[^"\\]+' findutils/find.c | sed -E 's/^IF_([A-Z0-9_]+)\([[:space:]]*"/\1 /' |
+    awk 'NR == FNR {have[$0] = 1; next} {on[$1] = on[$1] || ($2 in have)} END {for (s in on) if (!on[s]) print s, "n"}' \
+        <(echo "$fopts") - >> applets.cfg
 awk 'NR == FNR {s["CONFIG_" $1] = 1; next} {k = $0; sub(/^# /, "", k); sub(/[= ].*/, "", k)} !(k in s)' applets.cfg .config > .config.new
 {
     grep -vE '^(# )?CONFIG_(STATIC|EXTRA_CFLAGS)[= ]' .config.new
@@ -76,13 +92,17 @@ if [[ $have != "$(echo "$list" | grep -vx busybox | sort)" ]]; then
     diff <(echo "$list" | grep -vx busybox | sort) <(echo "$have") >&2 || true
     exit 1
 fi
+if [[ $(findopts busybox) != "$fopts" ]]; then
+    echo "busybox.sh: find options differ from the stock busybox:" >&2
+    diff <(echo "$fopts") <(findopts busybox) >&2 || true
+    exit 1
+fi
 rm -rf "$dst.part"
 mkdir -p "$dst.part/bin"
 cp busybox "$dst.part/bin/busybox"
 for a in $have; do
     [[ $a == busybox ]] || ln -s busybox "$dst.part/bin/$a"
 done
-echo "$stamp" > "$dst.part/.stamp"
 rm -rf "$dst"
 mv "$dst.part" "$dst"
 echo "busybox.sh: $("$dst/bin/busybox" 2>&1 | sed -n 1p), $(echo "$have" | wc -l) applets" >&2

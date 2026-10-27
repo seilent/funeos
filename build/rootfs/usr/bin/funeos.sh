@@ -654,7 +654,7 @@ svc_live() {
 }
 
 svc_strays() {
-    local n x k i=0
+    local n x m k i=0
     while [ $i -lt 5 ]; do
         i=$((i + 1))
         k=0
@@ -664,12 +664,24 @@ svc_strays() {
         [ $k = 1 ] || break
     done
     i=0
-    while [ $i -lt 10 ] && [ -n "$(svc_live)" ]; do
+    n=$(svc_live)
+    while [ $i -lt 10 ] && [ -n "$n" ]; do
         i=$((i + 1))
         sleep 0.1
+        n=$(svc_live)
     done
-    find "$r/tmp" "$r/dev/shm" -xdev -mindepth 1 \( -user 1020 -o -user 1021 -o -user 1022 -o -user 1023 -o -user 1024 \
-        -o -user 1025 -o -user 1026 -o -user 1027 \) -delete -print 2> /dev/null | while read -r x; do
+    if [ -n "$n" ]; then
+        say "svc uid process" $n "left, files not swept"
+        return 0
+    fi
+    while read -r x m x; do
+        case $m in
+            "$r/tmp/"* | "$r/dev/shm/"*) say "mount $m under the svc sweep dirs, files not swept"; return 0 ;;
+        esac
+    done < "$r/proc/mounts"
+    find "$r/tmp" "$r/dev/shm" -depth -mindepth 1 \( -user 1020 -o -user 1021 -o -user 1022 -o -user 1023 -o -user 1024 \
+        -o -user 1025 -o -user 1026 -o -user 1027 \) \( -type d -exec rmdir {} \; -o ! -type d -exec rm -f {} \; \) -print \
+        2> /dev/null | while read -r x; do
         say "svc uid file ${x#$r} removed"
     done
 }

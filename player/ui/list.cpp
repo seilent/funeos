@@ -248,7 +248,7 @@ int ListView::col_at(fx x) const
 
 void ListView::press(fx x, fx y, int64_t now)
 {
-    scroll_.stop();
+    bool caught = scroll_.grab();
     down_ = true;
     drag_ = false;
     down_x_ = x;
@@ -257,7 +257,7 @@ void ListView::press(fx x, fx y, int64_t now)
     vel_.add(now, y);
     down_row_ = -1;
     int n = m_ ? m_->count() : 0;
-    if ((pos64)y < (pos64)top_ - lift() || y >= bottom_ || n == 0)
+    if (caught || (pos64)y < (pos64)top_ - lift() || y >= bottom_ || n == 0)
         return;
     pos64 c = (pos64)(y - top_) + scroll_.pos();
     int r = (int)(c / pitch_);

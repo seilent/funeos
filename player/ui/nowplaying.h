@@ -62,7 +62,7 @@ public:
     {
         for (Press& p : press_)
             p.drop();
-        touch_down_ = swallow_ = false;
+        touch_down_ = false;
         seek_dirty_ = seek_dirty_ || seeking_;
         seeking_ = false;
     }
@@ -233,7 +233,7 @@ private:
     Look from_;
     int ring_ = 0;
     bool title_focus_ = false;
-    bool idle_ = false, swallow_ = false;
+    bool idle_ = false;
     int64_t input_at_ = 0;
     Tween idle_fade_;
     int64_t swap_at_[3] = {-1000000, -1000000, -1000000};
@@ -264,7 +264,7 @@ private:
     bool lyrics_mode_ = false;
     Scroll plain_scroll_;
     Velocity plain_vel_;
-    bool plain_down_ = false, plain_drag_ = false;
+    bool plain_down_ = false, plain_drag_ = false, plain_caught_ = false;
     std::vector<std::string> plain_lines_;
     uint32_t plain_track_ = kNone;
     const SizeTable* plain_size_ = nullptr;

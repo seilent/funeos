@@ -315,20 +315,21 @@ Quickplay::Act Quickplay::event(const Event& e, int64_t now)
         return Act::None;
     case Ev::KnobSelect:
         return focused() ? Act::Play : Act::None;
-    case Ev::TouchDown:
-        scroll_.stop();
+    case Ev::TouchDown: {
+        bool caught = scroll_.grab();
         down_ = true;
         drag_ = false;
         down_x_ = e.x;
         down_y_ = e.y;
         vel_.clear();
         vel_.add(now, e.y);
-        down_tile_ = hit(e.x, e.y);
+        down_tile_ = caught ? -1 : hit(e.x, e.y);
         if (down_tile_ >= 0) {
             focus_ = down_tile_;
             press_.down(down_tile_, now);
         }
         return Act::None;
+    }
     case Ev::TouchMove: {
         if (!down_)
             return Act::None;

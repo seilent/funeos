@@ -185,6 +185,16 @@ void Scroll::stop()
     v_ = 0;
 }
 
+bool Scroll::grab()
+{
+    bool fast = fling_ && abs64(v_) >= tok::flingMin;
+    if (anim_)
+        pos_ = to_;
+    stop();
+    settle();
+    return fast;
+}
+
 void Scroll::begin(fx finger)
 {
     stop();

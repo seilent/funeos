@@ -7553,15 +7553,17 @@ void App::handle(Event e, int64_t now)
             }
         }
         break;
-    case Ev::TouchDown:
+    case Ev::TouchDown: {
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
-        home_scroll_.stop();
+        bool caught = home_scroll_.grab();
         home_drag_ = false;
         home_vel_.clear();
         home_vel_.add(now, e.y);
         touch_item_ = home ? home_hit(e.x, e.y) : -1;
+        if (caught && touch_item_ != -2)
+            touch_item_ = -1;
         if (touch_item_ >= 0) {
             move_focus(touch_item_, now);
             home_items_.down(touch_item_, now);
@@ -7569,6 +7571,7 @@ void App::handle(Event e, int64_t now)
         if (touch_item_ == -3)
             home_press_.down(now);
         break;
+    }
     case Ev::TouchUp: {
         if (!touch_down_)
             break;

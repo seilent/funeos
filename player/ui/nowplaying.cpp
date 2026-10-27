@@ -575,7 +575,7 @@ void NowPlaying::wrap_plain()
 void NowPlaying::lyrics_changed()
 {
     plain_track_ = kNone;
-    plain_down_ = plain_drag_ = false;
+    plain_down_ = plain_drag_ = plain_caught_ = false;
     wrap_track_ = kNone;
     slide_at_ = -1;
     if (lyrics_ && lyrics_->track == shown_.track)
@@ -1073,8 +1073,8 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
         press_down(e.x, e.y, now);
         plain_down_ = plain && e.y >= tok::npTextTop && e.y < lyrics_bottom(sz().npAlbumPitch);
         plain_drag_ = false;
+        plain_caught_ = plain_down_ && plain_scroll_.grab();
         if (plain_down_) {
-            plain_scroll_.stop();
             plain_vel_.clear();
             plain_vel_.add(now, e.y);
         }
@@ -1116,7 +1116,7 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
         plain_down_ = false;
         int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
         int64_t slop = tok::touchSlop;
-        if (dx * dx + dy * dy > slop * slop)
+        if (dx * dx + dy * dy > slop * slop || plain_caught_)
             return Act::None;
         fx x = touch_x_, y = touch_y_;
         if (back_ring_hit(x, y))
@@ -1189,19 +1189,8 @@ void NowPlaying::repeat_key(int64_t now)
 
 NowPlaying::Act NowPlaying::event(const Event& e, int64_t now)
 {
-    if (e.kind == Ev::TouchDown) {
-        swallow_ = idle_;
+    if (e.kind != Ev::TouchMove && e.kind != Ev::TouchUp)
         touched(now);
-        if (swallow_)
-            return Act::None;
-    } else if (e.kind == Ev::TouchMove || e.kind == Ev::TouchUp) {
-        if (swallow_) {
-            swallow_ = e.kind != Ev::TouchUp;
-            return Act::None;
-        }
-    } else {
-        touched(now);
-    }
     if (seeking_ && (e.kind == Ev::TouchMove || e.kind == Ev::TouchUp)) {
         seek_x_ = e.x;
         seek_dirty_ = true;

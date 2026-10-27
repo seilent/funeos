@@ -522,7 +522,11 @@ void DrmPresenter::drm_done(const drm_event_vblank& v)
                 cpu_last_ = front_;
             if (done_.size() >= kDoneCap)
                 done_.erase(done_.begin());
-            done_.push_back({pend_seq_, conv_ns_, t - flip_ns_, t});
+            PanDone d{pend_seq_, conv_ns_, t - flip_ns_, t};
+            d.gpu_ns = pend_buf_ >= 2 ? flip_gpu_ns_ : -1;
+            d.ready_ns = pend_buf_ >= 2 ? flip_ready_ns_ : -1;
+            d.post_ns = pend_buf_ >= 2 ? flip_post_ns_ : -1;
+            done_.push_back(d);
             cv_.notify_all();
         } else
             stale_++;
@@ -829,6 +833,7 @@ void DrmPresenter::gpu_tick()
             if (gst_[i] == GState::Gpu && g.complete(gseq_[i])) {
                 g.release(gseq_[i]);
                 gst_[i] = GState::Ready;
+                gready_[i] = mono_ns();
             }
         if (g.state() == GlState::Gone && !gpu_gone_) {
             gpu_keep_ = gpu_keep_ || gpu_kept(g);
@@ -891,6 +896,9 @@ void DrmPresenter::gpu_flip()
         return;
     }
     gst_[best] = GState::Flipping;
+    flip_gpu_ns_ = gready_[best] - gpost_[best];
+    flip_ready_ns_ = flip_ns_ - gready_[best];
+    flip_post_ns_ = gpost_[best];
     retry_ = false;
     owed_[0] = owed_[1] = kScreen;
     cpu_full_ = true;
@@ -996,6 +1004,7 @@ bool DrmPresenter::gpu_present(const GlFrameCmd& cmd)
             slots_[cmd.draws[d].src - 1].b[slots_[cmd.draws[d].src - 1].cur].last = seq;
     gst_[i] = GState::Gpu;
     gseq_[i] = seq;
+    gpost_[i] = mono_ns();
     mail_.push_back({seq, c});
     gstats_.frames++;
     uint64_t one = 1;

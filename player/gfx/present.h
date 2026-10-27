@@ -39,6 +39,9 @@ struct PanDone {
     uint32_t seq;
     int64_t write_ns, pan_ns, end_ns;
     bool ok = true;
+#ifdef FD_BOARD_A105
+    int64_t gpu_ns = -1, ready_ns = -1, post_ns = -1;
+#endif
 };
 
 struct PaceSeam {
@@ -510,6 +513,7 @@ private:
     Buf gbuf_[2];
     GState gst_[2] = {GState::Free, GState::Free};
     uint32_t gseq_[2] = {};
+    int64_t gpost_[2] = {}, gready_[2] = {}, flip_gpu_ns_ = -1, flip_ready_ns_ = -1, flip_post_ns_ = -1;
     std::vector<Slot> slots_;
     std::unique_ptr<GlClient> gl_;
     std::atomic<GlClient*> glp_{nullptr};

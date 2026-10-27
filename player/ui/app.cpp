@@ -569,6 +569,7 @@ bool App::pan_layers(bool front, int64_t now)
     if (phase_ != Phase::Home || over_ != Over::None || pan_moving_ || pan_drag_ || front == qp_front_ ||
         (front && !prefs().quickplay))
         return false;
+    pan_begun_ = now;
     hide_toast();
     home_scroll_.set(home_scroll_.target());
     home_drag_ = false;
@@ -1364,6 +1365,7 @@ bool App::gpu_fill(Presenter& p, int s, const MipView& v, int avail, int budget)
     if (to <= done)
         return false;
     Rect rows{v.r.x0 - 1, v.r.y0 - 1 + done, v.r.x1 + 1, v.r.y0 - 1 + to};
+    prof::Scope pc(prof::Copy);
     uint32_t* px[2];
     int stride = 0;
     if (!p.gpu_layers(s + 1, px, &stride))
@@ -1390,6 +1392,7 @@ bool App::gpu_flat(Presenter& p, int s, const MipView& v)
     t.h = want.h;
     t.sw = want.w;
     t.sh = want.h;
+    prof::Scope pc(prof::Copy);
     uint32_t* px[2];
     int stride = 0;
     if (!p.gpu_layers(s + 1, px, &stride))
@@ -1432,6 +1435,7 @@ int App::gpu_pan(int64_t now, fx t, Presenter& p)
     for (int s = 0; s < 2; s++) {
         if (!gpu_rows_[2 + s])
             continue;
+        prof::Scope pc(prof::Copy);
         int stride = 0;
         uint32_t* d = p.gpu_layer(3 + s, &stride);
         if (!d)

@@ -191,7 +191,7 @@ std::string stats_label(App& app, int64_t now)
     if (home && app.pan_ending(now))
         return "qp-pan-end";
     if (home && app.pan_shown())
-        return "qp-pan";
+        return Stats::kPanLabel;
     if (app.phase() == Phase::Home && app.sprites_stale())
         return "qp-pan-end";
     if (app.toast_visible())
@@ -8008,12 +8008,20 @@ int main(int argc, char** argv)
             uint32_t q = p.posted_seq();
             bool pf = prof::frame_begin_at(a);
             p.begin_frame(a, frame ? frame_target : -1);
+#ifdef FD_BOARD_A105
+            uint32_t sk = p.gpu_stats().skips;
+#endif
             app.frame(a / 1000000, p);
             p.flip();
             int64_t b = now_ns();
             if (p.frame_presents() > 1)
                 multi[ph]++;
             st.add(ph, a, b, p.pan_records() ? p.wait_ns() - w : -1);
+#ifdef FD_BOARD_A105
+            if (p.gpu_stats().skips != sk)
+                st.skip(ph);
+            st.pan_begun(app.pan_begun_ms());
+#endif
             st.label(q, p.posted_seq(), ph);
             PaceFrame pace_f;
             if (board::kFbTe && st.on && p.take_pace(pace_f))

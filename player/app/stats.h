@@ -28,6 +28,10 @@ struct PhaseStats {
     std::vector<int> wait_us;
     std::vector<int> write_us;
     std::vector<int> pan_us;
+#ifdef FD_BOARD_A105
+    std::vector<int> gpu_us, ready_us, begin_us;
+    int skips = 0;
+#endif
     int64_t span_ns = 0;
     int64_t panel_ns = 0;
     long panel_pans = 0, panel_lcdc = 0;
@@ -38,7 +42,8 @@ struct PhaseStats {
 };
 
 struct Stats {
-    static constexpr int64_t kGapNs = 100000000;
+    static constexpr int64_t kGapNs = 100000000, kLateNs = 20833000;
+    static constexpr const char* kPanLabel = "qp-pan";
 
     bool on = false;
     std::vector<std::pair<std::string, PhaseStats>> ph;
@@ -184,6 +189,18 @@ struct Stats {
             gap(s, k, t1, last_end, last);
     }
 
+#ifdef FD_BOARD_A105
+    int run_n = 0;
+    int64_t begin_ms = -1, begin_seen = -1;
+
+    void skip(const std::string& k)
+    {
+        if (active())
+            at(k).skips++;
+    }
+    void pan_begun(int64_t ms) { begin_ms = ms; }
+#endif
+
     void prof(const std::string& k, const prof::Frame& f)
     {
         if (!active())
@@ -300,6 +317,22 @@ struct Stats {
         if (d.write_ns >= 0)
             s.write_us.push_back((int)(d.write_ns / 1000));
         s.pan_us.push_back((int)(d.pan_ns / 1000));
+#ifdef FD_BOARD_A105
+        bool cont = pan_end >= 0 && pan_last == k && d.end_ns - pan_end < kGapNs;
+        run_n = cont ? run_n + 1 : 0;
+        if (!cont && k == kPanLabel && begin_ms >= 0 && begin_ms != begin_seen) {
+            s.begin_us.push_back((int)(d.end_ns / 1000 - begin_ms * 1000));
+            begin_seen = begin_ms;
+        }
+        if (d.gpu_ns >= 0) {
+            s.gpu_us.push_back((int)(d.gpu_ns / 1000));
+            s.ready_us.push_back((int)(d.ready_ns / 1000));
+            if (run_n < 4 || (cont && d.end_ns - pan_end > kLateNs))
+                log_info("funeos: %s frame %d: interval %.1f ms, vblank to post %.1f, gpu %.1f, ready %.1f, flip %.1f\n",
+                         k.c_str(), run_n, cont ? (d.end_ns - pan_end) / 1e6 : -1.0,
+                         cont ? (d.post_ns - pan_end) / 1e6 : -1.0, d.gpu_ns / 1e6, d.ready_ns / 1e6, d.pan_ns / 1e6);
+        }
+#endif
         gap(s, k, d.end_ns, pan_end, pan_last);
     }
 
@@ -342,7 +375,7 @@ struct Stats {
         long long fps10 = s.span_ns > 0 ? (long long)s.gap_us.size() * 10000000000LL / s.span_ns : 0;
         int late = 0;
         for (int g : s.gap_us)
-            if (g > 20833)
+            if (g > kLateNs / 1000)
                 late++;
         return std::to_string(s.work_us.size()) + " frames, " + std::to_string(fps10 / 10) + "." +
                std::to_string(fps10 % 10) + " fps, " + std::to_string(late) + " late";
@@ -362,6 +395,11 @@ struct Stats {
             part("wait", e.second.wait_us, waits(e.second.wait_us));
             part("write", e.second.write_us, "");
             part("pan", e.second.pan_us, e.second.pan_us.empty() ? "" : pan_extra(e.second.pan_us));
+#ifdef FD_BOARD_A105
+            part("begin", e.second.begin_us, "");
+            part("gpu", e.second.gpu_us, "");
+            part("ready", e.second.ready_us, e.second.skips ? "skips " + std::to_string(e.second.skips) : "");
+#endif
             part("frame", e.second.gap_us, "");
             log_info("%s\n", l.c_str());
             if (!e.second.pr.ev_us.empty())
@@ -386,6 +424,11 @@ struct Stats {
             line("wait", s.wait_us, waits(s.wait_us));
             line("write", s.write_us);
             line("pan", s.pan_us, s.pan_us.empty() ? "" : pan_extra(s.pan_us));
+#ifdef FD_BOARD_A105
+            line("begin", s.begin_us);
+            line("gpu", s.gpu_us);
+            line("ready", s.ready_us, s.skips ? "skips " + std::to_string(s.skips) : "");
+#endif
             line("frame", s.gap_us);
             line("sync", s.sync_us);
             line("wake", s.wake_us);

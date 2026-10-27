@@ -541,6 +541,7 @@ public:
     bool page_idle(PageId id, int64_t now) const;
     fx pan_at(int64_t now) const { return pan_.at(now); }
     bool pan_shown() const { return pan_moving_ || pan_drag_; }
+    int64_t pan_begun_ms() const { return pan_begun_; }
     bool menu_sprite_ready() const { return !menu_stale_; }
     bool pan_ending(int64_t now) const { return board::kMipPan && pan_moving_ && pan_built_ && now >= pan_.end(); }
     bool sprites_stale() const
@@ -1539,6 +1540,7 @@ private:
     bool qp_front_ = false, pan_moving_ = false, pan_drag_ = false, pan_finishing_ = false;
     bool front_dirty_ = true;
     int64_t pan_from_ = -1, pan_until_ = -1;
+    int64_t pan_begun_ = -1;
     bool pan_front_ = false, pan_stale_ = false, pan_built_ = false, pan_end_built_ = false;
     int menu_band_ = 0, qp_band_ = -1;
     bool menu_level_ok_ = false;

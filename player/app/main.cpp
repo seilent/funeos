@@ -3702,13 +3702,63 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                             }});
             end = 1000 + ms;
         } else if (kind == "btguard") {
-            bool hp = f.size() > 2 && f[2] == "headphones";
-            model(0, hp ? std::vector<std::string>{"headphones"} : std::vector<std::string>{});
+            std::string how = f.size() > 2 ? f[2] : "";
+            bool hp = how == "headphones";
+            auto pull = [&](int at) {
+                fx x = tok::canvasW / 2;
+                const fx ys[] = {fx_int(8), fx_int(40), fx_int(90)};
+                for (int i = 0; i < 3; i++)
+                    acts.push_back({at + i * 20, [&app, x, y = ys[i], i](int t) {
+                                        app.event({i ? Ev::TouchMove : Ev::TouchDown, t, x, y}, t);
+                                    }});
+                acts.push_back({at + 60, [&app, x, y = ys[2]](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
+                return at + 860;
+            };
+            auto tile = [&](int at, int item) {
+                for (int i = 0; i < 2; i++)
+                    acts.push_back({at + i * 50, [&app, item, i](int t) {
+                                        fx cx = 0, cy = 0;
+                                        if (app.pulldown().center(item, cx, cy))
+                                            app.event({i ? Ev::TouchUp : Ev::TouchDown, t, cx, cy}, t);
+                                    }});
+                return at + 50;
+            };
+            model(0, hp                  ? std::vector<std::string>{"headphones"}
+                     : how == "settings" ? std::vector<std::string>{"last"}
+                     : how == "np"       ? std::vector<std::string>{"active"}
+                                         : std::vector<std::string>{});
             key(900, Ev::KnobCw);
             key(1000, Ev::KnobSelect);
             acts.push_back({2400, [&app, hp](int t) { app.bt_page().open(hp ? BtPage::Headphones : BtPage::Phone, t); }});
-            tap(2600, fx_int(40), fx_int(20));
-            end = 2650 + ms;
+            if (how == "toast") {
+                acts.push_back({2600, [&app](int t) { app.event({Ev::TouchDown, t, fx_int(120), fx_int(250)}, t); }});
+                key(2650, Ev::KnobDouble);
+                end = 2650 + ms;
+            } else if (how == "settings") {
+                app.set_sys(&shot_sys);
+                int at = tile(pull(2600), PullDown::Sleep) + 1500;
+                key(at, Ev::KnobDouble);
+                at += 1500;
+                acts.push_back({at, [&app](int t) { app.settings_page().switch_pivot(4, t); }});
+                at += 1200;
+                model(at, {});
+                at += 400;
+                acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::UsbMode, t); }});
+                key(at + 20, Ev::KnobSelect);
+                at += 600;
+                key(at, Ev::KnobCw);
+                key(at + 20, Ev::KnobCw);
+                if (board::kUsbCleared)
+                    key(at + 40, Ev::KnobCw);
+                key(at + 200, Ev::KnobSelect);
+                end = at + 200 + ms;
+            } else if (how == "np") {
+                int at = tile(pull(2600), PullDown::Track) + 2000;
+                end = tile(pull(at), PullDown::Sleep) + ms;
+            } else {
+                tap(2600, fx_int(40), fx_int(20));
+                end = 2650 + ms;
+            }
         } else if (kind == "bteq") {
             std::vector<std::string> fl = rest(2);
             model(0, has(fl, "headphones") ? std::vector<std::string>{"headphones"} : std::vector<std::string>{});
@@ -4125,7 +4175,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         s.failed = state == "failed";
         s.up = !s.failed;
         s.live = state == "active" || state == "dop";
-        s.configured = s.live || state == "connected" || state == "guard";
+        s.configured = s.live || state == "connected" || state == "guard" || state == "toast";
         s.dop = state == "dop";
         s.rate = s.dop ? 176400 : num(4, 44100);
         acts.push_back({4000, [&app, s](int) { app.set_usb_dac(s); }});
@@ -4145,6 +4195,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         at += 1800;
         if (how == "host" && state == "guard") {
             tap(at, fx_int(40), fx_int(20));
+            at += 50;
+        } else if (how == "host" && state == "toast") {
+            acts.push_back({at, [&app](int t) { app.event({Ev::TouchDown, t, fx_int(120), fx_int(250)}, t); }});
+            key(at + 50, Ev::KnobDouble);
             at += 50;
         } else if (how == "pull") {
             fx x = tok::canvasW / 2;

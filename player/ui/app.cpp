@@ -326,6 +326,8 @@ const char* guard_title(PageId id) { return id == PageId::UsbDac ? "usb dac" : "
 
 const char* guard_line() { return board::kKeyPlay < 0 ? "hold 2 s to leave" : "hold play 2 s to leave"; }
 
+const char* guard_hint() { return board::kKeyPlay < 0 ? "hold the title 2 s to leave" : "hold play 2 s to leave"; }
+
 }
 
 bool App::home_moving(int64_t now) const
@@ -2737,8 +2739,12 @@ void App::dialog_accept(int64_t now)
             sys_->usb_mtp(dialog_ == DialogKind::Usb);
     } else if (item == "usb audio") {
         kbd_.close();
-        if (usb_mode_to(UsbMode::Audio, now) && sys_)
-            sys_->usb_audio_answer();
+        if (usb_mode_to(UsbMode::Audio, now)) {
+            if (sys_)
+                sys_->usb_audio_answer();
+        } else if (over_ == Over::Guard && guard_go_ == GuardGo::UsbDac) {
+            guard_go_ = GuardGo::UsbAnswer;
+        }
     } else if (item == "update firmware") {
         if (sys_ && sys_->update_run()) {
             upd_confirmed_ = true;
@@ -2861,6 +2867,8 @@ void App::sys_event(const SysEvent& e, int64_t now)
         usb_pending_ = false;
         if (usb_dialog_open())
             close_overlay(now);
+        if (guard_go_ == GuardGo::UsbAnswer)
+            guard_go_ = GuardGo::UsbDac;
         break;
     case SysEvent::ConfirmClose:
         if (confirm_open())
@@ -3361,7 +3369,7 @@ void App::media_key(const Event& e, int64_t now)
         return;
     }
     if (over_ == Over::Guard) {
-        if (top() == PageId::UsbDac)
+        if (guard_page_ == PageId::UsbDac)
             return;
         if (phone_.active)
             bt_post(BtCommand::Player, "", e.kind == Ev::MediaPause ? "Pause" : "Play");
@@ -3383,8 +3391,8 @@ bool App::enter_usb_dac(int64_t now)
         return true;
     if (sys_ && sys_->dock_file())
         return false;
-    if (in_stack(PageId::Bt) && exit_gated(PageId::Bt)) {
-        guard_toast(PageId::Bt, now);
+    if (in_stack(PageId::Bt) && gate_shut(PageId::Bt)) {
+        refuse_usb_dac(now);
         return false;
     }
     if (sys_ && sys_->exported())
@@ -3403,8 +3411,8 @@ void App::usb_dac_take(int64_t now)
     if (in_stack(PageId::UsbDac))
         return;
     bool bt = in_stack(PageId::Bt);
-    if (bt && exit_gated(PageId::Bt)) {
-        guard_toast(PageId::Bt, now);
+    if (bt && gate_shut(PageId::Bt)) {
+        refuse_usb_dac(now);
         return;
     }
     usb_dac_page_.open(now);
@@ -3415,11 +3423,11 @@ void App::usb_dac_take(int64_t now)
         leave_home(PageId::UsbDac, now);
     else
         push_page(PageId::UsbDac, now);
-    if (bt) {
-        bt_page_.eq_pane().confirm();
-        stack_.erase(std::remove(stack_.begin(), stack_.end(), PageId::Bt), stack_.end());
-    }
+    if (bt)
+        leave_mode_page(PageId::Bt);
 }
+
+void App::refuse_usb_dac(int64_t now) { guard_leave(PageId::Bt, GuardGo::UsbDac, now); }
 
 void App::leave_usb_dac(int64_t now)
 {
@@ -3433,7 +3441,7 @@ void App::leave_usb_dac(int64_t now)
 
 void App::usb_dac_edge(int64_t now)
 {
-    if (over_ == Over::Guard && !exit_gated(top()))
+    if (over_ == Over::Guard && !exit_gated(guard_page_))
         close_guard(now, false);
     if (input_depth_ == 0 && sys_ && sys_->dock_file() && in_stack(PageId::UsbDac) && !usb_dac_leave_ &&
         !(phase_ == Phase::PageExit && popping_ && top() == PageId::UsbDac))
@@ -5358,6 +5366,18 @@ void App::select_edge(bool down, int64_t now)
     }
 }
 
+void App::seek_hold(const Event& e, int64_t now)
+{
+    if (!player_ || player_->empty() || dac_held() || !card_queue_ok())
+        return;
+    seek_holds_ |= hold_bit(e.kind);
+    seek_dir_ = e.kind == Ev::NextHold || e.kind == Ev::RemoteFf ? 1 : -1;
+    seek_track_ = player_->track();
+    seek_pos_ = player_->position_ms();
+    seek_next_ = e.ms;
+    seek_tick(now);
+}
+
 void App::seek_tick(int64_t now)
 {
     if (seek_dir_ && (!player_ || player_->track() != seek_track_))
@@ -7011,15 +7031,19 @@ EqPane* App::eq_pane()
 
 void App::guard_toast(PageId id, int64_t now)
 {
-    toast_.show(now, guard_title(id), guard_line());
+    toast_.show(now, guard_title(id), guard_hint());
 }
 
-void App::open_guard(PageId id, int64_t now)
+void App::open_guard(PageId mode, GuardGo go, int64_t now)
 {
+    guard_page_ = mode;
+    guard_go_ = go;
+    exit_hold_ = false;
+    toast_.hide();
     saver_.land();
     saver_touch_ = false;
     nav_rep_ = nav_rep_bit_ = 0;
-    menu_.open(Menu::Dialog, guard_title(id), {guard_line()}, now, true, 0);
+    menu_.open(Menu::Dialog, guard_title(mode), {guard_line()}, now, true, 0);
     begin_overlay(Over::Guard, now);
 }
 
@@ -7037,11 +7061,11 @@ void App::close_guard(int64_t now, bool motion)
     full_redraw();
 }
 
-void App::guard_leave(PageId mode, int64_t now)
+void App::guard_leave(PageId mode, GuardGo go, int64_t now)
 {
-    bool overlay = mode == PageId::Bt || board::kKeyPlay < 0;
-    if (overlay && phase_ == Phase::Page && top() == mode && over_ == Over::None && page_idle(mode, now)) {
-        open_guard(mode, now);
+    bool shown = phase_ == Phase::Page || phase_ == Phase::Np;
+    if (shown && over_ == Over::None && !storage_ && (top() != mode || page_idle(mode, now))) {
+        open_guard(mode, go, now);
         return;
     }
     guard_toast(mode, now);
@@ -7111,9 +7135,10 @@ void App::guard_event(const Event& e, int64_t now)
         if (!board::kPrevNextVol)
             break;
         close_guard(now, false);
-        handle(e, now);
+        side_key(e, now);
         return;
     case Ev::PowerTap:
+    case Ev::PowerHold:
         close_guard(now, false);
         handle(e, now);
         return;
@@ -7123,10 +7148,103 @@ void App::guard_event(const Event& e, int64_t now)
     close_guard(now, true);
 }
 
+bool App::guard_player_key(const Event& e, int64_t now)
+{
+    switch (e.kind) {
+    case Ev::Play:
+        if (!phone_key(e) && !dac_held())
+            transport(e, now);
+        return true;
+    case Ev::Prev:
+    case Ev::Next:
+        np_skip(e, now);
+        return true;
+    case Ev::PrevHold:
+    case Ev::NextHold:
+        if (board::kKeyMap == board::KeyMap::Icons) {
+            if (!phone_key(e))
+                seek_hold(e, now);
+        } else if (e.kind == Ev::PrevHold) {
+            np_.shuffle_key(now);
+        } else if (!np_.variant()) {
+            toggle_favorite(now);
+        }
+        return true;
+    case Ev::PlayHold:
+        np_.repeat_key(now);
+        return true;
+    case Ev::VolUp:
+    case Ev::VolDown:
+    case Ev::KnobCw:
+    case Ev::KnobCcw:
+        if (player_)
+            player_->step_volume(vol_dir(e.kind), now);
+        return true;
+    default:
+        return false;
+    }
+}
+
+void App::leave_held(int64_t now)
+{
+    if (over_ != Over::Guard || guard_go_ == GuardGo::Leave) {
+        mode_leave(now);
+        return;
+    }
+    PageId mode = guard_page_;
+    GuardGo go = guard_go_;
+    uint32_t turns = turns_;
+    close_guard(now, false);
+    guard_pass_ = mode;
+    switch (go) {
+    case GuardGo::Leave:
+        break;
+    case GuardGo::Home:
+        go_home(now);
+        break;
+    case GuardGo::NowPlaying:
+        go_np(now);
+        break;
+    case GuardGo::Bluetooth:
+        open_bt_page(now);
+        break;
+    case GuardGo::Settings:
+        open_settings_page(now);
+        break;
+    case GuardGo::Gain:
+    case GuardGo::Sleep:
+        open_settings_page(now);
+        pd_value_ = go == GuardGo::Gain ? SettingsPage::Key::Gain : SettingsPage::Key::Sleep;
+        break;
+    case GuardGo::Search:
+        open_search_page(now);
+        break;
+    case GuardGo::Wifi:
+        open_wifi_page(now);
+        break;
+    case GuardGo::UsbDac:
+        enter_usb_dac(now);
+        break;
+    case GuardGo::UsbAnswer:
+        if (enter_usb_dac(now) && sys_)
+            sys_->usb_audio_answer();
+        break;
+    }
+    guard_pass_ = PageId::Hub;
+    if (turns_ != turns && in_stack(mode) && !(phase_ == Phase::PageExit && popping_ && top() == mode))
+        leave_mode_page(mode);
+}
+
+void App::leave_mode_page(PageId id)
+{
+    (id == PageId::Bt ? bt_page_.eq_pane() : usb_dac_page_.eq_pane()).confirm();
+    stack_.erase(std::remove(stack_.begin(), stack_.end(), id), stack_.end());
+}
+
 void App::user_back(int64_t now)
 {
     if (guarded(top()) && exit_gated(top())) {
-        guard_leave(top(), now);
+        guard_leave(top(), GuardGo::Leave, now);
         return;
     }
     pop_page(now);
@@ -7572,9 +7690,10 @@ void App::run_event(const Event& e, int64_t now)
     if (e.kind == Ev::TouchUp)
         release_thumbs(now);
     resume_keyboard();
-    Phase pressed_on = shown_at(e.pressed()).phase;
-    bool arm = e.kind == Ev::PlayHold && e.src == Src::Board && !continuation(e) &&
-               (pressed_on == Phase::Page || pressed_on == Phase::PageEnter) && exit_ready() &&
+    Shown pressed_on = shown_at(e.pressed());
+    bool on_bl1 = pressed_on.over == Over::Guard && (pressed_on.phase == Phase::Page || pressed_on.phase == Phase::Np);
+    bool on_mode = (pressed_on.phase == Phase::Page || pressed_on.phase == Phase::PageEnter) && guarded(top());
+    bool arm = e.kind == Ev::PlayHold && e.src == Src::Board && !continuation(e) && (on_bl1 || on_mode) && exit_ready() &&
                (over_ == Over::None || over_ == Over::Volume || (over_ == Over::Guard && !over_closing_));
     bool tap = e.src == Src::Board && e.tap_at >= 0;
     if ((e.kind != Ev::PlayHoldLong || e.src != Src::Board) && !(tap && e.tap_at < exit_at_))
@@ -7808,7 +7927,7 @@ void App::handle(Event e, int64_t now)
     if (e.kind == Ev::PlayHoldLong) {
         if (exit_hold_ && e.src == Src::Board && exit_ready() &&
             (over_ == exit_over_ || (exit_over_ == Over::Volume && over_ == Over::None)))
-            mode_leave(now);
+            leave_held(now);
         exit_hold_ = false;
         return;
     }
@@ -7853,7 +7972,9 @@ void App::handle(Event e, int64_t now)
         return;
     }
     if (over_ == Over::Guard) {
-        guard_event(e, now);
+        bool early = e.src == Src::Board && player_key(e) && shown_at(e.pressed()).over != Over::Guard;
+        if (!early || !guard_player_key(e, now))
+            guard_event(e, now);
         return;
     }
     if (boot_event(e, now))
@@ -7918,14 +8039,7 @@ void App::handle(Event e, int64_t now)
     case Ev::NextHold:
     case Ev::RemoteRew:
     case Ev::RemoteFf:
-        if (player_ && !player_->empty() && !dac && card_queue_ok()) {
-            seek_holds_ |= hb;
-            seek_dir_ = e.kind == Ev::NextHold || e.kind == Ev::RemoteFf ? 1 : -1;
-            seek_track_ = player_->track();
-            seek_pos_ = player_->position_ms();
-            seek_next_ = e.ms;
-            seek_tick(now);
-        }
+        seek_hold(e, now);
         return;
     case Ev::PowerTap:
         if (over_ == Over::PullDown)
@@ -8674,7 +8788,7 @@ void App::tick(int64_t now)
     if (guard_down_at_ >= 0 && now - guard_down_at_ >= ms(tok::input_modeExitHoldMs)) {
         guard_down_at_ = -1;
         if (exit_ready() && over_ == Over::Guard && !over_closing_)
-            mode_leave(now);
+            leave_held(now);
     }
     input_depth_--;
     if (held_play_ && guard_.due(phone_.active, now)) {
@@ -8951,9 +9065,11 @@ void App::np_precompose()
     np_q_ok_ = true;
 }
 
+bool App::np_track() const { return (player_ && !player_->empty()) || phone_track_; }
+
 bool App::np_target() const
 {
-    if ((!player_ || player_->empty()) && !phone_track_)
+    if (!np_track())
         return false;
     return !in_stack(PageId::UsbDac) || exit_gated(PageId::UsbDac) || in_stack(PageId::Np);
 }
@@ -8964,7 +9080,7 @@ void App::open_now_playing(int64_t now)
         return;
     if (over_ != Over::None || (phase_ != Phase::Home && phase_ != Phase::Page) || (phase_ == Phase::Home && pan_moving_))
         return;
-    if (phase_ == Phase::Page && top() == PageId::UsbDac)
+    if (phase_ == Phase::Page && top() == PageId::UsbDac && guard_pass_ != PageId::UsbDac)
         return;
     if (phase_ == Phase::Page && top() == PageId::Bt)
         bt_page_.eq_pane().confirm();
@@ -9231,15 +9347,16 @@ void App::go_np(int64_t now)
 {
     if (phase_ == Phase::Np)
         return;
-    if (in_stack(PageId::UsbDac) && exit_gated(PageId::UsbDac)) {
-        guard_leave(PageId::UsbDac, now);
+    if (in_stack(PageId::UsbDac) && gate_shut(PageId::UsbDac)) {
+        if (np_track())
+            guard_leave(PageId::UsbDac, GuardGo::NowPlaying, now);
         return;
     }
     auto last = [this](PageId id) {
         return (int)(std::find(stack_.rbegin(), stack_.rend(), id).base() - stack_.begin()) - 1;
     };
     int np = last(PageId::Np), bt = last(PageId::Bt);
-    if (np >= 0 && !(bt > np && exit_gated(PageId::Bt)))
+    if (np >= 0 && !(bt > np && gate_shut(PageId::Bt)))
         pd_page(PageId::Np, now);
     else
         open_now_playing(now);
@@ -9252,10 +9369,14 @@ void App::pulldown_act(int item, int64_t now)
     PageId to = item == PullDown::Bluetooth ? PageId::Bt : item == PullDown::Wifi ? PageId::Wifi : PageId::Settings;
     PageId mode = jump_mode();
     bool dac = phase_ == Phase::Page && top() == PageId::UsbDac;
-    if (jump && ((dac && item == PullDown::Gain) || jump_blocked(to))) {
+    if (jump && ((dac && item == PullDown::Gain) || jump_blocked(to)) && (item != PullDown::Wifi || wifi_send_)) {
         drop_pulldown();
         if (item != PullDown::Gain || !dac) {
-            guard_leave(mode, now);
+            GuardGo go = item == PullDown::Bluetooth ? GuardGo::Bluetooth
+                         : item == PullDown::Wifi    ? GuardGo::Wifi
+                         : item == PullDown::Gain    ? GuardGo::Gain
+                                                     : GuardGo::Sleep;
+            guard_leave(mode, go, now);
             return;
         }
         usb_dac_page_.switch_pivot(UsbDacPage::Settings, now);
@@ -9271,14 +9392,10 @@ void App::pulldown_act(int item, int64_t now)
         if (item == PullDown::Wifi && !wifi_send_)
             return;
         drop_pulldown();
-        if (item == PullDown::Bluetooth) {
+        if (item == PullDown::Bluetooth)
             open_bt_page(now);
-            return;
-        }
-        wifi_page_.open(now);
-        pd_page(PageId::Wifi, now);
-        if (mode == PageId::UsbDac && phase_ == Phase::PageExit && !popping_)
-            stack_.erase(std::remove(stack_.begin(), stack_.end(), PageId::UsbDac), stack_.end());
+        else
+            open_wifi_page(now);
         return;
     case PullDown::Gain:
     case PullDown::Sleep:
@@ -9457,7 +9574,7 @@ bool App::animating() const
         return true;
     if (over_ == Over::Sheet && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_)))
         return true;
-    if (over_ == Over::Sheet && storage_wanted() != storage_ && page_settled())
+    if ((over_ == Over::Sheet || over_ == Over::Guard) && storage_wanted() != storage_ && page_settled())
         return true;
     if ((storage_ && storage_form() != storage_form_) ||
         (check_play_ && sys_ && !sys_->card_changing() && !sys_->card_run()))
@@ -10280,6 +10397,7 @@ void App::frame(int64_t now, Presenter& p)
             close_row_sheet(true, now);
             row_return_ = {};
             boot_end(false, now);
+            close_guard(now, false);
         }
         if (wanted && over_ == Over::PullDown) {
             pull_.dismiss();
@@ -11135,8 +11253,9 @@ bool App::phone_key(const Event& e)
         return false;
     }
     if (!phone_.active) {
-        if (e.kind == Ev::Play && !off_ && phase_ == Phase::Page && top() == PageId::Bt &&
-            (over_ == Over::None || over_ == Over::Guard))
+        bool page = phase_ == Phase::Page && top() == PageId::Bt && (over_ == Over::None || over_ == Over::Guard);
+        bool guard = over_ == Over::Guard && guard_page_ == PageId::Bt && e.src != Src::Board;
+        if (e.kind == Ev::Play && !off_ && (page || guard))
             return bt_page_.play_key();
         return false;
     }
@@ -11228,7 +11347,7 @@ void App::take_bt(const BtModel& m, int64_t now)
     np_.set_phone_track(phone_track_);
     bt_stall(now);
     bt_glyph_ = bt_connected(bt_, bt_scope()) != nullptr;
-    if (over_ == Over::Guard && !exit_gated(top()))
+    if (over_ == Over::Guard && !exit_gated(guard_page_))
         close_guard(now, false);
     bt_page_.set_visible(phase_ == Phase::Page && top() == PageId::Bt && over_ == Over::None);
     bt_page_.set_model(bt_, bt_present_, bt_lost_, now);
@@ -11953,41 +12072,41 @@ bool App::jump_blocked(PageId to) const
     PageId mode = jump_mode();
     auto at = [this](PageId id) { return (int)(std::find(stack_.begin(), stack_.end(), id) - stack_.begin()); };
     bool kept = mode == to || (in_stack(to) && at(to) > at(mode));
-    return mode != PageId::Hub && exit_gated(mode) && !kept;
+    return mode != PageId::Hub && gate_shut(mode) && !kept;
 }
 
 void App::open_bt_page(int64_t now)
 {
     PageId mode = jump_mode();
     if (jump_blocked(PageId::Bt)) {
-        guard_leave(mode, now);
+        guard_leave(mode, GuardGo::Bluetooth, now);
         return;
     }
     bt_page_.open(bt_.role == BtRole::Headphones ? BtPage::Headphones : BtPage::Phone, now);
     pd_page(PageId::Bt, now);
     if (mode == PageId::UsbDac && phase_ == Phase::PageExit && !popping_)
-        stack_.erase(std::remove(stack_.begin(), stack_.end(), PageId::UsbDac), stack_.end());
+        leave_mode_page(PageId::UsbDac);
 }
 
 void App::open_settings_page(int64_t now)
 {
     PageId mode = jump_mode();
     if (jump_blocked(PageId::Settings)) {
-        guard_leave(mode, now);
+        guard_leave(mode, GuardGo::Settings, now);
         return;
     }
     if (!in_stack(PageId::Settings))
         settings_.open(prefs(), settings_info(), now);
     pd_page(PageId::Settings, now);
     if (mode == PageId::UsbDac && phase_ == Phase::PageExit && !popping_)
-        stack_.erase(std::remove(stack_.begin(), stack_.end(), PageId::UsbDac), stack_.end());
+        leave_mode_page(PageId::UsbDac);
 }
 
 void App::open_search_page(int64_t now)
 {
     PageId mode = jump_mode();
     if (jump_blocked(PageId::Search)) {
-        guard_leave(mode, now);
+        guard_leave(mode, GuardGo::Search, now);
         return;
     }
     search_kbd_ = true;
@@ -11997,7 +12116,18 @@ void App::open_search_page(int64_t now)
     }
     pd_page(PageId::Search, now);
     if (mode == PageId::UsbDac && phase_ == Phase::PageExit && !popping_)
-        stack_.erase(std::remove(stack_.begin(), stack_.end(), PageId::UsbDac), stack_.end());
+        leave_mode_page(PageId::UsbDac);
+}
+
+void App::open_wifi_page(int64_t now)
+{
+    if (!wifi_send_)
+        return;
+    PageId mode = jump_mode();
+    wifi_page_.open(now);
+    pd_page(PageId::Wifi, now);
+    if (mode == PageId::UsbDac && phase_ == Phase::PageExit && !popping_)
+        leave_mode_page(PageId::UsbDac);
 }
 
 void App::bar_transport(Ev k, int64_t now)
@@ -12019,8 +12149,8 @@ void App::go_home(int64_t now)
         return;
     }
     PageId mode = jump_mode();
-    if (mode != PageId::Hub && exit_gated(mode)) {
-        guard_leave(mode, now);
+    if (mode != PageId::Hub && gate_shut(mode)) {
+        guard_leave(mode, GuardGo::Home, now);
         return;
     }
     for (size_t i = 0; i + 1 < stack_.size(); i++) {

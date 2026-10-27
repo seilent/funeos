@@ -399,6 +399,7 @@ public:
     bool delete_song_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::DeleteSong; }
     const std::vector<std::string>& dialog_items() const { return dialog_items_; }
     const std::string& menu_title() const { return menu_.title(); }
+    const std::vector<std::string>& menu_items() const { return menu_.items(); }
     bool confirm_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Leave; }
     bool delete_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Delete; }
     bool eq_delete_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::EqDelete; }
@@ -714,11 +715,18 @@ private:
     void usb_dac_act(UsbDacPage::Act a, int64_t now);
     void usb_dac_rows();
     void open_usb_dac_sheet(SettingsPage::Key k, int64_t now);
+    enum class GuardGo : uint8_t {
+        Leave, Home, NowPlaying, Bluetooth, Settings, Gain, Sleep, Search, Wifi, UsbDac, UsbAnswer
+    };
     void guard_toast(PageId id, int64_t now);
-    void open_guard(PageId id, int64_t now);
+    void open_guard(PageId mode, GuardGo go, int64_t now);
     void close_guard(int64_t now, bool motion);
-    void guard_leave(PageId mode, int64_t now);
+    void guard_leave(PageId mode, GuardGo go, int64_t now);
     void guard_event(const Event& e, int64_t now);
+    bool guard_player_key(const Event& e, int64_t now);
+    void refuse_usb_dac(int64_t now);
+    void leave_held(int64_t now);
+    void leave_mode_page(PageId id);
     void apply_lists(int64_t now);
     void show_lists(int64_t now);
     void lists_sub();
@@ -783,6 +791,7 @@ private:
     void run_sheet_verb(const std::string& verb, int64_t now);
     void long_press(int64_t now);
     void seek_tick(int64_t now);
+    void seek_hold(const Event& e, int64_t now);
     bool pressed_item() const;
     void cancel_touch();
     void take_touch();
@@ -911,6 +920,7 @@ private:
     void open_bt_page(int64_t now);
     void open_settings_page(int64_t now);
     void open_search_page(int64_t now);
+    void open_wifi_page(int64_t now);
     void bar_transport(Ev k, int64_t now);
     fx nav_bottom() const { return nav_on() ? NavBar::top() : tok::canvasH; }
     bool nav_here() const { return nav_on() && !stack_.empty() && top() != PageId::Np; }
@@ -943,6 +953,7 @@ private:
     void go_np(int64_t now);
     bool toast_event(const Event& e, int64_t now);
     bool back_box(fx x, fx y) const;
+    bool np_track() const;
     bool np_target() const;
     void leave_home(PageId id, int64_t now);
     PullDown::Info pulldown_info(int64_t now) const;
@@ -1042,7 +1053,13 @@ private:
     void stall_drop();
     void phone_sent(const BtCommand& c);
     void handle(Event e, int64_t now);
-    bool exit_ready() const { return !off_ && phase_ == Phase::Page && guarded(top()) && !storage_; }
+    bool exit_ready() const
+    {
+        return !off_ && !storage_ &&
+               ((phase_ == Phase::Page && guarded(top())) ||
+                (over_ == Over::Guard && (phase_ == Phase::Page || phase_ == Phase::Np)));
+    }
+    bool gate_shut(PageId id) const { return id != guard_pass_ && exit_gated(id); }
     void user_back(int64_t now);
     void mode_leave(int64_t now);
     bool tab_context() const;
@@ -1412,6 +1429,9 @@ private:
     fx hdr_x_ = 0, hdr_y_ = 0;
     int64_t guard_down_at_ = -1;
     fx guard_x_ = 0, guard_y_ = 0;
+    PageId guard_page_ = PageId::Bt;
+    GuardGo guard_go_ = GuardGo::Leave;
+    PageId guard_pass_ = PageId::Hub;
     int seek_dir_ = 0;
     uint32_t seek_track_ = kNone;
     int64_t seek_pos_ = 0, seek_next_ = -1;

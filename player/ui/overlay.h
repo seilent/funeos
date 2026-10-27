@@ -41,6 +41,7 @@ public:
     ListView& list() { return list_; }
     int focus() const { return list_.focus_row(); }
     const std::string& title() const { return title_; }
+    const std::vector<std::string>& items() const { return model_.items; }
     Rect render(Canvas& c, Fonts& f, int64_t now);
     void set_frame(int top, int bottom)
     {

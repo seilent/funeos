@@ -34,7 +34,7 @@ shared=(usr/bin/funeos.sh usr/libexec/funeos-bounded.sh etc/init.d/S92_03_start_
     etc/funeos-bt/system.d/bluetooth.conf etc/funeos-bt/system.d/org.bluealsa.conf)
 vfw=$repo/kernel/boards/a105/vendor-fw.txt
 fromx1600=(usr/libexec/funeos-wifi/funeos-wifi usr/libexec/funeos-wifi/udhcpc.script)
-tools=(funeos funeos-abrefill funeos-fbmsg funeos-fatck funeos-syncfs funeos-fwsig funeos-wdt funeos-drmprobe)
+tools=(funeos funeos-abrefill funeos-fbmsg funeos-fatck funeos-syncfs funeos-fwsig funeos-wdt funeos-drmprobe funeos-gl)
 dirs=(bin sbin usr usr/bin usr/sbin usr/share etc etc/init.d etc/funeos dev proc sys tmp data vendor mnt mnt/sd_0 root
     run lib lib/firmware lib/modules)
 rd_dirs=(bin sbin usr usr/bin usr/sbin usr/share etc etc/funeos dev proc sys)
@@ -108,7 +108,9 @@ inputs() {
     [[ -f $mtp/a64/umtprd ]] || die "no $mtp/a64/umtprd, run BOARD=a105 player/mtp/build.sh a64"
     [[ -f $bb/busybox.links ]] || die "no $bb/busybox.links, run BOARD=a105 build/pkg/busybox.sh a64"
     id=$(sed -n 's/^constexpr int kMtpId = \([0-9]*\);$/\1/p' "$repo/player/board/a105.h")
+    gl=$(sed -n 's/^constexpr int kGlId = \([0-9]*\);$/\1/p' "$repo/player/board/a105.h")
     [[ -n $id ]] || die "no kMtpId in player/board/a105.h"
+    [[ -n $gl ]] || die "no kGlId in player/board/a105.h"
 }
 
 add() {
@@ -212,9 +214,10 @@ cmd_rootfs() {
     for f in wlan.ko modules.dep; do
         add 644 "$kernel/lib/modules/$release/$f" "lib/modules/$release/$f" kernel
     done
-    printf 'root:x:0:0:root:/root:/bin/sh\nmtp:x:%s:%s:mtp:/:/bin/false\n' "$id" "$id" | text 644 etc/passwd
-    printf 'root:x:0:\nmtp:x:%s:\n' "$id" | text 644 etc/group
-    printf 'root:*:0:0:99999:7:::\nmtp:*:0:0:99999:7:::\n' | text 600 etc/shadow
+    printf 'root:x:0:0:root:/root:/bin/sh\nmtp:x:%s:%s:mtp:/:/bin/false\ngl:x:%s:%s:gl:/:/bin/false\n' "$id" "$id" "$gl" "$gl" |
+        text 644 etc/passwd
+    printf 'root:x:0:\nmtp:x:%s:\ngl:x:%s:\n' "$id" "$gl" | text 644 etc/group
+    printf 'root:*:0:0:99999:7:::\nmtp:*:0:0:99999:7:::\ngl:*:0:0:99999:7:::\n' | text 600 etc/shadow
     "$repo/build/lib/vfatopts.sh" a105 | text 644 etc/funeos/vfat.opts
     "$repo/build/lib/vfatopts.sh" a105 group | text 644 etc/funeos/card.opts
     [[ $bringup == 0 ]] || echo bringup | text 644 etc/funeos/norefill
@@ -762,6 +765,10 @@ EOF
     echo "fw-a105: system.img holds exactly the $(wc -l < "$dir/a105.files") built entries, owner 0:0, modes and contents as built, no setuid or setgid"
     awk -F: '$2 !~ /^[*!]/ {f = 1} END {exit f}' "$t/rn/etc/shadow" || die "/etc/shadow leaves a password unlocked"
     awk -F: '$2 != "x" {f = 1} END {exit f}' "$t/rn/etc/passwd" || die "/etc/passwd holds a password field other than x"
+    grep -q '^-rwxr-xr-x 0/0 .* squashfs-root/usr/bin/funeos-gl$' "$t/list" || die "usr/bin/funeos-gl is not 0:0 755"
+    grep -qx "gl:x:$gl:$gl:gl:/:/bin/false" "$t/rn/etc/passwd" && grep -qx "gl:x:$gl:" "$t/rn/etc/group" &&
+        grep -qx 'gl:\*:0:0:99999:7:::' "$t/rn/etc/shadow" || die "no gl $gl user, group and locked shadow line"
+    echo "fw-a105: usr/bin/funeos-gl 0:0 755, user and group gl $gl, its password locked"
     [[ $(grep -c . "$t/rn/etc/funeos/ab.conf") == 1 && $(cat "$t/rn/etc/funeos/ab.conf") == other=stock ]] ||
         die "etc/funeos/ab.conf is not the one line other=stock"
     [[ $(cat "$t/rn/etc/funeos/board") == a105 ]] || die "etc/funeos/board is not a105"

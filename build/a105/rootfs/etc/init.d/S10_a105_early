@@ -192,6 +192,11 @@ start() {
         say "/dev/$v not mounted on /vendor"
     fi
     answer
+    if [ -c "$r/dev/galcore" ] && chown root:gl "$r/dev/galcore" && chmod 660 "$r/dev/galcore"; then
+        say "galcore root:gl 660"
+    else
+        say "galcore not given to gl"
+    fi
     echo /sbin/mdev > "$r/proc/sys/kernel/hotplug"
     echo 10 > "$r/sys/class/firmware/timeout"
     say "hotplug mdev, firmware timeout 10 s"

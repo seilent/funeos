@@ -14,6 +14,7 @@ A105_ROOTS = [
     "sbin/watchdog", "bin/mount", "bin/umount", "sbin/reboot", "sbin/poweroff", "bin/kill", "usr/bin/tail",
     "bin/dd", "usr/bin/od", "usr/bin/tr", "usr/bin/head", "bin/sed", "bin/grep", "usr/bin/killall", "usr/bin/setsid",
     "bin/sleep", "bin/cat", "bin/mkdir", "bin/ln", "bin/rm", "bin/ls", "usr/bin/awk", "usr/bin/mkfifo", "bin/pidof",
+    "bin/chown", "bin/chmod",
     "usr/bin/md5sum", "usr/bin/find", "usr/bin/wc", "bin/dmesg", "usr/bin/nohup", "sbin/mkdosfs",
     "sbin/e2fsck", "sbin/mke2fs", "usr/bin/printf", "usr/bin/flock",
     "usr/libexec/funeos-wifi/funeos-wifi", "usr/libexec/funeos-wifi/udhcpc.script", "usr/sbin/wpa_supplicant",

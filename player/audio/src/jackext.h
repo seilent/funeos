@@ -3,23 +3,22 @@
 
 namespace fa {
 
-class InputJack {
+class ExtconJack {
 public:
-    ~InputJack();
-    bool open(const std::string& name, int event_fd = -2);
+    ~ExtconJack();
+    bool open(const std::string& spec, int event_fd = -2);
     int fd() const { return fd_; }
     int state() const { return state_; }
+    const std::string& node() const { return node_; }
     bool handle();
     bool reread();
 
 private:
     bool find();
-    bool read_switch();
 
-    std::string name_;
+    std::string dir_, name_, node_;
     int fd_ = -1;
     int state_ = -1;
-    bool scan_ = false;
 };
 
 }

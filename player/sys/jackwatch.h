@@ -4,7 +4,7 @@
 #include <type_traits>
 
 #include "../audio/src/jack.h"
-#include "../audio/src/jackin.h"
+#include "../audio/src/jackext.h"
 #include "../board/board.h"
 
 namespace fd {
@@ -38,7 +38,8 @@ private:
 };
 
 using JackWatch =
-    JackWatchT<std::conditional_t<board::kJackKind == board::JackKind::Evdev, fa::InputJack, fa::Headset>>;
-constexpr const char* kJackSource = board::kJackKind == board::JackKind::Evdev ? board::kInputJack : board::kJackSwitch;
+    JackWatchT<std::conditional_t<board::kJackKind == board::JackKind::Extcon, fa::ExtconJack, fa::Headset>>;
+constexpr const char* kJackSource =
+    board::kJackKind == board::JackKind::Extcon ? board::kJackExtcon : board::kJackSwitch;
 
 }

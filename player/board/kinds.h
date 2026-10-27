@@ -7,7 +7,7 @@ enum class VolumeLaw { Attenuation, Index };
 enum class Gadget { AndroidUsb, Configfs };
 enum class UpdateKind { Ap80Iso, V1Ota, A105Ab };
 enum class KeyMap { Nav, Icons };
-enum class JackKind { None, Switch, Evdev };
+enum class JackKind { None, Switch, Extcon };
 enum class Display { Fbdev, Drm };
 enum class LedKind { Pattern, Pwm2 };
 

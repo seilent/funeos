@@ -15,3 +15,5 @@
 
 static_assert((fd::board::kJackKind == fd::board::JackKind::Switch) == (*fd::board::kJackSwitch != '\0'),
               "a switch jack names its path");
+static_assert((fd::board::kJackKind == fd::board::JackKind::Extcon) == (*fd::board::kJackExtcon != '\0'),
+              "an extcon jack names its class dir and device");

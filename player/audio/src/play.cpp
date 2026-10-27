@@ -12,7 +12,7 @@
 #include "alsa.h"
 #include "engine.h"
 #include "jack.h"
-#include "jackin.h"
+#include "jackext.h"
 #include "queue.h"
 #include "session.h"
 #include "state.h"
@@ -97,8 +97,8 @@ int main(int argc, char** argv)
     const char* eqfile = nullptr;
     const char* earfile = nullptr;
     const char* statedir = nullptr;
-    constexpr bool input_jack = fd::board::kJackKind == fd::board::JackKind::Evdev;
-    const char* jack = input_jack ? fd::board::kInputJack : fd::board::kJackSwitch;
+    constexpr bool extcon_jack = fd::board::kJackKind == fd::board::JackKind::Extcon;
+    const char* jack = extcon_jack ? fd::board::kJackExtcon : fd::board::kJackSwitch;
     double seconds = 0;
     uint32_t crossfade = 0;
     SinkRequest req;
@@ -198,10 +198,10 @@ int main(int argc, char** argv)
             return 1;
     }
 
-    std::conditional_t<input_jack, InputJack, Headset> headset;
+    std::conditional_t<extcon_jack, ExtconJack, Headset> headset;
     bool have_jack = headset.open(jack);
     if (have_jack)
-        printf("headset %d, %s\n", headset.state(), headset.fd() < 0 ? "polled" : input_jack ? "input" : "uevents");
+        printf("headset %d, %s\n", headset.state(), headset.fd() < 0 ? "polled" : "uevents");
 
     Engine eng(&sink, mx);
     eng.set_silent(silent);

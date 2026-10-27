@@ -31,7 +31,7 @@ constexpr const char* kJackSwitch = "";
 constexpr const char* kRemoteSw = "";
 constexpr const char* kRemoteOurs = "";
 constexpr JackKind kJackKind = JackKind::None;
-constexpr const char* kInputJack = "";
+constexpr const char* kJackExtcon = "";
 constexpr const char* kHoldSwitch = "";
 constexpr bool kTouchAbsinfo = false;
 constexpr int kTouchRawW = 240, kTouchRawH = 320;

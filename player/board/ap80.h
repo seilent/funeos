@@ -31,7 +31,7 @@ constexpr const char* kJackSwitch = "/sys/class/switch/headset/state";
 constexpr const char* kRemoteSw = "";
 constexpr const char* kRemoteOurs = "";
 constexpr JackKind kJackKind = JackKind::Switch;
-constexpr const char* kInputJack = "";
+constexpr const char* kJackExtcon = "";
 constexpr const char* kHoldSwitch = "";
 constexpr bool kTouchAbsinfo = true;
 constexpr int kTouchRawW = 360, kTouchRawH = 480;

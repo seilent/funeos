@@ -585,6 +585,7 @@ inline constexpr Tag kTags[] = {
     {"STREAM_READ", 2, "rev", "u64", Kind::U64, false},
     {"STREAM_READ", 3, "offset", "u64", Kind::U64, false},
     {"STREAM_READ", 4, "len", "u32", Kind::U32, false},
+    {"STREAM_READ", 5, "landed", "u64", Kind::U64, false},
     {"STREAM_READ.reply", 1, "offset", "u64", Kind::U64, false},
     {"STREAM_READ.reply", 2, "size", "u64", Kind::U64, false},
     {"STREAM_READ.reply", 3, "data", "bytes", Kind::Bytes, false},
@@ -686,7 +687,7 @@ inline constexpr Tag kTags[] = {
     {"PhoneItem", 19, "rate", "u32", Kind::U32, false},
     {"PhoneItem", 20, "bits", "u8", Kind::U8, false},
 };
-inline constexpr int kTagCount = 390;
+inline constexpr int kTagCount = 391;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -1382,6 +1383,7 @@ inline constexpr uint8_t file = 1;
 inline constexpr uint8_t rev = 2;
 inline constexpr uint8_t offset = 3;
 inline constexpr uint8_t len = 4;
+inline constexpr uint8_t landed = 5;
 }
 namespace STREAM_READ_reply {
 inline constexpr uint8_t offset = 1;

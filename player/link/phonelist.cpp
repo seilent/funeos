@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstdio>
 
+#include "../core/log.h"
+
 namespace fd {
 
 uint8_t PhoneStage::page(const LinkBody& b, int64_t now)
@@ -231,8 +233,9 @@ void LinkPull::finish(LinkSession* s, const char* why, int64_t now)
     std::vector<uint16_t> seqs;
     for (const auto& o : open_)
         seqs.push_back(o.first);
+    bool cut = false;
     if (!seqs.empty() && s && s->open()) {
-        s->cancel(seqs, now);
+        cut = s->cancel(seqs, now);
         cancel_at_ = now;
         cancel_ms_ = drain_ms_ = -1;
         cancel_left_ += seqs.size();
@@ -244,6 +247,8 @@ void LinkPull::finish(LinkSession* s, const char* why, int64_t now)
     printf("funeos: dev pull file %llu %s: %llu of %llu bytes in %lld ms, %llu kB/s\n", (unsigned long long)item_.file,
            why, (unsigned long long)got_, (unsigned long long)item_.size, (long long)ms,
            (unsigned long long)(got_ * 1000 / (uint64_t)ms / 1000));
+    if (s && !cut)
+        log_info("funeos: link pull landed %llu\n", (unsigned long long)s->landed());
     on_ = false;
     done_ = std::string(why) == "done";
 }

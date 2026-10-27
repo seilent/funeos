@@ -520,6 +520,7 @@ tag STREAM_READ 1 file u64 one
 tag STREAM_READ 2 rev u64 one
 tag STREAM_READ 3 offset u64 one
 tag STREAM_READ 4 len u32 one
+tag STREAM_READ 5 landed u64 one
 tag STREAM_READ.reply 1 offset u64 one
 tag STREAM_READ.reply 2 size u64 one
 tag STREAM_READ.reply 3 data bytes one

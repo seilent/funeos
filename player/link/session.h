@@ -94,8 +94,9 @@ public:
     bool take_answer(LinkAnswer& out);
     bool can_read() const;
     uint16_t read(uint64_t file, uint64_t rev, uint64_t offset, uint32_t len, int64_t now);
-    void cancel(const std::vector<uint16_t>& seqs, int64_t now);
+    bool cancel(const std::vector<uint16_t>& seqs, int64_t now);
     size_t reads_open() const { return reads_.size(); }
+    uint64_t landed() const { return landed_; }
     bool read_ready() const { return !reads_done_.empty(); }
     bool take_read(LinkRead& out);
     bool reply(const LinkCommand& c, const LinkWriter& body, int64_t now);
@@ -112,7 +113,7 @@ private:
         uint8_t type;
         bool reply;
         std::vector<uint8_t> bytes;
-        size_t sent = 0;
+        size_t sent = 0, stamp = 0;
     };
     struct Open {
         uint8_t type;
@@ -139,7 +140,8 @@ private:
     void hello(LinkCommand& c, int64_t now);
     void dispatch(LinkCommand& c, int64_t now);
     bool image(LinkCommand& c, int64_t now);
-    void send(uint8_t type, uint8_t flags, uint16_t seq, const std::vector<uint8_t>& body, int64_t now);
+    void send(uint8_t type, uint8_t flags, uint16_t seq, const std::vector<uint8_t>& body, int64_t now,
+              size_t stamp = 0);
     bool answer(const LinkCommand& c, uint8_t flags, const std::vector<uint8_t>& body, int64_t now);
     uint16_t next_seq();
     bool busy(int64_t now) const;
@@ -161,7 +163,7 @@ private:
     std::deque<LinkAnswer> answers_;
     std::vector<Read> reads_;
     std::deque<LinkRead> reads_done_;
-    uint64_t app_features_ = 0;
+    uint64_t app_features_ = 0, landed_ = 0;
     uint16_t app_minor_ = 0;
     Image img_;
     size_t queued_ = 0;

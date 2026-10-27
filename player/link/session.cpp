@@ -7,6 +7,8 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "../core/log.h"
+
 namespace fd {
 
 namespace {
@@ -114,6 +116,8 @@ void LinkSession::close(const std::string& why)
 {
     if (fd_ < 0)
         return;
+    if (has(proto::msg::STREAM_READ) && app_has(proto::msg::STREAM_READ))
+        log_info("funeos: link pull landed %llu\n", (unsigned long long)landed_);
     if (closer_)
         closer_(fd_);
     ::close(fd_);
@@ -207,24 +211,29 @@ uint16_t LinkSession::read(uint64_t file, uint64_t rev, uint64_t offset, uint32_
     namespace t = proto::tag::STREAM_READ;
     LinkWriter w;
     w.u64(t::file, file).u64(t::rev, rev).u64(t::offset, offset).u32(t::len, len);
+    size_t stamp = (size_t)proto::headerBytes + w.size() + (size_t)proto::tlvHeaderBytes;
+    w.u64(t::landed, landed_);
     uint16_t seq = next_seq();
     reads_.push_back({seq, offset, now, (frozen_at_ >= 0 ? frozen_at_ : now) + proto::requestTimeoutMs, false});
-    send(proto::msg::STREAM_READ, proto::flagWant, seq, w.data(), now);
+    send(proto::msg::STREAM_READ, proto::flagWant, seq, w.data(), now, stamp);
     return fd_ >= 0 ? seq : 0;
 }
 
-void LinkSession::cancel(const std::vector<uint16_t>& seqs, int64_t now)
+bool LinkSession::cancel(const std::vector<uint16_t>& seqs, int64_t now)
 {
     if (!open())
-        return;
+        return false;
     LinkWriter w;
     for (Read& r : reads_)
         if (!r.cancelled && std::find(seqs.begin(), seqs.end(), r.seq) != seqs.end()) {
             r.cancelled = true;
             w.u16(proto::tag::STREAM_CANCEL::seq, r.seq);
         }
-    if (w.size())
-        send(proto::msg::STREAM_CANCEL, 0, next_seq(), w.data(), now);
+    if (!w.size())
+        return false;
+    send(proto::msg::STREAM_CANCEL, 0, next_seq(), w.data(), now);
+    log_info("funeos: link pull landed %llu\n", (unsigned long long)landed_);
+    return true;
 }
 
 void LinkSession::hold_read(bool held, int64_t now)
@@ -361,6 +370,9 @@ void LinkSession::write(int64_t now)
 {
     while (fd_ >= 0 && !out_.empty()) {
         Out& o = out_.front();
+        if (o.stamp && o.sent == 0)
+            for (size_t k = 0; k < 8; k++)
+                o.bytes[o.stamp + k] = uint8_t(landed_ >> (8 * k));
         ssize_t r = ::send(fd_, o.bytes.data() + o.sent, o.bytes.size() - o.sent, MSG_DONTWAIT | MSG_NOSIGNAL);
         if (r > 0) {
             o.sent += (size_t)r;
@@ -459,6 +471,8 @@ void LinkSession::frame(LinkFrame& f, int64_t now)
 
 void LinkSession::stream_reply(LinkFrame& f, LinkCommand& c)
 {
+    const LinkField* x = f.flags & proto::flagError ? nullptr : c.body.get("data");
+    landed_ += x ? x->s.size() : 0;
     auto it = std::find_if(reads_.begin(), reads_.end(), [&](const Read& r) { return r.seq == f.seq; });
     if (it == reads_.end())
         return;
@@ -624,13 +638,15 @@ void LinkSession::abort_image(uint8_t code, int64_t now)
         abort_push(code, now);
 }
 
-void LinkSession::send(uint8_t type, uint8_t flags, uint16_t seq, const std::vector<uint8_t>& body, int64_t now)
+void LinkSession::send(uint8_t type, uint8_t flags, uint16_t seq, const std::vector<uint8_t>& body, int64_t now,
+                       size_t stamp)
 {
     if (fd_ < 0)
         return;
     if (out_.empty())
         last_tx_ = now;
-    out_.push_back({type, (flags & (proto::flagReply | proto::flagError)) != 0, link_frame(type, flags, seq, body)});
+    out_.push_back(
+        {type, (flags & (proto::flagReply | proto::flagError)) != 0, link_frame(type, flags, seq, body), 0, stamp});
     queued_ += out_.back().bytes.size();
     if (queued_ > kLinkQueueBytes)
         write(now);

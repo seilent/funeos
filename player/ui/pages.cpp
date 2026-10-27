@@ -567,9 +567,7 @@ void HistoryPage::switch_pivot(int p, int64_t now)
     land();
     pane().reset_presses();
     Canvas sc(scratch_);
-    Rect area = content_rect();
-    sc.set_clip(area);
-    sc.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    sc.set_clip(content_rect());
     fonts_.begin_frame(-1);
     draw_content(sc, now, false);
     fonts_.begin_frame(kGlyphCap);
@@ -605,7 +603,6 @@ void HistoryPage::draw_motion(Canvas& c, int64_t now)
     if (motion_.needs_in(now)) {
         Canvas sc(scratch_);
         sc.set_clip(area);
-        sc.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
         bool keep = retry_;
         retry_ = false;
         fonts_.begin_frame(-1);
@@ -630,6 +627,7 @@ Rect HistoryPage::content_rect() const { return {0, px(tok::contentTop), kPortra
 
 void HistoryPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
+    c.vgradient(content_rect(), tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
     ListView& p = pane();
     int n = p.model() ? p.model()->count() : 0;
     if (!status_.empty()) {

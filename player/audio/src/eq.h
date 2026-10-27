@@ -58,6 +58,7 @@ struct EqLevel {
 };
 
 bool design_biquad(const EqBand& band, double rate, BiquadCoef& out);
+double curve_mag2(const BiquadCoef* c, int n, double w);
 double eq_boost_peak(const EqProfile& p);
 double eq_true_peak(const EqProfile& p);
 uint32_t eq_scans();
@@ -108,9 +109,10 @@ struct EqRateRow {
     uint32_t rate;
     uint32_t count;
     int32_t preamp_q;
-    int16_t preamp_n;
     BiquadQ bq[kEqSetBands];
 };
+
+double eq_loudness(const EqRateRow& row, double preamp_db);
 
 constexpr int kEqRates = 18;
 extern const uint32_t kEqRateList[kEqRates];
@@ -118,6 +120,8 @@ extern const uint32_t kEqRateList[kEqRates];
 struct EqSet {
     bool active;
     bool has_correction;
+    int16_t loud_n;
+    int16_t correction_loud_n;
     EqRateRow rows[kEqRates];
     EqRateRow correction[kEqRates];
 };

@@ -9973,18 +9973,23 @@ void App::eq_headset(int64_t now)
 
 void App::eq_cap()
 {
-    uint32_t cap = player_ ? player_->eq_capped() : 0, rate = 0;
+    uint32_t rate = 0;
     fa::OutFormat f;
     bool dop = false;
-    if (!player_ || player_->stopped())
+    if (!player_ || player_->stopped()) {
         eq_dop_ = false;
-    else if (player_->output(rate, f, dop))
+        eq_trim_ = 0;
+        eq_cap_ = 0;
+    } else if (player_->output(rate, f, dop)) {
         eq_dop_ = dop;
+        eq_trim_ = player_->dop_trim();
+        eq_cap_ = dop ? 0 : player_->eq_capped();
+    }
     int o = eq_output();
-    eqs_.set_cap(o, cap);
+    eqs_.set_cap(o, eq_cap_);
     eqs_.set_cap(1 - o, 0);
-    eqs_.set_dop(o, eq_dop_);
-    eqs_.set_dop(1 - o, false);
+    eqs_.set_dop(o, eq_dop_, eq_trim_);
+    eqs_.set_dop(1 - o, false, 0);
 }
 
 void App::eq_peaks()

@@ -160,13 +160,15 @@ public:
         cap_[out] = cap;
     }
     uint32_t cap(int out) const { return cap_[out]; }
-    void set_dop(int out, bool on)
+    void set_dop(int out, bool on, int trim)
     {
-        if (dop_[out] != on)
+        if (dop_[out] != on || dop_trim_[out] != trim)
             levels_rev_++;
         dop_[out] = on;
+        dop_trim_[out] = trim;
     }
     bool dop(int out) const { return dop_[out]; }
+    int dop_trim(int out) const { return dop_trim_[out]; }
     void set_peaks(int out, const fa::EqPeaks& set, const fa::EqPeaks& alone);
     EqLevels levels(int out, bool alone = false) const;
     uint32_t levels_rev() const { return levels_rev_; }
@@ -318,6 +320,7 @@ private:
     std::string headset_, headset_name_;
     uint32_t cap_[kEqOutputs] = {};
     bool dop_[kEqOutputs] = {};
+    int dop_trim_[kEqOutputs] = {};
     fa::EqPeaks peaks_[kEqOutputs], alone_[kEqOutputs];
     mutable EqLevels last_[kEqOutputs], last_alone_[kEqOutputs];
     uint32_t levels_rev_ = 1;

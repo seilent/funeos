@@ -130,11 +130,11 @@ void EqPane::build(int64_t now, uint64_t focus)
         else if (headed && lv.has_preamp)
             head.value = eq_gain_text(lv.preamp10, false);
         peaked = !graphic && store_->on(p) && store_->listed(p);
-        bool dop = store_->dop(base), known = level == 1 ? one.has_peak : dop ? lv.has_preamp : lv.has_peak;
+        bool dop = store_->dop(base), known = level == 1 ? one.has_peak : dop || lv.has_peak;
         if (level == 2)
             peak.value = eq_gain_text(0, true);
         else if (known)
-            peak.value = eq_gain_text(level == 1 ? one.peak10 : dop ? lv.preamp10 : lv.peak10, true);
+            peak.value = eq_gain_text(level == 1 ? one.peak10 : dop ? -5 * store_->dop_trim(base) : lv.peak10, true);
         if (peaked)
             peak_line_ = off ? head.value : peak.value.empty() ? "" : peak.title + " " + peak.value;
     }

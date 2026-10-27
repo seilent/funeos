@@ -151,6 +151,7 @@ public:
     void wait_dac_eq(bool on);
     bool dac_eq_waiting() const { return eng_ && eng_->dac_eq_gated(); }
     uint32_t eq_capped() const { return eng_ ? eng_->eq_capped() : 0; }
+    int dop_trim() const { return eng_ && out_dop_ ? eng_->dop_stream_trim() : 0; }
     bool dac_playing() const;
     void lower_volume_now(int v, int64_t now);
     uint32_t eq_applied() const { return eq_applied_; }

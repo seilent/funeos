@@ -229,8 +229,10 @@ int main(int argc, char** argv)
         EqProfile both, alone;
         combine_eq(earfile ? &prof[0] : nullptr, eqfile ? &prof[1] : nullptr, both);
         combine_eq(earfile ? &prof[0] : nullptr, nullptr, alone);
+        EqSet* set = build_eq_set(&both, earfile && eqfile ? &alone : nullptr);
         printf("eq: preamp %.1f dB\n", both.preamp);
-        eng.set_eq(build_eq_set(&both, earfile && eqfile ? &alone : nullptr));
+        printf("eq: loudness %.2f dB\n", eq_loudness(*eq_row(set, 352800), both.preamp));
+        eng.set_eq(set);
     }
     if (vol >= 0)
         eng.set_volume(vol, true);
@@ -280,8 +282,11 @@ int main(int argc, char** argv)
             switch (ev.type) {
             case EngineEvent::Opened:
                 cur_rate = ev.fmt.rate;
-                printf("open rate %u in %u bit %u ch out %s %u ch period %u buffer %u\n", ev.fmt.rate, ev.fmt.bits,
+                printf("open rate %u in %u bit %u ch out %s %u ch period %u buffer %u", ev.fmt.rate, ev.fmt.bits,
                        ev.fmt.channels, out_name(ev.sink.format), ev.sink.channels, ev.sink.period, ev.sink.buffer);
+                if (ev.fmt.pad & kDopFlag)
+                    printf(" dop trim %d", eng.dop_stream_trim());
+                printf("\n");
                 break;
             case EngineEvent::OpenFailed:
                 printf("rejected rate %u in %u bit %u ch: %s\n", ev.fmt.rate, ev.fmt.bits, ev.fmt.channels,

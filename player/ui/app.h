@@ -1091,6 +1091,8 @@ private:
     bool eq_sent_[kEqOutputs] = {}, eq_sent_on_[kEqOutputs] = {}, eq_sent_c_on_[kEqOutputs] = {}, eq_sent_peaks_[kEqOutputs] = {};
     uint32_t eq_peaks_gen_[kEqOutputs] = {}, adj_rev_ = 0, adj_levels_rev_ = 0;
     bool eq_card_ = false, back_wait_ = false, eq_waiting_ = false, eq_wait_over_ = false, eq_dop_ = false;
+    int eq_trim_ = 0;
+    uint32_t eq_cap_ = 0;
     int64_t eq_wait_at_ = -1;
     std::string eq_capped_key_;
     uint32_t eq_gone_rev_ = UINT32_MAX;

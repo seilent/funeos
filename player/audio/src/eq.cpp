@@ -260,6 +260,41 @@ static double mag2(const BiquadCoef& c, double cr, double ci, double c2r, double
 
 static double mag(const BiquadCoef& c, double w) { return sqrt(mag2(c, cos(w), -sin(w), cos(2 * w), -sin(2 * w))); }
 
+static double curve_mag2(const BiquadCoef* c, int n, double cr, double sn)
+{
+    double m = 1;
+    for (int k = 0; k < n; k++)
+        m *= mag2(c[k], cr, -sn, 2 * cr * cr - 1, -2 * sn * cr);
+    return m;
+}
+
+double curve_mag2(const BiquadCoef* c, int n, double w) { return curve_mag2(c, n, cos(w), sin(w)); }
+
+constexpr int kLoudPoints = 240;
+constexpr uint32_t kLoudRate = 352800;
+
+struct LoudTable {
+    double w[kLoudPoints], cr[kLoudPoints], sn[kLoudPoints];
+    double sum = 0;
+};
+
+static LoudTable make_loud_table()
+{
+    const double pi = 3.14159265358979323846;
+    const BiquadCoef k[2] = {
+        {1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585},
+        {1, -2, 1, -1.99004745483398, 0.99007225036621}};
+    LoudTable t;
+    for (int i = 0; i < kLoudPoints; i++) {
+        double f = 20 * pow(1000.0, (i + 0.5) / kLoudPoints), w = 2 * pi * f / kLoudRate;
+        t.w[i] = curve_mag2(k, 2, 2 * pi * f / 48000);
+        t.cr[i] = cos(w);
+        t.sn[i] = sin(w);
+        t.sum += t.w[i];
+    }
+    return t;
+}
+
 static std::atomic<uint32_t> g_scans{0};
 
 static double peak_db(const EqProfile& p, bool boosts)
@@ -276,12 +311,7 @@ static double peak_db(const EqProfile& p, bool boosts)
                 centre[n++] = 2 * pi * b.freq / rate;
         if (!n)
             continue;
-        auto at = [&](double w) {
-            double cr = cos(w), sn = sin(w), m = 1;
-            for (int k = 0; k < n; k++)
-                m *= mag2(c[k], cr, -sn, 2 * cr * cr - 1, -2 * sn * cr);
-            return m;
-        };
+        auto at = [&](double w) { return curve_mag2(c, n, w); };
         double lo = 2 * pi * 10 / rate;
         int steps = int(ceil(24 * log2(pi / lo)));
         double ratio = pow(pi / lo, 1.0 / steps), best = base, bw = 0, w = lo;
@@ -411,13 +441,12 @@ static double response_db(const EqProfile* p, uint32_t rate, double w)
 {
     if (!p)
         return 0;
-    double m = 1, cr = cos(w), sn = sin(w);
-    for (int i = 0; i < p->count && i < kEqSetBands; i++) {
-        BiquadCoef c;
-        if (p->bands[i].type != BandType::Off && design_biquad(p->bands[i], rate, c))
-            m *= mag2(c, cr, -sn, 2 * cr * cr - 1, -2 * sn * cr);
-    }
-    return p->preamp + 10 * log10(m);
+    BiquadCoef c[kEqSetBands];
+    int n = 0;
+    for (int i = 0; i < p->count && i < kEqSetBands; i++)
+        if (p->bands[i].type != BandType::Off && design_biquad(p->bands[i], rate, c[n]))
+            n++;
+    return p->preamp + 10 * log10(curve_mag2(c, n, w));
 }
 
 bool eq_louder(const EqProfile* a, const EqProfile* b, double margin_db)
@@ -509,17 +538,30 @@ int32_t db_to_q(double db)
     return int32_t(lrint(g));
 }
 
-static bool build_rows(const EqProfile* p, EqRateRow* rows)
+double eq_loudness(const EqRateRow& row, double preamp_db)
+{
+    if (row.rate != kLoudRate)
+        return preamp_db;
+    static const LoudTable kLoud = make_loud_table();
+    BiquadCoef c[kEqSetBands];
+    for (uint32_t i = 0; i < row.count; i++)
+        c[i] = dequantize_biquad(row.bq[i]);
+    double s = 0;
+    for (int k = 0; k < kLoudPoints; k++)
+        s += kLoud.w[k] * curve_mag2(c, int(row.count), kLoud.cr[k], kLoud.sn[k]);
+    double l = preamp_db + 10 * log10(s / kLoud.sum);
+    return std::isfinite(l) ? l : preamp_db;
+}
+
+static bool build_rows(const EqProfile* p, EqRateRow* rows, int16_t& loud_n)
 {
     bool active = false;
     int32_t pre = p && p->preamp != 0 ? db_to_q(p->preamp) : 1 << kCoefFrac;
-    int16_t pre_n = p && p->preamp != 0 ? int16_t(lround(-2 * p->preamp)) : 0;
     for (int r = 0; r < kEqRates; r++) {
         EqRateRow& row = rows[r];
         row.rate = kEqRateList[r];
         row.count = 0;
         row.preamp_q = pre;
-        row.preamp_n = pre_n;
         if (!p)
             continue;
         for (int i = 0; i < kEqSetBands; i++) {
@@ -534,15 +576,17 @@ static bool build_rows(const EqProfile* p, EqRateRow* rows)
         if (row.count)
             active = true;
     }
+    const EqRateRow* lr = std::find_if(rows, rows + kEqRates, [](const EqRateRow& r) { return r.rate == kLoudRate; });
+    loud_n = p ? int16_t(lround(std::clamp(-2 * eq_loudness(*lr, p->preamp), -510.0, 510.0))) : 0;
     return active || pre != (1 << kCoefFrac);
 }
 
 EqSet* build_eq_set(const EqProfile* p, const EqProfile* correction)
 {
     EqSet* s = new EqSet();
-    s->active = build_rows(p, s->rows);
+    s->active = build_rows(p, s->rows, s->loud_n);
     s->has_correction = correction != nullptr;
-    build_rows(correction, s->correction);
+    build_rows(correction, s->correction, s->correction_loud_n);
     return s;
 }
 

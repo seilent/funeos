@@ -188,6 +188,8 @@ bool Engine::start(int rt_priority)
     quit_ = false;
     mix_quit_ = false;
     dop_trim_ = 0;
+    dop_stream_trim_ = 0;
+    eq_cap_ = 0;
     if (mixer_) {
         if (fd::board::kDop)
             mixer_->set_dop(false);

@@ -156,6 +156,7 @@ public:
     void gate_dac_eq(bool on);
     bool dac_eq_gated() const { return dac_gate_.load(); }
     uint32_t eq_capped() const { return eq_cap_.load(std::memory_order_relaxed); }
+    int dop_stream_trim() const { return dop_stream_trim_.load(std::memory_order_relaxed); }
     bool next_dac() const { return sink_->next_dac(); }
     void lower_volume_now(int value);
     void set_refill_batch(bool screen_off);
@@ -312,6 +313,7 @@ private:
     std::atomic<bool> dre_want_{false};
     std::atomic<int> balance_want_{0};
     std::atomic<int> dop_trim_{0};
+    std::atomic<int> dop_stream_trim_{0};
     SpscQueue<int, 32> mix_q_;
     std::atomic<int> mix_last_{0};
     std::atomic<uint32_t> mix_req_{0};

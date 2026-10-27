@@ -362,20 +362,13 @@ bool parse_graphiceq(const std::string& text, std::vector<double>& freqs, std::v
 void eq_response(const EqProfile& p, double rate, const double* freqs, int n, double* db)
 {
     const double pi = 3.14159265358979323846;
+    BiquadCoef c[kEqSetBands];
+    int nb = 0;
+    for (const EqBand& b : p.bands)
+        if (design_biquad(b, rate, c[nb]))
+            nb++;
     for (int i = 0; i < n; i++)
-        db[i] = 0;
-    for (const EqBand& b : p.bands) {
-        BiquadCoef c;
-        if (!design_biquad(b, rate, c))
-            continue;
-        for (int i = 0; i < n; i++) {
-            double w = 2 * pi * freqs[i] / rate;
-            double cr = cos(w), ci = -sin(w), c2r = cos(2 * w), c2i = -sin(2 * w);
-            double nr = c.b0 + c.b1 * cr + c.b2 * c2r, ni = c.b1 * ci + c.b2 * c2i;
-            double dr = 1 + c.a1 * cr + c.a2 * c2r, di = c.a1 * ci + c.a2 * c2i;
-            db[i] += 10 * log10((nr * nr + ni * ni) / (dr * dr + di * di));
-        }
-    }
+        db[i] = 10 * log10(curve_mag2(c, nb, 2 * pi * freqs[i] / rate));
 }
 
 EqFitEnd fit_graphiceq(const std::vector<double>& freqs, const std::vector<double>& gains, EqProfile& out,

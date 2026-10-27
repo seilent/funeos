@@ -6829,7 +6829,7 @@ int main(int argc, char** argv)
     RemoteSw remote_sw;
     remote_sw.open(env("FUNEOS_REMOTE_SW", board::kRemoteSw), env("FUNEOS_REMOTE_OURS", board::kRemoteOurs));
     light.percent(prefs.get().brightness);
-    std::string battery = env("FUNEOS_BATTERY", (std::string(board::kPowerSupply) + "/battery/capacity").c_str());
+    std::string battery = env("FUNEOS_BATTERY", (std::string(board::kBatterySupply) + "/capacity").c_str());
     p.sleep(false);
     light.on();
     bool lit = true;

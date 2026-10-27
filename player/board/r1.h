@@ -112,7 +112,9 @@ constexpr std::array<LedPwm, 34> kLedPwm{{
     {0, 10, false}, {0, 10, false}, {10, 10, false}, {100, 100, false},
     {40, 40, false}, {10, 10, false},
 }};
-constexpr const char* kPowerSupply = "/sys/class/power_supply";
+constexpr const char* kBatterySupply = "/sys/class/power_supply/battery";
+constexpr const char* kAcOnline = "/sys/class/power_supply/ac/online";
+constexpr const char* kUsbOnline = "/sys/class/power_supply/usb/online";
 constexpr const char* kAxpReg = "/sys/class/axp/axp_reg";
 constexpr const char* kAxpVoltage = "/sys/module/axp2101/parameters/charge_voltage_limit";
 constexpr const char* kChargeCurrent = "/sys/class/power_supply/usb/constant_charge_current_max";

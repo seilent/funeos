@@ -26,11 +26,11 @@ int number(const std::string& path, int def)
 BatteryPaths BatteryPaths::at(const std::string& root, const std::string& dev_dir)
 {
     BatteryPaths p;
-    std::string ps = root + board::kPowerSupply;
-    p.capacity = ps + "/battery/capacity";
-    p.status = ps + "/battery/status";
-    p.ac = ps + "/ac/online";
-    p.usb = ps + "/usb/online";
+    p.capacity = root + board::kBatterySupply + "/capacity";
+    p.status = root + board::kBatterySupply + "/status";
+    if (*board::kAcOnline)
+        p.ac = root + board::kAcOnline;
+    p.usb = root + board::kUsbOnline;
     p.dev_capacity = dev_dir + "/capacity";
     p.dev_onbatt = dev_dir + "/onbatt";
     p.dev_lowbatt = dev_dir + "/lowbatt";
@@ -45,7 +45,10 @@ void Battery::read()
     ext_ = (number(p_.ac, 0) == 1 || number(p_.usb, 0) == 1) && access(p_.dev_onbatt.c_str(), F_OK) != 0;
 }
 
-bool Battery::cable() const { return number(p_.ac, -1) != 0 || number(p_.usb, -1) != 0; }
+bool Battery::cable() const
+{
+    return (!p_.ac.empty() && number(p_.ac, -1) != 0) || number(p_.usb, -1) != 0;
+}
 
 void Battery::poll(int64_t now)
 {

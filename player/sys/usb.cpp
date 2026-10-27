@@ -47,7 +47,7 @@ UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const
     UsbPaths p;
     p.gadget = root + board::kGadgetPath;
     p.udc = root + "/sys/class/udc";
-    p.online = root + "/sys/class/power_supply/usb/online";
+    p.online = root + board::kUsbOnline;
     p.session = run_dir + "/funeos.usb";
     p.dock = dev_dir + "/dock";
     p.start_ok = root + "/tmp/start.ok";

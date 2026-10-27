@@ -176,6 +176,8 @@ public:
     static void set_drain_hook(void (*fn)()) { drain_fn_ = fn; }
     static void set_live_hook(void (*fn)()) { live_fn_ = fn; }
     static void set_stall_ms(uint32_t ms) { stall_ms_ = ms; }
+    static constexpr uint32_t kStreamStepMs = 100;
+    static void set_stream_step_ms(uint32_t ms) { stream_step_ms_ = std::max(1u, ms); }
     bool stalled() const { return stalled_.load(); }
     uint32_t stalls() const { return stalls_.load(); }
     uint32_t primes() const { return primes_.load(); }
@@ -279,6 +281,8 @@ private:
     inline static std::atomic<void (*)()> drain_fn_{nullptr};
     inline static std::atomic<void (*)()> live_fn_{nullptr};
     inline static std::atomic<uint32_t> stall_ms_{60000};
+    inline static std::atomic<uint32_t> stream_step_ms_{kStreamStepMs};
+    static int64_t stream_step_ns() { return int64_t(stream_step_ms_.load(std::memory_order_relaxed)) * 1000000; }
     std::atomic<bool> screen_off_{false};
     std::atomic<bool> dac_route_{false};
     std::atomic<uint32_t> rerenders_{0}, rerendered_{0};

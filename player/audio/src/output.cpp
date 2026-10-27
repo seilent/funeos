@@ -1361,7 +1361,7 @@ void Engine::output_loop()
                 write_block(fill, blk_bypass);
             fill = 0;
             do_pause();
-            if (stalled) {
+            if (stalled || stalled_.load()) {
                 resume_gated = false;
             } else if (dac_gated()) {
                 resume_gated = true;
@@ -1394,7 +1394,7 @@ void Engine::output_loop()
         if (resume_gated && !dac_gated()) {
             resume_gated = false;
             take_eq();
-            if (paused && !stalled && !out_hold_.load() && !paused_.load())
+            if (paused && !stalled && !stalled_.load() && !out_hold_.load() && !paused_.load())
                 do_resume();
         }
         OutputCmd oc;
@@ -1436,9 +1436,9 @@ void Engine::output_loop()
                 if (!paused)
                     do_pause();
             } else if (oc.type == OutputCmd::Resume) {
-                if (paused && !stalled && !out_hold_.load() && !paused_.load() && dac_gated()) {
+                if (paused && !stalled && !stalled_.load() && !out_hold_.load() && !paused_.load() && dac_gated()) {
                     resume_gated = true;
-                } else if (paused && !stalled && !out_hold_.load() && !paused_.load()) {
+                } else if (paused && !stalled && !stalled_.load() && !out_hold_.load() && !paused_.load()) {
                     take_eq();
                     do_resume();
                 }
@@ -1486,7 +1486,7 @@ void Engine::output_loop()
             }
             if (oc.type == OutputCmd::Unstall) {
                 stalled = false;
-                if (paused && !out_hold_.load() && !paused_.load()) {
+                if (paused && !stalled_.load() && !out_hold_.load() && !paused_.load()) {
                     if (dac_gated()) {
                         resume_gated = true;
                     } else {

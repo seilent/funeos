@@ -35,7 +35,6 @@ constexpr uint32_t kXfadeEofMs = 5;
 constexpr int64_t kSinkCushionNs = 93000000;
 constexpr uint64_t kStallMarkMs = 300;
 constexpr uint64_t kUnstallMs = 5000;
-constexpr int64_t kStreamStepNs = 100000000;
 constexpr int64_t kPrimeHead = 64 * 1024;
 constexpr int64_t kGateSlack = 64 * 1024;
 
@@ -186,6 +185,7 @@ bool Engine::start(int rt_priority)
         return true;
     lock_image();
     quit_ = false;
+    stalled_ = false;
     mix_quit_ = false;
     dop_trim_ = 0;
     dop_stream_trim_ = 0;
@@ -601,7 +601,7 @@ void Engine::prime_loop()
                 if (s.ready_at(off, n) != Ready::Wait)
                     return true;
                 s.want_at(off, n, &prime_w_);
-                prime_w_.wait(WakeData | WakeCmd, mono_ns() + kStreamStepNs, 2000,
+                prime_w_.wait(WakeData | WakeCmd, mono_ns() + stream_step_ns(), 2000,
                               [&]() { return gone() || s.ready_at(off, n) != Ready::Wait; });
             }
         }, gone);
@@ -980,7 +980,7 @@ void Engine::decode_loop()
         ring_.want_room(need);
         int64_t until = room_backstop(need, rate);
         if (stalled)
-            until = std::min(until, mono_ns() + kStreamStepNs);
+            until = std::min(until, mono_ns() + stream_step_ns());
         dec_w_.wait(WakeCmd | WakeRoom, until, 2000,
                     [&]() { return cmd_ready() || batch_on() != batch || ring_.has_room(need); });
         ring_.want_room(0);
@@ -1079,6 +1079,20 @@ void Engine::decode_loop()
             event(EngineEvent::StallTimeout, stall_key);
         }
     };
+    auto stall_room = [&]() -> uint32_t {
+        uint64_t mark = (kStallMarkMs * ring_rate + 999) / 1000;
+        uint32_t used = ring_.used_bytes();
+        if (stalled || !ring_rate || !used || used < mark)
+            return 0;
+        return ring_.capacity() - uint32_t(mark) + 1;
+    };
+    auto stream_wait = [&](auto ready) {
+        uint32_t room = stall_room();
+        ring_.want_room(room);
+        dec_w_.wait(WakeCmd | WakeData | WakeRoom, mono_ns() + stream_step_ns(), 2000,
+                    [&]() { return ready() || (room && ring_.has_room(room)); });
+        ring_.want_room(0);
+    };
     FnWaiter dwait([&](StreamSource& src, int64_t off, int64_t n) {
         for (;;) {
             if (cmd_ready())
@@ -1087,8 +1101,7 @@ void Engine::decode_loop()
                 return true;
             stall_tick();
             src.want_at(off, n, &dec_w_);
-            dec_w_.wait(WakeCmd | WakeData, mono_ns() + kStreamStepNs, 2000,
-                        [&]() { return cmd_ready() || src.ready_at(off, n) != Ready::Wait; });
+            stream_wait([&]() { return cmd_ready() || src.ready_at(off, n) != Ready::Wait; });
         }
     }, cmd_ready);
     auto flush_all = [&]() {
@@ -1925,8 +1938,7 @@ void Engine::decode_loop()
             if (rd == Ready::Wait) {
                 stall_tick();
                 cs->want_at(cs->tell(), need_b, &dec_w_);
-                dec_w_.wait(WakeCmd | WakeData, mono_ns() + kStreamStepNs, 2000,
-                            [&]() { return cmd_ready() || cs->ready(need_b) != Ready::Wait; });
+                stream_wait([&]() { return cmd_ready() || cs->ready(need_b) != Ready::Wait; });
                 continue;
             }
         }

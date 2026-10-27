@@ -6977,10 +6977,9 @@ int main(int argc, char** argv)
     player.set_dsd_output(prefs.get().dsd_output);
     if (!null_sink)
         player.set_dop(true);
-    std::string dev_play = env("FUNEOS_PLAY", "");
-    if (engine && !dev_play.empty()) {
+    std::string dev_play = engine ? env("FUNEOS_PLAY", "") : std::string();
+    if (!dev_play.empty()) {
         player.set_volume(std::min(player.volume(), 60), 0);
-        engine->play(std::vector<fa::QueueEntry>(500, fa::QueueEntry(dev_play)), 0);
         log_info("funeos: dev play %s, volume %d\n", dev_play.c_str(), player.volume());
     } else if (!safe) {
         player.restore(prefs.get().resume);
@@ -7897,6 +7896,8 @@ int main(int argc, char** argv)
         prof::src_end(ps);
         ps = prof::src_begin(prof::Timer);
         app.tick(nms);
+        if (!dev_play.empty() && player.play_file(dev_play))
+            dev_play.clear();
         prof::src_end(ps);
         ps = prof::src_begin(prof::Link);
         companion.poll(nms);

@@ -128,6 +128,7 @@ public:
 
     bool play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuffle = false, const std::string& origin = {});
     bool play_source(const std::vector<uint32_t>& tracks, bool shuffle, const std::string& origin = {});
+    bool play_file(const std::string& path);
     uint32_t request(PlayReq r);
     Commit commit(uint32_t gen);
     Commit outcome(uint32_t gen) const;

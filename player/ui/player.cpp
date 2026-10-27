@@ -1446,6 +1446,30 @@ void Player::run_held(std::vector<Held> list, bool swap)
     }
 }
 
+bool Player::play_file(const std::string& path)
+{
+    if (!eng_ || path.empty() || !card_ready() || (cards_ && card_.empty()))
+        return false;
+    cancel_append();
+    take_build();
+    adds_.clear();
+    auto b = std::make_shared<Build>();
+    if (!++gen_)
+        gen_++;
+    b->gen = gen_;
+    b->valid = true;
+    b->snap = snap_;
+    b->rows.assign(1, kUnresolved);
+    b->q = q_.blank();
+    b->q.set({path}, 0, false);
+    b->q.set_repeat(fa::Repeat::One);
+    b->rev = b->q.rev();
+    b->bytes = fa::encode_queue(b->q);
+    b->ready = true;
+    build_ = b;
+    return finish() == Commit::Done;
+}
+
 const std::string& Player::origin() const
 {
     static const std::string none;

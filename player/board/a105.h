@@ -76,7 +76,7 @@ constexpr bool kHasWifi = true;
 constexpr int kWifiHelperMs = 20000;
 constexpr bool kSleep = true;
 constexpr bool kLateStage = false;
-constexpr bool kLdacSink = false;
+constexpr bool kLdacSink = true;
 constexpr unsigned kNumidMute = 0, kNumidPort = 0, kNumidFilter = 0;
 constexpr bool kMixerStrict = true;
 constexpr bool kMixerReadback = false;

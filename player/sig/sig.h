@@ -5,7 +5,7 @@
 
 namespace fd::sig {
 
-enum class Purpose { Firmware, Svc, SvcIndex };
+enum class Purpose { Firmware };
 enum class Verdict { Ok, UnknownKey, Bad };
 
 constexpr size_t kIdLen = 8;

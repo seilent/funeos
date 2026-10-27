@@ -590,10 +590,31 @@ void flood()
     }
 }
 
+int write_manifest(const char* path, const char* kind)
+{
+    if (strcmp(kind, "dev") != 0 && strcmp(kind, "release") != 0) {
+        fprintf(stderr, "usage: funeos-svcdemo manifest OUT dev|release\n");
+        return 2;
+    }
+    LinkWriter w = svc_manifest_write(svc_demo_manifest(strcmp(kind, "dev") == 0));
+    std::string tmp = std::string(path) + ".tmp";
+    int f = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    bool ok = f >= 0 && fchmod(f, 0644) == 0 && write(f, w.data().data(), w.size()) == (ssize_t)w.size();
+    ok = f >= 0 && close(f) == 0 && ok;
+    if (!ok || rename(tmp.c_str(), path) != 0) {
+        unlink(tmp.c_str());
+        fprintf(stderr, "funeos-svcdemo: cannot write %s\n", path);
+        return 1;
+    }
+    return 0;
 }
 
-int main()
+}
+
+int main(int argc, char** argv)
 {
+    if (argc == 4 && strcmp(argv[1], "manifest") == 0)
+        return write_manifest(argv[2], argv[3]);
     prctl(PR_SET_NAME, "funeos-svcdemo", 0, 0, 0);
     prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
     signal(SIGPIPE, SIG_IGN);

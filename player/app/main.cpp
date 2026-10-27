@@ -4,7 +4,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <dirent.h>
 #include <fcntl.h>
 #include <functional>
 #include <map>
@@ -42,7 +41,7 @@
 #include "../net/wifi.h"
 #if FD_NET
 #include "../sig/sig.h"
-#include "../svc/install.h"
+#include "../svc/builtin.h"
 #include "../svc/manager.h"
 #endif
 #include "../sys/backlight.h"
@@ -89,17 +88,6 @@ static_assert(board::kHasWifi == bool(FD_NET));
 #if FD_NET
 static_assert(std::string_view(board::kName) != "v1" || board::kSvcBoard == svcproto::val::BOARD::v1);
 static_assert(std::string_view(board::kName) != "r1" || board::kSvcBoard == svcproto::val::BOARD::r1);
-
-struct SvcSigned : SvcVerifier {
-    explicit SvcSigned(const std::string& dir)
-        : in(dir, SvcImage{board::kSvcBoard, sig::running_seq(), sig::test_image(), 0}) { }
-    bool open(const std::string& id, SvcVerified& out, std::string& why) override
-    {
-        return in.open(id, out.fd, out.manifest, why);
-    }
-    void clean() override { in.clean(); }
-    SvcInstalls in;
-};
 #endif
 
 int64_t now_ns()
@@ -5197,7 +5185,13 @@ int main(int argc, char** argv)
 #if FD_NET
     if (net && wifi)
         net->set_wifi(wifi.get());
-    SvcSigned svc_signed(dirs.data + "/svc");
+    SvcImageDirs svd;
+    svd.dev = dev_dir + "/svc";
+    svd.data = dirs.data + "/svc";
+    svd.board = board::kSvcBoard;
+    svd.image_seq = sig::running_seq();
+    svd.test_image = sig::test_image();
+    SvcBuiltin svc_builtin(svd);
     std::unique_ptr<SvcManager> svc;
     bool svc_link = false;
     uint32_t svc_link_gen = 0;
@@ -5208,7 +5202,8 @@ int main(int argc, char** argv)
         SvcOptions svo;
         svo.paths.dir = dirs.data + "/svc";
         svo.paths.run = dirs.run;
-        svo.verifier = &svc_signed;
+        svo.verifier = &svc_builtin;
+        svo.enabled = svc_builtin.start_enabled();
         svo.image = FUNEOS_VERSION;
         svo.image_seq = sig::running_seq();
         svo.board = board::kSvcBoard;
@@ -5226,12 +5221,6 @@ int main(int argc, char** argv)
         svc->set_epoll(ep);
         if (svc->start(now_ns() / 1000000)) {
             rd.svc = svc.get();
-            if (DIR* d = opendir((dirs.data + "/svc/bin").c_str())) {
-                while (dirent* e = readdir(d))
-                    if (svc_id_ok(e->d_name) && !svc_signed.in.current(e->d_name).empty())
-                        svc->streams(e->d_name);
-                closedir(d);
-            }
             player.set_remote_lookup([&svc](const std::string& path, TrackView&) {
                 if (svc)
                     svc->track_want(path);

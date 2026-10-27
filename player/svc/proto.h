@@ -16,7 +16,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "acea834d-5b8f-48c8-bacf-193072b2d711"},
     {"magic", "0x56534446"},
     {"major", "1"},
-    {"minor", "2"},
+    {"minor", "3"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "61434"},
@@ -397,6 +397,8 @@ inline constexpr Tag kTags[] = {
     {"Manifest", 20, "maxFileMb", "u32", Kind::U32, false},
     {"Manifest", 21, "cardFloorMb", "u32", Kind::U32, false},
     {"Manifest", 22, "conns", "u8", Kind::U8, false},
+    {"Manifest", 23, "storeFormat", "u32", Kind::U32, false},
+    {"Manifest", 24, "dev", "bool", Kind::Bool, false},
     {"Pivot", 1, "node", "str", Kind::Str, false, 128u, 0},
     {"Pivot", 2, "label", "str", Kind::Str, false, 24u, 0},
     {"Setting", 1, "key", "str", Kind::Str, false, 16u, 0},
@@ -406,12 +408,12 @@ inline constexpr Tag kTags[] = {
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false, 64u, 0},
 };
-inline constexpr int kTagCount = 194;
+inline constexpr int kTagCount = 196;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x56534446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 2;
+inline constexpr int64_t minor = 3;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 61434;
@@ -917,6 +919,8 @@ inline constexpr uint8_t storeKb = 19;
 inline constexpr uint8_t maxFileMb = 20;
 inline constexpr uint8_t cardFloorMb = 21;
 inline constexpr uint8_t conns = 22;
+inline constexpr uint8_t storeFormat = 23;
+inline constexpr uint8_t dev = 24;
 }
 namespace Pivot {
 inline constexpr uint8_t node = 1;

@@ -1,0 +1,28 @@
+#include "demo.h"
+
+#include "../proto.h"
+
+namespace fd {
+
+SvcManifest svc_demo_manifest(bool dev)
+{
+    namespace sp = svcproto;
+    SvcManifest m;
+    m.id = kSvcDemoId;
+    m.name = "SVCDEMO";
+    m.version = kSvcDemoVersion;
+    m.version_text = "0.0.1";
+    m.major = (uint8_t)sp::major;
+    m.minor = (uint8_t)sp::minor;
+    m.boards = {sp::val::BOARD::v1};
+    m.mem_kb = 8192;
+    m.store_kb = 64;
+    m.max_file_mb = 64;
+    m.card_floor_mb = 512;
+    m.conns = 1;
+    m.store_format = kSvcDemoStoreFormat;
+    m.dev = dev;
+    return m;
+}
+
+}

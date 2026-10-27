@@ -28,8 +28,9 @@ struct SvcManifest {
     std::vector<std::string> login_hosts, secrets;
     std::vector<SvcPivot> pivots;
     std::vector<SvcSetting> settings;
-    uint32_t mem_kb = 0, store_kb = 0, max_file_mb = 0, card_floor_mb = 0;
+    uint32_t mem_kb = 0, store_kb = 0, max_file_mb = 0, card_floor_mb = 0, store_format = 0;
     uint8_t conns = 0;
+    bool dev = false;
 
     std::string prefix() const { return id + ":"; }
     bool can(int cap) const { return cap >= 0 && cap < 32 && ((caps >> cap) & 1); }

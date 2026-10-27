@@ -83,6 +83,8 @@ NAMED_OK = {
         "overlay usr/libexec/funeos-bt/funeos-bt": {"usr/bin/hciattach"},
     },
 }
+SVC_DIR = "usr/libexec/funeos-svc"
+SVC_VARIANTS = {"v1", "r1"}
 if variant not in ROOTS:
     print(f"rootset: no runtime set for variant {variant}")
     sys.exit(1)
@@ -210,13 +212,33 @@ for p in BOOT.get(variant, ()):
     if p not in overlay or p not in image or image[p][1] != "f" or not int(image[p][2], 8) & 0o111:
         bad.append(f"{p}: boot script not an executable overlay file in the image")
 
+repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+with open(os.path.join(repo, "build", "lib", "svc.txt")) as f:
+    listed = {line.split()[0] for line in f if line.strip()}
+helpers = {}
+for p in sorted(overlay):
+    if not p.startswith(SVC_DIR + "/"):
+        continue
+    parts = p[len(SVC_DIR) + 1:].split("/")
+    if variant not in SVC_VARIANTS or parts[0] not in listed:
+        bad.append(f"{p}: helper path of no build/lib/svc.txt helper for {variant}")
+    elif len(parts) > 2:
+        bad.append(f"{p}: not a helper file")
+    elif len(parts) == 2:
+        helpers.setdefault(parts[0], set()).add(parts[1])
+for i, names in sorted(helpers.items()):
+    exe = f"{SVC_DIR}/{i}/funeos-{i}"
+    if names != {f"funeos-{i}", "manifest"}:
+        bad.append(f"{SVC_DIR}/{i}: holds {sorted(names)}, want funeos-{i} and manifest")
+    elif exe not in image or image[exe][1] != "f" or int(image[exe][2], 8) & 0o7777 != 0o755:
+        bad.append(f"{exe}: helper not an 0755 file in the image")
+
 texts = {}
 for p in sorted(required | {q for q in scripts if q not in overlay and q not in deleted}):
     if os.path.isfile(full(p)) and not os.path.islink(full(p)):
         with open(full(p), "rb") as f:
             texts[p] = re.findall(rb"[\x20-\x7e]{4,}", f.read())
 own = {os.path.basename(p) for p in sources}
-repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 for p, src in sorted(sources.items()):
     q = next((q for q in (os.path.join(repo, d, p) for d in OVERLAYS.get(src, ())) if os.path.isfile(q)), "")
     if q and not os.path.islink(q):

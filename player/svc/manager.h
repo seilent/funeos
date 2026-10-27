@@ -17,6 +17,7 @@
 #include "../lib/hold.h"
 #include "../lib/remote.h"
 #include "broker.h"
+#include "builtin.h"
 #include "events.h"
 #include "ipc.h"
 #include "manifest.h"
@@ -26,18 +27,6 @@
 #include "tracks.h"
 
 namespace fd {
-
-struct SvcVerified {
-    int fd = -1;
-    SvcManifest manifest;
-};
-
-class SvcVerifier {
-public:
-    virtual ~SvcVerifier() {}
-    virtual bool open(const std::string& id, SvcVerified& out, std::string& why) = 0;
-    virtual void clean() {}
-};
 
 struct SvcLimit {
     int res = 0;
@@ -98,7 +87,6 @@ private:
     std::vector<std::pair<int, std::string>> map_;
 };
 
-bool svc_remove_tree(int at, const char* name);
 uint64_t svc_fd_bytes(const std::string& fd_dir, std::set<std::pair<uint64_t, uint64_t>>& seen);
 
 struct SvcPaths {
@@ -120,6 +108,7 @@ struct SvcOptions {
     int uid_base = 1020, uid_count = 8;
     int sample_ms = 5000, spin_ms = 60000, spin_pct = 90, stat_ms = 1000, idle_ms = 60000;
     int ask_ms = 10000;
+    bool enabled = false;
     std::function<void(bool)> net_hold;
     std::function<void(const std::string& id, const std::vector<TrackView>& views)> on_tracks;
     std::function<void(const std::string& id, uint64_t key)> on_lyrics;
@@ -141,6 +130,7 @@ struct SvcInfo {
     pid_t pid = 0;
     int uid = -1;
     bool stopped = false, refused = false, net_hold = false, touched = false, seen = false;
+    bool clearing = false, builtin = false;
     int exits = 0, starts = 0;
     std::string why, notice_title, notice_text;
 };
@@ -163,6 +153,11 @@ public:
     void on_child() { child_ = true; }
 
     void need(const std::string& id, uint32_t why, bool on, int64_t now);
+    void set_enabled(bool on, int64_t now);
+    bool enabled() const { return enabled_; }
+    bool clear(const std::string& id);
+    const std::vector<SvcListed>& builtin() const { return builtin_; }
+    bool listed() const { return listed_; }
     void set_prefs(const std::string& id, const std::vector<std::pair<std::string, std::string>>& prefs);
     void reset(const std::string& id);
     bool forget(const std::string& id);
@@ -221,6 +216,8 @@ private:
         int64_t need_end = -1, retry_at = 0;
         std::deque<int64_t> exits;
         bool stopped = false, refused = false, forgetting = false, forgotten = false;
+        bool clearing = false, wiped = false;
+        int clear_uid = -1;
         int starts = 0;
         std::string why;
         std::vector<std::pair<std::string, std::string>> prefs;
@@ -232,7 +229,7 @@ private:
     struct Run;
     struct Job {
         enum Kind {
-            Begin, File, Store, Stat, CardClose, End, Forget, Sweep, Sample, Verify, Clean, Lyrics, TracksLoad,
+            Begin, File, Store, Stat, CardClose, End, Forget, Sweep, Sample, Verify, Clean, List, Lyrics, TracksLoad,
             TracksGet, TracksPut, TracksKeep, Events, Count
         } kind = File;
         uint32_t gen = 0;
@@ -243,6 +240,7 @@ private:
         std::string id, store_dir, card_dir;
         uint64_t floor = 0, store_cap = 0;
         uint64_t key = 0;
+        uint32_t format = 0;
         std::string text;
         std::vector<uint8_t> blob;
         std::vector<TrackView> views;
@@ -263,6 +261,7 @@ private:
         uint64_t key = 0;
         std::vector<TrackView> views;
         std::vector<std::string> paths;
+        std::vector<SvcListed> listed;
     };
 
     Slot& slot(const std::string& id);
@@ -298,6 +297,8 @@ private:
     void wake_writer();
     bool card_ok() const;
     void retire(int64_t now);
+    void clear_step(int64_t now);
+    void end_clear(const std::string& id, Slot& s);
 
     SvcOptions o_;
     SvcOps default_ops_;
@@ -311,6 +312,8 @@ private:
     int64_t now_ = 0;
     int ep_ = -1;
     bool started_ = false, child_ = false, down_ = false;
+    bool enabled_ = false, listed_ = false;
+    std::vector<SvcListed> builtin_;
 
     bool holding_ = false, card_mounted_ = false, card_writable_ = false, card_masked_ = false;
     std::string card_dir_;

@@ -219,6 +219,8 @@ SvcManifestError svc_manifest_parse(const uint8_t* p, size_t n, SvcManifest& out
     m.max_file_mb = std::min((uint32_t)b.u("maxFileMb"), (uint32_t)sp::maxFileMbMax);
     m.card_floor_mb = std::max((uint32_t)b.u("cardFloorMb"), (uint32_t)sp::cardFloorMbMin);
     m.conns = (uint8_t)std::min(b.u("conns"), (uint64_t)sp::connsMax);
+    m.store_format = (uint32_t)b.u("storeFormat");
+    m.dev = b.u("dev");
     if (!m.mem_kb)
         return E::Missing;
     out = std::move(m);
@@ -281,6 +283,10 @@ LinkWriter svc_manifest_write(const SvcManifest& m)
         w.u32(t::cardFloorMb, m.card_floor_mb);
     if (m.conns)
         w.u8(t::conns, m.conns);
+    if (m.store_format)
+        w.u32(t::storeFormat, m.store_format);
+    if (m.dev)
+        w.flag(t::dev, true);
     return w;
 }
 

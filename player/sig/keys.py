@@ -4,8 +4,8 @@ import os
 import re
 import sys
 
-tables = [("kFwKeys", "fw-keys"), ("kSvcKeys", "svc-keys"), ("kSvcIndexKeys", "svc-index-keys")]
-test_ids = {"f35ad3afb9592032", "40641c5f7b95a20f", "9a455e4f49dc3706", "d3b34207c705ad72"}
+tables = [("kFwKeys", "fw-keys")]
+test_ids = {"f35ad3afb9592032", "40641c5f7b95a20f"}
 p256 = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
 b256 = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
 
@@ -61,7 +61,8 @@ def absent(root, bins):
             data = f.read()
         for kid, point in points:
             if point in data:
-                fail(f"{b} carries the test key {kid}")
+                print(f"keys.py: {b} carries the test key {kid}", file=sys.stderr)
+                sys.exit(3)
 
 
 def main():

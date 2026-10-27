@@ -76,6 +76,11 @@ assets of `bluetoothd` and `bluealsad` and prints their sha256.
 `build.sh mips` builds the same static binary from it; the image installs from the card through the recovery with no
 signature check, so a rebuilt `umtprd` installs the same way.
 
+## Service Helpers (`/usr/libexec/funeos-svc/<id>/funeos-<id>`, TempoTec V1 and HiBy R1)
+
+Each `release` helper in `build/lib/svc.txt` gets a table here from its link map, as `funeos` does, and its binary joins
+the link map list above. `dev` helpers (`funeos-svcdemo`) go into test key images and get no table.
+
 ## Static Tools (`build/pkg/`, TempoTec V1 and HiBy R1)
 
 Each script builds one static MIPS binary set with the player toolchain from sources it checks by sha256.

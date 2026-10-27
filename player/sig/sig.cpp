@@ -27,10 +27,6 @@ Table release_table(Purpose p)
     switch (p) {
     case Purpose::Firmware:
         return {kFwKeys.data(), kFwKeys.size()};
-    case Purpose::Svc:
-        return {kSvcKeys.data(), kSvcKeys.size()};
-    case Purpose::SvcIndex:
-        return {kSvcIndexKeys.data(), kSvcIndexKeys.size()};
     }
     return {nullptr, 0};
 }
@@ -41,10 +37,6 @@ Table test_table(Purpose p)
     switch (p) {
     case Purpose::Firmware:
         return {kFwKeysTest.data(), kFwKeysTest.size()};
-    case Purpose::Svc:
-        return {kSvcKeysTest.data(), kSvcKeysTest.size()};
-    case Purpose::SvcIndex:
-        return {kSvcIndexKeysTest.data(), kSvcIndexKeysTest.size()};
     }
 #else
     (void)p;
@@ -118,10 +110,6 @@ const char* tag(Purpose p)
     switch (p) {
     case Purpose::Firmware:
         return "funeos-fw-v1";
-    case Purpose::Svc:
-        return "funeos-svc-v1";
-    case Purpose::SvcIndex:
-        return "funeos-svc-index-v1";
     }
     return "";
 }

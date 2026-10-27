@@ -2,6 +2,14 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
+svc= args=()
+while (($#)); do
+    case $1 in
+        --svc) (($# >= 2)) || { echo "dev.sh: --svc wants a helper id" >&2; exit 2; }; svc=$2; shift 2 ;;
+        *) args+=("$1"); shift ;;
+    esac
+done
+set -- "${args[@]}"
 board=${1:-ap80}
 owner=${FUNEOS_DEVLOCK_OWNER:-dev.sh}
 . "$here/dev/boardid.sh"
@@ -29,11 +37,13 @@ r1)
     out=${FUNEOS_PLAYER_OUT:-$here/out/r1}
     ;;
 *)
-    echo "usage: dev.sh [ap80|v1|r1] [SERIAL]" >&2
+    echo "usage: dev.sh [ap80|v1|r1] [SERIAL] [--svc ID]" >&2
     exit 2
     ;;
 esac
 [[ $owner =~ ^[A-Za-z0-9._-]+$ ]] || { echo "dev.sh: bad FUNEOS_DEVLOCK_OWNER '$owner'" >&2; exit 2; }
+[[ -z $svc || ($board != ap80 && $svc =~ ^[a-z0-9]{1,12}$) ]] ||
+    { echo "dev.sh: --svc $svc, want a helper id on the v1 or r1" >&2; exit 2; }
 
 a() { adb -s "$serial" "$@" < /dev/null; }
 
@@ -67,6 +77,22 @@ fi
 [[ $(a shell "[ -d /tmp/funeos ] && echo ok; true" | tr -d '\r') == ok ]] ||
     { echo "dev.sh: $serial has no /tmp/funeos, its image is older than this binary's run dir; flash a newer image first" >&2; exit 1; }
 BOARD=$board "$here/build.sh" mips
+if [[ -n $svc ]]; then
+    src=$out/svc/$svc d=$dev/svc/$svc
+    [[ -f $src/funeos-$svc && -f $src/manifest ]] ||
+        { echo "dev.sh: no $src/funeos-$svc and manifest, $svc is not in build/lib/svc.txt" >&2; exit 1; }
+    a shell "mkdir -p $dev/svc && chmod 700 $dev/svc && rm -rf $d.tmp && mkdir -m 700 $d.tmp"
+    for f in "funeos-$svc" manifest; do
+        a push "$src/$f" "$d.tmp/$f"
+        have=$(a shell "md5sum $d.tmp/$f" | cut -c1-32)
+        [[ $have == "$(md5sum < "$src/$f" | cut -c1-32)" ]] || { echo "dev.sh: pushed $f md5 $have differs" >&2; exit 1; }
+    done
+    res=$(a shell "chmod 755 $d.tmp/funeos-$svc && chmod 644 $d.tmp/manifest && chown -R 0:0 $d.tmp && rm -rf $d && mv $d.tmp $d 2>&1")
+    res=${res//$'\r'/}
+    [[ -z $res ]] || { echo "dev.sh: $res" >&2; exit 1; }
+    echo "dev.sh: $d pushed, read by a test key funeos at the helper's next start (a new id at the next funeOS start)"
+    exit 0
+fi
 want=$(md5sum < "$out/mips/funeos" | cut -c1-32)
 a shell "mkdir -p $dev"
 a push "$out/mips/funeos" "$dev/funeos.tmp"

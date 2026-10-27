@@ -49,7 +49,6 @@ constexpr off_t kLogCap = 65536;
 constexpr int kLogLines = 50;
 constexpr size_t kLogLine = 512;
 constexpr int kNofile = 64, kNproc = 8;
-constexpr int kTreeDepth = 16;
 constexpr int64_t kHeldRetryMs = 500;
 constexpr long kTmpfsMagic = 0x01021994;
 constexpr int kDirFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
@@ -71,6 +70,31 @@ std::string slurp(const std::string& path, size_t cap = 65536)
     }
     ::close(f);
     return out;
+}
+
+bool read_format(const std::string& path, uint32_t& v)
+{
+    v = 0;
+    int f = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (f < 0)
+        return errno == ENOENT;
+    struct stat st;
+    char buf[16] = {};
+    bool ok = fstat(f, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() && st.st_size > 1 &&
+              st.st_size < (off_t)sizeof buf && read(f, buf, (size_t)st.st_size) == st.st_size;
+    ::close(f);
+    char* end = nullptr;
+    unsigned long n = ok ? strtoul(buf, &end, 10) : 0;
+    if (!ok || end == buf || *end != '\n' || end[1] || n > UINT32_MAX)
+        return false;
+    v = (uint32_t)n;
+    return true;
+}
+
+bool write_format(const std::string& path, uint32_t v)
+{
+    std::string text = std::to_string(v) + "\n";
+    return write_atomic(path, text.data(), text.size(), "", 0600) && fsync_dir(dir_of(path));
 }
 
 bool own_dir(const std::string& path, mode_t mode)
@@ -467,40 +491,6 @@ bool SvcUids::save() const
     return write_atomic(path_, text.data(), text.size(), "", 0600) && fsync_dir(dir_of(path_));
 }
 
-namespace {
-
-bool remove_at(int at, const char* name, int depth)
-{
-    struct stat st;
-    if (fstatat(at, name, &st, AT_SYMLINK_NOFOLLOW) != 0)
-        return errno == ENOENT;
-    if (!S_ISDIR(st.st_mode))
-        return unlinkat(at, name, 0) == 0 || errno == ENOENT;
-    if (depth >= kTreeDepth)
-        return false;
-    int d = openat(at, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (d < 0)
-        return false;
-    DIR* dp = fdopendir(d);
-    if (!dp) {
-        ::close(d);
-        return false;
-    }
-    std::vector<std::string> names;
-    while (dirent* e = readdir(dp))
-        if (strcmp(e->d_name, ".") && strcmp(e->d_name, ".."))
-            names.push_back(e->d_name);
-    bool ok = true;
-    for (const std::string& n : names)
-        ok = remove_at(dirfd(dp), n.c_str(), depth + 1) && ok;
-    closedir(dp);
-    return unlinkat(at, name, AT_REMOVEDIR) == 0 || (ok && errno == ENOENT);
-}
-
-}
-
-bool svc_remove_tree(int at, const char* name) { return remove_at(at, name, 0); }
-
 uint64_t svc_fd_bytes(const std::string& fd_dir, std::set<std::pair<uint64_t, uint64_t>>& seen)
 {
     uint64_t sum = 0;
@@ -620,7 +610,7 @@ struct SvcManager::Run {
     uint32_t events_sent = 0;
 };
 
-SvcManager::SvcManager(const SvcOptions& o) : o_(o), ops_(o.ops ? o.ops : &default_ops_)
+SvcManager::SvcManager(const SvcOptions& o) : o_(o), ops_(o.ops ? o.ops : &default_ops_), enabled_(o.enabled)
 {
     events_.load(o_.paths.dir + "/events.bin");
 }
@@ -634,7 +624,7 @@ bool SvcManager::start(int64_t now)
     if (started_ || down_)
         return started_;
     now_ = now;
-    if (!own_dir(o_.paths.dir, 0711) || !own_dir(o_.paths.dir + "/bin", 0711)) {
+    if (!own_dir(o_.paths.dir, 0700)) {
         fprintf(stderr, "funeos: svc: %s not usable\n", o_.paths.dir.c_str());
         return false;
     }
@@ -662,6 +652,9 @@ bool SvcManager::start(int64_t now)
         return false;
     epoll_set(ep_, EPOLL_CTL_ADD, io_fd_);
     if (o_.verifier) {
+        Job l;
+        l.kind = Job::List;
+        post(std::move(l));
         Job j;
         j.kind = Job::Clean;
         post(std::move(j));
@@ -749,6 +742,8 @@ void SvcManager::need(const std::string& id, uint32_t why, bool on, int64_t now)
     if (!svc_id_ok(id))
         return;
     Slot& s = slot(id);
+    if (on && (!enabled_ || s.clearing))
+        return;
     uint32_t old = s.needs;
     s.needs = on ? s.needs | why : s.needs & ~why;
     if (old && !s.needs) {
@@ -756,6 +751,93 @@ void SvcManager::need(const std::string& id, uint32_t why, bool on, int64_t now)
     } else if (!old && s.needs) {
         s.need_end = -1;
     }
+}
+
+void SvcManager::set_enabled(bool on, int64_t now)
+{
+    if (on == enabled_)
+        return;
+    enabled_ = on;
+    if (on)
+        return;
+    for (auto& e : slots_) {
+        e.second.needs = 0;
+        e.second.need_end = -1;
+    }
+    if (run_)
+        stop("off", sp::val::QUIT_REASON::user, false, now);
+    log_info("funeos: svc: streaming off\n");
+}
+
+bool SvcManager::clear(const std::string& id)
+{
+    if (!started_ || down_ || !svc_id_ok(id))
+        return false;
+    Slot& s = slot(id);
+    if (s.clearing)
+        return true;
+    s.clearing = true;
+    s.wiped = false;
+    s.forgotten = false;
+    s.clear_uid = uids_.get(id);
+    s.needs = 0;
+    s.need_end = -1;
+    if (verify_id_ == id)
+        verify_gen_++;
+    events_.drop(id);
+    flush_events();
+    if (run_ && run_->id == id)
+        stop("clear", sp::val::QUIT_REASON::user, false, now_);
+    clear_step(now_);
+    return true;
+}
+
+void SvcManager::clear_step(int64_t now)
+{
+    std::vector<std::string> done;
+    for (auto& e : slots_) {
+        Slot& s = e.second;
+        if (!s.clearing)
+            continue;
+        if (!s.wiped) {
+            if (!(run_ && run_->id == e.first) && forget(e.first))
+                s.wiped = true;
+            continue;
+        }
+        if (s.forgetting)
+            continue;
+        if (s.clear_uid >= 0 && live_uids_.count(s.clear_uid)) {
+            if (now >= held_check_at_) {
+                held_check_at_ = now + kHeldRetryMs;
+                if (!sweeps_out_)
+                    sweep(s.clear_uid);
+            }
+            continue;
+        }
+        done.push_back(e.first);
+    }
+    for (const std::string& id : done)
+        end_clear(id, slot(id));
+}
+
+void SvcManager::end_clear(const std::string& id, Slot& s)
+{
+    s.clearing = s.wiped = false;
+    s.clear_uid = -1;
+    if (s.forgotten && uids_.get(id) >= 0)
+        uids_.drop(id);
+    reset(id);
+    for (const SvcListed& l : builtin_) {
+        if (l.id != id)
+            continue;
+        if (l.why.empty()) {
+            streams(id);
+        } else {
+            s.refused = true;
+            s.why = l.why;
+        }
+    }
+    log_info("funeos: svc: %s cleared%s\n", id.c_str(), s.forgotten ? "" : ", files left");
 }
 
 void SvcManager::set_prefs(const std::string& id, const std::vector<std::pair<std::string, std::string>>& prefs)
@@ -824,7 +906,10 @@ SvcInfo SvcManager::info(const std::string& id) const
         i.exits = (int)it->second.exits.size();
         i.starts = it->second.starts;
         i.why = it->second.why;
+        i.clearing = it->second.clearing;
     }
+    for (const SvcListed& l : builtin_)
+        i.builtin = i.builtin || l.id == id;
     i.uid = uids_.get(id);
     if (run_ && run_->id == id) {
         i.phase = run_->phase;
@@ -1007,9 +1092,9 @@ void SvcManager::begin(const std::string& id, Slot& s, int64_t now)
 {
     if (!o_.verifier) {
         if (!s.refused)
-            fprintf(stderr, "funeos: svc: %s not started, no signature check\n", id.c_str());
+            fprintf(stderr, "funeos: svc: %s not started, no helper check\n", id.c_str());
         s.refused = true;
-        s.why = "unsigned";
+        s.why = "check";
         return;
     }
     if (s.seen_on && !ready(id, s, s.seen, now))
@@ -1028,8 +1113,8 @@ void SvcManager::verified(Done& d, int64_t now)
     if (verify_id_ == d.id)
         verify_id_.clear();
     auto it = slots_.find(d.id);
-    if (!current || it == slots_.end() || run_ || holding_ || sweeps_out_ || down_ || !it->second.needs ||
-        it->second.stopped || it->second.refused || it->second.forgetting) {
+    if (!current || it == slots_.end() || run_ || holding_ || sweeps_out_ || down_ || !enabled_ || !it->second.needs ||
+        it->second.stopped || it->second.refused || it->second.forgetting || it->second.clearing) {
         if (d.fd >= 0)
             ::close(d.fd);
         d.fd = -1;
@@ -1049,7 +1134,7 @@ void SvcManager::launch(const std::string& id, Slot& s, Done& d, int64_t now)
             ::close(v.fd);
         s.refused = true;
         s.why = d.why.empty() ? "refused" : d.why;
-        fprintf(stderr, "funeos: svc: %s refused, %s\n", id.c_str(), s.why.c_str());
+        fprintf(stderr, "funeos: svc: %s not started, %s\n", id.c_str(), s.why.c_str());
         return;
     }
     s.seen = v.manifest;
@@ -1137,6 +1222,7 @@ void SvcManager::launch(const std::string& id, Slot& s, Done& d, int64_t now)
     j.store_dir = o_.paths.dir + "/" + id + ".store";
     j.store_cap = (uint64_t)m.store_kb * 1024;
     j.floor = (uint64_t)m.card_floor_mb << 20;
+    j.format = m.store_format;
     post(std::move(j));
     s.starts++;
     if (s.why == "tmp")
@@ -1695,7 +1781,8 @@ void SvcManager::lyrics_get(const std::string& id, uint64_t key)
 
 uint32_t SvcManager::play_event(const std::string& id, const SvcEvent& e)
 {
-    if (!svc_id_ok(id))
+    auto it = slots_.find(id);
+    if (!svc_id_ok(id) || (it != slots_.end() && it->second.clearing))
         return 0;
     uint32_t seq = events_.add(id, e);
     flush_events();
@@ -1925,10 +2012,11 @@ void SvcManager::poll(int64_t now)
         for (const auto& e : live_uids_)
             sweep(e.first);
     }
-    if (!run_ && !holding_ && !sweeps_out_ && verify_id_.empty()) {
+    clear_step(now);
+    if (!run_ && !holding_ && !sweeps_out_ && verify_id_.empty() && enabled_) {
         for (auto& e : slots_) {
             Slot& s = e.second;
-            if (!s.needs || s.stopped || s.refused || s.forgetting || now < s.retry_at)
+            if (!s.needs || s.stopped || s.refused || s.forgetting || s.clearing || now < s.retry_at)
                 continue;
             begin(e.first, s, now);
             if (!verify_id_.empty())
@@ -1969,11 +2057,15 @@ int64_t SvcManager::next_at(int64_t now) const
         auto it = slots_.find(r.id);
         if (it != slots_.end() && !it->second.needs && it->second.need_end >= 0)
             at(it->second.need_end + o_.idle_ms);
-    } else if (!holding_ && verify_id_.empty()) {
+    } else if (!holding_ && verify_id_.empty() && enabled_) {
         for (const auto& e : slots_)
-            if (e.second.needs && !e.second.stopped && !e.second.refused && !e.second.forgetting)
+            if (e.second.needs && !e.second.stopped && !e.second.refused && !e.second.forgetting && !e.second.clearing)
                 at(e.second.retry_at);
     }
+    for (const auto& e : slots_)
+        if (e.second.clearing && e.second.wiped && !e.second.forgetting && e.second.clear_uid >= 0 &&
+            live_uids_.count(e.second.clear_uid))
+            at(held_check_at_);
     if (!retired_.empty())
         at(now + 50);
     if (holding_ && !live_uids_.empty() && !run_)
@@ -2012,7 +2104,7 @@ bool SvcManager::post(Job j)
         jobs_.push_back(std::move(j));
         if (n > io_peak_) {
             static const char* const names[] = {"begin", "file",     "store",     "stat",     "cardclose", "end",
-                                                "forget", "sweep",   "sample",    "verify",   "clean",
+                                                "forget", "sweep",   "sample",    "verify",   "clean",     "list",
                                                 "lyrics", "tracksload", "tracksget", "tracksput", "trackskeep",
                                                 "events"};
             static_assert(sizeof names / sizeof names[0] == Job::Count, "a name for every job kind");
@@ -2129,11 +2221,28 @@ void SvcManager::take_done(int64_t now)
             Slot& s = slot(d.id);
             s.forgetting = false;
             s.forgotten = d.ok;
-            if (d.ok)
+            if (d.live > 0)
+                live_uids_[d.uid] = d.first;
+            if (d.ok && d.live == 0)
                 uids_.drop(d.id);
             log_info("funeos: svc: %s forgotten%s\n", d.id.c_str(), d.ok ? "" : ", files left");
+            clear_step(now);
             break;
         }
+        case Job::List:
+            builtin_ = std::move(d.listed);
+            listed_ = true;
+            for (const SvcListed& l : builtin_) {
+                if (l.why.empty()) {
+                    streams(l.id);
+                    continue;
+                }
+                Slot& s = slot(l.id);
+                s.refused = true;
+                s.why = l.why;
+                fprintf(stderr, "funeos: svc: %s not started, %s\n", l.id.c_str(), l.why.c_str());
+            }
+            break;
         case Job::Verify:
             verified(d, now);
             break;
@@ -2159,6 +2268,9 @@ void SvcManager::io_loop()
     uint32_t gen = 0;
     std::string id;
     uint64_t floor = 0;
+    uint32_t fwant = 0, fhave = 0;
+    bool fok = true;
+    std::string fpath;
     bool wrote = false;
     std::string wcard;
     SvcTracks tracks;
@@ -2242,6 +2354,9 @@ void SvcManager::io_loop()
             floor = j.floor;
             wrote = false;
             wcard.clear();
+            fpath = o_.paths.dir + "/" + id + ".format";
+            fwant = j.format;
+            fok = read_format(fpath, fhave);
             next = std::chrono::steady_clock::now() + std::chrono::milliseconds(o_.stat_ms);
             if (!store.begin(j.store_dir, j.store_cap))
                 fprintf(stderr, "funeos: svc: %s store %s not usable\n", id.c_str(), j.store_dir.c_str());
@@ -2268,6 +2383,15 @@ void SvcManager::io_loop()
             if (dead || j.gen != gen) {
                 d.reply.code = sp::err::refused;
                 break;
+            }
+            if (j.type == sp::msg::STORE_PUT && (!fok || fhave < fwant)) {
+                if (!fok || !write_format(fpath, fwant)) {
+                    fprintf(stderr, "funeos: svc: %s not written\n", fpath.c_str());
+                    d.reply.code = sp::err::refused;
+                    break;
+                }
+                fhave = fwant;
+                fok = true;
             }
             d.reply = j.type == sp::msg::STORE_PUT   ? store.put(j.body)
                       : j.type == sp::msg::STORE_GET ? store.get(j.body)
@@ -2349,6 +2473,13 @@ void SvcManager::io_loop()
             SvcVerified v;
             if (!quit_.load())
                 d.ok = o_.verifier->open(j.id, v, d.why);
+            uint32_t have = 0;
+            if (d.ok && (!read_format(o_.paths.dir + "/" + j.id + ".format", have) || have > v.manifest.store_format)) {
+                ::close(v.fd);
+                v.fd = -1;
+                d.ok = false;
+                d.why = "store";
+            }
             d.fd = v.fd;
             d.manifest = std::move(v.manifest);
             break;
@@ -2357,15 +2488,23 @@ void SvcManager::io_loop()
             if (!quit_.load())
                 o_.verifier->clean();
             break;
+        case Job::List:
+            if (!quit_.load())
+                d.listed = o_.verifier->list();
+            break;
         case Job::Forget: {
             if (j.uid >= 0) {
                 Done sw;
                 io_sweep(j.uid, sw);
+                d.uid = j.uid;
+                d.live = sw.live;
+                d.first = sw.first;
             }
             bool store_gone = false, card_gone = false;
             int dd = ::open(j.store_dir.c_str(), kDirFlags);
             if (dd >= 0) {
                 store_gone = svc_remove_tree(dd, (j.id + ".store").c_str());
+                store_gone = svc_remove_tree(dd, (j.id + ".format").c_str()) && store_gone;
                 fsync(dd);
                 ::close(dd);
             }

@@ -10,9 +10,7 @@ die() {
 name=$1
 case $name in
     funeos-firmware | funeos-firmware-next) table=fw-keys ;;
-    funeos-svc | funeos-svc-next) table=svc-keys ;;
-    funeos-svc-index | funeos-svc-index-next) table=svc-index-keys ;;
-    *) die "name $name, want funeos-firmware, funeos-svc or funeos-svc-index, each also with -next" ;;
+    *) die "name $name, want funeos-firmware or funeos-firmware-next" ;;
 esac
 store=${2:-$HOME/keystores}/$name
 pubdir=${FUNEOS_KEY_REPO:-$repo}/build/sign/$table

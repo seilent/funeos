@@ -196,8 +196,6 @@ deps() {
     python3 "$here/sig/keys.py" "$repo/build/sign" "$out/sig/keys.inc"
     echo "$seq" > "$out/seq"
     if ((net)); then
-        mkdir -p "$out/svc"
-        python3 "$here/svc/svcmin.py" "$repo/build/sign/svc-min.txt" "$out/svc/svcmin.inc"
         fetch "$mpl_url" "$cache/MPL-2.0.txt" "$mpl_sha"
         "$repo/build/lib/cacerts.sh" "$out/ca"
     fi
@@ -265,12 +263,12 @@ flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/in
 cflags=(-O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
 net_src=(net/clock.cpp net/sntp.cpp net/url.cpp net/dns.cpp net/http.cpp net/net.cpp core/json.cpp)
 mflags=(-I"$mbt_dir/include" -iquote "$here/net" "-DMBEDTLS_CONFIG_FILE=\"funeos_net_mbedtls.h\"" -DFD_GCM_LARGE=$gcm_large)
-((net)) && lib+=("${net_src[@]}" svc/ipc.cpp svc/manifest.cpp svc/broker.cpp svc/store.cpp svc/manager.cpp svc/remote.cpp
-    svc/events.cpp svc/tracks.cpp svc/sinks.cpp) &&
+((net)) && lib+=("${net_src[@]}" svc/ipc.cpp svc/manifest.cpp svc/builtin.cpp svc/broker.cpp svc/store.cpp svc/manager.cpp
+    svc/remote.cpp svc/events.cpp svc/tracks.cpp svc/sinks.cpp) &&
     tests+=(tests/svc_test.cpp tests/svc_fuzz.cpp tests/svcman_test.cpp tests/svcremote_test.cpp tests/svcsink_fuzz.cpp) &&
-    tools+=(tools/svcprobe.cpp svc/demo/demo.cpp svc/demo/streams.cpp)
-((net)) && lib+=(svc/bundle.cpp svc/floor.cpp svc/index.cpp svc/install.cpp) &&
-    tests+=(tests/svcsig_test.cpp tests/svcsig_fuzz.cpp) && tools+=(tools/svcsig.cpp)
+    tools+=(tools/svcprobe.cpp tools/svcimage.cpp svc/demo/demo.cpp svc/demo/streams.cpp svc/demo/manifest.cpp)
+svc_link=(svc/ipc.cpp svc/manifest.cpp link/frame.cpp net/url.cpp audio/src/eq.cpp)
+declare -A svc_src=([svcdemo]="svc/demo/demo.cpp svc/demo/streams.cpp svc/demo/manifest.cpp")
 if ((net)); then
     sflags=("${mflags[@]}")
 else
@@ -420,8 +418,6 @@ compile() {
         [[ $s == net/clock.cpp && -n $build_utc ]] && extra=("-DFUNEOS_BUILD_UTC=$build_utc")
         [[ $s == lib/rules.cpp ]] && extra=("-DFUNEOS_SCAN_RULES=\"$rules\"")
         [[ $s == lib/render.cpp ]] && extra=("-DFUNEOS_RENDER_RULES=\"$render_rules\"")
-        [[ $s == svc/floor.cpp ]] && extra=(-I"$out/svc")
-        [[ $s == tests/svcsig_* ]] && extra=("${sflags[@]}")
         [[ $s == tests/aicopen_test.cpp ]] && extra=(-I"$cache/src/tinyalsa-2.0.0/include")
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
         [[ $s == tools/* || $s == svc/demo/* || $s == gfx/fblogo.cpp ]] || objs+=("$o")
@@ -429,7 +425,7 @@ compile() {
     drain
     local n=${#objs[@]} t=${#tests[@]} ob=$dir/obj
     local ld=(-Wl,--gc-sections -L"$dbus_dir/lib" -ldbus-1 -lpthread) dtest=()
-    ((net)) && dtest=("$ob/svc_demo_streams.cpp.o")
+    ((net)) && dtest=("$ob"/svc_demo_{streams,manifest}.cpp.o)
     pool binary "$dir/funeos" "$cxx" "$@" "${objs[@]:0:n-t}" "${nobj[@]}" "${aobjs[@]}" "${ld[@]}" $link
     pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${tobj[@]}" "${dtest[@]}" \
         "$ob/gfx_fblogo.cpp.o" "${aobjs[@]}" "${atest[@]}" "${ld[@]}"
@@ -460,18 +456,15 @@ compile() {
         "$ob/jmemarena.o"
     if ((net)); then
         pool binary "$dir/funeos-svcprobe" "$cxx" "$@" "$ob/tools_svcprobe.cpp.o"
-        local eqo svo=()
+        local eqo
         for eqo in "${aobjs[@]}"; do
             [[ $eqo == */fa/eq.o ]] && break
         done
-        [[ $eqo == */fa/eq.o ]] || { echo "build.sh: no fa/eq.o in the audio objects for funeos-svcsig" >&2; return 1; }
-        pool binary "$dir/funeos-svcdemo" "$cxx" "$@" "$ob"/svc_demo_{demo,streams}.cpp.o "$ob"/svc_{ipc,manifest}.cpp.o \
+        [[ $eqo == */fa/eq.o ]] || { echo "build.sh: no fa/eq.o in the audio objects for the svc helpers" >&2; return 1; }
+        pool binary "$dir/funeos-svcdemo" "$cxx" "$@" "$ob"/svc_demo_{demo,streams,manifest}.cpp.o "$ob"/svc_{ipc,manifest}.cpp.o \
             "$ob/link_frame.cpp.o" "$ob/net_url.cpp.o" "$eqo" -lpthread
-        svo=("$ob"/svc_{bundle,floor,index,manifest,ipc}.cpp.o "$ob"/{link_frame,net_url,core_json,lib_util}.cpp.o "$eqo")
-        pool binary "$dir/funeos-svcsig" "$cxx" "$@" "$ob/tools_svcsig.cpp.o" "${svo[@]}" "${sobj0[@]}" "${mobj0[@]}" \
-            -Wl,--gc-sections
-        [[ $dir == "$host" ]] && pool binary "$dir/funeos-svcsig-test" "$cxx" "$@" "$ob/tools_svcsig.cpp.o" "${svo[@]}" \
-            "${sobj1[@]}" "${mobj1[@]}" -Wl,--gc-sections
+        [[ $dir == "$host" ]] && pool binary "$dir/funeos-svcimage" "$cxx" "$@" "$ob/tools_svcimage.cpp.o" \
+            "$ob"/svc_{builtin,manifest,ipc}.cpp.o "$ob/link_frame.cpp.o" "$ob/net_url.cpp.o" "$eqo"
         local xarch=()
         [[ $dir == "$host" ]] || xarch=(-march=mips32r2)
         pool binary "$dir/funeos-svcexe" "$cc" -O2 -Wall -static "${xarch[@]}" "$here/tools/svcexe.c"
@@ -484,12 +477,6 @@ compile() {
         python3 "$here/sig/keys.py" --absent "$repo/build/sign" "$dir/funeos" "$dir/funeos-fwsig"
         [[ $dir == "$host" ]] && python3 "$here/sig/keys.py" --absent "$repo/build/sign" "$dir/funeos-fwsig-test" 2> /dev/null &&
             { echo "build.sh: $dir/funeos-fwsig-test carries no test key" >&2; return 1; }
-        if ((net)); then
-            python3 "$here/sig/keys.py" --absent "$repo/build/sign" "$dir/funeos-svcsig"
-            [[ $dir == "$host" ]] &&
-                python3 "$here/sig/keys.py" --absent "$repo/build/sign" "$dir/funeos-svcsig-test" 2> /dev/null &&
-                { echo "build.sh: $dir/funeos-svcsig-test carries no test key" >&2; return 1; }
-        fi
     fi
     return 0
 }
@@ -535,12 +522,58 @@ build_mips() {
         "$out/mips/funeos-fbmsg" "$out/mips/funeos-fblogo" "$out/mips/funeos-fatck" "$out/mips/funeos-fatls" "$out/mips/funeos-gfxbench" \
         "$out/mips/funeos-fwsig" \
         "$out/mips/funeos-flipprobe" "$out/mips/funeos-tornprobe" "$out/mips/funeos-wdt" "$out/mips/funeos-render"
-    ((net)) && "$bin/mipsel-linux-strip" "$out/mips/funeos-svcprobe" "$out/mips/funeos-svcsig" "$out/mips/funeos-svcexe" \
-        "$out/mips/funeos-svcdemo"
+    ((net)) && "$bin/mipsel-linux-strip" "$out/mips/funeos-svcprobe" "$out/mips/funeos-svcexe" "$out/mips/funeos-svcdemo"
     local outs
     mapfile -t outs < <(find "$out/mips" -maxdepth 1 -type f -name 'funeos*' ! -name '*.map' | sort)
     repro_check "$repo" "$cache" "$out" "$bt_out" -- "${outs[@]}"
     echo "build.sh: $out/mips/funeos $(stat -c %s "$out/mips/funeos") bytes"
+    ((net)) && svc_out
+    return 0
+}
+
+svc_out() {
+    local h=$out/svc-host ob=$out/svc-host/obj ver s f id kind list svcs=() srcs=(tools/svcimage.cpp svc/builtin.cpp) objs=()
+    ver=$(g++ --version | head -n 1)
+    out_dir=$h
+    mkdir -p "$ob"
+    stale "$h"
+    list=$("$repo/build/lib/svcpack.sh" list) || exit 1
+    [[ -z $list ]] || mapfile -t svcs <<< "$list"
+    for s in "${svcs[@]}"; do
+        id=${s%% *}
+        [[ -n ${svc_src[$id]:-} ]] || { echo "build.sh: build/lib/svc.txt names $id, svc_src has no sources for it" >&2; exit 1; }
+        read -r -a objs <<< "${svc_src[$id]}"
+        srcs+=("${objs[@]}")
+    done
+    srcs+=("${svc_link[@]}")
+    mapfile -t srcs < <(printf '%s\n' "${srcs[@]}" | awk '!seen[$0]++')
+    for s in "${srcs[@]}"; do
+        pool object "$ob/${s//\//_}.o" g++ "${flags[@]}" -c "$here/$s"
+    done
+    drain
+    local link=()
+    for s in "${svc_link[@]}"; do
+        link+=("$ob/${s//\//_}.o")
+    done
+    pool binary "$h/funeos-svcimage" g++ "$ob/tools_svcimage.cpp.o" "$ob/svc_builtin.cpp.o" "${link[@]}"
+    for s in "${svcs[@]}"; do
+        id=${s%% *}
+        objs=()
+        for f in ${svc_src[$id]}; do
+            objs+=("$ob/${f//\//_}.o")
+        done
+        pool binary "$h/funeos-$id" g++ "${objs[@]}" "${link[@]}" -lpthread
+    done
+    drain
+    rm -rf "${out:?}/svc"
+    for s in "${svcs[@]}"; do
+        read -r id kind <<< "$s"
+        [[ -f $out/mips/funeos-$id ]] || { echo "build.sh: no $out/mips/funeos-$id for build/lib/svc.txt" >&2; exit 1; }
+        install -D -m 755 "$out/mips/funeos-$id" "$out/svc/$id/funeos-$id"
+        "$h/funeos-$id" manifest "$out/svc/$id/manifest" "$kind"
+        "$h/funeos-svcimage" manifest "$out/svc/$id/manifest" > /dev/null
+        echo "build.sh: $out/svc/$id $kind, $(stat -c %s "$out/svc/$id/funeos-$id") bytes"
+    done
 }
 
 fixtures() {

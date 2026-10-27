@@ -164,6 +164,7 @@ player_files() {
     "$repo/build/lib/vfatopts.sh" v1 group > "$g/etc/funeos/card.opts"
     install -m 664 "$dir/rootfs/etc/logo.jpeg" "$g/etc/funeos/logo-stock.jpeg"
     install -D -m 775 -t "$g/usr/libexec/funeos-bt" "$bt/bin/bluetoothd" "$bt/bin/bluealsad"
+    "$repo/build/lib/svcpack.sh" pack v1 "$o" "$g"
     install -D -m 775 -t "$g/usr/bin" "$mtp/mips/umtprd"
     mtd=$("$repo/build/pkg/mtd-utils.sh" | tail -n 1) || die "build/pkg/mtd-utils.sh failed"
     for f in "${mtdtools[@]}"; do
@@ -313,13 +314,16 @@ cmd_pack() {
             d=$d/$part
             [[ ! -L $d ]] || die "overlay path $p crosses symlink ${d#"$stage"}"
             if [[ ! -d $d ]]; then
-                sudo -n install -d -m 775 -o 0 -g 0 "$d"
-                echo ".${d#"$stage"} d 775 $from" >> "$dir/v1.overlay"
+                mode=775
+                [[ ${d#"$stage/"} == usr/libexec/funeos-svc* ]] && mode=755
+                sudo -n install -d -m "$mode" -o 0 -g 0 "$d"
+                echo ".${d#"$stage"} d $mode $from" >> "$dir/v1.overlay"
             fi
         done
         [[ ! -L $stage/$p && ! -d $stage/$p ]] || die "overlay path $p replaces a symlink or directory"
         mode=664
         [[ -x $src ]] && mode=775
+        [[ $p == usr/libexec/funeos-svc/* ]] && mode=$((mode == 775 ? 755 : 644))
         [[ $p == etc/shadow ]] && mode=600
         [[ $p == bin/busybox ]] && mode=755
         sudo -n install -m "$mode" -o 0 -g 0 "$src" "$stage/$p"
@@ -412,7 +416,7 @@ cmd_verify() {
     (( $(stat -c %s "$t/rootfs.squashfs") <= mtd2 )) || die "rootfs above $mtd2 bytes"
     sb() { od -An -tu2 -j20 -N2 "$1" | tr -d ' '; od -An -tu4 -j12 -N4 "$1" | tr -d ' '; }
     [[ $(sb "$t/rootfs.squashfs") == "$(sb "$dir/rootfs.squashfs")" ]] || die "squashfs compression or block size differs from stock"
-    echo "fw-v1: xImage as $kernel ($(md5sum < "$t/xImage" | cut -c1-8)), rootfs $(stat -c %s "$t/rootfs.squashfs") of $mtd2 bytes, lzo 128 KiB as stock"
+    echo "fw-v1: xImage as $kernel ($(md5sum < "$t/xImage" | cut -c1-8)), rootfs $(stat -c %s "$t/rootfs.squashfs") of $mtd2 bytes, $((mtd2 - $(stat -c %s "$t/rootfs.squashfs"))) left, lzo 128 KiB as stock"
     sudo -n mount -t squashfs -o loop,ro "$dir/rootfs.squashfs" "$t/rs"
     sudo -n mount -t squashfs -o loop,ro "$t/rootfs.squashfs" "$t/rn"
     listing "$t/rs" "$t/orig"
@@ -466,6 +470,7 @@ cmd_verify() {
     echo "fw-v1: rootfs vs stock: $(wc -l < "$t/v1.list") entries, $(wc -l < "$dir/v1.overlay") overlay entries," \
         "$(wc -l < "$dir/v1.deleted") deleted, $(wc -l < "$dir/v1.modes") modes, nothing else changed"
     python3 "$repo/build/lib/rootset.py" "$dir/rootfs" "$t" v1 "$dir/v1.deleted" "$dir/v1.overlay"
+    "$repo/build/lib/svcpack.sh" verify v1 "${FUNEOS_PLAYER_OUT:-$repo/player/out}/v1" "$t/rn"
     bad=$(sudo -n find "$t/rn" -perm /6000 -printf '/%P\n')
     [[ -z $bad ]] || die "setuid or setgid in the image: $(echo $bad)"
     grep -qxE 'Xattrs are not stored|Number of xattr ids 0' <<< "$(sudo -n unsquashfs -s "$t/rootfs.squashfs")" || die "xattrs in the image"

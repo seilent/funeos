@@ -426,6 +426,7 @@ private:
     std::atomic<bool> dac_gate_{false};
     std::atomic<int> dac_cap_{kMaxVolume};
     std::atomic<bool> jack_out_{false};
+    std::atomic<bool> jack_known_{false};
     std::atomic<uint32_t> run_ahead_ms_{0};
     std::atomic<uint32_t> catchups_{0};
     std::atomic<uint32_t> catchup_low_ms_{UINT32_MAX};

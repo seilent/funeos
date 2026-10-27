@@ -17,3 +17,5 @@ static_assert((fd::board::kJackKind == fd::board::JackKind::Switch) == (*fd::boa
               "a switch jack names its path");
 static_assert((fd::board::kJackKind == fd::board::JackKind::Extcon) == (*fd::board::kJackExtcon != '\0'),
               "an extcon jack names its class dir and device");
+static_assert(!fd::board::kJackDetectMs || (fd::board::kPcmNeedsJack && fd::board::kOutputPortOff >= 0),
+              "a codec jack detect wait needs the jack gate and a route off value");

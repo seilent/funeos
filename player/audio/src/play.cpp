@@ -214,7 +214,7 @@ int main(int argc, char** argv)
     eng.set_sink_request(req);
     eng.set_run_ahead_ms(fd::board::kRunAheadMs);
     if (have_jack && fd::board::kPcmNeedsJack)
-        eng.set_jack(headset.state() != 0);
+        eng.set_jack(fd::board::kJackDetectMs ? headset.state() == 1 : headset.state() != 0);
     if (silent)
         printf("output forced to digital silence\n");
     if (eqfile || earfile) {
@@ -349,7 +349,7 @@ int main(int argc, char** argv)
         if (jack_changed) {
             printf("headset %d at %.3f s\n", headset.state(), now_sec() - t0);
             if (fd::board::kPcmNeedsJack)
-                eng.set_jack(headset.state() != 0);
+                eng.set_jack(fd::board::kJackDetectMs ? headset.state() == 1 : headset.state() != 0);
             if (headset.state() == 0 && session.status() == Session::Status::Playing) {
                 session.pause();
                 printf("paused on unplug\n");

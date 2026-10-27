@@ -542,6 +542,7 @@ void Engine::set_balance(int half_db)
 void Engine::set_jack(bool in)
 {
     jack_out_.store(!in, std::memory_order_release);
+    jack_known_.store(true, std::memory_order_release);
     out_w_.wake(WakeCmd);
 }
 

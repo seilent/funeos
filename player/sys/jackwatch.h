@@ -37,6 +37,11 @@ private:
     bool detects_ = false;
 };
 
+inline bool engine_jack_in(JackState s)
+{
+    return board::kJackDetectMs ? s == JackState::In : s != JackState::Out;
+}
+
 using JackWatch =
     JackWatchT<std::conditional_t<board::kJackKind == board::JackKind::Extcon, fa::ExtconJack, fa::Headset>>;
 constexpr const char* kJackSource =

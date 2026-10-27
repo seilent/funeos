@@ -348,6 +348,8 @@ void Engine::output_loop()
 
     bool open = false;
     bool port_on = false;
+    int64_t jack_wait_until = 0;
+    bool resume_jack = false;
     bool paused = false;
     bool stalled = false;
     bool have_resume = false, replay_dac = false;
@@ -724,11 +726,21 @@ void Engine::output_loop()
         return written > delay ? written - delay : 0;
     };
 
+    auto route_due = [&]() {
+        return fd::board::kJackDetectMs && !port_on && !open && jack_known_.load(std::memory_order_acquire) &&
+               !jack_out_.load(std::memory_order_acquire) && sink_->next_dac();
+    };
+
+    auto jack_waiting = [&]() { return jack_wait_until && mono_ns() < jack_wait_until; };
+
     auto cmd_ready = [&]() {
         bool eq_due = !retire_pending && (eq_next_[0].load() || eq_next_[1].load());
+        bool jack_out = jack_out_.load(std::memory_order_acquire);
         return !ui_out_.empty() || !dec_out_.empty() || eq_due || (retire_pending && !retired_.full()) || quit_.load() ||
-               (port_on && !(open && sink_->dac()) && jack_out_.load(std::memory_order_acquire));
+               (port_on && !(open && sink_->dac()) && jack_out && !jack_waiting()) || route_due();
     };
+
+    auto jack_ready = [&]() { return cmd_ready() || !jack_out_.load(std::memory_order_acquire); };
 
     int64_t ra_t = 0, ra_over = 0;
     uint64_t ra_hw = 0;
@@ -1528,11 +1540,32 @@ void Engine::output_loop()
         return true;
     };
 
+    auto jack_wait = [&]() {
+        if (!fd::board::kJackDetectMs)
+            return false;
+        int64_t now = mono_ns();
+        if (!jack_wait_until) {
+            jack_wait_until = now + int64_t(fd::board::kJackDetectMs) * 1000000;
+            mix_sync(MixMute, 1);
+            mix_sync(MixPort, kOutputPort);
+            port_on = fd::board::kOutputPortOff >= 0;
+        }
+        if (now < jack_wait_until)
+            return true;
+        jack_wait_until = 0;
+        return false;
+    };
+
     auto do_resume = [&]() {
         paused = false;
         if (!have_resume)
             return;
         if (jack_out_.load(std::memory_order_acquire) && sink_->next_dac()) {
+            if (jack_wait()) {
+                paused = true;
+                resume_jack = true;
+                return;
+            }
             sink_lost();
             return;
         }
@@ -1803,6 +1836,13 @@ void Engine::output_loop()
             if (paused && !stalled && !stalled_.load() && !out_hold_.load() && !paused_.load())
                 do_resume();
         }
+        if (resume_jack && (!jack_out_.load(std::memory_order_acquire) || mono_ns() >= jack_wait_until)) {
+            resume_jack = false;
+            if (!jack_out_.load(std::memory_order_acquire))
+                jack_wait_until = 0;
+            if (paused && !stalled && !out_hold_.load() && !paused_.load())
+                do_resume();
+        }
         OutputCmd oc;
         while (ui_out_.pop(oc)) {
             out_w_.worked();
@@ -1839,6 +1879,8 @@ void Engine::output_loop()
             } else if (oc.type == OutputCmd::Pause && !stale(oc)) {
                 pause_at = oc.order;
                 resume_gated = false;
+                resume_jack = false;
+                jack_wait_until = 0;
                 if (!paused)
                     do_pause();
             } else if (oc.type == OutputCmd::Resume) {
@@ -1910,14 +1952,20 @@ void Engine::output_loop()
         if (jack_out_.load(std::memory_order_acquire)) {
             if (open && sink_->dac())
                 sink_lost();
-            if (port_on && !(open && sink_->dac())) {
+            if (port_on && !(open && sink_->dac()) && !jack_waiting()) {
                 mix_sync(MixPort, fd::board::kOutputPortOff);
                 port_on = false;
             }
+        } else if (route_due()) {
+            mix_sync(MixPort, kOutputPort);
+            port_on = fd::board::kOutputPortOff >= 0;
         }
         if (paused) {
             sink_open_ = open;
-            out_w_.wait(WakeCmd, second_backstop(), 5000, cmd_ready);
+            if (resume_jack)
+                out_w_.wait_deadline(WakeCmd, jack_wait_until, 5000, jack_ready);
+            else
+                out_w_.wait(WakeCmd, second_backstop(), 5000, cmd_ready);
             continue;
         }
         if (rb_hold) {
@@ -1932,6 +1980,7 @@ void Engine::output_loop()
             continue;
         }
         if (!r) {
+            jack_wait_until = 0;
             if (open && live && !live_eof_.load()) {
                 if (!live_wait) {
                     live_under_.fetch_add(1);
@@ -2021,9 +2070,15 @@ void Engine::output_loop()
         if (!open)
             take_eq();
         if (!open && jack_out_.load(std::memory_order_acquire) && sink_->next_dac()) {
+            if (jack_wait()) {
+                sink_open_ = open;
+                out_w_.wait_deadline(WakeCmd, jack_wait_until, 5000, jack_ready);
+                continue;
+            }
             sink_lost();
             continue;
         }
+        jack_wait_until = 0;
         if (!open && !open_stream(r)) {
             add_drop(r->gen, r->gen + 1);
             continue;

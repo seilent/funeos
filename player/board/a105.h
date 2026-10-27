@@ -100,6 +100,7 @@ constexpr int kOutputPortDop = 1;
 constexpr int kOutputPortOff = 0;
 constexpr bool kPcmNeedsJack = true;
 constexpr int kRunAheadMs = 1000;
+constexpr int kJackDetectMs = 2500;
 constexpr bool kLpaSleep = true;
 constexpr uint32_t kLpaBufferMs = 20000, kLpaPeriodMs = 1000, kLpaWakeMarginMs = 4000;
 constexpr bool kDop = false;

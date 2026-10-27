@@ -6969,7 +6969,7 @@ int main(int argc, char** argv)
     jack_watch();
     auto jack_to_engine = [&]() {
         if (board::kPcmNeedsJack && engine && !null_sink)
-            engine->set_jack(jack.state() != JackState::Out);
+            engine->set_jack(engine_jack_in(jack.state()));
     };
     jack_to_engine();
     player.start_volume(jack.keeps_volume(), prefs.get().power_on_volume, prefs.get().max_volume,

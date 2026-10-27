@@ -7441,6 +7441,15 @@ int main(int argc, char** argv)
         if (armed)
             return;
         int64_t t = p.next_tick(now, std::max(frame_target + kFrameNs, now));
+#ifdef FD_BOARD_A105
+        if (app.pan_shown() && app.gpu_pan_on()) {
+            if (!p.claim()) {
+                want_frame = true;
+                return;
+            }
+            t = now;
+        }
+#endif
         itimerspec its{};
         its.it_value.tv_sec = t / 1000000000;
         its.it_value.tv_nsec = t % 1000000000;

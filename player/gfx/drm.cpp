@@ -516,6 +516,7 @@ void DrmPresenter::drm_done(const drm_event_vblank& v)
                 if (gst_[i] == GState::Shown)
                     gst_[i] = GState::Free;
             front_ = pend_buf_;
+            front_seq_ = pend_seq_;
             if (front_ >= 2)
                 gst_[front_ - 2] = GState::Shown;
             else
@@ -592,6 +593,7 @@ bool DrmPresenter::drm_expire()
         if (gst_[i] == GState::Shown)
             gst_[i] = GState::Free;
     front_ = pend_buf_;
+    front_seq_ = pend_seq_;
     if (front_ >= 2)
         gst_[front_ - 2] = GState::Shown;
     else
@@ -710,6 +712,14 @@ DrmPresenter::S DrmPresenter::screen() const
     if (front_ >= 2 && gbuf_[front_ - 2].px)
         return S{gbuf_[front_ - 2].px, (int)(gbuf_[front_ - 2].pitch / 4)};
     return mem_.screen();
+}
+
+DrmPresenter::S DrmPresenter::shown(uint32_t* seq) const
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    const Buf& b = front_ < 2 ? buf_[front_] : gbuf_[front_ - 2];
+    *seq = front_seq_;
+    return b.px ? S{b.px, (int)(b.pitch / 4)} : S{};
 }
 
 void DrmPresenter::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& slots, bool nogpu)

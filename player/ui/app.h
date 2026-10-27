@@ -552,8 +552,20 @@ public:
     fx pan_at(int64_t now) const { return pan_.at(now); }
     bool pan_shown() const { return pan_moving_ || pan_drag_; }
     int64_t pan_begun_ms() const { return pan_begun_; }
+    bool pan_in() const { return pan_front_; }
     bool menu_sprite_ready() const { return !menu_stale_ && !menu_moved_; }
-    bool pan_ending(int64_t now) const { return board::kMipPan && pan_moving_ && pan_built_ && now >= pan_.end(); }
+    bool pan_ending(int64_t now) const
+    {
+        return board::kMipPan && pan_moving_ && pan_built_ && pan_now(now) >= pan_.end();
+    }
+#ifdef FD_BOARD_A105
+    bool step_pan()
+    {
+        pan_step_ = pan_moving_ && !pan_drag_;
+        pan_step_n_ = 0;
+        return pan_step_;
+    }
+#endif
     bool sprites_stale() const
     {
         return (menu_stale_ && qp_front_) || (peek_stale_ && !qp_front_ && prefs().quickplay);
@@ -1232,6 +1244,14 @@ private:
     void level_start(MipLevel& lv, Rect src, bool coverage, int& done);
     bool level_bands(MipLevel& lv, int& done, const Surface& s, const uint8_t* m, MipBlocks* b0, bool all);
     void qp_level(bool all);
+    int64_t pan_now(int64_t now) const
+    {
+#ifdef FD_BOARD_A105
+        if (pan_step_)
+            return pan_begun_ + ((int64_t)pan_step_n_ * 1000 + 30) / 60;
+#endif
+        return now;
+    }
     bool prebuild_due(int64_t now) const;
     void prebuild(int64_t now);
     void prebuild_menu(int64_t now);
@@ -1580,6 +1600,10 @@ private:
     int64_t pan_begun_ = -1;
     bool pan_front_ = false, pan_stale_ = false, pan_focus_ = false, pan_built_ = false, pan_end_built_ = false;
     bool prebuild_on_ = true;
+#ifdef FD_BOARD_A105
+    bool pan_step_ = false;
+    int pan_step_n_ = 0;
+#endif
     int menu_band_ = 0, qp_band_ = -1;
     bool menu_level_ok_ = false;
     uint32_t menu_moved_ = 0;

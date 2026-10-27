@@ -415,6 +415,7 @@ public:
     S turn_target() const { return warp_target(); }
     S screen() const;
     S last() const { return mem_.last(); }
+    S shown(uint32_t* seq) const;
 
     bool pan_records() const { return on_; }
     int64_t convert_ns() const { return convert_ns_; }
@@ -530,7 +531,7 @@ private:
     int front_ = 0;
     bool pending_ = false;
     int pend_buf_ = 0;
-    uint32_t pend_seq_ = 0;
+    uint32_t pend_seq_ = 0, front_seq_ = 0;
     uint32_t seq_ = 0;
     int64_t flip_ns_ = 0;
     int64_t conv_ns_ = 0;

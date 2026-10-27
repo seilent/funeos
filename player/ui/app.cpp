@@ -583,6 +583,9 @@ bool App::pan_layers(bool front, int64_t now)
         (front && !prefs().quickplay))
         return false;
     pan_begun_ = now;
+#ifdef FD_BOARD_A105
+    pan_step_ = false;
+#endif
     hide_toast();
     if (home_scroll_.pos() != home_scroll_.target())
         menu_stale_ = true;
@@ -1451,30 +1454,33 @@ void App::pan_finish(int64_t now)
 
 void App::draw_pan(int64_t now, Presenter& p)
 {
-    fx t = pan_.at(now);
+    int64_t pt = pan_now(now);
+    fx t = pan_.at(pt);
     if constexpr (board::kMipPan) {
         if (!pan_built_) {
             pan_levels();
             pan_drawn_ = qp_front_ ? kOne : 0;
             return;
         }
-        if (!pan_drag_ && now >= pan_.end()) {
+        if (!pan_drag_ && pt >= pan_.end()) {
             pan_finish(now);
             return;
         }
     }
 #ifdef FD_BOARD_A105
-    int gpu = gpu_pan(now, t, p);
+    int gpu = gpu_pan(pt, t, p);
+    if (pan_step_ && gpu >= 0)
+        pan_step_n_++;
 #else
     constexpr int gpu = 0;
 #endif
     if (!gpu) {
         p.begin_full();
         if constexpr (kPanFront) {
-            pan_frame(now, t, p.warp_target());
+            pan_frame(pt, t, p.warp_target());
             p.present_warp();
         } else {
-            pan_frame(now, t, p.draw_target());
+            pan_frame(pt, t, p.draw_target());
             p.present(kScreen);
         }
     }
@@ -1490,7 +1496,7 @@ void App::draw_pan(int64_t now, Presenter& p)
         toast_drawn_ = toast_.visible(now);
         front_dirty_ = full_ = retry_ = watermark_owed_ = false;
     }
-    if (pan_drag_ || now < pan_.end())
+    if (pan_drag_ || pt < pan_.end())
         return;
     pan_stop(now);
 }

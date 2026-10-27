@@ -7437,6 +7437,69 @@ int main(int argc, char** argv)
         pdown.done();
         powered_off = true;
     };
+#ifdef FD_BOARD_A105
+    constexpr int kPanDumpMax = 40;
+    std::string pandump_flag = dev_dir + "/pandump", pandump_dir;
+    std::vector<uint32_t> pandump_px;
+    int64_t pandump_pan = app.pan_begun_ms();
+    int pandump_n = -1;
+    bool pandump_in = false, pandumped[2] = {};
+    auto pandump_done = [&](const PanDone& d) {
+        if (pandump_n < 0 || pandump_n >= kPanDumpMax)
+            return;
+        uint32_t seq = 0;
+        Presenter::S s = p.shown(&seq);
+        if (!s.px || seq != d.seq)
+            return;
+        pandump_px.resize((size_t)kPortraitW * kPortraitH);
+        for (int y = 0; y < kPortraitH; y++)
+            copy_px(&pandump_px[(size_t)y * kPortraitW], s.row(y), kPortraitW);
+        char name[16];
+        snprintf(name, sizeof name, "/f%04d.raw", pandump_n);
+        if (!write_atomic(pandump_dir + name, pandump_px.data(), pandump_px.size() * sizeof(uint32_t))) {
+            fprintf(stderr, "funeos: pandump %s%s not written\n", pandump_dir.c_str(), name);
+            pandump_n = kPanDumpMax;
+            return;
+        }
+        pandump_n++;
+    };
+    auto pandump_tick = [&] {
+        if (pandump_n < 0) {
+            int64_t b = app.pan_begun_ms();
+            if (b == pandump_pan || !app.pan_shown())
+                return;
+            pandump_pan = b;
+            pandump_in = app.pan_in();
+            if (pandumped[pandump_in] || access(pandump_flag.c_str(), F_OK) != 0)
+                return;
+            pandump_dir = dirs.run + "/pandump/" + (pandump_in ? "in-" : "out-") + (p.gpu_up() ? "gpu" : "cpu");
+            if (!mkdirs(pandump_dir) || !app.step_pan())
+                return;
+            unlink((pandump_dir + "/anim.json").c_str());
+            for (int i = 0; i < kPanDumpMax; i++) {
+                char name[16];
+                snprintf(name, sizeof name, "/f%04d.raw", i);
+                unlink((pandump_dir + name).c_str());
+            }
+            pandump_n = 0;
+        } else if (pandump_n >= kPanDumpMax || (!app.pan_shown() && !app.animating() && p.ready())) {
+            std::string anim = "{\"fps\": 60, \"frames\": [";
+            for (int i = 0; i < pandump_n; i++) {
+                char name[24];
+                snprintf(name, sizeof name, "%s\"f%04d.png\"", i ? ", " : "", i);
+                anim += name;
+            }
+            anim += "]}\n";
+            write_atomic(pandump_dir + "/anim.json", anim.data(), anim.size());
+            fprintf(stderr, "funeos: pandump %s: %d frames %dx%d XRGB\n", pandump_dir.c_str(), pandump_n, kPortraitW,
+                    kPortraitH);
+            pandumped[pandump_in] = true;
+            pandump_n = -1;
+            if (pandumped[0] && pandumped[1])
+                fprintf(stderr, "funeos: pandump done, %s/pandump\n", dirs.run.c_str());
+        }
+    };
+#endif
     auto arm = [&](int64_t now) {
         if (armed)
             return;
@@ -7993,6 +8056,9 @@ int main(int argc, char** argv)
             while (p.take_done(d)) {
                 prof::pan_returned(d.end_ns);
                 st.done(d);
+#ifdef FD_BOARD_A105
+                pandump_done(d);
+#endif
             }
         }
         prof::ev_close();
@@ -8083,6 +8149,9 @@ int main(int argc, char** argv)
         while (p.take_done(pd)) {
             prof::pan_returned(pd.end_ns);
             st.done(pd);
+#ifdef FD_BOARD_A105
+            pandump_done(pd);
+#endif
         }
         if (late.audio(now_ns() / 1000000))
             start_audio();
@@ -8092,6 +8161,9 @@ int main(int argc, char** argv)
         }
         if (late.radios(now_ns() / 1000000))
             start_radios();
+#ifdef FD_BOARD_A105
+        pandump_tick();
+#endif
         if (app.animating() && !p.pacing())
             arm(now_ns());
         if (st.log_from >= 0)

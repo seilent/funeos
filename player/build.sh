@@ -29,6 +29,28 @@ suite_secs=${FUNEOS_TEST_SUITE_SECS:-300}
     { echo "build.sh: FUNEOS_TEST_SUITE_SECS $suite_secs, want seconds above 0" >&2; exit 2; }
 only=${FUNEOS_TEST_SUITE:-}
 [[ $only =~ ^[a-z0-9]*$ ]] || { echo "build.sh: FUNEOS_TEST_SUITE $only, want a suite name" >&2; exit 2; }
+picks=()
+if [[ -n ${FUNEOS_TEST_SUITES+x} ]]; then
+    [[ -z $only ]] || { echo "build.sh: FUNEOS_TEST_SUITE and FUNEOS_TEST_SUITES are both set" >&2; exit 2; }
+    [[ $FUNEOS_TEST_SUITES != *$'\n'* ]] || { echo "build.sh: FUNEOS_TEST_SUITES has a newline, want names on one line" >&2; exit 2; }
+    read -r -a picks <<< "$FUNEOS_TEST_SUITES"
+    ((${#picks[@]})) || { echo "build.sh: FUNEOS_TEST_SUITES is empty, want suite names" >&2; exit 2; }
+    for t in "${picks[@]}"; do
+        [[ $t =~ ^[a-z0-9]+$ ]] || { echo "build.sh: FUNEOS_TEST_SUITES $t, want a suite name" >&2; exit 2; }
+    done
+    mapfile -t picks < <(printf '%s\n' "${picks[@]}" | awk '!seen[$0]++')
+fi
+shots_on=${FUNEOS_SHOTS:-1}
+[[ $shots_on == 0 || $shots_on == 1 ]] || { echo "build.sh: FUNEOS_SHOTS $shots_on, want 0 or 1" >&2; exit 2; }
+shot_only=()
+if [[ -n ${FUNEOS_SHOT_ONLY+x} ]]; then
+    [[ $FUNEOS_SHOT_ONLY != *$'\n'* ]] || { echo "build.sh: FUNEOS_SHOT_ONLY has a newline, want globs on one line" >&2; exit 2; }
+    read -r -a shot_only <<< "$FUNEOS_SHOT_ONLY"
+    ((${#shot_only[@]})) || { echo "build.sh: FUNEOS_SHOT_ONLY is empty, want shot name globs" >&2; exit 2; }
+    for t in "${shot_only[@]}"; do
+        [[ $t != *[/\(\)\|]* ]] || { echo "build.sh: FUNEOS_SHOT_ONLY $t, want a shot name glob" >&2; exit 2; }
+    done
+fi
 asan=${FUNEOS_ASAN:-0}
 testkey=${FUNEOS_SIG_TESTKEY:-0}
 [[ $testkey == 0 || $testkey == 1 ]] || { echo "build.sh: FUNEOS_SIG_TESTKEY $testkey, want 0 or 1" >&2; exit 2; }
@@ -548,6 +570,14 @@ run_tests() {
         [[ " ${names[*]} " == *" $only "* ]] || { echo "build.sh: FUNEOS_TEST_SUITE $only names no suite" >&2; return 1; }
         names=("$only")
     fi
+    if ((${#picks[@]})); then
+        bad=()
+        for t in "${picks[@]}"; do
+            [[ " ${names[*]} " == *" $t "* ]] || bad+=("$t")
+        done
+        ((${#bad[@]} == 0)) || { echo "build.sh: FUNEOS_TEST_SUITES ${bad[*]} names no suite" >&2; return 1; }
+        names=("${picks[@]}")
+    fi
     rm -rf "$tests_dir"
     for t in "${names[@]}"; do
         pool suite "$t"
@@ -654,316 +684,6 @@ demo_props() {
     "$out/host/funeos" --scan "$out/demo-props/root" "$out/demo-props/data" "$out/demo-props" > /dev/null
 }
 
-shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many:20 qpx:200 qpx:1000 qpbar:16 qpbar:200 qpbar:1000 hub hub:albums
-    hub:songs hub:songs:9 hub:songs:9:play hub:albums:5 hub:genres hub:genres:2 hub:playlists hub:playlists:1 hub:folders hub:folders:3
-    hub:artists:play hub:albums:play hub:genres:play hub:playlists:play hub:folders:play
-    folders:500:flac folders:500:flac:2 folders:500:flac:2:play folders:500:flac+live folders:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus
-    t5:300:folders sheet:500:folders scan:0 scan:1
-    scan:12873:albums t5:100 t5:250 t5:450 t5:700 t5:1500
-    t5:300:songs t5artist:150 t5artist:500 artist:150 artist:450 artist:2500 artist:2500:1:4 artist:2500:1:5:songs artist:2500:1:5:songs:play
-    artist:2500:@An_Artist_Name_Long_Enough_To_Clip_At_The_Right_Edge artistx:150 added:500 artistx:500 album:2500
-    album:2500:2:7 album:2500:2:2:play album:2500:@テスト盤 album:2500:@Chunks album:6000:@Venvensa_Soven:0:play:0
-    album:6000:@Venvensa_Soven:0:play:31 album:6000:@Venvensa_Soven:0:play:63 album:6000:@Venvensa_Soven:0:play:67
-    album:6000:@Venvensa_Soven:0:play:89 album:6000:@Venvensa_Soven:0:play:115 album:6000:@Venvensa_Soven:0:play:215
-    album:6000:@Venvensa_Soven:4:play:200
-    album:6000:@0_Long_Album_Title_Clipped_At_The_Tile_Width:0:play albumx:500 fling:songs:150
-    fling:songs:900 t2:100 t2:300 t2:450 t2:600 t4:100 t4:200 t4:400 t12:150 t12:500 sheet:500:artist
-    sheet:500:album sheet:500:albums sheet:500:qp sheet:500:qplong sheet:500:songs sheet:500:genres
-    sheet:500:playlists hold:300 hold:600 t13:120 t13:400
-    t13x:80 t14:150:albums t14:500:albums t14:500:songs t14x:120:albums np np:1000:4 np:7000 nptitle:1000 npswap:100
-    npswap:250 fav:500 fav:500:tap fav:500:off fav:500:card np:1000:1:low queue:150 queue:1500 queue:2500:7 queuex:150 queuex:500 queuesheet:500:3
-    queuesheet:500:0 queuesheet:500:1 t8:150:4 t9:250:4 t9:700:4 vol:300 vol:3000 vol:300:home usbdialog:150
-    usbdialog:500 storage:500 storage:500:leave storage:500:poweroff storage:500:working storage:500:working:card
-    mount:500:wait mount:500:repair mount:500:scannew mount:500:checkcard mount:500:scannew+vol mount:500:scannew:99999
-    rescan:500 rescan:500:1 rescan:500:99999 rescan:500+vol rescan:500:end rescan:500:fail rescan:500:nocard settings:500:scanning
-    mount:64:bootknown mount:500:bootknown mount:600:bootapply mount:64:bootnew
-    poweroff:500 poweroff:500:update poweroff:500:battery poweroff:500:wait poweroff:500:abandon
-    note:500:0 note:500:1 note:500:2 note:500:3
-    note:500:4 note:500:7 lowbatt:500 powerusb:500 toast:150 toast:2000 eqmissing:1000 settings:500 settings:500:8 settings:500:bottom
-    settings:120:edit settings:500:edit settings:500:edit:2 settings:500:accent settings:500:editkey:volume
-    settings:500:editkey:usbmode settings:500:editkey:saver settings:500:editkey:screenoff
-    settings:500:editkey:idle settings:500:editkey:sleep settings:500:editkey:lockknob settings:500:editkey:offkeys
-    settings:500:editkey:remote settings:500:editkey:playthrough settings:500:editkey:playthrough:1
-    settings:500:editkey:playthrough:2 settings:500:editkey:maxvolume settings:500:editkey:poweron:1
-    settings:500:editkey:balance settings:500:editkey:balance:7 settings:500:editkey:balance:20
-    settings:500:editkey:filter:1 settings:500:editkey:filter:2 settings:500:editkey:filter:3
-    settings:500:editkey:filter:4 settings:500:editkey:filter:5 settings:500:editkey:filter:6
-    settings:500:editkey:filter:7 settings:500:editkey:replaygain settings:500:editkey:replaygain:1
-    settings:500:editkey:replaygain:2 settings:500:editkey:crossfade settings:500:editkey:crossfade:2
-    settings:500:editkey:crossfade:4 settings:500:editkey:crossfeed settings:500:editkey:crossfeed:1
-    settings:500:editkey:crossfeed:2 settings:500:editkey:crossfeed:3 settings:500:editkey:tube settings:500:editkey:tube:1
-    settings:500:editkey:tube:2 settings:500:editkey:tube:3 settings:500:editkey:width settings:500:editkey:width:1
-    settings:500:editkey:resume settings:500:editkey:resume:1
-    settings:500:editkey:autonp settings:500:editkey:autonp:1 settings:500:editkey:clock:1 settings:500:editkey:percent:1
-    settings:500:editkey:quickplay:1 settings:500:editkey:artistphoto:1 settings:500:editkey:brightness
-    settings:500:editkey:brightness:2
-    settings:500:editkey:phoneapp settings:500:editkey:sleep45 settings:500:editkey:sleep999
-    settings:1200:scrobble settings:500:editkey:scrobble settings:500:editkey:scrobble:1
-    clock:1000 clock:1000:12h clock:1000:percent clock:1000:12h:percent clock:1000:off:percent clock:1000:old
-    clock:1000:album clock:1000:vol clock:1000:percent:vol clock:1000:album:vol clock:1000:album:percent:vol
-    settings:500:editkey:statvol:1 clock:500:saver clock:500:saver:12h clock:500:saver:old settings:500:sleep settings:500:idle
-    settings:500:format settings:500:format:confirm settings:500:format:unread settings:500:format:screen
-    settings:500:format:done settings:500:format:fail settings:500:check settings:500:check:confirm
-    settings:500:check:checking note:500:8 note:500:9 note:500:10 note:500:11
-    settings:500:offkeys settings:110:folders settings:500:export settings:500:importsheet settings:500:importconfirm
-    settings:500:imported
-    home:full:slide:50 home:full:slideup:50
-    settings:500:folders settings:500:about settings:500:clock settings:500:type:sheet settings:500:type:year
-    settings:500:type:minute settings:500:type:day settings:500:type:hour12 settings:500:about:full
-    settings:500:about:checking settings:500:about:long settings:500:clock:edit settings:500:clock:tapstep settings:500:type:return
-    settings:500:update settings:500:updated settings:500:updated:0 settings:500:updated:2 settings:500:updated:3
-    settings:500:updatefail:0 settings:500:updatefail:1 settings:500:updatefail:2 settings:500:updatefail:3
-    settings:1200:pivot:1 settings:1200:pivot:2 settings:1200:pivot:3 settings:1200:pivot:4 settings:1200:pivot:5 settings:500:focus:eareq eq:500:correction eq:500:headroom eq:500:peak eq:500:peakzero eq:500:peakedit
-    bteq:500:stage bteq:500:headphones:correction
-    settings:150:pivot:1 settings:450:pivot:1 settings:500:autobt playlists:500 playlists:500:1 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
-    playlists:500:play artist:2500:1:play
-    history:500 history:500:3 history:500:3:play history:500:empty history:500:empty:new history:150:t5 history:500:new history:500:new:play history:500:sheet
-    hub:500:empty:artists hub:500:empty:albums hub:500:empty:songs hub:500:empty:genres hub:500:empty:folders queue:500:empty
-    plview:500:empty eq:500
-    eq:500:custom eq:500:pick eq:500:modepick eq:500:band eq:500:type eq:500:typestep eq:500:edit eq:500:file eq:150:t5 eq:500:graphic eq:500:gband
-    eq:500:gtop eq:500:gpreset eq:500:bands eq:500:addband eq:500:fullbands eq:500:save eq:500:saved eq:500:delete
-    eq:500:gsave eq:500:gnamed eq:500:rename eq:500:renamed eq:500:taken eq:500:import eq:500:importing eq:500:imported
-    eq:500:gimport eq:500:export
-    eqkbd:500:sheet eqkbd:500:preamp eqkbd:500:freq
-    eqkbd:500:freqtyped eqkbd:500:gain eqkbd:500:q eqkbd:500:refused eqkbd:500:offgrid eqkbd:500:graphic eqkbd:500:wide
-    saver:200 saver:500 saver:200:dim saver:500:dim
-    saver:500:toast saver:500:dialog saver:500:phone saver:500:phone:long saver:500:phone:art bt:500:phone bt:500:phone:active bt:500:phone:active:ccw bt:500:phone:long:active
-    bt:500:phone:last bt:500:phone:none bt:500:phone:headphones bt:500:phone:off bt:500:phone:switch bt:500:pairing:none
-    bt:500:pairing:open bt:500:pairing:off bt:400:pairing:pulse bt:500:pairing:none:companion
-    bt:500:pairing:open:companion bt:400:pairing:pulse:companion bt:500:headphones:headphones
-    bt:500:headphones:headphones:active bt:500:headphones:headphones:open bt:500:headphones:headphones:many
-    bt:500:headphones:headphones:empty bt:500:headphones:headphones:row bt:500:headphones:headphones:open:found
-    bt:500:headphones:headphones:open:foundmany bt:500:headphones:headphones:open:found:long
-    bt:500:headphones:headphones:open:found:pairing bt:500:headphones:headphones:open:found:failed
-    bt:500:headphones:headphones:open:empty bt:500:headphones:off bt:150:headphones:t5 bt:500:headphones:headphones:idle
-    bt:450:pairing:t5 bt:500:phone:start bt:500:phone:start:long btsheet:500 btnp:1000 btnp:1000:nodur btnp:1000:art btnp:1000:artother
-    btnp:1000:long btnp:1000:paused:shuffle:one btnp:1000:paused:nostream:art btvar:150:in btvar:450:in btvar:200:out
-    btvar:600:out bttoast:150
-    bttoast:2000 btwrong:1000 btguard:500 btguard:500:headphones bteq:500 bteq:500:custom bteq:500:file bteq:500:band
-    bteq:500:edit bteq:500:goff bteq:500:graphic bteq:150:t5 bteq:500:headphones bteq:500:headphones:edit
-    bteq:500:headphones:band bteq:500:headphones:graphic bteq:500:saved bteq:500:delete bteq:500:rename bteq:500:type
-    bthome:500 bthome:500:open bthome:500:headphones:open:idle bthome:500:off bthome:500:long btvol:300
-    bt:500:settings bt:500:settings:edit bt:500:settings:pending:aptx bt:500:settings:headphones bt:500:settings:headphones:edit
-    bt:500:settings:bluetooth:off bt:500:settings:bluetooth:edit
-    bt:500:settings:headphones:ldac seek:500 seek:500:200
-    btpair:500:idle btpair:500:open btpair:500:code btpair:500:paired btpair:500:connected btpair:500:off
-    btpair:500:refused btpair:500:ask
-    bt:500:phone:last:tap bt:500:phone:two bt:500:phone:two:active bt:500:phone:two:other bt:500:phone:two:row
-    bt:500:phone:phones:active bt:500:phone:two:waits bt:500:phone:two:pickagain bt:500:phone:two:rowsheet bt:500:pairing:two:open:code
-    bt:500:pairing:two:open:nocode bt:500:pairing:two:open:refused pledit:500:pick pledit:500:many pledit:500:new pledit:500:sheet pledit:500:delete plview:500 plview:500:play
-    plview:500:sheet plview:500:fav plview:500:fav:play songdel:500 songdel:500:sheet songdel:500:long props:500:flac props:500:mp3 props:500:dsd
-    props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus props:500:flac:np props:500:mp3:np props:500:dsd:np
-    props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:np props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:end bd:0 bd:0:1:off bdt7:100 bdt7:200
-    bdt8:150 bdt10:600 bdt10:1400 abl:500:sheet abl:500:one abl:500:long abl:500:bt abl:500:ok abl:500:wrong
-    abl:500:stale abl:500:notfound abl:500:refused abl:500:busy abl:500:timeout abl:500:closed apk:500:photo
-    apk:500:photoold apk:500:pickonly apk:500:bt apk:500:shown apk:500:posted apk:500:refused apk:500:busy
-    apk:500:timeout apk:500:closed apk:500:one apk:500:multi apk:500:artists apk:500:asking)
-
-kb_list=(kb:500:empty kb:500:text kb:500:long kb:500:pass kb:500:passhidden kb:500:passshort kb:500:shift kb:500:lock
-    kb:500:symbols kb:500:sympetal kb:500:kana kb:500:kanapetal kb:500:petal:7:tap kb:500:petal:7:left kb:500:petal:7:up kb:500:petal:7:right
-    kb:500:petal:7:down kb:500:petal:1:up kb:500:petal:3:left kb:500:petal:9:right kb:500:knob kb:500:knobpetal
-    kb:500:discard kb:500:paircode kb:500:usb kb:500:refused kb:500:row kb:500:devecho kb:500:petal:7:left:lime
-    kb:500:petal:7:left:yellow kb:500:lock:lime)
-shot_list+=(settings:500:priority:bluetooth settings:500:priority:headphones settings:500:editkey:priority
-    settings:500:editkey:priority:3)
-[[ $board != v1 ]] && shot_list+=(settings:500:priority:newest settings:500:editkey:priority:1 btwired:1000 btwired:2500
-    bt:500:headphones:headphones:idle:jackin bt:500:headphones:headphones:jackin)
-[[ $board != ap80 ]] && shot_list+=(settings:500:bootlogo:row settings:500:editkey:bootlogo
-    settings:500:bootlogo:pictures settings:500:bootlogo:nopictures settings:500:bootlogo:land
-    settings:500:bootlogo:port settings:500:bootlogo:confirm settings:500:bootlogo:reset)
-shot_list+=("${kb_list[@]}")
-search_list=(search:500:tile search:500:kb search:500:kblong search:500:kana search:500:artists search:500:albums
-    search:500:songs search:500:empty search:500:long search:500:longalbums search:500:longq search:500:sheet search:500:sheetend
-    search:500:play search:500:playalbums)
-shot_list+=("${search_list[@]}")
-card_list=(nocard:500:artists nocard:500:albums nocard:500:songs nocard:500:genres nocard:500:playlists
-    nocard:500:folders cardbad:500:artists cardbad:500:albums cardbad:500:songs nocard:500:qp nocard:500:queue
-    nocard:500:plpage nocard:500:history cardbad:500:history)
-shot_list+=("${card_list[@]}")
-
-wifi_list=(wifi:500:row wifi:500:starting wifi:500:scanning wifi:500:none wifi:500:list wifi:500:connecting wifi:500:wrong
-    wifi:500:notconn wifi:500:noaddr wifi:500:disconnected wifi:500:other wifi:500:saved wifi:500:info wifi:500:sheet
-    wifi:500:forget wifi:500:unavailable wifi:500:failed wifi:500:kb wifi:500:security wifi:1000:np wifi:500:txt
-    wifi:500:txtone wifi:500:txtbad wifi:500:txtfail)
-[[ $board == ap80 ]] && shot_list+=(settings:500:editkey:codec)
-[[ $board == v1 ]] && shot_list+=(settings:500:editkey:led settings:500:editkey:dsdoutput settings:500:editkey:dre settings:500:editkey:dre:1 settings:500:editkey:gain
-    settings:500:editkey:gain:1 settings:500:editkey:size
-    settings:500:editkey:size:1 nav:500:home nav:500:hub nav:500:grid nav:500:quickplay nav:500:letter nav:500:jump
-    nav:500:settings nav:500:settingsedit nav:500:sheet nav:500:dialog nav:500:eqedit nav:500:power nav:500:storage
-    nav:500:volhold hub:songs:1100 settings:1200:pivot:4:sleepflag settings:500:editkey:whenidle
-    settings:500:editkey:whenidle:2 settings:1200:pivot:4:chargeon settings:500:editkey:chargelimit
-    nav:500:power:sleepflag settings:500:editkey:usbmode:1 settings:500:editkey:usbmodemtp
-    note:500:13 "${wifi_list[@]}")
-[[ $board == r1 ]] && shot_list+=(settings:500:editkey:led settings:500:editkey:dsdoutput settings:500:editkey:size
-    settings:500:editkey:size:1 "${wifi_list[@]}")
-
-rate_list=(settings:500:rate:44100:pcm settings:500:rate:352800:dop settings:500:rate:705600:dop settings:500:rate:384000:pcm
-    settings:500:rate:768000:pcm settings:500:rate:705600:dop:unf settings:500:rate:44100:pcm:unf)
-row_list=(settings:500:row:btnp settings:500:row:eq settings:500:row:sleep999 settings:500:row:sleep9)
-shot_list+=("${row_list[@]}")
-[[ $board == ap80 ]] && shot_list+=(settings:500:rate:352800:pcm)
-[[ $board == v1 ]] && shot_list+=("${rate_list[@]}" settings:150:rate:705600:dop:swap settings:450:rate:705600:dop:swap)
-[[ $board == v1 || $board == r1 ]] && shot_list+=(jump:500:top jump:500:mid jump:500:end jump:500:exit folders:500::jump)
-[[ $board == v1 || $board == r1 ]] && shot_list+=(toast:500:press)
-[[ $board == v1 || $board == r1 ]] && shot_list+=(vol:300:max30 clock:1000:vol:max30 settings:500:editkey:maxvolume:max30
-    settings:500:editkey:poweron:1:max30)
-[[ $board == v1 ]] && shot_list+=(suspendbt:0 suspendbt:0:phone)
-[[ $board == r1 ]] && shot_list+=("${rate_list[@]}")
-
-lymode_list=(lymode:1000:short lymode:1000:long lymode:1000:cjk lymode:1000:accent lymode:1000:before lymode:1000:none
-    lymode:1000:idtag lymode:1000:pending lymode:1000:plain settings:500:editkey:saverlyrics:1
-    settings:500:editkey:saverdrift:1)
-lydim_list=(lydim:1000:short lydim:1000:plain lydim:1000:t10 lydim:40:enter lydim:40:leave lydim:1000:short:off
-    lydim:1000:short:none lydim:1000:short:white lydim:1000:short:hi lydim:1000:long:hi)
-lyfade_list=(lyfade:150:back:100 lyfade:500:key:380)
-lycue_list=(lycue:1000:start lycue:1000:middle lycue:1000:end lycue:1000:empty lycue:1000:saver)
-lyslide_list=(lyslide:50:short lyslide:50:long4 lyslide:50:fromlong lyslide:50:first lyslide:50:cjk lyslide:50:cue
-    lyslide:50:oneto2 lyslide:50:line01 lyslide:50:twoto2 lyslide:50:first2 lyslide:50:partfit
-    lyslide:400:short)
-lyoff_list=(lyoff:1000:sheet lyoff:1000:edit lyoff:1000:minus lyoff:1000:plus lyoff:500:kbd lyoff:500:refused
-    lyoff:1000:typed)
-shot_list+=("${lymode_list[@]}" "${lydim_list[@]}" "${lyfade_list[@]}" lysaver:1000:short lysaver:1000:long lysaver:1000:cjk
-    "${lycue_list[@]}" "${lyslide_list[@]}" "${lyoff_list[@]}")
-lyind_list=(lyind:1000:short lyind:1000:longtitle lyind:1000:longnext lyind:1000:nonext lyind:1000:pending
-    lyind:1000:plain lyind:1000:none lyind:1000:idle lyind:1000:mode lyind:1000:bt lyind:1000:white
-    lyind:1000:fullstatus lyind:1000:fullstatus:nopct lyind:1000:fullstatus:vol
-    lyind:1000:fullstatus:vol:nopct)
-shot_list+=("${lyind_list[@]}")
-ringpress_list=()
-for r in home np0 np1 np2 npbt0 lymode1 backnp backalbum artist0 artist2 pairbt pairapp; do
-    for ph in rest down held tap up; do ringpress_list+=("ringpress:0:$r:$ph"); done
-done
-shot_list+=("${ringpress_list[@]}")
-rowpress_list=()
-rowpress_items=(hubsongs hubsongsend hubalbums hubletter artistsongs artistart album queue playlists history favorites btphone
-    bthead btarc btpulse home quickplay jump)
-[[ $board == v1 || $board == r1 ]] && rowpress_items+=(wifi)
-for r in "${rowpress_items[@]}"; do
-    for ph in down held tap up; do rowpress_list+=("rowpress:0:$r:$ph"); done
-done
-shot_list+=("${rowpress_list[@]}")
-pd_items=(bt sleep dim bright prev play next track)
-[[ $board == v1 ]] && pd_items+=(wifi gain)
-[[ $board == r1 ]] && pd_items+=(wifi)
-pd_list=(pulldown:100 pulldown:500 pulldown:500:home pulldown:500:bt pulldown:500:sleep)
-[[ $board == v1 || $board == r1 ]] && pd_list+=(pulldown:500:wifi)
-for r in "${pd_items[@]}"; do pd_list+=("pulldown:500:press:$r"); done
-shot_list+=("${pd_list[@]}")
-usbdac_list=(usbdac:500:host:none usbdac:500:host:connected usbdac:500:host:active usbdac:500:host:active:384000
-    usbdac:500:host:dop usbdac:500:host:failed usbdac:500:host:guard usbdac:500:pull:guard usbdac:500:eq usbdac:500:eq:edit)
-[[ $board == v1 || $board == r1 ]] && usbdac_list+=(usbdac:500:settings usbdac:500:settings:gain
-    usbdac:500:settings:feedback)
-[[ $board == v1 ]] && usbdac_list+=(usbdac:500:settings:output usbdac:500:settings:output:bt
-    usbdac:500:settings:output:np usbdac:500:settings:output:sheet usbdac:500:settings:output:sheet2)
-shot_list+=("${usbdac_list[@]}")
-stream_list=(stream:1000:rest stream:600:end stream:1500:page stream:150:press stream:0:fling stream:16:fling
-    stream:33:fling stream:50:fling stream:66:fling stream:100:fling stream:200:fling stream:600:fling stream:0:flingback
-    stream:33:flingback stream:100:flingback stream:600:flingback stream:33:toastfling stream:500:saver)
-[[ $board == v1 ]] && shot_list+=("${stream_list[@]}")
-rowpress_large=()
-[[ $board == v1 ]] && for r in hubsongs hubsongsend artistsongs album queue playlists history favorites btphone bthead btarc btpulse \
-    wifi; do
-    for ph in down held tap up; do rowpress_large+=("rowpress:0:$r:$ph"); done
-done
-
-large_list=()
-[[ $board == v1 ]] && large_list=(home qp:1000 hub hub:albums hub:songs hub:songs:9 hub:songs:1100 hub:genres hub:genres:2
-    hub:playlists hub:playlists:1 hub:folders hub:folders:3 folders:500:flac folders:500::jump
-    hub:artists:play hub:albums:play hub:genres:play hub:playlists:play hub:folders:play playlists:500:play
-    artist:2500:1:play history:500:new:play
-    folders:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus sheet:500:folders t5:450 artist:450
-    artist:2500:1:5:songs artist:2500:@An_Artist_Name_Long_Enough_To_Clip_At_The_Right_Edge album:2500 album:2500:2:7
-    album:6000:@Venvensa_Soven:0:play:0 album:6000:@Venvensa_Soven:0:play:115 album:6000:@Venvensa_Soven:4:play:200
-    album:6000:@0_Long_Album_Title_Clipped_At_The_Tile_Width:0:play np np:1000:4 fav:500 queue:1500 queue:2500:7
-    queuesheet:500:3 sheet:500:artist sheet:500:album sheet:500:songs sheet:500:playlists sheet:500:qplong t13:400
-    usbdialog:500 storage:500 storage:500:leave storage:500:poweroff storage:500:working storage:500:working:card
-    mount:500:wait mount:500:repair mount:500:scannew mount:500:checkcard mount:500:scannew+vol mount:500:scannew:99999
-    rescan:500 rescan:500:1 rescan:500:99999 rescan:500+vol rescan:500:end rescan:500:fail rescan:500:nocard settings:500:scanning
-    poweroff:500 poweroff:500:update poweroff:500:battery poweroff:500:wait poweroff:500:abandon
-    toast:2000 vol:3000 settings:500 settings:500:8
-    settings:500:bottom settings:500:edit settings:1200:pivot:1 settings:500:focus:eareq eq:500:correction eq:500:headroom eq:500:peak eq:500:peakzero eq:500:peakedit bteq:500:stage bteq:500:headphones:correction settings:1200:pivot:2 settings:1200:pivot:3 settings:1200:pivot:4
-    settings:1200:pivot:5 settings:1200:pivot:4:sleepflag settings:500:editkey:whenidle settings:500:editkey:whenidle:2
-    settings:1200:pivot:4:chargeon settings:500:editkey:chargelimit
-    settings:500:editkey:usbmode settings:500:editkey:usbmode:1 settings:500:editkey:usbmodemtp note:500:13
-    settings:500:autobt settings:1200:scrobble settings:500:editkey:scrobble settings:500:editkey:scrobble:1
-    settings:500:editkey:size settings:500:editkey:gain settings:500:editkey:led settings:500:editkey:dsdoutput settings:500:editkey:crossfeed:3 settings:500:editkey:tube:3 settings:500:editkey:width:1 settings:500:editkey:filter:1 settings:500:focus:playthrough settings:500:focus:statvol settings:500:editkey:brightness settings:500:editkey:brightness:2
-    settings:500:editkey:artistphoto:1 settings:500:format:confirm settings:500:check:confirm settings:500:check:checking bd:0 bd:0:1:off clock:1000:vol clock:1000:percent:vol
-    clock:1000:album:vol clock:1000:album:percent:vol
-    abl:500:sheet abl:500:one abl:500:long abl:500:ok apk:500:photo apk:500:one apk:500:multi apk:500:artists
-    apk:500:shown apk:500:refused apk:500:asking
-    settings:500:accent settings:500:about settings:500:folders settings:500:clock settings:500:type:sheet settings:500:type:year
-    settings:500:export settings:500:importsheet settings:500:importconfirm settings:500:imported
-    settings:500:type:minute settings:500:type:day settings:500:type:hour12 settings:500:about:full
-    settings:500:about:checking settings:500:about:long settings:500:clock:edit settings:500:clock:tapstep settings:500:type:return
-    settings:500:update settings:500:updatefail:0 settings:500:updatefail:1 settings:500:updatefail:2 playlists:500
-    playlists:500:sheet scan:0 history:500 history:500:empty history:500:empty:new hub:500:empty:artists hub:500:empty:albums
-    hub:500:empty:songs hub:500:empty:genres hub:500:empty:folders queue:500:empty plview:500:empty
-    history:500:sheet eq:500 eq:500:pick eq:500:modepick eq:500:band eq:500:type eq:500:typestep eq:500:edit eq:500:graphic eq:500:bands eq:500:addband eq:500:fullbands eq:500:save
-    eq:500:saved eq:500:delete eq:500:gsave eq:500:gnamed eq:500:rename eq:500:renamed eq:500:taken eq:500:import
-    eq:500:importing eq:500:imported eq:500:gimport eq:500:export
-    eqkbd:500:sheet eqkbd:500:preamp eqkbd:500:freq eqkbd:500:freqtyped eqkbd:500:gain eqkbd:500:q
-    eqkbd:500:refused eqkbd:500:offgrid eqkbd:500:graphic eqkbd:500:wide saver:500 bt:500:phone:active bt:500:phone:long:active
-    bt:500:pairing:none bt:500:pairing:open bt:400:pairing:pulse bt:500:pairing:none:companion
-    bt:500:pairing:open:companion bt:400:pairing:pulse:companion bt:500:headphones:headphones:many bt:500:headphones:headphones:open:foundmany bteq:500 bteq:500:band
-    bt:500:headphones:headphones bt:500:headphones:headphones:idle bt:500:headphones:headphones:active
-    bt:500:headphones:headphones:open bt:500:headphones:headphones:open:found bt:500:headphones:headphones:open:found:failed
-    bt:500:headphones:headphones:open:found:long suspendbt:0
-    bteq:500:edit bteq:500:graphic bteq:500:headphones bteq:500:saved bteq:500:delete bteq:500:rename bteq:500:type bt:500:settings bt:500:settings:pending:aptx bt:500:settings:headphones:ldac bt:500:settings:edit bt:500:phone:two:active bt:500:phone:phones:active bt:500:pairing:two:open:code bt:500:pairing:two:open:nocode btpair:500:ask bttoast:2000 btguard:500 pledit:500:many pledit:500:delete songdel:500:sheet songdel:500:long plview:500
-    plview:500:sheet props:500:flac props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus:end nav:500:hub
-    nav:500:sheet nav:500:settings nav:500:dialog kb:500:text kb:500:petal:7:left kb:500:discard kb:500:kana kb:500:kanapetal "${wifi_list[@]}")
-
-[[ $board == v1 ]] && large_list+=("${search_list[@]}" "${lymode_list[@]}" "${lyind_list[@]}" "${lydim_list[@]}" "${lycue_list[@]}" "${lyslide_list[@]}"
-    "${lyoff_list[@]}"
-    "${card_list[@]}"
-    "${ringpress_list[@]}" "${rowpress_large[@]}" "${pd_list[@]}" "${usbdac_list[@]}" "${rate_list[@]}" "${row_list[@]}"
-    settings:150:rate:44100:pcm:swap settings:450:rate:44100:pcm:swap "${stream_list[@]}"
-    settings:500:editkey:maxvolume:max30 settings:500:editkey:poweron:1:max30)
-[[ $board == r1 ]] && large_list=(btguard:500)
-
-big_list=(big-songs-9995=hub:songs:@#9997 big-songs-11110=hub:songs:@#11109 big-songs-4440=hub:songs:@#4439
-    big-songs-end-play=hub:songs:@end:play big-album=album:2500:1:@end big-artist-songs=artist:2500:1:@end:songs
-    big-queue=queue:1500:@end big-folder=folders:500:Sosa_Rabel_0+Auta_Raau_0:@end)
-large_big_list=()
-[[ $board == v1 ]] && large_big_list=(big-songs-9995=hub:songs:@#9998 big-songs-11110=hub:songs:@#11110
-    big-songs-4440=hub:songs:@#4441 "${big_list[@]:3}")
-
-group_list=(group-hub=hub:albums group-hub-mixed=hub:albums:36 group-album-mixed=album:2500:@Mixed_Bag
-    group-album-parts=album:2500:@Anthology group-artist-parts=artist:2500:@Quebec:4 group-artist-parts2=artist:2500:@Quebec:5
-    group-album-discart=album:2500:@Art_Discs group-album-discart2=album:2500:@Art_Discs:3
-    group-album-tagdisc=album:2500:@Tagged_Discs group-album-tagdisc2=album:2500:@Tagged_Discs:3)
-large_group_list=()
-[[ $board == v1 ]] && large_group_list=("${group_list[@]}")
-cue_list=(cue-albums-play=hub:albums:play)
-large_cue_list=()
-[[ $board == v1 ]] && large_cue_list=("${cue_list[@]}")
-nav_list=(home=home:navon qp=qp:1000:navon hub=hub:navon hub-songs=hub:songs:9:navon hub-end=hub:songs:@end:navon
-    hub-albums=hub:albums:navon album=album:2500:navon album-end=album:2500:2:@end:navon artist=artist:2500:navon
-    settings=settings:500:navon settings-end=settings:500:bottom:navon display-off=navbar:500:display
-    display-on=navbar:500:display:navon sheet-order=settings:500:editkey:navorder:navon
-    sheet-button=settings:500:editkey:navbutton:navon sheet=sheet:500:album:navon power=navbar:500:power:navon
-    search-kb=search:500:kb:navon search=search:500:songs:navon press=navbar:150:press:navon right=hub:navon:navright
-    playing=hub:songs:9:play:navon glyph-np=hub:songs:9:play:navon:navnp glyph-bt=hub:navon:navbt glyph-next=hub:navon:navnext
-    glyph-shuffle=hub:navon:navshuffle glyph-search=hub:navon:navsearch glyph-settings=hub:navon:navsettings
-    np=np:navon np-shown=navbar:1000:reveal:navon np-lyrics=navbar:1000:lyrics:navon
-    np-playing=navbar:1000:playing:navon np-queue=navbar:1000:queue:navon saver=saver:500:navon
-    home-settings=navbar:500:settings home-settings-on=navbar:500:settings:navon home-live-on=navbar:500:liveon
-    home-trip=navbar:500:trip)
-[[ $board != ap80 ]] && nav_list+=(bt=bt:500:phone:navon np-bt=navbar:1000:bt:navon)
-[[ $board == v1 ]] && nav_list+=(usbdac=usbdac:500:eq:navon)
-large_nav_list=()
-[[ $board == v1 ]] && large_nav_list=("${nav_list[@]}")
-if [[ $board != ap80 ]]; then
-    for ms in $(seq 0 40 880); do
-        nav_list+=("t2-$ms=t2:$ms:navon" "t4-$ms=t4:$ms:navon" "home-$ms=navbar:$ms:home:navon")
-    done
-    for ms in $(seq 0 40 400); do
-        nav_list+=("qp-$ms=qp:$ms:navon" "reveal-$ms=navbar:$ms:reveal:navon" "queue-$ms=navbar:$ms:queue:navon")
-    done
-    for ms in $(seq 3720 40 4120); do
-        nav_list+=("hold-$ms=navbar:$ms:reveal:navon")
-    done
-fi
-
 shot() {
     local bin=$1 file=$2 screen=$3 size=${4:-}
     local bat=$out/demo/battery d=$out/demo
@@ -1004,17 +724,10 @@ shot() {
     return $rc
 }
 
-shots() {
-    fixtures
-    demo
-    demo_props
-    demo_big
-    demo_cue
-    demo_group
-    ((${#large_list[@]})) && demo_large
-    rm -rf "$out/shots" "${out:?}"/tmp/mnt.*
-    mkdir -p "$out/shots"
-    local todo=() s
+shot_todo() {
+    . "$here/tests/shots.sh"
+    todo=()
+    local s j f g hit keep=()
     for s in "${shot_list[@]}"; do
         todo+=("$out/shots/${s//:/-}.png|$s|")
     done
@@ -1045,6 +758,38 @@ shots() {
     for s in "${large_nav_list[@]}"; do
         todo+=("$out/shots/large-navbar-${s%%=*}.png|${s#*=}|-large")
     done
+    ((${#shot_only[@]})) || return 0
+    for g in "${shot_only[@]}"; do
+        hit=0
+        for j in "${todo[@]}"; do
+            f=${j%%|*}
+            f=${f##*/}
+            [[ ${f%.png} == $g ]] && { hit=1; break; }
+        done
+        ((hit)) || { echo "build.sh: FUNEOS_SHOT_ONLY $g matches no shot on $board" >&2; return 1; }
+    done
+    for j in "${todo[@]}"; do
+        f=${j%%|*}
+        f=${f##*/}
+        for g in "${shot_only[@]}"; do
+            [[ ${f%.png} == $g ]] && { keep+=("$j"); break; }
+        done
+    done
+    todo=("${keep[@]}")
+}
+
+shots() {
+    local todo=()
+    shot_todo
+    fixtures
+    demo
+    demo_props
+    demo_big
+    demo_cue
+    demo_group
+    ((${#large_list[@]})) && demo_large
+    rm -rf "$out/shots" "${out:?}"/tmp/mnt.*
+    mkdir -p "$out/shots"
     local running=0 failed=0 j file screen size
     for j in "${todo[@]}"; do
         IFS='|' read -r file screen size <<< "$j"
@@ -1061,6 +806,10 @@ shots() {
     ((!failed)) || { echo "build.sh: a shot failed" >&2; return 1; }
 }
 
+if ((${#shot_only[@]})); then
+    todo=()
+    shot_todo || exit 2
+fi
 guard
 if [[ $asan == 1 ]]; then
     case $what in
@@ -1076,6 +825,14 @@ case $what in
     mips) deps; build_mips ;;
     test) run_tests ;;
     shots) shots ;;
+    shotlist)
+        todo=()
+        shot_todo
+        for j in "${todo[@]}"; do
+            f=${j%%|*}
+            f=${f##*/}
+            echo "${f%.png}"
+        done ;;
     shotenv)
         "$here/tests/toolver.sh"
         (cd "$fall" && find . -type f -printf '%P\n' | sort | xargs -r -d '\n' md5sum | sed 's/^/font /') ;;
@@ -1090,9 +847,11 @@ case $what in
         (build_host)
         (run_tests) &
         tests_pid=$!
-        (shots)
+        if ((shots_on)); then
+            (shots)
+        fi
         wait "$tests_pid"
         wait "$mips_pid"
         ;;
-    *) echo "usage: build.sh [all|host|mips|test|shots|shotenv|source]" >&2; exit 2 ;;
+    *) echo "usage: build.sh [all|host|mips|test|shots|shotlist|shotenv|source]" >&2; exit 2 ;;
 esac

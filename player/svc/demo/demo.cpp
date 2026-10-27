@@ -404,7 +404,7 @@ bool track_rec(uint64_t key, LinkWriter& w)
         .u32(v::lengthMs, t.seconds * 1000)
         .u16(v::trackNo, t.track)
         .u16(v::discNo, 1)
-        .u32(v::rate, kDemoRate)
+        .u32(v::rate, t.rate)
         .u8(v::bits, 16)
         .u8(v::format, wav ? sp::val::FORMAT::wav : sp::val::FORMAT::flac);
     w.rec(sp::tag::TRACKS::track, e);

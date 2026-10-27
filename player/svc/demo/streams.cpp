@@ -108,8 +108,8 @@ DemoBytes::DemoBytes(const DemoTrack& t, uint64_t start) : t_(t), start_(start)
         put_le(head_, 16, 4);
         put_le(head_, 1, 2);
         put_le(head_, 2, 2);
-        put_le(head_, kDemoRate, 4);
-        put_le(head_, kDemoRate * 4, 4);
+        put_le(head_, t.rate, 4);
+        put_le(head_, (uint64_t)t.rate * 4, 4);
         put_le(head_, 4, 2);
         put_le(head_, 16, 2);
         head_.insert(head_.end(), {'d', 'a', 't', 'a'});
@@ -124,7 +124,7 @@ DemoBytes::DemoBytes(const DemoTrack& t, uint64_t start) : t_(t), start_(start)
     si[1] = kDemoBlock & 0xff;
     si[2] = kDemoBlock >> 8;
     si[3] = kDemoBlock & 0xff;
-    uint64_t bits = (uint64_t)kDemoRate << 44 | (uint64_t)1 << 41 | (uint64_t)15 << 36 | frames;
+    uint64_t bits = (uint64_t)t.rate << 44 | (uint64_t)1 << 41 | (uint64_t)15 << 36 | frames;
     for (int i = 0; i < 8; i++)
         si[10 + i] = (uint8_t)(bits >> (56 - 8 * i));
     head_.insert(head_.end(), si, si + 34);
@@ -150,7 +150,7 @@ void DemoBytes::build(uint64_t block)
     frame_.clear();
     frame_.push_back(0xff);
     frame_.push_back(0xf8);
-    frame_.push_back(n < kDemoBlock ? 0x79 : 0xc9);
+    frame_.push_back((uint8_t)((n < kDemoBlock ? 0x70 : 0xc0) | (t_.rate == 44100 ? 9 : 0)));
     frame_.push_back(0x18);
     utf8_put(frame_, block);
     if (n < kDemoBlock) {
@@ -238,7 +238,7 @@ void DemoServer::handle(const SvcMessage& m)
             w.u64(t::size, s.bytes->size());
         w.flag(t::timed, true)
             .u64(t::lengthSamples, s.t.frames())
-            .u32(t::rate, kDemoRate)
+            .u32(t::rate, s.t.rate)
             .u8(t::format, s.t.format == DemoFormat::Wav ? sp::val::FORMAT::wav : sp::val::FORMAT::flac)
             .bytes(t::identity, ident.data(), ident.size());
         put(sp::msg::OPENED, w);
@@ -260,7 +260,7 @@ void DemoServer::handle(const SvcMessage& m)
             return;
         Stream& s = it->second;
         uint64_t frames = s.t.frames();
-        uint64_t to = std::min(frames ? frames - 1 : 0, (uint64_t)m.body.u("ms") * kDemoRate / 1000);
+        uint64_t to = std::min(frames ? frames - 1 : 0, (uint64_t)m.body.u("ms") * s.t.rate / 1000);
         uint64_t start = s.t.format == DemoFormat::Flac ? to - to % kDemoBlock : to;
         s.bytes = std::make_unique<DemoBytes>(s.t, start);
         s.old_sent = s.gen && fault_ == DemoFault::OldGen;

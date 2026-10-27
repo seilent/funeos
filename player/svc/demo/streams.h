@@ -18,7 +18,8 @@ struct DemoTrack {
     DemoFormat format = DemoFormat::Flac;
     uint32_t seconds = 0;
     uint8_t track = 0;
-    uint64_t frames() const { return (uint64_t)seconds * kDemoRate; }
+    uint32_t rate = kDemoRate;
+    uint64_t frames() const { return (uint64_t)seconds * rate; }
 };
 
 uint64_t demo_key(DemoFormat f, uint32_t seconds, uint8_t track = 0);

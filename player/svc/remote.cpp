@@ -254,7 +254,8 @@ bool RemoteSource::full() const
 {
     std::lock_guard<std::mutex> g(ring_->mu);
     const RemoteRing& r = *ring_;
-    return r.hi - r.lo >= r.cap_bytes() || r.ended || (r.size >= 0 && r.hi >= r.size);
+    return r.hi - r.lo >= r.cap_bytes() || (r.limit > r.lo && r.hi >= r.limit && !r.credit_due.load()) ||
+           r.ended || (r.size >= 0 && r.hi >= r.size);
 }
 
 uint32_t RemoteSource::rate() const

@@ -13,6 +13,7 @@ constexpr const char* kCardIdFile = "card.id";
 constexpr const char* kSpotFile = "spot.json";
 constexpr const char* kLegacySpot = "legacy.spot";
 constexpr size_t kCardSample = 16, kCardSampleHits = 12;
+constexpr uint64_t kCardFloor = 4u << 20, kCardMargin = 2u << 20;
 
 extern const char* const kCardFiles[10];
 
@@ -28,6 +29,7 @@ bool card_same(const CardId& a, const CardId& b);
 std::string card_text(const CardId& c);
 bool card_parse(const std::string& text, CardId& c);
 int card_sample(const std::string& dir, const std::string& card_root);
+uint64_t card_need(const std::string& dir, uint64_t floor, uint64_t margin);
 
 class CardStore {
 public:
@@ -43,8 +45,8 @@ public:
     void drop(const CardId& c);
     void wipe(const std::string& dir);
     void tidy();
-    std::function<uint64_t()> free_bytes;
-    uint64_t floor = 4u << 20, margin = 2u << 20;
+    std::function<uint64_t()> free_bytes, drop_cache;
+    uint64_t floor = kCardFloor, margin = kCardMargin;
 
 private:
     std::vector<std::string> entries() const;

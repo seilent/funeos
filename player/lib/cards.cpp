@@ -177,6 +177,12 @@ int card_sample(const std::string& dir, const std::string& card_root)
     return hits * kCardSample >= kCardSampleHits * n ? 1 : 0;
 }
 
+uint64_t card_need(const std::string& dir, uint64_t floor, uint64_t margin)
+{
+    return std::max(floor, size_of(dir + "/" + kLibFile) + size_of(dir + "/" + kPathsFile) +
+                               size_of(dir + "/queue.bin") + margin);
+}
+
 void CardStore::attach(const std::string& data_dir, Persist* p)
 {
     data_ = data_dir;
@@ -376,10 +382,11 @@ void CardStore::prune(const std::string& keep)
     auto stale = [this](const std::string& g) { return !exists(root_ + "/" + g); };
     gone_.erase(std::remove_if(gone_.begin(), gone_.end(), stale), gone_.end());
     uint64_t free = free_bytes ? free_bytes() : UINT64_MAX;
-    uint64_t need = std::max(floor, size_of(keep + "/" + kLibFile) + size_of(keep + "/" + kPathsFile) +
-                                        size_of(keep + "/queue.bin") + margin);
+    uint64_t need = card_need(keep, floor, margin);
     if (free >= need)
         return;
+    if (drop_cache)
+        free += drop_cache();
     struct Entry {
         uint64_t used;
         std::string name;

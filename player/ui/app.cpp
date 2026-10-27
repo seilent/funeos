@@ -8503,6 +8503,11 @@ void App::player_prefs(const Prefs& p)
     player_->set_play_through(p.play_through);
 }
 
+bool App::copy_hold() const
+{
+    return (player_ && player_->playing()) || phone_.active || usb_dac_on() || hub_.scanning() || held_play_;
+}
+
 void App::fonts_ready()
 {
     art_ready();
@@ -8622,7 +8627,12 @@ void App::tick(int64_t now)
     card_run_tick();
     if (menu_prebuild_due(now) && now - last_input_ >= kPrebuildMs)
         prebuild_menu(now);
+    fonts_.set_copy_hold(copy_hold());
     fonts_ui(now);
+#ifndef FD_ALSA
+    if (idle_hook_)
+        idle_hook_();
+#endif
     if (jack_at_ >= 0 && now - jack_at_ >= kJackSettleMs)
         settle_jack();
     if (pick_gone_ && !bt_sending_ && !bt_holding_)
@@ -8890,6 +8900,7 @@ void App::tick(int64_t now)
     usb_dac_edge(now);
     if (phone_track() != phone_track_)
         take_bt(bt_, now);
+    fonts_.set_copy_hold(copy_hold());
     fonts_ui(now);
 }
 

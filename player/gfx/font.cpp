@@ -11,6 +11,7 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
+#include <sys/statvfs.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
@@ -19,8 +20,11 @@
 
 #include <algorithm>
 
+#include "../core/log.h"
 #include "../core/press.h"
 #include "../core/prof.h"
+#include "../lib/cards.h"
+#include "../lib/util.h"
 
 namespace fd {
 
@@ -33,6 +37,7 @@ constexpr size_t kJobGrow = 256;
 constexpr int kWarmNice = 10;
 constexpr int kPuts = 96;
 constexpr unsigned long kSquashfsMagic = 0x73717368;
+constexpr uint64_t kCopyBlock = 131072;
 
 const char* kFaceFiles[3] = {"selawkl.ttf", "selawk.ttf", "selawkb.ttf"};
 
@@ -104,6 +109,19 @@ int64_t mono_ms()
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+int64_t mono_us()
+{
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+}
+
+bool squashfs(const std::string& path)
+{
+    struct statfs sf;
+    return statfs(path.c_str(), &sf) == 0 && (unsigned long)sf.f_type == kSquashfsMagic;
+}
+
 uint32_t be32(const uint8_t* p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
 
 struct Put {
@@ -129,6 +147,8 @@ Fonts::~Fonts()
         cv_.notify_all();
         th_.join();
     }
+    if (copy_.src >= 0)
+        close(copy_.src);
     if (efd_ >= 0)
         close(efd_);
     auto drop = [](Face& f) {
@@ -168,8 +188,16 @@ bool Fonts::load(Face& f, bool mapped)
     ::close(fd);
     if (!bytes)
         return false;
+    int off = stbtt_GetFontOffsetForIndex(bytes, 0);
+    if (off < 0) {
+        if (f.map)
+            munmap(f.map, f.len);
+        f.map = nullptr;
+        f.len = 0;
+        return false;
+    }
     f.info = new stbtt_fontinfo;
-    if (!stbtt_InitFont(f.info, bytes, stbtt_GetFontOffsetForIndex(bytes, 0))) {
+    if (!stbtt_InitFont(f.info, bytes, off)) {
         delete f.info;
         f.info = nullptr;
         return false;
@@ -198,7 +226,25 @@ bool Fonts::load_face(Face& f, bool worker)
     }
     if (worker && gate_)
         gate_(0);
-    bool ok = load(f, true);
+    bool ok = false;
+    if (!f.image.empty()) {
+        {
+            std::lock_guard<std::mutex> lk(copy_mu_);
+            ok = load(f, true);
+            copy_.mapped = ok;
+        }
+        if (!ok) {
+            if (f.map)
+                munmap(f.map, f.len);
+            f.map = nullptr;
+            f.len = 0;
+            fprintf(stderr, "funeos: font copy %s unavailable, %s used\n", f.path.c_str(), f.image.c_str());
+            f.path = f.image;
+        }
+        f.copy = ok;
+    }
+    if (!ok)
+        ok = load(f, true);
     if (ok)
         lock_face(f);
     else
@@ -242,11 +288,11 @@ std::vector<std::pair<size_t, size_t>> Fonts::lock_ranges(const uint8_t* d, size
 
 void Fonts::lock_face(Face& f)
 {
-    struct statfs sf;
-    if (!f.map || statfs(f.path.c_str(), &sf) != 0 || (unsigned long)sf.f_type != kSquashfsMagic)
+    if (!f.map || f.copy || !(rootfs_ ? rootfs_(f.path) : squashfs(f.path)))
         return;
     static std::atomic<bool> told{false};
     for (const std::pair<size_t, size_t>& r : lock_ranges((const uint8_t*)f.map, f.len)) {
+        lock_tries_++;
         uint8_t* at = (uint8_t*)f.map + r.first;
         if (mlock(at, r.second) == 0)
             continue;
@@ -274,6 +320,102 @@ bool Fonts::open(const std::string& dir, const std::vector<std::string>& fallbac
         fall_.back().path = p;
     }
     return ok;
+}
+
+void Fonts::use_copy(const std::string& image, const std::string& dir, const std::string& build, bool crashed)
+{
+    std::lock_guard<std::mutex> lk(copy_mu_);
+    Copy& c = copy_;
+    c.image = image;
+    c.dir = dir;
+    c.file = dir + "/" + base_of(image);
+    c.stamp = c.file + ".src";
+    c.tmp = c.file + ".tmp";
+    c.build = build;
+    struct stat st;
+    c.size = stat(image.c_str(), &st) == 0 && st.st_size > 0 ? (uint64_t)st.st_size : 0;
+    std::vector<uint8_t> have;
+    std::string want = build + " " + std::to_string(c.size) + "\n";
+    bool valid = c.size > 0 && read_file(c.stamp, have, 256) && std::string(have.begin(), have.end()) == want &&
+                 stat(c.file.c_str(), &st) == 0 && (uint64_t)st.st_size == c.size;
+    bool gone = unlink(c.tmp.c_str()) == 0;
+    gone = unlink((c.stamp + ".tmp").c_str()) == 0 || gone;
+    if (crashed || !valid) {
+        bool had = unlink(c.file.c_str()) == 0;
+        gone = unlink(c.stamp.c_str()) == 0 || had || gone;
+        if (had && crashed)
+            fprintf(stderr, "funeos: font copy %s removed after an early exit\n", c.file.c_str());
+    }
+    if (gone)
+        fsync_dir(dir);
+    Face* f = nullptr;
+    for (Face& x : fall_)
+        if (x.path == image)
+            f = &x;
+    if (!f || !th_.joinable() || crashed || c.size == 0)
+        return;
+    if (valid) {
+        f->image = image;
+        f->path = c.file;
+        return;
+    }
+    std::lock_guard<std::mutex> wl(mu_);
+    c.want = true;
+    c.pass = true;
+    cv_.notify_one();
+}
+
+uint64_t Fonts::drop_copy()
+{
+    std::lock_guard<std::mutex> lk(copy_mu_);
+    Copy& c = copy_;
+    c.stop = true;
+    if (c.file.empty())
+        return 0;
+    uint64_t freed = 0;
+    bool any = false;
+    for (const std::string& p : {c.file, c.stamp, c.tmp, c.stamp + ".tmp"}) {
+        struct stat st;
+        if (stat(p.c_str(), &st) != 0 || unlink(p.c_str()) != 0)
+            continue;
+        any = true;
+        if (p != c.file || !c.mapped)
+            freed += (uint64_t)st.st_size;
+    }
+    if (any) {
+        fsync_dir(c.dir);
+        fprintf(stderr, "funeos: font copy removed for space, %llu kB freed%s\n", (unsigned long long)(freed >> 10),
+                c.mapped ? ", the mapped copy frees its space at the next start" : "");
+    }
+    return freed;
+}
+
+void Fonts::set_copy_card(const std::string& dir)
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    copy_.card = dir;
+    if (!copy_.known) {
+        copy_.known = true;
+        cv_.notify_one();
+    }
+}
+
+void Fonts::set_copy_hold(bool hold)
+{
+    if (!th_.joinable())
+        return;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (hold == copy_.hold)
+        return;
+    copy_.hold = hold;
+    if (!hold)
+        cv_.notify_one();
+}
+
+bool Fonts::copying() const
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    return copy_.want;
 }
 
 bool Fonts::start_worker()
@@ -1025,9 +1167,18 @@ void Fonts::run()
             signal();
             continue;
         }
-        int64_t until;
-        int i = pick(mono_ms(), until);
+        int64_t until, now = mono_ms();
+        int i = pick(now, until);
         if (i < 0) {
+            int64_t at = copy_at(now);
+            if (at == 0) {
+                lk.unlock();
+                copy_item();
+                lk.lock();
+                continue;
+            }
+            if (at > 0 && (until < 0 || at < until))
+                until = at;
             rests_++;
             if (until >= 0)
                 cv_.wait_until(lk, std::chrono::steady_clock::time_point(std::chrono::milliseconds(until)));
@@ -1060,6 +1211,131 @@ void Fonts::run()
         done_cv_.notify_all();
         signal();
     }
+}
+
+int64_t Fonts::copy_at(int64_t now)
+{
+    if (!copy_.want)
+        return -1;
+    if (ui_busy_ || idle_ahead_ || copy_.hold || !copy_.known) {
+        copy_.pass = true;
+        return -1;
+    }
+    if (now < last_input_ + kQuietMs)
+        copy_.pass = true;
+    int64_t at = std::max(last_input_ + kQuietMs, copy_.next);
+    return at > now ? at : 0;
+}
+
+void Fonts::copy_end()
+{
+    if (copy_.src >= 0)
+        ::close(copy_.src);
+    copy_.src = -1;
+    std::lock_guard<std::mutex> lk(mu_);
+    copy_.want = false;
+}
+
+void Fonts::copy_item()
+{
+    if (gate_)
+        gate_(kCopyItem + copy_.off / kCopyBlock);
+    setpriority(PRIO_PROCESS, (id_t)tid_.load(), 0);
+    std::string card;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        card = copy_.card;
+    }
+    std::lock_guard<std::mutex> lk(copy_mu_);
+    Copy& c = copy_;
+    if (c.stop)
+        return copy_end();
+    if (!c.checked) {
+        c.checked = true;
+        uint64_t need = c.size + card_need(card, kCardFloor, kCardMargin);
+        struct statvfs v;
+        uint64_t free = mkdirs(c.dir) && statvfs(c.dir.c_str(), &v) == 0 ? (uint64_t)v.f_bavail * v.f_frsize : 0;
+        if (free < need) {
+            log_info("funeos: font copy skipped, %llu kB free of %llu kB wanted\n", (unsigned long long)(free >> 10),
+                     (unsigned long long)(need >> 10));
+            return copy_end();
+        }
+        c.began = mono_ms();
+    }
+    const char* why = nullptr;
+    int fd = -1, err = 0;
+    struct stat st{};
+    if (c.src < 0 && (c.src = ::open(c.image.c_str(), O_RDONLY | O_CLOEXEC)) < 0)
+        why = "source missing";
+    else if ((fd = ::open(c.tmp.c_str(), O_WRONLY | O_CLOEXEC | (c.off ? 0 : O_CREAT), 0644)) < 0)
+        why = "tmp missing";
+    else if (fstat(fd, &st) != 0 || (uint64_t)st.st_size < c.off)
+        why = "tmp short";
+    if (!why && c.pass) {
+        uint64_t at = (uint64_t)st.st_size / kCopyBlock * kCopyBlock;
+        if (at != (uint64_t)st.st_size && ftruncate(fd, (off_t)at) != 0)
+            why = "tmp truncate";
+        c.off = at;
+        c.pass = false;
+    }
+    if (!why && c.off < c.size) {
+        size_t n = (size_t)std::min(kCopyBlock, c.size - c.off), got = 0, put = 0;
+        std::vector<uint8_t> buf(n);
+        int64_t t0 = mono_us();
+        while (got < n) {
+            ssize_t r = pread(c.src, buf.data() + got, n - got, (off_t)(c.off + got));
+            if (r < 0 && errno == EINTR)
+                continue;
+            if (r <= 0)
+                break;
+            got += (size_t)r;
+        }
+        int64_t t1 = mono_us();
+        while (got == n && put < n) {
+            ssize_t w = copy_write_ ? copy_write_(fd, buf.data() + put, n - put, (off_t)(c.off + put))
+                                    : pwrite(fd, buf.data() + put, n - put, (off_t)(c.off + put));
+            if (w < 0 && errno == EINTR)
+                continue;
+            if (w <= 0) {
+                err = w < 0 ? errno : EIO;
+                break;
+            }
+            put += (size_t)w;
+        }
+        int64_t t2 = mono_us();
+        if (got != n) {
+            why = "source short";
+        } else if (put != n) {
+            why = strerror(err);
+            ::close(fd);
+            fd = -1;
+            unlink(c.tmp.c_str());
+        } else {
+            log_info("funeos: font copy block %llu read %lld us write %lld us\n",
+                     (unsigned long long)(c.off / kCopyBlock), (long long)(t1 - t0), (long long)(t2 - t1));
+            c.off += n;
+        }
+    }
+    if (fd >= 0)
+        ::close(fd);
+    if (why) {
+        fprintf(stderr, "funeos: font copy stopped at %llu: %s\n", (unsigned long long)c.off, why);
+        return copy_end();
+    }
+    {
+        std::lock_guard<std::mutex> wl(mu_);
+        c.next = mono_ms() + copy_gap_;
+    }
+    if (c.off < c.size)
+        return;
+    std::string stamp = c.build + " " + std::to_string(c.size) + "\n";
+    if (rename(c.tmp.c_str(), c.file.c_str()) != 0 || !fsync_dir(c.dir) ||
+        !write_atomic(c.stamp, stamp.data(), stamp.size()))
+        fprintf(stderr, "funeos: font copy %s not kept: %s\n", c.file.c_str(), strerror(errno));
+    else
+        log_info("funeos: font copy %s done, %llu kB in %lld ms\n", c.file.c_str(), (unsigned long long)(c.size >> 10),
+                 (long long)(mono_ms() - c.began));
+    copy_end();
 }
 
 int Fonts::ascent(int px) const

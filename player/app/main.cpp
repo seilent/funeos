@@ -4543,6 +4543,9 @@ int main(int argc, char** argv)
     fonts.set_glyph_text(access((dev_dir + "/textglyphs").c_str(), F_OK) == 0);
     if (access((dev_dir + "/nofontwork").c_str(), F_OK) != 0 && fonts.start_worker())
         watch(fonts.event_fd());
+    fonts.use_copy(fall + "/default.otf", dirs.data + "/fonts", FUNEOS_VERSION,
+                   Markers::early_crash(dirs.data + "/runs"));
+    library.store().drop_cache = [&fonts] { return fonts.drop_copy(); };
     bool sys_on = env("FUNEOS_SYS", "0") == "1";
     Readers rd;
     rd.library = &library;
@@ -5063,6 +5066,7 @@ int main(int argc, char** argv)
     prof_on();
     while (running) {
         fonts.set_busy(app.fonts_busy());
+        fonts.set_copy_hold(app.copy_hold());
         in.set_power_immediate(!app.screen_on());
         in.set_power_short(app.lyrics_key());
         int64_t now = now_ns();
@@ -5222,6 +5226,7 @@ int main(int argc, char** argv)
                 if (snap && cv.gen == cv.latest) {
                     log_info("funeos: library snapshot %u tracks %u albums %u artists%s%s\n", snap->tracks(),
                              snap->albums(), snap->artists(), cv.dir.empty() ? "" : ", ", cv.dir.c_str());
+                    fonts.set_copy_card(cv.dir);
                     app.set_library(snap, std::move(newest), std::move(folders), moves, std::move(search), cv);
                 } else if (snap) {
                     log_info("funeos: library snapshot of card %u dropped, card %u requested\n", cv.gen, cv.latest);

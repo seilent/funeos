@@ -293,6 +293,7 @@ public:
     }
     void fonts_ready();
     bool fonts_busy() const { return off_ || animating(); }
+    bool copy_hold() const;
     uint32_t snapshots() const { return snapshots_; }
     uint32_t warm_renders() const { return warm_renders_; }
     Hub& hub() { return hub_; }
@@ -363,6 +364,7 @@ public:
     void shot_toast(int64_t now, const std::string& title, const std::string& body) { toast_.show(now, title, body); }
     void shot_show_saver(int64_t now) { show_saver(now); }
     void shot_nav_strip(int64_t now) { strip_.show(now); }
+    void shot_idle_hook(std::function<void()> f) { idle_hook_ = std::move(f); }
 #endif
     bool nav_on() const { return prefs().nav_bar; }
     bool nav_strip_shown(int64_t now) const { return strip_.visible(now); }
@@ -1429,6 +1431,9 @@ private:
     int64_t nudge_at_ = 0;
     PlayGuard guard_;
     std::function<void(int64_t)> held_play_;
+#ifndef FD_ALSA
+    std::function<void()> idle_hook_;
+#endif
     uint32_t held_gen_ = 0, play_gen_ = 0;
     std::function<void(bool, int64_t)> play_then_;
     std::string bt_sub_;

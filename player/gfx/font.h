@@ -7,6 +7,7 @@
 #include <list>
 #include <mutex>
 #include <string>
+#include <sys/types.h>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -35,12 +36,27 @@ struct TextStyle {
 
 class Fonts {
 public:
+    static constexpr uint64_t kCopyItem = 0xFFull << 56;
+
     Fonts();
     ~Fonts();
     Fonts(const Fonts&) = delete;
     Fonts& operator=(const Fonts&) = delete;
 
     bool open(const std::string& dir, const std::vector<std::string>& fallback);
+    void use_copy(const std::string& image, const std::string& dir, const std::string& build, bool crashed);
+    uint64_t drop_copy();
+    void set_copy_card(const std::string& dir);
+    void set_copy_hold(bool hold);
+    void set_copy_gap(int ms)
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        copy_gap_ = ms;
+    }
+    void set_copy_write(std::function<ssize_t(int, const void*, size_t, off_t)> w) { copy_write_ = std::move(w); }
+    void set_rootfs(std::function<bool(const std::string&)> f) { rootfs_ = std::move(f); }
+    bool copying() const;
+    uint32_t lock_tries() const { return lock_tries_.load(); }
     bool start_worker();
     bool worker() const { return th_.joinable(); }
     int event_fd() const { return efd_; }
@@ -99,7 +115,16 @@ private:
         size_t len = 0;
         stbtt_fontinfo* info = nullptr;
         int upem = 0, top = 0, bottom = 0;
+        std::string image;
+        bool copy = false;
         std::atomic<int> state{0};
+    };
+    struct Copy {
+        std::string image, dir, file, stamp, tmp, build, card;
+        uint64_t size = 0, off = 0;
+        int src = -1;
+        int64_t next = 0, began = 0;
+        bool want = false, hold = false, known = false, stop = false, mapped = false, checked = false, pass = true;
     };
     struct Glyph {
         int w = 0, h = 0, xoff = 0, yoff = 0;
@@ -129,6 +154,9 @@ private:
     bool load_face(Face& f, bool worker);
     void wait_face(Face& f);
     void lock_face(Face& f);
+    int64_t copy_at(int64_t now);
+    void copy_item();
+    void copy_end();
     bool resolve(Weight w, uint32_t cp, int& face, int& gid);
     bool resolve_ready(Weight w, uint32_t cp, int& face, int& gid);
     Face& face(int i);
@@ -177,6 +205,13 @@ private:
     std::atomic<uint32_t> worker_rasters_{0}, boosts_{0}, waits_{0};
     std::function<void(uint64_t key)> gate_;
     int efd_ = -1;
+
+    std::mutex copy_mu_;
+    Copy copy_;
+    int copy_gap_ = 250;
+    std::function<ssize_t(int, const void*, size_t, off_t)> copy_write_;
+    std::function<bool(const std::string&)> rootfs_;
+    std::atomic<uint32_t> lock_tries_{0};
 };
 
 }

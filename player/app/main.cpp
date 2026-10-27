@@ -42,6 +42,7 @@
 #if FD_NET
 #include "../sig/sig.h"
 #include "../svc/builtin.h"
+#include "../svc/ipc.h"
 #include "../svc/manager.h"
 #include "../svc/view.h"
 #endif
@@ -650,8 +651,21 @@ std::vector<SvcView> shot_svc_views(const std::string& how, bool live)
     return {v};
 }
 
+std::vector<SvcView> shot_tidal_views()
+{
+    SvcView v;
+    v.id = "tidal";
+    v.name = "TIDAL";
+    v.signed_in = 1;
+    v.account = "night owl";
+    v.needs_card = true;
+    v.pivots = {{"favorites", "favorites"}, {"albums", "albums"}, {"artists", "artists"},
+                {"playlists", "playlists"}, {"mixes", "mixes"},   {"search", "search"}};
+    return {v};
+}
+
 struct ShotSvc : SvcSend {
-    std::string how;
+    std::string how, rows_dir;
     uint32_t asks = 0;
     std::vector<SvcPageReply> out;
     std::vector<std::string> sent;
@@ -726,6 +740,24 @@ struct ShotSvc : SvcSend {
         r.id = id;
         r.ask = a;
         r.offset = off;
+#if FD_NET
+        if (!rows_dir.empty()) {
+            std::vector<uint8_t> raw;
+            SvcMessage m;
+            SvcPageReply p;
+            if (read_file(rows_dir + "/" + svc_page_file(node), raw, (size_t)svcproto::controlMax) &&
+                svc_parse(SvcSocket::Control, true, raw.data(), raw.size(), m) == SvcFault::None &&
+                svc_page_parse(m.body, node == "search", node, 0, (uint16_t)svcproto::pageMax, p)) {
+                r.total = p.total;
+                for (uint32_t i = off; i < p.rows.size() && i - off < count; i++)
+                    r.rows.push_back(p.rows[i]);
+            } else {
+                r.err = SvcPageErr::Refused;
+            }
+            out.push_back(std::move(r));
+            return a;
+        }
+#endif
         r.err = how == "nonetwork" ? SvcPageErr::NoNetwork
                 : how == "refused" ? SvcPageErr::Refused
                 : how == "nocard"  ? SvcPageErr::NoCard
@@ -1408,8 +1440,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                     pr.nav_button = b.second;
         }
         std::string how = sf.size() > 2 ? sf[2] : "";
-        if (!sf.empty() && (sf[0] == "stream" || sf[0] == "svcpage" || sf[0] == "svcbrowse") && how != "homeoff" &&
-            how != "settingsoff" && how != "setoff")
+        if (!sf.empty() && (sf[0] == "stream" || sf[0] == "svcpage" || sf[0] == "svcbrowse" || sf[0] == "tidal") &&
+            how != "homeoff" && how != "settingsoff" && how != "setoff")
             pr.streaming = true;
         if (pr != shot_prefs.get())
             shot_prefs.set(pr, 0);
@@ -1425,6 +1457,12 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         app.stream_model(shot_stream(""), 0);
         app.set_svc_send(&shot_svc);
         app.svc_model(shot_svc_views(shot_svc.how, false), 0);
+    }
+    if (!sf.empty() && sf[0] == "tidal") {
+        shot_svc.rows_dir = env("FUNEOS_SHOT_SVCROWS", "");
+        app.stream_model(shot_stream(""), 0);
+        app.set_svc_send(&shot_svc);
+        app.svc_model(shot_tidal_views(), 0);
     }
     app.start(0);
     app.set_led(*board::kLed != 0);
@@ -2079,6 +2117,41 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                     at += 800;
                 }
             }
+        }
+        end = at + num(1, 500);
+        for (int t = 0; t <= end; t += 50)
+            acts.push_back({t, [&app, &shot_svc](int at) {
+                                for (const SvcPageReply& r : shot_svc.take())
+                                    app.svc_page_reply(r, at);
+                            }});
+    } else if (kind == "tidal") {
+        std::string how = f.size() > 2 ? f[2] : "favorites";
+        int at = knob(1000, 1);
+        key(at, Ev::KnobSelect);
+        at += 1800;
+        key(at, Ev::KnobSelect);
+        at += 1800;
+        const std::pair<const char*, int> pivots[] = {{"albums", 1},   {"album", 1},     {"artists", 2},
+                                                      {"artist", 2},   {"artistsongs", 2}, {"playlists", 3},
+                                                      {"playlist", 3}, {"mixes", 4},       {"mix", 4},
+                                                      {"search", 5}};
+        for (const auto& p : pivots)
+            if (how == p.first) {
+                int n = p.second;
+                acts.push_back({at, [&app, n](int t) { app.svc_page().switch_pivot(n, t); }});
+                at += 800;
+            }
+        if (how == "album" || how == "artist" || how == "artistsongs" || how == "playlist" || how == "mix") {
+            key(at, Ev::KnobSelect);
+            at += 1800;
+        }
+        if (how == "artistsongs") {
+            acts.push_back({at, [&app](int t) { app.svc_artist().switch_pivot(1, t); }});
+            at += 800;
+        }
+        if (how == "search") {
+            acts.push_back({at, [&app](int t) { app.svc_page().search("lanterns", t); }});
+            at += 800;
         }
         end = at + num(1, 500);
         for (int t = 0; t <= end; t += 50)

@@ -87,6 +87,17 @@ void JsonReader::feed(const char* p, size_t n)
         buf_.append(p, n);
 }
 
+void JsonReader::wipe()
+{
+    for (std::string* s : {&buf_, &text_}) {
+        s->resize(s->capacity());
+        if (!s->empty())
+            explicit_bzero(&(*s)[0], s->size());
+        s->clear();
+    }
+    at_ = 0;
+}
+
 JsonTok JsonReader::fail(const char* why)
 {
     st_ = St::Error;

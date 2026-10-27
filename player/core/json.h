@@ -21,6 +21,7 @@ public:
     int depth() const { return (int)stack_.size(); }
     const char* error() const { return error_; }
     size_t fed() const { return fed_; }
+    void wipe();
 
 private:
     enum class St : uint8_t { Value, ArrFirst, ObjFirst, ObjKey, Colon, After, Done, Error };

@@ -82,6 +82,14 @@ bool idempotent(const std::string& m) { return m == "GET" || m == "HEAD"; }
 
 bool same_origin(const Url& a, const Url& b) { return a.scheme == b.scheme && a.host == b.host && a.port == b.port; }
 
+void scrub(std::string& s)
+{
+    s.resize(s.capacity());
+    if (!s.empty())
+        explicit_bzero(&s[0], s.size());
+    s.clear();
+}
+
 }
 
 int64_t net_now_ms()
@@ -152,6 +160,17 @@ struct NetService::Req {
     HttpResponse resp;
     std::string suite, version;
     bool resumed = false;
+    ~Req()
+    {
+        scrub(r.body);
+        for (auto& h : r.headers)
+            scrub(h.second);
+        scrub(out);
+        for (std::string& q : sendq)
+            scrub(q);
+        if (!in.empty())
+            explicit_bzero(in.data(), in.size());
+    }
 };
 
 struct NetService::Lookup {
@@ -965,7 +984,7 @@ bool NetService::send_some(Req* r)
     Conn* c = r->c;
     for (;;) {
         if (r->out_at == r->out.size()) {
-            r->out.clear();
+            scrub(r->out);
             r->out_at = 0;
             if (r->raw && !r->sendq.empty()) {
                 r->out = std::move(r->sendq.front());
@@ -1248,13 +1267,15 @@ void NetService::restart(Req* r)
                     kept.push_back(h);
             }
             r->r.headers.swap(kept);
+            for (auto& h : kept)
+                scrub(h.second);
         }
         r->u = r->next;
         r->redirecting = false;
         int s = r->redirect_status;
         if (s == 303 || ((s == 301 || s == 302) && r->r.method == "POST")) {
             r->r.method = "GET";
-            r->r.body.clear();
+            scrub(r->r.body);
             r->r.body_read = nullptr;
             r->r.body_size = -1;
         }

@@ -140,8 +140,9 @@ bool svc_text_ok(std::string_view s)
         }
         if (c < kMin[n] || c > 0x10ffff || (c >= 0xd800 && c < 0xe000))
             return false;
-        if (c < 0x20 || (c >= 0x7f && c < 0xa0) || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) ||
-            (c >= 0x2066 && c <= 0x2069) || c == 0xfeff)
+        if (c < 0x20 || (c >= 0x7f && c < 0xa0) || c == 0x200b || c == 0x200e || c == 0x200f ||
+            (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) || c == 0xfeff || c == 0x061c || c == 0x2028 ||
+            c == 0x2029 || (c >= 0x2060 && c <= 0x2064) || (c >= 0xfff9 && c <= 0xfffb) || (c >= 0xe0000 && c <= 0xe007f))
             return false;
     }
     return true;

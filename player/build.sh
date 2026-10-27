@@ -60,7 +60,7 @@ seq=$("$repo/build/sign/fwseq.sh" "$version")
 [[ $asan == 1 && $tsan == 1 ]] && { echo "build.sh: FUNEOS_ASAN and FUNEOS_TSAN together" >&2; exit 2; }
 unset link_only
 helpers=()
-((net)) && helpers=("FUNEOS_SVC_DEMO=$out/host/funeos-svcdemo")
+((net)) && helpers=("FUNEOS_SVC_DEMO=$out/host/funeos-svcdemo" "FUNEOS_SVC_TIDAL=$out/host/funeos-tidal")
 host=$out/host htarget=host san=() senv=() tests_dir=$out/tmp/tests suite_def=300
 if [[ $asan == 1 ]]; then
     host=$out/asan htarget=asan tests_dir=$out/tmp/asan-tests suite_def=900
@@ -206,6 +206,13 @@ deps() {
     if ((net)); then
         fetch "$mpl_url" "$cache/MPL-2.0.txt" "$mpl_sha"
         "$repo/build/lib/cacerts.sh" "$out/ca"
+        local tk=$here/tests/fixtures/tidal/embedded-keys.txt
+        mkdir -p "$out/tidal" "$out/tests/tidal/fake" "$out/tests/tidal/none"
+        python3 "$here/svc/tidal/embed.py" kTidalEmbedded "${FUNEOS_TIDAL_KEYS:-}" "$out/tidal/embedded.inc"
+        python3 "$here/svc/tidal/embed.py" kTidalEmbedded "$tk" "$out/tests/tidal/fake/embedded.inc" --quiet
+        python3 "$here/svc/tidal/embed.py" kTidalEmbedded "" "$out/tests/tidal/none/embedded.inc" --quiet
+        python3 "$here/svc/tidal/embed.py" kTidalFake "$tk" "$out/tests/tidal/embedded-fake.inc" --quiet
+        python3 "$here/svc/tidal/embed.py" kTidalNone "" "$out/tests/tidal/embedded-none.inc" --quiet
     fi
     rm -rf "$out/licenses"
     mkdir -p "$out/licenses"
@@ -277,8 +284,14 @@ mflags=(-I"$mbt_dir/include" -iquote "$here/net" "-DMBEDTLS_CONFIG_FILE=\"funeos
     svc/remote.cpp svc/events.cpp svc/tracks.cpp svc/sinks.cpp svc/view.cpp) &&
     tests+=(tests/svc_test.cpp tests/svc_fuzz.cpp tests/svcman_test.cpp tests/svcremote_test.cpp tests/svcsink_fuzz.cpp) &&
     tools+=(tools/svcprobe.cpp tools/svcimage.cpp svc/demo/demo.cpp svc/demo/streams.cpp svc/demo/manifest.cpp)
+tidal_src=(svc/tidal/creds.cpp svc/tidal/keys.cpp svc/tidal/port.cpp svc/tidal/store.cpp svc/tidal/auth.cpp svc/tidal/api.cpp
+    svc/tidal/service.cpp svc/tidal/catalog.cpp svc/tidal/rows.cpp svc/tidal/embedded.cpp)
+((net)) && tests+=(tests/tidal_test.cpp "${tidal_src[@]}") && tools+=(svc/tidal/main.cpp)
 svc_link=(svc/ipc.cpp svc/manifest.cpp link/frame.cpp net/url.cpp audio/src/eq.cpp)
-declare -A svc_src=([svcdemo]="svc/demo/demo.cpp svc/demo/streams.cpp svc/demo/manifest.cpp")
+svc_net=(net/clock.cpp net/sntp.cpp net/dns.cpp net/http.cpp net/net.cpp net/tls.cpp core/json.cpp core/log.cpp lib/util.cpp)
+declare -A svc_src=([svcdemo]="svc/demo/demo.cpp svc/demo/streams.cpp svc/demo/manifest.cpp"
+    [tidal]="svc/tidal/main.cpp ${tidal_src[*]} ${svc_net[*]}")
+svc_tls=(tidal)
 if ((net)); then
     sflags=("${mflags[@]}")
 else
@@ -384,7 +397,7 @@ compile() {
     pool object "$dir/obj/qrcodegen.o" "$cc" "${cflags[@]}" "$@" -c "$qr_dir/qrcodegen.c"
     pool object "$dir/obj/jmemarena.o" "$cc" -O2 -Wall -Wno-unused-parameter "${img_inc[@]}" "$@" -c "$here/lib/jmemarena.c"
     objs+=("$dir/obj/spng.o" "$dir/obj/qrcodegen.o" "$dir/obj/jmemarena.o")
-    local nobj=() tobj=() mobj0=() mobj1=() m v
+    local nobj=() tobj=() mobj0=() mobj1=() m v tinc
     if ((net)); then
         for c in "$mbt_dir"/library/*.c "$here/net/mbedtls_alt.c"; do
             m=$(basename "${c%.c}")
@@ -396,6 +409,10 @@ compile() {
             mobj1+=("$dir/obj/mbt1_$m.o")
         done
         pool object "$dir/obj/net0_tls.cpp.o" "$cxx" "${flags[@]}" "${mflags[@]}" -DFD_NET_TEST=0 "$@" -c "$here/net/tls.cpp"
+        tinc=$out/tidal
+        [[ $dir == "$host" ]] && tinc=$out/tests/tidal/none
+        pool object "$dir/obj/tidal0_embedded.cpp.o" "$cxx" "${flags[@]}" "${mflags[@]}" -I"$tinc" "$@" \
+            -c "$here/svc/tidal/embedded.cpp"
         nobj+=("$dir/obj/net0_tls.cpp.o")
         for s in net/tls.cpp tests/fakehttps.cpp tests/net_test.cpp; do
             pool object "$dir/obj/net1_${s//\//_}.o" "$cxx" "${flags[@]}" "${mflags[@]}" -DFD_NET_TEST=1 "$@" -c "$here/$s"
@@ -429,9 +446,13 @@ compile() {
         [[ $s == net/clock.cpp && -n $build_utc ]] && extra=("-DFUNEOS_BUILD_UTC=$build_utc")
         [[ $s == lib/rules.cpp ]] && extra=("-DFUNEOS_SCAN_RULES=\"$rules\"")
         [[ $s == lib/render.cpp ]] && extra=("-DFUNEOS_RENDER_RULES=\"$render_rules\"")
+        [[ $s == svc/tidal/* || $s == tests/tidal_test.cpp ]] && extra=("${mflags[@]}")
+        [[ $s == svc/tidal/main.cpp && $dir == "$host" ]] && extra+=(-DFD_TIDAL_BASE)
+        [[ $s == svc/tidal/embedded.cpp ]] && extra+=(-I"$out/tests/tidal/fake")
+        [[ $s == tests/tidal_test.cpp ]] && extra+=(-I"$out/tests/tidal")
         [[ $s == tests/aicopen_test.cpp ]] && extra=(-I"$cache/src/tinyalsa-2.0.0/include")
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
-        [[ $s == tools/* || $s == svc/demo/* || $s == gfx/fblogo.cpp ]] || objs+=("$o")
+        [[ $s == tools/* || $s == svc/demo/* || $s == svc/tidal/main.cpp || $s == gfx/fblogo.cpp ]] || objs+=("$o")
     done
     drain
     local n=${#objs[@]} t=${#tests[@]} ob=$dir/obj
@@ -474,6 +495,10 @@ compile() {
         [[ $eqo == */fa/eq.o ]] || { echo "build.sh: no fa/eq.o in the audio objects for the svc helpers" >&2; return 1; }
         pool binary "$dir/funeos-svcdemo" "$cxx" "$@" "$ob"/svc_demo_{demo,streams,manifest}.cpp.o "$ob"/svc_{ipc,manifest}.cpp.o \
             "$ob/link_frame.cpp.o" "$ob/net_url.cpp.o" "$eqo" -lpthread
+        pool binary "$dir/funeos-tidal" "$cxx" "$@" "$ob"/svc_tidal_{main,creds,keys,port,store,auth,api,service,catalog,rows}.cpp.o \
+            "$ob/tidal0_embedded.cpp.o" \
+            "$ob"/svc_{ipc,manifest}.cpp.o "$ob"/{link_frame,net_url,net_clock,net_sntp,net_dns,net_http,net_net}.cpp.o \
+            "$ob"/{core_json,core_log,lib_util}.cpp.o "$ob/net0_tls.cpp.o" "${mobj0[@]}" "$eqo" -lpthread -Wl,--gc-sections
         [[ $dir == "$host" ]] && pool binary "$dir/funeos-svcimage" "$cxx" "$@" "$ob/tools_svcimage.cpp.o" \
             "$ob"/svc_{builtin,manifest,ipc}.cpp.o "$ob/link_frame.cpp.o" "$ob/net_url.cpp.o" "$eqo"
         local xarch=()
@@ -533,7 +558,8 @@ build_mips() {
         "$out/mips/funeos-fbmsg" "$out/mips/funeos-fblogo" "$out/mips/funeos-fatck" "$out/mips/funeos-fatls" "$out/mips/funeos-gfxbench" \
         "$out/mips/funeos-fwsig" \
         "$out/mips/funeos-flipprobe" "$out/mips/funeos-tornprobe" "$out/mips/funeos-wdt" "$out/mips/funeos-render"
-    ((net)) && "$bin/mipsel-linux-strip" "$out/mips/funeos-svcprobe" "$out/mips/funeos-svcexe" "$out/mips/funeos-svcdemo"
+    ((net)) && "$bin/mipsel-linux-strip" "$out/mips/funeos-svcprobe" "$out/mips/funeos-svcexe" "$out/mips/funeos-svcdemo" \
+        "$out/mips/funeos-tidal"
     local outs
     mapfile -t outs < <(find "$out/mips" -maxdepth 1 -type f -name 'funeos*' ! -name '*.map' | sort)
     repro_check "$repo" "$cache" "$out" "$bt_out" -- "${outs[@]}"
@@ -544,6 +570,7 @@ build_mips() {
 
 svc_out() {
     local h=$out/svc-host ob=$out/svc-host/obj ver s f id kind list svcs=() srcs=(tools/svcimage.cpp svc/builtin.cpp) objs=()
+    local tls=0 mbt=() extra=() c m
     ver=$(g++ --version | head -n 1)
     out_dir=$h
     mkdir -p "$ob"
@@ -555,12 +582,23 @@ svc_out() {
         [[ -n ${svc_src[$id]:-} ]] || { echo "build.sh: build/lib/svc.txt names $id, svc_src has no sources for it" >&2; exit 1; }
         read -r -a objs <<< "${svc_src[$id]}"
         srcs+=("${objs[@]}")
+        [[ " ${svc_tls[*]} " == *" $id "* ]] && tls=1
     done
     srcs+=("${svc_link[@]}")
     mapfile -t srcs < <(printf '%s\n' "${srcs[@]}" | awk '!seen[$0]++')
     for s in "${srcs[@]}"; do
-        pool object "$ob/${s//\//_}.o" g++ "${flags[@]}" -c "$here/$s"
+        extra=()
+        [[ $s == svc/tidal/* || $s == net/tls.cpp ]] && extra=("${mflags[@]}")
+        [[ $s == svc/tidal/embedded.cpp ]] && extra+=(-I"$out/tests/tidal/none")
+        pool object "$ob/${s//\//_}.o" g++ "${flags[@]}" "${extra[@]}" -c "$here/$s"
     done
+    if ((tls)); then
+        for c in "$mbt_dir"/library/*.c "$here/net/mbedtls_alt.c"; do
+            m=$(basename "${c%.c}")
+            pool object "$ob/mbt_$m.o" gcc -O2 -w -ffunction-sections -fdata-sections "${mflags[@]}" -I"$mbt_dir/library" -c "$c"
+            mbt+=("$ob/mbt_$m.o")
+        done
+    fi
     drain
     local link=()
     for s in "${svc_link[@]}"; do
@@ -573,6 +611,7 @@ svc_out() {
         for f in ${svc_src[$id]}; do
             objs+=("$ob/${f//\//_}.o")
         done
+        [[ " ${svc_tls[*]} " == *" $id "* ]] && objs+=("${mbt[@]}" -Wl,--gc-sections)
         pool binary "$h/funeos-$id" g++ "${objs[@]}" "${link[@]}" -lpthread
     done
     drain
@@ -787,7 +826,7 @@ shot() {
         FUNEOS_DATA_DIR=/mnt/fd/data FUNEOS_ART_DIR="/mnt/fd/$art" FUNEOS_SHOT="$file" FUNEOS_SHOT_SCREEN="$screen" \
         FUNEOS_BATTERY="$bat" FUNEOS_SHOT_PHONE_ART="$out/fixtures/img/cover200.jpg" \
         FUNEOS_SHOT_BACKDROP="${bd}${bdimg}.jpg" FUNEOS_SHOT_BACKDROP2="${bd}b.jpg" \
-        FUNEOS_SHOT_PICTURES="$out/fixtures/img" "$bin" || rc=$?
+        FUNEOS_SHOT_PICTURES="$out/fixtures/img" FUNEOS_SHOT_SVCROWS="$out/fixtures/tidalrows" "$bin" || rc=$?
     rmdir "$mt"
     return $rc
 }
@@ -856,6 +895,13 @@ shots() {
     demo_cue
     demo_group
     ((${#large_list[@]})) && demo_large
+    if ((net)); then
+        rm -rf "${out:?}/fixtures/tidalrows" "${out:?}/tmp/tidalrows"
+        mkdir -p "$out/fixtures/tidalrows" "$out/tmp/tidalrows"
+        env TMPDIR="$out/tmp/tidalrows" FUNEOS_TEST_SUITE=tidalrows FUNEOS_TIDAL_ROWS="$out/fixtures/tidalrows" \
+            "$out/host/funeos-test" "$tokens" "$out/fonts" "$fall" "$out/fixtures" "$here/link" > "$out/tmp/tidalrows.log" 2>&1 ||
+            { tail -n 20 "$out/tmp/tidalrows.log" >&2; echo "build.sh: no tidal rows for the shots" >&2; return 1; }
+    fi
     rm -rf "$out/shots" "${out:?}"/tmp/mnt.*
     mkdir -p "$out/shots"
     local running=0 failed=0 j file screen size

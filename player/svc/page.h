@@ -20,6 +20,22 @@ inline std::string svc_track_path(const std::string& id, uint64_t key)
     return id + ":" + b;
 }
 
+inline std::string svc_page_file(const std::string& node)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    std::string out;
+    for (unsigned char c : node) {
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
+            out += (char)c;
+        } else {
+            out += '%';
+            out += hex[c >> 4];
+            out += hex[c & 15];
+        }
+    }
+    return out + ".page";
+}
+
 inline bool svc_path_key(const std::string& id, const std::string& path, uint64_t& key)
 {
     size_t n = id.size();

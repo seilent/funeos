@@ -4841,6 +4841,10 @@ int main(int argc, char** argv)
         else
             engine.reset();
     }
+    if (engine && access((dev_dir + "/nostart").c_str(), F_OK) == 0) {
+        engine->set_start_pace(false);
+        log_info("funeos: decode start pacing off (dev/nostart)\n");
+    }
     Player player(engine.get());
     if (engine && engine->event_fd() >= 0)
         watch(engine->event_fd());
@@ -5247,6 +5251,7 @@ int main(int argc, char** argv)
     uint32_t xruns_seen = 0;
     uint32_t late_seen[3] = {};
     uint32_t catchups_seen = 0;
+    uint32_t starts_seen = 0;
     size_t streams_seen = 0;
     static const char* const kThreadNames[3] = {"output", "decode", "mixer"};
     int volume_seen = -1;
@@ -5405,6 +5410,13 @@ int main(int argc, char** argv)
                     uint32_t low = engine->take_catchup_low_ms();
                     if (low != UINT32_MAX)
                         log_info("funeos: decode catch up %u, lowest ring %u ms\n", catchups_seen, low);
+                }
+                if (fa::StartStat st = engine ? engine->start_stat() : fa::StartStat{};
+                    log_info_on() && st.count != starts_seen) {
+                    starts_seen = st.count;
+                    log_info("funeos: decode start %u Hz cost %u.%02u %% unit %u.%u ms, %s\n", st.rate, st.cost / 100,
+                             st.cost % 100, st.unit_us / 1000, st.unit_us % 1000 / 100,
+                             st.up ? "nice 10 at the high mark" : "nice -5 to a full ring");
                 }
                 if (engine && log_info_on()) {
                     std::vector<fa::StreamStat> ss = engine->streams();

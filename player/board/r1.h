@@ -76,6 +76,8 @@ constexpr int kOutputPortPcm = 2;
 constexpr int kOutputPortDop = 2;
 constexpr bool kDop = true;
 constexpr unsigned kDopMaxRate = 352800;
+constexpr bool kStartPace = true;
+constexpr int kStartCostPct = 8;
 constexpr const char* kFilters[] = {"fast", "fast phase", "slow", "slow phase", "nos"};
 
 constexpr const char* kBacklight = "/sys/class/backlight/backlight_pwm0";

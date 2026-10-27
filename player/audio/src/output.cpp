@@ -1057,7 +1057,10 @@ void Engine::output_loop()
     };
 
     auto took = [&](const RecHeader* h, uint32_t n) {
-        if (h->kind == REC_DATA && (h->fmt.pad & kLiveFlag))
+        if (h->kind != REC_DATA)
+            return;
+        ring_took_.store(ring_took_.load(std::memory_order_relaxed) + n * frame_bytes(h->fmt), std::memory_order_release);
+        if (h->fmt.pad & kLiveFlag)
             live_took_.store(live_took_.load(std::memory_order_relaxed) + n, std::memory_order_release);
     };
 
@@ -1707,6 +1710,7 @@ void Engine::output_loop()
         }
         fill += n;
         consumed += n;
+        took(r, n);
         if (consumed >= r->frames) {
             ring_.release();
             consumed = 0;

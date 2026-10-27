@@ -76,6 +76,8 @@ constexpr int kOutputPortPcm = 2;
 constexpr int kOutputPortDop = 2;
 constexpr bool kDop = false;
 constexpr unsigned kDopMaxRate = 0;
+constexpr bool kStartPace = false;
+constexpr int kStartCostPct = 8;
 constexpr const char* kFilters[] = {"linear fast", "linear slow", "min fast",    "min slow",
                                     "apod fast",   "apod slow",   "hybrid fast", "brick wall"};
 

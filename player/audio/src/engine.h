@@ -17,6 +17,7 @@
 #include "ring.h"
 #include "sink.h"
 #include "source.h"
+#include "startpace.h"
 #include "waker.h"
 #include "width.h"
 #include "tube.h"
@@ -69,6 +70,14 @@ struct StreamStat {
     uint32_t empty_ms = 0;
     uint32_t waits[3] = {};
     uint32_t timeouts[3] = {};
+};
+
+struct StartStat {
+    uint32_t count = 0;
+    uint32_t rate = 0;
+    uint32_t cost = 0;
+    uint32_t unit_us = 0;
+    bool up = false;
 };
 
 struct QueueEntry {
@@ -173,6 +182,7 @@ public:
     static void set_refill_keep_ms(uint32_t ms) { keep_ms_ = ms; }
     static void set_nice_hook(int (*fn)(int tid, int nice)) { nice_fn_ = fn; }
     static void set_record_hook(void (*fn)(const RecHeader& r)) { record_fn_ = fn; }
+    static void set_cpu_hook(int64_t (*fn)()) { cpu_fn_ = fn; }
     static void set_drain_hook(void (*fn)()) { drain_fn_ = fn; }
     static void set_live_hook(void (*fn)()) { live_fn_ = fn; }
     static void set_stall_ms(uint32_t ms) { stall_ms_ = ms; }
@@ -188,6 +198,13 @@ public:
     uint32_t catchups() const { return catchups_.load(); }
     uint32_t resumes() const { return resume_seq_.load(); }
     uint32_t take_catchup_low_ms() { return catchup_low_ms_.exchange(UINT32_MAX); }
+    void set_start_pace(bool on) { start_on_ = on; }
+    bool start_pace() const { return start_on_.load(); }
+    void hold_fill(int64_t until_ns);
+    StartStat start_stat() const
+    {
+        return StartStat{starts_.load(), start_hz_.load(), start_cost_.load(), start_unit_us_.load(), start_up_.load()};
+    }
 
     bool rt() const { return rt_; }
     bool paused() const { return paused_.load(); }
@@ -254,7 +271,9 @@ private:
     static int64_t backstop(int64_t ns);
     static int64_t second_backstop();
     int64_t room_backstop(uint32_t need, uint64_t rate) const;
+    int64_t refill_keep(uint64_t rate) const;
     uint32_t refill_mark(uint64_t rate) const;
+    uint32_t start_high(uint64_t rate) const;
     bool batch_on() const { return screen_off_.load() && dac_route_.load(); }
 
     void post(const EngineEvent& ev);
@@ -279,6 +298,7 @@ private:
     inline static std::atomic<uint32_t> keep_ms_{0};
     inline static std::atomic<int (*)(int, int)> nice_fn_{nullptr};
     inline static std::atomic<void (*)(const RecHeader&)> record_fn_{nullptr};
+    inline static std::atomic<int64_t (*)()> cpu_fn_{nullptr};
     inline static std::atomic<void (*)()> drain_fn_{nullptr};
     inline static std::atomic<void (*)()> live_fn_{nullptr};
     inline static std::atomic<uint32_t> stall_ms_{60000};
@@ -291,6 +311,15 @@ private:
     std::atomic<int> dac_cap_{kMaxVolume};
     std::atomic<uint32_t> catchups_{0};
     std::atomic<uint32_t> catchup_low_ms_{UINT32_MAX};
+    std::atomic<uint32_t> ring_took_{0};
+    uint32_t ring_put_ = 0;
+    std::atomic<bool> start_on_{fd::board::kStartPace};
+    std::atomic<uint32_t> hold_ms_{0};
+    std::atomic<uint32_t> starts_{0};
+    std::atomic<uint32_t> start_hz_{0};
+    std::atomic<uint32_t> start_cost_{0};
+    std::atomic<uint32_t> start_unit_us_{0};
+    std::atomic<bool> start_up_{false};
     PcmRing ring_;
     ReadAhead ra_;
     SpscQueue<DecodeCmd, 32> dec_cmds_;

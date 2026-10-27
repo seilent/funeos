@@ -542,17 +542,38 @@ int64_t Engine::room_backstop(uint32_t need, uint64_t rate) const
     return backstop(to_need + cushion / 2);
 }
 
+int64_t Engine::refill_keep(uint64_t rate) const
+{
+    uint32_t ms = keep_ms_.load(std::memory_order_relaxed);
+    return ms ? int64_t(rate) * ms / 1000 : std::min<int64_t>(int64_t(rate), int64_t(ring_.capacity()) * 3 / 4);
+}
+
 uint32_t Engine::refill_mark(uint64_t rate) const
 {
     if (!rate)
         return 0;
     int64_t cap = ring_.capacity();
     int64_t lo = 2 * int64_t(PcmRing::record_size(kChunkBytes));
-    uint32_t ms = keep_ms_.load(std::memory_order_relaxed);
-    int64_t keep = ms ? int64_t(rate) * ms / 1000 : std::min<int64_t>(int64_t(rate), cap * 3 / 4);
+    int64_t keep = refill_keep(rate);
     if (keep > cap - lo)
         return 0;
     return uint32_t(std::clamp(cap - keep, lo, cap / 2));
+}
+
+uint32_t Engine::start_high(uint64_t rate) const
+{
+    uint32_t mark = refill_mark(rate);
+    int64_t keep = refill_keep(rate);
+    if (!mark || int64_t(ring_.capacity()) - mark - keep < int64_t(PcmRing::record_size(kChunkBytes)))
+        return 0;
+    return uint32_t(keep);
+}
+
+void Engine::hold_fill(int64_t until_ns)
+{
+    uint32_t ms = until_ns > 0 ? uint32_t(until_ns / 1000000) : 0;
+    hold_ms_ = until_ns > 0 && !ms ? 1 : ms;
+    dec_w_.wake(WakeCmd);
 }
 
 std::vector<StreamStat> Engine::streams() const
@@ -868,6 +889,16 @@ void Engine::decode_loop()
             nice = 0;
         fprintf(stderr, "funeos: decode nice -5 failed: %s, decode stays at nice %d\n", strerror(e), nice);
     };
+    auto cpu_now = [&]() -> int64_t {
+        if (int64_t (*fn)() = cpu_fn_.load())
+            return fn();
+        timespec t;
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+        return int64_t(t.tv_sec) * 1000000000 + t.tv_nsec;
+    };
+    StartPace pace;
+    uint32_t hold_seen = 0;
+    int64_t hold_until = 0;
     bool refill = true;
     uint32_t turn_at = 0;
     uint64_t turn_from = 0;
@@ -995,6 +1026,8 @@ void Engine::decode_loop()
             ring_rate = rb;
         }
         ring_.commit(r);
+        if (r->kind == REC_DATA)
+            ring_put_ += r->frames * frame_bytes(r->fmt);
         if (void (*fn)(const RecHeader&) = record_fn_.load())
             fn(*r);
         dec_w_.worked();
@@ -1109,6 +1142,7 @@ void Engine::decode_loop()
         gap_due = false;
         refill = true;
         set_nice(-5);
+        pace.arm(slow_ok && start_on_.load());
         drop(0, next_gen, true);
         unstall();
         floor_gen = next_gen;
@@ -1152,6 +1186,7 @@ void Engine::decode_loop()
         pending.on = false;
         reopen_cur = false;
         flush_all();
+        pace.arm(false);
         if (held)
             held_track = UINT32_MAX;
         live_fd = int(c.index);
@@ -1275,6 +1310,7 @@ void Engine::decode_loop()
         return hi > lo && at >= hi - lo ? hi - 1 - lo : at;
     };
     auto begin_track = [&](uint32_t i, uint64_t at) {
+        pace.end_track();
         cur = i;
         gen = next_gen++;
         gain_q = queue[i].gain ? db_to_q(queue[i].gain / 100.0) : kUnityGain;
@@ -1788,6 +1824,11 @@ void Engine::decode_loop()
                 }
             }
         }
+        if (uint32_t h = hold_ms_.load(); h != hold_seen) {
+            int64_t now = mono_ns();
+            hold_seen = h;
+            hold_until = h ? now + int64_t(int32_t(h - uint32_t(now / 1000000))) * 1000000 : 0;
+        }
         if (pending.on && !dec && !held && live_fd < 0) {
             Pending pd = pending;
             open_track(pd.i, pd.at, pd.rate, pd.announce);
@@ -1948,12 +1989,43 @@ void Engine::decode_loop()
         bool turned = rate == ring_rate && ring_.passed(turn_at);
         uint64_t nice_rate = turned ? rate : std::max(rate, rate != ring_rate ? ring_rate : turn_from);
         uint32_t nice_mark = refill_mark(nice_rate);
-        if (slow_ok && nice == 10 && (!nice_mark || ring_.used_bytes() <= cap - nice_mark)) {
-            set_nice(-5);
-            uint32_t left = uint32_t(uint64_t(std::min(cap, ring_.used_bytes())) * 1000 / nice_rate);
+        uint32_t high = pace.phase == StartPace::Phase::Off ? 0 : start_high(rate);
+        if (!high || !slow_ok)
+            pace.arm(false);
+        uint32_t put_new = ring_put_ - pace.put;
+        uint32_t filled =
+            ring_.passed(pace.at) ? std::min(put_new, ring_put_ - ring_took_.load(std::memory_order_acquire)) : put_new;
+        int64_t low_ns = int64_t(uint64_t(high / 2) * 1000000000ull / rate);
+        StartPace::Step act =
+            pace.step(high, filled, put_new, cap, nice, fd::board::kStartCostPct, low_ns, kSinkCushionNs);
+        if (act.decided) {
+            start_hz_ = f.rate;
+            start_cost_ = pace.audio ? uint32_t(pace.cpu * 10000 / pace.audio) : 0;
+            start_unit_us_ = uint32_t(pace.unit / 1000);
+            start_up_ = pace.phase == StartPace::Phase::Upper;
+            starts_.fetch_add(1, std::memory_order_release);
+        }
+        bool upper = pace.phase == StartPace::Phase::Upper;
+        bool today =
+            !act.nice && !upper && slow_ok && nice == 10 && (!nice_mark || ring_.used_bytes() <= cap - nice_mark);
+        if (act.nice || today)
+            set_nice(today ? -5 : act.nice);
+        if (act.back || today) {
+            uint32_t left = act.back ? uint32_t(uint64_t(filled) * 1000 / rate)
+                                     : uint32_t(uint64_t(std::min(cap, ring_.used_bytes())) * 1000 / nice_rate);
             if (left < catchup_low_ms_.load())
                 catchup_low_ms_ = left;
             catchups_.fetch_add(1, std::memory_order_release);
+        }
+        int64_t now = upper && !stalled && hold_until ? mono_ns() : 0;
+        if (pace.hold(high, filled, now && now < hold_until)) {
+            uint32_t room = cap - high / 2 - (ring_.used_bytes() - std::min(ring_.used_bytes(), filled));
+            int64_t to_low = std::max<int64_t>(int64_t(uint64_t(filled - high / 2) * 1000000000ull / rate), 2000000);
+            ring_.want_room(room);
+            dec_w_.wait(WakeCmd | WakeRoom, std::min(hold_until, now + to_low), 2000,
+                        [&]() { return cmd_ready() || hold_ms_.load() != hold_seen || ring_.has_room(room); });
+            ring_.want_room(0);
+            continue;
         }
         bool batch = batch_on();
         uint32_t need = std::max(batch && turned ? mark : 0u, ring_.room_need(frames * fb));
@@ -1971,15 +2043,19 @@ void Engine::decode_loop()
                 dec_w_.worked();
             } else {
                 refill = false;
-                if (mark)
+                if (pace.full(ring_.passed(pace.at)) && mark)
                     set_nice(10);
                 room_wait(need, rate, batch);
             }
             continue;
         }
+        if (pace.measuring() && pace.from < 0)
+            pace.from = cpu_now();
         int64_t n = dec->read(rec_payload(r), frames);
         if (n == kReadAgain)
             continue;
+        if (n <= 0)
+            pace.from = -1;
         if (n <= 0 && cs && cs->aborted()) {
             reopen_cur = true;
             continue;
@@ -2027,6 +2103,10 @@ void Engine::decode_loop()
         r->gain_q = mixed ? kXfadeGain : gain_q;
         r->start_frame = frame;
         put(r);
+        if (pace.measuring())
+            pace.committed(ring_.head() - r->size, ring_put_ - uint32_t(n) * fb, cpu_now() - pace.from,
+                           n * 1000000000 / f.rate);
+        pace.from = -1;
         frame += uint64_t(n);
         fresh = false;
         gap_end = false;

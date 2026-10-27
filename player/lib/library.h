@@ -73,8 +73,12 @@ public:
     ~Library();
     bool start(const ScanOptions& o, Persist* persist, bool scan_now, bool cards = false);
     void stop();
-    void rescan(bool confirm = false);
+    uint32_t rescan(bool confirm = false);
     void rescan_paths(const std::vector<std::string>& paths);
+    uint32_t requested() const;
+    uint32_t scan_done() const;
+    ScanStatus scan_status() const;
+    bool scan_ok() const;
     void hold(bool on);
     void card(const CardReq& r);
     void mounted(const std::string& names, bool canonical = true);
@@ -119,6 +123,8 @@ private:
     ArtistKeys done_;
     bool done_ready_ = false;
     void want(bool confirm);
+    uint32_t ask();
+    void close_asks(ScanStatus s, bool ok);
     static bool mark_id(const std::string& path, std::string& id);
     static bool lent_mark(const std::string& mark, std::string& id);
     static void drop_mark(const std::string& mark, const std::string& seen);
@@ -130,7 +136,9 @@ private:
     std::string names_;
     bool canonical_ = true;
     std::vector<CardId> formatted_;
-    uint32_t card_gen_ = 0, lists_gen_ = 0;
+    uint32_t card_gen_ = 0, lists_gen_ = 0, asked_ = 0, answered_ = 0;
+    ScanStatus answer_ = ScanStatus::Done;
+    bool answer_ok_ = true;
     CardView ready_card_;
     MountSeq mseq_;
     CardStore store_;

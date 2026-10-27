@@ -27,11 +27,11 @@ constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
 
 int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
 
+}
+
 std::string count_label(uint32_t n, const char* one, const char* many)
 {
     return std::to_string(n) + " " + (n == 1 ? one : many);
-}
-
 }
 
 std::string fit_path(const std::string& path, int max64, const std::string& dots,

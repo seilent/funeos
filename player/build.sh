@@ -675,6 +675,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     queuesheet:500:0 queuesheet:500:1 t8:150:4 t9:250:4 t9:700:4 vol:300 vol:3000 vol:300:home usbdialog:150
     usbdialog:500 storage:500 storage:500:leave storage:500:poweroff storage:500:working storage:500:working:card
     mount:500:wait mount:500:repair mount:500:scannew mount:500:checkcard mount:500:scannew+vol mount:500:scannew:99999
+    rescan:500 rescan:500:1 rescan:500:99999 rescan:500+vol rescan:500:end rescan:500:fail rescan:500:nocard settings:500:scanning
     mount:64:bootknown mount:500:bootknown mount:600:bootapply mount:64:bootnew
     poweroff:500 poweroff:500:update poweroff:500:battery poweroff:500:wait poweroff:500:abandon
     note:500:0 note:500:1 note:500:2 note:500:3
@@ -874,6 +875,7 @@ large_list=()
     queuesheet:500:3 sheet:500:artist sheet:500:album sheet:500:songs sheet:500:playlists sheet:500:qplong t13:400
     usbdialog:500 storage:500 storage:500:leave storage:500:poweroff storage:500:working storage:500:working:card
     mount:500:wait mount:500:repair mount:500:scannew mount:500:checkcard mount:500:scannew+vol mount:500:scannew:99999
+    rescan:500 rescan:500:1 rescan:500:99999 rescan:500+vol rescan:500:end rescan:500:fail rescan:500:nocard settings:500:scanning
     poweroff:500 poweroff:500:update poweroff:500:battery poweroff:500:wait poweroff:500:abandon
     toast:2000 vol:3000 settings:500 settings:500:8
     settings:500:bottom settings:500:edit settings:1200:pivot:1 settings:500:focus:eareq eq:500:correction eq:500:headroom bteq:500:stage bteq:500:headphones:correction settings:1200:pivot:2 settings:1200:pivot:3 settings:1200:pivot:4

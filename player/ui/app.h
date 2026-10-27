@@ -56,9 +56,20 @@
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream };
+enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream, Rescan };
 enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown, Guard, Adjust };
 enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard, Mounting };
+
+struct BandStep {
+    std::string text;
+    bool count = false;
+};
+
+struct BusyBand {
+    BandStep step;
+    int fill = -2;
+    int64_t next = 0, t0 = -1, text_at = 0;
+};
 
 const char* phase_name(Phase p);
 
@@ -259,7 +270,8 @@ public:
     void set_card_gen(std::function<uint32_t()> f) { card_gen_ = std::move(f); }
     void set_mount_seq(std::function<MountSeq()> f) { mount_seq_ = std::move(f); }
     bool mount_shown() const { return storage_ && storage_form_ == StoreForm::Mounting; }
-    const std::string& mount_text() const { return mount_step_drawn_; }
+    const std::string& mount_text() const { return mount_band_.step.text; }
+    uint32_t rescan_number() const { return rescan_n_; }
     bool frame_held(int64_t now);
     const std::string& card_dir() const { return card_dir_; }
     void art_ready()
@@ -346,7 +358,15 @@ public:
     const NavBar::Look& nav_look() const { return nav_drawn_; }
     unsigned nav_set() const;
     void go_home(int64_t now);
-    void set_scan(bool scanning, int found) { hub_.set_scan(scanning, found); }
+    void set_scan(bool scanning, int found, uint32_t requested = 0, uint32_t done = 0,
+                  ScanStatus status = ScanStatus::Done, bool ok = true)
+    {
+        hub_.set_scan(scanning, found);
+        scan_req_ = std::max(scan_req_, requested);
+        scan_done_ = done;
+        scan_status_ = status;
+        scan_good_ = ok;
+    }
     void set_sys(SysLink* s) { sys_ = s; }
     void set_prefs(PrefStore* p);
     const Prefs& prefs() const { return prefs_ ? prefs_->get() : local_prefs_; }
@@ -367,7 +387,7 @@ public:
         wall_ = std::move(wall);
         set_clock_ = std::move(set);
     }
-    void set_rescan(std::function<void()> f) { rescan_ = std::move(f); }
+    void set_rescan(std::function<uint32_t()> f) { rescan_ = std::move(f); }
     void set_persist(Persist* p) { persist_ = p; }
     void sys_event(const SysEvent& e, int64_t now);
     bool storage_shown() const { return storage_; }
@@ -588,13 +608,23 @@ private:
     void render_form(Canvas& c, const char* header, const char* line);
     void render_storage(Canvas& c, bool hide_focus);
     std::string mount_line() const;
-    std::string mount_step() const;
+    BandStep mount_step() const;
     int mount_fill() const;
     Rect mount_bar() const;
     Rect mount_text_box() const;
+    void draw_band(BusyBand& b, Canvas& c, int64_t now, int fill, const BandStep& s);
+    bool band_due(const BusyBand& b, int64_t now, int fill, const BandStep& s) const;
+    static bool band_text_due(const BusyBand& b, int64_t now, const BandStep& s);
     void draw_mount_band(Canvas& c, int64_t now);
     bool mount_due(int64_t now) const;
-    bool mount_text_due(int64_t now) const;
+    uint32_t ask_rescan();
+    void open_rescan(int64_t now);
+    void rescan_tick(int64_t now);
+    BandStep rescan_step() const { return {count_label((uint32_t)hub_.found(), "song", "songs"), true}; }
+    void render_rescan(Canvas& c, int64_t now, fx fly);
+    Rect update_rescan(Canvas& c, int64_t now);
+    bool rescan_due(int64_t now) const { return band_due(rescan_band_, now, -1, rescan_step()); }
+    void rescan_event(const Event& e, int64_t now);
     void card_run_tick();
     bool run_waits() const { return sys_ && sys_->card_run(); }
     bool library_due(int64_t now) const;
@@ -1074,9 +1104,7 @@ private:
     uint32_t run_id_ = 0, run_gen_ = 0, run_want_ = 0;
     int run_sent_ = -1;
     bool run_count_ = false;
-    std::string mount_step_drawn_;
-    int mount_fill_drawn_ = -2;
-    int64_t mount_next_ = 0, mount_t0_ = -1, mount_text_at_ = 0;
+    BusyBand mount_band_;
     EqProfileI eq_sent_p_[kEqOutputs], eq_sent_c_[kEqOutputs];
     Saver saver_;
     int64_t last_input_ = 0;
@@ -1215,7 +1243,13 @@ private:
     bool restart_ = false;
     std::function<int64_t()> wall_;
     std::function<bool(int64_t)> set_clock_;
-    std::function<void()> rescan_;
+    std::function<uint32_t()> rescan_;
+    uint32_t scan_req_ = 0, scan_done_ = 0, rescan_n_ = 0;
+    ScanStatus scan_status_ = ScanStatus::Done;
+    bool scan_good_ = true, rescan_touch_ = false, rescan_drawn_ = false;
+    fx rescan_x_ = 0, rescan_y_ = 0;
+    BusyBand rescan_band_;
+    Chrome rescan_chrome_;
     Persist* persist_ = nullptr;
     uint32_t delete_track_ = kNone;
     std::vector<std::pair<uint64_t, std::string>> deletes_;

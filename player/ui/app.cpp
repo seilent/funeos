@@ -200,6 +200,7 @@ void App::start(int64_t now)
     bt_page_.set_model(bt_, bt_present_, bt_lost_, now);
     usb_dac_page_.start();
     pair_page_.start();
+    rescan_chrome_.measure(fonts_, "library", {});
     wifi_page_.start();
     stream_page_.start();
     pair_page_.set_model(bt_, bt_send_ != nullptr, bt_lost_, now);
@@ -1277,6 +1278,8 @@ const char* App::page_name() const
         return "usbdac";
     case PageId::Stream:
         return "stream";
+    case PageId::Rescan:
+        return "rescan";
     }
     return "?";
 }
@@ -1330,6 +1333,9 @@ void App::render_page(PageId id, Canvas& c, int64_t now, fx fly, bool hide_focus
     case PageId::Stream:
         stream_page_.render(c, now, fly, hide_focus);
         break;
+    case PageId::Rescan:
+        render_rescan(c, now, fly);
+        break;
     }
 }
 
@@ -1380,6 +1386,8 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
     case PageId::Stream:
         stream_page_.step(now);
         return stream_page_.update(c, now);
+    case PageId::Rescan:
+        return update_rescan(c, now);
     }
     return {};
 }
@@ -1418,6 +1426,8 @@ bool App::page_animating(PageId id, int64_t now) const
         return wifi_page_.animating(now);
     case PageId::Stream:
         return stream_page_.animating(now);
+    case PageId::Rescan:
+        return rescan_due(now);
     }
     return false;
 }
@@ -1456,6 +1466,8 @@ bool App::page_idle(PageId id, int64_t now) const
         return wifi_page_.idle(now);
     case PageId::Stream:
         return stream_page_.idle(now);
+    case PageId::Rescan:
+        return !rescan_touch_;
     }
     return true;
 }
@@ -2740,7 +2752,8 @@ const Playlist* App::shown_list(const std::string& source) const
 bool App::saver_armed() const
 {
     return player_ && (player_->playing() || phone_.active) && prefs().saver_s > 0 && !off_ && !po_ && over_ == Over::None && page_settled() &&
-           !storage_ && !saver_.visible(now_) && !kbd_.active() && !lyrics_hold();
+           !storage_ && !saver_.visible(now_) && !kbd_.active() && !lyrics_hold() &&
+           !(phase_ == Phase::Page && top() == PageId::Rescan);
 }
 
 void App::saver_text()
@@ -3436,8 +3449,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         restart_ = true;
         return;
     case SettingsPage::Act::Rescan:
-        if (rescan_)
-            rescan_();
+        open_rescan(now);
         return;
     case SettingsPage::Act::UsbStorage:
         if (sys_)
@@ -4217,14 +4229,14 @@ std::string App::mount_line() const
     return sys_ && sys_->card_run_record().trigger == RunTrigger::CheckCard ? "checking sd card" : "mounting sd card";
 }
 
-std::string App::mount_step() const
+BandStep App::mount_step() const
 {
     SdRun r = sys_ ? sys_->card_run_record() : SdRun{};
     if (r.step == RunStep::Repair)
-        return r.known ? "checking " + std::to_string(r.k) + " of " + std::to_string(r.n) : "checking";
+        return {r.known ? "checking " + std::to_string(r.k) + " of " + std::to_string(r.n) : "checking"};
     if (r.step == RunStep::Scanning || (run_count_ && r.id == run_id_ && r.step == RunStep::Index))
-        return std::to_string(hub_.found()) + " songs";
-    return "mounting";
+        return {count_label((uint32_t)hub_.found(), "song", "songs"), true};
+    return {"mounting"};
 }
 
 int App::mount_fill() const
@@ -4250,53 +4262,152 @@ Rect App::mount_text_box() const
     return {0, base - fonts_.ascent(ts.px), kPortraitW, base + fonts_.descent(ts.px) + 1};
 }
 
-void App::draw_mount_band(Canvas& c, int64_t now)
+void App::draw_band(BusyBand& b, Canvas& c, int64_t now, int fill, const BandStep& s)
 {
     Rect bar = mount_bar(), box = mount_text_box();
     for (const Rect& r : {bar, box})
         busy_surface(c, r, accent());
     c.set_clip(bar);
-    int fill = mount_fill();
     if (fill >= 0) {
         c.blend(bar, kWhite, alpha256(tok::alpha_low));
         c.blend({bar.x0, bar.y0, bar.x0 + fill, bar.y1}, accent(), 256);
-        mount_next_ = now + ms(tok::motion_progress);
+        b.next = now + ms(tok::motion_progress);
     } else {
-        if (mount_t0_ < 0)
-            mount_t0_ = now;
-        busy_dots(c, bar, accent(), now - mount_t0_);
-        mount_next_ = now + kBusyFrameMs;
+        if (b.t0 < 0)
+            b.t0 = now;
+        busy_dots(c, bar, accent(), now - b.t0);
+        b.next = now + kBusyFrameMs;
     }
-    mount_fill_drawn_ = fill;
-    if (mount_text_due(now)) {
-        mount_step_drawn_ = mount_step();
-        mount_text_at_ = now + ms(tok::motion_progress);
+    b.fill = fill;
+    if (band_text_due(b, now, s)) {
+        b.step = s;
+        b.text_at = now + ms(tok::motion_progress);
     }
     c.set_clip(box);
-    fonts_.draw(c, role::listCount.style(), mount_step_drawn_.c_str(), to64(tok::hubEdge),
+    fonts_.draw(c, role::listCount.style(), b.step.text.c_str(), to64(tok::hubEdge),
                 px(tok::contentTop + tok::npTimeDrop), kWhite, alpha256(role::listCount.alpha));
     c.set_clip(kScreen);
 }
 
-bool App::mount_due(int64_t now) const
+bool App::band_due(const BusyBand& b, int64_t now, int fill, const BandStep& s) const
 {
-    if (!mount_shown())
-        return false;
-    if (mount_text_due(now))
+    if (band_text_due(b, now, s))
         return true;
-    int fill = mount_fill();
-    if (fill >= 0 && fill == mount_fill_drawn_)
+    if (fill >= 0 && fill == b.fill)
         return false;
-    return now >= mount_next_ || (fill >= 0) != (mount_fill_drawn_ >= 0);
+    return now >= b.next || (fill >= 0) != (b.fill >= 0);
 }
 
-bool App::mount_text_due(int64_t now) const
+bool App::band_text_due(const BusyBand& b, int64_t now, const BandStep& s)
 {
-    std::string s = mount_step();
-    if (s == mount_step_drawn_)
+    if (s.text == b.step.text)
         return false;
-    auto count = [](const std::string& t) { return t.size() > 6 && t.compare(t.size() - 6, 6, " songs") == 0; };
-    return !(count(s) && count(mount_step_drawn_)) || now >= mount_text_at_;
+    return !(s.count && b.step.count) || now >= b.text_at;
+}
+
+void App::draw_mount_band(Canvas& c, int64_t now) { draw_band(mount_band_, c, now, mount_fill(), mount_step()); }
+
+bool App::mount_due(int64_t now) const { return mount_shown() && band_due(mount_band_, now, mount_fill(), mount_step()); }
+
+uint32_t App::ask_rescan()
+{
+    if (!rescan_)
+        return 0;
+    uint32_t n = rescan_();
+    scan_req_ = std::max(scan_req_, n);
+    return n;
+}
+
+void App::open_rescan(int64_t now)
+{
+    if (!card_mounted()) {
+        show_note(sys_->card_out() ? SdNote::CardOut : SdNote::CardError, now);
+        return;
+    }
+    uint32_t n = scan_done_ >= scan_req_ ? ask_rescan() : scan_req_;
+    if (!n)
+        return;
+    rescan_n_ = n;
+    rescan_band_ = BusyBand{};
+    rescan_drawn_ = false;
+    push_page(PageId::Rescan, now);
+}
+
+void App::rescan_tick(int64_t now)
+{
+    if (!rescan_n_ || scan_done_ < rescan_n_)
+        return;
+    if (phase_ != Phase::Page && phase_ != Phase::Np && phase_ != Phase::Home)
+        return;
+    bool pop = phase_ == Phase::Page && top() == PageId::Rescan && over_ == Over::None && !storage_ && !off_;
+    if (pop && !rescan_drawn_)
+        return;
+    rescan_n_ = 0;
+    bool failed = !scan_good_ && scan_status_ != ScanStatus::CardOut;
+    if (in_stack(PageId::Rescan)) {
+        if (pop) {
+            pop_page(now);
+        } else {
+            bool shown = top() == PageId::Rescan;
+            stack_.erase(std::remove(stack_.begin(), stack_.end(), PageId::Rescan), stack_.end());
+            if (shown) {
+                settings_.set_info(settings_info(), now);
+                full_redraw();
+                if (over_ != Over::None) {
+                    snapshot_page(now, over_ == Over::Dialog || over_ == Over::Guard);
+                    over_dirty_ = true;
+                }
+            }
+        }
+    }
+    if (failed)
+        toast_.show(now, "scan failed", "");
+}
+
+void App::render_rescan(Canvas& c, int64_t now, fx fly)
+{
+    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
+    c.set_clip(band);
+    c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    rescan_chrome_.draw(c, fonts_, fly, now);
+    c.set_clip(kScreen);
+    if (fly)
+        return;
+    fonts_.draw(c, role::listCount.style(), "scanning", to64(tok::hubEdge), px(tok::queueCountBaseline), kWhite,
+                alpha256(role::listCount.alpha));
+    draw_band(rescan_band_, c, now, -1, rescan_step());
+    if (phase_ == Phase::Page)
+        rescan_drawn_ = true;
+}
+
+Rect App::update_rescan(Canvas& c, int64_t now)
+{
+    if (!rescan_due(now))
+        return {};
+    draw_band(rescan_band_, c, now, -1, rescan_step());
+    return mount_bar().unite(mount_text_box());
+}
+
+void App::rescan_event(const Event& e, int64_t now)
+{
+    switch (e.kind) {
+    case Ev::TouchDown:
+        rescan_touch_ = true;
+        rescan_x_ = e.x;
+        rescan_y_ = e.y;
+        break;
+    case Ev::TouchMove:
+        if (rescan_touch_ && !touch_tap(rescan_x_, rescan_y_, e.x, e.y))
+            rescan_touch_ = false;
+        break;
+    case Ev::TouchUp:
+        if (rescan_touch_ && touch_tap(rescan_x_, rescan_y_, e.x, e.y) && rescan_chrome_.header_hit(rescan_x_, rescan_y_))
+            user_back(now);
+        rescan_touch_ = false;
+        break;
+    default:
+        break;
+    }
 }
 
 bool App::card_queue_ok() const { return player_ && player_->card_ready() && !(sys_ && sys_->card_run()); }
@@ -4830,6 +4941,7 @@ bool App::pressed_item() const
         return stream_page_.pressed_item();
     case PageId::Np:
     case PageId::CompanionPair:
+    case PageId::Rescan:
         return false;
     }
     return false;
@@ -4861,6 +4973,7 @@ void App::take_touch()
     pair_page_.cancel_touch();
     wifi_page_.cancel_touch();
     stream_page_.cancel_touch();
+    rescan_touch_ = false;
     np_.cancel_touch();
     kbd_.cancel_touch();
     home_press_.drop();
@@ -7302,6 +7415,10 @@ void App::handle(Event e, int64_t now)
         detail_act(stream_page_, stream_page_.event(e, now), now);
         return;
     }
+    if (phase_ == Phase::Page && top() == PageId::Rescan) {
+        rescan_event(e, now);
+        return;
+    }
     if (phase_ == Phase::Page && top() == PageId::Bt) {
         int was = bt_page_.pivot();
         BtPage::Act a = bt_page_.event(e, now);
@@ -7741,9 +7858,9 @@ void App::tick(int64_t now)
     delete_tick(now);
     if (rescan_at_ >= 0 && now >= rescan_at_) {
         rescan_at_ = -1;
-        if (rescan_)
-            rescan_();
+        ask_rescan();
     }
+    rescan_tick(now);
     if (lyr_save_at_ >= 0 && now >= lyr_save_at_) {
         lyr_save_at_ = -1;
         if (marks_)
@@ -7986,7 +8103,9 @@ int64_t App::wake_at() const
     if (off_)
         return w;
     if (mount_shown() && over_ == Over::None)
-        take(std::max(mount_next_, now_ + 1));
+        take(std::max(mount_band_.next, now_ + 1));
+    if (phase_ == Phase::Page && top() == PageId::Rescan && over_ == Over::None && !storage_)
+        take(std::max(rescan_band_.next, now_ + 1));
     take(home_press_.due(now_));
     take(home_items_.due(now_));
     take(qp_.press_due(now_));
@@ -8402,6 +8521,8 @@ bool App::back_box(fx x, fx y) const
                !(bt_page_.pivot() == BtPage::Eq && bt_page_.eq_pane().editing());
     case PageId::UsbDac:
         return !exit_gated(PageId::UsbDac) && !(usb_dac_page_.pivot() == UsbDacPage::Eq && usb_dac_page_.eq_pane().editing());
+    case PageId::Rescan:
+        return false;
     default:
         return true;
     }
@@ -8611,8 +8732,9 @@ void App::wake(int64_t now)
         bt_post(BtCommand::PhoneWake);
     bt_want(false);
     np_.sync(now);
-    if (mount_t0_ >= 0)
-        mount_t0_ += now - off_at_;
+    for (BusyBand* b : {&mount_band_, &rescan_band_})
+        if (b->t0 >= 0)
+            b->t0 += now - off_at_;
     full_redraw();
     if (over_ != Over::None)
         over_dirty_ = true;
@@ -9440,13 +9562,13 @@ void App::frame(int64_t now, Presenter& p)
         saver_.land();
         storage_ = wanted;
         storage_form_ = storage_form();
-        mount_t0_ = -1;
+        mount_band_.t0 = -1;
         storage_down_ = false;
         cancel_touch();
         full_redraw();
     } else if (storage_ && storage_form() != storage_form_) {
         storage_form_ = storage_form();
-        mount_t0_ = -1;
+        mount_band_.t0 = -1;
         storage_down_ = false;
         cancel_touch();
         full_redraw();

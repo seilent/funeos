@@ -155,7 +155,8 @@ LinkResult App::link_action(const LinkCommand& c, int64_t now)
     case a::rescan:
         if (!rescan_)
             return LinkResult{proto::err::busy};
-        rescan_();
+        if (uint32_t n = ask_rescan(); rescan_n_ && n > rescan_n_)
+            rescan_n_ = n;
         return LinkResult{};
     case a::shuffleLibrary:
         if (receiver_hold())

@@ -49,6 +49,7 @@ public:
     }
 };
 
+std::string count_label(uint32_t n, const char* one, const char* many);
 std::string fit_path(const std::string& path, int max64, const std::string& dots,
                      const std::function<int(const std::string&)>& width64);
 

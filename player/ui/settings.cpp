@@ -1381,7 +1381,7 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
     if (r.key == Key::EarEq)
         return Act::EarEq;
     if (r.key == Key::Rescan)
-        return info_.scanning ? Act::None : Act::Rescan;
+        return Act::Rescan;
     if (r.key == Key::UsbStorage)
         return Act::UsbStorage;
     if (r.key == Key::ExportSettings)

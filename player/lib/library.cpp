@@ -62,6 +62,7 @@ bool Library::start(const ScanOptions& o, Persist* persist, bool scan_now, bool 
     if (efd_ < 0)
         return false;
     want_ = confirm_ = scan_now;
+    asked_ = scan_now ? 1 : 0;
     th_ = std::thread([this] { run(); });
     pthread_setname_np(th_.native_handle(), "fd-library");
     return true;
@@ -125,15 +126,59 @@ void Library::want(bool confirm)
     want_ = true;
 }
 
-void Library::rescan(bool confirm)
+uint32_t Library::ask()
 {
+    uint32_t n = ++asked_;
+    if (!scan_ok_ && !req_.present)
+        close_asks(ScanStatus::CardOut, false);
+    return n;
+}
+
+void Library::close_asks(ScanStatus s, bool ok)
+{
+    if (answered_ >= asked_)
+        return;
+    answered_ = asked_;
+    answer_ = s;
+    answer_ok_ = ok;
+}
+
+uint32_t Library::rescan(bool confirm)
+{
+    uint32_t n;
     {
         std::lock_guard<std::mutex> l(mu_);
         want(confirm);
         full_ = true;
         touched_.clear();
+        n = ask();
     }
     cv_.notify_all();
+    return n;
+}
+
+uint32_t Library::requested() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return asked_;
+}
+
+uint32_t Library::scan_done() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return answered_;
+}
+
+ScanStatus Library::scan_status() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return answer_;
+}
+
+bool Library::scan_ok() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return answer_ok_;
 }
 
 void Library::rescan_paths(const std::vector<std::string>& paths)
@@ -157,6 +202,7 @@ void Library::rescan_paths(const std::vector<std::string>& paths)
             }
         }
         want(false);
+        ask();
     }
     cv_.notify_all();
 }
@@ -191,6 +237,7 @@ void Library::card(const CardReq& r)
             mseq_.done = mseq_.want;
         mount_want_ = false;
         scan_ok_ = false;
+        close_asks(ScanStatus::CardOut, false);
         confirm_ = true;
         touched_.clear();
         full_ = false;
@@ -422,7 +469,7 @@ void Library::run()
         std::string names;
         bool canonical = true;
         std::vector<CardId> fmt;
-        uint32_t gen, want = 0;
+        uint32_t gen, want = 0, asked = 0;
         bool lent = false;
         std::string mark0;
         {
@@ -450,6 +497,7 @@ void Library::run()
                 touching_ = true;
             } else {
                 job = Job::Scan;
+                asked = asked_;
                 want_ = false;
                 cancel_ = false;
                 scanning_ = true;
@@ -551,6 +599,11 @@ void Library::run()
             if (mseq_.scan_open && gen == mseq_.gen && !again) {
                 mseq_.scan_open = false;
                 mseq_.scan_end = st.status;
+            }
+            if (!again && asked > answered_) {
+                answered_ = asked;
+                answer_ = st.status;
+                answer_ok_ = st.status == ScanStatus::Done && st.error.empty();
             }
             if (again) {
                 this->want(so.confirm);

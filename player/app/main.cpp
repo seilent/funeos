@@ -1654,6 +1654,35 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             key(1000, Ev::PowerHold);
             end = 1000 + ms;
         }
+    } else if (kind == "rescan") {
+        app.set_sys(&shot_sys);
+        app.set_rescan([] { return 1u; });
+        std::string how = f.size() > 2 ? f[2] : "";
+        bool vol = f[1].size() > 4 && f[1].compare(f[1].size() - 4, 4, "+vol") == 0;
+        int found = !how.empty() && isdigit((unsigned char)how[0]) ? num(2, 1234) : 1234;
+        int at = knob(1000, 4) + 120;
+        key(at, Ev::KnobSelect);
+        at += 1800;
+        acts.push_back({at, [&app, &shot_sys, how, found](int t) {
+                            shot_sys.out = how == "nocard";
+                            if (!shot_sys.out)
+                                app.set_scan(true, found, 1, 0);
+                            app.settings_page().focus_on(SettingsPage::Key::Rescan, t);
+                        }});
+        key(at + 100, Ev::KnobSelect);
+        at += 1300;
+        if (how == "end" || how == "fail") {
+            acts.push_back({at, [&app, how, found](int) {
+                                bool fail = how == "fail";
+                                app.set_scan(false, found, 1, 1, fail ? ScanStatus::Failed : ScanStatus::Done, !fail);
+                            }});
+            at += 1300;
+        }
+        end = at + num(1, 500);
+        if (vol) {
+            key(end, Ev::VolUp);
+            end += 400;
+        }
     } else if (kind == "settings") {
         int at = knob(1000, 4) + 120;
         key(at, Ev::KnobSelect);
@@ -2007,6 +2036,12 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             shot_prefs.set(pr, 0);
             app.set_prefs(&shot_prefs);
             acts.push_back({at, [&app](int t) { app.settings_page().focus_on(K::Scrobble, t); }});
+        } else if (how == "scanning") {
+            acts.push_back({at, [&app](int t) {
+                                app.set_scan(true, 1234);
+                                app.settings_page().focus_on(K::Rescan, t);
+                            }});
+            at += 600;
         } else if (how == "bottom") {
             at = knob(at, 30);
         } else if (how == "pivot") {
@@ -4748,7 +4783,7 @@ int main(int argc, char** argv)
     std::string stream_flag = dev_dir + "/tidal";
     int64_t stream_flag_at = start_ms + 5000;
     app.set_stream(access(stream_flag.c_str(), F_OK) == 0, start_ms);
-    app.set_rescan([&library] { library.rescan(); });
+    app.set_rescan([&library] { return library.rescan(); });
     if (sys) {
         app.set_card_gen([&library] { return library.card_gen(); });
         app.set_mount_seq([&library] { return library.mount_seq(); });
@@ -5190,7 +5225,8 @@ int main(int argc, char** argv)
                          script[next_step].at, stats_label(app, nms).c_str());
             next_step++;
         }
-        app.set_scan(library.scanning(), library.found());
+        app.set_scan(library.scanning(), library.found(), library.requested(), library.scan_done(), library.scan_status(),
+                     library.scan_ok());
         if (sys) {
             player.set_card_ready(sys->sd_state() == SdState::Mounted);
             card_up = sys->sd_state() == SdState::Mounted;

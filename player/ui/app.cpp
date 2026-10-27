@@ -1530,7 +1530,7 @@ bool App::page_animating(PageId id, int64_t now) const
     case PageId::Queue:
         return queue_.animating(now);
     case PageId::Settings:
-        return settings_.animating(now);
+        return settings_.stale(now);
     case PageId::Playlists:
         return playlists_.animating(now);
     case PageId::History:
@@ -1538,9 +1538,9 @@ bool App::page_animating(PageId id, int64_t now) const
     case PageId::Eq:
         return eq_.animating(now);
     case PageId::Bt:
-        return bt_page_.animating(now);
+        return bt_page_.stale(now);
     case PageId::UsbDac:
-        return usb_dac_page_.animating(now);
+        return usb_dac_page_.stale(now);
     case PageId::List:
         return list_page_.animating(now);
     case PageId::CompanionPair:

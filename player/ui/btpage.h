@@ -51,6 +51,7 @@ public:
     Rect update(Canvas& c, int64_t now);
     bool step(int64_t now);
     bool animating(int64_t now) const;
+    bool stale(int64_t now) const { return animating(now) || animating(drawn_at_); }
     bool idle(int64_t now) const;
     int64_t wake_at(int64_t now) const;
     bool pressed_item() const;

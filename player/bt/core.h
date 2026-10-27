@@ -213,6 +213,7 @@ public:
     static int num_to_v(int num);
     static int bluealsa_v(int pct);
     static int initial_pct(int v);
+    static int initial_arg(const std::string& s);
 
 private:
     struct Switch {
@@ -406,7 +407,7 @@ private:
     std::deque<BtEvent> ev_;
     std::deque<int64_t> restarts_;
     BtRow row_ = BtRow::Init;
-    int fails_ = 0;
+    int fails_ = 0, daemon_pct_ = -1;
     bool suspended_ = false, ldac_sink_ = false, report_ready_ = false;
     int64_t redo_at_ = -1, adapter_deadline_ = -1, poll_at_ = -1;
     Run run_;

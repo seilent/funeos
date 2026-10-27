@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <random>
 #include <unistd.h>
@@ -521,6 +522,7 @@ void BtCore::go_none(int64_t now)
         fail(BtRow::Bluealsad, now);
         return;
     }
+    daemon_pct_ = -1;
     none_ = true;
     bals_window_ = false;
     ready_ = true;
@@ -879,10 +881,11 @@ std::vector<std::string> BtCore::role_args(BtRole r) const
         a.insert(a.end(),
                  {"source", "-c", "aptx", "-c", "aptx-hd", "-c", "ldac", "--a2dp-force-audio-cd", "--ldac-abr"});
     }
-    int rx = board::kVolumeCurve ? num_to_v(m_.number) : to_v(m_.volume, m_.volume_cap);
-    int pct = r == BtRole::Receiver ? initial_pct(rx) : (to_v(m_.volume) * 100 + 63) / 127;
+    int v = r != BtRole::Receiver ? to_v(m_.volume)
+            : board::kVolumeCurve ? num_to_v(m_.number)
+                                  : to_v(m_.volume, m_.volume_cap);
     a.push_back("--io-rt-priority=9");
-    a.push_back("--initial-volume=" + std::to_string(pct));
+    a.push_back("--initial-volume=" + std::to_string(initial_pct(v)));
     return a;
 }
 
@@ -1685,6 +1688,7 @@ void BtCore::role_setup(int64_t now)
     if (!wanted(now))
         return;
     if (same) {
+        daemon_pct_ = initial_arg(out);
         ready_ = true;
         m_.up = true;
         fails_ = 0;
@@ -1735,7 +1739,9 @@ void BtCore::begin_switch(BtRole r, const std::string& target, bool boot, int64_
     dirty_ = true;
     if (!m_.adapter.empty())
         sw_.get = call(kBluez, m_.adapter, kProps, "Get", {BtArg::str("org.bluez.Adapter1"), BtArg::str("UUIDs")});
-    int rc = port_.run(bals ? window_args() : role_args(r), nullptr);
+    std::vector<std::string> args = bals ? window_args() : role_args(r);
+    int rc = port_.run(args, nullptr);
+    daemon_pct_ = rc == 0 ? initial_arg(args.back()) : -1;
     if (!wanted(now))
         return;
     if (rc != 0) {
@@ -2915,20 +2921,32 @@ int BtCore::initial_pct(int v)
     return pct;
 }
 
+int BtCore::initial_arg(const std::string& s)
+{
+    size_t at = s.find("--initial-volume=");
+    return at == std::string::npos ? -1 : std::atoi(s.c_str() + at + 17);
+}
+
 bool BtCore::initial_echo(const BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
 {
-    if (c.transport != "A2DP-sink" || v.empty())
+    if (daemon_pct_ < 0 || (c.transport != "A2DP-sink" && c.transport != "A2DP-source") || v.empty())
         return false;
-    int want = bluealsa_v(initial_pct(pcm_v(c, pcm_level(c))));
+    int want = bluealsa_v(daemon_pct_);
     for (uint8_t b : v)
         if (b != want)
             return false;
     Write& w = writes_[c.path];
     w.last = v;
     w.written = want;
-    w.at = now;
     w.settle = true;
     w.picked = false;
+    if (want == pcm_v(c, pcm_level(c)) || (c.transport == "A2DP-sink" && sink_gated())) {
+        w.at = now;
+        return true;
+    }
+    w.pending = pcm_level(c);
+    w.retry = false;
+    write_volume(now);
     return true;
 }
 

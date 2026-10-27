@@ -830,6 +830,7 @@ void Hub::set_pivot(int p)
     if (p == pivot_)
         return;
     motion_.end();
+    tiles_.leave(&panes_[pivot_]);
     pivot_ = p;
     chrome_.set_active(p);
     dirty_ = true;
@@ -871,7 +872,7 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
                       alpha256(letter_role().alpha), t, z);
             continue;
         }
-        const Image* img = cell.album != kNone ? tiles_.get(cell.album, tile) : nullptr;
+        const Image* img = cell.album != kNone ? tiles_.get_list(cell.album, tile, &pane, now) : nullptr;
         draw_art_tile(c, img, t, focused ? px(tok::focus_border) : 0, z);
         Rect cap{x, top + tile, x + tile, top + tile + px(tok::tileCaptionBand)};
         int ta = cell.accent ? 256 : alpha256(focused ? tok::alpha_full : caption_role().alpha);
@@ -971,6 +972,8 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
                                     !hide_focus && r == pane.focus_row(), pane.press_draw(r, 0, now)))
                 retry_ = true;
         }
+        if (grid)
+            tiles_.keep(&pane, set_ == HubSet::Search ? "search albums" : "albums", now, pane.offset(), !pane.moving());
         if (set_ == HubSet::Search && hits_ && !static_cast<const QueryModel*>(pane.model())->hits()) {
             std::string word = std::string("no ") + kPivotNames[pivot_] + " found";
             pos64 top = (pos64)tok::contentTop + pane.pitch() - pane.offset();
@@ -1075,6 +1078,7 @@ void Hub::switch_pivot(int p, int64_t now)
     from_pivot_ = pivot_;
     from_thumb_ = thumb(now);
     int dir = p > pivot_ ? 1 : -1;
+    tiles_.leave(&panes_[pivot_]);
     pivot_ = p;
     fade_.show(now);
     chrome_.switch_to(p, now);

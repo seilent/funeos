@@ -7190,6 +7190,7 @@ int main(int argc, char** argv)
     led.close(0);
     st.panel_end(p.pans());
     st.print(p, rss_kb(), anon_kb());
+    tiles.log_panes();
     for (const auto& m : multi)
         log_info("funeos: %s: %u frames presented more than once\n", m.first.c_str(), m.second);
     if (!powered_off) {

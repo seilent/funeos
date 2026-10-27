@@ -180,6 +180,11 @@ public:
     void set_pivot(int p);
     void switch_pivot(int p, int64_t now);
     void land();
+    void leave_tiles()
+    {
+        for (ListView& p : panes_)
+            tiles_.leave(&p);
+    }
     void set_scratch(Surface s) { scratch_ = s; }
     bool idle(int64_t now) const override { return DetailPage::idle(now) && !motion_.active(now) && !chrome_.moving(now); }
     bool on_rings() const { return on_rings_; }

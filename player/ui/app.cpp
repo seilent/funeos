@@ -2697,6 +2697,7 @@ void App::push_page(PageId id, int64_t now)
         render_page(top(), c, now, 0, false);
     }
     fonts_.begin_frame(kGlyphCap);
+    leave_tiles(top());
     pending_page_ = id;
     turn_from_ = top();
     popping_ = false;
@@ -2739,6 +2740,7 @@ void App::pop_page(int64_t now)
         render_page(top(), c, now, 0, false);
     }
     fonts_.begin_frame(kGlyphCap);
+    leave_tiles(top());
     popping_ = true;
     device_pop_ = input_depth_ == 0;
     turn_ = Turn::Out80;
@@ -2756,6 +2758,14 @@ void App::page_leave(PageId id, int64_t now)
         pair_page_.close();
     if (id == PageId::SvcLogin)
         svc_login_.leave();
+}
+
+void App::leave_tiles(PageId id)
+{
+    if (id == PageId::Hub || id == PageId::Search)
+        hub_at(id).leave_tiles();
+    else if (id == PageId::Artist)
+        artist_.leave_tiles();
 }
 
 void App::land_pages()
@@ -14703,6 +14713,7 @@ void App::go_home(int64_t now)
             pair_page_.close();
         if (stack_[i] == PageId::SvcLogin)
             svc_login_.leave();
+        leave_tiles(stack_[i]);
     }
     eq_.confirm();
     bt_page_.eq_pane().confirm();

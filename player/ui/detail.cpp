@@ -392,6 +392,7 @@ void ArtistPage::switch_pivot(int p, int64_t now)
     from_pivot_ = pivot_;
     from_thumb_ = thumb(now);
     int dir = p > pivot_ ? 1 : -1;
+    tiles_.leave(&panes_[pivot_]);
     pivot_ = p;
     fade_.show(now);
     chrome_.switch_to(p, now);
@@ -440,6 +441,7 @@ void ArtistPage::set_pivot(int p)
     if (p == pivot_)
         return;
     motion_.end();
+    tiles_.leave(&panes_[pivot_]);
     pivot_ = p;
     chrome_.set_active(p);
     if (pane().model()->count() == 0)
@@ -453,7 +455,7 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
 {
     int side = px(tok::tileL), x = px(tok::hubEdge);
     Rect art{x, top, x + side, top + side};
-    draw_art_tile(c, tiles_.get(album, side), art, 0, tile_zoom(art, press));
+    draw_art_tile(c, tiles_.get_list(album, side, &panes_[0], now), art, 0, tile_zoom(art, press));
     int ring = px(tok::detailRing);
     draw_ring(c, "play", x + side - px(tok::detailRingInset) - ring / 2, top + px(tok::detailRingInset) + ring / 2, ring,
               focused);
@@ -499,6 +501,8 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
                 retry_ = true;
         }
     }
+    if (pivot_ == 0)
+        tiles_.keep(&p, "artist albums", now, p.offset(), !p.moving());
 }
 
 void ArtistPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)

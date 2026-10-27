@@ -102,10 +102,13 @@ bool thumb_decode(const std::vector<uint8_t>& b, const ArtSource& s, int px, Ima
 bool thumb_read(const std::string& root, int px, const ArtSource& s, Image& out);
 uint64_t art_id(const std::string& path, uint32_t off);
 
+enum class ArtPath : uint8_t { Decoded, Card, Page };
+
 struct ArtResult {
     uint64_t id = 0;
     int px = 0;
     bool ok = false, ahead = false, stopped = false, bad = false;
+    ArtPath path = ArtPath::Decoded;
     Image img;
 };
 
@@ -402,7 +405,8 @@ private:
     void stop_ahead_locked();
     void drop_ahead_locked();
     bool stale(int fd, const ArtSource& s) const;
-    bool try_hit(const ArtSource& s, const Job& j, int64_t t0, bool show = true, bool ahead = false);
+    bool try_hit(const ArtSource& s, const Job& j, int64_t t0, bool show = true, bool ahead = false,
+                 ArtPath path = ArtPath::Card);
     bool is_bad(const ArtSource& s) const;
     void mark_bad(const ArtSource& s);
     bool arena_ready();

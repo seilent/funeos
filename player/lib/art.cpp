@@ -10,6 +10,7 @@
 #include <iterator>
 #include <pthread.h>
 #include <sys/eventfd.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <time.h>
@@ -61,6 +62,27 @@ int64_t mono_ns()
 int64_t timing_ns() { return log_info_on() ? mono_ns() : 0; }
 
 double ms(int64_t ns) { return ns / 1e6; }
+
+bool paged(const std::string& path)
+{
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    struct stat st;
+    bool all = false;
+    if (fstat(fd, &st) == 0 && st.st_size > 0) {
+        size_t n = (size_t)st.st_size, page = (size_t)sysconf(_SC_PAGESIZE);
+        void* m = mmap(nullptr, n, PROT_READ, MAP_SHARED, fd, 0);
+        if (m != MAP_FAILED) {
+            std::vector<unsigned char> res((n + page - 1) / page);
+            all = mincore(m, n, res.data()) == 0 &&
+                  std::all_of(res.begin(), res.end(), [](unsigned char c) { return (c & 1) != 0; });
+            munmap(m, n);
+        }
+    }
+    ::close(fd);
+    return all;
+}
 
 bool mounted(const std::string& dir)
 {
@@ -3199,12 +3221,13 @@ void ArtService::recover()
     remove_tmp(root_ + "/tmp");
 }
 
-bool ArtService::try_hit(const ArtSource& s, const Job& j, int64_t t0, bool show, bool ahead)
+bool ArtService::try_hit(const ArtSource& s, const Job& j, int64_t t0, bool show, bool ahead, ArtPath path)
 {
     ArtResult res;
     res.id = j.src.id;
     res.px = j.px;
     res.ahead = ahead;
+    res.path = path;
     if (!thumb_read(root_, j.px, s, res.img))
         return false;
     if (!show)
@@ -3244,6 +3267,11 @@ bool ArtService::stopped(const Job& j)
 void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
 {
     bool timed = log_info_on() && !fill && !ahead;
+    auto probe = [&](const ArtSource& s) {
+        bool page = timed && j.src.thumbs && s.kind != ArtKind::None && paged(thumb_path(root_, j.px, s.id));
+        return page ? ArtPath::Page : ArtPath::Card;
+    };
+    ArtPath own = probe(j.src), other = probe(j.alt);
     auto stamp = [timed] { return timed ? mono_ns() : 0; };
     int64_t t0 = stamp(), a0 = ahead && log_info_on() ? mono_ns() : 0;
     if (a0)
@@ -3273,13 +3301,13 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         return;
     }
     bool thumbs = j.src.thumbs;
-    if (thumbs && try_hit(j.src, j, t0, !fill, ahead)) {
+    if (thumbs && try_hit(j.src, j, t0, !fill, ahead, own)) {
         posted();
         return;
     }
     bool alt = thumbs && same_picture(j.src, j.alt);
     const ArtSource& src = alt ? j.alt : j.src;
-    if (alt && try_hit(src, j, t0, !fill, ahead)) {
+    if (alt && try_hit(src, j, t0, !fill, ahead, other)) {
         posted();
         return;
     }

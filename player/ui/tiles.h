@@ -31,6 +31,10 @@ public:
     void set_library(std::shared_ptr<const Snapshot> s);
     void reload();
     const Image* get(uint32_t album, int px);
+    const Image* get_list(uint32_t album, int px, const void* pane, int64_t now);
+    void keep(const void* pane, const char* name, int64_t now, int64_t offset, bool still);
+    void leave(const void* pane);
+    void log_panes() const;
     const Image* track(uint32_t track, int px);
     bool first(uint32_t track, int px);
     bool take_first() { return std::exchange(first_done_, false); }
@@ -78,11 +82,30 @@ private:
         Image img;
         bool ok = false, ahead = false;
         uint64_t seen = 0;
+        ArtPath path = ArtPath::Decoded;
         std::list<uint64_t>::iterator lru;
     };
-    struct Pend {
+    struct Pending {
         ArtSource src, alt;
         bool ahead = false;
+        int px = 0;
+        const void* pane = nullptr;
+        uint32_t drawn = 0;
+        bool in = true;
+    };
+    struct Cell {
+        int64_t gap = -1, seen = -1, art = -1;
+        bool hit = false;
+        ArtPath path = ArtPath::Decoded;
+    };
+    struct Pane {
+        const char* name = "";
+        std::unordered_map<uint64_t, Cell> cells;
+        std::vector<int64_t> settles;
+        int64_t offset = 0, moved = -1;
+        bool settling = false, still = false, gaps = false;
+        uint32_t frames = 0, cancelled = 0, stale = 0;
+        size_t queue = 0;
     };
     struct TrackArt {
         ArtSource src, alt;
@@ -96,6 +119,8 @@ private:
     void drop(std::unordered_map<uint64_t, Entry>::iterator it);
     uint64_t key(const ArtSource& s, int px) const;
     const Image* fetch(const ArtSource& s, int px, const ArtSource* alt = nullptr, bool* failed = nullptr);
+    void note(const void* pane, uint64_t k, int64_t now);
+    void log_pane(const Pane& p) const;
 
     ArtService* svc_ = nullptr;
     SvcArt* svc_art_ = nullptr;
@@ -108,7 +133,8 @@ private:
     std::unordered_map<uint32_t, ArtSource> sources_;
     std::unordered_map<uint32_t, TrackArt> tracks_;
     std::unordered_map<uint64_t, Entry> map_;
-    std::unordered_map<uint64_t, Pend> pending_;
+    std::unordered_map<uint64_t, Pending> pending_;
+    std::unordered_map<const void*, Pane> panes_;
     std::list<uint64_t> lru_;
     std::vector<uint64_t> pins_, set_;
     size_t bytes_ = 0;
@@ -116,6 +142,7 @@ private:
     uint64_t first_key_ = 0;
     int first_px_ = 0;
     bool asking_ = false, first_done_ = false;
+    uint32_t draw_ = 0;
 };
 
 }

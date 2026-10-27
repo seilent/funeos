@@ -918,6 +918,7 @@ private:
         return sys_ && (sys_->mounted() != format_mounted_ || sys_->card_id() != format_card_);
     }
     void land_pages();
+    void leave_tiles(PageId id);
     bool saver_armed() const;
     void show_saver(int64_t now);
     void hide_saver(int64_t now);

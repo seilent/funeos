@@ -13,6 +13,11 @@
 
 namespace fd {
 
+struct QpView {
+    pos64 pos = 0, limit = 0;
+    int focus = 0;
+};
+
 struct QpTile {
     Kind kind = Kind::Song;
     uint32_t index = kNone;
@@ -38,10 +43,15 @@ public:
     void set_waiting(bool on) { waiting_ = on; }
     bool waiting() const { return waiting_; }
 
-    void render(Canvas& c, int64_t now, bool active, bool hide_focus);
+    void render(Canvas& c, int64_t now, bool active, bool hide_focus)
+    {
+        render_at(c, now, active, hide_focus, scroll_.pos(), true);
+    }
+    void render_at(Canvas& c, int64_t now, bool active, bool hide_focus, pos64 off, bool presses);
     Rect panel() const;
     bool step(int64_t now);
     bool animating(int64_t now) const;
+    bool scrolling() const { return scroll_.moving() || drag_; }
     bool pressed() const { return down_; }
     bool pressed_tile() const { return down_ && !drag_ && down_tile_ >= 0; }
     void cancel()
@@ -74,6 +84,9 @@ public:
     int count() const { return (int)tiles_v_.size(); }
     int section_count(int s) const { return counts_[s]; }
     pos64 offset() const { return scroll_.pos(); }
+    pos64 visible_pos() const;
+    QpView view() const { return {scroll_.pos(), scroll_.limit(), focus_}; }
+    QpView pan_view() const { return {visible_pos(), scroll_.limit(), focus_}; }
     bool tracks(const QpTile& t, std::vector<uint32_t>& out) const;
     void ensure_visible(int64_t now, int ms);
     const std::vector<Pin>& unresolved() const { return unresolved_; }

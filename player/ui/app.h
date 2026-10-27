@@ -291,6 +291,13 @@ public:
     const Sprite& menu_sprite() const { return menu_sprite_; }
     void shot_prebuild(bool on) { prebuild_on_ = on; }
     void shot_menu_changed() { menu_stale_ = pan_stale_ = full_ = true; }
+    Surface shot_qp_layer() { return qp_layer().surface(); }
+    const uint8_t* shot_qp_mask();
+    const MipLevel& shot_qp_level() const { return qp1_; }
+    int shot_qp_renders() const { return qp_renders_; }
+    bool shot_qp_ready(bool active) const { return qp_ready(active); }
+    void shot_apply_prefs(const Prefs& p, int64_t now) { apply_prefs(p, now); }
+    bool shot_peek_stale() const { return peek_stale_; }
     bool bt_scope() const;
     bool receiver_hold() const;
     bool phone_track() const;
@@ -1226,10 +1233,23 @@ private:
     bool level_bands(MipLevel& lv, int& done, const Surface& s, const uint8_t* m, MipBlocks* b0, bool all);
     void qp_level(bool all);
     bool prebuild_due(int64_t now) const;
+    void prebuild(int64_t now);
     void prebuild_menu(int64_t now);
     bool icon_due() const;
     void icon_step();
     bool gpu_menu_short() const;
+    const char* qp_miss(bool active) const;
+    bool qp_art_moved(int64_t now);
+    bool qp_ready(bool active) const { return !qp_miss(active); }
+    int64_t prebuild_at() const;
+    void prebuild_qp(int64_t now, bool active);
+    LayerBuf& qp_layer()
+    {
+        if constexpr (board::kMipPan)
+            return qpl_;
+        else
+            return layer_[0];
+    }
     void pan_finish(int64_t now);
     void sprite_menu(const PanForm& f, Sprite& out);
     void sprite_peek(const Surface& s, const PanForm& f, Sprite& out);
@@ -1381,6 +1401,17 @@ private:
     std::vector<Rec> drawn_;
     Rec bar_drawn_;
     LayerBuf layer_[2];
+    LayerBuf qpl_{board::kMipPan ? kPortraitW : 1, board::kMipPan ? kPortraitH : 1};
+    struct QpBuilt {
+        bool ok = false, active = false;
+        uint32_t gen = 0;
+        QpView view;
+        uint64_t art = 0, rev = 0;
+    } qpb_;
+    uint32_t qp_gen_ = 0;
+    int64_t qp_changed_at_ = 0;
+    int qp_renders_ = 0;
+    bool qp_kept_ = false;
     std::vector<WarpRow> rows_;
     std::vector<SwivelCol> cols_;
     int touch_item_ = -1;

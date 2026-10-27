@@ -207,11 +207,10 @@ void Quickplay::layout()
 
 Rect Quickplay::panel() const { return {0, 0, px(tok::qpW), kPortraitH}; }
 
-void Quickplay::render(Canvas& c, int64_t now, bool active, bool hide_focus)
+void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, pos64 off, bool presses)
 {
     Rect keep = c.clip();
     c.set_clip(Rect{0, 0, kPortraitW, kPortraitH}.intersect(keep));
-    pos64 off = scroll_.pos();
     TextStyle hs = role::quickplayHeader.style();
     int ha = alpha256(role::quickplayHeader.alpha);
     for (int s = 0; s < 3; s++)
@@ -234,7 +233,8 @@ void Quickplay::render(Canvas& c, int64_t now, bool active, bool hide_focus)
                            : t.album != kNone     ? tiles_.get(t.album, side)
                                                   : nullptr;
         Rect r{x, y, x + side, y + side};
-        draw_art_tile(c, img, r, active && !hide_focus && i == focus_ ? b : 0, tile_zoom(r, press_.draw(i, now)));
+        draw_art_tile(c, img, r, active && !hide_focus && i == focus_ ? b : 0,
+                      tile_zoom(r, presses ? press_.draw(i, now) : kOne));
     }
     c.set_clip(keep);
 }
@@ -258,18 +258,26 @@ bool Quickplay::focus_span(pos64& top, pos64& bottom) const
     return true;
 }
 
+pos64 Quickplay::visible_pos() const
+{
+    pos64 top = 0, bottom = 0;
+    pos64 y = scroll_.target();
+    if (!focus_span(top, bottom))
+        return y;
+    pos64 view = tok::canvasH;
+    if (bottom > y + view)
+        y = bottom - view;
+    if (top < y)
+        y = top;
+    return std::clamp<pos64>(y, 0, std::max<pos64>(0, scroll_.limit()));
+}
+
 void Quickplay::ensure_visible(int64_t now, int dur)
 {
     pos64 top = 0, bottom = 0;
     if (!focus_span(top, bottom))
         return;
-    pos64 view = tok::canvasH;
-    pos64 y = scroll_.target();
-    if (bottom > y + view)
-        y = bottom - view;
-    if (top < y)
-        y = top;
-    y = std::clamp<pos64>(y, 0, std::max<pos64>(0, scroll_.limit()));
+    pos64 y = visible_pos();
     if (y == scroll_.pos())
         return;
     if (dur <= 0)

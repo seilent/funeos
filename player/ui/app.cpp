@@ -352,6 +352,8 @@ void App::rebuild_quickplay()
 
 void App::qp_dirty()
 {
+    qp_gen_++;
+    qp_changed_at_ = now_;
     peek_stale_ = pan_stale_ = true;
     front_dirty_ = true;
     peek_drawn_ = -1;
@@ -515,6 +517,7 @@ void App::sprite_peek(const Surface& s, const PanForm& f, Sprite& out)
         {
             prof::Scope pb(prof::MipBuild);
             mip_build(s, nullptr, panel, tok::color_bg, qp1_);
+            qpb_.ok = false;
         }
         MipLayer l{mip_view(s, nullptr, panel, tok::color_bg), mip_view(qp1_)};
         Projection pr = qp_projection(0);
@@ -589,11 +592,21 @@ bool App::pan_layers(bool front, int64_t now)
         qp_.ensure_visible(now, 0);
     fonts_.begin_frame(-1);
     render_menu_layer(now, alpha256(front ? role::watermark.alpha : 0));
-    prof::Scope pl(prof::Layer0);
-    Canvas c = layer_canvas(layer_[0]);
-    c.set_clip(kScreen);
-    c.ground(kScreen, tok::color_bg);
-    qp_.render(c, now, front, false);
+    const char* miss = qp_miss(front);
+    if (!miss && qp_art_moved(now))
+        miss = "art";
+    qp_kept_ = !miss;
+    if (miss) {
+        if constexpr (board::kMipPan)
+            log_info("funeos: pan qp layer fresh, %s\n", miss);
+        qpb_.ok = false;
+        qp_renders_++;
+        prof::Scope pl(prof::Layer0);
+        Canvas c = layer_canvas(qp_layer());
+        c.set_clip(kScreen);
+        c.ground(kScreen, tok::color_bg);
+        qp_.render_at(c, now, front, false, qp_.offset(), !board::kMipPan);
+    }
     fonts_.begin_frame(kGlyphCap);
     if constexpr (board::kMipPan) {
         pan_front_ = front;
@@ -632,8 +645,8 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
         Surface s = l.surface();
         return put(name, s.px, (size_t)kPortraitW * kPortraitH * sizeof(*s.px));
     };
-    bool ok = pixels("qp.raw", layer_[0]) && pixels("menu.raw", layer_[1]);
-    if (uint8_t* m = mask_of(layer_[0]))
+    bool ok = pixels("qp.raw", qp_layer()) && pixels("menu.raw", layer_[1]);
+    if (uint8_t* m = mask_of(qp_layer()))
         ok = ok && put("qp.mask", m, (size_t)kPortraitW * kPortraitH);
     if (uint8_t* m = mask_of(layer_[1]))
         ok = ok && put("menu.mask", m, (size_t)kPortraitW * kPortraitH);
@@ -858,7 +871,9 @@ void App::pan_retarget(bool front, int64_t now)
 
 const uint8_t* App::menu_mask() { return mask_of(layer_[1]); }
 
-const uint8_t* App::qp_mask() { return mask_of(layer_[0]); }
+const uint8_t* App::qp_mask() { return mask_of(qp_layer()); }
+
+const uint8_t* App::shot_qp_mask() { return mask_of(qp_layer()); }
 
 Rect App::watermark_rect()
 {
@@ -925,23 +940,29 @@ void App::pan_levels()
 {
     if constexpr (board::kMipPan) {
         prof::Scope pb(prof::MipBuild);
-        Surface ms = layer_[1].surface(), qs = layer_[0].surface();
+        Surface ms = layer_[1].surface(), qs = qp_layer().surface();
         uint8_t* mm = mask_of(layer_[1]);
         Rect panel = qp_.panel();
-        uint8_t* qm = mask_of(layer_[0]);
-        mip_drop(qp1_);
-        mip_blocks(qs, qm, panel, tok::color_bg, panel, qp0_);
-        lq_ = {mip_view(qs, qm, panel, tok::color_bg, &qp0_), MipView{}};
+        uint8_t* qm = mask_of(qp_layer());
         lb_ = menu_bar_.empty() ? MipLayer{} : MipLayer{mip_view(ms, mm, menu_bar_, tok::color_bg), MipView{}};
         qp_band_ = -1;
-        if (!pan_front_)
-            level_start(qp1_, panel, true, qp_band_);
+        if (qp_kept_) {
+            lq_ = {mip_view(qs, qm, panel, tok::color_bg, &qp0_), mip_view(qp1_)};
+        } else {
+            mip_drop(qp1_);
+            mip_blocks(qs, qm, panel, tok::color_bg, panel, qp0_);
+            lq_ = {mip_view(qs, qm, panel, tok::color_bg, &qp0_), MipView{}};
+            if (!pan_front_)
+                level_start(qp1_, panel, true, qp_band_);
+        }
         bool menu_kept = menu_level_ok_ && !menu_stale_ && !home_entering(now_);
         int moved = menu_kept && menu_moved_ ? menu_focus_levels(-1) : 0;
-        log_info("funeos: pan levels to %s, menu %s, focus rects %d\n", pan_front_ ? "front" : "back",
-                 menu_kept ? "kept" : "built", moved);
+        log_info("funeos: pan levels to %s, menu %s, focus rects %d, qp %s\n", pan_front_ ? "front" : "back",
+                 menu_kept ? "kept" : "built", moved, qp_kept_ ? "kept" : "fresh");
 #ifdef FD_BOARD_A105
-        gpu_rows_[0] = gpu_rows_[1] = gpu_rows_[4] = 0;
+        if (!qp_kept_)
+            gpu_rows_[0] = gpu_rows_[1] = 0;
+        gpu_rows_[4] = 0;
         if (!menu_kept)
             gpu_rows_[2] = gpu_rows_[3] = 0;
 #endif
@@ -1054,14 +1075,14 @@ void App::qp_level(bool all)
         if (qp_band_ < 0) {
             if (all && !qp1_.built) {
                 prof::Scope pb(prof::MipBuild);
-                mip_build(layer_[0].surface(), mask_of(layer_[0]), panel, tok::color_bg, qp1_);
+                mip_build(qp_layer().surface(), mask_of(qp_layer()), panel, tok::color_bg, qp1_);
                 lq_.l1 = mip_view(qp1_);
             }
             return;
         }
         if (qp_band_ >= qp1_.r.y1)
             return;
-        if (level_bands(qp1_, qp_band_, layer_[0].surface(), mask_of(layer_[0]), nullptr, all))
+        if (level_bands(qp1_, qp_band_, qp_layer().surface(), mask_of(qp_layer()), nullptr, all))
             lq_.l1 = mip_view(qp1_);
     }
 }
@@ -1069,10 +1090,12 @@ void App::qp_level(bool all)
 bool App::prebuild_due(int64_t now) const
 {
     if (!board::kMipPan || !prebuild_on_ || phase_ != Phase::Home || over_ != Over::None || pan_moving_ || pan_drag_ ||
-        off_ || saver_.shown() || !prefs().quickplay || home_moving(now))
+        finger_ || off_ || saver_.shown() || !prefs().quickplay || home_moving(now))
         return false;
-    return qp_front_ ? (!menu_stale_ && !menu_level_ok_) || gpu_menu_short()
-                     : (menu_stale_ || menu_moved_ || gpu_menu_short()) && !peek_stale_;
+    bool qp = (!qp_ready(!qp_front_) || (qpb_.ok && qpb_.rev != tiles_.rev())) && !qp_.scrolling();
+    if (qp_front_)
+        return (!menu_stale_ && !menu_level_ok_) || qp || gpu_menu_short();
+    return !peek_stale_ && (menu_stale_ || menu_moved_ || qp || gpu_menu_short());
 }
 
 bool App::gpu_menu_short() const
@@ -1088,6 +1111,71 @@ bool App::gpu_menu_short() const
 void App::fonts_ui(int64_t now)
 {
     fonts_.set_ui(fonts_busy(), prebuild_due(now) || icon_at_ < icon_press_at_ || warm_idle_due());
+}
+
+int64_t App::prebuild_at() const { return std::max(last_input_, qp_changed_at_) + kPrebuildMs; }
+
+void App::prebuild(int64_t now)
+{
+    if ((qp_front_ ? !menu_stale_ && !menu_level_ok_ : menu_stale_ || menu_moved_) || gpu_menu_short())
+        prebuild_menu(now);
+    if (!qp_ready(!qp_front_) && !qp_.scrolling())
+        prebuild_qp(now, !qp_front_);
+}
+
+const char* App::qp_miss(bool active) const
+{
+    if (!board::kMipPan || !prebuild_on_)
+        return "off";
+    if (!qpb_.ok)
+        return "none";
+    if (qpb_.active != active)
+        return "active";
+    if (qpb_.gen != qp_gen_)
+        return "gen";
+    QpView v = active ? qp_.pan_view() : qp_.view();
+    if (qpb_.view.pos != v.pos)
+        return "pos";
+    if (qpb_.view.limit != v.limit)
+        return "limit";
+    if (active && qpb_.view.focus != v.focus)
+        return "focus";
+    if (qp_.scrolling())
+        return "scroll";
+    return nullptr;
+}
+
+void App::prebuild_qp(int64_t now, bool active)
+{
+    if constexpr (board::kMipPan) {
+        int64_t a = prof::mono_ns();
+        fonts_.begin_frame(-1);
+        {
+            prof::Scope pl(prof::Layer0);
+            Canvas c = layer_canvas(qpl_);
+            c.set_clip(kScreen);
+            c.ground(kScreen, tok::color_bg);
+            qp_.render_at(c, now, active, false, active ? qp_.visible_pos() : qp_.offset(), false);
+        }
+        fonts_.begin_frame(kGlyphCap);
+        Rect panel = qp_.panel();
+        Surface qs = qpl_.surface();
+        uint8_t* qm = mask_of(qpl_);
+        {
+            prof::Scope pb(prof::MipBuild);
+            mip_build(qs, qm, panel, tok::color_bg, qp1_);
+            mip_blocks(qs, qm, panel, tok::color_bg, panel, qp0_);
+        }
+        qpb_ = {true, active, qp_gen_, active ? qp_.pan_view() : qp_.view()};
+#ifdef FD_BOARD_A105
+        gpu_rows_[0] = gpu_rows_[1] = 0;
+        if (gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_) {
+            gpu_fill(*gpu_p_, 0, mip_view(qs, qm, panel, tok::color_bg), INT_MAX, INT_MAX);
+            gpu_fill(*gpu_p_, 1, mip_view(qp1_), INT_MAX, INT_MAX);
+        }
+#endif
+        log_info("funeos: qp prebuild %.2f ms\n", (prof::mono_ns() - a) / 1e6);
+    }
 }
 
 void App::prebuild_menu(int64_t now)
@@ -1232,7 +1320,7 @@ void App::pan_frame_project(int64_t now, fx t, const Surface& dst)
     with_mask(layer_[1], [&](const Surface& s, auto... m) {
         project(s, m..., kScreen, c.surface(), kScreen, menu_projection(t), tok::color_bg, alpha256(am));
     });
-    with_mask(layer_[0], [&](const Surface& s, auto... m) {
+    with_mask(qp_layer(), [&](const Surface& s, auto... m) {
         project(s, m..., qp_.panel(), c.surface(), kScreen, qp_projection(t), tok::color_bg,
                 alpha256(fx_mul(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t), peek)));
     });
@@ -1320,6 +1408,7 @@ void App::pan_finish(int64_t now)
                 Surface s = layer_[1].surface();
                 prof::Scope pb(prof::MipBuild);
                 mip_build(s, nullptr, qp_.panel(), tok::color_bg, qp1_);
+                qpb_.ok = false;
                 qp_band_ = -1;
                 lq_ = {mip_view(s, nullptr, qp_.panel(), tok::color_bg), mip_view(qp1_)};
             }
@@ -11206,8 +11295,8 @@ void App::tick(int64_t now)
     apply_lists(now);
     card_run_tick();
     bool quiet = now - last_input_ >= kPrebuildMs;
-    if (prebuild_due(now) && quiet)
-        prebuild_menu(now);
+    if (prebuild_due(now) && now >= prebuild_at())
+        prebuild(now);
     else if (icon_due() && quiet && icon_at_ < icon_press_at_)
         icon_step();
     else if (warm_idle_due() && quiet) {
@@ -11535,7 +11624,7 @@ int64_t App::wake_at() const
     if (player_)
         take(player_->due());
     if (prebuild_due(now_))
-        take(last_input_ + kPrebuildMs);
+        take(prebuild_at());
     if (icon_due() || warm_idle_due() || ahead_wait_)
         take(std::max(now_ + 16, last_input_ + kPrebuildMs));
     if (ahead_due_ >= 0)

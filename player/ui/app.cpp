@@ -82,6 +82,8 @@ bool press_end(Ev k)
            k == Ev::VolUpRelease || k == Ev::VolDownRelease || k == Ev::SelectUp || k == Ev::PowerHoldShortEnd;
 }
 
+bool np_phase(Phase p) { return p == Phase::Np || p == Phase::NpEnter || p == Phase::NpExit; }
+
 Gesture::Edge edge_band(fx x)
 {
     return x < tok::gesture_edge                          ? Gesture::Edge::Left
@@ -1794,10 +1796,6 @@ void App::settle_phase()
         np_.touched(now_);
     motion_end(now_);
     full_redraw();
-    int d = pending_pivot_;
-    pending_pivot_ = 0;
-    if (d && phase_ == Phase::Page && pivot_page(top()))
-        switch_pivot_of(top(), d, now_);
 }
 
 void App::exit_stack()
@@ -1823,6 +1821,8 @@ void App::turn_land(int64_t now)
         else
             show_page_thumb(now);
     }
+    if (np_moving())
+        np_end();
     if (stack_.empty()) {
         for (Item& it : items_) {
             it.enter.set(kOne);
@@ -1835,6 +1835,14 @@ void App::turn_land(int64_t now)
     if (nav_on())
         nav_settle(now);
     land_glyphs_ = true;
+}
+
+void App::np_end()
+{
+    np_bd_.reset();
+    std::vector<uint8_t>().swap(np_alpha_);
+    if (phase_ == Phase::NpEnter)
+        stack_.push_back(PageId::Np);
 }
 
 void App::turn_reverse(int64_t now)
@@ -5313,6 +5321,7 @@ void App::motion_begin(int64_t now)
     motion_at_ = ev_ms_ >= 0 ? ev_ms_ : now;
     motion_seq_++;
     turn_motion_ = turning();
+    vol_due_ = false;
     take_touch();
     nav_rep_ = nav_rep_bit_ = 0;
     note_shown(motion_at_);
@@ -6541,8 +6550,10 @@ void App::sleep_woke(const SleepWake& w, bool cable, bool timer, int64_t now)
     if (w.end != SleepEnd::Rtc && w.end != SleepEnd::Other)
         return;
     slept(w.slept_ms);
-    if (w.end == SleepEnd::Other)
+    if (w.end == SleepEnd::Other) {
+        finger_ = false;
         wake(now);
+    }
     else if (!cable)
         auto_power_off(timer ? "sleep timer" : "idle shutdown");
 }
@@ -6620,7 +6631,7 @@ void App::shuffle_library(int64_t now)
 
 bool App::np_hold(const Event& e, int64_t now)
 {
-    if ((phase_ != Phase::Np && phase_ != Phase::NpEnter) || storage_ ||
+    if (!(np_phase(phase_) || np_phase(shown_at(e.pressed()).phase)) || storage_ ||
         (board::kKeyMap == board::KeyMap::Icons && e.kind != Ev::PlayHold))
         return false;
     switch (e.kind) {
@@ -7391,6 +7402,8 @@ void App::event(const Event& e, int64_t now)
     fonts_.input();
     int64_t was = ev_ms_;
     ev_ms_ = e.ms;
+    if (!held_replay_ && (e.kind == Ev::TouchDown || e.kind == Ev::TouchUp))
+        finger_ = e.kind == Ev::TouchDown;
     input_depth_++;
     if (!hold_event(e, now))
         run_event(e, now);
@@ -7402,13 +7415,15 @@ bool App::player_key(const Event& e) const
 {
     if (e.src != Src::Board || e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause)
         return true;
+    if (np_moving() && (e.kind == Ev::VolUp || e.kind == Ev::VolDown || e.kind == Ev::VolUpHold ||
+                        e.kind == Ev::VolDownHold))
+        return true;
     bool track = e.kind == Ev::Prev || e.kind == Ev::Next || e.kind == Ev::PrevHold || e.kind == Ev::NextHold ||
                  e.kind == Ev::PrevHoldEnd || e.kind == Ev::NextHoldEnd;
     if (!board::kHasNav)
         return track || e.kind == Ev::Play || (board::kKeyMap == board::KeyMap::Icons && e.kind == Ev::PowerDouble);
     Shown s = shown_at(e.pressed());
-    if ((s.phase != Phase::Np && s.phase != Phase::NpEnter && s.phase != Phase::NpExit) ||
-        (s.over != Over::None && s.over != Over::Volume) || storage_)
+    if (!np_phase(s.phase) || (s.over != Over::None && s.over != Over::Volume) || storage_)
         return false;
     switch (e.kind) {
     case Ev::PlayHold:
@@ -7422,7 +7437,7 @@ bool App::player_key(const Event& e) const
     case Ev::Play:
     case Ev::SelectDown:
     case Ev::SelectUp:
-        return !board::kPrevNextVol;
+        return !board::kPrevNextVol || s.phase == Phase::Np;
     case Ev::KnobCw:
     case Ev::KnobCcw:
         return board::kPrevNextVol;
@@ -7472,6 +7487,8 @@ bool App::header_word(fx x, fx y) const
 
 bool App::back_target(fx x, fx y, int64_t now) const
 {
+    if (phase_ == Phase::NpExit && back_ring_hit(x, y))
+        return true;
     if (phase_ == Phase::PageExit &&
         (((top() == PageId::Album || top() == PageId::Np) && back_ring_hit(x, y)) || header_word(x, y)))
         return true;
@@ -7490,7 +7507,7 @@ bool App::reversible() const
 
 bool App::hold_starts(const Event& e, int64_t now) const
 {
-    if (phase_ == Phase::PageExit && popping_ && over_ == Over::None)
+    if (((phase_ == Phase::PageExit && popping_) || phase_ == Phase::NpExit) && over_ == Over::None)
         return e.kind == Ev::TouchDown && back_target(e.x, e.y, now);
     if (!reversible())
         return false;
@@ -7502,6 +7519,7 @@ bool App::hold_event(const Event& e, int64_t now)
 {
     if (held_replay_)
         return false;
+    drop_vol_due(e);
     bool touch = e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp;
     if (held_drop_ && touch) {
         held_drop_ = e.kind == Ev::TouchMove;
@@ -7720,6 +7738,38 @@ void App::replay(int64_t now)
     }
 }
 
+void App::drop_vol_due(const Event& e)
+{
+    if (vol_due_ && !player_key(e) && !continuation(e) && drops_volume(e))
+        vol_due_ = false;
+}
+
+bool App::drops_volume(const Event& e) const
+{
+    switch (e.kind) {
+    case Ev::TouchMove:
+    case Ev::TouchUp:
+    case Ev::PlayHoldLong:
+    case Ev::KnobCw:
+    case Ev::KnobCcw:
+    case Ev::VolUp:
+    case Ev::VolDown:
+    case Ev::VolUpHold:
+    case Ev::VolDownHold:
+        return false;
+    case Ev::Prev:
+    case Ev::Next:
+    case Ev::PrevHold:
+    case Ev::NextHold:
+        return !board::kPrevNextVol;
+    case Ev::SelectDown:
+    case Ev::Play:
+        return !board::kPrevNextVol || phase_ != Phase::NpEnter;
+    default:
+        return !press_end(e.kind);
+    }
+}
+
 bool App::continuation(const Event& e) const
 {
     if (!turn_motion_ || e.pressed() >= motion_at_)
@@ -7759,6 +7809,15 @@ bool App::motion_input(const Event& e, int64_t now)
         if (e.kind == Ev::VolUpRelease || e.kind == Ev::VolDownRelease)
             vol_release(e.kind == Ev::VolDownRelease);
         swipe_watched_ = swipe_watched_ || touch;
+        return true;
+    }
+    bool closing = phase_ == Phase::NpExit || shown_at(e.pressed()).phase == Phase::NpExit;
+    if (closing && e.kind == Ev::PowerDouble)
+        return true;
+    if (closing && (e.kind == Ev::KnobDouble || (board::kHasNav && e.kind == Ev::PlayDouble))) {
+        if (turning())
+            turn_land(now);
+        held_back(now);
         return true;
     }
     if (!turning() || off_ || held_at(now) || touch || press_end(e.kind))
@@ -7837,7 +7896,7 @@ void App::run_event(const Event& e, int64_t now)
 
 bool App::tab_context() const
 {
-    if (over_ != Over::None || storage_ || saver_.shown() || held_at(now_))
+    if (over_ != Over::None || vol_due_ || storage_ || saver_.shown() || held_at(now_))
         return false;
     return phase_ == Phase::Page && pivot_page(top());
 }
@@ -7912,7 +7971,7 @@ bool App::nav_event(Event& e, int64_t now)
     }
     if (!board::kHasNav || e.src != Src::Board)
         return false;
-    bool np = phase_ == Phase::Np || phase_ == Phase::NpEnter || phase_ == Phase::NpExit;
+    bool np = np_phase(phase_) || (np_phase(shown_at(e.pressed()).phase) && player_key(e));
     if (np && (over_ == Over::None || over_ == Over::Volume) && !storage_) {
         if (e.kind != Ev::PowerDouble)
             return false;
@@ -8160,7 +8219,7 @@ void App::handle(Event e, int64_t now)
     case Ev::VolUp:
     case Ev::VolDown:
         if (!player_ || (storage_ && !mount_shown()) || (over_ != Over::None && over_ != Over::Volume) ||
-            (!page_settled() && !held_at(now)))
+            (!page_settled() && !held_at(now) && !np_moving()))
             return;
         if (phase_ == Phase::Np) {
             np_.touched(now);
@@ -8215,7 +8274,7 @@ void App::handle(Event e, int64_t now)
         quickplay_event(e, now);
         return;
     }
-    if (phase_ == Phase::Np && (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw)) {
+    if (np_phase(phase_) && (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw)) {
         np_.touched(now);
         np_.cancel_touch();
         np_.clear_title_focus();
@@ -9608,6 +9667,8 @@ void App::track_text(std::string& artist, std::string& title) const
 
 void App::open_volume(int64_t now)
 {
+    if (np_moving() && !po_)
+        vol_due_ = true;
     if (!player_ || (over_ != Over::None && over_ != Over::Volume) || (!page_settled() && !po_))
         return;
     std::string artist, title;
@@ -9949,6 +10010,7 @@ void App::screen_off(int64_t now)
         return;
     end_np_fade();
     nav_rep_ = nav_rep_bit_ = 0;
+    vol_due_ = false;
     vol_tab_[0] = vol_tab_[1] = vol_held_[0] = vol_held_[1] = vol_guard_[0] = vol_guard_[1] = false;
     close_guard(now, false);
     adjust_close(false, now);
@@ -10025,6 +10087,8 @@ bool App::animating() const
         return over_dirty_ || vol_.moving(now_) || !vol_.visible(now_);
     if (po_)
         return page_full_;
+    if (vol_due_ && page_settled() && !finger_)
+        return true;
     if (boot_logo_shown() && over_ == Over::None && !storage_ && storage_wanted() == storage_)
         return page_full_;
     if (pending_home_ && phase_ == Phase::Home && !pan_moving_ && over_ == Over::None && !storage_)
@@ -10978,6 +11042,15 @@ void App::frame(int64_t now, Presenter& p)
         lift_ = nullptr;
         lifting_ = false;
     }
+    if (np_moving() && now >= phase_end_) {
+        np_end();
+        settle_phase();
+    }
+    if (vol_due_ && page_settled() && !finger_) {
+        vol_due_ = false;
+        if (over_ == Over::None && !storage_)
+            open_volume(now);
+    }
     if (over_ != Over::None) {
         np_under_sheet(now);
         draw_overlay(now, p);
@@ -11007,13 +11080,6 @@ void App::frame(int64_t now, Presenter& p)
             begin_home_enter(phase_end_, 0);
         else
             begin_enter(popping_ ? Turn::In50 : Turn::In80, phase_end_);
-    }
-    if ((phase_ == Phase::NpEnter || phase_ == Phase::NpExit) && now >= phase_end_) {
-        np_bd_.reset();
-        std::vector<uint8_t>().swap(np_alpha_);
-        if (phase_ == Phase::NpEnter)
-            stack_.push_back(PageId::Np);
-        settle_phase();
     }
     bt_scope_edge(now);
     usb_dac_edge(now);
@@ -11424,7 +11490,6 @@ bool App::turn_target(PageId& id) const
         id = pending_page_;
         return true;
     case Phase::PageEnter:
-    case Phase::NpExit:
         id = top();
         return !stack_.empty();
     case Phase::PageExit:
@@ -11490,7 +11555,7 @@ bool App::switch_pivot_of(PageId id, int d, int64_t now)
 bool App::pivot_key(const Event& e, int64_t now)
 {
     if (board::kKeyMap == board::KeyMap::Icons || (e.kind != Ev::Prev && e.kind != Ev::Next) || over_ != Over::None ||
-        storage_)
+        storage_ || np_phase(shown_at(e.pressed()).phase))
         return false;
     int d = e.kind == Ev::Next ? 1 : -1;
     if (phase_ == Phase::Home && !pan_moving_) {
@@ -11498,16 +11563,8 @@ bool App::pivot_key(const Event& e, int64_t now)
         home_pan(d, now);
         return true;
     }
-    bool to_home = (phase_ == Phase::Home && pan_moving_) || (phase_ == Phase::NpExit && stack_.empty());
-    if (to_home) {
+    if (phase_ == Phase::Home && pan_moving_) {
         pending_home_ = d;
-        return true;
-    }
-    PageId id;
-    if (phase_ == Phase::NpExit) {
-        if (!turn_target(id) || !pivot_page(id))
-            return false;
-        pending_pivot_ += d;
         return true;
     }
     return phase_ == Phase::Page && pivot_page(top()) && switch_pivot_of(top(), d, now);

@@ -850,13 +850,17 @@ private:
     bool turning() const
     {
         return phase_ == Phase::PageExit || phase_ == Phase::PageEnter || phase_ == Phase::HomeExit ||
-               phase_ == Phase::HomeEnter;
+               phase_ == Phase::HomeEnter || np_moving();
     }
+    bool np_moving() const { return phase_ == Phase::NpEnter || phase_ == Phase::NpExit; }
     bool reversible() const;
+    void drop_vol_due(const Event& e);
+    bool drops_volume(const Event& e) const;
     bool continuation(const Event& e) const;
     bool motion_input(const Event& e, int64_t now);
     void exit_stack();
     void turn_land(int64_t now);
+    void np_end();
     void turn_reverse(int64_t now);
     void page_leave(PageId id, int64_t now);
     void replay(int64_t now);
@@ -1502,13 +1506,13 @@ private:
     int64_t var_at_ = -1, lyr_back_at_ = -1;
     bool var_in_ = false, lyr_fade_ = false;
     std::string sheet_bt_path_;
-    int pending_pivot_ = 0, pending_home_ = 0;
+    int pending_home_ = 0;
     bool vol_tab_[2] = {}, vol_held_[2] = {}, vol_guard_[2] = {};
     int nav_rep_ = 0, nav_rep_bit_ = 0;
     int64_t nav_rep_at_ = -1, nav_rep_press_ = -1;
     int64_t motion_at_ = -1, ev_ms_ = -1;
     int motion_seq_ = 0, held_seq_ = 0, touch_seq_ = 0;
-    bool turn_motion_ = false, land_glyphs_ = false;
+    bool turn_motion_ = false, land_glyphs_ = false, vol_due_ = false, finger_ = false;
     Shown shown_[kShown];
     int shown_n_ = 0;
     std::vector<Held> held_;

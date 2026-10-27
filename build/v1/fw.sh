@@ -135,7 +135,7 @@ cmd_unpack() {
 
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/v1 bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} g=$dir/gen d f
-    local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} id mtd
+    local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} id mtd bb
     local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/OFL.txt")
     for f in "$o/mips/funeos" "$o/mips/funeos-fbmsg" "$o/mips/funeos-fatck" "$o/mips/funeos-syncfs" \
         "$o/mips/funeos-fwsig" "$o/mips/funeos-wdt" "$o/seq" "${fonts[@]}" \
@@ -170,6 +170,10 @@ player_files() {
         [[ -f $dir/rootfs/usr/sbin/$f ]] || die "no stock usr/sbin/$f"
         install -D -m 775 "$mtd/$f" "$g/usr/sbin/$f"
     done
+    bb=$(BOARD=v1 FUNEOS_BUSYBOX_STOCK=$dir/rootfs/bin/busybox "$repo/build/pkg/busybox.sh" mips) ||
+        die "build/pkg/busybox.sh mips failed"
+    bb=${bb%/bin}
+    install -D -m 755 "$bb/bin/busybox" "$g/bin/busybox"
     { cat "$dir/rootfs/etc/passwd"; echo "mtp:x:$id:$id:mtp:/:/bin/false"; } > "$g/etc/passwd"
     { cat "$dir/rootfs/etc/group"; echo "mtp:x:$id:"; } > "$g/etc/group"
     chmod 664 "$g/etc/passwd" "$g/etc/group"
@@ -179,6 +183,7 @@ player_files() {
         compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
         install -D -m 664 -t "$g/usr/share/doc/funeos/licenses" "$d"/*.txt
     done
+    install -m 664 "$bb/LICENSE" "$g/usr/share/doc/funeos/licenses/busybox.txt"
     [[ -f $dir/rootfs/$nvram ]] || die "no stock $nvram"
     install -D -m 664 "$dir/rootfs/$nvram" "$g/$nvram"
     for f in "${coex[@]}"; do
@@ -316,6 +321,7 @@ cmd_pack() {
         mode=664
         [[ -x $src ]] && mode=775
         [[ $p == etc/shadow ]] && mode=600
+        [[ $p == bin/busybox ]] && mode=755
         sudo -n install -m "$mode" -o 0 -g 0 "$src" "$stage/$p"
         echo "./$p f $mode $from" >> "$dir/v1.overlay"
     done < <(sources)
@@ -500,6 +506,10 @@ cmd_verify() {
         ! sudo -n cmp -s "$t/rn/usr/sbin/$f" "$dir/rootfs/usr/sbin/$f" || die "usr/sbin/$f is the stock one"
         echo "fw-v1: usr/sbin/$f mtd-utils $(sudo -n md5sum < "$t/rn/usr/sbin/$f" | cut -c1-32)"
     done
+    sudo -n cmp -s "$t/rn/bin/busybox" "$dir/gen/bin/busybox" || die "bin/busybox is not the build/pkg/busybox.sh one"
+    ! sudo -n cmp -s "$t/rn/bin/busybox" "$dir/rootfs/bin/busybox" || die "bin/busybox is the stock one"
+    sudo -n python3 "$repo/build/lib/bblinks.py" "$t/rs" "$t/rn" || die "a stock busybox link does not reach an applet"
+    echo "fw-v1: bin/busybox busybox.sh mips $(sudo -n md5sum < "$t/rn/bin/busybox" | cut -c1-32)"
     sudo -n cmp -s "$t/rn/usr/bin/bootmode.sh" "$repo/build/x1600/rootfs/usr/bin/bootmode.sh" ||
         die "usr/bin/bootmode.sh is not the build/x1600/rootfs one"
     sudo -n cmp -s "$t/rn/etc/init.d/S11jpeg_display_shell" "$repo/build/x1600/rootfs/etc/init.d/S11jpeg_display_shell" ||

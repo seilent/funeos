@@ -15,6 +15,7 @@ case ${BOARD:-ap80} in
         bb_sha=d0f940a72f648943c1f2211e0e3117387c31d765137d92bd8284a3fb9752a998 cfg=$repo/build/pkg/busybox-x1600.config ;;
     *) echo "busybox.sh: BOARD ${BOARD}, want ap80, v1 or r1" >&2; exit 2 ;;
 esac
+stock=${FUNEOS_BUSYBOX_STOCK:-$stock}
 target=${1:-host}
 cc=gcc
 cpu=()

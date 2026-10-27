@@ -4,8 +4,9 @@ funeOS's own code is GPL-3.0-or-later with the additional permission in [LICENSE
 its binaries contain the components below, taken from the link maps of `funeos`, `funeos-fbmsg`, `funeos-fatck`,
 `funeos-syncfs`, `funeos-fwsig`, `bluetoothd`, `bluealsad` and `umtprd`. Each release attaches the source asset named
 in the tables; `player/build.sh`, `player/audio/build.sh`, `player/bt/build.sh`, `player/mtp/build.sh`,
-`build/pkg/mtd-utils.sh`, `kernel/fetch.sh` and `build/lib/cacerts.sh` fetch the same files and check them by sha256.
-The image carries the license text of each component in `/usr/share/doc/funeos/licenses/`, copied from these sources.
+`build/pkg/mtd-utils.sh`, `build/pkg/busybox.sh`, `kernel/fetch.sh` and `build/lib/cacerts.sh` fetch the same files
+and check them by sha256. The image carries the license text of each component in `/usr/share/doc/funeos/licenses/`,
+copied from these sources.
 
 ## funeos (`/usr/bin/funeos`)
 
@@ -82,6 +83,7 @@ Each script builds one static MIPS binary set with the player toolchain from sou
 | Binary | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|---|
 | `flash_erase`, `nandwrite`, `nanddump`, `ubiattach`, `ubimkvol`, `ubidetach` | mtd-utils | 2.3.1 | GPL-2.0-or-later | https://git.infradead.org/mtd-utils.git | `mtd-utils-2.3.1.tar.bz2` (built by `build/pkg/mtd-utils.sh` with `build/pkg/pkg.sh` and `player/objects.sh`) |
+| `busybox` | BusyBox, config `build/pkg/busybox-x1600.config`, `stime` calls replaced by `build/pkg/busybox.sh` | 1.31.1 | GPL-2.0-only | https://busybox.net/ | `busybox-1.31.1.tar.bz2` (built by `build/pkg/busybox.sh` with `build/pkg/busybox-x1600.config` and `build/pkg/pkg.sh`) |
 | all | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | all | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
@@ -189,6 +191,7 @@ License texts in `/usr/share/doc/funeos/licenses/`:
 | `umtprd.txt` | uMTP-Responder `LICENSE` (GPL-3.0) |
 | `mbedtls.txt` | Mbed TLS `LICENSE` (Apache-2.0) |
 | `mtd-utils.txt` | mtd-utils `COPYING` (GPL-2.0) |
+| `busybox.txt` | BusyBox `LICENSE` (GPL-2.0) |
 | `ca-certificates.txt` | the MPL-2.0 text (https://www.mozilla.org/media/MPL/2.0/index.txt, V1 and R1) |
 
 ## Patents

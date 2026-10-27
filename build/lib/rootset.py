@@ -66,10 +66,10 @@ OVERLAYS = {"v1": ["build/v1/rootfs"], "r1": ["build/r1/rootfs"], "x1600": ["bui
 REPLACED_OK = {
     "v1": {"lib/firmware/wifi_bcm/nvram_ap6212a.txt", "module_driver/leds_sgm31324_add.sh", "etc/init.d/adb/S440adb",
            "usr/bin/bootmode.sh", "usr/sbin/flash_erase", "usr/sbin/nandwrite", "usr/sbin/ubiattach",
-           "usr/sbin/ubimkvol"},
+           "usr/sbin/ubimkvol", "bin/busybox"},
     "r1": {"etc/logo.jpeg", "module_driver/lcd_lg35583.sh", "etc/init.d/adb/S440adb",
            "lib/firmware/wifi_bcm/nvram_ap6212a.txt", "usr/bin/bootmode.sh", "usr/sbin/flash_erase", "usr/sbin/nandwrite",
-           "usr/sbin/ubiattach", "usr/sbin/ubimkvol"},
+           "usr/sbin/ubiattach", "usr/sbin/ubimkvol", "bin/busybox"},
 }
 NAMED_OK = {
     "player": {

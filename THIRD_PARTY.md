@@ -165,11 +165,20 @@ each release with a V1 kernel attaches them. `kernel/COPYING` is the kernel's GP
 | Selawik (`/usr/share/funeos/fonts`) | 1.01 | OFL-1.1 | https://github.com/microsoft/Selawik | `OFL.txt` installed next to the faces |
 | Noto Sans Arabic (`/usr/share/funeos/fonts`, TempoTec V1 and HiBy R1) | 2.013 | OFL-1.1 | https://github.com/notofonts/arabic | `NotoSansArabic-OFL.txt` installed next to the faces |
 | Noto Sans Hebrew (`/usr/share/funeos/fonts`, TempoTec V1 and HiBy R1) | 3.001 | OFL-1.1 | https://github.com/notofonts/hebrew | `NotoSansHebrew-OFL.txt` installed next to the faces |
+| Noto Sans S Chinese DemiLight (`NotoSansHans-DemiLight.otf` as `/usr/resource/fonts/default.otf`, Sony NW-A105) | 1.000, noto-cjk `a384263c` | Apache-2.0 | https://github.com/googlefonts/noto-cjk | `noto-cjk-a384263c-LICENSE` |
+| NanumGothic Bold (`NanumGothicBold.ttf` as `/usr/resource/fonts/Korean.ttf`, Sony NW-A105) | 3.020, Debian fonts-nanum 20140930-1 | OFL-1.1 | https://sources.debian.org/src/fonts-nanum/20140930-1/ | `fonts-nanum-20140930-1-copyright` |
 
 Copyright 2015, Microsoft Corporation (www.microsoft.com), with Reserved Font Name Selawik.
 
 Noto Sans Arabic: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic).
 Noto Sans Hebrew: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/hebrew).
+
+Noto Sans CJK: Copyright © 2014 Adobe Systems Incorporated.
+
+Copyright (c) 2010, NAVER Corporation (http://www.nhncorp.com), with Reserved Font Name Nanum, Naver Nanum, NanumGothic,
+Naver NanumGothic, NanumMyeongjo, Naver NanumMyeongjo, NanumBrush, Naver NanumBrush, NanumPen, Naver NanumPen, Naver
+NanumGothicEco, NanumGothicEco, Naver NanumMyeongjoEco, NanumMyeongjoEco, Naver NanumGothicLight, NanumGothicLight,
+NanumBarunGothic, Naver NanumBarunGothic.
 
 ## Copyright Notices
 
@@ -250,6 +259,8 @@ License texts in `/usr/share/doc/funeos/licenses/`:
 | `wpa_supplicant.txt`, `libnl.txt` | the license section of wpa_supplicant `README`, libnl `COPYING` (LGPL-2.1, NW-A105) |
 | `expat.txt`, `readline.txt`, `ncurses.txt` | Expat `COPYING`, Readline `COPYING` (GPL-3.0), ncurses `COPYING` (NW-A105) |
 | `ca-certificates.txt` | the MPL-2.0 text (https://www.mozilla.org/media/MPL/2.0/index.txt, V1, R1 and NW-A105) |
+| `noto-cjk.txt` | noto-cjk `LICENSE` (Apache-2.0, NW-A105) |
+| `nanum.txt` | fonts-nanum `debian/copyright` (OFL-1.1, NW-A105) |
 
 ## Patents
 

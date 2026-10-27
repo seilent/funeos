@@ -99,8 +99,9 @@ inputs() {
     BOARD=a105 FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
     avb=$("$repo/build/a105/avb/tools.sh")
     fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/OFL.txt")
+    fall=("$o/fallback/default.otf" "$o/fallback/Korean.ttf")
     local f
-    for f in "${tools[@]/#/$o/a64/}" "$o/seq" "${fonts[@]}" "$o/ca/ca.der" "$o/ca/ca.idx"; do
+    for f in "${tools[@]/#/$o/a64/}" "$o/seq" "${fonts[@]}" "${fall[@]}" "$o/ca/ca.der" "$o/ca/ca.idx"; do
         [[ -f $f ]] || die "no $f, run BOARD=a105 player/build.sh a64"
     done
     BOARD=a105 FUNEOS_BT_OUT=${FUNEOS_BT_OUT:-$repo/player/bt/out-a64} "$repo/player/bt/build.sh" check || exit 1
@@ -111,6 +112,15 @@ inputs() {
     gl=$(sed -n 's/^constexpr int kGlId = \([0-9]*\);$/\1/p' "$repo/player/board/a105.h")
     [[ -n $id ]] || die "no kMtpId in player/board/a105.h"
     [[ -n $gl ]] || die "no kGlId in player/board/a105.h"
+}
+
+fall_check() {
+    local f want have
+    for f in default.otf:cjk_sha Korean.ttf:hangul_sha; do
+        want=$(sed -n "s/^${f#*:}=//p" "$repo/player/build.sh")
+        have=$(sha256sum < "$1/${f%%:*}" | cut -c1-64)
+        [[ -n $want && $have == "$want" ]] || die "$1/${f%%:*} sha256 $have, player/build.sh pins ${f#*:}=${want:-nothing}"
+    done
 }
 
 add() {
@@ -139,6 +149,7 @@ cmd_rootfs() {
     local p d f a m
     kernel_check
     inputs
+    fall_check "$o/fallback"
     stage=$dir/stage
     manifest=$dir/a105.files
     rm -rf "$stage" "$dir/gen"
@@ -184,6 +195,9 @@ cmd_rootfs() {
     done < "$vfw"
     for f in "${fonts[@]}"; do
         add 644 "$f" "usr/share/funeos/fonts/${f##*/}" player
+    done
+    for f in "${fall[@]}"; do
+        add 644 "$f" "usr/resource/fonts/${f##*/}" player
     done
     add 644 "$o/seq" etc/funeos/seq player
     add 644 "$o/ca/ca.der" usr/share/funeos/ca.der player
@@ -763,6 +777,8 @@ EOF
     )
     [[ -z $bad ]] || { echo "$bad" | head -20 >&2; die "image differs from what build/a105/fw.sh rootfs built"; }
     echo "fw-a105: system.img holds exactly the $(wc -l < "$dir/a105.files") built entries, owner 0:0, modes and contents as built, no setuid or setgid"
+    fall_check "$t/rn/usr/resource/fonts"
+    echo "fw-a105: usr/resource/fonts default.otf and Korean.ttf, sha256 as the player/build.sh pins"
     awk -F: '$2 !~ /^[*!]/ {f = 1} END {exit f}' "$t/rn/etc/shadow" || die "/etc/shadow leaves a password unlocked"
     awk -F: '$2 != "x" {f = 1} END {exit f}' "$t/rn/etc/passwd" || die "/etc/passwd holds a password field other than x"
     grep -q '^-rwxr-xr-x 0/0 .* squashfs-root/usr/bin/funeos-gl$' "$t/list" || die "usr/bin/funeos-gl is not 0:0 755"

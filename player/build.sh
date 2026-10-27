@@ -128,6 +128,10 @@ fb_sha=1b1cde5b235d40479e91be2f0e88a309e3214c8ab470ec8a2744d82a5a9ea05c
 hb_ver=14.3.0
 hb_url=https://github.com/harfbuzz/harfbuzz/releases/download/${hb_ver}/harfbuzz-${hb_ver}.tar.xz
 hb_sha=16070d77cfc4ba1f1e7327e83bf9b3f55898081cabdb94e56a33e04fc8874eae
+cjk_lic_url=https://raw.githubusercontent.com/googlefonts/noto-cjk/a384263c8b32e184c824cd1a2d2b87db06e8455d/LICENSE
+cjk_lic_sha=cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+hangul_lic_url=https://sources.debian.org/data/main/f/fonts-nanum/20140930-1/debian/copyright
+hangul_lic_sha=22fec9ba9c9eee012d05bfe0ea0c8f75ad5fec4a557e3506e94cacde04b4dba0
 mbt_ver=3.6.7
 mbt_url=https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-${mbt_ver}/mbedtls-${mbt_ver}.tar.bz2
 mbt_sha=a7e8bcbec0e6f761b4af24f25677626b35f762f68eef79c08677a363212d11f6
@@ -190,6 +194,8 @@ unpack() {
 if [[ $what == source ]]; then
     mkdir -p "$cache"
     fetch "$musl_src_url" "$cache/musl-1.2.6.tar.gz" "$musl_src_sha"
+    fetch "$cjk_lic_url" "$cache/noto-cjk-a384263c-LICENSE" "$cjk_lic_sha"
+    fetch "$hangul_lic_url" "$cache/fonts-nanum-20140930-1-copyright" "$hangul_lic_sha"
     exit 0
 fi
 mkdir -p "$out/tmp"
@@ -281,6 +287,8 @@ deps() {
     if [[ -z $stock_root ]]; then
         rm -rf "$out/fallback"
         cp -a "$fall" "$out/fallback"
+        fetch "$cjk_lic_url" "$cache/noto-cjk-a384263c-LICENSE" "$cjk_lic_sha"
+        fetch "$hangul_lic_url" "$cache/fonts-nanum-20140930-1-copyright" "$hangul_lic_sha"
     fi
     fetch "$mbt_url" "$cache/mbedtls-$mbt_ver.tar.bz2" "$mbt_sha"
     if [[ ! -d $mbt_dir ]]; then
@@ -321,6 +329,10 @@ deps() {
     sed -n '1,/^SPDX-License-Identifier: Unicode-3.0$/p' "$cache/icu-$uni_rev-LICENSE" > "$out/licenses/unicode.txt"
     if ((net)); then
         cp "$cache/MPL-2.0.txt" "$out/licenses/ca-certificates.txt"
+    fi
+    if [[ -z $stock_root ]]; then
+        cp "$cache/noto-cjk-a384263c-LICENSE" "$out/licenses/noto-cjk.txt"
+        cp "$cache/fonts-nanum-20140930-1-copyright" "$out/licenses/nanum.txt"
     fi
 }
 

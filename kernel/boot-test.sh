@@ -2065,29 +2065,31 @@ t_ps_tmp() {
     finish ps_tmp
 }
 
+psrun() {
+    rm -f "$root/tmp/funeos/funeos-wdt.pid"
+    "$root/run/$1" &
+    p=$!
+    until_ok test -s "$root/tmp/funeos/funeos-wdt.pid"
+}
+
 t_ps_stop() {
     local p n
     psroot ps_stop
     mkdir -p "$root/run"
     for n in funeos-wdt funeos-wdt2 other; do
-        printf '#!/bin/bash\nwhile :; do sleep 1 & wait $!; done\n' > "$root/run/$n"
+        printf '#!/bin/bash\necho $$ > "%s"\nwhile :; do sleep 1 & wait $!; done\n' "$root/tmp/funeos/funeos-wdt.pid" \
+            > "$root/run/$n"
         chmod 755 "$root/run/$n"
     done
-    "$root/run/funeos-wdt" &
-    p=$!
-    echo "$p" > "$root/tmp/funeos/funeos-wdt.pid"
+    expect "the petter wrote its pid" psrun funeos-wdt
     pstore stop
     expect "exit 0" eq "$rc" 0
     expect "stop TERMs the petter" until_ok eval "! kill -0 $p 2> /dev/null"
-    "$root/run/funeos-wdt2" &
-    p=$!
-    echo "$p" > "$root/tmp/funeos/funeos-wdt.pid"
+    expect "funeos-wdt2 wrote its pid" psrun funeos-wdt2
     pstore stop
     expect "a name that only starts with funeos-wdt is left alone" kill -0 "$p"
     kill "$p"
-    "$root/run/other" &
-    p=$!
-    echo "$p" > "$root/tmp/funeos/funeos-wdt.pid"
+    expect "other wrote its pid" psrun other
     pstore stop
     expect "a pid that is not the petter is left alone" kill -0 "$p"
     kill "$p"

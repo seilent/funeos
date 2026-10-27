@@ -289,6 +289,8 @@ public:
     const char* home_sub(const char* name) const;
     Surface page_layer() { return layer_[0].surface(); }
     const Sprite& menu_sprite() const { return menu_sprite_; }
+    void shot_prebuild(bool on) { prebuild_on_ = on; }
+    void shot_menu_changed() { menu_stale_ = pan_stale_ = full_ = true; }
     bool bt_scope() const;
     bool receiver_hold() const;
     bool phone_track() const;
@@ -415,6 +417,7 @@ public:
         full_redraw();
     }
     bool shot_pan_layers(bool front, int64_t now) { return pan_layers(front, now); }
+    bool shot_menu_levels_ok() const { return menu_level_ok_; }
     void shot_pan_frame(int64_t now, fx t, const Surface& dst) { pan_frame(now, t, dst); }
     void shot_home_enter(int64_t now) { begin_home_enter(now, 0); }
     void shot_pan_project(int64_t now, fx t, const Surface& dst) { pan_frame_project(now, t, dst); }
@@ -542,7 +545,7 @@ public:
     fx pan_at(int64_t now) const { return pan_.at(now); }
     bool pan_shown() const { return pan_moving_ || pan_drag_; }
     int64_t pan_begun_ms() const { return pan_begun_; }
-    bool menu_sprite_ready() const { return !menu_stale_; }
+    bool menu_sprite_ready() const { return !menu_stale_ && !menu_moved_; }
     bool pan_ending(int64_t now) const { return board::kMipPan && pan_moving_ && pan_built_ && now >= pan_.end(); }
     bool sprites_stale() const
     {
@@ -1217,18 +1220,21 @@ private:
     int gpu_avail(int s) const;
 #endif
     void pan_levels();
+    int menu_focus_levels(int64_t render_at);
     void menu_bands(bool all);
     void level_start(MipLevel& lv, Rect src, bool coverage, int& done);
     bool level_bands(MipLevel& lv, int& done, const Surface& s, const uint8_t* m, MipBlocks* b0, bool all);
     void qp_level(bool all);
-    bool menu_prebuild_due(int64_t now) const;
+    bool prebuild_due(int64_t now) const;
     void prebuild_menu(int64_t now);
     bool icon_due() const;
     void icon_step();
+    bool gpu_menu_short() const;
     void pan_finish(int64_t now);
     void sprite_menu(const PanForm& f, Sprite& out);
     void sprite_peek(const Surface& s, const PanForm& f, Sprite& out);
     bool home_moving(int64_t now) const;
+    bool home_entering(int64_t now) const;
     bool pan_layers(bool front, int64_t now);
     void pan_begin(fx x, int64_t now);
     void pan_drag(fx x);
@@ -1541,9 +1547,12 @@ private:
     bool front_dirty_ = true;
     int64_t pan_from_ = -1, pan_until_ = -1;
     int64_t pan_begun_ = -1;
-    bool pan_front_ = false, pan_stale_ = false, pan_built_ = false, pan_end_built_ = false;
+    bool pan_front_ = false, pan_stale_ = false, pan_focus_ = false, pan_built_ = false, pan_end_built_ = false;
+    bool prebuild_on_ = true;
     int menu_band_ = 0, qp_band_ = -1;
     bool menu_level_ok_ = false;
+    uint32_t menu_moved_ = 0;
+    std::vector<Rec> recs_;
     pos64 peek_off_ = -1;
     PanForm pan_form_;
     struct WarmStamp {

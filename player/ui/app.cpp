@@ -466,10 +466,20 @@ bool whole(Rect r)
 
 }
 
-bool App::home_moving(int64_t now) const
+bool App::home_entering(int64_t now) const
 {
     for (const Item& it : items_)
-        if (now < it.enter.end() || now < it.exit.end() || now < it.alpha.end())
+        if (now < it.enter.end() || now < it.exit.end())
+            return true;
+    return false;
+}
+
+bool App::home_moving(int64_t now) const
+{
+    if (home_entering(now))
+        return true;
+    for (const Item& it : items_)
+        if (now < it.alpha.end())
             return true;
     return now < bar_y_.end();
 }
@@ -571,6 +581,8 @@ bool App::pan_layers(bool front, int64_t now)
         return false;
     pan_begun_ = now;
     hide_toast();
+    if (home_scroll_.pos() != home_scroll_.target())
+        menu_stale_ = true;
     home_scroll_.set(home_scroll_.target());
     home_drag_ = false;
     if (front)
@@ -586,7 +598,8 @@ bool App::pan_layers(bool front, int64_t now)
     if constexpr (board::kMipPan) {
         pan_front_ = front;
         pan_built_ = pan_end_built_ = false;
-        pan_stale_ = qp_.animating(now) || home_moving(now);
+        pan_focus_ = menu_moved_ && menu_level_ok_ && !menu_stale_ && !home_entering(now) && home_moving(now);
+        pan_stale_ = qp_.animating(now) || (home_moving(now) && !pan_focus_);
         Rect rr = home_ring_rect(home_off());
         lr_ = {};
 #ifdef FD_BOARD_A105
@@ -923,12 +936,16 @@ void App::pan_levels()
         qp_band_ = -1;
         if (!pan_front_)
             level_start(qp1_, panel, true, qp_band_);
+        bool menu_kept = menu_level_ok_ && !menu_stale_ && !home_entering(now_);
+        int moved = menu_kept && menu_moved_ ? menu_focus_levels(-1) : 0;
+        log_info("funeos: pan levels to %s, menu %s, focus rects %d\n", pan_front_ ? "front" : "back",
+                 menu_kept ? "kept" : "built", moved);
 #ifdef FD_BOARD_A105
         gpu_rows_[0] = gpu_rows_[1] = gpu_rows_[4] = 0;
-        if (!menu_level_ok_ || menu_stale_ || pan_stale_)
+        if (!menu_kept)
             gpu_rows_[2] = gpu_rows_[3] = 0;
 #endif
-        if (menu_level_ok_ && !menu_stale_ && !pan_stale_) {
+        if (menu_kept) {
             menu_band_ = menu1_.r.y1;
             lm_ = {mip_view(ms, mm, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};
         } else if (pan_front_) {
@@ -944,11 +961,72 @@ void App::pan_levels()
             mip_build(ms, mm, kScreen, tok::color_bg, menu1_);
             mip_blocks(ms, mm, kScreen, tok::color_bg, kScreen, menu0_);
             menu_band_ = menu1_.r.y1;
-            menu_level_ok_ = !pan_stale_;
+            menu_level_ok_ = !pan_stale_ && !pan_focus_;
+            if (menu_level_ok_)
+                menu_moved_ = 0;
             lm_ = {mip_view(ms, mm, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};
         }
     }
     pan_built_ = true;
+}
+
+int App::menu_focus_levels(int64_t render_at)
+{
+    if constexpr (board::kMipPan) {
+        Surface ms = layer_[1].surface();
+        uint8_t* mm = mask_of(layer_[1]);
+        std::vector<Rec>& recs = recs_;
+        Rec bar;
+        home_recs(render_at < 0 ? now_ : render_at, recs, bar);
+        Rect rs[33], bars;
+        int n = 0;
+        for (size_t i = 0; i < items_.size(); i++) {
+            if (!(menu_moved_ >> i & 1))
+                continue;
+            rs[n++] = recs[i].r.grow(1).intersect(kScreen);
+            int y = fx_round(to_px(item_baseline((int)i) - tok::homeBarTop - home_off()));
+            bars = bars.unite({px(tok::homeBarX), y, px(tok::homeBarX + tok::focus_barWidth), y + px(tok::homeBarH)});
+        }
+        rs[n++] = bars.grow(1).intersect(kScreen);
+        if (render_at >= 0) {
+            fonts_.begin_frame(-1);
+            bool owed = false;
+            {
+                Owed o(fonts_, owed);
+                for (int k = 0; k < n; k++) {
+                    Canvas c = layer_canvas(layer_[1]);
+                    c.set_clip(rs[k]);
+                    render_home(c, render_at, recs, bar, true, false, 0);
+                }
+            }
+            menu_owed_ = menu_owed_ || owed;
+            fonts_.begin_frame(kGlyphCap);
+        }
+        for (int k = 0; k < n; k++) {
+            mip_update(ms, mm, rs[k], menu1_);
+            mip_blocks(ms, mm, kScreen, tok::color_bg, rs[k], menu0_);
+        }
+#ifdef FD_BOARD_A105
+        auto half = [](Rect r) { return Rect{r.x0 >> 1, r.y0 >> 1, (r.x1 + 1) >> 1, (r.y1 + 1) >> 1}; };
+        MipView views[2] = {mip_view(ms, mm, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};
+        for (int s = 2; s < 4 && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_; s++) {
+            if (!gpu_rows_[s])
+                continue;
+            uint32_t* both[2] = {};
+            int stride = 0;
+            if (!gpu_p_->gpu_layers(1 + s, both, &stride)) {
+                gpu_rows_[s] = 0;
+                continue;
+            }
+            for (int k = 0; k < n; k++)
+                gl_pan_write_rect(views[s - 2], true, s == 2 ? rs[k].grow(1) : half(rs[k]).grow(1), both, 2, stride);
+            gpu_p_->gpu_layer_done(1 + s);
+        }
+#endif
+        lm_ = {mip_view(ms, mm, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};
+        return n;
+    }
+    return 0;
 }
 
 void App::menu_bands(bool all)
@@ -962,7 +1040,9 @@ void App::menu_bands(bool all)
         lm_.l1 = mip_view(menu1_);
         if (done) {
             lm_.l0 = mip_view(ms, mm, kScreen, tok::color_bg, &menu0_);
-            menu_level_ok_ = !pan_stale_;
+            menu_level_ok_ = !pan_stale_ && !pan_focus_;
+            if (menu_level_ok_)
+                menu_moved_ = 0;
         }
     }
 }
@@ -986,15 +1066,28 @@ void App::qp_level(bool all)
     }
 }
 
-bool App::menu_prebuild_due(int64_t now) const
+bool App::prebuild_due(int64_t now) const
 {
-    return board::kMipPan && phase_ == Phase::Home && !qp_front_ && over_ == Over::None && !pan_moving_ && !pan_drag_ &&
-           !off_ && !saver_.shown() && prefs().quickplay && menu_stale_ && !peek_stale_ && !home_moving(now);
+    if (!board::kMipPan || !prebuild_on_ || phase_ != Phase::Home || over_ != Over::None || pan_moving_ || pan_drag_ ||
+        off_ || saver_.shown() || !prefs().quickplay || home_moving(now))
+        return false;
+    return qp_front_ ? (!menu_stale_ && !menu_level_ok_) || gpu_menu_short()
+                     : (menu_stale_ || menu_moved_ || gpu_menu_short()) && !peek_stale_;
+}
+
+bool App::gpu_menu_short() const
+{
+#ifdef FD_BOARD_A105
+    return menu_level_ok_ && gpu_pan_on() &&
+           (gpu_rows_[2] < kScreen.y1 - kScreen.y0 + 2 || gpu_rows_[3] < menu1_.r.y1 - menu1_.r.y0 + 2);
+#else
+    return false;
+#endif
 }
 
 void App::fonts_ui(int64_t now)
 {
-    fonts_.set_ui(fonts_busy(), menu_prebuild_due(now) || icon_at_ < icon_press_at_ || warm_idle_due());
+    fonts_.set_ui(fonts_busy(), prebuild_due(now) || icon_at_ < icon_press_at_ || warm_idle_due());
 }
 
 void App::prebuild_menu(int64_t now)
@@ -1004,12 +1097,15 @@ void App::prebuild_menu(int64_t now)
         render_menu_layer(now, 0);
         fonts_.begin_frame(kGlyphCap);
         sprite_menu(pan_form_, menu_sprite_);
+        if (qp_front_)
+            front_dirty_ = true;
         {
             prof::Scope pb(prof::MipBuild);
             mip_blocks(layer_[1].surface(), mask_of(layer_[1]), kScreen, tok::color_bg, kScreen, menu0_);
         }
         menu_stale_ = false;
         menu_level_ok_ = true;
+        menu_moved_ = 0;
 #ifdef FD_BOARD_A105
         if (gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_) {
             int64_t a = prof::mono_ns();
@@ -1187,8 +1283,14 @@ void App::pan_finish(int64_t now)
 {
     if constexpr (board::kMipPan) {
         pan_stale_ = pan_stale_ || qp_.animating(now);
-        bool front = qp_front_;
-        bool keep = !pan_stale_ && (front ? !menu_stale_ && !menu_sprite_.px.empty()
+        bool front = qp_front_, rest = false;
+        if (front && pan_focus_ && menu_moved_ && !pan_stale_ && !pan_end_built_) {
+            if (home_moving(now))
+                pan_stale_ = true;
+            else
+                rest = menu_focus_levels(now) > 0;
+        }
+        bool keep = !pan_stale_ && (front ? !menu_stale_ && !menu_moved_ && !menu_sprite_.px.empty()
                                           : !peek_stale_ && !peek_sprite_.px.empty() && qp_.offset() == peek_off_);
         if (!keep && (pan_stale_ || (pan_front_ && !front)) && !pan_end_built_) {
             fonts_.begin_frame(-1);
@@ -1204,6 +1306,8 @@ void App::pan_finish(int64_t now)
 #endif
                 menu_band_ = menu1_.r.y1;
                 menu_level_ok_ = !home_moving(now);
+                if (menu_level_ok_)
+                    menu_moved_ = 0;
                 lm_ = {mip_view(s, m, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};
             } else {
                 {
@@ -1227,6 +1331,10 @@ void App::pan_finish(int64_t now)
             if (!pan_end_built_)
                 pan_watermark(kOne);
             menu_bands(true);
+            if (rest) {
+                menu_level_ok_ = true;
+                menu_moved_ = 0;
+            }
             Projection pr = menu_projection(kOne);
             prof::Scope ps(prof::MipSprite);
             mip_sprite(lm_, pr, pan_form_.menu, mip_pick(kScreen, pr, pan_form_.sw), mip_sc_, menu_sprite_);
@@ -1735,7 +1843,11 @@ void App::move_focus(int to, int64_t now, bool animate)
     to = std::clamp(to, 0, (int)items_.size() - 1);
     if (to == focus_)
         return;
-    menu_stale_ = pan_stale_ = true;
+    if (board::kMipPan && !qp_front_ && menu_level_ok_ && !menu_stale_ && items_.size() <= 32)
+        menu_moved_ |= 1u << focus_ | 1u << to;
+    else
+        menu_stale_ = true;
+    pan_stale_ = true;
     int a = animate ? ms(tok::motion_focusAlpha) : 0;
     items_[focus_].alpha.retarget(now, tok::type_homeItem_alphaDim, a, Curve::Linear);
     items_[to].alpha.retarget(now, tok::type_homeItem_alpha, a, Curve::Linear);
@@ -11094,7 +11206,7 @@ void App::tick(int64_t now)
     apply_lists(now);
     card_run_tick();
     bool quiet = now - last_input_ >= kPrebuildMs;
-    if (menu_prebuild_due(now) && quiet)
+    if (prebuild_due(now) && quiet)
         prebuild_menu(now);
     else if (icon_due() && quiet && icon_at_ < icon_press_at_)
         icon_step();
@@ -11422,7 +11534,7 @@ int64_t App::wake_at() const
         take(now_ + ms(tok::motion_progress));
     if (player_)
         take(player_->due());
-    if (menu_prebuild_due(now_))
+    if (prebuild_due(now_))
         take(last_input_ + kPrebuildMs);
     if (icon_due() || warm_idle_due() || ahead_wait_)
         take(std::max(now_ + 16, last_input_ + kPrebuildMs));
@@ -11767,7 +11879,7 @@ void App::ahead_tick(int64_t now)
     }
     ahead_wait_ = false;
     ahead_due_ = -1;
-    if (t.empty() || susp || off_ || animating() || menu_prebuild_due(now) || icon_at_ < icon_press_at_ ||
+    if (t.empty() || susp || off_ || animating() || prebuild_due(now) || icon_at_ < icon_press_at_ ||
         fonts_.warm_queued() || (fonts_.copying() && !copy_hold()) || tiles_.visible_pending() ||
         !tiles_.service_idle() || !tiles_.service_waiting() || tiles_.ahead_running() || library_pending() ||
         (sys_ && sys_->card_changing()) || storage_)

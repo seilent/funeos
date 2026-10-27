@@ -648,15 +648,15 @@ sd() {
         ;;
     v1)
         serial=
-        case ${ANDROID_SERIAL:-} in funeos_v1_?*|ingenic_?*|usb:?*) serial=$ANDROID_SERIAL ;; esac
-        [[ -n $serial ]] || serial=$(adb devices -l | awk '$1 ~ /^(funeos_v1|ingenic)_/ && $2 == "device" {print $1}')
+        case ${ANDROID_SERIAL:-} in fune_v1_?*|funeos_v1_?*|ingenic_?*|usb:?*) serial=$ANDROID_SERIAL ;; esac
+        [[ -n $serial ]] || serial=$(adb devices -l | awk '$1 ~ /^(fune_v1|funeos_v1|ingenic)_/ && $2 == "device" {print $1}')
         [[ -n $serial && $serial != *$'\n'* ]] ||
-            { echo "bt/build.sh: want one funeos_v1_ or ingenic_ device, found '${serial//$'\n'/ }'" >&2; exit 1; }
+            { echo "bt/build.sh: want one fune_v1_, funeos_v1_ or ingenic_ device, found '${serial//$'\n'/ }'" >&2; exit 1; }
         mnt=/usr/data/mnt/sd_0
         ;;
     r1)
         serial=
-        case ${ANDROID_SERIAL:-} in usb:?*|funeos_r1_?*|r1_?*) serial=$ANDROID_SERIAL ;; esac
+        case ${ANDROID_SERIAL:-} in usb:?*|fune_r1_?*|funeos_r1_?*|r1_?*) serial=$ANDROID_SERIAL ;; esac
         serial=${serial:-usb:${FUNEOS_R1_USB:-5-2}}
         mnt=/usr/data/mnt/sd_0
         ;;

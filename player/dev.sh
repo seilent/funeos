@@ -14,17 +14,17 @@ ap80)
     ;;
 v1)
     serial=${2:-}
-    [[ -n $serial ]] || case ${ANDROID_SERIAL:-} in funeos_v1_?*|ingenic_?*) serial=$ANDROID_SERIAL ;; esac
-    [[ -n $serial ]] || serial=$(adb devices -l | awk '$1 ~ /^(funeos_v1|ingenic)_/ && $2 == "device" {print $1}')
-    [[ -n $serial && $serial != *$'\n'* ]] || { echo "dev.sh: want one funeos_v1_ or ingenic_ device, found '${serial//$'\n'/ }'" >&2; exit 1; }
+    [[ -n $serial ]] || case ${ANDROID_SERIAL:-} in fune_v1_?*|funeos_v1_?*|ingenic_?*) serial=$ANDROID_SERIAL ;; esac
+    [[ -n $serial ]] || serial=$(adb devices -l | awk '$1 ~ /^(fune_v1|funeos_v1|ingenic)_/ && $2 == "device" {print $1}')
+    [[ -n $serial && $serial != *$'\n'* ]] || { echo "dev.sh: want one fune_v1_, funeos_v1_ or ingenic_ device, found '${serial//$'\n'/ }'" >&2; exit 1; }
     dev=/usr/data/funeos/dev
     out=${FUNEOS_PLAYER_OUT:-$here/out/v1}
     ;;
 r1)
     serial=${2:-}
-    [[ -n $serial ]] || case ${ANDROID_SERIAL:-} in usb:?*|funeos_r1_?*|r1_?*) serial=$ANDROID_SERIAL ;; esac
+    [[ -n $serial ]] || case ${ANDROID_SERIAL:-} in usb:?*|fune_r1_?*|funeos_r1_?*|r1_?*) serial=$ANDROID_SERIAL ;; esac
     serial=${serial:-usb:${FUNEOS_R1_USB:-5-2}}
-    [[ $serial == usb:?* || $serial == funeos_r1_?* || $serial == r1_?* ]] || { echo "dev.sh: want usb:PATH or a funeos_r1_ or r1_ serial for the r1, got '$serial'" >&2; exit 1; }
+    [[ $serial == usb:?* || $serial == fune_r1_?* || $serial == funeos_r1_?* || $serial == r1_?* ]] || { echo "dev.sh: want usb:PATH or a fune_r1_, funeos_r1_ or r1_ serial for the r1, got '$serial'" >&2; exit 1; }
     dev=/usr/data/funeos/dev
     out=${FUNEOS_PLAYER_OUT:-$here/out/r1}
     ;;

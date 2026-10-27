@@ -175,7 +175,7 @@ fune stores no image whose signature does not check.
 2. Copy it to the root of the SD card. Keep no `update.upt` on a card used in the V1, its recovery flashes that file too.
 3. Run the firmware update in the stock player.
 
-ADB is on at boot, the serial is `funeos_v1_` and the first 4 hex digits of the chip ID.
+ADB is on at boot, the serial is `fune_v1_` and the first 4 hex digits of the chip ID.
 
 ### HiBy R1
 
@@ -183,7 +183,7 @@ Download `r1.upt` from the releases and copy it to the root of the SD card. Keep
 recovery flashes `update.upt` too. Hold Volume Up at power on for the recovery, or run the SD update in the stock
 player. From ADB: `bootmode.sh Recovery; reboot`.
 
-ADB is on at boot, the serial is `funeos_r1_` and the first 4 hex digits of the chip ID.
+ADB is on at boot, the serial is `fune_r1_` and the first 4 hex digits of the chip ID.
 
 ### Hidizs AP80
 

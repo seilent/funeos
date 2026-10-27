@@ -8,7 +8,7 @@ serial() {
     local b id
     b=$(cat "$r/etc/funeos/board" 2>/dev/null)
     id=$(sed -n 's/^CHIP_ID: *\([0-9a-f]\{4\}\)[0-9a-f]*$/\1/p' "$r/proc/jz/efuse/efuse_chip_id" 2>/dev/null)
-    echo "funeos_${b:-dev}_${id:-dev}"
+    echo "fune_${b:-dev}_${id:-dev}"
 }
 
 adb_start() {

@@ -1691,6 +1691,8 @@ void App::push_page(PageId id, int64_t now)
     strip_.drop();
     land_pages();
     hold_presses(now);
+    if (phase_ == Phase::Np && var_at_ >= 0)
+        land_np_fade();
     fonts_.begin_frame(-1);
     {
         Owed o(fonts_, turn_owed_);
@@ -2046,8 +2048,11 @@ void App::set_lyric_offset(uint32_t t, int32_t ms, bool link, int64_t now)
 void App::open_lyrics_sheet(int64_t now)
 {
     uint64_t id = lyrics_id();
-    if (phase_ != Phase::Np || over_ != Over::None || storage_ || off_ || !np_.lyrics_shown() || var_at_ >= 0 ||
-        lyr_fade_ || lyr_back_at_ >= 0 || !lyrics_read() || lyrics_.src.empty() || !id)
+    if (phase_ != Phase::Np || over_ != Over::None || storage_ || off_)
+        return;
+    if (var_at_ >= 0)
+        land_np_fade();
+    if (!np_.lyrics_shown() || !lyrics_read() || lyrics_.src.empty() || !id)
         return;
     sheet_ = SheetTarget{};
     sheet_.lyrics = true;
@@ -2230,15 +2235,22 @@ void App::reverse_lyrics(int64_t now)
     np_.touched(now);
     np_.cancel_touch();
     np_.clear_title_focus();
-    np_.set_lyrics_mode(false);
+    np_.set_lyrics_mode(!np_.lyrics_mode());
     np_.mirror_dim(now);
-    lyr_back_at_ = now;
+    if (lyr_back_at_ < 0) {
+        lyr_back_at_ = now;
+    } else {
+        var_at_ += 2 * (now - lyr_back_at_);
+        lyr_back_at_ = -1;
+    }
 }
 
 bool App::lyrics_toggle_key(int64_t now, bool hold)
 {
-    if (!lyrics_key() || (var_at_ >= 0 && !(lyr_fade_ && np_.lyrics_mode())))
+    if (!lyrics_key())
         return false;
+    if (var_at_ >= 0 && (!lyr_fade_ || (!np_.lyrics_mode() && !lyrics_any())))
+        land_np_fade();
     if (over_ == Over::Volume) {
         vol_.dismiss();
         over_ = Over::None;
@@ -2248,7 +2260,9 @@ bool App::lyrics_toggle_key(int64_t now, bool hold)
     bool want = !prefs().lyrics_mode, toast = false;
     if (var_at_ >= 0) {
         reverse_lyrics(now);
-        want = false;
+        want = np_.lyrics_mode();
+        if (want)
+            lyr_hand_track_ = lyrics_timed() ? kNone : lyrics_.track;
     } else if (np_.lyrics_mode()) {
         lyrics_fade(now, true);
         lyr_hand_track_ = kNone;
@@ -2275,13 +2289,14 @@ void App::np_back(int64_t now)
 {
     if (phase_ != Phase::Np || over_ != Over::None)
         return;
-    if (var_at_ >= 0 && lyr_fade_) {
-        if (np_.lyrics_mode()) {
+    if (var_at_ >= 0) {
+        if (lyr_fade_ && np_.lyrics_mode()) {
             lyrics_hold_at_ = -1;
             reverse_lyrics(now);
             set_lyrics_want(false, now);
+            return;
         }
-        return;
+        land_np_fade();
     }
     if (np_.lyrics_shown()) {
         lyrics_hold_at_ = -1;
@@ -2291,6 +2306,15 @@ void App::np_back(int64_t now)
         return;
     }
     close_now_playing(now);
+}
+
+void App::land_np_fade()
+{
+    if (var_at_ >= 0) {
+        np_.set_dim(np_.lyrics_shown(), 0);
+        full_redraw();
+    }
+    end_np_fade();
 }
 
 void App::end_np_fade()
@@ -2568,7 +2592,7 @@ void App::snapshot_page(int64_t now, bool hide_focus, bool chrome)
 
 void App::begin_overlay(Over k, int64_t now)
 {
-    end_np_fade();
+    land_np_fade();
     strip_.drop();
     cancel_touch();
     reset_presses();
@@ -6718,7 +6742,7 @@ void App::adjust_check(int64_t now)
 
 void App::open_adjust(Adj k, int64_t now)
 {
-    end_np_fade();
+    land_np_fade();
     strip_.drop();
     cancel_touch();
     reset_presses();
@@ -9667,14 +9691,16 @@ void App::track_text(std::string& artist, std::string& title) const
 
 void App::open_volume(int64_t now)
 {
-    if (np_moving() && !po_)
+    if ((np_moving() || (phase_ == Phase::Np && var_at_ >= 0 && over_ == Over::None)) && !po_) {
         vol_due_ = true;
+        return;
+    }
     if (!player_ || (over_ != Over::None && over_ != Over::Volume) || (!page_settled() && !po_))
         return;
     std::string artist, title;
     track_text(artist, title);
     if (over_ == Over::None) {
-        end_np_fade();
+        land_np_fade();
         strip_.drop();
         cancel_touch();
         ensure_sprites(now);
@@ -9718,7 +9744,7 @@ void App::open_pulldown(int64_t now)
 {
     if ((over_ != Over::None && !(over_ == Over::PullDown && pull_.closing())) || storage_ || !page_settled())
         return;
-    end_np_fade();
+    land_np_fade();
     strip_.drop();
     cancel_touch();
     reset_presses();
@@ -10087,7 +10113,7 @@ bool App::animating() const
         return over_dirty_ || vol_.moving(now_) || !vol_.visible(now_);
     if (po_)
         return page_full_;
-    if (vol_due_ && page_settled() && !finger_)
+    if (vol_ready())
         return true;
     if (boot_logo_shown() && over_ == Over::None && !storage_ && storage_wanted() == storage_)
         return page_full_;
@@ -11046,7 +11072,7 @@ void App::frame(int64_t now, Presenter& p)
         np_end();
         settle_phase();
     }
-    if (vol_due_ && page_settled() && !finger_) {
+    if (vol_ready()) {
         vol_due_ = false;
         if (over_ == Over::None && !storage_)
             open_volume(now);

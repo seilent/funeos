@@ -853,6 +853,10 @@ private:
                phase_ == Phase::HomeEnter || np_moving();
     }
     bool np_moving() const { return phase_ == Phase::NpEnter || phase_ == Phase::NpExit; }
+    bool vol_ready() const
+    {
+        return vol_due_ && page_settled() && !finger_ && !(phase_ == Phase::Np && var_at_ >= 0);
+    }
     bool reversible() const;
     void drop_vol_due(const Event& e);
     bool drops_volume(const Event& e) const;
@@ -921,6 +925,7 @@ private:
     bool lyrics_follow_due() const;
     void lyrics_follow(int64_t now);
     void reverse_lyrics(int64_t now);
+    void land_np_fade();
     bool lyrics_toggle_key(int64_t now, bool hold);
     void undo_lyrics();
     void end_np_fade();

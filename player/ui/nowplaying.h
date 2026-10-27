@@ -103,7 +103,12 @@ public:
             dim_.set(on ? kOne : 0);
         dim_back_ = -1;
     }
-    void mirror_dim(int64_t now) { dim_back_ = now; }
+    void mirror_dim(int64_t now)
+    {
+        if (dim_back_ >= 0)
+            dim_.start += 2 * (now - dim_back_);
+        dim_back_ = dim_back_ < 0 ? now : -1;
+    }
     void hold_dim(int64_t now)
     {
         dim_.set(dim_at(now));
